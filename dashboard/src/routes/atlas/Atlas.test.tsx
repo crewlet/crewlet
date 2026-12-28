@@ -5,7 +5,7 @@
  * search the map and the catalogue share, the sheet and an entry's page.
  */
 
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, test } from "vitest";
 import {
   disputedServer,
@@ -14,6 +14,7 @@ import {
   generatedCompany,
   grownCompany,
   mapAnswer,
+  facetsAnswer,
   sparseCompany,
   summary,
   traceAnswer,
@@ -49,23 +50,30 @@ function mount(
 }
 
 describe("the coverage line", () => {
+  const untitled = (vendors: Record<string, number>) => ({ vendors, vendor_titles: {} });
+
   // AN ATLAS IS NEVER COMPLETE, and the line never says it is.
   test("names the vendors, most entries first, four before the rest", () => {
-    expect(coverageLine(3, {})).toBe("3 entries");
-    expect(coverageLine(1, { github: 1 })).toBe("1 entry, from GitHub");
-    expect(coverageLine(12, { github: 4, cloudflare: 6, other: 2 })).toBe(
+    expect(coverageLine(3, untitled({}))).toBe("3 entries");
+    expect(coverageLine(1, untitled({ github: 1 }))).toBe("1 entry, from GitHub");
+    expect(coverageLine(12, untitled({ github: 4, cloudflare: 6, other: 2 }))).toBe(
       "12 entries, from Cloudflare and GitHub",
     );
-    const many = coverageLine(48, {
-      github: 9,
-      cloudflare: 8,
-      aws: 7,
-      datadog: 6,
-      anthropic: 5,
-      openai: 4,
-    });
+    const many = coverageLine(
+      48,
+      untitled({ github: 9, cloudflare: 8, aws: 7, datadog: 6, anthropic: 5, openai: 4 }),
+    );
     expect(many).toBe("48 entries, from GitHub, Cloudflare, AWS, Datadog and 2 more");
     expect(many).not.toMatch(/complete/i);
+  });
+
+  // AN INSTALLED MODULE'S VENDOR is in no list this build holds: its title comes
+  // with the answer, and its own word stands in where the module is gone.
+  test("names a vendor that is an installed module's", () => {
+    const vendors = { acme_desk: 2, old_tracker: 1 };
+    expect(coverageLine(3, { vendors, vendor_titles: { acme_desk: "Acme Desk!" } })).toBe(
+      "3 entries, from Acme Desk! and Old tracker",
+    );
   });
 
   test("says what a read could not read in full, and what it left out", () => {
@@ -323,20 +331,39 @@ describe("the filters", () => {
     expect(location.hash).not.toContain("vendor=");
   });
 
+  // A MODULE'S VENDOR IS A FILTER AS ANY OTHER, wherever the page names one.
+  // Mutation: index the vendors' table with it again, and the page is lost.
+  test("an installed module's vendor is drawn and filtered by its title", async () => {
+    const grown = grownCompany();
+    const desk = summary("vendor_account", "Acme Desk", { key: "acme_desk", vendor: "acme_desk" });
+    const fixture = { ...grown, nodes: [...grown.nodes, desk] };
+    const { asked } = mountAtlas("#/company/atlas?vendor=acme_desk", <Atlas />, fixture, {
+      answers: {
+        atlas_facets: facetsAnswer(fixture, { vendor_titles: { acme_desk: "Acme Desk!" } }),
+      },
+    });
+    const chips = await screen.findByRole("group", { name: "Filters in force" });
+    await waitFor(() => expect(chips.textContent).toContain("Vendor is Acme Desk!"));
+    expect(screen.queryByText("Part of this address is not applied")).toBeNull();
+    expect(asked.some((a) => a.what === "atlas_map" && a.params?.["vendor"] === "acme_desk")).toBe(
+      true,
+    );
+  });
+
   // A VALUE THIS BUILD DOES NOT KNOW IS LEFT OUT, never a crash and never a
   // question the engine refuses: a stale bookmark, a newer build's value or a
   // typo. Mutation: cast the address values again, and the chips index the
   // word tables with "bogus" and take the screen down.
   test("an unknown value in the address is left out, said once, and removed on request", async () => {
     const { asked } = mount(
-      "#/company/atlas?lane=bogus&kind=nope&vendor=nope&health=nope&confidence=nope",
+      "#/company/atlas?lane=bogus&kind=nope&vendor=No-pe&health=nope&confidence=nope",
       <Atlas />,
       grownCompany(),
     );
     const note = await screen.findByText("Part of this address is not applied");
     const callout = note.closest(".crewlet-callout") as HTMLElement;
     expect(callout.textContent).toContain(
-      "It asks for the kind “nope”, the lane “bogus”, the vendor “nope”, the confidence “nope” and the health “nope”",
+      "It asks for the kind “nope”, the lane “bogus”, the vendor “No-pe”, the confidence “nope” and the health “nope”",
     );
     expect(screen.queryByText(/could not be drawn/)).toBeNull();
     // No chip for what is left out, and nothing of it sent to the engine.
@@ -702,5 +729,30 @@ describe("an entry", () => {
     );
     expect(await screen.findByText("The files of shop")).toBeTruthy();
     expect(screen.getByText("A repository's deploy and dependency files")).toBeTruthy();
+  });
+
+  // A CONNECTION TO AN INSTALLED MODULE is a source by its own name in the
+  // record, which only its owner knows it by.
+  test("a fact a module's connection reported names it as people call it", async () => {
+    const company = grownCompany();
+    const reported = {
+      ...entryAnswer(company.ordersDb, {
+        facts: [
+          fact(
+            "engine",
+            { type: "word", text: "postgres" },
+            { source: { kind: "integration", name: "desk_eu" } },
+          ),
+        ],
+      }),
+      source_titles: { desk_eu: "Acme Desk (desk_eu)" },
+    };
+    mount(
+      `#/company/atlas/${company.ordersDb.id}`,
+      <EntryPage id={company.ordersDb.id} />,
+      company,
+      (id) => (id === company.ordersDb.id ? reported : undefined),
+    );
+    expect(await screen.findByText(/seen by Acme Desk \(desk_eu\)/)).toBeTruthy();
   });
 });

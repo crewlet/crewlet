@@ -16,6 +16,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
+	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/setup"
@@ -146,7 +147,7 @@ type Binder interface {
 	// InApp is the screen in Crewlet open names, which the person may open.
 	InApp(ctx context.Context, open map[string]any) (*wire.Link, error)
 	// Setup is the setup page of an integration the person may set up.
-	Setup(ctx context.Context, integration string) (*wire.Link, error)
+	Setup(ctx context.Context, named string) (integration string, page *wire.Link, err error)
 	// Bound reports whether value is one integration's company holds: an
 	// address of one of its pages.
 	Bound(ctx context.Context, integration, value string) bool
@@ -154,13 +155,16 @@ type Binder interface {
 	// targets and what the person may read, in its canonical form.
 	Check(ctx context.Context, spec map[string]any) (map[string]any, error)
 	// Upload reports whether step's page takes a file integration's vendor
-	// gives, as the engine reads that page's setup: an agent's identity
-	// sheet that takes one file (identity, field ""), or the setup form's
-	// file field.
-	Upload(ctx context.Context, integration string, step wire.PlanStep) (field string,
-		identity *wire.PlanBrowserIdentity, ok bool)
+	// gives, and where it does, as the engine reads that page's setup.
+	Upload(ctx context.Context, integration string, step wire.PlanStep) (FileTarget, bool)
 	// Available refuses a kind this build cannot bind yet.
 	Available(kind wire.PlanStepKind) error
+}
+
+// FileTarget is where a page takes a file: Field of the setup form, or of the form
+// Seat, an agent's handle, has at an installed module.
+type FileTarget struct {
+	Field, Seat string
 }
 
 // Goal is what a goal plan's card is composed from.
@@ -174,6 +178,8 @@ type Goal struct {
 	// Taint is the surface whose words the turn had read, "" for none.
 	Taint  provenance.Source
 	Binder Binder
+	// Vendors are the vendors whose pages a step may open.
+	Vendors outside.Set
 	// Retired are the step ids an earlier revision dropped ([Retired]),
 	// which a revision never names again.
 	Retired []string
@@ -335,7 +341,7 @@ func ChangedSince(then, now wire.PlanCard) []string {
 
 // fingerprint is a bound step's identity for a revision: what it does,
 // never where it stands. A browser step does where its file goes too (the
-// step, form field and identity [uploads] binds by the steps' order), so a
+// step, form field, agent and identity [uploads] binds by the steps' order), so a
 // reorder that re-points a key is a change that waits for the person's
 // press, and one to a step that happened is refused.
 func fingerprint(s wire.PlanStep) string {
@@ -349,7 +355,7 @@ func fingerprint(s wire.PlanStep) string {
 		Open                       string
 		Integration                string
 		Check                      map[string]any
-		Upload, Field, Seat, Lane  string
+		Upload, Field, Seat        string
 	}
 	p := print{Kind: s.Kind, Title: s.Title, Text: s.Text, Verify: s.Verify, Where: s.Where, Copy: s.Copy,
 		Integration: s.Integration, Check: s.CheckSpec}
@@ -357,10 +363,7 @@ func fingerprint(s wire.PlanStep) string {
 		p.Tool, p.Args = s.Change.Tool, s.Change.Args
 	}
 	if b := s.Browser; b != nil {
-		p.Upload, p.Field = b.Upload, b.Field
-		if b.Identity != nil {
-			p.Seat, p.Lane = b.Identity.Seat, b.Identity.Lane
-		}
+		p.Upload, p.Field, p.Seat = b.Upload, b.Field, b.Seat
 	}
 	if s.Outside != nil {
 		p.Outside = s.Outside.URL
@@ -446,14 +449,14 @@ func uploads(ctx context.Context, b Binder, steps []wire.PlanStep, kept map[stri
 		}
 		// ITS OWN BINDING, never one a carried step shares with its card.
 		fresh := *s.Browser
-		fresh.Upload, fresh.Field, fresh.Identity = "", "", nil
+		fresh.Upload, fresh.Field, fresh.Seat = "", "", ""
 		s.Browser = &fresh
 		for _, later := range steps[i+1:] {
 			if claimed[later.ID] {
 				continue
 			}
-			if field, identity, ok := b.Upload(ctx, s.Outside.Integration, later); ok {
-				s.Browser.Upload, s.Browser.Field, s.Browser.Identity = later.ID, field, identity
+			if to, ok := b.Upload(ctx, s.Outside.Integration, later); ok {
+				s.Browser.Upload, s.Browser.Field, s.Browser.Seat = later.ID, to.Field, to.Seat
 				claimed[later.ID] = true
 				break
 			}
@@ -498,7 +501,7 @@ func bind(ctx context.Context, g Goal, s GoalStep) (wire.PlanStep, []string) {
 			faults = append(faults, err.Error())
 		} else {
 			out.Outside, out.Where = page, page.Label[0]
-			out.Browser = BrowserOf(page, "")
+			out.Browser = BrowserOf(g.Vendors, page, "")
 		}
 		kind, _ := s.Open["integration"].(string)
 		for _, c := range s.Copy {
@@ -522,11 +525,11 @@ func bind(ctx context.Context, g Goal, s GoalStep) (wire.PlanStep, []string) {
 		}
 		out.Open = link
 	case wire.PlanSetup:
-		link, err := g.Binder.Setup(ctx, s.Integration)
+		kind, link, err := g.Binder.Setup(ctx, s.Integration)
 		if err != nil {
 			faults = append(faults, "integration: "+err.Error())
 		}
-		out.Open, out.Integration = link, s.Integration
+		out.Open, out.Integration = link, kind
 	case wire.PlanCheckStep:
 		if len(s.Check) == 0 {
 			faults = append(faults, "check: name the check")

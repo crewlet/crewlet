@@ -50,34 +50,13 @@ func promptPriorities(b *strings.Builder, n notify.Inbound, parties notify.Parti
 	}
 	b.WriteString("\n")
 
-	b.WriteString("\n## What this is" +
-		"\nYour personal priority list is an ordered list of work somebody" +
-		" wants you to take up first. It is not the same thing as a task's" +
-		" priority field, and it is not a board order — it is your own queue," +
-		" and this change to it was made by somebody else.\n")
-
 	if key := metaAddress(meta); key != "" {
-		b.WriteString("\n## Get full context" +
-			"\nRead **" + key + "** with `" + GetWorkItemTool + "` before" +
-			" deciding anything, and see the whole list with `" + MyWorkTool +
-			"` — its first block is your priorities, in the order " + who +
-			" put them.\n")
+		b.WriteString("\nRead **" + key + "** with `" + GetWorkItemTool + "`, and see the whole list with `" +
+			MyWorkTool + "`.")
 	} else {
-		b.WriteString("\n## Get full context" +
-			"\nSee the list with `" + MyWorkTool + "` — its first block is" +
-			" your priorities, in the order somebody put them.\n")
+		b.WriteString("\nSee the list with `" + MyWorkTool + "`.")
 	}
-
-	b.WriteString("\n## How to handle this" +
-		"\nThis is now your first priority: **take it up, or say why you" +
-		" cannot.**" +
-		"\n1. **If you are taking it**, move it to an active status with `" +
-		UpdateWorkItemTool + "` so " + who + " can see it started." +
-		"\n2. **If you cannot** — it is blocked, it is not yours, you are" +
-		" already committed elsewhere — comment with `" + CommentOnWorkTool +
-		"` mentioning " + who + " and say which, naming what you are doing" +
-		" instead." +
-		"\n3. **Do not reorder the list back.** You may write your own" +
-		" priorities, but quietly undoing somebody else's is how two people" +
-		" end up believing different things about what you are working on.\n")
+	b.WriteString(" **Take up the first, or say why you can't:** move it to an active status with `" +
+		UpdateWorkItemTool + "` so " + who + " can see it started, or comment on it with `" + CommentOnWorkTool +
+		"`, mentioning " + who + ", saying why not and what you are doing instead. Don't reorder the list back.\n")
 }

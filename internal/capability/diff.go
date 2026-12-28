@@ -95,7 +95,7 @@ func (c Change) serverChange() bool {
 }
 
 // Terms is what a note naming this change contains: the vendor's name, the
-// lane, the scope entries, GitHub permission names, the level names before and
+// lane, the scope entries, permission names, the level names before and
 // after, an MCP server's name, and what a box change names. Nil for a change
 // that is not [Change.Access].
 func (c Change) Terms() []string {
@@ -182,13 +182,20 @@ func integrationChanges(old, now Snapshot, v voice) []Change {
 	for _, lane := range lanes {
 		was, had := before[lane]
 		is, has := after[lane]
-		vendor := seataccess.LaneName(seataccess.Lane(lane))
+		vendor := now.name(lane)
+		if !has {
+			vendor = old.name(lane)
+		}
 		base := Change{Vendor: vendor, Lane: lane}
 		switch {
 		case has && is.On && (!had || !was.On):
 			c := base
 			c.Kind, c.To = ChangeIntegrationOn, is.LevelName
-			c.Line = vendor + ": " + v.have + " " + v.your + " own account" + grantedAt(is) + "."
+			account := " " + v.your + " own account"
+			if is.Shared {
+				account = " access through the company's account"
+			}
+			c.Line = vendor + ": " + v.have + account + grantedAt(is) + "."
 			out = append(out, c)
 			continue
 		case had && was.On && (!has || !is.On):
@@ -293,18 +300,18 @@ func laneChanges(base Change, was, is Integration, v voice) []Change {
 	arrived := map[string]bool{}
 	for _, entry := range minus(wasPending, isPending) {
 		key, access := pendingEntry(entry)
-		arrived[key] = config.GitHubAccess(is.Permissions[key]).Rank() >= access.Rank()
+		arrived[key] = config.PermissionLevel(is.Permissions[key]).Rank() >= access.Rank()
 	}
-	// A PERMISSION HELD BACK AT GITHUB moved for the app's sake, not the
+	// A PERMISSION HELD BACK AT THE VENDOR moved for the app's sake, not the
 	// grant's, so its line does not credit the grant.
-	atGitHub := map[string]bool{}
+	heldBack := map[string]bool{}
 	for _, entry := range append(slices.Clone(wasPending), isPending...) {
 		key, _ := pendingEntry(entry)
-		atGitHub[key] = true
+		heldBack[key] = true
 	}
 	keys := slices.Sorted(maps.Keys(unionKeys(was.Permissions, is.Permissions)))
 	for _, key := range keys {
-		from, to := config.GitHubAccess(was.Permissions[key]), config.GitHubAccess(is.Permissions[key])
+		from, to := config.PermissionLevel(was.Permissions[key]), config.PermissionLevel(is.Permissions[key])
 		if from == to || arrived[key] {
 			continue
 		}
@@ -312,7 +319,7 @@ func laneChanges(base Change, was, is Integration, v voice) []Change {
 		c := base
 		c.Kind, c.Items, c.From, c.To = ChangePermission, []string{name}, from.Label(), to.Label()
 		switch {
-		case atGitHub[key]:
+		case heldBack[key]:
 			c.Line = fmt.Sprintf("%s: %s is now %s (was %s).", vendor, name, c.To, c.From)
 		case to == "":
 			c.Line = fmt.Sprintf("%s: %s Crewlet grant no longer gives %s (was %s).",
@@ -343,8 +350,8 @@ func laneChanges(base Change, was, is Integration, v voice) []Change {
 		c := base
 		c.Kind, c.Items, c.To = ChangePendingStarted, []string{name}, access.Label()
 		c.Line = fmt.Sprintf("%s: %s %s is in %s Crewlet grant and not in effect yet: an "+
-			"organization owner has to accept the app's new permissions at GitHub.",
-			vendor, name, access.Label(), v.your)
+			"owner has to accept the app's new permissions at %s.",
+			vendor, name, access.Label(), v.your, vendor)
 		out = append(out, c)
 	}
 	for _, entry := range minus(wasPending, isPending) {
@@ -555,9 +562,9 @@ func pendingOf(pending string) []string {
 	return sortedSet(out)
 }
 
-func pendingEntry(entry string) (string, config.GitHubAccess) {
+func pendingEntry(entry string) (string, config.PermissionLevel) {
 	key, access, _ := strings.Cut(entry, ":")
-	return key, config.GitHubAccess(access)
+	return key, config.PermissionLevel(access)
 }
 
 // scopeList is entries by their ids, each with its label where it has one.

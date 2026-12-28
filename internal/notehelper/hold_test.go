@@ -47,6 +47,7 @@ type engineAnswer struct {
 type engineTry struct {
 	at     time.Time
 	report holdReport
+	sent   []postedWork
 }
 
 // told is the engine's own 200 answering body.
@@ -56,9 +57,13 @@ func (e *bubbleEngine) RoundTrip(r *http.Request) (*http.Response, error) {
 	var report holdReport
 	raw, _ := io.ReadAll(r.Body)
 	_ = json.Unmarshal(raw, &report)
+	var posted struct {
+		Work []postedWork `json:"work"`
+	}
+	_ = json.Unmarshal(raw, &posted)
 	e.mu.Lock()
 	n := len(e.tries)
-	e.tries = append(e.tries, engineTry{at: time.Now(), report: report})
+	e.tries = append(e.tries, engineTry{at: time.Now(), report: report, sent: posted.Work})
 	a := e.answers[min(n, len(e.answers)-1)]
 	e.mu.Unlock()
 	if a.unreached {
@@ -332,8 +337,8 @@ func TestWhatEndsARunIsTheEnginesWord(t *testing.T) {
 		"a note":                    {[]engineAnswer{told(`{"do":"say","say":"CLOSING","said":3}`)}, []heldWork{sub}, 2, holdWord{Do: "say", Say: "CLOSING", Said: 3, held: 1}, 1},
 		"a note over nothing":       {[]engineAnswer{told(`{"do":"say","say":"done","said":3}`)}, []heldWork{}, 2, holdWord{Do: "say", Say: "done", Said: 3}, 1},
 		"a note heard, then an end": {[]engineAnswer{told(`{"do":"say","say":"again","said":2}`), told(`{"do":"end","why":"chosen"}`)}, []heldWork{sub}, 2, holdWord{Do: "end", Why: "chosen"}, 2},
-		"a token it knows not":      {[]engineAnswer{{status: 401, engine: true}}, []heldWork{sub}, 0, holdWord{Do: "end"}, 1},
-		"a run no longer known":     {[]engineAnswer{{status: 404, engine: true}}, []heldWork{sub}, 0, holdWord{Do: "end"}, 1},
+		"a token it knows not":      {[]engineAnswer{{status: 401, engine: true}}, []heldWork{sub}, 0, holdWord{Do: "end", forgot: true}, 1},
+		"a run no longer known":     {[]engineAnswer{{status: 404, engine: true}}, []heldWork{sub}, 0, holdWord{Do: "end", forgot: true}, 1},
 		"finished, nothing running": {[]engineAnswer{told(`{"do":"end","why":"finished"}`)}, []heldWork{}, 1, holdWord{Do: "none"}, 1},
 		"finished, work running":    {[]engineAnswer{told(`{"do":"end","why":"finished"}`)}, []heldWork{sub}, 1, holdWord{Do: "end", Why: "finished"}, 1},
 		"asked, nothing running":    {[]engineAnswer{told(`{"do":"end","why":"asked"}`)}, []heldWork{}, 0, holdWord{Do: "end", Why: "asked"}, 1},
@@ -576,7 +581,9 @@ func TestHoldStdioSpeaksItsLines(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		write(`{"report":{"work":[{"id":"call_1","kind":"shell","name":"make watch"}],"said":0,"tells":false}}`)
+		opened := time.Now().Add(-3 * time.Second)
+		write(fmt.Sprintf(`{"report":{"work":[{"id":"call_1","kind":"shell","name":"make watch","turn_opened_ms":%d}],"said":0,"tells":false}}`,
+			opened.UnixMilli()))
 		if !lines.Scan() || lines.Text() != `{"do":"say","say":"hi","said":1,"wait_seconds":100}` {
 			t.Fatalf("it said %q, want the note", lines.Text())
 		}
@@ -591,6 +598,9 @@ func TestHoldStdioSpeaksItsLines(t *testing.T) {
 		_ = inW.Close()
 		if r := e.all()[0].report; !r.Tells || len(r.Work) != 1 || len(e.all()) != 2 || e.all()[1].report.Said != 1 {
 			t.Errorf("it reported %+v", e.all())
+		}
+		if got := e.all()[0]; got.ages()["call_1"] != got.at.Sub(opened) {
+			t.Errorf("its work's turn is %v old, want the %v since it opened", got.ages(), got.at.Sub(opened))
 		}
 
 		h = bubbleHolder(t, &bubbleEngine{answers: []engineAnswer{told(`{"do":"hold"}`)}}, holdConfig{})

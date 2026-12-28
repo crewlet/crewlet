@@ -163,7 +163,7 @@ func (b besideThreads) Read(ctx context.Context, box sandbox.Sandbox, stream san
 }
 
 // mainRequester is a decoder that tells its main agent's requests from its
-// sub-agents' ([childrenBesideStream]).
+// sub-agents' ([childrenBesideStream], [agentsRecorded]).
 type mainRequester interface{ mainRequests() int }
 
 // mainRequests is the main agent's own requests dec shows, 0 where it does not
@@ -206,9 +206,38 @@ func (c childCounter) Read(ctx context.Context, box sandbox.Sandbox, stream sand
 
 func (c childCounter) read(ctx context.Context, box sandbox.Sandbox, stream sandbox.RequestCount, end bool) (sandbox.RequestCount, error) {
 	children, err := c.children.read(ctx, box, end)
+	return besideMain(stream, children), err
+}
+
+// besideMain is a run's count off its stream and children, its sub-agents'
+// apart: the stream's of the main agent and theirs, or the stream's whole where
+// that is larger.
+func besideMain(stream, children sandbox.RequestCount) sandbox.RequestCount {
 	return reachOf(stream, sandbox.RequestCount{Requests: stream.Main + children.Requests, InFlight: stream.InFlight,
 		Undecided: stream.Undecided + children.Undecided, Unread: stream.Unread + children.Unread,
-		Unjudgeable: stream.Unjudgeable || children.Unjudgeable}), err
+		Unjudgeable: stream.Unjudgeable || children.Unjudgeable})
+}
+
+// agentsBeside is the live count of an [agentsRecorded] harness's run.
+type agentsBeside struct{ record *recordCount }
+
+// Sources implements [sandbox.Counter].
+func (agentsBeside) Sources() (streamed, boxed bool) { return true, true }
+
+// Read implements [sandbox.Counter]: a record that could not be read fails the
+// read, the stream's count still standing.
+func (c agentsBeside) Read(ctx context.Context, box sandbox.Sandbox, stream sandbox.RequestCount) (sandbox.RequestCount, error) {
+	box = homeFiles(box)
+	recorded, err := c.record.Read(ctx, box)
+	return agentsCount(stream, recorded), err
+}
+
+// agentsCount is an [agentsRecorded] harness's count off its stream and what
+// its record shows. A LINE THE RECORD LEFT UNREAD ENDS NO RUN: the stream shows
+// the main agent's steps, so the line hides one step of a sub-agent's at most,
+// and is likelier a side call or no request at all.
+func agentsCount(stream, recorded sandbox.RequestCount) sandbox.RequestCount {
+	return besideMain(stream, sandbox.RequestCount{Requests: recorded.Requests})
 }
 
 // threadsNamed defines the script's `crthreads`, which names every agent's

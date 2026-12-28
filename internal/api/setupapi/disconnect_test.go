@@ -128,20 +128,20 @@ func TestADisconnectNamesNoCredentialNobodySet(t *testing.T) {
 	s := newSurface(t)
 	s.seedDocument(t, identityDoc)
 
-	s.withPass(t, &recordingPass{kind: integration.KindGitLab})
-	out := s.do(t, http.MethodDelete, "/setup/integrations/gitlab", `{}`, nil)
+	s.withPass(t, &recordingPass{kind: integration.KindJira})
+	out := s.do(t, http.MethodDelete, "/setup/integrations/jira", `{}`, nil)
 	if out.Code != http.StatusAccepted {
 		t.Fatalf("disconnect = %d: %s", out.Code, out.Body)
 	}
 	orphans, _ := decode(t, out)["orphaned_secrets"].([]any)
 
-	// The routing token is optional and this company never set one.
-	if slices.Contains(orphans, any("GITLAB_ROUTING_TOKEN")) {
+	// The webhook secret is optional and this company never set one.
+	if slices.Contains(orphans, any("JIRA_WEBHOOK_SECRET")) {
 		t.Errorf("orphaned_secrets = %v, naming a credential nobody stored", orphans)
 	}
 	// What it DID set is still named.
-	if !slices.Contains(orphans, any("GL_SIGN")) {
-		t.Errorf("orphaned_secrets = %v, want the signing secret named", orphans)
+	if !slices.Contains(orphans, any("OPS_TOKEN")) {
+		t.Errorf("orphaned_secrets = %v, want the token named", orphans)
 	}
 }
 
@@ -211,7 +211,7 @@ func seatRow(t *testing.T, s *surface, kind, handle string) map[string]any {
 // `${VAR}` resolved read as satisfied over a surface that had been
 // disconnected out of the document entirely — with the detail naming the
 // config path the value sits at, which is a fact about YAML rather than a
-// state. Measured after a Datadog disconnect: the block gone, every agent
+// state. Measured after a disconnect: the block gone, every agent
 // still shown ready on it.
 func TestASeatIsNotSatisfiedOnASurfaceTheCompanyDoesNotDeclare(t *testing.T) {
 	t.Parallel()
@@ -400,48 +400,6 @@ func mustSaveStatus(t *testing.T, status *statusStore, state integration.State) 
 	}
 }
 
-// AND A GITHUB DISCONNECT NAMES EACH AGENT'S OWN APP CREDENTIALS.
-//
-// GitHub is the one surface whose per-seat credentials nobody types in: the
-// engine converts a manifest and writes what GitHub returns, so the private
-// key and the app's webhook secret exist without an operator having chosen
-// either name. They also SURVIVE a disconnect by design — GitHub offers no
-// API to delete an app registration, so uninstalling is all the engine can do
-// and deleting the key would destroy the only copy of a working one for an
-// app that still exists. This list is the only place they are mentioned, so
-// it names the per-seat sealed values as well as the company-level secret.
-func TestAGitHubDisconnectNamesEachAgentsAppCredentials(t *testing.T) {
-	t.Parallel()
-	s := newSurface(t)
-	s.seedGitHubApps(t)
-	// AND THE ORG BLOCK, because a disconnect needs something to
-	// disconnect: the roster fixture is a company whose agents each have
-	// their own app and which declares no organization-wide integration,
-	// which is a supported shape with no Disconnect button on it.
-	res := s.do(t, http.MethodPatch, "/config",
-		`{"integrations":{"github":{"enabled":true,"webhook_secret":"${GH_SIGN}"}}}`,
-		map[string]string{"X-Summary": "connect github"})
-	if res.Code != http.StatusCreated {
-		t.Fatalf("connect = %d: %s", res.Code, res.Body)
-	}
-
-	s.withPass(t, &recordingPass{kind: integration.KindGitHub})
-	out := s.do(t, http.MethodDelete, "/setup/integrations/github",
-		`{"remove_seats": true}`, nil)
-	if out.Code != http.StatusAccepted {
-		t.Fatalf("disconnect = %d: %s", out.Code, out.Body)
-	}
-	orphans, _ := decode(t, out)["orphaned_secrets"].([]any)
-
-	for _, want := range []string{"GITHUB_APP_KEY_REVIEWER", "GITHUB_APP_KEY_STRAY"} {
-		if !slices.Contains(orphans, any(want)) {
-			t.Errorf("orphaned_secrets = %v, want %s named: it stays sealed "+
-				"after this disconnect and nothing else ever mentions it",
-				orphans, want)
-		}
-	}
-}
-
 // A DISCONNECT REFUSED BY A CONCURRENT PASS SAYS IT IS WORTH REPEATING.
 //
 // Something else writing at the surface — a reconcile tick, or an operator's
@@ -455,16 +413,16 @@ func TestADisconnectRefusedByAConcurrentPassSaysItIsRetryable(t *testing.T) {
 	t.Parallel()
 	s := newSurface(t)
 	s.seedDocument(t, identityDoc)
-	_, runner := s.withPass(t, &recordingPass{kind: integration.KindGitLab})
+	_, runner := s.withPass(t, &recordingPass{kind: integration.KindJira})
 
 	// SOMETHING ELSE IS WRITING AT IT, held for the whole request.
-	_, release, held, err := runner.Hold(t.Context(), integration.KindGitLab)
+	_, release, held, err := runner.Hold(t.Context(), integration.KindJira)
 	if err != nil || !held {
 		t.Fatalf("the premise is wrong: Hold = %v, %v", held, err)
 	}
 	defer release()
 
-	out := s.do(t, http.MethodDelete, "/setup/integrations/gitlab", `{}`, nil)
+	out := s.do(t, http.MethodDelete, "/setup/integrations/jira", `{}`, nil)
 	if out.Code != http.StatusServiceUnavailable {
 		t.Fatalf("disconnect = %d: %s", out.Code, out.Body)
 	}
@@ -475,7 +433,7 @@ func TestADisconnectRefusedByAConcurrentPassSaysItIsRetryable(t *testing.T) {
 			"treats both as terminal", body["error"])
 	}
 	if detail, _ := body["detail"].(string); !strings.Contains(detail, "Try again") ||
-		strings.Contains(detail, "setupapi") || strings.Contains(detail, "gitlab") {
+		strings.Contains(detail, "setupapi") || strings.Contains(detail, "jira") {
 		t.Errorf("detail = %q, which does not say the request is worth "+
 			"repeating, or says it in the error's own words", detail)
 	}
@@ -505,7 +463,7 @@ func TestADisconnectRefusedForAnyOtherReasonIsNotABusySurface(t *testing.T) {
 	s.status.loadErr = fmt.Errorf("read the status row: %w", coord.ErrUnavailable)
 	s.status.mu.Unlock()
 
-	out := s.do(t, http.MethodDelete, "/setup/integrations/gitlab", `{}`, nil)
+	out := s.do(t, http.MethodDelete, "/setup/integrations/jira", `{}`, nil)
 	if out.Code != http.StatusServiceUnavailable {
 		t.Fatalf("disconnect = %d: %s", out.Code, out.Body)
 	}

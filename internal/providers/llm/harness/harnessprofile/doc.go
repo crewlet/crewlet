@@ -63,6 +63,8 @@
 // runs the profile's measured `web_denial` instead, refused on a profile with
 // none unless `no_web_tools` says it has no web tool to turn off, and [Load]
 // applies it so every reader sees the argv that runs.
+// `host_tools` states every tool of its own a harness may offer a call on the
+// engine host ([HostTools]), which the daily check holds its newest release to.
 // `tools_off` is the argv runs that leave a harness no tool of its own, which
 // [Profile.ToolsOffProblem] checks against the argv and the `mcp` allow list (the
 // Dashboard Assistant's gate): a deny list is always a release behind, and Codex

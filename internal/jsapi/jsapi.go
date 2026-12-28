@@ -2,7 +2,7 @@
 //
 // # Why there are two
 //
-// A node reaches JetStream in one of three ways, and they are two APIs:
+// A node reaches JetStream in one of four ways, and they are two APIs:
 //
 //   - A MEMBER of the engine's own embedded fleet — solo, or one of a
 //     clustered set — runs JetStream in its own process.
@@ -10,6 +10,9 @@
 //     stream replica and is in no raft group — runs a broker with JetStream
 //     switched OFF and reaches the members' JetStream across its leaf link.
 //   - A CLIENT of an external cluster dials somebody else's broker.
+//   - A GUEST of the fleet's cluster (internal/queue/jetstream's OpenGuest),
+//     for a node whose engine can't run, runs a broker with JetStream switched
+//     OFF as well, beside the members and not across a link.
 //
 // A leaf's own broker answers nothing on `$JS.API.>`: that subject is served
 // by a JetStream in the connection's account, and a leaf has none. What
@@ -25,7 +28,10 @@
 //
 // An external cluster is the other API. Its domain, if it has one, is its
 // operator's; the engine addresses the connection account's own JetStream,
-// which is what `stream.type: nats` has always meant.
+// which is what `stream.type: nats` has always meant. A guest takes it too: it
+// must not have the members' domain, or they count it as one of them, and a
+// cluster's server without JetStream passes its account's requests on to those
+// that run it.
 //
 // # Why it is a package
 //
@@ -96,6 +102,15 @@
 // its queue's connection and shared first come first served by the object
 // store's puts and its downloads' and walks' pulls; one window each way held such a request 7.75 seconds at the floor
 // (ADR-0161).
+//
+// # The consumers a node makes for itself
+//
+// A consumer that its maker alone reads, a listing's or a watch's, says in its
+// name what it is for, and which process of which node made it
+// ([API.OwnConsumer]), as [API.For] told the client it was made through. So a
+// node's next process can have the broker remove what one that was killed
+// left behind ([ClearLeft]), which the broker may never do by itself
+// (ADR-3656).
 package jsapi
 
 import (
@@ -134,13 +149,15 @@ var ErrUnnamed = errors.New("jsapi: no JetStream API was named — a connection 
 type API struct {
 	domain string
 	named  bool
+	// owner is whose consumers a client of it names its own ([API.For]).
+	owner owner
 }
 
 // Embedded is the API of the engine's own embedded fleet: its domain.
 func Embedded() API { return API{domain: Domain, named: true} }
 
-// Account is the API of the connection account's own JetStream — an
-// external cluster the engine dials.
+// Account is the API of the connection account's own JetStream: an external
+// cluster the engine dials, or the fleet's own that it is a guest of.
 func Account() API { return API{named: true} }
 
 // Named reports whether this API was chosen.
@@ -184,6 +201,36 @@ const RequestTerm = 5 * time.Second
 // term, never a lease's heartbeat (the package doc, "A window across a link").
 const WindowCrossing = RequestTerm - jsprovision.ReadTerm
 
+// Across is t for requests that cross a link: a consumer its maker alone reads
+// ([jsprovision.MakeOwn]) is taken for lost only after [RequestTerm], inside
+// which its reply crosses behind all the link's window holds out
+// ([WindowCrossing]).
+func Across(t jsprovision.Timing) jsprovision.Timing {
+	t.OwnTerm = max(t.OwnTerm, RequestTerm)
+	return t
+}
+
+// Renewing is nc as a read's timing watches it ([jsprovision.Timing.On]): by how
+// often the client made it anew after a drop, and, where the server it dials in
+// process counts one, the link behind that server too (a leaf's, which drops with
+// nc still up). Nil for no connection, whose reads hear of none.
+func Renewing(nc *nats.Conn) jsprovision.Renewals {
+	if nc == nil {
+		return nil
+	}
+	return renewing{nc}
+}
+
+type renewing struct{ nc *nats.Conn }
+
+func (r renewing) Renewals() uint64 {
+	n := r.nc.Stats().Reconnects
+	if behind, ok := r.nc.Opts.InProcessServer.(jsprovision.Renewals); ok {
+		n += behind.Renewals()
+	}
+	return n
+}
+
 // Client is a JetStream client over nc that speaks this API, its every
 // request held to [RequestTerm] where its caller set no deadline.
 func (a API) Client(nc *nats.Conn) (jetstream.JetStream, error) {
@@ -192,11 +239,31 @@ func (a API) Client(nc *nats.Conn) (jetstream.JetStream, error) {
 		return nil, ErrUnnamed
 	case nc == nil:
 		return nil, errors.New("jsapi: a NATS connection is required")
-	case a.domain == "":
-		return jetstream.New(nc, jetstream.WithDefaultTimeout(RequestTerm))
 	}
-	return jetstream.NewWithDomain(nc, a.domain, jetstream.WithDefaultTimeout(RequestTerm))
+	var js jetstream.JetStream
+	var err error
+	if term := jetstream.WithDefaultTimeout(RequestTerm); a.domain == "" {
+		js, err = jetstream.New(nc, term)
+	} else {
+		js, err = jetstream.NewWithDomain(nc, a.domain, term)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return client{JetStream: js, api: a}, nil
 }
+
+// client is a client as [API.Client] builds it, which says which API it speaks and for whom ([Of]).
+type client struct {
+	jetstream.JetStream
+	api API
+}
+
+func (c client) API() (API, error) { return c.api, nil }
+
+// speaker is a client that says which API it speaks and for whom: one [API.Client] built, or one
+// around it.
+type speaker interface{ API() (API, error) }
 
 // Push is the client's legacy JetStream context over nc in this API, the one
 // a push consumer is subscribed through (the jetstream package has none), its

@@ -44,7 +44,10 @@ func parseSuiteRequest(t *testing.T, path string) (Request, []byte) {
 	if len(parts) != 3 {
 		t.Fatalf("%s: bad request line %q", path, sc.Text())
 	}
-	target, _ := url.Parse(parts[1])
+	target, err := url.ParseRequestURI(parts[1]) // which reads `//example` as a path
+	if err != nil {
+		t.Fatalf("%s: %v", path, err)
+	}
 	q, err := url.ParseQuery(target.RawQuery)
 	if err != nil {
 		t.Fatalf("%s: %v", path, err)
@@ -65,9 +68,10 @@ func parseSuiteRequest(t *testing.T, path string) (Request, []byte) {
 	return r, []byte(body)
 }
 
-// AWS'S PUBLISHED SIGNATURE VERSION 4 TEST SUITE, every vector that needs no
-// path normalization (the copy botocore ships, Apache 2.0, with AWS's NOTICE
-// and LICENSE in testdata). A signer that agrees only with itself certifies nothing.
+// AWS'S PUBLISHED SIGNATURE VERSION 4 TEST SUITE (the copy botocore ships, Apache 2.0,
+// with AWS's NOTICE and LICENSE in testdata), without the vectors whose path no caller
+// sends: one with dots to resolve, or not escaped. A signer that agrees only with itself
+// certifies nothing.
 func TestAWSSignatureV4TestSuite(t *testing.T) {
 	t.Parallel()
 	entries, err := os.ReadDir("testdata/aws4_testsuite")
@@ -77,7 +81,7 @@ func TestAWSSignatureV4TestSuite(t *testing.T) {
 			dirs = append(dirs, filepath.Join("testdata/aws4_testsuite", e.Name()))
 		}
 	}
-	if err != nil || len(dirs) < 20 {
+	if err != nil || len(dirs) < 22 {
 		t.Fatalf("expected the suite's vectors in testdata, found %d (%v)", len(dirs), err)
 	}
 	for _, dir := range dirs {
@@ -128,6 +132,45 @@ func TestReferenceSignatures(t *testing.T) {
 	if got, want := Sign(s3, creds, "us-east-2", "s3", suiteTime),
 		"AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-2/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date;x-amz-security-token, Signature=6ce228866c4afbae965e31edf9554d7e34b1fadf4af3cdfa1601552ec51ab669"; got != want {
 		t.Errorf("S3 with a token\n got %s\nwant %s", got, want)
+	}
+}
+
+// S3'S FOUR WORKED EXAMPLES, from its own guide to the header: a path is escaped
+// once, a subresource is a parameter with no value, and the body's hash is sent.
+func TestS3SignsItsGuidesExamples(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2013, 5, 24, 0, 0, 0, 0, time.UTC)
+	creds := Credentials{AccessKeyID: "AKIAIOSFODNN7EXAMPLE", SecretAccessKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"}
+	for _, c := range []struct {
+		name, method, address, body string
+		header                      http.Header
+		want                        string
+	}{
+		{"GET Object", "GET", "/test.txt", "", http.Header{"Range": {"bytes=0-9"}},
+			"f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41"},
+		{"PUT Object", "PUT", "/test$file.text", "Welcome to Amazon S3.",
+			http.Header{"Date": {"Fri, 24 May 2013 00:00:00 GMT"}, "X-Amz-Storage-Class": {"REDUCED_REDUNDANCY"}},
+			"98ad721746da40c64f1a55b78f14c238d841ea1380cd77a1b5971af0ece108bd"},
+		{"GET Bucket Lifecycle", "GET", "?lifecycle", "", http.Header{},
+			"fea454ca298b7da1c68078a5d1bdbfbbe0d65c699e0f91ac7a200a0136783543"},
+		{"Get Bucket (List Objects)", "GET", "?max-keys=2&prefix=J", "", http.Header{},
+			"34b48302e7b5fa45bde8084f4b7868a86f0a534bc59db6670ed5711ef69dc6f7"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			u, err := url.Parse("https://examplebucket.s3.amazonaws.com" + c.address)
+			if err != nil {
+				t.Fatal(err)
+			}
+			hash := PayloadHash([]byte(c.body))
+			c.header.Set("X-Amz-Date", at.Format(DateFormat))
+			c.header.Set("X-Amz-Content-Sha256", hash)
+			got := Sign(Request{Method: c.method, Host: u.Host, RawPath: WirePath(u, true), Query: u.Query(), Header: c.header,
+				PayloadHash: hash, S3: true}, creds, "us-east-1", "s3", at)
+			if _, signature, _ := strings.Cut(got, "Signature="); signature != c.want {
+				t.Errorf("signed as\n%s\nwhere the guide has %s", got, c.want)
+			}
+		})
 	}
 }
 
@@ -193,7 +236,7 @@ func TestSignX509RSAAndECDSA(t *testing.T) {
 			r := Request{Method: "POST", Host: "rolesanywhere.us-east-1.amazonaws.com", Path: "/sessions",
 				Header:      http.Header{"Content-Type": {"application/json"}, "X-Amz-Date": {at.Format(DateFormat)}, HeaderX509: {X509Header(cert)}},
 				PayloadHash: PayloadHash([]byte(`{"durationSeconds":3600}`))}
-			auth, err := SignX509(r, cert, tc.key, "us-east-1", at)
+			auth, err := SignX509(r, cert, tc.key, "us-east-1", "rolesanywhere", at)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -225,15 +268,15 @@ func TestSignX509Refusals(t *testing.T) {
 	other, _ := rsa.GenerateKey(rand.Reader, 2048)
 	cert := selfSigned(t, ecKey, big.NewInt(7))
 	r := Request{Method: "POST", Host: "h", Path: "/sessions", Header: http.Header{"X-Amz-Date": {"20211103T120000Z"}}}
-	if _, err := SignX509(r, cert, ecKey, "us-east-1", time.Now()); err == nil {
+	if _, err := SignX509(r, cert, ecKey, "us-east-1", "rolesanywhere", time.Now()); err == nil {
 		t.Error("signed without X-Amz-X509")
 	}
 	r.Header.Set(HeaderX509, X509Header(cert))
-	if _, err := SignX509(r, cert, other, "us-east-1", time.Now()); err == nil {
+	if _, err := SignX509(r, cert, other, "us-east-1", "rolesanywhere", time.Now()); err == nil {
 		t.Error("signed with a key of another type than the certificate's")
 	}
 	_, edKey, _ := ed25519.GenerateKey(rand.Reader)
-	if _, err := SignX509(r, cert, edKey, "us-east-1", time.Now()); err == nil {
+	if _, err := SignX509(r, cert, edKey, "us-east-1", "rolesanywhere", time.Now()); err == nil {
 		t.Error("signed with an Ed25519 key")
 	}
 }
@@ -243,13 +286,71 @@ func TestEncodingRules(t *testing.T) {
 	if got := EncodeURI("a b/c~-_.ሴ=", false); got != "a%20b%2Fc~-_.%E1%88%B4%3D" {
 		t.Errorf("EncodeURI %q", got)
 	}
-	if got := canonicalURI("/a b", false); got != "/a%2520b" {
+	if got := canonicalURI(Request{Path: "/a b"}); got != "/a%2520b" {
 		t.Errorf("non-S3 paths are escaped twice, got %q", got)
 	}
-	if got := canonicalURI("/a b", true); got != "/a%20b" {
+	if got := canonicalURI(Request{Path: "/a b", S3: true}); got != "/a%20b" {
 		t.Errorf("S3 paths are escaped once, got %q", got)
+	}
+	if got := canonicalURI(Request{Path: "/a//b", S3: true}); got != "/a//b" {
+		t.Errorf("a key of S3's may hold empty parts, got %q", got)
 	}
 	if got := CanonicalQuery(url.Values{"b": {"2", "1"}, "A": {"x"}}); got != "A=x&b=1&b=2" {
 		t.Errorf("CanonicalQuery %q", got)
+	}
+}
+
+// A HEADER IS SIGNED AS IT IS SENT, but for the spaces that either end may drop: one that
+// is no plain space, such as a file's name may hold, is a character like any other.
+func TestOnlySpacesAreDroppedFromAHeader(t *testing.T) {
+	t.Parallel()
+	for value, want := range map[string]string{"  a   b\t c\t": "a b\t c", "Q4\u00a0\u00a0plan": "Q4\u00a0\u00a0plan", "": ""} {
+		if got, _ := CanonicalRequest(Request{Header: http.Header{"X-Name": {value}}}); !strings.Contains(got, "\nx-name:"+want+"\n") {
+			t.Errorf("%q is signed as\n%s\nwant %q", value, got, want)
+		}
+	}
+}
+
+// PARAMETERS STAND IN THE ORDER OF THEIR ESCAPED NAMES, THEN VALUES. Neither the plain
+// text's order nor that of whole pairs is the same: `/` sorts after `-` and its `%2F`
+// before, and `a-=1` comes before `a=1`.
+func TestAQueryIsSortedAsItIsEscaped(t *testing.T) {
+	t.Parallel()
+	for want, q := range map[string]url.Values{
+		"k%2F=1&k-=1":    {"k-": {"1"}, "k/": {"1"}},
+		"k=v%2F&k=v-":    {"k": {"v-", "v/"}},
+		"a=1&a-=1":       {"a-": {"1"}, "a": {"1"}},
+		"list-type=2&q=": {"q": {""}, "list-type": {"2"}},
+		"q=a%20b%2Bc~":   {"q": {"a b+c~"}},
+	} {
+		if got := CanonicalQuery(q); got != want {
+			t.Errorf("%v is written %q, want %q", q, got, want)
+		}
+	}
+}
+
+// A SLASH INSIDE A PART OF A PATH IS NONE BETWEEN TWO, so it goes out escaped and is
+// signed escaped again. S3 has one slash only. Whatever else a path holds goes out as the
+// canonical request escapes it, however the address wrote it.
+func TestAPathIsSentAsItIsSigned(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		address, sent, signed string
+		s3                    bool
+	}{
+		{"https://example.com/a%2Fb/c!d%20e", "/a%2Fb/c%21d%20e", "/a%252Fb/c%2521d%2520e", false},
+		{"https://example.com/a%2Fb/c!d%20e", "/a/b/c%21d%20e", "/a/b/c%21d%20e", true},
+		{"https://example.com/a//b/", "/a//b/", "/a/b/", false},
+		{"https://example.com", "/", "/", false},
+		{"https://example.com?acl", "/", "/", true},
+	} {
+		u, err := url.Parse(c.address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sent := WirePath(u, c.s3)
+		if got := canonicalURI(Request{RawPath: sent, S3: c.s3}); sent != c.sent || got != c.signed {
+			t.Errorf("%s (S3 %t) goes out as %q and is signed as %q, want %q and %q", c.address, c.s3, sent, got, c.sent, c.signed)
+		}
 	}
 }

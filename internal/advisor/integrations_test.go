@@ -20,11 +20,11 @@ func reconciled(kind integration.Kind, findings ...integration.Finding) integrat
 func TestAnIntegrationFindingIsTheOwnersOnlyWhereItsVerdictSaysSo(t *testing.T) {
 	t.Parallel()
 	got := advisor.FromIntegrations([]integration.State{
-		reconciled(integration.KindDatadog, integration.Finding{Kind: integration.FindingCredentialRejected,
+		reconciled(integration.KindJira, integration.Finding{Kind: integration.FindingCredentialRejected,
 			Detail: "The key pair was refused.", Remedy: "Replace the credential."}),
-		reconciled(integration.KindGitHub,
-			integration.Finding{Kind: integration.FindingApprovalRequired, Title: "GitHub is waiting for you",
-				ActionURL: "https://github.com/settings/installations/1"},
+		reconciled(integration.KindSlack,
+			integration.Finding{Kind: integration.FindingApprovalRequired, Title: "Slack is waiting for you",
+				ActionURL: "https://acme.slack.com/admin/apps"},
 			integration.Finding{Kind: integration.FindingIngressBlocked, Detail: "No public address."},
 			integration.Finding{Kind: integration.FindingIdentityMissing}),
 	})
@@ -50,15 +50,15 @@ func TestAnIntegrationFindingIsTheOwnersOnlyWhereItsVerdictSaysSo(t *testing.T) 
 			t.Errorf("%s carries no title or fix sentence, or the wrong source: %+v", f.Class, f)
 		}
 		if f.Class == "integration.approval_required" &&
-			(f.Fix.URL != "https://github.com/settings/installations/1" || f.Subject.Name != "GitHub") {
-			t.Errorf("approval finding = %+v, want GitHub's approval page", f)
+			(f.Fix.URL != "https://acme.slack.com/admin/apps" || f.Subject.Name != "Slack") {
+			t.Errorf("approval finding = %+v, want Slack's approval page", f)
 		}
 	}
 }
 
 func TestADisconnectingIntegrationIsNotAdvisedAbout(t *testing.T) {
 	t.Parallel()
-	state := reconciled(integration.KindExpo, integration.Finding{Kind: integration.FindingCredentialRejected})
+	state := reconciled(integration.KindGoogleAnalytics, integration.Finding{Kind: integration.FindingCredentialRejected})
 	state.Disconnecting = true
 	if got := advisor.FromIntegrations([]integration.State{state}); len(got) != 0 {
 		t.Errorf("findings = %+v, want none for a surface being removed", got)
@@ -91,7 +91,7 @@ func TestAnswerNamesTheIntegrationsItCouldNotRead(t *testing.T) {
 // class in Outcomes, and an arm below fails.
 func TestIntegrationFindingsNotInHandLeaveTheIntegrationsUnread(t *testing.T) {
 	t.Parallel()
-	unread := reconciled(integration.KindDatadog)
+	unread := reconciled(integration.KindJira)
 	unread.FindingsUnread = true
 	a := advisor.Read(advisor.Inputs{Company: liveShape(t), Revision: "r1", Integrations: []integration.State{unread}})
 	if !slices.Equal(a.Unread, []string{advisor.UnreadIntegrations}) {
@@ -107,10 +107,10 @@ func TestIntegrationFindingsNotInHandLeaveTheIntegrationsUnread(t *testing.T) {
 		{1, 0, "1 more finding than", advisor.Cut{Unowed: true}},
 		{1, 1, "1 more finding than", advisor.Cut{Owed: true}},
 	} {
-		cut := reconciled(integration.KindExpo, integration.Finding{Kind: integration.FindingGrantShort, Subject: "sre"})
+		cut := reconciled(integration.KindGoogleAnalytics, integration.Finding{Kind: integration.FindingGrantShort, Subject: "sre"})
 		cut.FindingsRecord.Omitted, cut.FindingsRecord.OwedOmitted = c.omitted, c.owed
 		a = advisor.Read(advisor.Inputs{Company: liveShape(t), Revision: "r1", Integrations: []integration.State{cut}})
-		c.want.Path = advisor.IntegrationPath(integration.KindExpo)
+		c.want.Path = advisor.IntegrationPath(integration.KindGoogleAnalytics)
 		if len(a.Unread) != 0 || !slices.Equal(a.Partial, []advisor.Cut{c.want}) {
 			t.Errorf("%d cut, %d owed: unread %v, partial %+v; want none unread and %+v", c.omitted, c.owed,
 				a.Unread, a.Partial, c.want)
@@ -121,7 +121,7 @@ func TestIntegrationFindingsNotInHandLeaveTheIntegrationsUnread(t *testing.T) {
 				said = o.Reason
 			}
 		}
-		if !strings.Contains(said, advisor.SurfaceName(integration.KindExpo)+"'s last pass found "+c.said) ||
+		if !strings.Contains(said, advisor.SurfaceName(integration.KindGoogleAnalytics)+"'s last pass found "+c.said) ||
 			!strings.HasSuffix(said, ", so its open findings the record may have left out stay open until a "+
 				"pass keeps them.") {
 			t.Errorf("%d cut: the run's outcomes say %q, want a silence saying %q of its record", c.omitted, said,
@@ -129,31 +129,31 @@ func TestIntegrationFindingsNotInHandLeaveTheIntegrationsUnread(t *testing.T) {
 		}
 	}
 
-	expo := reconciled(integration.KindExpo)
-	expo.FindingsRecord.Omitted = 3
+	analytics := reconciled(integration.KindGoogleAnalytics)
+	analytics.FindingsRecord.Omitted = 3
 	slack := reconciled(integration.KindSlack)
 	slack.FindingsRecord.Omitted = 1
 	a = advisor.Read(advisor.Inputs{Company: liveShape(t), Revision: "r1",
-		Integrations: []integration.State{expo, slack}})
-	want := "Expo's last pass found 3 more findings than its record keeps; Slack's last pass found 1 more " +
-		"finding than its record keeps, so the open findings their records may have left out stay open until a " +
-		"pass keeps them."
+		Integrations: []integration.State{analytics, slack}})
+	want := "Google Analytics's last pass found 3 more findings than its record keeps; Slack's last pass found 1 " +
+		"more finding than its record keeps, so the open findings their records may have left out stay open " +
+		"until a pass keeps them."
 	if len(a.Silent) != 1 || a.Silent[0].Reason != want {
 		t.Errorf("two cut surfaces are said as %+v, want %q", a.Silent, want)
 	}
 }
 
-// cutReading is what Reconcile does of stored on a run that read GitHub's cut
-// record, whose drop counts are omitted and owed, beside Datadog's empty one:
+// cutReading is what Reconcile does of stored on a run that read Slack's cut
+// record, whose drop counts are omitted and owed, beside Jira's empty one:
 // the keys it resolved, and the paths it opened.
 func cutReading(t *testing.T, stored []advisor.Stored, omitted, owed int) (resolved map[string]bool,
 	opened map[string]bool) {
 
 	t.Helper()
-	cut := reconciled(integration.KindGitHub, integration.Finding{Kind: integration.FindingGrantShort, Subject: "cto"})
+	cut := reconciled(integration.KindSlack, integration.Finding{Kind: integration.FindingGrantShort, Subject: "cto"})
 	cut.FindingsRecord.Omitted, cut.FindingsRecord.OwedOmitted = omitted, owed
 	a := advisor.Read(advisor.Inputs{Company: liveShape(t), Revision: "r1", Integrations: []integration.State{
-		cut, reconciled(integration.KindDatadog)}})
+		cut, reconciled(integration.KindJira)}})
 	var obs []advisor.Observation
 	for _, f := range a.Findings {
 		if f.Area == advisor.AreaIntegrations {
@@ -174,12 +174,12 @@ func cutReading(t *testing.T, stored []advisor.Stored, omitted, owed int) (resol
 	return resolved, opened
 }
 
-// A CUT RECORD HOLDS OPEN ONLY WHAT IT MAY HAVE DROPPED. GitHub's record
+// A CUT RECORD HOLDS OPEN ONLY WHAT IT MAY HAVE DROPPED. Slack's record
 // dropped findings: what it carries opens; of its stored findings it no longer
 // carries, one a person owes stays open only where the record dropped one a
 // person owes, and one nobody owes only where it dropped one nobody owes;
 // an inbound silence and a stale atlas source on the same path, which no
-// record carries, resolve when cleared, as does Datadog's.
+// record carries, resolve when cleared, as does Jira's.
 //
 // Mutation: hold every finding on a cut path whatever its source, hold one a
 // person owes where none was dropped, or hold none, and an arm below differs.
@@ -188,20 +188,20 @@ func TestACutSurfaceHoldsOnlyItsOwnFindingsOpen(t *testing.T) {
 	only := func(state integration.State) advisor.Finding {
 		return advisor.FromIntegrations([]integration.State{state})[0]
 	}
-	path := advisor.IntegrationPath(integration.KindGitHub)
-	owed := only(reconciled(integration.KindGitHub,
+	path := advisor.IntegrationPath(integration.KindSlack)
+	owed := only(reconciled(integration.KindSlack,
 		integration.Finding{Kind: integration.FindingApprovalRequired, Subject: "sre"}))
-	unowed := only(reconciled(integration.KindGitHub,
+	unowed := only(reconciled(integration.KindSlack,
 		integration.Finding{Kind: integration.FindingGrantPending, Subject: "pm"}))
 	silent := advisor.Finding{Class: advisor.ClassInboundSilent, Severity: advisor.SeverityCosts,
 		Actor: advisor.ActorOwner, Source: advisor.SourceEvidence, Area: advisor.AreaIntegrations,
-		Subject: advisor.Subject{Kind: advisor.SubjectIntegration, Name: "GitHub"}, Path: path,
+		Subject: advisor.Subject{Kind: advisor.SubjectIntegration, Name: "Slack"}, Path: path,
 		Evidence: []advisor.Fact{}, Fix: advisor.Fix{Kind: advisor.FixExternalStep, Options: []advisor.Option{}}}
 	stale := advisor.Finding{Class: advisor.ClassAtlasSourceStale, Severity: advisor.SeverityCosts,
 		Actor: advisor.ActorOwner, Source: advisor.SourceAtlas, Area: advisor.AreaAtlas,
-		Subject: advisor.Subject{Kind: advisor.SubjectIntegration, Name: "GitHub"}, Path: path,
+		Subject: advisor.Subject{Kind: advisor.SubjectIntegration, Name: "Slack"}, Path: path,
 		Evidence: []advisor.Fact{}, Fix: advisor.Fix{Kind: advisor.FixNone, Options: []advisor.Option{}}}
-	cleared := only(reconciled(integration.KindDatadog,
+	cleared := only(reconciled(integration.KindJira,
 		integration.Finding{Kind: integration.FindingCredentialRejected}))
 	all := []advisor.Finding{owed, unowed, silent, stale, cleared}
 	for _, c := range []struct {
@@ -219,7 +219,7 @@ func TestACutSurfaceHoldsOnlyItsOwnFindingsOpen(t *testing.T) {
 		}
 		resolved, opened := cutReading(t, stored, c.omitted, c.owed)
 		if !opened[path] {
-			t.Errorf("%d cut, %d owed: GitHub's carried finding did not open (opened %v)", c.omitted, c.owed, opened)
+			t.Errorf("%d cut, %d owed: Slack's carried finding did not open (opened %v)", c.omitted, c.owed, opened)
 		}
 		for _, f := range all {
 			if want := !slices.ContainsFunc(c.held, func(h advisor.Finding) bool {
@@ -233,7 +233,7 @@ func TestACutSurfaceHoldsOnlyItsOwnFindingsOpen(t *testing.T) {
 	}
 }
 
-// A FINDING KEPT WITHOUT ITS WORDS KEEPS THE ONES IT HAD. GitHub's record cut
+// A FINDING KEPT WITHOUT ITS WORDS KEEPS THE ONES IT HAD. Slack's record cut
 // the words of an open finding a person owes, read as a run reads it (its
 // headline drawn from its title): the run records no revise and no refresh,
 // and the finding keeps its headline, title, why, remedy and link; once the
@@ -244,7 +244,7 @@ func TestACutSurfaceHoldsOnlyItsOwnFindingsOpen(t *testing.T) {
 func TestAFindingKeptWithoutItsWordsKeepsTheOnesItHad(t *testing.T) {
 	t.Parallel()
 	read := func(f integration.Finding, wordsOmitted int) advisor.Observation {
-		state := reconciled(integration.KindGitHub, f)
+		state := reconciled(integration.KindSlack, f)
 		state.FindingsRecord.WordsOmitted = wordsOmitted
 		for _, found := range advisor.Read(advisor.Inputs{Company: liveShape(t), Revision: "r1",
 			Integrations: []integration.State{state}}).Findings {
@@ -276,7 +276,7 @@ func TestAFindingKeptWithoutItsWordsKeepsTheOnesItHad(t *testing.T) {
 	}
 }
 
-// A RE-CHECK OF A FINDING A CUT RECORD MAY HAVE DROPPED SAYS NOTHING. GitHub's
+// A RE-CHECK OF A FINDING A CUT RECORD MAY HAVE DROPPED SAYS NOTHING. Slack's
 // record dropped a finding nobody owes: a re-check of the open one the record
 // no longer carries can neither send nor resolve it, while one it carries
 // holds.
@@ -287,12 +287,12 @@ func TestARecheckOfAFindingACutRecordMayHaveDroppedConcludesNothing(t *testing.T
 	only := func(state integration.State) advisor.Finding {
 		return advisor.FromIntegrations([]integration.State{state})[0]
 	}
-	dropped := storedAs(t, observed(only(reconciled(integration.KindGitHub,
+	dropped := storedAs(t, observed(only(reconciled(integration.KindSlack,
 		integration.Finding{Kind: integration.FindingGrantPending, Subject: "pm"}))), advisor.StateOpen)
-	carried := only(reconciled(integration.KindGitHub,
+	carried := only(reconciled(integration.KindSlack,
 		integration.Finding{Kind: integration.FindingGrantPending, Subject: "cto"}))
 	r := advisor.Reading{At: at, Groups: []advisor.Group{advisor.GroupSetup},
-		Cuts: []advisor.Cut{{Path: advisor.IntegrationPath(integration.KindGitHub), Unowed: true}}}
+		Cuts: []advisor.Cut{{Path: advisor.IntegrationPath(integration.KindSlack), Unowed: true}}}
 	if _, _, err := advisor.Recheck(dropped, []advisor.Observation{observed(carried)}, r); !errors.Is(err,
 		advisor.ErrUnconcluded) {
 		t.Errorf("a re-check of a finding the record may have dropped: %v, want %v", err, advisor.ErrUnconcluded)
@@ -307,7 +307,7 @@ func TestARecheckOfAFindingACutRecordMayHaveDroppedConcludesNothing(t *testing.T
 func TestABlockingIntegrationLeadsTheAnswer(t *testing.T) {
 	t.Parallel()
 	a := advisor.Read(advisor.Inputs{Company: liveShape(t), Revision: "r1",
-		Integrations: []integration.State{reconciled(integration.KindDatadog,
+		Integrations: []integration.State{reconciled(integration.KindJira,
 			integration.Finding{Kind: integration.FindingCredentialMissing})}})
 	if a.Findings[0].Class != "integration.credential_missing" {
 		t.Errorf("first finding = %s, want the blocking integration ahead of every cost", a.Findings[0].Class)
@@ -324,12 +324,12 @@ func TestTwoFindingsOfOneKindOnASurfaceSayWhich(t *testing.T) {
 		{Kind: integration.FindingIdentityFailed, Subject: "pm", Detail: "Refused."},
 		{Kind: integration.FindingIdentityFailed, Subject: "sre", Detail: "Refused."},
 	}
-	got := advisor.FromIntegrations([]integration.State{reconciled(integration.KindDatadog, findings...)})
+	got := advisor.FromIntegrations([]integration.State{reconciled(integration.KindJira, findings...)})
 	if len(got) != 2 || got[0].Title == got[1].Title {
 		t.Fatalf("findings = %+v, want two with titles that differ", got)
 	}
 	for i, who := range []string{"pm", "sre"} {
-		if want := "Datadog: " + findings[i].Label() + "."; got[i].Title != want ||
+		if want := "Jira: " + findings[i].Label() + "."; got[i].Title != want ||
 			!strings.HasSuffix(findings[i].Label(), "for "+who) {
 			t.Errorf("title %q, want %q naming %s", got[i].Title, want, who)
 		}

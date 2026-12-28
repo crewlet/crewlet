@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/iamapi"
 	"github.com/crewlet/crewlet/internal/api/llmapi"
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
+	"github.com/crewlet/crewlet/internal/api/modulesapi"
 	"github.com/crewlet/crewlet/internal/api/operator"
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/api/secretsapi"
@@ -63,8 +64,8 @@ func everySurfaceApp(t *testing.T) *api.App {
 	}
 	opts := api.Options{
 		Config: &configapi.Service{}, Secrets: &secretsapi.Service{}, Setup: &setupapi.Service{},
-		Models: &llmapi.Service{},
-		IAM:    &iamapi.Service{}, Work: &workapi.Service{}, Artifacts: &artifactsapi.Service{},
+		Models: &llmapi.Service{}, Modules: &modulesapi.Service{},
+		IAM: &iamapi.Service{}, Work: &workapi.Service{}, Artifacts: &artifactsapi.Service{},
 		ArtifactData: &artifactdataapi.Service{},
 		Datasets: &api.DatasetsSource{Boards: &artifactsapi.Service{},
 			Data: boardData{mu: &sync.Mutex{}, deals: &[]float64{}}},

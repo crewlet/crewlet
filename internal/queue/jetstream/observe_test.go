@@ -164,31 +164,37 @@ func TestASafetyFieldMismatchRefusesToRun(t *testing.T) {
 	}
 }
 
-// AN R3-CONFIGURED NODE AGAINST AN R1 STREAM REFUSES: an acknowledged publish
-// there proves fewer copies than stream.replicas promises. The other direction
-// (more durability than asked) starts normally.
-func TestR3ConfiguredAgainstAnR1StreamRefusesDurably(t *testing.T) {
+// WHAT THE WHOLE FLEET HAS ONE VALUE OF REFUSES NO NODE that starts, whatever its own file says: in how many copies a
+// stream is kept, and how long the company's events are. The fleet changes both while its nodes run, so one may start in the
+// middle, or be the one whose copy is still missing. Any other age is a stream's own, and stays a reason to refuse.
+//
+// Mutations: refuse a stream kept in fewer copies than this node would make it with; hold the events' age to this node's;
+// let another stream's age go too.
+func TestWhatTheFleetHasOneValueOfRefusesNoNode(t *testing.T) {
 	t.Parallel()
 	q := domainQueue(t, probeDomain())
-	live, err := q.js.Stream(t.Context(), probeDomain().Name)
-	if err != nil {
-		t.Fatalf("read: %v", err)
+	live := func(name string) jetstream.Stream {
+		t.Helper()
+		s, err := q.js.Stream(t.Context(), name)
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		return s
 	}
-
-	wantThree := live.CachedInfo().Config
-	wantThree.Replicas = 3
-	err = q.observeStream(probeDomain().spec(), wantThree, live)
-	if err == nil {
-		t.Fatal("a node configured for 3 replicas accepted a 1-replica stream")
+	log := live(probeDomain().Name)
+	want := log.CachedInfo().Config
+	want.Replicas = 3
+	if err := q.observeStream(probeDomain().spec(), want, log); err != nil {
+		t.Errorf("a node whose file says three copies refuses a stream of one: %v", err)
 	}
-	if !strings.Contains(err.Error(), "replicated") {
-		t.Errorf("refusal = %q, want it to say what is replicated how far", err)
-	}
-
-	wantOne := live.CachedInfo().Config
-	wantOne.Replicas = 1
-	if err := q.observeStream(probeDomain().spec(), wantOne, live); err != nil {
-		t.Errorf("a node configured for 1 replica refused a 1-replica stream: %v", err)
+	for _, spec := range engineStreams(48 * time.Hour) {
+		s := live(spec.name)
+		want := s.CachedInfo().Config
+		want.MaxAge = 48 * time.Hour
+		if err := q.observeStream(spec, want, s); (err == nil) != agesWithEvents(spec.name) {
+			t.Errorf("a node whose file says another age for %s: %v, want it refused but where the company's "+
+				"events are kept", spec.name, err)
+		}
 	}
 }
 

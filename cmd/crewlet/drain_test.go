@@ -6,7 +6,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
-	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,10 +26,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/engineparent"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
-	"github.com/crewlet/crewlet/internal/whsec"
 )
 
 // A SIGNALLED NODE DRAINS WITH ITS PROBES UP.
@@ -43,10 +43,14 @@ import (
 //
 // The model holds the turn in flight, answering only when the parent says so,
 // which makes the drain observable. It is a real turn on the real path: a signed
-// GitLab delivery through to [heldHarness], the call of the turn's reviewer.
+// Jira delivery through to [heldHarness], the call of the turn's reviewer.
 const (
 	drainProbeEnv     = "CREWLET_RUN_DRAIN_PROBE"
 	drainProbeArgsEnv = "CREWLET_RUN_DRAIN_PROBE_ARGS"
+
+	// caretakerProbeEnv has the child stand in for the node's engine instead
+	// ([runCaretaker]), and is what a parent process tells it of that one.
+	caretakerProbeEnv = "CREWLET_RUN_DRAIN_PROBE_CARETAKER"
 
 	// Distinctive, and specifically not 0, 1 or 2: a test binary that ran
 	// its tests exits 0 or 1 and a panic exits 2, so an exit code that
@@ -58,9 +62,8 @@ const (
 	// no token.
 	drainProbeToken = "drain-probe-token-long-enough"
 
-	// drainProbeSecret is a well-formed Standard-Webhooks key, the only
-	// shape the GitLab route verifies with.
-	drainProbeSecret = "whsec_ZHJhaW4tcHJvYmUtc2lnbmluZy1rZXktMzItYnl0ZXM="
+	// drainProbeSecret is what the delivery is signed with.
+	drainProbeSecret = "drain-probe-webhook-secret"
 
 	// drainProbeBudget is how long any one wait here gets: a node booted
 	// under the race detector on a machine running every other package.
@@ -146,7 +149,13 @@ func runDrainProbe() {
 		}
 		return bindTCP(ctx, addr)
 	}
-	if err := runEngine(args, os.Stderr, bind); err != nil {
+	if told := os.Getenv(caretakerProbeEnv); told != "" {
+		parent := &fakeParent{stopped: make(chan struct{})}
+		err := runCaretaker(args, strings.NewReader(told), os.Stderr, bind, parent, time.Hour)
+		fmt.Fprintf(os.Stderr, caretakerProbeEnds+"\n", err, len(parent.again), len(parent.stays))
+		os.Exit(drainProbeExit)
+	}
+	if err := runEngine(args, os.Stderr, bind, engineparent.Parent{}); err != nil {
 		fmt.Fprintln(os.Stderr, "probe: run:", err)
 		os.Exit(4)
 	}
@@ -205,17 +214,17 @@ providers:
 %s
 %s
 integrations:
-  gitlab:
-    enabled: true
+  jira:
     url: %s
-    signing_secret: %s
+    token: jira-org
+    webhook_secret: %s
 roles:
   - name: CEO
     handle: ceo
     llm: [held, coder]
     mcp_env:
-      gitlab:
-        GITLAB_TOKEN: glpat-ceo
+      jira:
+        JIRA_PERSONAL_TOKEN: jira-ceo
 turn_engine:
   max_iterations: 1
 `, model.entry("held", filepath.Join(dir, "llm")), unreachableCoder("coder", filepath.Join(dir, "coder")),
@@ -556,61 +565,61 @@ func unreachableCoder(key, stateDir string) string {
         binary: %q`, key, stateDir, filepath.Join(stateDir, "no-cli-here"))
 }
 
-// newAccountForge is a GitLab that answers the one thing the engine reads a
-// seat's credential for: whose account it is. That is what makes an issue
-// assigned to ceo-bot wake the seat holding that credential.
+// newAccountForge is a Jira that answers whose account a token is, the one thing the
+// engine reads a seat's credential for, and that nobody watches an issue. That is what
+// makes an issue assigned to ceo-bot wake the seat holding that credential.
 func newAccountForge(t *testing.T) *httptest.Server {
 	t.Helper()
+	accounts := map[string]string{"Bearer jira-org": "ops-bot", "Bearer jira-ceo": "ceo-bot"}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/v4/user" || r.Header.Get("PRIVATE-TOKEN") != "glpat-ceo" {
-			http.NotFound(w, r)
-			return
-		}
+		account := accounts[r.Header.Get("Authorization")]
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"username":"ceo-bot","id":9}`)
+		switch {
+		case account != "" && strings.HasSuffix(r.URL.Path, "/myself"):
+			_, _ = io.WriteString(w, `{"name":"`+account+`"}`)
+		case account != "" && strings.HasSuffix(r.URL.Path, "/watchers"):
+			_, _ = io.WriteString(w, `{"watchers":[]}`)
+		default:
+			http.NotFound(w, r)
+		}
 	}))
 	t.Cleanup(server.Close)
 	return server
 }
 
-// deliver posts one signed GitLab delivery assigning an issue to the seat,
-// and returns the status it got. Each id is a distinct delivery, so the
-// fleet's dedupe cannot be what answers the second one.
+// deliver posts one signed Jira delivery assigning an issue to the seat, and
+// returns the status it got. Each id is a distinct delivery, so the fleet's
+// dedupe cannot be what answers the second one.
 func deliver(t *testing.T, client *http.Client, base, id string) int {
 	t.Helper()
 	body, err := json.Marshal(map[string]any{
-		"object_kind": "issue",
-		"user":        map[string]any{"username": "human-dev"},
-		"project":     map[string]any{"id": 7, "path_with_namespace": "acme/api"},
-		"object_attributes": map[string]any{
-			"action": "open", "iid": 42, "title": "Fix the login redirect",
-			"description": "the redirect loops on staging",
-			"url":         "https://gitlab.example.com/acme/api/-/issues/42",
+		"webhookEvent": "jira:issue_updated",
+		"timestamp":    time.Now().UnixMilli(),
+		"user":         map[string]any{"name": "human-dev", "displayName": "A developer"},
+		"issue": map[string]any{
+			"id": "10042", "key": "ENG-42",
+			"fields": map[string]any{
+				"summary":     "Fix the login redirect",
+				"description": "the redirect loops on staging",
+				"project":     map[string]any{"key": "ENG", "name": "Engineering"},
+				"assignee":    map[string]any{"name": "ceo-bot", "displayName": "CEO"},
+			},
 		},
-		"assignees": []any{map[string]any{"username": "ceo-bot"}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	key, ok := whsec.Key(drainProbeSecret)
-	if !ok {
-		t.Fatal("the probe's signing secret is not a whsec key")
-	}
-	stamp := strconv.FormatInt(time.Now().Unix(), 10)
-	mac := hmac.New(sha256.New, key)
-	mac.Write([]byte(id + "." + stamp + "."))
+	mac := hmac.New(sha256.New, []byte(drainProbeSecret))
 	mac.Write(body)
 
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost,
-		base+"/webhooks/gitlab", bytes.NewReader(body))
+		base+"/webhooks/jira", bytes.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Gitlab-Event", "Issue Hook")
-	req.Header.Set("webhook-id", id)
-	req.Header.Set("webhook-timestamp", stamp)
-	req.Header.Set("webhook-signature", "v1,"+base64.StdEncoding.EncodeToString(mac.Sum(nil)))
+	req.Header.Set("X-Atlassian-Webhook-Identifier", id)
+	req.Header.Set("X-Hub-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
 	res, err := client.Do(req)
 	if err != nil {
 		t.Fatalf("delivering %s: %v", id, err)

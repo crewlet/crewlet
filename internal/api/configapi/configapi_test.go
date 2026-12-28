@@ -42,10 +42,7 @@ var pinned = time.Date(2026, 8, 23, 15, 0, 0, 0, time.UTC)
 // outcome names as holding the revision it stored.
 const thisNode = "core-1"
 
-// The webhook signing tokens the fixture company carries. Both are REAL
-// values in GitLab's own shape — whsec_ over standard base64 of a 32-byte
-// key — because config validation refuses anything else, so a fixture that
-// merely looked the part would never parse.
+// The webhook signing secrets the fixture company carries.
 const (
 	signingSecret        = "whsec_YS1maXh0dXJlLXNpZ25pbmcta2V5LW9mLTMyYnl0ZXM="
 	rotatedSigningSecret = "whsec_YS1yb3RhdGVkLXNpZ25pbmcta2V5LW9mLTMyYnl0ZXM="
@@ -53,9 +50,7 @@ const (
 
 // companyDoc is a company carrying one credential of each kind this surface
 // has to keep out of a response: a literal subscription token, a ${VAR}
-// reference that must survive an edit, and an integration secret. The
-// integration is GitLab because its signing secret has a SHAPE the validator
-// checks, which makes it the one whose redaction cannot be faked by a fixture.
+// reference that must survive an edit, and an integration secret.
 //
 // IT HAS NO ORG CHART: the cases written over it are about the settings
 // around one, and the seats and units have a fixture of their own (orgDoc, in
@@ -71,10 +66,11 @@ providers:
         token: sk-literal
         credential_bundle: "${ROTATED}"
 integrations:
-  gitlab:
+  google_cloud:
     enabled: true
-    url: https://gitlab.example.com
-    signing_secret: ` + signingSecret + `
+    provisioning:
+      identity_project: acme-crewlet-id
+      federation_key: ` + signingSecret + `
 `
 
 // surface is the service plus everything a test needs to look at.
@@ -774,7 +770,7 @@ func TestAMaskedDocumentCanBeSentBack(t *testing.T) {
 	if got := stored.Providers.LLM["zulu"].Auth.Token; got != "sk-literal" {
 		t.Errorf("token = %q, want the one the previous revision held", got)
 	}
-	if got := stored.Integrations.GitLab.SigningSecret; got != signingSecret {
+	if got := stored.Integrations.GoogleCloud.Provisioning.FederationKey; got != signingSecret {
 		t.Errorf("signing secret = %q", got)
 	}
 }
@@ -1597,7 +1593,8 @@ func TestTheDocumentReadCarriesAnEntityTag(t *testing.T) {
 		t.Fatalf("PUT with the tag the read gave = %d, want 201: %s",
 			put.Code, put.Body.String())
 	}
-	// The tag moved with the document, so the stale one is now refused.
+	// Once the document changes the tag moves, and the stale one is refused.
+	patchOnly(t, s, `{"mission": "somebody else's"}`, summaryHeader)
 	stale := s.do(t, http.MethodPut, "/config", s.activeDocument(t),
 		map[string]string{"X-Summary": "stale write", "If-Match": tag})
 	if stale.Code != http.StatusPreconditionFailed {
@@ -1917,7 +1914,7 @@ func TestAReloadIsHeldToTheRevisionItWasDecidedOn(t *testing.T) {
 		t.Fatalf("import = %d: %s", read.Code, read.Body)
 	}
 	base, _ := decode(t, read)["revision_id"].(string)
-	meanwhile := s.do(t, http.MethodPost, "/config/reload", "",
+	meanwhile := s.do(t, http.MethodPatch, "/config", `{"mission": "Changed in between"}`,
 		map[string]string{"X-Summary": "a write in between"})
 	if meanwhile.Code != http.StatusCreated {
 		t.Fatalf("the write in between = %d: %s", meanwhile.Code, meanwhile.Body)

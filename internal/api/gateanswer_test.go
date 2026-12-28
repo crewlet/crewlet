@@ -91,6 +91,10 @@ func gateAnswerScenarios() map[string]engine.GateResult {
 			Outcome: statelog.OutcomeApplied, Position: at}),
 		"pending": result(engine.DomainGate{
 			Outcome: statelog.OutcomePending, Position: at}),
+		"gives_up": result(engine.DomainGate{
+			Outcome: statelog.OutcomeApplied, Position: at, GivesUp: &statelog.HeldRecord{
+				StreamCreatedAt: time.Date(2026, 9, 1, 8, 0, 0, 0, time.UTC), Generation: 1, Seq: 4633,
+				StoredAt: time.Date(2026, 9, 21, 12, 0, 0, 0, time.UTC)}}),
 		"unknown": result(engine.DomainGate{Outcome: statelog.OutcomeUnknown}),
 		"unvouched": result(engine.DomainGate{Outcome: statelog.OutcomeUnknown,
 			Unvouched: true}),
@@ -106,10 +110,12 @@ func gateAnswerScenarios() map[string]engine.GateResult {
 // gateRefusalScenarios is every refusal the routes answer before anything is
 // written, wrapped the way the engine wraps them.
 func gateRefusalScenarios() map[string]error {
-	live := statelog.PermitEviction("node-4", []statelog.Presence{{NodeID: "node-4"}}, false)
+	live := statelog.PermitEviction("node-4", statelog.NodeSeen{Live: true}, false)
+	away := statelog.PermitEviction("node-4", statelog.NodeSeen{Away: "is drained"}, false)
 	return map[string]error{
-		"eviction_refused": fmt.Errorf("engine: evict node node-4: %w", live),
-		"not_publishing":   engine.NotPublishing("an eviction", statelog.ModeSeal),
+		"eviction_refused":      fmt.Errorf("engine: evict node node-4: %w", live),
+		"eviction_refused_away": fmt.Errorf("engine: evict node node-4: %w", away),
+		"not_publishing":        engine.NotPublishing("an eviction", statelog.ModeSeal),
 		"eviction_unjudged": &engine.GateUnjudged{Node: "node-4",
 			Err: errors.New("list the live nodes: coordination is unreachable")},
 		"readmission_unjudged": fmt.Errorf("engine: readmit node node-4: %w",
@@ -290,17 +296,18 @@ func TestTheGateAnswerOmitsWhatALogDidNotSay(t *testing.T) {
 
 // EVERY REFUSAL SAYS WHAT TO DO AS AN ACTION, AND FORCE WHERE FORCE IS THE WAY.
 //
-// A live node and an unreadable lease listing are the two evictions only force
-// gets past, and the dashboard could do neither: its dialog rendered a hint
+// A node that is live or away and one nothing can be read of are the evictions
+// only force gets past, and the dashboard could do neither: its dialog rendered a hint
 // telling the operator to pass -force, which a browser cannot. The action is
 // what a surface with no flags offers a control for.
 func TestEveryGateRefusalCarriesItsActions(t *testing.T) {
 	t.Parallel()
 	want := map[string][]statelog.GateAction{
-		"eviction_refused":    {statelog.GateWait, statelog.GateForce},
-		"eviction_unjudged":   {statelog.GateRetrySameOp, statelog.GateForce},
-		"readmission_refused": {statelog.GateWait},
-		"not_publishing":      {statelog.GateWait},
+		"eviction_refused":      {statelog.GateWait, statelog.GateForce},
+		"eviction_refused_away": {statelog.GateWait, statelog.GateForce},
+		"eviction_unjudged":     {statelog.GateRetrySameOp, statelog.GateForce},
+		"readmission_refused":   {statelog.GateWait},
+		"not_publishing":        {statelog.GateWait},
 		// WHATEVER A JUDGEMENT COULD NOT READ — a log's bound or the
 		// fleet's register — is asked again, here or through another node.
 		"readmission_unjudged":          {statelog.GateRetrySameOp, statelog.GateOtherNode},

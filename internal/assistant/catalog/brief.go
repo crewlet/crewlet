@@ -73,55 +73,42 @@ var brief = sync.OnceValues(func() (Tool, error) {
 		return chars(fmt.Sprintf("%s One line, at most %d characters.", description, max), max)
 	}
 	need := object([]string{"ref_kind", "ref_id", "do", "tone", "action"}, map[string]*schema{
-		"ref_kind": oneOf("The kind of the record this row is about.", kinds...),
-		"ref_id": text("The record's key, handle or id exactly as a read in this turn "+
-			"returned it: ENG-42, pm, a page's id, a chat room's id or its name with its "+
-			"# (#launch).", nameBytes),
-		"do": line("What the person has to do, as an instruction that starts with a verb "+
-			"and names the record: \"Answer ENG-42: hand it to the App Engineer?\".",
+		"ref_kind": oneOf("", kinds...),
+		"ref_id": text("The record's key, handle or id as your read gave it (ENG-42, pm), or a "+
+			"chat room's name with its # (#launch).", nameBytes),
+		"do": line("What to do: it starts with a verb and names the record (\"Answer ENG-42: "+
+			"hand it to the App Engineer?\").",
 			wire.BriefTextMaxRunes),
-		"why": line("Why now, in one fact: how old, or what it blocks.",
+		"why": line("Why now, in one fact.",
 			wire.BriefDetailMaxRunes),
-		"tone": oneOf("danger only for an agent that is stopped or whose last turn failed, "+
-			"or a task marked urgent; warning for everything else.", tones...),
-		"action": oneOf("open the record's screen, or ask a question in this conversation.",
+		"tone": oneOf("danger for an agent that is stopped or whose last turn failed, or an "+
+			"urgent task; else warning.", tones...),
+		"action": oneOf("open the record, or ask a question in this conversation.",
 			BriefActionOpen, BriefActionAsk),
-		"question": line("The question an ask action asks, in the person's words.",
+		"question": line("For ask: the question, in the person's words.",
 			wire.BriefQuestionMaxRunes),
 	})
 	point := object([]string{"say", "message_id"}, map[string]*schema{
-		"say": line("One point of what was said, in plain words, naming who said or "+
-			"decided it.", wire.BriefPointMaxRunes),
-		"message_id": text("The id of the message this point came from, exactly as a "+
-			"read in this turn returned it.", nameBytes),
+		"say":        line("One point of what was said, naming who said or decided it.", wire.BriefPointMaxRunes),
+		"message_id": text("The id of the message it came from.", nameBytes),
 	})
 	t := Tool{
 		Name: AnswerBriefTool, Kind: KindBrief, Tier: TierRead,
 		Phrase: "write the brief",
-		Description: fmt.Sprintf("Answer with the brief, once you have read what it needs. "+
-			"Call it exactly once; it is your whole answer, and you write nothing else. "+
-			"Every line is one line within its cap: about at most %d characters, a need's "+
-			"do at most %d and its why at most %d, context at most %d, a question at most "+
-			"%d, and a chat room's point at most %d.",
-			wire.BriefAboutMaxRunes, wire.BriefTextMaxRunes, wire.BriefDetailMaxRunes,
-			wire.BriefContextMaxRunes, wire.BriefQuestionMaxRunes, wire.BriefPointMaxRunes),
+		Description: "Answer with the brief, once you have read what it needs. It is your whole " +
+			"answer: call it once and write nothing else.",
 		schema: object([]string{"about", "needs"}, map[string]*schema{
-			"about": line("What this page or record is about right now, in plain words: "+
-				"the situation, not a list of counts.", wire.BriefAboutMaxRunes),
-			"needs": {kind: "array", description: fmt.Sprintf("Only what the person has to "+
-				"do, most pressing first, at most %d; the first is the one you recommend. "+
-				"Empty when nothing needs them, which is a good answer: never a fact to "+
-				"know, never invented urgency.", wire.BriefMaxNeeds),
+			"about": line("The situation right now, in plain words, not a list of counts.", wire.BriefAboutMaxRunes),
+			"needs": {kind: "array", description: fmt.Sprintf("Only what the person has to do, most "+
+				"pressing first, at most %d. Often none: never a fact to know, never invented "+
+				"urgency.", wire.BriefMaxNeeds),
 				maxItems: wire.BriefMaxNeeds, items: need},
-			"points": {kind: "array", description: fmt.Sprintf("Only in a brief of a chat "+
-				"room: what was said, at most %d points, oldest first, each citing the "+
-				"message it came from. Leave it out of every other brief.",
-				wire.BriefMaxPoints), maxItems: wire.BriefMaxPoints, items: point},
-			"context": line("Only when it changes what the person should do: one fact from "+
-				"elsewhere that bears on it. Leave it out otherwise.", wire.BriefContextMaxRunes),
-			"follow_ups": {kind: "array", description: fmt.Sprintf("Questions the person "+
-				"may ask next, at most %d, each answerable from what they can read.",
-				wire.BriefMaxFollowUps), maxItems: wire.BriefMaxFollowUps,
+			"points": {kind: "array", description: fmt.Sprintf("In a chat room's brief only: "+
+				"what was said, oldest first, at most %d.", wire.BriefMaxPoints), maxItems: wire.BriefMaxPoints, items: point},
+			"context": line("One fact from elsewhere, only where it changes what the person "+
+				"should do.", wire.BriefContextMaxRunes),
+			"follow_ups": {kind: "array", description: fmt.Sprintf("What the person may ask next, "+
+				"at most %d.", wire.BriefMaxFollowUps), maxItems: wire.BriefMaxFollowUps,
 				items: line("A question.", wire.BriefQuestionMaxRunes)},
 		}),
 		Label: func(map[string]any) string { return "Writing the brief" },

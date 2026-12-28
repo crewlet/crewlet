@@ -29,9 +29,9 @@ func TestTheCodeToolsAreOfferedWhereGitletIsServed(t *testing.T) {
 		t.Parallel()
 		e := newSandboxNode(t, parseCompany(t, gitletHostCompany))
 		if deps := CodeToolDeps(e); deps.Code == nil || deps.CloneURL == nil || deps.Requesters == nil ||
-			deps.Chart == nil || deps.Searcher == nil {
+			deps.Chart == nil || deps.Searcher == nil || deps.Connected == nil {
 			t.Fatalf("a node serving Gitlet offers no code tools, none decided again for whoever "+
-				"woke a turn, or no search: %+v", deps)
+				"woke a turn, no search, or none that knows the company's connections: %+v", deps)
 		}
 		for _, name := range append(builtin.CodeToolNames(), builtin.CodeSearchTool) {
 			if _, ok := e.Company().Tools.Lookup(name); !ok {
@@ -107,6 +107,10 @@ roles:
 // writes needs a writer, and a hold's recorder with it.
 type unwrittenCode struct{ builtin.CodeWriter }
 
+// unsearchedCode is Gitlet's search as no case asks it: the engine always wires
+// it beside the reads, and the prompt's code section names it with them.
+type unsearchedCode struct{ builtin.CodeSearcher }
+
 // A SEAT'S MODEL IS SHOWN THE CODE WRITES ONLY WHERE ITS TIER REACHES THEM,
 // and every read. The runner leaves off every write a tier below write caps,
 // except a change's conversation (read_only comments; review also requests
@@ -131,7 +135,8 @@ func TestASeatsModelIsShownTheCodeWritesOnlyWhereItsTierReachesThem(t *testing.T
 	if _, err := builtin.Register(reg, builtin.Deps{
 		Authorize:  builtin.Decide(orgchart.Of(c.Org), fleettime.New(nil, nil)),
 		Requesters: turnRequesters{engine: e},
-		Code: builtin.CodeDeps{Clock: fleettime.New(nil, nil), Code: unreadCode{}, Writer: unwrittenCode{}, Holder: unwrittenCode{},
+		Code: builtin.CodeDeps{Clock: fleettime.New(nil, nil), Code: unreadCode{}, Searcher: unsearchedCode{},
+			Writer: unwrittenCode{}, Holder: unwrittenCode{},
 			Requesters: turnRequesters{engine: e}, Chart: orgchart.Of(c.Org)},
 	}); err != nil {
 		t.Fatalf("Register: %v", err)
@@ -141,7 +146,7 @@ func TestASeatsModelIsShownTheCodeWritesOnlyWhereItsTierReachesThem(t *testing.T
 			t.Fatalf("the premise: the registry holds no %s", name)
 		}
 	}
-	const guidance = "## Changing the company's code"
+	const guidance = "A small change is committed there too."
 	// WHAT EACH TIER BELOW WRITE IS SHOWN of a change's conversation.
 	reads := []string{builtin.CodeCommentOnChangeTool}
 	reviews := []string{builtin.CodeRequestReviewTool, builtin.CodeReviewChangeTool,

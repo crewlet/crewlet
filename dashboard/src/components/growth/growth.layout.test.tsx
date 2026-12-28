@@ -56,9 +56,11 @@ const REPLY = "Thank you for the review. ".repeat(14).slice(0, 349) + ".";
 
 function spend(currency: string, micros: (units: number) => string): GrowthCard {
   return {
-    act: "ad_spend",
+    act: "spend",
     product: "google_ads",
+    app: "Google Ads",
     tool: "google_ads_raise_budget",
+    does: "",
     account: {
       product: "google_ads",
       account: "123-456-7890",
@@ -100,6 +102,8 @@ function spend(currency: string, micros: (units: number) => string): GrowthCard 
     lapses_at: new Date(Date.now() + 23 * 3_600_000).toISOString(),
     moved: false,
     other_open_asks: 1,
+    sends: [],
+    files: [],
   };
 }
 
@@ -108,6 +112,7 @@ function batch(): GrowthCard {
     ...spend("USD", (n) => String(n * 1_000_000)),
     act: "public_post",
     product: "google_play",
+    app: "Google Play",
     money: null,
     findings: [],
     acts: Array.from({ length: 10 }, (_, index) => ({
@@ -121,6 +126,68 @@ function batch(): GrowthCard {
       target_rating: (index % 5) + 1,
       target_author: `A reader whose display name runs long enough to wrap ${index}`,
     })),
+  };
+}
+
+/** A call of an installed app's, with words and a request as long as an app takes them. */
+function asked(): GrowthCard {
+  const note = "The order arrived broken and the customer would rather have the money. ".repeat(12);
+  const lines = Array.from({ length: 60 }, (_, n) => ({ sku: `sku-${n}`, amount: 4000 }));
+  return {
+    ...spend("USD", (n) => String(n * 1_000_000)),
+    product: "desk_eu",
+    app: "Acme Desk",
+    tool: "desk_eu_refund",
+    does: "Refund ticket T-12",
+    account: { product: "desk_eu", account: "desk_eu", account_name: ACCOUNT, roles: [] },
+    acts: [
+      {
+        target: ACCOUNT,
+        summary: "give the customer their money back",
+        danger: true,
+        text_limit: 0,
+        target_rating: 0,
+        changes: [{ field: "note", label: "Note", before: "", after: note, money: false }],
+      },
+      {
+        target: LONG_ID,
+        summary: "",
+        danger: true,
+        text: note,
+        text_limit: 2000,
+        target_excerpt: note,
+        target_rating: 1,
+        target_author: ACCOUNT,
+        changes: [
+          { field: "note", label: "Note", before: note, after: LONG_ID, money: false },
+          { field: "desk", label: "Desk", before: LONG_ID, after: "", money: false },
+        ],
+      },
+    ],
+    money: null,
+    findings: [],
+    sends: [
+      {
+        method: "POST",
+        address: `https://desk.example.com/v1/tickets/T-12/refunds?expand=${"a".repeat(300)}`,
+        as: "company",
+        own: false,
+        where: { project: LONG_ID },
+        header: { "Content-Type": "application/json", "Idempotency-Key": "9".repeat(120) },
+        body: JSON.stringify({ note, lines }),
+      },
+    ],
+    files: [
+      {
+        label: "Picture of the broken parcel",
+        type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        size: 48_123_456,
+        sha256: "9f2c".repeat(16),
+        artifact: LONG_ID,
+        path: `${LONG_ID}/${LONG_ID}.docx`,
+        version: 12,
+      },
+    ],
   };
 }
 
@@ -190,20 +257,20 @@ const card = (data: GrowthCard) => (
   />
 );
 
-/** An App Store Connect team, two apps read by name with an agent's key, and the roles reference. */
-const ASC_ROW = {
-  key: "app_store_connect",
+/** A product's connection with two accounts, and the roles reference. */
+const PRODUCT_ROW = {
+  key: "google_ads",
   configured: true,
   connections: [
     {
       id: "main",
       name: "",
-      identity: "57246542-96fe-1a63-e053-0824d011072a",
+      identity: "crewlet-reader@identity.example.com",
       state: "",
       roles_held: [],
       accounts: [
-        { product: "app_store_connect", account: "6763222842", account_name: "Field Notes" },
-        { product: "app_store_connect", account: "1234567890", account_name: "Trail Maps" },
+        { product: "google_ads", account: "6763222842", account_name: "Field Notes" },
+        { product: "google_ads", account: "1234567890", account_name: "Trail Maps" },
       ],
       open: true,
     },
@@ -222,7 +289,7 @@ describe.each(["light", "dark"] as const)("on a %s document", (theme) => {
     await mount(
       1440,
       theme,
-      <GrowthProductSection kind="app_store_connect" product="App Store Connect" row={ASC_ROW} />,
+      <GrowthProductSection kind="google_ads" product="Google Ads" row={PRODUCT_ROW} />,
     );
     const sections = [...host!.querySelectorAll<HTMLElement>(".crewlet-section")];
     expect(sections.length).toBeGreaterThanOrEqual(3);
@@ -268,6 +335,27 @@ describe.each(["light", "dark"] as const)("on a %s document", (theme) => {
     },
   );
 
+  // WHAT IS ALLOWED IS READ TO THE LETTER, and a request has few places to wrap at.
+  test.each([1440, 390])("a module's request is drawn whole inside %ipx", async (width) => {
+    const data = asked();
+    await mount(width, theme, card(data));
+    const fold = [...host!.querySelectorAll<HTMLElement>("button")].find((button) =>
+      button.textContent?.includes("The whole request"),
+    )!;
+    flushSync(() => fold.click());
+    expect(overflowing(host!, width)).toEqual([]);
+    for (const act of data.acts) {
+      for (const said of [
+        act.target,
+        act.text ?? "",
+        ...act.changes.flatMap((c) => [c.before, c.after]),
+      ])
+        expect(host!.textContent).toContain(said.trim());
+    }
+    expect(host!.textContent).toContain(data.sends[0]!.address);
+    expect(host!.textContent).toContain(data.sends[0]!.body);
+  });
+
   test.each([1440, 390])(
     "a connection's accounts stay inside %ipx, a URL-long ID wrapped and a short one whole",
     async (width) => {
@@ -276,7 +364,6 @@ describe.each(["light", "dark"] as const)("on a %s document", (theme) => {
         width,
         theme,
         <GrowthConnections
-          kind="search_console"
           product="Search Console"
           roles={[]}
           connections={[

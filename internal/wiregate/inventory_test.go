@@ -159,9 +159,6 @@ var omittedInventory = map[string][]string{
 	"internal/executorkeep": {
 		"Ending.delivered", "Ending.delivery_unknown", "Ending.went_on",
 	},
-	"internal/github": {
-		"Manifest.setup_on_update",
-	},
 	"internal/gitlet": {
 		"BlameCommit.author_bytes", "BlameCommit.author_email_bytes", "BlameCommit.committer_bytes",
 		"BlameCommit.committer_email_bytes", "BlameCommit.subject_bytes", "BlameLine.text_bytes",
@@ -246,10 +243,11 @@ var omittedInventory = map[string][]string{
 		"TaskLink.key_collision",
 	},
 	"internal/seataccess": {
-		"BoxLine.tool", "GrantEntry.max_hours", "GrantEntry.write", "LaneAnswer.administers",
-		"LaneView.lookup_more", "Level.administers", "Level.custom", "Notice.replace_key",
-		"Observed.credential_gone", "Options.multiple", "Options.releasable", "Options.rotatable",
+		"GrantEntry.max_hours", "GrantEntry.write", "LaneAnswer.administers",
+		"LaneView.lookup_more", "Level.administers", "Level.custom",
+		"Observed.credential_gone", "Options.levelled", "Options.multiple", "Options.rotatable",
 		"Options.scope_live", "Options.scope_open", "Options.scope_required", "Options.scoped",
+		"Options.signed_in",
 		"PermissionSpec.administers_on_write", "PermissionSpec.write_only", "PlanAnswer.step_up",
 		"SeatAnswer.departed", "SeatPlan.step_up", "SeatReview.at_least", "Step.drift",
 	},

@@ -80,7 +80,7 @@
 }
 
 /* THE NOTES, under the agents: a heading, then one row a note, its sentence
-   over the quieter line saying what would change it. */
+   over the quieter line saying what would change it, over whom it is about. */
 .int-notes {
   display: flex;
   flex-direction: column;
@@ -148,7 +148,7 @@
   margin-inline: 0.35em;
   color: var(--color-text-tertiary);
 }
-.int-issue-agents {
+.int-about {
   display: flex;
   flex-wrap: wrap;
   gap: var(--spacing-1);
@@ -255,6 +255,21 @@ a.int-feed-what:hover {
   display: flex;
   flex-direction: column;
   gap: var(--spacing-1);
+  min-width: 0;
+}
+
+/* What is left at a module's app: its steps over the values to copy there. */
+.int-at-app {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-3);
+  min-width: 0;
+}
+.int-secret {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2);
   min-width: 0;
 }
 
@@ -880,8 +895,8 @@ details > summary.int-summary::-webkit-details-marker {
   border-color: var(--color-text-muted);
 }
 
-/* The Google page's products: a row each, the switch at the row's end. */
-.int-google-products {
+/* A connection's products, Google's or a module's: a row each, its control at the row's end. */
+.int-products {
   list-style: none;
   margin: 0;
   padding: 0;
@@ -889,45 +904,45 @@ details > summary.int-summary::-webkit-details-marker {
   border-radius: var(--radius-md);
   background: var(--color-surface-elevated);
 }
-.int-google-product {
+.int-product {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   gap: var(--spacing-3);
   align-items: start;
   padding: var(--spacing-3) var(--spacing-4);
 }
-.int-google-product + .int-google-product {
+.int-product + .int-product {
   border-top: 1px solid var(--color-edge-hairline);
 }
-.int-google-product--preview {
+.int-product--preview {
   grid-template-columns: auto minmax(0, 1fr);
 }
-.int-google-product[data-focused] {
+.int-product[data-focused] {
   background: var(--color-surface-hover);
 }
-.int-google-mark {
+.int-product-mark {
   margin-top: 2px;
 }
-.int-google-main {
+.int-product-main {
   display: flex;
   flex-direction: column;
   gap: var(--spacing-1);
   min-width: 0;
 }
-.int-google-name {
+.int-product-name {
   font-weight: 600;
   color: var(--color-text-primary);
 }
-a.int-google-name {
+a.int-product-name {
   text-decoration: none;
 }
-a.int-google-name:hover {
+a.int-product-name:hover {
   text-decoration: underline;
 }
-.int-google-does {
+.int-product-does {
   margin: 0;
 }
-.int-google-end {
+.int-product-end {
   display: flex;
   align-items: center;
   min-height: 24px;
@@ -979,17 +994,117 @@ a.int-google-name:hover {
 
 /* On a phone the switch keeps the name's end, and the words take the width under it. */
 @media (width < 640px) {
-  .int-google-product {
+  .int-product {
     position: relative;
     grid-template-columns: auto minmax(0, 1fr);
     padding: var(--spacing-3);
   }
-  .int-google-end {
+  .int-product-end {
     position: absolute;
     inset-block-start: var(--spacing-3);
     inset-inline-end: var(--spacing-3);
   }
-  .int-google-main > .int-google-name {
+  .int-product-main > .int-product-name {
     padding-inline-end: 7rem;
   }
+}
+
+/* ---- The store and a module's page ---------------------------------------- */
+
+.int-add {
+  margin-bottom: var(--spacing-3);
+}
+.int-store-title,
+.int-store-foot {
+  margin: 0;
+}
+.int-store-foot {
+  color: var(--color-text-secondary);
+}
+.int-tile-by {
+  color: var(--color-text-secondary);
+  font-weight: var(--font-weight-regular);
+}
+
+/* What a module says about itself, beside the facts of its version: the facts
+   lead where the two are one column. */
+.int-module {
+  display: flex;
+  flex-wrap: wrap-reverse;
+  gap: var(--spacing-5) var(--spacing-7);
+}
+.int-module > .prose {
+  flex: 999 1 24rem;
+  min-width: 0;
+}
+.int-module-facts {
+  flex: 1 1 14rem;
+  overflow-wrap: anywhere;
+}
+
+.int-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-4);
+}
+.int-dialog > button {
+  align-self: flex-start;
+}
+:where(.int-dialog, .int-asks, .int-asks-product, .int-found, .int-reworded, .int-nodes)
+  :where(p, h3, h4) {
+  margin: 0;
+}
+.int-asks,
+.int-reworded,
+.int-nodes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.int-asks-row {
+  display: flex;
+  gap: var(--spacing-3);
+}
+.int-asks-row > svg {
+  flex: none;
+  margin-top: var(--spacing-1);
+  color: var(--color-text-secondary);
+}
+.int-asks-row > div {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.int-asks-all,
+.int-asks-product {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-4);
+}
+.int-asks-title,
+.int-found-name {
+  font-size: inherit;
+  font-weight: var(--font-weight-semibold);
+}
+.int-found {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-3);
+}
+.int-nodes {
+  gap: var(--spacing-2);
+}
+.int-nodes > li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--spacing-1) var(--spacing-3);
+}
+.int-nodes > li > p {
+  flex-basis: 100%;
 }

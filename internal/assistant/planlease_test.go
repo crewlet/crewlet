@@ -250,7 +250,7 @@ func TestAClaimHandedBackIsTakenAgain(t *testing.T) {
 	for name, c := range map[string]wire.PlanClaim{
 		"another tab":   {Act: wire.PlanActBrowser, Tab: "tab-b"},
 		"another round": {Act: wire.PlanActBrowser, Round: uuid.NewString(), Tab: "tab-a"},
-		"another act":   {Act: wire.PlanActSaveKey, Tab: "tab-a"},
+		"another act":   {Act: wire.PlanActPrepare, Tab: "tab-a"},
 	} {
 		if _, err := claimOn(f, "back-"+name, card, assistant.PlanReleaseStep, keyStep, c.Act, c.Round,
 			c.Tab); !errors.Is(err, assistant.ErrPlanStep) {
@@ -277,7 +277,7 @@ var opsPlan = map[string]any{"title": "Bring in the ops account", "steps": []any
 // copyPlan is a goal plan that copies an address at the vendor, which only
 // opsPlan's step title holds.
 var copyPlan = map[string]any{"title": "Invite at example.com", "steps": []any{
-	map[string]any{"id": "invite-there", "title": "Invite the account at GitHub", "kind": "outside",
+	map[string]any{"id": "invite-there", "title": "Invite the account at Google Cloud", "kind": "outside",
 		"open": home, "copy": []any{map[string]any{"label": "Site", "value": "example.com"}}},
 }}
 

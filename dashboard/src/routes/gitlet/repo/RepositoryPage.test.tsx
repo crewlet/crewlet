@@ -1930,7 +1930,7 @@ test("each commit says how it reached its branch", async () => {
     principal,
     via,
   });
-  const run = { turn_id: "t", work_backend: "worklet", work_key: "ENG-399" };
+  const run = { turn_id: "t", work_backend: "native", work_key: "ENG-399" };
   const ids = ["1", "2", "3", "4", "5", "6"].map((n) => n.repeat(40));
   stubHistory(
     [

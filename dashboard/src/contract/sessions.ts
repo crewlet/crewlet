@@ -86,8 +86,8 @@ interface SessionUnkept {
  * A session a launch of a turn spent (`executorkeep.SpentSession`): out of its
  * model's context (`context_exhausted`), refused by its provider
  * (`request_refused`), its resume refused by its harness (`resume_refused`),
- * or one two runs in a row could not start in (`resume_unstarted`). Retired: no
- * launch continues it.
+ * or one no run could start in (`resume_unstarted`). Retired: no launch
+ * continues it.
  */
 interface SessionSpent {
   session: string;
@@ -149,7 +149,7 @@ export const SESSION_LOSS_WORDS: Record<SessionLoss, string> = {
   context_exhausted: "its session ran out of its model's context",
   request_refused: "its model's provider refused the request its session makes",
   resume_refused: "its harness refused to resume its session",
-  resume_unstarted: "two runs in a row could not start in its session",
+  resume_unstarted: "no run could start in its session",
   roots_withheld: "resuming its session could load a repository's config this start does not",
   history_too_large: "its session's history is larger than its harness loads on a resume",
   harness_changed:
@@ -185,8 +185,12 @@ export interface SessionNotContinued {
  */
 interface SessionEnding {
   outcome: SessionOutcome;
-  /** The reviewer's final decision word. */
+  /** The turn's decision: its reviewer's last, or what it ended itself on
+   *  without one (`skipped`, `handed_over`). */
   decision?: string;
+  /** The turn id of the seat's run the turn gave what it was asked to, which
+   *  owed the answer from there: sent beside the decision `handed_over`. */
+  handed_to?: string;
   /** The turn's reply reached the party waiting on it. */
   delivered?: boolean;
   /** The surface the party waiting on the turn waits on: where its reply was

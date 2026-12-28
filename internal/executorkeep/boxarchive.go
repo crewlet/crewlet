@@ -62,15 +62,15 @@ const (
 	// budget, the retention, an absorption, a retirement, the seat's
 	// removal): a box nobody continues.
 	BoxReleaseSession BoxRelease = "session"
-	// BoxReleaseBusy is a next turn's launch that waited past its wait for one
-	// of its node's restores ([BoxRestoreBusy]) and started in a new box.
-	BoxReleaseBusy BoxRelease = "restore_busy"
+	// BoxReleaseUnstartable is a job started in a new box beside it, as many
+	// launches in a row having failed with it as a box is tried ([BoxUnstartable]).
+	BoxReleaseUnstartable BoxRelease = "unstartable"
 )
 
 // BoxReleases are every reason this build names.
 var BoxReleases = []BoxRelease{BoxReleaseRestored, BoxReleaseAged, BoxReleaseSetupChanged,
 	BoxReleaseMismatch, BoxReleaseMissing, BoxReleaseCorrupt, BoxReleaseOverBudget, BoxReleaseSession,
-	BoxReleaseBusy}
+	BoxReleaseUnstartable}
 
 // Valid reports whether r is one this build names.
 func (r BoxRelease) Valid() bool { return slices.Contains(BoxReleases, r) }
@@ -119,6 +119,14 @@ type BoxArchiveRow struct {
 	// TakenBy is the next turn that took it for its restore, "" while none
 	// has.
 	TakenBy string
+
+	// Tries is how many restores in a row were begun and came to no job, the one
+	// under way counted, less those that failed for nothing the box is at fault for.
+	Tries int
+
+	// Version is where on its log the last act on the row stands, which tells one
+	// take of a turn from its next.
+	Version int64
 }
 
 // BoxLeftOutMax is how many paths a sealed box's row names of what its scan

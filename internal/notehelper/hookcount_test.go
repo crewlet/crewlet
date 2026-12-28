@@ -301,7 +301,7 @@ func TestACountThatNeverReadsGivesTheAskUp(t *testing.T) {
 				look := func(context.Context) ([]heldWork, error) { return []heldWork{{ID: "1", Kind: "shell"}}, nil }
 				var errs bytes.Buffer
 				start := time.Now()
-				word, _ := (&stopRig{}).ask(e).ask(t.Context(), f, &errs, "grok-hook", look, left)
+				word, _ := (&stopRig{}).ask(e).ask(t.Context(), f, takeConfig{}, &errs, "grok-hook", look, left)
 				tries := e.all()
 				switch {
 				case !tc.asked && (word.Do != "none" || len(tries) != 0 ||

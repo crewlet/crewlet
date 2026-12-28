@@ -6,7 +6,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/org"
-	"github.com/crewlet/crewlet/internal/whsec"
 )
 
 // Secrets is the verification material one configuration epoch supplies.
@@ -20,24 +19,15 @@ import (
 // whose secret is empty answers 503, because a verifier with nothing to check
 // against is not a verifier: it would accept anyone's POST as the provider's.
 type Secrets struct {
-	GitHub     string
-	GitLab     string
 	Jira       string
 	Confluence string
 
-	// ConfluenceToken is the Cloud route's credential, and like Datadog's
-	// it is a shared TOKEN rather than a signing key: Confluence Cloud
+	// ConfluenceToken is the Cloud route's credential:
+	// a shared TOKEN rather than a signing key: Confluence Cloud
 	// attaches no signature to a delivery, so the token written into the
 	// registered URL is the strongest check available. Compared
 	// constant-time against the query the delivery carries.
 	ConfluenceToken string
-
-	// Datadog is a shared TOKEN, not a signing key, and the difference
-	// is the provider's: a Datadog webhook attaches headers with fixed
-	// values only, so there is nothing varying with the body to sign.
-	// It is compared constant-time against the header a delivery
-	// carries, which is the strongest check available here.
-	Datadog string
 
 	// ForgeAppID is the audience claim a Forge invocation token must
 	// carry. It is not a shared secret — the signature is checked against
@@ -57,19 +47,6 @@ type Secrets struct {
 	// own Slack app. The handle comes from the URL path, which is why that
 	// route is the only one whose secret depends on where it was addressed.
 	Slack map[string]string
-
-	// GitHubSeat is PER SEAT on the same terms, and for the same reason: a
-	// GitHub App has one bot identity, so an agent that acts as itself has
-	// an app of its own, and GitHub generated that app its own signing
-	// secret at conversion time.
-	//
-	// IT DOES NOT REPLACE [Secrets.GitHub]. Two different deployments
-	// address the seat route: an agent's own app, which signs with the
-	// secret here, and a single organization app pointed at one seat,
-	// which has only the organization's. So the route prefers this and
-	// falls back, and a seat present in this map is one whose deliveries
-	// can ONLY have been signed with its own.
-	GitHubSeat map[string]string
 }
 
 // Verifiable names the surfaces whose material can actually verify a
@@ -77,17 +54,11 @@ type Secrets struct {
 // without sending one. NOT "is a secret configured": a ${VAR} that did not
 // resolve renders as present while the route answers 503.
 //
-// The rule is the ROUTE's own: GitLab needs a key it could have signed with,
-// not merely a non-empty string.
-//
 // SLACK IS PER SEAT, verifiable when AT LEAST ONE seat's signing secret
 // resolved; leaving it out would read as refusal, since the company row
 // carries a secret_present for Slack.
 func (s Secrets) Verifiable() []string {
 	var out []string
-	if whsec.Valid(s.GitLab) {
-		out = append(out, "gitlab")
-	}
 	// Confluence has TWO routes with two credentials, and either one makes
 	// the surface verifiable: the signed Data Center route, or the
 	// token-bearing Cloud route. Counted once, because the question is
@@ -95,27 +66,8 @@ func (s Secrets) Verifiable() []string {
 	if s.Confluence != "" || s.ConfluenceToken != "" {
 		out = append(out, "confluence")
 	}
-	// GitHub is verifiable on either credential, because either one is
-	// enough for a real delivery to be accepted: the organization app's
-	// secret, or any one agent app's own.
-	if s.GitHub == "" {
-		for _, secret := range s.GitHubSeat {
-			if secret != "" {
-				out = append(out, "github")
-				break
-			}
-		}
-	}
-	for _, pair := range []struct {
-		kind, secret string
-	}{
-		{"github", s.GitHub},
-		{"jira", s.Jira},
-		{"datadog", s.Datadog},
-	} {
-		if pair.secret != "" {
-			out = append(out, pair.kind)
-		}
+	if s.Jira != "" {
+		out = append(out, "jira")
 	}
 	// Forge needs a site beside the app id: a token is refused unless it
 	// names one of the company's Cloud sites.
@@ -162,11 +114,6 @@ func (s Secrets) IngressHolds() map[string]string {
 // dashboard renders, so a forged delivery would verify against a string an
 // attacker could read.
 //
-// A DISABLED BLOCK CONTRIBUTES NOTHING, so its route answers 503 rather than
-// ingesting what the routing half then drops (`enabled: false` is set after a
-// credential leak; agrees with RoutedSources). Only GitHub and GitLab have
-// that switch; for Jira and Confluence the block being PRESENT enables it.
-//
 // A nil resolve leaves every route's secret empty: 503, never accepting.
 func SecretsOf(c *config.Company, o *org.Organization, resolve func(string) string) Secrets {
 	if resolve == nil {
@@ -180,12 +127,6 @@ func SecretsOf(c *config.Company, o *org.Organization, resolve func(string) stri
 		// rather than a secret, and resolved the same way anything else
 		// that can be a ${VAR} is.
 		s.ForgeAppID = resolve(in.ForgeAppID)
-		if in.GitHub != nil && in.GitHub.Enabled {
-			s.GitHub = resolve(in.GitHub.WebhookSecret)
-		}
-		if in.GitLab != nil && in.GitLab.Enabled {
-			s.GitLab = resolve(in.GitLab.SigningSecret)
-		}
 		relay := in.ForgeRelay(resolve)
 		s.ForgeSites, s.ForgeLookups, s.ForgeHeld = relay.Sites, relay.Lookups, relay.Held
 		if in.Jira != nil {
@@ -194,9 +135,6 @@ func SecretsOf(c *config.Company, o *org.Organization, resolve func(string) stri
 		if in.Confluence != nil {
 			s.Confluence = resolve(in.Confluence.WebhookSecret)
 			s.ConfluenceToken = resolve(in.Confluence.WebhookToken)
-		}
-		if in.Datadog != nil && in.Datadog.Enabled {
-			s.Datadog = resolve(in.Datadog.WebhookToken)
 		}
 	}
 	if o == nil {
@@ -209,22 +147,6 @@ func SecretsOf(c *config.Company, o *org.Organization, resolve func(string) stri
 		// open a route that can only ever be a dead end.
 		if !role.IsAgent() {
 			continue
-		}
-		// THE SEAT'S OWN GITHUB APP, on the same walk as its Slack one: both
-		// are the seat's own credential at a third-party app, and the seat
-		// is what the org model holds, not the company document (see
-		// [org.GitHubApp]).
-		//
-		// NOT GATED ON integrations.github.enabled. That switch turns off
-		// the ORGANIZATION's app and route; an agent's app is its own, and a
-		// company of only per-agent apps has no `integrations.github` block.
-		if app := role.GitHub; app != nil {
-			if secret := resolve(app.WebhookSecret); secret != "" {
-				if s.GitHubSeat == nil {
-					s.GitHubSeat = map[string]string{}
-				}
-				s.GitHubSeat[role.Handle()] = secret
-			}
 		}
 		secret := resolve(role.Slack.SigningSecret)
 		if secret == "" {

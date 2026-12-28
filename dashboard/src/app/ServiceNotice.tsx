@@ -49,6 +49,7 @@ import {
   type OrgServices,
 } from "~/lib/services.ts";
 import { useHeldReading, useViewer } from "~/lib/viewer.ts";
+import type { ChatVendor } from "~/protocol/types.ts";
 import { closedBy, sectionOf, workspaceOf, workspaceRow, type Service } from "./nav.ts";
 import { href } from "./router.tsx";
 
@@ -79,13 +80,13 @@ const GLYPHS = {
 
 /**
  * The notice's heading: what the company runs in the service's place. A
- * vendor chat is named from `vendors` (the `viewer` answer's, told to a reader
+ * vendor's chat is named from `vendor` (the `viewer` answer's, told to a reader
  * holding Chatlet), and called a vendor's to anybody else.
  */
 export function noticeTitle(
   service: Service,
   backends: OrgServices,
-  vendors: readonly string[] = [],
+  vendor: ChatVendor | null = null,
 ): string {
   switch (service) {
     case "tracker":
@@ -98,11 +99,11 @@ export function noticeTitle(
         : "This company runs no knowledge base";
     case "chat":
       return backends.chat === "vendor"
-        ? `This company talks on ${chatVendorName(vendors)}`
+        ? `This company talks on ${chatVendorName(vendor)}`
         : "This company runs no chat";
     case "code":
       // NO VENDOR STANDS IN GITLET'S PLACE: a company's repositories on
-      // GitHub or GitLab are integrations its seats call, and the engine draws
+      // GitHub or GitLab are apps its seats call, and the engine draws
       // none of them here, so the heading says only what is true of every
       // such company.
       return "Crewlet is not hosting git repositories for this company";
@@ -139,7 +140,7 @@ export function noticeText(service: Service, path: readonly string[]): string {
 export function ServiceNotice({ service, path }: { service: Service; path: readonly string[] }) {
   const backends = useBackends();
   const held = useHeldReading();
-  const vendors = useViewer().chatVendors;
+  const vendor = useViewer().chatVendor;
   // THE ENGINE HAS SAID, or this would not be drawn (`App.tsx` gates on it);
   // a reading still missing draws nothing rather than a guess.
   if (!backends) return null;
@@ -159,7 +160,7 @@ export function ServiceNotice({ service, path }: { service: Service; path: reado
   return (
     <EmptyState
       icon={<Glyph size={32} />}
-      title={noticeTitle(service, backends, vendors)}
+      title={noticeTitle(service, backends, vendor)}
       description={noticeText(service, path)}
       action={
         service === "code" ? (

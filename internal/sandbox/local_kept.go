@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -84,18 +85,19 @@ func (l *Local) recordSetup(ctx context.Context, layout boxLayout, spec Spec, st
 
 // KeepBox keeps box id where it ran, for its conversation's next turn: its job
 // ended (a container stopped, a direct box's job and all it was set up with killed), every login it
-// was seeded with written back ([collectCredentials]) and removed, the run's
+// was seeded with written back ([collectCredentials]) and removed where it lies, the run's
 // Gitlet credential removed, every credential file a link led out of a
 // container's home emptied ([containerBox.emptyLanded]), and every file of its
 // home holding one of secrets (what its launches handed it, at least eight
 // bytes each) removed by the home cache's scan ([homecache.Scrub]). In that
 // order: nothing runs in the box while it is read. An error keeps nothing the
 // caller may rely on: it reclaims the box.
-func (l *Local) KeepBox(ctx context.Context, id string, secrets []string) (KeptFacts, error) {
+func (l *Local) KeepBox(ctx context.Context, id string, secrets []string, handing Handing) (KeptFacts, error) {
 	layout, err := l.layout(id)
 	if err != nil {
 		return KeptFacts{}, err
 	}
+	layout.handing = handing
 	if _, err = os.Stat(layout.root); err != nil {
 		return KeptFacts{}, fmt.Errorf("sandbox: box %s cannot be kept: %w", id, err)
 	}
@@ -106,40 +108,68 @@ func (l *Local) KeepBox(ctx context.Context, id string, secrets []string) (KeptF
 	}
 	var image string
 	var layer int64
+	ending, ended := context.WithTimeout(ctx, discardGrace)
+	defer ended()
 	if l.opts.Placement == Container {
 		box := &containerBox{layout: layout, cli: l.cli, container: l.containerName(id)}
 		// UNPAUSED FIRST: a collected box is paused, and a runtime may refuse to
 		// stop a paused container.
-		box.unpause(ctx)
+		box.unpause(ending)
 		// WHILE IT RUNS, which alone sees where they landed.
-		if err = box.emptyLanded(ctx); err != nil {
+		if err = box.emptyLanded(ending); err != nil {
 			return KeptFacts{}, err
 		}
 		var res ExecResult
-		res, err = runHost(ctx, l.cli.command(0, "stop", "-t", strconv.Itoa(keptStopGrace), box.container))
+		res, err = runHost(ending, l.cli.command(0, "stop", "-t", strconv.Itoa(keptStopGrace), box.container))
 		if err == nil && res.ExitCode != 0 {
 			err = fmt.Errorf("exit %d: %s", res.ExitCode, strings.TrimSpace(res.Stderr))
 		}
 		if err != nil {
 			return KeptFacts{}, fmt.Errorf("sandbox: stopping container %s to keep it: %w", box.container, err)
 		}
-		if image, layer, err = l.keptLayer(ctx, box.container); err != nil {
+		if image, layer, err = l.keptLayer(ending, box.container); err != nil {
 			return KeptFacts{}, err
 		}
 	} else {
-		killJobGroup(ctx, layout)
-		endMarked(ctx, layout, JobStopGrace)
+		killJobGroup(ending, layout)
+		endMarked(ending, layout, JobStopGrace)
 	}
-	// THE VALUES THE LOGINS HELD ARE IN secrets ALREADY, read before the keep.
-	if _, err = dropLogin(ctx, layout, nil); err != nil {
+	dropped, err := dropLogin(ending, layout, nil, false)
+	if err != nil {
 		return KeptFacts{}, err
 	}
-	removed, bytes, err := homecache.Scrub(layout.home(), secrets)
+	// WHAT WENT UNREAD held values nobody knows, so the home cannot be scrubbed of them.
+	if dropped.unread != nil {
+		return KeptFacts{}, fmt.Errorf("sandbox: box %s cannot be kept: %w", id, dropped.unread)
+	}
+	// secrets HOLD WHAT THE LOGINS DID as they were read before the keep; what one held
+	// as it went is newer.
+	secrets = slices.Concat(secrets, dropped.values)
+	scan, scanned := context.WithTimeoutCause(ctx, keepScanTimeout, errKeepScan)
+	removed, bytes, err := homecache.Scrub(scan, layout.home(), secrets)
+	scanned()
 	if err != nil {
 		return KeptFacts{}, errors.New(withoutValues(err.Error(), secrets))
 	}
 	markKept(layout)
 	return KeptFacts{SetupKey: string(key), ImageID: image, Bytes: bytes + layer, Removed: removed}, nil
+}
+
+// errKeepScan is a scan of a home that [keepScanTimeout] ended.
+var errKeepScan = fmt.Errorf("reading the home for what its launches were handed outlasted %s", keepScanTimeout)
+
+// ReopenBox implements [boxReopener]: a container its keep stopped is started again, and one
+// in any other state left as it is.
+func (l *Local) ReopenBox(ctx context.Context, id string) error {
+	if l.opts.Placement != Container {
+		return nil
+	}
+	box := &containerBox{cli: l.cli, container: l.containerName(id)}
+	state, err := box.state(ctx)
+	if err != nil || state != "exited" {
+		return err
+	}
+	return runtimeCall(ctx, l.cli, "start", box.container)
 }
 
 // markKept records on a box that its run is over, until its next turn's launch
@@ -215,19 +245,33 @@ func (l *Local) keptLayer(ctx context.Context, container string) (string, int64,
 }
 
 // removeLoginFiles removes from a box every file the engine wrote into it from a
-// credential that it can name: the login files at names and the run's Gitlet
-// credential ([GitAccessFile]). Every other such file is the scan's
-// ([homecache.Scrub]). Through the home's root, so no link the box made leads a
-// removal elsewhere.
-func removeLoginFiles(layout boxLayout, names []string) error {
+// credential that it can name: the login files at names, the place of each
+// ([boxLayout.loginPlace]), and the run's Gitlet credential ([GitAccessFile]). Every
+// other such file is the scan's ([homecache.Scrub]). Through the home's root, so no
+// link the box made leads a removal elsewhere: a login behind one put there since, or
+// that the box's user may not remove, is an error, but where stepped left ([dropLogin]),
+// the last in shut.
+func removeLoginFiles(layout boxLayout, names []string, stepped bool, shut map[string]error) error {
 	home, err := layout.openHome()
 	if err != nil {
 		return fmt.Errorf("sandbox: opening box %s's home: %w", layout.id, err)
 	}
 	defer func() { _ = home.Close() }()
-	for _, rel := range slices.Concat(names, []string{GitAccessFile}) {
-		if err := home.Remove(rel); err != nil && !absent(err) {
-			return fmt.Errorf("sandbox: removing %s from box %s: %w", rel, layout.id, err)
+	return removeFiles(layout, home, slices.Concat(names, []string{GitAccessFile}), stepped, shut)
+}
+
+// removeFiles is [removeLoginFiles] of names alone, home being the box's.
+func removeFiles(layout boxLayout, home *os.Root, names []string, stepped bool, shut map[string]error) error {
+	for _, rel := range names {
+		err := home.Remove(rel)
+		passed := stepped && rel != GitAccessFile
+		switch {
+		case passed && movedSince(err):
+			layout.saysUnplaced(rel, loginMoved(rel))
+		case passed && holdsNoLogin(err):
+			shut[rel] = err
+		case err != nil && !absent(err):
+			return refusedLogin(fmt.Errorf("sandbox: removing %s from box %s: %w", rel, layout.id, err))
 		}
 	}
 	return nil
@@ -258,20 +302,28 @@ func (l *Local) TakeBox(ctx context.Context, kept KeptBox, spec Spec) (Sandbox, 
 	if !l.HoldsBox(kept.Box) {
 		return nil, "", boxGone{localErrorf("kept box %q's home is gone from this host", kept.Box)}
 	}
+	if err = l.reaches(layout, l.held(ctx)); err != nil {
+		return nil, "", err
+	}
 	if err = recordRun(layout, boxRun{TurnID: spec.TurnID, Placement: l.opts.Placement, Seat: spec.Seat}); err != nil {
 		return nil, "", fmt.Errorf("sandbox: recording kept box %s's run: %w", kept.Box, err)
 	}
-	seeded := seedCredentials(ctx, layout, spec.CredentialFiles, spec.CredentialRules)
-	if err = recordCredentialMap(layout, seeded); err != nil {
-		localLog.Warn("local_sandbox_credential_map_unwritable", "sandbox_id", kept.Box, "error", err.Error())
+	// WHAT AN EARLIER TAKE PUT IN GOES FIRST, a launch of the turn having ended after it:
+	// the record written now names this launch's login alone.
+	if _, err = dropLogin(ctx, layout, nil, false); err != nil {
+		return nil, "", err
+	}
+	layout.handing = spec.Handing
+	seeded, err := seedCredentials(ctx, layout, spec.CredentialFiles, spec.CredentialRules)
+	if err != nil {
+		return nil, "", err
 	}
 	touchAlive(layout)
 	if l.opts.Placement == Direct {
-		return &directBox{layout: layout, env: spec.Env, credentials: seeded}, executorkeep.BoxInPlace, nil
+		return &directBox{layout: layout, env: spec.boxEnv(), credentials: seeded}, executorkeep.BoxInPlace, nil
 	}
-	box := &containerBox{layout: layout, cli: l.cli, container: l.containerName(kept.Box), env: spec.Env,
-		credentials: seeded, secrets: spec.Secrets}
-	box.sweepEnvFiles()
+	box := &containerBox{layout: layout, cli: l.cli, container: l.containerName(kept.Box), env: spec.boxEnv(),
+		credentials: seeded, secrets: spec.handedNow()}
 	image := kept.ImageID
 	if image == "" {
 		image = l.opts.Image
@@ -281,6 +333,33 @@ func (l *Local) TakeBox(ctx context.Context, kept KeptBox, spec Spec) (Sandbox, 
 		return nil, "", err
 	}
 	return box, outcome, nil
+}
+
+var _ takenScrubber = (*Local)(nil)
+
+// ScrubTaken removes from kept's box what a launch that took it and did not finish
+// handed it, secrets, before the next take writes anything of its own: by the keep's own
+// steps ([Local.KeepBox]), which end whatever that launch left running first. A container
+// is run again for them, since where it landed credentials beyond its home only it sees.
+func (l *Local) ScrubTaken(ctx context.Context, kept KeptBox, secrets []string) ([]string, error) {
+	layout, err := l.layout(kept.Box)
+	if err != nil {
+		return nil, err
+	}
+	if !l.HoldsBox(kept.Box) {
+		return nil, boxGone{localErrorf("kept box %q's home is gone from this host", kept.Box)}
+	}
+	if l.opts.Placement == Container {
+		if err = l.reaches(layout, l.held(ctx)); err != nil {
+			return nil, err
+		}
+		box := &containerBox{layout: layout, cli: l.cli, container: l.containerName(kept.Box)}
+		if _, err = l.restart(ctx, box, cmp.Or(kept.ImageID, l.opts.Image)); err != nil {
+			return nil, err
+		}
+	}
+	facts, err := l.KeepBox(ctx, kept.Box, secrets, nil)
+	return facts.Removed, err
 }
 
 // restart runs a kept box's container again, by the state its runtime lists it
@@ -328,6 +407,7 @@ func (l *Local) restart(ctx context.Context, box *containerBox, image string) (e
 		return "", fmt.Errorf("sandbox: making kept box %s's container again from image %s: %w",
 			box.layout.id, image, err)
 	}
+	l.recordVolumes(ctx, box.layout, box.container)
 	localLog.Info("local_sandbox_kept_recreated", "sandbox_id", box.layout.id, "image", image,
 		"was", state)
 	return executorkeep.BoxRecreated, nil

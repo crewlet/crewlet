@@ -36,6 +36,8 @@ type schema struct {
 	kind        string // string, integer, number, boolean, array, object
 	description string
 	enum        []string
+	// known are some of the values a string takes, where it takes others too.
+	known []string
 	// maxLen bounds a string in bytes, or in characters where chars is set,
 	// maxItems an array; min and max an integer. Zero is unbounded except
 	// where hasMin is set.
@@ -49,6 +51,9 @@ type schema struct {
 	items          *schema
 	properties     map[string]*schema
 	required       []string
+	// members is what every member of an object is held to, where the names are
+	// not this catalogue's to know: an app's permissions, by the app's own keys.
+	members *schema
 	// freeform is an object whose members its reader declares (a page
 	// action's payload): any member is taken, an identity name excepted.
 	freeform bool
@@ -72,6 +77,9 @@ func (s *schema) JSON() map[string]any {
 	if len(s.enum) > 0 {
 		out["enum"] = slices.Clone(s.enum)
 	}
+	if len(s.known) > 0 {
+		out["examples"] = slices.Clone(s.known)
+	}
 	if s.maxLen > 0 {
 		out["maxLength"] = s.maxLen
 	}
@@ -87,7 +95,9 @@ func (s *schema) JSON() map[string]any {
 	if s.items != nil {
 		out["items"] = s.items.JSON()
 	}
-	if s.kind == "object" && !s.freeform && !s.payload {
+	if s.members != nil {
+		out["additionalProperties"] = s.members.JSON()
+	} else if s.kind == "object" && !s.freeform && !s.payload {
 		props := map[string]any{}
 		for name, p := range s.properties {
 			props[name] = p.JSON()
@@ -193,6 +203,9 @@ func (s *schema) objectProblems(path string, v any) []error {
 			continue
 		}
 		p, declared := s.properties[name]
+		if s.members != nil {
+			p, declared = s.members, true
+		}
 		if !declared {
 			found = append(found, fmt.Errorf("%s takes no %q; it takes %s", path, name,
 				words.And(slices.Sorted(maps.Keys(s.properties)))))
@@ -243,6 +256,11 @@ func chars(description string, max int) *schema {
 
 func oneOf(description string, values ...string) *schema {
 	return &schema{kind: "string", description: description, enum: values}
+}
+
+// knownOf is a name of at most nameBytes bytes, some of them values.
+func knownOf(description string, values ...string) *schema {
+	return &schema{kind: "string", description: description, known: values, maxLen: nameBytes}
 }
 
 // positive is a whole number from 1 to hi. NEVER BELOW ONE: every number a

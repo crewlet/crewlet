@@ -308,7 +308,8 @@ func (in TrimInputs) unplaced(generation uint32, seq uint64) string {
 func (in TrimInputs) elsewhere(n NodePosition) string {
 	switch {
 	case n.LogDiverged:
-		return fmt.Sprintf("is at %d, where this log holds another record than the one it applied", n.Seq)
+		return fmt.Sprintf("is at %d, where this log holds, or held until it was trimmed, another record than the one "+
+			"it applied", n.Seq)
 	case IdentityOf(n.StreamCreatedAt, in.StreamCreatedAt, true) == StreamRecreated:
 		return fmt.Sprintf("is at %d of a stream created %s, and this log's was created %s", n.Seq,
 			ConfirmationOf(n.StreamCreatedAt), ConfirmationOf(in.StreamCreatedAt))
@@ -379,6 +380,15 @@ func (in TrimInputs) countedUnknown(unknown string) string {
 		why = "the positions register could not be listed"
 	}
 	return why + ", so " + unknown
+}
+
+// Held is what the holds, and the counted nodes where there are any, permit removing, as [Trim] decides over every term.
+func (in TrimInputs) Held() TrimDecision {
+	terms := []Term{in.minHold()}
+	if len(in.Counted) > 0 {
+		terms = append(terms, in.applied())
+	}
+	return Trim(terms)
 }
 
 // minHold is the lowest live pin. A hold watched unrenewed past HoldStale is

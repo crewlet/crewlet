@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -77,22 +78,81 @@ func converged(ctx context.Context, f Fleet) error {
 	return convergedOn(ctx, f, names...)
 }
 
+// catchUpBound bounds a check's wait for data nodes to apply the code log's
+// end once a read was refused `behind`: well past the applier's own back-off,
+// so a node still short of it stands still rather than runs slow.
+const catchUpBound = time.Minute
+
 // convergedOn is converged's check over the repositories called names alone.
 func convergedOn(ctx context.Context, f Fleet, names ...string) error {
 	var errs []error
 	for _, name := range names {
-		rows, err := f.Rows(ctx, name, Linearizable)
-		if errors.Is(err, gitlet.ErrRepoNotFound) {
-			continue
-		}
+		err := caughtUp(ctx, f, func() error { return cachesHold(ctx, f, name) })
 		if err != nil {
-			return fmt.Errorf("the rows of %s: %w", name, err)
+			errs = append(errs, err)
 		}
-		for _, n := range f.Nodes() {
-			if err := cacheHolds(ctx, n, rows); err != nil {
-				errs = append(errs, fmt.Errorf("%s's cache of %s: %w", n.ID(), name, err))
+	}
+	return errors.Join(errs...)
+}
+
+// caughtUp is check's answer once no read of it is refused `behind`. Such a
+// read compared nothing: it waited its whole bound for a data node's applier,
+// so the check is made again once every data node has applied the code log's
+// end. A node that has not within catchUpBound fails as what it is, a node
+// standing still, with the sequence it reached and the log's last
+// ([DataNode.Level]).
+func caughtUp(ctx context.Context, f Fleet, check func() error) error {
+	wait, cancel := context.WithTimeout(ctx, catchUpBound)
+	defer cancel()
+	for {
+		err := check()
+		if !refusedBehind(err) {
+			return err
+		}
+		for _, node := range f.DataNodes() {
+			if lerr := f.Level(wait, node); lerr != nil {
+				return fmt.Errorf("nothing was compared, a data node stands still: %w (the read it held up: %w)", lerr, err)
 			}
 		}
+		if wait.Err() != nil {
+			return fmt.Errorf("nothing was compared: every data node applies the code log's end, and %s on a read "+
+				"is still refused: %w", catchUpBound, err)
+		}
+	}
+}
+
+// refusedBehind reports whether err is a read refused because the node that
+// served it had not applied the records it waited for.
+func refusedBehind(err error) bool {
+	var refused *statelog.Refused
+	return errors.As(err, &refused) && refused.Code == statelog.RefuseBehind
+}
+
+// cachesHold compares every node's cache of the repository called name with
+// its rows; one no longer held has nothing to compare.
+func cachesHold(ctx context.Context, f Fleet, name string) error {
+	rows, err := f.Rows(ctx, name, Linearizable)
+	if errors.Is(err, gitlet.ErrRepoNotFound) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("the rows of %s: %w", name, err)
+	}
+	var errs []error
+	for _, n := range f.Nodes() {
+		if err := cacheHolds(ctx, n, rows); err != nil {
+			errs = append(errs, fmt.Errorf("%s's cache of %s: %w", n.ID(), name, err))
+		}
+	}
+	return compared(errs)
+}
+
+// compared is what a check of several caches found: the caches that differ
+// where any does, so a read refused `behind` beside one never has the check
+// made again and the difference healed meanwhile.
+func compared(errs []error) error {
+	if differ := slices.DeleteFunc(slices.Clone(errs), refusedBehind); len(differ) > 0 {
+		return errors.Join(differ...)
 	}
 	return errors.Join(errs...)
 }

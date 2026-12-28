@@ -17,7 +17,7 @@ type compliant struct {
 	findings []integration.Finding
 }
 
-func (compliant) Kind() integration.Kind { return integration.KindGitLab }
+func (compliant) Kind() integration.Kind { return integration.KindConfluence }
 
 func (c compliant) Reconcile(ctx context.Context) ([]integration.Finding, error) {
 	if err := ctx.Err(); err != nil {
@@ -340,9 +340,9 @@ type drifter struct{ passes int }
 
 func (d *drifter) Kind() integration.Kind {
 	if d.passes == 0 {
-		return integration.KindGitLab
+		return integration.KindConfluence
 	}
-	return integration.KindGitHub
+	return integration.KindJira
 }
 
 func (d *drifter) Reconcile(ctx context.Context) ([]integration.Finding, error) {
@@ -357,7 +357,7 @@ func (d *drifter) Reconcile(ctx context.Context) ([]integration.Finding, error) 
 // exists to prevent.
 type writer struct{ writes *int }
 
-func (writer) Kind() integration.Kind { return integration.KindGitLab }
+func (writer) Kind() integration.Kind { return integration.KindConfluence }
 func (w *writer) Reconcile(ctx context.Context) ([]integration.Finding, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -370,7 +370,7 @@ func (w *writer) Reconcile(ctx context.Context) ([]integration.Finding, error) {
 // and resets the backoff every time.
 type churner struct{ n int }
 
-func (churner) Kind() integration.Kind { return integration.KindGitLab }
+func (churner) Kind() integration.Kind { return integration.KindConfluence }
 func (c *churner) Reconcile(ctx context.Context) ([]integration.Finding, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -386,7 +386,7 @@ func (c *churner) Reconcile(ctx context.Context) ([]integration.Finding, error) 
 // shutting down records every integration as ready on its way out.
 type swallower struct{}
 
-func (swallower) Kind() integration.Kind { return integration.KindGitLab }
+func (swallower) Kind() integration.Kind { return integration.KindConfluence }
 func (swallower) Reconcile(context.Context) ([]integration.Finding, error) {
 	return nil, nil
 }

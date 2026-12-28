@@ -18,8 +18,6 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/github"
-	"github.com/crewlet/crewlet/internal/gitlab"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/jira"
 	"github.com/crewlet/crewlet/internal/notify"
@@ -246,8 +244,7 @@ func TestAPersonWakeHasNoItem(t *testing.T) {
 // A VENDOR WAKE IS ON ITS ISSUE, BY THE IDENTITY THAT SURVIVES A RENAME.
 //
 // Each source's own prompt says what its metadata names. The identity is the
-// part that does not move — a Jira issue id rather than its key, a code host's
-// repository or project id rather than its path — and a delivery missing that
+// part that does not move — a Jira issue id rather than its key — and a delivery missing that
 // part names no item rather than one keyed on a label.
 func TestAVendorWakeNamesItsIssue(t *testing.T) {
 	t.Parallel()
@@ -262,21 +259,6 @@ func TestAVendorWakeNamesItsIssue(t *testing.T) {
 		"a jira delivery with no issue id": {jira.Backend, map[string]string{
 			"issue_key": "ENG-12", "project": "ENG",
 		}, nil},
-		"a github pull request": {github.Backend, map[string]string{
-			"repo": "acme/api", github.RepoIDField: "777", "pr_number": "88",
-		}, &types.WorkItem{Backend: types.WorkGitHub, ID: "777#88", Key: "acme/api#88", Project: "acme/api"}},
-		"a github issue": {github.Backend, map[string]string{
-			"repo": "acme/api", github.RepoIDField: "777", "issue_number": "12",
-		}, &types.WorkItem{Backend: types.WorkGitHub, ID: "777#12", Key: "acme/api#12", Project: "acme/api"}},
-		"a github build on a branch": {github.Backend, map[string]string{
-			"repo": "acme/api", github.RepoIDField: "777",
-		}, nil},
-		"a gitlab merge request": {gitlab.Backend, map[string]string{
-			"project": "acme/api", gitlab.ProjectIDField: "31", "mr_iid": "4",
-		}, &types.WorkItem{Backend: types.WorkGitLab, ID: "31!4", Key: "acme/api!4", Project: "acme/api"}},
-		"a gitlab issue": {gitlab.Backend, map[string]string{
-			"project": "acme/api", gitlab.ProjectIDField: "31", "issue_iid": "4",
-		}, &types.WorkItem{Backend: types.WorkGitLab, ID: "31#4", Key: "acme/api#4", Project: "acme/api"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -752,11 +734,18 @@ func TestAParkCarriesWhatTheTurnWrote(t *testing.T) {
 	t.Parallel()
 	e, _ := starting(t, refusingModels(t))
 	rig := rigRuns(t, e, nil)
+	// THE ROW THE LAUNCH WOULD HAVE OPENED, which the stub opens none of.
+	opened, err := e.sandbox.Load().pending.BeginLaunch(t.Context(), sandbox.PendingRun{
+		TurnID: "run-code", AgentHandle: "swe", Role: "SWE",
+	}, sandbox.Fence{})
+	if err != nil {
+		t.Fatalf("BeginLaunch: %v", err)
+	}
 	company := e.Company()
 	seat := company.Org.AgentSeatByHandle("swe")
 	turnContext := &turnctx.Turn{RunID: "run-code", Seat: seat, Org: company.Org}
 	r, err := company.RunnerFor(t.Context(), "swe", nil, RunnerInput{Fleet: fleettime.New(nil, nil),
-		Reply: turn.NoReply(), Launcher: launcherStub{}, Sessions: e.sessions,
+		Reply: turn.NoReply(), Launcher: launcherStub{job: opened.LaunchID}, Sessions: e.sessions,
 		Turn: runner.Turn{RunID: "run-code", Context: turnContext},
 	})
 	if err != nil {
@@ -766,12 +755,6 @@ func TestAParkCarriesWhatTheTurnWrote(t *testing.T) {
 		turn.Input{RunID: "run-code", Reply: turn.NoReply()})
 	if err != nil || !res.Suspended {
 		t.Fatalf("turn.Run = %+v, %v; the turn did not park", res, err)
-	}
-	// THE ROW THE LAUNCH WOULD HAVE OPENED, which the stub opened none of.
-	if _, err := e.sandbox.Load().pending.BeginLaunch(t.Context(), sandbox.PendingRun{
-		TurnID: "run-code", AgentHandle: "swe", Role: "SWE",
-	}, sandbox.Fence{}); err != nil {
-		t.Fatalf("BeginLaunch: %v", err)
 	}
 	written := &turnctx.Written{}
 	written.Add(workletTask)

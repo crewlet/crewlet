@@ -127,6 +127,9 @@ export function useDictation(): DictationSource {
   );
 }
 
+/** Why a send beside a box waits while the box takes dictation: the kit adds the words on Accept. */
+export const DICTATION_OPEN = "Accept or cancel the dictation first.";
+
 /** Why an assistant's change to a box waits while the box takes dictation. */
 export const DICTATING =
   "This box is taking dictation. Accept or cancel it, then apply the change.";

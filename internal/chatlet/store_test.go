@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/statelog/statelogtest"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
 )
@@ -145,7 +146,7 @@ func newWriteRound(t *testing.T, roster chatlet.Roster,
 	signer, verifier := testSigner(t), testVerifier(t)
 	publisher, err := statelog.NewPublisher(statelog.Deps{
 		Domain: chatlet.Domain{}, Spec: spec, Log: log,
-		Standings: log, Records: statelog.VerifiedLog{Log: log, Verifier: verifier},
+		Standings: log, Peers: statelogtest.NoPeers, Records: statelog.VerifiedLog{Log: log, Verifier: verifier},
 		Rows: rows, Fence: fence, Signer: signer,
 		Gates: chatlet.NewGates(db.Reader()), Waiter: waiter,
 		Voids: waiter, Identity: waiter, NodeID: "node-a",

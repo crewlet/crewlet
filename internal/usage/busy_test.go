@@ -66,7 +66,7 @@ func TestASeatsRecordCarriesTheBusyTimeItsDayCounted(t *testing.T) {
 		t.Fatal(err)
 	}
 	busy := 90*time.Minute + 41*time.Second + 7*time.Millisecond
-	recs, err := p.Records("2026-09-23", store.UsageDay{Seats: []store.UsageSeat{
+	recs, err := p.Records("node-a", "2026-09-23", store.UsageDay{Seats: []store.UsageSeat{
 		{AgentID: "seat-1", Turns: store.UsageTurns{Count: 1, Durations: []time.Duration{time.Minute}, Busy: busy}},
 		{AgentID: "seat-2", Turns: store.UsageTurns{Busy: 333 * time.Millisecond}},
 		{AgentID: "seat-3"},

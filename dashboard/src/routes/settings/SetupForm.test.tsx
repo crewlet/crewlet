@@ -23,16 +23,8 @@ import { cleanup, fireEvent, render as rtlRender, screen, within } from "@testin
 // pass while writing its confirmation into a hook nothing is listening to.
 import { LayerHost, ToastProvider } from "@crewlethq/ui";
 import { afterEach, expect, test, vi } from "vitest";
-import {
-  HELD,
-  SetupForm,
-  fieldsFor,
-  fillTemplate,
-  gateOpen,
-  neededField,
-  shownField,
-  vendorLink,
-} from "./SetupForm.tsx";
+import { HELD, SetupForm, fieldsFor, gateOpen, neededField, shownField } from "./SetupForm.tsx";
+import { fillTemplate, vendorLink } from "./places.ts";
 import type { SetupRequirement, SetupToolState, SetupVerdict } from "~/protocol/index.ts";
 import { eventually, settled } from "~/test/settle.ts";
 import { engineJson } from "~/test/engineAnswer.ts";
@@ -43,7 +35,7 @@ function req(over: Partial<SetupRequirement>): SetupRequirement {
     field: "f",
     label: "F",
     kind: "text",
-    config_path: "integrations.datadog.f",
+    config_path: "integrations.pager.f",
     required: true,
     present: false,
     resolved: false,
@@ -52,35 +44,35 @@ function req(over: Partial<SetupRequirement>): SetupRequirement {
 }
 
 const tool: SetupToolState = {
-  key: "datadog",
+  key: "pager",
   configured: false,
   enabled: false,
   satisfied: false,
   form_complete: false,
   agents_waiting: [],
-  inbound_path: "/webhooks/datadog",
-  public_url: "https://engine.example.com/webhooks/datadog",
+  inbound_path: "/webhooks/pager",
+  public_url: "https://engine.example.com/webhooks/pager",
   requirements: [
     req({
       field: "enabled",
-      label: "Accept Datadog deliveries",
+      label: "Accept Pager deliveries",
       kind: "toggle",
-      config_path: "integrations.datadog.enabled",
+      config_path: "integrations.pager.enabled",
     }),
     req({
       field: "webhook_token",
       label: "Shared token",
       kind: "secret",
       mintable: true,
-      secret_name: "DATADOG_WEBHOOK_TOKEN",
-      config_path: "integrations.datadog.webhook_token",
+      secret_name: "PAGER_WEBHOOK_TOKEN",
+      config_path: "integrations.pager.webhook_token",
       blocks: "credential_missing",
     }),
     req({
       field: "route_to",
       label: "Fallback seat",
       kind: "handle",
-      config_path: "integrations.datadog.route_to",
+      config_path: "integrations.pager.route_to",
       blocks: "credential_missing",
       // THE DEFAULT THE ENGINE ACTUALLY DECLARES. Every choice field ships
       // one (TestEveryChoiceOpensOnAnAnswer pins it), so a fixture without
@@ -95,7 +87,7 @@ const tool: SetupToolState = {
       field: "handle_tag",
       label: "Owner tag key",
       required: false,
-      config_path: "integrations.datadog.handle_tag",
+      config_path: "integrations.pager.handle_tag",
     }),
   ],
 };
@@ -189,15 +181,15 @@ function choose(trigger: HTMLElement, option: RegExp | string): void {
 test("the form is rendered from the requirement list", () => {
   render(
     <SetupForm
-      sections={[{ name: "Datadog", tool }]}
-      title="Datadog"
+      sections={[{ name: "Pager", tool }]}
+      title="Pager"
       onClose={() => {}}
       onDone={() => {}}
     />,
   );
   expect(screen.getByText("Fallback seat")).toBeDefined();
   expect(screen.getByText("Owner tag key")).toBeDefined();
-  expect(screen.getByText(/Accept Datadog deliveries/)).toBeDefined();
+  expect(screen.getByText(/Accept Pager deliveries/)).toBeDefined();
 });
 
 // A MINTABLE SECRET HAS NO INPUT. Asking a person to invent a shared token is
@@ -205,8 +197,8 @@ test("the form is rendered from the requirement list", () => {
 test("a mintable secret is not on the form at all", () => {
   const { baseElement } = render(
     <SetupForm
-      sections={[{ name: "Datadog", tool }]}
-      title="Datadog"
+      sections={[{ name: "Pager", tool }]}
+      title="Pager"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -303,7 +295,7 @@ test("a stored credential shows the dots as a PLACEHOLDER, never a value", () =>
     <SetupForm
       sections={[
         {
-          name: "GitLab",
+          name: "Forge",
           tool: {
             ...tool,
             configured: true,
@@ -312,7 +304,7 @@ test("a stored credential shows the dots as a PLACEHOLDER, never a value", () =>
                 field: "admin_token",
                 label: "Group Owner token",
                 kind: "secret",
-                secret_name: "GITLAB_ADMIN_TOKEN",
+                secret_name: "FORGE_ADMIN_TOKEN",
                 required: true,
                 present: true,
               }),
@@ -320,7 +312,7 @@ test("a stored credential shows the dots as a PLACEHOLDER, never a value", () =>
           },
         },
       ]}
-      title="GitLab"
+      title="Forge"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -341,7 +333,7 @@ test("a stored credential shows the dots as a PLACEHOLDER, never a value", () =>
   expect(screen.queryByText("(optional)")).toBeNull();
   // And the form says nothing about where it is kept.
   expect(screen.queryByText(/Stored as/)).toBeNull();
-  expect(screen.queryByText(/GITLAB_ADMIN_TOKEN/)).toBeNull();
+  expect(screen.queryByText(/FORGE_ADMIN_TOKEN/)).toBeNull();
 });
 
 // AND LEAVING THE DOTS ALONE WRITES NOTHING. Submitting the placeholder
@@ -354,7 +346,7 @@ test("untouched dots are not submitted", async () => {
     <SetupForm
       sections={[
         {
-          name: "GitLab",
+          name: "Forge",
           tool: {
             ...tool,
             configured: true,
@@ -371,19 +363,21 @@ test("untouched dots are not submitted", async () => {
           },
         },
       ]}
-      title="GitLab"
+      title="Forge"
       onClose={() => {}}
       onDone={() => {}}
     />,
   );
-  fireEvent.change(screen.getByLabelText("Instance"), { target: { value: "https://gitlab.com" } });
+  fireEvent.change(screen.getByLabelText("Instance"), {
+    target: { value: "https://forge.example.org" },
+  });
   fireEvent.click(screen.getByRole("button", { name: /Connect|Save/ }));
   await eventually(() => expect(spy).toHaveBeenCalled());
 
   const body = JSON.parse(String(sent(spy)?.body)) as {
     values: Record<string, string>;
   };
-  expect(body.values.url).toBe("https://gitlab.com");
+  expect(body.values.url).toBe("https://forge.example.org");
   expect("admin_token" in body.values).toBe(false);
 });
 
@@ -497,20 +491,20 @@ test("a hidden field is submitted from its default and never rendered", async ()
     <SetupForm
       sections={[
         {
-          name: "Datadog",
+          name: "Pager",
           tool: {
             ...tool,
             requirements: [
               req({
                 field: "site",
-                label: "Datadog region",
+                label: "Pager region",
                 kind: "text",
                 connect: true,
                 required: false,
               }),
               req({
                 field: "enabled",
-                label: "Accept Datadog deliveries",
+                label: "Accept Pager deliveries",
                 kind: "toggle",
                 hidden: true,
                 default: "true",
@@ -519,12 +513,12 @@ test("a hidden field is submitted from its default and never rendered", async ()
           },
         },
       ]}
-      title="Datadog"
+      title="Pager"
       onClose={() => {}}
       onDone={() => {}}
     />,
   );
-  expect(screen.queryByText("Accept Datadog deliveries")).toBeNull();
+  expect(screen.queryByText("Accept Pager deliveries")).toBeNull();
 
   fireEvent.click(screen.getByRole("button", { name: /Connect|Save/ }));
   await eventually(() => expect(spy).toHaveBeenCalled());
@@ -542,18 +536,14 @@ test("a hidden field is submitted from its default and never rendered", async ()
 // of, which is worse than no link at all.
 test("a templated vendor link waits for the field it needs", () => {
   const url = "https://admin.atlassian.com/o/{org_id}/api-keys";
-  const same = (f: string) => f;
-  expect(vendorLink(url, {}, same)).toBe("");
-  expect(vendorLink(url, { org_id: "   " }, same)).toBe("");
-  expect(vendorLink(url, { org_id: "f124-abc" }, same)).toBe(
-    "https://admin.atlassian.com/o/f124-abc/api-keys",
-  );
+  const at = (org_id = "") => vendorLink(url, (field) => ({ org_id })[field] ?? "");
+  expect(at()).toBe("");
+  expect(at("   ")).toBe("");
+  expect(at("f124-abc")).toBe("https://admin.atlassian.com/o/f124-abc/api-keys");
   // AND AN ANSWER IS ESCAPED, because it lands in a path.
-  expect(vendorLink(url, { org_id: "a/b" }, same)).toBe(
-    "https://admin.atlassian.com/o/a%2Fb/api-keys",
-  );
+  expect(at("a/b")).toBe("https://admin.atlassian.com/o/a%2Fb/api-keys");
   // A plain link is untouched.
-  expect(vendorLink("https://example.com/keys", {}, same)).toBe("https://example.com/keys");
+  expect(vendorLink("https://example.com/keys", () => "")).toBe("https://example.com/keys");
 });
 
 // CONNECT FIELDS COME FIRST, AND NOTHING IS HIDDEN.
@@ -593,8 +583,8 @@ test("submitting asks for the mint and sends only what was filled in", async () 
   );
   render(
     <SetupForm
-      sections={[{ name: "Datadog", tool }]}
-      title="Datadog"
+      sections={[{ name: "Pager", tool }]}
+      title="Pager"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -628,15 +618,15 @@ test("a literal_in_config refusal is shown against its field", async () => {
     engineJson(
       {
         error: "literal_in_config",
-        path: "integrations.datadog.webhook_token",
+        path: "integrations.pager.webhook_token",
       },
       409,
     ),
   );
   render(
     <SetupForm
-      sections={[{ name: "Datadog", tool }]}
-      title="Datadog"
+      sections={[{ name: "Pager", tool }]}
+      title="Pager"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -647,7 +637,7 @@ test("a literal_in_config refusal is shown against its field", async () => {
   // the operator never sees the slot it will not overwrite. Beside a field
   // that is not rendered, the refusal was invisible.
   expect(await screen.findByText(/holds a value at/)).toBeDefined();
-  expect(screen.getByText(/integrations.datadog.webhook_token/)).toBeDefined();
+  expect(screen.getByText(/integrations.pager.webhook_token/)).toBeDefined();
 });
 
 // A SAVED LOGIN IS NEVER OFFERED INTO A CREDENTIAL. Chrome ignored
@@ -660,24 +650,24 @@ test("a credential field refuses every saved login", () => {
     <SetupForm
       sections={[
         {
-          name: "Cloudflare",
+          name: "GitLab",
           tool: {
             ...tool,
-            key: "cloudflare",
+            key: "gitlab",
             requirements: [
               req({
                 field: "api_token",
                 label: "Provisioner token",
                 kind: "secret",
                 connect: true,
-                secret_name: "CLOUDFLARE_API_TOKEN",
-                config_path: "integrations.cloudflare.provisioning.api_token",
+                secret_name: "GITLAB_ADMIN_TOKEN",
+                config_path: "integrations.gitlab.provisioning.admin_token",
               }),
             ],
           },
         },
       ]}
-      title="Cloudflare"
+      title="GitLab"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -701,7 +691,7 @@ test("an invalid_input refusal is shown against the field its path names", async
         error: "invalid_input",
         detail,
         field: "api_token",
-        path: "integrations.cloudflare.provisioning.api_token",
+        path: "integrations.gitlab.provisioning.admin_token",
       },
       400,
     ),
@@ -710,24 +700,24 @@ test("an invalid_input refusal is shown against the field its path names", async
     <SetupForm
       sections={[
         {
-          name: "Cloudflare",
+          name: "GitLab",
           tool: {
             ...tool,
-            key: "cloudflare",
+            key: "gitlab",
             requirements: [
               req({
                 field: "api_token",
                 label: "Provisioner token",
                 kind: "secret",
                 connect: true,
-                secret_name: "CLOUDFLARE_API_TOKEN",
-                config_path: "integrations.cloudflare.provisioning.api_token",
+                secret_name: "GITLAB_ADMIN_TOKEN",
+                config_path: "integrations.gitlab.provisioning.admin_token",
               }),
             ],
           },
         },
       ]}
-      title="Cloudflare"
+      title="GitLab"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -753,7 +743,7 @@ test("a save a gateway answered says who answered and places nothing under a fie
         JSON.stringify({
           error: "invalid_input",
           detail,
-          path: "integrations.cloudflare.provisioning.api_token",
+          path: "integrations.gitlab.provisioning.admin_token",
         }),
         { status: 400 },
       ),
@@ -762,24 +752,24 @@ test("a save a gateway answered says who answered and places nothing under a fie
     <SetupForm
       sections={[
         {
-          name: "Cloudflare",
+          name: "GitLab",
           tool: {
             ...tool,
-            key: "cloudflare",
+            key: "gitlab",
             requirements: [
               req({
                 field: "api_token",
                 label: "Provisioner token",
                 kind: "secret",
                 connect: true,
-                secret_name: "CLOUDFLARE_API_TOKEN",
-                config_path: "integrations.cloudflare.provisioning.api_token",
+                secret_name: "GITLAB_ADMIN_TOKEN",
+                config_path: "integrations.gitlab.provisioning.admin_token",
               }),
             ],
           },
         },
       ]}
-      title="Cloudflare"
+      title="GitLab"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -803,13 +793,13 @@ test("a save a gateway answered says who answered and places nothing under a fie
 test("the form opens with the engine's own summary", () => {
   render(
     <SetupForm
-      sections={[{ name: "Datadog", tool: { ...tool, summary: "Datadog sends firing monitors." } }]}
-      title="Datadog"
+      sections={[{ name: "Pager", tool: { ...tool, summary: "Pager sends firing monitors." } }]}
+      title="Pager"
       onClose={() => {}}
       onDone={() => {}}
     />,
   );
-  expect(screen.getByText("Datadog sends firing monitors.")).toBeTruthy();
+  expect(screen.getByText("Pager sends firing monitors.")).toBeTruthy();
 });
 
 // ONE FORM, CONNECT FIELDS FIRST.
@@ -825,7 +815,7 @@ test("the connect form leads with the fields that establish the connection", () 
     <SetupForm
       sections={[
         {
-          name: "Datadog",
+          name: "Pager",
           tool: {
             ...tool,
             configured: false,
@@ -833,14 +823,14 @@ test("the connect form leads with the fields that establish the connection", () 
               // DECLARED OUT OF ORDER on purpose: the form's grouping is its
               // own, not a property of how an app happened to list them.
               req({ field: "route_to", label: "Fallback seat", kind: "handle" }),
-              req({ field: "site", label: "Datadog region", kind: "choice", connect: true }),
+              req({ field: "site", label: "Pager region", kind: "choice", connect: true }),
               req({ field: "handle_tag", label: "Owner tag key", kind: "text" }),
               req({ field: "api_key", label: "API key", kind: "secret", connect: true }),
             ],
           },
         },
       ]}
-      title="Datadog"
+      title="Pager"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -848,13 +838,13 @@ test("the connect form leads with the fields that establish the connection", () 
 
   // Everything is here, which is the whole change: none of it is reachable
   // anywhere else.
-  for (const label of ["Datadog region", "API key", "Fallback seat", "Owner tag key"]) {
+  for (const label of ["Pager region", "API key", "Fallback seat", "Owner tag key"]) {
     expect(screen.getByText(label)).toBeTruthy();
   }
 
   // And the connect fields lead, in the order the app declared them.
   const labels = [...document.querySelectorAll("label")].map((l) => l.textContent);
-  expect(labels).toEqual(["Datadog region", "API key", "Fallback seat", "Owner tag key"]);
+  expect(labels).toEqual(["Pager region", "API key", "Fallback seat", "Owner tag key"]);
 });
 
 // THE SAME FORM EITHER WAY. A connected app's settings must not be a screen
@@ -868,25 +858,25 @@ test("connecting and managing render one identical form", () => {
   const requirements = (present: boolean) => [
     req({
       field: "site",
-      label: "Datadog region",
+      label: "Pager region",
       kind: "choice",
       connect: true,
       required: false,
       present,
-      value: present ? "datadoghq.com" : undefined,
+      value: present ? "eu.pager.example.com" : undefined,
       // AND THE REGION'S OWN DEFAULT, which is what makes the two sides of
       // this test identical rather than one of them opening on a
       // placeholder: a connect form seeds the default, a settings form the
       // stored value, and with no default the first has nothing to show.
-      default: "datadoghq.com",
-      choices: [{ value: "datadoghq.com", label: "datadoghq.com" }],
+      default: "eu.pager.example.com",
+      choices: [{ value: "eu.pager.example.com", label: "eu.pager.example.com" }],
     }),
     req({
       field: "api_key",
       label: "API key",
       kind: "secret",
       connect: true,
-      secret_name: "DATADOG_API_KEY",
+      secret_name: "PAGER_API_KEY",
       hint: [
         { text: "Create one on your " },
         { text: "API keys page", url: "https://example.com/keys" },
@@ -899,7 +889,7 @@ test("connecting and managing render one identical form", () => {
       label: "Shared token",
       kind: "secret",
       mintable: true,
-      secret_name: "DATADOG_WEBHOOK_TOKEN",
+      secret_name: "PAGER_WEBHOOK_TOKEN",
       present,
     }),
     req({ field: "enabled", label: "Accept deliveries", kind: "toggle", present }),
@@ -934,11 +924,11 @@ test("connecting and managing render one identical form", () => {
       <SetupForm
         sections={[
           {
-            name: "Datadog",
+            name: "Pager",
             tool: { ...tool, configured, requirements: requirements(configured) },
           },
         ]}
-        title="Datadog"
+        title="Pager"
         onClose={() => {}}
         onDone={() => {}}
       />,
@@ -981,8 +971,8 @@ test("connecting and managing render one identical form", () => {
 
 // THE FORM ASKS WHAT CONNECTS THE APP, AND FOLDS THE REST AWAY.
 //
-// The console asks three things to connect Datadog. This engine also receives
-// Datadog's deliveries and routes its alerts, so it has four more fields the
+// The console asks three things to connect Pager. This engine also receives
+// Pager's deliveries and routes its alerts, so it has four more fields the
 // console has no equivalent for, and all seven in one column made connecting
 // an app read as filling in a configuration file.
 test("only the connect fields are open, the rest are folded away", () => {
@@ -990,11 +980,11 @@ test("only the connect fields are open, the rest are folded away", () => {
     <SetupForm
       sections={[
         {
-          name: "Datadog",
+          name: "Pager",
           tool: {
             ...tool,
             requirements: [
-              req({ field: "site", label: "Datadog region", kind: "choice", connect: true }),
+              req({ field: "site", label: "Pager region", kind: "choice", connect: true }),
               req({ field: "api_key", label: "API key", kind: "secret", connect: true }),
               req({
                 field: "enabled",
@@ -1007,7 +997,7 @@ test("only the connect fields are open, the rest are folded away", () => {
           },
         },
       ]}
-      title="Datadog"
+      title="Pager"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -1018,7 +1008,7 @@ test("only the connect fields are open, the rest are folded away", () => {
   expect(more.open).toBe(false);
 
   // The connect fields are in the form itself, not behind the disclosure.
-  for (const label of ["Datadog region", "API key"]) {
+  for (const label of ["Pager region", "API key"]) {
     const field = screen.getByText(label).closest(".field");
     expect(more.contains(field)).toBe(false);
   }
@@ -1036,22 +1026,22 @@ test("a form with one group folds nothing away", () => {
     <SetupForm
       sections={[
         {
-          name: "Datadog",
+          name: "Pager",
           tool: {
             ...tool,
             requirements: [
-              req({ field: "site", label: "Datadog region", kind: "choice", connect: true }),
+              req({ field: "site", label: "Pager region", kind: "choice", connect: true }),
             ],
           },
         },
       ]}
-      title="Datadog"
+      title="Pager"
       onClose={() => {}}
       onDone={() => {}}
     />,
   );
   expect(baseElement.querySelector("details.int-form-more")).toBeNull();
-  expect(screen.getByText("Datadog region")).toBeTruthy();
+  expect(screen.getByText("Pager region")).toBeTruthy();
 });
 
 // A SETTINGS FORM OPENS ON WHAT IS ALREADY SET.
@@ -1065,7 +1055,7 @@ test("a stored setting is what the form opens on", () => {
     <SetupForm
       sections={[
         {
-          name: "Datadog",
+          name: "Pager",
           tool: {
             ...tool,
             configured: true,
@@ -1084,7 +1074,7 @@ test("a stored setting is what the form opens on", () => {
           },
         },
       ]}
-      title="Datadog"
+      title="Pager"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -1108,7 +1098,7 @@ test("an untouched credential is not written", async () => {
     <SetupForm
       sections={[
         {
-          name: "Datadog",
+          name: "Pager",
           tool: {
             ...tool,
             configured: true,
@@ -1125,7 +1115,7 @@ test("an untouched credential is not written", async () => {
           },
         },
       ]}
-      title="Datadog"
+      title="Pager"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -1141,7 +1131,7 @@ test("an untouched credential is not written", async () => {
   expect("api_key" in body.values).toBe(false);
 });
 
-// A PAUSED APP OPENS PAUSED, and an unconfigured one opens on.
+// A PAUSED APP OPENS PAUSED, and an unconfigured one as the engine declares.
 //
 // The toggle was seeded "true" unconditionally, so opening the settings of a
 // deliberately paused integration and saving anything else switched it back
@@ -1149,16 +1139,20 @@ test("an untouched credential is not written", async () => {
 // and something configured is a state to show.
 test("the toggle opens on what the app is set to", () => {
   const enabled = req({ field: "enabled", label: "Accept deliveries", kind: "toggle" });
-  const open = (configured: boolean, value: string) => {
+  const open = (configured: boolean, value: string, declared = "true") => {
     const view = render(
       <SetupForm
         sections={[
           {
-            name: "Datadog",
-            tool: { ...tool, configured, requirements: [{ ...enabled, value, present: false }] },
+            name: "Pager",
+            tool: {
+              ...tool,
+              configured,
+              requirements: [{ ...enabled, value, present: false, default: declared }],
+            },
           },
         ]}
-        title="Datadog"
+        title="Pager"
         onClose={() => {}}
         onDone={() => {}}
       />,
@@ -1167,11 +1161,13 @@ test("the toggle opens on what the app is set to", () => {
     view.unmount();
     return got;
   };
-  // Nothing configured: on, whatever an unset block reports.
+  // Nothing configured: what the engine declares, whatever an unset block
+  // reports.
   expect(open(false, "false")).toBe("On");
+  expect(open(false, "false", "false")).toBe("Off");
   // Configured and paused: paused.
   expect(open(true, "false")).toBe("Off");
-  expect(open(true, "true")).toBe("On");
+  expect(open(true, "true", "false")).toBe("On");
 });
 
 // NOTHING TO JUDGE IS NOT "UNCONFIGURED".
@@ -1181,7 +1177,7 @@ test("the toggle opens on what the app is set to", () => {
 // titled "Connect X", with a Connect button, over an integration the card
 // beside it was reporting Connected.
 test("a form with no sections does not claim to be connecting", () => {
-  render(<SetupForm sections={[]} title="Datadog" onClose={() => {}} onDone={() => {}} />);
+  render(<SetupForm sections={[]} title="Pager" onClose={() => {}} onDone={() => {}} />);
   expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
   expect(screen.getByRole("button", { name: "Save" })).toBeTruthy();
 });
@@ -1193,23 +1189,23 @@ test("a configured app shows every field", () => {
     <SetupForm
       sections={[
         {
-          name: "Datadog",
+          name: "Pager",
           tool: {
             ...tool,
             configured: true,
             requirements: [
-              req({ field: "site", label: "Datadog region", kind: "choice", connect: true }),
+              req({ field: "site", label: "Pager region", kind: "choice", connect: true }),
               req({ field: "route_to", label: "Fallback seat", kind: "handle" }),
             ],
           },
         },
       ]}
-      title="Datadog"
+      title="Pager"
       onClose={() => {}}
       onDone={() => {}}
     />,
   );
-  expect(screen.getByText("Datadog region")).toBeTruthy();
+  expect(screen.getByText("Pager region")).toBeTruthy();
   expect(screen.getByText("Fallback seat")).toBeTruthy();
 });
 
@@ -1242,8 +1238,8 @@ test("an app with no connect fields declared shows the whole form", () => {
 test("the button reads Connect before there is a connection and Save after", () => {
   const { unmount } = render(
     <SetupForm
-      sections={[{ name: "Datadog", tool: { ...tool, configured: false } }]}
-      title="Datadog"
+      sections={[{ name: "Pager", tool: { ...tool, configured: false } }]}
+      title="Pager"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -1253,8 +1249,8 @@ test("the button reads Connect before there is a connection and Save after", () 
 
   render(
     <SetupForm
-      sections={[{ name: "Datadog", tool: { ...tool, configured: true } }]}
-      title="Datadog"
+      sections={[{ name: "Pager", tool: { ...tool, configured: true } }]}
+      title="Pager"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -1264,7 +1260,7 @@ test("the button reads Connect before there is a connection and Save after", () 
 
 // A DEFAULT IS OFFERED WHERE THERE IS NOTHING, and only there.
 //
-// Datadog's region is US1 for most organizations, so "Choose one" makes
+// Pager's region is US1 for most organizations, so "Choose one" makes
 // everybody answer a question with an obvious answer. It is seeded into the
 // FORM rather than assumed on the far side, so what is submitted is what was
 // on screen.
@@ -1273,32 +1269,32 @@ test("a field with a default opens holding it", () => {
     <SetupForm
       sections={[
         {
-          name: "Datadog",
+          name: "Pager",
           tool: {
             ...tool,
             configured: false,
             requirements: [
               req({
                 field: "site",
-                label: "Datadog region",
+                label: "Pager region",
                 kind: "choice",
                 connect: true,
-                default: "datadoghq.com",
+                default: "eu.pager.example.com",
                 choices: [
-                  { value: "datadoghq.com", label: "datadoghq.com" },
-                  { value: "datadoghq.eu", label: "datadoghq.eu" },
+                  { value: "eu.pager.example.com", label: "eu.pager.example.com" },
+                  { value: "us.pager.example.com", label: "us.pager.example.com" },
                 ],
               }),
             ],
           },
         },
       ]}
-      title="Datadog"
+      title="Pager"
       onClose={() => {}}
       onDone={() => {}}
     />,
   );
-  expect(screen.getByRole("combobox").textContent).toBe("datadoghq.com");
+  expect(screen.getByRole("combobox").textContent).toBe("eu.pager.example.com");
 });
 
 // AND NOT OVER AN ANSWER THIS COMPANY ALREADY GAVE. Offering the common value
@@ -1308,28 +1304,28 @@ test("a field this company has answered keeps its answer", () => {
     <SetupForm
       sections={[
         {
-          name: "Datadog",
+          name: "Pager",
           tool: {
             ...tool,
             configured: true,
             requirements: [
               req({
                 field: "site",
-                label: "Datadog region",
+                label: "Pager region",
                 kind: "choice",
                 connect: true,
-                default: "datadoghq.com",
+                default: "eu.pager.example.com",
                 present: true,
                 choices: [
-                  { value: "datadoghq.com", label: "datadoghq.com" },
-                  { value: "datadoghq.eu", label: "datadoghq.eu" },
+                  { value: "eu.pager.example.com", label: "eu.pager.example.com" },
+                  { value: "us.pager.example.com", label: "us.pager.example.com" },
                 ],
               }),
             ],
           },
         },
       ]}
-      title="Datadog"
+      title="Pager"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -1338,7 +1334,7 @@ test("a field this company has answered keeps its answer", () => {
   // carrying a stored value must not arrive pre-filled with the default.
   // NOT the first option, and not a value: an untouched field shows the
   // placeholder, which is the one state that says "nobody has answered this".
-  expect(screen.getByRole("combobox").textContent).not.toBe("datadoghq.com");
+  expect(screen.getByRole("combobox").textContent).not.toBe("eu.pager.example.com");
 });
 
 // The description quotes the value, so it has to follow the value. A tag key
@@ -1362,6 +1358,18 @@ test("fillTemplate falls back to the default a blank field is read as", () => {
 // with neither a value nor a default is an authoring mistake.
 test("fillTemplate leaves a placeholder nothing answers alone", () => {
   expect(fillTemplate("tag {nothing}", () => "")).toBe("tag {nothing}");
+});
+
+test("a place takes a digit in its name, and what a choice settles", () => {
+  const resolve = (field: string, settled?: string) =>
+    ({ key2: "k", "region.files": "eu-files" })[settled ? `${field}.${settled}` : field] ?? "";
+  expect(fillTemplate("{key2} at {region.files}, {region.other}", resolve)).toBe(
+    "k at eu-files, {region.other}",
+  );
+  expect(vendorLink("https://example.com/{region.files}/{key2}", resolve)).toBe(
+    "https://example.com/eu-files/k",
+  );
+  expect(vendorLink("https://example.com/{region.other}", resolve)).toBe("");
 });
 
 test("fillTemplate passes text with no placeholder through unchanged", () => {
@@ -1522,7 +1530,7 @@ test("a secret pointing at the store opens naming the entry it reads", () => {
     <SetupForm
       sections={[
         {
-          name: "Datadog",
+          name: "Pager",
           tool: {
             ...tool,
             configured: true,
@@ -1538,7 +1546,7 @@ test("a secret pointing at the store opens naming the entry it reads", () => {
           },
         },
       ]}
-      title="Datadog"
+      title="Pager"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -1557,7 +1565,7 @@ test("a literal credential still shows only that it is held", () => {
     <SetupForm
       sections={[
         {
-          name: "Datadog",
+          name: "Pager",
           tool: {
             ...tool,
             configured: true,
@@ -1567,7 +1575,7 @@ test("a literal credential still shows only that it is held", () => {
           },
         },
       ]}
-      title="Datadog"
+      title="Pager"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -1594,7 +1602,7 @@ test("typing after the dots submits only what was typed", async () => {
     <SetupForm
       sections={[
         {
-          name: "Datadog",
+          name: "Pager",
           tool: {
             ...tool,
             configured: true,
@@ -1604,7 +1612,7 @@ test("typing after the dots submits only what was typed", async () => {
           },
         },
       ]}
-      title="Datadog"
+      title="Pager"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -1626,14 +1634,14 @@ test("the secrets recommendation appears only on a form with a credential", () =
     <SetupForm
       sections={[
         {
-          name: "Datadog",
+          name: "Pager",
           tool: {
             ...tool,
             requirements: [req({ field: "route_to", label: "Fallback seat", kind: "handle" })],
           },
         },
       ]}
-      title="Datadog"
+      title="Pager"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -1645,14 +1653,14 @@ test("the secrets recommendation appears only on a form with a credential", () =
     <SetupForm
       sections={[
         {
-          name: "Datadog",
+          name: "Pager",
           tool: {
             ...tool,
             requirements: [req({ field: "webhook_token", label: "Shared token", kind: "secret" })],
           },
         },
       ]}
-      title="Datadog"
+      title="Pager"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -1773,12 +1781,12 @@ const perSeatTool: SetupToolState = {
   can_provision: false,
   requirements: [
     req({
-      field: "typing_status",
+      field: "chat.typing_status",
       label: "Working indicator",
       kind: "choice",
       required: false,
-      config_path: "integrations.slack.typing_status",
-      choices: [{ value: "off", label: "Never" }],
+      config_path: "chat.typing_status",
+      choices: [{ value: "always", label: "On every message it takes up" }],
     }),
   ],
   seats: [
@@ -2167,7 +2175,7 @@ test("a save that changed nothing writes nothing", async () => {
     <SetupForm
       sections={[
         {
-          name: "GitLab",
+          name: "Forge",
           tool: {
             ...tool,
             configured: true,
@@ -2177,13 +2185,13 @@ test("a save that changed nothing writes nothing", async () => {
                 label: "Instance",
                 kind: "url",
                 present: true,
-                value: "https://gitlab.example.com",
+                value: "https://forge.example.com",
               }),
             ],
           },
         },
       ]}
-      title="GitLab"
+      title="Forge"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -2197,8 +2205,8 @@ test("a save that changed nothing writes nothing", async () => {
 });
 
 // A SAVE SAYS IT SAVED. The title and the button branch on whether this is a
-// connection or an edit, and the toast did not, so a form headed "Datadog
-// settings", submitted with a Save button, confirmed with "Datadog
+// connection or an edit, and the toast did not, so a form headed "Pager
+// settings", submitted with a Save button, confirmed with "Pager
 // connected".
 test("saving a connected app does not say it connected", async () => {
   const spy = stubFetch(
@@ -2209,7 +2217,7 @@ test("saving a connected app does not say it connected", async () => {
       <SetupForm
         sections={[
           {
-            name: "Datadog",
+            name: "Pager",
             tool: {
               ...tool,
               configured: true,
@@ -2230,7 +2238,7 @@ test("saving a connected app does not say it connected", async () => {
             },
           },
         ]}
-        title="Datadog"
+        title="Pager"
         onClose={() => {}}
         onDone={() => {}}
       />
@@ -2244,9 +2252,9 @@ test("saving a connected app does not say it connected", async () => {
   // the visible message and once in the live region a screen reader hears. The
   // invariant is which sentence it is, not how many nodes carry it.
   await eventually(() =>
-    expect(screen.getAllByText(/Datadog settings saved/).length).toBeGreaterThan(0),
+    expect(screen.getAllByText(/Pager settings saved/).length).toBeGreaterThan(0),
   );
-  expect(screen.queryAllByText(/Datadog connected/)).toHaveLength(0);
+  expect(screen.queryAllByText(/Pager connected/)).toHaveLength(0);
 });
 
 // A SAVE THAT LEAVES THE FORGE RELAY REFUSING SAYS SO, naming the field, while
@@ -2265,7 +2273,7 @@ test("a save the Forge relay will refuse names the field that clears it", async 
       <SetupForm
         sections={[
           {
-            name: "Datadog",
+            name: "Pager",
             tool: {
               ...tool,
               configured: true,
@@ -2281,7 +2289,7 @@ test("a save the Forge relay will refuse names the field that clears it", async 
             },
           },
         ]}
-        title="Datadog"
+        title="Pager"
         onClose={() => {}}
         onDone={() => {}}
       />
@@ -2303,8 +2311,8 @@ test("a save the Forge relay will refuse names the field that clears it", async 
 // connect form), and it opens when a submission is refused for something
 // inside it. That was true of exactly one error code. The ordinary refusal, a
 // config validation listing the values it will not accept, went to the banner
-// with the fold shut: a Datadog operator read
-// `integrations.datadog.route_to required value missing` over a form with no
+// with the fold shut: a Pager operator read
+// `integrations.pager.route_to required value missing` over a form with no
 // such input on it, because the field is real, required, and behind "More
 // settings" with nothing saying so.
 test("a refusal opens the fold hiding the field it names", async () => {
@@ -2313,7 +2321,7 @@ test("a refusal opens the fold hiding the field it names", async () => {
       {
         error: "invalid_config",
         detail:
-          "integrations.datadog.route_to required value missing: name the " +
+          "integrations.pager.route_to required value missing: name the " +
           "handle of the seat an alert should wake when no monitor tag " +
           "names an owner",
       },
@@ -2324,24 +2332,24 @@ test("a refusal opens the fold hiding the field it names", async () => {
     <SetupForm
       sections={[
         {
-          name: "Datadog",
+          name: "Pager",
           tool: {
             ...tool,
             requirements: [
               req({
                 field: "site",
-                label: "Datadog region",
+                label: "Pager region",
                 kind: "choice",
                 connect: true,
                 required: false,
-                config_path: "integrations.datadog.site",
+                config_path: "integrations.pager.site",
               }),
               req({
                 field: "api_key",
                 label: "API key",
                 kind: "secret",
                 connect: true,
-                config_path: "integrations.datadog.api_key",
+                config_path: "integrations.pager.api_key",
               }),
               // FOLDED, because it declares no `connect`. Optional to the form
               // so the refusal comes from the engine. The config path is what
@@ -2351,13 +2359,13 @@ test("a refusal opens the fold hiding the field it names", async () => {
                 label: "Fallback seat",
                 kind: "handle",
                 required: false,
-                config_path: "integrations.datadog.route_to",
+                config_path: "integrations.pager.route_to",
               }),
             ],
           },
         },
       ]}
-      title="Datadog"
+      title="Pager"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -2386,7 +2394,7 @@ test("a refusal naming a visible field leaves the fold shut", async () => {
     engineJson(
       {
         error: "invalid_config",
-        detail: "integrations.datadog.api_key required value missing: give a key",
+        detail: "integrations.pager.api_key required value missing: give a key",
       },
       422,
     ),
@@ -2395,7 +2403,7 @@ test("a refusal naming a visible field leaves the fold shut", async () => {
     <SetupForm
       sections={[
         {
-          name: "Datadog",
+          name: "Pager",
           tool: {
             ...tool,
             requirements: [
@@ -2404,20 +2412,20 @@ test("a refusal naming a visible field leaves the fold shut", async () => {
                 label: "API key",
                 kind: "secret",
                 connect: true,
-                config_path: "integrations.datadog.api_key",
+                config_path: "integrations.pager.api_key",
               }),
               req({
                 field: "route_to",
                 label: "Fallback seat",
                 kind: "handle",
                 required: false,
-                config_path: "integrations.datadog.route_to",
+                config_path: "integrations.pager.route_to",
               }),
             ],
           },
         },
       ]}
-      title="Datadog"
+      title="Pager"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -2432,7 +2440,7 @@ test("a refusal naming a visible field leaves the fold shut", async () => {
 
 // A FIELD REQUIRED BY AN ANSWER IS HIDDEN UNTIL THAT ANSWER IS GIVEN.
 //
-// GitHub's organization token is the pair this exists for. Stated `required`
+// An organization's token is the pair this exists for. Stated `required`
 // it blocked a connect that needed nothing: a hand-minted personal access
 // token demanded before anything worked. Stated optional it let the API store
 // "cover every repository in the organization" with nothing able to register
@@ -2442,25 +2450,25 @@ const gated: SetupRequirement = {
   field: "token",
   label: "Organization token",
   kind: "secret",
-  config_path: "integrations.github.token",
-  required: false,
+  config_path: "integrations.harbor.token",
+  required: true,
   present: false,
-  required_when: { field: "provisioning.org_webhook", equals: "true" },
+  asked_when: { field: "provisioning.org_webhook", in: ["true", "auto"] },
 };
 
-test("a gated field is hidden until its answer is chosen", () => {
+test("a gated field is hidden until one of its answers is chosen", () => {
   expect(shownField(gated, () => "false")).toBe(false);
   expect(shownField(gated, () => "true")).toBe(true);
+  expect(shownField(gated, () => "auto")).toBe(true);
 });
 
-test("a gated field is required exactly when it is shown", () => {
-  // THE TWO ARE ONE DECISION. A field shown under an answer that needs it is
-  // a field that needs it, and splitting them would allow "visible but
-  // optional", a form asking a question whose answer it will ignore.
+test("a gated field holds a save only while it is asked, and only if it is needed", () => {
   expect(neededField(gated, () => "false")).toBe(false);
   expect(neededField(gated, () => "true")).toBe(true);
+  // AN ANSWER MAY ASK FOR SOMETHING THAT IS STILL OPTIONAL.
+  expect(neededField({ ...gated, required: false }, () => "true")).toBe(false);
   // AND AN UNGATED FIELD ANSWERS TO `required` ALONE.
-  expect(neededField({ ...gated, required_when: undefined, required: true }, () => "")).toBe(true);
+  expect(neededField({ ...gated, asked_when: undefined }, () => "")).toBe(true);
 });
 
 // AN UNGATED FIELD IS UNAFFECTED BY WHAT THE FORM HOLDS.
@@ -2473,7 +2481,7 @@ test("a gated field is required exactly when it is shown", () => {
 // the choice beside it was set. Required, every caller is a compile error
 // until it says what the form holds.
 test("an ungated field ignores the answers", () => {
-  const plain = { ...gated, required_when: undefined };
+  const plain = { ...gated, asked_when: undefined };
   expect(gateOpen(plain, () => "")).toBe(true);
   expect(shownField(plain, () => "")).toBe(true);
 });
@@ -2536,14 +2544,14 @@ test("a choice's hint is drawn beside it, not dropped", () => {
 test("choosing the gated answer reveals its field", () => {
   const coverage: SetupToolState = {
     ...tool,
-    key: "github",
+    key: "harbor",
     configured: true,
     requirements: [
       {
         field: "provisioning.org_webhook",
-        label: "Which GitHub activity should reach your agents",
+        label: "Which Harbor activity should reach your agents",
         kind: "choice",
-        config_path: "integrations.github.provisioning.org_webhook",
+        config_path: "integrations.harbor.provisioning.org_webhook",
         required: false,
         present: true,
         value: "false",
@@ -2557,15 +2565,15 @@ test("choosing the gated answer reveals its field", () => {
   };
   render(
     <SetupForm
-      sections={[{ name: "GitHub", tool: coverage }]}
-      title="GitHub"
+      sections={[{ name: "Harbor", tool: coverage }]}
+      title="Harbor"
       onClose={() => {}}
       onDone={() => {}}
     />,
   );
   expect(screen.queryByText("Organization token")).toBeNull();
 
-  choose(screen.getByLabelText(/Which GitHub activity/), /Every repository in acme/);
+  choose(screen.getByLabelText(/Which Harbor activity/), /Every repository in acme/);
 
   // VISIBLE, not merely present in the requirement list: a field revealed
   // into a collapsed fold is a field somebody still cannot see.
@@ -2583,8 +2591,8 @@ test("choosing the gated answer reveals its field", () => {
 test("a dropdown holding an answer offers no placeholder", () => {
   const { baseElement } = render(
     <SetupForm
-      sections={[{ name: "Datadog", tool }]}
-      title="Datadog"
+      sections={[{ name: "Pager", tool }]}
+      title="Pager"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -2598,7 +2606,7 @@ test("a dropdown holding an answer offers no placeholder", () => {
 
 // AND A STORED ANSWER THE LIST NO LONGER OFFERS KEEPS ITS OWN OPTION.
 //
-// A form may narrow its choices (GitHub's coverage question offers two of
+// A form may narrow its choices (a code host's coverage question offers two of
 // the three modes its config accepts), and a company already holding the
 // dropped one must not open the form to find a different answer selected,
 // and then save it. Without this the select matches nothing, and dropping the
@@ -2606,12 +2614,12 @@ test("a dropdown holding an answer offers no placeholder", () => {
 test("a value the choices do not contain is shown as itself", () => {
   const narrowed: SetupToolState = {
     ...tool,
-    key: "github",
+    key: "harbor",
     configured: true,
     requirements: [
       {
         field: "provisioning.org_webhook",
-        label: "Which GitHub activity should reach your agents",
+        label: "Which Harbor activity should reach your agents",
         kind: "choice",
         config_path: "x",
         required: false,
@@ -2626,8 +2634,8 @@ test("a value the choices do not contain is shown as itself", () => {
   };
   const { baseElement } = render(
     <SetupForm
-      sections={[{ name: "GitHub", tool: narrowed }]}
-      title="GitHub"
+      sections={[{ name: "Harbor", tool: narrowed }]}
+      title="Harbor"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -2646,12 +2654,12 @@ test("a value the choices do not contain is shown as itself", () => {
 test("a revealed field is marked required and follows its question", () => {
   const coverage: SetupToolState = {
     ...tool,
-    key: "github",
+    key: "harbor",
     configured: true,
     requirements: [
       {
         field: "provisioning.org_webhook",
-        label: "Which GitHub activity should reach your agents",
+        label: "Which Harbor activity should reach your agents",
         kind: "choice",
         config_path: "x",
         required: false,
@@ -2667,8 +2675,8 @@ test("a revealed field is marked required and follows its question", () => {
   };
   const { baseElement } = render(
     <SetupForm
-      sections={[{ name: "GitHub", tool: coverage }]}
-      title="GitHub"
+      sections={[{ name: "Harbor", tool: coverage }]}
+      title="Harbor"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -2677,7 +2685,7 @@ test("a revealed field is marked required and follows its question", () => {
 
   const labels = [...baseElement.querySelectorAll("label")].map((l) => l.textContent ?? "");
   const token = labels.findIndex((t) => t.startsWith("Organization token"));
-  const choice = labels.findIndex((t) => t.startsWith("Which GitHub activity"));
+  const choice = labels.findIndex((t) => t.startsWith("Which Harbor activity"));
   expect(token).toBeGreaterThan(-1);
   expect(token).toBeGreaterThan(choice);
   expect(labels[token]).toContain("(required)");
@@ -2691,12 +2699,12 @@ test("a marked field gated away takes its count off the banner", async () => {
   stubFetch(() => new Response("{}", { status: 200 }));
   const coverage: SetupToolState = {
     ...tool,
-    key: "github",
+    key: "harbor",
     configured: true,
     requirements: [
       {
         field: "provisioning.org_webhook",
-        label: "Which GitHub activity should reach your agents",
+        label: "Which Harbor activity should reach your agents",
         kind: "choice",
         config_path: "x",
         required: false,
@@ -2712,8 +2720,8 @@ test("a marked field gated away takes its count off the banner", async () => {
   };
   const { baseElement } = render(
     <SetupForm
-      sections={[{ name: "GitHub", tool: coverage }]}
-      title="GitHub"
+      sections={[{ name: "Harbor", tool: coverage }]}
+      title="Harbor"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -2758,8 +2766,8 @@ test("a form mid-write refuses Cancel, and otherwise takes it", async () => {
   const closed = vi.fn();
   render(
     <SetupForm
-      sections={[{ name: "Datadog", tool }]}
-      title="Datadog"
+      sections={[{ name: "Pager", tool }]}
+      title="Pager"
       onClose={closed}
       onDone={() => {}}
     />,
@@ -2799,20 +2807,20 @@ test("a rotation names itself and says why, over the same fields", () => {
     satisfied: true,
     requirements: tool.requirements.map((r) => ({ ...r, present: true, resolved: true })),
   };
-  const reason = "The Datadog application key was refused by Datadog.";
+  const reason = "The Pager application key was refused by Pager.";
   render(
     <SetupForm
-      sections={[{ name: "Datadog", tool: held }]}
-      title="Datadog"
+      sections={[{ name: "Pager", tool: held }]}
+      title="Pager"
       rotate={reason}
       onClose={() => {}}
       onDone={() => {}}
     />,
   );
-  expect(screen.getByRole("form", { name: "Replace the Datadog key" })).toBeTruthy();
+  expect(screen.getByRole("form", { name: "Replace the Pager key" })).toBeTruthy();
   expect(screen.getByText(reason)).toBeTruthy();
   expect(
-    screen.getByText("Create a new token in Datadog, paste it here and save. No restart needed."),
+    screen.getByText("Create a new token in Pager, paste it here and save. No restart needed."),
   ).toBeTruthy();
   // THE SAME FIELDS as the settings form: nothing is filtered away.
   expect(screen.getByLabelText(/Fallback seat/)).toBeTruthy();
@@ -2822,14 +2830,14 @@ test("a rotation names itself and says why, over the same fields", () => {
   // the connect form whatever asked for it.
   render(
     <SetupForm
-      sections={[{ name: "Datadog", tool }]}
-      title="Datadog"
+      sections={[{ name: "Pager", tool }]}
+      title="Pager"
       rotate={reason}
       onClose={() => {}}
       onDone={() => {}}
     />,
   );
-  expect(screen.getByRole("form", { name: "Connect Datadog" })).toBeTruthy();
+  expect(screen.getByRole("form", { name: "Connect Pager" })).toBeTruthy();
   expect(screen.queryByText(reason)).toBeNull();
 });
 
@@ -2870,14 +2878,14 @@ test("a sheet names its company group only when it holds more than one", () => {
 const checkable: SetupToolState = {
   ...tool,
   requirements: [
-    req({ field: "site", label: "Datadog site", config_path: "integrations.datadog.site" }),
+    req({ field: "site", label: "Pager site", config_path: "integrations.pager.site" }),
     req({
       field: "api_key",
       label: "API key",
       kind: "secret",
       checkable: true,
       connect: true,
-      config_path: "integrations.datadog.api_key",
+      config_path: "integrations.pager.api_key",
     }),
   ],
 };
@@ -2904,24 +2912,26 @@ function stubCheck(verdict: SetupVerdict): {
 // values travel with it, and nothing is stored: the check is its own route,
 // never the setup write.
 test("a key check posts the typed value and the form's other values, and shows the verdict", async () => {
-  const { checks } = stubCheck({ outcome: "works", summary: "Datadog accepted the key." });
+  const { checks } = stubCheck({ outcome: "works", summary: "Pager accepted the key." });
   render(
     <SetupForm
-      sections={[{ name: "Datadog", tool: checkable }]}
-      title="Datadog"
+      sections={[{ name: "Pager", tool: checkable }]}
+      title="Pager"
       onClose={() => {}}
       onDone={() => {}}
     />,
   );
-  fireEvent.change(screen.getByLabelText("Datadog site"), { target: { value: "datadoghq.eu" } });
+  fireEvent.change(screen.getByLabelText("Pager site"), {
+    target: { value: "us.pager.example.com" },
+  });
   fireEvent.change(screen.getByLabelText("API key"), { target: { value: " dd-key-1 " } });
   fireEvent.click(screen.getByRole("button", { name: "Test key" }));
 
-  const verdict = await screen.findByText("Datadog accepted the key.");
+  const verdict = await screen.findByText("Pager accepted the key.");
   expect(checks).toEqual([
     {
-      path: "/setup/integrations/datadog/verify",
-      body: { field: "api_key", value: "dd-key-1", values: { site: "datadoghq.eu" } },
+      path: "/setup/integrations/pager/verify",
+      body: { field: "api_key", value: "dd-key-1", values: { site: "us.pager.example.com" } },
     },
   ]);
   expect(
@@ -2976,13 +2986,13 @@ test("a key check in an agent's section names the seat", async () => {
 test("a refused key shows the app's reason in the danger tone", async () => {
   stubCheck({
     outcome: "refused",
-    summary: "Datadog refused the key.",
-    facts: [{ label: "Datadog said", value: "403 Forbidden" }],
+    summary: "Pager refused the key.",
+    facts: [{ label: "Pager said", value: "403 Forbidden" }],
   });
   render(
     <SetupForm
-      sections={[{ name: "Datadog", tool: checkable }]}
-      title="Datadog"
+      sections={[{ name: "Pager", tool: checkable }]}
+      title="Pager"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -2990,7 +3000,7 @@ test("a refused key shows the app's reason in the danger tone", async () => {
   fireEvent.change(screen.getByLabelText("API key"), { target: { value: "dd-bad" } });
   fireEvent.click(screen.getByRole("button", { name: "Test key" }));
 
-  const verdict = await screen.findByText("Datadog refused the key.");
+  const verdict = await screen.findByText("Pager refused the key.");
   const status = verdict.closest(".crewlet-status");
   expect(status?.querySelector(".crewlet-status-dot--danger")).toBeTruthy();
   expect(status?.querySelector(".crewlet-status-dot--success")).toBeNull();
@@ -3014,8 +3024,8 @@ test("a check the engine turns away says why and claims no verdict", async () =>
   );
   render(
     <SetupForm
-      sections={[{ name: "Datadog", tool: checkable }]}
-      title="Datadog"
+      sections={[{ name: "Pager", tool: checkable }]}
+      title="Pager"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -3050,8 +3060,8 @@ test("a check a gateway answered says who answered and claims no verdict", async
   );
   render(
     <SetupForm
-      sections={[{ name: "Datadog", tool: checkable }]}
-      title="Datadog"
+      sections={[{ name: "Pager", tool: checkable }]}
+      title="Pager"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -3067,11 +3077,11 @@ test("a check a gateway answered says who answered and claims no verdict", async
 // A VERDICT IS ABOUT THE VALUE IT CHECKED. Typing over the key makes the
 // verdict one about a value no longer in the box, so it goes.
 test("editing a checked key clears its verdict", async () => {
-  stubCheck({ outcome: "works", summary: "Datadog accepted the key." });
+  stubCheck({ outcome: "works", summary: "Pager accepted the key." });
   render(
     <SetupForm
-      sections={[{ name: "Datadog", tool: checkable }]}
-      title="Datadog"
+      sections={[{ name: "Pager", tool: checkable }]}
+      title="Pager"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -3079,10 +3089,10 @@ test("editing a checked key clears its verdict", async () => {
   const box = screen.getByLabelText("API key");
   fireEvent.change(box, { target: { value: "dd-key-1" } });
   fireEvent.click(screen.getByRole("button", { name: "Test key" }));
-  await screen.findByText("Datadog accepted the key.");
+  await screen.findByText("Pager accepted the key.");
 
   fireEvent.change(box, { target: { value: "dd-key-12" } });
-  expect(screen.queryByText("Datadog accepted the key.")).toBeNull();
+  expect(screen.queryByText("Pager accepted the key.")).toBeNull();
 });
 
 // NO TEST THE ENGINE WOULD HAVE TO FAKE. A credential the engine cannot check
@@ -3093,14 +3103,14 @@ test("a requirement that is not checkable has no key check", () => {
     <SetupForm
       sections={[
         {
-          name: "Datadog",
+          name: "Pager",
           tool: {
             ...checkable,
             requirements: checkable.requirements.map((r) => ({ ...r, checkable: false })),
           },
         },
       ]}
-      title="Datadog"
+      title="Pager"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -3119,7 +3129,7 @@ test("a requirement's check note is said after its More", () => {
     <SetupForm
       sections={[
         {
-          name: "Datadog",
+          name: "Pager",
           tool: {
             ...checkable,
             requirements: checkable.requirements.map((r) =>
@@ -3136,7 +3146,7 @@ test("a requirement's check note is said after its More", () => {
           },
         },
       ]}
-      title="Datadog"
+      title="Pager"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -3156,7 +3166,7 @@ test("a field draws one line, with its link in it and the rest behind More", () 
     <SetupForm
       sections={[
         {
-          name: "Cloudflare",
+          name: "GitLab",
           tool: {
             ...tool,
             requirements: [
@@ -3165,18 +3175,18 @@ test("a field draws one line, with its link in it and the rest behind More", () 
                 label: "Provisioner token",
                 kind: "secret",
                 connect: true,
-                secret_name: "CLOUDFLARE_API_TOKEN",
+                secret_name: "GITLAB_ADMIN_TOKEN",
                 hint: [
-                  { text: "An account API token that can create tokens, from your " },
+                  { text: "An API key that can create keys, from your " },
                   {
-                    text: "account API tokens page",
-                    url: "https://dash.cloudflare.com/profile/api-tokens",
+                    text: "IAM API keys page",
+                    url: "https://console.example.com/api-keys",
                   },
                   { text: "." },
                 ],
                 more: [
                   {
-                    text: "Account permissions: Account API Tokens: Edit and Account Settings: Read.",
+                    text: "Permission sets: IAMApplicationManager and IAMPolicyManager.",
                   },
                 ],
               }),
@@ -3184,20 +3194,20 @@ test("a field draws one line, with its link in it and the rest behind More", () 
           },
         },
       ]}
-      title="Cloudflare"
+      title="GitLab"
       onClose={() => {}}
       onDone={() => {}}
     />,
   );
-  const line = screen.getByText(/that can create tokens, from your/);
+  const line = screen.getByText(/that can create keys, from your/);
   expect(line.querySelectorAll("br")).toHaveLength(0);
   expect(line.textContent?.replace("\u2060", "")).toBe(
-    "An account API token that can create tokens, from your account API tokens page (opens in a new tab).",
+    "An API key that can create keys, from your IAM API keys page (opens in a new tab).",
   );
-  within(line).getByRole("link", { name: /^account API tokens page/ });
+  within(line).getByRole("link", { name: /^IAM API keys page/ });
   const help = line.closest(".int-help") as HTMLElement;
   fireEvent.click(within(help).getByRole("button", { name: "More" }));
-  expect(help.textContent).toContain("Account permissions: Account API Tokens: Edit");
+  expect(help.textContent).toContain("Permission sets: IAMApplicationManager");
 });
 
 // THE ONE RISK IS SAID ONCE, ABOVE THE FIRST FIELD, in the warning tone, even
@@ -3235,7 +3245,7 @@ test("a tool's caution is a warning above the first field, said once", () => {
 function stepsTool(configured: boolean, finished = configured): SetupToolState {
   return {
     ...tool,
-    key: "scaleway",
+    key: "gitlab",
     configured,
     form_complete: finished,
     agents_waiting: [],
@@ -3276,8 +3286,8 @@ function stepsForm(
 ) {
   return (
     <SetupForm
-      sections={[{ name: "Scaleway", tool: stepsTool(configured, finished) }]}
-      title="Scaleway"
+      sections={[{ name: "GitLab", tool: stepsTool(configured, finished) }]}
+      title="GitLab"
       onClose={() => {}}
       onDone={() => {}}
       {...extra}
@@ -3393,21 +3403,21 @@ test("a key replacement says its reason first, keeps the caution and puts the st
     <SetupForm
       sections={[
         {
-          name: "Scaleway",
+          name: "GitLab",
           tool: {
             ...stepsTool(true),
             caution: { title: "This key administers IAM", body: "Keep its expiry short." },
           },
         },
       ]}
-      title="Scaleway"
-      rotate="Scaleway refused the secret key."
+      title="GitLab"
+      rotate="GitLab refused the secret key."
       onClose={() => {}}
       onDone={() => {}}
     />,
   );
-  expect(screen.getByRole("heading", { name: "Replace the Scaleway key" })).toBeTruthy();
-  const reason = screen.getByText("Scaleway refused the secret key.");
+  expect(screen.getByRole("heading", { name: "Replace the GitLab key" })).toBeTruthy();
+  const reason = screen.getByText("GitLab refused the secret key.");
   const caution = screen.getByText("This key administers IAM");
   expect(reason.compareDocumentPosition(caution) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   const aside = screen.getByRole("complementary", { name: "Setup steps" });
@@ -3454,8 +3464,8 @@ test("the Setup steps' aria-controls always names an element that exists", async
 test("a form whose tool has no steps draws no Setup steps at all", () => {
   render(
     <SetupForm
-      sections={[{ name: "Datadog", tool: checkable }]}
-      title="Datadog"
+      sections={[{ name: "Pager", tool: checkable }]}
+      title="Pager"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -3521,8 +3531,8 @@ test("the Setup steps hang their numbers, and are named once beside the form and
 function renderCheckable() {
   render(
     <SetupForm
-      sections={[{ name: "Datadog", tool: checkable }]}
-      title="Datadog"
+      sections={[{ name: "Pager", tool: checkable }]}
+      title="Pager"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -3539,7 +3549,7 @@ function pairs(): string[][] {
   ]);
 }
 
-const scalewayWorks: SetupVerdict = {
+const keyWorks: SetupVerdict = {
   outcome: "works",
   summary: "Works. The key can manage the agents' applications.",
   facts: [
@@ -3563,10 +3573,10 @@ const scalewayWorks: SetupVerdict = {
 // it on the screen. Mutation: put any of them back behind a disclosure, or drop
 // a kind from the render, and what is read below goes missing.
 test("a result shows its status, its facts as pairs and every warning with its action", async () => {
-  stubCheck(scalewayWorks);
+  stubCheck(keyWorks);
   renderCheckable();
-  const answer = await screen.findByText(scalewayWorks.summary);
-  expect(answer.closest(".crewlet-status")?.textContent?.trim()).toBe(scalewayWorks.summary);
+  const answer = await screen.findByText(keyWorks.summary);
+  expect(answer.closest(".crewlet-status")?.textContent?.trim()).toBe(keyWorks.summary);
   expect(pairs()).toEqual([
     ["Application", "crewlet-provisioner"],
     ["Projects", "3"],
@@ -3576,7 +3586,7 @@ test("a result shows its status, its facts as pairs and every warning with its a
 
   const callouts = Array.from(document.querySelectorAll(".int-verdict .crewlet-callout"));
   expect(callouts).toHaveLength(2);
-  for (const [i, warning] of (scalewayWorks.warnings ?? []).entries()) {
+  for (const [i, warning] of (keyWorks.warnings ?? []).entries()) {
     const callout = callouts[i] as HTMLElement;
     expect(callout.classList.contains("crewlet-callout--warning")).toBe(true);
     expect(callout.getAttribute("aria-live")).toBe("polite");
@@ -3622,7 +3632,7 @@ test("a refusal's action is drawn in the danger tone, with or without a title", 
   stubCheck({
     outcome: "refused",
     summary: "The stack is out of date.",
-    facts: [{ label: "AWS said", value: "Access denied" }],
+    facts: [{ label: "Google said", value: "Access denied" }],
     warnings: [
       { action: "Run the CloudShell block again." },
       { title: "The trust anchor must hold this certificate.", action: "Run it again." },
@@ -3630,7 +3640,7 @@ test("a refusal's action is drawn in the danger tone, with or without a title", 
   });
   renderCheckable();
   await screen.findByText("The stack is out of date.");
-  expect(pairs()).toEqual([["AWS said", "Access denied"]]);
+  expect(pairs()).toEqual([["Google said", "Access denied"]]);
   const callouts = Array.from(document.querySelectorAll(".int-verdict .crewlet-callout"));
   expect(callouts.map((c) => c.classList.contains("crewlet-callout--danger"))).toEqual([
     true,
@@ -3657,9 +3667,9 @@ test("a result with no facts or warnings draws only its status", async () => {
 // everything else on a line below them. Mutation: nest the body in the status's
 // box and the block becomes the button's flex sibling on the first line.
 test("a result's facts and warnings stand on their own line below the control", async () => {
-  stubCheck(scalewayWorks);
+  stubCheck(keyWorks);
   renderCheckable();
-  await screen.findByText(scalewayWorks.summary);
+  await screen.findByText(keyWorks.summary);
   const check = document.querySelector(".int-key-check") as HTMLElement;
   expect(Array.from(check.children).map((c) => c.className.split(" ")[0])).toEqual([
     "crewlet-btn",
@@ -3669,7 +3679,7 @@ test("a result's facts and warnings stand on their own line below the control", 
 });
 
 /**
- * Two keys the app checks together, the way the engine declares Datadog's:
+ * Two keys the app checks together, the way the engine declares Pager's:
  * the application key carries the one check, made with the region and the
  * API key, and the API key has no test of its own.
  */
@@ -3678,14 +3688,14 @@ const together: SetupToolState = {
   requirements: [
     req({
       field: "site",
-      label: "Datadog region",
+      label: "Pager region",
       kind: "choice",
-      default: "datadoghq.com",
+      default: "eu.pager.example.com",
       choices: [
-        { value: "datadoghq.com", label: "datadoghq.com" },
-        { value: "datadoghq.eu", label: "datadoghq.eu" },
+        { value: "eu.pager.example.com", label: "eu.pager.example.com" },
+        { value: "us.pager.example.com", label: "us.pager.example.com" },
       ],
-      config_path: "integrations.datadog.provisioning.site",
+      config_path: "integrations.pager.provisioning.site",
     }),
     req({
       field: "api_key",
@@ -3693,7 +3703,7 @@ const together: SetupToolState = {
       kind: "secret",
       connect: true,
       check_note: "It is tested together with the application key.",
-      config_path: "integrations.datadog.provisioning.api_key",
+      config_path: "integrations.pager.provisioning.api_key",
     }),
     req({
       field: "app_key",
@@ -3702,7 +3712,7 @@ const together: SetupToolState = {
       checkable: true,
       check_with: ["site", "api_key"],
       connect: true,
-      config_path: "integrations.datadog.provisioning.app_key",
+      config_path: "integrations.pager.provisioning.app_key",
     }),
   ],
 };
@@ -3710,8 +3720,8 @@ const together: SetupToolState = {
 function renderTogether() {
   render(
     <SetupForm
-      sections={[{ name: "Datadog", tool: together }]}
-      title="Datadog"
+      sections={[{ name: "Pager", tool: together }]}
+      title="Pager"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -3780,11 +3790,11 @@ test("the shared test checks both keys in one request and shows one result", asy
   await screen.findByText(/^Works\. Both keys are valid/);
   expect(checks).toEqual([
     {
-      path: "/setup/integrations/datadog/verify",
+      path: "/setup/integrations/pager/verify",
       body: {
         field: "app_key",
         value: "fake-app",
-        values: { site: "datadoghq.com", api_key: "fake-api" },
+        values: { site: "eu.pager.example.com", api_key: "fake-api" },
       },
     },
   ]);
@@ -3794,11 +3804,11 @@ test("the shared test checks both keys in one request and shows one result", asy
 // A FAILURE NAMES THE KEY THAT FAILED, in the engine's words and the danger
 // tone. Mutation: drop the shared control and there is nothing to press.
 test("a failed shared test names the failing key", async () => {
-  const detail = "The API key is valid, but Datadog refused the application key.";
+  const detail = "The API key is valid, but Pager refused the application key.";
   stubCheck({
     outcome: "refused",
     summary: detail,
-    facts: [{ label: "Datadog said", value: "Forbidden" }],
+    facts: [{ label: "Pager said", value: "Forbidden" }],
   });
   renderTogether();
   fireEvent.change(screen.getByLabelText("API key"), { target: { value: "fake-api" } });
@@ -3815,7 +3825,7 @@ test("a failed shared test names the failing key", async () => {
 // included, though the result is drawn under the application key. Mutation:
 // clear only the edited field's own result and the API key edit leaves it.
 test("editing either key clears the shared result", async () => {
-  const detail = "Datadog refused the API key.";
+  const detail = "Pager refused the API key.";
   stubCheck({ outcome: "refused", summary: detail });
   renderTogether();
   const api = screen.getByLabelText("API key");
@@ -3843,7 +3853,7 @@ test("an empty box over a held key says the stored key stays", () => {
     <SetupForm
       sections={[
         {
-          name: "Datadog",
+          name: "Pager",
           tool: {
             ...together,
             requirements: together.requirements.map((r) =>
@@ -3852,7 +3862,7 @@ test("an empty box over a held key says the stored key stays", () => {
           },
         },
       ]}
-      title="Datadog"
+      title="Pager"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -3874,7 +3884,7 @@ test("an empty required field is marked on the form and nothing is sent", async 
     <SetupForm
       sections={[
         {
-          name: "Datadog",
+          name: "Pager",
           tool: {
             ...tool,
             requirements: [
@@ -3883,13 +3893,13 @@ test("an empty required field is marked on the form and nothing is sent", async 
                 field: "site",
                 label: "Site",
                 connect: true,
-                config_path: "integrations.datadog.site",
+                config_path: "integrations.pager.site",
               }),
             ],
           },
         },
       ]}
-      title="Datadog"
+      title="Pager"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -3974,7 +3984,7 @@ test("a config refusal's lines go under the fields their paths name", async () =
       {
         error: "config_invalid",
         detail:
-          "integrations.datadog.site required value missing: the region your account is in\n" +
+          "integrations.pager.site required value missing: the region your account is in\n" +
           "knowledge.backend conflicting settings: something else",
       },
       400,
@@ -3984,7 +3994,7 @@ test("a config refusal's lines go under the fields their paths name", async () =
     <SetupForm
       sections={[
         {
-          name: "Datadog",
+          name: "Pager",
           tool: {
             ...tool,
             requirements: [
@@ -3994,13 +4004,13 @@ test("a config refusal's lines go under the fields their paths name", async () =
                 label: "Site",
                 connect: true,
                 required: false,
-                config_path: "integrations.datadog.site",
+                config_path: "integrations.pager.site",
               }),
             ],
           },
         },
       ]}
-      title="Datadog"
+      title="Pager"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -4010,7 +4020,7 @@ test("a config refusal's lines go under the fields their paths name", async () =
   await eventually(() => expect(field.getAttribute("aria-invalid")).toBe("true"));
   const banner = document.querySelector(".crewlet-callout--danger");
   expect(banner?.textContent).toMatch(/knowledge.backend/);
-  expect(banner?.textContent).not.toMatch(/integrations.datadog.site/);
+  expect(banner?.textContent).not.toMatch(/integrations.pager.site/);
   expect(field.closest(".crewlet-form-field")?.textContent).toMatch(/region your account is in/);
 });
 
@@ -4027,8 +4037,8 @@ test("a landed write keeps the form busy until the page has read it", async () =
   render(
     <ToastProvider>
       <SetupForm
-        sections={[{ name: "Datadog", tool }]}
-        title="Datadog"
+        sections={[{ name: "Pager", tool }]}
+        title="Pager"
         onClose={onClose}
         onDone={() => new Promise<void>((resolve) => (settle = resolve))}
       />
@@ -4100,7 +4110,7 @@ test("a required field stands up front, wherever the app declared it", () => {
     <SetupForm
       sections={[
         {
-          name: "Datadog",
+          name: "Pager",
           tool: {
             ...tool,
             requirements: [
@@ -4111,7 +4121,7 @@ test("a required field stands up front, wherever the app declared it", () => {
           },
         },
       ]}
-      title="Datadog"
+      title="Pager"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -4134,7 +4144,7 @@ test("answering a marked field clears its error and the banner counts what is le
     <SetupForm
       sections={[
         {
-          name: "Datadog",
+          name: "Pager",
           tool: {
             ...tool,
             requirements: [
@@ -4142,19 +4152,19 @@ test("answering a marked field clears its error and the banner counts what is le
                 field: "site",
                 label: "Site",
                 connect: true,
-                config_path: "integrations.datadog.site",
+                config_path: "integrations.pager.site",
               }),
               req({
                 field: "region",
                 label: "Region",
                 connect: true,
-                config_path: "integrations.datadog.region",
+                config_path: "integrations.pager.region",
               }),
             ],
           },
         },
       ]}
-      title="Datadog"
+      title="Pager"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -4165,7 +4175,7 @@ test("answering a marked field clears its error and the banner counts what is le
   );
   const site = screen.getByLabelText(/^Site/);
   expect(site.closest(".field")?.textContent).toContain("Fill this in to continue.");
-  fireEvent.change(site, { target: { value: "datadoghq.eu" } });
+  fireEvent.change(site, { target: { value: "us.pager.example.com" } });
   expect(site.closest(".field")?.textContent).not.toContain("Fill this in to continue.");
   expect(screen.getByText("One answer is not filled in yet.")).toBeDefined();
   fireEvent.change(screen.getByLabelText(/^Region/), { target: { value: "eu1" } });

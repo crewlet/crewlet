@@ -8,7 +8,10 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 
+import { artifactHref } from "~/components/ArtifactLink.tsx";
 import type { GrowthCard } from "~/contract/growth.ts";
+import { ClientContext } from "~/lib/store-hooks.ts";
+import { LiveSocket, Store } from "~/protocol/index.ts";
 import { GrowthDecisionCard, accountLine, growthCardRows } from "./GrowthDecisionCard.tsx";
 
 afterEach(() => {
@@ -20,9 +23,11 @@ const later = () => new Date(Date.now() + 23 * 3_600_000).toISOString();
 
 function spend(extra: Partial<GrowthCard> = {}): GrowthCard {
   return {
-    act: "ad_spend",
+    act: "spend",
     product: "google_ads",
+    app: "Google Ads",
     tool: "google_ads_raise_budget",
+    does: "",
     account: {
       product: "google_ads",
       account: "123-456-7890",
@@ -62,6 +67,8 @@ function spend(extra: Partial<GrowthCard> = {}): GrowthCard {
     lapses_at: later(),
     moved: false,
     other_open_asks: 0,
+    sends: [],
+    files: [],
     ...extra,
   };
 }
@@ -99,6 +106,22 @@ test("a spend card says the budget before and after, and the account's capacity 
   ).toBeTruthy();
   expect(screen.getByRole("button", { name: "Allow once" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Deny" })).toBeTruthy();
+});
+
+// WHAT A CAP DOESN'T PROMISE is the vendor's rule: the card's own, as an installed app's file
+// has it, else the one known of the product. Mutation: say what the caps limit alone, and
+// this is red.
+test("a spend card says how the vendor may spend past a budget", () => {
+  draw(spend());
+  expect(
+    screen.getByText(/one change may add\. Caps limit [^.]*\. Google may spend up to twice/),
+  ).toBeTruthy();
+  cleanup();
+  const money = { ...spend().money!, overdelivery: "Acme Desk may spend more on a Monday." };
+  draw(spend({ product: "desk_eu", app: "Acme Desk", money }));
+  expect(
+    screen.getByText(/one change may add\. Caps limit [^.]*\. Acme Desk may spend more on a Mon/),
+  ).toBeTruthy();
 });
 
 test("money keeps every digit an int64 of micros can hold, and each currency its own digits", () => {
@@ -158,6 +181,7 @@ test("a batch of ten replies shows every reply whole, under the review it answer
     ...spend(),
     act: "public_post",
     product: "google_play",
+    app: "Google Play",
     tool: "google_play_reply_to_reviews",
     account: {
       product: "google_ads",
@@ -186,7 +210,7 @@ test("a batch of ten replies shows every reply whole, under the review it answer
   expect(screen.getAllByRole("img", { name: "Rated 3 out of 5" })).toHaveLength(2);
   expect(screen.getByText("Reader 9")).toBeTruthy();
   expect(screen.getByText("Reply to a review, 10 of 10")).toBeTruthy();
-  expect(screen.getByText(/All 10 are published on/)).toBeTruthy();
+  expect(screen.getByText(/All 10 are published on Google Play,/)).toBeTruthy();
 });
 
 test("an irreversible admin act is drawn in danger and held until the person confirms it", () => {
@@ -300,7 +324,8 @@ test("a public act without text is drawn as the fields it changes, and a live de
   const live: GrowthCard = {
     ...spend(),
     act: "public_post",
-    product: "app_store_connect",
+    product: "google_play",
+    app: "Google Play",
     money: null,
     acts: [
       {
@@ -332,7 +357,7 @@ test("a public act without text is drawn as the fields it changes, and a live de
   draw(live);
   expect(screen.getByText("Notes that sync")).toBeTruthy();
   expect(screen.getByText("Notes for teams")).toBeTruthy();
-  expect(screen.getByText(/Customers see all 2 on/)).toBeTruthy();
+  expect(screen.getByText(/Customers see all 2 on Google Play/)).toBeTruthy();
   expect(screen.queryByText(/where anyone can read/)).toBeNull();
   expect(screen.getByText("What will change (2)")).toBeTruthy();
   expect(screen.getByRole("checkbox", { name: /cannot be undone/ })).toBeTruthy();
@@ -369,4 +394,218 @@ test("a reply that replaces one shows the words it takes down", () => {
   expect(screen.getByText("Fixed in 4.2, thank you.")).toBeTruthy();
   // A REPLY TO NOTHING RATED draws no stars: the engine sends 0 for none, never no key.
   expect(screen.queryByRole("img", { name: /^Rated / })).toBeNull();
+});
+
+/** A call of an installed module's tool: what the agent said, and the request it comes to. */
+function refund(extra: Partial<GrowthCard> = {}): GrowthCard {
+  return {
+    ...spend(),
+    product: "desk",
+    app: "Acme Desk",
+    tool: "desk_eu_refund",
+    does: "Refund ticket T-12",
+    account: {
+      product: "desk",
+      connection: "desk_eu",
+      account: "desk_eu",
+      account_name: "Acme GmbH",
+    },
+    acts: [
+      {
+        target: "",
+        summary: "",
+        danger: true,
+        text_limit: 0,
+        target_rating: 0,
+        changes: [
+          { field: "ticket", label: "Ticket", before: "", after: "T-12", money: false },
+          { field: "note", label: "Note", before: "", after: "Sorry,\n**twice**", money: false },
+        ],
+      },
+    ],
+    money: null,
+    reason: "Charged twice.",
+    sends: [
+      {
+        method: "POST",
+        address: "https://desk.example.com/api/tickets/T-12/refunds",
+        as: "agent",
+        own: true,
+        where: {},
+        header: { "X-Region": "eu" },
+        body: '{"note":"Sorry"}',
+      },
+    ],
+    ...extra,
+  };
+}
+
+test("a module's call is read whole: whose app it is, what the agent said, and the request itself", () => {
+  draw(refund(), { question: "May ops refund ticket T-12 at Acme Desk?" });
+  expect(screen.getByText("Refund ticket T-12")).toBeTruthy();
+  expect(screen.getByText("Acme Desk")).toBeTruthy();
+  expect(screen.getByText("Acme GmbH (desk_eu)")).toBeTruthy();
+  expect(
+    screen.getByRole("checkbox", { name: "I understand this cannot be undone in Acme Desk." }),
+  ).toBeTruthy();
+  // WHAT IT SAYS IS NO CHANGE OF A VALUE, and names no target of its own.
+  const rows = growthCardRows(refund());
+  expect(rows.map((row) => `${row.kind} ${String(row.label)}`)).toEqual([
+    "fact Account",
+    "fact Ticket",
+    "fact Note",
+    "fact The agent's reason",
+    "fact What is sent",
+  ]);
+  expect(screen.getByText(/\*\*twice\*\*/).textContent).toBe("Sorry,\n**twice**");
+  fireEvent.click(screen.getByText("The whole request"));
+  const request = screen.getByText(/^POST https:/).textContent;
+  expect(request).toBe(
+    'POST https://desk.example.com/api/tickets/T-12/refunds\nX-Region: eu\n\n{"note":"Sorry"}',
+  );
+  expect(
+    screen.getByText("Sent in the agent's own name, with a credential that isn't shown."),
+  ).toBeTruthy();
+});
+
+/** What a module's program plans: two changes, one of which answers somebody. */
+function planned(extra: Partial<GrowthCard> = {}): GrowthCard {
+  const act = { danger: false, text_limit: 0, target_rating: 0, changes: [] };
+  return refund({
+    tool: "desk_eu_move",
+    does: "Move two tickets to the desk in Bonn",
+    acts: [
+      {
+        ...act,
+        target: "Ticket 12",
+        summary: "",
+        changes: [
+          { field: "desk", label: "Desk", before: "Berlin", after: "Bonn", money: false },
+          { field: "owner", label: "Owner", before: "Ana", after: "", money: false },
+          { field: "due", label: "Due", before: "", after: "Friday", money: false },
+        ],
+      },
+      {
+        ...act,
+        target: "Ticket 13",
+        summary: "tell the customer",
+        text: "Bonn has it now.",
+        text_limit: 350,
+        target_excerpt: "Where is my ticket?",
+        target_rating: 2,
+        target_author: "Ana",
+      },
+    ],
+    findings: ["Bonn is closed on Friday."],
+    ...extra,
+  });
+}
+
+// ALL THAT A PROGRAM SAYS OF A CHANGE IS WHAT IS ALLOWED, whatever the call's class, so
+// each word of it has its place on the card. Mutation: draw the text of a public act
+// alone, and nobody reads what the customer is told.
+test("a change that a module's program plans is read whole, in every class", () => {
+  for (const act of ["account_admin", "spend", "public_post"] as const) {
+    const rows = growthCardRows(planned({ act }));
+    expect(rows.map((row) => `${row.kind} ${String(row.label)}`)).toEqual([
+      "fact Account",
+      "fact Change 1 of 2",
+      "changed Desk",
+      "removed Owner",
+      "fact Due",
+      "fact Change 2 of 2",
+      "fact What it answers",
+      "added Text",
+      "fact The agent's reason",
+      "fact What is sent",
+    ]);
+  }
+  draw(planned({ act: "account_admin" }));
+  expect(screen.getByText("Move two tickets to the desk in Bonn")).toBeTruthy();
+  expect(screen.getByText("What will change (2)")).toBeTruthy();
+  expect(screen.getByText("Ticket 13: tell the customer")).toBeTruthy();
+  expect(screen.getByText("Bonn has it now.")).toBeTruthy();
+  expect(screen.getByText("16 of 350 characters")).toBeTruthy();
+  expect(screen.getByText("Where is my ticket?")).toBeTruthy();
+  expect(screen.getByRole("img", { name: /^Rated 2/ })).toBeTruthy();
+  expect(screen.getByText("Worth knowing, says Acme Desk's integration:")).toBeTruthy();
+  expect(screen.getByText("Bonn is closed on Friday.")).toBeTruthy();
+  cleanup();
+
+  // ONE CHANGE needs no number, and one that its program refuses by now has no request.
+  const [first] = planned().acts;
+  draw(planned({ acts: [first!], sends: [] }));
+  expect(screen.getByText("What changes")).toBeTruthy();
+  expect(screen.getByText("Ticket 12")).toBeTruthy();
+});
+
+// A FILE IS ALLOWED BY ITS BYTES, which no card can show: so it says what they are, and
+// opens at the version that has them. Mutation: link to the artifact alone, and whoever
+// decides looks at whatever it holds by then.
+test("a module's call says which files it sends, and opens each where it can be looked at", async () => {
+  const sha256 = "9f2c".repeat(16);
+  const files = [
+    { label: "Image", type: "image/png", size: 48_123, sha256, version: 3 },
+    { label: "Sound", type: "audio/ogg", size: 512, sha256, version: 0 },
+  ].map((file) => ({ ...file, artifact: "0f3c", path: `media/${file.label}` }));
+  expect(growthCardRows(refund({ files })).map((row) => String(row.label))).toEqual([
+    "Account",
+    "Ticket",
+    "Note",
+    "Image",
+    "Sound",
+    "The agent's reason",
+    "What is sent",
+  ]);
+  draw(refund({ files }));
+  expect(screen.getByText("media/Image")).toBeTruthy();
+  expect(screen.getAllByText(sha256)).toHaveLength(2);
+  expect(
+    screen.getByText(/^image\/png, 47 KiB, from an artifact you can't open here$/),
+  ).toBeTruthy();
+  cleanup();
+
+  const store = new Store();
+  const socket = new LiveSocket(store);
+  vi.spyOn(socket, "query").mockResolvedValue({ kind: "html", title: "Posters" } as never);
+  render(
+    <ClientContext.Provider value={{ store, socket }}>
+      {growthCardRows(refund({ files })).map((row, index) => (
+        <div key={index}>{"value" in row ? row.value : null}</div>
+      ))}
+    </ClientContext.Provider>,
+  );
+  const links = await screen.findAllByRole("link", { name: /Posters/ });
+  expect(links.map((link) => link.getAttribute("href"))).toEqual([
+    artifactHref("0f3c", 3),
+    artifactHref("0f3c"),
+  ]);
+  expect(links[0]!.textContent).toContain("version 3");
+});
+
+test("a module's call says in whose name each of its requests goes", () => {
+  const [one] = refund().sends;
+  draw(
+    refund({
+      sends: [
+        { ...one!, as: "company", own: false, header: {}, body: "" },
+        { ...one!, method: "DELETE", as: "nobody", own: false },
+        { ...one!, method: "PUT", where: { project: "abc-0001", mode: "plain" } },
+      ],
+    }),
+  );
+  fireEvent.click(screen.getByText("All 3 requests"));
+  expect(screen.getByText(/^POST https:/).textContent).toBe(
+    "POST https://desk.example.com/api/tickets/T-12/refunds",
+  );
+  expect(screen.getByText(/^DELETE https:/)).toBeTruthy();
+  expect(
+    screen.getByText("Sent in the company's name, with a credential that isn't shown."),
+  ).toBeTruthy();
+  expect(screen.getByText("Sent without a credential.")).toBeTruthy();
+  expect(
+    screen.getByText(
+      "Sent in the agent's own name, with a credential that isn't shown. Signed for project abc-0001, mode plain.",
+    ),
+  ).toBeTruthy();
 });

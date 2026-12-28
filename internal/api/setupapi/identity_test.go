@@ -8,26 +8,19 @@ import (
 	"github.com/crewlet/crewlet/internal/secrets"
 )
 
-// A company whose one agent is provisioned into every app that grades it by
-// an account rather than by an app of its own.
+// A company whose one agent is provisioned an account at Atlassian.
 const identityDoc = `{
   "name": "Acme",
   "providers": {"sandbox": {"fake": true}, "llm": {"zulu": {"model": "claude-sonnet-5"}}},
   "integrations": {
     "atlassian": {"org_id": "${ORG_ID}", "api_key": "${ORG_KEY}"},
     "jira": {"cloud_id": "c1", "site_url": "https://acme.atlassian.net",
-             "email": "${OPS_EMAIL}", "token": "${OPS_TOKEN}"},
-    "gitlab": {"enabled": true, "url": "https://gitlab.com", "signing_secret": "${GL_SIGN}",
-               "provisioning": {"group": "acme", "admin_token": "${GL_ADMIN}"}},
-    "datadog": {"enabled": true, "route_to": "sre-lead", "webhook_token": "${DD_HOOK}",
-                "provisioning": {"site": "datadoghq.com", "api_key": "${DD_API}", "app_key": "${DD_APP}"}}
+             "email": "${OPS_EMAIL}", "token": "${OPS_TOKEN}"}
   },
   "roles": [
     {"name": "SRE Lead", "handle": "sre-lead", "llm": "zulu",
      "mcp_env": {
-       "atlassian": {"JIRA_API_TOKEN": "${ATLASSIAN_TOKEN_SRE_LEAD}", "JIRA_USERNAME": "${ATLASSIAN_EMAIL_SRE_LEAD}"},
-       "gitlab": {"GITLAB_TOKEN": "${GITLAB_TOKEN_SRE_LEAD}"},
-       "datadog": {"DD_APP_KEY": "${DATADOG_APP_KEY_SRE_LEAD}"}
+       "atlassian": {"JIRA_API_TOKEN": "${ATLASSIAN_TOKEN_SRE_LEAD}", "JIRA_USERNAME": "${ATLASSIAN_EMAIL_SRE_LEAD}"}
      }}
   ]
 }`
@@ -50,7 +43,7 @@ func detailOf(t *testing.T, s *surface, kind string) string {
 
 // A WORKING SEAT SAYS WHO IT IS, in the app's own words.
 //
-// The row said where the credential was kept, `mcp_env.datadog.DD_APP_KEY`,
+// The row said where the credential was kept, `mcp_env.atlassian.JIRA_API_TOKEN`,
 // which is a fact about this company's YAML: true, the same for every agent
 // bar the block name, and no help to somebody reading the app's own user list
 // trying to work out which account is which colleague.
@@ -64,26 +57,17 @@ func TestAWorkingSeatNamesTheAccountItIsAtEachApp(t *testing.T) {
 	for name, value := range map[string]string{
 		"ATLASSIAN_TOKEN_SRE_LEAD": "atl-token",
 		"ATLASSIAN_EMAIL_SRE_LEAD": "crewlet-sre-lead@acme.invalid",
-		"GITLAB_TOKEN_SRE_LEAD":    "gl-token",
-		"DATADOG_APP_KEY_SRE_LEAD": "dd-key",
 	} {
 		if err := s.vault.Set(t.Context(), name, value, testAuthor, secrets.SourceAPI, pinned); err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	for kind, want := range map[string]string{
-		// RECORDED, not derived: Atlassian assigns the address when it
-		// creates the account, so the pass writes it onto the seat.
-		"jira": "crewlet-sre-lead@acme.invalid",
-		// DERIVED BY THE SAME FUNCTION THE PASS USES, so the roster and
-		// the account are one answer rather than two rules that can drift.
-		"gitlab":  "crewlet-sre-lead",
-		"datadog": "crewlet-sre-lead@",
-	} {
-		if got := detailOf(t, s, kind); !strings.HasPrefix(got, want) {
-			t.Errorf("%s detail = %q, want it to name the account, starting %q", kind, got, want)
-		}
+	// RECORDED, not derived: Atlassian assigns the address when it creates the
+	// account, so the pass writes it onto the seat.
+	const want = "crewlet-sre-lead@acme.invalid"
+	if got := detailOf(t, s, "jira"); !strings.HasPrefix(got, want) {
+		t.Errorf("jira detail = %q, want it to name the account, starting %q", got, want)
 	}
 }
 
@@ -97,16 +81,10 @@ func TestASeatWithNothingSealedNamesNoAccount(t *testing.T) {
 	s := newSurface(t)
 	s.seedDocument(t, identityDoc)
 
-	for _, kind := range []string{"gitlab", "datadog", "jira"} {
-		got := detailOf(t, s, kind)
-		// THE SENTENCE SAYING WHAT IS WRONG, rather than an account name.
-		// A derived name printed here would name an account nothing has
-		// created, over a badge reading "not set up".
-		if !strings.Contains(got, "yet") && !strings.Contains(got, "did not resolve") {
-			t.Errorf("%s detail = %q, which reads as an account rather than a next step", kind, got)
-		}
-		if got == "" {
-			t.Errorf("%s detail is empty, so the row says nothing at all", kind)
-		}
+	// THE SENTENCE SAYING WHAT IS WRONG, rather than an account name. A derived
+	// name printed here would name an account nothing has created, over a badge
+	// reading "not set up".
+	if got := detailOf(t, s, "jira"); !strings.Contains(got, "did not resolve") {
+		t.Errorf("jira detail = %q, which reads as an account rather than a next step", got)
 	}
 }

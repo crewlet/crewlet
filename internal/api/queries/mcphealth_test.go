@@ -12,7 +12,6 @@ import (
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
-	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/mcp"
 )
@@ -145,7 +144,7 @@ func TestInstanceDetailFansOutToEveryNodeHoldingAnInstance(t *testing.T) {
 func TestTheStatusCellCarriesTheOutageItsClassAndRestarts(t *testing.T) {
 	t.Parallel()
 	down := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{MCP: []coord.MCPServerStatus{
 		{Server: "docs", Shared: true, Failed: 1, Error: "would not start", ErrorClass: "dns",
 			DownSince: down, Restarts: 3},
@@ -190,7 +189,7 @@ mcp_servers:
 		t.Fatal(err)
 	}
 	surface, _ := configSurface(t, doc)
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{MCP: []coord.MCPServerStatus{
 		{Server: "search", Shared: true, Started: 1, Tools: 2},
 	}})
@@ -241,9 +240,9 @@ mcp_servers:
     transport: http
     url: http://10.0.0.5:8080/mcp
     tools: {default: allow}
-  - name: github
+  - name: slack
     shared: false
-    command: github-mcp-server
+    command: slack-mcp-server
     args: ["stdio"]
 roles:
   - name: SWE
@@ -264,7 +263,7 @@ roles:
 		t.Fatal(err)
 	}
 	surface, _ := configSurface(t, doc)
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{MCP: []coord.MCPServerStatus{}})
 	s, _ := withHistory(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: backend, NodeStatuses: recordsOf(backend), Company: companySource(t, cfg),
 		Config: surface, MCPListings: fakeListings{}})
@@ -314,14 +313,14 @@ roles:
 		t.Errorf("intranet's warnings = %+v, want none: a remote server is started by no box", intranet.Warnings)
 	}
 
-	github := read("github")
-	if github.Auth != queries.MCPAuthIntegration || github.Binding == nil ||
-		github.Binding.Vendor != "github" || github.Binding.By != queries.MCPBindingRecognised ||
-		len(github.Binding.Keys) == 0 || github.Binding.Keys[0].Key == "" {
-		t.Errorf("github = %+v (binding %+v), want github's recognised binding", github, github.Binding)
+	slack := read("slack")
+	if slack.Auth != queries.MCPAuthIntegration || slack.Binding == nil ||
+		slack.Binding.Vendor != "slack" || slack.Binding.By != queries.MCPBindingRecognised ||
+		len(slack.Binding.Keys) == 0 || slack.Binding.Keys[0].Key == "" {
+		t.Errorf("slack = %+v (binding %+v), want slack's recognised binding", slack, slack.Binding)
 	}
-	if len(github.BoxSeats) != 0 || len(github.Warnings) != 0 {
-		t.Errorf("github is given to boxes nobody named: %+v", github)
+	if len(slack.BoxSeats) != 0 || len(slack.Warnings) != 0 {
+		t.Errorf("slack is given to boxes nobody named: %+v", slack)
 	}
 }
 
@@ -369,7 +368,7 @@ units:
 	valid := strings.Replace(doc, "  - {name: Ops, handle: ops, llm: main, sandbox: {mcp: {servers: [docs]}}}\n",
 		"  - {name: Ops, handle: ops, llm: main}\n", 1)
 	surface, _ := configSurface(t, valid)
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{MCP: []coord.MCPServerStatus{}})
 	s, _ := withHistory(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: backend, NodeStatuses: recordsOf(backend), Company: companySource(t, cfg),
 		Config: surface, MCPListings: fakeListings{}})
@@ -442,7 +441,7 @@ units:
 		t.Fatal(err)
 	}
 	surface, _ := configSurface(t, doc)
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{MCP: []coord.MCPServerStatus{}})
 	s, _ := withHistory(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: backend, NodeStatuses: recordsOf(backend), Company: companySource(t, cfg),
 		Config: surface, MCPListings: fakeListings{}})

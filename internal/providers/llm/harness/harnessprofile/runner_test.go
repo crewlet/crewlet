@@ -199,3 +199,24 @@ func TestAReleaseIsABareMajorMinorPatch(t *testing.T) {
 		}
 	}
 }
+
+// A RELEASE IS READ AS A BARE MAJOR.MINOR.PATCH, as the run's script reads
+// it: a vendor's prefix is passed over, and a pre-release or a version naming
+// no release meets no floor, since the script refuses it.
+//
+// Mutation: compare the numbers as text, read the last run of digits and dots,
+// or take an unread version for a current one, and a case goes red. Three
+// parts not all digits is TestAReleaseIsABareMajorMinorPatch.
+func TestAReleaseIsHeldToAFloorByItsNumbers(t *testing.T) {
+	t.Parallel()
+	for version, want := range map[string]bool{
+		"codex-cli 0.171.0": true, "codex-cli 0.172.3": true, "1.0.0": true, "codex-cli 0.170.99": false,
+		"0.99.0": false, "codex-cli dev": false, "": false, "codex-cli 0.150.0-alpha.1": false,
+		"codex-cli 0.172.0-rc.1": false, "codex-cli 0.172.0 (extra)": true, "codex-cli 0.172.0-rc": false,
+		"codex-cli 0.172.0+build": false, "codex-cli 0.172.x": false, "codex-cli 0.172.0..": false,
+	} {
+		if got := ReleaseAtLeast(version, "0.171.0"); got != want {
+			t.Errorf("ReleaseAtLeast(%q, 0.171.0) = %v, want %v", version, got, want)
+		}
+	}
+}

@@ -210,7 +210,7 @@ func TestGoldenAnUndeliveredDoneIsOverturnedAndTheSecondRoundDelivers(t *testing
 		t.Fatalf("%d runs were launched, want two", len(plays))
 	}
 	second := plays[1].req.Brief
-	if !strings.Contains(second, "requester will never see it") {
+	if !strings.Contains(second, "The requester will never see this turn's answer") {
 		t.Fatalf("the override's correction never reached the second run:\n%s", second)
 	}
 	// And the ledger told the second round what round one already did, so
@@ -333,15 +333,15 @@ func TestGoldenANoActionAfterAMeetsCallIsRefusedInsideTheRound(t *testing.T) {
 }
 
 // A NO_ACTION MADE BEFORE THE RUN ACTED IS CORRECTED BY THE CHECK. Accepted
-// when made, as it was true then, and followed by a meet's call: the
-// collection's replay against the round's calls must take it as the run's own
-// account (refused there, the round would be rescued as one that submitted
-// nothing), and turn.Check corrects it from the same record, naming the call,
-// so the next run reports what the turn did.
+// when made, as it was true then, and followed by a meet's call: the collection
+// takes it as the run's own account (held to the round's calls there, the round
+// would be rescued as one that submitted nothing), and turn.Check corrects it
+// from the same record, naming the call, so the next run reports what the turn
+// did.
 //
-// Mutation: refuse the no_action in decodeWork rather than at the live
-// submission alone, and the replay rescues round one, whose rescue the
-// reviewer judges, ending the turn after one run.
+// Mutation: refuse the no_action in readWork rather than at the live submission
+// alone, and the collection rescues round one, whose rescue the reviewer judges,
+// ending the turn after one run.
 func TestGoldenANoActionMadeBeforeTheRunActedIsCorrectedByTheCheck(t *testing.T) {
 	t.Parallel()
 	prov := &scriptedProvider{
@@ -497,7 +497,7 @@ func TestGoldenAMalformedSubmissionIsRetriedInsideThePhase(t *testing.T) {
 		t.Errorf("rounds = %d — the retry should have stayed inside the run", res.Rounds)
 	}
 	// The failure text reached the run as the call's answer.
-	if !sawResult(plays, "delivered, no_action or blocked") {
+	if !sawResult(plays, "delivered, no_action, blocked or handed_over") {
 		t.Error("the run was not told why its submission was refused")
 	}
 }
@@ -658,7 +658,7 @@ func TestGoldenAnAskWithADecisionEndsTheTurnBlockedOnThatBranch(t *testing.T) {
 	first := plays[0].req.System
 	for _, want := range []string{
 		"## When a decision is not yours to make",
-		"END THIS TURN BLOCKED ON THAT BRANCH",
+		"Don't choose for them",
 	} {
 		if !strings.Contains(first, want) {
 			t.Errorf("the executor's prompt lacks %q", want)

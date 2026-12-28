@@ -49,6 +49,7 @@ import type {
   WorkAskRow,
 } from "~/protocol/index.ts";
 import { callOf, turnOf } from "./seatturn.ts";
+import { turnItem } from "./work.ts";
 
 /** A seat the engine stopped for a spent token budget, as a decision. */
 export interface SeatCondition {
@@ -155,8 +156,9 @@ export function splitDecisions(subjects: readonly DecisionSubject[]): {
  *    so a seat is never counted as a decision whose control then refuses the
  *    reader;
  *  - HAND THE ITEM ON — `update_work_item` as the reader, which needs the
- *    engine to serve that write for them (`viewer.acts`) AND an item the seat
- *    was on: a seat stopped between turns has nothing to hand on.
+ *    engine to serve that write for them (`viewer.acts`) AND a task the seat
+ *    was on: a seat stopped between turns has nothing to hand on, and one on
+ *    another tracker's item nothing Worklet can.
  *
  * Everything else a reader sees is somebody else's decision, so it is counted
  * with the conditions that "need a look", never as one waiting on them: a
@@ -180,8 +182,8 @@ export function seatDecisionsFor<T extends { row: AgentRow; window?: BudgetWindo
   const others: T[] = [];
   for (const c of conditions) {
     const raises = reader.configWrite || (c.window !== undefined && leads.has(c.row.handle ?? ""));
-    const item = turnOf(c.row)?.work_item ?? callOf(c.row)?.work_item ?? null;
-    const reassign = item !== null && reader.acts.includes("update_work_item");
+    const task = turnItem(turnOf(c.row)?.work_item ?? callOf(c.row)?.work_item);
+    const reassign = task !== null && reader.acts.includes("update_work_item");
     (raises || reassign ? mine : others).push(c);
   }
   return { mine, others };

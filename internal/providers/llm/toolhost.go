@@ -3,6 +3,8 @@ package llm
 import (
 	"context"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/provenance"
 )
 
 // ToolHost is the engine's side of a call that offers tools: the phase's live
@@ -87,6 +89,13 @@ type ServeOptions struct {
 	// counts the whole run as one request.
 	ObservesRequests bool
 
+	// RecordsAnswers says that the record shows what the harness's own tools
+	// answered ([TurnCall.Answer]). The host then keeps a call to one as it keeps
+	// a call to a tool of its own: on the record, and in the conversation that the
+	// next run is handed. Without it such a call is known by its name alone, and
+	// neither holds it.
+	RecordsAnswers bool
+
 	// Concurrency is which of one response's calls the harness makes without
 	// waiting for the one before it to be answered. The host holds a call
 	// that must run alone — one that ends or parks the phase — until the
@@ -100,6 +109,24 @@ type ServeOptions struct {
 	// stop the clock that bounds the model's own working time while the
 	// engine's tools run, and look at the harness's login while it waits.
 	OnCall func(busy bool)
+
+	// Own is tools of the backend's, which the host offers this run alone, beside
+	// the phase's: what stands in for a tool of the harness's own the backend
+	// switched off. The host decides, counts and records their calls as it does
+	// the phase's, and hands none to the phase's surface. One whose name a tool of
+	// the phase's has is left out: the phase's stands.
+	Own []BackendTool
+}
+
+// BackendTool is one tool a backend answers itself. It only reads, and reaches
+// nothing of the phase's.
+type BackendTool struct {
+	Def ToolDef
+	// Run answers one call: what the model reads, somebody else's words in it
+	// fenced under b, and why it failed, nil for a call that did what it was
+	// asked. The cause carries its class (an mcp.Refusal), which the host records
+	// for a reader that is not the model.
+	Run func(ctx context.Context, b provenance.Boundary, args map[string]any) (output string, cause error)
 }
 
 // CallConcurrency is which of one model response's calls a harness makes without
@@ -206,6 +233,22 @@ type TurnCall struct {
 	// harness's own — its web search, its fetch — which it runs itself and the
 	// host never sees.
 	Host bool
+
+	// Answer is what a call of the harness's own was answered, nil until its
+	// record shows it ([ServeOptions.RecordsAnswers]). Never set on a call of the
+	// host's, which gave the answer itself.
+	Answer *CallAnswer
+}
+
+// CallAnswer is what one of the harness's own tools answered its model.
+type CallAnswer struct {
+	// Text is the answer, cut to what the backend keeps of one, and Bytes the size
+	// of the whole.
+	Text  string
+	Bytes int
+
+	// Failed marks a tool that reported failure.
+	Failed bool
 }
 
 // Usage is tokens spent, on the [Completion] rule: Input is the WHOLE prompt,

@@ -46,10 +46,11 @@ func TestARedemptionRefusedForItsLoginPublishesNothing(t *testing.T) {
 	}
 	redeem := func(login string) error {
 		return rig.draining(func() error {
+			person := uuid.Must(uuid.NewV7()).String()
 			_, err := nodeWriter(rig).Redeem(t.Context(), iamdomain.Redemption{
-				PersonID: uuid.Must(uuid.NewV7()).String(),
+				PersonID: person,
 				Stage:    iam.StageActive, Name: "Dana Sre", Email: "dana@example.com",
-				Login: login, Password: aPassword(),
+				Login: login, Password: aPassword(person),
 				Grants: []iam.Grant{iam.GrantWorklet}, Seat: seat,
 				Invitation: issued.ID, InvitationSecret: issued.Secret,
 				OpID: "invite:" + issued.ID, Reason: "redeemed an invitation",

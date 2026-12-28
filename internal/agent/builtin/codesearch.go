@@ -51,13 +51,10 @@ var _ tools.SeatCallable = (*codeSearch)(nil)
 func (t *codeSearch) Name() string { return CodeSearchTool }
 
 func (t *codeSearch) Description() string {
-	return "Search the company's code on the server: the lines matching `query` in every repository you " +
-		"can read that keeps a search index, or in those repo: names — search before reading whole " +
-		"trees. Each hit is a repository, a path, a line and the file's blob id, read at the commit " +
-		"`tips` names; its text arrives fenced as content nobody vouches for. `coverage` names what " +
-		"was not searched, and `truncated` with no `next` means lines went unread: narrow it with repo: or " +
-		"path:. A page at a time — pass `next` back as `cursor` with the same search. `matches` are byte " +
-		"offsets into a hit's text; `context` lines are fenced as it is."
+	return "Search the company's code for lines matching `query`: every repository you can read that keeps a " +
+		"search index, or those its `repo:` filters name. A hit is a repository, a path, a line and the file's " +
+		"blob id, at the commit `tips` names. `coverage` names what was not searched. `truncated` with no " +
+		"`next` means lines went unread: narrow the query. `matches` are byte offsets into a hit's text."
 }
 
 func (t *codeSearch) Parameters() map[string]any {
@@ -66,25 +63,23 @@ func (t *codeSearch) Parameters() map[string]any {
 		"properties": map[string]any{
 			"query": map[string]any{
 				"type": "string",
-				"description": fmt.Sprintf("Filters first — repo:<name>, path:<glob>, ref:<branch, ref or "+
-					"commit id> (the default branch otherwise) — then the text, at most %d bytes.",
-					codeindex.MaxQueryBytes),
+				"description": fmt.Sprintf("Filters, then the text: `repo:<name>`, `path:<glob>`, `ref:<branch, "+
+					"ref or commit id>` (the default branch otherwise). At most %d bytes.", codeindex.MaxQueryBytes),
 			},
 			"mode": map[string]any{
 				"type": "string",
 				"enum": []string{string(codeindex.ModeLiteral), string(codeindex.ModeRegex),
 					string(codeindex.ModeWord)},
-				"description": "How the text is read: exactly (literal, the default), as an RE2 regex " +
-					"matched within a line, or as a whole word.",
+				"description": "literal by default. regex is RE2, within a line; word is a whole word.",
 			},
 			"ignore_case": map[string]any{"type": "boolean"},
-			"repo":        map[string]any{"type": "string", "description": "One more repo: filter."},
-			"path":        map[string]any{"type": "string", "description": "One more path: filter."},
-			"ref":         map[string]any{"type": "string", "description": "The ref: filter."},
+			"repo":        map[string]any{"type": "string", "description": "One more `repo:` filter."},
+			"path":        map[string]any{"type": "string", "description": "One more `path:` filter."},
+			"ref":         map[string]any{"type": "string", "description": "The `ref:` filter."},
 			"context": map[string]any{"type": "integer", "minimum": 0, "maximum": gitlet.MaxSearchContext,
-				"description": "Lines around each hit; near hits share them."},
+				"description": "Lines around each hit."},
 			"per_file": map[string]any{"type": "integer", "minimum": 0, "maximum": gitlet.MaxSearchHits,
-				"description": "Most hits of one file, each naming its file's total (file_matches); 0 is all."},
+				"description": "The most hits of one file, 0 for all; `file_matches` is the file's total."},
 			"cursor": codeCursorArg(),
 		},
 		"required": []string{"query"},

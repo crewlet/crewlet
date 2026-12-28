@@ -139,7 +139,7 @@ func TestARunIsToldWhichPeopleMayTakeItsBrowser(t *testing.T) {
 			led.run.System)
 	}
 	told = browserParagraph(t, launchScreened(t, true, ready, nil))
-	if !strings.Contains(told, "Only an administrator can take control of your browser, from the dashboard.") ||
+	if !strings.Contains(told, "Only an administrator can take control of your browser from the dashboard.") ||
 		strings.Contains(strings.ToLower(told), "people who lead you") {
 		t.Errorf("a run no person leads is not told that only an administrator can take its browser, or is told "+
 			"of people who lead it:\n%s", told)

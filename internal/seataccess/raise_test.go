@@ -1,7 +1,6 @@
 package seataccess_test
 
 import (
-	"errors"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/config"
@@ -9,12 +8,12 @@ import (
 	"github.com/crewlet/crewlet/internal/seataccess"
 )
 
-// datadogOffer is Datadog's roles as read: the Admin Role administers.
-var datadogOffer = seataccess.Options{Lane: seataccess.LaneDatadog, Live: true,
+// robotsOffer is the robots' levels as read: Admin administers.
+var robotsOffer = seataccess.Options{Lane: robots, Live: true,
 	Levels: []seataccess.Level{
-		{ID: "role-ro", Name: "Datadog Read Only Role"},
-		{ID: "role-std", Name: "Datadog Standard Role"},
-		{ID: "role-admin", Name: "Datadog Admin Role", Administers: true},
+		{ID: "role-ro", Name: "View"},
+		{ID: "role-std", Name: "Build"},
+		{ID: "role-admin", Name: "Admin", Administers: true},
 	}}
 
 // A RAISE IS ASKED A STEP-UP WHEREVER IT CANNOT BE TOLD NOT TO BE ONE (D10).
@@ -28,8 +27,8 @@ var datadogOffer = seataccess.Options{Lane: seataccess.LaneDatadog, Live: true,
 // lane, and a case here fails.
 func TestAStepUpFailsClosedOnAnUnreadOffer(t *testing.T) {
 	t.Parallel()
-	unread := seataccess.UnreadOffers(integration.KindDatadog, false)[seataccess.LaneDatadog]
-	external := seataccess.UnreadOffers(integration.KindDatadog, true)[seataccess.LaneDatadog]
+	unread := seataccess.UnreadOffers(nil, robotsKind, false)[robots]
+	external := seataccess.UnreadOffers(nil, robotsKind, true)[robots]
 	on := func(level string) seataccess.Desired {
 		return seataccess.Desired{Enabled: true, Level: level}
 	}
@@ -39,8 +38,8 @@ func TestAStepUpFailsClosedOnAnUnreadOffer(t *testing.T) {
 		before, after seataccess.Desired
 		want          bool
 	}{
-		"read: a raise to admin":         {datadogOffer, on("role-std"), on("role-admin"), true},
-		"read: an ordinary move":         {datadogOffer, on("role-ro"), on("role-std"), false},
+		"read: a raise to admin":         {robotsOffer, on("role-std"), on("role-admin"), true},
+		"read: an ordinary move":         {robotsOffer, on("role-ro"), on("role-std"), false},
 		"unread: a turn-on":              {unread, off, on("role-std"), true},
 		"unread: a change of level":      {unread, on("role-ro"), on("role-std"), true},
 		"unread: a turn-off":             {unread, on("role-admin"), off, false},
@@ -53,15 +52,14 @@ func TestAStepUpFailsClosedOnAnUnreadOffer(t *testing.T) {
 	}
 }
 
-// datadogSeats is a company with Datadog provisioned and the SRE on it at
+// robotsSeats is a company with the robots connected and the SRE on it at
 // level.
-func datadogSeats(level string, enabled bool) *config.Company {
+func robotsSeats(level string, enabled bool) *config.Company {
 	return &config.Company{
-		Integrations: config.Integrations{Datadog: &config.Datadog{Enabled: true,
-			Provisioning: &config.DatadogProvisioning{}}},
+		Integrations: config.Integrations{Connections: map[string]config.Connection{"robots": {}}},
 		Roles: []config.Role{{Name: "SRE", Handle: "sre",
-			Integrations: config.RoleIntegrations{Datadog: &config.RoleDatadog{
-				Enabled: &enabled, Role: level}}}},
+			Integrations: atRobots(&config.RoleConnection{
+				Enabled: &enabled, Level: level})}},
 	}
 }
 
@@ -78,27 +76,54 @@ func TestAWriteRaisesOnlyWhereASeatMovesUp(t *testing.T) {
 	reads := 0
 	offers := func(kind integration.Kind) map[seataccess.Lane]seataccess.Options {
 		reads++
-		if kind != integration.KindDatadog {
+		if kind != robotsKind {
 			return nil
 		}
-		return map[seataccess.Lane]seataccess.Options{seataccess.LaneDatadog: datadogOffer}
+		return map[seataccess.Lane]seataccess.Options{robots: robotsOffer}
 	}
-	std, admin := datadogSeats("role-std", true), datadogSeats("role-admin", true)
-	if got := seataccess.RaisesBetween(std, admin, false, offers); len(got) != 1 ||
-		got[0] != (seataccess.Raise{Kind: integration.KindDatadog, Handle: "sre",
-			Lane: seataccess.LaneDatadog}) {
-		t.Errorf("std to admin = %+v, want the SRE's Datadog", got)
+	std, admin := robotsSeats("role-std", true), robotsSeats("role-admin", true)
+	if got := seataccess.RaisesBetween(std, admin, offers); len(got) != 1 ||
+		got[0] != (seataccess.Raise{Kind: robotsKind, Handle: "sre",
+			Lane: robots}) {
+		t.Errorf("std to admin = %+v, want the SRE's robots", got)
 	}
-	if got := seataccess.RaisesBetween(nil, admin, false, offers); len(got) != 1 {
+	if got := seataccess.RaisesBetween(nil, admin, offers); len(got) != 1 {
 		t.Errorf("a first document with the SRE at admin = %+v, want one raise", got)
 	}
-	if got := seataccess.RaisesBetween(admin, std, false, offers); len(got) != 0 {
+	if got := seataccess.RaisesBetween(admin, std, offers); len(got) != 0 {
 		t.Errorf("a lowering = %+v, want none", got)
 	}
 	reads = 0
-	if got := seataccess.RaisesBetween(admin, datadogSeats("role-admin", true), false, offers); len(got) != 0 ||
+	if got := seataccess.RaisesBetween(admin, robotsSeats("role-admin", true), offers); len(got) != 0 ||
 		reads != 0 {
 		t.Errorf("an unchanged seat = %+v after %d vendor reads, want none and none", got, reads)
+	}
+}
+
+// LOWERING IS NEVER A RAISE, even to a role that administers and even where no
+// offer could be read, so a unit's lead may always lower an agent.
+// Mutation: judge a lowered level by the vendor's offer alone, and both fail.
+func TestLoweringAnAgentIsNoRaiseWhateverTheOffer(t *testing.T) {
+	t.Parallel()
+	at := func(level string) *config.Company {
+		on := true
+		return &config.Company{
+			Integrations: config.Integrations{GooglePlay: &config.GooglePlay{Enabled: true}},
+			Roles: []config.Role{{Name: "SRE", Handle: "sre", Integrations: config.RoleIntegrations{
+				GooglePlay: &config.RoleGooglePlay{Enabled: &on, Level: level,
+					Apps: []string{"com.example.app"}}}}},
+		}
+	}
+	unread := func(kind integration.Kind) map[seataccess.Lane]seataccess.Options {
+		return seataccess.UnreadOffers(nil, kind, false)
+	}
+	for _, to := range []string{"operate", "read"} {
+		if got := seataccess.RaisesBetween(at("administer"), at(to), unread); len(got) != 0 {
+			t.Errorf("Administer to %s = %+v, want no raise", to, got)
+		}
+	}
+	if got := seataccess.RaisesBetween(at("read"), at("operate"), unread); len(got) != 1 {
+		t.Errorf("Read to Operate = %+v, want one raise", got)
 	}
 }
 
@@ -106,49 +131,31 @@ func TestAWriteRaisesOnlyWhereASeatMovesUp(t *testing.T) {
 //
 // An account turned off at the vendor is kept off with the role the document
 // names, so turning it back on restores that; an account at another role
-// keeps that role; a Datadog account holding several roles is refused, since
-// keeping one would take the others away; Slack keeps on or off alone.
+// keeps that role; Slack keeps on or off alone.
 // Mutation: keep the observed state wholesale, and a case here fails.
 func TestKeepingTheVendorsSettingWritesItsOwnTerms(t *testing.T) {
 	t.Parallel()
 	want := seataccess.Desired{Enabled: true, Level: "role-std"}
-	got, err := seataccess.KeptAccess(seataccess.LaneDatadog, want,
+	got, err := seataccess.KeptAccess(robots, want,
 		seataccess.Observed{Exists: true, Enabled: false})
 	if err != nil || got.Enabled || got.Level != "role-std" {
 		t.Errorf("kept off = %+v, %v; want off at the document's role", got, err)
 	}
-	got, err = seataccess.KeptAccess(seataccess.LaneDatadog, want,
+	got, err = seataccess.KeptAccess(robots, want,
 		seataccess.Observed{Exists: true, Enabled: true, Level: "role-ro"})
 	if err != nil || !got.Enabled || got.Level != "role-ro" {
 		t.Errorf("kept the vendor's role = %+v, %v; want on at role-ro", got, err)
-	}
-	if _, err = seataccess.KeptAccess(seataccess.LaneDatadog, want, seataccess.Observed{
-		Exists: true, Enabled: true, Level: "role-ro role-admin"}); !errors.Is(err,
-		seataccess.ErrSeveralRoles) {
-		t.Errorf("several roles = %v, want ErrSeveralRoles", err)
 	}
 	got, err = seataccess.KeptAccess(seataccess.LaneSlack, seataccess.Desired{Enabled: true},
 		seataccess.Observed{Exists: true, Enabled: true, Level: "bot", Scope: []string{"x"}})
 	if err != nil || !got.Enabled || got.Level != "" || len(got.Scope) != 0 {
 		t.Errorf("Slack kept = %+v, %v; want on and nothing else", got, err)
 	}
-	// AN EXPO ROBOT KEEPS A LEVEL IT HOLDS, and permissions matching none
-	// are refused rather than kept as a level no seat can name.
-	expoWant := seataccess.Desired{Enabled: true, Level: "viewer"}
-	got, err = seataccess.KeptAccess(seataccess.LaneExpo, expoWant,
-		seataccess.Observed{Exists: true, Enabled: true, Level: "developer"})
-	if err != nil || !got.Enabled || got.Level != "developer" {
-		t.Errorf("Expo kept = %+v, %v; want on at developer", got, err)
-	}
-	if _, err = seataccess.KeptAccess(seataccess.LaneExpo, expoWant,
-		seataccess.Observed{Exists: true, Enabled: true}); !errors.Is(err, seataccess.ErrNoExpoLevel) {
-		t.Errorf("no level = %v, want ErrNoExpoLevel", err)
-	}
 }
 
 // A KIND THE ENGINE STARTS GRANTING IS A TURN-ON, in two writes as in one.
 //
-// The SRE is set to Datadog's Admin Role while Datadog is handed in from
+// The SRE is set to the robots' Admin level while the robots are handed in from
 // outside Crewlet, which grants nothing and asks nobody. A later write adds the
 // provisioning block and moves no seat setting at all, yet from it on the
 // engine creates the account at that role, so that write is the raise.
@@ -157,23 +164,23 @@ func TestKeepingTheVendorsSettingWritesItsOwnTerms(t *testing.T) {
 func TestAKindTheEngineStartsGrantingIsATurnOn(t *testing.T) {
 	t.Parallel()
 	offers := func(kind integration.Kind) map[seataccess.Lane]seataccess.Options {
-		if kind != integration.KindDatadog {
+		if kind != robotsKind {
 			return nil
 		}
-		return map[seataccess.Lane]seataccess.Options{seataccess.LaneDatadog: datadogOffer}
+		return map[seataccess.Lane]seataccess.Options{robots: robotsOffer}
 	}
-	external := datadogSeats("role-admin", true)
+	external := robotsSeats("role-admin", true)
 	external.Integrations = config.Integrations{}
-	provisioned := datadogSeats("role-admin", true)
-	got := seataccess.RaisesBetween(external, provisioned, false, offers)
-	if len(got) != 1 || got[0] != (seataccess.Raise{Kind: integration.KindDatadog,
-		Handle: "sre", Lane: seataccess.LaneDatadog}) {
-		t.Errorf("provisioning a kind under a seat already at admin = %+v, want the SRE's Datadog", got)
+	provisioned := robotsSeats("role-admin", true)
+	got := seataccess.RaisesBetween(external, provisioned, offers)
+	if len(got) != 1 || got[0] != (seataccess.Raise{Kind: robotsKind,
+		Handle: "sre", Lane: robots}) {
+		t.Errorf("provisioning a kind under a seat already at admin = %+v, want the SRE's robots", got)
 	}
-	if got := seataccess.RaisesBetween(provisioned, datadogSeats("role-admin", true), false, offers); len(got) != 0 {
+	if got := seataccess.RaisesBetween(provisioned, robotsSeats("role-admin", true), offers); len(got) != 0 {
 		t.Errorf("a provisioned kind left as it was = %+v, want none", got)
 	}
-	if got := seataccess.RaisesBetween(external, datadogSeats("role-std", true), false, offers); len(got) != 0 {
+	if got := seataccess.RaisesBetween(external, robotsSeats("role-std", true), offers); len(got) != 0 {
 		t.Errorf("provisioning a kind under a seat at an ordinary role = %+v, want none", got)
 	}
 }

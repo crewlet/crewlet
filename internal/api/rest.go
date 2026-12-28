@@ -3,12 +3,15 @@ package api
 import (
 	"errors"
 	"net/http"
+	"net/url"
 
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/api/stream"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/plainjson"
+	"github.com/crewlet/crewlet/internal/tools/toolargs"
 )
 
 // The named read routes — the public REST API.
@@ -34,6 +37,10 @@ var namedRoutes = []struct {
 
 	// path maps a route wildcard to the parameter it supplies.
 	path map[string]string
+
+	// body is a route whose parameters come as one JSON object in its body, for a question that
+	// takes something no URL may hold. It is a POST that changes nothing.
+	body bool
 }{
 	// What a seat's HARNESS keeps between turns: the files and their
 	// entries, then one file's text by `?path=`, since a path holds slashes
@@ -93,9 +100,25 @@ var namedRoutes = []struct {
 	// history, and one's, as `window=` that ends at `until=`.
 	{method: "GET", pattern: "/fleet/history", what: "machine_histories"},
 	{method: "GET", pattern: "/fleet/history/{node}", what: "machine_history", path: map[string]string{"node": "node"}},
+	// WHAT ONE NODE LOGGED, from `since=` until `until=`, by that node's own copy.
+	{method: "GET", pattern: nodeLogPath, what: "node_log", path: map[string]string{"node": "node"}},
+	// AND WHAT RUNS ON ITS MACHINE, watched for a moment.
+	{method: "GET", pattern: nodeProgramsPath, what: "node_programs", path: map[string]string{"node": "node"}},
+	// AND WHAT ITS ENGINE IS BUSY WITH, likewise.
+	{method: "GET", pattern: nodeProfilePath, what: "node_profile", path: map[string]string{"node": "node"}},
 	// WHAT THE COMPANY REPORTED AND WHAT A REPORT WOULD SAY. The write is the
 	// setting's own, `diagnostics.issue_reports.enabled` under /config.
 	{method: "GET", pattern: "/diagnostics/issue-reports", what: "issue_reports"},
+	// WHETHER THE COMPANY'S AGENTS HAVE EMAIL, why not, and how each mail server
+	// stands. The switch is `email.enabled` under /config, and the stop is
+	// `/email/stop` (internal/api/emailapi).
+	{method: "GET", pattern: "/email/status", what: "email_status"},
+	// WHAT AN AGENT GOT AND SENT BY EMAIL, and one email as plain text. A list of one address's
+	// is asked in a body, as every list can be: an address stands in no URL. The original and
+	// the erase are internal/api/emailapi's own routes.
+	{method: "GET", pattern: "/email/messages", what: "email_messages"},
+	{method: "POST", pattern: "/email/messages/search", what: "email_messages", body: true},
+	{method: "GET", pattern: "/email/messages/{id}", what: "email_message", path: map[string]string{"id": "id"}},
 	// WHAT THE NODES LOGGED AT ERROR in the last hour, by name.
 	{method: "GET", pattern: "/diagnostics/errors", what: "engine_errors"},
 	// WHAT CHANGED in a window: the configuration, what each node runs on, its starts.
@@ -126,7 +149,7 @@ var namedRoutes = []struct {
 	// WHAT DELEGATES DECIDED, the rules and limits they decide under, the
 	// day's digest and the week's spot-checks (ADR-0125).
 	{method: "GET", pattern: "/delegated-decisions", what: "delegated_decisions"},
-	// WHAT A RULE CAN NAME FROM THE COMPANY'S GITHUB: its repositories, one's
+	// WHAT A RULE CAN NAME FROM THE COMPANY'S CODE HOSTS: its repositories, one's
 	// branches (`repo=`) and the checks on a branch's newest commit (`branch=`).
 	{method: "GET", pattern: "/delegated-decisions/repositories", what: "delegated_repositories"},
 	{method: "GET", pattern: "/delegated-decisions/branches", what: "delegated_branches"},
@@ -405,7 +428,7 @@ var namedRoutes = []struct {
 // mountReads registers the named read routes.
 func (a *App) mountReads(mux httpjson.Router) {
 	for _, route := range namedRoutes {
-		mux.Handle(route.method+" "+route.pattern, a.serveNamed(route.what, route.path))
+		mux.Handle(route.method+" "+route.pattern, a.serveNamed(route.what, route.path, route.body))
 	}
 	// The four served from the stream service rather than the registry.
 	// They are the CONFIG-DERIVED surfaces plus the whole bundle, and the
@@ -420,8 +443,18 @@ func (a *App) mountReads(mux httpjson.Router) {
 	// trail is not open to as its status alone, exactly as the push hands
 	// it to them.
 	for _, route := range a.overviewRoutes() {
-		mux.Handle(route.pattern, a.serveFrom(route.kind, route.build))
+		mux.Handle(route.pattern, a.serveFrom(route.kind, route.build, route.narrow))
 	}
+}
+
+// asksInABody reports whether a request is a named read whose parameters come in its body.
+func asksInABody(method, path string) bool {
+	for _, route := range namedRoutes {
+		if route.body && route.method == method && route.pattern == path {
+			return true
+		}
+	}
+	return false
 }
 
 // overviewRoute is one of the reads served from the stream service.
@@ -429,24 +462,55 @@ type overviewRoute struct {
 	pattern string
 	kind    stream.Kind
 	build   func(stream.Audience) any
+	// narrow, where a read takes a query, is its answer as the query asks for
+	// it: the answer already shaped for its reader, so it only takes away.
+	narrow func(q url.Values, answer any) any
 }
 
 // overviewRoutes are the four reads served from the stream service rather than
 // the registry, in mount order.
 func (a *App) overviewRoutes() []overviewRoute {
 	return []overviewRoute{
-		{"GET /agents", stream.KindAgents, func(stream.Audience) any { return a.stream.Roster() }},
-		{"GET /org", stream.KindOrg, func(stream.Audience) any { return a.stream.Org() }},
-		{"GET /tools", stream.KindTools, func(stream.Audience) any { return a.stream.Tools() }},
-		{"GET /stream/snapshot", stream.KindSnapshot,
-			func(audience stream.Audience) any { return a.stream.Snapshot(audience) }},
+		{pattern: "GET /agents", kind: stream.KindAgents,
+			build: func(stream.Audience) any { return a.stream.Roster() }},
+		{pattern: "GET /org", kind: stream.KindOrg,
+			build: func(stream.Audience) any { return a.stream.Org() }, narrow: directoryOf},
+		{pattern: "GET /tools", kind: stream.KindTools,
+			build: func(stream.Audience) any { return a.stream.Tools() }},
+		{pattern: "GET /stream/snapshot", kind: stream.KindSnapshot,
+			build: func(audience stream.Audience) any { return a.stream.Snapshot(audience) }},
 	}
 }
 
-// serveNamed answers one registry question from a named route.
-func (a *App) serveNamed(what string, path map[string]string) http.HandlerFunc {
+// maxQuestionBody bounds a question's parameters in a body: a handful of short words and an
+// address, every sign of them escaped.
+const maxQuestionBody = 8 << 10
+
+// serveNamed answers one registry question from a named route, its parameters off the URL or,
+// with body, off the request's body alone.
+func (a *App) serveNamed(what string, path map[string]string, body bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		params := queries.FromQuery(r.URL.Query())
+		if body {
+			// NEVER PASSED OVER: whoever narrows a question there gets the answer to a wider one.
+			if r.URL.RawQuery != "" {
+				httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeBadParams, map[string]string{
+					"detail": "this question is asked in the body alone: send every parameter there, and none in the URL"})
+				return
+			}
+			raw, err := httpjson.ReadBody(w, r, maxQuestionBody)
+			if err != nil {
+				httpjson.Refuse(w, err)
+				return
+			}
+			args, err := toolargs.Decode(raw)
+			if err != nil {
+				httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeInvalidBody, map[string]string{
+					"detail": plainjson.Unreadable("the body", err) + ". Send the question's parameters as one JSON object"})
+				return
+			}
+			params = queries.FromMap(args)
+		}
 		for wildcard, param := range path {
 			if value := r.PathValue(wildcard); value != "" {
 				params = params.With(param, value)
@@ -468,7 +532,9 @@ func (a *App) serveNamed(what string, path map[string]string) http.HandlerFunc {
 //
 // A PRINCIPAL ACTING THROUGH THE ASSISTANT reads them as its person does
 // (ADR-0052's parity), shaped for the same audience, with no credential.
-func (a *App) serveFrom(kind stream.Kind, build func(stream.Audience) any) http.HandlerFunc {
+func (a *App) serveFrom(kind stream.Kind, build func(stream.Audience) any,
+	narrow func(url.Values, any) any) http.HandlerFunc {
+
 	return func(w http.ResponseWriter, r *http.Request) {
 		principal, ok := auth.Caller(w, r)
 		if !ok {
@@ -483,6 +549,9 @@ func (a *App) serveFrom(kind stream.Kind, build func(stream.Audience) any) http.
 			// too, worded by the table's one mapping.
 			authz.EnvelopeRefusal(w, r, authz.Policy{}, refusal.Decision)
 			return
+		}
+		if narrow != nil {
+			out = narrow(r.URL.Query(), out)
 		}
 		writeJSON(w, http.StatusOK, out)
 	}

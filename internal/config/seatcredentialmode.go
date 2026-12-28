@@ -26,43 +26,24 @@ const (
 
 // SeatCredentialMode is who holds an agent seat's credential at kind for this
 // company (D4b): the engine only where it holds the authority that creates an
-// agent's account there. managed is a deployment whose company document only
-// named systems write (`api.auth.company_writers`).
+// agent's account there.
 //
-// Engine mode: an enabled `provisioning` block for datadog, gitlab,
-// cloudflare, expo, scaleway, aws, google_cloud and ssh, an enabled growth
-// block; atlassian's organization block on a Cloud site; github with
-// `provisioning` on a document the engine writes (the manifest flow records its
-// result there); slack's sealed `integrations.slack.app_config_token` (D11).
-// Any other kind, an unconnected one, and a block with `enabled: false` is
-// external: the engine provisions nothing it lacks the authority for.
-func (c *Company) SeatCredentialMode(kind string, managed bool) SeatCredentialMode {
+// Engine mode: an enabled `provisioning` block for
+// google_cloud and ssh, an enabled growth
+// block; atlassian's organization block on a Cloud site; slack's sealed `integrations.slack.app_config_token` (D11);
+// and every connected module. Any other kind, an unconnected one, and a block
+// with `enabled: false` is external: the engine has no authority there.
+func (c *Company) SeatCredentialMode(kind string) SeatCredentialMode {
 	if c == nil {
 		return SeatCredentialExternal
 	}
 	in := c.Integrations
 	var engine bool
 	switch kind {
-	case "datadog":
-		engine = in.Datadog != nil && in.Datadog.Enabled && in.Datadog.Provisioning != nil
-	case "gitlab":
-		engine = in.GitLab != nil && in.GitLab.Enabled && in.GitLab.Provisioning != nil
 	case "atlassian":
 		engine = in.Atlassian != nil && in.Atlassian.IsCloud()
-	case "github":
-		engine = in.GitHub != nil && in.GitHub.Enabled && in.GitHub.Provisioning != nil && !managed
 	case "slack":
 		engine = in.Slack != nil && strings.TrimSpace(in.Slack.AppConfigToken) != ""
-	case "cloudflare":
-		engine = in.Cloudflare != nil && in.Cloudflare.Enabled && in.Cloudflare.Provisioning != nil
-	case "expo":
-		engine = in.Expo != nil && in.Expo.Enabled && in.Expo.Provisioning != nil
-	case "digitalocean":
-		engine = in.DigitalOcean != nil && in.DigitalOcean.Enabled && in.DigitalOcean.Provisioning != nil
-	case "scaleway":
-		engine = in.Scaleway != nil && in.Scaleway.Enabled && in.Scaleway.Provisioning != nil
-	case "aws":
-		engine = in.AWS != nil && in.AWS.Enabled && in.AWS.Provisioning != nil
 	case "google_cloud":
 		engine = in.GoogleCloud != nil && in.GoogleCloud.Enabled && in.GoogleCloud.Provisioning != nil
 	case "ssh":
@@ -70,7 +51,7 @@ func (c *Company) SeatCredentialMode(kind string, managed bool) SeatCredentialMo
 	default:
 		// A GROWTH LANE is SSH's shape: the engine holds the company's
 		// connection and every call, and no seat holds a credential to bind.
-		engine = in.GrowthEnabled(kind)
+		engine = in.GrowthEnabled(kind) || c.connects(kind)
 	}
 	if engine {
 		return SeatCredentialEngine

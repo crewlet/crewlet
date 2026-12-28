@@ -10,7 +10,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/crewlet/crewlet/internal/search"
 	"github.com/crewlet/crewlet/internal/store"
 )
 
@@ -93,14 +92,14 @@ func (a *Applier) writeEvents(ctx context.Context, tx *sql.Tx, at applyContext,
 			INSERT INTO chat_messages
 				(id, channel_id, thread_root, author_handle, author_kind, body,
 				 links, channel_seq, created_at, edited_at, deleted_at,
-				 log_stream, log_generation, log_seq, version, shard, document,
+				 log_stream, log_generation, log_seq, version, document,
 				 event, collective)
-			VALUES (?, ?, '', ?, ?, '', '', ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, 0)
+			VALUES (?, ?, '', ?, ?, '', '', ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, 0)
 			ON CONFLICT (id) DO NOTHING`,
 			id, roomID, message.Author, string(message.AuthorKind), seq+1,
 			store.EncodeTime(at.brokerAt),
 			at.position.Stream, at.position.Generation, int64(at.position.Seq),
-			at.packed, search.ChatShardOf(id), document, eventColumn(message))
+			at.packed, document, eventColumn(message))
 		if err != nil {
 			return out, fmt.Errorf("chatlet: write room %s's %s event at %s: %w",
 				roomID, event.Kind, at.position, err)

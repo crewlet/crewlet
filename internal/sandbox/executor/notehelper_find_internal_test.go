@@ -44,6 +44,28 @@ func TestEachBoxArchGetsAStaticLinuxNoteHelperOfItsOwnArch(t *testing.T) {
 	}
 }
 
+// A BOX IS HANDED THE BUILD OF THE MACHINE THAT IT SAYS IT IS, and one that runs none of
+// them is refused rather than handed a program it cannot start.
+//
+// Mutation: hand every box the build of the engine's own machine.
+func TestABoxIsHandedTheBuildOfItsOwnMachine(t *testing.T) {
+	t.Parallel()
+	for said, arch := range map[string]string{"Linux x86_64\n": "amd64", "Linux aarch64\n": "arm64"} {
+		want, err := noteHelperBinary(linuxBuild(arch))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := BoxHelper(said); err != nil || !bytes.Equal(got, want) {
+			t.Errorf("a box that says %q is handed %d bytes, %v; want the %d of %s", said, len(got), err, len(want), arch)
+		}
+	}
+	for _, said := range []string{"Darwin arm64\n", "Linux riscv64\n", ""} {
+		if got, err := BoxHelper(said); !errors.Is(err, errNoHelperBuild) || got != nil {
+			t.Errorf("a box that says %q is handed %d bytes, %v", said, len(got), err)
+		}
+	}
+}
+
 // A BOX WITH NO UNAME IS ASKED ITS KERNEL'S ARCH WITH THE SHELL'S BUILTINS: a
 // distroless image may have no uname and no cat, so the question runs here with
 // no PATH at all, its kernel's file a fixture in [kernelArchFile]'s place, so

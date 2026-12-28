@@ -114,6 +114,24 @@ func (d *DB) Copies() []Copy {
 	return out
 }
 
+// Copying reports whether a copy of either of this node's files is being taken: what a close
+// of that file waits for however long it takes, since nothing can stop one ([DB.Close]). Of an
+// estate being closed too, which [DB.ReplicatedDB] answers no longer.
+func (d *DB) Copying() bool { return d != nil && d.copying.Load() > 0 }
+
+// copyRuns has [DB.Copying] say so of a copy of this file, until over is called.
+func (d *DB) copyRuns() (over func()) {
+	d.copying.Add(1)
+	if d.owner == nil {
+		return func() { d.copying.Add(-1) }
+	}
+	d.owner.copying.Add(1)
+	return func() {
+		d.owner.copying.Add(-1)
+		d.copying.Add(-1)
+	}
+}
+
 // CopyHoldsBack is the write-ahead log a copy of this file, size bytes now, is
 // expected to hold back on the file's own volume while it runs: the share of
 // the file the last copy that finished through this handle held back, of size.

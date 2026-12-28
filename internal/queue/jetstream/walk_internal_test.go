@@ -89,6 +89,74 @@ func TestAWalkOfAThrowawayConsumerEndsOnTheBrokersAnswer(t *testing.T) {
 	})
 }
 
+// A PULL NOBODY RECEIVED IS ASKED AGAIN, never the walk's failure: a cluster makes a
+// throwaway on any of its members, and the reader's own refuses the pull while it has
+// yet to hear who serves it, about one listing in ten in a fleet of three. One nobody
+// ever serves fails once the walk has been silent for its budget, and one whose caller
+// goes ends with it.
+//
+// Mutation: hand the refusal to the walk's caller, and the first case fails with
+// [jsapi.ErrPullUnserved].
+func TestAPullNobodyReceivedIsAskedAgain(t *testing.T) {
+	t.Parallel()
+	unserved := jsapi.Unserved("stream", "consumer", "server")
+	t.Run("then_served", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			from := time.Now()
+			p := newScriptedPulls(jsapi.Unpulled, 2)
+			done := walking(t.Context(), p, 2)
+			for i, word := range []jsapi.Event{unserved, delivered(1), unserved, delivered(0)} {
+				select {
+				case p.words <- word:
+				case r := <-done:
+					t.Fatalf("the walk ended with %v before word %d of its pulls", r.err, i+1)
+				}
+			}
+			if r := <-done; r.took != 2 || r.err != nil {
+				t.Fatalf("a walk two of whose pulls nobody received took %d, %v; want both deliveries", r.took, r.err)
+			}
+			if took := time.Since(from); took >= letterQuiet {
+				t.Errorf("it took %v, want it asked again sooner than a quiet pull is", took)
+			}
+		})
+	})
+	t.Run("never_served", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			from := time.Now()
+			p := newScriptedPulls(jsapi.Unpulled, 2)
+			done := walking(t.Context(), p, 2)
+			for {
+				select {
+				case p.words <- unserved:
+					continue
+				case r := <-done:
+					if took := time.Since(from); !errors.Is(r.err, errWalkUnanswered) || took < jsprovision.LookupBudget {
+						t.Fatalf("a walk nobody served ended %v in with %v; want errWalkUnanswered after %v",
+							took, r.err, jsprovision.LookupBudget)
+					}
+				}
+				return
+			}
+		})
+	})
+	t.Run("its_caller_gone", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			p := newScriptedPulls(jsapi.Unpulled, 2)
+			done := walking(ctx, p, 2)
+			p.words <- unserved
+			synctest.Wait()
+			cancel()
+			if r := <-done; !errors.Is(r.err, context.Canceled) {
+				t.Fatalf("a walk whose caller went while it waited to ask again ended with %v", r.err)
+			}
+		})
+	})
+}
+
 // scriptedPulls is a consumer's pulls whose broker is the case: each word on
 // words arrives on the reader's inbox, and every [jsapi.Pulls.Quiet] says says
 // and owes owed.

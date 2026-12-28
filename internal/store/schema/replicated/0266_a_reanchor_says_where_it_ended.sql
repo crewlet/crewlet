@@ -1,0 +1,19 @@
+-- A reanchor's row says where it stopped judging, and which later one ended it.
+--
+-- # What was missing
+--
+-- A row makes void what stands past its generation record, by sequence. Restored a second time from a longer copy,
+-- the log holds there what it held before that reanchor. The row went on calling it void, so a node that read the log
+-- again left out records that every other node had applied, and nobody was told.
+--
+-- # The shape
+--
+-- ended is a list, the oldest first, of what each later reanchor said of where the row stops judging by sequence: "from"
+-- is that sequence, 0 where the row stands again, and "by" the generation whose record says so. A restore can bring back a
+-- log that an earlier one of them was of, and then its word counts again. An empty list is a row that stands. What the row
+-- abandoned stays void: that is said of generations.
+--
+-- WHAT BOUNDS IT: an entry for each later reanchor that moved the end, which takes a restore.
+--
+-- A snapshot copies this table with the checkpoint it belongs to.
+ALTER TABLE statelog_reanchored ADD COLUMN ended TEXT NOT NULL DEFAULT '[]';

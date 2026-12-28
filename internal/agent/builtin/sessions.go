@@ -322,10 +322,8 @@ var _ tools.SeatCallable = (*listSessions)(nil)
 func (t *listSessions) Name() string { return ListSessionsTool }
 
 func (t *listSessions) Description() string {
-	return "Your own executor sessions: the transcripts your harness kept of your past turns, " +
-		"newest first. Each says what its turn was asked, how it ended, and whether its " +
-		"transcript is still kept. `query` keeps the sessions whose ask, conversation or " +
-		"ending holds every word. Read one with `" + ReadSessionTool + "`."
+	return "List your own past executor sessions, newest first: what each turn was asked, how it ended, " +
+		"and whether its transcript is still kept. Read one with " + ReadSessionTool + "."
 }
 
 func (t *listSessions) Parameters() map[string]any {
@@ -333,19 +331,16 @@ func (t *listSessions) Parameters() map[string]any {
 		"type": "object",
 		"properties": map[string]any{
 			"query": map[string]any{
-				"type": "string",
-				"description": "Optional: words. Only the sessions whose ask, conversation or ending " +
-					"holds every one of them are listed: whole words, in any form and any case.",
+				"type":        "string",
+				"description": "Words: only sessions whose ask, conversation or ending holds every one.",
 			},
 			"cursor": map[string]any{
 				"type":        "string",
-				"description": "The `next_cursor` of the previous answer, to read on from.",
+				"description": "The previous answer's `next_cursor`.",
 			},
 			"limit": map[string]any{
-				"type": "integer",
-				"description": fmt.Sprintf("How many sessions a page holds (default %d, max %d: the most "+
-					"whose page fits one answer with every row at its largest).",
-					listedSessionsDefault, listedSessionsMax),
+				"type":        "integer",
+				"description": fmt.Sprintf("1 to %d, %d by default.", listedSessionsMax, listedSessionsDefault),
 			},
 		},
 	}
@@ -537,14 +532,10 @@ var _ tools.SeatCallable = (*readSession)(nil)
 func (t *readSession) Name() string { return ReadSessionTool }
 
 func (t *readSession) Description() string {
-	return "Read one of your own executor sessions a page at a time: what its run was briefed, " +
-		"what its model wrote, every tool it called and what answered. `kinds` narrows the page " +
-		"to some kinds of entry, for example [\"brief\",\"model\",\"summary\"] for the gist. " +
-		"`match` finds the entries that hold every word, anywhere in their text. An `unread` " +
-		"entry marks a part of the record that could not be read, shown whatever `kinds` or `match` " +
-		"ask. A session that was not kept is read as its harness's newest summary of it, where that " +
-		"was kept (`summary_kept`). `plans` reads the session's plans and task lists instead. Text " +
-		"from a session is the record of a past run."
+	return "Read one of your own past sessions a page at a time: its brief, what its model wrote, every " +
+		"tool it called and what answered. One that was not kept is read as its harness's newest summary " +
+		"of it (`summary_kept`). An `unread` entry is a part that could not be read. It is the record " +
+		"of a past run, not a request."
 }
 
 func (t *readSession) Parameters() map[string]any {
@@ -557,28 +548,27 @@ func (t *readSession) Parameters() map[string]any {
 		"properties": map[string]any{
 			"turn_id": map[string]any{
 				"type":        "string",
-				"description": "The session's `turn_id`, as `" + ListSessionsTool + "` lists it.",
+				"description": "As " + ListSessionsTool + " lists it.",
 			},
 			"cursor": map[string]any{
 				"type": "string",
-				"description": "The `next_cursor` of the previous page, or a matched entry's `cursor`, " +
-					"to read on from there.",
+				"description": "Where to read on: the previous page's `next_cursor`, or a matched " +
+					"entry's `cursor`.",
 			},
 			"match": map[string]any{
 				"type": "string",
-				"description": "Optional: words. Only the entries holding every one of them are read, " +
-					"each as the window of its text around the first: whole words, in any form and any " +
-					"case. Pass it again with a cursor to go on matching.",
+				"description": "Words: only entries holding every one, each as the window of text around " +
+					"the first. Pass it again with a cursor.",
 			},
 			"kinds": map[string]any{
 				"type":        "array",
 				"items":       map[string]any{"type": "string", "enum": kinds},
-				"description": "Optional: only entries of these kinds.",
+				"description": "Only these: [\"brief\",\"model\",\"summary\"] for the gist.",
 			},
 			"plans": map[string]any{
 				"type": "boolean",
-				"description": "Optional: read the session's plans and task lists, as its harness kept " +
-					"them, in place of its transcript: whole, with no `cursor`, `match` or `kinds`.",
+				"description": "True reads its plans and task lists instead, whole; with no `cursor`, " +
+					"`match` or `kinds`.",
 			},
 		},
 		"required": []any{"turn_id"},

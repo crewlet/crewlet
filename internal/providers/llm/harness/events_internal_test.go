@@ -440,3 +440,20 @@ func TestASignInRouteIsOneOfTheClosedSet(t *testing.T) {
 		}
 	}
 }
+
+// A SESSION HERMES WOULD NOT OPEN FOR A KEY SINCE REPLACED IS NO REFUSED KEY: the
+// account is not at fault, and a cause named for the run would keep its session from
+// being set aside (internal/sandbox's startMark).
+//
+// Mutation: read its words for a refused sign-in, and it goes red.
+func TestASessionHermesWouldNotOpenIsNoRefusedKey(t *testing.T) {
+	t.Parallel()
+	p := shipped(t, "hermes", "anthropic/claude-sonnet-4.5")
+	end := RunEnd{Failed: true, At: reportedAt, Error: "the harness refused to resume the session this run continues, so the run " +
+		"never started: This chat can't use the API key it was started with any more (model.api_key: changed in config.yaml " +
+		"since this session started), so nothing can run in it.\n\nDetails: launch_credentials_unavailable (model.api_key: " +
+		"changed in config.yaml since this session started)\n\nYour request was not processed."}
+	if kind, ok := p.EndedKind(end); ok {
+		t.Fatalf("EndedKind = %v, want no cause of the account's", kind)
+	}
+}

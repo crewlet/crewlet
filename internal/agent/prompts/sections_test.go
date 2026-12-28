@@ -60,7 +60,7 @@ func TestATitleStandsBesideTheNameWhereverASeatIsIntroduced(t *testing.T) {
 func TestHumanColleaguesNoteAppearsOnlyInMixedOrgs(t *testing.T) {
 	t.Parallel()
 	mixed := BuildExecutor(seatIn(mixedAcme(), "eng"), ExecutorInput{}).Text
-	contains(t, mixed, "## Human colleagues", "never in a meet", "asynchronously",
+	contains(t, mixed, "## Human colleagues", "never by calling a meet", "They answer later",
 		// Both markers, because the identity line and the roster mark a
 		// person differently, and a note naming one would leave the other
 		// unexplained.
@@ -157,23 +157,6 @@ func TestZeroSeatRendersTheContractWithoutPanicking(t *testing.T) {
 	excludes(t, BuildExecutor(s, ExecutorInput{}).Text, "## Your Identity")
 }
 
-func TestCapitalizeMatchesPythonSemantics(t *testing.T) {
-	t.Parallel()
-	// Upper the first rune, lower the rest: what renders "Github ID:"
-	// rather than "GitHub ID:", kept since the roster line is prompt text.
-	for in, want := range map[string]string{
-		"slack":  "Slack",
-		"github": "Github",
-		"gitlab": "Gitlab",
-		"jira":   "Jira",
-		"":       "",
-	} {
-		if got := capitalize(in); got != want {
-			t.Errorf("capitalize(%q) = %q, want %q", in, got, want)
-		}
-	}
-}
-
 // A PERSON WITH NO CHAT ACCOUNT HAS NOBODY TO @-MENTION — ON A VENDOR'S CHAT.
 //
 // A human seat may hold no contact identity (signs in to the dashboard, never
@@ -254,18 +237,57 @@ func TestRosterOffersAPersonsHandleOnChatlet(t *testing.T) {
 	p := BuildExecutor(seat, ExecutorInput{}).Text
 
 	contains(t, p, "**Jane Founder** (jane-founder) — **human teammate**",
-		"  - Chat: @jane-founder", "mention a person by the @handle their profile gives",
+		"  - Chat: @jane-founder", "mention them by the @handle their profile gives",
 		"`send_dm`")
 	excludes(t, p, "nobody to @-mention", "Working with them")
 
-	// AND A CODE-HOST ACCOUNT IS STILL LISTED, beside the handle.
-	o.Units[0].Roles[1].Contact.GitHubLogin = "jane"
+	// AND AN ACCOUNT ON AN APP IS STILL LISTED, beside the handle.
+	o.PeopleApps = map[string]org.PeopleApp{"hub": {Title: "Acme Hub", Mention: []string{"@", ""}}}
+	o.Units[0].Roles[1].Contact.Accounts = map[string]string{"hub": "jane"}
 	o.Normalize()
 	seat = seatIn(o, "lead")
 	seat.Chatlet = true
 	with := BuildExecutor(seat, ExecutorInput{}).Text
-	contains(t, with, "Github ID: jane", "  - Chat: @jane-founder")
+	contains(t, with, "Acme Hub ID: jane", "  - Chat: @jane-founder")
 	excludes(t, with, "nobody to @-mention", "Working with them")
+}
+
+// A PERSON IS NAMED ON A CONNECTED APP AS ITS MODULE SAYS, beside each of their
+// accounts, two that read alike among them. An account where nobody can be named
+// gives an agent nobody to mention.
+func TestRosterTellsHowToNameAPersonOnAConnectedApp(t *testing.T) {
+	t.Parallel()
+	contact := &org.HumanContact{}
+	o := &org.Organization{
+		Name: "Acme",
+		PeopleApps: map[string]org.PeopleApp{
+			"desk":    {Title: "Acme Desk"},
+			"tracker": {Title: "Acme Tracker", Mention: []string{"@[", "]"}},
+		},
+		Units: []*org.Unit{{
+			Name: "Eng Team",
+			Type: org.UnitTypeTeam,
+			Lead: "lead",
+			Roles: []*org.Role{
+				{Name: "Lead", DeclaredHandle: "lead"},
+				{Name: "Jane Founder", Kind: org.KindHuman, Contact: contact},
+			},
+		}},
+	}
+	told := func(accounts map[string]string) string {
+		contact.Accounts = accounts
+		o.Normalize()
+		return BuildExecutor(seatIn(o, "lead"), ExecutorInput{}).Text
+	}
+	p := told(map[string]string{"tracker": "jane"})
+	contains(t, p, "  - Acme Tracker ID: jane", "  - To mention them on Acme Tracker, write: @[jane]")
+	excludes(t, p, "nobody to @-mention")
+
+	p = told(map[string]string{"desk": "jane"})
+	contains(t, p, "  - Acme Desk ID: jane", "nobody to @-mention")
+	excludes(t, p, "To mention them on")
+
+	contains(t, told(map[string]string{"desk": "jane", "tracker": "jane"}), "  - Acme Tracker ID: jane", "  - Acme Desk ID: jane")
 }
 
 // -- Document structure ---------------------------------------------------
@@ -340,7 +362,7 @@ func TestTheUserMessagesBlocksAreAllPeers(t *testing.T) {
 	msg := BuildPhaseUserMessage(UserMessage{
 		TaskDescription: "THE-ASK",
 		PriorWork:       "PRIOR-WORK",
-		Endings:         endingsHeader + "\n\nHOW-EARLIER-TURNS-ENDED",
+		Endings:         turnWords.header + "\n\nHOW-EARLIER-TURNS-ENDED",
 	}).Text
 	var levels []int
 	var texts []string
@@ -413,8 +435,8 @@ func TestTheExecutorIsToldToAskAndStopOnTheBranch(t *testing.T) {
 		"## When a decision is not yours to make",
 		"an `ask` and a `decision`",
 		"`comment_on_work_item`", "`create_work_item`",
-		"END THIS TURN BLOCKED ON THAT BRANCH",
-		"Their answer wakes you with the option")
+		"the answers you expect, the one you recommend and why",
+		"Don't choose for them", "then end the turn. Their answer wakes you.")
 	excludes(t, asking, "Two to four options", "`approver`", "`contributor`")
 	// AFTER THE CONTRACT, which it qualifies, and before the tools.
 	if strings.Index(asking, "## When a decision") < strings.Index(asking, "## Your turn") {
@@ -423,4 +445,32 @@ func TestTheExecutorIsToldToAskAndStopOnTheBranch(t *testing.T) {
 	excludes(t, BuildExecutor(engineer(), ExecutorInput{
 		AvailableTools: []string{"post_message"},
 	}).Text, "## When a decision is not yours to make")
+}
+
+// A TURN THAT ASKS NOBODY IS TOLD THAT AND NOTHING OF HOW TO ASK, whatever its surface
+// holds: every such call is refused. Nor does it choose for whoever decides: what needs
+// them is left undone and said, in no more words than how to ask takes.
+//
+// Mutation: gate the statement on the comment tool, or render both.
+func TestATurnThatAsksNobodyIsToldToLeaveTheDecisionUndone(t *testing.T) {
+	t.Parallel()
+	for name, tools := range map[string][]string{"with the comment tool": {"comment_on_work_item", "ask_and_wait"},
+		"with neither": {"post_message"}} {
+		p := BuildExecutor(engineer(), ExecutorInput{AvailableTools: tools, AsksNobody: true})
+		told, ok := slice(p, "escalation")
+		if !ok {
+			t.Fatalf("%s: the turn is not told that nobody is asked", name)
+		}
+		contains(t, told, "## When a decision is not yours to make", "An email started this work, so nobody is asked in it",
+			"Don't choose for them either, and change nothing the work doesn't ask for",
+			"say in `submit_work` what you left undone and whose decision it is")
+		excludes(t, p.Text, "Ask the person who decides", "`ask`", "Their answer wakes you", "park on a person's answer")
+		contains(t, p.Text, "with what you actually did.\n")
+	}
+	contains(t, BuildExecutor(engineer(), ExecutorInput{}).Text, "unless you park on a person's answer")
+	asking := strings.Join(BuildEscalationSection([]string{escalationTool}, false), "\n")
+	if nobody := strings.Join(BuildEscalationSection(nil, true), "\n"); len(nobody) > len(asking) {
+		t.Errorf("a turn that asks nobody is told in %d bytes, more than the %d the budgets are measured with",
+			len(nobody), len(asking))
+	}
 }

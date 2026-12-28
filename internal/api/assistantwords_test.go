@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/assistant/cards"
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/assistant/exec"
 	"github.com/crewlet/crewlet/internal/assistant/proposal"
@@ -40,6 +41,41 @@ var opaqueWords = regexp.MustCompile(`(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0
 // request sends: what a change that sends nothing applies to, and what a
 // delete of nothing read deletes. A person reads them as the card's words.
 var computedRows = []string{"object", "removes"}
+
+// namedStep is a generic call's step that says what it is about: the words for what it does, and a name after them.
+var namedStep = regexp.MustCompile(`^(Looking up how to work with|Reading|Preparing) \pL`)
+
+// EVERY GENERIC CALL'S STEP NAMES WHAT IT IS ABOUT, whichever route the model names, with its path filled in or not: the look at
+// the route's documentation, the read and the change. A person watches these while the answer is made.
+//
+// Mutation: title a route by the noun of a family that has none, as a node's restart has.
+func TestEveryGenericStepNamesWhatItIsAbout(t *testing.T) {
+	t.Parallel()
+	table, err := catalog.NewRouteTable(everySurfaceApp(t).AssistantRoutes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools := catalog.GenericTools(table, iam.Principal{Kind: iam.KindPerson, Stage: iam.StageActive,
+		Grants: []iam.Grant{iam.GrantAdmin}}, nil)
+	if len(tools) != 3 {
+		t.Fatalf("the generic calls are %d, want the look at the documentation, the read and the change", len(tools))
+	}
+	for _, r := range table.Routes() {
+		filled := map[string]any{}
+		for _, segment := range strings.Split(r.Path(), "/") {
+			if strings.HasPrefix(segment, "{") {
+				filled[strings.TrimSuffix(strings.Trim(segment, "{}"), "...")] = "example"
+			}
+		}
+		for _, tool := range tools {
+			for _, path := range []map[string]any{nil, filled} {
+				if step := tool.StepLabel(map[string]any{"route": r.Pattern, "path": path}, cards.Options{}); !namedStep.MatchString(step) {
+					t.Errorf("%s on %s with %v is shown as %q, which names nothing", tool.Name, r.Pattern, path, step)
+				}
+			}
+		}
+	}
+}
 
 // EVERY GENERIC CARD SPEAKS THE PERSON'S WORDS.
 //

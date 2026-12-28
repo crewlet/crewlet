@@ -18,6 +18,7 @@ const whole: BoxPods = {
   at: "2026-12-22T12:00:00Z",
   runs: 5,
   checks: 1,
+  questions: 0,
   measured: 5,
   cores: 1.75,
   memory_bytes: 1.5 * GIB,
@@ -68,6 +69,16 @@ test("each thing the quota limits is a bar of what is taken, and nothing else is
   expect(bars()).toEqual([["CPU set aside", "0.5 of 1 core", 0.5]]);
 });
 
+// ASK CREWLET'S BOXES COUNT AMONG THE REST, which the quota holds alike. Mutation: leave
+// them out of the count, or of what the measured are a part of.
+test("a box of Ask Crewlet's is open like any other", () => {
+  expect(said({ ...whole, questions: 2, measured: 6 })).toEqual({
+    Open: "5 runs, 1 check and 2 for Ask Crewlet",
+    "In use": "1.75 cores and 1.5 GiB of memory, by the 6 measured so far",
+  });
+  expect(screen.getByText("8")).toBeDefined();
+});
+
 // A LIMIT REACHED IS WHY A RUN WAITS, so its bar says so, and one closed at nothing is
 // the fullest there is. Mutation: hand the bar the limit of nothing, which it draws as
 // no limit, or say it of a bar with room, and this fails.
@@ -101,5 +112,8 @@ test("what is not known is said in words, and nothing open is not", () => {
   });
   const none = { ...whole, runs: 0, checks: 0, measured: 0, cores: 0, memory_bytes: 0 };
   expect(said(none)).toEqual({ Open: "None" });
+  expect(said({ ...none, questions: 1, cores: undefined })).toMatchObject({
+    Open: "1 for Ask Crewlet",
+  });
   expect(bars()).toHaveLength(5);
 });

@@ -24,8 +24,8 @@ import (
 // (`session.steer`), and Hermes 0.23.3 adds it after the newest tool result as
 // a user message it frames as out of band (measured).
 const HermesSteerInstruction = steerInstructionHead +
-	"Hermes adds it to the conversation between your steps, as a message from the user after the " +
-	"tool results of a step, framed as an out-of-band message. " + steerInstructionTail
+	"Hermes adds each as a message from the user after a step's tool results, framed as an out-of-band " +
+	"message. " + steerInstructionTail
 
 // NoteInstruction is the standing instruction about notes a Hermes run is
 // given: it takes a person's notes between its steps through the runner's

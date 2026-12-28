@@ -99,9 +99,10 @@ func toldPosition(p statelog.Position, keyedTo time.Time) types.ToldPosition {
 
 // capabilityFor is what the dispatch of turn turnID of seat handle on company
 // tells it about its access, with the turn's handle on where it was told
-// through; workKey and workSince mint its told record's operation id.
+// through; workKey and workSince mint its told record's operation id. asksNobody
+// is a turn that asks nobody ([types.AsksNobody]), told no way to ask for more.
 func (e *Engine) capabilityFor(ctx context.Context, company *Company, handle, turnID, workKey string,
-	workSince time.Time) *toldTurn {
+	workSince time.Time, asksNobody bool) *toldTurn {
 
 	if company == nil || company.Config == nil {
 		return &toldTurn{}
@@ -115,10 +116,13 @@ func (e *Engine) capabilityFor(ctx context.Context, company *Company, handle, tu
 	snap := capability.Take(in)
 	// HOW THE SEAT ASKS FOR MORE is said from the builtins its turns are
 	// offered: request_access only to a seat that holds it (ADR-0214).
-	offered := company.offeredBuiltins(ctx, handle, e.FleetTime())
+	access := capability.YourAccess(snap, company.offeredBuiltins(ctx, handle, e.FleetTime()))
+	if asksNobody {
+		access = capability.YourAccessAskingNobody(snap)
+	}
 	reads, ok := e.accessReads()
 	if !ok {
-		return &toldTurn{access: capability.YourAccess(snap, offered)}
+		return &toldTurn{access: access}
 	}
 	now := time.Now().UTC()
 	recent, err := seatTold(ctx, reads, handle, now)
@@ -126,9 +130,9 @@ func (e *Engine) capabilityFor(ctx context.Context, company *Company, handle, tu
 		log.WarnContext(ctx, "capability_baseline_unread", "agent", handle, "error", err.Error(),
 			"detail", "what the seat was last told could not be read, so this turn tells no change; "+
 				"its \"Your access\" section still states its access")
-		return &toldTurn{access: capability.YourAccess(snap, offered)}
+		return &toldTurn{access: access}
 	}
-	out := decideTold(snap, offered, recent, handle, turnID, accessdomain.SnapshotMaxBytes)
+	out := decideTold(snap, access, recent, handle, turnID, accessdomain.SnapshotMaxBytes)
 	out.keyedTo = recent.KeyedTo
 	if out.changes != "" && out.review {
 		// THE TURN THAT TELLS A CHANGE ASKS FOR THE REVIEW, whatever woke
@@ -174,14 +178,13 @@ func ownRecord(recent accessdomain.Recent, handle, turn string) types.ToldPositi
 // whether the access moved and not what moved.
 var toldWithheld = json.RawMessage(`{"v":1,"withheld":true}`)
 
-// decideTold is what a turn whose seat's snapshot is snap, offered the builtins
-// named in offered, is told, given what the seat was last told, and the record
-// its first launch writes; maxSnapshot is the most of a snapshot a told record
-// keeps.
-func decideTold(snap capability.Snapshot, offered []string, recent accessdomain.Recent, handle, turn string,
+// decideTold is what a turn whose seat's snapshot is snap, its "Your access"
+// section access, is told, given what the seat was last told, and the record its
+// first launch writes; maxSnapshot is the most of a snapshot a told record keeps.
+func decideTold(snap capability.Snapshot, access string, recent accessdomain.Recent, handle, turn string,
 	maxSnapshot int) *toldTurn {
 
-	out := &toldTurn{access: capability.YourAccess(snap, offered)}
+	out := &toldTurn{access: access}
 	if !recent.Complete {
 		// A RECORD OF THE SEAT THIS NODE COULD NOT DECODE may be the seat's
 		// newest: no diff from a baseline that may be stale, and no record.
@@ -266,7 +269,7 @@ func (e *Engine) capabilityInputOf(ctx context.Context, cfg *config.Company, o *
 	in := capability.Input{Company: cfg, Handle: handle,
 		Observed: map[seataccess.Lane]seataccess.Observed{}, Words: map[seataccess.Lane]capability.Words{}}
 	var kinds []integration.Kind
-	for _, kind := range integration.Kinds {
+	for _, kind := range seataccess.KindsIn(cfg) {
 		if cfg.SeatAccessConnected(string(kind)) {
 			kinds = append(kinds, kind)
 		}
@@ -289,7 +292,7 @@ func (e *Engine) capabilityInputOf(ctx context.Context, cfg *config.Company, o *
 			for lane, lr := range rec.Lanes {
 				in.Observed[lane] = lr.Observed
 				if lr.Words != nil {
-					in.Words[lane] = capability.RecordedWords(kind, lane, lr.Words)
+					in.Words[lane] = capability.RecordedWords(in.Company, kind, lane, lr.Words)
 				}
 			}
 		}

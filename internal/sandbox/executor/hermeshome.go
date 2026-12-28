@@ -1,7 +1,6 @@
 package executor
 
 import (
-	"slices"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -60,20 +59,12 @@ var (
 // there, the run is refused first, and the box keeps it.
 func hermesOwnHome(paths Paths) string {
 	q := shellword.Quote
-	return homeInsideShell(paths.Home) + homeFileShell + strings.NewReplacer("%HOME%", q(paths.HermesHome()), "%RUN%", q(paths.HermesRunHome()),
+	return homeInsideShell(paths.Home) + homeFileShell + linkPlaceShell + strings.NewReplacer("%HOME%", q(paths.HermesHome()), "%RUN%", q(paths.HermesRunHome()),
 		"%KEPT%", q(paths.HermesSessions())+" "+q(paths.HermesSearchedHeld())+" "+q(paths.HermesLastWord()),
 		"%WORD%", q(paths.HermesLastWord()), "%PLUGIN%", hermesPluginName,
 		"%DIRS%", strings.Join(hermesLinkedDirs, " "), "%FILES%", strings.Join(hermesLinkedFiles, " "),
 		"%FOUND%", strings.Join(hermesFoundLinks, " ")).Replace(hermesOwnHomeShell)
 }
-
-// hermesSignIn is what a run says that signs in with its linked Hermes home's
-// login in place of the company's ([hermesSignInSaid]).
-const hermesSignIn = "this box's Hermes home is a link out of it, so the run uses the sign-in kept there, not the login the company set for the seat"
-
-// hermesNotGiven opens what a run says whose Hermes home is the box's own and which
-// has not all of the company's Hermes login ([hermesSignInSaid]).
-const hermesNotGiven = "not given to the run, of the login the company set for the seat: "
 
 // hermesSignInSaid is the part of a run's script that says whose sign-in the run
 // uses, in its record too (`unchecked`, [hermesCarryRun]): where the box is meant to
@@ -82,37 +73,14 @@ const hermesNotGiven = "not given to the run, of the login the company set for t
 // took the place of one written before. THE SCRIPT SAYS IT, NOT THE SEED'S LOG: the
 // seed runs before the setup steps, and fails only where the link stood already.
 //
-// In a home of the box's own, where a file of that login is a link, it names each
-// login file the run was not given and what is there. All are written or none, so
-// it names those the box lacks too, and a link that is a settings file alone as the
-// reason. A FILE THAT IS THERE IS NOT NAMED: the seed may have written it before a
-// setup step made the link. NEVER WHOSE SIGN-IN WINS, which the files decide.
+// In a home of the box's own it names each file of that login that is a link, or
+// the settings file that is ([loginLinksSaid]).
 func hermesSignInSaid(req sandbox.RunRequest, paths Paths) string {
-	home := paths.HermesHome() + "/"
-	elsewhere := func(rel string) bool { return !strings.HasPrefix(paths.Home+"/"+rel, home) }
-	logins := slices.DeleteFunc(slices.Clone(req.Logins), elsewhere)
-	if len(logins) == 0 {
+	if len(loginsBelow(req.Logins, paths, paths.HermesHome())) == 0 {
 		return ""
 	}
-	beside := ""
-	if settings := slices.DeleteFunc(slices.Clone(req.LoginFiles), func(rel string) bool {
-		return elsewhere(rel) || slices.Contains(logins, rel)
-	}); len(settings) > 0 {
-		beside = strings.NewReplacer("%BOX%", shellword.Quote(paths.Home), "%SETTINGS%", shellQuoteAll(settings)).Replace(
-			`  [ -n "$hhl" ] || [ -z "$hhk" ] || for hhf in %SETTINGS%; do
-    if [ -L %BOX%/"$hhf" ] || ! crocin %BOX%/"$hhf"; then hhl="${hhk#, }, since $hhf is a link that leads elsewhere and a login's files are given whole or not at all" hhk=; break; fi
-  done
-`)
-	}
-	return strings.NewReplacer("%SIGNIN%", shellword.Quote(hermesSignIn), "%NOT%", shellword.Quote(hermesNotGiven),
-		"%BOX%", shellword.Quote(paths.Home), "%LOGINS%", shellQuoteAll(logins), "%BESIDE%", beside).Replace(`if [ "$hhin" = 1 ]; then unchecked %SIGNIN%; else hhl= hhk=
-  for hhf in %LOGINS%; do
-    if [ -L %BOX%/"$hhf" ] || ! crocin %BOX%/"$hhf"; then hhl="$hhl${hhl:+, }$hhf (a link there leads elsewhere, and Hermes finds what stands where it leads)"
-    elif [ ! -e %BOX%/"$hhf" ]; then hhk="$hhk, $hhf (not in this box)"; fi
-  done
-%BESIDE%  [ -z "$hhl" ] || unchecked %NOT%"$hhl$hhk"
-fi
-`)
+	return `if [ "$hhin" = 1 ]; then unchecked ` + shellword.Quote(signInKept("Hermes home")) + "; else " +
+		loginLinksSaid(req, paths, paths.HermesHome(), "Hermes") + "fi\n"
 }
 
 // hermesOwnConfig keeps the config.yaml of a home of the run's own, A COPY OF THE
@@ -140,9 +108,14 @@ const hermesOwnConfig = `  hhc=$hhr/config.yaml hhs=$hhr/.crewlet-config hho=$hh
   fi
 `
 
+// hermesOwnHomeShell is [hermesOwnHome]'s shell. What it removes of the run's own
+// home it says ([linkPlaceShell]), but for the Google skill's two files: the skill
+// puts a file in the link's place at every refresh, so that line would come up in
+// ordinary runs.
 const hermesOwnHomeShell = `hhm=%HOME% hhr=%RUN% hhown=
 hhno() { echo "crewlet: $1, so the run does not start" >&2; exit 1; }
-hhlink() { [ "$(readlink "$hhr/$1")" = "$hhm/$1" ] || { rm -rf "$hhr/$1" && ln -s "$hhm/$1" "$hhr/$1"; } || hhno "$hhm/$1 could not be linked into the run's own Hermes home"; }
+hhgone() { case $1 in google_token.json | google_client_secret.json) rm -rf "$hhr/$1" ;; *) crgone "$hhr/$1" ;; esac; }
+hhlink() { [ "$(readlink "$hhr/$1")" = "$hhm/$1" ] || { hhgone "$1" && ln -s "$hhm/$1" "$hhr/$1"; } || hhno "$hhm/$1 could not be linked into the run's own Hermes home"; }
 crinhome "$hhm"; hhin=$?
 [ "$hhin" != 2 ] || hhno "the Hermes home $hhm is a link this box cannot follow"
 hhout=$hhin; for hhf in state.db config.yaml .env; do
@@ -151,7 +124,9 @@ hhout=$hhin; for hhf in state.db config.yaml .env; do
   case $hhd in 0) ;; 1) hhout=1;; *) hhno "$hhm/$hhf is a link this box cannot follow";; esac
 done
 if [ "$hhout" = 0 ]; then
-  if [ -d "$hhr" ] && [ ! -L "$hhr" ]; then endgw; rm -rf "$hhr" %KEPT%; fi
+  if [ -d "$hhr" ] && [ ! -L "$hhr" ]; then
+    endgw; rm -rf "$hhr" %KEPT% && echo "crewlet: $hhm lies in the box's home again, so the run uses it, and the box's own Hermes home $hhr was removed" >&2
+  fi
   mkdir -p "$hhm" || hhno "the Hermes home $hhm could not be made"
   { rm -f "$hhr" && ln -s "$hhm" "$hhr"; } || hhno "the run's Hermes home could not be linked at $hhr"
 else
@@ -167,7 +142,7 @@ else
   hhl=" $(cat "$hhr/.crewlet-linked" 2> /dev/null) " hhk=
   for hhf in %FOUND%; do
     if [ -e "$hhm/$hhf" ] && [ "$hhf" != "$hhp" ]; then hhlink "$hhf"; hhk="$hhk $hhf"; continue; fi
-    case $hhl in *" $hhf "*) rm -rf "$hhr/$hhf";; *) [ ! -L "$hhr/$hhf" ] || rm -f "$hhr/$hhf";; esac
+    case $hhl in *" $hhf "*) hhgone "$hhf";; *) [ ! -L "$hhr/$hhf" ] || rm -f "$hhr/$hhf";; esac
   done
   printf '%s\n' "$hhk" > "$hhr/.crewlet-linked" || hhno "what is linked into the run's own Hermes home could not be kept"
   mkdir -p "$hhr/plugins" || hhno "the run's own Hermes plugins could not be kept at $hhr/plugins"

@@ -12,10 +12,10 @@ import (
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 )
 
-// outsideStep is a goal step at GitHub that no check sees, named id.
+// outsideStep is a goal step at Google Cloud that no check sees, named id.
 func outsideStep(id, title string) plan.GoalStep {
 	return plan.GoalStep{ID: id, Title: title, Kind: wire.PlanOutside, Verify: "Listed on the page.",
-		Open: map[string]any{"integration": "github", "root": "repo", "which": "acme/web"}}
+		Open: map[string]any{"integration": "google_cloud", "root": "console", "which": "acme-prod"}}
 }
 
 // budgetsStep is a goal step that opens the budgets screen in Crewlet.
@@ -29,7 +29,7 @@ func budgetsStep(id string) plan.GoalStep {
 func fileCard(t *testing.T) (wire.PlanCard, plan.Goal) {
 	t.Helper()
 	g := goal(slices.Insert(keySteps(), 1, outsideStep("make-spare", "Make a spare key")))
-	g.Binder = identityBinder{}
+	g.Binder = formBinder{}
 	card, err := plan.Compose(t.Context(), g)
 	if err != nil {
 		t.Fatal(err)

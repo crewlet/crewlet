@@ -110,6 +110,11 @@
     "href": "#/company/integrations/google_cloud?do=identity\u0026seat=pm\u0026tab=agents"
   },
   {
+    "label": "the agent's stripe setup",
+    "screen": "integration-agent-form",
+    "href": "#/company/integrations/stripe?edit=agent\u0026seat=pm\u0026tab=agents"
+  },
+  {
     "label": "Google Cloud's agents",
     "screen": "integration-agents",
     "href": "#/company/integrations/google_cloud?tab=agents"
@@ -153,6 +158,21 @@
     "label": "Models",
     "screen": "models",
     "href": "#/settings/models"
+  },
+  {
+    "label": "node-b",
+    "screen": "node",
+    "href": "#/settings/nodes/node-b"
+  },
+  {
+    "label": "store.max_open_conns on node-b",
+    "screen": "node-setting",
+    "href": "#/settings/nodes/node-b/settings?q=store.max_open_conns"
+  },
+  {
+    "label": "node-b's settings",
+    "screen": "node-settings",
+    "href": "#/settings/nodes/node-b/settings"
   },
   {
     "label": "Nodes",

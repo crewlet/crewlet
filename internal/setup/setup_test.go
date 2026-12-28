@@ -1,6 +1,7 @@
 package setup_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -31,9 +32,9 @@ func TestADerivedSecretNameIsAlwaysReferenceable(t *testing.T) {
 		want string
 	}{
 		"the plain case": {
-			integration.KindDatadog,
+			desk,
 			setup.Requirement{Field: "webhook_token"},
-			"DATADOG_WEBHOOK_TOKEN",
+			"DESK_WEBHOOK_TOKEN",
 		},
 		"a per-seat requirement carries its handle": {
 			integration.KindSlack,
@@ -46,7 +47,7 @@ func TestADerivedSecretNameIsAlwaysReferenceable(t *testing.T) {
 			"SLACK_BOT_TOKEN_NOVA_1_EU",
 		},
 		"the third-party app's own declaration wins": {
-			integration.KindDatadog,
+			desk,
 			setup.Requirement{Field: "webhook_token", SecretName: "DD_TOKEN"},
 			"DD_TOKEN",
 		},
@@ -106,22 +107,22 @@ func TestTwoSeatsNeverCollideOnOneName(t *testing.T) {
 func TestAPointerIsMintedReusedOrRefused(t *testing.T) {
 	t.Parallel()
 	req := setup.Requirement{
-		Field: "webhook_token", ConfigPath: "integrations.datadog.webhook_token",
-		SecretName: "DATADOG_WEBHOOK_TOKEN", Kind: setup.KindSecret,
+		Field: "webhook_token", ConfigPath: "integrations.desk.webhook_token",
+		SecretName: "DESK_WEBHOOK_TOKEN", Kind: setup.KindSecret,
 	}
 
-	name, writes, err := setup.PointerFor(integration.KindDatadog, req, "")
-	if err != nil || name != "DATADOG_WEBHOOK_TOKEN" || !writes {
+	name, writes, err := setup.PointerFor(desk, req, "")
+	if err != nil || name != "DESK_WEBHOOK_TOKEN" || !writes {
 		t.Fatalf("empty slot = (%q, %v, %v), want a new pointer", name, writes, err)
 	}
 
-	name, writes, err = setup.PointerFor(integration.KindDatadog, req, "  ${DD_EXISTING}  ")
-	if err != nil || name != "DD_EXISTING" || writes {
+	name, writes, err = setup.PointerFor(desk, req, "  ${OLD_EXISTING}  ")
+	if err != nil || name != "OLD_EXISTING" || writes {
 		t.Fatalf("existing pointer = (%q, %v, %v), want a write through it", name, writes, err)
 	}
 
 	var literal *setup.ErrLiteralInConfig
-	if _, _, err = setup.PointerFor(integration.KindDatadog, req, "dd-plaintext"); !errors.As(err, &literal) {
+	if _, _, err = setup.PointerFor(desk, req, "plain-text"); !errors.As(err, &literal) {
 		t.Fatalf("a literal was not refused: %v", err)
 	} else if literal.Path != req.ConfigPath {
 		t.Errorf("the refusal names %q, not the path", literal.Path)
@@ -130,7 +131,7 @@ func TestAPointerIsMintedReusedOrRefused(t *testing.T) {
 	// A COMPOSITE is refused too, and it is the case a "does it contain
 	// ${" check would wave through: the variable holds a fragment, so
 	// writing a credential into it would replace a hostname.
-	if _, _, err = setup.PointerFor(integration.KindDatadog, req, "https://${HOST}/x"); !errors.As(err, &literal) {
+	if _, _, err = setup.PointerFor(desk, req, "https://${HOST}/x"); !errors.As(err, &literal) {
 		t.Fatalf("a composite was not refused: %v", err)
 	}
 }
@@ -308,11 +309,9 @@ func (r *recorder) SetSeat(
 	return "rev-3", 9, nil
 }
 
-func (r *recorder) Current(context.Context) (string, error) {
-	if r.active == "" {
-		return "rev-0", nil
-	}
-	return r.active, nil
+func (r *recorder) StillStands(_ context.Context, expect string) (string, bool, error) {
+	active := cmp.Or(r.active, "rev-0")
+	return active, active == expect, nil
 }
 
 func (r *recorder) Reload(_ context.Context, summary string, _ iam.Actor,
@@ -342,14 +341,17 @@ func writer(rec *recorder) setup.Writer {
 	return setup.Writer{Secrets: rec, Config: rec, Now: func() time.Time { return pinned }}
 }
 
-var datadogReqs = []setup.Requirement{
+// desk is a made-up service these cases connect.
+const desk = integration.Kind("desk")
+
+var deskReqs = []setup.Requirement{
 	{
 		Field: "webhook_token", Kind: setup.KindSecret, Required: true,
-		ConfigPath: "integrations.datadog.webhook_token", SecretName: "DATADOG_WEBHOOK_TOKEN",
+		ConfigPath: "integrations.desk.webhook_token", SecretName: "DESK_WEBHOOK_TOKEN",
 	},
 	{
 		Field: "route_to", Kind: setup.KindHandle, Required: true,
-		ConfigPath: "integrations.datadog.route_to",
+		ConfigPath: "integrations.desk.route_to",
 	},
 }
 
@@ -363,17 +365,17 @@ var datadogReqs = []setup.Requirement{
 func TestAWriterMissingAHalfRefusesByField(t *testing.T) {
 	t.Parallel()
 	submit := setup.Submission{
-		Kind:   integration.KindDatadog,
+		Kind:   desk,
 		Values: map[string]string{"webhook_token": "s3cr3t-value", "route_to": "sre-lead"},
 	}
 
-	_, err := setup.Writer{}.Write(context.Background(), datadogReqs, submit)
+	_, err := setup.Writer{}.Write(context.Background(), deskReqs, submit)
 	if err == nil || !strings.Contains(err.Error(), "Writer.Config") {
 		t.Errorf("a writer with no config surface = %v, want a refusal naming Writer.Config", err)
 	}
 
 	rec := &recorder{}
-	_, err = setup.Writer{Config: rec}.Write(context.Background(), datadogReqs, submit)
+	_, err = setup.Writer{Config: rec}.Write(context.Background(), deskReqs, submit)
 	if err == nil || !strings.Contains(err.Error(), "Writer.Secrets") {
 		t.Errorf("a writer with no secret store = %v, want a refusal naming Writer.Secrets", err)
 	}
@@ -389,10 +391,10 @@ func TestAWriterMissingAHalfRefusesByField(t *testing.T) {
 func TestTheSecretIsWrittenBeforeTheConfigPointsAtIt(t *testing.T) {
 	t.Parallel()
 	rec := &recorder{}
-	result, err := writer(rec).Write(context.Background(), datadogReqs, setup.Submission{
-		Kind:    integration.KindDatadog,
+	result, err := writer(rec).Write(context.Background(), deskReqs, setup.Submission{
+		Kind:    desk,
 		Values:  map[string]string{"webhook_token": "s3cr3t-value", "route_to": "sre-lead"},
-		Summary: "connect datadog", By: founder,
+		Summary: "connect desk", By: founder,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -400,7 +402,7 @@ func TestTheSecretIsWrittenBeforeTheConfigPointsAtIt(t *testing.T) {
 	if len(rec.events) != 2 {
 		t.Fatalf("events = %v", rec.events)
 	}
-	if !strings.HasPrefix(rec.events[0], "secret:DATADOG_WEBHOOK_TOKEN") {
+	if !strings.HasPrefix(rec.events[0], "secret:DESK_WEBHOOK_TOKEN") {
 		t.Fatalf("the first write was %q, want the secret", rec.events[0])
 	}
 	if !strings.HasPrefix(rec.events[1], "patch:") {
@@ -410,7 +412,7 @@ func TestTheSecretIsWrittenBeforeTheConfigPointsAtIt(t *testing.T) {
 	if strings.Contains(rec.events[1], "s3cr3t-value") {
 		t.Fatalf("the patch carries the credential: %s", rec.events[1])
 	}
-	if !strings.Contains(rec.events[1], `"webhook_token":"${DATADOG_WEBHOOK_TOKEN}"`) {
+	if !strings.Contains(rec.events[1], `"webhook_token":"${DESK_WEBHOOK_TOKEN}"`) {
 		t.Fatalf("the patch does not point at the secret: %s", rec.events[1])
 	}
 	// Both fields of one third-party app merge into one object rather than the
@@ -418,7 +420,7 @@ func TestTheSecretIsWrittenBeforeTheConfigPointsAtIt(t *testing.T) {
 	if !strings.Contains(rec.events[1], `"route_to":"sre-lead"`) {
 		t.Fatalf("the patch lost the non-secret field: %s", rec.events[1])
 	}
-	if len(result.Secrets) != 1 || result.Secrets[0] != "DATADOG_WEBHOOK_TOKEN" {
+	if len(result.Secrets) != 1 || result.Secrets[0] != "DESK_WEBHOOK_TOKEN" {
 		t.Errorf("wrote_secrets = %v", result.Secrets)
 	}
 	// BOTH WRITES ARE THE SUBMITTER'S, whole: the author, their kind and
@@ -431,8 +433,42 @@ func TestTheSecretIsWrittenBeforeTheConfigPointsAtIt(t *testing.T) {
 				founderRecorded)
 		}
 	}
-	if rec.secrets["DATADOG_WEBHOOK_TOKEN"] != "s3cr3t-value" {
-		t.Errorf("the sealed value is %q", rec.secrets["DATADOG_WEBHOOK_TOKEN"])
+	if rec.secrets["DESK_WEBHOOK_TOKEN"] != "s3cr3t-value" {
+		t.Errorf("the sealed value is %q", rec.secrets["DESK_WEBHOOK_TOKEN"])
+	}
+}
+
+// AN APP IS CONNECTED BY ITS BLOCK, so a submission that changes the document
+// names it, even where everything it writes is another block's. The engine
+// starts no app whose block is missing, and a form that saved its other answers
+// would say the app is connected.
+//
+// Mutation: leave the block out where the patch has none, and the first case
+// writes the chat's setting alone.
+func TestASubmissionNamesTheAppsOwnBlock(t *testing.T) {
+	t.Parallel()
+	elsewhere := setup.Requirement{Field: "chat.typing_status", Kind: setup.KindChoice, ConfigPath: "chat.typing_status"}
+	reqs := append([]setup.Requirement{elsewhere}, deskReqs...)
+	for _, tc := range []struct {
+		name   string
+		values map[string]string
+		want   string
+	}{
+		{"an answer that is another block's", map[string]string{"chat.typing_status": "always"},
+			`{"chat":{"typing_status":"always"},"integrations":{"desk":{}}}`},
+		{"beside one of its own", map[string]string{"chat.typing_status": "always", "route_to": "sre-lead"},
+			`{"chat":{"typing_status":"always"},"integrations":{"desk":{"route_to":"sre-lead"}}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			rec := &recorder{}
+			if _, err := writer(rec).Write(t.Context(), reqs, setup.Submission{Kind: desk, Values: tc.values}); err != nil {
+				t.Fatal(err)
+			}
+			if len(rec.events) != 1 || !strings.Contains(rec.events[0], tc.want) {
+				t.Errorf("events = %v, want one patch of %s", rec.events, tc.want)
+			}
+		})
 	}
 }
 
@@ -442,11 +478,11 @@ func TestTheSecretIsWrittenBeforeTheConfigPointsAtIt(t *testing.T) {
 func TestRotatingAValueStillAdvancesTheEpoch(t *testing.T) {
 	t.Parallel()
 	rec := &recorder{}
-	rotating := withStored(datadogReqs, "webhook_token", "${DATADOG_WEBHOOK_TOKEN}")
+	rotating := withStored(deskReqs, "webhook_token", "${DESK_WEBHOOK_TOKEN}")
 	result, err := writer(rec).Write(context.Background(), rotating, setup.Submission{
-		Kind:    integration.KindDatadog,
+		Kind:    desk,
 		Values:  map[string]string{"webhook_token": "fresh"},
-		Summary: "rotate datadog", By: founder,
+		Summary: "rotate desk", By: founder,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -465,8 +501,8 @@ func TestRotatingAValueStillAdvancesTheEpoch(t *testing.T) {
 func TestAnUnknownFieldIsRefusedBeforeAnythingIsWritten(t *testing.T) {
 	t.Parallel()
 	rec := &recorder{}
-	_, err := writer(rec).Write(context.Background(), datadogReqs, setup.Submission{
-		Kind:   integration.KindDatadog,
+	_, err := writer(rec).Write(context.Background(), deskReqs, setup.Submission{
+		Kind:   desk,
 		Values: map[string]string{"webhook_token": "tok", "site": "eu"},
 	})
 	if err == nil {
@@ -486,9 +522,9 @@ func TestAnUnknownFieldIsRefusedBeforeAnythingIsWritten(t *testing.T) {
 func TestALiteralInTheConfigIsRefused(t *testing.T) {
 	t.Parallel()
 	rec := &recorder{}
-	held := withStored(datadogReqs, "webhook_token", "already-a-plain-token")
+	held := withStored(deskReqs, "webhook_token", "already-a-plain-token")
 	_, err := writer(rec).Write(context.Background(), held, setup.Submission{
-		Kind:   integration.KindDatadog,
+		Kind:   desk,
 		Values: map[string]string{"webhook_token": "tok"},
 	})
 	var literal *setup.ErrLiteralInConfig
@@ -506,8 +542,8 @@ func TestALiteralInTheConfigIsRefused(t *testing.T) {
 func TestAFailedPatchLeavesTheSealedValueAndNamesIt(t *testing.T) {
 	t.Parallel()
 	rec := &recorder{failApp: errors.New("the plane refused")}
-	result, err := writer(rec).Write(context.Background(), datadogReqs, setup.Submission{
-		Kind:   integration.KindDatadog,
+	result, err := writer(rec).Write(context.Background(), deskReqs, setup.Submission{
+		Kind:   desk,
 		Values: map[string]string{"webhook_token": "tok"},
 	})
 	if err == nil {
@@ -516,7 +552,7 @@ func TestAFailedPatchLeavesTheSealedValueAndNamesIt(t *testing.T) {
 	if len(result.Secrets) != 1 {
 		t.Fatalf("the failure does not name the sealed secret: %v", result.Secrets)
 	}
-	if rec.secrets["DATADOG_WEBHOOK_TOKEN"] != "tok" {
+	if rec.secrets["DESK_WEBHOOK_TOKEN"] != "tok" {
 		t.Error("the sealed value was rolled back")
 	}
 }
@@ -555,11 +591,11 @@ func TestAFailedSealNamesItselfAndWhatWasSealedBeforeIt(t *testing.T) {
 		reqs []setup.Requirement
 		in   setup.Submission
 	}{
-		{"company-wide", []setup.Requirement{datadogReqs[0], {
+		{"company-wide", []setup.Requirement{deskReqs[0], {
 			Field: "api_key", Kind: setup.KindSecret, Required: true,
-			ConfigPath: "integrations.datadog.provisioning.api_key",
-			SecretName: "DATADOG_API_KEY",
-		}}, setup.Submission{Kind: integration.KindDatadog,
+			ConfigPath: "integrations.desk.provisioning.api_key",
+			SecretName: "DESK_API_KEY",
+		}}, setup.Submission{Kind: desk,
 			Values: map[string]string{"webhook_token": "tok", "api_key": "key"}}},
 		{"per seat", seatReqs, setup.Submission{Kind: integration.KindSlack,
 			Seat:   "sre-lead",
@@ -612,10 +648,10 @@ func TestARotationReloadsTheRevisionItReadAndNamesWhatItSealed(t *testing.T) {
 		in     setup.Submission
 		sealed string
 	}{
-		{"company-wide", withStored(datadogReqs, "webhook_token", "${DATADOG_WEBHOOK_TOKEN}"),
-			setup.Submission{Kind: integration.KindDatadog,
+		{"company-wide", withStored(deskReqs, "webhook_token", "${DESK_WEBHOOK_TOKEN}"),
+			setup.Submission{Kind: desk,
 				Values: map[string]string{"webhook_token": "fresh"}},
-			"DATADOG_WEBHOOK_TOKEN"},
+			"DESK_WEBHOOK_TOKEN"},
 		{"per seat", withStored(seatReqs[:1], "bot_token", "${SLACK_BOT_TOKEN_SRE_LEAD}"),
 			setup.Submission{Kind: integration.KindSlack, Seat: "sre-lead",
 				Values: map[string]string{"bot_token": "xoxb-fresh"}},
@@ -654,8 +690,8 @@ func TestARotationReloadsTheRevisionItReadAndNamesWhatItSealed(t *testing.T) {
 func TestAStaleBaseIsRefusedBeforeAnythingIsSealed(t *testing.T) {
 	t.Parallel()
 	rec := &recorder{active: "rev-9"}
-	_, err := writer(rec).Write(context.Background(), datadogReqs, setup.Submission{
-		Kind:   integration.KindDatadog,
+	_, err := writer(rec).Write(context.Background(), deskReqs, setup.Submission{
+		Kind:   desk,
 		Values: map[string]string{"webhook_token": "tok"},
 		Expect: "rev-1",
 	})
@@ -679,10 +715,10 @@ func TestAToggleIsWrittenAsABoolean(t *testing.T) {
 	rec := &recorder{}
 	reqs := []setup.Requirement{{
 		Field: "enabled", Kind: setup.KindToggle, Required: true,
-		ConfigPath: "integrations.datadog.enabled",
+		ConfigPath: "integrations.desk.enabled",
 	}}
 	if _, err := writer(rec).Write(context.Background(), reqs, setup.Submission{
-		Kind: integration.KindDatadog, Values: map[string]string{"enabled": "true"},
+		Kind: desk, Values: map[string]string{"enabled": "true"},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -808,10 +844,10 @@ func TestAListPositionIsRefused(t *testing.T) {
 func TestASubmittedReferenceIsStoredAsAPointer(t *testing.T) {
 	t.Parallel()
 	rec := &recorder{}
-	result, err := writer(rec).Write(context.Background(), datadogReqs, setup.Submission{
-		Kind:    integration.KindDatadog,
+	result, err := writer(rec).Write(context.Background(), deskReqs, setup.Submission{
+		Kind:    desk,
 		Values:  map[string]string{"webhook_token": "${SHARED_TOKEN}", "route_to": "sre-lead"},
-		Summary: "point datadog at a stored secret", By: founder,
+		Summary: "point desk at a stored secret", By: founder,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -831,7 +867,7 @@ func TestASubmittedReferenceIsStoredAsAPointer(t *testing.T) {
 	}
 	// NOT THE FIELD'S OWN DERIVED NAME, which is what a pass that sealed
 	// first and pointed afterwards would have written.
-	if strings.Contains(rec.events[0], "DATADOG_WEBHOOK_TOKEN") {
+	if strings.Contains(rec.events[0], "DESK_WEBHOOK_TOKEN") {
 		t.Errorf("the patch points at the derived name: %s", rec.events[0])
 	}
 }
@@ -843,14 +879,14 @@ func TestASubmittedReferenceIsStoredAsAPointer(t *testing.T) {
 func TestACompositeIsSealedRatherThanPointedAt(t *testing.T) {
 	t.Parallel()
 	rec := &recorder{}
-	if _, err := writer(rec).Write(context.Background(), datadogReqs, setup.Submission{
-		Kind:    integration.KindDatadog,
+	if _, err := writer(rec).Write(context.Background(), deskReqs, setup.Submission{
+		Kind:    desk,
 		Values:  map[string]string{"webhook_token": "https://${HOST}/hook"},
-		Summary: "connect datadog", By: founder,
+		Summary: "connect desk", By: founder,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if rec.secrets["DATADOG_WEBHOOK_TOKEN"] != "https://${HOST}/hook" {
+	if rec.secrets["DESK_WEBHOOK_TOKEN"] != "https://${HOST}/hook" {
 		t.Errorf("the composite was not sealed: %v", rec.secrets)
 	}
 }
@@ -951,7 +987,7 @@ func TestASubmissionIsTrimmedAndRefusesASpaceInsideAToken(t *testing.T) {
 	reqs := []setup.Requirement{
 		{Field: "url", Kind: setup.KindURL, ConfigPath: "integrations.jira.url"},
 		{Field: "email", Kind: setup.KindEmail, ConfigPath: "integrations.jira.email"},
-		{Field: "role", Kind: setup.KindText, ConfigPath: "integrations.datadog.provisioning.role"},
+		{Field: "role", Kind: setup.KindText, ConfigPath: "integrations.desk.provisioning.role"},
 	}
 
 	rec := &recorder{}
@@ -961,7 +997,7 @@ func TestASubmissionIsTrimmedAndRefusesASpaceInsideAToken(t *testing.T) {
 			"url":   "  https://acme.atlassian.net  ",
 			"email": "\tops@acme.example.com\n",
 			// FREE TEXT KEEPS ITS SPACES. A role is several words.
-			"role": "  Datadog Read Only Role  ",
+			"role": "  Read only role  ",
 		},
 		Summary: "connect jira", By: founder,
 	}); err != nil {
@@ -971,7 +1007,7 @@ func TestASubmissionIsTrimmedAndRefusesASpaceInsideAToken(t *testing.T) {
 	for _, want := range []string{
 		`"url":"https://acme.atlassian.net"`,
 		`"email":"ops@acme.example.com"`,
-		`"role":"Datadog Read Only Role"`,
+		`"role":"Read only role"`,
 	} {
 		if !strings.Contains(patch, want) {
 			t.Errorf("the patch does not carry %s: %s", want, patch)
@@ -1003,18 +1039,18 @@ func TestAnInteriorSpaceIsRefusedNamingTheValue(t *testing.T) {
 	t.Parallel()
 	reqs := []setup.Requirement{{
 		Field: "url", Kind: setup.KindURL, Required: true,
-		ConfigPath: "integrations.gitlab.url",
+		ConfigPath: "integrations.jira.url",
 	}}
 	rec := &recorder{}
 	_, err := writer(rec).Write(context.Background(), reqs, setup.Submission{
-		Kind:    integration.KindGitLab,
-		Values:  map[string]string{"url": "https://gitlab example.com"},
-		Summary: "connect gitlab", By: founder,
+		Kind:    integration.KindJira,
+		Values:  map[string]string{"url": "https://jira example.com"},
+		Summary: "connect jira", By: founder,
 	})
 	if err == nil {
 		t.Fatal("a url with a space in the middle was accepted")
 	}
-	if !strings.Contains(err.Error(), "https://gitlab example.com") {
+	if !strings.Contains(err.Error(), "https://jira example.com") {
 		t.Errorf("the refusal is %q; it does not show the value that has the "+
 			"space in it, which is the only thing an operator can act on",
 			err.Error())
@@ -1026,35 +1062,44 @@ func TestAnInteriorSpaceIsRefusedNamingTheValue(t *testing.T) {
 
 // A GATED REQUIREMENT IS NEEDED EXACTLY WHEN ITS ANSWER IS GIVEN.
 //
-// Neither `Required` alone can say this. GitHub's organization token is the
-// pair it exists for: it is the one thing standing between "every repository
-// in the organization" and that being true, and a credential the other answer
-// never uses. Required, it blocked a connect that needed nothing; optional, it
+// Neither `Required` alone can say this. An organization's token is the pair it
+// exists for, where the form asks which repositories to hear of: it is the one
+// thing standing between "every one" and that being true, and a credential the
+// other answer never uses. Required, it blocked a connect that needed nothing; optional, it
 // let the API store a choice the engine cannot carry out.
-//
-// THE ASSERTION THAT MATTERS IS THE TRUE ONE. A gate honoured only in the
-// direction where it agrees with `Required` is a gate nothing is checking:
-// this pins the case where the two disagree — `Required: false`, and needed
-// anyway because of the answer beside it.
 func TestAGatedRequirementFollowsTheAnswerItIsGatedOn(t *testing.T) {
 	t.Parallel()
 	const on, off = "true", "false"
 	token := setup.Requirement{
-		Field:        "token",
-		Required:     false,
-		RequiredWhen: &setup.Gate{Field: "coverage", Equals: on},
+		Field:     "token",
+		Required:  true,
+		AskedWhen: &setup.Gate{Field: "coverage", In: []string{"auto", on}},
 	}
 	list := func(answer string) []setup.Requirement {
-		return []setup.Requirement{{Field: "coverage", Stored: answer}, token}
+		return []setup.Requirement{{Field: "coverage", Stored: answer, Default: off}, token}
 	}
 
-	if token.Needed(list(on)) != true {
-		t.Error("a field the stored answer demands is not needed, so the API " +
-			"stores a choice it cannot carry out")
+	for _, answer := range []string{on, "auto"} {
+		if !token.Needed(list(answer)) {
+			t.Errorf("a field the stored answer %q demands is not needed, so the API "+
+				"stores a choice it cannot carry out", answer)
+		}
 	}
-	if token.Needed(list(off)) != false {
-		t.Error("a field no answer demands is needed, so a company taking the " +
-			"recommendation cannot connect without a credential it never uses")
+	for _, answer := range []string{off, ""} {
+		if token.Needed(list(answer)) {
+			t.Errorf("a field the answer %q does not demand is needed, so a company taking the "+
+				"recommendation cannot connect without a credential it never uses", answer)
+		}
+	}
+	// WHAT THE FORM OFFERS IS THE ANSWER until somebody gives another.
+	offered := []setup.Requirement{{Field: "coverage", Default: on}, token}
+	if !token.Needed(offered) {
+		t.Error("a field the offered answer demands is not needed while nobody has answered")
+	}
+	// AN ANSWER MAY ASK FOR SOMETHING THAT IS STILL OPTIONAL.
+	token.Required = false
+	if token.Needed(list(on)) {
+		t.Error("an optional field became needed because an answer asked for it")
 	}
 	// AN UNGATED REQUIREMENT IS UNCHANGED, whatever else the list holds.
 	plain := setup.Requirement{Field: "org", Required: true}
@@ -1072,13 +1117,28 @@ func TestAGatedRequirementFollowsTheAnswerItIsGatedOn(t *testing.T) {
 func TestAGateOnAMissingFieldIsShut(t *testing.T) {
 	t.Parallel()
 	r := setup.Requirement{
-		Field:        "token",
-		Required:     true,
-		RequiredWhen: &setup.Gate{Field: "typo", Equals: "true"},
+		Field:     "token",
+		Required:  true,
+		AskedWhen: &setup.Gate{Field: "typo", In: []string{"true"}},
 	}
 	if r.Needed([]setup.Requirement{{Field: "coverage", Stored: "true"}}) {
 		t.Error("a gate on a field nobody declares reads as open, so a typo " +
 			"blocks every connect")
+	}
+}
+
+// An answer nobody is asked for any more is still stored, and must not go on
+// asking for what it once needed.
+func TestAGateBehindAShutGateIsShut(t *testing.T) {
+	t.Parallel()
+	region := setup.Requirement{Field: "region", Stored: "eu", Required: true,
+		AskedWhen: &setup.Gate{Field: "plan", In: []string{"enterprise"}}}
+	contract := setup.Requirement{Field: "contract", Required: true,
+		AskedWhen: &setup.Gate{Field: "region", In: []string{"eu"}}}
+	for plan, want := range map[string]bool{"enterprise": true, "team": false} {
+		if got := contract.Needed([]setup.Requirement{{Field: "plan", Stored: plan}, region, contract}); got != want {
+			t.Errorf("under plan %q the contract is needed = %v, want %v", plan, got, want)
+		}
 	}
 }
 
@@ -1096,8 +1156,8 @@ func TestAManagedDocumentRefusesAChangeBeforeAnythingIsSealed(t *testing.T) {
 		reqs []setup.Requirement
 		in   setup.Submission
 	}{
-		"company-wide": {datadogReqs, setup.Submission{
-			Kind:   integration.KindDatadog,
+		"company-wide": {deskReqs, setup.Submission{
+			Kind:   desk,
 			Values: map[string]string{"webhook_token": "s3cr3t-value", "route_to": "sre-lead"},
 		}},
 		"per seat": {seatReqs, setup.Submission{
@@ -1135,17 +1195,81 @@ func TestAManagedDocumentRefusesAChangeBeforeAnythingIsSealed(t *testing.T) {
 func TestARotationOfAManagedDocumentIsNotAsked(t *testing.T) {
 	t.Parallel()
 	rec := &recorder{writers: []string{deployToken.OperatorID}}
-	rotating := withStored(datadogReqs, "webhook_token", "${DATADOG_WEBHOOK_TOKEN}")
+	rotating := withStored(deskReqs, "webhook_token", "${DESK_WEBHOOK_TOKEN}")
 	result, err := writer(rec).Write(context.Background(), rotating, setup.Submission{
-		Kind:    integration.KindDatadog,
+		Kind:    desk,
 		Values:  map[string]string{"webhook_token": "fresh"},
-		Summary: "rotate datadog", By: founder,
+		Summary: "rotate desk", By: founder,
 	})
 	if err != nil || !result.Reloaded {
 		t.Fatalf("a rotation by a non-writer = %+v, %v; want sealed and reloaded", result, err)
 	}
 	if len(rec.asked) != 0 {
 		t.Errorf("a rotation asked Authorize about %v; it changes nothing in the document", rec.asked)
+	}
+}
+
+// A SECRET THE DOCUMENT NAMES NOWHERE IS ONLY SEALED: no line of the document
+// may hand it to another agent. So a new one beside answers that stand already
+// is a rotation, which a managed document is not asked about, and a name in its
+// place is refused, since nothing would read it.
+//
+// Mutation: have [setup.PointerFor] mint a pointer for one, and the seat carries
+// it; drop the compare in writeSeat, and the rotation is a change.
+func TestASecretTheDocumentNamesNowhereIsOnlySealed(t *testing.T) {
+	t.Parallel()
+	reqs := []setup.Requirement{
+		{Field: "on", Kind: setup.KindToggle, ConfigPath: "integrations.desk.enabled"},
+		{Field: "queue", Kind: setup.KindText, ConfigPath: "integrations.desk.settings.queue"},
+		{Field: "tags", Kind: setup.KindText, ConfigPath: "integrations.desk.settings.tags", Shape: setup.ShapeLines},
+		{Field: "note", Kind: setup.KindText, ConfigPath: "integrations.desk.settings.note"},
+		{Field: "token", Kind: setup.KindSecret, ConfigPath: "integrations.desk.settings.token",
+			SecretName: "MODULE_DESK__TOKEN__ADA", SealedOnly: true},
+	}
+	const sealed = "secret:MODULE_DESK__TOKEN__ADA by=" + founderRecorded + " source=setup"
+	for name, tc := range map[string]struct {
+		values map[string]string
+		want   []string
+	}{
+		"beside what stands": {
+			map[string]string{"on": "true", "queue": "billing", "tags": "a\nb", "token": "pat-1"},
+			[]string{sealed, "reload: expect="},
+		},
+		"nothing new": {map[string]string{"queue": "billing"}, []string{"reload: expect="}},
+		"a first answer": {
+			map[string]string{"note": "Hello"},
+			[]string{`seat:ada body={"handle":"ada","integrations":{"desk":{"enabled":true,` +
+				`"settings":{"note":"Hello","queue":"billing","tags":["a","b"]}}}} summary= expect= by=` + founderRecorded},
+		},
+		"beside an answer": {
+			map[string]string{"queue": "support", "token": "pat-1"},
+			[]string{sealed, `seat:ada body={"handle":"ada","integrations":{"desk":{"enabled":true,` +
+				`"settings":{"queue":"support","tags":["a","b"]}}}} summary= expect= by=` + founderRecorded},
+		},
+	} {
+		rec := &recorder{seat: []byte(`{"handle":"ada","integrations":{"desk":{"enabled":true,` +
+			`"settings":{"queue":"billing","tags":["a","b"]}}}}`)}
+		if len(tc.want) == 0 || strings.HasPrefix(tc.want[len(tc.want)-1], "reload") {
+			rec.writers = []string{deployToken.OperatorID}
+		}
+		result, err := writer(rec).Write(t.Context(), reqs, setup.Submission{Kind: "desk", Seat: "ada", Values: tc.values, By: founder})
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if !slices.Equal(rec.events, tc.want) || result.RevisionID == "" {
+			t.Errorf("%s wrote\n%q\nwant\n%q", name, rec.events, tc.want)
+		}
+	}
+
+	rec := &recorder{}
+	_, err := writer(rec).Write(t.Context(), reqs, setup.Submission{Kind: "desk", Seat: "ada",
+		Values: map[string]string{"token": "${SHARED_TOKEN}"}, By: founder})
+	if refused, ok := errors.AsType[*setup.ValueError](err); !ok || refused.Field != "token" || len(rec.events) != 0 {
+		t.Errorf("a name for it answered %v and wrote %q", err, rec.events)
+	}
+	if _, err := writer(rec).Write(t.Context(), reqs, setup.Submission{Kind: "desk", Seat: "ada", By: founder}); err == nil ||
+		!strings.Contains(err.Error(), "carried no values") || len(rec.events) != 0 {
+		t.Errorf("a form that says nothing answered %v and wrote %q", err, rec.events)
 	}
 }
 

@@ -58,11 +58,9 @@ var tools = map[string]tool{
 		"took the recommendation, answers that came too late, reviews idle a day, and merges a " +
 		"delegate allowed that went to a person for want of a required check.", decisionsOf},
 	"schedule_fires": {"Each schedule's fires in the last 7 days and how many moved any work.", firesOf},
-	"rule_findings":  {"What the advisor's own rules already list this week. Never repeat one.", rulesOf},
+	"rule_findings":  {"What the Advisor's own rules list already this week.", rulesOf},
 	"past_answers":   {"How people dismissed earlier findings of yours: wrong or already known.", answersOf},
-	unexplainedTool: {"The open findings, the rules' and yours, that have no explanation yet: " +
-		"each one's id, class, severity, title, why, item, facts and records. Explain them with " +
-		"submit_explanations.", unexplainedOf},
+	unexplainedTool:  {"The open findings, the rules' and yours, that have no explanation yet.", unexplainedOf},
 }
 
 // unexplainedTool is the read of [Data.Unexplained].
@@ -413,22 +411,9 @@ func firesOf(d Data) (any, []advisor.Record) {
 		Seat, Unit, Name string
 		Fires, Moved     int
 	}
-	by := map[[3]string]*tally{}
-	for _, f := range d.Evidence.Fires {
-		k := [3]string{f.Seat, f.Unit, f.Name}
-		t := by[k]
-		if t == nil {
-			t = &tally{Seat: f.Seat, Unit: f.Unit, Name: f.Name}
-			by[k] = t
-		}
-		t.Fires++
-		if f.Moved {
-			t.Moved++
-		}
-	}
 	out := []tally{}
-	for _, k := range slices.SortedFunc(maps.Keys(by), func(a, b [3]string) int { return slices.Compare(a[:], b[:]) }) {
-		out = append(out, *by[k])
+	for _, f := range d.Evidence.Fires {
+		out = append(out, tally{Seat: f.Seat, Unit: f.Unit, Name: f.Name, Fires: f.Runs, Moved: f.Moved})
 	}
 	return map[string]any{"schedules": out}, nil
 }

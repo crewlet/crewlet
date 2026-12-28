@@ -8,13 +8,10 @@ import (
 
 // THE FAN-OUT IS BOUNDED, and nothing bounded it.
 //
-// Five call sites — internal/engine's GitHub, GitLab and Jira credential
-// resolvers, plus internal/github's and internal/jira's reconcile — each open
-// one HTTPS call per seat credential. A company of thirty seats therefore
+// Two call sites — internal/engine's Jira credential resolver and
+// internal/jira's reconcile — each open one HTTPS call per seat credential. A company of thirty seats therefore
 // opened thirty simultaneous connections to one third-party app at every
 // boot, every apply and every `crewlet <vendor> provision`.
-// engine/github.go's comment asserted a bound that was not a bound on
-// anything the host controls.
 func TestIdentityLookupsRunAtMostTheCapAtOnce(t *testing.T) {
 	t.Parallel()
 	const work = 64

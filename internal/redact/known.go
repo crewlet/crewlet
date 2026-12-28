@@ -379,6 +379,20 @@ func (k *Known) Within(b []byte) bool {
 	return false
 }
 
+// Begun is how many bytes at the end of text may be the beginning of a value written as
+// it is: what a reader of a text that is still being written waits with.
+func (k *Known) Begun(text string) int {
+	b := []byte(text)
+	for at := max(0, len(b)-k.longest); at < len(b); at++ {
+		for _, v := range k.byFirst[b[at]] {
+			if len(v.b) > len(b)-at && bytes.HasPrefix(v.b, b[at:]) {
+				return len(b) - at
+			}
+		}
+	}
+	return 0
+}
+
 // Replace is text with marker for each value in it, leftmost first.
 func (k *Known) Replace(text, marker string) string { return k.Opening(text, marker, len(text)) }
 

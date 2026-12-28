@@ -39,6 +39,8 @@ import (
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
+	"github.com/crewlet/crewlet/internal/shellword"
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
@@ -177,7 +179,7 @@ func launchScreenedOffering(t *testing.T, browserSeat bool, ensure string, arm f
 	provider.(*sandbox.FakeProvider).Made = func(box *sandbox.FakeSandbox) {
 		box.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
 			if cmd == boxhelper.EnsureCommand(box.Home()) {
-				return sandbox.ExecResult{Stdout: ensure}, nil
+				return sandbox.ExecResult{Stdout: shellword.LoginAnswer(ensure)}, nil
 			}
 			return sandbox.ExecResult{}, nil
 		}
@@ -648,7 +650,8 @@ func holdScreenedSeat(t *testing.T, job screenedLaunch, leases *coordmemory.Back
 	e := job.engine
 	pending := e.sandbox.Load().pending
 	if parked, err := pending.MarkSuspended(t.Context(), job.turn,
-		sandbox.Suspension{State: json.RawMessage(`{}`), Iteration: 1}); err != nil || !parked {
+		sandbox.Suspension{Launch: sandboxtest.JobOf(t, pending, job.turn),
+			State: json.RawMessage(`{}`), Iteration: 1}); err != nil || !parked {
 		t.Fatalf("park the turn on its executor: %v, %v", parked, err)
 	}
 	row, found, err := pending.Get(t.Context(), job.turn)

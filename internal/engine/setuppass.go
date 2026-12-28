@@ -3,24 +3,16 @@ package engine
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"maps"
-	"slices"
-
 	"strings"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/cloudflare"
 	"github.com/crewlet/crewlet/internal/confluence"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
-	"github.com/crewlet/crewlet/internal/github"
-	"github.com/crewlet/crewlet/internal/gitlab"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/jira"
 	"github.com/crewlet/crewlet/internal/provision"
-	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/setup"
 
@@ -29,7 +21,6 @@ import (
 	// jira imports atlassian.
 	_ "github.com/crewlet/crewlet/internal/atlassian/agentaccess"
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/datadog"
 )
 
 // Provisioning a third-party app from the API. The reconcile loop runs each
@@ -40,30 +31,16 @@ import (
 
 // setupPasses are the third-party apps this build can provision over the API.
 //
-// GitLab creates an account per agent, which outlives the run and is visible
-// company-wide, so it runs only on the admin token the company document holds
-// ([gitlab.AdminCredential]) and the pass never deletes: decommissioning is
-// the command line's, since a company mid-edit looks exactly like one that
-// removed a seat. The per-agent identities of Slack (app
-// manifest, D11; the install stays a person's click), Cloudflare, Scaleway,
-// Google Cloud and SSH are the access sync's alone.
+// The per-agent identities of Slack (app
+// manifest, D11; the install stays a person's click), Google Cloud and SSH are the access sync's alone.
 func (e *Engine) setupPasses() []setup.Pass {
 	return []setup.Pass{
 		&slackPass{engine: e},
-		&githubPass{engine: e},
 		&jiraPass{engine: e},
 		&confluencePass{engine: e},
-		&gitlabPass{engine: e},
-		&datadogPass{engine: e},
-		&cloudflarePass{engine: e},
-		&scalewayPass{engine: e},
-		&expoPass{engine: e},
-		&digitaloceanPass{engine: e},
-		&awsPass{engine: e},
 		&googleCloudPass{engine: e},
 		&sshPass{engine: e},
 		&metaAdsPass{engine: e},
-		&appStoreConnectPass{engine: e},
 		&appleAdsPass{engine: e},
 		&googleGrowthPass{engine: e, kind: integration.KindGoogleAnalytics, name: "Google Analytics"},
 		&googleGrowthPass{engine: e, kind: integration.KindGoogleAds, name: "Google Ads"},
@@ -262,7 +239,7 @@ func (e *Engine) newSetupRunner() *setup.Runner {
 	if e.backends == nil || e.backends.Fleet == nil {
 		return nil
 	}
-	return setup.NewRunner(e.setupPasses(), e.setupDuty, nil)
+	return setup.NewRunner(e.setupPasses(), e.setupDuty, nil).WithConnections(e.connectionPass)
 }
 
 // holdSurface takes the guard an operator's pass takes in
@@ -304,272 +281,6 @@ func (e *Engine) setupDuty(kind integration.Kind) setup.Duty {
 	return setup.Duty(hold)
 }
 
-// Teardown removes the webhooks this pass registered, at organization and
-// repository level, and with RemoveSeats uninstalls each seat's App.
-//
-// It reports no removed account: GitHub has no API to delete an App, so the
-// registration and its `private_key` stay valid, and naming that key in a
-// [provision.Removed] would delete a company's only copy of a working key
-// (as [Engine.ForgetGitHubApp] says). The disconnect route reports the sealed
-// values off the seat roster instead. It does clear `installation_id`: a
-// record naming a removed installation reads as a finished agent and keeps
-// the integrations row alive on an app that reaches nothing.
-func (p *githubPass) Teardown(ctx context.Context, in setup.TeardownInput) (provision.Removed, error) {
-	company := p.engine.Company()
-	cfg := company.Config.Integrations.GitHub
-	if cfg == nil {
-		return provision.Removed{}, nil
-	}
-	env := p.engine.resolver()
-	client, err := githubReconcileClient(cfg, env)
-	if err != nil {
-		return provision.Removed{}, fmt.Errorf("engine: github teardown: %w", err)
-	}
-	if err := github.Teardown(ctx, github.Options{
-		Client: client, Config: cfg, Org: company.Org, Value: env.Value,
-		WebhookBase: p.engine.webhookBase,
-	}); err != nil {
-		return provision.Removed{}, err
-	}
-	if !in.RemoveSeats {
-		return provision.Removed{}, nil
-	}
-
-	// Uninstalling revokes access, the half the engine can do; deleting the
-	// registration is the operator's, in GitHub's settings page. Every seat is
-	// attempted and the failures joined, so one seat with a lost key does not
-	// leave the rest installed.
-	apiBase, _ := cfg.Bases(env.LookupOK)
-	var failures []error
-	for _, seat := range p.seatApps(env) {
-		if err := github.UninstallSeat(ctx, github.SeatAppOptions{
-			APIBase: apiBase,
-		}, seat); err != nil {
-			failures = append(failures, fmt.Errorf("%s: %w", seat.Handle, err))
-			continue
-		}
-		// The record follows: zero is what [Engine.RecordGitHubInstallation]
-		// holds for a removed installation. A failure fails the teardown, so
-		// the surface holds in PhaseDisconnecting and the retry rewrites it;
-		// swallowed, the block goes with seats claiming a gone installation
-		// that nothing ever re-checks.
-		if err := p.engine.RecordGitHubInstallation(ctx, seat.Handle, 0); err != nil {
-			failures = append(failures, fmt.Errorf("%s: %w", seat.Handle, err))
-		}
-	}
-	if len(failures) > 0 {
-		return provision.Removed{}, fmt.Errorf(
-			"engine: github teardown: some agents' apps are still installed, or "+
-				"still recorded as installed, so the block stays until they are "+
-				"not: %w",
-			errors.Join(failures...))
-	}
-	return provision.Removed{}, nil
-}
-
-// datadogPass adapts datadog.Reconcile to the pass contract.
-type datadogPass struct{ engine *Engine }
-
-func (*datadogPass) Kind() integration.Kind { return integration.KindDatadog }
-
-// Needs is nil: the organization keys are held in the company document like
-// every other credential.
-func (*datadogPass) Needs() *setup.Requirement { return nil }
-
-// Run is the company-level pass, then the agents' own access ([Engine.withSeatAccess]).
-func (p *datadogPass) Run(ctx context.Context, in setup.PassInput) ([]integration.Finding, error) {
-	return p.engine.withSeatAccess(ctx, p.Kind(), in, p.run)
-}
-
-func (p *datadogPass) run(ctx context.Context, in setup.PassInput) ([]integration.Finding, error) {
-	company := p.engine.Company()
-	cfg := company.Config.Integrations.Datadog
-	// Disabled is not configured, as for gitlab and github:
-	// `enabled: false` is the gesture after a leaked webhook token, and
-	// `Datadog.validate` does not check a disabled block, so its fields may
-	// be incoherent.
-	if cfg == nil || !cfg.Enabled {
-		return nil, integration.ErrNotConfigured
-	}
-	if cfg.Provisioning == nil {
-		// Config refuses an enabled block without provisioning, whose keys
-		// register the webhook alerts arrive by; a document that got here
-		// anyway is reported as that finding, never as ready.
-		return []integration.Finding{{
-			Kind:    integration.FindingCredentialMissing,
-			Subject: "integrations.datadog.provisioning",
-			Detail: "integrations.datadog.provisioning is unset, so nothing can " +
-				"register the webhook alerts arrive by or make the agents' accounts",
-		}}, nil
-	}
-	env := p.engine.resolver()
-	// Asked before building: an unknown region is a finding about the
-	// document, not a fault.
-	if !datadog.KnownSite(cfg.Provisioning.Site) {
-		return []integration.Finding{{
-			Kind: integration.FindingCredentialMissing,
-			Detail: "integrations.datadog.provisioning.site is not a region " +
-				"Datadog serves, so no call can be built from it",
-		}}, nil
-	}
-	client, err := datadog.NewClient(datadog.ClientOptions{Site: cfg.Provisioning.Site})
-	if err != nil {
-		return nil, fmt.Errorf("engine: datadog pass: %w", err)
-	}
-	creds := datadog.Credentials{
-		APIKey: strings.TrimSpace(env.Value(cfg.Provisioning.APIKey)),
-		AppKey: strings.TrimSpace(env.Value(cfg.Provisioning.AppKey)),
-	}
-	if creds.APIKey == "" || creds.AppKey == "" {
-		return []integration.Finding{{
-			Kind: integration.FindingCredentialMissing,
-			Detail: "the Datadog API key and application key did not both " +
-				"resolve, and Datadog refuses a write carrying only one",
-		}}, nil
-	}
-	// NO SEATS: every agent's account is the access sync's, which runs after
-	// this ([Engine.withSeatAccess]); this converges the company's half.
-	managed, err := p.engine.datadogManaged(ctx, company, cfg)
-	if err != nil {
-		return nil, fmt.Errorf("engine: datadog pass: %w", err)
-	}
-	res, err := datadog.Reconcile(ctx, datadog.Options{
-		Client: client, Config: cfg, Creds: creds, ReadOnly: in.Sink == nil,
-		// THE AGENTS' ACCOUNTS, which the orphan advisory spares: the
-		// ledger's, and the address every document seat's would have.
-		Managed: managed,
-		// Supplying the base is the permission to register the webhook; the
-		// token is what the route it posts to accepts.
-		WebhookBase:    in.WebhookBase,
-		WebhookBaseKey: in.WebhookBaseKey,
-		WebhookToken:   strings.TrimSpace(env.Value(cfg.WebhookToken)),
-	})
-	if err != nil {
-		return nil, fmt.Errorf("engine: datadog pass: %w", err)
-	}
-	return res.Findings(), nil
-}
-
-// Teardown withdraws the webhook this pass registered.
-func (p *datadogPass) Teardown(ctx context.Context, in setup.TeardownInput) (provision.Removed, error) {
-	company := p.engine.Company()
-	cfg := company.Config.Integrations.Datadog
-	if cfg == nil || cfg.Provisioning == nil {
-		return provision.Removed{}, nil
-	}
-	env := p.engine.resolver()
-	client, err := datadog.NewClient(datadog.ClientOptions{Site: cfg.Provisioning.Site})
-	if err != nil {
-		return provision.Removed{}, fmt.Errorf("engine: datadog teardown: %w", err)
-	}
-	// THE WEBHOOK ONLY: every agent's account is turned off, or removed
-	// when asked, by the disconnect's access sync before this runs
-	// ([Engine.tearDownSeatAccess]).
-	err = datadog.Teardown(ctx, datadog.TeardownOptions{
-		Client: client, Config: cfg,
-		Creds: datadog.Credentials{
-			APIKey: strings.TrimSpace(env.Value(cfg.Provisioning.APIKey)),
-			AppKey: strings.TrimSpace(env.Value(cfg.Provisioning.AppKey)),
-		},
-		// Proves the definition is this deployment's: a webhook is addressed
-		// by name, and the teardown refuses one pointing anywhere else.
-		WebhookBase: p.engine.webhookBase,
-	})
-	if err != nil {
-		return provision.Removed{}, fmt.Errorf("engine: datadog teardown: %w", err)
-	}
-	return provision.Removed{}, nil
-}
-
-// datadogManaged is every Datadog account the access sync manages, which the
-// company-level pass's orphan advisory spares: each account the ledger
-// records, and the address every document seat's account is created under.
-func (e *Engine) datadogManaged(
-	ctx context.Context, company *Company, cfg *config.Datadog,
-) ([]string, error) {
-	held, err := e.seatAccessAccounts(ctx, integration.KindDatadog)
-	if err != nil {
-		return nil, err
-	}
-	out := slices.Collect(maps.Values(held))
-	for _, seat := range seataccess.SeatsOf(company.Config) {
-		out = append(out, datadog.AccountEmail(cfg.Provisioning, seat.Handle))
-	}
-	slices.Sort(out)
-	return out, nil
-}
-
-// cloudflarePass adapts cloudflare.Reconcile to the pass contract: the
-// provisioner token and the account it mints in, then each agent's own token.
-//
-// NO TEARDOWN: the engine puts nothing company-wide at Cloudflare. Every
-// agent's token is deleted by the disconnect's access sync
-// ([Engine.tearDownSeatAccess]), from the ledger.
-type cloudflarePass struct{ engine *Engine }
-
-func (*cloudflarePass) Kind() integration.Kind { return integration.KindCloudflare }
-
-// Needs is nil: the provisioner token is held in the company document.
-func (*cloudflarePass) Needs() *setup.Requirement { return nil }
-
-// Run is the company-level pass, then the agents' own access
-// ([Engine.withSeatAccessReads]): the inspection the company half made is
-// handed to the agents' session, so the account's zones and permission
-// groups are read once a pass.
-func (p *cloudflarePass) Run(ctx context.Context, in setup.PassInput) ([]integration.Finding, error) {
-	return p.engine.withSeatAccessReads(ctx, p.Kind(), in, p.run)
-}
-
-func (p *cloudflarePass) run(ctx context.Context, _ setup.PassInput) ([]integration.Finding, seataccess.PassReads, error) {
-	company := p.engine.Company()
-	cfg := company.Config.Integrations.Cloudflare
-	if cfg == nil || !cfg.Enabled {
-		return nil, nil, integration.ErrNotConfigured
-	}
-	if cfg.Provisioning == nil {
-		// Config validation refuses this shape; a document that reached
-		// here anyway is reported as the finding it is.
-		return []integration.Finding{{
-			Kind: integration.FindingCredentialMissing, Subject: "integrations.cloudflare.provisioning",
-			Detail: "integrations.cloudflare.provisioning is unset, so no agent's token can be minted",
-		}}, nil, nil
-	}
-	env := p.engine.resolver()
-	token := strings.TrimSpace(env.Value(cfg.Provisioning.APIToken))
-	if token == "" {
-		return []integration.Finding{{
-			Kind: integration.FindingCredentialMissing, Subject: "integrations.cloudflare.provisioning.api_token",
-			Detail: "the Cloudflare provisioner token did not resolve, so no agent's token can be minted",
-		}}, nil, nil
-	}
-	client, err := cloudflare.NewClient(cloudflare.ClientOptions{
-		AccountID: env.Value(cfg.Provisioning.AccountID), Token: token,
-	})
-	if err != nil {
-		// THE ACCOUNT ID, the one input left that NewClient refuses: a
-		// fact about the document, not a pass that failed to look.
-		//nolint:nilerr // Deliberate: reported as a finding on the document.
-		return []integration.Finding{{
-			Kind: integration.FindingCredentialMissing, Subject: "integrations.cloudflare.provisioning.account_id",
-			Detail: "integrations.cloudflare.provisioning.account_id does not resolve to a Cloudflare account ID",
-		}}, nil, nil
-	}
-	// THE AGENTS' TOKENS, which the orphan advisory spares: the ledger's.
-	held, err := p.engine.seatAccessAccounts(ctx, integration.KindCloudflare)
-	if err != nil {
-		return nil, nil, fmt.Errorf("engine: cloudflare pass: %w", err)
-	}
-	res, err := cloudflare.Reconcile(ctx, cloudflare.Options{
-		Client: client, Config: cfg, Company: company.Config.Name,
-		Managed: slices.Collect(maps.Values(held)),
-		InUse:   seataccess.LevelsInUse(company.Config, seataccess.LaneCloudflare),
-	})
-	if err != nil {
-		return nil, nil, fmt.Errorf("engine: cloudflare pass: %w", err)
-	}
-	return res.Findings(), res.Inspection, nil
-}
-
 // SetupSink is the recorder a pass writes minted credentials through: the
 // same write-through sink `crewlet <integration> provision -secret-store`
 // builds, so a value is durable before the next is minted.
@@ -580,18 +291,38 @@ func (p *cloudflarePass) run(ctx context.Context, _ setup.PassInput) ([]integrat
 // which [New] never builds: a caller reports that as a wiring fault, never
 // carries on with nothing sealed.
 func (e *Engine) SetupSink(by iam.Actor) (provision.TokenSink, error) {
-	if e.cipher == nil || e.backends == nil || e.backends.Fleet == nil {
-		return nil, errors.New("engine: this engine holds no company secret " +
-			"store to seal a minted credential into; it was not built by engine.New")
+	seal, err := e.sealer(by)
+	if err != nil {
+		return nil, err // never a typed nil, which reads as a sink
 	}
-	return &refreshingSink{
-		TokenSink: provision.NewSecretStoreSink(
-			fleetsecrets.New(e.backends.Fleet, e.cipher), secrets.Author{
-				Name: by.Name, Kind: string(by.Kind), OperatorID: by.OperatorID,
-			}),
-		engine: e,
-		by:     by,
-	}, nil
+	return seal, nil
+}
+
+// SetupSecrets is the company's sealed store as a person's setup form is saved
+// to it.
+//
+// WHAT IT SEALS THIS NODE READS AT ONCE, as it does what a pass seals
+// ([refreshingSink]), where every other node reads it with the revision the save
+// ends in. An agent's own secret is named by no document, so the answer to a save
+// could not say that it is there, nor the sync the save starts sign in with it.
+func (e *Engine) SetupSecrets(store *fleetsecrets.Store) setup.Secrets {
+	return setupSecrets{Store: store, engine: e}
+}
+
+type setupSecrets struct {
+	*fleetsecrets.Store
+	engine *Engine
+}
+
+// Set implements [setup.Secrets].
+func (s setupSecrets) Set(ctx context.Context, name, value string, by secrets.Author,
+	source secrets.Source, now time.Time) error {
+
+	if err := s.Store.Set(ctx, name, value, by, source, now); err != nil {
+		return err
+	}
+	s.engine.refreshSecrets(ctx)
+	return nil
 }
 
 // refreshingSink republishes what a run sealed, so the company runs on it.
@@ -607,6 +338,11 @@ func (e *Engine) SetupSink(by iam.Actor) (provision.TokenSink, error) {
 type refreshingSink struct {
 	provision.TokenSink
 	engine *Engine
+
+	// store and author are the sink's own, for a value that must not
+	// replace another ([refreshingSink.Create]).
+	store  *fleetsecrets.Store
+	author secrets.Author
 
 	// by is who this run is for, so the revision the rebuild writes is
 	// credited to them rather than the reconcile loop; the sink stamps the
@@ -863,202 +599,6 @@ func (p *confluencePass) Teardown(ctx context.Context, in setup.TeardownInput) (
 	return provision.Removed{}, confluence.Teardown(ctx, confluence.Options{Client: client, Config: cfg})
 }
 
-// gitlabPass adapts gitlab.Reconcile to the pass contract.
-type gitlabPass struct{ engine *Engine }
-
-func (*gitlabPass) Kind() integration.Kind { return integration.KindGitLab }
-
-// Needs is nil: the Owner token is held in the company document like every
-// other credential, so there is nothing transient to ask for. See
-// [gitlab.AdminCredential] for why it is kept.
-func (*gitlabPass) Needs() *setup.Requirement { return nil }
-
-// Run is the company-level pass, then the agents' own access ([Engine.withSeatAccess]).
-func (p *gitlabPass) Run(ctx context.Context, in setup.PassInput) ([]integration.Finding, error) {
-	return p.engine.withSeatAccess(ctx, p.Kind(), in, p.run)
-}
-
-func (p *gitlabPass) run(ctx context.Context, in setup.PassInput) ([]integration.Finding, error) {
-	company := p.engine.Company()
-	cfg := company.Config.Integrations.GitLab
-	if cfg == nil || !cfg.Enabled {
-		return nil, integration.ErrNotConfigured
-	}
-	env := p.engine.resolver()
-	admin := gitlabAdminToken(cfg, env, in.Operator)
-	if admin == "" {
-		// A finding, not a fault: the one credential this pass cannot mint
-		// for itself is missing.
-		return []integration.Finding{{
-			Kind: integration.FindingCredentialMissing,
-			Detail: "no group Owner token resolved, and the seats' own tokens " +
-				"are what this pass mints, so it cannot bootstrap itself from them",
-		}}, nil
-	}
-	// NO SEATS: every agent's account is the access sync's, which runs after
-	// this ([Engine.withSeatAccess]); this converges the company's half.
-	client, err := gitlab.NewClient(gitlab.ClientOptions{
-		URL: env.Value(cfg.URL), Token: admin,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("engine: gitlab pass: %w", err)
-	}
-	signingVar, _ := provision.SoleVar(cfg.SigningSecret)
-	res, err := gitlab.Reconcile(ctx, gitlab.Options{
-		Client: client, Config: cfg, Sink: in.Sink,
-		WebhookBase:      in.WebhookBase,
-		WebhookBaseKey:   in.WebhookBaseKey,
-		SigningSecret:    env.Value(cfg.SigningSecret),
-		SigningSecretVar: signingVar,
-		// ROTATE ONLY WHEN ASKED: a new signing secret re-points the hook
-		// at a key the running engine does not hold yet.
-		Rotate: in.Recreate.Asked(),
-	})
-	if err != nil {
-		return nil, fmt.Errorf("engine: gitlab pass: %w", err)
-	}
-	for _, woken := range res.Woken {
-		if woken.Err == nil {
-			p.engine.noteHookWoken(ctx, woken.Hook)
-		}
-	}
-	return append(res.Findings(), p.engine.gitlabWokenFindings(ctx, res.Checked)...), nil
-}
-
-// Teardown withdraws the hooks, as the group Owner token the pass uses
-// ([gitlabAdminToken]); the seats' own tokens cannot remove what created them.
-func (p *gitlabPass) Teardown(ctx context.Context, in setup.TeardownInput) (provision.Removed, error) {
-	company := p.engine.Company()
-	cfg := company.Config.Integrations.GitLab
-	if cfg == nil {
-		return provision.Removed{}, nil
-	}
-	env := p.engine.resolver()
-	admin := gitlabAdminToken(cfg, env, in.Operator)
-	if admin == "" {
-		return provision.Removed{}, fmt.Errorf(
-			"engine: gitlab teardown: no group Owner token resolved, and the " +
-				"seats' own tokens cannot remove what created them")
-	}
-	client, err := gitlab.NewClient(gitlab.ClientOptions{
-		URL: env.Value(cfg.URL), Token: admin,
-	})
-	if err != nil {
-		return provision.Removed{}, fmt.Errorf("engine: gitlab teardown: %w", err)
-	}
-	// THE HOOKS ONLY: every agent's account is turned off, or removed when
-	// asked, by the disconnect's access sync before this runs
-	// ([Engine.tearDownSeatAccess]).
-	return gitlab.Teardown(ctx, gitlab.TeardownOptions{
-		Client: client, Config: cfg,
-	})
-}
-
-// githubPass adapts github.Reconcile to the pass contract.
-type githubPass struct{ engine *Engine }
-
-func (*githubPass) Kind() integration.Kind { return integration.KindGitHub }
-
-// Needs is nil: the pass writes at GitHub with the organization token the
-// config already holds.
-func (*githubPass) Needs() *setup.Requirement { return nil }
-
-// Run is the company-level pass, then the agents' own access ([Engine.withSeatAccess]).
-func (p *githubPass) Run(ctx context.Context, in setup.PassInput) ([]integration.Finding, error) {
-	return p.engine.withSeatAccess(ctx, p.Kind(), in, p.run)
-}
-
-func (p *githubPass) run(ctx context.Context, in setup.PassInput) ([]integration.Finding, error) {
-	company := p.engine.Company()
-	cfg := company.Config.Integrations.GitHub
-	if cfg == nil || !cfg.Enabled {
-		return nil, integration.ErrNotConfigured
-	}
-	env := p.engine.resolver()
-	client, err := githubReconcileClient(cfg, env)
-	if err != nil {
-		return nil, fmt.Errorf("engine: github pass: %w", err)
-	}
-	// Each agent's own app, read first: every app carries its own webhook,
-	// so the organization pass judges coverage by whether any exist
-	// ([github.Options.SeatApps]).
-	seats := p.seatApps(env)
-	res, err := github.Reconcile(ctx, github.Options{
-		Client: client, Config: cfg, Org: company.Org, Value: env.Value,
-		SeatApps: len(seats),
-		// THE TWO THE LOOP WITHHOLDS. A base is permission to register,
-		// a sink is permission to mint, and a person asked for both.
-		Sink:             in.Sink,
-		WebhookBase:      in.WebhookBase,
-		WebhookBaseKey:   in.WebhookBaseKey,
-		RecreateWebhooks: in.Recreate,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("engine: github pass: %w", err)
-	}
-	// Keep each agent's app in step with GitHub on the loop, since installing
-	// an app is a browser click that tells the engine nothing: record a new
-	// installation, clear a removed one, forget a deleted app (the token
-	// issuer reads these). Off seats too, so a disconnect finds their
-	// suspended installations. What an agent may do, and every finding about
-	// it, is the access sync's ([Engine.withSeatAccess]); no app is off (D9).
-	if len(seats) > 0 {
-		apiBase, webBase := cfg.Bases(env.LookupOK)
-		if err := github.AdoptSeatApps(ctx, github.SeatAppOptions{
-			APIBase: apiBase,
-			WebBase: webBase,
-			Org:     githubOrg(cfg),
-			Seats:   seats,
-			// A dry run (no sink) records nothing.
-			Record: p.recordInstallation(in),
-			Forget: p.forgetApp(in),
-		}); err != nil {
-			return nil, fmt.Errorf("engine: github pass: %w", err)
-		}
-	}
-	return res.Findings(), nil
-}
-
-// seatApps reads every agent's own app from the current company document,
-// through the reader the parser wiring uses too, so the two cannot disagree
-// about which apps exist.
-func (p *githubPass) seatApps(env *config.Resolver) []github.SeatApp {
-	// The live epoch: a pass converges the company as it is now, where the
-	// apply wires the revision it is about to publish ([Engine.githubSeatApps]).
-	return p.engine.githubSeatApps(p.engine.Company(), env)
-}
-
-// recordInstallation writes what the pass discovered back onto the seat, or
-// is nil on a dry run: the sink is the permission to write, and a check must
-// not change the company.
-func (p *githubPass) recordInstallation(in setup.PassInput) func(context.Context, string, int64) error {
-	if in.Sink == nil {
-		return nil
-	}
-	return func(ctx context.Context, handle string, installationID int64) error {
-		return p.engine.RecordGitHubInstallation(ctx, handle, installationID)
-	}
-}
-
-// forgetApp clears a seat's stale app record, nil on a dry run as
-// [githubPass.recordInstallation] is.
-func (p *githubPass) forgetApp(in setup.PassInput) func(context.Context, string) error {
-	if in.Sink == nil {
-		return nil
-	}
-	return func(ctx context.Context, handle string) error {
-		return p.engine.ForgetGitHubApp(ctx, handle)
-	}
-}
-
-// githubOrg is the organization these apps are installed on.
-func githubOrg(cfg *config.GitHub) string {
-	if cfg == nil || cfg.Provisioning == nil {
-		return ""
-	}
-	return strings.TrimSpace(cfg.Provisioning.Org)
-}
-
 // The passes that register something stay [setup.Teardowner]s, asserted at
 // compile time: the interface is optional, so a renamed or re-signed method
 // would silently drop the teardown and a disconnect would leave a live
@@ -1066,24 +606,7 @@ func githubOrg(cfg *config.GitHub) string {
 var (
 	_ setup.Teardowner = (*jiraPass)(nil)
 	_ setup.Teardowner = (*confluencePass)(nil)
-	_ setup.Teardowner = (*githubPass)(nil)
-	_ setup.Teardowner = (*gitlabPass)(nil)
-	_ setup.Teardowner = (*datadogPass)(nil)
-	_ setup.Teardowner = (*scalewayPass)(nil)
 )
-
-// gitlabAdminToken resolves the group Owner credential: the per-run override
-// first, so an operator can rotate to a new token before the document
-// carries it, then the document's.
-func gitlabAdminToken(cfg *config.GitLab, env *config.Resolver, override string) string {
-	if v := strings.TrimSpace(override); v != "" {
-		return v
-	}
-	if cfg == nil || cfg.Provisioning == nil {
-		return ""
-	}
-	return strings.TrimSpace(env.Value(cfg.Provisioning.AdminToken))
-}
 
 // atlassianCredentialSealed answers when a seat's Atlassian credential was
 // sealed into this company's secret store: a refusal means opposite things

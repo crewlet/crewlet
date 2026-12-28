@@ -33,8 +33,7 @@ const notesAgainHeader = "## Notes this turn read that the session above may not
 // heldSubmissionLine is what a continuation says first where the session it
 // continues holds a successful `submit_work` of its round.
 const heldSubmissionLine = "A `" + toolname.SubmitWork + "` the session above shows does NOT stand as this" +
-	" work's submission: the work was carried on after it. When your work is done, call `" +
-	toolname.SubmitWork + "` yourself."
+	" work's submission: call it yourself when your work is done."
 
 // inBoxCarry is what carries a round on in its job's own box: set puts it on
 // the resume, the box kept or gone, and lead is what its brief opens with.
@@ -152,7 +151,7 @@ func TestARunCarriedOnInItsBoxIsToldTheCallsItsCopyMayLack(t *testing.T) {
 				map[string]any{"text": "the job's own post"}, 8, 7)}, elided: dropped,
 			section: prompts.InterruptedCopy,
 			told:    []string{"an earlier job's issue", "the job's own post"},
-			dropped: "(+5 further calls this run made since that point"},
+			dropped: "(+5 more calls this run made since that point"},
 		"a job cut off in a round that made no call": {from: 0, end: sandbox.HarnessEndCutOff,
 			section: prompts.InterruptedCopy, not: []string{cutOffHeader}},
 		"a job whose harness ended its own run": {from: 1, end: sandbox.HarnessEndOwnRun,
@@ -290,20 +289,20 @@ func TestARunCarriedOnInItsBoxIsToldAgainEveryNoteTheTurnRead(t *testing.T) {
 		count     string
 	}{
 		"a job cut off": {job: "job-1", steered: steered, end: sandbox.HarnessEndCutOff,
-			told: []string{msg(steered[0]), msg(steered[1]), msg(steered[2])}, count: "the 3 notes below"},
+			told: []string{msg(steered[0]), msg(steered[1]), msg(steered[2])}, count: "The 3 notes below, in order, were"},
 		// THE NOTE AN EARLIER JOB TOOK LAST, which the job's own brief told its
 		// copy again, while the job itself read none.
 		"a job that read no note, after an earlier job's take": {job: "job-2", steered: steered[:1],
-			told: []string{msg(steered[0])}, count: "the note below"},
+			told: []string{msg(steered[0])}, count: "The note below was"},
 		"a job whose harness ended its own run": {job: "job-1", steered: steered, end: sandbox.HarnessEndOwnRun,
 			not: []string{msg(steered[0]), msg(steered[1]), msg(steered[2]), notesAgainHeader}},
 		"a job whose harness ended its own run, a take of it unanswered": {job: "job-1", steered: unanswered,
 			end: sandbox.HarnessEndOwnRun, told: []string{msg(unanswered[2]), msg(unanswered[3])},
-			not: []string{msg(unanswered[0]), msg(unanswered[1])}, count: "the 2 notes below"},
+			not: []string{msg(unanswered[0]), msg(unanswered[1])}, count: "The 2 notes below, in order, were"},
 		"a job whose harness ended its own run, two takes of it unanswered around an answered one": {
 			job: "job-1", steered: twice, end: sandbox.HarnessEndOwnRun,
 			told: []string{msg(twice[2]), msg(twice[3]), msg(twice[4])},
-			not:  []string{msg(twice[0]), msg(twice[1])}, count: "the 3 notes below"},
+			not:  []string{msg(twice[0]), msg(twice[1])}, count: "The 3 notes below, in order, were"},
 	} {
 		for _, carry := range inBoxCarries {
 			t.Run(carry.name+", "+name, func(t *testing.T) {
@@ -420,10 +419,10 @@ func TestARunCarriedOnInItsBoxIsToldANoteItsHarnessWasServedAsOneItMayAlreadySho
 		count        string
 	}{
 		"a job whose harness ended its own run": {end: sandbox.HarnessEndOwnRun,
-			again: []string{msg(early), msg(served)}, plain: []string{msg(late)}, count: "the 2 notes below"},
+			again: []string{msg(early), msg(served)}, plain: []string{msg(late)}, count: "The 2 notes below, in order, were"},
 		"a job cut off": {end: sandbox.HarnessEndCutOff,
 			again: []string{msg(read.Note), msg(early), msg(served)}, plain: []string{msg(late)},
-			count: "the 3 notes below"},
+			count: "The 3 notes below, in order, were"},
 	} {
 		for _, carry := range inBoxCarries {
 			t.Run(carry.name+", "+name, func(t *testing.T) {
@@ -470,7 +469,7 @@ func TestARunCarriedOnInItsBoxIsToldANoteItsHarnessWasServedAsOneItMayAlreadySho
 // too, and a case goes red.
 func TestACutOffCopyIsToldItsEarlierSubmitWorkDoesNotStand(t *testing.T) {
 	t.Parallel()
-	const notStanding = "does NOT stand as this work's submission: the work was carried on after it."
+	const notStanding = "does NOT stand as this work's submission: call it yourself when your work is done."
 	submission := func(failed bool) runner.BridgedCall {
 		return runner.BridgedCall{Call: ledger.Call{Name: runner.SubmitWorkTool,
 			Args:   map[string]any{"outcome": "delivered", "summary": "the asking job's submission"},
@@ -520,7 +519,7 @@ func TestACutOffCopyIsToldItsEarlierSubmitWorkDoesNotStand(t *testing.T) {
 					t.Errorf("the copy is not told once, after the calls it may not show, that the submission among "+
 						"them does not stand:\n%s", brief)
 				}
-				if !strings.Contains(brief[said:], "call `"+toolname.SubmitWork+"` yourself") {
+				if !strings.Contains(brief[said:], "call it yourself") {
 					t.Errorf("the copy is not told to make its own submission:\n%s", brief)
 				}
 			})
@@ -620,7 +619,7 @@ func TestACopyHoldingItsEarlierSubmitWorkIsToldItDoesNotStand(t *testing.T) {
 			})
 			at := strings.Index(brief, lateHeading)
 			if at < 0 || !strings.Contains(brief[at:], "the asking job's submission") ||
-				!strings.Contains(brief[at:], "the run that made it had stopped waiting for it") {
+				!strings.Contains(brief[at:], earlierSubmissionLine) {
 				t.Fatalf("the submission is not told in the late calls' section, under its own line:\n%s", brief)
 			}
 			if strings.Contains(brief, heldSubmissionLine) {

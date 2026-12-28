@@ -12,8 +12,8 @@ import (
 //
 // A Meta is re-sent on EVERY renewal, so an unbounded one is an unbounded
 // renewal. Two classes carry one: a node's presence, whose worst case (the label
-// and failed-seat limits of internal/seat/placement, [MaxBuildBytes], one alarm
-// mark per kind) this is, rounded up to the next KiB (internal/engine's
+// and failed-seat limits of internal/seat/placement, [MaxBuildBytes], a mark for
+// each alarm kind about the node) this is, rounded up to the next KiB (internal/engine's
 // TestThePresenceLeaseAtItsWorstFitsItsBound), and a browser control's record,
 // whose worst case fits under it. A record crosses in about a quarter second at
 // internal/objstore's MiBPace. A NODE OVER IT LOSES ITS STATUS, NEVER ITS

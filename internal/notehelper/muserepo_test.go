@@ -28,8 +28,8 @@ func museSpec(skills string, home ...string) checkoutSpec {
 }
 
 // museLaunch runs checkout-launch over r's workspace under Muse's spec
-// and budget, the home file opening with own ("" for no own file): what it
-// said on its error stream.
+// and budget, the home's rules file, the second of the two it may be, holding
+// own ("" for none): what it said on its error stream.
 func (r repoRun) museLaunch(t *testing.T, own string, home ...string) string {
 	t.Helper()
 	ownFile := filepath.Join(t.TempDir(), "own.md")
@@ -39,7 +39,7 @@ func (r repoRun) museLaunch(t *testing.T, own string, home ...string) string {
 		}
 	}
 	raw, _ := json.Marshal(launchConfig{Workdir: r.work, State: r.state, Agents: r.agents,
-		Budget: &launchBudget{Form: budgetMuse, Own: ownFile}, checkoutSpec: museSpec(r.skills, home...)})
+		Budget: &launchBudget{Form: budgetMuse, Own: []string{ownFile + ".none", ownFile}}, checkoutSpec: museSpec(r.skills, home...)})
 	config := filepath.Join(t.TempDir(), "launch.json")
 	if err := os.WriteFile(config, raw, 0o600); err != nil {
 		t.Fatal(err)
@@ -51,12 +51,12 @@ func (r repoRun) museLaunch(t *testing.T, own string, home ...string) string {
 	return errs.String()
 }
 
-// museReminder is the rules reminder Muse Code 1.4.25 renders of the home
-// file, own then the sections as the run's script joins them, and the start
-// directory's own file start at startPath (measured, rows capa, capb, fr3,
-// esc1 and tp1-tp3), "" for neither: the reference the launch's count is
-// held to, each body escaped as Muse escapes it.
-func museReminder(own, sections, startPath, start string) string {
+// museReminder is the rules reminder Muse Code 1.4.25 renders of the home's
+// file, own, and the start directory's AGENTS.md, which the run's script
+// writes the sections in (measured, rows capa, capb, fr3 and esc1; 1.5.5
+// renders the same), "" for neither: the reference the launch's count is held
+// to, each body escaped as Muse escapes it.
+func museReminder(own, sections string) string {
 	var files []string
 	escape := strings.NewReplacer("<", "&lt;", ">", "&gt;", "&", "&amp;", `"`, "&quot;", "'", "&apos;")
 	body := func(text string) string {
@@ -65,17 +65,11 @@ func museReminder(own, sections, startPath, start string) string {
 		}
 		return escape.Replace(text)
 	}
-	home := sections
-	if own != "" && sections != "" {
-		home = own + "\n\n" + sections
-	} else if own != "" {
-		home = own
+	if own != "" {
+		files = append(files, `<rules-file scope="user" path="$CONFIG_DIR/AGENTS.md">`+"\n"+body(own)+"</rules-file>")
 	}
-	if home != "" {
-		files = append(files, `<rules-file scope="user" path="$CONFIG_DIR/AGENTS.md">`+"\n"+body(home)+"</rules-file>")
-	}
-	if start != "" {
-		files = append(files, `<rules-file scope="project" path="`+startPath+`">`+"\n"+body(start)+"</rules-file>")
+	if sections != "" {
+		files = append(files, `<rules-file scope="project" path="AGENTS.md">`+"\n"+body(sections)+"</rules-file>")
 	}
 	if len(files) == 0 {
 		return ""
@@ -88,46 +82,36 @@ func museReminder(own, sections, startPath, start string) string {
 // THE LAUNCH COUNTS THE REMINDER AS MUSE CODE 1.4.25 RENDERS IT (measured, row
 // capb: 186 + 55 + 20,059 + 13 + 2 + 46 + 10,000 + 13 + 19 = 30,393), so a
 // checkout whose section brings the reminder to exactly 65,536 bytes is handed
-// whole and one a byte longer is named instead, the home's own text and the
-// start directory's AGENTS.md never cut for it.
+// whole and one a byte longer is named instead, the home's own text never cut
+// for it.
 //
 // Mutation: count the opening, a tag, the close or the gap between files a
 // byte short or long, or drop the line break Muse adds, and a row goes red.
 func TestTheMuseLaunchCountsTheReminderAsMuseRendersIt(t *testing.T) {
 	t.Parallel()
-	if got := len(museReminder(strings.Repeat("h", 20058)+"\n", "", "AGENTS.md", strings.Repeat("w", 9999)+"\n")); got != 30393 {
+	if got := len(museReminder(strings.Repeat("h", 20058)+"\n", strings.Repeat("w", 9999)+"\n")); got != 30393 {
 		t.Fatalf("the reference renders capb's files as %d bytes", got)
 	}
-	big := strings.Repeat("c", 30000) + "\n"
 	for _, c := range []struct {
-		name, own, startPath, start string
-		files                       map[string]string
-		extra                       int
-		whole                       bool
+		name, own string
+		extra     int
+		whole     bool
 	}{
-		{"at the cap, with own text and the start directory's file", "OWN\n", "AGENTS.md", "START\n", nil, 0, true},
-		{"a byte past the cap", "OWN\n", "AGENTS.md", "START\n", nil, 1, false},
-		{"at the cap, alone", "", "", "", nil, 0, true},
-		{"a byte past it, alone", "", "", "", nil, 1, false},
-		{"own text with no last break, at the cap", "OWN", "AGENTS.md", "START", nil, 0, true},
-		{"a byte past it, with no last break", "OWN", "AGENTS.md", "START", nil, 1, false},
-		{"markup Muse escapes, at the cap", "a<b & 'c'\n", "AGENTS.md", "<x>\"y\"\n", nil, 0, true},
-		{"markup Muse escapes, a byte past", "a<b & 'c'\n", "AGENTS.md", "<x>\"y\"\n", nil, 1, false},
-		{"a start file in .agents, at the cap", "", ".agents/AGENTS.md", "START\n", nil, 0, true},
-		{"a start file in .claude, a byte past", "", ".claude/CLAUDE.md", "START\n", nil, 1, false},
-		{"a start AGENTS.md of whitespace beside a big CLAUDE.md, at the cap", "", "", "",
-			map[string]string{"AGENTS.md": " \n\t\n", "CLAUDE.md": big}, 0, true},
-		{"the same, a byte past", "", "", "", map[string]string{"AGENTS.md": " \n\t\n", "CLAUDE.md": big}, 1, false},
+		{"at the cap, with own text", "OWN\n", 0, true},
+		{"a byte past the cap", "OWN\n", 1, false},
+		{"at the cap, alone", "", 0, true},
+		{"a byte past it, alone", "", 1, false},
+		{"own text with no last break, at the cap", "OWN", 0, true},
+		{"a byte past it, with no last break", "OWN", 1, false},
+		{"markup Muse escapes, at the cap", "a<b & 'c' \"d\"\n", 0, true},
+		{"markup Muse escapes, a byte past", "a<b & 'c' \"d\"\n", 1, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			r := newRepoRun(t, c.files)
-			if c.start != "" {
-				r.add(t, map[string]string{c.startPath: c.start})
-			}
+			r := newRepoRun(t, nil)
 			root := filepath.Join(r.workdir(t), "repo")
 			label := "for `repo` with root " + root + "\n\n"
-			size := museRulesCap - len(museReminder(c.own, label+"\n", c.startPath, c.start)) + len("\n") + c.extra
+			size := museRulesCap - len(museReminder(c.own, label+"\n")) + len("\n") + c.extra
 			text := strings.Repeat("x", size-1) + "\n"
 			r.add(t, map[string]string{"repo/.git/": "", "repo/AGENTS.md": text})
 			said := r.museLaunch(t, c.own)
@@ -136,13 +120,13 @@ func TestTheMuseLaunchCountsTheReminderAsMuseRendersIt(t *testing.T) {
 				if got != label+text || said != "" {
 					t.Fatalf("the section is %d bytes (said %q), want the checkout whole", len(got), said)
 				}
-				if n := len(museReminder(c.own, got, c.startPath, c.start)); n != museRulesCap {
+				if n := len(museReminder(c.own, got)); n != museRulesCap {
 					t.Fatalf("the reminder renders %d bytes, want exactly %d", n, museRulesCap)
 				}
 				return
 			}
 			want := label + "read " + root + "/AGENTS.md for its instructions, which pass what Muse Code loads " +
-				"at the start beside the home's and the start directory's own"
+				"at the start beside the home's own"
 			if got != want || !strings.Contains(said, "the instructions of "+root+" are named, not handed") {
 				t.Fatalf("the section is %d bytes, opening %q (said %q), want the checkout named", len(got),
 					got[:min(len(got), 200)], said)
@@ -153,36 +137,35 @@ func TestTheMuseLaunchCountsTheReminderAsMuseRendersIt(t *testing.T) {
 
 // WHOLE CHECKOUTS WHILE THEY FIT, EVERY OTHER NAMED, IN ORDER: a checkout too
 // big alone is named and a later one that fits is still handed whole, the
-// start directory's own AGENTS.md left as it is and the reminder within the
-// cap; where even the names would cut the home's own text, the ones that do
+// reminder within the cap; where even the names would cut the home's own text, the ones that do
 // not fit are left out, said.
 //
 // Mutation: stop at the first that does not fit, or name none, and a row goes
 // red.
 func TestAMuseLaunchHandsWholeCheckoutsWhileTheyFitAndNamesTheRest(t *testing.T) {
 	t.Parallel()
-	start := "START-OWN " + strings.Repeat("w", 20000) + "\n"
-	r := newRepoRun(t, map[string]string{"AGENTS.md": start,
+	home := "HOME-OWN " + strings.Repeat("w", 20000) + "\n"
+	r := newRepoRun(t, map[string]string{
 		"a/.git/": "", "a/AGENTS.md": strings.Repeat("a", 50000) + "\n",
 		"b/.git/": "", "b/CLAUDE.md": "B-SMALL\n"})
-	said := r.museLaunch(t, "HOME-OWN\n")
+	said := r.museLaunch(t, home)
 	work := r.workdir(t)
 	got := read(t, r.agents)
 	want := "for `a` with root " + work + "/a\n\nread " + work + "/a/AGENTS.md for its instructions, which pass " +
-		"what Muse Code loads at the start beside the home's and the start directory's own\n\nfor `b` with root " +
+		"what Muse Code loads at the start beside the home's own\n\nfor `b` with root " +
 		work + "/b\n\nB-SMALL\n"
 	if got != want {
 		t.Errorf("the sections are\n%q\nwant\n%q", got, want)
 	}
-	if read(t, filepath.Join(r.work, "AGENTS.md")) != start || len(museReminder("HOME-OWN\n", got, "AGENTS.md", start)) > museRulesCap {
-		t.Error("the start directory's own file was changed or would be cut")
+	if n := len(museReminder(home, got)); n > museRulesCap {
+		t.Errorf("the reminder renders %d bytes, past the %d Muse keeps", n, museRulesCap)
 	}
 	if !strings.Contains(said, "the instructions of "+work+"/a are named") || strings.Contains(said, work+"/b") {
 		t.Errorf("the launch said %q, want a's naming alone", said)
 	}
 
 	full := newRepoRun(t, map[string]string{"c/.git/": "", "c/AGENTS.md": "C\n"})
-	own := strings.Repeat("o", museRulesCap-len(museReminder("", "", "", ""))-300) + "\n"
+	own := strings.Repeat("o", museRulesCap-len(museReminder("", ""))-300) + "\n"
 	said = full.museLaunch(t, own)
 	if got := read(t, full.agents); got != "" {
 		t.Errorf("a home whose own text leaves no room for a name was handed %q", got)
@@ -265,7 +248,8 @@ func TestACheckoutClonedDuringAMuseRunIsHandedOnceToTheMainLoop(t *testing.T) {
 // it delivers nothing, JSON's escapes counted: a file of quotes (9 KB raw, 18
 // KB escaped) and one of U+2028 after a word (12 KB raw, 24 KB escaped) fit
 // the bound raw but not escaped, so each is named by path while a small one is
-// still handed whole; the listings are cut, saying so.
+// still handed whole; a list of skills too long for any answer waits for the next,
+// and is cut there, saying so.
 //
 // Mutation: count the context's bytes unescaped, or hand every checkout whole,
 // and this goes red.
@@ -288,10 +272,14 @@ func TestAMuseAnswerStaysWithinWhatMuseReadsOfAHook(t *testing.T) {
 			work := r.workdir(t)
 			for _, want := range []string{"for `big` with root " + work + "/big: read " + work + "/big/AGENTS.md",
 				"for `small` with root " + work + "/small\n\n<rules-file scope=\"project\" path=\"" + work +
-					"/small/AGENTS.md\">\nSMALL\n", museNestedListingCut} {
+					"/small/AGENTS.md\">\nSMALL\n"} {
 				if !strings.Contains(got, want) {
 					t.Errorf("the answer does not hold %q", want)
 				}
+			}
+			if next := museContext(t, r.museFire(t, "s", "s")); !strings.HasPrefix(next, "# Skills of "+work+"/small\n") ||
+				!strings.HasSuffix(next, "\n"+museNestedListingCut) {
+				t.Errorf("the next answer is not the skills, cut: %.200q", next)
 			}
 			if log := read(t, filepath.Join(r.state, skippedLog)); !strings.Contains(log, "the skills of "+work+
 				"/small are copied but not all listed") {
@@ -307,8 +295,7 @@ func TestAMuseAnswerStaysWithinWhatMuseReadsOfAHook(t *testing.T) {
 // whole and one a byte longer is named; a body's markup is escaped as Muse
 // escapes a rules file's.
 //
-// Mutation: charge the first block a gap before it, or leave the bound a
-// byte short or long, and this goes red.
+// Mutation: leave the bound a byte short or long, and this goes red.
 func TestAMuseAnswerFillsMusesCeilingToTheByte(t *testing.T) {
 	t.Parallel()
 	handed := func(n int) []handedCheckout {
@@ -322,11 +309,6 @@ func TestAMuseAnswerFillsMusesCeilingToTheByte(t *testing.T) {
 		"<rules-file scope=\"project\" path=\"/r/AGENTS.md\">\n&lt;&amp;&gt;aaa") {
 		t.Errorf("an answer of the ceiling is %d bytes, opening %q; want %d, whole and escaped", len(whole),
 			museContext(t, whole)[:80], museAnswerBytes)
-	}
-	// A LISTING ALONE IS CHARGED NO GAP BEFORE IT, a second one the blank line.
-	listing := "# Skills of /r\n- a"
-	if b := (&escapedBudget{left: museEscapedBytes(listing)}); b.take(listing) != listing || b.take("x") != "" {
-		t.Error("a first block that fits the bound exactly was cut, or a second was taken past it")
 	}
 	named, _ := museNestedAnswer(handed(n+1), nil)
 	if want := "for `x` with root /r: read /r/AGENTS.md for its instructions, which pass what this answer holds"; museContext(t, named) != want {

@@ -7,8 +7,8 @@ sandbox](#code-sandbox-where-every-executor-runs)).
 
 Each integration usually has:
 
-1. **Something only you can create**: an Atlassian site, Slack workspace, GitLab group. Crewlet never creates top-level tenancy.
-2. **Per-agent identities inside it**: service accounts, bot apps, tokens. The engine creates them idempotently for Slack and GitLab; for Atlassian and GitHub you create them by hand, because neither issues a credential on a provisioner's behalf. Those two still have a harness that reports which account each seat's credential turned out to be, and registers the webhooks.
+1. **Something only you can create**: an Atlassian site, a Slack workspace, a GitHub organization. Crewlet never creates top-level tenancy.
+2. **Per-agent identities inside it**: service accounts, bot apps, tokens. The engine creates them idempotently for Slack; for Atlassian you create them by hand, because it issues no credential on a provisioner's behalf, and a command reports which account each seat's credential turned out to be and registers the webhooks. An installed module says what it makes itself.
 3. **A webhook back to the engine**, so external activity wakes the right agent: self-registered where the API allows, manual otherwise.
 
 ---
@@ -20,7 +20,7 @@ Each integration usually has:
 | Models | Config | Pay with | Notes |
 |---|---|---|---|
 | **Anthropic's** (Claude) | `model: sonnet` — Claude Code is the default `harness` | a Claude Pro / Max plan, or an Anthropic API key (`auth.mode: api-key`) | Only harness that mints a headless token (`crewlet llm login -capture-token`), the best sign-in for a container. Runs a seat's executor as [its own run in a box](../concepts/llm-backends.md#the-executors-run-in-a-box). |
-| **OpenAI's** (GPT) | `harness: codex` | a ChatGPT Plus / Pro plan, or an OpenAI API key (`auth.mode: api-key`) | Codex CLI 0.171.0. Runs a seat's executor ([its runner](../concepts/code-sandbox.md#codex)). |
+| **OpenAI's** (GPT) | `harness: codex` | a ChatGPT Plus / Pro plan, or an OpenAI API key (`auth.mode: api-key`) | Codex CLI 0.171.0 or later. Runs a seat's executor ([its runner](../concepts/code-sandbox.md#codex)). |
 | **Open models** — OpenRouter, a hosted provider, your own server | `harness: opencode`, `model: <provider>/<model>` | the provider's key in `env`, or an OpenCode login; nothing for a keyless server | OpenCode 2.3.2. Self-hostable: a vLLM, llama.cpp or Ollama server is a provider declared in OpenCode's own configuration ([how](../concepts/llm-backends.md#open-models-openrouter-and-local-servers-opencode)). Runs a seat's executor. |
 | **GitHub's** (Copilot) | `harness: copilot` | a fine-grained PAT with Copilot Requests in `COPILOT_GITHUB_TOKEN` (`auth.mode: api-key`), or a Copilot login | GitHub Copilot CLI 1.0.129, the release supported. Runs a seat's executor ([its runner](../concepts/code-sandbox.md#github-copilot-cli)). |
 | **Moonshot's** (Kimi) | `harness: kimi-code` | a Moonshot API key in `KIMI_MODEL_API_KEY` (`auth.mode: api-key`), or a Kimi Code login | Kimi Code CLI 2.7.2. Runs a seat's executor ([its runner](../concepts/code-sandbox.md#kimi-code)). |
@@ -119,42 +119,14 @@ Details: [Jira](../integrations/jira.md) ·
 
 Engineer roles read, review and track code through per-role MCP tools, and author changes through the [code sandbox](../concepts/code-sandbox.md) under their **own identities**, so MRs/PRs come from the agent.
 
-### Option A: GitLab — gitlab.com or self-hosted
+### Option A: GitHub or GitLab, from a module
 
-Per-agent identities are API-provisionable end to end, so one CLI run sets up the fleet. [GitLab Integration](../integrations/gitlab.md#walkthrough-nimbus-against-local-gitlab) adds a local GitLab to a copy of the bundled Nimbus example:
+GitHub and GitLab are apps of the integration store: open **Integrations › Add integration**. Their own pages ([GitHub](https://github.com/crewlet/integrations/tree/main/modules/github), [GitLab](https://github.com/crewlet/integrations/tree/main/modules/gitlab)) have the rest. Each agent has an app or account of its own there, its tools, and git signed in as it in its box. A company can run several hosts, with different repositories on each.
 
-1. **Create the top-level group** (you), e.g. `gitlab.com/your-group`, or run a self-hosted GitLab (any modern one; a local instance ships as the compose `gitlab` profile for end-to-end testing). Set `integrations.gitlab.url`; the same config shape covers both.
-2. **Run the provisioner**: `crewlet gitlab provision company.yaml
-   -public-url https://<engine>` creates one **service
-   account per engineering seat** (mentionable, assignable, reviewer-able), group/project memberships, per-agent PATs minted into your config's own
-   `${VAR}` references, and the webhooks. Needs an admin-capable operator token; see the
-   [permission matrix](../integrations/gitlab.md#permission-matrix--the-operator-credential).
-   On gitlab.com see the [prerequisites](../integrations/gitlab.md#prerequisites-gitlabcom)
-   (service accounts need a paid tier; self-hosted has no such gate).
-3. Agents drive GitLab via the `glab` CLI's MCP server (`glab mcp serve`, spawned per role with that role's PAT); the sandbox git-auth recipe makes
-   `git push` + MR creation work headlessly under the agent's identity.
-
-Details: [GitLab integration](../integrations/gitlab.md).
-
-### Option B: GitHub
-
-github.com or a GitHub Enterprise Server: leave `integrations.github.url` unset for the former, name the instance for the latter:
-
-1. **Create the org/repos** (you), plus **one PAT per engineer seat**. GitHub has no API-provisionable service accounts, so create machine users or fine-grained PATs by hand
-   (`role.mcp_env.github` carries `Authorization: Bearer ${GITHUB_TOKEN_X}`). The engine derives each seat's login from its token; nothing is declared.
-2. **Register the webhooks** with
-   [`crewlet github provision`](../reference/cli.md#crewlet-github-provision),
-   which mints the secret and registers one organization hook where the credential may (covering later repositories) or one per repository where it may not, and reports which account each seat turned out to be, the finding that decides whether the integration routes at all.
-3. Agents get the full toolset of the hosted [GitHub MCP server](https://github.com/github/github-mcp-server) per role; the sandbox git-auth recipe has a GitHub form (credential helper on
-   `github.com` + `GITHUB_TOKEN` in `role.sandbox.env`); see
-   [GitHub integration](../integrations/github.md).
-
-A company can run **both** hosts, with different repositories on each.
-
-### Option C: Gitlet — `code.backend: gitlet`
+### Option B: Gitlet — `code.backend: gitlet`
 
 Gitlet, the engine's own git host, keeps repositories on its state log, with each push's bytes in the [object store](../concepts/object-store.md): set `code.backend: gitlet` and declare the repositories in `code.repos`, and every activation creates, settles and retires them (see
-[Gitlet](../concepts/gitlet.md)). It is **not exclusive**: GitLab and GitHub integrations keep working beside it.
+[Gitlet](../concepts/gitlet.md)). It is **not exclusive**: a GitHub or GitLab connection keeps working beside it.
 
 It is a place for **people and agents** to keep and review code. People clone, fetch and push over HTTPS with their own API token ([Hosting
 Code on Gitlet](../guides/gitlet.md)); every push is recorded as whoever made it. Using it is a permission, as with Worklet: a person reaches the code only while they hold **Gitlet**, which an administrator ticks, so a company can keep its source from somebody it keeps off its tracker.
@@ -173,7 +145,7 @@ Chat is the human↔agent surface (DMs, channels, escalations) and where the DAC
 ```yaml
 chat:
   backend: chatlet   # the default — the engine is the chat system
-# backend: vendor    # Slack
+# backend: vendor    # Slack, or a module that is a chat
 # backend: none      # no chat at all
 ```
 
@@ -210,7 +182,7 @@ units:
 The name is an **address**, not a rendering of one: write `engineering`, never
 `#engineering` and never a vendor's opaque id. The engine opens that room with every seat in the unit's subtree as a member and hands the name to the agents to type into their tools.
 
-The founder's policy (how long messages are kept, whether new channels are private, when a working seat shows it (`typing_status`)) is the optional `chat.chatlet` block in
+The founder's policy (how long messages are kept, whether new channels are private) is the optional `chat.chatlet` block in
 [Configuration § Chat](configuration.md#chat). The default keeps messages for a year; `0` keeps them for ever, and chat is the highest-volume thing the engine stores, so read
 [Retention](../guides/retention.md) first. How much of a thread a woken seat is shown is not in it: the engine decides that once for every chat surface (see
 [the thread a turn was woken in](../concepts/agent-runtime.md#the-thread-a-turn-was-woken-in)).
@@ -232,6 +204,10 @@ Clicking through [api.slack.com/apps](https://api.slack.com/apps) per agent stil
 
 Details (scopes, Events API, thread routing, the working-status indicator):
 [Slack integration](../integrations/slack.md).
+
+### Option C: another chat, from a module
+
+An installed module can be the company's chat, in the place of Slack. The question before its install says whether it is one: see [Configuration § A chat from a module](configuration.md#a-chat-from-a-module).
 
 ---
 
@@ -277,6 +253,6 @@ crewlet run -config examples/nimbus.config.yaml \
             -company examples/nimbus.company.yaml
 ```
 
-**Every vendor row is additive; each page shows the blocks to add to a copy of the example.** A code host ([GitLab](../integrations/gitlab.md) or [GitHub](../integrations/github.md)) runs beside Gitlet. Chat, the tracker and the wiki are each one axis, so a vendor there *replaces* the engine's own in the same edit: [Slack](../integrations/slack.md) means `chat.backend: vendor` (Chatlet beside a vendor chat is refused); [Jira](../integrations/jira.md) / [Confluence](../integrations/confluence.md) mean `tracker.backend: jira` / `knowledge.backend: confluence`.
+**Every vendor row is additive; each page shows the blocks to add to a copy of the example.** A code host from [a module](../guides/delegated-decisions.md#a-code-host-from-a-module) runs beside Gitlet. Chat, the tracker and the wiki are each one axis, so a vendor there *replaces* the engine's own in the same edit: [Slack](../integrations/slack.md) means `chat.backend: vendor` (Chatlet beside a vendor chat is refused); [Jira](../integrations/jira.md) / [Confluence](../integrations/confluence.md) mean `tracker.backend: jira` / `knowledge.backend: confluence`.
 
 Each example block carries its rationale in comments, including the choices it did *not* make and what adding them takes. Add the other rows one at a time from the integration pages; nothing in the example has to be undone first.

@@ -185,7 +185,10 @@ func (rl *Relay) ask(ctx context.Context, node string, q openRequest) (Verdict, 
 		return "", false, "the open could not be signed: " + err.Error()
 	}
 	replies, err := rl.fabric.Ask(ctx, nodeSubject(rl.name, node), sealed, 1)
-	if err != nil {
+	switch {
+	case errors.Is(err, queue.ErrNobodyServes):
+		return "", false, "no process of " + node + " takes requests now"
+	case err != nil:
 		return "", false, "the broker refused the open: " + err.Error()
 	}
 	for _, raw := range replies {

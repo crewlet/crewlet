@@ -24,6 +24,10 @@ type Options struct {
 	// ([WithMint]). Nil is this process's wall clock, as for a test harness
 	// or a tool, which has no fleet time to read.
 	Mint func() fleettime.Started
+
+	// Process is the engine process this client runs in ([WithProcess]).
+	// Empty in a test harness or a tool, which run no node's engine.
+	Process string
 }
 
 // WithNode names the node a client publishes for. Every event published
@@ -40,6 +44,13 @@ func WithNode(id string) Option {
 // (ADR-0203, "An event's instant").
 func WithMint(mint func() fleettime.Started) Option {
 	return func(o *Options) { o.Mint = mint }
+}
+
+// WithProcess names the engine process a client runs in (internal/incarnation).
+// A broker embedded in that process says it to the cluster's other members, whose
+// nodes tell it from the process that ran before it under the same node's name.
+func WithProcess(process string) Option {
+	return func(o *Options) { o.Process = process }
 }
 
 // Resolve applies opts in order, the last one to set a field winning.

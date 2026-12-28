@@ -16,7 +16,9 @@ import (
 	"github.com/crewlet/crewlet/internal/caveat"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/incarnation"
+	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/rendezvous"
 	"github.com/crewlet/crewlet/internal/signedask"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -387,14 +389,23 @@ func NewRouter(opts RouterOptions) (*Router, error) {
 // the caller's own deadline: FIFTEEN SECONDS, a linearizable read's waits at
 // their whole budgets (TestProductionsReadAttemptHoldsALinearizableReadsWaits).
 // The barrier on a log several members store, 10 s, waits out one election at
-// the pinned nats-server v2.15.3: 9 s maxElectionTimeoutDefault
-// (server/raft.go:329) and the new leader's first 1 s heartbeat (raft.go:331).
+// the pinned nats-server v2.15.4: 9 s maxElectionTimeoutDefault
+// (server/raft.go:329) and the new leader's first 1 s heartbeat (raft.go:332).
 // The read's own 5 s is argued, not measured: the floor's and the position's
 // [statelog.ReadBudget] (2 s each, the read's promise, refused rather than
 // grown) and gitlet.ReplyMargin (1 s, two orders over the request's and the
 // answer's trips). A node silent that long is gone rather than slow; gitproc's
 // ReadDeadline and SlotWait fit inside one (TestAGitReadFitsInsideOneReadAttempt).
 const ReadAttempt = 15 * time.Second
+
+// CallerAttempt bounds the wait on one node for the facts one request's caller
+// is checked against ([op.checksACaller]), under [Timing.ReadAttempt] where a
+// router's is shorter. THREE SECONDS, the waits such a read makes at their
+// whole budgets: the floor's [statelog.ReadBudget] and gitlet.ReplyMargin. It
+// takes no barrier, which is most of [ReadAttempt], and a person's page waits
+// for it: a node gone silent costs one page three seconds, not fifteen, and is
+// asked last after that.
+const CallerAttempt = statelog.ReadBudget + gitlet.ReplyMargin
 
 // writeAttempt bounds one write's wait on one node for a caller with no
 // deadline of its own: [Production]'s [Timing.WriteAttempt], read by nothing
@@ -453,8 +464,8 @@ func (r *Router) Await(ctx context.Context, at statelog.Position) error {
 	return r.session.Await(ctx, at)
 }
 
-// exchange is one operation's two halves in its caller's types, boxed so the
-// routing itself is not generic.
+// exchange is one operation's two halves, over boxed values: the routing itself
+// is not generic.
 type exchange struct {
 	// local runs the operation in-process on this node's copy.
 	local func(ctx context.Context, b Backend) (any, error)
@@ -462,7 +473,7 @@ type exchange struct {
 	// encoded is the arguments on the wire, encoded once.
 	encoded json.RawMessage
 
-	// decode is a remote answer's result, in the caller's type.
+	// decode is a remote answer's result, boxed ([opSpec.decodeAnswer]).
 	decode func(raw json.RawMessage) (any, error)
 
 	// unread is the keys a serving node of this build would refuse the encoded
@@ -530,7 +541,7 @@ func (x exchange) carrying(actor *Actor) func(keys []string) bool {
 
 // call runs one operation on a data node whose copy serves.
 func call[A, R any](ctx context.Context, r *Router, o op[A, R], actor *Actor, args A) (R, error) {
-	return callAs(ctx, r, o, actor, args, false)
+	return answered[R](callAs(ctx, r, o.spec, actor, args, false))
 }
 
 // callHere is [call] asked of THIS node's own copy first, even while it lags
@@ -542,27 +553,32 @@ func call[A, R any](ctx context.Context, r *Router, o op[A, R], actor *Actor, ar
 // lag, a round trip to a node that may lack the record. An out-of-service copy
 // is still passed over: lag is distance, and a wrong copy is never an answer.
 func callHere[A, R any](ctx context.Context, r *Router, o op[A, R], actor *Actor, args A) (R, error) {
-	return callAs(ctx, r, o, actor, args, true)
+	return answered[R](callAs(ctx, r, o.spec, actor, args, true))
 }
 
-// callAs is [call] and [callHere], here saying which.
-func callAs[A, R any](ctx context.Context, r *Router, o op[A, R], actor *Actor, args A,
-	here bool) (R, error) {
-	var zero R
-	spec := o.spec
+// answered is a boxed answer in its operation's own type, or that type's zero
+// where nothing answered.
+func answered[R any](answer any, err error) (R, error) {
+	out, _ := answer.(R)
+	return out, err
+}
+
+// callAs is [call] and [callHere], here saying which, over the operation's
+// boxed arguments and answer.
+func callAs(ctx context.Context, r *Router, spec *opSpec, actor *Actor, args any, here bool) (any, error) {
 	if spec.actor && actor != nil {
 		// AN ACTOR THAT MAY WRITE NOTHING IS REFUSED BEFORE IT IS ASKED ANYWHERE
 		// ([actorWrites]), here because [op.refusedBeforeAsking] sees only the
 		// arguments; a read that runs as an actor (tracker.view_prior) included.
 		if err := actorWrites(actor.Handle, iam.ActorKind(actor.Kind), actor.Provenance.WrittenFor); err != nil {
-			return zero, err
+			return nil, err
 		}
 	}
 	if spec.asked != nil {
 		// REFUSED BEFORE IT IS ASKED ANYWHERE ([op.refusedBeforeAsking]),
 		// in process as routed, so the answer is the same from every node.
 		if err := spec.asked(args); err != nil {
-			return zero, err
+			return nil, err
 		}
 	}
 	var written worklet.WriteLog
@@ -575,7 +591,7 @@ func callAs[A, R any](ctx context.Context, r *Router, o op[A, R], actor *Actor, 
 		asked.Records = true
 		actor = &asked
 	}
-	if o.repeatable != nil && o.repeatable(args) {
+	if spec.repeatable != nil && spec.repeatable(args) {
 		// A KEYED ONCE-WRITE is repeated as an idempotent write is: a copy
 		// of its spec, for this call alone ([op.repeatableWhen]).
 		keyed := *spec
@@ -583,53 +599,47 @@ func callAs[A, R any](ctx context.Context, r *Router, o op[A, R], actor *Actor, 
 		spec = &keyed
 	}
 	var key string
-	if o.key != nil {
-		if key = o.key(args); key == "" {
-			return zero, fmt.Errorf("estate: %s is asked of the node its key prefers, and "+
+	if spec.key != nil {
+		if key = spec.key(args); key == "" {
+			return nil, fmt.Errorf("estate: %s is asked of the node its key prefers, and "+
 				"its arguments name no key", spec.name)
 		}
 	}
-	x, err := exchangesOf(spec, o, actor, args, written, key)
+	x, err := exchangesOf(spec, actor, args, written, key)
 	if err != nil {
-		return zero, err
+		return nil, err
 	}
 	x.here = here
-	answer, err := r.route(ctx, spec, actor, x)
-	if out, ok := answer.(R); ok {
-		return out, err
-	}
-	return zero, err
+	return r.route(ctx, spec, actor, x)
 }
 
-// exchangesOf is what one call of o over args asks: its exchange — and, for a
+// exchangesOf is what one call of spec over args asks: its exchange — and, for a
 // git operation, the same stamped as asked of the walk's effective home — each
 // with the attempt its arguments declare ([op.attemptBy]).
-func exchangesOf[A, R any](spec *opSpec, o op[A, R], actor *Actor, args A, written worklet.WriteLog,
-	key string) (exchange, error) {
-
+func exchangesOf(spec *opSpec, actor *Actor, args any, written worklet.WriteLog, key string) (exchange, error) {
 	var (
 		x   exchange
 		err error
 	)
-	if o.home == nil {
-		if x, err = exchangeOf(spec, o, actor, args, written, key); err != nil {
+	if spec.home == nil {
+		if x, err = exchangeOf(spec, actor, args, written, key); err != nil {
 			return exchange{}, err
 		}
 	} else {
 		// A GIT OPERATION IS STAMPED ON EVERY ATTEMPT: home for the walk's
 		// effective home, not for every node after it — whatever the
 		// caller set, since only the walk knows which node it asks first.
-		home, homeErr := exchangeOf(spec, o, actor, o.home(args, true), written, key)
+		home, homeErr := exchangeOf(spec, actor, spec.home(args, true), written, key)
 		if homeErr != nil {
 			return exchange{}, homeErr
 		}
-		if x, err = exchangeOf(spec, o, actor, o.home(args, false), written, key); err != nil {
+		if x, err = exchangeOf(spec, actor, spec.home(args, false), written, key); err != nil {
 			return exchange{}, err
 		}
 		x.home = &home
 	}
-	if o.attempt != nil {
-		x.attempt = func(t Timing) time.Duration { return o.attempt(args, t) }
+	if spec.attempt != nil {
+		x.attempt = func(t Timing) time.Duration { return spec.attempt(args, t) }
 		if x.home != nil {
 			x.home.attempt = x.attempt
 		}
@@ -637,12 +647,9 @@ func exchangesOf[A, R any](spec *opSpec, o op[A, R], actor *Actor, args A, writt
 	return x, nil
 }
 
-// exchangeOf is one operation's two halves over args, in its caller's types:
-// run in-process on a backend, or encoded once to be asked of another node and
-// its answer decoded.
-func exchangeOf[A, R any](spec *opSpec, o op[A, R], actor *Actor, args A, written worklet.WriteLog,
-	key string) (exchange, error) {
-
+// exchangeOf is one operation's two halves over args: run in-process on a
+// backend, or encoded once to be asked of another node and its answer decoded.
+func exchangeOf(spec *opSpec, actor *Actor, args any, written worklet.WriteLog, key string) (exchange, error) {
 	// UNDER THE WIRE'S RULE FOR AN OPERATION'S INPUTS ([encodeInput]): a
 	// field at its zero stays off, so a data node of a build that does not
 	// declare it serves a write that does not use it.
@@ -653,39 +660,41 @@ func exchangeOf[A, R any](spec *opSpec, o op[A, R], actor *Actor, args A, writte
 	return exchange{
 		key: key,
 		local: func(ctx context.Context, b Backend) (any, error) {
-			return o.serve(ctx, b, actor, args)
+			return spec.run(ctx, b, actor, args)
 		},
 		encoded: encoded,
-		decode: func(raw json.RawMessage) (any, error) {
-			var out R
-			if len(raw) == 0 {
-				return out, nil
-			}
-			if spec.whole {
-				// AN ANSWER A CALLER CARRIES INTO A WRITE is read whole
-				// or not at all ([op.answeredWhole]).
-				unknown, decodeErr := decodeInput(raw, &out)
-				switch {
-				case decodeErr != nil:
-					return out, decodeErr
-				case len(unknown) > 0:
-					var zero R
-					return zero, &ErrUnknownKeys{Op: spec.name, Keys: prefixed("result", unknown),
-						Answer: true}
-				}
-			} else if decodeErr := json.Unmarshal(raw, &out); decodeErr != nil {
-				return out, decodeErr
-			}
-			// A PEER'S CAVEATS, rebuilt at this one boundary: no caveat
-			// decodes from JSON anywhere else (internal/caveat's peer.go).
-			return out, caveat.RebuildFromPeer(raw, &out)
-		},
+		decode:  spec.decodeAnswer,
 		unread: func() ([]string, error) {
-			var in A
-			return decodeInput(encoded, &in)
+			return decodeInput(encoded, reflect.New(spec.args).Interface())
 		},
 		written: written,
 	}, nil
+}
+
+// decodeAnswer is a remote answer's result, in the operation's own type, boxed.
+func (s *opSpec) decodeAnswer(raw json.RawMessage) (any, error) {
+	into := reflect.New(s.result)
+	out := func() any { return into.Elem().Interface() }
+	if len(raw) == 0 {
+		return out(), nil
+	}
+	if s.whole {
+		// AN ANSWER A CALLER CARRIES INTO A WRITE is read whole or not at all
+		// ([op.answeredWhole]).
+		unknown, err := decodeInput(raw, into.Interface())
+		switch {
+		case err != nil:
+			return out(), err
+		case len(unknown) > 0:
+			return nil, &ErrUnknownKeys{Op: s.name, Keys: prefixed("result", unknown), Answer: true}
+		}
+	} else if err := json.Unmarshal(raw, into.Interface()); err != nil {
+		return out(), err
+	}
+	// A PEER'S CAVEATS, rebuilt at this one boundary: no caveat decodes from
+	// JSON anywhere else (internal/caveat's peer.go).
+	err := caveat.RebuildFromPeer(raw, into.Interface())
+	return out(), err
 }
 
 // unreadHere answers this node's own copy refusing an in-process request for
@@ -770,15 +779,41 @@ type held struct {
 	node string
 }
 
+// keep holds h while the walk asks another node, in place of what it held. A REFUSAL
+// NEVER REPLACES AN ANSWER THAT MAY STAND: a node that ran nothing says nothing of
+// what one asked before it may have written.
+func (w *walk) keep(h held) {
+	if w.fallback != nil && !anothersToGive(w.fallback.err) && anothersToGive(h.err) {
+		return
+	}
+	w.fallback = &h
+}
+
 // heldAnswer is the answer the walk kept, now that no node gave a better one.
 // A peer's refusal is logged as it becomes the answer ([peerRefused]), here
 // rather than where it was kept, since a refusal another answer replaced was
 // never anybody's answer.
+//
+// A REFUSAL IS NOT THE ANSWER once another node was sent the write and gave
+// none: that one may have made it ([walk.unserved]).
 func (w *walk) heldAnswer(ctx context.Context, spec *opSpec) (any, error) {
+	if len(w.unanswered) > 0 && anothersToGive(w.fallback.err) {
+		return nil, w.unserved(spec)
+	}
 	if w.fallback.node != "" && w.fallback.err != nil {
 		peerRefused(ctx, spec, w.fallback.node, w.fallback.err)
 	}
 	return w.fallback.value, w.fallback.err
+}
+
+// answers reports whether a node's err may be the walk's answer. A REFUSAL IS NONE
+// once another node was sent the write and said nothing: that one may have made it,
+// and may be why this one refuses. What says that something landed still is, and so is
+// a session that is over: the ledger answers for the end the silent node was sent.
+func (w *walk) answers(err error) bool {
+	return err == nil || len(w.unanswered) == 0 || errors.As(err, new(*iamdomain.NotReadBack)) ||
+		errors.As(err, new(*worklet.MoveStopped)) || errors.As(err, new(*worklet.SubtreeStopped)) ||
+		errors.Is(err, iamdomain.ErrSessionEnded)
 }
 
 // peerRefused logs the data node whose condition failure is, as it is handed
@@ -891,9 +926,8 @@ func (w *walk) paid(err error) {
 	}
 }
 
-// waitedOut is a node behind the floors it was handed ([unservedBehind]):
-// its one way to say so is a floor wait that ran its whole bound, so every
-// node asked after it waits for none of them.
+// waitedOut is a node that waited its whole bound for floors in vain
+// ([reply.Waited]), so every node asked after it only checks them.
 func (w *walk) waitedOut(floors []statelog.Position) {
 	w.spent = w.spent.Merge(statelog.Spent{Waited: floors})
 }
@@ -1095,7 +1129,7 @@ func (r *Router) tryLocal(ctx context.Context, spec *opSpec, x exchange, acceptL
 	}
 	b.ServerSeams = r.seams
 	b.verifiers = r.env.verifiers
-	value, refusal, why, ran := r.runLocal(ctx, spec, b, x, acceptLagging, w.spent)
+	value, refusal, why, ran := r.runLocal(ctx, spec, b, x, acceptLagging, w)
 	unread := unreadHere(spec, x, r.self, ran)
 	switch {
 	case why != "":
@@ -1108,8 +1142,6 @@ func (r *Router) tryLocal(ctx context.Context, spec *opSpec, x exchange, acceptL
 			w.lagging = append(w.lagging, r.self)
 		case unservedBehindConfig:
 			w.behindConfig = append(w.behindConfig, r.self)
-		case unservedBehind:
-			w.waitedOut(r.floorsFor(spec))
 		}
 		w.note("%s: %s", r.self, why)
 	case unread != nil:
@@ -1118,10 +1150,12 @@ func (r *Router) tryLocal(ctx context.Context, spec *opSpec, x exchange, acceptL
 		// remembering nothing.
 		w.unreadBy(r.self, unread)
 	case unvouched(spec, value, ran):
-		w.fallback = &held{value: value, err: ran}
+		w.keep(held{value: value, err: ran})
 	case refusedHere(spec, ran):
-		w.fallback = &held{err: ran}
+		w.keep(held{err: ran})
 		w.paid(ran)
+		w.note("%s: %v", r.self, ran)
+	case !w.answers(ran):
 		w.note("%s: %v", r.self, ran)
 	default:
 		return value, true, ran
@@ -1147,16 +1181,14 @@ func refusedHere(spec *opSpec, err error) bool {
 }
 
 // askFor asks one data node, as owner names it running ([Holder.Owner]), to run
-// the operation, carrying this node's floor on the operation's log, and stops
-// carrying every floor the node says is on a generation its log abandoned. err
-// is set only where the request could not be made at all.
+// the operation, carrying this node's floor on the operation's log. err is set
+// only where the request could not be made at all.
 func (r *Router) askFor(ctx context.Context, spec *opSpec, actor *Actor, x exchange,
 	node, owner string, budget time.Duration, acceptLagging bool, spent statelog.Spent) (reply, heard, error) {
 
-	floors := r.floorsFor(spec)
 	req := request{
 		Op: spec.name, Args: x.encoded,
-		Floors: floors, From: r.self, AcceptLagging: acceptLagging,
+		Floors: r.floorsFor(spec), From: r.self, AcceptLagging: acceptLagging,
 	}
 	if actor != nil {
 		// AN INPUT OF THE OPERATION, as its arguments are: it crosses under
@@ -1168,6 +1200,9 @@ func (r *Router) askFor(ctx context.Context, spec *opSpec, actor *Actor, x excha
 		}
 		req.Actor = encoded
 	}
+	if spec.decides {
+		req.Seen = r.session.Seen()
+	}
 	if !spent.IsZero() {
 		req.Spent = &spent
 	}
@@ -1176,8 +1211,8 @@ func (r *Router) askFor(ctx context.Context, spec *opSpec, actor *Actor, x excha
 		return reply{}, got, fmt.Errorf("estate: %s: %w", spec.name, err)
 	}
 	if got.answered() {
-		r.session.Forget(named(floors, rep.Obsolete)...)
 		x.record(rep)
+		r.session.Lower(req.Seen, rep.End)
 	}
 	return rep, got, nil
 }
@@ -1192,6 +1227,10 @@ type heard struct {
 	// for another request, or undecodable — and empty for a reply that
 	// verified, decoded and answers this request ([Envelopes.openReply]).
 	unbelieved string
+
+	// unserved is whether the request was handed to nobody
+	// ([queue.ErrNobodyServes]): the node ran nothing.
+	unserved bool
 }
 
 // answered reports a reply this node believes.
@@ -1210,6 +1249,15 @@ func (h heard) answered() bool { return h.replied && h.unbelieved == "" }
 // another request is what somebody would replay to run a once-write twice. Its
 // node is up, so not suspected, but recorded [walk.silent]: it may have run it.
 func (r *Router) unheard(ctx context.Context, spec *opSpec, node string, h heard, w *walk) error {
+	if h.unserved {
+		// HANDED NOTHING, IT RAN NOTHING, whatever the class: the walk goes on, as after
+		// a node that said so.
+		if ctx.Err() != nil {
+			return w.askFailed(spec, fmt.Errorf("estate: %s: %w", spec.name, ctx.Err()))
+		}
+		w.note("%s: no process of it takes requests now", node)
+		return nil
+	}
 	if h.replied {
 		log.WarnContext(ctx, "estate_reply_refused", "node", node, "op", spec.name,
 			"detail", h.unbelieved)
@@ -1258,7 +1306,7 @@ func (r *Router) settle(ctx context.Context, spec *opSpec, x exchange, node stri
 			w.behindConfig = append(w.behindConfig, node)
 			r.markBehindConfig(node)
 		case unservedBehind:
-			w.waitedOut(r.floorsFor(spec))
+			w.waitedOut(rep.Waited)
 		case unservedOutOfService:
 			r.markOutOfService(node, spec.copies)
 		case unservedNoBackend:
@@ -1279,7 +1327,7 @@ func (r *Router) settle(ctx context.Context, spec *opSpec, x exchange, node stri
 		if refusedHere(spec, failure) {
 			// NOT ANSWERED-BY, so not the node asked first next time:
 			// it ran nothing, and what made it refuse is its own.
-			w.fallback = &held{err: failure, node: node}
+			w.keep(held{err: failure, node: node})
 			w.paid(failure)
 			w.note("%s: %v", node, failure)
 			return nil, false, nil
@@ -1305,8 +1353,12 @@ func (r *Router) settle(ctx context.Context, spec *opSpec, x exchange, node stri
 	r.markAnswered(node, spec.copies, op)
 	if failure != nil {
 		if unvouched(spec, nil, failure) {
-			w.fallback = &held{err: failure, node: node}
+			w.keep(held{err: failure, node: node})
 			w.note("%s: unvouched", node)
+			return nil, false, nil
+		}
+		if !w.answers(failure) {
+			w.note("%s: %v", node, failure)
 			return nil, false, nil
 		}
 		peerRefused(ctx, spec, node, failure)
@@ -1326,10 +1378,11 @@ func (r *Router) settle(ctx context.Context, spec *opSpec, x exchange, node stri
 			"cannot decode: %w", spec.name, node, err)
 	}
 	if unvouched(spec, value, nil) {
-		w.fallback = &held{value: value}
+		w.keep(held{value: value})
 		w.note("%s: unvouched", node)
 		return nil, false, nil
 	}
+	r.session.Saw(rep.Through)
 	return value, true, nil
 }
 
@@ -1352,12 +1405,14 @@ func (x exchange) record(rep reply) {
 // deadline, that deadline (zero), since a gesture given five minutes must not
 // be abandoned after one.
 //
-// Never for a GIT write, which keeps the router's own attempt
+// Never for a write that declares an attempt of its own
+// ([op.byTheWayIn]), whose caller's deadline has time for more than one
+// node. And never for a GIT write, which keeps the router's own attempt
 // ([GitWriteAttempt]): its Gitlet node fits every stage into that attempt, so
 // one silent through it is wedged rather than slow, and the walk's next Gitlet
 // node builds the same push rather than the turn waiting out its deadline.
 func (r *Router) budgetFor(ctx context.Context, spec *opSpec, x exchange) time.Duration {
-	if _, bounded := ctx.Deadline(); bounded && spec.class != opRead && !spec.git {
+	if _, bounded := ctx.Deadline(); bounded && spec.class != opRead && !spec.git && x.attempt == nil {
 		return 0
 	}
 	return r.wholeAttempt(spec, x)
@@ -1383,19 +1438,32 @@ func (r *Router) wholeAttempt(spec *opSpec, x exchange) time.Duration {
 }
 
 // runLocal runs one operation in-process on this node's own copy, held to
-// what the walk has already paid for on the nodes it asked first (spent) as a
-// remote node is. why is set, and nothing ran, when the copy could not take it
+// what the walk has already paid for on the nodes it asked first ([walk.spent])
+// as a remote node is. why is set, and nothing ran, when the copy could not take it
 // — the same answers a remote node gives, and the router moves on from each —
 // with refusal the reason a remote node would have answered.
 func (r *Router) runLocal(ctx context.Context, spec *opSpec, b Backend, x exchange,
-	acceptLagging bool, spent statelog.Spent) (value any, refusal unservedReason, why string, err error) {
+	acceptLagging bool, w *walk) (value any, refusal unservedReason, why string, err error) {
 
-	reason, detail, obsolete := ready(ctx, r.self, spec, b, r.floorsFor(spec), acceptLagging, spent)
-	r.session.Forget(obsolete...)
+	reason, detail, waited := ready(ctx, r.self, spec, b, r.floorsFor(spec), acceptLagging, w.spent)
 	if reason != "" {
+		w.waitedOut(waited)
 		return nil, reason, detail, nil
 	}
-	value, err = x.local(readSpent(ctx, spec, spent), b)
+	var rows identityRows
+	if spec.decides {
+		seen := r.session.Seen()
+		rows = sinceSeen(ctx, r.self, b, seen, w.spent)
+		r.session.Lower(seen, rows.end)
+		if rows.why != "" {
+			w.waitedOut(rows.waited)
+			return nil, unservedBehind, rows.why, nil
+		}
+	}
+	value, err = x.local(readSpent(ctx, spec, w.spent), b)
+	if err == nil {
+		r.session.Saw(rows.through)
+	}
 	switch {
 	case errors.Is(err, errNoHalf):
 		return nil, unservedNoBackend, ranNothingDetail(r.self, spec.name, err), nil
@@ -1424,7 +1492,7 @@ func (r *Router) floorsFor(spec *opSpec) []statelog.Position {
 // and bound to an id of its own, on its lane's subject, waiting budget. heard
 // says whether a reply came back and is believed; err only that the request
 // could not be made. A SILENT NODE IS SUSPECTED ([Router.markSuspect]) only
-// where its silence shows it gone rather than slow: nothing serves its subject,
+// where that shows it gone rather than slow: nothing serves its subject,
 // a budget of the router's own ran out ([errAttemptSpent]), or it stayed silent
 // a whole attempt of its class (whole); a caller that hung up says nothing about
 // it. A node that RESTARTED since its placement read it ran nothing and is no
@@ -1454,14 +1522,18 @@ func (r *Router) ask(ctx context.Context, node, owner, subject string, req reque
 		}
 		sent := r.now()
 		replies, err := r.queue.Ask(attempt, subject, sealed, 1)
+		if errors.Is(err, queue.ErrNobodyServes) && !followed {
+			// NOBODY WAS HANDED IT, so the node ran nothing, and is asked last from now on.
+			r.markSuspect(node)
+			return reply{}, heard{unserved: true}, nil
+		}
 		if err != nil {
 			// THE ASK COULD NOT BE MADE AT ALL: a queue that is not live,
 			// a request over the size limit.
 			return unsent(node, owner, followed, err)
 		}
 		if len(replies) == 0 {
-			if attempt.Err() == nil || errors.Is(context.Cause(attempt), errAttemptSpent) ||
-				r.now().Sub(sent) >= whole {
+			if errors.Is(context.Cause(attempt), errAttemptSpent) || r.now().Sub(sent) >= whole {
 				r.markSuspect(node)
 			}
 			return reply{}, heard{}, nil
@@ -1843,14 +1915,15 @@ func (r *Router) markAnswered(node, copies, op string) {
 // ([statelog.Result.Unvouched]) on any step the answer reports
 // ([worklet.PlaceResult], [doclet.Written]), or a walking gesture stopped at
 // such a step ([worklet.ErrStepUnvouched]). Another node's ledger may hold the
-// row, so the router asks it under the same operation id first. Never true for
+// row, so the router asks it under the same operation id first. So may another
+// node do what this one refuses ([anothersToGive]). Never true for
 // another class: a read has no ledger, and a once-write is never repeated.
 func unvouched(spec *opSpec, value any, err error) bool {
 	if spec.class != opIdempotentWrite {
 		return false
 	}
 	if err != nil {
-		return errors.Is(err, worklet.ErrStepUnvouched)
+		return errors.Is(err, worklet.ErrStepUnvouched) || anothersToGive(err)
 	}
 	for _, res := range resultsIn(value) {
 		if res.Outcome == statelog.OutcomeUnknown && res.Unvouched {

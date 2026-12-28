@@ -64,17 +64,27 @@ export function useFleetAlarms() {
   return useQuery("fleet", undefined, { pollMs: FINDINGS_POLL_MS });
 }
 
-/** What each alarm says of each tool server, or of each model, where a finding is about one of them. */
-export function useEntryAlarms(servers: boolean) {
-  const tools = useQuery("mcp_servers_status", undefined, {
-    pollMs: FINDINGS_POLL_MS,
-    enabled: servers,
-  });
-  const models = useQuery("llm_entries", undefined, {
-    pollMs: FINDINGS_POLL_MS,
-    enabled: !servers,
-  });
-  return servers ? tools : models;
+/** An alarm as any of these answers carries it: what it says of each thing it stands on. */
+export interface EntryAlarm {
+  kind: string;
+  entries?: readonly { key: string; detail: string; since?: string | null }[];
+}
+
+/**
+ * What each alarm says of each model, tool server or node, where a finding is about one of
+ * them (`about`, its subject's kind): each asked of the answer its own page is drawn from.
+ */
+export function useEntryAlarms(about: string) {
+  const of = (kind: string) => ({ pollMs: FINDINGS_POLL_MS, enabled: about === kind });
+  const models = useQuery("llm_entries", undefined, of("model"));
+  const servers = useQuery("mcp_servers_status", undefined, of("tool_server"));
+  const nodes = useQuery("retention", undefined, of("node"));
+  const read = { model: models, tool_server: servers, node: nodes }[about] ?? models;
+  const { data } = read;
+  // A MEMBER'S READING OF THE FIRST TWO CARRIES NO ALARM, and nobody else has a finding open.
+  const alarms: readonly EntryAlarm[] =
+    (data && (!("reading" in data) || data.reading === "admin") ? data.alarms : null) ?? [];
+  return { ...read, alarms };
 }
 
 /** What changed in the day before an instant, the engine's own default span. */

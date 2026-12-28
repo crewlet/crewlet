@@ -1,13 +1,20 @@
 /**
  * THE INBOX, LAID OUT: an answer's advance opens the next item at its head, the
- * open item's title fills its first line, and a held call stays in the column.
+ * open item's title fills its first line, and a held call and a form of several
+ * questions stay in the column.
  */
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { page } from "vitest/browser";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { Inbox } from "./Inbox.tsx";
-import { InertWebSocket, LayoutClient, actsApplied, firstLineRoom } from "~/test/layout.tsx";
+import {
+  InertWebSocket,
+  LayoutClient,
+  actsApplied,
+  firstLineRoom,
+  overflowing,
+} from "~/test/layout.tsx";
 import { eventually } from "~/test/settle.ts";
 import heldWords from "../../../../internal/agent/builtin/testdata/ssh_operate_held.json";
 
@@ -18,7 +25,7 @@ const VIEWER = {
   owner: "jane",
   name: "Jane Founder",
   kind: "human",
-  acts: ["comment_on_work_item", "update_work_item", "mark_inbox"],
+  acts: ["comment_on_work_item", "update_work_item", "mark_inbox", "answer_executor"],
 };
 
 const ORG = {
@@ -292,19 +299,28 @@ function heldRun() {
   };
 }
 
-test("a held call's 400-character command and reason stay inside the reading column, and nothing scrolls sideways", async () => {
-  const run = heldRun();
-  const answers = {
-    ...ANSWERS,
-    decisions: {
-      handle: "jane",
-      items: [{ kind: "run", at: run.updated_at, run }],
-      total: 1,
-      capped: false,
-    },
+/** What the engine lists of a run that waits on the reader. */
+function waiting(run: { updated_at: string }): Record<string, unknown> {
+  const items = [{ kind: "run", at: run.updated_at, run }];
+  return {
+    decisions: { handle: "jane", items, total: 1, capped: false },
     executors: { runs: [run] },
   };
-  location.hash = "#/inbox/run/turn-9";
+}
+
+/**
+ * What a run's pane draws past the reading column, past a box of it that `holds` names, or wide
+ * enough to scroll it sideways, at a laptop's, a wide screen's and a phone's width. `ready` holds
+ * once what is measured stands, and `listed` is what the engine lists of the run.
+ */
+async function pastTheColumn(
+  run: { turn_id: string; question: string; updated_at: string },
+  holds: string,
+  ready: () => void,
+  listed = waiting(run),
+): Promise<string[]> {
+  const answers = { ...ANSWERS, ...listed };
+  location.hash = `#/inbox/run/${run.turn_id}`;
   const outside: string[] = [];
   for (const [width, height] of [
     [1440, 900],
@@ -323,10 +339,8 @@ test("a held call's 400-character command and reason stay inside the reading col
         </LayoutClient>,
       ),
     );
-    await eventually(() => expect(title()?.textContent).toBe(heldWords.long.question));
-    await eventually(() =>
-      expect(document.querySelector(".crewlet-reading-pane__lead pre")).not.toBeNull(),
-    );
+    await eventually(() => expect(title()?.textContent).toBe(run.question));
+    await eventually(ready);
     await document.fonts.ready;
     const column = document.querySelector(".crewlet-reading-pane__column")!;
     const inner =
@@ -334,7 +348,7 @@ test("a held call's 400-character command and reason stay inside the reading col
     const blocks = document.querySelectorAll(
       ".crewlet-reading-pane__column > *, .crewlet-reading-pane__lead > *",
     );
-    expect(blocks.length).toBeGreaterThan(4);
+    expect(blocks.length).toBeGreaterThan(3);
     for (const block of blocks) {
       const right = block.getBoundingClientRect().right;
       if (right > inner + 0.5) {
@@ -343,19 +357,102 @@ test("a held call's 400-character command and reason stay inside the reading col
         );
       }
     }
-    for (const box of document.querySelectorAll<HTMLElement>(
-      ".inbox-pane, .crewlet-reading-pane__lead pre",
-    )) {
-      if (box.scrollWidth > box.clientWidth) {
-        outside.push(
-          `${width}px: .${box.className || box.tagName} scrolls sideways by ${box.scrollWidth - box.clientWidth}px`,
-        );
+    for (const box of document.querySelectorAll(holds)) {
+      for (const part of overflowing(box)) {
+        outside.push(`${width}px: ${part} ends past its <${box.tagName.toLowerCase()}>`);
       }
+    }
+    const pane = scroller()!;
+    if (pane.scrollWidth > pane.clientWidth) {
+      outside.push(`${width}px: the pane scrolls by ${pane.scrollWidth - pane.clientWidth}px`);
     }
     flushSync(() => root?.unmount());
     host.remove();
     host = null;
     root = null;
   }
-  expect(outside, "blocks past the reading column, and boxes that scroll sideways").toEqual([]);
+  return outside;
+}
+
+test("a held call's 400-character command and reason stay inside the reading column, and nothing scrolls sideways", async () => {
+  const code = ".crewlet-reading-pane__lead pre";
+  const outside = await pastTheColumn(heldRun(), code, () =>
+    expect(document.querySelector(code)).not.toBeNull(),
+  );
+  expect(outside).toEqual([]);
+});
+
+/** A run asking two questions at once, each as long as one may be, with a path that has no break. */
+function askingRun() {
+  const at = new Date(Date.now() - 5 * 60_000).toISOString();
+  const path = "internal/agent/builtin/testdata/recorded_answers_of_every_supported_harness.json";
+  const long = "The recorded answers are read by four suites, and moving them changes each one. ";
+  const options = [
+    { id: "1", label: path, detail: long.repeat(6) },
+    { id: "2", label: "Leave them where they are" },
+  ];
+  return {
+    turn_id: "turn-8",
+    launch_id: "q8",
+    agent_handle: "sre",
+    status: "awaiting_clarification",
+    question_waits: true,
+    question: "2 questions: Where, Checks",
+    question_context: "",
+    questions: [
+      {
+        id: "1",
+        header: "Where",
+        question: `Where should they live? ${long.repeat(3)}`,
+        options,
+        multiple: false,
+        recommended: ["1"],
+      },
+      { id: "2", header: "Checks", question: `Which of ${path} stay?`, options, multiple: true },
+    ],
+    audience_handles: ["jane"],
+    started_at: at,
+    updated_at: at,
+  };
+}
+
+// SEVERAL QUESTIONS KEEP TO THE COLUMN with their longest words and their "Something else" open.
+// Mutation: hold a question or an option to one line, and the path ends past it.
+test("a form of several questions stays inside the reading column, its own fields open", async () => {
+  const question = ".crewlet-form-section";
+  const outside = await pastTheColumn(askingRun(), question, () => {
+    const asked = document.querySelectorAll(question);
+    expect(asked).toHaveLength(2);
+    if (document.querySelector(`${question} textarea`) === null) {
+      // Each question's last control is its "Something else".
+      for (const one of asked) [...one.querySelectorAll("input")].at(-1)!.click();
+    }
+    expect(document.querySelectorAll(`${question} textarea`)).toHaveLength(2);
+  });
+  expect(outside).toEqual([]);
+});
+
+// AND SO DO THEIR ANSWERS, read back under them.
+// Mutation: hold an answer to one line, and the path ends past it.
+test("the answers to several questions stay inside the reading column", async () => {
+  const run = { ...askingRun(), status: "resumed", question_waits: false };
+  const list = '[aria-label="Questions"]';
+  const answer = { by: "jane", by_kind: "human", at: run.updated_at, body: "" };
+  const answers = [
+    { question: "1", options: ["1"] },
+    { question: "2", options: ["1", "2"] },
+  ];
+  const outside = await pastTheColumn(
+    run,
+    list,
+    () => expect(document.querySelectorAll(`${list} strong`)).toHaveLength(3),
+    {
+      decisions: { handle: "jane", items: [], total: 0, capped: false },
+      answered_decisions: {
+        handle: "jane",
+        items: [{ at: run.updated_at, run, answer, answers }],
+      },
+    },
+  );
+  expect(outside).toEqual([]);
 });

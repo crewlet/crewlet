@@ -28,13 +28,24 @@ const budgetHermes = "hermes"
 
 // launchBudget is the bound the launch's sections share with the text the
 // harness reads beside them: Form, whose count applies ([budgetHermes],
-// [budgetMuse]); Own, the file of the text the sections follow (none where it
-// is not there); Bytes, the bound on both, Hermes's alone (Muse Code's is its
+// [budgetMuse]); Own, the files of the text beside them, the first that is
+// there read ([launchBudget.own]); Bytes, the bound on both, Hermes's alone (Muse Code's is its
 // reminder's own, [museRulesCap], so a muse budget names none).
 type launchBudget struct {
-	Form  string `json:"form"`
-	Own   string `json:"own"`
-	Bytes int    `json:"bytes"`
+	Form  string   `json:"form"`
+	Own   []string `json:"own"`
+	Bytes int      `json:"bytes"`
+}
+
+// own is the first limit bytes of the first of b's files that is there, none
+// where none is.
+func (b launchBudget) own(limit int64) ([]byte, error) {
+	for _, file := range b.Own {
+		if raw, err := readBounded(file, limit); !errors.Is(err, os.ErrNotExist) {
+			return raw, err
+		}
+	}
+	return nil, nil
 }
 
 // known reports whether b is a form the helper counts: Hermes's with a bound
@@ -64,8 +75,8 @@ type hermesRoom struct {
 // it, trailing newlines dropped, the blank line after it charged to the first
 // block.
 func hermesLaunchRoom(b launchBudget) (*hermesRoom, error) {
-	own, err := readBounded(b.Own, int64(b.Bytes)+1)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	own, err := b.own(int64(b.Bytes) + 1)
+	if err != nil {
 		return nil, err
 	}
 	r := &hermesRoom{left: b.Bytes, count: func(s string) int { return len(s) }, where: "the run's system prompt",
@@ -130,7 +141,7 @@ const hermesListingRoom = 4 << 10
 // lists is whether h's skills are listed whole in what is left beside the line of a
 // cut; or cut, the first the answer lists and [hermesListingRoom] left. leftOut, the
 // lines the answer names, never decides it: they are cut for the skills
-// ([listingBudget.keepsSkills]). hold reserves the room of both: a skill is copied,
+// ([listingBudget.listings]). hold reserves the room of both: a skill is copied,
 // and no longer owed, only where the answer then names it.
 func (r *hermesRoom) lists(h handedCheckout, leftOut []string) (hold func(), fits bool) {
 	skills := r.skills + listingCost(skillsListing(h))
@@ -149,7 +160,7 @@ func (r *hermesRoom) lists(h handedCheckout, leftOut []string) (hold func(), fit
 // one's instructions as its room took them ([hermesRoom.take]), then the
 // skills copied ([skillsListing]) and what was left out ([skippedListing]),
 // within what the room has left and [maxListing], the left out cut for the
-// skills ([listingBudget.keepsSkills]); "" for nothing.
+// skills ([listingBudget.listings]); "" for nothing.
 func hermesAnswer(handed []handedCheckout, skipped []string, r *hermesRoom) string {
 	var blocks []string
 	for _, h := range handed {
@@ -163,7 +174,6 @@ func hermesAnswer(handed []handedCheckout, skipped []string, r *hermesRoom) stri
 	}
 	// IN BYTES, which no character count passes, from what the blocks left.
 	b := newListingBudgetWithin(min(maxListing, r.left))
-	b.keepsSkills = true
 	skills, left := b.listings(handed, skipped)
 	return strings.Join(appendNonEmpty(appendNonEmpty(blocks, skills...), left), "\n\n")
 }

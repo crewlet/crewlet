@@ -11,6 +11,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/pem"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -168,10 +169,27 @@ func brokenVariants() map[string]func(lines []string) []string {
 // double-spaced key broken by one line is broken by three there, unchecked.
 // Mutation: end a block at a blank line or the first line not the key's, read
 // nothing back from an END or across no two lines, read OpenPGP's checksum as
-// a short line alone, or leave MIME's width out, and pieces survive.
+// a short line alone, take a checksum under a password key's word for that
+// password, or leave MIME's width out, and pieces survive.
 func TestNoPieceOfARealKeySurvivesAnyWrapping(t *testing.T) {
 	t.Parallel()
-	for kname, key := range realKeys() {
+	keys := maps.Clone(realKeys())
+	// AN OpenPGP KEY WHOSE BODY ENDS IN A PASSWORD KEY'S WORD, the checksum's
+	// `=` below it: one key in about 30,000, so made here.
+	for _, end := range []string{"4EIDmFYXmPwd", "oRBOPn8UXPWD", "Ab9xQ2Passwd", "Zk3+password"} {
+		tail, err := base64.StdEncoding.DecodeString(end)
+		if err != nil {
+			t.Fatal(err)
+		}
+		packets := append([]byte{0x95, 0x03, 0xc6}, make([]byte, 0x3c6-len(tail))...)
+		_, _ = rand.Read(packets[3:])
+		key := openPGP(append(packets, tail...))
+		if last := key[len(key)-3]; last != end {
+			t.Fatalf("the key's last line is %q, want %q", last, end)
+		}
+		keys["OpenPGP, ending in "+end] = key
+	}
+	for kname, key := range keys {
 		var body []string
 		for _, line := range key[1 : len(key)-1] {
 			if line != "" && !strings.Contains(line, ":") {

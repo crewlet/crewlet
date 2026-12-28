@@ -1,7 +1,6 @@
 package webhooks
 
 import (
-	"strconv"
 	"strings"
 )
 
@@ -16,7 +15,7 @@ import (
 //
 // The empty filter is what keeps an absent field from becoming a gap in the
 // line: a webhook body routinely omits half of what a summary would like, and
-// joining blindly produces "GitHub  opened PR #12" with a doubled space, or a
+// joining blindly produces "Jira  issue created OPS-4" with a doubled space, or a
 // line that starts or ends with one.
 func join(parts ...string) string {
 	kept := parts[:0]
@@ -99,65 +98,6 @@ func jiraSummary(body map[string]any) string {
 		quoted(str(object(issue, "fields"), "summary")))
 }
 
-func githubSummary(event string, body map[string]any) string {
-	action := str(body, "action")
-	sender := str(object(body, "sender"), "login")
-	repo := str(object(body, "repository"), "full_name")
-
-	var what string
-	switch event {
-	case "push":
-		branch := strings.TrimPrefix(str(body, "ref"), "refs/heads/")
-		what = "pushed " + strconv.Itoa(len(list(body, "commits"))) + " commit(s) to " + branch
-	case "pull_request":
-		pr := object(body, "pull_request")
-		what = join(action+" PR #"+num(pr, "number"), quoted(str(pr, "title")))
-	case "issues":
-		issue := object(body, "issue")
-		what = join(action+" issue #"+num(issue, "number"), quoted(str(issue, "title")))
-	default:
-		what = join(event, action)
-	}
-	where := ""
-	if repo != "" {
-		where = "on " + repo
-	}
-	return join("GitHub", sender, what, where)
-}
-
-func gitlabSummary(event string, body map[string]any) string {
-	attrs := object(body, "object_attributes")
-	kind := str(body, "object_kind")
-	if kind == "" {
-		kind = event
-	}
-	if kind == "" {
-		kind = "event"
-	}
-	action := str(attrs, "action")
-
-	var what string
-	switch kind {
-	case "merge_request":
-		what = join(orElse(action, "updated")+" MR !"+num(attrs, "iid"),
-			quoted(str(attrs, "title")))
-	case "issue":
-		what = join(orElse(action, "updated")+" issue #"+num(attrs, "iid"),
-			quoted(str(attrs, "title")))
-	case "note":
-		what = "commented on " + orElse(str(attrs, "noteable_type"), "item")
-	case "pipeline":
-		what = join("pipeline", str(attrs, "status"))
-	default:
-		what = join(kind, action)
-	}
-	where := ""
-	if path := str(object(body, "project"), "path_with_namespace"); path != "" {
-		where = "on " + path
-	}
-	return join("GitLab", str(object(body, "user"), "username"), what, where)
-}
-
 func confluenceSummary(body map[string]any) string {
 	event := firstOf(body, "event", "webhookEvent", "eventType")
 	page := object(body, "page")
@@ -213,29 +153,4 @@ func orElse(s, fallback string) string {
 		return fallback
 	}
 	return s
-}
-
-// datadogSummary glosses a monitor alert for the event feed.
-func datadogSummary(body map[string]any) string {
-	parts := []string{"Datadog"}
-
-	if transition := str(body, "alert_transition"); transition != "" {
-		parts = append(parts, transition)
-	}
-	// QUOTED like every other summary here, and whole: the feed row elides
-	// a long line and shows all of it on hover (see [quoted]).
-	if title := str(body, "title"); title != "" {
-		parts = append(parts, quoted(title))
-	}
-	// READ THE WAY [datadog.decode] READS IT, which is the only other reader
-	// of this field. The template sends `$PRIORITY`, and Datadog expands that
-	// to `P1`..`P5` — so decode strips the prefix and this added a second
-	// one, and every P1 alert appeared in the feed as "PP1". Trimmed then
-	// restated, so both the templated shape and a hand-edited bare digit
-	// render as one P.
-	if priority := str(body, "priority"); priority != "" {
-		parts = append(parts, "P"+strings.TrimPrefix(priority, "P"))
-	}
-
-	return strings.Join(parts, " · ")
 }

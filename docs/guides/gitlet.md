@@ -2,7 +2,7 @@
 
 How to host your company's git repositories in the engine, give people a credential, and clone, fetch and push. What a repository *is* (rows on the code log, each push's pack one object in the object store, a disposable cache on every node that serves git) is the [Gitlet](../concepts/gitlet.md) page; this one is the steps.
 
-Not exclusive: the [GitHub](../integrations/github.md) and [GitLab](../integrations/gitlab.md) integrations keep working beside it; a company may host some repositories here and others on a vendor.
+Not exclusive: a GitHub or GitLab connection keeps working beside it; a company may host some repositories here and others on a vendor.
 
 ---
 
@@ -1249,8 +1249,11 @@ them again, by an amount that depends on the history. So size
 repository as pushed, not the source's pack, and run a large import with
 `code.limits.max_push_bytes` at its 1 GiB ceiling, the fewest steps.
 
-**Resuming.** A failed step (network drop, node restart, a rule refusing it)
-stops the import with git's reason; every step before it has landed whole. Run
+**Resuming.** A node that cannot take a step right now (busy, starting,
+stopping) says when to come back: the import waits that long, tells you, and
+sends the step again, for up to five minutes. Any other failed step (a network
+drop, a rule refusing it) stops the import with git's reason; every step before
+it has landed whole. Run
 **the same command again**: it reads what the repository holds and pushes the
 rest. A branch protected with `direct_push: none` refuses its own import, as it
 refuses every push: lift the rule for the import and restore it after.

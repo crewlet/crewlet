@@ -283,7 +283,7 @@ func TestAMainThreadLineThatIsNoRecordLeavesTheSessionUnread(t *testing.T) {
 			`[{"type":"text","text":"done."}]`), `"type":"assistant",`, `"type":"assistant","batchToolUses":[7],`),
 			false},
 		"a message no reader reads, on an attachment": {`{"parentUuid":"` + ctUUID(3) + `","isSidechain":false,` +
-			`"type":"attachment","message":42,"uuid":"` + ctUUID(9) + `","version":"2.1.310"}`, true},
+			`"type":"attachment","attachment":{"type":"date"},"message":42,"uuid":"` + ctUUID(9) + `","version":"2.1.310"}`, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -1578,6 +1578,35 @@ func TestAMainThreadTheResumeModelCannotPlaceIsUnread(t *testing.T) {
 			t.Errorf("no reading for %v; want it the progress record's, line 4", err)
 		}
 	})
+}
+
+// A REFUSED READING NAMES THE SHAPE IT COULD NOT PLACE by the model's own word,
+// so the commonest can be counted, and one refused for anything else names none.
+//
+// Mutation: drop the word, or count a name outside the form as a shape, and a
+// case goes red.
+func TestARefusedReadingNamesTheShapeItCouldNotPlace(t *testing.T) {
+	t.Parallel()
+	call := hsLogged(hsSubCall, hsSubOut)
+	with := func(line string) []byte {
+		return hsArchive(t, hsThread(append(hsCall(ctUUID(1), 2, hsSubCall, hsBlock(t, hsSubOut)), line)...))
+	}
+	for name, tc := range map[string]struct {
+		archive []byte
+		outcome sandbox.HoldingsOutcome
+		reason  chainWhy
+	}{
+		"a progress record": {with(hsProgress(ctUUID(3), ctUUID(4))), sandbox.HoldingsCannotTell, whyProgress},
+		"a record type of a later release": {with(`{"type":"new-thing","sessionId":"` + ctSession + `"}`),
+			sandbox.HoldingsUnknownForm, ""},
+		"no archive": {[]byte("no archive"), sandbox.HoldingsUnread, ""},
+	} {
+		got, err := hsRead(t, tc.archive, ctSession, hsAsk(call))
+		hsNoReading(t, got, err)
+		if outcome, reason := sandbox.HoldingsUnreadOf(err); outcome != tc.outcome || reason != string(tc.reason) {
+			t.Errorf("%s: %v is counted %q for %q, want %q for %q", name, err, outcome, reason, tc.outcome, tc.reason)
+		}
+	}
 }
 
 // A MAIN THREAD PAST THE MODEL'S BOUND IS NO READING: past the bound of the

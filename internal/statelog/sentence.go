@@ -220,6 +220,8 @@ var readConditions = map[ReadRefusal]conditionWords{
 		"can't answer", readmit},
 	RefuseBrokerUnreachable: {answering + " lost touch with the rest of the " +
 		"fleet", TryAgainSoon},
+	RefuseStoreUnreadable: {answering + " couldn't read its own database",
+		TryAgainSoon},
 	RefuseNoQuorum: {"the fleet couldn't agree on the latest changes",
 		TryAgainSoon},
 	// A STALL OF THE ONE MEMBER that stores the log: its write of the check

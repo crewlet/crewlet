@@ -91,9 +91,9 @@ func TestWhatABoxWasHandedIsKeptBesideItsRowForItsJobAlone(t *testing.T) {
 // capture, is never asked again nor replaced by the job's late write; a later
 // job's set takes nothing; a job with no set is marked so, add unasked.
 //
-// Mutation: skip the row's read or which job it holds, grow any set beside the
-// row, write an unchanged set, leave a job with no set unmarked, ask a marked
-// set again, or let the job's late write replace a mark, and a check goes red.
+// Mutation: lose either write's files or keep a lapsed one, skip the row's read or its
+// job, grow any set beside the row, write an unchanged set, leave a job with no set
+// unmarked, ask a marked set again, or let the late write replace a mark: each goes red.
 func TestATokenIsRecordedOnlyInTheSetOfTheJobItsRowHoldsRunning(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -107,7 +107,7 @@ func TestATokenIsRecordedOnlyInTheSetOfTheJobItsRowHoldsRunning(t *testing.T) {
 	}
 	adds := func(run PendingRun, add func(string) (string, string)) bool {
 		t.Helper()
-		took, err := rig.pending.AddHanded(ctx, run, add)
+		took, err := rig.pending.AddHanded(ctx, run, HandedFiles{}, add)
 		if err != nil {
 			t.Fatalf("AddHanded: %v", err)
 		}
@@ -204,4 +204,39 @@ func TestATokenIsRecordedOnlyInTheSetOfTheJobItsRowHoldsRunning(t *testing.T) {
 	marked(unkept, handedUnkept)
 	setFor(unkept, "sealed-late")
 	marked(unkept, handedUnkept)
+
+	// WHERE EACH WAS WRITTEN IS KEPT BY BOTH WRITES, the lapsed ones dropped.
+	late := rig.launch("t3")
+	var polled, handed HandedFiles
+	polled.wrote("polled", "a-token", time.Time{})
+	handed.wrote("handed", "a-token", time.Time{})
+	handed.wrote("lapsed", "a-token", time.Unix(1, 0))
+	handed.Whole = true
+	if took, err := rig.pending.AddHanded(ctx, late, polled, answer("", "")); err != nil || !took {
+		t.Fatalf("AddHanded = %v, %v", took, err)
+	}
+	rig.pending.writeHanded(ctx, "t3", handedSet{Launch: late.LaunchID, LaunchSeq: late.LaunchSeq, Files: handed})
+	marked(late, handedUnkept)
+	kept, err := rig.pending.readHanded(ctx, "t3")
+	if err != nil {
+		t.Fatalf("readHanded: %v", err)
+	}
+	if in := kept.Files; !in.Whole || !in.names("polled", "a-token") || !in.names("handed", "a-token") ||
+		len(in.Digests) != 2 {
+		t.Errorf("the job's record names the files %+v, want the launch's and the poll's, the whole of them", in)
+	}
+
+	// WHERE THE JOB'S OWN RECORD IS MISSING, what an earlier job's names stays, and is
+	// no longer the whole.
+	bare := rig.launch("t4")
+	rig.pending.writeHanded(ctx, "t4", handedSet{Launch: "an-earlier-job", LaunchSeq: bare.LaunchSeq - 1, Files: handed})
+	if took, err := rig.pending.AddHanded(ctx, bare, polled, answer("", "")); err != nil || !took {
+		t.Fatalf("AddHanded = %v, %v", took, err)
+	}
+	if kept, err = rig.pending.readHanded(ctx, "t4"); err != nil {
+		t.Fatalf("readHanded: %v", err)
+	}
+	if in := kept.filesFor(bare.LaunchID); in.Whole || !in.names("polled", "a-token") || !in.names("handed", "a-token") {
+		t.Errorf("after a lost record the job's names the files %+v, want the earlier job's and the poll's, not the whole", in)
+	}
 }

@@ -4,16 +4,15 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"time"
 
-	"github.com/google/uuid"
-
 	"github.com/crewlet/crewlet/internal/admob"
 	"github.com/crewlet/crewlet/internal/adsense"
+	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/appleads"
-	"github.com/crewlet/crewlet/internal/appstoreconnect"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/googleads"
@@ -56,8 +55,6 @@ const (
 	// growthActWait is how long an apply waits for another on the same
 	// target before the agent is told to call again.
 	growthActWait = 30 * time.Second
-	// growthActPoll is how often a waiting apply asks for the lease.
-	growthActPoll = 200 * time.Millisecond
 )
 
 var (
@@ -86,9 +83,6 @@ func (e *Engine) growthProducts() []builtin.GrowthProduct {
 			metaads.New(metaads.Deps{Company: e.runningConfig, Resolve: e.Resolve, Audit: e.GrowthAudit(),
 				Leases: growthLeases{engine: e}, Renewals: metaAdsRenewals{engine: e}, Signals: e.GrowthSignals(),
 				Identity: e.seatIdentity(seataccess.LaneMetaAds)}),
-			appstoreconnect.New(appstoreconnect.Deps{Company: e.runningConfig, Resolve: e.Resolve,
-				Audit: e.GrowthAudit(), Leases: growthLeases{engine: e}, Signals: e.GrowthSignals(),
-				Identity: e.seatIdentity(seataccess.LaneAppStoreConnect)}),
 			appleads.New(appleads.Deps{Company: e.runningConfig, Resolve: e.Resolve,
 				Audit: e.GrowthAudit(), Leases: growthLeases{engine: e}, Signals: e.GrowthSignals()}),
 			googleanalytics.New(e.runningConfig, e.resolver, e, e.GrowthAudit(), growthLeases{engine: e}, nil),
@@ -103,42 +97,18 @@ func (e *Engine) growthProducts() []builtin.GrowthProduct {
 	return e.growth
 }
 
-// seatReader is a growth product whose agents' access session offers what the
-// product read at its vendor: App Store Connect's apps.
-type seatReader interface {
-	Catalog() growth.Catalog
-	SeatReads(ctx context.Context, fresh bool) seataccess.PassReads
-}
-
-// seatReads is what this node's growth product for kind read at its vendor for
-// kind's access session to offer, read again where it is stale; nil for a kind
-// whose session reads for itself.
-func (e *Engine) seatReads(ctx context.Context, kind integration.Kind) seataccess.PassReads {
-	for _, p := range e.growthProducts() {
-		if r, ok := p.(seatReader); ok && r.Catalog().Kind == string(kind) {
-			return r.SeatReads(ctx, false)
-		}
+// seatReads is what a connected module's pass shares with its access session
+// for kind to offer; nil for a kind of the engine's own, whose session reads for
+// itself. of is whose settings the reads are for.
+func (e *Engine) seatReads(kind integration.Kind, of *config.Company) seataccess.PassReads {
+	if kind.Valid() {
+		return nil
 	}
-	return nil
-}
-
-// AppStoreConnect is this node's App Store Connect product.
-func (e *Engine) AppStoreConnect() *appstoreconnect.Product {
-	for _, p := range e.growthProducts() {
-		if a, ok := p.(*appstoreconnect.Product); ok {
-			return a
-		}
+	reads, err := e.readsOf(string(kind), of)
+	if err != nil {
+		return nil
 	}
-	return nil
-}
-
-// AppStoreConnectReach is what this node last read of each App Store Connect
-// connection's apps, without asking Apple ([appstoreconnect.Product.HeldReach]).
-func (e *Engine) AppStoreConnectReach() appstoreconnect.Reach {
-	if p := e.AppStoreConnect(); p != nil {
-		return p.HeldReach()
-	}
-	return nil
+	return reads
 }
 
 // GrowthCards words each held growth act's decision card through its product.
@@ -147,12 +117,20 @@ func (e *Engine) GrowthCards() growthCards { return growthCards{engine: e} }
 // growthCards is [mcpapi.GrowthCards] on this node.
 type growthCards struct{ engine *Engine }
 
-// Card is run's held act's card as its product reads its target now; nil for
-// a tool no product of this node lists.
+// Card is run's held act's card as its product reads its target now, or as a
+// module's tool draws it; nil for a tool that neither has.
 func (c growthCards) Card(ctx context.Context, run sandbox.PendingRun, args map[string]any) (*growth.Card, error) {
 	held := run.HeldCall
 	if held == nil {
 		return nil, nil
+	}
+	card, err := c.engine.moduleCard(ctx, run.AgentHandle, held, args)
+	if err != nil {
+		return nil, err
+	}
+	if card != nil {
+		card.LapsesAt = held.LapsesAt.Shown()
+		return card, nil
 	}
 	for _, p := range c.engine.growthProducts() {
 		if _, ok := p.Catalog().Tool(held.Tool); !ok {
@@ -163,7 +141,7 @@ func (c growthCards) Card(ctx context.Context, run sandbox.PendingRun, args map[
 		if err != nil {
 			return nil, err
 		}
-		card.LapsesAt = held.LapsesAt.Shown()
+		card.App, card.LapsesAt = advisor.SurfaceName(integration.Kind(card.Product)), held.LapsesAt.Shown()
 		return &card, nil
 	}
 	return nil, nil
@@ -183,33 +161,13 @@ type growthLeases struct{ engine *Engine }
 // Hold takes resource's lease, waiting up to [growthActWait] for another
 // node's apply, and answers its release.
 func (l growthLeases) Hold(ctx context.Context, resource string) (func(), error) {
-	e := l.engine
-	full := growthActResource(resource)
-	owner := e.selfNode() + "/" + uuid.NewString()
-	deadline := e.now().Add(growthActWait)
-	for {
-		lease, _, err := e.backends.Coord.TryAcquire(ctx, full, coord.AcquireOptions{Owner: owner,
-			TTL: growthActLeaseTTL, Ungated: true})
-		if err != nil {
-			return nil, fmt.Errorf("engine: take %s's lease: %w", resource, err)
-		}
-		if lease != nil {
-			return func() {
-				releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), growthActWait)
-				defer cancel()
-				if _, err := e.backends.Coord.Release(releaseCtx, full, owner, lease.Epoch); err != nil {
-					log.WarnContext(ctx, "growth_act_lease_kept", "resource", resource, "error", err,
-						"detail", "it lapses on its own")
-				}
-			}, nil
-		}
-		if !e.now().Before(deadline) {
-			return nil, fmt.Errorf("%w: engine: another act on %s is being applied", growth.ErrActHeld, resource)
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(growthActPoll):
-		}
+	release, err := l.engine.holdShortLease(ctx, shortLease{resource: growthActResource(resource), on: resource,
+		ttl: growthActLeaseTTL, wait: growthActWait})
+	switch {
+	case errors.Is(err, errLeaseHeld):
+		return nil, fmt.Errorf("%w: engine: another act on %s is being applied", growth.ErrActHeld, resource)
+	case err != nil:
+		return nil, fmt.Errorf("engine: take %s's lease: %w", resource, err)
 	}
+	return release, nil
 }

@@ -1,83 +1,13 @@
 package config_test
 
 import (
-	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/gitlab"
 	"github.com/crewlet/crewlet/internal/integration"
 )
-
-// A MISTYPED typing_status IS REFUSED.
-//
-// Unchecked, `alwyas` validates clean and then degrades to the default inside
-// Slack.Status — the indicator appears on some turns and not others, and the
-// operator concludes the feature is flaky rather than that they typed it
-// wrong.
-func TestAMistypedTypingStatusIsRefused(t *testing.T) {
-	t.Parallel()
-	err := validateIntegrationDoc(t, "slack", "    typing_status: alwyas")
-	if err == nil {
-		t.Fatal("a typing_status outside the closed set was accepted; " +
-			"it degrades to the default with nothing to say so")
-	}
-	if !strings.Contains(err.Error(), "typing_status") {
-		t.Errorf("error %q does not name the field", err)
-	}
-}
-
-// And every value in the set is accepted, so the rule is a closed set rather
-// than a refusal of everything.
-func TestEveryDeclaredTypingStatusIsAccepted(t *testing.T) {
-	t.Parallel()
-	for _, status := range config.WorkingStatuses {
-		t.Run(string(status), func(t *testing.T) {
-			t.Parallel()
-			if err := validateIntegrationDoc(t, "slack", "    typing_status: "+string(status)); err != nil {
-				t.Errorf("%q was refused: %v", status, err)
-			}
-		})
-	}
-	// And omitting it, which is how a block takes the default.
-	if err := validateIntegrationDoc(t, "slack", ""); err != nil {
-		t.Errorf("an empty slack block was refused: %v", err)
-	}
-}
-
-// A VENDOR CHAT SHOWS THAT IT IS WORKING UNLESS TOLD OTHERWISE.
-//
-// A turn takes minutes, and a reader who sees nothing cannot tell an agent
-// working from an agent that is dead.
-func TestTheVendorChatShowsTheIndicatorByDefault(t *testing.T) {
-	t.Parallel()
-	if got := (&config.Slack{}).Status(); got != config.StatusAlways {
-		t.Errorf("slack default = %q, want always", got)
-	}
-}
-
-// AND THERE IS NO WAY TO TURN IT OFF FOR A WHOLE DEPLOYMENT.
-//
-// `off` was a company whose agents think in silence for minutes at a time,
-// which is the state the indicator exists to remove. `addressed` is the same
-// judgement made per message rather than once, and it is what an operator who
-// finds the indicator noisy actually wants.
-func TestTheIndicatorCannotBeSwitchedOff(t *testing.T) {
-	t.Parallel()
-	err := validateIntegrationDoc(t, "slack", "    typing_status: off")
-	if err == nil {
-		t.Fatal("`off` was accepted")
-	}
-	// AND THE REFUSAL NAMES WHAT IS LEFT, because an operator who wants
-	// silence needs the value that gives it rather than a bare refusal.
-	for _, want := range []string{"always", "addressed"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("refusal does not offer %q: %v", want, err)
-		}
-	}
-}
 
 func validateIntegrationDoc(t *testing.T, block, body string) error {
 	t.Helper()
@@ -111,8 +41,7 @@ roles:
 // does another.
 func TestACheckIntervalBelowTheFloorIsRefused(t *testing.T) {
 	t.Parallel()
-	err := validateIntegrationDoc(t, "slack", "    typing_status: always\n"+
-		"  check_interval_seconds: 5")
+	err := validateIntegrationDoc(t, "slack", "  check_interval_seconds: 5")
 	if err == nil {
 		t.Fatal("a five-second check interval was accepted")
 	}
@@ -125,8 +54,7 @@ func TestACheckIntervalBelowTheFloorIsRefused(t *testing.T) {
 // tuned for a large company; a small one can afford to be told sooner.
 func TestACheckIntervalAtTheFloorIsAccepted(t *testing.T) {
 	t.Parallel()
-	if err := validateIntegrationDoc(t, "slack", "    typing_status: always\n"+
-		"  check_interval_seconds: 60"); err != nil {
+	if err := validateIntegrationDoc(t, "slack", "  check_interval_seconds: 60"); err != nil {
 		t.Fatalf("a one-minute check interval was refused: %v", err)
 	}
 }
@@ -161,41 +89,5 @@ func TestConfigAndTheLoopAgreeAboutTheDefaultCheckInterval(t *testing.T) {
 	if config.DefaultCheckInterval != integration.DefaultSchedule.Settled {
 		t.Errorf("config says %s, the loop says %s",
 			config.DefaultCheckInterval, integration.DefaultSchedule.Settled)
-	}
-}
-
-// THE SERVICE-ACCOUNT MODE IS ONE CLOSED SET AND TWO PACKAGES READ IT.
-//
-// config is the leaf every vendor package depends on, so it restates the set
-// rather than importing it. A value one side accepted and the other did not
-// would decide which endpoint every account is created on — and the delete
-// route answers 404 as success, so a mismatch is an account reported removed
-// and still live.
-func TestConfigAndGitLabAgreeAboutTheServiceAccountModes(t *testing.T) {
-	t.Parallel()
-	if got, want := config.GitLabModes(), gitlab.Modes(); !slices.Equal(got, want) {
-		t.Errorf("config says %v, gitlab says %v", got, want)
-	}
-	if got := (*config.GitLabProvisioning)(nil).ModeOrDefault(); string(got) != string(gitlab.ModeGroup) {
-		t.Errorf("an unset mode is %q, want %q", got, gitlab.ModeGroup)
-	}
-}
-
-// AND A MODE THIS BUILD DOES NOT SERVE IS REFUSED AT VALIDATION, not
-// discovered from a 404 half way through a run that has already created some
-// of the accounts.
-func TestAnUnknownGitLabModeIsRefused(t *testing.T) {
-	t.Parallel()
-	err := validateIntegrationDoc(t, "gitlab", `    enabled: true
-    url: https://gitlab.example.com
-    signing_secret: "${GITLAB_SIGNING_SECRET}"
-    provisioning:
-      group: nimbus
-      mode: cluster`)
-	if err == nil {
-		t.Fatal("mode: cluster was accepted")
-	}
-	if !strings.Contains(err.Error(), "mode") {
-		t.Errorf("error %q does not name the field", err)
 	}
 }

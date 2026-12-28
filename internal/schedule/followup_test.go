@@ -306,7 +306,7 @@ func TestARecurrenceMissedForDaysFiresItsLatestTickOnce(t *testing.T) {
 		t.Fatalf("Tick = %d, want one fire for the days missed", got)
 	}
 	rows := h.ledger.rows(t)
-	if len(rows) != 1 || rows[0].FireLabel != FireLabel(today, time.UTC) {
+	if len(rows) != 1 || rows[0].FireLabel != FireLabel(today) {
 		t.Fatalf("ledger rows = %+v, want today's tick", rows)
 	}
 	if left := book.pending(); len(left) != 1 || !left[0].Next.Equal(today.Add(24*time.Hour)) {
@@ -314,6 +314,28 @@ func TestARecurrenceMissedForDaysFiresItsLatestTickOnce(t *testing.T) {
 	}
 	if got := h.tick(tickAt(10, 0, 10)); got != 0 {
 		t.Errorf("a second tick sent %d, want none", got)
+	}
+}
+
+// A RECURRENCE FIRES ONCE A NIGHT where its clock reads the minute twice: at the first,
+// from which it moves to the next day. Mutation: let the evaluator report both minutes,
+// and it fires an hour later again.
+func TestARecurrenceFiresOnceInARepeatedHour(t *testing.T) {
+	t.Parallel()
+	night := time.Date(2026, time.October, 25, 0, 30, 0, 0, time.UTC) // 02:30, and again an hour later
+	f := followUpOf("qa", time.Time{}, "")
+	f.Cron, f.Timezone, f.Until, f.Next = "30 2 * * *", "Europe/Berlin", night.Add(10*24*time.Hour), night
+	book := &followUpBook{}
+	book.put(f)
+	h := build(t, seatOnlyOrg(), withBook(book))
+	if got := h.tick(night.Add(10 * time.Second)); got != 1 {
+		t.Fatalf("Tick = %d at the first of the two minutes, want 1", got)
+	}
+	if left := book.pending(); len(left) != 1 || !left[0].Next.Equal(night.Add(25*time.Hour)) {
+		t.Fatalf("the recurrence moved to %+v, want the next night's", left)
+	}
+	if got := h.tick(night.Add(time.Hour + 10*time.Second)); got != 0 {
+		t.Errorf("Tick = %d at the second, want none", got)
 	}
 }
 
@@ -388,7 +410,7 @@ func TestARecurrenceDueDuringAPauseFiresOnlyItsLatestTickAfter(t *testing.T) {
 		t.Fatalf("Tick = %d after the pause, want one fire", got)
 	}
 	rows := h.ledger.rows(t)
-	if len(rows) != 1 || rows[0].FireLabel != FireLabel(latest, time.UTC) {
+	if len(rows) != 1 || rows[0].FireLabel != FireLabel(latest) {
 		t.Fatalf("ledger rows = %+v, want the latest tick's alone", rows)
 	}
 	if left := book.pending(); len(left) != 1 || !left[0].Next.Equal(latest.Add(24*time.Hour)) {

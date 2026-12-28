@@ -110,7 +110,7 @@ export const KEY_HINTS: Readonly<Record<AtlasKind, { helper: string; example: st
     helper: "Its repository's key, a hash sign and its name.",
     example: "github.com/acme/api#deploy",
   },
-  monitor: { helper: "A namespace, a slash and its identifier.", example: "datadog/api-5xx" },
+  monitor: { helper: "A namespace, a slash and its identifier.", example: "monitors/api-5xx" },
   tool_server: { helper: "Declared in the company's settings.", example: "mcp/tickets" },
   model_provider: { helper: "Declared in the company's settings.", example: "llm/main" },
 };
@@ -202,7 +202,6 @@ const SETTINGS_PLACES: Partial<Record<AtlasKind, DeclaredPlace>> = {
   tool_server: { label: "Open MCP & tools", path: ["settings", "mcp-tools"] },
   host: { label: "Open SSH", path: ["company", "integrations", "ssh"] },
   vendor_account: { label: "Open Integrations", path: ["company", "integrations"] },
-  domain: { label: "Open Cloudflare", path: ["company", "integrations", "cloudflare"] },
   repository: { label: "Open Integrations", path: ["company", "integrations"] },
 };
 
@@ -247,7 +246,10 @@ export function declarer(source: Voice["source"] & { name?: string }, kind: Atla
  * settings or the engine's records (`builtin.declared`), which the engine
  * refuses to take back here.
  */
-export function declaredClaim<V extends Voice>(shown: V, others: readonly V[] = []): V | null {
+export function declaredClaim<S extends Voice, O extends Voice = S>(
+  shown: S,
+  others: readonly O[] = [],
+): S | O | null {
   return computed(shown) ? shown : (others.find(computed) ?? null);
 }
 

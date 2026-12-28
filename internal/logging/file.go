@@ -102,9 +102,10 @@ type File struct {
 	maxBackups int
 	// report is where a write failure and its recovery are announced, never
 	// a slog logger: slog discards what Handle returns, and a logger logging
-	// about its own sink is a loop. [fateOfTheseLines] says what becomes of
-	// the dropped records.
+	// about its own sink is a loop. fate says what becomes of the dropped
+	// records.
 	report io.Writer
+	fate   func() string
 
 	// mu serialises whole records onto the file, the same guarantee
 	// syncWriter gives the console sink: every goroutine in the engine
@@ -178,9 +179,40 @@ func OpenFile(opts FileOptions, report io.Writer) (*File, error) {
 		maxSize:    int64(maxSizeMB) << 20,
 		maxBackups: maxBackups,
 		report:     report,
+		fate:       fateOfTheseLines,
 	}
+	if err := f.begin(); err != nil {
+		return nil, fmt.Errorf("logging.file.path %q: %w", opts.Path, err)
+	}
+	return f, nil
+}
+
+// OpenKept is the file of a node's own copy of its log ([SetKept]), at path: maxSizeMB
+// large at most, with maxBackups rotated ones beside it.
+//
+// NEVER AN ERROR, since the log goes elsewhere as well and nobody asked for this one. One
+// that can't be opened is told on report and tried again at each line, and what it holds
+// from before is read all the same ([File.Parts]): a full disk is what an engine fails at.
+func OpenKept(path string, maxSizeMB, maxBackups int, report io.Writer) *File {
+	f := &File{
+		path:       path,
+		maxSize:    int64(maxSizeMB) << 20,
+		maxBackups: maxBackups,
+		report:     report,
+		fate: func() string {
+			return "the log itself goes on, and the copy this node answers from misses these lines"
+		},
+	}
+	if err := f.begin(); err != nil {
+		_ = f.note(err)
+	}
+	return f
+}
+
+// begin opens the live file, and prunes what an earlier start may have left past the cap.
+func (f *File) begin() error {
 	if err := f.open(); err != nil {
-		return nil, err
+		return err
 	}
 	// AND THE ESTATE CONVERGES ON THE CAP AT OPEN, not only at the next
 	// rotation. Lowering max_backups on a quiet node would otherwise leave
@@ -192,11 +224,11 @@ func OpenFile(opts FileOptions, report io.Writer) (*File, error) {
 	//
 	// Best effort: a directory this process cannot prune is not a reason
 	// to refuse to log, but it is a reason to say so.
-	if err := f.pruneFrom(maxBackups + 1); err != nil {
-		fmt.Fprintf(report, "crewlet: log file %s: could not prune backups "+
-			"above %d: %v\n", f.path, maxBackups, err)
+	if err := f.pruneFrom(f.maxBackups + 1); err != nil {
+		fmt.Fprintf(f.report, "crewlet: log file %s: could not prune backups "+
+			"above %d: %v\n", f.path, f.maxBackups, err)
 	}
-	return f, nil
+	return nil
 }
 
 // Path is the live file this sink writes, for the line that says where the
@@ -211,11 +243,11 @@ func (f *File) Path() string { return f.path }
 func (f *File) open() error {
 	dir := filepath.Dir(f.path)
 	if err := os.MkdirAll(dir, DirMode); err != nil {
-		return fmt.Errorf("logging.file.path %q: create %s: %w", f.path, dir, err)
+		return fmt.Errorf("create %s: %w", dir, err)
 	}
 	file, err := os.OpenFile(f.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, FileMode)
 	if err != nil {
-		return fmt.Errorf("logging.file.path %q: %w", f.path, err)
+		return err
 	}
 	size := int64(0)
 	if info, statErr := file.Stat(); statErr == nil {
@@ -417,13 +449,13 @@ func (f *File) note(err error) error {
 	if !f.failed {
 		f.failed = true
 		fmt.Fprintf(f.report, "crewlet: log file %s: %v — %s\n",
-			f.path, err, fateOfTheseLines())
+			f.path, err, f.fate())
 	}
 	return err
 }
 
-// fateOfTheseLines says what actually happens to the records this sink is
-// dropping, which depends on whether anything else is installed.
+// fateOfTheseLines says what actually happens to the records the operator's file
+// is dropping, which depends on whether anything else is installed.
 //
 // Under `logging.stderr: false` the file is the ONLY destination, so a failure
 // loses the log; a notice wrong in the worst case is the one somebody acts on.
@@ -448,6 +480,56 @@ func (f *File) recovered() {
 		f.failed = false
 		fmt.Fprintf(f.report, "crewlet: log file %s: writing again\n", f.path)
 	}
+}
+
+// Part is one file of a log as [File.Parts] found it: every byte of it up to then,
+// however much is written after.
+type Part struct {
+	*io.SectionReader
+	file *os.File
+}
+
+// Close closes it.
+func (p *Part) Close() error { return p.file.Close() }
+
+// Parts opens what the log holds now, the newest file first, for a reader that closes
+// each. UNDER THE LOCK A WRITE AND A ROTATION TAKE, so each ends on a whole record and
+// none is read twice, or not at all, for having been renamed meanwhile.
+func (f *File) Parts() ([]*Part, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []*Part
+	for i := range f.maxBackups + 1 {
+		path := f.path
+		if i > 0 {
+			path = f.backup(i)
+		}
+		part, err := openPart(path)
+		switch {
+		case errors.Is(err, fs.ErrNotExist): // One that somebody took away, or that no rotation has made yet.
+			continue
+		case err != nil:
+			for _, opened := range out {
+				_ = opened.Close()
+			}
+			return nil, fmt.Errorf("log file %s: %w", path, err)
+		}
+		out = append(out, part)
+	}
+	return out, nil
+}
+
+func openPart(path string) (*Part, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	info, err := file.Stat()
+	if err != nil {
+		_ = file.Close()
+		return nil, err
+	}
+	return &Part{SectionReader: io.NewSectionReader(file, 0, info.Size()), file: file}, nil
 }
 
 // Close closes the live file. Detach the sink from the logger first — see

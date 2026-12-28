@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
+	"github.com/crewlet/crewlet/internal/shellword"
 )
 
 // requestStreams is, for each runner, the whole stream of a run its harness
@@ -145,7 +146,7 @@ func reportedRun(t testing.TB, h executor.Harness, stream string) (*executor.Run
 		b.Put(p.HermesRunStart(), fixtureSession+" 0\n")
 		b.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
 			if strings.Contains(cmd, "hcarry requests") {
-				return sandbox.ExecResult{Stdout: fmt.Sprintf("crewlet-carry ok %d\n", made)}, nil
+				return sandbox.ExecResult{Stdout: shellword.LoginAnswer(fmt.Sprintf("crewlet-carry ok %d\n", made))}, nil
 			}
 			return sandbox.ExecResult{}, nil
 		}

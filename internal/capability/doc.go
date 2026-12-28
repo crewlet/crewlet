@@ -24,9 +24,10 @@
 // Crewlet, so each lane's line names that grant and the screen it is changed
 // on ([seataccess.GrantPlace]), and the section says how to ask for more, from
 // the tools the seat is offered rather than its snapshot: with request_access
-// where it holds that, else in a message ([YourAccess], ADR-0214). What
-// GitHub's app holds outside the grant is said but is never a change: it moves
-// with no decision of the seat's.
+// where it holds that, else in a message ([YourAccess], ADR-0214), and not at
+// all in a turn that asks nobody ([YourAccessAskingNobody]). What an agent's app
+// holds outside the grant is said but is never a change: it moves with no
+// decision of the seat's.
 //
 // # Pure, and holding no secret
 //

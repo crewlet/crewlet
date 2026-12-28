@@ -47,8 +47,7 @@ const DefaultWebhookName = "crewlet"
 // whatever the base, so one that merely shares the name is left alone.
 //
 // Two DEPLOYMENTS of one company watching one instance share this document,
-// so they set `integrations.jira.webhook_name` to two values, as for
-// Datadog's.
+// so they set `integrations.jira.webhook_name` to two values.
 func ours(hook Webhook, name string) bool {
 	return hook.Name == name && strings.HasSuffix(hook.URL, webhookPath)
 }
@@ -705,8 +704,7 @@ func webhookSecret(
 // be sent, because Jira answers with no secret and there is nothing to
 // compare.
 //
-// EXTRA events are not a reason to write, for the reason the GitHub side
-// gives: converge what this engine needs and do not undo what it does not.
+// EXTRA events are not a reason to write: converge what this engine needs and do not undo what it does not.
 func converged(hook Webhook, target string, minted bool) bool {
 	if minted || !hook.Enabled || hook.URL != target {
 		return false

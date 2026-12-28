@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -460,6 +461,90 @@ func TestALaunchStoppedBeforeItsParkClosesItsOwnTurnAsStopped(t *testing.T) {
 	// nothing, pays none of it again (closeStoppedAtPark).
 	if spent := turns[1].Spend; spent.Tokens() != 0 || spent.WallMs != 0 || spent.Rounds != 0 {
 		t.Fatalf("the stopped close charged %+v; the park already paid for the segment", spent)
+	}
+}
+
+// parkUnanswered is a run store that answers no park while silent is set.
+type parkUnanswered struct {
+	sandbox.PendingStore
+	silent atomic.Bool
+}
+
+func (s *parkUnanswered) MarkSuspended(ctx context.Context, turnID string, sus sandbox.Suspension) (bool, error) {
+	if s.silent.Load() {
+		return false, coord.ErrUnavailable
+	}
+	return s.PendingStore.MarkSuspended(ctx, turnID, sus)
+}
+
+// parksUnanswered runs a turn to a park the store does not answer.
+func parksUnanswered(t *testing.T) (*Engine, *parkUnanswered) {
+	t.Helper()
+	e, _ := spendingEngine(t)
+	store := &parkUnanswered{PendingStore: sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime)}
+	store.silent.Store(true)
+	rigRunsOn(t, e, store, halfwayPlay)
+	res, err := e.runTurn(t.Context(), Request{
+		Handle: "swe", WorkKey: "wk-1", RunID: "run-1", WorkSince: time.Now().UTC(),
+		Events: []*events.Event{taskWake("task-9", "ENG-9")},
+	})
+	if err != nil || !res.Suspended {
+		t.Fatalf("runTurn = suspended %v, %v; want the turn parked, its park kept", res.Suspended, err)
+	}
+	if run, found, err := store.Get(t.Context(), "run-1"); err != nil || !found || run.Status != sandbox.StatusLaunching {
+		t.Fatalf("the premise: the run is %+v (found %v, %v), want it launching", run, found, err)
+	}
+	return e, store
+}
+
+// A TURN THAT PARKS WHILE THE STORE IS SILENT GOES ON ONCE IT ANSWERS: its run
+// opens to the poll with the turn's state, and is no loss.
+//
+// Mutation: settle the run at the first refused park, and it is announced lost.
+func TestATurnParkedOverASilentStoreOpensItsRunOnceItAnswers(t *testing.T) {
+	t.Parallel()
+	e, store := parksUnanswered(t)
+	store.silent.Store(false)
+	eventually(t, "the park to land", func() bool {
+		run, found, err := store.Get(t.Context(), "run-1")
+		return err == nil && found && run.Status == sandbox.StatusRunning && len(run.ExecuteState) > 0
+	})
+	if lost := recordsOf(e.backends.Queue.(*memory.Queue), "run-1").runLosses; len(lost) != 0 {
+		t.Fatalf("the run was announced lost %d times over a store silent for one write", len(lost))
+	}
+}
+
+// A SEAT LET GO TAKES ITS OWED PARK WITH IT, landed: the node writes it once more
+// before the seat's next holder can find the run launching.
+//
+// Mutation: let the seat go without asking, and the run stays launching.
+func TestASeatLetGoLandsTheParkItStillOwes(t *testing.T) {
+	t.Parallel()
+	e, store := parksUnanswered(t)
+	store.silent.Store(false)
+	e.releaseSeat(t.Context(), placement.Seat{ID: seatOf("swe"), Handle: "swe"})
+	if run, found, err := store.Get(t.Context(), "run-1"); err != nil || !found || run.Status != sandbox.StatusRunning {
+		t.Fatalf("after the release the run is %q (found %v, %v), want it open to the poll", run.Status, found, err)
+	}
+}
+
+// A STOP OF A TURN WHOSE PARK IS STILL OWED CLOSES IT AS STOPPED, and names who
+// stopped it once: the turn's frame has ended, so the park's late answer does both.
+//
+// Mutation: tell nobody what a late park came to, and the turn reads parked for good.
+func TestAStopClosesATurnWhoseParkIsOwed(t *testing.T) {
+	t.Parallel()
+	e, store := parksUnanswered(t)
+	store.silent.Store(false)
+	pause := janeStops()
+	e.applySeatPause(t.Context(), coord.SeatPauseUpdate{Seat: pause.Seat, Pause: &pause})
+	stopFinished(t, e, "run-1")
+	q := e.backends.Queue.(*memory.Queue)
+	eventually(t, "the turn's stop to be on the record", func() bool {
+		return len(recordsOf(q, "run-1").stops) > 0
+	})
+	if got := closedAsStopped(t, q, "run-1"); len(got.stops) != 1 {
+		t.Fatalf("the turn's stop was recorded %d times, want once", len(got.stops))
 	}
 }
 

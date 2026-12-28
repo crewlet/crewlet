@@ -1,6 +1,8 @@
 package deployfiles_test
 
 import (
+	"path"
+	"slices"
 	"strings"
 	"testing"
 
@@ -37,6 +39,15 @@ func TestTheListAdmitsOnlyWhatItNames(t *testing.T) {
 			t.Errorf("Classify(%q) = %q, %v; want %q", p, got, ok, want)
 		}
 		seen[got] = true
+		// WHOEVER LISTS A TREE BY THE NAMES LEAVES OUT NONE OF THESE, in either case of a letter.
+		for _, name := range []string{path.Base(p), strings.ToUpper(path.Base(p))} {
+			if !slices.ContainsFunc(deployfiles.Names, func(pattern string) bool {
+				fits, err := path.Match(strings.ToLower(pattern), strings.ToLower(name))
+				return fits && err == nil
+			}) {
+				t.Errorf("none of the names is one for %q", name)
+			}
+		}
 	}
 	for _, f := range deployfiles.Formats {
 		if !seen[f] {

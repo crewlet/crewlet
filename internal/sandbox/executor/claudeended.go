@@ -11,10 +11,11 @@ import (
 // stream's lines state each answer's usage as it began. But Claude Code saves
 // its session's totals as it exits, a stop's signal included (`cost-state`), and
 // writes an `api-request` as it sends each request and an `assistant` line once
-// it is answered (measured on 2.1.310, 2.1.322 and 2.1.330). So a run's script
-// hands the decoder the totals the run began and ended with ([claudeTotalsEvent]),
-// marks a request left with no answer ([unansweredMark]), and marks a run whose
-// memory selector ran ([claudeMemoryEvent]).
+// it is answered (measured on 2.1.310, 2.1.322 and 2.1.330). WHAT A RUN ASKS ONCE
+// ITS RESULT IS PRINTED is in those totals alone too. So a run's script hands the
+// decoder the totals the run began and ended with ([claudeTotalsEvent]), marks a
+// request left with no answer ([unansweredMark]), and marks a run whose memory
+// selector ran ([claudeMemoryEvent]).
 
 // claudeTotalsEvent is the type of the line a run's script adds with the
 // `cost-state` its session held as the run began, null for none, and the one the
@@ -23,8 +24,11 @@ import (
 const claudeTotalsEvent = "crewlet.claude_totals"
 
 // claudeTotalsRead defines, for a run's script, cstate, the last `cost-state` of
-// the session record $1.
-const claudeTotalsRead = unreadRecordShell + `cstate() { ! crplain "$1" || grep -a '^{"type":"cost-state",' "$1" 2> /dev/null | tail -n 1; }
+// the session record $1, nothing where it holds none. A RECORD THERE AND UNREAD
+// IS NO SESSION WITHOUT TOTALS: cstate then prints a string, which
+// [claudeEvents.totals] reads as neither, or a continued run would be charged
+// all its session spent before it.
+const claudeTotalsRead = unreadRecordShell + `cstate() { if crplain "$1"; then grep -a '^{"type":"cost-state",' "$1" 2> /dev/null | tail -n 1; elif crthere "$1"; then echo '"unread"'; fi; }
 `
 
 // claudeTotalsBefore is the part of a run's script that keeps, as cb, the last
@@ -46,7 +50,7 @@ func claudeSessionFile(paths Paths) string {
 func claudeEndedRead(paths Paths) string {
 	main := claudeSessionFile(paths)
 	return `[ -n "${ct-}" ] || return 0
-ca=$(cstate ` + main + `); [ -z "$ca" ] || [ "$ca" = "$cb" ] || printf '\n{"type":"` + claudeTotalsEvent +
+ca=$(cstate ` + main + `); [ -z "$ca" ] || [ "$ca" = "$cb" ] && [ "$ca" != '"unread"' ] || printf '\n{"type":"` + claudeTotalsEvent +
 		`","before":%s,"after":%s}\n' "${cb:-null}" "$ca"
 ! cmselected || printf '\n{"type":"` + claudeMemoryEvent + `"}\n'
 find ` + main + ` ` + shellword.Quote(paths.ClaudeConfigDir()+"/projects/"+claudeProjectDir) + `/"$s"/subagents -name '*.jsonl' -newer ` +
@@ -61,8 +65,10 @@ var claudeUnanswered = openRequestRead(`/^[{]"type":"api-request",/`,
 	`/"type":"assistant"/ || /"type":"system","subtype":"api_error"/ && /"status":[45]/`)
 
 // totals reads a [claudeTotalsEvent] line: what the run spent by its session's
-// own totals, kept only where both read and no figure went down.
+// own totals, kept only where both read and no figure went down, and said unread
+// otherwise ([claudeEvents.figureGap]).
 func (d *claudeEvents) totals(line []byte) {
+	d.totalsUnread = true
 	var ev struct {
 		Before claudeState `json:"before"`
 		After  claudeState `json:"after"`
@@ -97,7 +103,7 @@ func (d *claudeEvents) totals(line []byte) {
 		own.output += spent.output
 	}
 	own.costUSD = max(0, ev.After.TotalCostUSD-ev.Before.TotalCostUSD)
-	d.saved = &own
+	d.saved, d.totalsUnread = &own, false
 }
 
 // claudeState is a session record's `cost-state`: the session's spend.

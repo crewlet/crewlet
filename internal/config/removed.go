@@ -36,26 +36,6 @@ var removedKeys = map[string]string{
 		"session lifetime and step-up window now (`sign_in.session_lifetime_seconds`, " +
 		"`sign_in.step_up_seconds`); to bound them, set " +
 		"`api.auth.limits.max_session_lifetime` and `api.auth.limits.max_step_up`",
-	// PER-SEAT ACCESS moved what an agent may do at a vendor onto the seat
-	// (`roles[].integrations.<lane>`), in the vendor's own terms.
-	"GitLabProvisioning.access_level": "`integrations.gitlab.provisioning.access_level` " +
-		"was removed. Set each agent's GitLab role on the seat instead: " +
-		"`roles[].integrations.gitlab.access_level` (10 Guest to 50 Owner)",
-	"GitLabProvisioning.access_levels": "`integrations.gitlab.provisioning.access_levels` " +
-		"was removed. Set each agent's GitLab role on its own seat instead: " +
-		"`roles[].integrations.gitlab.access_level`",
-	"GitLabProvisioning.token_scopes": "`integrations.gitlab.provisioning.token_scopes` " +
-		"was removed. Remove it; a seat's token scopes follow its GitLab role " +
-		"(read_api and read_repository below Developer, api from Developer up)",
-	"DatadogProvisioning.role": "`integrations.datadog.provisioning.role` was removed. " +
-		"Set each agent's Datadog role on its own seat instead: " +
-		"`roles[].integrations.datadog.role` (a role id from GET /api/v2/roles)",
-	"RoleGitHub.tier": "`roles[].integrations.github.tier` was removed. Set the agent's " +
-		"GitHub App permissions in GitHub's own terms instead: " +
-		"`roles[].integrations.github.permissions` (for example contents: write)",
-	"RoleGitHub.workflows": "`roles[].integrations.github.workflows` was removed. Grant " +
-		"workflow writes as a permission instead: " +
-		"`roles[].integrations.github.permissions.workflows: write`",
 	"HumanContact.crewlet_operator_id": "`contact.crewlet_operator_id` was " +
 		"removed. Remove it, and bind the token to the seat with " +
 		"`crewlet iam create -kind machine -login token:<id> -seat <handle> " +

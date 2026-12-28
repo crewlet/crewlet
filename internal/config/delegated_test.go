@@ -46,7 +46,7 @@ func TestADelegateIsAnAgentThatCannotRequestWhatItDecides(t *testing.T) {
 			"delegated_decisions.rules[0].delegates[0]", "unknown_value"},
 		{"other is never delegated", "    - {kinds: [other], delegates: [security-a], escalate_to: [ops-lead]}\n",
 			"delegated_decisions.rules[0].kinds[0]", "unknown_value"},
-		{"ad spend is never delegated", "    - {kinds: [ad_spend], delegates: [security-a], escalate_to: [ops-lead]}\n",
+		{"spending is never delegated", "    - {kinds: [spend], delegates: [security-a], escalate_to: [ops-lead]}\n",
 			"delegated_decisions.rules[0].kinds[0]", "conflict"},
 		{"a public post is never delegated", "    - {kinds: [public_post], delegates: [security-a], escalate_to: [ops-lead]}\n",
 			"delegated_decisions.rules[0].kinds[0]", "conflict"},
@@ -160,26 +160,28 @@ func TestAMergeRuleAddsOnlyPathGlobsItCanMatch(t *testing.T) {
 	}
 }
 
-// A rule's required checks are held to a merge or deploy rule, one GitHub
+// A rule's required checks are held to a merge or deploy rule, one
 // repository's branch per entry, and names a check run can carry, each once;
 // the rule hands them to the engine as written.
 //
-// Mutation: accept required checks on an ssh_operate rule, a repository that
-// is not owner/name, a check twice or an entry for one branch twice, and the
-// rule says it holds a merge to checks it can never read.
-func TestARuleRequiresChecksOnlyOfAGitHubBranchItReleases(t *testing.T) {
+// Mutation: accept required checks on an ssh_operate rule, a path that is no
+// repository's, a check twice or an entry for one branch twice, and the rule
+// says it holds a merge to checks it can never read.
+func TestARuleRequiresChecksOnlyOfABranchItReleases(t *testing.T) {
 	t.Parallel()
 	good := "    - {kinds: [pr_merge, deploy], delegates: [sre], escalate_to: [ops-lead], required_checks: [" +
 		"{repo: acme/api, branch: main, checks: [test, 'lint (ubuntu-latest)']}, " +
-		"{repo: acme/web, branch: release/v2, checks: [build]}]}\n"
+		"{repo: acme/web, branch: release/v2, checks: [build]}, " +
+		"{repo: Acme/platform/.config, branch: main, checks: [build]}]}\n"
 	doc, err := config.ParseCompany([]byte(delegatedDoc(t, good)))
 	if err != nil {
 		t.Fatalf("a merge rule with required checks was refused: %v", err)
 	}
 	rule, _, _ := doc.DelegatedDecisions.RuleFor(delegated.KindPRMerge)
 	got := rule.Release().RequiredChecks
-	if len(got) != 2 || got[0].Repo != "acme/api" || got[0].Branch != "main" ||
-		strings.Join(got[0].Checks, ",") != "test,lint (ubuntu-latest)" || got[1].Branch != "release/v2" {
+	if len(got) != 3 || got[0].Repo != "acme/api" || got[0].Branch != "main" ||
+		strings.Join(got[0].Checks, ",") != "test,lint (ubuntu-latest)" || got[1].Branch != "release/v2" ||
+		got[2].Repo != "Acme/platform/.config" {
 		t.Fatalf("the rule's required checks read %+v", got)
 	}
 	entry := func(e string) string {
@@ -196,7 +198,17 @@ func TestARuleRequiresChecksOnlyOfAGitHubBranchItReleases(t *testing.T) {
 			"delegated_decisions.rules[0].required_checks", "conflict"},
 		{"a repository with no owner", entry("{repo: api, branch: main, checks: [test]}"),
 			"delegated_decisions.rules[0].required_checks[0].repo", "shape"},
-		{"a repository path too deep", entry("{repo: acme/api/x, branch: main, checks: [test]}"),
+		{"a step in a repository's path", entry("{repo: acme/../api, branch: main, checks: [test]}"),
+			"delegated_decisions.rules[0].required_checks[0].repo", "shape"},
+		{"a part of nothing", entry("{repo: acme//api, branch: main, checks: [test]}"),
+			"delegated_decisions.rules[0].required_checks[0].repo", "shape"},
+		{"a page of a repository's", entry("{repo: acme/api/-/merge_requests, branch: main, checks: [test]}"),
+			"delegated_decisions.rules[0].required_checks[0].repo", "shape"},
+		{"an address", entry("{repo: 'https://code.example.com/acme/api', branch: main, checks: [test]}"),
+			"delegated_decisions.rules[0].required_checks[0].repo", "shape"},
+		{"an owner no code host allows", entry("{repo: .acme/api, branch: main, checks: [test]}"),
+			"delegated_decisions.rules[0].required_checks[0].repo", "shape"},
+		{"a part of 101 letters", entry("{repo: acme/" + strings.Repeat("a", 101) + ", branch: main, checks: [test]}"),
 			"delegated_decisions.rules[0].required_checks[0].repo", "shape"},
 		{"an empty branch", entry("{repo: acme/api, branch: '', checks: [test]}"),
 			"delegated_decisions.rules[0].required_checks[0].branch", "shape"},
@@ -217,49 +229,6 @@ func TestARuleRequiresChecksOnlyOfAGitHubBranchItReleases(t *testing.T) {
 		_, parseErr := config.ParseCompany([]byte(delegatedDoc(t, c.rules)))
 		if p, ok := problemAt(parseErr, c.path); !ok || p.Kind != c.kind {
 			t.Errorf("%s: %v, want %s at %s", c.name, parseErr, c.kind, c.path)
-		}
-	}
-}
-
-// A required check of a repository the company's GitHub does not cover is
-// advised, never refused: it is never read, since no merge or deploy is asked
-// there. An owner given by reference is known only at run time, so nothing is
-// advised against it.
-func TestARequiredCheckOutsideTheCompanysGitHubIsAdvised(t *testing.T) {
-	t.Parallel()
-	rules := "    - {kinds: [pr_merge], delegates: [security-a], escalate_to: [ops-lead], required_checks: [" +
-		"{repo: acme/api, branch: main, checks: [test]}, {repo: other/api, branch: main, checks: [test]}]}\n"
-	advised := func(github string) []string {
-		t.Helper()
-		doc := delegatedDoc(t, rules)
-		if github != "" {
-			doc = strings.Replace(doc, "integrations:\n", "integrations:\n  github: "+github+"\n", 1)
-		}
-		cfg, err := config.ParseCompany([]byte(doc))
-		if err != nil {
-			t.Fatalf("parse: %v", err)
-		}
-		var out []string
-		for _, w := range cfg.AdvisoryWarnings() {
-			if strings.Contains(w.Path, "required_checks") {
-				out = append(out, w.Path)
-			}
-		}
-		return out
-	}
-	first := "delegated_decisions.rules[0].required_checks[0].repo"
-	second := "delegated_decisions.rules[0].required_checks[1].repo"
-	for _, c := range []struct {
-		name, github string
-		want         []string
-	}{
-		{"no GitHub", "", []string{first, second}},
-		{"an organization", "{enabled: true, webhook_secret: s, provisioning: {org: Acme}}", []string{second}},
-		{"an organization by reference", "{enabled: true, webhook_secret: s, provisioning: {org: '${GH_ORG}'}}",
-			nil},
-	} {
-		if got := advised(c.github); strings.Join(got, " ") != strings.Join(c.want, " ") {
-			t.Errorf("%s: advised %v, want %v", c.name, got, c.want)
 		}
 	}
 }
@@ -339,7 +308,7 @@ func TestARuleRefusalIsSaidInAPersonsWords(t *testing.T) {
 		{"a repository that is not owner/name", "    - {kinds: [pr_merge], delegates: [security-a], " +
 			"escalate_to: [ops-lead], required_checks: [{repo: api, branch: main, checks: [test]}]}\n",
 			"delegated_decisions.rules[0].required_checks[0].repo",
-			`"api" is not a GitHub repository. Write it as owner/name, like acme/api.`},
+			`"api" is not a repository. Write it as owner/name, like acme/api.`},
 		{"an entry with no checks", "    - {kinds: [pr_merge], delegates: [security-a], " +
 			"escalate_to: [ops-lead], required_checks: [{repo: acme/api, branch: main, checks: []}]}\n",
 			"delegated_decisions.rules[0].required_checks[0].checks", "Add at least one check."},

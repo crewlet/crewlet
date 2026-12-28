@@ -389,8 +389,7 @@ func Admit(guard *auth.Guard, origins CrossSite, w http.ResponseWriter,
 		// 503 AND NEVER 401, for the guard's own reason: a browser
 		// reads 401 as "sign in again" and discards the cookie, and
 		// this node merely could not read its identity estate.
-		httpjson.Unavailable(w, httpjson.CodeIdentityUnavailable,
-			auth.RetryIdentitySeconds)
+		auth.UnavailableIdentity(w, iam.Reason(r.Context()))
 		return nil, false
 	}
 	if refusal != nil {

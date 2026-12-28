@@ -60,8 +60,7 @@ func TestASetReadsAsASentenceSaysOne(t *testing.T) {
 // THE PACKAGE IMPORTS ONLY THE STANDARD LIBRARY, because its readers include
 // the leaves internal/iam and internal/artifacts, whose own suites hold them
 // to what they may import, and internal/config, which imports nothing but
-// the small grammars. Its gate (gate_test.go) reads the tree through
-// internal/sourcetree, which is a test's business and not the package's.
+// the small grammars.
 //
 // Mutation: add a blank import of github.com/google/uuid to words.go and this
 // fails naming it.

@@ -117,7 +117,7 @@ func TestSSHAccessIsTheDocumentAlone(t *testing.T) {
 	if qa := obs["qa"][seataccess.LaneSSH]; qa.Exists {
 		t.Errorf("QA, with no SSH block, is observed as %+v", qa)
 	}
-	want, _ := seataccess.DesiredOf(&c.Roles[0], seataccess.LaneSSH)
+	want, _ := seataccess.DesiredOf(c, &c.Roles[0], seataccess.LaneSSH)
 	plan, err := seataccess.Plan(v, seataccess.SeatInput{
 		Seat: seataccess.SeatRef{Handle: "sre"},
 		Want: map[seataccess.Lane]seataccess.Desired{seataccess.LaneSSH: want},

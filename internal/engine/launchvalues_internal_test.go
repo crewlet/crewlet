@@ -12,12 +12,11 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/phase"
-	awsint "github.com/crewlet/crewlet/internal/aws"
 	"github.com/crewlet/crewlet/internal/config"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
-	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/googleauth"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module/call"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -40,6 +39,7 @@ func (v *vendorIssuer) variable(*Company, string) string { return v.name }
 
 // refusal knows no error of its own, so it reads each as a person's to fix.
 func (v *vendorIssuer) refusal(err error) (string, bool) { return err.Error(), false }
+func (v *vendorIssuer) withdrawn(error) bool             { return false }
 func (v *vendorIssuer) words() issuedWords {
 	return issuedWords{retried: "it is asked again", refused: "somebody has to fix it"}
 }
@@ -79,6 +79,11 @@ mcp_servers:
     transport: http
     url: "https://mcp.example.com/"
     headers: {Authorization: "Bearer ${TRACKER_TOKEN}"}
+    tools: {default: allow}
+  - name: vendor
+    transport: http
+    url: "https://vendor.example.com/"
+    headers: {Authorization: "Bearer ${VENDOR}"}
     tools: {default: allow}
 roles:
   - name: Builder
@@ -185,12 +190,29 @@ func TestALaunchsCredentialsShareOneDeadline(t *testing.T) {
 func TestALaunchsReadOutlastsEveryIssuersRequest(t *testing.T) {
 	t.Parallel()
 	for vendor, bound := range map[string]time.Duration{
-		"AWS": awsint.ClientTimeout, "Google": googleauth.ClientTimeout, "GitHub": github.ClientTimeout,
+		"Google":            googleauth.ClientTimeout,
+		"a module's vendor": call.Timeout,
 	} {
 		if launchReadBound < bound {
 			t.Errorf("a launch's read is cut after %v, before %s's client gives up on one request (%v)",
 				launchReadBound, vendor, bound)
 		}
+	}
+}
+
+// A FILE THAT LOST ONE OF ITS CREDENTIALS IS KEPT NO LONGER, though the other is good: the
+// box empties it, or the job would read what its vendor took away.
+//
+// Mutation: go by the first of them.
+func TestAFileOfTwoCredentialsIsKeptForBoth(t *testing.T) {
+	t.Parallel()
+	files := []issuedFile{
+		{names: []string{"GOOD", "GONE"}, paths: []string{"both"}},
+		{names: []string{"GOOD"}, paths: []string{"one", "another"}},
+	}
+	want := map[string]bool{"both": false, "one": true, "another": true}
+	if got := issuedFilesNow(files, map[string]bool{"GONE": true, "GOOD": false}); !maps.Equal(got, want) {
+		t.Errorf("the box keeps %v, want %v", got, want)
 	}
 }
 
@@ -308,9 +330,9 @@ roles:
 	}
 }
 
-// A LAUNCH ISSUES ITS SEAT'S CREDENTIALS ONCE THE JOB IS NAMED, by the launch's
-// own read ([sandbox.LaunchRequest.Given]), never as its request is built: they
-// would run out while it waits.
+// A LAUNCH ISSUES ITS SEAT'S CREDENTIALS ONLY ONCE THE JOB IS NAMED, by the launch's
+// own reads ([sandbox.LaunchRequest.Given], [sandbox.Given.Renew]), never as its
+// request is built: they would run out while it waits.
 //
 // Mutation: read what the box is given before [sandbox.Coordinator.Launch],
 // and it goes red.
@@ -319,18 +341,20 @@ func TestALaunchIssuesItsSeatsCredentialsAfterItsJobIsNamed(t *testing.T) {
 	c, seat := chainCompany(t, chainMember{key: "api", agent: "claude-code", model: "claude-golden"})
 	seat.Sandbox = &org.RoleSandbox{Env: map[string]string{"VENDOR_TOKEN": "${VENDOR}"}}
 	e := launchReadyEngine(t, c)
-	asked, named := 0, false
+	asked, first := 0, false
 	e.issuers = []seatIssuer{&vendorIssuer{name: "VENDOR", token: "vendor-token", asked: func() {
-		asked++
-		_, found, err := e.sandbox.Load().pending.Get(t.Context(), "t1")
-		named = found && err == nil
+		if asked++; asked == 1 {
+			_, found, err := e.sandbox.Load().pending.Get(t.Context(), "t1")
+			first = found && err == nil
+		}
 	}}}
 	l := launcherOn(e, c, seat, "t1")
 	if _, err := l.LaunchExecutor(t.Context(), launchRequest(l, nil)); err != nil {
 		t.Fatalf("LaunchExecutor: %v", err)
 	}
-	if asked != 1 || !named {
-		t.Errorf("the credential was issued %d times, its job on record then %v; want once, after it", asked, named)
+	if asked != 2 || !first {
+		t.Errorf("the credential was issued %d times, its job on record at the first: %v; want it issued for the box "+
+			"and again right before the job, each after it", asked, first)
 	}
 }
 
@@ -368,9 +392,9 @@ func TestEveryNameALaunchReadsIsJudgedFirst(t *testing.T) {
 	source := &readNames{names: map[string]bool{}}
 	e := &Engine{environ: source, issuers: []seatIssuer{}, boxSupply: func(*config.Company, string) []seataccess.BoxDefault {
 		return []seataccess.BoxDefault{
-			{Kind: fakeCloud, Env: "CLOUD_TOKEN", Value: "${CLOUD_CREDENTIAL}", Credential: true},
-			{Kind: fakeCloud, Env: "CLOUD_REGION", Value: "${CLOUD_SETTING}"},
-			{Kind: fakeCloud, File: &seataccess.BoxFile{Path: ".cloud/token", Ref: "${CLOUD_FILE}"}},
+			{Kind: fakeCloud, Env: "CLOUD_TOKEN", Value: seataccess.BoxRef("${CLOUD_CREDENTIAL}"), Credential: true},
+			{Kind: fakeCloud, Env: "CLOUD_REGION", Value: seataccess.BoxRef("${CLOUD_SETTING}")},
+			{Kind: fakeCloud, File: &seataccess.BoxFile{Path: ".cloud/token", Content: seataccess.BoxContent("${CLOUD_FILE}")}},
 		}
 	}}
 	e.epoch.current.Store(c)
@@ -412,7 +436,7 @@ func TestAnUnansweredVendorLeavesTheOthersTheirStory(t *testing.T) {
 	c := specCompany(t, provisioningDoc(true))
 	seat := c.Org.AgentSeatByHandle("swe")
 	seat.Sandbox = &org.RoleSandbox{Env: map[string]string{
-		"GITLAB_TOKEN": "${GITLAB_TOKEN_SWE}", "VENDOR_TOKEN": "${VENDOR}"}}
+		"JIRA_API_TOKEN": "${ATLASSIAN_TOKEN_SWE}", "VENDOR_TOKEN": "${VENDOR}"}}
 	agent := launchable(t, c, seat)
 	synctest.Test(t, func(t *testing.T) {
 		e := &Engine{backends: &Backends{Fleet: boundedFleet{coordmem.NewFleet()}},
@@ -422,16 +446,16 @@ func TestAnUnansweredVendorLeavesTheOthersTheirStory(t *testing.T) {
 		if err != nil {
 			t.Fatalf("store: %v", err)
 		}
-		if err := store.RecordPass(t.Context(), statedAs(integration.KindGitLab, integration.Finding{
-			Kind: integration.FindingCredentialMissing, Detail: "the GitLab admin token did not resolve"})); err != nil {
+		if err := store.RecordPass(t.Context(), statedAs(integration.KindAtlassian, integration.Finding{
+			Kind: integration.FindingCredentialMissing, Detail: "the Atlassian organization's API key did not resolve"})); err != nil {
 			t.Fatalf("record the pass: %v", err)
 		}
 		givenNow(t, e, c, seat, agent)
 	})
 	lines := logs.records("sandbox_env_unresolved", "swe")
-	if len(lines) != 1 || !strings.Contains(fmt.Sprint(lines[0]), "the gitlab integration will not mint") ||
+	if len(lines) != 1 || !strings.Contains(fmt.Sprint(lines[0]), "the atlassian integration will not mint") ||
 		!strings.Contains(fmt.Sprint(lines[0]), "no answer came in time") {
-		t.Errorf("the withheld credentials are told as %v, want the unanswered one and what gitlab needs of a person", lines)
+		t.Errorf("the withheld credentials are told as %v, want the unanswered one and what atlassian needs of a person", lines)
 	}
 }
 

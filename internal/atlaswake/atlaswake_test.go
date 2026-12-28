@@ -378,7 +378,8 @@ func TestAWakeSaysNothingOutsideTheClosedWords(t *testing.T) {
 			"as its writer", one)
 	}
 	prompt := Prompt{}.Build(one.Inbound, nil)
-	for _, want := range []string{checkout.String(), "(service)", "`alerting`", "`contested`", toolname.AtlasGet} {
+	for _, want := range []string{checkout.String(), "(service)", "`alerting`", "`contested`", toolname.AtlasGet,
+		"A person settles a disagreement between sources", "choose no side"} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("the prompt lacks %q:\n%s", want, prompt)
 		}

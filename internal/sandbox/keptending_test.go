@@ -3,6 +3,7 @@ package sandbox
 import (
 	"context"
 	"errors"
+	"math"
 	"slices"
 	"testing"
 	"time"
@@ -34,9 +35,9 @@ func (s *watchedStore) RunsNow(ctx context.Context) (coord.StoreNow[coord.InRuns
 	return s.PendingStore.RunsNow(ctx)
 }
 
-// A TAKEN BOX ITS TAKER LEFT IS RELEASED BY THE WATCH: a record naming a taker
-// whose row is gone, or names another box, holds its box and the budget for
-// nobody, so both go. It stays while the taker's launch is under way or its row
+// A TAKEN BOX ITS TAKER LEFT IS RELEASED BY THE WATCH once a job of the taker ran in
+// it: a record naming a taker whose row is gone, or names another box, holds its box
+// and the budget for nobody, so both go. It stays while the taker's launch is under way or its row
 // names the box, where its row cannot be read, and where the taker kept the box
 // between the watch's two reads.
 //
@@ -75,8 +76,11 @@ func TestATakenBoxItsTakerLeftIsReleasedByTheWatch(t *testing.T) {
 				rig, logbook, provider, store, _, m := keepingNode(t, 32<<30)
 				kept, _ := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"))
 				logbook.endedTurn(t, "t3", "s-t3", "t3's")
-				if lost, err := store.Take(t.Context(), kept.Box, "t2", "t3"); err != nil || lost != "" {
+				if lost, err := store.Take(t.Context(), KeptBox{Box: kept.Box, Turn: "t2"}, "t3", ""); err != nil || lost != "" {
 					t.Fatalf("Take = %q, %v", lost, err)
+				}
+				if err := store.Change(t.Context(), recordedNow(t, store, kept.Box), func(r *KeptBox) { r.Cut = 0 }); err != nil {
+					t.Fatalf("Change: %v", err)
 				}
 				rig.coordinator.pending = &watchedStore{PendingStore: rig.pending,
 					row: func(string) (PendingRun, bool, error) {
@@ -103,11 +107,11 @@ func TestATakenBoxItsTakerLeftIsReleasedByTheWatch(t *testing.T) {
 
 // A BOX IS RECLAIMED ONLY WITH NO RECORD NAMING IT KEPT: a keep whose write
 // failed but landed keeps the box, one that fails and then lands does, and one
-// that never says it landed leaves no record behind the box its ending then
-// reclaims, whose next turn would be told it is gone.
+// that has not said so for as long as an ending asks leaves no record behind the
+// box it then reclaims, whose next turn would be told it is gone.
 //
-// Mutations: reclaim on the first error, and the first two lose their box; leave
-// the record be, and the last keeps one.
+// Mutations: reclaim on the first error, and the first two lose their box, the others
+// before they were asked for that long; leave the record be, and the last keeps one.
 func TestABoxIsReclaimedOnlyWithNoRecordNamingItKept(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -118,15 +122,15 @@ func TestABoxIsReclaimedOnlyWithNoRecordNamingItKept(t *testing.T) {
 	}{
 		"its answer lost":                {landed: true, fails: keptTries, kept: true},
 		"written at a later try":         {fails: keptTries - 1, kept: true},
-		"never written":                  {fails: keptTries},
-		"landed, and the records unread": {landed: true, fails: keptTries, unread: true},
+		"never written":                  {fails: math.MaxInt},
+		"landed, and the records unread": {landed: true, fails: math.MaxInt, unread: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			inBubble(t, func(t *testing.T) {
-				rig, logbook, _, store, _, m := keepingNode(t, 32<<30)
+				rig, logbook, provider, store, _, m := keepingNode(t, 32<<30)
 				launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
-				run := settled(rig, "t2")
+				run := decideSettled(t, rig, "t2", CaptureLanded)
 				left := tc.fails
 				store.failKeep = func() (bool, error) {
 					if left == 0 {
@@ -138,8 +142,15 @@ func TestABoxIsReclaimedOnlyWithNoRecordNamingItKept(t *testing.T) {
 					}
 					return tc.landed, errors.New("no answer")
 				}
-				if kept := rig.coordinator.keepBox(t.Context(), run); kept != tc.kept {
-					t.Errorf("the ending kept the box: %v, want %v", kept, tc.kept)
+				endUnanswered(t, rig, run)
+				killed := func() bool { return slices.Contains(provider.KilledIDs(), run.SandboxID) }
+				if killed() {
+					t.Error("the box went at the first write that got no answer")
+				}
+				rig.now = rig.now.Add(keepUnlookedFor)
+				rig.fireRetries()
+				if killed() == tc.kept || !rig.gone("t2") {
+					t.Errorf("the box is killed %v, its ending finished %v; want it kept: %v", killed(), rig.gone("t2"), tc.kept)
 				}
 				if r, held := store.record(run.SandboxID); held != tc.kept {
 					t.Errorf("the box's record is %+v (%v), want one: %v", r, held, tc.kept)
@@ -163,7 +174,7 @@ func TestATurnWhoseBoxALaterOneKeptIsToldItWasTaken(t *testing.T) {
 		rig, logbook, provider, store, meter, m := keepingNode(t, 32<<30)
 		launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
 		first := settled(rig, "t2")
-		if !rig.coordinator.keepBox(t.Context(), first) {
+		if !keeps(t, rig.coordinator, first) {
 			t.Fatal("t2's box was not kept")
 		}
 		finish(t, rig, "t2")
@@ -174,7 +185,7 @@ func TestATurnWhoseBoxALaterOneKeptIsToldItWasTaken(t *testing.T) {
 			t.Fatalf("t3's keep recorded %+v, want t2's box, left before by t2", kept)
 		}
 
-		if !rig.coordinator.keepBox(t.Context(), first) {
+		if !keeps(t, rig.coordinator, first) {
 			t.Error("t2's ending, finished again, would reclaim the box t3 keeps")
 		}
 		if r, _ := store.record(kept.Box); r.Turn != "t3" || !r.waiting() {
@@ -219,11 +230,21 @@ func TestABoxsPastIsBoundedToItsNewestTurns(t *testing.T) {
 func decideSettled(t *testing.T, rig *coordRig, turnID string, state CaptureState) PendingRun {
 	t.Helper()
 	rig.suspend(turnID)
+	return settle(t, rig, turnID, state)
+}
+
+// settle is [decideSettled] of a run that suspended already.
+func settle(t *testing.T, rig *coordRig, turnID string, state CaptureState) PendingRun {
+	t.Helper()
 	run := rig.get(turnID)
 	if stamped, err := rig.pending.StampCapture(t.Context(), turnID,
 		SessionCapture{LaunchSeq: run.LaunchSeq, CaptureSeq: 1, Launch: run.LaunchID,
 			State: state, Final: true}); err != nil || !stamped {
 		t.Fatalf("StampCapture = %v, %v", stamped, err)
+	}
+	if marked, err := rig.pending.MarkHarnessEnd(t.Context(), turnID, run.LaunchID,
+		EndRead{End: HarnessEndOwnRun}); err != nil || !marked { // as the read that collected its job does
+		t.Fatalf("MarkHarnessEnd = %v, %v", marked, err)
 	}
 	if _, _, err := rig.pending.DecideEnding(t.Context(), turnID, Decision{
 		License: License{WhileIn: Active, Launch: EveryLaunch}, Reclaim: true}); err != nil {
@@ -300,7 +321,7 @@ func TestASealedBoxIsNeverBothTakenAndRestored(t *testing.T) {
 		named := false
 		sealed.naming = func() {
 			named = true
-			if lost, err := store.Take(t.Context(), kept.Box, "t2", "t9"); err != nil || lost != executorkeep.BoxEvicted {
+			if lost, err := store.Take(t.Context(), KeptBox{Box: kept.Box, Turn: "t2"}, "t9", ""); err != nil || lost != executorkeep.BoxEvicted {
 				t.Errorf("a take as the archive is named = %q, %v; want the box evicted", lost, err)
 			}
 		}
@@ -471,14 +492,13 @@ func TestATurnsEndWaitsForItsRowToSayItsBoxIsDoneWith(t *testing.T) {
 	}
 }
 
-// A BOX WHOSE RECORDS CANNOT BE READ IS RECLAIMED AT ITS ENDING: no turn has it
-// before its row says it is done with, and the sweep reclaims nothing on such
-// records, so one left to it would stay up, its memory uncounted. A record an
-// attempt cut before the mark left goes with it, or the next turn would be sent
-// to a box that is gone.
+// A BOX WHOSE RECORDS STAY UNREADABLE IS RECLAIMED BY ITS ENDING, once they were asked
+// for as long as a cell that is away: no turn has it before its row says it is done with,
+// and the sweep reclaims nothing on such records, so one left to it would stay up, its
+// memory uncounted. A record an attempt cut before the mark left goes with it, or the next
+// turn would be sent to a box that is gone.
 //
-// Mutations: leave the box on a read error, and every ending while one record is
-// unreadable leaves its box running; leave its record, and it names a box gone.
+// Mutations: ask for ever, and the box stays; leave its record, and it names a box gone.
 func TestABoxWhoseRecordsCannotBeReadIsReclaimedAtItsEnding(t *testing.T) {
 	t.Parallel()
 	inBubble(t, func(t *testing.T) {
@@ -490,8 +510,13 @@ func TestABoxWhoseRecordsCannotBeReadIsReclaimedAtItsEnding(t *testing.T) {
 			t.Fatalf("Keep: %v", err)
 		}
 		store.listErr = errors.New("input/output error")
-		if err := rig.coordinator.finishEnding(t.Context(), run, rigLease, true, true); err != nil || !rig.gone("t2") {
-			t.Fatalf("the ending = %v, want its row deleted", err)
+		endUnanswered(t, rig, run)
+		if slices.Contains(provider.KilledIDs(), run.SandboxID) {
+			t.Fatal("the box went at the first read that got no answer")
+		}
+		rig.now = rig.now.Add(keepUnlookedFor)
+		if rig.fireRetries(); !rig.gone("t2") {
+			t.Fatal("the ending is not finished once its records were asked for long enough")
 		}
 		if r, ok := store.record(run.SandboxID); ok {
 			t.Errorf("the reclaimed box is still recorded kept: %+v", r)

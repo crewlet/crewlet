@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -101,20 +102,21 @@ type Spec struct {
 	// the source is the grant, and the token it holds now is not part of
 	// what the server was started from.
 	Bearer BearerSource
-	// Signer, for an HTTP server that authenticates each request by its
-	// content (AWS's Signature Version 4), prepares and signs every request
-	// sent to the configured origin, with a credential that never leaves the
-	// engine; nil for every other server. COMPARED BY IDENTITY, as Bearer is.
-	Signer RequestSigner
-}
 
-// RequestSigner signs each request to a server that authenticates a request by
-// its content rather than by a token it carries. Sign answers the body to send,
-// which it may add to before signing (AWS's MCP Server reads the Region from
-// each message's metadata), with req's headers signed in place. An error is the
-// request's: nothing is sent.
-type RequestSigner interface {
-	Sign(ctx context.Context, req *http.Request, body []byte) ([]byte, error)
+	// Through, for an HTTP server an installed app names, sends every request
+	// in place of the engine's own transport: it signs each as the agent, and
+	// keeps to the addresses the app declared. Nil for every other server.
+	// COMPARED WITH ==, so it is a comparable value that differs once what it
+	// signs with does.
+	Through http.RoundTripper
+	// Connection, for such a server, is the connection its tools are filed under
+	// and named by wherever a model or a person reads of them: the app's own
+	// name for the server is nobody's to know. No level was decided on its
+	// tools one by one, so none waits for a review ([Tool.Unreviewed]).
+	Connection string
+	// Place is where the server stands among those of its connection: the
+	// lowest keeps a tool name that two of them serve.
+	Place int
 }
 
 // BearerSource answers the access token an HTTP server signed in to with OAuth
@@ -178,11 +180,11 @@ func (s Spec) requestTimeout() time.Duration {
 // comparison would read the token it holds now, which renews on its own and
 // is not what the server was started from, while a new grant is a new source.
 func (s Spec) equal(other Spec) bool {
-	if s.Bearer != other.Bearer || s.Signer != other.Signer {
+	if s.Bearer != other.Bearer || s.Through != other.Through {
 		return false
 	}
 	s.Bearer, other.Bearer = nil, nil
-	s.Signer, other.Signer = nil, nil
+	s.Through, other.Through = nil, nil
 	return reflect.DeepEqual(s, other)
 }
 
@@ -205,9 +207,9 @@ func (s Spec) validate() error {
 	return nil
 }
 
-// Server is the bare server name this instance serves, with any per-role
-// suffix stripped.
-func (s Spec) Server() string { return ServerName(s.Name) }
+// Server is the name this instance's tools are filed under: its connection's,
+// or the bare server name, any per-role suffix stripped.
+func (s Spec) Server() string { return cmp.Or(s.Connection, ServerName(s.Name)) }
 
 // sameProcess reports whether two specs run the same process: equal in every
 // field but the filing ones (ToolPrefix, Levels, AnnotationOverrides), which

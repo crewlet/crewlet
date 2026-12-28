@@ -92,6 +92,10 @@ func widestCredentials(t *testing.T, sealer *iamdomain.Sealer, person string) []
 	// parameters, a sixteen-byte salt and a thirty-two-byte digest.
 	phc := "$argon2id$v=19$m=65536,t=3,p=1$" + strings.Repeat("s", 22) + "$" +
 		strings.Repeat("h", 43)
+	digest, err := sealer.SealCredential(person, id(0), iamdomain.FieldPassword, phc)
+	if err != nil {
+		t.Fatalf("seal a password: %v", err)
+	}
 	seed, err := sealer.SealCredential(person, id(1), iamdomain.FieldTOTP,
 		strings.Repeat("A", 32))
 	if err != nil {
@@ -104,7 +108,7 @@ func widestCredentials(t *testing.T, sealer *iamdomain.Sealer, person string) []
 	rawVerifiers, _ := json.Marshal(verifiers)
 	out := []iamdomain.Credential{
 		{V: iamdomain.DocumentVersion, ID: id(0), Method: iamdomain.MethodPassword,
-			Verifier: phc, RevokedAt: at},
+			Verifier: digest, RevokedAt: at},
 		{V: iamdomain.DocumentVersion, ID: id(1), Method: iamdomain.MethodTOTP,
 			Verifier: seed, RevokedAt: at,
 			Extra: map[string]json.RawMessage{"last_step": json.RawMessage("99999999999")}},

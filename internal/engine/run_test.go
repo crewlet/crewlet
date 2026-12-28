@@ -278,9 +278,6 @@ func TestTheDispatcherIsWiredFromTheEngine(t *testing.T) {
 	if d.Pause == nil {
 		t.Error("Pause unwired")
 	}
-	if d.NoteDeferred == nil {
-		t.Error("NoteDeferred unwired: a deferred seat never resumes consuming")
-	}
 	if d.Completions == nil {
 		t.Error("the completion ledger was not wired to the fleet")
 	}

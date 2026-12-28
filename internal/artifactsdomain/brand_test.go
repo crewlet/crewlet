@@ -368,13 +368,19 @@ func (n *node) lastBrandRecord(op artifactsdomain.OpKind) []byte {
 	return nil
 }
 
-// brandFileRows is every artifact_brand_files row n holds, read by the walk
-// the audit and the backup share and spelled as it spells them.
+// brandFileRows is every artifact_brand_files row n holds.
 func (n *node) brandFileRows() map[string]objstore.Object {
 	n.t.Helper()
-	query, err := artifactsdomain.BrandFileReferences.ReferencesAfter(100)
+	return n.references(artifactsdomain.BrandFileReferences)
+}
+
+// references is every row of a declared table n holds, read by the walk the
+// audit and the backup share and spelled as it spells them.
+func (n *node) references(table objstore.ReferenceTable) map[string]objstore.Object {
+	n.t.Helper()
+	query, err := table.ReferencesAfter(100)
 	if err != nil {
-		n.t.Fatalf("the brand files' walk: %v", err)
+		n.t.Fatalf("the walk of %s: %v", table.Table, err)
 	}
 	out := map[string]objstore.Object{}
 	err = n.db.Read(n.t.Context(), func(tx *sql.Tx) error {
@@ -383,13 +389,13 @@ func (n *node) brandFileRows() map[string]objstore.Object {
 			return err
 		}
 		defer rows.Close()
-		return artifactsdomain.BrandFileReferences.ScanReferences(rows, func(obj objstore.Object, namedBy string) error {
+		return table.ScanReferences(rows, func(obj objstore.Object, namedBy string) error {
 			out[namedBy] = obj
 			return nil
 		})
 	})
 	if err != nil {
-		n.t.Fatalf("walk the brand files: %v", err)
+		n.t.Fatalf("walk %s: %v", table.Table, err)
 	}
 	return out
 }

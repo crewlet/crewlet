@@ -68,11 +68,13 @@ type CaptureStampRecords interface {
 }
 
 // NodeRecords is what the positions register holds of every node: its position
-// row, its capture stamp record and its retirement, each with the instant the
-// store took it. READ TOGETHER, in one listing: who may read a record turns on
-// all three, and a listing costs a round trip however few keys it answers.
+// row, its clock row, its capture stamp record and its retirement, each with the
+// instant the store took it. READ TOGETHER, in one listing: who may read a record
+// and when a node last ran turn on several of them, two listings may be answered
+// by replicas that stand apart, and one costs a round trip however few keys it answers.
 type NodeRecords struct {
 	Positions     []NodePositions
+	Clocks        []NodeClock
 	CaptureStamps []CaptureStampRecord
 	Retirements   []NodeRetirement
 }

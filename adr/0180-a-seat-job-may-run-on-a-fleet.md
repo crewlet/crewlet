@@ -9,6 +9,7 @@
   - `internal/config.TestAPinnedSeatIsUnchangedByFleets`
   - `internal/api/configapi.TestDefaultFleetCannotBeDeletedOrRenamed`
   - `internal/api/configapi.TestDefaultFleetIsWrittenOnlyOnceChanged`
+  - `internal/config.TestAFleetWithNoModelIsNoCheckOfEmail`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -36,3 +37,7 @@ The class was read off the model id: `opus`, `sonnet`, `haiku` or `codex` anywhe
 **A fleet's members share a harness and nothing else.** That much is needed: a session is continued only by the harness that wrote it, so any member can take up any seat's work. Which models they run is the choice of whoever lists them, who sees each one's model where it is picked.
 
 **Nobody's work changes model unasked** still holds, wherever the dashboard would do the choosing: a model added to the company joins the default fleet by itself only where that fleet is empty or runs that very model, and deleting a fleet offers first what runs its own models.
+
+## Amendment: email is not on while a check of it has no model
+
+A seat job or helper on an empty fleet waits, and is warned of. The two checks of agents' email are helpers too ([ADR-3915](3915-agents-email-runs-inside-the-engine-and-no-person-stands-in-between.md)), and an email goes no further without their answer, so with one of them on an empty fleet nothing would come in or go out. **A document that turns email on so, or takes the last member out of such a fleet while email is on, is refused.** While email is off, a check waits like any other helper.

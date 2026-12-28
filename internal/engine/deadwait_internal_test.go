@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/codehost"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/pickup"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/workkey"
@@ -27,9 +27,8 @@ const (
 
 // openPull is a pull request open at head, opened by the waiting seat's app,
 // that nothing moves.
-func openPull(head string) github.PullMovers {
-	return github.PullMovers{State: "open", Head: head, Author: "acme-ceo[bot]",
-		Requested: []string{}, Reviewed: []string{}}
+func openPull(head string) codehost.Facts {
+	return codehost.Facts{State: codehost.Open, Head: head, Author: "acme-ceo[bot]"}
 }
 
 // waitingTask files one task held by ceo in status, waiting on settledPull,
@@ -56,13 +55,12 @@ func waitingTask(t *testing.T, e *Engine, status worklet.Status) string {
 	return id
 }
 
-// deadWaitNode is a running node on GitHub whose ceo seat holds one task in
+// deadWaitNode is a running node of a company with a code host whose ceo seat holds one task in
 // status waiting on settledPull, the host and the held merge asks stubbed.
 func deadWaitNode(t *testing.T, status worklet.Status) (*Engine, string) {
 	t.Helper()
 	e, _ := aRunningNodeOf(t, nativeCleanupCompany)
-	e.githubPulls.wire(&github.SeatLookup{Opts: github.SeatAppOptions{WebBase: "https://github.com"}},
-		[]string{"acme"})
+	stubPulls(e, nil)
 	return e, waitingTask(t, e, status)
 }
 
@@ -194,7 +192,7 @@ func pickupOf(t *testing.T, ev *events.Event) types.WorkPickup {
 func TestAWaitOnAPullRequestNothingMovesIsHandedBackOncePerHead(t *testing.T) {
 	t.Parallel()
 	e, id := deadWaitNode(t, worklet.StatusInProgress)
-	stubPulls(e, map[string]pullRead{settledPull: {m: openPull(headA)}})
+	stubPulls(e, map[string]pullRead{settledPull: {f: openPull(headA)}})
 	f := &pickupFleet{worked: map[string]time.Time{}, claims: map[string]time.Time{}}
 	start := time.Now()
 
@@ -233,7 +231,7 @@ func TestAWaitOnAPullRequestNothingMovesIsHandedBackOncePerHead(t *testing.T) {
 	}
 
 	// A NEW HEAD THAT NOTHING MOVES EITHER: handed back once more.
-	stubPulls(e, map[string]pullRead{settledPull: {m: openPull(headB)}})
+	stubPulls(e, map[string]pullRead{settledPull: {f: openPull(headB)}})
 	poll(t, e, later.Add(time.Minute))
 	out = handOut(e, f, later.Add(time.Minute))
 	if !out.Woken || len(f.got) != 2 || pickupOf(t, f.got[1]).DeadWaits[0].Head != headB {
@@ -244,8 +242,8 @@ func TestAWaitOnAPullRequestNothingMovesIsHandedBackOncePerHead(t *testing.T) {
 	// SOMEBODY IS ASKED TO REVIEW IT: the wait is alive, and the item blocked again.
 	f.turnOn(later.Add(time.Minute))
 	moving := openPull(headB)
-	moving.Requested = []string{"reviewer"}
-	stubPulls(e, map[string]pullRead{settledPull: {m: moving}})
+	moving.WaitsFor = []string{"reviewer"}
+	stubPulls(e, map[string]pullRead{settledPull: {f: moving}})
 	poll(t, e, later.Add(2*time.Minute))
 	if _, dead := deadWaitOf(t, e, id); dead {
 		t.Error("a pull request somebody was asked to review still reads as a dead wait")
@@ -260,12 +258,12 @@ func TestAWaitOnAPullRequestNothingMovesIsHandedBackOncePerHead(t *testing.T) {
 func TestAWaitSomebodyMovesIsLeftAlone(t *testing.T) {
 	t.Parallel()
 	requested, reviewed, armed := openPull(headA), openPull(headA), openPull(headA)
-	requested.Requested = []string{"team:web"}
+	requested.WaitsFor = []string{"team:web"}
 	reviewed.Reviewed = []string{"reviewer"}
-	armed.AutoMerge = true
+	armed.MergesItself = true
 	for _, tc := range []struct {
 		name  string
-		m     github.PullMovers
+		f     codehost.Facts
 		asked bool
 	}{
 		{"a reviewer asked", requested, false},
@@ -279,7 +277,7 @@ func TestAWaitSomebodyMovesIsLeftAlone(t *testing.T) {
 			e.changePoll.asked = func(context.Context) (map[string]bool, error) {
 				return map[string]bool{settledPull: tc.asked}, nil
 			}
-			stubPulls(e, map[string]pullRead{settledPull: {m: tc.m}})
+			stubPulls(e, map[string]pullRead{settledPull: {f: tc.f}})
 			at := time.Now().Add(deadWaitGrace + time.Minute)
 			poll(t, e, at)
 			if d, dead := deadWaitOf(t, e, id); dead {
@@ -303,7 +301,7 @@ func TestAnItemSomebodyMovesIsNotHandedBack(t *testing.T) {
 		e, id := deadWaitNode(t, worklet.StatusInReview)
 		// THE ITEM WAS FILED IN REVIEW BY NOBODY BUT THE ENGINE, so ceo holds a
 		// review somebody else asked for: it is the reviewer.
-		stubPulls(e, map[string]pullRead{settledPull: {m: openPull(headA)}})
+		stubPulls(e, map[string]pullRead{settledPull: {f: openPull(headA)}})
 		at := time.Now().Add(deadWaitGrace + time.Minute)
 		poll(t, e, at)
 		if _, dead := deadWaitOf(t, e, id); !dead {
@@ -318,7 +316,7 @@ func TestAnItemSomebodyMovesIsNotHandedBack(t *testing.T) {
 		t.Parallel()
 		e, id := deadWaitNode(t, worklet.StatusInProgress)
 		askOn(t, e, id)
-		stubPulls(e, map[string]pullRead{settledPull: {m: openPull(headA)}})
+		stubPulls(e, map[string]pullRead{settledPull: {f: openPull(headA)}})
 		at := time.Now().Add(deadWaitGrace + time.Minute)
 		poll(t, e, at)
 		f := &pickupFleet{worked: map[string]time.Time{}, claims: map[string]time.Time{}}
@@ -338,10 +336,9 @@ func TestAWaitTheEngineCannotReadWakesNobody(t *testing.T) {
 		read  pullRead
 		asked error
 	}{
-		{"the host refuses the pull request", pullRead{err: &github.APIError{Status: 404}}, nil},
-		{"the host refuses its reviews", pullRead{err: fmt.Errorf("github: read the reviews: %w",
-			&github.APIError{Status: 403})}, nil},
-		{"the held merge asks are unread", pullRead{m: openPull(headA)}, errors.New("the store did not answer")},
+		{"the host refuses the pull request", pullRead{err: errNotShown}, nil},
+		{"the host refuses its reviews", pullRead{err: fmt.Errorf("code: read the reviews: %w", errNotShown)}, nil},
+		{"the held merge asks are unread", pullRead{f: openPull(headA)}, errors.New("the store did not answer")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -364,7 +361,7 @@ func TestAWaitTheEngineCannotReadWakesNobody(t *testing.T) {
 
 	// RECORDED, THEN UNREAD: the record stands and its head is handed once.
 	e, id := deadWaitNode(t, worklet.StatusInProgress)
-	stubPulls(e, map[string]pullRead{settledPull: {m: openPull(headA)}})
+	stubPulls(e, map[string]pullRead{settledPull: {f: openPull(headA)}})
 	at := time.Now().Add(deadWaitGrace + time.Minute)
 	poll(t, e, at)
 	f := &pickupFleet{worked: map[string]time.Time{}, claims: map[string]time.Time{}}
@@ -372,7 +369,7 @@ func TestAWaitTheEngineCannotReadWakesNobody(t *testing.T) {
 		t.Fatalf("a dead wait was not handed back: %+v", out)
 	}
 	f.turnOn(at)
-	stubPulls(e, map[string]pullRead{settledPull: {err: &github.APIError{Status: 502}}})
+	stubPulls(e, map[string]pullRead{settledPull: {err: errors.New("code: 502: bad gateway")}})
 	poll(t, e, at.Add(time.Hour))
 	if d, dead := deadWaitOf(t, e, id); !dead || d.Head != headA {
 		t.Errorf("an unread pass changed the record to %+v (dead %v), want it left at %s", d, dead, headA)

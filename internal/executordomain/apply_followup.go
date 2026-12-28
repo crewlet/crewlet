@@ -217,9 +217,15 @@ func applyFollowUpSet(ctx context.Context, tx *sql.Tx, c applyContext, p FollowU
 	// AN ID IN ITS ONE SPELLING, as a turn's is ([canonicalTurn]), so one
 	// follow-up is never two rows; AND WHOM IT WORKS FOR, always
 	// ([carriesItsRequester]).
-	if !present(p.Handle) || !present(p.Turn) || p.Task == "" || p.Next.IsZero() || p.Until.IsZero() ||
-		!canonicalTurn(p.ID) || !carriesItsRequester(p.WorkingFor) {
-		return 0, nil
+	switch {
+	case !present(p.Turn):
+		return c.refused(p.Handle, "", "the follow-up names no turn that set it")
+	case !canonicalTurn(p.ID):
+		return c.refused(p.Handle, p.Turn, "the follow-up's id is not a UUID in its one spelling")
+	case p.Task == "" || p.Next.IsZero() || p.Until.IsZero():
+		return c.refused(p.Handle, p.Turn, "the follow-up names no task, no next or no until")
+	case !carriesItsRequester(p.WorkingFor):
+		return c.refused(p.Handle, p.Turn, "the follow-up's working_for is not whom one may be kept for")
 	}
 	encoded, err := json.Marshal(p.WorkingFor)
 	if err != nil {
@@ -257,8 +263,8 @@ func workingForSeat(w *types.WorkingFor) string {
 // applyFollowUpCancel takes one follow-up off; one already gone writes
 // nothing.
 func applyFollowUpCancel(ctx context.Context, tx *sql.Tx, c applyContext, p FollowUpCancel) (int, error) {
-	if !present(p.Handle) || !present(p.ID) {
-		return 0, nil
+	if !present(p.ID) {
+		return c.refused(p.Handle, "", "it names no follow-up")
 	}
 	res, err := tx.ExecContext(ctx, dropFollowUpStatement, p.Handle, p.ID)
 	if err != nil {
@@ -271,8 +277,8 @@ func applyFollowUpCancel(ctx context.Context, tx *sql.Tx, c applyContext, p Foll
 // follow-up goes, a recurrence moves to its next fire. A fire already
 // recorded, or of a follow-up gone, writes nothing.
 func applyFollowUpFired(ctx context.Context, tx *sql.Tx, c applyContext, p FollowUpFired) (int, error) {
-	if !present(p.Handle) || !present(p.ID) || p.Fire.IsZero() {
-		return 0, nil
+	if !present(p.ID) || p.Fire.IsZero() {
+		return c.refused(p.Handle, "", "it names no follow-up, or no fire of it")
 	}
 	fire := store.EncodeTime(p.Fire)
 	var (

@@ -2,6 +2,7 @@ package api
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
@@ -62,6 +63,10 @@ type GateDomainAnswer struct {
 	// at the log's origin, and the gesture may never have reached the log.
 	Position *statelog.Position `json:"position,omitempty"`
 
+	// GivesUp says what the evicted node had read of this log that the log
+	// doesn't hold, which its eviction gives up. Absent where there is none.
+	GivesUp string `json:"gives_up,omitempty"`
+
 	// Error is why the log gave no outcome, and Reason the refusal's name
 	// in the vocabulary every write refusal uses, so a caller can tell
 	// `log_full` from `evicted` without reading the sentence. Reason is
@@ -104,6 +109,10 @@ func RenderGate(evict bool, result engine.GateResult) GateAnswer {
 				position := d.Position
 				entry.Position = &position
 			}
+		}
+		if d.GivesUp != nil {
+			entry.GivesUp = fmt.Sprintf("%s had read %s up to %s, and the log doesn't hold that. What "+
+				"it alone had read there is given up with it", result.Node, d.Stream, d.GivesUp)
 		}
 		// WHAT TO DO ABOUT A LOG THE GESTURE DID NOT FINISH, or one whose
 		// record waits on a reanchor here — the engine's one judgement, so
@@ -196,7 +205,7 @@ func RenderGateRefusal(node, opID string, err error) (GateRefusal, bool) {
 		// condition rather than the target's — so a 503 carrying the way
 		// past it, not a 500 an operator reads as an engine bug. The
 		// Retry-After is the UNDECIDED scale ([authz.RetryUndecidedSeconds]):
-		// what the caller waits for is one read of the presence leases
+		// what the caller waits for is one read of where the node is
 		// coming back, a store blip rather than an outage.
 		remedy := unjudged.Remedy()
 		return GateRefusal{Status: http.StatusServiceUnavailable,
@@ -241,8 +250,8 @@ func RenderGateRefusal(node, opID string, err error) (GateRefusal, bool) {
 				"floor_generation": readmission.Bound.Generation,
 			}}, true
 	case errors.As(err, &eviction):
-		// A NODE STILL RENEWING ITS PRESENCE LEASE is still reaching the
-		// fleet, and nothing was written anywhere.
+		// A NODE THAT STILL RUNS OR COMES BACK, and nothing was written
+		// anywhere.
 		remedy := eviction.Remedy()
 		return GateRefusal{Status: http.StatusConflict,
 			Code: httpjson.CodeEvictionRefused, Fields: httpjson.Detail{

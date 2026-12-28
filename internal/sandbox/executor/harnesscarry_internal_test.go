@@ -164,7 +164,7 @@ func TestTheSeatsMemoryIsRestoredAndATakeHandsBackWhatTheRunChanged(t *testing.T
 // A FILE THE LAUNCH DELIVERED INTO A SCOPE IS NEVER THE SEAT'S: the restore
 // leaves it as delivered, over a stored file of the same path, and a take
 // skips it unchanged and names it changed. A launch carrying no memory
-// empties nothing, records no restore, and its take is nothing.
+// empties nothing, records that it restored nothing, and its take is nothing.
 //
 // Mutations, each red: list the scope after the restore (the stored files
 // read as delivered); write the stored copy over a delivered file; take a
@@ -204,14 +204,16 @@ func TestWhatALaunchDeliversIntoTheMemoryIsNeverTheSeats(t *testing.T) {
 		t.Errorf("the changed delivered file is left out as %q, want %q", why, executorkeep.LeftDelivered)
 	}
 
-	// NO MEMORY CARRIED: the scope stays as it is and nothing is recorded.
+	// NO MEMORY CARRIED: the scope stays as it is, and the record holds what the setup
+	// left alone, for the jobs after it.
 	r2, box2, dir2 := memoryBox(t)
 	put(t, dir2, "kept.md", "the box's own\n")
 	if _, err = r2.clearMemory(ctx, box2, PathsFor(box2), sandbox.RunRequest{}, ""); err != nil {
 		t.Fatal(err)
 	}
-	if digest, err := r2.restoreMemory(ctx, box2, PathsFor(box2), sandbox.RunRequest{Memory: nil}, noSetup); err != nil || digest != "" {
-		t.Fatalf("a launch carrying no memory restored %q, %v", digest, err)
+	if digest, err := r2.restoreMemory(ctx, box2, PathsFor(box2), sandbox.RunRequest{Memory: nil}, noSetup); err != nil || digest == "" ||
+		!readLaunchRecord(t, box2).Unread {
+		t.Fatalf("a launch carrying no memory recorded %q, %v, want a record of nothing restored", digest, err)
 	}
 	if _, err = os.Stat(filepath.Join(dir2, "kept.md")); err != nil {
 		t.Errorf("a launch carrying no memory emptied the scope: %v", err)
@@ -798,18 +800,14 @@ func TestAFileScopeIsOneFileAtEverySite(t *testing.T) {
 	target := filepath.Join(linkPaths.Home, "target.json")
 	put(t, linkPaths.Home, "target.json", "THE-TARGET\n")
 	at := filepath.Join(linkPaths.Home, qwenUserMeta)
-	if err = os.MkdirAll(filepath.Dir(at), 0o755); err != nil {
+	first := launchMemory(t, r, linkBox, req.Memory, sandbox.MemorySetup{Made: true})
+	if err = os.Remove(at); err != nil {
 		t.Fatal(err)
 	}
-	if err = os.Symlink(target, at); err != nil {
+	if err = os.Symlink(target, at); err != nil { // the run's, no link of the setup's
 		t.Fatal(err)
 	}
-	if setup, err = r.clearMemory(ctx, linkBox, linkPaths, req, ""); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = r.restoreMemory(ctx, linkBox, linkPaths, req, setup); err != nil {
-		t.Fatal(err)
-	}
+	launchMemory(t, r, linkBox, req.Memory, sandbox.MemorySetup{From: first})
 	if fi, err := os.Lstat(at); err != nil || !fi.Mode().IsRegular() {
 		t.Errorf("the file scope's path after the restore is %v (%v), want the seat's regular file", fi, err)
 	}
@@ -845,7 +843,7 @@ func TestAFileScopeIsOneFileAtEverySite(t *testing.T) {
 	if err = os.Symlink(filepath.Join(plainPaths.Home, "target.json"), at); err != nil {
 		t.Fatal(err)
 	}
-	if take, err = r.takeRow(ctx, plainBox, nil, nil, true, row, nil); err != nil {
+	if take, err = r.takeRow(ctx, plainBox, nil, nil, true, row, nil, ""); err != nil {
 		t.Fatal(err)
 	}
 	if why := leftByPath(take)["state/link.json"]; why != executorkeep.LeftBadPath || len(take.Changes) != 0 {

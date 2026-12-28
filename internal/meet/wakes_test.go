@@ -22,9 +22,10 @@ func TestAMeetsWakeCarriesTheWorkItsRecordHolds(t *testing.T) {
 	m.Basis = types.BasisCalledBy
 	m.WorkItem = &types.WorkItem{Backend: types.WorkWorklet, ID: "t-1", Key: "ENG-1"}
 	m.WorkingFor = &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ceo"}
-	msg := m.Message(1, "lead", "turn-1", []string{"eng"}, "the key is "+token, true, false)
+	msg := m.Message(1, "lead", "turn-1", []string{"eng"}, "the key is "+token, true, types.MeetKindOutcome)
 	if msg.MeetID != m.ID || msg.Seq != 1 || msg.From != "lead" || msg.FromTurn != "turn-1" ||
-		!slices.Equal(msg.To, []string{"eng"}) || msg.Text != "the key is "+token || !msg.AsksAnswer || msg.Closing {
+		!slices.Equal(msg.To, []string{"eng"}) || msg.Text != "the key is "+token || !msg.AsksAnswer ||
+		msg.Kind != types.MeetKindOutcome {
 		t.Errorf("the wake is %+v, want lead's first message to eng as written", msg)
 	}
 	if msg.Conversation != m.Conversation || msg.WorkItem == nil || msg.WorkItem.Key != "ENG-1" ||

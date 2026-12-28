@@ -16,7 +16,6 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
-	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/tools"
 	"github.com/crewlet/crewlet/internal/words"
@@ -120,9 +119,9 @@ type WorkDeps struct {
 	// recognises none.
 	ArtifactLink func(artifacts.ID) string
 
-	// ChangeRef is a pull request's tracker name, where raw is one under the
-	// company's GitHub owners, or why one on its host is refused; both empty, or
-	// nil, and raw names an item.
+	// ChangeRef is the name a change on the company's code host is tracked under,
+	// where raw is its address, or why it can't be; both empty, or nil, and raw
+	// names an item.
 	ChangeRef func(raw string) (ref, refused string)
 
 	// Authorize decides the checks a tool can only take AFTER a read, and the
@@ -187,6 +186,11 @@ type WorkDeps struct {
 	// unusable); other authority is resolved per call.
 	ProjectWriter func(actor Actor) ProjectWriter
 
+	// AskCrewlet reports whether the company runs Ask Crewlet now, so the words
+	// about a change only an administrator makes may send a person to it. Read
+	// as a tool is offered, for Seats' reason below; nil names it to nobody.
+	AskCrewlet func() bool
+
 	// Files reads a project's files, FileWriter writes them for one actor, and
 	// Objects stores their bytes. All three or no file tool: a file is a row
 	// naming an object, and one half could only record content it cannot store,
@@ -210,14 +214,8 @@ type WorkDeps struct {
 	// a captured roster would go stale.
 	Seats func() []colleague.Seat
 
-	// FleetSeat is an agent seat as the fleet's active revision holds it, which
-	// an answer choosing a grant is checked against (ADR-0118). Nil refuses every
-	// grant choice.
-	FleetSeat func(ctx context.Context, handle string) (*org.Role, error)
-
-	// Grants is the engine's half of an agent's request for one integration
-	// permission and its answer. Nil omits request_access's integration form and
-	// refuses every answer choosing such a grant.
+	// Grants is the engine's half of an agent's request for access and of its answer.
+	// Nil refuses every request for one, and every answer choosing a grant.
 	Grants GrantDesk
 
 	// Holders says whose record somebody else's LOGIN names ([iam.OwnerOf]'s

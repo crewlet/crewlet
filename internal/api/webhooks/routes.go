@@ -7,7 +7,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 )
 
-// The six endpoints. Each is the same five steps — read, answer readiness,
+// The endpoints. Each is the same five steps — read, answer readiness,
 // AUTHENTICATE, parse, accept — differing in credential and event name. Written
 // out, not table-driven: what varies is the part worth reading.
 //
@@ -19,184 +19,6 @@ import (
 //
 // Two parse first and must: Slack reads `type` for readiness and the
 // unsigned url_verification handshake, Forge reads `eventType` for readiness.
-
-func (r *Receiver) github(w http.ResponseWriter, req *http.Request) {
-	// PER SEAT WHEN ADDRESSED TO ONE. GitHub delivers to every app
-	// installed on a repository, each delivery carrying its own id, so a
-	// repository five agents work produces five deliveries of one
-	// comment. Those are not duplicates to collapse — they are five
-	// agents being told, which is the point of each holding its own app —
-	// and without the handle nothing downstream can tell them apart from
-	// a redelivery of one.
-	//
-	// Empty for a single app serving a whole organisation, which names no
-	// seat and must still be accepted.
-	handle := req.PathValue("handle")
-
-	raw, ok := r.body(w, req)
-	if !ok {
-		return
-	}
-	event := headerOr(req, "X-GitHub-Event", "unknown")
-	if !r.serving(w, "github", event) {
-		return
-	}
-	v, ok := r.authenticate(w, "github", githubSecret(r.secrets(), handle),
-		req.Header.Get("X-Hub-Signature-256"), raw, signed(verifyGitHub))
-	if !ok {
-		return
-	}
-	body, ok := parseBody(w, raw)
-	if !ok {
-		return
-	}
-	r.accept(w, req, v, delivery{
-		source:  "github",
-		label:   "webhook:" + event,
-		summary: githubSummary(event, body),
-		body:    body,
-		raw:     raw,
-		// GitHub sends a stable per-delivery uuid, and it is the same on
-		// every retry and on a redelivery an operator triggers from the
-		// provider UI. Without it every one of those woke the seat again.
-		key:      req.Header.Get("X-GitHub-Delivery"),
-		remember: true,
-		handle:   handle,
-		headers:  safeHeaders(req.Header),
-	}, statusOK)
-}
-
-// githubSecret is what a delivery to this path could have been signed with.
-//
-// THE SEAT'S OWN APP FIRST: an agent's app has its own signing secret.
-// Checking its deliveries against `integrations.github.webhook_secret` uses a
-// DIFFERENT app's key, or nothing in a company of per-agent apps: every
-// delivery 503s while GitHub's hook page shows the app healthy.
-//
-// THE ORGANIZATION'S OTHERWISE: an organization-wide app pointed at a seat has
-// only the organization's secret.
-//
-// Empty when neither is set: [Receiver.authenticate] answers 503, never
-// "nothing to verify".
-func githubSecret(s Secrets, handle string) string {
-	if handle != "" {
-		if secret := s.GitHubSeat[handle]; secret != "" {
-			return secret
-		}
-	}
-	return s.GitHub
-}
-
-// datadog is the one route whose credential is not a signature.
-//
-// Datadog's Webhooks integration can attach headers, but only with fixed
-// values, so there is no HMAC to check and the shared token IS the
-// authentication. Everything else about the route is identical to its
-// neighbours, deliberately: the same five steps, the same 503 when there is
-// nothing to check against, the same claim before the wake.
-func (r *Receiver) datadog(w http.ResponseWriter, req *http.Request) {
-	raw, ok := r.body(w, req)
-	if !ok {
-		return
-	}
-	event := headerOr(req, "X-Datadog-Event", "monitor")
-	if !r.serving(w, "datadog", event) {
-		return
-	}
-	v, ok := r.authenticate(w, "datadog", r.secrets().Datadog,
-		req.Header.Get("X-Crewlet-Token"), raw, sharedToken)
-	if !ok {
-		return
-	}
-	body, ok := parseBody(w, raw)
-	if !ok {
-		return
-	}
-	r.accept(w, req, v, delivery{
-		source:  "datadog",
-		label:   "webhook:" + event,
-		summary: datadogSummary(body),
-		body:    body,
-		raw:     raw,
-		// Datadog stamps a notification id that survives its own
-		// retries. Without one there is nothing stable to claim on, and
-		// delivering twice beats dropping a firing monitor.
-		//
-		// THROUGH num, which accepts the NUMBER an unquoted `$ID` arrives
-		// as. `str` answered "" for it, so a template an operator wrote
-		// without quotes — the same slip [datadog.str] tolerates for
-		// every other field — silently turned retry suppression off and
-		// woke a seat once per delivery attempt.
-		key:     num(body, "id"),
-		headers: safeHeaders(req.Header),
-	}, statusOK)
-}
-
-func (r *Receiver) gitlab(w http.ResponseWriter, req *http.Request) {
-	raw, ok := r.body(w, req)
-	if !ok {
-		return
-	}
-	event := headerOr(req, "X-Gitlab-Event", "unknown")
-	if !r.serving(w, "gitlab", event) {
-		return
-	}
-	// Standard-Webhooks signs {webhook-id}.{webhook-timestamp}.{body}, so
-	// the scheme needs two more headers and the clock. Closed over rather
-	// than widening the shared gate's signature for the one route that
-	// needs them.
-	now := r.now()
-	standardWebhooks := func(body []byte, secret, signature string) bool {
-		return verifyGitLab(body, secret,
-			req.Header.Get("webhook-id"), req.Header.Get("webhook-timestamp"),
-			signature, now)
-	}
-	// ONE SCHEME: a delivery without a valid signature is refused, with NO
-	// FALLBACK TO THE PLAINTEXT X-Gitlab-Token. A delivery with no
-	// `webhook-signature` comes from a hook given its key as `token` rather
-	// than `signing_token`; GitLab signs from 19.1 whenever a hook has one,
-	// and this engine's provisioner sets it. A fallback would accept a weaker
-	// bearer string and be reachable by omitting the signature header: a
-	// downgrade attack.
-	//
-	// A SECRET THAT CANNOT BE A KEY IS NOTHING TO VERIFY WITH. The signing
-	// token is whsec_<standard base64>, keyed on the decoded bytes; any other
-	// shape matches no delivery, turning a mistyped secret into 401s that read
-	// as an attack. Answered as the 503 case: what is missing is on this side.
-	secret := r.secrets().GitLab
-	if _, usable := gitlabKey(secret); secret != "" && !usable {
-		log.ErrorContext(req.Context(), "gitlab_signing_secret_malformed", "source", "gitlab",
-			"detail", "integrations.gitlab.signing_secret is not a "+
-				"whsec_<standard base64> value, so it cannot be the HMAC key "+
-				"GitLab signs with and no delivery can ever verify. Re-run "+
-				"`crewlet gitlab provision` or set the value GitLab was given")
-		unusableSecret(w)
-		return
-	}
-	v, ok := r.authenticate(w, "gitlab", secret,
-		req.Header.Get("webhook-signature"), raw, signed(standardWebhooks))
-	if !ok {
-		return
-	}
-	body, ok := parseBody(w, raw)
-	if !ok {
-		return
-	}
-	// THE SIGNED webhook-id, which verifyGitLab refuses empty: the same on
-	// every resend (it is GitLab's Idempotency-Key). X-Gitlab-Event-UUID is
-	// unsigned and names the REQUEST behind an event, so two events of one
-	// request share it while a resend of one event does not (ADR-0193).
-	r.accept(w, req, v, delivery{
-		source:   "gitlab",
-		label:    "webhook:" + event,
-		summary:  gitlabSummary(event, body),
-		body:     body,
-		raw:      raw,
-		key:      req.Header.Get("webhook-id"),
-		remember: true,
-		headers:  safeHeaders(req.Header),
-	}, statusOK)
-}
 
 func (r *Receiver) jira(w http.ResponseWriter, req *http.Request) {
 	raw, ok := r.body(w, req)
@@ -382,8 +204,7 @@ func (r *Receiver) confluenceCloud(w http.ResponseWriter, req *http.Request) {
 	// THE TOKEN ARRIVES HOWEVER THE SENDER CAN CARRY IT. The undocumented
 	// admin hook can only put it in the URL, so the query is read. A
 	// Confluence Automation "Send web request" rule, which IS documented
-	// and supported, can set a header, so the same header Datadog uses is
-	// read too. One route, one credential, two senders; the header wins
+	// and supported, can set a header, so that header is read too. One route, one credential, two senders; the header wins
 	// when both are present so a rule that set it is never judged by a
 	// stale query.
 	token := req.Header.Get("X-Crewlet-Token")

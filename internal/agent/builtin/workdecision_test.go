@@ -242,22 +242,21 @@ func TestACreateCanCarryItsAskInOneRecord(t *testing.T) {
 	}
 }
 
-// fakeChannels is a chart with chat surfaces per seat and declared unit
-// channels.
+// fakeChannels is a company's chat for each seat that can post on it, and the
+// channels its units declare.
 type fakeChannels struct {
-	surfaces map[string][]decision.InformSurface
+	chat     map[string]string
 	channels []string
 }
 
-func (f fakeChannels) ChatSurfaces(handle string) []decision.InformSurface {
-	return f.surfaces[handle]
-}
+func (f fakeChannels) ChatOf(handle string) string { return f.chat[handle] }
 
 func (f fakeChannels) UnitChannels() []string { return f.channels }
 
-// informRegistry is the seat surface with a chart to check an inform against,
-// and an actor seam when the caller is not the turn's seat.
-func informRegistry(t *testing.T, trk *fakeTracker,
+// informRegistry is the seat surface of a company whose chat the seat can post
+// on, "" for none, with a chart to check an inform against, and an actor seam
+// when the caller is not the turn's seat.
+func informRegistry(t *testing.T, trk *fakeTracker, chat string,
 	actor func(context.Context, *turnctx.Turn) (builtin.Actor, error)) *tools.Registry {
 
 	t.Helper()
@@ -266,9 +265,7 @@ func informRegistry(t *testing.T, trk *fakeTracker,
 		Work: builtin.WorkDeps{
 			Reader: trk, Writer: trk.as, Actor: actor,
 			Channels: fakeChannels{
-				surfaces: map[string][]decision.InformSurface{
-					"eng": {decision.InformSlack},
-				},
+				chat:     map[string]string{"eng": chat},
 				channels: []string{"releases", "product"},
 			},
 		},
@@ -280,15 +277,15 @@ func informRegistry(t *testing.T, trk *fakeTracker,
 }
 
 // informedDecision is a decision promising to report its outcome.
-func informedDecision(surface, channel string) map[string]any {
+func informedDecision(channel string) map[string]any {
 	d := decisionArg()
 	delete(d, "evidence")
-	d["inform"] = map[string]any{"surface": surface, "channel": channel}
+	d["inform"] = map[string]any{"channel": channel}
 	return d
 }
 
 // AN OPERATOR CANNOT ASK THE ENGINE TO INFORM: an inform is kept by holding
-// the ASKER'S answered turn open until a tool on the surface has posted, and a
+// the ASKER'S answered turn open until a tool on the chat has posted, and a
 // person acting through a token has no turn to hold, so nothing would keep it.
 // Refused as FORBIDDEN, on both tools, before anything is written; the same
 // decision without the inform is accepted.
@@ -298,15 +295,15 @@ func TestAnOperatorCannotAskTheEngineToInform(t *testing.T) {
 		return builtin.Actor{Handle: "ops", Kind: worklet.AuthorOperator, OperatorID: "ops"}, nil
 	}
 	trk := newFakeTracker()
-	reg := informRegistry(t, trk, operator)
+	reg := informRegistry(t, trk, "slack", operator)
 	for _, c := range []struct {
 		tool string
 		args map[string]any
 	}{
 		{builtin.CommentOnWorkTool, map[string]any{"asks": false, "item": "ENG-1", "body": "?",
-			"ask": "pm", "decision": informedDecision("slack", "releases")}},
+			"ask": "pm", "decision": informedDecision("releases")}},
 		{builtin.CreateWorkItemTool, map[string]any{"title": "Ship Friday?",
-			"project": "ENG", "ask": "pm", "decision": informedDecision("slack", "releases")}},
+			"project": "ENG", "ask": "pm", "decision": informedDecision("releases")}},
 	} {
 		got := callWork(t, reg, c.tool, c.args)
 		if !got.Failed || tools.RefusalOf(got) != tools.RefusalForbidden ||
@@ -327,25 +324,25 @@ func TestAnOperatorCannotAskTheEngineToInform(t *testing.T) {
 	}
 }
 
-// AN INFORM CHANNEL MUST BE ONE THE CHART DECLARES, on a surface the asking
-// seat can post on — each half alone admits a promise nobody can keep. A
+// AN INFORM CHANNEL MUST BE ONE THE CHART DECLARES, of a seat that can post on
+// the company's chat: each half alone admits a promise nobody can keep. A
 // leading `#` is accepted and the chart's spelling is stored.
 func TestAnInformChannelMustBeOneTheChartDeclares(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
-		surface, channel string
-		refusal          string
+		chat, channel string
+		refusal       string
 	}{
-		"an undeclared channel": {"slack", "random", "releases, product"},
-		"a surface not held":    {"chat", "releases", "slack"},
+		"an undeclared channel":        {"slack", "random", "releases, product"},
+		"a seat that can post nowhere": {"", "releases", "no chat here that you can post in"},
 	} {
 		trk := newFakeTracker()
-		got := callWork(t, informRegistry(t, trk, nil), builtin.CommentOnWorkTool,
+		got := callWork(t, informRegistry(t, trk, c.chat, nil), builtin.CommentOnWorkTool,
 			map[string]any{"asks": false, "item": "ENG-1", "body": "?", "ask": "pm",
-				"decision": informedDecision(c.surface, c.channel)})
+				"decision": informedDecision(c.channel)})
 		if !got.Failed || tools.RefusalOf(got) != tools.RefusalInvalid ||
 			!strings.Contains(got.Output, c.refusal) {
-			t.Errorf("%s: gave %+v — want invalid, listing %q", name, got, c.refusal)
+			t.Errorf("%s: gave %+v — want invalid, saying %q", name, got, c.refusal)
 		}
 		if len(trk.patched) != 0 {
 			t.Errorf("%s: the refused inform was written", name)
@@ -353,15 +350,15 @@ func TestAnInformChannelMustBeOneTheChartDeclares(t *testing.T) {
 	}
 
 	trk := newFakeTracker()
-	got := callWork(t, informRegistry(t, trk, nil), builtin.CommentOnWorkTool,
+	got := callWork(t, informRegistry(t, trk, "slack", nil), builtin.CommentOnWorkTool,
 		map[string]any{"asks": false, "item": "ENG-1", "body": "?", "ask": "pm",
-			"decision": informedDecision("slack", "#releases")})
+			"decision": informedDecision("#releases")})
 	if got.Failed {
-		t.Fatalf("a declared channel on a held surface was refused: %s", got.Output)
+		t.Fatalf("a declared channel was refused: %s", got.Output)
 	}
 	inform := trk.patched[0].Comment.Decision.Inform
-	if inform == nil || inform.Surface != decision.InformSlack || inform.Channel != "releases" {
-		t.Errorf("the inform is stored as %+v, want slack/releases as the chart spells it",
+	if inform == nil || inform.Channel != "releases" {
+		t.Errorf("the inform is stored as %+v, want releases as the chart spells it",
 			inform)
 	}
 
@@ -369,66 +366,57 @@ func TestAnInformChannelMustBeOneTheChartDeclares(t *testing.T) {
 	bare := newFakeTracker()
 	got = callWork(t, decisionRegistry(t, bare, newFakeKB()), builtin.CommentOnWorkTool,
 		map[string]any{"asks": false, "item": "ENG-1", "body": "?", "ask": "pm",
-			"decision": informedDecision("slack", "releases")})
+			"decision": informedDecision("releases")})
 	if !got.Failed || len(bare.patched) != 0 {
 		t.Errorf("an inform nothing could check was accepted: %+v", got)
 	}
 }
 
-// THE ENGINE'S OWN CHAT IS A SURFACE AN INFORM CAN NAME, spelled as the source
-// Chatlet's posting tools deliver to: an inform is kept by OWING its surface
-// (the asker's answered turn held until a tool delivering there has run), so
-// any other spelling is a promise no tool discharges, and a company on Chatlet
-// could promise nothing. The tool offers it, the value layer accepts it, and a
-// seat that can post there promises it.
+// THE ENGINE WRITES THE CHAT AN INFORM IS ON, whichever the company is on, since
+// it is on one: the record says it by the name its posting tools deliver to,
+// which the owed post is judged by. An asker is offered no surface to name, and
+// one it names all the same is a key the tool does not know.
 //
-// Mutation: drop InformChat from decision.InformSurfaces and the schema offers
-// no `chat`, and the inform is refused.
-func TestAnInformCanNameTheEnginesOwnChat(t *testing.T) {
+// Mutations: write `slack` for every company, and Chatlet's promise is one that
+// no tool discharges; read the argument into a type that has a surface, and the
+// asker's own is taken.
+func TestTheEngineWritesTheChatAnInformIsOn(t *testing.T) {
 	t.Parallel()
-	if string(decision.InformChat) != chatlet.Source {
-		t.Fatalf("the Chatlet inform surface is %q and the chat tools deliver to "+
-			"%q — the owed post could never be discharged", decision.InformChat,
-			chatlet.Source)
+	ask := func(decided map[string]any) map[string]any {
+		return map[string]any{"asks": false, "item": "ENG-1", "body": "?", "ask": "pm",
+			"decision": decided}
 	}
-	for _, name := range []string{builtin.CreateWorkItemTool, builtin.CommentOnWorkTool} {
-		schema := registered(t, builtin.Deps{Work: builtin.WorkDeps{
-			Reader: newFakeTracker(), Writer: newFakeTracker().as,
-		}}, name).Parameters()
-		encoded, err := json.Marshal(schema)
-		if err != nil {
-			t.Fatal(err)
+	for _, chat := range []string{chatlet.Source, "slack", "team_talk"} {
+		trk := newFakeTracker()
+		got := callWork(t, informRegistry(t, trk, chat, nil), builtin.CommentOnWorkTool,
+			ask(informedDecision("releases")))
+		if got.Failed {
+			t.Errorf("an inform on %s was refused: %s", chat, got.Output)
+			continue
 		}
-		if !strings.Contains(string(encoded), `"`+string(decision.InformChat)+`"`) {
-			t.Errorf("%s does not offer %q as an inform surface: %s", name,
-				decision.InformChat, encoded)
+		inform := trk.patched[0].Comment.Decision.Inform
+		if inform == nil || inform.Surface != chat || inform.Channel != "releases" {
+			t.Errorf("the inform is stored as %+v, want releases on %s", inform, chat)
 		}
 	}
 
 	trk := newFakeTracker()
-	reg := tools.NewRegistry()
-	if _, err := builtin.Register(reg, gated(builtin.Deps{
-		Work: builtin.WorkDeps{
-			Reader: trk, Writer: trk.as,
-			Channels: fakeChannels{
-				surfaces: map[string][]decision.InformSurface{"eng": {decision.InformChat}},
-				channels: []string{"releases"},
-			},
-		},
-		Pages: builtin.PageDeps{Reader: newFakeKB()},
-	})); err != nil {
-		t.Fatalf("register: %v", err)
+	named := informedDecision("releases")
+	named["inform"] = map[string]any{"surface": "slack", "channel": "releases"}
+	got := callWork(t, informRegistry(t, trk, "slack", nil), builtin.CommentOnWorkTool, ask(named))
+	if !got.Failed || !strings.Contains(got.Output, `unknown field "surface"`) || len(trk.patched) != 0 {
+		t.Errorf("a surface the asker named gave %+v, with %d written", got, len(trk.patched))
 	}
-	got := callWork(t, reg, builtin.CommentOnWorkTool, map[string]any{"asks": false,
-		"item": "ENG-1", "body": "?", "ask": "pm",
-		"decision": informedDecision(string(decision.InformChat), "#releases"),
-	})
-	if got.Failed {
-		t.Fatalf("an inform on the engine's own chat was refused: %s", got.Output)
-	}
-	inform := trk.patched[0].Comment.Decision.Inform
-	if inform == nil || inform.Surface != decision.InformChat || inform.Channel != "releases" {
-		t.Errorf("the inform is stored as %+v, want chat/releases", inform)
+	for _, name := range []string{builtin.CreateWorkItemTool, builtin.CommentOnWorkTool} {
+		encoded, err := json.Marshal(registered(t, builtin.Deps{Work: builtin.WorkDeps{
+			Reader: newFakeTracker(), Writer: newFakeTracker().as,
+		}}, name).Parameters())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(encoded), `"inform"`) || strings.Contains(string(encoded), `"surface"`) {
+			t.Errorf("%s offers an inform's surface, or no inform: %s", name, encoded)
+		}
 	}
 }
 

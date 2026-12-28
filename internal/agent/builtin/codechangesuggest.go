@@ -37,9 +37,9 @@ var _ tools.SeatCallable = (*codeApplySuggestions)(nil)
 func (t *codeApplySuggestions) Name() string { return CodeApplySuggestionsTool }
 
 func (t *codeApplySuggestions) Description() string {
-	return "Apply findings' suggestions to a change's branch at the head you read (`expected_head`) as ONE commit " +
-		"of yours — all of them, or none where a finding's lines changed or two overlap — then answer each finding " +
-		"resolved with it. Applying makes you an author of the change."
+	return "Apply findings' suggestions to a change's branch as one commit of yours, and mark each finding " +
+		"resolved: all of them, or none where a finding's lines changed or two overlap. It makes you an author " +
+		"of the change."
 }
 
 func (t *codeApplySuggestions) Parameters() map[string]any {
@@ -49,7 +49,7 @@ func (t *codeApplySuggestions) Parameters() map[string]any {
 			"repo":          changeRepoParam(),
 			"change":        changeParam(),
 			"findings":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-			"expected_head": map[string]any{"type": "string", "description": "The change's head, as you read it."},
+			"expected_head": expectedHeadParam(),
 			"message":       map[string]any{"type": "string"},
 		},
 		"required": []string{"change", "findings", "expected_head"},

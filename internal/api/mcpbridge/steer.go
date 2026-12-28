@@ -66,6 +66,12 @@ type SteerInbox interface {
 	// rest at once.
 	Wait(ctx context.Context, after int) ([]SteerNote, <-chan struct{})
 
+	// Due reports whether a [SteerEventFinish] Take would be answered a note
+	// now, off the inbox's view, and is a channel closed as Wait's is. Nothing
+	// is recorded, SERVED included: a hook that holds its agent's rest asks it,
+	// then takes the note as at any finish, so the note is counted once.
+	Due(ctx context.Context) (bool, <-chan struct{})
+
 	// Read records the notes named read at the run's next step, their harness
 	// having put them in front of its model, seen saying by id when
 	// ([sandbox.NoteRead.Seen]), none where it cannot say, and reports each. One
@@ -93,8 +99,8 @@ type SteerInbox interface {
 	Folded(ctx context.Context, ids []string)
 
 	// Close ends the inbox: its watch stops, every channel [SteerInbox.Wait]
-	// handed out closes, every later Take and Wait answers nothing, and every
-	// later Read [ErrNoteUntaken].
+	// and [SteerInbox.Due] handed out closes, every later Take, Wait and Due
+	// answers nothing, and every later Read [ErrNoteUntaken].
 	Close()
 }
 
@@ -220,6 +226,11 @@ type steerNotes struct {
 	Notes []SteerNote `json:"notes"`
 }
 
+// steerWaiting is the answer to a hook asking whether a note waits for it.
+type steerWaiting struct {
+	Waiting bool `json:"waiting"`
+}
+
 // SteerHandler serves the notes route ([SteerPattern]): the same routing as
 // [Bridge.Handler] — served here by the node holding the job's opening, and
 // relayed to it by any other — with the notes served by the opening's inbox.
@@ -251,31 +262,23 @@ func (b *Bridge) serveSteer(w http.ResponseWriter, r *http.Request, opened *bind
 	switch verb := r.PathValue("verb"); {
 	case verb == "notes" && r.Method == http.MethodGet:
 		b.pollNotes(w, r, opened, inbox)
+	case verb == "waiting" && r.Method == http.MethodGet:
+		b.pollWaiting(w, r, opened, inbox)
 	case verb == "read" && r.Method == http.MethodPost:
 		readNotes(w, r, opened, inbox)
 	case verb == "again" && r.Method == http.MethodPost:
 		againNotes(w, r, opened, inbox)
 	case verb == "folded" && r.Method == http.MethodPost:
 		foldedNotes(w, r, inbox)
-	case verb == "notes" || verb == "read" || verb == "again" || verb == "folded":
+	case verb == "notes" || verb == "waiting" || verb == "read" || verb == "again" || verb == "folded":
 		httpjson.Fail(w, http.StatusMethodNotAllowed, httpjson.CodeMethodNotAllowed)
 	default:
 		httpjson.Fail(w, http.StatusNotFound, httpjson.CodeNotFound)
 	}
 }
 
-// pollNotes answers the notes waiting past the poll's cursor, holding the poll
-// for up to [pollHold] while none does. It returns at once on a change, the
-// opening's end, the bridge's shutdown and the poller going away.
-//
-// A RUN WHOSE TOOLS ARE CLOSED is answered as one with nothing waiting, as its
-// steer_take is ([binding.takeSteer]); asked at every pass, since the fence
-// closes while a poll is held. A POLL THIS OPENING CANNOT HOLD IS REFUSED, never answered as an empty one:
-// once the bridge shuts down or the opening ends, a held poll is let go and
-// later ones get a 503 and Retry-After ([askAgainRetry]). Answered 200 with
-// nothing, a poller whose next poll answers its last (the OpenCode plugin's)
-// would ask again at once for most of a graceful stop. A failure is what a
-// poller pauses on; the notes wait on the run's record for the next opening.
+// pollNotes answers the notes waiting past the poll's cursor, held while none
+// does ([Bridge.holdPoll]).
 func (b *Bridge) pollNotes(w http.ResponseWriter, r *http.Request, opened *binding, inbox SteerInbox) {
 	after := 0
 	if raw := r.URL.Query().Get("after"); raw != "" {
@@ -286,6 +289,46 @@ func (b *Bridge) pollNotes(w http.ResponseWriter, r *http.Request, opened *bindi
 		}
 		after = n
 	}
+	var notes []SteerNote
+	if b.holdPoll(w, r, opened, func(ctx context.Context) (bool, <-chan struct{}) {
+		var changed <-chan struct{}
+		notes, changed = inbox.Wait(ctx, after)
+		if fence(opened.session) != nil {
+			notes = nil
+		}
+		return len(notes) > 0, changed
+	}) {
+		writeNotes(w, notes)
+	}
+}
+
+// pollWaiting answers whether a note waits for the finish a hook holds open
+// ([SteerInbox.Due]), held while none does ([Bridge.holdPoll]).
+func (b *Bridge) pollWaiting(w http.ResponseWriter, r *http.Request, opened *binding, inbox SteerInbox) {
+	var due bool
+	if b.holdPoll(w, r, opened, func(ctx context.Context) (bool, <-chan struct{}) {
+		var changed <-chan struct{}
+		due, changed = inbox.Due(ctx)
+		due = due && fence(opened.session) == nil
+		return due, changed
+	}) {
+		httpjson.Write(w, http.StatusOK, steerWaiting{Waiting: due})
+	}
+}
+
+// holdPoll holds a poll for up to [pollHold] until ask, asked again at every
+// change its channel tells of, has something, and reports whether the poll is to
+// be answered what ask last found: false where it was refused here, or the
+// poller went away. A RUN WHOSE TOOLS ARE CLOSED has nothing, as its steer_take
+// has ([binding.takeSteer]), so ask reads the fence at every pass.
+//
+// A POLL THIS OPENING CANNOT HOLD IS REFUSED, never answered as an empty one:
+// once the bridge shuts down or the opening ends, a held poll and later ones get
+// a 503 and Retry-After ([askAgainRetry]), which a poller pauses on. Answered 200
+// with nothing, one whose next poll answers its last would ask again at once for
+// most of a graceful stop. The notes wait on the run's record meanwhile.
+func (b *Bridge) holdPoll(w http.ResponseWriter, r *http.Request, opened *binding,
+	ask func(context.Context) (bool, <-chan struct{})) bool {
 	ctx := r.Context()
 	hold := time.NewTimer(b.hold)
 	defer hold.Stop()
@@ -293,37 +336,33 @@ func (b *Bridge) pollNotes(w http.ResponseWriter, r *http.Request, opened *bindi
 		switch {
 		case b.shuttingDown():
 			httpjson.Unavailable(w, httpjson.CodeDraining, httpjson.RetrySeconds(askAgainRetry))
-			return
+			return false
 		case opened.over():
 			httpjson.Unavailable(w, httpjson.CodeUnavailable, httpjson.RetrySeconds(askAgainRetry))
-			return
+			return false
 		}
-		notes, changed := inbox.Wait(ctx, after)
-		if fence(opened.session) != nil {
-			notes = nil
-		}
-		if len(notes) > 0 {
-			writeNotes(w, notes)
-			return
+		found, changed := ask(ctx)
+		if found {
+			return true
 		}
 		select {
 		case <-changed:
 		case <-hold.C:
-			writeNotes(w, nil)
-			return
+			return true
 		case <-b.shutdown:
 			// Refused at the top of the next pass.
 		case <-ctx.Done():
-			return
+			return false
 		}
 	}
 }
 
-// isNotesPoll reports whether r is a poll of the notes route ([SteerPattern]):
-// the one call of that route that WAITS for something to happen, rather than
-// for something to be done.
+// isNotesPoll reports whether r is a poll of the notes route ([SteerPattern]),
+// for the notes or for whether one waits: the calls of that route that WAIT for
+// something to happen, rather than for something to be done.
 func isNotesPoll(r *http.Request) bool {
-	return r.Method == http.MethodGet && r.PathValue("verb") == "notes"
+	verb := r.PathValue("verb")
+	return r.Method == http.MethodGet && (verb == "notes" || verb == "waiting")
 }
 
 // forwardPoll relays a poll this node holds no opening for to the session's

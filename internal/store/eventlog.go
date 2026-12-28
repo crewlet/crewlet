@@ -472,10 +472,10 @@ INSERT INTO crewlet_events (
 	calls, spend_stage, answered_by, node, meet_id,
 	read_repo_id, read_principal_kind, read_principal, read_via, read_seat, read_bytes, read_reads,
 	segment_start, segment_ms, work_start, work_ms, wait_from_ms, wait_ms, spend_gap,
-	spend_gap_expected, step_marked
+	spend_gap_expected, step_marked, usage_id
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
 	?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-	?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ` + UsageStartNow + `)
 ON CONFLICT (event_time, event_id) DO NOTHING`
 
 // ErrIncompleteRecord reports a record missing part of its identity.
@@ -840,26 +840,35 @@ func partiesOf(tags map[string]string, handles []string, seats SeatResolver) []s
 
 // meetSeats is every seat a meet's row names, read off its payload: who wrote
 // it (`sender`), the seat it is about (`seat`), who called the meet (`caller`),
-// each addressee (`to`) and each seat called (`seats`). Only on a row carrying
-// `meet_id`, where each is a seat's handle by the meet's own contract; another
-// type's `to` or `seat` may be anything (a fleet member, a node).
+// each addressee (`to`), each seat called (`seats`), who closed it (`closed_by`)
+// and each that was not done with its outcome by then (`without`). Only on a row
+// carrying `meet_id`, where each is a participant's key by the meet's own
+// contract, a seat's handle or one of its runs', which is the seat's too
+// ([types.MeetSeatOf]); another type's `to` or `seat` may be anything (a fleet
+// member, a node).
 func meetSeats(tags map[string]string, payload []byte) []string {
 	if tags["meet_id"] == "" {
 		return nil
 	}
 	var row struct {
-		Sender string   `json:"sender"`
-		Seat   string   `json:"seat"`
-		Caller string   `json:"caller"`
-		To     []string `json:"to"`
-		Seats  []string `json:"seats"`
+		Sender   string   `json:"sender"`
+		Seat     string   `json:"seat"`
+		Caller   string   `json:"caller"`
+		To       []string `json:"to"`
+		Seats    []string `json:"seats"`
+		ClosedBy string   `json:"closed_by"`
+		Without  []string `json:"without"`
 	}
 	// A payload that does not read names no more than its tags do: the row
 	// is still written, with the parties the tags name.
 	if json.Unmarshal(payload, &row) != nil {
 		return nil
 	}
-	return slices.Concat([]string{row.Sender, row.Seat, row.Caller}, row.To, row.Seats)
+	named := slices.Concat([]string{row.Sender, row.Seat, row.Caller, row.ClosedBy}, row.To, row.Seats, row.Without)
+	for i, key := range named {
+		named[i] = types.MeetSeatOf(key)
+	}
+	return named
 }
 
 // listColumns is every column a listing reads. `payload` is absent
@@ -1259,10 +1268,11 @@ const meetRowsSQL = "SELECT " + listColumns + ", payload FROM crewlet_events " +
 	"WHERE meet_id = ? AND meet_id <> '' AND event_time >= ? " +
 	"ORDER BY event_time ASC, event_id ASC LIMIT ?"
 
-// MaxMeetEvents bounds one meet's read: the trace's cap, twice the ~240 rows
-// the widest meet writes (its call, seven seats' start, join or decline and
-// leave, sixteen counted messages and some nine of the engine's, each with a
-// wake per recipient, its close and seven answers).
+// MaxMeetEvents bounds one meet's read: the trace's cap, twice the ~220 rows a
+// meet at each of its bounds writes (its call, seven seats' join or decline and
+// leave, sixteen counted messages, ten of people's and a message and an answer of
+// each of its eight after every one of those, some nine of the engine's, eight
+// answers and its close). A message's wakes are no rows.
 const MaxMeetEvents = MaxTraceEvents
 
 // MeetEventCount is how many rows one meet has in the window, for

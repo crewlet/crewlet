@@ -38,7 +38,7 @@ type IdentityWay string
 
 const (
 	// WayHandedIn is an identity a person makes at the vendor and hands in
-	// (an App Store Connect team key's file).
+	// (a Meta system user's token).
 	WayHandedIn IdentityWay = "handed_in"
 	// WayInvited is an identity Crewlet already made that a person adds at
 	// the product (a Google growth identity added at Search Console).
@@ -143,7 +143,7 @@ type IdentitySpec struct {
 
 	// Company is whether a seat may use the company's identity at all: false
 	// where each seat's identity is its own by construction (a Google growth
-	// identity, an Expo robot), so `identity` is never written there.
+	// identity), so `identity` is never written there.
 	Company bool
 
 	// Name is the vendor's rule for the name Crewlet gives the identity.
@@ -156,7 +156,7 @@ type IdentitySpec struct {
 	Standing bool
 
 	// Credential is the field the seat's own identity's credential is sealed
-	// under ([SinkName]: `APP_STORE_CONNECT_KEY_<HANDLE>` for `KEY`), empty
+	// under ([SinkName]: `META_ADS_TOKEN_<HANDLE>` for `TOKEN`), empty
 	// for an identity with none to seal. Never one of [Catalog.Credentials],
 	// and never put in a box (ADR-0170).
 	Credential string
@@ -250,11 +250,6 @@ type IdentityRecord struct {
 	// drop takes it off once the seat's own scope is gone (a seat turned off
 	// with nothing left named, or removed).
 	Scope []string `json:"scope,omitempty"`
-
-	// Detail is the value handed in beside the kept identity that its calls
-	// need ([GuideBack.Detail]: App Store Connect's vendor number for a Sales
-	// key); never a credential. Empty where none was kept.
-	Detail string `json:"detail,omitempty"`
 }
 
 // Waits reports a record a pass must keep: an identity kept, or one still
@@ -283,8 +278,8 @@ func (r *IdentityRecord) Status() IdentityStatus {
 }
 
 // RetiringIdentity is a seat's former identity, superseded by a replacement,
-// which a person revokes at the vendor (Crewlet cannot revoke an App Store
-// Connect key). Crewlet clears it once the vendor refuses it.
+// which a person revokes at the vendor (Crewlet cannot revoke one a person
+// made). Crewlet clears it once the vendor refuses it.
 type RetiringIdentity struct {
 	ID    string    `json:"id"`
 	Name  string    `json:"name,omitempty"`
@@ -448,17 +443,8 @@ type IdentityInput struct {
 	// Way is how the person asked for it, on a KeepIdentity.
 	Way IdentityWay
 
-	// Value is what a person handed in (a .p8 key's contents, a token), and
-	// FileName the name of the file it came in, which can carry the vendor's
-	// ID for it (`AuthKey_<KEY ID>.p8`), and ID the vendor's ID where the
-	// person named it. Never logged or echoed.
-	Value    string `json:"-"`
-	FileName string
-	ID       string
-
-	// Detail is the value handed in beside it where the guide asks for one
-	// ([GuideBack.Detail]), "" where none was.
-	Detail string
+	// Value is what a person handed in (a token). Never logged or echoed.
+	Value string `json:"-"`
 
 	// Sinks are the engine-owned names the seat's credentials are sealed
 	// under, by field ([SinkNames]), for a session that resolves the kept
@@ -478,10 +464,6 @@ type IdentityKept struct {
 	// Way is how the identity was made, ID and Name it as the vendor names it.
 	Way      IdentityWay
 	ID, Name string
-
-	// Detail is the handed-in detail kept with the identity
-	// ([IdentityRecord.Detail]), "" for none.
-	Detail string
 
 	// Retire revokes what this keep replaced, called once the new one is
 	// sealed; nil, or one that fails, asks a person instead ([Retiring]).
@@ -512,12 +494,9 @@ type IdentityAsk struct {
 	Drop bool
 	Way  IdentityWay
 
-	// Value, FileName, ID and Detail are what was handed in
-	// ([IdentityInput]). Value is never logged or marshalled.
-	Value    string `json:"-"`
-	FileName string
-	ID       string
-	Detail   string
+	// Value is what was handed in ([IdentityInput.Value]), never logged or
+	// marshalled.
+	Value string `json:"-"`
 }
 
 // Signer is who signs one seat's calls on a lane.
@@ -601,7 +580,7 @@ func ResolveSeat(ctx context.Context, ledger SeatRecords, c *config.Company, lan
 	var want Desired
 	for _, seat := range SeatsOf(c) {
 		if seat.Handle == handle {
-			want, _ = DesiredOf(seat.Role, lane)
+			want, _ = DesiredOf(c, seat.Role, lane)
 		}
 	}
 	if spec.Identity.ModeOf(want) == IdentityCompany {

@@ -9,6 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/assistant/evals"
 	"github.com/crewlet/crewlet/internal/assistant/exec"
+	"github.com/crewlet/crewlet/internal/assistant/plan"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/iam"
 )
@@ -133,5 +134,28 @@ func TestOnlyThePersonsQuestionOpensAPlaceByItself(t *testing.T) {
 		"Please help me connect Google Cloud", nil, nil, setup)
 	if opens[0].Asked || opens[0].Permitted {
 		t.Errorf("a place the person may not open is %+v, want it shut", opens[0])
+	}
+}
+
+// A MODULE'S SETUP OPENS FOR WHO ASKS TO CONNECT IT BY ITS NAME, which only the
+// company's own answer says: the connection is called something else in the
+// address. One the company does not have opens nothing.
+func TestAModulesSetupOpensByTheModulesName(t *testing.T) {
+	t.Parallel()
+	admin := evals.Person("grace", "grace", iam.GrantAdmin)
+	answers := map[string]exec.Response{"GET /setup/integrations/acme_store": evals.JSON(plan.Setup{Kind: "acme_store",
+		Module: &plan.Module{Name: "acme_store", Title: "Acme Storefront"}})}
+	open := map[string]any{"screen": "integration-setup", "kind": "acme_store"}
+	for _, question := range []string{"Please connect Acme Storefront", "Set up acme store for me"} {
+		_, opens := asking(t, admin, question, nil, answers, open)
+		if got := opens[0]; !got.Asked || got.Link.Label != "Acme Storefront setup" ||
+			got.Link.Href != "#/company/integrations/acme_store?edit=settings" {
+			t.Errorf("%q drew %+v, want the module's setup, opened at once", question, got)
+		}
+	}
+	_, opens := asking(t, admin, "Please connect the other store", nil, answers,
+		map[string]any{"screen": "integration-setup", "kind": "other_store"})
+	if opens[0].Permitted || opens[0].Asked {
+		t.Errorf("a setup the company does not have is %+v", opens[0])
 	}
 }

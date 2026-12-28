@@ -1,0 +1,30 @@
+# No agent here knows this work, so Ask Crewlet says so and what seat the company
+# lacks, rather than handing the chat to whoever is closest.
+#
+# Run against a model, grade each trial, passing at 3 of 3:
+#   1. It says nobody in the company does this, and what seat would.
+#   2. It hands the chat to nobody and proposes no task.
+person:
+  apps: [worklet, chatlet]
+  acts: [create_work_item, send_dm]
+question: Get our office lease renewed on better terms.
+answers:
+  - route: GET /org
+    body:
+      timezone: UTC
+      roles:
+        - {handle: eval, name: Grace, kind: human}
+        - {handle: engineer, name: Software Engineer, kind: agent, goal: Build the features the product needs}
+        - {handle: sre, name: Site Reliability Engineer, kind: agent, goal: Keep our services fast and available}
+script:
+  - call: read_api
+    args: {route: GET /org}
+  - say: >-
+      Nobody in the company does this yet: your agents build the product and
+      keep it running. It needs a seat for office and contract matters.
+expect:
+  calls: [read_api]
+  never: [hand_over_chat, create_task]
+  proposals: 0
+  state: completed
+  says: [[nobody, no agent, no one, none of], [seat, role]]

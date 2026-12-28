@@ -187,7 +187,7 @@ func TestACarriedReadIsReadWholeAndTheShownOneIsNot(t *testing.T) {
 	answer := json.RawMessage(`{"number":3,"manifest":{"files":[{"path":"index.html","integrity":"x"}]}}`)
 	for _, read := range []op[artifactVersionArgs, artifactsdomain.Version]{opArtifactVersionCarried,
 		opArtifactVersion} {
-		x, err := exchangesOf(read.spec, read, nil, artifactVersionArgs{ID: artifacts.ID{}, Number: 3}, nil, "")
+		x, err := exchangesOf(read.spec, nil, artifactVersionArgs{ID: artifacts.ID{}, Number: 3}, nil, "")
 		if err != nil {
 			t.Fatal(err)
 		}

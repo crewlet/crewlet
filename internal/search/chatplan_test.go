@@ -23,8 +23,8 @@ import (
 //   - The statements are the PRODUCTION ones: a source walk refuses a string
 //     naming a chat table after FROM, JOIN or UPDATE that is not one of them.
 //   - No plan SCANS a chat table except the declared walks.
-//   - The posting scan DRIVES ON THE TERM and reaches its document by key, with
-//     no sorter before the budget.
+//   - A read of a word's list is ONE SEEK A ROOM, down to the message's number, in
+//     an index that answers it alone.
 //   - Every index on the chat tables appears in some plan.
 func TestEveryChatIndexServesARegisteredQuery(t *testing.T) {
 	t.Parallel()
@@ -66,13 +66,15 @@ func TestEveryChatIndexServesARegisteredQuery(t *testing.T) {
 	}
 	const (
 		docsKey     = "sqlite_autoindex_chat_docs_1"
-		postingsKey = "sqlite_autoindex_chat_postings_1"
+		listsKey    = "COVERING INDEX chat_postings_term_idx"
 		roomsKey    = "sqlite_autoindex_chat_index_rooms_1"
+		speakersKey = "sqlite_autoindex_chat_index_speakers_1"
+		writersKey  = "sqlite_autoindex_chat_index_writers_1"
 		termsKey    = "sqlite_autoindex_chat_index_terms_1"
-		stateKey    = "INTEGER PRIMARY KEY"
+		numberKey   = "INTEGER PRIMARY KEY"
 		messagesKey = "sqlite_autoindex_chat_messages_1"
 	)
-	rooms := []any{"r001", "r002", "r003"}
+	const rooms = `[1,2,3]`
 	registered := map[string]registration{
 		"the transcript batch's reach": {statement: search.ChatChangedReachStatement,
 			args: []any{0, search.ChatIndexBatch}, replicated: true,
@@ -98,74 +100,90 @@ func TestEveryChatIndexServesARegisteredQuery(t *testing.T) {
 			reaches: []string{messagesKey}},
 
 		"a room's oldest document": {statement: search.ChatHeldOldestStatement,
-			args: []any{"r001"}, reaches: []string{"chat_docs_prune_idx"}},
+			args: []any{1}, reaches: []string{"chat_docs_prune_idx"}},
 		"the prune rotation": {statement: search.ChatRoomRotationStatement,
-			args: []any{"", search.ChatPruneFollowChannels}, reaches: []string{roomsKey}},
+			args: []any{0, search.ChatPruneFollowChannels}, reaches: []string{numberKey}},
 		"what the index holds for a message": {statement: search.ChatHeldDocStatement,
 			args: []any{"m00001"}, reaches: []string{docsKey}},
-		"a document's terms": {statement: search.ChatDocTermsStatement,
-			args: []any{"m00001"}, reaches: []string{"chat_postings_doc_idx"}},
-		"a re-index's postings clear": {statement: search.ChatClearPostingsStatement,
-			args: []any{"m00001"}, reaches: []string{"chat_postings_doc_idx"}},
+		"what a prune took of a room": {statement: search.ChatPrunedDocsStatement,
+			args: []any{1, 1500, search.ChatIndexBatch}, reaches: []string{"chat_docs_prune_idx"}},
+		"a rebuild's next batch": {statement: search.ChatDropBatchStatement,
+			args: []any{search.ChatIndexBatch}, reaches: []string{numberKey}},
+		"a document's postings' clear": {statement: search.ChatClearPostingsStatement,
+			args: []any{1 << 16, 2 << 16}, reaches: []string{numberKey}},
 		"a document's removal": {statement: search.ChatRemoveDocStatement,
-			args: []any{"m00001"}, reaches: []string{docsKey}},
-		"a document's write": {statement: search.ChatDocUpsertStatement,
-			args: []any{"m00001", "r001", "ada", 1, 5, 1001}},
-		"a prune's size": {statement: search.ChatRangeSizeStatement,
-			args: []any{"r001", 1500}, reaches: []string{"chat_docs_prune_idx"}},
-		"a prune's terms": {statement: search.ChatRangeTermsStatement,
-			args:    []any{"r001", 1500},
-			reaches: []string{"chat_docs_prune_idx", "chat_postings_doc_idx"}},
-		"a prune's drop": {statement: search.ChatRangeDropStatement,
-			args: []any{"r001", 1500}, reaches: []string{"chat_docs_prune_idx"}},
-		"the searched rooms' statistics": {statement: search.ChatRoomsCorpusStatement(3),
-			args: rooms, reaches: []string{roomsKey}},
-		"a term's document count": {statement: search.ChatTermDocsStatement(3),
-			args: append([]any{"migration"}, rooms...), reaches: []string{termsKey}},
-		"an emptied room's removal": {statement: search.ChatEmptiedRoomsStatement(2),
-			args: []any{"r001", "r002"}, reaches: []string{roomsKey}},
-		"an emptied term's removal": {statement: search.ChatEmptiedTermsStatement(2),
-			args: []any{"r001", "migration", "standup"}, reaches: []string{termsKey}},
+			args: []any{1}, reaches: []string{numberKey}},
+		"a document's write": {statement: search.ChatDocInsertStatement,
+			args: []any{9_000, "m09000", 1, 1, 5, 1001, 1001}},
+		"a document's write anew": {statement: search.ChatDocRewriteStatement,
+			args: []any{1, 1, 5, 1}, reaches: []string{numberKey}},
+		"the last number given": {statement: search.ChatLastDocStatement, reaches: []string{numberKey}},
+		"a room's number": {statement: search.ChatRoomNumberStatement,
+			args: []any{"r001"}, reaches: []string{roomsKey}},
+		"a room's counts": {statement: search.ChatMoveRoomStatement,
+			args: []any{1, 5, 1}, reaches: []string{numberKey}},
+		"an emptied room's removal": {statement: search.ChatForgetRoomStatement,
+			args: []any{1}, reaches: []string{numberKey}},
+		"a speaker's number": {statement: search.ChatSpeakerNumberStatement,
+			args: []any{"ada"}, reaches: []string{speakersKey}},
+		"the removal of a room's silent speaker": {statement: search.ChatForgetWriterStatement,
+			args: []any{1, 1}, reaches: []string{writersKey}},
+		"a silent speaker's removal": {statement: search.ChatForgetSpeakerStatement,
+			args: []any{1}, reaches: []string{numberKey, writersKey}},
+		"an emptied term's removal": {statement: search.ChatForgetTermsStatement(2),
+			args: []any{1, "migration", "standup"}, reaches: []string{termsKey}},
+
+		"the searched rooms' statistics": {statement: search.ChatRoomsStatement,
+			args: []any{`["r001","r002","r003"]`}, reaches: []string{roomsKey}},
+		"the speaker searched for": {statement: search.ChatSpeakerStatement,
+			args: []any{rooms, "ada"}, reaches: []string{speakersKey, writersKey}},
+		"a term's place in the index": {statement: search.ChatTermStatement,
+			args: []any{rooms, "migration"}, reaches: []string{termsKey}},
+		"a word's newest before a message": {statement: search.ChatBeforeStatement,
+			args: []any{"migration", 900, rooms}, reaches: []string{listsKey}},
+		"a word looked up": {statement: search.ChatLookUpStatement,
+			args: []any{`[4294967297,4294967338]`, "migration"}, reaches: []string{listsKey}},
+		"how late to look for the newest unread": {statement: search.ChatNewestStatement,
+			args: []any{1000}, reaches: []string{numberKey}},
+		"since when a word was looked for": {statement: search.ChatSinceStatement,
+			args: []any{1500, 1000, rooms}, reaches: []string{"chat_docs_prune_idx (room=?"}},
+		"the ids found": {statement: search.ChatIDsStatement(2),
+			args: []any{1, 2}, reaches: []string{numberKey}},
+
 		"the transcript watermark": {statement: search.ChatWatermarkStatement,
-			reaches: []string{stateKey}},
+			reaches: []string{numberKey}},
 		"the erasure watermark": {statement: search.ChatErasedThroughStatement,
-			reaches: []string{stateKey}},
+			reaches: []string{numberKey}},
 		"the transcript watermark's advance": {
 			statement: search.ChatAdvanceWatermarkStatement, args: []any{1, 2},
-			reaches: []string{stateKey}},
+			reaches: []string{numberKey}},
 		"the erasure watermark's advance": {
 			statement: search.ChatAdvanceErasedStatement, args: []any{1, 2},
-			reaches: []string{stateKey}},
+			reaches: []string{numberKey}},
 		"the index's state": {statement: search.ChatStateStatement,
-			reaches: []string{stateKey}},
+			reaches: []string{numberKey}},
 		"a rebuild's mark": {statement: search.ChatBeginRebuildStatement,
-			args: []any{2}, reaches: []string{stateKey}},
+			args: []any{2}, reaches: []string{numberKey}},
 		"the copy a fresh index records": {statement: search.ChatRecordInstanceStatement,
-			args: []any{"instance", 2}, reaches: []string{stateKey}},
-		"a rebuild's next batch": {statement: search.ChatDropBatchStatement,
-			args: []any{search.ChatIndexBatch}, walks: "chat_docs"},
+			args: []any{"instance", 2}, reaches: []string{numberKey}},
 		"a rebuild's end": {statement: search.ChatRebuiltStatement,
-			args: []any{2}, reaches: []string{stateKey}},
+			args: []any{2}, reaches: []string{numberKey}},
 		"the corpus total": {statement: search.ChatCorpusStatement,
 			walks: "chat_index_rooms"},
 	}
-	// THE POSTING SCAN IN EVERY SHAPE IT IS ISSUED IN: with and without a
-	// speaker, over one room and over several, since a planner reads a list of
-	// one as an equality.
-	var scans []string
-	for n := range len(rooms) {
-		for _, narrowed := range []bool{false, true} {
-			args := append([]any{"migration"}, rooms[:n+1]...)
-			if narrowed {
-				args = append(args, "ada")
-			}
-			name := fmt.Sprintf("the posting scan (%d rooms, one speaker %t)", n+1, narrowed)
-			scans = append(scans, name)
-			registered[name] = registration{
-				statement: search.ChatPostingScanStatement(n+1, narrowed),
-				args:      append(args, search.MaxChatPostings),
-				reaches:   []string{postingsKey, docsKey}}
+	// A LIST'S READS IN EVERY SHAPE THEY ARE ISSUED IN, with and without a speaker,
+	// each with how far down the index's key its seek has to reach.
+	lists := map[string]string{"a word looked up": "(term=? AND room=? AND doc=?)",
+		"a word's newest before a message": "(term=? AND room=? AND doc<?)"}
+	for _, narrowed := range []bool{false, true} {
+		args := []any{rooms, "migration", 100, 900, 50}
+		if narrowed {
+			args = append([]any{1}, args...)
 		}
+		name := fmt.Sprintf("a stretch of a word's list (one speaker's %t)", narrowed)
+		lists[name] = "(term=? AND room=? AND doc>=? AND doc<?)"
+		registered[name] = registration{statement: search.ChatStretchStatement(narrowed),
+			args: args, reaches: []string{listsKey}}
 	}
 	for _, drop := range search.ChatRebuiltDrops {
 		table := strings.TrimPrefix(drop, "DELETE FROM ")
@@ -187,9 +205,11 @@ func TestEveryChatIndexServesARegisteredQuery(t *testing.T) {
 	for name, r := range registered {
 		joined := strings.Join(plans[name], "\n")
 		for _, step := range plans[name] {
-			// A TABLE, never a subquery's own result: a batch's reach
-			// reads its at most ChatIndexBatch positions through one.
-			if !strings.HasPrefix(step, "SCAN ") || strings.HasPrefix(step, "SCAN (") {
+			// A TABLE, never a subquery's own result (a batch's reach
+			// reads its at most ChatIndexBatch positions through one)
+			// nor the list a search hands over.
+			if !strings.HasPrefix(step, "SCAN ") || strings.HasPrefix(step, "SCAN (") ||
+				strings.HasPrefix(step, "SCAN json_each") || step == "SCAN CONSTANT ROW" {
 				continue
 			}
 			if r.walks == "" || !strings.HasPrefix(step, "SCAN "+r.walks) {
@@ -206,26 +226,12 @@ func TestEveryChatIndexServesARegisteredQuery(t *testing.T) {
 		}
 	}
 
-	// THE POSTING SCAN DRIVES ON THE TERM, in the stored order. A room list,
-	// a speaker and a bucket are each a predicate a planner could seek
-	// chat_docs by instead, which walks every document they select and
-	// probes the postings per document — far more rows than one term's
-	// list holds — and a sorter between the list and the budget would read
-	// the whole list to keep five thousand of it.
-	for _, name := range scans {
-		steps := plans[name]
-		joined := strings.Join(steps, "\n")
-		if len(steps) == 0 || !strings.Contains(steps[0], "chat_postings") {
-			t.Errorf("%s does not drive on the posting list:\n%s", name, joined)
-		}
-		if !strings.Contains(joined, "id=?") {
-			t.Errorf("%s reaches chat_docs by something other than its key:\n%s",
-				name, joined)
-		}
-		// Turso says SORTER where SQLite says TEMP B-TREE; either is the
-		// whole list read and ordered before five thousand of it is kept.
-		if strings.Contains(joined, "SORTER") || strings.Contains(joined, "TEMP B-TREE") {
-			t.Errorf("%s sorts the posting list before its budget:\n%s", name, joined)
+	// ONE SEEK A ROOM, to the message's number: a bound left to a filter reads a
+	// common word's whole list for its newest, and the order of the key is what
+	// keeps a search of one room to that room's part.
+	for name, seek := range lists {
+		if joined := strings.Join(plans[name], "\n"); !strings.Contains(joined, seek) {
+			t.Errorf("%s does not seek by %s:\n%s", name, seek, joined)
 		}
 	}
 
@@ -233,7 +239,7 @@ func TestEveryChatIndexServesARegisteredQuery(t *testing.T) {
 	// order nobody reads, and one a planner can still choose — read through
 	// storetest, which fails on a schema that declares none.
 	declared := storetest.IndexesOn(t, db, []string{"chat_docs", "chat_postings",
-		"chat_index_rooms", "chat_index_terms", "chat_index_state"})
+		"chat_index_rooms", "chat_index_speakers", "chat_index_writers", "chat_index_terms", "chat_index_state"})
 	// The transcript's two indexes the replicated schema declares for this
 	// index's walks are held here too: no other reader in the tree reaches
 	// them, so nothing else would notice them go unread.

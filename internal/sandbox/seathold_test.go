@@ -129,7 +129,9 @@ func (h *flakyHold) Release(context.Context, string, queue.Attachment) error {
 	return nil
 }
 
-func (h *flakyHold) Readmit(context.Context, string, string, string) (int, error) { return 0, nil }
+func (h *flakyHold) Readmit(context.Context, string, string, string, ...uuid.UUID) (int, error) {
+	return 0, nil
+}
 
 // A LAUNCH HOLDS ITS SEAT FROM THE ROW IT WRITES, before the box exists and with
 // no started event processed at all.
@@ -274,7 +276,7 @@ func TestAFailedLaunchGivesItsSeatBack(t *testing.T) {
 				if err != nil {
 					t.Fatalf("Launch: %v", err)
 				}
-				if err := rig.coordinator.FailRun(t.Context(), "t1",
+				if err := rig.coordinator.FailRun(t.Context(), "swe", "t1", rig.get("t1").LaunchID,
 					types.ExecutorFailureSuspensionUnrecorded, "the conversation could not be written"); err != nil {
 					t.Fatalf("FailRun: %v", err)
 				}
@@ -445,8 +447,8 @@ func (h *inboxHold) Release(ctx context.Context, _ string, inbox queue.Attachmen
 	return h.q.ResumeTopic(ctx, seatInbox, seatInboxGroup, inbox, "sandbox")
 }
 
-func (h *inboxHold) Readmit(ctx context.Context, _, key, _ string) (int, error) {
-	return h.q.Readmit(ctx, seatInbox, seatInboxGroup, key)
+func (h *inboxHold) Readmit(ctx context.Context, _, key, _ string, except ...uuid.UUID) (int, error) {
+	return h.q.Readmit(ctx, seatInbox, seatInboxGroup, key, except...)
 }
 
 // A SEAT'S ROUTER IS TOLD EACH TIME ITS RUNS START OR STOP HOLDING IT, and when

@@ -327,8 +327,15 @@ const EMPTY: Record<string, unknown> = {
   work_saved_views: { complete: true, views: [] },
   work_projects: { projects: [] },
   work_my_work: emptyDay("ada"),
-  fleet: { nodes: [], seats: [], duties: [], target_epoch: 0 },
-  retention: { domains: [], nodes: [], snapshots: [], alarms: [], register_readable: true },
+  fleet: { nodes: [], seats: [], duties: [], away: [], target_epoch: 0 },
+  retention: {
+    domains: [],
+    nodes: [],
+    snapshots: [],
+    alarms: [],
+    register_readable: true,
+    presence_readable: true,
+  },
   integrations: { integrations: [], tools: [], traffic_known: true, traffic_since: null },
 };
 
@@ -1260,6 +1267,7 @@ describe("the page header", () => {
       duties: [],
       unplaceable: [],
       unmanned_roles: [],
+      away: [],
       this_node: "n1",
       target_epoch: 3,
       activation: { epoch: 3, revision_id: "r3", at: "", summary: "" },
@@ -1552,7 +1560,7 @@ describe("where the peek is a column", () => {
   async function peekAt(hash: string, width: number) {
     const win = installWindow(width);
     location.hash = hash;
-    const { store, socket } = answering({ fleet: { nodes: [] } });
+    const { store, socket } = answering({});
     mountShell(store, socket);
     await settle();
     const app = document.querySelector<HTMLElement>(".app");

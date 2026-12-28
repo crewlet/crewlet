@@ -295,16 +295,13 @@ func TestAReadingIsOnlyOfAWriterItsRulesWereMeasuredOn(t *testing.T) {
 
 // A READING IS ONLY FOR A RESUMER WHOSE RESUME THE LINE LAYER MODELS: a call is
 // held only where the continuing release's resume hands its model the call's
-// records, and the layer read that code for Claude Code 2.1.310 and 2.1.322
-// alone. Each is read; every other resumer is no reading and opens nothing:
-// none read (the box's `--version` answered nothing), a release between,
-// before or after them (which may load, walk or drop records otherwise), and
-// one unparseable or matching a modelled release only once parsed.
+// records, and the layer answers that for Claude Code 2.1.310, the oldest whose
+// code it read, and every later one, by the session's form. Every other resumer
+// is no reading and opens nothing: none read (the box's `--version` answered
+// nothing), an older release, and one no number is read of.
 //
-// Mutation: drop the check, and the unread resumer's session is read; hold the
-// resumer to 2.1.310 through 2.1.322, and 2.1.311 is read; to 2.1.310 and
-// later, and 2.1.323 is read; compare its numbers rather than the release
-// whole, and 02.1.310 is read.
+// Mutation: drop the check, and the unread resumer's session is read; name the
+// releases read, and 2.1.358 is not.
 func TestAReadingIsOnlyForAResumerWhoseResumeTheModelWasReadFrom(t *testing.T) {
 	t.Parallel()
 	call := sandbox.LoggedCall{ID: "toolu_resumer", Asked: true, Output: "resumer done"}
@@ -316,14 +313,13 @@ func TestAReadingIsOnlyForAResumerWhoseResumeTheModelWasReadFrom(t *testing.T) {
 		"2.1.310, a modelled release":          {"2.1.310", true},
 		"2.1.322, a modelled release":          {"2.1.322", true},
 		"a resumer unread":                     {"", false},
-		"a release just after the first":       {"2.1.311", false},
-		"a release just before the second":     {"2.1.321", false},
+		"a release between them":               {"2.1.311", true},
+		"a release after them":                 {"2.1.358", true},
 		"a release before them":                {"2.1.309", false},
-		"a release after them":                 {"2.1.323", false},
 		"a release of two numbers":             {"2.1", false},
 		"a release of no number":               {"2.1.x", false},
 		"a release whose number no int holds":  {"2.1.99999999999999999999", false},
-		"a modelled release spelled otherwise": {"02.1.310", false},
+		"a modelled release spelled otherwise": {"02.1.310", true}, // the same numbers
 		"a release as the box printed it":      {"2.1.310 (Claude Code)", false},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -347,9 +343,9 @@ func TestAReadingIsOnlyForAResumerWhoseResumeTheModelWasReadFrom(t *testing.T) {
 				t.Fatalf("a reading for a session %q continues = %+v, %v, the archive opened %t; want no "+
 					"reading, nothing opened", tc.resumer, got, err, opened)
 			}
-			if !strings.Contains(err.Error(), "claudeResumeRead") {
-				t.Errorf("no reading for a session %q continues says %q; want it to point at what a release "+
-					"passes to be read for", tc.resumer, err)
+			if !strings.Contains(err.Error(), "2.1.310 and later") {
+				t.Errorf("no reading for a session %q continues says %q; want it to name the oldest release "+
+					"a reading reads for", tc.resumer, err)
 			}
 		})
 	}

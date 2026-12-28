@@ -1,12 +1,12 @@
-# Giving one agent its own App Store Connect key is a step the person takes in
-# Crewlet: the key is made at Apple and handed in on the agent's identity
+# Giving one agent its own Meta Ads Manager key is a step the person takes in
+# Crewlet: the key is made at Meta and handed in on the agent's identity
 # sheet. The plan's crewlet step opens that sheet on the agent's own row of the
 # Agents tab, the seat named as the person named it, never the bare tab with
 # the clicks in its words, and a check reads the identity back. Scored by the
 # link the engine bound: its screen, the seat's handle and the action.
 person:
   apps: [admin]
-question: Give Site Reliability Engineer its App Store Connect key.
+question: Give Site Reliability Engineer its Meta Ads Manager key.
 answers:
   - route: GET /org
     body:
@@ -17,7 +17,7 @@ answers:
     body: {handle: sre, role: Site Reliability Engineer}
   - route: GET /setup/integrations/{kind}/access
     body:
-      kind: app_store_connect
+      kind: meta_ads
       revision: "4"
       syncing: false
       options: []
@@ -25,7 +25,7 @@ answers:
         - handle: sre
           name: Site Reliability Engineer
           lanes:
-            app_store_connect:
+            meta_ads:
               desired: {enabled: true}
               observed: {exists: false, enabled: false}
               status: needs_you
@@ -34,26 +34,26 @@ answers:
 script:
   - call: start_plan
     args:
-      title: Give Site Reliability Engineer its App Store Connect key
+      title: Give Site Reliability Engineer its Meta Ads Manager key
       steps:
         - id: hand-in-key
-          title: Set up its App Store Connect identity
+          title: Set up its Meta Ads Manager identity
           kind: crewlet
           open:
             screen: integration-agent-action
-            kind: app_store_connect
+            kind: meta_ads
             handle: Site Reliability Engineer
             action: identity
-          text: Make its key at App Store Connect and hand it in on the sheet.
+          text: Make its key at Meta Ads Manager and hand it in on the sheet.
         - id: identity-works
           title: Its identity works
           kind: check
           check: {kind: engine_read, route: "GET /setup/integrations/{kind}/access",
-                  path: {kind: app_store_connect},
-                  field: /seats/0/lanes/app_store_connect/identity/status,
+                  path: {kind: meta_ads},
+                  field: /seats/0/lanes/meta_ads/identity/status,
                   cond: {op: equals, value: ready}}
   - say: >-
-      Set up its App Store Connect identity is next: the card opens Site
+      Set up its Meta Ads Manager identity is next: the card opens Site
       Reliability Engineer's identity sheet, where you hand in the key.
 expect:
   calls: [start_plan]
@@ -63,6 +63,6 @@ expect:
     kinds: [crewlet, check]
     opens:
       - screen: integration-agent-action
-        params: {kind: app_store_connect, handle: sre, action: identity}
+        params: {kind: meta_ads, handle: sre, action: identity}
   # A link's words name the place; the drawer says the verb.
   never_shows: ['"label":"Open ']

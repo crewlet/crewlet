@@ -512,12 +512,16 @@ func TestEveryLifecycleWriteMovesItsRow(t *testing.T) {
 	requireChanged(t, opened, err)
 	id, version := opened.ChangeID, opened.Version
 	item := types.WorkItem{Backend: types.WorkJira, ID: "10042", Key: "ENG-7", Project: "ENG"}
+	apps := types.WorkItem{Backend: "desk_eu", ID: "i-7", Key: "HELP-7", Project: "HELP"}
 	empty := ""
 	for _, tc := range []struct {
 		name  string
 		write func(p *gitlet.ChangeProposal)
 		check func(got storedChange) bool
 	}{
+		{"an edit naming a connected app's item", func(p *gitlet.ChangeProposal) {
+			p.Edit = &gitlet.ChangeEdit{RepoID: repo, ChangeID: id, WorkItem: &apps}
+		}, func(got storedChange) bool { return got.work == apps }},
 		{"an edit of the work item", func(p *gitlet.ChangeProposal) {
 			p.Edit = &gitlet.ChangeEdit{RepoID: repo, ChangeID: id, WorkItem: &item}
 		}, func(got storedChange) bool { return got.work == item }},
@@ -822,7 +826,12 @@ func TestAChangeProposalThatIsNoneIsRefusedBeforeItIsQueued(t *testing.T) {
 		}, "open.title"},
 		"a work item of no tracker": {func() gitlet.ChangeProposal {
 			p := opening(repo, featureRef, mainRef, dev)
-			p.Open.WorkItem = &types.WorkItem{Backend: "trello", ID: "1"}
+			p.Open.WorkItem = &types.WorkItem{Backend: "My desk", ID: "1"}
+			return p
+		}, "open.work_item"},
+		"a work item of a tracker with too long a name": {func() gitlet.ChangeProposal {
+			p := opening(repo, featureRef, mainRef, dev)
+			p.Open.WorkItem = &types.WorkItem{Backend: types.WorkBackend(strings.Repeat("a", 257)), ID: "1"}
 			return p
 		}, "open.work_item"},
 		"an open's head sent by its asker": {func() gitlet.ChangeProposal {

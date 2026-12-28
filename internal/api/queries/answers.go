@@ -16,7 +16,6 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/api/configapi"
 	"github.com/crewlet/crewlet/internal/api/livestate"
-	"github.com/crewlet/crewlet/internal/appstoreconnect"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
@@ -125,9 +124,13 @@ type Sources struct {
 	// reads (ADR-0171); nil serves no such question.
 	Growth GrowthReads
 
-	// DelegatedGitHub is the company's GitHub a rule's form offers
-	// (delegatedgithub.go); nil serves none of its three questions.
-	DelegatedGitHub DelegatedGitHub
+	// DelegatedCode is the company's code hosts as a rule's form offers them
+	// (delegatedcode.go); nil serves none of its three questions.
+	DelegatedCode DelegatedCode
+
+	// ModuleLinks are the link hosts that the company's modules bring, each of
+	// kind [LinkHostModule] (linkhosts.go); nil brings none.
+	ModuleLinks func(ctx context.Context) []LinkHost
 
 	// Atlas is the atlas's reads on this node (atlas.go); nil serves no
 	// atlas question.
@@ -190,7 +193,7 @@ type Sources struct {
 	WithheldContacts func() func(handle string) bool
 
 	// Env resolves a `${VAR}` a seat's CONTACT IDS carry — a Slack user id,
-	// a GitHub login — through the serving node's own chain: its secret
+	// an account at a connected app — through the serving node's own chain: its secret
 	// store, then the environment it was handed (the engine's
 	// LookupSecret). `colleague` reports those ids, and a seat's own lookup
 	// resolves them through the same chain ([builtin.Corpus]). Nil reads
@@ -269,6 +272,14 @@ type Sources struct {
 	// registered and whose Advisor says that source is unread.
 	IssueReports IssueReportReader
 
+	// Email is what the answering node knows of agents' email. Nil leaves `email_status`
+	// unregistered.
+	Email EmailReader
+
+	// EmailBook is the book of the company's emails, as people read it (emails.go). Nil
+	// leaves `email_messages` and `email_message` unregistered.
+	EmailBook EmailBook
+
 	// Insights is the fleet's record of the operating insights the company
 	// shares (ADR-0119); nil leaves `diagnostics_insights` unregistered.
 	Insights insights.RecordStore
@@ -324,6 +335,13 @@ type Sources struct {
 	// advertises against what the metadata group counts. Nil leaves the
 	// question unregistered.
 	FleetBroker BrokerLister
+
+	// FleetNodes is the nodes that take no work, for the fleet view. Nil
+	// leaves `away` out of the answer.
+	FleetNodes AwayLister
+
+	// NodeLooks is what goes on inside each node. Nil leaves `node_log`, `node_programs` and `node_profile` unregistered.
+	NodeLooks NodeLooks
 
 	// Meets is the fleet's meet record ([MeetRecords]). Nil leaves `meets`
 	// and `meet` unregistered.
@@ -497,12 +515,6 @@ type Sources struct {
 	// an unreported surface as connecting rather than guessing either way.
 	Converges func(kind integration.Kind) bool
 
-	// AppStoreConnectReach is what this node last read of each App Store
-	// Connect connection's apps, without asking Apple, for each connection's
-	// card; nil reads none, and a card then lists only the apps the company
-	// names.
-	AppStoreConnectReach func() appstoreconnect.Reach
-
 	// Work and Pages are Worklet and Doclet, read through this node's
 	// estate router: a data node's copy of each state-log domain — this
 	// node's while it serves, another data node's while it does not
@@ -606,10 +618,10 @@ type Sources struct {
 	// under somebody else's address would vouch for a link that does not
 	// go there.
 	DashboardBase func() string
-	// PullRequests reads a pull request for a chat link's preview, through
-	// the company's GitHub wiring (`chat_unfurls`). Nil previews none: a
-	// pull request's link is then drawn by the link rules alone.
-	PullRequests PullRequestReader
+	// CodeChanges reads a change on the company's code host for a chat link's
+	// preview (`chat_unfurls`). Nil previews none: a change's link is then drawn
+	// by the link rules alone.
+	CodeChanges CodeChanges
 	// Retention is this node's answer about the state log's own history:
 	// how far each domain's log may be trimmed, what is stopping it, and
 	// what this node costs to replace.
@@ -641,8 +653,8 @@ type Sources struct {
 	// newest backup ([coord.NewestBackupOf]). A log not in it goes by time alone.
 	LogGenerations func(ctx context.Context) map[string]uint32
 
-	// GoneNodes is the data nodes the fleet still counts that are not there
-	// ([engine.Engine.GoneNodes]). Nil leaves the Advisor's source of them unread.
+	// GoneNodes is the data nodes that are not there ([engine.Engine.GoneNodes]). Nil leaves
+	// the Advisor's source of them unread.
 	GoneNodes func(ctx context.Context) ([]advisor.GoneNode, error)
 
 	// NodeID names this node in the fleet answer, so a reader can tell
@@ -685,16 +697,16 @@ type Sources struct {
 	// evaluated: false mid-boot and on a node running no state log. Nil says false.
 	AlarmsEvaluated func() bool
 
-	// AlarmMarks is this node's alarms as its heartbeat gives them
+	// AlarmMarks is the alarms that stand on this node, as its heartbeat gives them
 	// ([statelog.Tracker.Marks]), false before an evaluation: what the fleet's
 	// answers say of this node, never its own heartbeat ([Sources.alarmsOf]).
 	// Nil reads the heartbeat, as a peer's.
 	AlarmMarks func() ([]coord.AlarmMark, []coord.AlarmLapse, bool)
 
-	// AlarmEntries is this node's alarms by model entry and MCP server
-	// ([statelog.Tracker.EntryRuns]), false before an evaluation: what the
-	// Advisor finds one by one ([Sources.standingAlarms]). Nil says none.
-	AlarmEntries func() ([]statelog.EntryRun, bool)
+	// AlarmRuns is the company's alarms as this node's table judges them
+	// ([statelog.Tracker.Runs]), nil before an evaluation: its word in what the
+	// fleet says of them ([Sources.companyRuns]). Nil says it has judged none.
+	AlarmRuns func() *coord.AlarmRuns
 
 	// AgentAccess reads what each agent may do and where it runs, the
 	// engine's; nil on a node with no engine.
@@ -930,6 +942,18 @@ func Register(r *Registry, s Sources) {
 	if s.IssueReports != nil {
 		// THE COMPANY'S CHOICE, and an administrator's as the setting is.
 		r.Register("issue_reports", Requires(iam.GrantAdmin), s.issueReports)
+	}
+	if s.Email != nil && s.Coord != nil && s.NodeStatuses != nil {
+		// WHETHER THE COMPANY HAS EMAIL and what stands in the way, an administrator's
+		// as the switch and the stop are: it names servers, their addresses and what
+		// each lacks.
+		r.Register("email_status", Requires(iam.GrantAdmin), s.emailStatus)
+	}
+	if s.EmailBook != nil {
+		// WHAT AN AGENT GOT AND SENT BY EMAIL, its leads' and an administrator's to read as
+		// its trail is, and no agent's and never Ask Crewlet's.
+		r.Register("email_messages", DecidedBy(authz.ActionEmailRead), s.emailMessages)
+		r.Register("email_message", DecidedBy(authz.ActionEmailRead), s.emailMessage)
 	}
 	if s.OperatorLimits != nil {
 		// WHAT WHATEVER RUNS THE ENGINE TELLS THE MEMBERS, everybody's,
@@ -1281,11 +1305,11 @@ func Register(r *Registry, s Sources) {
 		r.Register("seat_harness_file", DecidedBy(authz.ActionSeatTrailRead), s.seatHarnessFile)
 	}
 	if s.Meets != nil {
-		// EVERY SEAT'S MEETS AND WHAT WAS SAID IN THEM: the company-wide
-		// trail, so admin's, as `events` is.
-		r.Register("meets", Requires(iam.GrantAdmin), s.meets)
+		// WHAT SEATS SAID TO EACH OTHER, a trail as their turns are: a seat's
+		// meets are its lead's to read, and every seat's an admin's.
+		r.Register("meets", DecidedBy(authz.ActionSeatTrailRead), s.meets)
 		if s.Events != nil {
-			r.Register("meet", Requires(iam.GrantAdmin), s.meetByID)
+			r.Register("meet", DecidedBy(authz.ActionSeatTrailRead), s.meetByID)
 		}
 	}
 	if s.Files != nil {
@@ -1327,6 +1351,12 @@ func Register(r *Registry, s Sources) {
 		r.Register("machine_histories", Requires(iam.GrantAdmin), s.machineHistories)
 		r.Register("machine_history", Requires(iam.GrantAdmin), s.machineHistory)
 	}
+	if s.NodeLooks != nil {
+		// WHAT GOES ON INSIDE ONE NODE: admin's, as the errors of all of them are.
+		r.Register("node_log", Requires(iam.GrantAdmin), s.nodeLog)
+		r.Register("node_programs", Requires(iam.GrantAdmin), s.nodePrograms)
+		r.Register("node_profile", Requires(iam.GrantAdmin), s.nodeProfile)
+	}
 	if s.Config != nil {
 		// ADMIN'S, all four. Reading the config document exposes the
 		// whole company — which integrations are wired, and every ${VAR}
@@ -1354,8 +1384,8 @@ func Register(r *Registry, s Sources) {
 		// company-wide trail's question (ADR-0171).
 		r.Register("growth_changes", DecidedBy(authz.ActionAuditRead), s.growthChanges)
 	}
-	if s.DelegatedGitHub != nil {
-		// WHAT A RULE CAN NAME FROM THE COMPANY'S GITHUB, for the
+	if s.DelegatedCode != nil {
+		// WHAT A RULE CAN NAME AT THE COMPANY'S CODE HOST, for the
 		// administrator who writes the rule into the document.
 		r.Register("delegated_repositories", Requires(iam.GrantAdmin), s.delegatedRepositories)
 		r.Register("delegated_branches", Requires(iam.GrantAdmin), s.delegatedBranches)

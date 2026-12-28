@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"regexp"
@@ -52,6 +53,11 @@ type codexGuarded struct {
 	// say of it.
 	docLimit int
 	said     string
+	// docNames is the names Codex reads one of the start directory's files by
+	// past its own ([codexConfigRead.docNames]); docNamesUnread, that they are
+	// not known.
+	docNames       []string
+	docNamesUnread bool
 	// hooksOff is what switches the nested hook off ([codexHooksSwitchedOff]).
 	hooksOff []string
 	layers   codexLayers
@@ -78,23 +84,28 @@ func codexGuard(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest
 	}
 	// A LOGIN SHELL WITH THE BOX'S BIN DIRECTORY FIRST AND THE RUN'S
 	// ENVIRONMENT, as the run's wrapper starts its codex ([Runner.boxRelease]).
-	res, err := box.Exec(ctx, "sh -lc "+shellword.Quote(codexGuardCommand(req, paths)),
-		sandbox.ExecOptions{Env: req.Env, TimeoutSec: codexGuardLimit.Seconds()})
-	if err == nil && res.ExitCode != 0 {
+	opts := sandbox.ExecOptions{Env: req.Env, TimeoutSec: codexGuardLimit.Seconds()}
+	res, err := box.Exec(ctx, shellword.Login(codexGuardCommand(req, paths)), opts)
+	said, ready := shellword.LoginSaid(res.Stdout)
+	switch {
+	case err != nil:
+	case !ready:
+		err = errors.New(loginShellEnded(ctx, box, paths, res, opts))
+	case res.ExitCode != 0:
 		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
 	}
 	if err != nil {
 		if len(servers) == 0 {
-			return codexGuarded{docLimit: codexProjectDocMaxBytes, memoryTool: true, said: fmt.Sprintf("crewlet: the box's Codex could "+
+			return codexGuarded{docLimit: codexProjectDocMaxBytes, docNamesUnread: true, memoryTool: true, said: fmt.Sprintf("crewlet: the box's Codex could "+
 				"not be asked which project_doc_max_bytes it reads for the start directory (%v), so each "+
 				"repository's instructions are handed within its default, %d bytes", err, codexProjectDocMaxBytes)}, nil
 		}
 		return codexGuarded{}, fmt.Errorf("executor: asking the box's Codex which configuration it loads for the start directory: %w", err)
 	}
-	if strings.TrimSpace(res.Stdout) == codexGuardNoCodex {
+	if strings.TrimSpace(said) == codexGuardNoCodex {
 		return codexGuarded{docLimit: codexProjectDocMaxBytes}, nil
 	}
-	answer, requirements, organization := codexGuardAnswers(res.Stdout)
+	answer, requirements, organization := codexGuardAnswers(said)
 	read := codexConfigAnswer(answer)
 	if read.Error != nil {
 		return codexGuarded{}, fmt.Errorf("executor: Codex refuses the box home's configuration, ~/.codex/config.toml "+
@@ -128,6 +139,7 @@ func codexGuard(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest
 		return codexGuarded{}, err
 	}
 	out.docLimit, out.layers = read.docLimit(), read.layers()
+	out.docNames, out.docNamesUnread = read.docNames()
 	out.layers.read = out.layers.read && !unread
 	out.memoryTool = !out.layers.read || read.names(codexMemoryTool)
 	out.hooksOff = codexHooksSwitchedOff(read, requirements, paths.CodexHome()+"/config.toml")
@@ -324,6 +336,7 @@ type codexConfigLayer struct {
 // two names of the hooks feature and each hook's state.
 type codexSettled struct {
 	DocLimit json.RawMessage            `json:"project_doc_max_bytes"`
+	DocNames json.RawMessage            `json:"project_doc_fallback_filenames"`
 	Features map[string]json.RawMessage `json:"features"`
 	Hooks    struct {
 		State map[string]struct {
@@ -487,6 +500,19 @@ func (r codexConfigRead) docLimit() int {
 		return codexProjectDocMaxBytes
 	}
 	return *n
+}
+
+// docNames is the project_doc_fallback_filenames r gives the start directory,
+// and whether they are not known: r holds no answer, or no list of names.
+func (r codexConfigRead) docNames() ([]string, bool) {
+	if r.Result == nil {
+		return nil, true
+	}
+	var names []string
+	if raw := r.Result.Config.DocNames; len(raw) > 0 && json.Unmarshal(raw, &names) != nil {
+		return nil, true
+	}
+	return names, false
 }
 
 // codexShown is a value of a layer's configuration as the refusal shows it:

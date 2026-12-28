@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/envref"
@@ -69,6 +71,9 @@ type Bootstrap struct {
 
 	// Dictation is this node's voice dictation (dictation.go).
 	Dictation Dictation `yaml:"dictation,omitempty" json:"dictation,omitzero"`
+
+	// Modules is where this node looks for modules to offer (modulestore.go).
+	Modules NodeModules `yaml:"modules,omitempty" json:"modules,omitzero"`
 
 	// Operate is the operate grant (operate.go).
 	Operate Operate `yaml:"operate,omitempty" json:"operate,omitzero"`
@@ -319,6 +324,7 @@ func (b *Bootstrap) Validate() error {
 	p.wrap(b.Artifacts.validate(field("artifacts")))
 	p.wrap(b.Backup.validate(field("backup"), b.Store, b.Stream.TrackerRetention, b.Operate))
 	p.wrap(b.Dictation.validate(field("dictation")))
+	p.wrap(b.Modules.validate(field("modules")))
 	p.wrap(b.Operate.validate(field("operate")))
 	p.wrap(b.Operate.validateAgainst(field("operate"), b.API.Auth.Tokens, b.API.Auth.Founder))
 	p.wrap(b.PlatformMail.validate(field("platform_mail"), b.API.ExternalURL))
@@ -784,15 +790,23 @@ func carriesCredential(raw string) bool {
 // A SCHEME IS ONLY WHAT RFC 3986 CALLS ONE, not whatever precedes the first `://`:
 // keeping that prefix of `ops:pa://ss@node-b:6222` would quote `ops:pa`.
 func withoutUserinfo(raw string) string {
+	scheme, _, rest := cutUserinfo(raw)
+	return scheme + rest
+}
+
+// cutUserinfo is a fleet URL in its three parts: the scheme with its `://`, what it signs in with, and the
+// rest, the `@` between those two gone.
+func cutUserinfo(raw string) (scheme, userinfo, rest string) {
 	entry := strings.TrimSpace(raw)
 	at := strings.LastIndex(entry, "@")
 	if at < 0 {
-		return entry
+		return "", "", entry
 	}
-	if scheme := strings.Index(entry, "://"); scheme > 0 && scheme < at && isURLScheme(entry[:scheme]) {
-		return entry[:scheme+len("://")] + entry[at+1:]
+	if end := strings.Index(entry, "://"); end > 0 && end < at && isURLScheme(entry[:end]) {
+		end += len("://")
+		return entry[:end], entry[end:at], entry[at+1:]
 	}
-	return entry[at+1:]
+	return "", entry[:at], entry[at+1:]
 }
 
 // isURLScheme reports whether s is a URL scheme as RFC 3986 §3.1 spells one:
@@ -947,7 +961,7 @@ type Node struct {
 	// Subtracting a role subtracts it from THIS node, never the company: a fleet
 	// with no workers node runs no scheduler or retention sweep. No single node's
 	// config shows that, so the engine checks live node presence at runtime.
-	Roles []string `yaml:"roles,omitempty" json:"roles,omitempty" desc:"What this node does: data, gitlet, ingress, seats, workers. Omit for all five. A node without data keeps no durable state and needs store.scratch; it joins an embedded fleet as a leaf, through stream.leaf.urls, and runs neither ingress nor workers. gitlet needs ingress."`
+	Roles []string `yaml:"roles,omitempty" json:"roles,omitempty" js:"enum=data|gitlet|ingress|seats|workers" desc:"What this node does: data, gitlet, ingress, seats, workers. Omit for all five. A node without data keeps no durable state and needs store.scratch; it joins an embedded fleet as a leaf, through stream.leaf.urls, and runs neither ingress nor workers. gitlet needs ingress."`
 
 	// Labels are free-form facts about where this process runs (zone: eu),
 	// matched exactly by a seat's role.placement selector.
@@ -971,6 +985,11 @@ type Node struct {
 
 	// Boxes is the most of this node's machine its agents' runs are given at once.
 	Boxes NodeBoxes `yaml:"boxes,omitempty" json:"boxes,omitzero" desc:"The most cores and memory the agents' runs in this node's direct and container boxes are given at once, for a machine that runs something else too. Omit it to give them what the engine leaves."`
+
+	// ManagedBy names the tool that writes this file, for the engine to leave the file to it: a change made here
+	// would be written over, and whoever asks for one is told to make it there. IT KEEPS NOBODY OUT, being
+	// what whoever may edit the file says of it.
+	ManagedBy string `yaml:"managed_by,omitempty" json:"managed_by,omitempty" js:"maxlen=64" desc:"The tool that writes this file, such as ansible, where one does. The engine then changes nothing in the file, since the tool would write over it, and says to make the change there. At most 64 characters, all of them printable."`
 }
 
 // nodeRoleNames is the vocabulary for the error message and the schema,
@@ -983,6 +1002,11 @@ var nodeRoleNames = []string{
 	string(placement.RoleWorkers),
 }
 
+// maxManagedBy bounds [Node.ManagedBy], a name in a sentence, in characters. Its js tag says the number again.
+const maxManagedBy = 64
+
+func unprintable(r rune) bool { return !unicode.IsPrint(r) }
+
 func (n *Node) validate(path Path) error {
 	var p problems
 
@@ -991,8 +1015,8 @@ func (n *Node) validate(path Path) error {
 	if n.MaxConcurrent < 0 {
 		p.add(at(path, "max_concurrent"), ErrOutOfRange,
 			"must be 0 (the engine default) or a positive number of turns, "+
-				"got %d: there is no \"unbounded\"; write a large number for "+
-				"effectively no limit", n.MaxConcurrent)
+				"got %d: there is no \"unbounded\", since the node keeps "+
+				"memory for each turn", n.MaxConcurrent)
 	}
 
 	p.wrap(n.Boxes.validate(at(path, "boxes")))
@@ -1019,6 +1043,11 @@ func (n *Node) validate(path Path) error {
 	if _, err := placement.ParseRoles(n.Roles); err != nil {
 		p.add(at(path, "roles"), ErrUnknownValue, "%s (want %s)",
 			err, words.Or(nodeRoleNames))
+	}
+
+	if utf8.RuneCountInString(n.ManagedBy) > maxManagedBy || strings.ContainsFunc(n.ManagedBy, unprintable) {
+		p.add(at(path, "managed_by"), ErrUnknownValue, "%q is a tool's name: at most %d characters, all of them "+
+			"printable, as it is said to whoever asks for a change of this file", n.ManagedBy, maxManagedBy)
 	}
 
 	// THE KEY GRAMMAR IS THE PLACEMENT VOCABULARY'S: a key accepted here and
@@ -1274,6 +1303,9 @@ type Stream struct {
 	// a publish quorum-durable before it returns. It is the copies of every stream
 	// AND of every coordination bucket.
 	//
+	// WHAT A NEW FLEET'S STREAMS ARE MADE WITH, until somebody sets it for the
+	// whole fleet ([FleetSettings]).
+	//
 	// AT MOST [MaxStreamReplicas], and on an embedded cluster at most the members
 	// it names. On the default `nats` object store it is also the copies of the
 	// company's FILES, one more stream (ADR-0026); an `s3` bucket keeps whatever
@@ -1285,8 +1317,9 @@ type Stream struct {
 	//
 	// AT LEAST A QUARTER OF AN HOUR otherwise: the dead letters are kept by the
 	// same age, and the broker refuses a stream age shorter than
-	// [queue.DeadLetterWindow].
-	EventRetentionHours float64 `yaml:"event_retention_hours,omitempty" json:"event_retention_hours,omitempty" js:"min=0" desc:"Event stream retention; 0 takes the queue default, otherwise at least 0.25 (the dead letters' fifteen-minute duplicate window)."`
+	// [queue.DeadLetterWindow]. What a new fleet's streams are made with, until
+	// somebody sets it for the whole fleet ([FleetSettings]).
+	EventRetentionHours float64 `yaml:"event_retention_hours,omitempty" json:"event_retention_hours,omitempty" js:"min=0;max=87600" desc:"Event stream retention; 0 takes the queue default, otherwise at least 0.25 (the dead letters' fifteen-minute duplicate window)."`
 
 	// Debug turns on the EMBEDDED broker's own debug logging.
 	//
@@ -1391,8 +1424,8 @@ type Stream struct {
 	// writes and its seats' reads take a day. Before the first boot neither log
 	// exists, so it sets this field from the reference company's day: twice the
 	// mutation log's ceiling, that day's least. Every company pays its ask: below
-	// about 472 GiB free it comes out of the other logs' share (at 100 GiB the
-	// mutation log is created at 12.0 GiB rather than 15.7; docs/guides/replication.md).
+	// about 474 GiB free it comes out of the other logs' share (at 100 GiB the
+	// mutation log is created at 11.9 GiB rather than 15.6; docs/guides/replication.md).
 	CodeLogMaxBytes int64 `yaml:"code_log_max_bytes,omitempty" json:"code_log_max_bytes,omitempty" js:"min=1073741824;max=1099511627776" desc:"Byte ceiling on the code log, the ordered stream a repository's refs, packs and settings move on; unset derives two thirds of the mutation log's ceiling, set or derived, 1 GiB..1 TiB. Reserved whether or not the company hosts code: one that hosts none and is short of broker room sets 1073741824 before the first boot."`
 
 	// AssistantLogMaxBytes is the byte ceiling on the Dashboard Assistant's log.
@@ -1447,6 +1480,14 @@ type Stream struct {
 	// new, the machines' history stops and a person's decision on a finding is refused.
 	AdvisorLogMaxBytes int64 `yaml:"advisor_log_max_bytes,omitempty" json:"advisor_log_max_bytes,omitempty" js:"min=67108864;max=68719476736" desc:"Byte ceiling on the advisor log, where the Advisor's findings, runs, reports and alarm episodes are kept with their history, and what each node's machine did; unset takes 512 MiB, scaled down to 64 MiB where the broker is short, 64 MiB..64 GiB."`
 
+	// EmailLogMaxBytes is the byte ceiling on the email log.
+	//
+	// UNSET TAKES 512 MiB ([DefaultEmailLogMaxBytes]), sized by how many emails the
+	// company's agents get and send, scaled down to its 64 MiB floor where the broker
+	// is short. Crossing it refuses the append: other mail servers are told to try
+	// again later, and what waits to go out waits on.
+	EmailLogMaxBytes int64 `yaml:"email_log_max_bytes,omitempty" json:"email_log_max_bytes,omitempty" js:"min=67108864;max=68719476736" desc:"Byte ceiling on the email log, where every step of every email of the company's agents is recorded; unset takes 512 MiB, scaled down to 64 MiB where the broker is short, 64 MiB..64 GiB."`
+
 	// TrackerRetention is when the log may be trimmed; the trim stops, deliberately,
 	// when a term it depends on is unknown.
 	TrackerRetention TrackerRetention `yaml:"tracker_retention,omitempty" json:"tracker_retention,omitzero"`
@@ -1496,9 +1537,10 @@ type TrackerRetention struct {
 	SnapshotIntervalRaw string `yaml:"snapshot_interval,omitempty" json:"snapshot_interval,omitempty" desc:"How stale a node's newest snapshot may be before it takes another (default 24h, 1h..7d)."`
 
 	// RejoinWindow is the operator's budget for a node to become a complete
-	// replica, what a join is measured against. A SETTING because it is a property
-	// of the operator's disks and network, which differ more than twice over.
-	RejoinWindowRaw string `yaml:"rejoin_window,omitempty" json:"rejoin_window,omitempty" desc:"Budget for a node to become a complete replica (default 30m, 5m..24h)."`
+	// replica, what a join is measured against, and past which one that is still
+	// starting raises an alarm. A SETTING because it is a property of the
+	// operator's disks and network, which differ more than twice over.
+	RejoinWindowRaw string `yaml:"rejoin_window,omitempty" json:"rejoin_window,omitempty" desc:"Budget for a node to become a complete replica (default 30m, 5m..24h). The alarm node_failing names a node that takes longer to start."`
 }
 
 // BackupFloor is whose word the trim takes for what is backed up.
@@ -1537,6 +1579,20 @@ func (s Stream) SyncInterval() time.Duration {
 		return 0
 	}
 	return d
+}
+
+// SyncWindowCopies is how many copies of a stream a [Stream.Sync] window rests on:
+// with fewer, no majority has what this node's disk doesn't yet.
+const SyncWindowCopies = 3
+
+// RestsOnCopies is in how many copies each stream on this node has to be kept for
+// what its broker acknowledges to last: [SyncWindowCopies] where it declines the
+// fsync, and 0 where every write is on its disk before it is acknowledged.
+func (s Stream) RestsOnCopies() int {
+	if s.SyncAlways() {
+		return 0
+	}
+	return SyncWindowCopies
 }
 
 // StreamCluster is an embedded server's membership in a cluster.
@@ -1779,14 +1835,8 @@ func (s *Stream) validate(path Path) error {
 	if err := s.validateSync(path, external, s.Leaf.Joins()); err != nil {
 		p.wrap(err)
 	}
-	// AT LEAST THE DEAD LETTERS' DUPLICATE WINDOW: the broker refuses a stream
-	// whose window outlasts its age, in words naming neither field.
-	if s.EventRetentionHours < 0 || (s.EventRetentionHours > 0 && s.EventRetention() < queue.DeadLetterWindow) {
-		p.add(at(path, "event_retention_hours"), ErrOutOfRange,
-			"must be 0 (the queue default) or at least %v (%v): the dead letters are kept by "+
-				"this age, and a keep of one thing is collapsed for %v, which a stream's age "+
-				"must cover; got %v", queue.DeadLetterWindow.Hours(), queue.DeadLetterWindow,
-			queue.DeadLetterWindow, s.EventRetentionHours)
+	if why := eventRetentionProblem(s.EventRetentionHours); why != "" && s.EventRetentionHours != 0 {
+		p.add(at(path, "event_retention_hours"), ErrOutOfRange, "must be 0 (the queue default) or %s", why)
 	}
 	if s.Cluster.Port < 0 || s.Cluster.Port > 65535 {
 		p.add(at(path, "cluster.port"), ErrOutOfRange, "must be 0..65535, got %d", s.Cluster.Port)
@@ -1861,6 +1911,8 @@ func (s *Stream) validate(path Path) error {
 		AtlasLogMaxBytesFloor, AtlasLogMaxBytesCeiling)
 	bytesInRange(&p, path, "advisor_log_max_bytes", s.AdvisorLogMaxBytes,
 		AdvisorLogMaxBytesFloor, AdvisorLogMaxBytesCeiling)
+	bytesInRange(&p, path, "email_log_max_bytes", s.EmailLogMaxBytes,
+		EmailLogMaxBytesFloor, EmailLogMaxBytesCeiling)
 	bytesInRange(&p, path, "store_max_bytes", s.StoreMaxBytes,
 		StoreMaxBytesFloor, StoreMaxBytesCeiling)
 	// A LIMIT SMALLER THAN THE CEILINGS DECLARED INSIDE IT fails the boot: the broker
@@ -1882,8 +1934,8 @@ func (s *Stream) validate(path Path) error {
 				"artifact_data_log_max_bytes %d + assistant_log_max_bytes %d + "+
 				"chat_log_max_bytes %d + executor_log_max_bytes %d + "+
 				"code_log_max_bytes %d + access_log_max_bytes %d + "+
-				"atlas_log_max_bytes %d + advisor_log_max_bytes %d = %d): the "+
-				"broker refuses a stream "+
+				"atlas_log_max_bytes %d + advisor_log_max_bytes %d + "+
+				"email_log_max_bytes %d = %d): the broker refuses a stream "+
 				"whose ceiling it cannot back, so this node would fail to "+
 				"provision one of them. Raise store_max_bytes, or lower the "+
 				"ceilings, and leave headroom, because the state logs reserve only "+
@@ -1892,7 +1944,7 @@ func (s *Stream) validate(path Path) error {
 			s.StoreMaxBytes, s.TrackerLogMaxBytes, s.PagesLogMaxBytes, s.IamLogMaxBytes, s.UsageLogMaxBytes,
 			s.ArtifactsLogMaxBytes, s.ArtifactDataLogMaxBytes, s.AssistantLogMaxBytes,
 			s.ChatLogMaxBytes, s.ExecutorLogMaxBytes, s.CodeLogMaxBytes, s.AccessLogMaxBytes,
-			s.AtlasLogMaxBytes, s.AdvisorLogMaxBytes, declared)
+			s.AtlasLogMaxBytes, s.AdvisorLogMaxBytes, s.EmailLogMaxBytes, declared)
 	}
 	p.wrap(s.TrackerRetention.validate(at(path, "tracker_retention")))
 	// Refused here rather than at the broker, which validates an advertise address
@@ -1929,6 +1981,25 @@ func validateAdvertise(adv string) error {
 	}
 	return nil
 }
+
+// eventRetentionProblem is what events can be kept for, where that isn't so many hours, and "" where it is.
+//
+// AT LEAST THE DEAD LETTERS' DUPLICATE WINDOW: the broker refuses a stream whose window outlasts its age, in
+// words naming neither field.
+func eventRetentionProblem(hours float64) string {
+	switch least := queue.DeadLetterWindow; {
+	case hours < least.Hours():
+		return fmt.Sprintf("at least %v (%v): the dead letters are kept by this age, and a keep of one thing is "+
+			"collapsed for %v, which a stream's age must cover; got %v", least.Hours(), least, least, hours)
+	case hours > maxEventRetentionHours:
+		return fmt.Sprintf("at most %d, ten years; got %v", maxEventRetentionHours, hours)
+	}
+	return ""
+}
+
+// maxEventRetentionHours is ten years, past what any audit asks for. A longer age is a slip of the hand, and one of
+// three hundred years is past what a duration holds.
+const maxEventRetentionHours = 10 * 365 * 24
 
 // EventRetention is the retention window; zero means the queue's default.
 func (s *Stream) EventRetention() time.Duration {
@@ -2279,15 +2350,16 @@ func (s *Stream) validateSync(path Path, external, leaf bool) error {
 		return p.err()
 	}
 
-	// (3) BELOW THREE REPLICAS THERE IS NO QUORUM TO SPEND INSTEAD: declining the
-	// fsync relies on a majority holding the write, and a solo member's disk is
-	// the only copy, so the window is a straight loss.
-	if s.Replicas < 3 {
+	// (3) BELOW THREE COPIES THERE IS NO QUORUM TO SPEND INSTEAD: declining the
+	// fsync relies on a majority holding the write. Judged by what this file has
+	// new streams made with, since what those there are kept in, which the whole
+	// fleet says, only a node that runs can tell: the engine looks as it starts.
+	if s.Replicas < SyncWindowCopies {
 		p.add(at(path, "sync"), ErrConflict,
 			"declining the fsync trades this member's disk for a quorum, and "+
-				"replicas=%d has no quorum to trade for: the local disk is the "+
-				"only copy, so %q would be a window with nothing behind it",
-			max(s.Replicas, 1), s.Sync)
+				"stream.replicas: %d in this file is no quorum to trade for: write "+
+				"%d or more there too, or %q would be a window with nothing behind it",
+			max(s.Replicas, 1), SyncWindowCopies, s.Sync)
 	}
 
 	// (4) A SAME-HOST CLUSTER IS ONE FAILURE DOMAIN: peers on this host share its

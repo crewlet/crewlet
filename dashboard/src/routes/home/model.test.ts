@@ -28,6 +28,7 @@ import {
   scheduleVerb,
   sentenceText,
   statusSentence,
+  surfaceName,
   inProgressParts,
   joinParts,
   troubleParts,
@@ -320,11 +321,13 @@ describe("the figures", () => {
   // raise the ceiling (a `/config` write — `mayChangeConfig`: Admin
   // and, on a managed document, one of its writers — or a seat's own window
   // its lead may raise) or hand the item on (`update_work_item`, and only with
-  // an item to hand).
+  // a task to hand: another tracker's item is none).
   test("a stopped seat is the reader's decision only where they can act on it", () => {
-    const onItem = {
-      row: { role: "SWE", turns: [{ work_item: { id: "t-1", key: "ENG-1" } }] } as never,
-    };
+    const on = (backend: string) => ({
+      row: { role: "SWE", turns: [{ work_item: { backend, id: "t-1", key: "ENG-1" } }] } as never,
+    });
+    const onItem = on("native");
+    const theirs = on("jira");
     const between = { row: { role: "DevRel" } as never };
     const configurer = { configWrite: true, acts: [] };
     const reassigner = { configWrite: false, acts: ["update_work_item"] };
@@ -333,9 +336,9 @@ describe("the figures", () => {
       mine: [onItem, between],
       others: [],
     });
-    expect(seatDecisionsFor([onItem, between], reassigner)).toEqual({
+    expect(seatDecisionsFor([onItem, theirs, between], reassigner)).toEqual({
       mine: [onItem],
-      others: [between],
+      others: [theirs, between],
     });
     expect(seatDecisionsFor([onItem, between], neither)).toEqual({
       mine: [],
@@ -460,4 +463,14 @@ test("Home's window opens on the company's midnight of its first day", () => {
   expect(new Date(rangeSince(rangeOf("30d"), now, "")).toISOString()).toBe(
     "2026-08-24T00:00:00.000Z",
   );
+});
+
+// A CHAT IS NAMED AS ITS OWN PEOPLE CALL IT: an installed one's connection may be called
+// anything, and the engine tells its title of the chat the company is on.
+test("a task says the chat it came from by its title", () => {
+  const lounge = { name: "team_talk", title: "Acme Lounge" };
+  expect(surfaceName("team_talk", lounge)).toBe("Acme Lounge");
+  expect(surfaceName("slack", lounge)).toBe("Slack");
+  expect(surfaceName("team_talk", null)).toBe("Team talk");
+  expect(surfaceName("chatlet", null)).toBe("Chatlet");
 });

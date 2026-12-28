@@ -43,7 +43,7 @@ describe("an untouched form", () => {
     expect(
       unitParts("unit:engineering", unitForm(unit), unitForm(unit), { editableKey: false }),
     ).toEqual([]);
-    const form = seatForm(dev(), "developer", undefined);
+    const form = seatForm(dev(), undefined);
     expect(seatParts("seat:dev", dev(), form, form, { editableHandle: false })).toEqual([]);
   });
 
@@ -54,7 +54,7 @@ describe("an untouched form", () => {
   // its schedules.
   test("a name the document stored with spaces is not a rename until somebody types", () => {
     const padded: ConfigRole = { name: " Dev ", goal: "Build" };
-    const initial = seatForm(padded, "", undefined);
+    const initial = seatForm(padded, undefined);
     expect(
       seatParts(
         "seat:dev",
@@ -103,11 +103,11 @@ describe("an untouched form", () => {
     const padded: ConfigRole = {
       name: "Dev",
       email: "dev@example.com ",
-      contact: { github_login: " dev" },
+      contact: { slack_user_id: " U0DEV" },
       project: "OPS ",
       space: " ENG",
     };
-    const initial = seatForm(padded, "", undefined);
+    const initial = seatForm(padded, undefined);
     expect(
       seatParts(
         "seat:dev",
@@ -158,7 +158,7 @@ describe("an untouched form", () => {
 
 describe("a seat", () => {
   test("names only the fields that changed, and an emptied field removes it", () => {
-    const initial = seatForm(dev(), "", undefined);
+    const initial = seatForm(dev(), undefined);
     const form = {
       ...initial,
       goal: "",
@@ -179,23 +179,21 @@ describe("a seat", () => {
     ]);
   });
 
-  test("a rename, the manages list, a schedule toggle and the access level are their own parts", () => {
+  test("a rename, the manages list and a schedule toggle are their own parts", () => {
     const data: ConfigRole = {
       name: "Dev",
       manages: ["SRE"],
       schedules: [{ name: "digest", cron: "0 8 * * *", task: "Digest" }],
     };
-    const initial = seatForm(data, "developer", undefined);
+    const initial = seatForm(data, undefined);
     const form = {
       ...initial,
       name: "Developer",
       manages: ["SRE", "Platform"],
       schedules: { digest: false },
-      accessLevel: "",
     };
     expect(seatParts("seat:dev", data, initial, form, { editableHandle: false })).toEqual([
       { type: "renameSeat", target: "seat:dev", name: "Developer" },
-      { type: "updateSeat", target: "seat:dev", set: [], accessLevel: null },
       { type: "setManages", target: "seat:dev", manages: ["SRE", "Platform"] },
       { type: "setScheduleEnabled", target: "seat:dev", schedule: "digest", enabled: false },
     ]);
@@ -204,7 +202,7 @@ describe("a seat", () => {
   // ONE LINE, AS TYPED: a title is trimmed like a name, and emptying its box
   // removes the key, so a seat with no title has none in the document.
   test("a title is written trimmed, and an emptied title is removed", () => {
-    const initial = seatForm(dev(), "", undefined);
+    const initial = seatForm(dev(), undefined);
     expect(initial.title).toBe("");
     const titled = { ...initial, title: "  Software Engineer " };
     expect(seatParts("seat:dev", dev(), initial, titled, { editableHandle: false })).toEqual([
@@ -215,7 +213,7 @@ describe("a seat", () => {
       },
     ]);
     const data: ConfigRole = { ...dev(), title: "Software Engineer" };
-    const stored = seatForm(data, "", undefined);
+    const stored = seatForm(data, undefined);
     expect(stored.title).toBe("Software Engineer");
     const cleared = { ...stored, title: "" };
     expect(seatParts("seat:dev", data, stored, cleared, { editableHandle: false })).toEqual([
@@ -224,7 +222,7 @@ describe("a seat", () => {
   });
 
   test("an existing seat's handle is never written, however the form holds it", () => {
-    const initial = seatForm(dev(), "", undefined);
+    const initial = seatForm(dev(), undefined);
     const form = { ...initial, handle: "renamed" };
     expect(seatParts("seat:dev", dev(), initial, form, { editableHandle: false })).toEqual([]);
     expect(seatParts("new:x", dev(), initial, form, { editableHandle: true })).toEqual([
@@ -237,7 +235,7 @@ describe("a seat", () => {
   // emptied is that key removed, which is how the engine spells "no ceiling".
   test("a token budget writes each window it changed, and an emptied window is removed", () => {
     const data: ConfigRole = { name: "Dev", token_budget: { day: 100, week: 700 } };
-    const initial = seatForm(data, "", undefined);
+    const initial = seatForm(data, undefined);
     expect(initial.tokenBudget).toEqual({ day: "100", week: "700", month: "" });
     expect(
       seatParts(
@@ -263,7 +261,7 @@ describe("a seat", () => {
   test("a stored ceiling above 2^53-1 is shown, and emptying its box removes it", () => {
     const huge = 2 ** 60;
     const data: ConfigRole = { name: "Dev", token_budget: { month: huge } };
-    const initial = seatForm(data, "", undefined);
+    const initial = seatForm(data, undefined);
     expect(initial.tokenBudget.month).toBe(String(huge));
     expect(
       seatParts(
@@ -283,9 +281,7 @@ describe("a seat", () => {
   test("a ceiling of 0 or a malformed one is refused before Apply, naming the window", () => {
     // A typed 0 is refused before Apply, whatever the document holds:
     // whatever number it holds is shown, so it can be corrected.
-    expect(seatForm({ name: "X", token_budget: { day: 0 } }, "", undefined).tokenBudget.day).toBe(
-      "0",
-    );
+    expect(seatForm({ name: "X", token_budget: { day: 0 } }, undefined).tokenBudget.day).toBe("0");
     expect(tokenBudgetError("day", "0")).toBe(
       "A ceiling of 0 is refused: leave it empty for no daily ceiling.",
     );
@@ -314,13 +310,13 @@ describe("a seat", () => {
     expect(llmChain({ default: "fast", review: ["smart"] })).toBeNull();
 
     const single: ConfigRole = { name: "A", llm: "fast" };
-    const one = seatForm(single, "", undefined);
+    const one = seatForm(single, undefined);
     expect(
       seatParts("seat:a", single, one, { ...one, llm: ["smart"] }, { editableHandle: false }),
     ).toEqual([{ type: "updateSeat", target: "seat:a", set: [{ path: ["llm"], value: "smart" }] }]);
 
     const listed: ConfigRole = { name: "A", llm: ["fast", "smart"] };
-    const two = seatForm(listed, "", undefined);
+    const two = seatForm(listed, undefined);
     expect(
       seatParts("seat:a", listed, two, { ...two, llm: ["smart"] }, { editableHandle: false }),
     ).toEqual([
@@ -328,7 +324,7 @@ describe("a seat", () => {
     ]);
 
     const mapped: ConfigRole = { name: "A", llm: { default: "fast" } };
-    const form = seatForm(mapped, "", undefined);
+    const form = seatForm(mapped, undefined);
     expect(seatParts("seat:a", mapped, form, form, { editableHandle: false })).toEqual([]);
   });
 
@@ -336,7 +332,7 @@ describe("a seat", () => {
   // list keeps that shape for models and writes a fleet as the scalar it must be.
   test("a fleet is written alone, as a scalar, where the field was a list", () => {
     const listed: ConfigRole = { name: "A", llm: ["fast", "smart"], llm_review: ["smart"] };
-    const form = seatForm(listed, "", undefined);
+    const form = seatForm(listed, undefined);
     expect(
       seatParts(
         "seat:a",
@@ -364,12 +360,11 @@ describe("a seat", () => {
   // THE PROJECT IS THE DOCUMENT'S OWN FIELD. No seat and no unit carries a
   // vendor's block for it: the engine refuses `integrations.jira` as an
   // unknown key, so a form that wrote one was refused on every check.
-  test("the integration fields write inside the seat's own blocks, and what it owns beside them", () => {
-    const initial = seatForm(dev(), "", undefined);
+  test("the code access writes inside its own block, and what the seat owns beside it", () => {
+    const initial = seatForm(dev(), undefined);
     const form = {
       ...initial,
       codeAccess: "review",
-      githubRepos: ["acme/api"],
       project: " OPS ",
       space: "ENG",
     };
@@ -379,7 +374,6 @@ describe("a seat", () => {
         target: "seat:dev",
         set: [
           { path: ["code", "access"], value: "review" },
-          { path: ["integrations", "github", "repos"], value: ["acme/api"] },
           { path: ["project"], value: "OPS" },
           { path: ["space"], value: "ENG" },
         ],
@@ -395,7 +389,7 @@ describe("a seat", () => {
   // wrote one was refused as an unknown key.
   test("a seat's project and space are read and written at the top of the seat", () => {
     const owner: ConfigRole = { name: "Dev", project: "OPS", space: "DOCS" };
-    const initial = seatForm(owner, "", undefined);
+    const initial = seatForm(owner, undefined);
     expect([initial.project, initial.space]).toEqual(["OPS", "DOCS"]);
     const form = { ...initial, project: " SUP ", space: "" };
     expect(seatParts("seat:dev", owner, initial, form, { editableHandle: false })).toEqual([
@@ -422,10 +416,10 @@ describe("a seat", () => {
   test("an agent's profile icon writes only the half that changed; a person has none", () => {
     // A SEAT THAT CHOSE NOTHING OPENS ON THE LOOK THE RUNNING SEAT IS SERVED.
     const served = { character: "conelet", color: "rose" } as const;
-    const initial = seatForm(dev(), "", served);
+    const initial = seatForm(dev(), served);
     expect(initial.avatar).toEqual(served);
     // NOTHING SERVED AND NOTHING WRITTEN: no look yet, and nothing is written.
-    expect(seatForm(dev(), "", undefined).avatar).toBeNull();
+    expect(seatForm(dev(), undefined).avatar).toBeNull();
     const recoloured = {
       ...initial,
       avatar: { character: initial.avatar!.character, color: "amber" } as const,
@@ -449,8 +443,33 @@ describe("a seat", () => {
       },
     ]);
 
-    const person: ConfigRole = { name: "Dev", kind: "human", contact: { github_login: "dev" } };
-    expect(seatForm(person, "", undefined).avatar).toBeNull();
+    const person: ConfigRole = { name: "Dev", kind: "human", contact: { slack_user_id: "U0DEV" } };
+    expect(seatForm(person, undefined).avatar).toBeNull();
+  });
+
+  // ONE PART PER CONNECTION, never the whole map: a colleague's account at another app
+  // survives an update that only changed this one.
+  test("an account at a connected app is written, and taken away, by itself", () => {
+    const person: ConfigRole = {
+      name: "Dev",
+      kind: "human",
+      contact: { accounts: { desk: " d-1", old: "o-1" } },
+    };
+    const initial = seatForm(person, undefined);
+    expect(initial.accounts).toEqual({ desk: " d-1", old: "o-1" });
+    const parts = (accounts: Record<string, string>) =>
+      seatParts("seat:dev", person, initial, { ...initial, accounts }, { editableHandle: false });
+    expect(parts({ ...initial.accounts })).toEqual([]);
+    expect(parts({ ...initial.accounts, old: "", desk_eu: "d-2 " })).toEqual([
+      {
+        type: "updateSeat",
+        target: "seat:dev",
+        set: [
+          { path: ["contact", "accounts", "old"], value: undefined },
+          { path: ["contact", "accounts", "desk_eu"], value: "d-2" },
+        ],
+      },
+    ]);
   });
 });
 
@@ -520,7 +539,7 @@ describe("a unit and the company", () => {
 
 test("the parts record as one edit that applies what the form says", () => {
   const state = keyedState(fixtureCompany());
-  const initial = seatForm(dev(), "developer", undefined);
+  const initial = seatForm(dev(), undefined);
   const form = { ...initial, name: "Developer", goal: "Ship", manages: ["SRE"] };
   const next = builderReducer(state, {
     type: "record",
@@ -545,7 +564,7 @@ test("the parts record as one edit that applies what the form says", () => {
 describe("a seat's advanced settings", () => {
   test("each is written as the document spells it, and only when it changed", () => {
     const data = { ...dev(), llm_review: "fast" };
-    const initial = seatForm(data, "", undefined);
+    const initial = seatForm(data, undefined);
     expect(initial.phaseModels.llm_review).toEqual(["fast"]);
     expect(seatParts("seat:dev", data, initial, initial, { editableHandle: false })).toEqual([]);
     const form = {
@@ -578,7 +597,7 @@ describe("a seat's advanced settings", () => {
 
   test("a chain written as a per-phase mapping is shown and never written", () => {
     const data = { ...dev(), llm_review: { plan: "smart" } } as unknown as ConfigRole;
-    const initial = seatForm(data, "", undefined);
+    const initial = seatForm(data, undefined);
     expect(initial.phaseModels.llm_review).toBeNull();
     expect(seatParts("seat:dev", data, initial, initial, { editableHandle: false })).toEqual([]);
   });

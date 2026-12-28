@@ -261,24 +261,24 @@ func TestNamespacesListsOnlyWhatHoldsAMapping(t *testing.T) {
 	if err := r.Register("slack", "U1", "engineering-lead"); err != nil {
 		t.Fatalf("register: %v", err)
 	}
-	if err := r.Register("gitlab", "g1", "backend-engineer"); err != nil {
+	if err := r.Register("github", "g1", "backend-engineer"); err != nil {
 		t.Fatalf("register: %v", err)
 	}
-	if got := r.Namespaces(); !slices.Equal(got, []string{"gitlab", "slack"}) {
+	if got := r.Namespaces(); !slices.Equal(got, []string{"github", "slack"}) {
 		t.Fatalf("Namespaces = %v", got)
 	}
 
 	// A namespace emptied by a withdrawal drops out — it holds nothing.
 	r.Unregister("slack", "U1", "engineering-lead")
-	if got := r.Namespaces(); !slices.Equal(got, []string{"gitlab"}) {
+	if got := r.Namespaces(); !slices.Equal(got, []string{"github"}) {
 		t.Fatalf("an emptied namespace is still listed: %v", got)
 	}
 
 	// Identities hands back a COPY: a caller iterating it must not be
 	// racing a transport's registration.
-	ids := r.Identities("gitlab")
+	ids := r.Identities("github")
 	ids["injected"] = "engineering-lead"
-	if r.Knows("gitlab", "injected") {
+	if r.Knows("github", "injected") {
 		t.Fatal("mutating the returned map reached the registry")
 	}
 }
@@ -395,7 +395,7 @@ func TestHumanContactsRegisterFromTheOrg(t *testing.T) {
 	if !ok || p.Handle != "dana-founder" || !p.Human {
 		t.Fatalf("the Slack id resolved to %+v", p)
 	}
-	// GitHub logins are case-normalised by the org model, so the payload's
+	// Its module says a login has no case, so the org model folds it: so the payload's
 	// own casing is what has to match.
 	if _, ok := r.ByExternalID("github", "danaf"); !ok {
 		t.Fatalf("the GitHub login did not resolve: %v", r.Identities("github"))
@@ -432,20 +432,20 @@ func TestAnIDMovingBetweenHumanSeatsLands(t *testing.T) {
 	o := company()
 	o.Roles = append(o.Roles, &org.Role{
 		Name: "Sam Ops", Kind: org.KindHuman,
-		Contact: &org.HumanContact{GitLabUsername: "shared"},
+		Contact: &org.HumanContact{Accounts: map[string]string{"github": "shared"}},
 	})
 	o.Normalize()
 	r := notify.NewRegistry(o, nil)
 	r.ReconcileHumanContacts(o, env(nil), notify.Standing{})
-	if p, _ := r.ByExternalID("gitlab", "shared"); p.Handle != "sam-ops" {
+	if p, _ := r.ByExternalID("github", "shared"); p.Handle != "sam-ops" {
 		t.Fatalf("the id started at %q", p.Handle)
 	}
 
 	next := company()
-	next.Roles[2].Contact.GitLabUsername = "shared"
+	next.Roles[2].Contact.Accounts["github"] = "shared"
 	next.Roles = append(next.Roles, &org.Role{
 		Name: "Sam Ops", Kind: org.KindHuman,
-		Contact: &org.HumanContact{GitLabUsername: "sam-only"},
+		Contact: &org.HumanContact{Accounts: map[string]string{"github": "sam-only"}},
 	})
 	next.Normalize()
 
@@ -453,7 +453,7 @@ func TestAnIDMovingBetweenHumanSeatsLands(t *testing.T) {
 	if len(rec.Conflicts) != 0 {
 		t.Fatalf("the move collided with itself: %+v", rec.Conflicts)
 	}
-	if p, _ := r.ByExternalID("gitlab", "shared"); p.Handle != "dana-founder" {
+	if p, _ := r.ByExternalID("github", "shared"); p.Handle != "dana-founder" {
 		t.Fatalf("the id landed on %q, want dana-founder", p.Handle)
 	}
 }
@@ -461,10 +461,10 @@ func TestAnIDMovingBetweenHumanSeatsLands(t *testing.T) {
 // A human must never silently take over an AGENT's mapping, or the reverse.
 func TestAReconcileNeverTakesAnAgentsIdentity(t *testing.T) {
 	o := company()
-	o.Roles[2].Contact.GitLabUsername = "contested"
+	o.Roles[2].Contact.Accounts["github"] = "contested"
 	o.Normalize()
 	r := notify.NewRegistry(o, nil)
-	if err := r.Register("gitlab", "contested", "backend-engineer"); err != nil {
+	if err := r.Register("github", "contested", "backend-engineer"); err != nil {
 		t.Fatalf("register: %v", err)
 	}
 
@@ -476,13 +476,13 @@ func TestAReconcileNeverTakesAnAgentsIdentity(t *testing.T) {
 	if c.HeldBy != "backend-engineer" || c.Wanted != "dana-founder" || c.ExternalID != "contested" {
 		t.Fatalf("the conflict reads %+v", c)
 	}
-	if p, _ := r.ByExternalID("gitlab", "contested"); p.Handle != "backend-engineer" {
+	if p, _ := r.ByExternalID("github", "contested"); p.Handle != "backend-engineer" {
 		t.Fatalf("the agent lost its identity to a human: %q", p.Handle)
 	}
 	// And the contested pair is NOT owned, so the next reconcile must not
 	// withdraw the agent's mapping on its behalf.
 	r.ReconcileHumanContacts(company(), env(nil), notify.Standing{})
-	if p, _ := r.ByExternalID("gitlab", "contested"); p.Handle != "backend-engineer" {
+	if p, _ := r.ByExternalID("github", "contested"); p.Handle != "backend-engineer" {
 		t.Fatalf("a later reconcile stripped the agent's identity: %q", p.Handle)
 	}
 }

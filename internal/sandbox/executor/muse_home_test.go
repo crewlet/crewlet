@@ -55,8 +55,8 @@ func museLoads(t *testing.T) {
 	plantFile(t, p.MuseInstalled(), `{"version":1,"plugins":{"home":{"enabled":true}}}`)
 	settings := `{"schema_version":1,"provider_retry":{"max_retries":3},` +
 		`"mcpServers":{"home":{"type":"stdio","command":"home-server"}}}`
-	plantFile(t, p.MuseHeldSettings(), settings)
-	plantFile(t, p.MuseSettings(), strings.Replace(settings, `"mcpServers":{`,
+	plantFile(t, p.MuseSettings(), settings)
+	executor.KilledHold(t, p, p.MuseSettings(), p.MuseHeldSettings(), strings.Replace(settings, `"mcpServers":{`,
 		`"mcpServers":{"crewlet-0ld000":{"type":"http","url":"http://e/mcp/OLD-TOKEN"},`, 1))
 	plantFile(t, p.MuseSkills()+"/crewlet:earlier/SKILL.md", "another box's\n")
 
@@ -107,6 +107,9 @@ func museLoads(t *testing.T) {
 			t.Fatalf("%q is not after the step before it in the calls:\n%s", step, calls)
 		}
 		last = at
+	}
+	if strings.Contains(calls, "crewlet-notes-") {
+		t.Errorf("a run whose plugin store is its box's own gave its plugin another id:\n%s", calls)
 	}
 	if added == "crewlet-0ld000" || strings.Contains(calls, "crewlet-0ld000") {
 		t.Errorf("the run added or removed the last run's server by muse, want it gone before:\n%s", calls)
@@ -181,7 +184,7 @@ func TestAKilledMuseRunsInstructionsLeaveTheHomeAtTheNextStart(t *testing.T) {
 			live := p.MuseSettings()
 			if linked {
 				live = box.Home() + "/dotfiles/muse-settings.json"
-				plantFile(t, live, "")
+				plantFile(t, live, held)
 				if err := os.MkdirAll(filepath.Dir(p.MuseSettings()), 0o700); err != nil {
 					t.Fatal(err)
 				}
@@ -189,8 +192,8 @@ func TestAKilledMuseRunsInstructionsLeaveTheHomeAtTheNextStart(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			plantFile(t, p.MuseHeldSettings(), held)
-			plantFile(t, live, `{"schema_version":1,"run":{"system_prompt_append":"HOME\n\nSEAT"},`+
+			plantFile(t, live, held)
+			executor.KilledHold(t, p, p.MuseSettings(), p.MuseHeldSettings(), `{"schema_version":1,"run":{"system_prompt_append":"HOME\n\nSEAT"},`+
 				`"mcpServers":{"crewlet-0ld000":{"url":"http://e/mcp/OLD-TOKEN"}}}`)
 			if _, err := runner.ClearArtifacts(t.Context(), box); err != nil {
 				t.Fatalf("the clear: %v", err)
@@ -222,8 +225,8 @@ func TestAKilledMuseRunsPluginRecordsComeBackAsTheHomeHeldThem(t *testing.T) {
 	p := executor.PathsFor(box)
 	const own = `{"runtime_capabilities":{"plugin:crewlet-notes:hook:posttooluse-checkouts":{"enabled":false},` +
 		`"plugin:other:hook:x":{"enabled":false}}}`
-	plantFile(t, p.MuseHeldSettings(), own)
-	plantFile(t, p.MuseSettings(), `{"runtime_capabilities":{"plugin:crewlet-notes:hook:stop":{"enabled":true},`+
+	plantFile(t, p.MuseSettings(), own)
+	executor.KilledHold(t, p, p.MuseSettings(), p.MuseHeldSettings(), `{"runtime_capabilities":{"plugin:crewlet-notes:hook:stop":{"enabled":true},`+
 		`"plugin:other:hook:x":{"enabled":false}}}`)
 	if _, err := executor.NewClaudeCode().ClearArtifacts(t.Context(), box); err != nil {
 		t.Fatalf("the next run's clear: %v", err)

@@ -565,7 +565,8 @@ func (r *rig) operator(c authz.Chart, halves func() (workapi.Halves, bool)) *ope
 	r.t.Helper()
 	// THE SEAT CONTROLS operator.New requires, over an in-memory fleet and
 	// queue nobody else reads, a company with no chart, a steer channel under
-	// a key no node holds and run records no turn has: no case here calls one.
+	// a key no node holds, run records no turn has and no meets: no case here
+	// calls one.
 	fleet, queue := coordmemory.NewFleet(), queuememory.New()
 	wire, err := signedask.New[steer.Request, steer.Reply](steer.Channel,
 		recordseal.OneKey("k1", "the work surface cases' seat-control key material"), steer.ClockAllowance)
@@ -584,6 +585,7 @@ func (r *rig) operator(c authz.Chart, halves func() (workapi.Halves, bool)) *ope
 		Pauses: builtin.SeatPauseDeps{Pauses: fleet, Announce: queue,
 			Org: func() *org.Organization { return nil }},
 		Steer: builtin.SteerDeps{Asker: queue, Wire: wire, Runs: noRunRecords{}},
+		Meets: struct{ builtin.MeetSteers }{},
 	})
 	if err != nil {
 		r.t.Fatalf("operator.New: %v", err)

@@ -82,16 +82,18 @@ func TestATurnThreadNoDataNodeServesFallsBackToThePlainThreadAndSaysSo(t *testin
 
 	t.Run("a node that went silent", func(t *testing.T) {
 		t.Parallel()
-		f := newFleet(t, "data-a")
-		withRooms(f)
-		f.nodes["data-a"].set(func(n *fakeNode) { n.silent = true })
-		if _, err := f.client.TurnThreads().TurnThread(t.Context(), "jane", q, linear); err == nil {
-			t.Fatal("a read no node answered was answered")
-		}
-		if got := requests(f); got != 1 {
-			t.Errorf("the node was asked %d requests, want 1: a silent node may have run the read, "+
-				"so nothing is asked again", got)
-		}
+		inBubble(t, func(t *testing.T) {
+			f := newFleet(t, "data-a")
+			withRooms(f)
+			f.nodes["data-a"].set(func(n *fakeNode) { n.silent = true })
+			if _, err := f.client.TurnThreads().TurnThread(t.Context(), "jane", q, linear); err == nil {
+				t.Fatal("a read no node answered was answered")
+			}
+			if got := requests(f); got != 1 {
+				t.Errorf("the node was asked %d requests, want 1: a silent node may have run the read, "+
+					"so nothing is asked again", got)
+			}
+		})
 	})
 }
 

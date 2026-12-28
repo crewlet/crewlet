@@ -12,7 +12,8 @@ import (
 
 var log = logging.Get("redeliver")
 
-// Target is one hook whose vendor holds deliveries for this engine.
+// Target is one hook whose vendor holds deliveries for this engine, or several
+// that bring them to one address, each named by its failures ([Failure.Hook]).
 type Target interface {
 	// Name names the hook in logs.
 	Name() string
@@ -22,15 +23,10 @@ type Target interface {
 	Credential() string
 	// Pace is the least time between two asks spent on the credential.
 	Pace() time.Duration
-	// Synchronous reports a vendor that answers a redelivery only once the
-	// engine has, so the memory says whether it was taken.
-	Synchronous() bool
-	// Wake switches the hook back on where its vendor switched it off,
-	// reporting whether it was off; a hook no vendor switches off is never.
-	Wake(ctx context.Context) (bool, error)
 	// Failed lists what the vendor holds as failed and may still send.
 	Failed(ctx context.Context) ([]Failure, error)
-	// Redeliver asks the vendor to send the failure's delivery again.
+	// Redeliver asks the vendor to send the failure's delivery again. One whose
+	// vendor says that the fleet did not take it is an [ErrStillFailing].
 	Redeliver(ctx context.Context, f Failure) error
 }
 
@@ -96,8 +92,8 @@ const (
 	// other node takes the credential over while this one still asks.
 	roundBudget = coord.MaxClaimTTL - 2*time.Minute
 
-	// MaxAsksPerRound bounds one credential's asks in a round, which at
-	// GitLab's pace of five a minute fits inside [roundBudget].
+	// MaxAsksPerRound bounds one credential's asks in a round. A vendor so slow
+	// that they don't fit inside [roundBudget] is asked for the rest at the next start.
 	MaxAsksPerRound = 100
 )
 
@@ -164,7 +160,6 @@ func byCredential(targets []Target) [][]Target {
 // Outcome is what one hook's drain did, as logged.
 type Outcome struct {
 	Hook                   string
-	Woke                   bool
 	Failed, Asked, Skipped int
 	// Older counts the failures from before the memory began, left unasked.
 	Older   int
@@ -214,23 +209,23 @@ func (c *CatchUp) drain(ctx context.Context, since time.Time, hooks []Target) {
 
 // report logs one hook's outcome.
 func report(credential string, out Outcome) {
-	attrs := []any{"credential", credential, "hook", out.Hook, "woke", out.Woke,
+	attrs := []any{"credential", credential, "hook", out.Hook,
 		"failed", out.Failed, "asked", out.Asked, "skipped", out.Skipped, "older", out.Older}
 	if out.Stopped != nil {
 		log.Warn("webhook_catchup_stopped", append(attrs, "error", out.Stopped)...)
 		return
 	}
-	if out.Woke || out.Asked > 0 || out.Older > 0 {
+	if out.Asked > 0 || out.Older > 0 {
 		log.Info("webhook_catchup_done", attrs...)
 	}
 }
 
-// Drain is one credential's round over hooks without its claim. Each hook in
-// turn is woken, listed, then asked for each failure the fleet did not take,
-// at one pace and within [MaxAsksPerRound]. A failed ask stops its hook; a
-// rate limit, the round's last ask or the end of ctx stops the round. A
-// failure whose newest attempt came before since is left: the memory cannot
-// say whether it was taken.
+// Drain is one credential's round over hooks without its claim. Each target in
+// turn is listed, then asked for each failure the fleet did not take,
+// at one pace and within [MaxAsksPerRound]. A failed ask stops its hook, and no
+// other of the target's; a rate limit, the round's last ask or the end of ctx
+// stops the round. A failure whose newest attempt came before since is left:
+// the memory cannot say whether it was taken.
 func (c *CatchUp) Drain(ctx context.Context, since time.Time, hooks ...Target) []Outcome {
 	r := &session{c: c, since: since, pace: newPacer(slowest(hooks))}
 	defer r.pace.stop()
@@ -264,23 +259,17 @@ func (r *session) drain(ctx context.Context, t Target) Outcome {
 		out.Stopped = err
 		return out
 	}
-	woke, err := t.Wake(ctx)
-	out.Woke = woke
-	if woke {
-		r.pace.asked()
-	}
-	if err != nil {
-		out.Stopped = fmt.Errorf("the hook is switched off and could not be switched on: %w", err)
-		return out
-	}
 	failures, err := t.Failed(ctx)
 	if err != nil {
 		out.Stopped = fmt.Errorf("list the failed deliveries: %w", err)
 		return out
 	}
 	out.Failed = len(failures)
+	failing := map[string]bool{} // the hooks whose ask failed
 	for _, f := range failures {
 		switch {
+		case failing[f.Hook]:
+			continue
 		case f.At.Before(r.since):
 			out.Older++
 			continue
@@ -289,30 +278,30 @@ func (r *session) drain(ctx context.Context, t Target) Outcome {
 			continue
 		}
 		if r.asked >= MaxAsksPerRound {
-			out.Stopped = ErrRoundFull
+			out.Stopped = errors.Join(out.Stopped, ErrRoundFull)
 			return out
 		}
 		if err := r.pace.wait(ctx); err != nil {
-			out.Stopped = err
+			out.Stopped = errors.Join(out.Stopped, err)
 			return out
 		}
 		err := t.Redeliver(ctx, f)
 		r.pace.asked()
 		r.asked++
-		if err != nil {
-			out.Stopped = fmt.Errorf("ask for %s again: %w", f.Key, err)
-			return out
+		if err == nil {
+			out.Asked++
+			continue
 		}
-		out.Asked++
-		if t.Synchronous() && !r.c.taken(ctx, f.Key) {
-			out.Stopped = fmt.Errorf("%s was sent again and not taken: %w", f.Key, ErrStillFailing)
+		err = fmt.Errorf("ask for %s again: %w", f.Key, err)
+		failing[f.Hook], out.Stopped = true, errors.Join(out.Stopped, err)
+		if _, limited := errors.AsType[*RateLimited](err); limited {
 			return out
 		}
 	}
 	return out
 }
 
-// ErrStillFailing is a synchronous redelivery the fleet did not take: the
+// ErrStillFailing is a redelivery that its vendor says the fleet did not take: the
 // hook still fails, and asking on would count toward switching it off.
 var ErrStillFailing = errors.New("the hook still fails")
 
@@ -356,10 +345,10 @@ func (p *pacer) asked() {
 	p.timer = time.NewTimer(p.every)
 }
 
-// wait returns once the interval since the last ask has passed.
+// wait returns once the interval since the last ask has passed, or ctx has ended.
 func (p *pacer) wait(ctx context.Context) error {
 	if p.timer == nil {
-		return nil
+		return ctx.Err()
 	}
 	select {
 	case <-ctx.Done():

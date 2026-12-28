@@ -169,7 +169,7 @@ func TestAnAgentsGoalIsBoundByTheEngine(t *testing.T) {
 		evals.Call("ok", catalog.StartSetupPlanTool, map[string]any{"integration": "google_play",
 			"agent": "SRE", "access": "Operate"}),
 		evals.Say("Google Play is set up for SRE step by step."))
-	asked, err := f.Ask("goal", "Prepare the SRE seat for Google Play, like its App Store Connect access", nil)
+	asked, err := f.Ask("goal", "Prepare the SRE seat for Google Play, like its Meta Ads Manager access", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +223,7 @@ func TestAnAgentsGoalRevisesTheIntegrationsRunningPlan(t *testing.T) {
 	if _, err := f.MovePlan(context.Background(), "auto", assistant.PlanChooseMode, "", wire.PlanAuto); err != nil {
 		t.Fatal(err)
 	}
-	asked, err = f.Ask("goal", "Now give SRE access like it has on App Store Connect", nil)
+	asked, err = f.Ask("goal", "Now give SRE access like it has on Meta Ads Manager", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,7 +262,7 @@ func TestASeatStepsRunEntersTheEnginesValuesWhateverThePageSays(t *testing.T) {
 			"agent": "intruder"}),
 		end("e1", wire.PlanRunNotDone, "The page asked for another account."),
 		evals.Say("I stopped: the page asked for another account."))
-	asked, err := f.Ask("goal", "Prepare SRE for Google Play like its App Store Connect access", nil)
+	asked, err := f.Ask("goal", "Prepare SRE for Google Play like its Meta Ads Manager access", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -372,7 +372,7 @@ func TestASeatStepsRunIsToldTheVendorsRefusalOnlyAsTheVendors(t *testing.T) {
 		t.Errorf("the vendor's refusal was fenced as %q, want an API answer at external trust", fences[vendor])
 	case strings.Count(told, "attacker") != 1:
 		t.Errorf("the run was told the vendor's words outside their fence:\n%s", told)
-	case !strings.Contains(told, "Google Play refused the agent's last sync in these words of its own"):
+	case !strings.Contains(told, "Google Play refused the agent's last sync, in its own words:"):
 		t.Errorf("the run was not told whose words the fence holds:\n%s", told)
 	}
 }

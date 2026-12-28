@@ -57,13 +57,12 @@ func newBesideDispatcher(conds inbox.Conditions,
 			b.aside = append(b.aside, evs)
 			return b.asideErr
 		},
-		HoldAside: func(_ context.Context, _ string, full func() bool) bool {
+		HoldAside: func(_ context.Context, _, _ string, full func() bool) bool {
 			b.holds++
 			return full()
 		},
-		HoldSandbox:  func(context.Context, string) { b.sandboxHolds++ },
-		NoteDeferred: func(string) {},
-		Now:          time.Now,
+		HoldSandbox: func(context.Context, string) { b.sandboxHolds++ },
+		Now:         time.Now,
 	}
 	return b
 }
@@ -347,6 +346,44 @@ func TestAWakeAboutWhatARunWroteWaitsAsideOnIt(t *testing.T) {
 	}
 }
 
+// A MESSAGE ABOUT A RUN UNDER REVIEW WAITS BEHIND THE ONES BEFORE IT. The run's job has
+// ended and its turn is being checked: it takes no message now, but it still holds its
+// slot and what waits on it. A person who takes back what they asked would otherwise
+// have the newer comment worked first, beside the review, and the one they took back
+// worked last.
+//
+// Mutation: relate a message only to the runs that can still take one, and this goes red.
+func TestAMessageAboutARunUnderReviewWaitsBehindTheOlderOne(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	r, coordinator := besideRig(t)
+	ran := subscribeBeside(t, r)
+	ledger := newBridgeLedger(r.store)
+	ledger.bind(sandbox.OpenedJob{LaunchID: r.job, Round: mustRow(t, r.store, "run-1").Round})
+	if err := ledger.Record(ctx, "run-1", mcpbridge.Call{Call: tools.Call{Name: "code_open_change"}, Seq: 1,
+		StartedAt: time.Date(2026, 11, 21, 9, 0, 0, 0, time.UTC),
+		Wrote:     []types.WrittenRecord{types.ConversationWritten(gitlet.ChangeConversation("c-1"))}}); err != nil {
+		t.Fatalf("record the call that opened the change: %v", err)
+	}
+
+	asked := r.commentOn(t, "lead", "c-1", "drop the old flag", 7)
+	if err := r.store.SetStatus(ctx, "run-1", sandbox.StatusResumed, sandbox.Fence{}); err != nil {
+		t.Fatalf("SetStatus: %v", err)
+	}
+	if err := coordinator.OnStarted(ctx, types.ExecutorLaunched{AgentHandle: "swe", TurnID: "run-1"}); err != nil {
+		t.Fatalf("OnStarted: %v", err)
+	}
+	tookBack := r.commentOn(t, "lead", "c-1", "no, keep it for one release", 8)
+	if got := ran(); len(got) != 0 {
+		t.Fatalf("turns ran on %v beside the run under review, want both comments waiting for it", got)
+	}
+
+	runLeaves(t, r, coordinator)
+	if got, want := slices.Concat(ran()...), []string{asked.ID.String(), tookBack.ID.String()}; !slices.Equal(got, want) {
+		t.Fatalf("after the run left, turns ran on %v, want the comments in the order they were written: %v", got, want)
+	}
+}
+
 // A WAKE SCREENED AS ITS SEAT IS PAUSED WAITS ON THE INBOX, NOT ON THE RUN. A
 // person pauses the seat between the dispatcher's gates and the routing: the
 // message about the run's work is handed to no run, is not set aside where the
@@ -420,7 +457,7 @@ func subscribeBeside(t *testing.T, r *routerRig, with ...func(*routerRig, *Dispa
 	var mu sync.Mutex
 	var ran [][]string
 	d := &Dispatcher{
-		Ledgered: inbox.Ledgered, Completions: r.ledger, Now: time.Now, NoteDeferred: func(string) {},
+		Ledgered: inbox.Ledgered, Completions: r.ledger, Now: time.Now,
 		Turn: func(_ context.Context, req Request) (turn.Result, error) {
 			mu.Lock()
 			defer mu.Unlock()
@@ -481,6 +518,57 @@ func TestAPersonIsToldTheRunTheirMessageIsAboutTakesItIn(t *testing.T) {
 		if told := toldOf(r, r.post(t, "ceo", conversation, "and mind the EU region", 7)); told != want {
 			t.Errorf("a message in %s was told %q, want %q", conversation, told, want)
 		}
+	}
+}
+
+// A MESSAGE BEHIND A FINISHED RUN WHOSE BOX IS STILL TO BE KEPT IS TOLD THAT, not that the
+// seat works: in the run's conversation or another it served, and over what it was told while
+// the run worked. Beside another run at work on the conversation it is told of that one.
+//
+// Mutation: drop the box from setAside or from beside, tell it by [waitsTold.first], or pass
+// over a run at work in onlyKeepsBox, and this goes red.
+func TestAMessageBehindABoxStillToBeKeptIsToldSo(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	r, coordinator := besideRig(t)
+	chartRigFor(t, r)
+	r.wroteIn(t, "run-1", "chat:C9")
+	subscribeBeside(t, r)
+	early := r.post(t, "ceo", "chat:C1", "and mind the EU region", 7)
+	if told := toldOf(r, early); told != asideLine {
+		t.Fatalf("while the run works its message was told %q, want %q", told, asideLine)
+	}
+	if err := r.store.AttachSandbox(ctx, "run-1", sandbox.BoxRef{SandboxID: "box-1", CommandID: "cmd-1",
+		Placement: string(sandbox.Direct), Node: "node-b", Harness: "claude-code"}, sandbox.Fence{}); err != nil {
+		t.Fatal(err)
+	}
+	if run, decided, err := r.store.DecideEnding(ctx, "run-1", sandbox.Decision{Reclaim: true, License: sandbox.License{
+		WhileIn: sandbox.Active, Launch: sandbox.EveryLaunch}}); err != nil || !decided || !run.KeepingBox() {
+		t.Fatalf("decide run-1's ending: %v, %v, its box still to be kept: %v", decided, err, run.KeepingBox())
+	}
+	for _, conversation := range []string{"chat:C1", "chat:C9"} {
+		if told := toldOf(r, r.post(t, "ceo", conversation, "is it done", 7)); told != asideBoxLine {
+			t.Errorf("a message in %s was told %q, want %q", conversation, told, asideBoxLine)
+		}
+	}
+	at, err := r.e.beside(ctx, "swe", []*events.Event{early})
+	if err != nil {
+		t.Fatalf("beside: %v", err)
+	}
+	if err := r.e.setAside(ctx, "swe", at, []*events.Event{early}); err != nil {
+		t.Fatalf("setAside: %v", err)
+	}
+	if told := toldOf(r, early); told != asideBoxLine {
+		t.Errorf("set aside again, the earlier message was told %q, want %q", told, asideBoxLine)
+	}
+	if count := coordinator.SeatCount("swe"); count.Holding != 1 {
+		t.Fatalf("the seat counts %+v, want run-1 holding it", count)
+	}
+	all := func(sandbox.PendingRun) bool { return true }
+	kept, works := mustRow(t, r.store, "run-1"), sandbox.PendingRun{TurnID: "run-2", Status: sandbox.StatusRunning}
+	if !onlyKeepsBox([]sandbox.PendingRun{kept}, all) || onlyKeepsBox([]sandbox.PendingRun{kept, works}, all) ||
+		onlyKeepsBox([]sandbox.PendingRun{works}, all) {
+		t.Error("a run at work on the conversation is what holds it up, whatever box waits beside it")
 	}
 }
 

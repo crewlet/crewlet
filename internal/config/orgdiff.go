@@ -81,6 +81,14 @@ type OrgDiff struct {
 	// seat out of its unit frees it of a limit as surely as editing the block.
 	Widened []OrgWidening
 
+	// Raised is every raise of an agent seat's access at an integration, by
+	// seat, then lane, then field ([OrgRaise]): the integration turned on, or
+	// its block saying more than it did. A lead turns one off or lowers it, and
+	// raising is admin's, as it is on the integration's Agents tab. An agent
+	// whose block is as it was is never listed, so what an administrator set
+	// stays while its lead edits the rest.
+	Raised []OrgRaise
+
 	// Before and After are the two organizations every place was read in,
 	// so a decision about a place reads the very tree it was found in.
 	Before, After *org.Organization
@@ -185,7 +193,7 @@ func DiffOrg(before, after *Company) OrgDiff {
 	b.rankAgainst(a)
 	a.rankAgainst(b)
 	diff := OrgDiff{Settings: settingsChanged(before, after), Before: b.org, After: a.org,
-		Widened: widened(b.org, a.org, after)}
+		Widened: widened(b.org, a.org, after), Raised: raised(before, after)}
 
 	for _, kind := range []OrgKind{OrgSeat, OrgUnit} {
 		ids := map[string]bool{}
@@ -295,8 +303,12 @@ var keyed = map[OrgKind][]string{
 // (internal/authz's seat grant), so a lead setting it on a team seat would read
 // fleet health through it. Clearing is listed too: whether a seat watches the
 // deployment is admin's decision either way.
+//
+// `email_budget` is how much an agent may take of what every agent shares: the
+// company's emails, and the standing of its one mail domain with other mail
+// servers. A removal takes it along: the seat added again is a new one.
 var granting = map[OrgKind][]string{
-	OrgSeat: {"health_tools"},
+	OrgSeat: {"email_budget", "health_tools"},
 }
 
 // surveyed is one document, read for a diff.
@@ -515,7 +527,7 @@ func settingsChanged(before, after *Company) []string {
 // other string carrying a `${VAR}`.
 //
 // Whole value, because a key is a capability: an `mcp_env` block's keys overlay
-// its server's values for the seat's child, so `{github: {TOKEN: ""}}` changes
+// its server's values for the seat's child, so `{linear: {TOKEN: ""}}` changes
 // the identity the child acts with though it holds no string a walk would find.
 //
 // EMPTYING ONE IS STILL A CHANGE: the side that held a value lists its path,
@@ -541,7 +553,7 @@ func credentialsOf(v any) map[string]string {
 				if !field.IsExported() {
 					continue
 				}
-				value, inner := v.Field(i), at(path, jsonName(field))
+				value, inner := v.Field(i), under(path, field)
 				if !secrets.Field(field) {
 					walk(value, inner)
 					continue

@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/topics"
+	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
 // A PERSON'S PAUSE, CARRIED OUT BY WHICHEVER NODE HOLDS THE SEAT.
@@ -69,6 +70,13 @@ type seatPauses struct {
 
 	// pauses is that answer, kept current by the watch, keyed by seat id.
 	pauses map[uuid.UUID]coord.SeatPause
+
+	// folded is the version of the last change the watch reported of a seat
+	// since the last complete answer, and answers counts those answers: what
+	// [Engine.keepOwnPause] reads to know whether the watch is past a pause
+	// this node wrote.
+	folded  map[uuid.UUID]uint64
+	answers uint64
 
 	// held is every seat inbox this client holds under [seatPauseHold],
 	// by the seat id its mailbox is named after, with the attachment the
@@ -381,6 +389,8 @@ func (e *Engine) adoptSeatPauses(ctx context.Context, next map[uuid.UUID]coord.S
 	e.pauses.mu.Lock()
 	previous := e.pauses.pauses
 	e.pauses.pauses = next
+	e.pauses.folded = nil
+	e.pauses.answers++
 	e.pauses.known = true
 	var lifted []uuid.UUID
 	for seat := range previous {
@@ -406,6 +416,7 @@ func (e *Engine) adoptSeatPauses(ctx context.Context, next map[uuid.UUID]coord.S
 	// lifted while it was not listening. A seat still paused is re-checked
 	// and waits again.
 	e.readmitResumes(waitPause)
+	e.readmitResumes(sandbox.ResumeFailing)
 	e.nudgeRouters()
 	log.InfoContext(ctx, "seat_pauses_read", "paused", len(next))
 }
@@ -418,12 +429,61 @@ func sortedSeats(seats iter.Seq[uuid.UUID]) []uuid.UUID {
 	})
 }
 
-// applySeatPause folds one change into this node's copy.
+// pauseAnswers is how many complete answers this node has read, taken before a
+// write for [Engine.keepOwnPause].
+func (e *Engine) pauseAnswers() uint64 {
+	e.pauses.mu.Lock()
+	defer e.pauses.mu.Unlock()
+	return e.pauses.answers
+}
+
+// keepOwnPause puts p, a pause this node has just written, into its own copy
+// before the watch reports it, so what this node decides next reads it: a job
+// handed back on the pause was let through again until the report came.
+//
+// NOT ONCE THE WATCH MAY BE PAST IT: with a change of the seat as new as p
+// folded, or a complete answer read since the write began (answers), a person
+// may have lifted p already, and nothing would report that lift again. The
+// watch then has p, or what followed it, on its way.
+func (e *Engine) keepOwnPause(p coord.SeatPause, answers uint64) {
+	e.pauses.mu.Lock()
+	defer e.pauses.mu.Unlock()
+	if e.pauses.answers != answers || e.pauses.folded[p.Seat] >= p.Version {
+		return
+	}
+	if e.pauses.pauses == nil {
+		e.pauses.pauses = map[uuid.UUID]coord.SeatPause{}
+	}
+	e.pauses.pauses[p.Seat] = p
+}
+
+// foldsLocked reports whether u is a change to this node's copy, and notes it:
+// not one older than the record the copy holds, which this node wrote itself
+// ([Engine.keepOwnPause]) while the watch was still behind. The caller holds
+// the lock.
+func (e *Engine) foldsLocked(u coord.SeatPauseUpdate) bool {
+	if e.pauses.pauses[u.Seat].Version > u.Version {
+		return false
+	}
+	if e.pauses.folded == nil {
+		e.pauses.folded = map[uuid.UUID]uint64{}
+	}
+	e.pauses.folded[u.Seat] = u.Version
+	return true
+}
+
+// applySeatPause folds one change the watch reported into this node's copy.
 func (e *Engine) applySeatPause(ctx context.Context, u coord.SeatPauseUpdate) {
 	if u.Pause == nil {
 		e.pauses.mu.Lock()
-		delete(e.pauses.pauses, u.Seat)
+		folds := e.foldsLocked(u)
+		if folds {
+			delete(e.pauses.pauses, u.Seat)
+		}
 		e.pauses.mu.Unlock()
+		if !folds {
+			return
+		}
 		e.liftPauseHold(ctx, u.Seat, "a person resumed the seat")
 		// AND AN ANSWER THE PAUSE KEPT WAITING resumes now rather than at
 		// its next re-check: the resume is the event it was waiting for.
@@ -433,8 +493,12 @@ func (e *Engine) applySeatPause(ctx context.Context, u coord.SeatPauseUpdate) {
 		// which costs one look each, since a seat still paused waits again.
 		if handle, ok := e.seatHandle(u.Seat.String()); ok {
 			e.readmitResumes(waitPause, handle)
+			// SO DOES A RESUME WAITING OUT ITS LAST FAILURE, whose cause the
+			// person may have cleared.
+			e.readmitResumes(sandbox.ResumeFailing, handle)
 		} else {
 			e.readmitResumes(waitPause)
+			e.readmitResumes(sandbox.ResumeFailing)
 		}
 		// AND THE MAIL ABOUT THE WORK A RUN IS ON reaches it now, in order
 		// ([Engine.mailHeld]).
@@ -442,6 +506,10 @@ func (e *Engine) applySeatPause(ctx context.Context, u coord.SeatPauseUpdate) {
 		return
 	}
 	e.pauses.mu.Lock()
+	if !e.foldsLocked(u) {
+		e.pauses.mu.Unlock()
+		return
+	}
 	if e.pauses.pauses == nil {
 		e.pauses.pauses = map[uuid.UUID]coord.SeatPause{}
 	}

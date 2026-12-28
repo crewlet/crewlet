@@ -39,7 +39,7 @@ type Pass interface {
 	Run(ctx context.Context, in PassInput) ([]integration.Finding, error)
 
 	// Needs reports the transient third-party app credential this pass requires,
-	// or nil. A GitLab group Owner token is asked for on every run and never
+	// or nil. A credential that can create accounts is asked for on every run and never
 	// stored: it can create accounts, and a permanently held one turns a
 	// one-time grant into a standing power.
 	Needs() *Requirement
@@ -50,8 +50,8 @@ type Pass interface {
 // OPTIONAL: membership is whether this engine PUT something at the surface, so
 // a kind that gains a read-only pass gains one without a teardown (Slack, whose
 // apps are made from the command line, has no pass at all). A webhook is not
-// what decides it: Scaleway's withdraws none yet deletes an IAM application
-// with its policy and key, which is destructive too. A type assertion asks, keeping each app's
+// what decides it: GitLab's may withdraw none yet deletes the agents'
+// accounts, which is destructive too. A type assertion asks, keeping each app's
 // answer in its own package rather than in a list here.
 type Teardowner interface {
 	Pass
@@ -271,6 +271,11 @@ type Runner struct {
 	// Passes are the third-party apps this build can provision, keyed by kind.
 	passes map[integration.Kind]Pass
 
+	// connections finds the pass of a connection to an installed module,
+	// which the company's document adds under a running engine. Nil finds
+	// none.
+	connections func(integration.Kind) (Pass, bool)
+
 	// Duty claims the fleet lease for one kind. Nil is a single node with
 	// nothing to be a singleton among, which still gets the in-process
 	// guard below.
@@ -302,13 +307,57 @@ func NewRunner(passes []Pass, duty func(integration.Kind) Duty, now func() time.
 	}
 }
 
+// WithConnections has the runner serve the company's connections to installed
+// modules too, each found as it is asked for.
+func (r *Runner) WithConnections(find func(integration.Kind) (Pass, bool)) *Runner {
+	r.connections = find
+	return r
+}
+
+// pass is what converges kind: this build's own, or a connection's.
+func (r *Runner) pass(kind integration.Kind) (Pass, bool) {
+	if pass, ok := r.passes[kind]; ok || r.connections == nil {
+		return pass, ok
+	}
+	return r.connections(kind)
+}
+
+// Module is the installed module kind is a connection to, "" for a surface this
+// build has itself. Every row about the connection carries it
+// ([integration.State.Module]).
+func (r *Runner) Module(kind integration.Kind) string {
+	if r == nil {
+		return ""
+	}
+	if pass, served := r.pass(kind); served {
+		if of, ok := pass.(interface{ Module() string }); ok {
+			return of.Module()
+		}
+	}
+	return ""
+}
+
+// Ingress is who keeps the address kind's events arrive at current. A module says
+// that of itself, and nothing where it can't be read now.
+func (r *Runner) Ingress(kind integration.Kind) integration.Ingress {
+	if r == nil {
+		return kind.Ingress()
+	}
+	if pass, served := r.pass(kind); served {
+		if of, ok := pass.(interface{ Ingress() integration.Ingress }); ok {
+			return of.Ingress()
+		}
+	}
+	return kind.Ingress()
+}
+
 // Serves reports whether this build can provision a third-party app from the
 // API.
 func (r *Runner) Serves(kind integration.Kind) bool {
 	if r == nil {
 		return false
 	}
-	_, ok := r.passes[kind]
+	_, ok := r.pass(kind)
 	return ok
 }
 
@@ -318,7 +367,7 @@ func (r *Runner) Needs(kind integration.Kind) *Requirement {
 	if r == nil {
 		return nil
 	}
-	pass, ok := r.passes[kind]
+	pass, ok := r.pass(kind)
 	if !ok {
 		return nil
 	}
@@ -338,7 +387,7 @@ func (r *Runner) Needs(kind integration.Kind) *Requirement {
 // BLOCKING, deliberately. What bounds it is [PassDeadline], carried by ctx,
 // rather than anything here.
 func (r *Runner) Execute(ctx context.Context, kind integration.Kind, in PassInput, id string) (*Run, error) {
-	pass, ok := r.passes[kind]
+	pass, ok := r.pass(kind)
 	if !ok {
 		return nil, ErrNoPass
 	}
@@ -423,27 +472,56 @@ const holdID = "hold"
 func (r *Runner) hold(
 	ctx context.Context, kind integration.Kind, id string,
 ) (context.Context, func(), bool, error) {
+	release, held, err := r.guard(ctx, kind, id)
+	if err != nil || !held {
+		return nil, nil, false, err
+	}
+	if base := r.restsOn(kind); base != "" { // that one's too, on top of its own
+		own := release
+		var above func()
+		if above, held, err = r.guard(ctx, base, id); err != nil || !held {
+			own()
+			return nil, nil, false, err
+		}
+		release = func() { above(); own() }
+	}
+	bounded, cancel := context.WithTimeout(ctx, PassDeadline)
+	return bounded, func() { cancel(); release() }, true, nil
+}
+
+// guard takes the claim and the lease of one surface.
+func (r *Runner) guard(ctx context.Context, kind integration.Kind, id string) (func(), bool, error) {
 	if !r.claim(kind, id) {
 		// A pass is already running HERE. Definitively not held rather
 		// than an error: this is knowledge, not a failure to look.
-		return nil, nil, false, nil
+		return nil, false, nil
 	}
-	release := func() { r.release(kind) }
 	if r.duty != nil {
 		// A nil Duty for this kind is no coordination store: a single node
 		// with nobody to be a singleton among, still guarded against itself
 		// by the claim above.
 		if duty := r.duty(kind); duty != nil {
-			leaseRelease, held, err := duty(ctx)
+			lease, held, err := duty(ctx)
 			if err != nil || !held {
 				r.release(kind)
-				return nil, nil, false, err
+				return nil, false, err
 			}
-			release = func() { leaseRelease(); r.release(kind) }
+			return func() { lease(); r.release(kind) }, true, nil
 		}
 	}
-	bounded, cancel := context.WithTimeout(ctx, PassDeadline)
-	return bounded, func() { cancel(); release() }, true, nil
+	return func() { r.release(kind) }, true, nil
+}
+
+// restsOn is the connection that kind's rests on, "" for none. A module's products may
+// share an account of an agent's at the vendor, and two passes at once would each leave
+// it to the other, or one would delete what the other has just found.
+func (r *Runner) restsOn(kind integration.Kind) integration.Kind {
+	if pass, served := r.pass(kind); served {
+		if of, ok := pass.(interface{ RestsOn() integration.Kind }); ok {
+			return of.RestsOn()
+		}
+	}
+	return ""
 }
 
 // Get is one run by id.

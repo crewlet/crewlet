@@ -24,12 +24,12 @@ answers:
       key: github
       configured: true
       requirements:
-        - {field: enabled, label: Let agents reach GitHub, kind: toggle, required: true,
-           hidden: true, default: "true", present: true, resolved: true,
-           config_path: integrations.github.enabled}
+        - {field: org, label: Organization, kind: text, required: true, connect: true,
+           present: true, resolved: true, stored: acme,
+           config_path: integrations.github.settings.org}
       prepare:
-        - {id: turn-github-on, title: Turn GitHub on, where: Crewlet, asks: [enabled], done: true,
-           text: [{text: "Press Connect here."}]}
+        - {id: name-the-organization, title: Name the organization, where: Crewlet, asks: [org], done: true,
+           text: [{text: "Name the organization and press Connect."}]}
 script:
   - call: start_plan
     args:

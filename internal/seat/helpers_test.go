@@ -220,6 +220,9 @@ type hookLog struct {
 
 	// block, when non-nil, is waited on inside OnAcquire.
 	block func(handle string)
+	// stopped is whether a seat's consumer is stopped, as the hook left it or
+	// as [hookLog.deferred] did.
+	stopped map[string]bool
 }
 
 func (l *hookLog) OnAcquire(_ context.Context, s placement.Seat, _ coord.Lease) error {
@@ -273,10 +276,35 @@ func (l *hookLog) OnAdmission(_ context.Context, s placement.Seat, admitted bool
 	if admitted {
 		state = "true"
 	}
-	l.admissions = append(l.admissions, handle+":"+state)
+	// AS A CONSUMER TAKES IT: told to read while it reads, nothing changes
+	// (every renew says so), so admissions is what changed.
+	if !admitted || l.stopped[handle] {
+		l.admissions = append(l.admissions, handle+":"+state)
+	}
+	if l.stopped == nil {
+		l.stopped = map[string]bool{}
+	}
+	l.stopped[handle] = !admitted
 	err := l.admitErr
 	l.mu.Unlock()
 	return err
+}
+
+// deferred stops a seat's consumer as the queue does behind a deferral: with
+// nothing said to the host.
+func (l *hookLog) deferred(handle string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.stopped == nil {
+		l.stopped = map[string]bool{}
+	}
+	l.stopped[handle] = true
+}
+
+func (l *hookLog) reads(handle string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return !l.stopped[handle]
 }
 
 func (l *hookLog) acquired() []string    { return l.copyOf(&l.acquires) }

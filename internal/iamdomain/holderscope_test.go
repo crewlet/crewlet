@@ -153,9 +153,10 @@ func TestASessionCloseIsFiledUnderItsPersonsBucket(t *testing.T) {
 	rig := newWriteRig(t)
 	lineage := uuid.New().String()
 	person := personAwayFrom(lineage)
+	enrolSarah(t, rig, person)
 	if err := rig.draining(func() error {
 		_, err := rig.writer.OpenSession(rig.t.Context(), iamdomain.SessionStart{
-			Lineage: lineage, Person: person,
+			Lineage: lineage, Person: person, Proof: rig.proved(person),
 			AbsoluteExpiresAt: fleettime.StoredDeadline(brokerAt.Add(time.Hour)), OpID: "op-open",
 		})
 		return err
@@ -249,7 +250,7 @@ func TestARedemptionAndARemovalAreFiledUnderTheAddressTheyWrite(t *testing.T) {
 		_, err := nodeWriter(rig).Redeem(t.Context(), iamdomain.Redemption{
 			PersonID: person, Stage: iam.StageActive,
 			Name: "Sarah", Email: address, Login: iam.LoginFromAddress(address),
-			Password: aPassword(), Grants: []iam.Grant{iam.GrantWorklet},
+			Password: aPassword(person), Grants: []iam.Grant{iam.GrantWorklet},
 			Seat: seat, Invitation: issued.ID, InvitationSecret: issued.Secret,
 			OpID: "invite:" + issued.ID, Reason: "redeemed an invitation",
 		})

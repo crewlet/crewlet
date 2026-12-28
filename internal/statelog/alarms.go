@@ -114,6 +114,12 @@ const (
 	// inside a maintenance window. A full bucket refuses only uploads.
 	ObjectsHeadroomAlarmFraction = 2 * HeadroomAlarmFraction
 
+	// EmailSpaceAlarmFraction is how much of the room for the files of agents'
+	// emails may be used, or of the half that new writers have, before an operator
+	// is told: four fifths, as of the bucket ([ObjectsHeadroomAlarmFraction]),
+	// since what makes room is the same.
+	EmailSpaceAlarmFraction = 1 - ObjectsHeadroomAlarmFraction
+
 	// HarnessMemoryAlarmFraction is how much of either bound on the harness
 	// memory that waits may be used before an operator is told. Past the bound a
 	// run's memory is dropped, and a seat uses up the fifth left over in about
@@ -156,6 +162,12 @@ const (
 	// one stays quiet.
 	BoxRoomHeldAlarm = 10 * time.Minute
 
+	// SealedBoxAlarm is how long a conversation's messages may wait for its box
+	// before a person is told. TEN MINUTES, for ObjectsRaiseGrace's reason: an
+	// election, a broker's restart and a provider's blip pass within it, and so do
+	// the first four tries, half a minute, one, two and four apart.
+	SealedBoxAlarm = 10 * time.Minute
+
 	// SpendUnreadWindow is how long a launch whose spend Crewlet could not
 	// read whole keeps `spend_unread` up: a seat's daily cap, the shortest
 	// window a budget counts, is a company day, so the alarm stands as long
@@ -163,6 +175,11 @@ const (
 	// clears while that day's cap still holds the short figure; longer keeps
 	// it up over days whose caps the gap no longer touches.
 	SpendUnreadWindow = 24 * time.Hour
+
+	// FleetSettingAlarmAfter is how long no more streams may come to have what the fleet is to have before a
+	// person is told. HALF AN HOUR: a copy of a full log of 100 GB takes a quarter of an hour on a gigabit link,
+	// and a server that restarts is back long before.
+	FleetSettingAlarmAfter = 30 * time.Minute
 
 	// PoolWaitAlarm is how long a caller may queue for a database connection
 	// before the pool is the problem: already half a dashboard query's budget.
@@ -319,6 +336,7 @@ const (
 	KindSearchScoped        Kind = "search_scoped"
 	KindHistoryPartial      Kind = "history_partial"
 	KindRecordsGated        Kind = "records_gated"
+	KindRecordsMalformed    Kind = "records_malformed"
 	KindFeedUnreadable      Kind = "feed_unreadable"
 	KindFeedDeadLettered    Kind = "feed_dead_lettered"
 	KindInboundDeadLettered Kind = "inbound_dead_lettered"
@@ -332,6 +350,7 @@ const (
 
 	KindObjectsBucketNearCeiling  Kind = "objects_bucket_near_ceiling"
 	KindObjectsBucketRaiseRefused Kind = "objects_bucket_raise_refused"
+	KindEmailSpaceNearLimit       Kind = "email_space_near_limit"
 	KindHarnessMemoryHeldUp       Kind = "harness_memory_held_up"
 	KindObjectiveBurn             Kind = "objective_burn"
 	KindClockSkew                 Kind = "clock_skew"
@@ -349,11 +368,22 @@ const (
 	// KindRunHoldTurnedAway is the node's: runs it launched, held open for work
 	// still running, whose reports the fleet has not taken.
 	KindRunHoldTurnedAway Kind = "run_hold_turned_away"
+	// KindSealedBoxWaits is the node's: conversations of its agents whose box cannot
+	// be restored yet, their messages waiting for it, and boxes that cannot be sealed yet.
+	KindSealedBoxWaits Kind = "sealed_box_waits"
 	// KindReadingCountsOver is the node's: its capped runs' counts.
 	KindReadingCountsOver Kind = "reading_counts_over_budget"
+	// KindIssuerUnconfirmed is the company's, on the node that asks the OpenID Connect
+	// issuer again: sign-ins the issuer hasn't confirmed, or can't be asked about.
+	KindIssuerUnconfirmed Kind = "issuer_sign_ins_unconfirmed"
 	// KindSpendUnread is the node's event log's: a launch whose spend Crewlet
 	// could not read whole, counted short against its seat's cap.
 	KindSpendUnread Kind = "spend_unread"
+	// KindFleetSettingWaits is the fleet's, on the node that brings its settings about: one that some streams
+	// don't come to have. KindFleetSettingNotSet is the node's: its file asks for one that nobody set for the
+	// fleet, and that the streams don't have.
+	KindFleetSettingWaits  Kind = "fleet_setting_waits"
+	KindFleetSettingNotSet Kind = "fleet_setting_not_set"
 
 	// Gitlet's: a Gitlet node's own work, beside the logs', and the
 	// committer's on the data node that decides a repository's pushes.
@@ -385,6 +415,10 @@ const (
 	KindMCPOAuthExpiring     Kind = "mcp_oauth_expiring"
 	KindMCPApprovalWaiting   Kind = "mcp_approval_waiting"
 	KindMCPToolsChanged      Kind = "mcp_tools_changed"
+
+	// The node kinds, each about ONE other node of the fleet ([PerEntryKinds]).
+	KindNodeGone    Kind = "node_gone"
+	KindNodeFailing Kind = "node_failing"
 )
 
 // Reading is everything an alarm evaluation looks at, gathered once per tick.
@@ -416,9 +450,10 @@ type Reading struct {
 	// nil while it does not or Stopped names it. Per DOMAIN, as Stopped is.
 	Rewound *Rewind
 
-	// RefusalsSince is how long reads have been refused for a reason other
-	// than ordinary lag. Zero when nothing is being refused.
-	RefusalsSince time.Duration
+	// Refused is one log's reads refused with none served between
+	// ([Reader.RefusedRun]), zero where none stands. Per DOMAIN: one node-wide
+	// run would end at another log's served read.
+	Refused RefusedRun
 
 	// BarrierP95 is the read barrier's 95th percentile.
 	//
@@ -453,6 +488,9 @@ type Reading struct {
 	// TrimBlockedBy names the term holding it. Per DOMAIN.
 	TrimBlockedFor time.Duration
 	TrimBlockedBy  string
+
+	// TrimStuck is the trim standing still for no term's sake. Per DOMAIN.
+	TrimStuck TrimStuck
 
 	// TrimPastWindow is how many of the log's sequences lie below the age term:
 	// records older than ReplayWindow that a blocked trim is keeping. Per
@@ -500,11 +538,11 @@ type Reading struct {
 	HistoryPartialFraction float64
 	HistoryReadBudget      time.Duration
 
-	// RecordsGated and FeedUnreadable are counts over the last day. Any
-	// value above zero is an alarm: a gated record is recoverable by
-	// nothing, and a change record no build could translate is a wake
-	// nobody gets until a build that reads it runs.
-	RecordsGated, FeedUnreadable int
+	// RecordsGated, RecordsMalformed and FeedUnreadable are counts over the
+	// last day. Any value above zero is an alarm: a gated or a malformed
+	// record is recoverable by nothing, and a change record no build could
+	// translate is a wake nobody gets until a build that reads it runs.
+	RecordsGated, RecordsMalformed, FeedUnreadable int
 
 	// FeedDeadLetters is every record one log's wake feed has dead-lettered, as
 	// this node last read the dead-letter stream: how long ago each was kept
@@ -614,6 +652,16 @@ type Reading struct {
 	// never "full".
 	ObjectsBucketBytes, ObjectsBucketMaxBytes int64
 
+	// EmailSpaceBytes is how many bytes the files of all emails take,
+	// EmailSpaceNewBytes those of new writers among them, and EmailSpaceMaxBytes
+	// what all may, new writers half of it. ...LargestBytes is what the largest
+	// takes and ...LargestOf the agent it is of, unless that has left. As the
+	// collector's duty holder last read them: zero on every other node and while
+	// the company's agents have no email.
+	EmailSpaceBytes, EmailSpaceNewBytes, EmailSpaceMaxBytes int64
+	EmailSpaceLargestBytes                                  int64
+	EmailSpaceLargestOf                                     string
+
 	// HarnessMemoryWaits is how many captures of harness memory wait for a node
 	// to apply them, HarnessMemoryBytes what they store, HarnessMemoryMaxBytes
 	// the bound on that, and HarnessMemoryOldest how long the oldest has waited.
@@ -664,28 +712,49 @@ type Reading struct {
 	// the median, leaving the member's half to the data nodes.
 	ClockSkewApart bool
 
+	// FleetSettingsWaiting is the settings of the whole fleet that some streams don't have yet, on the node that
+	// brings them about, and FleetSettingsNotSet those that this node's own file asks for in vain.
+	FleetSettingsWaiting []FleetSettingWaits
+	FleetSettingsNotSet  []FleetSettingNotSet
+
 	// ShortCopies is how many streams this node's embedded broker holds fewer
 	// messages of than another member, as internal/shortcopy judged it;
 	// ShortCopyStream the one missing the most, ShortCopyMissing how many,
-	// ShortCopyMember who holds them and ShortCopyFor how long it has stood. Zero
-	// where there is none.
+	// ShortCopyMember who holds them, ShortCopyWhole every member known to hold the
+	// stream whole, ShortCopyFor how long it has stood, ShortCopyRefill where its
+	// refill stands, where it says, and ShortCopyHalt how the sentence goes on that says
+	// the stream takes no writes now. Zero where there is none.
 	ShortCopies      int
 	ShortCopyStream  string
 	ShortCopyMember  string
 	ShortCopyMissing uint64
+	ShortCopyWhole   []string
 	ShortCopyFor     time.Duration
+	ShortCopyRefill  string
+	ShortCopyHalt    string
 
 	// StoppedWrites is how many things this node's embedded broker no longer
 	// writes, as internal/stoppedwrites read it, and the rest is the one that costs
 	// the most: StoppedWritesAll for a broker that switched every stream off, else its
 	// stream, "" for the broker's own list of streams, and the consumer, "" unless it is
 	// a consumer's position. StoppedWritesCopies is how many copies the stream has, zero
-	// where unread.
+	// where unread. StoppedWritesAside is a broker that switched them off by itself because its list
+	// of streams stopped, and StoppedWritesKept what keeps one with such a list from that.
 	StoppedWrites         int
 	StoppedWritesAll      bool
 	StoppedWritesStream   string
 	StoppedWritesConsumer string
 	StoppedWritesCopies   int
+	StoppedWritesAside    bool
+	StoppedWritesKept     string
+	// StoppedWritesLast is of how many streams the broker may hold the last whole copy among those, and
+	// StoppedWritesLastKnown whether those are known to be (coord.LastCopies). StoppedWritesBackBy is
+	// when the node restarts by itself at the latest for all that, to take back changed settings, zero
+	// where it doesn't, and StoppedWritesStays that it would and doesn't, for that.
+	StoppedWritesLast      int
+	StoppedWritesLastKnown bool
+	StoppedWritesBackBy    time.Time
+	StoppedWritesStays     bool
 
 	// BoxLineHarness is the harness this node's company runs in boxes on its
 	// host whose run resuming the largest session it resumes would hold more
@@ -722,6 +791,41 @@ type Reading struct {
 	HoldsTurnedAway     int
 	HoldsTurnedAwaySeat string
 	HoldsTurnedAwayFor  time.Duration
+
+	// SealedBoxWaits is how many conversations of this node's agents wait for their
+	// box, to be restored or to be kept by the node it is on, SealedBoxSeat and
+	// SealedBoxFor the one waiting longest and for how long, and SealedBoxWhy what
+	// its last try or look found. Zero where none waits.
+	SealedBoxWaits int
+	SealedBoxSeat  string
+	SealedBoxFor   time.Duration
+	SealedBoxWhy   string
+
+	// SealsPutOff is how many kept boxes past this node's budget wait to be sealed because
+	// what a seal needs does not answer, SealsPutOffSeat the seat of the one kept longest,
+	// SealsPutOffFor how long it has been so and SealsPutOffWhy what did not answer. Zero
+	// where none waits.
+	SealsPutOff     int
+	SealsPutOffSeat string
+	SealsPutOffFor  time.Duration
+	SealsPutOffWhy  string
+
+	// IssuerSignIns is how many live sign-ins the OpenID Connect issuer is asked about
+	// again, on the node that asks; IssuerUnanswered how many of them had no good answer
+	// for the hour, IssuerUnasked how many have no refresh token to be asked with, and
+	// IssuerUnkept how many answers the coordination store hasn't taken.
+	// IssuerRefusal is what the issuer last refused with, empty for none, and
+	// IssuerOffline whether it is asked for `offline_access`. Zero on every other node.
+	IssuerSignIns    int
+	IssuerUnanswered int
+	IssuerUnasked    int
+	IssuerUnkept     int
+	IssuerRefusal    string
+	IssuerOffline    bool
+
+	// IssuerWaiting is how many sign-ins the issuer hasn't confirmed for over an hour,
+	// while no node has got through them for as long, on every node that serves the API.
+	IssuerWaiting int
 
 	// SpendUnread is how many launch records this node's event log keeps from
 	// the last [SpendUnreadWindow] whose spend Crewlet could not read whole
@@ -864,8 +968,7 @@ type Reading struct {
 	//
 	// Fleet-wide, as a limit met on one node and a refusal on another are both
 	// the entry's: every data node reads the live leases' model rows and the
-	// secret store's write instants. [ModelCondition.NoSignIn] is the gathering
-	// node's own reading.
+	// secret store's write instants.
 	Models   []ModelCondition
 	ModelsAt time.Time
 
@@ -876,6 +979,13 @@ type Reading struct {
 	// node.
 	MCPServers   []MCPServerCondition
 	MCPServersAt time.Time
+
+	// Nodes is each other node that should run and whose engine doesn't, and NodesAt the
+	// instant they were gathered. A zero NodesAt could not tell of every one, and evaluates
+	// no node alarm. Read from what the fleet's stores keep, so that it reads the same on
+	// every data node.
+	Nodes   []NodeCondition
+	NodesAt time.Time
 }
 
 // FeedDeadLetter is one dead letter as the alarm reads it: a record a log's wake
@@ -888,6 +998,23 @@ type FeedDeadLetter struct {
 	// ExpiresIn is how long until retention (`stream.event_retention_hours`)
 	// lets it go, its wake with it: zero or less once due.
 	ExpiresIn time.Duration
+}
+
+// FleetSettingWaits is a setting of the whole fleet that not every stream has yet: Want is what it asks for in a
+// sentence's words, For how long no more streams have come to have it, and Waits why, where that is known.
+type FleetSettingWaits struct {
+	Path, Want    string
+	Streams, Done int
+	For           time.Duration
+	Waits         string
+}
+
+// FleetSettingNotSet is one that a node's own file gives, nobody has set for the fleet, and the streams don't have:
+// With of its Streams have Has. Set is how `crewlet fleet set` takes what the file gives.
+type FleetSettingNotSet struct {
+	Path, File, Has string
+	With, Streams   int
+	Set             string
 }
 
 // FeedOutage is one change feed that holds no consumer.
@@ -918,14 +1045,15 @@ type ModelCondition struct {
 	// RefusedAt is the latest auth failure on any live node when no older
 	// than the latest answer on any node, both by age on the node status
 	// bucket's clock (internal/engine's modelConditions), zero otherwise: the
-	// writer's instant, shown only, never judged. RefusedSaid is what the
-	// harness said.
-	RefusedAt   time.Time
-	RefusedSaid string
+	// writer's instant, shown only, never judged. RefusedOn is the node that
+	// met it, and RefusedSaid what the harness said.
+	RefusedAt              time.Time
+	RefusedOn, RefusedSaid string
 
-	// NoSignIn is an entry nothing signs in on the gathering node while a seat
-	// or the assistant names it. An entry nobody runs is no alarm.
-	NoSignIn bool
+	// NoSignInOn is each live node nothing signs the entry in on where an agent
+	// or a helper (Ask Crewlet, the Advisor, a check of email) would run it there,
+	// sorted. A node nobody runs it on is no alarm.
+	NoSignInOn []string
 
 	// SittingOut is the window with the most left across live nodes, nil if
 	// none, and WaitingSince when the longest wait began; zero when none
@@ -1096,18 +1224,17 @@ type Alarm struct {
 	// writes its own `alarm_raised` or `alarm_cleared`.
 	Domains []AlarmDomain `json:"domains,omitempty"`
 
-	// Entries is every configured entry this alarm stands on, for a condition
-	// about one model entry or MCP server ([PerEntryKinds]), Domains' analogue:
-	// one alarm per kind, leading with the longest-standing entry's detail, and
-	// one pair of log lines per entry. Empty for every other kind.
+	// Entries is everything this alarm stands on, for a condition about one thing
+	// of the company's ([PerEntryKinds]), Domains' analogue: one alarm per kind,
+	// leading with the longest-standing entry's detail, and one pair of log lines
+	// per entry. Empty for every other kind.
 	Entries []AlarmEntry `json:"entries,omitempty"`
 }
 
-// AlarmEntry is one configured entry an alarm stands on: a model entry, or an
-// MCP server.
+// AlarmEntry is one thing an alarm stands on, by what its kind is about ([About]).
 type AlarmEntry struct {
-	// Key is the entry's key in `providers.llm`, or the server's name in
-	// `mcp_servers`.
+	// Key is what it is called: a model entry's key in `providers.llm`, an MCP
+	// server's name in `mcp_servers`, a node's id.
 	Key string `json:"key"`
 
 	// Detail is this entry's own measurement.
@@ -1115,14 +1242,15 @@ type AlarmEntry struct {
 
 	// Since is when the condition began for this entry: the report that opened
 	// a sit-out, the first park, the refusal, the instant an expiry came within
-	// the threshold, or an MCP instance went down or was held back. Zero where
-	// the condition has no instant of its own.
+	// the threshold, an MCP instance went down or was held back, or a node was
+	// last heard from or first failed to start. Zero where the condition has no
+	// instant of its own.
 	Since time.Time `json:"since,omitzero"`
 
 	// Seat is the agent seat, by handle, whose instance the measurement names:
 	// an agent's instance of an MCP server that is down or waiting. A shared
-	// server's instance and every model entry name none. A remedy aimed at one
-	// agent's instance acts on it.
+	// server's instance and an entry of any other kind name none. A remedy aimed
+	// at one agent's instance acts on it.
 	Seat string `json:"seat,omitempty"`
 }
 
@@ -1142,7 +1270,8 @@ type AlarmDomain struct {
 	// log raises no [KindTrimBlocked] to say it.
 	Detail string `json:"detail"`
 
-	// Term is the trim term holding this log, where the alarm is about its trim:
+	// Term is the trim term holding this log, where the alarm is about its trim
+	// and that runs ([TrimStuck]):
 	// under [KindTrimBlocked], and under [KindBackupAge] for a log the backup
 	// term holds, which raises no [KindTrimBlocked]. It is the term's own name,
 	// which `crewlet retention status` prints and the retention guide is
@@ -1179,17 +1308,10 @@ type rule struct {
 	// against what the report raises per log by a test in both directions: a
 	// flag nothing checked would be the second opinion the table prevents.
 	perLog bool
-	// model and server mark a condition about one configured entry, evaluated
-	// once per [Reading.Models] row at [Reading.ModelsAt] or per
-	// [Reading.MCPServers] row at [Reading.MCPServersAt] and listed under the
-	// kind's one alarm ([Alarm.Entries]). A row sets one of the two and fires is
-	// unused. Each answers with the key left for [rule.evaluateEntries] to fill.
-	model  func(m ModelCondition, now time.Time) (AlarmEntry, bool)
-	server func(s MCPServerCondition, now time.Time) (AlarmEntry, bool)
-
-	// unread reports a server row whose condition this rule cannot judge from
-	// this reading: its instance is neither raised nor cleared ([Unjudged]).
-	unread func(s MCPServerCondition) bool
+	// each marks a condition about one of a [family], evaluated once for each of
+	// them and listed under the kind's one alarm ([Alarm.Entries]). fires is
+	// unused.
+	each entryRule
 
 	// halts marks a condition under which work stands still until a person ends
 	// it: nothing the engine does will, so it is settled as it is raised.
@@ -1217,9 +1339,14 @@ type rule struct {
 	local bool
 }
 
-// perEntry reports whether the rule is about one configured entry
-// ([PerEntryKinds]).
-func (rule rule) perEntry() bool { return rule.model != nil || rule.server != nil }
+// about is what the rule is judged once for each of, "" for one about the node
+// or its logs.
+func (rule rule) about() About {
+	if rule.each == nil {
+		return ""
+	}
+	return rule.each.about()
+}
 
 // table is every alarm this engine can raise, in the order they are reported.
 var table = []rule{
@@ -1243,8 +1370,9 @@ var table = []rule{
 	},
 	{
 		// Per log, and at once: nothing the node does on its own ends a halt
-		// ([Runner.Halted]). It takes a halted log out of [KindApplyLag] and of
-		// [KindReadRefusals], so one stop is one alarm.
+		// ([Runner.Halted]), and a failure being retried ([Runner.Retrying]) has
+		// taken the copy out of service already. It takes such a log out of
+		// [KindApplyLag] and of [KindReadRefusals], so one stop is one alarm.
 		kind:        KindLogStopped,
 		halts:       true,
 		environment: true,
@@ -1294,7 +1422,7 @@ var table = []rule{
 			"log. Where a line names another node, the chosen one has nothing to re-anchor " +
 			"if its own rows end within that log and `log_stopped` does not name that log " +
 			"there: stop the other node, " + MoveAside + " and start it " +
-			"again. Otherwise the command refuses there, and `-force` gives up what only " +
+			"again, which gives up what only its rows hold. " + AsksOnce + ". Otherwise the command refuses there, and `-force` gives up what only " +
 			"the other node holds. Only the usage days are re-anchored on each data " +
 			"node, as their line says. To give up a node's newer rows, while " +
 			"another data node still serves the log, stop it, " + MoveAside +
@@ -1307,15 +1435,16 @@ var table = []rule{
 		kind:  KindReadRefusals,
 		title: "A server is refusing reads",
 		person: "A server refuses reads for a reason other than catching up, so some pages fail to load. " +
-			"Check its log for the refusal reason.",
+			"Its details say the reason.",
+		perLog: true,
 		fires: func(r Reading) (string, bool) {
-			return fmt.Sprintf("reads have been refused for %s for a reason other "+
-					"than ordinary lag", spoken(r.RefusalsSince)),
-				r.RefusalsSince > coord.ReconcileInterval
+			return r.Refused.said(), r.Refused.Span() > coord.ReconcileInterval
 		},
-		remedy: "Read the refusal code in the logs. Anything other than `" +
-			string(RefuseBehind) + "` or `" + string(RefuseTooStale) +
-			"` is a fault rather than a wait.",
+		remedy: "Look up the code the last read was refused with in " +
+			"docs/guides/consistency.md, \"The refusals\", which says what each needs. " +
+			"This clears when a read of that log at that level is served again, or an " +
+			"hour after the last refused one: then nobody reads it any more, and " +
+			"nothing says that the cause is gone.",
 	},
 	{
 		kind:  KindBarrierSlow,
@@ -1377,7 +1506,7 @@ var table = []rule{
 			holds := time.Duration(float64(r.LogMaxBytes) / rate * float64(24*time.Hour))
 			return fmt.Sprintf("at the %s a day this log took in over the last "+
 				"day, its %s ceiling holds %s of records, and the trim keeps %s",
-				bytesHuman(int64(*r.LogBytesPerDay)), bytesHuman(int64(r.LogMaxBytes)),
+				BytesSaid(int64(*r.LogBytesPerDay)), BytesSaid(int64(r.LogMaxBytes)),
 				spoken(holds), spoken(r.ReplayWindow)), true
 		},
 		remedy: "Raise the log's ceiling with `crewlet retention set-capacity` " +
@@ -1441,13 +1570,17 @@ var table = []rule{
 		// tick the block's resolution (`blocked_since` moves only with the trim);
 		// and only while the log holds a record past the window. The term is a
 		// field ([AlarmDomain.Term]), not in the sentence: one alarm carries logs
-		// held by different terms.
+		// held by different terms. A trim that does not run, or removes nothing,
+		// is judged first and at once whatever the log holds: its row is old news.
 		kind:  KindTrimBlocked,
 		title: "Log cleanup is stuck",
 		person: "A data log's cleanup has stalled, so the log keeps growing toward its size limit. " +
 			"Fix what is holding it.",
 		perLog: true,
 		fires: func(r Reading) (string, bool) {
+			if detail, stuck := r.TrimStuck.said(); stuck {
+				return detail, true
+			}
 			if r.TrimBlockedBy == "" || r.ReplayWindow <= 0 || r.TrimPastWindow == 0 {
 				return "", false
 			}
@@ -1456,7 +1589,11 @@ var table = []rule{
 					spoken(r.TrimBlockedFor), r.TrimPastWindow, spoken(r.ReplayWindow)),
 				r.TrimBlockedFor > r.ReplayWindow+TrimInterval
 		},
-		remedy: "The term holding each log names what to fix, and `crewlet " +
+		remedy: "Where a line says that the trim has not run, or removed nothing, " +
+			"do what its reason asks for: bring the copy it names back into service, " +
+			"or look at the node it names. One data node whose copies all serve is " +
+			"enough to run the trim for every log. Otherwise the " +
+			"term holding each log names what to fix, and `crewlet " +
 			"retention status` prints it with what it has and what it wants. " +
 			"Until it is fixed the log grows toward its ceiling by a day of " +
 			"records every day.",
@@ -1604,6 +1741,25 @@ var table = []rule{
 			"`statelog_record_gated` log line names the `gate` that dropped it, " +
 			"the record's `position` and `kind`, and the `writer` (the node " +
 			"that wrote it); this is worth reading today.",
+	},
+	{
+		// Its own kind, not a gated record's: a gate drops a good record because of
+		// what happened around it, and this one was never good, so what to do about
+		// it is a defect of this build to report rather than an order of events.
+		kind:  KindRecordsMalformed,
+		title: "Some records could not be kept",
+		person: "Some records could not be kept, so parts of agents' history are missing. " +
+			"Please report this fault with today's server logs.",
+		fires: func(r Reading) (string, bool) {
+			return fmt.Sprintf("%d malformed record(s) were found or refused in the last day",
+				r.RecordsMalformed), r.RecordsMalformed > 0
+		},
+		remedy: "A malformed record is recoverable by nothing, and no retry changes " +
+			"it. Each `statelog_record_malformed` log line names the `position`, the " +
+			"`operation`, the `writer` (the node that wrote it) and, under `why`, what " +
+			"is wrong with it; an end the executor log refused before it was written " +
+			"is an `executor_turn_end_refused` line instead. It is a defect of the " +
+			"build that wrote it: report it with those lines.",
 	},
 	{
 		// A record this build's translator fails on, counted on the node that met
@@ -1786,10 +1942,10 @@ var table = []rule{
 			"and could fill the disk. " +
 			"Make room on the disk.",
 		fires: func(r Reading) (string, bool) {
-			detail := fmt.Sprintf("the write-ahead log is %s", bytesHuman(r.WALBytes))
+			detail := fmt.Sprintf("the write-ahead log is %s", BytesSaid(r.WALBytes))
 			if r.WALFile != "" {
 				detail = fmt.Sprintf("the write-ahead log beside %s is %s", r.WALFile,
-					bytesHuman(r.WALBytes))
+					BytesSaid(r.WALBytes))
 			}
 			if r.WALCopy != "" {
 				detail += fmt.Sprintf(", held there for %s by a copy to %s, which "+
@@ -1881,7 +2037,7 @@ var table = []rule{
 			"Raise its size, or move the files to a larger store.",
 		fires: func(r Reading) (string, bool) {
 			return fmt.Sprintf("the nats object bucket holds %s of its %s reservation",
-					bytesHuman(r.ObjectsBucketBytes), bytesHuman(r.ObjectsBucketMaxBytes)),
+					BytesSaid(r.ObjectsBucketBytes), BytesSaid(r.ObjectsBucketMaxBytes)),
 				r.ObjectsBucketMaxBytes > 0 && float64(r.ObjectsBucketMaxBytes-r.ObjectsBucketBytes) <
 					ObjectsHeadroomAlarmFraction*float64(r.ObjectsBucketMaxBytes)
 		},
@@ -1894,6 +2050,31 @@ var table = []rule{
 			"where it cannot. Or move the files to an S3-compatible bucket with `crewlet " +
 			"objects migrate -to s3` (see docs/concepts/object-store.md), or let the collector " +
 			"remove the files nothing names any more (Settings, File storage, shows what it holds).",
+	},
+	{
+		kind:  KindEmailSpaceNearLimit,
+		title: "Space for emails is almost full",
+		person: "Once it is full, whoever writes to an agent has to try again later. " +
+			"Give file storage more room.",
+		fires: func(r Reading) (string, bool) {
+			used := EmailSpaceAlarmFraction * float64(r.EmailSpaceMaxBytes)
+			detail := fmt.Sprintf("the files of agents' emails take %s of the %s they may, and those of new "+
+				"writers %s of their half; the largest takes %s", BytesSaid(r.EmailSpaceBytes),
+				BytesSaid(r.EmailSpaceMaxBytes), BytesSaid(r.EmailSpaceNewBytes), BytesSaid(r.EmailSpaceLargestBytes))
+			if r.EmailSpaceLargestOf != "" {
+				detail += " and is an email of " + r.EmailSpaceLargestOf
+			}
+			return detail, r.EmailSpaceMaxBytes > 0 &&
+				(float64(r.EmailSpaceBytes) >= used || float64(r.EmailSpaceNewBytes) >= used/2)
+		},
+		remedy: "Once the room is full every new email is answered with \"try again later\", and an agent " +
+			"cannot save an answer; past their half, new writers are. The room is a fifth of the file " +
+			"store. Raise `store.objects.nats_max_bytes` and restart a data node, or have whatever runs " +
+			"the engine raise the company's `max_storage_bytes` where that is less. On an S3-compatible " +
+			"bucket without that limit the room is 10 GiB, and a limit sets it (see docs/concepts/email.md). " +
+			"Nothing is deleted to make room: an email goes a year after it came, and one that reached " +
+			"nobody after thirty days. `crewlet email list -largest` shows which emails take the most, and " +
+			"`crewlet email erase` gives room back at once.",
 	},
 	{
 		// A day old, either bound at four fifths (a seat's own is what one seat
@@ -1916,8 +2097,8 @@ var table = []rule{
 			}
 			return fmt.Sprintf("%d job(s)' harness memory waits to be applied, the oldest for %s: %s of the "+
 					"company's %s, and seat %s uses %.0f%% of its own bound%s",
-					r.HarnessMemoryWaits, spoken(r.HarnessMemoryOldest), bytesHuman(r.HarnessMemoryBytes),
-					bytesHuman(r.HarnessMemoryMaxBytes), r.HarnessMemorySeat, 100*r.HarnessMemorySeatUsed, missing),
+					r.HarnessMemoryWaits, spoken(r.HarnessMemoryOldest), BytesSaid(r.HarnessMemoryBytes),
+					BytesSaid(r.HarnessMemoryMaxBytes), r.HarnessMemorySeat, 100*r.HarnessMemorySeatUsed, missing),
 				r.HarnessMemoryOldest >= HarnessMemoryAlarmAge ||
 					r.HarnessMemorySeatUsed >= HarnessMemoryAlarmFraction || r.HarnessMemoryMaxBytes > 0 &&
 					float64(r.HarnessMemoryBytes) >= HarnessMemoryAlarmFraction*float64(r.HarnessMemoryMaxBytes)
@@ -1946,12 +2127,12 @@ var table = []rule{
 				return fmt.Sprintf("store.objects.nats_max_bytes asks for %s, and for %s this node has "+
 						"not been able to ask the broker for it, so the nats object bucket keeps the "+
 						"reservation it has: %s. The node goes on asking by itself",
-						bytesHuman(r.ObjectsBucketWanted), spoken(r.ObjectsBucketUnaskedFor), r.ObjectsBucketWhy),
+						BytesSaid(r.ObjectsBucketWanted), spoken(r.ObjectsBucketUnaskedFor), r.ObjectsBucketWhy),
 					r.ObjectsBucketUnaskedFor >= ObjectsRaiseGrace
 			}
 			return fmt.Sprintf("store.objects.nats_max_bytes asks for %s and the nats object "+
-					"bucket keeps its %s reservation: %s", bytesHuman(r.ObjectsBucketWanted),
-					bytesHuman(r.ObjectsBucketKept), r.ObjectsBucketWhy),
+					"bucket keeps its %s reservation: %s", BytesSaid(r.ObjectsBucketWanted),
+					BytesSaid(r.ObjectsBucketKept), r.ObjectsBucketWhy),
 				r.ObjectsBucketWanted > 0
 		},
 		remedy: "Where the detail says the node has not been able to ask, it goes on asking by " +
@@ -2072,20 +2253,44 @@ var table = []rule{
 		kind:        KindStreamCopyShort,
 		environment: true,
 		title:       "A server's copy of company data is incomplete",
-		person: "A server lost part of its copy of the company's shared data. Another server still " +
-			"has it: keep that one running.",
+		person: "A server lost part of its copy of the company's shared data. Another has it: " +
+			"restart no other server unless a notice asks you to.",
 		fires: func(r Reading) (string, bool) {
-			return fmt.Sprintf("this node's broker holds fewer messages of %d stream(s) than another member's: "+
-					"%s lacks %d that %s holds, for %s", r.ShortCopies, r.ShortCopyStream, r.ShortCopyMissing,
-					r.ShortCopyMember, spoken(r.ShortCopyFor)),
-				r.ShortCopies > 0
+			lacks := fmt.Sprintf("%s lacks %d that %s holds", r.ShortCopyStream, r.ShortCopyMissing, r.ShortCopyMember)
+			if r.ShortCopyMember == "" {
+				lacks = r.ShortCopyStream + " lost files while this node was stopped"
+			}
+			says := fmt.Sprintf("this node's broker holds fewer messages of %d stream(s) than another member's: "+
+				"%s, for %s", r.ShortCopies, lacks, spoken(r.ShortCopyFor))
+			if len(r.ShortCopyWhole) > 0 {
+				says += "; held whole by " + words.And(r.ShortCopyWhole)
+			}
+			if r.ShortCopyRefill != "" {
+				says += "; " + r.ShortCopyRefill
+			}
+			if r.ShortCopyHalt != "" {
+				// First, since nothing else is as urgent.
+				says = "stream " + r.ShortCopyStream + " takes no writes" + r.ShortCopyHalt + "; " + says
+			}
+			return says, r.ShortCopies > 0
 		},
-		remedy: "Keep the member the alarm names running, and restart no other member while this stands: it may " +
-			"hold the only whole copy. A file of this node's stream store went missing or could not be read, so " +
-			"look at the volume under stream.store_dir and at the node's log around its last start. The broker " +
-			"does not refill such a copy by itself. The node gives up a stream's lead while a fuller copy " +
-			"is up (stream_lead_handed_over); with that member down it can lead, and what it lacks then " +
-			"reads as never written. The alarm clears once this copy holds as much again. See " +
+		remedy: "Stop, restart or upgrade no other member until this alarm is gone, with three exceptions: start one " +
+			"that is stopped, restart one that raises stream_writes_stopped, once its volume is well, " +
+			"and where two members have short copies restart the one that both alarms name. " +
+			"Leave alone above all one that holds the stream whole, which the alarm names: a " +
+			"whole copy that was away, however briefly, can come back as short as this node's, and nothing is left " +
+			"to refill it from. Where such a one has to be restarted, or is stopped, and no other holds the stream " +
+			"whole, what only it holds can be lost as soon as it starts. To be able to read it afterwards, " +
+			"copy its stream.store_dir before it starts; the copy can't be put back. " +
+			"A file of this node's stream store went missing or could not be read, so " +
+			"look at the volume under stream.store_dir and at the node's log around its last start. The node " +
+			"refills the copy from the stream's leader by itself (stream_copy_set_aside, then " +
+			"stream_copy_refilled), once every other member is whole and has been up for two minutes and the volume " +
+			"has room for the stream a second time; where the alarm says why it has not, act on that. While it is " +
+			"being refilled the stream stops if another member of it does. Until then the node gives up the " +
+			"leads it holds on the stream while a fuller copy is up (stream_lead_handed_over); with that member " +
+			"down it can lead, and what it lacks then reads as never written. The alarm clears once this copy, " +
+			"or the new one, has been compared and holds as much again. See " +
 			"docs/guides/deployment.md, A member whose copy is short.",
 	},
 	{
@@ -2101,10 +2306,24 @@ var table = []rule{
 		remedy: "Look at the volume under stream.store_dir: whether it is full, read-only or failing. The node's log " +
 			"has the broker's own error, on the broker_writes_stopped line and the lines before it. Once the " +
 			"volume is well, restart the node. The broker refuses the writes until then, even with the disk " +
-			"repaired, and goes on answering reads. A refused write gets no answer, so what depends on it ends " +
+			"repaired, and goes on answering reads. One that no longer writes its list of streams switches all of " +
+			"them off by itself where the others can spare it, and restarting its node is no less urgent: of three " +
+			"members the next one that fails stops the fleet. Where it can't, do first what the alarm says keeps it; " +
+			"with two such nodes, restart either one first. A refused write gets no answer, so what depends on it ends " +
 			"at its deadline and names the wait, not the disk. Where a stream has several copies, restart one " +
 			"node at a time and keep the others running: a second copy that stops ends the stream's writes for " +
-			"everybody. See docs/guides/deployment.md, A stream that is no longer written.",
+			"everybody. Until then the node gives up the reading it leads on such a stream to one that still " +
+			"writes it (consumer_leads_handed_over), and no other copy is measured by this one. " +
+			"Restart it even while another node raises stream_copy_short, a refill under way included, " +
+			"which may be waiting for just that; but where that alarm says to restart the node that raises it, " +
+			"do that first, and where it says to copy this node's stream.store_dir first, copy it while the " +
+			"node runs. Where the alarm says that its own copies are the last whole ones, or may be, start no other " +
+			"node before its stream.store_dir is copied: its start can cost what the copies there hold. " +
+			"Run `crewlet fleet restart` for this node, " +
+			"which is refused and knows how the others stand: it says whether to start another node first, to wait, " +
+			"or to copy this node's stream.store_dir and force it. One that goes back to its old " +
+			"settings by itself copies nothing: have it keep the new ones before then. " +
+			"See docs/guides/deployment.md, A stream that is no longer written.",
 	},
 	{
 		// Judged against the line the node kept at its start and the harnesses
@@ -2118,8 +2337,8 @@ var table = []rule{
 		fires: func(r Reading) (string, bool) {
 			return fmt.Sprintf("%s resumes a session at up to %s of memory, past the %s this node has for "+
 					"its boxes' runs: a session of more than %s of text starts fresh, and %s more resumes "+
-					"every one", r.BoxLineHarness, bytesHuman(r.BoxLineMost), bytesHuman(r.BoxLine),
-					bytesHuman(r.BoxLineResumes), bytesHuman(r.BoxLineMost-r.BoxLine)),
+					"every one", r.BoxLineHarness, BytesSaid(r.BoxLineMost), BytesSaid(r.BoxLine),
+					BytesSaid(r.BoxLineResumes), BytesSaid(r.BoxLineMost-r.BoxLine)),
 				r.BoxLineHarness != "" && r.BoxLineMost > r.BoxLine
 		},
 		remedy: "A run starts only where the node has the memory it may need, and one whose session would " +
@@ -2189,6 +2408,88 @@ var table = []rule{
 			"docs/concepts/code-sandbox.md, Who decides when a run ends.",
 	},
 	{
+		kind:  KindSealedBoxWaits,
+		local: true,
+		title: "An agent's last work cannot be reached",
+		person: "An agent's last work cannot be stored or read back, so its messages may wait. " +
+			"Check that the file storage answers and every node runs.",
+		fires: func(r Reading) (string, bool) {
+			var said []string
+			if r.SealedBoxWaits > 0 && r.SealedBoxFor > SealedBoxAlarm {
+				said = append(said, fmt.Sprintf("%d conversation(s) of this node's agents wait for their box, "+
+					"%s's for %s, past %s; what was found last: %s", r.SealedBoxWaits, r.SealedBoxSeat,
+					spoken(r.SealedBoxFor), spoken(SealedBoxAlarm), r.SealedBoxWhy))
+			}
+			if r.SealsPutOff > 0 && r.SealsPutOffFor > SealedBoxAlarm {
+				said = append(said, fmt.Sprintf("%d box(es) of this node wait to be sealed to make room, the "+
+					"oldest %s's, for %s, past %s; what failed last: %s", r.SealsPutOff, r.SealsPutOffSeat,
+					spoken(r.SealsPutOffFor), spoken(SealedBoxAlarm), r.SealsPutOffWhy))
+			}
+			return strings.Join(said, "; "), len(said) > 0
+		},
+		remedy: "The box holds what the agent left uncommitted, so its conversation waits for it rather than start " +
+			"without, and a box that cannot be sealed stays on the node's disk until less than 5 GiB is free, or " +
+			"past a kept_boxes_max_bytes you set, where the oldest are deleted. The detail says what did not answer: " +
+			"the object store holding the box (its endpoint, its credentials, the network between), the executor log or the coordination store, a registry a setup " +
+			"step downloads from, a node a rolling upgrade has yet to reach, or the node that keeps the box or has yet " +
+			"to keep it. A node that went silent is waited for until host_grace_seconds are over, which the detail " +
+			"counts down. Where that node runs and doesn't answer, check the network between the two and restart it; where its engine doesn't " +
+			"start, its log says why. Stopped (`crewlet fleet stop`), or evicted (`crewlet retention evict`), it is " +
+			"waited for no longer and the turn starts in a new box. The node looks again every five " +
+			"minutes at most, spending no delivery, and the turn runs once all of it answers. The " +
+			"wait ends once the box is almost seven days old. See docs/concepts/code-sandbox.md, A restore that fails " +
+			"keeps the sealed box.",
+	},
+	{
+		// AT THE FIRST SIGN-IN WITH NOTHING TO ASK WITH, hours before it ends: every
+		// later one is the same.
+		kind:  KindIssuerUnconfirmed,
+		title: "Single sign-on isn't confirming who is signed in",
+		person: "People signed in through single sign-on will lose access, because the sign-in service doesn't " +
+			"confirm them. Check that it runs and still knows Crewlet.",
+		fires: func(r Reading) (string, bool) {
+			var said []string
+			unkept := ""
+			if r.IssuerUnkept > 0 {
+				unkept = fmt.Sprintf("; the coordination store takes no write of %d answer(s) of the issuer's, "+
+					"and nobody else is asked about until it does", r.IssuerUnkept)
+			}
+			if r.IssuerWaiting > 0 {
+				said = append(said, fmt.Sprintf("no node has got through the sign-ins for over an hour, and %d "+
+					"went unconfirmed as long, so their sessions will be answered 503%s", r.IssuerWaiting, unkept))
+				unkept = ""
+			}
+			if r.IssuerUnanswered > 0 {
+				one := fmt.Sprintf("the issuer hasn't confirmed %d of %d sign-in(s) for over an hour",
+					r.IssuerUnanswered, r.IssuerSignIns)
+				if r.IssuerRefusal != "" {
+					one += "; it last refused with " + r.IssuerRefusal
+				}
+				said = append(said, one+unkept)
+			}
+			if r.IssuerUnasked > 0 {
+				way := "set `api.auth.oidc.offline_access: true` if the issuer gives one only then"
+				if r.IssuerOffline {
+					way = "`api.auth.oidc.offline_access` is on, so let the issuer give this client one"
+				}
+				said = append(said, fmt.Sprintf("%d of %d sign-in(s) can't be asked about, since the issuer gave "+
+					"no refresh token, it could not be kept or they are another issuer's: %s", r.IssuerUnasked, r.IssuerSignIns, way))
+			}
+			return strings.Join(said, "; "), len(said) > 0
+		},
+		remedy: "Each session opened through the issuer ends an hour and `sign_in.issuer_grace_seconds` after its " +
+			"last confirmation, and the person signs in again. Read the issuer_check_unanswered lines on this " +
+			"node: silence is the issuer or the network to it, and a refusal is this client's registration " +
+			"there (`api.auth.oidc.client_id`, the refresh token grant, no client secret). Answers the store " +
+			"doesn't take end nobody's session for about a day, then everybody signs in again: read the " +
+			"issuer_check_answers_unkept lines. Where no refresh token " +
+			"comes, look for api_issuer_check_not_filed lines. Where no node asks, one that writes, serves the " +
+			"API with `api.auth.oidc` set and holds sound identity data has to run, and the coordination store has " +
+			"to take its writes: look for issuer_check_step_failed and issuer_pass_unread lines. Until then an " +
+			"administrator signs in with a password. See docs/concepts/identity-and-access.md, The " +
+			"issuer is asked again every hour.",
+	},
+	{
 		// Either kind: a cut figure counts against the cap short too.
 		kind:   KindSpendUnread,
 		local:  true,
@@ -2226,22 +2527,68 @@ var table = []rule{
 		kind:  KindReadingCountsOver,
 		local: true,
 		title: "Counting capped runs outgrows a server's memory",
-		person: "Counting steps or requests of agents with large turn caps holds more memory than this " +
+		person: "Counting the steps of agents with large turn caps holds more memory than this " +
 			"server set aside. Give it more, or lower the caps.",
 		fires: func(r Reading) (string, bool) {
 			return fmt.Sprintf("the counts of %d capped run(s) hold %s, past the %s budget of this node's "+
-					"readings of its runs", r.ReadingCounts, bytesHuman(r.ReadingCountsHeld),
-					bytesHuman(r.ReadingBudget)),
+					"readings of its runs", r.ReadingCounts, BytesSaid(r.ReadingCountsHeld),
+					BytesSaid(r.ReadingBudget)),
 				r.ReadingBudget > 0 && r.ReadingCountsHeld > r.ReadingBudget
 		},
 		remedy: "A capped run's count is never let go while it runs: past the budget, the node " +
 			"lets go of its runs' readings and keeps each capped run's count alone, which is charged about " +
-			"76 bytes a step or request it counted on a base of about 68 KB, bounded by the run's cap. Give the node " +
+			"76 bytes a step it counted on a base of about 68 KB, bounded by the run's cap. Give the node " +
 			"more memory (the readings' budget is sized with its memory lines) and restart it, or lower " +
 			"the turn caps of the seats it runs (role.sandbox.max_turns, " +
 			"providers.sandbox.default_max_turns). Each crossing is counted on " +
 			"crewlet.executor.readings.counts_over_budget and logged as " +
 			"sandbox_reading_counts_over_budget. See docs/concepts/code-sandbox.md, What ends a run.",
+	},
+	{
+		// Local: the node that brings the settings about is the only one that knows, whatever its roles are.
+		kind:  KindFleetSettingWaits,
+		local: true,
+		title: "A setting isn't in force on all servers",
+		person: "A setting that all servers share isn't in force everywhere yet, usually because a server is " +
+			"away or full. The company works on.",
+		fires: func(r Reading) (string, bool) {
+			var said []string
+			for _, s := range r.FleetSettingsWaiting {
+				if s.For >= FleetSettingAlarmAfter {
+					said = append(said, fmt.Sprintf("%d of %d streams have the %s that %s asks for, and no more of "+
+						"them for %s%s", s.Done, s.Streams, s.Want, s.Path, spoken(s.For), prefixed(": ", s.Waits)))
+				}
+			}
+			return strings.Join(said, "; "), len(said) > 0
+		},
+		remedy: "Crewlet goes on trying by itself, and the streams work with what they have. Where the alarm names " +
+			"a server that is away, start it, or take it out of the fleet for good. Where it names one that has too " +
+			"little room, give the volume under that server's stream.store_dir more, or raise its " +
+			"stream.store_max_bytes. To take the change back, set what the streams had before, " +
+			"such as `crewlet fleet set stream.replicas=1`. `crewlet fleet settings` shows how far each setting " +
+			"has come. See docs/guides/node-settings.md, Settings of the whole fleet.",
+	},
+	{
+		// Local: it is the node's own file. KNOWN: one command ends it, and only a person can say that it is to.
+		kind:  KindFleetSettingNotSet,
+		local: true,
+		known: true,
+		title: "A server's file sets what all servers share",
+		person: "A server's settings file asks for something that all servers share, so it does nothing. Set it " +
+			"for all of them, or take it out.",
+		fires: func(r Reading) (string, bool) {
+			said := make([]string, len(r.FleetSettingsNotSet))
+			for i, s := range r.FleetSettingsNotSet {
+				said[i] = fmt.Sprintf("this node's settings file asks for %s with %s, and %d of the fleet's %d "+
+					"streams have %s: `crewlet fleet set %s` sets it for all of them", s.File, s.Path, s.With,
+					s.Streams, s.Has, s.Set)
+			}
+			return strings.Join(said, "; "), len(said) > 0
+		},
+		remedy: "What a node's file gives here is what a stream is made with, and counts for none that is there. " +
+			"Run the command that the alarm names, and the fleet brings every stream to it while the company " +
+			"works; or take the setting out of the file, where the streams are to stay as they are. See " +
+			"docs/guides/node-settings.md, Settings of the whole fleet.",
 	},
 	{
 		// The threshold is the node's own budget, measured: the number that
@@ -2257,7 +2604,7 @@ var table = []rule{
 			return fmt.Sprintf("%d repository(ies) on this node are served without a bitmap: "+
 					"the largest's needs about %s, and the node can give its background "+
 					"work %s", r.CodeMaintenanceRefused,
-					bytesHuman(r.CodeMaintenanceLargest), bytesHuman(r.CodeMaintenanceBudget)),
+					BytesSaid(r.CodeMaintenanceLargest), BytesSaid(r.CodeMaintenanceBudget)),
 				r.CodeMaintenanceLargest > r.CodeMaintenanceBudget
 		},
 		remedy: "Each repository is still served and still indexed: the cache " +
@@ -2512,11 +2859,11 @@ var table = []rule{
 		title: "A model sign-in expires soon",
 		person: "A model's sign-in expires within a month, and agents using it then stop. " +
 			"Renew it before it expires.",
-		model: func(m ModelCondition, now time.Time) (AlarmEntry, bool) {
+		each: models.each(func(m ModelCondition, now time.Time) (AlarmEntry, bool) {
 			left := m.ExpiresAt.Sub(now)
 			return AlarmEntry{Detail: expiryDetail(m, left), Since: m.ExpiresAt.Add(-CredentialNoticeDays * day)},
 				!m.ExpiresAt.IsZero() && left <= CredentialNoticeDays*day && left > CredentialWarningDays*day
-		},
+		}),
 		remedy: modelRemedy("Rotate the credential before it expires: Settings › Models & Fleets › the " +
 			"entry › Rotate tests the new value before it replaces the old one, and the " +
 			"models that read it switch to it at once."),
@@ -2527,11 +2874,11 @@ var table = []rule{
 		title: "A model sign-in expires this week",
 		person: "A model's sign-in expires within days, and agents using it then stop. " +
 			"Renew it now.",
-		model: func(m ModelCondition, now time.Time) (AlarmEntry, bool) {
+		each: models.each(func(m ModelCondition, now time.Time) (AlarmEntry, bool) {
 			left := m.ExpiresAt.Sub(now)
 			return AlarmEntry{Detail: expiryDetail(m, left), Since: m.ExpiresAt.Add(-CredentialWarningDays * day)},
 				!m.ExpiresAt.IsZero() && left <= CredentialWarningDays*day && left > 0
-		},
+		}),
 		remedy: modelRemedy("Rotate the credential now: Settings › Models & Fleets › the entry › " +
 			"Rotate. Once it expires every seat on the model is refused."),
 	},
@@ -2541,10 +2888,10 @@ var table = []rule{
 		person: "A model's sign-in is refused, expired or missing, " +
 			"so agents using it stop unless they have a fallback model. " +
 			"Give it a working sign-in.",
-		model: func(m ModelCondition, now time.Time) (AlarmEntry, bool) {
+		each: models.each(func(m ModelCondition, now time.Time) (AlarmEntry, bool) {
 			switch {
 			case !m.RefusedAt.IsZero():
-				detail := fmt.Sprintf("%s's sign-in was refused at %s", m.Key,
+				detail := fmt.Sprintf("%s's sign-in was refused on %q at %s", m.Key, m.RefusedOn,
 					m.RefusedAt.UTC().Format(time.RFC3339))
 				if m.RefusedSaid != "" {
 					detail += ": " + m.RefusedSaid
@@ -2553,15 +2900,16 @@ var table = []rule{
 			case !m.ExpiresAt.IsZero() && !now.Before(m.ExpiresAt):
 				return AlarmEntry{Detail: fmt.Sprintf("%s's %s expired on %s", m.Key, credentialName(m),
 					m.ExpiresAt.UTC().Format("2 Jan 2006")), Since: m.ExpiresAt}, true
-			case m.NoSignIn:
-				return AlarmEntry{Detail: fmt.Sprintf("nothing signs %s in on this node, and a seat or "+
-					"Ask Crewlet runs on it", m.Key)}, true
+			case len(m.NoSignInOn) > 0:
+				return AlarmEntry{Detail: fmt.Sprintf("nothing signs %s in on %s, where an agent, "+
+					"Ask Crewlet, the Advisor or a check of email runs on it", m.Key,
+					words.AndMore(m.NoSignInOn, signInNodesNamed))}, true
 			}
 			return AlarmEntry{}, false
-		},
+		}),
 		remedy: modelRemedy("Give the model a credential that signs in: Settings › Models & Fleets › " +
-			"the entry › Rotate for a token or a key, or sign the harness in on the node " +
-			"(`crewlet llm login <key>`) for a host login. Every call on it is refused " +
+			"the entry › Rotate for a token or a key, or sign the harness in on each node " +
+			"the alarm names (`crewlet llm login <key>`) for a host login. Every call on it is refused " +
 			"until then, and its seats fall back to the next entry in their chain if " +
 			"they have one."),
 	},
@@ -2571,14 +2919,14 @@ var table = []rule{
 		title: "A model reached its usage limit",
 		person: "A model hit its plan's usage limit, so its agents use their fallback until it resets. " +
 			"No action is needed unless this is unexpected.",
-		model: func(m ModelCondition, now time.Time) (AlarmEntry, bool) {
+		each: models.each(func(m ModelCondition, now time.Time) (AlarmEntry, bool) {
 			out := m.SittingOut
 			if out == nil || !now.Before(out.Until) {
 				return AlarmEntry{}, false
 			}
 			waiting := !m.WaitingSince.IsZero() && now.Sub(m.WaitingSince) >= LimitWaitingGrace
 			return AlarmEntry{Detail: limitDetail(m.Key, out), Since: out.Since}, !waiting
-		},
+		}),
 		remedy: modelRemedy("Nothing, if the plan's limit is expected: the engine reads the " +
 			"plan's status on its own and brings the model back when the plan resets or is " +
 			"raised, and its seats fall back meanwhile. To check now, Settings › Models & " +
@@ -2590,7 +2938,7 @@ var table = []rule{
 		title: "Agents are waiting on a usage limit",
 		person: "Agents with no fallback model are stopped until a model's usage limit resets. " +
 			"Add a fallback model or raise the plan.",
-		model: func(m ModelCondition, now time.Time) (AlarmEntry, bool) {
+		each: models.each(func(m ModelCondition, now time.Time) (AlarmEntry, bool) {
 			if m.WaitingSince.IsZero() {
 				return AlarmEntry{}, false
 			}
@@ -2601,7 +2949,7 @@ var table = []rule{
 				detail += "; " + limitDetail(m.Key, m.SittingOut)
 			}
 			return AlarmEntry{Detail: detail, Since: m.WaitingSince}, waited >= LimitWaitingGrace
-		},
+		}),
 		remedy: modelRemedy("Seats are not working. Add a fallback entry to their chain " +
 			"(a model on another sign-in), raise the plan, or wait for the reset the " +
 			"vendor named; Settings › Models & Fleets › the entry › Retry reads the plan now."),
@@ -2722,14 +3070,14 @@ var table = []rule{
 		title: "A tool server is down",
 		person: "A tool server is not running, so no agent can use its tools. " +
 			"Fix the error it reports, then try it again.",
-		server: func(s MCPServerCondition, now time.Time) (AlarmEntry, bool) {
+		each: toolServers.each(func(s MCPServerCondition, now time.Time) (AlarmEntry, bool) {
 			if s.needsSignIn() || s.Started > 0 || s.Failed == 0 || !heldPast(s.DownSince, now, MCPOutageGrace) {
 				return AlarmEntry{}, false
 			}
 			return AlarmEntry{Detail: fmt.Sprintf("no instance of %s is serving, and one has been down "+
 				"for %s%s", s.Server, spoken(now.Sub(s.DownSince)), noted(s.Down)),
 				Since: s.DownSince, Seat: s.Down.Seat}, true
-		},
+		}),
 		remedy: mcpRemedy("No agent is offered the server's tools until an instance serves. " +
 			"Fix what the failure names (its address, its command, or the credentials it " +
 			"reads); the engine keeps trying every five minutes, and Try again on the " +
@@ -2742,7 +3090,7 @@ var table = []rule{
 		title: "A tool server is down for some agents",
 		person: "A tool server is not running everywhere, so some agents cannot use its tools. " +
 			"Fix the error it reports, then try it again.",
-		server: func(s MCPServerCondition, now time.Time) (AlarmEntry, bool) {
+		each: toolServers.each(func(s MCPServerCondition, now time.Time) (AlarmEntry, bool) {
 			if s.needsSignIn() || s.Started == 0 || s.Failed == 0 || !heldPast(s.DownSince, now, MCPOutageGrace) {
 				return AlarmEntry{}, false
 			}
@@ -2753,7 +3101,7 @@ var table = []rule{
 			return AlarmEntry{Detail: fmt.Sprintf("%d of %d instances of %s %s not serving, and one has "+
 				"been down for %s%s", s.Failed, s.Started+s.Failed, s.Server, verb,
 				spoken(now.Sub(s.DownSince)), noted(s.Down)), Since: s.DownSince, Seat: s.Down.Seat}, true
-		},
+		}),
 		remedy: mcpRemedy("The agents and nodes whose instance serves are not affected. Fix " +
 			"what the failure names, usually one node's environment or one agent's " +
 			"credentials; Try again on the alarm (`POST /mcp-servers/<name>/retry`) tries " +
@@ -2768,14 +3116,14 @@ var table = []rule{
 		title: "A tool server waits for a credential",
 		person: "An agent cannot use a tool server because its integration has not delivered a credential. " +
 			"Open that integration to see why.",
-		server: func(s MCPServerCondition, now time.Time) (AlarmEntry, bool) {
+		each: toolServers.each(func(s MCPServerCondition, now time.Time) (AlarmEntry, bool) {
 			if s.Waiting == 0 || !heldPast(s.WaitingSince, now, MCPWaitingGrace) {
 				return AlarmEntry{}, false
 			}
 			return AlarmEntry{Detail: fmt.Sprintf("an instance of %s has waited %s for a credential a "+
 				"provisioning pass mints%s", s.Server, spoken(now.Sub(s.WaitingSince)), noted(s.Wait)),
 				Since: s.WaitingSince, Seat: s.Wait.Seat}, true
-		},
+		}),
 		remedy: mcpRemedy("Open the integration that mints the agent's credential (Settings › " +
 			"Integrations): its last pass says what it is waiting for. The instance starts " +
 			"once the credential is sealed and reaches its node; until then that agent is " +
@@ -2789,12 +3137,12 @@ var table = []rule{
 		title: "Some tools cannot be offered",
 		person: "Some of a tool server's tools have names agents cannot use, so no agent sees them. " +
 			"Shorten or change the server's tool prefix.",
-		server: func(s MCPServerCondition, _ time.Time) (AlarmEntry, bool) {
+		each: toolServers.each(func(s MCPServerCondition, _ time.Time) (AlarmEntry, bool) {
 			if s.RefusedCount == 0 {
 				return AlarmEntry{}, false
 			}
 			return AlarmEntry{Detail: refusedDetail(s)}, true
-		},
+		}),
 		remedy: mcpRemedy("The server's Tools tab says why each name is refused. A name too " +
 			"long for the harnesses fits with a shorter `tool_prefix`, or none; a name a " +
 			"built-in holds needs a prefix; a name with characters a model cannot read is " +
@@ -2810,7 +3158,7 @@ var table = []rule{
 		person: "A tool server's sign-in is missing or can no longer be renewed, " +
 			"so no agent can use its tools. " +
 			"Have an administrator sign in.",
-		server: func(s MCPServerCondition, _ time.Time) (AlarmEntry, bool) {
+		each: toolServers.each(func(s MCPServerCondition, _ time.Time) (AlarmEntry, bool) {
 			if !s.needsSignIn() {
 				return AlarmEntry{}, false
 			}
@@ -2824,7 +3172,7 @@ var table = []rule{
 			}
 			return AlarmEntry{Detail: fmt.Sprintf("nobody has signed in to %s, so it is not started",
 				s.Server)}, true
-		},
+		}),
 		remedy: mcpRemedy("Sign in on the server's page (`POST /mcp-servers/<name>/oauth`), as " +
 			"an administrator who can approve the server's access at its vendor. The engine " +
 			"renews the sign-in from then on."),
@@ -2837,7 +3185,7 @@ var table = []rule{
 		title: "A tool server sign-in runs out soon",
 		person: "A tool server's sign-in is running out, and agents lose its tools when it does. " +
 			"Sign in to it again.",
-		server: func(s MCPServerCondition, now time.Time) (AlarmEntry, bool) {
+		each: toolServers.each(func(s MCPServerCondition, now time.Time) (AlarmEntry, bool) {
 			if s.SignIn == nil || !s.SignIn.Held || s.SignIn.Failure != "" || s.SignIn.Expiry.IsZero() ||
 				s.SignIn.Expiry.Sub(now) > MCPSignInNotice {
 				return AlarmEntry{}, false
@@ -2850,7 +3198,7 @@ var table = []rule{
 			return AlarmEntry{Detail: fmt.Sprintf("%s's sign-in runs out in %s, at %s", s.Server,
 				spoken(left), s.SignIn.Expiry.UTC().Format(time.RFC3339)),
 				Since: s.SignIn.Expiry.Add(-MCPSignInNotice)}, true
-		},
+		}),
 		remedy: mcpRemedy("Sign in again on the server's page (`POST /mcp-servers/<name>/oauth`) " +
 			"before then; a new sign-in replaces the grant, and the agents keep the server " +
 			"throughout."),
@@ -2863,7 +3211,7 @@ var table = []rule{
 		title: "A tool call waits for approval",
 		person: "An agent's work is paused until someone answers a tool call it asked to make. " +
 			"Allow or deny it.",
-		server: func(s MCPServerCondition, now time.Time) (AlarmEntry, bool) {
+		each: toolServers.each(func(s MCPServerCondition, now time.Time) (AlarmEntry, bool) {
 			if s.Approvals == 0 || !heldPast(s.ApprovalSince, now, MCPApprovalGrace) {
 				return AlarmEntry{}, false
 			}
@@ -2873,7 +3221,7 @@ var table = []rule{
 				detail += fmt.Sprintf(", and %d calls to its tools wait in all", s.Approvals)
 			}
 			return AlarmEntry{Detail: detail, Since: s.ApprovalSince, Seat: s.Approval.Seat}, true
-		},
+		}),
 		remedy: mcpRemedy("Answer the call from the Inbox or the server's page " +
 			"(`POST /mcp-approvals/<id>`, the ids in `GET /mcp-servers` `approvals`): Allow " +
 			"once, Always allow (which sets the tool to run without asking, at a recent " +
@@ -2888,9 +3236,8 @@ var table = []rule{
 		title: "A tool changed and needs review",
 		person: "A tool server changed or added tools, which now ask a person before every call. " +
 			"Review the change, then accept or block it.",
-		unread: func(s MCPServerCondition) bool { return s.ChangesUnread },
-		server: func(s MCPServerCondition, _ time.Time) (AlarmEntry, bool) {
-			if s.ChangesUnread || s.Changes == 0 {
+		each: toolServers.each(func(s MCPServerCondition, _ time.Time) (AlarmEntry, bool) {
+			if s.Changes == 0 {
 				return AlarmEntry{}, false
 			}
 			what := "changed since its level was decided"
@@ -2909,12 +3256,43 @@ var table = []rule{
 				detail += fmt.Sprintf("; %d of them now claim to be less risky than before", s.Loosened)
 			}
 			return AlarmEntry{Detail: detail, Since: s.ChangeSince}, true
-		},
+		}).unless(func(s MCPServerCondition) bool { return s.ChangesUnread }),
 		remedy: mcpRemedy("Review each change on the server's page, the definition its level " +
 			"was decided on beside the one listed now (`GET /mcp-servers/<name>` `changes`), " +
 			"and accept it or keep the tool blocked (`POST /mcp-servers/<name>/changes`, at a " +
 			"recent step-up). A change that claims less risk than before is the one to read " +
 			"first. Until then each changed tool asks before every call."),
+	},
+	{
+		kind:  KindNodeGone,
+		title: "A server is gone",
+		person: "The other servers carry on without it, with less room to spare. " +
+			"Start it again, or remove it for good if it won't return.",
+		each: nodes.each(func(n NodeCondition, _ time.Time) (AlarmEntry, bool) {
+			return AlarmEntry{Detail: n.goneSaid(), Since: n.Heard}, n.gone()
+		}).unless(NodeCondition.unheard),
+		remedy: "Look at the node's machine: whether it is on and reaches the others, whether what " +
+			"runs the engine there has given up on starting it, and what the engine's own log " +
+			"there says last. Once it runs again it catches up by itself. If it isn't coming " +
+			"back, remove it for good: " +
+			"`crewlet fleet broker remove` where the message broker counts it as a member, then " +
+			"`crewlet retention evict`, which lets every log go of what it keeps for the node.",
+	},
+	{
+		kind:  KindNodeFailing,
+		title: "A server can't start",
+		person: "The other servers carry on without it, with less room to spare. " +
+			"Read what keeps it from starting under Settings, and put that right.",
+		each: nodes.each(func(n NodeCondition, _ time.Time) (AlarmEntry, bool) {
+			said, since := n.failingSaid()
+			return AlarmEntry{Detail: said, Since: since}, n.failing()
+		}).unless(NodeCondition.unheard),
+		remedy: "Settings › Nodes (`GET /fleet` `away`) says what its engine failed at last, and " +
+			"the node's own log says the rest. A start that copies a large company's data from " +
+			"another node logs `statelog_join_progress`: let it finish, and raise " +
+			"`stream.tracker_retention.rejoin_window` if it takes that long. Once what is wrong " +
+			"is put right, `crewlet fleet start` has the engine started at once instead of at " +
+			"its next try.",
 	},
 }
 
@@ -2995,7 +3373,7 @@ func spokenSpan(d time.Duration) string {
 func roomLacked(memory, cpu int64) string {
 	var lacks []words.Said
 	if memory > 0 {
-		lacks = append(lacks, words.Said(bytesHuman(memory)+" of memory"))
+		lacks = append(lacks, words.Said(BytesSaid(memory)+" of memory"))
 	}
 	if cpu > 0 {
 		unit := " cores"
@@ -3088,6 +3466,11 @@ func modelRemedy(what string) string {
 		"checks it end to end on a node."
 }
 
+// signInNodesNamed is how many of the nodes nothing signs a model in on the
+// detail names one by one: it is one log line, and Settings › Models & Fleets
+// shows the model's sign-in on every node.
+const signInNodesNamed = 3
+
 // credentialName is how a model alarm names an entry's credential: its
 // variable, or "credential" where it reads none.
 func credentialName(m ModelCondition) string {
@@ -3150,14 +3533,14 @@ func volumeLow(factor float64) func(Reading) (string, bool) {
 		}
 		detail := fmt.Sprintf("%s free on the volume holding %s against %s of store "+
 			"there, and the next restore, vacuum or snapshot needs room for a "+
-			"second copy", bytesHuman(r.FreeBytes), r.StoreVolume,
-			bytesHuman(r.StoreBytes))
+			"second copy", BytesSaid(r.FreeBytes), r.StoreVolume,
+			BytesSaid(r.StoreBytes))
 		if r.CopyHeldBytes > 0 {
 			detail += fmt.Sprintf(" and for the %s of write-ahead log a copy holds "+
-				"back there while it runs", bytesHuman(r.CopyHeldBytes))
+				"back there while it runs", BytesSaid(r.CopyHeldBytes))
 		}
 		clears := VolumeClearFactor*float64(r.StoreBytes) + float64(r.CopyHeldBytes)
-		detail += fmt.Sprintf("; the alarm clears once %s is free", bytesHuman(int64(math.Ceil(clears))))
+		detail += fmt.Sprintf("; the alarm clears once %s is free", BytesSaid(int64(math.Ceil(clears))))
 		return detail, r.StoreBytes > 0 && float64(r.FreeBytes) <
 			factor*float64(r.StoreBytes)+float64(r.CopyHeldBytes)
 	}
@@ -3170,7 +3553,7 @@ func volumeLow(factor float64) func(Reading) (string, bool) {
 func Evaluate(r Reading) []Alarm {
 	var out []Alarm
 	for _, rule := range table {
-		if rule.perEntry() {
+		if rule.each != nil {
 			if a, firing := rule.evaluateEntries(r); firing {
 				out = append(out, a)
 			}
@@ -3188,10 +3571,17 @@ func Evaluate(r Reading) []Alarm {
 func (r Reading) stoppedWritesSaid() string {
 	var said string
 	switch {
+	case r.StoppedWritesAside:
+		return "this node's broker could no longer write its list of streams, so it switched its streams off: the fleet " +
+			"goes on without it, with one copy fewer, and this node runs on as a client of the others" + r.lastCopiesSaid()
 	case r.StoppedWritesAll:
-		return "this node's broker switched all its streams off: it writes and reads none of them"
+		said = "this node's broker switched all its streams off: it writes and reads none of them"
 	case r.StoppedWritesStream == "":
-		said = "this node's broker no longer writes its copy of the list of streams"
+		said = "this node's broker no longer writes its copy of the list of streams, and refuses nearly every request " +
+			"about streams and consumers for the whole fleet: turns stand still on every node, and no short copy is refilled"
+		if r.StoppedWritesKept != "" {
+			said += ". It can't step aside: " + r.StoppedWritesKept
+		}
 	case r.StoppedWritesConsumer != "":
 		said = fmt.Sprintf("this node's broker no longer writes its copy of where consumer %s of stream %s stands",
 			r.StoppedWritesConsumer, r.StoppedWritesStream)
@@ -3207,8 +3597,37 @@ func (r Reading) stoppedWritesSaid() string {
 				"goes on while most copies are written", r.StoppedWritesStream, r.StoppedWritesCopies)
 		}
 	}
-	if r.StoppedWrites > 1 {
+	if r.StoppedWrites > 1 && !r.StoppedWritesAll {
 		said += fmt.Sprintf(", and %d more", r.StoppedWrites-1)
+	}
+	return said + "; it writes again only once this node is restarted, with its volume well" + r.lastCopiesSaid()
+}
+
+// lastCopiesSaid is what a restart of the node can cost, in sentences of its own, and nothing where it
+// can't cost anything.
+func (r Reading) lastCopiesSaid() string {
+	n := r.StoppedWritesLast
+	if n == 0 {
+		return ""
+	}
+	one := func(one, more string) string {
+		if n == 1 {
+			return one
+		}
+		return more
+	}
+	is := one(" may be the last whole one", " may be the last whole ones")
+	if r.StoppedWritesLastKnown {
+		is = one(" is the last whole one", " are the last whole ones")
+	}
+	said := ". Its " + one("copy", "copies") + " of " + words.Count(n, "stream", "streams") + is +
+		", so crewlet fleet restart refuses this node: what only it holds can be lost as soon as it starts"
+	switch {
+	case r.StoppedWritesStays:
+		said += ". Nobody had it keep its changed settings, and it stays on them for that"
+	case !r.StoppedWritesBackBy.IsZero():
+		said += ". Nobody had it keep its changed settings, so it restarts by itself at " +
+			r.StoppedWritesBackBy.UTC().Format(time.TimeOnly) + " UTC at the latest all the same"
 	}
 	return said
 }
@@ -3247,31 +3666,11 @@ func (rule rule) judge(r Reading) (Alarm, bool) {
 	return rule.alarm(r, detail), true
 }
 
-// evaluateEntries is a per-entry rule over every row it judges, model entries
-// or MCP servers: one alarm listing the entries it holds for, ordered by key,
-// leading with the longest-standing entry's detail (the earliest Since, ties
-// to the lower key). A reading that gathered no rows of the rule's kind
-// (a zero instant) judges none.
+// evaluateEntries is a per-entry rule over every row it judges: one alarm
+// listing the entries it holds for, ordered by key, leading with the
+// longest-standing entry's detail (the earliest Since, ties to the lower key).
 func (rule rule) evaluateEntries(r Reading) (Alarm, bool) {
-	var entries []AlarmEntry
-	keep := func(key string, e AlarmEntry, firing bool) {
-		if firing {
-			e.Key = key
-			entries = append(entries, e)
-		}
-	}
-	switch {
-	case rule.model != nil && !r.ModelsAt.IsZero():
-		for _, m := range r.Models {
-			e, firing := rule.model(m, r.ModelsAt)
-			keep(m.Key, e, firing)
-		}
-	case rule.server != nil && !r.MCPServersAt.IsZero():
-		for _, s := range r.MCPServers {
-			e, firing := rule.server(s, r.MCPServersAt)
-			keep(s.Server, e, firing)
-		}
-	}
+	entries := rule.each.holds(r)
 	if len(entries) == 0 {
 		return Alarm{}, false
 	}
@@ -3305,22 +3704,17 @@ type AlarmRef struct {
 
 // Unjudged is every per-entry instance r cannot judge, which [Tracker.Observe]
 // keeps as it stands rather than clearing: a kind whose rows r did not gather
-// at all (a zero instant), and a server row a rule cannot read
-// ([MCPServerCondition.ChangesUnread]). A source unread at a boot or a stop is
-// not a condition cleared, so a standing alarm is not raised again after it.
+// at all, and a row a rule cannot read ([MCPServerCondition.ChangesUnread]) or
+// not judge yet ([NodeCondition.unheard]). A source unread at a boot or a stop
+// is not a condition cleared, so a standing alarm is not raised again after it.
 func Unjudged(r Reading) []AlarmRef {
 	var out []AlarmRef
 	for _, rule := range table {
-		switch {
-		case rule.model != nil && r.ModelsAt.IsZero(),
-			rule.server != nil && r.MCPServersAt.IsZero():
-			out = append(out, AlarmRef{Kind: rule.kind})
-		case rule.server != nil && rule.unread != nil:
-			for _, s := range r.MCPServers {
-				if rule.unread(s) {
-					out = append(out, AlarmRef{Kind: rule.kind, Entry: s.Server})
-				}
-			}
+		if rule.each == nil {
+			continue
+		}
+		for _, entry := range rule.each.unjudged(r) {
+			out = append(out, AlarmRef{Kind: rule.kind, Entry: entry})
 		}
 	}
 	return out
@@ -3353,25 +3747,6 @@ func PerLogKinds() []Kind {
 // table ([EvaluateLocal]), and every data node beside the rest.
 func LocalKinds() []Kind {
 	return kindsWhere(func(r rule) bool { return r.local })
-}
-
-// PerEntryKinds is the kinds evaluated once per configured entry, a model
-// entry or an MCP server, in table order.
-func PerEntryKinds() []Kind {
-	return kindsWhere(rule.perEntry)
-}
-
-// PerModelKinds is the per-entry kinds about one model entry, and
-// PerServerKinds the ones about one MCP server, each in table order: the two
-// halves of [PerEntryKinds], for the surface that reads one of them.
-func PerModelKinds() []Kind {
-	return kindsWhere(func(r rule) bool { return r.model != nil })
-}
-
-// PerServerKinds is the per-entry kinds about one MCP server; see
-// [PerModelKinds].
-func PerServerKinds() []Kind {
-	return kindsWhere(func(r rule) bool { return r.server != nil })
 }
 
 // EnvironmentKinds is every alarm about a state of the machine or of the fleet's
@@ -3549,8 +3924,8 @@ func fleetClock(nodes int, apart bool) string {
 	return fmt.Sprintf("the fleet's clock (the median of %d data nodes')", nodes)
 }
 
-// bytesHuman is a size in the units an operator's disk is sold in.
-func bytesHuman(n int64) string {
+// BytesSaid is a size in the units an operator's disk is sold in.
+func BytesSaid(n int64) string {
 	const unit = 1024
 	if n < unit {
 		return fmt.Sprintf("%d B", n)
@@ -3562,14 +3937,6 @@ func bytesHuman(n int64) string {
 	}
 	return fmt.Sprintf("%.1f %ciB", float64(n)/float64(div), "KMGTPE"[exp])
 }
-
-// RefusalAlarmFloor is what a surface reports when it can see that reads are
-// being refused for a fault but cannot say for how long. The condition is time
-// (longer than one reconcile interval; one refusal in an election is no fault),
-// and a recorder holds a count, not an age, so such a surface reports one
-// interval past the threshold. Zero for an unknown age is the three-valued
-// mistake and silences the alarm on the fault it exists for.
-const RefusalAlarmFloor = 2 * coord.ReconcileInterval
 
 // prefixed is text after before, or nothing where text is empty.
 func prefixed(before, text string) string {

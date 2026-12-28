@@ -65,7 +65,7 @@ Task lifecycle lives entirely in Jira and **the engine mirrors none of it**: no 
 
 That is the design, not a gap: a mirror of somebody else's state is a cache with no invalidation story. Missed webhooks, edits in the PM tool's UI and out-of-order retries leave the engine confidently wrong. Keeping nothing means nothing goes stale.
 
-Jira is the one external tracker the field names. Work in **GitHub or GitLab issues** needs no tracker setting: the [GitHub](../integrations/github.md) and [GitLab](../integrations/gitlab.md) integrations route issue webhooks to seats whatever `tracker.backend` says, and agents act through those vendors' MCP tools, beside Worklet or with `tracker.backend: none` (the engine runs no tracker).
+Jira is the one external tracker the field names. Work in a **code host's issues** needs no tracker setting: an installed module, such as [GitHub's](https://github.com/crewlet/integrations/tree/main/modules/github), routes issue webhooks to seats whatever `tracker.backend` says, and agents act through its tools, beside Worklet or with `tracker.backend: none` (the engine runs no tracker).
 
 ## What is identical either way
 
@@ -100,7 +100,7 @@ PM-tool webhooks do **not** become dedicated task events. The notification servi
 
 ```mermaid
 sequenceDiagram
-    participant PM as PM tool (Jira/GitLab)
+    participant PM as PM tool (Jira)
     participant EN as Engine
     PM->>EN: Ticket created (webhook)
     Note over EN: the notification service parses + routes →<br/>external_notification to the project lead's inbox<br/>(fallback routing) → lead agent turn

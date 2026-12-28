@@ -193,8 +193,8 @@ func (a *attempt) run(ctx context.Context) (*gitlet.CheckFinished, string) {
 	defer func() {
 		if err := box.Close(context.WithoutCancel(ctx)); err != nil {
 			r.log.Warn("code_check_box_not_closed", "box", box.ID(), "repo_id", a.c.RepoID, "check", a.c.Name,
-				"error", err.Error(), "detail", "this node's runner reclaims a box its attempt left, from the "+
-					"box's record, once the attempt has ended")
+				"error", err.Error(), "detail", "a box still whole is reclaimed by this node's runner, from the "+
+					"box's record, once its attempt has ended")
 		}
 	}()
 	if ended := a.nameBox(ctx, box.ID()); ended {

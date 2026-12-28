@@ -19,8 +19,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/crewlet/crewlet/internal/jsapi/jsapitest"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/externaltest"
 	"github.com/crewlet/crewlet/internal/sourcetree"
@@ -273,6 +275,43 @@ func TestAnExpectationIsArbitratedAndNilIsNoExpectation(t *testing.T) {
 		t.Fatalf("an append with no expectation was refused: %v — a nil "+
 			"expectation must send no header at all, which is what the additive "+
 			"pattern is", err)
+	}
+}
+
+// AN APPEND AFTER A KNOWN END LANDS AS THE NEXT RECORD OR NOT AT ALL, on a subject that holds nothing: another
+// record of any subject in between rejects it, and leaves nothing on the log.
+//
+// Mutations: compare the subject alone; compare the log's end alone.
+func TestAnAppendAfterTheEndLandsNextOrNotAtAll(t *testing.T) {
+	t.Parallel()
+	q := domainQueue(t, probeDomain())
+	log, err := q.DomainLog(t.Context(), probeDomain().Name)
+	if err != nil {
+		t.Fatalf("open the log: %v", err)
+	}
+	other, subject := "crewlet.probe.log.object.a", "crewlet.probe.log.object.b"
+	read, _, err := log.Append(t.Context(), other, "op-1", nil, []byte("one"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	end, _, err := log.Append(t.Context(), other, "op-2", nil, []byte("two"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var refused *jetstream.APIError
+	if _, _, err = log.AppendAfter(t.Context(), subject, "op-3", read, []byte("three")); !errors.As(err, &refused) ||
+		refused.ErrorCode != jetstream.JSErrCodeStreamWrongLastSequence {
+		t.Fatalf("after %d, on a log that ends at %d: %v, want it rejected", read, end, err)
+	}
+	if _, held, err := log.LastSeq(t.Context(), subject); held || err != nil {
+		t.Fatalf("the rejected record is on the log: %v (%v)", held, err)
+	}
+	at, dup, err := log.AppendAfter(t.Context(), subject, "op-3", end, []byte("three"))
+	if err != nil || dup || at != end+1 {
+		t.Fatalf("after the end it lands at %d (duplicate %v, %v), want %d", at, dup, err, end+1)
+	}
+	if _, _, err = log.AppendAfter(t.Context(), subject, "op-4", at, []byte("four")); !errors.As(err, &refused) {
+		t.Fatalf("on a subject that holds a record: %v, want it rejected", err)
 	}
 }
 
@@ -739,46 +778,41 @@ func TestAGroupHearsItsConsumerLostWithNothingSaid(t *testing.T) {
 // can hold the caller's copy back too, and rows read short of them find
 // nothing to do; so a Gap reaches at or past every record never told, and the
 // caller waits for its copy to get there. Staged with records appended while
-// no consumer serves the watch: a consumer of another description holds the
-// name the replacement's create asks for, which the broker will not make
-// twice, so they land before the replacement can begin, whatever the timing.
+// no consumer serves the watch: its replacement's create is held until they have
+// landed.
 //
 // Mutation: reach the watch's last delivery rather than where its
 // replacement began, and the records appended while it was deaf lie past the
 // Gap.
 func TestAGapReachesEveryRecordTheWatchMissed(t *testing.T) {
 	t.Parallel()
-	q := domainQueue(t, probeDomain())
+	ns, q := accountQueue(t, probeDomain())
 	log, err := q.DomainLog(t.Context(), probeDomain().Name)
 	if err != nil {
 		t.Fatalf("open the log: %v", err)
 	}
-	// ASKED AGAIN IN MILLISECONDS, so the replacement begins once nothing
-	// stands in its way: the case is about where its Gap reaches.
-	timing := log.watching()
-	timing.retry, timing.retryCeiling = 20*time.Millisecond, 200*time.Millisecond
-	log.watchTiming = timing
 	w, heard := watchLog(t, log)
 	first := appendHeard(t, log, "crewlet.probe.log.repo.a")
 	heard.await("heard the record before the loss", atLeast(1))
 
-	next := w.prefix + "2"
-	standing := w.config(next)
-	standing.Description = "a consumer standing where the watch's replacement would"
-	if _, err := q.js.CreateConsumer(t.Context(), probeDomain().Name, standing); err != nil {
-		t.Fatalf("make a consumer under the replacement's name: %v", err)
-	}
+	creates := jsapitest.Hold(t, ns, jsapitest.ConsumerCreate(probeDomain().Name), nats.Token(leaderReadsToken))
 	lost, _ := w.consumer()
 	if err := q.js.DeleteConsumer(t.Context(), probeDomain().Name, lost); err != nil {
 		t.Fatalf("delete the watch's consumer: %v", err)
 	}
-	// DELIVERED BY NOBODY: the watch's consumer is gone, its replacement
-	// cannot be made, and nothing pulls from the consumer standing in its
-	// place.
+	ctx, cancel := context.WithTimeout(t.Context(), watchAwait)
+	defer cancel()
+	replacement, err := creates.Next(ctx)
+	if err != nil {
+		t.Fatalf("the watch never asked for a replacement of its deleted consumer: %v", err)
+	}
+	// DELIVERED BY NOBODY: the watch's consumer is gone, and its replacement
+	// is not made.
 	appendHeard(t, log, "crewlet.probe.log.repo.b")
 	missed := appendHeard(t, log, "crewlet.probe.log.repo.c")
-	if err := q.js.DeleteConsumer(t.Context(), probeDomain().Name, next); err != nil {
-		t.Fatalf("delete the consumer standing in the replacement's place: %v", err)
+	creates.Release()
+	if err := replacement.Answer(); err != nil {
+		t.Fatal(err)
 	}
 	awaitReplaced(t, w, lost)
 	second := appendHeard(t, log, "crewlet.probe.log.repo.d")
@@ -787,52 +821,6 @@ func TestAGapReachesEveryRecordTheWatchMissed(t *testing.T) {
 		t.Fatalf("the watch told its handler %v, want %v — the records appended "+
 			"while no consumer served it are never told, and its Gap reaches the "+
 			"last of them", got, want)
-	}
-}
-
-// A REPLACEMENT ASKED AGAIN IS THE SAME CONSUMER. A create whose reply was
-// lost may still have made its consumer, and a fresh name would orphan it
-// beside a second; so every attempt of a generation asks for one name, and
-// the broker answers a create it already made with that consumer. Staged by
-// making it before the loss, as an earlier attempt would have. A record
-// appended between shows where it begins: the log's end when made, which its
-// create's reply carries, so the Gap reaches that end and that record is told
-// again.
-//
-// Mutation: name attempts afresh and the replacement is another; a broker
-// refusing a create it made never begins it; reach the end when the Gap is
-// told and it passes a record the replacement has yet to tell.
-func TestAReplacementAskedAgainIsTheSameConsumer(t *testing.T) {
-	t.Parallel()
-	q := domainQueue(t, probeDomain())
-	log, err := q.DomainLog(t.Context(), probeDomain().Name)
-	if err != nil {
-		t.Fatalf("open the log: %v", err)
-	}
-	w, heard := watchLog(t, log)
-	first := appendHeard(t, log, "crewlet.probe.log.repo.a")
-	heard.await("heard the record before the loss", atLeast(1))
-
-	lost, _ := w.consumer()
-	next := w.prefix + "2"
-	if _, err := q.js.CreateConsumer(t.Context(), probeDomain().Name, w.config(next)); err != nil {
-		t.Fatalf("make the consumer an earlier attempt would have made: %v", err)
-	}
-	between := appendHeard(t, log, "crewlet.probe.log.repo.b")
-	heard.await("heard the record appended after the earlier attempt", atLeast(2))
-	if err := q.js.DeleteConsumer(t.Context(), probeDomain().Name, lost); err != nil {
-		t.Fatalf("delete the watch's consumer: %v", err)
-	}
-	if got := awaitReplaced(t, w, lost); got != next {
-		t.Fatalf("the watch replaced its consumer with %s, want %s — the one its "+
-			"own earlier create made", got, next)
-	}
-	second := appendHeard(t, log, "crewlet.probe.log.repo.c")
-	want := []heardCall{first, between, gapThrough(first.seq), between, second}
-	if got := heard.await("heard the record after its replacement", atLeast(len(want))); !slices.Equal(got, want) {
-		t.Fatalf("the watch told its handler %v, want %v — a Gap reaching the "+
-			"log's end when the replacement was made, and everything after it "+
-			"again from the replacement", got, want)
 	}
 }
 

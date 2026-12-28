@@ -87,7 +87,7 @@ Skills are markdown files with YAML frontmatter, the format backend pages round-
 ---
 key: mcp:github
 trigger:
-  mcp_server: github
+  mcp_server: github/github
 phases: [execute]
 title: GitHub tools
 summary: |
@@ -119,7 +119,7 @@ Exactly one of these fields:
 | Trigger | Fires when |
 |---|---|
 | `tool: <name>` | `<name>` is in the phase's tool surface |
-| `mcp_server: <server>` | `<server>`'s tools reach the seat: a shared server (the default) reaches every agent seat, a `shared: false` one only a seat that declares it under `mcp_env`, its own or its unit's, and one the company turned off (`enabled: false`) reaches nobody. Read off the tools the seat's registry holds, the set the required-skill guard is armed against, so the catalogue offers exactly the skills the guard enforces; an `mcp_env` block alone, which names credentials, fires nothing |
+| `mcp_server: <server>` | `<server>`'s tools reach the seat (one an [installed module](../getting-started/configuration.md#connecting-an-installed-module) brings is named after its connection, `github/github`): a shared server (the default) reaches every agent seat, a `shared: false` one only a seat that declares it under `mcp_env`, its own or its unit's, and one the company turned off (`enabled: false`) reaches nobody. Read off the tools the seat's registry holds, the set the required-skill guard is armed against, so the catalogue offers exactly the skills the guard enforces; an `mcp_env` block alone, which names credentials, fires nothing |
 | `any_of: [...]` | Any sub-trigger fires (logical OR) |
 | `all_of: [...]` | Every sub-trigger fires (logical AND) |
 
@@ -128,7 +128,7 @@ Examples:
 ```yaml
 # Single MCP server
 trigger:
-  mcp_server: github
+  mcp_server: github/github
 
 # Several tools that share guidance
 trigger:
@@ -308,7 +308,7 @@ The guard is armed once the launch has decided which session its run takes up, b
 - The guard only arms when the session can satisfy it: `load_tool_skill` is always on the executor's surface (a load its harness reports is recorded as that call). A surface without it (e.g. a custom always-on override that removed the loader) disables enforcement for that session rather than soft-locking the LLM, with a `skill_guard_disabled_no_loader` warning.
 - A failed `load_tool_skill` call (wrong key, registry error) does **not** unlock anything.
 
-An enforced skill costs one extra tool round plus the body tokens, only in sessions that use a covered tool. When several enforced skills cover the same tool, the block message lists every missing key and the LLM can load them all in one round of parallel `load_tool_skill` calls. **Most bundled examples ship enforced**: narrow practices like `skill:platform_mentions` gate only their exact tools (and `skill:artifacts`, the artifact design contract, gates only `create_artifact`, `publish_artifact` and `upload_artifact_asset`, never the reads), and the server-wide enforced skills (`mcp:github` / `mcp:gitlab`) keep ~100-token one-pager bodies. Two bundled skills are advisory (`required: false`): `skill:getting_unstuck` and `skill:retrieval_research`, practice prose triggered on the commonest calls a seat makes (every post on the company's own chat or Slack, work-item and page comment and `call_meet` for the first; every knowledge search and work-item read for the second). Enforcing either would make those calls wait on judgement rather than on markup a call can get wrong, inverting the trigger-width rule above.
+An enforced skill costs one extra tool round plus the body tokens, only in sessions that use a covered tool. When several enforced skills cover the same tool, the block message lists every missing key and the LLM can load them all in one round of parallel `load_tool_skill` calls. **Most bundled examples ship enforced**: narrow practices like `skill:platform_mentions` gate only their exact tools (and `skill:artifacts`, the artifact design contract, gates only `create_artifact`, `publish_artifact` and `upload_artifact_asset`, never the reads), and the server-wide enforced skills (`mcp:github`) keep ~100-token one-pager bodies. Two bundled skills are advisory (`required: false`): `skill:getting_unstuck` and `skill:retrieval_research`, practice prose triggered on the commonest calls a seat makes (every post on the company's own chat or Slack, work-item and page comment and `call_meet` for the first; every knowledge search and work-item read for the second). Enforcing either would make those calls wait on judgement rather than on markup a call can get wrong, inverting the trigger-width rule above.
 
 ---
 

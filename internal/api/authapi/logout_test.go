@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -21,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -165,6 +169,10 @@ func TestASignOutEndsOnlyASessionStillLive(t *testing.T) {
 		name:   "on a node that cannot read its rows",
 		rows:   func(id *session.Identity) { id.Lag = statelog.StallGrace + time.Second },
 		closes: true,
+	}, {
+		name:   "that no node asks the issuer about",
+		rows:   func(id *session.Identity) { id.Unasked = true },
+		closes: true, announces: true,
 	}} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -395,10 +403,15 @@ func TestEndingSomebodyElsesNamedSessionIsTheTablesToDecide(t *testing.T) {
 // log's end; one whose rows are behind answers the unknown arm, and the route
 // serves it as "ask again" — never `ended`, which would tell an administrator a
 // stolen laptop's session is over while it runs, and never a close of a
-// session it cannot name the owner of. Mutation: read an error from the
-// directory as an absent row and this answers 200.
+// session it cannot name the owner of. The log says what couldn't be read, which
+// the answer doesn't. Not parallel: it installs the process's log destination.
+// Mutations: read an error from the directory as an absent row and this answers
+// 200; answer it without a word and the log names nothing.
 func TestANamedSessionThisNodeCannotProveAbsentIsNotEnded(t *testing.T) {
-	t.Parallel()
+	logs := &lockedBuffer{}
+	logging.Configure(slog.LevelInfo, logging.FormatJSON, logs)
+	t.Cleanup(func() { logging.Configure(slog.LevelInfo, logging.FormatConsole, os.Stderr) })
+
 	r := newSignInRigWith(t, func(o *authapi.Options) {
 		o.Directory = behindDirectory{o.Directory}
 	})
@@ -417,6 +430,10 @@ func TestANamedSessionThisNodeCannotProveAbsentIsNotEnded(t *testing.T) {
 	if emitted, _ := r.audit.snapshot(); closes != 0 || len(emitted) != 0 {
 		t.Errorf("an unproved absence closed %d sessions and announced %v",
 			closes, emitted)
+	}
+	if said := logs.String(); !strings.Contains(said, `"msg":"api_sign_out_one_unread"`) ||
+		!strings.Contains(said, iamdomain.ErrNotCurrent.Error()) {
+		t.Errorf("the log doesn't say what couldn't be read: %s", said)
 	}
 }
 

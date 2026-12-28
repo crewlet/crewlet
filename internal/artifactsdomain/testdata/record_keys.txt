@@ -112,6 +112,7 @@ artifactsdomain.Eviction.evicted_at
 artifactsdomain.Eviction.evicted_by
 artifactsdomain.Eviction.node_id
 artifactsdomain.Eviction.readmitted
+artifactsdomain.Eviction.stands
 artifactsdomain.FolderCreatePayload.authority
 artifactsdomain.FolderCreatePayload.folders
 artifactsdomain.FolderCreatePayload.max_children
@@ -153,6 +154,7 @@ artifactsdomain.MarkGesture.unread
 artifactsdomain.MarkGesture.unsnooze
 artifactsdomain.MarkSnooze.record_id
 artifactsdomain.MarkSnooze.until
+artifactsdomain.ModuleKeepPayload.object
 artifactsdomain.MovePayload.authority
 artifactsdomain.MovePayload.from
 artifactsdomain.MovePayload.to
@@ -277,6 +279,7 @@ op comment_resolve
 op create
 op eviction
 op generation
+op keep
 op link_work_item
 op opened
 op patch
@@ -285,6 +288,7 @@ op publish
 op purge
 op purge_begin
 op read_elevated
+op release
 op remove
 op rename
 op restore
@@ -308,14 +312,40 @@ statelog.GivenUp.generation
 statelog.GivenUp.node
 statelog.GivenUp.seq
 statelog.GivenUp.stored_at
+statelog.HeldRecord.generation
+statelog.HeldRecord.seq
+statelog.HeldRecord.stored_at
+statelog.HeldRecord.stream_created_at
+statelog.MissedRecords.from
+statelog.MissedRecords.held
+statelog.MissedRecords.may
+statelog.MissedRecords.to
+statelog.PeerStands.generation
+statelog.PeerStands.opener_seq
+statelog.PeerStands.opener_stored_at
+statelog.PeerStands.seq
+statelog.PeerStands.stored_at
+statelog.PeerStands.stream_created_at
 statelog.Position.generation
 statelog.Position.seq
 statelog.Position.stream
+statelog.ReanchoredRows.ended
+statelog.ReanchoredRows.from
+statelog.ReanchoredRows.held
+statelog.ReanchoredRows.lacked
+statelog.ReanchoredRows.missed
+statelog.ReanchoredRows.opened
+statelog.ReanchoredRows.restored
+statelog.ReanchoredRows.seq
+statelog.ReanchoredRows.stored_at
+statelog.RowEnd.by
+statelog.RowEnd.from
 types.WorkingFor.apps
 types.WorkingFor.kind
 types.WorkingFor.login
 types.WorkingFor.seat
 types.WorkingForKind credential
 types.WorkingForKind nobody
+types.WorkingForKind outsider
 types.WorkingForKind seat
 types.WorkingForKind stranger

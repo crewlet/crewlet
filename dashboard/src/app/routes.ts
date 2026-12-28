@@ -336,7 +336,7 @@ export const MODELS_PATH: readonly string[] = ["settings", "models"];
  * An integration's page's tabs, its `tab=` (an object tab): every one a read
  * view, so a written link may carry one ([SHAREABLE_TABS], `lib/appRoute.ts`).
  */
-export const INTEGRATION_TABS = ["agents", "activity", "settings"] as const;
+export const INTEGRATION_TABS = ["agents", "products", "activity", "settings"] as const;
 export type IntegrationTab = (typeof INTEGRATION_TABS)[number];
 
 /** The Google page's tabs, and the products its `product=` may name. */
@@ -424,7 +424,8 @@ export type FramedScreen =
   | { screen: "structure-moved"; was: MovedOrgPage; unit?: string }
   | { screen: "seat"; handle: string }
   | { screen: "schedules"; scope: string[] }
-  | { screen: "integrations"; kind?: string }
+  /** An integration by its kind, or the store and one module in it. */
+  | { screen: "integrations"; kind?: string; module?: string }
   /** The atlas, its map over its catalogue, and one entry's page by its id. */
   | { screen: "atlas" }
   | { screen: "atlas-changes" }
@@ -476,6 +477,7 @@ export type FramedScreen =
   | { screen: "delegated-decisions" }
   | { screen: "repo-configs" }
   | { screen: "nodes"; node?: string }
+  | { screen: "node-settings"; node: string }
   | { screen: "config"; revisions: boolean; revision?: string }
   | { screen: "backups"; domain?: string }
   | { screen: "storage" }
@@ -492,7 +494,7 @@ export type ScreenName = Screen["screen"];
  * A path that addresses a page. The discriminant is `resolved`, deliberately
  * not `kind`: a screen's own parameters are spread beside it, and one of them
  * IS a `kind` (an integration's), which a `kind` discriminant would silently
- * overwrite, `#/company/integrations/github` would resolve to an
+ * overwrite, `#/company/integrations/slack` would resolve to an
  * integration called "screen".
  */
 export type Resolved =
@@ -751,7 +753,11 @@ function company(rest: string[], screen: Make, under: Under): Route {
       if (tail.length !== 0 && tail.length !== 3) return none("schedules", "Schedules");
       return screen({ screen: "schedules", scope: tail });
     case "integrations":
-      // ONE SEGMENT UNDER IT, an integration's kind: its own page.
+      // ONE SEGMENT UNDER IT, an integration's kind: its own page. The store
+      // has one more, a module's name.
+      if (tail.length === 2 && tail[0] === "store" && tail[1]) {
+        return screen({ screen: "integrations", kind: "store", module: tail[1] });
+      }
       if (tail.length > 1) return none("integrations", "Integrations");
       return screen(
         tail[0] ? { screen: "integrations", kind: tail[0] } : { screen: "integrations" },
@@ -1016,6 +1022,10 @@ function settings(rest: string[], screen: Make, under: Under): Route {
       if (tail.length === 1 && tail[0] === "tasks") return screen({ screen: "spend-tasks" });
       return none();
     case "nodes":
+      // ONE PAGE UNDER A NODE'S OWN: what its file says.
+      if (tail.length === 2 && tail[0] && tail[1] === "settings") {
+        return screen({ screen: "node-settings", node: tail[0] });
+      }
       if (tail.length > 1) return none();
       return screen(tail[0] ? { screen: "nodes", node: tail[0] } : { screen: "nodes" });
     case "config":

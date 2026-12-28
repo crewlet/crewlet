@@ -156,7 +156,7 @@ func TestThePublisherCarriesASeatsCodeDay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	recs, err := p.Records("2026-09-23", store.UsageDay{Seats: []store.UsageSeat{
+	recs, err := p.Records("node-a", "2026-09-23", store.UsageDay{Seats: []store.UsageSeat{
 		{AgentID: "seat-1", Code: store.UsageCode{ChangesOpened: 1, FindingsReceived: 2}},
 		{AgentID: "seat-2"},
 	}})

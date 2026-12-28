@@ -329,13 +329,13 @@ const unopenedUnserved = "no Gitlet node could take it, so nothing of the open r
 // (sandbox.PendingRun.CodeCeiling), which every push of the run is already held
 // to (gitlet.Grant.Under); NOBODY for a turn a credential acting as no seat
 // woke, which pushes nowhere itself, so its open is the seat's own work or
-// nothing (ADR-0110); nil for a turn nobody, the seat itself or a person woke.
+// nothing (ADR-0110); nil for a turn nobody, the seat itself, a person or an
+// outsider's email woke.
 //
 // The open is the turn's own write made late, carrying its code_open_change's
 // ceiling (builtin's codeCaller), judged on the committer's chart when it
-// decides (gitlet's changeRefusal), never the launch's, which an activation may
-// have moved: left off, a colleague shut out since the launch would get a
-// change opened that their own ask could no longer make.
+// decides (gitlet's changeRefusal), never the launch's: a colleague shut out since
+// would get a change opened that their own ask could no longer make.
 func openCeiling(run sandbox.PendingRun) *gitlet.WriteCeiling {
 	switch w := run.CodeWorkingFor; {
 	case run.CodeCeiling != "":

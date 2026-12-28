@@ -106,7 +106,7 @@ func TestAConsentSignInIsStartedReadAndGivenUpThroughSetup(t *testing.T) {
 	}{
 		{"admob", "no_external_url", http.StatusConflict},
 		{"turned_off", "vendor_refused", http.StatusConflict},
-		{"gitlab", "unknown_kind", http.StatusNotFound},
+		{"jira", "unknown_kind", http.StatusNotFound},
 	} {
 		res := s.do(t, http.MethodPost, "/setup/integrations/"+c.kind+"/consent", "{}", nil)
 		if got := decode(t, res); res.Code != c.status || got["error"] != c.code {
@@ -202,9 +202,9 @@ func TestACheckAnswersItsCallerAsTheGuardDoes(t *testing.T) {
 			return r.WithContext(iam.WithUnresolved(r.Context(), errors.New("the store timed out")))
 		}, http.StatusServiceUnavailable, string(httpjson.CodeIdentityUnavailable)},
 	} {
-		req := httptest.NewRequest(http.MethodGet, "/setup/integrations/datadog/requirements/api_key/check", nil)
-		req.SetPathValue("kind", "datadog")
-		req.SetPathValue("field", "api_key")
+		req := httptest.NewRequest(http.MethodGet, "/setup/integrations/jira/requirements/token/check", nil)
+		req.SetPathValue("kind", "jira")
+		req.SetPathValue("field", "token")
 		rec := httptest.NewRecorder()
 		s.setup.RequirementCheck(rec, c.ctx(req))
 		if got := decode(t, rec); rec.Code != c.status || got["error"] != c.code {

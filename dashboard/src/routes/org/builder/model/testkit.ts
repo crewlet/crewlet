@@ -17,7 +17,9 @@ import type {
   Derived,
   DerivedSeat,
   DerivedUnit,
+  SeatSetting,
 } from "~/protocol/index.ts";
+import { getPath } from "./json.ts";
 import { mintHandle, mintUnitKey } from "./identity.ts";
 import type { KeySource } from "./keys.ts";
 import type { CancelTimer, Clock } from "./transport.ts";
@@ -95,6 +97,8 @@ export function fixtureUnitKey(unit: ConfigUnit): string {
 export interface DerivedOverrides {
   readonly seats?: Readonly<Record<string, Partial<DerivedSeat>>>;
   readonly units?: Readonly<Record<string, Partial<DerivedUnit>>>;
+  /** In place of [fixtureSeatSettings]. */
+  readonly seatSettings?: SeatSetting[];
 }
 
 /**
@@ -144,14 +148,32 @@ export function fixtureDerived(doc: CompanyDocument, overrides: DerivedOverrides
     });
   };
   walk(doc.units, "units");
-  return { seats, units };
+  return { seats, units, seat_settings: overrides.seatSettings ?? fixtureSeatSettings(doc) };
+}
+
+/** Where the fixture's integration, a help desk, says which agent gets a ticket nobody owns. */
+export const TRIAGE = ["integrations", "desk", "settings", "triage"];
+
+/** The settings that name a seat, as the engine lists them: the help desk's, while it is connected. */
+export function fixtureSeatSettings(doc: CompanyDocument): SeatSetting[] {
+  return getPath(doc, TRIAGE.slice(0, 2)) === undefined
+    ? []
+    : [
+        {
+          path: TRIAGE,
+          per_seat: false,
+          integration: "Desk",
+          label: "Who gets a ticket nobody owns",
+          optional: false,
+        },
+      ];
 }
 
 /**
  * A small company exercising what the operations touch: root seats (one
  * placed in a unit by reference), nested units, a lead, `manages` naming a
  * seat and a unit, schedules, a unit's tool credentials, a key this build does
- * not model, and the two integration entries keyed by handle. Every seat
+ * not model, and an integration's setting that names a handle. Every seat
  * declares its handle and every unit its key, and every reference names them,
  * as in every document the engine stores.
  */
@@ -162,8 +184,8 @@ export function fixtureCompany(): CompanyDocument {
     policies: ["Write it down"],
     future_setting: { kept: true },
     integrations: {
-      datadog: { enabled: true, route_to: "sre" },
-      gitlab: { provisioning: { access_levels: { dev: "developer", sre: "maintainer" } } },
+      desk: { settings: { triage: "sre" } },
+      forge: { settings: { group: "acme" } },
     },
     roles: [
       { name: "CEO", handle: "ceo", goal: "Lead", manages: ["engineering", "designer"] },

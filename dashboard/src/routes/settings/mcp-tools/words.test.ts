@@ -2,8 +2,8 @@
 
 /**
  * The page's words for what the engine decided: a failure the engine could
- * not class is said as such, GitHub's installation refusal is told apart by
- * what the server said, and a refused write says what to do.
+ * not class is said as such, and a
+ * refused write says what to do.
  */
 
 import { expect, test } from "vitest";
@@ -15,15 +15,6 @@ import { ALARM } from "~/lib/mcpAlarmWords.ts";
 test("a failure the engine could not class is said as unclassed", () => {
   expect(failureWords("").short).toBe("Failed");
   expect(failureWords("dns")).toBe(FAILURE.dns);
-});
-
-// GITHUB'S INSTALLATION REFUSAL IS A MISSING PERMISSION the organization's
-// owner approves, told apart by the token route GitHub answered 422 on.
-test("GitHub's pending permissions are told apart from any other missing permission", () => {
-  expect(
-    failureWords("missing_permission", "POST /app/installations/58213907/access_tokens: 422").short,
-  ).toBe("Permissions pending");
-  expect(failureWords("missing_permission", "403 Forbidden")).toBe(FAILURE.missing_permission);
 });
 
 // AN ALARM'S TITLE NAMES WHO A PARTIAL OUTAGE STOPS: the agent, else the node.

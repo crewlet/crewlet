@@ -26,34 +26,55 @@ test("a vendor is said with its level and the permissions it writes with", () =>
       kind: "github",
       lane: "github",
       on: true,
+      shared: false,
       permissions: { pull_requests: "write", issues: "read" },
     }),
   ).toBe("github (pull requests: write)");
   expect(
-    integrationWords({ kind: "cloudflare", lane: "cloudflare", on: true, level_name: "Operate" }),
-  ).toBe("cloudflare (Operate)");
-  expect(integrationWords({ kind: "expo", lane: "expo", on: true })).toBe("expo");
+    integrationWords({
+      kind: "google_analytics",
+      lane: "google_analytics",
+      on: true,
+      shared: false,
+      level_name: "Operate",
+    }),
+  ).toBe("google_analytics (Operate)");
+  expect(integrationWords({ kind: "slack", lane: "slack", on: true, shared: false })).toBe("slack");
+});
+
+// WHOSE ACCOUNT the vendor sees is part of what an agent may do there.
+test("an integration used with the company's account says so", () => {
+  expect(
+    integrationWords({
+      kind: "google_ads",
+      lane: "google_ads",
+      on: true,
+      shared: true,
+      level_name: "Read",
+      scope: ["c-1"],
+    }),
+  ).toBe("google_ads (Read) on c-1, with the company's account");
 });
 
 // A SERVER GRANTED BY ITS DEFAULT GRANTS EVERY TOOL: what the lists do not name
 // is said by the default, or by the server's own marks where there is none.
 test("a tool server says its named tools and what every other tool does", () => {
   const none = { allow: [], approve: [], blocked: [] };
-  expect(toolServerWords({ server: "datadog", ...none, default: "allow" })).toBe(
-    "datadog: every tool runs directly",
+  expect(toolServerWords({ server: "pager", ...none, default: "allow" })).toBe(
+    "pager: every tool runs directly",
   );
-  expect(toolServerWords({ server: "datadog", ...none })).toBe(
-    "datadog: every tool runs at the level its server marks it with",
+  expect(toolServerWords({ server: "pager", ...none })).toBe(
+    "pager: every tool runs at the level its server marks it with",
   );
   expect(
     toolServerWords({
-      server: "datadog",
+      server: "pager",
       allow: [],
       approve: ["delete"],
       blocked: [],
       default: "allow",
     }),
-  ).toBe("datadog: 1 tool needs a person's approval; every other tool runs directly");
+  ).toBe("pager: 1 tool needs a person's approval; every other tool runs directly");
   expect(
     toolServerWords({ server: "linear", allow: ["a", "b"], approve: [], blocked: ["c"], more: 3 }),
   ).toBe(
@@ -69,6 +90,7 @@ test("an integration says where it acts", () => {
       kind: "github",
       lane: "github",
       on: true,
+      shared: false,
       permissions: { pull_requests: "write" },
       scope: ["r-1", "r-2"],
       scope_labels: { "r-1": "web", "r-2": "api" },
@@ -80,6 +102,7 @@ test("an integration says where it acts", () => {
       kind: "ssh",
       lane: "ssh_read",
       on: true,
+      shared: false,
       scope: ["db-1"],
       commands: [{ host: "db-1", run: ["df -h", "uptime"], more: 1 }],
     }),

@@ -13,10 +13,8 @@
  * claim that the tool is fine.
  */
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  Button,
-  ButtonLink,
   Card,
   EmptyState,
   EmptyValue,
@@ -41,7 +39,6 @@ import {
   RotateCwGlyph,
   TriangleAlertGlyph,
 } from "@crewlethq/icons/glyphs";
-import { VendorMark } from "@crewlethq/icons";
 import { QueryState } from "~/components/common.tsx";
 import { DataGrid } from "~/app/frame/DataGrid.tsx";
 import { type DataGridColumn } from "@crewlethq/ui";
@@ -64,11 +61,11 @@ import { useOrg } from "~/lib/store-hooks.ts";
 import { indexOrg, seatLookup } from "~/lib/seats.ts";
 import { pathSegment, rest, RestError } from "~/protocol/index.ts";
 import { ADMIN, needsWords } from "~/lib/access.ts";
-import { authorityWords, refusalText } from "~/lib/refusal.ts";
+import { authorityWords } from "~/lib/refusal.ts";
 import { useRest } from "~/lib/useRest.ts";
 import type { EventRecord, SetupRun } from "~/protocol/types.ts";
 import type { IntegrationRow, ReconcileFinding } from "~/contract/integrations.ts";
-import type { SetupListing, SetupSeatState, SetupToolState } from "~/protocol/types.ts";
+import type { SetupListing, SetupToolState } from "~/protocol/types.ts";
 import {
   CATALOG,
   entryState,
@@ -77,10 +74,9 @@ import {
   type EntryState,
   type Present,
 } from "./entries.ts";
-import { integrationDocHref } from "./docs.ts";
 import { Clocked } from "./Clocked.tsx";
+import { EntryMark } from "./EntryMark.tsx";
 import { useStableValue } from "~/lib/useStableValue.ts";
-import type { Model, Tool } from "./model.ts";
 import { SUBJECT_NOUN } from "~/lib/listNouns.ts";
 
 // THE TONE VOCABULARY IS uilet's NOW. This screen used to declare its own
@@ -103,14 +99,9 @@ export function appHeading(entry: Entry, size: number) {
   return {
     kind: "Integration",
     icon: "plug" as const,
-    mark: <VendorMark vendor={entry.vendor} size={size} />,
+    mark: <EntryMark entry={entry} size={size} />,
     title: entry.name,
   };
-}
-
-/** The published address of an integration's own page. See [integrationDocHref]. */
-export function docHref(entry: Entry): string {
-  return integrationDocHref(entry.doc);
 }
 
 /**
@@ -656,8 +647,8 @@ export function actionFor(
   if (configured.length === 0) return MANAGE;
   // `form_complete` is the engine's own count of unanswered requirements,
   // company block and seats together, and it decides — never `satisfied`,
-  // which folds the seats' OWN acts in too (a GitHub seat whose app is
-  // created at GitHub, from its row on the tool's page): a Continue that
+  // which folds the seats' OWN acts in too (a seat whose app a person makes at
+  // the vendor, from its row on the tool's page): a Continue that
   // opened a form with nothing in it to answer would offer work there is no
   // box for.
   if (configured.some((t) => !t.form_complete)) return CONTINUE;
@@ -701,190 +692,6 @@ export function sectionsFor(
     out.push({ name: surface.name, tool });
   }
   return out;
-}
-
-/**
- * What the begin route answers: everything a browser needs to create one
- * agent's app, and nothing it could work out for itself.
- *
- * Declared here rather than in the protocol types, for the reason the setup
- * dialog declares its own answer shape there: it is the answer to one write
- * made on one screen, read once and merged into nothing.
- */
-interface AppManifest {
-  /** The account the app is created under: a person's, or an organization's. */
-  action_url: string;
-  /** The app's own declaration, sent as one JSON string. */
-  manifest: Record<string, unknown>;
-  /** The signed token that ties the code host's callback back to this seat. */
-  state: string;
-}
-
-/**
- * Send the operator to the code host with the manifest, as a real form POST.
- *
- * A FORM RATHER THAN A FETCH, and nothing else can do this job. The request
- * carries the operator's OWN session at the code host, which is what decides
- * whether they may create an app on that organization at all, and the answer
- * is a page the host renders for them to confirm what is being created. A
- * fetch has neither half: it would arrive as this dashboard rather than as
- * the person, and the confirmation page would come back as a string with
- * nowhere to display it.
- */
-function postManifest(answer: AppManifest): void {
-  const form = document.createElement("form");
-  form.method = "post";
-  form.action = answer.action_url;
-  // A NEW TAB, like the install link that replaces this button on the next
-  // pass. The flow ends on the engine's own landing page, so submitting in
-  // place would take the dashboard away and leave the operator with the
-  // browser's history as the only route back to the card they started from.
-  form.target = "_blank";
-  form.rel = "noreferrer";
-  const fields: [string, string][] = [
-    // STRINGIFIED HERE. The engine answers the manifest as the JSON document
-    // it is, and the form field the host reads is that document as text.
-    ["manifest", JSON.stringify(answer.manifest)],
-    ["state", answer.state],
-  ];
-  for (const [name, value] of fields) {
-    const input = document.createElement("input");
-    input.type = "hidden";
-    input.name = name;
-    input.value = value;
-    form.append(input);
-  }
-  // IN THE DOCUMENT, because a form outside one does not submit at all. It
-  // comes out again immediately: the submission is under way by then, and a
-  // hidden form left in the page is one the next thing to go looking for a
-  // form would find.
-  document.body.append(form);
-  form.submit();
-  form.remove();
-}
-
-/**
- * The gesture a person takes at the vendor for one agent of a tool (GitHub's
- * create and install), by handle: the one an integration's Agents tab and an
- * agent's Access tab both draw, or null where the agent has none or the
- * reader cannot take it.
- */
-export function seatStepFor(
-  tool: Tool,
-  model: Pick<Model, "guarded" | "managed">,
-): (handle: string) => ReactNode {
-  const rows = new Map(
-    tool.seats.filter((r) => r.seat?.step && r.toolKey).map((r) => [r.handle, r]),
-  );
-  return (handle) => {
-    const row = rows.get(handle);
-    return row?.seat && row.toolKey && !model.guarded ? (
-      <SeatStep
-        app={tool.entry.name}
-        toolKey={row.toolKey}
-        seat={row.seat}
-        managed={model.managed}
-      />
-    ) : null;
-  };
-}
-
-/**
- * The one act an agent's own app is waiting on, as the control that does it.
- *
- * TWO STEPS, TWO CONTROLS, because they are two acts by a person. One app is
- * one bot identity, so each agent has its own, and creating it and installing
- * it can be a day apart: an operator who has just created an app must be
- * shown what is left rather than the button they have already pressed.
- *
- * The tool is named rather than assumed, so the control says where it sends
- * somebody. This screen carries no vendor branch anywhere else and needs none
- * here: the step is the engine's own vocabulary and the route that begins one
- * is the surface's own.
- *
- * A STEP THIS BUILD DOES NOT KNOW DRAWS NOTHING. A newer node may name one,
- * and a control that guesses what it means is worse than no control at all.
- */
-export function SeatStep({
-  app,
-  toolKey,
-  seat,
-  managed = null,
-}: {
-  /** The tool in the reader's own words, from the catalogue. */
-  app: string;
-  /** The engine surface this roster belongs to: what the route is keyed on. */
-  toolKey: string;
-  seat: SetupSeatState;
-  /**
-   * Why the company document cannot be changed from here — another system
-   * manages it (ADR-0030) — or null. An app is recorded on the seat, so a
-   * managed document holds its creation BEFORE the host makes one.
-   */
-  managed?: string | null;
-}) {
-  const [busy, setBusy] = useState(false);
-  const [refused, setRefused] = useState("");
-
-  async function create(): Promise<void> {
-    setBusy(true);
-    setRefused("");
-    try {
-      const answer = (await rest.post(`/setup/integrations/${pathSegment(toolKey)}/app`, {
-        seat: seat.handle,
-      })) as AppManifest;
-      postManifest(answer);
-    } catch (err) {
-      setRefused(refusalText(err));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  if (seat.step === "install_app") {
-    // NO ADDRESS, NO LINK. The install page is built from the slug the host
-    // returned rather than from the name that was asked for, so a seat whose
-    // app the engine cannot name has nowhere to send anybody, and an anchor
-    // to nothing is a control that lies.
-    if (!seat.action_url) return null;
-    return (
-      // PRIMARY, like the Create button it follows. These are the two acts
-      // that build a seat's app and they are the same kind of thing — the one
-      // control on the row a person is meant to press — so drawing the second
-      // as an ordinary button made the finished half look optional.
-      // A REAL ANCHOR WEARING THE BUTTON, which is what `ButtonLink` is for:
-      // this goes somewhere rather than doing something, so it has to be
-      // openable in a tab and copyable. `external` is what withholds the
-      // referrer and the opener and draws the mark that says the press leaves
-      // this application — the hand-written anchor carried the first half and
-      // never the second.
-      <ButtonLink variant="primary" size="small" external href={seat.action_url}>
-        Install on {app}
-      </ButtonLink>
-    );
-  }
-  if (seat.step !== "create_app") return null;
-
-  return (
-    <>
-      <Button
-        size="small"
-        variant="primary"
-        disabled={busy}
-        disabledReason={managed ?? undefined}
-        onClick={() => {
-          if (!managed) void create();
-        }}
-      >
-        {busy ? `Opening ${app}` : `Create app on ${app}`}
-      </Button>
-      {refused && (
-        <div className="int-row-note">
-          <span className="int-row-note-text">{refused}</span>
-        </div>
-      )}
-    </>
-  );
 }
 
 /** The setup listing's tools behind a card's sections, once each. */

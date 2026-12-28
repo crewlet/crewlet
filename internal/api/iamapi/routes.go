@@ -383,6 +383,7 @@ func (s *Service) answer(w http.ResponseWriter, r *http.Request, opID string,
 		record  *iamdomain.Refusal
 		refused *statelog.Unavailable
 		unread  *iamdomain.NotReadBack
+		there   *authz.Refused
 	)
 	// A REFUSAL CARRIES WHAT THE CALLER PASSED TOO — the id it was about,
 	// and, for an edit refused partway, the steps that landed before it and
@@ -406,6 +407,17 @@ func (s *Service) answer(w http.ResponseWriter, r *http.Request, opID string,
 		httpjson.FailWithFields(w, status, code, fields)
 	}
 	switch {
+	case errors.As(err, &there):
+		s.refusedThere(w, r, opID, there, refuse)
+		return
+	case errors.Is(err, iamdomain.ErrOwnCopyNeeded):
+		// NO WAIT IS NAMED: the copy is back when it is back, and another
+		// server makes the change now.
+		log.InfoContext(r.Context(), "api_iam_write_needs_own_copy", "op_id", opID,
+			"path", r.URL.Path, "error", err)
+		httpjson.UnavailableWith(w, httpjson.CodeUnavailable, 0,
+			withExtra(extra, httpjson.Detail{"detail": ownCopyNeeded, "op_id": opID}))
+		return
 	case errors.Is(err, iamdomain.ErrTokenRefused):
 		// THE RECORD LAYER'S LOCK, answered as the route's own would be:
 		// the table's reason and no permission, since none would admit a
@@ -600,6 +612,35 @@ func (s *Service) answer(w http.ResponseWriter, r *http.Request, opID string,
 		httpjson.UnknownOutcome(w, auth.RetryIdentity(nil), opID, result.Unvouched,
 			withExtra(extra, httpjson.Detail{
 				"detail": opkey.UnknownDetail(result.Unvouched)}))
+	}
+}
+
+// ownCopyNeeded is what an administrator is told about a change this server
+// can't make while its copy of the directory is out of service.
+const ownCopyNeeded = "This server can't make this change right now, so nothing was " +
+	"changed. Sign in to another server to make it, or try again later."
+
+// refusedThere answers a change another node refused on its own rows
+// ([authz.Refused]), as this node's own routes would have on the same rows.
+//
+// NEWER ROWS ARE NO ANSWER YET: this node was told how new they are, so the same
+// request asked again is judged here on rows that hold it, and is refused by its
+// route, or let through, with the reason those give.
+func (s *Service) refusedThere(w http.ResponseWriter, r *http.Request, opID string, there *authz.Refused,
+	refuse func(int, httpjson.Code, httpjson.Detail)) {
+
+	switch {
+	case there.Newer:
+		log.InfoContext(r.Context(), "api_iam_write_on_newer_rows", "op_id", opID,
+			"path", r.URL.Path, "error", there)
+		httpjson.UnavailableWith(w, httpjson.CodeUnavailable, auth.RetryIdentity(nil), httpjson.Detail{
+			"detail": "The directory changed while this was asked, so nothing was changed. " +
+				statelog.TryAgainSoon, "op_id": opID})
+	case there.Over:
+		refuse(http.StatusUnauthorized, httpjson.CodeInvalidToken, httpjson.Detail{})
+	default:
+		status, code, fields := authz.RefusalFields(there.Decision())
+		refuse(status, code, fields)
 	}
 }
 

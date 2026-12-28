@@ -30,21 +30,21 @@ import (
 	"github.com/crewlet/crewlet/internal/sourcetree"
 )
 
-// EVERY CHANNEL A NODE SIGNS ON HAS KEY DOMAINS OF ITS OWN, none a state log's:
-// the instruction channels (the estate service, broker membership, a note to a
-// running turn, a box read, an ask to seal a kept box, the tool bridge's relay,
-// the Dashboard Assistant's replays and stops, a code search, a repair of damaged
-// repository copies, an MCP server's test, a parked run's answer, a run's kept
-// leads, a note on a run record, its seat anchor, a wake on it, a dropped
-// delivery's copy beside it, a watch of a seat's browser, a person's hand-back of
-// it and a meet's call to a seat's holder) and the sealed ones that are no
-// instruction (presence, who is using the dashboard, the live relay, the
-// assistant's frames, a seat's screen). The domain is in the derived key and the
-// MAC, so two channels sharing one verify each other's frames, and nothing else
-// compares the names: TestEverySignedChannelTheTreeBuildsIsClaimed holds the list.
+// EVERY CHANNEL A NODE SIGNS ON HAS KEY DOMAINS OF ITS OWN, none a state log's: the
+// instruction channels (the estate service, broker membership, a note to a running
+// turn, a box read, a check that its host still has one in hand, an ask to seal a kept
+// box, the tool bridge's relay, the Dashboard Assistant's replays and stops, a code
+// search, a repair of damaged repository copies, an MCP server's test, a parked run's
+// answer, a run's kept leads, a note on a run record, its seat anchor, a wake on it, a
+// dropped delivery's copy beside it, a watch of a seat's browser, a person's hand-back
+// of it, a meet's call to a seat's holder and an order to a node) and the sealed ones
+// that are no instruction (presence, who is using the dashboard, the live relay, the
+// assistant's frames, a seat's screen). The domain is in the derived key and the MAC,
+// so two channels sharing one verify each other's frames, and nothing else compares the
+// names: TestEverySignedChannelTheTreeBuildsIsClaimed holds the list.
 func TestEveryInstructionChannelSignsInDomainsOfItsOwn(t *testing.T) {
 	t.Parallel()
-	if owner := claimedDomains(t); len(owner) != len(registeredDomains())+42 {
+	if owner := claimedDomains(t); len(owner) != len(registeredDomains())+46 {
 		t.Fatalf("%d domains claimed: %v", len(owner), owner)
 	}
 }
@@ -106,6 +106,10 @@ func claimedDomains(t *testing.T) map[string]string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	nodeOrders, err := newNodeOrderWire(ring)
+	if err != nil {
+		t.Fatal(err)
+	}
 	presenceWire, err := newPresenceWire(ring)
 	if err != nil {
 		t.Fatal(err)
@@ -153,6 +157,7 @@ func claimedDomains(t *testing.T) map[string]string {
 		"the fleet broker":                     pair(broker.Domains()),
 		"a note to a running turn":             pair(desk.wire.Domains()),
 		"a box read asked of its host":         pair(boxReads.wire.Domains()),
+		"a check of a box read in hand":        pair(boxReads.heldWire.Domains()),
 		"an ask to seal a kept box":            pair(archiveAsks.wire.Domains()),
 		"the assistant's replay":               pair(assistant.replays.Domains()),
 		"the assistant's stop":                 pair(assistant.stops.Domains()),
@@ -161,6 +166,7 @@ func claimedDomains(t *testing.T) map[string]string {
 		"a repair of the damaged copies":       pair(repairWire.Domains()),
 		"an MCP server's test":                 pair(checks.wire.Domains()),
 		"a meet's call to a seat's holder":     pair(meetCalls.wire.Domains()),
+		"an order to a node":                   pair(nodeOrders.Domains()),
 		"a watch of a seat's browser":          pair(screens.ViewDomains()),
 		"a person's input to a seat's browser": pair(inputs.InputDomains()),
 	} {

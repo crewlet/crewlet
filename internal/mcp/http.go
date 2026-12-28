@@ -57,8 +57,8 @@ const maxBufferedErrorBody = 1 << 20
 const protocolVersionHeader = "Mcp-Protocol-Version"
 
 // newHTTPTransport builds the streamable transport and the round tripper that
-// carries the seat's identity, over d's transport ([httpx.Transport] when it
-// names none).
+// carries the seat's identity, over d's transport, the spec's own
+// ([Spec.Through]) or else [httpx.Transport].
 //
 // DisableStandaloneSSE is on deliberately: that GET stream only delivers
 // server-initiated list-changed notifications, which this engine registers no
@@ -69,13 +69,16 @@ const protocolVersionHeader = "Mcp-Protocol-Version"
 func newHTTPTransport(spec Spec, log *slog.Logger, d dialing) (sdk.Transport, *httpIdentity) {
 	base := d.base
 	if base == nil {
+		base = spec.Through
+	}
+	if base == nil {
 		base = httpx.Transport()
 	}
 	ident := &httpIdentity{
 		base:    base,
 		headers: maps.Clone(spec.Headers),
 		bearer:  spec.Bearer,
-		signer:  spec.Signer,
+		signed:  spec.Through != nil,
 		origin:  originOf(spec.URL),
 		server:  spec.Name,
 		log:     log,
@@ -185,10 +188,9 @@ type httpIdentity struct {
 	// ([Spec.Bearer]), nil for any other: set per request, on a request to
 	// the configured origin alone, as the headers are.
 	bearer BearerSource
-	// signer signs each request of a server authenticated by request content
-	// ([Spec.Signer]), nil for any other: on a request to the configured
-	// origin alone, as the headers are.
-	signer RequestSigner
+	// signed is whether base carries a credential of its own ([Spec.Through]),
+	// which a refusal is then of: this tripper sees none on the request.
+	signed bool
 	// origin is the configured address's: the one origin a request is sent
 	// the configured headers to.
 	origin origin
@@ -289,17 +291,6 @@ func (h *httpIdentity) RoundTrip(req *http.Request) (*http.Response, error) {
 			req.Header.Set(protocolVersionHeader, *v)
 		}
 	}
-	// SIGNED LAST, over every header and the body as sent: a header set
-	// after the signature would invalidate it.
-	if h.signer != nil && configured {
-		if err := h.sign(ctx, req); err != nil {
-			if cancel != nil {
-				cancel()
-			}
-			h.failed.Store(&answerFailure{class: cmp.Or(ClassOf(err), FailCredentialRejected)})
-			return nil, err
-		}
-	}
 	resp, sent, err := h.send(ctx, req, configured)
 	if err != nil {
 		if cancel != nil {
@@ -353,7 +344,7 @@ func (h *httpIdentity) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	challenge := resp.Header.Get("WWW-Authenticate")
 	h.failed.Store(&answerFailure{status: resp.StatusCode, class: classOfStatus(resp.StatusCode,
-		bearerChallenge(challenge), req.Header.Get("Authorization") != "",
+		bearerChallenge(challenge), h.signed || req.Header.Get("Authorization") != "",
 		bytes.Contains(bytes.ToLower(body), []byte("protocol version"))),
 		challenge: textcut.Bytes(challenge, maxChallenge)})
 	if len(body) > maxBufferedErrorBody {
@@ -386,27 +377,6 @@ func (h *httpIdentity) RoundTrip(req *http.Request) (*http.Response, error) {
 // what it answers; a second refusal is the server's answer, classed as any
 // 401 is. A token the source cannot give classes the server
 // [FailNeedsSignIn] (or what its error says) and sends nothing.
-// sign hands the request and its body to the signer, and sends the body it
-// answers.
-func (h *httpIdentity) sign(ctx context.Context, req *http.Request) error {
-	var body []byte
-	if req.Body != nil && req.Body != http.NoBody {
-		var err error
-		if body, err = io.ReadAll(req.Body); err != nil {
-			return err
-		}
-		_ = req.Body.Close()
-	}
-	signed, err := h.signer.Sign(ctx, req, body)
-	if err != nil {
-		return err
-	}
-	req.Body = io.NopCloser(bytes.NewReader(signed))
-	req.ContentLength = int64(len(signed))
-	req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(signed)), nil }
-	return nil
-}
-
 func (h *httpIdentity) send(ctx context.Context, req *http.Request, configured bool) (
 	*http.Response, string, error) {
 

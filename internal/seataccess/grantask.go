@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -15,9 +16,11 @@ const GrantDecline = "decline"
 // RequestAsk is a request as the engine posts it (ADR-0118): the comment's body
 // and its decision. The decision's capped fields hold only bounded words; the
 // body states the grant whole, with what applies to it as a whole.
-func RequestAsk(seat string, req GrantRequest, entry GrantEntry) (string, decision.Decision) {
-	vendor := LaneName(req.Lane)
-	reach := requestReach(entry, req.Scope, GrantTermsOf(req.Lane))
+//
+// c is the company, whose connections have names of their own.
+func RequestAsk(c *config.Company, seat string, req GrantRequest, entry GrantEntry) (string, decision.Decision) {
+	vendor := LaneNameIn(c, req.Lane)
+	reach := requestReach(entry, req.Scope, GrantTermsOf(c, req.Lane))
 	hours := words.Count(req.Hours, "hour", "hours")
 	options := []decision.Option{{ID: GrantOptionTemporary(req.ID),
 		Label: fmt.Sprintf("Grant for this change (expires in %s)", hours),

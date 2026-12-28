@@ -494,11 +494,11 @@ func TestAReportDrivenScrubWaitsItsCooldown(t *testing.T) {
 	}
 }
 
-// A CRASH MAKES THE SCRUB DUE. A reverse index overwritten past its pack's
-// objects (before the first maintenance) kills every clone's pack-objects with
-// SIGSEGV, naming no file. The pool reads it as gitproc.Result.Crashed, the
-// cache makes the scrub due, the scrub finds the .rev failing its trailer and
-// the repair reinstalls the pack: the next clone completes.
+// A CRASH MAKES THE SCRUB DUE. A blob indexed at its pack's trailer (before the
+// first maintenance) kills every clone's pack-objects with SIGABRT, naming no
+// file. The pool reads it as gitproc.Result.Crashed, the cache makes the scrub
+// due, the scrub finds the pack's files failing their trailers and the repair
+// reinstalls the pack: the next clone completes.
 //
 // Mutation: the observer ignores Crashed — nothing is due, and every clone
 // keeps failing.
@@ -508,12 +508,13 @@ func TestACrashMakesTheScrubDue(t *testing.T) {
 	h := w.measured(t)
 	c := w.open(t)
 	s := w.sync(t, c, h.repo)
-	gittest.DamageInPlace(t, s.Dir, gittest.RevOverwritten, h.commits[3])
+	gittest.DamageInPlace(t, s.Dir, gittest.EntryAtTrailer, h.blob)
 	if lacks := cloneLacks(t, w, c, s.Dir, h.commits[3]); lacks == "" {
-		t.Fatal("a clone over the overwritten reverse index completed: the case damaged nothing a clone reads")
+		t.Fatal("a clone over the damaged pack completed: the case damaged nothing a clone reads")
 	}
-	if got := reports(w, "crash", "queued"); got == 0 {
-		t.Fatal("the clone's crash did not reach the cache as a crash report")
+	// One, though git 2.56 reports the one death in two events.
+	if got := reports(w, "crash", "queued"); got != 1 {
+		t.Fatalf("the clone's crash reached the cache as %d crash reports, want one", got)
 	}
 	if done := cache.ScrubPass(c); !slices.Equal(done, []string{h.repo}) {
 		t.Fatalf("the crash's scrub pass scrubbed %v, want %s", done, h.repo)

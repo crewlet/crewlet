@@ -21,10 +21,10 @@ import (
 // the app-server (measured), so the run's script runs this then: the run's
 // thread off -thread-file, the app-server over -socket, every thread whose
 // parent chain leads to the run's read until none is active (once, -once).
-// It prints `spawned <n> active <m> undelivered <u> responses <r>`: those
+// It prints `spawned <n> active <m> undelivered <u> steps <s>`: those
 // threads, those working, those that worked in this run whose result reached
-// no request ([settled.undelivered]), and the responses of the run (-rollout
-// past its first -after lines) and its sub-agents; with -undelivered, then
+// no request ([settled.undelivered]), and the steps of the run (-rollout
+// past its first -after lines) and its sub-agents ([settled.steps]); with -undelivered, then
 // `delivered <d>`, how many that file's threads (last undelivered) are no
 // longer, the file then holding those now. 0 once printed, else 1.
 func runCodexSettle(ctx context.Context, f flags, _ io.Reader, stdout, stderr io.Writer,
@@ -56,8 +56,8 @@ func runCodexSettle(ctx context.Context, f flags, _ io.Reader, stdout, stderr io
 		return exitError
 	}
 	owed := s.undelivered()
-	line := fmt.Sprintf("spawned %d active %d undelivered %d responses %d", len(spawned), active, len(owed),
-		s.responses())
+	line := fmt.Sprintf("spawned %d active %d undelivered %d steps %d", len(spawned), active, len(owed),
+		s.steps())
 	if f.undelivered != "" {
 		delivered, err := lastOwed(f.undelivered, owed)
 		if err != nil {
@@ -121,12 +121,13 @@ func readSettled(thread, path string, after int, spawned map[string]loadedThread
 	return s, nil
 }
 
-// responses is the run's model responses: its own, and its sub-agents' only
+// steps is the run's model responses, less those that made a compaction's
+// summary ([rolloutRead.compacted]): its own, and its sub-agents' only
 // under one of its own turns (their records' root_turn_id), the rule the
 // live count's spawnedUnder reads them by: a sub-agent an earlier run spawned
 // keeps that run's responses in its rollout, under that run's turns.
-func (s settled) responses() int {
-	n := s.run.responses
+func (s settled) steps() int {
+	n := s.run.steps
 	for _, sub := range s.own {
 		for root, k := range sub.under {
 			if s.run.turns[root] {
@@ -294,17 +295,20 @@ func descends(id, root string, threads map[string]loadedThread) bool {
 	return false
 }
 
-// rolloutRead is what a rollout's lines say: its model responses (each a
-// token_usage_record line) and the place of the last one; each child's
+// rolloutRead is what a rollout's lines say: its steps (each a model response,
+// a token_usage_record line, that made no compaction's summary) and the place
+// of the last response; each child's
 // newest deliveries, notifications or wait_agent outputs, by the child's
 // thread; the instant of its first line read (start) and of its newest
 // task's start and end, and how that task ended and on what ([taskEnd]).
 type rolloutRead struct {
-	responses, lastResponse int
+	steps, lastResponse int
 	// turns is each turn a response of the rollout's own thread was made in,
-	// under each response a sub-agent made under a root thread's turn, by it.
+	// under each step a sub-agent made under a root thread's turn, by it, and
+	// newest the root turn of the newest response, nil once a compaction took it.
 	turns              map[string]bool
 	under              map[string]int
+	newest             *string
 	deliveries         map[string][]delivery
 	start, lastStarted time.Time
 	result             carried
@@ -325,6 +329,33 @@ type delivery struct {
 // only its newest result is matched, and a later delivery holds it, so a
 // handful bounds the read's memory whatever a child is handed.
 const maxDeliveries = 8
+
+// step counts a response as a step, made in turn under root ("" or turn for the
+// rollout's own thread's).
+func (r *rolloutRead) step(turn, root string) {
+	r.steps++
+	r.newest = &root
+	if root == "" || root == turn {
+		r.turns[turn] = true
+		*r.newest = ""
+		return
+	}
+	r.under[root]++
+}
+
+// compacted takes back the newest response, which made the summary: Codex
+// writes the `compacted` line right after that response's record, and names it
+// past what is read of a line ([rolloutHead]).
+func (r *rolloutRead) compacted() {
+	if r.newest == nil {
+		return
+	}
+	r.steps--
+	if *r.newest != "" {
+		r.under[*r.newest]--
+	}
+	r.newest = nil
+}
 
 // deliver adds a delivery of child's result.
 func (r *rolloutRead) deliver(child string, d delivery) {
@@ -379,9 +410,11 @@ var (
 	rolloutStarted  = []byte(`"type":"task_started"`)
 	rolloutDone     = []byte(`"type":"task_complete"`)
 	rolloutOutput   = []byte(`"type":"function_call_output"`)
-	rolloutTime     = regexp.MustCompile(`^\{"timestamp":"([^"]+)"`)
-	rolloutTurn     = regexp.MustCompile(`"turn_id":"([^"]+)"`)
-	rolloutRoot     = regexp.MustCompile(`"root_turn_id":"([^"]+)"`)
+	// A compacted line holds the history it replaced, so only its head says it.
+	rolloutCompacted = regexp.MustCompile(`^\{"timestamp":"[^"]*","ordinal":[0-9]+,"type":"compacted"`)
+	rolloutTime      = regexp.MustCompile(`^\{"timestamp":"([^"]+)"`)
+	rolloutTurn      = regexp.MustCompile(`"turn_id":"([^"]+)"`)
+	rolloutRoot      = regexp.MustCompile(`"root_turn_id":"([^"]+)"`)
 )
 
 // responseTurns is the turn a token_usage_record line's response was made
@@ -436,18 +469,15 @@ func readRollout(path string, after int) (rolloutRead, error) {
 			read.start = lineTime(head)
 		}
 		switch {
+		case rolloutCompacted.Match(head):
+			read.compacted()
 		case bytes.Contains(head, rolloutStarted):
 			read.lastStarted = lineTime(head)
 		case bytes.Contains(head, rolloutDone):
 			read.result, read.ended = lastMessage(head)
 		case bytes.Contains(head, rolloutResponse):
-			read.responses++
 			read.lastResponse = i
-			if turn, root := responseTurns(head); root == "" || root == turn {
-				read.turns[turn] = true
-			} else {
-				read.under[root]++
-			}
+			read.step(responseTurns(head))
 		case bytes.Contains(head, rolloutNotified):
 			if child, status, result, text, ok := notifiedResult(head); ok {
 				read.deliver(child, delivery{at: i, status: status, result: result, text: text})

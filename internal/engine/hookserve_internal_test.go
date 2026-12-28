@@ -396,7 +396,7 @@ func TestANoteServedAfterALaterOneSaysItWasSentBefore(t *testing.T) {
 		t.Fatal(err)
 	}
 	again := inbox.Take(ctx, mcpbridge.SteerEventFinish, hookCall())
-	if !strings.Contains(again, "use staging") || !strings.Contains(again, "before a later note already handed") {
+	if !strings.Contains(again, "use staging") || !strings.Contains(again, "before a later note this turn was already handed") {
 		t.Errorf("the older note served after the correction was answered %q, want it said sent before", again)
 	}
 	if _, err := store.SettleHook(ctx, "run-1", sandbox.HookSettle{Launch: launch,

@@ -7,10 +7,6 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/check"
-	"github.com/crewlet/crewlet/internal/cloudflare"
-	"github.com/crewlet/crewlet/internal/datadog"
-	"github.com/crewlet/crewlet/internal/expo"
-	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/googlecloud"
 	"github.com/crewlet/crewlet/internal/googleplay"
 	"github.com/crewlet/crewlet/internal/integration"
@@ -19,8 +15,7 @@ import (
 // declared is every probe an integration declares.
 func declared() check.Probes {
 	var all check.Probes
-	for _, ps := range []check.Probes{github.Probes(), googleplay.Probes(), expo.Probes(), cloudflare.Probes(),
-		datadog.Probes(), googlecloud.Probes()} {
+	for _, ps := range []check.Probes{googleplay.Probes(), googlecloud.Probes()} {
 		all = append(all, ps...)
 	}
 	return all
@@ -52,7 +47,7 @@ func TestEveryDeclaredProbeIsBoundAndDocumented(t *testing.T) {
 			t.Errorf("docs/concepts/checks.md has no row for %s", key)
 		}
 	}
-	if len(seen) < 11 {
-		t.Errorf("%d probes declared, want the eleven the checks page lists", len(seen))
+	if len(seen) < 3 {
+		t.Errorf("%d probes declared, want the three the checks page lists", len(seen))
 	}
 }

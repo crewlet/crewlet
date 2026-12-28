@@ -27,7 +27,7 @@ import (
 	"github.com/crewlet/crewlet/internal/store"
 )
 
-// resolveWith is the resolver a `crewlet gitlab provision` run builds over
+// resolveWith is the resolver a `crewlet jira provision` run builds over
 // reads, from the Tier A at bootstrapPath and through apiURL where one is
 // given, saying on notes what it says.
 func resolveWith(t *testing.T, environ config.Source, bootstrapPath, apiURL string,
@@ -36,7 +36,7 @@ func resolveWith(t *testing.T, environ config.Source, bootstrapPath, apiURL stri
 	t.Helper()
 	companySecrets, err := openCompanyStore(environ,
 		storeFlags{bootstrap: &bootstrapPath, api: &apiURL},
-		"crewlet gitlab provision")
+		"crewlet jira provision")
 	if err != nil {
 		return nil, nil, err
 	}
@@ -48,8 +48,8 @@ func resolveWith(t *testing.T, environ config.Source, bootstrapPath, apiURL stri
 // A PROVISIONING RUN READS THE SECRET STORE, NOT JUST THE ENVIRONMENT.
 //
 // The chain used to be config.EnvOnly(), so every Tier B ${VAR} an operator
-// had already put in the store resolved to the empty string. For a GitLab
-// signing secret that is not merely a missing value. Empty is the signal to
+// had already put in the store resolved to the empty string. For a webhook
+// secret that is not merely a missing value. Empty is the signal to
 // MINT, so the run replaced a working webhook secret at the third-party app
 // with a fresh one and broke every delivery in flight until the config
 // caught up. With the engine stopped the run reaches the fleet's store itself,
@@ -57,20 +57,20 @@ func resolveWith(t *testing.T, environ config.Source, bootstrapPath, apiURL stri
 func TestAProvisioningRunResolvesThroughTheSecretStore(t *testing.T) {
 	t.Parallel()
 	cfg := bootstrapWithKeyring(t, "k1")
-	if _, errs, err := secretsCmd(t, cfg, "set", "GITLAB_SIGNING_SECRET",
-		"-value", "whsec_c3RvcmVkLXNpZ25pbmcta2V5LW9mLTMyLWJ5dGVzIQ=="); err != nil {
+	if _, errs, err := secretsCmd(t, cfg, "set", "JIRA_WEBHOOK_SECRET",
+		"-value", "the-stored-webhook-secret"); err != nil {
 		t.Fatalf("seed the store: %v (%s)", err, errs)
 	}
 
 	var notes bytes.Buffer
 	env, _, err := resolveWith(t, noEnviron, cfg, "",
-		[]string{"GITLAB_SIGNING_SECRET"}, &notes)
+		[]string{"JIRA_WEBHOOK_SECRET"}, &notes)
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
 
-	got := env.Value("${GITLAB_SIGNING_SECRET}")
-	if got != "whsec_c3RvcmVkLXNpZ25pbmcta2V5LW9mLTMyLWJ5dGVzIQ==" {
+	got := env.Value("${JIRA_WEBHOOK_SECRET}")
+	if got != "the-stored-webhook-secret" {
 		t.Fatalf("the stored secret did not reach the run: %q", got)
 	}
 	// AND IT SAYS WHICH CHAIN RAN, as every other chain does: the store,
@@ -104,38 +104,6 @@ func TestAStoredSecretWinsOverAStaleExport(t *testing.T) {
 
 	if got := env.Lookup("CONFLUENCE_TOKEN"); got != "the-rotated-one" {
 		t.Fatalf("a stale export shadowed the rotated secret: %q", got)
-	}
-}
-
-// THE OPERATOR'S OWN CREDENTIAL IS NOT THE COMPANY'S, and comes neither from the
-// store nor the process's environment but from the one the invocation is handed
-// ([runIn]), which for the binary is the process's.
-//
-// A GitLab admin PAT carries `api` scope over the whole group, and the store sits
-// on the coordination KV every node reads and every keyring opens. Crewlet never
-// persists one; reading one back would imply it may be kept there, beside the seat
-// tokens it exists to mint. Not parallel: it exports the credential on the process
-// to show a run handed an environment without it does not read it there.
-//
-// Mutation: read the store, or the process's environment, and the run finds a
-// provisioning token.
-func TestAnOperatorCredentialIsNotReadFromTheStore(t *testing.T) {
-	cfg := bootstrapWithKeyring(t, "k1")
-	if _, errs, err := secretsCmd(t, cfg, "set", "GITLAB_ADMIN_TOKEN",
-		"-value", "stored-admin-pat"); err != nil {
-		t.Fatalf("seed the store: %v (%s)", err, errs)
-	}
-	t.Setenv("GITLAB_ADMIN_TOKEN", "process-admin-pat")
-	company := companyAt(t, readerCompanyDoc, untouchedVendor(t))
-	_, _, err := cliIn(t, noEnviron, "gitlab", "provision", company, "-print",
-		"-config", cfg, "-public-url", "https://crewlet.example.com")
-	if err == nil || !strings.Contains(err.Error(), "no provisioning token") {
-		t.Fatalf("err = %v, want the run to find no provisioning token: one was read "+
-			"out of the secret store or the process's environment", err)
-	}
-	exported := config.MapSource{"GITLAB_ADMIN_TOKEN": "  exported-admin-pat  "}
-	if got := operatorCredential(exported, "GITLAB_ADMIN_TOKEN"); got != "exported-admin-pat" {
-		t.Errorf("the exported credential did not reach the run: %q", got)
 	}
 }
 
@@ -423,7 +391,7 @@ func (n *revealNode) holds(name string) (string, bool) {
 	return value, ok
 }
 
-// storedThroughNode is what a `crewlet gitlab provision` run, named -api, reads
+// storedThroughNode is what a `crewlet jira provision` run, named -api, reads
 // of the node for reads: its stored values, and what it said.
 func storedThroughNode(t *testing.T, node *revealNode, environ config.Source,
 	reads []string) (*storedValues, string, error) {
@@ -433,7 +401,7 @@ func storedThroughNode(t *testing.T, node *revealNode, environ config.Source,
 	missing := filepath.Join(t.TempDir(), "crewlet.yaml")
 	api := node.server.URL
 	companySecrets, err := openCompanyStore(environ, storeFlags{bootstrap: &missing, api: &api},
-		"crewlet gitlab provision")
+		"crewlet jira provision")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -493,18 +461,13 @@ providers:
         mode: api-key
         api_key: "${METERED_KEY}"
 mcp_servers:
-  - name: github.internal
-    command: github-mcp-server
+  - name: jira.internal
+    command: jira-mcp-server
 integrations:
-  gitlab:
-    enabled: true
-    url: "${GITLAB_URL}"
-    token: "${GITLAB_READ_TOKEN}"
-    signing_secret: "${GITLAB_SIGNING_SECRET}"
-  github:
-    enabled: true
-    token: "${GITHUB_ORG_TOKEN}"
-    webhook_secret: "${GITHUB_WEBHOOK_SECRET}"
+  jira:
+    url: https://jira.example.com
+    token: "${JIRA_ORG_TOKEN}"
+    webhook_secret: "${JIRA_WEBHOOK_SECRET}"
   confluence:
     url: "${CONFLUENCE_URL}"
     email: "${CONFLUENCE_EMAIL}"
@@ -517,16 +480,16 @@ units:
   - name: Engineering
     lead: ceo
     mcp_env:
-      github:
-        GITHUB_TOKEN: "${GITHUB_TOKEN_ENG}"
-        GITHUB_HOST: "${GITHUB_HOST}"
+      jira:
+        JIRA_API_TOKEN: "${JIRA_TOKEN_ENG}"
+        JIRA_PROJECTS_FILTER: "${JIRA_FILTER}"
     roles:
       - name: Architect
         handle: architect
         llm: default
         mcp_env:
-          github.internal:
-            GITHUB_TOKEN: "${GHE_TOKEN}"
+          jira.internal:
+            JIRA_API_TOKEN: "${JIRA_INTERNAL_TOKEN}"
     children:
       - name: Platform
         roles:
@@ -541,8 +504,8 @@ units:
   - name: Research
     lead: ceo
     mcp_env:
-      github:
-        GITHUB_TOKEN: "${GITHUB_TOKEN_RESEARCH}"
+      jira:
+        JIRA_API_TOKEN: "${JIRA_TOKEN_RESEARCH}"
     children:
       - name: Lab
         roles:
@@ -560,9 +523,8 @@ func scopeNode(t *testing.T) *revealNode {
 	for _, name := range []string{
 		"PROXY_URL", "CLAUDE_CODE_OAUTH_TOKEN", "FAST_KEY",
 		"CREWLET_LLM_CLI_DEFAULT_FAST_CREDENTIALS", "METERED_KEY",
-		"CREWLET_LLM_CLI_METERED_CREDENTIALS", "GITLAB_URL", "GITLAB_READ_TOKEN",
-		"GITLAB_SIGNING_SECRET", "GITHUB_ORG_TOKEN", "GITHUB_WEBHOOK_SECRET",
-		"GITHUB_TOKEN_ENG", "GITHUB_HOST", "GITHUB_TOKEN_RESEARCH", "GHE_TOKEN",
+		"CREWLET_LLM_CLI_METERED_CREDENTIALS", "JIRA_ORG_TOKEN", "JIRA_WEBHOOK_SECRET",
+		"JIRA_TOKEN_ENG", "JIRA_FILTER", "JIRA_TOKEN_RESEARCH", "JIRA_INTERNAL_TOKEN",
 		"JIRA_TOKEN_SWE", "CONFLUENCE_PAT_SWE", "CONFLUENCE_URL",
 		"CONFLUENCE_EMAIL", "CONFLUENCE_TOKEN", "READ_BY_NOTHING",
 	} {
@@ -589,8 +551,7 @@ func scopeCompany(t *testing.T) (*config.Company, *org.Organization) {
 // Each value comes back through a REVEAL, logged by name against the caller,
 // so a command asks for what it reads and nothing else: one entry's sign-in
 // for `crewlet llm login`, not its dotted neighbour's, nor every vendor's
-// tokens; a GitLab provision's instance and signing key, not the engine's
-// GitLab token; the seat credentials a reader consults, not the rest of the
+// tokens; the seat credentials a reader consults, not the rest of the
 // block they sit in, a unit's credential no seat inherits, or a tool server's
 // that only shares the vendor's name. And it asks for them together, in one
 // POST /secrets/reveal, where it once made one GET per name.
@@ -619,18 +580,10 @@ func TestARunningEngineRevealsOnlyWhatTheCommandReads(t *testing.T) {
 				"CREWLET_LLM_CLI_METERED_CREDENTIALS", "FAST_KEY", "METERED_KEY", "PROXY_URL"},
 		},
 		{
-			"crewlet gitlab provision", gitlabProvisionReads(integrations.GitLab),
-			[]string{"GITLAB_SIGNING_SECRET", "GITLAB_URL"},
-		},
-		{
-			// The org's, and the seat credential the Architect inherits
-			// from Engineering.
-			"crewlet github provision", githubProvisionReads(integrations.GitHub, organization),
-			[]string{"GITHUB_ORG_TOKEN", "GITHUB_TOKEN_ENG", "GITHUB_WEBHOOK_SECRET"},
-		},
-		{
-			"crewlet jira provision", jiraProvisionReads(&config.Jira{}, organization),
-			[]string{"JIRA_TOKEN_SWE"},
+			// The org's, the seat credential the Architect inherits from
+			// Engineering, and the Engineer's own.
+			"crewlet jira provision", jiraProvisionReads(integrations.Jira, organization),
+			[]string{"JIRA_ORG_TOKEN", "JIRA_TOKEN_ENG", "JIRA_TOKEN_SWE", "JIRA_WEBHOOK_SECRET"},
 		},
 		{
 			"crewlet confluence import", confluenceReads(integrations.Confluence),
@@ -712,7 +665,7 @@ func TestOnlyNamesTheNodeListsAreAskedFor(t *testing.T) {
 func TestANodeHoldingNoneOfTheReadsIsAskedNothing(t *testing.T) {
 	t.Parallel()
 	node := newRevealNode(t, map[string]string{"SOMETHING_ELSE": "x"})
-	_, notes, err := storedThroughNode(t, node, tokenEnviron("ops-token"), []string{"GITLAB_URL"})
+	_, notes, err := storedThroughNode(t, node, tokenEnviron("ops-token"), []string{"CONFLUENCE_URL"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -735,30 +688,30 @@ func TestAReadBeyondTheScopeIsStillTheFleetsValue(t *testing.T) {
 	node := scopeNode(t)
 	company, _ := scopeCompany(t)
 	values, _, err := storedThroughNode(t, node, tokenEnviron("ops-token"),
-		gitlabProvisionReads(company.Integrations.GitLab))
+		confluenceReads(company.Integrations.Confluence))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var notes bytes.Buffer
 	values.notes = &notes
 	resolver := config.WithStore(values)
-	if got := resolver.Value("${GITLAB_READ_TOKEN}"); got != "v-GITLAB_READ_TOKEN" {
+	if got := resolver.Value("${JIRA_ORG_TOKEN}"); got != "v-JIRA_ORG_TOKEN" {
 		t.Errorf("a read beyond the scope resolved to %q, not the fleet's value", got)
 	}
-	if !strings.Contains(notes.String(), "${GITLAB_READ_TOKEN}") ||
+	if !strings.Contains(notes.String(), "${JIRA_ORG_TOKEN}") ||
 		!strings.Contains(notes.String(), "as it was read") {
 		t.Errorf("the reveal beyond the scope was not said: %q", notes.String())
 	}
 	// AS A REVEAL, logged where it was made: the same words the command's
 	// first line used for its way in.
-	if !strings.Contains(notes.String(), "revealed ${GITLAB_READ_TOKEN}") ||
+	if !strings.Contains(notes.String(), "revealed ${JIRA_ORG_TOKEN}") ||
 		!strings.Contains(notes.String(), "logged there by name") {
 		t.Errorf("a reveal through the node was said as a direct read: %q", notes.String())
 	}
-	resolver.Value("${GITLAB_READ_TOKEN}")
+	resolver.Value("${JIRA_ORG_TOKEN}")
 	resolver.Value("${NOT_HELD_BY_THE_FLEET}")
 	asked, gets := node.batches()
-	want := [][]string{{"GITLAB_SIGNING_SECRET", "GITLAB_URL"}, {"GITLAB_READ_TOKEN"}}
+	want := [][]string{{"CONFLUENCE_EMAIL", "CONFLUENCE_TOKEN", "CONFLUENCE_URL"}, {"JIRA_ORG_TOKEN"}}
 	if len(asked) != len(want) || !slices.Equal(asked[0], want[0]) || !slices.Equal(asked[1], want[1]) {
 		t.Errorf("asked %v, want %v: once each, and nothing the fleet does not hold", asked, want)
 	}
@@ -787,7 +740,7 @@ func TestARefusedReadBeyondTheScopeStopsTheRun(t *testing.T) {
 			node := scopeNode(t)
 			company, _ := scopeCompany(t)
 			values, _, err := storedThroughNode(t, node, tokenEnviron("ops-token"),
-				gitlabProvisionReads(company.Integrations.GitLab))
+				confluenceReads(company.Integrations.Confluence))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -802,11 +755,11 @@ func TestARefusedReadBeyondTheScopeStopsTheRun(t *testing.T) {
 						stopped = failed
 					}
 				}()
-				got, _ := values.Lookup("GITLAB_READ_TOKEN")
+				got, _ := values.Lookup("JIRA_ORG_TOKEN")
 				t.Fatalf("a failed reveal resolved as %q, which a provisioner reads as unset", got)
 				return nil
 			}()
-			if stopped == nil || !strings.Contains(stopped.Error(), "${GITLAB_READ_TOKEN}") ||
+			if stopped == nil || !strings.Contains(stopped.Error(), "${JIRA_ORG_TOKEN}") ||
 				!strings.Contains(stopped.Error(), strconv.Itoa(tc.status)) {
 				t.Fatalf("the run stopped with %v, want an error naming the variable and "+
 					"the node's answer", stopped)
@@ -819,12 +772,11 @@ func TestARefusedReadBeyondTheScopeStopsTheRun(t *testing.T) {
 	}
 }
 
-// A GITLAB PROVISION THROUGH A NODE KEEPS THE KEY ITS HOOK SIGNS WITH, reading
-// it through the node in one batch of the two fields it reads and nothing
-// else, none of them as a read beyond its list — whether or not a Tier A is
-// here, and creating no database where one is: -api names the node, possibly
-// from a machine that is not one.
-func TestAGitLabProvisionThroughANodeRevealsOnlyItsOwnFields(t *testing.T) {
+// A JIRA PROVISION THROUGH A NODE READS THE FIELDS IT DECLARES in one batch
+// and nothing else, none of them as a read beyond its list — whether or not a
+// Tier A is here, and creating no database where one is: -api names the node,
+// possibly from a machine that is not one.
+func TestAJiraProvisionThroughANodeRevealsOnlyItsOwnFields(t *testing.T) {
 	t.Parallel()
 	cfg := bootstrapWithKeyring(t, "k1")
 	for name, config := range map[string]string{
@@ -834,23 +786,21 @@ func TestAGitLabProvisionThroughANodeRevealsOnlyItsOwnFields(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			node := scopeNode(t)
-			company := writeFile(t, t.TempDir(), "company.yaml", strings.NewReplacer(
-				"url: https://gitlab.example.com", `url: "${GITLAB_URL}"`,
-				"    enabled: true\n", "    enabled: true\n    token: \"${GITLAB_READ_TOKEN}\"\n",
-			).Replace(gitlabCompanyDoc))
+			vendor := newJiraStub(t)
 			var out, errs bytes.Buffer
-			err := runGitLabProvision(invocation{environ: tokenEnviron("ops-token")}, []string{company, "-dry-run",
-				"-config", config, "-api", node.server.URL,
-				"-public-url", "https://crewlet.example.com"}, &out, &errs)
+			err := runJiraProvision(invocation{environ: tokenEnviron("ops-token")},
+				[]string{jiraCompanyFile(t, vendor.URL), "-dry-run",
+					"-config", config, "-api", node.server.URL,
+					"-public-url", "https://crewlet.example.com"}, &out, &errs)
 			if err != nil {
-				t.Fatalf("gitlab provision -dry-run through a node: %v\n%s", err, errs.String())
+				t.Fatalf("jira provision -dry-run through a node: %v\n%s", err, errs.String())
 			}
-			if !strings.Contains(out.String(), "reused — the configured one already resolves") {
-				t.Errorf("the stored signing key did not reach the plan, which mints over it:\n%s",
-					out.String())
+			if got := vendor.bearers(); !slices.Equal(got, []string{"v-JIRA_ORG_TOKEN"}) {
+				t.Errorf("Jira was asked with %q, want the node's stored token:\n%s",
+					got, out.String())
 			}
 			asked, gets := node.batches()
-			if want := []string{"GITLAB_SIGNING_SECRET", "GITLAB_URL"}; len(asked) != 1 ||
+			if want := []string{"JIRA_ORG_TOKEN", "JIRA_WEBHOOK_SECRET"}; len(asked) != 1 ||
 				!slices.Equal(asked[0], want) || len(gets) != 0 {
 				t.Errorf("asked %v and %v, want one batch of the two fields the command reads, %v",
 					asked, gets, want)
@@ -870,7 +820,7 @@ func TestAGitLabProvisionThroughANodeRevealsOnlyItsOwnFields(t *testing.T) {
 
 // A NAMED NODE IS READ WHETHER OR NOT A TIER A IS HERE. A command run against
 // a node from a machine that is not one has no Tier A at its default path,
-// and used to resolve from the environment alone, so a GitLab provision run
+// and used to resolve from the environment alone, so a provisioning run
 // from a workstation with -api read the signing key as unset and minted a new
 // one over the hook's.
 func TestANamedNodeIsReadWithNoTierAHere(t *testing.T) {
@@ -879,11 +829,11 @@ func TestANamedNodeIsReadWithNoTierAHere(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "crewlet.yaml")
 	var notes bytes.Buffer
 	env, companySecrets, err := resolveWith(t, tokenEnviron("ops-token"), missing,
-		node.server.URL, []string{"GITLAB_SIGNING_SECRET"}, &notes)
+		node.server.URL, []string{"JIRA_WEBHOOK_SECRET"}, &notes)
 	if err != nil {
 		t.Fatalf("a named node with no Tier A here: %v", err)
 	}
-	if got := env.Lookup("GITLAB_SIGNING_SECRET"); got != "v-GITLAB_SIGNING_SECRET" {
+	if got := env.Lookup("JIRA_WEBHOOK_SECRET"); got != "v-JIRA_WEBHOOK_SECRET" {
 		t.Errorf("the signing key resolved to %q, not the named node's", got)
 	}
 	if companySecrets.boot != nil || strings.Contains(notes.String(), "environment only") {
@@ -910,7 +860,7 @@ func TestAStoppedNodeReadsWhatTheFleetHolds(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load Tier A: %v", err)
 	}
-	const key = "whsec_c3RvcmVkLXNpZ25pbmcta2V5LW9mLTMyLWJ5dGVzIQ=="
+	const key = "the-stored-webhook-secret"
 	onTheFleet, err := engine.OpenFleetStore(t.Context(), boot)
 	if err != nil {
 		t.Fatalf("open the fleet's store as a node does: %v", err)
@@ -920,7 +870,7 @@ func TestAStoppedNodeReadsWhatTheFleetHolds(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := fleetsecrets.New(onTheFleet.Fleet, cipher).Set(t.Context(),
-		"GITLAB_SIGNING_SECRET", key, secrets.Author{Name: "token:ops", Kind: "operator"},
+		"JIRA_WEBHOOK_SECRET", key, secrets.Author{Name: "token:ops", Kind: "operator"},
 		secrets.SourceAPI, time.Now()); err != nil {
 		t.Fatalf("store the key on the fleet: %v", err)
 	}
@@ -931,17 +881,17 @@ func TestAStoppedNodeReadsWhatTheFleetHolds(t *testing.T) {
 	if err := flags.Parse([]string{"-secret-store", "-config", cfg}); err != nil {
 		t.Fatal(err)
 	}
-	companySecrets, err := openCompanyStore(noEnviron, sinks.store, "crewlet gitlab provision")
+	companySecrets, err := openCompanyStore(noEnviron, sinks.store, "crewlet jira provision")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer companySecrets.Close()
-	env, err := companySecrets.resolver(t.Context(), []string{"GITLAB_SIGNING_SECRET"},
+	env, err := companySecrets.resolver(t.Context(), []string{"JIRA_WEBHOOK_SECRET"},
 		&bytes.Buffer{})
 	if err != nil {
 		t.Fatalf("resolve on a stopped node: %v", err)
 	}
-	if got := env.Value("${GITLAB_SIGNING_SECRET}"); got != key {
+	if got := env.Value("${JIRA_WEBHOOK_SECRET}"); got != key {
 		t.Errorf("the resolver read the fleet's signing key as %q", got)
 	}
 
@@ -949,7 +899,7 @@ func TestAStoppedNodeReadsWhatTheFleetHolds(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open the -secret-store sink beside the resolver: %v", err)
 	}
-	held, ok, err := sink.Value(t.Context(), "GITLAB_SIGNING_SECRET")
+	held, ok, err := sink.Value(t.Context(), "JIRA_WEBHOOK_SECRET")
 	if err != nil || !ok || held != key {
 		t.Errorf("the sink read the fleet's key as %q (held %v, err %v): a "+
 			"provisioner asking it would mint over a working one", held, ok, err)
@@ -1140,7 +1090,7 @@ func TestEveryCommandThatReadsTheCompanyTakesAPI(t *testing.T) {
 	t.Parallel()
 	for _, command := range [][]string{
 		{"confluence", "import"}, {"confluence", "resync"}, {"confluence", "provision"},
-		{"github", "provision"}, {"jira", "provision"}, {"gitlab", "provision"},
+		{"jira", "provision"},
 		{"llm", "list"},
 	} {
 		var out, errs bytes.Buffer

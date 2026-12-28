@@ -272,7 +272,7 @@ func (s *suite) runBatch(t *testing.T) {
 				mu.Unlock()
 				j.record("came round")
 				return queue.Ack()
-			}, queue.NewBatchOptions(handBackLinger.Seconds(), 20))
+			}, queue.NewBatchOptions(lingerFor.Seconds(), 20))
 
 		publish(ctx, t, q, topic, older)
 		j.awaitLabels(t, "the first message to be handed back", "handed back")
@@ -291,8 +291,7 @@ func (s *suite) runBatch(t *testing.T) {
 			t.Fatalf("the first handler call after the hand-back carried %v, want both "+
 				"messages: they were both in the mailbox before the attachment could "+
 				"fetch again, so either the drain left behind mail the broker already "+
-				"held, or the broker took longer than handBackLinger (%s) to take back "+
-				"a message it had already been sent", carried, handBackLinger)
+				"held, or it fetched before the broker had taken the message back", carried)
 		}
 		if unstated {
 			t.Fatalf("the partition carried %v without a count for each message: a "+
@@ -413,7 +412,7 @@ func (s *suite) runBatch(t *testing.T) {
 					// was returned. On the twin the order is the return's
 					// place in the mailbox; on JetStream the spacing's,
 					// pinned in internal/queue/jetstream by
-					// TestAPassedPartitionIsSpacedByEachMessagesDeliveries.
+					// TestAPassedPartitionIsSpacedOnce.
 					// Recorded rather than fataled: not the test goroutine.
 					if err := q.Publish(hctx, "t", newConvEvent("c", "c3")); err != nil {
 						attempts.record("publish failed: " + err.Error())
@@ -795,7 +794,6 @@ func (s *suite) runBatch(t *testing.T) {
 		// (queue.OrderForDispatch), so the message goes back by DEFERRAL:
 		// returned at once on every backend, it quiesces the attachment
 		// until the case resumes it with both fresh events in the mailbox.
-		// The window bounds only the broker TAKING the return (handBackLinger).
 		quiescing := s.needQuiescing(t)
 		q := s.start(ctx, t)
 		const topic, group, conv = "t.rejoin", "g", "c1"
@@ -828,7 +826,7 @@ func (s *suite) runBatch(t *testing.T) {
 				}
 				first.record(strings.Join(labelsOf(evs), ","))
 				return queue.Defer(queue.DeferSeatMoved, "hand it back while its conversation moves on")
-			}, queue.NewBatchOptions(handBackLinger.Seconds(), 20))
+			}, queue.NewBatchOptions(lingerFor.Seconds(), 20))
 
 		publish(ctx, t, q, topic, returned)
 		first.awaitLabels(t, "the first delivery to be handed back", "returned")
@@ -851,8 +849,7 @@ func (s *suite) runBatch(t *testing.T) {
 				"%v: the handed-back event and the two that arrived while it was in "+
 				"flight were all in the mailbox before the attachment could fetch "+
 				"again, so either the drain left behind mail the broker already held, "+
-				"or the broker took longer than handBackLinger (%s) to take back a "+
-				"message it had already been sent", got, want, handBackLinger)
+				"or it fetched before the broker had taken the message back", got, want)
 		default:
 			t.Fatalf("the conversation came round as %v, want %v: a partition is ordered "+
 				"by event timestamp, and the handed-back event belongs between the two "+
@@ -1039,95 +1036,132 @@ func (s *suite) runBatch(t *testing.T) {
 		// partition that stopped it (the cases above leave the charge
 		// unasserted). JetStream FETCHES a drain, so its counter has moved on
 		// every message before the loop stops, and the remainder goes back
-		// through the failure budget check. The twin spliced undispatched
-		// partitions back untouched, so a message on a seat whose drains
-		// keep stopping rode round for ever on a counter that never moved.
-		// queue.DeliveriesLeft states one rule; this certifies it, not
-		// either mechanism.
+		// through the failure budget check. BUT NOTHING UNDER A HOLD, over
+		// which the rest waits with the consumer that took it: the seat is
+		// still its own, and a hold must not spend a message's last delivery.
+		// queue.DeliveriesLeft states the rule; this certifies it.
 		//
-		// A HOLD, NOT A DEFERRAL: ResumeTopic clears it in place, so the
-		// held-back partition returns to a handler that can read its count.
+		// Both stops are cleared in place (Unquiesce, ResumeTopic), so the
+		// partition returns to a handler that can read its count.
 		newQueueWithAttempts := s.needAttempts(t)
-		const attempts = 5
-		q := s.startQueue(ctx, t, newQueueWithAttempts(t, attempts))
+		hold := func(ctx context.Context, t *testing.T, q queue.EventQueue, topic, group string) {
+			if err := q.PauseTopic(ctx, topic, group, attachmentOf(ctx, t, q, topic, group), "queuetest-charged"); err != nil {
+				t.Errorf("PauseTopic: %v", err)
+			}
+		}
+		resume := func(ctx context.Context, t *testing.T, q queue.EventQueue, topic, group string) {
+			if err := q.ResumeTopic(ctx, topic, group, attachmentOf(ctx, t, q, topic, group), "queuetest-charged"); err != nil {
+				t.Errorf("ResumeTopic: %v", err)
+			}
+		}
+		for name, tc := range map[string]struct {
+			stop, lift func(ctx context.Context, t *testing.T, q queue.EventQueue, topic, group string)
+			// answer is the stopping turn's, an ack where unset, and again what
+			// is handled after it.
+			answer queue.Result
+			again  []string
+			cost   int
+		}{
+			"a_quiesce": {cost: 1, again: []string{"b"},
+				stop: func(ctx context.Context, t *testing.T, q queue.EventQueue, topic, group string) {
+					if _, err := q.Quiesce(ctx, topic, group); err != nil {
+						t.Errorf("Quiesce: %v", err)
+					}
+				},
+				lift: func(ctx context.Context, t *testing.T, q queue.EventQueue, topic, group string) {
+					if _, err := q.Unquiesce(ctx, topic, group); err != nil {
+						t.Errorf("Unquiesce: %v", err)
+					}
+				}},
+			"a_hold": {cost: 0, again: []string{"b"}, stop: hold, lift: resume},
+			// As a turn that parks its seat does. Its own message comes back
+			// first, a deferral's place, and it alone has spent a delivery.
+			// Mutation: hand the rest back where the consumer is quiesced under
+			// its hold too, and it costs one.
+			"a_deferral_under_a_hold": {cost: 0, again: []string{"a", "b"}, stop: hold,
+				answer: queue.Defer(queue.DeferParked, "parked"),
+				lift: func(ctx context.Context, t *testing.T, q queue.EventQueue, topic, group string) {
+					// THE RENEW COMES FIRST, the hold still on, as a parked seat's
+					// does.
+					if _, err := q.Unquiesce(ctx, topic, group); err != nil {
+						t.Errorf("Unquiesce: %v", err)
+					}
+					s.awaitParked(ctx, t, q, topic, group)
+					resume(ctx, t, q, topic, group)
+				}},
+		} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				const attempts = 5
+				q := s.startQueue(ctx, t, newQueueWithAttempts(t, attempts))
 
-		const topic, group = "topic.charged", "grp"
-		fill := holdForOneBatch(ctx, t, q, topic, group)
-		var (
-			mu     sync.Mutex
-			first  = map[string]int{}
-			parked bool
-		)
-		j := newJournal()
-		subscribeBatch(ctx, t, q, topic, group,
-			func(hctx context.Context, evs []*events.Event) queue.Result {
-				conv := firstConv(t, evs)
-				left, known := queue.DeliveriesLeft(hctx)
+				const topic, group = "topic.charged", "grp"
+				fill := holdForOneBatch(ctx, t, q, topic, group)
+				var (
+					mu      sync.Mutex
+					first   = map[string]int{}
+					stopped bool
+				)
+				j := newJournal()
+				subscribeBatch(ctx, t, q, topic, group,
+					func(hctx context.Context, evs []*events.Event) queue.Result {
+						conv := firstConv(t, evs)
+						left, known := queue.DeliveriesLeft(hctx)
+
+						mu.Lock()
+						if _, seen := first[conv]; !seen && known {
+							first[conv] = left
+						}
+						stop := !stopped
+						stopped = true
+						mu.Unlock()
+
+						if stop {
+							// While the REST of this batch still waits to run,
+							// so the second partition was drained and is not
+							// dispatched: the state this case is about.
+							tc.stop(hctx, t, q, topic, group)
+						}
+						j.record(conv)
+						if stop && tc.answer.Outcome != queue.OutcomeAck {
+							return tc.answer
+						}
+						return queue.Ack()
+					}, queue.NewBatchOptions(lingerFor.Seconds(), 20))
+
+				fill("a", "b")
+				j.awaitLabels(t, "only the first partition to be handled", "a")
+				j.staysAt(ctx, t, 1, "the stop did not stop the batch")
+
+				tc.lift(ctx, t, q, topic, group)
+				j.awaitLabels(t, "the other partition to come back", append([]string{"a"}, tc.again...)...)
 
 				mu.Lock()
-				if _, seen := first[conv]; !seen && known {
-					first[conv] = left
+				defer mu.Unlock()
+				fresh, freshOK := first["a"]
+				returned, returnedOK := first["b"]
+				if !freshOK || !returnedOK {
+					t.Fatalf("the handler read %v, want a headroom for each partition: "+
+						"a backend that states nothing cannot be asked what a hand-back "+
+						"cost", first)
 				}
-				park := !parked
-				parked = true
-				mu.Unlock()
-
-				if park {
-					// The seat parks while the REST of this batch is
-					// still waiting to run, so the second partition
-					// goes back having been drained and never
-					// dispatched — the state this case is about.
-					if err := q.PauseTopic(hctx, topic, group, attachmentOf(hctx, t, q, topic, group), "queuetest-charged"); err != nil {
-						t.Errorf("PauseTopic: %v", err)
-					}
+				// The precondition is asserted, not presumed: comparing two
+				// DIFFERENT messages presumes the same delivery count on entry, and
+				// an early delivery of the stopping partition (what holdForOneBatch
+				// prevents) skews the comparison though the charge was right.
+				if fresh != attempts-1 {
+					t.Fatalf("the partition that stopped the drain reported %d deliveries "+
+						"left of %d attempts, want %d: it is dispatched on its FIRST "+
+						"delivery, so anything lower means it had already been delivered "+
+						"and handed back before this batch. See holdForOneBatch.",
+						fresh, attempts, attempts-1)
 				}
-				j.record(conv)
-				return queue.Ack()
-			}, queue.NewBatchOptions(lingerFor.Seconds(), 20))
-
-		fill("a", "b")
-		j.awaitLabels(t, "only the first partition to be handled", "a")
-		j.staysAt(ctx, t, 1, "the hold did not stop the batch")
-
-		if err := q.ResumeTopic(ctx, topic, group, attachmentOf(ctx, t, q, topic, group), "queuetest-charged"); err != nil {
-			t.Fatalf("ResumeTopic: %v", err)
-		}
-		j.awaitLabels(t, "the held-back partition to come back", "a", "b")
-
-		mu.Lock()
-		defer mu.Unlock()
-		fresh, freshOK := first["a"]
-		handed, handedOK := first["b"]
-		if !freshOK || !handedOK {
-			t.Fatalf("the handler read %v, want a headroom for each partition: "+
-				"a backend that states nothing cannot be asked what a hand-back "+
-				"cost", first)
-		}
-		// The precondition is asserted, not presumed: comparing two
-		// DIFFERENT messages presumes the same delivery count on entry, and
-		// an early delivery of the stopping partition (what holdForOneBatch
-		// prevents) makes the readings EQUAL though the charge was right.
-		// So it reads a full budget less one (delivered once, the fill held
-		// everything back) and the handed-back one exactly one less (ONE
-		// delivery, not two). Each failure names its half.
-		if fresh != attempts-1 {
-			t.Fatalf("the partition that stopped the drain reported %d deliveries "+
-				"left of %d attempts, want %d: it is dispatched on its FIRST "+
-				"delivery, so anything lower means it had already been delivered "+
-				"and handed back before this batch — a fill that did not hold "+
-				"everything back, not a charge this case can read. See "+
-				"holdForOneBatch.", fresh, attempts, attempts-1)
-		}
-		if handed != fresh-1 {
-			t.Errorf("the partition handed back undispatched reported %d deliveries "+
-				"left and the one that stopped the drain %d, want exactly one "+
-				"less: a drain the consumer stopped is handed back, and every "+
-				"hand-back spends one delivery — the partition that stopped it is "+
-				"charged, so the rest of it is neither free nor charged twice. (At "+
-				"%d it was free, which is also what a backend that split the fill "+
-				"into separate batches reports: there was then no undispatched "+
-				"remainder to charge and this case never ran the loop it is named "+
-				"for. See holdForOneBatch.)", handed, fresh, fresh)
+				if returned != fresh-tc.cost {
+					t.Errorf("the undispatched partition reported %d deliveries left and the "+
+						"one that stopped the drain %d, want %d fewer: a hand-back spends one "+
+						"delivery, and a hold none", returned, fresh, tc.cost)
+				}
+			})
 		}
 	})
 

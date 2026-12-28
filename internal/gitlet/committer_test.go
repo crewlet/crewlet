@@ -206,14 +206,22 @@ func requireOK(t *testing.T, a answer) {
 		t.Fatalf("Propose: %v", a.err)
 	}
 	if a.res.Outcome != statelog.OutcomeApplied || a.res.Position.IsZero() {
-		t.Fatalf("outcome %q at %v, want applied at a position", a.res.Outcome, a.res.Position)
+		why := "no command refused"
+		if i := slices.IndexFunc(a.res.Answer.Commands, refusedCommand); i >= 0 {
+			c := a.res.Answer.Commands[i]
+			why = fmt.Sprintf("%s is %s %s (%q)", c.Ref, c.Result, c.Reason, c.Detail)
+		}
+		t.Fatalf("outcome %q at %v, want applied at a position: %s", a.res.Outcome, a.res.Position, why)
 	}
 	for _, c := range a.res.Answer.Commands {
-		if c.Result != gitlet.ResultOK {
+		if refusedCommand(c) {
 			t.Fatalf("%s is %s %s (%q), want ok", c.Ref, c.Result, c.Reason, c.Detail)
 		}
 	}
 }
+
+// refusedCommand reports whether c was answered anything but ok.
+func refusedCommand(c gitlet.Command) bool { return c.Result != gitlet.ResultOK }
 
 // requireOnePlacement fails t unless a whole-push refusal's sentence is in
 // ONE placement whichever path formed it: on the answer, and on every command

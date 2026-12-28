@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -136,6 +137,10 @@ type qwenLifecycleWire struct {
 	ExecutionID json.RawMessage `json:"executionId"`
 	Phase       json.RawMessage `json:"phase"`
 	Outcome     json.RawMessage `json:"outcome"`
+	// SubagentID is the agent that asked, none for the main agent, and PromptID
+	// the prompt it asked for.
+	SubagentID json.RawMessage `json:"subagentId"`
+	PromptID   json.RawMessage `json:"promptId"`
 }
 
 // qwenTaskWire is the background task a notice of Qwen Code's own is about: what
@@ -201,10 +206,11 @@ func qwenTaskOf(task, call string) bool {
 // transcript, read whole or followed ([Decoder]).
 //
 // THE ANSWER IS THE LAST REPLY'S TEXT: the message chunks since the last call
-// or note. A thought is never the answer nor in the transcript, as Claude
-// Code's thinking is not. A subagent's update (`_meta.parentToolCallId`) is
-// passed over but for its request, which the run's count and spend take: a
-// subagent the run starts with the agent tool ([qwenDenied]) is the run's.
+// or note, less a reply the chat file shows started over (qwenagain.go). A
+// thought is never the answer nor in the transcript, as Claude Code's thinking
+// is not. A subagent's update (`_meta.parentToolCallId`) is passed over but for
+// its request, which the run's count and spend take: a subagent the run starts
+// with the agent tool ([qwenDenied]) is the run's.
 type qwenEvents struct {
 	undecidedLines
 	subagentLedger
@@ -222,6 +228,13 @@ type qwenEvents struct {
 	said    strings.Builder
 	answer  strings.Builder
 	dropped int
+	// replies is where in the answer each further request of the main agent's
+	// began, one whose reply was cut short and asked for again ([repliesAsked]);
+	// prompt is the prompt they answer, and from where its words began, so that
+	// what an earlier one said is never among them.
+	replies []int
+	prompt  string
+	from    int
 
 	calls peakMap[string, *qwenCall]
 	seq   int
@@ -249,17 +262,19 @@ type qwenEvents struct {
 	cut         string
 	engineEnded bool
 
-	session  string
-	window   int64
-	spend    runSpend
-	requests int
-	end      []byte
-	endSaid  bool
-	stop     string
-	briefed  string
-	errText  string
-	limit    []byte
-	sawLine  bool
+	// requests is the steps the stream shows, spawned those of them a subagent made.
+	requests, spawned int
+
+	session string
+	window  int64
+	spend   runSpend
+	end     []byte
+	endSaid bool
+	stop    string
+	briefed string
+	errText string
+	limit   []byte
+	sawLine bool
 
 	following bool
 }
@@ -339,6 +354,7 @@ func (d *qwenEvents) Line(line []byte) {
 			d.resetAnswer()
 			d.answer.WriteString(d.noted.answer)
 			d.dropped, d.noted = d.noted.dropped, nil
+			d.from = d.answer.Len()
 		}
 		d.notice = true
 		by := firstNonBlank(looseString(ev.By), "a hook Qwen Code did not name")
@@ -380,7 +396,7 @@ func (d *qwenEvents) update(raw json.RawMessage) {
 	// a subagent's update is its own thread, never the run's answer.
 	chunk := looseString(u.SessionUpdate) == "agent_message_chunk"
 	if chunk && wireObject(meta.Usage) {
-		d.countRequest(meta.Usage)
+		d.countRequest(meta.Usage, looseString(meta.ParentToolCallID) != "")
 	}
 	d.request(meta.Lifecycle)
 	if looseString(meta.ParentToolCallID) != "" {
@@ -501,6 +517,9 @@ func (d *qwenEvents) request(raw json.RawMessage) {
 	case id == "":
 	case looseString(l.Phase) == "started":
 		d.asked.put(id, struct{}{})
+		if looseString(l.SubagentID) == "" {
+			d.replyAsked(looseString(l.PromptID))
+		}
 	case looseString(l.Phase) == "ended" && looseString(l.Outcome) != "cancelled":
 		d.asked.take(id)
 		d.answered = d.answered || looseString(l.Outcome) == "success"
@@ -617,7 +636,7 @@ func (d *qwenEvents) commandEnded(id, status string) {
 // outputTokens is the reply's whole count, reasoning included (OpenAI's
 // completion_tokens; every request's totalTokens is its input and output
 // alone), so thoughtTokens is never added to it.
-func (d *qwenEvents) countRequest(raw json.RawMessage) {
+func (d *qwenEvents) countRequest(raw json.RawMessage, spawned bool) {
 	var u qwenUsageWire
 	if wireAlias(raw, &u) != nil {
 		return
@@ -627,11 +646,14 @@ func (d *qwenEvents) countRequest(raw json.RawMessage) {
 	d.spend.cacheRead += max(0, cached)
 	d.spend.output += max(0, int(looseInt(u.OutputTokens)))
 	d.requests++
+	if spawned {
+		d.spawned++
+	}
 }
 
 func (d *qwenEvents) resetAnswer() {
 	d.answer.Reset()
-	d.dropped = 0
+	d.dropped, d.replies, d.from = 0, nil, 0
 }
 
 // qwenNoted is the answer, and what of it lay past its bound, as a person's
@@ -639,6 +661,38 @@ func (d *qwenEvents) resetAnswer() {
 type qwenNoted struct {
 	answer  string
 	dropped int
+}
+
+// replyAsked notes a request of the main agent's for prompt. One that follows
+// words of the same prompt with no call or note between asks again for a reply
+// that was cut short, and what it says is a transcript entry of its own.
+func (d *qwenEvents) replyAsked(prompt string) {
+	d.flushSaid()
+	at := d.answer.Len()
+	if prompt != d.prompt {
+		d.prompt, d.replies, d.from = prompt, nil, at
+		return
+	}
+	if at > d.from {
+		d.replies = append(d.replies, at)
+	}
+}
+
+// askedReplies implements [repliesAsked]: none of an answer past its bound,
+// whose end is not held.
+func (d *qwenEvents) askedReplies() askedReplies {
+	if d.dropped > 0 {
+		return askedReplies{}
+	}
+	answer, from := d.answer.String(), d.from
+	out := askedReplies{before: answer[:from]}
+	for _, at := range append(slices.Clone(d.replies), len(answer)) {
+		if at > from {
+			out.parts = append(out.parts, answer[from:at])
+		}
+		from = at
+	}
+	return out
 }
 
 // keepAnswer adds chunk to the answer within [sandbox.MaxFileBytes], counting
@@ -686,12 +740,17 @@ func (d *qwenEvents) reportedWindow() int64 { return d.window }
 // Ended implements [Decoder]: the stream's end line.
 func (d *qwenEvents) Ended() bool { return d.endSaid }
 
-// Requests implements [Decoder]: the usage the driver writes for each request,
-// a subagent's included. Measured on 0.28.4 against a stand-in: 31 for 31, and
-// a 429 and a 500 it retried wrote none of their own; a compression's side
-// requests 1 of 2. THE TURN CAP'S COUNT is the larger of it and the run's chat
-// file's, which records both ([QwenCode.countedRecords]).
+// Requests implements [Decoder]: the usage the driver writes for each step, one
+// of a subagent the main agent waits for included. Measured against a stand-in:
+// 31 for 31 on 0.28.4, where a 429 and a 500 it retried wrote none of their own;
+// 17 of 22 on 0.31.1, the 5 of a subagent in the background left out, and none
+// for a compression, a recall or an extraction. The run's record shows those 5
+// ([QwenCode.agentRecord]).
 func (d *qwenEvents) Requests() int { return d.requests }
+
+// mainRequests implements [mainRequester]: a subagent's usage names the call
+// that started it.
+func (d *qwenEvents) mainRequests() int { return d.requests - d.spawned }
 
 // InFlight implements [Decoder]: none, as Qwen Code's own maxSessionTurns
 // stops before the next request (measured on 0.28.4: a cap of 3, 3 requests).

@@ -3,9 +3,8 @@
 //
 // # Why this exists before any third-party app sits on it
 //
-// Five integration packages already know how to bring their surface into line:
-// slack, jira, github, gitlab and (from this change) datadog.
-// What none of them had was a way to SAY WHERE THEY GOT TO. Each returned a
+// Three integration packages already know how to bring their surface into line:
+// slack, jira and confluence. What none of them had was a way to SAY WHERE THEY GOT TO. Each returned a
 // bag of its own nouns (Created, Rotated, Kept, Pending, Failed, Notes), each
 // was called once from its own CLI subcommand, and nothing anywhere turned
 // one of those bags into "this integration is waiting on you to install an
@@ -23,7 +22,7 @@
 //
 //   - The VOCABULARY a pass reports in: [Phase], [Actor], [Finding] and the
 //     [Report] they fold into. One vocabulary for every surface, because a
-//     founder asking "is my Slack working" and "is my GitLab working" is
+//     founder asking "is my Slack working" and "is my Jira working" is
 //     asking one question, and answering it in two third-party apps' words makes them
 //     compare two things that were never the same shape.
 //   - The CADENCE the next pass runs on ([Schedule]), which is derived from
@@ -51,7 +50,7 @@
 // it minutes later on whichever node holds the duty; without it the revision
 // that drops the block was recorded as the loop's own, not the person's who
 // forced the disconnect. A forced look at a held surface stays owed
-// ([Worker.visit]): an apply's sweep or a refresh that finds another writer
+// ([Worker.visit]): an apply's sweep that finds another writer
 // holding the lease records nothing and re-arms the look for the next tick,
 // because the ask was spent on the way there and dropping it left the surface
 // on its settled cadence.
@@ -66,7 +65,7 @@
 //
 // It cannot. The control plane this was ported from has a tenant who
 // disconnects an integration, and a loop that then removes the identities it
-// provisioned. An engine has no tenant: an operator who deletes the `gitlab:`
+// provisioned. An engine has no tenant: an operator who deletes the `atlassian:`
 // block from the company document has said what the engine should stop
 // talking to, NOT that fifteen service accounts and everything attributable
 // to them should be destroyed. So a removed block still makes this package
@@ -98,29 +97,6 @@ const (
 	KindSlack      Kind = "slack"
 	KindJira       Kind = "jira"
 	KindConfluence Kind = "confluence"
-	KindGitHub     Kind = "github"
-	KindGitLab     Kind = "gitlab"
-	KindDatadog    Kind = "datadog"
-
-	// KindCloudflare provisions one account API token per agent and, in this
-	// build, ingests nothing.
-	KindCloudflare Kind = "cloudflare"
-
-	// KindScaleway provisions one IAM application, policy and API key per
-	// agent and, in this build, ingests nothing.
-	KindScaleway Kind = "scaleway"
-
-	// KindExpo provisions one robot user per agent and, in this build,
-	// ingests nothing.
-	KindExpo Kind = "expo"
-
-	// KindDigitalOcean checks and keeps one personal access token per agent,
-	// which a person creates and pastes, and ingests nothing.
-	KindDigitalOcean Kind = "digitalocean"
-
-	// KindAWS provisions one IAM role per agent and, in this build, ingests
-	// nothing.
-	KindAWS Kind = "aws"
 
 	// KindGoogleCloud provisions one service account per agent and, in this
 	// build, ingests nothing.
@@ -133,10 +109,6 @@ const (
 	// KindMetaAds reaches the company's Meta ad accounts for the agents
 	// through the engine's own tools and ingests nothing.
 	KindMetaAds Kind = "meta_ads"
-
-	// KindAppStoreConnect reaches the company's App Store Connect teams for
-	// the agents through the engine's own tools and ingests nothing.
-	KindAppStoreConnect Kind = "app_store_connect"
 
 	// KindAppleAds reaches the company's Apple Ads organizations for the
 	// agents through the engine's own tools and ingests nothing.
@@ -179,13 +151,12 @@ const (
 )
 
 // Kinds is every surface this package knows, in the order an operator reads
-// them: chat first, then the tracker and its wiki, then the code hosts, then
+// them: chat first, then the tracker and its wiki, then
 // observability, the edge, app delivery, the cloud and servers. A stable order
 // so a status listing does not reshuffle between two reads of the same fleet.
 var Kinds = []Kind{
 	KindSlack, KindJira, KindConfluence,
-	KindGitHub, KindGitLab, KindDatadog, KindCloudflare, KindExpo, KindDigitalOcean,
-	KindScaleway, KindAWS, KindGoogleCloud, KindSSH, KindMetaAds, KindAppStoreConnect, KindAppleAds, KindAtlassian,
+	KindGoogleCloud, KindSSH, KindMetaAds, KindAppleAds, KindAtlassian,
 	KindGoogleAnalytics, KindAdMob, KindAdSense, KindGoogleAds, KindSearchConsole, KindGooglePlay,
 }
 
@@ -205,8 +176,7 @@ var ConvergeOrder = []Kind{
 	// THE ACCOUNTS FIRST, then the products that authenticate as them.
 	KindAtlassian, KindJira, KindConfluence,
 	KindSlack,
-	KindGitHub, KindGitLab, KindDatadog, KindCloudflare, KindExpo, KindDigitalOcean,
-	KindScaleway, KindAWS, KindGoogleCloud, KindSSH, KindMetaAds, KindAppStoreConnect, KindAppleAds, KindAdMob, KindAdSense,
+	KindGoogleCloud, KindSSH, KindMetaAds, KindAppleAds, KindAdMob, KindAdSense,
 	// THE GOOGLE GROWTH PRODUCTS AFTER GOOGLE CLOUD, whose company pass makes
 	// the growth identities they sign in as (internal/googleauth).
 	KindGoogleAnalytics, KindGoogleAds, KindSearchConsole, KindGooglePlay,
@@ -260,18 +230,14 @@ const (
 
 // Ingress reports who maintains this surface's inbound address.
 //
-// GitHub, GitLab, Jira, Confluence and Datadog expose an API for registering
-// their delivery address, which each pass uses. Slack's Request URL is a
+// Jira and Confluence expose an API for registering their delivery address, which
+// each pass uses. Slack's Request URL is a
 // settings-page field with no write API, so it holds whatever a person last
-// typed. Atlassian, Cloudflare and the other identity-only surfaces ingest
+// typed. Atlassian, Google Cloud and the other identity-only surfaces ingest
 // nothing, so none has an inbound address to go stale.
-//
-// DATADOG IS ENGINE-OWNED: its webhook definition is writable through the
-// organization credential pair the block carries for identities, which config
-// validation requires of an enabled block.
 func (k Kind) Ingress() Ingress {
 	switch k {
-	case KindGitHub, KindGitLab, KindJira, KindConfluence, KindDatadog:
+	case KindJira, KindConfluence:
 		return IngressEngine
 	case KindSlack:
 		return IngressOperator
@@ -286,12 +252,11 @@ func (k Kind) Ingress() Ingress {
 // address current, this one whether anything a surface sends is routed to a
 // seat, which is what "no parser turns deliveries into work" is judged on.
 // Atlassian only CREATES accounts (Jira and Confluence have their own webhook
-// and parser); Cloudflare, Expo, DigitalOcean, Scaleway, AWS, Google Cloud,
-// SSH and the growth products are likewise: credentials there are minted,
+// and parser); Google Cloud, SSH and the growth products are likewise: credentials there are minted,
 // pasted or issued, and nothing they send is routed to a seat.
 func (k Kind) Ingests() bool {
-	return k != KindAtlassian && k != KindCloudflare && k != KindExpo && k != KindDigitalOcean &&
-		k != KindScaleway && k != KindAWS && k != KindGoogleCloud && k != KindSSH && k != KindMetaAds &&
-		k != KindAppStoreConnect && k != KindAppleAds && k != KindGoogleAnalytics && k != KindAdMob &&
+	return k != KindAtlassian &&
+		k != KindGoogleCloud && k != KindSSH && k != KindMetaAds &&
+		k != KindAppleAds && k != KindGoogleAnalytics && k != KindAdMob &&
 		k != KindAdSense && k != KindGoogleAds && k != KindSearchConsole && k != KindGooglePlay
 }

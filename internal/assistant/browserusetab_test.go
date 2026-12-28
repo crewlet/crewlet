@@ -117,7 +117,7 @@ func TestAnAllowedPageInFrontBindsTheRestOfTheTurn(t *testing.T) {
 	after := resumeBrowser(t, f, accepted.TurnID, wire.ProposalApplied,
 		&wire.BrowserReport{ScopeID: &allowed, Site: "Docs.Example.com", TabID: &tab}, nil)
 	if answer, _ := lastToolAnswer(f, "u1"); !strings.Contains(answer.Content,
-		"work in the page they have open on Docs.Example.com, in that very tab, which is theirs") {
+		"work in the page they have open on Docs.Example.com: read it before anything else") {
 		t.Errorf("the model was told %q, want the person's page allowed", answer.Content)
 	}
 	if !slices.ContainsFunc(after, func(fr wire.Frame) bool {

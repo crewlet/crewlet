@@ -369,35 +369,3 @@ func removeBeneath(root *os.Root, home, name string) error {
 	}
 	return removeTree(root, filepath.Join(home, name))
 }
-
-// removeTree removes name and all beneath it through root, opening each
-// directory without write permission for its removal; one already gone is no
-// error. A link is removed, never followed.
-func removeTree(root *os.Root, name string) error {
-	info, err := root.Lstat(name)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return nil
-	case err != nil:
-		return err
-	case !info.IsDir():
-		return root.Remove(name)
-	}
-	if err = root.Chmod(name, 0o700); err != nil {
-		return err
-	}
-	dir, err := root.Open(name)
-	if err != nil {
-		return err
-	}
-	entries, err := dir.ReadDir(-1)
-	if err = errors.Join(err, dir.Close()); err != nil {
-		return err
-	}
-	for _, e := range entries {
-		if err = removeTree(root, filepath.Join(name, e.Name())); err != nil {
-			return err
-		}
-	}
-	return root.Remove(name)
-}

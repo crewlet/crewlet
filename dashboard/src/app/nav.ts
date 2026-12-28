@@ -1638,6 +1638,7 @@ export const RESERVED_SEGMENTS: string[] = [
   "secrets",
   "limits",
   "nodes",
+  "settings",
   "config",
   "revisions",
   "backups",

@@ -44,13 +44,8 @@ func runCodexHold(ctx context.Context, f flags, _ io.Reader, stdout, stderr io.W
 	if err != nil {
 		return fail(exitUsage, err)
 	}
-	src := newHoldSource()
 	if f.working {
-		beat, cancel := context.WithCancel(ctx)
-		defer cancel()
-		go whileParent(beat, cancel, os.Getppid, h.pace.waitMost)
-		src.set(&holdReport{Work: []heldWork{}, Said: f.said, Working: true})
-		_, _ = h.hold(beat, src, false, nil)
+		beatWorking(ctx, h, f.said)
 		return exitDone
 	}
 	thread, err := readThread(f.threadFile)
@@ -80,6 +75,7 @@ func runCodexHold(ctx context.Context, f flags, _ io.Reader, stdout, stderr io.W
 	}
 	looks, stop := context.WithCancel(ctx)
 	defer stop()
+	src := newHoldSource()
 	go watchCodex(looks, a, thread, f.said, src, h.pace)
 	word, err := h.hold(ctx, src, true, nil)
 	if err != nil {
@@ -89,6 +85,17 @@ func runCodexHold(ctx context.Context, f flags, _ io.Reader, stdout, stderr io.W
 		return fail(exitError, err)
 	}
 	return exitDone
+}
+
+// beatWorking says each beat that the run's agent has a turn, its last note said,
+// till ctx ends or the script that started this process is gone.
+func beatWorking(ctx context.Context, h *holder, said int) {
+	beat, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go whileParent(beat, cancel, os.Getppid, h.pace.waitMost)
+	src := newHoldSource()
+	src.set(&holdReport{Work: []heldWork{}, Said: said, Working: true})
+	_, _ = h.hold(beat, src, false, nil)
 }
 
 // whileParent ends ctx (cancel) once the process that started this one is
@@ -178,9 +185,8 @@ func codexWork(ctx context.Context, a *appServer, thread string) ([]heldWork, er
 
 // codexStepsLeft is what the run on thread has left under its cap, -limit:
 // read as a report at rest goes out, since it reads the run's rollout. THE
-// SAME COUNT THE SCRIPT STOPS ITS TURNS BY, which on Codex is still its
-// requests: the responses stated, or the turns, each at least one request,
-// where that is more.
+// SAME COUNT THE SCRIPT STOPS ITS TURNS BY: the run's steps, or the turns, each
+// at least one step, where that is more.
 func codexStepsLeft(ctx context.Context, a *appServer, thread string, f flags) (*int, error) {
 	threads, err := loadedThreads(ctx, a)
 	if err != nil {
@@ -196,7 +202,7 @@ func codexStepsLeft(ctx context.Context, a *appServer, thread string, f flags) (
 	if err != nil {
 		return nil, err
 	}
-	return new(max(f.limit-max(s.responses(), f.turns), 0)), nil
+	return new(max(f.limit-max(s.steps(), f.turns), 0)), nil
 }
 
 // backgroundTerminals is the commands thread left running, page by page.

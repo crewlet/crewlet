@@ -63,7 +63,7 @@ func TestOnlyTheLeadFallbackIsToldWhyItWasRouted(t *testing.T) {
 	t.Parallel()
 	lead := (jira.Prompt{}).Build(inbound(jira.ViaLeadFallback, "jira:issue_created", nil), nil)
 	if !strings.Contains(lead, "## Why you received this") ||
-		!strings.Contains(lead, "**Delegate**") {
+		!strings.Contains(lead, "**Delegate:**") {
 		t.Fatalf("the lead is not told what to decide:\n%s", lead)
 	}
 	if !strings.Contains(lead, "**ENG** Jira project") {
@@ -104,7 +104,7 @@ func TestTheHandlingBlockFitsTheRouting(t *testing.T) {
 	} {
 		n := inbound(tc.via, "jira:issue_updated", nil)
 		got := (jira.Prompt{}).Build(n, nil)
-		if !strings.Contains(got, "## How to handle this") {
+		if !strings.Contains(got, "If you take the issue on") {
 			t.Fatalf("%q renders no handling block, so the case asserts nothing:\n%s", tc.via, got)
 		}
 		if tc.stayOut == (jira.Prompt{}).Addressed(n) {
@@ -128,7 +128,7 @@ func TestTheHandlingBlockFitsTheRouting(t *testing.T) {
 func TestADeletedIssueIsToldToStop(t *testing.T) {
 	t.Parallel()
 	got := (jira.Prompt{}).Build(inbound(jira.ViaAssignee, "jira:issue_deleted", nil), nil)
-	if !strings.Contains(got, "stop any in-flight work") {
+	if !strings.Contains(got, "Stop any work on it still under way") {
 		t.Fatalf("a deleted issue did not say stop:\n%s", got)
 	}
 	if strings.Contains(got, "move the issue to an active status") {
@@ -141,11 +141,11 @@ func TestADeletedIssueIsToldToStop(t *testing.T) {
 func TestTheFetchBlockNamesAnIssue(t *testing.T) {
 	t.Parallel()
 	with := inbound(jira.ViaAssignee, "jira:issue_updated", nil)
-	if !strings.Contains((jira.Prompt{}).Build(with, nil), "## Get full context") {
+	if !strings.Contains((jira.Prompt{}).Build(with, nil), "with your Jira tools before deciding") {
 		t.Error("an event naming an issue is a pointer with no pointer block")
 	}
 	without := inbound(jira.ViaAssignee, "jira:issue_updated", map[string]string{"issue_key": ""})
-	if strings.Contains((jira.Prompt{}).Build(without, nil), "## Get full context") {
+	if strings.Contains((jira.Prompt{}).Build(without, nil), "with your Jira tools before deciding") {
 		t.Error("an event naming no issue was sent looking for one")
 	}
 }

@@ -75,8 +75,14 @@ func TestASeatThatStartsAdmittingTurnsSaysSo(t *testing.T) {
 	if err := n.OnAdmission(t.Context(), seat("ceo"), true); err != nil {
 		t.Fatalf("OnAdmission(true): %v", err)
 	}
+	within(t, "the seat to say it admits again", func() bool { return len(got()) > 1 })
+
+	// AND NOTHING FROM A RENEW THAT RESUMED NOTHING: every renew asks.
+	for range 3 {
+		n.Host().Heartbeat(t.Context())
+	}
 	if want := []string{"ceo:admitting", "ceo:admitting"}; !slices.Equal(got(), want) {
 		t.Fatalf("admitted = %v, want %v: losing admission says nothing, regaining it says "+
-			"the seat admits again", got(), want)
+			"the seat admits again, once", got(), want)
 	}
 }

@@ -258,7 +258,7 @@ func TestARedemptionsGrantsAreAnnouncedAsItsIssuers(t *testing.T) {
 		_, err := redeemer.Redeem(t.Context(), iamdomain.Redemption{
 			PersonID: person.String(), Stage: iam.StageActive,
 			Name: "Sam Joiner", Email: "sam@example.com", Login: "sam.joiner",
-			Password: aPassword(), Grants: []iam.Grant{iam.GrantWorklet},
+			Password: aPassword(person.String()), Grants: []iam.Grant{iam.GrantWorklet},
 			Seat: seat, Invitation: issued.ID, InvitationSecret: issued.Secret,
 			OpID: op, Reason: "redeemed an invitation",
 		})

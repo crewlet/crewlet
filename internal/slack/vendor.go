@@ -167,7 +167,7 @@ func (vendor) Open(ctx context.Context, in seataccess.OpenInput) (seataccess.Ses
 // them alone whatever the store happens to hold.
 func open(ctx context.Context, in seataccess.OpenInput, httpClient *http.Client) (*session, error) {
 	if in.Config == nil || in.Config.Integrations.Slack == nil ||
-		in.Config.SeatCredentialMode(string(integration.KindSlack), false) != config.SeatCredentialEngine ||
+		in.Config.SeatCredentialMode(string(integration.KindSlack)) != config.SeatCredentialEngine ||
 		!configTokenSealed(in) {
 		return nil, fmt.Errorf("slack: %w", integration.ErrNotConfigured)
 	}
@@ -557,7 +557,7 @@ func (s *session) awaitInstall(ctx context.Context, seat SeatApp) (seataccess.St
 	// seat, so the link has to carry a state this fleet sealed for this
 	// seat, minted when a person asks for it ([InstallLink]); a link drawn
 	// into a plan would be a bearer credential sitting in the ledger. The
-	// Agents tab's Install action mints it, as GitHub's Create does.
+	// Agents tab's Install action mints it.
 	return seataccess.StepResult{Waiting: &seataccess.Waiting{
 		Detail: "Approve " + seat.Handle + "'s app in the workspace with Install on " +
 			"the Agents tab. Slack issues its bot token only to an install a person approves",

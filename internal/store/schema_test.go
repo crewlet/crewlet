@@ -14,11 +14,13 @@ import (
 	"github.com/crewlet/crewlet/internal/atlasdomain"
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
+	"github.com/crewlet/crewlet/internal/store/storetest"
 	"github.com/crewlet/crewlet/internal/usage"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
@@ -48,6 +50,7 @@ func TestTheShippedSchemaAcceptsTheFrameworksOwnStatements(t *testing.T) {
 		accessdomain.Domain{},
 		atlasdomain.Domain{},
 		advisordomain.Domain{},
+		emaildomain.Domain{},
 	} {
 		t.Run(domain.Name(), func(t *testing.T) {
 			t.Parallel()
@@ -93,7 +96,7 @@ func TestAProjectCarriesItsActivationStamp(t *testing.T) {
 func TestEachDomainDeclaresExactlyTheTablesItShips(t *testing.T) {
 	t.Parallel()
 
-	shipped := tablesIn(t, store.EstateReplicated)
+	shipped := storetest.Tables(t, store.EstateReplicated)
 	for _, tc := range []struct {
 		prefix string
 		domain statelog.Domain
@@ -106,6 +109,7 @@ func TestEachDomainDeclaresExactlyTheTablesItShips(t *testing.T) {
 		{"access_", accessdomain.Domain{}},
 		{"atlas_", atlasdomain.Domain{}},
 		{"advisor_", advisordomain.Domain{}},
+		{"email_", emaildomain.Domain{}},
 	} {
 		t.Run(tc.domain.Name(), func(t *testing.T) {
 			t.Parallel()
@@ -184,10 +188,10 @@ func TestTheIamOpsLedgerCarriesTheFrameworksFiveColumns(t *testing.T) {
 // and the bucket every sweep seeks on), so it must ship in the migration that
 // creates the table.
 //
-// THREE ARRIVE IN MIGRATIONS OF THEIR OWN, defaulted: an invitation's `seat_id`
+// FOUR ARRIVE IN MIGRATIONS OF THEIR OWN, defaulted: an invitation's `seat_id`
 // (0042), recomputed by the identity applier's Rederive, never an UPDATE; a
-// person's `issuer_blind` (0219) and a session's `issuer_session` (0223), whose
-// default is every row's before a record could set one. Asserted so none goes.
+// person's `issuer_blind` (0219); and a session's `issuer_session` (0223) and
+// `issuer_check` (0264), empty until a record sets one. Asserted so none goes.
 func TestTheIamTablesShipTheColumnsAMigrationCannotAddLater(t *testing.T) {
 	t.Parallel()
 
@@ -196,7 +200,7 @@ func TestTheIamTablesShipTheColumnsAMigrationCannotAddLater(t *testing.T) {
 		"iam_people":             {"login", "email_blind", "seat_id", "issuer_blind", "bucket"},
 		"iam_credentials":        {"bucket"},
 		"iam_invites":            {"bucket", "seat_id"},
-		"iam_sessions":           {"bucket", "issuer_session"},
+		"iam_sessions":           {"bucket", "issuer_session", "issuer_check"},
 		"iam_revocation_epochs":  {"bucket"},
 		"iam_session_generation": {"generation"},
 		"iam_history":            {"class", "bucket"},

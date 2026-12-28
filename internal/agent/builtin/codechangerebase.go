@@ -36,9 +36,8 @@ var _ tools.SeatCallable = (*codeRebaseChange)(nil)
 func (t *codeRebaseChange) Name() string { return CodeRebaseChangeTool }
 
 func (t *codeRebaseChange) Description() string {
-	return "Rebase a change onto its target's tip: its commits replayed in order, each keeping its author, and " +
-		"its branch moved to them from the head you read (`expected_head`) by one forced push. The first commit " +
-		"that conflicts stops it with nothing changed; a change holding a merge commit is refused."
+	return "Rebase a change onto its target's tip and force-push its branch, each commit keeping its author. A " +
+		"conflict stops it with nothing changed, and a change holding a merge commit is refused."
 }
 
 func (t *codeRebaseChange) Parameters() map[string]any {
@@ -47,7 +46,7 @@ func (t *codeRebaseChange) Parameters() map[string]any {
 		"properties": map[string]any{
 			"repo":          changeRepoParam(),
 			"change":        changeParam(),
-			"expected_head": map[string]any{"type": "string", "description": "The change's head, as you read it."},
+			"expected_head": expectedHeadParam(),
 		},
 		"required": []string{"change", "expected_head"},
 	})

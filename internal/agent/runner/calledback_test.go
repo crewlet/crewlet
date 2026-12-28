@@ -26,8 +26,8 @@ func TestARunParkedOnItsOwnCallIsToldTheCallReturnedNeverAnAnswer(t *testing.T) 
 		Answer: "Your call to run_report returned.", Called: []types.CallReturned{{Tool: "run_report", Seq: 4}},
 		CallsReturned: true}
 	for name, said := range map[string]string{"continued": asked.Continuation(b), "reseeded": asked.Reseed(b)} {
-		for _, want := range []string{"called `run_report`", "still running", "do not make it again",
-			"no longer on the run's record"} {
+		for _, want := range []string{"called `run_report` and ended", "It ran once: don't make it again for this.",
+			"What it returned is no longer on record"} {
 			if !strings.Contains(said, want) {
 				t.Errorf("%s: the run is not told %q:\n%s", name, want, said)
 			}

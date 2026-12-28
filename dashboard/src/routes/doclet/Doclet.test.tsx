@@ -232,6 +232,19 @@ test("each hit marks what the engine matched in it, whatever form was typed", as
   await waitFor(() => expect(markedIn(".knowledge-preview")).toEqual(["deploy", "deploy"]));
 });
 
+// A WORD THE ENGINE MATCHED IS THAT WORD: "go", and not the start of "Google".
+// Mutations, each red: leave `whole` out of the title's marks, or the snippet's.
+test("a hit marks the word that matched, never the start of a longer one", async () => {
+  location.hash = "#/doclet?q=go";
+  mount({
+    ...ran,
+    hits: [hit("p-1", "Google and Go", "ENG", "We go live, Google or not", ["Go"])],
+  });
+  await waitFor(() => expect(document.querySelector(".knowledge-hit")).not.toBeNull());
+  expect(markedIn(".knowledge-hit-title")).toEqual(["Go"]);
+  expect(markedIn(".knowledge-hit-snippet")).toEqual(["go"]);
+});
+
 // AN ADDRESS IS ONE SEARCH, asked for its phrase alone, whatever else the
 // address carries, and with no question sent ahead of it.
 test("an address asks for its phrase once, and nothing before it", async () => {

@@ -230,8 +230,8 @@ func TestAnUnreadPauseDefersTheDelivery(t *testing.T) {
 	c := healthy()
 	c.PauseUnknown = true
 	got := inbox.Screen(c, []*events.Event{ev(t, "notification")})
-	if got.Action != inbox.ActionDefer || !got.NoteDeferred || got.Hold != "" {
-		t.Errorf("screening = %+v, want a noted defer that takes no hold", got)
+	if got.Action != inbox.ActionDefer || got.Hold != "" {
+		t.Errorf("screening = %+v, want a deferral that takes no hold", got)
 	}
 }
 
@@ -283,8 +283,8 @@ func TestAnOpenQuestionOffersTheDeliveryOnTheOrdinaryPath(t *testing.T) {
 // never-stopped consumer would fetch the copy at once, looping every message
 // for the length of the run. What reaches here raced the coordinator's sandbox
 // hold or found it refused: the hold is named so the dispatcher asks again, the
-// delivery is deferred to keep its place at the head, and the deferral is noted
-// so the next renew lifts the quiesce, leaving the hold as the one stop.
+// delivery is deferred to keep its place at the head, and the next renew lifts
+// the quiesce, leaving the hold as the one stop.
 //
 // AND NOTHING IS OFFERED, even with another of the seat's runs waiting for a
 // person: the answer is offered first when the run stops holding the seat.
@@ -294,8 +294,8 @@ func TestAHeldSeatHoldsAndDefersAndRepublishesNothing(t *testing.T) {
 	c.SeatHeldBySandbox = true
 	c.SandboxAwaitsAnswer = true
 	got := inbox.Screen(c, []*events.Event{ev(t, "notification")})
-	if got.Action != inbox.ActionHoldAndDefer || got.Hold != inbox.HoldSandbox || !got.NoteDeferred {
-		t.Fatalf("screening = %+v, want a noted hold-and-defer under the sandbox hold", got)
+	if got.Action != inbox.ActionHoldAndDefer || got.Hold != inbox.HoldSandbox {
+		t.Fatalf("screening = %+v, want a hold-and-defer under the sandbox hold", got)
 	}
 	if got.Result().Outcome != queue.OutcomeDefer {
 		t.Errorf("outcome = %v, want a deferral that keeps the delivery at the head", got.Result().Outcome)
@@ -331,13 +331,8 @@ func TestOnlyASeatWithADetachedRunOffersItsDelivery(t *testing.T) {
 	}
 }
 
-func TestEveryDeferRecordsThatTheConsumerStopped(t *testing.T) {
+func TestARefusalOfTheNodesOwnIsADeferralWithItsReason(t *testing.T) {
 	t.Parallel()
-	// Ownership freshness refuses inside an ordinary heartbeat window on a
-	// perfectly healthy node — nothing detaches, nothing changes hands, so
-	// nothing else would ever un-quiesce the consumer. Without the note the
-	// seat goes deaf for the life of the process the first time a batch
-	// lands in that window.
 	for name, c := range map[string]inbox.Conditions{
 		"not owned": {},
 		"shedding":  {Owned: true, TurnEngineReady: true},
@@ -346,29 +341,9 @@ func TestEveryDeferRecordsThatTheConsumerStopped(t *testing.T) {
 		if got.Action != inbox.ActionDefer {
 			t.Fatalf("%s: action = %s, want defer", name, got.Action)
 		}
-		if !got.NoteDeferred {
-			t.Errorf("%s: a defer did not record that the consumer stopped", name)
-		}
 		if got.Reason == "" {
 			t.Errorf("%s: a defer carried no reason", name)
 		}
-	}
-	// AND THE HELD SEAT'S DEFERRAL, for the same reason: its hold, not the
-	// quiesce, is what keeps the delivery waiting, and a quiesce nobody
-	// noted would outlast the hold — a seat whose run settled and whose
-	// inbox never resumed.
-	held := healthy()
-	held.SeatHeldBySandbox = true
-	if got := inbox.Screen(held, []*events.Event{ev(t, "notification")}); !got.NoteDeferred {
-		t.Error("a held seat's deferral did not record that the consumer stopped")
-	}
-	// A park is not a defer and must NOT quiesce: it acks once its requeue
-	// has landed, and the no-model park's pause belongs to the engine, which
-	// lifts it when a model arrives — not the seat host's to resume.
-	c := healthy()
-	c.TurnEngineReady = false
-	if got := inbox.Screen(c, []*events.Event{ev(t, "notification")}); got.NoteDeferred {
-		t.Error("a park asked the host to quiesce the consumer")
 	}
 }
 

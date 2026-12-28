@@ -96,6 +96,10 @@ type Writer struct {
 
 	// events announces what a landed record decided ([Events]).
 	events Events
+
+	// judge is asked of every record first ([Writer.Judged]), nil for a writer
+	// whose caller was admitted on this node.
+	judge func(context.Context, *sql.Tx) error
 }
 
 // Events is where this writer announces what a landed record DECIDED: the
@@ -252,11 +256,7 @@ func (w *Writer) For(p iam.Principal) *Writer {
 		return nil
 	}
 	actor := iam.ActorFor(p)
-	next := *w
-	next.Actor = actor.Name
-	next.ActorKind = p.Kind
-	next.OperatorID = actor.OperatorID
-	return &next
+	return w.by(Author{Name: actor.Name, Kind: p.Kind, OperatorID: actor.OperatorID})
 }
 
 // announce publishes one decided fact once its record is known to have landed.
@@ -279,7 +279,7 @@ func (w *Writer) announce(ctx context.Context, result statelog.Result, err error
 // ErrCollapsed reports a gesture whose operation LANDED but whose answer this
 // call cannot give: the answer (a bearer's counters, a token's grants) is
 // computed inside a decide, and the call was answered with a copy it cannot
-// prove its own ([statelog.Result.Collapsed]).
+// prove its own ([statelog.Result.Collapsed]), nor read back ([Writer.landedAs]).
 //
 // Unavailable, not unknown, since it did land: a caller handed another
 // decision's value would build a credential on it, and a bearer at an epoch its
@@ -287,6 +287,11 @@ func (w *Writer) announce(ctx context.Context, result statelog.Result, err error
 // copy is held by nobody and expires; a fresh operation mints another.
 var ErrCollapsed = fmt.Errorf("this change can't be confirmed. Send it again "+
 	"with a new key: %w", statelog.ErrUnavailable)
+
+// ErrEndedSince reports a credential a write added, whose repeat found it revoked,
+// ended or gone. IT IS AN [ErrCollapsed], which is what a node that doesn't know this
+// one reads: either way nothing is handed out, and a fresh operation makes another.
+var ErrEndedSince = fmt.Errorf("this credential was created and has ended since: %w", ErrCollapsed)
 
 // errNothingToPublish is what a decide returns when its snapshot shows the
 // write has nothing left to do, such as a conditional revocation whose epoch
@@ -596,6 +601,12 @@ func (w *Writer) request(ctx context.Context, rec *MutationRecord, opID string,
 		OpID:    opID,
 		Pattern: pattern,
 		Decide: func(tx *sql.Tx, stamp statelog.Stamp) (statelog.Decision, error) {
+			// BEFORE ANYTHING ELSE IS SAID OF THESE ROWS.
+			if w.judge != nil {
+				if err := w.judge(ctx, tx); err != nil {
+					return statelog.Decision{}, err
+				}
+			}
 			if err := removedPersonIn(ctx, tx, *rec); err != nil {
 				return statelog.Decision{}, err
 			}

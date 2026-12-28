@@ -35,8 +35,8 @@ var advisorReads = []modelpass.Question{
 	{Name: "advisor_report", Params: "{week}", About: "one week's report with its metrics", Words: "a weekly report"},
 	{Name: "seat_activity", Params: "{seat, days, previous}", About: "every seat's turns over the days: started, by outcome, tokens", Words: "seat activity"},
 	{Name: "tokens", Params: "{days, since, until, previous, seat}", About: "token spend by seat, model and day", Words: "token spend"},
-	{Name: "schedules", Params: "{}", About: "every schedule with its cadence and its last fires", Words: "the schedules"},
-	{Name: "schedule_runs", Params: "{scope_type, scope_id, name, limit}", About: "one schedule's runs and what each did", Words: "schedule runs"},
+	{Name: "schedules", Params: "{}", About: "every schedule with its cadence and its last fires; a row with count is that many skipped in a row since the time it names", Words: "the schedules"},
+	{Name: "schedule_runs", Params: "{scope_type, scope_id, name, limit}", About: "one schedule's runs and what each did; a row with count is that many skipped in a row since the time it names", Words: "schedule runs"},
 	{Name: "work_workload", Params: "{unit}", About: "who holds how much open work, by status", Words: "who holds open work"},
 	{Name: "work_flow", Params: "{bucket, points, project}", About: "the company's work over time: created, started, done", Words: "the flow of work"},
 	{Name: "work_items", Params: "{status_group: " + worklet.StatusGroupWords() + ", assignee: a seat's handle, type, limit, cursor}",
@@ -78,9 +78,10 @@ func (r advisorAsks) Answer(ctx context.Context, name string, params map[string]
 }
 
 // handedOver is answer as the Advisor's model is given it: without who signed a model or a
-// tool server in, the account it is signed in to, a sign-in under way, or what an agent's
-// held call would send. The engine's own tools and each agent's go too: no tool server is
-// told by them, and a large company's alone are past what one read takes.
+// tool server in, the account it is signed in to, a sign-in under way, what an agent's
+// held call would send, or who a program on a server runs as. The engine's own tools and
+// each agent's go too: no tool server is told by them, and a large company's alone are
+// past what one read takes.
 func handedOver(answer any) any {
 	switch a := answer.(type) {
 	case MCPStatusAnswer:
@@ -107,6 +108,12 @@ func handedOver(answer any) any {
 		return a
 	case ModelCheck:
 		a.By = ""
+		return a
+	case NodePrograms:
+		a.Programs.Programs = slices.Clone(a.Programs.Programs)
+		for i := range a.Programs.Programs {
+			a.Programs.Programs[i].User = ""
+		}
 		return a
 	}
 	return answer

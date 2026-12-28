@@ -12,6 +12,10 @@ func (p Paths) KimiHome() string { return p.Home + "/.kimi-code" }
 // profile is written under a name of its own ([kimiProfileName]).
 func (p Paths) KimiAgents() string { return p.KimiHome() + "/agents" }
 
+// KimiProfileLeased names the run's profile where [Paths.KimiAgents] is not known to
+// lie in the box's home ([kimiLeasedProfile]).
+func (p Paths) KimiProfileLeased() string { return p.WorkDir() + "/kimi-profile" + stagingRecord }
+
 // KimiMCPConfig is the home's MCP servers file, the first of the layers Kimi
 // merges: while a run's servers stand in it beside the home's own
 // ([kimiMCPOver]), the home's own file is held at [Paths.KimiHomeMCPConfig].
@@ -71,22 +75,13 @@ func (p Paths) KimiCheckouts() string { return p.WorkDir() + "/kimi-checkouts" }
 func (p Paths) KimiCheckoutLaunch() string { return p.WorkDir() + "/kimi-checkout-launch.json" }
 
 // KimiCheckoutSections is where checkout-launch writes the checkouts'
-// instructions, which the gate writes after the home's own into
-// [Paths.KimiHomeAgents].
+// instructions, which the driver adds to the run's profile.
 func (p Paths) KimiCheckoutSections() string { return p.WorkDir() + "/kimi-checkout-sections.md" }
 
 // KimiCheckoutSkillsCopied lists, a name a line, the checkouts' skills a run
 // copied into [Paths.KimiSkills], for its end, or the next run's gate, to
 // remove.
 func (p Paths) KimiCheckoutSkillsCopied() string { return p.WorkDir() + "/kimi-checkout-skills" }
-
-// KimiHomeAgents is the home's instruction file, which Kimi Code 2.7.2 loads
-// whole ahead of a project's: KIMI_CODE_HOME/AGENTS.md.
-func (p Paths) KimiHomeAgents() string { return p.KimiHome() + "/AGENTS.md" }
-
-// KimiHomeInstructions is the home's own [Paths.KimiHomeAgents], held beside
-// the run while the checkouts' sections stand after it.
-func (p Paths) KimiHomeInstructions() string { return p.WorkDir() + "/kimi-home-instructions.md" }
 
 // KimiSkills is the home's skills directory, the first of the user skill
 // roots Kimi Code 2.7.2 reads, which the checkouts' skills are copied into.

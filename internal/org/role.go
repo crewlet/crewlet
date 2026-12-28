@@ -3,6 +3,7 @@ package org
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -35,17 +36,17 @@ const (
 	KindHuman RoleKind = "human"
 )
 
-// Transport is an external surface a human seat can be reached on.
+// Transport is an external surface a human seat can be reached on: one of the
+// engine's own integrations below, or the name of a connection to an app
+// ([PeopleApp]).
 type Transport string
 
-// The transports a contact identity can name. Jira and Confluence are two
+// The transports a typed contact identity can name. Jira and Confluence are two
 // transports over one Atlassian account id.
 const (
 	TransportSlack      Transport = "slack"
 	TransportJira       Transport = "jira"
 	TransportConfluence Transport = "confluence"
-	TransportGitHub     Transport = "github"
-	TransportGitLab     Transport = "gitlab"
 )
 
 // ValidHandle reports whether s is a registry-safe seat handle: lowercase
@@ -88,35 +89,45 @@ type HumanContact struct {
 	// written, as the opaque id Atlassian issues.
 	AtlassianAccountID string `yaml:"atlassian_account_id,omitempty" json:"atlassian_account_id,omitempty"`
 
-	// GitHubLogin is a GitHub username — review requests and sender
-	// attribution. Literal values are lowercased: webhook parsers and
-	// agent-side identity resolution both lowercase logins, so a mixed-case
-	// value here would never match.
-	GitHubLogin string `yaml:"github_login,omitempty" json:"github_login,omitempty"`
+	// Accounts are the person's accounts at the company's connected apps, by the
+	// connection's name. One at a connection that is gone, or whose module says
+	// nothing of people or was not read, stands for nobody and is kept.
+	Accounts map[string]string `yaml:"accounts,omitempty" json:"accounts,omitempty" desc:"The person's accounts at connected apps, each under the connection's name in integrations: an app whose module says how it knows a person."`
 
-	// GitLabUsername is a GitLab username — assignment, review requests and
-	// sender attribution. Lowercased for the same reason as GitHubLogin.
-	GitLabUsername string `yaml:"gitlab_username,omitempty" json:"gitlab_username,omitempty"`
+	// apps is [Organization.PeopleApps], which [Organization.Normalize] hands every
+	// contact: what an account stands for is its app's to say.
+	apps map[string]PeopleApp
 }
 
-// contactField describes one identity field: what an operator writes, how
-// its literal values are normalised, and where the value lives.
+// PeopleApp is a connected app that a person can have an account at, as its module
+// says.
+type PeopleApp struct {
+	// Title is how people name the connection.
+	Title string
+
+	// IgnoreCase says that accounts which differ in case alone are one.
+	IgnoreCase bool
+
+	// Mention is the text around the account where an agent names a person there:
+	// joined by it, that is what the agent writes. Nil for an app with no way to.
+	Mention []string
+}
+
+// Fold is the one spelling of an account at this app.
+func (a PeopleApp) Fold(account string) string {
+	if !a.IgnoreCase {
+		return account
+	}
+	return strings.ToLower(account)
+}
+
+// contactField describes one identity field: what an operator writes, and where
+// the value lives. Each holds an OPAQUE id (Slack member id, Atlassian account id):
+// nothing says two that differ in case are one account, so none is folded.
 type contactField struct {
 	// key is the config key, so an error names what the operator typed
 	// rather than a Go field name they have never seen.
 	key string
-
-	// lowercase marks a field whose LITERAL values are lowercased, because
-	// two spellings differing only in case are one account:
-	//
-	//   - github_login, gitlab_username: both platforms compare logins without
-	//     case, and the engine's webhook parser and identity lookup lowercase,
-	//     so a mixed-case literal would never resolve.
-	//
-	// A ${VAR} reference is exempt and is lowercased after resolution. Unset
-	// for the OPAQUE ids (Slack member id, Atlassian account id): nothing says
-	// two that differ in case are one account.
-	lowercase bool
 
 	// value addresses the field, so normalisation and validation write
 	// through the same table they read through: adding a surface is one
@@ -129,8 +140,6 @@ type contactField struct {
 const (
 	fieldSlackUserID = iota
 	fieldAtlassianAccountID
-	fieldGitHubLogin
-	fieldGitLabUsername
 )
 
 // contactFields is every identity a contact can carry, in config order.
@@ -138,31 +147,123 @@ const (
 var contactFields = []contactField{
 	{key: "slack_user_id", value: func(c *HumanContact) *string { return &c.SlackUserID }},
 	{key: "atlassian_account_id", value: func(c *HumanContact) *string { return &c.AtlassianAccountID }},
-	{key: "github_login", lowercase: true, value: func(c *HumanContact) *string { return &c.GitHubLogin }},
-	{key: "gitlab_username", lowercase: true, value: func(c *HumanContact) *string { return &c.GitLabUsername }},
 }
 
 // contactTransports is THE transport-to-field table: which field carries a
 // given transport's external id, in the order identities are enumerated.
 //
-// Single source of truth — registration, party resolution and identity
-// rendering all derive from it, so a new surface reaches every consumer at
-// once. Jira and Confluence deliberately share one field.
+// Single source of truth beside [HumanContact.Accounts] — registration, party
+// resolution and identity rendering all derive from the two, so a new surface
+// reaches every consumer at once. Jira and Confluence deliberately share one
+// field.
 var contactTransports = []struct {
 	transport Transport
 	field     int
+	title     string
 }{
-	{TransportSlack, fieldSlackUserID},
-	{TransportJira, fieldAtlassianAccountID},
-	{TransportConfluence, fieldAtlassianAccountID},
-	{TransportGitHub, fieldGitHubLogin},
-	{TransportGitLab, fieldGitLabUsername},
+	{TransportSlack, fieldSlackUserID, "Slack"},
+	{TransportJira, fieldAtlassianAccountID, "Jira"},
+	{TransportConfluence, fieldAtlassianAccountID, "Confluence"},
 }
+
+// accountsKey begins the [Identity.Key] of an account at a connection.
+const accountsKey = "accounts."
+
+// AccountKey is where a contact has the person's account at a connection, as
+// [Identity.Key] says it.
+func AccountKey(connection string) string { return accountsKey + connection }
 
 // Identity is one external account a human seat can be reached at.
 type Identity struct {
 	Transport  Transport
 	ExternalID string
+
+	// Key is where the contact has the account: `slack_user_id`, `accounts.<name>`.
+	// Two surfaces that know a person by one account share it, and two accounts
+	// that only read alike do not.
+	Key string
+
+	// Title is how people name the surface.
+	Title string
+
+	// Mention is how an agent names the person in what it writes there, for a
+	// surface whose module says how. Empty elsewhere.
+	Mention string
+}
+
+// Mentionable reports whether agents can name the person there: on a typed surface,
+// whose way of naming people they know, and at an app whose module says how. At
+// any other app the person is known and not reached.
+func (i Identity) Mentionable() bool {
+	return i.Mention != "" || !strings.HasPrefix(i.Key, accountsKey)
+}
+
+// contactAccount is one account a contact has a value for, a typed field's or a
+// connection's, with what every reader of a contact asks of it.
+type contactAccount struct {
+	key  string // under `contact`, dotted
+	path []any  // the same, from the seat
+
+	value string
+	set   func(value string)
+
+	// lowercase is [PeopleApp.IgnoreCase]: accounts there that differ in case alone
+	// are one. A ${VAR} reference is exempt, and is lowercased once resolved.
+	lowercase bool
+
+	// as are the identities the account stands for, each still without the
+	// account: none for a connection nobody can say anything of.
+	as []Identity
+	// mention is [PeopleApp.Mention].
+	mention []string
+}
+
+// identities is what the account stands for as id, in the table's order.
+func (a contactAccount) identities(id string) []Identity {
+	out := slices.Clone(a.as)
+	for i := range out {
+		out[i].ExternalID, out[i].Key = id, a.key
+		if a.mention != nil {
+			out[i].Mention = strings.Join(a.mention, id)
+		}
+	}
+	return out
+}
+
+// all is every account the contact has a value for: the typed fields in the table's
+// order, then the connections' by name.
+func (c *HumanContact) all() []contactAccount {
+	if c == nil {
+		return nil
+	}
+	var out []contactAccount
+	for i, f := range contactFields {
+		at := f.value(c)
+		if *at == "" {
+			continue
+		}
+		a := contactAccount{key: f.key, path: []any{"contact", f.key},
+			value: *at, set: func(v string) { *at = v }}
+		for _, t := range contactTransports {
+			if t.field == i {
+				a.as = append(a.as, Identity{Transport: t.transport, Title: t.title})
+			}
+		}
+		out = append(out, a)
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.Accounts)) {
+		if c.Accounts[name] == "" {
+			continue
+		}
+		a := contactAccount{key: AccountKey(name), path: []any{"contact", "accounts", name},
+			value: c.Accounts[name], set: func(v string) { c.Accounts[name] = v }}
+		if app, known := c.apps[name]; known {
+			a.lowercase, a.mention = app.IgnoreCase, app.Mention
+			a.as = []Identity{{Transport: Transport(name), Title: app.Title}}
+		}
+		out = append(out, a)
+	}
+	return out
 }
 
 // Clone returns a copy the caller may normalise without touching the original,
@@ -177,6 +278,7 @@ func (c *HumanContact) Clone() *HumanContact {
 		return nil
 	}
 	dup := *c
+	dup.Accounts = maps.Clone(c.Accounts)
 	return &dup
 }
 
@@ -187,18 +289,14 @@ func (c *HumanContact) Clone() *HumanContact {
 // reference (" ${VAR} ") would otherwise fail the whole-value test and be
 // silently case-mangled into something that can never resolve.
 func (c *HumanContact) Normalize() {
-	if c == nil {
-		return
-	}
-	for _, f := range contactFields {
-		p := f.value(c)
-		v := strings.TrimSpace(*p)
-		if v != "" && f.lowercase {
+	for _, a := range c.all() {
+		v := strings.TrimSpace(a.value)
+		if a.lowercase {
 			if _, isRef := envref.Whole(v); !isRef {
 				v = strings.ToLower(v)
 			}
 		}
-		*p = v
+		a.set(v)
 	}
 }
 
@@ -219,19 +317,16 @@ func (c *HumanContact) Validate() error {
 // faults is [HumanContact.Validate] with each failure attached to the
 // identity field it is about, relative to the seat that carries the contact.
 func (c *HumanContact) faults() []fieldError {
-	if c == nil {
-		return nil
-	}
 	var out []fieldError
-	for _, f := range contactFields {
-		v := strings.TrimSpace(*f.value(c))
+	for _, a := range c.all() {
+		v := strings.TrimSpace(a.value)
 		if !strings.Contains(v, "${") {
 			continue
 		}
 		if _, isRef := envref.Whole(v); !isRef {
 			out = append(out, fieldError{
-				field: []any{"contact", f.key},
-				err:   fmt.Errorf("contact.%s: %w: %q", f.key, ErrEmbeddedEnvRef, v),
+				field: a.path,
+				err:   fmt.Errorf("contact.%s: %w: %q", a.key, ErrEmbeddedEnvRef, v),
 			})
 		}
 	}
@@ -242,33 +337,25 @@ func (c *HumanContact) faults() []fieldError {
 // counts as declared — it is an identity the operator has committed to,
 // resolved at use time — so a seat whose ids all live in the environment is
 // still reachable.
-func (c *HumanContact) IsEmpty() bool {
-	if c == nil {
-		return true
-	}
-	for _, f := range contactFields {
-		if *f.value(c) != "" {
-			return false
-		}
-	}
-	return true
+func (c *HumanContact) IsEmpty() bool { return len(c.all()) == 0 }
+
+// Has reports whether the contact has an account under key ([Identity.Key]), one
+// that is still a ${VAR} reference among them.
+func (c *HumanContact) Has(key string) bool {
+	return slices.ContainsFunc(c.all(), func(a contactAccount) bool { return a.key == key })
 }
 
 // Identities returns the declared (transport, external id) pairs exactly as
-// configured — values may still be unresolved ${VAR} references.
+// configured — values may still be unresolved ${VAR} references. An account at a
+// connection nobody can say anything of is none ([HumanContact.Accounts]).
 //
 // Anything feeding routing, registration, prompts or mention markup wants
 // [HumanContact.ResolvedIdentities] instead; this is for showing an
 // operator what their config says.
 func (c *HumanContact) Identities() []Identity {
-	if c == nil {
-		return nil
-	}
 	var out []Identity
-	for _, t := range contactTransports {
-		if v := *contactFields[t.field].value(c); v != "" {
-			out = append(out, Identity{Transport: t.transport, ExternalID: v})
-		}
+	for _, a := range c.all() {
+		out = append(out, a.identities(a.value)...)
 	}
 	return out
 }
@@ -285,34 +372,26 @@ func (c *HumanContact) Identities() []Identity {
 // The lookup is a parameter because the environment is this model's one
 // ambient input, and ambient inputs make a test suite serial.
 func (c *HumanContact) ResolvedIdentities(lookup EnvLookup) []Identity {
-	if c == nil {
-		return nil
-	}
 	if lookup == nil {
 		lookup = os.LookupEnv
 	}
 	var out []Identity
-	for _, t := range contactTransports {
-		f := contactFields[t.field]
-		raw := strings.TrimSpace(*f.value(c))
-		if raw == "" {
-			continue
-		}
-		resolved := raw
-		if name, isRef := envref.Whole(raw); isRef {
+	for _, a := range c.all() {
+		resolved := strings.TrimSpace(a.value)
+		if name, isRef := envref.Whole(resolved); isRef {
 			v, ok := lookup(name)
 			if !ok {
 				continue
 			}
 			resolved = strings.TrimSpace(v)
-			if resolved == "" {
-				continue
-			}
 		}
-		if f.lowercase {
+		if resolved == "" {
+			continue
+		}
+		if a.lowercase {
 			resolved = strings.ToLower(resolved)
 		}
-		out = append(out, Identity{Transport: t.transport, ExternalID: resolved})
+		out = append(out, a.identities(resolved)...)
 	}
 	return out
 }
@@ -336,61 +415,6 @@ type SlackIdentity struct {
 
 // IsZero reports an unconfigured Slack identity.
 func (s SlackIdentity) IsZero() bool { return s == SlackIdentity{} }
-
-// GitHubApp is a seat's own GitHub App, as the running company holds it.
-//
-// ONE APP PER AGENT: an app has exactly one bot identity, derived from its
-// slug, and nothing varies the author. Agents sharing one would act as one
-// account, and an @mention could no longer say which agent is meant.
-//
-// THE APP ITSELF IS WRITTEN BY THE ENGINE, what it may do by a person: GitHub
-// returns its id, slug, key and webhook secret exactly once, at manifest
-// conversion. Enabled, Permissions and Repos are the seat's settings.
-//
-// HOW MUCH IT MAY DO IS [GitHubApp.Permissions], in GitHub's terms, carried by
-// every token and narrowed to Repos. [Role.CodeAccess] is Gitlet's alone.
-type GitHubApp struct {
-	// Enabled is the seat's stored on or off. Off suspends the installation
-	// and keeps the app (D1), and an off seat is issued no token.
-	Enabled bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
-
-	// Permissions are the App permissions this seat's tokens carry, by
-	// GitHub's key, each `read` or `write`; a key left out is No access.
-	Permissions map[string]string `yaml:"permissions,omitempty" json:"permissions,omitempty"`
-
-	// Repos are the repositories this seat works in, as owner/name. Empty
-	// means every repository the installation covers, which is what the
-	// operator chose when they installed the app.
-	Repos []string `yaml:"repos,omitempty" json:"repos,omitempty"`
-
-	// AppID and AppSlug are the app GitHub created. The SLUG is what the
-	// bot's login derives from, so it is what an @mention resolves through.
-	AppID   int64  `yaml:"app_id,omitempty" json:"app_id,omitempty"`
-	AppSlug string `yaml:"app_slug,omitempty" json:"app_slug,omitempty"`
-
-	// InstallationID is the installation of that app on the organization.
-	// SEPARATE FROM THE APP, because creating one and installing it are two
-	// acts by a person and the second can be a day after the first.
-	InstallationID int64 `yaml:"installation_id,omitempty" json:"installation_id,omitempty"`
-
-	// PrivateKey and WebhookSecret are `${VAR}` POINTERS at the company's
-	// secret store, never values. GitHub returns each once and reissues neither.
-	//
-	// THE WEBHOOK SECRET IS THE APP'S OWN, which is why it is here rather
-	// than read off `integrations.github`: that one belongs to a different
-	// app, or to no app at all in a company that only ever created
-	// per-agent ones, and verifying against it refused every delivery from
-	// every agent while GitHub's own hook page showed the app healthy.
-	PrivateKey    string `yaml:"private_key,omitempty" json:"private_key,omitempty"`
-	WebhookSecret string `yaml:"webhook_secret,omitempty" json:"webhook_secret,omitempty"`
-}
-
-// Held reports a seat whose app exists and is installed, which is the only
-// state its credentials can be minted from.
-func (g *GitHubApp) Held() bool {
-	return g != nil && g.AppID != 0 && g.InstallationID != 0 &&
-		strings.TrimSpace(g.PrivateKey) != ""
-}
 
 // RoleSandboxMCP is which of the seat's MCP servers the harness gets.
 //
@@ -761,19 +785,6 @@ type Role struct {
 
 	Slack SlackIdentity `yaml:"slack,omitempty" json:"slack,omitzero"`
 
-	// GitHub is this seat's own GitHub App, beside its chat identity: an
-	// agent acts as ITSELF at the code host, and the app says which account.
-	//
-	// It lives on the runtime seat because the company DOCUMENT no longer
-	// carries seats: a fact about a seat kept elsewhere is invisible to the
-	// running company (the bot-login registry, missing-app report and webhook
-	// secret index would each see no apps).
-	//
-	// A POINTER, because an absent block and an empty one differ: nil is a
-	// seat with no app yet; a block whose app is not installed is a real,
-	// reportable half-built record. See [GitHubApp.Held].
-	GitHub *GitHubApp `yaml:"github,omitempty" json:"github,omitempty"`
-
 	// Project and Space are this seat's tracker and knowledge IDENTITY:
 	// where inbound activity with no better recipient routes, and where the
 	// seat files its work. Meaningful for a root-level seat; for a
@@ -791,7 +802,7 @@ type Role struct {
 	// review or full_access — or empty where the document says nothing.
 	//
 	// GITLET'S TIER ALONE: it caps what the seat may do on Gitlet and reaches
-	// nothing at a vendor; GitHub reads role.integrations.github.permissions.
+	// nothing at a vendor.
 	//
 	// WHAT WAS WRITTEN, never a default: Gitlet reads silence as read_only
 	// through its one reading (config.RoleCode.AccessOrDefault), so a default
@@ -915,9 +926,9 @@ func (r *Role) ResolvedEmail(lookup EnvLookup) string {
 // refusal's field): chat apps under `integrations:`, `project` and `space`
 // top-level.
 //
-// [Role.CodeAccess] and [Role.GitHub] are refused on a human seat by the
+// [Role.CodeAccess] is refused on a human seat by the
 // config layer as an ADMISSION rule, not here: nothing running depends on
-// either, so a stored revision carrying one must still apply, and a later
+// it, so a stored revision carrying one must still apply, and a later
 // build may relax the rule without refusing what its newer peer admitted.
 func (r *Role) humanForbidden() []string {
 	fields := []struct {

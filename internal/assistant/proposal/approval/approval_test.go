@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/assistant/cards"
+	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/assistant/exec"
 	"github.com/crewlet/crewlet/internal/assistant/proposal"
 	"github.com/crewlet/crewlet/internal/assistant/proposal/approval"
@@ -583,6 +585,55 @@ func TestAnAppliedWriteHandsTheTurnItsReceipt(t *testing.T) {
 	}
 }
 
+// AN APPROVED HAND-OVER TAKES THE PERSON TO THE CONVERSATION IT OPENED: its
+// receipt carries that conversation's address, from the act tool's own answer,
+// so the tab that approved it opens it, and says whom the chat goes on with. An
+// ordinary direct message says whom it was sent to and moves nobody. Mutation:
+// read a receipt as a task's whatever its tool, and both say "Applied".
+func TestAnApprovedHandOverTakesThePersonToItsConversation(t *testing.T) {
+	t.Parallel()
+	const conversation = "0199c0de-0000-7000-8000-0000000000aa"
+	const at = "#/chatlet/" + conversation
+	for tool, want := range map[string]struct{ said, opens string }{
+		catalog.HandOverTool:  {"Continues with Backend engineer", at},
+		"send_direct_message": {"Sent to Backend engineer", ""},
+	} {
+		f := approvaltest.NewFleet()
+		ada := approvaltest.Person(approvaltest.Noon.Add(time.Hour))
+		p := f.Propose(t, ada, func(d *proposal.Draft) {
+			d.Tool, d.Act = tool, "send_dm"
+			d.Preview.Target = "Backend engineer"
+			d.Preview.SourceRevision = ""
+			d.Preview.Request = exec.Request{Method: http.MethodPost, Path: "/operator/act/send_dm",
+				Body: []byte(`{"args":{"to":["engineer"],"body":"Why is checkout slow?"}}`)}
+		})
+		body, _ := json.Marshal(map[string]any{"tool": "send_dm", "outcome": "applied",
+			"position": "CREWLET_CHAT_LOG@1:7", "receipt": map[string]any{
+				"message_id": uuid.NewString(), "channel": conversation, "revision": 1}})
+		f.API.AnswerNext(exec.Response{Status: http.StatusOK, Body: body})
+		if _, err := f.Node(t).Approve(approvaltest.As(t.Context(), ada),
+			approvaltest.Approve(p)); err != nil {
+			t.Fatal(err)
+		}
+		r := f.Turns.Resumed()[0]
+		if r.Receipt == nil || r.Receipt.Summary.Text() != want.said ||
+			r.Receipt.Position != "CREWLET_CHAT_LOG@1:7" {
+			t.Fatalf("%s's receipt is %+v, want %q at its position", tool, r.Receipt, want.said)
+		}
+		refs, opens := r.Receipt.Summary.Refs(), ""
+		if r.Receipt.Open != nil {
+			opens = r.Receipt.Open.Href
+		}
+		if len(refs) != 1 || refs[0].Open == nil || refs[0].Open.Href != at || opens != want.opens {
+			t.Errorf("%s's receipt names %+v and opens %q, want the conversation and %q", tool,
+				refs, opens, want.opens)
+		}
+		if shown := r.Card.Proposal.Receipt; !reflect.DeepEqual(shown, r.Receipt) {
+			t.Errorf("%s's card shows the receipt %+v, want %+v", tool, shown, r.Receipt)
+		}
+	}
+}
+
 // A WRITE THAT LANDED WITHOUT NAMING A POSITION STILL MOVES THE SCREENS: a
 // route outside the act surface (a brand adopted, a seat changed through the
 // configuration) answers no position, and the page behind the drawer kept
@@ -975,7 +1026,7 @@ func TestARacedCreateIsRefusedAsStale(t *testing.T) {
 func TestARefusalNoChangeMendsIsNotPromisedOne(t *testing.T) {
 	t.Parallel()
 	spent, _ := json.Marshal(map[string]any{"error": "notes_spent",
-		"message": "The turn has taken as many notes as a turn takes, so nothing was sent."})
+		"message": "The turn or meet has taken as many messages from people as one takes, so nothing was sent."})
 	f := approvaltest.NewFleet()
 	f.API.AnswerNext(exec.Response{Status: http.StatusConflict, Body: spent})
 	ada := approvaltest.Person(approvaltest.Noon.Add(time.Hour))

@@ -129,7 +129,7 @@ func TestTheMCPAnswerCarriesEachAlarmsWordsForAPerson(t *testing.T) {
 // Mutation: drop a kind from the answer's fixes, and this fails.
 func TestEveryMCPAlarmKindIsFixedByAGestureThePageKnows(t *testing.T) {
 	t.Parallel()
-	kinds := statelog.PerServerKinds()
+	kinds := statelog.KindsAbout(statelog.AboutToolServer)
 	if len(kinds) == 0 {
 		t.Fatal("the table raises no MCP kind, so this proves nothing")
 	}

@@ -4,8 +4,10 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"fmt"
 	"io"
+	"slices"
 
 	"github.com/crewlet/crewlet/internal/jsonscan"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -52,8 +54,8 @@ func (OpenCode) meter(ctx context.Context, r io.Reader, _, release string,
 
 // meterExport reads r, an OpenCode export gzipped, once, within ctx: the
 // floor's figure and OpenCode's count of the session ([openCodeCountReading]),
-// the count read by the rules of release, the box's word on the release that
-// wrote it ([openCodeCountRead]); and, into summary where it is not nil, the
+// the count read where release, the box's word on the release that wrote it,
+// is one this build reads ([openCodeReads]); and, into summary where it is not nil, the
 // newest summary. An export that does not read to its end has no figure and
 // an unread count; err is what ended the read.
 func meterExport(ctx context.Context, r io.Reader, release string, summary *summaryRead) (exportReading, error) {
@@ -61,7 +63,7 @@ func meterExport(ctx context.Context, r io.Reader, release string, summary *summ
 		count   openCodeCountReading
 		callers countMarks
 	)
-	if !openCodeCountRead(release) {
+	if !openCodeReads(release) {
 		callers = callers.with(sandbox.CountRelease)
 	}
 	figure, err := countExport(ctx, r, &count, summary)
@@ -101,7 +103,8 @@ type openCodeCountReading struct {
 	// restart is the newest compaction's id, "" where there is none.
 	restart string
 	// unread says the message list was given twice, so which one a reader
-	// keeps is the reader's.
+	// keeps is the reader's; or that it holds a message of a kind this build
+	// does not know, which may be one the session restarts at.
 	unread bool
 	// unsure says a value the count from its anchor on reads did not read: a
 	// step's tokens, the anchor's provider, a compaction's status, or a tool's
@@ -114,15 +117,22 @@ type openCodeCountReading struct {
 
 // openCodeCountTokens is what one reply's request measured, as the count reads
 // it: the prompt's three parts, and the output and reasoning OpenCode counts
-// after them.
+// after them. EVERY OPENCODE 2 WRITES ALL FIVE, so one that is not there is a
+// usage of another form, and never a zero ([openCodeCountTokens.whole]); and so
+// is one with a number beside them, which would make the count too low.
 type openCodeCountTokens struct {
-	Input     int64 `json:"input"`
-	Output    int64 `json:"output"`
-	Reasoning int64 `json:"reasoning"`
+	Input     *int64 `json:"input"`
+	Output    *int64 `json:"output"`
+	Reasoning *int64 `json:"reasoning"`
 	Cache     struct {
-		Read  int64 `json:"read"`
-		Write int64 `json:"write"`
+		Read  *int64 `json:"read"`
+		Write *int64 `json:"write"`
 	} `json:"cache"`
+}
+
+// whole reports whether t holds each of its five numbers.
+func (t *openCodeCountTokens) whole() bool {
+	return t.Input != nil && t.Output != nil && t.Reasoning != nil && t.Cache.Read != nil && t.Cache.Write != nil
 }
 
 // exportMessage is one message of an export as the walk reads it: its small
@@ -149,12 +159,14 @@ type exportMessage struct {
 // message is one message read, in order.
 func (r *openCodeCountReading) message(m exportMessage, kind openCodeKind) {
 	switch {
+	case !openCodeKindRead(kind):
+		r.unread = true
 	case openCodeRestart(kind):
 		id, ok := exportString(m.id)
 		r.restart, r.unnamed = id, !ok || id == "" || len(id) > sandbox.RestartIDMaxBytes
 		status, ok := exportString(m.status)
 		switch {
-		case !ok:
+		case !ok || !slices.Contains(openCodeCompactionStatuses, status):
 			// WHETHER THE COUNT RESTARTED HERE is not known.
 			r.unsure = true
 		case status == openCodeCompleted:
@@ -166,12 +178,13 @@ func (r *openCodeCountReading) message(m exportMessage, kind openCodeKind) {
 		r.after(m)
 	case kind == openCodeAssistant && absent(m.wire.Error) && !absent(m.wire.Tokens):
 		var t openCodeCountTokens
-		if err := wireDecode(m.wire.Tokens, &t); err != nil {
+		err := jsonv2.Unmarshal(m.wire.Tokens, &t, threadDecoding, jsonv2.RejectUnknownMembers(true))
+		if err != nil || !t.whole() {
 			// A STEP THAT MAY BE THE ANCHOR, unread.
 			r.unsure = true
 			return
 		}
-		prompt := max(t.Input, 0) + max(t.Cache.Read, 0) + max(t.Cache.Write, 0)
+		prompt := max(*t.Input, 0) + max(*t.Cache.Read, 0) + max(*t.Cache.Write, 0)
 		if prompt <= 0 {
 			r.after(m)
 			return
@@ -189,7 +202,7 @@ func (r *openCodeCountReading) message(m exportMessage, kind openCodeKind) {
 		}
 		// THE ANCHOR: its counts, and its own tool results after it, which
 		// OpenCode counts as the messages that follow its reply.
-		r.anchored, r.figure, r.provider = true, prompt+max(t.Output, 0)+max(t.Reasoning, 0), provider
+		r.anchored, r.figure, r.provider = true, prompt+max(*t.Output, 0)+max(*t.Reasoning, 0), provider
 		r.tail, r.marks, r.unsure = m.results, m.files, !named || m.odd
 	default:
 		r.after(m)
@@ -564,9 +577,8 @@ var _ mainThreadHarness = OpenCode{}
 // which is the copy the box holds once its harness ended its own run (the
 // collection asks nothing of a job whose harness did not), walked ONCE for the
 // count, the estimate and the newest summary ([meterExport]). In this order,
-// cheapest first: a release outside the set the count's rules were read in is
-// [sandbox.CountRelease], and one its summary was not read on
-// [summaryReleaseWhy], with no read ([openCodeCountRead]); an export the
+// cheapest first: a release below the floor, or none ([openCodeReads]), is
+// [sandbox.CountRelease], and its summary unread, with no read; an export the
 // script left none of, or one that does not open, is [sandbox.CountUnread];
 // and only then is the export streamed and walked. A count marked before the
 // walk leaves the estimate none, as a Claude Code thread's does.
@@ -574,16 +586,18 @@ func (OpenCode) readMainThread(ctx context.Context, box sandbox.Sandbox, paths P
 	ask sandbox.MainThreadAsk) sandbox.MainThreadReading {
 
 	var reading sandbox.MainThreadReading
-	counts := (ask.Count || ask.Next) && openCodeCountRead(ask.Release)
-	if ask.Count && !openCodeCountRead(ask.Release) {
+	reads := openCodeReads(ask.Release)
+	counts := (ask.Count || ask.Next) && reads
+	if ask.Count && !reads {
 		reading.Count = &sandbox.ResumedCount{Mark: sandbox.CountRelease}
 	}
 	var large passBudget
 	defer large.release()
 	var summary *summaryRead
 	if ask.Summary {
-		if why := summaryReleaseWhy(ask.Release, openCodeRelease()); why != "" {
-			reading.Summary = summaryUnread(why)
+		if !reads {
+			reading.Summary = summaryUnread(fmt.Sprintf("the job ran release %q, and this build reads the summary "+
+				"of release %s or newer", ask.Release, openCodeRelease()))
 		} else {
 			summary = &summaryRead{claim: newSummaryClaim(ctx, &large)}
 		}

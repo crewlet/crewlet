@@ -260,6 +260,10 @@ type Stamp struct {
 	// own transaction, so the record carries the generation of the rows it
 	// was decided from.
 	Gen uint32
+
+	// Stands is, for a [Request.NodeGate], where the register has the node it is about,
+	// which the record names ([Standings.Gone]): nil where that couldn't be read.
+	Stands *PeerStands
 }
 
 // Admission holds a log's ordinary appends out of its gate reserve. Declared
@@ -295,6 +299,7 @@ type Publisher struct {
 	log       Appender
 	records   VerifiedReader
 	standings StandingReads
+	peers     PeerReader
 	rows      Rows
 	fence     Fence
 	gates     Gates
@@ -344,12 +349,12 @@ type resolveBudgetKey struct{}
 // a position it finds itself behind) in place of the publisher's
 // [Deps.ResolveBudget]. A non-positive d changes nothing.
 //
-// One production caller: a seat's executor removal (the engine's mailbox
-// retirement), which needs its record durable rather than applied here and
-// waits out of a lease's budget. Otherwise tests, for a write that cannot
-// resolve on a halted applier. PER CALL rather than a shorter publisher
-// budget, which would turn the same case's other writes into `pending` on a
-// loaded runner.
+// Its production callers need their record durable rather than applied here: a
+// seat's executor removal (the engine's mailbox retirement), which waits out of
+// a lease's budget, and a sign-out on a node whose copy may never apply it.
+// Otherwise tests, for a write that cannot resolve on a halted applier. PER
+// CALL rather than a shorter publisher budget, which would turn the same case's
+// other writes into `pending` on a loaded runner.
 func WithResolveBudget(ctx context.Context, d time.Duration) context.Context {
 	if d <= 0 {
 		return ctx
@@ -394,6 +399,9 @@ type Deps struct {
 	// Standings is where the same log's records stand, read past this node's rows:
 	// required of a domain with an [EvictionProbe], whose evictions are read off it.
 	Standings StandingReads
+
+	// Peers reads where a node stands off the register: required where Standings is.
+	Peers PeerReader
 
 	Rows   Rows
 	Fence  Fence
@@ -442,6 +450,9 @@ func NewPublisher(d Deps) (*Publisher, error) {
 	case d.Standings == nil && evictions(d.Domain):
 		return nil, fmt.Errorf("statelog: %s's evictions are read off its log, and its "+
 			"publisher can't ask where the log's records stand", d.Domain.Name())
+	case d.Peers == nil && evictions(d.Domain):
+		return nil, fmt.Errorf("statelog: an eviction on %s says where the evicted node stood, and its "+
+			"publisher can't ask", d.Domain.Name())
 	case d.Rows == nil:
 		return nil, fmt.Errorf("statelog: publisher has no rows")
 	case d.Fence == nil:
@@ -501,6 +512,7 @@ func NewPublisher(d Deps) (*Publisher, error) {
 		log:           log,
 		records:       d.Records,
 		standings:     d.Standings,
+		peers:         d.Peers,
 		rows:          d.Rows,
 		fence:         d.Fence,
 		gates:         d.Gates,
@@ -698,6 +710,7 @@ func (p *Publisher) refusedUnlessUnvouched(ctx context.Context, req Request,
 // this node's id and the generation of the checkpoint the same transaction
 // read.
 func (p *Publisher) snapshot(ctx context.Context, req Request) (Snap, error) {
+	stands := p.standsNow(ctx, req)
 	return p.rows.Snapshot(ctx, req.Subject, req.Scope, req.OpID,
 		func(tx *sql.Tx, held OpEntry) error {
 			if err := p.heldHere(req, held); err != nil {
@@ -709,7 +722,9 @@ func (p *Publisher) snapshot(ctx context.Context, req Request) (Snap, error) {
 			return nil
 		},
 		func(tx *sql.Tx, checkpoint Position) (Decision, error) {
-			return req.Decide(tx, p.stampAt(checkpoint))
+			stamp := p.stampAt(checkpoint)
+			stamp.Stands = stands
+			return req.Decide(tx, stamp)
 		})
 }
 
@@ -1420,7 +1435,10 @@ func (p *Publisher) resolve(ctx context.Context, req Request, at Position, lande
 		// THE GATE HOLDS THIS NODE AT ANOTHER OPERATION'S RECORD, so a refusal
 		// would claim this write's own append (below `at`, if it landed)
 		// applies nowhere: the ledger's silence read, so asked only where the
-		// ledger vouches, and unknown where it cannot.
+		// ledger vouches, and unknown where it cannot or there is none.
+		if p.domain.OpsTable() == "" {
+			return Result{Outcome: OutcomeUnknown, OpID: req.OpID, Waited: true}, nil
+		}
 		vouched, vouchErr := p.vouches(ctx, req)
 		if vouchErr != nil {
 			return Result{}, vouchErr
@@ -1483,11 +1501,16 @@ func (p *Publisher) resolve(ctx context.Context, req Request, at Position, lande
 		}
 	}
 
-	// A DOMAIN WITH NO LEDGER answers from the wait and the gates alone,
-	// licensed by its narrow contract (a total apply under a monotone version
-	// guard, never reporting a committed position); else every write would
-	// read its empty table as "somebody else won" for ever.
+	// A DOMAIN WITH NO LEDGER is answered by the record itself: this
+	// operation's, passed and not gated, applied. ANOTHER OPERATION'S says
+	// nothing of this write (an append that never landed leaves the older record
+	// newest, one that landed lies below a later one), so it is decided again on
+	// rows holding both, where the domain's contract makes a second copy harmless
+	// ([Domain.OpsTable]).
 	if p.domain.OpsTable() == "" {
+		if !ours {
+			return Result{}, nil
+		}
 		return Result{
 			Outcome:  OutcomeApplied,
 			Position: at,
@@ -1593,6 +1616,8 @@ func (p *Publisher) recordAt(ctx context.Context, at Position) (Envelope, []byte
 // application, and its clean append would publish a second copy. Cheap: one
 // row by key, plus the ledger row only below the bound.
 func (p *Publisher) vouches(ctx context.Context, req Request) (bool, error) {
+	// NO LEDGER, NOTHING IT COULD HAVE LOST: deciding again is safe by the domain's
+	// contract ([Domain.OpsTable]). It is no answer to whether the operation applied.
 	if p.domain.OpsTable() == "" {
 		return true, nil
 	}
@@ -1656,6 +1681,14 @@ func (p *Publisher) checkTruncated(req Request) error {
 // attempt's fence 0 is next, so nothing is asked here.
 func (p *Publisher) clearForZero(ctx context.Context, req Request, cursor Position) error {
 	fenced := p.fence.ClearForZero(ctx, cursor)
+	if req.NodeGate && errors.Is(fenced, ErrFloorAhead) {
+		// A PEER THAT RE-ANCHORED PAST THIS NODE leaves such a floor, for good where it is
+		// gone, and this gate is what ends the wait on it. It stands whatever a trimmed
+		// earlier one said, and the log's own ends have cleared it. ONE GAP IS LEFT: a trim in
+		// the milliseconds from there to the append can take an eviction of THIS node it hadn't
+		// read, and then no node applies this gate though it is answered pending.
+		fenced = nil
+	}
 	if fenced == nil {
 		return nil
 	}

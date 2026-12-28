@@ -2,12 +2,14 @@ package builtin
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/chatlet"
+	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/tools"
 )
@@ -122,5 +124,17 @@ func TestEveryToolTellsAModelWhatAConditionNoWaitClearsLeavesIt(t *testing.T) {
 			t.Errorf("%s: a node behind is told %q; want the retry: %v", h.name,
 				got.Output, h.retries)
 		}
+	}
+}
+
+// A NODE'S WRITE NOBODY ANSWERED FOR IS UNKNOWN, never this node's fault: the caller
+// is told what is safe to do, and nothing of the nodes asked.
+func TestANodesWriteNobodyAnsweredForIsUnknown(t *testing.T) {
+	t.Parallel()
+	got := nodeWriteFailure(t.Context(), CancelFollowUpTool, fmt.Errorf("%w: data-a", estate.ErrOutcomeUnknown),
+		"Could not cancel it", "Cancelling it again is safe.")
+	if !errors.Is(got.Cause, tools.ErrOutcomeUnknown) || strings.Contains(got.Output, "data-a") ||
+		!strings.HasSuffix(got.Output, "is unknown. Cancelling it again is safe.") {
+		t.Errorf("answered %q (%v), want an unknown outcome", got.Output, got.Cause)
 	}
 }

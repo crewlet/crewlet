@@ -74,13 +74,13 @@ func (x *Indexer) Search(ctx context.Context, q LexicalQuery) ([]Scored, error) 
 		return nil, nil
 	}
 	limit := cmp.Or(max(q.Limit, 0), defaultSearchLimit)
-	var found tally
+	var found tally[string]
 	// ONE SNAPSHOT, so a document indexed again meanwhile is weighed by one of
 	// its texts, never by a term of each.
 	err := x.db.Read(ctx, func(tx *sql.Tx) error {
 		// FRESH PER ATTEMPT: the store runs this again for a read that lost a
 		// snapshot race.
-		found = tally{}
+		found = newPageTally()
 		corpus, err := readCorpus(ctx, tx)
 		if err != nil || corpus.Docs == 0 {
 			return err
@@ -104,7 +104,11 @@ func (x *Indexer) Search(ctx context.Context, q LexicalQuery) ([]Scored, error) 
 	if err != nil {
 		return nil, err
 	}
-	return found.best(limit), nil
+	var out []Scored
+	for _, one := range found.best(limit) {
+		out = append(out, Scored{Key: one.key, Score: one.score})
+	}
+	return out, nil
 }
 
 // The lexical index's reads, named so its plan gate holds each to the index
@@ -245,12 +249,12 @@ const lookUpCost = 8
 // query's scope: read off its whole list, or looked up for the documents found
 // holds once it is settled, whichever is less to read.
 func (l termList) weigh(ctx context.Context, tx *sql.Tx, q LexicalQuery,
-	corpus textindex.Corpus, found *tally) error {
+	corpus textindex.Corpus, found *tally[string]) error {
 
 	var statement string
 	var args []any
 	if found.settled && len(found.scored)*lookUpCost < l.docs*q.Shards.Width()/SearchShards {
-		keys, err := found.keys()
+		keys, err := pageKeys(found)
 		if err != nil {
 			return err
 		}
@@ -303,103 +307,28 @@ func (l termList) weigh(ctx context.Context, tx *sql.Tx, q LexicalQuery,
 // round of the phase.
 const snippetBytes = 200
 
-// tally sums what each document scores over a query's terms.
+// newPageTally is a tally of pages and work items by the index's keys, of two as good
+// the lower key first, which is how a fan-out merges them ([byScore]).
 //
-// IN GO, not in SQL: the scores exist only here, and pushing them into a
-// temporary table to sort them would cost a write transaction per query on a
-// single-writer store.
-type tally struct {
-	at     map[string]int
-	scored []Scored
-
-	// settled is a tally that takes in no document it does not hold.
-	settled bool
+// A KEY IS COPIED the first time it is seen: it comes as a piece of a list of
+// thousands, and kept as it came would hold the whole list for as long as the
+// search runs.
+func newPageTally() tally[string] {
+	return tally[string]{tie: strings.Compare, keep: strings.Clone}
 }
 
-// settle lets go of the documents that cannot be among the best limit when all the
-// terms left can add is left, and takes in no other from then on: one not seen yet
-// can gain no more than that either. The best it answers in the end, and what each
-// scores, are what weighing every list whole answers.
-func (t *tally) settle(limit int, left float64) {
-	if len(t.scored) < limit {
-		return
-	}
-	least := t.best(limit)[limit-1].Score
-	if left >= least {
-		return
-	}
-	t.settled = true
-	t.scored = slices.DeleteFunc(t.scored, func(one Scored) bool { return one.Score+left < least })
-	clear(t.at)
-	for i, one := range t.scored {
-		t.at[one.Key] = i
-	}
-}
-
-// keys is the documents held, as [lexicalLookUpStatement] takes them.
-func (t *tally) keys() (string, error) {
-	list := make([][2]any, len(t.scored))
-	for i, one := range t.scored {
-		source, id, _ := strings.Cut(one.Key, ":")
-		list[i] = [2]any{ShardOf(source, id), one.Key}
+// pageKeys is the documents a tally holds, as [lexicalLookUpStatement] takes them.
+func pageKeys(found *tally[string]) (string, error) {
+	list := make([][2]any, len(found.scored))
+	for i, one := range found.scored {
+		source, id, _ := strings.Cut(one.key, ":")
+		list[i] = [2]any{ShardOf(source, id), one.key}
 	}
 	keys, err := json.Marshal(list)
 	if err != nil {
 		return "", fmt.Errorf("search: encode %d documents to look up: %w", len(list), err)
 	}
 	return string(keys), nil
-}
-
-// add adds one term's score to a document's.
-//
-// THE KEY IS COPIED the first time it is seen: it comes as a piece of a list of
-// thousands, and kept as it came would hold the whole list for as long as the
-// search runs.
-func (t *tally) add(key string, score float64) {
-	at, held := t.at[key]
-	if !held {
-		if t.settled {
-			return
-		}
-		if t.at == nil {
-			t.at = map[string]int{}
-		}
-		at, key = len(t.scored), strings.Clone(key)
-		t.at[key] = at
-		t.scored = append(t.scored, Scored{Key: key})
-	}
-	t.scored[at].Score += score
-}
-
-// best is the highest-scoring limit documents, best first.
-//
-// A PARTIAL SELECTION rather than a full sort: a broad query touches every
-// document holding a common term, and sorting them all to take ten is work
-// proportional to the corpus on every search.
-//
-// SIZED BY WHAT IT CAN HOLD, never by the limit alone: a limit is the caller's
-// number, and one sized straight into an allocation made a search asked for a
-// billion hits over three matches allocate gigabytes before it ranked any.
-func (t *tally) best(limit int) []Scored {
-	if limit <= 0 || len(t.scored) == 0 {
-		return nil
-	}
-	out := make([]Scored, 0, min(limit, len(t.scored)))
-	for _, one := range t.scored {
-		at := len(out)
-		for at > 0 && byScore(one, out[at-1]) < 0 {
-			at--
-		}
-		if at >= limit {
-			continue
-		}
-		if len(out) < limit {
-			out = append(out, Scored{})
-		}
-		copy(out[at+1:], out[at:])
-		out[at] = one
-	}
-	return out
 }
 
 // binds renders an IN list of n placeholders.

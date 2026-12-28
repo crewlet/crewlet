@@ -77,8 +77,18 @@ func widestFleetRecords(t *testing.T) []widestRecord {
 		{"a token counter", counterHolding, encodeKey(coord.OrgScope), must(encodeTally(tally))},
 		{"a delivery claim", claimHolding, encodeKey("delivery"),
 			mustEncodeClaim(claimRecord{TTL: math.MinInt64})},
-		{"a scheduled fire", claimHolding, fireKey("minute", "runner"),
+		{"an issuer's notice", claimHolding, encodeKey("subject"),
+			must(json.Marshal(noticeMarkRecord{At: fleettime.StoredHappened(widestInstant)}))},
+		{"an issuer check", issuerCheckHolding, coord.IssuerCheckKey(uuid.NewString()), must(json.Marshal(coord.IssuerCheck{
+			Sealed: widestText(coord.MaxIssuerCheckSealed), LastsSeconds: math.MaxInt64, Answered: fleettime.New(func() time.Time {
+				return widestInstant
+			}, nil).Proved()}))},
+		{"a pass over the issuer's sign-ins", issuerCheckHolding, coord.IssuerPassKey(), must(json.Marshal(coord.IssuerPass{
+			Finished: fleettime.New(func() time.Time { return widestInstant }, nil).Proved()}))},
+		{"a scheduled fire", firesHolding, fireKey("minute", "runner"),
 			must(json.Marshal(fireRecord{At: widestInstant}))},
+		{"the fires' mark", firesHolding, fireMarkKey, must(coord.EncodeFireMark(coord.FireMark{Through: widestInstant,
+			Schedules: make([]byte, coord.FireMarkSchedules*coord.FireMarkIDBytes)}))},
 		{"a rebase", claimHolding, encodeKey("seed"), must(json.Marshal(rebaseRecord{At: widestInstant}))},
 		{"a custody claim", claimHolding, encodeKey("batch"),
 			must(json.Marshal(custodyRecord{Node: node, At: widestInstant}))},

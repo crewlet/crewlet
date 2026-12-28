@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/backup"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/httpx"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -54,8 +56,19 @@ type fakeCapacityNode struct {
 	// restore that the node's rows do not hold, and reanchorDiscard is
 	// whether the transition was asked to discard it.
 	reanchorDiscards bool
-	reanchorGone     bool
-	reanchorDiscard  bool
+
+	// reanchorEvicted is how many records of evicted nodes the answer says it skipped.
+	reanchorEvicted int
+
+	// reanchorOver is the open generation the answer says it opened the next one over, and
+	// reanchorHolders who was seen there.
+	reanchorOver    int
+	reanchorHolders []string
+	// reanchorMore is what else the answer holds of an open generation.
+	reanchorMore map[string]any
+
+	reanchorGone    bool
+	reanchorDiscard bool
 
 	// reanchorSplitting is why the status says no reanchor is taken here, and
 	// report the retention report it is printed beside, unanswered when nil.
@@ -64,12 +77,21 @@ type fakeCapacityNode struct {
 	// reanchorLacking is why the status says a reanchor takes -force on a log each
 	// node keeps its own copy of, and reanchorOwnCopy whether this is one.
 	reanchorLacking string
-	reanchorOwnCopy bool
-	report          *statelog.Report
+
+	// reanchorElsewhere is why it says that another node comes first.
+	reanchorElsewhere string
+	reanchorOwnCopy   bool
+
+	// reanchorSnapshot is the node's own snapshot that holds more, where the status names one.
+	reanchorSnapshot *engine.OwnSnapshot
+	report           *statelog.Report
 
 	// reanchorTakes is how long the transition takes to answer — a node
 	// rebuilding its consumer on a slow metadata group.
 	reanchorTakes time.Duration
+
+	// statusTakes is how long its status does: a node counting a long log.
+	statusTakes time.Duration
 
 	// statusUnread makes the status read answer that the node couldn't read
 	// the window, as a node does while coordination isn't answering.
@@ -139,6 +161,10 @@ func newFakeCapacityNode(t *testing.T) *fakeCapacityNode {
 		reply(w, n.report)
 	})
 	mux.HandleFunc("GET /worklet/retention/reanchor", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("whole") != "true" {
+			t.Errorf("the command asks for %s, want the whole count", r.URL)
+		}
+		time.Sleep(n.statusTakes) //fixedwait:simulated a node that counts for longer than an ordinary call waits
 		body := map[string]any{
 			"stream": r.URL.Query().Get("stream"), "generation": 0,
 			"created_at": "2031-04-02T03:00:00Z",
@@ -166,8 +192,14 @@ func newFakeCapacityNode(t *testing.T) *fakeCapacityNode {
 		if n.reanchorLacking != "" {
 			body["lacking"] = n.reanchorLacking
 		}
+		if n.reanchorElsewhere != "" {
+			body["read_elsewhere"] = n.reanchorElsewhere
+		}
 		if n.reanchorOwnCopy {
 			body["own_copy"] = true
+		}
+		if n.reanchorSnapshot != nil {
+			body["own_snapshot"] = n.reanchorSnapshot
 		}
 		reply(w, body)
 	})
@@ -188,6 +220,13 @@ func newFakeCapacityNode(t *testing.T) *fakeCapacityNode {
 			answer["gone"] = map[string]any{"from": 31, "to": 35}
 		case n.reanchorDiscard:
 			answer["discarded"] = discardedRecord()
+		}
+		if n.reanchorEvicted > 0 {
+			answer["void_of_evicted"], answer["newest_void"] = n.reanchorEvicted, discardedRecord()
+		}
+		maps.Copy(answer, n.reanchorMore)
+		if n.reanchorOver > 0 {
+			answer["over"], answer["holders"] = n.reanchorOver, n.reanchorHolders
 		}
 		if r.URL.Query().Get("force") == "true" {
 			answer["given_up"] = []map[string]any{{"node": "node-b", "generation": 2}, {"node": "node-c", "generation": 3}}
@@ -1072,6 +1111,20 @@ func TestAReanchorShowsEveryLogThatLostRecords(t *testing.T) {
 		t.Errorf("the command isn't offered after the logs:\n%s", said)
 	}
 
+	// ONE THAT HAD READ FURTHER COMES FIRST, in the table and before the command, which then says what it is for.
+	node.report.Domains[0].LostRecords[1].Read, node.report.Domains[0].LostRecords[0].Furthest = 112, false
+	node.reanchorElsewhere = "node-b had read CREWLET_TRACKER_LOG up to 112."
+	said = prompt()
+	at := -1
+	for _, want := range []string{"within the log, had read 112\n", "says what it can put back", node.reanchorElsewhere,
+		"Only to give that up, re-run with:\n", "-confirm 2031-04-02T03:00:00Z -force\n"} {
+		next := strings.Index(said, want)
+		if next <= at {
+			t.Fatalf("the prompt doesn't show %q, or not in its place:\n%s", want, said)
+		}
+		at = next
+	}
+
 	// NO COMMAND WHERE NONE GETS THROUGH.
 	node.reanchorSplitting = "node-b already re-anchored CREWLET_PAGES_LOG past this node's rows."
 	if said := prompt(); !strings.Contains(said, node.reanchorSplitting) || strings.Contains(said, "-confirm") {
@@ -1226,6 +1279,121 @@ func TestAReanchorDoneAgainSaysWhereItGoesOn(t *testing.T) {
 	}
 }
 
+// WHERE ANOTHER NODE SERVES THE LOG, the command says that nothing is opened and that nobody else has to do anything, or
+// whoever runs it goes looking for the nodes that would have to take this one's snapshot.
+//
+// Mutations: answer with the words of the lost case; leave out who serves it, what was given up, or that email is stopped.
+func TestAReanchorBesideAServedLogSaysThatNothingIsOpened(t *testing.T) {
+	t.Parallel()
+	node := newFakeCapacityNode(t)
+	base := bootstrapForURL(t, node.server.URL)
+	node.reanchorCase, node.reanchorCursor = string(statelog.ReanchorServed), 30
+	node.reanchorMore = map[string]any{"served_by": []string{"node-b", "node-c"}, "read_before": statelog.HeldRecord{
+		StreamCreatedAt: time.Unix(1700000000, 0), Seq: 41, StoredAt: time.Unix(1700000041, 0)}}
+	stdout, _, err := cli(t, "retention", "reanchor", base, "-stream", "CREWLET_TRACKER_LOG")
+	if err == nil || !strings.Contains(stdout, "ANOTHER NODE SERVES IT AS IT IS") || !strings.Contains(stdout, "after sequence 30") ||
+		strings.Contains(stdout, "adopts a snapshot") {
+		t.Errorf("unconfirmed it answers %v and says:\n%s", err, stdout)
+	}
+	confirmed := []string{"retention", "reanchor", base, "-stream", "CREWLET_TRACKER_LOG", "-confirm", "2031-04-02T03:00:00Z", "-discard"}
+	stdout, _, err = cli(t, confirmed...)
+	if err != nil || !strings.Contains(stdout, "node-b and node-c serve it now") || !strings.Contains(stdout, "No generation was opened") ||
+		!strings.Contains(stdout, "record 41") || strings.Contains(stdout, "adopts") {
+		t.Errorf("confirmed it answers %v and says:\n%s", err, stdout)
+	}
+	if strings.Contains(stdout, "email") {
+		t.Errorf("it speaks of email, which wasn't stopped:\n%s", stdout)
+	}
+	delete(node.reanchorMore, "read_before")
+	node.reanchorMore["email_stopped"] = true
+	if stdout, _, err = cli(t, confirmed...); err != nil || !strings.Contains(stdout, "which nobody could say") ||
+		!strings.Contains(stdout, "take and send no email until") {
+		t.Errorf("where nobody could say how far, it answers %v and says:\n%s", err, stdout)
+	}
+}
+
+// A REANCHOR THAT SKIPS A GENERATION SAYS WHAT WENT WITH IT: what the operator gave up, in no
+// words of a restore, and how much the evicted nodes had written there.
+//
+// Mutations: call it written after the restore; leave the evicted ones' count out, or their newest.
+func TestAReanchorSaysWhatItSkipped(t *testing.T) {
+	t.Parallel()
+	for _, which := range []string{"abandoned", "recreated"} {
+		node := newFakeCapacityNode(t)
+		base := bootstrapForURL(t, node.server.URL)
+		node.reanchorCase, node.reanchorCursor, node.reanchorDiscards, node.reanchorEvicted = which, 30, true, 3
+		stdout, _, err := cli(t, "retention", "reanchor", base, "-stream", "CREWLET_TRACKER_LOG")
+		if err == nil || !strings.Contains(stdout, "discard flag") || !strings.Contains(stdout, " -discard\n") {
+			t.Errorf("%s: the prompt answered %v and says:\n%s", which, err, stdout)
+		}
+		stdout, _, err = cli(t, "retention", "reanchor", base,
+			"-stream", "CREWLET_TRACKER_LOG", "-confirm", "2031-04-02T03:00:00Z", "-discard")
+		if err != nil || !strings.Contains(stdout, "in the generations it skips are applied on no node, as you accepted") ||
+			!strings.Contains(stdout, "op-b-1") || !strings.Contains(stdout, "It also skips 3 records by evicted nodes, which evicting them gave up; the newest was ") ||
+			strings.Contains(stdout, "after the restore") {
+			t.Errorf("%s: the reanchor answered %v:\n%s", which, err, stdout)
+		}
+	}
+}
+
+// A REANCHOR OVER A REPLACED DATABASE SAYS WHICH GENERATION IT IS IN, and where it opened the
+// next one, who loses by coming back afterwards.
+//
+// Mutations: say it goes on in the open generation in both; name nobody.
+func TestAReanchorOfAReplacedDatabaseSaysWhoLosesByComingBack(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		over    int
+		holders []string
+		more    map[string]any
+		says    []string
+		not     string
+	}{
+		"in the open one": {says: []string{"in the generation that was open already"}, not: "email"},
+		"in the next one": {over: 2, holders: []string{"node-b", "node-c"},
+			says: []string{"through every record of generation 2",
+				"If node-b or node-c comes back from generation 2 now, it takes this node's rows"}, not: "open already"},
+		"in the next one, with nobody seen there": {over: 2,
+			more: map[string]any{"gone": map[string]any{"from": 3, "to": 9}, "lost": statelog.HeldRecords{
+				{StreamCreatedAt: time.Unix(1_700_000_000, 0).UTC(), Generation: 1, Seq: 40}}},
+			says: []string{"had read up to record 40 of generation 1. Neither the log nor this node's rows hold that",
+				"Its records from 3 to 9 were gone from it", "If another node comes back from generation 2 now"}, not: "open already"},
+		"in the next one, with nothing lost": {over: 2, more: map[string]any{"holds_more": true},
+			says: []string{"hold records that the ones of generation 2 never had"}, not: "A trim had removed"},
+		"in the next one, past one whose beginning is trimmed": {over: 2, more: map[string]any{"opener_gone": 3},
+			says: []string{"A trim had removed the record that opened generation 3"}, not: "open already"},
+		"in the open one, without what its last database had read": {more: map[string]any{"read_before": statelog.HeldRecord{
+			StreamCreatedAt: time.Unix(1_700_000_000, 0).UTC(), Seq: 40}},
+			says: []string{"had read up to record 40 of generation 0 before its database was replaced"}, not: "comes back"},
+		"in the open one, with email stopped": {more: map[string]any{"email_stopped": true},
+			says: []string{"take and send no email until an administrator lifts the stop"}, not: "was stopped already"},
+		"in the open one, with email stopped before": {more: map[string]any{"email_stopped": true, "email_stopped_already": true},
+			says: []string{"was stopped already", "has to look anew before it is lifted"}, not: "comes back"},
+		"in the open one, which keeps a node out": {
+			more: map[string]any{"evicted": []statelog.EvictedThere{{Node: "node-b", By: "node-a", Seq: 7}},
+				"discarded": statelog.TailRecord{Seq: 9, Kind: "task", Writer: "node-b"}},
+			says: []string{"node-a evicted node-b at sequence 7 of the log", "crewlet retention readmit node-b -confirm node-b",
+				"no node of that generation applies are given up"}, not: "comes back"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			node := newFakeCapacityNode(t)
+			node.reanchorCase, node.reanchorCursor = "replaced", 30
+			node.reanchorOver, node.reanchorHolders, node.reanchorMore = tc.over, tc.holders, tc.more
+			stdout, _, err := cli(t, "retention", "reanchor", bootstrapForURL(t, node.server.URL),
+				"-stream", "CREWLET_TRACKER_LOG", "-confirm", "2031-04-02T03:00:00Z")
+			if err != nil || strings.Contains(stdout, tc.not) {
+				t.Errorf("the reanchor answered %v:\n%s", err, stdout)
+			}
+			for _, says := range tc.says {
+				if !strings.Contains(stdout, says) {
+					t.Errorf("the answer doesn't say %q:\n%s", says, stdout)
+				}
+			}
+		})
+	}
+}
+
 // TestVerifyRestoreExitsNonZeroPastItsCadence is what turns a lapsed restore
 // test into a failing check somebody's cron notices, rather than a paragraph
 // in a runbook nobody read. The artefact is a real backup, verified and its
@@ -1316,7 +1484,7 @@ func TestAReanchorIsWaitedForPastTheOrdinaryTimeout(t *testing.T) {
 	const ordinary = 2 * time.Second
 	node := newFakeCapacityNode(t)
 	node.reanchorCase, node.reanchorCursor = "restored", 7000
-	node.reanchorTakes = 2 * ordinary
+	node.reanchorTakes, node.statusTakes = 2*ordinary, 2*ordinary
 	client := &nodeClient{base: node.server.URL, token: "t", http: httpx.Client(ordinary)}
 
 	var stdout bytes.Buffer

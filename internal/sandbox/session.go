@@ -207,6 +207,11 @@ type SessionKeep interface {
 	SealHanded(turnID string, handed []byte) (string, error)
 	OpenHanded(turnID, sealed string) ([]byte, error)
 
+	// SealBoxHanded and OpenBoxHanded are the two for the record of a kept box
+	// ([KeptBox.Handed]), bound to the box: launches of several turns add to it.
+	SealBoxHanded(box string, handed []byte) (string, error)
+	OpenBoxHanded(box, sealed string) ([]byte, error)
+
 	// MintedAt is the instant a turn's derived operations are minted at: its
 	// work's start, or the instant the turn was rebased onto where that start
 	// is past the operation ledger's horizon (statelog.MintAt), as every
@@ -457,9 +462,14 @@ type SessionCapture struct {
 	// Final says the job had ENDED when the capture was taken — it exited,
 	// was ended by a stop, a loss or its turn's cap, or died with its host —
 	// so nothing after it changes the session in its box, and a later read of
-	// the same job takes nothing new. A job still working when it was taken
-	// (one a box would not end) is not final.
+	// the same job takes nothing new ([keptWhole]). A job still working when it
+	// was taken (one a box would not end) is not final.
 	Final bool `json:"final,omitempty"`
+
+	// TakerStopped says a refused capture's taker was stopping, or gone, when it
+	// was refused. The stop may be all that refused it, so it is no verdict on the
+	// session, and a later read of the ended job takes it again.
+	TakerStopped bool `json:"taker_stopped,omitempty"`
 
 	// Through is the session's SAVE POINT: how many calls the round's log had
 	// taken ([BridgeLog.Appends]) at the one read that placed the capture. A job
@@ -514,8 +524,8 @@ type SessionCapture struct {
 	// NoteCursor is the last note read ([RunSteer.Reads]) the run's record says
 	// the session holds ([notesHeld]): every note the record says was read when
 	// the archive was packed, where its harness ended its own run, up to the
-	// first read the record marks unanswered ([NoteRead.Unanswered]) or taken
-	// before the session's restart ([NoteRead.Restarted]), or a hook's serve
+	// first read the record marks unanswered ([NoteRead.Unanswered]) or not
+	// known held ([NoteRead.Restarted]), or a hook's serve
 	// unconfirmed, and not past it; none where it was cut off. READ ONLY where
 	// the launch's own test says the copy holds its brief
 	// (internal/agent/runner's keptSession): it hands every note read after it,
@@ -553,6 +563,13 @@ type SessionCapture struct {
 	// a stamp settled off the executor log, which carries ContextTokens alone,
 	// a stamp an older build wrote), each read as ContextTokens.
 	NextRequestTokens int64 `json:"next_request_tokens,omitempty"`
+
+	// OwnCalls is the tools of the harness's own whose calls were under way as
+	// the archive ends, each once ([SessionLeft.OwnCalls]): the round's log
+	// names none of them, and the resume leaves them out, so a launch that
+	// continues a session cut off tells its run each. Nil where none was, the
+	// take read none, or an older build wrote the stamp.
+	OwnCalls []string `json:"own_calls,omitempty"`
 
 	// ResumedCount is what its harness counts the session at before its next
 	// request, as the take read its archive's main thread whole
@@ -780,6 +797,12 @@ func (c SessionCapture) Bounded() error {
 		return fmt.Errorf("sandbox: its shed plan files are not what a pack names (at most %d, each a path of "+
 			"at most %d bytes): %w", executorkeep.ShedPlansMaxNamed, executorkeep.ShedPathMaxBytes,
 			ErrCaptureUnbounded)
+	}
+	if len(c.OwnCalls) > OwnCallsMax || slices.ContainsFunc(c.OwnCalls, func(name string) bool {
+		return !OwnCallNamed(name)
+	}) {
+		return fmt.Errorf("sandbox: the tools it says were under way are not what a take names (at most %d "+
+			"names of at most %d bytes): %w", OwnCallsMax, ownCallNameMax, ErrCaptureUnbounded)
 	}
 	if len(c.BridgeOpen) > maxOpenPlaces {
 		return fmt.Errorf("sandbox: it names %d open places, past the %d it may: %w", len(c.BridgeOpen),
@@ -1422,9 +1445,9 @@ const keepReadRoom = sessionRecordBudget
 // MediaReadersRoom is the room the read of the policy and who reads a capture
 // naming media is held to ([SessionPolicy.MediaApart]): the activation pointer,
 // the live nodes' presences, what the positions register holds of each node (its
-// row, its capture stamp record and its retirement, one listing), each counted
+// row, its clock row, its capture stamp record and its retirement, one listing), each counted
 // node's record of what it reads on the executor log, by key, and that log's
-// evictions, this node's own rows. COMPUTED, 27 s for a fleet at its widest
+// evictions, this node's own rows. COMPUTED, 28.8 s for a fleet at its widest
 // (coord.MaxMaintenanceParticipants nodes, each record at its widest, each reply
 // at the floor pace, a read term a round trip; internal/engine's
 // TestTheMediaGatesReadsFitItsRoomAtTheFloor, which keeps a second spare), so a
@@ -1733,7 +1756,8 @@ func openPlaces(calls BridgeLog, last int) []int {
 // notesHeld is the last note read ([RunSteer.Reads]) run's record says a
 // session packed from its job holds ([SessionCapture.NoteCursor]): every read
 // where its harness ended its own run, up to the first read marked unanswered
-// ([NoteRead.Unanswered]) or restarted ([NoteRead.Restarted]), or the place of
+// ([NoteRead.Unanswered]) or restarted ([NoteRead.Restarted]) and told again by
+// no launch up to the job's ([NoteRead.heldSince]), or the place of
 // a note or wake item a hook was served and nothing read ([RunNote.Place]);
 // none where it was cut off. A continuation tells every note and wake past it
 // as ones the session may already show (internal/agent/runner's keptSession).
@@ -1751,7 +1775,7 @@ func notesHeld(run PendingRun, cutOff bool) int {
 		case n.For != "" && !n.IsWake():
 		case n.Read == nil:
 			stop = n.Place
-		case n.Read.Unanswered || n.Read.Restarted:
+		case n.Read.Unanswered || (n.Read.Restarted && !n.Read.heldSince(run.LaunchSeq)):
 			stop = n.Read.Order
 		}
 		if stop > 0 && stop <= held {
@@ -1934,23 +1958,21 @@ func (c *Coordinator) takeCapture(ctx context.Context, run PendingRun, box Sandb
 		// longer names, and its box is that job's.
 		return nil, nil
 	}
-	standing := false
-	if last := current.Capture; last != nil && last.LaunchSeq == current.LaunchSeq &&
-		last.Launch == run.LaunchID && last.Final {
-		if last.State != CaptureBegun {
-			// THE JOB WAS TAKEN ONCE IT HAD ENDED — its collection retried
-			// after a resume that failed, or a stop's read made again — and
-			// nothing has changed its session since, whatever that take came
-			// to: taken again, it would be another upload of the same bytes,
-			// holding the store's room for a day, or the same refusal.
-			return nil, last.kept()
-		}
-		// BEING TAKEN BY ANOTHER READ NOW, or kept after it — a stop's beside
-		// a collection's — whose capture has yet to come to anything: this
-		// read takes the session too, and stands by for that capture at its
-		// place rather than walk away from it.
-		standing = true
+	last := current.Capture
+	if keptWhole(current) {
+		// THE JOB WAS TAKEN ONCE IT HAD ENDED — its collection retried
+		// after a resume that failed, or a stop's read made again — and
+		// nothing has changed its session since, whatever that take came
+		// to: taken again, it would be another upload of the same bytes,
+		// holding the store's room for a day, or the same refusal.
+		return nil, last.kept()
 	}
+	// BEING TAKEN BY ANOTHER READ NOW, or kept after it — a stop's beside
+	// a collection's — whose capture has yet to come to anything: this
+	// read takes the session too, and stands by for that capture at its
+	// place rather than walk away from it.
+	standing := last != nil && last.LaunchSeq == current.LaunchSeq && last.Launch == run.LaunchID &&
+		last.Final && last.State == CaptureBegun
 	// THE FLEET'S WORD ON KEEPING, read before the take's budget begins
 	// ([Coordinator.placingPolicy]).
 	policy, policyErr := c.placingPolicy(ctx, by)
@@ -2296,6 +2318,16 @@ func (c *Coordinator) spooledWhole(ctx context.Context, by time.Time, run Pendin
 				anchor = taken.CountAnchor()
 			}
 			spooled.stamp.ResumedCount, spooled.stamp.CountAnchor = count.anchored(anchor)
+		}
+	}
+	// AND THE CALLS OF ITS OWN TOOLS IT WAS CUT OFF IN, and whether each kind of
+	// record it holds is one the resume's model knows, which the point's raise
+	// below asks.
+	if taken.Left != nil {
+		left := taken.Left()
+		spooled.stamp.OwnCalls = left.OwnCalls
+		if spooled.places != nil && left.UnknownForm != "" {
+			spooled.places.resumeRead = false
 		}
 	}
 	// AND WHERE ITS RUN BEGAN IN A CHAT FILE, as the take found the box's
@@ -3189,10 +3221,10 @@ func (c *Coordinator) overBudget(ctx context.Context, run PendingRun, size, budg
 // is not woken. Made by the ending's own retry ([Coordinator.finishEnding]).
 //
 // THE STORE'S SILENCE ([ErrStoreSilent]) keeps the ending, as a read here that
-// never started does ([errReadUnstarted]); only its silence to another node's
-// host, rowRead answered, is given up as a stop's is. Any other failure is
-// logged and answers nil, the memory of a box unread or gone named on the run
-// ([Coordinator.memoryUnread]).
+// never started does ([errReadUnstarted]), and a silent host's does until the
+// host grace is over ([Coordinator.hostGivenUp]), as is the store's to another
+// node's host alone, rowRead answered. Any other failure is logged and answers nil,
+// the memory of a box unread or gone named on the run ([Coordinator.memoryUnread]).
 func (c *Coordinator) keepLostSession(ctx context.Context, run PendingRun, rowRead bool) error {
 	if !c.capturesLoss(run) {
 		if c.memoryGone(run) {
@@ -3210,7 +3242,7 @@ func (c *Coordinator) keepLostSession(ctx context.Context, run PendingRun, rowRe
 			return c.memoryUnread(ctx, run, errors.New("the box is on another node's host, which this node cannot ask"))
 		}
 		var result Result
-		result, _, err = c.boxes.ReadBox(ctx, run, BoxReadLoss)
+		result, _, err = c.askPeer(ctx, run, BoxReadLoss, false)
 		if kept := result.Kept; err == nil && kept != nil && kept.NotKept != "" {
 			sayNotKept(ctx, slog.LevelInfo, kept.Loss, run.TurnID, "point", string(BoxReadLoss),
 				"node", run.LaunchNode, "detail", kept.NotKept)
@@ -3221,11 +3253,16 @@ func (c *Coordinator) keepLostSession(ctx context.Context, run PendingRun, rowRe
 		return nil
 	case errors.Is(err, errReadUnstarted):
 		return fmt.Errorf("sandbox: reading lost run %s's box: %w", run.TurnID, err)
+	case errors.Is(err, ErrBoxHostSilent) && !c.hostGivenUp(run, c.hostSilence(run, asked, err)):
+		// NOT YET, as a stop's: the reclaim behind this read deletes the session.
+		return fmt.Errorf("sandbox: reading lost run %s's box: %w", run.TurnID, err)
 	case !errors.Is(err, ErrStoreSilent):
-		sayNotKept(ctx, slog.LevelInfo, executorkeep.LossBoxLost, run.TurnID, "point", string(BoxReadLoss),
-			"node", run.LaunchNode, "error", err.Error(),
-			"detail", "the lost run's box is on another node's host, which did not read it before "+
-				"its ending reclaims it")
+		if !c.lossSettledSince(ctx, run, err) {
+			sayNotKept(ctx, slog.LevelInfo, executorkeep.LossBoxLost, run.TurnID, "point", string(BoxReadLoss),
+				"node", run.LaunchNode, "error", err.Error(),
+				"detail", "the lost run's box is on another node's host, which did not read it before "+
+					"its ending reclaims it")
+		}
 		return c.memoryUnread(ctx, run, fmt.Errorf("the box's host did not read it: %w", err))
 	case rowRead && !local && c.hostGivenUp(run, c.hostSilence(run, asked, err)):
 		log.WarnContext(ctx, "steer_receipt_unsettled", "turn_id", run.TurnID, "launch_id", run.LaunchID,
@@ -3241,10 +3278,26 @@ func (c *Coordinator) keepLostSession(ctx context.Context, run PendingRun, rowRe
 	return fmt.Errorf("sandbox: reading lost run %s's box: %w", run.TurnID, err)
 }
 
+// lossSettledSince reports whether err is the host refusing a lost run's read as one
+// before it, whose answer this node never heard, settled the session since run was
+// read: nothing was lost, so nothing says so.
+func (c *Coordinator) lossSettledSince(ctx context.Context, run PendingRun, err error) bool {
+	if !errors.Is(err, ErrBoxNotHosted) {
+		return false
+	}
+	now, found, readErr := c.pending.Get(ctx, run.TurnID)
+	return readErr == nil && found && now.LaunchID == run.LaunchID && !c.capturesLoss(now)
+}
+
 // readLostHere is keepLostSession's read of a box this node reaches itself
 // ([Coordinator.hosts]), holding one of the node's collections for the read
 // alone ([Coordinator.collectionSlot]), its session kept later.
 func (c *Coordinator) readLostHere(ctx context.Context, run PendingRun) error {
+	alone, err := c.readAlone(ctx, run)
+	if err != nil {
+		return err
+	}
+	defer alone()
 	collecting, err := c.collectionSlot(ctx, run.TurnID)
 	if err != nil {
 		return err
@@ -3383,10 +3436,12 @@ func (c *Coordinator) capturing() bool { return c.keepsSessions() && c.keep.Keep
 // kept, which a read of the job stands by for rather than passes over
 // ([Coordinator.takeCapture]): passed over, the loss's read reclaimed the box
 // unread beside a keep that could still fail, and nothing kept the session.
+// And one its taker's stop refused ([SessionCapture.TakerStopped]) is taken
+// again: a server that restarts under a read costs a second pack, no session.
 func keptWhole(run PendingRun) bool {
 	last := run.Capture
 	return last != nil && last.Launch == run.LaunchID && last.LaunchSeq == run.LaunchSeq && last.Final &&
-		last.State != CaptureBegun
+		last.State != CaptureBegun && !last.TakerStopped
 }
 
 // nextCaptureSeq is the next capture's place among the current launch's, from
@@ -3471,6 +3526,16 @@ func (c *Coordinator) scrubValues(ctx context.Context, run PendingRun, box Sandb
 			values = append(values, loginValuesOf(onHost)...)
 		}
 	}
+	if holder, holds := Inner(box).(loginHolder); holds {
+		elsewhere, err := holder.LoginsElsewhere()
+		if err != nil {
+			return nil, fmt.Errorf("%w: a login the box holds away from its path could not be read: %w",
+				ErrHandedUnknown, err)
+		}
+		for _, login := range elsewhere {
+			values = append(values, loginValuesOf(login)...)
+		}
+	}
 	values = dedupe(values)
 	total := 0
 	for _, v := range values {
@@ -3510,7 +3575,8 @@ func (c *Coordinator) refuseUnplaced(ctx context.Context, by time.Time, run, cur
 
 	stamp := SessionCapture{LaunchSeq: current.LaunchSeq, CaptureSeq: nextCaptureSeq(current),
 		Launch: run.LaunchID, State: CaptureRefused, Reason: stampReason(why), Loss: loss, Final: at.final,
-		Interrupted: at.cutOff, NoteCursor: notesHeld(current, at.cutOff), At: c.now().UTC(), Summary: summary}
+		TakerStopped: c.stopping(), Interrupted: at.cutOff, NoteCursor: notesHeld(current, at.cutOff),
+		At: c.now().UTC(), Summary: summary}
 	if calls != nil {
 		stamp.placeAt(*calls, current.Launch)
 	}
@@ -3531,6 +3597,7 @@ func (c *Coordinator) finishCapture(ctx context.Context, by time.Time, run Pendi
 	state CaptureState, loss executorkeep.Loss, why string) *SessionKept {
 
 	stamp.State, stamp.Reason, stamp.Loss = state, stampReason(why), loss
+	stamp.TakerStopped = state == CaptureRefused && c.stopping()
 	if state == CaptureLanded {
 		stamp.Loss = ""
 	}
@@ -3592,7 +3659,7 @@ func (c *Coordinator) abandonPlace(ctx context.Context, by time.Time, run Pendin
 	at capturePoint, cause error) (*SessionKept, bool) {
 
 	refused := stamp
-	refused.State, refused.Loss = CaptureRefused, executorkeep.LossKeepFailed
+	refused.State, refused.Loss, refused.TakerStopped = CaptureRefused, executorkeep.LossKeepFailed, c.stopping()
 	refused.Reason = stampReason(fmt.Sprintf("the take's time ran out before the store answered the "+
 		"reservation of its place on the run's row, so nothing was taken under it: %v", cause))
 	took, _, err := c.askStamp(ctx, by, run.TurnID, refused, c.pending.StampCapture)
@@ -4156,7 +4223,7 @@ func (c *Coordinator) settleGone(ctx context.Context, run PendingRun, admits fun
 			}
 		case s.gone:
 			settled.State, settled.Reason = CaptureRefused, stampReason(takerStoppedWhy(s.begun.Taker))
-			settled.Loss = executorkeep.LossKeepFailed
+			settled.Loss, settled.TakerStopped = executorkeep.LossKeepFailed, true
 		default:
 			// A LIVE TAKER'S KEEP THE LOG HAS NOT TAKEN: it may still send
 			// its record, so it is waited for as before.
@@ -4599,7 +4666,7 @@ func (c *Coordinator) turnEndOf(ctx context.Context, run PendingRun, ending exec
 func (c *Coordinator) OweEnd(ctx context.Context, turnID string, ending executorkeep.Ending,
 	facts EndFacts) (bool, error) {
 
-	raw, err := owedEnd(turnID, ending)
+	raw, err := owedEnd(ctx, turnID, ending)
 	if err != nil {
 		return false, err
 	}
@@ -4613,16 +4680,16 @@ func (c *Coordinator) OweEnd(ctx context.Context, turnID string, ending executor
 }
 
 // owedEnd is ending as the run's row owes it ([PendingRun.OwedEnd]): fitted to
-// the executor log's bounds, and refused where even fitted it is outside them
-// ([executorkeep.Ending.Within]) — an engine word past its bound, which the
-// log refuses rather than cuts, an outcome it does not know, an unkept capture
-// placed nowhere — so the row never carries an end the log cannot record, nor
-// one past what its budget measured.
-func owedEnd(turnID string, ending executorkeep.Ending) (json.RawMessage, error) {
-	fitted := ending.Fit()
-	if !fitted.Within() {
-		return nil, fmt.Errorf("sandbox: the end of turn %s is not one the executor log records: %w", turnID,
-			fitted.Validate())
+// the executor log's bounds, a part no cut makes fit left out and said
+// ([executorkeep.Ending.Fitted]), so the row never carries more than its budget
+// measured. NEVER REFUSED FOR A PART: the run's own ending would ask again what
+// no retry changes, with the seat's messages waiting behind its row.
+func owedEnd(ctx context.Context, turnID string, ending executorkeep.Ending) (json.RawMessage, error) {
+	fitted, left := ending.Fitted()
+	if len(left) > 0 {
+		log.WarnContext(ctx, "executor_turn_end_shortened", "turn_id", turnID, "left_out", left,
+			"detail", "the turn's end is kept without the parts named, each outside what a record of the "+
+				"executor log holds")
 	}
 	raw, err := json.Marshal(fitted)
 	if err != nil {
@@ -4635,7 +4702,7 @@ func owedEnd(turnID string, ending executorkeep.Ending) (json.RawMessage, error)
 // after the write, owing the end it decided or one decided before it, or
 // having recorded one already.
 func (c *Coordinator) oweEnd(ctx context.Context, run PendingRun, ending executorkeep.Ending) (PendingRun, error) {
-	raw, err := owedEnd(run.TurnID, ending)
+	raw, err := owedEnd(ctx, run.TurnID, ending)
 	if err != nil {
 		return PendingRun{}, err
 	}
@@ -4750,18 +4817,11 @@ func (c *Coordinator) EndTurn(ctx context.Context, end TurnEnd) error {
 //
 // THE RUN'S ENDING CALLS IT for every turn that has a row
 // ([Coordinator.publishEnd]), after the turn's captures settle; a frame whose
-// turn has no row left reaches it through [Coordinator.EndTurn]. Its failure
-// is fit as the log keeps it ([executorkeep.Excerpt]).
+// turn has no row left reaches it through [Coordinator.EndTurn]. The log fits
+// the end to its own bounds (internal/executordomain's Writer.End).
 func (c *Coordinator) recordEnd(ctx context.Context, end TurnEnd) error {
 	if !c.keepsSessions() {
 		return nil
-	}
-	end.Ending.Failure = executorkeep.Excerpt(end.Ending.Failure, executorkeep.FailureMaxBytes)
-	var left int
-	if end.Ending, left = end.Ending.NameableSessions(); left > 0 {
-		log.WarnContext(ctx, "executor_turn_end_sessions_unnamed", "turn_id", end.TurnID, "sessions", left,
-			"detail", "the end leaves out each session whose id is not letters, digits, - and _ within its bound, "+
-				"since the executor log would refuse the whole end")
 	}
 	minted, err := c.keep.MintedAt(ctx, end.TurnID, end.WorkKey, end.WorkSince)
 	if err != nil {
@@ -4785,8 +4845,9 @@ func (c *Coordinator) recordEnd(ctx context.Context, end TurnEnd) error {
 			ended = true
 			return true, nil
 		case LogRefused:
-			log.ErrorContext(ctx, "executor_turn_end_refused", "turn_id", end.TurnID, "error", fmt.Sprint(err),
-				"detail", "the executor log refused the turn's end as malformed, which no retry changes")
+			log.ErrorContext(ctx, "executor_turn_end_refused", "agent", end.Handle, "turn_id", end.TurnID,
+				"error", fmt.Sprint(err), "detail", "the executor log refused the turn's end as malformed, which no "+
+					"retry changes: a turn the log holds a row of is ended as lost a day after its last record")
 			ended = true
 			return true, nil
 		}

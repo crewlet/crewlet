@@ -172,8 +172,7 @@ func TestACompanyThatHostsNoCodeInGitletMissesNothingThere(t *testing.T) {
 		return a.Coverage[slices.IndexFunc(a.Coverage, func(c gather.Coverage) bool { return c.Source == gather.SourceGitlet })]
 	}
 	elsewhere := &config.Company{Name: "acme"}
-	elsewhere.Integrations.GitHub = &config.GitHub{Enabled: true,
-		Provisioning: &config.GitHubProvisioning{Org: "acme", Repos: []string{"acme/web"}}}
+	elsewhere.Integrations.Jira = &config.Jira{URL: "https://acme.atlassian.net"}
 	for _, req := range []gather.Request{
 		{Company: elsewhere, Revision: "r1", Now: now},
 		{Company: elsewhere, Revision: "r1", Now: now, GitletUnread: "you do not use Gitlet"},

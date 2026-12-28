@@ -162,7 +162,7 @@ func (f *FleetStore) WatchSeatPauses(ctx context.Context) (<-chan coord.SeatPaus
 			},
 			update: func(kve jetstream.KeyValueEntry) (coord.SeatPauseUpdate, error) {
 				seat, _ := coord.SeatPauseSeat(kve.Key())
-				u := coord.SeatPauseUpdate{Seat: seat}
+				u := coord.SeatPauseUpdate{Seat: seat, Version: kve.Revision()}
 				if removed(kve) {
 					return u, nil
 				}

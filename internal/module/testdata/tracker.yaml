@@ -1,0 +1,228 @@
+# A made-up work tracker, written as a file alone. It uses every part of the
+# format but the keys that the engine makes to sign with (moduletest/cloud.yaml), so a part
+# that stops being read turns this file red.
+format: 1
+name: tracker
+version: 1.4.0
+title: Acme Tracker
+summary: A comment that names an agent wakes it, and it answers as itself.
+category: work
+hosts:
+  - "{company.workspace}.tracker.example.com"
+  - mcp.tracker.example.com
+  - "{company.region.files}.example.com"
+  - "{company.region.mcp}.example.com"
+
+company:
+  steps:
+    - Open **Settings > API** in [Acme Tracker](https://{company.workspace}.tracker.example.com/settings) and create a key.
+  settings:
+    workspace:
+      kind: text
+      label: Workspace
+      hint: The first part of your address, before **.tracker.example.com**.
+      example: acme
+      shape: {pattern: "[a-z0-9-]{2,40}", says: "small letters, digits and dashes"}
+    api_key: {kind: secret, label: API key}
+    plan:
+      kind: choice
+      label: Plan
+      default: team
+      options:
+        - team
+        - {value: enterprise, label: Enterprise, note: Has audit events.}
+    region:
+      kind: choice
+      label: Region
+      default: eu
+      options:
+        - {value: eu, label: Europe, with: {files: files-eu, mcp: mcp-eu}}
+        - {value: us, label: United States, with: {files: files}}
+    audit_key: {kind: secret, label: Audit key, only: {plan: enterprise}}
+    triage: {kind: agent, label: Who gets an issue nobody owns, optional: true}
+  keeps:
+    team: {label: Team}
+    signing_secret: {secret: true, make: token}
+  check:
+    get: https://{company.workspace}.tracker.example.com/api/team
+    headers: {X-Region: "{company.region}"}
+    keeps: {team: team.name}
+
+agent:
+  steps:
+    - Invite a user named {agent.nickname} and copy its token.
+  settings:
+    nickname: {kind: text, label: Name in the tracker, optional: true}
+    token: {kind: secret, label: Personal token}
+  keeps:
+    session:
+      secret: true
+      issued:
+        post: https://{company.workspace}.tracker.example.com/api/sessions
+        as: trade
+        json: {minutes: 60}
+        value: session.value
+        expires: session.ends_at
+    upload:
+      secret: true
+      issued:
+        post: https://{company.workspace}.tracker.example.com/api/uploads
+        parts: {id: grant.id, key: grant.key}
+        lasts: 15m
+  check:
+    get: https://{company.workspace}.tracker.example.com/api/me
+    account: {id: user.id, name: user.login, also: user.legacy_id}
+    expires: token.ends_at
+  box:
+    env: {TRACKER_TOKEN: "{agent.session}", TRACKER_CONFIG: "{box.folder}/config.json"}
+    files:
+      config.json: '{{"token": "{agent.session}", "user": "{agent.handle}"}}'
+    git: {host: "git.{company.region.files}.example.com", user: x-token, password: "{agent.session}", name: "{agent.nickname}", email: "{agent.handle}@bots.example.com"}
+  servers:
+    tracker: {url: https://mcp.tracker.example.com/v1}
+    regional: {url: "https://{company.region.mcp}.example.com/v1"}
+
+people:
+  label: Tracker user ID
+  hint: Open **Profile** in the tracker and copy the ID.
+  shape: {pattern: "u-[a-z0-9]+", says: "u- and small letters or digits"}
+  ignore_case: true
+  mention: "@[{id}]"
+
+auth:
+  company:
+    headers: {X-Api-Key: "{company.api_key}", X-Audit-Key: "{company.audit_key}"}
+  agent:
+    headers: {Authorization: "Bearer {agent.session}"}
+  trade:
+    json: {token: "{agent.token}"}
+  upload:
+    headers: {X-Upload-Id: "{agent.upload.id}", X-Upload-Key: "{agent.upload.key}"}
+  scoped:
+    headers: {Authorization: "Bearer {jwt}"}
+    query: {proof: "{hmac}"}
+    jwt: {algorithm: HS256, key: "{company.api_key}", lasts: 10m, request: {claim: scope, without: [page, proof]}}
+    hmac: {hash: sha512, signs: "{company.workspace}:{agent.token}", secret: "{company.api_key}", value: "v2={base64}"}
+  files:
+    sigv4: {service: s3, region: "{company.region.files}", key_id: "{agent.token}@{company.workspace}", secret: "{company.api_key}", token: "{company.audit_key}"}
+
+answers:
+  ok: {ok: true}
+  refused:
+    - {status: 400, when: {error.code: [token_expired, token_revoked]}}
+    - {status: 400, when: {error.message: {has: is no longer valid}}}
+  busy: [{status: 429}, {status: 403, when: {header.X-Remaining: "0"}}]
+  says: error.message
+  wait: X-Reset
+
+webhook:
+  steps:
+    - Under **Webhooks**, add the address with this secret.
+  proof:
+    kind: hmac
+    header: X-Tracker-Signature
+    part: v1
+    hash: sha256
+    value: "{hex}"
+    signs: "{time}.{body}"
+    time: {part: t, within: 5m}
+    secret: "{company.signing_secret}"
+  handshakes: {when: {type: ping}, echo: challenge}
+  id: header.X-Tracker-Delivery
+  at: [comment.edited_at, created_at]
+  events:
+    - when: {type: comment, action: created}
+      did: Somebody commented
+      do: Answer the comment if it asks you something.
+      for:
+        - {mention: comment.body, as: "@{account}", except: was.body, because: You were named, waits: true}
+        - {mention: "issue.labels[]", as: "agent:{handle}", because: The issue is labelled with you}
+        - {followers: true}
+      by: comment.user.id
+      about: "{project.key}#{issue.number}"
+      title: [issue.title, "Issue {issue.number}"]
+      link: issue.url
+      text: comment.body
+      writer: comment.user.id
+      work: {id: issue.id, key: "{project.key}-{issue.number}", project: project.key}
+      answer: {with: comment, args: {issue: issue.id}}
+    - when: {type: issue, action: [opened, edited], issue.state: {not: closed}, issue.draft: {present: false}}
+      did: An issue was opened or changed
+      for:
+        - {account: "issue.assignees[].id", except: "was.assignees[].id", because: You were assigned, waits: true}
+        - {agent: "{company.triage}", because: Nobody owns it, otherwise: true}
+        - {project: project.key, because: It is in your unit's project, otherwise: true}
+      by: actor.id
+      about: "{project.key}#{issue.number}"
+      title: issue.title
+      text: issue.body
+      writer: issue.author.id
+      whole: true
+      work: {id: issue.id, key: "{project.key}-{issue.number}", project: project.key}
+      facts: {State: issue.state, Priority: 'issue.fields["Priority level"]'}
+    - when: {type: build, build.result: failed}
+      did: A build you started failed
+      do: Find out why it failed and fix it.
+      for: build.started_by.id
+      by: build.started_by.id
+      tell_author: true
+      about: "{project.key}/{build.branch}"
+    - when: {type: audit}
+      did: The workspace's settings changed
+      for: {agent: "{company.triage}"}
+      by: nobody
+      about: audit.id
+    - when: {type: page}
+      did: A page changed
+      for: {space: page.space.key, because: It is in your unit's space}
+      by: actor.id
+      about: page.id
+      title: page.title
+
+tools:
+  comment:
+    about: Comment on an issue.
+    args:
+      issue: {about: The issue's id}
+      body: {about: "The comment, in Markdown"}
+      notify: {about: Whether its followers are told, kind: toggle, optional: true}
+    post: https://{company.workspace}.tracker.example.com/api/issues/{args.issue}/comments
+    as: scoped
+    json: {body: "{args.body}", options: {notify: "{args.notify}", source: crewlet}}
+    answer: {id: comment.id, link: comment.url}
+  find_issues:
+    about: Search issues by their words.
+    args:
+      words: {about: What to look for}
+      state: {about: Only issues in this state, options: [open, closed], optional: true}
+    post: https://{company.workspace}.tracker.example.com/api/search
+    writes: false
+    as: files
+    form: {q: "{args.words}", state: "{args.state}"}
+  attach:
+    about: Attach a text file to an issue.
+    args: {issue: {about: The issue's id}, content: {about: The file's text}}
+    put: https://{company.region.files}.example.com/issues/{args.issue}
+    as: upload
+    text: "{args.content}"
+
+checks:
+  issue_state:
+    about: The state of an issue.
+    needs: Read issues
+    args:
+      space: {from: {setting: workspace}}
+      issue: {shape: {pattern: "[0-9]{1,9}", says: the issue's number}}
+      branch: {shape: {pattern: "[a-z]+", says: a branch in small letters}, optional: true}
+    get: https://{company.workspace}.tracker.example.com/api/spaces/{args.space}/issues/{args.issue}
+    query: {branch: "{args.branch}"}
+    fields: {state: issue.state, title: issue.title}
+    said: Issue {args.issue} is {state}.
+    pending: {issue.state: [new, waiting]}
+    holds:
+      head: https://{company.workspace}.tracker.example.com/api/issues
+
+atlas:
+  vendor: acme
+  account: "{company.workspace}"
+  does: [tracker, alerting]

@@ -90,20 +90,31 @@ type fakeStateLog struct {
 	// view is the case the status reports, beside the generation above.
 	view engine.ReanchorView
 
+	// within is how long the last status was given to count.
+	within time.Duration
+
 	// reanchored is the last reanchor asked for, and plan what it answers.
 	reanchored engine.ReanchorRequest
 	plan       statelog.ReanchorPlan
+	// emailStopped is what the reanchor says of the agents' email, also where it fails.
+	emailStopped bool
+	emailStood   bool
 
 	// gestureErr, where set, is what every capacity gesture, the reanchor and
 	// the maintenance status answer instead of their defaults.
 	gestureErr error
+
+	// own is the snapshot an adoption goes back to, and adopted the last one asked for.
+	own     engine.OwnSnapshot
+	adopted engine.OwnSnapshotRequest
 }
 
-func (f *fakeStateLog) ReanchorStatus(_ context.Context, stream string) (
+func (f *fakeStateLog) ReanchorStatusWithin(_ context.Context, stream string, within time.Duration) (
 	engine.ReanchorView, error) {
 
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.within = within
 	generation, err := f.generationOf(stream)
 	if err != nil {
 		return engine.ReanchorView{}, err
@@ -115,6 +126,22 @@ func (f *fakeStateLog) ReanchorStatus(_ context.Context, stream string) (
 	view := f.view
 	view.CreatedAt, view.Generation = time.Unix(1700000000, 0).UTC(), generation
 	return view, nil
+}
+
+func (f *fakeStateLog) OwnSnapshotStatus(_ context.Context, stream string) (engine.OwnSnapshot, time.Time, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, err := f.generationOf(stream); err != nil {
+		return engine.OwnSnapshot{}, time.Time{}, err
+	}
+	return f.own, time.Unix(1700000000, 0).UTC(), f.gestureErr
+}
+
+func (f *fakeStateLog) AdoptOwnSnapshot(_ context.Context, req engine.OwnSnapshotRequest) (engine.OwnSnapshot, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.adopted = req
+	return f.own, f.gestureErr
 }
 
 func (f *fakeStateLog) StreamGeneration(stream string) (uint32, error) {
@@ -136,18 +163,18 @@ func (f *fakeStateLog) generationOf(stream string) (uint32, error) {
 }
 
 func (f *fakeStateLog) Reanchor(_ context.Context, req engine.ReanchorRequest) (
-	statelog.ReanchorPlan, error) {
+	engine.Reanchored, error) {
 
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.reanchored = req
 	if f.gestureErr != nil {
-		return statelog.ReanchorPlan{}, f.gestureErr
+		return engine.Reanchored{EmailStopped: f.emailStopped, EmailStoppedAlready: f.emailStood}, f.gestureErr
 	}
 	if f.plan.Generation == 0 {
-		return statelog.ReanchorPlan{}, errors.New("not exercised here")
+		return engine.Reanchored{}, errors.New("not exercised here")
 	}
-	return f.plan, nil
+	return engine.Reanchored{ReanchorPlan: f.plan, EmailStopped: f.emailStopped, EmailStoppedAlready: f.emailStood}, nil
 }
 
 func (f *fakeStateLog) SetCapacity(_ context.Context, req engine.CapacityRequest) (
@@ -1093,6 +1120,8 @@ func TestTheDeploymentControlsRefuseInTheEnvelope(t *testing.T) {
 		{http.MethodPost, "/worklet/retention/evict/node-2", http.StatusBadRequest, httpjson.CodeConfirmRequired},
 		{http.MethodGet, "/worklet/retention/reanchor", http.StatusBadRequest, httpjson.CodeStreamRequired},
 		{http.MethodPost, "/worklet/retention/reanchor?stream=CREWLET_TRACKER_LOG", http.StatusBadRequest, httpjson.CodeConfirmRequired},
+		{http.MethodGet, "/worklet/retention/adopt-snapshot", http.StatusBadRequest, httpjson.CodeStreamRequired},
+		{http.MethodPost, "/worklet/retention/adopt-snapshot?stream=CREWLET_TRACKER_LOG", http.StatusBadRequest, httpjson.CodeConfirmRequired},
 		{http.MethodPost, "/worklet/retention/capacity?stream=CREWLET_TRACKER_LOG", http.StatusBadRequest, httpjson.CodeTargetRequired},
 		{http.MethodPost, "/worklet/retention/capacity?stream=CREWLET_TRACKER_LOG&bytes=1024&confirm=1024", http.StatusConflict, httpjson.CodeCapacityRefused},
 		{http.MethodGet, "/worklet/retention/maintenance?stream=CREWLET_TRACKER_LOG", http.StatusServiceUnavailable, httpjson.CodeMaintenanceUnreadable},
@@ -1462,6 +1491,11 @@ func TestTheReanchorStatusTellsAnUnknownStreamFromAnUnreadableOne(t *testing.T) 
 		body["own_copy"] != true {
 		t.Fatalf("a reanchor that goes on without records answered %v, want why", body)
 	}
+	// AND WHAT ANOTHER NODE HAD READ, whose snapshot comes first.
+	node.view.ReadElsewhere = "node-b had read it up to 112"
+	if _, body := get("/worklet/retention/reanchor?stream=CREWLET_PAGES_LOG"); body["read_elsewhere"] != node.view.ReadElsewhere {
+		t.Fatalf("a reanchor past what another node had read answered %v, want its word", body)
+	}
 	node.view = engine.ReanchorView{Refusal: "nothing to re-anchor: the applier follows it"}
 	if code, body := get("/worklet/retention/reanchor?stream=CREWLET_PAGES_LOG"); code != http.StatusOK ||
 		body["case"] != nil || body["nothing_to_reanchor"] != node.view.Refusal {
@@ -1567,17 +1601,197 @@ func TestARestoredReanchorThatWouldDiscardSaysSoAndDiscardsOnlyOnTheWord(t *test
 			t.Errorf("%s answered %d: %v, want the records that are gone", method, code, body)
 		}
 	}
-	if body["given_up"] != nil {
-		t.Errorf("a reanchor past nobody names %v as gone past", body["given_up"])
+	if body["given_up"] != nil || body["void_of_evicted"] != nil || body["opener_gone"] != nil {
+		t.Errorf("a reanchor past nobody names %v as gone past, %v records of evicted nodes and generation %v without its opener",
+			body["given_up"], body["void_of_evicted"], body["opener_gone"])
 	}
 
 	// WHOM THE FORCE FLAG WENT PAST is said too: it can be another than the refusal named.
-	node.plan.GivenUp = []statelog.GivenUp{{Node: "node-c", Generation: 3, Seq: 12}}
+	// So is how much evicted nodes had written in the generations it skipped.
+	node.plan.GivenUp, node.plan.VoidOfEvicted = []statelog.GivenUp{{Node: "node-c", Generation: 3, Seq: 12}}, 7
+	node.plan.OpenerGone = 2
 	_, body = call(http.MethodPost, "/worklet/retention/reanchor?stream=CREWLET_TRACKER_LOG"+
 		"&confirm=2023-11-14T22:13:20Z&force=true")
 	past, _ := body["given_up"].([]any)
 	if len(past) != 1 || past[0].(map[string]any)["node"] != "node-c" {
 		t.Errorf("a forced reanchor answers %v, want node-c named as gone past", body)
+	}
+	if body["void_of_evicted"] != float64(7) {
+		t.Errorf("a reanchor that skipped 7 records of evicted nodes answers %v", body)
+	}
+	if body["opener_gone"] != float64(2) {
+		t.Errorf("a reanchor that gave up a generation whose opening record is trimmed answers %v, want its number", body)
+	}
+}
+
+// A NODE'S OWN SNAPSHOT IS LOOKED AT BEFORE IT IS PUT BACK: the read says what it holds, what each other log does then
+// and the instant that confirms it, and changes nothing; the write carries that instant and who asked.
+func TestANodesOwnSnapshotIsReadBeforeItIsPutBack(t *testing.T) {
+	t.Parallel()
+	node := &fakeStateLog{generations: map[string]uint32{"CREWLET_TRACKER_LOG": 0},
+		own: engine.OwnSnapshot{Read: statelog.HeldRecord{Seq: 41}, Decide: []string{"CREWLET_TRACKER_LOG"},
+			Again: []engine.ReadAgain{{Stream: "CREWLET_PAGES_LOG", After: 7, To: 9}}}}
+	a := ackApp(t, &fakeBackupRegister{}, node)
+	call := func(method, query string) (int, map[string]any) {
+		t.Helper()
+		req := httptest.NewRequest(method, "/worklet/retention/adopt-snapshot?stream=CREWLET_TRACKER_LOG"+query, nil)
+		req.Header.Set("Authorization", "Bearer secret")
+		rec := httptest.NewRecorder()
+		a.ServeHTTP(rec, req)
+		var body map[string]any
+		_ = json.NewDecoder(rec.Result().Body).Decode(&body)
+		return rec.Code, body
+	}
+	holds := func(body map[string]any) bool {
+		own, _ := body["own_snapshot"].(map[string]any)
+		read, _ := own["read"].(map[string]any)
+		again, _ := own["again"].([]any)
+		return read["seq"] == float64(41) && len(again) == 1 && fmt.Sprint(own["decide"]) == "[CREWLET_TRACKER_LOG]"
+	}
+	code, body := call(http.MethodGet, "")
+	if code != http.StatusOK || body["created_at"] != "2023-11-14T22:13:20Z" || !holds(body) || node.adopted.Stream != "" {
+		t.Fatalf("the read answers %d: %v, having asked for %+v", code, body, node.adopted)
+	}
+	code, body = call(http.MethodPost, "&confirm=2023-11-14T22:13:20Z")
+	if code != http.StatusOK || !holds(body) || node.adopted.Confirm != "2023-11-14T22:13:20Z" || node.adopted.By.Name == "" {
+		t.Fatalf("the write answers %d: %v, having asked for %+v", code, body, node.adopted)
+	}
+	node.gestureErr = errors.New("a disk that is full")
+	if code, body = call(http.MethodPost, "&confirm=2023-11-14T22:13:20Z"); code < http.StatusInternalServerError ||
+		!strings.Contains(fmt.Sprint(body), "adoption of this node's snapshot") {
+		t.Fatalf("a failure is answered %d: %v, want what failed", code, body)
+	}
+}
+
+// A STOPPED EMAIL IS SAID WHETHER THE REANCHOR CAME THROUGH OR NOT: the stop comes before it and outlives its failure, so
+// an answer without it leaves an administrator wondering later why no agent answers.
+//
+// Mutation: leave it out of the answer, of what a refusal tells, or of a fault's words; or say it of every reanchor; or
+// leave out that a stop stood before.
+func TestAReanchorSaysThatEmailIsStopped(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		err  error
+		code int
+	}{
+		"done":    {code: http.StatusOK},
+		"told":    {&statelog.Telling{Say: "Re-run it.", Err: statelog.ErrReanchorRefused}, http.StatusConflict},
+		"a fault": {errors.New("the disk is gone"), http.StatusInternalServerError},
+	} {
+		for _, stood := range []struct{ stopped, already bool }{{}, {stopped: true}, {stopped: true, already: true}} {
+			node := &fakeStateLog{generations: map[string]uint32{"CREWLET_EMAIL_LOG": 1}, gestureErr: tc.err,
+				plan: statelog.ReanchorPlan{Generation: 2, Case: statelog.ReanchorRestored}, emailStopped: stood.stopped,
+				emailStood: stood.already}
+			req := httptest.NewRequest(http.MethodPost, "/worklet/retention/reanchor?stream=CREWLET_EMAIL_LOG"+
+				"&confirm=2023-11-14T22:13:20Z&discard=true", nil)
+			req.Header.Set("Authorization", "Bearer secret")
+			rec := httptest.NewRecorder()
+			ackApp(t, &fakeBackupRegister{}, node).ServeHTTP(rec, req)
+			body := rec.Body.String()
+			already := strings.Contains(body, `"email_stopped_already":true`) ||
+				strings.Contains(body, ". The agents' email was stopped already, and has to be looked at anew")
+			says := strings.Contains(body, `"email_stopped":true`) || already ||
+				strings.Contains(body, ". The agents' email is stopped since")
+			if rec.Code != tc.code || says != stood.stopped || already != stood.already || strings.Contains(body, "..") {
+				t.Errorf("%s, with email stopped as %+v, answers %d: %s", name, stood, rec.Code, body)
+			}
+		}
+	}
+}
+
+// A REANCHOR THAT OPENS THE NEXT GENERATION OVER THE OPEN ONE NAMES BOTH, and whose rows may
+// still hold what is lost by it. One that goes on in the open generation says neither.
+//
+// Mutations: leave out the holders, or what was lost; name the generation its rows came from in both; leave out who
+// is evicted there, or why it opened another where nothing was lost.
+func TestAReanchorOverAnOpenGenerationNamesItAndItsHolders(t *testing.T) {
+	t.Parallel()
+	node := &fakeStateLog{generations: map[string]uint32{"CREWLET_TRACKER_LOG": 1}}
+	a := ackApp(t, &fakeBackupRegister{}, node)
+	reanchor := func(plan statelog.ReanchorPlan) map[string]any {
+		t.Helper()
+		node.plan = plan
+		req := httptest.NewRequest(http.MethodPost, "/worklet/retention/reanchor?stream=CREWLET_TRACKER_LOG"+
+			"&confirm=2023-11-14T22:13:20Z&force=true", nil)
+		req.Header.Set("Authorization", "Bearer secret")
+		rec := httptest.NewRecorder()
+		a.ServeHTTP(rec, req)
+		var body map[string]any
+		if err := json.NewDecoder(rec.Result().Body).Decode(&body); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("the reanchor answered %d (%v)", rec.Code, err)
+		}
+		return body
+	}
+	plan := statelog.ReanchorPlan{Generation: 3, From: 2, Case: statelog.ReanchorReplaced, Opens: true,
+		Holders: []string{"node-b", "node-c"},
+		Lost:    statelog.HeldRecords{{StreamCreatedAt: time.Unix(1_700_000_000, 0).UTC(), Generation: 1, Seq: 40}},
+		Gone:    &statelog.GoneRecords{From: 3, To: 9}}
+	body := reanchor(plan)
+	lost, _ := body["lost"].([]any)
+	if gone, _ := body["gone"].(map[string]any); len(lost) != 1 ||
+		lost[0].(map[string]any)["seq"] != float64(40) || gone["to"] != float64(9) {
+		t.Errorf("it answers %v, want record 40 as lost and 3 to 9 as gone", body)
+	}
+	holders, _ := body["holders"].([]any)
+	if body["over"] != float64(2) || !slices.Equal(holders, []any{"node-b", "node-c"}) {
+		t.Errorf("it answers %v, want generation 2 and both its nodes named", body)
+	}
+	if body["holds_more"] != nil || body["evicted"] != nil {
+		t.Errorf("it answers %v, where something was lost and nobody is kept out", body)
+	}
+	if plan.HoldsMore = true; reanchor(plan)["holds_more"] != true {
+		t.Errorf("one that opened it because these rows hold more doesn't say so")
+	}
+	// WHO IS KEPT OUT of the one it goes on in is said there, never found out from an alarm.
+	plan = statelog.ReanchorPlan{Generation: 2, Case: statelog.ReanchorReplaced,
+		Evicted: []statelog.EvictedThere{{Node: "node-b", By: "node-a", Seq: 7}}}
+	body = reanchor(plan)
+	out, _ := body["evicted"].([]any)
+	if body["over"] != nil || body["holders"] != nil || len(out) != 1 ||
+		!maps.Equal(out[0].(map[string]any), map[string]any{"node": "node-b", "by": "node-a", "seq": float64(7)}) {
+		t.Errorf("one that opens nothing answers %v, want node-b named as kept out by node-a", body)
+	}
+}
+
+// A STATUS ANSWERS IN ITS TEN SECONDS and says when it didn't count to the end; only a caller
+// that asks for the whole waits for it. A record the node can't open is no blip: the answer
+// names it and what to do, and offers no retry.
+//
+// Mutations: count without a limit; drop `uncounted`; answer the record as an unreadable stream;
+// say that nothing is to be re-anchored where not even the case is known.
+func TestAReanchorStatusSaysWhatItCouldNotCount(t *testing.T) {
+	t.Parallel()
+	node := &fakeStateLog{generations: map[string]uint32{"CREWLET_TRACKER_LOG": 1}}
+	node.view.Uncounted = "the time was up"
+	a := ackApp(t, &fakeBackupRegister{}, node)
+	get := func(query string) (int, http.Header, map[string]any) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/worklet/retention/reanchor?stream=CREWLET_TRACKER_LOG"+query, nil)
+		req.Header.Set("Authorization", "Bearer secret")
+		rec := httptest.NewRecorder()
+		a.ServeHTTP(rec, req)
+		var body map[string]any
+		_ = json.NewDecoder(rec.Result().Body).Decode(&body)
+		return rec.Code, rec.Header(), body
+	}
+	if code, _, body := get(""); code != http.StatusOK || body["uncounted"] != "the time was up" ||
+		node.within <= 0 || node.within >= 10*time.Second {
+		t.Errorf("the status answers %d: %v after counting for %v at most, want it to say so within its ten seconds",
+			code, body, node.within)
+	} else if _, nothing := body["nothing_to_reanchor"]; nothing || body["case"] != nil {
+		t.Errorf("a status that ran out of time before it knew the case answers %v, want neither a case nor that "+
+			"nothing is to be done", body)
+	}
+	node.view.Uncounted = ""
+	if code, _, body := get("&whole=true"); code != http.StatusOK || node.within != 0 || body["uncounted"] != nil {
+		t.Errorf("whole=true answers %d: %v after counting for %v at most, want no limit", code, body, node.within)
+	}
+	node.unreadable = &statelog.Telling{Say: "the record at 7 is signed under the key \"k2\"",
+		Err: &statelog.UnopenedRecord{Seq: 7, KeyID: "k2", Err: statelog.ErrRecordUnverified}}
+	code, header, body := get("")
+	if code != http.StatusConflict || body["error"] != "reanchor_refused" || header.Get("Retry-After") != "" ||
+		!strings.Contains(fmt.Sprint(body["detail"]), `record at 7 is signed under the key "k2"`) {
+		t.Errorf("over a record it can't open the status answers %d: %v, want the record, its key and no retry", code, body)
 	}
 }
 

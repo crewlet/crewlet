@@ -11,9 +11,8 @@ type DesktopHalf = Pick<typeof import("./desktop.ts"), "listenToDesktop">;
 
 /**
  * Load the frame's desktop half and hear the app for `frame`; returns the
- * function that stops listening. A HALF THAT CANNOT LOAD asks the app
- * nothing, so what this tab routes is final at once: a plan step waiting on
- * the app's list of what it holds says what it knows rather than wait.
+ * function that stops listening. A half that cannot load hears nothing: what
+ * this tab last knew of the app's files stands.
  */
 export function hearDesktop(
   frame: DesktopFrame,
@@ -25,11 +24,7 @@ export function hearDesktop(
     (half) => {
       if (live) stop = half.listenToDesktop(frame);
     },
-    () =>
-      void import("~/lib/desktop/handoff.ts").then(
-        (handoff) => handoff.settleHeldList(),
-        () => {},
-      ),
+    () => {},
   );
   return () => {
     live = false;

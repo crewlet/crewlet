@@ -53,20 +53,17 @@ func wholeSummary() Summary {
 		Place: CapturePlace{LaunchSeq: 1, CaptureSeq: 2}}
 }
 
-// AN ENDING REFUSES A SUMMARY NO READER COULD OPEN OR PLACE: no object, one
+// AN ENDING LEAVES OUT A SUMMARY NO READER COULD OPEN OR PLACE: no object, one
 // past a sealed summary's bound, no keyring key, no instant, no bytes kept,
 // more kept than it holds or past a kept summary's bound, no harness, or no
-// place among the turn's captures; and takes one that names all of them. Such a summary is not Within, while the
-// ending's other fields leave the ending Within, so a reader drops the summary
-// alone.
+// place among the turn's captures; and takes one that names all of them. The summary alone is left out.
 //
-// Mutation: drop a check from Summary.Validate, or count the summary in
-// Ending.Within, and its case is taken.
-func TestAnEndingRefusesASummaryNoReaderCouldOpen(t *testing.T) {
+// Mutation: drop a check from Summary.Validate and its case is taken.
+func TestAnEndingLeavesOutASummaryNoReaderCouldOpen(t *testing.T) {
 	t.Parallel()
 	ok := wholeSummary()
-	if err := (Ending{Outcome: OutcomeCompleted, Summary: &ok}).Validate(); err != nil {
-		t.Fatalf("an ending naming a whole summary was refused: %v", err)
+	if err := refused(Ending{Outcome: OutcomeCompleted, Summary: &ok}); err != nil {
+		t.Fatalf("an ending naming a whole summary left out %v", err)
 	}
 	for name, broken := range map[string]func(*Summary){
 		"no object":           func(s *Summary) { s.Object = objstore.Object{} },
@@ -84,9 +81,9 @@ func TestAnEndingRefusesASummaryNoReaderCouldOpen(t *testing.T) {
 	} {
 		s := wholeSummary()
 		broken(&s)
-		e := Ending{Outcome: OutcomeCompleted, Summary: &s}
-		if e.Validate() == nil || s.Within() || !e.Within() {
-			t.Errorf("%s: the ending was taken, or its summary was Within, or the rest of it was not", name)
+		held, left := Ending{Outcome: OutcomeCompleted, Decision: "approve", Summary: &s}.Held()
+		if s.Within() || held.Summary != nil || held.Decision == "" || len(left) != 1 {
+			t.Errorf("%s: the ending holds %+v and leaves out %v, want the summary left out alone", name, held, left)
 		}
 	}
 }

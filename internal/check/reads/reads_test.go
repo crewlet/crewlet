@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/check/reads"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/googleplay"
+	"github.com/crewlet/crewlet/internal/module/connection"
 )
 
 // company is a company whose integrations name values but connect nothing,
@@ -21,11 +22,7 @@ func company() *config.Company {
 	return &config.Company{
 		PublicHosts: []string{"docs.acme-site.example"},
 		Integrations: config.Integrations{
-			GitHub: &config.GitHub{Provisioning: &config.GitHubProvisioning{Org: "acme",
-				Repos: []string{"acme/web", "${EXTRA_REPO}", "acme/${UNSET_NAME}"}}},
-			GooglePlay: &config.GooglePlay{Apps: []string{"com.acme.mobile"}},
-			Cloudflare: &config.Cloudflare{Provisioning: &config.CloudflareProvisioning{
-				Zones: []string{"acme.example"}}},
+			GooglePlay: &config.GooglePlay{Apps: []string{"com.acme.mobile", "${EXTRA_APP}", "com.acme.${UNSET_NAME}"}},
 			GoogleCloud: &config.GoogleCloud{Provisioning: &config.GoogleCloudProvisioning{
 				IdentityProject: "acme-identity"}},
 		},
@@ -41,9 +38,14 @@ func company() *config.Company {
 
 // atlas is what the engine's atlas read of the company's targets.
 func atlas(context.Context) (reads.AtlasValues, error) {
-	return reads.AtlasValues{Repos: []string{"acme/docs"}, ExpoProjects: []string{"mobile"},
-		Zones: []string{"acme-cdn.example"}, Monitors: []string{"4242"},
+	return reads.AtlasValues{Connections: map[string]connection.OnAtlas{"hub": {"repository": {"acme/docs"}}},
+		Domains:   []string{"acme.example", "acme-cdn.example"},
 		Addresses: []string{"status.acme-hosted.example"}}, nil
+}
+
+// connections is what the company's hub lets a check look at: what the atlas has of it.
+func connections(on map[string]connection.OnAtlas) map[string]connection.Checks {
+	return map[string]connection.Checks{"hub": {Values: map[string][]string{"repo": on["hub"]["repository"]}}}
 }
 
 // EVERY BOUND VALUE IS THE COMPANY'S: config's and the atlas's, a reference
@@ -51,25 +53,22 @@ func atlas(context.Context) (reads.AtlasValues, error) {
 // never another seat's, and no seat an agent check could ask.
 func TestEveryBoundValueIsTheCompanys(t *testing.T) {
 	t.Parallel()
-	env := config.NewResolver(config.MapSource{"EXTRA_REPO": "acme/api"})
-	r, err := reads.For(t.Context(), company(), env, "sre", reads.Deps{Atlas: atlas})
+	env := config.NewResolver(config.MapSource{"EXTRA_APP": "com.acme.kiosk"})
+	r, err := reads.For(t.Context(), company(), env, "sre", reads.Deps{Atlas: atlas, Connections: connections})
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := map[string]map[string][]string{
-		"github":       {"repo": {"acme/api", "acme/docs", "acme/web"}},
-		"google_play":  {"app": {"com.acme.mobile", "com.acme.wear"}},
+		"hub":          {"repo": {"acme/docs"}},
+		"google_play":  {"app": {"com.acme.kiosk", "com.acme.mobile", "com.acme.wear"}},
 		"google_cloud": {"project": {"acme-identity", "acme-web"}},
-		"expo":         {"project": {"mobile"}},
-		"cloudflare":   {"zone": {"acme-cdn.example", "acme.example"}},
-		"datadog":      {"monitor": {"4242"}},
 	}
 	if !reflect.DeepEqual(r.Bounds.Values, want) {
 		t.Errorf("the bound values are %v, want %v", r.Bounds.Values, want)
 	}
-	if len(r.Probes) != 0 || len(r.Probers) != 0 || len(r.Bounds.Seats) != 0 {
-		t.Errorf("a company that connects nothing offered probes %v, probers %v and seats %v",
-			r.Probes, slices.Collect(maps.Keys(r.Probers)), r.Bounds.Seats)
+	if of := slices.Collect(maps.Keys(r.Probers)); len(r.Probes) != 0 || !slices.Equal(of, []string{"hub"}) || len(r.Bounds.Seats) != 0 {
+		t.Errorf("a company whose hub alone can be read offered probes %v, probers %v and seats %v",
+			r.Probes, of, r.Bounds.Seats)
 	}
 }
 

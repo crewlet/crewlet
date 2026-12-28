@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"testing"
 	"time"
 
@@ -22,6 +23,9 @@ type copilotRealRouteReport struct {
 	Message string         `json:"message"`
 }
 
+// copilotToldName is where a run's script exports its extension's name.
+var copilotToldName = regexp.MustCompile(`(?m)^export (CREWLET_COPILOT_EXTENSION)='?([^'\n]+)'?$`)
+
 // COPILOT'S EXTENSION READS THE BRIDGE'S OWN NOTES ROUTE: the extension a run
 // is written ([executor.Copilot.WriteConfig]) in a real box, so its state file
 // is where the run keeps it, its route a real bridge's (its
@@ -30,7 +34,8 @@ type copilotRealRouteReport struct {
 // read: Copilot's record confirms it ([executor.CopilotConfirmsATake]).
 //
 // Mutation: rename `inbox`, `message` or `seq` on mcpbridge.SteerNote, or send
-// under another id, or post the route's /read — this goes red.
+// under another id, or post the route's /read, or have the script tell another
+// name than the extension was written with — this goes red.
 func copilotReachesTheBridgesRoute(t *testing.T) {
 	t.Parallel()
 	node := nodeForNotes(t)
@@ -41,19 +46,22 @@ func copilotReachesTheBridgesRoute(t *testing.T) {
 
 	_, box := standInBox(t, executor.NewCopilot(), nil)
 	p := executor.PathsFor(box)
-	if _, err := (executor.Copilot{}).WriteConfig(t.Context(), box, sandbox.RunRequest{
+	req := sandbox.RunRequest{
 		Steer: sandbox.SteerWiring{Server: "crewlet", Tool: mcpbridge.SteerTool, URL: mcpbridge.SteerURL(endpoint)},
-	}, executor.Session{}, p); err != nil {
+	}
+	if _, err := (executor.Copilot{}).WriteConfig(t.Context(), box, req, executor.Session{}, p); err != nil {
 		t.Fatalf("WriteConfig: %v", err)
+	}
+	// THE NAME THE RUN'S SCRIPT TELLS COPILOT, read from the script: under any other,
+	// the extension takes the session for another run's and does nothing.
+	told := copilotToldName.FindStringSubmatch((executor.Copilot{}).Script(req, executor.Session{}, p, ""))
+	if told == nil {
+		t.Fatal("the run's script names no extension of its own")
 	}
 	// THE LAUNCH ATTEMPT the run's script names before Copilot starts, which
 	// keys the extension's state.
 	if err := box.WriteFile(t.Context(), p.CopilotAttempt(), []byte("1\n")); err != nil {
 		t.Fatal(err)
-	}
-	extension, err := box.ReadFile(t.Context(), p.CopilotExtension()+"/extension.mjs")
-	if err != nil || extension == nil {
-		t.Fatalf("the run was written no extension (%v)", err)
 	}
 	stub, err := os.ReadFile(executor.CopilotProbeSDK)
 	if err != nil {
@@ -61,12 +69,21 @@ func copilotReachesTheBridgesRoute(t *testing.T) {
 	}
 	dir := t.TempDir()
 	sdk := filepath.Join(dir, "node_modules", "@microsoft", "copilot-sdk")
-	for name, body := range map[string][]byte{
+	files := map[string][]byte{
 		filepath.Join(sdk, "package.json"): []byte(`{"name":"@microsoft/copilot-sdk","type":"module",` +
 			`"exports":{"./extension":"./extension.mjs"}}`),
-		filepath.Join(sdk, "extension.mjs"):        stub,
-		filepath.Join(dir, "ext", "extension.mjs"): extension,
-	} {
+		filepath.Join(sdk, "extension.mjs"): stub,
+	}
+	// EVERY FILE THE RUN WAS WRITTEN, never a list of them: an import this left out
+	// would end the extension before it joined.
+	written, err := os.ReadDir(p.CopilotExtension())
+	if err != nil || len(written) == 0 {
+		t.Fatalf("the run was written no extension (%v)", err)
+	}
+	for _, file := range written {
+		files[filepath.Join(dir, "ext", file.Name())] = []byte(boxFile(t, box, p.CopilotExtension()+"/"+file.Name()))
+	}
+	for name, body := range files {
 		if err := os.MkdirAll(filepath.Dir(name), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -75,7 +92,7 @@ func copilotReachesTheBridgesRoute(t *testing.T) {
 		}
 	}
 	cmd := exec.Command(node, filepath.Join(dir, "ext", "extension.mjs")) //nolint:gosec // the suite's own probe
-	cmd.Env = append(os.Environ(), "NODE_NO_WARNINGS=1")
+	cmd.Env = append(os.Environ(), "NODE_NO_WARNINGS=1", told[1]+"="+told[2])
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)

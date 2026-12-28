@@ -28,22 +28,22 @@ import (
 	"github.com/crewlet/crewlet/internal/confluence"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
-	"github.com/crewlet/crewlet/internal/datadog"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/github"
-	"github.com/crewlet/crewlet/internal/gitlab"
 	"github.com/crewlet/crewlet/internal/googlecloud"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/jira"
+	"github.com/crewlet/crewlet/internal/module/ask"
+	"github.com/crewlet/crewlet/internal/module/call"
+	"github.com/crewlet/crewlet/internal/module/connection"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/provision"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/slack"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
-	"github.com/crewlet/crewlet/internal/whsec"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -70,10 +70,14 @@ func testCipher(t *testing.T) secrets.Cipher {
 // unknown outcome names as holding the revision it stored.
 const thisNode = "core-1"
 
+// plainSigningSecret is a signing secret an operator wrote into the document
+// itself, and nobody's.
+const plainSigningSecret = "whsec_YS1maXh0dXJlLXNpZ25pbmcta2V5LW9mLTMyYnl0ZXM="
+
 // testAuthor is who a row a case seeds directly records.
 var testAuthor = secrets.Author{Name: "test", Kind: string(iam.ActorOperator)}
 
-// A company with no Datadog block at all: the state an operator pressing
+// A company with no integration at all: the state an operator pressing
 // Connect for the first time is in.
 const companyDoc = `{
   "name": "Acme",
@@ -134,7 +138,10 @@ func (v *vault) Set(_ context.Context, name, value string, by secrets.Author,
 		return v.fail
 	}
 	if v.values == nil {
-		v.values, v.authors = map[string]string{}, map[string]secrets.Author{}
+		v.values = map[string]string{}
+	}
+	if v.authors == nil {
+		v.authors = map[string]secrets.Author{}
 	}
 	if winner, ok := v.replaced[name]; ok {
 		value = winner
@@ -195,6 +202,14 @@ type surface struct {
 	// access is the engine's per-seat access the Agents tab's routes answer
 	// from, a fake a case scripts.
 	access *fakeAccess
+
+	// claims is where the states that go through a vendor are kept.
+	claims *gatedClaims
+
+	// onAtlas is what the desk's connection has on the atlas, and atlasDown that
+	// nobody can read it.
+	onAtlas   connection.OnAtlas
+	atlasDown bool
 
 	// skew is how far [newSurfaceWithSSH]'s clock reads ahead: a case sets it
 	// to press through a node whose clock is off.
@@ -296,6 +311,10 @@ func newConfigSurface(t *testing.T, writers ...string) configFixture {
 			return nil, nil
 		},
 		CompanyWriters: writers, Node: thisNode,
+		Modules: moduletest.Packages{moduletest.Digest: moduletest.Desk, postedDigest: posted, companysOnlyDigest: companysOnly,
+			robotsDigest: moduletest.Robots, cloudDigest: moduletest.Cloud, visitsDigest: moduletest.Visits(), levelledDigest: levelled, pagedDigest: paged, endingDigest: ending,
+			programmedDigest: programmed, registeredDigest: registered, appsDigest: moduletest.Apps(),
+			suiteDigest: moduletest.Suite(), loungeDigest: moduletest.Lounge, silentDigest: silent},
 		Now: func() time.Time { return pinned },
 	})
 	if err != nil {
@@ -317,6 +336,23 @@ func newConfigSurface(t *testing.T, writers ...string) configFixture {
 // refuses every writing pass, and a helper that filled the field in would make
 // that case unreachable.
 const fixtureWebhookBase = "https://engine.example.com"
+
+// fixtureExternalBase is where a person reaches a deployment that has
+// [fixtureWebhookBase]: another address, so one taken for the other shows.
+const fixtureExternalBase = "https://crewlet.example.com"
+
+// gatedClaims is a fleet's claims, which a case can take down.
+type gatedClaims struct {
+	*coordmemory.Fleet
+	down atomic.Bool
+}
+
+func (c *gatedClaims) ClaimSpend(ctx context.Context, key string, ttl time.Duration) (bool, error) {
+	if c.down.Load() {
+		return false, fmt.Errorf("%w: no leader", coord.ErrUnavailable)
+	}
+	return c.Fleet.ClaimSpend(ctx, key, ttl)
+}
 
 // oneListener is the Tier A key a one-listener deployment's vendor address
 // is read from.
@@ -342,6 +378,11 @@ func newService(t *testing.T, opts setupapi.Options) *setupapi.Service {
 	}
 	if opts.Probes == nil {
 		opts.Probes = inertProbes()
+	}
+	if opts.Asks == nil {
+		opts.Asks = func(*connection.Connection, *call.Caller, connection.Stored) (*ask.Asker, error) {
+			return nil, errors.New("the fixture runs no module's program")
+		}
 	}
 	if opts.Drawers == nil {
 		opts.Drawers = map[integration.Kind]setup.Drawer{integration.KindGoogleCloud: googlecloud.Draw}
@@ -390,8 +431,8 @@ func newService(t *testing.T, opts setupapi.Options) *setupapi.Service {
 //
 // The engine beside every API holds all of them, so a nil is a wiring mistake,
 // and a narrower surface built around it would look deliberate: every
-// disconnect refused, every requirement answering `resolved: null`, every
-// GitHub App refused. The constructor is where it has to surface.
+// disconnect refused and every requirement answering `resolved: null`.
+// The constructor is where it has to surface.
 func TestNewRefusesEveryMissingDependencyByName(t *testing.T) {
 	t.Parallel()
 	cfg := newConfigSurface(t).svc
@@ -414,6 +455,7 @@ func TestNewRefusesEveryMissingDependencyByName(t *testing.T) {
 			SSHTests:       coordmemory.NewFleet(),
 			SSH:            &fakeSSHAccess{},
 			FleetTime:      fleettime.New(nil, nil),
+			Asks:           noAsker,
 		}
 	}
 	if _, err := setupapi.New(complete()); err != nil {
@@ -436,6 +478,7 @@ func TestNewRefusesEveryMissingDependencyByName(t *testing.T) {
 		"SSHTests":       func(o *setupapi.Options) { o.SSHTests = nil },
 		"SSH":            func(o *setupapi.Options) { o.SSH = nil },
 		"FleetTime":      func(o *setupapi.Options) { o.FleetTime = fleettime.Clock{} },
+		"Asks":           func(o *setupapi.Options) { o.Asks = nil },
 	} {
 		opts := complete()
 		strip(&opts)
@@ -481,10 +524,20 @@ func buildSurface(t *testing.T, apps map[string]string, webhookBase, webhookBase
 		mux: http.NewServeMux(), config: cfg, vault: v, configs: fixture.db.Configs(),
 		cipher: fixture.cipher, plane: fixture.plane, gate: fixture.gate,
 		status: &statusStore{}, webhookBase: webhookBase, webhookBaseKey: webhookBaseKey,
-		access: &fakeAccess{},
+		access: &fakeAccess{}, claims: &gatedClaims{Fleet: coordmemory.NewFleet()},
+	}
+	externalBase := ""
+	if webhookBase != "" {
+		externalBase = fixtureExternalBase
 	}
 	s.setup = newService(t, setupapi.Options{
-		Config: cfg, Secrets: v, Access: s.access,
+		Config: cfg, Secrets: v, Access: s.access, StateClaims: s.claims, ExternalBase: externalBase,
+		OnAtlas: func(_ context.Context, c *connection.Connection) (connection.OnAtlas, error) {
+			if s.atlasDown || c.Name != "desk" {
+				return nil, errors.New("the atlas is catching up")
+			}
+			return s.onAtlas, nil
+		},
 		// The resolution chain: what the vault holds is what resolved.
 		Resolve:        v.get,
 		Status:         s.status,
@@ -570,10 +623,14 @@ func (s *surface) seed(t *testing.T) {
 }
 
 // seedDocument stores one document and activates it, sealed as every writer
-// stores one, over whatever the fleet's pointer named.
+// stores one, over whatever the fleet's pointer named. No module is read for it,
+// as none is for the file a node is started from.
 func (s *surface) seedDocument(t *testing.T, document string) {
 	t.Helper()
-	cfg, err := config.ParseCompany([]byte(document))
+	cfg, err := config.ParseCompanyDocument([]byte(document))
+	if err == nil {
+		err = cfg.WithoutUnread(cfg.Validate())
+	}
 	if err != nil {
 		t.Fatalf("parse the fixture: %v", err)
 	}
@@ -609,20 +666,22 @@ func (s *surface) seedDocument(t *testing.T, document string) {
 	}
 }
 
-// datadogConnect is a whole Datadog connect: every field it requires, and
-// the webhook token minted, so the slot ends up holding
-// `${DATADOG_WEBHOOK_TOKEN}` and a later `{"generate": ["webhook_token"]}` is
+// jiraConnect is a whole Jira connect: every field it requires, and
+// the webhook secret minted, so the slot ends up holding
+// `${JIRA_WEBHOOK_SECRET}` and a later `{"generate": ["webhook_secret"]}` is
 // a rotation.
-const datadogConnect = `{
-	"values": {"route_to": "sre-lead", "enabled": "true", "site": "datadoghq.com", "api_key": "dd-api", "app_key": "dd-app"},
-	"generate": ["webhook_token"]
+const jiraConnect = `{
+	"values": {"url": "https://acme.atlassian.net", "email": "ops@example.com", "token": "a-jira-token"},
+	"generate": ["webhook_secret"]
 }`
 
 // connect submits body to kind's inputs and requires it to land: the state a
 // case about a later submission starts from.
 func (s *surface) connect(t *testing.T, kind, body string) {
 	t.Helper()
-	if res := s.do(t, http.MethodPost, "/setup/integrations/"+kind+"/inputs", body,
+	// What a connection nobody has made yet is to stands behind its name.
+	name, to, _ := strings.Cut(kind, "?")
+	if res := s.do(t, http.MethodPost, "/setup/integrations/"+name+"/inputs?"+to, body,
 		nil); res.Code != http.StatusCreated {
 		t.Fatalf("connect %s = %d: %s", kind, res.Code, res.Body)
 	}
@@ -675,7 +734,7 @@ func TestAnUnconfiguredVendorSaysWhatItNeeds(t *testing.T) {
 	s := newSurface(t)
 	s.seed(t)
 
-	res := s.do(t, http.MethodGet, "/setup/integrations/datadog", "", nil)
+	res := s.do(t, http.MethodGet, "/setup/integrations/jira", "", nil)
 	if res.Code != http.StatusOK {
 		t.Fatalf("status = %d: %s", res.Code, res.Body)
 	}
@@ -685,7 +744,7 @@ func TestAnUnconfiguredVendorSaysWhatItNeeds(t *testing.T) {
 			state["configured"], state["satisfied"])
 	}
 	reqs := requirements(t, state)
-	for _, field := range []string{"enabled", "webhook_token", "route_to"} {
+	for _, field := range []string{"email", "token", "webhook_secret"} {
 		if _, ok := reqs[field]; !ok {
 			t.Errorf("the list omits %q", field)
 		}
@@ -693,19 +752,16 @@ func TestAnUnconfiguredVendorSaysWhatItNeeds(t *testing.T) {
 	// THE TOKEN IS MINTABLE, so a person is never asked to invent a
 	// password, and it says which finding it clears so a reconcile row can
 	// offer exactly this field.
-	if reqs["webhook_token"]["mintable"] != true {
+	if reqs["webhook_secret"]["mintable"] != true {
 		t.Error("the shared token is not mintable")
 	}
-	if reqs["webhook_token"]["blocks"] != "credential_missing" {
-		t.Errorf("blocks = %v", reqs["webhook_token"]["blocks"])
+	if reqs["webhook_secret"]["blocks"] != "ingress_blocked" {
+		t.Errorf("blocks = %v", reqs["webhook_secret"]["blocks"])
 	}
-	// EVERY FIELD ON A CONNECT FORM IS REQUIRED, which is the control
-	// plane's own contract: its Datadog connect takes site, api_key and
-	// app_key and rejects a request missing any of them. The optional ones
-	// were optional to the INTEGRATION and read as optional to the person
-	// filling the form in, who then connected an app that could do half of
-	// what they asked for.
-	for _, field := range []string{"site", "api_key", "app_key"} {
+	// EVERY FIELD A CONNECT FORM ASKS IS REQUIRED: one that is optional to the
+	// integration reads as optional to the person filling the form in, who
+	// then connects an app that does half of what they asked for.
+	for _, field := range []string{"email", "token"} {
 		if reqs[field]["required"] != true {
 			t.Errorf("%s is reported as optional", field)
 		}
@@ -723,8 +779,14 @@ func TestAnUnconfiguredVendorSaysWhatItNeeds(t *testing.T) {
 	}
 	// And a plain setting does, because a form has to open on what this
 	// company already answered rather than blank over it.
-	if reqs["enabled"]["value"] != "false" {
-		t.Errorf("enabled value = %v, want the toggle's own state", reqs["enabled"]["value"])
+	s.connect(t, "jira", jiraConnect)
+	reqs = requirements(t, decode(t, s.do(t, http.MethodGet, "/setup/integrations/jira", "", nil)))
+	if reqs["email"]["value"] != "ops@example.com" {
+		t.Errorf("email value = %v, want the address the company answered", reqs["email"]["value"])
+	}
+	// A CREDENTIAL ANSWERS WITH THE NAME IT IS SEALED UNDER, never with itself.
+	if reqs["token"]["value"] != "${JIRA_TOKEN}" {
+		t.Errorf("token value = %v, want the reference the document holds", reqs["token"]["value"])
 	}
 }
 
@@ -850,9 +912,9 @@ func TestASubmissionSealsTheSecretAndPointsTheConfigAtIt(t *testing.T) {
 	s := newSurface(t)
 	s.seed(t)
 
-	res := s.do(t, http.MethodPost, "/setup/integrations/datadog/inputs", `{
-		"values": {"route_to": "sre-lead", "enabled": "true", "site": "datadoghq.com", "api_key": "dd-api", "app_key": "dd-app"},
-		"generate": ["webhook_token"]
+	res := s.do(t, http.MethodPost, "/setup/integrations/jira/inputs", `{
+		"values": {"url": "https://acme.atlassian.net", "email": "ops@example.com", "token": "a-jira-token"},
+		"generate": ["webhook_secret"]
 	}`, nil)
 	if res.Code != http.StatusCreated {
 		t.Fatalf("status = %d, want 201: %s", res.Code, res.Body)
@@ -862,13 +924,12 @@ func TestASubmissionSealsTheSecretAndPointsTheConfigAtIt(t *testing.T) {
 	// The secret is sealed, under the name the third-party app declared, and the
 	// answer names it without carrying it.
 	names, _ := body["wrote_secrets"].([]any)
-	// Every credential the submission carried, named and not carried. The
-	// provisioning keys are part of connecting Datadog now, so a complete
-	// submission seals three.
-	if len(names) != 3 || !slices.Contains(names, any("DATADOG_WEBHOOK_TOKEN")) {
+	// Every credential the submission carried, named and not carried. The token
+	// is typed and the webhook secret made, so this one seals two.
+	if len(names) != 2 || !slices.Contains(names, any("JIRA_WEBHOOK_SECRET")) {
 		t.Fatalf("wrote_secrets = %v", names)
 	}
-	minted, ok := s.vault.get("DATADOG_WEBHOOK_TOKEN")
+	minted, ok := s.vault.get("JIRA_WEBHOOK_SECRET")
 	if !ok || minted == "" {
 		t.Fatal("nothing was sealed")
 	}
@@ -882,7 +943,7 @@ func TestASubmissionSealsTheSecretAndPointsTheConfigAtIt(t *testing.T) {
 	if strings.Contains(doc.Body.String(), minted) {
 		t.Fatal("the company document holds the credential itself")
 	}
-	if !strings.Contains(doc.Body.String(), "${DATADOG_WEBHOOK_TOKEN}") {
+	if !strings.Contains(doc.Body.String(), "${JIRA_WEBHOOK_SECRET}") {
 		t.Fatalf("the document does not point at the secret: %s", doc.Body)
 	}
 
@@ -891,7 +952,7 @@ func TestASubmissionSealsTheSecretAndPointsTheConfigAtIt(t *testing.T) {
 	if state["satisfied"] != true {
 		t.Fatalf("satisfied = %v after a complete submission", state["satisfied"])
 	}
-	token := requirements(t, state)["webhook_token"]
+	token := requirements(t, state)["webhook_secret"]
 	if token["present"] != true || token["resolved"] != true {
 		t.Errorf("present/resolved = %v/%v", token["present"], token["resolved"])
 	}
@@ -904,14 +965,14 @@ func TestAFieldCannotBeBothSuppliedAndGenerated(t *testing.T) {
 	s := newSurface(t)
 	s.seed(t)
 
-	res := s.do(t, http.MethodPost, "/setup/integrations/datadog/inputs", `{
-		"values": {"webhook_token": "mine", "route_to": "sre-lead", "enabled": "true"},
-		"generate": ["webhook_token"]
+	res := s.do(t, http.MethodPost, "/setup/integrations/jira/inputs", `{
+		"values": {"webhook_secret": "mine", "email": "ops@example.com", "token": "a-jira-token"},
+		"generate": ["webhook_secret"]
 	}`, nil)
 	if res.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400: %s", res.Code, res.Body)
 	}
-	if _, sealed := s.vault.get("DATADOG_WEBHOOK_TOKEN"); sealed {
+	if _, sealed := s.vault.get("JIRA_WEBHOOK_SECRET"); sealed {
 		t.Error("a refused submission sealed a value")
 	}
 }
@@ -924,12 +985,12 @@ func TestOnlyAMintableFieldCanBeGenerated(t *testing.T) {
 	s := newSurface(t)
 	s.seed(t)
 
-	res := s.do(t, http.MethodPost, "/setup/integrations/datadog/inputs",
-		`{"generate": ["route_to"]}`, nil)
+	res := s.do(t, http.MethodPost, "/setup/integrations/jira/inputs",
+		`{"generate": ["token"]}`, nil)
 	if res.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400: %s", res.Code, res.Body)
 	}
-	if !strings.Contains(res.Body.String(), "route_to") {
+	if !strings.Contains(res.Body.String(), "Token is not something") {
 		t.Errorf("the refusal does not name the field: %s", res.Body)
 	}
 }
@@ -942,8 +1003,8 @@ func TestClearingARequiredFieldIsRefused(t *testing.T) {
 	s := newSurface(t)
 	s.seed(t)
 
-	res := s.do(t, http.MethodPost, "/setup/integrations/datadog/inputs",
-		`{"values": {"route_to": ""}}`, nil)
+	res := s.do(t, http.MethodPost, "/setup/integrations/jira/inputs",
+		`{"values": {"email": ""}}`, nil)
 	if res.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400: %s", res.Code, res.Body)
 	}
@@ -953,19 +1014,19 @@ func TestClearingARequiredFieldIsRefused(t *testing.T) {
 }
 
 // THE WHOLE DOCUMENT IS VALIDATED, so a field that is fine on its own is
-// still refused when it leaves the company invalid. Datadog's own rule is
-// that an enabled block must name a fallback seat.
+// still refused when it leaves the company invalid: Jira's block needs a token
+// beside its address.
 func TestASubmissionIsValidatedAsTheWholeCompany(t *testing.T) {
 	t.Parallel()
 	s := newSurface(t)
 	s.seed(t)
 
-	res := s.do(t, http.MethodPost, "/setup/integrations/datadog/inputs", `{
-		"values": {"site": "datadoghq.com", "enabled": "true"},
-		"generate": ["webhook_token"]
+	res := s.do(t, http.MethodPost, "/setup/integrations/jira/inputs", `{
+		"values": {"url": "https://jira.example.com"},
+		"generate": ["webhook_secret"]
 	}`, nil)
-	// The block comes into existence with a token and a region and no
-	// route_to, which the config validator refuses.
+	// The block comes into existence with a secret and an
+	// address and no token, which the config validator refuses.
 	if res.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400: %s", res.Code, res.Body)
 	}
@@ -982,8 +1043,8 @@ func TestASubmissionIsValidatedAsTheWholeCompany(t *testing.T) {
 		path, _ := problem["path"].(string)
 		paths = append(paths, path)
 	}
-	if !slices.Contains(paths, "integrations.datadog.route_to") {
-		t.Errorf("problems name %v, want integrations.datadog.route_to: %s", paths, res.Body)
+	if !slices.Contains(paths, "integrations.jira.token") {
+		t.Errorf("problems name %v, want integrations.jira.token: %s", paths, res.Body)
 	}
 	// AND THE HIERARCHY THE REFUSED DOCUMENT DERIVES, so the screen can
 	// place the problems on the company it would have produced.
@@ -994,8 +1055,8 @@ func TestASubmissionIsValidatedAsTheWholeCompany(t *testing.T) {
 	// activation builds it, after the token is in the store, so the refusal
 	// names what it left there. Mutation: drop the sealed names from refuse's
 	// validation arm.
-	if named, _ := body["wrote_secrets"].([]any); !slices.Contains(named, any("DATADOG_WEBHOOK_TOKEN")) {
-		t.Errorf("wrote_secrets = %v, want the sealed DATADOG_WEBHOOK_TOKEN named", named)
+	if named, _ := body["wrote_secrets"].([]any); !slices.Contains(named, any("JIRA_WEBHOOK_SECRET")) {
+		t.Errorf("wrote_secrets = %v, want the sealed JIRA_WEBHOOK_SECRET named", named)
 	}
 }
 
@@ -1008,10 +1069,10 @@ func TestAStaleRevisionIsRefused(t *testing.T) {
 	s := newSurface(t)
 	s.seed(t)
 
-	res := s.do(t, http.MethodPost, "/setup/integrations/datadog/inputs", `{
+	res := s.do(t, http.MethodPost, "/setup/integrations/jira/inputs", `{
 		"if_match": "01JSOMETHINGELSE",
-		"values": {"route_to": "sre-lead", "enabled": "true", "site": "datadoghq.com", "api_key": "dd-api", "app_key": "dd-app"},
-		"generate": ["webhook_token"]
+		"values": {"url": "https://acme.atlassian.net", "email": "ops@example.com", "token": "a-jira-token"},
+		"generate": ["webhook_secret"]
 	}`, nil)
 	if res.Code != http.StatusConflict {
 		t.Fatalf("status = %d, want 409: %s", res.Code, res.Body)
@@ -1023,7 +1084,7 @@ func TestAStaleRevisionIsRefused(t *testing.T) {
 	if body["current_revision_id"] == nil || body["your_base"] != "01JSOMETHINGELSE" {
 		t.Errorf("the refusal does not carry both sides: %v", body)
 	}
-	if _, sealed := s.vault.get("DATADOG_WEBHOOK_TOKEN"); sealed {
+	if _, sealed := s.vault.get("JIRA_WEBHOOK_SECRET"); sealed {
 		t.Error("a refused submission sealed a value")
 	}
 }
@@ -1062,16 +1123,16 @@ func TestASetupWriteWhileTheFleetCannotBeReadIsRetryable(t *testing.T) {
 			t.Parallel()
 			s := newSurface(t)
 			s.seed(t)
-			submission := datadogConnect
+			submission := jiraConnect
 			if tc.rotation {
-				s.connect(t, "datadog", datadogConnect)
-				submission = `{"generate": ["webhook_token"]}`
+				s.connect(t, "jira", jiraConnect)
+				submission = `{"generate": ["webhook_secret"]}`
 			}
-			before, _ := s.vault.get("DATADOG_WEBHOOK_TOKEN")
+			before, _ := s.vault.get("JIRA_WEBHOOK_SECRET")
 			s.gate.allow.Store(tc.reads)
 			s.gate.down.Store(true)
 
-			res := s.do(t, http.MethodPost, "/setup/integrations/datadog/inputs", submission, nil)
+			res := s.do(t, http.MethodPost, "/setup/integrations/jira/inputs", submission, nil)
 			if res.Code != http.StatusServiceUnavailable {
 				t.Fatalf("status = %d, want 503: %s", res.Code, res.Body)
 			}
@@ -1082,15 +1143,15 @@ func TestASetupWriteWhileTheFleetCannotBeReadIsRetryable(t *testing.T) {
 			if got := res.Header().Get("Retry-After"); got != strconv.Itoa(authz.RetryUndecidedSeconds) {
 				t.Errorf("Retry-After = %q, want %d", got, authz.RetryUndecidedSeconds)
 			}
-			if after, _ := s.vault.get("DATADOG_WEBHOOK_TOKEN"); (after != before) != tc.sealed {
+			if after, _ := s.vault.get("JIRA_WEBHOOK_SECRET"); (after != before) != tc.sealed {
 				t.Fatalf("the webhook token was sealed: %v, want %v", after != before, tc.sealed)
 			}
 			named, _ := body["wrote_secrets"].([]any)
 			if !tc.sealed && named != nil {
 				t.Errorf("a write refused before anything was sealed names %v", named)
 			}
-			if tc.sealed && !slices.Contains(named, any("DATADOG_WEBHOOK_TOKEN")) {
-				t.Errorf("wrote_secrets = %v, want the sealed DATADOG_WEBHOOK_TOKEN named", named)
+			if tc.sealed && !slices.Contains(named, any("JIRA_WEBHOOK_SECRET")) {
+				t.Errorf("wrote_secrets = %v, want the sealed JIRA_WEBHOOK_SECRET named", named)
 			}
 		})
 	}
@@ -1119,15 +1180,15 @@ func TestASetupWriteStoredAndThenUnansweredIsAnUnknownOutcome(t *testing.T) {
 			t.Parallel()
 			s := newSurface(t)
 			s.seed(t)
-			submission := datadogConnect
+			submission := jiraConnect
 			if tc.rotation {
-				s.connect(t, "datadog", datadogConnect)
-				submission = `{"generate": ["webhook_token"]}`
+				s.connect(t, "jira", jiraConnect)
+				submission = `{"generate": ["webhook_secret"]}`
 			}
-			before, _ := s.vault.get("DATADOG_WEBHOOK_TOKEN")
+			before, _ := s.vault.get("JIRA_WEBHOOK_SECRET")
 			s.gate.unanswered.Store(true)
 
-			res := s.do(t, http.MethodPost, "/setup/integrations/datadog/inputs", submission, nil)
+			res := s.do(t, http.MethodPost, "/setup/integrations/jira/inputs", submission, nil)
 			if res.Code != http.StatusServiceUnavailable {
 				t.Fatalf("status = %d, want 503: %s", res.Code, res.Body)
 			}
@@ -1140,11 +1201,11 @@ func TestASetupWriteStoredAndThenUnansweredIsAnUnknownOutcome(t *testing.T) {
 				t.Errorf("the fleet is on %s (err %v), want the stored %s the lost answer was about",
 					target.RevisionID, err, stored)
 			}
-			if after, _ := s.vault.get("DATADOG_WEBHOOK_TOKEN"); after == before {
+			if after, _ := s.vault.get("JIRA_WEBHOOK_SECRET"); after == before {
 				t.Fatal("the webhook token was not sealed before the activation")
 			}
-			if named, _ := body["wrote_secrets"].([]any); !slices.Contains(named, any("DATADOG_WEBHOOK_TOKEN")) {
-				t.Errorf("wrote_secrets = %v, want the sealed DATADOG_WEBHOOK_TOKEN named", named)
+			if named, _ := body["wrote_secrets"].([]any); !slices.Contains(named, any("JIRA_WEBHOOK_SECRET")) {
+				t.Errorf("wrote_secrets = %v, want the sealed JIRA_WEBHOOK_SECRET named", named)
 			}
 			// THE NODE WHOSE HISTORY HOLDS IT, and the hint sends the diff and
 			// the revert there: no other node holds the stored revision unless
@@ -1198,9 +1259,8 @@ func TestASetupWriteLandsOnTheRevisionItWasReadFrom(t *testing.T) {
 				t.Fatal(err)
 			}
 			patch := s.do(t, http.MethodPatch, "/config",
-				`{"integrations":{"datadog":{"enabled":true,"webhook_token":"EXAMPLEPLAINTOKEN000000000",`+
-					`"route_to":"sre-lead","provisioning":{"site":"datadoghq.com",`+
-					`"api_key":"dd-api","app_key":"dd-app"}}}}`,
+				`{"integrations":{"jira":{"url":"https://acme.atlassian.net","email":"ops@example.com",`+
+					`"token":"${JIRA_TOKEN}","webhook_secret":"`+plainSigningSecret+`"}}}`,
 				map[string]string{"Content-Type": "application/merge-patch+json", "X-Summary": "by hand"})
 			if patch.Code != http.StatusCreated {
 				t.Fatalf("the literal's patch = %d: %s", patch.Code, patch.Body)
@@ -1242,8 +1302,7 @@ func TestASetupWriteLandsOnTheRevisionItWasReadFrom(t *testing.T) {
 				s.gate.meanwhile.Store(&meanwhile)
 			}
 
-			res := s.do(t, http.MethodPost, "/setup/integrations/datadog/inputs",
-				`{"generate": ["webhook_token"]}`, nil)
+			res := s.do(t, http.MethodPost, "/setup/integrations/jira/inputs", jiraConnect, nil)
 			body := decode(t, res)
 			if res.Code != http.StatusConflict || body["error"] != "revision_advanced" {
 				t.Fatalf("status = %d, want 409 revision_advanced: %s", res.Code, res.Body)
@@ -1252,15 +1311,15 @@ func TestASetupWriteLandsOnTheRevisionItWasReadFrom(t *testing.T) {
 				t.Errorf("the fleet is on %s (err %v), want the operator's %s untouched",
 					after.RevisionID, err, held.ID)
 			}
-			if _, sealed := s.vault.get("DATADOG_WEBHOOK_TOKEN"); sealed != tc.sealed {
+			if _, sealed := s.vault.get("JIRA_WEBHOOK_SECRET"); sealed != tc.sealed {
 				t.Fatalf("the webhook token is sealed: %v, want %v", sealed, tc.sealed)
 			}
 			named, _ := body["wrote_secrets"].([]any)
 			if !tc.sealed && named != nil {
 				t.Errorf("a write refused before anything was sealed names %v", named)
 			}
-			if tc.sealed && !slices.Contains(named, any("DATADOG_WEBHOOK_TOKEN")) {
-				t.Errorf("wrote_secrets = %v, want the sealed DATADOG_WEBHOOK_TOKEN named", named)
+			if tc.sealed && !slices.Contains(named, any("JIRA_WEBHOOK_SECRET")) {
+				t.Errorf("wrote_secrets = %v, want the sealed JIRA_WEBHOOK_SECRET named", named)
 			}
 			// THE REVISION KEPT, AND WHERE: named only by a write that stored
 			// one, beside the one node whose history holds it.
@@ -1306,8 +1365,8 @@ func TestASetupRotationReloadsOnlyTheRevisionItWasReadFrom(t *testing.T) {
 		// seat's read on the per-seat path.
 		reads int64
 	}{
-		{name: "company-wide", kind: "datadog", connect: datadogConnect,
-			rotate: `{"generate": ["webhook_token"]}`, secret: "DATADOG_WEBHOOK_TOKEN",
+		{name: "company-wide", kind: "jira", connect: jiraConnect,
+			rotate: `{"generate": ["webhook_secret"]}`, secret: "JIRA_WEBHOOK_SECRET",
 			reads: 2},
 		{name: "a seat's", kind: "slack",
 			connect: `{"seat": "sre-lead", "values": {"bot_token": "xoxb-one", "signing_secret": "sig-one"}}`,
@@ -1382,7 +1441,7 @@ func TestASealTheStoreDidNotAnswerIsSaidAsOne(t *testing.T) {
 	s.vault.fail = fmt.Errorf("%w: no leader", coord.ErrUnavailable)
 	s.vault.failAfter = 1
 
-	res := s.do(t, http.MethodPost, "/setup/integrations/datadog/inputs", datadogConnect, nil)
+	res := s.do(t, http.MethodPost, "/setup/integrations/jira/inputs", jiraConnect, nil)
 	if res.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status = %d, want 503: %s", res.Code, res.Body)
 	}
@@ -1406,8 +1465,8 @@ func TestASealTheStoreDidNotAnswerIsSaidAsOne(t *testing.T) {
 		t.Errorf("wrote_secrets names %s, which is not in the store", first)
 	}
 	unanswered, _ := body["unanswered_secret"].(string)
-	if !strings.HasPrefix(unanswered, "DATADOG_") || unanswered == first {
-		t.Fatalf("unanswered_secret = %v, want the Datadog credential written after %s",
+	if !strings.HasPrefix(unanswered, "JIRA_") || unanswered == first {
+		t.Fatalf("unanswered_secret = %v, want the Jira credential written after %s",
 			body["unanswered_secret"], first)
 	}
 	if _, sealed := s.vault.get(unanswered); sealed {
@@ -1434,9 +1493,8 @@ func TestALiteralInTheConfigIsRefusedByPath(t *testing.T) {
 	// Put a literal there the way an operator would have: through the
 	// config surface itself.
 	patch := s.do(t, http.MethodPatch, "/config",
-		`{"integrations":{"datadog":{"enabled":true,"webhook_token":"EXAMPLEPLAINTOKEN000000000",`+
-			`"route_to":"sre-lead","provisioning":{"site":"datadoghq.com",`+
-			`"api_key":"dd-api","app_key":"dd-app"}}}}`,
+		`{"integrations":{"jira":{"url":"https://acme.atlassian.net","email":"ops@example.com",`+
+			`"token":"${JIRA_TOKEN}","webhook_secret":"`+plainSigningSecret+`"}}}`,
 		map[string]string{
 			"Content-Type": "application/merge-patch+json",
 			"X-Summary":    "by hand",
@@ -1445,8 +1503,8 @@ func TestALiteralInTheConfigIsRefusedByPath(t *testing.T) {
 		t.Fatalf("seed patch = %d: %s", patch.Code, patch.Body)
 	}
 
-	res := s.do(t, http.MethodPost, "/setup/integrations/datadog/inputs",
-		`{"generate": ["webhook_token"]}`, nil)
+	res := s.do(t, http.MethodPost, "/setup/integrations/jira/inputs",
+		`{"generate": ["webhook_secret"]}`, nil)
 	if res.Code != http.StatusConflict {
 		t.Fatalf("status = %d, want 409: %s", res.Code, res.Body)
 	}
@@ -1454,12 +1512,12 @@ func TestALiteralInTheConfigIsRefusedByPath(t *testing.T) {
 	if body["error"] != "literal_in_config" {
 		t.Fatalf("error = %v", body["error"])
 	}
-	if body["path"] != "integrations.datadog.webhook_token" {
+	if body["path"] != "integrations.jira.webhook_secret" {
 		t.Errorf("path = %v", body["path"])
 	}
 	// AND THE REFUSAL DOES NOT ECHO THE VALUE, which is the leak a
 	// third-party app's own error string would have carried straight through.
-	if strings.Contains(res.Body.String(), "EXAMPLEPLAINTOKEN000000000") {
+	if strings.Contains(res.Body.String(), plainSigningSecret) {
 		t.Fatal("the refusal echoes the credential it refused to overwrite")
 	}
 }
@@ -1472,15 +1530,15 @@ func TestRotatingASecretPublishesAnyway(t *testing.T) {
 	s := newSurface(t)
 	s.seed(t)
 
-	first := s.do(t, http.MethodPost, "/setup/integrations/datadog/inputs",
-		`{"values": {"route_to": "sre-lead", "enabled": "true", "site": "datadoghq.com", "api_key": "dd-api", "app_key": "dd-app"}, "generate": ["webhook_token"]}`, nil)
+	first := s.do(t, http.MethodPost, "/setup/integrations/jira/inputs",
+		`{"values": {"url": "https://acme.atlassian.net", "email": "ops@example.com", "token": "a-jira-token"}, "generate": ["webhook_secret"]}`, nil)
 	if first.Code != http.StatusCreated {
 		t.Fatalf("connect = %d: %s", first.Code, first.Body)
 	}
-	before, _ := s.vault.get("DATADOG_WEBHOOK_TOKEN")
+	before, _ := s.vault.get("JIRA_WEBHOOK_SECRET")
 
-	second := s.do(t, http.MethodPost, "/setup/integrations/datadog/inputs",
-		`{"generate": ["webhook_token"]}`, nil)
+	second := s.do(t, http.MethodPost, "/setup/integrations/jira/inputs",
+		`{"generate": ["webhook_secret"]}`, nil)
 	if second.Code != http.StatusCreated {
 		t.Fatalf("rotate = %d: %s", second.Code, second.Body)
 	}
@@ -1491,7 +1549,7 @@ func TestRotatingASecretPublishesAnyway(t *testing.T) {
 	if body["revision_id"] == decode(t, first)["revision_id"] {
 		t.Fatal("the rotation did not advance the pointer, so no seat re-reads the store")
 	}
-	after, _ := s.vault.get("DATADOG_WEBHOOK_TOKEN")
+	after, _ := s.vault.get("JIRA_WEBHOOK_SECRET")
 	if after == before {
 		t.Fatal("the rotation minted the same value")
 	}
@@ -1511,13 +1569,13 @@ func TestADisconnectUnderAStaleIfMatchIsAFailedPrecondition(t *testing.T) {
 	t.Parallel()
 	s := newSurface(t)
 	s.seed(t)
-	connect := s.do(t, http.MethodPost, "/setup/integrations/datadog/inputs",
-		`{"values": {"route_to": "sre-lead", "enabled": "true", "site": "datadoghq.com", "api_key": "dd-api", "app_key": "dd-app"}, "generate": ["webhook_token"]}`, nil)
+	connect := s.do(t, http.MethodPost, "/setup/integrations/jira/inputs",
+		`{"values": {"url": "https://acme.atlassian.net", "email": "ops@example.com", "token": "a-jira-token"}, "generate": ["webhook_secret"]}`, nil)
 	if connect.Code != http.StatusCreated {
 		t.Fatalf("connect = %d: %s", connect.Code, connect.Body)
 	}
 
-	res := s.do(t, http.MethodDelete, "/setup/integrations/datadog", `{"force": true}`,
+	res := s.do(t, http.MethodDelete, "/setup/integrations/jira", `{"force": true}`,
 		map[string]string{"If-Match": `"a-revision-that-moved-on"`})
 	if res.Code != http.StatusPreconditionFailed {
 		t.Fatalf("status = %d, want 412: %s", res.Code, res.Body)
@@ -1526,7 +1584,7 @@ func TestADisconnectUnderAStaleIfMatchIsAFailedPrecondition(t *testing.T) {
 		body["current_revision_id"] == nil {
 		t.Errorf("refusal = %v, want revision_advanced naming the current revision", body)
 	}
-	after := decode(t, s.do(t, http.MethodGet, "/setup/integrations/datadog", "", nil))
+	after := decode(t, s.do(t, http.MethodGet, "/setup/integrations/jira", "", nil))
 	if after["configured"] != true {
 		t.Errorf("configured = %v after a refused disconnect", after["configured"])
 	}
@@ -1534,9 +1592,9 @@ func TestADisconnectUnderAStaleIfMatchIsAFailedPrecondition(t *testing.T) {
 	// AND ONLY THE HEADER A WRITE READS: a connect reads no If-Match, so
 	// one that carries a header and loses on its body's base stated no
 	// condition the server evaluated.
-	ignored := s.do(t, http.MethodPost, "/setup/integrations/datadog/inputs", `{
+	ignored := s.do(t, http.MethodPost, "/setup/integrations/jira/inputs", `{
 		"if_match": "01JSOMETHINGELSE",
-		"values": {"route_to": "sre-lead", "enabled": "true", "site": "datadoghq.com", "api_key": "dd-api", "app_key": "dd-app"}
+		"values": {"url": "https://acme.atlassian.net", "email": "ops@example.com", "token": "a-jira-token"}
 	}`, map[string]string{"If-Match": `"01JSOMETHINGELSE"`})
 	if ignored.Code != http.StatusConflict {
 		t.Errorf("a connect with a header it does not read = %d, want 409: %s",
@@ -1555,13 +1613,13 @@ func TestDisconnectRemovesTheBlockAndNamesTheOrphans(t *testing.T) {
 	t.Parallel()
 	s := newSurface(t)
 	s.seed(t)
-	connect := s.do(t, http.MethodPost, "/setup/integrations/datadog/inputs",
-		`{"values": {"route_to": "sre-lead", "enabled": "true", "site": "datadoghq.com", "api_key": "dd-api", "app_key": "dd-app"}, "generate": ["webhook_token"]}`, nil)
+	connect := s.do(t, http.MethodPost, "/setup/integrations/jira/inputs",
+		`{"values": {"url": "https://acme.atlassian.net", "email": "ops@example.com", "token": "a-jira-token"}, "generate": ["webhook_secret"]}`, nil)
 	if connect.Code != http.StatusCreated {
 		t.Fatalf("connect = %d: %s", connect.Code, connect.Body)
 	}
 
-	res := s.do(t, http.MethodDelete, "/setup/integrations/datadog", `{"force": true}`, nil)
+	res := s.do(t, http.MethodDelete, "/setup/integrations/jira", `{"force": true}`, nil)
 	if res.Code != http.StatusOK {
 		t.Fatalf("status = %d: %s", res.Code, res.Body)
 	}
@@ -1570,16 +1628,16 @@ func TestDisconnectRemovesTheBlockAndNamesTheOrphans(t *testing.T) {
 		t.Fatalf("removed = %v", body["removed"])
 	}
 	orphans, _ := body["orphaned_secrets"].([]any)
-	if !slices.Contains(orphans, any("DATADOG_WEBHOOK_TOKEN")) {
+	if !slices.Contains(orphans, any("JIRA_WEBHOOK_SECRET")) {
 		t.Errorf("orphaned_secrets = %v, want the sealed token named", orphans)
 	}
 	// The value is still sealed. Naming it is the point; deleting it is
 	// the operator's call.
-	if _, ok := s.vault.get("DATADOG_WEBHOOK_TOKEN"); !ok {
+	if _, ok := s.vault.get("JIRA_WEBHOOK_SECRET"); !ok {
 		t.Error("disconnect deleted the sealed value")
 	}
 	// And the block is gone.
-	after := decode(t, s.do(t, http.MethodGet, "/setup/integrations/datadog", "", nil))
+	after := decode(t, s.do(t, http.MethodGet, "/setup/integrations/jira", "", nil))
 	if after["configured"] != false {
 		t.Errorf("configured = %v after a disconnect", after["configured"])
 	}
@@ -1592,7 +1650,7 @@ func TestDisconnectingWhatIsAbsentIsNotAnError(t *testing.T) {
 	s := newSurface(t)
 	s.seed(t)
 
-	res := s.do(t, http.MethodDelete, "/setup/integrations/datadog", "", nil)
+	res := s.do(t, http.MethodDelete, "/setup/integrations/jira", "", nil)
 	if res.Code != http.StatusOK {
 		t.Fatalf("status = %d: %s", res.Code, res.Body)
 	}
@@ -1619,14 +1677,14 @@ type recordingPass struct {
 	watchCtx chan error
 }
 
-// Kind is GitHub unless a test names another: most of these are about the
+// Kind is Jira unless a test names another: most of these are about the
 // pass contract rather than about a particular app, and one of them is about
 // a roster only a provisioning app has.
 func (p *recordingPass) Kind() integration.Kind {
 	if p.kind != "" {
 		return p.kind
 	}
-	return integration.KindGitHub
+	return integration.KindJira
 }
 func (p *recordingPass) Needs() *setup.Requirement { return p.needs }
 
@@ -1829,22 +1887,21 @@ func (s sinkStore) Unset(_ context.Context, name string) (bool, error) {
 	return ok, nil
 }
 
-// seedGitHub puts a complete GitHub block in place, with a public base.
-func (s *surface) seedGitHub(t *testing.T) {
+// seedJira puts a complete Jira block in place, with a public base.
+func (s *surface) seedJira(t *testing.T) {
 	t.Helper()
 	res := s.do(t, http.MethodPatch, "/config", `{"integrations":{
-		"github":{"enabled":true,"webhook_secret":"${GH_SECRET}",
-		"provisioning":{"org":"acme"}}}}`,
+		"jira":{"url":"https://acme.atlassian.net","email":"ops@example.com","token":"${OPS_TOKEN}"}}}`,
 		map[string]string{
 			"Content-Type": "application/merge-patch+json",
-			"X-Summary":    "github by hand",
+			"X-Summary":    "jira by hand",
 		})
 	if res.Code != http.StatusCreated {
-		t.Fatalf("seed github = %d: %s", res.Code, res.Body)
+		t.Fatalf("seed jira = %d: %s", res.Code, res.Body)
 	}
 	// The secret has to RESOLVE, or the requirement is outstanding and the
 	// pass is refused before it runs, which is a different test.
-	if err := s.vault.Set(t.Context(), "GH_SECRET", "s", testAuthor, secrets.SourceAPI, pinned); err != nil {
+	if err := s.vault.Set(t.Context(), "OPS_TOKEN", "s", testAuthor, secrets.SourceAPI, pinned); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -1858,9 +1915,9 @@ func TestAProvisionPassGetsASinkAndABase(t *testing.T) {
 	s.seed(t)
 	pass := &recordingPass{}
 	status, _ := s.withPass(t, pass)
-	s.seedGitHub(t)
+	s.seedJira(t)
 
-	res := s.do(t, http.MethodPost, "/setup/integrations/github/provision", `{}`, nil)
+	res := s.do(t, http.MethodPost, "/setup/integrations/jira/provision", `{}`, nil)
 	if res.Code != http.StatusOK {
 		t.Fatalf("status = %d: %s", res.Code, res.Body)
 	}
@@ -1875,7 +1932,7 @@ func TestAProvisionPassGetsASinkAndABase(t *testing.T) {
 		t.Errorf("webhook base = %q", in.WebhookBase)
 	}
 	// And the outcome landed on the fleet row the loop reads.
-	if _, ok := status.get(integration.KindGitHub); !ok {
+	if _, ok := status.get(integration.KindJira); !ok {
 		t.Error("the pass wrote no status, so the screen would not update")
 	}
 }
@@ -1896,9 +1953,9 @@ func TestAPassIsHandedTheKeyItsAddressIsReadFrom(t *testing.T) {
 			s.seed(t)
 			pass := &recordingPass{}
 			s.withPass(t, pass)
-			s.seedGitHub(t)
+			s.seedJira(t)
 
-			res := s.do(t, http.MethodPost, "/setup/integrations/github/"+route, `{}`, nil)
+			res := s.do(t, http.MethodPost, "/setup/integrations/jira/"+route, `{}`, nil)
 			if res.Code != http.StatusOK {
 				t.Fatalf("status = %d: %s", res.Code, res.Body)
 			}
@@ -1929,9 +1986,9 @@ func TestAProvisionPassWhoseSinkCannotBeBuiltIsAFault(t *testing.T) {
 	status, _ := s.withPassSink(t, func(iam.Actor) (provision.TokenSink, error) {
 		return nil, errors.New("engine: no company secret store")
 	}, pass)
-	s.seedGitHub(t)
+	s.seedJira(t)
 
-	res := s.do(t, http.MethodPost, "/setup/integrations/github/provision", `{}`, nil)
+	res := s.do(t, http.MethodPost, "/setup/integrations/jira/provision", `{}`, nil)
 	if res.Code != http.StatusInternalServerError {
 		t.Fatalf("status = %d, want 500: %s", res.Code, res.Body)
 	}
@@ -1941,7 +1998,7 @@ func TestAProvisionPassWhoseSinkCannotBeBuiltIsAFault(t *testing.T) {
 	if _, calls := pass.last(); calls != 0 {
 		t.Errorf("the pass ran %d times with nowhere to seal what it mints", calls)
 	}
-	if _, ok := status.get(integration.KindGitHub); ok {
+	if _, ok := status.get(integration.KindJira); ok {
 		t.Error("a pass that never started recorded a status")
 	}
 }
@@ -1964,9 +2021,9 @@ func TestACheckRunsTheSamePassReadOnly(t *testing.T) {
 	s.seed(t)
 	pass := &recordingPass{}
 	s.withPass(t, pass)
-	s.seedGitHub(t)
+	s.seedJira(t)
 
-	res := s.do(t, http.MethodPost, "/setup/integrations/github/check", `{}`, nil)
+	res := s.do(t, http.MethodPost, "/setup/integrations/jira/check", `{}`, nil)
 	if res.Code != http.StatusOK {
 		t.Fatalf("status = %d: %s", res.Code, res.Body)
 	}
@@ -1997,18 +2054,18 @@ func TestACheckWithNoExternalURLRunsAndReportsIt(t *testing.T) {
 	pass := &recordingPass{}
 	s.withPass(t, pass)
 	res := s.do(t, http.MethodPatch, "/config",
-		`{"integrations":{"github":{"enabled":true,"webhook_secret":"${GH_SECRET}","provisioning":{"org":"acme"}}}}`,
+		`{"integrations":{"jira":{"url":"https://acme.atlassian.net","email":"ops@example.com","token":"${OPS_TOKEN}"}}}`,
 		map[string]string{
 			"Content-Type": "application/merge-patch+json", "X-Summary": "no base",
 		})
 	if res.Code != http.StatusCreated {
 		t.Fatalf("seed = %d: %s", res.Code, res.Body)
 	}
-	if err := s.vault.Set(t.Context(), "GH_SECRET", "s", testAuthor, secrets.SourceAPI, pinned); err != nil {
+	if err := s.vault.Set(t.Context(), "OPS_TOKEN", "s", testAuthor, secrets.SourceAPI, pinned); err != nil {
 		t.Fatal(err)
 	}
 
-	got := s.do(t, http.MethodPost, "/setup/integrations/github/check", `{}`, nil)
+	got := s.do(t, http.MethodPost, "/setup/integrations/jira/check", `{}`, nil)
 	if got.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200: %s", got.Code, got.Body)
 	}
@@ -2030,10 +2087,10 @@ func TestAPassIsRefusedWhileSomethingIsOutstanding(t *testing.T) {
 	s.seed(t)
 	pass := &recordingPass{}
 	s.withPass(t, pass)
-	// enabled, and with a secret that resolves to nothing.
+	// connected, and with a token that resolves to nothing.
 	res := s.do(t, http.MethodPatch, "/config",
 		`{"integrations":{
-		  "github":{"enabled":true,"webhook_secret":"${GH_MISSING}"}}}`,
+		  "jira":{"url":"https://acme.atlassian.net","email":"ops@example.com","token":"${JIRA_MISSING}"}}}`,
 		map[string]string{
 			"Content-Type": "application/merge-patch+json",
 			"X-Summary":    "half",
@@ -2042,7 +2099,7 @@ func TestAPassIsRefusedWhileSomethingIsOutstanding(t *testing.T) {
 		t.Fatalf("seed = %d: %s", res.Code, res.Body)
 	}
 
-	got := s.do(t, http.MethodPost, "/setup/integrations/github/provision", `{}`, nil)
+	got := s.do(t, http.MethodPost, "/setup/integrations/jira/provision", `{}`, nil)
 	if got.Code != http.StatusConflict {
 		t.Fatalf("status = %d, want 409: %s", got.Code, got.Body)
 	}
@@ -2068,18 +2125,18 @@ func TestAProvisionPassNeedsAnExternalURL(t *testing.T) {
 	pass := &recordingPass{}
 	s.withPass(t, pass)
 	res := s.do(t, http.MethodPatch, "/config",
-		`{"integrations":{"github":{"enabled":true,"webhook_secret":"${GH_SECRET}","provisioning":{"org":"acme"}}}}`,
+		`{"integrations":{"jira":{"url":"https://acme.atlassian.net","email":"ops@example.com","token":"${OPS_TOKEN}"}}}`,
 		map[string]string{
 			"Content-Type": "application/merge-patch+json", "X-Summary": "no base",
 		})
 	if res.Code != http.StatusCreated {
 		t.Fatalf("seed = %d: %s", res.Code, res.Body)
 	}
-	if err := s.vault.Set(t.Context(), "GH_SECRET", "s", testAuthor, secrets.SourceAPI, pinned); err != nil {
+	if err := s.vault.Set(t.Context(), "OPS_TOKEN", "s", testAuthor, secrets.SourceAPI, pinned); err != nil {
 		t.Fatal(err)
 	}
 
-	got := s.do(t, http.MethodPost, "/setup/integrations/github/provision", `{}`, nil)
+	got := s.do(t, http.MethodPost, "/setup/integrations/jira/provision", `{}`, nil)
 	if got.Code != http.StatusConflict {
 		t.Fatalf("status = %d, want 409: %s", got.Code, got.Body)
 	}
@@ -2099,11 +2156,11 @@ func TestASecondPassIsRefusedWhileOneRuns(t *testing.T) {
 	s.seed(t)
 	pass := &recordingPass{release: make(chan struct{})}
 	s.withPass(t, pass)
-	s.seedGitHub(t)
+	s.seedJira(t)
 
 	done := make(chan int, 1)
 	go func() {
-		done <- s.do(t, http.MethodPost, "/setup/integrations/github/provision", `{}`, nil).Code
+		done <- s.do(t, http.MethodPost, "/setup/integrations/jira/provision", `{}`, nil).Code
 	}()
 	// Wait for the first to be inside the pass.
 	for range 200 {
@@ -2113,7 +2170,7 @@ func TestASecondPassIsRefusedWhileOneRuns(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 
-	second := s.do(t, http.MethodPost, "/setup/integrations/github/provision", `{}`, nil)
+	second := s.do(t, http.MethodPost, "/setup/integrations/jira/provision", `{}`, nil)
 	if second.Code != http.StatusConflict {
 		t.Fatalf("second pass = %d, want 409: %s", second.Code, second.Body)
 	}
@@ -2133,15 +2190,15 @@ func TestAFailedPassIsRecordedAsAFault(t *testing.T) {
 	t.Parallel()
 	s := newSurface(t)
 	s.seed(t)
-	pass := &recordingPass{err: errors.New("github refused the credential")}
+	pass := &recordingPass{err: errors.New("jira refused the credential")}
 	status, _ := s.withPass(t, pass)
-	s.seedGitHub(t)
+	s.seedJira(t)
 
-	res := s.do(t, http.MethodPost, "/setup/integrations/github/provision", `{}`, nil)
+	res := s.do(t, http.MethodPost, "/setup/integrations/jira/provision", `{}`, nil)
 	if res.Code != http.StatusBadGateway {
 		t.Fatalf("status = %d, want 502: %s", res.Code, res.Body)
 	}
-	state, ok := status.get(integration.KindGitHub)
+	state, ok := status.get(integration.KindJira)
 	if !ok {
 		t.Fatal("a failed pass recorded nothing")
 	}
@@ -2164,7 +2221,7 @@ func TestAVendorWithNoPassSaysSo(t *testing.T) {
 	s.seed(t)
 	s.withPass(t, &recordingPass{})
 
-	res := s.do(t, http.MethodPost, "/setup/integrations/datadog/provision", `{}`, nil)
+	res := s.do(t, http.MethodPost, "/setup/integrations/atlassian/provision", `{}`, nil)
 	if res.Code != http.StatusConflict {
 		t.Fatalf("status = %d, want 409: %s", res.Code, res.Body)
 	}
@@ -2183,9 +2240,9 @@ func TestAPassDeclaresTheCredentialItNeeds(t *testing.T) {
 		Field: "operator_credential", Label: "Group Owner token",
 		Kind: setup.KindSecret, Required: true,
 	}})
-	s.seedGitHub(t)
+	s.seedJira(t)
 
-	state := decode(t, s.do(t, http.MethodGet, "/setup/integrations/github", "", nil))
+	state := decode(t, s.do(t, http.MethodGet, "/setup/integrations/jira", "", nil))
 	needs, _ := state["needs_operator"].(map[string]any)
 	if needs == nil {
 		t.Fatal("the state does not declare the credential its pass needs")
@@ -2206,25 +2263,25 @@ func TestTheOperatorCredentialReachesThePassAndIsNotKept(t *testing.T) {
 	s.seed(t)
 	pass := &recordingPass{}
 	s.withPass(t, pass)
-	s.seedGitHub(t)
+	s.seedJira(t)
 
-	res := s.do(t, http.MethodPost, "/setup/integrations/github/provision",
-		`{"operator_credential":"glpat-owner-token"}`, nil)
+	res := s.do(t, http.MethodPost, "/setup/integrations/jira/provision",
+		`{"operator_credential":"an-owners-token"}`, nil)
 	if res.Code != http.StatusOK {
 		t.Fatalf("status = %d: %s", res.Code, res.Body)
 	}
 	in, _ := pass.last()
-	if in.Operator != "glpat-owner-token" {
+	if in.Operator != "an-owners-token" {
 		t.Fatalf("the pass got operator %q", in.Operator)
 	}
-	if strings.Contains(res.Body.String(), "glpat-owner-token") {
+	if strings.Contains(res.Body.String(), "an-owners-token") {
 		t.Fatal("the answer echoes the administrator credential")
 	}
 	// And nothing sealed it: it is a grant with an end, not a stored one.
 	s.vault.mu.Lock()
 	defer s.vault.mu.Unlock()
 	for name, value := range s.vault.values {
-		if value == "glpat-owner-token" {
+		if value == "an-owners-token" {
 			t.Fatalf("the administrator credential was sealed as %s", name)
 		}
 	}
@@ -2252,9 +2309,9 @@ func TestARecreateReachesThePassSpelledAsTheRouteSpellsIt(t *testing.T) {
 			s.seed(t)
 			pass := &recordingPass{}
 			s.withPass(t, pass)
-			s.seedGitHub(t)
+			s.seedJira(t)
 
-			res := s.do(t, http.MethodPost, "/setup/integrations/github/provision", body, nil)
+			res := s.do(t, http.MethodPost, "/setup/integrations/jira/provision", body, nil)
 			if res.Code != http.StatusOK {
 				t.Fatalf("status = %d: %s", res.Code, res.Body)
 			}
@@ -2348,6 +2405,44 @@ func TestAPerSeatSubmissionLeavesTheOtherSeatsAlone(t *testing.T) {
 	}
 }
 
+// SLACK'S FORM ASKS FOR THE CHAT'S SETTING AND CONNECTS SLACK. When an agent
+// shows that it is working is the company's answer for whichever chat it is on,
+// so it is written there, and shown from there; Slack is connected by the block
+// the same submission names, with no answer in it.
+//
+// Mutations: point the field at Slack's block, and the submission is refused;
+// drop the block from it, and the company is not on Slack.
+func TestSlacksFormWritesTheChatsSettingAndConnectsSlack(t *testing.T) {
+	t.Parallel()
+	s := newSurface(t)
+	s.seed(t)
+
+	res := s.do(t, http.MethodPost, "/setup/integrations/slack/inputs",
+		`{"values": {"chat.typing_status": "addressed"}}`, nil)
+	if res.Code != http.StatusCreated {
+		t.Fatalf("status = %d: %s", res.Code, res.Body)
+	}
+	company := s.activeCompany(t)
+	if company.Integrations.Slack == nil {
+		t.Error("Slack's form was saved and the company is not on Slack")
+	}
+	if got := company.Chat.TypingStatus; got != config.StatusAddressed {
+		t.Errorf("chat.typing_status = %q, want addressed", got)
+	}
+
+	state := decode(t, s.do(t, http.MethodGet, "/setup/integrations/slack", "", nil))
+	rows, _ := state["requirements"].([]any)
+	for _, row := range rows {
+		if field, _ := row.(map[string]any); field["field"] == "chat.typing_status" {
+			if field["value"] != "addressed" || field["present"] != true {
+				t.Errorf("the form shows %v, want the chat's own answer", field)
+			}
+			return
+		}
+	}
+	t.Errorf("Slack's form does not ask for the working indicator: %v", rows)
+}
+
 // A SETUP WRITE THROUGH A PERSON'S TOKEN IS THE PERSON'S, WITH THE TOKEN BESIDE
 // THEM — on the sealed rows and on the revision each write stores, a seat's
 // included.
@@ -2385,13 +2480,12 @@ func TestASetupWriteThroughATokenIsItsOwners(t *testing.T) {
 	}
 
 	// A SETTINGS WRITE is the same party on the revision it stores.
-	res = s.do(t, http.MethodPost, "/setup/integrations/datadog/inputs", `{
-		"values": {"route_to": "sre-lead", "enabled": "true", "site": "datadoghq.com",
-			"api_key": "dd-api", "app_key": "dd-app"},
-		"generate": ["webhook_token"]
+	res = s.do(t, http.MethodPost, "/setup/integrations/jira/inputs", `{
+		"values": {"url": "https://acme.atlassian.net", "email": "ops@example.com", "token": "a-jira-token"},
+		"generate": ["webhook_secret"]
 	}`, nil)
 	if res.Code != http.StatusCreated {
-		t.Fatalf("datadog status = %d: %s", res.Code, res.Body)
+		t.Fatalf("jira status = %d: %s", res.Code, res.Body)
 	}
 	if got := s.activeAuthor(t); got != want {
 		t.Errorf("the revision records %+v, want %+v", got, want)
@@ -2437,10 +2531,10 @@ func TestAPassDoesNotSeeTheRequestBeingCancelled(t *testing.T) {
 	s.seed(t)
 	pass := &recordingPass{release: make(chan struct{}), watchCtx: make(chan error, 1)}
 	s.withPass(t, pass)
-	s.seedGitHub(t)
+	s.seedJira(t)
 
 	req := httptest.NewRequest(http.MethodPost,
-		"/setup/integrations/github/provision", strings.NewReader(`{}`))
+		"/setup/integrations/jira/provision", strings.NewReader(`{}`))
 	req.Header.Set("Content-Type", "application/json")
 	ctx, cancel := context.WithCancel(req.Context())
 	req = req.WithContext(ctx)
@@ -2504,9 +2598,9 @@ func TestDisconnectRecordsTheIntentRatherThanRemovingTheBlock(t *testing.T) {
 	s := newSurface(t)
 	s.seed(t)
 	status, _ := s.withPass(t, &recordingPass{})
-	s.seedGitHub(t)
+	s.seedJira(t)
 
-	res := s.do(t, http.MethodDelete, "/setup/integrations/github",
+	res := s.do(t, http.MethodDelete, "/setup/integrations/jira",
 		`{"remove_seats": true}`, nil)
 	if res.Code != http.StatusAccepted {
 		t.Fatalf("status = %d, want 202: %s", res.Code, res.Body)
@@ -2516,7 +2610,7 @@ func TestDisconnectRecordsTheIntentRatherThanRemovingTheBlock(t *testing.T) {
 		t.Fatalf("body = %v: an asked-for disconnect must not report the block removed", body)
 	}
 
-	row, ok := status.get(integration.KindGitHub)
+	row, ok := status.get(integration.KindJira)
 	if !ok {
 		t.Fatal("no fleet row was written, so the loop would never act on the disconnect")
 	}
@@ -2534,7 +2628,7 @@ func TestDisconnectRecordsTheIntentRatherThanRemovingTheBlock(t *testing.T) {
 
 	// And the integration is still configured: the block goes when the
 	// teardown finishes, not before.
-	state := decode(t, s.do(t, http.MethodGet, "/setup/integrations/github", "", nil))
+	state := decode(t, s.do(t, http.MethodGet, "/setup/integrations/jira", "", nil))
 	if state["configured"] != true {
 		t.Error("the block was removed before the third-party app teardown ran")
 	}
@@ -2548,12 +2642,12 @@ func TestDisconnectDoesNotRemoveSeatsUnlessAsked(t *testing.T) {
 	s := newSurface(t)
 	s.seed(t)
 	status, _ := s.withPass(t, &recordingPass{})
-	s.seedGitHub(t)
+	s.seedJira(t)
 
-	if res := s.do(t, http.MethodDelete, "/setup/integrations/github", "", nil); res.Code != http.StatusAccepted {
+	if res := s.do(t, http.MethodDelete, "/setup/integrations/jira", "", nil); res.Code != http.StatusAccepted {
 		t.Fatalf("status = %d: %s", res.Code, res.Body)
 	}
-	row, ok := status.get(integration.KindGitHub)
+	row, ok := status.get(integration.KindJira)
 	if !ok {
 		t.Fatal("no fleet row was written")
 	}
@@ -2572,96 +2666,47 @@ func TestDisconnectNamesOnlyTheSecretsThatExist(t *testing.T) {
 	t.Parallel()
 	s := newSurface(t)
 	s.seed(t)
-	// Connect the org half only. Datadog also declares a credential per
-	// SEAT, and nobody has set one: what this pins is that the disconnect
-	// names the secrets that EXIST rather than every name the app declares.
-	connect := s.do(t, http.MethodPost, "/setup/integrations/datadog/inputs",
-		`{"values": {"route_to": "sre-lead", "enabled": "true", `+
-			`"site": "datadoghq.com", "api_key": "dd-api", "app_key": "dd-app"}, `+
-			`"generate": ["webhook_token"]}`, nil)
+	// Jira also declares a webhook secret, and nobody has set one: the
+	// disconnect names the secrets that EXIST, not every name the app declares.
+	connect := s.do(t, http.MethodPost, "/setup/integrations/jira/inputs",
+		`{"values": {"url": "https://acme.atlassian.net", "email": "ops@example.com", "token": "a-jira-token"}}`, nil)
 	if connect.Code != http.StatusCreated {
 		t.Fatalf("connect = %d: %s", connect.Code, connect.Body)
 	}
 
-	res := s.do(t, http.MethodDelete, "/setup/integrations/datadog", `{"force": true}`, nil)
+	res := s.do(t, http.MethodDelete, "/setup/integrations/jira", `{"force": true}`, nil)
 	if res.Code != http.StatusOK {
 		t.Fatalf("status = %d: %s", res.Code, res.Body)
 	}
 	orphans, _ := decode(t, res)["orphaned_secrets"].([]any)
-	want := []string{"DATADOG_API_KEY", "DATADOG_APP_KEY", "DATADOG_WEBHOOK_TOKEN"}
+	want := []string{"JIRA_TOKEN"}
 	if got := orphansOf(orphans); !slices.Equal(got, want) {
 		t.Fatalf("orphaned = %v, want only the secrets that were actually stored", got)
 	}
 }
 
-// A MINTED SECRET IS ONE THE ENGINE'S OWN VERIFIER ACCEPTS.
-//
-// GitLab computes its HMAC over the DECODED bytes of a `whsec_` value and
-// accepts no other shape, so a plain token there is a secret that cannot
-// match any delivery. Every check that would have caught it is closed by
-// construction: the mint writes into the secret store and the document gets a
-// `${VAR}`, which is the one thing config validation cannot check the shape
-// of, because the reference is all that layer ever sees.
-//
-// So GitLab was connected from the dashboard, its route answered 503 to every
-// delivery for ever, and the only thing on screen was "secret unresolved"
-// against a secret that was present and had been minted seconds earlier.
-func TestAMintedSigningSecretIsOneGitLabCouldHaveSigned(t *testing.T) {
-	t.Parallel()
-	s := newSurface(t)
-	s.seed(t)
-
-	res := s.do(t, http.MethodPost, "/setup/integrations/gitlab/inputs", `{
-		"values": {"url": "https://gitlab.com", "provisioning.group": "acme",
-		           "admin_token": "glpat-x"},
-		"generate": ["signing_secret"]
-	}`, nil)
-	if res.Code != http.StatusCreated {
-		t.Fatalf("connect = %d: %s", res.Code, res.Body)
-	}
-
-	minted, held := s.vault.get("GITLAB_SIGNING_SECRET")
-	if !held {
-		t.Fatal("nothing was sealed for the signing secret")
-	}
-	if !whsec.Valid(minted) {
-		t.Fatalf("the engine minted a signing secret its own verifier rejects, "+
-			"so every delivery would be refused: %d characters, prefix %q",
-			len(minted), firstRunes(minted, 6))
-	}
-}
-
-// AND EVERY OTHER MINTABLE FIELD STILL GETS A PLAIN TOKEN, which is what a
-// third-party app comparing a shared secret verbatim wants: a shape nobody
+// A MINTABLE FIELD GETS A PLAIN TOKEN, which is what a third-party app
+// comparing a shared secret verbatim wants: a shape nobody
 // asked for would be this engine inventing a contract.
 func TestAMintedTokenIsAPlainSharedSecret(t *testing.T) {
 	t.Parallel()
 	s := newSurface(t)
 	s.seed(t)
 
-	res := s.do(t, http.MethodPost, "/setup/integrations/github/inputs", `{
-		"values": {"provisioning.org": "acme"},
+	res := s.do(t, http.MethodPost, "/setup/integrations/jira/inputs", `{
+		"values": {"url": "https://acme.atlassian.net", "email": "ops@example.com", "token": "a-jira-token"},
 		"generate": ["webhook_secret"]
 	}`, nil)
 	if res.Code != http.StatusCreated {
 		t.Fatalf("connect = %d: %s", res.Code, res.Body)
 	}
-	minted, held := s.vault.get("GITHUB_WEBHOOK_SECRET")
+	minted, held := s.vault.get("JIRA_WEBHOOK_SECRET")
 	if !held || minted == "" {
 		t.Fatal("nothing was sealed for the webhook secret")
 	}
 	if strings.HasPrefix(minted, "whsec_") {
-		t.Errorf("a shared token was minted in GitLab's signing shape: %q", minted)
+		t.Errorf("a shared token was minted in a signing shape: %q", minted)
 	}
-}
-
-// firstRunes is the head of a value, for an error that must not carry the
-// whole of a credential even when that credential is unusable.
-func firstRunes(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n]
 }
 
 // A SEAT OPTS IN BY BEING TURNED ON, and the roster says which side of that
@@ -2682,23 +2727,23 @@ func TestAProvisionedSeatSaysWhichSideOfOptingInItIsOn(t *testing.T) {
 	s.seedDocument(t, `{
 	  "name": "Acme",
 	  "providers": {"sandbox": {"fake": true}, "llm": {"zulu": {"model": "claude-sonnet-5"}}},
-	  "integrations": {"gitlab": {"enabled": true, "url": "https://gitlab.com",
-	    "signing_secret": "whsec_YS1maXh0dXJlLXNpZ25pbmcta2V5LW9mLTMyYnl0ZXM=",
-	    "provisioning": {"group": "acme", "admin_token": "glpat-x"}}},
-	  "mcp_servers": [{"name": "gitlab", "command": "glab", "args": ["mcp", "serve"], "shared": false}],
+	  "integrations": {
+	    "atlassian": {"org_id": "org-1", "api_key": "org-key"},
+	    "jira": {"cloud_id": "c1", "site_url": "https://acme.atlassian.net", "email": "ops@example.com", "token": "t"}},
+	  "mcp_servers": [{"name": "atlassian", "command": "uvx", "args": ["mcp-atlassian"], "shared": false}],
 	  "roles": [
 	    {"name": "Coder", "handle": "coder", "llm": "zulu",
-	     "integrations": {"gitlab": {"enabled": true, "access_level": 30}}},
+	     "integrations": {"jira": {"enabled": true, "project_role": "10101"}}},
 	    {"name": "Writer", "handle": "writer", "llm": "zulu"}
 	  ]
 	}`)
 
 	// A SURFACE THAT PROVISIONS, which is what makes the two states above
 	// different from each other at all.
-	s.withPass(t, &recordingPass{kind: integration.KindGitLab})
+	s.withPass(t, &recordingPass{kind: integration.KindAtlassian})
 
 	seats := map[string]map[string]any{}
-	state := decode(t, s.do(t, http.MethodGet, "/setup/integrations/gitlab", "", nil))
+	state := decode(t, s.do(t, http.MethodGet, "/setup/integrations/atlassian", "", nil))
 	for _, row := range state["seats"].([]any) {
 		seat, _ := row.(map[string]any)
 		seats[seat["handle"].(string)] = seat
@@ -2788,7 +2833,7 @@ func TestASetupWriteOnAStaleRevisionIsRefused(t *testing.T) {
 //
 // Requirement.Blocks is documented as "the join": a status row reporting a
 // finding offers exactly the fields whose Blocks names it, so the join must
-// point at the credential: claimed by an instance URL, or by a signing secret
+// point at the credential: claimed by an account id, or by a signing secret
 // the engine mints for itself, a row asking for a credential would offer
 // every field except the one that clears it.
 func TestACredentialFindingIsClearedByACredentialField(t *testing.T) {
@@ -2798,8 +2843,7 @@ func TestACredentialFindingIsClearedByACredentialField(t *testing.T) {
 		kind string
 		reqs []setup.Requirement
 	}{
-		{"gitlab", gitlab.Requirements(nil, resolve)},
-		{"datadog", datadog.Requirements(nil, resolve)},
+		{"slack", slack.Requirements("ceo", nil, resolve)},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
 			var claimed bool
@@ -2822,32 +2866,22 @@ func TestACredentialFindingIsClearedByACredentialField(t *testing.T) {
 	}
 }
 
-// ONE TEST FOR DATADOG'S TWO KEYS, AND NO OTHER FORM MOVES.
-//
-// Datadog's application key carries the check for both keys
-// (setup.Requirement.CheckWith), and its API key lost its own Test control.
-// That is the only change: every other integration's checkable credentials
-// are the ones they were, each tested on its own, so their forms render as
-// before. A field gaining or losing a Test control anywhere else shows here.
-func TestOnlyDatadogChecksItsKeysTogether(t *testing.T) {
+// EVERY FORM TESTS THE CREDENTIALS IT NAMES HERE, EACH ON ITS OWN: a field
+// gaining or losing a Test control, or drawing on another field for it, shows.
+func TestEachFormTestsItsCredentialsOnTheirOwn(t *testing.T) {
 	t.Parallel()
 	resolve := func(string) (string, bool) { return "", false }
 	for _, tc := range []struct {
 		kind      string
 		reqs      []setup.Requirement
 		checkable string
-		with      map[string]string
 	}{
-		{"atlassian", atlassian.Requirements(nil, resolve), "api_key", nil},
-		{"confluence", confluence.Requirements(nil, true, resolve), "token", nil},
-		{"confluence data center", confluence.Requirements(nil, false, resolve), "token", nil},
-		{"datadog", datadog.Requirements(nil, resolve), "app_key",
-			map[string]string{"app_key": "site,api_key"}},
-		{"github", github.Requirements(nil, resolve), "token", nil},
-		{"gitlab", gitlab.Requirements(nil, resolve), "token,admin_token", nil},
-		{"jira", jira.Requirements(nil, true, resolve), "token", nil},
-		{"jira data center", jira.Requirements(nil, false, resolve), "token", nil},
-		{"slack", slack.Requirements("ceo", nil, resolve), "bot_token", nil},
+		{"atlassian", atlassian.Requirements(nil, resolve), "api_key"},
+		{"confluence", confluence.Requirements(nil, true, resolve), "token"},
+		{"confluence data center", confluence.Requirements(nil, false, resolve), "token"},
+		{"jira", jira.Requirements(nil, true, resolve), "token"},
+		{"jira data center", jira.Requirements(nil, false, resolve), "token"},
+		{"slack", slack.Requirements("ceo", nil, resolve), "bot_token"},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
 			var checkable []string
@@ -2855,8 +2889,8 @@ func TestOnlyDatadogChecksItsKeysTogether(t *testing.T) {
 				if req.Checkable {
 					checkable = append(checkable, req.Field)
 				}
-				if got, want := strings.Join(req.CheckWith, ","), tc.with[req.Field]; got != want {
-					t.Errorf("%s.%s is checked with %q, want %q", tc.kind, req.Field, got, want)
+				if len(req.CheckWith) > 0 {
+					t.Errorf("%s.%s is checked with %q, want itself alone", tc.kind, req.Field, req.CheckWith)
 				}
 			}
 			if got := strings.Join(checkable, ","); got != tc.checkable {
@@ -2883,9 +2917,6 @@ func TestEveryChoiceOpensOnAnAnswer(t *testing.T) {
 	}{
 		{"atlassian", atlassian.Requirements(nil, resolve)},
 		{"confluence", confluence.Requirements(nil, true, resolve)},
-		{"datadog", datadog.Requirements(nil, resolve)},
-		{"github", github.Requirements(nil, resolve)},
-		{"gitlab", gitlab.Requirements(nil, resolve)},
 		{"jira", jira.Requirements(nil, true, resolve)},
 		{"slack", slack.Requirements("ceo", nil, resolve)},
 	} {
@@ -2949,9 +2980,6 @@ func TestAGatedFieldFollowsTheAnswerThatRevealsIt(t *testing.T) {
 	}{
 		{"atlassian", atlassian.Requirements(nil, resolve)},
 		{"confluence", confluence.Requirements(nil, true, resolve)},
-		{"datadog", datadog.Requirements(nil, resolve)},
-		{"github", github.Requirements(nil, resolve)},
-		{"gitlab", gitlab.Requirements(nil, resolve)},
 		{"jira", jira.Requirements(nil, true, resolve)},
 		{"slack", slack.Requirements("ceo", nil, resolve)},
 	} {
@@ -2961,20 +2989,20 @@ func TestAGatedFieldFollowsTheAnswerThatRevealsIt(t *testing.T) {
 				at[req.Field] = i
 			}
 			for i, req := range tc.reqs {
-				if req.RequiredWhen == nil {
+				if req.AskedWhen == nil {
 					continue
 				}
-				gate, declared := at[req.RequiredWhen.Field]
+				gate, declared := at[req.AskedWhen.Field]
 				if !declared {
 					t.Errorf("%s.%s is gated on %q, which this app declares "+
 						"nowhere — so the gate is shut for ever and the field "+
-						"can never appear", tc.kind, req.Field, req.RequiredWhen.Field)
+						"can never appear", tc.kind, req.Field, req.AskedWhen.Field)
 					continue
 				}
 				if gate > i {
 					t.Errorf("%s.%s is gated on %q and is declared above it, "+
 						"so it appears where the reader has already been",
-						tc.kind, req.Field, req.RequiredWhen.Field)
+						tc.kind, req.Field, req.AskedWhen.Field)
 				}
 			}
 		})
@@ -2998,14 +3026,13 @@ func (v *vault) forget(names ...string) {
 // the company document at them. Each route is stated against a caller holding
 // admin and one holding EVERY APP, the most a caller carries without admin,
 // refused naming admin alone (ADR-0033: which credentials are unconfigured is
-// a map of what to attack). A credential submission, a provisioning pass and a
-// GitHub App also ask `secrets.write`; refused on the route, none reaches it.
+// a map of what to attack). A credential submission and a provisioning pass
+// also ask `secrets.write`; refused on the route, neither reaches it.
 func TestEverySetupRouteIsAdmins(t *testing.T) {
 	t.Parallel()
 	sealing := `{
-		"values": {"route_to": "sre-lead", "enabled": "true", "site": "datadoghq.com",
-			"api_key": "dd-api", "app_key": "dd-app"},
-		"generate": ["webhook_token"]
+		"values": {"url": "https://acme.atlassian.net", "email": "ops@example.com", "token": "a-jira-token"},
+		"generate": ["webhook_secret"]
 	}`
 	for _, c := range []struct {
 		name         string
@@ -3013,23 +3040,21 @@ func TestEverySetupRouteIsAdmins(t *testing.T) {
 		body         string
 	}{
 		{"the listing", http.MethodGet, "/setup/integrations", ""},
-		{"a credential", http.MethodPost, "/setup/integrations/datadog/inputs", sealing},
-		{"no credential", http.MethodPost, "/setup/integrations/datadog/inputs",
-			`{"values": {"site": "datadoghq.com"}}`},
+		{"a credential", http.MethodPost, "/setup/integrations/jira/inputs", sealing},
+		{"no credential", http.MethodPost, "/setup/integrations/jira/inputs",
+			`{"values": {"email": "ops@example.com"}}`},
 		// A PASS IS HANDED A SINK THAT MINTS AND SEALS, so it is a
 		// credential write whether or not this one mints anything — and
 		// it is refused before its body is read.
 		{"a provisioning pass", http.MethodPost,
-			"/setup/integrations/datadog/provision", `{}`},
-		{"a GitHub App", http.MethodPost, "/setup/integrations/github/app",
-			`{"seat": "sre-lead"}`},
+			"/setup/integrations/jira/provision", `{}`},
 		// A CHECK SPENDS A CREDENTIAL AT A VENDOR, on a person's hand.
-		{"a credential check", http.MethodPost, "/setup/integrations/datadog/verify",
-			`{"field": "api_key", "value": "dd-api"}`},
+		{"a credential check", http.MethodPost, "/setup/integrations/jira/verify",
+			`{"field": "token", "value": "a-jira-token"}`},
 		// A CONSENT SIGN-IN MAKES A CREDENTIAL THE ENGINE SEALS, and a
 		// sign-out ends one.
-		{"a consent sign-in", http.MethodPost, "/setup/integrations/datadog/consent", `{}`},
-		{"a consent sign-out", http.MethodDelete, "/setup/integrations/datadog/consent", ""},
+		{"a consent sign-in", http.MethodPost, "/setup/integrations/jira/consent", `{}`},
+		{"a consent sign-out", http.MethodDelete, "/setup/integrations/jira/consent", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -3052,7 +3077,7 @@ func TestEverySetupRouteIsAdmins(t *testing.T) {
 			if len(grants) != 1 || grants[0] != string(iam.GrantAdmin) {
 				t.Errorf("refused naming %v, want [admin]", grants)
 			}
-			if _, sealed := s.vault.get("DATADOG_WEBHOOK_TOKEN"); sealed {
+			if _, sealed := s.vault.get("JIRA_WEBHOOK_SECRET"); sealed {
 				t.Error("a refused submission sealed a value")
 			}
 		})
@@ -3063,37 +3088,27 @@ func TestEverySetupRouteIsAdmins(t *testing.T) {
 // the detail was encoding/json's own sentence (`json: unknown field
 // "valuez"`, "json: cannot unmarshal string into Go struct field .values of
 // type map[string]string"). Mutation: answer err.Error() again and both rows
-// go red; answer the App's begin under `hint` again and its case does.
+// go red.
 func TestASubmissionThatDoesNotDecodeIsToldInWords(t *testing.T) {
 	t.Parallel()
 	s := newSurface(t)
 	s.seed(t)
 	for _, tc := range []struct{ body, says string }{
 		{`{"valuez": {}}`, `In the body, "valuez" isn't a field this takes.`},
-		{`{"values": "route_to"}`, `In the body, "values" holds text where an object belongs.`},
+		{`{"values": "url"}`, `In the body, "values" holds text where an object belongs.`},
 	} {
-		res := s.do(t, http.MethodPost, "/setup/integrations/datadog/inputs", tc.body, nil)
+		res := s.do(t, http.MethodPost, "/setup/integrations/jira/inputs", tc.body, nil)
 		body := decode(t, res)
 		if res.Code != http.StatusBadRequest || body["detail"] != tc.says {
 			t.Errorf("%s answered %d %v, want 400 saying %q", tc.body, res.Code,
 				body, tc.says)
 		}
 	}
-	// THE GITHUB APP'S BEGIN TOO, under `detail` as every other setup route
-	// answers it: under `hint` a screen read the code's own sentence first
-	// and this one after it.
-	res := s.do(t, http.MethodPost, "/setup/integrations/github/app", `{"seat": 5}`, nil)
-	body := decode(t, res)
-	if res.Code != http.StatusBadRequest ||
-		body["detail"] != `In the body, "seat" holds a number where text belongs.` ||
-		body["hint"] != nil {
-		t.Errorf("the App's begin answered %d %v, want 400 saying it in detail", res.Code, body)
-	}
 	// THE CHECK OF A TYPED VALUE TOO, which reads its body as a submission
 	// does.
-	res = s.do(t, http.MethodPost, "/setup/integrations/datadog/verify",
-		`{"field": "api_key", "value": "x", "store": true}`, nil)
-	body = decode(t, res)
+	res := s.do(t, http.MethodPost, "/setup/integrations/jira/verify",
+		`{"field": "token", "value": "x", "store": true}`, nil)
+	body := decode(t, res)
 	if res.Code != http.StatusBadRequest ||
 		body["detail"] != `In the body, "store" isn't a field this takes.` {
 		t.Errorf("the check answered %d %v, want 400 saying it in words", res.Code, body)
@@ -3123,10 +3138,10 @@ func TestARefusedValueIsAnsweredAtItsField(t *testing.T) {
 	for _, tc := range []struct {
 		name, kind, body, field, path string
 	}{
-		{"a wrapped credential", "datadog", `{"values": {"webhook_token": "EXAMPLETOKEN0000 0000000000"}}`,
-			"webhook_token", "integrations.datadog.webhook_token"},
-		{"an address with a space", "gitlab", `{"values": {"url": "https://gitlab example.com"}}`,
-			"url", "integrations.gitlab.url"},
+		{"a wrapped credential", "jira", `{"values": {"webhook_secret": "EXAMPLETOKEN0000 0000000000"}}`,
+			"webhook_secret", "integrations.jira.webhook_secret"},
+		{"an address with a space", "jira", `{"values": {"url": "https://jira example.com"}}`,
+			"url", "integrations.jira.url"},
 	} {
 		res := s.do(t, http.MethodPost, "/setup/integrations/"+tc.kind+"/inputs", tc.body, nil)
 		if res.Code != http.StatusBadRequest {

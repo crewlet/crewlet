@@ -220,8 +220,8 @@ interface AttentionFacts {
    */
   spread?: number;
   /**
-   * The alarm kind a platform notice stands for, where one does (an alarm's
-   * own notice, or a finding an alarm raises): how the engine panel says
+   * The alarm kind behind the row, where one is (an alarm's own notice, a tool
+   * server's alarm, or a finding an alarm raises): how the engine panel says
    * which of the alarms it counts are in Needs you.
    */
   alarm?: string;
@@ -342,16 +342,27 @@ const NOTICE_FIXES: Readonly<
 /** The class of an alarm's notice, and of the Advisor's finding of it. */
 const ENGINE_ALARM = "engine.alarm";
 
+/** What the button to the one thing an alarm is about says, by its subject's kind. */
+const OPEN_ENTRY: Readonly<Record<string, { path: string[]; action: string }>> = {
+  model: { path: ["settings", "models"], action: "Open the model" },
+  tool_server: { path: ["settings", "mcp-tools", "servers"], action: "Open the server" },
+  node: { path: ["settings", "nodes"], action: "Open the node" },
+};
+
 /**
  * A standing alarm's row: where it is fixed, its nodes and since when. One the Advisor
  * has found opens its finding, which says where it stands, what it explains and has Ask
- * Crewlet look for the cause; the others open the section that draws them.
+ * Crewlet look for the cause; the others open the one thing they are about, or the section
+ * that draws them.
  */
 function alarmRow(kind: string, n: AdvisorNoticesAnswer["notices"][number]): Attention {
   const home = alarmHome(kind);
   const fix = NOTICE_FIXES[kind];
+  // ONE THING'S (a model's, say), a row of its own: another may have the same alarm.
+  const entry = n.class === ENGINE_ALARM ? OPEN_ENTRY[n.subject.kind] : undefined;
+  const name = entry ? (n.subject.name ?? "") : "";
   return {
-    id: `alarm-${kind}`,
+    id: `alarm-${kind}${name ? `-${name}` : ""}`,
     severity: "critical",
     subject: "alarms",
     icon: "triangle-alert",
@@ -362,9 +373,11 @@ function alarmRow(kind: string, n: AdvisorNoticesAnswer["notices"][number]): Att
       ? { path: fix.path, ...(fix.query ? { query: fix.query } : {}), action: fix.action }
       : n.finding
         ? { path: ["advisor", "findings", n.finding.id], action: "Open the finding" }
-        : drawnOnBackups(kind)
-          ? { ...alarmsLink(), action: `Open ${home.label}` }
-          : { path: home.path, action: `Open ${home.label}` }),
+        : entry && name
+          ? { path: [...entry.path, name], action: entry.action }
+          : drawnOnBackups(kind)
+            ? { ...alarmsLink(), action: `Open ${home.label}` }
+            : { path: home.path, action: `Open ${home.label}` }),
     clears: fix?.clears ?? "Clears when the alarm clears.",
     spread: n.nodes?.length ?? 0,
     alarm: kind,
@@ -612,7 +625,8 @@ export function attentionQueue(input: AttentionInput): Attention[] {
     const words = ALARM[alarm.kind];
     for (const entry of alarm.entries) {
       out.push({
-        id: `mcp-${alarm.kind}-${entry.key}`,
+        id: `alarm-${alarm.kind}-${entry.key}`,
+        alarm: alarm.kind,
         severity: SEVERITY_OF_TONE[words.tone],
         subject: "tools",
         icon: words.tone === "info" ? "clock" : "triangle-alert",
@@ -639,14 +653,13 @@ export function attentionQueue(input: AttentionInput): Attention[] {
   // --- the platform notices -------------------------------------------------
   // WHAT THE ENGINE SAYS NEEDS AN ADMINISTRATOR, open for as long as it holds.
   // A finding's notice is the finding's own words, its fix previewed on the
-  // advisor; an alarm's says the alarm ([alarmRow]). An MCP alarm is drawn per
-  // server above, so its notice is not drawn twice.
+  // advisor; an alarm's says the alarm ([alarmRow]). A tool server's that has its
+  // row above, which says more, is not drawn twice.
   for (const n of notices) {
     const at = n.since ? { at: n.since } : {};
     if (n.class === ENGINE_ALARM) {
-      const kind = n.subject.name ?? "";
-      if (kind === "" || kind.startsWith("mcp_")) continue;
-      out.push(alarmRow(kind, n));
+      const row = n.alarm ? alarmRow(n.alarm, n) : undefined;
+      if (row && !out.some((a) => a.id === row.id)) out.push(row);
       continue;
     }
     // A CONVERSATION THE ENGINE HOLDS: nothing to decide, and the row says what

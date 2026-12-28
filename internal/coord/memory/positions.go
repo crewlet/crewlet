@@ -58,6 +58,21 @@ func (f *Fleet) Positions(_ context.Context) ([]coord.NodePositions, error) {
 	return out, nil
 }
 
+// ReadablePositions is [Fleet.Positions]: nothing here has to decode.
+func (f *Fleet) ReadablePositions(ctx context.Context) ([]coord.NodePositions, []string, error) {
+	rows, err := f.Positions(ctx)
+	return rows, nil, err
+}
+
+// PositionsOf reads one node's row.
+func (f *Fleet) PositionsOf(_ context.Context, nodeID string) (coord.NodePositions, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	row, ok := f.positions[nodeID]
+	row.Domains = maps.Clone(row.Domains)
+	return row, ok, nil
+}
+
 // PutHold writes or renews a trim hold. See the KV backend for why it lives
 // in the same register as a node's positions.
 func (f *Fleet) PutHold(_ context.Context, h coord.TrimHold) error {
@@ -485,10 +500,13 @@ func (f *Fleet) Clocks(_ context.Context) ([]coord.NodeClock, error) {
 	return out, nil
 }
 
-// NodeRecords reads every node's position row, capture stamp record and
+// NodeRecords reads every node's position row, clock row, capture stamp record and
 // retirement. See the KV backend.
 func (f *Fleet) NodeRecords(ctx context.Context) (out coord.NodeRecords, err error) {
 	if out.Positions, err = f.Positions(ctx); err != nil {
+		return out, err
+	}
+	if out.Clocks, err = f.Clocks(ctx); err != nil {
 		return out, err
 	}
 	if out.Retirements, err = f.NodeRetirements(ctx); err != nil {

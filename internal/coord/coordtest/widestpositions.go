@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/repoconfig"
@@ -104,14 +105,18 @@ func WidestPositionsRecords() []PositionsWidest {
 
 	node := coord.NodePositions{NodeID: plain(coord.MaxNodeIDBytes), At: widestAt,
 		EngineVersion: plain(coord.MaxEngineVersionBytes), Domains: map[string]coord.DomainPosition{},
-		SnapshotBytes: math.MinInt64, SnapshotSkip: plain(coord.MaxSnapshotSkipBytes), AckWithin: math.MaxInt64}
+		SnapshotBytes: math.MinInt64, SnapshotSkip: plain(coord.MaxSnapshotSkipBytes), AckWithin: math.MaxInt64,
+		KeptSince: coord.StoredOn[coord.InPositions](widestAt), KeptTo: coord.StoredOn[coord.InPositions](widestAt),
+		LastRan: coord.StoredOn[coord.InPositions](widestAt)}
 	for i := range coord.MaxLogDomains {
 		node.Domains[numbered(i, coord.MaxDomainNameBytes)] = coord.DomainPosition{
 			Seq: math.MaxUint64, Generation: math.MaxUint32, AppliedThrough: math.MaxUint64,
 			StreamCreatedAt: widestAt, CheckpointStoredAt: widestAt, OpenerSeq: math.MaxUint64, OpenerStoredAt: widestAt,
+			Stood: coord.StoodIn{StreamCreatedAt: widestAt, Generation: math.MaxUint32, Seq: math.MaxUint64,
+				StoredAt: widestAt},
 			SnapshotSeq:        math.MaxUint64,
 			SnapshotGeneration: math.MaxUint32, SnapshotAt: widestAt, Deferred: math.MinInt64,
-			LogDiverged: true}
+			LogDiverged: true, Asks: new(false)}
 	}
 	add(PositionsWidest{Class: coord.PositionClass, Key: coord.PositionKey(node.NodeID),
 		Bound: coord.SmallValueBytes, Record: node,
@@ -138,8 +143,8 @@ func WidestPositionsRecords() []PositionsWidest {
 
 	floor := coord.TrimFloor{Domain: plain(coord.MaxDomainNameBytes), Generation: math.MaxUint32,
 		TrimTo: math.MaxUint64, Floor: math.MaxUint64, Removed: math.MaxUint64, RemovedFrom: widestAt,
-		RemovedAt: widestAt, BlockedBy: plain(coord.MaxTrimTermNameBytes),
-		BlockedSince: widestAt, At: widestAt, By: plain(coord.MaxNodeIDBytes)}
+		RemovedAt: widestAt, LeftAt: widestAt, OpenedSeq: math.MaxUint64, OpenedAt: widestAt, BlockedBy: plain(coord.MaxTrimTermNameBytes),
+		BlockedSince: widestAt, UnpurgedSince: widestAt, At: widestAt, By: plain(coord.MaxNodeIDBytes)}
 	for range coord.MaxTrimTerms {
 		floor.Terms = append(floor.Terms, coord.TrimTerm{Name: plain(coord.MaxTrimTermNameBytes),
 			Seq: math.MaxUint64, Known: true, Absent: true,
@@ -240,7 +245,8 @@ func WidestPositionsRecords() []PositionsWidest {
 			return f.PutRecordReads(ctx, past)
 		}})
 
-	clock := coord.NodeClock{NodeID: plain(coord.MaxNodeIDBytes), At: widestAt, AckWithin: math.MaxInt64}
+	clock := coord.NodeClock{NodeID: plain(coord.MaxNodeIDBytes), At: widestAt, AckWithin: math.MaxInt64,
+		LastRan: coord.StoredOn[coord.InPositions](widestAt)}
 	add(PositionsWidest{Class: coord.ClockClass, Key: coord.ClockKey(clock.NodeID),
 		Bound: coord.SmallValueBytes, Record: clock,
 		Write: func(ctx context.Context, f coord.Fleet) error { return f.PutClock(ctx, clock) },
@@ -464,10 +470,14 @@ func WidestPositionsRecords() []PositionsWidest {
 
 	trust := coord.RepoConfigTrust{Seat: seat,
 		RepoKey: repoconfig.RemotePrefix + "h/" + escaped(coord.MaxRepoConfigRepoKeyBytes-len(repoconfig.RemotePrefix)-2),
-		Harness: repoconfig.AntigravityCLI, Digest: strings.Repeat("f", 64), Repo: escaped(coord.MaxRepoConfigRepoNameBytes),
+		Harness: repoconfig.ClaudeCode, Digest: strings.Repeat("f", 64), Repo: escaped(coord.MaxRepoConfigRepoNameBytes),
 		Commit: strings.Repeat("f", 64), Branch: escaped(coord.MaxRepoConfigBranchBytes),
 		Reason: escaped(coord.MaxRepoConfigReasonBytes), By: escaped(coord.MaxActorBytes), At: widestAt}
+	// THE HARNESS WITH FOLDERS OF PLUGINS, as many as a trust names in as many bytes.
 	roots := repoconfig.Roots(trust.Harness)
+	for i := range repoconfig.MaxPluginRoots {
+		roots = append(roots, numbered(i, repoconfig.MaxPluginRootBytes/repoconfig.MaxPluginRoots-len(`""`)))
+	}
 	for _, root := range roots {
 		trust.Roots = append(trust.Roots, coord.RepoConfigRoot{Path: root, Files: repoconfig.MaxFiles / len(roots),
 			Bytes: repoconfig.MaxBytes / int64(len(roots))})
@@ -722,6 +732,94 @@ func WidestPositionsRecords() []PositionsWidest {
 			past := limits
 			past.Notices = append(slices.Clone(limits.Notices), widestNotice(coord.MaxOperatorNotices))
 			_, _, err := f.SetOperatorLimits(ctx, past)
+			return err
+		},
+	})
+
+	stop := coord.EmailStop{By: actor, ByKind: iam.ActorOperator, OperatorID: credential,
+		Reason: escaped(coord.MaxEmailStopReasonRunes), At: widestAt}
+	add(PositionsWidest{Class: coord.EmailStopClass, Key: coord.EmailStopKey(), Bound: coord.SmallValueBytes,
+		Record: stop,
+		Write: func(ctx context.Context, f coord.Fleet) error {
+			_, _, err := f.CreateEmailStop(ctx, stop)
+			return err
+		},
+		Past: func(ctx context.Context, f coord.Fleet) error {
+			past := stop
+			past.Reason += "<"
+			_, _, err := f.CreateEmailStop(ctx, past)
+			return err
+		}})
+
+	// EVERY NODE AWAY AT ITS WIDEST, the longest reason, state and kind, and an engine that
+	// failed, whose error takes more than what a node could be waiting for; and beside them as
+	// many stopped ones as have room, which say who had each stopped and no more.
+	away := coord.NodesAway{Nodes: make([]coord.NodeAway, coord.MaxNodesAway+coord.MaxNodesStopped)}
+	until := fleettime.New(func() time.Time { return widestAt }, nil).DeadlineIn(0)
+	failed := &coord.NodeFailure{Version: plain(64), Tries: math.MaxInt64, Since: widestAt, NextTry: widestAt,
+		Error: escaped(coord.MaxAwayErrorBytes/6) + plain(coord.MaxAwayErrorBytes%6)}
+	for i := range away.Nodes {
+		n := coord.NodeAway{Node: numbered(i, coord.MaxNodeIDBytes), Boot: plain(coord.MaxIncarnationBytes),
+			Reason: coord.AwayStop, State: coord.AwayStopped, By: plain(coord.MaxActorBytes),
+			ByKind: iam.ActorOperator, OperatorID: plain(coord.MaxActorBytes), Since: widestAt, Until: until}
+		if i < coord.MaxNodesAway {
+			n.Reason, n.State, n.Mode = coord.AwayRestart, coord.AwayStarting, plain(16)
+			n.InFlight, n.Failed, n.Trying = math.MaxInt64, failed, math.MaxInt64
+		}
+		away.Nodes[i] = n
+	}
+	for _, like := range []coord.NodeAway{away.Nodes[0], away.Nodes[coord.MaxNodesAway]} {
+		add(PositionsWidest{Class: coord.NodesAwayClass, Key: coord.NodesAwayKey(),
+			Bound: coord.MaxNodesAwayBytes, Record: away,
+			Write: func(ctx context.Context, f coord.Fleet) error {
+				_, _, err := f.SetNodesAway(ctx, away)
+				return err
+			},
+			Past: func(ctx context.Context, f coord.Fleet) error {
+				past, more := away, like
+				more.Node = numbered(len(away.Nodes), coord.MaxNodeIDBytes)
+				past.Nodes = append(slices.Clone(away.Nodes), more)
+				_, _, err := f.SetNodesAway(ctx, past)
+				return err
+			},
+		})
+	}
+
+	// THE FLEET'S SETTINGS AT THEIR MOST, and how far each of as many as a state names has come.
+	set := coord.FleetSettings{Settings: storedJSON(coord.MaxFleetSettingsBytes), By: actor,
+		ByKind: iam.ActorOperator, OperatorID: credential, At: widestAt}
+	add(PositionsWidest{Class: coord.FleetSettingsClass, Key: coord.FleetSettingsKey(),
+		Bound: coord.SmallValueBytes, Record: set,
+		Write: func(ctx context.Context, f coord.Fleet) error {
+			_, _, err := f.SetFleetSettings(ctx, set)
+			return err
+		},
+		Past: func(ctx context.Context, f coord.Fleet) error {
+			past := set
+			past.Settings = storedJSON(coord.MaxFleetSettingsBytes + 1)
+			_, _, err := f.SetFleetSettings(ctx, past)
+			return err
+		},
+	})
+	come := coord.FleetSettingsState{Of: math.MaxUint64, Settings: map[string]coord.FleetSettingState{},
+		Node: plain(coord.MaxNodeIDBytes), At: widestAt}
+	widestSetting := coord.FleetSettingState{Is: json.RawMessage(`"` + plain(coord.MaxFleetSettingIsBytes-2) + `"`),
+		Streams: math.MaxInt64, Done: math.MaxInt64, Since: widestAt,
+		Waits: escaped(coord.MaxFleetSettingWaitsBytes/6) + plain(coord.MaxFleetSettingWaitsBytes%6)}
+	for i := range coord.MaxFleetSettingStates {
+		come.Settings[numbered(i, coord.MaxFleetSettingPathBytes)] = widestSetting
+	}
+	add(PositionsWidest{Class: coord.FleetSettingsStateClass, Key: coord.FleetSettingsStateKey(),
+		Bound: coord.SmallValueBytes, Record: come,
+		Write: func(ctx context.Context, f coord.Fleet) error {
+			_, _, err := f.SetFleetSettingsState(ctx, come)
+			return err
+		},
+		Past: func(ctx context.Context, f coord.Fleet) error {
+			past := come
+			past.Settings = maps.Clone(come.Settings)
+			past.Settings[numbered(coord.MaxFleetSettingStates, coord.MaxFleetSettingPathBytes)] = widestSetting
+			_, _, err := f.SetFleetSettingsState(ctx, past)
 			return err
 		},
 	})

@@ -11,7 +11,7 @@
  * What a card also shows is read where the card reads it, so a card and the
  * dialog it opens can never name a seat two ways: a seat's handle is the one
  * its node carries (`model/draft.handleOf`), and the seat a reported handle
- * names and the Datadog fallback come from `chartModel.ts`.
+ * names and the settings that name a seat come from `chartModel.ts`.
  *
  * ONLY A CHECK OF THE DRAFT AS IT STANDS. A check still out, or one that
  * answered for an older draft, describes a company the operator has since
@@ -48,6 +48,7 @@ import type {
   OrgProjection,
   ExecutorEntry,
 } from "~/protocol/index.ts";
+import type { ModuleRow } from "~/contract/modules.ts";
 import { wholeReferenceName } from "~/lib/references.ts";
 import { activityOf, type SeatBadge } from "~/lib/seats.ts";
 import { lookOf, type AgentAvatar } from "~/lib/avatar.ts";
@@ -66,6 +67,7 @@ import {
   type DraftUnit,
 } from "./model/draft.ts";
 import { handleProblem, unitKeyProblem } from "./model/identity.ts";
+import { connectedPart, connectionTitle, moduleConnections } from "~/lib/connectedApps.ts";
 import { getPath, isRecord } from "./model/json.ts";
 import { checkedDocument, type BuilderState } from "./model/reducer.ts";
 
@@ -203,18 +205,10 @@ export function unitsLedBy(draft: Draft, handle: string): DraftUnit[] {
 
 /** The tools a seat or unit field depends on, as the company document names their blocks. */
 export type Tool =
-  | "github"
   | "slack"
-  | "gitlab"
   | "jira"
   | "confluence"
-  | "datadog"
   | "atlassian"
-  | "cloudflare"
-  | "expo"
-  | "digitalocean"
-  | "scaleway"
-  | "aws"
   | "google_cloud"
   | "ssh"
   | "google_analytics"
@@ -226,18 +220,10 @@ export type Tool =
 
 /** How each tool is named on screen. */
 export const TOOL_NAMES: Readonly<Record<Tool, string>> = {
-  github: "GitHub",
   slack: "Slack",
-  gitlab: "GitLab",
   jira: "Jira",
   confluence: "Confluence",
-  datadog: "Datadog",
   atlassian: "Atlassian",
-  cloudflare: "Cloudflare",
-  expo: "Expo",
-  digitalocean: "DigitalOcean",
-  scaleway: "Scaleway",
-  aws: "AWS",
   google_cloud: "Google Cloud",
   ssh: "SSH",
   google_analytics: "Google Analytics",
@@ -253,10 +239,10 @@ export const TOOL_NAMES: Readonly<Record<Tool, string>> = {
  * is present.
  *
  * PRESENCE, NOT `enabled`, which is the reading the builder's operations use
- * too (`model/operations.ts` refuses a GitLab access level or a Datadog
- * fallback without the block and never creates one). A block with `enabled`
- * off is still the company's settings for that tool, and a seat's field under
- * it is what applies when the tool is switched on. A field for a tool with no
+ * too (`model/seatSettings.ts` writes a setting only into a block that is there
+ * and never creates one). A block with `enabled` off is still the company's
+ * settings for that tool, and a seat's field under it is what applies when the
+ * tool is switched on. A field for a tool with no
  * block at all would read as a working setting and do nothing, so the editor
  * says the tool is not connected instead of offering it.
  */
@@ -285,38 +271,13 @@ export function backendFor(company: CompanyDocument, axis: "tracker" | "knowledg
 /**
  * Whether a seat's code access means anything here: the company runs Gitlet
  * (`code.backend: gitlet`), which caps what the chart grants a seat by it. Nothing else
- * reads the tier. GitHub registers a seat's app with the seat's own
- * `integrations.github.permissions`, which GitHub's Agents tab on the
- * Integrations screen sets, so on a company without Gitlet a tier would read
- * as the app's permissions and do nothing (the engine warns as much, and
+ * reads the tier: an agent's access at a code host an integration connects is
+ * set on that integration's Agents tab, so on a company without Gitlet a tier
+ * would read as that access and do nothing (the engine warns as much, and
  * refuses nothing).
  */
 export function readsCodeAccess(company: CompanyDocument): boolean {
   return getPath(company, ["code", "backend"]) === "gitlet";
-}
-
-/** Whether GitLab provisioning is connected: the block per-seat access levels live in. */
-export function hasGitLabProvisioning(company: CompanyDocument): boolean {
-  return isRecord(getPath(company, ["integrations", "gitlab", "provisioning"]));
-}
-
-/** The company-wide GitLab access level a seat without its own override receives. */
-export function defaultGitLabAccessLevel(company: CompanyDocument): string {
-  const level = getPath(company, ["integrations", "gitlab", "provisioning", "access_level"]);
-  return typeof level === "string" && level !== "" ? level : "developer";
-}
-
-/** The seat's own GitLab access level override, when it has one. */
-export function gitLabAccessLevel(company: CompanyDocument, handle: string | undefined): string {
-  if (handle === undefined) return "";
-  const level = getPath(company, [
-    "integrations",
-    "gitlab",
-    "provisioning",
-    "access_levels",
-    handle,
-  ]);
-  return typeof level === "string" ? level : "";
 }
 
 // ---------------------------------------------------------------------------
@@ -430,27 +391,23 @@ export function toolServersOf(seat: ConfigRole, home: DraftUnit | undefined): Se
 
 /**
  * The seat blocks each provisioning vendor keeps an account for, by their key
- * under `roles[].integrations` (`config.SeatAccessLanes`): GitLab's, Datadog's,
- * Expo's, AWS's and Google Cloud's own, and Atlassian's two products over its
- * one account. A seat is enrolled with a vendor by having one of them on. Its
+ * under `roles[].integrations` (`config.SeatAccessLanes`): Google Cloud's own,
+ * and Atlassian's two products over its one account. A seat is enrolled with a
+ * vendor by having one of them on. Its
  * `mcp_env` says nothing about it: the engine seals each account's credential
  * under a name of its own and refuses one written there for a managed
  * integration.
  */
 const VENDOR_LANES = {
-  gitlab: ["gitlab"],
-  datadog: ["datadog"],
   atlassian: ["jira", "confluence"],
-  expo: ["expo"],
-  aws: ["aws"],
   google_cloud: ["google_cloud"],
 } as const;
 
 /**
  * What exists at the vendors for a seat, by name, never by value: its own
- * GitHub App and Slack app, the GitLab, Datadog, Atlassian and
- * Google Cloud accounts it is enrolled for, and its Expo robot. Each stays when
- * the seat is deleted or stops being an agent, until somebody decommissions it.
+ * Slack app, and the Atlassian and Google Cloud accounts it is enrolled for.
+ * Each stays when the seat is deleted or stops being an agent,
+ * until somebody decommissions it.
  *
  * NOTHING FOR A SEAT THIS DRAFT CREATED: it was never saved, so no engine
  * made anything for it anywhere. And an account is named only where the seat
@@ -458,23 +415,6 @@ const VENDOR_LANES = {
  * because the engine creates accounts for those seats only; naming one for
  * every seat of a company that connected the tool sends somebody to
  * decommission an account that does not exist.
- *
- * NOTHING FOR CLOUDFLARE: a seat's token is all it has there, and the engine
- * deletes it once the seat is off or gone, so nothing is left to decommission.
- *
- * AN EXPO ROBOT STAYS until a person deletes it at Expo: Crewlet drops the
- * seat's token at once, but only a person can delete a robot there, or keep
- * it, so it is named wherever the seat is enrolled at a connected Expo.
- *
- * NOTHING FOR DIGITALOCEAN: a seat's token is all it has there, and Crewlet
- * revokes it itself once the seat is off or gone, so nothing is left to
- * decommission.
- *
- * NOTHING FOR SCALEWAY: a seat's IAM application, policy and API key are all it
- * has there, and the engine deletes them once the seat is off or gone.
- *
- * AWS'S IAM ROLE STAYS: the engine denies it everything when the seat goes,
- * and deletes it only when somebody removes it on the Agents tab.
  *
  * GOOGLE CLOUD'S SERVICE ACCOUNT STAYS: the engine disables it when the seat
  * goes, and deletes it only when somebody removes it on the Agents tab.
@@ -490,25 +430,44 @@ export function vendorIdentities(state: BuilderState, seat: DraftSeat): string[]
       (lane) => getPath(seat.data, ["integrations", lane, "enabled"]) === true,
     );
   const out: string[] = [];
-  const github = getPath(seat.data, ["integrations", "github"]);
-  if (isRecord(github) && typeof github.app_slug === "string" && github.app_slug !== "") {
-    out.push(`the GitHub App ${github.app_slug}`);
-  }
   if (isRecord(getPath(seat.data, ["integrations", "slack"]))) out.push("its Slack app");
-  if (hasGitLabProvisioning(company) && enrolled("gitlab")) {
-    out.push("its GitLab service account");
-  }
-  if (
-    isRecord(getPath(company, ["integrations", "datadog", "provisioning"])) &&
-    enrolled("datadog")
-  ) {
-    out.push("its Datadog service account");
-  }
   if (isConnected(company, "atlassian") && enrolled("atlassian")) out.push("its Atlassian account");
-  if (isConnected(company, "expo") && enrolled("expo")) out.push("its Expo robot");
-  if (isConnected(company, "aws") && enrolled("aws")) out.push("its AWS IAM role");
   if (isConnected(company, "google_cloud") && enrolled("google_cloud")) {
     out.push("its Google Cloud service account");
+  }
+  return out;
+}
+
+/** What a seat has at the installed modules it is on at. */
+export interface ModuleAccounts {
+  /** What a person made there, and so only a person deletes. */
+  left: string[];
+  /** Where a program made the account and turns it off with the seat. */
+  turnedOff: string[];
+}
+
+/**
+ * A seat's accounts at installed modules, the built-in apps' being
+ * [vendorIdentities]'s. `installed` is undefined where the list of modules was
+ * not read, and an account is then named with nothing claimed: a module whose
+ * agents use the company's own credential gives them none.
+ */
+export function moduleAccounts(
+  state: BuilderState,
+  seat: DraftSeat,
+  installed: readonly Pick<ModuleRow, "name" | "title" | "asks">[] | undefined,
+): ModuleAccounts {
+  const out: ModuleAccounts = { left: [], turnedOff: [] };
+  for (const c of moduleConnections(state.draft.company)) {
+    if (getPath(seat.data, ["integrations", c.name, "enabled"]) !== true) continue;
+    const app = connectedPart(
+      installed?.find((m) => m.name === c.module),
+      c.product,
+    );
+    const where = app ? connectionTitle(c, app.title) : c.name;
+    if (!app) out.left.push(`its account at ${where}, if it has one`);
+    else if (app.asks.accounts) out.turnedOff.push(where);
+    else if (app.asks.secrets.some((s) => s.agents)) out.left.push(`its account at ${where}`);
   }
   return out;
 }

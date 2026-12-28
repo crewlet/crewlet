@@ -2,11 +2,13 @@ package livestate_test
 
 import (
 	"encoding/json"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/api/livestate"
+	"github.com/crewlet/crewlet/internal/decision"
 )
 
 // --- what a seat has spent ---------------------------------------------- //
@@ -408,6 +410,48 @@ func TestAParkedRunCarriesItsQuestionsJobAndHeldCall(t *testing.T) {
 	if i < 0 || s.ActiveExecutors()[i].HeldCall == nil || s.ActiveExecutors()[i].LaunchID != "job-9" {
 		t.Errorf("a run read from the record lost its question's job or held call: %+v",
 			s.ActiveExecutors())
+	}
+}
+
+// SEVERAL QUESTIONS ASKED AT ONCE ARE READ OFF THE ANNOUNCEMENT AS THEY WERE ASKED, and any
+// this build cannot read are none: the run still asks, in the question's own line. A run
+// relaunched with its answers asks none any more.
+//
+// Mutation: leave them off the run, or draw questions that break the shape, whose answer
+// the engine would refuse, and this fails.
+func TestAnAnnouncementsQuestionsAreReadWholeOrNotAtAll(t *testing.T) {
+	t.Parallel()
+	asked := []decision.Question{{ID: "1", Header: "Checks", Question: "Which checks?", Multiple: true,
+		Options:     []decision.Option{{ID: "1", Label: "Lint", Detail: "Style only"}, {ID: "2", Label: "Tests"}},
+		Recommended: []string{"2"}}}
+	for name, c := range map[string]struct {
+		questions any
+		want      []decision.Question
+	}{
+		"as they were asked": {asked, asked},
+		"none":               {nil, nil},
+		"no list":            {"Which checks?", nil},
+		"one of no options":  {[]any{map[string]any{"id": "1", "question": "Which checks?"}}, nil},
+	} {
+		raw, err := json.Marshal(map[string]any{"turn_id": "tn-1", "role": "Coder", "question": "Which checks?",
+			"questions": c.questions})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var payload map[string]any
+		if err := json.Unmarshal(raw, &payload); err != nil {
+			t.Fatal(err)
+		}
+		s := sandboxState(t)
+		s.Apply(env("executor_asked", payload))
+		if runs := s.ActiveExecutors(); len(runs) != 1 || runs[0].Question != "Which checks?" ||
+			!reflect.DeepEqual(runs[0].Questions, c.want) {
+			t.Errorf("%s: runs = %+v, want one asking %+v", name, runs, c.want)
+		}
+		s.Apply(env("executor_launched", map[string]any{"turn_id": "tn-1", "role": "Coder", "launch_id": "job-2"}))
+		if runs := s.ActiveExecutors(); len(runs) != 1 || runs[0].Questions != nil {
+			t.Errorf("%s: the relaunched run is %+v, want no question", name, runs)
+		}
 	}
 }
 

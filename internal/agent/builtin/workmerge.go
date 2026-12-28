@@ -47,13 +47,9 @@ func (t *mergeWorkItem) Description() string { return t.DescriptionAmong(nil) }
 // the comment that says what was folded, named where the reader holds it
 // (ADR-0214).
 func (t *mergeWorkItem) DescriptionAmong(offered []string) string {
-	return "Fold a duplicate work item into the one that survives: the " +
-		"duplicate is linked to it, its subtasks are re-parented onto it, " +
-		"and the duplicate is closed as `cancelled`. Nothing is destroyed " +
-		"and the duplicate stays readable, so the history of both is intact. " +
-		"Use this rather than closing by hand — a cancelled item with " +
-		"subtasks still under it hides work nobody will find." + ifOffered(offered, worklet.CommentOnWorkTool,
-		" Say what you folded and why with "+worklet.CommentOnWorkTool+".")
+	return "Fold a duplicate work item into the one that survives: it links there, its subtasks move " +
+		"there, and it closes as `cancelled`. Use this rather than closing it by hand" +
+		ifOffered(offered, worklet.CommentOnWorkTool, ", and say why with "+worklet.CommentOnWorkTool) + "."
 }
 
 func (t *mergeWorkItem) Parameters() map[string]any {
@@ -61,21 +57,16 @@ func (t *mergeWorkItem) Parameters() map[string]any {
 		"type": "object",
 		"properties": map[string]any{
 			"item": map[string]any{
-				"type": "string",
-				"description": "The DUPLICATE — the item that is closed. " +
-					itemRef,
+				"type":        "string",
+				"description": "The duplicate. " + itemRef,
 			},
 			"into": map[string]any{
-				"type": "string",
-				"description": "The item that SURVIVES and carries the work " +
-					"on. " + itemRef,
+				"type":        "string",
+				"description": "The one that survives. " + itemRef,
 			},
 			"move_subtasks": map[string]any{
-				"type": "boolean",
-				"description": "Default true: the duplicate's subtasks are " +
-					"re-parented onto the surviving item. Say false only " +
-					"when they belong under the duplicate and nowhere else " +
-					"— they then stay under a closed parent.",
+				"type":        "boolean",
+				"description": "True by default. false leaves them under the closed item.",
 			},
 		},
 		"required": []any{"item", "into"},

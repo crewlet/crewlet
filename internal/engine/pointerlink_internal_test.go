@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/kv/kvtest"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/linktest"
 	qmem "github.com/crewlet/crewlet/internal/queue/memory"
 )
@@ -42,7 +43,7 @@ func TestAPostureAcrossASlowLinkIsReadNotAssumed(t *testing.T) {
 		t.Fatalf("NewReconciler: %v", err)
 	}
 	body := kvtest.AtTheBound(t, []byte(`{"name":"Acme"}`), 1<<10)
-	if _, err := across.Member.Activate(t.Context(), coord.ActivationRequest{
+	if _, err := across.Member.Activate(brokertest.LargeWrite(t), coord.ActivationRequest{
 		RevisionID: uuid.NewString(), Summary: "a company at its bound", Payload: body, At: at,
 		Origin: coord.RevisionOrigin{Author: "maya", AuthorKind: iam.ActorHuman, Source: "api",
 			CreatedAt: at.Add(-time.Hour)}}); err != nil {

@@ -435,6 +435,19 @@ func TestABoundOwnersTokenActsAsTheirSeat(t *testing.T) {
 	}
 }
 
+// A TOKEN'S PRINCIPAL SAYS WHICH ROWS ADMITTED IT, as a session's does.
+// Mutation: drop AsOf from Guard.machinePrincipal.
+func TestATokensPrincipalSaysWhichRowsAdmittedIt(t *testing.T) {
+	t.Parallel()
+	m := newMachineRig(t)
+	m.row.AppliedOn = time.Unix(1000, 0).UTC()
+	want := iam.RowsAt{Position: m.row.Applied, Log: m.row.AppliedOn}
+	got, _ := present(t, m.guard(nil), http.MethodGet, "/agents", m.presented.Value())
+	if got.principal.AsOf != want || want.Position == 0 {
+		t.Errorf("the principal was admitted on %+v, want %+v", got.principal.AsOf, want)
+	}
+}
+
 // A TOKEN'S WRITE SAYS IT WAS THE TOKEN.
 //
 // The arm composes a token as its OWNER — so without the credential riding

@@ -1,15 +1,18 @@
-// Package research reads web pages for Ask Crewlet: any public https page,
-// GET only, no cookies or credentials, redirects only to public https
-// addresses, bounded in size and time, and cached on this node. The client
-// refuses a private, loopback or link-local address at connect time.
+// Package research reads web pages for Ask Crewlet, and for a run whose
+// harness's own web fetch is off: any public https page, GET only, no cookies
+// or credentials, redirects only to public https addresses, bounded in size and
+// time, and cached on this node. The client refuses a private, loopback or
+// link-local address, and this machine's own, at connect time.
 package research
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
 	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -19,7 +22,13 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/net/html"
+	"golang.org/x/net/html/charset"
+
+	"github.com/crewlet/crewlet/internal/httpx"
+	"github.com/crewlet/crewlet/internal/logging"
 )
+
+var log = logging.Get("research")
 
 // The bounds of a read (ADR-0151).
 const (
@@ -33,8 +42,9 @@ const (
 	// PartBytes is the most text one read answers; `from` reads the next part.
 	// Twelve KiB leaves the model's 16 KiB room for the fence and the facts.
 	PartBytes = 12 << 10
-	// MaxCached bounds the cache's entries, the oldest dropped first.
-	MaxCached = 256
+	// MaxCachedBytes bounds the text the cache holds, the oldest page dropped
+	// first: sixteen of the largest a read takes, some hundreds of the usual.
+	MaxCachedBytes = 32 << 20
 	// MaxRedirects is how many redirects a read follows.
 	MaxRedirects = 5
 	// MaxLinks is how many of a page's links a read answers.
@@ -48,6 +58,9 @@ var (
 	ErrNotPublic = errors.New("research: the address is not a public https page")
 	ErrNotPage   = errors.New("research: the address is not a page of text")
 )
+
+// errRedirects ends a read that is redirected past [MaxRedirects].
+var errRedirects = errors.New("research: too many redirects")
 
 // Page is one part of a page as read.
 type Page struct {
@@ -64,10 +77,24 @@ type Page struct {
 	Links []string `json:"links"`
 }
 
+// written are the types of text outside text/ a read answers as it stands: an
+// API's answer, a feed, a specification.
+var written = []string{"application/json", "application/xml", "application/yaml", "application/x-yaml",
+	"application/toml", "application/javascript"}
+
 type cached struct {
 	title, text string
 	links       []string
 	at          time.Time
+}
+
+// size is the bytes c is held in beside its key, near enough to bound them by.
+func (c cached) size() int {
+	n := len(c.title) + len(c.text) + 256 // the entry's own
+	for _, link := range c.links {
+		n += len(link) + 16
+	}
+	return n
 }
 
 // Reader reads pages through client, caching them by URL.
@@ -76,11 +103,13 @@ type Reader struct {
 	now    func() time.Time
 	mu     sync.Mutex
 	cache  map[string]cached
-	order  []string
+	// order is the cache's keys, the oldest read first, and held their pages' bytes.
+	order []string
+	held  int
 }
 
 // New is a reader over client, which must refuse private addresses
-// (httpx.Guarded) everywhere but a test.
+// (httpx.GuardedOffHost) everywhere but a test.
 func New(client *http.Client, now func() time.Time) *Reader {
 	return &Reader{client: client, now: now, cache: map[string]cached{}}
 }
@@ -130,9 +159,10 @@ func Public(raw string) (*url.URL, error) {
 // page is the page from the cache, or read now.
 func (r *Reader) page(ctx context.Context, key string) (cached, error) {
 	r.mu.Lock()
+	r.dropExpired()
 	c, hit := r.cache[key]
 	r.mu.Unlock()
-	if hit && r.now().Sub(c.at) < CacheTTL {
+	if hit {
 		return c, nil
 	}
 	c, err := r.fetch(ctx, key)
@@ -142,15 +172,33 @@ func (r *Reader) page(ctx context.Context, key string) (cached, error) {
 	c.at = r.now().UTC()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if _, held := r.cache[key]; !held {
-		r.order = append(r.order, key)
+	if _, held := r.cache[key]; held {
+		// Read twice at once: the later answer stands.
+		r.drop(slices.Index(r.order, key))
 	}
 	r.cache[key] = c
-	for len(r.order) > MaxCached {
-		delete(r.cache, r.order[0])
-		r.order = r.order[1:]
+	r.order = append(r.order, key)
+	r.held += len(key) + c.size()
+	r.dropExpired()
+	for r.held > MaxCachedBytes {
+		r.drop(0)
 	}
 	return c, nil
+}
+
+// dropExpired forgets every page past its life. Under the lock.
+func (r *Reader) dropExpired() {
+	for len(r.order) > 0 && r.now().Sub(r.cache[r.order[0]].at) >= CacheTTL {
+		r.drop(0)
+	}
+}
+
+// drop forgets the i-th oldest page. Under the lock.
+func (r *Reader) drop(i int) {
+	key := r.order[i]
+	r.held -= len(key) + r.cache[key].size()
+	delete(r.cache, key)
+	r.order = slices.Delete(r.order, i, i+1)
 }
 
 func (r *Reader) fetch(ctx context.Context, key string) (cached, error) {
@@ -159,10 +207,10 @@ func (r *Reader) fetch(ctx context.Context, key string) (cached, error) {
 	client.Timeout = Timeout
 	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if len(via) >= MaxRedirects {
-			return errors.New("research: too many redirects")
+			return errRedirects
 		}
 		if _, err := Public(req.URL.String()); err != nil {
-			return fmt.Errorf("%w: it redirects to %s", ErrNotPublic, req.URL.Redacted())
+			return fmt.Errorf("%w: it redirects to one that is not", ErrNotPublic)
 		}
 		return nil
 	}
@@ -171,31 +219,105 @@ func (r *Reader) fetch(ctx context.Context, key string) (cached, error) {
 		return cached{}, fmt.Errorf("research: %w", err)
 	}
 	req.Header.Set("User-Agent", UserAgent)
-	req.Header.Set("Accept", "text/html, text/plain, text/markdown")
+	req.Header.Set("Accept", "text/html, text/plain, text/markdown, application/json, text/*;q=0.9, */*;q=0.1")
 	resp, err := client.Do(req)
 	if err != nil {
-		return cached{}, fmt.Errorf("research: read %s: %w", key, err)
+		if errors.Is(err, httpx.ErrUnjudged) {
+			// THIS MACHINE'S FAULT, NOT THE PAGE'S: every page fails until it is
+			// mended, and the reader is told only that this one did. The reason
+			// alone, without the address asked for, whose query may hold a secret.
+			reason := err
+			if asked, ok := errors.AsType[*url.Error](err); ok {
+				reason = asked.Err
+			}
+			log.WarnContext(ctx, "research_address_unjudged", "host", req.URL.Host, "reason", reason)
+		}
+		return cached{}, unread(key, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return cached{}, fmt.Errorf("research: %s answered %s", key, resp.Status)
+		// THE STATUS BY ITS NUMBER: the reason beside it is the server's to word.
+		return cached{}, fmt.Errorf("research: %s answered %d %s", key, resp.StatusCode, http.StatusText(resp.StatusCode))
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxBodyBytes+1))
 	if err != nil {
-		return cached{}, fmt.Errorf("research: read %s: %w", key, err)
+		return cached{}, unread(key, err)
 	}
 	if len(body) > MaxBodyBytes {
 		return cached{}, fmt.Errorf("%w: %s is larger than %d bytes", ErrNotPage, key, MaxBodyBytes)
 	}
 	media, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
-	switch media {
-	case "text/html", "application/xhtml+xml":
-		title, text := Text(string(body))
-		return cached{title: title, text: text, links: Links(string(body), resp.Request.URL)}, nil
-	case "text/plain", "text/markdown":
-		return cached{text: strings.ToValidUTF8(string(body), "")}, nil
+	switch {
+	case media == "text/html", media == "application/xhtml+xml":
+		page := decoded(body, resp.Header.Get("Content-Type"))
+		title, text := Text(page)
+		return cached{title: title, text: text, links: Links(page, resp.Request.URL)}, nil
+	case strings.HasPrefix(media, "text/"), slices.Contains(written, media),
+		strings.HasSuffix(media, "+json"), strings.HasSuffix(media, "+xml"):
+		return cached{text: decoded(body, resp.Header.Get("Content-Type"))}, nil
 	}
-	return cached{}, fmt.Errorf("%w: %s is %s", ErrNotPage, key, media)
+	return cached{}, fmt.Errorf("%w: %s is %s", ErrNotPage, key, kindOf(media))
+}
+
+// mark is the byte order mark a text may open with, no part of its words.
+const mark = "\ufeff"
+
+// decoded is body as UTF-8, from the encoding its content type or a byte order
+// mark names. One that reads as UTF-8 is that, whatever its markup says or a
+// browser would guess from its first KiB: a text about HTML may quote another
+// page's. Any other is read as its markup says, or by that guess.
+func decoded(body []byte, contentType string) string {
+	from, _, stated := charset.DetermineEncoding(body, contentType)
+	if stated || !utf8.Valid(body) {
+		if text, err := from.NewDecoder().Bytes(body); err == nil {
+			body = text
+		}
+	}
+	return strings.TrimPrefix(strings.ToValidUTF8(string(body), ""), mark)
+}
+
+// failure is a read that reached no page: what a model is told of it, and the
+// error it is.
+type failure struct {
+	said string
+	err  error
+}
+
+func (f *failure) Error() string { return f.said }
+func (f *failure) Unwrap() error { return f.err }
+
+// unread is the failure of a read of key, IN THIS PACKAGE'S WORDS ALONE: the
+// error itself may quote what the server chose, an address it redirects to or
+// the names in its certificate, and a failure is read by a model as the
+// engine's word.
+func unread(key string, err error) error {
+	why := "could not be reached"
+	var timeout net.Error
+	var certificate *tls.CertificateVerificationError
+	switch {
+	case errors.Is(err, ErrNotPublic):
+		why = "redirects to an address that is not a public https page"
+	case errors.Is(err, httpx.ErrNotPublic):
+		why = "is not on the public internet, or is on this machine's own network"
+	case errors.Is(err, errRedirects):
+		why = "redirects too many times"
+	case errors.As(err, &certificate):
+		why = "has a certificate that could not be verified"
+	case errors.As(err, &timeout) && timeout.Timeout():
+		why = fmt.Sprintf("did not answer within %s", Timeout)
+	}
+	return &failure{said: fmt.Sprintf("research: %s %s", key, why), err: err}
+}
+
+// kindOf names a media type a read does not answer, in words of its own.
+func kindOf(media string) string {
+	switch top, _, _ := strings.Cut(media, "/"); {
+	case media == "application/pdf":
+		return "a PDF"
+	case top == "image", top == "audio", top == "video", top == "font":
+		return "of type " + top
+	}
+	return "a file of another type"
 }
 
 // Links are a page's links as absolute public https addresses, each once, at

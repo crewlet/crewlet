@@ -44,7 +44,10 @@ opid= over=; [ ! -e %s ] || [ -n "$endasked" ] || { over=1 code=0; }
 // overInterrupt is [overWatch]'s stop for a harness that stops its shells and
 // exits on SIGINT, killed where it has not within ten seconds: Claude Code
 // 2.1.310 took 0.7 s and Copilot 1.0.129 0.07 s.
-const overInterrupt = `kill -INT "$harness"; for oi in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$harness" 2> /dev/null || exit; sleep 1; done; kill -KILL "$harness" 2> /dev/null`
+const overInterrupt = `kill -INT "$harness"; ` + overLeaves
+
+// overLeaves waits ten seconds for a harness told to end, then kills it.
+const overLeaves = `for oi in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$harness" 2> /dev/null || exit; sleep 1; done; kill -KILL "$harness" 2> /dev/null`
 
 // claudeOverEvent is the type of the line the script ends a run's stream with
 // where it ended the harness ([claudeOver]): the run's result, which the lines
@@ -72,10 +75,14 @@ func claudeOver(paths Paths) string {
 		shellword.Quote(ClaudeCode{}.Output(paths).Stdout), claudeResultLine)
 }
 
-// claudeOverLine prints the [claudeOverEvent] line.
+// claudeOverLine prints the [claudeOverEvent] line, and for a run whose last turn
+// a hook ended for good, whose result has no text, that line with the turn's last
+// words as `said` ([claudeSaid]).
 func claudeOverLine(paths Paths) string {
-	return fmt.Sprintf(`if [ -n "$over" ]; then printf '{"type":"%s","result":'; grep %s %s | sed -n '$p' | tr -d '\n'; printf '}\n'; fi
-`, claudeOverEvent, claudeResultLine, shellword.Quote(ClaudeCode{}.Output(paths).Stdout))
+	return fmt.Sprintf(`said=; if %s; then said=1; fi
+if [ -n "$over$said" ]; then printf '{"type":"%s","result":'; grep %s %s | sed -n '$p' | tr -d '\n'; [ -z "$said" ] || { printf ',"said":'; cat %s; }; printf '}\n'; fi
+`, claudeSaid(paths), claudeOverEvent, claudeResultLine, shellword.Quote(ClaudeCode{}.Output(paths).Stdout),
+		shellword.Quote(paths.ClaudeSaid()))
 }
 
 // copilotOverEvent is the type of the line the script adds where it ended the
@@ -89,9 +96,9 @@ const copilotOverEvent = "crewlet.over"
 // sub-agent that started has ended and been handed, as [copilotEvents] reads
 // both. ONE GIVEN MORE WORK STARTS AND ENDS WITH ITS OWN TURNS: no `subagent`
 // line says either (1.0.129), so it ends with the turn whose last message asked
-// for no tool.
+// for no tool. NEVER A RUN THE ENGINE HOLDS ([copilotAsking]).
 func copilotOver(paths Paths) string {
-	return fmt.Sprintf(`{ tail -n 50 %[1]s | grep -q -e '^{"type":"assistant.idle"' -e '^{"type":"session.error"' && awk '
+	return fmt.Sprintf(`{ ! %[2]s && tail -n 50 %[1]s | grep -q -e '^{"type":"assistant.idle"' -e '^{"type":"session.error"' && awk '
     function val(s, k) { return match(s, "\"" k "\":\"[^\"]*\"") ? substr(s, RSTART + length(k) + 4, RLENGTH - length(k) - 5) : "" }
     function works(a) { work[a] = 1; delete owed[a]; delete said[a] }
     function hand(a) { if (a in owed) { delete owed[a]; told = NR } }
@@ -120,5 +127,15 @@ func copilotOver(paths Paths) string {
     type == "assistant.idle" || type == "session.error" { done = NR }
     type == "result" { done = 0 }
     END { for (a in work) exit 1; for (a in owed) exit 1; exit !(done > asked && asked > told) }' %[1]s; }`,
-		shellword.Quote(Copilot{}.Output(paths).Stdout))
+		shellword.Quote(Copilot{}.Output(paths).Stdout), copilotAsking(paths))
+}
+
+// copilotAsking is the shell condition that the process holding the run open
+// ([Paths.CopilotAsking]) lives: its pid AND ITS START, which a later process
+// given the same pid has not (copilot_hold.mjs, startOf).
+func copilotAsking(paths Paths) string {
+	return fmt.Sprintf(`{ [ -s %[1]s ] && read -r ap as < %[1]s && [ -n "$as" ] && if [ -e /proc/self/stat ]; then
+      an=$(sed -n '$s/.*) //p' "/proc/$ap/stat" 2> /dev/null | cut -d ' ' -f 20)
+    else an=$(LC_ALL=C ps -o lstart= -p "$ap" 2> /dev/null | awk '{ $1 = $1; print }'); fi && [ "$an" = "$as" ]; }`,
+		shellword.Quote(paths.CopilotAsking()))
 }

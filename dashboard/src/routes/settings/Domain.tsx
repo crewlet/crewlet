@@ -42,6 +42,7 @@ import { ObjectHeader, type Fact } from "~/app/frame/ObjectHeader.tsx";
 import { DataGrid } from "~/app/frame/DataGrid.tsx";
 
 import { QueryState } from "~/components/common.tsx";
+import { AwayTag } from "./AwayTag.tsx";
 import { Checks, DomainRefusals, DomainSize, FloorFact, TrimStatus } from "./Retention.tsx";
 import { useRetentionReport } from "./retentionReport.ts";
 import type { RetentionGenerationState } from "~/contract/retention.ts";
@@ -52,6 +53,7 @@ interface Position {
   node_id: string;
   counted: boolean;
   live: boolean;
+  away?: RetentionNode["away"];
   seq: number;
   applied_through: number;
   lag?: number;
@@ -83,6 +85,7 @@ export function DomainScreen({ name }: { name: string }) {
           node_id: node.node_id,
           counted: node.counted,
           live: node.live,
+          away: node.away,
           seq: -1,
           applied_through: -1,
           generation: 0,
@@ -93,6 +96,7 @@ export function DomainScreen({ name }: { name: string }) {
         node_id: node.node_id,
         counted: node.counted,
         live: node.live,
+        away: node.away,
         seq: at.seq,
         applied_through: at.applied_through,
         lag: at.lag,
@@ -259,7 +263,11 @@ export function DomainScreen({ name }: { name: string }) {
                               the node pinning the log, and live-and-not-counted
                               is one inside its eviction fence window. */}
                           {p.counted && <Tag appearance="outline">counted</Tag>}
-                          {p.live && <Tag variant="success">live</Tag>}
+                          {p.away ? (
+                            <AwayTag away={p.away} />
+                          ) : (
+                            p.live && <Tag variant="success">live</Tag>
+                          )}
                           {p.log_diverged && <Tag variant="danger">log diverged</Tag>}
                         </span>
                       ),

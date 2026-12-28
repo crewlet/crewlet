@@ -2,12 +2,14 @@ package queries_test
 
 import (
 	"maps"
+	"reflect"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -44,7 +46,7 @@ func TestAnAlarmsKeyIsNotItsName(t *testing.T) {
 // Mutations: read this node's off its lease; read every node's off this one's table.
 func TestANodesOwnAlarmsAreNotReadOffItsHeartbeat(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	for _, node := range []string{"node-a", "node-b"} {
 		if _, _, err := backend.TryAcquire(t.Context(), coord.NodeResource(node), coord.AcquireOptions{
 			Owner: node, TTL: time.Minute,
@@ -68,5 +70,97 @@ func TestANodesOwnAlarmsAreNotReadOffItsHeartbeat(t *testing.T) {
 	}
 	if want := map[string]int{"node-a": 1, "node-b": 0}; !maps.Equal(got, want) {
 		t.Errorf("alarms by node: %v, want %v", got, want)
+	}
+}
+
+// AN ALARM ABOUT A MODEL OR A TOOL SERVER IS THE FLEET'S, NEVER A NODE'S: every data node
+// finds it for itself, a moment apart, and the answer lists it once, under the name of what
+// it is about and since the first that found it, whichever node is asked. The node that is
+// asked goes by its own table, and by the records of the nodes that are live. A kind only a
+// newer build raises keeps its name and has no words. Where nobody has judged them the list
+// is absent, which is not the empty one of a fleet that found nothing.
+//
+// Mutations, each red: list one once a node, or on a node's row; date it by the node asked;
+// read this node's own record, or that of a node that has gone; list one that has cleared;
+// say what a newer kind is about; answer an empty list for nobody, or none for nothing
+// wrong; drop the count of those left out.
+func TestTheFleetListsAnAlarmAboutAModelOrAToolServerOnce(t *testing.T) {
+	t.Parallel()
+	since := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
+	run := func(kind, name string, after time.Duration, stands bool) coord.AlarmRun {
+		return coord.AlarmRun{Kind: kind, Entry: name, Since: since.Add(after), Stands: stands, Settled: true}
+	}
+	const down, signIn, newer = string(statelog.KindMCPServerFailing), string(statelog.KindLLMSignInRefused), "a_newer_kind"
+	judged := map[string]*coord.AlarmRuns{
+		"node-a": {Runs: []coord.AlarmRun{run(signIn, "claude", 0, true), run(down, "linear", 9*time.Second, true),
+			run(down, "slack", 0, false)}},
+		"node-b": {Runs: []coord.AlarmRun{run(signIn, "claude", 4*time.Second, true),
+			run(down, "linear", 2*time.Second, true), run(newer, "x", 30*time.Second, true)}},
+	}
+	gone := &coord.AlarmRuns{Runs: []coord.AlarmRun{run(down, "github", 0, true)}}
+	// ask is what node says of the fleet, by its own table and the records of the others.
+	ask := func(node string, own *coord.AlarmRuns, records map[string]*coord.AlarmRuns) map[string]any {
+		t.Helper()
+		backend, fleet := queries.StillLeases(), coordmemory.NewFleet()
+		for _, id := range []string{"node-a", "node-b", "node-c"} {
+			if _, _, err := backend.TryAcquire(t.Context(), coord.NodeResource(id), coord.AcquireOptions{
+				Owner: id, TTL: time.Minute,
+				Meta: map[string]any{coord.StatusKey: coord.NodeStatus{AlarmsEvaluated: true}.Meta()},
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for id, runs := range records {
+			if err := coordtest.PutNodeStatus(t.Context(), fleet, coord.NodeStatusRecord{Node: id, Epoch: 1,
+				Alarms: runs}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: backend,
+			NodeStatuses: fleet, NodeID: node,
+			AlarmMarks: func() ([]coord.AlarmMark, []coord.AlarmLapse, bool) { return nil, nil, true },
+			AlarmRuns:  func() *coord.AlarmRuns { return own }}, "fleet", nil))
+		for _, row := range rows(t, body["nodes"]) {
+			if on := row["alarms"]; !reflect.DeepEqual(on, []any{}) {
+				t.Errorf("asked of %s, %v is said to have %v on it, want nothing", node, row["id"], on)
+			}
+		}
+		said := map[string]any{}
+		for _, key := range []string{"alarms", "alarms_more"} {
+			if v, ok := body[key]; ok {
+				said[key] = v
+			}
+		}
+		return said
+	}
+	worded := func(kind statelog.Kind, about, name, at string) map[string]any {
+		title, person, _ := statelog.PersonWords(kind)
+		return map[string]any{"kind": string(kind), "name": name, "since": at, "about": about, "title": title,
+			"person": person}
+	}
+	want := map[string]any{"alarms": []any{
+		worded(statelog.KindLLMSignInRefused, "model", "claude", "2026-03-04T05:06:07Z"),
+		worded(statelog.KindMCPServerFailing, "tool_server", "linear", "2026-03-04T05:06:09Z"),
+		map[string]any{"kind": newer, "name": "x", "since": "2026-03-04T05:06:37Z"}}}
+	stale := &coord.AlarmRuns{Runs: []coord.AlarmRun{run(down, "an_old_one", 0, true)}}
+	for node, records := range map[string]map[string]*coord.AlarmRuns{
+		"node-a": {"node-a": stale, "node-b": judged["node-b"], "node-gone": gone},
+		"node-b": {"node-a": judged["node-a"], "node-b": stale, "node-gone": gone},
+		"node-c": {"node-a": judged["node-a"], "node-b": judged["node-b"], "node-gone": gone},
+	} {
+		if got := ask(node, judged[node], records); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s says %v,\nwant %v", node, got, want)
+		}
+	}
+
+	if got := ask("node-a", nil, map[string]*coord.AlarmRuns{"node-gone": gone}); len(got) != 0 {
+		t.Errorf("a fleet nobody has judged says %v, want nothing", got)
+	}
+	if got, want := ask("node-a", &coord.AlarmRuns{}, nil), map[string]any{"alarms": []any{}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("a fleet with nothing wrong says %v, want %v", got, want)
+	}
+	cut := &coord.AlarmRuns{Runs: []coord.AlarmRun{run(newer, "x", 30*time.Second, true)}, More: 4}
+	if got := ask("node-c", nil, map[string]*coord.AlarmRuns{"node-b": cut})["alarms_more"]; got != float64(4) {
+		t.Errorf("a list that was cut is said to leave out %v, want 4", got)
 	}
 }

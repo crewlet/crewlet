@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -26,11 +27,13 @@ import (
 	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/eventfan"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/machine"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/observe"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/search"
@@ -59,17 +62,17 @@ providers:
       auth: {mode: api-key, api_key: "${K}"}
 integrations:
   slack: {}
-  gitlab:
-    enabled: true
-    url: https://gitlab.example.com
-    signing_secret: "${GL}"
+  jira:
+    url: https://jira.example.com
+    token: "${JIRA_TOKEN}"
+    webhook_secret: "${JR}"
 roles:
   - name: CEO
     handle: ceo
     llm: zulu
     integrations:
       slack:
-        enabled: false
+        enabled: true
         bot_token: "${TOK}"
         signing_secret: "${SIGN}"
     schedules:
@@ -214,12 +217,12 @@ func TestIntegrationsSaysHowEachSurfaceIsWired(t *testing.T) {
 		entry, _ := row.(map[string]any)
 		byKind[entry["key"].(string)] = entry
 	}
-	for _, kind := range []string{"gitlab", "slack"} {
+	for _, kind := range []string{"jira", "slack"} {
 		if _, present := byKind[kind]; !present {
 			t.Errorf("%s is configured and absent from the answer", kind)
 		}
 	}
-	if _, present := byKind["jira"]; present {
+	if _, present := byKind["confluence"]; present {
 		t.Error("an integration the company does not configure was reported")
 	}
 	// LISTED rather than counted: "which seats reach Slack" is the
@@ -239,7 +242,7 @@ func TestAMissingSecretIsReportedAsFalseNotAsAbsent(t *testing.T) {
 	// surface uses no secret at all, false means a route is refusing every
 	// delivery, and only an operator can tell those apart.
 	cfg := company(t)
-	cfg.Integrations.GitLab.SigningSecret = ""
+	cfg.Integrations.Jira.WebhookSecret = ""
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
 	}, "integrations", nil))
@@ -247,7 +250,7 @@ func TestAMissingSecretIsReportedAsFalseNotAsAbsent(t *testing.T) {
 	rows, _ := body["integrations"].([]any)
 	for _, row := range rows {
 		entry, _ := row.(map[string]any)
-		if entry["key"] != "gitlab" {
+		if entry["key"] != "jira" {
 			continue
 		}
 		present, ok := entry["secret_present"]
@@ -260,7 +263,7 @@ func TestAMissingSecretIsReportedAsFalseNotAsAbsent(t *testing.T) {
 		}
 		return
 	}
-	t.Fatal("gitlab was not in the answer")
+	t.Fatal("jira was not in the answer")
 }
 
 func TestASurfaceWithNoSecretReportsNull(t *testing.T) {
@@ -311,7 +314,7 @@ func TestFleetReadsTheLeaseTable(t *testing.T) {
 	// /health answers about the node that served it, so behind a load
 	// balancer a refresh tells a different story each time. The lease
 	// table is the one place that knows which node holds what.
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	claim := func(resource, owner string, meta map[string]any) {
 		t.Helper()
 		if _, _, err := backend.TryAcquire(t.Context(), resource, coord.AcquireOptions{
@@ -428,7 +431,7 @@ func (clocklessCoord) Now(context.Context, coord.Class) (time.Time, error) {
 // as a member, and the Nodes screen marks it for that reason.
 func TestFleetSaysWhatEachNodesBrokerIs(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	for id, meta := range map[string]map[string]any{
 		"node-a":   {"roles": []any{"data", "seats"}, "broker": "member"},
 		"sat-1":    {"roles": []any{"seats"}, "broker": "leaf"},
@@ -469,7 +472,7 @@ func TestFleetNamesTheSeatsNoNodeCanRun(t *testing.T) {
 	// is unclaimable — and it stays that way until somebody changes the
 	// config or starts a node that matches. A list of leases cannot say
 	// that, because the seat has no lease to appear in.
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	if _, _, err := backend.TryAcquire(t.Context(), coord.NodeResource("node-a"),
 		coord.AcquireOptions{Owner: "node-a:1", TTL: time.Minute, Meta: map[string]any{
 			"roles": []any{"seats"}, "labels": map[string]any{"zone": "eu"},
@@ -507,7 +510,7 @@ func TestFleetNamesTheRolesNobodyIsRunning(t *testing.T) {
 	// still runs turns; what it stops doing is every scheduled and
 	// background duty, with no error anywhere. That silence is the whole
 	// reason this is a field.
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	if _, _, err := backend.TryAcquire(t.Context(), coord.NodeResource("node-a"),
 		coord.AcquireOptions{Owner: "node-a:1", TTL: time.Minute, Meta: map[string]any{
 			"roles": []any{"seats"},
@@ -543,7 +546,7 @@ func TestFleetNamesTheRolesNobodyIsRunning(t *testing.T) {
 // hosting no code is told git is missing.
 func TestFleetNamesGitletOnlyWhereCodeIsHosted(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	if _, _, err := backend.TryAcquire(t.Context(), coord.NodeResource("node-a"),
 		coord.AcquireOptions{Owner: "node-a:1", TTL: time.Minute, Meta: map[string]any{
 			"roles": []any{"data", "ingress", "seats", "workers"},
@@ -589,7 +592,7 @@ func TestTheAdminWorkspacesAnswersAreAdmins(t *testing.T) {
 	cfg := company(t)
 	r := queries.NewRegistry()
 	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil),
-		Coord:   coordmemory.New(),
+		Coord:   queries.StillLeases(),
 		NodeID:  "node-a",
 		Company: companySource(t, cfg),
 	})
@@ -634,7 +637,7 @@ func TestTheAdminWorkspacesAnswersAreAdmins(t *testing.T) {
 // ErrUnavailable.
 func TestAnUnreachableLeaseTableIsUnavailableRatherThanFailed(t *testing.T) {
 	t.Parallel()
-	faulty := coordtest.NewFaulty(coordmemory.New())
+	faulty := coordtest.NewFaulty(queries.StillLeases())
 	faulty.Break(nil)
 	r := queries.NewRegistry()
 	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: faulty, NodeID: "node-a"})
@@ -654,7 +657,7 @@ func TestAnUnreachableLeaseTableIsUnavailableRatherThanFailed(t *testing.T) {
 // five seconds, and a Retry-After would send a screen round a loop.
 func TestACoordinationFailureThatIsNotAnOutageIsNotRetried(t *testing.T) {
 	t.Parallel()
-	faulty := coordtest.NewFaulty(coordmemory.New())
+	faulty := coordtest.NewFaulty(queries.StillLeases())
 	faulty.Break(errors.New("lease record: unexpected end of JSON input"))
 	r := queries.NewRegistry()
 	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: faulty})
@@ -693,7 +696,7 @@ func TestFleetCarriesEachNodesConfigState(t *testing.T) {
 	// node that STOPPED reporting is exactly the one an operator is
 	// looking for — without the timestamp its stale row is
 	// indistinguishable from one written a second ago.
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	if _, _, err := backend.TryAcquire(t.Context(), coord.NodeResource("node-a"),
 		coord.AcquireOptions{Owner: "node-a:1", TTL: time.Minute}); err != nil {
 		t.Fatal(err)
@@ -739,7 +742,7 @@ func TestAnUnreadableControlPlaneDoesNotBlankTheFleet(t *testing.T) {
 	// "which node holds what", and refusing the whole view because one of
 	// its columns is unreadable would blank the screen an operator opens
 	// when nodes are dying.
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	if _, _, err := backend.TryAcquire(t.Context(), coord.NodeResource("node-a"),
 		coord.AcquireOptions{Owner: "node-a:1", TTL: time.Minute}); err != nil {
 		t.Fatal(err)
@@ -777,7 +780,7 @@ func TestAnUnreadableLeaseTableFailsTheFleetQuery(t *testing.T) {
 
 // brokenCoord is a lease table that cannot be read.
 func brokenCoord(err error) coord.Backend {
-	faulty := coordtest.NewFaulty(coordmemory.New())
+	faulty := coordtest.NewFaulty(queries.StillLeases())
 	faulty.Break(err)
 	return faulty
 }
@@ -788,7 +791,7 @@ func TestASeatOnAnIngressOnlyNodeIsStillUnplaceable(t *testing.T) {
 	// constraints. A company whose only label-matching node is
 	// ingress-only has a seat nothing will ever claim — and a check that
 	// looked at labels alone would report it as merely unclaimed.
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	if _, _, err := backend.TryAcquire(t.Context(), coord.NodeResource("edge"),
 		coord.AcquireOptions{Owner: "edge:1", TTL: time.Minute, Meta: map[string]any{
 			"roles": []any{"ingress"}, "labels": map[string]any{"zone": "eu"},
@@ -816,7 +819,7 @@ func TestASeatOnlyAWithdrawnNodeMatchesIsUnplaceable(t *testing.T) {
 	// its presence row; its lease stays live. Every seat host stops counting
 	// it as a home, and this view must reach the same verdict, or the seat
 	// the hosts report unserved reads here as a moment rather than a fault.
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	if _, _, err := backend.TryAcquire(t.Context(), coord.NodeResource("node-a"),
 		coord.AcquireOptions{Owner: "node-a:1", TTL: time.Minute, Meta: map[string]any{
 			"roles": []any{"seats"}, "labels": map[string]any{"zone": "eu"},
@@ -846,7 +849,7 @@ func TestASeatThatIsHeldIsNotReportedUnplaceable(t *testing.T) {
 	// took it under the old one. The seat is placed — it is running right
 	// now — and reporting it as unplaceable would send somebody looking
 	// for a fault that does not exist.
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	if _, _, err := backend.TryAcquire(t.Context(), coord.NodeResource("node-a"),
 		coord.AcquireOptions{Owner: "node-a:1", TTL: time.Minute, Meta: map[string]any{
 			"roles": []any{"seats"}, "labels": map[string]any{"zone": "eu"},
@@ -878,7 +881,7 @@ func TestASeatThatIsHeldIsNotReportedUnplaceable(t *testing.T) {
 // than only from the one that served the request.
 func TestFleetCarriesEachNodesOwnLiveStatus(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	claim := func(resource, owner string, meta map[string]any) {
 		t.Helper()
 		if _, _, err := backend.TryAcquire(t.Context(), resource, coord.AcquireOptions{
@@ -956,7 +959,7 @@ func claimNode(t *testing.T, backend coord.Backend, id, owner string) {
 // fail the answer with the records, and this is red.
 func TestFleetCarriesWhatEachNodesMachineIsDoing(t *testing.T) {
 	t.Parallel()
-	backend, records := coordmemory.New(), coordmemory.NewFleet()
+	backend, records := queries.StillLeases(), coordmemory.NewFleet()
 	for _, id := range []string{"node-a", "node-b", "node-c"} {
 		claimNode(t, backend, id, id+":1")
 	}
@@ -1010,7 +1013,7 @@ func TestFleetCarriesWhatEachNodesMachineIsDoing(t *testing.T) {
 // where there is none, and this is red.
 func TestFleetCarriesWhatTheBoxesOnKubernetesUse(t *testing.T) {
 	t.Parallel()
-	backend, records := coordmemory.New(), coordmemory.NewFleet()
+	backend, records := queries.StillLeases(), coordmemory.NewFleet()
 	for _, id := range []string{"node-a", "node-b", "node-c"} {
 		claimNode(t, backend, id, id+":1")
 	}
@@ -1046,7 +1049,7 @@ func TestFleetCarriesWhatTheBoxesOnKubernetesUse(t *testing.T) {
 	count("node-a", held["node-a"], 15*time.Second, 3)
 	count("node-b", held["node-b"], 0, 2)
 	count("node-c", left, time.Minute, 9)
-	want := map[string]any{"at": "2026-08-23T16:00:15Z", "runs": 3.0, "checks": 0.0, "measured": 0.0,
+	want := map[string]any{"at": "2026-08-23T16:00:15Z", "runs": 3.0, "checks": 0.0, "questions": 0.0, "measured": 0.0,
 		"quota": map[string]any{"pods": map[string]any{"used": 3.0, "hard": 8.0}}}
 	if got := says(records); !reflect.DeepEqual(got, want) {
 		t.Errorf("the boxes on Kubernetes are %v,\nwant the newer reading of the two: %v", got, want)
@@ -1065,7 +1068,7 @@ func TestFleetCarriesWhatTheBoxesOnKubernetesUse(t *testing.T) {
 // a figure nobody read, and this is red.
 func TestFleetCarriesWhatEachSeatsLastRunsUsed(t *testing.T) {
 	t.Parallel()
-	backend, records := coordmemory.New(), coordmemory.NewFleet()
+	backend, records := queries.StillLeases(), coordmemory.NewFleet()
 	busy, unread, quiet, fresh := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	for _, seat := range []uuid.UUID{busy, unread, quiet, fresh} {
 		if _, _, err := backend.TryAcquire(t.Context(), coord.SeatResource(seat),
@@ -1132,9 +1135,9 @@ func TestIntegrationsTellsRoutedFromMerelyConfigured(t *testing.T) {
 	cfg := company(t)
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
-		// The engine names gitlab and nothing else, so slack is the
+		// The engine names jira and nothing else, so slack is the
 		// configured-but-unrouted side of the comparison.
-		Routed: func(context.Context) []string { return []string{"gitlab"} },
+		Routed: func(context.Context) []string { return []string{"jira"} },
 	}, "integrations", nil))
 
 	rows, _ := body["integrations"].([]any)
@@ -1143,8 +1146,8 @@ func TestIntegrationsTellsRoutedFromMerelyConfigured(t *testing.T) {
 		entry, _ := row.(map[string]any)
 		byKind[entry["key"].(string)] = entry
 	}
-	if got := byKind["gitlab"]["routes"]; got != true {
-		t.Errorf("gitlab routes = %v, want true", got)
+	if got := byKind["jira"]["routes"]; got != true {
+		t.Errorf("jira routes = %v, want true", got)
 	}
 	if got := byKind["slack"]["routes"]; got != false {
 		t.Errorf("slack routes = %v, want false — a surface the engine "+
@@ -1167,7 +1170,7 @@ func TestIntegrationsTellsAResolvedSecretFromAConfiguredOne(t *testing.T) {
 	cfg, err := config.ParseCompany([]byte(`
 name: Acme
 integrations:
-  gitlab: {enabled: true, url: https://gitlab.example.com, signing_secret: "${GL}"}
+  confluence: {url: https://wiki.example.com, token: t, webhook_secret: "${WIKI}"}
   jira: {url: https://jira.example.com, token: t, webhook_secret: "${JR}"}
 `))
 	if err != nil {
@@ -1175,9 +1178,9 @@ integrations:
 	}
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
-		// The engine resolved gitlab's secret and not jira's — which is
+		// The engine resolved confluence's secret and not jira's — which is
 		// exactly what an unset ${VAR} on one of them looks like.
-		Verifiable: func(context.Context) []string { return []string{"gitlab"} },
+		Verifiable: func(context.Context) []string { return []string{"confluence"} },
 	}, "integrations", nil))
 
 	byKind := map[string]map[string]any{}
@@ -1186,8 +1189,8 @@ integrations:
 		entry, _ := row.(map[string]any)
 		byKind[entry["key"].(string)] = entry
 	}
-	if got := byKind["gitlab"]["secret_usable"]; got != true {
-		t.Errorf("gitlab secret_usable = %v, want true", got)
+	if got := byKind["confluence"]["secret_usable"]; got != true {
+		t.Errorf("confluence secret_usable = %v, want true", got)
 	}
 	if got := byKind["jira"]["secret_present"]; got != true {
 		t.Errorf("jira secret_present = %v — the fixture must configure one, "+
@@ -1303,23 +1306,34 @@ func TestTheIntegrationsRoomReadsWhatThisAnswerSends(t *testing.T) {
 	cfg.Integrations.Jira = &config.Jira{
 		URL: "https://jira.example.com", Token: "t", WebhookSecret: "jr",
 	}
+	// AND A CONNECTION TO A MODULE'S PRODUCT, the one row that names all three: its module,
+	// the product and its title.
+	suite, err := config.ParseCompanyDocument([]byte("name: Acme\n" + moduletest.InstalledSuite +
+		"integrations: {suite: {}, suite_ads: {base: suite}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Modules, cfg.Integrations.Connections = suite.Modules, suite.Integrations.Connections
+	if err := cfg.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: moduletest.Suite()}); err != nil {
+		t.Fatal(err)
+	}
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
-		Routed:  func(context.Context) []string { return []string{"gitlab"} },
+		Routed:  func(context.Context) []string { return []string{"jira"} },
 		Reconciles: func(context.Context) []integration.State {
 			return []integration.State{{
-				Kind: integration.KindGitLab,
+				Kind: integration.KindJira,
 				Report: integration.Report{
 					Phase: integration.PhaseDegraded, Actor: integration.ActorAdmin,
 					Detail:    "2 seats need maintainer on api-gateway",
-					ActionURL: "https://gitlab.example.com/api-gateway/-/settings",
+					ActionURL: "https://jira.example.com/projects/api-gateway/settings",
 				},
 				Findings: []integration.Finding{{
 					// An agent's own, so `seat` is sent.
 					Kind: integration.FindingGrantShort, Subject: "ceo", Seat: true,
 					Detail:    "2 seats need maintainer on api-gateway",
 					Remedy:    "grant maintainer on api-gateway",
-					ActionURL: "https://gitlab.example.com/api-gateway/-/project_members",
+					ActionURL: "https://jira.example.com/projects/api-gateway/settings/access",
 					Subjects:  []string{"ceo", "cto"},
 					// A list its record cut, so `subjects_omitted` is sent.
 					SubjectsOmitted: 3,
@@ -1327,9 +1341,9 @@ func TestTheIntegrationsRoomReadsWhatThisAnswerSends(t *testing.T) {
 					// The one kind with a date, so `expires_at` is sent, and
 					// an advisory, so it carries the lead the notes list sets.
 					Kind:      integration.FindingCredentialExpiring,
-					Subject:   "integrations.gitlab.provisioning.admin_token",
+					Subject:   "integrations.jira.provisioning.admin_token",
 					Title:     "Admin token expires soon",
-					Detail:    "the group Owner token expires on 2026-10-01",
+					Detail:    "the organization's token expires on 2026-10-01",
 					ExpiresAt: pinned.Add(5 * 24 * time.Hour),
 				}},
 				// A record cut to fit, so every count of what it left out is sent.
@@ -1375,6 +1389,7 @@ func TestTheIntegrationsAnswerRollsEveryToolUp(t *testing.T) {
 	t.Parallel()
 	cfg := company(t)
 	cfg.Integrations.SSH = &config.SSH{Enabled: true}
+	cfg.Integrations.GoogleCloud = &config.GoogleCloud{Enabled: true}
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
 		Converges: func(kind integration.Kind) bool {
@@ -1382,11 +1397,11 @@ func TestTheIntegrationsAnswerRollsEveryToolUp(t *testing.T) {
 		},
 		Reconciles: func(context.Context) []integration.State {
 			return []integration.State{{
-				Kind:   integration.KindGitLab,
+				Kind:   integration.KindGoogleCloud,
 				Report: integration.Report{Phase: integration.PhaseReady},
 				Findings: []integration.Finding{{
 					Kind:      integration.FindingCredentialExpiring,
-					Detail:    "the group Owner token expires on 2026-10-01",
+					Detail:    "the company's sign-in expires on 2026-10-01",
 					ExpiresAt: pinned.Add(5 * 24 * time.Hour),
 				}},
 				Outcome: integration.OutcomeSettled,
@@ -1410,21 +1425,145 @@ func TestTheIntegrationsAnswerRollsEveryToolUp(t *testing.T) {
 	}
 	for key, state := range map[string]string{
 		// Ready, and a credential about to lapse: a person's deadline.
-		"gitlab": "attention",
+		"google_cloud": "attention",
 		// Configured, and no pass converges it: judged on its ingress,
 		// which nothing here says is broken.
 		"slack": "connected",
 		// Configured, a pass converges it, and it has not reported yet.
 		"ssh": "not_connected",
 		// Nothing configured.
-		"datadog": "not_in_use",
+		"google_play": "not_in_use",
 	} {
 		if got := tools[key]["state"]; got != state {
 			t.Errorf("%s rolled up as %v, want %s (%v)", key, got, state, tools[key])
 		}
 	}
-	if got := tools["gitlab"]["label"]; got != "Credential expiring" {
-		t.Errorf("gitlab's label = %v, want the expiry named", got)
+	if got := tools["google_cloud"]["label"]; got != "Credential expiring" {
+		t.Errorf("google_cloud's label = %v, want the expiry named", got)
+	}
+}
+
+// A CONNECTION TO A MODULE'S PRODUCT says which, and is called what the product is.
+func TestIntegrationsNamesTheProductAConnectionIsTo(t *testing.T) {
+	t.Parallel()
+	cfg, err := config.ParseCompanyDocument([]byte("name: Acme\n" + moduletest.InstalledSuite +
+		"integrations: {suite: {}, suite_ads: {base: suite}, ads_eu: {base: suite, product: suite_mail}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: moduletest.Suite()}); err != nil {
+		t.Fatal(err)
+	}
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Company: companySource(t, cfg)}, "integrations", nil))
+	got := map[string]string{}
+	for _, row := range rowsOf(t, body["integrations"]) {
+		got[row["key"].(string)] = fmt.Sprint(row["module"], " ", row["product"], " ", row["title"])
+	}
+	if want := map[string]string{
+		"suite": "suite <nil> Acme Suite", "suite_ads": "suite suite_ads Acme Ads", "ads_eu": "suite suite_mail Acme Mail",
+	}; !maps.Equal(got, want) {
+		t.Errorf("the rows are %v, want %v", got, want)
+	}
+}
+
+// A MODULE STANDS IN THE LIST BESIDE WHAT THE ENGINE HAS ITSELF: each
+// connection as a row, and each installed module as a tool, connected or not.
+// One whose package this node has not read is there by its name, and nothing is
+// said of where its deliveries go.
+func TestIntegrationsListsTheCompanysModules(t *testing.T) {
+	t.Parallel()
+	other := strings.ReplaceAll(moduletest.Digest, "1", "2")
+	cfg, err := config.ParseCompanyDocument([]byte("name: Acme\n" + moduletest.Installed +
+		`  unread: {source: ghcr.io/acme/unread, version: 1.0.0, digest: "` + other + `"}` +
+		"\nintegrations: {desk_eu: {module: desk}, unread: {}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: moduletest.Desk}); err == nil {
+		t.Fatal("a package no node has was read")
+	}
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
+		Company:    companySource(t, cfg),
+		Routed:     func(context.Context) []string { return []string{"desk_eu"} },
+		Verifiable: func(context.Context) []string { return []string{"desk_eu"} },
+		Converges:  func(kind integration.Kind) bool { return kind == "desk_eu" },
+		Reconciles: func(context.Context) []integration.State {
+			return []integration.State{{Kind: "desk_eu", Module: "desk", Endpoint: "https://crewlet.example.com",
+				Report: integration.Report{Phase: integration.PhaseReady}, Outcome: integration.OutcomeSettled}}
+		},
+	}, "integrations", nil))
+
+	rows := map[string]map[string]any{}
+	for _, row := range rowsOf(t, body["integrations"]) {
+		rows[row["key"].(string)] = row
+	}
+	if len(rows) != 2 {
+		t.Fatalf("the rows are %v, want one for each connection and none for a module nobody connected", rows)
+	}
+	for key, want := range map[string]any{
+		"module": "desk", "title": "Acme Desk", "version": "1.0.0", "inbound_path": "/webhooks/desk_eu", "routes": true,
+		"secret_present": true, "secret_usable": true,
+	} {
+		if got := rows["desk_eu"][key]; got != want {
+			t.Errorf("the connection's %s is %v, want %v", key, got, want)
+		}
+	}
+	for key, want := range map[string]any{"module": "unread", "title": nil, "inbound_path": nil, "routes": nil} {
+		if got := rows["unread"][key]; got != want {
+			t.Errorf("the unread module's %s is %v, want %v", key, got, want)
+		}
+	}
+	tools := map[string]string{}
+	for _, tool := range rowsOf(t, body["tools"])[len(integration.Tools):] {
+		tools[tool["key"].(string)] = fmt.Sprint(tool["state"])
+	}
+	if want := map[string]string{
+		"desk": "not_in_use", "desk_eu": "connected", "unread": "connected",
+	}; !maps.Equal(tools, want) {
+		t.Errorf("the modules roll up as %v, want %v", tools, want)
+	}
+}
+
+// A MODULE'S SECRET IS SAID AS EVERY OTHER'S IS: one the document holds is
+// present once it is written there, whether or not it resolved, and one the
+// engine makes is present once the node holds it.
+func TestAModulesDeliverySecretIsSaidWhereItStands(t *testing.T) {
+	t.Parallel()
+	inDocument := strings.NewReplacer(
+		"    signing_secret: {secret: true, make: token}\n", "",
+		`secret: "{company.signing_secret}"`, `secret: "{company.key}"`).Replace(moduletest.Desk)
+	besideAgents := strings.NewReplacer(
+		"webhook:\n  steps:\n", "webhook:\n  address: [agent, company]\n  steps:\n   agent: [Add its address.]\n   company:\n",
+		`secret: "{company.key}"`, `secret: {agent: "{agent.token}", company: "{company.key}"}`).Replace(inDocument)
+	for name, c := range map[string]struct {
+		file, settings  string
+		verifiable      []string
+		present, usable any
+	}{
+		"made, and held":             {moduletest.Desk, "{}", []string{"desk"}, true, true},
+		"made, and not held":         {moduletest.Desk, "{}", []string{}, false, false},
+		"made, and nobody can say":   {moduletest.Desk, "{}", nil, nil, nil},
+		"written, and resolved":      {inDocument, `{key: "${DESK_KEY}"}`, []string{"desk"}, true, true},
+		"written, and unset":         {inDocument, `{key: "${DESK_KEY}"}`, []string{}, true, false},
+		"asked for, and not written": {inDocument, "{}", []string{}, false, false},
+		"of no use":                  {moduletest.Silent(), "{}", []string{}, nil, nil},
+		"beside each agent's own":    {besideAgents, "{}", []string{"desk"}, true, true},
+	} {
+		cfg, err := config.ParseCompanyDocument([]byte("name: Acme\n" + moduletest.Installed +
+			"integrations: {desk: {settings: " + c.settings + "}}\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cfg.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: c.file}); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		row := rowsOf(t, asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
+			Company: companySource(t, cfg), Verifiable: func(context.Context) []string { return c.verifiable },
+		}, "integrations", nil))["integrations"])[0]
+		if row["secret_present"] != c.present || row["secret_usable"] != c.usable {
+			t.Errorf("a secret %s: present %v, usable %v; want %v and %v", name,
+				row["secret_present"], row["secret_usable"], c.present, c.usable)
+		}
 	}
 }
 
@@ -1567,18 +1706,18 @@ func TestIntegrationsCountsWhatBecameOfTheDeliveries(t *testing.T) {
 			t.Fatalf("append: %v", err)
 		}
 	}
-	// Two inbound deliveries on the edge's own category, GitLab's…
+	// Two inbound deliveries on the edge's own category, Jira's…
 	for i := range 2 {
 		if err := log.Append(t.Context(), store.EventRecord{
 			ID: "w" + strconv.Itoa(i), Type: "webhook:push", Time: now,
-			Source: "gitlab", Category: "webhook", Tags: map[string]string{"route": "gitlab"}, Summary: "push",
+			Source: "jira", Category: "webhook", Tags: map[string]string{"route": "jira"}, Summary: "push",
 		}); err != nil {
 			t.Fatalf("append: %v", err)
 		}
 	}
 	// …and what became of them, on the engine's.
-	write("s1", "notification_skipped", "gitlab")
-	write("s2", "notification_skipped", "gitlab")
+	write("s1", "notification_skipped", "jira")
+	write("s2", "notification_skipped", "jira")
 	write("c1", "notifications_coalesced", "slack")
 
 	cfg := company(t)
@@ -1591,18 +1730,18 @@ func TestIntegrationsCountsWhatBecameOfTheDeliveries(t *testing.T) {
 		entry, _ := row.(map[string]any)
 		byKind[entry["key"].(string)] = entry
 	}
-	if got := byKind["gitlab"]["skipped"]; got != float64(2) {
-		t.Errorf("gitlab skipped = %v, want 2", got)
+	if got := byKind["jira"]["skipped"]; got != float64(2) {
+		t.Errorf("jira skipped = %v, want 2", got)
 	}
-	if got := byKind["gitlab"]["coalesced"]; got != float64(0) {
-		t.Errorf("gitlab coalesced = %v, want 0", got)
+	if got := byKind["jira"]["coalesced"]; got != float64(0) {
+		t.Errorf("jira coalesced = %v, want 0", got)
 	}
 	if got := byKind["slack"]["coalesced"]; got != float64(1) {
 		t.Errorf("slack coalesced = %v, want 1", got)
 	}
 	// The inbound count is unchanged and still comes from the edge's rows.
-	if got := byKind["gitlab"]["inbound"]; got != float64(2) {
-		t.Errorf("gitlab inbound = %v, want 2", got)
+	if got := byKind["jira"]["inbound"]; got != float64(2) {
+		t.Errorf("jira inbound = %v, want 2", got)
 	}
 }
 
@@ -1649,6 +1788,7 @@ func TestARelayedDeliveryCountsAtItsIngressOnce(t *testing.T) {
 		Label: "webhook:jira:issue_updated", Route: "jira", Text: "issue updated",
 	}, at.Add(2*time.Second))
 	cfg := company(t)
+	cfg.Integrations.Jira = nil
 	cfg.Integrations.ForgeAppID = "app-123"
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg), Events: fleetOf(log),
@@ -1696,9 +1836,9 @@ func TestIntegrationOutcomesAreCountedAtTheDeliveriesInstant(t *testing.T) {
 	}, nil)
 	edge := first.Add(-store.EventHistory).Add(time.Second)
 	for _, r := range []store.EventRecord{
-		{ID: "w0", Type: "webhook:push", Source: "gitlab", Category: "webhook", Tags: map[string]string{"route": "gitlab"}, Summary: "push"},
+		{ID: "w0", Type: "webhook:push", Source: "jira", Category: "webhook", Tags: map[string]string{"route": "jira"}, Summary: "push"},
 		{ID: "s0", Type: "notification_skipped", Source: "engine", Category: "notification",
-			Summary: "skipped", Tags: map[string]string{"notification_source": "gitlab"}},
+			Summary: "skipped", Tags: map[string]string{"notification_source": "jira"}},
 	} {
 		r.Time = edge
 		if err := log.Append(t.Context(), r); err != nil {
@@ -1713,16 +1853,16 @@ func TestIntegrationOutcomesAreCountedAtTheDeliveriesInstant(t *testing.T) {
 	rows, _ := body["integrations"].([]any)
 	for _, row := range rows {
 		entry, _ := row.(map[string]any)
-		if entry["key"] != "gitlab" {
+		if entry["key"] != "jira" {
 			continue
 		}
 		if entry["inbound"] != float64(1) || entry["skipped"] != float64(1) {
-			t.Errorf("gitlab inbound %v, skipped %v — want the delivery and its outcome "+
+			t.Errorf("jira inbound %v, skipped %v — want the delivery and its outcome "+
 				"both counted, at the one instant the row was read at", entry["inbound"], entry["skipped"])
 		}
 		return
 	}
-	t.Fatalf("no gitlab row in %v", rows)
+	t.Fatalf("no jira row in %v", rows)
 }
 
 // surfacesOf reads an integrations answer's rows, keyed by surface — beside the
@@ -1779,19 +1919,19 @@ func TestIntegrationOutcomesOutnumberingDeliveriesCoverTheInboundWindow(t *testi
 	// the window's top: it is no more an arrival than the drop beside it.
 	for i, when := range []time.Time{oldest, at.Add(-2 * time.Hour), at} {
 		if err := log.Append(t.Context(), store.EventRecord{
-			ID: fmt.Sprintf("w%d", i), Type: "webhook:push", Source: "gitlab", Category: "webhook", Tags: map[string]string{"route": "gitlab"},
+			ID: fmt.Sprintf("w%d", i), Type: "webhook:push", Source: "jira", Category: "webhook", Tags: map[string]string{"route": "jira"},
 			Summary: "push", Time: when,
 		}); err != nil {
 			t.Fatalf("append: %v", err)
 		}
 	}
 	floor := at.Add(-store.EventHistory)
-	appendOutcome(t, log, "at-oldest", "notification_skipped", "gitlab", oldest)
-	appendOutcome(t, log, "before-oldest", "notification_skipped", "gitlab", oldest.Add(-time.Second))
-	appendOutcome(t, log, "at-floor", "notification_skipped", "gitlab", floor)
-	appendOutcome(t, log, "under-floor", "notification_skipped", "gitlab", floor.Add(-time.Microsecond))
-	appendOutcome(t, log, "inside", "notification_skipped", "gitlab", at.Add(-3*time.Hour))
-	appendOutcome(t, log, "at-instant", "notification_skipped", "gitlab", at)
+	appendOutcome(t, log, "at-oldest", "notification_skipped", "jira", oldest)
+	appendOutcome(t, log, "before-oldest", "notification_skipped", "jira", oldest.Add(-time.Second))
+	appendOutcome(t, log, "at-floor", "notification_skipped", "jira", floor)
+	appendOutcome(t, log, "under-floor", "notification_skipped", "jira", floor.Add(-time.Microsecond))
+	appendOutcome(t, log, "inside", "notification_skipped", "jira", at.Add(-3*time.Hour))
+	appendOutcome(t, log, "at-instant", "notification_skipped", "jira", at)
 	merges := make([]store.EventRecord, 0, queries.MaxEventPage)
 	for i := range queries.MaxEventPage {
 		merges = append(merges, outcomeEvent(fmt.Sprintf("merge-%03d", i), "notifications_coalesced",
@@ -1807,14 +1947,14 @@ func TestIntegrationOutcomesOutnumberingDeliveriesCoverTheInboundWindow(t *testi
 		t.Errorf("traffic_since = %v, want the history floor, %s — the page held every delivery", got, want)
 	}
 	rows := surfacesOf(t, body)
-	if got := rows["gitlab"]["inbound"]; got != float64(2) {
-		t.Errorf("gitlab inbound = %v, want the two deliveries before the instant read", got)
+	if got := rows["jira"]["inbound"]; got != float64(2) {
+		t.Errorf("jira inbound = %v, want the two deliveries before the instant read", got)
 	}
-	if got, want := rows["gitlab"]["last_at"], at.Add(-2*time.Hour).Format(time.RFC3339Nano); got != want {
-		t.Errorf("gitlab last_at = %v, want the newest delivery in the window, %s", got, want)
+	if got, want := rows["jira"]["last_at"], at.Add(-2*time.Hour).Format(time.RFC3339Nano); got != want {
+		t.Errorf("jira last_at = %v, want the newest delivery in the window, %s", got, want)
 	}
-	if got := rows["gitlab"]["skipped"]; got != float64(4) {
-		t.Errorf("gitlab skipped = %v, want 4 — the drops at and before the oldest delivery, "+
+	if got := rows["jira"]["skipped"]; got != float64(4) {
+		t.Errorf("jira skipped = %v, want 4 — the drops at and before the oldest delivery, "+
 			"at the floor and inside the window, and neither the one under the floor nor the "+
 			"one at the instant", got)
 	}
@@ -1861,8 +2001,8 @@ func TestNoDeliveryCountsTheOutcomesOfTheWholeHistory(t *testing.T) {
 		t.Errorf("slack skipped %v, coalesced %v — want the month's two drops and its "+
 			"merge, never the drop under the floor", slack["skipped"], slack["coalesced"])
 	}
-	if got := rows["gitlab"]["skipped"]; got != float64(0) {
-		t.Errorf("gitlab skipped = %v, want 0 — a measured zero over the month", got)
+	if got := rows["jira"]["skipped"]; got != float64(0) {
+		t.Errorf("jira skipped = %v, want 0 — a measured zero over the month", got)
 	}
 }
 
@@ -1888,16 +2028,16 @@ func TestACappedDeliveryPageNamesTheWindowItsOutcomesAreCountedOver(t *testing.T
 	deliveries := make([]store.EventRecord, 0, queries.MaxEventPage+1)
 	for i := range queries.MaxEventPage + 1 {
 		deliveries = append(deliveries, store.EventRecord{
-			ID: fmt.Sprintf("w%03d", i), Type: "webhook:push", Source: "gitlab", Category: "webhook", Tags: map[string]string{"route": "gitlab"},
+			ID: fmt.Sprintf("w%03d", i), Type: "webhook:push", Source: "jira", Category: "webhook", Tags: map[string]string{"route": "jira"},
 			Summary: "push", Time: newest.Add(-time.Duration(i) * time.Second),
 		})
 	}
 	storetest.WriteEvents(t, log, deliveries)
 	// The oldest delivery the page holds is the 400th newest.
 	edge := newest.Add(-time.Duration(queries.MaxEventPage-1) * time.Second)
-	appendOutcome(t, log, "at-edge", "notification_skipped", "gitlab", edge)
-	appendOutcome(t, log, "under-edge", "notification_skipped", "gitlab", edge.Add(-time.Second))
-	appendOutcome(t, log, "past-edge", "notification_skipped", "gitlab", edge.Add(time.Microsecond))
+	appendOutcome(t, log, "at-edge", "notification_skipped", "jira", edge)
+	appendOutcome(t, log, "under-edge", "notification_skipped", "jira", edge.Add(-time.Second))
+	appendOutcome(t, log, "past-edge", "notification_skipped", "jira", edge.Add(time.Microsecond))
 
 	cfg := company(t)
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
@@ -1907,12 +2047,12 @@ func TestACappedDeliveryPageNamesTheWindowItsOutcomesAreCountedOver(t *testing.T
 		t.Errorf("traffic_since = %v, want a microsecond past the page's oldest delivery, %s", got, want)
 	}
 	rows := surfacesOf(t, body)
-	if got := rows["gitlab"]["inbound"]; got != float64(queries.MaxEventPage-1) {
-		t.Errorf("gitlab inbound = %v, want %d — the page's deliveries after its oldest instant",
+	if got := rows["jira"]["inbound"]; got != float64(queries.MaxEventPage-1) {
+		t.Errorf("jira inbound = %v, want %d — the page's deliveries after its oldest instant",
 			got, queries.MaxEventPage-1)
 	}
-	if got := rows["gitlab"]["skipped"]; got != float64(1) {
-		t.Errorf("gitlab skipped = %v, want 1 — the drop inside the window, and neither "+
+	if got := rows["jira"]["skipped"]; got != float64(1) {
+		t.Errorf("jira skipped = %v, want 1 — the drop inside the window, and neither "+
 			"the one at the page's oldest instant nor the one under it", got)
 	}
 }
@@ -1938,7 +2078,7 @@ func TestTheNewestDeliveryIsNeverBeforeItsWindow(t *testing.T) {
 	for i := range queries.MaxEventPage + 1 {
 		newest = second.Add(time.Duration(i+1) * time.Microsecond)
 		deliveries = append(deliveries, store.EventRecord{
-			ID: fmt.Sprintf("w%03d", i), Type: "webhook:push", Source: "gitlab", Category: "webhook", Tags: map[string]string{"route": "gitlab"},
+			ID: fmt.Sprintf("w%03d", i), Type: "webhook:push", Source: "jira", Category: "webhook", Tags: map[string]string{"route": "jira"},
 			Summary: "push", Time: newest,
 		})
 	}
@@ -1956,13 +2096,13 @@ func TestTheNewestDeliveryIsNeverBeforeItsWindow(t *testing.T) {
 	if since.Truncate(time.Second) != second {
 		t.Fatalf("traffic_since = %s, want an edge inside the deliveries' one second", raw)
 	}
-	gitlab := surfacesOf(t, body)["gitlab"]
-	if got, want := gitlab["last_at"], newest.Format(time.RFC3339Nano); got != want {
-		t.Errorf("gitlab last_at = %v, want the newest delivery to the microsecond, %s", got, want)
+	jira := surfacesOf(t, body)["jira"]
+	if got, want := jira["last_at"], newest.Format(time.RFC3339Nano); got != want {
+		t.Errorf("jira last_at = %v, want the newest delivery to the microsecond, %s", got, want)
 	}
-	if rawLast, _ := gitlab["last_at"].(string); rawLast != "" {
+	if rawLast, _ := jira["last_at"].(string); rawLast != "" {
 		if last, err := time.Parse(time.RFC3339Nano, rawLast); err != nil || last.Before(since) {
-			t.Errorf("gitlab last_at %s reads before traffic_since %s (%v) — the newest "+
+			t.Errorf("jira last_at %s reads before traffic_since %s (%v) — the newest "+
 				"delivery outside the window holding it", rawLast, raw, err)
 		}
 	}
@@ -2045,7 +2185,7 @@ func TestAnUncountableOutcomeIsNullBesideItsDeliveries(t *testing.T) {
 	t.Parallel()
 	log := openStore(t).Events()
 	if err := log.Append(t.Context(), store.EventRecord{
-		ID: "w0", Type: "webhook:push", Source: "gitlab", Category: "webhook", Tags: map[string]string{"route": "gitlab"},
+		ID: "w0", Type: "webhook:push", Source: "jira", Category: "webhook", Tags: map[string]string{"route": "jira"},
 		Summary: "push", Time: time.Now().UTC().Add(-time.Hour),
 	}); err != nil {
 		t.Fatalf("append: %v", err)
@@ -2058,13 +2198,13 @@ func TestAnUncountableOutcomeIsNullBesideItsDeliveries(t *testing.T) {
 	if body["traffic_known"] != true {
 		t.Fatalf("traffic_known = %v, want the deliveries reported as measured", body["traffic_known"])
 	}
-	gitlab := surfacesOf(t, body)["gitlab"]
-	if gitlab["inbound"] != float64(1) {
-		t.Errorf("gitlab inbound = %v, want the delivery counted", gitlab["inbound"])
+	jira := surfacesOf(t, body)["jira"]
+	if jira["inbound"] != float64(1) {
+		t.Errorf("jira inbound = %v, want the delivery counted", jira["inbound"])
 	}
 	for _, field := range []string{"skipped", "coalesced"} {
-		if got, present := gitlab[field]; !present || got != nil {
-			t.Errorf("gitlab %s = %v, want null when the count failed", field, got)
+		if got, present := jira[field]; !present || got != nil {
+			t.Errorf("jira %s = %v, want null when the count failed", field, got)
 		}
 	}
 }
@@ -2100,11 +2240,11 @@ func TestIntegrationsCarriesWhatTheReconcileLoopFound(t *testing.T) {
 			Company: companySource(t, cfg),
 			Reconciles: func(context.Context) []integration.State {
 				return []integration.State{{
-					Kind: integration.KindGitLab,
+					Kind: integration.KindJira,
 					Report: integration.Report{
 						Phase: integration.PhaseDegraded, Actor: integration.ActorAdmin,
 						Detail:    "ceo needs maintainer on api-gateway",
-						ActionURL: "https://gitlab.example.com/api-gateway/-/settings",
+						ActionURL: "https://jira.example.com/projects/api-gateway/settings",
 					},
 					Findings: []integration.Finding{
 						{Kind: integration.FindingGrantShort, Subject: "ceo"},
@@ -2116,9 +2256,9 @@ func TestIntegrationsCarriesWhatTheReconcileLoopFound(t *testing.T) {
 			},
 		})
 
-		got, _ := rows["gitlab"]["reconcile"].(map[string]any)
+		got, _ := rows["jira"]["reconcile"].(map[string]any)
 		if got == nil {
-			t.Fatalf("gitlab carries no reconcile status: %v", rows["gitlab"]["reconcile"])
+			t.Fatalf("jira carries no reconcile status: %v", rows["jira"]["reconcile"])
 		}
 		if got["phase"] != "degraded" || got["actor"] != "admin" {
 			t.Errorf("phase/actor = %v/%v, want degraded/admin", got["phase"], got["actor"])
@@ -2200,8 +2340,7 @@ providers:
     zulu:
       model: claude-sonnet-5
 integrations:
-  slack:
-    typing_status: addressed
+  slack: {}
 units:
   - name: Engineering
     roles:
@@ -2210,7 +2349,7 @@ units:
         llm: zulu
         integrations:
           slack:
-            enabled: false
+            enabled: true
             bot_token: "${SLACK_BOT_TOKEN_SWE}"
             signing_secret: "${SLACK_SIGNING_SECRET_SWE}"
     children:
@@ -2221,7 +2360,7 @@ units:
             llm: zulu
             integrations:
               slack:
-                enabled: false
+                enabled: true
                 bot_token: "${SLACK_BOT_TOKEN_SRE}"
 `
 	cfg, err := config.ParseCompany([]byte(doc))
@@ -2276,7 +2415,7 @@ func TestAMovedWebhookBaseIsReportedPerSurface(t *testing.T) {
 		Reconciles: func(context.Context) []integration.State {
 			return []integration.State{
 				{Kind: integration.KindSlack, Endpoint: "https://old.example.com"},
-				{Kind: integration.KindGitLab, Endpoint: "https://now.example.com"},
+				{Kind: integration.KindJira, Endpoint: "https://now.example.com"},
 			}
 		},
 	}, "integrations", nil))
@@ -2300,8 +2439,8 @@ func TestAMovedWebhookBaseIsReportedPerSurface(t *testing.T) {
 	if got := byKind["slack"]["reconcile"]; got != nil {
 		t.Errorf("slack reconcile = %v, want null: no pass has reported on it", got)
 	}
-	if got := byKind["gitlab"]["endpoint_current"]; got != true {
-		t.Errorf("gitlab endpoint_current = %v, want true", got)
+	if got := byKind["jira"]["endpoint_current"]; got != true {
+		t.Errorf("jira endpoint_current = %v, want true", got)
 	}
 }
 
@@ -2354,7 +2493,7 @@ func TestAnUnrecordedEndpointIsNullRatherThanMoved(t *testing.T) {
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
 		Reconciles: func(context.Context) []integration.State {
-			return []integration.State{{Kind: integration.KindGitLab}}
+			return []integration.State{{Kind: integration.KindJira}}
 		},
 	}, "integrations", nil))
 
@@ -2385,17 +2524,9 @@ func TestEveryIntegrationKindCanBeReported(t *testing.T) {
 	// Every block present, so each ladder branch is reachable. The values
 	// only have to be non-nil: what is asserted is that a row appears.
 	cfg.Integrations.Slack = &config.Slack{}
-	cfg.Integrations.GitHub = &config.GitHub{Enabled: true}
-	cfg.Integrations.GitLab = &config.GitLab{Enabled: true}
 	cfg.Integrations.Jira = &config.Jira{}
 	cfg.Integrations.Confluence = &config.Confluence{}
-	cfg.Integrations.Datadog = &config.Datadog{Enabled: true, RouteTo: "sre-lead"}
 	cfg.Integrations.Atlassian = &config.Atlassian{OrgID: "acme"}
-	cfg.Integrations.Cloudflare = &config.Cloudflare{Enabled: true}
-	cfg.Integrations.Expo = &config.Expo{Enabled: true}
-	cfg.Integrations.DigitalOcean = &config.DigitalOcean{Enabled: true}
-	cfg.Integrations.Scaleway = &config.Scaleway{Enabled: true}
-	cfg.Integrations.AWS = &config.AWS{Enabled: true}
 	cfg.Integrations.GoogleCloud = &config.GoogleCloud{Enabled: true}
 	cfg.Integrations.GoogleAnalytics = &config.GoogleAnalytics{Enabled: true}
 	cfg.Integrations.AdMob = &config.AdMob{Enabled: true}
@@ -2405,7 +2536,6 @@ func TestEveryIntegrationKindCanBeReported(t *testing.T) {
 	cfg.Integrations.GooglePlay = &config.GooglePlay{Enabled: true}
 	cfg.Integrations.SSH = &config.SSH{Enabled: true}
 	cfg.Integrations.MetaAds = &config.MetaAds{Enabled: true}
-	cfg.Integrations.AppStoreConnect = &config.AppStoreConnect{Enabled: true}
 	cfg.Integrations.AppleAds = &config.AppleAds{Enabled: true}
 
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
@@ -2427,6 +2557,53 @@ func TestEveryIntegrationKindCanBeReported(t *testing.T) {
 	}
 }
 
+// APPLE ADS' CONNECTIONS SAY WHAT THEY REACH: a lone one the ad accounts the
+// company narrows agents to, and one the list cannot be told apart for, or
+// with no list, that it is open, never that it reaches no account.
+//
+// Mutation: answer a connection with neither its accounts nor open, and the
+// page says it reaches no account yet.
+func TestAppleAdsConnectionsSayWhatTheyReach(t *testing.T) {
+	t.Parallel()
+	one := map[string]config.AppleAdsConnection{"main": {ClientID: "SEARCHADS.one"}}
+	two := map[string]config.AppleAdsConnection{"main": {ClientID: "SEARCHADS.one"}, "other": {ClientID: "SEARCHADS.two"}}
+	for name, tc := range map[string]struct {
+		block    config.AppleAds
+		accounts []string
+		open     bool
+	}{
+		"a lone one, narrowed": {config.AppleAds{Connections: one, AdAccounts: []string{"123", "456"}}, []string{"123", "456"}, false},
+		"a lone one, open":     {config.AppleAds{Connections: one}, nil, true},
+		"one of two, narrowed": {config.AppleAds{Connections: two, AdAccounts: []string{"123"}}, nil, true},
+	} {
+		cfg := company(t)
+		cfg.Integrations.AppleAds = &tc.block
+		body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
+			Company: companySource(t, cfg)}, "integrations", nil))
+		rows, _ := body["integrations"].([]any)
+		var connections []any
+		for _, row := range rows {
+			if entry, _ := row.(map[string]any); entry["key"] == "apple_ads" {
+				connections, _ = entry["connections"].([]any)
+			}
+		}
+		if len(connections) != len(tc.block.Connections) {
+			t.Fatalf("%s: connections = %v", name, connections)
+		}
+		got := connections[0].(map[string]any)
+		var accounts []string
+		for _, a := range got["accounts"].([]any) {
+			accounts = append(accounts, a.(map[string]any)["account"].(string))
+		}
+		if got["identity"] != "SEARCHADS.one" || got["open"] != tc.open || !slices.Equal(accounts, tc.accounts) {
+			t.Errorf("%s: %v, want accounts %v and open %v", name, got, tc.accounts, tc.open)
+		}
+		if held, ok := got["roles_held"].([]any); !ok || len(held) != 0 {
+			t.Errorf("%s: roles held = %v, want none", name, got["roles_held"])
+		}
+	}
+}
+
 // THE ORGANIZATION IS NOT AN INBOUND SURFACE, AND ITS ROW MUST NOT PRETEND TO
 // BE ONE. Atlassian is where an agent's ACCOUNT is created; Jira and
 // Confluence carry the webhooks and parsers, and nothing is addressed to the
@@ -2435,16 +2612,14 @@ func TestEveryIntegrationKindCanBeReported(t *testing.T) {
 // Its API key is a PROVISIONING credential, not a delivery-verification
 // secret, so `secret_usable` and `routes` must be null ("not applicable", which
 // the screen hides), never false, which the dashboard draws as "every delivery
-// is refused" and "routes nowhere". Expo is the same.
+// is refused" and "routes nowhere". Google Cloud is the same.
 func TestTheAtlassianOrganizationClaimsNoIngress(t *testing.T) {
 	t.Parallel()
 	cfg := company(t)
 	cfg.Integrations.Atlassian = &config.Atlassian{
 		OrgID: "f1240761-c455-41b5-a7f5-4a64f9c6e729", APIKey: "${ATLASSIAN_API_KEY}",
 	}
-	cfg.Integrations.Expo = &config.Expo{Enabled: true, Provisioning: &config.ExpoProvisioning{
-		AccountName: "example-org",
-	}}
+	cfg.Integrations.GoogleCloud = &config.GoogleCloud{Enabled: true}
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
 		// BOTH KNOWN, so a null here is this surface's own answer rather
@@ -2455,7 +2630,7 @@ func TestTheAtlassianOrganizationClaimsNoIngress(t *testing.T) {
 	}, "integrations", nil))
 
 	rows, _ := body["integrations"].([]any)
-	for _, key := range []string{"atlassian", "expo"} {
+	for _, key := range []string{"atlassian", "google_cloud"} {
 		var org map[string]any
 		for _, row := range rows {
 			if entry, _ := row.(map[string]any); entry["key"] == key {
@@ -2612,11 +2787,9 @@ func TestTheForgeRelayRoutesAsTheProductItRelays(t *testing.T) {
 
 // A ROW FOLLOWS THE BLOCK THAT MAKES A DELIVERY REACH A SEAT.
 //
-// The PARSER that turns a delivery into work for a seat is registered only
-// where `integrations.github` is present and enabled, at boot
-// ([Engine.startNotifications]) and on every apply ([Engine.reconcileGitHub]);
-// without the block a seat app's delivery is verified at the webhook route and
-// then dropped, so per-agent apps alone are no reason for an enabled row.
+// The PARSER that turns a delivery into work for a seat is registered only where
+// the company's block is, so without it a seat app's delivery is dropped, and
+// per-agent apps alone are no reason for an enabled row.
 //
 // A company with installed apps and no block is a surface that is off: its row
 // has nothing enabled, which the dashboard draws as Paused. That is what a
@@ -2653,64 +2826,9 @@ func TestARowNeedsTheBlockThatRoutesItRatherThanALeftoverSecret(t *testing.T) {
 		return found
 	}
 
-	t.Run("github keeps its row while the block enables it", func(t *testing.T) {
-		t.Parallel()
-		// THE CLAUSE THE SEAT COUNTER EXISTS FOR: the org block carries no
-		// webhook secret of its own, so the row's claim to a credential
-		// comes from the agent's app alone.
-		cfg := company(t)
-		cfg.Integrations.GitHub = &config.GitHub{Enabled: true}
-		firstAgent(t, cfg).Integrations.GitHub = &config.RoleGitHub{
-			AppID: 7, AppSlug: "acme-ceo", InstallationID: 9,
-			PrivateKey: "${CEO_PEM}", WebhookSecret: "${CEO_HOOK}",
-		}
-		row := rowFor(t, cfg, "github")
-		if row == nil {
-			t.Fatal("no github row: an installed agent app on an enabled " +
-				"surface is receiving deliveries and is invisible")
-		}
-		if got := row["secret_present"]; got != true {
-			t.Errorf("github secret_present = %v, want true: the agent's own "+
-				"app carries the only signing secret", got)
-		}
-	})
-
-	t.Run("an uninstalled app claims no credential", func(t *testing.T) {
-		t.Parallel()
-		// The app record and both sealed values survive a disconnect —
-		// GitHub has no API to delete an app — and the installation does
-		// not. Counted, the row claimed a surface receiving events over an
-		// app that reaches nothing.
-		cfg := company(t)
-		cfg.Integrations.GitHub = &config.GitHub{Enabled: true}
-		firstAgent(t, cfg).Integrations.GitHub = &config.RoleGitHub{
-			AppID: 7, AppSlug: "acme-ceo",
-			PrivateKey: "${CEO_PEM}", WebhookSecret: "${CEO_HOOK}",
-		}
-		if got := rowFor(t, cfg, "github")["secret_present"]; got != false {
-			t.Errorf("github secret_present = %v, want false: the app is not "+
-				"installed, so it sees no repository and receives nothing", got)
-		}
-	})
-
-	t.Run("github loses its row when the block goes", func(t *testing.T) {
-		t.Parallel()
-		cfg := company(t)
-		cfg.Integrations.GitHub = nil
-		firstAgent(t, cfg).Integrations.GitHub = &config.RoleGitHub{
-			AppID: 7, AppSlug: "acme-ceo", InstallationID: 9,
-			PrivateKey: "${CEO_PEM}", WebhookSecret: "${CEO_HOOK}",
-		}
-		if row := rowFor(t, cfg, "github"); row != nil {
-			t.Errorf("github row = %v with no org block: no parser is "+
-				"registered, so every verified delivery is dropped and the "+
-				"card renders the residue as Paused", row)
-		}
-	})
-
 	t.Run("slack loses its row when the block goes", func(t *testing.T) {
 		t.Parallel()
-		// THE SAME SHAPE, and the one an operator hit. Slack's org block is
+		// Slack's org block is
 		// the transport marker: dropping it retires the transport and
 		// unregisters the parser, so the seats' apps deliver to nobody.
 		cfg := company(t)
@@ -2742,19 +2860,12 @@ func TestAnEnabledFalseRowIsAlwaysADeliberatePause(t *testing.T) {
 	// shape a disconnect strands.
 	cfg := company(t)
 	cfg.Integrations.Slack = nil
-	cfg.Integrations.GitHub = nil
-	cfg.Integrations.GitLab = nil
-	cfg.Integrations.Datadog = nil
 	eachAuthoredSeat(cfg, func(role *config.Role) {
 		if !role.Seat().IsAgent() {
 			return
 		}
 		role.Integrations.Slack = &config.RoleSlack{
 			BotToken: "${BOT}", SigningSecret: "${SIG}",
-		}
-		role.Integrations.GitHub = &config.RoleGitHub{
-			AppID: 7, AppSlug: "acme-ceo", InstallationID: 9,
-			PrivateKey: "${PEM}", WebhookSecret: "${HOOK}",
 		}
 	})
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
@@ -2780,7 +2891,7 @@ func TestAnEnabledFalseRowIsAlwaysADeliberatePause(t *testing.T) {
 func TestTheFleetNamesTheRevisionAndNotJustTheEpoch(t *testing.T) {
 	t.Parallel()
 	pinned := time.Date(2026, 5, 4, 9, 30, 0, 0, time.UTC)
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	for _, node := range []string{"node-a", "node-b"} {
 		if _, _, err := backend.TryAcquire(t.Context(), coord.NodeResource(node),
 			coord.AcquireOptions{Owner: node + ":1", TTL: time.Minute}); err != nil {
@@ -2865,7 +2976,7 @@ func TestTheFleetNamesTheRevisionAndNotJustTheEpoch(t *testing.T) {
 func TestTheFleetViewSaysWhichRevisionEachNodeServes(t *testing.T) {
 	t.Parallel()
 	pinned := time.Date(2026, 5, 4, 9, 30, 0, 0, time.UTC)
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	for _, node := range []string{"node-a", "node-b", "node-c"} {
 		if _, _, err := backend.TryAcquire(t.Context(), coord.NodeResource(node),
 			coord.AcquireOptions{Owner: node + ":1", TTL: time.Minute}); err != nil {
@@ -2946,7 +3057,7 @@ func TestTheFleetViewSaysWhichRevisionEachNodeServes(t *testing.T) {
 // activated at the zero time, which is a worse answer than none.
 func TestAFleetWithNoActivationCarriesNoRecord(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	if _, _, err := backend.TryAcquire(t.Context(), coord.NodeResource("node-a"),
 		coord.AcquireOptions{Owner: "node-a:1", TTL: time.Minute}); err != nil {
 		t.Fatal(err)
@@ -2974,7 +3085,7 @@ func TestAFleetWithNoActivationCarriesNoRecord(t *testing.T) {
 // process that is simply not saying.
 func TestTheFleetSaysHowFarANodesOwnCopyHasComeUp(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	claim := func(node string, meta map[string]any) {
 		t.Helper()
 		if _, _, err := backend.TryAcquire(t.Context(), coord.NodeResource(node),
@@ -3022,7 +3133,7 @@ func TestTheFleetSaysHowFarANodesOwnCopyHasComeUp(t *testing.T) {
 // Mutation: publish the field under another key, or always, and this goes red.
 func TestTheFleetReportsEachNodesAdminPosture(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	claim := func(node string, status coord.NodeStatus) {
 		t.Helper()
 		if _, _, err := backend.TryAcquire(t.Context(), coord.NodeResource(node),
@@ -3074,7 +3185,7 @@ func TestTheFleetReportsEachNodesAdminPosture(t *testing.T) {
 // this goes red.
 func TestTheFleetSaysWhatIsFiringOnEachNode(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	claim := func(node string, status coord.NodeStatus) {
 		t.Helper()
 		if _, _, err := backend.TryAcquire(t.Context(), coord.NodeResource(node),
@@ -3133,7 +3244,7 @@ func TestTheFleetSaysWhatIsFiringOnEachNode(t *testing.T) {
 // Mutation: show alarms only for a node that holds data, and this goes red.
 func TestTheFleetViewShowsANodeWithoutDatasAlarms(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	since := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
 	status := coord.NodeStatus{AlarmsEvaluated: true, Alarms: []coord.AlarmMark{
 		{Kind: string(statelog.KindObjectiveBurn), Since: since}}}
@@ -3153,6 +3264,61 @@ func TestTheFleetViewShowsANodeWithoutDatasAlarms(t *testing.T) {
 	marks, _ := row["alarms"].([]any)
 	if len(marks) != 1 || marks[0].(map[string]any)["kind"] != string(statelog.KindObjectiveBurn) {
 		t.Errorf("a seat-only node's row carries alarms %#v (row %v), want objective_burn", row["alarms"], row)
+	}
+}
+
+// awayNodes is the nodes that take no work, or why nobody can say which.
+type awayNodes struct {
+	nodes []engine.AwayNode
+	err   error
+}
+
+func (a awayNodes) Away(context.Context) ([]engine.AwayNode, error) { return a.nodes, a.err }
+
+// THE FLEET SAYS WHICH NODES ARE AWAY, each as the dashboard declares it, and that nobody
+// is, which is a list with nothing in it: a node that restarts holds no lease for a while,
+// so without this it is one that vanished. FAILING TO READ THEM FAILS THE ANSWER, or
+// a node on its way back reads as gone.
+//
+// Mutation: drop `away` where it is empty; answer a record nobody could read as an empty
+// one; rename a field on one side.
+func TestTheFleetSaysWhichNodesAreAway(t *testing.T) {
+	t.Parallel()
+	ask := func(away awayNodes) (any, error) {
+		r := queries.NewRegistry()
+		queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: queries.StillLeases(),
+			NodeID: "node-a", Company: companySource(t, company(t)), FleetNodes: away})
+		return r.Answer(everyGrant(t), "fleet", nil)
+	}
+
+	restarting := engine.AwayNode{Node: "node-b", Peer: "NrtCLpuY", Reason: coord.AwayRestart, State: coord.AwayWaiting,
+		Mode: "seal", By: "ada", ByKind: iam.ActorHuman, OperatorID: "session:0f3c", Since: pinned,
+		Waits: "node-c isn't running"}
+	stopped := engine.AwayNode{Node: "node-c", Peer: "9iReXzcw", Reason: coord.AwayStop, State: coord.AwayDraining,
+		Since: pinned, InFlight: 3, Warning: "its copy of LETTERS may be the last whole one"}
+	failed := engine.AwayNode{Node: "node-d", Peer: "bkCGheKT", Reason: coord.AwayRestart, State: coord.AwayFailed, Since: pinned,
+		Failed: &engine.AwayFailure{Error: "no such key", Version: "v1.2.3", Tries: 2, Since: pinned, NextTry: pinned.Add(time.Minute)}}
+	for _, nodes := range [][]engine.AwayNode{{}, {restarting, stopped, failed}} {
+		said, err := ask(awayNodes{nodes: nodes})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows := rowsOf(t, asMap(t, said)["away"])
+		if len(rows) != len(nodes) {
+			t.Fatalf("the fleet says %v are away, want %d nodes", rows, len(nodes))
+		}
+		if len(rows) == 0 {
+			continue
+		}
+		holdShape(t, "AwayNode", rows, false)
+		holdShape(t, "AwayFailure", []map[string]any{asMap(t, rows[2]["failed"])}, true)
+		if rows[0]["node"] != "node-b" || rows[0]["waits"] != "node-c isn't running" || rows[1]["in_flight"] != 3.0 {
+			t.Errorf("the fleet says %v are away, want them as the engine says them, in its order", rows)
+		}
+	}
+
+	if said, err := ask(awayNodes{err: errors.New("the store is down")}); err == nil {
+		t.Errorf("a record nobody could read answered %v", said)
 	}
 }
 

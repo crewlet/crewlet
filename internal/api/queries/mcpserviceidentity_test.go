@@ -11,7 +11,6 @@ import (
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
-	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
@@ -51,7 +50,7 @@ func TestAServiceIdentityIsReadAsItsInstancesAndNeverAsASignIn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{MCP: []coord.MCPServerStatus{
 		{Server: "vendor", Shared: true, Failed: 1, ErrorClass: "credential_rejected"},
 	}})

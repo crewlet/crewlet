@@ -36,10 +36,10 @@ func accessPerson() iam.Principal {
 func TestAnAccountManagedOutsideIsNotRemovedOrRestored(t *testing.T) {
 	t.Parallel()
 	s := newAccessSurface(t)
-	s.access.options = []seataccess.Options{{Lane: seataccess.LaneDatadog,
+	s.access.options = []seataccess.Options{{Lane: robots,
 		Managed: seataccess.ManagedExternal}}
 	for _, action := range []string{"remove", "restore"} {
-		res := s.do(t, http.MethodPost, "/setup/integrations/datadog/access/seats/cto/datadog/"+
+		res := s.do(t, http.MethodPost, "/setup/integrations/robots/access/seats/cto/robots/"+
 			action, "", nil)
 		if res.Code != http.StatusConflict ||
 			decode(t, res)["error"] != string(httpjson.CodeAccessExternal) {
@@ -54,7 +54,7 @@ func TestAnAccountManagedOutsideIsNotRemovedOrRestored(t *testing.T) {
 
 // KEEPING THE VENDOR'S SETTING IS A SAVE, AND A RAISE WHERE IT IS ONE (D10).
 //
-// Somebody gave the SRE lead the Admin Role at Datadog. Keeping that writes an
+// Somebody gave the SRE lead the Admin level at the robots. Keeping that writes an
 // administration grant into the document, so a machine token is refused it
 // and a person keeps it; keeping an ordinary role is the token's to do.
 // Mutation: keep on the route's own verb alone, and the token raises the
@@ -62,9 +62,9 @@ func TestAnAccountManagedOutsideIsNotRemovedOrRestored(t *testing.T) {
 func TestKeepingAnAdministrationRoleNeedsAPerson(t *testing.T) {
 	t.Parallel()
 	s := newAccessSurface(t)
-	keep := "/setup/integrations/datadog/access/seats/sre-lead/datadog/keep"
+	keep := "/setup/integrations/robots/access/seats/sre-lead/robots/keep"
 	s.access.observed = map[string]map[seataccess.Lane]seataccess.Observed{
-		"sre-lead": {seataccess.LaneDatadog: {Exists: true, Enabled: true, Level: "role-admin"}},
+		"sre-lead": {robots: {Exists: true, Enabled: true, Level: "admin"}},
 	}
 	res := s.doAs(t, accessToken(), http.MethodPost, keep, "", nil)
 	if res.Code != http.StatusForbidden ||
@@ -75,8 +75,8 @@ func TestKeepingAnAdministrationRoleNeedsAPerson(t *testing.T) {
 	if res := s.doAs(t, accessPerson(), http.MethodPost, keep, "", nil); res.Code != http.StatusOK {
 		t.Fatalf("a person keeping the Admin Role = %d %s", res.Code, res.Body)
 	}
-	s.access.observed["sre-lead"][seataccess.LaneDatadog] = seataccess.Observed{Exists: true,
-		Enabled: true, Level: "role-ro"}
+	s.access.observed["sre-lead"][robots] = seataccess.Observed{Exists: true,
+		Enabled: true, Level: "view"}
 	if res := s.doAs(t, accessToken(), http.MethodPost, keep, "", nil); res.Code != http.StatusOK {
 		t.Errorf("a token keeping an ordinary role = %d %s, want 200", res.Code, res.Body)
 	}
@@ -93,8 +93,8 @@ func TestALandedSaveIsAnsweredWhenTheTabCannotBeRead(t *testing.T) {
 	t.Parallel()
 	s := newAccessSurface(t)
 	s.access.unreadAfterSync = true
-	res := s.do(t, http.MethodPut, "/setup/integrations/datadog/access",
-		`{"seats": {"cto": {"datadog": {"enabled": true, "level": "role-ro"}}}}`, nil)
+	res := s.do(t, http.MethodPut, "/setup/integrations/robots/access",
+		`{"seats": {"cto": {"robots": {"enabled": true, "level": "view"}}}}`, nil)
 	if res.Code != http.StatusOK {
 		t.Fatalf("a landed save whose re-read failed = %d %s, want 200", res.Code, res.Body)
 	}
@@ -107,8 +107,8 @@ func TestALandedSaveIsAnsweredWhenTheTabCannotBeRead(t *testing.T) {
 			answer.Revision, answer.Syncing, s.active(t).ID)
 	}
 	for _, seat := range answer.Seats {
-		if d := seat.Lanes[seataccess.LaneDatadog].Desired; seat.Handle == "cto" &&
-			(!d.Enabled || d.Level != "role-ro") {
+		if d := seat.Lanes[robots].Desired; seat.Handle == "cto" &&
+			(!d.Enabled || d.Level != "view") {
 			t.Errorf("the CTO is answered as %+v, want the saved setting", d)
 		}
 	}
@@ -119,8 +119,8 @@ func TestASeatGoneBeforeTheWriteIsNotFound(t *testing.T) {
 	t.Parallel()
 	s := newAccessSurface(t)
 	s.access.ghost = "departed-agent"
-	res := s.do(t, http.MethodPut, "/setup/integrations/datadog/access",
-		`{"seats": {"departed-agent": {"datadog": {"enabled": true}}}}`, nil)
+	res := s.do(t, http.MethodPut, "/setup/integrations/robots/access",
+		`{"seats": {"departed-agent": {"robots": {"enabled": true}}}}`, nil)
 	if res.Code != http.StatusNotFound || decode(t, res)["error"] != string(httpjson.CodeNoSuchSeat) {
 		t.Errorf("a save for a seat gone from the document = %d %s, want 404 no_such_seat",
 			res.Code, res.Body)
@@ -132,53 +132,13 @@ func TestASeatGoneBeforeTheWriteIsNotFound(t *testing.T) {
 func TestACheckOnTheOperatorsDocumentIsRefused(t *testing.T) {
 	t.Parallel()
 	s := newManagedSurface(t, nil, fixtureWebhookBase, "operator")
-	s.access.options = datadogOptions
-	s.seedDocument(t, datadogCompany)
-	res := s.do(t, http.MethodPut, "/setup/integrations/datadog/access?dry_run=true",
-		`{"seats": {"cto": {"datadog": {"enabled": true, "level": "role-ro"}}}}`, nil)
+	s.access.options = robotsOptions
+	s.seedDocument(t, robotsCompany)
+	res := s.do(t, http.MethodPut, "/setup/integrations/robots/access?dry_run=true",
+		`{"seats": {"cto": {"robots": {"enabled": true, "level": "view"}}}}`, nil)
 	if res.Code != http.StatusForbidden || decode(t, res)["error"] != string(httpjson.CodeConfigManaged) {
 		t.Errorf("a check on the operator's document = %d %s, want 403 config_managed",
 			res.Code, res.Body)
-	}
-}
-
-// gitlabCompany is a company with GitLab provisioned in the acme group, no
-// project list, and the backend engineer on it.
-const gitlabCompany = `{
-  "name": "Acme",
-  "providers": {"sandbox": {"fake": true}, "llm": {"zulu": {"model": "claude-sonnet-5"}}},
-  "integrations": {"gitlab": {"enabled": true, "url": "https://gitlab.example.invalid",
-    "signing_secret": "${GITLAB_SIGNING_SECRET}",
-    "provisioning": {"group": "acme", "admin_token": "${GITLAB_ADMIN_TOKEN}"}}},
-  "roles": [
-    {"name": "Backend", "handle": "backend", "llm": "zulu",
-     "integrations": {"gitlab": {"enabled": true, "access_level": 30}}}
-  ]
-}`
-
-// A GITLAB PROJECT OUTSIDE THE COMPANY'S GROUP IS NOT OFFERED.
-//
-// The connection lists no projects, so any project the vendor accepts was
-// taken; but the engine grants an agent its projects as a member of the
-// company's group, so a project elsewhere is refused by name. Mutation: take
-// an open scope as any path at all, and the outside project is planned.
-func TestAGitLabProjectOutsideTheGroupIsNotOffered(t *testing.T) {
-	t.Parallel()
-	s := newSurface(t)
-	s.access.options = []seataccess.Options{{Lane: seataccess.LaneGitLab, ScopeOpen: true,
-		Levels: []seataccess.Level{{ID: "30", Name: "Developer"}}}}
-	s.seedDocument(t, gitlabCompany)
-	plan := func(project string) *http.Response {
-		res := s.do(t, http.MethodPost, "/setup/integrations/gitlab/access/plan",
-			`{"seats": {"backend": {"gitlab": {"enabled": true, "level": "30", "scope": ["`+
-				project+`"]}}}}`, nil)
-		return res.Result()
-	}
-	if res := plan("elsewhere/api"); res.StatusCode != http.StatusBadRequest {
-		t.Errorf("a project outside the group = %d, want 400", res.StatusCode)
-	}
-	if res := plan("acme/api"); res.StatusCode != http.StatusOK {
-		t.Errorf("a project in the group = %d, want 200", res.StatusCode)
 	}
 }
 
@@ -189,9 +149,9 @@ func TestAGitLabProjectOutsideTheGroupIsNotOffered(t *testing.T) {
 func TestAKeepUnderAStaleIfMatchIsAFailedPrecondition(t *testing.T) {
 	t.Parallel()
 	s := newAccessSurface(t)
-	keep := "/setup/integrations/datadog/access/seats/sre-lead/datadog/keep"
+	keep := "/setup/integrations/robots/access/seats/sre-lead/robots/keep"
 	s.access.observed = map[string]map[seataccess.Lane]seataccess.Observed{
-		"sre-lead": {seataccess.LaneDatadog: {Exists: true, Enabled: true, Level: "role-ro"}},
+		"sre-lead": {robots: {Exists: true, Enabled: true, Level: "view"}},
 	}
 	base := s.active(t).ID
 	if res := s.doAs(t, accessPerson(), http.MethodPost, keep, "",

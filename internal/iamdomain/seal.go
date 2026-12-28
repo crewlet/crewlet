@@ -7,9 +7,9 @@ import (
 	"github.com/crewlet/crewlet/internal/secrets"
 )
 
-// A person's name and address, an invitation's address and a second factor's
-// seed are sealed under the fleet keyring; the rest of a row is not personal,
-// in the clear on purpose (a login), or one-way (a keyed blind, a verifier).
+// A person's name and address, an invitation's address, a password's digest and
+// a second factor's seed are sealed under the fleet keyring; the rest of a row is
+// not personal, or in the clear on purpose (a login, a keyed blind, a verifier).
 // They are sealed at the WRITER, before publication: the log is the write-ahead
 // log, so a value sealed later would already have crossed the broker and every
 // data node in the clear. Every node then writes the same ciphertext (identity
@@ -38,6 +38,11 @@ const (
 	// [Sealer.SealCredential], never [Sealer.Seal]: a person may re-enrol,
 	// so the value is bound to the credential as well as to them.
 	FieldTOTP Field = "totp"
+
+	// FieldPassword is a password's argon2id digest ([MethodPassword]), sealed
+	// through [Sealer.SealCredential] for [FieldTOTP]'s reason: a replaced
+	// password's digest never opens as the current one's.
+	FieldPassword Field = "password"
 )
 
 // Sealer seals and opens the values this estate keeps about somebody.
@@ -113,17 +118,17 @@ func AADFor(personID string, field Field) string {
 	return "iam_person/" + personID + "/" + string(field)
 }
 
-// SealCredential encrypts one of a person's credential secrets (a second
-// factor's seed), bound by [AADForCredential] to the credential as well as the
-// person: otherwise a replaced seed, from an old backup or a restored row,
-// could be pasted over the current one and would open.
+// SealCredential encrypts what one of a person's credentials is checked with (a
+// password's digest, a second factor's seed), bound by [AADForCredential] to the
+// credential as well as the person: otherwise a replaced one, from an old backup
+// or a restored row, could be pasted over the current one and would open.
 func (s *Sealer) SealCredential(personID, credentialID string, field Field,
 	plaintext string) (string, error) {
 
 	if credentialID == "" {
 		return "", errors.New("iamdomain: a credential secret needs the " +
-			"credential it belongs to: an empty id would bind every one of " +
-			"this person's seeds to the same associated data")
+			"credential it belongs to: an empty id would bind every one " +
+			"this person has held to the same associated data")
 	}
 	if err := s.check(personID); err != nil {
 		return "", err
@@ -137,7 +142,7 @@ func (s *Sealer) SealCredential(personID, credentialID string, field Field,
 }
 
 // OpenCredential decrypts a credential secret [Sealer.SealCredential] sealed.
-// Two answers, no third (the keyring is this process's own): the seed, or
+// Two answers, no third (the keyring is this process's own): the value, or
 // [secrets.ErrDecrypt] for a row moved, forged, erased or sealed under a key
 // the ring no longer holds: a verification refuses it, worth an error line.
 func (s *Sealer) OpenCredential(personID, credentialID string, field Field,
@@ -157,6 +162,10 @@ func (s *Sealer) OpenCredential(personID, credentialID string, field Field,
 	}
 	return plain, nil
 }
+
+// Holds reports whether this node's ring has a key, by the id an envelope names
+// ([secrets.EnvelopeKeyID]).
+func (s *Sealer) Holds(keyID string) bool { return s.cipher.Holds(keyID) }
 
 // AADForCredential binds a sealed credential secret to the person it belongs
 // to, the credential it was enrolled as, and which of that credential's values

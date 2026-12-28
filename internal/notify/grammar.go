@@ -57,7 +57,7 @@ func (g MarkupGrammar) Detect(text, selfIdentity string) (FollowReason, bool) {
 //
 // THE SPINE'S OWN GRAMMAR, for backends whose names are seat handles, so
 // Worklet and Doclet read a mention as chat does. A vendor with its own
-// username rule brings its own ([gitlab.Mentions], [github.Mentions]); an
+// username rule brings its own (a module's `webhook`); an
 // engine-hosted backend must not, or one surface would wake a seat another
 // does not. DELIBERATELY PERMISSIVE (`@here`, a handle nobody has): the
 // caller intersects with routable seats, so filtering here would need the

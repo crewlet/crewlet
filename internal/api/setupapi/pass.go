@@ -13,7 +13,6 @@ import (
 	"github.com/crewlet/crewlet/internal/plainjson"
 	"github.com/crewlet/crewlet/internal/provision"
 	"github.com/crewlet/crewlet/internal/setup"
-	"github.com/crewlet/crewlet/internal/words"
 
 	"github.com/google/uuid"
 )
@@ -107,9 +106,7 @@ func (s *Service) runPass(w http.ResponseWriter, r *http.Request, readOnly bool)
 	company := fc.company
 	state, ok := s.state(company, fc.roster, kind)
 	if !ok {
-		httpjson.FailWith(w, http.StatusNotFound, httpjson.CodeUnknownKind, map[string]string{
-			"hint": "one of " + words.Or(integration.Kinds),
-		})
+		refuseKind(w, company, kind)
 		return
 	}
 
@@ -379,8 +376,8 @@ func (s *Service) recheck(ctx context.Context, kind integration.Kind) {
 // observed this surface, so there is no phase, no finding and no attempt to
 // report. What the row carries is the one fact only this write knows, and a
 // reader that finds a report on it is reading one some other writer put
-// there.
-func (s *Service) recordEndpoint(ctx context.Context, kind integration.Kind, base string) {
+// there. module is [ToolState.installed]'s.
+func (s *Service) recordEndpoint(ctx context.Context, kind integration.Kind, module, base string) {
 	if base == "" {
 		return
 	}
@@ -404,10 +401,10 @@ func (s *Service) recordEndpoint(ctx context.Context, kind integration.Kind, bas
 				"reported for this surface until a pass records one")
 		return
 	}
-	if current.Endpoint == base {
+	if current.Endpoint == base && current.Module == module {
 		return
 	}
-	current.Kind, current.Endpoint = kind, base
+	current.Kind, current.Module, current.Endpoint = kind, module, base
 	if err := s.status.SaveIntegration(ctx, current); err != nil {
 		log.WarnContext(ctx, "setup_endpoint_unrecorded",
 			"integration", kind, "error", err,
@@ -511,11 +508,12 @@ func (s *Service) record(ctx context.Context, kind integration.Kind, run *setup.
 	}
 	integration.LogWhole(ctx, kind, run.Findings, passErr)
 	next, forget := integration.Observe(current, kind, run.Findings, passErr, now)
+	next.Module = s.passes.Module(kind)
 	// THE ADDRESS THIS PASS RAN AGAINST, and only where this pass is what
 	// keeps that address current — the same three-way rule the loop applies,
 	// through the same helper, so a row cannot mean one thing when a tick
 	// wrote it and another when a button did.
-	integration.StampEndpoint(&next, kind, s.webhookBase)
+	integration.StampEndpoint(&next, s.passes.Ingress(kind), s.webhookBase)
 	if forget {
 		if err := s.status.ForgetIntegration(ctx, kind); err != nil {
 			log.WarnContext(ctx, "setup_status_not_forgotten",

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/module/deliver"
 	"github.com/crewlet/crewlet/internal/org"
 )
 
@@ -15,13 +16,14 @@ import (
 //
 // BOTH HOLD THE IDS AN EVENT NAMES ITS SENDER BY, and [Registry.ByExternalID]
 // consults both. The companion holds what a surface gives an agent as a BOT
-// (a chat bot's user id, a GitHub App's bot login); the transport's own
+// (a chat bot's user id, an app's bot login); the transport's own
 // namespace holds the rest: people's ids and an agent's account where there
-// is no bot (GitLab username, Jira account id), never an address a message is
+// is no bot (Jira account id), never an address a message is
 // written with. Kept apart because different owners write them on different
-// schedules, each withdrawing only what it wrote. DERIVED rather than a
-// per-backend table, which silently misses the backend nobody added.
-const botSuffix = "_bot"
+// schedules, each withdrawing only what it wrote. DERIVED, since a per-backend
+// table misses the backend nobody added. TWO UNDERSCORES, as no connection's
+// name has ([module.IsName]), or `<x>_bot`'s people would be known at `<x>`.
+const botSuffix = "__bot"
 
 // BotNamespace is the companion namespace for a transport's own agents.
 func BotNamespace(transport string) string { return transport + botSuffix }
@@ -37,7 +39,8 @@ func BotNamespace(transport string) string { return transport + botSuffix }
 // identity, and the last would quietly take the other's mail. Refusing names
 // both seats in a boot log line.
 func (r *Registry) Register(namespace, externalID, handle string) error {
-	namespace, externalID = strings.TrimSpace(namespace), strings.TrimSpace(externalID)
+	namespace = strings.TrimSpace(namespace)
+	externalID = r.account(namespace, strings.TrimSpace(externalID))
 	if namespace == "" {
 		return fmt.Errorf("notify: cannot register %q under an empty namespace", externalID)
 	}
@@ -103,6 +106,7 @@ func (r *Registry) Unregister(namespace, externalID, expected string) bool {
 	if namespace == "" || externalID == "" || expected == "" {
 		return false
 	}
+	externalID = r.account(namespace, externalID)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.external[namespace][externalID] != expected {
@@ -115,12 +119,100 @@ func (r *Registry) Unregister(namespace, externalID, expected string) bool {
 	return true
 }
 
+// Account is who the vendor of a connection knows an agent as: every id its
+// account acts and is named under, and its name there.
+type Account struct {
+	IDs  []string
+	Name string
+}
+
+// Accounts is who each agent is at each connection of the company, by the
+// connection's name and then the agent's handle.
+type Accounts map[string]map[string]Account
+
+// SetAccounts says who every agent is at every connection, in place of all that
+// was said before.
+//
+// BESIDE [Registry.Register], which holds one id a seat and withdraws the old
+// one for the new: a vendor may give one account several (an app's bot with
+// a login, and an id beside it). ALL AT ONCE, so two agents whose tokens were
+// pasted the wrong way round, and then put right, never stand in each other's
+// way. An id two agents hold is the first one's by handle, on every node alike.
+func (r *Registry) SetAccounts(all Accounts) {
+	accounts, owners := make(Accounts, len(all)), make(map[string]map[string]string, len(all))
+	for connection, agents := range all {
+		accounts[connection], owners[connection] = map[string]Account{}, map[string]string{}
+		for _, handle := range slices.Sorted(maps.Keys(agents)) {
+			// One that left has its record until the sync closes it, and its
+			// token may be another's by now.
+			if party, ok := r.ByHandle(handle); !ok || party.Human {
+				continue
+			}
+			account := Account{Name: agents[handle].Name}
+			for _, id := range agents[handle].IDs {
+				id = r.account(connection, id)
+				if _, taken := owners[connection][id]; taken {
+					continue
+				}
+				owners[connection][id] = handle
+				account.IDs = append(account.IDs, id)
+			}
+			accounts[connection][handle] = account
+		}
+	}
+	r.mu.Lock()
+	r.accounts, r.accountIDs = accounts, owners
+	var claimed []Conflict
+	for _, connection := range slices.Sorted(maps.Keys(owners)) {
+		for _, id := range slices.Sorted(maps.Keys(owners[connection])) {
+			if person, ok := r.external[connection][id]; ok {
+				claimed = append(claimed, Conflict{Namespace: connection, ExternalID: id, Wanted: person,
+					HeldBy: owners[connection][id]})
+			}
+		}
+	}
+	r.mu.Unlock()
+	for _, c := range claimed {
+		c.log()
+	}
+}
+
+// AgentsOn is every agent of the company as the vendor of a connection knows
+// it, in the company's order, and false until [Registry.SetAccounts] has said
+// who they are. One with no account there is among them: a module may name an
+// agent by its handle.
+func (r *Registry) AgentsOn(connection string) ([]deliver.Agent, bool) {
+	r.mu.RLock()
+	accounts, told := r.accounts[connection], r.accounts != nil
+	r.mu.RUnlock()
+	if !told {
+		return nil, false
+	}
+	var out []deliver.Agent
+	for _, party := range r.parties {
+		if party.Human {
+			continue
+		}
+		account := accounts[party.Handle] // set whole and never edited
+		out = append(out, deliver.Agent{Handle: party.Handle, IDs: account.IDs, Name: account.Name})
+	}
+	return out, true
+}
+
+// account is the one spelling an id has in this registry: two that differ in case
+// are one account where the app's module says so ([org.PeopleApp]).
+func (r *Registry) account(namespace, externalID string) string {
+	return r.apps[namespace].Fold(externalID)
+}
+
 // ByExternalID resolves a transport-scoped external id to a party.
 //
 // Pure map lookups, no org walks: the inbound hot path, once per sender per
 // changelog line. Consults the transport's namespace, then its bot companion
 // ([botSuffix]). On a namespace [NewRegistry] was handed as holding seat
 // handles (an engine surface's id IS the handle) it is [Registry.ByHandle].
+// At a connection AN AGENT'S ACCOUNT COMES FIRST: the engine signed in as it, and
+// a person's is what somebody wrote down.
 // A miss is ORDINARY: most senders in a shared channel are outside parties.
 func (r *Registry) ByExternalID(transport, externalID string) (Party, bool) {
 	if transport == "" || externalID == "" {
@@ -129,8 +221,12 @@ func (r *Registry) ByExternalID(transport, externalID string) (Party, bool) {
 	if r.handles[transport] {
 		return r.ByHandle(externalID)
 	}
+	externalID = r.account(transport, externalID)
 	r.mu.RLock()
-	handle, ok := r.external[transport][externalID]
+	handle, ok := r.accountIDs[transport][externalID]
+	if !ok {
+		handle, ok = r.external[transport][externalID]
+	}
 	if !ok {
 		handle, ok = r.external[BotNamespace(transport)][externalID]
 	}
@@ -174,12 +270,16 @@ func (r *Registry) Knows(namespace, externalID string) bool {
 		_, ok := r.ByHandle(externalID)
 		return ok
 	}
+	externalID = r.account(namespace, externalID)
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	if _, ok := r.external[namespace][externalID]; ok {
 		return true
 	}
-	_, ok := r.external[BotNamespace(namespace)][externalID]
+	if _, ok := r.external[BotNamespace(namespace)][externalID]; ok {
+		return true
+	}
+	_, ok := r.accountIDs[namespace][externalID]
 	return ok
 }
 
@@ -213,6 +313,11 @@ type Conflict struct {
 	// the registry already has it mapped to.
 	Wanted string
 	HeldBy string
+}
+
+func (c Conflict) log() {
+	log.Warn("human_contact_id_conflict", "transport", c.Namespace,
+		"handle", c.Wanted, "already_held_by", c.HeldBy)
 }
 
 // Reconciliation is what one [Registry.ReconcileHumanContacts] pass did.
@@ -363,8 +468,7 @@ func (r *Registry) ReconcileHumanContacts(o *org.Organization, lookup org.EnvLoo
 			"conflicts", len(rec.Conflicts), "shared", len(rec.Shared))
 	}
 	for _, c := range rec.Conflicts {
-		log.Warn("human_contact_id_conflict", "transport", c.Namespace,
-			"handle", c.Wanted, "already_held_by", c.HeldBy)
+		c.log()
 	}
 	for _, shared := range rec.Shared {
 		log.Warn("human_contact_id_shared", "transport", shared.Namespace,

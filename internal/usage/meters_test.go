@@ -52,6 +52,10 @@ func (f fixedDay) UsageForDay(context.Context, store.UsageWindow) (store.UsageDa
 	return f.day, nil
 }
 
+func (fixedDay) UsageFile(context.Context) (store.UsageFile, error) {
+	return store.UsageFile{Lives: []store.UsageLife{{Key: "node-a"}}}, nil
+}
+
 // flushFixed publishes a node's day, derived as d, into a fresh estate and
 // answers that estate.
 func flushFixed(t *testing.T, d store.UsageDay) *store.DB {

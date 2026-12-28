@@ -3,16 +3,23 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/api/browserapi"
+	"github.com/crewlet/crewlet/internal/api/emailapi"
 	"github.com/crewlet/crewlet/internal/api/mcpapi"
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/api/repoconfigapi"
 	"github.com/crewlet/crewlet/internal/api/webhooks"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -190,8 +197,8 @@ func (r engineRuntime) AlarmMarks() ([]coord.AlarmMark, []coord.AlarmLapse, bool
 	return r.engine.AlarmMarks()
 }
 
-// AlarmEntries is [engine.Engine.AlarmEntries].
-func (r engineRuntime) AlarmEntries() ([]statelog.EntryRun, bool) { return r.engine.AlarmEntries() }
+// AlarmRuns is [engine.Engine.AlarmRuns].
+func (r engineRuntime) AlarmRuns() *coord.AlarmRuns { return r.engine.AlarmRuns() }
 
 // MCPChecker is the engine's test of an MCP server and check of an address,
 // its refusals mapped onto the routes' ([mcpChecker]).
@@ -214,7 +221,29 @@ func (r engineRuntime) SeatPauses() queries.SeatPauseLister {
 // answers from: the engine's, and no test runtime that keeps none.
 type delegatedRuntime interface {
 	DelegatedReads() queries.DelegatedReads
-	DelegatedGitHub() queries.DelegatedGitHub
+	DelegatedCode() queries.DelegatedCode
+}
+
+// linkRuntime is a runtime that knows how links to the company's modules' apps
+// are drawn.
+type linkRuntime interface {
+	ModuleLinks(ctx context.Context) []queries.LinkHost
+}
+
+var _ linkRuntime = engineRuntime{}
+
+// ModuleLinks is the engine's, as the readers of links take them.
+func (r engineRuntime) ModuleLinks(ctx context.Context) []queries.LinkHost {
+	var out []queries.LinkHost
+	for _, l := range r.engine.ModuleLinks(ctx) {
+		forms := make([]queries.LinkForm, 0, len(l.Forms))
+		for _, f := range l.Forms {
+			forms = append(forms, queries.LinkForm(f))
+		}
+		out = append(out, queries.LinkHost{Kind: queries.LinkHostModule, URL: l.Base, Owners: l.Owners,
+			App: &queries.LinkApp{Title: l.Title, Logo: l.Logo, Forms: forms}})
+	}
+	return out
 }
 
 // atlasRuntime is a runtime that reads the company's atlas: the settings it
@@ -239,9 +268,9 @@ type growthRuntime interface {
 // GrowthReads is the engine's access log, as the growth changes read takes it.
 func (r engineRuntime) GrowthReads() queries.GrowthReads { return r.engine.GrowthAudit() }
 
-// DelegatedGitHub is the company's GitHub as a rule's form reads it, through
-// the agents' apps of the wiring the engine holds now.
-func (r engineRuntime) DelegatedGitHub() queries.DelegatedGitHub { return r.engine }
+// DelegatedCode is the company's code hosts as a rule's form reads them, through
+// the agents' accounts there.
+func (r engineRuntime) DelegatedCode() queries.DelegatedCode { return r.engine.CodeHosts() }
 
 func (r engineRuntime) AgentAccess() queries.AgentAccess {
 	return func(ctx context.Context) ([]queries.AgentAccessRow, error) {
@@ -264,6 +293,70 @@ func (r engineRuntime) IssueReports() queries.IssueReportReader {
 		return reporter
 	}
 	return nil
+}
+
+// Email is the engine's own part in agents' email.
+func (r engineRuntime) Email() queries.EmailReader { return r.engine }
+
+// EmailIsOff is the engine's own answer ([engine.Engine.EmailIsOff]).
+func (r engineRuntime) EmailIsOff(ctx context.Context) (bool, error) { return r.engine.EmailIsOff(ctx) }
+
+// EmailBook is the engine's book of emails, asked for at each call: an API is built before
+// its engine has one.
+func (r engineRuntime) EmailBook() emailapi.Book { return engineEmails{r.engine} }
+
+// engineEmails is [engine.Engine.EmailBook] as people read and erase its emails. A node that
+// has no book yet can't answer at the moment, and never says that there is no email.
+type engineEmails struct{ engine *engine.Engine }
+
+func (e engineEmails) book() (*emaildomain.Book, error) {
+	b, err := e.engine.EmailBook()
+	if err != nil {
+		return nil, fmt.Errorf("%w: this node has no book of emails yet: %w", queries.ErrUnavailable, err)
+	}
+	return b, nil
+}
+
+func (e engineEmails) List(ctx context.Context, f email.Filter) ([]email.Message, bool, error) {
+	b, err := e.book()
+	if err != nil {
+		return nil, false, err
+	}
+	return b.List(ctx, f)
+}
+
+func (e engineEmails) Body(ctx context.Context, id uuid.UUID) (email.Body, error) {
+	b, err := e.book()
+	if err != nil {
+		return email.Body{}, err
+	}
+	return b.Body(ctx, id)
+}
+
+func (e engineEmails) Original(ctx context.Context, id uuid.UUID) (io.ReadCloser, error) {
+	b, err := e.book()
+	if err != nil {
+		return nil, err
+	}
+	return b.Original(ctx, id)
+}
+
+func (e engineEmails) Delete(ctx context.Context, f email.Filter) (int, error) {
+	b, err := e.book()
+	if err != nil {
+		return 0, err
+	}
+	return b.Delete(ctx, f)
+}
+
+// EmailStops is the fleet's record of the stop of agents' email; untyped nil without a
+// fleet store, which answers its routes unavailable.
+func (r engineRuntime) EmailStops() emailapi.Store {
+	backends := r.engine.Backends()
+	if backends == nil || backends.Fleet == nil {
+		return nil
+	}
+	return backends.Fleet
 }
 
 // ExecutorTails is the engine's tail reader, nil where it built none, for

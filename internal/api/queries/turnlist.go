@@ -171,37 +171,38 @@ func (s Sources) turns(ctx context.Context, p Params) (any, error) {
 	return out, nil
 }
 
-// trailOf is the seat a TRAIL LISTING — `turns`, `phases` — is narrowed to by
-// `seat=`, as the agent id its rows are filed under, decided before anything
-// is read; and the principal the answer is shown to.
+// listedSeat is the seat a TRAIL LISTING (`turns`, `phases`, `meets`) is
+// narrowed to by `seat=`, by its handle, decided before anything is read; and
+// the principal the answer is shown to.
 //
-// ONE SEAT'S TURNS AND PHASES ARE ITS TRAIL, read by whoever reads that
+// ONE SEAT'S TURNS, PHASES AND MEETS ARE ITS TRAIL, read by whoever reads that
 // seat's trail ([authz.ActionSeatTrailRead]: an admin, or the seat's lead).
-// EVERY SEAT'S AT ONCE is the company-wide trail ([authz.ActionAuditRead], an
-// admin's), which no lead's relation reaches: a listing naming no seat is
-// every seat.
-//
-// DECIDED BEFORE THE HANDLE IS RESOLVED, so a seat the caller may not read is
-// refused in the same words whether or not it is an agent's.
-func (s Sources) trailOf(ctx context.Context, what string, p Params) (string, iam.Principal, error) {
+// EVERY SEAT'S AT ONCE is the company-wide trail ([Sources.companyTrail]),
+// which no lead's relation reaches: a listing naming no seat is every seat.
+func (s Sources) listedSeat(ctx context.Context, what string, p Params) (string, iam.Principal, error) {
+	handle := strings.TrimSpace(p.String("seat"))
+	if handle == "" {
+		principal, company, err := s.companyTrail(ctx, what)
+		if err == nil && !company.Allowed {
+			err = NewRefusal(what, company)
+		}
+		return "", principal, err
+	}
 	principal, how := iam.From(ctx)
 	if how == iam.Unknown {
 		return "", principal, unresolved(ctx, what)
 	}
-	handle := strings.TrimSpace(p.String("seat"))
-	if handle == "" {
-		d := authz.Decide(ctx, principal, authz.ActionAuditRead,
-			authz.Object{Kind: authz.KindCompany}, s.Chart, s.FleetTime)
-		switch {
-		case d.Unknown():
-			return "", principal, fmt.Errorf("%w: this node cannot decide %s yet: %w",
-				ErrUnavailable, authz.ActionAuditRead, d.Err)
-		case !d.Allowed:
-			return "", principal, NewRefusal(what, d)
-		}
-		return "", principal, nil
-	}
-	if err := s.mayRead(ctx, principal, authz.ActionSeatTrailRead, handle); err != nil {
+	return handle, principal, s.mayRead(ctx, principal, authz.ActionSeatTrailRead, handle)
+}
+
+// trailOf is [Sources.listedSeat] for a listing whose rows are filed under the
+// seat's agent id.
+//
+// DECIDED BEFORE THE HANDLE IS RESOLVED, so a seat the caller may not read is
+// refused in the same words whether or not it is an agent's.
+func (s Sources) trailOf(ctx context.Context, what string, p Params) (string, iam.Principal, error) {
+	handle, principal, err := s.listedSeat(ctx, what, p)
+	if err != nil || handle == "" {
 		return "", principal, err
 	}
 	agentID, err := s.seatAgentID(handle)
@@ -256,7 +257,8 @@ func originParam(p Params) (string, error) {
 // decides who is shown it: a work item is the tracker's task, a chat message
 // is a message, a change on Gitlet is Gitlet's change (ADR-0110: which change
 // woke a seat names it, and its repository, to whoever reads the turn), and a
-// schedule or a meet's call is the trail's own.
+// schedule or a meet's call is the trail's own. So is an email's, whose id
+// tells nothing and opens it to nobody who may not read it anyway.
 func originObject(origin string) authz.ObjectKind {
 	kind, _, _ := strings.Cut(origin, ":")
 	switch kind {

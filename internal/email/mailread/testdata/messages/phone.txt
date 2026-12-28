@@ -1,0 +1,30 @@
+⟦subject⟧ Broken lamp
+⟦file 1, 86 bytes, a picture, not read⟧ IMG_0412.jpeg (image/jpeg)
+
+⟦text⟧
+This arrived today 😡👨‍👩‍👧 Can I get a new one?
+
+Sent from my iPhone
+
+=====
+{
+  "header": {
+    "message_id": "E8A1B7C2-93D4-4E5F-8A6B-0C1D2E3F4A5B@example.com",
+    "date": "2026-12-04T06:55:03Z",
+    "subject": "Broken lamp",
+    "to": [
+      {
+        "address": "support@agents.example.com"
+      }
+    ]
+  },
+  "files": [
+    {
+      "name": "IMG_0412.jpeg",
+      "stated": "image/jpeg",
+      "shown": "image/jpeg",
+      "size": 86,
+      "kind": "picture"
+    }
+  ]
+}
