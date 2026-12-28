@@ -279,7 +279,7 @@ func emailStatus(t *testing.T, n *node) queries.EmailStatus {
 // and the claim is that. THE CONFIGURATION IS GIVEN BACK, as after the code claim. The email stays, and the
 // agreement claim after it holds every member's rows of it to one another.
 //
-// Mutation: have the book let every member claim what waits.
+// Mutation: have a claim of the book hold no other member off.
 func claimAnEmailToAFleetIsAnsweredOnce(t *testing.T, c *cluster) {
 	config.RunEmailInTests()
 	c.outside.open(t)
