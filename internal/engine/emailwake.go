@@ -357,9 +357,9 @@ func (e *Engine) tellOfEmail(ctx context.Context, book allEmails, m email.Messag
 	}
 	task := ""
 	if !m.Out && m.Party.Who.Program() {
-		listed, err := e.listedNow(ctx, targetOf(m))
-		if err != nil {
-			return err
+		listed, unread := e.listedNow(ctx, targetOf(m))
+		if unread != nil {
+			return unread
 		}
 		if listed == nil {
 			// TAKEN OUT OF THE SETTINGS SINCE IT CAME, so there is no work for it any more.
