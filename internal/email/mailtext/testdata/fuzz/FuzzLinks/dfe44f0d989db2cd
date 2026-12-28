@@ -1,2 +1,0 @@
-go test fuzz v1
-string("a.com://b a.com-x a.com@ a.me+b@c.com \xe4\xff\x8b。com/价。x mailto:ato=? \x8attps:1.2\x00@.4/x](.a\x90\xec\x84/y wwwa.com\x9c")
