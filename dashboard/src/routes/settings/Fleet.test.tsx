@@ -198,6 +198,7 @@ describe("whether a node runs the fleet's revision", () => {
     unplaceable,
     unmanned_roles: [],
     away: [],
+    removals: [],
     this_node: nodes[0]?.id ?? "",
     target_epoch: active?.epoch ?? 0,
     activation: active,
@@ -410,6 +411,7 @@ describe("a node's posture", () => {
       unplaceable: [],
       unmanned_roles: [],
       away: [],
+      removals: [],
       this_node: nodes[0]!.id,
       target_epoch: 3,
     };
@@ -591,6 +593,7 @@ describe("the lease tables", () => {
       unplaceable: [],
       unmanned_roles: [],
       away: [],
+      removals: [],
       this_node: "harness-0",
       target_epoch: 3,
     };
@@ -639,6 +642,7 @@ describe("the lease tables", () => {
     unplaceable: [],
     unmanned_roles: [],
     away: [],
+    removals: [],
     this_node: "harness-0",
     target_epoch: 3,
   };
@@ -801,6 +805,7 @@ describe("the Nodes table", () => {
     unplaceable: [],
     unmanned_roles: [],
     away: [],
+    removals: [],
     this_node: "harness-0",
     target_epoch: 3,
   };
@@ -953,12 +958,12 @@ describe("the Nodes table", () => {
 
   // A NODE THAT SHOULD RUN AND DOESN'T HOLDS NO LEASE, so its alarm is what names it: over the
   // table with the way to each, and on that one's own page and rail alone, whatever else is known
-  // of it: nothing, that it is away, or that it is back before the alarm has cleared. How one
-  // is removed is said of the one that may never come back, and only then.
+  // of it: nothing, that it is away, or that it is back before the alarm has cleared. ONE THAT ONLY
+  // ITS ALARM KNOWS CAN STILL BE REMOVED, which is what may have to be done about it.
   //
   // Mutations, each red: leave the alarms off the list, or off a page or a rail of any of the
-  // three; draw a model's among them, or another node's on a node's page; say of one that can't
-  // start how to remove it.
+  // three; draw a model's among them, or another node's on a node's page; say of the one that its
+  // alarm alone knows that there is no such node.
   test("an alarm about a node is over the table, and alone on that node's own page", async () => {
     const since = new Date(Date.now() - 12.5 * 60_000).toISOString();
     const alarm = (kind: string, about: string, name: string, title: string) => ({
@@ -1003,9 +1008,7 @@ describe("the Nodes table", () => {
     };
     const drawn = (view: { container: HTMLElement }) =>
       [...view.container.querySelectorAll(".alarm-row")].map((r) => r.textContent);
-    const gone =
-      "See to harness-7.Raised 12 minutes ago. If it keeps the company’s data and won’t return, " +
-      "evict it under Backups & retention. Open the Advisor's finding.";
+    const gone = "See to harness-7.Raised 12 minutes ago. Open the Advisor's finding.";
     const failing = (name: string) => `See to ${name}.Raised 12 minutes ago.`;
     const list = mount(<Fleet />, "#/settings/nodes", says, more);
     await waitFor(() =>
@@ -1017,10 +1020,10 @@ describe("the Nodes table", () => {
     );
     const alarms = within(list.container.querySelector<HTMLElement>(".alarm-rows")!);
     const to = (name: string) => alarms.getByRole("link", { name }).getAttribute("href");
+    expect(to("harness-7")).toBe("#/settings/nodes/harness-7");
     expect(to("harness-8")).toBe("#/settings/nodes/harness-8");
-    expect(to("Backups & retention")).toBe("#/settings/backups");
     const own: [id: string, known: string | RegExp, alarms: string[]][] = [
-      ["harness-7", /No node called “harness-7”/, [`A server is gone${gone}`]],
+      ["harness-7", "gone", [`A server is gone${gone}`]],
       ["harness-8", /no such key/, [`A server can't start${failing("harness-8")}`]],
       ["harness-1", "Machine", [`A server can't start${failing("harness-1")}`]],
       ["harness-0", "Machine", []],
@@ -1030,6 +1033,7 @@ describe("the Nodes table", () => {
         cleanup();
         const view = mount(page, `#/settings/nodes/${id}`, says, more);
         expect((await screen.findAllByText(known)).length, id).toBeGreaterThan(0);
+        expect(screen.getByRole("button", { name: "Remove" }), id).toBeDefined();
         await waitFor(() => expect(drawn(view), `${id}, the ${page.key}`).toEqual(alarms));
       }
     }

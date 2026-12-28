@@ -45,6 +45,7 @@ import {
   type NodeOp,
   type WorkingNodeOp,
 } from "~/lib/nodeAway.ts";
+import { removalOf, staysDown } from "~/lib/nodeRemoval.ts";
 import { engineWords, refusalText } from "~/lib/refusal.ts";
 import { pathSegment, rest, RestError } from "~/protocol/index.ts";
 import type { FleetAnswer, FleetNode } from "~/protocol/index.ts";
@@ -103,6 +104,8 @@ export interface Refused {
   hint: string;
   /** Forcing gets past it, by the engine's own word. */
   forceable: boolean;
+  /** Which loss a node's removal goes past it with, by the engine's word too; "" where none does. */
+  unless: string;
 }
 
 /** What to do about an order to a node that no answer came to. */
@@ -111,25 +114,26 @@ const MAYBE_TAKEN = "The node may be doing it: look at the list of nodes before 
 /** Why what was asked for isn't done. `lost` is what to do where no answer came to it. */
 export function refusedBy(err: unknown, lost = MAYBE_TAKEN): Refused {
   if (!(err instanceof RestError) || err.fault) {
-    return { code: "", words: refusalText(err), hint: "", forceable: false };
+    return { code: "", words: refusalText(err), hint: "", forceable: false, unless: "" };
   }
   // NOT THE ENGINE'S ANSWER, or none at all: what was asked for may have reached the engine.
   if (err.unanswered) {
-    return { code: "", words: refusalText(err), hint: lost, forceable: false };
+    return { code: "", words: refusalText(err), hint: lost, forceable: false, unless: "" };
   }
-  const { actions } = err.body;
+  const { actions, unless } = err.body;
   return {
     code: err.code,
     words: engineWords(err),
     hint: err.hint,
     forceable: Array.isArray(actions) && actions.includes("force"),
+    unless: typeof unless === "string" ? unless : "",
   };
 }
 
 /** Why an order wasn't taken, and what to do about it. */
 export function OrderRefusal({ refused }: { refused: Refused }) {
   return (
-    <Callout variant={refused.forceable ? "warning" : "danger"} role="alert">
+    <Callout variant={refused.forceable || refused.unless ? "warning" : "danger"} role="alert">
       <span className="col" style={{ gap: 6 }}>
         <Problems detail={refused.words} />
         {refused.hint && <span className="t-caption">{refused.hint}</span>}
@@ -211,7 +215,10 @@ export function orderWords(op: NodeOp, node: Told, answer: FleetAnswer): string 
 /** The node took an order, and `says` is what it says of itself: nothing where it did it already. */
 type OnTold = (says?: AwayNode) => void;
 
-/** Restart, Drain and Stop, for a node that is live, each opening its dialog. */
+/**
+ * Restart, Drain and Stop, for a node that is live, each opening its dialog. NOTHING FOR ONE THAT
+ * GOES DOWN TO BE REMOVED: the engine has it stopped, and starts it for nobody.
+ */
 export function NodeOrders({
   node,
   answer,
@@ -223,6 +230,7 @@ export function NodeOrders({
 }) {
   const [asking, setAsking] = useState<WorkingNodeOp | null>(null);
   const away = answer.away.find((a) => a.node === node.id);
+  if (!asking && staysDown(removalOf(answer, node.id))) return null;
   return (
     <>
       {WORKING_OPS.map((op) => {
@@ -257,7 +265,8 @@ export function NodeOrders({
  * What a node whose engine is down can be told: to start it, which is all that has one that
  * somebody stopped back, and for one that can't run saves the wait for the next try; and to
  * try that one no more. NOTHING WHERE WHAT RUNS THE NODE starts the next one, or where
- * nothing answers for the node any longer: there is nobody to tell.
+ * nothing answers for the node any longer: there is nobody to tell. Nor for one that somebody
+ * removed, which nobody can start.
  */
 export function DownNodeOrders({
   away,
@@ -269,7 +278,7 @@ export function DownNodeOrders({
   onTold: OnTold;
 }) {
   const [asking, setAsking] = useState<"start" | "stop" | null>(null);
-  if (!asking && !startsNow(away)) return null;
+  if (!asking && (!startsNow(away) || staysDown(removalOf(answer, away.node)))) return null;
   const stopped = isStopped(away);
   return (
     <>

@@ -823,7 +823,9 @@ What to do about each log comes from the node as an **action** (the same gesture
 ### From the dashboard
 
 **Settings › Backups & retention** offers **Readmit…** on a node row its logs
-hold evicted and **Evict…** on every other. The dialog is the same gesture as
+hold evicted and **Evict…** on every other, but for a node that somebody
+[removed](fleet.md#removing-a-node): its row opens its page, where it is had back
+whole. The dialog is the same gesture as
 the command and answers the same way: one row per log with its outcome and
 position (none for `unknown`), or the reason it was not written and what to do.
 
