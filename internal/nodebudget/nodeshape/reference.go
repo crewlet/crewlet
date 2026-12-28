@@ -71,7 +71,7 @@ func (s shape) divide() Division {
 func (s shape) seats() bool { return s.budget().Work.Boxes }
 
 // on is s with its objects on backend.
-func (s shape) on(backend config.ObjectBackend) shape { s.objects = backend; return s }
+func (s shape) onS3() shape { s.objects = config.ObjectBackendS3; return s }
 
 // row is s as a table's first two cells: its memory, its cores, and seats.
 func (s shape) row() string {
@@ -256,7 +256,7 @@ func writeGitletNodes(b *strings.Builder) {
 		"and restores boxes, the same nodes' transfers:\n\n| Node | Seats | Transfers | Most " +
 		"`gitlet.max_transfers` |\n" + rule(4))
 	for _, s := range boots {
-		d := s.on(config.ObjectBackendS3).divide()
+		d := s.onS3().divide()
 		most := "none"
 		if d.Short() <= 0 {
 			most = strconv.FormatInt(d.MostTransfers(), 10)
@@ -388,7 +388,7 @@ func writeLeast(b *strings.Builder) {
 		{"`seats` alone at `node.max_concurrent` 8", shape{roles: seatsAlone, maxConcurrent: 8, pod: true}},
 	} {
 		fmt.Fprintf(b, "| %s | %s | %s |\n", row.says, mib(leastHolding(row.budget())),
-			mib(leastHolding(row.on(config.ObjectBackendS3).budget())))
+			mib(leastHolding(row.onS3().budget())))
 	}
 }
 
@@ -415,7 +415,7 @@ func writeMailServers(b *strings.Builder) {
 		{"`data`, `ingress`, `mail`, `seats` and `workers`, Claude Code's runs in `container` boxes",
 			shape{roles: everything, runs: []config.HostRun{{Harness: "claude-code", Cell: config.PlacementContainer}}}},
 		{"The same roles in a pod, with every run in a `kubernetes` box", inPod},
-		{"That one with its files on `s3`", inPod.on(config.ObjectBackendS3)},
+		{"That one with its files on `s3`", inPod.onS3()},
 	} {
 		fmt.Fprintf(b, "| %s |", row.says)
 		for _, slots := range []int{1, 2, 4} {

@@ -160,7 +160,7 @@ func TestTheReferencesMailServersHaveRoomForTheirEmail(t *testing.T) {
 	for says, s := range map[string]shape{
 		"`data` and `mail`": {roles: []string{"data", "mail"}},
 		"The same roles in a pod, with every run in a `kubernetes` box": inPod,
-		"That one with its files on `s3`":                               inPod.on(config.ObjectBackendS3),
+		"That one with its files on `s3`":                               inPod.onS3(),
 	} {
 		_, row, _ := strings.Cut(MemoryReference(), "| "+says+" | ")
 		row, _, _ = strings.Cut(row, " |\n")
