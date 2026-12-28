@@ -3,6 +3,7 @@ package jsprovision
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -165,6 +166,80 @@ func TestACallerThatGivesUpMidElectionIsToldItGaveUp(t *testing.T) {
 				})
 				if !errors.Is(err, context.Canceled) || Leaderless(err) {
 					t.Errorf("returned %v, want the cancellation", err)
+				}
+			})
+		})
+	}
+}
+
+// looks is a connection that is never made anew, and what happens each time a read looks at it.
+type looks func()
+
+func (l looks) Renewals() uint64 { l(); return 0 }
+
+// NOTHING IS ASKED AGAIN FOR A CALLER THAT HAS LEFT, though the rest after the refusal is over by the
+// time the read's loop sees either: a select takes the two in any order, and a removal asked for then is
+// one its caller was told had ended. The loop is held at a look at its connection, past both.
+//
+// Mutation: ask [overdue] of the deadline alone, and a request goes out in some of the rounds.
+func TestNothingIsAskedAgainForACallerThatHasLeft(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		timing := fast
+		timing.ReAsk = stillPeriod + stillPeriod/2
+		for range 100 {
+			ctx, leave := context.WithCancel(t.Context())
+			looked, late := 0, 0
+			_, err := ReadWith(ctx, timing.On(looks(func() {
+				if looked++; looked == 2 { // The first look during the rest.
+					time.Sleep(timing.ReAsk)
+					leave()
+				}
+			})), func(ctx context.Context) (int, error) {
+				if ctx.Err() != nil {
+					late++
+				}
+				return 0, noLeader()
+			}, nil)
+			if !errors.Is(err, context.Canceled) || late != 0 || looked < 2 {
+				t.Fatalf("a read whose caller left = %v, asked %d times after that and looked %d times, want the "+
+					"caller's ending and nothing asked", err, late, looked)
+			}
+		}
+	})
+}
+
+// A READ REFUSED BESIDE THE ANSWER ASKS FOR A LARGE ONE NO SOONER THAN IT CAN COME, twice as late each
+// time: one refusal a request, while the leader's reply is on its way, had it sent once more a second.
+// A read whose term is no longer than the first rest waits an election out at that rest throughout, and
+// each read begins at it anew.
+//
+// Mutation: rest the same each time; go on past the term; or keep the rest for the next read.
+func TestARefusalRestsUpToTheReadsOwnTerm(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		term time.Duration // in rests
+		at   []int         // when each request goes, in rests
+	}{
+		"a reply as quick as a rest": {1, []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14}},
+		"a reply of six rests":       {6, []int{0, 1, 3, 7, 13}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				timing := fast
+				timing.ReadTerm, timing.Lookup = c.term*fast.ReAsk, time.Minute
+				for range 2 {
+					began, at := time.Now(), []int(nil)
+					ctx, cancel := context.WithTimeout(t.Context(), 14*fast.ReAsk+fast.ReAsk/2)
+					_, err := ReadWith(ctx, timing, func(context.Context) (int, error) {
+						at = append(at, int(time.Since(began)/fast.ReAsk))
+						return 0, noLeader()
+					}, nil)
+					cancel()
+					if !Leaderless(err) || !slices.Equal(at, c.at) {
+						t.Errorf("a read refused each time was asked at %v, %v; want %v", at, err, c.at)
+					}
 				}
 			})
 		})

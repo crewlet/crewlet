@@ -120,14 +120,17 @@
 // found" as done, and a purge removes a subject nothing writes again (natsobj's
 // purge) or what is below a sequence. A deadline that ends mid-election
 // reports the election, the last leaderless answer, so a caller classifies it.
-// Each waiter asks again at [ReAsk], with no backoff: a member answers 10008
-// from its own view of the groups, proposing nothing, so a waiter costs one
-// such request a second for at most its deadline ([LookupBudget], thirty
-// seconds, for a read; the clustered [Timing.Budget], two minutes, for a
-// write), and a backoff would lengthen every election's wait by its longest
-// step. A caller with no deadline is held to one [Election], the
-// longest the pinned server's raft defaults leave a group without a leader it
-// can be heard from. It ASKS AGAIN at [ReAsk] rather than waking on a signal:
+// Each waiter asks again at [ReAsk], with no backoff past the term its answer
+// needs: a member answers 10008 from its own view of the groups, proposing
+// nothing, so a waiter costs a request or two a second for at most its deadline
+// ([LookupBudget], thirty seconds, for a read; the clustered [Timing.Budget],
+// two minutes, for a write), and a backoff would lengthen every election's wait
+// by its longest step. A read whose reply is megabytes, with a term as long, is
+// the one that waits longer each time ([hedge]): a refusal can come beside the
+// leader's answer, and each repeat brings that reply once more. A caller with
+// no deadline is held to one [Election], the longest the pinned server's raft
+// defaults leave a group without a leader it can be heard from. It ASKS AGAIN
+// at [ReAsk] rather than waking on a signal:
 // a stream's LEADER_ELECTED advisory is published in its account, but the
 // metadata group's, which a consumer's create waits on, only in the system
 // account (server/jetstream_cluster.go, sendDomainLeaderElectAdvisory), where
@@ -744,7 +747,8 @@ const clusterAskTerm = 15 * time.Second
 //
 // ONE SECOND, the vendored server's hbInterval (server/raft.go): the shortest
 // interval over which a group's leadership can have changed; sooner asks the
-// same group in the same state. NO BACKOFF: a longer step is added to every
+// same group in the same state. NO BACKOFF, but for a read of a large reply,
+// up to the term that reply has ([hedge]): a longer step is added to every
 // election's wait, and a waiter's cost is already bounded (package doc, "A
 // group with no leader is waited out"). NOT [PlacementRetry], which re-asks a
 // refusal the server ANSWERED that clears when a peer joins; this waits for
@@ -770,21 +774,20 @@ func pause(ctx context.Context, d time.Duration) bool {
 	return true
 }
 
-// overdue reports whether ctx's deadline has passed, WHETHER OR NOT CTX SAYS
-// SO YET. Every loop here that asks again decides it with this, never with
-// ctx.Done alone. A context ends at its deadline via a timer whose function
-// ([time.AfterFunc]) the runtime runs in its own goroutine once it reaches
-// that timer; until then ctx.Err() is nil. On a process the machine has not
-// run for a while a
-// loop's own timer and ctx's are both due, with select choosing at random, so
-// it went on as though its caller still waited. nats.go refuses a request
-// only on a context whose Err is set, so one went out anyway: a read nobody
-// would hear (the load [hedge] counts), or a write the broker may carry out
-// after its caller gave up. A deadline AT this instant has passed: a request
-// then has no time left to be answered in.
+// overdue reports whether ctx has ended, or its deadline has passed WHETHER OR
+// NOT CTX SAYS SO YET. Every loop here that asks again decides it with this,
+// never with ctx.Done alone, which a select takes no sooner than a pause that
+// is over as well. A context ends at its deadline via a timer whose function
+// ([time.AfterFunc]) the runtime runs in its own goroutine once it gets there;
+// until then ctx.Err() is nil. On a process the machine has not run for a while
+// a loop's own timer and ctx's are both due, with select choosing at random.
+// nats.go refuses a request only on a context whose Err is set, so one went out
+// anyway: a read nobody would hear (the load [hedge] counts), or a write the
+// broker may carry out after its caller gave up. A deadline AT this instant has
+// passed: a request then has no time left to be answered in.
 func overdue(ctx context.Context) bool {
 	deadline, ok := ctx.Deadline()
-	return ok && !time.Now().Before(deadline)
+	return ctx.Err() != nil || ok && !time.Now().Before(deadline)
 }
 
 // Clustered is whether this node's broker has peers, which is what decides
