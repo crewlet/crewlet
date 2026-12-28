@@ -8,7 +8,8 @@ import (
 // OwnWords parts [Message.Text] in what its writer says themselves and the words that they only
 // quote or pass on: those of earlier messages and of files. THE SUBJECT IS THEIR OWN ONLY WHERE THE
 // EMAIL GOES ON FROM NONE, since any other has it from there. answers is whether its header names
-// one that it answers. The names of files are in neither part, and a text alone has no heading.
+// one that it answers. In neither part are the names of files and the subject of an answer that
+// quotes nothing, and a text alone has no heading.
 //
 // An earlier message is told as in the copy. So one that somebody pasted in, and that no mark of a
 // mail program stands around, is among their own words.
@@ -42,8 +43,10 @@ func OwnWords(text string, answers bool) (own, others string) {
 		mine = nil
 	}
 	if goesOn {
-		theirs, subject = slices.Concat(subject, theirs), nil
-		mine = mine[min(1, len(mine)):]
+		if len(theirs) > 0 {
+			theirs = slices.Concat(subject, theirs)
+		}
+		subject, mine = nil, mine[min(1, len(mine)):]
 	}
 	return strings.TrimSpace(strings.Join(slices.Concat(subject, mine), "\n")), strings.TrimSpace(strings.Join(theirs, "\n"))
 }

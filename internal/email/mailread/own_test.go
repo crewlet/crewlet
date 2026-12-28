@@ -59,7 +59,7 @@ func TestWhatSomebodyPassesOnIsNoneOfTheirOwnWords(t *testing.T) {
 	if own, others := mailread.OwnWords(fresh, false); own != fresh || others != "" {
 		t.Errorf("of an email that passes nothing on their own is\n%s\nand not\n%s", own, others)
 	}
-	if own, others := mailread.OwnWords(fresh, true); own != mine || others != "\u27e6subject\u27e7 Rungs" {
+	if own, others := mailread.OwnWords(fresh, true); own != mine || others != "" {
 		t.Errorf("of an answer their own is\n%s\nand not\n%s", own, others)
 	}
 }
