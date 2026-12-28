@@ -96,9 +96,23 @@ type Asks struct {
 	// Jobs are the parts of the engine it answers for.
 	Jobs []Job `json:"jobs"`
 
+	// Products are the module's, each with what it asks for beside that once it is
+	// connected.
+	Products []Product `json:"products"`
+
 	// levels are what an agent may be given there, least first: whether an update
 	// gives a tool to more agents is read in the order they had before it.
 	levels []string
+}
+
+// Product is one product of a module, and what it asks for: told apart from what another
+// asks for, since two of them may each have a tool called the same.
+type Product struct {
+	Name     string          `json:"name"`
+	Title    string          `json:"title"`
+	Summary  string          `json:"summary"`
+	Category module.Category `json:"category"`
+	Asks     Asks            `json:"asks"`
 }
 
 // Job is a part of the engine that a module answers for, whose word on it the engine takes.
@@ -266,9 +280,14 @@ type AtlasPart struct {
 	As string `json:"as"`
 }
 
-// Of is what d asks for.
+// Of is what d asks for. A product says nothing of the program: there is one, and the module
+// brings it.
 func Of(d *module.Definition) Asks {
-	a := Asks{Hosts: hosts(d, d.Hosts), Links: hosts(d, d.PageHosts()), Secrets: secrets(d.Company, false), Program: d.Program != nil}.Beyond(Asks{})
+	a := Asks{Hosts: hosts(d, d.Hosts), Links: hosts(d, d.PageHosts()), Secrets: secrets(d.Company, false),
+		Program: d.Program != nil && d.Base == nil}.Beyond(Asks{})
+	for _, p := range d.Products {
+		a.Products = append(a.Products, Product{Name: p.Name, Title: p.Title, Summary: p.Summary, Category: p.Category, Asks: Of(p)})
+	}
 	if d.Agent != nil {
 		a.Secrets = append(a.Secrets, secrets(d.Agent.Party, true)...)
 		for _, v := range d.Agent.Box.Env {
@@ -399,13 +418,14 @@ func (a Asks) Beyond(before Asks) Asks {
 		Runs:        without(a.Runs, before.Runs, func(r Run) string { return r.Name }),
 		Trips:       without(a.Trips, before.Trips, func(t Trip) string { return t.Name }),
 		Jobs:        without(a.Jobs, before.Jobs, func(j Job) string { return string(j) }),
+		Products:    newProducts(a.Products, before.Products),
 	}
 }
 
 // None reports that nothing is asked for.
 func (a Asks) None() bool {
 	return !a.Program && !a.Accounts && !a.Ends && a.People == nil && a.Spend == nil && len(a.Hosts)+len(a.Links)+len(a.Secrets)+len(a.Box)+len(a.Git)+len(a.Events)+len(a.Tools)+len(a.Checks)+len(a.Atlas)+len(a.Owns)+
-		len(a.Servers)+len(a.Jobs)+len(a.Permissions)+len(a.Runs)+len(a.Trips) == 0
+		len(a.Servers)+len(a.Jobs)+len(a.Permissions)+len(a.Runs)+len(a.Trips)+len(a.Products) == 0
 }
 
 func itself(s string) string { return s }
@@ -435,11 +455,32 @@ func newEvents(all, known []Event) []Event {
 	return out
 }
 
+// newProducts are those of all that known has not, and of any other what it asks for beyond
+// what it did there.
+func newProducts(all, known []Product) []Product {
+	out := []Product{}
+	for _, p := range all {
+		before, there := productOf(known, p.Name)
+		if p.Asks = p.Asks.Beyond(before.Asks); !there || !p.Asks.None() {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func productOf(all []Product, name string) (Product, bool) {
+	i := slices.IndexFunc(all, func(p Product) bool { return p.Name == name })
+	if i < 0 {
+		return Product{}, false
+	}
+	return all[i], true
+}
+
 // Rewording is one tool, check or event whose words an update changes, or the way
 // agents name a person.
 type Rewording struct {
 	// Of is the tool's or the check's name, what happened as the update says it, or
-	// what a person's account is called.
+	// what a person's account is called, with the product before it where it is one's.
 	Of  string   `json:"of"`
 	Was []string `json:"was"`
 	Now []string `json:"now"`
@@ -474,6 +515,14 @@ func (a Asks) Reworded(before Asks) []Rewording {
 		was := append([]string{before.Events[i].Did}, before.Events[i].Told...)
 		if now := append([]string{e.Did}, e.Told...); !slices.Equal(was, now) {
 			out = append(out, Rewording{Of: e.Did, Was: was, Now: now})
+		}
+	}
+	for _, p := range a.Products {
+		if was, there := productOf(before.Products, p.Name); there {
+			for _, r := range p.Asks.Reworded(was.Asks) {
+				r.Of = p.Title + ": " + r.Of
+				out = append(out, r)
+			}
 		}
 	}
 	return out

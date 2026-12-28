@@ -97,6 +97,16 @@
 // event reaches a unit's lead, and what a colleague wrote is known as theirs, by
 // a file that names neither.
 //
+// # What several products share
+//
+// A vendor may have several products behind one sign-in, and one module then holds
+// them all (ADR-3980): [Definition.Products], each a definition in a file of its own,
+// connected by itself. What it takes from its module's own connection it names as
+// {base.…}, wherever {company.…} may stand, and by the same rules: the company's half
+// alone, and no secret of it in a box. [ParseAll] reads the files together, because a
+// setting of the module's that only a product uses is used. Two of them may share an
+// agent's account at the vendor, so the program is told where else the agent is.
+//
 // # Strict on purpose
 //
 // An unknown key, a key written twice, an empty value and an anchor are all

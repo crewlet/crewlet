@@ -107,6 +107,7 @@ import { AddIdentity } from "~/components/growth/SetupSteps.tsx";
 import { useNarrowerThan } from "~/lib/useNarrowerThan.ts";
 import { SERVICE_NAMES } from "~/lib/services.ts";
 import { useWaiting } from "~/lib/waiting.ts";
+import type { ConnectionTo } from "./integrations/address.ts";
 
 /** What the engine answers a submission with. */
 interface Submitted {
@@ -525,7 +526,7 @@ export function SetupForm({
   stepsOpen,
   onStepsOpen,
   rotate,
-  ofModule,
+  to,
   onClose,
   onDone,
   onKeyMade = onDone,
@@ -561,10 +562,10 @@ export function SetupForm({
    */
   rotate?: string;
   /**
-   * The installed module the connection being made is to, where its name is not
-   * the module's: until it is made, the engine is told which on every request.
+   * What the connection being made is to, where its name doesn't say it: until it
+   * is made, the engine is told on every request.
    */
-  ofModule?: string;
+  to?: ConnectionTo;
   onClose: () => void;
   /**
    * The write landed. A returned promise is the wait for the page's readings
@@ -786,7 +787,7 @@ export function SetupForm({
   const refresh = useCallback(async () => {
     await onKeyMade();
   }, [onKeyMade]);
-  const mintFailed = useMintFirst(minting, refresh, ofModule);
+  const mintFailed = useMintFirst(minting, refresh, to);
   const grouped = useMemo(
     () =>
       sections
@@ -1265,7 +1266,7 @@ export function SetupForm({
           "POST",
           `/setup/integrations/${pathSegment(section.tool.key)}/inputs`,
           {
-            query: { module: ofModule },
+            ...(to ? { query: to } : {}),
             body: { ...body, ...(section.seat ? { seat: section.seat } : {}) },
           },
         );
@@ -1961,7 +1962,7 @@ export function SetupForm({
             field={r.field}
             view={shown}
             typed={typedIn(section, shown.drawn_from ?? [])}
-            ofModule={ofModule}
+            to={to}
             onRefused={(field, said) => {
               const at = own.find((o) => o.field === field);
               if (at) setFieldErrors((was) => ({ ...was, [valueKey(section, at)]: said }));
@@ -2053,7 +2054,7 @@ export function SetupForm({
         "POST",
         `/setup/integrations/${pathSegment(section.tool.key)}/verify`,
         {
-          query: { module: ofModule },
+          ...(to ? { query: to } : {}),
           body: {
             field: r.field,
             value,

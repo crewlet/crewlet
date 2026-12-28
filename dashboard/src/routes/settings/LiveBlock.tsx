@@ -12,6 +12,7 @@ import { Callout, CodeBlock } from "@crewlethq/ui";
 import { pathSegment, rest, RestError } from "~/protocol/index.ts";
 import type { SetupPublicView, SetupRequirement } from "~/contract/setup.ts";
 import { refusalText } from "~/lib/refusal.ts";
+import type { ConnectionTo } from "./integrations/address.ts";
 
 /** How long typing rests before the block is redrawn. */
 const REDRAW_MS = 250;
@@ -24,12 +25,12 @@ export function mintsFirst(reqs: SetupRequirement[]): string[] {
 /**
  * Makes each `mint_first` value the form's sections lack, once per form, then
  * refreshes the form so its block is drawn. Answers what went wrong, if anything.
- * `ofModule` is the form's own: the module a connection not made yet is to.
+ * `to` is the form's own: what a connection not made yet is to.
  */
 export function useMintFirst(
   sections: { kind: string; seat?: string; requirements: SetupRequirement[] }[],
   refresh: () => Promise<void>,
-  ofModule?: string,
+  to?: ConnectionTo,
 ): string | undefined {
   const asked = useRef(new Set<string>());
   const [failed, setFailed] = useState<string>();
@@ -41,7 +42,7 @@ export function useMintFirst(
       asked.current.add(key);
       rest
         .request("POST", `/setup/integrations/${pathSegment(kind)}/inputs`, {
-          query: { module: ofModule },
+          ...(to ? { query: to } : {}),
           body: {
             generate: fields,
             summary: "Made the key for the setup block",
@@ -58,7 +59,7 @@ export function useMintFirst(
           ),
         );
     }
-  }, [sections, refresh, ofModule]);
+  }, [sections, refresh, to]);
   return failed;
 }
 
@@ -75,7 +76,7 @@ export function LiveBlock({
   field,
   view,
   typed,
-  ofModule,
+  to,
   onRefused,
 }: {
   kind: string;
@@ -83,8 +84,8 @@ export function LiveBlock({
   view: SetupPublicView;
   /** The form's values for the fields the block is drawn from. */
   typed: Record<string, string>;
-  /** The module a connection not made yet is to, as the form has it. */
-  ofModule?: string;
+  /** What a connection not made yet is to, as the form has it. */
+  to?: ConnectionTo;
   /** A typed value the engine refused, said at its own field. */
   onRefused?: (field: string, said: string) => void;
 }) {
@@ -95,14 +96,17 @@ export function LiveBlock({
   // A MODULE'S TEXT IS LISTED EMPTY: its program writes it only once the form asks.
   const [drawn, setDrawn] = useState<Drawn | undefined>(view.text ? { view } : undefined);
   const latest = useRef(0);
-  const asked = JSON.stringify(typed);
+  const asked = JSON.stringify({ values: typed, query: to });
   useEffect(() => {
     const seq = ++latest.current;
     const timer = setTimeout(() => {
-      const values = JSON.parse(asked) as Record<string, string>;
+      const { values, ...whose } = JSON.parse(asked) as {
+        values: Record<string, string>;
+        query?: ConnectionTo;
+      };
       rest
         .request("POST", `/setup/integrations/${pathSegment(kind)}/draw`, {
-          query: { module: ofModule },
+          ...whose,
           body: { field, values },
         })
         .then(({ body: answer }) => {
@@ -128,7 +132,7 @@ export function LiveBlock({
         });
     }, REDRAW_MS);
     return () => clearTimeout(timer);
-  }, [kind, field, asked, ofModule]);
+  }, [kind, field, asked]);
   if (!drawn) return <Callout variant="neutral" title="Writing this block…" live="polite" />;
   if ("note" in drawn) {
     return drawn.atField ? (

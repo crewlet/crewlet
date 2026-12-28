@@ -16,6 +16,10 @@ type half int
 
 const (
 	noHalf half = iota
+
+	// baseHalf is the company's half of the module's own definition, for one of its
+	// products. It stands wherever the company's own may, so it comes before that.
+	baseHalf
 	companyHalf
 	agentHalf
 )
@@ -23,7 +27,7 @@ const (
 // String is the half's name, which is also its scope in a place and the auth
 // its requests go out as unless they say otherwise.
 func (h half) String() string {
-	return map[half]string{companyHalf: "company", agentHalf: "agent"}[h]
+	return map[half]string{baseHalf: "base", companyHalf: "company", agentHalf: "agent"}[h]
 }
 
 // spot is where a template stands, and so what may fill it.
@@ -223,16 +227,7 @@ var engineOwn = []string{"handle", "name", "short"}
 // use every host and every way to sign there is, and is told each answer but the
 // secrets, so of a module with one only an idle secret is seen here.
 func (r *reader) settle(d *Definition) {
-	if d.Agent != nil {
-		r.given = d.Agent.Access
-	}
-	values := map[half]map[string]*held{
-		companyHalf: r.declare(companyHalf, &d.Company),
-		agentHalf:   {},
-	}
-	if d.Agent != nil {
-		values[agentHalf] = r.declare(agentHalf, &d.Agent.Party)
-	}
+	values := r.values
 	r.levelPlaces = d.levelPlaces()
 	perAgent, byFile := map[string]bool{}, map[string]bool{}
 	for _, o := range r.outgoing {
@@ -266,8 +261,25 @@ func (r *reader) settle(d *Definition) {
 	r.settleAccess(d.Agent)
 	r.settleRevoke(d, values)
 	r.settleGit(d)
+}
+
+// declareAll indexes every value a place of d can name, a product's base's among them.
+func (r *reader) declareAll(d *Definition) {
+	r.values = map[half]map[string]*held{companyHalf: r.declare(companyHalf, &d.Company), agentHalf: {}}
+	if d.Agent != nil {
+		r.given = d.Agent.Access
+		r.values[agentHalf] = r.declare(agentHalf, &d.Agent.Party)
+	}
+	if r.base != nil {
+		r.values[baseHalf] = r.base.values[companyHalf]
+	}
+}
+
+// settleIdle refuses what d asks for or keeps and nothing uses, once every definition
+// that can use it is settled.
+func (r *reader) settleIdle(d *Definition) {
 	for _, h := range []half{companyHalf, agentHalf} {
-		for _, v := range values[h] {
+		for _, v := range r.values[h] {
 			switch {
 			case d.Program != nil && !v.secret():
 				// The program is told it.
@@ -348,7 +360,8 @@ func (r *reader) settleServed(values map[half]map[string]*held) {
 			}
 		}
 		if v == nil || v.setting == nil {
-			s.at.fail("rests on %q, which is no setting: name one as company.<name> or agent.<name>", s.only.Setting)
+			s.at.fail("rests on %q, which is no setting: name one as company.<name> or agent.<name>%s", s.only.Setting,
+				map[bool]string{true: ", or the module's own as base.<name>"}[r.base != nil])
 			continue
 		}
 		v.used = true
@@ -435,7 +448,7 @@ func (r *reader) settleUse(u use, values map[half]map[string]*held) {
 		u.at.fail("holds {%s}, a secret, where one may not stand: sign the request with an auth", u.place)
 	case u.spot.signs && !secret:
 		u.at.fail(noSecret, u.place)
-	case secret && u.spot.boxed && scope == companyHalf.String():
+	case secret && u.spot.boxed && scope != agentHalf.String():
 		u.at.fail("puts {%s} in an agent's box, and only an agent's own secret goes there", u.place)
 	case u.spot.shown && (v.setting == nil || isFurther && v.setting.Kind != SettingChoice):
 		u.at.fail("names {%s}, which is no setting: the words of a form know its answers alone", u.place)
@@ -512,7 +525,7 @@ func (r *reader) settleHost(u use, v *held) {
 	case v.setting.Kind == SettingChoice:
 		// The page that asks a person to agree shows the host with its place,
 		// so an option may be part of a name and nothing that ends one.
-		_, further, _ := strings.Cut(strings.TrimPrefix(u.place, companyHalf.String()+"."), ".")
+		further := strings.TrimPrefix(u.place[len(valuePlace(u.place)):], ".")
 		for _, o := range v.setting.Options {
 			value, ok := o.Value, true
 			if further != "" {
@@ -735,8 +748,8 @@ func (r *reader) settleIssued(values map[half]map[string]*held) {
 	}
 	for h, of := range values {
 		for name, v := range of {
-			if v.keep == nil || v.keep.Issued == nil {
-				continue
+			if v.keep == nil || v.keep.Issued == nil || h == baseHalf {
+				continue // the module's own file is held to this itself
 			}
 			self := h.String() + "." + name
 			seen, next := map[string]bool{}, []string{v.keep.Issued.Request.As}
@@ -754,7 +767,7 @@ func (r *reader) settleIssued(values map[half]map[string]*held) {
 				for _, place := range needs[auth] {
 					scope, name, _ := strings.Cut(place, ".")
 					for h, of := range values {
-						if k := of[name]; h.String() == scope && k != nil && k.keep != nil && k.keep.Issued != nil {
+						if k := of[name]; h.String() == scope && h != baseHalf && k != nil && k.keep != nil && k.keep.Issued != nil {
 							next = append(next, k.keep.Issued.Request.As)
 						}
 					}
@@ -885,7 +898,7 @@ func (r *reader) settleFills(d *Definition, values map[half]map[string]*held) {
 	}
 	for h, of := range values {
 		for name, v := range of {
-			if v.keep == nil || v.keep.Make != "" || v.keep.Issued != nil {
+			if v.keep == nil || v.keep.Make != "" || v.keep.Issued != nil || h == baseHalf {
 				continue
 			}
 			if v.keep.By == ByProgram {

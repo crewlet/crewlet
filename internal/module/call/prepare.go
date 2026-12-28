@@ -60,9 +60,22 @@ type prepared struct {
 	room   func(bytes int) error
 
 	// secrets are what it carries that must not come back, and fetched the
-	// credentials in it that the engine had fetched, by the place of each.
+	// credentials in it that the engine had fetched, by the place of each and the
+	// caller whose place that is: a product's request may carry its base's.
 	secrets []string
-	fetched map[string]fetch
+	fetched map[fetchedAt]fetch
+}
+
+type fetchedAt struct {
+	by    *Caller
+	place string
+}
+
+// forget drops what was fetched for p, which its vendor refused, where that is still held.
+func (p *prepared) forget() {
+	for at, f := range p.fetched {
+		at.by.fetches.drop(f)
+	}
 }
 
 // secret marks v, and the form a query gives it, as not to come back.
@@ -256,6 +269,9 @@ func (c *Caller) value(ctx context.Context, p *prepared, to For, place string) (
 	scope, name, _ := strings.Cut(place, ".")
 	agent := to.Agent
 	switch scope {
+	case "base":
+		v, ok, err := c.base.value(ctx, p, For{}, "company."+name)
+		return v, ok, ofBase(err)
 	case "args":
 		v, ok := to.Args[name]
 		return v, ok && v != nil, nil
@@ -293,10 +309,27 @@ func (c *Caller) value(ctx context.Context, p *prepared, to For, place string) (
 	return v, ok, err
 }
 
+// ofBase is err, why the connection this one rests on has nothing for a place, as this one
+// tells it: the place as its own definition calls it, and a no as one to the other's
+// credential.
+func ofBase(err error) error {
+	if missing, ok := errors.AsType[*module.Missing](err); ok {
+		_, name, _ := strings.Cut(missing.Place, ".")
+		return &module.Missing{Place: "base." + name}
+	}
+	if no, ok := errors.AsType[*Error](err); ok {
+		of := *no // everybody waiting for the credential has the same one
+		of.OfBase = true
+		return &of
+	}
+	return err
+}
+
 // credential is all of what i brings for a place of p's request, AND THE SAME FOR
 // EVERY PLACE THAT NAMES ITS PARTS: another fetch may be done between two of them.
 func (c *Caller) credential(ctx context.Context, p *prepared, to For, place string, i *module.Issued) (string, error) {
-	if of, ok := p.fetched[place]; ok {
+	at := fetchedAt{by: c, place: place}
+	if of, ok := p.fetched[at]; ok {
 		return of.text, nil
 	}
 	held, key, err := c.fetch(ctx, to, place, i, use{needs: aRequest})
@@ -304,9 +337,9 @@ func (c *Caller) credential(ctx context.Context, p *prepared, to For, place stri
 		return "", err
 	}
 	if p.fetched == nil {
-		p.fetched = map[string]fetch{}
+		p.fetched = map[fetchedAt]fetch{}
 	}
-	p.fetched[place] = fetch{key: key, text: held.Text}
+	p.fetched[at] = fetch{key: key, text: held.Text}
 	return held.Text, nil
 }
 

@@ -17,6 +17,10 @@ type Values func(place string) (any, bool, error)
 // nobody filled in yet, or a kept value nothing brought yet.
 type Missing struct{ Place string }
 
+// OfBase reports a place that is filled in where the module itself is connected, and not
+// at the product's connection that lacks it.
+func (e *Missing) OfBase() bool { return strings.HasPrefix(e.Place, "base.") }
+
 // Error names the place, and never what else stands beside it.
 func (e *Missing) Error() string { return "{" + e.Place + "} has no value" }
 
@@ -246,6 +250,8 @@ func (d *Definition) party(of string) *Party {
 	switch {
 	case of == companyHalf.String():
 		return &d.Company
+	case of == baseHalf.String() && d.Base != nil:
+		return &d.Base.Company
 	case of == agentHalf.String() && d.Agent != nil:
 		return &d.Agent.Party
 	}

@@ -378,7 +378,7 @@ func (a at) access() *Access {
 	a.object(keys{
 		"by": func(v at) {
 			if acc.By = oneOf(v, Bys); acc.By == ByProgram {
-				v.asks(agentHalf)
+				v.asks(companyHalf, agentHalf)
 			}
 		},
 		"levels": func(v at) {

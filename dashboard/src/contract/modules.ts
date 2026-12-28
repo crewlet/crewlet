@@ -151,6 +151,20 @@ export interface ModuleAsks {
   spend: ModuleSpend | null;
   /** What the engine takes its word on. */
   jobs: ModuleJob[];
+  products: ModuleProduct[];
+}
+
+/**
+ * One product of a module, connected by itself where the module is, and what it asks for
+ * then. In what is new of an update it is one the version before had not, or what one asks
+ * for beyond that.
+ */
+interface ModuleProduct {
+  name: string;
+  title: string;
+  summary: string;
+  category: ModuleCategory;
+  asks: ModuleAsks;
 }
 
 /** One version of a module, and how the settings name it. */

@@ -1,6 +1,7 @@
 package module
 
 import (
+	"cmp"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/envref"
@@ -15,17 +16,32 @@ import (
 // them holds, so no two connections, values or agents ever meet in one.
 type Space string
 
-// SpaceOf is the space of a connection to the module installed as installed:
-// MODULE_STRIPE__… for one of the module's own name.
+// Ref is what a connection is to: an installed module, by its name under `modules`, or
+// one of that module's products.
+type Ref struct {
+	Installed string
+
+	// Product is empty for the module itself.
+	Product string
+}
+
+// Own is the name a connection to r gets unless its owner chooses another.
+func (r Ref) Own() string { return cmp.Or(r.Product, r.Installed) }
+
+// Space is the space of the connection to r of that name: MODULE_STRIPE__… for one to a
+// module and of its name.
 //
-// ONE CALLED ANYTHING ELSE HAS BOTH NAMES IN IT, CONNECTION_BILLING__STRIPE__…,
-// because it keeps its own when its owner points it at another app, which must
-// not be handed what was given to the first.
-func SpaceOf(connection, installed string) Space {
-	if connection == installed {
-		return Space("module_" + installed)
+// ANY OTHER HAS ALL ITS NAMES IN IT, CONNECTION_BILLING__STRIPE__… or, for a product,
+// PRODUCT_ADS__GOOGLE__GOOGLE_ADS__…, because it keeps its own when its owner points it
+// at another app, which must not be handed what was given to the first.
+func (r Ref) Space(connection string) Space {
+	switch {
+	case r.Product != "":
+		return Space("product_" + connection + "__" + r.Installed + "__" + r.Product)
+	case connection == r.Installed:
+		return Space("module_" + r.Installed)
 	}
-	return Space("connection_" + connection + "__" + installed)
+	return Space("connection_" + connection + "__" + r.Installed)
 }
 
 // SecretName is the name a value is sealed under there: the company's, or an
@@ -41,10 +57,15 @@ func (s Space) SecretName(value, agent string) string {
 // the connection, whichever agent and value that is, and whatever module the
 // connection was to when it was sealed.
 func AgentSecret(connection, name string) bool {
-	value, ours := strings.CutPrefix(name, SpaceOf(connection, connection).SecretName("", ""))
-	if !ours {
-		value, ours = strings.CutPrefix(name, Space("connection_"+connection).SecretName("", ""))
-		_, value, _ = strings.Cut(value, "__") // the module's name
+	for i, space := range []string{"module_", "connection_", "product_"} {
+		value, ours := strings.CutPrefix(name, Space(space+connection).SecretName("", ""))
+		if !ours {
+			continue
+		}
+		for range i { // the module's name and the product's
+			_, value, _ = strings.Cut(value, "__")
+		}
+		return strings.Contains(value, "__")
 	}
-	return ours && strings.Contains(value, "__")
+	return false
 }

@@ -54,6 +54,7 @@ const NOTHING: ModuleAsks = {
   trips: [],
   spend: null,
   jobs: [],
+  products: [],
 };
 
 const ASKS: ModuleAsks = {
@@ -91,6 +92,19 @@ const ASKS: ModuleAsks = {
     note: "Stripe may pay out more on a Monday.",
   },
   jobs: ["code_host", "code_files"],
+  products: [
+    {
+      name: "stripe_tax",
+      title: "Stripe Tax",
+      summary: "What is owed where",
+      category: "payments",
+      asks: {
+        ...NOTHING,
+        hosts: ["tax.stripe.example.com"],
+        tools: [{ name: "find", about: "Look a rate up.", writes: false, asks: "", from: "" }],
+      },
+    },
+  ],
 };
 
 const digest = (c: string) => `sha256:${c.repeat(64)}`;
@@ -230,17 +244,27 @@ test("the store lists the engine's own and other people's, who made them named",
   expect(screen.getByRole("link", { name: "Stripe" })).toBeTruthy();
 });
 
-test("a search reads every word against the title, the summary, the maker and the category", () => {
+test("a search reads every word against the titles, the summaries, the maker and the categories", () => {
   const offers = [
     { key: "a", category: "payments", title: "Stripe", summary: "Invoices", publisher: "acme" },
     { key: "b", category: "chat", title: "Slack", summary: "Channels" },
+    {
+      key: "c",
+      category: "cloud",
+      title: "Google",
+      summary: "Projects",
+      products: [{ title: "Search Console", summary: "How pages rank", category: "analytics" }],
+    },
   ].map((o) => ({ ...o, href: "", mark: null }));
   const names = (words: string, category = "") => found(offers, words, category).map((o) => o.key);
-  expect(names("")).toEqual(["b", "a"]);
+  expect(names("")).toEqual(["b", "c", "a"]);
   expect(names("ACME invoices")).toEqual(["a"]);
   expect(names("payments")).toEqual(["a"]);
   expect(names("acme channels")).toEqual([]);
   expect(names("", "chat")).toEqual(["b"]);
+  // WHAT COMES WITH A MODULE is looked for by its own name, and in its own category.
+  expect(names("rank google")).toEqual(["c"]);
+  expect(names("console", "analytics")).toEqual(["c"]);
 });
 
 // SOMEBODY ELSE'S FILE never becomes part of the page, where its script would
@@ -301,6 +325,9 @@ test("an install says all it asks for, then writes the one entry", async () => {
     "within the two caps you set for each account",
     "Stripe may pay out more on a Monday.",
     "Answers for your company's code",
+    "Once you connect Stripe Tax",
+    "tax.stripe.example.com",
+    "Look a rate up.",
   ]) {
     expect(asked.textContent, words).toContain(words);
   }
@@ -352,6 +379,7 @@ test("an update asks only for what the installed version didn't", async () => {
           { name: "issues", label: "Issues" },
         ],
         jobs: ["code_host", "code_files"],
+        products: ASKS.products,
       },
       reworded: [{ of: "find", was: ["Find a customer."], now: ["Look a customer up."] }],
       stale: [],
@@ -371,6 +399,7 @@ test("an update asks only for what the installed version didn't", async () => {
   );
   expect(asked.textContent).toContain("files.stripe.com");
   expect(asked.textContent).not.toContain("api.stripe.com");
+  expect(asked.textContent).toContain("Once you connect Stripe TaxAlso talks to");
   fireEvent.click(within(asked).getByRole("button", { name: /Words that changed/ }));
   expect(asked.textContent).toContain("“Find a customer.”");
   expect(asked.textContent).toContain("“Look a customer up.”");

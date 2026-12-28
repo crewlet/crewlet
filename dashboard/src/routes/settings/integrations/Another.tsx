@@ -1,7 +1,8 @@
 /**
- * A second account at an app a module connects to: a connection of its own,
- * under a name a person gives it. It is asked for with the module it is to
- * until it is made, and read like any other from then on.
+ * A connection that has yet to be made: a second account at an app a module
+ * connects to, under a name a person gives it, or one of a module's products.
+ * It is asked for with what it is to until it is made, and read like any other
+ * from then on.
  */
 
 import { useRef, useState, type FormEvent } from "react";
@@ -17,14 +18,15 @@ import { useRest } from "~/lib/useRest.ts";
 import { pathSegment, rest, RestError } from "~/protocol/index.ts";
 import type { ConfigProblem } from "~/protocol/types.ts";
 import { SetupForm } from "../SetupForm.tsx";
+import type { ConnectionTo } from "./address.ts";
 import { appHeading } from "./catalogue.tsx";
 import { moduleEntries } from "./entries.ts";
 import type { Model } from "./model.ts";
 
-/** The empty form of a connection called `name` to `module`. */
-const formOf = async (name: string, module: string, signal?: AbortSignal) =>
+/** The empty form of a connection called `name`. */
+const formOf = async (name: string, to: ConnectionTo, signal?: AbortSignal) =>
   (await rest.get(
-    `/setup/integrations/${pathSegment(name)}?${new URLSearchParams({ module })}`,
+    `/setup/integrations/${pathSegment(name)}?${new URLSearchParams(to)}`,
     signal,
   )) as SetupToolState;
 
@@ -40,12 +42,12 @@ const pageOf = (name: string): string[] => ["company", "integrations", name];
 
 /** Asks for the new connection's name, and opens its form once the engine takes the name. */
 export function AnotherDialog({
-  module,
-  app,
+  to,
+  title,
   onClose,
 }: {
-  module: string;
-  app: string;
+  to: ConnectionTo;
+  title: string;
   onClose: () => void;
 }) {
   const nav = useNavigator();
@@ -58,8 +60,8 @@ export function AnotherDialog({
     if (!wanted) return;
     setAsking(true);
     try {
-      await formOf(wanted, module);
-      nav.to(pageOf(wanted), { module, edit: "settings" });
+      await formOf(wanted, to);
+      nav.to(pageOf(wanted), { ...to, edit: "settings" });
       onClose();
     } catch (err) {
       setError(refusedName(err));
@@ -70,7 +72,7 @@ export function AnotherDialog({
     <Modal
       open
       onClose={onClose}
-      title={`Connect another ${app}`}
+      title={title}
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>
@@ -102,7 +104,7 @@ export function AnotherDialog({
                 setError("");
                 setName(e.target.value);
               }}
-              placeholder={`${module}_2`}
+              placeholder={`${"module" in to ? to.module : to.product}_2`}
               autoComplete="off"
               spellCheck={false}
             />
@@ -116,11 +118,11 @@ export function AnotherDialog({
 /** The form of a connection nobody has made yet, at the address it will have. */
 export function NewConnection({
   name,
-  module,
+  to,
   model,
 }: {
   name: string;
-  module: string;
+  to: ConnectionTo;
   model: Model;
 }) {
   const nav = useNavigator();
@@ -129,8 +131,8 @@ export function NewConnection({
   const made = useRef(false);
   const asked = useRest(
     // NOT ASKED AGAIN ONCE IT IS MADE: the name is taken then, by this very one.
-    saved ? null : `${module} as ${name}`,
-    (signal) => formOf(name, module, signal),
+    saved ? null : `${name}: ${JSON.stringify(to)}`,
+    (signal) => formOf(name, to, signal),
   );
   if (saved) return <Skeleton variant="text" rows={6} label="Connecting" />;
   const state = asked.data;
@@ -152,18 +154,20 @@ export function NewConnection({
       <SetupForm
         sections={[{ name: entry!.name, tool: state }]}
         title={entry!.name}
-        ofModule={module}
+        to={to}
         // A KEY MADE FOR THE FORM MAKES NO CONNECTION, so it is not done yet.
         onKeyMade={() => asked.reload({ quiet: true })}
         onClose={() => {
-          if (!made.current) nav.replace(pageOf(module));
+          if (made.current) return;
+          if ("module" in to) nav.replace(pageOf(to.module));
+          else nav.replace(pageOf(to.base), { tab: "products" });
         }}
         onDone={() => {
           made.current = true;
           setSaved(true);
           model.watch();
           // WHAT IS LEFT AT ITS APP is on Settings, as after any module's save.
-          nav.replace(pageOf(name), { module, tab: "settings" });
+          nav.replace(pageOf(name), { ...to, tab: "settings" });
         }}
       />
     </>

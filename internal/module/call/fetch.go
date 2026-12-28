@@ -5,7 +5,9 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"hash"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -174,16 +176,13 @@ func (f *fetches) refuse(key fetchKey, no error, now time.Time) {
 	})
 }
 
-// drop forgets the credentials of a request a vendor refused, where they are still
-// held.
-func (f *fetches) drop(refused map[string]fetch) {
+// drop forgets the credential of a request a vendor refused, where it is still held.
+func (f *fetches) drop(refused fetch) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	for _, r := range refused {
-		if h, ok := f.held[r.key]; ok && h.credential.Text == r.text {
-			h.credential = Credential{}
-			f.held[r.key] = h
-		}
+	if h, ok := f.held[refused.key]; ok && h.credential.Text == refused.text {
+		h.credential = Credential{}
+		f.held[refused.key] = h
 	}
 }
 
@@ -359,10 +358,21 @@ func (c *Caller) basis(ctx context.Context, to For, place string, r *module.Requ
 // asked for with. So one that is renewed leaves alone what was fetched with the last.
 func (c *Caller) digest(places []string, values module.Values, absent func(place string) error) ([sha256.Size]byte, error) {
 	h := sha256.New()
+	err := c.tell(h, places, values, absent)
+	return [sha256.Size]byte(h.Sum(nil)), err
+}
+
+// tell writes to h what [Caller.digest] is of.
+func (c *Caller) tell(h hash.Hash, places []string, values module.Values, absent func(place string) error) error {
 	seen := map[string]bool{}
+	var base []string
 	var add func(places []string) error
 	add = func(places []string) error {
 		for _, named := range places {
+			if name, ofBase := strings.CutPrefix(named, "base."); ofBase {
+				base = append(base, "company."+name)
+				continue
+			}
 			i, place, _ := c.def.Issued(named)
 			if seen[place] {
 				continue
@@ -385,8 +395,14 @@ func (c *Caller) digest(places []string, values module.Values, absent func(place
 		}
 		return nil
 	}
-	err := add(places)
-	return [sha256.Size]byte(h.Sum(nil)), err
+	if err := add(places); err != nil || len(base) == 0 {
+		return err
+	}
+	// What the base fetches is told apart by what it is asked for with, as its own is.
+	fmt.Fprintln(h, "base")
+	here := func(place string) string { return "base." + strings.TrimPrefix(place, "company.") }
+	return c.base.tell(h, base, func(place string) (any, bool, error) { return values(here(place)) },
+		func(place string) error { return absent(here(place)) })
 }
 
 // filledWith is every place that something with places of its own, which goes

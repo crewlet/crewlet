@@ -66,10 +66,25 @@ type Member struct {
 	// the vendor from one made here.
 	Applied *Access `json:"applied,omitempty"`
 
+	// Beside is where else among the module's products the agent is, or still has an
+	// account the engine keeps.
+	Beside []Beside `json:"beside,omitempty"`
+
 	// Tried is when a create went out that nobody knows the end of. The program
 	// then looks for an account with the mark it puts on its own. Nothing is taken
 	// for the agent's by its name alone.
 	Tried time.Time `json:"tried,omitzero"`
+}
+
+// Beside is another product of the module's, or the module itself, that rests on the same
+// connection as the one that is asked about, or is that.
+//
+// THEY MAY SHARE ONE ACCOUNT of an agent's at the vendor: the first that is turned on makes
+// it and the others find it. So it is turned off only where the agent is on at none of
+// them, and deleted only where there are none.
+type Beside struct {
+	Name string `json:"name"` // the product's, or the module's own
+	On   bool   `json:"on"`
 }
 
 // The bounds of what an answer says of an account, which its record has to hold.

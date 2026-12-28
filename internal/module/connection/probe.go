@@ -94,10 +94,12 @@ func (c *Connection) signsInAs(agent string, value func(string) string, read Loo
 		return ""
 	}
 	company := map[string]bool{}
-	for _, s := range c.Module.Company.Settings {
-		if v, ok := c.stored(read, "", "company."+s.Name); ok && s.Kind == module.SettingSecret {
-			text, _ := v.(string)
-			company[text] = true
+	for at := c; at != nil; at = at.Base {
+		for _, s := range at.Module.Company.Settings {
+			if v, ok := at.stored(read, "", "company."+s.Name); ok && s.Kind == module.SettingSecret {
+				text, _ := v.(string)
+				company[text] = true
+			}
 		}
 	}
 	companys := true
@@ -148,7 +150,7 @@ func (c *Connection) try(ctx context.Context, agent string, value func(string) s
 		}
 	}
 	typedIn := c.typedOver(half, value, read)
-	sender, err := call.New(call.Options{Definition: c.Module, Connection: c.Name, Stored: typedIn})
+	sender, err := c.caller(read, typedIn)
 	if err != nil {
 		return setup.Verdict{}, err
 	}
@@ -193,6 +195,8 @@ func (c *Connection) verdict(half string, err error) (setup.Verdict, error) {
 	if missing, ok := errors.AsType[*module.Missing](err); ok {
 		setting, keep := c.Module.Find(missing.Place)
 		switch {
+		case missing.OfBase():
+			return setup.Verdict{}, setup.Unusable("Finish the company's own setup of " + c.Base.Module.Title + " first.")
 		case !strings.HasPrefix(missing.Place, half):
 			return setup.Verdict{}, setup.Unusable("Finish the company's own setup of " + app + " first.")
 		case setting != nil:
@@ -205,6 +209,9 @@ func (c *Connection) verdict(half string, err error) (setup.Verdict, error) {
 	no, ok := errors.AsType[*call.Error](err)
 	if !ok {
 		return setup.Verdict{}, err
+	}
+	if no.OfBase {
+		return setup.Verdict{}, setup.Unusable("Crewlet can't sign in to " + c.Base.Module.Title + " just now. Test its setup first.")
 	}
 	said := setup.SaidBy(app, no.Says)
 	if no.Status == 0 && (no.Outcome == module.Down || no.Outcome == module.Wrong) {

@@ -324,14 +324,22 @@ type Question struct {
 	Now   time.Time `json:"now"`
 	Until time.Time `json:"until"`
 
-	Module     Module `json:"module"`
+	Module Module `json:"module"`
+
+	// Product is which of the module's products the question is of, and left out where it
+	// is of the module itself.
+	Product string `json:"product,omitempty"`
+
 	Connection string `json:"connection"`
 
 	// Company is what the company answered, and what is kept for it.
 	Company Values `json:"company"`
 
-	// with stands for all of Company as it is, each secret by its own text, and for
-	// nothing outside of this process.
+	// Base is the same of the connection that a product's rests on.
+	Base Values `json:"base,omitempty"`
+
+	// with stands for all of Company and Base as they are, each secret by its own text,
+	// and for nothing outside of this process.
 	with uint64
 }
 
@@ -364,14 +372,20 @@ type Values map[string]any
 func (a *Asker) question(ctx context.Context, do Do, within time.Duration) (Question, error) {
 	var with maphash.Hash
 	with.SetSeed(a.seed)
-	company, err := a.values(ctx, "", &with)
+	d := a.Definition
+	out := Question{Do: do, Module: Module{Name: d.Module().Name, Version: d.Version}, Connection: a.Connection}
+	var err error
+	if out.Company, err = a.values(ctx, "company.", &d.Company, "", &with); err == nil && d.Base != nil {
+		out.Product = d.Name
+		out.Base, err = a.values(ctx, "base.", &d.Base.Company, "", &with)
+	}
 	now := a.now().UTC()
 	until := now.Add(within)
 	if ends, bounded := ctx.Deadline(); bounded && ends.Before(until) {
 		until = ends.UTC()
 	}
-	return Question{Do: do, Now: now, Until: until, Module: Module{Name: a.Definition.Name, Version: a.Definition.Version},
-		Connection: a.Connection, Company: company, with: with.Sum64()}, err
+	out.Now, out.Until, out.with = now, until, with.Sum64()
+	return out, err
 }
 
 // agent is what a question says of the agent with this handle.
@@ -380,9 +394,12 @@ func (a *Asker) agent(ctx context.Context, handle string) (Agent, error) {
 	if err != nil {
 		return Agent{}, err
 	}
-	settings, err := a.values(ctx, handle, io.Discard)
 	called, _ := name.(string)
-	return Agent{Handle: handle, Name: called, Short: module.Short(handle), Settings: settings}, err
+	out := Agent{Handle: handle, Name: called, Short: module.Short(handle), Settings: Values{}}
+	if of := a.Definition.Agent; of != nil {
+		out.Settings, err = a.values(ctx, "agent.", &of.Party, handle, io.Discard)
+	}
+	return out, err
 }
 
 // looks is what a run may do that looks at something for the engine: with the company's
@@ -412,23 +429,22 @@ func (a *Asker) looks(ctx context.Context, within time.Duration) (may allowed, a
 	return may, as, all, nil
 }
 
-// values are agent's, or the company's where none is named. whole is written each of
-// them as it is, a secret's own text too.
-func (a *Asker) values(ctx context.Context, agent string, whole io.Writer) (Values, error) {
-	party, half := &a.Definition.Company, "company."
-	if agent != "" {
-		if a.Definition.Agent == nil {
-			return Values{}, nil
-		}
-		party, half = &a.Definition.Agent.Party, "agent."
-	}
+// value is what a place holds as the definition reads it ([module.Definition.Value]): agent's,
+// or the company's where none is named.
+func (a *Asker) value(ctx context.Context, agent, place string) (any, bool, error) {
+	return a.Definition.Value(place, func(place string) (any, bool, error) { return a.Stored(ctx, agent, place) })
+}
+
+// values are those of party, whose places begin with half: agent's, or the company's where
+// none is named. whole is written each of them as it is, a secret's own text too.
+func (a *Asker) values(ctx context.Context, half string, party *module.Party, agent string, whole io.Writer) (Values, error) {
 	out := Values{}
 	put := func(name string, secret bool) error {
-		v, ok, err := a.Definition.Value(half+name, func(place string) (any, bool, error) { return a.Stored(ctx, agent, place) })
+		v, ok, err := a.value(ctx, agent, half+name)
 		if err != nil || !ok || v == nil {
 			return err
 		}
-		fmt.Fprintf(whole, "%s=%#v\n", name, v)
+		fmt.Fprintf(whole, "%s%s=%#v\n", half, name, v)
 		if secret {
 			v = true
 		}
@@ -494,6 +510,11 @@ func (a *Asker) known(ctx context.Context, agents []string) (*redact.Known, erro
 	}
 	if err := add("", "company.", &a.Definition.Company); err != nil {
 		return nil, err
+	}
+	if base := a.Definition.Base; base != nil {
+		if err := add("", "base.", &base.Company); err != nil {
+			return nil, err
+		}
 	}
 	if of := a.Definition.Agent; of != nil {
 		for _, agent := range agents {

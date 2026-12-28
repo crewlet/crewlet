@@ -143,11 +143,11 @@ func TestALateNoLeavesTheNextCredentialAlone(t *testing.T) {
 	key := fetchKey{agent: "ada", place: "agent.access"}
 	now := time.Now()
 	f.put(key, Credential{Text: "new", From: now, Ends: now.Add(time.Hour)})
-	f.drop(map[string]fetch{key.place: {key: key, text: "old"}})
+	f.drop(fetch{key: key, text: "old"})
 	if held, ok, err := f.get(key, now, use{needs: aRequest}); !ok || held.Text != "new" || err != nil {
 		t.Errorf("a no for the last credential left %+v, %t, %v", held, ok, err)
 	}
-	f.drop(map[string]fetch{key.place: {key: key, text: "new"}})
+	f.drop(fetch{key: key, text: "new"})
 	if held, ok, err := f.get(key, now, use{needs: aRequest}); ok {
 		t.Errorf("the credential refused is still held: %+v, %v", held, err)
 	}

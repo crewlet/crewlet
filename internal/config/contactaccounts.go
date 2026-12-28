@@ -21,8 +21,7 @@ func (c *Company) peopleApps() map[string]org.PeopleApp {
 		if !read || d.People == nil {
 			continue
 		}
-		installed := c.Integrations.Connections[name].moduleOf(name)
-		apps[name] = org.PeopleApp{Title: module.ConnectionName(d.Title, installed, name),
+		apps[name] = org.PeopleApp{Title: module.ConnectionName(d.Title, c.ConnectionOf(name), name),
 			IgnoreCase: d.People.IgnoreCase, Mention: d.People.MentionAround()}
 	}
 	return apps

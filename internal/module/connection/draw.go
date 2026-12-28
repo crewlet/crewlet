@@ -6,7 +6,6 @@ import (
 	"fmt"
 
 	"github.com/crewlet/crewlet/internal/module"
-	"github.com/crewlet/crewlet/internal/module/call"
 	"github.com/crewlet/crewlet/internal/module/host"
 	"github.com/crewlet/crewlet/internal/setup"
 )
@@ -31,7 +30,7 @@ func (c *Connection) Draw(ctx context.Context, field string, value func(string) 
 		return nil, setup.Unusable("Open the form again, so that Crewlet makes the key this text carries.")
 	}
 	typed := c.typedOver("company.", value, read)
-	sender, err := call.New(call.Options{Definition: c.Module, Connection: c.Name, Stored: typed})
+	sender, err := c.caller(read, typed)
 	if err != nil {
 		return nil, err
 	}

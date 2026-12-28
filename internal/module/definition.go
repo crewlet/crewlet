@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,11 +15,11 @@ import (
 // Format is the version of the format this build reads.
 const Format = 1
 
-// ConnectionName is what people read for a connection to the module installed as
-// installed, whose title is title: that alone, with the connection's own name
-// beside it where its owner gave it another, as for a second account at one app.
-func ConnectionName(title, installed, connection string) string {
-	if connection == installed {
+// ConnectionName is what people read for a connection to of, whose title is title:
+// that alone, with the connection's own name beside it where its owner gave it another,
+// as for a second account at one app.
+func ConnectionName(title string, of Ref, connection string) string {
+	if connection == of.Own() {
 		return title
 	}
 	return title + " (" + connection + ")"
@@ -67,6 +68,11 @@ type Definition struct {
 
 	// Program is nil for a module that is its definition alone.
 	Program *Program
+
+	// Products are what the module connects beside its own, each a definition with a
+	// connection of its own, and Base is the module's for one of them, nil for itself.
+	Products []*Definition
+	Base     *Definition
 }
 
 // Category is where the Integrations page lists a module.
@@ -114,7 +120,10 @@ const (
 
 // Parse reads a definition. It refuses one with anything wrong in it, with an
 // [Invalid] that names every problem.
-func Parse(file []byte) (*Definition, error) {
+func Parse(file []byte) (*Definition, error) { return ParseAll(file, nil) }
+
+// open is file as YAML, for one reader to read.
+func open(file []byte) (*reader, error) {
 	if len(file) > maxFile {
 		return nil, whole("is %d KB, and %d KB is the most", len(file)>>10, maxFile>>10)
 	}
@@ -137,18 +146,27 @@ func Parse(file []byte) (*Definition, error) {
 	if line := aliased(root.node); line > 0 {
 		return nil, &Invalid{Problems: []Problem{{Line: line, Message: "anchors and aliases are not read: write the value where it stands"}}}
 	}
-	d := root.definition()
-	r.settle(d)
-	if len(r.problems) > 0 {
+	return r, nil
+}
+
+// refusal is everything the readers found wrong, each file's in its own order, and nil
+// for nothing.
+func refusal(all []*reader) error {
+	var out []Problem
+	for _, r := range all {
 		slices.SortStableFunc(r.problems, func(a, b Problem) int { return a.Line - b.Line })
-		return nil, &Invalid{Problems: r.problems}
+		out = append(out, r.problems...)
 	}
-	return d, nil
+	if len(out) == 0 {
+		return nil
+	}
+	return &Invalid{Problems: out}
 }
 
 func (a at) definition() *Definition {
 	d := &Definition{}
-	a.object(keys{
+	known := a.parts(d)
+	maps.Copy(known, keys{
 		"format": func(v at) {
 			s, ok := v.scalar()
 			switch n, err := strconv.Atoi(s); {
@@ -169,6 +187,15 @@ func (a at) definition() *Definition {
 				v.fail("must be three numbers such as 1.4.0")
 			}
 		},
+		"products": func(v at) { v.productNames() },
+	})
+	a.object(known, "format", "name", "version", "title", "summary", "category")
+	return d
+}
+
+// parts are the keys of d that a module's file and a product's both have.
+func (a at) parts(d *Definition) keys {
+	return keys{
 		"title": func(v at) {
 			// EVERY STEP AT THE VENDOR IS PLACED BY THIS TITLE, so it can't be the
 			// name of the place that every step in Crewlet names.
@@ -207,8 +234,7 @@ func (a at) definition() *Definition {
 		},
 		"jobs":  func(v at) { d.Jobs = v.jobs() },
 		"spend": func(v at) { d.Spend = v.spend() },
-	}, "format", "name", "version", "title", "summary", "category")
-	return d
+	}
 }
 
 func whole(format string, args ...any) error {

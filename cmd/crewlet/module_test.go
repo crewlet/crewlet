@@ -81,7 +81,9 @@ func offeredTracker() modulesapi.Offer {
 		Tools: []moduleasks.Tool{{Name: "comment", About: "Comment on an issue.", Writes: true}, {Name: "find", About: "Search."},
 			{Name: "drop", About: "Delete a space.", Writes: true, Asks: moduleasks.AsksEach, From: "Admin"}},
 		Checks: []moduleasks.Check{{Name: "issue_state", About: "The state of an issue."}},
-		Atlas:  []moduleasks.AtlasPart{{Name: "sites", Label: "Sites", As: "acme"}}, Owns: []string{"domain"}}
+		Atlas:  []moduleasks.AtlasPart{{Name: "sites", Label: "Sites", As: "acme"}}, Owns: []string{"domain"},
+		Products: []moduleasks.Product{{Name: "tracker_forms", Title: "Acme Forms", Asks: moduleasks.Asks{Hosts: []string{"forms.example.com"},
+			Tools: []moduleasks.Tool{{Name: "find", About: "Search the forms."}}}}}}
 	return modulesapi.Offer{New: a, Module: modulesapi.Module{Name: "tracker", Title: "Acme Tracker", Summary: "Tracks.",
 		Version: "1.4.0", Source: "ghcr.io/acme/tracker", Digest: trackerDigest, Asks: a}}
 }
@@ -104,6 +106,7 @@ func TestAModuleIsInstalledOnlyOnAYes(t *testing.T) {
 			"the company's own", "domain", "Answer the comment.",
 			"Runs a program of its own on your nodes", "Makes an account for each agent", "Ends what an agent signs in with",
 			"Sends you there to approve", "Install at Acme", "Gives you something to run there\n  Setup script\n  It runs with your own rights there.", "Answers for the company's code", trackerDigest, "Lets agents ask to spend money\n  An administrator allows each call that does, within the two caps you set",
+			"\nOnce you connect Acme Forms (tracker_forms)\n\nSends requests to\n  forms.example.com\n\nLets agents read with\n  find: Search the forms.\n",
 			"Asks each of your people for\n  Tracker user ID\n  Agents name them there as @[{id}]\n", "Install Acme Tracker as tracker?"} {
 			if !strings.Contains(out, want) {
 				t.Errorf("it never shows %q:\n%s", want, out)
