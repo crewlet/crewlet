@@ -100,7 +100,9 @@ type emailRelayTook struct {
 // again in an hour, or as soon as it takes no email.
 func (e *Engine) testEmailRelay(ctx context.Context, c *Company, a mailout.Account) coord.MailTest {
 	if len(e.emailOutside().cards()) == 0 {
-		e.greetWitnesses(ctx, c) // or nobody knows this server's address, which the entries need all the same
+		// OR NOBODY KNOWS THIS SERVER'S ADDRESS, which the entries need all the same. One that makes no
+		// containers would ask for it once in two hours, and lose it in between.
+		e.greetWitnesses(ctx, c)
 	}
 	relay, p, domain := e.emailRelay(), &e.email.port, c.Config.Email.Domain
 	yes := coord.MailTest{Answer: coord.MailYes, Said: "Your relay, " + a.Host + ", takes the login, and email from " + domain + "."}
@@ -131,8 +133,8 @@ func (e *Engine) testEmailRelay(ctx context.Context, c *Company, a mailout.Accou
 // relayFaults is what is wrong with a relay and what to do about it, for whoever has the company's
 // settings. {said} is the relay's no in numbers, where it said one.
 var relayFaults = map[smtptalk.Why]string{
-	smtptalk.WhyAccount: "The user name or the password of `email.relay` is empty, or has a sign in it that no login can carry, " +
-		"so nothing can be sent.",
+	smtptalk.WhyAccount: "The user name or the password of `email.relay` is empty, or has a character in it that no login can " +
+		"carry, so nothing can be sent. Write both again, as the relay's own pages give them.",
 	smtptalk.WhyNoHost: "The DNS knows no {relay}, so nothing can be sent. Put the name that the relay's own pages give into " +
 		"`email.relay.host`.",
 	smtptalk.WhyAway: "Your relay, {relay}, doesn't answer at port {port}, so nothing can be sent. Crewlet asks again every " +
@@ -168,6 +170,9 @@ var relayFaults = map[smtptalk.Why]string{
 	smtptalk.WhySender: "Your relay, {relay}, takes the login, and no email from {domain}{said}. Most want a proof first that the " +
 		"domain is yours, all of it and not one address: their own pages call that verifying a domain. An account that has " +
 		"sent all that it may for now can hear the same.",
+	smtptalk.WhyNoEmail: "Your relay, {relay}, takes the login and email from {domain}, and then no email all the same{said}, so nothing " +
+		"is sent for now. Mostly the account has sent all that it may within a day, or the relay has shut it. Its own pages say " +
+		"which. Crewlet tries again every ten minutes.",
 }
 
 // relayFault is what no says of c's relay, in the words for it. NOTHING THAT THE RELAY WROTE is in

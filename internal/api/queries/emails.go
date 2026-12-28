@@ -97,7 +97,7 @@ type EmailParty struct {
 	Address string    `json:"address,omitempty" untrusted:"name"`
 	// Name is what they call themselves, which nothing proves.
 	Name string `json:"name,omitempty" untrusted:"name"`
-	// Seat is the person's seat, or the name of the system.
+	// Seat is the person's seat, the name of the system, or the domain of the site.
 	Seat string `json:"seat,omitempty"`
 	// Proof is what proves the address.
 	Proof string `json:"proof,omitempty"`
@@ -431,7 +431,9 @@ var saidIn = map[string]string{
 	string(email.WordAttack): "The checks took it for an attack on the agent.",
 
 	book.ReasonCopy:     "Another agent that it was written to answers it.",
-	book.ReasonSystem:   "It came from a system, which gets no answer.",
+	book.ReasonSystem:   "It came from a system or a site, which gets no answer.",
+	book.ReasonTaken:    "Its agent took it while it signed up at the site.",
+	book.ReasonUnlisted: "It came from a system or a site that the company had taken off its list, or whose agent had left, before any agent was told of it.",
 	book.ReasonNoAnswer: "Its agent said that it needs no answer.",
 	book.ReasonSentence: "No answer came within a day, so its writer got Crewlet's own sentence that there is none.",
 }
@@ -446,6 +448,7 @@ var saidOut = map[string]string{
 	book.ReasonDomain:       "It was written from a mail domain that the agents have no longer.",
 	book.ReasonUnfit:        "Crewlet can't send it as it is written.",
 	book.ReasonLeft:         "It was for a colleague who has left the company since, or has another address.",
+	book.ReasonUnread:       "For a day no mail server of the company's could read what it says, or what it answers.",
 	book.ReasonGone:         "There is no such address.",
 	book.ReasonFull:         "It came back: the inbox of its receiver is full.",
 	book.ReasonSpam:         "It came back: a mail server took it for spam, or has another rule against it.",

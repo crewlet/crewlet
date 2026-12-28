@@ -45,8 +45,8 @@ type Why string
 
 // What keeps one from it, in the order of the talk.
 const (
-	// WhyAccount is an [Account] that can't be said: it lacks a name or the password, or has a sign
-	// in it that no login can carry.
+	// WhyAccount is an [Account] that can't be said: it lacks a name or the password, or has a
+	// character in it that no login can carry.
 	WhyAccount Why = "account"
 	// WhyNoHost is that there is no server of that name, which whoever dials it finds.
 	WhyNoHost Why = "no_such_host"
@@ -76,11 +76,14 @@ const (
 	WhyLoginLater Why = "login_later"
 	// WhySender is that it took the login and wants no email from an address of the company's.
 	WhySender Why = "sender"
+	// WhyNoEmail is that it took the login and an email's addresses, and then no email: mostly the
+	// account has sent all that it may for now. Only an email finds that, and [Offer] sends none.
+	WhyNoEmail Why = "no_email"
 )
 
 // Whys is every [Why].
 var Whys = []Why{WhyAccount, WhyNoHost, WhyAway, WhyLater, WhyUnwelcome, WhyClear, WhyHandshake, WhyName, WhyAuthority,
-	WhyTime, WhyCertificate, WhyNoPassword, WhyLogin, WhyLoginLater, WhySender}
+	WhyTime, WhyCertificate, WhyNoPassword, WhyLogin, WhyLoginLater, WhySender, WhyNoEmail}
 
 // Valid reports one of [Whys].
 func (w Why) Valid() bool { return slices.Contains(Whys, w) }
@@ -141,7 +144,9 @@ func LogIn(ctx context.Context, conn net.Conn, called string, account Account) (
 		wire.close()
 		return nil, c.noLogin(why)
 	}
-	_ = conn.SetDeadline(time.Time{}) // whoever has it from now on sets their own
+	// THE TIME FOR THE LOGIN IS OVER WITH IT, or it would cut off an email that takes longer, which
+	// then counts as one that may have arrived.
+	_ = conn.SetDeadline(time.Time{})
 	return wire.conn, nil
 }
 
@@ -265,11 +270,11 @@ func (c *client) authenticate(account Account) Why {
 //
 // THE RECEIVER IS NAMED TOO, since many say only there what they have against the sender or the
 // login, as Postfix does. What such a server has against its own customer's address for the
-// moment is no word about that.
+// moment is no word about that, and neither is that nobody has that address.
 func Offer(ctx context.Context, conn net.Conn, called string, from, to mailtext.Address) error {
 	said, err := visit(ctx, conn, called, func(c *client) error {
 		if c.ask(StepMail, "MAIL FROM:<"+from.String()+">", 2, commandTime) &&
-			(c.ask(StepRcpt, "RCPT TO:<"+to.String()+">", 2, commandTime) || c.result.Code/100 == 4) {
+			(c.ask(StepRcpt, "RCPT TO:<"+to.String()+">", 2, commandTime) || c.result.Code/100 == 4 || c.result.NoSuchAddress()) {
 			c.result.Outcome = Greeted
 		}
 		return nil

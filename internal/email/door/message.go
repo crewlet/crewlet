@@ -83,7 +83,7 @@ func ofItsDay(a *email.Arrival) {
 
 // refuse is v, and keeps a line of the email where v is a no. The no is the rule's, and
 // stands whether or not that line could be kept. A listed system or site hears none, since
-// nobody reads it there: the book holds its email instead, and the company is told.
+// nobody reads it there: the book holds its email instead, all of it, and the company is told.
 func (d *Door) refuse(ctx context.Context, a email.Arrival, v verdict) verdict {
 	if !v.isNo() {
 		return v
@@ -140,6 +140,7 @@ func (t *Talk) message(ctx context.Context, text io.Reader) verdict {
 	}
 	switch {
 	case coming.end != nil && coming.end != io.EOF: //nolint:errorlint // an error with one in it is no end (smtptalk.Door)
+		t.cutShort(ctx)
 		return verdict{Outcome: Unfinished}
 	case err == nil && (coming.end == nil || len(t.to) == 0):
 		err = errors.New("a message came that has no end, or no recipient")
@@ -161,6 +162,21 @@ func (t *Talk) message(ctx context.Context, text io.Reader) verdict {
 		return t.notice(ctx, file)
 	}
 	return t.letter(ctx, file, place)
+}
+
+// cutShort leaves a line about a text to a private address that ended before it was whole, once a
+// minute for each. SMTP refuses some for good by itself, which nobody at a system or a site reads,
+// and which of them it was only the other side is told ([smtptalk.Door]).
+func (t *Talk) cutShort(ctx context.Context) {
+	if len(t.to) == 0 || !t.to[0].target.Private() {
+		return
+	}
+	to := t.to[0].target
+	if t.door.lines.Take("cut short "+to.Agent+" "+to.System+" "+to.Site, "", 1) == nil {
+		log.WarnContext(ctx, "email_cut_short", "system", to.System, "site", to.Site, "agent", to.Agent,
+			"detail", "it is not in the book. Where the connection broke it is brought again. One that is too large, that begins "+
+				"with a space or a tab, or that has a bare CR, a bare LF or a NUL in it was refused for good")
+	}
 }
 
 // notice is what becomes of a message to a return address: the notice that an email of the
@@ -223,6 +239,10 @@ func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict 
 	if to.Private() && !isProgram {
 		return verdict{Outcome: Dropped}
 	}
+	// Before the rules are asked, since the book keeps what they stop of a program too.
+	if a.Original, a.Size, err = whole(file); err != nil {
+		return d.failed(ctx, LaterServer, err)
+	}
 
 	// Is it one that somebody wrote to be read?
 	if unread.stands() {
@@ -232,7 +252,8 @@ func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict 
 		return d.refuse(ctx, a, verdict{Outcome: o})
 	}
 	if !isProgram && isAutomatic(m.Header, t.from) {
-		a.Kind, a.Subject, a.Writer.Name = email.KindAutomatic, "", "" // no check reads its words
+		// No check reads its words, so nobody else does.
+		a.Kind, a.Subject, a.Writer.Name, a.Original, a.Size = email.KindAutomatic, "", "", nil, 0
 		return d.take(ctx, a, Automatic)
 	}
 	a.Facts = facts(proof, t.helo, m, own, isProgram)
@@ -246,9 +267,6 @@ func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict 
 		a.Date = time.Time{}
 	}
 	ofItsDay(&a)
-	if a.Original, a.Size, err = whole(file); err != nil {
-		return d.failed(ctx, LaterServer, err)
-	}
 
 	// What does the book say of it?
 	if a.With, err = d.asks.Checks.Ready(ctx); err != nil {
@@ -316,7 +334,7 @@ func roomFor(s email.Standing, isProgram bool) verdict {
 // meanwhile, or the sender has left, the book keeps the word alone, for when the email is
 // brought again.
 func (d *Door) take(ctx context.Context, a email.Arrival, as Outcome) verdict {
-	closed := d.open(ctx)
+	closed := d.stillOpen(ctx)
 	a.Gone = closed.stands() || ctx.Err() != nil
 	end, _ := ctx.Deadline()
 	standing, failed := d.enter(ctx, a, max(0, time.Until(end))+saveTime)

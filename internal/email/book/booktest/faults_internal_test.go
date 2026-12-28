@@ -139,11 +139,11 @@ func TestABookThatCantBeReadDecidesNothing(t *testing.T) {
 			return err
 		},
 		"claim a check": func(v book.View, l book.Limits) (err error) {
-			change, _, err = book.Claim(v, l, draft, "me")
+			change, _, err = book.Claim(v, l, w.message(draft), "me")
 			return err
 		},
 		"claim a try": func(v book.View, l book.Limits) (err error) {
-			change, _, err = book.Claim(v, l, ready, "me")
+			change, _, err = book.Claim(v, l, w.message(ready), "me")
 			return err
 		},
 		"ahead": func(v book.View, l book.Limits) (err error) {

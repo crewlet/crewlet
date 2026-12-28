@@ -61,6 +61,8 @@ const (
 	LaterPlace Outcome = "later_place"
 	LaterRoom  Outcome = "later_room"
 	LaterDNS   Outcome = "later_dns"
+	// LaterClosed is [Closed] for an email that was to begin, or to be taken.
+	LaterClosed Outcome = "later_closed"
 	// LaterWord is that the check gave no word, or none in time.
 	LaterWord Outcome = "later_word"
 	// LaterFault is a fault in this program, which ended the talk it happened in.
@@ -151,6 +153,7 @@ var words = []line{
 	{LaterRoom, 451, "4.7.0", "We take no more messages for the moment. Try again later."},
 	// The code is what RFC 7208 has for it (section 8.6).
 	{LaterDNS, 451, "4.4.3", "The DNS gave no full answer, so nobody can tell who wrote. Try again later."},
+	{LaterClosed, 421, "4.3.2", notNow},
 	{LaterWord, 451, "4.7.0", "Our automatic check of the message needs more time. Try again in a few minutes."},
 	{LaterFault, 421, "4.3.0", notNow},
 	{Unfinished, 451, "4.3.0", notNow},

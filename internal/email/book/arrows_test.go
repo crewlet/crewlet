@@ -15,8 +15,8 @@ var (
 	comesIn = map[email.State][]book.Verb{
 		email.StateRefused:  {book.VerbTake},                                               // a rule or both models
 		email.StateChecked:  {book.VerbTake},                                               // no room, no word, or nobody waits
-		email.StateAccepted: {book.VerbTake},                                               // the word "fine"
-		email.StateHeld:     {book.VerbTake},                                               // to postmaster, or from a system
+		email.StateAccepted: {book.VerbTake, book.VerbEnd},                                 // the word "fine", or its wake was let go
+		email.StateHeld:     {book.VerbTake, book.VerbEnd},                                 // to postmaster, from a system, or of one no longer listed
 		email.StateHanded:   {book.VerbEnd, book.VerbWrite},                                // its agent was woken, or answers
 		email.StateAnswered: {book.VerbClaim},                                              // the first try to deliver an answer
 		email.StateClosed:   {book.VerbTake, book.VerbEnd, book.VerbClaim, book.VerbClose}, // born so, the sentence, or none needed
@@ -96,9 +96,10 @@ func TestNothingChangesSidesOrPassesItsCheck(t *testing.T) {
 	}
 }
 
-// What is at rest stays there until it is deleted. Four exceptions: an agent that changes
+// What is at rest stays there until it is deleted. Five exceptions: an agent that changes
 // its mind and answers, what comes again and is judged again, a state whose agent is told of
-// it, and an email that a mail server took and sends back.
+// it, an email that the book hands over once, whose wake was let go, and one that a mail
+// server took and sends back.
 func TestWhatIsAtRestStaysThere(t *testing.T) {
 	t.Parallel()
 	for _, a := range book.Arrows() {
@@ -114,7 +115,7 @@ func TestWhatIsAtRestStaysThere(t *testing.T) {
 				t.Errorf("%q goes to %q by %q", a.From, a.To, a.By)
 			}
 		case email.StateClosed:
-			if a.By != book.VerbDelete && a.To != email.StateAnswered {
+			if a.By != book.VerbDelete && a.To != email.StateAnswered && (a.To != email.StateAccepted || a.By != book.VerbEnd) {
 				t.Errorf("%q goes to %q by %q", a.From, a.To, a.By)
 			}
 		case email.StateStopped, email.StateUndelivered, email.StateUnsure, email.StateDropped:

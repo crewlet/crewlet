@@ -957,8 +957,8 @@ func TestOnlyARefusalWaitingCanClearCarriesAHint(t *testing.T) {
 // facts about the whole fleet are not. Every node appends to the one stream, so
 // a full log and a broker's own refusal (a sealed stream, a store out of
 // resources) refuse every node's barrier; a log one member stores takes every
-// barrier through that member's write, so its stall holds every node; and a
-// capacity window holds every node. Each code is named, so a new code is a
+// barrier through that member's write, so its stall holds every node; and the
+// maintenance mode is a whole fleet's. Each code is named, so a new code is a
 // decision this table must make, and a newer build's code is final.
 func TestOnlyAFleetWideRefusalIsFinalForEveryNode(t *testing.T) {
 	t.Parallel()
@@ -1825,11 +1825,9 @@ func TestAPointReadNamedByReferenceIsProbedWhereItResolves(t *testing.T) {
 
 // A NODE THAT PUBLISHES NOTHING APPENDS NO BARRIER.
 //
-// A barrier is a record on the log, and a node in maintenance or seal mode
-// exists so the logs hold still while a capacity window measures them (a
-// seal-mode acknowledgement is evidence because nothing on that node writes).
-// So a linearizable read there is refused `maintenance`, which neither a wait
-// nor another node clears (every node is in the window), while every level
+// A barrier is a record on the log, and a node in maintenance mode writes
+// none. So a linearizable read there is refused `maintenance`, which neither a
+// wait nor another node clears (every node is in that mode), while every level
 // appending nothing is answered.
 // The reader cannot be built with a read index, nor without naming its mode.
 func TestANodeThatPublishesNothingAppendsNoBarrier(t *testing.T) {
@@ -1850,7 +1848,7 @@ func TestANodeThatPublishesNothingAppendsNoBarrier(t *testing.T) {
 			Waiter: &stubWaiter{at: healthy().Position},
 		}
 	}
-	for _, mode := range []statelog.MaintenanceMode{statelog.ModeMaintenance, statelog.ModeSeal} {
+	for _, mode := range []statelog.MaintenanceMode{statelog.ModeMaintenance} {
 		if _, err := statelog.NewReader(deps(mode, index)); err == nil {
 			t.Errorf("a reader in %s mode was built over a read index, which "+
 				"appends", mode)

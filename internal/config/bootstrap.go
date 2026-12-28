@@ -1315,6 +1315,9 @@ type Stream struct {
 	// a publish quorum-durable before it returns. It is the copies of every stream
 	// AND of every coordination bucket.
 	//
+	// WHAT A NEW FLEET'S STREAMS ARE MADE WITH, until somebody sets it for the
+	// whole fleet ([FleetSettings]).
+	//
 	// AT MOST [MaxStreamReplicas], and on an embedded cluster at most the members
 	// it names. On the default `nats` object store it is also the copies of the
 	// company's FILES, one more stream (ADR-0026); an `s3` bucket keeps whatever
@@ -1326,8 +1329,9 @@ type Stream struct {
 	//
 	// AT LEAST A QUARTER OF AN HOUR otherwise: the dead letters are kept by the
 	// same age, and the broker refuses a stream age shorter than
-	// [queue.DeadLetterWindow].
-	EventRetentionHours float64 `yaml:"event_retention_hours,omitempty" json:"event_retention_hours,omitempty" js:"min=0" desc:"Event stream retention; 0 takes the queue default, otherwise at least 0.25 (the dead letters' fifteen-minute duplicate window)."`
+	// [queue.DeadLetterWindow]. What a new fleet's streams are made with, until
+	// somebody sets it for the whole fleet ([FleetSettings]).
+	EventRetentionHours float64 `yaml:"event_retention_hours,omitempty" json:"event_retention_hours,omitempty" js:"min=0;max=87600" desc:"Event stream retention; 0 takes the queue default, otherwise at least 0.25 (the dead letters' fifteen-minute duplicate window)."`
 
 	// Debug turns on the EMBEDDED broker's own debug logging.
 	//
@@ -1589,6 +1593,20 @@ func (s Stream) SyncInterval() time.Duration {
 	return d
 }
 
+// SyncWindowCopies is how many copies of a stream a [Stream.Sync] window rests on:
+// with fewer, no majority has what this node's disk doesn't yet.
+const SyncWindowCopies = 3
+
+// RestsOnCopies is in how many copies each stream on this node has to be kept for
+// what its broker acknowledges to last: [SyncWindowCopies] where it declines the
+// fsync, and 0 where every write is on its disk before it is acknowledged.
+func (s Stream) RestsOnCopies() int {
+	if s.SyncAlways() {
+		return 0
+	}
+	return SyncWindowCopies
+}
+
 // StreamCluster is an embedded server's membership in a cluster.
 type StreamCluster struct {
 	// Name is the cluster every member shares.
@@ -1829,14 +1847,8 @@ func (s *Stream) validate(path Path) error {
 	if err := s.validateSync(path, external, s.Leaf.Joins()); err != nil {
 		p.wrap(err)
 	}
-	// AT LEAST THE DEAD LETTERS' DUPLICATE WINDOW: the broker refuses a stream
-	// whose window outlasts its age, in words naming neither field.
-	if s.EventRetentionHours < 0 || (s.EventRetentionHours > 0 && s.EventRetention() < queue.DeadLetterWindow) {
-		p.add(at(path, "event_retention_hours"), ErrOutOfRange,
-			"must be 0 (the queue default) or at least %v (%v): the dead letters are kept by "+
-				"this age, and a keep of one thing is collapsed for %v, which a stream's age "+
-				"must cover; got %v", queue.DeadLetterWindow.Hours(), queue.DeadLetterWindow,
-			queue.DeadLetterWindow, s.EventRetentionHours)
+	if why := eventRetentionProblem(s.EventRetentionHours); why != "" && s.EventRetentionHours != 0 {
+		p.add(at(path, "event_retention_hours"), ErrOutOfRange, "must be 0 (the queue default) or %s", why)
 	}
 	if s.Cluster.Port < 0 || s.Cluster.Port > 65535 {
 		p.add(at(path, "cluster.port"), ErrOutOfRange, "must be 0..65535, got %d", s.Cluster.Port)
@@ -1981,6 +1993,25 @@ func validateAdvertise(adv string) error {
 	}
 	return nil
 }
+
+// eventRetentionProblem is what events can be kept for, where that isn't so many hours, and "" where it is.
+//
+// AT LEAST THE DEAD LETTERS' DUPLICATE WINDOW: the broker refuses a stream whose window outlasts its age, in
+// words naming neither field.
+func eventRetentionProblem(hours float64) string {
+	switch least := queue.DeadLetterWindow; {
+	case hours < least.Hours():
+		return fmt.Sprintf("at least %v (%v): the dead letters are kept by this age, and a keep of one thing is "+
+			"collapsed for %v, which a stream's age must cover; got %v", least.Hours(), least, least, hours)
+	case hours > maxEventRetentionHours:
+		return fmt.Sprintf("at most %d, ten years; got %v", maxEventRetentionHours, hours)
+	}
+	return ""
+}
+
+// maxEventRetentionHours is ten years, past what any audit asks for. A longer age is a slip of the hand, and one of
+// three hundred years is past what a duration holds.
+const maxEventRetentionHours = 10 * 365 * 24
 
 // EventRetention is the retention window; zero means the queue's default.
 func (s *Stream) EventRetention() time.Duration {
@@ -2331,15 +2362,16 @@ func (s *Stream) validateSync(path Path, external, leaf bool) error {
 		return p.err()
 	}
 
-	// (3) BELOW THREE REPLICAS THERE IS NO QUORUM TO SPEND INSTEAD: declining the
-	// fsync relies on a majority holding the write, and a solo member's disk is
-	// the only copy, so the window is a straight loss.
-	if s.Replicas < 3 {
+	// (3) BELOW THREE COPIES THERE IS NO QUORUM TO SPEND INSTEAD: declining the
+	// fsync relies on a majority holding the write. Judged by what this file has
+	// new streams made with, since what those there are kept in, which the whole
+	// fleet says, only a node that runs can tell: the engine looks as it starts.
+	if s.Replicas < SyncWindowCopies {
 		p.add(at(path, "sync"), ErrConflict,
 			"declining the fsync trades this member's disk for a quorum, and "+
-				"replicas=%d has no quorum to trade for: the local disk is the "+
-				"only copy, so %q would be a window with nothing behind it",
-			max(s.Replicas, 1), s.Sync)
+				"stream.replicas: %d in this file is no quorum to trade for: write "+
+				"%d or more there too, or %q would be a window with nothing behind it",
+			max(s.Replicas, 1), SyncWindowCopies, s.Sync)
 	}
 
 	// (4) A SAME-HOST CLUSTER IS ONE FAILURE DOMAIN: peers on this host share its

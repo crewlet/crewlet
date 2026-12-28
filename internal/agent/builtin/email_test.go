@@ -56,9 +56,10 @@ type mails struct {
 	// before is what happens before a part of all this, by its name. An error is its answer.
 	before func(part string) error
 	came   int
-	ahead  time.Duration // of the book's clock, so that of two emails one is always the newer
-	behind bool          // whether this node has yet to hear of every email
-	lost   error         // what comes in the place of the word that an email was saved
+	ahead  time.Duration       // of the book's clock, so that of two emails one is always the newer
+	behind bool                // whether this node has yet to hear of every email
+	lost   error               // what comes in the place of the word that an email was saved
+	broken map[uuid.UUID]error // why what an email says can't be read
 }
 
 // emailDepsOver are the tools' dependencies over a book, in a company that has email.
@@ -205,6 +206,12 @@ func (m *mails) Body(ctx context.Context, id uuid.UUID) (email.Body, error) {
 	if err := m.begin("Body"); err != nil {
 		return email.Body{}, err
 	}
+	m.mu.Lock()
+	err := m.broken[id]
+	m.mu.Unlock()
+	if err != nil {
+		return email.Body{}, err
+	}
 	return m.Book.Body(ctx, id)
 }
 
@@ -295,6 +302,16 @@ func (m *mails) takes(a email.Arrival) email.Message {
 	return m.message(s.ID)
 }
 
+// breaks has nobody read what in says, because of err.
+func (m *mails) breaks(in email.Message, err error) {
+	m.set(func(m *mails) {
+		if m.broken == nil {
+			m.broken = map[uuid.UUID]error{}
+		}
+		m.broken[in.ID] = err
+	})
+}
+
 // comes is an email to agent-cto that the check let through, in the conversation of on where
 // there is one.
 func (m *mails) comes(who email.Who, text string, on ...email.Message) email.Message {
@@ -342,7 +359,7 @@ func (m *mails) checkSays(word email.Word, after time.Duration) {
 		}
 		due, err := m.Due(m.Context(), email.Ripe{States: []email.State{email.StateChecking}, Most: 1})
 		for _, e := range due {
-			if _, err = m.Claim(m.Context(), e.ID, "the check"); err == nil {
+			if _, err = m.Claim(m.Context(), e, "the check"); err == nil {
 				err = m.End(m.Context(), e.ID, "the check", email.Outcome{Word: word})
 			}
 		}
@@ -355,7 +372,7 @@ func (m *mails) checkSays(word email.Word, after time.Duration) {
 // leaves delivers an email that passed its check, or ends its delivery as o says.
 func (m *mails) leaves(id uuid.UUID, o email.Outcome) {
 	m.Helper()
-	_, err := m.Claim(m.Context(), id, "the delivery")
+	_, err := m.Claim(m.Context(), m.message(id), "the delivery")
 	m.must(err)
 	m.must(m.Ahead(m.Context(), id, "the delivery"))
 	m.must(m.End(m.Context(), id, "the delivery", o))

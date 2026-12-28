@@ -126,10 +126,31 @@ func TestOnlyAFailureIsAReturnedEmail(t *testing.T) {
 			}
 		})
 	}
-	encoded := base64.StdEncoding.EncodeToString([]byte(reportOn(to, "Action: failed", "Status: 5.1.1")))
-	m := mailread.Read(notice("message/global-delivery-status\r\nContent-Transfer-Encoding: base64", encoded))
-	if m.Notice == nil || *m.Notice != (mailread.Notice{Why: mailtext.NoSuchAddress, To: nobody}) {
-		t.Errorf("one that was sent encoded says %+v", m.Notice)
+}
+
+// A REPORT SAYS THE SAME HOWEVER IT WAS SENT. In base64 its lines may end with a line feed alone, and
+// read as one line it would be a failure without a reason, also where the server still tries.
+//
+// Mutation: go by CRLF alone.
+func TestAReportSaysTheSameHoweverItWasSent(t *testing.T) {
+	t.Parallel()
+	const to = "Final-Recipient: rfc822; nobody@example.org"
+	full := &mailread.Notice{Why: mailtext.InboxFull, To: address(t, "nobody@example.org")}
+	for said, want := range map[string]*mailread.Notice{
+		reportOn(to, "Action: delayed", "Status: 4.4.1"): nil,
+		reportOn(to, "Action: failed", "Status: 5.2.2"):  full,
+	} {
+		for sent, report := range map[string]string{
+			"7bit":                     said,
+			"quoted-printable":         strings.ReplaceAll(said, "o", "=6F"),
+			"base64":                   base64.StdEncoding.EncodeToString([]byte(said)),
+			"base64\r\nX-Lines: by LF": base64.StdEncoding.EncodeToString([]byte(strings.ReplaceAll(said, "\r\n", "\n"))),
+		} {
+			m := mailread.Read(notice("message/global-delivery-status\r\nContent-Transfer-Encoding: "+sent, report))
+			if err := m.Validate(); err != nil || (m.Notice == nil) != (want == nil) || want != nil && *m.Notice != *want {
+				t.Errorf("as %q %q says %+v (%v), want %+v", sent, said, m.Notice, err, want)
+			}
+		}
 	}
 }
 

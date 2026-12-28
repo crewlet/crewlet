@@ -395,23 +395,7 @@ func writeLeast(b *strings.Builder) {
 // leastHolding is the least memory, to the mebibyte, that holds n's lines at
 // their floors, serving no Gitlet.
 func leastHolding(n nodebudget.Node) int64 {
-	return leastMemory(func(memory int64) bool { return n.Of(memory, 0).Kept() <= memory })
-}
-
-// leastMemory is the least memory, to the mebibyte, that is enough.
-func leastMemory(enough func(int64) bool) int64 {
-	lo, hi := int64(0), int64(1)
-	for !enough(hi * mebi) {
-		lo, hi = hi, 2*hi
-	}
-	for hi-lo > 1 {
-		if mid := lo + (hi-lo)/2; enough(mid * mebi) {
-			hi = mid
-		} else {
-			lo = mid
-		}
-	}
-	return hi * mebi
+	return nodebudget.LeastMemory(func(memory int64) bool { return n.Of(memory, 0).Kept() <= memory })
 }
 
 // writeMailServers is the least memory with which a node takes its agents' email, alone and
@@ -431,10 +415,12 @@ func writeMailServers(b *strings.Builder) {
 				runs: []config.HostRun{{Harness: "claude-code", Cell: config.PlacementContainer}}}},
 	} {
 		fmt.Fprintf(b, "| %s |", row.says)
-		for _, slots := range []int64{1, 2, 4} {
-			n := row.budget()
-			n.Email = mailserver.Memory() + 2*slots*oneTurn("claude-code")
-			fmt.Fprintf(b, " %s |", mib(leastMemory(n.Holds)))
+		for _, slots := range []int{1, 2, 4} {
+			n, checks := row.budget(), config.LLMProvider{Harness: config.HarnessClaudeCode, MaxConcurrent: slots}
+			c := &config.Company{Email: config.Email{Checks: config.EmailChecks{Model: "first", SecondModel: "second"}}}
+			c.Providers.LLM = map[string]config.LLMProvider{"first": checks, "second": checks}
+			n.Email = nodebudget.EmailLine(c)
+			fmt.Fprintf(b, " %s |", mib(nodebudget.LeastMemory(n.Holds)))
 		}
 		b.WriteString("\n")
 	}

@@ -446,6 +446,7 @@ const FROM: Record<(typeof SETTING_SOURCES)[number], string> = {
   file: FROM_NODE_FILE,
   flag: "Command line",
   environment: "Environment",
+  fleet: "The whole fleet",
   default: "Default",
 };
 

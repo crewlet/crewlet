@@ -71,7 +71,8 @@ func (s *Server) Room() error {
 // texts are the files of the emails that are on their way in, or that somebody still works on.
 type texts struct {
 	folder           string
-	most, each, free int64 // [mostTexts] and the two behind it, or a test's own
+	volume           func(folder string) (machine.VolumeStat, error) // [machine.StatVolume], or a test's own
+	most, each, free int64                                           // [mostTexts] and the two behind it, or a test's own
 
 	mu   sync.Mutex
 	kept []*text
@@ -157,7 +158,7 @@ func (all *texts) disk() (int64, error) {
 	if all.folder == "" {
 		return 0, errors.New("Options.Folder is missing, in which emails lie on their way in")
 	}
-	disk, err := machine.StatVolume(all.folder)
+	disk, err := all.volume(all.folder)
 	return disk.Available - all.free, err
 }
 

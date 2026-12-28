@@ -1006,7 +1006,7 @@ func (m signedModel) SignInID() harness.SignInID { return harness.SignInID(m.as)
 // itself.
 //
 // Mutation: ask at every test, keep a no for good or behind its limit, keep a yes over another
-// sign-in, or try the first model for the second.
+// sign-in or another model, or try the first model for the second.
 func TestAModelIsTriedOnceAndAgainAsItChanges(t *testing.T) {
 	t.Parallel()
 	for _, second := range []bool{false, true} {
@@ -1045,6 +1045,12 @@ func TestAModelIsTriedOnceAndAgainAsItChanges(t *testing.T) {
 			tested("behind that limit", signed("kim"), coord.MailYes, 6)
 			if len(beside.Seen()) != 0 {
 				t.Errorf("the other model was asked %d times", len(beside.Seen()))
+			}
+			named := plays(submits("fine"))
+			r.runs(t, strings.NewReplacer("    model: big\n", "    model: other\n", "second_model: other", "second_model: big").Replace(emailDoc),
+				map[string]llm.Provider{as[second]: signed("kim"), as[!second]: named})
+			if got := r.e.testCheckModel(t.Context(), second); got.Answer != coord.MailYes || len(named.Seen()) != 1 || len(model.Seen()) != 6 {
+				t.Errorf("where the settings name another model the test says %+v, and that one was asked %d times", got, len(named.Seen()))
 			}
 		})
 	}
@@ -1175,8 +1181,8 @@ func TestWaitingForDNSCostsNoModelCall(t *testing.T) {
 		r := newCheckRig(t, emailDoc, map[string]llm.Provider{"big": big, "other": other})
 		r.e.clock = nil
 		dns := &scriptedTest{answer: coord.MailNo}
-		// builds and the two models, and nothing that asks who is outside
-		r.e.email.tests = append(r.e.emailTests()[:3:3], dns.test("dns", false, false))
+		// the two models beside the entry, and nothing that asks who is outside
+		r.e.email.tests = append(testsCalled(t, r.e, "builds", "check_model", "check_second_model"), dns.test("dns", false, false))
 		r.e.startEmail(t.Context())
 		defer r.e.stopEmail()
 		time.Sleep(6 * time.Hour)

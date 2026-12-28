@@ -28,7 +28,9 @@ type emailPart struct {
 	// operator hears of the email that doesn't come (emailtold.go).
 	entrance emailEntrance
 	told     emailTold
+	slow     emailSlow    // whose mail servers keep its deliveries waiting (emailsteps.go)
 	backlog  emailBacklog // what waits for its loop, as it was measured last (emailwaits.go)
+	unread   emailUnread  // the emails whose text its loop fails to read (emailwake.go)
 
 	// workers, tests, book, people, road and world stand in for the lists below, for the company's
 	// book ([Engine.EmailBook]) and its accounts ([Engine.emailPeople]), for the way straight to a
@@ -130,6 +132,7 @@ func (e *Engine) emailTests() []emailTest {
 	}
 	return []emailTest{
 		{name: "builds", always: true, shuts: true, run: e.testEmailBuilds},
+		{name: "settings", always: true, shuts: true, run: e.testEmailSettings},
 		{name: "check_model", run: func(ctx context.Context) coord.MailTest { return e.testCheckModel(ctx, false) }},
 		{name: "check_second_model", run: func(ctx context.Context) coord.MailTest { return e.testCheckModel(ctx, true) }},
 		{name: emailAddressTest, where: emailWhereServer, sends: true, run: e.testEmailAddress},
@@ -137,7 +140,7 @@ func (e *Engine) emailTests() []emailTest {
 		{name: "reverse_name", sends: true, run: e.testEmailReverse},
 		// ASKED EVERY MINUTE, and each keeps what it found for an hour by itself: so it is renewed
 		// in time, and whoever changes the containers hears of it at once.
-		{name: "out_25", always: true, sends: true, run: e.testEmailOut},
+		{name: emailOutTest, always: true, sends: true, run: e.testEmailOut},
 		{name: emailBoxesTest, where: emailWhereNode, always: true, shuts: true, run: e.testEmailBoxes},
 		{name: emailOthersTest, always: true, shuts: true, run: e.testEmailOthers},
 		{name: emailPortTest, always: true, shuts: true, run: e.testEmailPort},
@@ -251,6 +254,9 @@ type EmailState struct {
 	Off []EmailOff
 	// Stop is the stop that stands, nil for none.
 	Stop *coord.EmailStop
+	// Domain is the mail domain in the settings, empty while they name none. Until then no agent
+	// and no system has an address.
+	Domain string
 	// Entries is what the company's email needs in the DNS, and how it stands there: as soon as
 	// the settings name a mail domain, with email off too. None before this node has read the key.
 	Entries []EmailEntry
@@ -267,8 +273,10 @@ func (e *Engine) EmailState(ctx context.Context) (EmailState, error) {
 		return EmailState{}, fmt.Errorf("engine: read whether somebody stopped email: %w", err)
 	}
 	c := e.Company()
-	state := EmailState{Enabled: c != nil && c.Config != nil && c.Config.Email.Enabled, Off: e.emailOffs(),
-		Systems: e.emailSystems(ctx, c)}
+	state := EmailState{Off: e.emailOffs(), Systems: e.emailSystems(ctx, c)}
+	if c != nil && c.Config != nil {
+		state.Enabled, state.Domain = c.Config.Email.Enabled, c.Config.Email.Domain
+	}
 	if stands {
 		state.Stop = &stop
 	}

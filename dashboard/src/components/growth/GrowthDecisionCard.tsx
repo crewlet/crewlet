@@ -255,6 +255,9 @@ function fileRow(file: GrowthCardFile): ChangeListRow {
   };
 }
 
+const UNDO_WORDS =
+  "Not part of the change: it throws away what was begun, if a request before the last one fails.";
+
 /** What Allow once sends, to the letter: folded, since the rows above say what the agent wants. */
 function sentRow(sends: readonly GrowthCardRequest[]): ChangeListRow {
   return {
@@ -273,6 +276,7 @@ function sentRow(sends: readonly GrowthCardRequest[]): ChangeListRow {
             <Stack key={index} gap={1}>
               <CodeBlock plain wrap code={requestText(sent)} />
               <Text as="p" variant="caption">
+                {sent.undo && `${UNDO_WORDS} `}
                 {sentWords(sent)}
               </Text>
             </Stack>

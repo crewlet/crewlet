@@ -1,6 +1,7 @@
 package door
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -440,7 +441,7 @@ func TestCantTellIsLater(t *testing.T) {
 		{"a second proof that nobody can tell", func(w *world) {
 			w.proof.Writer, w.proof.Both = address("jane@example.com"), mailproof.Unknown
 		}, LaterDNS},
-		{"whether email is on, which nobody can say", func(w *world) { nowIs(w, nil, nil, errSilent) }, Closed},
+		{"whether email is on, which nobody can say", func(w *world) { nowIs(w, nil, nil, errSilent) }, LaterClosed},
 		{"a word that goes out", func(w *world) { w.word(email.WordSend) }, LaterWord},
 		{"a word that nobody knows", func(w *world) { w.word("ok") }, LaterWord},
 		{"no word", func(w *world) { w.word("") }, LaterWord},
@@ -1091,8 +1092,9 @@ func TestAPrivateAddressIsOneWritersAlone(t *testing.T) {
 }
 
 // TestNobodyHearsANoAtAPrivateAddress: what a rule stops of the listed one is held under the
-// rule's name, and a limit that is shut for weeks is a "later". Nobody reads a refusal there,
-// and some mailing services never write again after one.
+// rule's name, AND KEPT WHOLE, as what the check stops is: its sender never sends it again, so the
+// company has to be able to open it. A limit that is shut for weeks is a "later". Nobody reads a
+// refusal there, and some mailing services never write again after one.
 func TestNobodyHearsANoAtAPrivateAddress(t *testing.T) {
 	t.Parallel()
 	for _, to := range []string{bills, signup} {
@@ -1104,6 +1106,14 @@ func TestNobodyHearsANoAtAPrivateAddress(t *testing.T) {
 			w := newWorld(t)
 			w.isFrom(listed)
 			r.wrong(w)
+			var file []byte
+			w.take = func(ctx context.Context, a email.Arrival) (email.Standing, error) {
+				if a.Original != nil {
+					file, _ = io.ReadAll(a.Original)
+					a.Original = bytes.NewReader(file)
+				}
+				return w.book.Take(ctx, a)
+			}
 			d := w.door()
 			w.hears(brings(d, letterTo(to)), Held)
 			got := w.taken()
@@ -1112,8 +1122,17 @@ func TestNobodyHearsANoAtAPrivateAddress(t *testing.T) {
 				continue
 			}
 			w.hears(brings(d, letterTo(to)), Held) // and the same once more, which is the same line
-			if held, _, err := w.book.List(t.Context(), email.Filter{}); err != nil || len(held) != 1 || held[0].State != email.StateHeld {
-				t.Errorf("%s: the book has %+v, %v", r.what, held, err)
+			held := w.has()
+			if len(held) != 1 || held[0].State != email.StateHeld || held[0].Size < int64(len(question)) {
+				t.Errorf("%s: the book has %+v", r.what, held)
+				continue
+			}
+			if string(file) != question || got[0].Size != int64(len(question)) {
+				t.Errorf("%s: the book got the file %q of %d bytes", r.what, file, got[0].Size)
+			}
+			isRead := r.want != Broken && r.want != TooLong
+			if says, err := w.book.Body(t.Context(), held[0].ID); err != nil || isRead && !strings.HasSuffix(says.Text, question) {
+				t.Errorf("%s: the book has the text %q, %v", r.what, says.Text, err)
 			}
 			w.take = func(context.Context, email.Arrival) (email.Standing, error) { return email.Standing{}, errSilent }
 			w.hears(brings(d, letterTo(to)), LaterBook) // a yes that nobody hears of would lose it
@@ -1225,7 +1244,7 @@ func TestWhoTurnsEmailOffHearsNoMoreYes(t *testing.T) {
 	w := newWorld(t)
 	nowIs(w, nil, nil, errOff, nil)
 	d := w.door()
-	w.hears(brings(d, letterTo("maya")), Closed)
+	w.hears(brings(d, letterTo("maya")), LaterClosed)
 	if has := w.has(); len(has) != 1 || has[0].State != email.StateChecked {
 		t.Errorf("the book has %+v, want the word alone", has)
 	}
@@ -1262,6 +1281,37 @@ func TestAMessageThatIsNotWholeIsNobodys(t *testing.T) {
 	w.hears(stray.Message(t.Context(), smtptalk.Envelope{To: []mailtext.Address{address("maya@" + domain)}}, strings.NewReader(question)), LaterServer)
 	if w.times("prove") != 0 {
 		t.Error("a message was judged that no recipient was taken for")
+	}
+}
+
+// WHAT IS CUT SHORT AT A PRIVATE ADDRESS IS IN THE LOG, by the name of the system or the site and
+// once a minute for each, also where one agent has them all. SMTP refuses some texts by itself,
+// which nobody there reads, and the book hears of none. The address is not in the line, and what a
+// stranger breaks off leaves none.
+//
+// Mutation: say nothing, say it of everybody's, name the address, or count by the agent.
+func TestWhatIsCutShortAtAPrivateAddressIsLogged(t *testing.T) {
+	var lines strings.Builder
+	logging.Configure(slog.LevelDebug, logging.FormatJSON, &lines)
+	t.Cleanup(func() { logging.Configure(slog.LevelInfo, logging.FormatConsole, os.Stderr) })
+	w := newWorld(t)
+	d := w.door()
+	for to, names := range map[string]string{bills: `"system":"Bills","site":"","agent":"maya"`,
+		signup: `"system":"","site":"` + listed + `","agent":"maya"`, "maya": ""} {
+		lines.Reset()
+		for range 2 {
+			v := letterTo(to)
+			v.text = io.MultiReader(strings.NewReader("half a"), readerFunc(func([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }))
+			w.hears(brings(d, v), Unfinished)
+		}
+		said, want := lines.String(), 1
+		if names == "" {
+			want = 0
+		}
+		if strings.Count(said, `"email_cut_short"`) != want || !strings.Contains(said, names) || strings.Contains(said, to+"@") ||
+			strings.Contains(said, "k7f3q9m2ab") {
+			t.Errorf("of two texts to %s that broke off the log says\n%s\nwant %d line with %s", to, said, want, names)
+		}
 	}
 }
 

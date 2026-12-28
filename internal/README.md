@@ -192,7 +192,7 @@
 |---|---|
 | `api` | REST, the sockets and the dashboard, served inside the engine's process over its own store, broker and coordination plane; every request is guarded, and each surface states its authority where it mounts. |
 | `api/webhooks` | Inbound vendor webhooks (Jira, Confluence, Slack, Forge) and the OAuth landings, each verified before the delivery is recorded |
-| `redeliver` | Webhook catch-up: has each vendor that can redeliver what failed while the edge was away, and the edge serving record behind the Slack advisory (ADR-0193) |
+| `redeliver` | Webhook catch-up: has each vendor that can redeliver what failed while the edge was away, and the edge serving record of apps that gave up (ADR-0193) |
 | `redeliver/redelivertest` | TEST-ONLY: what every vendor that keeps missed deliveries is held to, a hook the engine registers and a module's address alike, at a made-up vendor each stands up its own way. |
 | `runtoken` | The signed, self-describing per-run credential (OTLP receiver, tool bridge, Gitlet box git, artifact view ticket) that any node of a fleet can mint and verify; its key derivation also feeds the broker credentials. |
 | `recordseal` | A record's seal under the fleet's keyring (ADR-0031): the frame, `Signer`, `Verifier` and three verdicts (`Verified`, `KeyUnknown`, `Tampered`). A leaf that imports nothing of the engine, so every sealing channel can use it. |
@@ -278,7 +278,7 @@
 | `emaildomain` | The state log's record of every email an agent gets or sends: `email/book`'s decisions made on one node's rows and arbitrated on one subject, with what names a stranger sealed and found by keyed hashes. |
 | `emailwake` | Turns an email into a turn of its agent: the wake, what the agent is told before it reads a word of it, and whether the turn is still to start. |
 | `email/mailcheck` | Asks a model one closed question about each email: may it reach an agent, may it leave? It writes the prompts, holds the answers to them and gives the verdict; who asks is its caller's. |
-| `email/mailout` | Makes a finished email of what an agent wrote, holds it to the rules that need no model, signs it, and takes it to the receiver's own mail server. |
+| `email/mailout` | Makes an email of what an agent wrote, holds it to the rules that need no model, signs it, and takes it to the receiver's mail server or a relay. |
 | `email/mailproof` | Says who wrote a message and whether SPF, DKIM and DMARC prove it: yes, no, or nobody can tell. It asks the DNS through whoever calls it. |
 | `email` | Agents' email (ADR-3915): an agent's address, the names no agent may have, and the rules that bind whatever in the engine carries a message. |
 | `email/book` | Decides what becomes of every email: which step may follow which, who may take it, how many there may be, and who still waits for a word. Pure: a store asks it. |

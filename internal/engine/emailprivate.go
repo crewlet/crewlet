@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/email/mailproof"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/emaildomain"
@@ -95,7 +96,7 @@ func (w *emailWho) listedWriter(ctx context.Context, to email.Target, p mailproo
 	if err != nil {
 		return email.Party{}, err
 	}
-	if wrote := p.Writer.Domain(); l == nil || !isAtOrBelow(wrote, l.from) || isAtOrBelow(wrote, l.agents) {
+	if wrote := p.Writer.Domain(); l == nil || !mailtext.IsWithin(wrote, l.from) || mailtext.IsWithin(wrote, l.agents) {
 		return party, nil
 	}
 	switch p.Proven {
@@ -113,6 +114,8 @@ func (w *emailWho) listedWriter(ctx context.Context, to email.Target, p mailproo
 
 // emailListed is what the settings say of one listed system or site.
 type emailListed struct {
+	// agent is whom its emails wake: whoever a system is set to, or whoever signed up at a site.
+	agent string
 	// from is the domain that it writes from, and agents the agents' mail domain.
 	from, agents string
 	// task is a system's job.
@@ -120,25 +123,25 @@ type emailListed struct {
 }
 
 // listedIn is what the settings of c say of the one that a private address was given to, nil
-// where they list it no more.
+// where they list it no more, or have no such agent that could have signed up there.
 func listedIn(c *Company, to email.Target) *emailListed {
 	e := c.Config.Email
 	if to.System == "" {
-		if !slices.ContainsFunc(e.Signups, func(site string) bool { return strings.EqualFold(site, to.Site) }) {
+		if !slices.ContainsFunc(e.Signups, func(site string) bool { return strings.EqualFold(site, to.Site) }) ||
+			c.Org.AgentSeatByHandle(to.Agent) == nil {
 			return nil
 		}
-		return &emailListed{from: to.Site, agents: e.Domain}
+		return &emailListed{agent: to.Agent, from: to.Site, agents: e.Domain}
 	}
 	i := slices.IndexFunc(e.Systems, func(s config.EmailSystem) bool { return s.Name == to.System })
 	if i < 0 {
 		return nil
 	}
-	return &emailListed{from: e.Systems[i].From, agents: e.Domain, task: e.Systems[i].Task}
+	return &emailListed{agent: e.Systems[i].Agent, from: e.Systems[i].From, agents: e.Domain, task: e.Systems[i].Task}
 }
 
-// listedNow is [listedIn] by the settings the fleet is to run. ONE THIS SERVER DOESN'T KNOW may
-// have been listed a moment ago, so only a server that runs the newest settings says that it is
-// not. Any other can't tell, and is asked again.
+// listedNow is [listedIn] by the settings of this server. ONE THEY DON'T LIST may have been listed
+// a moment ago, so there it is [Engine.listedNewest].
 func (e *Engine) listedNow(ctx context.Context, to email.Target) (*emailListed, error) {
 	c := e.Company()
 	if c == nil || c.Config == nil {
@@ -147,17 +150,18 @@ func (e *Engine) listedNow(ctx context.Context, to email.Target) (*emailListed, 
 	if l := listedIn(c, to); l != nil {
 		return l, nil
 	}
-	newest, err := e.servedFleetRevision(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("engine: this server may not have the newest settings, so it can't say that "+
-			"a system or a site is not listed: %w", err)
-	}
-	return listedIn(newest, to), nil
+	return e.listedNewest(ctx, to)
 }
 
-// isAtOrBelow is whether domain is of, or a name below it.
-func isAtOrBelow(domain, of string) bool {
-	return of != "" && strings.HasSuffix("."+strings.ToLower(domain), "."+strings.ToLower(of))
+// listedNewest is [listedIn] by the settings the fleet is to run. A server that has yet to get them
+// can't tell, and is asked again.
+func (e *Engine) listedNewest(ctx context.Context, to email.Target) (*emailListed, error) {
+	newest, err := e.servedFleetRevision(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("engine: this server may not have the newest settings, so it can't say whom "+
+			"they list: %w", err)
+	}
+	return listedIn(newest, to), nil
 }
 
 // EmailSystem is one listed system, as the status shows it to an administrator.
@@ -208,7 +212,7 @@ func (e *Engine) signUpAddress(ctx context.Context, agent, site string) (address
 		return "", nil, errors.New("engine: this server runs no company yet")
 	}
 	sites = c.Config.Email.Signups
-	if listedIn(c, email.Target{Site: site}) == nil {
+	if listedIn(c, email.Target{Agent: agent, Site: site}) == nil {
 		return "", sites, nil
 	}
 	keys, err := e.emailKeys(ctx)
@@ -254,10 +258,12 @@ func (e *Engine) sampleEmailSystems(ctx context.Context, duty *collectorDuty) {
 	duty.emailSystems = now
 }
 
-// stoppedLately is what of held, the newest first, a listed system or site sent lately.
+// stoppedLately is what of held, the newest first, a listed system or site sent lately. Nothing
+// stopped what the company took off its list itself.
 func stoppedLately(held []email.Message, now time.Time) (out emailSystemsStopped) {
 	for _, m := range held {
-		if m.Out || !m.Party.Who.Program() || now.Sub(m.At) > statelog.EmailSystemStoppedWindow {
+		if m.Out || !m.Party.Who.Program() || m.Reason == book.ReasonUnlisted ||
+			now.Sub(m.At) > statelog.EmailSystemStoppedWindow {
 			continue
 		}
 		if out.count++; out.count == 1 {

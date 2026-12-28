@@ -87,14 +87,14 @@ func (o *oneConnection) Hold(_ context.Context, p *plan.Plan) (func(), error) {
 	return func() { o.leases = append(o.leases, "release") }, nil
 }
 
-func (o *oneConnection) make(context.Context) (*modulecall.Answer, error) {
+func (o *oneConnection) make(context.Context, map[string]string) (*modulecall.Answer, error) {
 	o.sent++
 	return o.answer, o.err
 }
 
 func (o *oneConnection) Send(ctx context.Context, _ string, _ *module.Request, to modulecall.For) (*modulecall.Answer, error) {
 	o.given = to.Args
-	return o.make(ctx)
+	return o.make(ctx, nil)
 }
 
 // toolsOf is a connection to the module this file defines, and its tools by name.
@@ -380,6 +380,26 @@ func TestAModulesFailureSaysWhatToDo(t *testing.T) {
 		if err != nil || !res.Failed || tools.RefusalOf(res) != tc.class || tools.UnknownOf(res) != tc.unknown ||
 			!strings.Contains(res.Output, tc.says) {
 			t.Errorf("%s: %v, %q, unknown %v: %s\nwant %q saying %q", name, err, tools.RefusalOf(res), tools.UnknownOf(res), res.Output, tc.class, tc.says)
+		}
+	}
+}
+
+// WHERE A PERSON SIGNS IN AT THE APP, nobody has a key to replace or a field to fill in.
+func TestAModulesFailureNamesTheSignIn(t *testing.T) {
+	t.Parallel()
+	o, all := toolsOf(t, moduletest.Club)
+	for name, tc := range map[string]struct {
+		err  error
+		says string
+	}{
+		"ended":     {&modulecall.Error{Method: "GET", Outcome: module.Refused, SignIn: true}, "A person has to sign in again under Settings, Integrations, desk_eu"},
+		"never was": {&module.Missing{Place: "company.token"}, "nobody has signed in to Acme Club for the company yet"},
+	} {
+		o.err = tc.err
+		res, err := all["desk_eu_members"].CallForTurn(t.Context(), asked(t), map[string]any{})
+		if err != nil || !res.Failed || tools.RefusalOf(res) != tools.RefusalConflict || !strings.Contains(res.Output, tc.says) ||
+			strings.Contains(res.Output, "replace") || strings.Contains(res.Output, "fills it in") {
+			t.Errorf("%s: %v, %q: %s", name, err, tools.RefusalOf(res), res.Output)
 		}
 	}
 }

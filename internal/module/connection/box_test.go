@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/connection"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/seataccess"
 )
 
@@ -126,6 +127,22 @@ func TestAnAgentsBoxHoldsItsOwnAnswers(t *testing.T) {
 	}
 	if set, _, _ = inBox(c, "cleo", sealed.read); len(set) > 0 {
 		t.Errorf("an agent that is off gets %v", set)
+	}
+}
+
+// A TOOL THAT TAKES ONE PROJECT IS GIVEN THE ONE A PERSON NAMED FIRST, and not the first of
+// the alphabet.
+func TestABoxNamesTheFirstOfAnAgentsScope(t *testing.T) {
+	t.Parallel()
+	c := company(t, strings.NewReplacer("empty: every project", "required: true",
+		"  access:\n", "  box: {env: {DESK_PROJECT: \"{agent.scope.first}\"}}\n  access:\n").Replace(moduletest.Robots),
+		`integrations: {desk: {settings: {key: "${KEY}"}}}
+roles:
+  - {name: Ada, integrations: {desk: {enabled: true, level: view, scope: [web, app]}}}
+`)
+	set, left, missing := inBox(c, "ada", variables{"KEY": "k", robotToken: "t"}.read)
+	if set["DESK_PROJECT"] != "web" || len(left)+len(missing) > 0 {
+		t.Errorf("the box holds %v, is left without %v and misses %v, want the project web", set, left, missing)
 	}
 }
 

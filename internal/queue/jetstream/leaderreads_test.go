@@ -607,7 +607,7 @@ func TestADeadlineLessReadNobodyAnswersEndsAtTheClientsDefault(t *testing.T) {
 			}},
 		{"an account limit", jsapitest.AccountInfo(),
 			func(ctx context.Context, q *Queue, _ *DomainLog) error {
-				_, err := q.budget(ctx, false)
+				_, err := q.budget(ctx, 1, false)
 				return err
 			}},
 	} {

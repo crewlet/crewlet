@@ -133,7 +133,7 @@ func (f *FleetStore) KeepHarnessPending(ctx context.Context, room func(context.C
 	if err != nil {
 		return err
 	}
-	bucket, facts, err := observeBucket(ctx, f.js, b.hold(bucket), b.cfg)
+	bucket, facts, err := observeBucket(ctx, f.js, b.hold(bucket))
 	if err != nil {
 		return err
 	}

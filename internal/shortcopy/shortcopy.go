@@ -190,8 +190,8 @@
 // the stream drops messages by its limits: the server lowers it with the stream's and
 // doesn't raise it. The engine makes none.
 //
-// It writes a stream's configuration, as a capacity operation does. Only a node that
-// runs publishers refills, and none does while such an operation is open.
+// It writes a stream's configuration, as the fleet's settings do, which leave the copies
+// alone meanwhile. Only a node that runs publishers refills.
 //
 // # What a start does with a short copy
 //
@@ -399,6 +399,8 @@ type streamCopy struct {
 
 	keepsFor    time.Duration
 	dropsOnAcks bool
+	// ceiling is the most bytes that its server lets it take, 0 for no limit, as of a regular look.
+	ceiling int64
 
 	// bytes is what its messages take, copies how many the stream keeps, lowered
 	// whether that is one fewer for a refill ([jsprovision.RefillCopies]), and
@@ -469,7 +471,7 @@ func copiesIn(info *server.JSInfo, name string) (map[string]streamCopy, names) {
 			}
 			if s.Config != nil {
 				c.keepsFor, c.dropsOnAcks = s.Config.MaxAge, s.Config.Retention != server.LimitsPolicy
-				c.copies = s.Config.Replicas
+				c.copies, c.ceiling = s.Config.Replicas, max(s.Config.MaxBytes, 0)
 				_, c.lowered = s.Config.Metadata[jsprovision.RefillCopies]
 			}
 			out[s.Name] = c
@@ -717,10 +719,12 @@ type record struct {
 	moved map[consumer]time.Time
 	kept  map[consumer]int
 	// said is each other member's latest report, for what takes the whole group or
-	// asks who is there, and healths which copies its server writes; held why a short
+	// asks who is there, stores what each stores by its latest answer, and healths which
+	// copies its server writes; held why a short
 	// copy is not taken anew, and filling the ones that were and haven't been seen whole
 	// since.
 	said    map[peerID]report
+	stores  map[peerID]store
 	healths map[peerID]health
 	held    map[string]string
 	filling map[string]Short
@@ -887,7 +891,7 @@ type consumer struct{ stream, name string }
 func newRecord(self string) *record {
 	return &record{self: idOf(self), names: names{idOf(self): self}, runs: map[peerID]run{}, proofs: map[versus]proof{}, closer: map[versus]closeLook{}, rest: map[versus]time.Time{}, closerAsked: map[peerID]question{}, differs: map[pair]difference{}, handed: map[pair]handed{}, asks: map[string]int{}, lagged: map[string]bool{},
 		groups: map[string][]peerID{}, heard: map[pair]bool{}, fresh: map[string]time.Time{},
-		judged: map[pair]bool{}, full: map[string]map[peerID]fullness{}, lacked: map[pair]lack{}, cut: map[pair]cut{}, still: map[string]time.Time{}, glimpsed: map[pair]bool{}, moved: map[consumer]time.Time{}, kept: map[consumer]int{}, said: map[peerID]report{}, healths: map[peerID]health{}, held: map[string]string{},
+		judged: map[pair]bool{}, full: map[string]map[peerID]fullness{}, lacked: map[pair]lack{}, cut: map[pair]cut{}, still: map[string]time.Time{}, glimpsed: map[pair]bool{}, moved: map[consumer]time.Time{}, kept: map[consumer]int{}, said: map[peerID]report{}, stores: map[peerID]store{}, healths: map[peerID]health{}, held: map[string]string{},
 		filling: map[string]Short{}, halted: map[string]lacks{}, unled: map[string]time.Time{},
 		known: map[string]known{}, mending: map[pair]time.Time{}, settled: settledFor}
 }

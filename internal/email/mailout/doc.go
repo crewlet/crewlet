@@ -106,11 +106,13 @@
 //
 // NOTHING GOES TO IT WITHOUT A CERTIFICATE FOR ITS NAME, and there is no way on in the clear: the
 // engine is about to say a password there, and every email of the company goes the same way. The
-// engine logs in itself, and hands on a connection that waits for an email ([RelayCarrier]), so
-// that the process which speaks on it holds no secret here either.
+// engine logs in itself and keeps the connection, and what it is encrypted with. The process that
+// speaks with the relay does so through the engine ([RelayCarrier]), and holds no secret here either.
 //
-// WHAT IS WRONG WITH THE ACCOUNT ENDS NO EMAIL. A password that is wrong today is right once
-// somebody has mended it, so the email waits, and [Relay.Shut] and [Relay.Check] say what has to
-// be done. A login that was refused is not said again for ten minutes, by however many emails
-// wait: a relay that hears a wrong password often locks the account.
+// WHAT IS WRONG WITH THE ACCOUNT ENDS NO EMAIL, where the relay says it before the email begins. A
+// password that is wrong today is right once somebody has mended it, so the email waits, and
+// [Relay.Shut] and [Relay.Check] say what has to be done. A login that was refused is not said again
+// for ten minutes, by however many emails wait: a relay that hears a wrong password often locks the
+// account. A no behind the whole email ends that one, as anywhere else, though some relays say
+// only there that they want none from a domain: nobody can tell the two apart.
 package mailout

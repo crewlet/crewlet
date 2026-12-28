@@ -1,0 +1,56 @@
+# A made-up club, which is read and changed as whoever of the company signed in there.
+format: 1
+name: club
+version: 1.0.0
+title: Acme Club
+summary: The members of a club nobody runs, and who is invited.
+category: sales
+hosts: ["{company.url}"]
+company:
+  steps:
+    - Under **Apps**, register one for the company.
+  settings:
+    url: {kind: url, label: Address, default: "https://club.example.com"}
+    client_id: {kind: text, label: Client ID}
+    client_secret: {kind: secret, label: Client secret}
+  keeps:
+    club: {label: Club}
+    token:
+      label: Sign in to the club
+      secret: true
+      sign_in:
+        hint: As somebody who may invite members.
+        authorize: "{company.url}/oauth/authorize"
+        query: {access_type: offline, club: "{company.url}"}
+        token: "{company.url}/oauth/token"
+        revoke: "{company.url}/oauth/revoke"
+        client: {id: "{company.client_id}", secret: "{company.client_secret}", in: header}
+        scopes: [members.read]
+        refused: The club ends every sign-in when its owner leaves.
+        by_hand: "Remove Crewlet under [your apps](https://club.example.com/apps)."
+  check:
+    get: "{company.url}/api/club"
+    keeps: {club: name}
+agent:
+  access:
+    levels:
+      - {value: read, label: Read}
+      - {value: invite, label: Invite, scopes: [invitations.write]}
+auth:
+  company: {headers: {Authorization: "Bearer {company.token}"}}
+answers:
+  says: error
+tools:
+  members:
+    about: Who is in the club.
+    as: company
+    get: "{company.url}/api/members"
+    answer: {members: "members[].name"}
+  invite:
+    about: Invite somebody.
+    from: invite
+    as: company
+    args:
+      email: {about: Their address, kind: text}
+    post: "{company.url}/api/invitations"
+    json: {email: "{args.email}"}

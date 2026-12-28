@@ -21,10 +21,13 @@ import type { AdvisorRedirectMoved, AdvisorRegisteredClient } from "~/protocol/a
 
 /** What a client is, and the address its last sign-in came back to. */
 function clientFact(c: AdvisorRegisteredClient): string {
+  const uses = andList(c.uses.map((u) => u.title));
   const what =
     c.vendor === "mcp"
       ? "The MCP server's own client"
-      : `Google client of ${andList(c.uses.map((u) => u.title))}`;
+      : c.vendor === "module"
+        ? `The app ${uses} signs in as`
+        : `Google client of ${uses}`;
   return `${what}, last signed in through ${hostOf(c.redirect)}`;
 }
 
@@ -64,27 +67,20 @@ export function RedirectMovedClients({ moved }: { moved: AdvisorRedirectMoved })
 }
 
 /**
- * Says, beside a redirect URI, that the client `name` signs in as (an
- * integration kind for `google`, a server for `mcp`) last came back through an
- * earlier address; nothing while it lists the current one, or for a reader not
- * told the notices.
+ * Says, beside a redirect URI, that the client `integrations` sign in as last came
+ * back through an earlier address; nothing while it lists the current one, or for a
+ * reader not told the notices.
  */
-export function RedirectStale({
-  vendor,
-  names,
-}: {
-  vendor: "google" | "mcp";
-  names: readonly string[];
-}) {
+export function RedirectStale({ integrations }: { integrations: readonly string[] }) {
   const reads = useReadsNotices();
   const { data } = useQuery("advisor_notices", undefined, {
     pollMs: ADVISOR_POLL_MS,
     enabled: reads,
   });
   const notices = reads && Array.isArray(data?.notices) ? data.notices : undefined;
-  const client = staleClientOf(notices, vendor, names);
+  const client = staleClientOf(notices, integrations);
   if (!client) return null;
-  const google = vendor === "google";
+  const google = client.vendor === "google";
   return (
     <Callout variant="warning" title="Redirect URI out of date">
       This client last signed in through <InlineCode close=",">{client.redirect}</InlineCode> an

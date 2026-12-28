@@ -63,6 +63,9 @@ func (Prompt) DigestNote(m map[string]string) string {
 	if original := t.plain(originalField, maxLink); original != "" {
 		note += "; the email as it came: <" + original + ">"
 	}
+	if m[unreadField] != "" {
+		note += "; what it says can't be read any more"
+	}
 	return note
 }
 
@@ -207,6 +210,11 @@ func (t *telling) ofOneThatCame() {
 		t.say("\nIf somebody asked you for it, tell them what came of it, where they asked.\n")
 	}
 
+	if t.Metadata[unreadField] != "" {
+		t.say("\n(What it says can't be read any more, so it doesn't stand here. Whoever needs it has to have it sent " +
+			"once more.)")
+		return
+	}
 	t.say("\nThe email stands below, as a program took it apart. ", readAs(t.who), "\n\n", mailread.Marks, "\n\n")
 	if strings.TrimSpace(t.Body) == "" {
 		t.say("(It says nothing.)")
@@ -305,7 +313,7 @@ func (t *telling) ofItsOwn(state email.State) {
 	t.line("This turn works for", "whom you wrote to. "+t.mayGet())
 	t.ordered()
 
-	if strings.TrimSpace(t.Body) == "" {
+	if t.Metadata[unreadField] != "" {
 		t.say("\n(What you wrote can't be read any more, so it doesn't stand here.)")
 		return
 	}

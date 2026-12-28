@@ -166,8 +166,8 @@ func TestAFailedBootStopsEverythingItAlreadyStarted(t *testing.T) {
 	if len(admissions) != 0 {
 		t.Errorf("the boot failed and %d admission(s) are still recorded, want "+
 			"none: this node told the fleet it was about to publish and never "+
-			"took it back, so a capacity operation has to treat a process "+
-			"that is not running as a possible publisher", len(admissions))
+			"took it back, so whoever moves the company's files has to take a process "+
+			"that is not running for a possible publisher", len(admissions))
 	}
 }
 

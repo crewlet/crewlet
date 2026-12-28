@@ -597,7 +597,7 @@ func TestAGateLogIsAdvisedARetryOnlyWhereOneCanFinishIt(t *testing.T) {
 		"pending a reanchor": {gate: DomainGate{Stream: "CREWLET_PAGES_LOG", Outcome: statelog.OutcomePending,
 			AfterReanchor: true}, detail: "applies the record once you re-anchor that log here"},
 		"log full": {gate: refused(statelog.ReasonLogFull),
-			actions: []statelog.GateAction{statelog.GateSetCapacity}, detail: "raise its ceiling"},
+			actions: []statelog.GateAction{statelog.GateMoreRoom}, detail: "raise its ceiling"},
 		"superseded": {gate: refused(statelog.ReasonSuperseded),
 			actions: []statelog.GateAction{statelog.GateNewGesture}, detail: "fresh operation id"},
 		"op reused": {gate: refused(statelog.ReasonOpReused),

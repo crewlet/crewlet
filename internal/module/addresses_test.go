@@ -162,7 +162,7 @@ func TestAHandshakeKeepsAValueWhereItComesTo(t *testing.T) {
 	const label = "    hook: {label: Hook, secret: true}\n"
 	for name, c := range map[string]struct{ agent, company, want string }{
 		"kept in both":            {label, label, ""},
-		"kept in the agent's":     {label, companyHook, `fills "hook", which is made or issued already`},
+		"kept in the agent's":     {label, companyHook, `fills "hook", which is made, issued or signed in for already`},
 		"brought twice":           {robotsHook, label, `agent.keeps.hook is brought by 2 things: "hook" can come from one`},
 		"no place in the agent's": {"", label, `fills "hook", which agent.keeps does not have`},
 	} {

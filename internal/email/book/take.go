@@ -27,13 +27,24 @@ const (
 	// is not woken with it.
 	ReasonTaken = "taken"
 	// ReasonUnlisted is one of a system or a site that the company had taken off its list before
-	// anybody was woken with it. Nobody is.
+	// anybody was woken with it, or whose agent had left by then. Nobody is.
 	ReasonUnlisted = "unlisted"
 	// ReasonNoAnswer is an email whose agent said that it needs no answer.
 	ReasonNoAnswer = "no_answer"
 	// ReasonSentence is an email that got the fixed sentence, or a draft that came after it.
 	ReasonSentence = "sentence"
 )
+
+// Reasons are all of the book's own that an email can have which came in or, for out, which an agent
+// wrote. Whoever shows emails to people has a sentence for each. Beside them there are the rules of
+// the door, the words of the checks and the lines of other mail servers.
+func Reasons(out bool) []string {
+	if out {
+		return []string{ReasonStopped, ReasonSilent, ReasonBroken, ReasonNotRewritten, ReasonTries, ReasonUnfit, ReasonLeft,
+			ReasonUnread, ReasonDomain, ReasonGone, ReasonFull, ReasonSpam, ReasonUnsaid, ReasonNoAnswer, ReasonSentence}
+	}
+	return []string{ReasonCopy, ReasonSystem, ReasonTaken, ReasonUnlisted, ReasonNoAnswer, ReasonSentence}
+}
 
 // Prints are the two digests an email is known again by.
 //
@@ -52,7 +63,11 @@ func Prints(a email.Arrival) (same, word [32]byte) {
 	text := string(says.Sum[:])
 	tells := []string{string(a.Kind), address, a.MessageID, a.Date.UTC().Format(time.RFC3339Nano), text, string(a.Digest[:])}
 	if len(a.To) > 0 && a.To[0].Private() { // which gets its messages by itself
-		tells = append(tells, a.To[0].Agent, a.To[0].System, a.To[0].Site)
+		to := a.To[0]
+		if to.System != "" {
+			to.Agent = "" // the company may set another one for it, and the email is the same
+		}
+		tells = append(tells, to.Agent, to.System, to.Site)
 	}
 	same = digest(tells...)
 	// The name and the subject are shown to the agent beside the text, so a word is about
@@ -278,7 +293,7 @@ func (t *arriving) context() error {
 // system or site, or somebody an agent has answered. At a mail service nobody is known by
 // the domain, which belongs to all its customers, so it never counts for one of them.
 func (t *arriving) knowsDomain() (bool, error) {
-	domain := Owner(t.a.Writer.Address.Domain())
+	domain := mailtext.Owner(t.a.Writer.Address.Domain())
 	if MailService(domain) {
 		return true, nil
 	}
@@ -383,7 +398,7 @@ func (t *arriving) take() (email.Standing, error) {
 	case !open:
 		return t.stands(), nil
 	case t.a.Rule != "" && t.a.Writer.Who.Program():
-		return t.line(email.StateHeld, t.a.Rule) // nobody reads a no there, so the company is told
+		return t.hold(t.of(agent))
 	case t.a.Rule != "":
 		return t.line(email.StateRefused, t.a.Rule)
 	case t.early():
@@ -641,6 +656,30 @@ func (t *arriving) keep(r *Row, part int64, to email.State, copied bool) error {
 	return t.step(r, to)
 }
 
+// hold keeps an email of a listed system or site that a rule stopped. IT IS KEPT WHOLE, as what
+// the check stops is: nobody there reads a no and sends it again, so the company has to be able to
+// open it. No model was asked and nobody waits for an answer, so it needs its space and its part
+// of the writer's day, and no budget counts it.
+func (t *arriving) hold(r Row) (email.Standing, error) {
+	r.Reason, r.Keys.Word = t.a.Rule, ""
+	store, err := t.toStore(t.size(), t.isNew)
+	if err != nil {
+		return email.Standing{}, err
+	}
+	day, err := t.perDay()
+	if err != nil {
+		return email.Standing{}, err
+	}
+	if room := worst(store, day); room.May != email.MayYes || t.a.Gone {
+		return t.leave(r, room)
+	}
+	if err := t.keep(&r, t.size(), email.StateHeld, false); err != nil {
+		return email.Standing{}, err
+	}
+	t.known[r.Agent] = r
+	return t.stands(), nil
+}
+
 // thread is what is kept of the ids of a thread: the first one, which began it, and the
 // last ones, as many as go on one line of an answer.
 func thread(ids []string) []string {
@@ -703,8 +742,7 @@ func (t *arriving) why(r Row) string {
 // or a notice that an email of ours did not arrive. The last two are kept without a word of
 // theirs, so nobody can be shown one. A LINE IS A ROW OF ITS OWN, beside what a model has said
 // about the same email before, which nobody makes the book forget by bringing it another way.
-// After too many in a day nothing is kept: whoever brought it hears the same. Only one that is
-// held comes again another day, or it would be lost and nobody told.
+// After too many in a day nothing is kept: whoever brought it hears the same.
 func (t *arriving) line(to email.State, reason string) (email.Standing, error) {
 	for _, agent := range t.agents {
 		if _, known := t.known[agent]; known {
@@ -720,13 +758,10 @@ func (t *arriving) line(to email.State, reason string) (email.Standing, error) {
 		if err != nil {
 			return email.Standing{}, err
 		}
-		switch {
-		case kept:
+		if kept {
 			if err := t.step(&r, to); err != nil {
 				return email.Standing{}, err
 			}
-		case to == email.StateHeld:
-			return t.leave(r, later(LimitLines, t.l.Windows[0].End))
 		}
 		r.State = to
 		t.known[agent] = r
@@ -825,7 +860,7 @@ func (t *arriving) perDay() (email.Room, error) {
 	if !t.strangers {
 		return roomy, nil
 	}
-	if isFull, err := full(ColumnDomain, Owner(t.a.Writer.Address.Domain()), fromUnknownDomain); err != nil {
+	if isFull, err := full(ColumnDomain, mailtext.Owner(t.a.Writer.Address.Domain()), fromUnknownDomain); err != nil {
 		return email.Room{}, err
 	} else if isFull {
 		return later(LimitDomain, t.l.Windows[0].End), nil
@@ -888,7 +923,7 @@ func (t *arriving) shutOut() (email.Room, error) {
 		return email.Room{}, err
 	}
 	if t.strangers {
-		all, err := t.pick(Pick{Column: ColumnDomain, Key: t.key(ColumnDomain, Owner(t.a.Writer.Address.Domain())),
+		all, err := t.pick(Pick{Column: ColumnDomain, Key: t.key(ColumnDomain, mailtext.Owner(t.a.Writer.Address.Domain())),
 			Since: since, States: stoppedStates})
 		if err != nil {
 			return email.Room{}, err
