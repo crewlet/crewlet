@@ -596,6 +596,7 @@ At least one of:
 |---|---|
 | `chat` | The app is the company's [chat](../getting-started/configuration.md#a-chat-from-a-module). `{}` is enough. `status` shows that an agent is at work: `every`, how often it is sent again, `3s` to `5m`, and `set`, a [request](#requests), both *needed*, and `clear`, one that takes it away. They may name `{args.channel}` and `{args.thread}`, and `set` also `{args.text}`. `thread: {by: program}` reads what stands before a message |
 | `code_host` | The app keeps the company's code |
+| `tracker` | The app can be where the company keeps its [work](../getting-started/configuration.md#tracker), if one of its [events](#events) says which item it is about (`work`) |
 
 **`code_host`**:
 
@@ -608,6 +609,13 @@ At least one of:
 | `shown` | *needed* | How its people write a change: `"{repository}#{number}"` |
 | `under` | *needed* | Whose repositories are the company's, at most 12 |
 | `files` | | `true` where the program also hands over a repository's files, for the atlas |
+
+**`tracker`**, at least one of:
+
+| Key | | What it holds |
+|---|---|---|
+| `by` | | `program`, which says which projects there are |
+| `items` | | The address of an item's page, so that links to it are drawn: `"{company.site}/browse/{key}"`. `{key}` stands alone between two slashes, a setting before it holds the company's own site or workspace, and there is no query |
 
 ## Program
 

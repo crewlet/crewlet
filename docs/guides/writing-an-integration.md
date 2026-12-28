@@ -143,7 +143,7 @@ A program is for what the file can't say. Each such place says `by: program`:
 | Looks up what a delivery leaves out, or has lost ones sent again | `events[].fetch`, `webhook.missed` |
 | Checks the setup in more than one request | `company.check`, `agent.check` |
 | Says what is at the app | `atlas.parts`, `checks` |
-| Shows a change's state and merges it; reads a chat's thread | `jobs` |
+| Shows a change's state and merges it; reads a chat's thread; says which projects a tracker has | `jobs` |
 
 It is WebAssembly for WASI, so any language that builds to it will do. It reads one question, asks the engine for the requests it needs, and writes one answer. [The protocol](https://github.com/crewlet/integrations/blob/main/sdk/protocol.md) has all of them. In Go there is a library for it:
 
