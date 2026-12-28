@@ -79,7 +79,7 @@ func TestAPlanIsReadWhole(t *testing.T) {
 	same(t, "a plan's question", asked, `{"do":"plan","now":"2026-12-27T05:00:00Z","until":"2026-12-27T05:01:00Z",
 		"module":{"name":"meter","version":"0.2.0"},"connection":"meter_eu",
 		"company":{"region":"eu","region.host":"eu","admin_key":true,"org":"acme"},
-		"tool":"budget","args":{"most":50},"agent":{"handle":"ada","name":"Ada","settings":{"token":true}}}`)
+		"tool":"budget","args":{"most":50},"agent":{"handle":"ada","name":"Ada","short":"ada-fdee43","settings":{"token":true}}}`)
 	if len(args) != 2 || b.requests() != "" {
 		t.Errorf("the call's arguments are now %v, and the vendor got %s", args, b.requests())
 	}

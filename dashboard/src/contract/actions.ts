@@ -293,13 +293,14 @@ export const ACTIONS = {
     // the executor's record moves when the node holding the seat resumes it.
     //
     // AN EXECUTOR THAT ASKED A PERSON TO CHOOSE is answered with one of its options
-    // (`choice`), words (`answer`), or both: a choice with a note.
+    // (`choice`), words (`answer`), or both: a choice with a note. One that asked
+    // several questions at once is answered with `answers`, one to a question.
     //
     // THE QUESTION THE READER SAW (`launch_id`, the run's own on the row the
     // screen drew) rides every answer: a run that moved on to another
     // question refuses it `conflict` rather than taking an answer to a
     // question nobody showed.
-    args: ["turn_id", "launch_id", "choice", "answer"],
+    args: ["turn_id", "launch_id", "choice", "answers", "answer"],
     domain: null,
     apps: [],
     refreshes: ["executors", "decisions"],

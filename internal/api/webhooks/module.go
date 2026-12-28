@@ -157,6 +157,8 @@ func (r *Receiver) module(w http.ResponseWriter, req *http.Request) {
 		key:     key,
 		headers: safeHeaders(public.Header),
 		query:   firstOfEach(public.Query),
+		// Its vendor is asked to send it again for days ([module.Missed]).
+		remember: hook.Missed != nil,
 	}, statusOK)
 }
 

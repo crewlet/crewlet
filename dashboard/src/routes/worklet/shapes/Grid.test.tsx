@@ -47,7 +47,7 @@ vi.mock("~/lib/viewer.ts", () => ({
     failedRefusal: null,
     configWriter: true,
     configManagedBy: [],
-    chatVendors: [],
+    chatVendor: null,
   }),
 }));
 vi.mock("~/lib/store-hooks.ts", async () => {

@@ -1,7 +1,6 @@
 package setupapi
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -26,7 +25,13 @@ import (
 type ModuleState struct {
 	// Name is the module's under `modules`, which more connections than one
 	// may be to.
-	Name     string          `json:"name"`
+	Name string `json:"name"`
+
+	// Product is the one of its products the connection is to, and Base the connection
+	// that one rests on. Both are empty for a connection to the module itself.
+	Product string `json:"product,omitempty"`
+	Base    string `json:"base,omitempty"`
+
 	Version  string          `json:"version"`
 	Title    string          `json:"title"`
 	Category module.Category `json:"category"`
@@ -233,7 +238,7 @@ func refuseKind(w http.ResponseWriter, company *config.Company, kind integration
 	}
 	for _, name := range connection.Names(company) {
 		if name == string(kind) {
-			refuseUnread(w, cmp.Or(company.Integrations.Connections[name].Module, name))
+			refuseUnread(w, company.ConnectionOf(name).Installed)
 			return
 		}
 		known = append(known, name)

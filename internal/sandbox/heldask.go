@@ -143,7 +143,7 @@ func (r *PendingRun) takeHeldAnswer(at time.Time) {
 	answer.TakenAt = at
 	r.Answer = &answer
 	r.Question, r.QuestionContext, r.Decision, r.Audience, r.HarnessPrompt = "", "", nil, "", nil
-	r.WaitsFor, r.MeetWait, r.AudienceHandles, r.AudienceFallback = nil, nil, nil, false
+	r.Questions, r.WaitsFor, r.MeetWait, r.AudienceHandles, r.AudienceFallback = nil, nil, nil, nil, false
 }
 
 // TakeHeldAnswer records that the agent of the job a claim collects was given
@@ -317,7 +317,7 @@ func (r *PendingRun) askAgain() {
 		return
 	}
 	r.Question, r.QuestionContext, r.Decision, r.Audience, r.WaitsFor = "", "", nil, "", nil
-	r.HarnessPrompt, r.MeetWait = nil, nil
+	r.Questions, r.HarnessPrompt, r.MeetWait = nil, nil, nil
 	h.Open = h.Open && h.Why != WhyAnswered
 	h.PutAt, h.Put, h.Answered, h.AnswerSaid, h.AnswerTaken = coord.Stored[coord.InRuns]{}, false, false, 0, false
 	r.Hold = &h

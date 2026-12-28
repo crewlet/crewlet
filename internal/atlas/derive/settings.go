@@ -33,7 +33,7 @@ type Settings struct {
 // a method that reaches no secret ([connection.Connection.AtlasAccount]).
 type connected struct {
 	name    string
-	module  string
+	to      module.Ref
 	title   string
 	account connection.AtlasAccount
 }
@@ -47,8 +47,7 @@ func connections(c *config.Company) []connected {
 	var out []connected
 	for _, name := range connection.Names(c) {
 		if conn, err := connection.Of(c, name); err == nil && conn.Made {
-			out = append(out, connected{name: name, module: conn.Installed, title: conn.Module.Title,
-				account: conn.AtlasAccount()})
+			out = append(out, connected{name: name, to: conn.Ref, title: conn.Module.Title, account: conn.AtlasAccount()})
 		}
 	}
 	return out
@@ -214,7 +213,7 @@ func (b *builder) connection(of connected) {
 func (s Settings) VendorTitles() map[atlas.Vendor]string {
 	out := map[atlas.Vendor]string{}
 	for _, of := range s.connected {
-		if v := of.account.Vendor; !v.Known() && string(v) == of.module {
+		if v := of.account.Vendor; !v.Known() && string(v) == of.to.Own() {
 			out[v] = of.title
 		}
 	}
@@ -226,7 +225,7 @@ func (s Settings) VendorTitles() map[atlas.Vendor]string {
 func (s Settings) SourceTitles() map[string]string {
 	out := map[string]string{}
 	for _, of := range s.connected {
-		out[of.name] = module.ConnectionName(of.title, of.module, of.name)
+		out[of.name] = module.ConnectionName(of.title, of.to, of.name)
 	}
 	return out
 }

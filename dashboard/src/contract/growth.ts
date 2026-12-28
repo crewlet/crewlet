@@ -203,6 +203,8 @@ export interface GrowthCardRequest {
   as: string;
   /** Whether it goes out in the agent's own name, and not the company's. */
   own: boolean;
+  /** The words it is signed for, by name, such as whose project it is for. */
+  where: Record<string, string>;
   /** The headers the module writes itself, by name. */
   header: Record<string, string>;
   body: string;

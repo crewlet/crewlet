@@ -2,17 +2,17 @@ package aws
 
 import (
 	"bytes"
-	"crypto/x509"
 	"encoding/json"
 	"net/url"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/clientca"
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/sigv4"
 )
 
@@ -33,11 +33,7 @@ func grants(patterns []string, action string) bool {
 
 func testCA(t *testing.T) *CA {
 	t.Helper()
-	bundle, err := setup.GenerateCertificateAuthority("crewlet-test-ca", time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
-	ca, err := ParseCA(bundle)
+	ca, err := ParseCA(mustBundle(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -320,7 +316,7 @@ func TestTheStackDeploysExactlyWhatTheCheckExpects(t *testing.T) {
 func TestRenderStackRefusesBadInput(t *testing.T) {
 	t.Parallel()
 	ca := testCA(t)
-	bundle, _ := setup.GenerateCertificateAuthority("crewlet-test-ca", time.Now())
+	bundle := mustBundle(t)
 	for name, p := range map[string]StackParams{
 		"no pem":      {Company: "acme", CAPEM: "x", IssuerCN: "crewlet-ca", Regions: []string{"us-east-2"}},
 		"private key": {Company: "acme", CAPEM: bundle, IssuerCN: "crewlet-ca", Regions: []string{"us-east-2"}},
@@ -336,43 +332,32 @@ func TestRenderStackRefusesBadInput(t *testing.T) {
 	}
 }
 
-func TestCertificatesMeetTheTrustAnchorRules(t *testing.T) {
+// A SIGN-IN'S CERTIFICATE HAS A NAME THAT STS TAKES as a source identity, and one that
+// the roles' trust can hold it to.
+func TestASignInsCertificateHasANameThatSTSTakes(t *testing.T) {
 	t.Parallel()
 	ca := testCA(t)
-	if !ca.Cert.IsCA || ca.Cert.KeyUsage&x509.KeyUsageCertSign == 0 || ca.Cert.Version != 3 {
-		t.Fatal("the CA is not a v3 signing CA")
-	}
-	for kind, alg := range map[LeafKind]string{LeafECDSA: sigv4.AlgX509ECDSA, LeafRSA: sigv4.AlgX509RSA} {
-		leaf, key, err := ca.Leaf("crewlet-acme-provisioner", time.Now(), kind)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if leaf.IsCA || leaf.CheckSignatureFrom(ca.Cert) != nil || leaf.NotAfter.Sub(leaf.NotBefore) > LeafLifetime+notBeforeSkew {
-			t.Fatal("a leaf is not a short-lived end entity of the CA")
-		}
-		if got, _ := sigv4.X509Algorithm(key.Public()); got != alg {
-			t.Fatalf("a leaf signs with %s, want %s", got, alg)
-		}
-	}
-	for _, bad := range []string{"", "Crewlet", "crewlet-" + strings.Repeat("a", 54), "crewlet-a b", "other-name"} {
-		if _, _, err := ca.Leaf(bad, time.Now(), LeafECDSA); err == nil {
-			t.Errorf("CN %q was accepted", bad)
-		}
-	}
-	other := testCA(t)
-	bundle := mustBundle(t)
-	mine, err := ParseCA(bundle)
+	leaf, key, err := leafOf(ca, "crewlet-acme-provisioner", time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ParseCA(strings.Replace(bundle, mine.CertificatePEM(), other.CertificatePEM(), 1)); err == nil {
-		t.Fatal("a bundle whose certificate is another key's was accepted")
+	if got, _ := sigv4.X509Algorithm(key.Public()); got != sigv4.AlgX509ECDSA || !leaf.NotAfter.Equal(leaf.NotBefore.Add(LeafLifetime+clientca.Skew)) {
+		t.Fatalf("it signs with %s, from %s to %s", got, leaf.NotBefore, leaf.NotAfter)
+	}
+	for _, bad := range []string{"", "Crewlet", "crewlet-" + strings.Repeat("a", 54), "crewlet-a b", "other-name"} {
+		if _, _, err := leafOf(ca, bad, time.Now()); err == nil {
+			t.Errorf("CN %q was accepted", bad)
+		}
 	}
 }
 
+// theBundle is the one authority of these tests' company: the stack's roles trust it by its
+// name, which no other has.
+var theBundle = sync.OnceValues(func() (string, error) { return clientca.New(time.Now()) })
+
 func mustBundle(t *testing.T) string {
 	t.Helper()
-	b, err := setup.GenerateCertificateAuthority("crewlet-test-ca", time.Now())
+	b, err := theBundle()
 	if err != nil {
 		t.Fatal(err)
 	}

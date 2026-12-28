@@ -101,9 +101,9 @@ func (c *Client) FailedHookEvents(ctx context.Context, hook HookRef, since time.
 
 // ResendHookEvent asks GitLab to send a logged event again. GitLab sends it
 // before it answers, keeping the event's `webhook-id`.
-func (c *Client) ResendHookEvent(ctx context.Context, hook HookRef, eventID int64) error {
+func (c *Client) ResendHookEvent(ctx context.Context, hook HookRef, eventID string) error {
 	return c.send(ctx, http.MethodPost,
-		hook.path()+"/events/"+strconv.FormatInt(eventID, 10)+"/resend", nil, nil)
+		hook.path()+"/events/"+url.PathEscape(eventID)+"/resend", nil, nil)
 }
 
 // TestHook sends the hook a test push event, which switches a hook GitLab

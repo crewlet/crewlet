@@ -450,7 +450,8 @@ It restores, a line of progress for each step:
    since is back. So no node takes, checks or sends an email until an
    administrator has [looked at them](#before-email-goes-on) and run `crewlet
    email resume`. `crewlet email status` and the log line `email_stopped` of
-   every node say so. A stop that the backup holds stays as it is.
+   every node say so. This stop takes the place of one that the backup holds,
+   and names whose that was, who has to agree as well.
 
 Then the marker is removed.
 
@@ -579,8 +580,10 @@ bucket](#restoring-into-a-new-bucket) leaves out. Then:
   since passes them.
 - **Stop the agents' email** before any node starts, where the company has
   any, for the reason [a restore does](#restoring): what went out since the
-  backup would go out again. An administrator lifts it with `crewlet email
-  resume`, once somebody has [looked](#before-email-goes-on):
+  backup would go out again. It takes the place of a stop that stands, so ask
+  whoever set that one too (`nats kv get` on the same key). An administrator
+  lifts it with `crewlet email resume`, once somebody has
+  [looked](#before-email-goes-on):
 
   ```sh
   nats kv put crewlet_statelog_positions email_stop.company "{\"by\":\"restore by hand\",\"by_kind\":\"system\",

@@ -54,7 +54,7 @@ const JANE: ViewerState = {
   assistantModel: null,
   assistantReadsImages: false,
   assistantCanAssign: false,
-  chatVendors: [],
+  chatVendor: null,
 };
 
 beforeEach(() => {

@@ -1,5 +1,6 @@
 // Package harnessprompt answers what a run's harness would ask the person at its
-// terminal: before a step its settings hold for one, and to have a plan approved.
+// terminal: before a step its settings hold for one, to have a plan approved, and with
+// a question of its agent's own.
 //
 // # The run parks on it, as on a question of its own (ADR-3964)
 //
@@ -33,6 +34,14 @@
 // call decided by the engine, which puts to a person what needs one. A setting that
 // asks about it too would put one call to people twice, so its harness is told yes
 // ([Asker.Decides]).
+//
+// # A question of the agent's own
+//
+// A harness's question tool asks what the run cannot go on without, as `ask_and_wait`
+// does, and is answered the same way. It may ask several at once, each with options of
+// its own ([sandbox.Ask.Questions]), which a person answers together; one that takes a
+// single option is an ordinary decision. A text longer than a person is shown is the
+// agent's to shorten, since it wrote it for them, so it is told which.
 //
 // # Who is asked, and what they read
 //
@@ -95,14 +104,16 @@ func (a Asker) Answer(ctx context.Context, args json.RawMessage, closed string) 
 		return a.Prompts.Allow(asked)
 	}
 	if a.Runs == nil {
-		return a.Prompts.Deny(sayNotAsked)
+		return a.Prompts.Deny(said(asked.Kind).notAsked)
 	}
-	may, err := a.Runs.TakeStep(ctx, a.TurnID, a.Launch, asked.Step, asked.Call)
-	switch {
-	case err != nil:
-		return a.Prompts.Deny(a.notAsked(ctx, asked, err))
-	case may:
-		return a.Prompts.Allow(asked)
+	if asked.Kind == sandbox.PromptStep {
+		may, err := a.Runs.TakeStep(ctx, a.TurnID, a.Launch, asked.Step, asked.Call)
+		switch {
+		case err != nil:
+			return a.Prompts.Deny(a.notAsked(ctx, asked, err))
+		case may:
+			return a.Prompts.Allow(asked)
+		}
 	}
 	return a.Prompts.Deny(a.ask(ctx, asked))
 }
@@ -116,15 +127,12 @@ func (a Asker) ask(ctx context.Context, asked sandbox.PromptAsked) string {
 	case !found:
 		return sayEnded
 	}
-	question, beside, refusal := a.word(asked)
+	ask, refusal := a.word(asked, sandbox.TaskEvidence(run.WorkItem))
 	if refusal != "" {
 		return refusal
 	}
-	outcome, err := a.Runs.RecordAsk(ctx, a.TurnID, a.Launch, sandbox.Ask{
-		Question: question, Context: beside, To: sandbox.AskToRequester,
-		Decision: sandbox.PromptDecision(asked.Kind, question, sandbox.TaskEvidence(run.WorkItem)),
-		Prompt:   &sandbox.HarnessPrompt{Kind: asked.Kind, Step: asked.Step},
-	})
+	ask.To, ask.Prompt = sandbox.AskToRequester, &sandbox.HarnessPrompt{Kind: asked.Kind, Step: asked.Step}
+	outcome, err := a.Runs.RecordAsk(ctx, a.TurnID, a.Launch, ask)
 	switch {
 	case err != nil:
 		return a.notAsked(ctx, asked, err)
@@ -138,10 +146,7 @@ func (a Asker) ask(ctx context.Context, asked sandbox.PromptAsked) string {
 	if a.Recorded != nil {
 		a.Recorded(ctx)
 	}
-	if asked.Kind == sandbox.PromptPlan {
-		return sayPlanPut
-	}
-	return sayStepPut
+	return said(asked.Kind).put
 }
 
 // waits is what the agent is told of asked where its job already waits on a person:
@@ -150,9 +155,9 @@ func (a Asker) ask(ctx context.Context, asked sandbox.PromptAsked) string {
 func (a Asker) waits(ctx context.Context, asked sandbox.PromptAsked) string {
 	run, found, err := a.Runs.Get(ctx, a.TurnID)
 	if err == nil && found && run.HarnessPrompt != nil && run.HarnessPrompt.Step == asked.Step {
-		return sayWaitsAlready
+		return said(asked.Kind).waitsAlready
 	}
-	return sayWaitsOnAnother
+	return said(asked.Kind).waitsOnAnother
 }
 
 // notAsked is what the agent is told where the run's record failed with err: nobody was
@@ -161,5 +166,5 @@ func (a Asker) notAsked(ctx context.Context, asked sandbox.PromptAsked, err erro
 	log.WarnContext(ctx, "harness_prompt_unrecorded", "turn_id", a.TurnID, "launch_id", a.Launch, "seat", a.Seat,
 		"kind", string(asked.Kind), "tool", asked.Tool, "error", err.Error(),
 		"detail", "the harness was told nobody was asked, and to try again")
-	return sayNotAsked
+	return said(asked.Kind).notAsked
 }

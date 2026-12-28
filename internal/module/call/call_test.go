@@ -196,6 +196,7 @@ type bench struct {
 	vendor *vendor
 	clock  *clock
 	stored *stored
+	http   *http.Client // the way to the vendor
 }
 
 func newBench(t *testing.T) *bench {
@@ -213,13 +214,19 @@ func benchOf(t *testing.T, definition string, values map[string]any) *bench {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return benchFor(t, d, values)
+}
+
+func benchFor(t *testing.T, d *module.Definition, values map[string]any) *bench {
+	t.Helper()
 	b := &bench{
 		vendor: &vendor{},
 		clock:  &clock{now: time.Date(2026, 12, 26, 10, 0, 0, 0, time.UTC)},
 		stored: &stored{values: values},
 	}
-	b.Caller, err = New(Options{Definition: d, Connection: d.Name, Stored: b.stored.get, HTTP: httpxtest.InProcess(t, b.vendor)})
-	if err != nil {
+	b.http = httpxtest.InProcess(t, b.vendor)
+	var err error
+	if b.Caller, err = New(Options{Definition: d, Connection: d.Name, Stored: b.stored.get, HTTP: b.http}); err != nil {
 		t.Fatal(err)
 	}
 	b.now, b.pause, b.limit.Wait = b.clock.Now, b.clock.Wait, b.clock.Wait

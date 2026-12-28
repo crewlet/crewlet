@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executordomain"
@@ -120,10 +121,11 @@ func TestTheTrimCountsOnlyDataNodes(t *testing.T) {
 // still served. THE CORE'S HALVES AS MUCH AS THE NATIVE ONES: the core runs its
 // logs in every mode, so its readers are served, but not its writers. Each
 // writer is held to the mode on its own, so one offered among withheld ones is
-// named.
+// named. Nor does the trash reaper get the emails that are over: each goes by a
+// record on the log.
 //
 // Mutation: hand the artifacts writer out whatever the mode and the maintenance
-// rows go red naming it.
+// rows go red naming it, or leave the mode out of Engine.emailTrash.
 func TestAMaintenanceModeDataNodeServesNoWriter(t *testing.T) {
 	t.Parallel()
 	for mode, wantWriters := range map[statelog.MaintenanceMode]bool{
@@ -141,7 +143,10 @@ func TestAMaintenanceModeDataNodeServesNoWriter(t *testing.T) {
 			artifactsReader: &artifactsdomain.Reader{}, artifactsWriter: &artifactsdomain.Writer{},
 			artifactDataReader: &artifactdata.Reader{}, artifactDataWriter: &artifactdata.Writer{},
 			executorReader: &executordomain.Reader{}, executorWriter: &executordomain.Writer{},
+			log: runsLogs(&stateLog{}, &runningLog{domain: emaildomain.Domain{}, spec: emaildomain.Domain{}.Stream(),
+				publisher: &statelog.Publisher{}, reader: &statelog.Reader{}}),
 		}
+		e.core.Store(c)
 		b := e.estateBackend(c, n)
 		for name, offered := range map[string]bool{
 			"tracker":       b.Writer != nil,
@@ -149,6 +154,8 @@ func TestAMaintenanceModeDataNodeServesNoWriter(t *testing.T) {
 			"artifacts":     b.Artifacts.Writer != nil,
 			"artifact data": b.ArtifactData.Writer != nil,
 			"executor":      b.Executor.Writer != nil,
+			"email":         b.Email.Writer != nil,
+			"trashed email": len(e.emailTrash()) > 0,
 		} {
 			if offered != wantWriters {
 				t.Errorf("%s: the %s writer offered = %v, want %v", mode, name, offered, wantWriters)
@@ -160,6 +167,7 @@ func TestAMaintenanceModeDataNodeServesNoWriter(t *testing.T) {
 			"artifacts":     b.Artifacts.Reader != nil,
 			"artifact data": b.ArtifactData.Reader != nil,
 			"executor":      b.Executor.Reader != nil,
+			"email":         b.Email.Reader != nil,
 		} {
 			if !served {
 				t.Errorf("%s: the %s reader is missing, and a mode that publishes "+

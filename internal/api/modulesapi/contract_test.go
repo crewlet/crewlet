@@ -20,10 +20,17 @@ func TestThePageReadsWhatTheRoutesSend(t *testing.T) {
 	t.Parallel()
 	was := &packages{definition: tracker(t)}
 	next := &packages{definition: tracker(t, "version: 1.4.0", "version: 1.5.0", "nickname", "alias", "Comment on an issue.", "Write a comment.")}
+	suite, err := module.ParseAll(moduletest.Unbundled(moduletest.Suite()))
+	if err != nil {
+		t.Fatal(err)
+	}
 	next.listing = storeindex.Listing{ReadAt: time.Now(), Index: &storeindex.Index{Modules: []storeindex.Entry{{
 		Name: "tracker", Title: "Tracker", Category: module.CategoryWork, Publisher: "acme",
 		Versions: []storeindex.Version{{Version: "1.5.0", Source: "ghcr.io/acme/tracker", Digest: digest,
-			Format: module.Format, Asks: asks.Of(next.definition)}}}}}}
+			Format: module.Format, Asks: asks.Of(next.definition)}}}, {
+		Name: "suite", Title: "Suite", Category: module.CategoryCloud, Publisher: "acme",
+		Versions: []storeindex.Version{{Version: "1.0.0", Source: "ghcr.io/acme/suite", Digest: digest,
+			Format: module.Format, Asks: asks.Of(suite)}}}}}}
 	company := running(t, was)
 
 	var list, shelf, offer map[string]any
@@ -36,7 +43,7 @@ func TestThePageReadsWhatTheRoutesSend(t *testing.T) {
 	held(t, "ModuleOffer", offer)
 	held(t, "ModuleRewording", first(t, offer["reworded"]))
 	held(t, "ModuleAnswer", first(t, offer["stale"]))
-	entry := first(t, shelf["modules"])
+	entry := called(t, "tracker", shelf["modules"])
 	held(t, "StoreModule", entry)
 	version := entry["newest"].(map[string]any)
 	held(t, "StoreVersion", version)
@@ -68,6 +75,10 @@ func TestThePageReadsWhatTheRoutesSend(t *testing.T) {
 		t.Fatal(err)
 	}
 	held(t, "ModuleSpend", spends.Spend)
+
+	product := first(t, called(t, "suite", shelf["modules"])["newest"].(map[string]any)["asks"].(map[string]any)["products"])
+	held(t, "ModuleProduct", product)
+	held(t, "ModuleAsks", product["asks"].(map[string]any))
 
 	oneOf(t, "ModuleCategory", module.Categories)
 	oneOf(t, "ModuleAsking", asks.Askings)
@@ -112,6 +123,17 @@ func held(t *testing.T, declared string, sent map[string]any) {
 	if slices.Sort(want); !slices.Equal(got, want) {
 		t.Errorf("%s declares %v, the engine sends %v", declared, want, got)
 	}
+}
+
+// called is the entry of that name.
+func called(t *testing.T, name string, list any) map[string]any {
+	t.Helper()
+	all, _ := list.([]any)
+	i := slices.IndexFunc(all, func(v any) bool { return v.(map[string]any)["name"] == name })
+	if i < 0 {
+		t.Fatalf("the answer has no %s, so this proves nothing about it", name)
+	}
+	return all[i].(map[string]any)
 }
 
 func first(t *testing.T, list any) map[string]any {

@@ -1,9 +1,12 @@
 package sandboxtest
 
 import (
+	"reflect"
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -24,6 +27,7 @@ var promptCases = []struct {
 	{"AStepNobodyAllowedIsNotTaken", testAStepNobodyAllowedIsNotTaken},
 	{"ADeclinedAnswerTakesItsLeaveBack", testADeclinedAnswerTakesItsLeaveBack},
 	{"ALaterAnswerDecidesTheStepAnew", testALaterAnswerDecidesTheStepAnew},
+	{"SeveralQuestionsLeaveTheRowAsOneDoes", testSeveralQuestionsLeaveTheRowAsOneDoes},
 }
 
 // promptStep and otherStep are two steps a harness asks about.
@@ -39,6 +43,18 @@ func promptAsk(step string) sandbox.Ask {
 	return sandbox.Ask{Question: question, Context: "This step is one a person allows first.",
 		Decision: sandbox.PromptDecision(sandbox.PromptStep, question, nil), To: sandbox.AskToRequester,
 		Prompt: &sandbox.HarnessPrompt{Kind: sandbox.PromptStep, Step: step, Job: "another-job"}}
+}
+
+// questionsAsk is the two questions a harness puts at once, with its own tool.
+func questionsAsk() sandbox.Ask {
+	return sandbox.Ask{Question: "2 questions: Database, Checks", To: sandbox.AskToRequester,
+		Questions: []decision.Question{
+			{ID: "1", Header: "Database", Question: "Which database?", Recommended: []string{"1"},
+				Options: []decision.Option{{ID: "1", Label: "Postgres"}, {ID: "2", Label: "SQLite"}}},
+			{ID: "2", Header: "Checks", Question: "Which checks?", Multiple: true,
+				Options: []decision.Option{{ID: "1", Label: "Lint"}, {ID: "2", Label: "Tests"}}},
+		},
+		Prompt: &sandbox.HarnessPrompt{Kind: sandbox.PromptQuestions, Step: promptStep}}
 }
 
 // promptParked parks the job t1 runs on its harness's prompt about step, and answers the
@@ -272,5 +288,74 @@ func testALaterAnswerDecidesTheStepAnew(t *testing.T, s sandbox.PendingStore) {
 	}
 	if steps := mustGet(t, s, "t1").AllowedSteps; len(steps) != 1 {
 		t.Errorf("the row holds %+v, want the step once", steps)
+	}
+}
+
+// SEVERAL QUESTIONS ARE THE ROW'S AS ONE QUESTION IS, in a decision's place, and leave it
+// wherever one does: when the run's next job opens, when a held job's box takes the answer,
+// and when the turn that answer gave asks again. One left behind would be put to a person
+// beside the next question, and an answer to that one refused for not naming it.
+//
+// Mutation: leave the questions out of any of the three, and this is red.
+func testSeveralQuestionsLeaveTheRowAsOneDoes(t *testing.T, s sandbox.PendingStore) {
+	ctx := t.Context()
+	asked := func(ask sandbox.Ask) string {
+		t.Helper()
+		launch := mustGetIn(ctx, t, s, "t1").LaunchID
+		if got, err := s.RecordAsk(ctx, "t1", launch, ask); err != nil || got != sandbox.AskRecorded {
+			t.Fatalf("RecordAsk = %q, %v; want it recorded", got, err)
+		}
+		row := mustGetIn(ctx, t, s, "t1")
+		if !reflect.DeepEqual(row.Questions, ask.Questions) || !reflect.DeepEqual(row.Decision, ask.Decision) {
+			t.Fatalf("the row asks %+v (decision %+v), want the ask's %+v (%+v)", row.Questions, row.Decision,
+				ask.Questions, ask.Decision)
+		}
+		return launch
+	}
+	mustLaunched(t, s, run("t1"))
+	asked(questionsAsk())
+	next := run("t1")
+	next.Continues = true
+	mustLaunched(t, s, next)
+	if row := mustGet(t, s, "t1"); row.Questions != nil {
+		t.Fatalf("the next job opened on the questions %+v", row.Questions)
+	}
+
+	// THE HELD JOB'S: put, answered, and the answer given its agent.
+	answered := func(id string, taken bool) {
+		t.Helper()
+		launch := asked(questionsAsk())
+		if got, err := s.ClaimPut(ctx, "t1", launch); err != nil || got != sandbox.HeldPutClaimed {
+			t.Fatalf("ClaimPut = %q, %v", got, err)
+		}
+		if ok, err := s.MarkPut(ctx, "t1", launch, sandbox.Audience{Handles: []string{"cto"}}, base); err != nil || !ok {
+			t.Fatalf("MarkPut = %v, %v", ok, err)
+		}
+		if _, ok, err := s.RecordAnswer(ctx, "t1", launch, answerOf(id, "Postgres"), sandbox.Fence{}); err != nil || !ok {
+			t.Fatalf("RecordAnswer = %v, %v", ok, err)
+		}
+		if row := mustGetIn(ctx, t, s, "t1"); len(row.Questions) != 2 {
+			t.Fatalf("the questions left the row before their answer was given: %+v", row.Questions)
+		}
+		if _, ok, err := s.StepHold(ctx, "t1", launch,
+			func(h sandbox.RunHold, _ coord.StoreNow[coord.InRuns]) sandbox.RunHold {
+				h.AnswerSaid, h.AnswerTaken = 1, taken
+				return h
+			}); err != nil || !ok {
+			t.Fatalf("StepHold = %v, %v", ok, err)
+		}
+	}
+	answered("r1", true)
+	if row := mustGet(t, s, "t1"); row.Questions != nil || row.HarnessPrompt != nil || row.Question != "" {
+		t.Errorf("the answer taken left the questions %+v (prompt %+v, %q)", row.Questions, row.HarnessPrompt, row.Question)
+	}
+	answered("r2", false)
+	// A PARK ON THE JOB'S OWN CALL writes the row's question and no other part of an ask.
+	own := sandbox.Ask{Call: &sandbox.CallWait{Tool: "sleep", Seq: 1}}
+	if got, err := s.RecordAsk(ctx, "t1", JobOf(t, s, "t1"), own); err != nil || got != sandbox.AskRecorded {
+		t.Fatalf("RecordAsk of a park on the job's own call = %q, %v", got, err)
+	}
+	if row := mustGet(t, s, "t1"); row.Questions != nil || row.HarnessPrompt != nil {
+		t.Errorf("the turn the answer gave asks again beside %+v (prompt %+v)", row.Questions, row.HarnessPrompt)
 	}
 }

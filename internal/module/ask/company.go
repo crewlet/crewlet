@@ -108,16 +108,22 @@ func (a *Asker) Company(ctx context.Context, keep Keeper) (*CompanyAnswer, error
 	if keep == nil {
 		return answer, nil
 	}
-	if err := a.seal(ctx, keep, answer.Keep); err != nil {
+	if err := a.seal(ctx, keep, "", answer.Keep); err != nil {
 		return nil, err
 	}
 	return answer, nil
 }
 
-// seal keeps the ids and names of an answer.
-func (a *Asker) seal(ctx context.Context, keep Keeper, of map[string]string) error {
+// seal keeps the ids and names of an answer: agent's, or the company's where none is
+// named.
+//
+// THEY ARE OF WHAT HAPPENED AT THE VENDOR BY NOW, whatever becomes of whoever asked, so the
+// sealing lasts past that.
+func (a *Asker) seal(ctx context.Context, keep Keeper, agent string, of map[string]string) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sealing)
+	defer cancel()
 	for _, name := range slices.Sorted(maps.Keys(of)) {
-		if err := keep(ctx, "", name, of[name]); err != nil {
+		if err := keep(ctx, agent, name, of[name]); err != nil {
 			return fmt.Errorf("%s: keeping %s: %w", a.Connection, name, err)
 		}
 	}
@@ -125,7 +131,7 @@ func (a *Asker) seal(ctx context.Context, keep Keeper, of map[string]string) err
 }
 
 func (c *CompanyAnswer) judge(d *module.Definition) error {
-	if err := judgeKept(d, c.Keep); err != nil {
+	if err := judgeKept(d, module.AddressCompany, c.Keep); err != nil {
 		return err
 	}
 	if len(c.Facts) > maxFacts {
@@ -143,13 +149,15 @@ func (c *CompanyAnswer) judge(d *module.Definition) error {
 	return judgeFound(d, c.Found, Kinds)
 }
 
-// judgeKept holds what an answer keeps to the company's values that the program brings.
-func judgeKept(d *module.Definition, keep map[string]string) error {
+// judgeKept holds what an answer keeps to the values that the program brings: the
+// company's, or an agent's own.
+func judgeKept(d *module.Definition, of module.Address, keep map[string]string) error {
+	whose := map[module.Address]string{module.AddressCompany: "the company's", module.AddressAgent: "an agent's"}[of]
 	for name, value := range keep {
-		_, kept := d.Find("company." + name)
+		_, kept := d.Find(string(of) + "." + name)
 		switch {
 		case kept == nil || kept.Name != name || kept.By != module.ByProgram:
-			return fmt.Errorf("keeps %q, which is no value of the company's the program brings", name)
+			return fmt.Errorf("keeps %q, which is no value of %s the program brings", name, whose)
 		case kept.Secret:
 			return fmt.Errorf("holds %q, a secret: the request that brings it says so under keeps", name)
 		case value == "" || len(value) > maxAddress || said(value, maxAddress) != value:

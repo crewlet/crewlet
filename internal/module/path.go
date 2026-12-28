@@ -119,10 +119,17 @@ func (p Path) There(d Doc) bool {
 
 // in is all that stands at the path in a message's body, in order.
 func (p Path) in(body any) []any {
+	x, isXML := body.(xmlBody)
+	if isXML {
+		body = map[string]any(x)
+	}
 	at := []any{body}
 	for _, s := range p.steps {
 		var next []any
 		for _, v := range at {
+			if _, list := v.([]any); isXML && !list && s.kind != stepKey {
+				v = []any{v} // XML has no lists: one element is all there was to list
+			}
 			next = append(next, s.from(v)...)
 		}
 		at = next

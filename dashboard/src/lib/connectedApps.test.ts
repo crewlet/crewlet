@@ -9,7 +9,13 @@
 
 import { expect, test } from "vitest";
 import type { HumanContact } from "~/protocol/index.ts";
-import { DESK, PEOPLED_DESK, withDesks } from "~/routes/settings/integrations/moduleFixtures.ts";
+import {
+  DESK,
+  PEOPLED_DESK,
+  SUITE,
+  withDesks,
+  withSuites,
+} from "~/routes/settings/integrations/moduleFixtures.ts";
 import { accountsOf, appAccounts, heldAccounts } from "./connectedApps.ts";
 
 const company = withDesks({ name: "Acme" });
@@ -33,6 +39,18 @@ test("every connection of an app that knows its people asks for an account, in i
       label: "Desk member ID (desk_eu)",
       people: PEOPLED_DESK.asks.people,
     },
+  ]);
+});
+
+// A PRODUCT ASKS IN ITS OWN WORDS, under its own name, and its module for nothing.
+test("a connection to a module's product asks for an account at the product", () => {
+  const suites = withSuites({ name: "Acme" });
+  expect(appAccounts(suites, [SUITE], {}).map((a) => [a.connection, a.app, a.label])).toEqual([
+    ["suite_mail", "Acme Mail", "Desk member ID"],
+    ["mail_eu", "Acme Mail (mail_eu)", "Desk member ID (mail_eu)"],
+  ]);
+  expect(labels(appAccounts(suites, undefined, { mail_eu: "d-3" }))).toEqual([
+    "Account at mail_eu",
   ]);
 });
 

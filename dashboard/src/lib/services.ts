@@ -35,6 +35,7 @@
 
 import type { Service, ServicesRun } from "~/app/nav.ts";
 import type { OrgServices } from "~/contract/services.ts";
+import type { ChatVendor } from "~/protocol/types.ts";
 import { useEffect } from "react";
 import { useOrg } from "./store-hooks.ts";
 import { STORAGE_KEYS } from "./storage.ts";
@@ -220,22 +221,16 @@ export function useServicesKnown(): boolean {
   return useBackends() !== null;
 }
 
-/** A vendor chat surface's name as a person reads it. */
-const CHAT_VENDOR_NAMES: Readonly<Record<string, string>> = {
-  slack: "Slack",
-};
-
 /**
  * Where a company's chat is when it is a vendor's, as one phrase: "Slack",
  * or "a vendor's chat" where nothing names it.
  *
  * ONE SPELLING FOR EVERY PLACE THAT SAYS IT: the notice an address under Chatlet
  * draws (`app/ServiceNotice.tsx`) and Chatlet's card on Company ›
- * Integrations. The names are the `viewer` answer's `chat_vendors`, told to a
- * reader holding Chatlet; the org projection says only that the chat is a
- * vendor's.
+ * Integrations. The engine names it, on the `viewer` answer's `chat_vendor`,
+ * told to a reader holding Chatlet; the org projection says only that the chat
+ * is a vendor's.
  */
-export function chatVendorName(vendors: readonly string[]): string {
-  const names = vendors.map((vendor) => CHAT_VENDOR_NAMES[vendor] ?? vendor);
-  return names.length ? names.join(" and ") : "a vendor's chat";
+export function chatVendorName(vendor: ChatVendor | null): string {
+  return vendor?.title ?? "a vendor's chat";
 }

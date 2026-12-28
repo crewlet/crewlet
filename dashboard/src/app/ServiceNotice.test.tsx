@@ -12,6 +12,7 @@ import { SessionReading } from "~/lib/frameSession.ts";
 import { ViewerProvider } from "~/lib/viewer.ts";
 import { LiveSocket, Store } from "~/protocol/index.ts";
 import type { OrgServices } from "~/contract/services.ts";
+import type { ChatVendor } from "~/protocol/types.ts";
 import { withDerived } from "~/test/org.ts";
 import {
   ServiceNotice,
@@ -50,7 +51,7 @@ function mount(
   path: string[],
   services: OrgServices,
   grants: string[],
-  vendors: string[] = [],
+  vendor: ChatVendor | null = null,
 ): void {
   const store = new Store();
   store.applyOrg(withDerived({ name: "Acme", roles: [], services }));
@@ -61,7 +62,7 @@ function mount(
     handle: "lee",
     grants,
     acts: [],
-    chat_vendors: vendors,
+    chat_vendor: vendor,
   };
   (socket as unknown as { query: (what: string) => Promise<unknown> }).query = (what) =>
     what === "viewer" ? Promise.resolve(viewer) : new Promise(() => {});
@@ -198,7 +199,7 @@ test("an address under Chatlet names where the company talks instead", async () 
     chat: "vendor",
     code: "gitlet",
   };
-  mount("chat", ["chatlet"], slack, ["chatlet"], ["slack"]);
+  mount("chat", ["chatlet"], slack, ["chatlet"], { name: "slack", title: "Slack" });
   expect(await screen.findByText("This company talks on Slack")).toBeTruthy();
   expect(screen.getByText("Chatlet is not in use here.")).toBeTruthy();
   expect(noticeTitle("chat", slack)).toBe("This company talks on a vendor's chat");

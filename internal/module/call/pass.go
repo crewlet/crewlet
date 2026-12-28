@@ -25,6 +25,10 @@ type Passed struct {
 	// signs with an agent's.
 	As, Agent string
 
+	// Where are the words it goes out for, by name, where what signs it takes any
+	// ([module.Auth.Where]).
+	Where map[string]string
+
 	Header http.Header
 	Body   []byte
 
@@ -107,7 +111,7 @@ func (c *Caller) Show(ctx context.Context, r Passed) (*Drawn, error) {
 			return nil, err
 		}
 	}
-	d := &Drawn{Method: r.Method, Address: u.String(), As: r.As, Own: c.SignsForAgent(r.As), Header: map[string]string{}, Body: legible(r.Body)}
+	d := &Drawn{Method: r.Method, Address: u.String(), As: r.As, Where: r.Where, Own: c.SignsForAgent(r.As), Header: map[string]string{}, Body: legible(r.Body)}
 	for name := range r.Header {
 		d.Header[name] = r.Header.Get(name)
 	}
@@ -130,6 +134,8 @@ func (c *Caller) judge(ctx context.Context, r Passed) (u *url.URL, given bool, e
 	case a == nil && r.As != module.Nobody:
 		return nil, false, unsent("the request goes out as %q, and may go out as %s", r.As,
 			words.Or(append(slices.Sorted(maps.Keys(c.auths)), module.Nobody)))
+	case a == nil && len(r.Where) > 0:
+		return nil, false, unsent("the request goes out as %q and has words under where, which only an auth takes", r.As)
 	case r.Agent == "" && c.SignsForAgent(r.As):
 		return nil, false, unsent("the request goes out as %q, which signs with an agent's own, and names no agent", r.As)
 	case a != nil && len(a.Form)+len(a.JSON) > 0 && (r.Method == http.MethodGet || r.Method == http.MethodHead):
@@ -160,11 +166,23 @@ func (c *Caller) judge(ctx context.Context, r Passed) (u *url.URL, given bool, e
 		return nil, false, unsent("the module may not send anything to %s://%s: its hosts don't list it", u.Scheme, u.Host)
 	}
 	if a != nil {
+		if err = a.Chosen(r.Where); err != nil {
+			return nil, false, unsent("the request %s", err)
+		}
 		if name := clash(a, r, u); name != "" {
 			return nil, false, unsent("the request writes %q itself, which %q adds", name, a.Name)
 		}
 		if err = wire(a, u); err != nil {
 			return nil, false, err
+		}
+		at, err := c.def.AtHost(u, c.values(ctx, nil, For{}))
+		if err != nil {
+			return nil, false, fmt.Errorf("%s: the hosts: %w", c.connection, err)
+		}
+		for _, name := range a.HostLabels() {
+			if _, there, _ := at("host." + name); !there {
+				return nil, false, unsent("the request goes out as %q, which signs for the %s in a host's name, and %s has none", a.Name, name, u.Host)
+			}
 		}
 	}
 	return u, given, nil
@@ -198,6 +216,10 @@ func (c *Caller) countersign(ctx context.Context, r Passed, u *url.URL, given bo
 	}
 	values, a := c.values(ctx, p, For{Agent: r.Agent, brought: r.Brought}), c.auths[r.As]
 	if a != nil {
+		var err error
+		if values, err = c.def.AtHost(u, module.With(r.Where, values)); err != nil {
+			return nil, fmt.Errorf("the hosts: %w", err)
+		}
 		form, object, err := bodyFor(a, r.Body)
 		if err != nil {
 			return nil, err

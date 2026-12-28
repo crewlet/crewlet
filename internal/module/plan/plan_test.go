@@ -100,6 +100,7 @@ func TestAnAllowedCallIsKnownByWhatItSends(t *testing.T) {
 		"another address":    func(p *plan.Plan) { p.Sends[0].Address += "?all=1" },
 		"another method":     func(p *plan.Plan) { p.Sends[0].Method = "PUT" },
 		"another header":     func(p *plan.Plan) { p.Sends[0].Header = map[string]string{"X-Region": "us"} },
+		"another project":    func(p *plan.Plan) { p.Sends[0].Where = map[string]string{"project": "abc-0002"} },
 		"another credential": func(p *plan.Plan) { p.Sends[0].As, p.Sends[0].Own = "company", false },
 		"a second request":   func(p *plan.Plan) { p.Sends = append(p.Sends, p.Sends[0]) },
 		"another account":    func(p *plan.Plan) { p.Account.Name = "Other GmbH" },
@@ -137,6 +138,7 @@ func TestAnAdministratorReadsTheWholeCall(t *testing.T) {
 			t.Errorf("beside the question there is no %q:\n%s", part, p.Context())
 		}
 	}
+	p.Sends[0].Where = map[string]string{"project": "abc-0001"}
 	card := p.Card(true)
 	if card.App != "Acme Desk" || card.Product != "desk_eu" || card.Tool != "desk_eu_refund" || card.Reason != "Charged twice." || !card.Moved ||
 		card.Account.Connection != "desk_eu" || card.Account.Name != "Acme GmbH" {
@@ -153,7 +155,7 @@ func TestAnAdministratorReadsTheWholeCall(t *testing.T) {
 		t.Errorf("the card has %q, want %q", labels, want)
 	}
 	if len(card.Sends) != 1 || card.Sends[0].Method != "POST" || card.Sends[0].Body != `{"ticket":"T-12"}` || !card.Sends[0].Own ||
-		card.Sends[0].Header["X-Region"] != "eu" {
+		card.Sends[0].Header["X-Region"] != "eu" || card.Sends[0].Where["project"] != "abc-0001" {
 		t.Errorf("the card shows %+v", card.Sends)
 	}
 

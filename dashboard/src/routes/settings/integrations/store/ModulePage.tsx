@@ -9,7 +9,7 @@ import { ObjectHeader } from "~/app/frame/ObjectHeader.tsx";
 import { href } from "~/app/router.tsx";
 import { ModuleLogo } from "~/components/AppMark.tsx";
 import { renderMarkdown } from "~/lib/markdown.ts";
-import { fmtCivilDay } from "~/lib/format.ts";
+import { fmtCivilDay, listed as joined } from "~/lib/format.ts";
 import type { ActivatedRevision } from "~/lib/nodeStanding.ts";
 import { newer } from "./modules.ts";
 import { Asks, asksNothing, Managed } from "./parts.tsx";
@@ -53,6 +53,9 @@ export function ModulePage({
         ? `${version.version}, from ${fmtCivilDay(listed.published.slice(0, 10))}`
         : version.version,
     ]);
+  }
+  if (version && version.asks.products.length > 0) {
+    facts.push(["Products", joined(version.asks.products.map((p) => p.title))]);
   }
   if (offered) facts.push(["Made by", offered.publisher]);
   if (shown.licence) facts.push(["Licence", shown.licence]);

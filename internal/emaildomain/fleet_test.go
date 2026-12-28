@@ -421,7 +421,7 @@ func TestAServerThatCannotReadARecordAnswersNothing(t *testing.T) {
 		"Take":     func() error { _, err := n.Take(t.Context(), arrival(t, 2)); return err },
 		"Returned": func() error { _, err := n.Returned(t.Context(), address(t, "engine.x@agents.example.com")); return err },
 		"Write":    func() error { _, err := n.Write(t.Context(), answer(id)); return err },
-		"Await":    func() error { _, err := n.Await(t.Context(), id); return err },
+		"Said":     func() error { _, _, err := n.rows.Said(t.Context(), id); return err },
 		"Close":    func() error { return n.Close(t.Context(), id, false) },
 		"Due":      func() error { _, err := n.Due(t.Context(), email.Ripe{States: email.States, Most: 1}); return err },
 		"Claim":    func() error { _, err := n.Claim(t.Context(), id, "a"); return err },

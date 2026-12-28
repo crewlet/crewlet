@@ -93,13 +93,13 @@ roles:
 	var secret string
 	waitFor(t, "the engine to make the signing secret", func() bool {
 		var made bool
-		secret, made = n.engine.LookupSecret(module.SpaceOf(connection, connection).SecretName("signing_secret", ""))
+		secret, made = n.engine.LookupSecret(module.Ref{Installed: connection}.Space(connection).SecretName("signing_secret", ""))
 		return made
 	})
 	// WHO THE AGENT IS THERE it learns by signing in with what its form sealed.
 	by := iam.Actor{Name: "test", Kind: iam.ActorOperator}
 	forms := n.engine.SetupSecrets(fleetsecrets.New(n.engine.Backends().Fleet, n.engine.Cipher()))
-	if err := forms.Set(t.Context(), module.SpaceOf(connection, connection).SecretName("token", "ceo"), "example-token",
+	if err := forms.Set(t.Context(), module.Ref{Installed: connection}.Space(connection).SecretName("token", "ceo"), "example-token",
 		secrets.Author{Name: by.Name, Kind: string(by.Kind)}, secrets.SourceSetup, time.Now()); err != nil {
 		t.Fatal(err)
 	}
@@ -244,8 +244,8 @@ roles:
 	}
 	n := &codingNode{stateDir: stateDir, argvPath: argv, node: bootCompany(t, doc, model, map[string]string{
 		standintest.ModeEnv: standintest.ModeHeld, standintest.ReleaseEnv: release, standintest.ArgvEnv: argv,
-		module.SpaceOf("desk", "desk").SecretName("token", "swe"): "swe-desk-token",
-		module.SpaceOf("desk", "desk").SecretName("token", "ops"): "ops-desk-token",
+		module.Ref{Installed: "desk"}.Space("desk").SecretName("token", "swe"): "swe-desk-token",
+		module.Ref{Installed: "desk"}.Space("desk").SecretName("token", "ops"): "ops-desk-token",
 	})}
 	waitFor(t, "the seat to be claimed", func() bool {
 		return slices.Contains(n.engine.Node().Host().Held(), "swe")

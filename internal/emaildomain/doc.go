@@ -90,7 +90,7 @@
 // [Book] is one way through the code for every node, with company data or without: it asks
 // [Rows], which is a data node's [Log] or the estate router in front of one, and keeps the
 // files itself. A decision needs a digest of what the email says and its length, and never a word
-// of it, so none ever crosses between two nodes. Every call may be asked twice, since a router does.
+// of it, so no question holds one. Every call may be asked twice, since a router does.
 //
 // # For how long
 //

@@ -315,8 +315,9 @@ func newConfigSurface(t *testing.T, writers ...string) configFixture {
 		},
 		CompanyWriters: writers, Node: thisNode,
 		Modules: moduletest.Packages{moduletest.Digest: moduletest.Desk, postedDigest: posted, companysOnlyDigest: companysOnly,
-			robotsDigest: moduletest.Robots, visitsDigest: moduletest.Visits(), levelledDigest: levelled, pagedDigest: paged, endingDigest: ending,
-			programmedDigest: programmed, registeredDigest: registered, appsDigest: moduletest.Apps()},
+			robotsDigest: moduletest.Robots, cloudDigest: moduletest.Cloud, visitsDigest: moduletest.Visits(), levelledDigest: levelled, pagedDigest: paged, endingDigest: ending,
+			programmedDigest: programmed, registeredDigest: registered, appsDigest: moduletest.Apps(),
+			suiteDigest: moduletest.Suite(), loungeDigest: moduletest.Lounge, silentDigest: silent},
 		Now: func() time.Time { return pinned },
 	})
 	if err != nil {
@@ -681,7 +682,9 @@ const gitlabConnect = `{
 // case about a later submission starts from.
 func (s *surface) connect(t *testing.T, kind, body string) {
 	t.Helper()
-	if res := s.do(t, http.MethodPost, "/setup/integrations/"+kind+"/inputs", body,
+	// What a connection nobody has made yet is to stands behind its name.
+	name, to, _ := strings.Cut(kind, "?")
+	if res := s.do(t, http.MethodPost, "/setup/integrations/"+name+"/inputs?"+to, body,
 		nil); res.Code != http.StatusCreated {
 		t.Fatalf("connect %s = %d: %s", kind, res.Code, res.Body)
 	}
@@ -2400,6 +2403,44 @@ func TestAPerSeatSubmissionLeavesTheOtherSeatsAlone(t *testing.T) {
 	if strings.Contains(doc.Body.String(), "xoxb-one") {
 		t.Fatal("the document holds the credential itself")
 	}
+}
+
+// SLACK'S FORM ASKS FOR THE CHAT'S SETTING AND CONNECTS SLACK. When an agent
+// shows that it is working is the company's answer for whichever chat it is on,
+// so it is written there, and shown from there; Slack is connected by the block
+// the same submission names, with no answer in it.
+//
+// Mutations: point the field at Slack's block, and the submission is refused;
+// drop the block from it, and the company is not on Slack.
+func TestSlacksFormWritesTheChatsSettingAndConnectsSlack(t *testing.T) {
+	t.Parallel()
+	s := newSurface(t)
+	s.seed(t)
+
+	res := s.do(t, http.MethodPost, "/setup/integrations/slack/inputs",
+		`{"values": {"chat.typing_status": "addressed"}}`, nil)
+	if res.Code != http.StatusCreated {
+		t.Fatalf("status = %d: %s", res.Code, res.Body)
+	}
+	company := s.activeCompany(t)
+	if company.Integrations.Slack == nil {
+		t.Error("Slack's form was saved and the company is not on Slack")
+	}
+	if got := company.Chat.TypingStatus; got != config.StatusAddressed {
+		t.Errorf("chat.typing_status = %q, want addressed", got)
+	}
+
+	state := decode(t, s.do(t, http.MethodGet, "/setup/integrations/slack", "", nil))
+	rows, _ := state["requirements"].([]any)
+	for _, row := range rows {
+		if field, _ := row.(map[string]any); field["field"] == "chat.typing_status" {
+			if field["value"] != "addressed" || field["present"] != true {
+				t.Errorf("the form shows %v, want the chat's own answer", field)
+			}
+			return
+		}
+	}
+	t.Errorf("Slack's form does not ask for the working indicator: %v", rows)
 }
 
 // A SETUP WRITE THROUGH A PERSON'S TOKEN IS THE PERSON'S, WITH THE TOKEN BESIDE
