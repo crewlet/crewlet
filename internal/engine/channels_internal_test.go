@@ -6,14 +6,40 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/chatlet"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/slack"
 )
 
 // WHERE AN ASKER MAY PROMISE TO REPORT A DECISION is the chart's, read from the
-// epoch current when the tool runs: the chat counts for a seat only when the
-// company runs it AND the seat holds a bot on it — each alone admits a promise
-// nobody can keep — and the channels are the ones a unit declares, once each.
-func TestTheChannelDirectoryIsTheCompanysChatAndUnitChannels(t *testing.T) {
+// epoch current when the tool runs: the channels are the ones a unit declares,
+// once each, two units that share a room on a vendor's chat among them. Which chat a
+// seat can post on is [TestWhoCanPostAtTheConnectionTheCompanyTalksOn]'s and
+// [TestTheEnginesOwnChatIsEveryAgentSeats]'.
+func TestTheChannelDirectoryIsTheUnitsChannels(t *testing.T) {
+	t.Parallel()
+	e := &Engine{}
+	e.epoch.current.Store(loungeCompany(t, e, onLounge+`
+units:
+  - name: Engineering
+    channel: engineering
+    children:
+      - name: Platform
+      - name: Release
+        channel: releases
+      - name: Launch
+        channel: releases
+`, moduletest.Lounge))
+	if got := (liveChannels{engine: e}).UnitChannels(); !slices.Equal(got, []string{"engineering", "releases"}) {
+		t.Errorf("the declared channels are %v, want engineering and releases once each", got)
+	}
+	if got := (liveChannels{engine: &Engine{}}).ChatOf("dev"); got != "" {
+		t.Errorf("a node with no company can post on %q", got)
+	}
+}
+
+// SLACK COUNTS FOR A SEAT only when the company runs it AND the seat holds a bot
+// on it: each alone admits a promise nobody can keep.
+func TestASeatCanPostOnSlackWithABotWhereTheCompanyRunsIt(t *testing.T) {
 	t.Parallel()
 	e := &Engine{}
 	e.epoch.current.Store(companyFor(t, `
@@ -25,23 +51,16 @@ providers:
       model: sonnet
 integrations:
   slack: {}
-units:
-  - name: Engineering
-    channel: engineering
-    children:
-      - name: Platform
-      - name: Release
-        channel: releases
-    roles:
-      - name: Dev
-        handle: dev
-        integrations:
-          slack:
-            enabled: true
-            bot_token: ${DEV_SLACK_BOT}
-            signing_secret: ${DEV_SLACK_SIGNING}
-      - name: Ops
-        handle: ops
+roles:
+  - name: Dev
+    handle: dev
+    integrations:
+      slack:
+        enabled: true
+        bot_token: ${DEV_SLACK_BOT}
+        signing_secret: ${DEV_SLACK_SIGNING}
+  - name: Ops
+    handle: ops
 `))
 	directory := liveChannels{engine: e}
 	if got := directory.ChatOf("dev"); got != slack.Backend {
@@ -52,12 +71,6 @@ units:
 	}
 	if got := directory.ChatOf("nobody"); got != "" {
 		t.Errorf("a handle the chart does not hold can post on %q", got)
-	}
-	if got := directory.UnitChannels(); !slices.Equal(got, []string{"engineering", "releases"}) {
-		t.Errorf("the declared channels are %v, want engineering and releases once each", got)
-	}
-	if got := (liveChannels{engine: &Engine{}}).ChatOf("dev"); got != "" {
-		t.Errorf("a node with no company can post on %q", got)
 	}
 
 	// The company's half: a bot on a chat the company does not declare has no

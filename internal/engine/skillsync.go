@@ -82,9 +82,7 @@ func (e *Engine) skillSource(c *Company) skillsync.Source {
 		}
 		return src
 	default:
-		src.Unreadable = "knowledge.backend " + string(backend) + " has no " +
-			"tool-skill source this build can read"
-		return src
+		return e.wikiSkillSource(src)
 	}
 }
 

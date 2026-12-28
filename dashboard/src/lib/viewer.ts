@@ -194,6 +194,8 @@ export interface ViewerState {
   chatVendor: ServiceVendor | null;
   /** The app the company keeps its work in, by the same rule: named to a reader holding Worklet. */
   trackerVendor: ServiceVendor | null;
+  /** The app the company keeps its pages in: named to a reader holding Doclet. */
+  knowledgeVendor: ServiceVendor | null;
   /**
    * False on a deployment that cannot open a framed kind's page. Absent while
    * nobody has said, which offers the page and leaves it to the frame.
@@ -289,6 +291,7 @@ function viewerState(
     assistantCanAssign: data?.assistant?.can_assign === true,
     chatVendor: data?.chat_vendor ?? null,
     trackerVendor: data?.tracker_vendor ?? null,
+    knowledgeVendor: data?.knowledge_vendor ?? null,
     artifactPages: data?.artifact_pages,
     dictation: data?.dictation,
   };

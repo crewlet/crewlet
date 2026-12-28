@@ -106,6 +106,9 @@ var trustDoors = map[string]trustDoor{
 	"internal/confluence/search.go:HitLabel": {vendor, []string{
 		"internal/confluence.TestASeatWithItsOwnCredentialSearchesUnscoped",
 	}},
+	"internal/module/connection/knowledge.go:Search": {vendor, []string{
+		"internal/module/connection.TestASearchShowsNoSkillAndNothingOutsideTheScope",
+	}},
 	"internal/agent/builtin/artifacts_brand.go:CallForTurn": {adopted, []string{
 		"internal/agent/builtin.TestTheBrandVoiceArrivesFencedAsTheCompanys",
 	}},

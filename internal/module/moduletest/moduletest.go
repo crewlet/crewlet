@@ -66,6 +66,12 @@ var Forge string
 //go:embed lounge.yaml
 var Lounge string
 
+// Shelf is a module of a wiki nobody runs, whose program searches the company's pages and
+// hands over those of a space, and whose webhook tells of one that is another than it was.
+//
+//go:embed shelf.yaml
+var Shelf string
+
 // Backlog is the desk as an app that keeps work: each ticket is an item, with a page of
 // its own.
 func Backlog() string {

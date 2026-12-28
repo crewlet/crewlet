@@ -215,6 +215,9 @@ func (e *Engine) Knowledge() knowledge.Searcher {
 	if run := e.nativeHalves(); run.wiki && e.router != nil {
 		return e.router.Knowledge()
 	}
+	if wiki := e.moduleWiki(); wiki != nil {
+		return wiki
+	}
 	e.notify.mu.Lock()
 	defer e.notify.mu.Unlock()
 	if e.notify.confluence.searcher == nil {
