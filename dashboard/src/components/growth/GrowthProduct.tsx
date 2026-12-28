@@ -109,11 +109,14 @@ export function GrowthProductSection({
   const held = [...new Set(connections.flatMap((c) => c.roles_held))];
   return (
     <div className="growth-product">
-      <Section spacing="tight" title="Connections">
-        <GrowthConnections product={product} connections={connections} roles={roles} />
-        {/* THE GOOGLE ANALYTICS LOGO BESIDE ITS DATA, as Google's policy asks, once there is some. */}
-        {kind === "google_analytics" && connections.length > 0 ? <AnalyticsAttribution /> : null}
-      </Section>
+      {/* A ROW THAT NAMES NONE says nothing of them: a connected product may not list them. */}
+      {connections.length === 0 ? null : (
+        <Section spacing="tight" title="Connections">
+          <GrowthConnections product={product} connections={connections} roles={roles} />
+          {/* THE GOOGLE ANALYTICS LOGO BESIDE ITS DATA, as Google's policy asks. */}
+          {kind === "google_analytics" ? <AnalyticsAttribution /> : null}
+        </Section>
+      )}
       {roles.length === 0 ? null : (
         <Section
           spacing="tight"

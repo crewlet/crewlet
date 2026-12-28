@@ -469,17 +469,17 @@ const NO_ACTIONS = { set_up: false, replace: false, use_company: false };
 /** The setting a seat on its own identity holds, which the route writes before its check. */
 const OWN_MODE: AccessIdentityMode = "own";
 
-/** Apple Ads, which offers no identity per agent: the company's is the finished state. */
-export function appleAdsAnswer(): AccessAnswer {
+/** An app that offers no identity per agent: the company's is the finished state. */
+export function kioskAnswer(): AccessAnswer {
   return {
-    kind: "apple_ads",
-    name: "Apple Ads",
+    kind: "kiosk",
+    name: "Kiosk",
     revision: "rev-7",
     syncing: false,
-    options: [{ lane: "apple_ads", live: false, levels: [{ id: "read", name: "View" }] }],
+    options: [{ lane: "kiosk", live: false, levels: [{ id: "read", name: "View" }] }],
     seats: [
       seat("growth", "Growth", {
-        apple_ads: {
+        kiosk: {
           ...onLane({ variable: "" }),
           desired: { enabled: true, level: "read" },
           observed: { exists: true, enabled: true, account: "crewlet/growth", level: "read" },
@@ -490,7 +490,7 @@ export function appleAdsAnswer(): AccessAnswer {
             holds: "company",
             status: "company",
             status_label: "Company's",
-            said: "Apple Ads sees the company's API user for every agent.",
+            said: "Kiosk sees the company's user for every agent.",
           },
         },
       }),

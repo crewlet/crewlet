@@ -176,123 +176,6 @@
         "null"
       ]
     },
-    "AppleAds": {
-      "additionalProperties": false,
-      "properties": {
-        "ad_accounts": {
-          "description": "Optional. IDs (digits) of the ad accounts agents may be given. Absent: every ad account the connections' API users reach.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "approvers": {
-          "description": "Optional. Handles of human seats asked first about a spend, a creative or an account change an agent asks for. Only an administrator may answer; without this list every administrator is asked.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "connections": {
-          "additionalProperties": {
-            "$ref": "#/$defs/AppleAdsConnection"
-          },
-          "description": "The Apple Ads API users the engine signs in as, each under its connection id (lowercase letters, digits and hyphens, starting with a letter). Required when enabled.",
-          "type": [
-            "object",
-            "null"
-          ]
-        },
-        "enabled": {
-          "description": "Turn the integration on.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "spend": {
-          "$ref": "#/$defs/GrowthSpend",
-          "description": "Optional. The spending caps per ad account, in its currency. An ad account without both caps refuses every spend act; reads, operate changes and pausing still work."
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "AppleAdsConnection": {
-      "additionalProperties": false,
-      "properties": {
-        "client_id": {
-          "description": "The API user's client ID, SEARCHADS. followed by an identifier, shown under Account Settings, API once its public key is uploaded.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "key_id": {
-          "description": "The uploaded public key's ID, shown beside the client ID.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "org_id": {
-          "description": "Optional. The organization's ID (digits), shown beside the account name in Apple Ads. When set, the API user must answer it.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "private_key": {
-          "description": "Reference to the sealed private key whose public half was uploaded, the PEM block from BEGIN EC PRIVATE KEY to END EC PRIVATE KEY that openssl ecparam wrote. Apple keeps no copy.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        },
-        "team_id": {
-          "description": "The API user's team ID, SEARCHADS. followed by an identifier, shown beside the client ID.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "Assistant": {
       "additionalProperties": false,
       "properties": {
@@ -2519,10 +2402,6 @@
           "$ref": "#/$defs/AdSense",
           "description": "AdSense: agents read and change website monetization through one Google sign-in by a person who manages the account, made as the company's own OAuth client. Absent = disabled."
         },
-        "apple_ads": {
-          "$ref": "#/$defs/AppleAds",
-          "description": "Apple Ads API users, each one organization's client credentials and private key, through which the engine makes every Apple Ads Platform API call for the agents. Absent = disabled."
-        },
         "atlassian": {
           "$ref": "#/$defs/Atlassian",
           "description": "Atlassian organization and its unscoped API key, used to create one service account per agent. Absent = accounts are made by hand."
@@ -4346,49 +4225,6 @@
         "null"
       ]
     },
-    "RoleAppleAds": {
-      "additionalProperties": false,
-      "properties": {
-        "ad_accounts": {
-          "description": "IDs (digits) of the ad accounts this agent may touch. Required while enabled.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "enabled": {
-          "description": "Whether this agent may use Apple Ads through the engine's tools. No agent holds a key or a token.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "level": {
-          "description": "read (the default): reads campaigns, ad groups, keywords, ads, creatives and reports. operate: also pauses, lowers budgets and bids, adds negative keywords at once, and asks an administrator for any spend or creative customers see. administer: also asks for ad account changes and deletes.",
-          "enum": [
-            "read",
-            "operate",
-            "administer",
-            "",
-            null
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "RoleAvatar": {
       "additionalProperties": false,
       "properties": {
@@ -4802,10 +4638,6 @@
         "adsense": {
           "$ref": "#/$defs/RoleAdSense",
           "description": "This seat's AdSense access: whether it is on, its level and its publisher accounts."
-        },
-        "apple_ads": {
-          "$ref": "#/$defs/RoleAppleAds",
-          "description": "This seat's Apple Ads access: whether it is on, its level and its ad accounts."
         },
         "confluence": {
           "$ref": "#/$defs/RoleConfluence",

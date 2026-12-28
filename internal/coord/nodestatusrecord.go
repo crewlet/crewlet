@@ -230,19 +230,10 @@ func fitMachine(m machine.Reading) machine.Reading {
 	return m
 }
 
-// GrowthSignals is a node's growth signals as its record carries them, each
-// list at most [MaxGrowthSignals] rows.
+// GrowthSignals is a node's growth signals as its record carries them, at most
+// [MaxGrowthSignals] of them.
 type GrowthSignals struct {
-	ClockSkews   []GrowthClockSkew
 	Deprecations []GrowthDeprecation
-}
-
-// GrowthClockSkew is a vendor refusing this node's freshly signed token while
-// its clock is OffsetSeconds behind the node's (negative where it is ahead).
-type GrowthClockSkew struct {
-	Product, Vendor string
-	OffsetSeconds   int
-	Since           time.Time
 }
 
 // GrowthDeprecation is a vendor saying the API version a product calls is
@@ -252,10 +243,10 @@ type GrowthDeprecation struct {
 	Retires, Since   time.Time
 }
 
-// MaxGrowthSignals bounds each list of [GrowthSignals] on the wire, and
-// MaxGrowthSignalBytes each name in it: internal/growth's own bounds. Two
-// full lists store 15,230 bytes at their widest, inside the growth row's
-// [MaxNodeStatusRowBytes]; 35 of each would not fit.
+// MaxGrowthSignals bounds [GrowthSignals] on the wire, and MaxGrowthSignalBytes
+// each name in them: internal/growth's own bounds. A full list stores 7,726
+// bytes at its widest, inside the growth row's [MaxNodeStatusRowBytes]; 69
+// signals would not fit.
 const (
 	MaxGrowthSignals     = 32
 	MaxGrowthSignalBytes = 64
@@ -547,18 +538,11 @@ func (r NodeStatusRecord) Check() error {
 	return nil
 }
 
-// meta is the signals' row, each list bounded and each name fitted to
-// [MaxGrowthSignalBytes] as stored, nil where they say nothing: absent reads
-// as none.
+// meta is the signals' row, bounded, each name fitted to [MaxGrowthSignalBytes]
+// as stored, nil where they say nothing: absent reads as none.
 func (g *GrowthSignals) meta() map[string]any {
-	if g == nil || (len(g.ClockSkews) == 0 && len(g.Deprecations) == 0) {
+	if g == nil || len(g.Deprecations) == 0 {
 		return nil
-	}
-	skews := make([]map[string]any, 0, min(len(g.ClockSkews), MaxGrowthSignals))
-	for _, c := range g.ClockSkews[:min(len(g.ClockSkews), MaxGrowthSignals)] {
-		skews = append(skews, map[string]any{"product": fitWithin(c.Product, MaxGrowthSignalBytes),
-			"vendor": fitWithin(c.Vendor, MaxGrowthSignalBytes), "offset_seconds": c.OffsetSeconds,
-			"since": stamp(c.Since)})
 	}
 	deprecations := make([]map[string]any, 0, min(len(g.Deprecations), MaxGrowthSignals))
 	for _, d := range g.Deprecations[:min(len(g.Deprecations), MaxGrowthSignals)] {
@@ -569,24 +553,14 @@ func (g *GrowthSignals) meta() map[string]any {
 		}
 		deprecations = append(deprecations, row)
 	}
-	return map[string]any{"clock_skews": skews, "deprecations": deprecations}
+	return map[string]any{"deprecations": deprecations}
 }
 
 // growthFromMeta reads a node's growth row, nil where it carries none: a
-// signal naming no product, or a deprecation naming no version, is dropped,
-// and each list is read to its bound.
+// deprecation naming no product or no version is dropped, and the list is read
+// to its bound.
 func growthFromMeta(row map[string]any) *GrowthSignals {
 	g := &GrowthSignals{}
-	for _, item := range listFromMeta(row["clock_skews"]) {
-		m, ok := item.(map[string]any)
-		product := textcut.Within(stringFromMeta(m["product"]), MaxGrowthSignalBytes)
-		if !ok || product == "" || len(g.ClockSkews) == MaxGrowthSignals {
-			continue
-		}
-		g.ClockSkews = append(g.ClockSkews, GrowthClockSkew{Product: product,
-			Vendor:        textcut.Within(stringFromMeta(m["vendor"]), MaxGrowthSignalBytes),
-			OffsetSeconds: intFromMeta(m["offset_seconds"]), Since: instant(m["since"])})
-	}
 	for _, item := range listFromMeta(row["deprecations"]) {
 		m, ok := item.(map[string]any)
 		product := textcut.Within(stringFromMeta(m["product"]), MaxGrowthSignalBytes)
@@ -597,7 +571,7 @@ func growthFromMeta(row map[string]any) *GrowthSignals {
 		g.Deprecations = append(g.Deprecations, GrowthDeprecation{Product: product, Version: version,
 			Retires: instant(m["retires"]), Since: instant(m["since"])})
 	}
-	if len(g.ClockSkews) == 0 && len(g.Deprecations) == 0 {
+	if len(g.Deprecations) == 0 {
 		return nil
 	}
 	return g
