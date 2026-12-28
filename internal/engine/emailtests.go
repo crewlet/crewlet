@@ -12,9 +12,10 @@ import (
 
 // THE TESTS OF A MAIL SERVER, AND SO ITS DOOR. Each test is asked every minute until all of
 // them say yes, which opens the door, and then every hour; one marked so is asked every
-// minute all the same. A no shuts an open door only from a test that says so, and "can't
-// tell" neither opens nor shuts. The answers go onto the node's status record, for the
-// other nodes and for whoever asks why email isn't taken.
+// minute all the same, and so is one as long as its no holds back sending. A no shuts an open
+// door only from a test that says so, and "can't tell" neither opens nor shuts. The answers go
+// onto the node's status record, for the other nodes and for whoever asks why email isn't
+// taken.
 
 const (
 	// emailAgain is how often a test is asked again while the door is open, but for one that
@@ -68,7 +69,8 @@ func (e *Engine) emailTestDue(t emailTest) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	last, every := s.found[t.name], emailEvery
-	if s.state == coord.MailOpen && !t.always {
+	// SENDING GOES ON within the minute after somebody has mended what held it back.
+	if holds := t.sends && last.Answer == coord.MailNo; s.state == coord.MailOpen && !t.always && !holds {
 		every = emailAgain
 	}
 	// LESS HALF A MINUTE, since the ticks that ask come a minute apart but never exactly.

@@ -41,6 +41,7 @@ type emailLane struct {
 	// this lane is under way on. It is left out of what is read, or an email at the head of
 	// the lane that can't go would hide what is behind it. Nil where there is no such thing.
 	// Its error is why nothing can be taken at all, for people to read, and no step is begun.
+	// What it leaves out beside that error does not count as waiting for this server.
 	//
 	// ASKED BEFORE EACH STEP, so what may not go side by side is said here and nowhere else.
 	ripe func(ctx context.Context, inHand []emailBegun) (email.Ripe, error)
@@ -79,11 +80,16 @@ func (e *Engine) allEmails() (allEmails, error) {
 
 // emailLanes are the lanes of a mail server, a line for each.
 func (e *Engine) emailLanes(book allEmails) []emailLane {
+	road := e.emailRoad()
+	take := func(ctx, work context.Context, m email.Message) error { return e.takeEmail(ctx, work, book, road, m) }
 	return []emailLane{
 		// ONE AFTER ANOTHER, since a step of these only writes.
 		{name: "agents", states: append([]email.State{email.StateAccepted, email.StateHanded}, emailwake.Told...),
 			most: func() int { return 1 }, ripe: e.emailAgentsAway,
 			step: func(_, work context.Context, m email.Message) error { return e.tellOfEmail(work, book, m) }},
+		{name: "checks", states: []email.State{email.StateChecking}, most: e.emailChecksAtOnce, ripe: e.emailChecksShut, step: take},
+		{name: "deliveries", states: []email.State{email.StateWaiting},
+			most: func() int { return emailDeliveries }, ripe: e.emailDeliverable, step: take},
 	}
 }
 
@@ -119,10 +125,16 @@ func (w *emailWalk) run(ctx, work context.Context) error {
 		return nil
 	}
 	var failed []error
+	var waits []emailWaits
 	for _, l := range w.walked {
+		err := l.failed()
+		waits = append(waits, l.measure(ctx, err))
 		l.lookAgain()
-		failed = append(failed, l.failed())
+		if err != nil {
+			failed = append(failed, fmt.Errorf("%s: %w", l.name, err))
+		}
 	}
+	w.engine.noteEmailWaits(waits)
 	return errors.Join(failed...)
 }
 
@@ -130,6 +142,7 @@ func (w *emailWalk) run(ctx, work context.Context) error {
 func (w *emailWalk) stop(context.Context) {
 	w.all.Wait()
 	w.walked = nil
+	w.engine.noteEmailWaits(nil)
 }
 
 // emailLaneAtWork is a lane while it is walked.
@@ -144,6 +157,10 @@ type emailLaneAtWork struct {
 	// begun is each email that a step was begun on here and may stand as it did then.
 	begun  map[uuid.UUID]emailBegun
 	broken error // what failed last, nil once it was told
+
+	// waits is each email that was due at the last measuring, and since when it has been at
+	// every one ([emailLaneAtWork.measure]). It belongs to [emailWalk.run].
+	waits map[uuid.UUID]time.Time
 }
 
 // emailBegun is a step that was begun, with the email as it stood.
@@ -191,12 +208,9 @@ func (l *emailLaneAtWork) begin(ctx, work context.Context, steps *sync.WaitGroup
 	if len(inHand) >= l.most() || ctx.Err() != nil {
 		return false, nil
 	}
-	var r email.Ripe
-	if l.ripe != nil {
-		var err error
-		if r, err = l.ripe(ctx, inHand); err != nil {
-			return false, err
-		}
+	r, err := l.ripeNow(ctx, inHand)
+	if err != nil {
+		return false, err
 	}
 	// ONE MORE than there are that may come back as they stood, or they would hide what is due
 	// behind them.
@@ -224,6 +238,14 @@ func (l *emailLaneAtWork) begin(ctx, work context.Context, steps *sync.WaitGroup
 		return true, nil
 	}
 	return false, nil
+}
+
+// ripeNow is what can take nothing now, inHand being under way.
+func (l *emailLaneAtWork) ripeNow(ctx context.Context, inHand []emailBegun) (email.Ripe, error) {
+	if l.ripe == nil {
+		return email.Ripe{}, nil
+	}
+	return l.ripe(ctx, inHand)
 }
 
 // atWork is the emails that a step is under way on, and how many may come back as they stood
@@ -289,7 +311,7 @@ func (l *emailLaneAtWork) note(ctx context.Context, err error) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.broken = fmt.Errorf("%s: %w", l.name, err)
+	l.broken = err
 }
 
 // failed is what failed since it was asked last, nil for nothing.
@@ -303,16 +325,18 @@ func (l *emailLaneAtWork) failed() error {
 
 // emailAgentsAway are the agents that nobody is to wake now: those that are paused. Their
 // emails wait where they are, and one that has waited too long gets its sentence all the same.
+// Where nobody has read yet who is paused, that is all of them.
 func (e *Engine) emailAgentsAway(context.Context, []emailBegun) (email.Ripe, error) {
 	c := e.Company()
 	if c == nil || c.Config == nil {
 		return email.Ripe{}, errors.New("engine: this server runs no company yet")
 	}
 	var away []string
-	for _, agent := range advisor.AgentHandles(c.Config) {
+	agents := advisor.AgentHandles(c.Config)
+	for _, agent := range agents {
 		switch paused, known := e.pauseOfHandle(agent); {
 		case !known:
-			return email.Ripe{}, errPausesUnread
+			return email.Ripe{Agents: agents}, errPausesUnread
 		case paused:
 			away = append(away, agent)
 		}

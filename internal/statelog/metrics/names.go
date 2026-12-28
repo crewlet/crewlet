@@ -97,6 +97,8 @@ const (
 	EmailChecks                      = "crewlet.email.checks"
 	EmailDNSQuestions                = "crewlet.email.dns.questions"
 	EmailStepDuration                = "crewlet.email.step.duration"
+	EmailTries                       = "crewlet.email.tries"
+	EmailWaiting                     = "crewlet.email.waiting"
 	EmailWorkerDuration              = "crewlet.email.worker.duration"
 	EmailWorkerRuns                  = "crewlet.email.worker.runs"
 	HistoryAnswers                   = "crewlet.history.answers"

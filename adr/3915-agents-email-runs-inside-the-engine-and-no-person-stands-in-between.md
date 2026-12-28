@@ -26,6 +26,9 @@
   - `internal/email/mailserver.TestNothingBehindTheWallsHoldsAKey`
   - `internal/engine.TestASilentModelIsNeverAYes`
   - `internal/engine.TestTheChecksHaveRunsOfTheirOwn`
+  - `internal/engine.TestNothingLeavesUnchecked`
+  - `internal/engine.TestEveryStepSurvivesADeath`
+  - `internal/engine.TestTheirWordsReachNoAgent`
 - **Tag-status:** unreleased
 
 ## The decision
