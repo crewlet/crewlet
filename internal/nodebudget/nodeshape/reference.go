@@ -425,8 +425,10 @@ func writeMailServers(b *strings.Builder) {
 		shape
 	}{
 		{"`data` and `mail`", shape{roles: []string{"data", "mail"}}},
-		{"`data`, `ingress`, `mail`, `seats` and `workers`, Claude Code's runs in `direct` boxes",
-			shape{roles: []string{"data", "ingress", "mail", "seats", "workers"}, runs: claudeDirect}},
+		// Never in `direct` ones, which email is refused beside ([config.Company.ValidateEmail]).
+		{"`data`, `ingress`, `mail`, `seats` and `workers`, Claude Code's runs in `container` boxes",
+			shape{roles: []string{"data", "ingress", "mail", "seats", "workers"},
+				runs: []config.HostRun{{Harness: "claude-code", Cell: config.PlacementContainer}}}},
 	} {
 		fmt.Fprintf(b, "| %s |", row.says)
 		for _, slots := range []int64{1, 2, 4} {
