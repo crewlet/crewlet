@@ -29,11 +29,13 @@ type emailPart struct {
 	entrance emailEntrance
 	told     emailTold
 
-	// workers, tests, book and world stand in for the lists below, for the company's book
-	// ([Engine.EmailBook]) and for who is outside, for a test of the engine.
+	// workers, tests, book, people and world stand in for the lists below, for the company's
+	// book ([Engine.EmailBook]) and its accounts ([Engine.emailPeople]), and for who is
+	// outside, for a test of the engine.
 	workers []emailWorker
 	tests   []emailTest
 	book    allEmails
+	people  emailPeople
 	world   *emailWorld
 }
 
@@ -111,6 +113,7 @@ func (e *Engine) emailWorkers() []emailWorker {
 		e.emailKeeper(),
 		e.emailDoorWorker(),
 		e.emailLoopWorker(e.emailLanes),
+		e.emailWaiter(),
 	}
 	for _, t := range e.emailTests() {
 		workers = append(workers, e.emailAsker(t))

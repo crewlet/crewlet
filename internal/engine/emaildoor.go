@@ -84,7 +84,7 @@ func (e *Engine) openEmailPort(ctx, work context.Context) error {
 		return nil
 	}
 	p.at = &emailListener{socket: socket, shut: make(chan struct{}), door: door.New(door.Options{
-		Mail: e.emailProcesses(), Checks: emailChecker{e: e}, Company: &emailWho{engine: e}, Book: book,
+		Mail: e.emailProcesses(), Checks: emailChecker{e: e}, Company: newEmailWho(e), Book: book,
 		Domain:  func() string { return e.emailSettings().Domain },
 		Contact: func() string { return e.emailSettings().Contact },
 		Broken:  func(err error) bool { return errors.As(err, new(*mailserver.Broken)) },

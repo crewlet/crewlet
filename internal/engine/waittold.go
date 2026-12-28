@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"sync"
 
@@ -53,6 +54,20 @@ func (t *waitsTold) forget(handle string, wakes []string) {
 	for _, wake := range wakes {
 		delete(t.told, handle+"\x00"+wake)
 	}
+}
+
+// seats are those with a wake that was told why last.
+func (t *waitsTold) seats(why string) []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var seats []string
+	for key, told := range t.told {
+		if handle, _, _ := strings.Cut(key, "\x00"); told == why {
+			seats = append(seats, handle)
+		}
+	}
+	slices.Sort(seats)
+	return slices.Compact(seats)
 }
 
 // forgetSeat drops what every wake of handle was told: the node no longer
