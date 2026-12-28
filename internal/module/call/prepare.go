@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -283,6 +284,11 @@ func (c *Caller) value(ctx context.Context, p *prepared, to For, place string) (
 	})
 	if s, isText := v.(string); ok && isText && c.def.Secret(place) {
 		p.secret(s)
+	}
+	// WHAT AN AGENT WAS NOT GIVEN IS NEVER LEFT TO THE VENDOR: a request that names no
+	// permission, or none of what it has to be narrowed to, is one for all there are.
+	if ok && err == nil && c.def.IsGiven(place) && reflect.ValueOf(v).Len() == 0 {
+		return nil, false, &module.Missing{Place: place}
 	}
 	return v, ok, err
 }

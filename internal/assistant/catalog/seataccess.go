@@ -64,10 +64,6 @@ func laneKeys() []string {
 // seatAccessWrite is set_seat_access.
 func seatAccessWrite() Tool {
 	act := authz.ActionSetupAccessWrite
-	permissions := map[string]*schema{}
-	for _, key := range config.GitHubPermissionKeys() {
-		permissions[key] = oneOf("", "none", "read", "write")
-	}
 	return Tool{
 		Name: "set_seat_access", Act: string(act), Kind: KindWrite,
 		Phrase: "change an agent's access to an integration",
@@ -79,9 +75,10 @@ func seatAccessWrite() Tool {
 			"handle":      text("The agent's handle or name.", nameBytes),
 			"integration": integrationArg("a connected module's name"),
 			"enabled":     flag("false disables its account at the vendor and keeps it."),
-			"access": text("Its role or level, by the vendor's id or exact name. Not for GitHub "+
-				"(permissions), nor for Slack or a module without levels (none).", nameBytes),
-			"permissions": object(nil, permissions),
+			"access": text("Its role or level, by the vendor's id or exact name. Not where an agent "+
+				"is given permissions (GitHub, some modules), nor for Slack or a module without levels (none).", nameBytes),
+			"permissions": {kind: "object", members: oneOf("", "none", "read", "write"),
+				description: "Only the permissions to change, each by its key there, such as contents at GitHub."},
 			"scope": names("The whole list of repositories, projects, spaces or channels it is "+
 				"narrowed to; empty is the vendor's default reach.", 100),
 		}),
@@ -290,18 +287,21 @@ func accessAfter(a map[string]any, before seataccess.Desired, offer seataccess.O
 	}
 	if given, ok := a["permissions"].(map[string]any); ok {
 		if len(offer.Permissions) == 0 {
-			return seataccess.Desired{}, fmt.Errorf("%w: only GitHub takes permissions",
-				ErrInvalidArguments)
+			return seataccess.Desired{}, fmt.Errorf("%w: %s gives an agent no permissions one by one",
+				ErrInvalidArguments, title)
 		}
 		next := maps.Clone(after.Permissions)
 		if next == nil {
 			next = seataccess.Permissions{}
 		}
-		for key, v := range given {
-			switch grant, _ := v.(string); grant {
-			case "none":
+		for _, key := range slices.Sorted(maps.Keys(given)) {
+			grant, _ := given[key].(string)
+			if err := permissionOffered(offer, key, grant, title); err != nil {
+				return seataccess.Desired{}, err
+			}
+			if grant == "none" {
 				delete(next, key)
-			default:
+			} else {
 				next[key] = seataccess.Access(grant)
 			}
 		}
@@ -313,17 +313,37 @@ func accessAfter(a map[string]any, before seataccess.Desired, offer seataccess.O
 	return after.Normalized(), nil
 }
 
+// permissionOffered refuses a permission that offer has not, and one it gives as write
+// alone at read, each in words the call can be written again from.
+func permissionOffered(offer seataccess.Options, key, grant, title string) error {
+	i := slices.IndexFunc(offer.Permissions, func(p seataccess.PermissionSpec) bool { return p.Key == key })
+	switch {
+	case i < 0:
+		var keys []string
+		for _, p := range offer.Permissions {
+			keys = append(keys, p.Key)
+		}
+		return fmt.Errorf("%w: %s has no permission %q; it has %s", ErrInvalidArguments, title, key, words.And(keys))
+	case offer.Permissions[i].WriteOnly && grant == "read":
+		return fmt.Errorf("%w: %s gives %s as write or none", ErrInvalidArguments, title, key)
+	}
+	return nil
+}
+
 // accessLevel is the level a call names on offer: by the vendor's id, which
 // names one level and wins, or by its exact name where exactly one level
 // carries it (a custom GitLab role may share a built-in one's name).
 func accessLevel(offer seataccess.Options, named, title string) (string, error) {
 	switch {
+	case len(offer.Permissions) > 0:
+		return "", fmt.Errorf("%w: %s has no roles to choose from: give its permissions one by one",
+			ErrInvalidArguments, title)
 	case !offer.Lane.Valid() && !offer.Levelled:
 		return "", fmt.Errorf("%w: %s has no roles to choose from: an agent is on or off there",
 			ErrInvalidArguments, title)
-	case offer.Lane == seataccess.LaneGitHub || offer.Lane == seataccess.LaneSlack:
-		return "", fmt.Errorf("%w: %s has no roles to choose from; GitHub takes "+
-			"permissions, and Slack's scopes are set in each app", ErrInvalidArguments, title)
+	case offer.Lane == seataccess.LaneSlack:
+		return "", fmt.Errorf("%w: %s has no roles to choose from: its scopes are set in each app",
+			ErrInvalidArguments, title)
 	case len(offer.Levels) == 0:
 		return "", fmt.Errorf("%w: %s did not answer when its roles were read, so none "+
 			"can be chosen now; try again shortly", ErrInvalidArguments, title)

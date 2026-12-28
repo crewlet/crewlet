@@ -279,11 +279,13 @@ func TestAStoreThatIsAwayAsksNothing(t *testing.T) {
 // can say.
 func TestAToolIsToldWhatItsAgentMay(t *testing.T) {
 	b := newBudget(t, "spend")
-	given := Access{Level: "build", Scope: []string{"p1"}, Grants: []Grant{{Permission: "dns.write"}}}
+	given := Access{Level: "build", Permissions: map[string]module.PermissionLevel{"contents": module.PermissionRead}, Scope: []string{"p1"},
+		Grants: []Grant{{Permission: "dns.write"}}}
 	var asked struct {
 		Agent struct {
 			Handle, Level string
 			Settings      map[string]any
+			Permissions   map[string]module.PermissionLevel
 			Scope         []string
 			Grants        []Grant
 		}
@@ -306,7 +308,7 @@ func TestAToolIsToldWhatItsAgentMay(t *testing.T) {
 			_, _ = b.Plan(t.Context(), "ada", budget, map[string]any{"most": 50.0}) // what it answers is no plan
 		}
 		a := asked.Agent
-		if a.Handle != "ada" || a.Settings["token"] != true || !reflect.DeepEqual(Access{Level: a.Level, Scope: a.Scope, Grants: a.Grants}, given) {
+		if a.Handle != "ada" || a.Settings["token"] != true || !reflect.DeepEqual(Access{a.Level, a.Permissions, a.Scope, a.Grants}, given) {
 			t.Errorf("%s: the program hears of %+v", do, a)
 		}
 	}

@@ -12,7 +12,7 @@
  *   confirmation of who you are (D10); the transport asks for it when the
  *   engine refuses.
  * - THE REMOVAL of one agent's account, allowed only once it is off (D1).
- * - GITHUB'S PERMISSIONS for one agent, edited into the draft in GitHub's own
+ * - THE APP'S PERMISSIONS for one agent, edited into the draft in the vendor's own
  *   words, so the row stays at one size.
  * - ONE AGENT'S SCOPE (repositories, projects, spaces, channels, servers),
  *   ticked from what the connection reaches and edited into the draft, so the
@@ -72,7 +72,7 @@ import type {
   AccessPlanAnswer,
   AccessSeat,
   AccessStep,
-  GitHubAccess,
+  PermissionLevel,
 } from "~/contract/access.ts";
 import type { AgentAvatar } from "~/lib/avatar.ts";
 import { handleLabel } from "~/lib/seats.ts";
@@ -87,6 +87,7 @@ import {
   type PlacedRefusal,
 } from "~/lib/seatAccess/api.ts";
 import {
+  closedTo,
   changeSummary,
   grantWords,
   lanesOf,
@@ -102,7 +103,7 @@ import {
   takesTyped,
   type Lane,
 } from "./logic.ts";
-import { GITHUB_ACCESS_NAMES, laneWords } from "./words.ts";
+import { PERMISSION_LEVEL_NAMES, laneWords } from "./words.ts";
 
 /**
  * What changes on one agent's lane, as labels and values. Turning the lane on
@@ -118,7 +119,7 @@ function rows(lane: Lane, from: AccessDesired, to: AccessDesired): ChangeListRow
       out.push({ kind: "fact", label: access, value: levelName(lane, to.level) });
     for (const perm of lane.permissions ?? []) {
       const held = to.permissions?.[perm.key];
-      if (held) out.push({ kind: "fact", label: perm.name, value: GITHUB_ACCESS_NAMES[held] });
+      if (held) out.push({ kind: "fact", label: perm.name, value: PERMISSION_LEVEL_NAMES[held] });
     }
     if (scopeApplies(lane, to))
       out.push({
@@ -144,8 +145,8 @@ function rows(lane: Lane, from: AccessDesired, to: AccessDesired): ChangeListRow
       out.push({
         kind: "changed",
         label: perm.name,
-        from: GITHUB_ACCESS_NAMES[a],
-        to: GITHUB_ACCESS_NAMES[b],
+        from: PERMISSION_LEVEL_NAMES[a],
+        to: PERMISSION_LEVEL_NAMES[b],
       });
   }
   if (scopeApplies(lane, to) && scopeWords(lane, from.scope) !== scopeWords(lane, to.scope)) {
@@ -608,9 +609,10 @@ export function PermissionsDialog({
   seat: AccessSeat;
   lane: Lane;
   want: AccessDesired;
-  onChange: (key: string, access: "none" | GitHubAccess) => void;
+  onChange: (key: string, access: "none" | PermissionLevel) => void;
   onClose: () => void;
 }) {
+  const saved = seat.lanes[lane.key]?.desired.permissions;
   return (
     <Modal
       open
@@ -629,18 +631,28 @@ export function PermissionsDialog({
         fit
         items={(lane.permissions ?? []).map((perm) => [
           perm.name,
-          <SegmentedControl
-            key={perm.key}
-            size="sm"
-            semantics="radio"
-            label={`${seat.name}'s ${perm.name} permission`}
-            value={want.permissions?.[perm.key] ?? "none"}
-            onValueChange={(v) => onChange(perm.key, v as "none" | GitHubAccess)}
-            options={(perm.write_only
-              ? (["none", "write"] as const)
-              : (["none", "read", "write"] as const)
-            ).map((v) => ({ value: v, label: GITHUB_ACCESS_NAMES[v] }))}
-          />,
+          <Stack key={perm.key} gap={1}>
+            <SegmentedControl
+              size="sm"
+              semantics="radio"
+              label={`${seat.name}'s ${perm.name} permission`}
+              value={want.permissions?.[perm.key] ?? "none"}
+              onValueChange={(v) => onChange(perm.key, v as "none" | PermissionLevel)}
+              options={(perm.write_only
+                ? (["none", "write"] as const)
+                : (["none", "read", "write"] as const)
+              ).map((v) => ({
+                value: v,
+                label: PERMISSION_LEVEL_NAMES[v],
+                disabled: closedTo(perm, v, saved?.[perm.key]),
+              }))}
+            />
+            {perm.unavailable && (
+              <Text variant="caption" tone="secondary">
+                {marked(perm.unavailable)}
+              </Text>
+            )}
+          </Stack>,
         ])}
       />
     </Modal>
