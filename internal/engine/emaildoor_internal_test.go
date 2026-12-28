@@ -641,6 +641,7 @@ func TestAPortThatCantTakeAConnectionRests(t *testing.T) {
 func TestAPortWhoseLoopBrokeOffIsTakenUp(t *testing.T) {
 	t.Parallel()
 	e := emailNode(coordmem.NewFleet(), "node-a", emailCompany(t, emailDoc))
+	e.boot.Mail.TrustedProxies = []string{"127.0.0.1"}
 	e.adoptEmailStop(t.Context(), nil)
 	e.adoptCompanyHold(t.Context(), nil)
 	e.email.server.state = coord.MailOpen
@@ -656,7 +657,7 @@ func TestAPortWhoseLoopBrokeOffIsTakenUp(t *testing.T) {
 	if err := e.openEmailPort(t.Context(), t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if got := (&portRig{T: t, e: e, sockets: []*net.TCPListener{socket}}).hears(); got != comesFromInside {
+	if got := (&portRig{T: t, e: e, sockets: []*net.TCPListener{socket}}).hears(); got != comesUnnamed {
 		t.Errorf("whoever connects hears %q", got)
 	}
 }
