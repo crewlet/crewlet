@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"net"
 	"net/netip"
@@ -186,7 +187,8 @@ func (e *Engine) judgeEmail(ctx context.Context, c *Company, own netip.Addr, fre
 	}
 	want.Own = own
 	j, names := &e.email.judged, e.emailOutside().names
-	if done, ok := j.turn.take(ctx); ok {
+	done, asks := j.turn.take(ctx)
+	if asks {
 		defer done()
 	}
 	if entries, answers, is := j.about(want, fresh); is {
@@ -194,8 +196,10 @@ func (e *Engine) judgeEmail(ctx context.Context, c *Company, own netip.Addr, fre
 	}
 	chosen := mailready.Named(ctx, want, names)
 	entries, answers := mailready.Entries(chosen), mailready.Judge(ctx, chosen, names)
-	if ctx.Err() != nil {
-		return entries, answers, nil // Some of it is only that nobody waits any more.
+	// WHAT CAME IN THE TIME THERE WAS IS KEPT, or a DNS server that drops one question would have
+	// everybody wait who looks. Where the caller left it says nothing of the DNS.
+	if !asks || errors.Is(ctx.Err(), context.Canceled) {
+		return entries, answers, nil
 	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
