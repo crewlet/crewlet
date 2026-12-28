@@ -215,15 +215,13 @@ func TestWhatWasGivenUpAsksNoMore(t *testing.T) {
 	own := KnownRead{By: WitnessNode, Stood: at(0, 4, 1), GivenUp: at(0, 9, 1)}
 	for name, c := range map[string]struct {
 		word coord.StoodIn
+		live int // the hour that the live log was created
 		asks bool
 	}{
-		"the record itself": {fine, false}, "one before it": {at(0, 7, 1), false}, "one of an earlier log": {at(-9, 20, 3), false},
-		"one after it": {at(0, 10, 1), true}, "one of a later generation": {at(0, 7, 2), true}, "one of a later log": {at(5, 2, 1), true},
+		"the record itself": {fine, 0, false}, "one before it": {at(0, 7, 1), 0, false}, "one of an earlier log": {at(-9, 20, 3), 0, false},
+		"one after it": {at(0, 10, 1), 0, true}, "one of a later generation": {at(0, 7, 2), 0, true}, "one of a later log": {at(5, 2, 1), 5, true},
 	} {
-		live := atHour(0)
-		if c.word.StreamCreatedAt.After(live) {
-			live = c.word.StreamCreatedAt
-		}
+		live := atHour(c.live)
 		// AN OWN WORD THAT NAMES NO RECORD hides none of these, as one further on does.
 		for _, node := range []KnownRead{own, {By: WitnessNode, GivenUp: own.GivenUp}} {
 			for _, by := range []ReadWitness{WitnessSnapshot, WitnessRegister} {
