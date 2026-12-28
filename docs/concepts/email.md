@@ -293,12 +293,14 @@ The processes that open emails and the programs of the two models that check the
 | `A` | `mx.agents.example.com` | `203.0.113.7` | says where that server is |
 | `TXT` | `agents.example.com` | `v=spf1 ip4:203.0.113.7 -all` | SPF: lists where your agents' email comes from |
 | `TXT` | `crewlet-1a2b3c4d._domainkey.agents.example.com` | `v=DKIM1; k=rsa; p=…` | DKIM: holds the key an email's signature is checked with |
-| `TXT` | `_dmarc.agents.example.com` | `v=DMARC1; p=reject` | DMARC: asks others to refuse what neither SPF nor DKIM proves |
+| `TXT` | `_dmarc.agents.example.com` | `v=DMARC1; p=reject; aspf=s` | DMARC: asks others to refuse what neither SPF nor DKIM proves, and to go by no SPF entry of another domain of yours |
 | `CAA` | `agents.example.com` | `0 issue ";"` | advice: forbids everybody to issue a certificate for the domain |
 
 Some providers put the domain behind each name by themselves, and then you enter only what stands before it. Some put a proxy for web pages before each address as well, such as Cloudflare's, which takes no email: turn it off for the `A` entry. The DKIM value comes in two pieces as well, for a form that takes no more than 255 characters. Where several of your servers can take email, the entries list all of them until `server_name` points to some, and then those alone.
 
-What somebody has entered already is named and never called missing, since it may be there on purpose: an `MX` entry that leads the domain's email elsewhere, or one that says that it takes none.
+What somebody has entered already is named and never called missing, since it may be there on purpose: an `MX` entry that leads the domain's email elsewhere, or one that says that it takes none. An SPF entry that lets everybody send, such as one with `+all`, counts as wrong.
+
+**A new entry can take an hour or longer to be seen.** DNS servers keep what they have heard, that there is no such entry too. Asked are the ones your server is set up with, and never its own `/etc/hosts`. If your network has a DNS server of its own that gives the mail server's name an address inside, it has to say what the world is told.
 
 **The reverse name** of the server's address has to be `mx.agents.example.com` too. You set that where you rent the server, which calls it reverse DNS, rDNS or PTR. Large mail servers take nothing from an address without one.
 
@@ -322,22 +324,24 @@ Mail servers hand each other email at port 25. Your firewall has to let others i
 
 ### No agent's container at port 25
 
-An agent has a shell in its container. If that gets out at port 25, it can send email in your company's name, from the very address that the SPF entry lists and past every check. So no door opens before a line in the firewall keeps containers from it, on each server that runs them. It needs root. Either of these does, the first where Docker keeps its chain for lines of yours, the second with Docker and with Podman:
+An agent has a shell in its container. If that gets out at port 25, it can send email in your company's name, from the very address that the SPF entry lists and past every check. So no door opens before a line in the firewall keeps containers from it, on each server that runs them. It needs root. Either of these does, the first where Docker keeps its chains for lines of yours, one for IPv4 and one for IPv6, the second with Docker and with Podman, for both protocols at once:
 
 ```bash
 iptables -I DOCKER-USER -p tcp --dport 25 -j REJECT
+ip6tables -I DOCKER-USER -p tcp --dport 25 -j REJECT
 ```
 
 ```bash
 nft 'add table inet crewlet; add chain inet crewlet forward { type filter hook forward priority -1; }; add rule inet crewlet forward tcp dport 25 reject'
 ```
 
-Both are gone once the server restarts. To have the line at every start, write `/etc/systemd/system/no-mail-from-containers.service` and switch it on with `systemctl enable --now no-mail-from-containers`:
+They are gone once the server restarts. To have the second at every start, write `/etc/systemd/system/no-mail-from-containers.service` and switch it on with `systemctl enable --now no-mail-from-containers`:
 
 ```ini
 [Unit]
 Description=Keep containers from port 25
 After=nftables.service
+PartOf=nftables.service
 
 [Service]
 Type=oneshot
@@ -347,6 +351,17 @@ ExecStart=/usr/sbin/nft 'add table inet crewlet; add chain inet crewlet forward 
 [Install]
 WantedBy=multi-user.target
 ```
+
+- **A firewall of yours in `/etc/nftables.conf`** empties everything else each time it is loaded. Write this into that file instead:
+
+  ```text
+  table inet crewlet {
+    chain forward {
+      type filter hook forward priority -1;
+      tcp dport 25 reject
+    }
+  }
+  ```
 
 - **Docker or Podman without root** sends what a container sends as if the server itself did, so no such line tells the two apart. A mail server's containers need the one that root runs.
 - **An engine that runs in a container itself** is held by the same line. Give the agents' containers a network of their own, `docker network create -o com.docker.network.bridge.name=agents0 agents` with `providers.sandbox.local.network: agents`, and have the line name it: `-i agents0` for `iptables`, `iifname agents0` before `tcp` for `nft`.
@@ -382,7 +397,8 @@ Each server with [the role](#the-role) can be a mail server. It opens its door, 
 | `dns` | the `MX`, `A`, SPF, DKIM and DMARC [entries](#the-dns-entries) stand, so that an email from this server, signed with the company's key, is proven | the same | holds back sending |
 | `reverse_name` | this server's address leads back to its name | the same | holds back sending |
 | `out_25` | the mail server of Gmail or of Outlook.com says hello to this one at [port 25](#port-25) | the same | holds back sending |
-| `boxes_25` | [no agent's container](#no-agents-container-at-port-25) reaches port 25, on this server or any other whose address the SPF entry lists | the same | shuts the door |
+| `boxes_25` | [no agent's container](#no-agents-container-at-port-25) on this server reaches port 25, or nobody takes what it sends from there for your agents' email | the same | shuts the door |
+| `other_boxes_25` | every other server says the same of its own | every minute | shuts the door |
 | `port` | Crewlet can listen at [port 25](#port-25), or at the one that `mail.port` names | every minute | shuts the door |
 | `lock` | an email of Crewlet's own was taken, proven and read here, in [processes that reach nothing](#what-opens-an-email) | every minute, and every hour once the door is open | shuts the door |
 | `memory` | this server has [the memory](#how-much-memory-it-needs) that email may take, beside all else it does | the same | keeps a door shut that isn't open |
@@ -394,11 +410,11 @@ A checking model is asked **one real question**, about an invented email, after 
 
 **Two of them don't wait until they are asked.** A port that can't be opened after all shuts the door in that moment, and so does a process that gets past its lock while it works on an email. On a machine that has no such lock, macOS among them, `lock` says so, and beside it only `address` and `boxes_25` are asked.
 
-A test whose no holds back sending is asked every minute again, so sending goes on as soon as somebody has mended it. What a second mail server lacks holds back nothing of the first. A server that `server_name` doesn't point to takes no email, and is asked for no more than `address` and `boxes_25`.
+A test whose no holds back sending is asked every minute again, so sending goes on soon after somebody has mended it, and after a DNS entry as soon as [it can be seen](#the-dns-entries). What a second mail server lacks holds back nothing of the first. A server that `server_name` doesn't point to takes no email, and is asked for no more than `address` and `boxes_25`.
 
 Two alarms tell an operator when no email comes in. [`email_not_taken`](../reference/alarms.md) says that for five minutes no server could take one, or that everybody who connected had an address from inside a network. [`email_lock_open`](../reference/alarms.md) says that an email can't be opened safely on a server, and what a process got past there.
 
-Neither of the two mail servers outside is greeted more than once an hour, nor reached from a container, however often email goes off and on. A line in the firewall that refuses, as both above do, is noticed within a minute.
+Neither of the two mail servers outside is greeted more than once an hour, however often email goes off and on, nor reached from a container more often. So a line in the firewall is noticed within a minute if it refuses, as those above do, and within the hour if it drops or was missing for IPv6 alone.
 
 ### When the door shuts
 

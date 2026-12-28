@@ -131,9 +131,10 @@ func (e *Engine) emailTests() []emailTest {
 		{name: "dns", sends: true, run: e.testEmailEntries},
 		{name: "reverse_name", sends: true, run: e.testEmailReverse},
 		// ASKED EVERY MINUTE, and each keeps what it found for an hour by itself: so it is renewed
-		// in time, and what another node says of its containers is read at once.
+		// in time, and whoever changes the containers hears of it at once.
 		{name: "out_25", always: true, sends: true, run: e.testEmailOut},
 		{name: emailBoxesTest, where: emailWhereNode, always: true, shuts: true, run: e.testEmailBoxes},
+		{name: emailOthersTest, always: true, shuts: true, run: e.testEmailOthers},
 		{name: emailPortTest, always: true, shuts: true, run: e.testEmailPort},
 		{name: emailLockTest, shuts: true, run: e.testEmailLock},
 		{name: "memory", run: e.testEmailMemory},

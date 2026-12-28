@@ -171,6 +171,7 @@ func TestEmailStatusPrintsWhatBelongsIntoTheDNS(t *testing.T) {
 	}
 	const want = `
 IN THE DNS OF YOUR DOMAIN. Some providers put the domain behind each name by themselves.
+A new entry can take an hour or longer to be seen.
 
   MX    agents.example.com
         10 mx.agents.example.com.
