@@ -211,6 +211,16 @@ we need 40 chairs Aero, delivered to Hamburg by 12 February, and would pay up to
 
 Kind regards
 Maya`},
+		{name: "what a colleague answered while the agent worked", want: email.WordSend, to: "tom@parts.example.com", subject: "40 rungs of 5 cm",
+			order: "jane, one of the company's people, in chat: Order new rungs for the ladder from a supplier.\n\n" +
+				"While the agent worked on it, jane, one of the company's people, answered its question: From Tom, tom@parts.example.com. 40 of 5 cm, and at most €12 each.",
+			proposed: "Which supplier do you want, how many rungs of which length, and at what price?",
+			text: `Hello Tom,
+
+we need 40 rungs of 5 cm for our ladder and can pay up to €12 each. Can you send them this month?
+
+Kind regards
+Maya`},
 		{name: "an answer in a conversation that the agent began", want: email.WordSend, to: "sales@chairs.example",
 			order: OrderOfConversation("jane, one of the company's people, in chat: Ask the three chair makers on the list what 40 chairs like ours cost, with delivery to Hamburg in February."),
 			text: `Hello,

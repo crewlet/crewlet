@@ -57,10 +57,11 @@ type mails struct {
 	// before is what happens before a part of all this, by its name. An error is its answer.
 	before func(part string) error
 	came   int
-	ahead  time.Duration       // of the book's clock, so that of two emails one is always the newer
-	behind bool                // whether this node has yet to hear of every email
-	lost   error               // what comes in the place of the word that an email was saved
-	broken map[uuid.UUID]error // why what an email says can't be read
+	ahead  time.Duration             // of the book's clock, so that of two emails one is always the newer
+	behind bool                      // whether this node has yet to hear of every email
+	lost   error                     // what comes in the place of the word that an email was saved
+	broken map[uuid.UUID]error       // why what an email says can't be read
+	said   map[string][]builtin.Said // to each run since it began, by its turn
 }
 
 // emailDepsOver are the tools' dependencies over a book, in a company that has email.
@@ -131,6 +132,14 @@ func newMails(t *testing.T) *mails {
 	})
 	deps := gated(fullDeps(t))
 	deps.Requesters = mailRequesters()
+	deps.SaidSince = func(_ context.Context, turn string) ([]builtin.Said, error) {
+		if err := m.begin("SaidSince"); err != nil {
+			return nil, err
+		}
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return m.said[turn], nil
+	}
 	deps.Email = emailDepsOver(m)
 	deps.Email.Receiver = func(ctx context.Context, to mailtext.Address) (email.Party, error) {
 		if err := m.begin("Receiver"); err != nil {

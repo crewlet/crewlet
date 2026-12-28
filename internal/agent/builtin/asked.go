@@ -1,6 +1,7 @@
 package builtin
 
 import (
+	"context"
 	"strings"
 	"time"
 
@@ -40,9 +41,58 @@ func AskedOf(turn *turnctx.Turn, heard prefetch.Heard, fire *types.FollowUpFire)
 	return types.TurnAsked{Asked: types.Asked{Order: order, Proposed: kept(heard.Own)}, Others: kept(heard.Others)}
 }
 
+// Said is what somebody wrote to a turn's run while that worked.
+type Said struct {
+	// By is who: a seat by its handle, anybody else of the company by their login, and nobody where
+	// it was somebody outside.
+	By []string
+	// Orders is whether the order goes on with it: an answer to a question of the agent's, or a word
+	// of whoever the work is for or who leads the agent. Everything else is something that it read.
+	Orders bool
+	// Question is the agent's own that it answers, "" for none.
+	Question string
+	Words    string
+}
+
+// SaidSince is what was written to the run of turn since that began, the answers to its questions
+// first. AN ORDER GROWS WHILE THE AGENT WORKS: "Which supplier?", and then "Tom, for 12 EUR each".
+type SaidSince func(ctx context.Context, turn string) ([]Said, error)
+
+// goOn adds to asked what was written to turn's run since. A node that keeps no runs has nothing.
+func (s SaidSince) goOn(ctx context.Context, turn *turnctx.Turn, asked *types.TurnAsked) error {
+	if s == nil {
+		return nil
+	}
+	said, err := s(ctx, turn.RunID)
+	if err != nil {
+		return err
+	}
+	for _, one := range said {
+		words := redact.Secrets(strings.TrimSpace(one.Words))
+		if !one.Orders {
+			by := strings.Join(one.By, ", ")
+			if by == "" {
+				by = "somebody outside the company"
+			}
+			asked.Others = strings.TrimSpace(asked.Others + "\n\n" + by + ": " + words)
+			continue
+		}
+		who := make([]string, len(one.By))
+		for i, by := range one.By {
+			who[i] = whoIs(turn, by)
+		}
+		how := ", wrote to it: "
+		if one.Question != "" {
+			how, asked.Proposed = ", answered its question: ", strings.TrimSpace(asked.Proposed+"\n\n"+redact.Secrets(one.Question))
+		}
+		asked.Order += "\n\nWhile the agent worked on it, " + strings.Join(who, ", and ") + how + words
+	}
+	return nil
+}
+
 // carriedAsked is what a follow-up takes along of what its turn was asked, note being what the agent
 // wrote down for it: as much as the check of an email that it may write is shown.
-func carriedAsked(asked types.TurnAsked, note string) types.Asked {
+func carriedAsked(asked types.Asked, note string) types.Asked {
 	return types.Asked{Order: mailcheck.Order(note, asked.Order), Proposed: mailcheck.Order(note, asked.Proposed)}
 }
 

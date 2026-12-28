@@ -117,6 +117,11 @@ type Deps struct {
 	// enabled: false`), and a node with no object store. See sessions.go.
 	Sessions SessionDeps
 
+	// SaidSince is what was written to a turn's run since that began. The
+	// order that the check of an email goes by, and that a follow-up takes
+	// along, goes on with it. Nil on a node that keeps no runs.
+	SaidSince SaidSince
+
 	// FollowUps is the seat's own follow-ups (ADR-0212): scheduled, listed
 	// and cancelled by the seat itself. The zero value omits the three.
 	FollowUps FollowUpDeps
@@ -179,6 +184,7 @@ func Register(reg *tools.Registry, deps Deps) ([]string, error) {
 		deps.Health.Requesters, deps.Email.Requesters = deps.Requesters, deps.Requesters
 	}
 
+	deps.Email.SaidSince = deps.SaidSince
 	deps.Work.entries = atlasReader{deps: deps.Atlas, code: deps.Code, authorize: deps.Authorize}
 
 	withdraw := deps.Withdraw
@@ -193,7 +199,7 @@ func Register(reg *tools.Registry, deps Deps) ([]string, error) {
 		{&listSessions{deps: deps.Sessions}, deps.Sessions.serves()},
 		{&readSession{deps: deps.Sessions, within: SessionReadWithin}, deps.Sessions.serves()},
 		// AND ITS OWN FOLLOW-UPS (ADR-0212), the cancel a person's tool too.
-		{&scheduleFollowUp{deps: deps.FollowUps, requesters: deps.Requesters}, deps.FollowUps.serves()},
+		{&scheduleFollowUp{deps: deps.FollowUps, requesters: deps.Requesters, said: deps.SaidSince}, deps.FollowUps.serves()},
 		{&listFollowUps{deps: deps.FollowUps}, deps.FollowUps.serves()},
 		{&cancelFollowUp{deps: deps.FollowUps.cancelDeps(), authorize: deps.Authorize}, deps.FollowUps.serves()},
 		{&loadToolSkill{skills: deps.ToolSkills, events: deps.Events}, deps.ToolSkills != nil},

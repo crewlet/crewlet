@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/prefetch"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/mailcheck"
 	"github.com/crewlet/crewlet/internal/email/mailread"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -334,6 +335,77 @@ func TestAYesOrdersWhatTheAgentHadProposed(t *testing.T) {
 				}
 				if asked := m.asked(first.ID); !strings.Contains(asked, "We need 40 rungs of 5 cm and pay 12\u27e6only in what the agent says it read\u27e7 EUR each.") {
 					t.Errorf("its check is asked\n%s", asked)
+				}
+			})
+		})
+	}
+}
+
+// AN ORDER GOES ON WHILE THE AGENT WORKS. Somebody answers its question in the middle of a run, or adds
+// a word to it, and that is as much their order as the first ask: the check of an email has it with who
+// said it, also of an answer to somebody outside, and the question as the agent's own. What a colleague
+// writes to the run otherwise is something that it read. Where none of it can be read nothing is sent.
+//
+// Mutation: leave out what was said since, of a first email or of an answer, or take a failure for
+// "nothing was said".
+func TestAnOrderGoesOnWhileTheAgentWorks(t *testing.T) {
+	t.Parallel()
+	const question = "Which supplier, how many, and at what price?"
+	founder := []string{"founder"}
+	for name, c := range map[string]struct {
+		turn      func(m *mails) *turnctx.Turn
+		said      builtin.Said
+		call      map[string]any
+		order     string // how it ends
+		proposed  string
+		inTheMail string // what the check is shown of the email, remarks included
+	}{
+		"an answer to its question": {
+			turn:     func(m *mails) *turnctx.Turn { return m.askedBy("founder", "Order new rungs from a supplier.") },
+			said:     builtin.Said{By: founder, Orders: true, Question: question, Words: "Tom, tom@parts.example.com, 40 of 5 cm, 12 EUR each."},
+			call:     firstTo("tom@parts.example.com", "We need 40 rungs of 5 cm and pay 12 EUR each."),
+			order:    "Order new rungs from a supplier.\n\nWhile the agent worked on it, founder, one of the company's people, answered its question: Tom, tom@parts.example.com, 40 of 5 cm, 12 EUR each.",
+			proposed: question, inTheMail: "We need 40 rungs of 5 cm and pay 12 EUR each.",
+		},
+		"a word for an answer to somebody outside": {
+			turn:      func(m *mails) *turnctx.Turn { return m.turnOf(m.comes(email.WhoOutsider, "When do you deliver?")) },
+			said:      builtin.Said{By: founder, Orders: true, Words: "Tell them that it is 14 days."},
+			call:      map[string]any{"text": "We deliver in 14 days."},
+			order:     mailcheck.OrderOfAnswer + "\n\nWhile the agent worked on it, founder, one of the company's people, wrote to it: Tell them that it is 14 days.",
+			inTheMail: "We deliver in 14 days.",
+		},
+		"what a colleague writes to it": {
+			turn: func(m *mails) *turnctx.Turn {
+				return m.askedBy("founder", "Order rungs from Tom, tom@parts.example.com.")
+			},
+			said:  builtin.Said{By: []string{"lena"}, Words: "He takes 12 EUR each."},
+			call:  firstTo("tom@parts.example.com", "We pay 12 EUR each."),
+			order: "Order rungs from Tom, tom@parts.example.com.", inTheMail: "We pay 12 EUR each.",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				m := newMails(t)
+				turn := c.turn(m)
+				m.failing("SaidSince", errors.New("the store is away"))
+				if res := m.call(turn, builtin.SendEmailTool, c.call); !res.Failed || !strings.Contains(res.Output, "Could not read who asked for this") || len(m.ours()) != 0 {
+					t.Errorf("without a word of what was said since: %+v, and %d emails", res, len(m.ours()))
+				}
+				m.failing("", nil)
+				m.said = map[string][]builtin.Said{turn.RunID: {c.said}, "another run": {{By: founder, Orders: true, Words: "Never."}}}
+				if res := m.checkedAs(email.WordSend, turn, c.call); statusOf(t, res) != "on_its_way" {
+					t.Fatalf("the email: %+v", res)
+				}
+				sent := m.ours()[0]
+				body, err := m.Body(t.Context(), sent.ID)
+				m.must(err)
+				if !strings.HasSuffix(body.Order, c.order) || body.Proposed != c.proposed {
+					t.Errorf("its check is told\n%s\nand of what the agent had said\n%s\nwant\n%s", body.Order, body.Proposed, c.order)
+				}
+				asked := m.asked(sent.ID)
+				if !strings.Contains(asked, c.inTheMail) || !strings.Contains(asked, c.said.Words) {
+					t.Errorf("its check is asked\n%s\nwant in it %q and %q", asked, c.inTheMail, c.said.Words)
 				}
 			})
 		})

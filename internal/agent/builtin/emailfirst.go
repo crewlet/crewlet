@@ -43,10 +43,17 @@ type mailing struct {
 	drafts []email.Message
 }
 
-// ordered is who asked for an email and for what, all of it, as [email.Body] keeps it apart: the order,
-// what whoever asked only quoted or forwarded with it, and what the agent itself had said to them
-// before. The last two are nobody's order.
-type ordered struct{ order, forwarded, proposed string }
+// ordered is who asked for an email and for what, all of it, as [email.Body] keeps it apart, and what
+// whoever asked only quoted or forwarded with it, which is nobody's order.
+type ordered struct {
+	types.TurnAsked
+	forwarded string
+}
+
+// orderedOf is what the book keeps of who asked for an email.
+func orderedOf(b email.Body) ordered {
+	return ordered{types.TurnAsked{Asked: types.Asked{Order: b.Order, Proposed: b.Proposed}}, b.Forwarded}
+}
 
 // begins is whether it begins a conversation.
 func (m mailing) begins() bool { return m.in.ID == uuid.Nil }
@@ -183,7 +190,8 @@ func (t *sendEmail) whom(ctx context.Context, turn *turnctx.Turn, args map[strin
 // answer is an answer to in. In a conversation that the agent began itself, the order says who had
 // asked for that and for what: its check would find what the answer has from there nowhere else.
 func (t *sendEmail) answer(ctx context.Context, talk mailTalk, in, ours email.Message) (mailing, *tools.Result) {
-	m := mailing{talk: talk, to: in.Party, in: in, ask: ordered{order: mailcheck.OrderOfAnswer}, drafts: talk.emails}
+	m := mailing{talk: talk, to: in.Party, in: in, drafts: talk.emails}
+	m.ask.Order = mailcheck.OrderOfAnswer
 	if ours.ID == uuid.Nil {
 		return m, nil
 	}
@@ -193,7 +201,8 @@ func (t *sendEmail) answer(ctx context.Context, talk mailTalk, in, ours email.Me
 		return mailing{}, &no
 	}
 	if began.Order != "" {
-		m.ask = ordered{mailcheck.OrderOfConversation(began.Order), began.Forwarded, began.Proposed}
+		m.ask = orderedOf(began)
+		m.ask.Order = mailcheck.OrderOfConversation(began.Order)
 	}
 	return m, nil
 }
@@ -211,7 +220,7 @@ func (t *sendEmail) oncemore(ctx context.Context, talk mailTalk, ours email.Mess
 		no, _ := jsonResult(emailDeleted)
 		return mailing{}, &no
 	}
-	m := mailing{talk: talk, to: ours.Party, subject: givenSubject(args), ask: ordered{body.Order, body.Forwarded, body.Proposed}, drafts: talk.emails}
+	m := mailing{talk: talk, to: ours.Party, subject: givenSubject(args), ask: orderedOf(body), drafts: talk.emails}
 	if m.subject == "" {
 		m.subject = ours.Subject
 	}
@@ -247,7 +256,7 @@ func (t *sendEmail) first(ctx context.Context, turn *turnctx.Turn, talk mailTalk
 	if m.ask, err = t.orderIn(ctx, turn, talk); err != nil {
 		return no(nodeFailure(ctx, tool, err, "Could not read who asked for this", "Nothing was sent."))
 	}
-	if m.ask.order == "" {
+	if m.ask.Order == "" {
 		res, _ := jsonResult(emailDeleted)
 		return no(res)
 	}
@@ -319,20 +328,20 @@ func (t *sendEmail) orderIn(ctx context.Context, turn *turnctx.Turn, talk mailTa
 			return t.orderByEmail(ctx, turn, talk, func(m email.Message) bool { return m.ID == told.Answers })
 		}
 		body, err := t.body(ctx, told.ID)
-		return ordered{body.Order, body.Forwarded, body.Proposed}, err
+		return orderedOf(body), err
 	}
 	var err error
-	asked, planned := ordered{order: turn.Asked.Order, proposed: turn.Asked.Proposed}, turn.Asked.Planned
+	asked, planned := ordered{TurnAsked: turn.Asked}, turn.Asked.Planned
 	switch {
 	case types.InEmail(turn.ConversationKey):
 		asked, err = t.orderByEmail(ctx, turn, talk, func(m email.Message) bool {
 			return slices.Contains(talk.woke, m.ID) || !planned.IsZero() && !m.At.After(planned)
 		})
-	case asked.order == "":
+	case asked.Order == "":
 		err = errors.New("builtin: the turn began without a word of who asked for it")
 	}
-	if asked.order != "" && !planned.IsZero() {
-		asked.order += plannedOn(planned)
+	if asked.Order != "" && !planned.IsZero() {
+		asked.Order += plannedOn(planned)
 	}
 	return asked, err
 }
@@ -383,8 +392,9 @@ func (t *sendEmail) orderByEmail(ctx context.Context, turn *turnctx.Turn, talk m
 		return ordered{}, nil
 	}
 	const between = "\n\n"
-	return ordered{orderOf(turn, by, strings.Join(asked, between), len(forwarded) > 0), strings.Join(forwarded, between),
-		strings.Join(proposed, between)}, nil
+	order := orderOf(turn, by, strings.Join(asked, between), len(forwarded) > 0)
+	return ordered{types.TurnAsked{Asked: types.Asked{Order: order, Proposed: strings.Join(proposed, between)}},
+		strings.Join(forwarded, between)}, nil
 }
 
 // tellWhoAsked ends what an agent hears of an email that nobody gets.

@@ -12,6 +12,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/prompts"
+	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/configplane"
@@ -20,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/tools"
 )
@@ -68,9 +70,10 @@ func TestAnAgentHasItsEmailToolsWhileItsCompanyHasEmail(t *testing.T) {
 // WHAT AN AGENT ANSWERS STANDS IN THE COMPANY'S BOOK AS IT WILL LEAVE: from the agent under its
 // name, to whoever wrote, in their conversation, with the company's name above it. Where a
 // setting is missing, so that no email goes yet, it is saved all the same, and a second call
-// makes no other one.
+// makes no other one. Beside it stands who asked for it, with what a colleague wrote to its run since.
 //
-// Mutation: hand the tools another book, or let the text stand there alone.
+// Mutation: hand the tools another book, let the text stand there alone, or give them no way to what
+// was written to a run.
 func TestAnAnswerStandsInTheBookAsItWillLeave(t *testing.T) {
 	t.Parallel()
 	e := newSandboxNodeWith(t, companyWithEmail(t, true), func(*Options) {})
@@ -90,6 +93,8 @@ func TestAnAnswerStandsInTheBookAsItWillLeave(t *testing.T) {
 	in := of(email.Filter{ID: came.ID})[0]
 	turn := &turnctx.Turn{RunID: "run-1", Seat: c.Org.AgentSeatByHandle("swe"), Org: c.Org, Requester: in.Party.Seat,
 		ConversationKey: types.EmailConversation(in.Thread), WakeIDs: []string{in.ID.String()}, Seen: turnctx.NewSeen()}
+	workingRun(t, e.runSteers.store, e.runSteers, turn.RunID)
+	fileSealed(t, e.runSteers, turn.RunID, steer.Note{ID: "note-1", Text: "Say that it is on its way.", By: "jane", ByKind: iam.ActorHuman})
 	entry, ok := c.Tools.Lookup(builtin.SendEmailTool)
 	if !ok {
 		t.Fatal("the agent has no tool to answer with")
@@ -123,6 +128,9 @@ func TestAnAnswerStandsInTheBookAsItWillLeave(t *testing.T) {
 	if kept.Text != "It is on its way." || !bytes.Contains(kept.Bytes, []byte("I am an AI agent of Nimbus.")) ||
 		!bytes.Contains(kept.Bytes, []byte(kept.Text)) {
 		t.Errorf("%q is saved as %q", kept.Text, kept.Bytes)
+	}
+	if !strings.HasSuffix(kept.Order, "jane, one of the company's people, wrote to it: Say that it is on its way.") {
+		t.Errorf("who asked for it is saved as %q, without what jane wrote", kept.Order)
 	}
 	send("your answer is saved and waits")
 	if again := of(email.Filter{Thread: in.Thread}); len(again) != 2 {

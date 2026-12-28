@@ -196,8 +196,15 @@ func TestAFollowUpIsOnTheSchedulingTurnsWorkItem(t *testing.T) {
 func TestAFollowUpTakesTheOrderOfItsSchedulingTurnAlong(t *testing.T) {
 	t.Parallel()
 	ledger := &followUpLedger{}
-	tool := registered(t, builtin.Deps{FollowUps: ledger.deps()}, builtin.ScheduleFollowUpTool)
 	turn := followUpTurn(t, "agent-cto")
+	run := turn.RunID
+	since := func(_ context.Context, turn string) ([]builtin.Said, error) {
+		if turn != run {
+			return nil, errors.New("the store is away")
+		}
+		return []builtin.Said{{By: []string{"founder"}, Orders: true, Question: "And if he is away?", Words: "Then Eva."}}, nil
+	}
+	tool := registered(t, builtin.Deps{FollowUps: ledger.deps(), SaidSince: since}, builtin.ScheduleFollowUpTool)
 	want := types.Asked{Order: "jane: Yes, on Monday.", Proposed: "Shall I ask Tom on Monday?"}
 	turn.Asked = types.TurnAsked{Asked: want, Others: "bo: Never.", Planned: followUpsAt, Note: "I ask Tom."}
 	long := turn.Asked
@@ -209,12 +216,18 @@ func TestAFollowUpTakesTheOrderOfItsSchedulingTurnAlong(t *testing.T) {
 			t.Fatalf("schedule_followup refused: %s", got.Output)
 		}
 	}
+	want.Order += "\n\nWhile the agent worked on it, founder, one of the company's people, answered its question: Then Eva."
+	want.Proposed += "\n\nAnd if he is away?"
 	w := ledger.written()
 	if len(w) != 2 || w[0].Asked != want {
 		t.Fatalf("recorded %+v, want two that take along %+v", w, want)
 	}
 	if a := w[1].Asked; !strings.HasPrefix(a.Order, "jane: Ask Tom. jane: ") || !strings.HasPrefix(a.Proposed, "Shall I ask Tom? Shall") {
 		t.Errorf("of a long order it takes along %+v", a)
+	}
+	turn.RunID = uuid.NewString()
+	if got := callAsTurn(t, tool, turn, map[string]any{"task": "ask Tom", "after": "2h"}); !got.Failed || len(ledger.written()) != 2 {
+		t.Errorf("a follow-up was scheduled though nobody can tell who asked for it: %s", got.Output)
 	}
 }
 
