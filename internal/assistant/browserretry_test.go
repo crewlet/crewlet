@@ -29,7 +29,7 @@ const guessed = "I didn't make a new key because the key made a moment ago alrea
 // or drop the retry's words, and this fails.
 func TestARetriedRunReadsThePageAfreshNotAnEarlierRunsWords(t *testing.T) {
 	t.Parallel()
-	f, card := goalBrowserRig(t, keyPlan,
+	f, card := goalBrowserRig(t, fileKeyPlan,
 		evals.Call("r0", catalog.BrowserReadTool, map[string]any{}),
 		end("e0", wire.PlanRunNotDone, guessed), evals.Say(guessed),
 		evals.Call("r1", catalog.BrowserReadTool, map[string]any{}),

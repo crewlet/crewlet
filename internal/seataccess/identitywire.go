@@ -105,38 +105,23 @@ type GuideLink struct {
 	URL   string `json:"url"`
 }
 
-// GuideBack is what the person brings back: a file, a token, or nothing.
+// GuideBack is what the person brings back: a token, or nothing.
 type GuideBack struct {
 	Kind GuideBackKind `json:"kind"`
 
-	// Accept is the file's extension (`.p8`), Hint what it is called, and
-	// Label the field a file's name fills (`Key ID`), for a file.
-	Accept string          `json:"accept,omitempty"`
-	Hint   vendortext.Text `json:"hint,omitempty"`
-	Label  string          `json:"label,omitempty"`
+	// Label names the field a token is pasted in, and Hint what it is called.
+	Hint  vendortext.Text `json:"hint,omitempty"`
+	Label string          `json:"label,omitempty"`
 
 	// Text is the sentence where nothing comes back.
 	Text vendortext.Text `json:"text,omitempty"`
-
-	// Detail is one optional value asked for beside a file, which the
-	// person may leave empty; nil where the lane asks for none.
-	Detail *GuideDetail `json:"detail,omitempty"`
-}
-
-// GuideDetail is the optional value a sheet asks for beside a file: its label
-// and one line saying when it is needed.
-type GuideDetail struct {
-	Label string `json:"label"`
-	Hint  string `json:"hint"`
 }
 
 // GuideBackKind is what a person brings back from the vendor.
 type GuideBackKind string
 
-// What a person brings back: the vendor's file, a token they paste, or
-// nothing, where Crewlet reads the identity as it is.
+// What a person brings back: a token they paste, or nothing, where Crewlet reads the identity as it is.
 const (
-	BackFile    GuideBackKind = "file"
 	BackToken   GuideBackKind = "token"
 	BackNothing GuideBackKind = "nothing"
 )

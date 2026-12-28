@@ -250,7 +250,7 @@ func TestAClaimHandedBackIsTakenAgain(t *testing.T) {
 	for name, c := range map[string]wire.PlanClaim{
 		"another tab":   {Act: wire.PlanActBrowser, Tab: "tab-b"},
 		"another round": {Act: wire.PlanActBrowser, Round: uuid.NewString(), Tab: "tab-a"},
-		"another act":   {Act: wire.PlanActSaveKey, Tab: "tab-a"},
+		"another act":   {Act: wire.PlanActPrepare, Tab: "tab-a"},
 	} {
 		if _, err := claimOn(f, "back-"+name, card, assistant.PlanReleaseStep, keyStep, c.Act, c.Round,
 			c.Tab); !errors.Is(err, assistant.ErrPlanStep) {
