@@ -608,7 +608,7 @@ func aStepBelongsToOneClaim(w *world) {
 	id := w.written(w.draft(w.taken(tom, "maya")))
 	ctx := w.Context()
 	claim := func(by string) error {
-		_, err := w.book.Claim(ctx, w.message(id), by)
+		_, err := w.book.Claim(w.Context(), w.message(id), by)
 		return err
 	}
 	w.must(claim("one"), "the first claim")
