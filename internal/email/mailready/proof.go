@@ -149,9 +149,11 @@ func (j judge) listsOthers(text string) bool {
 		return false
 	}
 	return slices.ContainsFunc(terms[1:], func(term string) bool {
-		what, whom, _ := strings.Cut(strings.TrimLeft(term, "+?~"), ":")
+		what, whom, _ := strings.Cut(strings.TrimLeft(term, "+-?~"), ":")
 		switch what {
-		case "all", "-all", "mx":
+		case "all": // everybody, where it is a yes
+			return term == "all" || term == "+all"
+		case "mx":
 			return whom != ""
 		case "a":
 			return !j.is(whom, j.Server)

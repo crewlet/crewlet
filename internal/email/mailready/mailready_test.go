@@ -345,18 +345,21 @@ func TestBehindARelayTheEntriesAreAboutItsServers(t *testing.T) {
 		answer coord.MailAnswer
 		says   []string
 	}{
-		"as its pages ask for":         {z, TestSPF, yes, []string{w.Relay}},
-		"one in our own network":       {z.with(spf, "v=spf1 ip4:93.184.220.7 ?all"), TestSPF, yes, nil},
-		"beside us":                    {z.with(spf, "V=SPF1 mx ip4:93.184.215.14 redirect=spf.example.net"), TestSPF, yes, nil},
-		"none":                         {z.with(spf), TestSPF, no, says},
-		"two":                          {z.with(spf, "v=spf1 -all", "v=spf1 include:spf.example.net -all"), TestSPF, no, append(says, "there are two")},
-		"a name of a relay's no more":  {z.with(relays), TestSPF, no, append(says, "it is broken")},
-		"the one from before":          {z.with(spf, Entries(before)[3].Value), TestSPF, no, append(says, "nobody but this server")},
-		"and by its name":              {z.with(spf, "v=spf1 a:MX.agents.example.com. mx ip4:93.184.215.14/32 ~all"), TestSPF, no, append(says, "nobody but this server")},
-		"nobody at all":                {z.with(spf, "v=spf1 -all"), TestSPF, no, says},
-		"as nobody says":               {zone{has: z.has, silent: func(q string) bool { return q == spf }}, TestSPF, cantTell, nil},
-		"a name that leads elsewhere":  {z.with("A "+theMX, elses.String()), TestA, no, []string{elses.String(), "nobody's email finds your agents", "`A " + theMX + " " + one.String() + "`"}},
-		"a reverse name of the host's": {z.with("PTR "+one.String(), "static.14.example.net."), TestReverse, yes, []string{w.Relay}},
+		"as its pages ask for":          {z, TestSPF, yes, []string{w.Relay}},
+		"one in our own network":        {z.with(spf, "v=spf1 ip4:93.184.220.7 ?all"), TestSPF, yes, nil},
+		"beside us":                     {z.with(spf, "V=SPF1 mx ip4:93.184.215.14 redirect=spf.example.net"), TestSPF, yes, nil},
+		"for everybody":                 {z.with(spf, "v=spf1 +all"), TestSPF, yes, nil},
+		"for everybody, without a sign": {z.with(spf, "v=spf1 mx all"), TestSPF, yes, nil},
+		"nobody but us, and a maybe":    {z.with(spf, "v=spf1 mx ?all"), TestSPF, no, append(says, "nobody but this server")},
+		"none":                          {z.with(spf), TestSPF, no, says},
+		"two":                           {z.with(spf, "v=spf1 -all", "v=spf1 include:spf.example.net -all"), TestSPF, no, append(says, "there are two")},
+		"a name of a relay's no more":   {z.with(relays), TestSPF, no, append(says, "it is broken")},
+		"the one from before":           {z.with(spf, Entries(before)[3].Value), TestSPF, no, append(says, "nobody but this server")},
+		"and by its name":               {z.with(spf, "v=spf1 a:MX.agents.example.com. mx ip4:93.184.215.14/32 ~all"), TestSPF, no, append(says, "nobody but this server")},
+		"nobody at all":                 {z.with(spf, "v=spf1 -all"), TestSPF, no, says},
+		"as nobody says":                {zone{has: z.has, silent: func(q string) bool { return q == spf }}, TestSPF, cantTell, nil},
+		"a name that leads elsewhere":   {z.with("A "+theMX, elses.String()), TestA, no, []string{elses.String(), "nobody's email finds your agents", "`A " + theMX + " " + one.String() + "`"}},
+		"a reverse name of the host's":  {z.with("PTR "+one.String(), "static.14.example.net."), TestReverse, yes, []string{w.Relay}},
 	} {
 		for _, test := range Judge(t.Context(), w, c.dns) {
 			if len(test.Said) > coord.MaxMailSaidBytes || test.Said == "" {
