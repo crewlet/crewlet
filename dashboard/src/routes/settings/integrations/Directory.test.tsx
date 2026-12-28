@@ -428,7 +428,13 @@ test("an integration whose every product a Crewlet service holds says so and off
       t.key === "jira"
         ? { ...t, held_by: "acme_tracker", held_by_title: "Acme Tracker", held_as: "tracker" }
         : t.key === "confluence"
-          ? { ...t, configured: false, held_by: "doclet", held_by_title: "Doclet", held_as: "knowledge" }
+          ? {
+              ...t,
+              configured: false,
+              held_by: "doclet",
+              held_by_title: "Doclet",
+              held_as: "knowledge",
+            }
           : t,
     ),
   } as unknown as SetupListing;

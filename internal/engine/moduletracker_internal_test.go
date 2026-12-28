@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"log/slog"
 	"reflect"
 	"slices"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/module/ask/asktest"
+	"github.com/crewlet/crewlet/internal/module/modulekeep"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/setup"
 )
@@ -54,6 +56,7 @@ func TestOnlyTheTrackersPassAsksAboutTheChartsProjects(t *testing.T) {
 func TestLinksToItemsAreDrawnForEveryAppThatKeepsWork(t *testing.T) {
 	t.Parallel()
 	e := connectedEngine(t, "")
+	e.modules = &modulekeep.Packages{Dir: t.TempDir(), Log: slog.New(slog.DiscardHandler)}
 	e.epoch.current.Store(revisedWith(t, e, moduletest.Installed, `integrations:
   desk: {settings: {url: "https://desk.example.com"}}
   desk_eu: {module: desk, settings: {url: "https://eu.example.com"}}

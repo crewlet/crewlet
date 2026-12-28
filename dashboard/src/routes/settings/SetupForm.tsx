@@ -445,12 +445,11 @@ export function heldSurface(section: { name: string; tool: SetupToolState }): He
 }
 
 /** What each surface that can be held is to the company, and what two of them would split. */
-const HELD_AS: Readonly<
-  Record<NonNullable<SetupToolState["held_as"]>, readonly [string, string]>
-> = {
-  knowledge: ["knowledge base", "pages"],
-  tracker: ["work tracker", "work"],
-};
+const HELD_AS: Readonly<Record<NonNullable<SetupToolState["held_as"]>, readonly [string, string]>> =
+  {
+    knowledge: ["knowledge base", "pages"],
+    tracker: ["work tracker", "work"],
+  };
 
 /** What holds a surface's place, which the engine refuses to run beside it. */
 export function heldReason({ name, as, by }: HeldSurface): string {
