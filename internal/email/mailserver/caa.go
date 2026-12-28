@@ -32,7 +32,7 @@ func (n names) HasCAA(ctx context.Context, name string) (bool, error) {
 	}
 	asked, err := dnsmessage.NewName(name)
 	if err != nil {
-		return false, nil // a name that is none has no record
+		return false, nil //nolint:nilerr // a name that is none has no record
 	}
 	r, is := n.dns.(*net.Resolver)
 	if !is {
@@ -128,7 +128,8 @@ func exchange(ctx context.Context, dial func(ctx context.Context, network, addre
 			return nil, err
 		}
 		reply := make([]byte, aDatagram)
-		n, err := c.Read(reply)
+		var n int
+		n, err = c.Read(reply)
 		return reply[:n], err
 	}
 	if _, err = c.Write(append(binary.BigEndian.AppendUint16(nil, uint16(len(text))), text...)); err != nil { //nolint:gosec // one question
