@@ -858,6 +858,19 @@ func TestAProgramSaysWhatCanBeGiven(t *testing.T) {
 	}
 }
 
+// WHAT THE COMPANY'S KEY LACKS FOR A GRANT is added at the vendor, called as its module is
+// and not by the connection's name.
+func TestAGrantThatWaitsNamesTheVendor(t *testing.T) {
+	t.Parallel()
+	w := newWorks(t)
+	w.options.Grants = []ask.GrantOffer{{Value: "billing", Closed: &ask.Closed{Why: "The key lacks it", Fix: "Billing: Edit"}}}
+	const remedy = "Add Billing: Edit to the company's own credential at Acme Robots, or remove the grant"
+	found := w.sync(strings.Replace(robotAda, "dns.write", "billing", 1))
+	if !slices.ContainsFunc(found, func(f integration.Finding) bool { return f.Kind == integration.FindingGrantShort && f.Remedy == remedy }) {
+		t.Errorf("it says %+v", found)
+	}
+}
+
 // THE FIRST AGENT'S PAGE IS OPEN WITH NOBODY ON, at a vendor that only the agents can look
 // at. The program is not asked then, and a person names what the agent reaches.
 func TestTheFirstAgentIsGivenWhatAPersonNames(t *testing.T) {

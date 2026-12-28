@@ -667,7 +667,7 @@ func (s *syncer) grantable(h string, lane Lane, d Desired) Desired {
 		if listed && entry.Unavailable != "" {
 			f.Kind, f.Title = integration.FindingGrantShort, "Grant waits on the provisioner"
 			f.Remedy, f.ActionURL, f.Subjects = "Add "+strings.Join(entry.Missing, ", ")+
-				" to the company's own credential at "+KindName(s.kind)+", or remove the grant",
+				" to the company's own credential at "+KindNameIn(s.in.Open.Config, s.kind)+", or remove the grant",
 				entry.ActionURL, slices.Clone(entry.Missing)
 		}
 		s.report.Findings = append(s.report.Findings, f)

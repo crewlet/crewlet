@@ -43,7 +43,11 @@ func (v vendor) Kind() integration.Kind { return integration.Kind(v.Name) }
 
 func (v vendor) Catalog() seataccess.Catalog {
 	fields, makes, by := v.allSealed(), v.Module.Makes(), seataccess.ByYou
-	if makes {
+	var identity seataccess.IdentitySpec
+	if v.Module.AsCompany() {
+		identity = seataccess.CompanyOnly
+	}
+	if makes || identity.Company {
 		by = seataccess.ByCrewlet
 	}
 	reach := v.Module.Reach()
@@ -58,7 +62,7 @@ func (v vendor) Catalog() seataccess.Catalog {
 			Levels: v.hasLevels(), LiveLevels: v.Module.ListsLevels(), Permissions: seataccess.ModulePermissions(v.Module),
 			Scoped: reach != nil, ScopeRequired: reach != nil && reach.Required, ScopeWords: said,
 			Rotatable: makes && v.changes(seataccess.OpRotate),
-			Grants:    v.Module.Grantable() != nil, GrantTerms: v.grantTerms(),
+			Grants:    v.Module.Grantable() != nil, GrantTerms: v.grantTerms(), Identity: identity,
 		}},
 	}
 }
@@ -473,10 +477,11 @@ func (s *session) observe(ctx context.Context, handle string, rec *seataccess.Re
 		out.AccountID, out.Account, out.Also = rec.Account.ID, rec.Account.Name, rec.Account.Also
 	}
 	// UNTIL THE VENDOR SAYS IT ANEW, an account may do what it could, and one
-	// nobody asked about yet what it was made for.
+	// nobody asked about yet what it was made for. An agent without one of its own may
+	// do what was chosen, from the moment that it was.
 	want := s.agents()[handle].want
 	out.Level, out.Scope, out.Grants = want.Level, want.Scope, want.Grants
-	if held {
+	if held && !s.Module.AsCompany() {
 		if last, read := rec.Lanes[seataccess.Lane(s.Name)]; read && last.Observed.Exists {
 			out.Level, out.Scope, out.Grants = last.Observed.Level, last.Observed.Scope, last.Observed.Grants
 		}
