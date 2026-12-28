@@ -319,8 +319,8 @@ func (e *Engine) tryEmail(ctx, work context.Context, book allEmails, road emailR
 		return email.Outcome{}, err
 	}
 	said, err := road.Try(try, mailout.Envelope(c.Config.Email.ServerName, m), message, func(ctx context.Context) error {
-		if err := book.Ahead(ctx, m.ID, by); err != nil {
-			return err
+		if lost := book.Ahead(ctx, m.ID, by); lost != nil {
+			return lost
 		}
 		// BEHIND THE BOOK'S YES, which took a moment, and so right before they leave.
 		if !stays() {
