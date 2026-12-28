@@ -50,9 +50,6 @@ export function GrowthConnections({
   roles: readonly GrowthRoleOffer[];
 }) {
   const base = useId();
-  if (connections.length === 0) {
-    return <Text as="p">{product} has no connection yet.</Text>;
-  }
   const roleName = (id: string) => roles.find((role) => role.id === id)?.name ?? id;
   // A CONNECTION'S ID IS THE DOCUMENT'S, any text: the page's own ids are made here.
   const named = (index: number) => `${base}-${index}`;

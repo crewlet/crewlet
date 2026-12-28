@@ -128,6 +128,21 @@ test("a measuring product shows its connections and roles, the held one marked, 
   expect(new Set(screen.getAllByRole("heading", { level: 4 }).map((h) => h.id)).size).toBe(3);
 });
 
+// A PRODUCT WHOSE ROW NAMES NO CONNECTION MAY BE CONNECTED all the same: its page says nothing of
+// connections rather than that it has none. Mutation: draw the section always, and this is red.
+test("a row that names no connection has no Connections section", () => {
+  render(
+    <GrowthProductSection
+      kind="meta_ads"
+      product="Meta Ads"
+      row={{ ...ROW, key: "meta_ads", connections: undefined } as unknown as IntegrationRow}
+    />,
+  );
+  expect(screen.getByRole("region", { name: "Meta Ads roles" })).toBeTruthy();
+  expect(screen.queryByRole("region", { name: "Connections" })).toBeNull();
+  expect(screen.queryByText(/connection/i)).toBeNull();
+});
+
 test("an administrator reads the product's recent agent changes there; nobody else is shown them", () => {
   viewer.admin = false;
   const { unmount } = render(
