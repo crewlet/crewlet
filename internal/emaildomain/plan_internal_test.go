@@ -165,7 +165,7 @@ type planStatement struct {
 func emailStatements(t *testing.T) []planStatement {
 	t.Helper()
 	const key = "sqlite_autoindex_"
-	rest := make([]any, 16)
+	rest := make([]any, 18)
 	out := []planStatement{
 		{name: "what is due", sql: selectRows + dueRows, args: make([]any, 5), index: "email_messages_due_idx", seeks: true},
 		{name: "the places held", sql: heldRows, args: make([]any, 2), index: "email_messages_held_idx"},
