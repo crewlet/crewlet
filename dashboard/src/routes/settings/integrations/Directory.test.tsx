@@ -321,8 +321,7 @@ test("the directory groups by need, with Crewlet's own service first in each", a
     ["Work tracking", ["Worklet (Crewlet)", "Jira (Atlassian)"]],
     ["Docs and knowledge", ["Doclet (Crewlet)", "Confluence (Atlassian)"]],
     ["Code", ["Gitlet (Crewlet)"]],
-    ["Cloud and Infrastructure", ["Google", "Google Cloud", "SSH"]],
-    ["Mobile apps", ["Google Play"]],
+    ["Cloud and Infrastructure", ["Google Cloud", "SSH"]],
     ["Advertising", ["Meta Ads Manager"]],
   ]);
 });

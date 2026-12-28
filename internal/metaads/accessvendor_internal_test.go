@@ -211,7 +211,7 @@ func TestMakeItForMeWithoutTheAdminTokenSaysHowToGetIt(t *testing.T) {
 		t.Fatalf("err %v", err)
 	}
 	g := accessVendor{}.IdentityGuide(l.doc, in.Seat, in.Lane, in.Want)
-	if g.Make == nil || g.Make.Unavailable == "" || g.Name != "crewlet-growth" || g.Back.Kind != seataccess.BackToken {
+	if g.Make == nil || g.Make.Unavailable == "" || g.Name != "crewlet-growth" || g.Back.Label != "Token" {
 		t.Fatalf("guide %+v", g)
 	}
 	if err := g.Check(); err != nil {

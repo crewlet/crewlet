@@ -1,6 +1,6 @@
 /**
  * The growth products' shared words: what a product's vendor does with a daily
- * budget that the spending caps cannot promise, and which products spend. They
+ * budget that the spending caps cannot promise, and which products they are. They
  * live outside `routes/` so the decision card and the caps reach them without a
  * screen's module.
  */
@@ -41,8 +41,5 @@ export function capWords(kind: string, product: string): CapWords {
   return { product, note: overdelivery(kind), account: { label: "Account ID" } };
 }
 
-/** The products whose agents may ask to spend, each held to its own caps. */
-export const SPEND_PRODUCTS: ReadonlySet<string> = new Set(["meta_ads"]);
-
-/** The marketing, growth and app store products, each drawn with its connections, roles and figures. */
-export const GROWTH_PRODUCTS: ReadonlySet<string> = new Set(["meta_ads", "google_play"]);
+/** The growth products the engine has itself: their agents may ask to spend, each held to its own caps. */
+export const GROWTH_PRODUCTS: ReadonlySet<string> = new Set(["meta_ads"]);

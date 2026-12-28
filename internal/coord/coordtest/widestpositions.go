@@ -834,21 +834,6 @@ func WidestPositionsRecords() []PositionsWidest {
 		},
 	})
 
-	identity := coord.GoogleIdentity{Handle: plain(coord.MaxActorBytes), UniqueID: escaped(128),
-		Email: escaped(coord.MaxEmailBytes), Disabled: true, Delegated: true, CreatedAt: widestAt}
-	add(PositionsWidest{Class: coord.GoogleIdentityClass, Key: coord.GoogleIdentityKey(identity.Handle),
-		Bound: coord.SmallValueBytes, Record: identity,
-		Write: func(ctx context.Context, f coord.Fleet) error {
-			_, _, err := f.CreateGoogleIdentity(ctx, identity)
-			return err
-		},
-		Past: func(ctx context.Context, f coord.Fleet) error {
-			past := identity
-			past.Email += "<"
-			_, _, err := f.CreateGoogleIdentity(ctx, past)
-			return err
-		}})
-
 	for _, fam := range coord.GrantFamilies {
 		grant, signIn := widestGrant(), widestSignIn()
 		add(PositionsWidest{Class: fam.GrantClass, Key: fam.GrantKey(grant.Name), Bound: coord.MaxOAuthGrantBytes,

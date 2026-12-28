@@ -34,8 +34,8 @@ func TestReopeningAStepClearsWhatThePlanRecordedOfItAndEveryLaterStep(t *testing
 		Tools:   []catalog.Tool{assistanttest.Tool(t, catalog.StartSetupPlanTool)},
 		Handler: rig.handle, Person: &admin,
 		Rounds: []evals.Round{evals.Call("c1", catalog.StartSetupPlanTool,
-			map[string]any{"integration": "google_play"}), evals.Say("Next is Turn Google Play on.")}})
-	accepted, err := f.Ask("plan", "Help me finish the Google Play setup", nil)
+			map[string]any{"integration": "shop"}), evals.Say("Next is the redirect address.")}})
+	accepted, err := f.Ask("plan", "Help me finish the shop's setup", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,50 +55,50 @@ func TestReopeningAStepClearsWhatThePlanRecordedOfItAndEveryLaterStep(t *testing
 		n++
 		return f.Svc.Plan(ctx, admin, card, grant, m, step, "", "key-"+string(m)+step+string(rune('a'+n)))
 	}
-	const later = "guide-invite-each-agents-account"
-	if _, err := move(assistant.PlanCheckStep, "reader"); err != nil {
+	const later = "guide-turn-agents-on"
+	if _, err := move(assistant.PlanCheckStep, "token"); err != nil {
 		t.Fatal(err)
 	}
 	plan, err := move(assistant.PlanCheckStep, later)
-	if err != nil || stepOf(plan, "reader").State != wire.PlanDone || stepOf(plan, later).State != wire.PlanDone {
-		t.Fatalf("the plan before = %+v, %v, want the reader and the later step done", plan.Steps, err)
+	if err != nil || stepOf(plan, "token").State != wire.PlanDone || stepOf(plan, later).State != wire.PlanDone {
+		t.Fatalf("the plan before = %+v, %v, want the sign-in and the later step done", plan.Steps, err)
 	}
 	// THE CARD SAYS WHICH DONE STEPS A REOPEN MAKES CURRENT: those the plan's
 	// record decides, never one read from the setup now.
-	if !stepOf(plan, "reader").Reopenable || stepOf(plan, "guide-connect-google-cloud-first").Reopenable {
-		t.Errorf("reopenable: reader %v, the setup's own step %v, want only the reader",
-			stepOf(plan, "reader").Reopenable, stepOf(plan, "guide-connect-google-cloud-first").Reopenable)
+	if !stepOf(plan, "token").Reopenable || stepOf(plan, "guide-base").Reopenable {
+		t.Errorf("reopenable: sign-in %v, the setup's own step %v, want only the sign-in",
+			stepOf(plan, "token").Reopenable, stepOf(plan, "guide-base").Reopenable)
 	}
 
-	plan, err = move(assistant.PlanReopenStep, "reader")
+	plan, err = move(assistant.PlanReopenStep, "token")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := stepOf(plan, "reader"); got.State == wire.PlanDone || got.Check != nil {
+	if got := stepOf(plan, "token"); got.State == wire.PlanDone || got.Check != nil {
 		t.Errorf("the reopened step = %+v, want it no longer done and its check cleared", got)
 	}
 	if got := stepOf(plan, later); got.State == wire.PlanDone || got.Check != nil {
 		t.Errorf("the step after it = %+v, want what the plan recorded of it cleared too", got)
 	}
-	if got := stepOf(plan, "guide-connect-google-cloud-first"); got.State != wire.PlanDone {
+	if got := stepOf(plan, "guide-base"); got.State != wire.PlanDone {
 		t.Errorf("the step before it = %+v, want it left done", got)
 	}
 
-	_, err = move(assistant.PlanReopenStep, "guide-connect-google-cloud-first")
+	_, err = move(assistant.PlanReopenStep, "guide-base")
 	if !errors.Is(err, assistant.ErrPlanStep) || !strings.Contains(err.Error(), "stays done") {
 		t.Errorf("reopening a step read from the setup now answered %v, want it refused as staying done", err)
 	}
-	if _, err = move(assistant.PlanReopenStep, "enabled"); !errors.Is(err, assistant.ErrPlanStep) ||
+	if _, err = move(assistant.PlanReopenStep, "account"); !errors.Is(err, assistant.ErrPlanStep) ||
 		!strings.Contains(err.Error(), "not done") {
 		t.Errorf("reopening a step that is not done answered %v, want it refused", err)
 	}
-	if _, err := move(assistant.PlanCheckStep, "reader"); err != nil {
+	if _, err := move(assistant.PlanCheckStep, "token"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := move(assistant.PlanStop, ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = move(assistant.PlanReopenStep, "reader"); !errors.Is(err, assistant.ErrPlanStep) ||
+	if _, err = move(assistant.PlanReopenStep, "token"); !errors.Is(err, assistant.ErrPlanStep) ||
 		!strings.Contains(err.Error(), "stopped") {
 		t.Errorf("reopening a step of a stopped plan answered %v, want it refused", err)
 	}
@@ -136,7 +136,7 @@ func TestReopeningAStepEndsARunOfThePlanInProgress(t *testing.T) {
 	}
 }
 
-// reopenRig is a Google Play plan whose reader step the person checked done,
+// reopenRig is a shop's plan whose sign-in step the person checked done,
 // on a company whose executors' answer is text from outside it, and the
 // requests the model was sent before the question asked next.
 func reopenRig(t *testing.T, rounds ...evals.Round) (*assistanttest.Rig, *planRig, int) {
@@ -155,28 +155,28 @@ func reopenRig(t *testing.T, rounds ...evals.Round) (*assistanttest.Rig, *planRi
 			assistanttest.ReadAPI(t, "GET /executors"), task},
 		Acts: []string{task.Act}, Handler: handle, Person: &admin,
 		Rounds: append([]evals.Round{evals.Call("c1", catalog.StartSetupPlanTool,
-			map[string]any{"integration": "google_play"}), evals.Say("Next is Turn Google Play on.")},
+			map[string]any{"integration": "shop"}), evals.Say("Next is the redirect address.")},
 			rounds...)})
-	f.Store.Seed(f.Person.ID, f.Conversation, "Finish the Google Play setup")
-	accepted, err := f.Ask("plan", "Help me finish the Google Play setup", nil)
+	f.Store.Seed(f.Person.ID, f.Conversation, "Finish the shop's setup")
+	accepted, err := f.Ask("plan", "Help me finish the shop's setup", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.Follow(accepted.TurnID, 0)
-	if _, err := f.MovePlan(t.Context(), "said", assistant.PlanCheckStep, "reader", ""); err != nil {
+	if _, err := f.MovePlan(t.Context(), "said", assistant.PlanCheckStep, "token", ""); err != nil {
 		t.Fatal(err)
 	}
 	return f, rig, len(f.Model.Requests())
 }
 
-// readerState is the reader step's state as the plan reads now.
-func readerState(t *testing.T, f *assistanttest.Rig) wire.PlanStepState {
+// signInState is the sign-in step's state as the plan reads now.
+func signInState(t *testing.T, f *assistanttest.Rig) wire.PlanStepState {
 	t.Helper()
 	got, err := f.MovePlan(t.Context(), "read", assistant.PlanRead, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return stepOf(got, "reader").State
+	return stepOf(got, "token").State
 }
 
 // ASKED TO DO A DONE STEP AGAIN, ASK CREWLET REOPENS IT THROUGH THE PERSON'S
@@ -186,8 +186,8 @@ func readerState(t *testing.T, f *assistanttest.Rig) wire.PlanStepState {
 func TestAQuestionToDoAStepAgainReopensItThroughThePersonsOwnMove(t *testing.T) {
 	t.Parallel()
 	f, _, before := reopenRig(t, evals.Call("r1", catalog.PlanReopenTool,
-		map[string]any{"step": "reader"}), evals.Say("The reader step is current again."))
-	accepted, err := f.Ask("again", "please do the reader step again for me", nil)
+		map[string]any{"step": "token"}), evals.Say("The sign-in step is current again."))
+	accepted, err := f.Ask("again", "please do the sign-in step again for me", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,8 +200,8 @@ func TestAQuestionToDoAStepAgainReopensItThroughThePersonsOwnMove(t *testing.T) 
 		!strings.Contains(answer.Content, "The person is on step") {
 		t.Errorf("plan_reopen answered %q, want the step reopened and how it is worked now", answer.Content)
 	}
-	if got := readerState(t, f); got == wire.PlanDone {
-		t.Errorf("the reader step reads %s after plan_reopen, want it no longer done", got)
+	if got := signInState(t, f); got == wire.PlanDone {
+		t.Errorf("the sign-in step reads %s after plan_reopen, want it no longer done", got)
 	}
 }
 
@@ -213,9 +213,9 @@ func TestATurnHoldingOutsideTextNeverReopensAStep(t *testing.T) {
 	t.Parallel()
 	f, _, _ := reopenRig(t,
 		evals.Call("x1", catalog.ReadAPITool, map[string]any{"route": "GET /executors"}),
-		evals.Call("r1", catalog.PlanReopenTool, map[string]any{"step": "reader"}),
+		evals.Call("r1", catalog.PlanReopenTool, map[string]any{"step": "token"}),
 		evals.Say("Press Do it again on the step."))
-	accepted, err := f.Ask("again", "please do the reader step again for me", nil)
+	accepted, err := f.Ask("again", "please do the sign-in step again for me", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,8 +226,8 @@ func TestATurnHoldingOutsideTextNeverReopensAStep(t *testing.T) {
 		t.Errorf("plan_reopen after outside text answered %q (failed %v), want it refused", answer.Content,
 			answer.Failed)
 	}
-	if got := readerState(t, f); got != wire.PlanDone {
-		t.Errorf("the reader step reads %s, want it left done", got)
+	if got := signInState(t, f); got != wire.PlanDone {
+		t.Errorf("the sign-in step reads %s, want it left done", got)
 	}
 }
 
@@ -487,7 +487,7 @@ func TestEveryMoveOfAGoalPlanPrunesItsMarks(t *testing.T) {
 		f, _, _ := reopenRig(t)
 		markGone(t, f)
 		if _, err := f.MovePlan(t.Context(), "skip", assistant.PlanSkipStep,
-			"guide-invite-each-agents-account", ""); err != nil {
+			"guide-turn-agents-on", ""); err != nil {
 			t.Fatal(err)
 		}
 		if rounds, _ := marksOf(t, f); rounds["gone"] != 1 {
@@ -506,8 +506,8 @@ func TestEveryMoveOfAGoalPlanPrunesItsMarks(t *testing.T) {
 func TestAStepTheModelReopenedWaitsForThePersonsPress(t *testing.T) {
 	t.Parallel()
 	f, _, _ := reopenRig(t, evals.Call("r1", catalog.PlanReopenTool,
-		map[string]any{"step": "reader"}), evals.Say("The reader step is current again."))
-	accepted, err := f.Ask("again", "please do the reader step again for me", nil)
+		map[string]any{"step": "token"}), evals.Say("The sign-in step is current again."))
+	accepted, err := f.Ask("again", "please do the sign-in step again for me", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -523,7 +523,7 @@ func TestAStepTheModelReopenedWaitsForThePersonsPress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	at := slices.IndexFunc(read.Steps, func(s wire.PlanStep) bool { return s.ID == "reader" })
+	at := slices.IndexFunc(read.Steps, func(s wire.PlanStep) bool { return s.ID == "token" })
 	for i, s := range read.Steps {
 		if s.AwaitsPress != (i >= at) {
 			t.Errorf("after the model's reopen %s awaits a press %v, want %v", s.ID, s.AwaitsPress, i >= at)
@@ -533,7 +533,7 @@ func TestAStepTheModelReopenedWaitsForThePersonsPress(t *testing.T) {
 	if strings.Contains(answer.Content, "by itself") && !strings.Contains(answer.Content, "“"+wire.PlanLabelContinue+"”") {
 		t.Errorf("plan_reopen answered %q, want the person's Continue named where the step waits on it", answer.Content)
 	}
-	resumed, err := f.MovePlan(t.Context(), "resume", assistant.PlanResumeStep, "reader", "")
+	resumed, err := f.MovePlan(t.Context(), "resume", assistant.PlanResumeStep, "token", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -547,13 +547,13 @@ func TestAStepTheModelReopenedWaitsForThePersonsPress(t *testing.T) {
 		t.Errorf("versions read %d, resumed %d, read again %d: want each move counted once",
 			read.Version, resumed.Version, reread.Version)
 	}
-	if m := marks(resumed); m["reader"] || (at+1 < len(read.Steps) && !m[read.Steps[at+1].ID]) {
-		t.Errorf("after Continue on the reader step the marks read %v, want only the reader's cleared", m)
+	if m := marks(resumed); m["token"] || (at+1 < len(read.Steps) && !m[read.Steps[at+1].ID]) {
+		t.Errorf("after Continue on the sign-in step the marks read %v, want only the sign-in's cleared", m)
 	}
-	if _, err := f.MovePlan(t.Context(), "said2", assistant.PlanCheckStep, "reader", ""); err != nil {
+	if _, err := f.MovePlan(t.Context(), "said2", assistant.PlanCheckStep, "token", ""); err != nil {
 		t.Fatal(err)
 	}
-	again, err := f.MovePlan(t.Context(), "own", assistant.PlanReopenStep, "reader", "")
+	again, err := f.MovePlan(t.Context(), "own", assistant.PlanReopenStep, "token", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -564,6 +564,6 @@ func TestAStepTheModelReopenedWaitsForThePersonsPress(t *testing.T) {
 		}
 	}
 	if at+1 >= len(again.Steps) {
-		t.Fatal("the plan has no step after the reader to keep its hold")
+		t.Fatal("the plan has no step after the sign-in to keep its hold")
 	}
 }

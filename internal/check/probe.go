@@ -10,7 +10,7 @@ import (
 // Probe is one read at a vendor an integration declares, in its own package
 // beside the typed client it runs on.
 type Probe struct {
-	// Integration is the integration's kind ("google_play"), Name the probe's
+	// Integration is the integration's kind ("google_cloud"), Name the probe's
 	// ("workflow_run").
 	Integration, Name string
 	// Params are the target's parameters, in order.

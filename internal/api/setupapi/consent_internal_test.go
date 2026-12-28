@@ -51,8 +51,8 @@ func TestAConsentGestureIsRefusedACallerWithoutSecretsWrite(t *testing.T) {
 		method string
 		serve  func(http.ResponseWriter, *http.Request)
 	}{{http.MethodPost, s.startConsent}, {http.MethodDelete, s.signOutConsent}} {
-		r := httptest.NewRequest(c.method, "/setup/integrations/google_play/consent", nil)
-		r.SetPathValue("kind", "google_play")
+		r := httptest.NewRequest(c.method, "/setup/integrations/club/consent", nil)
+		r.SetPathValue("kind", "club")
 		w := httptest.NewRecorder()
 		c.serve(w, r)
 		if w.Code != http.StatusForbidden {

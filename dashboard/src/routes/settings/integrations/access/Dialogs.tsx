@@ -753,9 +753,6 @@ export function ScopeDialog({
     lane.scope_details !== undefined ||
     lane.scope_typed !== undefined ||
     lane.scope_groups !== undefined;
-  const typedReason = term.trim()
-    ? (words?.typedHint ?? `Type ${one}'s ID to add it`)
-    : `Type ${one}'s ID to add it`;
   // THE ENGINE'S REFUSAL OVER THE LANE'S OWN, then why names are missing.
   const said = (
     <>
@@ -783,11 +780,6 @@ export function ScopeDialog({
           none: lane.scope_unlisted ?? `${words?.none ?? `No ${singular} to choose from`}.`,
         }}
       />
-      {lane.scope_live && choices.length > 0 && words?.listed && (
-        <Text as="p" variant="caption" tone="secondary">
-          {words.listed}
-        </Text>
-      )}
       {lane.scope_open && (
         <Inline gap={2} align="center">
           <Input
@@ -801,18 +793,12 @@ export function ScopeDialog({
             size="small"
             variant="secondary"
             leadingIcon={<PlusGlyph size="sm" />}
-            disabledReason={typed ? undefined : typedReason}
+            disabledReason={typed ? undefined : `Type ${one}'s ID to add it`}
             onClick={add}
           >
             Add
           </Button>
         </Inline>
-      )}
-      {/* WHAT AN ENTRY IS, said where the text typed is not one. */}
-      {lane.scope_open && term.trim() && !typed && words?.typedHint && (
-        <Text as="p" variant="caption" tone="secondary">
-          {`${words.typedHint}.`}
-        </Text>
       )}
       {said}
     </Stack>

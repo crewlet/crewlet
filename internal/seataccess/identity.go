@@ -10,7 +10,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/integration"
-	"github.com/crewlet/crewlet/internal/seatname"
 )
 
 // A seat's identity at a lane (ADR-0179): the document's setting
@@ -40,16 +39,13 @@ const (
 	// WayHandedIn is an identity a person makes at the vendor and hands in
 	// (a Meta system user's token).
 	WayHandedIn IdentityWay = "handed_in"
-	// WayInvited is an identity Crewlet already made that a person adds at
-	// the product (a Google growth identity added at Google Play).
-	WayInvited IdentityWay = "invited"
 	// WayMade is an identity Crewlet makes itself with the company's admin
 	// access (a Meta system user).
 	WayMade IdentityWay = "made"
 )
 
 // Valid reports whether w is a way this build words.
-func (w IdentityWay) Valid() bool { return w == WayHandedIn || w == WayInvited || w == WayMade }
+func (w IdentityWay) Valid() bool { return w == WayHandedIn || w == WayMade }
 
 // IdentityStatus is where a seat's identity at a lane stands, in the one chip
 // vocabulary every vendor's box draws. The values are the wire's and stored.
@@ -59,19 +55,11 @@ const (
 	// IdentityCompanys is a seat whose calls go as the company's identity.
 	IdentityCompanys IdentityStatus = "company"
 	// IdentityNone is a seat set to its own identity that holds none yet:
-	// not handed in, not added at the product, or not made.
+	// not handed in, or not made.
 	IdentityNone IdentityStatus = "none"
-	// IdentityPreparing is a seat's own identity Crewlet is still making,
-	// or made so lately that the vendor cannot find it yet: nothing a person
-	// can add until it settles ([IdentityCheck.ReadyAt]).
-	IdentityPreparing IdentityStatus = "preparing"
 	// IdentityReady is a seat's own identity the last check found working,
 	// at the role its level needs, in the company's team.
 	IdentityReady IdentityStatus = "ready"
-	// IdentityUnchecked is a seat's own identity the last check found
-	// working, whose role the vendor shows to nobody Crewlet signs in as: it
-	// is kept, and its role is said to be unverified, never in sync.
-	IdentityUnchecked IdentityStatus = "unchecked"
 	// IdentityWrongRole is an identity at a role that does not match the
 	// seat's level: too narrow, or broader than Crewlet allows.
 	IdentityWrongRole IdentityStatus = "wrong_role"
@@ -87,8 +75,8 @@ const (
 
 // IdentityStatuses is every status, in the chip set's order.
 func IdentityStatuses() []IdentityStatus {
-	return []IdentityStatus{IdentityCompanys, IdentityNone, IdentityPreparing, IdentityReady, IdentityUnchecked,
-		IdentityWrongRole, IdentityWrongTeam, IdentityRefused, IdentityReplacing}
+	return []IdentityStatus{IdentityCompanys, IdentityNone, IdentityReady, IdentityWrongRole, IdentityWrongTeam,
+		IdentityRefused, IdentityReplacing}
 }
 
 // Valid reports whether s is a status this build words.
@@ -102,12 +90,8 @@ func (s IdentityStatus) Label() string {
 		return "Company's"
 	case IdentityNone:
 		return "Not set up"
-	case IdentityPreparing:
-		return "Getting ready"
 	case IdentityReady:
 		return "Ready"
-	case IdentityUnchecked:
-		return "Role not checked"
 	case IdentityWrongRole:
 		return "Wrong role"
 	case IdentityWrongTeam:
@@ -120,15 +104,9 @@ func (s IdentityStatus) Label() string {
 	return string(s)
 }
 
-// Works reports a status whose identity may sign calls: ready, replacing
-// (the new one works while the old waits to be revoked), or unchecked.
-func (s IdentityStatus) Works() bool {
-	return s == IdentityReady || s == IdentityReplacing || s == IdentityUnchecked
-}
-
-// Keeps reports a verdict whose identity is kept: it works, whether or not
-// its role could be read.
-func (s IdentityStatus) Keeps() bool { return s == IdentityReady || s == IdentityUnchecked }
+// Works reports a status whose identity may sign calls: ready, or replacing
+// (the new one works while the old waits to be revoked).
+func (s IdentityStatus) Works() bool { return s == IdentityReady || s == IdentityReplacing }
 
 // IdentitySpec is how a lane offers a seat its own identity, statically.
 type IdentitySpec struct {
@@ -140,24 +118,13 @@ type IdentitySpec struct {
 	// Default is what an unset `identity` reads as.
 	Default IdentityMode
 
-	// Company is whether a seat may use the company's identity at all: false
-	// where each seat's identity is its own by construction (a Google growth
-	// identity), so `identity` is never written there.
+	// Company is whether a seat may use the company's identity.
 	Company bool
 
 	// Account is a lane whose own changes make the seat's identity, which is the account it is
 	// given there: nothing is handed in and [IdentityMaker] has no part in it. A seat on the
 	// company's has that account turned off and kept ([Catalog.accountFor]).
 	Account bool
-
-	// Name is the vendor's rule for the name Crewlet gives the identity.
-	Name seatname.Rule
-
-	// Standing is a lane whose identity Crewlet already made for every seat
-	// (a Google growth identity), which a person only adds at the product:
-	// every pass checks it and keeps it exactly while it passes, so nobody
-	// comes back to ask, and one removed at the product reads Needs you again.
-	Standing bool
 
 	// Credential is the field the seat's own identity's credential is sealed
 	// under ([SinkName]: `META_ADS_TOKEN_<HANDLE>` for `TOKEN`), empty
@@ -205,14 +172,11 @@ func (s IdentitySpec) Declared() bool { return s.Offered() || s.Company }
 var CompanyOnly = IdentitySpec{Default: IdentityCompany, Company: true}
 
 // ModeOf is the mode d asks for on a lane with spec s: the company's where the
-// vendor offers no own identity, the lane's default where d names none, and
-// the seat's own where the vendor has no company identity to share.
+// vendor offers no own identity, and the lane's default where d names none.
 func (s IdentitySpec) ModeOf(d Desired) IdentityMode {
 	switch {
 	case !s.Offered():
 		return IdentityCompany
-	case !s.Company:
-		return IdentityOwn
 	case d.Identity.Valid():
 		return d.Identity
 	case s.Default.Valid():
@@ -242,16 +206,15 @@ type IdentityRecord struct {
 	// Way is how the kept identity was made; empty where none is kept.
 	Way IdentityWay `json:"way,omitempty"`
 
-	// ID is the vendor's identifier for the kept identity (a key ID, a
-	// system user ID, an identity's email) and Name its name there; empty
-	// where none is kept. Since is when Crewlet kept it.
+	// ID is the vendor's identifier for the kept identity (a key ID, a system
+	// user ID) and Name its name there; empty where none is kept. Since is
+	// when Crewlet kept it.
 	ID    string    `json:"id,omitempty"`
 	Name  string    `json:"name,omitempty"`
 	Since time.Time `json:"since,omitzero"`
 
 	// Credential is where the kept identity's credential is sealed
-	// ([SinkName]); nil for an identity with none (a Google identity, whose
-	// tokens are minted at use). Never the value.
+	// ([SinkName]); nil for an identity with none. Never the value.
 	Credential *Credential `json:"credential,omitempty"`
 
 	// Check is what the last check of the kept identity read back, on every
@@ -266,11 +229,6 @@ type IdentityRecord struct {
 	// Retiring are the identities a replacement or a drop superseded, which
 	// a person revokes at the vendor, oldest first.
 	Retiring []RetiringIdentity `json:"retiring,omitempty"`
-
-	// Scope is what a standing identity was last checked against, which its
-	// drop takes it off once the seat's own scope is gone (a seat turned off
-	// with nothing left named, or removed).
-	Scope []string `json:"scope,omitempty"`
 }
 
 // Waits reports a record a pass must keep: an identity kept, or one still
@@ -340,14 +298,6 @@ type IdentityCheck struct {
 	// stay on the company's identity and the box says why.
 	Blocked string `json:"blocked,omitempty"`
 
-	// Entries are the seat's scope entries as the check found its identity
-	// on each, in the seat's order; nil where the vendor has no entries.
-	Entries []IdentityEntry `json:"entries,omitempty"`
-
-	// ReadyAt is when the vendor can find a [IdentityPreparing] identity, so
-	// a person can add it; zero for any other status.
-	ReadyAt time.Time `json:"ready_at,omitzero"`
-
 	// RetiringGone are the record's retiring identities the vendor now
 	// refuses: revoked, so the sync stops asking a person to revoke them.
 	RetiringGone []string `json:"-"`
@@ -355,36 +305,6 @@ type IdentityCheck struct {
 	// At is when the check ran.
 	At time.Time `json:"at,omitzero"`
 }
-
-// IdentityEntry is one of a seat's scope entries as a check found its
-// identity there.
-type IdentityEntry struct {
-	ID string `json:"id"`
-	// Name is the vendor's name for it and Group what holds it; "" where
-	// neither was read.
-	Name  string     `json:"name,omitempty"`
-	Group string     `json:"group,omitempty"`
-	State EntryState `json:"state"`
-	// Role is the role read there, in the vendor's words.
-	Role string `json:"role,omitempty"`
-}
-
-// EntryState is where a seat's identity stands on one scope entry.
-type EntryState string
-
-const (
-	// EntryMissing is an entry the identity is not added to.
-	EntryMissing EntryState = "missing"
-	// EntryApplying is one the vendor shows it added to but does not let it
-	// in yet.
-	EntryApplying EntryState = "applying"
-	// EntryAdded is one it reaches at the role its level needs.
-	EntryAdded EntryState = "added"
-	// EntryWrongRole is one it reaches at a role short of its level's.
-	EntryWrongRole EntryState = "wrong_role"
-	// EntryUnchecked is one it reaches whose role nobody could read.
-	EntryUnchecked EntryState = "unchecked"
-)
 
 // IdentityRead is one read a check made: what it asked, and what it found.
 type IdentityRead struct {
@@ -402,11 +322,10 @@ type IdentityRead struct {
 // one, check it each pass, and give it up.
 type IdentityMaker interface {
 	// KeepIdentity proves an identity for the seat's lane and answers what to
-	// keep: the credential a person handed in (WayHandedIn), an identity a
-	// person added at the product (WayInvited), or one the vendor makes now
-	// (WayMade). It checks before it answers, and an identity whose check
-	// fails is answered as [IdentityKept.Check] with nothing to keep. A
-	// [*Refusal] is the person's to fix; any other error is a fault.
+	// keep: the credential a person handed in (WayHandedIn), or one the
+	// vendor makes now (WayMade). It checks before it answers, and an identity
+	// whose check fails is answered as [IdentityKept.Check] with nothing to
+	// keep. A [*Refusal] is the person's to fix; any other error is a fault.
 	KeepIdentity(ctx context.Context, in IdentityInput) (IdentityKept, error)
 
 	// CheckIdentity reads back the identity the seat keeps, with reads only:
@@ -471,7 +390,7 @@ type IdentityInput struct {
 
 // IdentityKept is a KeepIdentity's answer.
 type IdentityKept struct {
-	// Check is the verdict. Only one that [IdentityStatus.Keeps] is kept.
+	// Check is the verdict. Only [IdentityReady] is kept.
 	Check IdentityCheck
 
 	// Minted is the credential to seal for the seat, by field; empty for an

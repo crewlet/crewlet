@@ -8,6 +8,9 @@ import (
 	"github.com/crewlet/crewlet/internal/outside"
 )
 
+// credentials is a project's page of API keys and OAuth clients.
+const credentials = "https://console.cloud.google.com/apis/credentials"
+
 // A STEP'S LINK OPENS THE COMPANY'S OWN PAGE, however the step spells it: a
 // root's declared query is gained, a page a root and path cover opens itself,
 // and a `{param}` the step still holds takes the company's value. Mutation:
@@ -20,7 +23,7 @@ func TestAStepsLinkOpensTheCompanysOwnPage(t *testing.T) {
 		values        outside.Values
 		want          string
 	}{
-		{"google_cloud", outside.GoogleCloudCredentialURL, outside.Values{"project": {"acme-crewlet-id"}},
+		{"google_cloud", credentials, outside.Values{"project": {"acme-crewlet-id"}},
 			"https://console.cloud.google.com/apis/credentials?project=acme-crewlet-id"},
 		{"hub", "https://hub.example.com/acme/web/settings/hooks", atHub("hub.example.com"),
 			"https://hub.example.com/acme/web/settings/hooks"},
@@ -29,7 +32,8 @@ func TestAStepsLinkOpensTheCompanysOwnPage(t *testing.T) {
 			"https://console.cloud.google.com/iam-admin/workload-identity-pools/x?project=acme-crewlet-id"},
 		{"atlassian", outside.AtlassianAPIKeysURL, outside.Values{"org_id": {"abc-123"}},
 			"https://admin.atlassian.com/o/abc-123/api-keys"},
-		{"google_play", outside.PlayUsersURL, outside.Values{}, outside.PlayUsersURL},
+		{"meta_ads", "https://business.facebook.com/settings/system-users", outside.Values{},
+			"https://business.facebook.com/settings/system-users"},
 		{"google_cloud", outside.GoogleCloudNewProjectURL, outside.Values{}, outside.GoogleCloudNewProjectURL},
 		{"hub", "https://hub.example.com/acme/web/releases/download/v1/x", atHub("hub.example.com"),
 			"https://hub.example.com/acme/web"},
@@ -68,7 +72,7 @@ func TestAnAddressNeverOpensWhatTheCompanyDoesNotHold(t *testing.T) {
 		}
 	}
 	cloud, _ := outside.BuiltIn().Vendor("google_cloud")
-	if got, ok := cloud.Parse(outside.GoogleCloudCredentialURL+"?project=other-project",
+	if got, ok := cloud.Parse(credentials+"?project=other-project",
 		outside.Values{"project": {"acme-crewlet-id"}}); ok || strings.Contains(got.URL, "other-project") {
 		t.Errorf("another project's credentials = %q, %v, want nothing", got.URL, ok)
 	}

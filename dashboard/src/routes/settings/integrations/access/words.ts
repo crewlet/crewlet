@@ -39,10 +39,6 @@ export interface LaneWords {
     empty: string;
     none?: string;
     noneLink?: DocSection & { label: string };
-    /** Where the picker's entries come from, said under its list. */
-    listed?: string;
-    /** What a typed entry must be, said where the text typed is not one (the shape is the engine's). */
-    typedHint?: string;
   };
   /** The tool a seat uses its credential through, in a few words. */
   tool: string;
@@ -163,32 +159,6 @@ export const LANE_WORDS: Record<string, LaneWords> = {
     },
     tool: "meta_ads tools, built in",
     issued: "never: Crewlet makes every call",
-  },
-  google_play: {
-    name: "Google Play",
-    access: "Level on its apps",
-    turnOn:
-      "Turning it on gives the agent its own Google identity, if it has none, and lets it reach the chosen apps at the chosen level. Invite the identity's email in Play Console with the app permissions its level needs.",
-    off: "Crewlet stops minting the agent's tokens at once, and turns its Google identity off once no other Google growth product is on for it. Its permissions in Play Console stay, so turning it back on restores it.",
-    remove:
-      "There is nothing to remove here: the agent's Google identity is kept off with its permissions.",
-    rotate:
-      "Crewlet mints the agent's tokens for an hour at a time, so there is nothing to rotate.",
-    scope: {
-      noun: "Apps",
-      singular: "app",
-      listed: "What Crewlet's company reader sees in Play Console.",
-      typedHint: "An app is its package name, such as com.example.app",
-      empty: "No app",
-      none: "No apps are listed yet",
-      noneLink: {
-        label: "Connecting Crewlet",
-        doc: "google-play",
-        anchor: "connecting-crewlet",
-      },
-    },
-    tool: "google_play tools, built in",
-    issued: "an hour",
   },
 };
 

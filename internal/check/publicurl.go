@@ -22,8 +22,6 @@ const (
 	FetchTimeout    = 10 * time.Second
 	MaxURLBodyBytes = 1 << 20
 	CheckUserAgent  = "Crewlet-Check/1.0"
-	listingHost     = "play.google.com"
-	listingPath     = "/store/apps/details"
 )
 
 // Page is what a public_url read keeps: the status and whether the literal
@@ -87,10 +85,6 @@ func (f clientFetch) Fetch(ctx context.Context, u *url.URL, literal string, allo
 
 // address is s's public_url as the engine builds it.
 func (u URL) address() *url.URL {
-	if u.Listing != "" {
-		return &url.URL{Scheme: "https", Host: listingHost, Path: listingPath,
-			RawQuery: url.Values{"id": {u.Listing}}.Encode()}
-	}
 	path := "/"
 	if u.Path != "" {
 		path += u.Path
@@ -99,14 +93,13 @@ func (u URL) address() *url.URL {
 }
 
 // allowedHop reports whether a hop of a public_url read may be fetched:
-// https on 443, no user information, and a host of the company's (or the
-// store listing's host, for a listing).
-func allowedHop(hosts PublicHosts, listing bool) func(*url.URL) bool {
+// https on 443, no user information, and a host of the company's.
+func allowedHop(hosts PublicHosts) func(*url.URL) bool {
 	return func(u *url.URL) bool {
 		if u.Scheme != "https" || u.User != nil || (u.Port() != "" && u.Port() != "443") {
 			return false
 		}
-		return hosts.Holds(u.Hostname()) || (listing && u.Hostname() == listingHost)
+		return hosts.Holds(u.Hostname())
 	}
 }
 
@@ -115,7 +108,7 @@ func publicURL(ctx context.Context, s Spec, env Env) (Result, error) {
 		return errored("The check names no address."), fmt.Errorf("%w: no url", ErrInvalid)
 	}
 	u := s.URL.address()
-	allowed := allowedHop(env.Hosts, s.URL.Listing != "")
+	allowed := allowedHop(env.Hosts)
 	if !allowed(u) {
 		return errored(u.Host + " is not one of the company's hosts."),
 			fmt.Errorf("%w: %s", ErrNotBound, u.Host)

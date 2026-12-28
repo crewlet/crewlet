@@ -16,8 +16,8 @@ import (
 // Mutation: count every miss.
 func TestAVendorAskCrewletKeepsSendingPeopleToUnlinkedIsListed(t *testing.T) {
 	t.Parallel()
-	ev := Evidence{Until: time.Now(), Unlinked: []OutsideUnlinked{{"github"}, {"google_play"},
-		{"github"}, {"github"}, {"google_play"}}}
+	ev := Evidence{Until: time.Now(), Unlinked: []OutsideUnlinked{{"github"}, {"meta_ads"},
+		{"github"}, {"github"}, {"meta_ads"}}}
 	got := outsideUnlinked(nil, ev)
 	if len(got) != 1 || got[0].Subject.Name != "github" || len(got[0].Records) != 0 {
 		t.Fatalf("findings = %+v, want github's alone, naming no person's turn", got)

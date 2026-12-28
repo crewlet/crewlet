@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -13,13 +12,13 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/setupapi"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module/connection"
 )
 
-// fakeConsents signs in the kind "google_play" alone, recording who asked, and
+// fakeConsents signs in the kind "club" alone, recording who asked, and
 // comes back to callback.
 type fakeConsents struct {
 	mu       sync.Mutex
@@ -47,7 +46,7 @@ func (f *fakeConsents) StartConsent(_ context.Context, kind integration.Kind, by
 	defer f.mu.Unlock()
 	f.by = append(f.by, by)
 	switch kind {
-	case "google_play":
+	case "club":
 		return setupapi.ConsentSignIn{ID: f.id, Kind: string(kind), Status: "pending", StartedAt: pinned,
 			ExpiresAt: pinned.Add(15 * time.Minute), AuthorizeURL: "https://accounts.example.com/auth?state=s"}, nil
 	case "no_address":
@@ -63,12 +62,12 @@ func (f *fakeConsents) ConsentSignIn(_ context.Context, id uuid.UUID) (setupapi.
 	if id != f.id {
 		return setupapi.ConsentSignIn{}, setupapi.ErrNoConsentSignIn
 	}
-	return setupapi.ConsentSignIn{ID: id, Kind: "google_play", Status: "approved", StartedAt: pinned,
+	return setupapi.ConsentSignIn{ID: id, Kind: "club", Status: "approved", StartedAt: pinned,
 		ExpiresAt: pinned.Add(15 * time.Minute)}, nil
 }
 
 func (f *fakeConsents) SignOutConsent(_ context.Context, kind integration.Kind, _ iam.Actor) (setupapi.ConsentSignOut, error) {
-	if kind != "google_play" {
+	if kind != "club" {
 		return setupapi.ConsentSignOut{}, setupapi.ErrConsentNotSignedIn
 	}
 	return setupapi.ConsentSignOut{Kind: string(kind), Revocation: "shared", Said: "Crewlet deleted its copy."}, nil
@@ -76,8 +75,8 @@ func (f *fakeConsents) SignOutConsent(_ context.Context, kind integration.Kind, 
 
 // A CONSENT SIGN-IN IS STARTED, READ AND GIVEN UP THROUGH THE SETUP SURFACE: a
 // start answers the address the browser goes to and records who asked; each
-// engine refusal answers its own status and code; a sign-out says what Google
-// was asked; and a surface wired with no consents answers 501.
+// engine refusal answers its own status and code; a sign-out says what the
+// vendor was asked; and a surface wired with no consents answers 501.
 //
 // Mutation: map the missing-address refusal to 503, or answer the start 200,
 // and a case goes red.
@@ -91,7 +90,7 @@ func TestAConsentSignInIsStartedReadAndGivenUpThroughSetup(t *testing.T) {
 	s.mux = http.NewServeMux()
 	mount(t, s.mux, s.setup, s.config)
 
-	res := s.do(t, http.MethodPost, "/setup/integrations/google_play/consent", "{}", nil)
+	res := s.do(t, http.MethodPost, "/setup/integrations/club/consent", "{}", nil)
 	body := decode(t, res)
 	if res.Code != http.StatusCreated || body["authorize_url"] != "https://accounts.example.com/auth?state=s" ||
 		body["status"] != "pending" {
@@ -120,7 +119,7 @@ func TestAConsentSignInIsStartedReadAndGivenUpThroughSetup(t *testing.T) {
 	if res := s.do(t, http.MethodGet, "/setup/consent-sign-ins/"+uuid.NewString(), "", nil); res.Code != http.StatusNotFound {
 		t.Errorf("a poll of an unknown sign-in = %d", res.Code)
 	}
-	res = s.do(t, http.MethodDelete, "/setup/integrations/google_play/consent", "", nil)
+	res = s.do(t, http.MethodDelete, "/setup/integrations/club/consent", "", nil)
 	if got := decode(t, res); res.Code != http.StatusOK || got["revocation"] != "shared" {
 		t.Errorf("a sign-out = %d %v", res.Code, got)
 	}
@@ -129,36 +128,46 @@ func TestAConsentSignInIsStartedReadAndGivenUpThroughSetup(t *testing.T) {
 	}
 
 	unwired := newSurface(t)
-	if res := unwired.do(t, http.MethodPost, "/setup/integrations/google_play/consent", "{}", nil); res.Code != http.StatusNotImplemented ||
+	if res := unwired.do(t, http.MethodPost, "/setup/integrations/club/consent", "{}", nil); res.Code != http.StatusNotImplemented ||
 		!strings.Contains(res.Body.String(), "consent") {
 		t.Errorf("an unwired start = %d %s", res.Code, res.Body)
 	}
 }
 
-// A CONSENT SIGN-IN READS AS THE GRANT THE ENGINE HOLDS: the requirement is
-// present once the grant is held, and its check answers done, so a plan whose
-// required sign-in is held moves on. Mutation: leave Present unset for a
-// consent requirement, and Google Play's sign-in reads missing for ever.
-func TestAConsentSignInReadsAsTheGrantTheEngineHolds(t *testing.T) {
-	t.Parallel()
-	fake := &fakeConsents{id: uuid.New(), held: map[integration.Kind]bool{}}
+// clubSurface is a company connected to a club whose requests go out as whoever
+// signed in there, on an engine whose sign-ins are consents.
+func clubSurface(t *testing.T, consents *fakeConsents) *surface {
+	t.Helper()
 	s := newSurface(t)
 	s.setup = newService(t, setupapi.Options{Config: s.config, Secrets: s.vault, Status: s.status,
-		WebhookBase: fixtureWebhookBase, WebhookBaseKey: oneListener, Consents: fake,
+		WebhookBase: fixtureWebhookBase, WebhookBaseKey: oneListener, Consents: consents,
 		Now: func() time.Time { return pinned }})
 	s.mux = http.NewServeMux()
 	mount(t, s.mux, s.setup, s.config)
-	s.seed(t)
-	if r := requirementOf(t, s, "google_play", "google_sign_in"); r["present"] != false {
-		t.Fatalf("an unheld grant reads %v, want not present", r)
+	s.seedDocument(t, strings.Replace(companyDoc, `"name": "Acme",`, `"name": "Acme",
+	"modules": {"club": {"source": "ghcr.io/acme/crewlet-club", "version": "1.0.0", "digest": "`+clubDigest+`"}},
+	"integrations": {"club": {"settings": {"client_id": "crewlet", "client_secret": "${CLUB_SECRET}"}}},`, 1))
+	return s
+}
+
+// A CONSENT SIGN-IN READS AS THE GRANT THE ENGINE HOLDS: the requirement is
+// present once the grant is held, and its check answers done, so a plan whose
+// required sign-in is held moves on. Mutation: leave Present unset for a
+// consent requirement, and the club's sign-in reads missing for ever.
+func TestAConsentSignInReadsAsTheGrantTheEngineHolds(t *testing.T) {
+	t.Parallel()
+	fake := &fakeConsents{id: uuid.New(), held: map[integration.Kind]bool{}}
+	s := clubSurface(t, fake)
+	if r := requirementOf(t, s, "club", "token"); r["kind"] != "consent" || r["present"] != false {
+		t.Fatalf("an unheld grant reads %v, want a sign-in not present", r)
 	}
 	fake.mu.Lock()
-	fake.held[integration.KindGooglePlay] = true
+	fake.held["club"] = true
 	fake.mu.Unlock()
-	if r := requirementOf(t, s, "google_play", "google_sign_in"); r["present"] != true {
+	if r := requirementOf(t, s, "club", "token"); r["present"] != true {
 		t.Fatalf("a held grant reads %v, want present", r)
 	}
-	res := s.do(t, http.MethodGet, "/setup/integrations/google_play/requirements/google_sign_in/check", "", nil)
+	res := s.do(t, http.MethodGet, "/setup/integrations/club/requirements/token/check", "", nil)
 	if body := decode(t, res); res.Code != http.StatusOK || body["outcome"] != "done" {
 		t.Errorf("the sign-in's check = %d %v, want done", res.Code, body)
 	}
@@ -170,45 +179,43 @@ func TestAConsentSignInReadsAsTheGrantTheEngineHolds(t *testing.T) {
 // answers missing; as unchecked, and this answers unchecked.
 func TestASignInThatCannotBeReadIsUnread(t *testing.T) {
 	t.Parallel()
-	fake := &fakeConsents{id: uuid.New(), unread: true}
-	s := newSurface(t)
-	s.setup = newService(t, setupapi.Options{Config: s.config, Secrets: s.vault, Status: s.status,
-		WebhookBase: fixtureWebhookBase, WebhookBaseKey: oneListener, Consents: fake,
-		Now: func() time.Time { return pinned }})
-	s.mux = http.NewServeMux()
-	mount(t, s.mux, s.setup, s.config)
-	s.seed(t)
-	res := s.do(t, http.MethodGet, "/setup/integrations/google_play/requirements/google_sign_in/check", "", nil)
+	s := clubSurface(t, &fakeConsents{id: uuid.New(), unread: true})
+	res := s.do(t, http.MethodGet, "/setup/integrations/club/requirements/token/check", "", nil)
 	if body := decode(t, res); res.Code != http.StatusOK || body["outcome"] != "unread" {
 		t.Errorf("an unread sign-in's check = %d %v, want unread", res.Code, body)
 	}
 }
 
-// A CHECK'S CALLER IS THE GUARD'S ANSWER: one nobody vouched for is 401
-// invalid_token and one this node could not read 503 identity_unavailable,
-// each before the budget. Mutation: read the principal by hand again, and
-// the anonymous caller is answered 403.
-func TestACheckAnswersItsCallerAsTheGuardDoes(t *testing.T) {
+// A SAVED VALUE THE ENGINE CANNOT READ IS STILL MISSING: the document names a
+// variable that nothing holds, and the check says that it cannot be read.
+// Mutation: judge a value by its being named alone, and this answers done.
+func TestASavedValueTheEngineCannotReadIsMissing(t *testing.T) {
 	t.Parallel()
-	s := newSurfaceSeeded(t)
-	for _, c := range []struct {
-		ctx    func(*http.Request) *http.Request
-		status int
-		code   string
-	}{
-		{func(r *http.Request) *http.Request { return r.WithContext(iam.WithAnonymous(r.Context())) },
-			http.StatusUnauthorized, string(httpjson.CodeInvalidToken)},
-		{func(r *http.Request) *http.Request {
-			return r.WithContext(iam.WithUnresolved(r.Context(), errors.New("the store timed out")))
-		}, http.StatusServiceUnavailable, string(httpjson.CodeIdentityUnavailable)},
-	} {
-		req := httptest.NewRequest(http.MethodGet, "/setup/integrations/jira/requirements/token/check", nil)
-		req.SetPathValue("kind", "jira")
-		req.SetPathValue("field", "token")
-		rec := httptest.NewRecorder()
-		s.setup.RequirementCheck(rec, c.ctx(req))
-		if got := decode(t, rec); rec.Code != c.status || got["error"] != c.code {
-			t.Errorf("the check answered %d %v, want %d %s", rec.Code, got, c.status, c.code)
+	s := clubSurface(t, &fakeConsents{id: uuid.New()})
+	res := s.do(t, http.MethodGet, "/setup/integrations/club/requirements/client_secret/check", "", nil)
+	body := decode(t, res)
+	if said, _ := body["said"].(string); body["outcome"] != "missing" || !strings.Contains(said, "cannot read it") {
+		t.Errorf("an unreadable secret's check = %d %v, want missing, saying it cannot be read", res.Code, body)
+	}
+}
+
+// AN APP OF THE COMPANY'S OWN IS SHOWN THE ENGINE'S REDIRECT ADDRESS: the
+// callback a sign-in comes back to and the setting it is built on, and an
+// engine nobody can reach answers it empty with the setting still named.
+// Crewlet cannot read what the vendor has registered, so its check says so.
+// Mutation: drop FillRedirects, and the address is never shown; answer the
+// check done, and a plan takes an address nobody registered for registered.
+func TestTheRedirectAddressIsTheEnginesCallback(t *testing.T) {
+	t.Parallel()
+	for _, callback := range []string{"https://hooks.example.com/webhooks/mcp-oauth", ""} {
+		s := clubSurface(t, &fakeConsents{id: uuid.New(), callback: callback})
+		at, _ := requirementOf(t, s, "club", connection.RedirectField)["redirect"].(map[string]any)
+		if url, _ := at["url"].(string); url != callback || at["key"] != string(oneListener) {
+			t.Errorf("the redirect address is %v, want %q on %s", at, callback, oneListener)
+		}
+		res := s.do(t, http.MethodGet, "/setup/integrations/club/requirements/"+connection.RedirectField+"/check", "", nil)
+		if body := decode(t, res); body["outcome"] != "unchecked" {
+			t.Errorf("the address's check = %d %v, want unchecked", res.Code, body)
 		}
 	}
 }

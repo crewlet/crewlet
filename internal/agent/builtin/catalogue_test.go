@@ -29,7 +29,7 @@ func TestEveryToolASeatIsOfferedIsFiledOnce(t *testing.T) {
 		return humanOnly
 	})
 	offered := registered
-	catalogued := slices.DeleteFunc(builtin.Catalogued(), unwiredGrowthTool)
+	catalogued := builtin.Catalogued()
 
 	for _, name := range offered {
 		f, ok := builtin.FilingOf(name)

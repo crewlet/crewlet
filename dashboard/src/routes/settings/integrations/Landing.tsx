@@ -44,7 +44,7 @@ import { useQuery } from "~/lib/useQuery.ts";
 import type { IntegrationRow } from "~/contract/integrations.ts";
 import { deliveryEvent } from "./catalogue.tsx";
 import type { Entry } from "./entries.ts";
-import { SHOWN, entryOf, moduleLines, type Line } from "./categories.ts";
+import { DIRECTORY, entryOf, moduleLines, type Line } from "./categories.ts";
 import {
   BUCKET_WORDS,
   toolFor,
@@ -92,8 +92,6 @@ export function active(
   services: readonly BuiltInService[],
 ): boolean {
   if (line.kind === "service") return services.some((s) => s.key === line.key && s.known && s.on);
-  // GOOGLE IS NO CARD OF ITS OWN: each Google product in use is one.
-  if (line.kind === "google") return false;
   const tool = model?.byKey.get(entryOf(line)!.key);
   if (!tool) return false;
   return line.kind === "product"
@@ -114,7 +112,7 @@ export function Landing({
   const now = useNow();
   // IN THE LIST'S OWN ORDER, so a card stands where its line does.
   const lines = [
-    ...SHOWN.flatMap((g) => g.lines),
+    ...DIRECTORY.flatMap((g) => g.lines),
     ...moduleLines(model?.tools.map((t) => t.entry) ?? []),
   ].filter((l) => active(l, model, services));
   const facts = homeFacts(

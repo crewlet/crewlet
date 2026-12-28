@@ -225,7 +225,6 @@ var humanSeatKeys = []humanSeatKey{
 	{"integrations.google_cloud", "{enabled: false}", seatAccessOnHumanSeat},
 	{"integrations.ssh", "{enabled: false}", seatAccessOnHumanSeat},
 	{"integrations.meta_ads", "{enabled: false}", seatAccessOnHumanSeat},
-	{"integrations.google_play", "{enabled: false}", seatAccessOnHumanSeat},
 	{"integrations." + anyModule, "{enabled: false}", seatAccessOnHumanSeat},
 	{"avatar", "{character: hexlet, color: cyan}", avatarOnHuman},
 	{"email_budget", "{sent: {day: 5}}", emailsOnHuman},
