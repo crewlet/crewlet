@@ -14,12 +14,9 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'say ./internal/engine TestZDiag 1'
-          - 'say ./internal/engine TestAnAnswerEnds|TestOnlyTheLog|TestEveryRegisteredLog|TestANodeThatWroteOnAnEmptyBroker 2'
-          - 'say ./internal/engine TestTheFloorIsPublished|TestATrimStopped|TestAFloorThatCould|TestATickRemoves|TestAnEvictionStops|TestANodeAwayWhile|TestEachLogsTrim|TestWhatLiesBehind 1'
-          - 'say ./internal/engine TestANodeAsks|TestABarrier|TestTheBarriers|TestNothingLost|TestALoneNode|TestANodeWithNothing|TestASnapshot|TestAnOwnSnapshot|TestTheAnswerNames|TestAReanchorAsks 1'
-          - 'race ./internal/chatlet TestOneAnswer|TestWhatWasRead 1'
+          - 'say ./internal/engine TestAPeersDaysOutlive|TestATickRemoves|TestAnEvictionStops 3'
           - 'lint ./internal/engine ./internal/statelog ./internal/chatlet'
+          - 'on 8f2ed56106e2e4fccd98c9db1c7ad9be6486e60f lint ./internal/engine ./internal/statelog'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,7 +25,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 0165ee921fe04527f98ae1e23ee50ff554ea45be
+          ref: be07cd1fc6849fbf418ff04cf42d19ec3842ed7f
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
