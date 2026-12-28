@@ -39,16 +39,21 @@ async function open(
     answers = {},
     offers,
     document = {},
+    engine = () => undefined,
   }: {
     module?: ModuleRow;
     answers?: Record<string, unknown>;
     offers?: Partial<AccessOptions>;
     document?: Record<string, unknown>;
+    /** What answers before the answers below do. */
+    engine?: (call: EngineCall) => Response | undefined;
   } = {},
 ): Promise<EngineCall[]> {
   const keys = [...new Set(["desk", ...connected])];
   const calls = stubEngine((call) => {
     const [path] = call.path.split("?");
+    const own = engine(call);
+    if (own) return own;
     if (call.method === "DELETE") {
       return engineAnswer({ orphaned_secrets: ["DESK_API_KEY"], disconnecting: true }, 202);
     }
@@ -172,6 +177,47 @@ test("another account asks for a name, then the same form under it", async () =>
     expect(saved?.body).toMatchObject({ values: { "connection.module": "desk" } });
   });
   await waitFor(() => expect(location.hash).toBe(`${PAGE}_eu?module=desk&tab=settings`));
+});
+
+// A TEXT TO RUN NEEDS A KEY BEFORE ANYTHING IS SAVED, a second account's too: every request
+// says which module it is to, and the form stays open once the key is made.
+// Mutation: leave the module off either request, or take the made key for the connection.
+test("a second account's text to run is written before it is connected", async () => {
+  let made = false;
+  const calls = await open(`${PAGE}_eu?module=desk`, ["desk"], undefined, {
+    engine: (call) => {
+      if (call.path === "/setup/integrations/desk_eu?module=desk") {
+        const setup = deskSetup("desk_eu", false);
+        const text = { text: "", language: "sh", drawn_from: ["plan"], live: true };
+        setup.requirements.push({
+          field: "authority",
+          label: "Setup script",
+          kind: "secret",
+          config_path: "integrations.desk_eu.settings.authority",
+          required: true,
+          present: made,
+          resolved: made,
+          mintable: true,
+          mint_first: true,
+          sealed_only: true,
+          ...(made ? { public: text } : {}),
+        });
+        return engineAnswer(setup, 200);
+      }
+      if (call.path === "/setup/integrations/desk_eu/inputs?module=desk") {
+        made = true;
+        return engineAnswer({ revision_id: "r2" }, 201);
+      }
+      if (call.path === "/setup/integrations/desk_eu/draw?module=desk") {
+        return engineAnswer({ public: { text: "trust acme", language: "sh", live: true } }, 200);
+      }
+      return undefined;
+    },
+  });
+  await waitFor(() => expect(document.body.textContent).toContain("trust acme"));
+  expect(screen.getByRole("button", { name: "Connect" })).toBeTruthy();
+  expect(location.hash).toBe(`${PAGE}_eu?module=desk`);
+  expect(calls.filter((c) => c.path.includes("/inputs"))).toHaveLength(1);
 });
 
 // ONE ACCOUNT LEAVES AND THE OTHER STAYS, and what stays sealed is named, since

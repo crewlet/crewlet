@@ -528,6 +528,7 @@ export function SetupForm({
   ofModule,
   onClose,
   onDone,
+  onKeyMade = onDone,
 }: {
   /**
    * The surfaces this tool is made of. Usually one; Atlassian is three,
@@ -571,6 +572,11 @@ export function SetupForm({
    * never redraws from a reading that predates the write.
    */
   onDone: () => void | Promise<void>;
+  /**
+   * A key a block needs was made as the form opened (`mint_first`), and nothing is
+   * saved yet: read the form again. `onDone` where a write ends nothing.
+   */
+  onKeyMade?: () => void | Promise<void>;
 }) {
   const waiting = useWaiting();
   const toast = useToast();
@@ -778,9 +784,9 @@ export function SetupForm({
     [sections, ownBy],
   );
   const refresh = useCallback(async () => {
-    await onDone();
-  }, [onDone]);
-  const mintFailed = useMintFirst(minting, refresh);
+    await onKeyMade();
+  }, [onKeyMade]);
+  const mintFailed = useMintFirst(minting, refresh, ofModule);
   const grouped = useMemo(
     () =>
       sections
@@ -1955,6 +1961,7 @@ export function SetupForm({
             field={r.field}
             view={shown}
             typed={typedIn(section, shown.drawn_from ?? [])}
+            ofModule={ofModule}
             onRefused={(field, said) => {
               const at = own.find((o) => o.field === field);
               if (at) setFieldErrors((was) => ({ ...was, [valueKey(section, at)]: said }));

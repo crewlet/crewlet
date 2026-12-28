@@ -26,9 +26,12 @@ func (s *Service) draw(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	state, ok := s.stateFor(r.Context(), fc.company, fc.roster, kind)
+	state, ok := s.asked(w, r, fc)
+	if !ok {
+		return
+	}
 	drawer := s.drawers[kind]
-	if !ok || state.Module == nil && drawer == nil {
+	if state.Module == nil && drawer == nil {
 		httpjson.FailWith(w, http.StatusNotFound, httpjson.CodeUnknownKind, map[string]string{
 			"detail": "this build draws no live view for " + string(kind),
 		})

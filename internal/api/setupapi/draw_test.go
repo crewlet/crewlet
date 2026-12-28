@@ -48,7 +48,8 @@ func (s *surface) draw(t *testing.T, body string) (int, drawn) {
 
 func (s *surface) drawAt(t *testing.T, kind, body string) (int, drawn) {
 	t.Helper()
-	res := s.do(t, http.MethodPost, "/setup/integrations/"+kind+"/draw", body, nil)
+	kind, query, _ := strings.Cut(kind, "?")
+	res := s.do(t, http.MethodPost, "/setup/integrations/"+kind+"/draw?"+query, body, nil)
 	var out drawn
 	if err := json.Unmarshal(res.Body.Bytes(), &out); err != nil {
 		t.Fatalf("draw answered %d: %s", res.Code, res.Body)
@@ -193,5 +194,40 @@ func TestAModulesTextToRunFollowsWhatIsTypedAndNeverHoldsTheKey(t *testing.T) {
 		if res.Code != http.StatusInternalServerError || strings.Contains(res.Body.String(), "PRIVATE") {
 			t.Errorf("a text with %s is answered %d: %s", name, res.Code, res.Body)
 		}
+	}
+}
+
+// A SECOND ACCOUNT'S TEXT IS THERE BEFORE THE CONNECTION IS: the key is made and the text
+// written for the name it will have, which the first one's key has no part in.
+func TestASecondConnectionsTextIsDrawnBeforeItIsMade(t *testing.T) {
+	t.Parallel()
+	s := newSurface(t)
+	s.seedDocument(t, strings.Replace(companyDoc, `"name": "Acme",`, `"name": "Acme",
+	"modules": {"cloud": {"source": "ghcr.io/acme/crewlet-cloud", "version": "1.0.0", "digest": "`+cloudDigest+`"}},`, 1))
+	s.programmedBy(t, asktest.Program{"draw": func(_ context.Context, q asktest.Question) (any, error) {
+		var asked struct{ Company map[string]any }
+		if err := q.Into(&asked); err != nil {
+			return nil, err
+		}
+		return map[string]any{"text": fmt.Sprint(asked.Company["authority.certificate"])}, nil
+	}})
+	res := s.do(t, http.MethodPost, "/setup/integrations/cloud_eu/inputs?module=cloud", `{"generate": ["authority"], "summary": "Made the key"}`, nil)
+	if res.Code != http.StatusCreated {
+		t.Fatalf("making the key answered %d: %s", res.Code, res.Body)
+	}
+	if held := s.block(t, "cloud_eu"); held != nil {
+		t.Errorf("a form that was opened started a connection: %v", held)
+	}
+	sealed, _ := s.vault.get("CONNECTION_CLOUD_EU__CLOUD__AUTHORITY")
+	authority, err := clientca.Parse(sealed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const typed = `{"field": "authority", "values": {"slug": "acme", "region": "us-1"}}`
+	if code, got := s.drawAt(t, "cloud_eu?module=cloud", typed); code != http.StatusOK || got.Public == nil || got.Public.Text != authority.CertificatePEM() {
+		t.Errorf("it answers %d, %+v", code, got)
+	}
+	if code, got := s.drawAt(t, "cloud_eu", typed); code != http.StatusNotFound {
+		t.Errorf("a name that nothing has answers %d, %+v", code, got)
 	}
 }
