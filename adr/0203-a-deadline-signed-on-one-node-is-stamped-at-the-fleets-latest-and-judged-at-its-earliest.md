@@ -26,6 +26,7 @@
   - `internal/artifactserve/ticket.TestATicketAnotherNodeMintedIsNeverExpiredEarly`
   - `internal/engine.TestASignInLandsOnANodeWhoseClockRunsAhead`
   - `internal/slack.TestASpentLinkStaysSpentWhileAnyNodeHonoursItsState`
+  - `internal/api/trips.TestAUsedStateStaysUsed`
   - `internal/gitlet/checkrun.TestAHomeAheadOfTheFleetNeverEndsALiveCheckEarly`
   - `internal/gitlet/checkrun.TestARunnerStampsItsClaimOnTheFleetsTime`
   - `internal/gitlet/host.TestACheckTokenNamesItsAttempt`
@@ -34,9 +35,6 @@
   - `internal/api/iamapi.TestASessionIsListedLiveOnTheFleetsTime`
   - `internal/coord.TestADeviceSignInAnotherNodeStartedIsNeverLapsedEarly`
   - `internal/coord.TestAModelCheckAnotherNodeRanIsNeverLostOrLapsedEarly`
-  - `internal/api/setupapi.TestAStateAnotherNodeMintedIsNeverRefusedEarly`
-  - `internal/api/setupapi.TestASpentStateStaysUsedWhileAnyNodeStillOpensIt`
-  - `internal/api/setupapi.TestAStatesClockCountsNoMeasureErringPastItsCap`
   - `internal/api/authapi.TestAFlightAnotherNodeBeganIsNeverLostEarly`
   - `internal/fleettime.TestTheTimeLeftBeforeADeadlineNeverEndsItEarly`
   - `internal/iam/credential.TestATokenAnotherNodeMintedIsNeverRefusedAsExpiredEarly`
@@ -229,8 +227,8 @@ claims, held for `coord.MaxClaimTTL` with each side's bound capped at a
 quarter of that less the link's life, so the spent claim outlives every
 honoured state), a check's running attempt (its `StartedAt` stamped at
 the runner's latest, aged by the home's sweep at its earliest), a model's
-device sign-in and check (each record's deadline and linger), a GitHub App
-creation's state (its spent claim held as the install link's is), an agent
+device sign-in and check (each record's deadline and linger), a person's trip
+to a module's app (its state's spent claim held as the install link's is), an agent
 seat's grant beside its level (its expiry a `Lapse`, minted at the earliest
 and judged at the latest, so no node honours it late, and off the credential
 `seataccess.LapseLead` before it at the latest), a scheduled turn's wall-clock

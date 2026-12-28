@@ -290,7 +290,7 @@ export interface SetupToolState {
   inbound_path?: string;
   public_url?: string;
   can_provision?: boolean;
-  /** An agent acts here only through its own app, so one turned on without it is waiting (Slack, GitHub). */
+  /** An agent acts here only through its own app, so one turned on without it is waiting (Slack). */
   seats_required?: boolean;
   /** What a person clicks at the app to delete one agent's app. */
   manage_path?: string;
@@ -326,10 +326,7 @@ export interface SetupSeatState {
   /** Why there is no manifest, where there could have been one. */
   manifest_note?: string;
   detail?: string;
-  /** What is outstanding, a closed set widened for a newer node's step. */
-  step?: "create_app" | "install_app" | (string & {});
-  action_url?: string;
-  /** Where a person deletes what the engine cannot (a GitHub App registration). */
+  /** Where a person deletes what the engine cannot (its Slack app). */
   manage_url?: string;
   /** Its part of a connection to an installed module; absent for what this build has itself. */
   module?: SetupSeatModule;

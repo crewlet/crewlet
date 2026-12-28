@@ -399,7 +399,7 @@ export function LastError({ server, data }: { server: McpMemberServerStatus; dat
   }
   const said = "error" in cell ? (cell as McpServerNode).error : "";
   const seat = "error_seat" in cell ? (cell as McpServerNode).error_seat : "";
-  const words = failureWords(cell.error_class, said);
+  const words = failureWords(cell.error_class);
   return (
     <Tooltip
       content={

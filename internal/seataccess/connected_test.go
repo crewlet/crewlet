@@ -72,7 +72,7 @@ func TestAConnectionStandsBesideTheEnginesOwn(t *testing.T) {
 	}
 	for kind, want := range map[integration.Kind]string{
 		"desk": "MODULE_DESK__TOKEN__SRE", "desk_eu": "CONNECTION_DESK_EU__DESK__TOKEN__SRE",
-		integration.KindGitHub: "GITHUB_APP_KEY_SRE",
+		integration.KindSlack: "SLACK_BOT_TOKEN_SRE",
 	} {
 		v, _ := seataccess.VendorOf(c, kind)
 		if got := v.Catalog(); got.SinkName(got.Credentials[0], "sre") != want {
@@ -350,7 +350,7 @@ func TestAModulesLevelThatAdministersAsksAStepUp(t *testing.T) {
 		{"read", "answer", true, unread, true},
 		{"run", "read", true, unread, false},
 	} {
-		got := seataccess.RaisesBetween(levelledDesk(t, c.was, c.wasOn), levelledDesk(t, c.is, true), false, c.offers)
+		got := seataccess.RaisesBetween(levelledDesk(t, c.was, c.wasOn), levelledDesk(t, c.is, true), c.offers)
 		if (len(got) == 1 && got[0] == seataccess.Raise{Kind: "desk", Handle: "sre", Lane: desk}) != c.asks || !c.asks && len(got) > 0 {
 			t.Errorf("from %q (on: %v) to %q asks for %+v", c.was, c.wasOn, c.is, got)
 		}

@@ -1756,8 +1756,8 @@ export interface ConfigRole {
   placement?: Record<string, unknown>;
   /**
    * The seat's code access, `role.code.access`: how much of a repository the
-   * seat may do on Gitlet, whose chart grants it caps. GitHub never reads it:
-   * a seat's app holds its own permissions (`integrations.github.permissions`).
+   * seat may do on Gitlet, whose chart grants it caps. No other code host reads
+   * it: there a seat has what its integration's Agents tab grants.
    */
   code?: { access?: string; [key: string]: unknown };
   integrations?: ConfigRoleIntegrations;
@@ -1778,9 +1778,9 @@ export interface ConfigRole {
 
 /**
  * The accounts a human seat's `contact` has a field for, as `org.HumanContact`
- * names them: a Slack member ID, an Atlassian account ID and a GitHub login.
+ * names them: a Slack member ID and an Atlassian account ID.
  */
-export type HumanContactKey = "slack_user_id" | "atlassian_account_id" | "github_login";
+export type HumanContactKey = "slack_user_id" | "atlassian_account_id";
 
 /** A human seat's accounts elsewhere. A person with none is reached through the dashboard alone. */
 export type HumanContact = { [K in HumanContactKey]?: string } & {
@@ -1790,19 +1790,10 @@ export type HumanContact = { [K in HumanContactKey]?: string } & {
 
 /**
  * A seat's own integration blocks, as `config.RoleIntegrations` writes them:
- * the chat apps it speaks as and the GitHub App it acts as. Its project and
+ * the chat app it speaks as and the accounts it acts as. Its project and
  * space are not here — they are [ConfigRole]'s own `project` and `space`.
  */
 export interface ConfigRoleIntegrations {
-  github?: {
-    repos?: string[];
-    app_id?: number;
-    app_slug?: string;
-    installation_id?: number;
-    private_key?: string;
-    webhook_secret?: string;
-    [key: string]: unknown;
-  };
   slack?: { bot_token?: string; signing_secret?: string; [key: string]: unknown };
   [key: string]: unknown;
 }
@@ -6524,7 +6515,7 @@ export interface SetupListing {
   tools: SetupToolState[];
   /**
    * Where a THIRD-PARTY APP reaches this deployment: the address every
-   * webhook, Slack request URL and GitHub App manifest on this screen is
+   * webhook, Slack request URL and app manifest on this screen is
    * built on. The public listener's `api.public.external_url` where
    * `api.public` is configured, and `api.external_url` otherwise —
    * `config_path` names which key it was read from, since there are two once
@@ -7466,7 +7457,7 @@ export interface TurnOrigin {
  *  spelling every stored record keeps, and no screen shows it
  *  (`lib/work.ts`'s `WORKLET_ITEM_BACKEND`). */
 export interface TurnWorkItem {
-  backend: "native" | "jira" | "github" | (string & {});
+  backend: "native" | "jira" | (string & {});
   id: string;
   key: string;
   project: string;
@@ -9574,7 +9565,7 @@ export interface QueryMap {
   /** The rules delegates decide by, and what they decided: an administrator's
    *  and the people a rule escalates to (ADR-0125). */
   delegated_decisions: DelegatedDecisionsAnswer;
-  /** What a rule can name from the company's GitHub: its repositories, one's
+  /** What a rule can name from the company's code host: its repositories, one's
    *  branches and the checks on a branch's newest commit (an administrator's). */
   delegated_repositories: DelegatedRepositoriesAnswer;
   delegated_branches: DelegatedBranchesAnswer;

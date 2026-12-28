@@ -19,9 +19,9 @@ A re-check after a while is not a sixth kind: it is a wait step in a plan, or a 
 A check is a typed spec. A model fills it in; the engine validates every field against what the company holds before anything runs, and answers every fault at once.
 
 ```json
-{"kind": "vendor_probe", "integration": "github", "probe": "workflow_run",
- "target": {"repo": "acme/web", "workflow": "deploy.yml", "branch": "main"},
- "cond": {"op": "equals", "value": "success"}}
+{"kind": "vendor_probe", "integration": "google_play", "probe": "track",
+ "target": {"app": "com.acme.mobile", "track": "production"},
+ "cond": {"op": "equals", "value": "completed"}}
 ```
 
 - **Bound targets.** A repository, app, zone, project, monitor, seat or host must be one of the company's: from its config, or a record the engine wrote from the vendor's own API. Other parameters (a workflow file, a branch, a track) are held to a strict pattern under a bound one. A value a model read somewhere, such as another organisation's repository or a lookalike host, is refused. A plan and a watch bind the same values and hosts; in a plan, an integration's probes and values are offered only where the person may read its setup.
@@ -38,10 +38,6 @@ Each built-in probe is declared in its integration's package and runs on that in
 
 | Integration | Probe | Target | Reads | Credential and permission |
 |---|---|---|---|---|
-| GitHub | `workflow_run` | repo, workflow, branch | the latest run: conclusion, status, head sha, time | an installation token of an agent's GitHub App that holds the read, minted for the run with that one permission on that one repository and revoked after; Actions (Read) |
-| GitHub | `run_log_contains` | repo, workflow, text | whether the latest completed run's logs hold the literal: the archive (at most 8 MiB, fetched through the public-address guard) is searched in the engine, and only the answer leaves; a miss while a newer run is still going is pending | the same; Actions (Read) |
-| GitHub | `checks` | repo, ref | the combined check-run conclusion, leaving out runs an agent's own app posted | the same; Checks (Read) |
-| GitHub | `deployment` | repo, environment | the newest deployment's newest state | the same; Deployments (Read) |
 | Google Play | `track` | app, track | the newest release on a track: its status and version codes, in an edit that is discarded | the watching agent's own Google identity in a watch; the company reader in a plan; View app information |
 | Google Play | `app_reachable` | app | whether the Android Publisher API answers for the app, and why not (`not_found`, `permission_denied`) | the same |
 | Google Cloud | `api_enabled` | project, service | whether a service is `ENABLED` or `DISABLED` | the company's Google identity, only on projects where it holds `serviceusage.services.get` |

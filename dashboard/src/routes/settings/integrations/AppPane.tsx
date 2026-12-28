@@ -47,13 +47,7 @@ import {
 import { googlePlace, sharedGoogleIssue } from "./google.ts";
 import { GoogleAction, GoogleRelated, GoogleStepCallout } from "./GoogleProduct.tsx";
 import { WATCH_MS } from "../recheck.ts";
-import {
-  SetupPasses,
-  SurfaceDeliveries,
-  appHeading,
-  integrationFacts,
-  seatStepFor,
-} from "./catalogue.tsx";
+import { SetupPasses, SurfaceDeliveries, appHeading, integrationFacts } from "./catalogue.tsx";
 import { AnotherDialog } from "./Another.tsx";
 import { AtTheApp } from "./AtTheApp.tsx";
 import {
@@ -310,8 +304,6 @@ export function AppPane({
   // render drew every row again on each re-read of an unchanged reading.
   const accessReload = access.reload;
   const reloadAccess = useCallback(() => void accessReload({ quiet: true }), [accessReload]);
-  const { guarded, managed } = model;
-  const stepFor = useMemo(() => seatStepFor(tool, { guarded, managed }), [tool, guarded, managed]);
   const data = access.data;
   const readOnly = useOperatorManaged(data);
   const held = accessHold(model.managed, model.admin, readOnly);
@@ -636,7 +628,6 @@ export function AppPane({
                       readOnly={readOnly}
                       avatarOf={model.avatarOf}
                       onAnswer={access.adopt}
-                      stepFor={stepFor}
                       setupFor={setupFor}
                       arrive={arrive}
                       settle={settleArrival}

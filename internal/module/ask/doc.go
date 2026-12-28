@@ -85,6 +85,14 @@
 // WHAT CHANGED AS ONE WAS SENT AGAIN IS KEPT value by value, each under a name of its own: a
 // pass may be keeping others on another node meanwhile, and neither undoes the other's.
 //
+// # What an event leaves out
+//
+// Some vendors tell that a comment was written, and not what it says. For an event whose file
+// says so, the program looks that up as the company ([Asker.Fetch]), and the event's own
+// entry reads it as `fetched.<path>`. It is asked where the event is routed, off the queue
+// and after the vendor has its answer (internal/notify), so a slow vendor holds up no
+// delivery at the edge. Nothing of it is stored: a delivery handled again asks again.
+//
 // # When it fails
 //
 // A program that crashed, was too slow, broke the protocol or answered in another

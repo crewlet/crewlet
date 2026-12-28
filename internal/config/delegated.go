@@ -11,7 +11,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/codehost"
 	"github.com/crewlet/crewlet/internal/delegated"
-	"github.com/crewlet/crewlet/internal/envref"
 	"github.com/crewlet/crewlet/internal/gitref"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/toolname"
@@ -77,7 +76,7 @@ type DelegatedRequiredChecks struct {
 
 	Branch string `yaml:"branch" json:"branch" js:"required" desc:"The branch a merge targets, or a deploy's changes merged into, as the code host names it."`
 
-	Checks []string `yaml:"checks" json:"checks" js:"required" desc:"The checks' names exactly as the code host shows them (on GitHub, a workflow job's name). At least one, at most 32, each at most 128 bytes."`
+	Checks []string `yaml:"checks" json:"checks" js:"required" desc:"The checks' names exactly as the code host shows them (at GitHub, a workflow job's name). At least one, at most 32, each at most 128 bytes."`
 }
 
 // Release is what the rule adds to a merge's or a deploy's conditions.
@@ -563,8 +562,7 @@ func (c *Company) delegatedAdvisories() []Warning {
 			case !(codehost.Repository{Path: rc.Repo}).Under(owners):
 				w = checksOutsideAdvice.raise(at(here, "repo"), fmt.Sprintf("%s is not under an owner the "+
 					"company names at its code host (%s), so no merge or deploy there is asked and its checks are "+
-					"never read; name its owner there, for GitHub in integrations.github.provisioning.org or a "+
-					"seat's integrations.github.repos", rc.Repo, words.And(owners)))
+					"never read; name its owner in that connection's settings", rc.Repo, words.And(owners)))
 			default:
 				continue
 			}
@@ -573,23 +571,4 @@ func (c *Company) delegatedAdvisories() []Warning {
 		}
 	}
 	return out
-}
-
-// namesGitHubOwners reports whether every owner the GitHub configuration names is written
-// out, and none given as a ${VAR} reference.
-func (c *Company) namesGitHubOwners() bool {
-	gh := c.Integrations.GitHub
-	if gh == nil {
-		return false
-	}
-	var named []string
-	if pv := gh.Provisioning; pv != nil {
-		named = append(append(named, pv.Org), pv.Repos...)
-	}
-	for role := range c.EachRole() {
-		if rg := role.Integrations.GitHub; rg != nil {
-			named = append(named, rg.Repos...)
-		}
-	}
-	return !slices.ContainsFunc(named, envref.Has)
 }

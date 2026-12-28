@@ -143,9 +143,7 @@ type Role struct {
 	Placement *RolePlacement `yaml:"placement,omitempty" json:"placement,omitempty" desc:"Which nodes may run this seat. Absent = any node that runs seats."`
 
 	// Code is this seat's access to the company's code on Gitlet: how much
-	// of a repository it may do there. A GitHub App's
-	// access is its own permissions ([RoleGitHub.Permissions]). See
-	// [RoleCode].
+	// of a repository it may do there. See [RoleCode].
 	Code *RoleCode `yaml:"code,omitempty" json:"code,omitempty" desc:"This seat's access to the company's code on Gitlet, the engine's own git host (code.backend: gitlet)."`
 
 	// HealthTools gives this AGENT seat the deployment's health: the
@@ -162,7 +160,7 @@ type Role struct {
 	HealthTools bool `yaml:"health_tools,omitempty" json:"health_tools,omitempty"`
 
 	// Integrations is this seat's own identity on external surfaces: its
-	// chat app and its GitHub App. See [RoleIntegrations].
+	// chat app and its accounts. See [RoleIntegrations].
 	Integrations RoleIntegrations `yaml:"integrations,omitempty" json:"integrations,omitzero"`
 
 	// Project and Space are this seat's own tracker and knowledge
@@ -457,7 +455,7 @@ func (s *RoleSandbox) EnvValue(key string) (string, bool) {
 }
 
 // RoleIntegrations is a seat's own identity on external surfaces: the chat
-// app it speaks as (Slack) and the GitHub App it acts as.
+// app it speaks as (Slack) and the accounts it acts as.
 //
 // The tracker project and knowledge container a seat owns are NOT here. They
 // are [Role.Project] and [Role.Space], beside this block, because each names
@@ -468,7 +466,6 @@ func (s *RoleSandbox) EnvValue(key string) (string, bool) {
 // the server that consumes them. Nothing in this block scopes knowledge
 // reads either; read scope is the org-wide knowledge block only.
 type RoleIntegrations struct {
-	GitHub          *RoleGitHub          `yaml:"github,omitempty" json:"github,omitempty" desc:"This seat's own GitHub App: whether it is on, its permissions, and where."`
 	Slack           *RoleSlack           `yaml:"slack,omitempty" json:"slack,omitempty" desc:"This seat's own Slack app: whether it is on."`
 	Jira            *RoleJira            `yaml:"jira,omitempty" json:"jira,omitempty" desc:"This seat's Jira access: whether it is on, its project role and its projects."`
 	Confluence      *RoleConfluence      `yaml:"confluence,omitempty" json:"confluence,omitempty" desc:"This seat's Confluence access: whether it is on, its space role and its spaces."`
@@ -490,111 +487,16 @@ type RoleIntegrations struct {
 
 // IsZero lets an unset block drop out of a round trip.
 func (r RoleIntegrations) IsZero() bool {
-	return r.GitHub == nil && r.Slack == nil &&
+	return r.Slack == nil &&
 		r.Jira == nil && r.Confluence == nil &&
 		r.GoogleCloud == nil && r.SSH == nil && !r.holdsGrowthSeat() && len(r.Connections) == 0
-}
-
-// RoleGitHub is a seat's own GitHub App.
-//
-// ONE APP PER AGENT, and there is no other way. A GitHub App has exactly one
-// bot identity, derived from its slug; nothing varies the author. Agents
-// sharing an app would act as one account, which the engine refuses anyway:
-// two seats on one login leave an @mention unable to say which agent is meant.
-//
-// THE CREDENTIALS ARE NOT TYPED IN. An app is created from a manifest the
-// engine builds, and GitHub returns its private key exactly once, to the
-// engine, at conversion. The operator only clicks through creation and
-// install, so everything here except `enabled`, the permissions and the
-// repositories is written by the engine.
-type RoleGitHub struct {
-	Enabled *bool `yaml:"enabled,omitempty" json:"enabled,omitempty" desc:"Whether this agent has its own GitHub App. Off suspends the installation and keeps the app."`
-
-	// Permissions are the App's repository permissions in GitHub's own
-	// terms, each read or write; a permission left out is No access. The
-	// app is registered at these (least privilege, D5), so a raise past
-	// them waits for an owner to accept it at GitHub.
-	Permissions map[string]PermissionLevel `yaml:"permissions,omitempty" json:"permissions,omitempty" desc:"GitHub App permissions (contents, issues, pull_requests, checks, actions, deployments, workflows), each read or write; absent is No access."`
-
-	// Repos are the repositories this seat works in, as owner/name. Empty
-	// means every repository the installation covers, which is what the
-	// operator chose when they installed the app.
-	Repos []string `yaml:"repos,omitempty" json:"repos,omitempty" desc:"Repositories this seat works in, as owner/name. Empty means all the installation covers."`
-
-	// AppID and AppSlug are the app GitHub created from the manifest. The
-	// SLUG is what the bot's login is derived from, so it is what an
-	// @mention of this agent resolves through.
-	AppID   int64  `yaml:"app_id,omitempty" json:"app_id,omitempty" desc:"Numeric id of this seat's GitHub App. Written by the engine."`
-	AppSlug string `yaml:"app_slug,omitempty" json:"app_slug,omitempty" desc:"Slug of this seat's GitHub App; the bot login derives from it."`
-
-	// InstallationID is the installation of that app on the organization.
-	// SEPARATE FROM THE APP, because creating an app and installing it are
-	// two acts by a person and the second can be a day after the first: an
-	// app with no installation is a real, reportable state rather than a
-	// half-written record.
-	InstallationID int64 `yaml:"installation_id,omitempty" json:"installation_id,omitempty" desc:"Installation of this seat's app on the organization. Written by the engine."`
-
-	// PrivateKey is the app's PEM, which GitHub returns ONCE and will
-	// never reissue. It is a `${VAR}` pointing at the sealed store like
-	// every other credential here, and losing it means deleting the app
-	// and creating another.
-	PrivateKey string `secret:"true" yaml:"private_key,omitempty" json:"private_key,omitempty" desc:"Reference to this seat's sealed GitHub App key. Returned by GitHub once."`
-
-	// WebhookSecret is what THIS APP signs its deliveries with, and it is
-	// the app's own: GitHub generates one per app at conversion time and
-	// returns it in the same response as the key, once.
-	//
-	// So an agent's deliveries cannot be verified against the
-	// organization's `integrations.github.webhook_secret`, which belongs to
-	// a different app, or to no app at all in a company that only ever
-	// created per-agent ones. Verifying against it refused every
-	// delivery from every agent with a 503, while GitHub's own hook page
-	// showed the app healthy and the config showed a secret set.
-	WebhookSecret string `secret:"true" yaml:"webhook_secret,omitempty" json:"webhook_secret,omitempty" desc:"Reference to this seat's sealed GitHub App webhook secret. Returned by GitHub once."`
-}
-
-// IsZero lets an unset block drop out of a round trip. A block that says only
-// `enabled` or only its permissions is not unset: dropping it would turn the
-// seat's GitHub access off, or forget what it asked for.
-func (g *RoleGitHub) IsZero() bool {
-	return g == nil || (g.Enabled == nil && len(g.Permissions) == 0 && len(g.Repos) == 0 &&
-		g.AppID == 0 && g.AppSlug == "" && g.InstallationID == 0 && g.PrivateKey == "" &&
-		g.WebhookSecret == "")
-}
-
-// Held reports a seat whose app exists and is installed, which is the only
-// state its credentials can be minted from.
-func (g *RoleGitHub) Held() bool {
-	return g != nil && g.AppID != 0 && g.InstallationID != 0 &&
-		strings.TrimSpace(g.PrivateKey) != ""
-}
-
-// validate checks a seat's GitHub App.
-//
-// THE REPOSITORIES ARE WHAT A PERSON WRITES here beside the permissions (held
-// to GitHub's own terms where the seat's access is checked), so they are what
-// can be wrong in a way worth refusing. Everything else is written by the
-// engine after GitHub has answered, and refusing a half-built record would
-// refuse the document between the two clicks that build it.
-func (g *RoleGitHub) validate(path Path) error {
-	var p problems
-	for i, repo := range g.Repos {
-		if name := strings.TrimSpace(repo); name == "" || !strings.Contains(name, "/") {
-			p.add(idx(at(path, "repos"), i), ErrUnknownValue,
-				"%q is not a repository; give it as owner/name, which is how "+
-					"GitHub addresses one and how an installation lists them",
-				repo)
-		}
-	}
-	return p.err()
 }
 
 // RoleCode is a seat's code access on Gitlet (`code.backend: gitlet`): the
 // tier Gitlet caps what the chart grants the seat by (internal/gitlet's Tier).
 //
-// A SEAT'S GITHUB APP IS NOT CAPPED HERE: its access is the App's own
-// permissions ([RoleGitHub.Permissions]), as a tier is the vocabulary of a
-// host the engine defines. This grants nothing without `code.backend: gitlet`.
+// AN ACCOUNT AT A MODULE'S CODE HOST IS NOT CAPPED HERE: its access is its
+// block there, as a tier is the vocabulary of a host the engine defines. This grants nothing without `code.backend: gitlet`.
 //
 // An AGENT seat's setting: a person acts on Gitlet as their own identity, so
 // a tier on a human seat caps nothing and [Company.ValidateAdmission] refuses it.
@@ -727,9 +629,6 @@ func (r *Role) validate(path Path) error {
 	if r.Code != nil {
 		p.wrap(r.Code.validate(at(path, "code")))
 	}
-	if g := r.Integrations.GitHub; g != nil {
-		p.wrap(g.validate(at(path, "integrations.github")))
-	}
 	if s := r.Integrations.Slack; s != nil {
 		p.wrap(s.validate(at(path, "integrations.slack")))
 	}
@@ -790,28 +689,6 @@ func (r *Role) Seat() *org.Role {
 		seat.Slack = org.SlackIdentity{
 			BotToken:      s.BotToken,
 			SigningSecret: s.SigningSecret,
-		}
-	}
-	// AND THE CODE HOST'S, which this conversion used to DROP. Everything
-	// that needed a seat's app then read it off the document beside the
-	// running organisation, which is a second walk that can disagree with
-	// the first — a fact about a seat that the running seat does not carry
-	// is a fact the running company cannot see.
-	if g := r.Integrations.GitHub; g != nil {
-		var perms map[string]string
-		if len(g.Permissions) > 0 {
-			perms = make(map[string]string, len(g.Permissions))
-			for key, level := range g.Permissions {
-				perms[key] = string(level)
-			}
-		}
-		seat.GitHub = &org.GitHubApp{
-			Enabled: SeatAccessOn(g.Enabled), Permissions: perms,
-			Repos: append([]string(nil), g.Repos...),
-			AppID: g.AppID, AppSlug: g.AppSlug,
-			InstallationID: g.InstallationID,
-			PrivateKey:     g.PrivateKey,
-			WebhookSecret:  g.WebhookSecret,
 		}
 	}
 	seat.Project = strings.TrimSpace(r.Project)

@@ -134,18 +134,6 @@ func PlacesValues(body []byte) (outside.Values, error) {
 	return answer.Values, nil
 }
 
-// AtlasParam is the parameter of t's root read from an atlas entry rather
-// than the config, "" for none.
-func AtlasParam(v outside.Vendor, t outside.Target) string {
-	r, _ := v.Root(t.Root)
-	for _, param := range outside.ParamsOf(r) {
-		if v.Params[param].Atlas != "" {
-			return param
-		}
-	}
-	return ""
-}
-
 // ErrPick is a pick the model can correct: not one of the company's values,
 // or none where the company holds several.
 var ErrPick = errors.New("catalog: name one of the company's values")

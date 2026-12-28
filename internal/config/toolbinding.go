@@ -19,7 +19,7 @@ import (
 // writer can point a seat's tool at a variable anything else reads (D4).
 //
 // No fixed key fits every server (one server reads
-// GITHUB_TOKEN, another GITHUB_PERSONAL_ACCESS_TOKEN): an `mcp_servers` entry declares
+// SLACK_BOT_TOKEN, another SLACK_MCP_XOXB_TOKEN): an `mcp_servers` entry declares
 // it ([MCPServer.SeatCredentials]) or the catalogue does ([catalogue.SeatKeysFor]);
 // a per-seat server with neither is reported ([Company.UnboundSeatServers]).
 // BOUND WHERE THE ORG MODEL IS BUILT ([Company.organization]), the one source.
@@ -28,7 +28,7 @@ import (
 // `mcp_servers` entry declares it.
 type SeatCredential struct {
 	// Kind is the integration whose seat credential it is.
-	Kind string `yaml:"kind" json:"kind" js:"required;enum=atlassian|github|google_cloud|slack" desc:"Integration whose per-seat credential this server reads."`
+	Kind string `yaml:"kind" json:"kind" js:"required;enum=atlassian|google_cloud|slack" desc:"Integration whose per-seat credential this server reads."`
 
 	// Field is which of the integration's seat credentials: TOKEN or EMAIL
 	// for Atlassian; empty is the integration's credential itself.
@@ -47,8 +47,7 @@ type SeatCredential struct {
 }
 
 // SeatToolFields is each integration's per-seat fields a seat's tool server
-// may read, the credential itself first ([seatFields]). GitHub's is the
-// installation token the engine issues at use, never sealed.
+// may read, the credential itself first ([seatFields]).
 func SeatToolFields(kind string) []string {
 	var out []string
 	for _, f := range seatFields(kind) {
@@ -62,7 +61,7 @@ func SeatToolFields(kind string) []string {
 // SeatCredentialKinds is every integration a server can read a seat
 // credential of.
 func SeatCredentialKinds() []string {
-	return []string{"atlassian", "github", "google_cloud", "slack"}
+	return []string{"atlassian", "google_cloud", "slack"}
 }
 
 // SeatCredentialKind is the integration a seat block's lane belongs to:
@@ -241,16 +240,12 @@ func (c *Company) UnboundSeatServers(kind string) []string {
 //
 //   - ENGINE-HELD (the engine provisions the integration): the name the
 //     engine seals the seat's credential under.
-//   - GITHUB in either mode: the installation token the engine issues at use
-//     from the seat's own app key, which answers that name for that seat.
 //   - EXTERNAL (handed in from outside Crewlet): the seat's own position for
 //     it where the integration has one on the seat's block (a Slack bot
 //     token), and otherwise the value the seat already names
 //     for the server, which the engine does not touch.
 func (c *Company) boundRef(in *RoleIntegrations, handle string, k BoundSeatKey) (string, bool) {
-	// NOT MANAGED: whether only an operator writes the document changes the
-	// mode for GitHub alone, which is bound the same way in either.
-	if k.Kind == "github" || c.SeatCredentialMode(k.Kind, false) == SeatCredentialEngine {
+	if c.SeatCredentialMode(k.Kind) == SeatCredentialEngine {
 		return "${" + envref.SealedName(k.Kind, k.Field, handle) + "}", true
 	}
 	var external string

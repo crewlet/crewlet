@@ -3,9 +3,9 @@
  * people write one, and the address a written reference opens.
  *
  * ONE RULE FOR EVERY CODE HOST. All that differs between them is how their
- * pages are addressed and written, which is data ([LinkForm]): a module says
- * its app's (`link_hosts`, kind `module`), and GitHub's stand here, since its
- * row is a base address alone.
+ * pages are addressed and written, which is data ([LinkForm]): the module that
+ * connects one says its app's (`link_hosts`). github.com's stand here too, as a
+ * host a company links to without connecting it.
  *
  * ONLY WHAT THE COMPANY OWNS IS LINKED: a page or a reference opens under an
  * owner its host names (`owners`), and nowhere where the host names none. The
@@ -42,26 +42,20 @@ export interface CodeHost {
 /** What stands between a repository and a number or a commit where people write one. */
 export type ReferenceSign = "#" | "!" | "@";
 
-const GITHUB_PAGES: readonly (readonly [path: string, shown: string])[] = [
-  // ISSUES FIRST: `#14` may be an issue or a pull request, and GitHub leads
-  // from the issue's address to the pull request.
-  ["{owner}/{name}/issues/{number}", "{repository}#{number}"],
-  ["{owner}/{name}/pull/{number}", "{repository}#{number}"],
-  ["{owner}/{name}/commit/{commit}", "{repository}@{commit}"],
-  ["{owner}/{name}", "{repository}"],
-];
-
-function githubAt(url: string, owners: readonly string[]): CodeHost {
-  return {
-    app: { name: "GitHub", vendor: "github" },
-    url,
-    owners,
-    forms: GITHUB_PAGES.map(([path, shown]) => ({ address: `${url}/${path}`, shown })),
-  };
-}
-
 /** The one everybody can use. A link there is read in a company that did not connect it, and nothing there is the company's. */
-const PUBLIC_GITHUB: CodeHost = githubAt("https://github.com", []);
+const PUBLIC_GITHUB: CodeHost = {
+  app: { name: "GitHub", vendor: "github" },
+  url: "https://github.com",
+  owners: [],
+  forms: [
+    // ISSUES FIRST: `#14` may be an issue or a pull request, and GitHub leads
+    // from the issue's address to the pull request.
+    ["{owner}/{name}/issues/{number}", "{repository}#{number}"],
+    ["{owner}/{name}/pull/{number}", "{repository}#{number}"],
+    ["{owner}/{name}/commit/{commit}", "{repository}@{commit}"],
+    ["{owner}/{name}", "{repository}"],
+  ].map(([path, shown]) => ({ address: `https://github.com/${path}`, shown: shown! })),
+};
 
 /** The hosts anybody may read, which a company need not have connected. */
 export const PUBLIC_HOSTS: readonly CodeHost[] = [PUBLIC_GITHUB];
@@ -74,7 +68,6 @@ function ofRepository({ address }: LinkForm): boolean {
 /** The code hosts among the company's apps, in the answer's order. */
 export function codeHosts(hosts: readonly LinkHost[]): CodeHost[] {
   return hosts.flatMap(({ kind, url, owners = [], app }) => {
-    if (kind === "github") return [githubAt(url, owners)];
     const forms = kind === "module" && app !== undefined ? app.forms.filter(ofRepository) : [];
     if (app === undefined || forms.length === 0) return [];
     return [{ app: { name: app.title, vendor: null, logo: app.logo }, url, forms, owners }];

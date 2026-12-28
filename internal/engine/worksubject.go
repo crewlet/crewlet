@@ -4,7 +4,6 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
-	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/jira"
 	"github.com/crewlet/crewlet/internal/notify"
@@ -44,7 +43,7 @@ var workItemNamers = func() map[string]workItemNamer {
 	for _, source := range []interface {
 		workItemNamer
 		Source() string
-	}{worklet.Prompt{}, gitlet.Prompt{}, jira.Prompt{}, github.Prompt{}} {
+	}{worklet.Prompt{}, gitlet.Prompt{}, jira.Prompt{}} {
 		namers[source.Source()] = source
 	}
 	return namers

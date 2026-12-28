@@ -132,15 +132,6 @@ export const STORIES: Record<string, ToolStory> = {
     identity: "Each agent posts as its own Slack app.",
     byHand: [{ text: "Create one Slack app per agent from the manifest Crewlet writes." }],
   },
-  github: {
-    does: [
-      "Review pull requests and answer comments",
-      "Pick up issues they are assigned",
-      "Look into failed checks on their own work",
-    ],
-    identity: "Each agent acts through its own GitHub App.",
-    byHand: [{ text: "Create and install one app per agent. GitHub has no API for it." }],
-  },
   atlassian: {
     does: [
       "Work Jira issues they are assigned",
@@ -547,7 +538,7 @@ const KIND_WORDS: Record<string, string> = {
  * A FIX IS OFFERED ONLY WHERE ONE CONTROL HERE ANSWERS THE KIND: a key to
  * replace or add. A wait on a person has its control on the agent's own row
  * (the engine marks it `seat`), and one at the vendor its link; "Create app"
- * was offered for every GitHub wait, a permission to accept included, and
+ * was offered for every wait at a code host, a permission to accept included, and
  * opened the settings form.
  */
 function issuesOf(
@@ -697,7 +688,6 @@ function seatRowsOf(
     const finding = findings.get(seat.handle);
     let status: SeatStatus = seat.satisfied ? "ready" : "missing";
     if (finding) status = finding.actor === "engine" ? "pending" : "action";
-    if (seat.step === "create_app" || seat.step === "install_app") status = "action";
     return {
       handle: seat.handle,
       name: seat.name || seat.handle,

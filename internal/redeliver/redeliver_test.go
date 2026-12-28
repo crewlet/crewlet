@@ -14,7 +14,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
-	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/redeliver"
 )
@@ -39,13 +38,9 @@ func taken(at time.Time) coord.Stored[coord.InDeliveries] {
 // lapsed first would take a redelivery for a new delivery.
 func TestTheMemoryOutlastsEveryVendorsRedeliveryWindow(t *testing.T) {
 	t.Parallel()
-	for name, horizon := range map[string]time.Duration{
-		"github": github.DeliveryHorizon, "a module": module.MaxHorizon,
-	} {
-		if coord.DeliveryRetention <= horizon {
-			t.Errorf("coord.DeliveryRetention %v does not outlast %s's %v redelivery window",
-				coord.DeliveryRetention, name, horizon)
-		}
+	if coord.DeliveryRetention <= module.MaxHorizon {
+		t.Errorf("coord.DeliveryRetention %v does not outlast the longest redelivery window a module may "+
+			"have, %v", coord.DeliveryRetention, module.MaxHorizon)
 	}
 }
 

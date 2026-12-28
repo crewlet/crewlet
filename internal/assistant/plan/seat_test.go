@@ -16,7 +16,6 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/googleads"
 	"github.com/crewlet/crewlet/internal/googleanalytics"
 	"github.com/crewlet/crewlet/internal/googlecloud"
@@ -177,7 +176,7 @@ func guides() []plan.Input {
 		in("admob", admob.Guide(), admob.Requirements(nil)),
 		in("adsense", adsense.Guide(), adsense.Requirements(nil)),
 		in("ssh", ssh.Guide(), ssh.Requirements(nil, nothing)),
-		in("github", github.Guide(), github.Requirements(nil, nothing)),
+		in("shop", setup.Guide{Prepare: shopGuide()}, shopForm("", "")),
 		in("meta_ads", metaads.Guide(), metaads.Requirements(nil, nothing)),
 		in("apple_ads", appleads.Guide(), appleads.Requirements(nil, nothing)),
 		in("google_cloud", googlecloud.Guide(), googlecloud.Requirements("Acme", nil, nothing)),

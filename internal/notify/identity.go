@@ -16,7 +16,7 @@ import (
 //
 // BOTH HOLD THE IDS AN EVENT NAMES ITS SENDER BY, and [Registry.ByExternalID]
 // consults both. The companion holds what a surface gives an agent as a BOT
-// (a chat bot's user id, a GitHub App's bot login); the transport's own
+// (a chat bot's user id, an app's bot login); the transport's own
 // namespace holds the rest: people's ids and an agent's account where there
 // is no bot (Jira account id), never an address a message is
 // written with. Kept apart because different owners write them on different
@@ -134,8 +134,8 @@ type Accounts map[string]map[string]Account
 // was said before.
 //
 // BESIDE [Registry.Register], which holds one id a seat and withdraws the old
-// one for the new: a vendor may give one account several (GitHub's bot has a
-// login, and an id beside it). ALL AT ONCE, so two agents whose tokens were
+// one for the new: a vendor may give one account several (an app's bot with
+// a login, and an id beside it). ALL AT ONCE, so two agents whose tokens were
 // pasted the wrong way round, and then put right, never stand in each other's
 // way. An id two agents hold is the first one's by handle, on every node alike.
 func (r *Registry) SetAccounts(all Accounts) {

@@ -237,16 +237,15 @@ func (t Toggle) MarshalJSON() ([]byte, error) {
 // for an http one.
 //
 // This is how each seat authenticates as a distinct identity — its own Jira
-// token, its own Slack bot token, its own GitHub authorization header —
+// token, its own Slack bot token, its own tracker authorization header —
 // which is the whole reason a `shared: false` server is launched once per
 // seat rather than once per company.
 type MCPEnv map[string]map[string]string
 
 // THE BLOCKS THE ENGINE READS BY NAME, the exception to this map being keyed
 // on `mcp_servers`: the MCP layer looks credentials up per declared server
-// (internal/engine/mcp.go), so a key naming no server is inert. These four
-// VENDOR blocks (GitHub App, the Atlassian shared block and
-// each product's own) are read by the engine itself whether or not a tool
+// (internal/engine/mcp.go), so a key naming no server is inert. These three
+// VENDOR blocks (the Atlassian shared block and each product's own) are read by the engine itself whether or not a tool
 // server of that name exists.
 //
 // ONE TABLE, and each vendor's `SeatEnv` is defined from it, not beside it:
@@ -262,8 +261,6 @@ const (
 	// which exist only where somebody deliberately made one.
 	MCPEnvJira       = "jira"
 	MCPEnvConfluence = "confluence"
-
-	MCPEnvGitHub = "github"
 )
 
 // EngineReadMCPEnv is every block above, sorted, for a caller that has to
@@ -274,8 +271,7 @@ const (
 // appended to it in place would corrupt the table for the whole process.
 func EngineReadMCPEnv() []string {
 	return []string{
-		MCPEnvAtlassian, MCPEnvConfluence,
-		MCPEnvGitHub, MCPEnvJira,
+		MCPEnvAtlassian, MCPEnvConfluence, MCPEnvJira,
 	}
 }
 

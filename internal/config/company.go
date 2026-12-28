@@ -358,16 +358,14 @@ func (c *Company) validateUnitIDs() error {
 }
 
 // validateHumanSeatCode refuses on a human seat what a seat holds on a code
-// host: its code access tier (`code`) and its own GitHub App
-// (`integrations.github`).
+// host: its code access tier (`code`).
 //
-// A person acts on every code host as their own identity, so both are agent
-// settings: `code.access` caps nothing for a person and every engine path that
-// makes an app skips a human seat. Either block reads as working and does
-// nothing.
+// A person acts on every code host as their own identity, so it is an agent's
+// setting: `code.access` caps nothing for a person, and the block reads as
+// working and does nothing.
 //
 // An ADMISSION rule, not RUNNABLE beside [org.Role.Validate]: nothing running
-// reads either ([org.Role.CodeAccess], [org.Role.GitHub]) off a human seat, so
+// reads it ([org.Role.CodeAccess]) off a human seat, so
 // a stored revision carrying one runs as before and a newer peer may relax one.
 func (c *Company) validateHumanSeatCode() error {
 	var p problems
@@ -379,16 +377,9 @@ func (c *Company) validateHumanSeatCode() error {
 			p.add(at(path, "code"), ErrConflict,
 				"a human seat has no code access tier: a person acts on every "+
 					"code host as their own identity (their bound token on "+
-					"Gitlet, contact.github_login on GitHub), so a "+
+					"Gitlet, their account at a connection), so a "+
 					"tier here would cap nothing. Remove this block, or make "+
 					"the seat an agent seat")
-		}
-		if role.Integrations.GitHub != nil {
-			p.add(at(path, "integrations.github"), ErrConflict,
-				"a human seat has no GitHub App of its own: an app is the identity "+
-					"an agent acts as, and a person acts as their own login, "+
-					"contact.github_login. Remove this block, or make the seat an "+
-					"agent seat")
 		}
 	}
 	return p.err()
@@ -1006,7 +997,7 @@ const (
 	// TrackerNone is a company with no tracker at all: nothing is filed or
 	// routed as a work item, and a seat is woken by everything else — chat,
 	// schedules, a meet, and its connected integrations' webhooks (a
-	// GitHub issue among them).
+	// issue at a code host among them).
 	TrackerNone TrackerBackend = "none"
 )
 
@@ -1168,8 +1159,6 @@ func (c *Company) DeclaresIntegration(surface string) bool {
 		return in.Jira != nil
 	case "confluence":
 		return in.Confluence != nil
-	case "github":
-		return in.GitHub != nil
 	case "google_cloud":
 		return in.GoogleCloud.Started()
 	case "ssh":

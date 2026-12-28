@@ -95,13 +95,16 @@ const (
 	// tries one of them again ([Asker.Resend]).
 	DoMissed Do = "missed"
 	DoResend Do = "resend"
+
+	// DoFetch is what an event leaves out ([Asker.Fetch]).
+	DoFetch Do = "fetch"
 )
 
 // Dos is every question.
 var Dos = []Do{DoCompany, DoWebhook, DoDraw, DoTool, DoPlan, DoCheck, DoHolds, DoAtlas, DoOptions, DoAccounts, DoChange, DoTrip, DoTripBack,
 	DoChatThread,
 	DoCodeChange, DoCodeChecks, DoCodeContains, DoCodeMerge, DoCodeRepositories, DoCodeBranches,
-	DoCodeCommit, DoCodeFiles, DoCodeFile, DoProjects, DoMissed, DoResend}
+	DoCodeCommit, DoCodeFiles, DoCodeFile, DoProjects, DoMissed, DoResend, DoFetch}
 
 // Valid reports whether d is one this build asks.
 func (d Do) Valid() bool { return slices.Contains(Dos, d) }

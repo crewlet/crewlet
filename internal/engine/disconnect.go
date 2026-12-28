@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 
 	"github.com/crewlet/crewlet/internal/iam"
@@ -30,8 +29,8 @@ type ConfigWriter interface {
 	// Seat reads one seat's whole entity as JSON, and SetSeat writes it
 	// back under the same handle. Separate from Apply because a merge patch
 	// replaces an array wholesale: patching `roles` would delete every other
-	// seat, while the entity route addresses a seat by its handle. The GitHub
-	// pass records an installation it discovered here.
+	// seat, while the entity route addresses a seat by its handle. Slack's
+	// teardown removes a seat's block here.
 	Seat(ctx context.Context, handle string) ([]byte, error)
 	SetSeat(ctx context.Context, handle string, body []byte, summary string,
 		by iam.Actor) error
@@ -238,87 +237,4 @@ func (e *Engine) disconnectors() map[integration.Kind]integration.Disconnector {
 		out[kind] = vendorDisconnect{engine: e, kind: kind, pass: tearers[kind]}
 	}
 	return out
-}
-
-// RecordGitHubInstallation writes an installation the loop discovered onto
-// one seat, or clears one it found gone.
-//
-// Written through [Engine.editGitHubSeat].
-func (e *Engine) RecordGitHubInstallation(ctx context.Context, handle string, id int64) error {
-	summary := "record " + handle + "'s GitHub installation"
-	if id == 0 {
-		// A cleared id is an uninstall somebody performed at GitHub, and the
-		// revision's summary says so for whoever reads the list.
-		summary = "clear " + handle + "'s GitHub installation, which is gone at GitHub"
-	}
-	return e.editGitHubSeat(ctx, handle, summary, func(block map[string]any) {
-		block["installation_id"] = id
-	})
-}
-
-// ForgetGitHubApp clears the app a seat names, because GitHub no longer has
-// it.
-//
-// A person deletes an app at GitHub, which tells the engine nothing, leaving
-// an app id that 404s on every call and a step nobody can take; clearing it
-// puts the seat back to the one available act, creating another app.
-//
-// THE SEALED KEY IS LEFT: it is named per seat, so the next app overwrites
-// it, and deleting a credential on one remote 404 is too destructive.
-func (e *Engine) ForgetGitHubApp(ctx context.Context, handle string) error {
-	return e.editGitHubSeat(ctx, handle,
-		"clear "+handle+"'s GitHub App, which no longer exists at GitHub",
-		func(block map[string]any) {
-			for _, field := range []string{
-				"app_id", "app_slug", "installation_id", "private_key", "webhook_secret",
-			} {
-				delete(block, field)
-			}
-		})
-}
-
-// editGitHubSeat reads one seat's GitHub block, applies an edit and writes it
-// back through the entity route.
-//
-// Through the entity route, for the reason [ConfigWriter.Seat] gives. Refused
-// rather than skipped when no writer is installed: a pass that silently failed
-// to record what it found would rediscover it every tick and never say why the
-// seat stays unready.
-func (e *Engine) editGitHubSeat(
-	ctx context.Context, handle, summary string, edit func(block map[string]any),
-) error {
-	writer := e.configWriter.Load()
-	if writer == nil {
-		// The same cause as a disconnect's, so the same sentinel, which
-		// [integration.Worker.tearDown] keys on with errors.Is; wrapped to
-		// say what it refuses, since no disconnect is in flight.
-		return fmt.Errorf(
-			"%w: no config surface is wired on this node, so %s's GitHub app "+
-				"cannot be recorded yet", integration.ErrDisconnectUnavailable, handle)
-	}
-	body, err := (*writer).Seat(ctx, handle)
-	if err != nil {
-		return fmt.Errorf("engine: read the seat %s: %w", handle, err)
-	}
-	var role map[string]any
-	if decodeErr := json.Unmarshal(body, &role); decodeErr != nil {
-		return fmt.Errorf("engine: decode the seat %s: %w", handle, decodeErr)
-	}
-	integrations, _ := role["integrations"].(map[string]any)
-	if integrations == nil {
-		return fmt.Errorf("engine: the seat %s has no integrations block", handle)
-	}
-	block, _ := integrations["github"].(map[string]any)
-	if block == nil {
-		return fmt.Errorf("engine: the seat %s has no github app to record against", handle)
-	}
-	edit(block)
-	integrations["github"] = block
-	role["integrations"] = integrations
-
-	updated, err := json.Marshal(role)
-	if err != nil {
-		return fmt.Errorf("engine: encode the seat %s: %w", handle, err)
-	}
-	return (*writer).SetSeat(ctx, handle, updated, summary, loopActor())
 }

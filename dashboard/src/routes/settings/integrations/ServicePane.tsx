@@ -35,7 +35,7 @@
  *
  * A service the company runs elsewhere says what replaces it and what
  * running it here would mean, with no control: switching is not offered yet.
- * Gitlet is never run elsewhere: GitHub and GitLab are integrations a seat
+ * Gitlet is never run elsewhere: GitHub and GitLab are apps a seat
  * calls, never a host the engine runs in its place, so Gitlet off says that
  * Crewlet hosts none of the company's code rather than naming a replacement.
  */
