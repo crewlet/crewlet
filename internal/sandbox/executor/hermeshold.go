@@ -111,9 +111,8 @@ func hermesHeldRun(req sandbox.RunRequest, paths Paths, first string) string {
 // did would keep `noted` waiting on it.
 func hermesTurnOrder(paths Paths) string {
 	own, count := shellword.Quote(paths.HermesOwn()), shellword.Quote(paths.HermesOwnAdded())
-	return fmt.Sprintf(`owned() { [ -s %[1]s ] || return 0; od=$(cat %[2]s 2> /dev/null); %[3]s || od=0; on=$(wc -l < %[1]s | tr -d ' '); `+
-		`%[4]s && [ "$on" -gt "$od" ] || return 0; sed -n "$((od + 1)),${on}p" %[1]s; echo "$on" > %[2]s; }
-`, own, count, countHeld("od"), countHeld("on")) +
+	return fmt.Sprintf(`owned() { %s; sed -n "$((od + 1)),${on}p" %s; echo "$on" > %s; }
+`, hermesNewLines(own, count), own, count) +
 		fmt.Sprintf(`noted() { IFS= read -r n1; IFS= read -r n2; owned; printf '{"type":"%s","said":%%s}\n' "$hn"; `+
 			`for nl in "$n1" "$n2"; do [ -z "$nl" ] || printf '%%s\n' "$nl"; done; exec cat; }
 `, noteTurnEvent) +

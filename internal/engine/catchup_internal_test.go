@@ -48,8 +48,8 @@ func TestAGitLabResendCountsAsAnAskOfItsDelivery(t *testing.T) {
 	}
 	got := redeliver.Pending("gitlab", gitlabAttempts(events))
 	want := []redeliver.Failure{
-		{Key: redeliver.DeliveryKey("gitlab", "a"), Attempt: 4, At: at.Add(3 * time.Hour), Asked: 2},
-		{Key: redeliver.DeliveryKey("gitlab", "b"), Attempt: 2, At: at.Add(time.Hour), Asked: 0},
+		{Key: redeliver.DeliveryKey("gitlab", "", "a"), Attempt: 4, At: at.Add(3 * time.Hour), Asked: 2},
+		{Key: redeliver.DeliveryKey("gitlab", "", "b"), Attempt: 2, At: at.Add(time.Hour), Asked: 0},
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("pending = %+v, want %+v", got, want)
@@ -248,7 +248,7 @@ func TestAGitLabDeliveryResentBeforeTheMemoryBeganIsNotAskedAgain(t *testing.T) 
 	}}
 	f.onSend = func(string) {
 		// The edge takes the resend, as the synchronous answer requires.
-		_ = fleet.RememberDelivery(ctx, redeliver.DeliveryKey("gitlab", "after"))
+		_ = fleet.RememberDelivery(ctx, redeliver.DeliveryKey("gitlab", "", "after"))
 	}
 	srv := httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(srv.Close)

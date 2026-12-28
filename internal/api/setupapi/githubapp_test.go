@@ -116,6 +116,8 @@ func (blindClaims) ClaimSpend(context.Context, string, time.Duration) (bool, err
 	return false, errors.New("the coordination store could not be reached")
 }
 
+func (blindClaims) ReleaseSpend(context.Context, string) error { return nil }
+
 // A HANDLE THAT BEGINS WITH A DIGIT STILL GETS A REFERENCEABLE NAME.
 //
 // The org model accepts `7th-engineer`, and the name built for that seat used

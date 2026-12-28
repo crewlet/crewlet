@@ -104,27 +104,39 @@ func TestWhereANodeMakesBoxesAndTheRoomOneWants(t *testing.T) {
 	}
 }
 
-// ONLY THE CONTAINER CELL OF THE CATALOGUE IN FORCE MAKES CLOSED BOXES: not the engine's
-// own machine, not a stand-in, and not a cell that the company has dropped.
+// ONLY A CELL OF THE CATALOGUE IN FORCE MAKES CLOSED BOXES, containers or pods: not the
+// engine's own machine, not a stand-in, and not a cell that the company has dropped.
 //
-// Mutation: answer with the retired cell's backend, as [Manager.Provider] does.
-func TestOnlyTheContainerCellInForceMakesClosedBoxes(t *testing.T) {
+// Mutations: answer with the retired cell's backend, as [Manager.Provider] does; have no pods
+// from a cell that keeps homes.
+func TestOnlyACellInForceMakesClosedBoxes(t *testing.T) {
 	t.Parallel()
-	direct, container := &Local{opts: LocalOptions{Placement: Direct}}, &Local{opts: LocalOptions{Placement: Container}}
+	direct, container, pods := &Local{opts: LocalOptions{Placement: Direct}}, &Local{opts: LocalOptions{Placement: Container}}, &KubeBoxes{}
 	both := specManager(t, ManagerOptions{DefaultPlacement: Direct,
 		Providers: map[Placement]Provider{Direct: direct, Container: container}})
 	if got, ok := both.ClosedBoxes(); !ok || got != container {
 		t.Errorf("closed boxes come from %p, %t; want the container cell's %p", got, ok, container)
 	}
+	if got, ok := both.ClosedPods(); ok {
+		t.Errorf("a company without a cluster has pods from %p", got)
+	}
+	for _, cell := range []Provider{pods, &KubeHomes{KubeBoxes: pods}} {
+		m := specManager(t, ManagerOptions{DefaultPlacement: Kubernetes, Providers: map[Placement]Provider{Kubernetes: cell}})
+		if got, ok := m.ClosedPods(); !ok || got != pods {
+			t.Errorf("a %T has its pods from %p, %t; want %p", cell, got, ok, pods)
+		}
+	}
 	dropped := specManager(t, ManagerOptions{DefaultPlacement: Direct, Providers: map[Placement]Provider{Direct: direct}})
-	dropped.retired = map[Placement]Provider{Container: container}
+	dropped.retired = map[Placement]Provider{Container: container, Kubernetes: pods}
 	for name, m := range map[string]*Manager{
-		"the cell was dropped": dropped,
-		"a stand-in":           specManager(t, ManagerOptions{Providers: map[Placement]Provider{Container: NewFakeProvider()}}),
-		"no catalogue":         nil,
+		"the cells were dropped": dropped,
+		"stand-ins": specManager(t, ManagerOptions{Providers: map[Placement]Provider{
+			Container: NewFakeProvider(), Kubernetes: NewFakeProvider()}}),
+		"no catalogue": nil,
 	} {
-		if got, ok := m.ClosedBoxes(); ok {
-			t.Errorf("%s: closed boxes come from %p", name, got)
+		_, boxes := m.ClosedBoxes()
+		if _, isPods := m.ClosedPods(); boxes || isPods {
+			t.Errorf("%s: there are closed boxes, %t, or pods, %t", name, boxes, isPods)
 		}
 	}
 }

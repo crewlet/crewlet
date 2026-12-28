@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module/ask/asktest"
 	"github.com/crewlet/crewlet/internal/module/call"
 	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
@@ -839,6 +840,72 @@ func TestASessionAsksWithTheEnginesOwnSender(t *testing.T) {
 	s.run(in)
 	if got := s.is("ada"); !strings.HasPrefix(got, "failed: Acme Desk did not say who the agent is") || len(s.asked) != 1 {
 		t.Errorf("ada is %q, and the desk was asked %d times", got, len(s.asked))
+	}
+}
+
+// WHICH ACCOUNTS AGENTS MAY SPEND IN IS ASKED FOR WHOEVER CAPS THEM, and for no agent: a sync
+// asks a program nothing more for a module that spends. A module that doesn't is never asked.
+func TestTheAccountsToSpendInAreAskedForAlone(t *testing.T) {
+	t.Parallel()
+	s := newStaff(t)
+	s.user("pat-1", "U1", "")
+	s.seal(adasToken, "pat-1")
+	asked, answer := 0, map[string]any{"spend": []any{
+		map[string]any{"id": "act_7", "name": "Acme GmbH", "currency": "EUR"}, map[string]any{"id": "act_8"},
+	}}
+	with := func(definition string) seataccess.SyncInput {
+		t.Helper()
+		s.definition = definition
+		in := s.input(s.company(ada))
+		reads := in.Open.Reads.(connection.Reads)
+		of, err := connection.Of(in.Open.Config, "desk")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if reads.Asker, err = askerOf(asktest.Program{"options": func(context.Context, asktest.Question) (any, error) {
+			asked++
+			return answer, nil
+		}}, of, reads.Sender, of.Stored(s.sealed.Held)); err != nil {
+			t.Fatal(err)
+		}
+		in.Open.Reads = reads
+		return in
+	}
+	in := with(moduletest.Budgets())
+	s.run(in)
+	if s.want("ada", "ok as U1 "); asked != 0 {
+		t.Errorf("the sync asked the program %d times", asked)
+	}
+
+	list := func(in seataccess.SyncInput) ([]seataccess.SpendAccount, string, error) {
+		t.Helper()
+		session, err := in.Vendor.Open(t.Context(), in.Open)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return session.(seataccess.Spender).SpendAccounts(t.Context())
+	}
+	got, why, err := list(in)
+	if want := []seataccess.SpendAccount{{ID: "act_7", Name: "Acme GmbH", Currency: "EUR"}, {ID: "act_8"}}; err != nil || why != "" || !slices.Equal(got, want) {
+		t.Errorf("whoever sets the caps chooses from %+v, %q, %v", got, why, err)
+	}
+	answer = map[string]any{"refused": map[string]any{"said": "The key reads no accounts.", "remedy": "Paste an owner's."}}
+	got, why, err = list(in)
+	if no, ok := seataccess.RefusalOf(err); !ok || no.Said != "The key reads no accounts" || no.Remedy != "Paste an owner's" || got != nil || why != "" {
+		t.Errorf("a program that is refused itself lists %+v, %q, %v", got, why, err)
+	}
+
+	// WHERE ONLY THE AGENTS CAN LOOK, the program is not asked before one of them is on.
+	asked = 0
+	asThem := strings.Replace(moduletest.Budgets(), "program: {protocol: 1}", "program: {protocol: 1, looks_as: agents}", 1)
+	got, why, err = list(with(asThem))
+	if got != nil || err != nil || asked != 0 || why != "Once an agent is on here, this lists the accounts Acme Desk shows it." {
+		t.Errorf("with nobody on it lists %+v, %q, %v, and the program was asked %d times", got, why, err, asked)
+	}
+
+	s.definition = moduletest.Moves()
+	if got, why, err = list(s.input(s.company(ada))); got != nil || why != "" || err != nil {
+		t.Errorf("a desk that spends nothing lists %+v, %q, %v", got, why, err)
 	}
 }
 

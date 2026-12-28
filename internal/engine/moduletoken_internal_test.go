@@ -674,3 +674,42 @@ func TestAStepsFileAtAnIntegrationsPathIsNotKept(t *testing.T) {
 		}
 	})
 }
+
+// WHAT THE LEDGER SAYS OF AN AGENT IS READ ONCE FOR THE REQUESTS OF A MOMENT, each agent's
+// apart, and a read that failed is kept for nobody. Mutation: hold it for good, and an
+// agent never signs in with a raise that a pass has found.
+func TestARecordIsReadOnceForTheRequestsOfAMoment(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		var reads []string
+		var fails error
+		seen := &lastSeen{held: map[string]seenRecord{}, read: func(_ context.Context, agent string) (seataccess.Record, error) {
+			reads = append(reads, agent)
+			return seataccess.Record{Handle: agent}, fails
+		}}
+		ask := func(agent string) error {
+			rec, err := seen.of(t.Context(), agent)
+			if err == nil && rec.Handle != agent {
+				t.Errorf("%s is told of %q", agent, rec.Handle)
+			}
+			return err
+		}
+		fails = errModuleUnread
+		if err := ask("ada"); !errors.Is(err, errModuleUnread) {
+			t.Errorf("a record that can't be read: %v", err)
+		}
+		fails = nil
+		for _, agent := range []string{"ada", "ben", "ada", "ben"} {
+			if err := ask(agent); err != nil {
+				t.Fatal(err)
+			}
+		}
+		time.Sleep(seenFor)
+		if err := ask("ada"); err != nil {
+			t.Fatal(err)
+		}
+		if want := []string{"ada", "ada", "ben", "ada"}; !slices.Equal(reads, want) {
+			t.Errorf("the ledger was read for %v, want %v", reads, want)
+		}
+	})
+}

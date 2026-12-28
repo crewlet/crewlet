@@ -182,7 +182,7 @@ const hermesConnectSeconds = 60
 // hands a checkout cloned during the run (nested, nil where the box has no
 // note helper).
 func hermesPluginSettings(req sandbox.RunRequest, paths Paths, nested *hermesNestedHand) ([]byte, error) {
-	settings := map[string]any{"record": paths.HermesRecord(), "open": paths.HermesOpenRequests()}
+	settings := map[string]any{"record": paths.HermesRecord(), "open": paths.HermesOpenRequests(), "waits": paths.HermesWaits()}
 	if nested != nil {
 		settings["checkouts"] = nested
 	}

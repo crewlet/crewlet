@@ -20,18 +20,18 @@ import (
 // ScreenOf match by the path alone, and this fails.
 func TestAnAgentOnTheAgentsTabIsAddressable(t *testing.T) {
 	t.Parallel()
-	row := map[string]string{"kind": "app_store_connect", "handle": "sre"}
-	sheet := map[string]string{"kind": "app_store_connect", "handle": "sre", "action": "identity"}
+	row := map[string]string{"kind": "meta_ads", "handle": "sre"}
+	sheet := map[string]string{"kind": "meta_ads", "handle": "sre", "action": "identity"}
 	for _, tc := range []struct {
 		screen, href, unnamed, named string
 		params                       map[string]string
 	}{
-		{"integration-agent", "#/company/integrations/app_store_connect?seat=sre&tab=agents",
-			"the agent on App Store Connect", "Site Reliability Engineer on App Store Connect", row},
+		{"integration-agent", "#/company/integrations/meta_ads?seat=sre&tab=agents",
+			"the agent on Meta Ads Manager", "Site Reliability Engineer on Meta Ads Manager", row},
 		{"integration-agent-action",
-			"#/company/integrations/app_store_connect?do=identity&seat=sre&tab=agents",
-			"the agent's App Store Connect identity",
-			"Site Reliability Engineer's App Store Connect identity", sheet},
+			"#/company/integrations/meta_ads?do=identity&seat=sre&tab=agents",
+			"the agent's Meta Ads Manager identity",
+			"Site Reliability Engineer's Meta Ads Manager identity", sheet},
 	} {
 		link, err := cards.Link(tc.screen, tc.params, "")
 		if err != nil {
@@ -146,7 +146,7 @@ func TestAnIntegrationsPagesGoByItsOwnName(t *testing.T) {
 // A LINK'S TEXT NAMES THE PLACE AND SAYS NO VERB, for every screen of the
 // table, unnamed and named by its record: whoever draws a link says its own
 // verb ("Open", "Open in"), so a label that opened with one read "Open Open
-// App Store Connect's agents" on a plan's step. Mutation: put "Open " back on
+// Meta Ads Manager's agents" on a plan's step. Mutation: put "Open " back on
 // an integration's title or a record's noun, and this fails.
 func TestALinkNamesItsPlaceAndSaysNoVerb(t *testing.T) {
 	t.Parallel()

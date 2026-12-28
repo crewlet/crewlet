@@ -34,7 +34,9 @@ type Tool struct {
 // Asking is what an administrator is asked before a call of a tool is made.
 type Asking struct {
 	// For is why somebody has to be asked: what the tool does is public, costs money,
-	// or changes who may do what. With [ByProgram] it is the most a call may come to.
+	// or changes who may do what. With [ByProgram] it is the most a call may come to, and
+	// only there is it [growth.ClassSpend]: no request in a file says what it adds to a
+	// day, which is what the company limits ([Spend]).
 	For growth.Class
 
 	// To is what a call does, as the question has it after "May ops": "refund charge
@@ -184,6 +186,9 @@ func (a at) askingTool(t *Tool) {
 	switch {
 	case r.writes != nil:
 		a.fail("says writes beside asks, and what asks changes something")
+	case t.Asks.For == growth.ClassSpend && t.By != ByProgram:
+		a.fail("asks for spend, and only a program can say what a call adds to a day, which the company limits: write by: program. " +
+			"What costs money and is no daily budget, such as a refund, asks for admin")
 	case t.By == ByProgram && (said || t.Asks.Final):
 		a.fail("says to or final in asks, and its program says both of each call")
 	case t.By != ByProgram && !said:

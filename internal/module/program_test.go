@@ -164,7 +164,7 @@ func TestAWrongProgramIsRefusedWithItsLine(t *testing.T) {
 
 		"looking as nobody known":     {[]string{"  protocol: 1\n", "  protocol: 1\n  looks_as: company\n"}, "program.looks_as is \"company\": choose"},
 		"looking as agents of nobody": {[]string{"  protocol: 1\n", looks, "\nagent:\n  settings:\n    token: {kind: secret, label: Token}\n", "", ownAuth, ""}, "program.looks_as is with accounts that nobody has"},
-		"looking at nothing":          {[]string{"  protocol: 1\n", looks, reading, ""}, "program.looks_as is how it looks at things for the atlas, for a check and for what an agent can be given, and it does none of these"},
+		"looking at nothing":          {[]string{"  protocol: 1\n", looks, reading, ""}, "program.looks_as is how it looks at things for the atlas, for a check, for what an agent can be given and for the accounts to spend in, and it does none of these"},
 		"looking for the levels too":  {[]string{"  protocol: 1\n", looks, token, token + "  access: {levels: program}\n"}, "program.looks_as can't be agents where the program lists the levels"},
 		"a yes of the company's":      {[]string{"  protocol: 1\n", looks, "    holds: {by: program}\n", ""}, "checks.project is made by the program or has its holds by it, and the other is a request of the company's"},
 		"a yes to the company's":      {[]string{"  protocol: 1\n", looks, byProgram, "    get: https://api.meter.example.com/v1/projects/{args.project}\n    fields: {state: state, used: used}\n"}, "checks.project is made by the program or has its holds by it"},
@@ -388,5 +388,36 @@ func TestAModuleTellsOfItsOwnAlone(t *testing.T) {
 		} else if called := d.Called(r); c.tells && called != c.called {
 			t.Errorf("%s is called %q, want %q", r, called, c.called)
 		}
+	}
+}
+
+// TestAPersonIsSentWhereTheDefinitionSays holds that a trip leads to a host the module
+// sends requests to or to one of its pages', and nowhere else: whoever sets out signs in
+// there as themselves.
+func TestAPersonIsSentWhereTheDefinitionSays(t *testing.T) {
+	d := mustParse(t, append(meter(t), metersPages...))
+	answers := map[string]any{"company.own": "https://meter.internal:8443/api", "company.region": "eu"}
+	for address, want := range map[string]bool{
+		"https://api.meter.example.com/oauth/authorize?scope=a": true, // sends requests there
+		"https://app.meter.example.com/apps/new":                true, // a page's
+		"https://meter.internal:8443/admin/apps":                true, // what the company gave
+		"https://app.meter.example.com.evil.example/":           false,
+		"https://evil.example/app.meter.example.com":            false,
+		"https://app.meter.example.com@evil.example/":           false,
+		"http://app.meter.example.com/apps/new":                 false,
+		"https://app.meter.example.com:8443/apps/new":           false,
+	} {
+		u, err := url.Parse(address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if leads, err := d.Leads(u, company(d, answers)); err != nil || leads != want {
+			t.Errorf("a trip to %s is let through: %v, %v", address, leads, err)
+		}
+	}
+	away := errors.New("the store is away")
+	u, _ := url.Parse("https://meter.internal:8443/admin")
+	if _, err := d.Leads(u, func(string) (any, bool, error) { return nil, false, away }); !errors.Is(err, away) {
+		t.Errorf("a store that gives no answer reads as %v", err)
 	}
 }

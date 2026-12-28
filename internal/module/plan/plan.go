@@ -6,7 +6,11 @@
 // signs them, and all that somebody read of them. The one they were asked about is
 // known by its [Plan.Binding], and it is made again once they allowed it: where a
 // setting, the module or something at the vendor has changed what it says or would
-// send, nothing is sent.
+// send, nothing is sent ([Plan.Holds]).
+//
+// WHAT IT SPENDS IS HELD TO THE COMPANY'S CAPS ([Plan.Within]) each time it is made: before
+// anybody is asked, for whoever opens the call, and under its account's lease before it is
+// sent. The rules are internal/spendguard's, and the figures the program's.
 //
 // ONE SHAPE FOR BOTH KINDS OF TOOL. What a call changes is the program's to say
 // ([ask.Plan]). For a tool without one it is what the file and the agent's arguments
@@ -21,6 +25,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -51,6 +56,13 @@ type Plan struct {
 	// agent's arguments.
 	ask.Plan
 	planned bool
+
+	// Figures are what it spends beside the company's caps, once it was held to them
+	// ([Plan.Within]) and both are set in the account's currency.
+	Figures *growth.CardMoney
+
+	// note is what the file says of how the vendor spends.
+	note string
 
 	// Sends are its requests, once it is drawn.
 	Sends []Send
@@ -97,6 +109,9 @@ func Of(d *module.Definition, connection string, t *module.Tool, to call.For) *P
 		Reason: textcut.Within(redact.Secrets(strings.TrimSpace(reason)), maxReason),
 		Plan:   ask.Plan{Class: t.Asks.For, Final: t.Asks.Final},
 	}
+	if d.Spend != nil {
+		p.note = d.Spend.Note
+	}
 	does, _, err := t.Asks.To.Text(func(place string) (any, bool, error) {
 		v, ok := to.Args[strings.TrimPrefix(place, "args.")]
 		return short(asText(v), maxInQuestion), ok, nil
@@ -122,13 +137,26 @@ func (p *Plan) Take(said *ask.Plan) {
 	p.To = redact.Secrets(p.To)
 }
 
-// Binding is the digest of what somebody allows: every word of the plan but its notes,
-// those about each request too, the requests as they go out, whose they are, and where
-// they go. Empty is none, which nothing holds to.
+// Binding is what somebody allows, which [Plan.Holds] compares: the digest of all that has to
+// be the same, and behind it what a plan that spends adds to a day, since less of that is
+// allowed with it. Empty is none, which nothing holds to.
 func (p *Plan) Binding() string {
-	said := p.Plan
-	said.Notes = nil
-	return digest(p.Module, p.Version, p.Connection, p.Agent, p.Tool, said, p.drawn())
+	same := p.same()
+	if p.Money == nil || same == "" {
+		return same
+	}
+	return same + " " + strconv.FormatInt(p.Money.AddsMicros, 10)
+}
+
+// same is the digest of every word of the plan but its notes and its amounts, those about each
+// request too, the requests as they go out, whose they are, and where they go.
+func (p *Plan) same() string {
+	said, currency := p.Plan, ""
+	said.Notes, said.Money = nil, nil
+	if p.Money != nil {
+		currency = p.Money.Currency
+	}
+	return digest(p.Module, p.Version, p.Connection, p.Agent, p.Tool, said, currency, p.drawn())
 }
 
 // operation is the digest of what is sent, or of what the agent said where nothing
@@ -187,6 +215,7 @@ func (p *Plan) Context() string {
 		}
 		b.WriteString(line)
 	}
+	b.WriteString(p.spends())
 	b.WriteString("\n\nThe call's page shows " + map[bool]string{true: "the whole request", false: "each request whole"}[len(p.Sends) < 2] +
 		".\n\n**Reason given**\n\n" + words.Inert(p.Reason))
 	return b.String()
@@ -266,6 +295,7 @@ func (p *Plan) signer() growth.Signer {
 func (p *Plan) Card(moved bool) growth.Card {
 	card := growth.Card{
 		Act: p.Class.Act(), Product: p.Connection, App: p.App, Tool: p.Tool, Does: capital(p.To), Reason: p.Reason, Moved: moved, Findings: p.Notes,
+		Money:   p.Figures,
 		Account: growth.Account{Kind: p.Connection, Connection: p.Connection, ID: cmp.Or(p.Account.ID, p.Connection), Name: p.Account.Name},
 	}
 	for _, c := range p.Changes {
@@ -293,7 +323,7 @@ func (p *Plan) Card(moved bool) growth.Card {
 func (p *Plan) Record(done ...Done) growth.Record {
 	r := growth.Record{
 		Product: p.Connection, Connection: p.Connection, Account: cmp.Or(p.Account.ID, p.Account.Name), Target: p.Target, Tool: p.Tool,
-		Class: p.Class, Handle: p.Agent, Operation: p.operation(),
+		Class: p.Class, Handle: p.Agent, Operation: p.operation(), Money: p.Figures,
 	}
 	if len(p.Sends) > 0 {
 		r.Signer = p.signer()

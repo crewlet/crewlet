@@ -13,7 +13,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/crewlet/crewlet/internal/coord"
@@ -148,7 +147,7 @@ func TestWhatTheClusterGivesABoxIsReadOffTheLastOneMade(t *testing.T) {
 				f.kubeBox(t, sandbox.Spec{})
 			}
 			if tc.unlisted {
-				f.cluster.API().Core.(*fake.Clientset).PrependReactor("list", "pods",
+				f.cluster.Clientset().PrependReactor("list", "pods",
 					func(k8stesting.Action) (bool, runtime.Object, error) {
 						return true, nil, apierrors.NewServiceUnavailable("no pod is listed")
 					})
@@ -179,7 +178,7 @@ func TestABoxMadeWhileTheRoomIsReadIsNeverMissed(t *testing.T) {
 	f.cluster.SetQuota(4)
 	listed, _ := f.cluster.Pod(f.kubeBox(t, sandbox.Spec{TurnID: "turn-1"}).ID())
 	lists := 0
-	f.cluster.API().Core.(*fake.Clientset).PrependReactor("list", "*",
+	f.cluster.Clientset().PrependReactor("list", "*",
 		func(k8stesting.Action) (bool, runtime.Object, error) {
 			if lists++; lists == 2 {
 				made := listed.DeepCopy()

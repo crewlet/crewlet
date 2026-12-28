@@ -75,8 +75,8 @@ func TestAProgramGivesTheVendorTheAddress(t *testing.T) {
 	}
 
 	// WHAT NOBODY DOES BY HAND IS NOT ON THE PAGE, and the address still takes events.
-	if c := l.Connection; c.Pasted() != "" || c.Inbound("") != "/webhooks/desk" {
-		t.Errorf("the page has the address %q, and events come to %q", c.Pasted(), c.Inbound(""))
+	if c := l.Connection; c.Pasted("") != "" || c.Inbound("") != "/webhooks/desk" {
+		t.Errorf("the page has the address %q, and events come to %q", c.Pasted(""), c.Inbound(""))
 	}
 	if of := l.Kept("", l.kept.read); slices.ContainsFunc(of, func(k connection.Kept) bool { return k.SecretName == signer }) || len(of) == 0 {
 		t.Errorf("the page has %+v", of)

@@ -104,6 +104,22 @@ test("a spend card says the budget before and after, and the account's capacity 
   expect(screen.getByRole("button", { name: "Deny" })).toBeTruthy();
 });
 
+// WHAT A CAP DOESN'T PROMISE is the vendor's rule: the card's own, as an installed app's file
+// has it, else the one known of the product. Mutation: say what the caps limit alone, and
+// this is red.
+test("a spend card says how the vendor may spend past a budget", () => {
+  draw(spend());
+  expect(
+    screen.getByText(/one change may add\. Caps limit [^.]*\. Google may spend up to twice/),
+  ).toBeTruthy();
+  cleanup();
+  const money = { ...spend().money!, overdelivery: "Acme Desk may spend more on a Monday." };
+  draw(spend({ product: "desk_eu", app: "Acme Desk", money }));
+  expect(
+    screen.getByText(/one change may add\. Caps limit [^.]*\. Acme Desk may spend more on a Mon/),
+  ).toBeTruthy();
+});
+
 test("money keeps every digit an int64 of micros can hold, and each currency its own digits", () => {
   const card = spend({
     account: {
@@ -304,8 +320,8 @@ test("a public act without text is drawn as the fields it changes, and a live de
   const live: GrowthCard = {
     ...spend(),
     act: "public_post",
-    product: "app_store_connect",
-    app: "App Store Connect",
+    product: "google_play",
+    app: "Google Play",
     money: null,
     acts: [
       {
@@ -337,7 +353,7 @@ test("a public act without text is drawn as the fields it changes, and a live de
   draw(live);
   expect(screen.getByText("Notes that sync")).toBeTruthy();
   expect(screen.getByText("Notes for teams")).toBeTruthy();
-  expect(screen.getByText(/Customers see all 2 on App Store Connect/)).toBeTruthy();
+  expect(screen.getByText(/Customers see all 2 on Google Play/)).toBeTruthy();
   expect(screen.queryByText(/where anyone can read/)).toBeNull();
   expect(screen.getByText("What will change (2)")).toBeTruthy();
   expect(screen.getByRole("checkbox", { name: /cannot be undone/ })).toBeTruthy();

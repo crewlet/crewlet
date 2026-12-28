@@ -45,7 +45,7 @@ func TestTheClaudeInvocationIsHeadlessAndMachineReadable(t *testing.T) {
 		// A STREAM, so a run says what it is doing while it does it; and
 		// --verbose, without which print mode refuses stream-json.
 		"--output-format stream-json --verbose",
-		"--permission-mode bypassPermissions", // a prompt would hang a headless run
+		"--permission-mode bypassPermissions", // its box bounds it, not a list of tools
 	} {
 		if !strings.Contains(cmd, want) {
 			t.Fatalf("the invocation is missing %q:\n%s", want, cmd)

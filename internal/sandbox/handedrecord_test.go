@@ -815,7 +815,7 @@ func TestEveryFieldALaunchHandsItsBoxIsAccountedFor(t *testing.T) {
 		table map[string]string
 	}{
 		{Opening{}, map[string]string{"Servers": inSet, "Token": inSet, "Steer": url, "Hold": url, "Memory": url,
-			"SkillLoads": url, "Browser": url, "Fresh": inSet}},
+			"SkillLoads": url, "Prompts": ids, "Browser": url, "Fresh": inSet}},
 		{Given{}, map[string]string{"Env": inSet, "Setup": inSet, "MCPServers": inSet, "Secrets": inSet, "Issued": inner, "Minted": inner,
 			"IssuedFiles": paths, "SignInID": ids,
 			"EntryVars": ids, "HomePaths": homed, "OwnFolder": paths, "GitHosts": signIn}},

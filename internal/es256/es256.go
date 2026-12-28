@@ -1,12 +1,11 @@
 // Package es256 signs JSON Web Tokens with a P-256 key (RFC 7518's ES256), for
-// whoever takes a token the engine signs itself: App Store Connect signs every
-// request with a team key, Apple Ads a client secret, the sign-in issuer an
-// invitation's request object (internal/api/authapi), and a browser's push
-// service every message (internal/webpush). Each names its type in the header,
+// whoever takes a token the engine signs itself: Apple Ads a client secret, the
+// sign-in issuer an invitation's request object (internal/api/authapi), and a
+// browser's push service every message (internal/webpush). Each names its type in the header,
 // so no token of one kind passes as another's.
 //
 // A leaf of the standard library. The private key is read from one PEM block,
-// PKCS #8 (App Store Connect's .p8 file) or SEC 1 (the `EC PRIVATE KEY` OpenSSL
+// PKCS #8 (Apple's .p8 files) or SEC 1 (the `EC PRIVATE KEY` OpenSSL
 // writes, which Apple Ads asks for), or derived from a secret its caller holds
 // ([Derive]), held only in memory, and never written anywhere. Its public half
 // is published as a JSON Web Key Set ([KeySet]) whose key ids are the keys' own
@@ -33,7 +32,7 @@ import (
 var ErrNotP256 = errors.New("es256: not one PKCS #8 or SEC 1 PEM block holding a P-256 private key")
 
 // ParseKey reads one PEM private key holding a P-256 key: PKCS #8 (`BEGIN
-// PRIVATE KEY`), as App Store Connect's .p8 file and the engine's minted keys
+// PRIVATE KEY`), as Apple's .p8 files and the engine's minted keys
 // are, or SEC 1 (`BEGIN EC PRIVATE KEY`), as `openssl ecparam -genkey` writes
 // Apple Ads' key. Text around the block is refused, so a paste of two keys is
 // not one.
