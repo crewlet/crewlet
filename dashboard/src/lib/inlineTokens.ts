@@ -125,7 +125,7 @@ import {
   type LinkedApp,
   type ReferenceSign,
 } from "./codeHosts.ts";
-import { trackerItem } from "./trackerItems.ts";
+import { appRecord } from "./appRecords.ts";
 import { overlapsAny, writtenOutSpans } from "./writtenOut.ts";
 import { linkSegment } from "./segment.ts";
 
@@ -833,11 +833,12 @@ export function describeLink(raw: string, hosts: readonly LinkHost[]): LinkDescr
   const url = addressOf(href);
   if (url === null || (url.protocol !== "https:" && url.protocol !== "http:")) return null;
 
-  // AN ITEM BEFORE A CODE HOST, whose any other address is its host and path: one
-  // app may be both.
-  const item = trackerItem(url, hosts);
-  if (item !== null) {
-    return { app: item.app, label: item.key, code: true, canonical: item.href, place: null };
+  // AN ITEM OR A PAGE BEFORE A CODE HOST, whose any other address is its host and
+  // path: one app may be both.
+  const record = appRecord(url, hosts);
+  if (record !== null) {
+    const { app, label, code, href: canonical } = record;
+    return { app, label, code, canonical, place: null };
   }
   const code = describeCode(url, hosts);
   if (code !== null) return code;

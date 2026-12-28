@@ -2,7 +2,7 @@
  * Which screen changes a setting in place. COPIES of `queries.SettingGroups`,
  * held by `internal/api`'s `TestTheDashboardReadsExactlyTheSettingsTheEngineSends`:
  * `company` is the company's clock, `code` Gitlet's commit identity,
- * `knowledge` the knowledge base's own settings, `tracker` where the company
+ * `knowledge` where the company keeps its pages and which spaces are what, `tracker` where the company
  * keeps its work, `sign_in` the company's sign-in policy, and `advisor` what
  * the Advisor may do with nobody asked.
  */

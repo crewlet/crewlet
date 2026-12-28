@@ -901,6 +901,7 @@ describe("chat, for a person", () => {
             acts: [],
             chat_vendor: null,
             tracker_vendor: null,
+            knowledge_vendor: null,
           };
         case "chat_channels":
           return { ...served, read_state: true, waiting: [], waiting_capped: false, channels: [] };

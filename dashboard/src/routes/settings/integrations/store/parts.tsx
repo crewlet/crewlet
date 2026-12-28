@@ -5,6 +5,7 @@ import { Callout, CodeBlock, Disclosure, InlineCode, Section } from "@crewlethq/
 import {
   AtSignGlyph,
   BadgeCheckGlyph,
+  BookOpenGlyph,
   CodeGlyph,
   CoinsGlyph,
   ExternalLinkGlyph,
@@ -221,6 +222,19 @@ function Rows({
         >
           <p>
             You choose it as your work tracker, in place of Worklet. Until you do, your agents have
+            its tools and nothing else changes.
+          </p>
+        </Row>
+      )}
+      {asks.jobs.includes("knowledge") && (
+        <Row
+          within={within}
+          glyph={<BookOpenGlyph size="sm" aria-hidden />}
+          title={title("Can hold your company's pages")}
+        >
+          <p>
+            You choose it as your knowledge base, in place of Doclet. Your agents then search it
+            through its program, and can get tool skills from a space there. Until you do, they have
             its tools and nothing else changes.
           </p>
         </Row>

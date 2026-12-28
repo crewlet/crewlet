@@ -19,10 +19,11 @@ import { useQuery } from "~/lib/useQuery.ts";
 import { useOrg } from "~/lib/store-hooks.ts";
 import { indexOrg } from "~/lib/seats.ts";
 import { useManagedConfig } from "~/lib/useWriteAccess.ts";
-import { useViewer } from "~/lib/viewer.ts";
+import { useViewer, type ViewerState } from "~/lib/viewer.ts";
 import {
   SERVICE_NAMES,
   chatVendorName,
+  knowledgeVendorName,
   trackerVendorName,
   useBackends,
   type OrgServices,
@@ -708,15 +709,15 @@ function seatRowsOf(
 
 /**
  * The built-in services, from the engine's projection (everybody's), with the
- * vendor's chat named by the `viewer` answer, which tells it to a reader
- * holding Chatlet.
+ * vendor's app in one's place named by the `viewer` answer, which tells it to a
+ * reader holding that service.
  */
 export function useBuiltIns(): BuiltInService[] {
   const backends = useBackends();
-  const { chatVendor, trackerVendor } = useViewer();
+  const { chatVendor, trackerVendor, knowledgeVendor } = useViewer();
   return useMemo(
-    () => builtIns(backends, chatVendor, trackerVendor),
-    [backends, chatVendor, trackerVendor],
+    () => builtIns(backends, { chatVendor, trackerVendor, knowledgeVendor }),
+    [backends, chatVendor, trackerVendor, knowledgeVendor],
   );
 }
 
@@ -730,8 +731,11 @@ const NO_COMPANY = "This node runs no company yet.";
  */
 export function builtIns(
   backends: OrgServices | null,
-  chatVendor: ServiceVendor | null,
-  trackerVendor: ServiceVendor | null,
+  {
+    chatVendor,
+    trackerVendor,
+    knowledgeVendor,
+  }: Pick<ViewerState, "chatVendor" | "trackerVendor" | "knowledgeVendor">,
 ): BuiltInService[] {
   const tracker = backends?.tracker;
   const knowledge = backends?.knowledge;
@@ -767,6 +771,17 @@ export function builtIns(
       sentence: knowledge === undefined ? NO_COMPANY : "Spaces and pages and agent skills.",
       ...(knowledge === "confluence"
         ? { replacedBy: { name: "Confluence", line: "confluence", connection: "atlassian" } }
+        : {}),
+      ...(knowledge === "vendor"
+        ? {
+            replacedBy: {
+              name: knowledgeVendorName(knowledgeVendor),
+              ...(knowledgeVendor && {
+                line: knowledgeVendor.name,
+                connection: knowledgeVendor.name,
+              }),
+            },
+          }
         : {}),
       ...(knowledge === "doclet" ? { open: openService("doclet", "Open Doclet") } : {}),
     },
