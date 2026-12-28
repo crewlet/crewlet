@@ -29,10 +29,13 @@ const (
 	// missing from it would be taken from every agent.
 	MostPages = 1000
 
-	// pagesAtOnce is how many pages one question reads, and MostText how many bytes of
-	// each: twice a skill's own bound ([skills.MaxBytes]). What an answer may be holds that.
+	// pagesAtOnce is how many pages one question reads. What an answer may be holds as many
+	// of [MostText].
 	pagesAtOnce = 20
-	MostText    = 64 << 10
+
+	// MostText is how many bytes of a page are read: twice a skill's own bound
+	// ([skills.MaxBytes]).
+	MostText = 64 << 10
 
 	// titlesAtOnce is how many titles one question looks for: a page and the one it goes
 	// under are two.
