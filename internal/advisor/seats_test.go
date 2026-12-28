@@ -22,7 +22,6 @@ roles:
   - name: Owner
     handle: owner
     kind: human
-    contact: {atlassian_account_id: acc-owner}
 units:
   - name: Eng
     id: eng

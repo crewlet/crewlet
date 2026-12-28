@@ -288,7 +288,7 @@ func TestEachRunnersExcludeHumanSeats(t *testing.T) {
 		Name: "Quality", Type: org.UnitTypeTeam, Lead: "qa-lead",
 		Roles: []*org.Role{
 			{Name: "QA Lead", DeclaredHandle: "qa-lead"},
-			{Name: "Sarah Chen", Kind: org.KindHuman, Contact: &org.HumanContact{AtlassianAccountID: "acc-human"}},
+			{Name: "Sarah Chen", Kind: org.KindHuman},
 			{Name: "QA Dev", DeclaredHandle: "qa-dev"},
 		},
 		Schedules: []org.Schedule{{Name: "standup", Cron: "30 9 * * 1-5", Task: "standup"}},
@@ -309,7 +309,7 @@ func TestLeadRunnerIsEmptyWhenTheEffectiveLeadIsHuman(t *testing.T) {
 	o := &org.Organization{Name: "Acme", Units: []*org.Unit{{
 		Name: "Quality", Type: org.UnitTypeTeam, Lead: "sarah-chen",
 		Roles: []*org.Role{
-			{Name: "Sarah Chen", Kind: org.KindHuman, Contact: &org.HumanContact{AtlassianAccountID: "acc-human"}},
+			{Name: "Sarah Chen", Kind: org.KindHuman},
 			{Name: "QA Dev", DeclaredHandle: "qa-dev"},
 		},
 		Schedules: []org.Schedule{{

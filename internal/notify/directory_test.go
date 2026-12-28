@@ -217,7 +217,7 @@ func TestABindingWithholdsTheSeatItNames(t *testing.T) {
 	o := company()
 	o.Roles = append(o.Roles, &org.Role{
 		Name: "Sam Second", Kind: org.KindHuman, DeclaredHandle: "sam",
-		Contact: &org.HumanContact{AtlassianAccountID: "acc-second"},
+		Contact: &org.HumanContact{Accounts: map[string]string{"lounge": "U-Sam"}},
 	})
 	o.Normalize()
 

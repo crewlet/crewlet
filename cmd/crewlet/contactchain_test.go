@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 )
 
 // A SEAT'S CONTACT ID RESOLVES THROUGH THE NODE'S OWN CHAIN on the surface
@@ -28,12 +29,10 @@ func TestAContactIDResolvesThroughTheNodesOwnChain(t *testing.T) {
 	if _, set := os.LookupEnv(variable); set {
 		t.Fatalf("the premise: %s is set in no process", variable)
 	}
-	company, err := config.ParseCompany([]byte(peopleCompanyYAML + `    contact:
-      atlassian_account_id: ${` + variable + `}
-`))
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
+	company := moduletest.CompanyAtDesk(t, peopleCompanyYAML+`    contact:
+      accounts:
+        desk: ${`+variable+`}
+`)
 	e := testEngineWith(t, engine.Options{Company: company,
 		Environment: config.MapSource{variable: "acc-founder"}})
 
@@ -61,7 +60,7 @@ func TestAContactIDResolvesThroughTheNodesOwnChain(t *testing.T) {
 		t.Fatalf("decode: %v (%s)", err, rec.Body)
 	}
 	if answer.Match == nil || answer.Match.Handle != "founder" {
-		t.Errorf("the founder's Atlassian account resolves to %s, want the founder the "+
+		t.Errorf("the founder's account at the desk resolves to %s, want the founder the "+
 			"handed environment names", rec.Body)
 	}
 }

@@ -127,7 +127,7 @@ func TestACodeAccessIsOneOfItsThreeTiers(t *testing.T) {
 // splitting the fleet's epoch.
 func TestACodeAccessOnAHumanSeatIsRefused(t *testing.T) {
 	t.Parallel()
-	human := "name: Acme\nroles:\n  - name: Sarah\n    kind: human\n    contact: {atlassian_account_id: acc-sarah}\n"
+	human := "name: Acme\nroles:\n  - name: Sarah\n    kind: human\n"
 	for _, tc := range []struct {
 		name, block string
 		refused     bool
