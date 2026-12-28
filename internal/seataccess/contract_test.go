@@ -315,6 +315,6 @@ func TestEveryGrowthSeatRoundTripsThroughItsOnePath(t *testing.T) {
 		}
 	}
 	if growthLanes < 2 {
-		t.Errorf("the sweep found %d growth seats, want Apple Ads' and Google Analytics' at least", growthLanes)
+		t.Errorf("the sweep found %d growth seats, want Meta Ads' and Google Analytics' at least", growthLanes)
 	}
 }

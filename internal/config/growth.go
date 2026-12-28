@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -381,24 +380,6 @@ func (s *GrowthSpend) validate(p *problems, here Path) {
 
 // atField is a field below a path.
 func atField(parent Path, name string) Path { return at(parent, name) }
-
-// growthConnectionID is a connection's name in its block.
-var growthConnectionID = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
-})
-
-// checkGrowthConnections holds a block's connection ids, the keys of its
-// connections, to their shape: a block may hold several connections to its
-// vendor (several teams, organizations or business portfolios), each under its
-// id, a map key so a setup form's merge patch can address one.
-func checkGrowthConnections(p *problems, here Path, ids []string) {
-	for _, id := range ids {
-		if !growthConnectionID().MatchString(id) {
-			p.add(entry(here, id), ErrUnknownValue, "%q is not a connection id: lowercase letters, digits and "+
-				"hyphens, starting with a letter, at most 32", id)
-		}
-	}
-}
 
 // validateGrowth holds every growth block to the framework's rules: its
 // approvers are people, as a module's connection's are, its caps are amounts, and its

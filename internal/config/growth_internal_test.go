@@ -148,21 +148,9 @@ func TestGrowthCapsAreAmountsInTheAccountsCurrency(t *testing.T) {
 	}
 }
 
-// A connection's id is a short lowercase name, each once; a growth seat level
-// is one of the three.
-func TestGrowthConnectionIDsAndLevels(t *testing.T) {
+// A growth seat level is one of the three.
+func TestAGrowthLevelIsOneOfTheThree(t *testing.T) {
 	t.Parallel()
-	var p problems
-	checkGrowthConnections(&p, field("integrations.ads.connections"), []string{"eu", "Team A", "9x"})
-	got := strings.Join(problemPaths(p.err()), " ")
-	for _, want := range []string{"connections.Team A", "connections.9x"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("%s was not refused: %s", want, got)
-		}
-	}
-	if strings.Contains(got, "connections.eu") {
-		t.Errorf("a good id was refused: %s", got)
-	}
 	if growthLevelProblem("") != "" || growthLevelProblem("administer") != "" || growthLevelProblem("admin") == "" {
 		t.Error("a growth level is misjudged")
 	}

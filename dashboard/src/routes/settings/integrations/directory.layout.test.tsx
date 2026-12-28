@@ -33,7 +33,6 @@ const GROWTH: [key: string, name: string, vendor: Vendor][] = [
   ["google_play", "Google Play", "google-play"],
   ["google_ads", "Google Ads", "google-ads"],
   ["meta_ads", "Meta Ads Manager", "meta-ads"],
-  ["apple_ads", "Apple Ads", "apple-ads"],
   ["google_analytics", "Google Analytics", "google-analytics"],
   ["search_console", "Search Console", "google-search-console"],
   ["adsense", "AdSense", "google-adsense"],
@@ -114,7 +113,7 @@ describe.each(["light", "dark"] as const)("on a %s document", (theme) => {
       await mount(width, theme, EVERY, ATTENTION);
       expect(drawn().slice(-4)).toEqual([
         ["Mobile apps", ["Google Play"]],
-        ["Advertising", ["Google Ads", "Meta Ads Manager", "Apple Ads"]],
+        ["Advertising", ["Google Ads", "Meta Ads Manager"]],
         ["Analytics", ["Google Analytics", "Search Console"]],
         ["Ad revenue", ["AdSense", "AdMob"]],
       ]);
@@ -147,7 +146,7 @@ describe.each(["light", "dark"] as const)("on a %s document", (theme) => {
       await mount(width, theme, CATALOG);
       expect(drawn().slice(-4)).toEqual([
         ["Mobile apps", ["Google Play"]],
-        ["Advertising", ["Google Ads", "Meta Ads Manager", "Apple Ads"]],
+        ["Advertising", ["Google Ads", "Meta Ads Manager"]],
         ["Analytics", ["Google Analytics", "Search Console"]],
         ["Ad revenue", ["AdSense", "AdMob"]],
       ]);
