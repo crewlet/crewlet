@@ -353,7 +353,7 @@ func (e *outrankedSinkError) Error() string {
 }
 
 // freshSwitch is a provisioning command's flag for a fresh webhook secret —
-// `-recreate-webhooks` on github and confluence, `-recreate-webhook` on jira —
+// `-recreate-webhooks` on confluence, `-recreate-webhook` on jira —
 // declared once, by name.
 //
 // THE FLAG AND ITS SPELLING ARE ONE DECLARATION. A pass refuses the switch
@@ -387,9 +387,7 @@ func (f freshSwitch) value() provision.FreshSwitch {
 // whole `${VAR}` ref names, where the run registers a hook at all, and either
 // asked for a fresh secret or ref resolves to nothing — a secret that resolves
 // is registered as it is. base is the address the run registers its hooks at,
-// and empty where it registers none: no webhook address, or nothing to
-// register one on (GitHub with no `integrations.github.provisioning`), which
-// its caller knows and this does not.
+// and empty where it registers none.
 func webhookMintsInto(ref string, fresh bool, value func(string) string, base string) []string {
 	name := soleVarOf(ref)
 	if name == "" || base == "" || !fresh && strings.TrimSpace(value(ref)) != "" {
@@ -491,9 +489,6 @@ type vendorCommand struct {
 //
 // Ordered per vendor, because the printed usage is this slice.
 var vendorCommands = map[string][]vendorCommand{
-	"github": {
-		{"provision", "<company.yaml>", runGitHubProvision},
-	},
 	"jira": {
 		{"provision", "<company.yaml>", runJiraProvision},
 	},

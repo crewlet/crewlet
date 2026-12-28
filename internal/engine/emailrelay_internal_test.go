@@ -294,7 +294,7 @@ func TestARelayThatTakesNoLoginEndsNoEmail(t *testing.T) {
 		}
 		w.bookPasses(3 * 24 * time.Hour)
 		claimed, heard := 0, 0
-		for _, m := range w.changes.rows() {
+		for _, m := range w.changes.rows(w.Context()) {
 			if m.State != email.StateWaiting && m.State != email.StateChecking {
 				t.Errorf("an email is %q for %q", m.State, m.Reason)
 			}

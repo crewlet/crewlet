@@ -71,7 +71,10 @@ test("a stored account is listed where its app asks for none, is gone or was not
 });
 
 test("a person's own accounts are those they hold, each with its value", () => {
-  const contact: HumanContact = { github_login: "jane", accounts: { desk_eu: "d-2", old: "o-1" } };
+  const contact: HumanContact = {
+    slack_user_id: "U0JANE",
+    accounts: { desk_eu: "d-2", old: "o-1" },
+  };
   expect(heldAccounts(company, installed, contact).map((a) => [a.app, a.value])).toEqual([
     ["Acme Desk (desk_eu)", "d-2"],
     ["old", "o-1"],

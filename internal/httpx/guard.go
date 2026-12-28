@@ -284,8 +284,8 @@ func (g *guard) judging(judge judgement) control {
 // reachable. IPv4 in IPv6 form, or behind the well-known NAT64 prefix, is
 // judged as the IPv4 address; an IPv6 zone is never public (public.go).
 //
-// IT IS THE VERDICT FOR A CALLER WITH AN ADDRESS AND NO DIAL (internal/config,
-// internal/github), with no resolver for NAT64 prefixes. A dialer never asks
+// IT IS THE VERDICT FOR A CALLER WITH AN ADDRESS AND NO DIAL (internal/config),
+// with no resolver for NAT64 prefixes. A dialer never asks
 // it: [Guarded] and [ResolvePublic] use a [Rule] on their own network, since
 // only it knows its prefixes; an address under one carrying 10.0.0.5 passes
 // here though the translator delivers it to a private address.

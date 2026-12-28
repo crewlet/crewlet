@@ -82,10 +82,8 @@ func companyAt(t *testing.T, doc, vendor string) string {
 }
 
 // readerCompanyDoc is a company every reader of the company has work in: a
-// seat with a GitHub token and a Slack app, a GitHub, Jira and Confluence
-// block, each signing secret a whole ${VAR}, every vendor at VENDOR — GitHub's
-// with an organization to register its hook on, without which a run registers
-// none.
+// seat with a Jira token and a Slack app, a Jira and a Confluence block, each
+// signing secret a whole ${VAR}, every vendor at VENDOR.
 const readerCompanyDoc = `
 name: Nimbus
 providers:
@@ -94,13 +92,6 @@ providers:
     main:
       model: claude-sonnet-5
 integrations:
-  github:
-    enabled: true
-    url: VENDOR
-    token: ghp-an-org-token
-    webhook_secret: "${GITHUB_WEBHOOK_SECRET}"
-    provisioning:
-      org: nimbus
   jira:
     url: VENDOR
     email: ops@example.com
@@ -116,8 +107,8 @@ roles:
     handle: ceo
     llm: main
     mcp_env:
-      github:
-        GITHUB_TOKEN: "${GITHUB_TOKEN_CEO}"
+      jira:
+        JIRA_API_TOKEN: "${JIRA_TOKEN_CEO}"
     integrations:
       slack:
         enabled: false
@@ -238,9 +229,6 @@ func readersOfTheCompany() []readerRun {
 	}
 	const sink, public = "-print", "-public-url=https://crewlet.example.com"
 	return []readerRun{
-		vendorRun("github provision", sink, public),
-		vendorRun("github provision", "-dry-run"),
-		vendorRun("github provision", sink, public, "-recreate-webhooks"),
 		vendorRun("jira provision", sink, public),
 		vendorRun("jira provision", "-dry-run"),
 		vendorRun("jira provision", sink, public, "-recreate-webhook"),
@@ -350,12 +338,12 @@ func TestAStoppedNodeReadsAndRecordsTheFleetsStoreItself(t *testing.T) {
 	t.Run("the store answers, and the run says how it got there", func(t *testing.T) {
 		t.Parallel()
 		cfg := bootstrapWithKeyring(t, "k1")
-		if _, errs, err := secretsCmd(t, cfg, "set", "GITHUB_ORG_TOKEN",
+		if _, errs, err := secretsCmd(t, cfg, "set", "JIRA_ORG_TOKEN",
 			"-value", storedOrgToken); err != nil {
 			t.Fatalf("seed: %v (%s)", err, errs)
 		}
-		vendor := newGitHubStub(t)
-		out, errs, err := provisionCmd(t, githubCompanyFile(t, vendor.URL), "-dry-run", "-config", cfg,
+		vendor := newJiraStub(t)
+		out, errs, err := provisionCmd(t, jiraCompanyFile(t, vendor.URL), "-dry-run", "-config", cfg,
 			"-public-url", "https://crewlet.example.com")
 		if err != nil {
 			t.Fatalf("a dry run with the engine stopped: %v\n%s", err, errs)
@@ -368,18 +356,18 @@ func TestAStoppedNodeReadsAndRecordsTheFleetsStoreItself(t *testing.T) {
 			}
 		}
 		if got := vendor.bearers(); !slices.Equal(got, []string{storedOrgToken}) {
-			t.Errorf("GitHub was asked with %q, want the stored token alone:\n%s", got, out)
+			t.Errorf("Jira was asked with %q, want the stored token alone:\n%s", got, out)
 		}
 	})
 	t.Run("a -secret-store record lands on the fleet's store", func(t *testing.T) {
 		t.Parallel()
 		cfg := bootstrapWithKeyring(t, "k1")
 		sink, closeRun := secretStoreSink(t, noEnviron, "-config", cfg)
-		if err := sink.Record(t.Context(), "GITHUB_TOKEN_SWE", "ghp-minted"); err != nil {
+		if err := sink.Record(t.Context(), "JIRA_TOKEN_SWE", "tok-minted"); err != nil {
 			t.Fatalf("record into the fleet's store: %v", err)
 		}
 		closeRun()
-		if got := fleetRowsOf(t, cfg)["GITHUB_TOKEN_SWE"]; got != "ghp-minted" {
+		if got := fleetRowsOf(t, cfg)["JIRA_TOKEN_SWE"]; got != "tok-minted" {
 			t.Errorf("a -secret-store write with the engine stopped did not land on the "+
 				"fleet's store: %q", got)
 		}
@@ -401,7 +389,7 @@ func secretStoreSink(t *testing.T, environ config.Source, flags ...string) (prov
 		*sinks.store.bootstrap = filepath.Join(t.TempDir(), "absent.yaml")
 	}
 	companySecrets, err := openCompanyStore(environ, sinks.store,
-		"crewlet github provision")
+		"crewlet jira provision")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -588,15 +576,13 @@ func TestASecretsUsageErrorIsAnsweredBeforeAnyRoute(t *testing.T) {
 // or two, is told to name exactly one — not to name a running member, which
 // would not fix it — and reaches no vendor.
 //
-// Mutation: check the sink only where it is opened, after the route, and the
-// GitHub, Jira and Confluence rows get the cluster member's refusal
-// instead.
+// Mutation: check the sink only where it is opened, after the route, and both
+// rows get the cluster member's refusal instead.
 func TestAProvisioningRunsChoiceOfSinkIsAnsweredBeforeAnyRoute(t *testing.T) {
 	t.Parallel()
 	cfg := clusterMemberConfig(t)
 	const public = "-public-url=https://crewlet.example.com"
 	for _, command := range [][]string{
-		{"github", "provision", public},
 		{"jira", "provision", public},
 		{"confluence", "provision", public},
 	} {
@@ -640,22 +626,22 @@ func TestAProvisioningRunsChoiceOfSinkIsAnsweredBeforeAnyRoute(t *testing.T) {
 // value the node holds.
 func TestARunOnARunningNodeReadsTheFleetThroughIt(t *testing.T) {
 	t.Parallel()
-	node := newRevealNode(t, map[string]string{"GITHUB_ORG_TOKEN": storedOrgToken,
+	node := newRevealNode(t, map[string]string{"JIRA_ORG_TOKEN": storedOrgToken,
 		"UNREAD": "x"})
 	cfg := bootstrapForURL(t, node.server.URL)
 	holdTheStore(t, storePathOf(t, cfg), store.EstateNode)
 
-	vendor := newGitHubStub(t)
-	out, errs, err := cli(t, "github", "provision", githubCompanyFile(t, vendor.URL), "-dry-run",
+	vendor := newJiraStub(t)
+	out, errs, err := cli(t, "jira", "provision", jiraCompanyFile(t, vendor.URL), "-dry-run",
 		"-config", cfg, "-public-url", "https://crewlet.example.com")
 	if err != nil {
 		t.Fatalf("a dry run on a running node failed: %v\n%s", err, errs)
 	}
 	if got := vendor.bearers(); !slices.Equal(got, []string{storedOrgToken}) {
-		t.Errorf("GitHub was asked with %q, want the fleet's token alone:\n%s", got, out)
+		t.Errorf("Jira was asked with %q, want the fleet's token alone:\n%s", got, out)
 	}
 	asked, gets := node.batches()
-	if want := []string{"GITHUB_ORG_TOKEN"}; len(asked) != 1 ||
+	if want := []string{"JIRA_ORG_TOKEN"}; len(asked) != 1 ||
 		!slices.Equal(asked[0], want) || len(gets) != 0 {
 		t.Errorf("asked %v and %v, want one batch of %v", asked, gets, want)
 	}
@@ -676,13 +662,13 @@ func TestARunOnARunningNodeReadsTheFleetThroughIt(t *testing.T) {
 // Nothing is printed, and no vendor is asked with a credential that is not there.
 func TestARefusedReadThroughTheNodeSaysBothWhyAndWhatItTakes(t *testing.T) {
 	t.Parallel()
-	node := newRevealNode(t, map[string]string{"GITHUB_ORG_TOKEN": storedOrgToken})
+	node := newRevealNode(t, map[string]string{"JIRA_ORG_TOKEN": storedOrgToken})
 	node.refuse = http.StatusForbidden
 	cfg := bootstrapForURL(t, node.server.URL)
 	holdTheStore(t, storePathOf(t, cfg), store.EstateNode)
 
-	out, _, err := cliIn(t, tokenEnviron("pat-of-a-person"), "github", "provision",
-		githubCompanyFile(t, untouchedVendor(t)), "-dry-run", "-config", cfg,
+	out, _, err := cliIn(t, tokenEnviron("pat-of-a-person"), "jira", "provision",
+		jiraCompanyFile(t, untouchedVendor(t)), "-dry-run", "-config", cfg,
 		"-public-url", "https://crewlet.example.com")
 	if err == nil {
 		t.Fatalf("a refused reveal resolved anyway:\n%s", out)
@@ -716,7 +702,7 @@ func TestARunReadingTheCompanysValuesIsToldItsOwnWayPast(t *testing.T) {
 	node := newRevealNode(t, nil)
 	cfg := bootstrapForURL(t, node.server.URL)
 	holdTheStore(t, storePathOf(t, cfg), store.EstateNode)
-	company := githubCompanyFile(t, untouchedVendor(t))
+	company := jiraCompanyFile(t, untouchedVendor(t))
 
 	for _, tc := range []struct {
 		name string
@@ -730,12 +716,12 @@ func TestARunReadingTheCompanysValuesIsToldItsOwnWayPast(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			_, _, err := cliIn(t, noEnviron, append([]string{"github", "provision",
+			_, _, err := cliIn(t, noEnviron, append([]string{"jira", "provision",
 				company, "-dry-run"}, tc.args...)...)
 			if err == nil {
 				t.Fatal("a run with no bearer for the node read its values")
 			}
-			for _, want := range append([]string{"crewlet github provision", apiTokenEnv,
+			for _, want := range append([]string{"crewlet jira provision", apiTokenEnv,
 				"Tier A", "machine token"}, tc.also...) {
 				if !strings.Contains(err.Error(), want) {
 					t.Errorf("the refusal omits %q: %v", want, err)
@@ -792,7 +778,7 @@ func TestAScratchStoreIsRefusedByTheCommandThatWasRun(t *testing.T) {
 	cfg := seatsNodeTierA(t, dir)
 	company, _ := harnessCompanyFile(t)
 	for _, args := range [][]string{
-		{"github", "provision", githubCompanyFile(t, untouchedVendor(t)), "-dry-run", "-config", cfg},
+		{"jira", "provision", jiraCompanyFile(t, untouchedVendor(t)), "-dry-run", "-config", cfg},
 		{"llm", "list", "-company", company, "-config", cfg},
 	} {
 		command := "crewlet " + args[0] + " " + args[1]
@@ -828,14 +814,14 @@ func TestAScratchStoreIsRefusedByTheCommandThatWasRun(t *testing.T) {
 // more batch, and an unheld one costs nothing — never a GET reveal per seat.
 func TestASecretStoreSinkReadsBackThroughTheRunsRoute(t *testing.T) {
 	t.Parallel()
-	held := map[string]string{"GITHUB_TOKEN_SWE": "ghp-held", "GITHUB_TOKEN_CTO": "ghp-cto"}
+	held := map[string]string{"JIRA_TOKEN_SWE": "tok-held", "JIRA_TOKEN_CTO": "tok-cto"}
 	readBack := func(t *testing.T, sink provision.TokenSink) {
 		t.Helper()
-		if value, ok, err := sink.Value(t.Context(), "GITHUB_TOKEN_SWE"); err != nil ||
-			!ok || value != "ghp-held" {
+		if value, ok, err := sink.Value(t.Context(), "JIRA_TOKEN_SWE"); err != nil ||
+			!ok || value != "tok-held" {
 			t.Errorf("a held token read back as %q, %v, %v", value, ok, err)
 		}
-		if value, ok, err := sink.Value(t.Context(), "GITHUB_TOKEN_NEW"); err != nil || ok {
+		if value, ok, err := sink.Value(t.Context(), "JIRA_TOKEN_NEW"); err != nil || ok {
 			t.Errorf("a token nothing holds read back as %q, %v, %v", value, ok, err)
 		}
 	}
@@ -870,13 +856,13 @@ func TestASecretStoreSinkReadsBackThroughTheRunsRoute(t *testing.T) {
 				*sinks.store.bootstrap = filepath.Join(t.TempDir(), "absent.yaml")
 			}
 			companySecrets, err := openCompanyStore(tokenEnviron(cliFixtureToken), sinks.store,
-				"crewlet github provision")
+				"crewlet jira provision")
 			if err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(companySecrets.Close)
 			if _, err := companySecrets.resolver(t.Context(),
-				[]string{"GITHUB_TOKEN_SWE", "GITHUB_TOKEN_NEW"}, io.Discard); err != nil {
+				[]string{"JIRA_TOKEN_SWE", "JIRA_TOKEN_NEW"}, io.Discard); err != nil {
 				t.Fatal(err)
 			}
 			sink, err := sinks.open(t.Context(), companySecrets, io.Discard)
@@ -888,23 +874,23 @@ func TestASecretStoreSinkReadsBackThroughTheRunsRoute(t *testing.T) {
 				t.Errorf("the read-backs asked %v and %v, want them answered from the run's "+
 					"one batch", asked, gets)
 			}
-			if value, ok, err := sink.Value(t.Context(), "GITHUB_TOKEN_CTO"); err != nil ||
-				!ok || value != "ghp-cto" {
+			if value, ok, err := sink.Value(t.Context(), "JIRA_TOKEN_CTO"); err != nil ||
+				!ok || value != "tok-cto" {
 				t.Errorf("a held token the run did not read read back as %q, %v, %v",
 					value, ok, err)
 			}
 			if asked, gets := node.batches(); len(asked) != 2 ||
-				!slices.Equal(asked[1], []string{"GITHUB_TOKEN_CTO"}) || len(gets) != 0 {
+				!slices.Equal(asked[1], []string{"JIRA_TOKEN_CTO"}) || len(gets) != 0 {
 				t.Errorf("a read-back beyond the batch asked %v and %v, want one more batch "+
 					"of that name", asked, gets)
 			}
-			if err := sink.Record(t.Context(), "GITHUB_TOKEN_NEW", "ghp-minted"); err != nil {
+			if err := sink.Record(t.Context(), "JIRA_TOKEN_NEW", "tok-minted"); err != nil {
 				t.Fatal(err)
 			}
-			if value, ok, _ := sink.Value(t.Context(), "GITHUB_TOKEN_NEW"); !ok || value != "ghp-minted" {
+			if value, ok, _ := sink.Value(t.Context(), "JIRA_TOKEN_NEW"); !ok || value != "tok-minted" {
 				t.Errorf("a token this run recorded read back as %q, %v", value, ok)
 			}
-			if stored, _ := node.holds("GITHUB_TOKEN_NEW"); stored != "ghp-minted" {
+			if stored, _ := node.holds("JIRA_TOKEN_NEW"); stored != "tok-minted" {
 				t.Errorf("the record did not reach the named node: %q", stored)
 			}
 		})

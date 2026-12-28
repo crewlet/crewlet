@@ -1,7 +1,6 @@
 package webhooks
 
 import (
-	"strconv"
 	"strings"
 )
 
@@ -16,7 +15,7 @@ import (
 //
 // The empty filter is what keeps an absent field from becoming a gap in the
 // line: a webhook body routinely omits half of what a summary would like, and
-// joining blindly produces "GitHub  opened PR #12" with a doubled space, or a
+// joining blindly produces "Jira  issue created OPS-4" with a doubled space, or a
 // line that starts or ends with one.
 func join(parts ...string) string {
 	kept := parts[:0]
@@ -97,32 +96,6 @@ func jiraSummary(body map[string]any) string {
 		action,
 		str(issue, "key"),
 		quoted(str(object(issue, "fields"), "summary")))
-}
-
-func githubSummary(event string, body map[string]any) string {
-	action := str(body, "action")
-	sender := str(object(body, "sender"), "login")
-	repo := str(object(body, "repository"), "full_name")
-
-	var what string
-	switch event {
-	case "push":
-		branch := strings.TrimPrefix(str(body, "ref"), "refs/heads/")
-		what = "pushed " + strconv.Itoa(len(list(body, "commits"))) + " commit(s) to " + branch
-	case "pull_request":
-		pr := object(body, "pull_request")
-		what = join(action+" PR #"+num(pr, "number"), quoted(str(pr, "title")))
-	case "issues":
-		issue := object(body, "issue")
-		what = join(action+" issue #"+num(issue, "number"), quoted(str(issue, "title")))
-	default:
-		what = join(event, action)
-	}
-	where := ""
-	if repo != "" {
-		where = "on " + repo
-	}
-	return join("GitHub", sender, what, where)
 }
 
 func confluenceSummary(body map[string]any) string {

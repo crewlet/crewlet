@@ -25,7 +25,7 @@ type Bounds struct {
 	// Probes are the declared probes whose credential holds their read.
 	Probes Probes
 	// Values are the company's values of each bound probe parameter, by
-	// integration then parameter ("github" → "repo" → ["acme/web"]). A
+	// integration then parameter ("google_play" → "app" → ["com.acme.web"]). A
 	// Google Play listing reads "google_play" → "app".
 	Values map[string]map[string][]string
 	// Hosts are the company's public hosts ([PublicHosts]).

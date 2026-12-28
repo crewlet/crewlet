@@ -88,7 +88,7 @@ func (e *Engine) mintedFor(c *Company, handle string) map[string]integration.Kin
 		}
 	}
 	// Credentials issued at use wait on an integration's step as a seal does
-	// (a person installing the agent's GitHub App), so a value naming one is
+	// (a person installing the agent's app), so a value naming one is
 	// told as waiting, never as a secret the operator forgot (package doc,
 	// "Seat credentials issued at use").
 	for _, issuer := range e.seatIssuers(c) {

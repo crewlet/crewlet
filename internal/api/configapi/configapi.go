@@ -445,7 +445,7 @@ func New(opts Options) (*Service, error) {
 		node:           opts.Node, raises: opts.Raises, secrets: opts.Secrets, grants: opts.Grants,
 	}
 	if s.raises == nil {
-		s.raises = failClosedRaises(s.Managed)
+		s.raises = failClosedRaises
 	}
 	return s, nil
 }

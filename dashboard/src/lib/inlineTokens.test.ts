@@ -23,13 +23,14 @@ import {
   NO_SCOPE,
   type RoomSet,
 } from "./inlineTokens.ts";
+import { githubHost } from "~/test/codeHost.ts";
 
 /** What a run's tokens are, as `kind:text`, read under `owners`. */
 function said(text: string, owners: readonly string[] = []): string[] {
   return inlineTokens(text, new Set(owners)).map((t) => `${t.kind}:${t.text}`);
 }
 
-const GHE: LinkHost = { kind: "github", url: "https://github.example.com" };
+const GHE = githubHost(undefined, "https://github.example.com");
 const FORGE: LinkHost = {
   kind: "module",
   url: "https://forge.example.com",
@@ -402,7 +403,7 @@ describe("repositories", () => {
 });
 
 describe("bare numbers", () => {
-  const GH: LinkHost[] = [{ kind: "github", url: "https://github.com", owners: ["acme"] }];
+  const GH = [githubHost(["acme"])];
   /** A run's references as `path#id` for its text, read in a message of `texts`. */
   const placed = (text: string, texts: readonly string[] = [text]) =>
     inlineTokens(text, new Set(["acme"]), messageScope(texts, GH)).flatMap((t) =>
@@ -470,7 +471,7 @@ describe("rooms", () => {
   // THE COMPANY'S ROOMS, as the frame reads them: every one a name prose may
   // spell as a colour or an issue's number.
   const ROOMS = new Set(["e2e", "2fa", "b2b", "2026", "launch", "e2e-tests"]);
-  const GH: LinkHost[] = [{ kind: "github", url: "https://github.com", owners: ["acme"] }];
+  const GH = [githubHost(["acme"])];
   /** A run's tokens as `kind:text`, read against `rooms` in a message of `texts`. */
   const read = (text: string, rooms: RoomSet = ROOMS, texts: readonly string[] = [text]) =>
     inlineTokens(text, new Set(["acme"]), messageScope(texts, GH), rooms).map(

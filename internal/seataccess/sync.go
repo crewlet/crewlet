@@ -503,9 +503,8 @@ func (s *syncer) unread(ctx context.Context, h string, seat Seat, inDoc bool, re
 // adopt records, rather than duplicates, what the vendor already holds for a
 // seat the ledger has no account for: an account under the engine's naming
 // (one made before the ledger existed), where the seat is on; and a
-// credential sealed outside the sync (a GitHub App's key from the manifest
-// route, a Slack bot token from the install landing, what a person brought
-// back from a trip), wherever it is found.
+// credential sealed outside the sync (a Slack bot token from the install landing, what a
+// person brought back from a trip), wherever it is found.
 // Where the account is whoever the credential signs in as, the record follows
 // it ([Catalog.SignedIn]). One a create left behind unanswered is the engine's own,
 // so it is recorded for a seat that is off by now as well, which takes it away.
@@ -1117,8 +1116,8 @@ func (s *syncer) faultAll(rec *Record, lanes []Lane, verb StepVerb, err error) {
 //
 // THE LANE IS NAMED ONLY WHERE THE KIND HAS SEVERAL. Every kind but Atlassian
 // grants one lane named after itself, and every list that draws a finding
-// already names its integration, so a lead of "GitHub: " on a GitHub finding
-// read as "GitHub: GitHub: ..." on the Integrations landing. Jira and
+// already names its integration, so a lead of "Slack: " on a Slack finding
+// read as "Slack: Slack: ..." on the Integrations landing. Jira and
 // Confluence are two lanes over one Atlassian account, and there the lane is
 // what tells a reader which product refused.
 func (s *syncer) finding(kind integration.FindingKind, h string, lane Lane, f *Failure) {
@@ -1252,8 +1251,6 @@ func firstNonEmpty(values ...string) string {
 // LaneName is a lane as its vendor names itself, for a sentence.
 func LaneName(lane Lane) string {
 	switch lane {
-	case LaneGitHub:
-		return "GitHub"
 	case LaneJira:
 		return "Jira"
 	case LaneConfluence:

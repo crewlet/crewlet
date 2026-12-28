@@ -13,9 +13,9 @@ import (
 // (Google Cloud at Operator) and the CTO on nothing, under a case's integrations.
 func accessCompany(t *testing.T, kind integration.Kind, integrations string) setupapi.AccessQuery {
 	t.Helper()
-	sre := `{"enabled": true, "level": "operator", "projects": ["acme-web"]}`
-	if kind == integration.KindGitHub {
-		sre = `{"enabled": true}`
+	block := `{"enabled": true, "level": "operator", "projects": ["acme-web"]}`
+	if kind == integration.KindSlack {
+		block = `{"enabled": true, "bot_token": "${SRE_BOT}", "signing_secret": "${SRE_SIGNING}"}`
 	}
 	cfg, err := config.ParseCompany([]byte(`{
   "name": "Acme",
@@ -23,7 +23,7 @@ func accessCompany(t *testing.T, kind integration.Kind, integrations string) set
   "integrations": ` + integrations + `,
   "roles": [
     {"name": "SRE", "handle": "sre", "llm": "zulu",
-     "integrations": {"` + string(kind) + `": ` + sre + `}},
+     "integrations": {"` + string(kind) + `": ` + block + `}},
     {"name": "CTO", "handle": "cto", "llm": "zulu"}
   ]
 }`))
@@ -37,6 +37,10 @@ func accessCompany(t *testing.T, kind integration.Kind, integrations string) set
 	return setupapi.AccessQuery{Kind: kind, Company: cfg, Roster: roster, Revision: "rev-1"}
 }
 
+// handedInSlack is Slack connected with nothing for the engine to provision by,
+// so its accounts are managed outside Crewlet.
+const handedInSlack = `{"slack": {}}`
+
 // provisionedCloud is Google Cloud connected and provisioned by the engine, its
 // federation key named but unset, so its vendor cannot be read.
 const provisionedCloud = `{"google_cloud": {"enabled": true, "provisioning": {
@@ -45,19 +49,20 @@ const provisionedCloud = `{"google_cloud": {"enabled": true, "provisioning": {
 
 // A PLAN IS DRAWN ONLY WHERE THE SYNC TAKES STEPS (H3).
 //
-// Google Cloud provisioned: the CTO's turn-on is planned. GitHub managed outside:
+// Google Cloud provisioned: the CTO's turn-on is planned. Managed outside:
 // no plan and no step-up. Mutation: plan regardless of the mode, and a case here
 // fails.
 func TestAPlanIsDrawnOnlyWhereTheSyncTakesSteps(t *testing.T) {
 	t.Parallel()
 	e, _ := sealingEngine(t, "https://jira.example.com")
-	api := e.SeatAccessAPI(nil, func() bool { return false })
+	api := e.SeatAccessAPI(nil)
 	turnOn := func(lane seataccess.Lane, level string) seataccess.Draft {
-		return seataccess.Draft{Seats: map[string]map[seataccess.Lane]seataccess.Desired{
-			"cto": {lane: {Enabled: true, Level: level, Scope: []string{"acme-web"}}}}}
+		on := seataccess.Desired{Enabled: true, Level: level}
+		if lane == seataccess.LaneGoogleCloud {
+			on.Scope = []string{"acme-web"}
+		}
+		return seataccess.Draft{Seats: map[string]map[seataccess.Lane]seataccess.Desired{"cto": {lane: on}}}
 	}
-	external := `{"github": {"enabled": true, "url": "https://github.example.invalid",
-  "webhook_secret": "${GITHUB_WEBHOOK_SECRET}"}}`
 	steps := func(p seataccess.PlanAnswer) int {
 		n := 0
 		for _, sp := range p.Plans {
@@ -72,7 +77,7 @@ func TestAPlanIsDrawnOnlyWhereTheSyncTakesSteps(t *testing.T) {
 		planned, stepUp bool
 	}{
 		"provisioned":             {seataccess.LaneGoogleCloud, "operator", provisionedCloud, true, true},
-		"managed outside Crewlet": {seataccess.LaneGitHub, "", external, false, false},
+		"managed outside Crewlet": {seataccess.LaneSlack, "", handedInSlack, false, false},
 	} {
 		q := accessCompany(t, tc.lane.Kind(), tc.integrations)
 		plan, err := api.Plan(t.Context(), q, turnOn(tc.lane, tc.level))
@@ -106,7 +111,7 @@ func TestAPlanIsDrawnOnlyWhereTheSyncTakesSteps(t *testing.T) {
 // AN OFFER THAT COULD NOT BE READ VOUCHES FOR NOTHING, AND IS NEVER KEPT.
 //
 // Google Cloud's federation key is unset, so its vendor cannot be opened: the lane offers no
-// levels (a turn-on asks a step-up) and nothing is cached. GitHub managed
+// levels (a turn-on asks a step-up) and nothing is cached. One managed
 // outside Crewlet needs no vendor, so its offer is whole and kept. Mutation:
 // cache what failed, and the first case fails.
 func TestAFailedOfferReadIsNeverKept(t *testing.T) {
@@ -119,7 +124,7 @@ func TestAFailedOfferReadIsNeverKept(t *testing.T) {
 		return ok
 	}
 	q := accessCompany(t, integration.KindGoogleCloud, provisionedCloud)
-	offers := e.seatOffers(t.Context(), q.Kind, q.Company, q.Roster, "rev-failed", false)
+	offers := e.seatOffers(t.Context(), q.Kind, q.Company, q.Roster, "rev-failed")
 	if len(offers) != 1 || len(offers[0].Levels) != 0 || !seataccess.AsksStepUp(offers[0],
 		seataccess.Desired{}, seataccess.Desired{Enabled: true, Level: "operator", Scope: []string{"acme-web"}}) {
 		t.Errorf("an unreadable Google Cloud offers %+v, want no levels, so a turn-on asks a "+
@@ -128,13 +133,12 @@ func TestAFailedOfferReadIsNeverKept(t *testing.T) {
 	if cached(integration.KindGoogleCloud, "rev-failed") {
 		t.Error("an offer that could not be read was cached")
 	}
-	q = accessCompany(t, integration.KindGitHub, `{"github": {"enabled": true,
-  "url": "https://github.example.invalid", "webhook_secret": "${GITHUB_WEBHOOK_SECRET}"}}`)
-	offers = e.seatOffers(t.Context(), q.Kind, q.Company, q.Roster, "rev-external", false)
+	q = accessCompany(t, integration.KindSlack, handedInSlack)
+	offers = e.seatOffers(t.Context(), q.Kind, q.Company, q.Roster, "rev-external")
 	if len(offers) != 1 || offers[0].Managed != seataccess.ManagedExternal ||
-		!cached(integration.KindGitHub, "rev-external") {
-		t.Errorf("an external GitHub offers %+v (cached %v), want it external and kept",
-			offers, cached(integration.KindGitHub, "rev-external"))
+		!cached(integration.KindSlack, "rev-external") {
+		t.Errorf("an external Slack offers %+v (cached %v), want it external and kept",
+			offers, cached(integration.KindSlack, "rev-external"))
 	}
 }
 

@@ -76,9 +76,9 @@ func seatAccessWrite() Tool {
 			"integration": integrationArg("a connected module's name"),
 			"enabled":     flag("false disables its account at the vendor and keeps it."),
 			"access": text("Its role or level, by the vendor's id or exact name. Not where an agent "+
-				"is given permissions (GitHub, some modules), nor for Slack or a module without levels (none).", nameBytes),
+				"is given permissions (some modules), nor for Slack or a module without levels (none).", nameBytes),
 			"permissions": {kind: "object", members: oneOf("", "none", "read", "write"),
-				description: "Only the permissions to change, each by its key there, such as contents at GitHub."},
+				description: "Only the permissions to change, each by its key there, such as contents at a code host."},
 			"scope": names("The whole list of repositories, projects, spaces or channels it is "+
 				"narrowed to; empty is the vendor's default reach.", 100),
 		}),

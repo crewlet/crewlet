@@ -59,7 +59,7 @@ type CodeSession interface {
 // CodeRepository is one repository of a forge.
 type CodeRepository struct {
 	// Key is the repository's key in the atlas: what its forge's address
-	// reduces to ([atlas.ForgeRepositoryKey]), which is also what a mirror's
+	// reduces to ([atlas.RepositoryKeyOf]), which is also what a mirror's
 	// source address reduces to.
 	Key string
 

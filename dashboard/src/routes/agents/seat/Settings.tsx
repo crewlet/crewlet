@@ -66,12 +66,11 @@ export function credentialState(value: string | undefined): string {
 /**
  * What each contact identity is called, as a person names it — `contact`'s
  * keys are the config's own (`internal/org/role.go`), and printed with their
- * underscores swapped for spaces they read "github login".
+ * underscores swapped for spaces they read "slack user id".
  */
 const CONTACT_LABELS: Readonly<Record<string, string>> = {
   slack_user_id: "Slack member id",
   atlassian_account_id: "Atlassian account id",
-  github_login: "GitHub login",
 };
 
 /** A contact key's label: the table's, or the key in sentence case for one a newer engine added. */
@@ -166,7 +165,7 @@ export function Settings({
                 rather than that one is required. */}
             {human && contacts.length === 0 && (
               <Callout variant="warning">
-                Reached only through the dashboard: their Slack, GitHub or tracker activity is not
+                Reached only through the dashboard: their Slack or tracker activity is not
                 attributed to them. Add a contact identity in {placeName(STRUCTURE_PATH)}.
               </Callout>
             )}
