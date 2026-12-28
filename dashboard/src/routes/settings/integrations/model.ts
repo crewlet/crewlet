@@ -20,7 +20,13 @@ import { useOrg } from "~/lib/store-hooks.ts";
 import { indexOrg } from "~/lib/seats.ts";
 import { useManagedConfig } from "~/lib/useWriteAccess.ts";
 import { useViewer } from "~/lib/viewer.ts";
-import { SERVICE_NAMES, chatVendorName, useBackends, type OrgServices } from "~/lib/services.ts";
+import {
+  SERVICE_NAMES,
+  chatVendorName,
+  trackerVendorName,
+  useBackends,
+  type OrgServices,
+} from "~/lib/services.ts";
 import { useStableValue } from "~/lib/useStableValue.ts";
 import { asSentence } from "~/lib/format.ts";
 import type { AgentAvatar } from "~/lib/avatar.ts";
@@ -28,7 +34,7 @@ import { pathSegment, rest, RestError } from "~/protocol/index.ts";
 import type { IntegrationRow, IntegrationTool, ReconcileFinding } from "~/contract/integrations.ts";
 import type { VendorTextPart } from "~/contract/vendortext.ts";
 import type {
-  ChatVendor,
+  ServiceVendor,
   SetupRequirement,
   SetupSeatState,
   SetupToolState,
@@ -60,6 +66,7 @@ import {
   type EntryState,
 } from "./entries.ts";
 import { useInstalled } from "./store/modules.ts";
+import type { HeldSurface } from "../SetupForm.tsx";
 import type { ModulesAnswer } from "~/contract/modules.ts";
 import type { RestResult } from "~/lib/useRest.ts";
 import { useRecheck } from "~/routes/settings/recheck.ts";
@@ -410,8 +417,8 @@ export interface Tool {
   delivered: number | null;
   /** What to have ready to connect, when the setup listing says: see [haveReadyOf]. */
   haveReady: string[];
-  /** Every product the tool reaches, where a Crewlet service holds each: nothing is left to connect. */
-  held: { name: string; heldBy: string }[];
+  /** Every product the tool reaches, where something else holds each: nothing is left to connect. */
+  held: HeldSurface[];
 }
 
 /** What does a built-in service's work instead. */
@@ -706,8 +713,11 @@ function seatRowsOf(
  */
 export function useBuiltIns(): BuiltInService[] {
   const backends = useBackends();
-  const vendor = useViewer().chatVendor;
-  return useMemo(() => builtIns(backends, vendor), [backends, vendor]);
+  const { chatVendor, trackerVendor } = useViewer();
+  return useMemo(
+    () => builtIns(backends, chatVendor, trackerVendor),
+    [backends, chatVendor, trackerVendor],
+  );
 }
 
 /** A node running no company has nothing to say about any service. */
@@ -720,7 +730,8 @@ const NO_COMPANY = "This node runs no company yet.";
  */
 export function builtIns(
   backends: OrgServices | null,
-  chatVendor: ChatVendor | null,
+  chatVendor: ServiceVendor | null,
+  trackerVendor: ServiceVendor | null,
 ): BuiltInService[] {
   const tracker = backends?.tracker;
   const knowledge = backends?.knowledge;
@@ -736,6 +747,14 @@ export function builtIns(
       sentence: tracker === undefined ? NO_COMPANY : "Projects, tasks, your inbox and My work.",
       ...(tracker === "jira"
         ? { replacedBy: { name: "Jira", line: "jira", connection: "atlassian" } }
+        : {}),
+      ...(tracker === "vendor"
+        ? {
+            replacedBy: {
+              name: trackerVendorName(trackerVendor),
+              ...(trackerVendor && { line: trackerVendor.name, connection: trackerVendor.name }),
+            },
+          }
         : {}),
       ...(tracker === "worklet" ? { open: openService("worklet", "Open Worklet") } : {}),
     },

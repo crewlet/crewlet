@@ -376,6 +376,21 @@ func TestADisconnectOfWhatProductsRestOnTakesNothingAway(t *testing.T) {
 	}
 }
 
+// THE COMPANY'S TRACKER IS NOT TORN DOWN, for the same reason: the settings still name it.
+func TestADisconnectOfTheCompanysTrackerTakesNothingAway(t *testing.T) {
+	e, _ := sealingEngine(t, "https://jira.example.com")
+	const connected = "integrations: {desk: {settings: {url: \"https://desk.example.com\"}}}\n"
+	e.UseConfigWriter(noopWriter{})
+	for backend, held := range map[string]bool{"desk": true, "worklet": false} {
+		e.epoch.current.Store(revisedWith(t, e, moduletest.Installed, connected+"tracker: {backend: "+backend+"}\n", moduletest.Backlog()))
+		pass := &removingPass{}
+		_, err := vendorDisconnect{engine: e, kind: "desk", pass: pass}.Disconnect(t.Context(), integration.TeardownRequest{By: testParty})
+		if pass.ran == held || errors.Is(err, integration.ErrBlockNotRemoved) != held || held && !strings.Contains(err.Error(), "tracker.backend") {
+			t.Errorf("with the work in %s: %v, and the teardown ran: %v", backend, err, pass.ran)
+		}
+	}
+}
+
 // A REVISION THE SETTINGS REFUSED IS NOT THE VENDOR'S FAILURE: the error is
 // [integration.ErrBlockNotRemoved] over the settings' refusal, so the status
 // row says the settings hold it, never the vendor that already let go.

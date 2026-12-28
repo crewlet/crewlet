@@ -137,8 +137,12 @@ const JobCodeHost Job = "code_host"
 // reads through it.
 const JobCodeFiles Job = "code_files"
 
+// JobTracker is the company's work: what is assigned and said there wakes its agents, where
+// the company names the connection for that.
+const JobTracker Job = "tracker"
+
 // AllJobs is every one.
-var AllJobs = []Job{JobChat, JobChatThread, JobCodeHost, JobCodeFiles}
+var AllJobs = []Job{JobChat, JobChatThread, JobCodeHost, JobCodeFiles, JobTracker}
 
 // Valid reports whether j is one this build knows.
 func (j Job) Valid() bool { return slices.Contains(AllJobs, j) }
@@ -380,6 +384,9 @@ func Of(d *module.Definition) Asks {
 		if h.Files {
 			a.Jobs = append(a.Jobs, JobCodeFiles)
 		}
+	}
+	if d.Jobs.Tracker != nil {
+		a.Jobs = append(a.Jobs, JobTracker)
 	}
 	for _, l := range d.Levels() {
 		a.levels = append(a.levels, l.Value)

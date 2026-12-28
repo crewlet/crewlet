@@ -23,6 +23,12 @@ describe("the model wizard's draft, as the assistant reads it", () => {
     }
   });
 
+  it("says auto mode as the wizard does", () => {
+    const field = modelDraftFields([]).find((f) => f.path === "auto_mode")!;
+    const read = (autoMode: boolean) => field.read({ ...emptyDraft(EXECUTORS), autoMode });
+    expect([field.label, read(false), read(true)]).toEqual(["Auto mode", "Off", "On"]);
+  });
+
   // READ, NEVER SET: a change goes through the wizard's own step, where a
   // sign-in is tested before anything is stored.
   it("offers the assistant nothing to set", () => {

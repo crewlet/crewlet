@@ -2097,10 +2097,20 @@ knowledge:
 
 ```yaml
 tracker:
-  backend: worklet                       # worklet (default) | jira | none
+  backend: worklet                       # worklet (default) | jira | none, or the
+                                         #   name of a connection to an app that
+                                         #   keeps work
 ```
 
 Which **work tracker** this company runs, on the same terms as `knowledge.backend`. Unset derives `jira` when an `integrations.jira` block is declared and `worklet` otherwise; `worklet` beside `integrations.jira` is refused (work would be filed in two places and a unit's `project` key would name two trackers). `none` means no work tracker: nothing is filed or routed as a work item, and a seat is woken by everything else (chat, schedules, a [meet](../concepts/meets.md), and connected integrations' webhooks, a code host's issue among them).
+
+**A tracker from a module.** An installed [module](#modules) can be the tracker; the question before its install says so. Write the name of the connection (`tracker: {backend: acme_tracker}`), or choose it under **Work tracker** on the app's page in **Company › Integrations**. It is never derived: an app that keeps work may be connected for its tools alone, beside Worklet. What changes once it is the tracker:
+
+- A unit's or a person's `project` names one there. If the app says which projects it has, a key it lacks is a problem on the connection's page.
+- Worklet is off, and work is filed with the app's own tools. An event that says which item it is about makes the turn that item's, as on Jira.
+- The connection can't be disconnected until another tracker is chosen.
+
+A name that is no connection, or one to an app that keeps no work, is refused at `tracker.backend`, and so is a connection beside `integrations.jira`. Its links are drawn with the app's logo and the item's key, whether or not it is the tracker.
 
 The two axes are **separate**: Worklet against a Confluence wiki, or Jira against Doclet, is an ordinary arrangement, with separate routing and lead maps.
 

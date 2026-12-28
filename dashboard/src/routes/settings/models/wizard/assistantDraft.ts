@@ -60,5 +60,6 @@ export function modelDraftFields(seats: readonly string[]): readonly DraftFieldS
       read: (d) => d.timeout || String(DEFAULT_HARNESS_TIMEOUT_SECONDS),
     },
     { path: "web_tools", label: "Web tools", read: (d) => (d.webDenied ? "Denied" : "Allowed") },
+    { path: "auto_mode", label: "Auto mode", read: (d) => (d.autoMode ? "On" : "Off") },
   ];
 }
