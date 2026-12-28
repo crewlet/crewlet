@@ -761,7 +761,7 @@ func TestStoppedAndSavedEndTheTurn(t *testing.T) {
 		"too late": {before: "a day has gone by", want: "too_late", over: true, says: "a fixed sentence of the company's instead of an answer"},
 		"deleted":  {before: "somebody deleted it", want: "deleted", over: true},
 		"one that did not arrive": {before: "the same call has run, and it did not arrive", want: "not_delivered", over: true,
-			says: "their mail server did not take it"},
+			says: "passed its check and did not arrive"},
 		"one that may have": {before: "the same call has run, and nobody can tell", want: "unsure", over: true, says: "may have arrived"},
 		// Who has an answer gets no sentence, and who gets it got it because one was stopped.
 		"one more that is stopped": {word: email.WordStop, before: "it is one more", want: "stopped", over: true,
