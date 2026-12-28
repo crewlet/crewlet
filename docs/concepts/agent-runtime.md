@@ -304,7 +304,7 @@ In a turn that an [email](email.md) started, whoever wrote it, and in all work f
 
 Everything else goes on: news for a person, a question that names a colleague agent, a work item assigned to a person, a change they are asked to review. A message sent through a vendor's own tool says nothing of whether it asks, so the engine can't tell.
 
-The prompt says so in place of how to ask for a decision: finish what doesn't depend on it, and say in the report what was left undone and whose decision it is. "Your access" says in the same way to name what the agent lacks rather than to ask for it, and the reviewer is told that a step left undone and named so is no reason to send the work back. A [browser seat's](code-sandbox.md#what-the-agent-is-told) run is told to leave undone what it would first ask a person for.
+The prompt says so in place of how to ask for a decision: change nothing the work doesn't ask for, finish what doesn't depend on the answer, and say in the report what was left undone and whose decision it is. "Your access" says in the same way to name what the agent lacks rather than to ask for it, and the reviewer is told that a step left undone and named so is no reason to send the work back. A [browser seat's](code-sandbox.md#what-the-agent-is-told) run is told to leave undone what it would first ask a person for.
 
 ### The thread a turn was woken in
 
