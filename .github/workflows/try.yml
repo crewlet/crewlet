@@ -14,9 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'hist 11000013 14000101'
-          - 'hist 12000413 13000147'
-          - 'on 62d8530211571f249b83d9bf1b597fe0f1098e00 hist 11000443 14000512'
+          - 'suite ./internal/chatlet'
+          - 'on 62d8530211571f249b83d9bf1b597fe0f1098e00 suite ./internal/chatlet'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,7 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 20d9c9004faf186cf4e927fd2a29168f386d6783
+          ref: f26a56232f4b03acb52a84e9349637095cd3a69b
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
