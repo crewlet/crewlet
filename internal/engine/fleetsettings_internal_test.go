@@ -780,6 +780,30 @@ func TestAMarkThatNobodyLiftsKeepsASettingOutForAMinute(t *testing.T) {
 	w.looks(f, copiesPath, "1 of 1 have 1")
 }
 
+// A SMALLER SIZE AND A COPY THAT HOLDS ALL GET PAST SUCH A MARK TOO, a minute after it was first seen: that size may be just what makes
+// the room which the mark waits for, and the copy counts whatever becomes of another one. Neither takes the mark off.
+//
+// Mutations: hold the size to the mark for good; hold there how many copies count.
+func TestASmallerSizeGetsPastAMarkThatNobodyLifts(t *testing.T) {
+	t.Parallel()
+	const gib = 1 << 30
+	w := streamsOf(t, map[string]uint64{trackerLog: 100})
+	w.has(trackerLog, 3)
+	log := w.streams[trackerLog]
+	log.MaxBytes, log.Sure, log.Refilling, log.Moving = 4*gib, 2, true, true
+	f := w.holder("node-a")
+	w.wants(sizeAt(trackerSize, 2*gib))
+	waits := fmt.Sprintf("0 of 1 have %d", 4*gib)
+	w.looks(f, trackerSize, waits)
+	w.now = w.now.Add(58 * time.Second)
+	w.looks(f, trackerSize, waits)
+	w.looks(f, trackerSize, waits, trackerLog+"~3", fmt.Sprintf("%s=%d", trackerLog, 2*gib))
+	w.looks(f, trackerSize, fmt.Sprintf("1 of 1 have %d", 2*gib))
+	if !log.Refilling {
+		t.Error("another size, or a copy that counts, takes the mark off")
+	}
+}
+
 // WHAT CAN'T BE CARRIED OUT FOR WANT OF THE STREAMS IS TAKEN UP ALL THE SAME: a broker that nobody leads doesn't say which there are, and
 // the record says so, with since when, or no alarm would ever go by it. What had been met before stays met.
 //
