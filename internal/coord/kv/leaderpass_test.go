@@ -88,6 +88,27 @@ func scopesOf(t *testing.T, latest map[string]jetstream.KeyValueEntry) map[strin
 	return out
 }
 
+// A BUCKET'S PASS HANDS ON THE REVISION IT MUST REACH: over a copy that ends before it, as that of
+// a leader that was replaced does, the pass is lost.
+//
+// Mutation: leave the pass's UpTo unset in passUnder, and it is red.
+func TestAPassOfABucketIsLostBeforeTheRevisionItMustReach(t *testing.T) {
+	t.Parallel()
+	f := openFleetForTest(t, embeddedNATS(t), fmt.Sprintf("f%d", bucketSeq.Add(1)))
+	putBudget(t.Context(), t, f.budgets, "a", 1)
+	_, index, err := keysUnder(t.Context(), f.js, f.budgets, jetstream.AllKeys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bucket := f.budgets.(settledBucket)
+	if _, err := bucket.passUnder(t.Context(), []string{jetstream.AllKeys}, false, index.Last); err != nil {
+		t.Errorf("a pass over a copy that ends where it must = %v", err)
+	}
+	if _, err := bucket.passUnder(t.Context(), []string{jetstream.AllKeys}, false, index.Last+1); !errors.Is(err, jsapi.ErrPassLost) {
+		t.Errorf("a pass over a copy that ends one before = %v, want it lost", err)
+	}
+}
+
 // A PASS THAT DID NOT COME TO ITS END IS THROWN AWAY AND MADE AGAIN, nothing of it kept, and
 // where none comes to its end every key is read from the leader by itself, said once in the
 // log: slow, and never short, wrong or an error. A server whose passes are not the leader's
