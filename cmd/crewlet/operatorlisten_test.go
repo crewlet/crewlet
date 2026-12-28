@@ -13,6 +13,8 @@ import (
 	"github.com/crewlet/crewlet/internal/api/operator"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
+	"github.com/crewlet/crewlet/internal/module/pack"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 )
 
@@ -32,31 +34,31 @@ func TestAListeningAssistantIsToldWhenAnApplyChangesItsTools(t *testing.T) {
 	t.Parallel()
 	n := bootUnconfigured(t, "a-test-token-long-enough-for-tier-a")
 	n.reconcile()
-	if err := n.settle(n.put(companyYAML)); err != nil {
+	if err := n.settle(n.put(companyYAML + noKnowledgeYAML)); err != nil {
 		t.Fatalf("the company: %v", err)
 	}
 	sess, changed := n.listen(t)
 	if listed := toolNames(t, sess); !slices.Contains(listed, builtin.CreateWorkItemTool) ||
-		!slices.Contains(listed, builtin.SearchKnowledgeTool) {
-		t.Fatalf("the premise: a company with a tracker and a knowledge base is offered %v", listed)
+		slices.Contains(listed, builtin.SearchKnowledgeTool) {
+		t.Fatalf("the premise: a company with a tracker and no knowledge base is offered %v", listed)
+	}
+
+	if err := n.settle(n.put(companyYAML + n.itsWikiYAML(t))); err != nil {
+		t.Fatalf("the knowledge base: %v", err)
+	}
+	told(t, changed, "the revision that added a knowledge base")
+	if listed := toolNames(t, sess); !slices.Contains(listed, builtin.SearchKnowledgeTool) {
+		t.Errorf("after the revision that added a knowledge base the assistant is offered %v, "+
+			"want %s among it", listed, builtin.SearchKnowledgeTool)
 	}
 
 	if err := n.settle(n.put(companyYAML + noKnowledgeYAML)); err != nil {
-		t.Fatalf("the knowledge base switched off: %v", err)
+		t.Fatalf("the knowledge base retired: %v", err)
 	}
-	told(t, changed, "the revision that switched the knowledge base off")
+	told(t, changed, "the revision that retired the knowledge base")
 	if listed := toolNames(t, sess); slices.Contains(listed, builtin.SearchKnowledgeTool) {
-		t.Errorf("after the revision that switched the knowledge base off the assistant is offered "+
+		t.Errorf("after the revision that retired the knowledge base the assistant is offered "+
 			"%v, still with %s", listed, builtin.SearchKnowledgeTool)
-	}
-
-	if err := n.settle(n.put(companyYAML)); err != nil {
-		t.Fatalf("the knowledge base back on: %v", err)
-	}
-	told(t, changed, "the revision that brought the knowledge base back")
-	if listed := toolNames(t, sess); !slices.Contains(listed, builtin.SearchKnowledgeTool) {
-		t.Errorf("after the revision that brought the knowledge base back the assistant is offered %v, "+
-			"want %s among it", listed, builtin.SearchKnowledgeTool)
 	}
 }
 
@@ -65,6 +67,26 @@ func TestAListeningAssistantIsToldWhenAnApplyChangesItsTools(t *testing.T) {
 const noKnowledgeYAML = `knowledge:
   backend: none
 `
+
+// itsWikiYAML keeps the company's knowledge base in a wiki that a module connects, appended
+// to [companyYAML], with the module's package in the node's own folder. It comes and goes
+// with a revision, where a node keeps serving Doclet until it restarts. Nobody asks its
+// program anything: the search is offered by the connection alone.
+func (n *unconfiguredNode) itsWikiYAML(t *testing.T) string {
+	t.Helper()
+	archive, err := pack.Write(pack.Files{Definition: []byte(moduletest.Shelf), Program: []byte("\x00asm\x01\x00\x00\x00"),
+		Logo: []byte("<svg/>"), Readme: []byte("# Shelf\n"), Licence: []byte("MIT\n")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest, _, _, err := n.e.Modules().Add(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return "modules:\n  shelf: {version: 1.0.0, digest: \"" + digest + "\"}\n" +
+		"integrations:\n  shelf: {settings: {site: acme, key: a-key-for-the-wiki}}\n" +
+		"knowledge: {backend: shelf}\n"
+}
 
 // A PEER'S REBUILD REACHES AN ASSISTANT LISTENING HERE, through the engine's
 // own queue. An assistant's listing may reach any ingress node, so a node that
