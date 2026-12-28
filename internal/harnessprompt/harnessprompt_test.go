@@ -85,7 +85,7 @@ func TestAStepNobodyAllowedIsPutToAPerson(t *testing.T) {
 	nudged := 0
 	r := &record{run: sandbox.PendingRun{WorkItem: &types.WorkItem{Backend: types.WorkWorklet,
 		ID: "0190c6e4-0000-7000-8000-000000000001", Key: "ENG-7"}}}
-	if got := asker(r, publish(), &nudged).Answer(t.Context(), nil, ""); got != "no: "+sayStepPut {
+	if got := asker(r, publish(), &nudged).Answer(t.Context(), nil, ""); got != "no: "+sayOfStep.put {
 		t.Fatalf("the harness is told %q, want no, and that a person is asked", got)
 	}
 	if len(r.asks) != 1 || nudged != 1 {
@@ -142,7 +142,7 @@ func TestWhatTheEngineDecidesIsNotAskedTwice(t *testing.T) {
 		asks  int
 	}{
 		"a step": {publish(), "yes: Bash", 0},
-		"a plan": {planned(), "no: " + sayPlanPut, 1},
+		"a plan": {planned(), "no: " + sayOfPlan.put, 1},
 	} {
 		nudged, r := 0, &record{}
 		a := asker(r, c.asked, &nudged)
@@ -169,11 +169,11 @@ func TestNothingGoesThroughOnAFault(t *testing.T) {
 	}{
 		"the run was closed":            {closed: "This run was stopped.", want: "This run was stopped."},
 		"the prompt was not read":       {fault: func(a *Asker) { a.Prompts = harness{err: down} }, want: sayUnread},
-		"this node holds no record":     {fault: func(a *Asker) { a.Runs = nil }, want: sayNotAsked},
-		"the step could not be taken":   {record: record{takeErr: down}, want: sayNotAsked},
-		"the run could not be read":     {record: record{getErr: down}, want: sayNotAsked},
+		"this node holds no record":     {fault: func(a *Asker) { a.Runs = nil }, want: sayOfStep.notAsked},
+		"the step could not be taken":   {record: record{takeErr: down}, want: sayOfStep.notAsked},
+		"the run could not be read":     {record: record{getErr: down}, want: sayOfStep.notAsked},
 		"the run is gone":               {record: record{gone: true}, want: sayEnded},
-		"the question was not recorded": {record: record{askErr: down}, want: sayNotAsked},
+		"the question was not recorded": {record: record{askErr: down}, want: sayOfStep.notAsked},
 		"the run runs no more":          {record: record{outcome: sandbox.AskNotRunning}, want: sayEnded},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -205,9 +205,9 @@ func TestARunWaitsOnOneQuestionAtATime(t *testing.T) {
 		run  sandbox.PendingRun
 		want string
 	}{
-		"the same step":         {waiting(publish().Step), sayWaitsAlready},
-		"another step":          {waiting(planned().Step), sayWaitsOnAnother},
-		"a question of its own": {sandbox.PendingRun{Question: "Which branch?"}, sayWaitsOnAnother},
+		"the same step":         {waiting(publish().Step), sayOfStep.waitsAlready},
+		"another step":          {waiting(planned().Step), sayOfStep.waitsOnAnother},
+		"a question of its own": {sandbox.PendingRun{Question: "Which branch?"}, sayOfStep.waitsOnAnother},
 	} {
 		nudged := 0
 		r := &record{run: c.run, outcome: sandbox.AskAlreadyAsked}
@@ -236,13 +236,13 @@ func TestTheQuestionSaysWhatTheStepDoes(t *testing.T) {
 		"a tool too long":   {"", "", strings.Repeat("t", decision.MaxQuestion), "May swe take the step below?"},
 		"a tool of no name": {"", "", "a`b", "May swe take the step below?"},
 	} {
-		question, _, refusal := Asker{Seat: "swe"}.word(sandbox.PromptAsked{Kind: sandbox.PromptStep, Tool: c.tool,
+		question, _ := Asker{Seat: "swe"}.wordStep(sandbox.PromptAsked{Kind: sandbox.PromptStep, Tool: c.tool,
 			Act: c.act, On: c.on, Input: json.RawMessage(`{}`)})
-		if question != c.want || refusal != "" {
-			t.Errorf("%s: a person is asked %q (%q), want %q", name, question, refusal, c.want)
+		if question != c.want {
+			t.Errorf("%s: a person is asked %q, want %q", name, question, c.want)
 		}
 	}
-	question, beside, _ := Asker{Seat: "swe"}.word(sandbox.PromptAsked{Kind: sandbox.PromptStep, Tool: "Bash",
+	question, beside := Asker{Seat: "swe"}.wordStep(sandbox.PromptAsked{Kind: sandbox.PromptStep, Tool: "Bash",
 		Act: "run", On: "curl -H 'x-api-key: " + key + "' https://example.com",
 		Input: json.RawMessage(`{"command":"curl -H 'x-api-key: ` + key + `' https://example.com"}`)})
 	if strings.Contains(question+beside, key) || !strings.Contains(question, "https://example.com") {
@@ -260,7 +260,7 @@ func TestTheQuestionSaysWhatTheStepDoes(t *testing.T) {
 func TestAPersonReadsTheStepWhole(t *testing.T) {
 	t.Parallel()
 	beside := func(tool, input string) string {
-		_, beside, _ := Asker{Seat: "swe"}.word(sandbox.PromptAsked{Kind: sandbox.PromptStep, Tool: tool,
+		_, beside := Asker{Seat: "swe"}.wordStep(sandbox.PromptAsked{Kind: sandbox.PromptStep, Tool: tool,
 			Input: json.RawMessage(input)})
 		return beside
 	}
@@ -304,7 +304,7 @@ func TestALongStepIsCutInItsLongFieldsAlone(t *testing.T) {
 		}
 		return string(raw)
 	}
-	_, beside, _ := Asker{Seat: "swe"}.word(sandbox.PromptAsked{Kind: sandbox.PromptStep, Tool: "Edit",
+	_, beside := Asker{Seat: "swe"}.wordStep(sandbox.PromptAsked{Kind: sandbox.PromptStep, Tool: "Edit",
 		Input: json.RawMessage(`{"old_string":` + field("OLD\n"+long+"old end") + `,"new_string":` +
 			field("NEW\n"+long+"new end") + `,"file_path":"/srv/app/main.go"}`)})
 	for _, want := range []string{"OLD\n", "old end", "NEW\n", "new end", "left out here", "**file\\_path:** `/srv/app/main.go`"} {
@@ -328,7 +328,7 @@ func TestALongStepIsCutInItsLongFieldsAlone(t *testing.T) {
 			nudged, r := 0, &record{}
 			step := publish()
 			step.On, step.Input = value, json.RawMessage(input)
-			if got := asker(r, step, &nudged).Answer(t.Context(), nil, ""); got != "no: "+sayStepPut {
+			if got := asker(r, step, &nudged).Answer(t.Context(), nil, ""); got != "no: "+sayOfStep.put {
 				t.Errorf("%s: nobody can be asked about the step: %.200s", name, got)
 			}
 		}
@@ -342,7 +342,7 @@ func TestALongStepIsCutInItsLongFieldsAlone(t *testing.T) {
 func TestAPlanIsApprovedWholeOrNotAskedAbout(t *testing.T) {
 	t.Parallel()
 	nudged, r := 0, &record{}
-	if got := asker(r, planned(), &nudged).Answer(t.Context(), nil, ""); got != "no: "+sayPlanPut {
+	if got := asker(r, planned(), &nudged).Answer(t.Context(), nil, ""); got != "no: "+sayOfPlan.put {
 		t.Fatalf("the harness is told %q, want no, and that a person is asked", got)
 	}
 	ask := r.asks[0]
