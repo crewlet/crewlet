@@ -28,8 +28,9 @@ type shelf struct {
 }
 
 func (s *shelf) List(_ context.Context, f email.Filter) ([]email.Message, bool, error) {
-	all := slices.DeleteFunc(slices.Clone(s.emails), func(m email.Message) bool {
-		return f.Thread != uuid.Nil && m.Thread != f.Thread || m.Agent != f.Agent || !f.Before.IsZero() && !m.At.Before(f.Before)
+	after := 1 + slices.IndexFunc(s.emails, func(m email.Message) bool { return m.ID == f.BeforeID }) // 0 for none
+	all := slices.DeleteFunc(slices.Clone(s.emails[after:]), func(m email.Message) bool {
+		return f.Thread != uuid.Nil && m.Thread != f.Thread || m.Agent != f.Agent
 	})
 	if s.most > 0 && len(all) > s.most {
 		return all[:s.most], true, nil

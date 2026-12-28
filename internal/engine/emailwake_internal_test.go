@@ -700,6 +700,7 @@ func TestTheWakeOfAnAnswerBringsWhatTheAgentWroteFirst(t *testing.T) {
 		s := loopOf(t, coordmem.NewFleet(), newSharedBook(), "node-a", nil)
 		const order = "jane, one of the company's people, in chat: Ask them for forty rungs."
 		first := s.beginsOne("tom@parts.example", order, email.WordRewriteInternal)
+		time.Sleep(16 * time.Minute) // the call that wrote it may be waiting for the word
 		if woken, _ := s.since(); len(woken) != 1 || woken[0].Email != first || woken[0].Text != "We need forty rungs." ||
 			woken[0].Begun != (emailwake.Begun{At: s.message(first).At.Round(0), Subject: "Parts", Order: order}) {
 			t.Fatalf("maya is told of her own email with %+v, want its order and its text once", woken)
