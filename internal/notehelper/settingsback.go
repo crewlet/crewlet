@@ -309,6 +309,23 @@ func settingsBack(f flags) (code int, said []string, err error) {
 		if why != "" {
 			said, stood = append(said, why), exitSettingsStood
 		}
+		if change.Left != nil {
+			// MADE ANEW, IT NEVER HAD WHAT IT LACKS: the file is kept as it was without this save, or nothing goes.
+			before, beforeErr := run.Apply(home, changes...)
+			if beforeErr != nil || !before.Exists {
+				before.Text = home
+			}
+			at, _, _ := setAside(f.file, before.Bytes)
+			if stands, asideErr := os.ReadFile(at); asideErr != nil || !bytes.Equal(stands, before.Bytes) { //nolint:gosec // the run's own script names it
+				change = *change.Left
+			} else {
+				said = append(said, fmt.Sprintf("%s was saved over a link to %s, and what it lacks was taken out there. That file as it was before is %s", over.path, f.file, at))
+			}
+		}
+		if len(change.Spared) > 0 {
+			said = append(said, fmt.Sprintf("%s was saved over a link to %s: what it holds was added there, and what it lacks was left there, since it may never have held that: %s",
+				over.path, f.file, entriesNamed(change.Spared)))
+		}
 		changes = append(changes, change)
 	}
 	back, err := run.Apply(home, changes...)
@@ -431,7 +448,7 @@ func readOvers(dir string) ([]overText, error) {
 			return nil, &recordUnread{at, err}
 		}
 		_, seenErr := os.Stat(filepath.Join(at, settingsSeen))
-		o.texts.Seen = seenErr == nil
+		o.texts.Seen, o.texts.Over = seenErr == nil, true
 		overs = append(overs, o)
 	}
 	return overs, nil
@@ -490,14 +507,26 @@ func keptBeside(path string, run homesettings.Run, t homesettings.Texts, why str
 	if !ok {
 		return why + ". What stood there is not kept, since the run's own entries could not be taken out of it for sure"
 	}
+	at, before, err := setAside(path, text)
+	switch {
+	case err != nil:
+		return fmt.Sprintf("%s. What stood there could not be kept beside it: %v", why, err)
+	case before:
+		return why + ". What stood there is " + at
+	}
+	return why + ". What stood there is " + at + ", without what was the run's"
+}
+
+// setAside keeps text beside path, for its owner alone, at one place however often it is asked: before says it was there.
+func setAside(path string, text []byte) (at string, before bool, err error) {
 	sum := sha256.Sum256(text)
-	at := path + settingsKept + hex.EncodeToString(sum[:4])
+	at = path + settingsKept + hex.EncodeToString(sum[:4])
 	file, err := os.OpenFile(at, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // the run's own script names it
 	if errors.Is(err, os.ErrExist) {
 		// KEPT BEFORE, or begun by a put-back that was killed over it: finished then.
 		stands, readErr := os.ReadFile(at) //nolint:gosec // as above
 		if readErr != nil || len(stands) >= len(text) || !bytes.HasPrefix(text, stands) {
-			return why + ". What stood there is " + at
+			return at, true, nil
 		}
 		file, err = os.OpenFile(at, os.O_WRONLY|os.O_TRUNC, 0o600) //nolint:gosec // as above
 	}
@@ -507,10 +536,7 @@ func keptBeside(path string, run homesettings.Run, t homesettings.Texts, why str
 			err = errors.Join(err, os.Remove(at))
 		}
 	}
-	if err != nil {
-		return fmt.Sprintf("%s. What stood there could not be kept beside it: %v", why, err)
-	}
-	return why + ". What stood there is " + at + ", without what was the run's"
+	return at, false, err
 }
 
 // settingsText is the file at path, or that there is none.

@@ -120,6 +120,43 @@ func (r Run) held(path []string, f, l, n entry) int {
 	return 0
 }
 
+// addressed reports whether n holds the address of the tool bridge, and so the token, that one's launch wrote.
+func (r Run) addressed(one laid, n map[string]any) bool {
+	theirs := slices.Collect(maps.Values(texts(n)))
+	return slices.ContainsFunc(slices.Collect(maps.Values(texts(one.l))), func(text string) bool {
+		return bridged.MatchString(text) && slices.Contains(theirs, text)
+	})
+}
+
+// keeps reports whether n holds an entry of f, the home's own, as l, all's first launch, wrote it. WHAT ANY LAUNCH
+// PUTS THERE ITSELF, or the harness does, is none: it is in a file another run wrote anew as well.
+func (r Run) keeps(all []laid, path []string, f, l, n entry) bool {
+	if !f.set || !l.set || !n.set || len(path) > 0 && r.Harness != nil && r.Harness(path, n.value) {
+		return false
+	}
+	if lt, ok := l.value.(map[string]any); ok && !(r.Servers != "" && len(path) == 2 && path[0] == r.Servers) {
+		ft, _ := f.table()
+		nt, _ := n.table()
+		return slices.ContainsFunc(slices.Collect(maps.Keys(lt)), func(key string) bool {
+			return r.keeps(all, append(slices.Clone(path), key), at(ft, key), at(lt, key), at(nt, key))
+		})
+	}
+	switch {
+	case r.named(r.Appended, path):
+		own, _ := f.value.(string)
+		text, _ := n.value.(string)
+		return strings.TrimSpace(own) != "" && strings.Contains(text, own)
+	case r.named(r.Added, path):
+		fl, _ := list(f)
+		nl, _ := list(n)
+		return len(without(fl, nl)) < len(fl)
+	}
+	return l.equal(f) && n.equal(l) && !slices.ContainsFunc(all, func(o laid) bool {
+		wrote := find(o.l, path)
+		return wrote.equal(n) && !wrote.equal(find(o.f, path))
+	})
+}
+
 // added is the text a launch put after the home's own, f, in l.
 func added(f, l entry) string {
 	own, _ := l.value.(string)

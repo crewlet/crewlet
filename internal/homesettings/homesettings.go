@@ -93,12 +93,14 @@ type Run struct {
 // Launches is every launch there was, that one among them, the oldest first: what stands in Now
 // may be an earlier one's, or was read before the last ([Run.wrote]).
 //
-// Seen says that Launched is no launch's but Now as an earlier look took it up, which Now is held to, unless
-// it was made from another launch's text since.
+// Seen says that Launched is no launch's but Now as an earlier look took it up, which Now is held to, unless it was made
+// from another launch's text since. Over says that Now was saved over a link to the settings file: made from that file, it
+// lacks what somebody took out; made anew, what it never had. THE ADDRESS OF THE RUN TELLS THE FIRST ([Run.addressed]), an
+// entry of the home's own as it was ([Run.keeps]) either ([Change.Left]). With neither, nothing goes.
 type Texts struct {
 	Home, From, Launched, Now Text
 	Launches                  []Launch
-	Seen                      bool
+	Seen, Over                bool
 }
 
 // Result is what [Back] answers: the file as it is to stand, whether the
@@ -149,6 +151,12 @@ type Change struct {
 	now     Text
 	dropped []string
 	remarks []string // the comments written since
+	// Spared is each entry, by path, that the text lacks and the home keeps, since nothing shows that it was
+	// taken out ([Texts].Over).
+	Spared []string
+	// Left is the change with nothing taken out, where the text takes something out and may have been made anew: the
+	// caller keeps the file as it was, or goes by this.
+	Left *Change
 }
 
 // Changed is what t.Now says of t.Home.
@@ -196,11 +204,24 @@ func (r Run) Changed(t Texts) (Change, error) {
 	if err != nil {
 		return Change{}, fmt.Errorf("the home's own %w: %w", ErrUnread, err)
 	}
-	want, dropped := r.merged(h, all, n)
-	if same(want, h) {
-		want = nil
+	says := func(adds bool) Change {
+		m := r.merged(h, all, n, adds)
+		if same(m.want, h) {
+			m.want = nil
+		}
+		return Change{want: m.want, now: t.Now, dropped: m.dropped, remarks: remarks, Spared: m.spared}
 	}
-	return Change{want: want, now: t.Now, dropped: dropped, remarks: remarks}, nil
+	change := says(false)
+	if t.Over && !r.addressed(all[0], n) {
+		switch left := says(true); {
+		case len(left.Spared) == 0:
+		case r.keeps(all, nil, entry{all[0].f, true}, entry{all[0].l, true}, entry{n, true}):
+			change.Left = &left
+		default:
+			change = left
+		}
+	}
+	return change, nil
 }
 
 // Apply is home with changes, each of which [Run.Changed] told of that same home: an entry

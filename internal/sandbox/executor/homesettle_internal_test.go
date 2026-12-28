@@ -1119,6 +1119,105 @@ func TestMovingAwayWhatAClearNamesEndsItsFailures(t *testing.T) {
 	}
 }
 
+// A FILE MADE ANEW WHERE A LINK WAS TAKES NOTHING OUT OF THE FILE THAT LED TO, by a person or by another run that found
+// no file there, and changed since: whichever of the runs ends first, a third by that path or not, one of them killed or
+// not, and whatever was changed in the linked file meanwhile. That one has all its own again, or, where the new file has
+// one entry as it was there, stands beside it as it was, named. What was added at either place is there or in the file set
+// aside and named, and nothing of a run's is. The note helper is the real one.
+//
+// Mutation, red: hold a file saved over a link to the launch, whatever it shows.
+func TestAFileMadeAnewWhereALinkWasTakesNothingOutOfItsFile(t *testing.T) {
+	t.Parallel()
+	helper, err := noteHelperBinary(helperbuild.Platform{OS: runtime.GOOS, Arch: runtime.GOARCH})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const own = "model = \"own\"\nspare = \"s\"\n[mcp_servers.home]\ncommand = \"home-mcp\"\n"
+	// Each step a word: S a run starts, E it ends, C a clear ends it, L the link is deleted, N a file of one line is saved
+	// over it and O one of that line and an entry as the linked file has it, P the line is added at the path and Q both, F one
+	// in the linked file.
+	for _, history := range []string{"S0 N E0", "S0 N S1 E1 E0", "S0 N S1 E0 E1", "S0 L S1 P E1 E0", "S0 L S1 P E0 E1", "S0 L S1 P E1 C0",
+		"S0 F L S1 P E1 E0", "S0 F L S1 P E0 E1", "S0 L S1 F P E1 E0", "S0 S2 L S1 P E1 E0 E2", "S0 S2 L S1 P E0 E1 E2", "S0 S2 L S1 P E2 E1 E0",
+		"S0 O E0", "S0 O S1 E1 E0", "S0 L S1 Q E1 E0", "S0 L S1 Q E0 E1"} {
+		t.Run(history, func(t *testing.T) {
+			t.Parallel()
+			underEveryShell(t, func(t *testing.T, argv []string) {
+				root, err := filepath.EvalSymlinks(t.TempDir())
+				if err != nil {
+					t.Fatal(err)
+				}
+				h := &placedHome{t: t, argv: argv, root: root, live: root + "/.tool/config.toml", target: root + "/dotfiles/config.toml"}
+				putAt(t, h.target, own)
+				linkTo(t, "../dotfiles/config.toml", h.live)
+				writeHostProgram(t, root+"/helper", helper, 0o700)
+				var heard strings.Builder
+				does := func(step, cmd string) {
+					code, said := h.runs(cmd)
+					fmt.Fprintf(&heard, "%s: %q\n", step, said)
+					if code != 0 {
+						t.Fatalf("%s exited %d; all of it:\n%s", step, code, heard.String())
+					}
+				}
+				for step := range strings.FieldsSeq(history) {
+					box := "box" + step[1:]
+					p, held := Paths{Home: root + "/" + box, Box: box}, root+"/holds/"+box+"/config.toml"
+					s := h.settingsOf(box, held)
+					s.harness = "codex"
+					switch step[0] {
+					case 'S':
+						does(step, holdHomeShell(s.live, s.held, s.box, s.settle()))
+						putAt(t, p.LaunchedSettings(), "approval_policy = \"never\"\n"+readAt(held)+"\n[mcp_servers.crewlet]\nurl = \"http://127.0.0.1:4100/mcp/crewlet_rt1."+box+"\"\n")
+						does(step, launchedStands(s, p)+"ownhome")
+					case 'E':
+						does(step, s.putBack())
+					case 'C':
+						does(step, "che=1 chl=1; "+s.putBack())
+					case 'L':
+						h.do(os.Remove(h.live))
+					case 'N':
+						h.savedOver(h.live, "k2 = 2\n")
+					case 'O':
+						h.savedOver(h.live, "k2 = 2\nmodel = \"own\"\n")
+					case 'P':
+						h.savedOver(h.live, "k2 = 2\n"+readAt(h.live))
+					case 'Q':
+						h.savedOver(h.live, "k2 = 2\nmodel = \"own\"\n"+readAt(h.live))
+					case 'F':
+						h.savedOver(h.target, "k1 = 1\n"+readAt(h.target))
+					}
+				}
+				file, path := readAt(h.target), readAt(h.live)
+				live := file + path
+				for _, of := range []string{h.live, h.target} {
+					kept, _ := filepath.Glob(of + ".crewlet-kept-*")
+					for _, at := range kept {
+						if !strings.Contains(heard.String(), at) {
+							t.Errorf("%s was set aside and not named", at)
+						}
+						if path += readAt(at); of == h.target && strings.ContainsAny(history, "OQ") {
+							file += readAt(at)
+						}
+					}
+				}
+				for _, want := range []string{"model = \"own\"", "spare = \"s\"", "home-mcp"} {
+					if !strings.Contains(file, want) {
+						t.Errorf("the linked file lost %s", want)
+					}
+				}
+				if !strings.Contains(file+path, "k2 = 2") || strings.Contains(history, "F") && !strings.Contains(file+path, "k1 = 1") {
+					t.Error("a line that was added is gone")
+				}
+				if strings.Contains(file+path, "crewlet_rt1") || strings.Contains(live, "approval_policy") {
+					t.Error("something of a run's was left")
+				}
+				if t.Failed() {
+					t.Logf("the linked file reads %q and the path %q; all of it:\n%s", file, path, heard.String())
+				}
+			})
+		})
+	}
+}
+
 // A PUT-BACK KILLED AS IT DROPS THE LAUNCHES' RECORDS leaves no half of one to go by: what is saved then stays.
 //
 // Mutation, red: remove them where they stand.

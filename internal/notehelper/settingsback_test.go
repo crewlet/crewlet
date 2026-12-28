@@ -78,6 +78,10 @@ func TestSettingsBackAnswersWhatIsToStand(t *testing.T) {
 			code: exitDone, out: none, kept: none},
 		"moved so without the run's": {home: "a = 1\n", from: "a = 1\n", launched: "a = 1\nb = 1\n", now: none, over: "a = 1\n",
 			code: exitDone, out: none, kept: none},
+		"made anew over a link": {home: "a = 1\nc = 1\n", from: "a = 1\nc = 1\n", launched: "a = 1\nc = 1\nb = 1\n", now: "a = 1\nc = 1\nb = 1\n", over: "d = 4\n",
+			code: exitSettingsOut, out: "a = 1\nc = 1\nd = 4\n", said: "/path.toml was saved over a link to DIR/config.toml: what it holds was added there, and what it lacks was left there, since it may never have held that: a, c", kept: none},
+		"an entry gone over a link, another changed at its end": {home: "a = 1\nc = 1\n", from: "a = 1\nc = 1\n", launched: "a = 1\nc = 1\nb = 1\n", now: "a = 2\nc = 1\nb = 1\n", over: "a = 1\nd = 4\n",
+			code: exitSettingsOut, out: "a = 2\nd = 4\n", said: "/path.toml was saved over a link to DIR/config.toml, and what it lacks was taken out there. That file as it was before is DIR/config.toml.crewlet-kept-", kept: "a = 2\nc = 1\n"},
 		"left empty over a link": {home: "a = 1\n", from: "a = 1\n", launched: "a = 1\nb = 1\n", now: "a = 2\nb = 1\n", over: "\n",
 			code: exitSettingsOut, out: "a = 2\n", said: "/path.toml was left empty", kept: none},
 		"left empty where the link leads": {home: "a = 1\n", from: "a = 1\n", launched: "a = 1\nb = 1\n", now: "", over: "a = 2\nb = 1\n",
@@ -142,7 +146,7 @@ func TestSettingsBackAnswersWhatIsToStand(t *testing.T) {
 			if out := readSettings(base + ".out"); out != tc.out {
 				t.Errorf("-out holds %q, want %q", out, tc.out)
 			}
-			said := stderr.String()
+			said := strings.ReplaceAll(stderr.String(), dir, "DIR")
 			if (said == "") != (tc.said == "") || !strings.Contains(said, tc.said) || strings.Contains(said, "twelve") {
 				t.Errorf("it said %q, want it to say %q and no value", said, tc.said)
 			}
@@ -154,7 +158,7 @@ func TestSettingsBackAnswersWhatIsToStand(t *testing.T) {
 				if got := readSettings(at); got != tc.kept {
 					t.Errorf("%s holds %q, want %q", at, got, tc.kept)
 				}
-				if !strings.Contains(said, at) {
+				if !strings.Contains(stderr.String(), at) {
 					t.Errorf("it said %q, want it to name %s", said, at)
 				}
 			}
@@ -416,5 +420,24 @@ func TestASettingsFileLeftBehindIsAnsweredFor(t *testing.T) {
 				t.Errorf("settings-left = %d (%v), want %d, -out %q, want %q, saying %q, want %q", code, once, c.code, out, c.out, stderr.String(), c.said)
 			}
 		})
+	}
+}
+
+// WHAT CAN'T BE KEPT BESIDE THE FILE IS NOT TAKEN OUT OF IT, by a file saved over a link that may have been made anew.
+//
+// Mutation, red: take it out all the same.
+func TestNothingGoesThatCannotBeKept(t *testing.T) {
+	dir := t.TempDir()
+	base := filepath.Join(dir, "base")
+	for at, text := range map[string]string{"": "a = 1\nc = 1\n", ".now": "a = 1\nc = 1\nb = 1\n", settingsRan + "/from": "a = 1\nc = 1\n", settingsRan + "/launched": "a = 1\nc = 1\nb = 1\n", settingsRan + "/whole": "",
+		settingsRan + "/" + settingsOver + "1/path": dir + "/path.toml\n", settingsRan + "/" + settingsOver + "1/text": "a = 1\nd = 4\n",
+		settingsRan + "/" + settingsOver + "1/launched": "a = 1\nc = 1\nb = 1\n", settingsRan + "/" + settingsOver + "1/from": "a = 1\nc = 1\n"} {
+		writeSettings(t, base+at, text)
+	}
+	var stderr bytes.Buffer
+	code, _ := runOnce(t.Context(), []string{"-adapter", "settings-back", "-harness", "codex", "-home", dir, "-base", base, "-kept", base, "-none", base + ".none",
+		"-now", base + ".now", "-file", dir + "/gone/config.toml", "-say", "config.toml", "-out", base + ".out"}, nil, nil, nil, &stderr)
+	if out := readSettings(base + ".out"); code != exitSettingsOut || out != "a = 1\nc = 1\nd = 4\n" || !strings.HasSuffix(stderr.String(), "never have held that: c\n") {
+		t.Errorf("settings-back = %d with -out %q, saying %q", code, out, stderr.String())
 	}
 }

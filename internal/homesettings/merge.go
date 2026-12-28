@@ -39,6 +39,11 @@ func (e entry) equal(o entry) bool { return e.set == o.set && (!e.set || same(e.
 type merging struct {
 	Run
 	dropped, outdone []string
+	// adds has the text take nothing out, and spared is what it lacks.
+	adds   bool
+	spared []string
+	// want is what the home is to hold.
+	want map[string]any
 	// servers is every launch's own servers, as launched and as the home then had them.
 	servers []server
 	// all is every launch, the one the text was made from first.
@@ -51,9 +56,10 @@ type server struct {
 }
 
 // merged is the home's settings h with what changed to n since the launch it was made
-// from, all's first, but for what is a run's; and the entries whose change is not kept.
-func (r Run) merged(h map[string]any, all []laid, n map[string]any) (map[string]any, []string) {
-	m := &merging{Run: r, all: all}
+// from, all's first, but for what is a run's; and the entries whose change is not kept. Where it adds, what n lacks
+// is nobody's removal.
+func (r Run) merged(h map[string]any, all []laid, n map[string]any, adds bool) *merging {
+	m := &merging{Run: r, all: all, adds: adds}
 	f, l := all[0].f, all[0].l
 	h, spelled := r.asLaid(h, l)
 	for _, one := range all {
@@ -65,11 +71,11 @@ func (r Run) merged(h map[string]any, all []laid, n map[string]any) (map[string]
 			}
 		}
 	}
-	out, _ := m.merge(nil, entry{h, true}, entry{f, true}, entry{l, true}, entry{n, true}).value.(map[string]any)
+	m.want, _ = m.merge(nil, entry{h, true}, entry{f, true}, entry{l, true}, entry{n, true}).value.(map[string]any)
 	for _, s := range spelled {
-		s.back(h, out)
+		s.back(h, m.want)
 	}
-	return out, m.dropped
+	return m
 }
 
 // home is the home's own entry h in place of a change to the run's at path, named.
@@ -94,6 +100,11 @@ func (r *merging) merge(path []string, h, f, l, n entry) entry {
 	ours := l.set && !l.equal(f)
 	switch {
 	case n.equal(l), n.equal(h):
+		return h
+	case !n.set && r.adds:
+		if f.set && h.set {
+			r.spared = append(r.spared, strings.Join(path, "."))
+		}
 		return h
 	case !n.set && ours && len(path) > 0 && !l.isTable():
 		// REMOVED, IT WAS THE RUN'S THAT WENT: nobody saw what it had displaced.

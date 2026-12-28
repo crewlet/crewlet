@@ -314,3 +314,90 @@ func TestAChangeTakenBackOnceItWasTakenUpIsGone(t *testing.T) {
 		}
 	}
 }
+
+// A FILE SAVED OVER A LINK TAKES OUT WHAT IT SHOWS IT HAD: with that run's address in it, it was made from the text of the
+// file the link led to, and what it lacks was taken out. With no more than an entry of the person's own as it was, it may
+// as well have been made anew, so what it says with nothing taken out goes along. With neither, what it holds is added,
+// and what it lacks is named and stays. A file saved in its own place is what somebody made of it, whatever it shows.
+//
+// Mutations, each red: hold every one to the launch; take what each launch writes for a sign, or what the harness
+// saves; ask for the address alone, or for none; ask it of a file in its own place.
+func TestAFileMadeAnewOverALinkTakesNothingOut(t *testing.T) {
+	const (
+		server = "[mcp_servers.home]\ncommand = \"home-mcp\"\n"
+		home   = "model = \"own\"\nspare = \"s\"\n" + server
+		own    = "[mcp_servers.crewlet]\nurl = \"http://127.0.0.1:4100/mcp/crewlet_rt1.one\"\n"
+		ran    = "approval_policy = \"never\"\n" + home + own
+		only   = "model = \"own\"\n"
+		words  = "developer_instructions = \"Mine.\"\n"
+		// What another run's launch wrote where there was nothing.
+		others = "approval_policy = \"never\"\n[mcp_servers.crewlet]\nurl = \"http://127.0.0.1:4100/mcp/crewlet_rt1.two\"\n"
+		taken  = "k1 = 1\n" + ran
+	)
+	another := []Launch{launched(home, ran), launched("", others)}
+	for name, c := range map[string]struct {
+		harness, home, launched, now string
+		launches                     []Launch
+		seen, place                  bool
+		want, spared                 string
+		left                         string // with nothing taken out, "" where it is sure
+	}{
+		"a file of one line":                    {now: "k2 = 2\n", want: "k2 = 2\n" + home, spared: "mcp_servers model spare"},
+		"another run's, a line added":           {now: "k2 = 2\n" + others, want: "k2 = 2\n" + home, spared: "mcp_servers.home model spare"},
+		"that run's launch on record too":       {now: "k2 = 2\n" + others, launches: another, want: "k2 = 2\n" + home},
+		"one entry taken out":                   {now: strings.Replace(ran, "spare = \"s\"\n", "", 1), want: "model = \"own\"\n" + server},
+		"every one taken out, the run's left":   {now: "approval_policy = \"never\"\n" + own, want: "[mcp_servers]\n"},
+		"by an editor open since before it":     {now: strings.Replace(home, "spare = \"s\"\n", "", 1), want: "model = \"own\"\n" + server, left: home},
+		"all but a server":                      {now: server, want: server, left: home},
+		"the only entry changed":                {home: only, launched: only + own, now: "model = \"new\"\n", want: "model = \"new\"\n"},
+		"the only entry gone, nothing to show":  {home: only, launched: only + own, now: "k2 = 2\n", want: "k2 = 2\n" + only, spared: "model"},
+		"their words left, with more":           {home: words + only, launched: "developer_instructions = \"Mine.\\n\\nWhat the run is told.\"\n" + only, now: "developer_instructions = \"Mine. More.\"\n", want: "developer_instructions = \"Mine. More.\"\n", left: "developer_instructions = \"Mine. More.\"\n" + only},
+		"since what was taken up there":         {launched: taken, seen: true, launches: another[:1], now: strings.Replace(taken, "spare = \"s\"\n", "", 1), want: "k1 = 1\nmodel = \"own\"\n" + server},
+		"another run's, since that":             {launched: taken, seen: true, launches: another[:1], now: "k2 = 2\n" + others, want: "k1 = 1\nk2 = 2\n" + home, spared: "k1 mcp_servers.home model spare"},
+		"made anew with one of theirs":          {now: "k2 = 2\n" + only, want: "k2 = 2\n" + only, left: "k2 = 2\n" + home},
+		"that one added to another run's":       {now: "k2 = 2\n" + only + others, want: "k2 = 2\n" + only + "[mcp_servers]\n", left: "k2 = 2\n" + home},
+		"with one of theirs changed":            {now: "model = \"new\"\nspare = \"s\"\n", want: "model = \"new\"\nspare = \"s\"\n", left: "model = \"new\"\nspare = \"s\"\n" + server},
+		"in its own place":                      {now: "k2 = 2\n", place: true, want: "k2 = 2\n"},
+		"what Copilot saves of itself":          {harness: "copilot", home: `{"experimental": true, "theme": "x"}`, launched: `{"experimental": true, "theme": "x"}`, now: `{"experimental": true, "k": 1}`, want: `{"experimental": true, "theme": "x", "k": 1}`, spared: "theme"},
+		"a directory of theirs left of several": {harness: "grok", home: "a = 1\n[paths]\nextra_rule_dirs = [\"/mine\", \"/too\"]\n", launched: "a = 1\n[paths]\nextra_rule_dirs = [\"/mine\", \"/too\", \"/srv/run/rules\"]\n", now: "[paths]\nextra_rule_dirs = [\"/too\"]\n", want: "[paths]\nextra_rule_dirs = [\"/too\"]\n", left: "a = 1\n[paths]\nextra_rule_dirs = [\"/too\"]\n"},
+	} {
+		if c.harness == "" {
+			c.harness = "codex"
+		}
+		if c.home == "" {
+			c.home = home
+		}
+		if c.launched == "" {
+			c.launched = ran
+		}
+		texts := Texts{Home: text(c.home), From: text(c.home), Launched: text(c.launched), Now: text(c.now), Launches: c.launches, Seen: c.seen, Over: !c.place}
+		if c.seen {
+			texts.From, texts.Home = texts.Launched, text("k1 = 1\n"+home)
+		}
+		run := known(c.harness)
+		change, err := run.Changed(texts)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if (change.Left != nil) != (c.left != "") {
+			t.Errorf("%s: it may have been made anew: %t, want %t", name, change.Left != nil, c.left != "")
+			continue
+		}
+		gives := map[string]Change{c.want: change}
+		if change.Left != nil {
+			gives[c.left] = *change.Left
+		}
+		for wanted, change := range gives {
+			back, err := run.Apply(texts.Home, change)
+			got, gotErr := run.Form.values(back.Bytes)
+			want, wantErr := run.Form.values([]byte(wanted))
+			if err != nil || gotErr != nil || wantErr != nil || !same(got, want) {
+				t.Errorf("%s: it gives back\n%s\n(%v, %v, %v), want\n%s", name, back.Bytes, err, gotErr, wantErr, wanted)
+			}
+		}
+		if spared := strings.Join(change.Spared, " "); spared != c.spared {
+			t.Errorf("%s: it names %q as left there, want %q", name, spared, c.spared)
+		}
+	}
+}
