@@ -3386,8 +3386,9 @@ describe("the pane", () => {
     // asked. Nothing is chosen for the reader, and a question with no answer is named
     // rather than held against them.
     //
-    // Mutation: choose what is recommended for them, send each question by itself, or
-    // send a "Something else" nobody wrote in, and a step below fails.
+    // Mutation: choose what is recommended for them, send each question by itself, send a
+    // "Something else" nobody wrote in, or say the rest can go without it, and a step below
+    // fails.
     test("that asks several at once is one form, answered with one send", async () => {
       const run = parkedRun({
         question: "2 questions: Database, Checks",
@@ -3422,11 +3423,18 @@ describe("the pane", () => {
       );
       held("Send answers", "Answer a question first.");
       fireEvent.click(radios[0]!);
-      expect(screen.getByText("Question 2 has no answer. You can send without it.")).toBeTruthy();
+      const leftOut = "Question 2 has no answer. You can send without it.";
+      expect(screen.getByText(leftOut)).toBeTruthy();
+      const other = checks.getByRole("checkbox", { name: "Something else" });
+      fireEvent.click(other);
+      held("Send answers", "Write your answer to question 2 first.");
+      expect(screen.queryByText(leftOut)).toBeNull();
+      fireEvent.click(other);
+      expect(screen.getByText(leftOut)).toBeTruthy();
       fireEvent.click(checks.getByRole("checkbox", { name: "Tests" }));
       fireEvent.click(checks.getByRole("checkbox", { name: "Lint" }));
-      expect(screen.queryByText(/You can send without/)).toBeNull();
-      fireEvent.click(checks.getByRole("checkbox", { name: "Something else" }));
+      expect(screen.queryByText(leftOut)).toBeNull();
+      fireEvent.click(other);
       held("Send answers", "Write your answer to question 2 first.");
       fireEvent.click(screen.getByRole("button", { name: "Send answers" }));
       await settle();

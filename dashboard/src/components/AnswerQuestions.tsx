@@ -103,7 +103,9 @@ export function AnswerQuestions({
   /** The answers are on their way, or are not this reader's to give. */
   disabled?: boolean;
 }) {
-  const leftOut = leftOutWords(questions, draft.answers);
+  // ONLY WHERE A SEND CAN GO: a question whose "Something else" still waits for its words
+  // has no answer either, and saying the rest can be sent without it would be untrue.
+  const leftOut = draft.held === undefined ? leftOutWords(questions, draft.answers) : undefined;
   return (
     <Stack gap={6} className="run-questions">
       {questions.map((q, i) => {
