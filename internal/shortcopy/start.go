@@ -95,7 +95,7 @@ func BeforeStart(ctx context.Context, storeDir, self string, join Join) (clean b
 		} else if !isKnown {
 			continue
 		}
-		k.Group, k.Held, k.Members = was.Group, &was.counts, was.Members // Newer than the last look's.
+		k.Group, k.Created, k.Held, k.Members = was.Group, was.Created, &was.counts, was.Members // Newer than the last look's.
 		short[stream] = k
 	}
 	unnoted := func(err error) {

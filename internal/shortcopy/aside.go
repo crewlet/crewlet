@@ -87,13 +87,14 @@ type aside struct {
 	Since   time.Time `json:"since"`
 	Missing uint64    `json:"missing"`
 	Member  peerID    `json:"member"`
-	// Group is its raft group, which the new copy has too, and Members who was in it, this
-	// member among them: another one there since got the new copy. Held is what the copy
-	// held then.
-	Group   string  `json:"group"`
-	Members roster  `json:"members"`
-	Held    *counts `json:"held,omitempty"`
-	Outcome outcome `json:"outcome"`
+	// Group is its raft group, which the new copy has too where the stream keeps more than two,
+	// and Members who was in it, this member among them: another one there since got the new
+	// copy. Created is when the stream was made ([known]), and Held what the copy held then.
+	Group   string    `json:"group"`
+	Created time.Time `json:"created,omitzero"`
+	Members roster    `json:"members"`
+	Held    *counts   `json:"held,omitempty"`
+	Outcome outcome   `json:"outcome"`
 	// Emptying is whether a start set it aside, whose raft log has to follow the blocks
 	// ([finishHalves]).
 	Emptying bool `json:"emptying,omitempty"`
@@ -226,13 +227,13 @@ func GroupDir(storeDir, group string) string {
 
 // aside is the copy k set aside at now, in a directory named for the time.
 func (k known) aside(storeDir string, now time.Time) *aside {
-	return &aside{Stream: k.Stream, At: now.UTC(), Since: k.Since, Missing: k.Missing, Member: k.Member, Group: k.Group, Members: k.Members,
+	return &aside{Stream: k.Stream, At: now.UTC(), Since: k.Since, Missing: k.Missing, Member: k.Member, Group: k.Group, Created: k.Created, Members: k.Members,
 		Held: k.Held, dir: filepath.Join(storeDir, AsideDir, k.Stream, now.UTC().Format("20060102T150405.000Z"))}
 }
 
 // known is what a start is told of a copy whose refill the last run had only begun.
 func (a *aside) known() known {
-	return known{Stream: a.Stream, Group: a.Group, Member: a.Member, Missing: a.Missing, Since: a.Since, Members: a.Members, Held: a.Held}
+	return known{Stream: a.Stream, Group: a.Group, Created: a.Created, Member: a.Member, Missing: a.Missing, Since: a.Since, Members: a.Members, Held: a.Held}
 }
 
 // setAside gives the blocks of a short copy a second name each in a directory

@@ -384,6 +384,8 @@ type streamCopy struct {
 	// group is the stream's raft group: a stream made again under its name gets
 	// another, whose count says nothing about this one.
 	group string
+	// created is when the stream was made, by its server ([streamCopy.remade]).
+	created time.Time
 	// members are the servers this copy's server counts in the group, itself
 	// among them.
 	members []peerID
@@ -451,7 +453,7 @@ func copiesIn(info *server.JSInfo, name string) (map[string]streamCopy, names) {
 			if leader == member && s.Cluster.RaftGroup != "" && s.Cluster.LeaderSince == nil {
 				leader = "" // Its log closed while it led: it still names itself, but not since when.
 			}
-			c := streamCopy{member: member, server: info.ID, at: info.Now, group: s.RaftGroup, leads: leader == member, leader: leader,
+			c := streamCopy{member: member, server: info.ID, at: info.Now, group: s.RaftGroup, created: s.Created, leads: leader == member, leader: leader,
 				msgs: s.State.Msgs, first: s.State.FirstSeq, last: s.State.LastSeq, bytes: s.State.Bytes,
 				moving: s.Cluster.Desired != nil, members: []peerID{member}, stands: streamOf(s)}
 			if c.msgs > 0 {
@@ -1186,23 +1188,32 @@ func (r *record) mends(p pair, mailbox bool, now time.Time) bool {
 	return true
 }
 
+// remade is whether c is of a stream made anew since one of its name in group was made at created. ONLY BOTH TELL THAT. The group
+// alone gets a new name where one of two copies is refilled, as the stream has a single one for a moment. The time alone
+// changes at the member that took a restore in: it tells the snapshot's until its next start. Where that snapshot is of
+// the very stream it had, it tells no other one until then, and a copy noted as short counts as that until it is compared.
+func (c streamCopy) remade(group string, created time.Time) bool {
+	return c.group != group && !c.created.Equal(created)
+}
+
 // forget drops what was found of a stream this member no longer holds, or
-// against a server its group no longer counts. A STREAM MADE ANEW UNDER ITS NAME, which its group
-// tells, KEEPS NOTHING of the old one, nor what the last run noted of that: its whole copy would be
-// called short by the old one's difference, and the next passing one could have it let go.
+// against a server its group no longer counts. A STREAM MADE ANEW UNDER ITS NAME KEEPS NOTHING of
+// the old one, nor what the last run noted of that: its whole copy would be called short by the old one's
+// difference, and the next passing one could have it let go.
 func (r *record) forget(own map[string]streamCopy) {
 	anew := func(stream string) bool {
 		is, held := own[stream]
 		was, before := r.own[stream]
-		k := r.known[stream]
-		return held && (before && is.group != was.group || k.Group != "" && is.group != k.Group)
+		k, noted := r.known[stream]
+		return held && (before && is.remade(was.group, was.created) || noted && is.remade(k.Group, k.Created))
 	}
 	gone := func(stream string) bool { _, held := own[stream]; return !held || anew(stream) }
 	r.drop(gone)
 	maps.DeleteFunc(r.full, func(stream string, _ map[peerID]fullness) bool {
-		_, held := own[stream]
+		is, held := own[stream]
+		was, before := r.own[stream]
 		_, short := r.fullest(stream)
-		return !held && !short || anew(stream)
+		return !held && !short || anew(stream) || held && before && is.group != was.group // A new group has other copies of the same stream.
 	})
 	maps.DeleteFunc(r.lacked, func(p pair, _ lack) bool { return r.full[p.stream] == nil })
 	maps.DeleteFunc(r.cut, func(p pair, _ cut) bool { return r.full[p.stream] == nil })
