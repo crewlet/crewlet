@@ -16,7 +16,7 @@ import "sync"
 var goPackages = sync.OnceValue(func() map[string]bool {
 	return map[string]bool{
 		"accessdomain": true, "activityline": true, "accessreview": true, "adr": true, "agentaccess": true, "alarmwake": true,
-		"advisor": true, "advisordomain": true, "duty": true, "modelpass": true, "modulekeep": true, "modulesapi": true, "api": true, "atlas": true, "atlasdomain": true, "derive": true, "dictation": true, "gather": true, "codescan": true, "collecttest": true, "deployfiles": true,
+		"advisor": true, "advisordomain": true, "duty": true, "modelpass": true, "modulekeep": true, "modulesapi": true, "knowledgeapi": true, "publish": true, "api": true, "atlas": true, "atlasdomain": true, "derive": true, "dictation": true, "gather": true, "codescan": true, "collecttest": true, "deployfiles": true,
 		"argval": true, "toolargs": true, "toolschema": true, "toolschematest": true, "artifactdata": true, "artifactdataapi": true, "artifacts": true, "asks": true, "storeindex": true,
 		"artifactrender": true, "artifactsapi": true, "artifactsdomain": true, "artifactserve": true,
 		"artifactspike": true, "artifactupload": true,
@@ -37,7 +37,7 @@ var goPackages = sync.OnceValue(func() map[string]bool {
 		"engine": true, "enginedocs": true, "engineparent": true, "enginesource": true, "envfile": true, "envref": true, "errorcount": true, "es256": true, "estate": true, "executordomain": true, "executordomaintest": true, "executorkeep": true, "executorread": true,
 		"eventfan": true, "eventfantest": true, "events": true, "execstate": true,
 		"externaltest": true, "fixedwait": true, "fleet": true, "fleetsecrets": true, "fleettime": true, "flock": true,
-		"foldername": true, "gitproc": true, "gitref": true, "gittest": true, "admob": true, "adsense": true, "googleplay": true, "googleauth": true, "googlecloud": true, "googlegrowth": true, "growth": true, "holderask": true, "home": true, "homecache": true, "host": true, "hostbox": true, "hostreach": true,
+		"foldername": true, "gitproc": true, "gitref": true, "gittest": true, "googleplay": true, "googleauth": true, "googlecloud": true, "googlegrowth": true, "growth": true, "holderask": true, "home": true, "homecache": true, "host": true, "hostbox": true, "hostreach": true,
 		"heldtest": true, "helperbuild": true, "helpersource": true, "hostboxtest": true, "httpjson": true, "httprelay": true, "httpx": true, "httpxtest": true, "iam": true,
 		"iamapi": true, "iamdomain": true, "imagetest": true, "inbox": true, "incarnation": true, "insights": true, "integration": true, "notice": true, "issued": true, "issuercheck": true, "issuereport": true, "jobsupervisor": true,
 		"integrationtest": true, "jetstream": true, "jetstreamtest": true,

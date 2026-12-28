@@ -4528,7 +4528,7 @@ type executorRun struct {
 	webDenied bool
 	// workflows is the entry's `workflows` ([sandbox.RunRequest.Workflows]).
 	workflows bool
-	// autoMode is the entry's `auto_mode` ([sandbox.RunRequest.AutoMode]).
+	// autoMode is whether the entry has auto mode on ([sandbox.RunRequest.AutoMode]).
 	autoMode bool
 
 	// logins is, by its path under the box's home, each login file the box is

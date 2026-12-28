@@ -1,9 +1,9 @@
 /**
- * The marketing and growth integrations (AdSense, AdMob, Google Play and Meta
- * Ads): the classes their tools are filed in, the vendor accounts and
- * connections a product reaches, the roles a vendor offers, a spending
- * product's caps, and the card a held spend, public or admin call carries
- * for the person who answers it (`internal/growth`, `internal/config`).
+ * The marketing and growth integrations (Google Play and Meta Ads): the
+ * classes their tools are filed in, the vendor accounts and connections a
+ * product reaches, the roles a vendor offers, a spending product's caps, and
+ * the card a held spend, public or admin call carries for the person who
+ * answers it (`internal/growth`, `internal/config`).
  *
  * MONEY IS INTEGER MICROS, as a decimal-integer string on the wire (one unit
  * of the account's currency is 1,000,000 micros; a string keeps an int64

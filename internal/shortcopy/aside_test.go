@@ -227,7 +227,7 @@ func TestACopyIsMadeAnewOnceMoreWhereTheNewOneCameOutShort(t *testing.T) {
 		"whole the second time": {of(outcomeShort, outcomeWhole), "it was refilled within the last days and the old blocks are still in /kept/S/here, so this volume keeps losing files"},
 		"a try not finished":    {used, "the last try was not finished, and is given up at 2026-12-23T12:10:00Z"},
 	} {
-		if got := refusal(c.kept); got != c.want {
+		if got := refusal(c.kept, streamCopy{}); got != c.want {
 			t.Errorf("%s: %q, want %q", name, got, c.want)
 		}
 	}

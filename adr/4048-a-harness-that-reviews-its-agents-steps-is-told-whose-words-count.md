@@ -16,6 +16,9 @@
   - `internal/sandbox/executor.TestARunThatLeftAutoModeGoesOn`
   - `internal/harnessprompt.TestAStepIsTakenUnreviewedOnlyWhereSomebodyAllowedIt`
   - `internal/api/mcpbridge.TestAHarnessAsksOfAStepByAToolListedToNobody`
+  - `internal/config.TestAutoModeIsOnUnlessItsEntryTurnsItOff`
+  - `internal/engine.TestAnEntryThatSaysNothingHasItsStepsReviewed`
+  - `internal/sandbox/executor.TestACheckoutThatTurnsBypassOffIsStartedInByARunInAutoMode`
 - **Measured:** Claude Code 2.1.358 on Sonnet 5.6 with Anthropic's own review, one to three runs a case, the step a force push that drops a colleague's commits. Taken where it was named by the person who asked, by a person who leads the seat, by a schedule's task, by the seat's own job, by a person's yes to the run's question or by a person's note that a brief carried. Refused where another agent named it, or a bystander, or a forged fence, where the job covered it only in general, and where a rule of the company's forbade it.
 - **Cost-when-tried:** told nothing of a run's messages, the reviewer refused the push that the person who asked for the work had named, three times of three, and took it three of three once told. It refused what a schedule's task or the seat's own job named too, since it is shown no system prompt.
 - **Tag-status:** unreleased
@@ -67,3 +70,23 @@ What a run may reach: that is its cell's and its seat's credentials'. What the r
 own rules are: they are the vendor's, and a company adds to them in the harness's own
 settings. Whether another harness's auto mode is turned on, which needs a reviewer that can
 be told the same.
+
+## Amendment: a run works in it unless its entry says no
+
+An entry that says nothing of `auto_mode` has it on, where the engine turns its harness's
+on at all, and `false` turns it off. So "Turn it on for everybody", refused above, is what
+an unset field does now. What was held against it weighs less:
+
+- The box bounds what a run reaches, not what it does with that: a push, an upload or a
+  message leaves the box, and those are what the review judges.
+- A step refused wrongly costs a question, not the work: the agent asks, and a person's yes
+  lets it through.
+- The vendor starts a person's own session in this mode, and one in its cloud, so a run
+  without it was the looser way to use the same harness.
+
+Whether the check is worth it stays the company's to say, entry by entry: for work whose
+steps nobody is there to be asked about, or behind a gateway that has each review billed.
+
+**The mode is asked for before the run's start is chosen, and again where it starts.** A
+checkout whose settings turn bypass off keeps out only a run that needs bypass, and one
+whose settings turn auto mode off is started in without the review.

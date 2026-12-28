@@ -92,9 +92,6 @@ func putGrant(ctx context.Context, t *testing.T, member *kv.FleetStore) {
 	for range coord.MaxGrantScopes {
 		g.Scopes = append(g.Scopes, randomText(t, coord.MaxGrantScopeBytes))
 	}
-	for range coord.MaxGrantAccounts {
-		g.Accounts = append(g.Accounts, randomText(t, coord.MaxGrantAccount))
-	}
 	if _, created, err := member.CreateOAuthGrant(ctx, coord.MCPGrantFamily, g); err != nil || !created {
 		t.Fatalf("store an OAuth grant at its widest = %v, %v", created, err)
 	}

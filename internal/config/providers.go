@@ -226,13 +226,13 @@ type LLMProvider struct {
 	// seat that can launch on it uncapped ([Company.validateWorkflowCaps]).
 	Workflows bool `yaml:"workflows,omitempty" json:"workflows,omitempty" desc:"Turn on the harness's own multi-agent workflows in executor runs on this entry (default off). claude-code and copilot only: refused on every other harness, and on a seat that can launch on it with no turn cap."`
 
-	// AutoMode has the runs launched on this entry work in the harness's own auto
-	// mode, in which its vendor's reviewer reads the conversation before each step
+	// AutoMode is whether the runs launched on this entry work in the harness's own
+	// auto mode, in which its vendor's reviewer reads the conversation before each step
 	// and holds back one that nobody asked for or allowed (docs/concepts/
-	// llm-backends.md, "Auto mode"). OFF UNLESS SET: every step is then taken
-	// unasked, the box being what bounds the run. Refused on every harness but
-	// claude-code ([LLMProvider.validateAutoMode]).
-	AutoMode bool `yaml:"auto_mode,omitempty" json:"auto_mode,omitempty" desc:"Run executor runs on this entry in the harness's own auto mode: a step that nobody asked for or allowed is held back, and the agent asks a person (default off: every step is taken unasked). claude-code only: refused on every other harness. A run that nothing can review takes every step, and its report says so."`
+	// llm-backends.md, "Auto mode"). ON UNLESS IT SAYS FALSE where this build turns one
+	// on ([LLMProvider.AutoModeOn]); true is refused on every other harness
+	// ([LLMProvider.validateAutoMode]).
+	AutoMode *bool `yaml:"auto_mode,omitempty" json:"auto_mode,omitempty" desc:"Run executor runs on this entry in the harness's own auto mode: a step that nobody asked for or allowed is held back, and the agent asks a person. Unset = true on claude-code, the only harness it is turned on for; true is refused on every other. false = every step is taken unasked. A run that nothing can review takes every step, and its report says so."`
 
 	// RunIn is WHERE a run launched on this entry happens, naming a cell of
 	// providers.sandbox. Empty takes the catalogue's default.
@@ -872,16 +872,23 @@ func (l *LLMProvider) validateWorkflows(path Path) error {
 	return p.err()
 }
 
-// autoModeHeld is the harnesses whose auto mode this build turns on for an entry that
-// asks: one whose reviewer is told who may allow a step, and whose held-back steps
-// reach a person (internal/sandbox/executor's claudeauto.go).
+// autoModeHeld is the harnesses whose auto mode this build turns on: one whose reviewer is
+// told who may allow a step, and whose held-back steps reach a person
+// (internal/sandbox/executor's claudeauto.go).
 var autoModeHeld = []Harness{HarnessClaudeCode}
+
+// AutoModeOn is whether the runs launched on the entry work in its harness's own auto mode:
+// wherever this build turns one on ([autoModeHeld]), unless the entry says `auto_mode: false`.
+// AS THE VENDOR STARTS A PERSON'S OWN SESSION (ADR-4048): taking every step unasked is the
+// choice an entry states.
+func (l *LLMProvider) AutoModeOn() bool {
+	return slices.Contains(autoModeHeld, Harness(l.HarnessName())) && (l.AutoMode == nil || *l.AutoMode)
+}
 
 // validateAutoMode refuses an entry that turns on an auto mode its harness has not, or
 // one this build does not turn on. ADMISSION, like validateWorkflows and for its reason.
 func (l *LLMProvider) validateAutoMode(path Path) error {
-	if !l.AutoMode || (l.Harness != "" && !l.Harness.Valid()) ||
-		slices.Contains(autoModeHeld, Harness(l.HarnessName())) {
+	if l.AutoMode == nil || !*l.AutoMode || (l.Harness != "" && !l.Harness.Valid()) || l.AutoModeOn() {
 		return nil
 	}
 	var p problems

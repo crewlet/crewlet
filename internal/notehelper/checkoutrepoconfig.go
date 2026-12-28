@@ -52,8 +52,10 @@ type launchRepoConfig struct {
 	Plugin     string        `json:"plugin,omitempty"`
 	SignIn     *launchSignIn `json:"signIn,omitempty"`
 	TrustAdded string        `json:"trustAdded,omitempty"`
-	// markets are those the run's home knows ([launchRepoConfig.readHomeMarkets]), nil until they are read.
-	markets *homeMarkets
+	// markets are those the run's home knows, nil until they are read, and autoMode whether
+	// it works in Claude Code's auto mode ([launchRepoConfig.readRun]).
+	markets  *homeMarkets
+	autoMode bool
 }
 
 // launchHome is the box home whose config the harness loads at every start:

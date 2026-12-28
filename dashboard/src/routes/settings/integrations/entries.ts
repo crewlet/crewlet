@@ -99,8 +99,6 @@ const SURFACE_NAMES: Record<string, string> = {
   google_cloud: "Google Cloud",
   ssh: "SSH",
   meta_ads: "Meta Ads Manager",
-  admob: "AdMob",
-  adsense: "AdSense",
   google_play: "Google Play",
 };
 
@@ -170,23 +168,6 @@ export const CATALOG: Entry[] = [
     vendor: INTEGRATION_VENDORS.ssh,
     surfaces: surfacesOf("ssh"),
     doc: "ssh",
-  },
-  {
-    key: "admob",
-    name: "AdMob",
-    description: "App earnings, ad units and mediation, and every setting the API offers.",
-    vendor: INTEGRATION_VENDORS.admob,
-    surfaces: surfacesOf("admob"),
-    doc: "admob",
-  },
-  {
-    key: "adsense",
-    name: "AdSense",
-    description:
-      "Website earnings, sites, ad units, channels and policy alerts, and every setting the API offers.",
-    vendor: INTEGRATION_VENDORS.adsense,
-    surfaces: surfacesOf("adsense"),
-    doc: "adsense",
   },
 ];
 

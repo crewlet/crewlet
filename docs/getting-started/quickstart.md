@@ -140,8 +140,8 @@ providers:
                                         # it calls the seat's tools back through this
                                         # node's own listener, so nothing else to set.
                                         # Every seat's executor is Claude Code's own
-                                        # run, fully permissioned (its shell and editor,
-                                        # bypassPermissions) as your own account: a
+                                        # run, fully permissioned (its shell and editor;
+                                        # its auto mode is no wall) as your own account: a
                                         # first run on your own machine while its
                                         # seats take work from you alone. Before a
                                         # seat takes work from anyone else, move the
@@ -770,7 +770,7 @@ each), then wire them in:
   tracker of the code host you already run
 - Connect a knowledge backend, [Confluence](../integrations/confluence.md),
   so seats find shared procedures with `search_knowledge`; publish
-  version-controlled docs with `crewlet confluence import`
+  version-controlled docs with `crewlet knowledge import`
 - Connect a code host from the integration store, such as
   [GitHub](https://github.com/crewlet/integrations/tree/main/modules/github), and turn
   each seat that pushes on there: git signs in as the seat in its box

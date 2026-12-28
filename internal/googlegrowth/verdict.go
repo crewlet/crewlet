@@ -3,20 +3,35 @@ package googlegrowth
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"log/slog"
 
 	"github.com/crewlet/crewlet/internal/googleauth"
 	"github.com/crewlet/crewlet/internal/growth"
 )
 
 // Allow records an administrator's allow of a held call before it acts, and
-// refuses to act unless that allow landed as the call's one answer; a node
-// with no access log acts on none.
+// refuses to act unless that allow landed as the call's one answer, since an
+// earlier one (the engine's lapse, another allow) stands; a node with no
+// access log acts on none.
 func (c *Client) Allow(ctx context.Context, r growth.Record, answerer string) error {
 	if c.Audit == nil {
 		return growth.Refuse(growth.RefusedUnavailable, "this node records no answer, so nothing was sent.")
 	}
-	return c.allow(ctx, r, answerer)
+	r.Answerer = answerer
+	first, err := c.Audit.Verdict(ctx, growth.StepAllowed, r)
+	switch {
+	case err != nil:
+		slog.WarnContext(ctx, "growth_record_failed", "kind", c.Kind, "step", string(growth.StepAllowed),
+			"tool", r.Tool, "seat", r.Handle, "err", err)
+		return growth.Refuse(growth.RefusedUnavailable, "the access log did not record the administrator's "+
+			"answer, so nothing was sent. Call again.")
+	case !first:
+		return growth.Refuse(growth.RefusedForbidden, "the call already holds an answer (it lapsed, or another "+
+			"answer came first), which stands. Nothing was sent.")
+	}
+	return nil
 }
 
 // Deny records a held call's one answer when it is not allowed: an
@@ -35,7 +50,27 @@ func (c *Client) Note(ctx context.Context, step growth.Step, r growth.Record) { 
 // reason (a write that got no answer of Google's own is unknown, unless
 // nothing was sent: then timed out or unavailable), the seat's access
 // lowered, or the engine's own.
-func StepFailure(err error) growth.Failure { return failureOfStep(err) }
+func StepFailure(err error) growth.Failure {
+	if ce, ok := errors.AsType[*CallError](err); ok {
+		if ce.Failure == growth.FailureUnknownOutcome && errors.Is(err, growth.ErrNotSent) {
+			// AN ANSWER LOST BEFORE THE CHANGE LEFT (a read again, an edit's
+			// opening, a step staged before its commit) changed nothing: the
+			// engine's deadline cut it, or the vendor failed to answer.
+			if timedOut(err) {
+				return growth.FailureTimedOut
+			}
+			return growth.FailureVendorUnavailable
+		}
+		return ce.Failure
+	}
+	if r, ok := errors.AsType[*growth.Refusal](err); ok && r.Kind == growth.RefusedForbidden {
+		return growth.FailureAccessLowered
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return growth.FailureTimedOut
+	}
+	return growth.FailureEngineError
+}
 
 // SendBytes makes req as handle's identity with data as its body, such as a
 // file an upload sends, and answers Google's body.

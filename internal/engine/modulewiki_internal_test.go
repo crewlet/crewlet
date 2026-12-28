@@ -11,6 +11,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/skills"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/knowledge"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/module/ask/asktest"
@@ -104,8 +105,7 @@ func TestTheWikiTheCompanyNamesIsTheOneSearched(t *testing.T) {
 // A WIKI'S SKILLS REACH THE AGENTS, and an edit that a webhook tells of does as it arrives:
 // by the page it names and nothing else, since what became of it is read back.
 //
-// Mutations: read the head only where it stands bare; leave a page that moved away; take a
-// delivery of a connection that is not the company's wiki.
+// Mutations: read the head only where it stands bare; leave a page that moved away.
 func TestTheSkillsOfAModulesWikiFollowItsWebhook(t *testing.T) {
 	t.Parallel()
 	e := connectedEngine(t, "")
@@ -155,19 +155,54 @@ func TestTheSkillsOfAModulesWikiFollowItsWebhook(t *testing.T) {
 }
 
 // WHERE THE WIKI IS NOT WIRED ITS SKILLS ARE NOT READABLE, which says why and takes none
-// away: no pages would be every skill gone.
+// away: no pages would be every skill gone. Nor does the wiki of the revision before stand in
+// for it, for the skills or for an import.
 func TestAWikiThatIsNotWiredHasNoSkillsToTakeAway(t *testing.T) {
 	t.Parallel()
 	e := connectedEngine(t, "")
-	(&standInHost{}).on(e)
+	(&standInHost{Program: (&shelf{}).program()}).on(e)
 	company := revisedWith(t, e, moduletest.Installed, itsWiki, moduletest.Shelf)
 	if src := e.skillSource(company); src.Walk != nil || !strings.Contains(src.Unreadable, "the connection desk is not wired") {
 		t.Errorf("the source is %+v", src)
 	}
+	e.epoch.current.Store(company)
 	e.wireModuleWiki(t.Context(), company)
 	src := e.skillSource(company)
 	if src.Walk == nil || src.Page == nil || src.Backend != "desk" || src.Container != "TS" || src.Location == "" || src.Unreadable != "" {
-		t.Errorf("once it is wired the source is %+v", src)
+		t.Fatalf("once it is wired the source is %+v", src)
+	}
+	if read, err := src.Page(t.Context(), "9"); err != nil || read.Exists {
+		t.Errorf("a page that is no more is read as %+v, %v", read, err)
+	}
+	const eu = "integrations: {desk: {settings: {site: acme, key: k}}, desk_eu: {module: desk, settings: {site: eu, key: k}}}\n" +
+		"knowledge: {backend: desk_eu}\n"
+	next := revisedWith(t, e, moduletest.Installed, eu, moduletest.Shelf)
+	if src := e.skillSource(next); src.Walk != nil || !strings.Contains(src.Unreadable, "the connection desk_eu is not wired") {
+		t.Errorf("before the next revision's is wired the source is %+v", src)
+	}
+	e.epoch.current.Store(next)
+	if base := e.KnowledgeBase(); base.Wiki != nil || !strings.Contains(base.Closed, "The connection desk_eu isn't ready") {
+		t.Errorf("before it is wired pages are published to %+v", base)
+	}
+}
+
+// THE COMPANY'S TOOL SKILLS ARE NO SEARCH'S RESULT: an agent is handed those that fit what
+// it does, whole, and never finds one as a page.
+func TestASearchLeavesTheSkillsSpaceOut(t *testing.T) {
+	t.Parallel()
+	e := connectedEngine(t, "")
+	(&standInHost{Program: asktest.Program{"knowledge_search": func(context.Context, asktest.Question) (any, error) {
+		return ask.KnowledgeSearchAnswer{Pages: []ask.FoundPage{
+			{ID: "7", Space: "TS", Title: "Deploying", URL: "https://acme.shelf.example.com/TS/7"},
+			{ID: "8", Space: "ENG", Title: "Deploys", URL: "https://acme.shelf.example.com/ENG/8"},
+		}}, nil
+	}}}).on(e)
+	company := revisedWith(t, e, moduletest.Installed, onShelf+"knowledge: {backend: desk, scope: [ENG, TS]}\n", moduletest.Shelf)
+	e.epoch.current.Store(company)
+	e.wireModuleWiki(t.Context(), company)
+	got := e.Knowledge().Search(t.Context(), knowledge.Query{Text: "deploy", Org: company.Org})
+	if len(got.Hits) != 1 || got.Hits[0].PageID != "8" {
+		t.Errorf("it found %+v", got.Hits)
 	}
 }
 
