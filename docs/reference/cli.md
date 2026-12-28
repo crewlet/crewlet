@@ -2015,6 +2015,7 @@ Start [a node that was stopped](../guides/fleet.md#stopping-a-node-and-starting-
 
 ```
 crewlet fleet settings <node> [-all] [-json] [<config.yaml>] [-api URL]
+crewlet fleet settings [-json] [-config <config.yaml>] [-api URL]
 ```
 
 [See what a node runs with](../guides/node-settings.md#seeing-what-a-node-runs-with): each setting by its path in the node's file, its value, and what gives it. Under the table it says what would keep Crewlet from changing that file, where something does. Any running node answers for any other, and so does the node itself, at its own address too while its engine is down ([the route](api-endpoints.md#a-nodes-settings)). The token in `CREWLET_API_TOKEN` takes `admin`.
@@ -2024,11 +2025,14 @@ crewlet fleet settings <node> [-all] [-json] [<config.yaml>] [-api URL]
 | `-all` | Lists what nobody gave too, which is at its default |
 | `-json` | Prints the answer as JSON, for a script. It has what the file says now as well |
 
+**Without a node** it lists what [the whole fleet has one value of](../guides/node-settings.md#settings-of-the-whole-fleet): what each is to be, what the streams have, what they wait for, and who changed them last ([the route](api-endpoints.md#the-settings-there-are)).
+
 ## `crewlet fleet set`
 
 ```
 crewlet fleet set <node> <setting>=<value> … [-check] [-now] [-force] [-wait] [<config.yaml>] [-api URL]
 crewlet fleet set <node> -keep [<config.yaml>] [-api URL]
+crewlet fleet set <setting>=<value> … [-check] [-wait] [<config.yaml>] [-api URL]
 ```
 
 [Change settings in a node's file](../guides/node-settings.md#changing-a-setting), by the paths that [`crewlet fleet settings`](#crewlet-fleet-settings) lists. All that are named in one command are one change, and the node restarts once. Any running node takes it for any other, and so does the node itself, at its own address too while its engine is down ([the route](api-endpoints.md#changing-a-nodes-settings)). The token in `CREWLET_API_TOKEN` takes `admin`.
@@ -2046,6 +2050,8 @@ It prints what each setting was and is, then whatever the change makes worth kno
 | `-keep` | Has the node keep such a change, made without `-wait`. It stands alone, with no setting and none of the other flags |
 
 Where Crewlet can't change the file, the command fails and prints what to write there by hand.
+
+**Without a node** it changes what [the whole fleet has one value of](../guides/node-settings.md#settings-of-the-whole-fleet), and nothing restarts ([the route](api-endpoints.md#changing-the-whole-fleets-settings)). `-wait` then goes on until all streams have it, printing each step. It fails where somebody sets another value meanwhile, and once nothing has come nearer for 30 minutes, which ends the command and not the change.
 
 ## `crewlet fleet log`
 
@@ -2119,7 +2125,7 @@ Only the group's leader answers, and a member removed because its host died was 
 
 ### `crewlet fleet broker credential`
 
-Writes the **operator key** an embedded fleet's broker admits on a clustered member's loopback client listener, for the `nats` tool: gestures no engine verb performs, above all resizing every stream and bucket before a raised `stream.replicas` lets a node start ([Deployment § Reaching an embedded fleet's broker with the nats tool](../guides/deployment.md#reaching-an-embedded-fleets-broker-with-the-nats-tool)). Run it on the member's own host:
+Writes the **operator key** an embedded fleet's broker admits on a clustered member's loopback client listener, for the `nats` tool: gestures no engine verb performs, such as reading one stream's state ([Deployment § Reaching an embedded fleet's broker with the nats tool](../guides/deployment.md#reaching-an-embedded-fleets-broker-with-the-nats-tool)). Run it on the member's own host:
 
 ```bash
 crewlet fleet broker credential -o ./operator.nk
