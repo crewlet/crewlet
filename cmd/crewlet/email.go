@@ -125,6 +125,7 @@ type emailStanding struct {
 		Server  bool      `json:"server"`
 		Said    bool      `json:"said"`
 		State   string    `json:"state"`
+		Takes   bool      `json:"takes"`
 		Since   time.Time `json:"since"`
 		Address string    `json:"address"`
 		Tests   []struct {
@@ -245,7 +246,7 @@ func emailStatus(environ config.Source, args []string, stdout, stderr io.Writer)
 func renderEmail(w io.Writer, s emailStanding) {
 	taking := 0
 	for _, n := range s.Nodes {
-		if n.State == "open" {
+		if n.Takes {
 			taking++
 		}
 	}
@@ -256,7 +257,7 @@ func renderEmail(w io.Writer, s emailStanding) {
 			fmt.Fprintf(w, "  %s\n", strings.TrimSpace(off.Said+" "+off.Do))
 		}
 	case taking == 0:
-		fmt.Fprintln(w, "Email is on, and no server takes any yet: "+cmp.Or(s.noServer(), "see what its tests say."))
+		fmt.Fprintln(w, "Email is on, and no server takes any now: "+cmp.Or(s.noServer(), "see what its tests say."))
 	default:
 		fmt.Fprintf(w, "Email is on, and %s.\n", words.Count(taking, "server takes it", "servers take it"))
 	}

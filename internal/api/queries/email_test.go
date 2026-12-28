@@ -44,10 +44,10 @@ func (unreadStop) EmailBudgets(context.Context) ([]engine.EmailBudget, error) {
 // EMAIL'S STATUS SAYS WHETHER THERE IS ANY, EVERY REASON WHY NOT, WHO STOPPED IT AND HOW EACH
 // SERVER STANDS: a live node that says nothing is there and says so, one that is gone is
 // not, and a test's answer comes as its server wrote it. One without the role `mail` is told
-// from a server that is off. The stop carries the version that lifts it, and an entry for the
+// from a server that is off, and one that takes email from one that doesn't. The stop carries the version that lifts it, and an entry for the
 // DNS its type, its name and its value apart.
 //
-// Mutation: leave a node without a record out, or the version off the stop.
+// Mutation: leave a node without a record out, whether one takes email, or the version off the stop.
 func TestTheStatusOfEmailSaysWhyThereIsNoneAndHowEachServerStands(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 12, 27, 9, 0, 0, 0, time.UTC)
@@ -56,6 +56,7 @@ func TestTheStatusOfEmailSaysWhyThereIsNoneAndHowEachServerStands(t *testing.T) 
 		"node-a": {Carries: 1, State: coord.MailShut, Since: at, Address: "203.0.113.7", Tests: []coord.MailTest{
 			{Name: "dns", Answer: coord.MailNo, Said: "Add the MX entry."}, {Name: "builds", Answer: coord.MailYes}}},
 		"node-b": nil,
+		"node-c": {Carries: 2, State: coord.MailOpen, Tests: []coord.MailTest{{Name: "dns", Answer: coord.MailNo}}},
 	} {
 		roles := []string{"data", "mail"}
 		if mail == nil {
@@ -105,6 +106,8 @@ func TestTheStatusOfEmailSaysWhyThereIsNoneAndHowEachServerStands(t *testing.T) 
 		{Node: "node-a", Server: true, Said: true, Carries: 1, State: coord.MailShut, Since: at, Address: "203.0.113.7", Tests: []coord.MailTest{
 			{Name: "dns", Answer: coord.MailNo, Said: "Add the MX entry."}, {Name: "builds", Answer: coord.MailYes}}},
 		{Node: "node-b", State: coord.MailOff, Tests: []coord.MailTest{}},
+		{Node: "node-c", Server: true, Said: true, Carries: 2, State: coord.MailOpen, Takes: true,
+			Tests: []coord.MailTest{{Name: "dns", Answer: coord.MailNo}}},
 	}
 	if !reflect.DeepEqual(got.Nodes, want) {
 		t.Errorf("the servers are %+v, want %+v", got.Nodes, want)

@@ -145,7 +145,7 @@ func (n *emailNode) run(t *testing.T, said string, args ...string) (string, erro
 // SERVER'S TESTS FOUND, with a server that says nothing told apart from one that is off. What
 // somebody wrote as the reason moves no terminal's cursor.
 //
-// Mutation: print the first reason only, or the reason as it came.
+// Mutation: print the first reason only, or the reason as it came, or count every open door.
 func TestEmailStatusSaysWhyThereIsNoneAndWhatEachServerFound(t *testing.T) {
 	t.Parallel()
 	n := newEmailNode(t)
@@ -186,15 +186,17 @@ func TestEmailStatusSaysWhyThereIsNoneAndWhatEachServerFound(t *testing.T) {
 	n.status = queries.EmailStatus{Enabled: true, On: true, Nodes: []queries.EmailNode{
 		{Node: "node-a", Server: true, Said: true, State: coord.MailOpen}, {Node: "node-b", Said: true, State: coord.MailShut}}}
 	n.store = coordmemory.NewFleet()
-	for state, want := range map[coord.MailState]string{coord.MailOpen: "Email is on, and 1 server takes it.",
-		coord.MailShut: "Email is on, and no server takes any yet"} {
-		n.status.Nodes[0].State = state
+	// A door can be open while a checking model is down, and then nobody's email is taken.
+	for takes, want := range map[bool]string{true: "Email is on, and 1 server takes it.",
+		false: "Email is on, and no server takes any now"} {
+		n.status.Nodes[0].Takes = takes
 		if out, err := n.run(t, "", "status"); err != nil || !strings.Contains(out, want) {
-			t.Errorf("with a server that is %s the status says %q (%v), want %q", state, out, err, want)
+			t.Errorf("with an open door, and that it takes email %t, the status says %q (%v), want %q", takes, out, err, want)
 		}
 	}
+	n.status.Nodes[0].Takes = false
 	n.status.Nodes[0].Server = false
-	if out, err := n.run(t, "", "status"); err != nil || !strings.Contains(out, "no server takes any yet: no node of yours has the role `mail`.") {
+	if out, err := n.run(t, "", "status"); err != nil || !strings.Contains(out, "no server takes any now: no node of yours has the role `mail`.") {
 		t.Errorf("with no node that can be a mail server the status says %q (%v)", out, err)
 	}
 }

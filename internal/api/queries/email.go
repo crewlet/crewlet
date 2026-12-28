@@ -22,7 +22,7 @@ type EmailReader interface {
 type EmailStatus struct {
 	// Enabled is the switch in the company's settings, and On whether there is email at this
 	// moment, both as the answering node has them. On says nothing of a server: email can
-	// be on while none takes any yet.
+	// be on while none takes any.
 	Enabled bool `json:"enabled"`
 	On      bool `json:"on"`
 	// Off is every reason why there is none. Always a list.
@@ -74,6 +74,9 @@ type EmailNode struct {
 	State   coord.MailState `json:"state"`
 	Since   time.Time       `json:"since,omitzero"`
 	Address string          `json:"address,omitempty"`
+	// Takes is whether it takes email at this moment: its door is open, and both checking models can
+	// be asked.
+	Takes bool `json:"takes"`
 	// Tests is what each of its tests found. Always a list.
 	Tests []coord.MailTest `json:"tests"`
 }
@@ -130,6 +133,7 @@ func (s Sources) emailStatus(ctx context.Context, _ Params) (any, error) {
 		node := EmailNode{Node: id, Server: placement.FromMeta(id, lease.Meta).RunsMail(), State: coord.MailOff, Tests: []coord.MailTest{}}
 		if m := records[id].Mail; m != nil {
 			node.Said, node.Carries, node.State, node.Since, node.Address = true, m.Carries, m.State, m.Since, m.Address
+			node.Takes = engine.TakesEmail(m)
 			node.Tests = append(node.Tests, m.Tests...)
 		}
 		out.Nodes = append(out.Nodes, node)
