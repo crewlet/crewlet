@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -24,6 +25,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email/door"
 	"github.com/crewlet/crewlet/internal/email/mailserver"
 	"github.com/crewlet/crewlet/internal/seat/placement"
+	"github.com/crewlet/crewlet/internal/sourcetree"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/walled"
@@ -429,6 +431,23 @@ func TestAPortThatDoesNotOpenSaysWhatToDo(t *testing.T) {
 				t.Errorf("%s: it doesn't say %q: %s", name, want, got.Said)
 			}
 		}
+	}
+}
+
+// THE GUIDE'S LINE FOR THE FIREWALL LEADS ON WHAT COMES TO THIS SERVER, and nothing that passes through it:
+// what agents' containers send to another mail server would find Crewlet answering, which looks as if
+// they got out, and shuts the door.
+//
+// Mutation: lead on whatever goes to port 25.
+func TestTheGuidesLineLeadsOnOnlyWhatComesToTheServer(t *testing.T) {
+	t.Parallel()
+	guide, err := os.ReadFile(filepath.Join(sourcetree.Root(t), "docs", "guides", "deployment.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const line = "prerouting fib daddr type local tcp dport 25 redirect to :2525'"
+	if strings.Count(string(guide), line) != 1 || strings.Count(string(guide), "redirect to :") != 1 {
+		t.Errorf("the guide leads port 25 to another one by something else than %q", line)
 	}
 }
 

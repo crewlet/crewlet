@@ -2642,8 +2642,10 @@ AmbientCapabilities=CAP_NET_BIND_SERVICE
 **In the firewall**, with the port it leads to in the node's file, `mail.port: 2525`:
 
 ```bash
-nft 'add table inet crewlet_mail; add chain inet crewlet_mail prerouting { type nat hook prerouting priority dstnat; }; add rule inet crewlet_mail prerouting tcp dport 25 redirect to :2525'
+nft 'add table inet crewlet_mail; add chain inet crewlet_mail prerouting { type nat hook prerouting priority dstnat; }; add rule inet crewlet_mail prerouting fib daddr type local tcp dport 25 redirect to :2525'
 ```
+
+`fib daddr type local` leads on only what comes to this server. Without it the line also catches what [agents' containers](../concepts/email.md#no-agents-container-at-port-25) send to other mail servers: Crewlet itself answers there, which looks as if they got out, and the door shuts.
 
 It lasts until the machine starts again. Write it into the file that your system loads its firewall from, such as `/etc/nftables.conf`, to keep it.
 
