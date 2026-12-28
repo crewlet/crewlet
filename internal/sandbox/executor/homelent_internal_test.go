@@ -232,21 +232,22 @@ func TestWhatASharedPathHeldGoesIntoTheCopyOfWhoeverHasTheFile(t *testing.T) {
 }
 
 // WHERE THE PATH CAN'T BE THE LINK AGAIN IT STAYS THE PERSON'S FILE, and that is said: whatever became of the
-// link's file by the last run's end, that end succeeds, what the person changed is at one of the two, and
-// neither has a run's entries.
+// link's file by the last run's end, that end succeeds, what the person changed is at the path, neither file has
+// a run's entries, and no record is left. A read-only one waits, held, for the clear once it can be written.
 //
 // Mutation, red: make the link before what it leads to can take the change.
 func TestASharedPathWhoseLinkCannotTakeItStaysAFile(t *testing.T) {
 	t.Parallel()
+	const stays, waits, deleted = "can no longer be written. It stays a file\n", "it changed under a run and is read-only.", "was deleted during the run, and is the link to "
 	for name, c := range map[string]struct {
 		does func(s *sharedLink)
-		link bool // the path is the link again
+		says string
 	}{
-		"the link's file deleted": {does: func(s *sharedLink) { s.do(os.Remove(s.end)) }},
-		"its directory deleted":   {does: func(s *sharedLink) { s.do(os.RemoveAll(filepath.Dir(s.end))) }},
-		"its directory closed":    {does: func(s *sharedLink) { s.do(os.Chmod(filepath.Dir(s.end), 0o500)) }}, //nolint:gosec // the test's own directory
-		"the link's file closed":  {does: func(s *sharedLink) { s.do(os.Chmod(s.end, 0o400)) }},
-		"the path deleted":        {does: func(s *sharedLink) { s.do(os.Remove(s.path)) }, link: true},
+		"the link's file deleted": {func(s *sharedLink) { s.do(os.Remove(s.end)) }, stays},
+		"its directory deleted":   {func(s *sharedLink) { s.do(os.RemoveAll(filepath.Dir(s.end))) }, stays},
+		"its directory closed":    {func(s *sharedLink) { s.do(os.Chmod(filepath.Dir(s.end), 0o500)) }, stays}, //nolint:gosec // the test's own directory
+		"the link's file closed":  {func(s *sharedLink) { s.do(os.Chmod(s.end, 0o400)) }, waits},
+		"the path deleted":        {func(s *sharedLink) { s.do(os.Remove(s.path)); s.mine = "own\n" }, deleted},
 	} {
 		for _, killed := range []bool{false, true} {
 			t.Run(name+map[bool]string{true: ", killed"}[killed], func(t *testing.T) {
@@ -260,23 +261,130 @@ func TestASharedPathWhoseLinkCannotTakeItStaysAFile(t *testing.T) {
 					s.must(s.back[0])
 					s.changes("after the first\n")
 					c.does(s)
-					clear := map[bool]string{true: "che=1 chl=1; "}[killed] + s.back[1]
-					code, said := s.runs(clear)
-					again, heard := s.runs("che=1 chl=1; " + s.back[1])
-					_ = os.Chmod(filepath.Dir(s.end), 0o700) //nolint:gosec // the test's own directory
-					to, _ := os.Readlink(s.path)
-					var left []string
-					for _, at := range []string{s.path, s.end, s.root + "/two/.crewlet/held.json"} {
-						beside, _ := filepath.Glob(at + ".*")
-						left = append(left, beside...)
+					said := s.must(map[bool]string{true: "che=1 chl=1; "}[killed] + s.back[1])
+					if !strings.Contains(said, c.says) {
+						t.Errorf("the end says %q, want %q in it", said, c.says)
 					}
-					t.Logf("exit %d, then %d; the path leads to %q and reads %q, the link's file %q; left %q; said %q, then %q",
-						code, again, to, readAt(s.path), readAt(s.end), left, said, heard)
-					if code != 0 || again != 0 || (to != "") != c.link {
-						t.Errorf("the ends exited %d and %d, the path leading to %q", code, again, to)
+					if again := s.must("che=1 chl=1; " + s.back[1]); c.says != waits && again != "" {
+						t.Errorf("a clear after it says %q", again)
+					}
+					if c.says == waits {
+						if to, _ := os.Readlink(s.path); to != "" || linesOf(readAt(s.path)) != linesOf(s.mine) {
+							t.Errorf("with the link's file closed the path leads to %q and reads %q, want the lines of %q", to, readAt(s.path), s.mine)
+						}
+						s.do(os.Chmod(s.end, 0o600))
+						said += s.must("che=1 chl=1; " + s.back[1])
+					}
+					if c.says != stays {
+						if s.isOver("at the end", said) != 0 {
+							t.Errorf("something is left beside the path or its file; said %q", said)
+						}
+						return
+					}
+					s.do(os.MkdirAll(filepath.Dir(s.end), 0o700))
+					s.do(os.Chmod(filepath.Dir(s.end), 0o700)) //nolint:gosec // the test's own directory
+					if to, _ := os.Readlink(s.path); to != "" || linesOf(readAt(s.path)) != linesOf(s.mine) {
+						t.Errorf("the path leads to %q and reads %q, want a file of the lines of %q; said %q", to, readAt(s.path), s.mine, said)
+					}
+					if got := readAt(s.end); strings.Contains(got, "run ") {
+						t.Errorf("the link's file reads %q, with a run's entries", got)
+					}
+					for _, at := range []string{s.path, s.end, s.root + "/two/.crewlet/held.json"} {
+						if beside, _ := filepath.Glob(at + ".*"); len(beside) != 0 {
+							t.Errorf("still there: %q; said %q", beside, said)
+						}
 					}
 				})
 			})
 		}
 	}
+}
+
+// WHERE TWO HOMES' PATHS GO BY ONE LINK THAT A SAVE MADE A FILE, the last of their runs to end makes it the link again,
+// whichever that is: the other's path reads as before until then. One that was a file before any run stays one. What was
+// saved over a link one of them alone goes by is held to the other's launch too, whose entries were in the file.
+//
+// Mutations, each red: name the home's own path alone in a run's entry; take a file on the way for a link that was; have
+// a launch record none of the links on the other runs' way.
+func TestALinkTwoHomesGoByIsLeftToTheLastRun(t *testing.T) {
+	t.Parallel()
+	for _, first := range []int{0, 1} {
+		t.Run([]string{"the first", "the second"}[first]+" ends first", func(t *testing.T) {
+			t.Parallel()
+			underEveryShell(t, func(t *testing.T, argv []string) {
+				s := newSharedLink(t, argv, true)
+				s.starts(0)
+				s.starts(1)
+				s.changes("beside both\n")
+				stood := readAt(s.path)
+				said := s.must(s.back[first])
+				if to, _ := os.Readlink(s.path); to != "" || readAt(s.path) != stood {
+					t.Errorf("with a run still there the path leads to %q and reads %q, want %q as it stood; said %q", to, readAt(s.path), stood, said)
+				}
+				said += s.must(s.back[1-first])
+				if s.isOver("at the end", said) != 0 {
+					t.Errorf("something is left beside the path or its file; said %q", said)
+				}
+			})
+		})
+	}
+	for _, first := range []int{0, 1} {
+		t.Run("the other by a way of its own, "+sharedHomes[first]+" ending first", func(t *testing.T) {
+			t.Parallel()
+			underEveryShell(t, func(t *testing.T, argv []string) {
+				s := newSharedLink(t, argv, true)
+				linkTo(t, "../../elsewhere/tool.json", s.root+"/two/.other/settings.json")
+				s.use(1, s.root+"/two/.other/settings.json")
+				s.starts(0)
+				s.starts(1)
+				s.changes("beside both\n")
+				said := s.must(s.back[first])
+				said += s.must(s.back[1-first])
+				if s.isOver("at the end", said) != 0 {
+					t.Errorf("something is left beside the path or its file; said %q", said)
+				}
+			})
+		})
+	}
+	t.Run("a file before any run", func(t *testing.T) {
+		t.Parallel()
+		underEveryShell(t, func(t *testing.T, argv []string) {
+			s := newSharedLink(t, argv, true)
+			s.savedOver(s.path, "a file of its own\n")
+			s.starts(0)
+			said := s.must(s.back[0])
+			if to, _ := os.Readlink(s.path); to != "" || readAt(s.path) != "a file of its own\n" || readAt(s.end) != "own\n" {
+				t.Errorf("the path leads to %q and reads %q, the other file %q; said %q", to, readAt(s.path), readAt(s.end), said)
+			}
+		})
+	})
+}
+
+// EACH LINK ON THE WAY IS THE LINK AGAIN where saves made files of two of them, and the file has what was changed at both.
+//
+// Mutation, red: forget the later links as the hold goes by an earlier one.
+func TestEveryLinkOnTheWayIsTheLinkAgain(t *testing.T) {
+	t.Parallel()
+	underEveryShell(t, func(t *testing.T, argv []string) {
+		s := newSharedLink(t, argv, true)
+		third := s.root + "/between/tool.json"
+		s.do(os.Remove(s.path))
+		linkTo(t, "../between/tool.json", s.path)
+		linkTo(t, sharedLeads, third)
+		s.starts(0)
+		at := readAt(s.end)
+		s.savedOver(s.path, "at the second\n"+at)
+		s.savedOver(third, "at the third\n"+at)
+		said := s.must(s.back[0])
+		one, _ := os.Readlink(s.path)
+		two, _ := os.Readlink(third)
+		if one != "../between/tool.json" || two != sharedLeads || linesOf(readAt(s.end)) != linesOf("at the second\nat the third\nown\n") {
+			t.Errorf("the links read %q and %q, the file %q; said %q", one, two, readAt(s.end), said)
+		}
+		for _, link := range []string{s.path, third, s.end} {
+			if beside, _ := filepath.Glob(link + ".crewlet*"); len(beside) != 0 {
+				t.Errorf("still there: %q; said %q", beside, said)
+			}
+		}
+	})
 }

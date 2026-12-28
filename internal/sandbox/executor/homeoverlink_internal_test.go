@@ -606,38 +606,92 @@ func TestAChangeSavedOverOneLinkOutlastsTheFilesMoveOverAnother(t *testing.T) {
 	}
 }
 
-// WHERE THE PATH LEADS ELSEWHERE BY NOW, a link between it and the file being a plain file, the file
-// has the person's own again and the end names the other, as long as something of the run's is in it. The
-// file moved there is no deletion.
+// A FURTHER LINK ON THE WAY THAT A SAVE MADE A FILE IS THE LINK AGAIN as the path itself would be: what was changed
+// there is in the file, nothing of the run's is anywhere, and the home's own path stays as it is. Killed at any step
+// of the end, the next look has the same. One saved once the run is over stays a file, through the next run too.
 //
-// Mutations, each red: say nothing; name one with nothing of the run's; take the file for deleted.
-func TestAFileOverALinkOnTheWayIsNamed(t *testing.T) {
+// Mutations, each red: go by the home's own path alone; have the later links forgotten as one is made again.
+func TestALinkOnTheWayIsTheLinkAgain(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
-		over  func(h *placedHome, between string)
-		named bool
+		over func(h *placedHome, between string)
+		want string
 	}{
-		"saved there":                   {func(h *placedHome, at string) { h.savedOver(at, "own\nmine\n"+runsLine) }, true},
-		"saved there without the run's": {func(h *placedHome, at string) { h.savedOver(at, "own\nmine\n") }, false},
-		"the file moved there":          {func(h *placedHome, at string) { h.do(os.Rename(h.target, at)) }, true},
+		"saved there":                   {func(h *placedHome, at string) { h.savedOver(at, "own\nmine\n"+runsLine) }, "own\nmine\n"},
+		"saved there without the run's": {func(h *placedHome, at string) { h.savedOver(at, "own\nmine\n") }, "own\nmine\n"},
+		"the file moved there":          {func(h *placedHome, at string) { h.do(os.Rename(h.target, at)) }, "own\n"},
+		"saved at both links": {func(h *placedHome, at string) {
+			h.savedOver(at, "own\nmine\n"+runsLine)
+			h.savedOver(h.live, "own\npath\n"+runsLine)
+		}, "own\nmine\npath\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			underEveryShell(t, func(t *testing.T, argv []string) {
 				h, launch, back := launchedHome(t, argv, "a link to a link")
 				h.launches(launch)
-				between, err := os.Readlink(h.live)
-				if h.do(err); !filepath.IsAbs(between) {
+				first, err := os.Readlink(h.live)
+				h.do(err)
+				between := first
+				if !filepath.IsAbs(between) {
 					between = filepath.Join(filepath.Dir(h.live), between)
 				}
+				second, err := os.Readlink(between)
+				h.do(err)
 				c.over(h, between)
-				stood := readAt(between)
-				code, said := h.runs(back)
-				if code != 0 || readAt(h.target) != h.own || readAt(between) != stood {
-					t.Errorf("the put-back exited %d saying %q, the file reading %q and the other %q, want %q and %q", code, said, readAt(h.target), readAt(between), h.own, stood)
+				same := func(when, said string) {
+					t.Helper()
+					one, _ := os.Readlink(h.live)
+					two, _ := os.Readlink(between)
+					if one != first || two != second || linesOf(readAt(h.target)) != linesOf(c.want) {
+						t.Errorf("%s: the links read %q and %q, want %q and %q, the file %q, want the lines of %q; said %q", when, one, two, first, second, readAt(h.target), c.want, said)
+					}
+					for _, at := range []string{h.live, between, h.target} {
+						if beside, _ := filepath.Glob(at + ".crewlet*"); len(beside) != 0 && when == "at the end" {
+							t.Errorf("%s: still there: %q; said %q", when, beside, said)
+						}
+					}
 				}
-				if strings.Contains(said, " but to "+between+" by now") != c.named || strings.Contains(said, "was deleted") {
-					t.Errorf("it said %q, want it to name %s: %t, and no deletion", said, between, c.named)
+				if argv[0] == "dash" {
+					root, seen := h.root, map[string]bool{}
+					for _, step := range h.steps(back) {
+						h.do(os.RemoveAll(root))
+						h.do(os.Rename(step.tree, root))
+						if left := h.asLeft(); seen[left] {
+							continue
+						} else {
+							seen[left] = true
+						}
+						for _, at := range []string{h.live, between, h.target} {
+							h.do(os.RemoveAll(at + heldShared + ".lock"))
+						}
+						code, said := h.runs("che=1 chl=1; " + back)
+						if same("killed as it started "+step.program, said); code != 0 {
+							t.Errorf("killed as it started %s, the next look exited %d saying %q", step.program, code, said)
+						}
+					}
+					return
+				}
+				code, said := h.runs(back)
+				if same("at the end", said); code != 0 {
+					t.Errorf("it exited %d saying %q", code, said)
+				}
+				h.savedOver(between, "own\nlater\n")
+				if code, said = h.runs(back); code != 0 || readAt(between) != "own\nlater\n" {
+					t.Errorf("saved once the run was over it reads %q, exit %d; said %q", readAt(between), code, said)
+				}
+				s, p := h.settingsOf("box", h.held), Paths{Home: h.root + "/box", Box: "box"}
+				code, said = h.runs(holdHomeShell(h.live, h.held, "box", s.settle()))
+				putAt(t, p.LaunchedSettings(), "own\nlater\n"+runsLine)
+				started, heard := h.runs(launch)
+				held := readAt(between)
+				ended, last := h.runs(back)
+				one, _ := os.Readlink(h.live)
+				if code != 0 || started != 0 || ended != 0 || !strings.Contains(held, runsLine) || one != first || linesOf(readAt(between)) != linesOf("own\nlater\n") {
+					t.Errorf("a run at that file exited %d, %d and %d, the file reading %q while it went and %q since, the path %q; said %q", code, started, ended, held, readAt(between), one, said+heard+last)
+				}
+				if _, err = os.Readlink(between); err == nil {
+					t.Errorf("the file made between two runs is a link; said %q", said+heard+last)
 				}
 			})
 		})
