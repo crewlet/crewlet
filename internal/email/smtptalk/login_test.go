@@ -333,6 +333,35 @@ func TestWhyARelayTakesNoLogin(t *testing.T) {
 	}
 }
 
+// WHETHER A RELAY TAKES THE COMPANY'S OWN ADDRESSES SHOWS WITHOUT AN EMAIL: it is asked for one and
+// told of no receiver.
+func TestWhetherARelayWantsTheSender(t *testing.T) {
+	for said, want := range map[string]*NoLogin{
+		"S: 250 OK": nil, "S: 553 5.7.1 Not yours": {Why: WhySender, Code: 553, Enhanced: "5.7.1"},
+		"S: 451 4.7.1 Later": {Why: WhyLater, Code: 451, Enhanced: "4.7.1"}, "END": {Why: WhyAway},
+	} {
+		t.Run(said, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				near, conn := net.Pipe()
+				done := make(chan error, 1)
+				go func() { done <- Offer(t.Context(), near, "crewlet.example", address(t, "postmaster@crewlet.example")) }()
+				e := &entering{dialog: newDialog(t, conn)}
+				e.play(nil, "C: MAIL FROM:<postmaster@crewlet.example>", said)
+				if said != "END" {
+					e.play(nil, "C: QUIT")
+				}
+				if rest, _ := io.ReadAll(e.in); len(rest) > 0 {
+					t.Errorf("it says %q as well", rest)
+				}
+				err := <-done
+				if got, is := errors.AsType[*NoLogin](err); is != (want != nil) || (err != nil) != is || is && *got != *want {
+					t.Errorf("it is %v, want %+v", err, want)
+				}
+			})
+		})
+	}
+}
+
 // A LOGIN IS OVER WITH ITS CONTEXT, wherever the relay falls silent, and one that never says a word
 // has five minutes, as every server does.
 func TestALoginIsOverWithItsContext(t *testing.T) {
@@ -384,11 +413,9 @@ func TestAnAccountThatCannotBeSaid(t *testing.T) {
 				change(&account)
 				e := enter(t, account)
 				<-e.done
-				if !errors.Is(e.err, ErrUnfit) || e.conn != nil {
-					t.Errorf("LogIn gives %v and %v, want %v", e.conn, e.err, ErrUnfit)
-				}
-				if rest, _ := io.ReadAll(e.in); len(rest) > 0 {
-					t.Errorf("the relay heard %q", rest)
+				// NOT [ErrUnfit], by which an email would be given up that nothing is wrong with.
+				if got := e.ended(); got != (NoLogin{Why: WhyAccount}) || errors.Is(e.err, ErrUnfit) {
+					t.Errorf("it is %+v", got)
 				}
 			})
 		})
@@ -406,7 +433,7 @@ func TestAnAccountIsPrintedWithoutItsPassword(t *testing.T) {
 			t.Errorf("it is printed as %s", text)
 		}
 	}
-	if got := (&NoLogin{Why: WhyLogin, Code: 535, Enhanced: "5.7.8"}).Error(); got != "smtptalk: no login at the relay: login (535 5.7.8)" {
+	if got := (&NoLogin{Why: WhyLogin, Code: 535, Enhanced: "5.7.8"}).Error(); got != "smtptalk: nothing can be sent through the relay: login (535 5.7.8)" {
 		t.Errorf("a login that failed is %q", got)
 	}
 }

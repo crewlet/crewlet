@@ -45,6 +45,9 @@ type Why string
 
 // What keeps one from it, in the order of the talk.
 const (
+	// WhyAccount is an [Account] that can't be said: it lacks a name or the password, or has a sign
+	// in it that no login can carry.
+	WhyAccount Why = "account"
 	// WhyNoHost is that there is no server of that name, which whoever dials it finds.
 	WhyNoHost Why = "no_such_host"
 	// WhyAway is that nobody answered, or nothing that can be read.
@@ -71,17 +74,19 @@ const (
 	WhyLogin Why = "login"
 	// WhyLoginLater is that it can't say now whether they are right.
 	WhyLoginLater Why = "login_later"
+	// WhySender is that it took the login and wants no email from an address of the company's.
+	WhySender Why = "sender"
 )
 
 // Whys is every [Why].
-var Whys = []Why{WhyNoHost, WhyAway, WhyLater, WhyUnwelcome, WhyClear, WhyHandshake, WhyName, WhyAuthority,
-	WhyTime, WhyCertificate, WhyNoPassword, WhyLogin, WhyLoginLater}
+var Whys = []Why{WhyAccount, WhyNoHost, WhyAway, WhyLater, WhyUnwelcome, WhyClear, WhyHandshake, WhyName, WhyAuthority,
+	WhyTime, WhyCertificate, WhyNoPassword, WhyLogin, WhyLoginLater, WhySender}
 
 // Valid reports one of [Whys].
 func (w Why) Valid() bool { return slices.Contains(Whys, w) }
 
-// NoLogin is an account that could not be logged in to, so that nothing can be sent there. It has
-// none of the relay's words.
+// NoLogin is a relay that nothing can be sent through, mostly since there is no login. It has none
+// of the relay's words.
 type NoLogin struct {
 	Why Why
 	// Code and Enhanced are the relay's answer in numbers, as [Result]'s, where one decided it.
@@ -91,15 +96,12 @@ type NoLogin struct {
 
 // Error is the reason and the numbers.
 func (n *NoLogin) Error() string {
-	text := "smtptalk: no login at the relay: " + string(n.Why)
+	text := "smtptalk: nothing can be sent through the relay: " + string(n.Why)
 	if n.Code != 0 {
 		text += fmt.Sprintf(" (%s)", strings.TrimSpace(fmt.Sprint(n.Code, " ", n.Enhanced)))
 	}
 	return text
 }
-
-// errAccount is an [Account] or a name to say hello with that can't be said.
-var errAccount = fmt.Errorf("%w: a login takes a host's name on both sides, a user name and a password, and neither holds a NUL", ErrUnfit)
 
 // maxCommand is the longest command that a server has to read, its CRLF included (RFC 5321
 // section 4.5.3.1.4). The answer to a question of AUTH may be 12,288 (RFC 4954 section 4).
@@ -114,15 +116,15 @@ const maxCommand = 512
 // That is the other way round than with a stranger's server ([insecure]): here the settings say
 // which name it has to have.
 //
-// An error is a [*NoLogin], or [ErrUnfit], and conn is closed then. ctx bounds how long it takes,
-// and some seconds behind that it is over.
+// An error is a [*NoLogin], and conn is closed then. ctx bounds how long it takes, and some
+// seconds behind that it is over.
 func LogIn(ctx context.Context, conn net.Conn, called string, account Account) (net.Conn, error) {
 	wire := newWire(conn)
 	name, bad := mailtext.ParseDomain(called)
 	host, wrong := mailtext.ParseDomain(account.Host)
 	if bad != nil || wrong != nil || account.User == "" || account.Password == "" || strings.Contains(account.User+account.Password, "\x00") {
 		wire.close()
-		return nil, errAccount
+		return nil, &NoLogin{Why: WhyAccount}
 	}
 	account.Host = host
 	stop := context.AfterFunc(ctx, wire.cut)
@@ -247,6 +249,24 @@ func (c *client) authenticate(account Account) Why {
 		return c.no(WhyLogin, WhyLoginLater)
 	}
 	return ""
+}
+
+// Offer asks the relay at the other end of conn, which [LogIn] gave, whether it would take an email
+// from that address, and leaves. It sends none. The error is a [*NoLogin] where it wouldn't.
+func Offer(ctx context.Context, conn net.Conn, called string, from mailtext.Address) error {
+	said, err := visit(ctx, conn, called, func(c *client) error {
+		if c.ask(StepMail, "MAIL FROM:<"+from.String()+">", 2, commandTime) {
+			c.result.Outcome = Greeted
+		}
+		return nil
+	})
+	switch {
+	case err != nil:
+		return &NoLogin{Why: WhyAccount}
+	case said.Outcome == Greeted:
+		return nil
+	}
+	return &NoLogin{Why: (&client{result: said}).no(WhySender, WhyLater), Code: said.Code, Enhanced: said.Enhanced}
 }
 
 // offered is what the other server's last answer says that it can do, as far as it is used here.

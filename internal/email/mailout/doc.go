@@ -3,8 +3,9 @@
 // finished email, which the check reads and which is kept, and [Envelope] what is said about
 // it to the receiver's mail server. [Sign] signs it, at each try anew, with a key that
 // [NewKey] made, and [Selector] and [KeyRecord] are the DNS entry that goes with the key.
-// [Road.Try] is one try to deliver it. The package keeps nothing, logs nothing, and has its
-// caller say whether an email may go.
+// [Road.Try] is one try to deliver it, and [Relay.Try] one through a relay. The package keeps
+// nothing but what the last login there came to, logs nothing, and has its caller say whether an
+// email may go.
 //
 // # The fixed rules
 //
@@ -96,4 +97,20 @@
 //
 // Encryption is taken wherever it is offered, and where it fails the email goes in the
 // clear, as smtptalk says why.
+//
+// # Through a relay
+//
+// Many hosts keep port 25 shut. A company there has an account at a mail server that others run,
+// and [Relay] takes the same signed email to that one, whomever it is for. The settings name it,
+// and no stranger does, so it is dialled where it stands, also inside the company's own network.
+//
+// NOTHING GOES TO IT WITHOUT A CERTIFICATE FOR ITS NAME, and there is no way on in the clear: the
+// engine is about to say a password there, and every email of the company goes the same way. The
+// engine logs in itself, and hands on a connection that waits for an email ([RelayCarrier]), so
+// that the process which speaks on it holds no secret here either.
+//
+// WHAT IS WRONG WITH THE ACCOUNT ENDS NO EMAIL. A password that is wrong today is right once
+// somebody has mended it, so the email waits, and [Relay.Shut] and [Relay.Check] say what has to
+// be done. A login that was refused is not said again for ten minutes, by however many emails
+// wait: a relay that hears a wrong password often locks the account.
 package mailout
