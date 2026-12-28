@@ -220,6 +220,10 @@ const reviewAgentPrefix = "managed-skill-"
 const extractorPrefix = "managed-auto-memory-extractor"
 const extractRecord = "extract-cursor.json"
 
+// keyRefused is the answers that end a request for good: Qwen Code sends none of them
+// again (measured on 0.28.4 and 0.33.1).
+const keyRefused = new Set(["401", "403"])
+
 // memoryWriters is the tools whose call on a file of memory's has Qwen Code extract
 // nothing from the turn (read: 0.28.4's and 0.32.0's WRITE_TOOL_NAMES).
 const memoryWriters = new Set(["write_file", "edit", "replace", "create_file"])
@@ -335,10 +339,15 @@ class Host {
     // requestsOut is every request Qwen Code announced and still has out, whoever's;
     // counts what it had counted as the newest prompt was answered (countRequests),
     // null from when another's request may be in a later count; and failedAt when
-    // the extraction was first seen to have failed.
+    // the extraction was first seen to have failed. mainEnd is when the main agent's
+    // newest request ended, learntEnd that as learnt's turn was answered, and mainFailed
+    // each model a request of the main agent's has failed on since.
     this.requestsOut = new Set()
     this.counts = null
     this.failedAt = 0
+    this.mainEnd = 0
+    this.learntEnd = 0
+    this.mainFailed = new Set()
     // notes is the notes structured recall is to rewrite, the project's and the
     // user's, while they still wait (rewriting), and notesAt when the last was
     // done; remembering is set where the turn ended with any, and notesCut where
@@ -1093,24 +1102,37 @@ class Host {
   // extracted reports whether the turn's extraction is over: ended well by its record,
   // gone over to an agent, which memorySettle waits for as for any, or failed.
   //
-  // A FAILURE IS TOLD BY QWEN CODE'S COUNT OF REQUESTS ALONE, so it is taken for one
-  // only where nothing else can be in the count: none out as the prompt was answered,
-  // no note to rewrite then, whose requests are announced no more than this one's
-  // (prompt), and none begun since (requested). A REQUEST ANSWERED IS NO FAILURE: Qwen
-  // Code asks once more, unannounced, where a fact is no exact quote (read: 0.32.0's
-  // extractIncrementally). One refused is sent once and ends it, and so do two ended,
-  // with config.passIdleMs for the record or the agent that may still come. Anything
-  // else that ends without a record is waited for until extractBound.
+  // QWEN CODE NAMES NO FAILURE AS THE EXTRACTION'S, only its model, time and status, so
+  // one past the turn's last request, by Qwen Code's own clock, is taken for it in two
+  // cases, with config.passIdleMs for the record or the agent that may still come:
+  //   - A 401, which belongs to the key: the title Qwen Code asks a second model for beside
+  //     the extraction goes to the same model, so whichever got it, neither gets through. A
+  //     403 may be one request's own, so with a second model it is waited out like the rest.
+  //   - Any failure, or two requests ended, where it can be nothing else's (alone).
+  // Anything else that ends without a record is waited for until extractBound.
   async extracted() {
     if (this.extractor() || this.recorded()) return true
     const was = await this.counts
-    const now = was === null ? null : await this.countRequests()
-    if (now === null || this.counts === null) return false
-    if (now.failed === was.failed && now.ended < was.ended + 2) return false
+    const now = await this.countRequests()
+    if (now === null) return false
+    const failures = now.failures.filter((one) => one.source === undefined && one.at >= this.learntEnd)
+    const unsigned = failures.find((one) => one.kind === "401" && !this.mainFailed.has(one.model))
+    if (!unsigned && !(this.alone(was) && (failures.length > 0 || now.ended >= was.ended + 2))) return false
     if (this.failedAt === 0) this.failedAt = Date.now()
     if (Date.now() - this.failedAt < this.config.passIdleMs) return this.extractor() || this.recorded()
-    process.stderr.write("crewlet: Qwen Code's memory extraction failed; the turn's facts are read again on the session's next\n")
+    const refused = unsigned ?? failures.find((one) => keyRefused.has(one.kind))
+    process.stderr.write("crewlet: Qwen Code's memory extraction failed" + (refused ? `: ${refusal(refused)}` : "") +
+      "; the turn's facts are read again on the session's next\n")
     return true
+  }
+
+  // alone reports whether a request Qwen Code did not announce, ended since it had counted
+  // was, can only be the extraction's: no second model, whose title it would ask for (read
+  // and measured), none out as the prompt was answered, no note to rewrite then (prompt),
+  // and none begun since (requested). ONE ANSWERED IS NO FAILURE: Qwen Code asks once more
+  // where a fact is no exact quote (read: 0.32.0's extractIncrementally).
+  alone(was) {
+    return was !== null && this.counts !== null && !hasSecondModel()
   }
 
   // extractor reports whether an agent extracts from the turn learnt names.
@@ -1140,20 +1162,26 @@ class Host {
     this.failedAt = 0
     const ended = await this.call("session/prompt", { sessionId: session, prompt: [{ type: "text", text }] }, true)
     const learns = ended?.result?.stopReason === "end_turn" && !this.saved
-    if (learns) this.learnt = this.asked
+    if (learns) {
+      this.learnt = this.asked
+      this.learntEnd = this.mainEnd
+      this.mainFailed.clear()
+    }
     this.counts = !learns || this.requestsOut.size > 0 || this.notes.length > 0 ? null : this.countRequests()
     return ended
   }
 
-  // countRequests is how many of the session's requests Qwen Code says ended, and how
-  // many of those failed, null where it does not say.
+  // countRequests is how many of the session's requests Qwen Code says ended, and its
+  // newest failures, a model's oldest first, each with its model, its time, its status or
+  // error (kind) and the agent it was of (source, unset for none), null where it does not say.
   async countRequests() {
     const said = await this.call("qwen/status/session/stats", { sessionId: this.config.session }, true, stopWaitMs)
     const models = said?.result?.models
     if (models === null || typeof models !== "object") return null
-    const sum = (what) => Object.values(models).reduce((n, model) => n + Number(model?.api?.[what]), 0)
-    const [ended, failed] = [sum("totalRequests"), sum("totalErrors")]
-    return Number.isSafeInteger(ended) && Number.isSafeInteger(failed) ? { ended, failed } : null
+    const ended = Object.values(models).reduce((n, model) => n + Number(model?.api?.totalRequests), 0)
+    const failures = Object.entries(models).flatMap(([model, one]) =>
+      (Array.isArray(one?.failures?.recent) ? one.failures.recent : []).map((failure) => ({ ...failure, model })))
+    return Number.isSafeInteger(ended) ? { ended, failures } : null
   }
 
   // requested follows every request Qwen Code announces, whoever's, for counts.
@@ -1163,7 +1191,12 @@ class Host {
     if (life.phase === "started") {
       this.requestsOut.add(id)
       this.counts = null
-    } else if (life.phase === "ended") this.requestsOut.delete(id)
+    } else if (life.phase === "ended") {
+      this.requestsOut.delete(id)
+      if (life.subagentId !== undefined) return
+      this.mainEnd = Number(life.endedAt)
+      if (life.outcome === "error") this.mainFailed.add(life.model)
+    }
   }
 
   // savedNote notes a call by which the main agent wrote to its memory itself, after
@@ -1270,7 +1303,8 @@ class Host {
   // WHOSE LAST ONE FAILED MAY BE WAITING TO SEND IT AGAIN: Qwen Code ends each
   // attempt's lifecycle before the wait (read: 0.30.9's
   // loggingContentGenerator, startRequestLifecycle), so it is given
-  // config.passRetryMs; one answered, or cancelled, config.passIdleMs.
+  // config.passRetryMs, but for one refused its key (agentRefused); one answered, or
+  // cancelled, config.passIdleMs.
   memory(life) {
     if (life?.kind !== "request" || !String(life.subagentId ?? "").startsWith(memoryAgentPrefix)) return
     const id = String(life.executionId ?? "")
@@ -1279,8 +1313,22 @@ class Host {
     else if (life.phase === "ended") this.memoryOut.delete(id)
     else return
     const settled = life.outcome === "success" || life.outcome === "cancelled"
-    this.memoryAgents.set(agent, { pass: agent.startsWith(reviewAgentPrefix) ? "skill_review" : "memory",
-      at: Date.now(), ms: settled ? this.config.passIdleMs : this.config.passRetryMs })
+    const one = { pass: agent.startsWith(reviewAgentPrefix) ? "skill_review" : "memory",
+      at: Date.now(), ms: settled ? this.config.passIdleMs : this.config.passRetryMs }
+    this.memoryAgents.set(agent, one)
+    if (life.phase === "ended" && !settled) this.agentRefused(agent, one)
+    this.nudge()
+  }
+
+  // agentRefused gives an agent of memory's whose request ended in an error, one,
+  // config.passIdleMs alone where its key was refused: the lifecycle names no status, and
+  // Qwen Code's count of requests names the agent by its kind.
+  async agentRefused(agent, one) {
+    const said = await this.countRequests()
+    const last = said?.failures.findLast((failure) => agent.startsWith(`${failure.source}-`))
+    if (!keyRefused.has(last?.kind) || this.memoryAgents.get(agent) !== one) return
+    one.ms = this.config.passIdleMs
+    process.stderr.write(`crewlet: Qwen Code's ${last.source} ended: ${refusal(last)}\n`)
     this.nudge()
   }
 
@@ -2486,6 +2534,18 @@ function defaultsEnv(config) {
     return process.env
   }
   return { ...process.env, QWEN_CODE_SYSTEM_DEFAULTS_PATH: config.defaults }
+}
+
+// hasSecondModel reports whether a person's settings name a model for Qwen Code to call
+// beside the run's own (`fastModel`), the highest file that sets it deciding.
+function hasSecondModel() {
+  return Boolean(settingsFiles().map((file) => readSettings(file)?.fastModel).findLast((one) => one !== undefined))
+}
+
+// refusal is a refused request (countRequests) in the words of the run's log.
+function refusal(failure) {
+  return `the model ${JSON.stringify(failure.model)} was refused (${failure.kind}). If a row of the settings' ` +
+    "modelProviders names that model, its envKey has to name a variable with a key for its endpoint"
 }
 
 // agentMinutes is Qwen Code's own limit on each of memory's agents,
