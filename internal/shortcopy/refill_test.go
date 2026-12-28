@@ -665,7 +665,7 @@ func TestAShortCopyStaysReportedUntilTheNewOneIsWhole(t *testing.T) {
 			return kept["S"][0], m.w.Short()
 		}
 		reported := []Short{{Stream: "S", Member: "b", Missing: 69, Since: at(-time.Hour), Whole: []string{"b", "c"},
-			Refill: "being refilled since 2026-12-23T12:00:00Z", member: idOf("b")}}
+			Refill: "being refilled since 2026-12-23T12:00:00Z; its old blocks are in " + a.dir, member: idOf("b")}}
 		m := menderOf(recordOf("a"), storeDir)
 		for _, d := range []time.Duration{time.Minute, time.Hour} {
 			if got, says := look(m, stuck, d); got.Outcome != outcomeOpen || !reflect.DeepEqual(says, reported) {

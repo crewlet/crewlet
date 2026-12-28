@@ -112,7 +112,7 @@ type aside struct {
 // short is what the alarm says while the new copy hasn't been seen whole.
 func (a *aside) short() Short {
 	return Short{Stream: a.Stream, member: a.Member, Missing: a.Missing, Since: a.Since,
-		Refill: "being refilled since " + a.At.Format(time.RFC3339)}
+		Refill: "being refilled since " + a.At.Format(time.RFC3339) + "; its old blocks are in " + a.dir}
 }
 
 // refusal is why a stream whose old blocks are in kept isn't taken anew again: one

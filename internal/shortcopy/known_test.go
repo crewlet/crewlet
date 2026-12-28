@@ -191,7 +191,7 @@ func TestAKnownShortCopyIsReportedUntilItWasCompared(t *testing.T) {
 
 // ONE LOOK MOVES NO LEAD OF A MAILBOX KNOWN TO BE SHORT FROM THE LAST RUN, as none does of any
 // other: whole copies of one differ for a moment too. The alarm says all along since when the
-// copy has been short, and a look that finds it whole begins the minute anew.
+// copy has been short, and a look that finds it whole begins the minute anew. No refill begins by such looks, however many.
 func TestAKnownMailboxIsActedOnOnlyOnceItsDifferenceStands(t *testing.T) {
 	t.Parallel()
 	mailbox := func(c *streamCopy) { c.dropsOnAcks = true }
@@ -214,8 +214,8 @@ func TestAKnownMailboxIsActedOnOnlyOnceItsDifferenceStands(t *testing.T) {
 			if got := r.short(noon); len(got) != 1 || !got[0].Since.Equal(noon.Add(-time.Hour)) {
 				t.Fatalf("%s: after %s %+v is reported, want S since an hour ago", name, at, got)
 			}
-			if stands := r.shortHere("S"); stands != (len(hand) > 0) {
-				t.Errorf("%s: after %s the refill may begin: %t, and the lead goes: %+v", name, at, stands, hand)
+			if r.shortHere("S") {
+				t.Errorf("%s: after %s single looks have a refill begin", name, at)
 			}
 			if len(hand) > 0 || at > 5*lookEvery {
 				if at != c.hands {

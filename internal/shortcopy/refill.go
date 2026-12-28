@@ -58,6 +58,10 @@ const (
 	// whose copy is short): one who only goes too fast never meets a refill.
 	settledFor = 2 * time.Minute
 
+	// lastLookWithin bounds the wait for the last looks at a mailbox's copies before this member's goes: one that goes on when
+	// they are asked for, one of their own, and once more where that couldn't tell. Past it nothing goes, and it is tried again.
+	lastLookWithin = 3*closeFor + relookEvery
+
 	// inARow is how soon after the last one a start after a crash counts as in a row with it, from start to start: whoever
 	// is refused for such a node is offered a way past it. TWICE THE FIVE MINUTES that what starts a node again waits at
 	// most between two tries (internal/engineparent, and Kubernetes), so one that crashes within five each time counts on. BY
@@ -548,7 +552,8 @@ func leading(copies map[peerID]streamCopy) (streamCopy, bool) {
 // meanwhile, and confirm each write between them. So each has to have answered the last
 // question: what one said before it stopped still looks whole. An answer that waits for a
 // person says what to do about which member, the one thing that is to be done to any other
-// meanwhile.
+// meanwhile. OF A MAILBOX THE CLOSER LOOKS SAY WHO IS SHORT AND WHO IS WHOLE ([record.spareMail]): single ones call one
+// whole copy in five short, and broke off three tries of four (measured).
 func (r *record) spare(stream string, own map[string]streamCopy, ends ends, now time.Time) (leader streamCopy, why string) {
 	mine, copies := own[stream], r.copiesOf(stream, own, now)
 	ends.note(stream, copies)
@@ -573,6 +578,14 @@ func (r *record) spare(stream string, own map[string]streamCopy, ends ends, now 
 		return leader, "the copies are compared once more first"
 	}
 	leader, ok := leading(copies)
+	if mine.dropsOnAcks && ok && leader.member != r.self {
+		if short, why := r.spareMail(stream, mine, leader, now); why != "" {
+			return leader, why
+		} else if len(short) > 1 {
+			return leader, r.restartFirst(stream, short, copies)
+		}
+		return leader, r.refused(now)
+	}
 	if !ok || r.against(stream, mine, leader).missing == 0 {
 		return leader, "no member that holds more leads the stream"
 	}
@@ -594,22 +607,64 @@ func (r *record) spare(stream string, own map[string]streamCopy, ends ends, now 
 		}
 	}
 	if len(short) > 1 {
-		names := make([]string, len(short))
-		slices.SortFunc(short, func(a, b peerID) int { return cmp.Compare(r.names.of(a), r.names.of(b)) })
-		for i, member := range short {
-			names[i] = r.names.of(member)
+		return leader, r.restartFirst(stream, short, copies)
+	}
+	return leader, r.refused(now)
+}
+
+// spareMail is who holds a short copy of a mailbox, this member among them, by the closer looks at every copy beside leader's,
+// and at that beside every other. BOTH WAYS, for a refill fills this copy from the leader's and leaves the two that stay with
+// nothing but each other: one that isn't proven yet, or holds what the leader lacks, holds it up, and why says so.
+func (r *record) spareMail(stream string, mine, leader streamCopy, now time.Time) (short []peerID, why string) {
+	switch own := (versus{pair{stream, r.self}, leader.member}); {
+	case r.rows[own].stands():
+	case r.shortHere(stream):
+		return nil, "no member that holds more leads the stream"
+	default:
+		return nil, "the copies are compared more closely first" + r.unclear(own, now)
+	}
+	short = []peerID{r.self}
+	open := ""
+	for _, member := range mine.members {
+		if member == r.self || member == leader.member {
+			continue
 		}
-		return leader, "members " + words.And(names) + " have short copies: restart member " + r.names.of(r.poorest(stream, short, copies)) +
-			", which is then filled at its start, and no other until its copy is whole"
+		its, theirs := versus{pair{stream, member}, leader.member}, versus{pair{stream, leader.member}, member}
+		switch {
+		case r.rows[theirs].stands():
+			return nil, r.names.member(member) + " holds messages the leader doesn't"
+		case r.proofs[theirs].stands() && r.rows[its].stands():
+			short = append(short, member)
+		case !r.proofs[its].stands():
+			open = cmp.Or(open, r.names.member(member)+"'s copy is compared with the leader's first"+r.unclear(its, now))
+		case !r.proofs[theirs].stands():
+			open = cmp.Or(open, "the leader's copy is compared with that of "+r.names.of(member)+" first"+r.unclear(theirs, now))
+		}
 	}
-	// ONE THAT NO LONGER WRITES ITS LIST OF STREAMS, in this group or not, refuses every change of a
-	// group at once, and whoever asks sees that alone. It can't be restarted first where it holds
-	// what this copy lacks: that would leave the stream to a short one ([Others.Fuller]).
-	if refusing := r.refusing(now); len(refusing) > 0 {
-		return leader, r.names.member(refusing[0]) + "'s broker no longer writes its list of streams, so the cluster can't change who holds a copy: " +
-			"restart this member, which is then filled at its start"
+	return short, open
+}
+
+// restartFirst is which of short, the members with short copies, a person is to restart.
+func (r *record) restartFirst(stream string, short []peerID, copies map[peerID]streamCopy) string {
+	names := make([]string, len(short))
+	slices.SortFunc(short, func(a, b peerID) int { return cmp.Compare(r.names.of(a), r.names.of(b)) })
+	for i, member := range short {
+		names[i] = r.names.of(member)
 	}
-	return leader, ""
+	return "members " + words.And(names) + " have short copies: restart member " + r.names.of(r.poorest(stream, short, copies)) +
+		", which is then filled at its start, and no other until its copy is whole"
+}
+
+// refused is why the cluster would refuse to change who holds a copy, or nothing. ONE THAT NO LONGER WRITES ITS LIST OF
+// STREAMS, in the stream's group or not, refuses every change of a group at once, and whoever asks sees that alone. It can't be
+// restarted first where it holds what this copy lacks: that would leave the stream to a short one ([Others.Fuller]).
+func (r *record) refused(now time.Time) string {
+	refusing := r.refusing(now)
+	if len(refusing) == 0 {
+		return ""
+	}
+	return r.names.member(refusing[0]) + "'s broker no longer writes its list of streams, so the cluster can't change who holds a copy: " +
+		"restart this member, which is then filled at its start"
 }
 
 // poorest is which of the members with short copies is restarted first. Each of them names the
@@ -768,6 +823,9 @@ func (m *mender) spareNow(stream string, own map[string]streamCopy, now time.Tim
 // message 1, and the same request short of its fields empties the stream.
 func (m *mender) refill(ctx context.Context, a *aside) (why string, err error) {
 	w, stream := m.w, a.Stream
+	if why = m.looksLast(ctx, stream); why != "" {
+		return why, nil
+	}
 	// Judged by two new looks, since setting many blocks aside can take minutes, and each of
 	// them has every other member's own answer ([record.spare]).
 	var others map[peerID]streamCopy
@@ -800,6 +858,62 @@ func (m *mender) refill(ctx context.Context, a *aside) (why string, err error) {
 			"detail", "the stream's group let these members' whole copies go too. They are filled again from the leader's, the only whole one until then")
 	}
 	return "", nil
+}
+
+// looksLast has every copy of a mailbox looked at closely once more, from now on: the looks that found this member's short and the
+// others' whole are older than the blocks set aside. IT WAITS FOR THOSE THAT CAN TELL, or until one proof is gone, and what
+// they found [record.spare] says after it. This member's copy is in the group meanwhile, and serves.
+func (m *mender) looksLast(ctx context.Context, stream string) (why string) {
+	w, began := m.w, time.Now()
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	r := w.record
+	leader, led := leading(r.copiesOf(stream, r.own, began))
+	if !led || !r.own[stream].dropsOnAcks {
+		return ""
+	}
+	r.lasts[stream] = lastLook{began, leader.member}
+	defer delete(r.lasts, stream)
+	for r.waitsLast(stream, leader) && time.Since(began) < lastLookWithin {
+		looking := r.looking(time.Now())
+		w.closely(time.Now())
+		w.mu.Unlock()
+		if !looking {
+			w.asksCloser((*record).proving)
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(closeEvery):
+		}
+		w.mu.Lock()
+		if ctx.Err() != nil {
+			return "this node is stopping"
+		}
+	}
+	if r.waitsLast(stream, leader) {
+		// WHAT WAS PROVEN BEFORE GOES WITH THAT, and is proven anew by looks that rest: standing, it would have this
+		// tried again at once and for as long as nobody can tell, with every look asked for without a rest.
+		maps.DeleteFunc(r.proofs, func(of versus, _ proof) bool { return of.member != r.self && r.asksLast(of) })
+		return "the copies are compared more closely once more first"
+	}
+	return ""
+}
+
+// waitsLast is whether a look that the refill of stream needs isn't over, and none that is showed that it can't go on.
+func (r *record) waitsLast(stream string, leader streamCopy) bool {
+	waits := r.asksLast(versus{pair{stream, r.self}, leader.member})
+	for _, member := range leader.members {
+		if member == r.self || member == leader.member {
+			continue
+		}
+		for _, of := range []versus{{pair{stream, member}, leader.member}, {pair{stream, leader.member}, member}} {
+			if !r.proofs[of].stands() {
+				return false
+			}
+			waits = waits || r.asksLast(of)
+		}
+	}
+	return waits
 }
 
 // giveAway has the group let this member go with the copy a holds the blocks of, and
@@ -1047,6 +1161,7 @@ func (m *mender) keep(ctx context.Context, own map[string]streamCopy, now time.T
 		}
 	}
 	m.w.record.filling = filling
+	m.w.record.keeps(out, err != nil, now)
 	m.w.record.settle(own, now)
 	m.w.mu.Unlock()
 	m.w.remember()

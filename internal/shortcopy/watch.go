@@ -546,14 +546,16 @@ func (w *Watch) answered(m *nats.Msg) {
 	_, unlisted := stoppedOf(stops)
 	now, member := time.Now(), idOf(resp.Server.Name)
 	theirs, told := copiesIn(resp.Data, resp.Server.Name)
+	var next map[peerID]question
 	w.mu.Lock()
 	maps.Copy(w.record.names, told)
 	w.record.runs[member] = runOf(resp.Server.Metadata, resp.Server.Time, now)
 	if strings.HasSuffix(m.Subject, closerSaid) {
 		if _, asked := w.record.closerAsked[member]; asked && unread == nil && !resp.Data.Disabled && w.record.said[member].server == resp.Server.ID {
-			w.answeredCloser(member, own, theirs, now)
+			next = w.answeredCloser(member, own, theirs, now)
 		}
 		w.mu.Unlock()
+		w.puts(next)
 		w.remember()
 		return
 	}

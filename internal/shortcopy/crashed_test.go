@@ -590,7 +590,7 @@ func TestACleanStopEndsACrashOnlyForACopyShownWhole(t *testing.T) {
 		"beside one other alone":              {looks: []look{{0, whole, "b"}, {staysFor, whole, "b"}}},
 		"beside one after the other":          {looks: []look{{0, whole, "b"}, {time.Second, whole, "c"}, {staysFor, whole, "b"}, {staysFor + time.Second, whole, "c"}}, want: true},
 		"short between, beside one":           {looks: []look{{0, whole, "bc"}, {staysFor, short, "c"}, {2 * staysFor, whole, "bc"}}},
-		"short at first":                      {looks: []look{{0, short, "bc"}, {15 * time.Second, whole, "bc"}, {15*time.Second + staysFor, whole, "bc"}}, want: true},
+		"short at first":                      {looks: []look{{0, short, "bc"}, {2 * closeFor, whole, "bc"}, {2*closeFor + staysFor, whole, "bc"}}, want: true},
 		"short since, for a moment":           {looks: append(slices.Clone(twice), look{time.Minute, short, "b"}), want: true},
 		"short since, for a minute":           {looks: append(slices.Clone(twice), slices.Repeat([]look{{time.Minute, short, "b"}}, 7)...)},
 		"none could tell between":             {looks: []look{{0, whole, "bc"}, {10 * time.Second, untell, "bc"}, {staysFor, whole, "bc"}}, want: true},

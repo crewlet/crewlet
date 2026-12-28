@@ -146,7 +146,10 @@ func TestAMailboxCopyFoundShortStaysThatUntilProven(t *testing.T) {
 // stay so for days, and after one that found it whole until the two are half a minute apart. Not where a member of the
 // two has just come back from a crash, whose copy may seem short for its first seconds.
 //
-// Mutation: go on at once whatever the last one said; or wait a minute beside one that just crashed, or for half of a proof.
+// THIS MEMBER'S OWN COPY IS LOOKED AT UNTIL IT IS PROVEN, however long after its crash.
+//
+// Mutation: go on at once whatever the last one said; or wait a minute beside one that just crashed, or for half of a proof; or give
+// this member's own copy up after two minutes.
 func TestTheNextLookAtACopyWaits(t *testing.T) {
 	t.Parallel()
 	const whole, short = 990, 980
@@ -161,7 +164,8 @@ func TestTheNextLookAtACopyWaits(t *testing.T) {
 		"short, just after its crash":    {msgs: short, theirs: true},
 		"short, just after ours":         {msgs: short, mine: true},
 		"whole, just after its crash":    {msgs: whole, theirs: true, lasts: staysFor - closeFor},
-		"short, two minutes after those": {msgs: short, theirs: true, mine: true, settle: settledFor, lasts: lookEvery},
+		"short, two minutes after those": {msgs: short, theirs: true, settle: settledFor, lasts: lookEvery},
+		"whole beside it, and ours unproven since a crash": {msgs: short, mine: true, settle: settledFor, lasts: staysFor - closeFor},
 	} {
 		r, began, c := recordOf("a"), time.Now(), pair{"S", idOf("c")}
 		r.groups["S"] = ids("a", "b", "c")
