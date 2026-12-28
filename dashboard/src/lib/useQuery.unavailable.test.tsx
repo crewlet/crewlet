@@ -283,7 +283,7 @@ test("a reading kept from another question says so, until this one is answered",
   (socket as unknown as { query: () => Promise<unknown> }).query = () => scripted.shift()!();
   let ask: () => void = () => {};
   function Reading({ of }: { of: string }) {
-    const { data, error, ofLastQuestion, refetch } = useQuery("activity", { seat: of });
+    const { data, error, ofLastQuestion, refetch } = useQuery("turns", { seat: of });
     ask = refetch;
     return (
       <span data-testid="reading">
