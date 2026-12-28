@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
@@ -117,24 +116,28 @@ func personsAmong(settings []string) []config.SettingMove {
 // WAITS ONLY SO LONG: nobody may get in to put right what holds it, a node that was stopped for a week say.
 //
 // NOT SO FOR A COPY THAT IS KNOWN TO LACK WHAT ITS OWN HOLD: nobody was asked whether that may be lost. Where it can't be told
-// any more the time begins anew, so one look that fails doesn't have it go past what the last one found. And where another
-// node came back from a crash a moment ago it waits a little longer ([crashWait]).
+// any more the time begins anew, so one look that fails doesn't have it go past what the last one found. Where they are the
+// last whole ones and no longer written, no copy makes up for that, and the node stays as it is for good ([LastCopies]). And
+// where another node came back from a crash a moment ago it waits a little longer ([crashWait]).
 func (e *Engine) GoBack(ctx context.Context) {
+	defer e.goingBack.Store(nil)
 	for since, held := time.Now(), ""; ; {
 		err := e.goesBack(ctx, time.Since(since))
 		if err == nil || ctx.Err() != nil {
 			return
 		}
-		detail := "nobody had the node keep its changed settings, and it can't restart with those from before yet. It " +
-			"tries again until it can"
-		if short, starting := copiesBeside(err); len(short) > 0 {
+		stays := knownToCost(err)
+		if stays {
 			since = time.Now()
-			detail += ", which is not before the copies on " + words.And(short) + " hold all the messages that its own do"
-		} else if len(starting) > 0 {
-			detail += ", which is not before it can be told whether the copies on " + words.And(starting) +
-				" hold all the messages that its own do, or " + strconv.Itoa(int(shortcopy.SettlesWithin()/time.Minute)) +
-				" minutes after the last start there, " + strconv.Itoa(int((returnWithin+crashWait)/time.Minute)) + " minutes in all at most"
 		}
+		says := goesBackLater{by: since.Add(returnWithin), stays: stays}
+		if by, last := toldBy(err), says.by.Add(crashWait); by.After(last) {
+			says.by = last
+		} else if by.After(says.by) {
+			says.by = by
+		}
+		e.goingBack.Store(&says)
+		detail := says.why(err)
 		if why := waitsFor(err) + detail; why != held {
 			held = why
 			log.WarnContext(ctx, "settings_change_not_taken_back", "node", e.id, "error", err.Error(), "detail", detail)
@@ -152,18 +155,72 @@ func (e *Engine) GoBack(ctx context.Context) {
 // two nodes that crash in turn would hold it for hours.
 var crashWait = 2 * shortcopy.SettlesWithin()
 
-// copiesBeside is the members, beside what err holds a node for, whose copies are known to lack what its own hold, and
-// those of which that may turn out within a minute or two, as they crashed: for the first time in a row or not.
-func copiesBeside(err error) (short, starting []string) {
-	if more, is := errors.AsType[*HoldsMore](err); is {
-		return more.Lacking, more.settling
+// goesBackLater is what holds a node that is to go back to its settings from before: until by at the latest, or for as long as
+// it stays so.
+type goesBackLater struct {
+	by    time.Time
+	stays bool
+}
+
+// why is what whoever runs the node reads of that beside err, which holds it.
+func (g goesBackLater) why(err error) string {
+	const unkept = "nobody had the node keep its changed settings, and it "
+	latest := "It goes back at " + g.by.UTC().Format(time.TimeOnly) + " UTC at the latest"
+	more, _ := errors.AsType[*HoldsMore](err)
+	switch {
+	case more != nil && more.Last != nil && (more.Last.Known() || !g.stays):
+		last := more.Last
+		keep := "eep them with `crewlet fleet set " + last.Node + " -keep`"
+		if !more.Early() { // Which ends by itself, and may still show that force loses more.
+			keep += ", or " + more.Way(last.copyThen("restart it with crewlet fleet restart "+last.Node+" -force"))
+		}
+		if g.stays {
+			return unkept + "can't go back to those from before: " + last.Risk() + ". It stays on the changed settings. K" + keep
+		}
+		first := ". Before that, "
+		if len(last.Down) > 0 {
+			first += "start " + words.AndMore(last.Down, namesSaid) + ", whose copies may be whole, or "
+		}
+		return unkept + "can't go back to those from before yet: " + last.Risk() + ". " + latest + ", " + MayLose + first + "k" + keep
+	case more != nil && len(more.Lacking) > 0:
+		return unkept + "can't restart with those from before yet. It tries again until it can, which is not before the copies on " +
+			words.And(more.Lacking) + " hold all the messages that its own do"
+	case more != nil && len(more.settling) > 0:
+		again, first := byStarts(more.settling)
+		return unkept + "can't restart with those from before yet, since it can't be told yet whether the copies on " +
+			words.And(slices.Concat(first, again)) + " hold all the messages that its own do. " + latest + ", " + MayLose
+	case more != nil:
+		return unkept + "can't restart with those from before yet. " + latest + ", " + MayLose
 	}
-	return nil, nil
+	if _, waits := whyHeld(err); waits && !isRefused(err) {
+		return unkept + "can't restart with those from before yet. " + latest
+	}
+	return unkept + "can't restart with those from before yet. It tries again until it can"
+}
+
+// knownToCost is whether err holds a node whose restart is known to lose messages: a copy elsewhere lacks
+// what the node's own holds, or that is one of its [LastCopies].
+func knownToCost(err error) bool {
+	more, _ := errors.AsType[*HoldsMore](err)
+	return more != nil && (len(more.Lacking) > 0 || more.Last != nil && more.Last.Known())
+}
+
+// toldBy is when it can be told at the latest whether copies elsewhere lack what those of the node that err holds do, since
+// their members came back from a crash a moment ago: for the first time in a row or not. Zero is that nobody did.
+func toldBy(err error) (by time.Time) {
+	if more, is := errors.AsType[*HoldsMore](err); is {
+		for _, s := range more.settling {
+			if s.Until.After(by) {
+				by = s.Until
+			}
+		}
+	}
+	return by
 }
 
 // goesBack is nil once this node is on its way to that, or has nothing to go back from any more. waited is how long it has
 // waited for the rest of the fleet. NOTHING GETS PAST A START THAT WOULD FAIL: a node that nobody gets in to goes on with the
-// work of its agents, and one that is down does nothing. Nor past a copy that is known to be short ([copiesBeside]).
+// work of its agents, and one that is down does nothing. Nor past what is [knownToCost].
 func (e *Engine) goesBack(ctx context.Context, waited time.Duration) error {
 	overdue := waited >= returnWithin
 	ctx, cancel := context.WithTimeout(ctx, nodeJudgeWait)
@@ -188,11 +245,11 @@ func (e *Engine) goesBack(ctx context.Context, waited time.Duration) error {
 	if err != nil {
 		return err
 	}
+	t.past.all = true // Of a copy that stops until it goes, however long it waited: nobody may be there to be told.
 	held := e.mayGo(ctx, &t, e.startsAgain)
 	if held != nil {
 		held = e.unchanged(ctx, held)
-		short, starting := copiesBeside(held)
-		if !overdue || isRefused(held) || len(short) > 0 || len(starting) > 0 && waited < returnWithin+crashWait {
+		if !overdue || isRefused(held) || knownToCost(held) || waited < returnWithin+crashWait && toldBy(held).After(time.Now()) {
 			return held
 		}
 	}

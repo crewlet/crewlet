@@ -34,6 +34,9 @@
   - `internal/engine.TestCantTellNeitherOpensNorShuts`
   - `internal/engine.TestABoxThatReachesPort25IsFound`
   - `internal/config.TestEmailIsRefusedWhereAnAgentSharesTheServersNetwork`
+  - `internal/engine.TestThePortIsOpenOnlyWhileAllHolds`
+  - `internal/engine.TestAnOpenTryShutsTheDoor`
+  - `internal/engine.TestSwitchingOffSaysNoYes`
   - `internal/engine.TestNothingLeavesUnchecked`
   - `internal/engine.TestEveryStepSurvivesADeath`
   - `internal/engine.TestTheirWordsReachNoAgent`

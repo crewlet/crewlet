@@ -60,7 +60,7 @@ func emailCompany(t *testing.T, doc string) *Company {
 // emailNode is the node called id of a fleet, holding its data and running c. It has read
 // nothing yet of the stop or the company's hold.
 func emailNode(fleet *coordmem.Fleet, id string, c *Company) *Engine {
-	e := &Engine{backends: &Backends{Fleet: fleet, Coord: coordmem.New()}, testNode: id}
+	e := &Engine{backends: &Backends{Fleet: fleet, Coord: coordmem.New()}, testNode: id, boot: &config.Bootstrap{}}
 	e.epoch.current.Store(c)
 	return e
 }

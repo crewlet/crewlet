@@ -87,7 +87,7 @@ func (c *Connection) Unregister(ctx context.Context, asker *ask.Asker, read Look
 	if asker == nil {
 		return fmt.Errorf("%s: nothing here asks the module's program to take its webhook away", c.Name)
 	}
-	answer, err := asker.RemoveWebhook(ctx, address)
+	answer, err := asker.RemoveWebhook(ctx, ask.Agent{}, address)
 	if err != nil {
 		return err
 	}

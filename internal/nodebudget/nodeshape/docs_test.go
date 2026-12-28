@@ -56,6 +56,7 @@ var sizedIn = []stated{
 	{"getting-started/installation.md", "**Memory, for Gitlet beside seats.**", "Also worth having", nil},
 	{"getting-started/quickstart.md", "A node hosting it beside its seats", "- Fill in the [founder seat]", nil},
 	{"concepts/scaling.md", "**A Gitlet node is sized by its memory before its disk.**", "**One Gitlet node writes", nil},
+	{"concepts/email.md", "### How much memory it needs", "### The DNS entries", nil},
 }
 
 // text is the stretch, its white space made single spaces.

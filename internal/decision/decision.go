@@ -127,10 +127,13 @@ const (
 // from a button. Lower case with digits, `_` and `-` is what every one of
 // those spells the same way, and 32 keeps it an identifier rather than a
 // sentence somebody would paraphrase.
+//
+// A grant the engine offers ([ReservedOptionPrefix]) names an integration and one of
+// its permissions, each a name of up to 40 (internal/module), so it is longer.
 // Compiled at first use, not at init: Gitlet's push hook is this
 // binary, and pays every package's init (cmd/crewlet's hookinit_test.go).
 var optionIDPattern = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(`^[a-z0-9_-]{1,32}$`)
+	return regexp.MustCompile(`^(?:[a-z0-9_-]{1,32}|` + ReservedOptionPrefix + `[a-z0-9_-]{1,96})$`)
 })
 
 // Decision is the structure an ask carries when it needs somebody to choose.

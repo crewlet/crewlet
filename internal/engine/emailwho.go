@@ -48,9 +48,9 @@ func newEmailWho(e *Engine) *emailWho {
 // stranger who hangs up would else fail it for everybody. Each waits no longer than their ctx.
 func emailRead[T any](ctx context.Context, m *memo[T], read func(context.Context) (T, error)) (T, error) {
 	return m.serve(ctx, m.fresh, func(T) bool { return true }, func(context.Context) (T, error) {
-		ctx, done := context.WithTimeout(context.WithoutCancel(ctx), servingRead)
+		own, done := context.WithTimeout(context.WithoutCancel(ctx), servingRead)
 		defer done()
-		return read(ctx)
+		return read(own)
 	})
 }
 
@@ -66,6 +66,27 @@ const (
 	// known, an email from there with one proof alone is taken as anybody else's.
 	emailDomainsFor = time.Minute
 )
+
+// Now is whether an email may come to this server at this moment, and the error why not. All of it is
+// in memory, since every connection asks, and each email once more before it is taken.
+//
+// WHAT IT TAKES HAS TO GET SOMEWHERE, so a server that takes on no work, or doesn't reach the
+// company's streams, takes no email either.
+func (w *emailWho) Now(context.Context) error {
+	e := w.engine
+	switch {
+	case e.ShuttingDown():
+		return errors.New("engine: this server is going down")
+	case !e.emailDoorOpen():
+		return errors.New("engine: a test of this mail server says no")
+	case !e.admits():
+		return errors.New("engine: this server takes on no work now")
+	}
+	if err := e.emailOn(); err != nil {
+		return err
+	}
+	return e.BrokerLink()
+}
 
 // Target is whom an address of the company's stands for: an agent, by its handle, a system or a
 // site that the company listed (emailprivate.go), or the email that a return address was made
@@ -214,7 +235,7 @@ type emailAccounts struct{ engine *Engine }
 // In implements [emailPeople] through the router, since a turn also starts on a node that has
 // no accounts of its own.
 func (a emailAccounts) In(ctx context.Context, seat string) (string, error) {
-	person, err := turnRequesters{engine: a.engine}.Requester(ctx, seat)
+	person, err := turnRequesters(a).Requester(ctx, seat)
 	switch {
 	case errors.Is(err, errNoSuchSeat):
 		return "", nil

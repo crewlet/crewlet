@@ -229,7 +229,7 @@ func IdentityOf(v Vendor, c *config.Company, seat SeatRef, lane Lane, want Desir
 	}
 	out.Needs = g.Role
 	agent := seat.Label()
-	vendor := firstNonEmpty(g.Vendor, KindName(lane.Kind()))
+	vendor := firstNonEmpty(g.Vendor, KindNameIn(c, lane.Kind()))
 	noun := firstNonEmpty(g.Noun, "identity")
 	company := firstNonEmpty(g.Company, "the company's identity")
 	switch {

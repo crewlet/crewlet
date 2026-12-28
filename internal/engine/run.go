@@ -32,7 +32,6 @@ import (
 	"github.com/crewlet/crewlet/internal/atlassian"
 	"github.com/crewlet/crewlet/internal/atlaswake"
 	"github.com/crewlet/crewlet/internal/auxspend"
-	awsint "github.com/crewlet/crewlet/internal/aws"
 	"github.com/crewlet/crewlet/internal/backup"
 	"github.com/crewlet/crewlet/internal/backupschedule"
 	"github.com/crewlet/crewlet/internal/browser/control"
@@ -127,10 +126,6 @@ type Engine struct {
 	// mint an hour however many ask, and a refusal one request per wait of
 	// [Engine.seatRetryDelay]. See githubtoken.go.
 	githubIssuer github.Issuer
-
-	// awsIssuer holds the AWS sessions this process has issued its agents,
-	// each until it runs short ([awsSeatIssuer]).
-	awsIssuer awsint.Issuer
 
 	// googleIssuer holds the access tokens issued to agents' Google
 	// accounts, the cloud identity's and the growth identity's, one per
@@ -665,9 +660,10 @@ type Engine struct {
 	sizedByTheMachine string
 
 	// gitMemory is how nodememory.Declare, on the context New was given, has
-	// the git pool read the node's memory, kept likewise: its lanes and the
-	// code cache's background work are sized by it ([Engine.buildGitletHost]);
-	// nil reads the node's own, which a test binary refuses
+	// this node read its memory, kept likewise: its lines are sized by it
+	// ([Engine.readMemory]), and so are the git pool's lanes and the code
+	// cache's background work ([Engine.buildGitletHost]); nil reads the node's
+	// own, which a test binary refuses for Gitlet
 	// ([Engine.undeclaredCodeCache]).
 	gitMemory nodememory.Reader
 
@@ -926,6 +922,7 @@ type Engine struct {
 	// envelopes such orders cross the fleet in, and stopNodeOrders withdraws the
 	// subject it takes them on.
 	orders         *nodeOrders
+	goingBack      atomic.Pointer[goesBackLater] // nil while nothing holds it ([Engine.GoBack])
 	nodeWire       *nodeOrderWire
 	stopNodeOrders queue.Unsubscribe
 
@@ -1661,6 +1658,10 @@ type Options struct {
 	// turns ([collectorPoll]), nil for [sleep], so a case can see each turn end
 	// and ask for the next.
 	collectorWait func(context.Context, time.Duration)
+
+	// email has a case put stand-ins into the node's part in the company's email
+	// ([emailPart]), right before the first of it runs. Nil puts none there.
+	email func(*Engine)
 
 	// cacheDisk is what sizing the code cache reads of this node's disk in
 	// place of the disk itself ([Engine.cacheVolume]), nil for the disk, so a
@@ -2765,6 +2766,9 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// record tells the Models page.
 	e.startRunnerProbe(ctx)
 	// What this node does of the company's email, which is nothing while it has none.
+	if opts.email != nil {
+		opts.email(e)
+	}
 	e.startEmail(ctx)
 	e.tryKeptLogins(ctx)
 	e.startHostLogins(ctx)

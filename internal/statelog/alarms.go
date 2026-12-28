@@ -125,6 +125,12 @@ const (
 	// since what makes room is the same.
 	EmailSpaceAlarmFraction = 1 - ObjectsHeadroomAlarmFraction
 
+	// EmailNotTakenAlarm is for how long nobody may reach the agents by email
+	// before an operator is told. FIVE MINUTES: the tests of a mail server are
+	// asked every minute and are over soon after a restart, and other mail servers
+	// that came meanwhile come again within half an hour.
+	EmailNotTakenAlarm = 5 * time.Minute
+
 	// EmailLateAlarm is for how long an email may wait for a step that a mail
 	// server could take before an operator is told: [DeferralGrace], which a
 	// restart or a model's short limit is over within. Whoever wrote is promised
@@ -357,6 +363,8 @@ const (
 	KindObjectsBucketNearCeiling  Kind = "objects_bucket_near_ceiling"
 	KindObjectsBucketRaiseRefused Kind = "objects_bucket_raise_refused"
 	KindEmailSpaceNearLimit       Kind = "email_space_near_limit"
+	KindEmailNotTaken             Kind = "email_not_taken"
+	KindEmailLockOpen             Kind = "email_lock_open"
 	KindEmailNotSent              Kind = "email_not_sent"
 	KindEmailSystemStopped        Kind = "email_system_stopped"
 	KindHarnessMemoryHeldUp       Kind = "harness_memory_held_up"
@@ -665,6 +673,22 @@ type Reading struct {
 	EmailSpaceLargestBytes                                  int64
 	EmailSpaceLargestOf                                     string
 
+	// EmailLockOpen is what a process got past that opens emails on this mail
+	// server, and on which Linux, empty where every one is locked in.
+	EmailLockOpen string
+
+	// EmailShutFor is for how long none of the company's servers has taken email,
+	// though it is on, and EmailShutWhy what this one's tests say of that, in whole
+	// sentences. EmailHiddenFor is for how long everybody who connected to this
+	// server's port for email came from an address inside a network, whom it turns
+	// away, and EmailHidden how many did. All of them are zero on a node that is no
+	// mail server, and EmailShutFor on one that nobody meant to be one, while
+	// another is.
+	EmailShutFor   time.Duration
+	EmailShutWhy   string
+	EmailHiddenFor time.Duration
+	EmailHidden    int
+
 	// EmailHeldBack is why this mail server sends none of the agents' emails
 	// though it takes what comes in, in whole sentences, and empty where it
 	// sends. EmailLateStep is the step that an email has waited longest for of
@@ -764,6 +788,14 @@ type Reading struct {
 	StoppedWritesCopies   int
 	StoppedWritesAside    bool
 	StoppedWritesKept     string
+	// StoppedWritesLast is of how many streams the broker may hold the last whole copy among those, and
+	// StoppedWritesLastKnown whether those are known to be (coord.LastCopies). StoppedWritesBackBy is
+	// when the node restarts by itself at the latest for all that, to take back changed settings, zero
+	// where it doesn't, and StoppedWritesStays that it would and doesn't, for that.
+	StoppedWritesLast      int
+	StoppedWritesLastKnown bool
+	StoppedWritesBackBy    time.Time
+	StoppedWritesStays     bool
 
 	// BoxLineHarness is the harness this node's company runs in boxes on its
 	// host whose run resuming the largest session it resumes would hold more
@@ -2069,6 +2101,48 @@ var table = []rule{
 			"`crewlet email erase` gives room back at once.",
 	},
 	{
+		// NOT WHERE THE LOCK IS OPEN: that shuts the door too, and says more.
+		kind:  KindEmailNotTaken,
+		title: "Your agents get no email",
+		person: "People who write to your agents get no answer, because no server takes their emails. " +
+			"Do what the details say.",
+		fires: func(r Reading) (string, bool) {
+			if r.EmailShutFor > EmailNotTakenAlarm {
+				return fmt.Sprintf("no server has taken an email for the agents for %s, though email is on. %s",
+					spoken(r.EmailShutFor), r.EmailShutWhy), r.EmailLockOpen == ""
+			}
+			return fmt.Sprintf("everybody who connected to this mail server for %s, %d in all, came from an address "+
+				"inside a network and was turned away: something in front of it hides who they are",
+				spoken(r.EmailHiddenFor), r.EmailHidden), r.EmailHiddenFor > EmailNotTakenAlarm
+		},
+		remedy: "Nobody has lost an email yet: other mail servers keep it and come again, for a day or more, " +
+			"before they tell its writer that it didn't arrive. `crewlet email status` says what each test of " +
+			"each server found and what to do about it. Where it is hidden who connects, have the load " +
+			"balancer or the router hand connections on with the address they came from: without that " +
+			"nobody can tell who sent an email, so none is taken. A program of your own that only looks " +
+			"whether the port is open counts too, until the first mail server comes, and needs nothing done " +
+			"(see docs/concepts/email.md).",
+	},
+	{
+		// What got past is the kernel's fault or somebody's who changed this machine, and
+		// the trial goes on asking whether it still does.
+		kind:  KindEmailLockOpen,
+		halts: true,
+		title: "Emails can't be opened safely on a server",
+		person: "A server can't lock in the program that opens emails, so it takes none. " +
+			"Upgrade its Linux, or let another server take them.",
+		fires: func(r Reading) (string, bool) {
+			return "this server takes and opens no email, since a process that does so got past its lock: " + r.EmailLockOpen,
+				r.EmailLockOpen != ""
+		},
+		remedy: "Each email is opened in a process that can reach no file, no other program and nobody on the " +
+			"network, and each such process tries first whether that is so. Here one got through, before it " +
+			"had an email. Upgrade this server's Linux, or take the role `mail` from it and give it to " +
+			"another one. It tries again every minute, and takes email again once the lock holds. The walls " +
+			"are Linux's own (Landlock and seccomp), so something that this machine's kernel or its provider " +
+			"changed is the first place to look (see docs/concepts/email.md).",
+	},
+	{
 		kind:  KindEmailNotSent,
 		title: "Agents' emails are held up",
 		person: "Emails to and from your agents are waiting, so people get no answer. " +
@@ -2357,8 +2431,13 @@ var table = []rule{
 			"Restart it even while another node raises stream_copy_short, a refill under way included, " +
 			"which may be waiting for just that; but where that alarm says to restart the node that raises it, " +
 			"do that first, and where it says to copy this node's stream.store_dir first, copy it while the " +
-			"node is stopped. See docs/guides/deployment.md, A stream that is no " +
-			"longer written.",
+			"node runs. Where the alarm says that its own copies are the last whole ones, or may be, start no other " +
+			"node before its stream.store_dir is copied: its start can cost what the copies there hold. " +
+			"Run `crewlet fleet restart` for this node, " +
+			"which is refused and knows how the others stand: it says whether to start another node first, to wait, " +
+			"or to copy this node's stream.store_dir and force it. One that goes back to its old " +
+			"settings by itself copies nothing: have it keep the new ones before then. " +
+			"See docs/guides/deployment.md, A stream that is no longer written.",
 	},
 	{
 		// Judged against the line the node kept at its start and the harnesses
@@ -3562,7 +3641,7 @@ func (r Reading) stoppedWritesSaid() string {
 	switch {
 	case r.StoppedWritesAside:
 		return "this node's broker could no longer write its list of streams, so it switched its streams off: the fleet " +
-			"goes on without it, with one copy fewer, and this node runs on as a client of the others"
+			"goes on without it, with one copy fewer, and this node runs on as a client of the others" + r.lastCopiesSaid()
 	case r.StoppedWritesAll:
 		said = "this node's broker switched all its streams off: it writes and reads none of them"
 	case r.StoppedWritesStream == "":
@@ -3589,7 +3668,36 @@ func (r Reading) stoppedWritesSaid() string {
 	if r.StoppedWrites > 1 && !r.StoppedWritesAll {
 		said += fmt.Sprintf(", and %d more", r.StoppedWrites-1)
 	}
-	return said + "; it writes again only once this node is restarted, with its volume well"
+	return said + "; it writes again only once this node is restarted, with its volume well" + r.lastCopiesSaid()
+}
+
+// lastCopiesSaid is what a restart of the node can cost, in sentences of its own, and nothing where it
+// can't cost anything.
+func (r Reading) lastCopiesSaid() string {
+	n := r.StoppedWritesLast
+	if n == 0 {
+		return ""
+	}
+	one := func(one, more string) string {
+		if n == 1 {
+			return one
+		}
+		return more
+	}
+	is := one(" may be the last whole one", " may be the last whole ones")
+	if r.StoppedWritesLastKnown {
+		is = one(" is the last whole one", " are the last whole ones")
+	}
+	said := ". Its " + one("copy", "copies") + " of " + words.Count(n, "stream", "streams") + is +
+		", so crewlet fleet restart refuses this node: what only it holds can be lost as soon as it starts"
+	switch {
+	case r.StoppedWritesStays:
+		said += ". Nobody had it keep its changed settings, and it stays on them for that"
+	case !r.StoppedWritesBackBy.IsZero():
+		said += ". Nobody had it keep its changed settings, so it restarts by itself at " +
+			r.StoppedWritesBackBy.UTC().Format(time.TimeOnly) + " UTC at the latest all the same"
+	}
+	return said
 }
 
 // EvaluateLocal reports every [LocalKinds] alarm currently true, in the

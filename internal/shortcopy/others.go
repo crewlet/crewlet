@@ -50,6 +50,8 @@ type Others struct {
 	// CopyFirst is those in Stopped that may be the only ones to hold a stream whole, so their
 	// stores are to be copied before they start.
 	CopyFirst []string
+	// Last is this member's own copies that it no longer writes and that may be the last whole ones.
+	Last []Last
 	// Unlisted is the members that no longer write their list of streams, whatever streams
 	// they hold.
 	Unlisted []string
@@ -68,11 +70,12 @@ type Others struct {
 }
 
 // Settling is a member in [Others.Settling]. Up is how long its server has been up, and zero where that
-// is longer than settledFor, or the member doesn't say. Starts is how many such starts this member has seen
-// in a row ([inARow]).
+// is longer than settledFor, or the member doesn't say. Until is when it is one no more at the latest, by this
+// member's clock. Starts is how many such starts this member has seen in a row ([inARow]).
 type Settling struct {
 	Member string
 	Up     time.Duration
+	Until  time.Time
 	Starts int
 }
 
@@ -82,7 +85,7 @@ func SettlesWithin() time.Duration { return settledFor }
 // OthersLack is what the other members' copies lack of this one's, for whoever wants to stop
 // it (package doc). It asks now and knows within four seconds. A nil watch has no others to
 // compare with, and one whose own server has switched its streams off no copies: it tells only who
-// answered, who stepped aside and who no longer writes the list.
+// answered, who stepped aside, who no longer writes the list, and [Others.Last] of all it held.
 func (w *Watch) OthersLack(ctx context.Context) (Others, error) {
 	if w == nil {
 		return Others{}, nil
@@ -103,7 +106,9 @@ func (w *Watch) OthersLack(ctx context.Context) (Others, error) {
 		case errors.Is(unread, errSwitchedOff):
 			w.mu.Lock()
 			defer w.mu.Unlock()
-			return w.record.answered(asked), nil
+			out := w.record.answered(asked)
+			out.Last = w.record.lastOnes(w.record.own, true, time.Now())
+			return out, nil
 		case unread != nil:
 			return Others{}, unread
 		}
@@ -145,7 +150,7 @@ func (w *Watch) OthersLack(ctx context.Context) (Others, error) {
 		if said.at.Before(asked) || said.off || proven || !r.settling(member, now) {
 			continue
 		}
-		is := Settling{Member: cmp.Or(r.names[member], string(member)), Starts: said.starts}
+		is := Settling{Member: cmp.Or(r.names[member], string(member)), Until: said.came.Add(settledFor), Starts: said.starts}
 		if up := now.Sub(r.runs[member].began); up < settledFor {
 			is.Up = up
 		}
@@ -168,6 +173,7 @@ func (w *Watch) OthersLack(ctx context.Context) (Others, error) {
 		out.Fuller = r.names.list(r.fuller())
 	}
 	out.CopyFirst = r.names.list(membersOf(slices.DeleteFunc(slices.Clone(c.still), func(p pair) bool { return !r.alone(p.stream, p.member, now) })))
+	out.Last = r.lastOnes(own, false, now)
 	return out, nil
 }
 

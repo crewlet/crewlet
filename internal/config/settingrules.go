@@ -66,6 +66,7 @@ var openSettings = []string{
 	"gitlet.max_checks", "gitlet.max_processes", "gitlet.max_transfers",
 	"logging.level", "logging.format", "logging.stderr",
 	"logging.file.level", "logging.file.format", "logging.file.max_size_mb", "logging.file.max_backups",
+	"mail.port",
 	"node.roles", "node.labels", "node.max_concurrent", "node.boxes.max_cores", "node.boxes.max_memory_mib",
 	"retention.backup_owner",
 	"store.max_open_conns", "store.busy_timeout_seconds", "store.snapshot_dir", "store.objects.nats_max_bytes",
@@ -79,7 +80,7 @@ var openSettings = []string{
 var personSettings = []string{
 	// Who gets in, and at what address.
 	"api.auth", "operate", "api.trusted_proxies",
-	"api.host", "api.public.host", "api.artifacts.host",
+	"api.host", "api.public.host", "api.artifacts.host", "mail.host",
 	"api.external_url", "api.public.external_url", "api.artifacts.external_url",
 	// Where a credential or the company's data goes on another machine.
 	"stream.credentials", "stream.token", "stream.tls",

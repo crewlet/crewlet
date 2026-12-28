@@ -241,7 +241,7 @@ roles: in memory it loses all of them at its next restart.
 embedded fleet as a leaf; a node with `data` is a member (or a client of an
 external cluster). Three pairings are **refused**, each refusal naming both
 ways out: a data node on a leaf, a broker member that holds no data, and
-`ingress` or `workers` on a node without `data`. Every data node holds the
+`ingress`, `mail` or `workers` on a node without `data`. Every data node holds the
 whole estate as a broker member; a node without data reaches it through one.
 
 **The broker admits only the fleet's own nodes.** A member's route port and
@@ -318,14 +318,14 @@ by node id or peer id.
 
 ## Node roles
 
-Every process declares what it is willing to do. The default is all five, the
+Every process declares what it is willing to do. The default is all six, the
 single-node deployment.
 
 ```yaml
 # Tier A, per node
 node:
   id: "${CREWLET_NODE_ID}"
-  roles: [data, gitlet, ingress, seats, workers]   # the default; omit the key
+  roles: [data, gitlet, ingress, mail, seats, workers]   # the default; omit the key
 ```
 
 | Role | What it does |
@@ -333,6 +333,7 @@ node:
 | `data` | Keeps the company's durable state on this node's disk: a full copy of the replicated estate (the tracker, the knowledge base, chat, the identity directory, the usage days, the artifacts, their datastores, Ask Crewlet's conversations, the seats' executor sessions and access history, Gitlet's repositories, the atlas, the Advisor's findings and the agents' emails) and the event log. The company's files are not under it: they are in the [object store](../concepts/object-store.md), which on the default `nats` backend is a stream the broker's members keep. The one role that is a promise about the **disk** rather than about work — see [Nodes that hold no data](#nodes-that-hold-no-data). It says nothing about the broker, which is the node's [broker kind](#the-broker-members-and-leaves) |
 | `gitlet` | Serves the company's git repositories, where the company sets [`code.backend: gitlet`](../concepts/gitlet.md): a disposable [cache](../concepts/gitlet.md#the-cache-on-a-gitlet-node) of them on this node's disk, sized by its Tier A [`gitlet` block](../concepts/configuration.md#gitlet), and git itself run for their clones, fetches and pushes. Needs `ingress`, whose listener its routes are served on — and so, in this release, `data` too. Does nothing for a company that hosts no code |
 | `ingress` | Serves the HTTP API: webhooks from every integration, the dashboard, the REST endpoints, and the tool bridge (`/mcp/{token}`) every seat's executor reaches its tools through from its box, which relays each call to the node holding the run's seat — served where the node is given `CREWLET_MCP_BRIDGE_URL`, or, for its own `direct` boxes alone, where it runs `seats` too (see [What a fleet needs](#what-a-fleet-needs)). A node without it serves the network only its [probes](../reference/api-endpoints.md#probes-on-a-node-without-ingress) on `api.port` |
+| `mail` | Makes the node a [mail server](deployment.md#a-mail-server): it takes the [agents' email](../concepts/email.md) from other mail servers, on a port of its own, and sends what agents write. Needs `data`, since it says that it has taken an email only once its own copy holds it. Does nothing for a company without email |
 | `seats` | Claims seat leases, spawns the agents, consumes their inboxes, runs turns. Answers its own seats' executor runs' tool calls — relayed to it over the broker by whichever `ingress` node a box's call reached, or, for a `direct` box, taken on its own listener on loopback, which a node without `ingress` serves on `api.port` to its own host alone — because a bridged session lives in the process holding the seat |
 | `workers` | The company-wide [singleton duties](../concepts/seat-ownership.md#singleton-duties): the scheduler tick, the maintenance sweep (retention, removed-seat mailbox retirement, and forgetting the chat read state and Home board of a human seat the company no longer has), the state-log trim, the object store's collector, the storage count, the identity sweep, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter, the machine history, the delegated decisions sweep, the launch-node watch, the integration reconcile loop, the atlas collect duty, and the atlas wake duty on one lease |
 
@@ -387,10 +388,10 @@ members': no JetStream, no replica, no vote in any quorum. It suits a small,
 disposable agent host; [Running One Agent Somewhere Else](satellite-nodes.md)
 walks through one.
 
-It can run `seats` alone. `ingress` and `workers` read and write a node's own
-copy of the estate directly (the API's retention report, capacity, reanchor,
-eviction and backup surfaces, the scheduler, the trim), so Tier A refuses
-either without `data`, naming the field and why. The API's tracker,
+It can run `seats` alone. `ingress`, `mail` and `workers` read and write a node's
+own copy of the estate directly (the API's retention report, capacity, reanchor,
+eviction and backup surfaces, the emails a mail server takes, the scheduler, the
+trim), so Tier A refuses each without `data`, naming the field and why. The API's tracker,
 knowledge-base and chat routes and the operator's MCP do not need a local copy:
 they go through the router a seat's tools use, so a data node whose copy of
 those is out of service answers its operator from a peer's copy. A stateless
@@ -736,8 +737,10 @@ members a restart is refused:
   many go as the others can spare. A node that waits says for whom.
 
 A copy that the node's own broker [no longer
-writes](deployment.md#a-stream-that-is-no-longer-written) never holds its restart up, since
-only that mends it. Nor does such a node wait for
+writes](deployment.md#a-stream-that-is-no-longer-written) holds its restart up only where it [may
+be the last whole one](deployment.md#where-the-stopped-copies-may-be-the-last-whole-ones): the
+refusal then says to copy the node's `store_dir` first, and a stop goes. Any other is mended by
+nothing but that restart. Nor does such a node wait for
 another one's, or for another node that was told to restart and only waits: two of
 them would wait for each other. A node that somebody drained doesn't hold it either,
 since that one stays up until it is restarted itself. And one that no longer writes the broker's list of
@@ -790,8 +793,11 @@ Two kinds of pair do wait for each other, both while a node no longer writes the
 `-force` has the node you name go all the same. A refusal says what to do first, and
 offers forcing except where another member's copy is known to lack messages that this
 node's holds, since no other node may have them, or where a member has just crashed for the
-first time in ten minutes: whatever the refusal is for, a minute tells whether its copies do. Where not
-every copy could be compared, or [only a mailbox's seem to lack
+first time in ten minutes: whatever the refusal is for, a minute tells whether its copies do.
+Where the node no longer writes copies that [may be the last whole
+ones](deployment.md#where-the-stopped-copies-may-be-the-last-whole-ones), a restart with `-force`
+starts them again at once, and what only they hold can be lost. So a refusal names it only behind
+copying the node's `store_dir`, and it counts for the copies that had stopped by then. Where not every copy could be compared, or [only a mailbox's seem to lack
 some](deployment.md#a-member-whose-copy-is-short), it says that forcing may lose messages
 that only this node's copies hold. A stop by the machine itself (`SIGTERM`) is never held up ([ADR-3395](https://github.com/crewlet/crewlet/blob/main/adr/3395-a-node-restarts-when-the-fleet-can-spare-it.md)).
 
@@ -799,7 +805,9 @@ that only this node's copies hold. A stop by the machine itself (`SIGTERM`) is n
 where they are, and whichever node takes each seat runs its turn again, so what a
 turn had done outside Crewlet may be done twice. Asked again with `-now`, a node that
 waits for anything stops waiting, for another member's copy that lacks messages too:
-messages that only this node's copies hold may be lost then.
+messages that only this node's copies hold may be lost then. It doesn't pass by copies of
+its own that [may be the last whole ones](deployment.md#where-the-stopped-copies-may-be-the-last-whole-ones):
+that takes `-force`.
 
 **A node never hangs halfway down.** Once nothing is left to wait for, one that isn't
 down within [150 s](../concepts/agent-runtime.md#graceful-shutdown) ends itself.
@@ -823,7 +831,9 @@ crewlet fleet start node-b -wait
 
 It drains and goes down when the fleet can spare it, as for a
 [restart](#restarting-or-draining-a-node), and goes past nobody for a copy that some
-broker no longer writes, since only a restart mends that. Since it isn't back in seconds,
+broker no longer writes, since only a restart mends that. Where the node's own copies [may be the last
+whole ones](deployment.md#where-the-stopped-copies-may-be-the-last-whole-ones) it goes too, and its
+answer says what to copy before you start it. Since it isn't back in seconds,
 it leaves nothing that only it can do or mend:
 
 - **Another node has to have its roles.** A stop is refused while the company needs a role

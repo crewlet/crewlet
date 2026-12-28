@@ -40,6 +40,10 @@ type Bootstrap struct {
 	// the gitlet role whose company sets code.backend: gitlet.
 	Gitlet Gitlet `yaml:"gitlet,omitempty" json:"gitlet,omitzero"`
 
+	// Mail is where this node takes the agents' email (mail.go). Read only on a
+	// node with the mail role.
+	Mail Mail `yaml:"mail,omitempty" json:"mail,omitzero"`
+
 	// Stream is the durable event log — the source of truth every node
 	// writes through.
 	Stream Stream `yaml:"stream,omitempty" json:"stream"`
@@ -315,6 +319,7 @@ func (b *Bootstrap) Validate() error {
 	p.wrap(b.Node.validate(field("node")))
 	p.wrap(b.Store.validate(field("store")))
 	p.wrap(b.Gitlet.validate(field("gitlet"), b.Store, b.Backup))
+	p.wrap(b.Mail.validate(field("mail")))
 	p.wrap(b.Stream.validate(field("stream")))
 	p.wrap(b.Coordination.validate(field("coordination")))
 	p.wrap(b.API.validate(field("api"), b.ServesAPI(), b.Profile("").RunsIngress()))
@@ -377,6 +382,10 @@ func (b *Bootstrap) ValidateListeners() error {
 	// THE ARTIFACT LISTENER, only where it is bound: on an ingress node.
 	if ingress && b.API.Artifacts.Port > 0 {
 		open = append(open, listener{"api.artifacts.port", b.API.Artifacts.Host, b.API.Artifacts.Port})
+	}
+	// THE AGENTS' EMAIL, where the file asks for it.
+	if b.asksForMail() {
+		open = append(open, listener{"mail.port", b.Mail.Host, b.Mail.ListensOn()})
 	}
 	// THE EMBEDDED BROKER'S OWN LISTENERS, only where it opens them.
 	if b.BrokerKind() == placement.BrokerMember {
@@ -493,9 +502,9 @@ func memoryStore(path string) bool {
 	return strings.HasPrefix(strings.TrimSpace(path), ":memory:")
 }
 
-// checkRolesAndBroker refuses the three pairings of roles and broker the estate
-// cannot run on, and gitlet without ingress. One decision: every data node holds
-// the whole estate as a MEMBER of the broker, and a node without data holds none.
+// checkRolesAndBroker refuses the pairings of roles and broker the estate cannot
+// run on, and gitlet without ingress. One decision: every data node holds the whole
+// estate as a MEMBER of the broker, and a node without data holds none.
 func (b *Bootstrap) checkRolesAndBroker(p *problems, roles placement.RoleSet) {
 	data := roles.Has(placement.RoleData)
 	// GIT IS SERVED ON THE API LISTENER, which only an ingress node mounts.
@@ -526,7 +535,7 @@ func (b *Bootstrap) checkRolesAndBroker(p *problems, roles placement.RoleSet) {
 	if data {
 		return
 	}
-	for _, role := range []placement.NodeRole{placement.RoleWorkers, placement.RoleIngress} {
+	for _, role := range []placement.NodeRole{placement.RoleWorkers, placement.RoleIngress, placement.RoleMail} {
 		if !roles.Has(role) {
 			continue
 		}
@@ -546,6 +555,8 @@ var needsData = map[placement.NodeRole]string{
 	placement.RoleIngress: "the API's retention report, capacity, reanchor, " +
 		"eviction and backup surfaces read this node's own copy of the " +
 		"replicated estate and act on its own state log",
+	placement.RoleMail: "a mail server says that it has taken an email only once " +
+		"this node's own copy of the replicated estate holds it",
 }
 
 // otherMembers is how many OTHER broker members this file names, and the list
@@ -951,8 +962,8 @@ type Node struct {
 	// and then DefaultNodeID, so nothing has to be set to run one engine.
 	ID string `yaml:"id,omitempty" json:"id,omitempty" js:"pattern=^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" desc:"Stable identity of this process. Empty reads CREWLET_NODE_ID, then defaults to node-0."`
 
-	// Roles is what this process is willing to do: data, gitlet, ingress, seats,
-	// workers. Omit it to run every role.
+	// Roles is what this process is willing to do: data, gitlet, ingress, mail,
+	// seats, workers. Omit it to run every role.
 	//
 	// `data` is the one role that is a promise about the DISK (see
 	// [Bootstrap.ValidateRoles]); it says nothing about the broker, which the
@@ -961,7 +972,7 @@ type Node struct {
 	// Subtracting a role subtracts it from THIS node, never the company: a fleet
 	// with no workers node runs no scheduler or retention sweep. No single node's
 	// config shows that, so the engine checks live node presence at runtime.
-	Roles []string `yaml:"roles,omitempty" json:"roles,omitempty" js:"enum=data|gitlet|ingress|seats|workers" desc:"What this node does: data, gitlet, ingress, seats, workers. Omit for all five. A node without data keeps no durable state and needs store.scratch; it joins an embedded fleet as a leaf, through stream.leaf.urls, and runs neither ingress nor workers. gitlet needs ingress."`
+	Roles []string `yaml:"roles,omitempty" json:"roles,omitempty" js:"enum=data|gitlet|ingress|mail|seats|workers" desc:"What this node does: data, gitlet, ingress, mail, seats, workers. Omit for all six. A node without data keeps no durable state and needs store.scratch; it joins an embedded fleet as a leaf, through stream.leaf.urls, and runs neither ingress, mail nor workers. gitlet needs ingress."`
 
 	// Labels are free-form facts about where this process runs (zone: eu),
 	// matched exactly by a seat's role.placement selector.
@@ -998,6 +1009,7 @@ var nodeRoleNames = []string{
 	string(placement.RoleData),
 	string(placement.RoleGitlet),
 	string(placement.RoleIngress),
+	string(placement.RoleMail),
 	string(placement.RoleSeats),
 	string(placement.RoleWorkers),
 }

@@ -39,7 +39,7 @@ func faultyHarness(t *testing.T) (*harness, *faultyMisses) {
 	h := newHarness(t)
 	store := &faultyMisses{CoordStore: h.store}
 	company := &config.Company{Name: "acme"}
-	company.Integrations.AWS = &config.AWS{Enabled: true, Provisioning: &config.AWSProvisioning{Slug: "acme", HomeRegion: "us-east-2"}}
+	company.Integrations.Jira = &config.Jira{URL: "https://acme.atlassian.net"}
 	var err error
 	h.worker, err = collect.New(collect.Options{Sources: []collect.Source{h.source}, Store: store, Log: h.log,
 		Input:    func(context.Context) (collect.Input, bool) { return collect.Input{Config: company}, true },

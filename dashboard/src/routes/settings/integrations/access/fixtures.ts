@@ -4,8 +4,7 @@
  * off), Acme's GitHub (every agent on, with the app permissions its
  * old tier registered), its code host's module (Dev a Developer, its
  * projects unlisted), its robots module (SRE able to build, the rest off), its
- * cloud module (SRE operating the production project, PM off), its AWS (SRE's role on Operate,
- * the rest off) and its Google Cloud (SRE an Operator on production, the rest
+ * cloud module (SRE operating the production project, PM off) and its Google Cloud (SRE an Operator on production, the rest
  * off), built from the fields a case names.
  *
  * Times are relative to the moment the fixture is built, so "1d ago" reads
@@ -176,31 +175,6 @@ const CLOUD_OPTIONS: AccessOptions = {
   scope_required: true,
   scope: [CLOUD_PROD, CLOUD_STAGING],
   scope_names: { [CLOUD_PROD]: "acme-prod", [CLOUD_STAGING]: "acme-staging" },
-};
-
-/** AWS's three fixed levels, each Crewlet's own customer managed policy, attached additively. */
-const AWS_OPTIONS: AccessOptions = {
-  lane: "aws",
-  tool_server: "aws",
-  live: false,
-  levels: [
-    {
-      id: "read",
-      name: "Read",
-      note: "Reads resource settings and the contents of CloudWatch Logs. It reads no stored objects, items, parameter values or secrets.",
-    },
-    {
-      id: "operate",
-      name: "Operate",
-      note: "Read, plus starting, stopping and scaling instances and services, invalidating caches, and alarms.",
-    },
-    {
-      id: "administer",
-      name: "Administer",
-      administers: true,
-      note: "Operate, plus the named services whole. It can create access that outlives the agent's session: instance key pairs, user data, database master passwords, bucket and key policies, function URLs, security group openings and snapshot sharing. Shell access, commands and new code work only on resources you tag crewlet:agent-access = administer.",
-    },
-  ],
 };
 
 /** Google Cloud's three fixed levels, each a set of Google's predefined roles, over the projects set up for Crewlet. */
@@ -1010,7 +984,6 @@ const NEUTRAL_OPTIONS: AccessOptions = {
 };
 
 export const NEUTRAL_LANE = laneOf(NEUTRAL_OPTIONS);
-export const AWS_LANE = laneOf(AWS_OPTIONS);
 
 /** The lines Crewlet puts in a neutral seat's box: a variable naming a token file, and the file. */
 export const neutralBox = (handle: string): AccessBox => ({
@@ -1087,63 +1060,6 @@ export function cloudAnswer(sre?: Partial<AccessSeatLane>): AccessAnswer {
               minted_at: ago(DAY),
             },
           },
-          ...sre,
-        }),
-      }),
-    ],
-  };
-}
-
-/**
- * The files Crewlet puts in an AWS seat's box, as the engine sends them: the
- * issued credentials it rewrites, and the CLI profile that reads them. No
- * environment line, since an AWS_* variable would reach a harness's sign-in.
- */
-const awsBox = (handle: string): AccessBox => ({
-  env: [],
-  files: [
-    {
-      path: ".aws/config",
-      value:
-        "[profile crewlet]\nregion = us-east-2\ncredential_process = sh -c 'cat \"$HOME/.aws/crewlet-credentials.json\"'\n",
-      rewritten: false,
-    },
-    {
-      path: ".aws/crewlet-credentials.json",
-      value: `\${AWS_CREDENTIALS_${handle}}`,
-      rewritten: true,
-    },
-  ],
-});
-
-/**
- * AWS with SRE's IAM role on Operate, its credentials issued at use and the
- * AWS MCP Server bound, and PM off at the default level.
- */
-export function awsAnswer(sre?: Partial<AccessSeatLane>): AccessAnswer {
-  return {
-    kind: "aws",
-    name: "AWS",
-    revision: "rev-3",
-    syncing: false,
-    last_sync_at: ago(4 * MIN),
-    options: [AWS_OPTIONS],
-    seats: [
-      seat("pm", "PM", { aws: offLane("read") }),
-      seat("sre", "SRE", {
-        aws: onLane({
-          variable: "AWS_CREDENTIALS_SRE",
-          desired: { enabled: true, level: "operate" },
-          observed: {
-            exists: true,
-            enabled: true,
-            account: "crewlet/acme/seat/crewlet-sre-7c2e",
-            account_id: "AROA4EXAMPLE7C2EROLE",
-            level: "operate",
-            credential: { variable: "AWS_CREDENTIALS_SRE", source: "issued" },
-            created_at: ago(DAY),
-          },
-          box: awsBox("SRE"),
           ...sre,
         }),
       }),

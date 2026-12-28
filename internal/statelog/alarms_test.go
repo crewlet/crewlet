@@ -393,6 +393,21 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			statelog.Reading{EmailSystemsStopped: 2, EmailSystemStopped: "Bills"},
 			`2 email(s) of systems or sites that the company listed were stopped in the last 24h, the newest of "Bills"`,
 		},
+		"a company whose mail server says no to itself": {
+			statelog.KindEmailNotTaken,
+			statelog.Reading{EmailShutFor: 7 * time.Minute, EmailShutWhy: "Another program has port 25 on this server."},
+			"no server has taken an email for the agents for 7m, though email is on. Another program has port 25 on this server.",
+		},
+		"a mail server behind a load balancer": {
+			statelog.KindEmailNotTaken,
+			statelog.Reading{EmailHiddenFor: 40 * time.Minute, EmailHidden: 12},
+			"everybody who connected to this mail server for 40m, 12 in all, came from an address inside a network",
+		},
+		"a wall that does not hold": {
+			statelog.KindEmailLockOpen,
+			statelog.Reading{EmailLockOpen: "it could read a file (Linux 6.1.0)"},
+			"since a process that does so got past its lock: it could read a file (Linux 6.1.0)",
+		},
 		"a mail server whose address changed": {
 			statelog.KindEmailNotSent,
 			statelog.Reading{EmailHeldBack: "The SPF entry doesn't list 203.0.113.7."},
@@ -468,6 +483,24 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			statelog.Reading{StoppedWrites: 1, StoppedWritesStream: "KV_crewlet_leases", StoppedWritesCopies: 3},
 			"its copy of stream KV_crewlet_leases, one of 3: the stream goes on while most copies are written; " +
 				"it writes again only once this node is restarted, with its volume well",
+		},
+		"what may be the last whole copy of a stream, which this node's broker no longer writes": {
+			statelog.KindStreamWritesStopped,
+			statelog.Reading{StoppedWrites: 1, StoppedWritesStream: "S", StoppedWritesCopies: 3, StoppedWritesLast: 1},
+			"with its volume well. Its copy of 1 stream may be the last whole one, so crewlet fleet restart refuses this node: " +
+				"what only it holds can be lost as soon as it starts",
+		},
+		"the last whole copies, on a node that would go back to its settings": {
+			statelog.KindStreamWritesStopped,
+			statelog.Reading{StoppedWrites: 2, StoppedWritesStream: "S", StoppedWritesCopies: 3, StoppedWritesLast: 2, StoppedWritesLastKnown: true,
+				StoppedWritesStays: true, StoppedWritesBackBy: time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)},
+			"Its copies of 2 streams are the last whole ones, so crewlet fleet restart refuses this node: what only it holds can be lost " +
+				"as soon as it starts. Nobody had it keep its changed settings, and it stays on them for that",
+		},
+		"what may be, on a node that goes back all the same": {
+			statelog.KindStreamWritesStopped,
+			statelog.Reading{StoppedWrites: 1, StoppedWritesAll: true, StoppedWritesLast: 2, StoppedWritesBackBy: time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)},
+			"Nobody had it keep its changed settings, so it restarts by itself at 12:00:00 UTC at the latest all the same",
 		},
 		"a consumer's position this node's broker no longer writes": {
 			statelog.KindStreamWritesStopped,
@@ -1948,6 +1981,39 @@ func TestTheEmailSpaceAlarmFiresBeforeEitherRoomIsFull(t *testing.T) {
 	}
 }
 
+// NOBODY CAN WRITE TO THE AGENTS FOR FIVE MINUTES before an operator is told, whether no server takes
+// an email or none can tell who comes. A lock that is open is told at once, and alone, though it shuts
+// the door too: one fault is one alarm.
+//
+// Mutations: fire within the five minutes, on a node that measured nothing, or both for one lock.
+func TestAnOperatorIsToldThatNobodyCanWriteToTheAgents(t *testing.T) {
+	t.Parallel()
+	const late = statelog.EmailNotTakenAlarm
+	for name, tc := range map[string]struct {
+		r    statelog.Reading
+		want []statelog.Kind
+	}{
+		"nothing measured":                 {},
+		"no server for five minutes":       {r: statelog.Reading{EmailShutFor: late}},
+		"and a second more":                {r: statelog.Reading{EmailShutFor: late + time.Second}, want: []statelog.Kind{statelog.KindEmailNotTaken}},
+		"hidden for five minutes":          {r: statelog.Reading{EmailHiddenFor: late, EmailHidden: 9}},
+		"and hidden for a second more":     {r: statelog.Reading{EmailHiddenFor: late + time.Second, EmailHidden: 9}, want: []statelog.Kind{statelog.KindEmailNotTaken}},
+		"a lock that has just been opened": {r: statelog.Reading{EmailLockOpen: "it could start a program"}, want: []statelog.Kind{statelog.KindEmailLockOpen}},
+		"and for an hour":                  {r: statelog.Reading{EmailLockOpen: "it could start a program", EmailShutFor: time.Hour}, want: []statelog.Kind{statelog.KindEmailLockOpen}},
+	} {
+		var got []statelog.Kind
+		for _, a := range statelog.Evaluate(tc.r) {
+			got = append(got, a.Kind)
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %q, want %q", name, got, tc.want)
+		}
+	}
+	if !statelog.Halts(statelog.KindEmailLockOpen) || statelog.Halts(statelog.KindEmailNotTaken) {
+		t.Error("only a lock that is open waits for a person, whatever else is done")
+	}
+}
+
 // AN EMAIL THAT WAITS TELLS AN OPERATOR AFTER HALF AN HOUR, for whichever step it waits, and a
 // server that holds back all it should send tells at once. The step is named in words, and
 // where nothing failed the alarm says that, not nothing.
@@ -2028,6 +2094,29 @@ func TestTheBucketAlarmsLeadWithTheSetting(t *testing.T) {
 		"nats stream update OBJ_crewlet_files"} {
 		if !strings.Contains(refused.Remedy, want) {
 			t.Errorf("the raise-refused remedy does not name %s: %q", want, refused.Remedy)
+		}
+	}
+}
+
+// WHICH COPIES A START MAY COST IS FOR THE REFUSAL OF THE RESTART TO SAY, which knows how the others stand. A remedy is the
+// same text whatever they do, so none has a person start another node before its store is copied, as the alarm of a short copy
+// says of that node too, or force this one before they read that.
+//
+// Mutation: have the remedy start another node or name force by itself, or leave out the order that says what to do.
+func TestTheRemedyOfAStoppedCopyLeavesTheOrderToItsRefusal(t *testing.T) {
+	t.Parallel()
+	stopped, _ := find(statelog.Evaluate(statelog.Reading{StoppedWrites: 1, StoppedWritesStream: "S", StoppedWritesCopies: 3,
+		StoppedWritesLast: 1}), statelog.KindStreamWritesStopped)
+	short, _ := find(statelog.Evaluate(statelog.Reading{ShortCopies: 1, ShortCopyStream: "S", ShortCopyMissing: 1, ShortCopyMember: "node-b",
+		ShortCopyFor: time.Minute}), statelog.KindStreamCopyShort)
+	for _, alarm := range []statelog.Alarm{stopped, short} {
+		if alarm.Remedy == "" || strings.Contains(alarm.Remedy, "-force") {
+			t.Errorf("the remedy of %q names force by itself: %q", alarm.Kind, alarm.Remedy)
+		}
+	}
+	for _, want := range []string{"start no other node before its stream.store_dir is copied", "Run `crewlet fleet restart` for this node"} {
+		if !strings.Contains(stopped.Remedy, want) {
+			t.Errorf("the remedy of a stopped copy doesn't say %q: %q", want, stopped.Remedy)
 		}
 	}
 }

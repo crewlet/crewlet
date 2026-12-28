@@ -31,16 +31,8 @@ const peopleAndAgentsDoc = twoAgentsDoc + `  - {name: Dana Founder, handle: dana
   - {name: Kim Lee, handle: kim, kind: human}
 `
 
-// emailWho IS WHO THE DOOR OF A MAIL SERVER ASKS, but for whether an email may come at this
-// moment, which its server knows by itself.
-var _ door.Company = struct {
-	*emailWho
-	mayCome
-}{}
-
-type mayCome interface {
-	Now(ctx context.Context) error
-}
+// emailWho IS WHO THE DOOR OF A MAIL SERVER ASKS about the company.
+var _ door.Company = (*emailWho)(nil)
 
 func mailAddress(t *testing.T, text string) mailtext.Address {
 	t.Helper()

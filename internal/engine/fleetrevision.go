@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/maintenance"
-	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/store"
 )
 
@@ -196,27 +196,24 @@ func servedAgainst(target coord.Activation, c *Company) string {
 		c.ActivatedAt.Format(time.RFC3339Nano), fleet)
 }
 
-// fleetSeatWait bounds how long [Engine.FleetSeat] waits for this node to run
+// fleetCompanyWait bounds how long [Engine.FleetCompany] waits for this node to run
 // the activation the fleet's pointer names: a write just saved is applied here
 // within moments.
-const fleetSeatWait = 10 * time.Second
+const fleetCompanyWait = 10 * time.Second
 
-// FleetSeat is handle's agent seat as the revision the fleet's activation
+// FleetCompany is the company document as the revision the fleet's activation
 // pointer names holds it, once this node runs that revision, waiting for it
-// up to [fleetSeatWait]: what an answer is checked against right after a save.
-func (e *Engine) FleetSeat(ctx context.Context, handle string) (*org.Role, error) {
-	deadline := time.Now().Add(fleetSeatWait)
+// up to [fleetCompanyWait]: what an answer is checked against right after a save.
+func (e *Engine) FleetCompany(ctx context.Context) (*config.Company, error) {
+	deadline := time.Now().Add(fleetCompanyWait)
 	for {
 		company, err := e.servedFleetRevision(ctx)
 		var behind *errBehindFleet
 		switch {
-		case err == nil && (company == nil || company.Org == nil):
+		case err == nil && (company == nil || company.Config == nil):
 			return nil, errors.New("engine: no company is active")
 		case err == nil:
-			if seat := company.Org.AgentSeatByHandle(handle); seat != nil {
-				return seat, nil
-			}
-			return nil, fmt.Errorf("engine: %q is no agent seat of the active revision", handle)
+			return company.Config, nil
 		case !errors.As(err, &behind) || time.Now().After(deadline):
 			return nil, err
 		}

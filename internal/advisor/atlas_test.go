@@ -77,7 +77,7 @@ func acmeAtlas(t *testing.T) atlas.View {
 		relates(intranet, atlas.RelationExposes, privateAPI, ada, old),
 		ownedBy(intranet, atlas.ExternalUnit, "platform", ada, old),
 		exists(ordersDB, ada, old),
-		says(ordersDB, atlas.FactEngine, "postgres", atlas.IntegrationSource("aws"), old),
+		says(ordersDB, atlas.FactEngine, "postgres", atlas.IntegrationSource("gitlab"), old),
 		says(ordersDB, atlas.FactEngine, "mysql", atlas.IntegrationSource("google_cloud"), old),
 	), coord.LogAt(atlasAt))
 }
@@ -225,7 +225,7 @@ func TestADisagreementIsListedAfterAWeekAndNotBefore(t *testing.T) {
 		view := atlas.Fold(claims(t,
 			exists(ordersDB, ada, since.Add(-time.Hour)),
 			ownedBy(ordersDB, atlas.ExternalUnit, "platform", ada, since),
-			says(ordersDB, atlas.FactEngine, "postgres", atlas.IntegrationSource("aws"), since.Add(-24*time.Hour)),
+			says(ordersDB, atlas.FactEngine, "postgres", atlas.IntegrationSource("gitlab"), since.Add(-24*time.Hour)),
 			says(ordersDB, atlas.FactEngine, "mysql", atlas.IntegrationSource("google_cloud"), since)), coord.LogAt(atlasAt))
 		return advisor.DetectAtlas(advisor.AtlasEvidence{Until: atlasAt, View: view, Names: true,
 			Holds: func(atlas.Owner) bool { return true }})
@@ -246,7 +246,7 @@ func TestASourceIsStaleAtThreeReadsAndNotBefore(t *testing.T) {
 	t.Parallel()
 	ev := advisor.AtlasEvidence{Until: atlasAt, Names: true, ViewUnread: true, Interval: time.Hour,
 		Sources: []advisor.AtlasSource{
-			{Kind: "aws", Name: "AWS", LastCompleteAt: atlasAt.Add(-3*time.Hour + time.Minute)},
+			{Kind: "gitlab", Name: "GitLab", LastCompleteAt: atlasAt.Add(-3*time.Hour + time.Minute)},
 			{Kind: "google_cloud", Name: "Google Cloud", LastCompleteAt: atlasAt.Add(-3 * time.Hour)},
 			{Kind: "github", Name: "GitHub"},
 		}}

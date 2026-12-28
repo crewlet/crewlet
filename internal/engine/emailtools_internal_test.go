@@ -132,9 +132,11 @@ func TestAnAnswerStandsInTheBookAsItWillLeave(t *testing.T) {
 // NO SECRET THAT CREWLET KEEPS LEAVES IN AN EMAIL, as the store has it at that very moment,
 // and an agent hears of it without the secret. WHERE NOBODY CAN READ THE STORE NOTHING IS
 // MADE. What the company writes in each of its emails itself is no secret, though it is kept
-// there, nor is a word that is too short to be one.
+// there, nor is a word that is too short to be one. A line of a longer one is as much of a secret:
+// an agent that quotes a key from a file rarely has all of it.
 //
-// Mutation: read the secrets once, go on without them, count the contact, or ask for no length.
+// Mutation: read the secrets once, go on without them, count the contact, ask for no length, or look
+// for a secret of many lines as a whole.
 func TestNoSecretOfTheCompanyLeavesInAnEmail(t *testing.T) {
 	t.Parallel()
 	_, cipher := testKeyring(t)
@@ -152,12 +154,16 @@ func TestNoSecretOfTheCompanyLeavesInAnEmail(t *testing.T) {
 	keep("SHOP_PASSWORD", "correct horse battery")
 	keep("CONTACT_PAGE", c.Config.Email.Contact)
 	keep("WORKDAY", "Monday")
+	keep("SHIPPING_KEY", "the first line of the key\nits second line\nMonday\n"+c.Config.Email.Contact+"\n")
+	keep("ONE_LINE", "kept with the end of its line\n")
 
 	in := emailToSWE(t, 1)
 	answer := email.Message{ID: uuid.New(), Agent: "maya", Out: true, Kind: email.KindAnswer, Party: in.Writer,
 		Subject: "An order", At: time.Now()}
 	for text, isSecret := range map[string]bool{
 		"The password is correct horse battery.":                                                   true,
+		"In the file I see:\nits second line\nIs that of use?":                                     true,
+		"It is kept with the end of its line.":                                                     true,
 		"We are there on Monday. See https://example.com/contact and https://example.com/imprint.": false,
 	} {
 		finished, faults, err := e.finishEmail(t.Context(), answer, text, nil)

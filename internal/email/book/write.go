@@ -79,7 +79,7 @@ func (w *writing) write() (email.Standing, error) {
 	if err != nil {
 		return email.Standing{}, err
 	}
-	if found && !(w.d.Again && r.State == email.StateRewrite) {
+	if found && (!w.d.Again || r.State != email.StateRewrite) {
 		return w.standing(r)
 	}
 	if w.d.Answers == uuid.Nil {

@@ -4752,7 +4752,7 @@ The directory is **every integration by category**, Crewlet's own services first
 | Work tracking | Worklet, Jira |
 | Docs and knowledge | Doclet, Confluence |
 | Code | Gitlet, GitHub |
-| Cloud and Infrastructure | AWS, Google Cloud, SSH |
+| Cloud and Infrastructure | Google Cloud, SSH |
 | Mobile apps | Google Play |
 | Advertising | Google Ads, Meta Ads, Apple Ads |
 | Analytics | Google Analytics, Search Console |
@@ -4801,7 +4801,7 @@ It sits beside **Settings** and **Disconnect** on a connected tool. **The settin
 - A `redirect` row is the address the vendor sends a sign-in back to, the engine's own, copied whole with every word shown and the setting it is built on; with no public address it is a warning naming that setting.
 - The form marks an optional field "(optional)" from `required`, a sign-in's included; a label never says it.
 
-A field whose value a block prints at the app (`printed_by`: Google Cloud's provider, AWS's stack output) is needed to finish and never holds a Save; the block is drawn from what is saved, so while a field it is drawn from (`drawn_from`) holds an unsaved change it is put away for a neutral callout, **Save to update this block**, saying to run it again and paste its new last line where that value is already pasted. A Save that leaves the block to run keeps the form open on the block, scrolled to and focused; one that changed the block under a pasted value marks it with a warning, **This block changed when you saved**, until that value is typed over. Connected is said only by a Save that leaves nothing at the app.
+A field whose value a block prints at the app (`printed_by`: Google Cloud's provider) is needed to finish and never holds a Save; the block is drawn from what is saved, so while a field it is drawn from (`drawn_from`) holds an unsaved change it is put away for a neutral callout, **Save to update this block**, saying to run it again and paste its new last line where that value is already pasted. A Save that leaves the block to run keeps the form open on the block, scrolled to and focused; one that changed the block under a pasted value marks it with a warning, **This block changed when you saved**, until that value is typed over. Connected is said only by a Save that leaves nothing at the app.
 
 A credential the engine can check carries **Test key** under its field, and a value that is not a key **Test connection**: one read-only check at the app (`POST /setup/integrations/{kind}/verify`). A refused connection lists each part it checked, Passed up to the one that Failed. The answer (*works*, *refused*, *unreachable*, or not checked) is one sentence beside the control, its facts (what the key reaches, when it expires, the app's own words) as pairs on a line below, each risk or problem its own callout saying what to do; none behind a disclosure. It goes when the value is typed over. A credential the app proves only by using it says how, after its More. Credentials the app checks together (`check_with`, Google Cloud's provider and its keys) share one **Test keys** control after the last: disabled, with an accessible reason naming the empty fields, until all hold a value; one verdict names the key that failed and goes when any is typed over. A check the engine turned away (a `${NAME}` naming no secret) says why and claims no verdict.
 
@@ -4984,7 +4984,9 @@ with the reason while the node can't follow it. Each opens a confirmation that s
 the company does without the node (whether another can take its seats), offers not to wait
 for its work (where it runs any, and for a stop always, since what its agents run in boxes
 there isn't counted) and, for a restart, the mode it comes back in. A node that was stopped
-has **Start** in their place, and one whose engine can't run **Start now** and **Stop**. **The
+has **Start** in their place, and one whose engine can't run **Start now** and **Stop**. What its
+next start can cost (`warning`) is in the toast once it was told to stop, beside how far it has got,
+and in the confirmation of its start. **The
 engine judges the order, never the dialog**: its refusal is drawn in the dialog, which
 offers **Restart it all the same** only where the refusal says that forcing gets past it
 (`actions`), and takes the same order again without it.

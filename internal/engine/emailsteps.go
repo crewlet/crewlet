@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/email/mailcheck"
 	"github.com/crewlet/crewlet/internal/email/mailout"
+	"github.com/crewlet/crewlet/internal/email/mailserver"
 	"github.com/crewlet/crewlet/internal/email/smtptalk"
 	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
@@ -35,13 +36,9 @@ import (
 // against the email, which is how a draft that breaks every step comes to rest.
 
 const (
-	// emailDeliveries is how many emails this server delivers at once. Each has a process of
-	// some 40 MiB, which mostly waits for the other side.
-	emailDeliveries = 8
-
-	// emailToAnybody is how many of those may be to domains that never took an email of ours.
-	// So a writer whose servers hang holds up half of the deliveries at most.
-	emailToAnybody = emailDeliveries / 2
+	// emailToAnybody is how many of a server's deliveries may be to domains that never took an
+	// email of ours. So a writer whose servers hang holds up half of them at most.
+	emailToAnybody = mailserver.Deliveries / 2
 
 	// emailTryTime is how long one try may take, with every mail server of the domain that it
 	// comes to. RFC 5321, section 4.5.3.2.6, has a sender wait ten minutes for the answer to

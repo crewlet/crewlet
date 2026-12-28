@@ -148,9 +148,9 @@ type mailWorld struct {
 	down              netip.Addr
 	broken            error
 	// met and boxed are when each address was visited, by the server and by a container, and
-	// tried how often a container was made to try one.
+	// tried when a container was made to try one.
 	met, boxed map[netip.Addr][]time.Time
-	tried      int
+	tried      []time.Time
 }
 
 // The addresses of two mail servers of the company, of somebody else's, and of the witnesses'.
@@ -191,7 +191,7 @@ func (o *mailWorld) enter(entries ...EmailEntry) {
 
 // asks has e ask this world.
 func (o *mailWorld) asks(e *Engine) *Engine {
-	e.email.world = &emailWorld{names: o, greet: o.greet, box: o.box,
+	e.email.world = &emailWorld{names: o, greet: o.greet, box: o.box, listen: noPort, client: clientOf, locks: canLock,
 		cards: func() []netip.Addr { o.mu.Lock(); defer o.mu.Unlock(); return slices.Clone(o.cards) }}
 	return e
 }
@@ -213,7 +213,7 @@ func (o *mailWorld) greet(ctx context.Context, to netip.Addr, _ string) (met boo
 	select {
 	case <-ctx.Done():
 		return met, smtptalk.Result{}, ctx.Err()
-	case <-time.After(takes):
+	case <-time.After(takes): //fixedwait:simulated a mail server that takes its time over a hello, on the case's bubble clock
 		return met, said, err
 	}
 }
@@ -238,7 +238,7 @@ func (o *mailWorld) box(_ context.Context, _ *Company, to netip.AddrPort) (sandb
 	case boxes == sandbox.Reached:
 		o.boxed[to.Addr()] = append(o.boxed[to.Addr()], time.Now())
 	}
-	o.tried++
+	o.tried = append(o.tried, time.Now())
 	return boxes, nil
 }
 
@@ -246,7 +246,7 @@ func (o *mailWorld) ask(ctx context.Context, kind, name string) ([]string, error
 	var comes <-chan time.Time
 	o.is(func(o *mailWorld) {
 		if o.drops != kind {
-			comes = time.After(o.answers)
+			comes = time.After(o.answers) //fixedwait:simulated a DNS server that takes its time to answer, on the case's bubble clock
 		}
 	})
 	select {
@@ -325,10 +325,13 @@ func entriesOf(t *testing.T, e *Engine) []EmailEntry {
 	return state.Entries
 }
 
+// ofTheMachine are the tests that go by what the machine under a mail server has.
+var ofTheMachine = []string{emailPortTest, emailLockTest, "memory", "room"}
+
 // aMailServer is a node called id that is ready to be a mail server but for its door: with the
 // company's key, in a world of its own in which somebody made every entry that it prints, a
-// minute ago, so that no answer from before is about them. It runs no model, so the tests of the
-// two that check are left out.
+// minute ago, so that no answer from before is about them. It runs no model and has no machine of
+// its own, so the tests of these are left out.
 //
 //fixedwait:bubble
 func aMailServer(t *testing.T, fleet *coordmem.Fleet, id string) (*Engine, *mailWorld) {
@@ -336,7 +339,9 @@ func aMailServer(t *testing.T, fleet *coordmem.Fleet, id string) (*Engine, *mail
 	o := aWorld(mailOne)
 	e := o.asks(readyEmailNode(t, fleet, id, emailCompany(t, emailDoc)))
 	e.email.signing.key = testKey()
-	e.email.tests = slices.DeleteFunc(e.emailTests(), func(t emailTest) bool { return strings.HasPrefix(t.name, "check_") })
+	e.email.tests = slices.DeleteFunc(e.emailTests(), func(t emailTest) bool {
+		return strings.HasPrefix(t.name, "check_") || slices.Contains(ofTheMachine, t.name)
+	})
 	o.enter(entriesOf(t, e)...)
 	time.Sleep(emailShownFor)
 	return e, o
@@ -603,7 +608,7 @@ func TestAContainerCountsWhereItCouldSendForTheCompany(t *testing.T) {
 	pods := strings.Replace(emailDoc, "    default_run_in: container\n    local: {image: ghcr.io/example/box:1}\n",
 		"    default_run_in: kubernetes\n    kubernetes: {image: ghcr.io/example/box:1, namespace: boxes}\n", 1)
 	double := strings.Replace(emailDoc, "    default_run_in: container\n    local: {image: ghcr.io/example/box:1}\n", "    fake: true\n", 1)
-	none := placement.NodeProfile{Roles: placement.RoleSet{placement.RoleData: {}}}
+	none := placement.NodeProfile{Roles: placement.RoleSet{placement.RoleData: {}, placement.RoleMail: {}}}
 	checks := placement.NodeProfile{Roles: placement.RoleSet{placement.RoleData: {}, placement.RoleGitlet: {}}}
 	const spf = "TXT agents.example.com"
 	for name, c := range map[string]struct {
@@ -872,8 +877,8 @@ func TestNoOtherMailServerIsVisitedMoreThanOnceAnHour(t *testing.T) {
 			t.Errorf("behind a shut port the server says %+v", e.mailStatus())
 		}
 		o.is(func(o *mailWorld) {
-			if o.tried != len(witnessed) {
-				t.Errorf("in half an hour behind a shut port %d containers were made, want one for each mail server", o.tried)
+			if n := len(o.tried); n != len(witnessed) {
+				t.Errorf("in half an hour behind a shut port %d containers were made, want one for each mail server", n)
 			}
 			o.out = true
 		})
@@ -928,7 +933,8 @@ func TestAVisitThatIsCutShortCounts(t *testing.T) {
 // WHAT HOLDS IS TRIED EVERY HOUR while the door is open: the way out of the server, also where no
 // container is, whose test asks the same mail servers, and that of its containers.
 //
-// Mutation: ask `out_25` or `boxes_25` every hour only, which then finds what is just not old enough.
+// Mutation: ask `out_25` or `boxes_25` every hour only, which then finds an answer that is a second too
+// young and lets it stand for another hour.
 func TestWhatHoldsIsTriedEveryHour(t *testing.T) {
 	t.Parallel()
 	for name, boxes := range map[string]bool{"with containers": true, "without": false} {
@@ -937,22 +943,30 @@ func TestWhatHoldsIsTriedEveryHour(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				e, o := aMailServer(t, coordmem.NewFleet(), "node-a")
 				if !boxes {
-					e.profile = placement.NodeProfile{Roles: placement.RoleSet{placement.RoleData: {}}}
+					e.profile = placement.NodeProfile{Roles: placement.RoleSet{placement.RoleData: {}, placement.RoleMail: {}}}
 				}
 				o.is(func(o *mailWorld) { o.takes = time.Second })
+				began := time.Now()
 				e.startEmail(t.Context())
 				defer e.stopEmail()
 				time.Sleep(5 * time.Hour)
 				synctest.Wait()
 				o.is(func(o *mailWorld) {
 					visitedHourly(t, "the server", o.met)
-					for _, address := range witnessed {
-						if n := len(o.met[address]); n < 5 {
-							t.Errorf("in five hours %s was visited %d times, want about once an hour", address, n)
-						}
+					tries := map[string][]time.Time{"this server's way to one": o.met[witnessed[0]], "its way to the other": o.met[witnessed[1]]}
+					if boxes {
+						tries["the way of its containers"] = o.tried
+					} else if len(o.tried) > 0 {
+						t.Errorf("a server without containers made %d", len(o.tried))
 					}
-					if enough := o.tried >= 5*len(witnessed); enough != boxes {
-						t.Errorf("in five hours %d containers were made, want one for each mail server every hour", o.tried)
+					for way, times := range tries {
+						last := began
+						for _, at := range append(slices.Clone(times), time.Now()) {
+							if gap := at.Sub(last); gap > time.Hour+2*emailEvery { // which the ticks may add
+								t.Errorf("%s was not tried for %v", way, gap)
+							}
+							last = at
+						}
 					}
 				})
 			})
@@ -1192,8 +1206,10 @@ func TestWhatOpensEmailsEndsWithTheNode(t *testing.T) {
 	t.Parallel()
 	for name, before := range map[string]bool{"one that was used": true, "one that never was": false} {
 		e := emailNode(coordmem.NewFleet(), "node-a", emailCompany(t, emailDoc))
-		if before && e.emailProcesses() != e.emailProcesses() {
-			t.Errorf("%s: a node has two", name)
+		if before {
+			if one := e.emailProcesses(); one != e.emailProcesses() {
+				t.Errorf("%s: a node has two", name)
+			}
 		}
 		e.stopEmail()
 		if _, err := e.emailProcesses().Greet(t.Context(), &net.TCPConn{}, "mx.example.com"); !errors.Is(err, mailserver.ErrClosed) {

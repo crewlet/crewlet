@@ -184,6 +184,17 @@ func Outcomes() []Outcome {
 	return list
 }
 
+// OfConnection is whether o is what became of a whole connection, and not of one message or
+// recipient.
+func (o Outcome) OfConnection() bool {
+	switch o {
+	case Open, Closed, PrivateClient, Busy, NetworkBusy:
+		return true
+	default:
+		return false
+	}
+}
+
 // Valid reports one of [Outcomes].
 func (o Outcome) Valid() bool { return slices.Contains(Outcomes(), o) }
 

@@ -156,7 +156,6 @@ var integrationRows = map[integration.Kind]func(b *builder, c *config.Company){
 	integration.KindJira:            jira,
 	integration.KindConfluence:      confluence,
 	integration.KindGitHub:          github,
-	integration.KindAWS:             aws,
 	integration.KindGoogleCloud:     googleCloud,
 	integration.KindSSH:             sshHosts,
 	integration.KindMetaAds:         metaAds,
@@ -170,10 +169,7 @@ var integrationRows = map[integration.Kind]func(b *builder, c *config.Company){
 	integration.KindAtlassian:       atlassian,
 }
 
-var (
-	errUnreadConnection = errors.New("not the stack's connection: five ARNs joined by commas")
-	errNoHost           = errors.New("not an address with a host")
-)
+var errNoHost = errors.New("not an address with a host")
 
 // account claims the company's account at vendor: keyed by name, the most
 // specific identifier the settings carry, or by the vendor alone where they
@@ -497,30 +493,6 @@ func googleCloud(b *builder, c *config.Company) {
 	project, _ := g.Identity()
 	b.account("integrations.google_cloud.provisioning.identity_project", atlas.VendorGoogleCloud, project, project,
 		"Google Cloud", g.Enabled, atlas.CapabilityCompute)
-}
-
-func aws(b *builder, c *config.Company) {
-	a := c.Integrations.AWS
-	if a == nil {
-		return
-	}
-	const where = "integrations.aws.provisioning.connection"
-	var id string
-	if p := a.Provisioning; p != nil && p.Connection != "" && !b.reference(where, p.Connection) {
-		conn, err := config.ParseAWSConnection(p.Slug, p.HomeRegion, p.Connection)
-		if err != nil {
-			b.withhold(where, errUnreadConnection)
-		} else {
-			id = conn.Account
-		}
-	}
-	r, ok := b.account(where, atlas.VendorAWS, id, id, "AWS", a.Enabled, atlas.CapabilityCompute)
-	if !ok {
-		return
-	}
-	for _, region := range a.RegionList() {
-		b.says("integrations.aws.provisioning.regions", r, atlas.FactRegion, region)
-	}
 }
 
 func sshHosts(b *builder, c *config.Company) {

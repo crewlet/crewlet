@@ -1430,7 +1430,7 @@ func TestTheIntegrationsAnswerRollsEveryToolUp(t *testing.T) {
 		// Configured, a pass converges it, and it has not reported yet.
 		"ssh": "not_connected",
 		// Nothing configured.
-		"aws": "not_in_use",
+		"google_cloud": "not_in_use",
 	} {
 		if got := tools[key]["state"]; got != state {
 			t.Errorf("%s rolled up as %v, want %s (%v)", key, got, state, tools[key])
@@ -2525,7 +2525,6 @@ func TestEveryIntegrationKindCanBeReported(t *testing.T) {
 	cfg.Integrations.Jira = &config.Jira{}
 	cfg.Integrations.Confluence = &config.Confluence{}
 	cfg.Integrations.Atlassian = &config.Atlassian{OrgID: "acme"}
-	cfg.Integrations.AWS = &config.AWS{Enabled: true}
 	cfg.Integrations.GoogleCloud = &config.GoogleCloud{Enabled: true}
 	cfg.Integrations.GoogleAnalytics = &config.GoogleAnalytics{Enabled: true}
 	cfg.Integrations.AdMob = &config.AdMob{Enabled: true}
@@ -2611,14 +2610,14 @@ func TestAppleAdsConnectionsSayWhatTheyReach(t *testing.T) {
 // Its API key is a PROVISIONING credential, not a delivery-verification
 // secret, so `secret_usable` and `routes` must be null ("not applicable", which
 // the screen hides), never false, which the dashboard draws as "every delivery
-// is refused" and "routes nowhere". AWS is the same.
+// is refused" and "routes nowhere". Google Cloud is the same.
 func TestTheAtlassianOrganizationClaimsNoIngress(t *testing.T) {
 	t.Parallel()
 	cfg := company(t)
 	cfg.Integrations.Atlassian = &config.Atlassian{
 		OrgID: "f1240761-c455-41b5-a7f5-4a64f9c6e729", APIKey: "${ATLASSIAN_API_KEY}",
 	}
-	cfg.Integrations.AWS = &config.AWS{Enabled: true}
+	cfg.Integrations.GoogleCloud = &config.GoogleCloud{Enabled: true}
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
 		// BOTH KNOWN, so a null here is this surface's own answer rather
@@ -2629,7 +2628,7 @@ func TestTheAtlassianOrganizationClaimsNoIngress(t *testing.T) {
 	}, "integrations", nil))
 
 	rows, _ := body["integrations"].([]any)
-	for _, key := range []string{"atlassian", "aws"} {
+	for _, key := range []string{"atlassian", "google_cloud"} {
 		var org map[string]any
 		for _, row := range rows {
 			if entry, _ := row.(map[string]any); entry["key"] == key {
@@ -3356,7 +3355,7 @@ func TestTheFleetSaysWhichNodesAreAway(t *testing.T) {
 		Mode: "seal", By: "ada", ByKind: iam.ActorHuman, OperatorID: "session:0f3c", Since: pinned,
 		Waits: "node-c isn't running"}
 	stopped := engine.AwayNode{Node: "node-c", Peer: "9iReXzcw", Reason: coord.AwayStop, State: coord.AwayDraining,
-		Since: pinned, InFlight: 3}
+		Since: pinned, InFlight: 3, Warning: "its copy of LETTERS may be the last whole one"}
 	failed := engine.AwayNode{Node: "node-d", Peer: "bkCGheKT", Reason: coord.AwayRestart, State: coord.AwayFailed, Since: pinned,
 		Failed: &engine.AwayFailure{Error: "no such key", Version: "v1.2.3", Tries: 2, Since: pinned, NextTry: pinned.Add(time.Minute)}}
 	for _, nodes := range [][]engine.AwayNode{{}, {restarting, stopped, failed}} {

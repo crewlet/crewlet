@@ -320,11 +320,16 @@ func (r *record) noteOf(s Short, own map[string]streamCopy) known {
 	return k
 }
 
-// rosterOf is the group of stream, members, as this member knows them now.
+// rosterOf is the group of stream, members, as this member knows them now. A whole copy that a start may have cut down
+// since is noted as none ([record.doubts]).
 func (r *record) rosterOf(stream string, members []peerID) roster {
 	out := roster{}
 	for _, m := range members {
-		out[m] = noted{Name: r.names[m], Copy: r.full[stream][m], Lack: r.lacked[pair{stream, m}]}
+		n := noted{Name: r.names[m], Copy: r.full[stream][m], Lack: r.lacked[pair{stream, m}]}
+		if n.Copy == copyWhole && !r.countsWhole(pair{stream, m}) {
+			n.Copy = copyUnseen
+		}
+		out[m] = n
 	}
 	return out
 }
