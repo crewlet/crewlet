@@ -254,8 +254,9 @@ func TestAnOpenTryShutsTheDoor(t *testing.T) {
 	waitFor(t, "the port to shut", r.isShut)
 	r.e.foundEmailTest(t.Context(), emailLockTest, r.e.emailLockSays(nil))
 	r.opened(2)
-	if got := told(); got != "" {
-		t.Errorf("once the lock holds again an operator is told %q", got)
+	r.e.foundEmailTest(t.Context(), "builds", coord.MailTest{Answer: coord.MailNo, Said: "as told"})
+	if got := told(); got != "" || r.e.emailDoorOpen() {
+		t.Errorf("once the lock holds again, and the door is shut for something else, an operator is told %q of the lock", got)
 	}
 }
 
@@ -332,8 +333,8 @@ func TestNothingElseIsTriedWithoutALock(t *testing.T) {
 // goes on, and once the port is free the server opens it. Also where somebody takes it in the moment
 // between the test and the opening.
 //
-// Mutations, each red: return the error out of the node's start, call it no answer, or keep the yes of
-// the test over a port that didn't open.
+// Mutations, each red: return the error out of the node's start, call it no answer, or say yes to a
+// port that nobody tried.
 func TestAPortInUseStopsNoNode(t *testing.T) {
 	t.Parallel()
 	other, err := listenAt(t.Context(), "127.0.0.1:0")
@@ -354,6 +355,9 @@ func TestAPortInUseStopsNoNode(t *testing.T) {
 	waitFor(t, "the port's test to say no", func() bool { return emailSays(e, emailPortTest).Answer == coord.MailNo && !e.emailDoorOpen() })
 	if got := emailSays(e, emailPortTest); !strings.Contains(got.Said, "Another program has port "+strconv.Itoa(e.boot.Mail.Port)) || !strings.Contains(got.Said, "`mail.host`") {
 		t.Errorf("of a port that is taken it says %+v", got)
+	}
+	if got := e.testEmailPort(t.Context()); got.Answer != coord.MailNo { // and not only its opening
+		t.Errorf("asked by itself the test says %+v", got)
 	}
 	_ = other.Close()
 	e.askEmailTest(t.Context(), port)
