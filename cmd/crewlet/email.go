@@ -228,7 +228,7 @@ func renderEmail(w io.Writer, s emailStanding) {
 	}
 	fmt.Fprintln(w)
 	table := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(table, "SERVER\tDOOR\tSINCE\tSENDS FROM")
+	fmt.Fprintln(table, "SERVER\tDOOR\tSINCE\tADDRESS")
 	for _, n := range s.Nodes {
 		door := n.State
 		if !n.Said {
@@ -255,13 +255,20 @@ func renderEmail(w io.Writer, s emailStanding) {
 // emailAnswers is a test's answer in a person's words, where that is not the answer itself.
 var emailAnswers = map[string]string{"cant_tell": "can't tell"}
 
+// notKnown says where to find the value of an entry that the node doesn't know: the server's own
+// address, or, in the SPF entry, the names of the servers that a relay sends from.
+var notKnown = map[string]string{
+	"A":   "(this server's public IPv4 address: its host shows it)",
+	"TXT": "(what your relay's own pages say to enter for SPF, such as: v=spf1 include:ITS-NAME -all)",
+}
+
 // renderEntries prints each entry as the form of a DNS provider asks for it, its value alone on a
 // line to copy, and behind the last one of a kind whether they stand. The reverse name comes
 // last and apart, since it is set somewhere else.
 func renderEntries(w io.Writer, entries []emailEntry) {
 	const in = "        "
 	for i, e := range entries {
-		value := cmp.Or(printed(e.Value), "(this server's public IPv4 address: its host shows it)")
+		value := cmp.Or(printed(e.Value), notKnown[e.Type])
 		switch isReverse := e.Type == "PTR"; {
 		case isReverse && (i == 0 || entries[i-1].Type != "PTR"):
 			fmt.Fprintln(w, "\nWHERE YOU RENT THE SERVER, as the reverse name of its address (reverse DNS, rDNS or PTR)")

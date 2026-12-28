@@ -193,7 +193,8 @@ func TestEmailStatusSaysWhyThereIsNoneAndWhatEachServerFound(t *testing.T) {
 // WHAT BELONGS INTO THE DNS IS PRINTED TO BE PASTED, with email off too: its type, its name and its
 // value apart, each value alone on its line, the key in pieces as well, and behind the entries of
 // a kind whether they stand and what to do. The reverse name stands apart, as a name and with the
-// address it belongs to. An address that nobody knows here is said to be the one of the server.
+// address it belongs to. A value that nobody knows here is said to be the address of the server, or
+// what the relay's own pages name.
 //
 // Mutation: print a value beside its name, the answer behind each entry of a kind, or the reverse
 // name among the domain's own.
@@ -208,6 +209,7 @@ func TestEmailStatusPrintsWhatBelongsIntoTheDNS(t *testing.T) {
 		entry("mx", "MX", "agents.example.com", "10 mx.agents.example.com.", coord.MailNo),
 		entry("a", "A", "mx.agents.example.com", "203.0.113.7", coord.MailYes),
 		entry("a", "A", "mx.agents.example.com", "", coord.MailYes),
+		entry("spf", "TXT", "agents.example.com", "", coord.MailNo),
 		entry("dkim", "TXT", "k1._domainkey.agents.example.com", "v=DKIM1; p=AAAABBBB", coord.MailCantTell, "v=DKIM1; p=AAAA", "BBBB"),
 		entry("reverse_name", "PTR", "203.0.113.7", "mx.agents.example.com.", coord.MailNo),
 	}}
@@ -228,6 +230,10 @@ IN THE DNS OF YOUR DOMAIN. Some providers put the domain behind each name by the
   A     mx.agents.example.com
         (this server's public IPv4 address: its host shows it)
         yes: What is said of a.
+
+  TXT   agents.example.com
+        (what your relay's own pages say to enter for SPF, such as: v=spf1 include:ITS-NAME -all)
+        no: What is said of spf.
 
   TXT   k1._domainkey.agents.example.com
         v=DKIM1; p=AAAABBBB

@@ -25,7 +25,8 @@ type MailStatus struct {
 	//fleettime:local it says when to a person, and nobody judges by it
 	Since time.Time `json:"since,omitzero"`
 
-	// Address is what it sends from, empty where that isn't known.
+	// Address is its public IPv4 address, from which it sends where the company has no relay.
+	// Empty where that isn't known.
 	Address string `json:"address,omitempty"`
 
 	// Tests is what each of its tests found, in the order they are run, none while email is
