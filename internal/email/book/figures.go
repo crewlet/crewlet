@@ -80,7 +80,8 @@ const (
 	// yesterday, such as a price, may be wrong today. Nobody has measured it.
 	wordSends = 24 * time.Hour
 	// silentRest is how long nobody asks again about an email that [maxSilent] checks said
-	// nothing about, since a model may be put right within a day. Nobody has measured it.
+	// nothing about, and the longest that any other waits for its next question, since a model
+	// may be put right within a day. Nobody has measured it.
 	silentRest = 6 * time.Hour
 )
 
