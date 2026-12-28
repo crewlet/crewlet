@@ -42,10 +42,11 @@ func managedSetup(t *testing.T) *surface {
 	return s
 }
 
-// connectGitLab is the submission that writes GitLab's pointers.
-const connectGitLab = `{
-	"values": {"enabled": "true", "url": "https://gitlab.com", "provisioning.group": "acme", "admin_token": "glpat-admin"},
-	"generate": ["signing_secret"]
+// connectGitHub is the submission that writes GitHub's pointers.
+const connectGitHub = `{
+	"values": {"enabled": "true", "url": "https://github.example.com/api/v3", "provisioning.org": "acme",
+		"provisioning.org_webhook": "true", "token": "ghp-admin"},
+	"generate": ["webhook_secret"]
 }`
 
 // refusedAsManaged asserts the shared refusal: 403, the code, the writer.
@@ -67,13 +68,13 @@ func TestAManagedDocumentRefusesAConnectBeforeSealing(t *testing.T) {
 	t.Parallel()
 	s := managedSetup(t)
 
-	res := s.doAs(t, tierA("alice"), http.MethodPost, "/setup/integrations/gitlab/inputs", connectGitLab, nil)
+	res := s.doAs(t, tierA("alice"), http.MethodPost, "/setup/integrations/github/inputs", connectGitHub, nil)
 	refusedAsManaged(t, res, res.Body.String())
-	if _, sealed := s.vault.get("GITLAB_SIGNING_SECRET"); sealed {
+	if _, sealed := s.vault.get("GITHUB_WEBHOOK_SECRET"); sealed {
 		t.Error("a refused connect sealed a credential nothing points at")
 	}
 
-	res = s.doAs(t, tierA("operator"), http.MethodPost, "/setup/integrations/gitlab/inputs", connectGitLab, nil)
+	res = s.doAs(t, tierA("operator"), http.MethodPost, "/setup/integrations/github/inputs", connectGitHub, nil)
 	if res.Code != http.StatusCreated {
 		t.Fatalf("the writer's connect = %d: %s", res.Code, res.Body)
 	}
@@ -86,19 +87,19 @@ func TestAManagedDocumentRefusesAConnectBeforeSealing(t *testing.T) {
 func TestARotationOnAManagedDocumentIsOpen(t *testing.T) {
 	t.Parallel()
 	s := managedSetup(t)
-	if res := s.doAs(t, tierA("operator"), http.MethodPost, "/setup/integrations/gitlab/inputs",
-		connectGitLab, nil); res.Code != http.StatusCreated {
+	if res := s.doAs(t, tierA("operator"), http.MethodPost, "/setup/integrations/github/inputs",
+		connectGitHub, nil); res.Code != http.StatusCreated {
 		t.Fatalf("the writer's connect = %d: %s", res.Code, res.Body)
 	}
-	res := s.doAs(t, tierA("alice"), http.MethodPost, "/setup/integrations/gitlab/inputs",
-		`{"values": {"admin_token": "glpat-rotated"}}`, nil)
+	res := s.doAs(t, tierA("alice"), http.MethodPost, "/setup/integrations/github/inputs",
+		`{"values": {"token": "ghp-rotated"}}`, nil)
 	if res.Code/100 != 2 {
 		t.Fatalf("alice's rotation = %d: %s", res.Code, res.Body)
 	}
 	if !strings.Contains(res.Body.String(), `"reloaded":true`) {
 		t.Errorf("the rotation did not reload the unchanged document: %s", res.Body)
 	}
-	if got, _ := s.vault.get("GITLAB_ADMIN_TOKEN"); got != "glpat-rotated" {
+	if got, _ := s.vault.get("GITHUB_TOKEN"); got != "ghp-rotated" {
 		t.Errorf("the rotated value was not sealed: %q", got)
 	}
 }
@@ -108,18 +109,18 @@ func TestARotationOnAManagedDocumentIsOpen(t *testing.T) {
 func TestAManagedDocumentRefusesADisconnect(t *testing.T) {
 	t.Parallel()
 	s := managedSetup(t)
-	if res := s.doAs(t, tierA("operator"), http.MethodPost, "/setup/integrations/gitlab/inputs",
-		connectGitLab, nil); res.Code != http.StatusCreated {
+	if res := s.doAs(t, tierA("operator"), http.MethodPost, "/setup/integrations/github/inputs",
+		connectGitHub, nil); res.Code != http.StatusCreated {
 		t.Fatalf("the writer's connect = %d: %s", res.Code, res.Body)
 	}
 	for _, body := range []string{``, `{"force": true}`} {
-		res := s.doAs(t, tierA("alice"), http.MethodDelete, "/setup/integrations/gitlab", body, nil)
+		res := s.doAs(t, tierA("alice"), http.MethodDelete, "/setup/integrations/github", body, nil)
 		refusedAsManaged(t, res, res.Body.String())
 	}
-	if row, found, err := s.status.LoadIntegration(t.Context(), "gitlab"); err != nil || found {
+	if row, found, err := s.status.LoadIntegration(t.Context(), "github"); err != nil || found {
 		t.Errorf("a refused disconnect recorded a status row: %+v, %v", row, err)
 	}
-	res := s.doAs(t, tierA("operator"), http.MethodDelete, "/setup/integrations/gitlab", `{"force": true}`, nil)
+	res := s.doAs(t, tierA("operator"), http.MethodDelete, "/setup/integrations/github", `{"force": true}`, nil)
 	if res.Code != http.StatusOK {
 		t.Fatalf("the writer's forced disconnect = %d: %s", res.Code, res.Body)
 	}

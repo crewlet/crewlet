@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -719,8 +720,31 @@ func TestAnEngineRowIsRewrittenOnlyAtTheVersionItWasReadAt(t *testing.T) {
 	}
 }
 
-// AN OAUTH GRANT IS THE ENGINE'S, an MCP server's and an integration's alike,
-// so no operator gesture reaches it: it is never listed, revealed, set or
+// THE ENGINE'S VIEW NAMES ONE OWNER'S ROWS, never another's and never an
+// operator's: whoever deletes what it kept goes by that list.
+func TestTheEnginesViewNamesOneOwnersRows(t *testing.T) {
+	t.Parallel()
+	s, _ := fleetStore(t, ring(t, "k1"))
+	for _, name := range []string{"mcp/linear/refresh", "module/module_hub/access", "module/module_depot/access"} {
+		mustCreate(t, s.Estate(), name, "v")
+	}
+	if err := s.Set(t.Context(), "MODULE_DEPOT__KEY", "v", sam, secrets.SourceAPI, clock); err != nil {
+		t.Fatal(err)
+	}
+	names, err := s.Estate().Names(t.Context(), "module")
+	slices.Sort(names)
+	if want := []string{"module/module_depot/access", "module/module_hub/access"}; err != nil || !slices.Equal(names, want) {
+		t.Errorf("the modules' rows are %q (%v), want %q", names, err, want)
+	}
+	for _, owner := range []string{"", "MODULE", "modul"} {
+		if names, err := s.Estate().Names(t.Context(), owner); !errors.Is(err, secrets.ErrInvalidName) {
+			t.Errorf("the rows of %q are %q (%v)", owner, names, err)
+		}
+	}
+}
+
+// AN OAUTH GRANT IS THE ENGINE'S, an MCP server's, an integration's and a module's
+// alike, so no operator gesture reaches it: it is never listed, revealed, set or
 // deleted through the operator's view, and never lands in the ${VAR} snapshot
 // a child process is handed values from.
 //
@@ -734,6 +758,7 @@ func TestAnOAuthGrantIsUnreachableFromTheOperatorsView(t *testing.T) {
 	}{
 		{"mcp/linear/refresh", secrets.SourceMCPSignIn},
 		{"integration/adsense/refresh", secrets.SourceIntegrationSignIn},
+		{"module/connection_depot_eu__depot/access", secrets.SourceProvision},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			t.Parallel()

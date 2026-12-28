@@ -93,6 +93,9 @@ type fetches struct {
 type holding struct {
 	credential Credential
 
+	// refused is that a vendor did not take the credential, which so serves nobody.
+	refused bool
+
 	// no answers whoever asks until again, which is waited after it came. One that says
 	// nothing of the next ask answers who keeps asking alone.
 	no     error
@@ -141,7 +144,7 @@ func (f *fetches) get(key fetchKey, now time.Time, by use) (Credential, bool, er
 		}
 	}
 	switch h, ok := f.held[key]; {
-	case ok && h.credential.serves(now, by.needs):
+	case ok && !h.refused && h.credential.serves(now, by.needs):
 		return h.credential, true, nil
 	case ok && h.answers(now, by.keepsAsking):
 		return Credential{}, true, h.no
@@ -176,14 +179,24 @@ func (f *fetches) refuse(key fetchKey, no error, now time.Time) {
 	})
 }
 
-// drop forgets the credential of a request a vendor refused, where it is still held.
+// drop ends the credential of a request a vendor refused, where it is still held.
 func (f *fetches) drop(refused fetch) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if h, ok := f.held[refused.key]; ok && h.credential.Text == refused.text {
-		h.credential = Credential{}
+		h.refused = true
 		f.held[refused.key] = h
 	}
+}
+
+// notTaken is the credential for key that its vendor refused, "" for none.
+func (f *fetches) notTaken(key fetchKey) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if h := f.held[key]; h.refused {
+		return h.credential.Text
+	}
+	return ""
 }
 
 // take waits for key's turn, as long as ctx lasts. done ends it.
@@ -287,7 +300,12 @@ func (c *Caller) fetch(ctx context.Context, to For, place string, i *module.Issu
 	if held, ok, no := c.fetches.get(key, c.now(), by); ok {
 		return held, key, no
 	}
-	got, err := c.ask(ctx, to, i)
+	var got Credential
+	if i.Spends() {
+		got, key, err = c.renewed(ctx, to, place, i, key, by)
+	} else {
+		got, err = c.ask(ctx, to, i)
+	}
 	if err == nil {
 		c.fetches.put(key, got)
 		return got, key, nil
@@ -320,6 +338,15 @@ func (c *Caller) judged(ctx context.Context, agent string, err error) error {
 
 // ask makes i's request.
 func (c *Caller) ask(ctx context.Context, to For, i *module.Issued) (Credential, error) {
+	answer, err := c.asked(ctx, to, i)
+	if err != nil {
+		return Credential{}, err
+	}
+	return c.issuedIn(i, answer)
+}
+
+// asked is what i's request is answered.
+func (c *Caller) asked(ctx context.Context, to For, i *module.Issued) (*Answer, error) {
 	answer, err := c.Send(ctx, &i.Request, to)
 	if err != nil {
 		if no, ok := errors.AsType[*Error](err); ok && no.Unsure {
@@ -327,8 +354,13 @@ func (c *Caller) ask(ctx context.Context, to For, i *module.Issued) (Credential,
 			// went out. One that is remembered was settled so before anybody read it.
 			no.Unsure = false
 		}
-		return Credential{}, err
+		return nil, err
 	}
+	return answer, nil
+}
+
+// issuedIn is the credential in the answer to i's request.
+func (c *Caller) issuedIn(i *module.Issued, answer *Answer) (Credential, error) {
 	now := c.now()
 	text, lacks := i.Read(answer.Doc)
 	if text == "" {

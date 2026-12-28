@@ -75,16 +75,22 @@ func (e *Engine) takeEmail(ctx, work context.Context, book allEmails, road email
 	if err := cmp.Or(ctx.Err(), e.emailOn()); err != nil {
 		return err
 	}
-	by := uuid.NewString()
-	// UNDER WORK, or a claim that was broken off could stand with nobody at it.
-	m, err := book.Claim(work, m.ID, by)
+	left, err := e.hasLeft(ctx, m)
 	if err != nil {
 		return err
 	}
+	by := uuid.NewString()
+	// UNDER WORK, or a claim that was broken off could stand with nobody at it.
+	if m, err = book.Claim(work, m.ID, by); err != nil {
+		return err
+	}
 	var o email.Outcome
-	if m.State == email.StateChecking {
+	switch {
+	case m.State == email.StateChecking:
 		o, err = e.wordAbout(ctx, book, m)
-	} else {
+	case left:
+		o = emailForNobody
+	default:
 		o, err = e.tryEmail(ctx, work, book, road, m, by)
 	}
 	switch {
@@ -99,6 +105,20 @@ func (e *Engine) takeEmail(ctx, work context.Context, book allEmails, road email
 		o, err = email.Outcome{Due: emailAtOnce}, nil
 	}
 	return errors.Join(err, e.endEmail(work, book, m.ID, by, o))
+}
+
+// emailForNobody is what becomes of an email whose receiver has left the company.
+var emailForNobody = email.Outcome{State: email.StateUndelivered, Reason: book.ReasonLeft}
+
+// hasLeft is whether m was written for a colleague who has left the company since, or has
+// another address. The check let through what only a colleague may read, so it is for nobody
+// now. The fixed sentence tells nothing and goes to them all the same.
+func (e *Engine) hasLeft(ctx context.Context, m email.Message) (bool, error) {
+	if m.Kind == email.KindSentence {
+		return false, nil
+	}
+	_, still, err := e.stillAColleague(ctx, m)
+	return !still, err
 }
 
 // endEmail writes down how the step ended that was claimed as by, until it stands or is
@@ -302,8 +322,8 @@ func (e *Engine) tryEmail(ctx, work context.Context, book allEmails, road emailR
 		return email.Outcome{}, err
 	}
 	said, err := road.Try(try, mailout.Envelope(c.Config.Email.ServerName, m), message, func(ctx context.Context) error {
-		if err := book.Ahead(ctx, m.ID, by); err != nil {
-			return err
+		if lost := book.Ahead(ctx, m.ID, by); lost != nil {
+			return lost
 		}
 		// BEHIND THE BOOK'S YES, which took a moment, and so right before they leave.
 		if !stays() {

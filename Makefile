@@ -264,20 +264,12 @@ GOFILES = $(GO) run ./internal/sourcetree/gofiles
 
 COMPOSE ?= docker compose
 
-# Passed through to the GitLab bootstrap script, which reconciles the company
-# config named here and skips that step when it is empty:
-#   make gitlab-up COMPANY=nimbus.local.company.yaml
-# (a copy of the example with integrations.gitlab added, as
-# docs/integrations/gitlab.md's walkthrough builds it).
-COMPANY ?=
-
 .DEFAULT_GOAL := help
 
 .PHONY: help build crewlet install fmt tidy image schema derived gate-answer setup-steps ssh-held-words objects-answer broker-answer assistant-fixtures retention-alarms browser-stream browser-holds \
         dashboard dashboard-check dashboard-dev dashboard-test dashboard-lint notehelper \
         check fmt-check tidy-check signoff-check signoff-test adr-number-check adr-number-test release-commit-test git-test chromium-test node-test playwright-tree-test vet lint test test-norace test-cross cross-targets test-solo test-gates test-units test-solo-units test-prebuild \
         require-npm bench git test-gitproc test-capture test-speech speech-pin-test docs-changed-test keep-issue-test chromium node playwright-tree \
-        gitlab-up gitlab-down \
         snapshot clean require-node
 
 help: ## list every target
@@ -1386,15 +1378,6 @@ bench: git ## measure the object store, the state log's write path, a stream lea
 	$(REQUIRED) $(GIT_ENV) $(GO) test -run '^$$' -bench '$(BENCH_PATTERN)' -benchmem \
 	  -benchtime $(BENCH_TIME) -count $(BENCH_COUNT) -timeout $(BENCH_TIMEOUT) \
 	  -p 1 -v $(BENCH_PKGS)
-
-##@ Local vendor loops
-
-gitlab-up: ## start GitLab and bootstrap it (profile: gitlab)
-	$(COMPOSE) --profile gitlab up -d
-	COMPANY=$(COMPANY) scripts/gitlab-dev-bootstrap.sh
-
-gitlab-down: ## stop the GitLab stack
-	$(COMPOSE) --profile gitlab down
 
 ##@ Generated files and the release rehearsal
 

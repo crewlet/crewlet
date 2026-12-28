@@ -23,8 +23,7 @@ Also worth having, for what runs around it:
 
 - **[uv](https://docs.astral.sh/uv/)**: many MCP servers launch with `uvx`, so
   a company whose roles use one needs it on the engine's PATH.
-- **Docker**: only for the local integration loop (GitLab) and
-  the `container` cell of the [code sandbox](../concepts/code-sandbox.md).
+- **Docker**: only for the `container` cell of the [code sandbox](../concepts/code-sandbox.md).
 
 ### A harness
 
@@ -232,18 +231,6 @@ launches no executor. That is the whole setup; see [CONTRIBUTING.md](https://git
 
 - the **event stream** is a JetStream server inside the process. A deployment that outgrows one node either clusters those embedded servers or points the same config slot at an external NATS server; the client code is identical, so it is a connection choice, not a second backend. See [Fleet](../guides/fleet.md).
 - the **store** is two local files this process owns *exclusively*: the node's own (`store.path`) and the replicated estate beside it (`store.replicated_path`). No shared database, no DSN: two engines pointed at one file corrupt it. Coordination between nodes goes through a separate KV slot, never a file.
-
-### The compose file is for the integrations
-
-`docker-compose.yml` in a repo checkout starts **nothing by default**: every service is behind a profile, because none is the engine:
-
-```bash
-docker compose --profile gitlab up -d             # local GitLab (code host)
-```
-
-The self-hostable integration, GitLab, pairs with a bootstrap script under `scripts/` that seeds the instance and provisions the agent seats. See [GitLab § Local testing](../integrations/gitlab.md#local-testing). Jira and Confluence have no profile (Atlassian can't be stood up by a compose file), nor do the stream or the store: the engine brings both up itself.
-
-On a **remote host**, GitLab must be told the address browsers reach it on (its external URL) before the stack comes up.
 
 ## Verify Installation
 

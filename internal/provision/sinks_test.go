@@ -377,7 +377,7 @@ func TestSourcingARolledBackPrintStreamUnsetsEverything(t *testing.T) {
 // The failure a nil stream produces is otherwise the worst-timed one there
 // is: the run reaches the third-party app, mints a live credential, and only
 // then discovers it has nothing to print it to — leaving a token that exists
-// in GitLab and in no operator's hands.
+// at the app and in no operator's hands.
 func TestAPrintSinkWithNoStreamIsRefused(t *testing.T) {
 	t.Parallel()
 	sink, err := provision.NewPrintSink(nil)

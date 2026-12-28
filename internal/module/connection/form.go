@@ -49,6 +49,7 @@ func (c *Connection) Requirements(agent string, read Lookup) []setup.Requirement
 	}
 	wording := c.wording(agent, read)
 	checked := c.checked(agent)
+	tests := c.tested(agent, checked)
 	for i := range party.Settings {
 		s := &party.Settings[i]
 		if s.Run != nil {
@@ -114,7 +115,10 @@ func (c *Connection) Requirements(agent string, read Lookup) []setup.Requirement
 			}
 		}
 		r.Present, r.Resolved, r.Stored = held(s, answer, read)
-		testable(&r, checked)
+		testable(&r, checked, tests)
+		if party.Spent(s.Name) {
+			r.CheckNote = "It works once, so a test would use it up. Crewlet tries it when you save."
+		}
 		out = append(out, r)
 	}
 	return out
@@ -305,12 +309,16 @@ func (c *Connection) needs(check *module.Check) map[string]bool {
 	return needs
 }
 
-// tested is where the form has its Test, of the settings a check is made with:
-// beside the last secret, since a person has everything typed by then. A secret
-// a choice brings up is not always asked, so it has one only where every secret
-// is such, and then each choice's last does. A check made with no secret is
-// tested beside a setting by the same rule.
-func tested(checked []*module.Setting) []*module.Setting {
+// tested is where agent's form has its Test, or the company's, of the settings
+// checked that its check is made with: beside the last secret, since a person has
+// everything typed by then. A secret a choice brings up is not always asked, so it
+// has one only where every secret is such, and then each choice's last does. A
+// check made with no secret is tested beside a setting by the same rule, and one
+// that would use up a value nobody saved is tested nowhere.
+func (c *Connection) tested(agent string, checked []*module.Setting) []*module.Setting {
+	if party, _ := c.party(agent); c.Module.UsesUp(party.Check) {
+		return nil
+	}
 	of := slices.DeleteFunc(slices.Clone(checked), func(s *module.Setting) bool { return s.Kind != module.SettingSecret })
 	if len(of) == 0 {
 		of = checked
@@ -327,15 +335,18 @@ func tested(checked []*module.Setting) []*module.Setting {
 	return out
 }
 
-// testable puts the check's Test on r where it belongs there, with what else has
-// to be typed first, and says of another secret of the check what it is tested
-// with.
-func testable(r *setup.Requirement, checked []*module.Setting) {
+// testable puts the check's Test on r where tests has it, with what else has to be
+// typed first, and says of another secret of the check what it is tested with. A form
+// without a Test is tried by the pass after its save.
+func testable(r *setup.Requirement, checked, tests []*module.Setting) {
 	i := slices.IndexFunc(checked, func(s *module.Setting) bool { return s.Name == r.Field })
 	if i < 0 {
 		return
 	}
-	for _, on := range tested(checked) {
+	if len(tests) == 0 && r.Kind == setup.KindSecret {
+		r.CheckNote = "Crewlet tries it when you save."
+	}
+	for _, on := range tests {
 		if on.Only != nil && !reflect.DeepEqual(on.Only, checked[i].Only) {
 			continue
 		}
@@ -435,15 +446,15 @@ func (c *Connection) Proven(read Lookup) []string {
 	return out
 }
 
-// Ingress is who keeps those addresses current at the vendor: the module's program, which
-// registers the company's anew at every pass, or a person. Nobody but a person moves an
-// agent's, also where it came with the account.
+// Ingress is who keeps those addresses current at the vendor: the module's program, where
+// it sees to each of them at every pass, or a person. Nobody else moves one that a person
+// pasted, or that came with an agent's account and is registered by nobody since.
 func (c *Connection) Ingress() integration.Ingress {
 	hook := c.Module.Webhook
 	switch {
 	case hook == nil:
 		return integration.IngressNone
-	case hook.Has(module.AddressAgent), c.Module.Pasted(module.AddressCompany):
+	case slices.ContainsFunc(hook.Addresses, func(a module.Address) bool { return !hook.Registers(a) }):
 		return integration.IngressOperator
 	}
 	return integration.IngressEngine
@@ -513,8 +524,8 @@ type Kept struct {
 
 // Sealed is the name of every value the engine keeps for agent, or for the company
 // where none is named: what it made, and what its checks brought. They go with the
-// connection, unlike what the company pasted. One the vendor issues for an hour is
-// kept nowhere.
+// connection, unlike what the company pasted. What the vendor issues is none of them: it
+// is held in memory, or in the engine's own part of the store ([module.Space.Renewed]).
 func (c *Connection) Sealed(agent string) []string {
 	party, _ := c.party(agent)
 	var names []string

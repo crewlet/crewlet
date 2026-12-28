@@ -387,7 +387,7 @@ repo checkout, fetch it from
 ### What it can't do
 
 It writes config; it doesn't provision. Setting up the Slack workspace, the
-Atlassian site, the GitLab group, the API keys, and the
+Atlassian site, the GitHub organization, the API keys, and the
 harness your model runs through
 ([installed on the engine host](installation.md#a-harness)) is your job;
 [Choosing your stack](choosing-your-stack.md) lists what to create by hand for

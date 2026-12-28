@@ -29,6 +29,8 @@ const (
 	ReasonTries = "tries"
 	// ReasonUnfit is one that no server can take as it is written.
 	ReasonUnfit = "unfit"
+	// ReasonLeft is one to a colleague who has left the company since, or has another address.
+	ReasonLeft = "left"
 	// ReasonDomain is one from an address that the company has no longer.
 	ReasonDomain = "domain"
 	// ReasonGone is an address that does not exist.

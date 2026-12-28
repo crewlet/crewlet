@@ -157,10 +157,10 @@ func (s *slow) Rcpt(ctx context.Context, to mailtext.Address) smtptalk.Answer {
 }
 
 // acts has the engine hold a talk with a process that a case plays, from where an email has one
-// recipient. It is how that ended, and how long behind begins, which is called once both wait.
+// recipient. It is how long that took behind begins, which is called once both wait, and how it ended.
 //
 //fixedwait:bubble
-func acts(ctx context.Context, t *testing.T, door smtptalk.Door, plays func(*acted), begins func()) (error, time.Duration) {
+func acts(ctx context.Context, t *testing.T, door smtptalk.Door, plays func(*acted), begins func()) (time.Duration, error) {
 	t.Helper()
 	p := &acted{says: make(chan talking), hears: make(chan answering, smtptalk.MaxRecipients), over: make(chan struct{})}
 	c := &conversation{s: New(Options{}), door: door, ch: p}
@@ -178,7 +178,7 @@ func acts(ctx context.Context, t *testing.T, door smtptalk.Door, plays func(*act
 	<-p.over
 	took := time.Since(began)
 	<-left
-	return err, took
+	return took, err
 }
 
 // WHO IS TOLD TO END HAS SIX SECONDS FOR IT, whatever he asks meanwhile, or somebody who got in
@@ -202,7 +202,7 @@ func TestAGoodbyeHasAnEnd(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				ctx, stop := context.WithCancelCause(t.Context())
 				door := &slow{first: func(context.Context) { time.Sleep(c.ponders) }}
-				err, took := acts(ctx, t, door, func(p *acted) {
+				took, err := acts(ctx, t, door, func(p *acted) {
 					if say := <-p.hears; say.Answer != nil {
 						t.Errorf("it hears %+v, want that it is to end", say.Answer)
 					}
@@ -244,7 +244,7 @@ func TestATalkDoesNotGoOnForever(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				err, took := acts(t.Context(), t, &slow{first: func(ctx context.Context) { <-ctx.Done() }}, c.plays, func() {})
+				took, err := acts(t.Context(), t, &slow{first: func(ctx context.Context) { <-ctx.Done() }}, c.plays, func() {})
 				if want := smtptalk.MaxTalk + time.Minute; took != want {
 					t.Errorf("it takes %v, want %v", took, want)
 				}
@@ -277,7 +277,7 @@ func TestThatNobodyHeardItOutlivesTheTalk(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				ctx, stop := context.WithCancel(t.Context())
 				door := &late{porter: porter{unread: unread}}
-				err, _ := acts(ctx, t, door, func(p *acted) {
+				_, err := acts(ctx, t, door, func(p *acted) {
 					if unread {
 						stop()
 					}

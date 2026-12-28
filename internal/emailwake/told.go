@@ -52,6 +52,8 @@ var fates = map[email.State]fate{
 				return "a mail server took it and sent it back later, and gave no reason that Crewlet can read."
 			case WhyTried:
 				return "it was tried for days, and no mail server took it."
+			case WhyLeft:
+				return "it was for a colleague who has left the company since, or has another address."
 			case WhyUnfit:
 				return "Crewlet could not send it as it was written. That is no fault of theirs or yours."
 			}
@@ -63,6 +65,8 @@ var fates = map[email.State]fate{
 				return "nobody writes to this address again. If the work needs the email, look for the right address."
 			case WhySpam:
 				return "do not write the same again in other words, which makes it worse. If the work needs it, find another way."
+			case WhyLeft:
+				return "it is not sent again. If the work needs it, look for the colleague who needs it now, and write to them."
 			}
 			return "it is not sent again. If the work needs it, write a new one later, or find another way."
 		},

@@ -26,12 +26,13 @@ type emailPart struct {
 	port    emailPort    // its way out, at port 25 or by a relay, and its containers' (emailport.go, emailrelay.go)
 	backlog emailBacklog // what waits for its loop, as it was measured last (emailwaits.go)
 
-	// workers, tests, book, road and world stand in for the lists below, for the company's book
-	// ([Engine.EmailBook]), for the way straight to a receiver ([Engine.emailRoad]) and for who is
-	// outside, for a test of the engine.
+	// workers, tests, book, people, road and world stand in for the lists below, for the company's
+	// book ([Engine.EmailBook]) and its accounts ([Engine.emailPeople]), for the way straight to a
+	// receiver ([Engine.emailRoad]) and for who is outside, for a test of the engine.
 	workers []emailWorker
 	tests   []emailTest
 	book    allEmails
+	people  emailPeople
 	road    emailRoad
 	world   *emailWorld
 }
@@ -109,6 +110,7 @@ func (e *Engine) emailWorkers() []emailWorker {
 	workers := []emailWorker{
 		e.emailKeeper(),
 		e.emailLoopWorker(e.emailLanes),
+		e.emailWaiter(),
 	}
 	for _, t := range e.emailTests() {
 		workers = append(workers, e.emailAsker(t))

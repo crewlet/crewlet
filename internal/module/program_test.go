@@ -101,6 +101,53 @@ func TestWhatSendingAgainMayBring(t *testing.T) {
 	}
 }
 
+// TestWhatRegisteringMayBring holds that a program may keep what it learns as it registers an
+// address, with a secret that a request of its brings: the company's at its address, an agent's
+// at that agent's, whoever made the account, and nothing at one that a person has steps for.
+func TestWhatRegisteringMayBring(t *testing.T) {
+	const (
+		made     = "    hook: {label: Webhook secret, secret: true, make: token}\n"
+		brings   = "    number: {by: program}\n    fresh: {label: Token, secret: true, by: program}\n"
+		steps    = "  steps: [Add the address with this secret.]\n"
+		register = "  register: {by: program}\n"
+		both     = "[agent, company]"
+
+		none = ".by is brought by the program, and nothing it is asked keeps a "
+	)
+	but := func(whose string) string {
+		return register + "  steps: {" + whose + ": [Add the address with this secret.]}\n"
+	}
+	for _, c := range []struct{ address, how, company, agent, refused string }{
+		{"company", register, brings, "", ""},
+		{"agent", register, "", brings, ""},
+		{"company", register, "", brings, "agent.keeps.number" + none + "value of an agent's"},
+		{"agent", register, brings, "", "company.keeps.number" + none + "value of the company's"},
+		{"company", steps, brings, "", "company.keeps.fresh" + none + "secret of the company's"},
+		{"agent", steps, "", brings, "agent.keeps.fresh" + none + "secret of an agent's"},
+		{both, register, brings, brings, ""},
+		{both, but("company"), "", brings, ""},
+		{both, but("company"), brings, "", "company.keeps.number" + none + "value of the company's"},
+		{both, but("agent"), brings, "", ""},
+		{both, but("agent"), "", brings, "agent.keeps.number" + none + "value of an agent's"},
+	} {
+		secret := `"{` + c.address + `.hook}"`
+		if c.address == both {
+			secret = `{agent: "{agent.hook}", company: "{company.hook}"}`
+		}
+		_, err := Parse(meter(t,
+			"  check: {by: program}\n", "",
+			"  missed: {by: program, horizon: 72h, pace: 13s}\n", "",
+			register, "  address: "+c.address+"\n"+c.how,
+			"  session:\n    headers: {X-Session: \"{company.session}\"}\n", "",
+			"    org: {label: Organization, by: program}\n    session: {secret: true, by: program}\n    hook_secret: {secret: true, make: token}\n", made+c.company,
+			"\nagent:\n", "\nagent:\n  keeps:\n"+made+c.agent,
+			`"{company.hook_secret}"`, secret))
+		if (err == nil) != (c.refused == "") || err != nil && !strings.Contains(err.Error(), c.refused) {
+			t.Errorf("at %s's address, with\n%s\nthe company keeps %q and an agent %q: %v", c.address, c.how, c.company, c.agent, err)
+		}
+	}
+}
+
 // TestAWrongProgramIsRefusedWithItsLine names, for each rule about a program, one
 // file that breaks it.
 func TestAWrongProgramIsRefusedWithItsLine(t *testing.T) {
@@ -154,7 +201,6 @@ func TestAWrongProgramIsRefusedWithItsLine(t *testing.T) {
 		"a webhook of no program":  {[]string{program, ""}, "webhook.register is done by the module's program, and the file has none"},
 		"a webhook of nobody's":    {[]string{hook, "  register: {}\n"}, `webhook.register needs "by"`},
 		"a webhook with steps":     {[]string{hook, hook + "  steps: [Add the address.]\n"}, "webhook.register is the program's to do, so nobody has steps to follow"},
-		"a webhook for each agent": {[]string{hook, hook + "  address: agent\n"}, "webhook.register is for one address of the company's"},
 		"a mention's lost name":    {[]string{`as: "agent:{handle}"`, `as: "@{account}"`}, "webhook.events[0].for names an account, and nothing says which one is an agent's"},
 		"a mention's lost id":      {[]string{`as: "agent:{handle}"`, `as: "<@{id}>"`}, "webhook.events[0].for names an account, and nothing says which one is an agent's"},
 		"a log of no program":      {[]string{program, ""}, "webhook.missed is done by the module's program, and the file has none"},

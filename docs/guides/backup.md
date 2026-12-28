@@ -848,6 +848,11 @@ removal reaches](../concepts/identity-and-access.md#removing-somebody-erases-wha
   backup holds what the issuer is asked again with about each sign-in, and an
   issuer that sees one asked with twice may end it: take the block out of the
   copy's `crewlet.yaml`.
+- **Do not let a copy of a running company reach its apps.** The backup holds
+  what an MCP server's sign-in and [an app's token that works
+  once](../getting-started/configuration.md#connecting-an-installed-module) are
+  renewed with, and the first of the two companies to renew one ends the
+  other's: disconnect both in the copy before it has a network.
 
 ## Filesystem snapshots — the other online option
 
