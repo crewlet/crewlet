@@ -71,8 +71,8 @@ func TestAFollowWrittenAtAStaleRevisionDoesNotLand(t *testing.T) {
 		t.Fatal("a follow written at a revision that had already been replaced landed " +
 			"over the record it never read")
 	}
-	if reason, _, err := f.Following(ctx, "slack", "agent-swe", "C1", "t-4", at); err != nil || reason != "mention" {
-		t.Fatalf("after a lost race: reason=%q err=%v, want the peer's mention intact", reason, err)
+	if held, _, _, err := f.readFollow(ctx, key); err != nil || held.Reason != "mention" {
+		t.Fatalf("after a lost race: %+v, %v, want the peer's mention intact", held, err)
 	}
 
 	// A create loses the same way: a key that holds a value is not written
@@ -92,10 +92,9 @@ func TestAFollowWrittenAtAStaleRevisionDoesNotLand(t *testing.T) {
 	}
 }
 
-// A DAMAGED RECORD IS REPLACED, NOT A WALL. [FleetStore.Following] raises on a
-// record it cannot decode, which is right for a read; a follow is about to
-// write the key whole, and refusing there would leave the seat unable ever to
-// follow that thread again.
+// A DAMAGED RECORD IS REPLACED, NOT A WALL. A read of who follows skips a
+// record it cannot decode; a follow is about to write the key whole, and
+// refusing there would leave the seat unable ever to follow that thread again.
 func TestAFollowOverADamagedRecordReplacesIt(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -106,8 +105,8 @@ func TestAFollowOverADamagedRecordReplacesIt(t *testing.T) {
 	if _, err := f.follows.Put(ctx, key, []byte("not a follow")); err != nil {
 		t.Fatalf("plant the damaged record: %v", err)
 	}
-	if _, _, err := f.Following(ctx, "slack", "agent-swe", "C1", "t-6", at); err == nil {
-		t.Fatal("a damaged record read back without an error — the premise")
+	if held, err := f.Followers(ctx, "slack", "C1", "t-6", at); err != nil || len(held) != 0 {
+		t.Fatalf("Followers over a damaged record = %v, %v, want nobody — the premise", held, err)
 	}
 	var shown []bool
 	got, err := f.Follow(ctx, "slack", "agent-swe", "C1", "t-6", at, time.Time{},
@@ -121,8 +120,7 @@ func TestAFollowOverADamagedRecordReplacesIt(t *testing.T) {
 	if len(shown) != 1 || shown[0] {
 		t.Fatalf("the choice was shown following=%v over a damaged record, want once and false", shown)
 	}
-	if reason, following, err := f.Following(ctx, "slack", "agent-swe", "C1", "t-6", at); err != nil ||
-		!following || reason != "mention" {
-		t.Fatalf("Following = (%q, %v, %v), want the replacement", reason, following, err)
+	if held, err := f.Followers(ctx, "slack", "C1", "t-6", at); err != nil || held["agent-swe"] != "mention" {
+		t.Fatalf("Followers = %v, %v, want the replacement", held, err)
 	}
 }
