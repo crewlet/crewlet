@@ -14,11 +14,12 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'race ./internal/engine TestAnAnswerEndsTheQuestion 2'
-          - 'brksay z01 z02 z03 z04 z05'
-          - 'brksay z06'
-          - 'brksay z12 z13 z14'
-          - 'race ./internal/engine TestANodeWhoseStartsKeepFailingIsSilent|TestASilentNodeIsGoneOnceTheHostGraceIsOver|TestEveryRegisteredLogIsHeldToWhatWasRead 1'
+          - 'on 62d8530211 seeds 11000629 11000961 12000560 12000925 13000515 14000728 14000762 14000796 14001005 14001179'
+          - 'histc 11000629 11000961 12000560'
+          - 'histc 12000925 13000515 14000728'
+          - 'histc 14000762 14000796'
+          - 'histc 14001005 14001179'
+          - 'lint ./internal/engine/... ./internal/statelog/... ./cmd/crewlet/ ./internal/chatlet/... ./internal/estate/... ./internal/api/'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,7 +28,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 3a9cd13660a13b7c849f59af6808ee4d38424cad
+          ref: df62d14cd647f3f1a05217f9481132843fd6d40a
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
