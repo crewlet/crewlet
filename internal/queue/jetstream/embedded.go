@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -177,6 +178,8 @@ type embeddedServer struct {
 	steps *stepper
 	// said is what a start says of its store directory once that can't be written.
 	said storeSaid
+	// removed is whether the others took this member out of their group while it ran ([embeddedServer.takenOut]). Nil on a guest.
+	removed *atomic.Bool
 }
 
 // LeaseAccount is the local account a leaf's LEASE LINK binds: the second leaf
@@ -1034,7 +1037,8 @@ func startEmbedded(ctx context.Context, cfg Config) (*embeddedServer, error) {
 	// Before Start, or recovery and store failures log nowhere. Trace stays
 	// off (a line per protocol message); Debug is [Config.Debug], not the log
 	// level. The logger is also how a Fatalf ends the waits below ([Death]).
-	ns.SetLoggerV2(newNATSLogger(cfg.ServerName, death), cfg.Debug, false, false)
+	removed := &atomic.Bool{}
+	ns.SetLoggerV2(newNATSLogger(cfg.ServerName, death, removed), cfg.Debug, false, false)
 	// Read off the options before Start, which writes the ports it bound back
 	// into them from its goroutine. A death is judged against the listeners.
 	listeners := listenerSpecs{
@@ -1101,7 +1105,7 @@ func startEmbedded(ctx context.Context, cfg Config) (*embeddedServer, error) {
 	e := &embeddedServer{
 		ns: ns, started: started, death: death,
 		scratch: scratch, dirLock: dirLock, clustered: clustered, metaGroup: metaGroup, leaf: leaf,
-		auth: auth, tunnel: tun, pings: pings,
+		auth: auth, tunnel: tun, pings: pings, removed: removed,
 	}
 	if dirLock != nil {
 		e.storeDir = opts.StoreDir
@@ -1363,10 +1367,13 @@ func (e *embeddedServer) awaitClusterReady(ctx context.Context, js jetstream.Jet
 		e.wentOnWithout(ctx, routed, needs.placing, unled, err)
 		return true
 	}
-	// A list no longer written stays so until the process ends, and a member that has one
-	// answers the fleet's asks with "no leader": so the start ends. Looked at before ready,
-	// which doesn't tell.
+	// What ends the start, looked at on both sides of ready, which doesn't tell: A LIST NO
+	// LONGER WRITTEN stays so until the process ends, and a member that has one answers the
+	// fleet's asks with "no leader". ONE THAT WAS TAKEN OUT has heard of it once it is ready.
 	stopped := func() error {
+		if e.takenOut() {
+			return ErrTakenOut
+		}
 		if stop, is := stoppedwrites.ReadList(e.ns); is {
 			return storeUnwritable(e.said, errors.New(stop.Cause))
 		}
@@ -1378,7 +1385,7 @@ func (e *embeddedServer) awaitClusterReady(ctx context.Context, js jetstream.Jet
 			return err
 		}
 		if ready(false) {
-			return nil
+			return stopped()
 		}
 		select {
 		case <-ctx.Done():
@@ -1392,7 +1399,7 @@ func (e *embeddedServer) awaitClusterReady(ctx context.Context, js jetstream.Jet
 		return err
 	}
 	if ready(true) {
-		return nil
+		return stopped()
 	}
 	// Each condition named, for its own remedy: never current is a metadata
 	// group that could not form; too few peers is routing (a firewall, an

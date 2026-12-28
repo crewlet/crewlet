@@ -908,15 +908,9 @@ func openStream(ctx context.Context, b *config.Bootstrap, cfg jetstream.Config,
 		return out, q.Conn(), nil
 	}
 
-	server, err := jetstream.StartServer(ctx, cfg)
+	server, q, err := jetstream.Join(ctx, cfg, func(began *jetstream.Server) { began.OnPeerRefused(countRefusals(rec)) }, opts...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("engine: stream: %w", err)
-	}
-	server.OnPeerRefused(countRefusals(rec))
-	q, err := server.Client(ctx, opts...)
-	if err != nil {
-		server.Shutdown()
-		return nil, nil, fmt.Errorf("engine: stream client: %w", err)
 	}
 	q.OnFeedGap(countFeedGaps(rec))
 	q.OnFeedRestart(countFeedRestarts(rec))
