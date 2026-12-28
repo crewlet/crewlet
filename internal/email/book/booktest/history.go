@@ -337,10 +337,17 @@ func (h *history) dies(server int) {
 // letter has somebody write.
 func (h *history) letter(a, b int) *letter {
 	from := []email.Party{tom, tom, tom, eve, person("ada"), system("bills")}[a%6]
+	if from.Who.Program() && b%2 == 1 {
+		from = site("shop.example")
+	}
 	to := [][]string{{"maya"}, {"maya"}, {"maya"}, {"ben"}, {"maya", "ben"}}[a/6%5]
 	l := &letter{n: len(h.letters) + 1, arrival: h.mail(from, to...), heard: map[string]string{}, refused: map[string]uuid.UUID{},
 		word: []email.Word{email.WordFine, email.WordFine, email.WordFine, email.WordFine, email.WordSpam, email.WordAttack, ""}[b%7]}
 	l.arrival.Postmaster = b/7%6 == 5
+	if from.Who.Program() { // which has the address of one agent, and none of the others
+		to = to[:1]
+		l.arrival.To, l.arrival.Postmaster = privately(from, to[0]), false
+	}
 	if a/30%4 != 3 { // it goes on where something of his is
 		for _, m := range h.list(email.Filter{Address: from.Address}) {
 			if m.MessageID != "" && (!m.Out || h.sentRow(m.ID).copies > 0) {
@@ -526,7 +533,10 @@ func (h *history) work(server int, m email.Message) *job {
 	case m.Late:
 		return end(email.Outcome{State: email.StateClosed})
 	case m.State == email.StateAccepted, m.State == email.StateHanded:
-		return &job{id: m.ID, run: func(int) *job {
+		return &job{id: m.ID, run: func(choice int) *job {
+			if reason := map[int]string{1: book.ReasonTaken, 2: book.ReasonUnlisted}[choice%4]; reason != "" && m.Party.Who.Program() {
+				return h.closes(m, reason)
+			}
 			h.wake(m)
 			return end(email.Outcome{State: email.StateHanded})
 		}}
@@ -539,6 +549,18 @@ func (h *history) work(server int, m email.Message) *job {
 		h.send(wake{agent: m.Agent, about: fmt.Sprintf("%s %s %d", m.ID, m.State, m.Rewrites), thread: m.Thread})
 		return end(email.Outcome{State: m.State})
 	}}
+}
+
+// closes has a program's email wake nobody: the run that signed up there took it, or the company
+// took its writer off its list.
+func (h *history) closes(m email.Message, reason string) *job {
+	h.call(book.VerbEnd, m.ID)
+	isTaken := h.mine(h.book.End(h.Context(), m.ID, "", email.Outcome{State: email.StateClosed, Reason: reason}), "end")
+	h.tell("a %s is closed as %s: %v", kindOf(m), reason, isTaken)
+	if k := h.taken[m.ID]; isTaken && k != nil {
+		k.closed = true
+	}
+	return nil
 }
 
 // wake hands an email to its agent.

@@ -178,7 +178,7 @@ func (w *writing) saveAnswer(in, r Row) (email.Standing, error) {
 // answerable is whether an agent may answer in: it has it, it is not another's to answer,
 // and somebody reads the answer.
 func answerable(in Row) bool {
-	return !in.Out && in.Kind == email.KindMail && in.Party.Who != email.WhoSystem && in.Reason != ReasonCopy &&
+	return !in.Out && in.Kind == email.KindMail && !in.Party.Who.Program() && in.Reason != ReasonCopy &&
 		slices.Contains([]email.State{email.StateAccepted, email.StateHanded, email.StateAnswered, email.StateClosed}, in.State)
 }
 
@@ -198,8 +198,8 @@ func (w *writing) unasked() (email.Standing, error) {
 	case w.d.Thread != uuid.Nil:
 		return email.Standing{}, errors.New("book: a draft that answers nobody begins a thread, and is in none yet")
 	}
-	if to.Who == email.WhoSystem {
-		return refused(ReasonNotYours) // nobody reads what a system is sent
+	if to.Who.Program() {
+		return refused(ReasonNotYours) // nobody reads what a system or a site is sent
 	}
 	for _, address := range []string{to.Address.Key(), untagged(to.Address)} {
 		if why, err := w.v.Blocked(w.key(ColumnAddress, address)); err != nil || why != "" {

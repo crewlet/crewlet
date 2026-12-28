@@ -40,6 +40,12 @@ func TestAThousandLinesADayAreEnough(t *testing.T) {
 			t.Errorf("behind a thousand lines another %q one is kept", want)
 		}
 	}
+	// Of a system's nothing is lost: nobody is told of one that no line is kept of, so it is not
+	// taken, and its sender brings it again.
+	if s := w.take(ruled(w.private(system("bills"), "maya"), "macros")); s.State != "" || s.Room.May != email.MayLater ||
+		s.Room.Limit != book.LimitLines || !s.Room.Until.After(w.time()) { //fixedwait:stated the clock of the book, which the test sets
+		t.Errorf("behind a thousand lines one that a system sent is %s", words(s))
+	}
 	// Nor beside one that a model was asked about.
 	if s := w.take(ruled(again(known), "macros")); s.State != email.StateRefused {
 		t.Errorf("a rule can't refuse what was asked about: %s", words(s))

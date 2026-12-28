@@ -619,6 +619,9 @@ func (d *decision) endWake(r *Row, o email.Outcome) error {
 	switch {
 	case o.State == email.StateClosed && (d.l.late(*r) || d.l.undated(*r)):
 		return d.dayOver(*r)
+	case o.State == email.StateClosed && !r.Holds() && (o.Reason == ReasonTaken || o.Reason == ReasonUnlisted):
+		r.Due, r.Reason = time.Time{}, o.Reason
+		return d.step(r, email.StateClosed)
 	case o.State == email.StateClosed:
 		return email.ErrLost // an answer may still come
 	case o.State != email.StateHanded:

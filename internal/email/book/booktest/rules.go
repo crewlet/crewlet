@@ -35,8 +35,12 @@ func (h *history) watch() {
 				sentence = m
 				h.went[h.today()]++
 			}
+			most := working[m.State]
+			if m.State == email.StateAccepted && m.Party.Who == email.WhoSite {
+				most = book.TakenWithin // for the run that signed up there
+			}
 			//fixedwait:stated the clock of the book, which the history sets
-			if m.Due.After(h.time().Add(working[m.State])) && h.verb != book.VerbDelete { // of an agent that has gone
+			if m.Due.After(h.time().Add(most)) && h.verb != book.VerbDelete { // of an agent that has gone
 				h.breaks("a %s that is %s now is only due at %s", kindOf(m), m.State, m.Due)
 			}
 		}
@@ -45,7 +49,7 @@ func (h *history) watch() {
 		switch {
 		case isWorking && m.Due.IsZero():
 			h.breaks("a %s that is %s is never due", kindOf(m), m.State)
-		case (waits && m.Party.Who != email.WhoSystem) != !m.AnswerBy.IsZero():
+		case (waits && !m.Party.Who.Program()) != !m.AnswerBy.IsZero():
 			h.breaks("a %s that is %s holds a place, or has none and should: %s", kindOf(m), m.State, m.AnswerBy)
 		}
 		if m.Thread != uuid.Nil && !m.Party.Address.IsZero() { // or it was not taken
@@ -279,7 +283,7 @@ func (h *history) atRest() {
 		_, removed := h.removed[k.agent]
 		switch ours := h.ours[k.word]; {
 		case k.gone, k.closed:
-		case k.letter.arrival.Writer.Who == email.WhoSystem:
+		case k.letter.arrival.Writer.Who.Program():
 			if !k.woken && !removed && h.there(id) {
 				h.breaks("email %d was taken, and its agent never got it", k.letter.n)
 			}
