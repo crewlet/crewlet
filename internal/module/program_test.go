@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/atlas"
 )
@@ -40,6 +41,12 @@ func TestADefinitionSaysWhatItsProgramDoes(t *testing.T) {
 	if d.Webhook == nil || d.Webhook.Register != ByProgram {
 		t.Errorf("the webhook is %+v", d.Webhook)
 	}
+	if m := d.Webhook.Missed; m == nil || *m != (Missed{Horizon: 72 * time.Hour, Pace: 13 * time.Second}) {
+		t.Errorf("what the vendor keeps is %+v", m)
+	}
+	if m := mustParse(t, meter(t, ", pace: 13s}", "}")).Webhook.Missed; m == nil || m.Pace != time.Second {
+		t.Errorf("a file that names no pace has %+v", m)
+	}
 	// What registers the webhook brings the company's values too, its number at the vendor.
 	alone := mustParse(t, meter(t, "  check: {by: program}\n", ""))
 	if _, org := alone.Find("company.org"); alone.Company.Check != nil || org == nil || org.By != ByProgram {
@@ -56,8 +63,41 @@ func TestADefinitionSaysWhatItsProgramDoes(t *testing.T) {
 	if d.Program.AsAgents || !mustParse(t, meter(t, "  protocol: 1\n", "  protocol: 1\n  looks_as: agents\n")).Program.AsAgents {
 		t.Error("a program looks as the agents where the file does not say so, or not where it does")
 	}
-	if d := mustParse(t, tracker(t)); d.Program != nil || d.Webhook.Register != "" {
-		t.Errorf("a file without a program has %+v, and %q registers its webhook", d.Program, d.Webhook.Register)
+	if d := mustParse(t, tracker(t)); d.Program != nil || d.Webhook.Register != "" || d.Webhook.Missed != nil {
+		t.Errorf("a file without a program has %+v, and %q registers its webhook, whose vendor keeps %+v",
+			d.Program, d.Webhook.Register, d.Webhook.Missed)
+	}
+}
+
+// TestWhatSendingAgainMayBring holds that a program may keep what it learns as it has an
+// event sent again, a secret never: the company's where the event was for its address, and an
+// agent's where it was for that agent's.
+func TestWhatSendingAgainMayBring(t *testing.T) {
+	const (
+		made  = "    hook: {label: Webhook secret, secret: true, make: token}\n"
+		woken = "    woken: {by: program}\n"
+		token = "    fresh: {label: Token, secret: true, by: program}\n"
+
+		none = ".by is brought by the program, and nothing it is asked keeps a "
+	)
+	for _, c := range []struct{ address, company, agent, refused string }{
+		{"company", woken, "", ""},
+		{"agent", "", woken, ""},
+		{"company", "", woken, "agent.keeps.woken" + none + "value of an agent's"},
+		{"agent", woken, "", "company.keeps.woken" + none + "value of the company's"},
+		{"company", token, "", "company.keeps.fresh" + none + "secret of the company's"},
+		{"agent", "", token, "agent.keeps.fresh" + none + "secret of an agent's"},
+	} {
+		_, err := Parse(meter(t,
+			"  check: {by: program}\n", "",
+			"  register: {by: program}\n", "  address: "+c.address+"\n  steps: [Add the address with this secret.]\n",
+			"  session:\n    headers: {X-Session: \"{company.session}\"}\n", "",
+			"    org: {label: Organization, by: program}\n    session: {secret: true, by: program}\n    hook_secret: {secret: true, make: token}\n", made+c.company,
+			"\nagent:\n", "\nagent:\n  keeps:\n"+made+c.agent,
+			"{company.hook_secret}", "{"+c.address+".hook}"))
+		if (err == nil) != (c.refused == "") || err != nil && !strings.Contains(err.Error(), c.refused) {
+			t.Errorf("at %s's address the company keeps %q and an agent %q: %v", c.address, c.company, c.agent, err)
+		}
 	}
 }
 
@@ -72,6 +112,7 @@ func TestAWrongProgramIsRefusedWithItsLine(t *testing.T) {
 		fields  = "    fields: [state, used]\n"
 		request = "    post: https://api.meter.example.com/v1/limit\n    json: {most: \"{args.most}\"}\n"
 		hook    = "  register: {by: program}\n"
+		missed  = "  missed: {by: program, horizon: 72h, pace: 13s}\n"
 
 		looks     = "  protocol: 1\n  looks_as: agents\n"
 		token     = "    token: {kind: secret, label: Token}\n"
@@ -114,8 +155,16 @@ func TestAWrongProgramIsRefusedWithItsLine(t *testing.T) {
 		"a webhook of nobody's":    {[]string{hook, "  register: {}\n"}, `webhook.register needs "by"`},
 		"a webhook with steps":     {[]string{hook, hook + "  steps: [Add the address.]\n"}, "webhook.register is the program's to do, so nobody has steps to follow"},
 		"a webhook for each agent": {[]string{hook, hook + "  address: agent\n"}, "webhook.register is for one address of the company's"},
-		"a program without a task": {[]string{usage, "    get: https://api.meter.example.com/v1/usage\n", limit, request, check, "", reading, "", hook, ""}, "program is asked nothing"},
-		"a value nobody may keep":  {[]string{check, "", hook, ""}, "company.keeps.org.by is brought by the program, and nothing it is asked keeps a value of the company's"},
+		"a mention's lost name":    {[]string{`as: "agent:{handle}"`, `as: "@{account}"`}, "webhook.events[0].for names an account, and nothing says which one is an agent's"},
+		"a mention's lost id":      {[]string{`as: "agent:{handle}"`, `as: "<@{id}>"`}, "webhook.events[0].for names an account, and nothing says which one is an agent's"},
+		"a log of no program":      {[]string{program, ""}, "webhook.missed is done by the module's program, and the file has none"},
+		"a log of nobody's":        {[]string{missed, "  missed: {horizon: 72h}\n"}, `webhook.missed needs "by"`},
+		"a log of any length":      {[]string{missed, "  missed: {by: program}\n"}, `webhook.missed needs "horizon"`},
+		"a log by the day":         {[]string{"horizon: 72h", "horizon: 3d"}, "webhook.missed.horizon must be a length of time such as"},
+		"a log longer than ours":   {[]string{"horizon: 72h", "horizon: 169h"}, "webhook.missed.horizon must be between 1h0m0s and 168h0m0s"},
+		"a pace of nobody's":       {[]string{"pace: 13s", "pace: 2m"}, "webhook.missed.pace must be between 1s and 1m0s"},
+		"a program without a task": {[]string{usage, "    get: https://api.meter.example.com/v1/usage\n", limit, request, check, "", reading, "", hook, "", missed, ""}, "program is asked nothing"},
+		"a value nobody may keep":  {[]string{check, "", hook, "", missed, ""}, "company.keeps.org.by is brought by the program, and nothing it is asked keeps a value of the company's"},
 		"an agent's in a check":    {[]string{"\nagent:\n", "\nagent:\n  keeps:\n    id: {by: program}\n"}, "agent.keeps.id.by is brought by the program, and nothing it is asked keeps a value of an agent's"},
 		"a check with a request":   {[]string{"check: {by: program}", "check: {by: program, get: https://api.meter.example.com/v1/me}"}, "company.check is the program's"},
 		"a check that keeps":       {[]string{"check: {by: program}", "check: {by: program, keeps: {org: id}}"}, "company.check is the program's"},
@@ -368,6 +417,9 @@ func TestAModuleTellsOfItsOwnAlone(t *testing.T) {
 	}{
 		{atlas.KindMonitor, "meter/alert/17", true, "17"},
 		{atlas.KindBucket, "meter/logs", true, "logs"},
+		{atlas.KindBucket, "s3/logs", true, "s3/logs"},
+		{atlas.KindBucket, "crewlet/objects", false, ""},
+		{atlas.KindQueue, "s3/logs", false, ""},
 		{atlas.KindAccount, "meter/acme", true, "acme"},
 		{atlas.KindDatastore, "meter/db/eu/main", true, "eu/main"},
 		{atlas.KindMonitor, "datadog/monitor/17", false, ""},

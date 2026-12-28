@@ -34,12 +34,13 @@ import (
 // classify `task_description` or `provider_key` as status and it goes red too.
 func TestEveryExecutorRowKeyIsClassified(t *testing.T) {
 	t.Parallel()
-	// A RUN THAT ASKED WITH A CHOICE, about a call it holds, from a job with a
-	// browser, because `decision`, `held_call`, `held_arguments` and `browser`
-	// are the keys the row leaves out rather than sends empty (absent, never
-	// null).
-	row := runRow(sandbox.PendingRun{Decision: &decision.Decision{}, HeldCall: &sandbox.HeldCall{},
-		Launch: sandbox.LaunchRecord{Browser: &types.ExecutorBrowser{State: browser.EnsureReady}}},
+	// A RUN THAT ASKED IN EVERY SHAPE AT ONCE, which none does, from a job with a
+	// browser, because `decision`, `questions`, `held_call`, `held_arguments` and
+	// `browser` are the keys the row leaves out rather than sends empty (absent,
+	// never null).
+	row := runRow(sandbox.PendingRun{Decision: &decision.Decision{}, Questions: []decision.Question{{}},
+		HeldCall: &sandbox.HeldCall{},
+		Launch:   sandbox.LaunchRecord{Browser: &types.ExecutorBrowser{State: browser.EnsureReady}}},
 		sandbox.BridgeLog{}, runOpened{})
 	for key := range row {
 		shown, ok := runKeys[key]
@@ -62,6 +63,7 @@ func TestEveryExecutorRowKeyIsClassified(t *testing.T) {
 		"reply":            runBody,
 		"bridge_calls":     runBody,
 		"question":         runQuestion,
+		"questions":        runQuestion,
 		"held_call":        runQuestion,
 		"held_arguments":   runBody,
 		"work_item":        runTracker,
@@ -82,7 +84,7 @@ func TestEveryExecutorRowKeyIsClassified(t *testing.T) {
 func TestAMaskedRunCarriesOnlyItsStatus(t *testing.T) {
 	t.Parallel()
 	run := sandbox.PendingRun{TurnID: "t1", AgentHandle: "swe",
-		AudienceHandles: []string{"ana"}, Decision: &decision.Decision{},
+		AudienceHandles: []string{"ana"}, Decision: &decision.Decision{}, Questions: []decision.Question{{}},
 		HeldCall: &sandbox.HeldCall{ID: "held-1", Server: "tracker", Tool: "tr_close_issue"},
 		Launch:   sandbox.LaunchRecord{Browser: &types.ExecutorBrowser{State: browser.EnsureWithheld}}}
 	status := serialiseRun(run, sandbox.BridgeLog{}, livestate.Reach{}, runOpened{}, runanswer.Waiting{})

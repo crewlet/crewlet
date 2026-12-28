@@ -61,7 +61,7 @@ answers:
                 offered: true
                 holds: own
                 status: none
-                guide: {back: {kind: file, accept: .p8}}
+                guide: {back: {kind: token}}
 question: where do I make the key?
 script:
   - call: open_outside

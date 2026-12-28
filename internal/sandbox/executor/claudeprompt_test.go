@@ -3,10 +3,12 @@ package executor_test
 import (
 	"encoding/json"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 )
@@ -69,7 +71,7 @@ func TestWhatClaudeCodeAsksIsReadAsMeasured(t *testing.T) {
 		{sandbox.PromptStep, "Bash", "run", "rm -rf ~", "", "toolu_1_1_0"},
 		{sandbox.PromptStep, "mcp__crewlet__own_tool", "", "", "", "toolu_1_1_0"},
 		{sandbox.PromptStep, "Skill", "use the skill", "mine", "", "toolu_1_1_0"},
-		{sandbox.PromptStep, "AskUserQuestion", "", "", "", "toolu_1_1_0"},
+		{sandbox.PromptQuestions, "AskUserQuestion", "", "", "", "toolu_1_1_0"},
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("the prompts are read as\n%+v\nwant\n%+v", got, want)
@@ -79,6 +81,75 @@ func TestWhatClaudeCodeAsksIsReadAsMeasured(t *testing.T) {
 	}
 	if distinct := slices.Compact(slices.Sorted(slices.Values(steps))); len(distinct) != len(steps)-1 {
 		t.Errorf("%d steps of %d are told apart", len(distinct), len(steps)-1)
+	}
+}
+
+// WHAT CLAUDE CODE'S AGENT ASKS A PERSON IS READ AS IT WAS MEASURED (testdata): every
+// question with its options, by their places since the harness gives none an id, which may
+// have several of them, and the option its agent recommends, said at the end of its label
+// and taken off it.
+//
+// Mutation: leave the mark on the label, read every question as taking one option, or drop
+// one, and this is red.
+func TestWhatClaudeCodesAgentAsksIsReadAsMeasured(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile("testdata/claude/2.1.358/prompts/handed.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []decision.Question
+	for line := range strings.Lines(string(raw)) {
+		got = append(got, readPrompt(t, line).Questions...)
+	}
+	want := []decision.Question{
+		{ID: "1", Header: "Database", Question: "Which database should the service use?", Recommended: []string{"1"},
+			Options: []decision.Option{{ID: "1", Label: "Postgres", Detail: "What the other services use"},
+				{ID: "2", Label: "SQLite", Detail: "No server to run"}}},
+		{ID: "2", Header: "Checks", Question: "Which checks should run on each push?", Multiple: true,
+			Options: []decision.Option{{ID: "1", Label: "Lint", Detail: "Style only"},
+				{ID: "2", Label: "Tests", Detail: "The whole suite"}, {ID: "3", Label: "Scan", Detail: "Known holes"}}},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("the questions are read as\n%+v\nwant\n%+v", got, want)
+	}
+}
+
+// WHAT AN AGENT RECOMMENDS AND SHOWS IS READ OFF ITS OPTIONS: a mark however it is
+// written, none where one of a kind is recommended twice, and each preview by the option
+// it is of. A mark alone is a label, or the option would have none.
+//
+// Mutation: match the mark's case, keep two recommendations for one answer, or read a
+// preview as the option after it, and this is red.
+func TestWhatAnAgentRecommendsAndShowsIsReadOffItsOptions(t *testing.T) {
+	t.Parallel()
+	ask := func(questions string) sandbox.PromptAsked {
+		return readPrompt(t, `{"tool_name":"AskUserQuestion","input":{"questions":[`+questions+`]},"tool_use_id":"t"}`)
+	}
+	asked := ask(`{"question":" Which? ","header":"A","multiSelect":true,"options":[{"label":"One (recommended)"},` +
+		`{"label":"Two","preview":"two.txt"},{"label":"Three  (Recommended) ","description":" last "}]},` +
+		`{"question":"And?","header":"B","multiSelect":false,"options":[{"label":"One (Recommended)"},` +
+		`{"label":"(Recommended)","preview":"  "}]}`)
+	labels := func(q decision.Question) (all []string) {
+		for _, o := range q.Options {
+			all = append(all, o.Label)
+		}
+		return all
+	}
+	first, second := asked.Questions[0], asked.Questions[1]
+	if first.Question != "Which?" || !slices.Equal(labels(first), []string{"One", "Two", "Three"}) ||
+		!slices.Equal(first.Recommended, []string{"1", "3"}) || first.Options[2].Detail != "last" {
+		t.Errorf("the first question is read as %+v", first)
+	}
+	if !slices.Equal(labels(second), []string{"One", "(Recommended)"}) || !slices.Equal(second.Recommended, []string{"1"}) {
+		t.Errorf("the second question is read as %+v", second)
+	}
+	if want := []sandbox.OptionPreview{{Question: 0, Option: 1, Shows: "two.txt"}}; !slices.Equal(asked.Previews, want) {
+		t.Errorf("beside its options it shows %+v, want %+v", asked.Previews, want)
+	}
+	twice := ask(`{"question":"Which?","header":"A","multiSelect":false,"options":[{"label":"One (Recommended)"},` +
+		`{"label":"Two (Recommended)"}]}`)
+	if r := twice.Questions[0].Recommended; r != nil {
+		t.Errorf("two options recommended for one answer are read as %q, want none", r)
 	}
 }
 
@@ -159,6 +230,8 @@ func TestAPromptClaudeCodeDidNotWriteIsNoStep(t *testing.T) {
 	for name, args := range map[string]string{
 		"no JSON": `{`, "no tool": `{"input":{"command":"ls"}}`, "no input": `{"tool_name":"Bash"}`,
 		"an input of no fields": `{"tool_name":"Bash","input":"ls"}`, "nothing": ``,
+		"no question":           `{"tool_name":"AskUserQuestion","input":{"questions":[]}}`,
+		"questions of no shape": `{"tool_name":"AskUserQuestion","input":{"questions":"Which?"}}`,
 	} {
 		if asked, err := claudePrompts(t).Read(json.RawMessage(args)); err == nil {
 			t.Errorf("%s was read as %+v", name, asked)
@@ -168,11 +241,10 @@ func TestAPromptClaudeCodeDidNotWriteIsNoStep(t *testing.T) {
 
 // A RUN HANDS ITS PROMPTS TO THE BRIDGE ONLY WHERE IT IS WIRED FOR THEM, for the harness
 // ends at its first step where the server it is given lists no such tool. ITS QUESTION
-// TOOL, which the flag alone has offered, is then refused beside what else is: a run asks
-// with `ask_and_wait`. EVERY PERMISSION STAYS BYPASSED, wired or not.
+// TOOL, which the flag alone has offered, is never refused it: what it asks reaches a
+// person too. EVERY PERMISSION STAYS BYPASSED, wired or not.
 //
-// Mutation: pass the flag to every run, or leave the question tool offered, and this is
-// red.
+// Mutation: pass the flag to every run, or refuse the question tool, and this is red.
 func TestAClaudeRunHandsItsPromptsWhereItIsWired(t *testing.T) {
 	t.Parallel()
 	bridge := map[string]sandbox.MCPServer{"crewlet": {Name: "crewlet", Transport: sandbox.TransportHTTP,
@@ -183,10 +255,10 @@ func TestAClaudeRunHandsItsPromptsWhereItIsWired(t *testing.T) {
 		refused []string
 	}{
 		"wired": {sandbox.RunRequest{Brief: "x", MCPServers: bridge, Prompts: promptWiring},
-			[]string{"mcp__crewlet__permission_prompt"}, []string{"Workflow", "AskUserQuestion"}},
+			[]string{"mcp__crewlet__permission_prompt"}, []string{"Workflow"}},
 		"wired, its workflows on": {sandbox.RunRequest{Brief: "x", MCPServers: bridge, Prompts: promptWiring,
 			Workflows: true, Limits: sandbox.Limits{MaxTurns: 5}},
-			[]string{"mcp__crewlet__permission_prompt"}, []string{"AskUserQuestion"}},
+			[]string{"mcp__crewlet__permission_prompt"}, nil},
 		"no wiring": {sandbox.RunRequest{Brief: "x", MCPServers: bridge}, nil, []string{"Workflow"}},
 		"no server": {sandbox.RunRequest{Brief: "x", Prompts: promptWiring}, nil, []string{"Workflow"}},
 	} {

@@ -1908,10 +1908,7 @@ integrations:
     webhook_secret: "${CONFLUENCE_WEBHOOK_SECRET}"  # Data Center only — HMAC-SHA256 secret
 
   slack:                                 # per-seat apps live on each role
-    typing_status: always                # working indicator: always (default) | addressed
-    status_phrases:                      # optional — replaces the built-in wording, per phase
-      execute: ["is nimbusing...", "is thinking very hard..."]
-      review:  ["is re-nimbusing...", "is double-checking..."]
+    app_config_token: "${SLACK_APP_CONFIG_TOKEN}"  # optional: the engine creates and keeps every agent's app with it
 
   github:
     enabled: true
@@ -1940,7 +1937,7 @@ integrations:
 - **`atlassian`**: the Atlassian organization one service account per agent seat is created in, and which Atlassian the company runs. `deployment` is `cloud` or `data_center` (the dashboard form opens on `cloud`); a value here also decides the deployment of a `jira` or `confluence` `url` whose host is not Atlassian's own, which is how an Atlassian Isolated Cloud site on its own base domain is configured. `org_id` and `api_key` (an **unscoped** organization API key) are Cloud only. See [Jira](../integrations/jira.md#configuration).
 - **`jira`**: the Atlassian tracker. Give `url` **or** `cloud_id`, never both; `crewlet validate` refuses the ambiguity. `token` is the org read account (an issue's watchers are the one routing input a webhook never carries). `email` switches authentication to Cloud's Basic scheme. `site_url` is the human base for links when the instance is named by a cloud id, and names the Cloud whose gateway that id is read through (Government Cloud's for a `…atlassian-us-gov-mod.net` site). The deployment `url` names is derived from its host and, for a non-Atlassian host, from `atlassian.deployment`. `webhook_secret` is **required for Data Center**; on Cloud it signs the admin webhook the engine registers and is not required, since a company on the Forge relay has no HMAC in its path. Each seat's own credential lives in `mcp_env.atlassian` (or `mcp_env.jira`), and the engine resolves its account id from it. See [Jira](../integrations/jira.md).
 - **`confluence`**: the knowledge base, and the **query-time search** behind the `search_knowledge` tool. Same address rule as `jira`: `url` **or** `cloud_id`. `token` is the org read account a seat with no Confluence credential searches under; a seat WITH one searches as itself and Confluence enforces its page permissions. `webhook_secret` is required for Data Center and unused on Cloud. The knowledge backend is **single-homed**: the engine wires exactly one `knowledge.Searcher`, so an answer never depends on which one was asked. Scope reads with `knowledge.scope`; publish with [`crewlet confluence import`](../reference/cli.md#crewlet-confluence-import). See [Confluence](../integrations/confluence.md).
-- **`slack`**: the hosted chat backend. The org-level block carries **no credentials**: each agent has its OWN Slack app, so the token and signing secret live on each role's `integrations.slack`, and this block holds only working-indicator settings. **`typing_status`** is `always` (default) or `addressed`; there is no `off`. Slack's indicator renders text, so `always` costs least here and `status_phrases` is worth having. Inbound events arrive per seat at `/webhooks/slack/{handle}`, verified against that seat's own signing secret. With `app_config_token` (a whole `${VAR}`, entered on the connect form), the engine creates and keeps every agent's app itself. See [Slack Integration](../integrations/slack.md).
+- **`slack`**: the hosted chat backend. The org-level block carries **no credentials**: each agent has its OWN Slack app, so the token and signing secret live on each role's `integrations.slack`, and declaring this block, even as `slack: {}`, is what connects Slack. When an agent shows that it is working, and in what words, is [the chat's setting](#the-working-indicator), the same on Slack as on Chatlet. Inbound events arrive per seat at `/webhooks/slack/{handle}`, verified against that seat's own signing secret. With `app_config_token` (a whole `${VAR}`, entered on the connect form), the engine creates and keeps every agent's app itself. See [Slack Integration](../integrations/slack.md).
 - **`github`**: the hosted code host. `url` is **optional**: unset for github.com (whose API is on a different host), or name an Enterprise Server; the REST base is derived either way. `webhook_secret` is **required** when enabled and takes any string (GitHub signs with it verbatim). The optional `token` is a read credential for **participant fan-out** (a payload carries author, assignees and requested reviewers but not who commented or reviewed), and is what `crewlet github provision` registers webhooks with. Each seat's app token is issued by the engine at use, under a name only that seat resolves ([One GitHub App per agent](../integrations/github.md#one-github-app-per-agent)), and the engine resolves its login with it; a human seat is reached by `contact.github_login`. The `provisioning:` sub-block is read by [`crewlet github provision`](../reference/cli.md#crewlet-github-provision) **and** the engine's reconcile loop, which registers and heals the hooks it names: `org_webhook: auto` takes one organization-level hook where the credential may (covering later repositories) and falls back to one per repository where it may not. A company may run GitHub and GitLab together. See [GitHub Integration](../integrations/github.md).
 - **`check_interval_seconds`**: how often a **converged** integration is read back, hence how long access revoked by hand at a vendor goes unnoticed; it is the only thing that finds a revoked credential. Unset takes **600**; the floor is **60**, and a shorter value is refused naming the field, not clamped. Zero means unset, never "off". A converged pass costs one vendor read per seat and per project, per surface, per interval, so a small company can afford `60` and a large one should lengthen it. See [Integration Reconcile](../concepts/integration-reconcile.md#the-cadence-follows-who-has-to-act).
 - **`gitlab`**: webhook config and boot-time identity resolution. `url` and `signing_secret` are both **required** when enabled. Inbound webhooks are verified only by the GitLab 19.1+ signing-token HMAC; the plain `X-Gitlab-Token` scheme and self-managed < 19.1 are unsupported. The optional `token` (a PAT with the `read_api` scope, which you supply; nothing provisions it) enables **participants-based routing**: comments and state changes reach everyone participating in the issue/MR, not just assignees and mentioned users. `webhook_name` (default `crewlet`) names the hooks this deployment owns, so a change of public base re-points them instead of leaving orphans; give two deployments watching one instance two names. The GitLab MCP server is a `shared: false` [`mcp_servers`](#mcp-servers) entry, by default the official `glab mcp serve` (stdio, spawned per role, no separate server). Its own `env` sets `GLAB_CHECK_UPDATE`, `GLAB_SHOW_WHATS_NEW` and `GLAB_SEND_TELEMETRY` to `"false"` so glab's own output never lands in a tool result and no call sends the instance a usage event; a variable set only in the engine host's environment does not reach it, since a stdio server gets an allowlist of that environment plus what its configuration declares (see [MCP tool server](../integrations/gitlab.md#mcp-tool-server)). Each agent's service-account token is minted and sealed by the engine where it provisions GitLab, bound to the tool by the server's `seat_credentials`; elsewhere the seat's `mcp_env.gitlab` names the token as an exclusive `${VAR}`. The `provisioning:` sub-block is read by `crewlet gitlab provision` **and** the reconcile loop; `mode` (`group` by default, or `instance` on self-managed) says where a service account is owned, hence which route creates it, mints its tokens and deletes it. The CLI's `-mode` overrides it for one run. See [GitLab Integration](../integrations/gitlab.md).
@@ -1990,6 +1987,7 @@ What a module's file can't say, a program in its package can do, such as a tool 
 - **It can set up the app's webhook**, so that nobody pastes an address or a secret there. It is kept in line with your public address, and taken away when you disconnect.
 - **It can send a person to the app and back**, such as to create an app there or approve one, at an address of the module's hosts or of its vendor's pages. You are told of each before you install it, and it happens [when somebody presses the button](#connecting-an-installed-module).
 - **It can say what is at its vendor**: what goes on the [atlas](../concepts/atlas.md#what-a-modules-program-reads), and what a plan or a watch [checks](../concepts/checks.md#an-installed-modules-checks). For these it can only read, with the company's credentials or, where its file says so, with the accounts of the agents that are on there.
+- **It can read a thread** of [the company's chat](#a-chat-from-a-module), as the agent that was woken in it.
 - **One that can't run refuses the install** at `modules.<name>`, saying why, and nothing changes.
 - **One that fails is said where it was asked**: on the connection's row in **Settings → Integrations**, in the form's **Test**, or to the agent whose tool it answers. The node's log says it too (`module_program_failed`), and at debug what the program wrote.
 - **A node keeps memory for them** from its next start on ([Modules' programs](../reference/memory.md#every-line)). Until then, and on a node too small for that, they run in what its boxes leave (`node_program_memory_unreserved`).
@@ -2048,6 +2046,36 @@ roles:
 - **Its events arrive at `/webhooks/<connection>`**, at `/webhooks/<connection>/<agent>` for a module whose agents have addresses of their own, or at both, and wake [whom the module's file says](../concepts/event-system.md#a-modules-event-wakes-agents). A connection taken out of the settings takes none from then on: its address answers `404` until you remove it at the app.
 - **Its tools are the agents' that are on**, each named `<connection>_<tool>`: see [A connected module's tools](../guides/tools-and-mcp.md#a-connected-modules-tools). So are those of [the app's own MCP servers](../guides/tools-and-mcp.md#an-apps-own-mcp-servers), where the module names some.
 - **A name under `integrations`** that is neither an integration of the engine's own nor an installed module's is refused. A second connection to one module takes a name of its own and says which `module` it is. No connection is called `google` or `store`, which are pages of the dashboard already, nor `access_review`, `alarms`, `artifact`, `atlas_drift`, `chat`, `code`, `email`, `native`, `page` or `work`, which the engine calls things of its own.
+
+### Connecting a module's products
+
+Some vendors have several products behind one sign-in. One module then holds them all, and you connect each product you use by itself. First connect the module: that connection is the **base**, and holds what its products share. A product then asks only for what is its own. In the dashboard, press **Connect** beside a product on the base's **Products** tab. The company's settings hold the same:
+
+```yaml
+modules:
+  acme: {version: 1.4.0, digest: "sha256:…"}
+
+integrations:
+  acme:                                    # the base: a connection to the module itself
+    settings: {project: acme-main, key: "${ACME_KEY}"}
+  acme_ads:                                # its product of that name
+    base: acme
+    settings: {customer: "123-456"}
+  acme_eu:                                 # a second account, with the same product
+    module: acme
+    settings: {project: acme-eu, key: "${ACME_EU_KEY}"}
+  ads_eu:
+    base: acme_eu
+    product: acme_ads
+    settings: {customer: "987-654"}
+```
+
+- **A product is a connection like any other**, with a page, a form, agents, tools and an address for its events under its own name. An agent is turned on at each by itself, with its own level there.
+- **`base` is the connection it rests on**, which is always one to the module itself. `product` says which of the module's products it is, where the connection isn't called that. A base has one connection to each product.
+- **It uses the base's answers and the company's credential there**, as the module's file says, and nothing that an agent has there. No secret of the base's is put in an agent's box. Until the base is set up, the product's row says so and nothing is asked of its app.
+- **What a base's products rest on stays.** You can't disconnect the base while one of them is connected, nor update the module to a version that no longer has it. Disconnect the product first.
+- **Installing a module connects none of its products.** Before you install it you are told what each would ask for once you connect it.
+- **What the engine keeps for a product** is sealed under a name of its own too, such as `PRODUCT_ADS_EU__ACME__ACME_ADS__TOKEN__ADA`.
 
 ## Knowledge
 
@@ -2168,15 +2196,49 @@ Which requests waiting on a person an **agent seat decides in that person's plac
 ```yaml
 chat:
   backend: chatlet                       # chatlet (default) | vendor | none
+  typing_status: always                  # when an agent shows that it is working: always (default) | addressed
+  status_phrases:                        # optional: replaces the built-in wording, per phase
+    execute: ["is nimbusing...", "is on the case...", "is cracking on..."]
+    review:  ["is re-nimbusing...", "is double-checking..."]
 ```
 
-Which **chat surface** this company talks on, the third axis, same shape as the two above. Unset derives `vendor` when the company declares a vendor chat surface and `chatlet` otherwise; "declares" means `integrations.slack` **or any seat's own `integrations.slack` app** (Slack's credentials are per seat, so a company may never have written the org-level block). Naming `chatlet` beside any of them is refused (conversations would live in two places). Naming `vendor` with none declared is refused (no surface to talk on). `none` means seats are woken by the tracker, the code host and schedules only.
+Which **chat surface** this company talks on, the third axis, same shape as the two above. Unset derives `vendor` when the company declares a vendor chat surface and `chatlet` otherwise; "declares" means `integrations.slack`, **any seat's own `integrations.slack` app** (Slack's credentials are per seat, so a company may never have written the org-level block), or a connection to [a module that is a chat](#a-chat-from-a-module). Naming `chatlet` beside any of them is refused, and so are two of them (conversations would live in two places). Naming `vendor` with none declared is refused (no surface to talk on). `none` means seats are woken by the tracker, the code host and schedules only.
 
-The value is `vendor` rather than a product name: it names a posture, a vendor's chat, which is Slack.
+The value is `vendor` rather than a product name: it names a posture, a vendor's chat, whichever it is.
 
-The resolved backend is published to every signed-in reader beside the other two, as `chat` in [`services` on the org answer](../reference/api-endpoints.md#get-org): no Chatlet in the dashboard unless the company runs it. Which vendors it talks on is told only to a reader holding Chatlet.
+The resolved backend is published to every signed-in reader beside the other two, as `chat` in [`services` on the org answer](../reference/api-endpoints.md#get-org): no Chatlet in the dashboard unless the company runs it. Which vendor's it is on is told only to a reader holding Chatlet.
 
 See [Chatlet](../concepts/chatlet.md) for what Chatlet is, who a message wakes, and what it deliberately does not do.
+
+### The working indicator
+
+While an agent works on a chat message, the conversation shows it ("*Agent SWE is thinking…*"). `chat.typing_status` says when, and `chat.status_phrases` in what words. Both are the company's, on whichever chat it is, and stay when it moves to another. How long the indicator stands is in [The working status](../concepts/turn-engine.md#the-working-status).
+
+| `typing_status` | Shows it when… |
+|---|---|
+| `always` *(default)* | any chat message started the turn, including one to a whole channel |
+| `addressed` | a person is plausibly waiting on **this** agent: a direct or group message, an @mention of it, or a thread it is in because it was named there (not one it merely spoke in, or one a broadcast started) |
+
+There is no `off`: agents that think in silence for minutes look dead. Where one message reaches several agents and most stay silent, `always` lights up all of them; that company wants `addressed`.
+
+`status_phrases` replaces the words of a phase, `execute` or `review`, and `default` those of any phase with none of its own. One line is picked for a phase and held as long as it lasts, so one phrase is a fixed label and several give variety across turns.
+
+- The chat shows a phrase **after the agent's name**, so it has to finish that sentence: `"is nimbusing..."` shows as *Agent SWE is nimbusing…*.
+- **Describe the phase, not the work.** The pick is arbitrary, so a phrase that sounds like a report ("is checking Jira…") is usually false, and costs the reader's trust in every later one.
+- A phase left out, or whose list is empty or blank, keeps the built-in phrases.
+
+Both take effect with the revision that changes them, with no restart. The indicators standing at that moment are taken down: a turn at work finishes without one, and the next shows the new setting.
+
+### A chat from a module
+
+An installed [module](#modules) can be the chat your people and your agents talk on. The question before its install says so, and connecting it puts the company there: `chat.backend` then derives `vendor`. What Crewlet does on Slack it does there, as far as the app has it:
+
+- **A message wakes** whom the module's file says, such as the agent it is written to or names, and those in its thread. See [a module's event](../concepts/event-system.md#a-modules-event-wakes-agents).
+- **The working indicator** shows in the conversation, if the app has one. An app that shows it without words leaves `status_phrases` unused.
+- **What was said before in a thread** is put in front of the agent woken in it, if the module's program reads threads ([the thread a turn was woken in](../concepts/agent-runtime.md#the-thread-a-turn-was-woken-in)).
+- **A unit's `channel`** is one of that app's, and a decision can promise to `inform` it.
+- **People are named there** by the account on their seat, `contact.accounts.<connection>`.
+
 ### Chatlet's own policy
 
 ```yaml
@@ -2197,9 +2259,6 @@ chat:
                                          #   names no visibility. Default false:
                                          #   a company's rooms are readable by its
                                          #   own seats
-    typing_status: always                # always (default) | addressed — the same
-                                         #   closed set, and the same meaning, as
-                                         #   integrations.slack.typing_status
 ```
 
 `message_retention_days` is **three-valued**: left out is a year, `0` keeps messages for ever, 30 to 3650 is that horizon. `inbox.retention_days` reads `0` as "take the default", because an inbox row is derived from history while a message is the only copy of what was said.

@@ -600,7 +600,7 @@ func TestAnEntityDryRunChecksTheWholeCompanyAndStoresNothing(t *testing.T) {
 func TestADryRunMarksTheWarningsItIntroduces(t *testing.T) {
 	t.Parallel()
 	s := newCountedSurface(t)
-	s.seed(t, heldDoc+"integrations:\n  slack: {typing_status: addressed}\n")
+	s.seed(t, heldDoc+"integrations:\n  slack: {}\n")
 	introduced := func(body string) map[string]bool {
 		t.Helper()
 		res := s.do(t, http.MethodPatch, "/config?dry_run=true", body, nil)

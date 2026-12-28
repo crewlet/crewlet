@@ -19,7 +19,7 @@ import (
 // cannot recognise its own messages, and answers itself in a loop.
 
 // startSlack brings up the hosted chat surface.
-func (e *Engine) startSlack(ctx context.Context, c *Company, cfg *config.Slack) (*slack.Transport, error) {
+func (e *Engine) startSlack(ctx context.Context, c *Company) (*slack.Transport, error) {
 	env := e.resolver()
 	seats := slack.SeatsFrom(c.Org, env.LookupOK)
 	if len(seats) == 0 {
@@ -31,11 +31,7 @@ func (e *Engine) startSlack(ctx context.Context, c *Company, cfg *config.Slack) 
 		return nil, nil
 	}
 	transport, err := slack.NewTransport(slack.TransportOptions{
-		Config: slack.Config{
-			Status:  notify.StatusMode(cfg.Status()),
-			Phrases: notify.NewPhrases(statusPhrases(cfg.StatusPhrases)),
-			Seats:   seats,
-		},
+		Config:   slackConfig(c.Config.Chat, seats),
 		Follows:  e.followStore(),
 		Registry: e.Registry,
 	})
@@ -50,6 +46,17 @@ func (e *Engine) startSlack(ctx context.Context, c *Company, cfg *config.Slack) 
 		return transport, err
 	}
 	return transport, nil
+}
+
+// slackConfig is what the transport runs with: the seats' apps, and when and in
+// what words an agent shows there that it is working, which is the company's
+// setting for whichever chat it is on.
+func slackConfig(chat config.Chat, seats []slack.SeatConfig) slack.Config {
+	return slack.Config{
+		Status:  notify.StatusMode(chat.Status()),
+		Phrases: statusPhrases(chat.StatusPhrases),
+		Seats:   seats,
+	}
 }
 
 // SlackApps is the Slack app each running seat authenticates as, by handle.
@@ -77,7 +84,6 @@ func (e *Engine) SlackApps() map[string]string {
 // HTTP client and a working-indicator driver, since Slack's inbound half is
 // this engine's own API edge.
 func (e *Engine) reconcileSlack(ctx context.Context, c *Company) {
-	cfg := c.Config.Integrations.Slack
 	e.notify.mu.Lock()
 	svc, previous := e.notify.service, e.notify.slack
 	e.notify.mu.Unlock()
@@ -87,7 +93,7 @@ func (e *Engine) reconcileSlack(ctx context.Context, c *Company) {
 	// Retired when the revision drops the block, as every reconciler here
 	// does: an operator who removes it after a leak must not have deliveries
 	// still routed under the credential being revoked.
-	if cfg == nil {
+	if c.Config.Integrations.Slack == nil {
 		e.notify.mu.Lock()
 		e.notify.slack = nil
 		e.notify.mu.Unlock()
@@ -101,7 +107,7 @@ func (e *Engine) reconcileSlack(ctx context.Context, c *Company) {
 		}
 		return
 	}
-	transport, err := e.startSlack(ctx, c, cfg)
+	transport, err := e.startSlack(ctx, c)
 	if err != nil || transport == nil {
 		// The previous transport keeps running, as the code host's does:
 		// a stale credential beats not routing at all. startSlack stores
@@ -127,18 +133,6 @@ func (e *Engine) reconcileSlack(ctx context.Context, c *Company) {
 		previous.Stop(ctx)
 	}
 	log.InfoContext(ctx, "slack_reconciled", "company", c.Config.Name)
-}
-
-// statusPhrases maps the config block onto the phrase registry's shape, here
-// rather than in either package: config names the phases as fields so a
-// misspelt one is refused (a map in config would silently ignore it), while
-// the registry keys on the phase strings the turn engine reports.
-func statusPhrases(p config.StatusPhrases) map[string][]string {
-	return map[string][]string{
-		"execute":           p.Execute,
-		"review":            p.Review,
-		notify.DefaultPhase: p.Default,
-	}
 }
 
 // SlackInstalls mints seats' Slack install links and finishes the installs

@@ -101,7 +101,7 @@ func (r rolesAnywhere) createSession(ctx context.Context, ca *CA, cn string, pro
 // once signs and sends one attempt; each attempt gets a fresh leaf and date.
 func (r rolesAnywhere) once(ctx context.Context, ca *CA, cn string, body []byte) (session, error) {
 	now := r.now().UTC()
-	leaf, key, err := ca.Leaf(cn, now, LeafECDSA)
+	leaf, key, err := leafOf(ca, cn, now)
 	if err != nil {
 		return session{}, err
 	}
@@ -112,7 +112,7 @@ func (r rolesAnywhere) once(ctx context.Context, ca *CA, cn string, body []byte)
 		sigv4.HeaderX509: {sigv4.X509Header(leaf)},
 	}
 	auth, err := sigv4.SignX509(sigv4.Request{Method: http.MethodPost, Host: host, Path: "/sessions", Header: hdr,
-		PayloadHash: sigv4.PayloadHash(body)}, leaf, key, r.region, now)
+		PayloadHash: sigv4.PayloadHash(body)}, leaf, key, r.region, "rolesanywhere", now)
 	if err != nil {
 		return session{}, err
 	}

@@ -265,7 +265,10 @@ func (a at) atlasHeld() AtlasHeld {
 }
 
 // Tells refuses an entry the module's program may say nothing of: one the engine
-// names itself, and one whose key begins with another vendor's name.
+// names itself, and one whose key begins with another vendor's name. A bucket of
+// Amazon S3's may have the key by which the engine names the one it keeps its own files in,
+// s3/ and its name, so that the two are one entry. Names are unique only there, so a bucket
+// anywhere else has its vendor's prefix.
 func (d *Definition) Tells(r atlas.Ref) error {
 	if _, engines := r.EngineNamed(); engines {
 		return errors.New("an entry the engine names itself")
@@ -273,8 +276,9 @@ func (d *Definition) Tells(r atlas.Ref) error {
 	if slices.Contains(sharedKinds, r.Kind) {
 		return nil
 	}
-	first, _, _ := strings.Cut(r.Key, "/")
-	if first == string(d.AtlasVendor()) || r.Kind == atlas.KindHost && first == atlas.HostAddrPrefix {
+	switch first, _, _ := strings.Cut(r.Key, "/"); {
+	case first == string(d.AtlasVendor()), r.Kind == atlas.KindHost && first == atlas.HostAddrPrefix,
+		r.Kind == atlas.KindBucket && first == atlas.ObjectsS3Prefix:
 		return nil
 	}
 	return fmt.Errorf("an entry of another vendor's: its key has to begin with %s/", d.AtlasVendor())

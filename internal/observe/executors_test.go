@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/api/livestate"
+	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/observe"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -221,7 +222,8 @@ func TestARunningRunShowsItsQuestionOnlyOncePut(t *testing.T) {
 		return sandbox.PendingRun{
 			TurnID: turn, Role: "Coder", AgentHandle: "coder", Status: sandbox.StatusRunning, LaunchID: "l-" + turn,
 			Question: "which ceiling?", Audience: "founder", AudienceHandles: []string{"cto"},
-			Hold: &sandbox.RunHold{Launch: "l-" + turn, Put: put},
+			Questions: []decision.Question{{ID: "1", Question: "which ceiling?"}},
+			Hold:      &sandbox.RunHold{Launch: "l-" + turn, Put: put},
 		}
 	}
 	records := observe.SandboxRecords([]sandbox.PendingRun{running("tn-put", true), running("tn-asking", false)})
@@ -230,10 +232,10 @@ func TestARunningRunShowsItsQuestionOnlyOncePut(t *testing.T) {
 		byTurn[rec.Entry.TurnID] = rec.Entry
 	}
 	if e := byTurn["tn-put"]; e.Status != livestate.ExecutorRunning || !e.QuestionWaits ||
-		e.Question != "which ceiling?" || !slices.Equal(e.AudienceHandles, []string{"cto"}) {
+		e.Question != "which ceiling?" || len(e.Questions) != 1 || !slices.Equal(e.AudienceHandles, []string{"cto"}) {
 		t.Errorf("the held run's entry = %+v, want it running with its put question waiting", e)
 	}
-	if e := byTurn["tn-asking"]; e.QuestionWaits || e.Question != "" || e.AudienceHandles != nil {
+	if e := byTurn["tn-asking"]; e.QuestionWaits || e.Question != "" || e.Questions != nil || e.AudienceHandles != nil {
 		t.Errorf("the run on its way to a park reads %+v, want no question shown", e)
 	}
 }
