@@ -119,7 +119,7 @@ func (c *Company) signedInWith(name, variable string, now *Company) bool {
 	}
 	had := false
 	for _, at := range c.signsInWith(name) {
-		walkStrings(reflect.ValueOf(c.Integrations.Connections[at].Settings), nil, func(_ Path, text string) {
+		walkStrings(reflect.ValueOf(c.Integrations.Connections[at].Settings), func(_ Path, text string) {
 			had = had || slices.Contains(envref.Names(text), variable)
 		})
 	}
@@ -142,7 +142,7 @@ func (c *Company) namedOutside() map[string]map[string][]Path {
 		return out
 	}
 	owners := c.placeOwners()
-	walkStrings(reflect.ValueOf(c), nil, func(here Path, text string) {
+	walkStrings(reflect.ValueOf(c), func(here Path, text string) {
 		if len(here) == 0 || here[0] == "integrations" {
 			return
 		}
