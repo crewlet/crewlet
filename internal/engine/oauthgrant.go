@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -357,22 +358,31 @@ func grantUnkeepable(st signInStart) *SignInRefusal {
 	return nil
 }
 
-// keptScopes is what a grant's record keeps of the scopes its token answer
-// granted: each the engine asked for is at most [coord.MaxGrantScopeBytes]
-// ([grantUnkeepable]), so one past it is a scope the vendor added unasked,
-// which nothing the engine does relies on. It is left out of the record and
-// logged, rather than failing a consent the person already gave; a scope is
-// never cut, since a cut scope is another scope.
-func keptScopes(ctx context.Context, name string, granted []string) []string {
-	kept := make([]string, 0, len(granted))
-	for _, scope := range granted {
-		if len(scope) > coord.MaxGrantScopeBytes {
-			log.WarnContext(ctx, "oauth_scope_not_recorded", "grant", name, "bytes", len(scope),
-				"bound", coord.MaxGrantScopeBytes, "detail", "the vendor granted a scope the engine "+
-					"did not ask for, past what a grant's record keeps; the grant is recorded without it")
-			continue
+// keptScopes is what a grant's record keeps of the scopes its token answer granted: at most
+// [coord.MaxGrantScopes], those that were asked for first, each of at most
+// [coord.MaxGrantScopeBytes]. The engine asks for no more than that ([grantUnkeepable]), so
+// what is left out is what the vendor added unasked, and nothing the engine does relies on
+// it: it is logged, rather than failing a consent the person already gave. A scope is never
+// cut, since a cut scope is another scope.
+func keptScopes(ctx context.Context, name string, asked, granted []string) []string {
+	kept := make([]string, 0, min(len(granted), coord.MaxGrantScopes))
+	left, longest := 0, 0
+	for _, wanted := range []bool{true, false} {
+		for _, scope := range granted {
+			switch {
+			case slices.Contains(asked, scope) != wanted:
+			case len(scope) > coord.MaxGrantScopeBytes || len(kept) == coord.MaxGrantScopes:
+				left, longest = left+1, max(longest, len(scope))
+			default:
+				kept = append(kept, scope)
+			}
 		}
-		kept = append(kept, scope)
+	}
+	if left > 0 {
+		log.WarnContext(ctx, "oauth_scope_not_recorded", "grant", name, "scopes", left, "longest", longest,
+			"detail", fmt.Sprintf("the vendor granted scopes the engine did not ask for, past what a grant's "+
+				"record keeps (%d scopes of %d bytes); the grant is recorded without them",
+				coord.MaxGrantScopes, coord.MaxGrantScopeBytes))
 	}
 	return kept
 }
@@ -524,7 +534,7 @@ func (e *Engine) CompleteSignIn(ctx context.Context, landing SignInLanding) (Sig
 	}
 	record := coord.OAuthGrant{
 		Name: name, Grant: grant.Grant, Client: string(sealed.Client.Kind), ClientID: sealed.Client.ID,
-		Issuer: ep.Issuer, Redirect: sealed.Redirect, Scopes: keptScopes(ctx, name, scopes),
+		Issuer: ep.Issuer, Redirect: sealed.Redirect, Scopes: keptScopes(ctx, name, sealed.Scopes, scopes),
 		By: session.By, ByKind: session.ByKind, OperatorID: session.OperatorID, At: e.now(),
 		Expiry: instantOrNil(tokens.RefreshExpiry),
 	}

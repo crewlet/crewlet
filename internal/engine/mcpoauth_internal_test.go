@@ -849,13 +849,14 @@ func TestAGrantTheFleetCouldNotKeepIsRefusedBeforeAnybodyConsents(t *testing.T) 
 	}
 
 	v := newOAuthVendor(t)
-	v.granted = "read " + strings.Repeat("s", coord.MaxGrantScopeBytes+1)
+	v.granted = strings.Repeat("s", coord.MaxGrantScopeBytes+1) + strings.Repeat(" more", coord.MaxGrantScopes) + " read"
 	a, b := oauthNodes(t, v, "dcr")
 	signIn(t, v, a, b)
 	grant, found, err := a.backends.Fleet.OAuthGrant(t.Context(), coord.MCPGrantFamily, "vendor")
-	if err != nil || !found || !slices.Equal(grant.Scopes, []string{"read"}) {
-		t.Errorf("the grant whose answer added a long scope reads %v (found %t, %v), want it recorded with "+
-			"the scope asked for", grant.Scopes, found, err)
+	if err != nil || !found || len(grant.Scopes) != coord.MaxGrantScopes || grant.Scopes[0] != "read" ||
+		slices.ContainsFunc(grant.Scopes, func(s string) bool { return len(s) > coord.MaxGrantScopeBytes }) {
+		t.Errorf("the grant whose answer added scopes reads %v (found %t, %v), want as many as a record holds, "+
+			"with the one asked for among them", grant.Scopes, found, err)
 	}
 }
 
