@@ -85,9 +85,9 @@ func (h Host) at(u *url.URL, values Values) (labels map[string]string, is, given
 		case h.Label(p.place) != nil:
 			name.WriteString("([a-z0-9-]+)")
 		default:
-			v, err := values.text(p.place)
-			if err != nil {
-				return nil, false, false, err
+			v, bad := values.text(p.place)
+			if bad != nil {
+				return nil, false, false, bad
 			}
 			name.WriteString(regexp.QuoteMeta(strings.ToLower(v)))
 		}
