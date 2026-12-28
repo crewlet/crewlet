@@ -475,7 +475,7 @@ func checkGrowthSecrets(p *problems, blocks []growthAt, root any) {
 			p.add(other, ErrConflict, "${%s} is the growth credential of %s, which no other field may name", name, at[0])
 		}
 	}
-	walkStrings(reflect.ValueOf(root), nil, func(here Path, s string) {
+	walkStrings(reflect.ValueOf(root), func(here Path, s string) {
 		for _, name := range envref.Names(s) {
 			at, ok := owned[name]
 			if !ok || slices.ContainsFunc(at, func(p Path) bool { return p.String() == here.String() }) {

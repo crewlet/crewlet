@@ -2,7 +2,6 @@ package outside
 
 import (
 	"regexp"
-	"slices"
 	"strings"
 	"sync"
 
@@ -12,21 +11,14 @@ import (
 // The vendor pages integration setup steps link, each the one constant both
 // a setup step and a shortcut below are built from.
 const (
-	PlayConsoleURL = "https://play.google.com/console"
-	PlayUsersURL   = "https://play.google.com/console/developers/users-and-permissions"
-
 	GoogleCloudConsoleURL    = "https://console.cloud.google.com/"
 	GoogleCloudNewProjectURL = GoogleCloudConsoleURL + "projectcreate"
 	GoogleCloudShellURL      = GoogleCloudConsoleURL + "?cloudshell=true"
-	GoogleCloudCredentialURL = GoogleCloudConsoleURL + "apis/credentials"
-	GoogleCloudAudienceURL   = GoogleCloudConsoleURL + "auth/audience"
 
 	AtlassianAdminURL     = "https://admin.atlassian.com"
 	AtlassianAPIKeysURL   = AtlassianAdminURL + "/o/{org_id}/api-keys"
 	AtlassianProfileURL   = "https://id.atlassian.com/manage-profile/profile-and-visibility"
 	AtlassianAPITokensURL = "https://id.atlassian.com/manage-profile/security/api-tokens"
-
-	SlackAppsURL = "https://api.slack.com/apps"
 
 	MetaSystemUsersURL = "https://business.facebook.com/settings/system-users"
 	MetaAppsURL        = "https://developers.facebook.com/apps"
@@ -36,20 +28,15 @@ const (
 // value, compiled at first use: Gitlet's push hook is this binary and pays
 // every package's init (cmd/crewlet's TestTheHookPaysLittleForTheEnginesInit).
 type grammars struct {
-	digits, packageName, gcpProject, slug, hex32, hostname, orgID,
-	consolePath *regexp.Regexp
+	digits, gcpProject, hostname, orgID *regexp.Regexp
 }
 
 func compileGrammars() grammars {
 	return grammars{
-		digits:      regexp.MustCompile(`^[0-9]{1,20}$`),
-		packageName: regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$`),
-		gcpProject:  regexp.MustCompile(`^[a-z][a-z0-9-]{4,28}[a-z0-9]$`),
-		slug:        regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`),
-		hex32:       regexp.MustCompile(`^[0-9a-f]{32}$`),
-		hostname:    regexp.MustCompile(`^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`),
-		orgID:       regexp.MustCompile(`^[0-9A-Za-z-]{1,64}$`),
-		consolePath: regexp.MustCompile(`^[0-9]{1,25}/app/[0-9]{1,25}$`),
+		digits:     regexp.MustCompile(`^[0-9]{1,20}$`),
+		gcpProject: regexp.MustCompile(`^[a-z][a-z0-9-]{4,28}[a-z0-9]$`),
+		hostname:   regexp.MustCompile(`^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`),
+		orgID:      regexp.MustCompile(`^[0-9A-Za-z-]{1,64}$`),
 	}
 }
 
@@ -85,9 +72,6 @@ func containsFold(vs []string, v string) bool {
 	}
 	return false
 }
-
-// none is a vendor whose roots take no value of the company's.
-func none(*config.Company, func(string) string) Values { return Values{} }
 
 // hostOf is a configured base URL's host, lower-cased, or def where base is
 // empty or the public service's.
@@ -153,9 +137,6 @@ var vendors = sync.OnceValue(func() Set {
 				if b.Provisioning != nil {
 					projects = append(projects, b.Provisioning.IdentityProject)
 				}
-				if b.SignInClient != nil {
-					projects = append(projects, b.SignInClient.Project)
-				}
 				for r := range c.EachRole() {
 					if s := r.Integrations.GoogleCloud; s != nil {
 						projects = append(projects, s.Projects...)
@@ -192,56 +173,6 @@ var vendors = sync.OnceValue(func() Set {
 				}
 				return Values{"app_id": one(deref, c.Integrations.MetaAds.AppID)}
 			},
-		},
-		{
-			Kind: "google_play", Hosts: []string{"play.google.com"},
-			Params: map[string]Param{"developer_account": {Pattern: g.digits}, "app": {Pattern: g.packageName},
-				"console_app": {Pattern: g.packageName}, "console_path": {Pattern: g.consolePath, Pair: "console_app"}},
-			Roots: []Root{
-				{ID: "home", Label: []string{"Play Console"}, URL: PlayConsoleURL},
-				{ID: "account", Label: []string{"Play Console", "Developer account {developer_account}"},
-					Which: "developer_account", Tail: true,
-					URL: "https://play.google.com/console/developers/{developer_account}"},
-				{ID: "app", Label: []string{"Play Console", "{console_app}"}, Which: "console_app", Tail: true,
-					URL: "https://play.google.com/console/developers/{console_path}"},
-				{ID: "listing", Label: []string{"Google Play", "{app}"}, Which: "app",
-					URL: "https://play.google.com/store/apps/details?id={app}"},
-			},
-			Places: []Place{
-				{ID: "users", Root: "home", Tail: "developers/users-and-permissions",
-					Label: []string{"Play Console", "Users and permissions"}},
-				{ID: "app_list", Root: "account", Tail: "app-list", Label: []string{"Play Console", "All apps"}},
-				{ID: "download_reports", Root: "account", Tail: "download-reports/statistics",
-					Label: []string{"Play Console", "Download reports"}},
-				{ID: "app_dashboard", Root: "app", Tail: "app-dashboard",
-					Label: []string{"Play Console", "{console_app}", "Dashboard"}},
-				{ID: "internal_testing", Root: "app", Tail: "tracks/internal-testing",
-					Label: []string{"Play Console", "{console_app}", "Test and release", "Internal testing"}},
-				{ID: "store_listing", Root: "listing", Label: []string{"Google Play", "{app}"}},
-			},
-			Deny: []string{"signup", "api-access/consent"},
-			Values: func(c *config.Company, deref func(string) string) Values {
-				if c == nil || c.Integrations.GooglePlay == nil {
-					return Values{}
-				}
-				b := c.Integrations.GooglePlay
-				out := Values{"developer_account": each(deref, b.DeveloperAccounts), "app": each(deref, b.Apps)}
-				// THE CONSOLE APP AND ITS PATH ARE ONE PAIR, index for index, and
-				// only under a developer account the company names.
-				for _, pkg := range sortedKeys(b.ConsoleApps) {
-					dev, id, ok := strings.Cut(b.ConsoleApps[pkg], "/")
-					if !ok || !containsFold(out["developer_account"], dev) {
-						continue
-					}
-					out["console_app"] = append(out["console_app"], pkg)
-					out["console_path"] = append(out["console_path"], dev+"/app/"+id)
-				}
-				return out
-			},
-		},
-		{
-			Kind: "slack", Hosts: []string{"api.slack.com"}, Values: none,
-			Roots: []Root{{ID: "home", Label: []string{"Slack API", "Your Apps"}, URL: SlackAppsURL}},
 		},
 		{
 			Kind: "atlassian", Hosts: []string{"admin.atlassian.com", "id.atlassian.com"},
@@ -322,14 +253,4 @@ func atlassianSite(kind, name string, urls func(*config.Company) (site, base str
 			return Values{"site": one(nil, hostOf(deref, base, ""))}
 		},
 	}
-}
-
-// sortedKeys are m's keys in order, so values read alike on every call.
-func sortedKeys(m map[string]string) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	slices.Sort(out)
-	return out
 }

@@ -91,14 +91,10 @@ func TestTheSkillSourceFollowsTheAppliedCompanyAndTheWiring(t *testing.T) {
 		name: "an empty skills container turns skills off",
 		company: &config.Company{
 			Knowledge: config.Knowledge{
-				Backend: config.KnowledgeConfluence, SkillsContainer: new(string),
-			},
-			Integrations: config.Integrations{
-				Confluence: &config.Confluence{URL: "https://wiki.example.com"},
+				Backend: "desk", SkillsContainer: new(string),
 			},
 		},
-		parts:     wired,
-		backend:   "confluence",
+		backend:   "desk",
 		container: "",
 	}} {
 		t.Run(tc.name, func(t *testing.T) {

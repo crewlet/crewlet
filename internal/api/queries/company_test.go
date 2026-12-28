@@ -49,9 +49,8 @@ import (
 // and a next-run projection are both measured against it.
 var pinned = time.Date(2026, 8, 23, 16, 0, 0, 0, time.UTC)
 
-// Nothing here is about which third-party apps the fixture names: the org block plus a
-// per-seat identity is the shape these answers project, and every third-party app
-// carries it identically.
+// Nothing here is about which third-party apps the fixture names: the org block plus
+// a seat's own part in it is the shape these answers project.
 const companyDoc = `
 name: Acme
 providers:
@@ -61,7 +60,10 @@ providers:
       model: claude-sonnet-5
       auth: {mode: api-key, api_key: "${K}"}
 integrations:
-  slack: {}
+  confluence:
+    url: https://wiki.example.com
+    token: "${WIKI_TOKEN}"
+    webhook_secret: "${WIKI}"
   jira:
     url: https://jira.example.com
     token: "${JIRA_TOKEN}"
@@ -70,11 +72,7 @@ roles:
   - name: CEO
     handle: ceo
     llm: zulu
-    integrations:
-      slack:
-        enabled: true
-        bot_token: "${TOK}"
-        signing_secret: "${SIGN}"
+    space: BOARD
     schedules:
       - name: standup
         cron: "0 9 * * 1-5"
@@ -89,6 +87,22 @@ func company(t *testing.T) *config.Company {
 	cfg, err := config.ParseCompany([]byte(companyDoc))
 	if err != nil {
 		t.Fatalf("parse: %v", err)
+	}
+	return cfg
+}
+
+// companyOnTheLounge is that company with a connection to the made-up chat,
+// whose address a person types at the chat.
+func companyOnTheLounge(t *testing.T) *config.Company {
+	t.Helper()
+	doc := strings.Replace(companyDoc, "integrations:\n", strings.ReplaceAll(moduletest.Installed, "desk", "lounge")+
+		"integrations:\n  lounge: {}\n", 1)
+	cfg, err := config.ParseCompanyDocument([]byte(doc))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if err := cfg.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: moduletest.Lounge}); err != nil {
+		t.Fatalf("attach: %v", err)
 	}
 	return cfg
 }
@@ -217,22 +231,22 @@ func TestIntegrationsSaysHowEachSurfaceIsWired(t *testing.T) {
 		entry, _ := row.(map[string]any)
 		byKind[entry["key"].(string)] = entry
 	}
-	for _, kind := range []string{"jira", "slack"} {
+	for _, kind := range []string{"jira", "confluence"} {
 		if _, present := byKind[kind]; !present {
 			t.Errorf("%s is configured and absent from the answer", kind)
 		}
 	}
-	if _, present := byKind["confluence"]; present {
+	if _, present := byKind["google_cloud"]; present {
 		t.Error("an integration the company does not configure was reported")
 	}
-	// LISTED rather than counted: "which seats reach Slack" is the
+	// LISTED rather than counted: "which seats reach Confluence" is the
 	// question that follows "how many", and the answer is already in the
 	// config. By HANDLE, which a reader can follow to the seat — a name is
 	// prose two seats may share.
-	seats, _ := byKind["slack"]["seats"].([]any)
+	seats, _ := byKind["confluence"]["seats"].([]any)
 	if len(seats) != 1 || seats[0] != "ceo" {
-		t.Errorf("slack seats = %v, want the one seat with an app of its own",
-			byKind["slack"]["seats"])
+		t.Errorf("confluence seats = %v, want the one seat with a space of its own",
+			byKind["confluence"]["seats"])
 	}
 }
 
@@ -1136,7 +1150,7 @@ func TestIntegrationsTellsRoutedFromMerelyConfigured(t *testing.T) {
 	cfg := company(t)
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
-		// The engine names jira and nothing else, so slack is the
+		// The engine names jira and nothing else, so confluence is the
 		// configured-but-unrouted side of the comparison.
 		Routed: func(context.Context) []string { return []string{"jira"} },
 	}, "integrations", nil))
@@ -1150,8 +1164,8 @@ func TestIntegrationsTellsRoutedFromMerelyConfigured(t *testing.T) {
 	if got := byKind["jira"]["routes"]; got != true {
 		t.Errorf("jira routes = %v, want true", got)
 	}
-	if got := byKind["slack"]["routes"]; got != false {
-		t.Errorf("slack routes = %v, want false — a surface the engine "+
+	if got := byKind["confluence"]["routes"]; got != false {
+		t.Errorf("confluence routes = %v, want false — a surface the engine "+
 			"registered no parser for ingests and wakes nobody, and that is "+
 			"the whole point of the field", got)
 	}
@@ -1383,9 +1397,9 @@ func TestTheIntegrationsRoomReadsWhatThisAnswerSends(t *testing.T) {
 // The answer carries one roll-up per catalogue tool whether or not the company
 // configured it, so a screen never invents a state for a missing one; and the
 // roll-up is taken from the same values the rows carry, so the header of a card
-// cannot disagree with the row it names. Slack is the case that needs the
-// build's own answer about which surfaces a pass converges: without it an
-// unreported Slack would read "connecting" for as long as it was configured.
+// cannot disagree with the row it names. Jira and Confluence stand for surfaces
+// this build converges with no pass: without the build's own answer an
+// unreported one would read "connecting" for as long as it was configured.
 func TestTheIntegrationsAnswerRollsEveryToolUp(t *testing.T) {
 	t.Parallel()
 	cfg := company(t)
@@ -1394,7 +1408,7 @@ func TestTheIntegrationsAnswerRollsEveryToolUp(t *testing.T) {
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
 		Converges: func(kind integration.Kind) bool {
-			return kind != integration.KindSlack
+			return kind != integration.KindJira && kind != integration.KindConfluence
 		},
 		Reconciles: func(context.Context) []integration.State {
 			return []integration.State{{
@@ -1427,13 +1441,13 @@ func TestTheIntegrationsAnswerRollsEveryToolUp(t *testing.T) {
 	for key, state := range map[string]string{
 		// Ready, and a credential about to lapse: a person's deadline.
 		"google_cloud": "attention",
-		// Configured, and no pass converges it: judged on its ingress,
-		// which nothing here says is broken.
-		"slack": "connected",
+		// Configured, and no pass converges either surface: judged on their
+		// ingress, which nothing here says is broken.
+		"atlassian": "connected",
 		// Configured, a pass converges it, and it has not reported yet.
 		"ssh": "not_connected",
 		// Nothing configured.
-		"google_play": "not_in_use",
+		"meta_ads": "not_in_use",
 	} {
 		if got := tools[key]["state"]; got != state {
 			t.Errorf("%s rolled up as %v, want %s (%v)", key, got, state, tools[key])
@@ -1719,7 +1733,7 @@ func TestIntegrationsCountsWhatBecameOfTheDeliveries(t *testing.T) {
 	// …and what became of them, on the engine's.
 	write("s1", "notification_skipped", "jira")
 	write("s2", "notification_skipped", "jira")
-	write("c1", "notifications_coalesced", "slack")
+	write("c1", "notifications_coalesced", "confluence")
 
 	cfg := company(t)
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
@@ -1737,8 +1751,8 @@ func TestIntegrationsCountsWhatBecameOfTheDeliveries(t *testing.T) {
 	if got := byKind["jira"]["coalesced"]; got != float64(0) {
 		t.Errorf("jira coalesced = %v, want 0", got)
 	}
-	if got := byKind["slack"]["coalesced"]; got != float64(1) {
-		t.Errorf("slack coalesced = %v, want 1", got)
+	if got := byKind["confluence"]["coalesced"]; got != float64(1) {
+		t.Errorf("confluence coalesced = %v, want 1", got)
 	}
 	// The inbound count is unchanged and still comes from the edge's rows.
 	if got := byKind["jira"]["inbound"]; got != float64(2) {
@@ -1936,7 +1950,7 @@ func TestIntegrationOutcomesOutnumberingDeliveriesCoverTheInboundWindow(t *testi
 	merges := make([]store.EventRecord, 0, queries.MaxEventPage)
 	for i := range queries.MaxEventPage {
 		merges = append(merges, outcomeEvent(fmt.Sprintf("merge-%03d", i), "notifications_coalesced",
-			"slack", at.Add(-time.Hour).Add(time.Duration(i)*time.Millisecond)))
+			"confluence", at.Add(-time.Hour).Add(time.Duration(i)*time.Millisecond)))
 	}
 	storetest.WriteEvents(t, log, merges)
 
@@ -1959,8 +1973,8 @@ func TestIntegrationOutcomesOutnumberingDeliveriesCoverTheInboundWindow(t *testi
 			"at the floor and inside the window, and neither the one under the floor nor the "+
 			"one at the instant", got)
 	}
-	if got := rows["slack"]["coalesced"]; got != float64(queries.MaxEventPage) {
-		t.Errorf("slack coalesced = %v, want all %d merges in the window", got, queries.MaxEventPage)
+	if got := rows["confluence"]["coalesced"]; got != float64(queries.MaxEventPage) {
+		t.Errorf("confluence coalesced = %v, want all %d merges in the window", got, queries.MaxEventPage)
 	}
 }
 
@@ -1981,10 +1995,10 @@ func TestNoDeliveryCountsTheOutcomesOfTheWholeHistory(t *testing.T) {
 	at := time.Now().UTC().Add(-time.Hour).Truncate(time.Microsecond)
 	fleet := eventfan.Solo("node-a", log, fleettime.New(func() time.Time { return at }, nil))
 	floor := at.Add(-store.EventHistory)
-	appendOutcome(t, log, "drop-1", "notification_skipped", "slack", floor.Add(time.Hour))
-	appendOutcome(t, log, "drop-2", "notification_skipped", "slack", at.Add(-time.Hour))
-	appendOutcome(t, log, "drop-old", "notification_skipped", "slack", floor.Add(-time.Second))
-	appendOutcome(t, log, "merge", "notifications_coalesced", "slack", at.Add(-time.Hour))
+	appendOutcome(t, log, "drop-1", "notification_skipped", "confluence", floor.Add(time.Hour))
+	appendOutcome(t, log, "drop-2", "notification_skipped", "confluence", at.Add(-time.Hour))
+	appendOutcome(t, log, "drop-old", "notification_skipped", "confluence", floor.Add(-time.Second))
+	appendOutcome(t, log, "merge", "notifications_coalesced", "confluence", at.Add(-time.Hour))
 
 	cfg := company(t)
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
@@ -1997,10 +2011,10 @@ func TestNoDeliveryCountsTheOutcomesOfTheWholeHistory(t *testing.T) {
 		t.Errorf("traffic_since = %v, want the history floor, %s", got, want)
 	}
 	rows := surfacesOf(t, body)
-	slack := rows["slack"]
-	if slack["skipped"] != float64(2) || slack["coalesced"] != float64(1) {
-		t.Errorf("slack skipped %v, coalesced %v — want the month's two drops and its "+
-			"merge, never the drop under the floor", slack["skipped"], slack["coalesced"])
+	wiki := rows["confluence"]
+	if wiki["skipped"] != float64(2) || wiki["coalesced"] != float64(1) {
+		t.Errorf("confluence skipped %v, coalesced %v — want the month's two drops and its "+
+			"merge, never the drop under the floor", wiki["skipped"], wiki["coalesced"])
 	}
 	if got := rows["jira"]["skipped"]; got != float64(0) {
 		t.Errorf("jira skipped = %v, want 0 — a measured zero over the month", got)
@@ -2304,8 +2318,8 @@ func TestIntegrationsCarriesWhatTheReconcileLoopFound(t *testing.T) {
 		// asserted, which is not the same as the process being unable to
 		// say: the field is null either way, and only the presence of
 		// OTHER rows' answers tells them apart.
-		if got := rows["slack"]["reconcile"]; got != nil {
-			t.Errorf("slack reconcile = %v, want null until the loop reaches it", got)
+		if got := rows["confluence"]["reconcile"]; got != nil {
+			t.Errorf("confluence reconcile = %v, want null until the loop reaches it", got)
 		}
 	})
 }
@@ -2326,8 +2340,8 @@ func integrationRows(t *testing.T, sources queries.Sources) map[string]map[strin
 // A SEAT IN A UNIT IS A SEAT.
 //
 // Top-level `roles:` is the seats in NO unit, and a company of any size puts
-// its agents in units; listing only the top level reported no per-seat app and
-// a zero secret_present count for a company running seven.
+// its agents in units; listing only the top level reported no seat for a
+// company running seven.
 //
 // The walk is the COMPANY'S OWN ORG, because a stored revision carries no
 // `roles:` or `units:` at all. What a seat carries is on the seat.
@@ -2341,28 +2355,21 @@ providers:
     zulu:
       model: claude-sonnet-5
 integrations:
-  slack: {}
+  jira: {url: "https://jira.example.com", token: t, webhook_secret: s}
 units:
   - name: Engineering
     roles:
       - name: SWE
         handle: swe
         llm: zulu
-        integrations:
-          slack:
-            enabled: true
-            bot_token: "${SLACK_BOT_TOKEN_SWE}"
-            signing_secret: "${SLACK_SIGNING_SECRET_SWE}"
+        project: WEB
     children:
       - name: Platform
         roles:
           - name: SRE
             handle: sre
             llm: zulu
-            integrations:
-              slack:
-                enabled: true
-                bot_token: "${SLACK_BOT_TOKEN_SRE}"
+            project: OPS
 `
 	cfg, err := config.ParseCompany([]byte(doc))
 	if err != nil {
@@ -2379,21 +2386,14 @@ units:
 		byKind[entry["key"].(string)] = entry
 	}
 
-	// A seat one unit deep and a seat two deep, both carrying their own
-	// identity, and neither at the top level.
-	seats, _ := byKind["slack"]["seats"].([]any)
+	// A seat one unit deep and a seat two deep, both carrying a project of
+	// their own, and neither at the top level.
+	seats, _ := byKind["jira"]["seats"].([]any)
 	if len(seats) != 2 {
-		t.Fatalf("slack seats = %v, want the two seats in units", seats)
+		t.Fatalf("jira seats = %v, want the two seats in units", seats)
 	}
 	if seats[0] != "sre" || seats[1] != "swe" {
-		t.Errorf("slack seats = %v, want their handles, sorted", seats)
-	}
-
-	// And the Slack count, which decides whether the row claims a secret at
-	// all, sees the one seat that carries a signing secret.
-	if present := byKind["slack"]["secret_present"]; present != true {
-		t.Errorf("slack secret_present = %v, want true: one seat in a unit "+
-			"carries a signing secret", present)
+		t.Errorf("jira seats = %v, want their handles, sorted", seats)
 	}
 }
 
@@ -2405,17 +2405,16 @@ units:
 // this is the only thing that can tell them.
 func TestAMovedWebhookBaseIsReportedPerSurface(t *testing.T) {
 	t.Parallel()
-	cfg := company(t)
-	// SLACK IS THE SURFACE THIS IS FOR: its Request URL is a field a person
+	// THE LOUNGE IS THE SURFACE THIS IS FOR: its address is a field a person
 	// typed at the third-party app, so nothing converges it and the
 	// comparison is the only thing that can say the address moved.
-	cfg.Integrations.Slack = &config.Slack{}
+	cfg := companyOnTheLounge(t)
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company:     companySource(t, cfg),
 		WebhookBase: func() string { return "https://now.example.com" },
 		Reconciles: func(context.Context) []integration.State {
 			return []integration.State{
-				{Kind: integration.KindSlack, Endpoint: "https://old.example.com"},
+				{Kind: "lounge", Endpoint: "https://old.example.com"},
 				{Kind: integration.KindJira, Endpoint: "https://now.example.com"},
 			}
 		},
@@ -2427,18 +2426,18 @@ func TestAMovedWebhookBaseIsReportedPerSurface(t *testing.T) {
 		entry, _ := row.(map[string]any)
 		byKind[entry["key"].(string)] = entry
 	}
-	if got := byKind["slack"]["endpoint_current"]; got != false {
-		t.Errorf("slack endpoint_current = %v, want false: it is registered elsewhere", got)
+	if got := byKind["lounge"]["endpoint_current"]; got != false {
+		t.Errorf("the lounge's endpoint_current = %v, want false: it is registered elsewhere", got)
 	}
-	if got := byKind["slack"]["endpoint"]; got != "https://old.example.com" {
-		t.Errorf("slack endpoint = %v, want the address it is registered at", got)
+	if got := byKind["lounge"]["endpoint"]; got != "https://old.example.com" {
+		t.Errorf("the lounge's endpoint = %v, want the address it is registered at", got)
 	}
 	// AND THE ROW CARRYING ONLY THAT ADDRESS IS NOT A REPORT. It was written
 	// by the setup write, not by a pass, and rendering it as one gave the
-	// card an EMPTY phase as its status: Slack drew no state at all, on the
+	// card an EMPTY phase as its status: it drew no state at all, on the
 	// one surface whose moved address only a person can put right.
-	if got := byKind["slack"]["reconcile"]; got != nil {
-		t.Errorf("slack reconcile = %v, want null: no pass has reported on it", got)
+	if got := byKind["lounge"]["reconcile"]; got != nil {
+		t.Errorf("the lounge's reconcile = %v, want null: no pass has reported on it", got)
 	}
 	if got := byKind["jira"]["endpoint_current"]; got != true {
 		t.Errorf("jira endpoint_current = %v, want true", got)
@@ -2454,13 +2453,12 @@ func TestAMovedWebhookBaseIsReportedPerSurface(t *testing.T) {
 func TestAnUnknowableWebhookBaseLeavesTheAnswerNull(t *testing.T) {
 	t.Parallel()
 	cfg := company(t)
-	cfg.Integrations.Slack = &config.Slack{}
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
 		// WebhookBase deliberately unset: this process cannot say.
 		Reconciles: func(context.Context) []integration.State {
 			return []integration.State{
-				{Kind: integration.KindSlack, Endpoint: "https://now.example.com"},
+				{Kind: integration.KindConfluence, Endpoint: "https://now.example.com"},
 			}
 		},
 	}, "integrations", nil))
@@ -2468,7 +2466,7 @@ func TestAnUnknowableWebhookBaseLeavesTheAnswerNull(t *testing.T) {
 	rows, _ := body["integrations"].([]any)
 	for _, row := range rows {
 		entry, _ := row.(map[string]any)
-		if entry["key"] != "slack" {
+		if entry["key"] != "confluence" {
 			continue
 		}
 		if got := entry["endpoint_current"]; got != nil {
@@ -2480,7 +2478,7 @@ func TestAnUnknowableWebhookBaseLeavesTheAnswerNull(t *testing.T) {
 		}
 		return
 	}
-	t.Fatal("no slack row")
+	t.Fatal("no confluence row")
 }
 
 // AND A SURFACE NOTHING HAS RECORDED AN ADDRESS FOR SAYS NOTHING.
@@ -2524,12 +2522,10 @@ func TestEveryIntegrationKindCanBeReported(t *testing.T) {
 	cfg := company(t)
 	// Every block present, so each ladder branch is reachable. The values
 	// only have to be non-nil: what is asserted is that a row appears.
-	cfg.Integrations.Slack = &config.Slack{}
 	cfg.Integrations.Jira = &config.Jira{}
 	cfg.Integrations.Confluence = &config.Confluence{}
 	cfg.Integrations.Atlassian = &config.Atlassian{OrgID: "acme"}
 	cfg.Integrations.GoogleCloud = &config.GoogleCloud{Enabled: true}
-	cfg.Integrations.GooglePlay = &config.GooglePlay{Enabled: true}
 	cfg.Integrations.SSH = &config.SSH{Enabled: true}
 	cfg.Integrations.MetaAds = &config.MetaAds{Enabled: true}
 
@@ -2728,68 +2724,9 @@ func TestTheForgeRelayRoutesAsTheProductItRelays(t *testing.T) {
 	// AND FALSE IS STILL REACHABLE, which is what stops this being "null
 	// anything awkward": with neither product parsed, a relayed delivery
 	// really does reach nobody.
-	if got := forgeRow(t, []string{"slack"})["routes"]; got != false {
+	if got := forgeRow(t, []string{"lounge"})["routes"]; got != false {
 		t.Errorf("forge routes = %v with neither product parsed, want false", got)
 	}
-}
-
-// A ROW FOLLOWS THE BLOCK THAT MAKES A DELIVERY REACH A SEAT.
-//
-// The PARSER that turns a delivery into work for a seat is registered only where
-// the company's block is, so without it a seat app's delivery is dropped, and
-// per-agent apps alone are no reason for an enabled row.
-//
-// A company with installed apps and no block is a surface that is off: its row
-// has nothing enabled, which the dashboard draws as Paused. That is what a
-// disconnect leaves behind, the sealed per-seat values staying.
-func TestARowNeedsTheBlockThatRoutesItRatherThanALeftoverSecret(t *testing.T) {
-	t.Parallel()
-	rowFor := func(t *testing.T, cfg *config.Company, kind string) map[string]any {
-		t.Helper()
-		body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
-			Company: companySource(t, cfg),
-		}, "integrations", nil))
-		rows, _ := body["integrations"].([]any)
-		for _, row := range rows {
-			entry, _ := row.(map[string]any)
-			if entry["key"] == kind {
-				return entry
-			}
-		}
-		return nil
-	}
-	// firstAgent is where a per-seat app is hung, so each case below reads
-	// as the one fact it is about.
-	firstAgent := func(t *testing.T, cfg *config.Company) *config.Role {
-		t.Helper()
-		var found *config.Role
-		eachAuthoredSeat(cfg, func(role *config.Role) {
-			if found == nil && role.Seat().IsAgent() {
-				found = role
-			}
-		})
-		if found == nil {
-			t.Fatal("the fixture has no agent seat")
-		}
-		return found
-	}
-
-	t.Run("slack loses its row when the block goes", func(t *testing.T) {
-		t.Parallel()
-		// Slack's org block is
-		// the transport marker: dropping it retires the transport and
-		// unregisters the parser, so the seats' apps deliver to nobody.
-		cfg := company(t)
-		cfg.Integrations.Slack = nil
-		firstAgent(t, cfg).Integrations.Slack = &config.RoleSlack{
-			BotToken: "${SLACK_BOT_TOKEN_CEO}", SigningSecret: "${SLACK_SIGNING_SECRET_CEO}",
-		}
-		if row := rowFor(t, cfg, "slack"); row != nil {
-			t.Errorf("slack row = %v after a disconnect dropped the block "+
-				"and left the seats: the card renders it as Paused, which is "+
-				"a word for a state somebody chose", row)
-		}
-	})
 }
 
 // ENABLED: FALSE MEANS AN OPERATOR SWITCHED IT OFF, on every surface.
@@ -2803,17 +2740,13 @@ func TestARowNeedsTheBlockThatRoutesItRatherThanALeftoverSecret(t *testing.T) {
 // is the one that would.
 func TestAnEnabledFalseRowIsAlwaysADeliberatePause(t *testing.T) {
 	t.Parallel()
-	// EVERY BLOCK THIS BUILD CAN REPORT, each with whatever makes it
-	// complete, and every seat carrying every per-seat app — which is the
-	// shape a disconnect strands.
+	// EVERY SEAT CARRYING ITS PART in a surface whose block is gone, which is
+	// the shape a disconnect strands.
 	cfg := company(t)
-	cfg.Integrations.Slack = nil
+	cfg.Integrations.Confluence = nil
 	eachAuthoredSeat(cfg, func(role *config.Role) {
-		if !role.Seat().IsAgent() {
-			return
-		}
-		role.Integrations.Slack = &config.RoleSlack{
-			BotToken: "${BOT}", SigningSecret: "${SIG}",
+		if role.Seat().IsAgent() {
+			role.Integrations.Confluence = &config.RoleConfluence{}
 		}
 	})
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),

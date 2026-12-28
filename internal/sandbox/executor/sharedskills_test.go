@@ -170,6 +170,9 @@ func TestALaunchRemovesOnlyTheSkillsItsOwnBoxWrote(t *testing.T) {
 						t.Errorf("%s the first run's skill is not the file it wrote (%v)", when, err)
 					}
 				}
+				// ONCE ITS HARNESS IS AT WORK: the run's script looks for its hold under the
+				// hold's lock until then, and the lock is a file in the directory.
+				waitForFile(t, filepath.Join(boxes[0].Home(), ".up"), "the first run's harness to start")
 				working := treeOf(t, shared)
 				second, err := startSkills(t, runners[1], boxes[1], tc.second...)
 				stands("after the second launch")

@@ -53,35 +53,33 @@ checks:
 		{"none", "", nil, false},
 	} {
 		runs(t, e, c.integrations, moduletest.Desk+queue)
-		for _, seat := range []string{"", "ada"} {
-			held, err := e.checkReads()(t.Context(), seat, true)
-			if err != nil {
-				t.Fatal(err)
-			}
-			var offered []string
-			for _, p := range held.Bounds.Probes {
-				offered = append(offered, p.Integration+"."+p.Name)
-			}
-			if !slices.Equal(offered, c.offered) {
-				t.Errorf("%s, %q: offers %q, want %q", c.name, seat, offered, c.offered)
-			}
-			run, err := e.checkReads()(t.Context(), seat, false)
-			if err != nil {
-				t.Fatal(err)
-			}
-			spec := check.Spec{Kind: check.KindVendorProbe, Integration: "desk", Probe: "queue",
-				Target: map[string]string{"queue": "vip"}, Cond: check.Condition{Op: check.OpEquals, Value: "open"}}
-			if err := spec.Validate(held.Bounds); (err == nil) != c.reads {
-				t.Errorf("%s, %q: the check is held to %v", c.name, seat, err)
-			}
-			got, err := check.Evaluate(t.Context(), spec, check.Env{Probes: run.Probes, Probers: run.Probers}, nil)
-			if (got.Outcome == check.OutcomePassed) != c.reads {
-				t.Errorf("%s, %q: came to %+v, %v", c.name, seat, got, err)
-			}
-			spec.Target["queue"] = "late"
-			if err := spec.Validate(held.Bounds); err == nil {
-				t.Errorf("%s, %q: one connection's check reads another's queue", c.name, seat)
-			}
+		held, err := e.checkReads()(t.Context(), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var offered []string
+		for _, p := range held.Bounds.Probes {
+			offered = append(offered, p.Integration+"."+p.Name)
+		}
+		if !slices.Equal(offered, c.offered) {
+			t.Errorf("%s: offers %q, want %q", c.name, offered, c.offered)
+		}
+		run, err := e.checkReads()(t.Context(), false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		spec := check.Spec{Kind: check.KindVendorProbe, Integration: "desk", Probe: "queue",
+			Target: map[string]string{"queue": "vip"}, Cond: check.Condition{Op: check.OpEquals, Value: "open"}}
+		if err := spec.Validate(held.Bounds); (err == nil) != c.reads {
+			t.Errorf("%s: the check is held to %v", c.name, err)
+		}
+		got, err := check.Evaluate(t.Context(), spec, check.Env{Probes: run.Probes, Probers: run.Probers}, nil)
+		if (got.Outcome == check.OutcomePassed) != c.reads {
+			t.Errorf("%s: came to %+v, %v", c.name, got, err)
+		}
+		spec.Target["queue"] = "late"
+		if err := spec.Validate(held.Bounds); err == nil {
+			t.Errorf("%s: one connection's check reads another's queue", c.name)
 		}
 	}
 }

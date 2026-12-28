@@ -94,6 +94,7 @@ import {
   closedTo,
   emptyLevel,
   grantWords,
+  identityIn,
   joinLevels,
   levelIds,
   managedOutside,
@@ -107,13 +108,14 @@ import {
   takesTyped,
   wantOf,
   withEnabled,
+  withIdentity,
   withLevel,
   withPermission,
   withScope,
   withoutGrant,
   type Lane,
 } from "./logic.ts";
-import { PERMISSION_LEVEL_NAMES, laneWords } from "./words.ts";
+import { IDENTITY_NAMES, PERMISSION_LEVEL_NAMES, laneWords } from "./words.ts";
 
 /** One field of an integration's access draft. */
 type Field = DraftFieldSpec<AccessDraft>;
@@ -260,6 +262,34 @@ function switchField(seat: AccessSeat, lane: Lane, path: string): Field {
       return typeof on === "object"
         ? withEnabled(d, seat, lane, on.value)
         : refuse(said`${seat.name} on ${lane.name} is ${ON} or ${OFF}.`);
+    },
+  };
+}
+
+/** Whose account the agent works with, where the company chooses. */
+function identityField(seat: AccessSeat, lane: Lane, path: string): Field {
+  const modes = ["own", "company"] as const;
+  return {
+    path: `${path}.account`,
+    label: named(seat, (name) => `Whose ${lane.name} account ${name} uses`),
+    hint: `One of: ${modes.map((m) => IDENTITY_NAMES[m]).join(", ")}`,
+    read: (d) => IDENTITY_NAMES[identityIn(lane, wantOf(d, seat, lane.key)) ?? "company"],
+    write: (d, value) => {
+      const want = wantOf(d, seat, lane.key);
+      if (!want.enabled) return refuse(offWords(seat, lane, "account"));
+      const to = pick(
+        modes.map((m) => ({ names: [IDENTITY_NAMES[m]], value: m })),
+        typedText(value),
+      );
+      if (typeof to !== "object") {
+        return refuse(
+          said`${seat.name} works on ${lane.name} with ${orList(modes.map((m) => IDENTITY_NAMES[m].toLowerCase()))}.`,
+        );
+      }
+      if (to.value === "own" && lane.own_unavailable && identityIn(lane, want) !== "own") {
+        return refuse(said`${lane.own_unavailable}`);
+      }
+      return withIdentity(d, seat, lane, to.value);
     },
   };
 }
@@ -512,6 +542,7 @@ function rowFields(seat: AccessSeat, at: number, lane: Lane): Field[] {
   const path = `agent_${at}.${segment(lane.key)}`;
   const fields = [switchField(seat, lane, path)];
   if (managedOutside(lane)) return fields;
+  if (lane.identity) fields.push(identityField(seat, lane, path));
   if (lane.levels.length > 0) {
     fields.push(lane.multiple ? levelsField(seat, lane, path) : levelField(seat, lane, path));
   } else {

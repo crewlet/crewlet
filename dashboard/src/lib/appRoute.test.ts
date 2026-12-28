@@ -45,7 +45,7 @@ describe("a page of this dashboard's own", () => {
   // on a page that lists no tab is. Mutation: keep every key, or every value,
   // and a case fails.
   test("keeps only a tab the page lists as shareable, and never a form", () => {
-    const page = "#/company/integrations/google_cloud";
+    const page = "#/company/integrations/ssh";
     expect(appRoute(`${page}?tab=settings`)?.canonical).toBe(`${page}?tab=settings`);
     expect(appRoute(`${page}?tab=settings&edit=settings`)?.canonical).toBe(`${page}?tab=settings`);
     expect(appRoute(`${page}?edit=key`)?.canonical).toBe(page);

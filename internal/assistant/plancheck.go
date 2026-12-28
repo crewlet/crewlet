@@ -89,11 +89,7 @@ func (b *binder) Check(ctx context.Context, raw map[string]any) (map[string]any,
 	case s.Cond.Op == check.OpChanged:
 		return nil, fmt.Errorf("a change is watched, not checked once; check what it should become")
 	}
-	kind := s.Integration
-	if s.URL != nil && s.URL.Listing != "" {
-		kind = string(integration.KindGooglePlay) // a listing's app is a Google Play value
-	}
-	bounds, err := b.s.t.svc.checkBounds(ctx, b.s.t.read, kind)
+	bounds, err := b.s.t.svc.checkBounds(ctx, b.s.t.read, s.Integration)
 	if err != nil {
 		return nil, err
 	}

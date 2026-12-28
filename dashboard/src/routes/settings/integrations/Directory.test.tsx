@@ -89,7 +89,7 @@ const answer: IntegrationsAnswer = {
       label: "Connected",
       reason: "",
     },
-    ...["slack", "google_cloud", "ssh"].map((key) => ({
+    ...["google_cloud", "ssh"].map((key) => ({
       key,
       surfaces: [key],
       state: "not_in_use" as const,
@@ -107,7 +107,6 @@ function tool(key: string, configured = false): SetupToolState {
     configured,
     enabled: configured,
     satisfied: configured,
-    form_complete: configured,
     agents_waiting: [],
     requirements: [
       {
@@ -128,7 +127,7 @@ const listing = {
     { ...tool("meta_ads", true), can_provision: true },
     tool("google_cloud", true),
     tool("confluence", true),
-    ...["slack", "atlassian", "jira", "google_cloud", "ssh"].map((k) => tool(k)),
+    ...["atlassian", "jira", "google_cloud", "ssh"].map((k) => tool(k)),
   ],
   external_url: { value: "https://engine.example.com", config_path: "api.external_url" },
 } as unknown as SetupListing;
@@ -318,25 +317,24 @@ test("the directory groups by need, with Crewlet's own service first in each", a
       ];
     });
   expect(groups).toEqual([
-    ["Chat", ["Chatlet (Crewlet)", "Slack"]],
+    ["Chat", ["Chatlet (Crewlet)"]],
     ["Work tracking", ["Worklet (Crewlet)", "Jira (Atlassian)"]],
     ["Docs and knowledge", ["Doclet (Crewlet)", "Confluence (Atlassian)"]],
     ["Code", ["Gitlet (Crewlet)"]],
-    ["Cloud and Infrastructure", ["Google", "Google Cloud", "SSH"]],
-    ["Mobile apps", ["Google Play"]],
+    ["Cloud and Infrastructure", ["Google Cloud", "SSH"]],
     ["Advertising", ["Meta Ads Manager"]],
   ]);
 });
 
 // A PRODUCT'S STATE IS ITS OWN: Confluence is connected and Jira is not, so
 // the list has no line for Jira, nor for an app nobody connected: those are in
-// the store. Mutation: draw every line for an Admin and Slack is back.
+// the store. Mutation: draw every line for an Admin and SSH is back.
 test("each line carries its own state, and a product only its own", async () => {
   mount(ADMIN);
   expect((await line(/Confluence/)).textContent).toContain("Connected");
   const nav = screen.getByRole("navigation", { name: "Integrations" });
   expect(within(nav).queryByRole("link", { name: /^Jira/ })).toBeNull();
-  expect(within(nav).queryByRole("link", { name: /Slack/ })).toBeNull();
+  expect(within(nav).queryByRole("link", { name: /SSH/ })).toBeNull();
   expect(screen.getByRole("link", { name: "Add integration" }).getAttribute("href")).toBe(
     "#/company/integrations/store",
   );
@@ -479,7 +477,7 @@ test("a re-read of an unchanged reading draws no row of the agents again", async
 // THE HOME IS WHAT IS IN USE: the connected apps (Confluence as its own
 // product) and the services the company runs, each a compact card with its
 // state and one action; an app nobody connected is the list's alone.
-// Mutation: list every catalogue entry and Slack appears.
+// Mutation: list every catalogue entry and SSH appears.
 test("the home shows only what is in use, each a compact card with one action", async () => {
   mount(ADMIN);
   const inUse = await screen.findByRole("region", { name: /^In use/ });
@@ -628,9 +626,7 @@ test("Edit settings opens the form inside the Settings tab, and Cancel returns t
 /** The listing with Meta Ads Manager's own connection set but not finished. */
 const unfinished = {
   ...listing,
-  tools: listing.tools.map((t) =>
-    t.key === "meta_ads" ? { ...t, satisfied: false, form_complete: false } : t,
-  ),
+  tools: listing.tools.map((t) => (t.key === "meta_ads" ? { ...t, satisfied: false } : t)),
 } as unknown as SetupListing;
 
 // A SAVE THAT FINISHES THE SETUP LANDS ON AGENTS, decided from the reading that
@@ -679,7 +675,6 @@ const waitingAgent = {
     t.key === "meta_ads"
       ? {
           ...t,
-          seats_required: true,
           agents_waiting: ["sre-lead"],
           seats: [
             {
@@ -961,19 +956,19 @@ test("the engine's address sits once at the foot of the home, copyable", async (
 });
 
 // AN APP'S PAGE SAYS EACH FACT ONCE: its name, never its key beside it
-// ("Integration slack" over "Slack"); what it covers under the name, and how
+// ("Integration ssh" over "SSH"); what it covers under the name, and how
 // each agent gets in only under "Each agent"; and the step a person takes by
 // hand apart from the values to have ready. Mutation: put the key back on the
 // header, or the step back in the list, and the case fails.
 test("an app's page names it once, and keeps what to do apart from what to have", async () => {
-  mount(ADMIN, "slack");
-  expect(await screen.findByRole("heading", { level: 2, name: "Slack" })).toBeTruthy();
-  expect(screen.queryByText("slack", { exact: true })).toBeNull();
-  expect(screen.getAllByText(/its own Slack app/)).toHaveLength(1);
+  mount(ADMIN, "ssh");
+  expect(await screen.findByRole("heading", { level: 2, name: "SSH" })).toBeTruthy();
+  expect(screen.queryByText("ssh", { exact: true })).toBeNull();
+  expect(screen.getAllByText(/signs a certificate for each agent's session/)).toHaveLength(1);
   const need = screen.getByRole("region", { name: "What you need" });
-  expect(within(need).queryByText(/manifest/)).toBeNull();
+  expect(within(need).queryByText(/certificate authority/)).toBeNull();
   const byHand = screen.getByRole("region", { name: "What you do by hand" });
-  expect(within(byHand).getByText(/Create one Slack app per agent/)).toBeTruthy();
+  expect(within(byHand).getByText(/create Crewlet's certificate authority/)).toBeTruthy();
 });
 
 // AN ADDRESS ONLY THIS MACHINE REACHES SAYS SO, on the engine's word: drawn
@@ -1002,14 +997,14 @@ test("a loopback address apps are given is said to be unreachable from outside",
 // seals a value the document already names.
 test("a managed document holds Connect and keeps Replace key", async () => {
   const managed = { ...ADMIN, config_writer: false, config_managed_by: ["gitops"] };
-  mount(managed, "slack");
+  mount(managed, "ssh");
   // THE PAGE SAYS IT ONCE, and each held control carries the same sentence.
   expect(
     (await screen.findAllByText(/Managed by gitops\. Change it there\./)).some(
       (el) => el.closest(".crewlet-callout") !== null,
     ),
   ).toBe(true);
-  const connect = await screen.findByRole("button", { name: "Connect Slack" });
+  const connect = await screen.findByRole("button", { name: "Connect SSH" });
   await waitFor(() => expect(connect.getAttribute("aria-disabled")).toBe("true"));
   fireEvent.click(connect);
   expect(screen.queryByRole("form")).toBeNull();
@@ -1025,12 +1020,12 @@ test("a managed document holds Connect and keeps Replace key", async () => {
 // AN ADMIN THE ENGINE REFUSES `/setup` is told what it takes, and every form
 // action is held with that reason rather than removed.
 test("a refused setup listing names the access it takes and holds every form action", async () => {
-  mount(ADMIN, "slack", BUILT_IN, {
+  mount(ADMIN, "ssh", BUILT_IN, {
     status: 403,
     body: { error: "unauthorized", reason: "no_grant", grants: ["admin"] },
   });
   expect(await screen.findByText(/Reading the integrations' setup state needs Admin/)).toBeTruthy();
-  const connect = await screen.findByRole("button", { name: "Connect Slack" });
+  const connect = await screen.findByRole("button", { name: "Connect SSH" });
   expect(connect.getAttribute("aria-disabled")).toBe("true");
 });
 
@@ -1054,8 +1049,8 @@ test("a reader without Admin is shown the services and asked nothing an Admin's"
 });
 
 test("a reader without Admin is told on an app's page who manages it, and offered nothing", async () => {
-  mount(MEMBER, "slack");
-  expect(await screen.findByRole("heading", { level: 2, name: "Slack" })).toBeTruthy();
+  mount(MEMBER, "ssh");
+  expect(await screen.findByRole("heading", { level: 2, name: "SSH" })).toBeTruthy();
   expect(screen.getByText("Admins connect and manage apps")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /Connect/ })).toBeNull();
   expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
@@ -1350,15 +1345,16 @@ test("a reader without Chatlet is told what opens it, and offered no way in", as
 // Chatlet, with the way to its line. Mutation: drop chat's `replacedBy` and the
 // page says nothing does this for your company.
 test("a company talking on a vendor's chat is told which, with the way to it", async () => {
-  mount({ ...ADMIN, chat_vendor: { name: "slack", title: "Slack" } }, "chat", {
+  mount({ ...ADMIN, chat_vendor: { name: "lounge", title: "Acme Lounge" } }, "chat", {
     ...BUILT_IN,
     chat: "vendor",
   });
-  expect(await screen.findByText("Slack does this for your company")).toBeTruthy();
-  expect(screen.getByRole("link", { name: "Open Slack" }).getAttribute("href")).toBe(
-    "#/company/integrations/slack",
+  expect(await screen.findByText("Acme Lounge does this for your company")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Open Acme Lounge" }).getAttribute("href")).toBe(
+    "#/company/integrations/lounge",
   );
-  expect(screen.getByText("Slack is not connected.")).toBeTruthy();
+  // THE COMPANY TALKS THERE, so nothing says that it is not connected.
+  expect(screen.queryByText(/is not connected\.$/)).toBeNull();
   expect(screen.queryByRole("link", { name: "Open Chatlet" })).toBeNull();
 });
 

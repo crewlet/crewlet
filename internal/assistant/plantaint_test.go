@@ -111,13 +111,13 @@ func TestAPlanATurnNamesLabelsItWhicheverPlanIsOnTheCard(t *testing.T) {
 			evals.Call("p1", catalog.StartPlanTool, map[string]any{"title": "Note what the docs say",
 				"steps": pagePlan["steps"].([]any)[1:]}),
 			evals.Say("Planned."),
-			evals.Call("s1", catalog.StartSetupPlanTool, map[string]any{"integration": "google_play"}),
-			evals.Say("Next is Turn Google Play on."),
+			evals.Call("s1", catalog.StartSetupPlanTool, map[string]any{"integration": "shop"}),
+			evals.Say("Next is the redirect address."),
 			evals.Call("d1", catalog.DoPlanStepTool, map[string]any{"step": "note"}),
 			evals.Say("Prepared.")}})
 	f.Store.Seed(f.Person.ID, f.Conversation, "Note the docs")
 	for _, q := range []string{"Plan what this page says: https://docs.example.com/rules",
-		"Help me finish the Google Play setup"} {
+		"Help me finish the shop's setup"} {
 		accepted, err := f.Ask(q[:4], q, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -199,7 +199,7 @@ func TestAPlanStepsRunIsLabelledByItsPlan(t *testing.T) {
 
 // olderPagePlanRig is a conversation whose older goal plan, a comment on
 // ENG-99, was written after a web page, and whose active plan is a clean
-// Google Play setup whose reader step the person checked done; the model then
+// shop's setup whose sign-in step the person checked done; the model then
 // plays rounds on the next question.
 func olderPagePlanRig(t *testing.T, rounds ...evals.Round) (*assistanttest.Rig, int) {
 	t.Helper()
@@ -224,12 +224,12 @@ func olderPagePlanRig(t *testing.T, rounds ...evals.Round) (*assistanttest.Rig, 
 			evals.Call("p1", catalog.StartPlanTool, map[string]any{"title": "Note what the docs say",
 				"steps": pagePlan["steps"].([]any)[1:]}),
 			evals.Say("Planned."),
-			evals.Call("s1", catalog.StartSetupPlanTool, map[string]any{"integration": "google_play"}),
-			evals.Say("Next is Turn Google Play on."),
+			evals.Call("s1", catalog.StartSetupPlanTool, map[string]any{"integration": "shop"}),
+			evals.Say("Next is the redirect address."),
 		}, rounds...)})
 	f.Store.Seed(f.Person.ID, f.Conversation, "Note the docs")
 	for _, q := range []string{"Plan what this page says: https://docs.example.com/rules",
-		"Help me finish the Google Play setup"} {
+		"Help me finish the shop's setup"} {
 		accepted, err := f.Ask(q[:4], q, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -239,7 +239,7 @@ func olderPagePlanRig(t *testing.T, rounds ...evals.Round) (*assistanttest.Rig, 
 	// THE PAGE TURN'S WORDS LEAVE THE HISTORY WINDOW, and no summary holds
 	// them, so only a plan the turn names tells it of the page.
 	f.Store.SeedHistory(f.Person.ID, f.Conversation, nil, messages("Later", assistant.HistoryMessages)...)
-	if _, err := f.MovePlan(t.Context(), "said", assistant.PlanCheckStep, "reader", ""); err != nil {
+	if _, err := f.MovePlan(t.Context(), "said", assistant.PlanCheckStep, "token", ""); err != nil {
 		t.Fatal(err)
 	}
 	return f, len(f.Model.Requests())
@@ -255,9 +255,9 @@ func TestATurnToldAShapedPlanMidTurnReopensNothing(t *testing.T) {
 	t.Parallel()
 	f, before := olderPagePlanRig(t,
 		evals.Call("d1", catalog.DoPlanStepTool, map[string]any{"step": "review"}),
-		evals.Call("r1", catalog.PlanReopenTool, map[string]any{"step": "reader"}),
+		evals.Call("r1", catalog.PlanReopenTool, map[string]any{"step": "token"}),
 		evals.Say("Press Do it again on the step."))
-	accepted, err := f.Ask("both", "prepare the note, then do the reader step again", nil)
+	accepted, err := f.Ask("both", "prepare the note, then do the sign-in step again", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

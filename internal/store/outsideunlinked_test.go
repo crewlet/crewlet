@@ -10,8 +10,8 @@ import (
 // listing that never reads a payload. Mutation: drop the tag.
 func TestAnAnswersUnlinkedVendorsAreTagged(t *testing.T) {
 	t.Parallel()
-	raw := []byte(`{"state":"completed","outside_unlinked":["google_play","github"]}`)
-	if got := store.ExtractTags(raw)[store.OutsideUnlinkedTagKey]; got != ",github,google_play," {
+	raw := []byte(`{"state":"completed","outside_unlinked":["meta_ads","github"]}`)
+	if got := store.ExtractTags(raw)[store.OutsideUnlinkedTagKey]; got != ",github,meta_ads," {
 		t.Errorf("tag = %q, want each kind once, sorted", got)
 	}
 	if _, ok := store.ExtractTags([]byte(`{"state":"completed"}`))[store.OutsideUnlinkedTagKey]; ok {

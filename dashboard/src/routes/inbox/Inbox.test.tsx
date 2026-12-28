@@ -2816,7 +2816,6 @@ describe("the pane", () => {
             account_name: "Nimbus Ads",
             currency: "EUR",
             time_zone: "Europe/Berlin",
-            state: "serving",
           },
           acts: [
             {
@@ -5456,10 +5455,10 @@ describe("the OAuth clients a moved address left behind", () => {
           uri,
           clients: [
             {
-              vendor: "google",
-              id: "123456789012-abcdefghij.apps.googleusercontent.com",
-              label: "123456789012-abcdefgh…",
-              uses: [{ name: "google_play", title: "Google Play" }],
+              vendor: "module",
+              id: "acme-app",
+              label: "acme-app",
+              uses: [{ name: "acme_club", title: "Acme Club" }],
               redirect: "https://old-tunnel.example.com/webhooks/mcp-oauth",
               at: "2026-01-01T09:00:00Z",
             },
@@ -5490,12 +5489,12 @@ describe("the OAuth clients a moved address left behind", () => {
     const clients = within(pane).getByRole("list", {
       name: "OAuth clients to add the new redirect URI to",
     });
-    expect(clients.textContent).toContain("123456789012-abcdefgh…");
-    expect(clients.textContent).toContain("Google client of Google Play");
+    expect(clients.textContent).toContain("acme-app");
+    expect(clients.textContent).toContain("The app Acme Club signs in as");
     expect(clients.textContent).toContain("last signed in through old-tunnel.example.com");
-    expect(
-      within(clients).getByRole("link", { name: "Open Google sign-in" }).getAttribute("href"),
-    ).toBe("#/company/integrations/google?tab=settings&product=google_play");
+    expect(within(clients).getByRole("link", { name: "Open Acme Club" }).getAttribute("href")).toBe(
+      "#/company/integrations/acme_club",
+    );
     expect(within(clients).getByRole("link", { name: "Open search" }).getAttribute("href")).toBe(
       "#/settings/mcp-tools/servers/search?tab=connection",
     );

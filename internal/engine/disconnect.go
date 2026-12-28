@@ -29,8 +29,7 @@ type ConfigWriter interface {
 	// Seat reads one seat's whole entity as JSON, and SetSeat writes it
 	// back under the same handle. Separate from Apply because a merge patch
 	// replaces an array wholesale: patching `roles` would delete every other
-	// seat, while the entity route addresses a seat by its handle. Slack's
-	// teardown removes a seat's block here.
+	// seat, while the entity route addresses a seat by its handle.
 	Seat(ctx context.Context, handle string) ([]byte, error)
 	SetSeat(ctx context.Context, handle string, body []byte, summary string,
 		by iam.Actor) error
@@ -73,9 +72,8 @@ type vendorDisconnect struct {
 
 // teardown is the one method a disconnect calls, declared where it is called.
 //
-// Narrower than [setup.Teardowner], which is a [setup.Pass] too, so that
-// Slack's step, which has no vendor to reconcile against, needs no Run or
-// Needs that nothing would call. Every real pass still satisfies this.
+// Narrower than [setup.Teardowner], which is a [setup.Pass] too and has a Run
+// and a Needs that nothing here calls.
 type teardown interface {
 	Teardown(ctx context.Context, in setup.TeardownInput) (provision.Removed, error)
 }
@@ -97,10 +95,8 @@ func (d vendorDisconnect) Disconnect(
 			return err
 		}
 		if d.pass == nil {
-			// No kind in this build reaches this (Slack's step is
-			// [slackTeardown]); kept so a kind added with a read-only pass
-			// still HAS a disconnector, or its intent sits on the row for
-			// ever.
+			// A kind whose pass only reads: it still HAS a disconnector, or
+			// its intent sits on the row for ever.
 			return nil
 		}
 		var err error
@@ -226,12 +222,6 @@ func (e *Engine) disconnectors() map[integration.Kind]integration.Disconnector {
 			tearers[pass.Kind()] = tearer
 		}
 	}
-	// THE ONE STEP THAT IS NOT A PASS'S. Slack's pass removes nothing at
-	// Slack (a person deletes an app), so it is no Teardowner, yet every
-	// seat holds a sealed bot token and signing secret on the company
-	// document for a disconnect to remove. Registered by name, the only
-	// such entry.
-	tearers[integration.KindSlack] = slackTeardown{engine: e}
 	out := map[integration.Kind]integration.Disconnector{}
 	for _, kind := range integration.Kinds {
 		out[kind] = vendorDisconnect{engine: e, kind: kind, pass: tearers[kind]}

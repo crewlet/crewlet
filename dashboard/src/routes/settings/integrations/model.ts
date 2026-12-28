@@ -48,7 +48,6 @@ import {
   sectionsFor,
   stuckDisconnecting,
   stuckOn,
-  toolsOf,
   total,
   useSetup,
   type TileAction,
@@ -101,15 +100,6 @@ export const STORIES: Record<string, ToolStory> = {
       { text: " system user, assign it the ad accounts, generate its tokens and paste them here." },
     ],
   },
-  slack: {
-    does: [
-      "Answer mentions and direct messages",
-      "Reply in the thread they were asked in",
-      "Show they are working before they answer",
-    ],
-    identity: "Each agent posts as its own Slack app.",
-    byHand: [{ text: "Create one Slack app per agent from the manifest Crewlet writes." }],
-  },
   atlassian: {
     does: [
       "Work Jira issues they are assigned",
@@ -128,7 +118,7 @@ export const STORIES: Record<string, ToolStory> = {
       "Crewlet makes a Google Cloud service account for each agent, in a project that holds only Crewlet's accounts.",
     byHand: [
       {
-        text: "Connect Google once, on the Google page: one block in Cloud Shell, run once. Then, on each project agents may use, run the project block from the docs, which creates Crewlet's Operator role and its limited grants.",
+        text: "Connect Crewlet once, with one block in Cloud Shell. Then, on each project agents may use, run the project block from the docs, which creates Crewlet's Operator role and its limited grants.",
       },
     ],
   },
@@ -144,22 +134,6 @@ export const STORIES: Record<string, ToolStory> = {
       {
         text: "Save to create Crewlet's certificate authority, then add each server, compare its host key with the server's console, and run the server setup Crewlet gives you as root.",
       },
-    ],
-  },
-  google_play: {
-    does: [
-      "Read reviews, listings, releases, products, vitals and the monthly reports for the apps you choose",
-      "Draft releases, halt rollouts and manage testers and draft products where you allow operate",
-      "Ask you before any reply, listing, image, release, price or refund: building and uploading stay with your own pipeline",
-    ],
-    identity:
-      "Each agent has its own Google identity in your Google identity project; you invite it in Play Console with the app permissions it may act with. Its tokens never leave Crewlet.",
-    byHand: [
-      {
-        text: "Turn it on in Google, where Crewlet turns on its APIs and makes the company reader, then invite the reader and each agent's email in Play Console, ",
-      },
-      { ui: ["Users and permissions"] },
-      { text: "." },
     ],
   },
 };
@@ -267,33 +241,21 @@ function aboutOf(f: ReconcileFinding, seatOf: SeatOf): About {
  * vendor, a value to paste). Its agents cannot be given access through it yet.
  */
 export function connectionUnfinished(tool: Tool): boolean {
-  return tool.sections.some((s) => !s.seat && s.tool.configured && !s.tool.satisfied);
+  return tool.sections.some((s) => s.tool.configured && !s.tool.satisfied);
 }
 
 /** An agent with a step of its own left before it can act on a tool. */
 export interface WaitingAgent {
   handle: string;
   name: string;
-  /** Its step is a box on the settings form (a pasted token), not a control on its row. */
-  inForm: boolean;
 }
 
 /** The agents the engine says are waiting (`agents_waiting`), once each across the tool's surfaces. */
 export function agentsWaiting(tool: Tool): WaitingAgent[] {
   const out = new Map<string, WaitingAgent>();
-  for (const t of toolsOf(tool.sections)) {
+  for (const { tool: t } of tool.sections) {
     for (const handle of t.agents_waiting) {
-      const seat = t.seats?.find((s) => s.handle === handle);
-      // AN AGENT'S FORM AT A MODULE IS ITS ROW'S, never the settings form.
-      const inForm =
-        !seat?.module &&
-        (seat?.requirements ?? []).some((r) => r.required && !(r.present && r.resolved !== false));
-      const was = out.get(handle);
-      out.set(handle, {
-        handle,
-        name: seat?.name || handle,
-        inForm: (was?.inForm ?? false) || inForm,
-      });
+      out.set(handle, { handle, name: t.seats?.find((s) => s.handle === handle)?.name || handle });
     }
   }
   return [...out.values()];
@@ -307,7 +269,7 @@ export interface Tool {
   action: TileAction;
   bucket: Bucket;
   /** The settings form's sections, for the connect flow. */
-  sections: { name: string; tool: SetupToolState; seat?: string }[];
+  sections: { name: string; tool: SetupToolState }[];
   roster?: SetupToolState | undefined;
   seats: SeatRow[];
   issues: Issue[];
@@ -390,8 +352,6 @@ export interface DropPlan {
   stuck: string;
   /** What holds it ([stuckOn]), "" where nothing does. */
   stuckOn: "vendor" | "settings" | "";
-  apps: { handle: string; name: string; url: string }[];
-  appPath?: string | undefined;
   /** Set for a connection to an installed module (`DisconnectDialog`'s `module`). */
   module?: { address: boolean; agents: boolean } | undefined;
 }
@@ -451,7 +411,7 @@ function issuesOf(
 ): Issue[] {
   const out: Issue[] = [];
   for (const p of present) {
-    out.push(...surfaceIssues(entry, p));
+    out.push(...surfaceIssues(p));
     for (const f of p.row.reconcile?.findings ?? []) {
       if (advisory(f)) continue;
       const owner = ownerOf(f.actor ?? p.row.reconcile?.actor);
@@ -508,7 +468,7 @@ function issuesOf(
  * say". A finding the loop raised about the same edge says it in the loop's
  * own words, so the row's fact is not said twice.
  */
-function surfaceIssues(entry: Entry, p: ReturnType<typeof presentSurfaces>[number]): Issue[] {
+function surfaceIssues(p: ReturnType<typeof presentSurfaces>[number]): Issue[] {
   const { row, surface } = p;
   const kinds = new Set((row.reconcile?.findings ?? []).map((f) => f.kind));
   const ingress = [...kinds].some((k) => k.startsWith("ingress_"));
@@ -533,7 +493,7 @@ function surfaceIssues(entry: Entry, p: ReturnType<typeof presentSurfaces>[numbe
     add("endpoint", {
       tone: "warning",
       problem: `${surface.name} delivers to an old address, so its deliveries are lost.`,
-      remedy: `Set the address at ${entry.name} to the engine's, at the foot of the list.`,
+      remedy: `Set the address at ${surface.name} to the engine's, at the foot of the list.`,
       owner: "you",
     });
   }
@@ -763,7 +723,7 @@ export function deriveTool(entry: Entry, what: ToolInputs): Tool {
   const configured = present.length > 0;
   const sections = sectionsFor(entry, what.setup);
   const held = heldProducts(entry, sections);
-  const setupTools = toolsOf(sections);
+  const setupTools = sections.map((s) => s.tool);
   const state = entryState(entry, what.rows, what.rollups);
   const credentials = credentialFindings(present);
   const action = actionFor(state, setupTools, configured, credentials, what.guarded);
@@ -771,9 +731,7 @@ export function deriveTool(entry: Entry, what: ToolInputs): Tool {
   const roster = rosterOf(setupTools);
   const findings = seatFindingsOf(present.flatMap((p) => p.row.reconcile?.findings ?? []));
   const haveReady = haveReadyOf(
-    sections
-      .filter((s) => s.seat === undefined)
-      .flatMap((s) => splitFields(s.tool.requirements, () => "").connect),
+    sections.flatMap((s) => splitFields(s.tool.requirements, () => "").connect),
   );
   return {
     entry,
@@ -865,7 +823,7 @@ export function useIntegrations(): Model {
   const check = useCallback(
     async (tool: Tool): Promise<string> => {
       // ONLY A SURFACE THAT RUNS A PASS: the route answers 409 for one that
-      // does not (Slack's apps are made by hand), which is no answer to "look".
+      // does not, which is no answer to "look".
       const kinds = tool.entry.surfaces
         .filter((s) => setup.byKey.get(s.key)?.can_provision)
         .map((s) => s.key);
@@ -890,15 +848,6 @@ export function useIntegrations(): Model {
       kinds: disconnectOrder(tool.entry, rows, tool.sections),
       stuck: stuckDisconnecting(tool.entry, rows),
       stuckOn: stuckOn(tool.entry, rows),
-      apps: toolsOf(tool.sections)
-        .flatMap((t) => t.seats ?? [])
-        .filter((seat) => seat.manage_url)
-        .map((seat) => ({
-          handle: seat.handle,
-          name: seat.name || seat.handle,
-          url: seat.manage_url as string,
-        })),
-      appPath: tool.sections.find((s) => s.tool.manage_path)?.tool.manage_path,
       module: tool.entry.module && {
         address: tool.sections.some(
           (s) => !!s.tool.public_url || s.tool.seats?.some((a) => a.enrolled && !!a.public_url),

@@ -71,11 +71,8 @@ func TestAdminWaitDoublesAndCaps(t *testing.T) {
 
 // A SETTLED SURFACE TAKES THE SHARED INTERVAL, and there is only one.
 //
-// A per-surface override lived here, justified by Slack's app-manifest rate
-// limit — but Slack registers no reconciler, so the surface it was written for
-// could never have used it and nothing ever set it. It is collapsed rather
-// than left half-wired; this pins that there is one cadence, so re-adding a
-// knob means re-adding a caller with it.
+// This pins that there is one cadence, so adding a knob for one surface means
+// adding a caller with it.
 func TestASettledSurfaceTakesTheSharedInterval(t *testing.T) {
 	s := DefaultSchedule
 	if got := s.Next(Ready(), 0); got != s.Settled {

@@ -25,7 +25,7 @@ roles:
   - name: Owner
     handle: owner
     kind: human
-    contact: {slack_user_id: U0OWNER}
+    contact: {atlassian_account_id: acc-owner}
   - name: Dev
     handle: dev
     llm: p

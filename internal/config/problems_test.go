@@ -90,9 +90,9 @@ func TestAnOrgRuleIsLocatedWhereItWasWritten(t *testing.T) {
 		{
 			name: "a contact identity embedding a reference",
 			doc: "name: Acme\nroles:\n  - name: Sarah\n    kind: human\n" +
-				"    contact: {slack_user_id: \"U${SUFFIX}\"}\n",
+				"    contact: {atlassian_account_id: \"acc-${SUFFIX}\"}\n",
 			messageHas: "embeds a ${VAR}",
-			want:       []located{{"roles[0].contact.slack_user_id", "unknown_value", "sarah", ""}},
+			want:       []located{{"roles[0].contact.atlassian_account_id", "unknown_value", "sarah", ""}},
 		},
 		{
 			// ONE LINE, ONE PROBLEM PER SEAT, each at the name that seat
@@ -141,9 +141,9 @@ func TestAnOrgRuleIsLocatedWhereItWasWritten(t *testing.T) {
 			// its path sits in.
 			name: "a config rule inside a nested seat",
 			doc: "name: Acme\nunits:\n  - name: Eng\n    roles:\n      - name: Dev\n" +
-				"        integrations:\n          slack: {bot_token: \"xoxb-${REST}\"}\n",
-			messageHas: "bot_token",
-			want:       []located{{"units[0].roles[0].integrations.slack.bot_token", "shape", "dev", ""}},
+				"        integrations:\n          confluence: {enabled: true, operations: [read]}\n",
+			messageHas: "is not a Confluence space permission",
+			want:       []located{{"units[0].roles[0].integrations.confluence.operations[0]", "unknown_value", "dev", ""}},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -213,7 +213,6 @@ var humanSeatKeys = []humanSeatKey{
 	{"token_budget", "{day: 5}", agentOnlyOnHuman},
 	{"schedules", `[{name: digest, cron: "0 9 * * *", task: post}]`, agentOnlyOnHuman},
 	{"placement", "{node: n1}", agentOnlyOnHuman},
-	{"integrations.slack", `{bot_token: "${SARAH_SLACK_BOT}", signing_secret: "${SARAH_SLACK_SIGNING}"}`, agentOnlyOnHuman},
 	{"project", "ENG", agentOnlyOnHuman},
 	{"space", "DOCS", agentOnlyOnHuman},
 	{"mcp_env", "{atlassian: {JIRA_USERNAME: sarah}}", agentOnlyOnHuman},
@@ -226,7 +225,6 @@ var humanSeatKeys = []humanSeatKey{
 	{"integrations.google_cloud", "{enabled: false}", seatAccessOnHumanSeat},
 	{"integrations.ssh", "{enabled: false}", seatAccessOnHumanSeat},
 	{"integrations.meta_ads", "{enabled: false}", seatAccessOnHumanSeat},
-	{"integrations.google_play", "{enabled: false}", seatAccessOnHumanSeat},
 	{"integrations." + anyModule, "{enabled: false}", seatAccessOnHumanSeat},
 	{"avatar", "{character: hexlet, color: cyan}", avatarOnHuman},
 	{"email_budget", "{sent: {day: 5}}", emailsOnHuman},
@@ -235,7 +233,7 @@ var humanSeatKeys = []humanSeatKey{
 // humanSeatWith is a company whose first seat is a human one carrying keys,
 // beside a unit and an agent seat for its references to name.
 func humanSeatWith(keys ...humanSeatKey) string {
-	return seatWith("    kind: human\n    contact: {slack_user_id: U0SARAH}\n", keys...)
+	return seatWith("    kind: human\n    contact: {atlassian_account_id: acc-sarah}\n", keys...)
 }
 
 // seatWith is a company whose first seat, Sarah, is written with head and then
@@ -459,7 +457,7 @@ func TestEveryProblemHasAKind(t *testing.T) {
 // sentinel, and the kind of the problem that rule produced.
 func TestEveryOrgRuleHasTheKindTheContractNames(t *testing.T) {
 	t.Parallel()
-	human := "kind: human\n    contact: {slack_user_id: U0SARAH}\n"
+	human := "kind: human\n    contact: {atlassian_account_id: acc-sarah}\n"
 	for _, tc := range []struct {
 		rule, doc, kind string
 	}{
@@ -467,7 +465,7 @@ func TestEveryOrgRuleHasTheKindTheContractNames(t *testing.T) {
 		{"unknown seat kind", "name: Acme\nroles:\n  - name: Dev\n    kind: robot\n", "unknown_value"},
 		{"handle must match", "name: Acme\nroles:\n  - name: Dev\n    handle: Dev!\n", "unknown_value"},
 		{"value embeds a ${VAR} reference",
-			"name: Acme\nroles:\n  - name: Sarah\n    kind: human\n    contact: {slack_user_id: \"U${S}\"}\n",
+			"name: Acme\nroles:\n  - name: Sarah\n    kind: human\n    contact: {atlassian_account_id: \"acc-${S}\"}\n",
 			"unknown_value"},
 		{"duplicate handle",
 			"name: Acme\nroles:\n  - name: Dev\n  - name: Developer\n    handle: dev\n", "conflict"},
@@ -476,8 +474,8 @@ func TestEveryOrgRuleHasTheKindTheContractNames(t *testing.T) {
 		// `invalid`.
 		{"duplicate contact identity",
 			"name: Acme\nroles:\n  - name: Sarah\n    kind: human\n" +
-				"    contact: {slack_user_id: U0F}\n  - name: Ada\n    kind: human\n" +
-				"    contact: {slack_user_id: U0F}\n",
+				"    contact: {atlassian_account_id: acc-f}\n  - name: Ada\n    kind: human\n" +
+				"    contact: {atlassian_account_id: acc-f}\n",
 			"conflict"},
 		// The id minted from `Platform` and the one `Product` wrote are
 		// one key.
@@ -673,7 +671,7 @@ func TestAnAdmittedCompanyHasNoAdmissionWarnings(t *testing.T) {
 	// whose agents hear no alarm is advised so.
 	cfg := parsed(t, "name: Acme\nroles:\n  - name: CEO\n    manages: [ghost]\n    health_tools: true\n"+
 		"  - name: Founder\n    kind: human\n"+
-		"    contact:\n      slack_user_id: U0FOUNDER\n")
+		"    contact:\n      atlassian_account_id: acc-founder\n")
 	if err := cfg.ValidateAdmission(); err != nil {
 		t.Fatalf("the fixture breaks an admission rule: %v", err)
 	}

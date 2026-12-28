@@ -530,34 +530,16 @@ func (c Catalog) Tool(name string) (Tool, bool) {
 	return c.Tools[i], true
 }
 
-// Permits reports whether an identity holding roles may call op: op names no
-// role, or roles holds one it names.
-func Permits(op Operation, roles []string) bool {
-	if len(op.Roles) == 0 {
-		return true
-	}
-	for _, r := range roles {
-		if slices.Contains(op.Roles, r) {
-			return true
-		}
-	}
-	return false
-}
-
 var (
 	catalogsMu sync.Mutex
 	catalogs   = map[string]func() Catalog{}
 )
 
-// Register adds a product's catalog, from its package's init: an invalid
-// catalog, a second one for a kind, or a tool another catalog lists is a
-// build fault, and panics.
-func Register(c Catalog) { RegisterFunc(c.Kind, func() Catalog { return c }) }
-
-// RegisterFunc adds kind's catalog, built and validated at first use, so a
-// catalog of thousands of rows costs nothing at init (every push's hook runs
-// the binary's init).
-func RegisterFunc(kind string, build func() Catalog) {
+// Register adds kind's catalog, from its package's init, built and validated at
+// first use, so a catalog of thousands of rows costs nothing at init (every
+// push's hook runs the binary's init). An invalid catalog, a second one for a
+// kind, or a tool another catalog lists is a build fault, and panics.
+func Register(kind string, build func() Catalog) {
 	catalogsMu.Lock()
 	defer catalogsMu.Unlock()
 	if _, dup := catalogs[kind]; dup {

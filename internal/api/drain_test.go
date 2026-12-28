@@ -56,7 +56,8 @@ func drainingAppOn(t *testing.T, rt api.NodeRuntime) *api.App {
 	t.Helper()
 	b := closedPosture()
 	b.API.Auth.AllowedOrigins = []string{"https://ops.example.com"}
-	desk, err := module.Parse([]byte(moduletest.Desk))
+	// One with an address of the company's and one for each agent.
+	desk, err := module.Parse([]byte(moduletest.Apps()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,9 +127,9 @@ var startsWork = []struct {
 	mounted      bool
 }{
 	{http.MethodPost, "/webhooks/desk", true},
-	{http.MethodPost, "/webhooks/slack/ceo", true},
+	{http.MethodPost, "/webhooks/desk/ceo", true},
 	{http.MethodGet, "/webhooks/desk?challenge=c", true},
-	{http.MethodGet, "/webhooks/slack-oauth?code=c", true},
+	{http.MethodGet, "/webhooks/mcp-oauth?code=c", true},
 	{http.MethodGet, "/trips/desk?code=c&state=s", false},
 	{http.MethodGet, "/trips/desk/go?state=s", false},
 	{http.MethodPut, "/config", false},

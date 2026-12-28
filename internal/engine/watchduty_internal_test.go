@@ -145,6 +145,25 @@ func (p *fakeRunProber) Run(context.Context, string, map[string]string) (check.O
 		Said: "The latest run of deploy.yml finished."}, nil
 }
 
+// dueWatch is a watch of item that is due at now, on a workflow run that last read
+// as failed.
+func dueWatch(now time.Time, fleet fleettime.Clock, id, item string) worklet.Watch {
+	spec, _ := json.Marshal(check.Spec{Kind: check.KindVendorProbe, Integration: "hub", Probe: "workflow_run",
+		Target: map[string]string{"repo": "acme/web", "workflow": "deploy.yml"},
+		Cond:   check.Condition{Op: check.OpEquals, Value: "success"}})
+	first := &worklet.WatchResult{Outcome: string(check.OutcomeFailed), Digest: "an earlier reading",
+		At: now.Add(-time.Hour)}
+	return worklet.Watch{ID: id, Task: item, Seat: "sre", Check: spec, Every: 300, Until: fleet.DeadlineIn(time.Hour),
+		WakeOn: worklet.WakeOnChange, Said: "watching hub workflow run of acme/web", First: first, Last: first}
+}
+
+// hubReads is what a tick reads with where the company has p at hub.
+func hubReads(p check.Prober) reads.Reads {
+	return reads.Reads{Probers: map[string]check.Prober{"hub": p}, Probes: check.Probes{{Integration: "hub",
+		Name: "workflow_run", Params: []check.ProbeParam{{Name: "repo", Bound: true}, {Name: "workflow", Bound: true}},
+		Fields: []string{"conclusion"}, Calls: 1}}}
+}
+
 // A TICK RUNS ONLY THE DUE WATCHES OVER THE TRACKER: a changed one records,
 // wakes its item at now and ends, one whose item left in progress ends unread,
 // and a run kept for no running watch is dropped. Mutation: skip the sweep.
@@ -152,18 +171,8 @@ func TestATickRunsTheDueWatchesOverTheTracker(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
-	spec := check.Spec{Kind: check.KindVendorProbe, Integration: "hub", Probe: "workflow_run",
-		Target: map[string]string{"repo": "acme/web", "workflow": "deploy.yml"},
-		Cond:   check.Condition{Op: check.OpEquals, Value: "success"}}
-	first := &worklet.WatchResult{Outcome: string(check.OutcomeFailed), Digest: "an earlier reading",
-		At: now.Add(-time.Hour)}
-	specJSON, _ := json.Marshal(spec)
 	fleet := fleettime.New(func() time.Time { return now }, nil)
-	watchOn := func(id, item string) worklet.Watch {
-		return worklet.Watch{ID: id, Task: item, Seat: "sre", Check: specJSON, Every: 300,
-			Until:  fleet.DeadlineIn(time.Hour),
-			WakeOn: worklet.WakeOnChange, Said: "watching hub workflow run of acme/web", First: first, Last: first}
-	}
+	watchOn := func(id, item string) worklet.Watch { return dueWatch(now, fleet, id, item) }
 	tracker := &fakeWatchTracker{
 		watches: []worklet.Watch{watchOn("w-a", "item-a"), watchOn("w-b", "item-b"), watchOn("w-c", "item-c")},
 		tasks: map[string]worklet.Task{
@@ -183,11 +192,7 @@ func TestATickRunsTheDueWatchesOverTheTracker(t *testing.T) {
 	prober := &fakeRunProber{conclusion: "success"}
 	tick := watchTick{reader: tracker, writer: tracker, runs: runs, now: func() time.Time { return now },
 		fleet: fleet, rand: rand.New(rand.NewPCG(1, 2)),
-		reads: func(context.Context, string) (reads.Reads, error) {
-			return reads.Reads{Probers: map[string]check.Prober{"hub": prober}, Probes: check.Probes{{Integration: "hub",
-				Name: "workflow_run", Params: []check.ProbeParam{{Name: "repo", Bound: true}, {Name: "workflow", Bound: true}},
-				Fields: []string{"conclusion"}, Calls: 1}}}, nil
-		}}
+		reads: func(context.Context) (reads.Reads, error) { return hubReads(prober), nil }}
 
 	tally, swept, err := tick.run(ctx)
 	if err != nil || tally != (watch.Tally{Run: 1, Changed: 1, Woke: 1, Ended: 1}) || swept != 1 || prober.runs != 1 {
@@ -229,6 +234,36 @@ func TestAVendorsRateLimitIsToldFromItsOtherRefusals(t *testing.T) {
 	} {
 		if got := watchRateLimited(err); got != want {
 			t.Errorf("watchRateLimited(%v) = %v, want %v", err, got, want)
+		}
+	}
+}
+
+// A TICK BUILDS WHAT ITS CHECKS READ WITH ONCE, however many watches are due, and
+// not at all where none is: building it resolves every integration's credential.
+// Mutation: build it for each watch, or before the first check.
+func TestATickBuildsItsReadsOnceAndOnlyForADueWatch(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	fleet := fleettime.New(func() time.Time { return now }, nil)
+	working := map[string]worklet.Task{
+		"item-a": {ID: "item-a", Project: "WEB", Status: worklet.StatusInProgress},
+		"item-b": {ID: "item-b", Project: "WEB", Status: worklet.StatusInProgress},
+	}
+	for _, c := range []struct {
+		watches           []worklet.Watch
+		wantRun, wantRead int
+	}{
+		{nil, 0, 0},
+		{[]worklet.Watch{dueWatch(now, fleet, "w-a", "item-a"), dueWatch(now, fleet, "w-b", "item-b")}, 2, 1},
+	} {
+		tracker := &fakeWatchTracker{watches: c.watches, tasks: working}
+		prober, built := &fakeRunProber{conclusion: "success"}, 0
+		tick := watchTick{reader: tracker, writer: tracker, runs: memory.NewFleet(),
+			now: func() time.Time { return now }, fleet: fleet, rand: rand.New(rand.NewPCG(1, 2)),
+			reads: func(context.Context) (reads.Reads, error) { built++; return hubReads(prober), nil }}
+		if tally, _, err := tick.run(t.Context()); err != nil || tally.Run != c.wantRun || built != c.wantRead {
+			t.Errorf("%d due watches: ran %d and built the reads %d times (%v), want %d and %d",
+				len(c.watches), tally.Run, built, err, c.wantRun, c.wantRead)
 		}
 	}
 }

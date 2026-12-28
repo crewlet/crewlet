@@ -134,8 +134,8 @@ func TestCheckSeatsStoresNothing(t *testing.T) {
 	}
 }
 
-// cloudSeatDoc is a company whose CTO is on at Google Cloud.
-const cloudSeatDoc = `
+// adsSeatDoc is a company whose CTO is on at Meta Ads Manager.
+const adsSeatDoc = `
 name: Acme
 providers:
   sandbox: {fake: true}
@@ -143,15 +143,13 @@ providers:
     zulu:
       model: claude-sonnet-5
 integrations:
-  google_cloud:
-    enabled: true
-    provisioning: {identity_project: acme-crewlet-id, federation_key: "${CREWLET_GOOGLE_CLOUD_KEY}"}
+  meta_ads: {enabled: true, app_id: "1", app_secret: "${META_APP_SECRET}", read_token: "${META_READ_TOKEN}"}
 roles:
   - name: CTO
     handle: cto
     llm: zulu
     integrations:
-      google_cloud: {enabled: true, level: viewer, projects: [acme-web]}
+      meta_ads: {enabled: true, level: read, ad_accounts: [act_1]}
 `
 
 // A DISCONNECT GIVES UP THE INTEGRATION'S CONSENT GRANT once its block is
@@ -163,14 +161,14 @@ roles:
 func TestADisconnectGivesUpTheIntegrationsConsentGrant(t *testing.T) {
 	t.Parallel()
 	s := newSurface(t)
-	s.seed(t, cloudSeatDoc)
+	s.seed(t, adsSeatDoc)
 	out, err := s.service().Disconnect(t.Context(), configapi.DisconnectRequest{
-		Kind: "google_cloud", Summary: "disconnect google cloud", By: iam.Actor{Name: "jane", Kind: iam.ActorHuman}})
+		Kind: "meta_ads", Summary: "disconnect Meta Ads Manager", By: iam.Actor{Name: "jane", Kind: iam.ActorHuman}})
 	if err != nil {
 		t.Fatalf("Disconnect: %v", err)
 	}
-	before := s.oauth.givenUp["google_cloud"]
-	if before == nil || before.Integrations.GoogleCloud == nil {
+	before := s.oauth.givenUp["meta_ads"]
+	if before == nil || before.Integrations.MetaAds == nil {
 		t.Fatalf("the engine was handed %+v, want the document before the disconnect", before)
 	}
 	if out.Consent == nil || out.Consent.Revocation != "shared" || out.Consent.Said == "" {

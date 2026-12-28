@@ -9,7 +9,6 @@
           "can_provision": false,
           "configured": false,
           "enabled": false,
-          "form_complete": false,
           "key": "google_cloud",
           "prepare": [
             {
@@ -409,7 +408,7 @@
               "mintable": true,
               "more": [
                 {
-                  "text": "If the block stops, its last line starts \"Crewlet setup stopped:\" and says what to do: run gcloud auth login when Cloud Shell has no active account, or type the ID of a new, empty project when this one runs workloads, holds service accounts Crewlet did not make or cannot be created. It is safe to run again. Crewlet made this key when you started connecting and sealed it as GOOGLE_CLOUD_FEDERATION_KEY; Google holds only its public half. The block stays the same when you turn on another Google product."
+                  "text": "If the block stops, its last line starts \"Crewlet setup stopped:\" and says what to do: run gcloud auth login when Cloud Shell has no active account, or type the ID of a new, empty project when this one runs workloads, holds service accounts Crewlet did not make or cannot be created. It is safe to run again. Crewlet made this key when you started connecting and sealed it as GOOGLE_CLOUD_FEDERATION_KEY; Google holds only its public half."
                 }
               ],
               "multiline": true,
@@ -489,183 +488,6 @@
               "required": true,
               "resolved": false,
               "value": "false"
-            },
-            {
-              "config_path": "",
-              "field": "redirect_uri",
-              "group": "sign_in",
-              "hint": [
-                {
-                  "text": "Make a "
-                },
-                {
-                  "ui": [
-                    "Web application"
-                  ]
-                },
-                {
-                  "text": " client at "
-                },
-                {
-                  "ui": [
-                    "Google Cloud",
-                    "Credentials"
-                  ],
-                  "url": "https://console.cloud.google.com/apis/credentials"
-                },
-                {
-                  "text": " with this redirect URI."
-                }
-              ],
-              "kind": "redirect",
-              "label": "Authorized redirect URI",
-              "more": [
-                {
-                  "text": "Leave "
-                },
-                {
-                  "ui": [
-                    "Authorized JavaScript origins"
-                  ]
-                },
-                {
-                  "text": " empty. In "
-                },
-                {
-                  "ui": [
-                    "Google Auth Platform",
-                    "Audience"
-                  ],
-                  "url": "https://console.cloud.google.com/auth/audience"
-                },
-                {
-                  "text": ", choose "
-                },
-                {
-                  "ui": [
-                    "Internal"
-                  ]
-                },
-                {
-                  "text": " if whoever signs in is in the project's organization. Otherwise choose "
-                },
-                {
-                  "ui": [
-                    "External"
-                  ]
-                },
-                {
-                  "text": " and press "
-                },
-                {
-                  "ui": [
-                    "Publish app"
-                  ]
-                },
-                {
-                  "text": ", or add them as a test user: Google ends a "
-                },
-                {
-                  "ui": [
-                    "Testing"
-                  ]
-                },
-                {
-                  "text": " app's sign-in after 7 days ("
-                },
-                {
-                  "text": "Google's guide",
-                  "url": "https://support.google.com/cloud/answer/15549945"
-                },
-                {
-                  "text": ")."
-                }
-              ],
-              "present": false,
-              "redirect": {
-                "key": "api.external_url",
-                "url": ""
-              },
-              "required": false,
-              "resolved": null
-            },
-            {
-              "config_path": "integrations.google_cloud.sign_in_client.client_id",
-              "field": "sign_in_client_id",
-              "format": "\u003cproject number\u003e-\u003cid\u003e.apps.googleusercontent.com",
-              "group": "sign_in",
-              "hint": [
-                {
-                  "text": "The client every Google sign-in is made as, from "
-                },
-                {
-                  "ui": [
-                    "Google Cloud",
-                    "Credentials"
-                  ],
-                  "url": "https://console.cloud.google.com/apis/credentials"
-                },
-                {
-                  "text": "."
-                }
-              ],
-              "kind": "id",
-              "label": "OAuth client ID",
-              "more": [
-                {
-                  "text": "Google Play uses it to add agents for you. Its own oauth block overrides it."
-                }
-              ],
-              "present": false,
-              "required": false,
-              "resolved": null
-            },
-            {
-              "config_path": "integrations.google_cloud.sign_in_client.project",
-              "field": "sign_in_client_project",
-              "group": "sign_in",
-              "hint": [
-                {
-                  "text": "The ID of the project the client was made in."
-                }
-              ],
-              "kind": "id",
-              "label": "Project ID",
-              "more": [
-                {
-                  "text": "Optional. With it, Ask Crewlet links that project's Credentials, Audience and API pages."
-                }
-              ],
-              "present": false,
-              "required": false,
-              "resolved": null,
-              "shape": "google_project"
-            },
-            {
-              "check_note": "The client is proven by the Google sign-in, once saved.",
-              "config_path": "integrations.google_cloud.sign_in_client.client_secret",
-              "field": "sign_in_client_secret",
-              "group": "sign_in",
-              "hint": [
-                {
-                  "text": "The same client's secret, from "
-                },
-                {
-                  "ui": [
-                    "Google Cloud",
-                    "Credentials"
-                  ],
-                  "url": "https://console.cloud.google.com/apis/credentials"
-                },
-                {
-                  "text": "."
-                }
-              ],
-              "kind": "secret",
-              "label": "OAuth client secret",
-              "present": false,
-              "required": false,
-              "resolved": null
             }
           ],
           "satisfied": false,
@@ -679,7 +501,6 @@
           "can_provision": false,
           "configured": true,
           "enabled": true,
-          "form_complete": false,
           "key": "google_cloud",
           "prepare": [
             {
@@ -1080,7 +901,7 @@
               "mintable": true,
               "more": [
                 {
-                  "text": "If the block stops, its last line starts \"Crewlet setup stopped:\" and says what to do: run gcloud auth login when Cloud Shell has no active account, or type the ID of a new, empty project when this one runs workloads, holds service accounts Crewlet did not make or cannot be created. It is safe to run again. Crewlet made this key when you started connecting and sealed it as GOOGLE_CLOUD_FEDERATION_KEY; Google holds only its public half. The block stays the same when you turn on another Google product."
+                  "text": "If the block stops, its last line starts \"Crewlet setup stopped:\" and says what to do: run gcloud auth login when Cloud Shell has no active account, or type the ID of a new, empty project when this one runs workloads, holds service accounts Crewlet did not make or cannot be created. It is safe to run again. Crewlet made this key when you started connecting and sealed it as GOOGLE_CLOUD_FEDERATION_KEY; Google holds only its public half."
                 }
               ],
               "multiline": true,
@@ -1170,183 +991,6 @@
               "required": true,
               "resolved": true,
               "value": "true"
-            },
-            {
-              "config_path": "",
-              "field": "redirect_uri",
-              "group": "sign_in",
-              "hint": [
-                {
-                  "text": "Make a "
-                },
-                {
-                  "ui": [
-                    "Web application"
-                  ]
-                },
-                {
-                  "text": " client at "
-                },
-                {
-                  "ui": [
-                    "Google Cloud",
-                    "Credentials"
-                  ],
-                  "url": "https://console.cloud.google.com/apis/credentials"
-                },
-                {
-                  "text": " with this redirect URI."
-                }
-              ],
-              "kind": "redirect",
-              "label": "Authorized redirect URI",
-              "more": [
-                {
-                  "text": "Leave "
-                },
-                {
-                  "ui": [
-                    "Authorized JavaScript origins"
-                  ]
-                },
-                {
-                  "text": " empty. In "
-                },
-                {
-                  "ui": [
-                    "Google Auth Platform",
-                    "Audience"
-                  ],
-                  "url": "https://console.cloud.google.com/auth/audience"
-                },
-                {
-                  "text": ", choose "
-                },
-                {
-                  "ui": [
-                    "Internal"
-                  ]
-                },
-                {
-                  "text": " if whoever signs in is in the project's organization. Otherwise choose "
-                },
-                {
-                  "ui": [
-                    "External"
-                  ]
-                },
-                {
-                  "text": " and press "
-                },
-                {
-                  "ui": [
-                    "Publish app"
-                  ]
-                },
-                {
-                  "text": ", or add them as a test user: Google ends a "
-                },
-                {
-                  "ui": [
-                    "Testing"
-                  ]
-                },
-                {
-                  "text": " app's sign-in after 7 days ("
-                },
-                {
-                  "text": "Google's guide",
-                  "url": "https://support.google.com/cloud/answer/15549945"
-                },
-                {
-                  "text": ")."
-                }
-              ],
-              "present": false,
-              "redirect": {
-                "key": "api.external_url",
-                "url": ""
-              },
-              "required": false,
-              "resolved": null
-            },
-            {
-              "config_path": "integrations.google_cloud.sign_in_client.client_id",
-              "field": "sign_in_client_id",
-              "format": "\u003cproject number\u003e-\u003cid\u003e.apps.googleusercontent.com",
-              "group": "sign_in",
-              "hint": [
-                {
-                  "text": "The client every Google sign-in is made as, from "
-                },
-                {
-                  "ui": [
-                    "Google Cloud",
-                    "Credentials"
-                  ],
-                  "url": "https://console.cloud.google.com/apis/credentials"
-                },
-                {
-                  "text": "."
-                }
-              ],
-              "kind": "id",
-              "label": "OAuth client ID",
-              "more": [
-                {
-                  "text": "Google Play uses it to add agents for you. Its own oauth block overrides it."
-                }
-              ],
-              "present": false,
-              "required": false,
-              "resolved": null
-            },
-            {
-              "config_path": "integrations.google_cloud.sign_in_client.project",
-              "field": "sign_in_client_project",
-              "group": "sign_in",
-              "hint": [
-                {
-                  "text": "The ID of the project the client was made in."
-                }
-              ],
-              "kind": "id",
-              "label": "Project ID",
-              "more": [
-                {
-                  "text": "Optional. With it, Ask Crewlet links that project's Credentials, Audience and API pages."
-                }
-              ],
-              "present": false,
-              "required": false,
-              "resolved": null,
-              "shape": "google_project"
-            },
-            {
-              "check_note": "The client is proven by the Google sign-in, once saved.",
-              "config_path": "integrations.google_cloud.sign_in_client.client_secret",
-              "field": "sign_in_client_secret",
-              "group": "sign_in",
-              "hint": [
-                {
-                  "text": "The same client's secret, from "
-                },
-                {
-                  "ui": [
-                    "Google Cloud",
-                    "Credentials"
-                  ],
-                  "url": "https://console.cloud.google.com/apis/credentials"
-                },
-                {
-                  "text": "."
-                }
-              ],
-              "kind": "secret",
-              "label": "OAuth client secret",
-              "present": false,
-              "required": false,
-              "resolved": null
             }
           ],
           "satisfied": false,
@@ -1360,7 +1004,6 @@
           "can_provision": false,
           "configured": true,
           "enabled": true,
-          "form_complete": true,
           "key": "google_cloud",
           "prepare": [
             {
@@ -1761,7 +1404,7 @@
               "mintable": true,
               "more": [
                 {
-                  "text": "If the block stops, its last line starts \"Crewlet setup stopped:\" and says what to do: run gcloud auth login when Cloud Shell has no active account, or type the ID of a new, empty project when this one runs workloads, holds service accounts Crewlet did not make or cannot be created. It is safe to run again. Crewlet made this key when you started connecting and sealed it as GOOGLE_CLOUD_FEDERATION_KEY; Google holds only its public half. The block stays the same when you turn on another Google product."
+                  "text": "If the block stops, its last line starts \"Crewlet setup stopped:\" and says what to do: run gcloud auth login when Cloud Shell has no active account, or type the ID of a new, empty project when this one runs workloads, holds service accounts Crewlet did not make or cannot be created. It is safe to run again. Crewlet made this key when you started connecting and sealed it as GOOGLE_CLOUD_FEDERATION_KEY; Google holds only its public half."
                 }
               ],
               "multiline": true,
@@ -1852,183 +1495,6 @@
               "required": true,
               "resolved": true,
               "value": "true"
-            },
-            {
-              "config_path": "",
-              "field": "redirect_uri",
-              "group": "sign_in",
-              "hint": [
-                {
-                  "text": "Make a "
-                },
-                {
-                  "ui": [
-                    "Web application"
-                  ]
-                },
-                {
-                  "text": " client at "
-                },
-                {
-                  "ui": [
-                    "Google Cloud",
-                    "Credentials"
-                  ],
-                  "url": "https://console.cloud.google.com/apis/credentials"
-                },
-                {
-                  "text": " with this redirect URI."
-                }
-              ],
-              "kind": "redirect",
-              "label": "Authorized redirect URI",
-              "more": [
-                {
-                  "text": "Leave "
-                },
-                {
-                  "ui": [
-                    "Authorized JavaScript origins"
-                  ]
-                },
-                {
-                  "text": " empty. In "
-                },
-                {
-                  "ui": [
-                    "Google Auth Platform",
-                    "Audience"
-                  ],
-                  "url": "https://console.cloud.google.com/auth/audience"
-                },
-                {
-                  "text": ", choose "
-                },
-                {
-                  "ui": [
-                    "Internal"
-                  ]
-                },
-                {
-                  "text": " if whoever signs in is in the project's organization. Otherwise choose "
-                },
-                {
-                  "ui": [
-                    "External"
-                  ]
-                },
-                {
-                  "text": " and press "
-                },
-                {
-                  "ui": [
-                    "Publish app"
-                  ]
-                },
-                {
-                  "text": ", or add them as a test user: Google ends a "
-                },
-                {
-                  "ui": [
-                    "Testing"
-                  ]
-                },
-                {
-                  "text": " app's sign-in after 7 days ("
-                },
-                {
-                  "text": "Google's guide",
-                  "url": "https://support.google.com/cloud/answer/15549945"
-                },
-                {
-                  "text": ")."
-                }
-              ],
-              "present": false,
-              "redirect": {
-                "key": "api.external_url",
-                "url": ""
-              },
-              "required": false,
-              "resolved": null
-            },
-            {
-              "config_path": "integrations.google_cloud.sign_in_client.client_id",
-              "field": "sign_in_client_id",
-              "format": "\u003cproject number\u003e-\u003cid\u003e.apps.googleusercontent.com",
-              "group": "sign_in",
-              "hint": [
-                {
-                  "text": "The client every Google sign-in is made as, from "
-                },
-                {
-                  "ui": [
-                    "Google Cloud",
-                    "Credentials"
-                  ],
-                  "url": "https://console.cloud.google.com/apis/credentials"
-                },
-                {
-                  "text": "."
-                }
-              ],
-              "kind": "id",
-              "label": "OAuth client ID",
-              "more": [
-                {
-                  "text": "Google Play uses it to add agents for you. Its own oauth block overrides it."
-                }
-              ],
-              "present": false,
-              "required": false,
-              "resolved": null
-            },
-            {
-              "config_path": "integrations.google_cloud.sign_in_client.project",
-              "field": "sign_in_client_project",
-              "group": "sign_in",
-              "hint": [
-                {
-                  "text": "The ID of the project the client was made in."
-                }
-              ],
-              "kind": "id",
-              "label": "Project ID",
-              "more": [
-                {
-                  "text": "Optional. With it, Ask Crewlet links that project's Credentials, Audience and API pages."
-                }
-              ],
-              "present": false,
-              "required": false,
-              "resolved": null,
-              "shape": "google_project"
-            },
-            {
-              "check_note": "The client is proven by the Google sign-in, once saved.",
-              "config_path": "integrations.google_cloud.sign_in_client.client_secret",
-              "field": "sign_in_client_secret",
-              "group": "sign_in",
-              "hint": [
-                {
-                  "text": "The same client's secret, from "
-                },
-                {
-                  "ui": [
-                    "Google Cloud",
-                    "Credentials"
-                  ],
-                  "url": "https://console.cloud.google.com/apis/credentials"
-                },
-                {
-                  "text": "."
-                }
-              ],
-              "kind": "secret",
-              "label": "OAuth client secret",
-              "present": false,
-              "required": false,
-              "resolved": null
             }
           ],
           "satisfied": true,

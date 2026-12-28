@@ -85,7 +85,7 @@ func (e *Engine) emailAsker(t emailTest) emailWorker {
 			}
 			return nil
 		},
-		stop: func(ctx context.Context) { e.forgetEmailTest(ctx, t) }}
+		stop: e.forgetEmailTests}
 }
 
 // emailTestDue reports whether t is to be asked now: never asked under the settings this
@@ -207,14 +207,17 @@ func (s *emailServer) allYes(tests []emailTest, c *Company, counts func(emailTes
 	})
 }
 
-// forgetEmailTest drops what t found, once email is off: the door is shut from then on,
-// and email that is on again asks every test first.
-func (e *Engine) forgetEmailTest(ctx context.Context, t emailTest) {
+// forgetEmailTests drops what every test found, once email is off: the door is shut from then on,
+// and email that is on again asks every test first. WHOEVER HEARS OF IT FIRST DROPS THEM ALL, since
+// each worker hears of it in its own time: email that is on again by then would open the port on what
+// a test found before, shut it as that test's worker hears, and open it once more.
+func (e *Engine) forgetEmailTests(ctx context.Context) {
 	e.judgeEmailDoor(ctx, func(s *emailServer) coord.MailState {
-		delete(s.found, t.name)
+		clear(s.found)
 		s.proven = emailLeavesBy{}
 		return coord.MailOff
 	})
+	e.kickEmail() // for a test that was asked already since email is on again
 }
 
 // judgeEmailDoor has judge take note of what was found and say how the door stands. Whoever

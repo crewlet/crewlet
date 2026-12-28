@@ -131,11 +131,8 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/confluence"
 	"github.com/crewlet/crewlet/internal/coord"
-	"github.com/crewlet/crewlet/internal/costlimit"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/googlecloud"
-	"github.com/crewlet/crewlet/internal/googlegrowth"
-	"github.com/crewlet/crewlet/internal/googleplay"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/jira"
@@ -146,7 +143,6 @@ import (
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/setup"
-	"github.com/crewlet/crewlet/internal/slack"
 	sshint "github.com/crewlet/crewlet/internal/ssh"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -252,13 +248,6 @@ type Options struct {
 	// reconcile loop writes, so the two cannot disagree.
 	Status Status
 
-	// SlackApps is which Slack app each agent seat authenticates as, by handle.
-	// A live fact from the engine and the only source: the company document
-	// names no app, since the app issues the token. It returns nil where no
-	// Slack transport runs, so the roster says only where the credential
-	// lives, which is what it can prove.
-	SlackApps func() map[string]string
-
 	// Consents starts, reads and gives up an integration's consent grant
 	// (consent.go). Nil answers those routes 501.
 	Consents ConsentSignIns
@@ -327,12 +316,9 @@ type Service struct {
 	// webhookBase and webhookBaseKey are the vendor's address and the Tier
 	// A key it is read from. See [Options.WebhookBase].
 	webhookBase, webhookBaseKey string
-	// slackApps is which Slack app each seat authenticates as, from the
-	// engine. See [Options.SlackApps].
-	slackApps func() map[string]string
-	consents  ConsentSignIns
-	secrets   setup.Secrets
-	passes    *setup.Runner
+	consents                    ConsentSignIns
+	secrets                     setup.Secrets
+	passes                      *setup.Runner
 	// access is the engine's per-seat access. See [Options.Access].
 	access  Access
 	probes  map[integration.Kind]setup.Probe
@@ -348,8 +334,6 @@ type Service struct {
 	clock func() time.Time
 	fleet fleettime.Clock
 	trips *trips.Pages
-	// stepChecks is the node's budget for one requirement's check.
-	stepChecks *costlimit.Limiter
 
 	// guard decides every route and the credential write one adds. No chart: no
 	// verb here asks a relation.
@@ -373,7 +357,6 @@ func New(opts Options) (*Service, error) {
 		{"Means.SignedIn", opts.Means.SignedIn == nil},
 		{"Sink", opts.Sink == nil},
 		{"Status", opts.Status == nil},
-		{"SlackApps", opts.SlackApps == nil},
 		{"StateCipher", opts.StateCipher == nil},
 		{"StateClaims", opts.StateClaims == nil},
 		{"Access", opts.Access == nil},
@@ -419,11 +402,9 @@ func New(opts Options) (*Service, error) {
 		drawers:        maps.Clone(opts.Drawers),
 		sink:           opts.Sink,
 		status:         opts.Status,
-		slackApps:      opts.SlackApps,
 		consents:       opts.Consents,
 		clock:          now,
 		fleet:          opts.FleetTime,
-		stepChecks:     newStepCheckLimiter(now),
 		guard:          authz.ContextGuard(authz.NoChart{}, opts.FleetTime),
 		writer: setup.Writer{
 			Secrets: opts.Secrets,
@@ -522,14 +503,9 @@ func (s *Service) Routes(mux authz.Mux) error {
 	// remove, restore), so it rewrites.
 	post("POST /setup/integrations/{kind}/access/seats/{handle}/{lane}/{action}",
 		authz.EffectRewrites, s.accessAct)
-	// A Slack app's install link, minted on request and never stored: the one
-	// seat action that answers something other than the tab.
-	post("POST /setup/integrations/slack/access/seats/{handle}/{lane}/install",
-		authz.EffectCreates, s.accessInstall)
 	// A credential a person created at the vendor, checked and sealed for one
-	// agent.
-	// An agent's own identity at the vendor (accessidentity.go): kept, or given
-	// up for the company's. Each may seal or clear a credential.
+	// agent. An agent's own identity at the vendor (accessidentity.go): kept,
+	// or given up for the company's. Each may seal or clear a credential.
 	post("POST /setup/integrations/{kind}/access/seats/{handle}/{lane}/identity",
 		authz.EffectRewrites, s.accessIdentity)
 	mount("DELETE /setup/integrations/{kind}/access/seats/{handle}/{lane}/identity", authz.ActionSetupConnect,
@@ -665,11 +641,6 @@ type ToolState struct {
 	// can act here, by handle in roster order ([agentsWaiting]).
 	AgentsWaiting []string `json:"agents_waiting"`
 
-	// FormComplete is whether every box the dialog draws is answered (the
-	// company block's requirements and every seat's).
-	// An agent at a connected module has a form of its own.
-	FormComplete bool `json:"form_complete"`
-
 	// InboundPath is where this app's deliveries arrive, PublicURL that path on
 	// the address apps reach this deployment at. Empty with no inbound route or
 	// no base.
@@ -679,17 +650,6 @@ type ToolState struct {
 	// CanProvision reports that this build runs a provisioning pass for the
 	// app, so the screen offers the button only where something is behind it.
 	CanProvision bool `json:"can_provision"`
-
-	// SeatsRequired is whether an agent acts here only through its own app,
-	// so one turned on without it is waiting (Slack).
-	// Elsewhere a seat credential upgrades a working app, so an empty roster is a choice.
-	SeatsRequired bool `json:"seats_required,omitempty"`
-
-	// ManagePath is what a person clicks at the app to delete one agent's app,
-	// once a seat's ManageURL has opened it. The same for every seat, so stated
-	// once. Empty where the engine removes what it made, which is every app but
-	// the two whose per-agent apps only their owner can delete.
-	ManagePath string `json:"manage_path,omitempty"`
 
 	// HeldBy is the Crewlet service the document declares in this surface's
 	// place ("doclet" for Confluence, "worklet" for Jira), or the connection it
@@ -705,9 +665,8 @@ type ToolState struct {
 	// on every run, or null. Never stored.
 	NeedsOperator *setup.Requirement `json:"needs_operator,omitempty"`
 
-	// Seats are the per-seat requirement lists for an app whose credentials
-	// live on the seat, not the company. Slack is the one: each agent has its
-	// own bot token and signing secret, and a submission names its seat.
+	// Seats are the agents of an app each has credentials of its own at. At a
+	// connected module each has a form, and a submission names its seat.
 	Seats []SeatState `json:"seats,omitempty"`
 }
 
@@ -724,20 +683,6 @@ type SeatState struct {
 	InboundPath string `json:"inbound_path,omitempty"`
 	PublicURL   string `json:"public_url,omitempty"`
 
-	// Manifest is the app definition this seat's own app is created from, ready
-	// to paste, for an app whose seats a person builds by hand. The engine's
-	// own, byte for byte what the reconcile loop creates apps from: a wrong
-	// scope, event or request URL yields a bot that reports success and sees an
-	// empty workspace. Empty with no public address (the request URL is built
-	// from it) or no manifest for the app.
-	Manifest string `json:"manifest,omitempty"`
-
-	// ManifestNote is why there is no manifest when there could have been one.
-	// A silent absence is the worst answer, since the field help tells an
-	// operator to paste one: a role name past Slack's app-name cap, or no
-	// public address, would leave an instruction pointing at nothing.
-	ManifestNote string `json:"manifest_note,omitempty"`
-
 	// Secrets names, sorted, the variables this seat's own credentials live in.
 	// Names, never values, as [setup.Requirement.SecretName]. It is what a
 	// disconnect leaves behind: walking only company-level requirements never
@@ -745,9 +690,7 @@ type SeatState struct {
 	Secrets []string `json:"secrets,omitempty"`
 
 	// Present is whether this seat has started: something is written for it,
-	// working or not. Explicit because the roll-up once indexed
-	// `Requirements[0]`, which only Slack fills, and panicked when a second app
-	// grew a roster.
+	// working or not.
 	Present bool `json:"present"`
 
 	// Enrolled is a seat turned on for this integration, holding anything or
@@ -757,15 +700,8 @@ type SeatState struct {
 	Enrolled bool `json:"enrolled,omitempty"`
 
 	// Detail is the roster's one line under a seat's name: where its credential
-	// is kept, or what is missing. Only Slack has a per-seat inbound path to
-	// show; "no inbound path yet" on every other app said nothing about whether
-	// the agent can act as itself.
+	// is kept, or what is missing.
 	Detail string `json:"detail,omitempty"`
-
-	// ManageURL is where a person DELETES what this seat holds at the app, when
-	// the engine cannot: the disconnect dialog hands over a link rather than
-	// claim to have finished.
-	ManageURL string `json:"manage_url,omitempty"`
 
 	// Module is what a connected module has for this agent, nil at an
 	// integration this build has itself.
@@ -922,7 +858,7 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 	var seats []SeatState
 	var configured, enabled bool
 	var guide setup.Guide
-	var managePath, heldBy, heldByTitle, heldAs string
+	var heldBy, heldByTitle, heldAs string
 	var of *ModuleState
 	inbound := inboundPath(kind)
 	switch kind {
@@ -969,8 +905,7 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 		// in the document.
 		block := company.Integrations.GoogleCloud
 		guide = googlecloud.Guide()
-		reqs = append(googlecloud.Requirements(company.Name, block, s.resolve),
-			googlegrowth.SignInClient(block, s.resolve)...)
+		reqs = googlecloud.Requirements(company.Name, block, s.resolve)
 		// THE KEY ALONE IS NOT A CONNECTION ANYBODY STARTED: the form makes it
 		// when it opens (MintFirst), and a form opened and closed is nothing
 		// to pause or finish.
@@ -984,30 +919,6 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 		reqs = sshint.Requirements(block, s.resolve)
 		configured = block != nil
 		enabled = block != nil && block.Enabled
-	case integration.KindGooglePlay:
-		// No roster and no credential: agents sign in as their growth
-		// identities, which the Google identity pass makes, and publishing is
-		// held for an administrator.
-		block := company.Integrations.GooglePlay
-		guide = googleplay.Guide()
-		reqs = googleplay.Requirements(company)
-		configured = block != nil
-		enabled = block != nil && block.Enabled
-	case integration.KindSlack:
-		// The only per-seat vendor: the company block authenticates
-		// nothing; every agent has its own Slack app.
-		block := company.Integrations.Slack
-		guide = slack.Guide()
-		reqs = append(slack.CompanyRequirements(block, s.resolve), workingStatus(company.Chat))
-		seats = slackSeats(roster, s.resolve, s.apps(), s.webhookBase, s.webhookBaseKey)
-		managePath = slack.ManagePath()
-		// Configured when any seat is: the block is optional settings.
-		for _, seat := range seats {
-			if len(seat.Requirements) > 0 && seat.Requirements[0].Present {
-				configured, enabled = true, true
-				break
-			}
-		}
 	default:
 		if c == nil {
 			return ToolState{}, false
@@ -1042,30 +953,14 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 	}
 	setup.MarkDone(guide.Prepare, reqs)
 
-	satisfied := len(setup.Outstanding(reqs)) == 0
-	// Whether this dialog has a box left to fill, the one question Continue
-	// can answer (the form edits the company block and the seat credentials).
-	formComplete := satisfied
-	for _, seat := range seats {
-		if seat.Module == nil && len(setup.Outstanding(seat.Requirements)) > 0 {
-			formComplete = false
-			break
-		}
-	}
-	// The app where the roster is the integration: each Slack agent posts
-	// as itself.
-	seatsRequired := kind == integration.KindSlack
 	state := ToolState{
 		Kind: kind, Module: of, Configured: configured, Enabled: enabled, Guide: guide,
 		Requirements:  reqs,
 		Seats:         seats,
-		Satisfied:     satisfied,
-		AgentsWaiting: agentsWaiting(seats, seatsRequired || of != nil, nil),
-		FormComplete:  formComplete,
+		Satisfied:     len(setup.Outstanding(reqs)) == 0,
+		AgentsWaiting: agentsWaiting(seats, of != nil, nil),
 		InboundPath:   inbound,
 		CanProvision:  s.passes.Serves(kind),
-		SeatsRequired: seatsRequired,
-		ManagePath:    managePath,
 		HeldBy:        heldBy,
 		HeldByTitle:   heldByTitle,
 		HeldAs:        heldAs,
@@ -1102,8 +997,8 @@ func atlassianSeats(roster *org.Organization, resolve func(string) (string, bool
 ) []SeatState {
 	out := []SeatState{}
 	for role := range roster.AllRoles() {
-		// Through the seat, as slackSeats does: the handle defaults from the
-		// name and "is this a person" is the org model's question.
+		// Through the seat: the handle defaults from the name and "is this a
+		// person" is the org model's question.
 		seat := role
 		if !seat.IsAgent() {
 			continue
@@ -1199,7 +1094,7 @@ func withLoopFindings(state ToolState, loop loopFound) ToolState {
 			named[handle] = true
 		}
 	}
-	state.AgentsWaiting = agentsWaiting(state.Seats, state.SeatsRequired || state.Module != nil, named)
+	state.AgentsWaiting = agentsWaiting(state.Seats, state.Module != nil, named)
 	seats := make([]SeatState, 0, len(state.Seats))
 	for _, seat := range state.Seats {
 		if f, named := faults[seat.Handle]; named {
@@ -1373,8 +1268,8 @@ func atlassianSeatVars(roster *org.Organization, kind integration.Kind) []string
 // the store is the company's and a value may be shared with another deployment.
 //
 // Seats' own credentials count (a pass's minted token, Atlassian's address
-// slot, Slack's per-seat secrets), not only company-level requirements. Only
-// what is stored is named: a requirement nobody set is a list nobody can act on.
+// slot), not only company-level requirements. Only what is stored is named: a
+// requirement nobody set is a list nobody can act on.
 func orphanedSecrets(kind integration.Kind, state ToolState) []string {
 	out := []string{}
 	add := func(reqs []setup.Requirement) {
@@ -1392,9 +1287,7 @@ func orphanedSecrets(kind integration.Kind, state ToolState) []string {
 		if seat.Module != nil {
 			continue // deleted with the connection ([ToolState.left])
 		}
-		// A per-seat form's fields (Slack's) and the mcp_env slots every
-		// other app seals into.
-		add(seat.Requirements)
+		// The mcp_env slots an app seals into.
 		out = append(out, seat.Secrets...)
 	}
 	slices.Sort(out)
@@ -1505,8 +1398,7 @@ func named(values map[string]string, reqs []setup.Requirement) bool {
 func seatChoices(roster *org.Organization, reqs []setup.Requirement) {
 	var choices []setup.Choice
 	for role := range roster.AllRoles() {
-		// Through the seat, as slackSeats does, so the identity rule has one
-		// implementation.
+		// Through the seat, so the identity rule has one implementation.
 		seat := role
 		if !seat.IsAgent() {
 			continue
@@ -1527,76 +1419,6 @@ func seatChoices(roster *org.Organization, reqs []setup.Requirement) {
 			reqs[i].Choices = append(slices.Clone(reqs[i].Choices), choices...)
 		}
 	}
-}
-
-// apps is which Slack app each seat authenticates as, or nil where no Slack
-// transport is running.
-func (s *Service) apps() map[string]string { return s.slackApps() }
-
-// slackSeats is every agent seat's own Slack setup, not only configured ones:
-// the list is what a form renders from, so omitting seats with no app would
-// leave no way to give them one. Humans are excluded; the engine neither
-// provisions nor holds a token for a person's Slack account.
-func slackSeats(roster *org.Organization,
-	resolve func(string) (string, bool),
-	apps map[string]string, webhookBase, webhookBaseKey string,
-) []SeatState {
-	// What is built from this is pasted into Slack, which is why the address is
-	// Tier A: as Tier B a verbatim `${PUBLIC_URL}/webhooks/slack/sre-lead` in a
-	// manifest was refused by Slack with nothing naming the cause. Tier A
-	// resolves before it decodes, so it is never a reference.
-	base := webhookBase
-	out := []SeatState{}
-	for role := range roster.AllRoles() {
-		// Through the seat, which owns the identity rule.
-		seat := role
-		if !seat.IsAgent() {
-			continue
-		}
-		handle := seat.Handle()
-		reqs := slack.Requirements(handle, role, resolve)
-		setup.FillEffective(reqs, resolve)
-		state := SeatState{
-			Handle: handle, Name: role.Name,
-			Requirements: reqs,
-			Present:      len(reqs) > 0 && reqs[0].Present,
-			Enrolled:     !role.Slack.IsZero(),
-			Satisfied:    len(setup.Outstanding(reqs)) == 0,
-			InboundPath:  "/webhooks/slack/" + handle,
-		}
-		// Which app this agent is: the running transport's answer, learned
-		// from the vendor, since the document names none. Unknown (the seat may
-		// not have come up, or no engine is beside this API), it falls back to
-		// the credential's address, which is provable.
-		if app := apps[handle]; app != "" {
-			state.Detail = "App " + app
-			// The page it is deleted from, handed over by a disconnect: Slack's
-			// delete needs an app-configuration token an operator may lack.
-			state.ManageURL = slack.ManageURL(app)
-		} else {
-			state.Detail = "integrations.slack.bot_token"
-		}
-		// The manifest, and where there is none, why. One without a request URL
-		// receives nothing, so it waits for a public address. A refusal (Slack
-		// caps an app name) is one seat's problem, not a reason to fail the
-		// roster, but never silent: the field help tells an operator to paste
-		// one.
-		switch manifest, err := slack.ManifestJSON(role.Name, handle, base); {
-		case base == "":
-			state.ManifestNote = "no manifest yet: set `" + webhookBaseKey +
-				"` in this node's Tier A file to the address this agent's " +
-				"app delivers to, and restart the node"
-		case err != nil:
-			state.ManifestNote = err.Error()
-		default:
-			state.Manifest = manifest
-		}
-		if base != "" {
-			state.PublicURL = base + state.InboundPath
-		}
-		out = append(out, state)
-	}
-	return out
 }
 
 // inboundPath is where a third-party app's deliveries arrive, for the surfaces
@@ -1659,7 +1481,7 @@ func (s *Service) writeInputs(w http.ResponseWriter, r *http.Request, fc fleetCo
 	req inputsRequest) {
 	kind, company := state.Kind, fc.company
 	// A submission is for a seat or the company, each with its own requirement
-	// list (Slack's credentials live on the seat).
+	// list (an agent at a connected module has a form of its own).
 	against := state.Requirements
 	if req.Seat != "" {
 		found := false
@@ -1775,8 +1597,7 @@ func (s *Service) writeInputs(w http.ResponseWriter, r *http.Request, fc fleetCo
 	// only a person can move. A pass-registered hook is re-stamped every tick;
 	// a hand-made registration keeps the old address while the surface reports
 	// ready, and the first symptom is an agent that stopped replying. Keyed on
-	// the ingress, not on a pass running: Slack's Request URL has no write API
-	// ([ingress]).
+	// the ingress, not on a pass running ([ingress]).
 	if ingress(kind, state) == integration.IngressOperator {
 		s.recordEndpoint(r.Context(), kind, state.installed(), s.webhookBase)
 	}

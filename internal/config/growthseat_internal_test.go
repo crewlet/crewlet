@@ -49,7 +49,7 @@ func TestEveryGrowthSeatBlockJoinsSeatAccessByItsKey(t *testing.T) {
 		}
 	}
 	var r Role
-	if r.SetGrowthSeatAccess("slack", GrowthSeatAccess{}) || r.Integrations.Slack != nil {
+	if r.SetGrowthSeatAccess("jira", GrowthSeatAccess{}) || r.Integrations.Jira != nil {
 		t.Error("a lane that is no growth product was written as one")
 	}
 }

@@ -94,13 +94,15 @@ func GrantOption(option string) (id string, permanent bool, ok bool) {
 	return m[1], m[2] == "p", true
 }
 
-// Validate refuses a request the engine could not have written.
+// Validate refuses a request the engine could not have written. Whether the company
+// still has the connection it is for is the reader's to ask, which has the company.
 func (r GrantRequest) Validate() error {
 	switch {
 	case !grantOption().MatchString(GrantOptionTemporary(r.ID)):
 		return fmt.Errorf("seataccess: %q is not a request id", r.ID)
-	case !r.Kind.Valid() || !r.Lane.Valid() || r.Lane.Kind() != r.Kind:
-		return fmt.Errorf("seataccess: request %s names no lane of a kind this build manages", r.ID)
+	case !r.Lane.Valid() && !config.IsConnectionName(string(r.Lane)) || r.Lane.Kind() != r.Kind:
+		return fmt.Errorf("seataccess: request %s is for %q at %q, which is no integration an agent has access at",
+			r.ID, r.Lane, r.Kind)
 	case strings.TrimSpace(r.Handle) == "" || strings.TrimSpace(r.Permission) == "":
 		return fmt.Errorf("seataccess: request %s names no seat or no permission", r.ID)
 	case r.Hours < MinGrantHours || r.Hours > MaxGrantHours:

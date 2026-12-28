@@ -43,7 +43,7 @@ roles:
   - name: Founder
     handle: founder
     kind: human
-    contact: {slack_user_id: U0FOUNDER}
+    contact: {atlassian_account_id: acc-founder}
   - name: Plain
     handle: plain
     llm: main

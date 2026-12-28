@@ -35,17 +35,7 @@ import { listed } from "~/lib/format.ts";
 import { andList } from "~/lib/words.ts";
 import { href, useNavigator, useRoute } from "~/app/router.tsx";
 import type { IntegrationTab } from "~/app/routes.ts";
-import {
-  GOOGLE,
-  agentArrivalOf,
-  formOf,
-  isAgentForm,
-  isGoogleProduct,
-  tabOf,
-  type IntegrationForm,
-} from "./address.ts";
-import { googlePlace, sharedGoogleIssue } from "./google.ts";
-import { GoogleAction, GoogleRelated, GoogleStepCallout } from "./GoogleProduct.tsx";
+import { agentArrivalOf, formOf, isAgentForm, tabOf, type IntegrationForm } from "./address.ts";
 import { WATCH_MS } from "../recheck.ts";
 import { SetupPasses, SurfaceDeliveries, appHeading, integrationFacts } from "./catalogue.tsx";
 import { AnotherDialog } from "./Another.tsx";
@@ -144,45 +134,15 @@ function namesOf(agents: WaitingAgent[]): string {
   return andList([...names.slice(0, NAMED), `${names.length - NAMED} more`]);
 }
 
-/**
- * How many agents cannot act yet on a working connection, and where each
- * one's step is: its row below, or a box on the settings form.
- */
-function WaitingCallout({
-  app,
-  waiting,
-  held,
-  onSettings,
-}: {
-  app: string;
-  waiting: WaitingAgent[];
-  held: string | undefined;
-  onSettings: () => void;
-}) {
-  const onRows = waiting.filter((a) => !a.inForm);
-  const inForm = waiting.filter((a) => a.inForm);
+/** How many agents cannot act yet on a working connection, and where each one's step is: its row. */
+function WaitingCallout({ app, waiting }: { app: string; waiting: WaitingAgent[] }) {
   const one = waiting.length === 1;
   return (
     <Callout
       variant="warning"
       title={`${one ? "1 agent" : `${waiting.length} agents`} can't act on ${app} yet`}
-      action={
-        inForm.length > 0 ? (
-          <Button
-            size="small"
-            variant="primary"
-            disabledReason={held}
-            onClick={() => !held && onSettings()}
-          >
-            Open settings
-          </Button>
-        ) : undefined
-      }
     >
-      {onRows.length > 0 &&
-        `${namesOf(onRows)} ${onRows.length === 1 ? "has a step left, on its row" : "each have a step left, on their rows"} below. `}
-      {inForm.length > 0 &&
-        `${namesOf(inForm)} ${inForm.length === 1 ? "needs its" : "each need their"} ${app} credentials, in the settings.`}
+      {`${namesOf(waiting)} ${one ? "has a step left, on its row" : "each have a step left, on their rows"} below.`}
     </Callout>
   );
 }
@@ -226,34 +186,15 @@ export function AppPane({
     },
     [nav, routePath, routeQuery],
   );
-  // A GOOGLE PRODUCT'S SHARED SETUP IS THE GOOGLE PAGE'S: its connection,
-  // reader and sign-in are made there, so it opens no form of its own.
-  const place = useMemo(
-    () => (isGoogleProduct(tool.entry.key) ? googlePlace(model) : null),
-    [tool.entry.key, model],
-  );
-  const googleRow = place?.products.find((p) => p.kind === tool.entry.key);
-  useEffect(() => {
-    if (googleRow && askedForm)
-      nav.replace(["company", "integrations", GOOGLE], {
-        ...(googleRow.switchable ? {} : { edit: "settings" }),
-        product: googleRow.kind,
-      });
-  }, [googleRow, askedForm, nav]);
-  const unfinished = connectionUnfinished(tool) && !googleRow;
+  const unfinished = connectionUnfinished(tool);
   const waiting = useMemo(() => (unfinished ? [] : agentsWaiting(tool)), [unfinished, tool]);
   // ONLY WHERE THE FORM CAN OPEN: one a document holds (a block, a managed
   // document but for Replace key) lands on the page, which says why.
   const holds = (form: IntegrationForm) =>
     tool.blocked ?? (form === "key" ? undefined : (model.managed ?? undefined));
   const defaultForm = !askedTab && !askedForm && unfinished && !holds("settings");
-  const open: IntegrationForm | null = googleRow
-    ? null
-    : askedForm && !holds(askedForm)
-      ? askedForm
-      : defaultForm
-        ? "settings"
-        : null;
+  const open: IntegrationForm | null =
+    askedForm && !holds(askedForm) ? askedForm : defaultForm ? "settings" : null;
   const tab: IntegrationTab = open ? "settings" : (askedTab ?? "agents");
   // THE DEFAULT IS WRITTEN INTO THE ADDRESS, so the form stays while the
   // reading moves under it, and a reload lands on it.
@@ -350,8 +291,7 @@ export function AppPane({
     return { on, of: data.seats.length, waiting };
   }, [data]);
 
-  // A GOOGLE PRODUCT THAT IS OFF reads as one never connected: its landing, and Turn on.
-  const off = googleRow ? !googleRow.enabled : !tool.configured;
+  const off = !tool.configured;
   const facts = useMemo<Fact[] | undefined>(() => {
     if (off) return undefined;
     return [
@@ -360,16 +300,6 @@ export function AppPane({
         known: model.trafficKnown,
         since: model.trafficSince,
       }),
-      ...(googleRow
-        ? [
-            {
-              label: "Connection",
-              value: "Google",
-              path: ["company", "integrations", GOOGLE],
-              query: { product: googleRow.kind },
-            },
-          ]
-        : []),
       ...(module?.base
         ? [
             {
@@ -381,7 +311,7 @@ export function AppPane({
           ]
         : []),
     ];
-  }, [off, tool, model, counts, googleRow, module]);
+  }, [off, tool, model, counts, module]);
 
   // THE ENGINE REFUSES IT TOO: a product would have nothing to work with.
   const staying =
@@ -394,11 +324,7 @@ export function AppPane({
       facts={facts}
       actions={
         <>
-          {googleRow && place ? (
-            <GoogleAction row={googleRow} place={place} model={model} />
-          ) : (
-            !open && <PrimaryAction tool={tool} model={model} onOpen={setOpen} />
-          )}
+          {!open && <PrimaryAction tool={tool} model={model} onOpen={setOpen} />}
           {module && !module.product && tool.configured && (
             <Button
               size="small"
@@ -409,9 +335,7 @@ export function AppPane({
               Connect another
             </Button>
           )}
-          {/* A GOOGLE PRODUCT IS TURNED OFF ON THE GOOGLE PAGE, and Google Cloud
-              disconnects with Google itself. */}
-          {tool.configured && !googleRow && (
+          {tool.configured && (
             <Button
               size="small"
               variant="danger"
@@ -467,7 +391,6 @@ export function AppPane({
         {header}
         {form ||
           (tool.held.length > 0 ? <HeldNotice tool={tool} /> : <BeforeYouStart tool={tool} />)}
-        {googleRow && <GoogleRelated row={googleRow} />}
         {!form && <DocsLink tool={tool} />}
       </>
     );
@@ -480,8 +403,7 @@ export function AppPane({
     .map((s) => s.key);
   // AN AGENT'S OWN WAIT IS SAID ON ITS ROW, with the step's own control, so the
   // list above the agents holds what is wrong with the integration itself.
-  // AND A GOOGLE STEP IS SAID ONCE, by the callout that links to Google.
-  const issues = tool.issues.filter((i) => !i.seat && !(googleRow && sharedGoogleIssue(i)));
+  const issues = tool.issues.filter((i) => !i.seat);
   const wrong = issues.length > 0 && (
     <div className="int-issues">
       {issues.map((issue, at) => (
@@ -489,7 +411,6 @@ export function AppPane({
       ))}
     </div>
   );
-  const waitsOnGoogle = googleRow?.state === "waits";
   // ONLY WHERE A PASS RUNS: a tool whose accounts are made by hand has no
   // loop to ask, so the control would only ever be refused.
   const provisioned = tool.sections.some((s) => s.tool.can_provision);
@@ -600,17 +521,9 @@ export function AppPane({
                   Agents get access here once {tool.entry.name} is connected.
                 </Callout>
               )}
-              {waiting.length > 0 && (
-                <WaitingCallout
-                  app={tool.entry.name}
-                  waiting={waiting}
-                  held={holds("settings")}
-                  onSettings={() => setOpen("continue")}
-                />
-              )}
-              {googleRow && place && <GoogleStepCallout row={googleRow} place={place} />}
+              {waiting.length > 0 && <WaitingCallout app={tool.entry.name} waiting={waiting} />}
               {wrong}
-              {!unfinished && !waitsOnGoogle && (
+              {!unfinished && (
                 <QueryState
                   error={access.code}
                   refusal={access.refusal}
@@ -657,35 +570,25 @@ export function AppPane({
               {form || (
                 <>
                   <AtTheApp tool={tool} />
-                  {/* A GOOGLE PRODUCT KEEPS ITS OWN SECTIONS; its shared settings are Google's. */}
-                  {!googleRow && (
-                    <>
-                      <SettingsSummary tool={tool} />
-                      {/* EDIT SETTINGS EDITS THE SUMMARY ABOVE IT, so it sits under
-                        it and never under a section it does not edit (SSH's
-                        servers, a growth product's connections). */}
-                      <Button
-                        size="small"
-                        variant="secondary"
-                        disabledReason={tool.blocked}
-                        onClick={() => !tool.blocked && setOpen("settings")}
-                      >
-                        Edit settings
-                      </Button>
-                    </>
-                  )}
+                  <SettingsSummary tool={tool} />
+                  {/* EDIT SETTINGS EDITS THE SUMMARY ABOVE IT, so it sits under
+                    it and never under a section it does not edit (SSH's
+                    servers, a growth product's caps). */}
+                  <Button
+                    size="small"
+                    variant="secondary"
+                    disabledReason={tool.blocked}
+                    onClick={() => !tool.blocked && setOpen("settings")}
+                  >
+                    Edit settings
+                  </Button>
                   {module && <UsedFor connection={tool.entry.key} name={tool.entry.name} />}
                   {/* THE SERVERS, and each one's Atlas inventory: SSH's own answer. */}
                   {tool.entry.key === "ssh" && <SshServers managed={model.managed} />}
-                  {/* A GROWTH PRODUCT'S connections, the vendor's roles, and a spending product's caps. */}
+                  {/* A GROWTH PRODUCT'S caps, and what its agents changed. */}
                   {GROWTH_PRODUCTS.has(tool.entry.key) && (
-                    <GrowthProductSection
-                      kind={tool.entry.key}
-                      product={tool.entry.name}
-                      row={model.rows.get(tool.entry.key)}
-                    />
+                    <GrowthProductSection kind={tool.entry.key} product={tool.entry.name} />
                   )}
-                  {googleRow && <GoogleRelated row={googleRow} />}
                   {module?.spend && (
                     <SpendCapsSection
                       kind={tool.entry.key}

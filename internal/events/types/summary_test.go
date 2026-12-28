@@ -108,8 +108,8 @@ func TestSummaries(t *testing.T) {
 		// An item a tracker gave no label is still named, by the one
 		// identity every backend has, rather than by nothing.
 		name:    "an item with no key is named by its ref",
-		payload: AgentTurnStarted{RoleName: "CTO", WorkItem: &WorkItem{Backend: WorkJira, ID: "10042"}},
-		want:    "CTO started a turn on jira:10042",
+		payload: AgentTurnStarted{RoleName: "CTO", WorkItem: &WorkItem{Backend: "desk", ID: "10042"}},
+		want:    "CTO started a turn on desk:10042",
 	}, {
 		name:    "a job that finished says so of its seat's executor",
 		payload: ExecutorFinished{RoleName: "Dev"},

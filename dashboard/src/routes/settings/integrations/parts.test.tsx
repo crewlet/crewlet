@@ -18,7 +18,7 @@ function req(over: Partial<SetupRequirement>): SetupRequirement {
     field: "f",
     label: "F",
     kind: "text",
-    config_path: "integrations.slack.f",
+    config_path: "integrations.jira.f",
     required: false,
     present: true,
     ...over,
@@ -31,13 +31,12 @@ test("a choice reads in words and an identifier in monospace", () => {
   const tool = {
     sections: [
       {
-        name: "Slack",
+        name: "Jira",
         tool: {
-          key: "slack",
+          key: "jira",
           configured: true,
           enabled: true,
           satisfied: true,
-          form_complete: true,
           agents_waiting: [],
           requirements: [
             req({ field: "org", label: "Organization", kind: "id", value: "acme" }),
@@ -69,7 +68,6 @@ function asksForEach(accounts: string[]): SetupToolState {
     configured: false,
     enabled: true,
     satisfied: false,
-    form_complete: false,
     agents_waiting: [],
     requirements: [
       req({

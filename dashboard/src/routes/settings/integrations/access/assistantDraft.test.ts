@@ -563,6 +563,30 @@ describe("a change Ask Crewlet proposes to the Agents tab", () => {
   });
 });
 
+// WHOSE ACCOUNT AN AGENT WORKS WITH is one more control of its row, where the company chooses.
+test("an agent's account is proposed as the tab offers it, and refused in its words", () => {
+  const answer = pagerAnswer();
+  answer.options = [
+    { ...answer.options[0]!, identity: "company", own_unavailable: "Pager has no seat left." },
+  ];
+  const field = (path: string) => {
+    const { spec } = tab(answer);
+    const found = spec.fields.find((f) => f.path === path)!;
+    return { read: found.read({}), write: (v: string) => found.write!({}, v) };
+  };
+  const sre = field("agent_3.pager.account");
+  expect(sre.read).toBe("The company's account");
+  expect(sre.write("Its own account")).toMatchObject({ reason: "Pager has no seat left." });
+  expect(sre.write("mine")).toMatchObject({
+    reason: "SRE works on Pager with its own account or the company's account.",
+  });
+  expect(field("agent_2.pager.account").write("Its own account")).toHaveProperty("reason");
+  delete answer.options[0]!.own_unavailable;
+  expect(field("agent_3.pager.account").write("Its own account")).toMatchObject({
+    sre: { pager: { identity: "own" } },
+  });
+});
+
 describe("an agent's Access page, every tab one draft", () => {
   // THE PAGE CONTEXT CARRIES ONE DRAFT, so the agent's tabs are declared
   // together: each field read and set through its own tab, the rows holding

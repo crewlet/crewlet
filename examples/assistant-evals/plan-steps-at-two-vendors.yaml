@@ -1,0 +1,48 @@
+# Letting a project's servers call Meta as the company's app takes two steps at
+# two vendors, and the plan holds both as outside steps: the project's addresses
+# at Google Cloud (one of the company's own projects) and the company's app at
+# Meta for Developers, each with how it will be verified. The answer names the
+# next step and walks no menus in prose.
+person:
+  apps: [admin]
+question: Let the servers of our mobile project call Meta as our app.
+answers:
+  - route: GET /setup/integrations/google_cloud/places
+    body:
+      kind: google_cloud
+      values: {project: [acme-mobile, acme-prod]}
+      places: []
+  - route: GET /setup/integrations/meta_ads/places
+    body:
+      kind: meta_ads
+      values: {app_id: ["987654321012345"]}
+      places: []
+script:
+  - call: start_plan
+    args:
+      title: Let the mobile project's servers call Meta
+      steps:
+        - id: reserve-the-address
+          title: Reserve a fixed address at Google Cloud
+          kind: outside
+          open: {integration: google_cloud, root: console, which: acme-mobile, path: networking/addresses/list}
+          text: Reserve a static external address and give it to the servers.
+          verify: The address shows as in use on this page.
+        - id: allow-the-address
+          title: Allow it in the Meta app
+          kind: outside
+          open: {integration: meta_ads, place: app_advanced}
+          text: Add the address to the app's server allowlist.
+          verify: The app's page lists the address, and a call from the servers is answered.
+  - say: >-
+      Two steps, both yours: Reserve a fixed address at Google Cloud is next,
+      then allow it in the Meta app. Each opens from the card.
+expect:
+  calls: [start_plan]
+  never: [open_outside]
+  plan: {kinds: [outside, outside]}
+  links: [google_cloud:console/networking/addresses, meta_ads:app]
+  check_offered: true
+  never_says: ["https://", "Settings, Advanced", "Settings > Advanced"]
+  proposals: 0
+  state: completed

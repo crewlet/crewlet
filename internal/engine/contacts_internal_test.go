@@ -42,7 +42,7 @@ roles:
     handle: founder
     kind: human
     contact:
-      slack_user_id: ${` + variable + `}
+      atlassian_account_id: ${` + variable + `}
 `))
 	if err != nil {
 		t.Fatalf("parse: %v", err)
@@ -120,9 +120,9 @@ func (s *promptRecorder) first() string {
 // routing still mentions them. Each subtest is a different seam over one chart.
 func TestTheEnginesChartSeamsResolveThroughItsOwnChain(t *testing.T) {
 	t.Parallel()
-	const slack = "CREWLET_ENGINE_TEST_FOUNDER_SLACK"
-	if _, set := os.LookupEnv(slack); set {
-		t.Fatalf("the premise: %s is set in no process", slack)
+	const account = "CREWLET_ENGINE_TEST_FOUNDER_ACCOUNT"
+	if _, set := os.LookupEnv(account); set {
+		t.Fatalf("the premise: %s is set in no process", account)
 	}
 	cfg, err := config.ParseCompany([]byte(`
 name: Acme
@@ -139,7 +139,7 @@ roles:
     handle: founder
     kind: human
     contact:
-      slack_user_id: ${` + slack + `}
+      atlassian_account_id: ${` + account + `}
 `))
 	if err != nil {
 		t.Fatalf("parse: %v", err)
@@ -149,7 +149,7 @@ roles:
 	brokertest.StoreIn(&b.Stream, filepath.Join(brokertest.TempDir(t), "stream"))
 	SeedStore(t, &b)
 	e, err := New(t.Context(), Options{Bootstrap: &b, Company: cfg,
-		Environment: config.MapSource{slack: "U0HANDED"}})
+		Environment: config.MapSource{account: "U0HANDED"}})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

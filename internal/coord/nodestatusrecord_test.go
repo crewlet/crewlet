@@ -728,7 +728,7 @@ func TestAStatusRecordCarriesItsGrowthSignals(t *testing.T) {
 	want := coord.NodeStatusRecord{Node: "n1", Epoch: 2, At: since, Growth: &coord.GrowthSignals{
 		Deprecations: []coord.GrowthDeprecation{{Product: "metaads", Version: "v23.0",
 			Retires: time.Date(2027, 2, 1, 0, 0, 0, 0, time.UTC), Since: since},
-			{Product: "googleplay", Version: "v3", Since: since}},
+			{Product: "metaads", Version: "v23", Since: since}},
 	}}
 	if got := recorded(t, want); !reflect.DeepEqual(got, want) {
 		t.Errorf("read back %+v, want %+v", got.Growth, want.Growth)

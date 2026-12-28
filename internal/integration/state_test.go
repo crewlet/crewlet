@@ -27,10 +27,10 @@ import (
 // it reserves for work in flight.
 func TestARefusedCredentialIsTheOperatorsToFix(t *testing.T) {
 	now := time.Now().UTC()
-	refused := fmt.Errorf("jira: GET /rest/api/3/myself: %w",
+	refused := fmt.Errorf("desk: GET /api/me: %w",
 		Reject(errors.New("401: Client must be authenticated"), 401))
 
-	got, forget := Observe(State{}, KindJira, nil, refused, now)
+	got, forget := Observe(State{}, "desk", nil, refused, now)
 	if forget {
 		t.Fatal("a refused credential forgot the surface; that is reserved for a block that left the company")
 	}
@@ -54,7 +54,7 @@ func TestARefusedCredentialIsTheOperatorsToFix(t *testing.T) {
 // still holds: an unreachable third-party app clears without anybody doing anything.
 func TestAnUnreachableVendorIsStillAWait(t *testing.T) {
 	now := time.Now().UTC()
-	got, _ := Observe(State{}, KindJira, nil, errors.New("dial tcp: i/o timeout"), now)
+	got, _ := Observe(State{}, "desk", nil, errors.New("dial tcp: i/o timeout"), now)
 	if got.Report.Phase != PhaseActivating || got.Report.Actor != ActorEngine {
 		t.Errorf("phase/actor = %q/%q, want %q/%q: a transport fault is still the engine's to retry",
 			got.Report.Phase, got.Report.Actor, PhaseActivating, ActorEngine)
@@ -94,7 +94,7 @@ func TestATeardownThatFailsKeepsTheSurfaceDisconnecting(t *testing.T) {
 	now := time.Now().UTC()
 	start := State{Disconnecting: true, RemoveSeats: true}
 
-	got, forget := ObserveTeardown(start, KindJira, errors.New("jira: 403 on delete"), now)
+	got, forget := ObserveTeardown(start, "desk", errors.New("desk: 403 on delete"), now)
 	if forget {
 		t.Fatal("a failed teardown forgot the row; the third-party app still holds what it registered")
 	}
@@ -119,7 +119,7 @@ func TestATeardownThatFailsKeepsTheSurfaceDisconnecting(t *testing.T) {
 // reconcile, and the caller removes the block in the same step.
 func TestATeardownThatSucceedsForgetsTheSurface(t *testing.T) {
 	now := time.Now().UTC()
-	got, forget := ObserveTeardown(State{Disconnecting: true}, KindJira, nil, now)
+	got, forget := ObserveTeardown(State{Disconnecting: true}, "desk", nil, now)
 	if !forget {
 		t.Fatal("a finished teardown kept the row, so the screen would still show it")
 	}
@@ -160,23 +160,23 @@ func TestTheDisconnectIntentIsVisibleBeforeAPassHasRun(t *testing.T) {
 func TestAskingForATeardownDropsWhatTheLastPassFound(t *testing.T) {
 	t.Parallel()
 	settled := State{
-		Kind: KindConfluence,
+		Kind: "shelf",
 		Findings: []Finding{{
 			Kind:   FindingApprovalRequired,
-			Detail: "re-enable it at Confluence: this pass will not",
+			Detail: "re-enable it at Acme Shelf: this pass will not",
 		}},
 		LastError:     "the last pass could not read the organization",
 		Attempts:      4,
 		NextAttemptAt: time.Now().Add(9 * time.Minute),
 		Report: Report{
 			Phase: PhaseDegraded, Actor: ActorAdmin,
-			Detail: "re-enable it at Confluence: this pass will not",
+			Detail: "re-enable it at Acme Shelf: this pass will not",
 		},
 	}
 
 	asker := iam.Actor{Name: "ana.admin", Kind: iam.ActorOperator,
 		OperatorID: "pat:0192f00d-0000-7000-8000-00000000000a"}
-	got := AskTeardown(settled, KindConfluence, true, asker)
+	got := AskTeardown(settled, "shelf", true, asker)
 
 	if len(got.Findings) != 0 {
 		t.Errorf("findings = %+v, which describe a world being taken apart", got.Findings)
@@ -240,7 +240,7 @@ func TestAPassOfAnySizeIsLoggedWholeInLinearWork(t *testing.T) {
 		findings = append(findings, Finding{Kind: FindingApprovalRequired, Seat: true,
 			Subject: fmt.Sprintf("agent-%06d", i), Detail: strings.Repeat("d", MaxDetailLength+100)})
 	}
-	l := logWhole(t.Context(), KindJira, findings, nil)
+	l := logWhole(t.Context(), "desk", findings, nil)
 	cut := 0
 	for _, c := range l.cut[1:] {
 		if c {
@@ -288,7 +288,7 @@ func TestWhatARowShortensIsLoggedWhole(t *testing.T) {
 		findings = append(findings, Finding{Kind: FindingGrantPending, Subject: fmt.Sprintf("seat-%03d", i),
 			Remedy: strings.Repeat("v", 600) + fmt.Sprintf("DROPPED-TAIL-%03d", i)})
 	}
-	LogWhole(t.Context(), KindJira, findings, fault)
+	LogWhole(t.Context(), "desk", findings, fault)
 
 	got := out.String()
 	lines := func(event, tail string) int {

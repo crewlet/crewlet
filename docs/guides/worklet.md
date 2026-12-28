@@ -910,7 +910,7 @@ An item in progress before the flow duty first ran has a past the duty never rea
 
 ## What the company did
 
-**The company feed** (`GET /feed`, `company_feed`) is one feed of what the company did, newest first: work **completed** (with the task's tokens and turns, and whether a reviewer ever sent it back), work **filed**, work **handed on** (the hand-off count against its budget), pages published and schedules run. A create says where it was filed from, its **origin** (the chat surface and conversation the filing turn was woken on, "from Slack"), which the create record states. One cursor resumes every source where the last page stopped.
+**The company feed** (`GET /feed`, `company_feed`) is one feed of what the company did, newest first: work **completed** (with the task's tokens and turns, and whether a reviewer ever sent it back), work **filed**, work **handed on** (the hand-off count against its budget), pages published and schedules run. A create says where it was filed from, its **origin** (the chat surface and conversation the filing turn was woken on, "from Acme Lounge"), which the create record states. One cursor resumes every source where the last page stopped.
 
 A schedule's entries are its **runs**, the ticks the scheduler dispatched. A tick deliberately skipped (a missed run outside the catch-up window, or one that came due while its seat was paused) is not something the company did, so the feed omits it; it stays in the schedule's own ledger (`GET /schedules/{scope_type}/{scope_id}/{name}/runs`, Company › Schedules), where "why did the standup not run" is answered. Runs of one schedule for one runner with nothing else between them are **one row** ("ran 12 times since 02:40").
 
@@ -1358,7 +1358,7 @@ when the decision named an `inform` channel, where it said it would report.
 
 **An inform is enforced.** The asker's `answered` wake **owes** the chat its
 decision was to be reported on: the notification carries `owes` (the chat's name,
-such as `slack` or `chat`), and the turn it wakes is held to a delivery there
+such as `chat`, or the connection's name for a vendor's), and the turn it wakes is held to a delivery there
 rather than on the tracker. A round that only comments on the item is sent back
 with a correction naming the chat, and the turn ends once a tool there has posted,
 because the person who answered was told the outcome would be posted there. Only

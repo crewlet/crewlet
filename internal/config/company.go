@@ -1158,12 +1158,7 @@ func (c *Company) validateProviderKeys() error {
 
 // DeclaresIntegration reports whether this company uses the named surface.
 //
-// On the whole document, not Integrations: for Slack every agent carries its
-// own app (`role.integrations.slack`) and the company-level `slack:` block may
-// never be written, so asked of the block a company with seven working apps
-// answers "no". Its one caller then deletes the surface's fleet status row,
-// Slack's only record of the base its Request URLs were set against: the one
-// warning that a moved address stranded every app.
+// Its one caller deletes the surface's fleet status row where the answer is no.
 //
 // It takes integration.Kind's values as a plain string, so config imports
 // nothing; a test over integration.Kinds catches a surface forgotten here. Not
@@ -1171,12 +1166,6 @@ func (c *Company) validateProviderKeys() error {
 func (c *Company) DeclaresIntegration(surface string) bool {
 	if c == nil {
 		return false
-	}
-	// A CHAT VENDOR IS DECLARED WHERE [chatVendors] SAYS, which is the one
-	// statement of it the chat backend is derived from too: Slack counts on
-	// a seat's own app as well as on the org block.
-	if vendor, ok := chatVendorNamed(surface); ok {
-		return vendor.declaredAt(c) != nil
 	}
 	in := c.Integrations
 	if slices.Contains(growthBlockKeys(), surface) {

@@ -425,42 +425,39 @@ func TestAnAdvisorySettles(t *testing.T) {
 // A TEARDOWN-ONLY surface the company document no longer declares is
 // forgotten, so its last row does not sit in the fleet's view describing an
 // integration that is gone — and, because that row carries an ADDRESS, so a
-// later reconnect does not inherit the one from the company before it.
-//
-// Slack is the class and today the only member: no pass converges it, so
-// nothing can ever return ErrNotConfigured for it, and until this existed its
-// row outlived the block for the life of the deployment.
+// later reconnect does not inherit the one from the company before it. No pass
+// converges it, so nothing can ever return ErrNotConfigured for it.
 func TestADepartedTeardownOnlySurfaceIsForgotten(t *testing.T) {
 	now := time.Now().UTC()
-	store := newStore(State{Kind: KindSlack, Endpoint: "https://old.example.com"})
+	store := newStore(State{Kind: KindSSH, Endpoint: "https://old.example.com"})
 
 	w := configuredAt(t, now, store, func(Kind) bool { return false },
-		Registration{Only: KindSlack, Disconnector: &fakeDisconnector{}})
+		Registration{Only: KindSSH, Disconnector: &fakeDisconnector{}})
 	w.Tick(context.Background())
 
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	if !slices.Contains(store.forgot, KindSlack) {
-		t.Fatalf("slack was not forgotten; forgot %v", store.forgot)
+	if !slices.Contains(store.forgot, KindSSH) {
+		t.Fatalf("it was not forgotten; forgot %v", store.forgot)
 	}
-	if _, still := store.rows[KindSlack]; still {
-		t.Fatal("slack's row survived being forgotten")
+	if _, still := store.rows[KindSSH]; still {
+		t.Fatal("its row survived being forgotten")
 	}
 }
 
 // AND ONE THE DOCUMENT STILL DECLARES IS KEPT, which is the whole difference
 // and the direction that fails silently: deleting it takes away the one
-// warning an operator ever gets that a moved public base has stranded Slack's
-// Request URL.
+// warning an operator ever gets that a moved public base has stranded an
+// address they typed at the third-party app.
 func TestAConfiguredTeardownOnlySurfaceKeepsItsRow(t *testing.T) {
 	now := time.Now().UTC()
-	store := newStore(State{Kind: KindSlack, Endpoint: "https://now.example.com"})
+	store := newStore(State{Kind: KindSSH, Endpoint: "https://now.example.com"})
 
 	w := configuredAt(t, now, store, func(Kind) bool { return true },
-		Registration{Only: KindSlack, Disconnector: &fakeDisconnector{}})
+		Registration{Only: KindSSH, Disconnector: &fakeDisconnector{}})
 	w.Tick(context.Background())
 
-	if !store.has(KindSlack) {
+	if !store.has(KindSSH) {
 		t.Fatal("a surface the document still declares was forgotten")
 	}
 }
@@ -491,15 +488,15 @@ func TestAReconciledSurfaceIsNotForgottenByTheDocumentTest(t *testing.T) {
 // live, the card disappears from the screen, and nothing says so.
 func TestATeardownInFlightIsNotForgotten(t *testing.T) {
 	now := time.Now().UTC()
-	store := newStore(State{Kind: KindSlack, Disconnecting: true})
+	store := newStore(State{Kind: KindSSH, Disconnecting: true})
 
 	w := configuredAt(t, now, store, func(Kind) bool { return false },
-		Registration{Only: KindSlack, Disconnector: &fakeDisconnector{
-			err: errors.New("slack refused the delete"),
+		Registration{Only: KindSSH, Disconnector: &fakeDisconnector{
+			err: errors.New("the app refused the delete"),
 		}})
 	w.Tick(context.Background())
 
-	if !store.has(KindSlack) {
+	if !store.has(KindSSH) {
 		t.Fatal("an unfinished teardown's row was deleted, abandoning the disconnect")
 	}
 }
@@ -508,12 +505,12 @@ func TestATeardownInFlightIsNotForgotten(t *testing.T) {
 // every wrong answer here deletes a row somebody needs.
 func TestNothingIsForgottenWithoutADocumentTest(t *testing.T) {
 	now := time.Now().UTC()
-	store := newStore(State{Kind: KindSlack, Endpoint: "https://old.example.com"})
+	store := newStore(State{Kind: KindSSH, Endpoint: "https://old.example.com"})
 
-	at(t, now, store, nil, Registration{Only: KindSlack, Disconnector: &fakeDisconnector{}}).
+	at(t, now, store, nil, Registration{Only: KindSSH, Disconnector: &fakeDisconnector{}}).
 		Tick(context.Background())
 
-	if !store.has(KindSlack) {
+	if !store.has(KindSSH) {
 		t.Fatal("a node with no document test deleted a row on a guess")
 	}
 }
@@ -523,7 +520,7 @@ func TestNothingIsForgottenWithoutADocumentTest(t *testing.T) {
 // reshuffle when the duty moves.
 //
 // THE ORDER IS [ConvergeOrder], NOT [Kinds], and the fixture must hold a pair
-// that tells them apart: Slack and Google Cloud sort identically under both.
+// that tells them apart: Confluence and SSH sort identically under both.
 // Atlassian before Jira is that pair, and a real dependency: Atlassian CREATES
 // the service account Jira's pass checks for. In reading order a reconnect
 // showed "Action required" and a 401 until Atlassian's pass ran.
@@ -531,16 +528,16 @@ func TestOrderIsCanonicalNotRegistrationOrder(t *testing.T) {
 	w, err := New(Options{
 		Store: newStore(),
 		Registrations: []Registration{
-			{Reconciler: &fakeReconciler{kind: KindSlack}},
+			{Reconciler: &fakeReconciler{kind: KindSSH}},
 			{Reconciler: &fakeReconciler{kind: KindJira}},
-			{Reconciler: &fakeReconciler{kind: KindGoogleCloud}},
+			{Reconciler: &fakeReconciler{kind: KindConfluence}},
 			{Reconciler: &fakeReconciler{kind: KindAtlassian}},
 		},
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	want := []Kind{KindAtlassian, KindJira, KindSlack, KindGoogleCloud}
+	want := []Kind{KindAtlassian, KindJira, KindConfluence, KindSSH}
 	var order []Kind
 	for _, reg := range w.registered(nil) {
 		order = append(order, reg.kind())
@@ -556,14 +553,14 @@ func TestNewRefusesADuplicateSurface(t *testing.T) {
 	_, err := New(Options{
 		Store: newStore(),
 		Registrations: []Registration{
-			{Reconciler: &fakeReconciler{kind: KindSlack}},
-			{Reconciler: &fakeReconciler{kind: KindSlack}},
+			{Reconciler: &fakeReconciler{kind: KindSSH}},
+			{Reconciler: &fakeReconciler{kind: KindSSH}},
 		},
 	})
 	if err == nil {
-		t.Fatal("two reconcilers for slack were accepted")
+		t.Fatal("two reconcilers for one surface were accepted")
 	}
-	if !strings.Contains(err.Error(), "slack") {
+	if !strings.Contains(err.Error(), string(KindSSH)) {
 		t.Fatalf("the error does not name the surface: %v", err)
 	}
 }
@@ -588,7 +585,7 @@ func TestNewRefusesAnUnknownSurface(t *testing.T) {
 // whose third-party apps were all healthy.
 func TestNewRefusesReconcilersWithNoStore(t *testing.T) {
 	_, err := New(Options{
-		Registrations: []Registration{{Reconciler: &fakeReconciler{kind: KindSlack}}},
+		Registrations: []Registration{{Reconciler: &fakeReconciler{kind: KindSSH}}},
 	})
 	if err == nil {
 		t.Fatal("a worker with reconcilers and no store was accepted")
@@ -881,7 +878,7 @@ func waitForPasses(t *testing.T, r *fakeReconciler, n int) {
 
 // A PASS STAMPS THE ADDRESS ONLY WHERE IT IS THE THING KEEPING IT CURRENT.
 //
-// Slack's Request URL is a field a person typed into a settings page. A pass
+// The lounge's address is a field a person typed into a settings page. A pass
 // that stamped the base it ran against would be claiming the third-party app
 // had been told about an address nobody has told it about, which turns the
 // one warning an operator gets about a moved public base into a card
@@ -891,17 +888,19 @@ func TestOnlyAnEngineRegisteredAddressIsStampedByAPass(t *testing.T) {
 	const base = "https://now.example.com"
 	const stale = "https://old.example.com"
 
-	// The address a person set Slack up against, already on the row, and a
+	// The address a person set the lounge up against, already on the row, and a
 	// surface with no inbound address at all.
 	store := newStore(
-		State{Kind: KindSlack, Endpoint: stale},
-		State{Kind: KindGoogleCloud},
+		State{Kind: "lounge", Module: "lounge", Endpoint: stale},
+		State{Kind: KindSSH},
 	)
 	w, err := New(Options{
 		Registrations: []Registration{
 			{Reconciler: &fakeReconciler{kind: KindConfluence}},
-			{Reconciler: &fakeReconciler{kind: KindSlack}},
-			{Reconciler: &fakeReconciler{kind: KindGoogleCloud}},
+			{Reconciler: &fakeReconciler{kind: KindSSH}},
+		},
+		Connections: func([]State) []Registration {
+			return []Registration{{Reconciler: &fakeReconciler{kind: "lounge"}, Module: "lounge", Ingress: IngressOperator}}
 		},
 		Store:    store,
 		Now:      func() time.Time { return now },
@@ -915,12 +914,12 @@ func TestOnlyAnEngineRegisteredAddressIsStampedByAPass(t *testing.T) {
 	if got := store.get(t, KindConfluence).Endpoint; got != base {
 		t.Errorf("confluence endpoint = %q, want %q: its pass registers the hook", got, base)
 	}
-	if got := store.get(t, KindSlack).Endpoint; got != stale {
-		t.Errorf("slack endpoint = %q, want %q left alone: only a person "+
+	if got := store.get(t, "lounge").Endpoint; got != stale {
+		t.Errorf("the lounge's endpoint = %q, want %q left alone: only a person "+
 			"can move an address they typed at the third-party app", got, stale)
 	}
-	if got := store.get(t, KindGoogleCloud).Endpoint; got != "" {
-		t.Errorf("google cloud endpoint = %q, want none: nothing delivers to an "+
+	if got := store.get(t, KindSSH).Endpoint; got != "" {
+		t.Errorf("ssh endpoint = %q, want none: nothing delivers to an "+
 			"address for this surface, so one would be a false alarm waiting "+
 			"for the next base change", got)
 	}
@@ -1039,11 +1038,6 @@ func TestStampEndpointFollowsTheSurfacesIngress(t *testing.T) {
 		"engine-registered takes the current address": {
 			kind: KindConfluence, start: "https://old.example.com", want: "https://now.example.com",
 		},
-		// A person typed the address at the third-party app. Stamping it
-		// would turn the one warning about a moved address into a green row.
-		"operator-typed is left exactly as it was": {
-			kind: KindSlack, start: "https://typed.example.com", want: "https://typed.example.com",
-		},
 		// Nothing delivers to an address, so none is recorded: one would be
 		// a false alarm waiting for the public base to move.
 		"a surface with no inbound records none": {
@@ -1054,6 +1048,8 @@ func TestStampEndpointFollowsTheSurfacesIngress(t *testing.T) {
 		"a module that registers it takes the current one": {
 			kind: "stripe", reg: module(IngressEngine), start: "https://typed.example.com", want: "https://now.example.com",
 		},
+		// Stamping it would turn the one warning about a moved address into a
+		// green row.
 		"a module's that a person typed stays": {
 			kind: "stripe", reg: module(IngressOperator), start: "https://typed.example.com", want: "https://typed.example.com",
 		},
@@ -1494,10 +1490,10 @@ func TestASurfaceHoldingALapseIsDueAtIt(t *testing.T) {
 		"past":     {now.Add(-time.Minute), now},
 		"no lapse": {time.Time{}, now.Add(DefaultSchedule.Settled)},
 	} {
-		r := &pacedReconciler{fakeReconciler: fakeReconciler{kind: KindGoogleCloud}, due: c.due}
+		r := &pacedReconciler{fakeReconciler: fakeReconciler{kind: KindSSH}, due: c.due}
 		store := newStore()
 		at(t, now, store, nil, Registration{Reconciler: r}).Tick(context.Background())
-		if row := store.get(t, KindGoogleCloud); !row.NextAttemptAt.Equal(c.want) {
+		if row := store.get(t, KindSSH); !row.NextAttemptAt.Equal(c.want) {
 			t.Errorf("%s: the next attempt is %s, want %s", name, row.NextAttemptAt, c.want)
 		}
 	}

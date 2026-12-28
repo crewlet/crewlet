@@ -111,7 +111,7 @@ Where a table says *words*, the text may name what is on the vendor's screen as 
 `hosts` is a list of at most 32. A request goes nowhere else, and whoever installs the module is shown the list. An entry is one of:
 
 - a host: `api.example.com`, with a port where it needs one;
-- a setting of the kind `url`, alone: `"{company.url}"`. Only such an address may lie in the company's own network;
+- a setting of the kind `url`, alone: `"{company.url}"`. Only such an address may lie in the company's own network, and only one that the company gave: its `default` is shown with the hosts, and reached on the public internet;
 - a host with a part that is a choice, or a text with a shape: `"{company.region}.example.com"`;
 - a mapping, for a host of which the program chooses a part:
 
@@ -170,7 +170,7 @@ A module may hold several products that share one connection to the vendor. Each
 | `hint` | | *Words* under the field, at most 160 |
 | `more` | | *Words* behind "Learn more", at most 600 |
 | `example` | | A made-up answer. Not for a secret |
-| `default` | | The answer where nobody gives one. Not for a secret |
+| `default` | | The answer where nobody gives one. Not for a secret. A `url`'s begins with `https://` |
 | `optional` | | `true` where nobody has to answer. Such a setting is folded away. Not beside a `default`, except for a toggle |
 | `none` | | For the kind `agent` alone: the answer "nobody" in words, which the form offers first |
 | `only` | | Another setting of the same half and the answer (one or a list) under which this one is asked: `{plan: team}` |
@@ -284,6 +284,7 @@ An **account** is what the engine knows an agent's own acts by, so a module that
 | Key | | What it holds |
 |---|---|---|
 | `by` | | `program`, where it makes and changes the accounts. Left out, a person does |
+| `company` | | Where an agent may also [work as the company](#working-as-the-company): `default`, where it does until somebody gives it an account of its own, or `allowed`, where it has its own until somebody chooses the company's. Needs `by: program` |
 | `levels` | | At most 12, least first: an agent without one has the first. `program` for the vendor's own, which it lists |
 | `permissions` | | In place of levels: what an agent is given one by one. Needs `by: program` |
 | `always` | | What the vendor puts into every credential beside those: `{metadata: read}` |
@@ -340,6 +341,15 @@ A **scope**:
 
 A **trip**, by its name, has `by: program` and the `label` of its button. Both are *needed*.
 
+#### Working as the company
+
+With `access.company`, an administrator chooses for each agent whether it works with an account of its own or with the company's. The company document keeps the choice as the agent's `identity`, `own` or `company`. An agent for which nobody chose follows the file, so a version that turns `default` into `allowed`, or the other way round, moves every such agent.
+
+- **On the company's**, an account the agent had is turned off and kept, as when the agent is turned off. Whatever names something of the agent's own, a setting or a kept value, is left out: a variable or file of its box, a server, and its git. So is a tool whose auth or request does, and a call of one is refused. `{agent.handle}`, `{agent.name}` and `{agent.short}` may stand anywhere. A program is told the agent's settings, and nothing that is kept for it. The engine holds the agent to its level as before. Its scope the program has to hold, since the company's account may reach more.
+- **On its own**, the engine refuses each of the agent's calls until its account is there, and says what that waits for. It never makes them as the company meanwhile.
+- **Not in every module**: `company` is refused beside `permissions`, `grants` or `levels: program`, which are an account's, in a module that is the company's chat or hosts its code, and beside `looks_as`.
+- **The program** reads in `agent.as`, `own` or `company`, whom a call is for. Where it can't make accounts yet, it says why under `own` in its answer to `options`, and nobody can then choose one.
+
 ### Box
 
 | Key | | What it holds |
@@ -365,7 +375,7 @@ By name, at most 12. Their tools reach an agent as `<connection>_<tool>`.
 
 ## People
 
-Each of the company's people may say once who they are at the vendor. From then on the engine knows who acted and who wrote.
+Each of the company's people may say once who they are at the vendor. From then on the engine knows who acted and who wrote. A [product](#products) that leaves `people` out goes by its module's, so a person's one account is for the module and for each such product.
 
 | Key | | What it holds |
 |---|---|---|
@@ -518,7 +528,7 @@ Beside one of them may stand:
 | `except` | A path to who was named before, with `account` or `mention` |
 | `because` | Why it reaches them, said to them |
 | `waits` | `true` where somebody waits for this agent's answer |
-| `otherwise` | `true` for an entry that counts only where none before it named anybody |
+| `otherwise` | `true` for an entry that counts only where none before it named anybody of the company: an agent, or a [person](#people) by their account. A person is not woken, and counts all the same |
 
 ## Tools
 
@@ -552,6 +562,8 @@ An **argument**:
 | `final` | | `true` where nobody can undo it |
 
 With `by: program` the program says of each call what it does and what would be sent. The engine adds an argument `reason` to a tool that asks.
+
+Once a module has a tool that asks, the credentials of a connection to it stay under `integrations` in the company document: a change that names the variable of one anywhere else is refused ([Connecting an installed module](../getting-started/configuration.md#connecting-an-installed-module)).
 
 ### Spend
 

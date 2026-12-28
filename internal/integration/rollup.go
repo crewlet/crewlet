@@ -64,7 +64,6 @@ type Tool struct {
 // Every surface in [Kinds] belongs to exactly one tool, and so does the Forge
 // relay; `TestEverySurfaceBelongsToOneTool` holds both.
 var Tools = []Tool{
-	{Key: "slack", Name: "Slack", Surfaces: []ToolSurface{{string(KindSlack), "Slack"}}},
 	{Key: "atlassian", Name: "Atlassian", Surfaces: []ToolSurface{
 		// THE ORGANIZATION FIRST: it is where an agent's account is
 		// created, and the two products are what that account works in.
@@ -76,7 +75,6 @@ var Tools = []Tool{
 	{Key: "google_cloud", Name: "Google Cloud", Surfaces: []ToolSurface{{string(KindGoogleCloud), "Google Cloud"}}},
 	{Key: "ssh", Name: "SSH", Surfaces: []ToolSurface{{string(KindSSH), "SSH"}}},
 	{Key: "meta_ads", Name: "Meta Ads Manager", Surfaces: []ToolSurface{{string(KindMetaAds), "Meta Ads Manager"}}},
-	{Key: "google_play", Name: "Google Play", Surfaces: []ToolSurface{{string(KindGooglePlay), "Google Play"}}},
 }
 
 // ToolState is a tool's standing in the one question a person asks of it: does
@@ -206,8 +204,8 @@ type verdict struct {
 // catalogue order. A surface is judged by its reported phase through
 // [Report.Outcome] (who has to act); over READY, a delivery path that cannot
 // work and an expiring credential also need action. With no report: paused if
-// its block is off, judged on those ingress facts where no pass converges it
-// (Slack), unavailable if unreadable, else connecting.
+// its block is off, judged on those ingress facts where no pass converges it,
+// unavailable if unreadable, else connecting.
 func Rollup(tool Tool, present []SurfaceStatus) ToolRollup {
 	out := ToolRollup{Key: tool.Key, Surfaces: make([]string, 0, len(tool.Surfaces))}
 	names := map[string]string{}

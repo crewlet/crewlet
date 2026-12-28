@@ -126,17 +126,13 @@ func World() map[string]any {
 			"token_budget": map[string]any{"day": 1000000}}),
 		"/config": Entity(`"rev-4"`, map[string]any{"name": "Acme",
 			"token_budget": map[string]any{"day": 10000000, "month": 120000000}}),
-		// GOOGLE PLAY'S SETUP: Google Cloud connected, the Play switch off.
-		"/setup/integrations/google_play": Entity(`"rev-4"`, map[string]any{"key": "google_play", "configured": false,
-			"requirements": []any{map[string]any{"field": "enabled", "label": "Let agents reach Google Play",
-				"kind": "toggle", "config_path": "integrations.google_play.enabled", "required": true,
-				"hidden": true, "default": "true", "present": false, "resolved": nil}},
-			"prepare": []any{
-				map[string]any{"id": "connect-google-cloud-first", "title": "Connect Google Cloud first", "where": "Crewlet",
-					"text":  []any{map[string]any{"text": "Connect Google Cloud first."}},
-					"needs": "google_cloud", "connected": true, "done": true},
-				map[string]any{"id": "turn-google-play-on", "title": "Turn Google Play on", "where": "Crewlet", "asks": []any{"enabled"},
-					"text": []any{map[string]any{"text": "Press Connect here."}}, "done": false}}}),
+		// A MODULE'S SETUP WITH NOTHING TO FILL IN, not connected yet.
+		"/setup/integrations/shop": Entity(`"rev-4"`, map[string]any{"key": "shop", "configured": false,
+			"module": map[string]any{"name": "shop", "title": "Acme Shop"},
+			"requirements": []any{map[string]any{"field": "connection.module", "label": "Module",
+				"kind": "text", "config_path": "integrations.shop.module", "connect": true,
+				"hidden": true, "default": "shop", "present": false, "resolved": false}},
+			"prepare": []any{}}),
 		// AN INSTALLED APP'S AGENTS TAB: the QA engineer off, and the roles it
 		// offers, under the company revision's tag.
 		"/setup/integrations/hub/access": Entity(`"rev-4"`, map[string]any{
@@ -218,7 +214,7 @@ var ProposalArgs = map[string]map[string]any{
 	"set_token_budget": {"seat": "qa", "window": "day", "tokens": float64(1500000)},
 	"set_seat_access": {"handle": "qa", "integration": "hub", "enabled": true,
 		"access": "Reporter"},
-	"do_setup_step":          {"integration": "google_play", "step": "enabled"},
+	"do_setup_step":          {"integration": "shop", "step": "connection.module"},
 	"add_atlas_entry":        {"kind": "service", "key": "billing", "name": "Billing"},
 	"correct_atlas_fact":     {"atlas_entry": AtlasServiceID, "fact": "environment", "value": "staging"},
 	"confirm_atlas_entry":    {"atlas_entry": AtlasServiceID, "fact": "name"},

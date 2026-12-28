@@ -8,7 +8,7 @@
   - `internal/assistant/plan.TestACredentialIsAHandOffAndCarriesNoValue`
   - `internal/assistant.TestAPlanMovesOnlyWithTheSetupOrThePersonAndStaysWithTheConversation`
   - `internal/api/setupapi.TestTheSettingsRouteWritesASettingAndNeverACredential`
-  - `internal/api/setupapi.TestARequirementIsCheckedInWordsAndBudgeted`
+  - `internal/api/setupapi.TestARequirementIsCheckedInWords`
   - `internal/assistant/catalog.TestEveryWriteIsPreviewedFromTheObjectAsItIsNow`
   - `internal/assistant/plan.TestTheLiveSetupOutranksAStoredCheck`
   - `internal/api/setupapi.TestASettingPreparedAtOneRevisionIsNotSavedOverALaterOne`
@@ -41,11 +41,11 @@ never steps a model writes. It amends ADR-0051 for setups.
   saved from the setup's state. The value never reaches the model, the wire, a
   log or a card. `setup.connect` stays on the human-only list (ADR-0052).
 - **A step moves only with the setup or the person.** Done is read from the
-  setup (a value held, an integration connected first, the company's identity
-  seen at the vendor by a check) or is a step with nothing to check the person
-  said they did. The person's own moves (stopped, optional steps skipped, each
+  setup (a value held, an integration connected first) or is a step with
+  nothing to check the person said they did. The person's own moves (stopped, optional steps skipped, each
   step's last check) are kept with the conversation; a check is that one
-  requirement's check, made as the person and budgeted, answered in words.
+  requirement's check, made as the person, no sooner than a gap after the last
+  and answered in words.
 
 ## Why the obvious alternatives are wrong
 
