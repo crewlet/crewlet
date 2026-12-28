@@ -470,6 +470,9 @@ type Filter struct {
 	BeforeID uuid.UUID
 	// Largest puts the ones that take the most space first. Such a list has no next page.
 	Largest bool
+	// UpToDate has a list hold what another server took a moment ago too, or fail. It costs a
+	// record of the log, so it is for whoever goes by the answer, not for a screen.
+	UpToDate bool
 }
 
 // Used is how much of one limit is used up in one window.
