@@ -2224,7 +2224,7 @@ func (f *FleetStore) PurgeMeets(ctx context.Context, cutoff time.Time) (int64, e
 // decode is passed over: the watcher keeps what it last knew.
 func (f *FleetStore) WatchMeet(ctx context.Context, id uuid.UUID) (<-chan coord.MeetUpdate, error) {
 	key := encodeKey(id.String())
-	current, w, err := watchUnder(ctx, f.js, f.meets, key, "the meet "+id.String())
+	on, err := watchUnder(ctx, f.js, f.meets, key, "the meet "+id.String())
 	if err != nil {
 		return nil, err
 	}
@@ -2235,21 +2235,18 @@ func (f *FleetStore) WatchMeet(ctx context.Context, id uuid.UUID) (<-chan coord.
 		m, err := decodeMeet(id, kve.Value())
 		return coord.MeetUpdate{Meet: m, Found: true}, err == nil
 	}
-	// held is the revision last delivered or passed over, a marker's included.
-	var held uint64
 	first, firstRead := coord.MeetUpdate{}, true
-	if kve, ok := current[key]; ok {
-		held = kve.Revision()
+	if kve, ok := on.latest[key]; ok {
 		first, firstRead = state(kve)
 	}
 	if !firstRead {
-		_ = w.Stop()
+		_ = on.w.Stop()
 		return nil, unavailable("read the meet "+id.String(), errors.New("its record does not decode"))
 	}
 	out := make(chan coord.MeetUpdate)
 	go func() {
 		defer close(out)
-		defer func() { _ = w.Stop() }()
+		defer func() { _ = on.w.Stop() }()
 		send := func(u coord.MeetUpdate) bool {
 			select {
 			case out <- u:
@@ -2265,14 +2262,13 @@ func (f *FleetStore) WatchMeet(ctx context.Context, id uuid.UUID) (<-chan coord.
 			select {
 			case <-ctx.Done():
 				return
-			case kve, ok := <-w.Updates():
+			case kve, ok := <-on.w.Updates():
 				if !ok {
 					return
 				}
-				if kve == nil || kve.Key() != key || kve.Revision() <= held {
+				if !on.news(kve) {
 					continue
 				}
-				held = kve.Revision()
 				if u, read := state(kve); read && !send(u) {
 					return
 				}

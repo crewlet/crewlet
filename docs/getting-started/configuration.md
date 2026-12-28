@@ -798,10 +798,10 @@ stream:
                                     #   internal-client rather than per event,
                                     #   and the engine's coordination reads
                                     #   manufacture those: every KV key listing
-                                    #   is an ordered consumer created and
-                                    #   deleted, and each deletion writes two
-                                    #   `JetStream connection closed: Client
-                                    #   Closed` lines. Two 15-second duty loops
+                                    #   makes a consumer that is dropped some
+                                    #   seconds later, and each one dropped
+                                    #   writes two `JetStream connection closed:
+                                    #   Client Closed` lines. Two 15-second duty loops
                                     #   list keys every tick, so this is a
                                     #   constant background stream on an idle
                                     #   node — turn it on when the BROKER is

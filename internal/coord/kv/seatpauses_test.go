@@ -13,6 +13,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/jsapi"
 )
 
 // AN UNREACHABLE STORE IS NOT UNPAUSED.
@@ -61,34 +62,23 @@ func TestAnUnreachableStoreIsNotUnpaused(t *testing.T) {
 	}
 }
 
-// A PAUSE WATCH WHOSE PASS GOES QUIET STILL GIVES ITS FIRST ANSWER, WHOLE.
-// The client sends its end marker on a delivery, so a pass whose pending
-// messages were removed (a resume's marker swept) never sends it, and a watch
-// ending on that marker alone leaves the node's copy unread. The pass here
-// hands over one of three pauses and goes silent: the answer must still come
-// inside the caller's bounded context, holding the other two read from the
-// leader, one read each and no more.
-func TestAPauseWatchWhosePassGoesQuietStillAnswersWhole(t *testing.T) {
+// A PAUSE WATCH WHOSE PASSES NEVER COME TO THEIR END STILL GIVES ITS FIRST ANSWER, WHOLE:
+// the pauses are read from the leader, one read each, and none of what the passes handed
+// over is in it. A watch that waited for a pass would leave the node's copy unread.
+func TestAPauseWatchWhosePassesAreLostStillAnswersWhole(t *testing.T) {
 	t.Parallel()
 	nc := embeddedNATS(t)
 	f := openFleet(t, nc)
 	for _, name := range []string{"ops", "qa", "swe"} {
 		pauseSeat(t, f, name)
 	}
-	pass := recordPass(t.Context(), t, f.positions)
-	if len(pass) != 3 {
-		t.Fatalf("setup: the recorded pass holds %d entries, want the 3 pauses", len(pass))
-	}
-
-	ctx, cancel := context.WithTimeout(t.Context(), 4*passIdle)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	wire := countWireReads(t, nc, f.positions)
-	f.positions = quietKV{KeyValue: f.positions, pass: pass[:1]}
-	started := time.Now()
+	f.positions = failing(f.positions, passesMost, jsapi.ErrPassLost)
 	updates, err := f.WatchSeatPauses(ctx)
 	if err != nil {
-		t.Fatalf("a pause watch whose pass went quiet after one entry held its "+
-			"caller for %v and failed: %v", time.Since(started), err)
+		t.Fatalf("WatchSeatPauses: %v", err)
 	}
 	answer := firstPauseAnswer(ctx, t, updates)
 	if want := inSeatOrder("ops", "qa", "swe"); !slices.Equal(namesOf(answer), want) {
@@ -96,21 +86,18 @@ func TestAPauseWatchWhosePassGoesQuietStillAnswersWhole(t *testing.T) {
 			"a hold the node lifts and a seat it lets take work", namesOf(answer), want)
 	}
 	if n := wire.leaderReads(t); n != 3 {
-		t.Errorf("the watch sent the leader %d reads, want 3: one for each pause the "+
-			"pass did not deliver, one that finds nothing past them, and none for "+
-			"the pause it did deliver", n)
+		t.Errorf("the watch sent the leader %d reads, want one for each pause", n)
 	}
 }
 
 // A PAUSE WATCH'S FIRST ANSWER IS CERTIFIED, AND AN OLDER REVISION AFTER IT IS
-// NOT A CHANGE. The client ends its initial values on a count guess, which can
-// come while a live pause is still ahead of the cursor, and the first answer
-// REPLACES a node's copy, so a missing pause is a hold lifted. The pass here
-// ends before either of two pauses: the answer must hold both as the leader
-// does, the amended one amended.
+// NOT A CHANGE. A pass can end while a live pause written again is still ahead of
+// it, and the first answer REPLACES a node's copy, so a missing pause is a hold
+// lifted. The pass here ends before either of two pauses: the answer must hold both
+// as the leader does, the amended one amended.
 //
-// The consumer then delivers the pause as it stood BEFORE the amendment, as a
-// pass behind the leader would: not a change, since sent as one it would undo
+// The watcher then delivers the pause as it stood BEFORE the amendment, as a copy
+// that is behind would: not a change, since sent as one it would undo
 // the amendment on every node. A pause taken after the answer is the next
 // update.
 func TestAPauseWatchsFirstAnswerIsCertifiedAndNotUndoneByAnOlderRevision(t *testing.T) {
@@ -137,8 +124,7 @@ func TestAPauseWatchsFirstAnswerIsCertifiedAndNotUndoneByAnOlderRevision(t *test
 		t.Fatalf("UpdateSeatPause = (%v, %v)", ok, err)
 	}
 
-	script := make(chan jetstream.KeyValueEntry, 3)
-	script <- nil // the end of the initial values, before either pause
+	script := make(chan jetstream.KeyValueEntry, 2)
 	f.positions = scriptedKV{KeyValue: f.positions, script: script}
 	updates, err := f.WatchSeatPauses(ctx)
 	if err != nil {
@@ -146,7 +132,7 @@ func TestAPauseWatchsFirstAnswerIsCertifiedAndNotUndoneByAnOlderRevision(t *test
 	}
 	answer := firstPauseAnswer(ctx, t, updates)
 	if want := inSeatOrder("ops", "swe"); !slices.Equal(namesOf(answer), want) {
-		t.Fatalf("the first answer paused %v, want %v: the client's marker came "+
+		t.Fatalf("the first answer paused %v, want %v: its pass ended "+
 			"before either pause, and an answer that trusted it holds neither",
 			namesOf(answer), want)
 	}
@@ -174,15 +160,19 @@ func TestAPauseWatchsFirstAnswerIsCertifiedAndNotUndoneByAnOlderRevision(t *test
 	}
 }
 
-// scriptedKV is a bucket whose watch delivers what the test sends it, in the
-// order sent, and never ends — a nil is the client's end of the initial values.
-// The index read, the certifying reads and every write are the broker's own.
+// scriptedKV is a bucket whose passes deliver nothing, and whose watch what the test
+// sends it, in the order sent, and never ends. The index read, the certifying reads
+// and every write are the broker's own.
 type scriptedKV struct {
 	jetstream.KeyValue
 	script chan jetstream.KeyValueEntry
 }
 
-func (k scriptedKV) Watch(context.Context, string, ...jetstream.WatchOpt) (jetstream.KeyWatcher, error) {
+func (k scriptedKV) passUnder(context.Context, []string, bool, uint64) (map[string]jetstream.KeyValueEntry, error) {
+	return map[string]jetstream.KeyValueEntry{}, nil
+}
+
+func (k scriptedKV) watchPast(context.Context, string, uint64) (jetstream.KeyWatcher, error) {
 	return stubWatcher{ch: k.script}, nil
 }
 

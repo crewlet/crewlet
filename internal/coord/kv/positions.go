@@ -195,46 +195,24 @@ func (f *FleetStore) PutHold(ctx context.Context, h coord.TrimHold) error {
 // A DECODE FAILURE IS RAISED: a dropped hold raises the trim floor, deleting
 // records its holder is in the middle of copying.
 //
-// EACH HOLD IS READ AGAIN FROM THE LEADER, after the walk names it: the pass
-// reads a random member, whose live Put the listing trusts, and the trim
-// watches each hold's newest write, so a member's older copy would read as a
-// pin left unrenewed. A handful of holds, one leader read each, once a tick.
+// EACH AT ITS NEWEST WRITE, by whose revision the trim tells a hold renewed from one left
+// standing: the listing is the leader's answer, never a member's older copy.
 func (f *FleetStore) Holds(ctx context.Context) ([]coord.TrimHold, error) {
-	var keys []string
-	if err := f.eachPositionKey(ctx, coord.HoldClass, "the trim holds",
-		func(key string, _ []byte, _ coord.Stored[coord.InPositions]) error {
-			keys = append(keys, key)
+	var out []coord.TrimHold
+	err := f.eachUnder(ctx, f.positions, coord.DocumentFilter(coord.HoldClass), "the trim holds",
+		func(kve jetstream.KeyValueEntry) error {
+			var hold coord.TrimHold
+			if err := json.Unmarshal(kve.Value(), &hold); err != nil {
+				return fmt.Errorf("coord: the trim hold at %s does not "+
+					"decode: a hold skipped here raises the trim floor and "+
+					"deletes records its holder is copying: %w", kve.Key(), err)
+			}
+			hold.Revision = kve.Revision()
+			out = append(out, hold)
 			return nil
-		}); err != nil {
-		return nil, err
-	}
-	if len(keys) == 0 {
-		return nil, nil
-	}
-	read, err := newLeaderReader(f.js, f.positions)
+		})
 	if err != nil {
-		return nil, unavailable("read the trim holds", err)
-	}
-	out := make([]coord.TrimHold, 0, len(keys))
-	for _, key := range keys {
-		kve, readErr := read.live(ctx, key)
-		switch {
-		case errors.Is(readErr, jetstream.ErrKeyNotFound):
-			// RELEASED SINCE THE WALK: what replaces it landed first, and
-			// the trim duty reads it after the holds.
-			continue
-		case readErr != nil:
-			return nil, unavailable("read the trim holds",
-				fmt.Errorf("read %q from the leader: %w", key, readErr))
-		}
-		var hold coord.TrimHold
-		if decodeErr := json.Unmarshal(kve.Value(), &hold); decodeErr != nil {
-			return nil, fmt.Errorf("coord: the trim hold at %s does not "+
-				"decode: a hold skipped here raises the trim floor and "+
-				"deletes records its holder is copying: %w", key, decodeErr)
-		}
-		hold.Revision = kve.Revision()
-		out = append(out, hold)
+		return nil, err
 	}
 	return out, nil
 }
@@ -273,7 +251,7 @@ func (f *FleetStore) PutFloor(ctx context.Context, floor coord.TrimFloor) error 
 
 // Floor reads one domain's published floor: one leader read of its key
 // ([FleetStore.get]), never a listing of the class, which would cost every
-// caller a consumer and a metadata-group proposal.
+// caller an index, a consumer and a pass.
 //
 // A DECODE FAILURE IS RAISED, not read as no floor, and so is a row naming
 // another domain than its key: every surface reports a blocked trim from this

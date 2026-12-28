@@ -317,8 +317,24 @@ func (l *Leader) Subjects(ctx context.Context, filter string, visit func(map[str
 func (l *Leader) SubjectsSince(ctx context.Context, filter string,
 	visit func(map[string]uint64) error) (uint64, error) {
 
+	index, err := l.Index(ctx, filter, visit)
+	return index.Last, err
+}
+
+// Index is what a stream's leader said of itself on the first page of a listing of its
+// subjects ([Leader.Index]).
+type Index struct {
+	// Last is the stream's last sequence ([Leader.SubjectsSince]).
+	Last uint64
+	// Settled is a leader whose predecessor, if it had one, has stopped answering
+	// ([reignSettles]): whoever answers for the stream's leader now is this one.
+	Settled bool
+}
+
+// Index is [Leader.SubjectsSince] with what the leader said of itself.
+func (l *Leader) Index(ctx context.Context, filter string, visit func(map[string]uint64) error) (Index, error) {
 	var (
-		last  uint64
+		index Index
 		first = true
 	)
 	term := jsprovision.ReadTerm + time.Duration(l.paged.Load())
@@ -345,14 +361,14 @@ func (l *Leader) SubjectsSince(ctx context.Context, filter string,
 		term = jsprovision.ReadTerm + took
 		l.paged.Store(int64(took))
 		if first {
-			last, first = info.State.LastSeq, false
+			index, first = Index{Last: info.State.LastSeq, Settled: settledLeader(info.StreamInfo)}, false
 		}
 		return info.State.Subjects, info.Total, nil
 	}, visit)
 	if err != nil {
-		return 0, err
+		return Index{}, err
 	}
-	return last, nil
+	return index, nil
 }
 
 // subjectsPage asks the stream's leader for the page at offset of the subjects
@@ -362,7 +378,7 @@ func (l *Leader) subjectsPage(ctx context.Context, filter string, offset int, te
 	info *server.JSApiStreamInfoResponse, took time.Duration, heard bool, err error) {
 
 	info, took, heard, err = l.answerTo(ctx, server.JSApiStreamInfoRequest{
-		ApiPagedRequest: server.ApiPagedRequest{Offset: offset}, SubjectsFilter: filter}, term)
+		ApiPagedRequest: server.ApiPagedRequest{Offset: offset}, SubjectsFilter: filter}, term, led)
 	if err != nil {
 		return nil, took, heard, fmt.Errorf("jsapi: list %s's subjects under %q from its leader: %w",
 			l.stream, filter, err)
@@ -378,7 +394,8 @@ func (l *Leader) subjectsPage(ctx context.Context, filter string, offset int, te
 // bound, as a refused read of a leader is: as a server leaves or comes back, a group
 // can be without one for under a tenth of a second, and a read that ended there
 // failed for want of one more request.
-func (l *Leader) answerTo(ctx context.Context, req server.JSApiStreamInfoRequest, term time.Duration) (
+func (l *Leader) answerTo(ctx context.Context, req server.JSApiStreamInfoRequest, term time.Duration,
+	read func(*nats.Msg) (*server.JSApiStreamInfoResponse, error)) (
 	info *server.JSApiStreamInfoResponse, took time.Duration, heard bool, err error) {
 
 	body, err := json.Marshal(req)
@@ -386,8 +403,7 @@ func (l *Leader) answerTo(ctx context.Context, req server.JSApiStreamInfoRequest
 		return nil, 0, false, fmt.Errorf("encode the request: %w", err)
 	}
 	start := time.Now()
-	a, err := askTimed(ctx, l.conn, l.info, body, term, l.timeout,
-		stated)
+	a, err := askTimed(ctx, l.conn, l.info, body, term, l.timeout, read)
 	if !a.heard {
 		return nil, time.Since(start), false, err
 	}
@@ -403,6 +419,54 @@ func stated(reply *nats.Msg) (*server.JSApiStreamInfoResponse, error) {
 	}
 	return resp, refused(resp)
 }
+
+// led is [stated] by a leader that still led as it answered. One cut off from its group
+// does not notice for up to twenty seconds (nats-server raft.go, lostQuorumInterval and
+// lostQuorumCheck), and answers from its own copy meanwhile, while the others elect
+// another and store on: that is a group without a leader, as far as it can say.
+func led(reply *nats.Msg) (*server.JSApiStreamInfoResponse, error) {
+	resp, err := stated(reply)
+	if err == nil && !leads(resp.Cluster) {
+		err = LeaderlessInfo()
+	}
+	return resp, err
+}
+
+// leads reports whether the leader that gave cluster had heard from a majority of its
+// group within [heardWithin]. NO TIME AT ALL IS TWO THINGS (jetstream_cluster.go,
+// clusterInfo): a peer heard from as it answered, and one never heard from since it was
+// elected, which holds nothing as far as it knows and so is not current. A majority is
+// always current, or nothing would have been stored.
+func leads(cluster *server.ClusterInfo) bool {
+	if cluster == nil {
+		return true
+	}
+	heard := 1 // itself
+	for _, peer := range cluster.Replicas {
+		if peer.Active < heardWithin && (peer.Active > 0 || peer.Current) {
+			heard++
+		}
+	}
+	return heard > (len(cluster.Replicas)+1)/2
+}
+
+// heardWithin is how lately a leader must have heard from its group. Three seconds: a
+// member that hears nothing from its leader waits at least four before it stands for
+// election (raft.go, minElectionTimeout), and one that is well answers a heartbeat a
+// second.
+const heardWithin = 3 * time.Second
+
+// settledLeader reports whether info's leader has led for [reignSettles], or has nobody
+// that could have led before it.
+func settledLeader(info *server.StreamInfo) bool {
+	c := info.Cluster
+	return c == nil || len(c.Replicas) == 0 || c.LeaderSince != nil && info.TimeStamp.Sub(*c.LeaderSince) >= reignSettles
+}
+
+// reignSettles is how long after an election the leader before may still answer as one:
+// the twenty seconds it takes to notice ([led]), and ten for an answer of its group that
+// was under way.
+const reignSettles = 30 * time.Second
 
 // refused is why an answer to a request for the stream's info states no leader's
 // reading of it, nil where it does.

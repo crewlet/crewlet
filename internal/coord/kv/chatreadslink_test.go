@@ -30,7 +30,7 @@ const chatReadsLinkRate = 48 << 10
 // (coordtest.WidestChatReadDelta), on a link at or above the slowest pace
 // allowed, is read by its key and decided on by a flush each with one leader
 // read, and a watch of the bucket, its consumer beating at the class's quiet,
-// delivers it whole and asks only what follows it. Requests are counted as they reach the member.
+// delivers it whole. Requests are counted as they reach the member.
 //
 // Mutation: read the class at the term (replyTerm), and the key's read and
 // the flush ask again or fail, and the watch's consumer beats at 5 s.
@@ -45,8 +45,7 @@ func TestEveryChatReadAtItsBoundIsReadAcrossALeafsLinkAtItsFirstAsk(t *testing.T
 		// read reads the record through the leaf, answering it as stored.
 		read func(ctx context.Context, t *testing.T, across kvtest.Across) coord.ChatReadState
 		// asks is how many leader reads it makes: one for a key's read and
-		// a flush's, and for a watch's pass that delivers it the one of what
-		// follows it, where a record it lost would be a second.
+		// a flush's, none for a watch's pass that delivers it.
 		asks int
 	}{
 		{"a seat's record read by its key", func(ctx context.Context, t *testing.T, across kvtest.Across) coord.ChatReadState {
@@ -88,7 +87,7 @@ func TestEveryChatReadAtItsBoundIsReadAcrossALeafsLinkAtItsFirstAsk(t *testing.T
 			}
 			t.Fatalf("the watch ended before it delivered the record: %v", context.Cause(ctx))
 			return coord.ChatReadState{}
-		}, 1},
+		}, 0},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()

@@ -178,53 +178,46 @@
 // yields exactly that nil, so a listing cut off half way came back TRUNCATED WITH A
 // NIL ERROR. That makes one fact of "not held" and "the store could not be reached"
 // at every caller, and for the trim's published floor it deletes records a node
-// still needs. A pass whose channel closes is [coord.ErrUnavailable].
+// still needs. A listing that cannot be finished is [coord.ErrUnavailable].
+//
+// # A pass is read from the leader's own copy
+//
+// The broker puts an ordinary consumer, and so the client's watch, on any member's
+// copy. One whose volume failed is written no more and goes on delivering what held
+// then, as live: a seat reads as held by a node long gone. So a pass has a consumer
+// that only the stream's LEADER makes, over its own copy ([jsapi.Leader.Newest]): what
+// it delivers, a removal's marker too, the leader held while the listing ran. Nothing is
+// mended in a pass: one that did not come to its end is thrown away for another, and
+// after [passesMost] every key the index names is read by itself ([answerUnder]).
+//
+// A LEADER THAT WAS REPLACED goes on answering as one for up to twenty seconds, and the
+// others elect another after four. So the index is taken only from a leader that heard
+// from a majority within the last three, and while that one has led for less than half a
+// minute a pass must reach the index's last revision ([jsapi.Leader.Index], [jsapi.Pass]),
+// which the copy of the one before does not.
+//
+// ONE THING IS JUDGED LATER THAN IT IS READ: a lease's deadline, by a clock read after
+// the pass, so a lease delivered RELEASED or lapsed is asked for again
+// ([Store.listLive]).
 //
 // # A pass cannot tell that it is complete, so it is certified
 //
-// The pass is a key watcher which, as the client's, GUESSES where the initial
-// values end (nats.go jetstream/kv.go WatchFiltered: `received >= initPending
-// || delta == 0`), and neither count is exact on a bucket keeping one revision
-// per key: an overwrite of a key the pass has not reached REMOVES the revision
-// ahead of the cursor and appends one at the tail, and the server's pending
-// count lags the write, so a delivery can report 0 pending while a live key is
-// still ahead. A missed key is a live node that looks gone to every membership
-// read, or a positions row whose absence deletes log records a node needs.
+// A pass ends at the count its consumer began with, and a bucket keeps one revision
+// per key: an overwrite of a key the pass has not reached REMOVES the revision ahead
+// of it and appends one past that count. A missed key is a live node that looks gone
+// to every membership read, or a positions row whose absence deletes log records a node
+// needs.
 //
 // So every listing is certified against the stream's per-subject index. A
 // stream info with a subject filter, answered by the stream LEADER, names every
 // key with a message at one instant, and past the 100,000 keys one answer holds
 // the pages overlap ([jsapi.Leader.Subjects]), since a key removed before a
 // page boundary shifts the next page back across it. Each named key the pass
-// did not deliver LIVE is read by itself from the leader ([certify],
+// did not deliver is read by itself from the leader ([certify],
 // [leaderReader]). While a group has no leader, every member answers from its
 // own copy, which can name less than the quorum holds, so an answer naming no
 // leader is asked again: an election that outlasts the read's bound is the
 // third answer, never a short listing.
-//
-// # A pass is read from any copy, a stopped one among them
-//
-// The broker puts a pass's consumer on any member. One whose volume failed writes
-// its copy no more and goes on delivering what held then, as live: a seat reads as
-// held by a node long gone. So the leader is asked what it holds PAST the newest
-// revision the pass delivered ([leaderReader.past]): a pass is in stream order, so
-// "nothing" proves its copy current. A copy far behind costs another pass
-// ([answerUnder]). NOT SEEN: a copy with a hole before its newest message
-// (internal/shortcopy), and a message the leader itself cannot open.
-//
-// # A tombstone the pass delivered is not an answer
-//
-// A key deleted and re-created before the listing began, read on a member that
-// has applied the delete alone, comes back a tombstone although live
-// throughout. So [certify] treats a delivered marker as an
-// undelivered key: when the index names the key, the leader's answer is what
-// the listing holds; when it does not, absent is correct. A lease delivered
-// RELEASED is asked for too ([Store.listLive]). That read is paid once per
-// marker the leader holds, so markers.go sweeps a bucket the broker never ages
-// of markers older than [coord.MarkerRetention].
-// A swept marker reads as a key never written, here and in [createKey], so the
-// sweep's horizon bounds cost, never correctness
-// (TestATombstoneAReplicaServedIsReadFromTheLeaderOnACluster).
 //
 // # The batched direct read, and why it is not here
 //
@@ -264,11 +257,11 @@
 // A read the leader cannot answer is [coord.ErrUnavailable], never "absent", as
 // is one that finds nothing where its index names the key ([jsapi.ErrUnread]).
 //
-// THE ONE COPY THAT IS BEHIND AND STILL ANSWERS is a leader cut off from its
-// peers that has not yet noticed: it goes on answering its leader reads from
-// its own copy until its group steps down on lost quorum (about ten seconds,
-// nats-server's lostQuorumInterval), while the majority elects a leader and
-// moves on. So through a member on the minority side of a partition, a record
+// THE ONE COPY THAT IS BEHIND AND STILL ANSWERS such a read is a leader cut off
+// from its peers that has not yet noticed: it goes on answering from its own copy
+// until its group steps down on lost quorum (ten to twenty seconds, nats-server's
+// lostQuorumInterval at a check every lostQuorumCheck), while the majority elects a
+// leader and moves on. So through a member on the minority side of a partition, a record
 // the majority wrote reads as absent. Nothing written through that member
 // lands and a tenure is fenced by its epoch; what such a read cannot be trusted
 // with is a decision that writes nothing. Closing the window takes a barrier
@@ -1535,11 +1528,9 @@ func (s *Store) Now(ctx context.Context, class coord.Class) (time.Time, error) {
 // disjoint classes ([Store.laneFor]), so nothing is listed twice. scan is the
 // caller's: a class listing narrows at the broker, an owner listing cannot.
 //
-// THAT NOBODY HOLDS A LEASE IS THE LEADER'S TO SAY, as it is of a marker
-// ([certify]). A release is a value, so the pass of a member that is behind
-// delivers one for a lease taken since: a member back within a lease's term had
-// a held seat, or a node that runs, listed as nobody's. So does a claim it holds
-// half made, and a deadline renewed since.
+// THAT NOBODY HOLDS A LEASE IS ASKED OF THE LEADER ONCE MORE, by key: the clock is
+// read after the pass, so a deadline renewed between the two reads as lapsed, and a
+// claim still half made as the pass went by may have been won.
 func (s *Store) listLive(ctx context.Context, lanes []*lane,
 	scan func(context.Context, *lane) ([]entry, error), keep func(entry) bool) ([]coord.Lease, error) {
 	clk := s.viewClock()

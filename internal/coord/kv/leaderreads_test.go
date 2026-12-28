@@ -205,7 +205,7 @@ func TestAMembersOwnCopyIsAskedPast(t *testing.T) {
 
 // A LISTING'S CERTIFYING READ THAT A MEMBER DROPS IS ASKED AGAIN.
 //
-// [certify] rereads each delete marker a pass delivered from the stream
+// [certify] reads each key a pass did not deliver from the stream
 // LEADER. Asked once and dropped across an election, it held the listing, and
 // every lease and presence read on the node, for the listing's whole context.
 func TestAListingsCertifyingReadAMemberDropsIsAskedAgain(t *testing.T) {
@@ -213,24 +213,21 @@ func TestAListingsCertifyingReadAMemberDropsIsAskedAgain(t *testing.T) {
 	ns, nc := embeddedServer(t)
 	f := openFleetForTest(t, nc, fmt.Sprintf("f%d", bucketSeq.Add(1)))
 	ctx := t.Context()
-	for _, scope := range []string{"org", "gone"} {
+	for _, scope := range []string{"org", "seat-a"} {
 		putBudget(ctx, t, f.meets, scope, 1)
-	}
-	if err := f.meets.Delete(ctx, encodeKey("gone")); err != nil {
-		t.Fatalf("delete: %v", err)
 	}
 	held := jsapitest.DropFirst(t, ns, jsapitest.MsgGet(bucketStream(f.meets)), 1)
 
-	got, err := listScopes(context.Background(), f, f.meets)
+	got, err := listScopes(context.Background(), f, losing(f.meets, encodeKey("seat-a")))
 	if err != nil {
 		t.Fatalf("a listing whose certifying read the broker dropped once "+
 			"failed rather than asking again: %v", err)
 	}
-	if want := map[string]int{"org": 1}; !maps.Equal(got, want) {
+	if want := map[string]int{"org": 1, "seat-a": 1}; !maps.Equal(got, want) {
 		t.Errorf("listed %v, want %v", got, want)
 	}
 	if n := held.Count(); n != 1 {
-		t.Errorf("the broker held %d leader reads, want the 1 marker's it dropped", n)
+		t.Errorf("the broker held %d leader reads, want the 1 it dropped", n)
 	}
 }
 

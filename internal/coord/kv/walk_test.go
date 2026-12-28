@@ -24,79 +24,10 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 )
 
-// truncatingKV is a REAL bucket whose listing STOPS WITHOUT SAYING SO: its
-// index read is the broker's own, and its pass is cut.
-type truncatingKV struct {
-	jetstream.KeyValue
-	deliver int // entries handed over before the channel closes
-}
-
-func (k truncatingKV) Watch(context.Context, string, ...jetstream.WatchOpt) (jetstream.KeyWatcher, error) {
-	ch := make(chan jetstream.KeyValueEntry, k.deliver+1)
-	for i := range k.deliver {
-		ch <- stubEntry{key: fmt.Sprintf("k%d", i)}
-	}
-	// CLOSED, never the nil end-of-initial-values marker: the client's
-	// watcher does this when its subscription dies mid-listing.
-	close(ch)
-	return stubWatcher{ch: ch}, nil
-}
-
 type stubWatcher struct{ ch chan jetstream.KeyValueEntry }
 
 func (w stubWatcher) Updates() <-chan jetstream.KeyValueEntry { return w.ch }
 func (w stubWatcher) Stop() error                             { return nil }
-
-type stubEntry struct {
-	jetstream.KeyValueEntry
-	key string
-}
-
-func (e stubEntry) Key() string      { return e.key }
-func (e stubEntry) Value() []byte    { return []byte("{}") }
-func (e stubEntry) Revision() uint64 { return 1 }
-
-// A LISTING THAT ENDS EARLY IS AN ERROR, NEVER A SHORT LIST — and it hands
-// the caller NOTHING, rather than the part it read before the cut.
-//
-// The client's ListKeys ends on a nil entry, which a closed subscription's
-// channel also yields, so a cut listing came back TRUNCATED WITH A NIL ERROR:
-// "the store could not be reached" collapsed into "definitively not held",
-// and for the trim's published floor that deletes records a node still needs
-// (package doc, "Every listing is ONE CERTIFIED PASS, and never the client's
-// ListKeys"). The visit count holds the second half: no entry reaches a
-// caller before the error.
-func TestAListingThatEndsEarlyIsUnavailableRatherThanShort(t *testing.T) {
-	t.Parallel()
-	nc := embeddedNATS(t)
-	f := openFleetForTest(t, nc, fmt.Sprintf("f%d", bucketSeq.Add(1)))
-	for _, delivered := range []int{0, 3} {
-		t.Run(fmt.Sprintf("after_%d_entries", delivered), func(t *testing.T) {
-			t.Parallel()
-			var seen int
-			err := eachEntryUnder(context.Background(), f.js, truncatingKV{KeyValue: f.budgets, deliver: delivered},
-				jetstream.AllKeys, "the bucket",
-				func(jetstream.KeyValueEntry) error { seen++; return nil })
-			if err == nil {
-				t.Fatalf("a listing that ended after %d of an unknown number of "+
-					"entries returned no error; the caller reads that as the whole "+
-					"bucket", delivered)
-			}
-			if !errors.Is(err, coord.ErrUnavailable) {
-				t.Errorf("error = %v, want it to carry coord.ErrUnavailable so the "+
-					"caller can tell it from an empty bucket", err)
-			}
-			if !strings.Contains(err.Error(), "listing ended early") {
-				t.Errorf("error = %v, want the PASS's failure: the cut is what "+
-					"happened, after the key index answered", err)
-			}
-			if seen != 0 {
-				t.Errorf("visited %d entries of a listing that failed; a failed "+
-					"listing hands its caller nothing", seen)
-			}
-		})
-	}
-}
 
 // openFleetForTest opens a fleet store with retentions long enough that
 // nothing lapses under a case that did not ask it to (as TestFleetContract).
@@ -187,9 +118,8 @@ var storeJumps sync.Map
 // clock, so a stamp made after a jump reads d older than it is.
 func (f *FleetStore) JumpStoreClock(d time.Duration) { f.jumped.Add(int64(d)) }
 
-// AND AN EMPTY BUCKET IS NOT AN ERROR. The nil entry, the end of the initial
-// values, is the only successful end of a walk, so "there are no keys" stays
-// distinguishable from the case above.
+// AN EMPTY BUCKET IS NOT AN ERROR: "there are no keys" stays distinguishable from a
+// listing that failed.
 func TestAnEmptyBucketWalksCleanly(t *testing.T) {
 	t.Parallel()
 	nc := embeddedNATS(t)
@@ -205,57 +135,18 @@ func TestAnEmptyBucketWalksCleanly(t *testing.T) {
 	}
 }
 
-// NO ENUMERATION LEAVES A CONSUMER BEHIND, INCLUDING ONE THAT ABANDONS THE
-// WALK.
-//
-// The client's key lister sends on a 256-buffered channel with a BLOCKING
-// send, so a caller returning early on a bad record parks its goroutine, and
-// the server-side consumer, for ever. A listing stops its watcher the moment
-// its pass ends, on every path.
-func TestAnAbandonedWalkLeavesNoConsumer(t *testing.T) {
+// A VISIT'S ERROR ENDS THE LISTING AND COMES BACK AS IT IS, so its caller knows its own words.
+func TestAVisitsErrorComesBackUnwrapped(t *testing.T) {
 	t.Parallel()
-	nc := embeddedNATS(t)
-	prefix := fmt.Sprintf("f%d", bucketSeq.Add(1))
-	store := openFleetForTest(t, nc, prefix)
-	ctx := context.Background()
-
-	// Past the client lister's 256-entry buffer, so a blocking send would
-	// park rather than merely linger.
-	const keys = 300
-	good, err := encodeTally(coord.Tally{At: time.Now().UTC()}.Roll(coord.WindowsAt(fleettime.New(nil, nil), time.UTC)).Add(1, time.Now().UTC()))
-	if err != nil {
-		t.Fatalf("encode: %v", err)
+	f := openFleetForTest(t, embeddedNATS(t), fmt.Sprintf("f%d", bucketSeq.Add(1)))
+	for _, scope := range []string{"a", "b"} {
+		putBudget(t.Context(), t, f.budgets, scope, 1)
 	}
-	for i := range keys {
-		if _, err := store.budgets.Put(ctx, encodeKey(fmt.Sprintf("scope-%03d", i)), good); err != nil {
-			t.Fatalf("put %d: %v", i, err)
-		}
+	visited, enough := 0, errors.New("the caller gave up on the first record")
+	err := f.each(t.Context(), f.budgets, func(jetstream.KeyValueEntry) error { visited++; return enough })
+	if err != enough || visited != 1 { //nolint:errorlint // unwrapped is what this holds
+		t.Errorf("the listing = %v after %d visits, want the visit's own error after one", err, visited)
 	}
-
-	abandon := errors.New("the caller gave up on the first record")
-	if err := store.each(ctx, store.budgets, func(jetstream.KeyValueEntry) error {
-		return abandon
-	}); !errors.Is(err, abandon) {
-		t.Fatalf("each = %v, want the visit's own error back unwrapped", err)
-	}
-
-	js, err := jetstream.New(nc)
-	if err != nil {
-		t.Fatalf("jetstream: %v", err)
-	}
-	stream, err := js.Stream(ctx, "KV_"+prefix+budgetSuffix)
-	if err != nil {
-		t.Fatalf("stream: %v", err)
-	}
-	// ASKED UNTIL IT IS GONE, since no listing waits for the broker's word that
-	// it is ([bucketWatcher.Stop]).
-	pollUntil(t, "the abandoned walk's consumer to be removed", func() bool {
-		info, err := stream.Info(ctx)
-		if err != nil {
-			t.Fatalf("stream info: %v", err)
-		}
-		return info.State.Consumers == 0
-	})
 }
 
 // A FAILED LISTING NAMES THE LISTING, not the bucket it lives in: eight key
@@ -289,83 +180,25 @@ func TestAFailedListingNamesTheListingRatherThanTheBucket(t *testing.T) {
 	}
 }
 
-// probeKV is a REAL bucket whose pass LOSES one key: the broker's own race (a
-// busy bucket's pass ending while a key's only revision is still ahead of the
-// cursor) made deterministic. What it leaves, a key the pass never delivered
-// that the stream still holds, is handed to the listing every time; the index
-// read, the certifying read and the stream are the broker's own.
-type probeKV struct {
-	jetstream.KeyValue
-	lose string // a key whose revisions the pass never delivers
-}
-
-func (k probeKV) Watch(ctx context.Context, keys string, opts ...jetstream.WatchOpt) (jetstream.KeyWatcher, error) {
-	inner, err := k.KeyValue.Watch(ctx, keys, opts...)
-	if err != nil || k.lose == "" {
-		return inner, err
-	}
-	w := &losingWatcher{
-		inner: inner,
-		out:   make(chan jetstream.KeyValueEntry),
-		stop:  make(chan struct{}),
-		done:  make(chan struct{}),
-	}
-	go func() {
-		defer close(w.done)
-		defer close(w.out)
-		for {
-			select {
-			case <-w.stop:
-				return
-			case kve, ok := <-inner.Updates():
-				if !ok {
-					return
-				}
-				if kve != nil && kve.Key() == k.lose {
-					continue
-				}
-				select {
-				case w.out <- kve:
-				case <-w.stop:
-					return
-				}
-			}
-		}
-	}()
-	return w, nil
-}
-
-// losingWatcher forwards a real watcher's entries, bar the lost key's.
-type losingWatcher struct {
-	inner jetstream.KeyWatcher
-	out   chan jetstream.KeyValueEntry
-	stop  chan struct{}
-	once  sync.Once
-	done  chan struct{}
-}
-
-func (w *losingWatcher) Updates() <-chan jetstream.KeyValueEntry { return w.out }
-
-func (w *losingWatcher) Stop() error {
-	w.once.Do(func() { close(w.stop) })
-	err := w.inner.Stop()
-	<-w.done
-	return err
-}
-
 // putBudget writes one scope's counter the way the store does.
 func putBudget(ctx context.Context, t *testing.T, kv jetstream.KeyValue, scope string, used int) {
 	t.Helper()
+	if err := writeBudget(ctx, kv, scope, used); err != nil {
+		t.Fatalf("put %s: %v", scope, err)
+	}
+}
+
+// writeBudget is [putBudget] for a goroutine beside the case's own.
+func writeBudget(ctx context.Context, kv jetstream.KeyValue, scope string, used int) error {
 	var tally coord.Tally
 	tally.Slots[0] = coord.Slot{Label: "test", Used: used}
 	tally.At = time.Now().UTC()
 	raw, err := encodeTally(tally)
 	if err != nil {
-		t.Fatalf("encode: %v", err)
+		return err
 	}
-	if _, err := kv.Put(ctx, encodeKey(scope), raw); err != nil {
-		t.Fatalf("put %s: %v", scope, err)
-	}
+	_, err = kv.Put(ctx, encodeKey(scope), raw)
+	return err
 }
 
 // wireReads counts, ON THE WIRE, the single-key reads a listing sends one
@@ -450,8 +283,8 @@ func listScopes(ctx context.Context, f *FleetStore, kv jetstream.KeyValue) (map[
 
 // A KEY THE PASS NEVER DELIVERED IS READ BACK INTO THE LISTING.
 //
-// The pass's end is the client's guess off the broker's pending count, so a
-// busy bucket's pass can end with an undelivered key still in the stream,
+// A key written again before its turn is gone from where the pass would have met
+// it, so a busy bucket's pass can end with an undelivered key still in the stream,
 // which a trusting listing returned as ABSENT (a live node gone, a raised
 // trim floor). The key index names it, and the listing reads it: ONE read,
 // and the LEADER's. A direct get (the handle's own Get) may be answered by a
@@ -468,7 +301,7 @@ func TestAKeyThePassNeverDeliveredIsReadBackIntoTheListing(t *testing.T) {
 	}
 
 	wire := countWireReads(t, nc, f.budgets)
-	got, err := listScopes(ctx, f, probeKV{KeyValue: f.budgets, lose: encodeKey("seat-a")})
+	got, err := listScopes(ctx, f, losing(f.budgets, encodeKey("seat-a")))
 	if err != nil {
 		t.Fatalf("listing: %v", err)
 	}
@@ -478,9 +311,9 @@ func TestAKeyThePassNeverDeliveredIsReadBackIntoTheListing(t *testing.T) {
 			"stream, and a listing that answers without it reports a live "+
 			"record as absent", got, want)
 	}
-	if n := wire.leaderReads(t); n != 2 {
-		t.Errorf("the listing sent the leader %d reads, want exactly 2: what follows "+
-			"the pass, and the one key it lost. More is a read per key, which is "+
+	if n := wire.leaderReads(t); n != 1 {
+		t.Errorf("the listing sent the leader %d reads key by key, want exactly "+
+			"1 — the one key the pass lost. More is a read per key, which is "+
 			"the cost the one pass exists to avoid", n)
 	}
 	if n := wire.directReads(t); n != 0 {
@@ -520,7 +353,7 @@ func TestAKeyThePassLostThatIsGoneByItsReadIsAbsentRatherThanAnError(t *testing.
 			}
 
 			wire := countWireReads(t, nc, f.budgets)
-			got, err := listScopes(ctx, f, probeKV{KeyValue: f.budgets, lose: encodeKey("seat-a")})
+			got, err := listScopes(ctx, f, losing(f.budgets, encodeKey("seat-a")))
 			if err != nil {
 				t.Fatalf("a listing whose lost key had been %s failed: %v", gone.name, err)
 			}
@@ -528,26 +361,28 @@ func TestAKeyThePassLostThatIsGoneByItsReadIsAbsentRatherThanAnError(t *testing.
 				t.Fatalf("listed %v, want %v: the leader holds only a marker for "+
 					"the lost key, and a marker is not a record", got, want)
 			}
-			if n := wire.leaderReads(t); n != 2 {
-				t.Fatalf("made %d leader reads, want 2, the marker's and the one that "+
-					"finds nothing past it: this case proves nothing unless the removed "+
-					"key reached the read it is about", n)
+			if n := wire.leaderReads(t); n != 1 {
+				t.Fatalf("made %d certifying reads, want 1: this case proves "+
+					"nothing unless the removed key reached the read it is about", n)
 			}
 		})
 	}
 }
 
-// replayKV is a REAL bucket whose pass is one RECORDED EARLIER — what a pass
-// served by a replica that is behind delivers.
-//
-// A caller cannot pick the member that serves a pass, but what a lagging one
-// DELIVERS is the pass the bucket gave before the re-creation: replayed, it
-// hands the certification the real broker's marker (revision, headers,
-// timestamp) against a leader that has moved on. The index read, the
-// certifying read and the stream are the broker's own.
+// replayKV is a REAL bucket whose pass is one RECORDED EARLIER, as what follows a pass
+// finds it: the real broker's entries (revision, headers, timestamp), and a bucket that
+// has moved on. Everything else is the broker's own.
 type replayKV struct {
 	jetstream.KeyValue
 	pass []jetstream.KeyValueEntry
+}
+
+func (k replayKV) passUnder(context.Context, []string, bool, uint64) (map[string]jetstream.KeyValueEntry, error) {
+	latest := map[string]jetstream.KeyValueEntry{}
+	for _, kve := range k.pass {
+		latest[kve.Key()] = kve
+	}
+	return latest, nil
 }
 
 func (k replayKV) Watch(context.Context, string, ...jetstream.WatchOpt) (jetstream.KeyWatcher, error) {
@@ -599,60 +434,14 @@ func markerIn(pass []jetstream.KeyValueEntry, key string) bool {
 	return false
 }
 
-// A TOMBSTONE A REPLICA SERVED FOR A LIVE KEY IS READ FROM THE LEADER.
+// A TOMBSTONE COSTS A LISTING ITS DELIVERY AND NO READ: the pass is the leader's own copy,
+// so a marker in it is the leader's word that the key is gone. And sweeping it changes no
+// answer. ON THE MEETS BUCKET, which has no age (the budgets bucket's age ages its markers, so
+// the sweep leaves it alone); the values are a counter's only because the listing helper
+// reads them.
 //
-// A key deleted and re-created before the listing, passed by a member that
-// applied only the delete, comes back as a marker; taken as the answer, it
-// drops a key live throughout (a secret left out of the boot snapshot, a
-// mailbox swept as never registered). A marker in the pass is read again as
-// an undelivered key is: ONE leader read, and not one direct get.
-func TestATombstoneAReplicaServedForALiveKeyIsReadFromTheLeader(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	nc := embeddedNATS(t)
-	f := openFleetForTest(t, nc, fmt.Sprintf("f%d", bucketSeq.Add(1)))
-	putBudget(ctx, t, f.budgets, "org", 1)
-	putBudget(ctx, t, f.budgets, "seat-a", 2)
-	if err := f.budgets.Delete(ctx, encodeKey("seat-a")); err != nil {
-		t.Fatalf("delete: %v", err)
-	}
-	behind := recordPass(ctx, t, f.budgets)
-	if !markerIn(behind, encodeKey("seat-a")) {
-		t.Fatalf("the recorded pass holds no marker for seat-a, so this case " +
-			"replays nothing a replica that is behind would deliver")
-	}
-	putBudget(ctx, t, f.budgets, "seat-a", 3)
-
-	wire := countWireReads(t, nc, f.budgets)
-	got, err := listScopes(ctx, f, replayKV{KeyValue: f.budgets, pass: behind})
-	if err != nil {
-		t.Fatalf("listing: %v", err)
-	}
-	if want := map[string]int{"org": 1, "seat-a": 3}; !maps.Equal(got, want) {
-		t.Fatalf("listed %v, want %v: seat-a was created again before the "+
-			"listing began and is live throughout it, and the tombstone a "+
-			"replica that is behind served for it is not its answer", got, want)
-	}
-	if n := wire.leaderReads(t); n != 2 {
-		t.Errorf("the listing sent the leader %d reads, want exactly 2: the one key "+
-			"written past the pass, and that nothing follows it", n)
-	}
-	if n := wire.directReads(t); n != 0 {
-		t.Errorf("the listing sent %d direct gets, want 0: a direct get is "+
-			"answered by a replica, which is the very copy the marker came from", n)
-	}
-}
-
-// A TOMBSTONE COSTS ONE LEADER READ UNTIL IT IS SWEPT, and a quiet bucket with
-// none costs the one of what follows the pass.
-//
-// Every kept marker is a leader read on every listing, and a bucket the broker
-// never ages keeps each one unless the sweep removes it: three markers are
-// three reads before the sweep and none after, which bounds the cost by
-// records removed recently. ON THE MEETS BUCKET, which has no age (the
-// budgets bucket's age ages its markers, so the sweep leaves it alone); the
-// values are a counter's only because the listing helper reads them.
-func TestATombstoneCostsOneLeaderReadUntilItIsSwept(t *testing.T) {
+// Mutation: have [certify] read each marker again.
+func TestATombstoneCostsAListingNoRead(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	nc := embeddedNATS(t)
@@ -678,10 +467,8 @@ func TestATombstoneCostsOneLeaderReadUntilItIsSwept(t *testing.T) {
 	if !maps.Equal(got, want) {
 		t.Fatalf("listed %v, want %v", got, want)
 	}
-	if n := wire.leaderReads(t); n != 4 {
-		t.Errorf("a listing over three markers made %d leader reads, want 4: one per "+
-			"marker, each asked of the leader rather than trusted, and what "+
-			"follows the pass", n)
+	if n := wire.leaderReads(t) + wire.directReads(t); n != 0 {
+		t.Errorf("a listing over three markers made %d reads key by key, want 0", n)
 	}
 
 	swept, err := f.SweepMarkers(ctx, time.Now().Add(time.Hour))
@@ -700,30 +487,19 @@ func TestATombstoneCostsOneLeaderReadUntilItIsSwept(t *testing.T) {
 		t.Fatalf("listed %v after the sweep, want %v: removing the markers "+
 			"changed the answer", got, want)
 	}
-	if n := wire.leaderReads(t) + wire.directReads(t); n != 1 {
-		t.Errorf("a listing of a swept bucket nobody was writing made %d reads, "+
-			"want only the one of what follows its pass", n)
+	if n := wire.leaderReads(t) + wire.directReads(t); n != 0 {
+		t.Errorf("a listing of a swept bucket nobody was writing made %d reads "+
+			"key by key, want 0", n)
 	}
 }
 
-// watchCountingKV is a REAL bucket that counts the watches opened on it.
-type watchCountingKV struct {
-	jetstream.KeyValue
-	watches *atomic.Int32
-}
-
-func (k watchCountingKV) Watch(ctx context.Context, keys string, opts ...jetstream.WatchOpt) (jetstream.KeyWatcher, error) {
-	k.watches.Add(1)
-	return k.KeyValue.Watch(ctx, keys, opts...)
-}
-
-// A PASS OPENS NO CONSUMER UNTIL ITS KEY INDEX HAS ANSWERED ([beginPass]).
+// A LISTING BEGINS NO PASS UNTIL ITS KEY INDEX HAS ANSWERED ([answerUnder]).
 // Across a link the index's reply crosses behind whatever the consumer is
 // already delivering, so asked beside a run's value at its bound it waited
 // the minutes the value takes and failed the listing at the lookup ceiling.
-// An index that never answers shows the order without a race: no watch.
+// An index that never answers shows the order without a race: no pass.
 //
-// Mutation: read the index in a goroutine beside the watch, and it is red.
+// Mutation: read the index in a goroutine beside the pass, and it is red.
 func TestAPassOpensNoConsumerUntilItsKeyIndexAnswers(t *testing.T) {
 	t.Parallel()
 	nc := embeddedNATS(t)
@@ -736,14 +512,14 @@ func TestAPassOpensNoConsumerUntilItsKeyIndexAnswers(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
-	bucket := watchCountingKV{KeyValue: f.budgets, watches: new(atomic.Int32)}
+	bucket := losing(f.budgets, "")
 	err = eachEntryUnder(ctx, blind, bucket, jetstream.AllKeys, "the budgets",
 		func(jetstream.KeyValueEntry) error { return nil })
 	if !errors.Is(err, coord.ErrUnavailable) || !strings.Contains(err.Error(), "key index") {
 		t.Fatalf("err = %v, want ErrUnavailable naming the key index", err)
 	}
-	if n := bucket.watches.Load(); n != 0 {
-		t.Errorf("the pass opened %d watch(es) before its key index answered, want none: "+
+	if n := bucket.passes.Load(); n != 0 {
+		t.Errorf("the listing made %d passes before its key index answered, want none: "+
 			"across a link the index's reply then crosses behind the deliveries", n)
 	}
 }
@@ -789,8 +565,10 @@ func TestAListingThatCannotBeCertifiedIsUnavailable(t *testing.T) {
 	t.Run("a_certifying_read_fails", func(t *testing.T) {
 		t.Parallel()
 		f := openFleetForTest(t, nc, fmt.Sprintf("f%d", bucketSeq.Add(1)))
+		putBudget(t.Context(), t, f.budgets, "org", 1)
 		putBudget(t.Context(), t, f.budgets, "seat-a", 1)
-		// A reader whose API no responder serves.
+		// The index and the pass go through the working client and the certifying read
+		// through one whose API no responder serves.
 		blind, err := jsapi.Embedded().Client(nc)
 		if err != nil {
 			t.Fatalf("client: %v", err)
@@ -799,14 +577,19 @@ func TestAListingThatCannotBeCertifiedIsUnavailable(t *testing.T) {
 		if err != nil {
 			t.Fatalf("reader: %v", err)
 		}
-		err = certify(t.Context(), read, "the budgets", map[string]jetstream.KeyValueEntry{},
-			[]string{encodeKey("seat-a")})
+		var visited int
+		err = listUnder(t.Context(), f.js, read, losing(f.budgets, encodeKey("seat-a")),
+			[]string{jetstream.AllKeys}, "the budgets", false,
+			func(jetstream.KeyValueEntry) error { visited++; return nil })
 		if !errors.Is(err, coord.ErrUnavailable) || !errors.Is(err, nats.ErrNoResponders) {
 			t.Fatalf("err = %v, want ErrUnavailable wrapping the read's own "+
 				"failure: the key it could not read may well be live", err)
 		}
 		if !strings.Contains(err.Error(), "the budgets") || !strings.Contains(err.Error(), encodeKey("seat-a")) {
 			t.Errorf("err = %q, want it to name the listing and the key it could not read", err)
+		}
+		if visited != 0 {
+			t.Errorf("visited %d entries of a listing that failed", visited)
 		}
 	})
 }
@@ -871,8 +654,10 @@ func TestAListingNeverMissesALeaseBeingRenewed(t *testing.T) {
 	ctx := context.Background()
 	nc := embeddedNATS(t)
 	prefix := fmt.Sprintf("r%d", bucketSeq.Add(1))
+	// Longer than the case runs on any box: the two that nobody renews are live throughout.
+	const ttl = 15 * time.Minute
 	open := func() *Store {
-		s, err := Open(ctx, jsOf(nc), jsOf(nc), Config{TTL: time.Minute, BucketPrefix: prefix, Reach: InProcess})
+		s, err := Open(ctx, jsOf(nc), jsOf(nc), Config{TTL: ttl, BucketPrefix: prefix, Reach: InProcess})
 		if err != nil {
 			t.Fatalf("Open: %v", err)
 		}
@@ -885,7 +670,7 @@ func TestAListingNeverMissesALeaseBeingRenewed(t *testing.T) {
 	leases := map[string]*coord.Lease{}
 	for _, n := range nodes {
 		l, _, err := writer.TryAcquire(ctx, coord.NodeResource(n), coord.AcquireOptions{
-			Owner: n + ":1", TTL: time.Minute, Ungated: true,
+			Owner: n + ":1", TTL: ttl, Ungated: true,
 		})
 		if err != nil || l == nil {
 			t.Fatalf("claim %s: (%v, %v)", n, l, err)
@@ -895,7 +680,7 @@ func TestAListingNeverMissesALeaseBeingRenewed(t *testing.T) {
 
 	stop := churnFor(t, []string{"n0", "n2", "n4"}, func(n string) error {
 		l := leases[n]
-		held, err := writer.Renew(ctx, l.Resource, l.Owner, l.Epoch, time.Minute)
+		held, err := writer.Renew(ctx, l.Resource, l.Owner, l.Epoch, ttl)
 		if err == nil && !held {
 			err = errors.New("the renew reported the lease lost")
 		}
@@ -1158,7 +943,7 @@ func TestAKeyThePassLostIsReadBackOnTheEmbeddedFleetsDomain(t *testing.T) {
 	putBudget(ctx, t, store.budgets, "org", 1)
 	putBudget(ctx, t, store.budgets, "seat-a", 2)
 
-	got, err := listScopes(ctx, store, probeKV{KeyValue: store.budgets, lose: encodeKey("seat-a")})
+	got, err := listScopes(ctx, store, losing(store.budgets, encodeKey("seat-a")))
 	if err != nil {
 		t.Fatalf("a listing on the fleet's domain whose pass lost a key: %v", err)
 	}

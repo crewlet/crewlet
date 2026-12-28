@@ -705,18 +705,9 @@ func TestEveryReadIsGivenTheCrossingOfItsClassBound(t *testing.T) {
 				}
 			}
 		}
-		standing, err := beginPass(t.Context(), store.js, store.runs, []string{runRecordKeys}, "the runs' standing", true)
-		if err != nil {
-			t.Fatalf("begin a pass of the runs' standing %s: %v", reach, err)
-		}
-		info, err := standing.w.(*bucketWatcher).sub.ConsumerInfo()
-		standing.stop()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if standing.quiet != quiet || info.Config.Heartbeat != quiet {
-			t.Errorf("a pass of the runs' standing %s is quiet after %v and beats at %v, want both %v",
-				reach, standing.quiet, info.Config.Heartbeat, quiet)
+		if got := store.runs.(settledBucket).passOf([]string{runRecordKeys}, true).Quiet; got != quiet {
+			t.Errorf("a pass of the runs' standing %s is taken for lost after %v without a word, want %v",
+				reach, got, quiet)
 		}
 	}
 	for _, h := range openedHoldings(t, nc) {
