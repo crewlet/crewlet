@@ -172,7 +172,7 @@ func (f *pdfFile) ownNames(t *pdfFont, about pdfDict) {
 	if !ok {
 		return
 	}
-	l := pdfLexer{data: table[:min(len(table), 64<<10)], values: &f.values}
+	l := f.r.lexer(table[:min(len(table), 64<<10)])
 	word, _ := l.next()
 	if _, ok := word.(float64); !ok { // StandardEncoding
 		return
@@ -217,7 +217,7 @@ func (f *pdfFile) wideFont(t *pdfFont, d pdfDict) {
 	// A code and the widths from there on, or two codes and the width of all between them
 	// (section 9.7.4.3).
 	t.widths = &pdfCodes{}
-	for list := f.list(inner["W"]); len(list) >= 2 && f.values > 0; f.values -= 2 {
+	for list := f.list(inner["W"]); len(list) >= 2 && f.r.spend(pdfKept); {
 		first, ok := integer(list[0])
 		if each, all := list[1].([]any); ok && all {
 			t.widths.ranges = append(t.widths.ranges, widthsFrom(first, each)...)
@@ -269,11 +269,9 @@ func (f *pdfFile) codes(v any) *pdfCodes {
 	if err != nil {
 		return nil
 	}
-	if !f.r.spend(4 * len(data)) {
-		return nil
-	}
 	c := &pdfCodes{}
-	l := pdfLexer{data: data, values: &f.values}
+	l := f.r.lexer(data)
+	l.price, l.each = 4, pdfKept
 	var list []any
 	for {
 		v, ok := l.next()

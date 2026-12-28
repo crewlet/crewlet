@@ -3,31 +3,40 @@ package mailread
 import (
 	"bytes"
 	"maps"
+	"reflect"
+	"slices"
 )
 
-// pdfFile is a PDF, whose objects are read as they are asked for, and only from where its
-// tables say that they stand, as every viewer does. What stands in the file and is named
-// by nothing is no part of what a person sees.
+// pdfFile is a PDF, whose objects are read as they are asked for.
+//
+// A PROGRAM FINDS THEM IN ONE OF TWO WAYS: by the tables of places at the end of the file, or
+// by a look through all of it, where of two objects with one number the last one counts. It
+// goes the second way once it finds a fault in the tables, and what is one differs from program
+// to program. So both are gone here. A file in which they lead to two different objects shows
+// one page in one program and another page in another, and isn't read.
 type pdfFile struct {
 	r       *reader
 	data    []byte
 	trailer pdfDict
-	places  map[int]pdfPlace
-	found   map[int]pdfPlace // by a look through the whole file, once that was needed
+	places  map[int]pdfPlace // of its objects by the tables, or by the look where these are broken
+	found   map[int]pdfPlace // and by the look
+	twice   map[int]bool     // the numbers that the look found more than once
+	ends    []pdfDict        // what it found that belongs to the end of the file
+	broken  bool             // whether the tables are
+	unclear bool             // whether something was read that may be another thing elsewhere
 	objects map[int]any      // those that were read. One that is being read is nil
 	packs   map[int]*pdfPack
 	fonts   map[pdfRef]*pdfFont
 	off     map[pdfRef]bool // for each of its layers whether it is not shown
 	key     *pdfKey         // of an encrypted one
-	values  int             // how many more it may have
 	letters int             // how many its fonts remember
 	deep    int             // how many objects are being read, each for the one before it
 }
 
-// pdfPlace is where an object stands: at a place in the file, or as one of those in an
-// object stream.
+// pdfPlace is where an object stands: at a place in the file, which begins with something
+// else, or as one of those in an object stream. That of an object which isn't there is empty.
 type pdfPlace struct {
-	at int // in the file, or among the objects of that stream. -1 for one that was deleted
+	at int // in the file, or among the objects of that stream
 	in int // the number of the stream, or 0
 }
 
@@ -38,33 +47,44 @@ type pdfPack struct {
 	first int
 }
 
-// maxPDFVersions is how many times a file may have been saved with what changed behind
-// what was there. One that goes back and forth between people has some ten.
-const maxPDFVersions = 1_000
-
 // openPDF finds out where the objects of a PDF stand, and which is the first of them.
 func (r *reader) openPDF(data []byte) (*pdfFile, error) {
-	f := &pdfFile{
-		r: r, places: map[int]pdfPlace{}, objects: map[int]any{}, packs: map[int]*pdfPack{}, fonts: map[pdfRef]*pdfFont{},
-		values: maxPDFValues,
-	}
+	f := &pdfFile{r: r, places: map[int]pdfPlace{}, fonts: map[pdfRef]*pdfFont{}}
 	// Places are counted from its head, before which other bytes may stand.
 	f.data = data[max(0, bytes.Index(data[:min(len(data), 1024)], []byte(pdfHead))):]
-	if f.readTables() {
-		if err := f.unlock(); err != nil {
+	packs := f.lookThrough()
+	if f.broken = !f.readTables(); !f.broken {
+		if err := f.open(packs); err != nil {
+			return nil, err
+		}
+		f.broken = f.pages() == nil
+	}
+	if f.broken {
+		f.places, f.trailer, f.key = f.found, pdfDict{}, nil
+		for _, end := range f.ends {
+			maps.Copy(f.trailer, end)
+		}
+		if err := f.open(packs); err != nil {
 			return nil, err
 		}
 	}
-	if f.pages() == nil {
-		clear(f.places)
-		clear(f.objects)
-		clear(f.packs)
-		if f.lookThrough(); f.pages() == nil {
-			return nil, unreadBroken
+	// Each end can name another first object, and with it other pages.
+	first, _ := f.trailer["Root"].(pdfRef)
+	for _, end := range slices.Backward(f.ends) {
+		other, ok := end["Root"].(pdfRef)
+		switch {
+		case !ok || other == first || f.dict(f.dict(other)["Pages"]) == nil:
+		case f.pages() == nil:
+			first, f.trailer["Root"] = other, other
+		default:
+			f.unclear = true
 		}
-		if err := f.unlock(); err != nil {
-			return nil, err
-		}
+	}
+	switch {
+	case r.work < 0:
+		return nil, unreadLong
+	case f.pages() == nil:
+		return nil, unreadBroken
 	}
 	return f, nil
 }
@@ -74,18 +94,29 @@ func (f *pdfFile) pages() pdfDict {
 	return f.dict(f.dict(f.trailer["Root"])["Pages"])
 }
 
+// lexer reads what stands in the file from a place on.
+func (f *pdfFile) lexer(at int) *pdfLexer {
+	l := f.r.lexer(f.data)
+	l.at = at
+	return l
+}
+
 // readTables reads the tables of places, the newest first, and returns whether all of them
 // could be read.
 func (f *pdfFile) readTables() bool {
-	l := pdfLexer{f.data, bytes.LastIndex(f.data, []byte("startxref")) + len("startxref"), &f.values}
-	newest, _ := l.next()
+	const word = "startxref"
+	at := bytes.LastIndex(f.data, []byte(word))
+	if at < 0 {
+		return false
+	}
+	newest, _ := f.lexer(at + len(word)).next()
 	seen := map[int]bool{}
 	for next := []any{newest}; len(next) > 0; next = next[1:] {
 		if next[0] == nil {
 			continue
 		}
 		at, ok := integer(next[0])
-		if !ok || at >= len(f.data) || len(seen) == maxPDFVersions {
+		if !ok || at >= len(f.data) {
 			return false
 		}
 		if seen[at] {
@@ -105,26 +136,45 @@ func (f *pdfFile) readTables() bool {
 	return f.trailer != nil
 }
 
-// put notes where an object stands, unless a newer table has said it.
-func (f *pdfFile) put(number int, place pdfPlace) {
-	if _, ok := f.places[number]; !ok && f.values > 0 {
-		f.values--
-		f.places[number] = place
+// put notes where an object stands, unless a newer table has said it. It returns false where
+// the object doesn't stand there.
+func (f *pdfFile) put(number int, place pdfPlace) bool {
+	if _, ok := f.places[number]; ok {
+		return f.r.spend(1)
 	}
+	if place.in == 0 && place.at > 0 {
+		if id, l := f.headAt(place.at); l == nil || id.number != number {
+			return false
+		}
+		l := f.lexer(place.at)
+		l.blanks()
+		place.at = l.at
+	}
+	f.places[number] = place
+	return f.r.spend(pdfPlaced)
+}
+
+// find notes where the look through the file finds an object, which comes behind all that it
+// found before.
+func (f *pdfFile) find(number int, place pdfPlace) {
+	if _, ok := f.found[number]; ok {
+		f.twice[number] = true
+	}
+	f.found[number] = place
+	f.r.spend(pdfPlaced)
 }
 
 // table reads the table of places that stands at a place in the file. It returns the
 // dictionary that belongs to it, or nil where it can't be read.
 func (f *pdfFile) table(at int) pdfDict {
-	l := pdfLexer{f.data, at, &f.values}
+	l := f.lexer(at)
 	if word, _ := l.next(); word != pdfWord("xref") {
-		_, v, _ := f.objectAt(at)
+		_, v := f.objectAt(at)
 		if s, ok := v.(*pdfStream); ok && f.packedTable(s) {
 			return s.dict
 		}
 		return nil
 	}
-	defer func() { f.r.spend(l.at - at) }()
 	for {
 		first, _ := l.next()
 		if first == pdfWord("trailer") {
@@ -142,12 +192,11 @@ func (f *pdfFile) table(at int) pdfDict {
 			place, _ := l.next()
 			_, _ = l.next() // how often its number was given anew
 			kind, _ := l.next()
-			switch at, ok := integer(place); {
-			case ok && kind == pdfWord("n"):
-				f.put(number, pdfPlace{at: at})
-			case ok && kind == pdfWord("f"):
-				f.put(number, pdfPlace{at: -1})
-			default:
+			at, ok := integer(place)
+			if kind == pdfWord("f") { // which was deleted
+				at = 0
+			}
+			if !ok || kind != pdfWord("f") && kind != pdfWord("n") || !f.put(number, pdfPlace{at: at}) {
 				return nil
 			}
 		}
@@ -190,29 +239,28 @@ func (f *pdfFile) packedTable(s *pdfStream) bool {
 				}
 				data = data[int(w):]
 			}
+			place := pdfPlace{}
 			switch field[0] {
-			case 0:
-				f.put(number, pdfPlace{at: -1})
 			case 1:
-				f.put(number, pdfPlace{at: field[1]})
+				place.at = field[1]
 			case 2:
-				f.put(number, pdfPlace{at: field[2], in: field[1]})
+				place = pdfPlace{at: field[2], in: field[1]}
+			}
+			if !f.put(number, place) {
+				return false
 			}
 		}
 	}
 	return true
 }
 
-// lookThrough looks for the objects in the whole file, for one whose tables are broken. Of
-// two with one number the later one counts, which was written later.
-func (f *pdfFile) lookThrough() {
-	if f.found != nil {
-		return
-	}
-	f.found = map[int]pdfPlace{}
-	f.r.spend(len(f.data))
-	var packs, firsts []int
-	for at := 0; f.values > 0 && f.r.spend(100); { // which is what one turn takes
+// lookThrough finds the objects by the word that begins them, wherever that stands, and what
+// the ends of the file say. It returns the numbers of the object streams, in which there are
+// more that nobody can read before the file is open.
+func (f *pdfFile) lookThrough() (packs []int) {
+	f.found, f.twice = map[int]pdfPlace{}, map[int]bool{}
+	l := f.lexer(0)
+	for at := 0; f.r.spend(10); {
 		n := bytes.Index(f.data[at:], []byte("obj"))
 		if n < 0 {
 			break
@@ -222,68 +270,70 @@ func (f *pdfFile) lookThrough() {
 		if from < 0 {
 			continue
 		}
-		f.values--
-		f.found[number] = pdfPlace{at: from}
-		// What packs others, or is the first of them, says so near its beginning.
-		about, _, _ := bytes.Cut(f.data[at:min(len(f.data), at+1<<10)], []byte("endobj"))
-		switch {
-		case bytes.Contains(about, []byte("/ObjStm")):
-			packs = append(packs, number)
-		case bytes.Contains(about, []byte("/Catalog")):
-			firsts = append(firsts, number)
-		case bytes.Contains(about, []byte("/XRef")):
-			l := pdfLexer{f.data, at, &f.values}
-			v, _ := l.next()
-			f.r.spend(l.at - at) // which can go on to the end of the file each time
-			trailer, _ := v.(pdfDict)
-			f.endsWith(trailer)
+		f.find(number, pdfPlace{at: from})
+		l.at = at
+		v, _ := l.next()
+		about, _ := v.(pdfDict)
+		if about["Type"] == pdfName("XRef") {
+			f.ends = append(f.ends, about)
+		}
+		if about["First"] != nil {
+			if word, _ := l.next(); word == pdfWord("stream") {
+				packs = append(packs, number)
+			}
 		}
 	}
-	for at := 0; f.r.spend(100); {
-		n := bytes.Index(f.data[at:], []byte("trailer"))
+	for l.at = 0; f.r.spend(10); {
+		n := bytes.Index(f.data[l.at:], []byte("trailer"))
 		if n < 0 {
 			break
 		}
-		l := pdfLexer{f.data, at + n + len("trailer"), &f.values}
+		l.at += n + len("trailer")
 		v, _ := l.next()
-		trailer, _ := v.(pdfDict)
-		f.endsWith(trailer)
-		at = l.at
+		if end, ok := v.(pdfDict); ok {
+			f.ends = append(f.ends, end)
+		}
 	}
-	if f.unlock() != nil {
-		return
+	return packs
+}
+
+// open finds the key of the file, and what stands in its object streams.
+func (f *pdfFile) open(packs []int) error {
+	f.objects, f.packs = map[int]any{}, map[int]*pdfPack{}
+	if err := f.unlock(); err != nil {
+		return err
 	}
 	for _, number := range packs {
-		p := f.pack(number)
-		if p == nil {
+		place := f.found[number]
+		if place.in > 0 {
 			continue
+		}
+		_, v := f.objectAt(place.at)
+		s, ok := v.(*pdfStream)
+		if !ok {
+			continue
+		}
+		p, err := f.packOf(s)
+		if err != nil {
+			return err // since nobody knows what else stands in it
 		}
 		for i := range len(p.heads) / 2 {
 			n := int(p.heads[2*i])
-			if _, ok := f.found[n]; ok || n < 0 || f.r.work < 0 {
+			last := f.found[n]
+			if last.in > 0 {
+				last = f.found[last.in]
+			}
+			if last.at > place.at {
+				f.twice[n] = true
 				continue
 			}
-			f.found[n] = pdfPlace{at: i, in: number}
-			if f.dict(f.packed(p, i))["Type"] == pdfName("Catalog") {
-				firsts = append(firsts, n)
-			}
+			f.find(n, pdfPlace{at: i, in: number})
 		}
 	}
-	clear(f.objects) // some were asked for before all were found
-	for i := len(firsts) - 1; i >= 0 && f.pages() == nil; i-- {
-		f.endsWith(pdfDict{"Root": pdfRef(firsts[i])})
-	}
-}
-
-// endsWith takes over what a dictionary says that names the first object of the file.
-func (f *pdfFile) endsWith(trailer pdfDict) {
-	if trailer["Root"] == nil {
-		return
-	}
-	if f.trailer == nil {
-		f.trailer = pdfDict{}
-	}
-	maps.Copy(f.trailer, trailer)
+	// Some objects were asked for before all were found.
+	clear(f.objects)
+	f.unclear = false
+	return nil
 }
 
 // headBefore reads the number of an object from the end of what stands before the word
@@ -318,70 +368,74 @@ func (f *pdfFile) object(number int) any {
 	f.deep++
 	defer func() { f.deep-- }()
 	f.objects[number] = nil // what asks for itself while it is read gets nothing
-	place, ok := f.places[number]
-	if ok && place.at >= 0 {
-		v, ok = f.valueAt(number, place)
-	}
-	if !ok && (f.found != nil || place != pdfPlace{}) { // the tables are wrong about it
-		f.lookThrough()
-		if place, ok = f.found[number]; ok {
-			v, _ = f.valueAt(number, place)
-		}
+	place, last := f.places[number], f.found[number]
+	v = f.valueAt(number, place)
+	if f.broken && f.twice[number] || place != last && !reflect.DeepEqual(v, f.valueAt(number, last)) {
+		f.unclear = true
 	}
 	f.objects[number] = v
 	return v
 }
 
-// valueAt reads an object at its place, and returns whether it stands there.
-func (f *pdfFile) valueAt(number int, place pdfPlace) (any, bool) {
+// valueAt reads an object at its place, or returns nil where it isn't there.
+func (f *pdfFile) valueAt(number int, place pdfPlace) any {
 	if place.in > 0 {
 		p := f.pack(place.in)
 		if p == nil || 2*place.at >= len(p.heads) || p.heads[2*place.at] != float64(number) {
-			return nil, false
+			return nil
 		}
-		return f.packed(p, place.at), true
+		return f.packed(p, place.at)
 	}
-	id, v, ok := f.objectAt(place.at)
-	if !ok || id.number != number {
-		return nil, false
+	id, v := f.objectAt(place.at)
+	if place.at == 0 || id.number != number {
+		return nil
 	}
-	if s, ok := v.(*pdfStream); ok {
-		s.id = id
-	}
-	return f.opened(v, id), true
+	return f.opened(v, id)
 }
 
-// objectAt reads the object that stands at a place in the file.
-func (f *pdfFile) objectAt(at int) (id pdfID, v any, ok bool) {
-	if at < 0 || at >= len(f.data) {
-		return id, nil, false
+// headAt reads the words that begin an object, at a place in the file or behind some blanks
+// there. The lexer that it returns stands behind them, and is nil where they aren't there.
+func (f *pdfFile) headAt(at int) (id pdfID, l *pdfLexer) {
+	if at >= len(f.data) {
+		return id, nil
 	}
-	l := pdfLexer{f.data, at, &f.values}
-	defer func() { f.r.spend(l.at - at) }()
+	l = f.lexer(at)
 	first, _ := l.next()
 	second, _ := l.next()
 	word, _ := l.next()
-	if id.number, ok = integer(first); !ok || word != pdfWord("obj") {
-		return id, nil, false
+	number, ok := integer(first)
+	if !ok || word != pdfWord("obj") {
+		return id, nil
 	}
+	id.number = number
 	id.generation, _ = integer(second)
+	return id, l
+}
+
+// objectAt reads the object that stands at a place in the file.
+func (f *pdfFile) objectAt(at int) (id pdfID, v any) {
+	id, l := f.headAt(at)
+	if l == nil {
+		return id, nil
+	}
+	l.each = pdfKept
 	switch v, _ := l.next(); v := v.(type) {
 	case float64: // which may be the first of a reference
 		_, _ = l.next()
 		if word, _ := l.next(); word == pdfWord("R") {
 			n, _ := integer(v)
-			return id, pdfRef(n), true
+			return id, pdfRef(n)
 		}
-		return id, v, true
+		return id, v
 	case pdfDict:
 		if word, _ := l.next(); word == pdfWord("stream") {
-			return id, &pdfStream{dict: v, raw: f.streamAt(l.at, v)}, true
+			return id, &pdfStream{dict: v, raw: f.streamAt(l.at, v), id: id}
 		}
-		return id, v, true
+		return id, v
 	case pdfWord: // an object with nothing in it
-		return id, nil, true
+		return id, nil
 	default:
-		return id, v, true
+		return id, v
 	}
 }
 
@@ -394,48 +448,53 @@ func (f *pdfFile) streamAt(at int, d pdfDict) []byte {
 		at++
 	}
 	data := f.data[at:]
-	if length, ok := integer(f.get(d["Length"])); ok && length <= len(data) {
-		l := pdfLexer{data, length, &f.values}
-		if word, _ := l.next(); word == pdfWord("endstream") {
-			return data[:length]
+	end, ok := integer(f.get(d["Length"]))
+	if ok = ok && end <= len(data); ok {
+		word, _ := f.r.lexer(data[end:]).next()
+		ok = word == pdfWord("endstream")
+	}
+	if !ok {
+		if end = bytes.Index(data, []byte("endstream")); end < 0 {
+			end = len(data)
 		}
+		data = bytes.TrimSuffix(bytes.TrimSuffix(data[:end], []byte("\n")), []byte("\r"))
 	}
-	end := bytes.Index(data, []byte("endstream"))
-	if end < 0 {
-		end = len(data)
-	}
-	f.r.spend(end / 32) // looking for a word is that much faster than reading
-	return bytes.TrimSuffix(bytes.TrimSuffix(data[:end], []byte("\n")), []byte("\r"))
+	f.r.spend(end / 32) // to look for a word, or whether another stream is the same, is that much faster than to read
+	return data[:min(end, len(data))]
 }
 
 // pack is the object stream with a number, or nil.
 func (f *pdfFile) pack(number int) *pdfPack {
-	if p, ok := f.packs[number]; ok {
-		return p
+	p, ok := f.packs[number]
+	if !ok {
+		f.packs[number] = nil // so that it can't stand in itself
+		if s := f.stream(pdfRef(number)); s != nil {
+			p, _ = f.packOf(s) // which read it before, when it looked through all of them
+		}
+		f.packs[number] = p
 	}
-	f.packs[number] = nil
-	s := f.stream(pdfRef(number))
-	if s == nil {
-		return nil
-	}
-	data, err := f.unpack(s)
-	first, ok := integer(f.get(s.dict["First"]))
-	if err != nil || !ok || first > len(data) {
-		return nil
-	}
-	l := pdfLexer{data[:first], 0, &f.values}
-	heads := l.list("", 0)
-	p := &pdfPack{data: data, heads: numbers(heads, len(heads)/2*2), first: first}
-	f.packs[number] = p
 	return p
+}
+
+func (f *pdfFile) packOf(s *pdfStream) (*pdfPack, error) {
+	data, err := f.unpack(s)
+	if err != nil {
+		return nil, err
+	}
+	first, ok := integer(f.get(s.dict["First"]))
+	if !ok || first > len(data) {
+		return nil, unreadBroken
+	}
+	heads := f.r.lexer(data[:first]).list("", 0)
+	return &pdfPack{data: data, heads: numbers(heads, len(heads)/2*2), first: first}, nil
 }
 
 // packed is one of the values of an object stream, counted from 0.
 func (f *pdfFile) packed(p *pdfPack, index int) any {
 	at := p.first + int(min(max(p.heads[2*index+1], 0), float64(len(p.data))))
-	l := pdfLexer{p.data, min(at, len(p.data)), &f.values}
+	l := f.r.lexer(p.data[min(at, len(p.data)):])
+	l.each = pdfKept
 	v, _ := l.next()
-	f.r.spend(l.at - at)
 	if _, ok := v.(pdfWord); ok {
 		return nil
 	}

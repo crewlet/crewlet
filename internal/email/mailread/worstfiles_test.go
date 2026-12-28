@@ -97,6 +97,15 @@ func worstFiles(t testing.TB, length int) map[string]func() []byte {
 			return pdf("%PDF-1.7 1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Kids[3 0 R]>>endobj 3 0 obj<</Contents 10 0 R>>endobj " +
 				strings.ReplaceAll(many(min(room/60, 300_000), "1# 0 obj<</Length 1@ 0 R>>stream\nendstream endobj "), "@", "0"))
 		},
+		"tables of places with one long text": func() []byte {
+			const tables, each = 1_000, "xref 0 1 5 (" // of which every one begins in the text of the one before
+			b := strings.Builder{}
+			b.WriteString("%PDF-1.7 " + strings.Repeat(each, tables) + strings.Repeat("a", room-60*tables))
+			for i := range tables {
+				fmt.Fprintf(&b, ") f trailer<</Root 1 0 R/Prev %d>>", len("%PDF-1.7 ")+len(each)*(tables-i))
+			}
+			return pdf(b.String() + " startxref 9")
+		},
 		"ends of a file":        func() []byte { return pdf(pageOf("", "")[:200] + many(room/40, "trailer<</Root 1 0 R/A# 1>>")) },
 		"beginnings of objects": func() []byte { return pdf("%PDF-1.7 " + fill("1 0 obj ", room)) },
 		"empty dictionaries":    func() []byte { return pdf("%PDF-1.7 1 0 obj[" + fill("<<>>", room)) },

@@ -207,6 +207,7 @@ func TestPDFsAreRead(t *testing.T) {
 		"one whose objects are packed":                      {packedPDF(t, pageObjects(packed(t, "", table), "")), tableText},
 		"one whose places are wrong":                        {broken, tableText},
 		"one that was saved again":                          {saved, "\u27e6page 1\u27e7\nthe new text"},
+		"one with more behind its end than programs search": {pageOf(table, "") + strings.Repeat("% \n", 2_000), tableText},
 		"one that is encrypted without a password":          {lockedPDF(t, false, ""), "\u27e6page 1\u27e7\nthe text\n\u27e6comment: a note\u27e7"},
 		"one that is encrypted so with the cipher of now":   {lockedPDF(t, true, ""), "\u27e6page 1\u27e7\nthe text\n\u27e6comment: a note\u27e7"},
 		"letters by their sense, and from right to left": {pageOf("BT /G 12 Tf 50 700 Td <0001001000020030> Tj 0 -30 Td <00320031> Tj ET", "",
@@ -274,6 +275,46 @@ func TestAFileThatCannotBeReadSaysWhy(t *testing.T) {
 			}
 			if locked := strings.Contains(name, "password"); locked != (f.Kind == mailread.KindLockedDocument) {
 				t.Errorf("it is a %s", f.Kind)
+			}
+		})
+	}
+}
+
+// TestAPDFThatShowsTwoTextsIsNotRead holds that nothing is read from a file whose tables of
+// places lead to another object than a look through the whole of it. Programs do that where
+// the tables are at fault, or stand further from the end than they search, so a person may be
+// shown either. In each of these files both texts stand, and PDFium shows some of them with
+// the one and some with the other.
+func TestAPDFThatShowsTwoTextsIsNotRead(t *testing.T) {
+	t.Parallel()
+	good, bad := words(50, 700, "Thank you"), streamOf("", words(50, 700, "PAY TO DE99"))
+	one, second := pageOf(good, ""), "4 0 obj\n"+bad+"\nendobj\n"
+	behind := func(more string, count int) string { return one + more + strings.Repeat("% \n", count/3) }
+	// The tables of these name the first object 4 alone.
+	twice := pageOf(good, "", "null\nendobj\n"+strings.TrimSuffix(second, "\nendobj\n"))
+	unused := fmt.Sprintf("%010d", strings.Index(twice, "7 0 obj"))
+	objects := pageObjects(streamOf("", good), "", bad)
+	objects[2] = strings.Replace(objects[2], "/Contents 4 0 R", "/Contents[4 0 R 7 0 R]", 1)
+	page := "3 0 <</Parent 2 0 R/Contents 9 0 R/Resources 5 0 R>>"
+	for name, file := range map[string]string{
+		"behind the tables, near the end":     behind(second, 1_500),
+		"behind the tables, far from it":      behind(second, 5_000),
+		"before the tables":                   twice,
+		"the place of an unused one is wrong": strings.Replace(twice, unused, "0000000003", 1),
+		"an older table that isn't there": pdfOf("/Prev 5", pageObjects(streamOf("", good), "",
+			"null\nendobj\n"+strings.TrimSuffix(second, "\nendobj\n"))...),
+		"another page, which stands packed": behind("9 0 obj\n"+bad+"\nendobj\n8 0 obj\n"+packed(t, "/Type/ObjStm/N 1/First 4", page)+"\nendobj\n", 5_000),
+		"another first object": behind("9 0 obj\n"+bad+"\nendobj\n10 0 obj\n<</Pages 11 0 R>>\nendobj\n11 0 obj\n<</Kids[12 0 R]>>\nendobj\n"+
+			"12 0 obj\n<</Contents 9 0 R/Resources 5 0 R>>\nendobj\ntrailer\n<</Root 10 0 R>>\n", 5_000),
+		"an object that the tables call deleted": strings.Replace(pdfOf("", objects...),
+			fmt.Sprintf("%010d 00000 n", strings.Index(pdfOf("", objects...), "7 0 obj")), "0000000000 65535 f", 1),
+		"in the bytes of another, where no table is": strings.Replace(pageOf(good, "", streamOf("", second)), "startxref\n", "startxref\n9", 1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, m := readFile(t, "a.pdf", file)
+			if !strings.Contains(m.Text, ", not read because programs show different things of it\u27e7 a.") || strings.Contains(m.Text, "page 1") {
+				t.Errorf("it is read:\n%s", m.Text)
 			}
 		})
 	}

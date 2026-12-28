@@ -173,14 +173,13 @@ type pdfPainter struct {
 // run paints what data says.
 func (p *pdfPage) run(data []byte, named pdfDict, l pdfLook) {
 	x := &pdfPainter{p: p, named: named, l: l, text: unmoved, line: unmoved}
-	values := maxOperands
-	lexer := &pdfLexer{data: data, values: &values}
-	for from := 0; !p.long; {
+	lexer := p.f.r.lexer(data)
+	lexer.price, lexer.most = 4, maxOperands // an operator takes 40 nanoseconds for a byte
+	for !p.long {
 		v, ok := lexer.next()
-		if !ok || !p.f.r.spend(4*(lexer.at-from)) { // an operator takes 40 nanoseconds for a byte
+		if !ok {
 			break
 		}
-		from = lexer.at
 		word, isWord := v.(pdfWord)
 		if !isWord {
 			x.args = append(x.args, v)
@@ -191,7 +190,7 @@ func (p *pdfPage) run(data []byte, named pdfDict, l pdfLook) {
 			p.paintPicture(x.l.place, true, &x.l)
 		}
 		_ = x.setLook(word) || x.paintPath(word) || x.setColor(word) || x.setText(word) || x.showText(word) || x.paintNamed(word)
-		x.args, values = x.args[:0], maxOperands
+		x.args, lexer.had = x.args[:0], 0
 	}
 	for _, hidden := range x.marks {
 		if hidden {

@@ -143,8 +143,11 @@
 // # Documents
 //
 // NOTHING IS GUESSED. Where a document can't be read, the copy says why: it is broken, it opens
-// only with a password, it has only pictures, it does not say what its letters are, or there is
-// more in the message than is read. What a program shows of it is in the copy, and so is what it
+// only with a password, it has only pictures, it does not say what its letters are, there is
+// more in the message than is read, or two programs show different things of it. So does a PDF
+// whose tables of places lead to other objects than a look through the file, which is what a
+// program does that finds a fault in them, and what a fault is, each decides for itself. What a
+// program shows of a document is in the copy, and so is what it
 // keeps from whoever reads it, marked as it is in a page. Hidden is besides
 //
 //   - what a box or a picture was put over ([SignCovered])

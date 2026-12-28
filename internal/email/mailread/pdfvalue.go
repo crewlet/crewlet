@@ -27,24 +27,34 @@ type (
 // pdfID is what an object is called: its number, and how often that was given anew.
 type pdfID struct{ number, generation int }
 
-// The bounds of one value. A value past them ends there.
 const (
-	// maxPDFDepth is how deep values may stand in one another. Trees of pages and of
-	// names do so by their references, so a file has some five.
+	// maxPDFDepth is how deep values may stand in one another. What stands deeper is
+	// nothing. Trees of pages and of names go deeper by their references, so a value has
+	// some five.
 	maxPDFDepth = 50
-	// maxPDFValues is how many values the objects of a message's PDFs may have that are
-	// kept, some forty bytes each. A catalog of a thousand pages has 200,000.
-	maxPDFValues = 1_000_000
-	// maxPDFName is how much of a name is read: the most that one may have (annex C).
-	maxPDFName = 127
+	// pdfKept is the work that a value costs which is kept, beside that of reading it, and
+	// pdfPlaced what the place of an object does. They are what each takes in bytes, so what
+	// may be done for a message comes to 100 MB. A book of 350 pages has 50,000 values.
+	pdfKept   = 100
+	pdfPlaced = 40
 )
 
-// pdfLexer reads the values that stand one behind another in data.
+// pdfLexer reads the values that stand one behind another in data, and pays for each.
 type pdfLexer struct {
-	data   []byte
-	at     int
-	values *int // how many may still be made
+	data  []byte
+	at    int
+	r     *reader
+	price int // what a byte costs,
+	each  int // and what a value does
+
+	// Of what stands before an operator nothing is kept, so it costs no more than its bytes.
+	most int  // how many values its lists may have, or 0 where that isn't bounded
+	had  int  // how many they had since the last operator
+	cut  bool // whether they had more than that
 }
+
+// lexer reads what stands in data.
+func (r *reader) lexer(data []byte) *pdfLexer { return &pdfLexer{data: data, r: r, price: 1} }
 
 // isPDFBlank and isPDFSign are whether a sign ends a word, a name or a number: as a blank,
 // or as one that means something itself (tables 1 and 2).
@@ -76,47 +86,84 @@ func (l *pdfLexer) blanks() {
 	}
 }
 
-// next reads the next value or word. It returns false where nothing is left, or where no
-// more values may be made.
+// next reads the next value or word. It returns false where nothing is left, or no more work
+// may be done.
 func (l *pdfLexer) next() (v any, ok bool) { return l.value(0) }
 
 func (l *pdfLexer) value(depth int) (v any, ok bool) {
+	from := l.at
 	if l.blanks(); l.at >= len(l.data) {
 		return nil, false
 	}
-	if *l.values--; *l.values < 0 || depth > maxPDFDepth {
+	end := ""
+	switch rest := l.data[l.at:]; {
+	case rest[0] != '[' && !bytes.HasPrefix(rest, []byte("<<")):
+		v = l.scalar(rest[0])
+	case depth > maxPDFDepth:
+		l.pass()
+	case rest[0] == '[':
+		end, l.at = "]", l.at+1
+	default:
+		end, l.at = ">", l.at+2
+	}
+	if !l.r.spend(l.each + l.price*(l.at-from)) {
 		l.at = len(l.data)
 		return nil, false
 	}
-	switch c := l.data[l.at]; {
-	case c == '/':
-		l.at++
-		return l.name(), true
-	case c == '(':
-		l.at++
-		return l.text(), true
-	case c == '<' && bytes.HasPrefix(l.data[l.at:], []byte("<<")):
-		l.at += 2
-		return pdfDictOf(l.list(">", depth)), true
-	case c == '<':
-		l.at++
-		return l.hex(), true
-	case c == '[':
-		l.at++
-		return l.list("]", depth), true
+	switch end {
+	case "]":
+		v = l.list(end, depth)
+	case ">":
+		v = pdfDictOf(l.list(end, depth))
+	}
+	return v, true
+}
+
+// scalar reads a value that holds no others, or a word, which begins with c.
+func (l *pdfLexer) scalar(c byte) any {
+	switch {
 	case '0' <= c && c <= '9' || c == '+' || c == '-' || c == '.':
-		return l.number(), true
-	case isPDFSign(c): // one that nothing opened
-		l.at++
-		return pdfWord(c), true
+		return l.number()
+	case isPDFSign(c):
+		switch l.at++; c {
+		case '/':
+			return l.name()
+		case '(':
+			return l.text()
+		case '<':
+			return l.hex()
+		}
+		return pdfWord(c) // one that nothing opened
 	}
 	switch word := l.word(); word {
 	case "null":
-		return nil, true
+		return nil
 	case "true", "false":
-		return word == "true", true
+		return word == "true"
 	default:
-		return pdfWord(word), true
+		return pdfWord(word)
+	}
+}
+
+// pass passes over a list or a dictionary.
+func (l *pdfLexer) pass() {
+	for open := 0; l.at < len(l.data); {
+		switch l.data[l.at] {
+		case '%':
+			l.blanks()
+			continue
+		case '(':
+			l.at++
+			l.text()
+			continue
+		case '[', '<': // of which a dictionary has two
+			open++
+		case ']', '>':
+			open--
+		}
+		if l.at++; open == 0 {
+			return
+		}
 	}
 }
 
@@ -132,7 +179,7 @@ func (l *pdfLexer) word() string {
 // name reads a name behind its slash. In it #41 stands for A.
 func (l *pdfLexer) name() pdfName {
 	name := l.word()
-	if name = name[:min(len(name), maxPDFName)]; !strings.Contains(name, "#") {
+	if !strings.Contains(name, "#") {
 		return pdfName(name)
 	}
 	return pdfName(unescaped(strings.ReplaceAll(name, "#", "%")))
@@ -282,6 +329,10 @@ func (l *pdfLexer) list(end string, depth int) []any {
 		word, isWord := v.(pdfWord)
 		switch {
 		case !isWord:
+			if l.had++; l.most > 0 && l.had > l.most {
+				l.cut = true
+				continue
+			}
 			list = append(list, v)
 		case string(word) == end:
 			if end == ">" && l.at < len(l.data) && l.data[l.at] == '>' {

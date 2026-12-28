@@ -83,10 +83,11 @@ const (
 	unreadPictures unread = "it has no text, only pictures"
 	unreadLetters  unread = "it does not say what its letters are"
 	unreadForm     unread = "nothing here reads its format"
+	unreadTwice    unread = "programs show different things of it"
 )
 
 // unreads are all the reasons.
-var unreads = []unread{unreadBroken, unreadLocked, unreadLong, unreadPictures, unreadLetters, unreadForm}
+var unreads = []unread{unreadBroken, unreadLocked, unreadLong, unreadPictures, unreadLetters, unreadForm, unreadTwice}
 
 // allUnreads are they as the copy may have them, for a regular expression.
 func allUnreads() string {

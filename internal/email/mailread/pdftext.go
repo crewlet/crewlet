@@ -41,6 +41,8 @@ func (s *sheet) showPDF(data []byte) (end string, err error) {
 		pages = max(pages, all) // the rest of them was not even counted
 	}
 	switch {
+	case f.unclear:
+		return "", unreadTwice
 	case pages == 0:
 		return "", unreadBroken
 	case read == 0:
