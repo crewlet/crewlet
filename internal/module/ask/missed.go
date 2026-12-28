@@ -17,9 +17,10 @@ const (
 	missedWithin = 2 * time.Minute
 	resendWithin = time.Minute
 
-	// maxTries is how much of a log one answer has. A busy webhook has some thousands in the
-	// days that its vendor keeps them, and an address may have several webhooks.
-	maxTries = 10_000
+	// maxTries is how much of a log one answer has. A round has a hundred deliveries sent
+	// again ([redeliver.MaxAsksPerRound]), each tried a few times by then, and the next one
+	// reads the log anew.
+	maxTries = 1000
 )
 
 // DeliveriesQuestion is what both questions about the deliveries to one address have.
@@ -46,8 +47,9 @@ type MissedAnswer struct {
 	// Refused is why the program can't read it.
 	Refused *Refused `json:"refused,omitempty"`
 
-	// Tries are in any order. Those of a delivery may be left out where the last of them
-	// was taken, but then every one: what is left would say that it never was.
+	// Tries are in any order, and the newest [maxTries] of a log that has more. Those of a
+	// delivery may be left out where the last of them was taken, but then every one: what is
+	// left would say that it never was.
 	Tries []Try `json:"tries"`
 }
 
@@ -70,7 +72,9 @@ type Try struct {
 	// out: a try that says nothing of its end would be taken for one that failed.
 	Status *int `json:"status"`
 
-	// Again is that this one was asked for, and is not the vendor's first.
+	// Again is that this one was asked for, and is not the vendor's first. Of a vendor that
+	// marks none, it is every try but a delivery's oldest here, so it holds no longer than
+	// the vendor's log does.
 	Again bool `json:"again,omitempty"`
 }
 
@@ -90,6 +94,16 @@ type ResendAnswer struct {
 	// Status is what this deployment answered to it, from a vendor that waits for that and
 	// says it. One that sends it later leaves it out.
 	Status *int `json:"status,omitempty"`
+
+	// Keep are the ids and names that this changed, as [CompanyAnswer.Keep], and the
+	// agent's own at an agent's address. A webhook that the vendor had stopped calling is
+	// switched on first, and no log has what was not sent meanwhile: only a program that
+	// keeps when it did can say so at the next pass, which asks about the company's address
+	// ([WebhookAnswer.Found]).
+	Keep map[string]string `json:"keep,omitempty"`
+
+	// of is whose address it was.
+	of module.Address
 }
 
 // Missed has the program read what the vendor tried to deliver since then to address, which
@@ -97,7 +111,12 @@ type ResendAnswer struct {
 // [*redeliver.RateLimited].
 func (a *Asker) Missed(ctx context.Context, agent, address string, since time.Time) ([]redeliver.Attempt, error) {
 	var answer MissedAnswer
-	err := a.deliveries(ctx, DoMissed, agent, address, func(q DeliveriesQuestion) asks { return MissedQuestion{q, since.UTC()} }, &answer)
+	err := a.deliveries(ctx, DoMissed, agent, address, func(q DeliveriesQuestion) asks { return MissedQuestion{q, since.UTC()} }, &answer, func() error {
+		if answer.Refused != nil {
+			return answer.Refused
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -111,19 +130,28 @@ func (a *Asker) Missed(ctx context.Context, agent, address string, since time.Ti
 // Resend has the program have a delivery sent again, by the id and the webhook of its last
 // try. One that this deployment did not take is a [redeliver.ErrStillFailing], where the
 // vendor says so.
-func (a *Asker) Resend(ctx context.Context, agent, address, id, hook string) error {
-	var answer ResendAnswer
-	err := a.deliveries(ctx, DoResend, agent, address, func(q DeliveriesQuestion) asks { return ResendQuestion{q, id, hook} }, &answer)
-	if err == nil && answer.Status != nil && !redeliver.Taken(*answer.Status) {
-		return fmt.Errorf("it was sent again and answered %d: %w", *answer.Status, redeliver.ErrStillFailing)
-	}
-	return err
+//
+// keep seals what the program says changed, WHATEVER CAME OF THE DELIVERY, a refusal
+// included: a webhook that was switched on for it is on.
+func (a *Asker) Resend(ctx context.Context, agent, address, id, hook string, keep Keeper) error {
+	answer := ResendAnswer{of: module.AddressOf(agent)}
+	return a.deliveries(ctx, DoResend, agent, address, func(q DeliveriesQuestion) asks { return ResendQuestion{q, id, hook} }, &answer, func() error {
+		err := a.seal(ctx, keep, agent, answer.Keep)
+		switch {
+		case answer.Refused != nil:
+			return errors.Join(answer.Refused, err)
+		case answer.Status != nil && !redeliver.Taken(*answer.Status):
+			return errors.Join(fmt.Errorf("it was sent again and answered %d: %w", *answer.Status, redeliver.ErrStillFailing), err)
+		}
+		return err
+	})
 }
 
 // deliveries asks one question about the deliveries to an address: with the agent's own
-// credentials beside the company's where it is an agent's.
+// credentials beside the company's where it is an agent's. What an answer comes to, once
+// there is one, is read's to say.
 func (a *Asker) deliveries(ctx context.Context, do Do, agent, address string, question func(DeliveriesQuestion) asks,
-	answer refusable) error {
+	answer answers, read func() error) error {
 
 	var busy wait
 	may := allowed{within: missedWithin, busy: &busy}
@@ -142,18 +170,14 @@ func (a *Asker) deliveries(ctx context.Context, do Do, agent, address string, qu
 		}
 		about.Agent, may.agents = &who, []string{agent}
 	}
-	err = a.ask(ctx, do, may, question(about), answer)
-	if no := answer.no(); err == nil && no != nil {
-		err = no
+	if err = a.ask(ctx, do, may, question(about), answer); err == nil {
+		err = read()
 	}
 	if long, waits := busy.of(); waits && err != nil {
 		return &redeliver.RateLimited{After: long, Err: err}
 	}
 	return err
 }
-
-func (m *MissedAnswer) no() *Refused { return m.Refused }
-func (r *ResendAnswer) no() *Refused { return r.Refused }
 
 func (m *MissedAnswer) judge(*module.Definition) error {
 	switch {
@@ -162,7 +186,7 @@ func (m *MissedAnswer) judge(*module.Definition) error {
 	case m.Tries == nil:
 		return errors.New("needs its tries, and an empty list where there are none")
 	case len(m.Tries) > maxTries:
-		return fmt.Errorf("has more than %d tries: leave out the oldest, and whatever was taken in the end", maxTries)
+		return fmt.Errorf("has more than %d tries: leave out whatever was taken in the end, and then the oldest", maxTries)
 	}
 	for _, t := range m.Tries {
 		switch {
@@ -177,7 +201,10 @@ func (m *MissedAnswer) judge(*module.Definition) error {
 	return nil
 }
 
-func (r *ResendAnswer) judge(*module.Definition) error {
+func (r *ResendAnswer) judge(d *module.Definition) error {
+	if err := judgeKept(d, r.of, r.Keep); err != nil {
+		return err
+	}
 	switch {
 	case r.Refused != nil:
 		return r.Refused.judge()

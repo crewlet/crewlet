@@ -3,6 +3,7 @@ package ask
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/module/ask/asktest"
 	"github.com/crewlet/crewlet/internal/module/host"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/redeliver"
 )
 
@@ -24,7 +26,7 @@ var aboutDeliveries = map[Do]func(ctx context.Context, b *bench, agent string) e
 		return second(b.Missed(ctx, agent, address, since))
 	},
 	DoResend: func(ctx context.Context, b *bench, agent string) error {
-		return b.Resend(ctx, agent, address, "12", "projects/7")
+		return b.Resend(ctx, agent, address, "12", "projects/7", new(vault).keep)
 	},
 }
 
@@ -123,7 +125,7 @@ func TestADeliveryThatFailsAgainSaysSo(t *testing.T) {
 	b := newBench(t)
 	for said, taken := range map[string]bool{`{}`: true, `{"status":202}`: true, `{"status":0}`: false, `{"status":401}`: false, `{"status":503}`: false} {
 		b.answering(DoResend, said, nil)
-		if err := b.Resend(t.Context(), "", address, "12", ""); taken != (err == nil) || !taken && !errors.Is(err, redeliver.ErrStillFailing) {
+		if err := b.Resend(t.Context(), "", address, "12", "", new(vault).keep); taken != (err == nil) || !taken && !errors.Is(err, redeliver.ErrStillFailing) {
 			t.Errorf("%s is %v", said, err)
 		}
 	}
@@ -132,6 +134,69 @@ func TestADeliveryThatFailsAgainSaysSo(t *testing.T) {
 		if no, ok := errors.AsType[*Refused](ask(t.Context(), b, "")); !ok || no.Said != "The webhook is gone" {
 			t.Errorf("%s: the vendor's no is %v", do, no)
 		}
+	}
+}
+
+const (
+	// woke is what a program keeps that switched a webhook on to have an event sent again,
+	// and woken is where.
+	woke  = `"keep":{"woken":"2026-12-27T05:00:00Z"}`
+	woken = "    woken: {label: Switched on, by: program}\n"
+)
+
+// wakes is the robots' service whose program keeps when it switched on the company's webhook,
+// and each agent's.
+func wakes() string {
+	const hook = "    hook: {"
+	return strings.ReplaceAll(moduletest.Apps(), hook, woken+hook)
+}
+
+// TestWhatSendingAgainChangedIsKept holds that the engine remembers what the program says it
+// changed for that, whatever came of the delivery: the company's at its address, and an
+// agent's at that agent's.
+func TestWhatSendingAgainChangedIsKept(t *testing.T) {
+	const gone = `"refused":{"said":"The event is gone"}`
+	away := errors.New("the store is away")
+	for _, agent := range []string{"", "ada"} {
+		for said, fails := range map[string]bool{`{` + woke + `}`: false, `{"status":503,` + woke + `}`: true, `{` + gone + `,` + woke + `}`: true} {
+			b, sealed := benchOf(t, []byte(wakes())), &vault{}
+			b.answering(DoResend, said, nil)
+			err := b.Resend(t.Context(), agent, address, "12", "", sealed.keep)
+			if want := map[string]string{agent + "/woken": "2026-12-27T05:00:00Z"}; (err != nil) != fails || !maps.Equal(sealed.what, want) {
+				t.Errorf("%s at the address of %q: the engine kept %v, and it came to %v", said, agent, sealed.what, err)
+			}
+			lost := b.Resend(t.Context(), agent, address, "12", "", (&vault{fail: away}).keep)
+			if !errors.Is(lost, away) || fails && !strings.Contains(lost.Error(), err.Error()) {
+				t.Errorf("%s at the address of %q: with a store that is away it comes to %v", said, agent, lost)
+			}
+		}
+	}
+}
+
+// TestOnlyWhatItsAddressHasIsKept holds that an answer about one address changes nothing of
+// another's, and that one the engine does not take changes nothing at all.
+func TestOnlyWhatItsAddressHasIsKept(t *testing.T) {
+	last := strings.LastIndex(wakes(), woken)
+	companys, agents := wakes()[:last]+wakes()[last+len(woken):], strings.Replace(wakes(), woken, "", 1)
+	for name, c := range map[string]struct{ file, agent, said, why string }{
+		"an agent's for the company":   {agents, "", `{` + woke + `}`, "which is no value of the company's the program brings"},
+		"the company's for an agent":   {companys, "ada", `{` + woke + `}`, "which is no value of an agent's the program brings"},
+		"a secret":                     {agents, "ada", `{"keep":{"token":"t-2"}}`, "a secret: the request that brings it says so"},
+		"nothing under a name":         {agents, "ada", `{"keep":{"woken":""}}`, "keeps no id or name"},
+		"beside a status that is none": {agents, "ada", `{"status":7,` + woke + `}`, "has a status that is none"},
+		"beside a no without a reason": {agents, "ada", `{"refused":{"said":""},` + woke + `}`, "refuses without a word"},
+	} {
+		b, sealed := benchOf(t, []byte(c.file)), &vault{}
+		b.answering(DoResend, c.said, nil)
+		no := failed(t, b.Resend(t.Context(), c.agent, address, "12", "", sealed.keep))
+		if no.Reason != host.Broke || !strings.Contains(no.Why, c.why) || sealed.what != nil {
+			t.Errorf("%s: the engine kept %v, and it is %s: %s", name, sealed.what, no.Reason, no.Why)
+		}
+	}
+	b := newBench(t)
+	b.answering(DoMissed, `{"tries":[],"keep":{"org":"acme inc"}}`, nil)
+	if _, err := b.Missed(t.Context(), "", address, since); failed(t, err).Reason != host.Broke {
+		t.Errorf("a look at the log that keeps something is %v", err)
 	}
 }
 
@@ -152,7 +217,7 @@ func TestALogThatSaysTooLittleIsNone(t *testing.T) {
 		"no time":        {DoMissed, tries(`"at":"2026-12-26T10:00:00Z",`, ``)},
 		"no end":         {DoMissed, tries(`,"status":503`, ``)},
 		"an odd end":     {DoMissed, tries(`503`, `7`)},
-		"a longer log":   {DoMissed, `{"tries":[` + strings.TrimSuffix(strings.Repeat(whole+",", maxTries+1), ",") + `]}`},
+		"a longer log":   {DoMissed, `{"tries":[` + strings.Repeat(whole+",", 1000) + whole + `]}`}, // and the SDK's kit takes 1000 too
 		"an odd answer":  {DoResend, `{"status":7}`},
 		"no reason":      {DoResend, `{"refused":{"said":""}}`},
 	} {
@@ -163,8 +228,8 @@ func TestALogThatSaysTooLittleIsNone(t *testing.T) {
 		}
 	}
 	b := newBench(t)
-	b.answering(DoMissed, `{"tries":[`+whole+`]}`, nil)
-	if got, err := b.Missed(t.Context(), "", address, since); err != nil || len(got) != 1 {
-		t.Errorf("a whole one is %+v, %v", got, err)
+	b.answering(DoMissed, `{"tries":[`+strings.Repeat(whole+",", 999)+whole+`]}`, nil)
+	if got, err := b.Missed(t.Context(), "", address, since); err != nil || len(got) != 1000 {
+		t.Errorf("a whole one has %d tries, %v", len(got), err)
 	}
 }

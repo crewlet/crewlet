@@ -12,15 +12,15 @@ import (
 // Missed are the addresses of c's whose vendor is asked for what was not taken there, each
 // a [redeliver.Target]: those where a delivery sent again could be proven now, of the agents
 // that are on. address is where this deployment takes an agent's own, and the company's
-// where none is named.
-func (c *Connection) Missed(asker *ask.Asker, read Lookup, address func(agent string) string) []redeliver.Target {
+// where none is named. seal is what each time one is sent again keeps its values with.
+func (c *Connection) Missed(asker *ask.Asker, read Lookup, seal func() (Sealer, error), address func(agent string) string) []redeliver.Target {
 	if c.Module.Webhook == nil || c.Module.Webhook.Missed == nil {
 		return nil
 	}
 	var out []redeliver.Target
 	for _, agent := range c.Proven(read) {
 		if agent == "" || c.On(agent) {
-			out = append(out, &missed{of: c, agent: agent, address: address(agent), asker: asker})
+			out = append(out, &missed{of: c, agent: agent, address: address(agent), asker: asker, seal: seal})
 		}
 	}
 	return out
@@ -31,6 +31,7 @@ type missed struct {
 	of             *Connection
 	agent, address string
 	asker          *ask.Asker
+	seal           func() (Sealer, error)
 }
 
 func (m *missed) Name() string { return m.Credential() + " webhook" }
@@ -65,5 +66,11 @@ func (m *missed) Failed(ctx context.Context) ([]redeliver.Failure, error) {
 }
 
 func (m *missed) Redeliver(ctx context.Context, f redeliver.Failure) error {
-	return m.asker.Resend(ctx, m.agent, m.address, f.Attempt, f.Hook)
+	seal, err := m.seal()
+	if err != nil {
+		return err
+	}
+	return m.of.keeping(ctx, Pass{Asker: m.asker, Seal: seal}, func(keep ask.Keeper) error {
+		return m.asker.Resend(ctx, m.agent, m.address, f.Attempt, f.Hook, keep)
+	})
 }

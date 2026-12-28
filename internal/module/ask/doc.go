@@ -72,6 +72,9 @@
 // only looks and one for each delivery. A program that did both in one run would decide all
 // that itself, and one that was cut short would have sent again nobody knows which.
 //
+// WHAT CHANGED AS ONE WAS SENT AGAIN IS KEPT value by value, each under a name of its own: a
+// pass may be keeping others on another node meanwhile, and neither undoes the other's.
+//
 // # When it fails
 //
 // A program that crashed, was too slow, broke the protocol or answered in another

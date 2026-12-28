@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/module/ask/asktest"
 	"github.com/crewlet/crewlet/internal/module/call"
+	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/module/host"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/redeliver"
@@ -33,8 +34,8 @@ var everyHook = variables{"MODULE_DESK__KEY": "k", "MODULE_DESK__HOOK": "s-0", "
 	"MODULE_DESK__TOKEN__ADA": "ada", "MODULE_DESK__TOKEN__BOB": "bob"}
 
 // missedAt are the addresses that a company with roles is caught up on at the robots' service,
-// whose program answers with p and whose API with api.
-func missedAt(t *testing.T, definition, roles string, held variables, p asktest.Program, api http.HandlerFunc) []redeliver.Target {
+// whose program answers with p and whose API with api. held is what is sealed for them.
+func missedAt(t *testing.T, definition, roles string, held *kept, p asktest.Program, api http.HandlerFunc) []redeliver.Target {
 	t.Helper()
 	c := connected(t, definition, roles)
 	stored := c.Stored(held.read)
@@ -47,7 +48,8 @@ func missedAt(t *testing.T, definition, roles string, held variables, p asktest.
 	if err != nil {
 		t.Fatal(err)
 	}
-	return c.Missed(asker, held.read, func(agent string) string { return "https://crewlet.example.com" + c.Inbound(agent) })
+	return c.Missed(asker, held.read, func() (connection.Sealer, error) { return held, nil },
+		func(agent string) string { return "https://crewlet.example.com" + c.Inbound(agent) })
 }
 
 // TestAModulesAddressIsCaughtUpOnAlike holds a module's address to what every vendor's
@@ -78,7 +80,7 @@ func TestAModulesAddressIsCaughtUpOnAlike(t *testing.T) {
 			}
 			return err
 		}
-		targets := missedAt(t, moduletest.Apps(), adaAndBob, everyHook, asktest.Program{
+		targets := missedAt(t, moduletest.Apps(), adaAndBob, &kept{values: everyHook}, asktest.Program{
 			"missed": func(ctx context.Context, q asktest.Question) (any, error) {
 				if err := of(q.Get(ctx, robotsLog, "agent")); err != nil {
 					return nil, err
@@ -128,7 +130,7 @@ func TestWhichAddressesAreCaughtUpOn(t *testing.T) {
 	addresses := func(definition, roles string, held variables) (credentials []string) {
 		t.Helper()
 		asked = nil
-		for _, target := range missedAt(t, definition, roles, held, program, nil) {
+		for _, target := range missedAt(t, definition, roles, &kept{values: held}, program, nil) {
 			if _, err := target.Failed(t.Context()); err != nil {
 				t.Error(err)
 			}
@@ -165,7 +167,7 @@ func TestALogIsReadAsFarBackAsTheAppKeepsIt(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		asked := 0
-		for _, target := range missedAt(t, moduletest.Apps(), adaAndBob, everyHook, asktest.Program{"missed": func(_ context.Context, q asktest.Question) (any, error) {
+		for _, target := range missedAt(t, moduletest.Apps(), adaAndBob, &kept{values: everyHook}, asktest.Program{"missed": func(_ context.Context, q asktest.Question) (any, error) {
 			var is ask.MissedQuestion
 			err := q.Into(&is)
 			if asked++; !is.Since.Equal(time.Now().Add(-72 * time.Hour)) {
@@ -183,6 +185,41 @@ func TestALogIsReadAsFarBackAsTheAppKeepsIt(t *testing.T) {
 	})
 }
 
+// WHAT CHANGED AS ONE WAS SENT AGAIN IS WRITTEN ALONE, under a name of its own and only
+// where it is another than the one there: a pass may be keeping other values meanwhile, on
+// another node, and each write has every node read its values anew.
+func TestSendingAgainWritesOnlyWhatChanged(t *testing.T) {
+	t.Parallel()
+	const hook, woken = "    hook: {", "    woken: {label: Switched on, by: program}\n"
+	held := &kept{values: variables{"MODULE_DESK__KEY": "k", "MODULE_DESK__HOOK": "s-0", "MODULE_DESK__HOOK__ADA": "s-1", "MODULE_DESK__TOKEN__ADA": "ada"}}
+	var says map[string]string
+	targets := missedAt(t, strings.ReplaceAll(moduletest.Apps(), hook, woken+hook), adaAndBob, held, asktest.Program{
+		"resend": func(context.Context, asktest.Question) (any, error) { return ask.ResendAnswer{Keep: says}, nil },
+	}, nil)
+	if len(targets) != 2 {
+		t.Fatalf("there are %d addresses, and the company and ada have one each", len(targets))
+	}
+	for _, step := range []struct {
+		target int
+		says   string
+		wrote  []string
+	}{
+		{0, "", nil}, {0, "at five", []string{"MODULE_DESK__WOKEN"}}, {0, "at five", nil}, {1, "at five", []string{"MODULE_DESK__WOKEN__ADA"}},
+		{0, "at six", []string{"MODULE_DESK__WOKEN"}},
+	} {
+		if says = nil; step.says != "" {
+			says = map[string]string{"woken": step.says}
+		}
+		held.wrote, held.flushed = nil, 0
+		if err := targets[step.target].Redeliver(t.Context(), redeliver.Failure{Attempt: "12"}); err != nil {
+			t.Error(err)
+		}
+		if !slices.Equal(held.wrote, step.wrote) || held.flushed != len(step.wrote) {
+			t.Errorf("%s keeps %q: %q were written, and it was told %d times", targets[step.target].Name(), step.says, held.wrote, held.flushed)
+		}
+	}
+}
+
 // ONE WEBHOOK THAT STILL FAILS HOLDS NO OTHER BACK: several may lead to one address, as one
 // for each repository does, and the app counts each one's failures by itself.
 func TestEachWebhookOfAnAddressIsLetBeByItself(t *testing.T) {
@@ -190,7 +227,7 @@ func TestEachWebhookOfAnAddressIsLetBeByItself(t *testing.T) {
 	at := func(minutes int) time.Time { return time.Now().Add(-time.Duration(minutes) * time.Minute) }
 	failed := 503
 	var sent []string
-	targets := missedAt(t, moduletest.Apps(), "", variables{"MODULE_DESK__KEY": "k", "MODULE_DESK__HOOK": "s-0"}, asktest.Program{
+	targets := missedAt(t, moduletest.Apps(), "", &kept{values: variables{"MODULE_DESK__KEY": "k", "MODULE_DESK__HOOK": "s-0"}}, asktest.Program{
 		"missed": func(context.Context, asktest.Question) (any, error) {
 			return ask.MissedAnswer{Tries: []ask.Try{
 				{Delivery: "a", ID: "1", Hook: "web", At: at(1), Status: &failed}, {Delivery: "b", ID: "2", Hook: "web", At: at(2), Status: &failed},

@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlab"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/redeliver"
 )
@@ -119,6 +120,13 @@ func (e *Engine) catchUpTargets(ctx context.Context) []redeliver.Target {
 // moduleCatchUp is each address of a connection whose module says that its app keeps what
 // was not taken, asked through the module's program.
 func (e *Engine) moduleCatchUp(company *Company) []redeliver.Target {
+	seal := func() (connection.Sealer, error) {
+		sink, err := e.sealer(loopActor())
+		if err != nil {
+			return nil, err // and never a sink that is nil, which would pass for one
+		}
+		return sink, nil
+	}
 	var out []redeliver.Target
 	for _, conn := range connectionsTo(company.Config, func(d *module.Definition) bool {
 		return d.Webhook != nil && d.Webhook.Missed != nil
@@ -128,7 +136,7 @@ func (e *Engine) moduleCatchUp(company *Company) []redeliver.Target {
 			log.Warn("webhook_catchup_unreadable", "vendor", conn.Name, "error", err)
 			continue
 		}
-		out = append(out, conn.Missed(by.asker, e.LookupSecret, func(agent string) string { return e.inboundAddress(conn, agent) })...)
+		out = append(out, conn.Missed(by.asker, e.LookupSecret, seal, func(agent string) string { return e.inboundAddress(conn, agent) })...)
 	}
 	return out
 }

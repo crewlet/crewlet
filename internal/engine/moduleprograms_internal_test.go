@@ -28,6 +28,7 @@ import (
 	"github.com/crewlet/crewlet/internal/module/pack"
 	"github.com/crewlet/crewlet/internal/nodememory"
 	"github.com/crewlet/crewlet/internal/objstore"
+	"github.com/crewlet/crewlet/internal/redeliver"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/setup"
 )
@@ -333,6 +334,36 @@ func TestAModulesAddressesAreCaughtUpOn(t *testing.T) {
 		if !slices.Equal(asked, want) {
 			t.Errorf("the program is asked about %q, want %q", asked, want)
 		}
+	}
+}
+
+// WHAT CHANGED AT THE VENDOR AS A DELIVERY WAS SENT AGAIN IS THERE FOR THE NEXT PASS: the
+// round is nobody's pass, and its node seals it all the same and reads it from then on.
+func TestWhatSendingAgainChangedIsSealed(t *testing.T) {
+	t.Parallel()
+	e := connectedEngine(t, "")
+	e.webhookBase = "https://hooks.example.com"
+	(&standInHost{Program: asktest.Program{"resend": func(context.Context, asktest.Question) (any, error) {
+		return ask.ResendAnswer{Keep: map[string]string{"woken": "2026-12-27T05:00:00Z"}}, nil
+	}}}).on(e)
+	sink, err := e.SetupSink(testParty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(sink.Record(t.Context(), "MODULE_DESK__HOOK", "s-0"), sink.Flush(t.Context())); err != nil {
+		t.Fatal(err)
+	}
+	const hook, woken = "    hook: {", "    woken: {label: Switched on, by: program}\n"
+	runs(t, e, "integrations: {desk: {}}\n", strings.Replace(moduletest.Apps(), hook, woken+hook, 1))
+	targets := e.catchUpTargets(t.Context())
+	if len(targets) != 1 {
+		t.Fatalf("there are %d addresses, and the company has the only one", len(targets))
+	}
+	if err := targets[0].Redeliver(t.Context(), redeliver.Failure{Attempt: "12"}); err != nil {
+		t.Error(err)
+	}
+	if at, there := e.LookupSecret("MODULE_DESK__WOKEN"); !there || at != "2026-12-27T05:00:00Z" {
+		t.Errorf("the next pass reads %q, %t", at, there)
 	}
 }
 

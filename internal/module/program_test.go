@@ -69,6 +69,38 @@ func TestADefinitionSaysWhatItsProgramDoes(t *testing.T) {
 	}
 }
 
+// TestWhatSendingAgainMayBring holds that a program may keep what it learns as it has an
+// event sent again, a secret never: the company's where the event was for its address, and an
+// agent's where it was for that agent's.
+func TestWhatSendingAgainMayBring(t *testing.T) {
+	const (
+		made  = "    hook: {label: Webhook secret, secret: true, make: token}\n"
+		woken = "    woken: {by: program}\n"
+		token = "    fresh: {label: Token, secret: true, by: program}\n"
+
+		none = ".by is brought by the program, and nothing it is asked keeps a "
+	)
+	for _, c := range []struct{ address, company, agent, refused string }{
+		{"company", woken, "", ""},
+		{"agent", "", woken, ""},
+		{"company", "", woken, "agent.keeps.woken" + none + "value of an agent's"},
+		{"agent", woken, "", "company.keeps.woken" + none + "value of the company's"},
+		{"company", token, "", "company.keeps.fresh" + none + "secret of the company's"},
+		{"agent", "", token, "agent.keeps.fresh" + none + "secret of an agent's"},
+	} {
+		_, err := Parse(meter(t,
+			"  check: {by: program}\n", "",
+			"  register: {by: program}\n", "  address: "+c.address+"\n  steps: [Add the address with this secret.]\n",
+			"  session:\n    headers: {X-Session: \"{company.session}\"}\n", "",
+			"    org: {label: Organization, by: program}\n    session: {secret: true, by: program}\n    hook_secret: {secret: true, make: token}\n", made+c.company,
+			"\nagent:\n", "\nagent:\n  keeps:\n"+made+c.agent,
+			"{company.hook_secret}", "{"+c.address+".hook}"))
+		if (err == nil) != (c.refused == "") || err != nil && !strings.Contains(err.Error(), c.refused) {
+			t.Errorf("at %s's address the company keeps %q and an agent %q: %v", c.address, c.company, c.agent, err)
+		}
+	}
+}
+
 // TestAWrongProgramIsRefusedWithItsLine names, for each rule about a program, one
 // file that breaks it.
 func TestAWrongProgramIsRefusedWithItsLine(t *testing.T) {
@@ -130,7 +162,7 @@ func TestAWrongProgramIsRefusedWithItsLine(t *testing.T) {
 		"a log longer than ours":   {[]string{"horizon: 72h", "horizon: 169h"}, "webhook.missed.horizon must be between 1h0m0s and 168h0m0s"},
 		"a pace of nobody's":       {[]string{"pace: 13s", "pace: 2m"}, "webhook.missed.pace must be between 1s and 1m0s"},
 		"a program without a task": {[]string{usage, "    get: https://api.meter.example.com/v1/usage\n", limit, request, check, "", reading, "", hook, "", missed, ""}, "program is asked nothing"},
-		"a value nobody may keep":  {[]string{check, "", hook, ""}, "company.keeps.org.by is brought by the program, and nothing it is asked keeps a value of the company's"},
+		"a value nobody may keep":  {[]string{check, "", hook, "", missed, ""}, "company.keeps.org.by is brought by the program, and nothing it is asked keeps a value of the company's"},
 		"an agent's in a check":    {[]string{"\nagent:\n", "\nagent:\n  keeps:\n    id: {by: program}\n"}, "agent.keeps.id.by is brought by the program, and nothing it is asked keeps a value of an agent's"},
 		"a check with a request":   {[]string{"check: {by: program}", "check: {by: program, get: https://api.meter.example.com/v1/me}"}, "company.check is the program's"},
 		"a check that keeps":       {[]string{"check: {by: program}", "check: {by: program, keeps: {org: id}}"}, "company.check is the program's"},

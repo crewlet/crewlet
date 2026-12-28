@@ -198,7 +198,7 @@ const maxEvents = 100
 
 func (a at) webhook() *Webhook {
 	w := &Webhook{Steps: map[Address][]vendortext.Text{}}
-	var steps, register, proof *at
+	var steps, register, missed, proof *at
 	a.object(keys{
 		"address": func(v at) {
 			v.oneOrMore(len(Addresses), func(v at) {
@@ -218,7 +218,7 @@ func (a at) webhook() *Webhook {
 			v.asks(companyHalf)
 		},
 		"proof":      func(v at) { proof = &v },
-		"missed":     func(v at) { w.Missed = v.missed() },
+		"missed":     func(v at) { missed = &v },
 		"handshakes": func(v at) { v.oneOrMore(4, func(v at) { w.Handshakes = append(w.Handshakes, v.handshake()) }) },
 		"id":         func(v at) { w.ID = v.value() },
 		"at":         func(v at) { w.At = v.value() },
@@ -227,8 +227,10 @@ func (a at) webhook() *Webhook {
 	if len(w.Addresses) == 0 {
 		w.Addresses = []Address{AddressCompany}
 	}
-	// READ LAST, since both are written for each address where there are two, and those may
-	// be written after them.
+	// READ LAST, since each rests on the addresses, and those may be written after it.
+	if missed != nil {
+		w.Missed = missed.missed(w.Addresses)
+	}
 	if proof != nil {
 		w.Proof = proof.proof(w.Addresses)
 	}
@@ -245,14 +247,21 @@ func (a at) webhook() *Webhook {
 	return w
 }
 
-func (a at) missed() *Missed {
+// missed reads how the events that nobody took at these addresses come again. The program
+// may keep ids and names as it has one sent, never a secret: the company's for its address,
+// and an agent's for that agent's.
+func (a at) missed(addresses []Address) *Missed {
 	m := &Missed{Pace: defaultPace}
 	a.object(keys{
 		"by":      func(v at) { oneOf(v, Bys) },
 		"horizon": func(v at) { m.Horizon = v.span(time.Hour, MaxHorizon) },
 		"pace":    func(v at) { m.Pace = v.span(time.Second, time.Minute) },
 	}, "by", "horizon")
-	a.asks()
+	asks := asked{at: a, open: true}
+	for _, whose := range addresses {
+		asks.brings = append(asks.brings, whose.half())
+	}
+	a.r.asked = append(a.r.asked, asks)
 	return m
 }
 
