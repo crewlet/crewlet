@@ -26,15 +26,15 @@ const gitFolder = BoxFolder + "/git-sign-in"
 
 // BoxDefaults is what the module's `agent.box` puts in the box of an agent that
 // is on ([seataccess.BoxDefaulter]): each value the agent's own, and filled at
-// launch. ONE THAT WORKS AS THE COMPANY gets none of what holds a secret of its own: it has no
-// account there to sign in with, and a box is given no secret of the company's (ADR-0102).
+// launch. ONE THAT WORKS AS THE COMPANY gets none of what names something of its own: that is of
+// an account which is turned off, and a box is given no secret of the company's (ADR-0102).
 func (v vendor) BoxDefaults(_ *config.Company, role *config.Role) seataccess.BoxSet {
 	var set seataccess.BoxSet
 	if v.Module.Agent == nil || role == nil {
 		return set
 	}
 	shares := role.Integrations.Connections[v.Name].WorksAsCompany(v.Module)
-	without := func(t module.Template) bool { return shares && slices.ContainsFunc(t.Places(), v.Module.Secret) }
+	without := func(t module.Template) bool { return shares && slices.ContainsFunc(t.Places(), v.Module.OfAgent) }
 	value := func(t module.Template, escape func(string) string) *boxValue {
 		return &boxValue{of: v.Connection, agent: role.IdentityKey(), text: t, escape: escape}
 	}
@@ -64,7 +64,7 @@ func (v vendor) BoxDefaults(_ *config.Company, role *config.Role) seataccess.Box
 			Path: v.boxFolder() + "/" + file.Path, Content: content, Rewritten: len(content.issued()) > 0,
 		})
 	}
-	if git := v.Module.Agent.Box.Git; git != nil && !without(git.Password) {
+	if git := v.Module.Agent.Box.Git; git != nil && !slices.ContainsFunc([]module.Template{git.Host, git.User, git.Password, git.Name, git.Email}, without) {
 		host := seataccess.GitHost{Address: boxAddress{value(git.Host, nil)}}
 		if !git.Name.IsZero() {
 			host.Name, host.Email = value(git.Name, nil), value(git.Email, nil)

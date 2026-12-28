@@ -213,17 +213,28 @@ func (d *Definition) CompanyOr() CompanyUse {
 	return d.Agent.Access.Company
 }
 
-// SignsAsAgent reports a tool whose request signs with what an agent alone has. What the
-// program signs as, it says with each request.
-func (d *Definition) SignsAsAgent(t *Tool) bool {
-	return t.By != ByProgram && d.AuthOfAgent(t.Request.As)
+// OfAgent reports a place of what an agent alone has: an answer that somebody gave for it, or a
+// value kept of its account. Its handle and names are what the engine knows of every agent.
+func (d *Definition) OfAgent(place string) bool {
+	setting, kept := d.Find(place)
+	return strings.HasPrefix(place, agentHalf.String()+".") && (setting != nil || kept != nil)
 }
 
-// AuthOfAgent reports whether the auth called name signs with what an agent alone has.
-func (d *Definition) AuthOfAgent(name string) bool {
-	return slices.ContainsFunc(d.Auths, func(a Auth) bool {
-		return a.Name == name && slices.ContainsFunc(a.Places(), func(place string) bool { return strings.HasPrefix(place, "agent.") })
-	})
+// NeedsOwn reports a tool whose request names or signs with what an agent alone has: made as the
+// company, it would still act on the agent's own account, whose record stays. A program says of
+// each request what it signs as, and is told nothing that is kept of the agent.
+func (d *Definition) NeedsOwn(t *Tool) bool {
+	return t.By != ByProgram && (d.signsWithOwn(t.Request.As) || slices.ContainsFunc(t.Request.Places(), d.OfAgent))
+}
+
+// ServerNeedsOwn reports the same of a server.
+func (d *Definition) ServerNeedsOwn(s *Server) bool {
+	return d.signsWithOwn(s.As) || slices.ContainsFunc(append(s.URL.Places(), placesOf(s.Meta)...), d.OfAgent)
+}
+
+// signsWithOwn reports whether the auth called name has something that an agent alone has.
+func (d *Definition) signsWithOwn(name string) bool {
+	return slices.ContainsFunc(d.Auths, func(a Auth) bool { return a.Name == name && slices.ContainsFunc(a.Places(), d.OfAgent) })
 }
 
 // Looks reports whether the program says what an agent's account is and holds.

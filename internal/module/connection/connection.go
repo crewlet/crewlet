@@ -342,7 +342,7 @@ func (c *Connection) HasOwn(handle string) bool { return c.On(handle) && !c.Work
 func (c *Connection) Level(handle string) string { return c.agents()[handle].want.Level }
 
 // Offers reports whether the level of the agent with this handle has the module's tool t, and
-// the agent what t signs with. Whether the agent has any there is for [Connection.On] to say.
+// the agent what t needs of its own. Whether the agent has any there is for [Connection.On] to say.
 func (c *Connection) Offers(handle string, t *module.Tool) bool {
-	return c.Module.AtLeast(c.Level(handle), t.From) && (!c.WorksAsCompany(handle) || !c.Module.SignsAsAgent(t))
+	return c.Module.AtLeast(c.Level(handle), t.From) && (!c.WorksAsCompany(handle) || !c.Module.NeedsOwn(t))
 }

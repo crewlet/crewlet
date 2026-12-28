@@ -313,7 +313,7 @@ func (t *ModuleTool) refusal(ctx context.Context, turn *turnctx.Turn, args map[s
 		return refuse(tools.RefusalForbidden, "it takes the access "+use.Of.LevelLabel(t.def.From)+" at "+t.of.Title+
 			", and yours is "+use.Of.LevelLabel(use.Level)+". An administrator can change that.")
 	}
-	if use.AsCompany && use.Of.SignsAsAgent(t.def) {
+	if use.AsCompany && use.Of.NeedsOwn(t.def) {
 		return refuse(tools.RefusalForbidden, "it takes an account of your own at "+t.of.Title+
 			", and you work there as the company. An administrator can change that.")
 	}

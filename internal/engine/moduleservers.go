@@ -62,7 +62,7 @@ func (e *Engine) moduleServers(ctx context.Context, c *Company, seat *org.Role) 
 		}
 		for i := range agent.Servers {
 			server := &agent.Servers[i]
-			if conn.WorksAsCompany(seat.Handle()) && conn.Module.AuthOfAgent(server.As) {
+			if conn.WorksAsCompany(seat.Handle()) && conn.Module.ServerNeedsOwn(server) {
 				continue
 			}
 			to, err := by.caller.Server(ctx, server, seat.Handle())

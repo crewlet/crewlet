@@ -347,16 +347,50 @@ func TestAnAgentMayWorkAsTheCompanyWhereTheModuleSaysSo(t *testing.T) {
 	}
 }
 
-// A TOOL SIGNS AS THE AGENT where its auth names what the agent alone has.
-func TestAToolSaysWhetherItSignsAsTheAgent(t *testing.T) {
+// A TOOL AND A SERVER TAKE AN ACCOUNT OF THE AGENT'S OWN where they sign with something the agent
+// alone has, and also where they only name it: signed by the company, an id that is kept would
+// still have them act on the account that is turned off. What the engine knows of every agent
+// takes none.
+func TestWhatTakesAnAccountOfTheAgentsOwn(t *testing.T) {
 	t.Parallel()
-	for as, want := range map[string]bool{"agent": true, "company": false} {
-		d, err := module.Parse([]byte(strings.Replace(moduletest.Desk, "    as: company\n    post:", "    as: "+as+"\n    post:", 1)))
-		if err != nil {
-			t.Fatal(err)
+	const signed, asks = "    as: company\n    post: \"{company.url}/api/reports\"\n", "country: \"{company.country}\", "
+	for name, c := range map[string]struct {
+		from, to string
+		want     bool
+	}{
+		"as the company":           {signed, signed, false},
+		"signs as the agent":       {signed, strings.Replace(signed, "company\n", "agent\n", 1), true},
+		"an answer in its address": {signed, strings.Replace(signed, "reports", "{agent.desk}/reports", 1), true},
+		"a header":                 {signed, signed + "    headers: {X-Desk: \"{agent.desk}\"}\n", true},
+		"its body":                 {asks, "country: \"{agent.desk}\", ", true},
+		"its handle":               {asks, "country: \"{agent.handle}\", ", false},
+	} {
+		definition := moduletest.Desk
+		if strings.Contains(c.to, "agent.desk") { // else nothing uses it, which is refused
+			definition = strings.Replace(definition, "label: Personal token}\n", "label: Personal token}\n    desk: {kind: text, label: Desk}\n", 1)
 		}
-		if report, _ := d.Tool("report"); d.SignsAsAgent(report) != want {
-			t.Errorf("a tool that signs as the %s signs as the agent: %t", as, !want)
+		d, err := module.Parse([]byte(strings.Replace(definition, c.from, c.to, 1)))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if report, _ := d.Tool("report"); d.NeedsOwn(report) != c.want {
+			t.Errorf("%s: a tool takes an account of the agent's own: %t", name, !c.want)
+		}
+	}
+	for server, want := range map[string]bool{
+		`url: "https://api.robots.example.com/mcp", as: company`:                                    false,
+		`url: "https://api.robots.example.com/mcp"`:                                                 true,
+		`url: "https://api.robots.example.com/{agent.account_id}/mcp", as: company`:                 true,
+		`url: "https://api.robots.example.com/{agent.handle}/mcp", as: company`:                     false,
+		`url: "https://api.robots.example.com/mcp", as: company, meta: {who: "{agent.account_id}"}`: true,
+	} {
+		d, err := module.Parse([]byte(strings.NewReplacer("  keeps:\n", "  keeps:\n    account_id: {label: Account, by: program}\n",
+			"\nauth:\n", "\n  servers:\n    notes: {"+server+"}\n\nauth:\n").Replace(moduletest.Shared("allowed"))))
+		if err != nil {
+			t.Fatalf("%s: %v", server, err)
+		}
+		if d.ServerNeedsOwn(&d.Agent.Servers[0]) != want {
+			t.Errorf("{%s}: a server takes an account of the agent's own: %t", server, !want)
 		}
 	}
 }

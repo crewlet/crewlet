@@ -308,6 +308,7 @@ roles: [{name: Ada, integrations: {desk: {enabled: true, level: build`+identity+
   servers:
     notes: {url: "https://api.robots.example.com/notes"}
     board: {url: "https://api.robots.example.com/board", as: company}
+    mine: {url: "https://api.robots.example.com/board", as: company, meta: {who: "{agent.token}"}}
 
 auth:
 `, 1))
@@ -325,6 +326,9 @@ auth:
 			}
 			e.refreshSecrets(t.Context())
 			c := e.Company()
+			if err := e.fileModuleTools(t.Context(), c); err != nil {
+				t.Fatal(err)
+			}
 			var servers []string
 			for _, spec := range e.moduleServers(t.Context(), c, c.Org.AgentSeatByHandle("ada")) {
 				servers = append(servers, spec.Name)
