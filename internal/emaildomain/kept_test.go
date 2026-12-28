@@ -209,3 +209,19 @@ func TestWhatReachedNobodyGoesAfterThirtyDays(t *testing.T) {
 		}
 	}
 }
+
+// WHOSE EMAILS THERE ARE IS SAID BY ROWS THAT HOLD THE WHOLE LOG. The engine deletes what an agent
+// left behind once, a day after it has gone: an email that this server had not heard of then would
+// stay, and be found by whoever has the address next.
+//
+// Mutation: read the rows as they stand in Log.Agents.
+func TestARemovedAgentsEmailsAreAllFound(t *testing.T) {
+	t.Parallel()
+	a, b := pair(t)
+	open := b.hold()
+	b.barrier.Store(&open) // b's rows hear of the email once they are asked for the whole log
+	a.accepted(t, 1)
+	if agents, err := b.rows.Agents(t.Context()); err != nil || !slices.Equal(agents, []string{"maya"}) {
+		t.Errorf("a server that was behind knows of the agents %q, %v; want maya", agents, err)
+	}
+}
