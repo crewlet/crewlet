@@ -430,11 +430,13 @@ type Body struct {
 	Sources  []Source
 	// Bytes is the finished email that goes out, before it is signed.
 	Bytes []byte
+	// Turn is the turn of its agent in which an email that goes out was written, by the turn's id.
+	Turn string
 }
 
 // Size is how many bytes b has, as room is kept for them.
 func (b Body) Size() int64 {
-	n := len(b.Text) + len(b.Order) + len(b.Forwarded) + len(b.Proposed) + len(b.Bytes)
+	n := len(b.Text) + len(b.Order) + len(b.Forwarded) + len(b.Proposed) + len(b.Bytes) + len(b.Turn)
 	for _, s := range b.Sources {
 		n += len(s.Tool) + len(s.Text)
 	}
