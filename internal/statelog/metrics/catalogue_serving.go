@@ -68,10 +68,9 @@ func servingInstruments() []Instrument {
 		{
 			Name: ObjectsBucketMaxBytes, Kind: KindGauge, Unit: UnitBytes,
 			Shows: "The byte reservation the broker holds the object bucket " +
-				"to (store.objects.nats_max_bytes, or the share the node " +
-				"that created the bucket derived): a data node raises it to " +
-				"a larger store.objects.nats_max_bytes at boot, and nothing " +
-				"lowers it.",
+				"to: the store.objects.nats_max_bytes that the whole fleet is " +
+				"set to, and until somebody sets one, what the node that " +
+				"created the bucket gave it.",
 		},
 		// ---- the harness memory that waits ------------------------------
 		{

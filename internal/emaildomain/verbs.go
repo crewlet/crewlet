@@ -125,14 +125,15 @@ func (l *Log) Due(ctx context.Context, r email.Ripe) (due []email.Message, err e
 	return due, err
 }
 
-// Claim takes the next step of an email for by, which names this one claim and no other.
+// Claim takes the next step of an email that its caller saw stand as seen does, for by, which
+// names this one claim and no other.
 //
 // ONE THAT IS LOST IS NOT ASKED AGAIN OF THE WHOLE LOG: every server but one loses each
 // email, and one that lost for want of a record finds the email due when it looks next.
-func (l *Log) Claim(ctx context.Context, id uuid.UUID, by string) (Decided, error) {
+func (l *Log) Claim(ctx context.Context, seen email.Message, by string) (Decided, error) {
 	var claimed email.Message
 	at, err := l.decide(ctx, book.VerbClaim, nil, func(v book.View, limits book.Limits) (change book.Change, err error) {
-		change, claimed, err = book.Claim(v, limits, id, by)
+		change, claimed, err = book.Claim(v, limits, seen, by)
 		return change, err
 	})
 	if err != nil {

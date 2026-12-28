@@ -115,8 +115,8 @@ func TestTheTrimCountsOnlyDataNodes(t *testing.T) {
 	}
 }
 
-// A DATA NODE IN A MAINTENANCE MODE TAKES NO WRITE FOR ANYBODY: the mode is
-// the evidence a capacity operation rests on (no publisher here), and a write
+// A DATA NODE IN MAINTENANCE MODE TAKES NO WRITE FOR ANYBODY: the mode is what
+// the files' move rests on (no publisher here), and a write
 // for a peer or its own seats would be the publish it rules out. Its reads are
 // still served. THE CORE'S HALVES AS MUCH AS THE NATIVE ONES: the core runs its
 // logs in every mode, so its readers are served, but not its writers. Each
@@ -131,7 +131,6 @@ func TestAMaintenanceModeDataNodeServesNoWriter(t *testing.T) {
 	for mode, wantWriters := range map[statelog.MaintenanceMode]bool{
 		statelog.ModeNormal:      true,
 		statelog.ModeMaintenance: false,
-		statelog.ModeSeal:        false,
 	} {
 		e := &Engine{mode: mode, backends: &Backends{}}
 		n := &native{

@@ -19,8 +19,8 @@ const emDash = "—"
 // personFacing is the source a person reads the sentences of: API `detail`s
 // and `hint`s, CLI output, configuration validation (`crewlet validate` and a
 // `/config` refusal), the tracker's tag refusals, and the files the retention
-// gestures (capacity change, reanchor, eviction, readmission) are decided in,
-// whose refusals the API and CLI answer word for word. A directory is walked
+// gestures (reanchor, eviction, readmission, a node's retirement) and the
+// whole fleet's settings are decided in, whose refusals the API and CLI answer word for word. A directory is walked
 // whole, a file alone.
 //
 // GROWN AS THE SWEEP REACHES MORE OF THE ENGINE, never shrunk: the rest of
@@ -32,9 +32,12 @@ var personFacing = []string{
 	"cmd/crewlet",
 	"internal/config",
 	"internal/worklet/tags.go",
-	"internal/engine/capacity.go",
+	"internal/engine/fleetsettings.go",
+	"internal/engine/fleetsettingschange.go",
+	"internal/engine/fleetsizes.go",
 	"internal/engine/gesturerefusal.go",
 	"internal/engine/nodegate.go",
+	"internal/engine/noderetirement.go",
 	"internal/engine/reanchor.go",
 	"internal/personpush",
 	"internal/pushdevice",

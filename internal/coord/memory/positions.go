@@ -2,10 +2,8 @@ package memory
 
 import (
 	"context"
-	"fmt"
 	"maps"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
@@ -207,86 +205,6 @@ func (f *Fleet) ForgetBackupPoint(_ context.Context, owner string) error {
 	return nil
 }
 
-// OpenMaintenance takes the exclusion, first-writer-wins. See the KV backend
-// for why the create is the whole of it.
-func (f *Fleet) OpenMaintenance(_ context.Context, op coord.MaintenanceOperation) (
-	coord.MaintenanceOperation, bool, error) {
-
-	if err := op.Validate(); err != nil {
-		return coord.MaintenanceOperation{}, false, err
-	}
-	if err := holdRecord(coord.MaintenanceKey(op.Stream), op, coord.SmallValueBytes); err != nil {
-		return coord.MaintenanceOperation{}, false, err
-	}
-	if op.EnteredAt.IsZero() {
-		op.EnteredAt = time.Now().UTC()
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.maintenance == nil {
-		f.maintenance = map[string]coord.MaintenanceOperation{}
-	}
-	if held, taken := f.maintenance[op.Stream]; taken {
-		return cloneOperation(held), false, nil
-	}
-	f.maintRev++
-	op.Revision = f.maintRev
-	f.maintenance[op.Stream] = cloneOperation(op)
-	return cloneOperation(op), true, nil
-}
-
-// Maintenance reads one stream's operation.
-func (f *Fleet) Maintenance(_ context.Context, stream string) (
-	coord.MaintenanceOperation, bool, error) {
-
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	op, found := f.maintenance[stream]
-	if !found {
-		return coord.MaintenanceOperation{}, false, nil
-	}
-	return cloneOperation(op), true, nil
-}
-
-// UpdateMaintenance writes it back, conditional on the revision.
-func (f *Fleet) UpdateMaintenance(_ context.Context, op coord.MaintenanceOperation) error {
-	if err := op.Validate(); err != nil {
-		return err
-	}
-	if err := holdRecord(coord.MaintenanceKey(op.Stream), op, coord.SmallValueBytes); err != nil {
-		return err
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	held, found := f.maintenance[op.Stream]
-	if !found || held.Revision != op.Revision {
-		return coord.ErrMaintenanceMoved
-	}
-	f.maintRev++
-	op.Revision = f.maintRev
-	f.maintenance[op.Stream] = cloneOperation(op)
-	return nil
-}
-
-// CloseMaintenance releases the exclusion, conditional on the same revision.
-func (f *Fleet) CloseMaintenance(_ context.Context, stream, _ string, revision uint64) error {
-	if revision == 0 {
-		return fmt.Errorf("coord: closing the maintenance window on %s needs the "+
-			"revision it was read at", stream)
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	held, found := f.maintenance[stream]
-	if !found {
-		return nil
-	}
-	if held.Revision != revision {
-		return coord.ErrMaintenanceMoved
-	}
-	delete(f.maintenance, stream)
-	return nil
-}
-
 // PutAdmission records that a node is about to publish.
 func (f *Fleet) PutAdmission(_ context.Context, a coord.Admission) error {
 	if err := a.Validate(); err != nil {
@@ -303,6 +221,7 @@ func (f *Fleet) PutAdmission(_ context.Context, a coord.Admission) error {
 	if f.admissions == nil {
 		f.admissions = map[string]coord.Admission{}
 	}
+	a.StoredAt = stamp[coord.InPositions](f)
 	f.admissions[a.NodeID] = a
 	return nil
 }
@@ -326,62 +245,6 @@ func (f *Fleet) ForgetAdmission(_ context.Context, nodeID, incarnation string) e
 		delete(f.admissions, nodeID)
 	}
 	return nil
-}
-
-// PutMaintenanceAck records one participant's restart for one log's window,
-// at the key the KV backend writes it under ([coord.MaintenanceAckKey]).
-func (f *Fleet) PutMaintenanceAck(_ context.Context, ack coord.MaintenanceAck) error {
-	if err := ack.Validate(); err != nil {
-		return err
-	}
-	if err := holdRecord(coord.MaintenanceAckKey(ack.Stream, ack.NodeID), ack, coord.SmallValueBytes); err != nil {
-		return err
-	}
-	if ack.At.IsZero() {
-		ack.At = time.Now().UTC()
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.maintAcks == nil {
-		f.maintAcks = map[string]coord.MaintenanceAck{}
-	}
-	f.maintAcks[coord.MaintenanceAckKey(ack.Stream, ack.NodeID)] = ack
-	return nil
-}
-
-// MaintenanceAcks reads every participant's for one log's window, in node
-// order.
-func (f *Fleet) MaintenanceAcks(_ context.Context, stream string) (
-	[]coord.MaintenanceAck, error) {
-
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var out []coord.MaintenanceAck
-	for _, ack := range f.maintAcks {
-		if ack.Stream == stream {
-			out = append(out, ack)
-		}
-	}
-	slices.SortFunc(out, func(a, b coord.MaintenanceAck) int {
-		return strings.Compare(a.NodeID, b.NodeID)
-	})
-	return out, nil
-}
-
-// cloneOperation deep-copies the reference types a caller keeps, for the
-// reason every other row here is cloned: a shared map or slice is the one
-// aliasing bug a twin can have and the real backend cannot.
-func cloneOperation(op coord.MaintenanceOperation) coord.MaintenanceOperation {
-	out := op
-	out.Participants = slices.Clone(op.Participants)
-	out.Excluded = slices.Clone(op.Excluded)
-	out.ExcludedBy = maps.Clone(op.ExcludedBy)
-	out.Journal = slices.Clone(op.Journal)
-	out.WriteIncarnations = maps.Clone(op.WriteIncarnations)
-	// NEVER STORED, as the KV backend's JSON leaves them out: a reader judges
-	// them afresh.
-	out.Retired, out.RetiredUnjudged = nil, false
-	return out
 }
 
 // RetireNode writes a node's retirement. See the KV backend.
@@ -500,13 +363,16 @@ func (f *Fleet) Clocks(_ context.Context) ([]coord.NodeClock, error) {
 	return out, nil
 }
 
-// NodeRecords reads every node's position row, clock row, capture stamp record and
-// retirement. See the KV backend.
+// NodeRecords reads every node's position row, clock row, capture stamp record, admission
+// and retirement. See the KV backend.
 func (f *Fleet) NodeRecords(ctx context.Context) (out coord.NodeRecords, err error) {
 	if out.Positions, err = f.Positions(ctx); err != nil {
 		return out, err
 	}
 	if out.Clocks, err = f.Clocks(ctx); err != nil {
+		return out, err
+	}
+	if out.Admissions, err = f.Admissions(ctx); err != nil {
 		return out, err
 	}
 	if out.Retirements, err = f.NodeRetirements(ctx); err != nil {

@@ -54,7 +54,7 @@ func emailCompany(t *testing.T, doc string) *Company {
 	if err != nil {
 		t.Fatalf("parse the company: %v", err)
 	}
-	return &Company{Config: cfg, emailRules: (&Engine{}).emailRulesOf(t.Context(), cfg.ValidateEmail)}
+	return &Company{Config: cfg, emailRules: (&Engine{}).emailRulesOf(t.Context(), cfg.ValidateEmail), emailModels: emailModels(cfg)}
 }
 
 // emailNode is the node called id of a fleet, holding its data and running c. It has read
@@ -603,10 +603,10 @@ func TestAWorkerThatFailsSaysSoOnce(t *testing.T) {
 	}
 }
 
-// AN APPLIED REVISION TELLS WHAT RUNS BECAUSE OF EMAIL, and has the rules of email asked of
-// it.
+// AN APPLIED REVISION TELLS WHAT RUNS BECAUSE OF EMAIL, has the rules of email asked of it, and
+// has the model check email that it names, from then on.
 //
-// Mutation: drop the kick or the rules from installEpoch.
+// Mutation: drop the kick, the rules or the models from installEpoch, or keep the first models.
 func TestAnAppliedRevisionTurnsEmailOnAtOnce(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -626,6 +626,19 @@ func TestAnAppliedRevisionTurnsEmailOnAtOnce(t *testing.T) {
 		e.installEpoch(t.Context(), next)
 		if runs, _, _ := r.since(); runs != 1 {
 			t.Errorf("an applied revision that turns email on ran the lane %d times at once, want once", runs)
+		}
+		changed := strings.NewReplacer("    model: big\n", "    model: other\n", "second_model: other", "second_model: big").Replace(emailDoc)
+		for _, named := range []struct{ model, doc string }{{"big", emailDoc}, {"other", changed}, {"big", emailDoc}} {
+			next, err := NewCompany(parseCompany(t, named.doc))
+			if err != nil {
+				t.Fatal(err)
+			}
+			e.installEpoch(t.Context(), next)
+			for range 2 {
+				if asks, err := e.Company().emailModels[config.JobEmailCheck](); err != nil || asks != named.model {
+					t.Errorf("under settings that name %s email is checked by %q: %v", named.model, asks, err)
+				}
+			}
 		}
 	})
 }
@@ -1062,8 +1075,8 @@ func TestANodeFollowsTheCompanysEmailFromStartToEnd(t *testing.T) {
 	off := func() bool { return e.mailStatus().State == coord.MailOff }
 	shut := func() bool {
 		got := e.mailStatus()
-		return got.State == coord.MailShut && len(got.Tests) == len(e.emailTests()) && got.Tests[0].Answer == coord.MailYes &&
-			got.Tests[1].Answer == coord.MailNo && got.Tests[2].Answer == coord.MailNo
+		return got.State == coord.MailShut && len(got.Tests) == len(e.emailTests()) && emailSays(e, "builds").Answer == coord.MailYes &&
+			emailSays(e, "check_model").Answer == coord.MailNo && emailSays(e, "check_second_model").Answer == coord.MailNo
 	}
 	waitFor(t, "a node whose company has email to ask its tests", shut)
 	fleet := e.backends.Fleet

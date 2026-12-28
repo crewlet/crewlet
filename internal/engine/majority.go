@@ -113,6 +113,14 @@ func (b *BrokerNeedsNode) TooFew() bool { return b.FewMembers || b.FewCopies > 0
 // three, whoever reads it has the fleet's own screen to look at.
 const namesSaid = 3
 
+// oneOr is one where it is said of one of them, and more where of several.
+func oneOr(nodes []string, one, more string) string {
+	if len(nodes) == 1 {
+		return one
+	}
+	return more
+}
+
 // Why is what keeps the node, in a sentence's words.
 func (b *BrokerNeedsNode) Why() string {
 	var why []words.Said
@@ -129,7 +137,7 @@ func (b *BrokerNeedsNode) Why() string {
 	}
 	if len(b.Behind) > 0 {
 		why = append(why, words.Said(fmt.Sprintf("%s %s still catching up on %s", words.AndMore(b.Behind, namesSaid),
-			isOrAre(b.Behind), words.Count(b.Streams, "stream", "streams"))))
+			oneOr(b.Behind, "is", "are"), words.Count(b.Streams, "stream", "streams"))))
 	}
 	if len(b.Stopped) > 0 {
 		why = append(why, words.Said(words.AndMore(b.Stopped, namesSaid)+

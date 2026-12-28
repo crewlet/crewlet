@@ -110,11 +110,14 @@
 // shut out: whoever was turned away by mistake can say so there (RFC 5321, section 4.5.1).
 //
 // A PRIVATE ADDRESS IS ONE WRITER'S ALONE, a system or a site that the company listed. Nobody
-// reads a refusal there, and some mailing services never write again after one. So nobody hears
-// a no at such an address, but of an email that is longer than any may be. What is not proven to
-// come from the one who may write there is dropped, and no line of it kept, or a stranger could
-// fill the book with them. What does come from there and is stopped, by a rule or by the check,
-// is held, and the company is told.
+// reads a refusal there, and some mailing services never write again after one. So the door says
+// no to nothing there. What is not proven to come from the one who may write there is dropped,
+// and no line of it kept, or a stranger could fill the book with them. What does come from there
+// and is stopped, by a rule or by the check, is held, and the company is told.
+//
+// SMTP still says it, to a text that is too large, that begins with a space or a tab, or that has
+// a bare CR, a bare LF or a NUL in it (internal/email/smtptalk). The door never has the whole of
+// such a one, so the book can't hold it, and the log says whose it was.
 //
 // An agent's address beside one of these would be a way around the proof or the check. So a
 // recipient that is held to other rules than the first one hears "later", and gets the

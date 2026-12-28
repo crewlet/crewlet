@@ -66,7 +66,7 @@ describe("the broker column", () => {
 
   // WHAT EACH NODE'S BROKER IS, off the engine's own row: `unknown` is a value
   // the engine sends for a presence that does not say, and it is the one kind
-  // marked, because a capacity seal counts it as a member.
+  // marked, because it is a guess.
   test("each kind is a tag, and unknown is the one marked", () => {
     for (const kind of ["member", "leaf", "client"]) {
       const { container } = render(<BrokerCell broker={kind} />);

@@ -214,6 +214,7 @@ func TestHostToolNamesFollowTheWebStance(t *testing.T) {
 		{"claude-code", WebToolsSearch, []string{"WebSearch", "DeferredToolPlaceholder"}},
 		{"kimi-code", WebToolsAllowed, []string{"WebSearch", "select_tools"}},
 		{"kimi-code", WebToolsDenied, []string{"select_tools"}},
+		{"qwen-code", WebToolsAllowed, []string{"web_fetch", "web_search", "get_context_remaining"}},
 		{"pi", WebToolsAllowed, nil},
 	} {
 		p, err := Load(c.name, map[string]any{"web_tools": string(c.web)})

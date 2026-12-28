@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/config"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
@@ -21,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/estate"
+	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/memobj"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -83,7 +85,7 @@ func TestTheFilesOfEmailsHaveAFifthOfTheStore(t *testing.T) {
 		})
 	}
 
-	backend := &failingBucket{usage: errors.New("the broker is away")}
+	backend := &reservedBackend{err: errors.New("the broker is away")}
 	store, err := objstore.NewStore(backend)
 	if err != nil {
 		t.Fatal(err)
@@ -98,6 +100,24 @@ func TestTheFilesOfEmailsHaveAFifthOfTheStore(t *testing.T) {
 	}
 }
 
+// electingBucket is a bucket whose stream has no leader until elected is
+// closed, read as the nats backend reads one: an election is waited out.
+type electingBucket struct {
+	reservedBackend
+	elected chan struct{}
+}
+
+func (b *electingBucket) Usage(ctx context.Context) (objstore.Usage, error) {
+	return jsprovision.ThroughElection(ctx, "OBJ_crewlet_files", func(ctx context.Context) (objstore.Usage, error) {
+		select {
+		case <-b.elected:
+			return b.reservedBackend.Usage(ctx)
+		default:
+			return objstore.Usage{}, jsprovision.Unheard(jetstream.ErrNoStreamResponse)
+		}
+	})
+}
+
 // A STORE WITHOUT A LEADER HOLDS UP NO EMAIL. Every step of every email asks how much room there
 // is, and a bucket answers nothing before it has a leader again: each step would then wait for as
 // long as its caller can, and fail, also the one that says that an answer has arrived, which would
@@ -109,7 +129,8 @@ func TestTheFilesOfEmailsHaveAFifthOfTheStore(t *testing.T) {
 func TestAStoreWithoutALeaderHoldsUpNoEmail(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		bucket := &electingBucket{fleetBucket: &fleetBucket{held: 50 * gib}, elected: make(chan struct{})}
+		bucket := &electingBucket{elected: make(chan struct{})}
+		bucket.usage.MaxBytes = 50 * gib
 		store, err := objstore.NewStore(bucket)
 		if err != nil {
 			t.Fatal(err)
@@ -147,7 +168,7 @@ func TestAStoreWithoutALeaderHoldsUpNoEmail(t *testing.T) {
 		wait("right after it had none", 12, 10*gib, 0)
 		time.Sleep(emailSpaceKept)
 		wait("a minute later", 1, 10*gib, emailSpaceWait)
-		bucket.held = 100 * gib
+		bucket.usage.MaxBytes = 100 * gib
 		close(bucket.elected)
 		time.Sleep(emailSpaceKept)
 		wait("with a leader again", 1, 20*gib, 0)

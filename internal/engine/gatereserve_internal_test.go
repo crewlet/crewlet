@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -23,13 +24,13 @@ import (
 // its ceiling to ceiling(its reservation, bytes held), answering the ceiling
 // each got, by log.
 //
-// The ceiling is set on the stream itself, past the capacity window: under test
+// The ceiling is set on the stream itself, past the fleet's settings: under test
 // is what a log at its ceiling takes, and the reserve reads the ceiling from
 // the broker on every admission. It fills with a few padded barriers, since a
 // reserve admits by bytes alone ([statelog.Reservation.Ordinary],
 // [statelog.Reservation.Bytes]), then small ones for the last fillTopUp, so the
 // log ends just past minBytes.
-func fullForOrdinaryWrites(t *testing.T, identity []*runningLog, minBytes uint64,
+func fullForOrdinaryWrites(t *testing.T, e *Engine, identity []*runningLog, minBytes uint64,
 	ceiling func(reservation statelog.Reservation, held uint64) uint64) map[string]uint64 {
 
 	t.Helper()
@@ -56,12 +57,18 @@ func fullForOrdinaryWrites(t *testing.T, identity []*runningLog, minBytes uint64
 			t.Fatalf("read %s's usage: %v", name, err)
 		}
 		limit := ceiling(statelog.ReservationOf(running.domain), stats.Bytes)
-		if err := running.log.SetMaxBytes(t.Context(), limit); err != nil {
-			t.Fatalf("set %s's ceiling to %d: %v", name, limit, err)
-		}
+		resize(t, e, running, limit)
 		out[name] = limit
 	}
 	return out
+}
+
+// resize gives a running log a ceiling of bytes, as the fleet's duty does.
+func resize(t *testing.T, e *Engine, running *runningLog, bytes uint64) {
+	t.Helper()
+	if err := e.backends.Queue.(*jetstream.Queue).SetStreamSize(t.Context(), running.spec.Name, bytes); err != nil {
+		t.Fatalf("give %s %d bytes: %v", running.spec.Name, bytes, err)
+	}
 }
 
 const (
@@ -120,10 +127,11 @@ func paddedBarrierOn(t *testing.T, running *runningLog, pad int) {
 }
 
 // ordinaryCeilingAt is the smallest ceiling whose ordinary writes are held to
-// no less than held — a log exactly full for everything but a gate record —
-// found by the capacity verb's own search, with no floor.
+// no less than held — a log exactly full for everything but a gate record.
 func ordinaryCeilingAt(reservation statelog.Reservation, held uint64) uint64 {
-	return smallestTargetAbove(held-1, reservation, 0)
+	return held + uint64(sort.Search(1<<30, func(reserve int) bool {
+		return reservation.Ordinary(held+uint64(reserve)) >= held
+	}))
 }
 
 // refusedFull reports whether err is the full-log refusal.
@@ -176,7 +184,7 @@ func TestAnEvictionLandsOnALogFullForOrdinaryWrites(t *testing.T) {
 	// reserve that admitted ordinary appends up to the broker's own
 	// ceiling would let the barrier below through, and the case would say
 	// so.
-	ceilings := fullForOrdinaryWrites(t, identity, 128<<10, ordinaryCeilingAt)
+	ceilings := fullForOrdinaryWrites(t, e, identity, 128<<10, ordinaryCeilingAt)
 	for _, running := range identity {
 		requireOrdinaryRefused(t, running)
 	}
@@ -217,15 +225,15 @@ func TestAnEvictionLandsOnALogFullForOrdinaryWrites(t *testing.T) {
 // AN EVICTION REFUSED EVEN FROM THE RESERVE SAYS TO RAISE THE CEILING.
 //
 // With the reserve spent the broker refuses the gate record too, and that
-// refusal is the one no retry clears: the answer is `crewlet retention
-// set-capacity`, and advising the same gesture again under the same operation
+// refusal is the one no retry clears: the answer is more room for that log,
+// and advising the same gesture again under the same operation
 // id would send an operator round a loop the refusal already knows the end of.
-func TestAnEvictionPastTheReserveIsSentToSetCapacity(t *testing.T) {
+func TestAnEvictionPastTheReserveIsSentForMoreRoom(t *testing.T) {
 	t.Parallel()
 	e, _, _ := trimmedTracker(t)
 	identity := identityLogs(t, e.core.Load().log)
 	// SIXTY-FOUR BYTES OF ROOM, less than any eviction record.
-	fullForOrdinaryWrites(t, identity, 48<<10,
+	fullForOrdinaryWrites(t, e, identity, 48<<10,
 		func(_ statelog.Reservation, held uint64) uint64 { return held + 64 })
 
 	res, err := e.core.Load().gate.Evict(t.Context(), GateRequest{
@@ -245,7 +253,7 @@ func TestAnEvictionPastTheReserveIsSentToSetCapacity(t *testing.T) {
 			t.Errorf("%s advises running the gesture again on a log whose reserve "+
 				"is spent: %+v", d.Domain, d.Remedy())
 		}
-		if !d.Remedy().Offers(statelog.GateSetCapacity) {
+		if !d.Remedy().Offers(statelog.GateMoreRoom) {
 			t.Errorf("%s's remedy does not offer raising the ceiling: %+v",
 				d.Domain, d.Remedy())
 		}

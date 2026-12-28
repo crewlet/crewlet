@@ -7,10 +7,10 @@ import "testing"
 // another program there. These are the figures of the package doc.
 //
 // Mutations, each red: count what the heaviest known email takes; one email at work; no start; no
-// proof that waits for the DNS; one delivery; no trial.
+// proof that waits for the DNS; one delivery; no greeting; no trial.
 func TestWhatAServerMayTakeIsItsLimits(t *testing.T) {
-	const talks, atWork, waiting, deliveries, trial = 256 + 28, 2 * (512 + 28), 4*25 + 12*10, 8 * 40, 2 * 40
-	if got, want := Memory()>>20, int64(talks+atWork+waiting+deliveries+trial); got != want {
+	const talks, atWork, waiting, deliveries, greetings, trial = 256 + 28, 2 * (512 + 28), 4*25 + 12*10, 8 * 40, 2 * 40, 2 * 40
+	if got, want := Memory()>>20, int64(talks+atWork+waiting+deliveries+greetings+trial); got != want {
 		t.Errorf("its processes may take %d MiB together, want %d", got, want)
 	}
 }

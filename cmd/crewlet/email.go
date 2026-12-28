@@ -110,6 +110,7 @@ type emailStanding struct {
 		Do   string `json:"do"`
 	} `json:"off"`
 	Stop    *stoppedEmail `json:"stop"`
+	Domain  string        `json:"domain"`
 	Entries []emailEntry  `json:"entries"`
 	Systems []emailSystem `json:"systems"`
 	WayIn   *struct {
@@ -265,7 +266,7 @@ func renderEmail(w io.Writer, s emailStanding) {
 		fmt.Fprintf(w, "\n%s\n", s.Stop.says())
 	}
 	renderEntries(w, s.Entries)
-	renderSystems(w, s.Systems)
+	renderSystems(w, s)
 	renderServers(w, s)
 	renderFromOutside(w, s)
 	renderBudgets(w, s)
@@ -393,16 +394,21 @@ func renderEntries(w io.Writer, entries []emailEntry) {
 	}
 }
 
-// renderSystems prints the address of each listed system, alone on a line to copy.
-func renderSystems(w io.Writer, systems []emailSystem) {
-	if len(systems) == 0 {
+// renderSystems prints the address of each listed system, alone on a line to copy, or when there
+// is one.
+func renderSystems(w io.Writer, s emailStanding) {
+	if len(s.Systems) == 0 {
 		return
+	}
+	none := "(the server that answered can't say it now: ask again in a minute)"
+	if s.Domain == "" {
+		none = "(it has one as soon as the settings have an email.domain)"
 	}
 	fmt.Fprintln(w, "\nAT EACH SYSTEM THAT YOU LISTED, as the address its emails go to. Nobody else is to know it: the "+
 		"address starts the system's job.")
-	for _, s := range systems {
-		fmt.Fprintf(w, "\n  %s, which writes from %s, for %s\n        %s\n", printed(s.Name), printed(s.From), printed(s.Agent),
-			cmp.Or(printed(s.Address), "(the server that answered can't say it now: ask again in a minute)"))
+	for _, system := range s.Systems {
+		fmt.Fprintf(w, "\n  %s, which writes from %s, for %s\n        %s\n", printed(system.Name), printed(system.From),
+			printed(system.Agent), cmp.Or(printed(system.Address), none))
 	}
 }
 

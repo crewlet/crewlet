@@ -19,3 +19,19 @@ func SizeWords(n int64) string {
 	}
 	return fmt.Sprintf("%d bytes", n)
 }
+
+// SizeAbout is n bytes as a person reads a size that nobody chose to the byte: what [SizeWords] says of a whole number of MiB,
+// and any other to a tenth, 12.8 GiB. ROUNDED DOWN, so that whoever asks for what it says asks for no more than n.
+func SizeAbout(n int64) string {
+	unit, name := int64(1<<20), "MiB"
+	switch {
+	case n < unit || n%unit == 0:
+		return SizeWords(n)
+	case n >= 1<<40:
+		unit, name = 1<<40, "TiB"
+	case n >= 1<<30:
+		unit, name = 1<<30, "GiB"
+	}
+	// By half a byte more, which is what a tenth of a unit comes to once it is read back as whole bytes.
+	return fmt.Sprintf("%d.%d %s", n/unit, (2*(n%unit)+1)*5/unit, name)
+}

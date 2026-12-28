@@ -111,7 +111,7 @@ func gateRefusalScenarios() map[string]error {
 	return map[string]error{
 		"eviction_refused":      fmt.Errorf("engine: evict node node-4: %w", live),
 		"eviction_refused_away": fmt.Errorf("engine: evict node node-4: %w", away),
-		"not_publishing":        engine.NotPublishing("an eviction", statelog.ModeSeal),
+		"not_publishing":        engine.NotPublishing("an eviction", statelog.ModeMaintenance),
 		"eviction_unjudged": &engine.GateUnjudged{Node: "node-4",
 			Err: errors.New("list the live nodes: coordination is unreachable")},
 		"readmission_unjudged": fmt.Errorf("engine: readmit node node-4: %w",
@@ -284,7 +284,7 @@ func TestTheGateAnswerOmitsWhatALogDidNotSay(t *testing.T) {
 		t.Errorf("the full log rendered %+v, want no outcome, no position and "+
 			"reason log_full", full)
 	}
-	if len(full.Actions) != 1 || full.Actions[0] != statelog.GateSetCapacity {
+	if len(full.Actions) != 1 || full.Actions[0] != statelog.GateMoreRoom {
 		t.Errorf("the full log offers %v, want only raising its ceiling — no "+
 			"retry refills a spent gate reserve", full.Actions)
 	}

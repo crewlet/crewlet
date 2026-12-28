@@ -26,7 +26,7 @@ import (
 func TestWhatAnAlarmSaysOfTheFaultsBesideIt(t *testing.T) {
 	t.Parallel()
 	environment := []Kind{KindApplyLag, KindClockSkew, KindFeedStopped, KindFloorUnknown, KindLogStopped,
-		KindLogTruncated, KindMaintenanceOpen, KindPoolStarved, KindStreamCopyShort,
+		KindLogTruncated, KindPoolStarved, KindStreamCopyShort,
 		KindStreamWritesStopped, KindVolumeLow, KindWALLarge}
 	halting := []Kind{KindEmailLockOpen, KindExecutorResumeBlocked, KindLogStopped, KindLogTruncated, KindStreamWritesStopped}
 	lines := map[string]Kind{

@@ -5,6 +5,7 @@ import (
 	"context"
 	"maps"
 	"slices"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
@@ -35,7 +36,7 @@ import (
 // identity's, and a credential its vendor refuses fails its instances, which
 // the failing and partial kinds read.
 func mcpConditions(c *Company, statuses map[string]coord.NodeStatusRecord,
-	grants map[string]coord.OAuthGrant) []statelog.MCPServerCondition {
+	grants map[string]coord.OAuthGrant, now time.Time) []statelog.MCPServerCondition {
 
 	servers := make([]string, 0, len(c.Config.MCPServers))
 	signedIn := map[string]bool{}
@@ -81,16 +82,16 @@ func mcpConditions(c *Company, statuses map[string]coord.NodeStatusRecord,
 		cond.Refused = slices.Sorted(maps.Keys(refused))
 		cond.RefusedCount = max(cond.RefusedCount, len(cond.Refused))
 		if signedIn[server] {
-			cond.SignIn = signInCondition(grants, server)
+			cond.SignIn = signInCondition(grants, server, now)
 		}
 		out = append(out, cond)
 	}
 	return out
 }
 
-// signInCondition is a server's sign-in as its grant record holds it, or
+// signInCondition is a server's sign-in as its grant record holds it at now, or
 // none held.
-func signInCondition(grants map[string]coord.OAuthGrant, server string) *statelog.MCPSignInCondition {
+func signInCondition(grants map[string]coord.OAuthGrant, server string, now time.Time) *statelog.MCPSignInCondition {
 	g, held := grants[server]
 	if !held {
 		return &statelog.MCPSignInCondition{}
@@ -99,9 +100,7 @@ func signInCondition(grants map[string]coord.OAuthGrant, server string) *statelo
 	if g.FailedAt != nil {
 		out.FailedAt = *g.FailedAt
 	}
-	if g.Expiry != nil {
-		out.Expiry = *g.Expiry
-	}
+	out.Expiry, _ = g.Ends(now)
 	return out
 }
 

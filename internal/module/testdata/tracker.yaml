@@ -176,6 +176,7 @@ webhook:
       did: A page changed
       for: {space: page.space.key, because: It is in your unit's space}
       by: actor.id
+      follows: 168h
       about: page.id
       title: page.title
 

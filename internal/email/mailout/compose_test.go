@@ -342,7 +342,7 @@ func TestNobodyAnswersAnAutomaticReply(t *testing.T) {
 }
 
 // NOBODY IS LEFT WITHOUT A WAY ON: an outsider is told the company's contact, one of the
-// company's own people where to ask, and a system nothing, since nobody reads it there.
+// company's own people where to ask, and a system and a site nothing, since nobody reads it there.
 func TestTheSentenceSaysWhereToGoOn(t *testing.T) {
 	t.Parallel()
 	h := house
@@ -355,6 +355,7 @@ func TestTheSentenceSaysWhereToGoOn(t *testing.T) {
 		{house, email.WhoOutsider, "I can't help with this by email. Please contact https://example.com/contact"},
 		{house, email.WhoPerson, "I can't help with this by email. Please ask me in chat."},
 		{house, email.WhoSystem, ""},
+		{house, email.WhoSite, ""},
 		{house, "", ""},
 		{h, email.WhoOutsider, "I can't help with this by email."},
 	} {

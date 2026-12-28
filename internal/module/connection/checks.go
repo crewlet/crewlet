@@ -145,8 +145,8 @@ func (p *prober) works(ctx context.Context) (bool, error) {
 	if !own.Asks() {
 		return p.yes(ctx, &own.Request)
 	}
-	if p.of.unfinished(p.read) {
-		return false, nil // a program can't tell half a form from one that doesn't work
+	if half, err := p.of.unfinished(ctx, p.read, p.sender); err != nil || half {
+		return false, err // a program can't tell half a form from one that doesn't work
 	}
 	answer, err := p.asker.Company(ctx, nil)
 	return err == nil && answer.Refused == nil, err

@@ -56,7 +56,7 @@ func TestARecordNamesTheFilesOfItsRows(t *testing.T) {
 	if err != nil {
 		t.Fatalf("write an answer: %v", err)
 	}
-	if _, err := n.Claim(t.Context(), s.ID, "a"); err != nil {
+	if _, err := n.Claim(t.Context(), email.Message{ID: s.ID, State: email.StateChecking}, "a"); err != nil {
 		t.Fatalf("claim it: %v", err)
 	}
 	if err := n.End(t.Context(), s.ID, "a", email.Outcome{Word: email.WordRewriteSecret}); err != nil {

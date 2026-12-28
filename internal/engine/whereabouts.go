@@ -66,10 +66,6 @@ func (w whereabouts) lives(process string) bool {
 		w.away != nil && w.away.Boot == process && w.away.State != coord.AwayGone
 }
 
-// comesBack reports whether the node is on its way back to work: restarting or starting, and
-// not failing at it.
-func (w whereabouts) comesBack() bool { return w.startsAgain() && w.away.Failed == nil }
-
 // startsAgain reports whether the node is started again or starting, however many starts of it
 // have failed: what is on its disk is there again once one succeeds.
 func (w whereabouts) startsAgain() bool {

@@ -405,6 +405,9 @@ func fieldStep(in Input, r setup.Requirement, name string) step {
 	case r.Kind == setup.KindRedirect:
 		// NOTHING THE ENGINE CAN SEE: an address registered at the vendor.
 		s.Kind, s.live = wire.PlanCrewlet, false
+		if r.Redirect != nil && r.Redirect.URL != "" {
+			s.Copy = []wire.PlanCopy{{Label: r.Label, Value: r.Redirect.URL}}
+		}
 	case r.Kind != setup.KindSecret && !r.Mintable && valueOf(r) != "":
 		s.Kind, s.Value, s.ValueSaid = wire.PlanChangeStep, valueOf(r), said(r, valueOf(r))
 		s.Change = &wire.PlanChange{Tool: SetupStepTool, Summary: r.Label + ": " + s.ValueSaid}

@@ -27,7 +27,7 @@ type Rows interface {
 	Said(ctx context.Context, id uuid.UUID) (s email.Standing, said bool, err error)
 	Close(ctx context.Context, id uuid.UUID, noMail bool) (Decided, error)
 	Due(ctx context.Context, r email.Ripe) ([]email.Message, error)
-	Claim(ctx context.Context, id uuid.UUID, by string) (Decided, error)
+	Claim(ctx context.Context, seen email.Message, by string) (Decided, error)
 	Ahead(ctx context.Context, id uuid.UUID, by string) (Decided, error)
 	End(ctx context.Context, id uuid.UUID, by string, o email.Outcome) (Decided, error)
 	File(ctx context.Context, id uuid.UUID) (objstore.Object, error)
@@ -219,9 +219,10 @@ func (b *Book) Due(ctx context.Context, r email.Ripe) ([]email.Message, error) {
 	return b.rows.Due(ctx, r)
 }
 
-// Claim takes the next step of an email for by, which names this one claim and no other.
-func (b *Book) Claim(ctx context.Context, id uuid.UUID, by string) (email.Message, error) {
-	d, err := b.rows.Claim(ctx, id, by)
+// Claim takes the next step of an email that its caller saw stand as seen does, for by, which
+// names this one claim and no other.
+func (b *Book) Claim(ctx context.Context, seen email.Message, by string) (email.Message, error) {
+	d, err := b.rows.Claim(ctx, seen, by)
 	return d.Message, err
 }
 
