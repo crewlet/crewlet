@@ -1,14 +1,18 @@
 package turnctx
 
-import "sync"
+import (
+	"slices"
+	"sync"
+)
 
 // Seen is what the tool calls of one turn answered, so a later call can be held
 // to what an earlier one showed it: the atlas's record tool cites a call, and
 // the engine reads the value from that call's own answer, never from what the
-// model says about it (ADR-0132). It holds every call answered (failed ones
-// left out) as the text the model was handed. In memory for the turn's life,
-// shared by derived Turns as [Lookups] is; a resumed segment starts empty, so a
-// call from before the park cannot be cited.
+// model says about it (ADR-0132); an email is checked against all of them. It
+// holds every call answered (failed ones left out) as the text the model was
+// handed. In memory for the turn's life, shared by derived Turns as [Lookups]
+// is; a resumed segment starts empty, so a call from before the park cannot be
+// cited.
 //
 // Bounded at [MaxSeenBytes], oldest dropped first, each drop counted against its
 // tool so a citation of a dropped call is told apart from one never made. A
@@ -80,4 +84,20 @@ func (s *Seen) Of(tool string) (answers []Answer, dropped int) {
 		}
 	}
 	return answers, s.dropped[tool]
+}
+
+// All is every answer the turn still holds, the newest first, and how many the bound
+// dropped.
+func (s *Seen) All() (answers []Answer, dropped int) {
+	if s == nil {
+		return nil, 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	answers = slices.Clone(s.answers)
+	slices.Reverse(answers)
+	for _, n := range s.dropped {
+		dropped += n
+	}
+	return answers, dropped
 }

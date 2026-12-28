@@ -45,3 +45,29 @@ func TestATurnKeepsItsNewestAnswersWithinItsBound(t *testing.T) {
 		t.Error("no turn has seen something")
 	}
 }
+
+// ALL THAT A TURN WAS SHOWN IS READ NEWEST FIRST, whatever tool showed it, with how much the
+// bound let go: an email's sources are taken from it, and one that is missing without a word
+// would read as something that its agent made up.
+//
+// Mutation: return the answers as they are held, or forget to add up what went.
+func TestATurnTellsAllItWasShown(t *testing.T) {
+	t.Parallel()
+	seen := turnctx.NewSeen()
+	chunk := strings.Repeat("x", turnctx.MaxSeenBytes/2)
+	for _, tool := range []string{"first", "second", "third"} {
+		seen.Note(turnctx.Answer{Tool: tool, Output: chunk})
+	}
+	kept, dropped := seen.All()
+	if len(kept) != 2 || kept[0].Tool != "third" || kept[1].Tool != "second" || dropped != 1 {
+		t.Errorf("%d kept, %d dropped; want the third and the second, and one that went", len(kept), dropped)
+	}
+	kept[0].Tool = "changed"
+	if again, _ := seen.All(); again[0].Tool != "third" {
+		t.Error("whoever reads the answers can change them")
+	}
+	var none *turnctx.Seen
+	if kept, dropped := none.All(); len(kept) != 0 || dropped != 0 {
+		t.Errorf("a nil record holds %d answers (%d dropped)", len(kept), dropped)
+	}
+}
