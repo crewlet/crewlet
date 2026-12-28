@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -413,6 +415,18 @@ func openNATS(ctx context.Context, b *config.Bootstrap, rec *metrics.Recorder, o
 	}
 	nodeID := cfg.ServerName
 	cfg.Process = queue.Resolve(opts...).Process
+	// WHAT THE WHOLE FLEET HAS SET GOES BEFORE THIS NODE'S FILE in all that is made
+	// below, and is known once the broker answers.
+	made := b
+	cfg.Making = func(ctx context.Context, js natsjs.JetStream) (_ jetstream.Making, err error) {
+		if made, err = overlaid(ctx, b, js); err != nil {
+			return jetstream.Making{}, err
+		}
+		// THE STREAMS COME TO WHAT IS SET, whatever this member holds of them yet.
+		return makingOf(made), windowStands(b, func() (map[string]int, error) {
+			return map[string]int{"a stream made now": made.Stream.Replicas}, nil
+		}, "set the fleet to that many (`crewlet fleet set stream.replicas=%[1]d`), or take stream.sync out of this node's file")
+	}
 	// THE SAME RESOLVED ID NAMES WHAT THIS NODE PUBLISHES. Every event
 	// leaves carrying it as its origin (queue.WithNode), because the event
 	// store is written inline on the publishing node and a reader holding
@@ -444,14 +458,72 @@ func openNATS(ctx context.Context, b *config.Bootstrap, rec *metrics.Recorder, o
 	if err != nil {
 		return nil, out.abandon(ctx, fmt.Errorf("engine: lease connection: %w", err))
 	}
-	if err = attachCoordination(ctx, b, out, out.dataWrites(js), out.leaseWrites(leases)); err != nil {
+	if err = attachCoordination(ctx, made, out, out.dataWrites(js), out.leaseWrites(leases)); err != nil {
 		return nil, out.abandon(ctx, err)
 	}
 	clearLeftConsumers(ctx, out.Coord, js, nodeID)
-	if err = openObjects(ctx, b, out, js, rec); err != nil {
+	if err = openObjects(ctx, made, out, js, rec); err != nil {
 		return nil, out.abandon(ctx, err)
 	}
 	return out, nil
+}
+
+// overlaid is b with what the whole fleet has set (coord.FleetSettings) in the place of
+// what this node's file gives.
+//
+// NEVER MORE COPIES THAN THE RECORD THAT SAYS SO HAS: the fleet may be set to more than
+// the broker has servers for, which would refuse a stream made with them, and this node's
+// start with it. The duty brings it to them with the rest ([fleetSettingsDuty]).
+func overlaid(ctx context.Context, b *config.Bootstrap, js natsjs.JetStream) (*config.Bootstrap, error) {
+	held, copies, err := kv.FindFleetSettings(ctx, js, coordinationStoresOf(b).fleet)
+	if err != nil {
+		return nil, fmt.Errorf("engine: read the settings of the whole fleet: %w", err)
+	}
+	fleet, err := config.ReadFleetSettings(held.Settings)
+	if err != nil {
+		return nil, err
+	}
+	out, err := fleet.Over(b)
+	if _, set := fleet.Values()[fleetCopies]; set && err == nil {
+		out.Stream.Replicas = min(out.Stream.Replicas, copies)
+	}
+	return out, err
+}
+
+// makingOf is what a node configured as b makes its broker's streams with.
+func makingOf(b *config.Bootstrap) jetstream.Making {
+	out := jetstream.Making{Replicas: b.Stream.Replicas}
+	// Through the accessor, so the seconds-to-duration conversion happens
+	// once at the edge rather than being re-derived here — one slip from
+	// being off by 10^9, with the compiler accepting both.
+	if b.Stream.EventRetentionHours > 0 {
+		out.EventRetention = b.Stream.EventRetention()
+	}
+	return out
+}
+
+// windowStands refuses a node whose stream.sync lets its disk fall behind what its broker
+// acknowledges, while it holds a stream kept in too few copies to make up for that
+// ([config.Stream.RestsOnCopies]). held is what this member holds: a stream whose copies
+// are on others loses nothing by this one's disk. remedy is what somebody has to do then, %[1]d
+// in it the copies that it takes.
+func windowStands(b *config.Bootstrap, held func() (map[string]int, error), remedy string) error {
+	want := b.Stream.RestsOnCopies()
+	if want == 0 {
+		return nil
+	}
+	copies, err := held()
+	if err != nil {
+		return fmt.Errorf("engine: look whether stream.sync: %s is safe on this node: %w", b.Stream.Sync, err)
+	}
+	for _, name := range slices.Sorted(maps.Keys(copies)) {
+		if copies[name] < want {
+			return fmt.Errorf("engine: stream.sync: %s lets this node's disk fall behind what its broker has "+
+				"acknowledged, which takes %d copies of each stream, and %s is kept in %d: %s", b.Stream.Sync,
+				want, name, copies[name], fmt.Sprintf(remedy, want))
+		}
+	}
+	return nil
 }
 
 // streamConfig is the broker a node configured as b runs or dials: the ONE
@@ -502,6 +574,7 @@ func brokerOf(b *config.Bootstrap) (jetstream.Config, error) {
 		return jetstream.Config{}, fmt.Errorf("engine: stream: the broker's credentials "+
 			"from secrets.keys: %w", err)
 	}
+	making := makingOf(b)
 	cfg := jetstream.Config{
 		URL:              b.Stream.URL,
 		StoreDir:         b.Stream.StoreDir,
@@ -521,10 +594,13 @@ func brokerOf(b *config.Bootstrap) (jetstream.Config, error) {
 		LeafAdvertise: b.Stream.Leaf.Advertise,
 		FleetAuth:     fleet,
 		ServerName:    nodeID,
-		Replicas:      b.Stream.Replicas,
 		Credentials:   b.Stream.Credentials,
 		Token:         b.Stream.Token,
 		TLS:           streamTLS(b.Stream.TLS),
+
+		// Until the fleet's own is read ([overlaid]).
+		Replicas:       making.Replicas,
+		EventRetention: making.EventRetention,
 
 		// The BROKER's own verbosity, which is not the engine's — see
 		// jetstream.Config.Debug. Read by the embedded branch only; the
@@ -538,12 +614,6 @@ func brokerOf(b *config.Bootstrap) (jetstream.Config, error) {
 		// "always" wrong.
 		SyncAlways:   b.Stream.SyncAlways(),
 		SyncInterval: b.Stream.SyncInterval(),
-	}
-	// Through the accessor, so the seconds-to-duration conversion happens
-	// once at the edge rather than being re-derived here — one slip from
-	// being off by 10^9, with the compiler accepting both.
-	if b.Stream.EventRetentionHours > 0 {
-		cfg.EventRetention = b.Stream.EventRetention()
 	}
 	return cfg, nil
 }
@@ -842,6 +912,11 @@ func openStream(ctx context.Context, b *config.Bootstrap, cfg jetstream.Config,
 	out := &Backends{Queue: q, stopServer: server.Shutdown, broker: server,
 		death: server.Death(), link: meterOf(q), window: q.LinkWindow(),
 		carrier: q.ProveDataPath, dataWrites: q.DataWrites, leaseWrites: q.LeaseWrites}
+	// WITH ITS OWN COPY OUT OF REACH while the start is refused, the stream can't be given more of them first.
+	if err = windowStands(b, server.HeldCopies, "start this node with stream.sync taken out of its file, set the fleet to "+
+		"that many (`crewlet fleet set stream.replicas=%[1]d -wait`), and put stream.sync back then"); err != nil {
+		return nil, nil, out.abandon(ctx, err)
+	}
 	// WATCHED, through the queue: the fleet store and every lease read ride
 	// it, so NATS closing it for good is the node's loss exactly
 	// as the queue's own connection closing is, and the queue reports both

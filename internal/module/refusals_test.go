@@ -136,6 +136,8 @@ func TestAValueOutOfItsFormIsRefused(t *testing.T) {
 		// Settings.
 		"a choice of nothing":       {[]string{"      options:\n        - {value: eu, label: Europe, with: {files: files-eu, mcp: mcp-eu}}\n        - {value: us, label: United States, with: {files: files}}\n", ""}, "is a choice and needs options"},
 		"options of a text":         {[]string{nickname, "    nickname: {kind: text, label: Name, optional: true, options: [a, b]}\n"}, "has options, which only a choice has"},
+		"units of a text":           {[]string{nickname, "    nickname: {kind: text, label: Name, units: project}\n"}, "has units, which only a list of the company's has"},
+		"units of an agent's list":  {[]string{nickname, "    nickname: {kind: list, label: Names, units: project}\n"}, "has units, which only a list of the company's has"},
 		"a word for no agent":       {[]string{nickname, "    nickname: {kind: text, label: Name, none: Nobody}\n"}, "has none, which only an agent has"},
 		"nobody, or nothing":        {[]string{triage, "    triage: {kind: agent, label: Who, none: Nobody, optional: true}\n"}, "leave out optional and default"},
 		"nobody, or somebody":       {[]string{triage, "    triage: {kind: agent, label: Who, none: Nobody, default: ada}\n"}, "leave out optional and default"},

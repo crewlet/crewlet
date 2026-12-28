@@ -54,7 +54,7 @@ type resource struct {
 	// Goes, where set, says what a change here takes away for good, the
 	// sentence its card leads with, or "" for one that takes nothing (a
 	// room's horizon set to keep everything): what the card's risk is
-	// decided by on a route whose verb nothing undoes.
+	// decided by, whatever the route's verb.
 	//
 	// A change is DESTRUCTIVE ([wire.RiskDestructive]) when it deletes, removes
 	// a member or fields of what it replaces, or NOTHING UNDOES it whatever its
@@ -202,7 +202,10 @@ var resources = []resource{
 		Note: "What agents keep in boxes there, such as uncommitted changes, can't be reached while it " +
 			"is stopped. A node whose engine can't run is tried no more."},
 	{Path: "/fleet/settings/{node}", Noun: "node settings", Title: nodeSettingsTitle("Change", "settings", "save"),
-		Says: nodeSettingsSay, Noted: nodeSettingsNote, Rows: nodeSettingsRows},
+		Says: nodeSettingsSay, Noted: nodeSettingsNote, Rows: settingRows("its default")},
+	{Path: "/fleet/settings", Title: func(subject) (string, string) { return "Change the whole fleet's settings", "save" },
+		Summary: "Nothing restarts, and every node goes on working while the streams come to it.",
+		Goes:    func(s subject) wire.Phrase { return wire.Plain(value(s.checked, "deletes")) }, Rows: settingRows("not set")},
 	{Path: "/fleet/settings/{node}/keep", Noun: "node", Title: nodeSettingsTitle("Keep", "changed settings", "keep"),
 		Summary: "It goes on with the settings it was changed to last, and doesn't go back to those it had."},
 	{Path: "/fleet/start/{node}", Says: func(subject) wire.Phrase {
@@ -589,14 +592,14 @@ func describe(route Route, req string, creates bool, before, after any, s subjec
 	gone, gonePaths := removedMembers(res, before, after, l)
 	// WHAT NOTHING UNDOES IS DESTRUCTIVE, by what the route declares it does
 	// (a POST that destroys) or by its verb's own row (authz.IrreversibleOf:
-	// a purge, a room's horizon); a family the registry reads further says
-	// what such a change takes, and one that takes nothing is not.
+	// a purge, a room's horizon). A family the registry reads further says
+	// what a change takes instead, and one that takes nothing is not.
 	irreversible, _ := authz.IrreversibleOf(route.Action)
 	destroys := irreversible || (req == http.MethodPost && route.Effect == authz.EffectDestroys)
 	var goes wire.Phrase
 	if res.Goes != nil {
 		goes = res.Goes(s)
-		destroys = destroys && len(goes) > 0
+		destroys = len(goes) > 0
 	}
 	destructive := req == http.MethodDelete || destroys || len(gone) > 0 || len(removals) > 0
 	if !destructive {

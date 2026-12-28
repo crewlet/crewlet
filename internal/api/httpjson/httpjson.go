@@ -356,9 +356,8 @@ const (
 
 	// CodeUnknownKind is an integration this build does not know.
 	CodeUnknownKind Code = "unknown_kind"
-	// CodeSeatRequired is a per-seat gesture that named no seat: a GitHub App, or
-	// (a person holds a human seat as long as they exist, ADR-0032) a person's
-	// create or invitation naming none or an edit clearing it. ONE CODE for all.
+	// CodeSeatRequired is a person's create or invitation that named no seat, or an
+	// edit clearing it: a person holds a human seat as long as they exist (ADR-0032).
 	CodeSeatRequired Code = "seat_required"
 	// CodeNoSuchSeat is a seat the company does not hold.
 	CodeNoSuchSeat Code = "no_such_seat"
@@ -1011,6 +1010,17 @@ const (
 	CodeNodeSettingsProcedure Code = "node_settings_procedure"
 	// CodeNodeSettingsNothingToKeep is a node that waits for nobody to have it keep a change. 409.
 	CodeNodeSettingsNothingToKeep Code = "node_settings_nothing_to_keep"
+	// CodeNodeSettingsFleet is a change for one node of what the whole fleet has one value of. 409.
+	CodeNodeSettingsFleet Code = "node_settings_fleet"
+
+	// WHAT THE WHOLE FLEET HAS ONE VALUE OF (PATCH /fleet/settings), refused with `detail` and `hint`.
+
+	// CodeFleetSettingsNode is a change for the whole fleet of what each node has one of its own of. 409.
+	CodeFleetSettingsNode Code = "fleet_settings_node"
+	// CodeFleetSettingsNeeded is a change that takes what a node that runs goes by: `nodes` says which. 409.
+	CodeFleetSettingsNeeded Code = "fleet_settings_needed"
+	// CodeFleetSettingsFailed is a change that failed otherwise. 500.
+	CodeFleetSettingsFailed Code = "fleet_settings_failed"
 
 	// CodeNodeUnread is a node that couldn't read what it was asked of itself, as its log. 503.
 	CodeNodeUnread Code = "node_unread"
@@ -1714,6 +1724,14 @@ var codes = map[Code]string{
 		"nothing was changed. The detail says where its steps are.",
 	CodeNodeSettingsNothingToKeep: "That node isn't waiting to be told to keep a change of " +
 		"its settings.",
+	CodeNodeSettingsFleet: "The whole fleet has one value of that, so it isn't changed on " +
+		"one node. Nothing was changed.",
+	CodeFleetSettingsNode: "Each node has its own value of that, so it isn't changed for " +
+		"the whole fleet. Nothing was changed.",
+	CodeFleetSettingsNeeded: "A node that runs relies on what this would take away, so " +
+		"nothing was changed. The detail says which.",
+	CodeFleetSettingsFailed: "The change failed, and this node's log says why. Read the " +
+		"fleet's settings before asking again.",
 
 	CodeNodeUnread: "That node couldn't read what it was asked of itself. The detail says why.",
 

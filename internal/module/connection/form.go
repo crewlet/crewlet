@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/module/deliver"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/vendortext"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // ModuleField is the hidden field that says which module a connection is of, and
@@ -43,7 +44,7 @@ const OnField = "connection.enabled"
 func (c *Connection) Requirements(agent string, read Lookup) []setup.Requirement {
 	out := c.hidden(agent)
 	party, half := c.party(agent)
-	answers := c.answers
+	answers := c.saved
 	if agent != "" {
 		answers = c.agents()[agent].answers
 	}
@@ -57,7 +58,7 @@ func (c *Connection) Requirements(agent string, read Lookup) []setup.Requirement
 		}
 		r := setup.Requirement{
 			Field: s.Name, Label: s.Label, Kind: kinds[s.Kind], ConfigPath: c.path("settings", s.Name),
-			Connect: !s.Optional || s.None != "", Required: !s.Optional && s.Default == "" && s.Kind != module.SettingToggle,
+			Connect: !s.Optional || s.None != "" || c.Module.RunsFrom(s), Required: !s.Optional && s.Default == "" && s.Kind != module.SettingToggle,
 			Default: s.Default, Example: s.Example, Hint: wording(s.Hint), More: wording(s.More),
 			Judge: func(value string) string { return c.judge(party, s, value) },
 		}
@@ -68,6 +69,10 @@ func (c *Connection) Requirements(agent string, read Lookup) []setup.Requirement
 		if s.None != "" {
 			// The company's agents follow it, as whoever serves the form knows them.
 			r.Default, r.Choices = module.NoAgent, []setup.Choice{{Value: module.NoAgent, Label: s.None}}
+		}
+		if s.Units != "" {
+			held, not := s.OfUnits(c.unitsName)
+			r.Hint, r.Required = unitsHint(s, held, not), r.Required && held == nil
 		}
 		if s.Shape != nil {
 			r.Format = s.Shape.Says
@@ -122,6 +127,25 @@ func (c *Connection) Requirements(agent string, read Lookup) []setup.Requirement
 		out = append(out, r)
 	}
 	return out
+}
+
+// unitsHint says what a list is while it is empty ([module.Setting.Units]): held, and which
+// of the units' names are not among it.
+func unitsHint(s *module.Setting, held []any, not []string) vendortext.Text {
+	says := "Left empty: the " + string(s.Units) + "s your units name"
+	if len(held) == 0 {
+		says += ". None names one yet."
+	} else {
+		all := make([]string, len(held))
+		for i := range held {
+			all[i], _ = held[i].(string)
+		}
+		says += " (" + words.AndMore(all, 5) + ")."
+	}
+	if len(not) > 0 {
+		says += " Without " + words.AndMore(not, 5) + ", since it has to be " + s.Shape.Says + "."
+	}
+	return vendortext.Text{{Text: says}}
 }
 
 // keyShapes is how the form's key of a text is made, for each key that may be in one.

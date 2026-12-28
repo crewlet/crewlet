@@ -31,13 +31,16 @@ type Party struct {
 
 // Setting is one question of a form, and a key of the module's block.
 type Setting struct {
-	Name     string
-	Kind     SettingKind
-	Label    string
-	Hint     vendortext.Text
-	More     vendortext.Text
-	Example  string
-	Default  string
+	Name    string
+	Kind    SettingKind
+	Label   string
+	Hint    vendortext.Text
+	More    vendortext.Text
+	Example string
+	Default string
+
+	// Optional says that nobody has to answer. A form folds such a setting away, which is
+	// all that it says of a switch: one is on or off whoever answers, by its Default.
 	Optional bool
 
 	// None is the answer [NoAgent] in words, for an agent somebody should choose and
@@ -57,7 +60,24 @@ type Setting struct {
 
 	// Run is the text a person runs at the vendor to have the answer, nil for most.
 	Run *Run
+
+	// Units is what a list of the company's holds while nobody fills it in: each project, or
+	// each page space, that its units and seats name ([Party.WithUnits]). It is unanswered
+	// where they name none.
+	Units Units
 }
+
+// Units is what a unit or a seat of the company's can name as its own.
+type Units string
+
+// What a unit names: its project at the tracker, and its space at the wiki.
+const (
+	UnitsProject Units = "project"
+	UnitsSpace   Units = "space"
+)
+
+// Valid reports whether u is one that this build knows.
+func (u Units) Valid() bool { return u == UnitsProject || u == UnitsSpace }
 
 // Further are the names of what else an answer says, each a place of its own: a choice's
 // further values ([Option.With]), of any of its options, and a text's parts.
@@ -413,6 +433,7 @@ func (a at) setting(name string, half half) Setting {
 		"shape":    func(v at) { s.Shape = v.shape() },
 		"options":  func(v at) { v.list(maxOptions, func(v at) { s.Options = append(s.Options, v.option()) }) },
 		"run":      func(v at) { s.Run = v.run() },
+		"units":    func(v at) { s.Units = oneOf(v, []Units{UnitsProject, UnitsSpace}) },
 	}, "kind", "label")
 
 	switch {
@@ -422,11 +443,15 @@ func (a at) setting(name string, half half) Setting {
 		a.fail("has options, which only a choice has")
 	case s.Kind == SettingSecret && (s.Default != "" || s.Example != ""):
 		a.fail("is a secret, which has no default and no example")
+	case s.Units != "" && (s.Kind != SettingList || half != companyHalf):
+		a.fail("has units, which only a list of the company's has")
+	case s.Units != "" && (s.Default != "" || s.Hint != nil):
+		a.fail("has units, which say what it is while it is empty: leave out default and hint")
 	case s.None != "" && s.Kind != SettingAgent:
 		a.fail("has none, which only an agent has")
 	case s.None != "" && (s.Optional || s.Default != ""):
 		a.fail("has none, which is an answer and the one offered first: leave out optional and default")
-	case s.Default != "" && s.Optional:
+	case s.Default != "" && s.Optional && s.Kind != SettingToggle:
 		a.fail("has a default, so it is never without a value: leave out optional")
 	case s.Kind == SettingChoice && s.Default != "" && !s.has(s.Default):
 		a.fail("has the default %q, which is none of its options", s.Default)

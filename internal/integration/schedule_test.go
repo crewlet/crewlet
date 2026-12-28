@@ -148,9 +148,9 @@ func TestTheBackoffRestartsWhenTheWaitChanges(t *testing.T) {
 	schedule := Schedule{}.WithDefaults()
 
 	// Ten passes waiting on the engine.
-	state := State{Kind: KindGitHub}
+	state := State{Kind: KindJira}
 	for range 10 {
-		state, _ = Observe(state, KindGitHub,
+		state, _ = Observe(state, KindJira,
 			[]Finding{{Kind: FindingIngressPending}}, nil, now)
 	}
 	if state.Attempts < 10 {
@@ -162,7 +162,7 @@ func TestTheBackoffRestartsWhenTheWaitChanges(t *testing.T) {
 	}
 
 	// The same surface now waits on a PERSON.
-	state, _ = Observe(state, KindGitHub,
+	state, _ = Observe(state, KindJira,
 		[]Finding{{Kind: FindingApprovalRequired}}, nil, now)
 
 	admin := schedule.Next(state.Report, state.Attempts)

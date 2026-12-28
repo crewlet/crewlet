@@ -92,6 +92,12 @@ func claudeHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io
 	if err = s.read(); err != nil {
 		logger.Printf("claude-hook: the run's stream could not be read: %v", err)
 	}
+	defer ask.leaves(ctx, f, func() hookLook {
+		return func(context.Context) ([]heldWork, error) {
+			read := s.read()
+			return s.work(in.Tasks), read
+		}
+	})
 	last, _, _, _, _ := lastTries(f.tries)
 	// NOTHING RUNS AND NOTHING WAS EVER HELD: an ordinary run's end waits for no
 	// hook and asks nobody. One held before asks again, as the engine may have an

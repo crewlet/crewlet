@@ -31,8 +31,9 @@ type hermesState struct {
 
 // hermesWork is one shell as Hermes's registry names it.
 type hermesWork struct {
-	ID      string `json:"id"`
-	Command string `json:"command"`
+	ID         string   `json:"id"`
+	Command    string   `json:"command"`
+	TurnOpened openedMS `json:"turn_opened_ms"`
 }
 
 // hermesStateLock names the file the plugin locks beside its state.
@@ -131,7 +132,7 @@ func watchHermes(ctx context.Context, f flags, src *holdSource, pace pacing) {
 func (s hermesState) report(f flags) *holdReport {
 	r := &holdReport{Work: []heldWork{}, Said: f.said, Working: s.Running}
 	for _, w := range s.Work {
-		r.Work = append(r.Work, heldWork{ID: w.ID, Kind: "shell", Name: holdName(w.Command)})
+		r.Work = append(r.Work, heldWork{ID: w.ID, Kind: "shell", Name: holdName(w.Command), TurnOpened: w.TurnOpened})
 	}
 	if !s.Running {
 		r.Untold = s.Ended

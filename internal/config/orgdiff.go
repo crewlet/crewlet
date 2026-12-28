@@ -527,7 +527,7 @@ func settingsChanged(before, after *Company) []string {
 // other string carrying a `${VAR}`.
 //
 // Whole value, because a key is a capability: an `mcp_env` block's keys overlay
-// its server's values for the seat's child, so `{github: {TOKEN: ""}}` changes
+// its server's values for the seat's child, so `{linear: {TOKEN: ""}}` changes
 // the identity the child acts with though it holds no string a walk would find.
 //
 // EMPTYING ONE IS STILL A CHANGE: the side that held a value lists its path,

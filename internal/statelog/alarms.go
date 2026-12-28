@@ -176,6 +176,11 @@ const (
 	// it up over days whose caps the gap no longer touches.
 	SpendUnreadWindow = 24 * time.Hour
 
+	// FleetSettingAlarmAfter is how long no more streams may come to have what the fleet is to have before a
+	// person is told. HALF AN HOUR: a copy of a full log of 100 GB takes a quarter of an hour on a gigabit link,
+	// and a server that restarts is back long before.
+	FleetSettingAlarmAfter = 30 * time.Minute
+
 	// PoolWaitAlarm is how long a caller may queue for a database connection
 	// before the pool is the problem: already half a dashboard query's budget.
 	PoolWaitAlarm = 100 * time.Millisecond
@@ -374,6 +379,11 @@ const (
 	// KindSpendUnread is the node's event log's: a launch whose spend Crewlet
 	// could not read whole, counted short against its seat's cap.
 	KindSpendUnread Kind = "spend_unread"
+	// KindFleetSettingWaits is the fleet's, on the node that brings its settings about: one that some streams
+	// don't come to have. KindFleetSettingNotSet is the node's: its file asks for one that nobody set for the
+	// fleet, and that the streams don't have.
+	KindFleetSettingWaits  Kind = "fleet_setting_waits"
+	KindFleetSettingNotSet Kind = "fleet_setting_not_set"
 
 	// Gitlet's: a Gitlet node's own work, beside the logs', and the
 	// committer's on the data node that decides a repository's pushes.
@@ -702,6 +712,11 @@ type Reading struct {
 	// the median, leaving the member's half to the data nodes.
 	ClockSkewApart bool
 
+	// FleetSettingsWaiting is the settings of the whole fleet that some streams don't have yet, on the node that
+	// brings them about, and FleetSettingsNotSet those that this node's own file asks for in vain.
+	FleetSettingsWaiting []FleetSettingWaits
+	FleetSettingsNotSet  []FleetSettingNotSet
+
 	// ShortCopies is how many streams this node's embedded broker holds fewer
 	// messages of than another member, as internal/shortcopy judged it;
 	// ShortCopyStream the one missing the most, ShortCopyMissing how many,
@@ -983,6 +998,23 @@ type FeedDeadLetter struct {
 	// ExpiresIn is how long until retention (`stream.event_retention_hours`)
 	// lets it go, its wake with it: zero or less once due.
 	ExpiresIn time.Duration
+}
+
+// FleetSettingWaits is a setting of the whole fleet that not every stream has yet: Want is what it asks for in a
+// sentence's words, For how long no more streams have come to have it, and Waits why, where that is known.
+type FleetSettingWaits struct {
+	Path, Want    string
+	Streams, Done int
+	For           time.Duration
+	Waits         string
+}
+
+// FleetSettingNotSet is one that a node's own file gives, nobody has set for the fleet, and the streams don't have:
+// With of its Streams have Has. Set is how `crewlet fleet set` takes what the file gives.
+type FleetSettingNotSet struct {
+	Path, File, Has string
+	With, Streams   int
+	Set             string
 }
 
 // FeedOutage is one change feed that holds no consumer.
@@ -1474,7 +1506,7 @@ var table = []rule{
 			holds := time.Duration(float64(r.LogMaxBytes) / rate * float64(24*time.Hour))
 			return fmt.Sprintf("at the %s a day this log took in over the last "+
 				"day, its %s ceiling holds %s of records, and the trim keeps %s",
-				bytesHuman(int64(*r.LogBytesPerDay)), bytesHuman(int64(r.LogMaxBytes)),
+				BytesSaid(int64(*r.LogBytesPerDay)), BytesSaid(int64(r.LogMaxBytes)),
 				spoken(holds), spoken(r.ReplayWindow)), true
 		},
 		remedy: "Raise the log's ceiling with `crewlet retention set-capacity` " +
@@ -1910,10 +1942,10 @@ var table = []rule{
 			"and could fill the disk. " +
 			"Make room on the disk.",
 		fires: func(r Reading) (string, bool) {
-			detail := fmt.Sprintf("the write-ahead log is %s", bytesHuman(r.WALBytes))
+			detail := fmt.Sprintf("the write-ahead log is %s", BytesSaid(r.WALBytes))
 			if r.WALFile != "" {
 				detail = fmt.Sprintf("the write-ahead log beside %s is %s", r.WALFile,
-					bytesHuman(r.WALBytes))
+					BytesSaid(r.WALBytes))
 			}
 			if r.WALCopy != "" {
 				detail += fmt.Sprintf(", held there for %s by a copy to %s, which "+
@@ -2005,7 +2037,7 @@ var table = []rule{
 			"Raise its size, or move the files to a larger store.",
 		fires: func(r Reading) (string, bool) {
 			return fmt.Sprintf("the nats object bucket holds %s of its %s reservation",
-					bytesHuman(r.ObjectsBucketBytes), bytesHuman(r.ObjectsBucketMaxBytes)),
+					BytesSaid(r.ObjectsBucketBytes), BytesSaid(r.ObjectsBucketMaxBytes)),
 				r.ObjectsBucketMaxBytes > 0 && float64(r.ObjectsBucketMaxBytes-r.ObjectsBucketBytes) <
 					ObjectsHeadroomAlarmFraction*float64(r.ObjectsBucketMaxBytes)
 		},
@@ -2027,8 +2059,8 @@ var table = []rule{
 		fires: func(r Reading) (string, bool) {
 			used := EmailSpaceAlarmFraction * float64(r.EmailSpaceMaxBytes)
 			detail := fmt.Sprintf("the files of agents' emails take %s of the %s they may, and those of new "+
-				"writers %s of their half; the largest takes %s", bytesHuman(r.EmailSpaceBytes),
-				bytesHuman(r.EmailSpaceMaxBytes), bytesHuman(r.EmailSpaceNewBytes), bytesHuman(r.EmailSpaceLargestBytes))
+				"writers %s of their half; the largest takes %s", BytesSaid(r.EmailSpaceBytes),
+				BytesSaid(r.EmailSpaceMaxBytes), BytesSaid(r.EmailSpaceNewBytes), BytesSaid(r.EmailSpaceLargestBytes))
 			if r.EmailSpaceLargestOf != "" {
 				detail += " and is an email of " + r.EmailSpaceLargestOf
 			}
@@ -2065,8 +2097,8 @@ var table = []rule{
 			}
 			return fmt.Sprintf("%d job(s)' harness memory waits to be applied, the oldest for %s: %s of the "+
 					"company's %s, and seat %s uses %.0f%% of its own bound%s",
-					r.HarnessMemoryWaits, spoken(r.HarnessMemoryOldest), bytesHuman(r.HarnessMemoryBytes),
-					bytesHuman(r.HarnessMemoryMaxBytes), r.HarnessMemorySeat, 100*r.HarnessMemorySeatUsed, missing),
+					r.HarnessMemoryWaits, spoken(r.HarnessMemoryOldest), BytesSaid(r.HarnessMemoryBytes),
+					BytesSaid(r.HarnessMemoryMaxBytes), r.HarnessMemorySeat, 100*r.HarnessMemorySeatUsed, missing),
 				r.HarnessMemoryOldest >= HarnessMemoryAlarmAge ||
 					r.HarnessMemorySeatUsed >= HarnessMemoryAlarmFraction || r.HarnessMemoryMaxBytes > 0 &&
 					float64(r.HarnessMemoryBytes) >= HarnessMemoryAlarmFraction*float64(r.HarnessMemoryMaxBytes)
@@ -2095,12 +2127,12 @@ var table = []rule{
 				return fmt.Sprintf("store.objects.nats_max_bytes asks for %s, and for %s this node has "+
 						"not been able to ask the broker for it, so the nats object bucket keeps the "+
 						"reservation it has: %s. The node goes on asking by itself",
-						bytesHuman(r.ObjectsBucketWanted), spoken(r.ObjectsBucketUnaskedFor), r.ObjectsBucketWhy),
+						BytesSaid(r.ObjectsBucketWanted), spoken(r.ObjectsBucketUnaskedFor), r.ObjectsBucketWhy),
 					r.ObjectsBucketUnaskedFor >= ObjectsRaiseGrace
 			}
 			return fmt.Sprintf("store.objects.nats_max_bytes asks for %s and the nats object "+
-					"bucket keeps its %s reservation: %s", bytesHuman(r.ObjectsBucketWanted),
-					bytesHuman(r.ObjectsBucketKept), r.ObjectsBucketWhy),
+					"bucket keeps its %s reservation: %s", BytesSaid(r.ObjectsBucketWanted),
+					BytesSaid(r.ObjectsBucketKept), r.ObjectsBucketWhy),
 				r.ObjectsBucketWanted > 0
 		},
 		remedy: "Where the detail says the node has not been able to ask, it goes on asking by " +
@@ -2305,8 +2337,8 @@ var table = []rule{
 		fires: func(r Reading) (string, bool) {
 			return fmt.Sprintf("%s resumes a session at up to %s of memory, past the %s this node has for "+
 					"its boxes' runs: a session of more than %s of text starts fresh, and %s more resumes "+
-					"every one", r.BoxLineHarness, bytesHuman(r.BoxLineMost), bytesHuman(r.BoxLine),
-					bytesHuman(r.BoxLineResumes), bytesHuman(r.BoxLineMost-r.BoxLine)),
+					"every one", r.BoxLineHarness, BytesSaid(r.BoxLineMost), BytesSaid(r.BoxLine),
+					BytesSaid(r.BoxLineResumes), BytesSaid(r.BoxLineMost-r.BoxLine)),
 				r.BoxLineHarness != "" && r.BoxLineMost > r.BoxLine
 		},
 		remedy: "A run starts only where the node has the memory it may need, and one whose session would " +
@@ -2499,8 +2531,8 @@ var table = []rule{
 			"server set aside. Give it more, or lower the caps.",
 		fires: func(r Reading) (string, bool) {
 			return fmt.Sprintf("the counts of %d capped run(s) hold %s, past the %s budget of this node's "+
-					"readings of its runs", r.ReadingCounts, bytesHuman(r.ReadingCountsHeld),
-					bytesHuman(r.ReadingBudget)),
+					"readings of its runs", r.ReadingCounts, BytesSaid(r.ReadingCountsHeld),
+					BytesSaid(r.ReadingBudget)),
 				r.ReadingBudget > 0 && r.ReadingCountsHeld > r.ReadingBudget
 		},
 		remedy: "A capped run's count is never let go while it runs: past the budget, the node " +
@@ -2511,6 +2543,52 @@ var table = []rule{
 			"providers.sandbox.default_max_turns). Each crossing is counted on " +
 			"crewlet.executor.readings.counts_over_budget and logged as " +
 			"sandbox_reading_counts_over_budget. See docs/concepts/code-sandbox.md, What ends a run.",
+	},
+	{
+		// Local: the node that brings the settings about is the only one that knows, whatever its roles are.
+		kind:  KindFleetSettingWaits,
+		local: true,
+		title: "A setting isn't in force on all servers",
+		person: "A setting that all servers share isn't in force everywhere yet, usually because a server is " +
+			"away or full. The company works on.",
+		fires: func(r Reading) (string, bool) {
+			var said []string
+			for _, s := range r.FleetSettingsWaiting {
+				if s.For >= FleetSettingAlarmAfter {
+					said = append(said, fmt.Sprintf("%d of %d streams have the %s that %s asks for, and no more of "+
+						"them for %s%s", s.Done, s.Streams, s.Want, s.Path, spoken(s.For), prefixed(": ", s.Waits)))
+				}
+			}
+			return strings.Join(said, "; "), len(said) > 0
+		},
+		remedy: "Crewlet goes on trying by itself, and the streams work with what they have. Where the alarm names " +
+			"a server that is away, start it, or take it out of the fleet for good. Where it names one that has too " +
+			"little room, give the volume under that server's stream.store_dir more, or raise its " +
+			"stream.store_max_bytes. To take the change back, set what the streams had before, " +
+			"such as `crewlet fleet set stream.replicas=1`. `crewlet fleet settings` shows how far each setting " +
+			"has come. See docs/guides/node-settings.md, Settings of the whole fleet.",
+	},
+	{
+		// Local: it is the node's own file. KNOWN: one command ends it, and only a person can say that it is to.
+		kind:  KindFleetSettingNotSet,
+		local: true,
+		known: true,
+		title: "A server's file sets what all servers share",
+		person: "A server's settings file asks for something that all servers share, so it does nothing. Set it " +
+			"for all of them, or take it out.",
+		fires: func(r Reading) (string, bool) {
+			said := make([]string, len(r.FleetSettingsNotSet))
+			for i, s := range r.FleetSettingsNotSet {
+				said[i] = fmt.Sprintf("this node's settings file asks for %s with %s, and %d of the fleet's %d "+
+					"streams have %s: `crewlet fleet set %s` sets it for all of them", s.File, s.Path, s.With,
+					s.Streams, s.Has, s.Set)
+			}
+			return strings.Join(said, "; "), len(said) > 0
+		},
+		remedy: "What a node's file gives here is what a stream is made with, and counts for none that is there. " +
+			"Run the command that the alarm names, and the fleet brings every stream to it while the company " +
+			"works; or take the setting out of the file, where the streams are to stay as they are. See " +
+			"docs/guides/node-settings.md, Settings of the whole fleet.",
 	},
 	{
 		// The threshold is the node's own budget, measured: the number that
@@ -2526,7 +2604,7 @@ var table = []rule{
 			return fmt.Sprintf("%d repository(ies) on this node are served without a bitmap: "+
 					"the largest's needs about %s, and the node can give its background "+
 					"work %s", r.CodeMaintenanceRefused,
-					bytesHuman(r.CodeMaintenanceLargest), bytesHuman(r.CodeMaintenanceBudget)),
+					BytesSaid(r.CodeMaintenanceLargest), BytesSaid(r.CodeMaintenanceBudget)),
 				r.CodeMaintenanceLargest > r.CodeMaintenanceBudget
 		},
 		remedy: "Each repository is still served and still indexed: the cache " +
@@ -3295,7 +3373,7 @@ func spokenSpan(d time.Duration) string {
 func roomLacked(memory, cpu int64) string {
 	var lacks []words.Said
 	if memory > 0 {
-		lacks = append(lacks, words.Said(bytesHuman(memory)+" of memory"))
+		lacks = append(lacks, words.Said(BytesSaid(memory)+" of memory"))
 	}
 	if cpu > 0 {
 		unit := " cores"
@@ -3455,14 +3533,14 @@ func volumeLow(factor float64) func(Reading) (string, bool) {
 		}
 		detail := fmt.Sprintf("%s free on the volume holding %s against %s of store "+
 			"there, and the next restore, vacuum or snapshot needs room for a "+
-			"second copy", bytesHuman(r.FreeBytes), r.StoreVolume,
-			bytesHuman(r.StoreBytes))
+			"second copy", BytesSaid(r.FreeBytes), r.StoreVolume,
+			BytesSaid(r.StoreBytes))
 		if r.CopyHeldBytes > 0 {
 			detail += fmt.Sprintf(" and for the %s of write-ahead log a copy holds "+
-				"back there while it runs", bytesHuman(r.CopyHeldBytes))
+				"back there while it runs", BytesSaid(r.CopyHeldBytes))
 		}
 		clears := VolumeClearFactor*float64(r.StoreBytes) + float64(r.CopyHeldBytes)
-		detail += fmt.Sprintf("; the alarm clears once %s is free", bytesHuman(int64(math.Ceil(clears))))
+		detail += fmt.Sprintf("; the alarm clears once %s is free", BytesSaid(int64(math.Ceil(clears))))
 		return detail, r.StoreBytes > 0 && float64(r.FreeBytes) <
 			factor*float64(r.StoreBytes)+float64(r.CopyHeldBytes)
 	}
@@ -3846,8 +3924,8 @@ func fleetClock(nodes int, apart bool) string {
 	return fmt.Sprintf("the fleet's clock (the median of %d data nodes')", nodes)
 }
 
-// bytesHuman is a size in the units an operator's disk is sold in.
-func bytesHuman(n int64) string {
+// BytesSaid is a size in the units an operator's disk is sold in.
+func BytesSaid(n int64) string {
 	const unit = 1024
 	if n < unit {
 		return fmt.Sprintf("%d B", n)

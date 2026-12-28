@@ -452,7 +452,7 @@ func Observe(state State, kind Kind, findings []Finding, err error, now time.Tim
 // whether a tick or a button wrote it.
 //
 // IT CLEARS THE LAST RECONCILE'S FINDINGS: they describe a world being taken
-// apart (a stale "re-enable it at GitHub" under Disconnecting says the
+// apart (a stale "re-enable it at Slack" under Disconnecting says the
 // operator has work to do). [ObserveTeardown] erases them on later passes, and
 // nothing unsets Disconnecting, so they never matter again. NextAttemptAt is
 // zeroed (DUE NOW) so the disconnect skips a reconciled row's backoff. BY is

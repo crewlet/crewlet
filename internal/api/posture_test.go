@@ -326,6 +326,9 @@ func TestThePostureMatrix(t *testing.T) {
 			[len(shapes)]int{unath, unath, forbd, forbd, forbd, ok, forbd, ok, unath, forbd, forbd, ok, unath, forbd, ok}},
 		{"a node's own settings", "GET", "/fleet/settings/node-a", "",
 			[len(shapes)]int{unath, unath, forbd, forbd, forbd, ok, forbd, ok, unath, forbd, forbd, ok, unath, forbd, ok}},
+		// ADMITTED AS A 400: a word for a check that means none.
+		{"changing what the whole fleet has one value of", "PATCH", "/fleet/settings?dry_run=yes", "",
+			[len(shapes)]int{unath, unath, forbd, forbd, forbd, bad, forbd, bad, unath, forbd, forbd, bad, unath, forbd, stepUp}},
 
 		// --- the company's credentials: admin ------------------------ //
 		{"which credentials the company holds", "GET", "/secrets", "",

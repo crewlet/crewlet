@@ -30,7 +30,7 @@ import {
   confluenceAnswer,
   pagerAnswer,
   depotAnswer,
-  githubAnswer,
+  harborAnswer,
   hubAnswer,
   jiraAnswer,
   offLane,
@@ -151,31 +151,31 @@ describe("the Agents tab's draft, as Ask Crewlet reads it", () => {
     expect(spec.scope).toBe("Agents' access on Pager (not saved)");
   });
 
-  // A PERMISSION IN GITHUB'S WORDS, a scope as the vendor names its entries,
+  // A PERMISSION IN THE VENDOR'S WORDS, a scope as the vendor names its entries,
   // and a set of levels as its picker's names. Mutation: send a permission's
   // key ("read"), or a set's ids, and the field reads as no control does.
   test("reads permissions, a scope and a set of levels as their controls show them", () => {
-    const github = draftSnapshot(tab(githubAnswer()).spec).fields;
-    expect(github.map((f) => [f.path, f.value])).toEqual([
-      ["agent_1.github.enabled", "On"],
-      ["agent_1.github.permission.contents", "Read-only"],
-      ["agent_1.github.permission.issues", "Read and write"],
-      ["agent_1.github.permission.pull_requests", "Read and write"],
-      ["agent_1.github.permission.checks", "Read-only"],
-      ["agent_1.github.permission.actions", "Read-only"],
-      ["agent_1.github.permission.deployments", "Read-only"],
-      ["agent_1.github.permission.workflows", "No access"],
-      ["agent_1.github.scope", "acme/backend"],
+    const harbor = draftSnapshot(tab(harborAnswer()).spec).fields;
+    expect(harbor.map((f) => [f.path, f.value])).toEqual([
+      ["agent_1.harbor.enabled", "On"],
+      ["agent_1.harbor.permission.contents", "Read-only"],
+      ["agent_1.harbor.permission.issues", "Read and write"],
+      ["agent_1.harbor.permission.pull_requests", "Read and write"],
+      ["agent_1.harbor.permission.checks", "Read-only"],
+      ["agent_1.harbor.permission.actions", "Read-only"],
+      ["agent_1.harbor.permission.deployments", "Read-only"],
+      ["agent_1.harbor.permission.workflows", "No access"],
+      ["agent_1.harbor.scope", "acme/backend"],
     ]);
-    expect(github.find((f) => f.path.endsWith(".workflows"))).toMatchObject({
+    expect(harbor.find((f) => f.path.endsWith(".workflows"))).toMatchObject({
       label: "QA's Workflows permission (@qa)",
       hint: "No access or Read and write",
     });
-    expect(github.find((f) => f.path.endsWith(".contents"))?.hint).toBe(
+    expect(harbor.find((f) => f.path.endsWith(".contents"))?.hint).toBe(
       "No access, Read-only or Read and write",
     );
-    expect(github.at(-1)).toMatchObject({
-      label: "QA's GitHub repositories (@qa)",
+    expect(harbor.at(-1)).toMatchObject({
+      label: "QA's Harbor repositories (@qa)",
       kind: "list",
       hint: "Repositories by name, any of: acme/backend, acme/frontend, acme/mobile-app. None is All installed repositories.",
     });
@@ -340,12 +340,12 @@ describe("a change Ask Crewlet proposes to the Agents tab", () => {
   // Mutation: keep the dialog's own merge out of the write, and setting one
   // permission drops the agent's others.
   test("sets a permission as the permissions dialog does", () => {
-    const answer = githubAnswer();
-    const qa = at(answer, "qa", "github");
-    expect(proposed(answer, { "agent_1.github.permission.workflows": "Read and write" })).toEqual(
+    const answer = harborAnswer();
+    const qa = at(answer, "qa", "harbor");
+    expect(proposed(answer, { "agent_1.harbor.permission.workflows": "Read and write" })).toEqual(
       withPermission({}, qa.seat, qa.lane, "workflows", "write"),
     );
-    expect(proposed(answer, { "agent_1.github.permission.contents": "No access" })).toEqual(
+    expect(proposed(answer, { "agent_1.harbor.permission.contents": "No access" })).toEqual(
       withPermission({}, qa.seat, qa.lane, "contents", "none"),
     );
   });
@@ -362,9 +362,9 @@ describe("a change Ask Crewlet proposes to the Agents tab", () => {
   // store the name a proposal gave, and a module's projects are stored as
   // names it cannot reach.
   test("chooses a scope as the scope dialog does", () => {
-    const github = githubAnswer();
-    const qa = at(github, "qa", "github");
-    expect(proposed(github, { "agent_1.github.scope": ["acme/backend", "acme/frontend"] })).toEqual(
+    const harbor = harborAnswer();
+    const qa = at(harbor, "qa", "harbor");
+    expect(proposed(harbor, { "agent_1.harbor.scope": ["acme/backend", "acme/frontend"] })).toEqual(
       withScope({}, qa.seat, qa.lane, ["acme/backend", "acme/frontend"]),
     );
     const cloud = cloudAnswer();
@@ -420,13 +420,13 @@ describe("a change Ask Crewlet proposes to the Agents tab", () => {
     expect(proposed(pagerAnswer(), { "agent_3.pager.level": "Owner" })).toBe(
       "Pager offers SRE no level called “Owner”. It offers Read Only, Standard, Admin or SRE Responder (custom).",
     );
-    expect(proposed(githubAnswer(), { "agent_1.github.permission.workflows": "Read-only" })).toBe(
+    expect(proposed(harborAnswer(), { "agent_1.harbor.permission.workflows": "Read-only" })).toBe(
       "QA's Workflows permission is No access or Read and write.",
     );
     expect(
-      proposed(githubAnswer(), { "agent_1.github.scope": ["acme/backend", "acme/secret"] }),
+      proposed(harborAnswer(), { "agent_1.harbor.scope": ["acme/backend", "acme/secret"] }),
     ).toBe(
-      "GitHub's connection reaches no repository called “acme/secret”. It reaches: acme/backend, acme/frontend, acme/mobile-app.",
+      "Harbor's connection reaches no repository called “acme/secret”. It reaches: acme/backend, acme/frontend, acme/mobile-app.",
     );
     expect(proposed(pagerAnswer(), { "agent_2.pager.level": "Admin" })).toBe(
       "QA is off on Pager, and its access is chosen once it is on. Turn it on in the same change.",
@@ -481,7 +481,7 @@ describe("a change Ask Crewlet proposes to the Agents tab", () => {
       })),
     });
     const pager = stretched(pagerAnswer());
-    const github = stretched(githubAnswer());
+    const harbor = stretched(harborAnswer());
     const confluence = stretched(confluenceAnswer());
     const typed = `Owner ${long}`;
     const cases: [string, AccessAnswer, Record<string, unknown>, RegExp][] = [
@@ -517,21 +517,21 @@ describe("a change Ask Crewlet proposes to the Agents tab", () => {
         /”\. It offers .+ and \d+ more\.$/,
       ],
       [
-        "a GitHub permission's word",
-        github,
-        { "agent_1.github.permission.workflows": typed },
+        "a Harbor permission's word",
+        harbor,
+        { "agent_1.harbor.permission.workflows": typed },
         /permission is No access or Read and write\.$/,
       ],
       [
         "a scope entry the connection does not reach",
-        github,
-        { "agent_1.github.scope": [typed] },
+        harbor,
+        { "agent_1.harbor.scope": [typed] },
         /”\. It reaches: .+ and \d+ more\.$/,
       ],
       [
         "a scope entry two share",
-        twins(githubAnswer()),
-        { "agent_1.github.scope": [`acme/${long}`] },
+        twins(harborAnswer()),
+        { "agent_1.harbor.scope": [`acme/${long}`] },
         /on the tab\.$/,
       ],
       [

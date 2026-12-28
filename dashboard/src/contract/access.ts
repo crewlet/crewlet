@@ -10,12 +10,12 @@
  *
  * IN THE VENDOR'S OWN TERMS. A level is the identifier the vendor's API takes
  * (a Jira project role id; a Confluence space role id, or
- * sorted "<op>:<target>" permissions; AWS's `read`, `operate` or `administer`, Crewlet's own
+ * sorted "<op>:<target>" permissions; Google Analytics' `read`, `operate` or `administer`, Crewlet's own
  * customer managed policies; Google Cloud's `viewer`, `operator` or
  * `administer`, Crewlet's own sets of Google's predefined roles) and is drawn
  * under the vendor's exact name, which `options` carries. Jira's and
  * Confluence's lists are read live from the vendor, so no list of them lives
- * here. GitHub has no levels; a seat holds GitHub App permissions.
+ * here. A lane with no levels has permissions, one at a time.
  */
 
 import type { GrowthBilledAccount } from "./growth.ts";
@@ -143,9 +143,9 @@ export interface AccessGrantRequest {
 interface AccessPermission {
   key: string;
   name: string;
-  /** The vendor gives it as Read and write or not at all (GitHub's Workflows). */
+  /** The vendor gives it as Read and write or not at all (a code host's workflow files). */
   write_only?: boolean;
-  /** Read and write on it is an administration grant (GitHub's Contents, Workflows). */
+  /** Read and write on it is an administration grant (a code host's repository contents). */
   administers_on_write?: boolean;
   /** Why no agent can be given it yet, and what opens it; absent where one can. */
   unavailable?: string;
@@ -417,7 +417,7 @@ export type AccessLaneStatus =
 
 /**
  * One variable Crewlet sets in a seat's executor box: one of the seat's own
- * credentials, by its sealed or issued name (`${GITHUB_APP_TOKEN_QA}`), or a
+ * credentials, by its sealed or issued name (`${ROBOTS_TOKEN_QA}`), or a
  * non-secret setting.
  */
 interface AccessBoxLine {

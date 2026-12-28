@@ -435,7 +435,7 @@ func TestTheProvenanceOfAWriteIsRecorded(t *testing.T) {
 	cfg := bootstrapWithKeyring(t, "k1")
 	t.Setenv("CREWLET_OPERATOR", "sam")
 	if _, _, err := secretsCmd(t, cfg, "set", "TOKEN",
-		"-value", "v", "-source", "github-provision"); err == nil ||
+		"-value", "v", "-source", "jira-provision"); err == nil ||
 		!strings.Contains(err.Error(), "-source") {
 		t.Fatalf("set -source answered %v, want the flag refused as one the "+
 			"command does not take", err)
@@ -557,7 +557,7 @@ func TestARoutedStoreThatCannotReachTheNodeSaysBothWhy(t *testing.T) {
 			wantStop: true, alsoWant: []string{"reaches the fleet's store itself",
 				"member of a cluster"}},
 		{run: storeRun{command: "crewlet secrets unset", offline: true}, wantStop: true},
-		{run: storeRun{command: "crewlet github provision", reveals: true}},
+		{run: storeRun{command: "crewlet jira provision", reveals: true}},
 		{run: storeRun{command: "crewlet llm login", reveals: true}},
 	} {
 		t.Run(tc.run.command, func(t *testing.T) {
@@ -609,7 +609,7 @@ func TestARunThatRevealsAsksForATierAToken(t *testing.T) {
 	locked := fmt.Errorf("%w: held by pid 41", store.ErrLocked)
 
 	_, err := secretsThroughTheRunningNode(noEnviron, boot, "crewlet.yaml",
-		storeRun{command: "crewlet github provision", reveals: true}, locked)
+		storeRun{command: "crewlet jira provision", reveals: true}, locked)
 	if err == nil {
 		t.Fatal("a run with no bearer was routed through the node")
 	}

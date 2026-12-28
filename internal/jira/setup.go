@@ -16,7 +16,7 @@ import (
 // leaves an operator guessing. So the URL is required and the cloud id is the
 // alternative beside it, as the config's own refusal reads.
 //
-// The org account is REQUIRED here where GitHub's is optional: without a
+// The org account is REQUIRED: without a
 // credential the engine cannot resolve a seat's account id, and an issue
 // assigned to an agent reaches nobody.
 

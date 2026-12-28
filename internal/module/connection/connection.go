@@ -49,7 +49,10 @@ type Connection struct {
 	// is what connects an installed module nobody connected yet.
 	Made bool
 
-	answers map[string]any
+	// saved is what the document has for the company, and answers that with what its units
+	// name in each list that is left to them ([module.Setting.Units]).
+	saved, answers map[string]any
+	unitsName      func(module.Units) []string
 
 	// agents is worked out where it is first asked for: a connection is read
 	// per agent in places that want nothing of the others.
@@ -65,6 +68,7 @@ type part struct {
 	on      bool
 	answers map[string]any
 	want    seataccess.Desired
+	named   []string // its scope as the company wrote it, in that order, which want's is not
 }
 
 // Of is the company's connection of that name, or the one its installed module
@@ -109,7 +113,8 @@ func build(c *config.Company, name string, conn config.Connection, made bool) (*
 		}
 	}
 	return &Connection{
-		Name: name, Module: d, Ref: of, Package: pinned, Base: base, Made: made, answers: conn.Settings,
+		Name: name, Module: d, Ref: of, Package: pinned, Base: base, Made: made,
+		saved: conn.Settings, answers: d.Company.WithUnits(conn.Settings, c.UnitsName), unitsName: c.UnitsName,
 		agents: sync.OnceValue(func() map[string]part {
 			out := map[string]part{}
 			for role := range c.EachRole() {
@@ -117,7 +122,7 @@ func build(c *config.Company, name string, conn config.Connection, made bool) (*
 					own := role.Integrations.Connections[name]
 					want, _ := seataccess.DesiredOf(c, role, seataccess.Lane(name))
 					out[role.IdentityKey()] = part{
-						name: role.Name, on: config.SeatAccessOn(own.Enabled), answers: own.Settings, want: want,
+						name: role.Name, on: config.SeatAccessOn(own.Enabled), answers: own.Settings, want: want, named: own.Scope,
 					}
 				}
 			}
@@ -164,10 +169,16 @@ func (c *Connection) Stored(read Lookup) func(ctx context.Context, agent, place 
 	}
 }
 
+// partsWith reports that the vendor is told of an agent that leaves, with what is sealed for
+// that agent: its account is taken away, its credential ended or its webhook removed.
+func (c *Connection) partsWith() bool {
+	return c.Module.Makes() || c.Module.Revokes() || c.Module.Webhook.Registers(module.AddressAgent)
+}
+
 // stored is what [Connection.Stored] gives. An agent that left the company still has
-// what a program made for it, until that program has taken it away, and what the module
-// has to end. A credential the vendor issues is stored nowhere: whoever reads it here has
-// it from its issuer, all of it under the one name.
+// what is sealed for it until the vendor was told ([Connection.partsWith]). A credential the
+// vendor issues is stored nowhere: whoever reads it here has it from its issuer, all of it
+// under the one name.
 func (c *Connection) stored(read Lookup, agent, place string) (any, bool) {
 	half, name, _ := strings.Cut(place, ".")
 	answers := c.answers
@@ -177,7 +188,7 @@ func (c *Connection) stored(read Lookup, agent, place string) (any, bool) {
 	case "agent":
 		own, ok := c.agents()[agent]
 		switch {
-		case !ok && !c.Module.Makes() && !c.Module.Revokes():
+		case !ok && !c.partsWith():
 			return nil, false
 		case name == "handle":
 			return agent, true
@@ -191,8 +202,8 @@ func (c *Connection) stored(read Lookup, agent, place string) (any, bool) {
 		agent = ""
 	}
 	if c.Module.IsGiven(place) {
-		want := c.agents()[agent].want
-		return c.Module.Given(place, want.Permissions, want.Scope)
+		own := c.agents()[agent]
+		return c.Module.Given(place, own.want.Permissions, own.want.Scope, own.named)
 	}
 	setting, _ := c.Module.Find(place)
 	if setting == nil || setting.Kind == module.SettingSecret && agent != "" {

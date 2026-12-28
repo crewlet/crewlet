@@ -96,21 +96,9 @@ type Param struct {
 	// company configured (a self-hosted server); it fills an address's host
 	// and joins the vendor's hosts for that company.
 	Host bool
-	// HostSuffix, for a Host parameter, follows the value in the host it
-	// names ("us-east-1" opens "us-east-1.console.aws.amazon.com").
-	HostSuffix string
 	// Pair, where set, is the parameter this one's values stand beside,
 	// index for index: the value taken is the one beside Pair's chosen value.
 	Pair string
-	// Atlas, where set, reads the value from an atlas entry the engine holds:
-	// the entry's key is Atlas, the vendor's other values filled, then the
-	// value ("github.com/{org}/").
-	Atlas string
-	// AtlasKind is the kind of atlas entry the value is read from.
-	AtlasKind string
-	// AtlasOwner prefixes the value with the key's segment before it, so an
-	// entry under "github.com/{org}/" answers "acme/web".
-	AtlasOwner bool
 }
 
 // Vendor is one integration's roots, shortcuts, the hosts they open, and
@@ -137,7 +125,7 @@ type Vendor struct {
 	Deny []string
 	// Values are the company's values of each parameter, read from c, each
 	// passed through deref (a `${VAR}` resolved where the caller can). A nil
-	// c answers only the defaults, such as GitHub's own host.
+	// c answers only the defaults, such as a vendor's own host.
 	Values func(c *config.Company, deref func(string) string) Values
 }
 
@@ -456,8 +444,8 @@ func (v Vendor) hostsFor(values Values) []string {
 			continue
 		}
 		for _, h := range values[name] {
-			if g.check(h) == nil && !slices.Contains(out, h+g.HostSuffix) {
-				out = append(out, h+g.HostSuffix)
+			if g.check(h) == nil && !slices.Contains(out, h) {
+				out = append(out, h)
 			}
 		}
 	}
@@ -680,34 +668,5 @@ func merged(defaults, values Values) Values {
 }
 
 // Merged is defaults with the company's own values over them, as a home
-// that takes a default (GitHub's host) is built.
+// that takes a default (a vendor's own host) is built.
 func Merged(defaults, values Values) Values { return merged(defaults, values) }
-
-// AtlasValue is the value of param that the atlas entry keyed key holds: what
-// follows the param's prefix (the vendor's other values filled), as the entry
-// spells it; false where key is under no such prefix.
-func (v Vendor) AtlasValue(param string, values Values, key string) (string, bool) {
-	g := v.Params[param]
-	if g.Atlas == "" {
-		return "", false
-	}
-	ok := true
-	prefix := placeholder().ReplaceAllStringFunc(g.Atlas, func(m string) string {
-		name := m[1 : len(m)-1]
-		have := values[name]
-		if len(have) != 1 || v.Params[name].check(have[0]) != nil {
-			ok = false
-			return ""
-		}
-		return have[0]
-	})
-	if !ok || len(key) <= len(prefix) || !strings.EqualFold(key[:len(prefix)], prefix) {
-		return "", false
-	}
-	value := key[len(prefix):]
-	if g.AtlasOwner {
-		owner := strings.TrimSuffix(key[:len(prefix)], "/")
-		value = owner[strings.LastIndex(owner, "/")+1:] + "/" + value
-	}
-	return value, g.check(value) == nil
-}

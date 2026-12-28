@@ -63,7 +63,7 @@ type fakeForge struct {
 }
 
 func newForge(repos ...*forgeRepo) *fakeForge {
-	return &fakeForge{kind: integration.KindGitHub, repos: repos, whole: true, refuse: map[string]error{},
+	return &fakeForge{kind: "hub", repos: repos, whole: true, refuse: map[string]error{},
 		tooLarge: map[string]bool{}, lie: map[string]string{}}
 }
 
@@ -799,7 +799,7 @@ func TestTheTwoScansKeepTheirStandingsApart(t *testing.T) {
 	if got, err := gitletStore.Load(t.Context()); err != nil || len(got) != 1 {
 		t.Errorf("Gitlet's scan reads %d standings, %v, want its own", len(got), err)
 	}
-	if _, repos, err := forgeStore.Load(t.Context(), integration.KindGitHub); err != nil || len(repos) != 1 {
+	if _, repos, err := forgeStore.Load(t.Context(), "hub"); err != nil || len(repos) != 1 {
 		t.Errorf("the forges' reader reads %d standings, %v, want its own", len(repos), err)
 	}
 	if _, repos, _ := forgeStore.Load(t.Context(), integration.KindJira); len(repos) != 0 {

@@ -37,9 +37,12 @@ type heldReportBody struct {
 type holdRoute struct {
 	mu      sync.Mutex
 	reports []heldReportBody
-	got     chan heldReportBody
-	url     string
-	beat    string
+	// ages is how long ago the turn of each report's work opened, in milliseconds,
+	// by the work's id.
+	ages []map[string]int64
+	got  chan heldReportBody
+	url  string
+	beat string
 	// seen, where set before the run, is called with each report and its number,
 	// from 1, before it is answered.
 	seen func(n int, r heldReportBody)
@@ -52,7 +55,9 @@ func newHoldRoute(t *testing.T, answers ...string) *holdRoute {
 		var report heldReportBody
 		body, _ := io.ReadAll(r.Body)
 		_ = json.Unmarshal(body, &report)
+		ages := turnAges(body)
 		h.mu.Lock()
+		h.ages = append(h.ages, ages)
 		h.reports = append(h.reports, report)
 		answer := answers[min(len(h.reports), len(answers))-1]
 		beat, n := h.beat, len(h.reports)
@@ -69,6 +74,24 @@ func newHoldRoute(t *testing.T, answers ...string) *holdRoute {
 	t.Cleanup(srv.Close)
 	h.url = srv.URL + "/mcp/tok/hold"
 	return h
+}
+
+// turnAges is what a posted report says of the age of its work's turns.
+func turnAges(report []byte) map[string]int64 {
+	var in struct {
+		Work []struct {
+			ID  string `json:"id"`
+			Age *int64 `json:"turn_age_ms"`
+		} `json:"work"`
+	}
+	_ = json.Unmarshal(report, &in)
+	ages := map[string]int64{}
+	for _, w := range in.Work {
+		if w.Age != nil {
+			ages[w.ID] = *w.Age
+		}
+	}
+	return ages
 }
 
 func (h *holdRoute) all() []heldReportBody {

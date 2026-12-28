@@ -101,6 +101,7 @@ func museHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.W
 	case "Stop":
 		boundary = boundaryFinish
 		defer ask.rest(f)()
+		defer ask.leaves(ctx, f, func() hookLook { return newMuseWatch(f.pointer).look })
 	default:
 		return exitDone
 	}

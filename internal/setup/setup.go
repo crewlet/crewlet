@@ -59,7 +59,7 @@
 // # An outside step's output
 //
 // Some values are printed by a block a person runs at the vendor (Google
-// Cloud's provider, AWS's stack output), drawn from what is saved
+// Cloud's provider), drawn from what is saved
 // ([PublicView.DrawnFrom]) with a key the first save mints. Such a value
 // ([Requirement.PrintedBy]) is Required, so the setup stays unfinished until
 // it is pasted, and never holds a save of the answers before it: a form that
@@ -265,9 +265,9 @@ type Requirement struct {
 	// field holds one of those values, the form neither shows it nor waits
 	// for it. Nil is always asked.
 	//
-	// GitHub is why: under "every repository in the organization" an
-	// organization token is required, under "wherever an agent's app is
-	// installed" it is never used, so no [Required] alone is honest.
+	// A connected module's setting is why (its form's `only`): one that is
+	// required under one choice and never used under another, so no [Required]
+	// alone is honest.
 	AskedWhen *Gate `json:"asked_when,omitempty"`
 
 	// Required reports whether the integration can work without this, where

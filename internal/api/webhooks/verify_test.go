@@ -12,10 +12,10 @@ import (
 // delivery is accepted / refused", and a unit test of the HMAC would pass
 // happily while the handler read the wrong header.
 
-func TestGitHubSignatureShape(t *testing.T) {
+func TestTheAtlassianSignatureShape(t *testing.T) {
 	t.Parallel()
 	body := []byte(`{"action":"opened"}`)
-	digest := hexMAC("gh-secret", body)
+	digest := hexMAC("jira-secret", body)
 	cases := []struct {
 		name      string
 		signature string
@@ -37,9 +37,8 @@ func TestGitHubSignatureShape(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			e := newEdge(t)
-			res := e.post(t, "/webhooks/github", body, map[string]string{
-				"X-Hub-Signature-256": tc.signature,
-				"X-GitHub-Event":      "issues",
+			res := e.post(t, "/webhooks/jira", body, map[string]string{
+				"X-Hub-Signature": tc.signature,
 			})
 			if res.Code != tc.want {
 				t.Errorf("got %d, want %d", res.Code, tc.want)
@@ -55,9 +54,8 @@ func TestASignatureOverADifferentBodyIsRefused(t *testing.T) {
 	e := newEdge(t)
 	signed := []byte(`{"action":"opened"}`)
 	swapped := []byte(`{"action":"closed"}`)
-	res := e.post(t, "/webhooks/github", swapped, map[string]string{
-		"X-Hub-Signature-256": "sha256=" + hexMAC("gh-secret", signed),
-		"X-GitHub-Event":      "issues",
+	res := e.post(t, "/webhooks/jira", swapped, map[string]string{
+		"X-Hub-Signature": "sha256=" + hexMAC("jira-secret", signed),
 	})
 	if res.Code != http.StatusUnauthorized {
 		t.Fatalf("got %d, want 401", res.Code)
@@ -76,8 +74,8 @@ func TestAHeaderTheClientMadeUpCannotBecomeA500(t *testing.T) {
 		"sha256=" + strings.Repeat("0", 63), "sha256=" + strings.Repeat("0", 65),
 	} {
 		for _, route := range []struct{ path, header string }{
-			{"/webhooks/github", "X-Hub-Signature-256"},
 			{"/webhooks/jira", "X-Hub-Signature"},
+			{"/webhooks/confluence", "X-Hub-Signature"},
 		} {
 			res := e.post(t, route.path, body, map[string]string{route.header: signature})
 			if res.Code != http.StatusUnauthorized {
@@ -145,24 +143,9 @@ func TestJiraAndConfluenceAreOneScheme(t *testing.T) {
 	if got := e.post(t, "/webhooks/confluence", page, atlassianDelivery(page, "conf-secret")).Code; got != http.StatusOK {
 		t.Errorf("confluence got %d", got)
 	}
-	// Each has its OWN secret: one signed with the other's must not pass.
+	// Each has its OWN secret, or anyone holding one integration's credential
+	// could forge the other's deliveries.
 	if got := e.post(t, "/webhooks/confluence", page, atlassianDelivery(page, "jira-secret")).Code; got != http.StatusUnauthorized {
 		t.Errorf("a Jira-signed Confluence delivery got %d, want 401", got)
-	}
-}
-
-func TestEachRouteUsesItsOwnSecret(t *testing.T) {
-	t.Parallel()
-	// A single shared secret across the routes would mean anyone holding
-	// one integration's credential could forge every other integration's
-	// deliveries.
-	e := newEdge(t)
-	body := []byte(`{"action":"opened"}`)
-	res := e.post(t, "/webhooks/github", body, map[string]string{
-		"X-Hub-Signature-256": "sha256=" + hexMAC("jira-secret", body),
-		"X-GitHub-Event":      "issues",
-	})
-	if res.Code != http.StatusUnauthorized {
-		t.Fatalf("a GitHub delivery signed with Jira's secret got %d, want 401", res.Code)
 	}
 }

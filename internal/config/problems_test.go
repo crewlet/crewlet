@@ -158,10 +158,10 @@ func TestAnOrgRuleIsLocatedWhereItWasWritten(t *testing.T) {
 	}
 }
 
-// The seven rules that refuse a key on a human seat, by their messages: the org
+// The six rules that refuse a key on a human seat, by their messages: the org
 // model's, over every field a running seat alone reads, and the config
-// layer's six admission rules: over its code access tier and its own GitHub
-// App, which nothing running reads off a human seat, over the health grant,
+// layer's five admission rules: over its code access tier, which nothing running
+// reads off a human seat, over the health grant,
 // which the chart answers for an agent only, over its avatar, which the org
 // model carries no field for, over its email budget, since only an agent has an
 // address, and over an integration account the engine manages for a seat, which
@@ -169,7 +169,6 @@ func TestAnOrgRuleIsLocatedWhereItWasWritten(t *testing.T) {
 const (
 	agentOnlyOnHuman  = "agent-only field set on a human seat"
 	codeAccessOnHuman = "a human seat has no code access tier"
-	githubAppOnHuman  = "a human seat has no GitHub App"
 	healthOnHuman     = "a human seat carries no health grant"
 	avatarOnHuman     = "a human seat is drawn as the person it is"
 	emailsOnHuman     = "a human seat has no email budget"
@@ -178,8 +177,8 @@ const (
 )
 
 // humanSeatRules is every rule that refuses a key on a human seat: the org
-// model's, then the config layer's six.
-var humanSeatRules = []string{agentOnlyOnHuman, codeAccessOnHuman, githubAppOnHuman,
+// model's, then the config layer's five.
+var humanSeatRules = []string{agentOnlyOnHuman, codeAccessOnHuman,
 	healthOnHuman, avatarOnHuman, emailsOnHuman, seatAccessOnHumanSeat}
 
 // humanSeatKey is one key a seat is authored with, as a human seat would
@@ -221,11 +220,9 @@ var humanSeatKeys = []humanSeatKey{
 	{"mcp_limits", "{atlassian: {enabled: false}}", agentOnlyOnHuman},
 	{"behavioral_guidelines", "[Reply fast]", agentOnlyOnHuman},
 	{"code", "{access: review}", codeAccessOnHuman},
-	{"integrations.github", "{enabled: false}", githubAppOnHuman},
 	{"health_tools", "true", healthOnHuman},
 	{"integrations.jira", "{enabled: false}", seatAccessOnHumanSeat},
 	{"integrations.confluence", "{enabled: false}", seatAccessOnHumanSeat},
-	{"integrations.aws", "{enabled: false}", seatAccessOnHumanSeat},
 	{"integrations.google_cloud", "{enabled: false}", seatAccessOnHumanSeat},
 	{"integrations.ssh", "{enabled: false}", seatAccessOnHumanSeat},
 	{"integrations.meta_ads", "{enabled: false}", seatAccessOnHumanSeat},
@@ -346,10 +343,6 @@ func TestEveryAgentOnlyKeyIsRefusedOnAHumanSeatWhereItWasWritten(t *testing.T) {
 		want = []located{{"roles[0].code", "conflict", "sarah", ""}}
 		if got := locatedOf(problems, codeAccessOnHuman); !reflect.DeepEqual(got, want) {
 			t.Errorf("code access refusals = %+v, want %+v", got, want)
-		}
-		want = []located{{"roles[0].integrations.github", "conflict", "sarah", ""}}
-		if got := locatedOf(problems, githubAppOnHuman); !reflect.DeepEqual(got, want) {
-			t.Errorf("GitHub App refusals = %+v, want %+v", got, want)
 		}
 		want = []located{{"roles[0].health_tools", "conflict", "sarah", ""}}
 		if got := locatedOf(problems, healthOnHuman); !reflect.DeepEqual(got, want) {

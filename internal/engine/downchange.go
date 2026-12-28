@@ -49,7 +49,7 @@ func (n *DownNode) changeSettings(ctx context.Context, c SettingsChange, from st
 	if err != nil {
 		return none, err
 	}
-	judged, err := n.settings.judge(n.id, false, c)
+	judged, err := n.settings.judge(n.settingsReader(ctx), c)
 	if err != nil || len(judged.moves) == 0 {
 		return none, err
 	}

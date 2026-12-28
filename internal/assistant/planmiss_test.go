@@ -47,7 +47,7 @@ func goalRig(t *testing.T, rounds ...evals.Round) (requests []string, audit, str
 	return requests, string(raw), string(frames)
 }
 
-var home = map[string]any{"integration": "github", "root": "home"}
+var home = map[string]any{"integration": "google_cloud", "root": "home"}
 
 // A SINGLE STEP IS NEVER HANDED BACK FOR A PLAN: a link and the one thing to
 // do there, even walked ("then click Settings"), is an answer as it stands.
@@ -57,7 +57,7 @@ func TestASingleStepAnswerGetsNoPlanRound(t *testing.T) {
 	t.Parallel()
 	for _, answer := range []string{
 		"Add EXPERIMENT_FLAG with the value variant on the page the card opens.",
-		"Open the card's page, then click New repository variable and add EXPERIMENT_FLAG.",
+		"Open the card's page, then click New variable and add EXPERIMENT_FLAG.",
 	} {
 		requests, audit, _ := goalRig(t, evals.Call("c1", catalog.OpenOutsideTool, home), evals.Say(answer))
 		if len(requests) != 1 || strings.Contains(audit, "plan_missed") {
@@ -102,7 +102,7 @@ func TestAGoalLeftWithoutItsPlanGetsOneRound(t *testing.T) {
 func TestOneReviewRoundCarriesTheLinkAndThePlan(t *testing.T) {
 	t.Parallel()
 	requests, _, _ := goalRig(t, evals.Call("c1", catalog.OpenOutsideTool, home),
-		evals.Say("In GitHub open acme/web, then Settings, Secrets and variables, Actions. Then check the deploy log."),
+		evals.Say("In Google Cloud open acme-prod, then Cloud Run, Variables and secrets. Then check the deploy log."),
 		evals.Say("Noted."))
 	if len(requests) != 2 || !strings.Contains(requests[1], planWords) {
 		t.Fatalf("%d runs, want one correction round carrying the plan sentence", len(requests))

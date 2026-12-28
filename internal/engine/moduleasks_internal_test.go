@@ -192,10 +192,11 @@ func TestAProgramsPlanIsSentAsItWasAllowed(t *testing.T) {
 		t.Fatal(err)
 	}
 	log := &receivedAccess{}
-	filed := builtin.ModuleTools(moduleTools{e}, routedGrowthAudit(t, log), "desk", "", c.Module)
+	filed := builtin.ModuleTools(moduleTools{e}, routedGrowthAudit(t, log), nil, "desk", "", c.Module)
 	move := filed[slices.IndexFunc(filed, func(t *builtin.ModuleTool) bool { return t.RawName() == "move" })]
 	turn := &turnctx.Turn{RunID: "run-1", Seat: e.Company().Org.AgentSeatByHandle("ada"), Org: e.Company().Org}
-	args := map[string]any{"tickets": []any{"12"}, "reason": "Bonn has them."}
+	// One text for the list, as an agent may write it: the program reads a list each time.
+	args := map[string]any{"tickets": "12", "reason": "Bonn has them."}
 
 	asked, refusal := move.PrepareHold(t.Context(), turn, args)
 	if refusal != nil {
@@ -283,7 +284,7 @@ func TestWhatACallSpendsIsHeldToTheCompanysCaps(t *testing.T) {
 		t.Fatal(err)
 	}
 	log := &receivedAccess{}
-	filed := builtin.ModuleTools(moduleTools{e}, routedGrowthAudit(t, log), "desk", "", c.Module)
+	filed := builtin.ModuleTools(moduleTools{e}, routedGrowthAudit(t, log), nil, "desk", "", c.Module)
 	budget := filed[slices.IndexFunc(filed, func(t *builtin.ModuleTool) bool { return t.RawName() == "set_budget" })]
 	turn := &turnctx.Turn{RunID: "run-1", Seat: e.Company().Org.AgentSeatByHandle("ada"), Org: e.Company().Org}
 	args := map[string]any{"campaign": "12", "amount": "60.00", "reason": "It ran out at noon."}
@@ -355,7 +356,7 @@ func TestTheAccountsToCapComeWithTheOffer(t *testing.T) {
 	runs(t, e, settings, moduletest.Budgets())
 	offer := func(revision string) seataccess.Options {
 		t.Helper()
-		offers := e.seatOffers(t.Context(), "desk", e.Company().Config, e.Company().Org, revision, false)
+		offers := e.seatOffers(t.Context(), "desk", e.Company().Config, e.Company().Org, revision)
 		if len(offers) != 1 || offers[0].ReadAt.IsZero() {
 			t.Fatalf("the desk offers %+v", offers)
 		}

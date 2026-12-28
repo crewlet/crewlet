@@ -82,15 +82,12 @@ const (
 // what its absence reaches. A list missing here is a raise whatever changes in
 // it, and TestEveryListOfASeatBlockSaysWhatItsAbsenceReaches fails.
 var seatListAbsence = map[string]absence{
-	"github.permissions": reachesNothing,
-	"github.repos":       reachesEverything,
 	// Every project or space the company names, once a role is held there.
 	"jira.projects":     reachesEverything,
 	"confluence.spaces": reachesEverything,
 	// Product access only, the least the lane gives.
 	"confluence.operations": reachesNothing,
 
-	"aws.grants":            reachesNothing,
 	"google_cloud.projects": reachesNothing,
 	"google_cloud.grants":   reachesNothing,
 	"ssh.hosts":             reachesNothing,
@@ -362,8 +359,6 @@ func levelRaised(was, is *Role, lane string) bool {
 // them; nil for a lane whose levels the document knows no order for.
 func seatLevels(lane string) []string {
 	switch lane {
-	case "aws":
-		return AWSLevels()
 	case "google_cloud":
 		return GoogleCloudLevels()
 	case "ssh":

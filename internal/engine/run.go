@@ -32,7 +32,6 @@ import (
 	"github.com/crewlet/crewlet/internal/atlassian"
 	"github.com/crewlet/crewlet/internal/atlaswake"
 	"github.com/crewlet/crewlet/internal/auxspend"
-	awsint "github.com/crewlet/crewlet/internal/aws"
 	"github.com/crewlet/crewlet/internal/backup"
 	"github.com/crewlet/crewlet/internal/backupschedule"
 	"github.com/crewlet/crewlet/internal/browser/control"
@@ -48,7 +47,6 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	gitletcompact "github.com/crewlet/crewlet/internal/gitlet/compact"
 	gitlethome "github.com/crewlet/crewlet/internal/gitlet/home"
@@ -121,17 +119,6 @@ type Engine struct {
 	backends *Backends
 	node     *node.Node
 
-	// githubIssuer holds the installation tokens this process has issued its
-	// agents' GitHub Apps, one per installation and scope, in memory only.
-	// ONE for every reader of a seat's token, so an installation costs one
-	// mint an hour however many ask, and a refusal one request per wait of
-	// [Engine.seatRetryDelay]. See githubtoken.go.
-	githubIssuer github.Issuer
-
-	// awsIssuer holds the AWS sessions this process has issued its agents,
-	// each until it runs short ([awsSeatIssuer]).
-	awsIssuer awsint.Issuer
-
 	// googleIssuer holds the access tokens issued to agents' Google
 	// accounts, the cloud identity's and the growth identity's, one per
 	// account and scope set, in memory only. See googlecloudtoken.go and
@@ -185,11 +172,6 @@ type Engine struct {
 	// for a turn such a token woke, whose every call is bounded by the apps it
 	// holds HERE (turnRequesters.Credential, ADR-0109). Read once at boot.
 	tierATokens map[string][]iam.Grant
-
-	// companyManaged is whether only named systems write the company document
-	// (`api.auth.company_writers`), which decides who holds an agent's GitHub
-	// App ([config.Company.SeatCredentialMode]). Tier A, read once at boot.
-	companyManaged bool
 
 	// identity is the identity duties' loops, nil on a node arming none. See
 	// identityduties.go. Atomic: `/health` reads the roster from the socket's
@@ -1223,6 +1205,12 @@ type Engine struct {
 	// duty ([Engine.startMachineHistory]): nil on a node that may not.
 	machineHistory *machineHistory
 
+	// fleetSettings has the streams come to what the whole fleet is to have, where this node
+	// holds that duty ([Engine.startFleetSettings]), and fleetSettingsRaised is what the
+	// alarms go by of it, there from the start.
+	fleetSettings       *fleetSettingsDuty
+	fleetSettingsRaised fleetSettingsRaises
+
 	// boxMeter is the box meter's loop ([Engine.startBoxMeter]), nil until
 	// a node that runs the sandbox arms it.
 	boxMeter atomic.Pointer[boxMeter]
@@ -2148,7 +2136,6 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	if opts.Bootstrap.ServesAPI() {
 		e.adminPosture = opts.Bootstrap.API.Auth.Admin
 	}
-	e.companyManaged = opts.Bootstrap.API.Auth.CompanyManaged()
 	e.tierATokens = make(map[string][]iam.Grant, len(opts.Bootstrap.API.Auth.Tokens))
 	for _, token := range opts.Bootstrap.API.Auth.Tokens {
 		e.tierATokens[token.ID] = slices.Clone(token.Grants)
@@ -2173,12 +2160,10 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// engine's registries when a catalogue changes; before equip, which starts
 	// the company's shared servers on it.
 	e.mcp = mcp.NewBridge(nil, e.sharedSupervision())
-	// A mint GitHub refused is held on the restart schedule the seats' tool
+	// A token Google refused is held on the restart schedule the seats' tool
 	// servers retry that refusal on, before anything reads a seat's token:
-	// every reader of one installation meets the held refusal within the wait
-	// instead of asking GitHub again ([github.Issuer]). The same for every
-	// agent's Google tokens ([googleauth.SeatIssuer]).
-	e.githubIssuer.RetryWait = e.seatRetryDelay
+	// every reader of one account meets the held refusal within the wait
+	// instead of asking Google again ([googleauth.SeatIssuer]).
 	e.googleIssuer.RetryWait = e.seatRetryDelay
 
 	// The view of the fleet's data nodes, built before the router that asks it
@@ -2828,6 +2813,9 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	e.startNativeCollector(ctx)
 	// And the refill of a broker copy that lost messages, behind it too.
 	e.startCopyRefills(ctx)
+	// And what the whole fleet has one value of, which is written in the same
+	// streams' configuration as a capacity window writes.
+	e.startFleetSettings(ctx)
 	// A fleet singleton too: two nodes reconciling one third-party app at once
 	// can each create an identity for one seat, and no later pass can detect or
 	// repair that.
@@ -3580,6 +3568,7 @@ func (e *Engine) teardown(ctx context.Context) {
 	e.stopWatchDuty()
 	// Before the trim below, as the native half's duties are: it writes the Advisor's log.
 	e.stopMachineHistory()
+	e.stopFleetSettings()
 	// Gitlet's git surface with them, not with the publishers further down (the
 	// committer and the estate subject, which it still stops before): its git
 	// reads are answered for peers on this node's git lane until its cache

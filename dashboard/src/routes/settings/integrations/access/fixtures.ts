@@ -1,12 +1,11 @@
 /**
  * Per-seat access answers as the engine sends them, for the Agents tab's
  * suites: a made-up module's Pager (SRE an Admin, its tool live, the rest
- * off), Acme's GitHub (every agent on, with the app permissions its
- * old tier registered), its code host's module (Dev a Developer, its
- * projects unlisted), its robots module (SRE able to build, the rest off), its
- * cloud module (SRE operating the production project, PM off), its AWS (SRE's role on Operate,
- * the rest off) and its Google Cloud (SRE an Operator on production, the rest
- * off), built from the fields a case names.
+ * off), its Harbor module (QA on, with permissions and a scope), its code
+ * host's module (Dev a Developer, its projects unlisted), its robots module
+ * (SRE able to build, the rest off), its cloud module (SRE operating the
+ * production project, PM off) and its Google Cloud (SRE an Operator on
+ * production, the rest off), built from the fields a case names.
  *
  * Times are relative to the moment the fixture is built, so "1d ago" reads
  * the same on every run.
@@ -51,9 +50,9 @@ const PAGER_OPTIONS: AccessOptions = {
   ],
 };
 
-const GITHUB_OPTIONS: AccessOptions = {
-  lane: "github",
-  tool_server: "github",
+const HARBOR_OPTIONS: AccessOptions = {
+  lane: "harbor",
+  tool_server: "harbor",
   live: false,
   permissions: [
     { key: "contents", name: "Contents", administers_on_write: true },
@@ -67,6 +66,7 @@ const GITHUB_OPTIONS: AccessOptions = {
   scoped: true,
   scope_live: true,
   scope: ["acme/backend", "acme/frontend", "acme/mobile-app"],
+  scope_words: { label: "Repositories", one: "repository", empty: "All installed repositories" },
 };
 
 const DEPOT_OPTIONS: AccessOptions = {
@@ -178,31 +178,6 @@ const CLOUD_OPTIONS: AccessOptions = {
   scope_names: { [CLOUD_PROD]: "acme-prod", [CLOUD_STAGING]: "acme-staging" },
 };
 
-/** AWS's three fixed levels, each Crewlet's own customer managed policy, attached additively. */
-const AWS_OPTIONS: AccessOptions = {
-  lane: "aws",
-  tool_server: "aws",
-  live: false,
-  levels: [
-    {
-      id: "read",
-      name: "Read",
-      note: "Reads resource settings and the contents of CloudWatch Logs. It reads no stored objects, items, parameter values or secrets.",
-    },
-    {
-      id: "operate",
-      name: "Operate",
-      note: "Read, plus starting, stopping and scaling instances and services, invalidating caches, and alarms.",
-    },
-    {
-      id: "administer",
-      name: "Administer",
-      administers: true,
-      note: "Operate, plus the named services whole. It can create access that outlives the agent's session: instance key pairs, user data, database master passwords, bucket and key policies, function URLs, security group openings and snapshot sharing. Shell access, commands and new code work only on resources you tag crewlet:agent-access = administer.",
-    },
-  ],
-};
-
 /** Google Cloud's three fixed levels, each a set of Google's predefined roles, over the projects set up for Crewlet. */
 const GOOGLE_CLOUD_OPTIONS: AccessOptions = {
   lane: "google_cloud",
@@ -290,7 +265,7 @@ const JIRA_OPTIONS: AccessOptions = {
 export const PAGER_LANE = laneOf(PAGER_OPTIONS, "Pager");
 export const JIRA_LANE = laneOf(JIRA_OPTIONS);
 export const CONFLUENCE_LANE = laneOf(CONFLUENCE_OPTIONS);
-export const GITHUB_LANE = laneOf(GITHUB_OPTIONS);
+export const HARBOR_LANE = laneOf(HARBOR_OPTIONS);
 export const DEPOT_LANE = laneOf(DEPOT_OPTIONS);
 export const CLOUD_LANE = laneOf(CLOUD_OPTIONS);
 export const GOOGLE_CLOUD_LANE = laneOf(GOOGLE_CLOUD_OPTIONS);
@@ -372,17 +347,17 @@ const REVIEW = {
   deployments: "read",
 } as const;
 
-export function githubAnswer(): AccessAnswer {
+export function harborAnswer(): AccessAnswer {
   return {
-    kind: "github",
-    name: "GitHub",
+    kind: "harbor",
+    name: "Harbor",
     revision: "rev-7",
     syncing: false,
-    options: [GITHUB_OPTIONS],
+    options: [HARBOR_OPTIONS],
     seats: [
       seat("qa", "QA", {
-        github: onLane({
-          variable: "GITHUB_APP_KEY_QA",
+        harbor: onLane({
+          variable: "HARBOR_KEY_QA",
           desired: { enabled: true, permissions: { ...REVIEW }, scope: ["acme/backend"] },
           observed: {
             exists: true,
@@ -391,7 +366,7 @@ export function githubAnswer(): AccessAnswer {
             permissions: { ...REVIEW },
             ceiling: { ...REVIEW },
             scope: ["acme/backend"],
-            credential: { variable: "GITHUB_APP_KEY_QA", minted_at: ago(12 * DAY) },
+            credential: { variable: "HARBOR_KEY_QA", minted_at: ago(12 * DAY) },
           },
         }),
       }),
@@ -1010,7 +985,6 @@ const NEUTRAL_OPTIONS: AccessOptions = {
 };
 
 export const NEUTRAL_LANE = laneOf(NEUTRAL_OPTIONS);
-export const AWS_LANE = laneOf(AWS_OPTIONS);
 
 /** The lines Crewlet puts in a neutral seat's box: a variable naming a token file, and the file. */
 export const neutralBox = (handle: string): AccessBox => ({
@@ -1087,63 +1061,6 @@ export function cloudAnswer(sre?: Partial<AccessSeatLane>): AccessAnswer {
               minted_at: ago(DAY),
             },
           },
-          ...sre,
-        }),
-      }),
-    ],
-  };
-}
-
-/**
- * The files Crewlet puts in an AWS seat's box, as the engine sends them: the
- * issued credentials it rewrites, and the CLI profile that reads them. No
- * environment line, since an AWS_* variable would reach a harness's sign-in.
- */
-const awsBox = (handle: string): AccessBox => ({
-  env: [],
-  files: [
-    {
-      path: ".aws/config",
-      value:
-        "[profile crewlet]\nregion = us-east-2\ncredential_process = sh -c 'cat \"$HOME/.aws/crewlet-credentials.json\"'\n",
-      rewritten: false,
-    },
-    {
-      path: ".aws/crewlet-credentials.json",
-      value: `\${AWS_CREDENTIALS_${handle}}`,
-      rewritten: true,
-    },
-  ],
-});
-
-/**
- * AWS with SRE's IAM role on Operate, its credentials issued at use and the
- * AWS MCP Server bound, and PM off at the default level.
- */
-export function awsAnswer(sre?: Partial<AccessSeatLane>): AccessAnswer {
-  return {
-    kind: "aws",
-    name: "AWS",
-    revision: "rev-3",
-    syncing: false,
-    last_sync_at: ago(4 * MIN),
-    options: [AWS_OPTIONS],
-    seats: [
-      seat("pm", "PM", { aws: offLane("read") }),
-      seat("sre", "SRE", {
-        aws: onLane({
-          variable: "AWS_CREDENTIALS_SRE",
-          desired: { enabled: true, level: "operate" },
-          observed: {
-            exists: true,
-            enabled: true,
-            account: "crewlet/acme/seat/crewlet-sre-7c2e",
-            account_id: "AROA4EXAMPLE7C2EROLE",
-            level: "operate",
-            credential: { variable: "AWS_CREDENTIALS_SRE", source: "issued" },
-            created_at: ago(DAY),
-          },
-          box: awsBox("SRE"),
           ...sre,
         }),
       }),

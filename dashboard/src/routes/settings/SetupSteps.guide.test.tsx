@@ -88,7 +88,7 @@ afterEach(() => {
 });
 
 test("the fixture holds each outside-step integration's steps, placed", () => {
-  expect(tools.map((t) => t.kind).sort()).toEqual(["aws", "google_cloud"]);
+  expect(tools.map((t) => t.kind).sort()).toEqual(["google_cloud"]);
   for (const tool of tools) {
     const steps = tool.states[0]!.tool.prepare ?? [];
     expect(steps.length, tool.kind).toBeGreaterThan(2);

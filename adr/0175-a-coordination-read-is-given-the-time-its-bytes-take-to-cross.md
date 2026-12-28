@@ -242,7 +242,8 @@ admissions and acknowledgements, a retired node id (`retired`), a node's
 capture stamp version (`capture_stamp`), the fields it reads on a log
 (`record_reads`), a feed mark, a seat's pause, the stop of email, a box reading,
 a conversation hold, a model retry, an MCP tool's acceptance and restart, an
-SSH test, an issue report, an insight record and a Google identity. Each
+SSH test, an issue report, an insight record, a Google identity, the settings of
+the whole fleet and how far it has come to them. Each
 record's widest is its fields' widest as stored, every byte of free text one
 JSON escapes six-fold: each field is bounded where its record is validated,
 an engine-written sentence cut to what it takes as stored (`coord.FitText`),

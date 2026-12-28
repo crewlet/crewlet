@@ -459,12 +459,6 @@ func (nobodyHolds) HolderRecord(_ context.Context, login string) (string, error)
 	return "", fmt.Errorf("%w: %s", iam.ErrNoHolder, login)
 }
 
-// noAppFlow is a GitHub App completer that completes nothing.
-type noAppFlow struct{}
-
-func (noAppFlow) Complete(context.Context, string, string) (string, error) { return "", nil }
-func (noAppFlow) InstallURL(context.Context, string) string                { return "" }
-
 // active is a company revision that is active, for the cases about a
 // configured node.
 func active(t *testing.T) func() (*config.Company, *org.Organization) {
@@ -559,9 +553,6 @@ func withRequired(opts api.Options) api.Options {
 	if opts.Inbound.SettingsAt == nil {
 		opts.Inbound.SettingsAt = func() time.Time { return time.Time{} }
 	}
-	if opts.Inbound.AppFlow == nil {
-		opts.Inbound.AppFlow = noAppFlow{}
-	}
 	if opts.Inbound.CloudIDs == nil {
 		opts.Inbound.CloudIDs = atlassian.NewCloudIDs(atlassian.CloudIDOptions{})
 	}
@@ -591,6 +582,9 @@ func withRequired(opts api.Options) api.Options {
 	}
 	if opts.FleetNodes == nil {
 		opts.FleetNodes = &fakeFleetNodes{}
+	}
+	if opts.FleetSettings == nil {
+		opts.FleetSettings = &fakeFleetSettings{}
 	}
 	if opts.DeadLetters == nil {
 		// FEEDS HOLDING NO DEAD LETTER: a listing of empty feeds, and every
@@ -657,7 +651,7 @@ func TestNewRefusesEveryMissingDependencyByName(t *testing.T) {
 	for _, field := range []string{
 		"Runtime", "Sources.Company", "Sources.Events", "Sources.NodeID",
 		"Sources.Chart", "Sources.Holders", "Sources.WithheldContacts", "Sources.Coord",
-		"Inbound.Publisher", "Inbound.Claims", "Inbound.Secrets", "Inbound.SettingsAt", "Inbound.AppFlow", "Inbound.CloudIDs",
+		"Inbound.Publisher", "Inbound.Claims", "Inbound.Secrets", "Inbound.SettingsAt", "Inbound.CloudIDs",
 		"Config", "Secrets", "Setup", "Models", "Modules", "Retention", "Capacity", "FleetBroker", "FleetNodes", "Backup",
 		"AuthEvents", "Inbox", "Credentials", "ChatLive", "Nodes", "Code", "Audit",
 	} {

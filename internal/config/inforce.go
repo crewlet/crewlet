@@ -13,17 +13,19 @@ import (
 // SettingFrom is what gives a node one of the settings it runs with.
 type SettingFrom string
 
-// The node's file, its command line, its environment, and this build where nobody says anything of the setting.
+// The node's file, its command line, its environment, what somebody set for the whole fleet ([FleetSettings]), and this
+// build where nobody says anything of the setting.
 const (
 	FromFile        SettingFrom = "file"
 	FromFlag        SettingFrom = "flag"
 	FromEnvironment SettingFrom = "environment"
+	FromFleet       SettingFrom = "fleet"
 	FromDefault     SettingFrom = "default"
 )
 
 // SettingSources is everything a setting can come from.
 func SettingSources() []SettingFrom {
-	return []SettingFrom{FromFile, FromFlag, FromEnvironment, FromDefault}
+	return []SettingFrom{FromFile, FromFlag, FromEnvironment, FromFleet, FromDefault}
 }
 
 // Valid reports whether f is one of this build's.

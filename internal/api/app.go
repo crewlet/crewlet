@@ -193,6 +193,9 @@ type App struct {
 	// fleetnodes.go.
 	fleetNodes FleetNodeControl
 
+	// fleetSettings is what the whole fleet has one value of. See fleetsettings.go.
+	fleetSettings FleetSettingsControl
+
 	// deadLetters lists and discards the wake feeds' dead letters. See
 	// feeddeadletters.go. Never nil: see [Options.DeadLetters].
 	deadLetters FeedDeadLetters
@@ -330,9 +333,9 @@ type guardedMounter interface {
 //
 // Runtime, Inbox, Credentials, Sources.Company, Sources.Chart, Sources.Holders,
 // Sources.WithheldContacts, Sources.Events, Sources.NodeID, Sources.Coord, the
-// Inbound edge's Publisher, Claims, Secrets and AppFlow, Config, Secrets,
-// Setup, Retention, Code, Capacity, FleetBroker, FleetNodes, DeadLetters, Backup,
-// Nodes, AuthEvents and Audit are REQUIRED; [New] refuses a missing one by name. The
+// Inbound edge's Publisher, Claims and Secrets, Config, Secrets,
+// Setup, Retention, Code, Capacity, FleetBroker, FleetNodes, FleetSettings,
+// DeadLetters, Backup, Nodes, AuthEvents and Audit are REQUIRED; [New] refuses a missing one by name. The
 // engine beside the API holds each, so a nil is a wiring mistake a narrower
 // answer (a 503, an unregistered /config) would hide. What a node can lack is
 // the Gitlet BACKEND ([CodeSurface] answers per request), Worklet, an operator
@@ -710,6 +713,9 @@ type Options struct {
 	// FleetNodes gives the fleet's nodes an administrator's orders, and says which
 	// take no work — see [FleetNodeControl].
 	FleetNodes FleetNodeControl
+
+	// FleetSettings is what the whole fleet has one value of — see [FleetSettingsControl].
+	FleetSettings FleetSettingsControl
 
 	// DeadLetters lists and discards the wake feeds' dead letters — see
 	// [FeedDeadLetters].
@@ -1215,6 +1221,7 @@ func New(opts Options) (*App, error) {
 	a.capacity = opts.Capacity
 	a.fleetBroker = opts.FleetBroker
 	a.fleetNodes = opts.FleetNodes
+	a.fleetSettings = opts.FleetSettings
 	a.deadLetters = opts.DeadLetters
 
 	// ONE TABLE, keeping every pattern it is handed: see [routeTable].
@@ -1444,7 +1451,7 @@ func New(opts Options) (*App, error) {
 		a.drainGate(httpjson.Mux(mux.mux)))))
 	// Each socket says whether it is HTTPS by its OWN address
 	// ([servedOverHTTPS]): the sides are published apart (private http beside
-	// public TLS), and the public side serves browser pages (GitHub App
+	// public TLS), and the public side serves browser pages (a trip's
 	// return, Slack OAuth landing) that need Strict-Transport-Security.
 	if opts.Bootstrap == nil || !opts.Bootstrap.API.Public.Enabled() {
 		a.handler = servedOn(opts.Bootstrap, false, chain)
@@ -1595,7 +1602,6 @@ func (o Options) missing() error {
 		{"Inbound.Claims", o.Inbound.Claims == nil},
 		{"Inbound.Secrets", o.Inbound.Secrets == nil},
 		{"Inbound.SettingsAt", o.Inbound.SettingsAt == nil},
-		{"Inbound.AppFlow", o.Inbound.AppFlow == nil},
 		{"Inbound.CloudIDs", o.Inbound.CloudIDs == nil},
 		{"Config", o.Config == nil},
 		{"Secrets", o.Secrets == nil},
@@ -1607,6 +1613,7 @@ func (o Options) missing() error {
 		{"Capacity", o.Capacity == nil},
 		{"FleetBroker", o.FleetBroker == nil},
 		{"FleetNodes", o.FleetNodes == nil},
+		{"FleetSettings", o.FleetSettings == nil},
 		{"DeadLetters", o.DeadLetters == nil},
 		{"Backup", o.Backup == nil},
 		{"Objects", o.Objects == nil},
@@ -1709,7 +1716,7 @@ func deploymentPolicy(pattern string) authz.Policy {
 // cannot be wired differently here than elsewhere on this node. It needs no
 // event log or live stream: a delivery's row and live envelope both come from
 // the record it PUBLISHES, through the publish listener and every node's
-// projection. Publisher, Claims, Secrets, SettingsAt and AppFlow are required; see
+// projection. Publisher, Claims, Secrets and SettingsAt are required; see
 // [Options]. Mounted on every node serving the API, each of which runs the
 // queue a delivery is republished onto.
 type Inbound struct {
@@ -1721,27 +1728,14 @@ type Inbound struct {
 	// [webhooks.Options.SettingsAt].
 	SettingsAt func() time.Time
 
-	// Deliveries remembers the GitHub deliveries the edge took
-	// for as long as GitHub can redeliver one. See [webhooks.Options.Deliveries].
+	// Deliveries remembers the deliveries the edge took of an app that can be
+	// asked for one again, for as long as it can. See [webhooks.Options.Deliveries].
 	Deliveries webhooks.DeliveryMemory
-
-	// AppFlow finishes a GitHub App creation begun on the setup surface.
-	//
-	// Threaded from the caller rather than built here because it belongs to
-	// the setup service (setupapi.Service.AppFlow), and the redirect URL
-	// baked into every app this engine creates points at the webhook mux.
-	AppFlow webhooks.AppCompleter
 
 	// SlackInstalls finishes an install a seat's Slack install link began,
 	// on the landing every agent's Slack app redirects to. Nil answers
 	// such an arrival 503. See [webhooks.Options.SlackInstalls].
 	SlackInstalls webhooks.SlackInstaller
-
-	// Recheck asks the reconcile loop to look at GitHub immediately, when
-	// a person has just finished installing an agent's app there.
-	//
-	// Nil waits out the cadence. See [webhooks.Options.Recheck].
-	Recheck webhooks.GitHubRechecker
 
 	// Keys verifies Forge invocation tokens. Nil uses Atlassian's
 	// published JWKS.
@@ -1766,8 +1760,6 @@ func (a *App) mountWebhooks(mux httpjson.Router, in Inbound, signIns webhooks.OA
 		Deliveries: in.Deliveries,
 		Keys:       in.Keys,
 		CloudIDs:   in.CloudIDs,
-		AppFlow:    in.AppFlow,
-		Recheck:    in.Recheck,
 		Configured: a.Configured,
 		SettingsAt: in.SettingsAt,
 		Now:        now,

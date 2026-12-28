@@ -153,20 +153,21 @@ func TestTheWebhookEdgeGetsResolvedSecrets(t *testing.T) {
 	t.Parallel()
 	doc := companyDoc + `
 integrations:
-  github:
-    enabled: true
-    webhook_secret: ${TEST_GH_SECRET}
+  jira:
+    url: https://jira.example.com
+    token: t
+    webhook_secret: ${TEST_JIRA_SECRET}
 `
 	e := newEngine(t, engine.Options{Company: parsedCompany(t, doc),
-		Environment: config.MapSource{"TEST_GH_SECRET": "resolved-value"}})
+		Environment: config.MapSource{"TEST_JIRA_SECRET": "resolved-value"}})
 
-	got := e.WebhookSecrets().GitHub
+	got := e.WebhookSecrets().Jira
 	if strings.Contains(got, "${") {
 		t.Fatalf("the edge verifies against %q, which is the reference and "+
 			"not a secret at all", got)
 	}
 	if got != "resolved-value" {
-		t.Errorf("github secret = %q, want the resolved value", got)
+		t.Errorf("jira secret = %q, want the resolved value", got)
 	}
 }
 
@@ -177,7 +178,7 @@ func TestAnUnconfiguredNodeHasNoWebhookSecrets(t *testing.T) {
 	e := newEngine(t, engine.Options{})
 	// The fixture company declares no integrations, so every field is
 	// empty — the same answer a node mid-boot gives.
-	if s := e.WebhookSecrets(); s.GitHub != "" || s.Jira != "" {
+	if s := e.WebhookSecrets(); s.Confluence != "" || s.Jira != "" {
 		t.Errorf("secrets appeared with no integration configured: %+v", s)
 	}
 }
@@ -367,43 +368,6 @@ integrations:
 	}
 }
 
-// AND `enabled: false` IS THE SAME GESTURE for the two vendors that have the
-// switch — the block stays in the document, which is what an operator
-// actually does when revoking a credential they intend to replace.
-func TestADisabledVendorStopsIngesting(t *testing.T) {
-	t.Parallel()
-	enabled := companyDoc + `
-integrations:
-  github:
-    enabled: true
-    webhook_secret: gh-secret
-`
-	e := newEngine(t, engine.Options{Company: parsedCompany(t, enabled)})
-	if err := e.Start(t.Context()); err != nil {
-		t.Fatalf("Start: %v", err)
-	}
-	if got := e.WebhookSecrets().GitHub; got != "gh-secret" {
-		t.Fatalf("the boot epoch has no github secret: %q", got)
-	}
-
-	disabled := companyDoc + `
-integrations:
-  github:
-    enabled: false
-    webhook_secret: gh-secret
-`
-	if _, _, err := e.Apply(t.Context(), parsedCompany(t, disabled), time.Now()); err != nil {
-		t.Fatalf("Apply: %v", err)
-	}
-	if got := e.WebhookSecrets().GitHub; got != "" {
-		t.Errorf("a disabled vendor still verifies deliveries with %q: the route "+
-			"ingests what the routing half will then drop", got)
-	}
-	if slices.Contains(e.RoutedSources(), "github") {
-		t.Errorf("a disabled vendor still routes: %v", e.RoutedSources())
-	}
-}
-
 // A RECONCILER THAT ONLY RETIRES IS NOT A RECONCILER.
 //
 // The parser set is assembled once, in New, so a reconciler acting only on a
@@ -467,13 +431,6 @@ integrations:
 integrations:
   confluence:
     url: https://wiki.example.com
-    token: t
-    webhook_secret: s
-`},
-	{source: "github", block: `
-integrations:
-  github:
-    enabled: true
     token: t
     webhook_secret: s
 `},
@@ -548,8 +505,8 @@ func TestRoutingFollowsTheAppliedRevision(t *testing.T) {
 	t.Parallel()
 	const with = companyDoc + `
 integrations:
-  github:
-    enabled: true
+  jira:
+    url: https://jira.example.com
     token: t
     webhook_secret: s
 `
@@ -564,8 +521,8 @@ integrations:
 		if _, _, err := e.Apply(t.Context(), parsedCompany(t, step.doc), time.Now()); err != nil {
 			t.Fatalf("Apply: %v", err)
 		}
-		if got := e.RoutedSources(); slices.Contains(got, "github") != step.routes {
-			t.Errorf("with GitHub connected = %v, the node routes %v", step.routes, got)
+		if got := e.RoutedSources(); slices.Contains(got, "jira") != step.routes {
+			t.Errorf("with Jira connected = %v, the node routes %v", step.routes, got)
 		}
 	}
 }

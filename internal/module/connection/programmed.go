@@ -522,7 +522,9 @@ func (s *session) look(
 	}
 	members, handles := make([]ask.Member, 0, len(seats)), make([]string, 0, len(seats))
 	for _, seat := range seats {
-		members, handles = append(members, s.member(seat, s.wanted(seat.Handle, in.Fleet), in.Record(seat.Handle))), append(handles, seat.Handle)
+		want := s.wanted(seat.Handle, in.Fleet)
+		want.Enabled = s.On(seat.Handle)
+		members, handles = append(members, s.member(seat, want, in.Record(seat.Handle))), append(handles, seat.Handle)
 	}
 	var err error
 	if s.beside, err = s.besides(ctx, s.records, handles); err != nil {
@@ -540,18 +542,47 @@ func (s *session) look(
 	}
 	lane := seataccess.Lane(s.Name)
 	for _, seat := range seats {
-		seen, err := s.seen(seat.Handle, all[seat.Handle], in.Record(seat.Handle), out[seat.Handle][lane])
+		said := s.settled(all[seat.Handle], in.Record(seat.Handle), in.Fleet)
+		seen, err := s.seen(seat.Handle, said, in.Record(seat.Handle), out[seat.Handle][lane])
 		if err != nil {
 			delete(out, seat.Handle)
 			faults[seat.Handle] = err
 			continue
 		}
 		out[seat.Handle] = map[seataccess.Lane]seataccess.Observed{lane: seen}
-		if said := all[seat.Handle]; said.There {
+		if said.There {
 			s.looked[seat.Handle] = said
 		}
 	}
 	return nil
+}
+
+// settled is what the program said of an agent, but for what the vendor has not caught up
+// with: until the last change has settled there, an account that differs from what it was
+// given is read from before that change. Taken as it is said, a new account would be made
+// again, one just turned on would count as turned off by hand, and a change would be made
+// twice, the second time as somebody else's undone. Only the engine can tell, since the
+// program is not told that anything settles.
+func (s *session) settled(said *ask.Seen, rec *seataccess.Record, fleet fleettime.Clock) *ask.Seen {
+	if said.Refused != nil || said.Failed != "" || rec == nil || !rec.Held() {
+		return said
+	}
+	applied := rec.Lanes[seataccess.Lane(s.Name)].Applying(fleet)
+	if applied == nil {
+		return said
+	}
+	out := *said // its ID as well: another account is no older answer, and is refused as one
+	if !out.There {
+		out = ask.Seen{There: true, ID: rec.Account.ID, Name: rec.Account.Name, Also: rec.Account.Also}
+	}
+	out.On = applied.Enabled
+	if applied.Enabled {
+		out.Access = accessOf(*applied)
+	}
+	if out.Credential == ask.Gone {
+		out.Credential = ""
+	}
+	return &out
 }
 
 // seen is what the program said of an agent, over what the engine knew.
