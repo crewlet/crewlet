@@ -199,7 +199,7 @@ You can ask an agent what came in and have it write to somebody. `list_emails` s
 | by itself or for a schedule | its conversations |
 | on an email | the one that this email is in |
 
-An administrator who doesn't lead the agent reads its email [as people do](#who-can-read-it), since [no turn works with an administrator's rights](https://github.com/crewlet/crewlet/blob/main/adr/0109-a-turn-somebody-woke-is-held-to-the-apps-they-use.md). What the checks held back is neither shown nor mentioned.
+An administrator who doesn't lead the agent reads its email [as people do](#who-can-read-it), since [no turn works with an administrator's rights](https://github.com/crewlet/crewlet/blob/main/adr/0109-a-turn-somebody-woke-is-held-to-the-apps-they-use.md). What the checks held back is neither shown nor mentioned, and neither is what a [site](#systems-and-sign-ups) sent, whose code is the agent's alone.
 
 ## Systems and sign-ups
 

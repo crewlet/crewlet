@@ -29,8 +29,8 @@ func (t *listEmails) Name() string { return ListEmailsTool }
 
 func (t *listEmails) Description() string {
 	return "List your own conversations by email, the newest first: with whom, about what and how each stands. `" + ReadEmailTool +
-		"` reads one. It works in a turn that no email started. Where somebody asked you for something, it shows them only if " +
-		"that person may read your email, as those who lead you may."
+		"` reads one. What a site sent for a sign-up is in neither. It works in a turn that no email started. Where somebody " +
+		"asked you for something, it shows them only if that person may read your email, as those who lead you may."
 }
 
 func (t *listEmails) Parameters() map[string]any {
@@ -140,7 +140,7 @@ func (t *listEmails) newest(ctx context.Context, agent string) (newest []email.M
 			return nil, false, err
 		}
 		for _, m := range page {
-			if !seen[m.Thread] && shownToAgent(m) {
+			if !seen[m.Thread] && isLookedUp(m) {
 				seen[m.Thread], newest = true, append(newest, m)
 			}
 		}
@@ -152,6 +152,11 @@ func (t *listEmails) newest(ctx context.Context, agent string) (newest []email.M
 	}
 	return newest, more, nil
 }
+
+// isLookedUp is whether m is shown where the agent looks up its emails, by itself or for somebody.
+// WHAT A SITE SENT IS NOT: it can hold the code of a sign-up, which is the agent's alone (ADR-0052). It
+// has that from [SignUpEmailTool], whose answer no record keeps, or in the turn that the email started.
+func isLookedUp(m email.Message) bool { return shownToAgent(m) && m.Party.Who != email.WhoSite }
 
 // asTalk is the conversation whose newest email is m.
 func asTalk(m email.Message) emailTalk {

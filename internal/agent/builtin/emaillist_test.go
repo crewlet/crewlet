@@ -173,6 +173,39 @@ func TestAConversationThatShowsNothingIsNotThere(t *testing.T) {
 	}
 }
 
+// WHAT A SITE SENT IS THE AGENT'S ALONE, since it can be the code of a sign-up. Whoever has the agent
+// look up its emails is shown neither that there is one nor what it says, and the agent itself isn't in
+// its other work either. In the turn that it started the agent reads it.
+//
+// Mutation: list a site's conversation, or read one by its name.
+func TestWhatASiteSentIsTheAgentsAlone(t *testing.T) {
+	t.Parallel()
+	m := newMails(t)
+	a := m.written(email.WhoSite, "Your code is 491 022.", "agent-cto")
+	sent := m.takes(a)
+	for name, turn := range map[string]*turnctx.Turn{"in chat": m.askedBy("founder", "What came in?"), "by itself": m.workOf("Look after your emails.")} {
+		if got := listAnswerOf(t, m.call(turn, builtin.ListEmailsTool, nil)); len(got.Conversations) != 0 || got.Older != "" {
+			t.Errorf("%s the agent lists what a site sent: %+v", name, got)
+		}
+		res := m.call(turn, builtin.ReadEmailTool, map[string]any{"conversation": sent.Thread.String()})
+		if tools.RefusalOf(res) != tools.RefusalInvalid || !strings.Contains(res.Output, "you have no such conversation") {
+			t.Errorf("%s, to read what a site sent answers %+v", name, res)
+		}
+	}
+	if res := m.call(m.turnOf(sent), builtin.ReadEmailTool, nil); res.Failed || !strings.Contains(res.Output, "491 022") {
+		t.Errorf("in the turn that it started, what a site sent is read as %+v", res)
+	}
+
+	s, deps := &shelf{}, gated(fullDeps(t)) // in one conversation with what somebody else wrote
+	code := s.puts(email.Message{Kind: email.KindMail, State: email.StateClosed, Party: partyOf(t, email.WhoSite)}, "Your code is 491 022.")
+	s.puts(email.Message{Thread: code.Thread, Kind: email.KindMail, State: email.StateClosed, Party: partyOf(t, email.WhoOutsider)}, "Hello.")
+	deps.Email = emailDepsOver(s)
+	res := callFor(t, registered(t, deps, builtin.ReadEmailTool), m.workOf("x"), map[string]any{"conversation": code.Thread.String()})
+	if got := readAnswerOf(t, res); len(got.Emails) != 1 || got.Emails[0].Address != "ben@client.example" {
+		t.Errorf("of a conversation with what a site sent the agent reads %+v, want the other email alone", got)
+	}
+}
+
 // ---- what the list shows ---- //
 
 // AN AGENT'S LIST HAS ONLY WHAT THE CHECK LET THROUGH, as the conversation has that it reads: neither

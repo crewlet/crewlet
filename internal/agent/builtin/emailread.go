@@ -159,7 +159,8 @@ func (t *readEmail) talk(ctx context.Context, turn *turnctx.Turn, named string) 
 			return no(nodeFailure(ctx, tool, err, "Could not look up the conversation", ""))
 		}
 	}
-	if !slices.ContainsFunc(talk.emails, shownToAgent) {
+	talk.emails = slices.DeleteFunc(talk.emails, func(m email.Message) bool { return !isLookedUp(m) })
+	if len(talk.emails) == 0 {
 		return no(failedArg("conversation", sentence(tool+": you have no such conversation.", lists)))
 	}
 	return talk, nil
