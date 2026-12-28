@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"slices"
 	"sync"
 	"time"
 
@@ -434,8 +433,8 @@ func (e *Engine) tellOfEmail(ctx context.Context, book allEmails, m email.Messag
 }
 
 // emailBegun is what the conversation of m, which says body, began with, where its agent began it
-// and has not answered in it yet. Nothing the agent wrote or went by then is in a session that this
-// wake goes to.
+// and has answered nothing in it yet. Nothing the agent wrote or went by then is in a session that
+// this wake goes to.
 func (e *Engine) emailBegun(ctx context.Context, book allEmails, m email.Message, body email.Body) (emailwake.Begun, error) {
 	switch {
 	case m.Kind == email.KindFirst || m.Kind == email.KindColleague:
@@ -443,27 +442,28 @@ func (e *Engine) emailBegun(ctx context.Context, book allEmails, m email.Message
 	case m.Out || m.ID == m.Thread:
 		return emailwake.Begun{}, nil
 	}
-	thread, _, err := book.List(ctx, email.Filter{Thread: m.Thread, Agent: m.Agent})
-	if err != nil {
+	began, _, err := book.List(ctx, email.Filter{ID: m.Thread, Agent: m.Agent})
+	if err != nil || len(began) == 0 || !began[0].Out {
 		return emailwake.Begun{}, err
 	}
-	first := slices.IndexFunc(thread, func(o email.Message) bool { return o.Out && o.ID == m.Thread })
-	if first < 0 || slices.ContainsFunc(thread, func(o email.Message) bool {
-		return !o.Out && (o.State == email.StateAnswered || o.State == email.StateClosed)
-	}) {
-		return emailwake.Begun{}, nil
+	// ONLY WHAT THE AGENT ANSWERED COUNTS. An automatic reply, a copy and an email that came while
+	// the agent was paused are closed too, and the agent was never told of any of them.
+	answered, _, err := book.List(ctx, email.Filter{Thread: m.Thread, Agent: m.Agent,
+		States: []email.State{email.StateAnswered}})
+	if err != nil || len(answered) > 0 {
+		return emailwake.Begun{}, err
 	}
-	if body, err = book.Body(ctx, thread[first].ID); err != nil {
-		// THE STORE IS THERE, since what m says was read a moment ago. So this one is lost or
-		// damaged, and whoever wrote m waits for an answer.
+	switch body, err = book.Body(ctx, began[0].ID); {
+	case errors.Is(err, email.ErrLost): // deleted a moment ago
+		return emailwake.Begun{}, nil
+	case err != nil:
+		// THE STORE IS THERE, since what m says was read a moment ago. So this one is damaged, and
+		// whoever wrote m waits for an answer.
 		log.WarnContext(ctx, "email_told_without_its_beginning", "agent", m.Agent, "email", m.ID.String(), "error", err.Error(),
 			"detail", "what the agent wrote first can't be read, so it hears of the answer without it")
 		return emailwake.Begun{}, nil
 	}
-	if body.Text == "" { // somebody has deleted it a moment ago
-		return emailwake.Begun{}, nil
-	}
-	return emailwake.BegunWith(thread[first], body, false), nil
+	return emailwake.BegunWith(began[0], body, false), nil
 }
 
 // targetOf is the private address that a listed system or site wrote to, name being what the

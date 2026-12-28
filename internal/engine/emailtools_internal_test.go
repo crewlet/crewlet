@@ -137,7 +137,7 @@ func TestAnAnswerStandsInTheBookAsItWillLeave(t *testing.T) {
 // an agent that quotes a key from a file rarely has all of it.
 //
 // Mutation: read the secrets once, go on without them, count the contact, ask for no length, look
-// for a secret of many lines as a whole, or leave a subject out.
+// for a secret of many lines as a whole, or leave a subject out, of the email to a colleague alone too.
 func TestNoSecretOfTheCompanyLeavesInAnEmail(t *testing.T) {
 	t.Parallel()
 	_, cipher := testKeyring(t)
@@ -177,10 +177,12 @@ func TestNoSecretOfTheCompanyLeavesInAnEmail(t *testing.T) {
 	}
 
 	// Of an email that answers nobody the agent wrote the subject as well.
-	begins := answer
-	begins.Kind, begins.Subject = email.KindFirst, "Try correct horse battery"
-	if finished, faults, err := e.finishEmail(t.Context(), begins, "It is on its way.", nil); err != nil || finished != nil || len(faults) != 1 {
-		t.Errorf("a subject with the password is made into %q, with the faults %q, %v", finished, faults, err)
+	for _, kind := range []email.Kind{email.KindFirst, email.KindColleague} {
+		begins := answer
+		begins.Kind, begins.Subject = kind, "Try correct horse battery"
+		if finished, faults, err := e.finishEmail(t.Context(), begins, "It is on its way.", nil); err != nil || finished != nil || len(faults) != 1 {
+			t.Errorf("a subject with the password is made into %q in an email of the kind %q, with the faults %q, %v", finished, kind, faults, err)
+		}
 	}
 
 	keep("SHOP_PASSWORD", "another long password")

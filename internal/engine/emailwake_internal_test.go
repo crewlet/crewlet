@@ -61,11 +61,12 @@ type sharedBook struct {
 	domain string // the company's, behind the @ of its agents
 
 	mu     sync.Mutex
-	unread bool   // whether nothing can be read out of it
-	behind bool   // whether its rows lack every email, as those of a node can for a moment
-	lost   error  // why no text can be read, nil where each can
-	atBody func() // runs before a text is read, where it is set
-	atDue  func() // runs once, after what is due was read and before it is answered
+	unread bool        // whether nothing can be read out of it
+	behind bool        // whether its rows lack every email, as those of a node can for a moment
+	lost   error       // why no text can be read, nil where each can
+	only   []uuid.UUID // the emails whose texts those are, and all where there is none
+	atBody func()      // runs before a text is read, where it is set
+	atDue  func()      // runs once, after what is due was read and before it is answered
 }
 
 func newSharedBook() *sharedBook {
@@ -137,6 +138,9 @@ func (b *sharedBook) Due(ctx context.Context, r email.Ripe) ([]email.Message, er
 func (b *sharedBook) Body(ctx context.Context, id uuid.UUID) (email.Body, error) {
 	b.mu.Lock()
 	before, lost := b.atBody, b.lost
+	if len(b.only) > 0 && !slices.Contains(b.only, id) {
+		lost = nil
+	}
 	b.mu.Unlock()
 	if before != nil {
 		before()
@@ -173,11 +177,12 @@ func (b *sharedBook) before(run func()) {
 	b.atBody = run
 }
 
-// loses has no text be read any more because of err, or each again for nil.
-func (b *sharedBook) loses(err error) {
+// loses has no text be read any more because of err, or only none of these emails, or each again
+// for nil.
+func (b *sharedBook) loses(err error, only ...uuid.UUID) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.lost = err
+	b.lost, b.only = err, only
 }
 
 // scriptedAccounts are the company's accounts as a test says they are: whose every address is,
@@ -699,27 +704,63 @@ func TestAnAgentHearsWhatBecameOfAnEmailThatCantBeRead(t *testing.T) {
 	}
 }
 
-// THE WAKE OF AN ANSWER BRINGS WHAT MAYA WROTE FIRST, and who had asked her to: no session of hers
-// has either. So does each more email of theirs, until she has answered one. Where only that first
-// email can't be read, she hears of the answer without it. Told that her own email needs other
-// words, she hears by whose order it was. Nobody's own conversation says that she began it.
+// THE WAKE OF AN ANSWER BRINGS WHAT MAYA WROTE FIRST, and who had asked her to, whether it went to
+// somebody outside or to a colleague: no session of hers has either. So does each more email of
+// theirs, until she has answered one. What ended without her is no answer: an automatic reply, a copy,
+// and an email that got the fixed sentence while she was paused. Where only that first email can't be
+// read, she hears of the answer without it. Told that her own email needs other words, she hears by
+// whose order it was. Nobody's own conversation says that she began it.
 //
-// Mutation: ask for the agent's emails and not for the thread's, bring it for good, or let whoever
-// answered wait for a text that is damaged.
+// Mutation: ask for the agent's emails and not for the thread's, bring it for good, count any email
+// that is closed as answered, or let whoever answered wait for a text that is damaged.
 func TestTheWakeOfAnAnswerBringsWhatTheAgentWroteFirst(t *testing.T) {
+	for _, who := range []email.Who{email.WhoOutsider, email.WhoPerson} {
+		t.Run(string(who), func(t *testing.T) { theWakeBringsWhatTheAgentWroteFirst(t, who) })
+	}
+}
+
+func theWakeBringsWhatTheAgentWroteFirst(t *testing.T, who email.Who) {
 	logs := captureLogs(t)
 	synctest.Test(t, func(t *testing.T) {
 		s := loopOf(t, coordmem.NewFleet(), newSharedBook(), "node-a", nil)
 		const order = "jane, one of the company's people, in chat: Ask them for forty rungs."
-		first := s.beginsOne("tom@parts.example", order, email.WordRewriteInternal)
+		first := s.beginsOne(who, "tom@parts.example", order, email.WordRewriteSecret)
 		time.Sleep(16 * time.Minute) // the call that wrote it may be waiting for the word
 		if woken, _ := s.since(); len(woken) != 1 || woken[0].Email != first || woken[0].Text != "We need forty rungs." ||
 			woken[0].Begun != (emailwake.Begun{At: s.message(first).At.Round(0), Subject: "Parts", Order: order}) {
 			t.Fatalf("maya is told of her own email with %+v, want its order and its text once", woken)
 		}
-		first = s.beginsOne("ann@parts.example", order, email.WordSend)
+		lost := s.beginsOne(who, "eve@stones.example", order, email.WordSend)
+		s.delivers(lost)
+		for _, err := range []error{errors.New("the file is damaged"), email.ErrLost} { // or somebody deleted it a moment ago
+			s.book.loses(err, lost)
+			s.answersThat(lost)
+			if woken, _ := s.since(); len(woken) != 1 || woken[0].Text == "" || woken[0].Begun != (emailwake.Begun{}) {
+				t.Errorf("without its beginning (%v) an answer is handed over as %+v", err, woken)
+			}
+		}
+		s.book.loses(nil)
+
+		first = s.beginsOne(who, "ann@parts.example", order, email.WordSend)
 		s.delivers(first)
 		want := emailwake.Begun{At: s.message(first).At.Round(0), Subject: "Parts", Text: "We need forty rungs.", Order: order}
+
+		// What nobody answered: their mail program says that they are away, one of theirs is a copy, and
+		// one waits a day for her while she is paused.
+		s.answersAs(first, func(a *email.Arrival) { a.Kind, a.Word, a.Looks = email.KindAutomatic, "", nil })
+		s.answersAs(first, func(a *email.Arrival) { a.To = append([]email.Target{{Agent: "ben"}}, a.To...) })
+		s.since()
+		s.pauses(true, "maya")
+		paused := s.answersThat(first)
+		s.book.passes(25 * time.Hour)
+		time.Sleep(emailEvery)
+		if m := s.message(paused); m.State != email.StateClosed || m.Reason != book.ReasonSentence {
+			t.Fatalf("premise: after a day of pause their answer is %q for %q", m.State, m.Reason)
+		}
+		s.pauses(true)
+		time.Sleep(emailEvery)
+		s.since()
+
 		theirs := s.takes(email.WhoOutsider, "maya") // in a conversation of their own
 		s.answersThat(theirs)
 		one := s.answersThat(first)
@@ -741,13 +782,20 @@ func TestTheWakeOfAnAnswerBringsWhatTheAgentWroteFirst(t *testing.T) {
 		if woken, _ := s.since(); len(woken) != 1 || woken[0].Begun != want {
 			t.Errorf("one more answer is handed over as %+v, want what maya wrote first", woken)
 		}
-		s.book.before(func() { s.book.loses(errors.New("the file is damaged")) }) // which reads that text still, and none after it
-		s.answersThat(first)
-		if woken, _ := s.since(); len(woken) != 1 || woken[0].Text == "" || woken[0].Begun != (emailwake.Begun{}) {
-			t.Errorf("without its beginning an answer is handed over as %+v", woken)
+
+		// NOBODY IS WOKEN WITHOUT IT WHILE THE THREAD CAN'T BE LOOKED UP, and nothing counts as handed over.
+		s.book.before(func() { s.book.answers(false) })
+		waits := s.answersThat(first)
+		if woken, _ := s.since(); len(woken) != 0 {
+			t.Errorf("while nobody can look up the conversation maya is handed %+v", woken)
 		}
 		s.book.before(nil)
-		s.book.loses(nil)
+		s.book.answers(true)
+		time.Sleep(emailEvery)
+		if woken, _ := s.since(); len(woken) != 1 || woken[0].Email != waits || woken[0].Begun != want {
+			t.Errorf("once that can be looked up again maya is handed %+v, want what she wrote first", woken)
+		}
+
 		s.sends(one, email.StateDelivered)
 		s.answersThat(first)
 		if woken, _ := s.since(); len(woken) != 1 || woken[0].Begun != (emailwake.Begun{}) {
@@ -757,19 +805,22 @@ func TestTheWakeOfAnAnswerBringsWhatTheAgentWroteFirst(t *testing.T) {
 	logs.mu.Lock()
 	defer logs.mu.Unlock()
 	if said := strings.Count(logs.buf.String(), "email_told_without_its_beginning"); said != 1 {
-		t.Errorf("the log says %d times that a beginning can't be read, want once", said)
+		t.Errorf("the log says %d times that a beginning can't be read, want once, and never of one that is deleted", said)
 	}
 }
 
-// beginsOne has maya write to somebody who has not written, by order, and the check say word.
-func (s *mailLoop) beginsOne(to, order string, word email.Word) uuid.UUID {
+// beginsOne has maya write to who, who has not written, by order, and the check say word.
+func (s *mailLoop) beginsOne(who email.Who, to, order string, word email.Word) uuid.UUID {
 	s.Helper()
 	address, err := mailtext.ParseAddress(to)
 	if err != nil {
 		s.Fatal(err)
 	}
-	got, err := s.book.Write(s.Context(), email.Draft{ID: uuid.Must(uuid.NewV7()), Agent: "maya", Subject: "Parts",
-		To:   email.Party{Who: email.WhoOutsider, Address: address},
+	receiver := email.Party{Who: who, Address: address}
+	if who == email.WhoPerson {
+		receiver.Seat = "dana"
+	}
+	got, err := s.book.Write(s.Context(), email.Draft{ID: uuid.Must(uuid.NewV7()), Agent: "maya", Subject: "Parts", To: receiver,
 		Body: email.Body{Text: "We need forty rungs.", Order: order, Bytes: []byte("finished")}})
 	if err != nil || got.State != email.StateChecking {
 		s.Fatalf("the first email is %q for %q: %v", got.State, got.Reason, err)
@@ -800,15 +851,23 @@ func (s *mailLoop) delivers(id uuid.UUID) {
 // answersThat is the next email of whoever got first, in its thread.
 func (s *mailLoop) answersThat(first uuid.UUID) uuid.UUID {
 	s.Helper()
+	return s.answersAs(first, func(*email.Arrival) {})
+}
+
+// answersAs is [mailLoop.answersThat] of one that is not quite a plain email of theirs.
+func (s *mailLoop) answersAs(first uuid.UUID, as func(a *email.Arrival)) uuid.UUID {
+	s.Helper()
 	m := s.message(first)
 	s.taken++
 	text := fmt.Sprintf("Text %d.", s.taken)
-	got, err := s.book.Take(s.Context(), email.Arrival{Case: email.Case{Writer: email.Party{Who: m.Party.Who, Address: m.Party.Address,
+	a := email.Arrival{Case: email.Case{Writer: email.Party{Who: m.Party.Who, Address: m.Party.Address, Seat: m.Party.Seat,
 		Proof: "DKIM"}, Copy: text}, With: "prompt 1", SPF: true, Kind: email.KindMail, MessageID: fmt.Sprintf("%d@parts.example", s.taken),
 		Refers: m.Answering(), To: []email.Target{{Agent: m.Agent}}, Original: strings.NewReader(text), Size: int64(len(text)),
-		Word: email.WordFine, Looks: []email.Look{{Entry: "a", Word: email.WordFine}}})
-	if err != nil || got.State != email.StateAccepted {
-		s.Fatalf("their answer is %q: %v", got.State, err)
+		Word: email.WordFine, Looks: []email.Look{{Entry: "a", Word: email.WordFine}}}
+	as(&a)
+	got, err := s.book.Take(s.Context(), a)
+	if want := map[bool]email.State{true: email.StateAccepted, false: email.StateClosed}[a.Kind == email.KindMail]; err != nil || got.State != want {
+		s.Fatalf("their answer is %q, want %q: %v", got.State, want, err)
 	}
 	s.book.moved()
 	return got.ID
