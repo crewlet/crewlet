@@ -89,7 +89,7 @@ func excelOf(t testing.TB, table string, more map[string]string) string {
 			`<cellStyleXfs><xf numFmtId="164"/></cellStyleXfs><cellXfs><xf/>` + // the styles of the cells, counted from 0:
 			`<xf fontId="1"/><xf fontId="2"/><xf fontId="3"/><xf numFmtId="164"/><xf numFmtId="166"/><xf fontId="1" fillId="1"/>` + // 1 to 6: hidden, and seen
 			`<xf numFmtId="14"/><xf numFmtId="165"/><xf numFmtId="10"/><xf numFmtId="167"/><xf numFmtId="168"/><xf numFmtId="22"/><xf numFmtId="169"/><xf numFmtId="170"/>` + // 7 to 14
-			`<xf fontId="4"/><xf fontId="5"/><xf fontId="6"/><xf fontId="5" fillId="2"/><xf fontId="5" fillId="3"/>` + // 15 to 19
+			`<xf fontId="4"/><xf fontId="5"/><xf fontId="6"/><xf fontId="5" fillId="2"/><xf fontId="4" fillId="3"/>` + // 15 to 19
 			`</cellXfs></styleSheet>`,
 		"xl/sharedStrings.xml": officeWords + `<sst` + excelNames + `><si><t>Item</t></si><si><t xml:space="preserve">Lamp </t></si>` +
 			`<si><r><t>in </t></r><r><rPr><b/></rPr><t>stock</t></r><rPh sb="0" eb="1"><t>PHONETIC</t></rPh></si>` +
