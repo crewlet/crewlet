@@ -166,7 +166,7 @@ func TestANodeThatWroteNothingInItsGenerationStoodThere(t *testing.T) {
 	a.staysOutUnasked("discard flag")
 	stood := func(gen uint32) {
 		t.Helper()
-		if at, err := statelog.StoodIn(t.Context(), a.estate, chatlet.Domain{}.Stream().Name); err != nil || at.Generation != gen {
+		if at, err := statelog.StoodIn(t.Context(), a.estate, chatlet.Domain{}); err != nil || at.Generation != gen {
 			w.fails("a's rows say that it stood in %d (%v), want %d", at.Generation, err, gen)
 		}
 	}

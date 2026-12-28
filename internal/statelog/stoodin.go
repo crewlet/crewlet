@@ -13,10 +13,13 @@ import (
 	"github.com/crewlet/crewlet/internal/words"
 )
 
-// StoodIn is how far db's rows have read its log, zero for nowhere. IN A GENERATION ONCE THEY CONSUMED THE
+// StoodIn is how far db's rows have read d's log, zero for nowhere. IN A GENERATION ONCE THEY CONSUMED THE
 // RECORD THAT OPENED IT: one they only saw opened, or were passed by, isn't theirs.
-func StoodIn(ctx context.Context, db ReadEstate, stream string) (coord.StoodIn, error) {
-	cp, reanchors, held, err := reanchoredCheckpoint(ctx, db, stream)
+//
+// BY THE NEWEST RECORD THEY HOLD, not the checkpoint: a read's barrier moves that and says nothing, so one that a
+// restore took is no loss to ask about. On a log each node re-anchors for itself they name none.
+func StoodIn(ctx context.Context, db ReadEstate, d Domain) (coord.StoodIn, error) {
+	cp, reanchors, held, err := reanchoredCheckpoint(ctx, db, d.Stream().Name)
 	if err != nil || !held || cp.At.Seq == 0 {
 		return coord.StoodIn{}, err
 	}
@@ -25,7 +28,16 @@ func StoodIn(ctx context.Context, db ReadEstate, stream string) (coord.StoodIn, 
 	}) {
 		return coord.StoodIn{}, nil
 	}
-	return coord.StoodIn{StreamCreatedAt: cp.KeyedTo, Generation: cp.At.Generation, Seq: cp.At.Seq, StoredAt: cp.StoredAt}, nil
+	at := coord.StoodIn{StreamCreatedAt: cp.KeyedTo, Generation: cp.At.Generation, Seq: cp.At.Seq, StoredAt: cp.StoredAt}
+	if !d.ClaimsIdentity() {
+		return at, nil
+	}
+	newest, found, err := NewestConsumed(ctx, db, d)
+	if err != nil || !found || newest.Generation != at.Generation {
+		return coord.StoodIn{}, err
+	}
+	at.Seq, at.StoredAt = newest.Seq, newest.StoredAt
+	return at, nil
 }
 
 // StoodSince is what a node's row says of where it stood once its rows say now, was what the row before said and

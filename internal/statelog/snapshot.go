@@ -187,6 +187,10 @@ type DomainPosition struct {
 	// where the file does not know ([Checkpoint.NewestAt]).
 	NewestStoredAt time.Time `json:"newest_stored_at,omitzero"`
 
+	// Holds is the newest record the rows hold, at Seq or below it where only reads' barriers came after, zero
+	// where they name none ([FileCursor.Holds]).
+	Holds ConsumedRecord `json:"holds,omitzero"`
+
 	// RecordFields names the versioned fields of the records the rows were
 	// APPLIED from, as the copy's checkpoint row records them ([FileCursor]).
 	// A recipient whose build does not read one refuses: its rows would sit
@@ -534,6 +538,7 @@ func (s *Snapshotter) positionsIn(ctx context.Context, path string) (map[string]
 
 			CheckpointStoredAt: at.StoredAt,
 			NewestStoredAt:     at.NewestAt,
+			Holds:              at.Holds,
 		}
 		// The stream's bounds are advisory, from live health because the
 		// file cannot know them.

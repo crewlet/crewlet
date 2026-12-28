@@ -567,7 +567,7 @@ func (n *fleetNode) publish() {
 		cp.KeyedTo = n.runner.KeyedTo()
 	}
 	if !n.w.quiet[n.id] {
-		now, err := statelog.StoodIn(n.w.t.Context(), n.estate, chatlet.Domain{}.Stream().Name)
+		now, err := statelog.StoodIn(n.w.t.Context(), n.estate, chatlet.Domain{})
 		n.w.must(err)
 		n.w.register[n.id] = fleetStands{gen: cp.At.Generation, seq: cp.At.Seq, stored: cp.StoredAt, created: cp.KeyedTo,
 			opener: cp.Opener, stood: statelog.StoodSince(n.w.register[n.id].stood, now, n.w.log.created)}

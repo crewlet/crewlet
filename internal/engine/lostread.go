@@ -118,10 +118,14 @@ func snapshotReads(dir, domain string) []statelog.KnownRead {
 	return out
 }
 
-// readBySnapshot is what a manifest says of one log, which it has at at.
+// readBySnapshot is what a manifest says of one log, which it has at at: up to the newest record its rows hold, as
+// [statelog.StoodIn] says it of the live ones.
 func readBySnapshot(at statelog.DomainPosition) statelog.KnownRead {
-	return statelog.KnownRead{By: statelog.WitnessSnapshot, Stood: coord.StoodIn{StreamCreatedAt: at.StreamCreatedAt,
-		Generation: at.Generation, Seq: at.Seq, StoredAt: at.CheckpointStoredAt}}
+	stood := coord.StoodIn{StreamCreatedAt: at.StreamCreatedAt, Generation: at.Generation, Seq: at.Seq, StoredAt: at.CheckpointStoredAt}
+	if at.Holds.Seq > 0 && at.Holds.Generation == at.Generation {
+		stood.Seq, stood.StoredAt = at.Holds.Seq, at.Holds.StoredAt
+	}
+	return statelog.KnownRead{By: statelog.WitnessSnapshot, Stood: stood}
 }
 
 // judgeRead asks whether this node had read more of runner's log than its rows and the log now hold, and tells the

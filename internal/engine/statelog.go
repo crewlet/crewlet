@@ -4214,7 +4214,7 @@ func (s *stateLog) standsIn(ctx context.Context, running *runningLog, live time.
 	if s.stood == nil || unread != nil || running.runner.LostRead() != nil {
 		return s.stood[name] // what it had read is asked about by this alone
 	}
-	now, err := statelog.StoodIn(ctx, s.estate().Reader(), running.spec.Name)
+	now, err := statelog.StoodIn(ctx, s.estate().Reader(), running.domain)
 	switch {
 	case err == nil:
 		s.stood[name] = statelog.StoodSince(s.stood[name], now, live)
