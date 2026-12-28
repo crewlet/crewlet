@@ -68,6 +68,7 @@ type part struct {
 	on      bool
 	answers map[string]any
 	want    seataccess.Desired
+	named   []string // its scope as the company wrote it, in that order, which want's is not
 }
 
 // Of is the company's connection of that name, or the one its installed module
@@ -121,7 +122,7 @@ func build(c *config.Company, name string, conn config.Connection, made bool) (*
 					own := role.Integrations.Connections[name]
 					want, _ := seataccess.DesiredOf(c, role, seataccess.Lane(name))
 					out[role.IdentityKey()] = part{
-						name: role.Name, on: config.SeatAccessOn(own.Enabled), answers: own.Settings, want: want,
+						name: role.Name, on: config.SeatAccessOn(own.Enabled), answers: own.Settings, want: want, named: own.Scope,
 					}
 				}
 			}
@@ -201,8 +202,8 @@ func (c *Connection) stored(read Lookup, agent, place string) (any, bool) {
 		agent = ""
 	}
 	if c.Module.IsGiven(place) {
-		want := c.agents()[agent].want
-		return c.Module.Given(place, want.Permissions, want.Scope)
+		own := c.agents()[agent]
+		return c.Module.Given(place, own.want.Permissions, own.want.Scope, own.named)
 	}
 	setting, _ := c.Module.Find(place)
 	if setting == nil || setting.Kind == module.SettingSecret && agent != "" {

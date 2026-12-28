@@ -87,8 +87,9 @@ func (s *Scope) Part(entry, name string) string {
 
 // Given is what a request's place names of what an agent was given, and false for a
 // place that names none of it. A scope that names nothing is left out of what is sent,
-// where that reaches what the file says it does.
-func (d *Definition) Given(place string, held map[string]PermissionLevel, scope []string) (any, bool) {
+// where that reaches what the file says it does. named is the scope in the order that a person
+// wrote it, which alone says what the first of it is.
+func (d *Definition) Given(place string, held map[string]PermissionLevel, scope, named []string) (any, bool) {
 	if !d.IsGiven(place) {
 		return nil, false
 	}
@@ -99,6 +100,14 @@ func (d *Definition) Given(place string, held map[string]PermissionLevel, scope 
 			out[key] = string(level)
 		}
 		return out, true
+	}
+	if part == firstOfScope {
+		for _, entry := range slices.Concat(named, scope) {
+			if entry = strings.TrimSpace(entry); slices.Contains(scope, entry) {
+				return entry, true
+			}
+		}
+		return nil, false
 	}
 	reach, out := d.Reach(), make([]any, 0, len(scope))
 	for _, entry := range scope {
@@ -456,6 +465,8 @@ func (a at) scope() *Scope {
 		a.fail("has words for an agent that names none, and every agent has to name one")
 	case !s.Required && s.Empty == "" && a.node.Kind == yaml.MappingNode:
 		a.fail("needs %q, what an agent that names none reaches, or required: true", "empty")
+	case s.hasPart(firstOfScope):
+		a.fail("has a group %q in its pattern, and {agent.scope.%s} is the first entry: name it otherwise", firstOfScope, firstOfScope)
 	}
 	return s
 }

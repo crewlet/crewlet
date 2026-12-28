@@ -515,10 +515,12 @@ func unlike(u use, v *held) string {
 
 // The places a request may name of what an agent was given: its permissions as an object
 // and its scope as a list. `agent.scope.<part>` is the group of that name in the scope's
-// pattern, of each entry.
+// pattern, of each entry, and `agent.scope.first` the entry that a person named first, for
+// what takes a single one: a tool's default project.
 const (
 	givenPermissions = "permissions"
 	givenScope       = "scope"
+	firstOfScope     = "first"
 )
 
 // settleGiven holds a use of what an agent was given to where that can stand, and is
@@ -531,6 +533,13 @@ func (r *reader) settleGiven(u use, name, part string) bool {
 	case name == givenPermissions && part == "" && acc.Permissions != nil:
 		if !u.only || !u.spot.body {
 			u.at.fail("names {%s}, an object, where one value goes: only a JSON body takes one, and alone", u.place)
+		}
+	case name == givenScope && acc.Scope != nil && part == firstOfScope:
+		switch {
+		case !acc.Scope.Required:
+			u.at.fail("names {%s}, and an agent may name none: that takes a scope with required: true", u.place)
+		case u.spot.signs:
+			u.at.fail(noSecret, u.place)
 		}
 	case name == givenScope && acc.Scope != nil && (part == "" || acc.Scope.hasPart(part)):
 		u.settleAbsent(!acc.Scope.Required, true)
