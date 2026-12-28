@@ -38,6 +38,7 @@ var limitCases = []suiteCase{
 	{"OneFirstEmailUntilTheyAnswer", oneFirstEmailUntilTheyAnswer},
 	{"AThreadTakesFiveAnswersADay", aThreadTakesFiveAnswers},
 	{"AMonthThatIsUsedUpIsANoWithItsDate", aMonthThatIsUsedUp},
+	{"ABudgetSaysWhatTheNextEmailHears", aBudgetSaysWhatTheNextEmailHears},
 	{"ManyAtOnceNeverPassOneLimit", manyAtOnceNeverPassOneLimit},
 }
 
@@ -1003,6 +1004,67 @@ func aMonthThatIsUsedUp(w *world) {
 	}
 	w.pass(time.Hour)
 	w.deliver(d.ID)
+}
+
+// WHAT IS SAID OF A BUDGET IS WHAT THE NEXT EMAIL HEARS OF IT: that it has room, when it has
+// room again, or a no with its date, and no moment where only places kept for answers fill it.
+// Each window says so for itself, and so do the half of new writers and the space for files.
+func aBudgetSaysWhatTheNextEmailHears(w *world) {
+	month := func(n int) coord.Caps { return coord.Caps{period.Month: n} }
+	midnight := time.Date(2026, time.December, 8, 0, 0, 0, 0, time.UTC)
+	january := time.Date(2027, time.January, 1, 0, 0, 0, 0, time.UTC)
+	bob, stranger := person("bob"), outsider("new@fresh.example")
+	// Three came, two of them from new writers, whose answers are still to come. One went out.
+	w.answered(w.taken(person("ada"), "maya"))
+	w.taken(tom, "maya")
+	w.taken(eve, "maya")
+	hears := func(agent, counter string, p period.Period, from email.Party, may email.May, opens time.Time) {
+		w.Helper()
+		u, next := w.used(agent, counter, p), w.look(w.mail(from, "maya")).Room
+		if u.May != may || !u.Opens.Equal(opens) {
+			w.Errorf("%q, %s a %s: it says %+v, want %q until %s", agent, counter, p, u, may, opens)
+		}
+		if next.May != may || !next.Until.Equal(opens) {
+			w.Errorf("%q, %s a %s: the next email hears %+v, want %q until %s", agent, counter, p, next, may, opens)
+		}
+	}
+	for _, agent := range []string{"", "maya"} {
+		for _, tc := range []struct {
+			caps    caps
+			counter string
+			p       period.Period
+			from    email.Party
+			may     email.May
+			opens   time.Time
+		}{
+			{caps{received: day(4)}, book.CounterReceived, period.Day, bob, email.MayYes, time.Time{}},
+			{caps{received: day(4)}, book.CounterReceivedNew, period.Day, stranger, email.MayLater, midnight},
+			{caps{received: day(3)}, book.CounterReceived, period.Day, bob, email.MayLater, midnight},
+			{caps{received: month(3)}, book.CounterReceived, period.Month, bob, email.MayNo, january},
+			{caps{sent: day(4)}, book.CounterSent, period.Day, bob, email.MayYes, time.Time{}},
+			{caps{sent: month(3)}, book.CounterSent, period.Month, bob, email.MayLater, time.Time{}},
+			{caps{sent: month(4)}, book.CounterSentNew, period.Month, stranger, email.MayLater, time.Time{}},
+			{caps{sent: day(1)}, book.CounterSent, period.Day, bob, email.MayLater, midnight},
+			{caps{sent: month(1)}, book.CounterSent, period.Month, bob, email.MayNo, january},
+		} {
+			w.set(func(l *book.Limits) { l.Received, l.Sent = nil, nil })
+			w.seat("maya", caps{})
+			if agent == "" {
+				w.set(func(l *book.Limits) { l.Received, l.Sent = tc.caps.received, tc.caps.sent })
+			} else {
+				w.seat(agent, tc.caps)
+			}
+			hears(agent, tc.counter, tc.p, tc.from, tc.may, tc.opens)
+		}
+	}
+	w.seat("maya", caps{})
+	hears("", book.CounterBytes, "", bob, email.MayYes, time.Time{})
+	taken := int64(w.used("", book.CounterBytes, "").Used)
+	w.set(func(l *book.Limits) { l.Space = taken })
+	hears("", book.CounterBytes, "", bob, email.MayLater, time.Time{})
+	w.set(func(l *book.Limits) { l.Space, l.Received = space, month(3) })
+	w.pass(24*24*time.Hour + 14*time.Hour) // to 11 o'clock in the evening of the 31st
+	hears("", book.CounterReceived, period.Month, bob, email.MayLater, january)
 }
 
 // Several servers decide at once. A budget is never passed all the same, one email is
