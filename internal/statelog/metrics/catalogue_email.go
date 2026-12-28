@@ -31,5 +31,13 @@ func emailInstruments() []Instrument {
 				"where nobody said. An email that hangs on a silent answer is asked to come again later, " +
 				"so a run of `silence` is email that does not arrive: look at this machine's DNS servers.",
 		},
+		{
+			Name: EmailStepDuration, Kind: KindHistogram, Unit: UnitMilliseconds,
+			Attributes: []string{"step"},
+			Shows: "How long this mail server took to take an email one step further, by the kind of " +
+				"`step`: `agents` hands an agent an email, or tells it of one of its own. That one " +
+				"waits for nobody outside, so where it gets slower the email log or the event stream " +
+				"does, and an agent hears late of what came for it.",
+		},
 	}
 }

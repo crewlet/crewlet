@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -30,6 +31,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/queue/topics"
+	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
 
 // twoAgentsDoc is [emailDoc] with a second agent.
@@ -150,6 +152,7 @@ type mailLoop struct {
 	fleet  *coordmem.Fleet
 	book   *sharedBook
 	handed *handedOver
+	seen   *metrics.Recorder
 	taken  int
 }
 
@@ -159,7 +162,12 @@ func loopOf(t *testing.T, fleet *coordmem.Fleet, b *sharedBook, node string, lan
 	t.Helper()
 	s := &mailLoop{T: t, fleet: fleet, book: b, handed: &handedOver{},
 		e: readyEmailNode(t, fleet, node, seatedEmailCompany(t, twoAgentsDoc))}
+	rec, err := metrics.New()
+	if err != nil {
+		t.Fatal(err)
+	}
 	b.servers = append(b.servers, s.e)
+	s.seen, s.e.metrics = rec, rec
 	s.e.backends.Queue, s.e.email.book, s.e.externalBase = s.handed, b, "https://crewlet.example.com"
 	s.e.pauses.known, s.e.pauses.pauses = true, map[uuid.UUID]coord.SeatPause{}
 	if lanes == nil {
@@ -567,10 +575,10 @@ func (c *script) since() (begun []uuid.UUID, most int) {
 
 // NO LANE WAITS FOR ANOTHER, and each works as many emails at once as it may and none twice:
 // a delivery that takes an hour holds up the next one, where one is the most, and no wake
-// and no check.
+// and no check. How long each step took is counted for its lane.
 //
-// Mutation: walk the lanes one after another, begin a step on an email in hand, or wait for a
-// step before the next look.
+// Mutation: walk the lanes one after another, begin a step on an email in hand, wait for a
+// step before the next look, or count every step as one of the same lane.
 func TestNoLaneWaitsForAnother(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -628,6 +636,59 @@ func TestNoLaneWaitsForAnother(t *testing.T) {
 		if begun, _ := checks.since(); len(begun) != 1 {
 			t.Errorf("once both checks were over %d more were begun, want the third", len(begun))
 		}
+		took := map[string]uint64{}
+		for _, m := range s.seen.Read() {
+			if m.Name == metrics.EmailStepDuration {
+				took[m.Attrs["step"]] += m.Count
+			}
+		}
+		if want := (map[string]uint64{"agents": 7, "checks": 3, "deliveries": 2}); !maps.Equal(took, want) {
+			t.Errorf("the steps that were timed are %v, want %v", took, want)
+		}
+	})
+}
+
+// WHAT MAY NOT GO SIDE BY SIDE IS NOT BEGUN, AND HIDES NOTHING BEHIND IT. A lane is told
+// before each step which emails are in hand: here an agent takes one at a time, so the second
+// email of one agent waits for the first, and the email of another one behind it does not.
+//
+// Mutation: ask the lane once for several steps, or don't tell it what is in hand.
+func TestALaneIsToldWhatIsInHand(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		var lane script
+		over := make(chan struct{})
+		s := loopOf(t, coordmem.NewFleet(), newSharedBook(), "node-a", func(b allEmails) []emailLane {
+			l := lane.lane("agents", 3, email.StateAccepted, func(ctx context.Context, m email.Message) error {
+				select {
+				case <-over:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+				return b.End(ctx, m.ID, "", email.Outcome{State: email.StateHanded})
+			})
+			l.ripe = func(_ context.Context, inHand []email.Message) (r email.Ripe, err error) {
+				for _, m := range inHand {
+					r.Agents = append(r.Agents, m.Agent)
+				}
+				return r, nil
+			}
+			return []emailLane{l}
+		})
+		var ids []uuid.UUID
+		for _, agent := range []string{"maya", "maya", "ben"} {
+			ids = append(ids, s.takesQuietly(agent))
+			time.Sleep(time.Second) // or all three would be due at once, in no order
+		}
+		first, second, other := ids[0], ids[1], ids[2]
+		s.book.moved()
+		if begun, _ := lane.since(); !slices.Equal(asText(begun), asText([]uuid.UUID{first, other})) {
+			t.Errorf("steps were begun on %v, want on the first of each agent, %s and %s", begun, first, other)
+		}
+		close(over)
+		if begun, _ := lane.since(); !slices.Equal(begun, []uuid.UUID{second}) {
+			t.Errorf("once maya's first was over steps were begun on %v, want on %s", begun, second)
+		}
 	})
 }
 
@@ -658,7 +719,7 @@ func TestAStepThatFailsHoldsUpNobody(t *testing.T) {
 			})}
 		})
 		mu.Lock()
-		fails, breaks := s.takesQuietly(), s.takesQuietly()
+		fails, breaks := s.takesQuietly("maya"), s.takesQuietly("maya")
 		bad[fails], bad[breaks] = false, true
 		mu.Unlock()
 		s.book.moved()
@@ -686,13 +747,13 @@ func TestAStepThatFailsHoldsUpNobody(t *testing.T) {
 	}
 }
 
-// takesQuietly is [mailLoop.takes] without a word to the servers.
-func (s *mailLoop) takesQuietly() uuid.UUID {
+// takesQuietly is [mailLoop.takes] of a colleague's email, without a word to the servers.
+func (s *mailLoop) takesQuietly(agent string) uuid.UUID {
 	s.Helper()
 	servers := s.book.servers
 	s.book.servers = nil
 	defer func() { s.book.servers = servers }()
-	return s.takes(email.WhoPerson, "maya")
+	return s.takes(email.WhoPerson, agent)
 }
 
 // A BURST OF EMAILS COSTS NO COLLEAGUE A MESSAGE. An agent is handed three of its new writers
