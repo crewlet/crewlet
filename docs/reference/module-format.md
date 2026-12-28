@@ -375,7 +375,7 @@ By name, at most 12. Their tools reach an agent as `<connection>_<tool>`.
 
 ## People
 
-Each of the company's people may say once who they are at the vendor. From then on the engine knows who acted and who wrote.
+Each of the company's people may say once who they are at the vendor. From then on the engine knows who acted and who wrote. A [product](#products) that leaves `people` out goes by its module's, so a person's one account is for the module and for each such product.
 
 | Key | | What it holds |
 |---|---|---|

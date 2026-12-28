@@ -18,11 +18,16 @@ func (c *Company) peopleApps() map[string]org.PeopleApp {
 	apps := map[string]org.PeopleApp{}
 	for _, name := range c.Connections() {
 		d, read := c.Connected(name)
-		if !read || d.People == nil {
+		if !read || d.KnowsPeople() == nil {
 			continue
 		}
-		apps[name] = org.PeopleApp{Title: module.ConnectionName(d.Title, c.ConnectionOf(name), name),
-			IgnoreCase: d.People.IgnoreCase, Mention: d.People.MentionAround()}
+		people := d.KnowsPeople()
+		app := org.PeopleApp{Title: module.ConnectionName(d.Title, c.ConnectionOf(name), name),
+			IgnoreCase: people.IgnoreCase, Mention: people.MentionAround()}
+		if d.People == nil {
+			app.AccountAt = c.Integrations.Connections[name].Base
+		}
+		apps[name] = app
 	}
 	return apps
 }
@@ -100,6 +105,9 @@ func (c *Company) judgeContactAccount(p *problems, a contactAccount) {
 		p.add(a.path, ErrUnknownValue, "%s is no connection to an installed module, so nobody is known by this "+
 			"account. Write it under the connection's name, or take it out", a.connection)
 	case !read:
+	case d.People == nil && d.KnowsPeople() != nil:
+		p.add(a.path, ErrUnknownValue, "%s knows people by their account at %s. Write it there, once for everything "+
+			"that rests on it, and take this one out", d.Title, c.Integrations.Connections[a.connection].Base)
 	case d.People == nil:
 		p.add(a.path, ErrUnknownValue, "%s knows nobody by an account, so take this one out", d.Title)
 	case envref.Has(a.account): // judged where it is resolved

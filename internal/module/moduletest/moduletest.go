@@ -78,6 +78,16 @@ var Forge string
 //go:embed lounge.yaml
 var Lounge string
 
+// LoungeOfAcme is a module called acme whose one product is the [Lounge], and which says
+// for it how the vendor knows people.
+func LoungeOfAcme() string {
+	about, rest, _ := strings.Cut(Lounge, "program:\n")
+	_, about, _ = strings.Cut(about, "version: 1.0.0\n")
+	people, rest, _ := strings.Cut(rest, "company:\n")
+	return Bundle("format: 1\nname: acme\nversion: 1.0.0\ntitle: Acme\nsummary: The company's account at Acme.\n"+
+		"category: chat\nproducts: [lounge]\n\nprogram:\n"+people, map[string]string{"lounge": about + "company:\n" + rest})
+}
+
 // Shelf is a module of a wiki nobody runs, whose program searches the company's pages and
 // hands over those of a space, and whose webhook tells of one that is another than it was.
 //

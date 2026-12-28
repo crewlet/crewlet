@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"time"
@@ -235,7 +236,7 @@ func (c *Company) vendorChats() []vendorChat {
 		chat := vendorChat{declaredAt: entry(field("integrations"), name), VendorApp: VendorApp{Name: name,
 			Title: module.ConnectionName(d.Title, c.ConnectionOf(name), name)}}
 		if apps[name].Mention != nil {
-			chat.contactKey = org.AccountKey(name)
+			chat.contactKey = org.AccountKey(cmp.Or(apps[name].AccountAt, name))
 		}
 		out = append(out, chat)
 	}

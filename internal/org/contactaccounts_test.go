@@ -9,13 +9,16 @@ import (
 
 // appCompany is a company with one person, whose accounts these are, connected to an
 // app that ignores case and has a mention, and to one that does neither.
-func appCompany(accounts map[string]string) (*Organization, *HumanContact) {
+func appCompany(accounts map[string]string, changes ...func(map[string]PeopleApp)) (*Organization, *HumanContact) {
 	contact := &HumanContact{SlackUserID: "U0HUMAN", Accounts: accounts}
 	o := &Organization{Name: "Nimbus", Roles: []*Role{human(func(r *Role) { r.Contact = contact })},
 		PeopleApps: map[string]PeopleApp{
 			"acme_tracker": {Title: "Acme Tracker", IgnoreCase: true, Mention: []string{"@[", "]"}},
 			"desk":         {Title: "Desk"},
 		}}
+	for _, change := range changes {
+		change(o.PeopleApps)
+	}
 	o.Normalize()
 	return o, contact
 }
@@ -43,6 +46,28 @@ func TestAPersonIsKnownAtAConnectedApp(t *testing.T) {
 	}
 	if unset := c.ResolvedIdentities(lookupFrom(nil)); len(unset) != 2 || len(c.Identities()) != 3 {
 		t.Errorf("with the variable unset Sarah is %+v, and %+v as written", unset, c.Identities())
+	}
+}
+
+// ONE ACCOUNT IS A PERSON'S AT A MODULE AND AT ITS PRODUCTS that go by its people, in the
+// module's spelling and declared once, so that a reader shows it once. An account under
+// such a product's own name stands for nobody.
+//
+// Mutation: read the product's own, and Sarah is two people there.
+func TestAnAccountAtAModuleIsTheProductsToo(t *testing.T) {
+	t.Parallel()
+	_, c := appCompany(map[string]string{"acme_tracker": "U-Sarah", "acme_wiki": "somebody", "desk": "D-1"},
+		func(apps map[string]PeopleApp) {
+			apps["acme_wiki"] = PeopleApp{Title: "Acme Wiki", IgnoreCase: true, Mention: []string{"@[", "]"}, AccountAt: "acme_tracker"}
+			apps["acme_mail"] = PeopleApp{Title: "Acme Mail", IgnoreCase: true, Mention: []string{"@[", "]"}, AccountAt: "acme_tracker"}
+		})
+	at := func(transport Transport, title string) Identity {
+		return Identity{Transport: transport, ExternalID: "u-sarah", Key: "accounts.acme_tracker", Title: title, Mention: "@[u-sarah]"}
+	}
+	want := []Identity{at("acme_tracker", "Acme Tracker"), at("acme_mail", "Acme Mail"), at("acme_wiki", "Acme Wiki"),
+		{Transport: "desk", ExternalID: "D-1", Key: "accounts.desk", Title: "Desk"}}
+	if got := c.ResolvedIdentities(lookupFrom(nil))[1:]; !slices.Equal(got, want) {
+		t.Errorf("Sarah is\n%+v\nwant\n%+v", got, want)
 	}
 }
 

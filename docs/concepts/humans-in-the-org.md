@@ -49,7 +49,7 @@ units:
 | `kind: human` | yes | Marks the seat as human |
 | `contact.slack_user_id` | no | Slack member ID (`U…`): `<@…>` mentions and the channel an agent DMs on escalation |
 | `contact.atlassian_account_id` | no | Atlassian Cloud account ID. One ID covers Jira assignments, Confluence `<ri:user>` mentions and webhook sender attribution on both |
-| `contact.accounts.<connection>` | no | The person's account at a connected [installed module](../getting-started/configuration.md#connecting-an-installed-module) that asks people for one, by the connection's name: sender attribution, and mentions where the module says how to write one. Lowercased where the module says case makes no difference |
+| `contact.accounts.<connection>` | no | The person's account at a connected [installed module](../getting-started/configuration.md#connecting-an-installed-module) that asks people for one, by the connection's name: sender attribution, and mentions where the module says how to write one. An account at a module is also the person's at each of its products that asks for none. Lowercased where the module says case makes no difference |
 | `email` | no | Indexed so a notification addressed to it resolves to the seat. **Not** a delivery channel: no agent has an email tool by default |
 | `availability` | no | Free text rendered into a lead's roster (timezone, hours, response expectations) |
 
