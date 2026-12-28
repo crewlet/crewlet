@@ -40,7 +40,7 @@ fold by phase; `internal/api/queries` holds it against the engine's in both dire
 There are eight exceptions, each held to exactly what makes it one.
 
 **First: a third-party app's own mark** on Company › Integrations
-(`VendorMark`, from `@crewlethq/icons`): Slack's four colours, Atlassian's blue, GitLab's orange, as the app draws them. A mark is identity by
+(`VendorMark`, from `@crewlethq/icons`): Slack's four colours, Atlassian's blue, as the app draws them. A mark is identity by
 definition, and a recoloured Slack mark is not Slack's. It is drawn only beside the third-party app's name, or
 beside a link or reference INTO that app in operator-facing words, where it
 says whose the pull request or channel is ([What prose names is drawn as
@@ -2053,7 +2053,7 @@ Whether the reader may open each ref, and its current name, is one `references` 
   - A label built from an address names only what its site vouches for: an unconfigured Atlassian Cloud tenant is said after its key or page ("DES page 123 (evil.atlassian.net)"); a page is named by space and id, never by the title its address carries; a path segment that decodes to a slash (`a%2Fevil`) or that no code host allows labels nothing, so the address shows as host and path.
 - **Too slow.** Every pattern runs in linear time, since every reader renders an agent's comment, and a run is read once, not on every render of the surrounding surface.
 
-**The company's hosts reach every reader, and nothing else of its integrations does.** A self-hosted GitLab, an Enterprise Server or a Jira site lives at an address no rule can guess, so the frame reads `link_hosts` once ([API Endpoints](api-endpoints.md)): a kind and base address per configured app, which every reader may ask for (`integrations` is an administrator's). A code host's row also names its owners (organizations or groups the company works in), which is what makes a bare `owner/repo` a repository; it carries no repository, project, team, credential or health. A row of a [module's code host](../guides/delegated-decisions.md#a-code-host-from-a-module) brings what the dashboard can't know of its app: the name, the logo, and how its pages are addressed and written.
+**The company's hosts reach every reader, and nothing else of its integrations does.** An Enterprise Server or a Jira site lives at an address no rule can guess, so the frame reads `link_hosts` once ([API Endpoints](api-endpoints.md)): a kind and base address per configured app, which every reader may ask for (`integrations` is an administrator's). A code host's row also names its owners (organizations or groups the company works in), which is what makes a bare `owner/repo` a repository; it carries no repository, project, team, credential or health. A row of a [module's code host](../guides/delegated-decisions.md#a-code-host-from-a-module) brings what the dashboard can't know of its app: the name, the logo, and how its pages are addressed and written.
 - One rule draws every code host's links (`lib/codeHosts.ts`); what differs between hosts is only how their pages are addressed and written.
 - A link to a code host is built only to a repository under an owner its row names: `attacker/exfil#1` keeps GitHub's mark and links nowhere, since owner and name are the writer's words.
 - A code host whose row names no owners links no reference at all.
@@ -4751,7 +4751,7 @@ The directory is **every integration by category**, Crewlet's own services first
 | Chat | Chatlet, Slack |
 | Work tracking | Worklet, Jira |
 | Docs and knowledge | Doclet, Confluence |
-| Code | Gitlet, GitHub, GitLab |
+| Code | Gitlet, GitHub |
 | Cloud and Infrastructure | AWS, Google Cloud, SSH |
 | Mobile apps | Google Play |
 | Advertising | Google Ads, Meta Ads, Apple Ads |

@@ -212,9 +212,9 @@ units:
 	mustCompany(t, `
 name: Acme
 mcp_servers:
-  - {name: gitlab, command: glab, args: [mcp, serve], shared: false}
+  - {name: github, command: my-code-server, shared: false}
 roles:
-  - {name: Dev, handle: dev, mcp_env: {gitlab: {GITLAB_HOST: gitlab.example.com}}}
+  - {name: Dev, handle: dev, mcp_env: {github: {GITHUB_HOST: github.example.com}}}
 `)
 }
 
@@ -275,7 +275,7 @@ func TestAServerBoundToAVendorCredentialTakesNoAccess(t *testing.T) {
 	t.Parallel()
 	for _, entry := range []string{
 		"{name: chat, command: chat-mcp, shared: false, seat_credentials: [{kind: slack, key: SLACK_MCP_XOXB_TOKEN}], access: {seats: [dev]}}",
-		"{name: code, command: glab, args: [mcp, serve], shared: false, access: {seats: [dev]}}",
+		"{name: code, command: github-mcp-server, args: [stdio], shared: false, access: {seats: [dev]}}",
 	} {
 		err := rejects(t, "name: Acme\nroles:\n  - {name: Dev, handle: dev}\nmcp_servers:\n  - "+entry+"\n",
 			"mcp_servers[0].access")
@@ -285,7 +285,7 @@ func TestAServerBoundToAVendorCredentialTakesNoAccess(t *testing.T) {
 	}
 	// SHARED, the same server reads no seat's credential, and takes access.
 	mustCompany(t, "name: Acme\nroles:\n  - {name: Dev, handle: dev}\nmcp_servers:\n"+
-		"  - {name: code, command: glab, args: [mcp, serve], access: {seats: [dev]}}\n")
+		"  - {name: code, command: github-mcp-server, args: [stdio], access: {seats: [dev]}}\n")
 }
 
 // A GRANT TO NOBODY IS ADVISED, never refused: the page writes one while a

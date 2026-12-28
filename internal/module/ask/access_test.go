@@ -324,16 +324,26 @@ func TestOnlyAChangeChangesAnAccount(t *testing.T) {
 // is back with is given up for it.
 func TestACredentialTheVendorDoesNotGiveIsItsNo(t *testing.T) {
 	const kept, own = "secret: true, by: program}\n", "  agent:\n    headers: {Authorization: \"Bearer {agent.token}\"}\n"
+	const webhook = `
+webhook:
+  address: agent
+  register: {by: program}
+  proof: {kind: token, header: X-Token, secret: "{agent.hook}"}
+  id: id
+  events: [{when: {type: run}, did: A run failed, for: {addressee: true}, by: nobody, about: on}]
+`
 	if strings.Count(moduletest.Robots, kept) != 1 || strings.Count(moduletest.Robots, own) != 1 {
 		t.Fatal("the premise: an agent's token is kept in one place and signs in one")
 	}
 	file := []byte(strings.NewReplacer(
-		kept, kept+"    pass: {secret: true, issued: {post: "+robots+"/passes, as: app, value: pass, expires: ends}}\n",
+		kept, kept+"    pass: {secret: true, issued: {post: "+robots+"/passes, as: app, value: pass, expires: ends}}\n"+
+			"    hook: {secret: true, make: token}\n",
 		own, strings.Replace(own, "agent:", "app:", 1)+strings.Replace(own, "agent.token", "agent.pass", 1),
-	).Replace(moduletest.Visits()) + "answers: {says: message}\ntools: {runs: {about: What it runs now., by: program, writes: false}}\n")
+	).Replace(moduletest.Visits()) + "answers: {says: message}\ntools: {runs: {about: What it runs now., by: program, writes: false}}\n" + webhook)
 	for do, ask := range map[Do]func(b *bench) error{
 		DoTool:     func(b *bench) error { return second(b.Tool(t.Context(), "ada", &b.Definition.Tools[0], nil)) },
 		DoAccounts: func(b *bench) error { return second(b.Accounts(t.Context(), []Member{ada()})) },
+		DoWebhook:  func(b *bench) error { return second(b.KeepWebhook(t.Context(), "ada", address, nil)) },
 		DoChange: func(b *bench) error {
 			return second(b.Change(t.Context(), ChangeQuestion{Change: "mint", Steps: 1, Agent: ada()}, new(vault).keep))
 		},
@@ -374,12 +384,12 @@ func TestACredentialTheVendorDoesNotGiveIsItsNo(t *testing.T) {
 // TestAPassKeepsTimeForItsChanges holds that a look takes no more than half of what is
 // left of a pass.
 func TestAPassKeepsTimeForItsChanges(t *testing.T) {
-	if got := shareOf(t.Context(), time.Minute); got != time.Minute {
+	if got := ShareOf(t.Context(), time.Minute); got != time.Minute {
 		t.Errorf("without an end it has %s", got)
 	}
 	for left, want := range map[time.Duration]time.Duration{time.Hour: time.Minute, 40 * time.Second: 20 * time.Second, time.Second: time.Second} {
 		ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(left))
-		if got := shareOf(ctx, time.Minute); got > want || got < want-time.Second {
+		if got := ShareOf(ctx, time.Minute); got > want || got < want-time.Second {
 			t.Errorf("with %s left it has %s, want %s", left, got, want)
 		}
 		cancel()

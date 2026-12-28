@@ -86,10 +86,15 @@ func emailRestored(ctx context.Context, b *config.Bootstrap, broker *jetstream.C
 	if err = errors.Join(err, db.Close()); err != nil || held {
 		return held, err
 	}
-	stream, book := emaildomain.Domain{}.Stream().Name, emaildomain.BookSubject().Wire()
-	if _, placed := m.Domains[stream]; !placed {
+	if _, placed := m.Domains[emaildomain.Domain{}.Stream().Name]; !placed {
 		return false, nil // of a Crewlet that had no emails
 	}
+	return emailOnRestoredLog(ctx, b, broker)
+}
+
+// emailOnRestoredLog is whether the restored log of emails has a record of the book.
+func emailOnRestoredLog(ctx context.Context, b *config.Bootstrap, broker *jetstream.Coordination) (bool, error) {
+	stream, book := emaildomain.Domain{}.Stream().Name, emaildomain.BookSubject().Wire()
 	info, err := jsprovision.ReadWith(ctx, jsprovision.Clustered(clusteredStream(b)).Timing(),
 		func(ctx context.Context) (*natsjs.StreamInfo, error) {
 			log, err := broker.JetStream().Stream(ctx, stream)

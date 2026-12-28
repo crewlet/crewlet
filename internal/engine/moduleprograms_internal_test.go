@@ -297,8 +297,8 @@ func TestAProgramIsToldWhereAnAppsEventsGo(t *testing.T) {
 }
 
 // A MODULE'S ADDRESSES ARE CAUGHT UP ON WITH THE VENDORS': the company's, and that of each
-// agent that is on and whose deliveries this node could prove. Its program is asked about
-// each with where this deployment takes them.
+// agent that is on, can sign in, and whose deliveries this node could prove. Its program is
+// asked about each with where this deployment takes them.
 func TestAModulesAddressesAreCaughtUpOn(t *testing.T) {
 	t.Parallel()
 	e := connectedEngine(t, "")
@@ -315,7 +315,7 @@ func TestAModulesAddressesAreCaughtUpOn(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := errors.Join(sink.Record(t.Context(), "MODULE_DESK__HOOK", "s-0"), sink.Record(t.Context(), "MODULE_DESK__HOOK__ADA", "s-1"),
-		sink.Flush(t.Context())); err != nil {
+		sink.Record(t.Context(), "MODULE_DESK__TOKEN__ADA", "t-1"), sink.Flush(t.Context())); err != nil {
 		t.Fatal(err)
 	}
 	e.refreshSecrets(t.Context())

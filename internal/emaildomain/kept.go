@@ -62,8 +62,9 @@ const (
 
 // Over is the first emails that came or were written before then, most of them at most: the
 // oldest of all, or of those alone that reached nobody ([Unreached]) the oldest of each state.
-func (l *Log) Over(ctx context.Context, before time.Time, most int, unreached bool) (ids []uuid.UUID, err error) {
-	err = l.unsealed(ctx, asItStands, func(tx *sql.Tx) error {
+func (l *Log) Over(ctx context.Context, before time.Time, most int, unreached bool) ([]uuid.UUID, error) {
+	var ids []uuid.UUID
+	err := l.unsealed(ctx, asItStands, func(tx *sql.Tx) error {
 		ids = nil
 		find := func(statement string, lead ...any) error {
 			if len(ids) == most {
@@ -91,7 +92,7 @@ func (l *Log) Over(ctx context.Context, before time.Time, most int, unreached bo
 
 // Purge deletes the email called id if it is still over ([Log.Over]), and says whether it did. One
 // that its sender brought again since it was found came only now, and its agent may have it.
-func (l *Log) Purge(ctx context.Context, id uuid.UUID, before time.Time, unreached bool) (gone bool, err error) {
+func (l *Log) Purge(ctx context.Context, id uuid.UUID, before time.Time, unreached bool) (bool, error) {
 	f := email.Filter{ID: id, Before: before}
 	at, err := l.decide(ctx, book.VerbDelete, nil, func(v book.View, _ book.Limits) (book.Change, error) {
 		rows, err := v.(*view).named(f, 1)

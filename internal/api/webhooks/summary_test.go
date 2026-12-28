@@ -55,27 +55,6 @@ func TestSummariesNameWhoWhatAndWhere(t *testing.T) {
 			want: []string{"pushed 2 commit(s) to main"},
 		},
 		{
-			name: "a GitLab merge request",
-			path: "/webhooks/gitlab",
-			body: `{"object_kind":"merge_request","user":{"username":"jo"},
-			        "object_attributes":{"iid":7,"action":"open","title":"Ship it"},
-			        "project":{"path_with_namespace":"acme/api"}}`,
-			headers: func(b []byte) map[string]string {
-				return gitlabDelivery(b, gitlabSecret, "msg_s1", pinned)
-			},
-			want: []string{"GitLab", "jo", "open MR !7", "Ship it", "acme/api"},
-		},
-		{
-			name: "a GitLab pipeline",
-			path: "/webhooks/gitlab",
-			body: `{"object_kind":"pipeline","object_attributes":{"status":"failed"},
-			        "project":{"path_with_namespace":"acme/api"}}`,
-			headers: func(b []byte) map[string]string {
-				return gitlabDelivery(b, gitlabSecret, "msg_s2", pinned)
-			},
-			want: []string{"pipeline failed", "acme/api"},
-		},
-		{
 			name: "a Jira issue",
 			path: "/webhooks/jira",
 			body: `{"webhookEvent":"jira:issue_created","user":{"displayName":"Sam"},

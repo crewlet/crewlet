@@ -128,19 +128,19 @@ func TestADisconnectNamesNoCredentialNobodySet(t *testing.T) {
 	s := newSurface(t)
 	s.seedDocument(t, identityDoc)
 
-	s.withPass(t, &recordingPass{kind: integration.KindGitLab})
-	out := s.do(t, http.MethodDelete, "/setup/integrations/gitlab", `{}`, nil)
+	s.withPass(t, &recordingPass{kind: integration.KindGitHub})
+	out := s.do(t, http.MethodDelete, "/setup/integrations/github", `{}`, nil)
 	if out.Code != http.StatusAccepted {
 		t.Fatalf("disconnect = %d: %s", out.Code, out.Body)
 	}
 	orphans, _ := decode(t, out)["orphaned_secrets"].([]any)
 
-	// The routing token is optional and this company never set one.
-	if slices.Contains(orphans, any("GITLAB_ROUTING_TOKEN")) {
+	// The organization token is optional and this company never set one.
+	if slices.Contains(orphans, any("GITHUB_TOKEN")) {
 		t.Errorf("orphaned_secrets = %v, naming a credential nobody stored", orphans)
 	}
 	// What it DID set is still named.
-	if !slices.Contains(orphans, any("GL_SIGN")) {
+	if !slices.Contains(orphans, any("GH_SIGN")) {
 		t.Errorf("orphaned_secrets = %v, want the signing secret named", orphans)
 	}
 }
@@ -455,16 +455,16 @@ func TestADisconnectRefusedByAConcurrentPassSaysItIsRetryable(t *testing.T) {
 	t.Parallel()
 	s := newSurface(t)
 	s.seedDocument(t, identityDoc)
-	_, runner := s.withPass(t, &recordingPass{kind: integration.KindGitLab})
+	_, runner := s.withPass(t, &recordingPass{kind: integration.KindGitHub})
 
 	// SOMETHING ELSE IS WRITING AT IT, held for the whole request.
-	_, release, held, err := runner.Hold(t.Context(), integration.KindGitLab)
+	_, release, held, err := runner.Hold(t.Context(), integration.KindGitHub)
 	if err != nil || !held {
 		t.Fatalf("the premise is wrong: Hold = %v, %v", held, err)
 	}
 	defer release()
 
-	out := s.do(t, http.MethodDelete, "/setup/integrations/gitlab", `{}`, nil)
+	out := s.do(t, http.MethodDelete, "/setup/integrations/github", `{}`, nil)
 	if out.Code != http.StatusServiceUnavailable {
 		t.Fatalf("disconnect = %d: %s", out.Code, out.Body)
 	}
@@ -475,7 +475,7 @@ func TestADisconnectRefusedByAConcurrentPassSaysItIsRetryable(t *testing.T) {
 			"treats both as terminal", body["error"])
 	}
 	if detail, _ := body["detail"].(string); !strings.Contains(detail, "Try again") ||
-		strings.Contains(detail, "setupapi") || strings.Contains(detail, "gitlab") {
+		strings.Contains(detail, "setupapi") || strings.Contains(detail, "github") {
 		t.Errorf("detail = %q, which does not say the request is worth "+
 			"repeating, or says it in the error's own words", detail)
 	}
@@ -505,7 +505,7 @@ func TestADisconnectRefusedForAnyOtherReasonIsNotABusySurface(t *testing.T) {
 	s.status.loadErr = fmt.Errorf("read the status row: %w", coord.ErrUnavailable)
 	s.status.mu.Unlock()
 
-	out := s.do(t, http.MethodDelete, "/setup/integrations/gitlab", `{}`, nil)
+	out := s.do(t, http.MethodDelete, "/setup/integrations/github", `{}`, nil)
 	if out.Code != http.StatusServiceUnavailable {
 		t.Fatalf("disconnect = %d: %s", out.Code, out.Body)
 	}

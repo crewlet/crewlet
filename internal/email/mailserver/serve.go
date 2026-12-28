@@ -34,16 +34,12 @@ const longestTalk = smtptalk.MaxTalk + time.Minute
 
 // Serve talks with the mail server at the other end of c, which has connected from client, and
 // closes c. It asks door what a [smtptalk.Server] asks, in the same order and one question at a
-// time, on this goroutine. It returns once that is over, and then asks nothing any more.
-//
-// WHO MAY CONNECT IS ASKED BEFORE THE PROCESS HAS THE CONNECTION, so nobody who is turned away
-// costs it anything, however many they are. It takes 256 talks at once (internal/walled), so a
-// door lets fewer in.
+// time, on this goroutine, and nothing any more once it has returned. The door has to let fewer
+// than 256 in, which is as many as the process takes (internal/walled).
 //
 // THE TALK HAPPENS IN A PROCESS THAT EVERY TALK IS IN, so all of them end where that one does,
-// and whoever was to bring an email brings it again. The next talk has a new one. An error is
-// why there was no talk, or why it was cut. What whoever runs this machine has to know of that
-// is in the log already.
+// and whoever was to bring an email brings it again, to a new one. An error is why there was no
+// talk, or why it was cut. What whoever runs this machine has to know is in the log already.
 //
 // Once ctx is over, or the server closes, the talk says goodbye: 421, or first the door's last
 // answer, which has to come soon then ([smtptalk.Door]).
@@ -76,6 +72,8 @@ func (s *Server) serve(ctx context.Context, c *net.TCPConn, with caller, door sm
 		return err
 	}
 	defer leave()
+	// BEFORE THE PROCESS HAS THE CONNECTION, so that nobody who is turned away costs it anything,
+	// however many they are.
 	if a := door.Connect(ctx, with.Client); a.Code != takes.Code || a.End {
 		smtptalk.Refuse(c, a)
 		return nil

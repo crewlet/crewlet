@@ -75,7 +75,7 @@ func TestARestoredCompanySendsNothingUnasked(t *testing.T) {
 			if err != nil {
 				t.Fatalf("boot the restored node: %v", err)
 			}
-			defer restored.Stop(context.Background())
+			defer restored.Stop(context.WithoutCancel(ctx))
 			waitUntil(t, 10*time.Second, "the node to read whether email is stopped", func() bool {
 				_, known := restored.emailStopped()
 				return known

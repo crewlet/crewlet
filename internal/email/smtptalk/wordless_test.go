@@ -129,21 +129,26 @@ func sealed(t testing.TB, client *tls.Conn, keys string, size int) (records []by
 	return records[:size]
 }
 
+// agreedOnTLS is a talk that has just agreed to STARTTLS, with nothing left to hear.
+//
+//fixedwait:bubble
+func agreedOnTLS(t *testing.T) *served {
+	t.Helper()
+	config, _ := withKeyElsewhere(t)
+	s := talking(t, &Server{Name: "mx.example.com", TLS: config}, &record{})
+	s.lines("EHLO client.example")
+	s.watched()
+	s.lines("STARTTLS")
+	s.watched()
+	s.hears("220 ", "250-", "250-", "250-", "250-", "250-", "250 ", "220 ")
+	return s
+}
+
 // TestTLSBringsAWord within 20 KiB or the talk is over: a message of TLS's own is kept until
 // it is whole, and nothing of it is held back that long, be it a hello, a certificate that
 // nobody asked for, or something behind the handshake. A talk that is encrypted by then hears
 // why.
 func TestTLSBringsAWord(t *testing.T) {
-	begun := func(t *testing.T) *served {
-		config, _ := withKeyElsewhere(t)
-		s := talking(t, &Server{Name: "mx.example.com", TLS: config}, &record{})
-		s.lines("EHLO client.example")
-		s.watched()
-		s.lines("STARTTLS")
-		s.watched()
-		s.hears("220 ", "250-", "250-", "250-", "250-", "250-", "250 ", "220 ")
-		return s
-	}
 	hello := func(t testing.TB) []byte { return weighty(t, 300) }
 	for name, sent := range map[string]func(t testing.TB) []byte{
 		"a hello": func(testing.TB) []byte {
@@ -153,7 +158,7 @@ func TestTLSBringsAWord(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				s, text := begun(t), sent(t)
+				s, text := agreedOnTLS(t), sent(t)
 				s.says(string(text[:20<<10-1]))
 				s.goesOn()
 				s.says("\x00")

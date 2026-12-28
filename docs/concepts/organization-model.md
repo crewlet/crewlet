@@ -72,8 +72,8 @@ Role (a SEAT: can live at root level OR inside a unit)
 ├── Responsibilities, BehavioralGuidelines []string
 ├── Contact *HumanContact              (human seats, optional: slack_user_id,
 │                                       atlassian_account_id, github_login,
-│                                       gitlab_username, and accounts, by the
-│                                       connection to an installed module — where a
+│                                       and accounts, by the connection to an
+│                                       installed module — where a
 │                                       message can be sent. Who holds the seat
 │                                       on the engine's own surface is the
 │                                       identity directory's, not a field here)
@@ -358,7 +358,7 @@ Marcus Rivera       marcus-rivera
 Alex Kim            alex-kim
 ```
 
-Handles are the canonical identity inside and outside the document: a unit's `lead:` and every `manages:` entry name a seat by handle, as do notification routing and external mappings (e.g. a Jira assignee, a GitLab service account). Nothing references a seat by its `name`. A seat's `email` is matched too, since inbound Jira and GitHub payloads identify people by address. A plus tag spelling a seat's handle names that seat (`notif+sarah-chen@co.com` is `sarah-chen`, whatever address she declares); otherwise an address matches the seat that declared it, compared lower-cased with any plus tag dropped, so `sarah+jira@co.com` reaches the seat declaring `sarah@co.com`. Two seats whose addresses compare equal that way are refused, and a person's own sub-address tag should not be a seat's handle. Set a custom handle:
+Handles are the canonical identity inside and outside the document: a unit's `lead:` and every `manages:` entry name a seat by handle, as do notification routing and external mappings (e.g. a Jira assignee, a GitHub App). Nothing references a seat by its `name`. A seat's `email` is matched too, since inbound Jira and GitHub payloads identify people by address. A plus tag spelling a seat's handle names that seat (`notif+sarah-chen@co.com` is `sarah-chen`, whatever address she declares); otherwise an address matches the seat that declared it, compared lower-cased with any plus tag dropped, so `sarah+jira@co.com` reaches the seat declaring `sarah@co.com`. Two seats whose addresses compare equal that way are refused, and a person's own sub-address tag should not be a seat's handle. Set a custom handle:
 
 ```yaml
 roles:
@@ -400,7 +400,7 @@ duplicate unit key "platform": 2 units answer to it (unit "Platform" under unit 
 Handle uniqueness is a **runnable** rule: a document breaking it is refused everywhere it is read. Unit-key uniqueness is an **admission rule**, as is a [`unit:` reference on a seat declared inside another unit](#a-seats-unit-reference): authoring hygiene that a company breaking one still runs under, which a later build may add to or relax. They are enforced where a document is *submitted* and only reported where a revision is *applied*, because in a rolling upgrade a newer peer may activate a revision admitted under rules this build does not share, and refusing it would split the fleet's epoch:
 
 - **Refused on every write.** `PUT /config`, `PATCH /config`, a per-entity write, a `/setup` submission that changes the document, `crewlet config import`, `crewlet validate` and a company file `crewlet run` imports as a new revision (`-company` where no company exists yet, `-import-company` over a different company) all refuse a document that breaks one, naming the rule. This includes a write to a company whose stored revision already breaks it and a write that does not touch what breaks it. The write that corrects it is accepted.
-- **Applied with a warning.** A stored revision that breaks one (activated by a newer peer) is applied by every node: one started with `-import-company` naming a file that is that revision, a node booting on it (with a `-company` file beside it that is that revision, or one the store's own company outranks), and `POST /config/reload`, a `/setup` credential rotation (which reloads) and a revert to it all still work. The vendor commands that act on a company file without storing it (`crewlet gitlab provision` and its siblings, `crewlet llm status`) read one as it stands. Each node logs `org_admission_warning` once per violation when it applies the epoch, naming the revision and the entities, with each document path under `paths`.
+- **Applied with a warning.** A stored revision that breaks one (activated by a newer peer) is applied by every node: one started with `-import-company` naming a file that is that revision, a node booting on it (with a `-company` file beside it that is that revision, or one the store's own company outranks), and `POST /config/reload`, a `/setup` credential rotation (which reloads) and a revert to it all still work. The vendor commands that act on a company file without storing it (`crewlet github provision` and its siblings, `crewlet llm status`) read one as it stands. Each node logs `org_admission_warning` once per violation when it applies the epoch, naming the revision and the entities, with each document path under `paths`.
 - **Always readable.** `GET /config`, the revision reads, diffs, `crewlet config show` and `crewlet config export` serve the stored document as it is, so a violation can be seen and corrected.
 
 ### A unit's key is its identity

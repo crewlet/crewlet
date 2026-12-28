@@ -97,11 +97,11 @@ test("a variable's bare name is picked out, and an acronym is not", () => {
   render(
     <span>
       {marked(
-        "Mint an API token, sealed as GITLAB_TOKEN_SRE, then check mcp_env.tracker.API_TOKEN",
+        "Mint an API token, sealed as TRACKER_TOKEN_SRE, then check mcp_env.tracker.API_TOKEN",
       )}
     </span>,
   );
-  const name = screen.getByText("GITLAB_TOKEN_SRE");
+  const name = screen.getByText("TRACKER_TOKEN_SRE");
   expect(name.tagName).toBe("CODE");
   expect(name.className).toContain("crewlet-inline-code--reference");
   expect(screen.getByText("mcp_env.tracker.API_TOKEN").tagName).toBe("CODE");
@@ -118,15 +118,13 @@ test("the domain of an address is not a config path", () => {
   render(<span data-testid="said">{marked(sentence)}</span>);
   expect(screen.getByTestId("said").querySelector("code")).toBeNull();
   expect(screen.getByText(sentence)).toBeTruthy();
-  expect(paths(`${sentence}, then set integrations.gitlab.url`)).toEqual([
-    "integrations.gitlab.url",
-  ]);
+  expect(paths(`${sentence}, then set integrations.jira.url`)).toEqual(["integrations.jira.url"]);
 });
 
 // A LINK GOES WHERE THE SENTENCE PUTS IT.
 //
 // Only the person writing the sentence knows which words the link is about.
-// Appended, it became "Open GitLab" after a full stop, and a reader had to
+// Appended, it became "Open the vendor" after a full stop, and a reader had to
 // work out which of several pages the form meant.
 test("a sentence carries its own link and its own literals", () => {
   render(

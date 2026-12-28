@@ -144,7 +144,7 @@ export function SecretDialog({
           // "e.g." so the example reads as a hint rather than as a value
           // already typed: an upper-case identifier in the tertiary tone
           // still looked like a pre-filled field at a glance.
-          placeholder="e.g. GITLAB_TOKEN_SWE"
+          placeholder="e.g. SENTRY_TOKEN_SWE"
           help="Letters, digits and underscores. Can’t start with a digit."
           error={nameWrong ?? undefined}
         />

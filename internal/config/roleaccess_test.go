@@ -18,16 +18,6 @@ name: Acme
 roles:
   - {name: SRE, handle: sre, integrations: {jira: {enabled: true, project_role: "10101"}}}
 `, "roles[0].integrations.jira.enabled", ErrConflict},
-		{"a GitLab role GitLab does not have", `
-name: Acme
-roles:
-  - {name: SRE, handle: sre, integrations: {gitlab: {enabled: false, access_level: 35}}}
-`, "roles[0].integrations.gitlab.access_level", ErrUnknownValue},
-		{"a default and a custom GitLab role at once", `
-name: Acme
-roles:
-  - {name: SRE, handle: sre, integrations: {gitlab: {enabled: false, access_level: 30, member_role_id: 4}}}
-`, "roles[0].integrations.gitlab.member_role_id", ErrConflict},
 		{"a GitHub permission an agent's app does not hold", `
 name: Acme
 roles:
@@ -55,8 +45,8 @@ units:
 		{"a block on a human seat", `
 name: Acme
 roles:
-  - {name: Founder, handle: founder, kind: human, integrations: {gitlab: {enabled: false}}}
-`, "roles[0].integrations.gitlab", ErrConflict},
+  - {name: Founder, handle: founder, kind: human, integrations: {jira: {enabled: false}}}
+`, "roles[0].integrations.jira", ErrConflict},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -85,42 +75,42 @@ roles:
 }
 
 // THE ENGINE BINDS A SEAT'S OWN CREDENTIAL TO ITS PER-SEAT SERVER (D15), under
-// the key the server reads, and only for a seat that is on. The engine provisions GitLab,
+// the key the server reads, and only for a seat that is on. The engine provisions GitHub,
 // so the credential is the one it seals (D4b).
 func TestTheOrgModelBindsASeatsCredentialToItsTool(t *testing.T) {
 	t.Parallel()
 	c := parsedDoc(t, `
 name: Acme
 integrations:
-  gitlab: {enabled: true, url: "https://gitlab.example.com", provisioning: {group: acme}}
+  github: {enabled: true, webhook_secret: "${GITHUB_HOOK}", provisioning: {org: acme}}
 mcp_servers:
   - name: code
     transport: http
     url: "https://code.example.com/mcp"
     shared: false
-    seat_credentials: [{kind: gitlab, key: Authorization, prefix: "Bearer "}]
-  - {name: gitlab, command: gitlab-mcp, shared: false}
+    seat_credentials: [{kind: github, key: Authorization, prefix: "Bearer "}]
+  - {name: github, command: github-mcp-server, shared: false}
 roles:
   - name: SRE
     handle: sre
     mcp_env: {code: {authorization: "stale"}}
     integrations:
-      gitlab: {enabled: true, access_level: 30}
+      github: {enabled: true, permissions: {contents: read}}
   - name: CTO
     handle: cto
     integrations:
-      gitlab: {enabled: false, access_level: 30}
+      github: {enabled: false, permissions: {contents: read}}
 `)
 	o, err := c.Organization()
 	if err != nil {
 		t.Fatalf("Organization: %v", err)
 	}
 	sre := o.AgentSeatByHandle("sre")
-	if got := sre.MCPEnv["code"]; len(got) != 1 || got["Authorization"] != "Bearer ${GITLAB_TOKEN_SRE}" {
+	if got := sre.MCPEnv["code"]; len(got) != 1 || got["Authorization"] != "Bearer ${GITHUB_APP_TOKEN_SRE}" {
 		t.Errorf("sre's code block = %v, want only Authorization bound to its own token", got)
 	}
-	if got := sre.MCPEnv["gitlab"]["GITLAB_PERSONAL_ACCESS_TOKEN"]; got != "${GITLAB_TOKEN_SRE}" {
-		t.Errorf("sre's gitlab variable = %q", got)
+	if got := sre.MCPEnv["github"]["GITHUB_PERSONAL_ACCESS_TOKEN"]; got != "${GITHUB_APP_TOKEN_SRE}" {
+		t.Errorf("sre's github variable = %q", got)
 	}
 	if _, bound := o.AgentSeatByHandle("cto").MCPEnv["code"]; bound {
 		t.Error("a seat that is off was bound a tool")
@@ -264,29 +254,17 @@ units:
 
 // A SEAT MANAGED OUTSIDE CREWLET NAMES NO LEVEL (D4b): where the engine does
 // not provision the kind, an agent that is on holds whatever access its
-// account was given there, so `enabled: true` alone is a whole block. Where the
-// engine provisions it, the level is required, because it is what the engine
-// grants. Mutation: require the level whatever the mode, and a
-// company with external seats is refused.
-func TestALevelIsRequiredOnlyWhereTheEngineGrantsIt(t *testing.T) {
+// account was given there, so `enabled: true` alone is a whole block. Mutation:
+// require a level of every seat that is on, and a company with external seats
+// is refused.
+func TestAnExternalSeatIsOnWithNoLevel(t *testing.T) {
 	t.Parallel()
-	external := `
+	if _, err := ParseCompany([]byte(`
 name: Acme
 roles:
-  - {name: SRE, handle: sre, integrations: {github: {enabled: true}, gitlab: {enabled: true}}}
-`
-	if _, err := ParseCompany([]byte(external)); err != nil {
+  - {name: SRE, handle: sre, integrations: {github: {enabled: true}, slack: {enabled: true}}}
+`)); err != nil {
 		t.Fatalf("an external seat that is on with no level was refused: %v", err)
-	}
-	engine := `
-name: Acme
-integrations:
-  gitlab: {enabled: true, url: "https://gitlab.example.com", provisioning: {group: acme}}
-roles:
-  - {name: SRE, handle: sre, integrations: {gitlab: {enabled: true}}}
-`
-	if err := rejects(t, engine, "roles[0].integrations.gitlab.access_level"); !errors.Is(err, ErrMissing) {
-		t.Fatalf("an engine-provisioned seat with no role: want ErrMissing, got %v", err)
 	}
 }
 

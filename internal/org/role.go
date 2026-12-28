@@ -48,7 +48,6 @@ const (
 	TransportJira       Transport = "jira"
 	TransportConfluence Transport = "confluence"
 	TransportGitHub     Transport = "github"
-	TransportGitLab     Transport = "gitlab"
 )
 
 // ValidHandle reports whether s is a registry-safe seat handle: lowercase
@@ -97,10 +96,6 @@ type HumanContact struct {
 	// value here would never match.
 	GitHubLogin string `yaml:"github_login,omitempty" json:"github_login,omitempty"`
 
-	// GitLabUsername is a GitLab username — assignment, review requests and
-	// sender attribution. Lowercased for the same reason as GitHubLogin.
-	GitLabUsername string `yaml:"gitlab_username,omitempty" json:"gitlab_username,omitempty"`
-
 	// Accounts are the person's accounts at the company's connected apps, by the
 	// connection's name. One at a connection that is gone, or whose module says
 	// nothing of people or was not read, stands for nobody and is kept.
@@ -143,7 +138,7 @@ type contactField struct {
 	// lowercase marks a field whose LITERAL values are lowercased, because
 	// two spellings differing only in case are one account:
 	//
-	//   - github_login, gitlab_username: both platforms compare logins without
+	//   - github_login: GitHub compares logins without
 	//     case, and the engine's webhook parser and identity lookup lowercase,
 	//     so a mixed-case literal would never resolve.
 	//
@@ -164,7 +159,6 @@ const (
 	fieldSlackUserID = iota
 	fieldAtlassianAccountID
 	fieldGitHubLogin
-	fieldGitLabUsername
 )
 
 // contactFields is every identity a contact can carry, in config order.
@@ -173,7 +167,6 @@ var contactFields = []contactField{
 	{key: "slack_user_id", value: func(c *HumanContact) *string { return &c.SlackUserID }},
 	{key: "atlassian_account_id", value: func(c *HumanContact) *string { return &c.AtlassianAccountID }},
 	{key: "github_login", lowercase: true, value: func(c *HumanContact) *string { return &c.GitHubLogin }},
-	{key: "gitlab_username", lowercase: true, value: func(c *HumanContact) *string { return &c.GitLabUsername }},
 }
 
 // contactTransports is THE transport-to-field table: which field carries a
@@ -192,7 +185,6 @@ var contactTransports = []struct {
 	{TransportJira, fieldAtlassianAccountID, "Jira"},
 	{TransportConfluence, fieldAtlassianAccountID, "Confluence"},
 	{TransportGitHub, fieldGitHubLogin, "GitHub"},
-	{TransportGitLab, fieldGitLabUsername, "GitLab"},
 }
 
 // accountsKey begins the [Identity.Key] of an account at a connection.

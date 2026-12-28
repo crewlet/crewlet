@@ -11,7 +11,7 @@
  *
  * NO HOSTS OUTSIDE THE FRAME, rather than a read of its own: a surface
  * rendered without the frame (a signed-out page, a suite) draws every public
- * host's mark (github.com, gitlab.com, Slack, Atlassian Cloud) and links no
+ * host's mark (github.com, Slack, Atlassian Cloud) and links no
  * bare reference, which is the honest answer for a reader nobody asked
  * about. A fallback read here would be the per-caller read this module
  * exists to remove.

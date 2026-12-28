@@ -232,7 +232,7 @@ test("removing the accounts names each agent and where to delete its app", () =>
 // AN APP THE ENGINE REMOVES ITSELF HANDS OVER NOTHING.
 test("an integration with nothing to hand over renders no roster", () => {
   render(
-    <DisconnectDialog name="GitLab" kinds={["gitlab"]} onClose={() => {}} onDone={() => {}} />,
+    <DisconnectDialog name="GitHub" kinds={["github"]} onClose={() => {}} onDone={() => {}} />,
   );
   fireEvent.click(screen.getByRole("checkbox"));
   expect(screen.queryByText("Link to delete")).toBeNull();
