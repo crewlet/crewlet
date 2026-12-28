@@ -232,6 +232,8 @@ func runIn(inv invocation, args []string, stdout, stderr io.Writer) (err error) 
 		return runConfig(environ, rest, stdout, stderr)
 	case "module":
 		return runModule(environ, rest, os.Stdin, stdout, stderr)
+	case "knowledge":
+		return runKnowledge(environ, rest, stdout, stderr)
 	case "iam":
 		return runIAM(environ, rest, os.Stdin, stdout, stderr)
 	case "migrate":
@@ -299,7 +301,8 @@ func usage(w io.Writer) {
 
 Usage:
   crewlet run [flags]         Run the engine (API, agents and workers by default)
-                              -roles data|ingress|seats|workers narrows what this node does
+                              -roles narrows what this node does, to one or more of
+                              %s
   crewlet engine [flags]      The engine that "crewlet run" starts and stays beside. Run
                               it alone, with run's flags, only where something else
                               starts it again whenever it ends, as Kubernetes does
@@ -382,6 +385,8 @@ Usage:
   crewlet config <cmd>        Import, inspect and activate company revisions
   crewlet module <cmd>        Install integrations from outside the engine, and
                               pack and publish your own
+  crewlet knowledge <cmd>     Publish a folder of Markdown into the company's
+                              knowledge base, and check its tool skills
   crewlet iam <cmd>           People, seats, invitations, permissions,
                               sessions and tokens
   crewlet llm <cmd>           Log in, verify and export the harnesses every model
@@ -406,7 +411,7 @@ Usage:
                               for the engine, opens one, or takes one to another mail server
   crewlet jira <cmd>          Report a Jira instance's seat accounts and projects
   crewlet slack <cmd>         Retired: each agent's Slack app is the reconcile loop's
-  crewlet confluence <cmd>    Register the inbound hooks; publish markdown and tool skills into spaces
+  crewlet confluence <cmd>    Register the inbound hooks
   crewlet version             Print the version
   crewlet help                Show this message
 
@@ -433,7 +438,7 @@ Environment:
             iam token" (whose -login form signs in instead and reads none).
             It's never a flag (flags end up in shell history) and never
             read from the config file.
-`, version.String(), defaultBootstrapPath, defaultCompanyPath, apiTokenEnv)
+`, version.String(), roleNames(", "), defaultBootstrapPath, defaultCompanyPath, apiTokenEnv)
 }
 
 // The tiers are separate files because they answer to separate people: the
@@ -1998,6 +2003,10 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 	if err != nil {
 		return nil, err
 	}
+	knowledgeSurface, err := api.NewKnowledgeSurface(e)
+	if err != nil {
+		return nil, err
+	}
 	secretSurface, err := secretsapi.New(secretsapi.Options{
 		Fleet: e.Backends().Fleet, Cipher: cipher, Clock: e.FleetTime(),
 		ActiveKeyID: boot.Secrets.ActiveKeyID,
@@ -2335,7 +2344,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		// listener writes the event store here, as the operator surface's does.
 		Audit:   e.Backends().Queue,
 		Config:  configSurface,
-		Secrets: secretSurface, Modules: moduleSurface,
+		Secrets: secretSurface, Modules: moduleSurface, Knowledge: knowledgeSurface,
 		Setup: setupSurface,
 		// The operate surface's own reads and writes: the active document as
 		// /config masks it, the directory's people, the fleet's executor runs,

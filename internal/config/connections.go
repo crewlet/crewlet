@@ -36,6 +36,7 @@ type Connection struct {
 // RoleConnection is one agent's part in a connected module.
 type RoleConnection struct {
 	Enabled     *bool                      `yaml:"enabled,omitempty" json:"enabled,omitempty" desc:"Whether this agent uses the integration."`
+	Identity    string                     `yaml:"identity,omitempty" json:"identity,omitempty" js:"enum=own|company" desc:"Who the agent works there as, where the module lets a company choose. own: an account of its own, which Crewlet makes. company: the company's account; one it had of its own is turned off and kept. Absent: what the module says of an agent that nobody chose for, which another version of it may say differently."`
 	Level       string                     `yaml:"level,omitempty" json:"level,omitempty" js:"maxlen=200" desc:"What the agent may do there: one of the levels the module has. Absent: the module's first, which is the least."`
 	Permissions map[string]PermissionLevel `yaml:"permissions,omitempty" json:"permissions,omitempty" desc:"What the agent holds of each of the app's permissions, where the module gives them one by one in place of levels: read or write, each under the name the vendor's API has for it. One left out is No access."`
 	Scope       []string                   `yaml:"scope,omitempty" json:"scope,omitempty" desc:"What the agent is narrowed to, where the module has a scope, such as the zones it may work on. Absent: what the module says an agent without one reaches."`
@@ -178,7 +179,12 @@ func (f form) judge(agent func(handle string) bool) []module.Fault {
 
 // unanswered is what is left to answer, as far as the document can say: whether
 // an agent's secret is there, the connection's status does.
+//
+// AN AGENT THAT WORKS AS THE COMPANY IS ASKED NOTHING: the answers are for an account of its own.
 func (f form) unanswered() []*module.Setting {
+	if f.agent != "" && f.part.WorksAsCompany(f.module) {
+		return nil
+	}
 	return slices.DeleteFunc(f.Unanswered(f.values), func(s *module.Setting) bool {
 		return f.agent != "" && s.Kind == module.SettingSecret
 	})
@@ -325,6 +331,7 @@ func (f form) judgeSpend(p *problems, limits *GrowthSpend) {
 // judgeAccess holds what an agent may do to what its module has. Which entries and
 // permissions there are is the vendor's to say, where they are chosen.
 func (f form) judgeAccess(p *problems) {
+	f.judgeIdentity(p)
 	if f.part.Level != "" {
 		f.judgeLevel(p)
 	}
@@ -354,6 +361,34 @@ func (f form) judgeAccess(p *problems) {
 		p.add(at(f.path, "grants"), ErrUnknownValue, "%s gives an agent nothing beside its level, so leave grants out", f.module.Title)
 	default:
 		checkSeatGrants(p, at(f.path, "grants"), f.part.Grants)
+	}
+}
+
+// judgeIdentity holds who an agent works as to a module that lets a company choose.
+func (f form) judgeIdentity(p *problems) {
+	here := at(f.path, "identity")
+	switch is := f.part.Identity; {
+	case is == "":
+	case is != SeatIdentityOwn && is != SeatIdentityCompany:
+		p.add(here, ErrUnknownValue, "%q is not an identity; give %s", is, words.Or([]string{SeatIdentityOwn, SeatIdentityCompany}))
+	case f.module.CompanyOr() != "":
+	case f.module.AsCompany():
+		p.add(here, ErrUnknownValue, "every agent works at %s as the company, so leave identity out", f.module.Title)
+	default:
+		p.add(here, ErrUnknownValue, "every agent has an account of its own at %s, so leave identity out", f.module.Title)
+	}
+}
+
+// WorksAsCompany reports whether an agent with this part in a connection to d works there as
+// the company, in place of the account of its own that the module's program would make.
+func (part RoleConnection) WorksAsCompany(d *module.Definition) bool {
+	switch use := d.CompanyOr(); {
+	case use == "":
+		return false
+	case part.Identity != "":
+		return part.Identity == SeatIdentityCompany
+	default:
+		return use == module.CompanyDefault
 	}
 }
 

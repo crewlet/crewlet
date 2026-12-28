@@ -14,7 +14,7 @@ import { SUITE } from "./moduleFixtures.ts";
 
 /** A catalogue that also serves `keys`, each as a copy of a served entry under its own key. */
 function serving(...keys: string[]): Entry[] {
-  const base = CATALOG.find((e) => e.key === "google_ads")!;
+  const base = CATALOG.find((e) => e.key === "meta_ads")!;
   return [
     ...CATALOG,
     ...keys.filter((key) => !CATALOG.some((e) => e.key === key)).map((key) => ({ ...base, key })),
@@ -26,23 +26,17 @@ const keysOf = (groups: ReturnType<typeof shownDirectory>) =>
 
 test("with every growth product served, each sits in the group of what it does", () => {
   const shown = keysOf(shownDirectory(serving(...GROWTH_PRODUCTS)));
-  expect(shown.slice(-4)).toEqual([
+  expect(shown.slice(-2)).toEqual([
     ["Mobile apps", ["google_play"]],
-    ["Advertising", ["google_ads", "meta_ads", "apple_ads"]],
-    ["Analytics", ["google_analytics", "search_console"]],
-    ["Ad revenue", ["adsense", "admob"]],
+    ["Advertising", ["meta_ads"]],
   ]);
 });
 
 test("a line whose app is not served is drawn nowhere, and a group left empty is not drawn", () => {
-  const unserved = ["google_ads", "apple_ads", "google_play"];
+  const unserved = ["google_play"];
   const shown = keysOf(shownDirectory(CATALOG.filter((e) => !unserved.includes(e.key))));
   expect(shown.map(([label]) => label)).not.toContain("Mobile apps");
-  expect(shown.slice(-3)).toEqual([
-    ["Advertising", ["meta_ads"]],
-    ["Analytics", ["google_analytics", "search_console"]],
-    ["Ad revenue", ["adsense", "admob"]],
-  ]);
+  expect(shown.at(-1)).toEqual(["Advertising", ["meta_ads"]]);
 });
 
 test("this build draws the table over its own catalogue, every drawn app line served", () => {

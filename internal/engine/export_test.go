@@ -20,6 +20,7 @@ import (
 	gitlethome "github.com/crewlet/crewlet/internal/gitlet/home"
 	"github.com/crewlet/crewlet/internal/gitlet/mirror"
 	"github.com/crewlet/crewlet/internal/jsapi"
+	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/objstore/natsobj"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
@@ -31,6 +32,12 @@ import (
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
 )
+
+// Lounge is the made-up chat's name and LoungePrompt its prompt ([lounge], [loungePrompt]),
+// for a test outside the package whose subject is a chat's message.
+const Lounge = lounge
+
+func LoungePrompt() notify.Prompt { return loungePrompt() }
 
 // MailboxTurn hands e one inbox partition for handle's seat as the node's
 // mailbox does once it has admitted the turn ([Engine.mailboxTurn]), for a test

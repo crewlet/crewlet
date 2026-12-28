@@ -60,6 +60,25 @@ func TestAProductIsConnectedWhereItsModuleIs(t *testing.T) {
 	}
 }
 
+// THE VENDOR'S OWN SERVER HAS TO GO FIRST, and whoever connects the product is told which
+// one that is.
+func TestAProductIsNotConnectedBesideTheServerItReplaces(t *testing.T) {
+	t.Parallel()
+	s := newSurface(t)
+	s.seedDocument(t, strings.Replace(companyDoc, `"name": "Acme",`, `"name": "Acme",
+	"modules": {"suite": {"source": "ghcr.io/acme/crewlet-suite", "version": "1.0.0", "digest": "`+suiteDigest+`"}},
+	"mcp_servers": [{"name": "campaigns", "command": "uvx", "args": ["acme-ads-mcp==0.3"]}],
+	"integrations": {"suite": {"settings": {"account": "acme"}}},`, 1))
+	res := s.do(t, http.MethodPost, "/setup/integrations/suite_ads/inputs?base=suite",
+		`{"values": {"connection.base": "suite", "connection.product": "suite_ads"}}`, nil)
+	body := decode(t, res)
+	problems, _ := body["problems"].([]any)
+	if res.Code != http.StatusBadRequest || len(problems) != 1 || problems[0].(map[string]any)["path"] != "mcp_servers[0]" ||
+		!strings.Contains(fmt.Sprint(body["detail"]), "the server campaigns is Acme's own Ads MCP server") || s.block(t, "suite_ads") != nil {
+		t.Errorf("it answered %d: %s", res.Code, res.Body)
+	}
+}
+
 // A PRODUCT NOBODY CONNECTED IS LISTED WITH WHAT IT RESTS ON, and asked for by its name alone.
 // Its guide says by name what has to be set up first, and whether it is. Where its name can't
 // say enough, the answer says what to do.
@@ -146,11 +165,29 @@ func TestTheCompanysTrackerStays(t *testing.T) {
 		}
 		said := decode(t, res)
 		if res.Code != http.StatusConflict || !strings.Contains(fmt.Sprint(said["detail"]), "is the company's work tracker") ||
-			!strings.Contains(fmt.Sprint(said["hint"]), `"tracker.backend"`) {
+			!strings.Contains(fmt.Sprint(said["hint"]), "tracker.backend") {
 			t.Errorf("a disconnect answered %d: %s", res.Code, res.Body)
 		}
 		if row := s.status.states["backlog"]; row.TearingDown() || s.block(t, "backlog") == nil {
 			t.Errorf("after it the row says %+v, and the document holds %v", row, s.block(t, "backlog"))
 		}
+	}
+}
+
+// THE COMPANY'S WIKI STAYS ON THE SAME TERMS: what it knows is written there.
+func TestTheCompanysWikiStays(t *testing.T) {
+	t.Parallel()
+	s := newSurface(t)
+	s.seedDocument(t, strings.Replace(companyDoc, `"name": "Acme",`, `"name": "Acme", "knowledge": {"backend": "shelf"},
+	"modules": {"shelf": {"source": "ghcr.io/acme/crewlet-shelf", "version": "1.0.0", "digest": "`+shelfDigest+`"}},
+	"integrations": {"shelf": {"settings": {"site": "acme", "key": "${SHELF_KEY}"}}},`, 1))
+	res := s.do(t, http.MethodDelete, "/setup/integrations/shelf", `{"force": true}`, nil)
+	said := decode(t, res)
+	if res.Code != http.StatusConflict || !strings.Contains(fmt.Sprint(said["detail"]), "is the company's knowledge base") ||
+		!strings.Contains(fmt.Sprint(said["hint"]), "knowledge.backend") {
+		t.Errorf("a disconnect answered %d: %s", res.Code, res.Body)
+	}
+	if s.block(t, "shelf") == nil {
+		t.Error("the document has lost its connection")
 	}
 }

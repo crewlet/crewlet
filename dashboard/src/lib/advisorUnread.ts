@@ -51,7 +51,7 @@ const UNREAD_WORDS: Readonly<Record<string, string>> = {
   fleet_alarms:
     "Which alarms the nodes have couldn't be read, so one that has stood for a while may be missing.",
   growth_signals:
-    "What the nodes met at the growth vendors couldn't be read, so a clock off from a vendor's, or a vendor API a node was told is retiring, may be missing.",
+    "What the servers met at the connected apps couldn't be read, so a server's clock that an app refuses, or an API a server was told is retiring, may be missing.",
   oauth_grants:
     "The company's OAuth sign-ins couldn't be read, so a client that still lists an earlier address of this engine may be missing.",
 };

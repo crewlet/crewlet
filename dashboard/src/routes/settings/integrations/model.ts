@@ -19,10 +19,11 @@ import { useQuery } from "~/lib/useQuery.ts";
 import { useOrg } from "~/lib/store-hooks.ts";
 import { indexOrg } from "~/lib/seats.ts";
 import { useManagedConfig } from "~/lib/useWriteAccess.ts";
-import { useViewer } from "~/lib/viewer.ts";
+import { useViewer, type ViewerState } from "~/lib/viewer.ts";
 import {
   SERVICE_NAMES,
   chatVendorName,
+  knowledgeVendorName,
   trackerVendorName,
   useBackends,
   type OrgServices,
@@ -33,12 +34,7 @@ import type { AgentAvatar } from "~/lib/avatar.ts";
 import { pathSegment, rest, RestError } from "~/protocol/index.ts";
 import type { IntegrationRow, IntegrationTool, ReconcileFinding } from "~/contract/integrations.ts";
 import type { VendorTextPart } from "~/contract/vendortext.ts";
-import type {
-  ServiceVendor,
-  SetupRequirement,
-  SetupSeatState,
-  SetupToolState,
-} from "~/protocol/types.ts";
+import type { SetupRequirement, SetupSeatState, SetupToolState } from "~/protocol/types.ts";
 import {
   IN_FLIGHT,
   ROTATE_FINDINGS,
@@ -105,24 +101,6 @@ export const STORIES: Record<string, ToolStory> = {
       { text: " system user, assign it the ad accounts, generate its tokens and paste them here." },
     ],
   },
-  apple_ads: {
-    does: [
-      "Read campaigns, keywords, search terms and performance in the ad accounts you choose",
-      "Pause, lower bids and budgets, and add negative keywords where you allow it",
-      "Ask you before any change that can raise spending, every time",
-    ],
-    identity:
-      "Agents never hold Apple Ads access. Crewlet keeps the company's API users and makes every call for them.",
-    byHand: [
-      {
-        text: "Invite an API user in Apple Ads, make its key pair with OpenSSL, upload the public key under that user's ",
-      },
-      { ui: ["Account Settings", "API"] },
-      {
-        text: ", and paste the private key and the IDs Apple shows here. Apple has no API that creates users or keys.",
-      },
-    ],
-  },
   slack: {
     does: [
       "Answer mentions and direct messages",
@@ -166,82 +144,6 @@ export const STORIES: Record<string, ToolStory> = {
       {
         text: "Save to create Crewlet's certificate authority, then add each server, compare its host key with the server's console, and run the server setup Crewlet gives you as root.",
       },
-    ],
-  },
-  google_analytics: {
-    does: [
-      "Read traffic, engagement, key events and revenue reports for the properties you choose",
-      "Change settings, key events, custom definitions and audiences where you allow operate",
-      "Ask you before any account, access, link or irreversible change, every time",
-    ],
-    identity:
-      "Each agent has its own Google identity in your Google identity project; you add it to the property at the role it may act with. Its tokens never leave Crewlet.",
-    byHand: [
-      {
-        text: "Turn it on in Google, where Crewlet turns on its APIs and makes the company reader, then add the reader and each agent's email in ",
-      },
-      { ui: ["Admin", "Property access management"] },
-      { text: "." },
-    ],
-  },
-  admob: {
-    does: [
-      "Read network, mediation and campaign reports for the publisher accounts you choose",
-      "Create apps, ad units and mappings, and tune mediation groups and A/B experiments where you allow operate",
-      "Ask you before linking an app to its store or removing a mediation line, every time",
-    ],
-    identity:
-      "A person who manages your AdMob account signs in with Google once, as your own OAuth client; every agent reaches AdMob through that sign-in, which never leaves Crewlet.",
-    byHand: [
-      {
-        text: "Set the company's Google sign-in client once on the Google page, turn on the AdMob API in its project, then turn it on and sign in with Google there.",
-      },
-    ],
-  },
-  adsense: {
-    does: [
-      "Read earnings reports, sites, alerts, policy issues and payments for the publisher accounts you choose",
-      "Create and rename ad units and custom channels where you allow operate",
-      "Ask you before a live ad unit's size changes, a channel is deleted or a platform's sub-account changes, every time",
-    ],
-    identity:
-      "A person who manages your AdSense account signs in with Google once, as your own OAuth client; every agent reaches AdSense through that sign-in, which never leaves Crewlet.",
-    byHand: [
-      {
-        text: "Set the company's Google sign-in client once on the Google page, turn on the AdSense Management API in its project, then turn it on and sign in with Google there.",
-      },
-    ],
-  },
-  google_ads: {
-    does: [
-      "Read campaign, ad, keyword and search term reports for the accounts you choose",
-      "Pause campaigns and ads, lower budgets and bids, and add negatives where you allow operate",
-      "Ask you before any change that can raise spend, publishes ad text or removes, held to your caps",
-    ],
-    identity:
-      "Each agent has its own Google identity in your Google identity project; you add it to the account at the access level it may act with. Its tokens never leave Crewlet.",
-    byHand: [
-      {
-        text: "Turn it on in Google and apply once for Explorer access to the Google Ads API in the identity project, then add the reader and each agent's email in ",
-      },
-      { ui: ["Admin", "Access and security"] },
-      { text: ", and set each account's spending caps." },
-    ],
-  },
-  search_console: {
-    does: [
-      "Read search performance, sitemaps and URL inspection for the sites you choose",
-      "Submit sitemaps, and notify Google of job posting and livestream pages, where you allow operate",
-      "Ask you before adding or removing a property, verifying a site or changing its owners, every time",
-    ],
-    identity:
-      "Each agent has its own Google identity in your Google identity project; you add it to each property at the permission it may act with. Its tokens never leave Crewlet.",
-    byHand: [
-      {
-        text: "Turn it on in Google, where Crewlet turns on its APIs and makes the company reader, then add the reader and each agent's email in ",
-      },
-      { ui: ["Settings", "Users and permissions"] },
-      { text: "." },
     ],
   },
   google_play: {
@@ -708,15 +610,15 @@ function seatRowsOf(
 
 /**
  * The built-in services, from the engine's projection (everybody's), with the
- * vendor's chat named by the `viewer` answer, which tells it to a reader
- * holding Chatlet.
+ * vendor's app in one's place named by the `viewer` answer, which tells it to a
+ * reader holding that service.
  */
 export function useBuiltIns(): BuiltInService[] {
   const backends = useBackends();
-  const { chatVendor, trackerVendor } = useViewer();
+  const { chatVendor, trackerVendor, knowledgeVendor } = useViewer();
   return useMemo(
-    () => builtIns(backends, chatVendor, trackerVendor),
-    [backends, chatVendor, trackerVendor],
+    () => builtIns(backends, { chatVendor, trackerVendor, knowledgeVendor }),
+    [backends, chatVendor, trackerVendor, knowledgeVendor],
   );
 }
 
@@ -730,8 +632,11 @@ const NO_COMPANY = "This node runs no company yet.";
  */
 export function builtIns(
   backends: OrgServices | null,
-  chatVendor: ServiceVendor | null,
-  trackerVendor: ServiceVendor | null,
+  {
+    chatVendor,
+    trackerVendor,
+    knowledgeVendor,
+  }: Pick<ViewerState, "chatVendor" | "trackerVendor" | "knowledgeVendor">,
 ): BuiltInService[] {
   const tracker = backends?.tracker;
   const knowledge = backends?.knowledge;
@@ -767,6 +672,17 @@ export function builtIns(
       sentence: knowledge === undefined ? NO_COMPANY : "Spaces and pages and agent skills.",
       ...(knowledge === "confluence"
         ? { replacedBy: { name: "Confluence", line: "confluence", connection: "atlassian" } }
+        : {}),
+      ...(knowledge === "vendor"
+        ? {
+            replacedBy: {
+              name: knowledgeVendorName(knowledgeVendor),
+              ...(knowledgeVendor && {
+                line: knowledgeVendor.name,
+                connection: knowledgeVendor.name,
+              }),
+            },
+          }
         : {}),
       ...(knowledge === "doclet" ? { open: openService("doclet", "Open Doclet") } : {}),
     },

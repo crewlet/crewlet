@@ -64,6 +64,7 @@ function mount(
     acts: [],
     chat_vendor: service === "chat" ? vendor : null,
     tracker_vendor: service === "tracker" ? vendor : null,
+    knowledge_vendor: service === "knowledge" ? vendor : null,
   };
   (socket as unknown as { query: (what: string) => Promise<unknown> }).query = (what) =>
     what === "viewer" ? Promise.resolve(viewer) : new Promise(() => {});
@@ -182,7 +183,7 @@ test("each hidden place says why it is not here", () => {
       chat: "chatlet",
       code: "gitlet",
     }),
-  ).toBe("Confluence holds this company's knowledge");
+  ).toBe("This company keeps its pages in Confluence");
   expect(
     noticeTitle("code", { tracker: "jira", knowledge: "confluence", chat: "none", code: "none" }),
   ).toBe("Crewlet is not hosting git repositories for this company");
@@ -205,6 +206,23 @@ test("an address under Worklet names the app that keeps the company's work", asy
   expect(await screen.findByText("This company keeps its work in Acme Tracker")).toBeTruthy();
   expect(screen.getByText("Worklet is not in use here.")).toBeTruthy();
   expect(noticeTitle("tracker", moved)).toBe("This company keeps its work in another app");
+});
+
+// THE SAME FOR AN APP THAT KEEPS THE PAGES, named to a reader holding Doclet.
+test("an address under Doclet names the app that keeps the company's pages", async () => {
+  const moved: OrgServices = {
+    tracker: "worklet",
+    knowledge: "vendor",
+    chat: "chatlet",
+    code: "none",
+  };
+  mount("knowledge", ["doclet"], moved, ["doclet"], { name: "acme_shelf", title: "Acme Shelf" });
+  expect(await screen.findByText("This company keeps its pages in Acme Shelf")).toBeTruthy();
+  expect(screen.getByText("Doclet is not in use here.")).toBeTruthy();
+  expect(noticeTitle("knowledge", moved)).toBe("This company keeps its pages in another app");
+  expect(noticeTitle("knowledge", { ...moved, knowledge: "none" })).toBe(
+    "This company runs no knowledge base",
+  );
 });
 
 // CHATLET IS A CREWLET SERVICE LIKE THE OTHER TWO: an address under it, on a

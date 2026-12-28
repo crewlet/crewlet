@@ -293,7 +293,8 @@ func (s *syncer) seat(
 	want := map[Lane]Desired{}
 	if inDoc && !s.in.Disconnect {
 		for _, lane := range lanes {
-			want[lane], _ = DesiredAt(s.in.Open.Config, seat.Role, lane, s.fleet)
+			d, _ := DesiredAt(s.in.Open.Config, seat.Role, lane, s.fleet)
+			want[lane] = s.cat.accountFor(lane, d)
 		}
 	}
 	// AN ACCOUNT THE VENDOR SHOWS ON IS ACTIVE, whoever turned it on: a
@@ -1263,18 +1264,6 @@ func LaneName(lane Lane) string {
 		return "SSH"
 	case LaneMetaAds:
 		return "Meta Ads Manager"
-	case LaneAppleAds:
-		return "Apple Ads"
-	case LaneGoogleAnalytics:
-		return "Google Analytics"
-	case LaneAdMob:
-		return "AdMob"
-	case LaneAdSense:
-		return "AdSense"
-	case LaneGoogleAds:
-		return "Google Ads"
-	case LaneSearchConsole:
-		return "Search Console"
 	case LaneGooglePlay:
 		return "Google Play"
 	default:

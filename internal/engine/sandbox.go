@@ -3492,10 +3492,12 @@ func (e *Engine) startsBeside(handle string) bool {
 
 // holdAside is the dispatcher's [Dispatcher.HoldAside], through the
 // coordinator current when the delivery arrives; with none no run holds the
-// seat, and the deferral alone stands.
+// seat, and the deferral alone stands. So it does for the wake of an email: that
+// one waits for the book to hear of it ([Engine.standingEmails]), and a hold would
+// outlast that, until a run leaves or email is on.
 func (e *Engine) holdAside(ctx context.Context, handle, key string, full func() bool) bool {
 	rt := e.sandbox.Load()
-	return rt == nil || rt.coordinator.HoldForAside(ctx, handle, key, full)
+	return rt == nil || key == sandbox.EmailKey || rt.coordinator.HoldForAside(ctx, handle, key, full)
 }
 
 // answerParkedRun offers a delivery to a parked executor, through the
@@ -4526,7 +4528,7 @@ type executorRun struct {
 	webDenied bool
 	// workflows is the entry's `workflows` ([sandbox.RunRequest.Workflows]).
 	workflows bool
-	// autoMode is the entry's `auto_mode` ([sandbox.RunRequest.AutoMode]).
+	// autoMode is whether the entry has auto mode on ([sandbox.RunRequest.AutoMode]).
 	autoMode bool
 
 	// logins is, by its path under the box's home, each login file the box is

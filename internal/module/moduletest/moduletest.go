@@ -48,6 +48,18 @@ program:
 `).Replace(Robots)
 }
 
+// Shared is the robots' service where an agent may work as the company, as use says: default or
+// allowed. No agent has a permission beside its level, which nobody could hold one to there.
+func Shared(use string) string {
+	return strings.NewReplacer("    by: program\n    levels:\n", "    by: program\n    company: "+use+"\n    levels:\n",
+		`    grants:
+      whole: every project it reaches
+      account: the whole account
+      permission: a permission of the robot's, such as logs.read
+      refusal: 403 and the name of the permission
+`, "").Replace(Robots)
+}
+
 // Club is a module whose requests go out as whoever of the company signed in at the vendor,
 // with a level for its agents that needs more of that sign-in.
 //
@@ -65,6 +77,12 @@ var Forge string
 //
 //go:embed lounge.yaml
 var Lounge string
+
+// Shelf is a module of a wiki nobody runs, whose program searches the company's pages and
+// hands over those of a space, and whose webhook tells of one that is another than it was.
+//
+//go:embed shelf.yaml
+var Shelf string
 
 // Backlog is the desk as an app that keeps work: each ticket is an item, with a page of
 // its own.

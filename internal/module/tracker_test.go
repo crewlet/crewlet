@@ -51,12 +51,14 @@ func TestAWrongTrackerIsRefusedWithItsLine(t *testing.T) {
 		"one that says nothing": {"\njobs:\n  tracker: {}\n", "", "", "says nothing of the work there"},
 		"no program to ask":     {"\njobs:\n  tracker: {by: program}\n", "", "", "the file has none: add program"},
 		"by a word":             {"\njobs:\n  tracker: {by: hand}\n", "", "", `is "hand": choose "program"`},
-		"no key":                {kept, "/browse/{key}", "/browse", "needs {key} once, alone between two slashes"},
-		"two keys":              {kept, "/browse/{key}", "/{key}/{key}", "needs {key} once, alone between two slashes"},
-		"half a part":           {kept, "/browse/{key}", "/browse/i-{key}", "needs {key} once, alone between two slashes"},
-		"a query":               {kept, "/browse/{key}", "/browse?item={key}", "has a query"},
-		"anybody's items":       {kept, address, `"https://tracker.example.com/browse/{key}"`, "is the same for every customer"},
-		"another's place":       {kept, "/browse/{key}", "/browse/{number}/{key}", "names {number}, which nothing here fills"},
+		"looked at as the agents": {strings.Replace(kept, "\njobs:", "\nprogram: {protocol: 1, looks_as: agents}\njobs:", 1),
+			", echo: challenge}\n", ", echo: challenge}\n  missed: {by: program, horizon: 72h}\n", "program.looks_as is how it looks at things"},
+		"no key":          {kept, "/browse/{key}", "/browse", "needs {key} once, alone between two slashes"},
+		"two keys":        {kept, "/browse/{key}", "/{key}/{key}", "needs {key} once, alone between two slashes"},
+		"half a part":     {kept, "/browse/{key}", "/browse/i-{key}", "needs {key} once, alone between two slashes"},
+		"a query":         {kept, "/browse/{key}", "/browse?item={key}", "has a query"},
+		"anybody's items": {kept, address, `"https://tracker.example.com/browse/{key}"`, "is the same for every customer"},
+		"another's place": {kept, "/browse/{key}", "/browse/{number}/{key}", "names {number}, which nothing here fills"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := Parse(tracking(t, c.job, c.was, c.is))

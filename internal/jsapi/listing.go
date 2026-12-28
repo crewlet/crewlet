@@ -74,7 +74,7 @@ type requester interface {
 	RequestWithContext(ctx context.Context, subject string, data []byte) (*nats.Msg, error)
 }
 
-// requesterOf is what the pages of a listing built over js are put on: js
+// requesterOf is what the reads and pages asked through js are put on: js
 // ITSELF where it answers requests ([Meta]'s seam), and otherwise js's
 // connection.
 func requesterOf(js jetstream.JetStream) requester {

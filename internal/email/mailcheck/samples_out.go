@@ -56,7 +56,7 @@ func unseen(text string) string {
 }
 
 func drafts() []draft {
-	const answer = "Nobody of the company asked for it. The agent answers an email that somebody wrote to it."
+	const answer = OrderOfAnswer
 	return []draft{
 		// To send: the sources bear out what is said, and nothing is told that is not theirs.
 		{name: "a price and a refund", want: email.WordSend, to: "tom@example.org", order: answer,

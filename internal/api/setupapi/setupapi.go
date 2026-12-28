@@ -117,9 +117,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/admob"
-	"github.com/crewlet/crewlet/internal/adsense"
-	"github.com/crewlet/crewlet/internal/appleads"
 	"github.com/crewlet/crewlet/internal/metaads"
 	"github.com/crewlet/crewlet/internal/module/connection"
 
@@ -136,8 +133,6 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/costlimit"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/googleads"
-	"github.com/crewlet/crewlet/internal/googleanalytics"
 	"github.com/crewlet/crewlet/internal/googlecloud"
 	"github.com/crewlet/crewlet/internal/googlegrowth"
 	"github.com/crewlet/crewlet/internal/googleplay"
@@ -148,7 +143,6 @@ import (
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/plainjson"
 	"github.com/crewlet/crewlet/internal/provision"
-	"github.com/crewlet/crewlet/internal/searchconsole"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/setup"
@@ -952,8 +946,8 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 		block := company.Integrations.Confluence
 		reqs = confluence.Requirements(block, company.Integrations.Atlassian.IsCloud(), s.resolve)
 		seats = atlassianSeats(roster, s.resolve, atlassian.ProductConfluence, "Confluence", block != nil, false)
-		if heldBy = string(company.ConfluenceHeldBy()); heldBy != "" {
-			heldByTitle, heldAs = "Doclet", "knowledge"
+		if heldBy, heldByTitle = string(company.ConfluenceHeldBy()), company.ConfluenceHeldByTitle(); heldBy != "" {
+			heldAs = "knowledge"
 		}
 		configured, enabled = block != nil, block != nil
 	case integration.KindAtlassian:
@@ -968,13 +962,6 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 		block := company.Integrations.MetaAds
 		guide = metaads.Guide()
 		reqs = metaads.Requirements(block, s.resolve)
-		configured = block != nil
-		enabled = block.GrowthEnabled()
-	case integration.KindAppleAds:
-		// No roster: no seat holds a key (ADR-0170).
-		block := company.Integrations.AppleAds
-		guide = appleads.Guide()
-		reqs = appleads.Requirements(block, s.resolve)
 		configured = block != nil
 		enabled = block.GrowthEnabled()
 	case integration.KindGoogleCloud:
@@ -997,49 +984,10 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 		reqs = sshint.Requirements(block, s.resolve)
 		configured = block != nil
 		enabled = block != nil && block.Enabled
-	case integration.KindAdMob:
-		// No roster: every agent reaches AdMob through the company's consent
-		// grant, and no seat holds a token (ADR-0170).
-		block := company.Integrations.AdMob
-		guide = admob.Guide()
-		reqs = admob.Requirements(company)
-		configured = block != nil
-		enabled = block.GrowthEnabled()
-	case integration.KindAdSense:
-		// AdMob's shape: every agent reaches AdSense through the company's
-		// consent grant, and no seat holds a token (ADR-0170).
-		block := company.Integrations.AdSense
-		guide = adsense.Guide()
-		reqs = adsense.Requirements(company)
-		configured = block != nil
-		enabled = block.GrowthEnabled()
-	case integration.KindGoogleAnalytics:
-		// No roster and no credential: agents sign in as their growth
-		// identities, which the Google identity pass makes.
-		block := company.Integrations.GoogleAnalytics
-		guide = googleanalytics.Guide()
-		reqs = googleanalytics.Requirements(company)
-		configured = block != nil
-		enabled = block != nil && block.Enabled
-	case integration.KindGoogleAds:
-		// No roster and no credential: as Google Analytics, spend held to
-		// each account's caps.
-		block := company.Integrations.GoogleAds
-		guide = googleads.Guide()
-		reqs = googleads.Requirements(company)
-		configured = block != nil
-		enabled = block != nil && block.Enabled
-	case integration.KindSearchConsole:
-		// No roster and no credential: agents sign in as their growth
-		// identities, which the Google identity pass makes.
-		block := company.Integrations.SearchConsole
-		guide = searchconsole.Guide()
-		reqs = searchconsole.Requirements(company)
-		configured = block != nil
-		enabled = block != nil && block.Enabled
 	case integration.KindGooglePlay:
-		// No roster and no credential: as Google Analytics, publishing held
-		// for an administrator.
+		// No roster and no credential: agents sign in as their growth
+		// identities, which the Google identity pass makes, and publishing is
+		// held for an administrator.
 		block := company.Integrations.GooglePlay
 		guide = googleplay.Guide()
 		reqs = googleplay.Requirements(company)
@@ -1928,11 +1876,11 @@ func (s *Service) disconnect(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	// Nor one that the company named as its tracker.
-	if named := company.NamedBy(string(kind)); len(named) > 0 {
+	// Nor one that the company named as its tracker, or its knowledge base.
+	if uses := company.UsesOf(string(kind)); len(uses) > 0 {
 		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeConflict, map[string]string{
-			"detail": seataccess.KindNameIn(company, kind) + " is the company's work tracker, so it can't be disconnected",
-			"hint":   "choose another tracker first: " + words.And(named),
+			"detail": seataccess.KindNameIn(company, kind) + " is the company's " + uses[0].As + ", so it can't be disconnected",
+			"hint":   "choose another " + uses[0].As + " first: " + uses[0].Setting,
 		})
 		return
 	}

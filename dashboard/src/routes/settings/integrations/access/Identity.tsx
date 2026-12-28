@@ -13,6 +13,7 @@ import {
   AgentIdentitySheet,
   Callout,
   DescriptionList,
+  SegmentedControl,
   Text,
   type AgentIdentityBrought,
   type AgentIdentityEntry,
@@ -23,12 +24,15 @@ import type {
   AccessIdentity,
   AccessIdentityHolds,
   AccessIdentityGuide,
+  AccessIdentityMode,
   AccessSeat,
 } from "~/contract/access.ts";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import type { SetupVerdict, SetupVerdictStep } from "~/contract/setup.ts";
 import { Modal } from "~/components/Modal.tsx";
 import { VendorWords } from "~/ui/VendorWords.tsx";
+import { identityEffect, type Lane } from "./logic.ts";
+import { IDENTITY_NAMES } from "./words.ts";
 import { handInOf } from "~/lib/seatAccess/identitySave.ts";
 
 export interface IdentityBoxProps {
@@ -75,6 +79,57 @@ export function IdentityBox({
       onUseCompany={identity.use_company ? onUseCompany : undefined}
       disabledReason={held}
     />
+  );
+}
+
+export interface IdentityChoiceProps {
+  seat: AccessSeat;
+  lane: Lane;
+  /** Who the agent works as as the draft stands, and as it is saved. */
+  want: AccessIdentityMode;
+  saved: AccessIdentityMode | undefined;
+  /** Who the vendor sees now, in the engine's words; absent where the agent is off. */
+  said: string | undefined;
+  /** Why nothing here may change now, or undefined. */
+  held: string | undefined;
+  onChoose: (to: AccessIdentityMode) => void;
+}
+
+/**
+ * Whose account an agent works with, where the company chooses: a setting of
+ * the draft like its level, with what a change does said under it.
+ */
+export function IdentityChoice({
+  seat,
+  lane,
+  want,
+  saved,
+  said,
+  held,
+  onChoose,
+}: IdentityChoiceProps) {
+  const note = useId();
+  const closed = want === "own" ? undefined : lane.own_unavailable;
+  return (
+    <div className="agent-access-identity">
+      <SegmentedControl<AccessIdentityMode>
+        semantics="radio"
+        activate="manual"
+        size="sm"
+        label={`Whose account ${seat.name} works with`}
+        value={want}
+        onValueChange={onChoose}
+        options={(["own", "company"] as const).map((mode) => ({
+          value: mode,
+          label: IDENTITY_NAMES[mode],
+          disabled: held !== undefined || (mode === "own" && closed !== undefined),
+          describedBy: note,
+        }))}
+      />
+      <Text as="p" id={note} variant="caption" tone="secondary">
+        {held ?? (want !== saved ? identityEffect(lane, seat.name, want) : (closed ?? said))}
+      </Text>
+    </div>
   );
 }
 
@@ -159,7 +214,6 @@ export function entriesOf(guide: AccessIdentityGuide): AgentIdentityEntry[] | un
     id: e.id,
     name: e.name || e.id,
     ...(e.group ? { group: e.group } : {}),
-    ...(e.add_url ? { href: e.add_url } : {}),
     state: e.state || "unknown",
     ...(e.state === "wrong_role" && e.role ? { note: `Holds ${e.role}` } : {}),
   }));
@@ -168,7 +222,6 @@ export function entriesOf(guide: AccessIdentityGuide): AgentIdentityEntry[] | un
 /** The three-step sheet, driven by the engine's guide alone. */
 export function IdentitySheet({ seat, identity, guide, onClose, onCheck }: IdentitySheetProps) {
   const settling = useSettling(guide.ready_at);
-  const widerLinks = guide.wider?.links ?? [];
   return (
     <AgentIdentitySheet
       open
@@ -182,16 +235,6 @@ export function IdentitySheet({ seat, identity, guide, onClose, onCheck }: Ident
         ...(s.copy ? { copy: s.copy } : {}),
       }))}
       entries={entriesOf(guide)}
-      entryAction={`Open in ${guide.vendor}`}
-      wider={
-        guide.wider && widerLinks.length > 0
-          ? {
-              title: guide.wider.label,
-              body: <VendorWords text={guide.wider.does} />,
-              links: widerLinks.map((l) => ({ label: l.label, href: l.url })),
-            }
-          : undefined
-      }
       notReady={
         settling
           ? `Ready to add in about a minute: Google is still taking in ${seat.name}'s new identity, and ${guide.vendor} refuses it until then.`

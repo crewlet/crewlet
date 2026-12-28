@@ -20,6 +20,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/httpx"
 )
@@ -328,14 +329,14 @@ func TestAMetadataConnectionIsNeverReused(t *testing.T) {
 	}
 }
 
-// THE CREDENTIAL IS THE LAUNCH'S: without it nothing is carried, another run's is
-// refused, and an ended run's port is closed.
+// THE CREDENTIAL IS THE LAUNCH'S: without it nothing is carried, and another run's is
+// refused.
 func TestTheCredentialIsOneLaunchs(t *testing.T) {
 	t.Parallel()
 	gateway := serve(t, nil)
 	cfg := Config{Addresses: []string{gateway.address()}}
 	g, ended := open(t, cfg), open(t, cfg)
-	old, port := ended.credential(), ended.ln.Addr().String()
+	old := ended.credential()
 	ended.Close()
 	for what, credential := range map[string]string{"none": "", "a guess": user + ":x", "an ended run's": old} {
 		if res, _, _ := connect(t, g, gateway.address(), credential); res.StatusCode != http.StatusProxyAuthRequired {
@@ -347,12 +348,23 @@ func TestTheCredentialIsOneLaunchs(t *testing.T) {
 	if status, _ := get(t, &http.Client{Transport: tr}, http.MethodGet, "http://"+g.ln.Addr().String()+"/", nil); status != http.StatusProxyAuthRequired {
 		t.Errorf("a plain caller answered %d, want 407", status)
 	}
-	if c, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", port); err == nil {
-		_ = c.Close()
-		t.Error("the ended run's port still answers")
-	}
 	if hits := gateway.hits(); len(hits) > 0 {
 		t.Errorf("the gateway was asked %v", hits)
+	}
+}
+
+// A GATE THAT HAS ENDED HAS NO PORT, however soon it ends after it was opened. The listener itself
+// is asked, since a port that is free again can be anybody's.
+//
+// Mutation: serve in a goroutine that Close doesn't wait for.
+func TestAnEndedGateHasNoPort(t *testing.T) {
+	t.Parallel()
+	for i := range 50 {
+		g := open(t, Config{})
+		g.Close()
+		if err := g.ln.(*net.TCPListener).SetDeadline(time.Time{}); !errors.Is(err, net.ErrClosed) {
+			t.Fatalf("gate %d is closed and its port is still open: %v", i+1, err)
+		}
 	}
 }
 

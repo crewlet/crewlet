@@ -26,6 +26,10 @@ import (
 // workspace whatever the seat trusts, holding why.
 const claudeStartAbove = "CREWLET_START_ABOVE"
 
+// claudeAutoVar is the variable by which a run's script says that Claude Code works in auto
+// mode, each step reviewed first: unset for a run that takes every step unasked.
+const claudeAutoVar = "CREWLET_AUTO_MODE"
+
 // startFile is the file under a run's checkout state naming the checkout the
 // harness starts in, by its path; none, or an empty one, for the workspace.
 const startFile = "start"
@@ -53,7 +57,7 @@ func (rc *launchRepoConfig) startInside(state, work string, first []string, gete
 	if err != nil {
 		return nil, "", err
 	}
-	rc.markets = rc.readHomeMarkets(getenv)
+	rc.readRun(getenv)
 	loads, reasons := make([]bool, len(names)), make([]string, len(names))
 	for i, name := range names {
 		loads[i], reasons[i] = rc.loads(name, filepath.Join(work, name), getenv(gitURLVar), stderr)
@@ -166,12 +170,18 @@ func (rc *launchRepoConfig) claudeOwn(root string, plugins ownPlugins) (file, wh
 	if file, what = rc.claudeMarkets(plugins); what != "" {
 		return file, what
 	}
-	for _, file := range claudeSettingsFiles {
+	read, reviewed := make([]map[string]json.RawMessage, len(claudeSettingsFiles)), rc.autoMode
+	for i, file := range claudeSettingsFiles {
 		settings, err := claudeSettings(fsys, file)
 		if err != nil {
 			return file, err.Error()
 		}
-		if what := rc.claudeTakes(fsys, settings, plugins); what != "" {
+		// ONE FILE IS ENOUGH, under either spelling, whatever the others say (measured).
+		reviewed = reviewed && !claudeLocks(settings["disableAutoMode"]) && !claudeLocks(members(settings["permissions"])["disableAutoMode"])
+		read[i] = settings
+	}
+	for i, file := range claudeSettingsFiles {
+		if what := rc.claudeTakes(fsys, read[i], plugins, reviewed); what != "" {
 			return file, what
 		}
 	}
@@ -219,11 +229,16 @@ func claudeSettings(fsys fs.FS, file string) (map[string]json.RawMessage, error)
 	return settings, nil
 }
 
+// claudeLocks reports whether value turns one of Claude Code's permission modes off, whose
+// settings take that one word alone.
+func claudeLocks(value json.RawMessage) bool { return settingText(value) == "disable" }
+
 // claudeTakes is what a checkout's settings take away of what the run works by,
 // "" for nothing: every hook, one of the run's plugins, its MCP server, the skill
 // tool or its skills and tools, by a deny entry or by an agent of the checkout's
-// for the main thread whose definition limits its tools.
-func (rc *launchRepoConfig) claudeTakes(fsys fs.FS, settings map[string]json.RawMessage, own ownPlugins) string {
+// for the main thread whose definition limits its tools. reviewed is whether the run
+// would work in auto mode there, which needs no bypass of its permissions.
+func (rc *launchRepoConfig) claudeTakes(fsys fs.FS, settings map[string]json.RawMessage, own ownPlugins, reviewed bool) string {
 	if string(settings["disableAllHooks"]) == "true" {
 		return "sets disableAllHooks to true, which switches the run's own hooks off with the checkout's"
 	}
@@ -244,8 +259,9 @@ func (rc *launchRepoConfig) claudeTakes(fsys fs.FS, settings map[string]json.Raw
 			return "switches " + name + " off, a plugin of the run's own"
 		}
 	}
-	if string(permissions["disableBypassPermissionsMode"]) == `"disable"` {
-		return "sets permissions.disableBypassPermissionsMode, by which the run's tools would wait for a person's yes"
+	if !reviewed && claudeLocks(permissions["disableBypassPermissionsMode"]) {
+		return "sets permissions.disableBypassPermissionsMode, by which the tools of a run that isn't in auto mode would wait " +
+			"for a person's yes"
 	}
 	// NO RULE THAT ASKS TAKES ANYTHING AWAY: what it asks about reaches the engine,
 	// which lets the run's own tools through and puts the rest to a person
@@ -271,6 +287,12 @@ type homeMarkets struct {
 	folders []string
 	seeds   []string
 	seeded  bool
+}
+
+// readRun reads what the run under getenv has whatever a checkout of its holds: the
+// marketplaces its home knows, and whether it works in auto mode.
+func (rc *launchRepoConfig) readRun(getenv func(string) string) {
+	rc.markets, rc.autoMode = rc.readHomeMarkets(getenv), getenv(claudeAutoVar) != ""
 }
 
 // readHomeMarkets reads what the home of a run under getenv knows of marketplaces: those

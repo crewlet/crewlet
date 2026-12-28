@@ -235,9 +235,9 @@ func (b *twin) Due(_ context.Context, r email.Ripe) ([]email.Message, error) {
 	return book.Due(view{b}, b.limits(), r)
 }
 
-func (b *twin) Claim(_ context.Context, id uuid.UUID, by string) (m email.Message, err error) {
+func (b *twin) Claim(_ context.Context, seen email.Message, by string) (m email.Message, err error) {
 	err = b.change(func(v book.View, l book.Limits) (c book.Change, err error) {
-		c, m, err = book.Claim(v, l, id, by)
+		c, m, err = book.Claim(v, l, seen, by)
 		return c, err
 	})
 	return m, err

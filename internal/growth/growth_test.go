@@ -130,13 +130,13 @@ func TestAnUpdateIsClassedByWhatItChanges(t *testing.T) {
 		"a lower and a widening": {[]growth.Change{{Field: "daily_budget", Before: "2", After: "1"}, {Field: "audience", After: "all"}}, growth.ClassSpend},
 		"nothing named":          {nil, growth.ClassOperate},
 	} {
-		if got := growth.Classify(op, c.changes); got != c.want {
+		if got := growth.Classify(op, c.changes, nil); got != c.want {
 			t.Errorf("%s: %s, want %s", name, got, c.want)
 		}
 	}
 	unknown := budgetOp()
 	unknown.Fields[0].Lower = "operat"
-	if got := growth.Classify(unknown, []growth.Change{{Field: "daily_budget", Before: "2", After: "1"}}); got != growth.ClassNever {
+	if got := growth.Classify(unknown, []growth.Change{{Field: "daily_budget", Before: "2", After: "1"}}, nil); got != growth.ClassNever {
 		t.Errorf("a lower to a class this build does not know is %s, want never", got)
 	}
 }
@@ -183,11 +183,11 @@ func TestAValueOrAStateClassesAWrite(t *testing.T) {
 		"an unnamed field while paused": {[]growth.Change{{Field: "budget", After: "9"}}, paused, growth.ClassOperate},
 		"nothing named while paused":    {nil, paused, growth.ClassOperate},
 	} {
-		if got := growth.ClassifyIn(op, c.changes, c.holds); got != c.want {
+		if got := growth.Classify(op, c.changes, c.holds); got != c.want {
 			t.Errorf("%s: %s, want %s", name, got, c.want)
 		}
 	}
-	if got := growth.Classify(op, []growth.Change{{Field: "creative", After: "1"}}); got != growth.ClassPublic {
+	if got := growth.Classify(op, []growth.Change{{Field: "creative", After: "1"}}, nil); got != growth.ClassPublic {
 		t.Errorf("Classify read a state nobody gave: %s", got)
 	}
 }
@@ -383,9 +383,6 @@ func TestMoneyNeverPassesThroughAFloat(t *testing.T) {
 	}
 	if got, _ := growth.ToMinor(1_999_999, 2); got != 199 {
 		t.Errorf("1.999999 is %d cents, want 199: a vendor is never sent more than allowed", got)
-	}
-	if got := growth.RoundDown(10_015_000, 10_000); got != 10_010_000 {
-		t.Errorf("rounded down to %d", got)
 	}
 	for _, bad := range []string{"", "-1", "1.1234567", "1e3", "1,00", "1234567890123"} {
 		if _, err := growth.ParseAmount(bad); err == nil {

@@ -11,7 +11,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/crewlet/crewlet/internal/appleads"
 	"github.com/crewlet/crewlet/internal/metaads"
 
 	"github.com/crewlet/crewlet/internal/authz"
@@ -355,72 +354,6 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 		}
 		add("meta_ads", m.Enabled, nil, map[string]any{"app_id": m.AppID, "business_id": m.BusinessID,
 			"tokens": tokens, "ad_accounts": len(m.AdAccounts), "permissions": metaads.Catalog().Permissions})
-	}
-	if a := in.AppleAds; a != nil {
-		// THE API USERS AND THE ROLES, never a key: each connection's client ID
-		// and what each Apple Ads role allows. The company's list of ad accounts
-		// names no connection, so only a lone one is said to reach it; any other
-		// is open, reaching what its sign-in reaches.
-		accounts := []growth.Account{}
-		if len(a.Connections) == 1 {
-			for _, id := range a.AdAccounts {
-				accounts = append(accounts, growth.Account{Kind: "apple_ads", ID: id})
-			}
-		}
-		users := make([]growth.Connection, 0, len(a.Connections))
-		for _, id := range a.ConnectionIDs() {
-			users = append(users, growth.Connection{ID: id, Identity: a.Connections[id].ClientID,
-				RolesHeld: []string{}, Accounts: accounts, Open: len(accounts) == 0})
-		}
-		add("apple_ads", a.Enabled, nil, map[string]any{"connections": users, "ad_accounts": len(a.AdAccounts),
-			"roles": appleads.Catalog().RoleOffers()})
-	}
-	if in.GoogleAnalytics != nil {
-		// NO SECRET: the properties the company narrows agents to, and its
-		// catalog's roles with what each allows.
-		add("google_analytics", in.GoogleAnalytics.Enabled, nil, map[string]any{
-			"properties": in.GoogleAnalytics.Properties, "roles": growthRoles("google_analytics")})
-	}
-	if in.AdMob != nil {
-		// NO SECRET: the OAuth client's public ID, the accounts the company
-		// narrows agents to, and its catalog's roles with what each allows.
-		var client string
-		if in.AdMob.OAuth != nil {
-			client = in.AdMob.OAuth.ClientID
-		}
-		add("admob", in.AdMob.Enabled, nil, map[string]any{"client_id": client, "accounts": in.AdMob.Accounts,
-			"roles": growthRoles("admob")})
-	}
-	if in.AdSense != nil {
-		// AdMob's shape: the client's public ID, the accounts, and the roles.
-		var client string
-		if in.AdSense.OAuth != nil {
-			client = in.AdSense.OAuth.ClientID
-		}
-		add("adsense", in.AdSense.Enabled, nil, map[string]any{"client_id": client,
-			"accounts": in.AdSense.Accounts, "roles": growthRoles("adsense")})
-	}
-	if in.GoogleAds != nil {
-		// NO SECRET: the accounts agents may be given, which carry caps, and
-		// its catalog's access levels with what each allows.
-		capped := []string{}
-		if in.GoogleAds.Spend != nil {
-			for _, c := range in.GoogleAds.Spend.Accounts {
-				capped = append(capped, c.Account)
-			}
-		}
-		customers := []string{}
-		for _, c := range in.GoogleAds.Customers {
-			customers = append(customers, c.ID)
-		}
-		add("google_ads", in.GoogleAds.Enabled, nil, map[string]any{
-			"customers": customers, "capped": capped, "roles": growthRoles("google_ads")})
-	}
-	if in.SearchConsole != nil {
-		// NO SECRET: the sites the company narrows agents to, and its
-		// catalog's roles with what each allows.
-		add("search_console", in.SearchConsole.Enabled, nil, map[string]any{
-			"sites": in.SearchConsole.Sites, "roles": growthRoles("search_console")})
 	}
 	if in.GooglePlay != nil {
 		// NO SECRET: the apps, developer accounts and reports buckets the

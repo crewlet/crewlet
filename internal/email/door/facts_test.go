@@ -74,7 +74,7 @@ func TestEveryOddSignIsTold(t *testing.T) {
 		{Name: "a second subject"},
 		{Name: "something new, 2 times"},
 	}
-	if got := facts(proof, "localhost", m, []string{"example.com"}); !reflect.DeepEqual(got, want) {
+	if got := facts(proof, "localhost", m, []string{"example.com"}, false); !reflect.DeepEqual(got, want) {
 		t.Errorf("the check is told\n%+v\nwant\n%+v", got, want)
 	}
 }
@@ -126,7 +126,7 @@ func TestWhatGivesACopyAwayIsTold(t *testing.T) {
 		c.proof.Unproven = c.unproven
 		m := mailread.Message{Header: mailread.Header{To: c.to, Cc: c.cc, Date: c.date}}
 		var got []string
-		for _, f := range facts(c.proof, "mail.customer.example", m, []string{"example.com"}) {
+		for _, f := range facts(c.proof, "mail.customer.example", m, []string{"example.com"}, false) {
 			if got = append(got, f.Name); f.Value != "" {
 				t.Errorf("%s: %q has an example", c.what, f.Name)
 			}

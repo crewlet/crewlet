@@ -31,15 +31,9 @@ const SERVICES: BuiltInService[] = (["chat", "worklet", "doclet", "gitlet"] as c
 /** The growth products as each will register, served beside this build's catalogue. */
 const GROWTH: [key: string, name: string, vendor: Vendor][] = [
   ["google_play", "Google Play", "google-play"],
-  ["google_ads", "Google Ads", "google-ads"],
   ["meta_ads", "Meta Ads Manager", "meta-ads"],
-  ["apple_ads", "Apple Ads", "apple-ads"],
-  ["google_analytics", "Google Analytics", "google-analytics"],
-  ["search_console", "Search Console", "google-search-console"],
-  ["adsense", "AdSense", "google-adsense"],
-  ["admob", "AdMob", "google-admob"],
 ];
-const base = CATALOG.find((e) => e.key === "google_ads")!;
+const base = CATALOG.find((e) => e.key === "meta_ads")!;
 const EVERY: Entry[] = [
   ...CATALOG,
   ...GROWTH.map(([key, name, vendor]) => ({ ...base, key, name, vendor })),
@@ -80,7 +74,7 @@ async function mount(
   document.body.append(host);
   root = createRoot(host);
   const groups = directoryGroups(shownDirectory(catalog), {
-    kind: "google_ads",
+    kind: "meta_ads",
     model,
     services: SERVICES,
     catalog,
@@ -112,11 +106,9 @@ describe.each(["light", "dark"] as const)("on a %s document", (theme) => {
     "every growth group under its heading at %ipx, each name whole beside its mark and its state",
     async (width) => {
       await mount(width, theme, EVERY, ATTENTION);
-      expect(drawn().slice(-4)).toEqual([
+      expect(drawn().slice(-2)).toEqual([
         ["Mobile apps", ["Google Play"]],
-        ["Advertising", ["Google Ads", "Meta Ads Manager", "Apple Ads"]],
-        ["Analytics", ["Google Analytics", "Search Console"]],
-        ["Ad revenue", ["AdSense", "AdMob"]],
+        ["Advertising", ["Meta Ads Manager"]],
       ]);
       expect(overflowing(host!)).toEqual([]);
       for (const label of host!.querySelectorAll<HTMLElement>(".crewlet-directory__label")) {
@@ -145,11 +137,9 @@ describe.each(["light", "dark"] as const)("on a %s document", (theme) => {
     "with this build's catalogue only the groups with a served product are drawn at %ipx",
     async (width) => {
       await mount(width, theme, CATALOG);
-      expect(drawn().slice(-4)).toEqual([
+      expect(drawn().slice(-2)).toEqual([
         ["Mobile apps", ["Google Play"]],
-        ["Advertising", ["Google Ads", "Meta Ads Manager", "Apple Ads"]],
-        ["Analytics", ["Google Analytics", "Search Console"]],
-        ["Ad revenue", ["AdSense", "AdMob"]],
+        ["Advertising", ["Meta Ads Manager"]],
       ]);
       expect(overflowing(host!)).toEqual([]);
     },

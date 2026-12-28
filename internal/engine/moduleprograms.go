@@ -72,12 +72,13 @@ func (e *Engine) ModuleAsker(c *connection.Connection, sender *call.Caller, stor
 			}
 			return now.Able(e.agentsOn(c.Name), e.LookupSecret)
 		},
-		Access: func(handle string) (ask.Access, error) {
+		Access: func(handle string) (ask.As, ask.Access, error) {
 			now, err := e.connection(c.Name)
 			if err != nil {
-				return ask.Access{}, err
+				return "", ask.Access{}, err
 			}
-			return now.Access(handle, e.FleetTime()), nil
+			as, may := now.Access(handle, e.FleetTime())
+			return as, may, nil
 		},
 		Files: e.moduleFile})
 }
@@ -147,13 +148,21 @@ func (e *Engine) prepareModules(c *config.Company) {
 	}
 }
 
-// unreserved is what the programs of its company's modules may take now of a node that
-// keeps no line for them.
-func (e *Engine) unreserved(kept *boxMemory) int64 {
-	if c := e.Company(); kept.programs > 0 || e.programs == nil || c == nil || !c.Config.RunsPrograms() {
+// unreserved is what this node's company may take now past the lines that were kept for it:
+// the programs of its modules what they hold, and its agents' email all that it may take, for
+// as long as the node takes any, since whoever writes to an agent chooses the moment.
+func (e *Engine) unreserved(kept *boxMemory) (bytes int64) {
+	c := e.Company()
+	if c == nil {
 		return 0
 	}
-	return e.programs().Holds()
+	if kept.programs == 0 && e.programs != nil && c.Config.RunsPrograms() {
+		bytes = e.programs().Holds()
+	}
+	if e.emailDoorOpen() {
+		bytes += max(0, e.emailLine(c.Config)-kept.email)
+	}
+	return bytes
 }
 
 // stopPrograms ends every program, once nothing of this node asks one any more.

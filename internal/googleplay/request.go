@@ -62,7 +62,7 @@ func newRequest(op growth.Operation, path, query map[string]string, body map[str
 	if strings.Contains(op.Path, "{editId}") {
 		path = withParam(path, "editId", editSentinel)
 	}
-	req, err := googlegrowth.NewRequestWith(op, path, query, body, validParam)
+	req, err := googlegrowth.NewRequest(op, path, query, body, validParam)
 	if err != nil {
 		return req, err
 	}

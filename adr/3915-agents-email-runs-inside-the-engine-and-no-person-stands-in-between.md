@@ -26,10 +26,23 @@
   - `internal/email/mailserver.TestNothingBehindTheWallsHoldsAKey`
   - `internal/engine.TestASilentModelIsNeverAYes`
   - `internal/engine.TestTheChecksHaveRunsOfTheirOwn`
+  - `internal/agent/builtin.TestAnAnswerGoesOnlyToWhoWrote`
+  - `internal/agent/builtin.TestTheBytesThatAreCheckedAreTheBytesThatLeave`
+  - `internal/agent/builtin.TestAnAgentReadsOnlyWhatTheCheckLetThrough`
+  - `internal/engine.TestNoSecretOfTheCompanyLeavesInAnEmail`
   - `internal/email/mailready.TestThePrintedEntriesProveOurOwnEmail`
   - `internal/engine.TestCantTellNeitherOpensNorShuts`
   - `internal/engine.TestABoxThatReachesPort25IsFound`
   - `internal/config.TestEmailIsRefusedWhereAnAgentSharesTheServersNetwork`
+  - `internal/engine.TestThePortIsOpenOnlyWhileAllHolds`
+  - `internal/engine.TestAnOpenTryShutsTheDoor`
+  - `internal/engine.TestSwitchingOffSaysNoYes`
+  - `internal/engine.TestNothingLeavesUnchecked`
+  - `internal/engine.TestEveryStepSurvivesADeath`
+  - `internal/engine.TestTheirWordsReachNoAgent`
+  - `internal/engine.TestAGuessedAddressDoesNotExist`
+  - `internal/engine.TestASignUpAddressTakesItsSiteAlone`
+  - `internal/api/queries.TestAnAdminReadsASystemsAddress`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -43,6 +56,13 @@ model of the company's choice, in both directions, before it reaches the agent o
 leaves. No person stands in between. The agent that reads is the company's normal
 one, with every tool it always has, so while email is on no agent's commands run
 on the engine's own machine.
+
+A program that the company listed, a system or a site that an agent signs up at,
+writes to an address of its own. The engine makes that address with a secret of
+the company's, takes there only what is proven to come from that one writer, and
+nobody answers. The address is a credential: Crewlet shows it to an administrator
+and to its agent alone. What came there names it, for whoever may read that
+agent's emails.
 
 What no agent reads or wrote needs no model: a fixed sentence of the engine's
 own, such as the one for whoever waited in vain, and an automatic reply or a

@@ -152,7 +152,7 @@ func (p *Product) classOf(ctx context.Context, m made, t target, b before) growt
 	for _, s := range wantedStates(t.row.op) {
 		states[s] = p.holds(ctx, m, t, b, s)
 	}
-	return growth.ClassifyIn(t.row.op, changesOf(t, b), func(s string) bool { return states[s] })
+	return growth.Classify(t.row.op, changesOf(t, b), func(s string) bool { return states[s] })
 }
 
 // wantedStates are every state op's rules name.

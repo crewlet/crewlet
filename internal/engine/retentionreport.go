@@ -39,6 +39,9 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 		// ceiling that cannot hold it is one no working trim can save.
 		ReplayWindow: r.cfg.MinAge(),
 	}
+	if r.brokerCopies != nil {
+		in.SetAside, in.Uncompared = r.brokerCopies()
+	}
 
 	// FLEET-WIDE, and every failure is reported as UNREADABLE rather than
 	// as empty: an empty node block is a fleet with no nodes, which cannot
@@ -489,6 +492,12 @@ func (r *retention) reading(ctx context.Context, now time.Time,
 	measures.read(ctx, &out, now, window)
 	if r.issuer != nil {
 		r.issuer(&out)
+	}
+	if r.emailDoor != nil {
+		r.emailDoor(ctx, &out)
+	}
+	if r.email != nil {
+		r.email(&out)
 	}
 	nodes.reading(now, &out)
 	r.observed(&out, window)

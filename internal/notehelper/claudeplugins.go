@@ -643,7 +643,7 @@ func startedPlugins(f flags, stderr io.Writer, getenv func(string) string) (stra
 		fmt.Fprintln(stderr, "crewlet: the run could not tell which plugins Claude Code started with: its stream's init event names none")
 		return "", nil
 	}
-	c.RepoConfig.markets = c.RepoConfig.readHomeMarkets(getenv)
+	c.RepoConfig.readRun(getenv)
 	stray, missing := c.RepoConfig.strayPlugins(own, event.Plugins)
 	for _, line := range missing {
 		fmt.Fprintln(stderr, "crewlet: "+line)

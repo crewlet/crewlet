@@ -42,7 +42,7 @@ func TestASessionIsIssuedTokensOnlyForWhatTheEngineHolds(t *testing.T) {
 		[]string{analyticsReadonly}); !errors.Is(err, seataccess.ErrNotIssued) {
 		t.Errorf("a kind with no growth identity: %v", err)
 	}
-	for _, kind := range []integration.Kind{integration.KindGooglePlay, integration.KindSearchConsole} {
+	for _, kind := range []integration.Kind{integration.KindGooglePlay, integration.KindSlack} {
 		if _, err := tokens.AdminToken(t.Context(), kind); !errors.Is(err, seataccess.ErrNotIssued) {
 			t.Errorf("%s with nobody signed in: %v", kind, err)
 		}

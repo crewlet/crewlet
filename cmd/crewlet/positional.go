@@ -37,29 +37,3 @@ func onePositional(fs *flag.FlagSet, leading string) (value string, given int) {
 	// and there is no single value to hand back for the second.
 	return "", given
 }
-
-// twoPositionals is [onePositional] for a command taking an ordered PAIR,
-// each of which may arrive leading or trailing.
-//
-// The trailing arguments fill the empty slots IN ORDER, so
-// `crewlet confluence import company.yaml ./docs` and
-// `crewlet confluence import -space ENG company.yaml ./docs` both land the
-// same way. given is the total, so a caller refuses `given != 2` and gets the
-// count right in its message.
-func twoPositionals(fs *flag.FlagSet, first, second string) (a, b string, given int) {
-	tail := fs.Args()
-	given = len(tail)
-	if first != "" {
-		given++
-	}
-	if second != "" {
-		given++
-	}
-	if first == "" && len(tail) > 0 {
-		first, tail = tail[0], tail[1:]
-	}
-	if second == "" && len(tail) > 0 {
-		second = tail[0]
-	}
-	return first, second, given
-}

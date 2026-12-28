@@ -436,6 +436,9 @@ func (c Catalog) fixed(o Options) Options {
 	if spec, ok := c.Lane(o.Lane); ok {
 		o.Scoped, o.ScopeRequired, o.ScopeWords = spec.Scoped, spec.ScopeRequired, spec.ScopeWords
 		o.Levelled, o.SignedIn = spec.Levels, c.SignedIn
+		if spec.Identity.Account {
+			o.Identity = spec.Identity.ModeOf(Desired{})
+		}
 	}
 	return o
 }
@@ -763,6 +766,12 @@ type Options struct {
 	// Permissions is [LaneSpec.Permissions].
 	Permissions []PermissionSpec `json:"permissions,omitempty"`
 
+	// Identity is who a seat works as that nobody chose for, on a lane where a company
+	// chooses in the seat's setting ([IdentitySpec.Account]); empty on any other.
+	// OwnUnavailable is why no seat can get an account of its own now.
+	Identity       IdentityMode `json:"identity,omitempty"`
+	OwnUnavailable string       `json:"own_unavailable,omitempty"`
+
 	// Scope is every entry the company's connection reaches, which a seat's
 	// scope must be within. ScopeOpen is a connection that does not list its
 	// reach (an installation on every repository), where any entry the vendor accepts is within it.
@@ -788,9 +797,8 @@ type Options struct {
 	// quietly under its name; nil where it gives none.
 	ScopeDetails map[string]string `json:"scope_details,omitempty"`
 
-	// ScopeGroups is what holds each Scope entry where the vendor nests them
-	// (an Analytics property's account), by entry, for a picker's headings;
-	// nil where entries stand alone.
+	// ScopeGroups is what holds each Scope entry where the vendor nests
+	// them, by entry, for a picker's headings; nil where entries stand alone.
 	ScopeGroups map[string]string `json:"scope_groups,omitempty"`
 
 	// ScopeTyped is the shape an entry a person types must have (a property's

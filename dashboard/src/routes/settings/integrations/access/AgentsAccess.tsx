@@ -88,7 +88,13 @@ import {
   ScopeDialog,
 } from "./Dialogs.tsx";
 import { saveIdentity } from "~/lib/seatAccess/identitySave.ts";
-import { IdentityBox, IdentitySheet, identityActs, verdictOf } from "./Identity.tsx";
+import {
+  IdentityBox,
+  IdentityChoice,
+  IdentitySheet,
+  identityActs,
+  verdictOf,
+} from "./Identity.tsx";
 import type { AgentArrival, SeatLinkAction } from "../address.ts";
 import {
   accessWords,
@@ -100,6 +106,7 @@ import {
   credentialNote,
   emptyScopeHint,
   FORGETS,
+  identityIn,
   joinLevels,
   lanesOf,
   levelIds,
@@ -128,6 +135,7 @@ import {
   toolWords,
   wantOf,
   withEnabled,
+  withIdentity,
   withLevel,
   withPermission,
   withScope,
@@ -137,7 +145,7 @@ import {
   type SeatAction,
   type Status,
 } from "./logic.ts";
-import { laneWords, RETIRED } from "./words.ts";
+import { IDENTITY_NAMES, laneWords, RETIRED } from "./words.ts";
 import { AddGrantDialog, GrantsCell } from "./Grants.tsx";
 import { ago } from "~/lib/ago.ts";
 
@@ -969,13 +977,33 @@ export const AgentsAccess = memo(function AgentsAccess({
           canExpand: () => true,
           render: (row) => {
             const identity = identityOf(row);
+            const chosen = identityIn(row.lane, row.want);
             return (
               <Details
                 lane={row.lane}
                 seat={row.seat}
                 saved={row.saved}
                 identity={
-                  identity ? (
+                  chosen ? (
+                    row.want.enabled &&
+                    !row.seat.departed && (
+                      <IdentityChoice
+                        seat={row.seat}
+                        lane={row.lane}
+                        want={chosen}
+                        saved={
+                          row.saved.desired.enabled
+                            ? identityIn(row.lane, row.saved.desired)
+                            : undefined
+                        }
+                        said={identity?.said}
+                        held={identityHeld(row)}
+                        onChoose={(to) =>
+                          change(row.seat, row.lane, (d) => withIdentity(d, row.seat, row.lane, to))
+                        }
+                      />
+                    )
+                  ) : identity ? (
                     <IdentityBox
                       seat={row.seat}
                       vendor={row.lane.name}
@@ -1489,6 +1517,7 @@ function Details({
   const o = saved.observed;
   const signsIn = lane.signed_in;
   const outside = managedOutside(lane);
+  const shares = identityIn(lane, saved.desired) === "company";
   // WHAT ELSE CREWLET PUTS IN THE SEAT'S BOX, beside the credentials its tool reads.
   const settings = boxSettingsFact(lane, saved);
   const buttons =
@@ -1531,18 +1560,24 @@ function Details({
               : [
                   [
                     "Account",
-                    o.exists
-                      ? (o.account ?? "Created")
-                      : outside
-                        ? (o.account ?? MANAGED_OUTSIDE)
-                        : "Not created yet",
+                    shares
+                      ? IDENTITY_NAMES.company
+                      : o.exists
+                        ? (o.account ?? "Created")
+                        : outside
+                          ? (o.account ?? MANAGED_OUTSIDE)
+                          : "Not created yet",
                   ] as const,
                 ]),
             ...(choosesAccess(lane)
               ? [
                   [
                     laneWords(lane).access,
-                    o.exists || outside ? accessWords(lane, o) : "Not granted yet",
+                    shares
+                      ? accessWords(lane, { ...o, level: saved.desired.level })
+                      : o.exists || outside
+                        ? accessWords(lane, o)
+                        : "Not granted yet",
                   ] as const,
                 ]
               : []),

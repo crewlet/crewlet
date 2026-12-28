@@ -232,7 +232,7 @@ func TestANodeBackOnARebuiltUsageLogAdoptsWhatATrimRemoved(t *testing.T) {
 	e.Stop(context.Background())
 	back.Close(context.Background())
 
-	e, _ = bootNodeWith(t, &d.b, d.cfg, d.offered)
+	e, _ = adoptsAtBoot(t, &d.b, d.cfg, d.offered)
 	running := e.core.Load().log.Domain(days)
 	if err := running.runner.StreamIdentity(); err != nil {
 		t.Fatalf("B's usage days are %v with a snapshot on offer, want them adopted", err)

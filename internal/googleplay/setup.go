@@ -33,7 +33,7 @@ func Requirements(c *config.Company) []setup.Requirement {
 			vendortext.Of(vendortext.UI("Users and permissions", "Invite new users", "Account permissions").At(usersURL)),
 			vendortext.Plain("enough to read every app, vitals and the monthly reports bucket; it changes nothing."))...)
 	out = append(out, consoleApp(c))
-	return append(out, googlegrowth.AdminSignIn(string(Kind), "a Play Console admin")...)
+	return append(out, googlegrowth.AdminSignIn("a Play Console admin")...)
 }
 
 // consoleApp asks for an app's Play Console address, whose two numbers every
