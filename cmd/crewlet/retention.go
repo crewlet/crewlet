@@ -1009,6 +1009,9 @@ func retentionGate(environ config.Source, args []string, stdout, stderr io.Write
 		default:
 			fmt.Fprintf(stdout, "  %s: no outcome: %s\n", d.Domain, d.Error)
 		}
+		if d.GivesUp != "" {
+			fmt.Fprintf(stdout, "    %s\n", d.GivesUp)
+		}
 		// WHAT TO DO ABOUT A LOG THE GESTURE DID NOT FINISH, or one whose
 		// record waits on a reanchor: the node's
 		// sentence, then its actions as this command's own flags — and
@@ -1123,6 +1126,10 @@ type gateDomain struct {
 	// absence is observable rather than a zero position that reads as a
 	// record at the log's origin.
 	Position *gatePosition `json:"position"`
+
+	// GivesUp is the node's sentence on what the evicted node had read of
+	// this log that the log doesn't hold.
+	GivesUp string `json:"gives_up"`
 
 	Reason string `json:"reason"`
 	Error  string `json:"error"`

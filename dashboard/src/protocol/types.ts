@@ -3137,6 +3137,9 @@ export interface RetentionGateDomain {
   /** Where the record is durable — ABSENT for `unknown`, which has none: a
    *  zero position would read as a record at the log's origin. */
   position?: { stream: string; generation: number; seq: number };
+  /** What the evicted node had read of this log that the log doesn't hold,
+   *  and its eviction gives up, in a sentence. Absent where there is none. */
+  gives_up?: string;
   /** Why the log gave no outcome, and the refusal's name (`log_full`,
    *  `evicted`, …) where it was a refusal. */
   error?: string;

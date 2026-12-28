@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
+	natsjs "github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
@@ -246,7 +247,8 @@ func TestOneNodeChosenForARestoreIsNeverStoppedByTheOther(t *testing.T) {
 // over them, is taken back, and asks nothing, not after another start either. The snapshot is from before the eviction, so
 // at first the log alone says it.
 //
-// Mutations: ask all the same; judge by the rows' word alone; keep the word in the own database.
+// Mutations: ask all the same; judge by the rows' word alone; keep the word in the own database; say nothing of it in the
+// eviction's answer, or say it of a log that holds all the node had read.
 func TestANodeThatWasEvictedComesBackAndAsksNothing(t *testing.T) {
 	t.Parallel()
 	identity := iamdomain.Domain{}.Stream().Name
@@ -260,6 +262,7 @@ func TestANodeThatWasEvictedComesBackAndAsksNothing(t *testing.T) {
 	if err != nil || !res.Complete() {
 		t.Fatalf("the eviction = %+v (%v), want every log to hold it", res, err)
 	}
+	givesUpWhatIsGone(t, a, n.node.Node.ID, res)
 
 	b, back := bootNodeWith(t, &n.node, n.cfg, offered)
 	quietRetention(t, b)
@@ -282,6 +285,89 @@ func TestANodeThatWasEvictedComesBackAndAsksNothing(t *testing.T) {
 	b, _ = bootNode(t, &n.node, n.cfg)
 	asksNothing(t, b)
 	servesEveryLog(t, "the node, started again,", b)
+}
+
+// givesUpWhatIsGone holds the answer of an eviction of node, asked of e, to node's row: on each log that lacks the record
+// the row names, and on no other, it names that record. The identity log is one.
+func givesUpWhatIsGone(t *testing.T, e *Engine, node string, res GateResult) {
+	t.Helper()
+	s := e.core.Load().log
+	rows, err := s.fleet.Positions(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	stands := map[string]coord.DomainPosition{}
+	for _, row := range rows {
+		if row.NodeID == node {
+			stands = row.Domains
+		}
+	}
+	for _, d := range res.Domains {
+		stood := stands[d.Domain].Stood
+		on := s.Domain(d.Domain).log
+		held, err := statelog.HoldsRecord(t.Context(), on, stood.Seq, stood.StoredAt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if gone := stood.Seq > 0 && !held; gone != (d.GivesUp != nil) || gone && d.GivesUp.Seq != stood.Seq {
+			t.Errorf("the eviction gives up %v on %s, whose log holds what the node had read, %+v: %v", d.GivesUp, d.Domain,
+				stood, held)
+		}
+		if d.Domain == (iamdomain.Domain{}).Name() && d.GivesUp == nil {
+			t.Error("the eviction names nothing on the identity log, which lacks what only this node had read")
+		}
+	}
+}
+
+// AN EVICTION NAMES ONLY WHAT THE LOG LOST: not a record it holds, nor one that a trim took, which nobody lost.
+//
+// Mutations: name each record that isn't on the log; judge it by its number; pass over one of a deleted log.
+func TestAnEvictionNamesOnlyWhatTheLogLost(t *testing.T) {
+	t.Parallel()
+	n := beforeACopy(t)
+	e, back := bootNode(t, &n.node, n.cfg)
+	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
+	s := e.core.Load().log
+	tracker := s.Domain(worklet.Domain{}.Name())
+	for i := range 4 {
+		retitle(t, e, fmt.Sprintf("op-%d", i), "t-1", fmt.Sprintf("written %d", i))
+	}
+	at := tracker.runner.Committed().Seq
+	live, stored := tracker.runner.KeyedTo(), func(seq uint64) time.Time {
+		_, _, stored, ok, err := tracker.log.At(t.Context(), seq)
+		if err != nil || !ok {
+			t.Fatalf("the record at %d: %v (%v)", seq, ok, err)
+		}
+		return stored
+	}
+	first, last := stored(1), stored(at)
+	stream, err := jetStreamOn(t, back).Stream(t.Context(), tracker.spec.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stream.Purge(t.Context(), natsjs.WithPurgeSequence(3)); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		stood coord.StoodIn
+		gone  bool
+	}{
+		"it had read nothing":        {},
+		"the log holds it":           {coord.StoodIn{StreamCreatedAt: live, Seq: at, StoredAt: last}, false},
+		"the log holds another":      {coord.StoodIn{StreamCreatedAt: live, Seq: at, StoredAt: last.Add(-time.Minute)}, true},
+		"it is past the log's end":   {coord.StoodIn{StreamCreatedAt: live, Seq: at + 9, StoredAt: last}, true},
+		"a trim took it":             {coord.StoodIn{StreamCreatedAt: live, Seq: 1, StoredAt: first}, false},
+		"it is of a log now deleted": {coord.StoodIn{StreamCreatedAt: live.Add(-time.Hour), Seq: 1, StoredAt: first}, true},
+	} {
+		if err := s.fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: "node-gone",
+			Domains: map[string]coord.DomainPosition{tracker.domain.Name(): {StreamCreatedAt: live, Seq: 1, Stood: c.stood}}}); err != nil {
+			t.Fatal(err)
+		}
+		past, err := s.readPast(t.Context(), "node-gone")
+		if read, gone := past[tracker.domain.Name()]; err != nil || gone != c.gone || gone && read.Seq != c.stood.Seq || len(past) > 1 {
+			t.Errorf("where %s its eviction gives up %+v (%v), want something: %v", name, past, err, c.gone)
+		}
+	}
 }
 
 // WHAT A NODE READ AFTER IT WAS EVICTED NOBODY GAVE UP: it was taken back since, or read on as an evicted node does. So it

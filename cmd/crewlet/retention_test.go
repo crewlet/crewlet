@@ -1053,6 +1053,18 @@ func TestAGateGestureThatMissedALogSaysHowToFinishIt(t *testing.T) {
 			"had taken effect:\n%s", stdout)
 	}
 
+	// WHAT AN EVICTION GIVES UP IS SAID to whoever evicts. Mutation: leave the
+	// node's sentence out of what the command prints.
+	node.gateResult = &engine.GateResult{Domains: []engine.DomainGate{{
+		Domain: "tracker", Stream: "CREWLET_TRACKER_LOG", OpID: gesture + ".evict.tracker",
+		Outcome: statelog.OutcomeApplied, Position: applied.Position,
+		GivesUp: &statelog.HeldRecord{StreamCreatedAt: time.Now(), Generation: 1, Seq: 4633}}}}
+	if stdout, _, err = cli(t, "retention", "evict", "node-4", base,
+		"-confirm", "node-4", "-op-id", gesture); err != nil ||
+		!strings.Contains(stdout, "node-4 had read CREWLET_TRACKER_LOG up to record 4633 of generation 1") {
+		t.Errorf("the eviction doesn't say what is given up with it (%v):\n%s", err, stdout)
+	}
+
 	// A FULL LOG IS NOT OFFERED THE SAME COMMAND AGAIN, and says what makes
 	// room instead — as this command's own verb, which the node's sentence
 	// no longer spells, because the dashboard renders it too.

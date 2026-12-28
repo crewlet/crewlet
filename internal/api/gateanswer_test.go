@@ -91,6 +91,10 @@ func gateAnswerScenarios() map[string]engine.GateResult {
 			Outcome: statelog.OutcomeApplied, Position: at}),
 		"pending": result(engine.DomainGate{
 			Outcome: statelog.OutcomePending, Position: at}),
+		"gives_up": result(engine.DomainGate{
+			Outcome: statelog.OutcomeApplied, Position: at, GivesUp: &statelog.HeldRecord{
+				StreamCreatedAt: time.Date(2026, 9, 1, 8, 0, 0, 0, time.UTC), Generation: 1, Seq: 4633,
+				StoredAt: time.Date(2026, 9, 21, 12, 0, 0, 0, time.UTC)}}),
 		"unknown": result(engine.DomainGate{Outcome: statelog.OutcomeUnknown}),
 		"unvouched": result(engine.DomainGate{Outcome: statelog.OutcomeUnknown,
 			Unvouched: true}),

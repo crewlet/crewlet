@@ -2597,6 +2597,8 @@ eviction takes effect: **the node stays counted for about a minute**, so a live
 one has read its own tombstone before the trim passes it.
 The node you ran it on writes every log itself (every data node holds the
 whole estate).
+Under a log that doesn't hold a record the node had read, a line names that
+record: it is [given up with the eviction](../guides/retention.md#after-a-nodes-rows-were-moved-aside).
 
 The gesture is **judged once, before any log is written**. A node that still
 runs or comes back is refused with `409 eviction_refused`, since eviction would
@@ -2972,14 +2974,14 @@ The eight cases are where the log is followed **from**:
   node's own checkpoint, in the next generation. The verb names the newest record
   that is gone and refuses unless you pass `-discard`, and names the node's own
   snapshot first where that holds more;
-- **repeated**: it is the same stream, restored from a copy older than this
-  node's own last reanchor of it, before its rows had read that one's record.
 - **served**: as *lost*, while another node serves the log as it is, from rows that
   end within it. Nothing is re-anchored and no other node has to do anything:
   `-discard` gives up what this node had read, and it goes on from its own
   checkpoint in the generation that is open. So a node
   [whose rows were moved aside](../guides/retention.md#after-a-nodes-rows-were-moved-aside)
   asks once;
+- **repeated**: it is the same stream, restored from a copy older than this
+  node's own last reanchor of it, before its rows had read that one's record.
   It is followed from this node's own checkpoint again, as that reanchor had it.
   What other nodes wrote in the generations it skips is void, so the verb
   names the newest such record and refuses unless you pass `-discard`. After a

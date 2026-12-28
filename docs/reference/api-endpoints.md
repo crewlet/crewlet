@@ -6623,6 +6623,8 @@ Each entry is one log's own answer. `outcome` is the write's [three-valued outco
 
 An `unknown` entry may carry **`"unvouched": true`**: this node's operation ledger may have lost the row the operation needs (minted before the ledger's sweep reached it), so the node published nothing, cannot tell whether the record landed, and the same request here answers the same every time. It offers `other_node` rather than `retry_same_op`: send the same request with the same `op_id` through a node whose ledger reaches back that far.
 
+An eviction's entry carries **`gives_up`**, a sentence, where the node's row in the register names a record that this log doesn't hold: what the node alone had read there is given up with it. It is absent where that row can't be read.
+
 A log the gesture did not finish also carries **`actions`** (what to do, in order) and **`hint`** (why); both are absent on a log that holds its record, but for a `pending` one that [was built again under this node's rows](../guides/retention.md#evicting-a-peer-from-a-log-that-was-built-again): its `hint` says that this node applies the record once you re-anchor that log. The actions are a closed set a client switches on, and `hint` names no client's controls: `crewlet retention evict` renders an action as its own flags and the dashboard's evict dialog as its own buttons (never `-force` beside a screen with no such flag). Every refusal answer above carries `actions` beside its `hint` and the `op_id` the request was sent under, so `retry_same_op` on `503 eviction_unjudged` is the same request with that `op_id`. Nothing was written under it, so a fresh one is equally safe.
 
 | Action | What the operator does | Where the gate answers it |
