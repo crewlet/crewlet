@@ -182,7 +182,7 @@ func TestEachEmailOfAConversationSaysWhoseItIs(t *testing.T) {
 		"a copy": {email.Message{State: email.StateClosed, Reason: book.ReasonCopy, Party: outsiders},
 			"they", "another agent got it too and answers it", "source=email trust=external authors=unknown"},
 		"one that got the sentence": {email.Message{State: email.StateClosed, Reason: book.ReasonSentence, Party: outsiders},
-			"they", "no answer came in time, and they got a fixed sentence of the company's", "source=email trust=external authors=unknown"},
+			"they", "they got a fixed sentence of the company's instead of an answer", "source=email trust=external authors=unknown"},
 		"its own": {email.Message{State: email.StateDelivered, Out: true, Kind: email.KindAnswer, Party: outsiders},
 			"you", "delivered", "source=email trust=own authors=agent:agent-cto"},
 		"the sentence": {email.Message{State: email.StateDelivered, Out: true, Kind: email.KindSentence, Party: outsiders},
@@ -234,8 +234,8 @@ func TestEachEmailOfAConversationSaysWhoseItIs(t *testing.T) {
 }
 
 // A LONG CONVERSATION IS READ WHOLE, a piece at a time: every byte of every email is shown
-// once, no answer is longer than a run can hold, no letter is cut in two, and a place that is
-// no answer's `next` is refused. Where the book lists less than there is, the agent hears it.
+// once, and a piece says which part of its text it is; no answer is longer than a run can hold,
+// no letter is cut in two, and a place that is no answer's `next` is refused. Where the book lists less than there is, the agent hears it.
 //
 // Mutation: cut a text at its room, drop what found none, end where an answer has as many
 // emails as it may, or go on behind the last piece.
@@ -269,7 +269,14 @@ func TestALongConversationIsReadWhole(t *testing.T) {
 			if len(order) == 0 || order[len(order)-1] != e.ID {
 				order = append(order, e.ID)
 			}
-			read[e.ID] += unfenced(t, e.Text)
+			text, part := unfenced(t, e.Text), ""
+			if from, whole := len(read[e.ID]), len(texts[e.ID]); whole > 0 && len(text) < whole {
+				part = fmt.Sprintf("bytes %d to %d of %d", from, from+len(text), whole)
+			}
+			if e.Part != part {
+				t.Errorf("a piece of %d bytes says that it is %q, want %q", len(text), e.Part, part)
+			}
+			read[e.ID] += text
 		}
 		if from = a.Next; from == "" {
 			if a.Older == "" {

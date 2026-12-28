@@ -96,7 +96,7 @@ func (t *readEmail) CallForTurn(ctx context.Context, turn *turnctx.Turn, args ma
 	if no != nil {
 		return *no, nil
 	}
-	if off := t.deps.On(); off != nil {
+	if t.deps.On() != nil {
 		return refused(tools.RefusalForbidden, tool+" shows nothing: the company's email is off at the moment. What you have "+
 			"written is kept."), nil
 	}
@@ -222,7 +222,7 @@ func asRead(m email.Message) emailRead {
 	case email.StateClosed:
 		switch e.Stands = "it needs no answer"; m.Reason {
 		case book.ReasonSentence:
-			e.Stands = "no answer came in time, and they got a fixed sentence of the company's"
+			e.Stands = "they got a fixed sentence of the company's instead of an answer"
 		case book.ReasonCopy:
 			e.Stands = "another agent got it too and answers it"
 		}

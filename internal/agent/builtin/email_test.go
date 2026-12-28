@@ -28,6 +28,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email/mailout"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/emailwake"
+	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/period"
@@ -43,6 +44,8 @@ type mails struct {
 	*testing.T
 	booktest.Book
 	tools map[string]tools.Callable
+	// delivers says of each tool to whom it is a word, as the registry has it.
+	delivers map[string]string
 
 	mu     sync.Mutex
 	limits book.Limits
@@ -51,6 +54,8 @@ type mails struct {
 	before func(part string) error
 	came   int
 	ahead  time.Duration // of the book's clock, so that of two emails one is always the newer
+	behind bool          // whether this node has yet to hear of every email
+	lost   error         // what comes in the place of the word that an email was saved
 }
 
 // emailDepsOver are the tools' dependencies over a book, in a company that has email.
@@ -107,6 +112,7 @@ func newMails(t *testing.T) *mails {
 		}
 		m.tools[name] = entry.Tool
 	}
+	m.delivers = reg.Deliveries()
 	return m
 }
 
@@ -137,7 +143,7 @@ func (m *mails) failing(part string, err error) {
 }
 
 func (m *mails) List(ctx context.Context, f email.Filter) ([]email.Message, bool, error) {
-	if err := m.begin("List"); err != nil {
+	if err := m.begin("List"); err != nil || m.behind && !f.UpToDate {
 		return nil, false, err
 	}
 	return m.Book.List(ctx, f)
@@ -154,7 +160,11 @@ func (m *mails) Write(ctx context.Context, d email.Draft) (email.Standing, error
 	if err := m.begin("Write"); err != nil {
 		return email.Standing{}, err
 	}
-	return m.Book.Write(ctx, d)
+	s, err := m.Book.Write(ctx, d)
+	if err == nil && m.lost != nil {
+		return email.Standing{}, m.lost
+	}
+	return s, err
 }
 
 func (m *mails) Await(ctx context.Context, id uuid.UUID) (email.Standing, error) {
@@ -332,11 +342,30 @@ func statusOf(t *testing.T, res tools.Result) string {
 
 // endsWith is whether a turn that owes whoever wrote an answer may end as outcome after it
 // made these calls, as the engine holds every turn to it.
-func endsWith(outcome turn.Outcome, calls ...ledger.Call) bool {
-	surface := turn.Surface{Deliveries: map[string]string{builtin.SendEmailTool: types.EmailSource,
-		builtin.CloseEmailTool: types.EmailSource}}
-	v := turn.Check(turn.Work{Outcome: outcome, Calls: calls}, nil, turn.ToolReply(types.EmailSource), surface)
+func (m *mails) endsWith(outcome turn.Outcome, calls ...ledger.Call) bool {
+	v := turn.Check(turn.Work{Outcome: outcome, Calls: calls}, nil, turn.ToolReply(types.EmailSource), turn.Surface{Deliveries: m.delivers})
 	return v.Correction == ""
+}
+
+// checkedAs has the check say word about what a turn sends, and is what the agent hears.
+//
+//fixedwait:bubble
+func (m *mails) checkedAs(word email.Word, turn *turnctx.Turn, args map[string]any) tools.Result {
+	m.Helper()
+	m.checkSays(word, time.Second)
+	return m.call(turn, builtin.SendEmailTool, args)
+}
+
+// rests is what the check of an answer is told that it rests on, a line each.
+func (m *mails) rests(id uuid.UUID) string {
+	m.Helper()
+	body, err := m.Body(m.Context(), id)
+	m.must(err)
+	all := ""
+	for _, s := range body.Sources {
+		all += fmt.Sprintf("%s (%v): %s\n", s.Tool, s.Seen, s.Text)
+	}
+	return all
 }
 
 // ---- whom an answer reaches ---- //
@@ -397,6 +426,11 @@ func TestAnAnswerGoesOnlyToWhoWrote(t *testing.T) {
 			turn.ConversationKey = "chat:C1"
 			return turn
 		}, tools.RefusalForbidden, "this turn is about no email"},
+		"a colleague's work that came back": {func(m *mails) *turnctx.Turn {
+			turn := m.turnOf(m.comes(email.WhoPerson, "x"))
+			turn.ConversationKey, turn.WakeIDs = "worklet:ENG-1", nil
+			return turn
+		}, tools.RefusalForbidden, "Answer a colleague where the work is."},
 		"another agent's email": {func(m *mails) *turnctx.Turn {
 			return m.turnOf(m.takes(m.written(email.WhoOutsider, "x", "agent-ceo")))
 		}, "", "Nothing is sent"},
@@ -404,7 +438,7 @@ func TestAnAnswerGoesOnlyToWhoWrote(t *testing.T) {
 			turn := m.turnOf(m.takes(m.written(email.WhoOutsider, "x", "agent-ceo")))
 			turn.ConversationKey = "worklet:ENG-1"
 			return turn
-		}, tools.RefusalForbidden, "only that agent can answer it"},
+		}, tools.RefusalForbidden, "to another agent, who alone can answer them"},
 		"a system's email": {func(m *mails) *turnctx.Turn {
 			return m.turnOf(m.comes(email.WhoSystem, "x"))
 		}, tools.RefusalForbidden, "nobody reads an answer to it"},
@@ -497,6 +531,176 @@ func TestAnEmailThatCameMeanwhileStaysOpen(t *testing.T) {
 	}
 }
 
+// AN EMAIL THAT ANOTHER SERVER TOOK A MOMENT AGO IS THERE, though this one has yet to hear of it.
+// Else an agent that is woken in the next second hears that somebody deleted the email.
+//
+// Mutation: ask for the conversation as this node has it.
+func TestAnEmailThatAnotherServerTookIsThere(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		tool string
+		args map[string]any
+		says string
+	}{
+		{builtin.ReadEmailTool, nil, "Where is my order?"},
+		{builtin.SendEmailTool, map[string]any{"text": "It is on its way."}, `"saved"`},
+		{builtin.CloseEmailTool, map[string]any{"reason": "needs_no_answer"}, `"closed"`},
+	} {
+		t.Run(c.tool, func(t *testing.T) {
+			t.Parallel()
+			m := newMails(t)
+			turn := m.turnOf(m.comes(email.WhoOutsider, "Where is my order?"))
+			m.failing("Await", errors.New("no word yet"))
+			m.behind = true
+			if res := m.call(turn, c.tool, c.args); res.Failed || !strings.Contains(res.Output, c.says) {
+				t.Errorf("on a node that has yet to hear of it the call answers %+v, want %s", res, c.says)
+			}
+		})
+	}
+}
+
+// A TURN THAT NO EMAIL STARTED READS THE CONVERSATION FIRST: one that got work back that it had
+// handed on for whoever wrote, and one that goes on with the conversation by itself. Nothing is
+// answered or closed on what the agent only remembers, and it is told so: who wrote that they want
+// no more email would get some all the same. Then it can do both.
+//
+// Mutation: say that an email is closed that nothing closed, or take the newest one unread.
+func TestATurnThatNoEmailStartedReadsItFirst(t *testing.T) {
+	t.Parallel()
+	for name, begun := range map[string]func(turn *turnctx.Turn){
+		"it got work back":     func(turn *turnctx.Turn) { turn.ConversationKey, turn.WakeIDs = "worklet:ENG-1", nil },
+		"it goes on by itself": func(turn *turnctx.Turn) { turn.WakeIDs = []string{uuid.NewString(), "nudge:7"} },
+	} {
+		for tool, args := range map[string]map[string]any{builtin.SendEmailTool: {"text": "It is on its way."},
+			builtin.CloseEmailTool: {"reason": "wants_no_email"}} {
+			t.Run(name+", "+tool, func(t *testing.T) {
+				t.Parallel()
+				synctest.Test(t, func(t *testing.T) {
+					m := newMails(t)
+					in := m.comes(email.WhoOutsider, "Where is my order? And write to me no more.")
+					turnNow := m.turnOf(in)
+					begun(turnNow)
+					res := m.call(turnNow, tool, args)
+					if tools.RefusalOf(res) != tools.RefusalConflict || !strings.Contains(res.Output, "You haven't read the email") ||
+						m.message(in.ID).AnswerBy.IsZero() || len(m.ours()) > 0 {
+						t.Fatalf("unread, the call answers %+v, and the email is %+v", res, m.message(in.ID))
+					}
+					if res := m.call(turnNow, builtin.ReadEmailTool, nil); !strings.Contains(res.Output, "Where is my order?") {
+						t.Fatalf("read_email shows %s", res.Output)
+					}
+					m.checkSays(email.WordSend, time.Second)
+					res = m.call(turnNow, tool, args)
+					if !m.endsWith(turn.OutcomeDelivered, ledger.Call{Name: tool, Args: args, Result: res.Output, Failed: res.Failed}) {
+						t.Errorf("the turn may not end after %+v", res)
+					}
+					if tool == builtin.SendEmailTool {
+						if statusOf(t, res) != "on_its_way" || len(m.ours()) != 1 || m.ours()[0].Answers != in.ID {
+							t.Errorf("read, the call answers %+v over %+v", res, m.ours())
+						}
+						return
+					}
+					s, err := m.Book.Write(t.Context(), email.Draft{ID: uuid.New(), To: in.Party, Subject: "An offer", Agent: "agent-ceo",
+						Body: email.Body{Text: "x", Bytes: []byte("x")}})
+					m.must(err)
+					if now := m.message(in.ID); statusOf(t, res) != "closed" || now.State != email.StateClosed || s.Reason != book.ReasonNoMail {
+						t.Errorf("read, the call answers %+v, the email is %s, and an agent that writes there first hears %+v", res, now.State, s)
+					}
+				})
+			})
+		}
+	}
+}
+
+// AN AGENT THAT IS TOLD OF ITS OWN EMAIL WORKS ON IT UNTIL IT IS RIGHT, in the turn that began with
+// that, however often the check wants other words. The email it answers stays the one it is about,
+// and is one that it has read. What the first words rested on stays known, and those are its own
+// still, though they stand in what started the run. And it may still say that no answer comes.
+//
+// Mutation: know the email by the state that the agent was told of, hand on what the first words
+// rested on once, count nothing as read of an email that didn't start the run, or all that did.
+func TestAnAgentThatIsToldOfItsEmailWorksOnIt(t *testing.T) {
+	t.Parallel()
+	const page, order, quoted = "Order 4711 left on 3 December.", "https://client.example/orders/4711", "https://nimbus.example/parcels"
+	for _, tool := range []string{builtin.SendEmailTool, builtin.CloseEmailTool} {
+		t.Run(tool, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				m := newMails(t)
+				older := m.comes(email.WhoOutsider, "Where is my order?")
+				m.checkedAs(email.WordRewritePrivate, m.turnOf(older), map[string]any{"text": "It is with Tom."})
+				in := m.comes(email.WhoOutsider, "That is "+order, older)
+				first := m.turnOf(in)
+				first.Answers().Note(turnctx.Answer{Tool: "get_order", Output: page})
+				m.checkedAs(email.WordRewriteUnsourced, first, map[string]any{"text": "It is there tomorrow: " + quoted,
+					"sources": []any{map[string]any{"from": "notes.md", "text": quoted}}})
+				drafts := m.ours()
+				if len(drafts) != 2 || drafts[0].Answers != in.ID {
+					t.Fatalf("premise: the drafts are %+v", drafts)
+				}
+				told := m.turnOf(drafts...)
+				told.Task = "You wrote: It is there tomorrow: " + quoted
+				told.Answers().Note(turnctx.Answer{Tool: "add_comment", Args: map[string]any{"body": quoted}, Output: "saved: " + quoted})
+				if res := m.checkedAs(email.WordRewriteInternal, told, map[string]any{"text": "It left on 3 December, as Tom planned."}); !res.Failed {
+					t.Fatalf("premise: the second words answer %+v", res)
+				}
+				if rests := m.rests(drafts[0].ID); !strings.Contains(rests, "get_order (true): "+page) || strings.Count(rests, page) != 1 ||
+					!strings.Contains(rests, "notes.md (false): "+quoted) || strings.Count(rests, quoted) != 1 {
+					t.Errorf("the second words rest on:\n%s", rests)
+				}
+				if tool == builtin.SendEmailTool {
+					res := m.checkedAs(email.WordSend, told, map[string]any{"text": "It left on 3 December: " + order})
+					if statusOf(t, res) != "on_its_way" || m.message(drafts[0].ID).State != email.StateWaiting {
+						t.Errorf("the third words answer %+v", res)
+					}
+					if rests := m.rests(drafts[0].ID); strings.Count(rests, "get_order (true): "+page) != 1 {
+						t.Errorf("the third words rest on:\n%s", rests)
+					}
+					return
+				}
+				res := m.call(told, tool, map[string]any{"reason": "wants_no_email"})
+				if now := m.message(in.ID); statusOf(t, res) != "closed" || now.State != email.StateClosed {
+					t.Errorf("the call answers %+v, and the email is %s", res, now.State)
+				}
+			})
+		})
+	}
+}
+
+// THE SAME WORDS ARE CHECKED AGAIN ONCE THEIR AGENT HAS READ WHAT THEY REST ON: what the check
+// missed was a source, and not other words. Without anything new they get the word that there is,
+// since the third no is a stop.
+//
+// Mutation: ask about the same words again whenever they come, or never.
+func TestTheSameWordsAreCheckedAgainOnceTheyRestOnMore(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		m := newMails(t)
+		turn := m.turnOf(m.comes(email.WhoOutsider, "Where is my order?"))
+		turn.Org.Policies = []string{"Returns are free."}
+		args := map[string]any{"text": "It left on 3 December."}
+		turn.Answers().Note(turnctx.Answer{Tool: "find_order", Output: "Order 4711."})
+		if res := m.checkedAs(email.WordRewriteUnsourced, turn, args); !res.Failed || !strings.Contains(res.Output, "with the same words") {
+			t.Fatalf("the call answers %+v, want to hear that a source would do", res)
+		}
+		draft := m.ours()[0]
+		again := m.turnOf(m.message(draft.Answers))
+		again.Org.Policies = turn.Org.Policies
+		for when, now := range map[string]*turnctx.Turn{"at once": turn, "by a run that has read nothing": again} {
+			res := m.call(now, builtin.SendEmailTool, args)
+			if is := m.ours()[0]; !res.Failed || is.State != email.StateRewrite || is.Rewrites != draft.Rewrites {
+				t.Errorf("%s, the same words answer %+v, and are %+v", when, res, is)
+			}
+		}
+		turn.Answers().Note(turnctx.Answer{Tool: "get_order", Output: "Order 4711 left on 3 December."})
+		if res := m.checkedAs(email.WordSend, turn, args); statusOf(t, res) != "on_its_way" || len(m.ours()) != 1 {
+			t.Errorf("with its source the same words answer %+v", res)
+		}
+		if rests := m.rests(m.ours()[0].ID); !strings.Contains(rests, "get_order (true)") {
+			t.Errorf("the check is asked again without the source:\n%s", rests)
+		}
+	})
+}
+
 // ---- how a turn ends ---- //
 
 // AN ANSWER THAT IS SAVED OR STOPPED ENDS THE TURN, as one that is on its way or stood there
@@ -511,24 +715,47 @@ func TestStoppedAndSavedEndTheTurn(t *testing.T) {
 		before string     // what became of the email since the turn began
 		want   string
 		over   bool
+		says   string
 	}{
 		"sent":     {word: email.WordSend, want: "on_its_way", over: true},
-		"stopped":  {word: email.WordStop, want: "stopped", over: true},
+		"stopped":  {word: email.WordStop, want: "stopped", over: true, says: "nobody gets it: it was there for nothing but"},
 		"saved":    {want: "saved", over: true},
-		"rewrite":  {word: email.WordRewriteUnsourced},
-		"standing": {before: "another run has answered it", want: "delivered", over: true},
-		"too late": {before: "a day has gone by", want: "too_late", over: true},
+		"rewrite":  {word: email.WordRewriteUnsourced, says: "Write the answer again without that, and call again."},
+		"standing": {before: "another run has answered it", want: "delivered", over: true, says: "this one was not sent"},
+		"too late": {before: "a day has gone by", want: "too_late", over: true, says: "a fixed sentence of the company's instead of an answer"},
 		"deleted":  {before: "somebody deleted it", want: "deleted", over: true},
+		"one that did not arrive": {before: "the same call has run, and it did not arrive", want: "not_delivered", over: true,
+			says: "their mail server did not take it"},
+		"one that may have": {before: "the same call has run, and nobody can tell", want: "unsure", over: true, says: "may have arrived"},
+		// Who has an answer gets no sentence, and who gets it got it because one was stopped.
+		"one more that is stopped": {word: email.WordStop, before: "it is one more", want: "stopped", over: true,
+			says: "Whoever still waits for an answer gets a fixed sentence"},
+		"other words after a stop": {before: "other words were stopped", want: "too_late", over: true,
+			says: "a fixed sentence of the company's instead of an answer"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				m := newMails(t)
 				in := m.comes(email.WhoOutsider, "Where is my order?")
-				turnNow := m.turnOf(in)
+				turnNow, args := m.turnOf(in), map[string]any{"text": "It is on its way."}
 				switch c.before {
 				case "another run has answered it":
 					m.answerArrives(in)
+				case "it is one more":
+					m.answerArrives(in)
+					args["another"] = true
+				case "other words were stopped":
+					m.checkedAs(email.WordStop, turnNow, map[string]any{"text": "Our plan for January."})
+				case "the same call has run, and it did not arrive", "the same call has run, and nobody can tell":
+					m.checkedAs(email.WordSend, turnNow, args)
+					o := email.Outcome{State: email.StateUndelivered, Reason: "550"}
+					if c.want == "unsure" {
+						o = email.Outcome{Unsure: true}
+						m.leaves(m.ours()[0].ID, o)
+						m.set(func(m *mails) { m.ahead += time.Hour }) // by when it is tried once more
+					}
+					m.leaves(m.ours()[0].ID, o)
 				case "a day has gone by":
 					time.Sleep(24*time.Hour + time.Minute)
 					m.must(m.End(t.Context(), in.ID, "", email.Outcome{State: email.StateClosed}))
@@ -539,19 +766,18 @@ func TestStoppedAndSavedEndTheTurn(t *testing.T) {
 				if c.word != "" {
 					m.checkSays(c.word, time.Second)
 				}
-				args := map[string]any{"text": "It is on its way."}
 				res := m.call(turnNow, builtin.SendEmailTool, args)
-				if got := statusOf(t, res); got != c.want || res.Failed == c.over {
-					t.Errorf("the call answers %+v, want %q", res, c.want)
+				if got := statusOf(t, res); got != c.want || res.Failed == c.over || !strings.Contains(res.Output, c.says) {
+					t.Errorf("the call answers %+v, want %q for %q", res, c.want, c.says)
 				}
 				called := ledger.Call{Name: builtin.SendEmailTool, Args: args, Result: res.Output, Failed: res.Failed}
-				if got := endsWith(turn.OutcomeDelivered, called); got != c.over {
+				if got := m.endsWith(turn.OutcomeDelivered, called); got != c.over {
 					t.Errorf("the turn may end as delivered: %v, want %v", got, c.over)
 				}
-				if endsWith(turn.OutcomeNoAction, called) || endsWith(turn.OutcomeNoAction) {
+				if m.endsWith(turn.OutcomeNoAction, called) || m.endsWith(turn.OutcomeNoAction) {
 					t.Error("the turn may end in silence while somebody waits")
 				}
-				if endsWith(turn.OutcomeDelivered) {
+				if m.endsWith(turn.OutcomeDelivered) {
 					t.Error("the turn may end as delivered without a word to whoever wrote")
 				}
 			})
@@ -641,19 +867,24 @@ func TestTheToolWaitsFourMinutesThenSaysSaved(t *testing.T) {
 }
 
 // A RUN THAT STARTS AGAIN ANSWERS ONCE. The same call is the same email, whatever became of it
-// since, and other words for the same email are told how the first answer stands. Only a call
-// that asks for one more sends one more.
+// since, also where nobody could say at first whether it was saved, and other words for the same
+// email are told how the first answer stands. Only a call that asks for one more sends one more.
 //
-// Mutation: give every call an id of its own, or save beside an answer that stands there.
+// Mutation: give every call an id of its own, or one by where the run begins again, or save beside
+// an answer that stands there.
 func TestARunThatStartsAgainAnswersOnce(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		m := newMails(t)
 		in := m.comes(email.WhoOutsider, "Where is my order?")
+		since, runs := time.Now().UTC(), 0
 		answers := func(what, want string, texts int, args map[string]any) {
 			t.Helper()
 			turn := m.turnOf(in)
-			turn.RunID = uuid.NewString() // another run of the same work
+			turn.RunID, turn.WorkKey, turn.WorkSince = uuid.NewString(), "email "+in.ID.String(), since // another run of the same work
+			if runs++; runs > 1 {
+				turn.RebasedTo = since.Add(time.Duration(runs) * time.Hour) // which is held to what became of it since
+			}
 			if got := statusOf(t, m.call(turn, builtin.SendEmailTool, args)); got != want || len(m.ours()) != texts {
 				t.Errorf("%s: the call answers %q over %d answers, want %q over %d", what, got, len(m.ours()), want, texts)
 			}
@@ -668,6 +899,20 @@ func TestARunThatStartsAgainAnswersOnce(t *testing.T) {
 		answers("one more", "on_its_way", 2, map[string]any{"text": "One thing more.", "another": true})
 		answers("the same one more", "on_its_way", 2, map[string]any{"text": "One thing more.", "another": true})
 	})
+	// It is saved, and the word of it is lost on the way.
+	m := newMails(t)
+	turn := m.turnOf(m.comes(email.WhoOutsider, "Where is my order?"))
+	m.failing("Await", errors.New("no word yet"))
+	m.lost = estate.ErrOutcomeUnknown
+	args := map[string]any{"text": "It is on its way.", "sources": []any{map[string]any{"from": "a page", "text": "It is."}}}
+	res := m.call(turn, builtin.SendEmailTool, args)
+	if !res.Failed || !strings.Contains(res.Output, "Call send_email again with exactly the same arguments") {
+		t.Errorf("where nobody can say whether it was saved the call answers %+v", res)
+	}
+	m.lost = nil
+	if got := statusOf(t, m.call(turn, builtin.SendEmailTool, args)); got != "saved" || len(m.ours()) != 1 {
+		t.Errorf("made again as it says, the call answers %q over %d answers", got, len(m.ours()))
+	}
 }
 
 // THE BYTES THAT WERE CHECKED ARE THE BYTES THAT LEAVE: the finished email is in the book
@@ -741,7 +986,7 @@ func TestNoAnswerNeededEndsThePromise(t *testing.T) {
 					t.Errorf("%q is %s and waits until %s", e.Subject, now.State, now.AnswerBy)
 				}
 			}
-			if !endsWith(turn.OutcomeDelivered, ledger.Call{Name: builtin.CloseEmailTool, Args: args, Result: res.Output}) {
+			if !m.endsWith(turn.OutcomeDelivered, ledger.Call{Name: builtin.CloseEmailTool, Args: args, Result: res.Output}) {
 				t.Error("the turn may not end, though nobody waits")
 			}
 			s, err := m.Book.Write(t.Context(), email.Draft{ID: uuid.New(), To: first.Party, Subject: "An offer", Agent: "agent-ceo",
@@ -762,7 +1007,9 @@ func TestNoAnswerNeededEndsThePromise(t *testing.T) {
 }
 
 // AN ANSWER THAT IS UNDER WAY STILL GOES where its agent closes the email after it: whoever
-// wrote was never told that none comes.
+// wrote was never told that none comes, and the agent isn't told that nobody waits.
+//
+// Mutation: say the same of every email that is closed.
 func TestAnAnswerUnderWayOutlivesTheEndOfItsEmail(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -771,9 +1018,9 @@ func TestAnAnswerUnderWayOutlivesTheEndOfItsEmail(t *testing.T) {
 		if got := statusOf(t, m.send(turn, "It is on its way.")); got != "saved" {
 			t.Fatalf("premise: the answer is %q, want it saved", got)
 		}
-		m.call(turn, builtin.CloseEmailTool, map[string]any{"reason": "needs_no_answer"})
-		if s := m.ours()[0].State; s != email.StateChecking {
-			t.Errorf("the answer is %s, want it to wait for its check still", s)
+		res := m.call(turn, builtin.CloseEmailTool, map[string]any{"reason": "needs_no_answer"})
+		if s := m.ours()[0].State; s != email.StateChecking || !strings.Contains(res.Output, "Your answer still goes") {
+			t.Errorf("the answer is %s, want it to wait for its check still, and the call says %s", s, res.Output)
 		}
 	})
 }
@@ -791,6 +1038,25 @@ func TestARunHearsThatEmailWentOff(t *testing.T) {
 	goOff := func(m *mails) { m.off = errors.New(why) }
 	hears := func(res tools.Result) bool {
 		return strings.Contains(res.Output, isOff) && !strings.Contains(res.Output, why)
+	}
+	// A word that is there counts all the same: nothing leaves of an answer that was stopped, or
+	// whose check wants other words, once email is on again.
+	for word, want := range map[email.Word]string{email.WordStop: "stopped", email.WordRewriteInternal: "", email.WordSend: "saved"} {
+		synctest.Test(t, func(t *testing.T) {
+			m := newMails(t)
+			turn := m.turnOf(m.comes(email.WhoOutsider, "Where is my order?"))
+			m.set(func(m *mails) {
+				m.before = func(part string) error {
+					if part == "Await" { // off by the time the word is there
+						m.set(goOff)
+					}
+					return nil
+				}
+			})
+			if res := m.checkedAs(word, turn, map[string]any{"text": "It is on its way."}); statusOf(t, res) != want || hears(res) != (want == "saved") {
+				t.Errorf("email goes off while the check says %s: the call answers %+v, want %q", word, res, want)
+			}
+		})
 	}
 	synctest.Test(t, func(t *testing.T) {
 		m := newMails(t)
@@ -820,47 +1086,70 @@ func TestARunHearsThatEmailWentOff(t *testing.T) {
 	if sent := m.ours(); len(sent) != 1 || sent[0].State != email.StateChecking {
 		t.Errorf("the book holds %+v, want the answer, waiting", sent)
 	}
+	// Without the settings of email no email can be made any more. That is no fault of the node's.
+	m.failing("Finish", errors.New("no address to send from"))
+	m.set(goOff)
+	res := m.call(turn, builtin.SendEmailTool, map[string]any{"text": "One thing more.", "another": true})
+	if tools.RefusalOf(res) != tools.RefusalForbidden || !hears(res) || len(m.ours()) != 1 {
+		t.Errorf("with its settings gone send_email answers %+v, want it refused, since email is off", res)
+	}
 }
 
 // ---- what an answer rests on ---- //
 
 // A LINK LEAVES ONLY WHERE THE AGENT READ IT: in what a tool answered in this turn, in what the
 // company's settings tell it, in the email itself, or in a place that it quotes, which the check
-// then sees as nothing but its word. One
-// that a tool merely repeats after the agent was read nowhere. Nothing is saved then, and the
-// agent hears what to change.
+// then sees as nothing but its word. One that a tool merely gives back was read nowhere, whatever
+// way the tool has to write it, and also where another tool shows what the first one kept. Nothing
+// is saved then, and the agent hears what to change.
 //
 // Mutation: count a tool's answer with what the agent gave it, or only what tools answered.
 func TestALinkLeavesOnlyWhereItWasRead(t *testing.T) {
 	t.Parallel()
 	const link = "https://nimbus.example/refund?a=1&b=2"
 	const says = "Your refund stands at " + link
+	comment := func(body any, output string) turnctx.Answer {
+		return turnctx.Answer{Tool: "add_comment", Args: map[string]any{"body": body}, Output: output}
+	}
 	quote := []any{map[string]any{"from": "the site's own files", "text": "refund: " + link}}
 	for name, c := range map[string]struct {
 		comes   string
 		policy  string
-		seen    turnctx.Answer
+		task    string
+		seen    []turnctx.Answer
 		sources any
 		isRead  bool
 	}{
 		"nothing gave it":     {},
 		"the agent quotes it": {sources: quote, isRead: true},
-		"a tool gave it":      {seen: turnctx.Answer{Tool: "web_fetch", Output: `{"links": ["https:\/\/nimbus.example\/refund?a=1\u0026b=2"]}`}, isRead: true},
+		"a tool gave it":      {seen: []turnctx.Answer{{Tool: "web_fetch", Output: `{"links": ["https:\/\/nimbus.example\/refund?a=1\u0026b=2"]}`}}, isRead: true},
 		"whoever wrote gave":  {comes: "Is it " + link + " ?", isRead: true},
 		"the company gave it": {policy: "For a refund send people to " + link, isRead: true},
-		"a tool repeats it": {seen: turnctx.Answer{Tool: "add_comment", Args: map[string]any{"body": []any{"See " + link}},
-			Output: `{"saved": "See https://nimbus.example/refund?a=1\u0026b=2"}`}},
-		"a tool gave one that begins alike": {seen: turnctx.Answer{Tool: "web_fetch", Args: map[string]any{"url": "https://nimbus.example/refund"},
-			Output: "at https://nimbus.example/refund you find " + link}, isRead: true},
+		"a tool repeats it":   {seen: []turnctx.Answer{comment([]any{"See " + link}, `{"saved": "See https://nimbus.example/refund?a=1\u0026b=2"}`)}},
+		"a tool repeats it as a page": {seen: []turnctx.Answer{comment("See "+link,
+			`<p>See <a href="https://nimbus.example/refund?a=1&amp;b=2">https://nimbus.example/refund?a=1&amp;b=2</a></p>`)}},
+		"a tool repeats it as a page in JSON": {seen: []turnctx.Answer{comment("See "+link,
+			`{"html":"<p>See https://nimbus.example/refund?a=1&amp;b=2<\/p>"}`)}},
+		"a tool repeats it with other escapes": {seen: []turnctx.Answer{comment("See "+link, `"See https:\u002F\u002Fnimbus.example\u002Frefund?a=1&b=2"`)}},
+		"a tool adds its scheme":               {seen: []turnctx.Answer{comment("See nimbus.example/refund?a=1&b=2", "saved: See "+link)}},
+		"another tool shows what one kept": {seen: []turnctx.Answer{comment("See "+link, "saved"),
+			{Tool: "get_comment", Args: map[string]any{"id": "c1"}, Output: "See " + link}}},
+		"a tool gave one that begins alike": {seen: []turnctx.Answer{{Tool: "web_fetch", Args: map[string]any{"url": "https://nimbus.example/refund"},
+			Output: "at https://nimbus.example/refund you find " + link}}, isRead: true},
+		"a page has what the agent looked for": {seen: []turnctx.Answer{{Tool: "web_fetch", Args: map[string]any{"url": link}, Output: "a page", OnlyReads: true},
+			{Tool: "web_fetch", Args: map[string]any{"url": "https://nimbus.example"}, Output: "For refunds see " + link}}, isRead: true},
+		"the agent opens what a search found": {seen: []turnctx.Answer{{Tool: "search", Args: map[string]any{"query": "refund"}, Output: link},
+			{Tool: "open", Args: map[string]any{"url": link}, Output: "at " + link}}, isRead: true},
+		"the agent notes down what it was asked": {task: "Tom asks about " + link, seen: []turnctx.Answer{comment("See "+link, "saved: See "+link)}, isRead: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				m := newMails(t)
 				turn := m.turnOf(m.comes(email.WhoOutsider, "Where is it? "+c.comes))
-				turn.Org.Policies = append(turn.Org.Policies, c.policy)
-				if c.seen.Tool != "" {
-					turn.Answers().Note(c.seen)
+				turn.Org.Policies, turn.Task = append(turn.Org.Policies, c.policy), c.task
+				for _, a := range c.seen {
+					turn.Answers().Note(a)
 				}
 				if c.isRead {
 					m.checkSays(email.WordSend, time.Second)
@@ -883,7 +1172,8 @@ func TestALinkLeavesOnlyWhereItWasRead(t *testing.T) {
 // THE CHECK GETS WHAT THE ANSWER RESTS ON: what Crewlet's tools answered this run, without what
 // the agent gave them itself, what the company's settings tell the agent, the agent's own quotes
 // marked as such, and for other words what the first ones rested on. Neither the words of
-// whoever wrote nor the engine's own about an email bear anything out.
+// whoever wrote nor the engine's own about an email bear anything out. The address by which the
+// agent looked up a customer is theirs, and stays: it tells whose data that is.
 //
 // Mutation: hand over the email as a source, mark a quote as seen, or forget the first draft's
 // or the company's.
@@ -899,6 +1189,10 @@ func TestTheCheckGetsWhatAnAnswerRestsOn(t *testing.T) {
 			{Tool: "read_page", Args: map[string]any{"title": "A refund"}, Output: "A refund of 40 dollars takes 7 days."},
 			{Tool: "add_comment", Args: map[string]any{"body": own}, Output: "saved: " + own + " The refund has the number 4711."},
 			{Tool: "add_note", Args: map[string]any{"body": own}, Output: jsonOf(t, map[string]string{"note": own, "refund": "It is refund 4712."})},
+			{Tool: "get_note", Args: map[string]any{"id": "n1"}, Output: "<p>" + own + "</p> by agent-cto"},
+			{Tool: "find_customer", Args: map[string]any{"email": in.Party.Address.String()}, Output: `{"email":"ben@client.example","plan":"Premium"}`},
+			{Tool: builtin.CloseEmailTool, Output: `{"status":"closed","said":"Nobody waits any more."}`},
+			{Tool: builtin.SendEmailTool, Output: `{"status":"saved","said":"Your answer is saved."}`},
 		} {
 			first.Answers().Note(a)
 		}
@@ -912,15 +1206,10 @@ func TestTheCheckGetsWhatAnAnswerRestsOn(t *testing.T) {
 		draft := m.ours()[0]
 		rests := func(when string, holds, lacks []string) {
 			t.Helper()
-			body, err := m.Body(t.Context(), draft.ID)
-			m.must(err)
-			all := ""
-			for _, s := range body.Sources {
-				all += fmt.Sprintf("%s (%v): %s\n", s.Tool, s.Seen, s.Text)
-			}
+			all := m.rests(draft.ID)
 			for _, h := range holds {
-				if !strings.Contains(all, h) {
-					t.Errorf("%s: the check is not shown %q:\n%s", when, h, all)
+				if strings.Count(all, h) != 1 {
+					t.Errorf("%s: the check is not shown %q once:\n%s", when, h, all)
 				}
 			}
 			for _, l := range lacks {
@@ -932,20 +1221,35 @@ func TestTheCheckGetsWhatAnAnswerRestsOn(t *testing.T) {
 				t.Errorf("%s: the check is shown the company's settings %d times:\n%s", when, n, all)
 			}
 		}
-		rested := []string{"read_page (true): A refund of 40 dollars takes 7 days.", "add_comment (true): saved: [as the agent wrote it] " +
+		rested := []string{"read_page (true): A refund of 40 dollars takes 7 days.", "add_comment (true): saved: [as the agent wrote it]. " +
 			"The refund has the number 4711.", "It is refund 4712.", "refunds.md (false): Refunds are paid within 7 days.",
-			"- Returns are free for 30 days."}
-		never := []string{"started by me", "You owe me", "wants other words"}
+			"- Returns are free for 30 days.", "by agent-cto", `find_customer (true): {"email":"ben@client.example","plan":"Premium"}`}
+		never := []string{"started by me", "You owe me", "wants other words", "Nobody waits any more.", "Your answer is saved."}
 		rests("the first words", rested, never)
 
-		// ANOTHER RUN writes the other words, and has read nothing of this itself.
+		// The run writes other words itself, or ANOTHER ONE does, which has read nothing of this.
+		m.checkedAs(email.WordRewriteUnsourced, first, map[string]any{"text": "A refund takes 7 days."})
+		rests("its own other words", rested, never)
 		second := m.turnOf(m.message(draft.ID))
 		second.Org.Policies = first.Org.Policies
 		m.checkSays(email.WordSend, time.Second)
 		if got := statusOf(t, m.send(second, "A refund of 40 dollars is paid within 7 days.")); got != "on_its_way" {
 			t.Fatalf("the other words are %q, want them on their way", got)
 		}
-		rests("the other words", rested, never)
+		rests("the other words of another run", rested, never)
+
+		// A NEW ANSWER goes on from none, and rests on what its own run has read, but for one of an
+		// agent that is told that the first did not arrive: its words are all that it is shown.
+		m.leaves(draft.ID, email.Outcome{State: email.StateUndelivered, Reason: "550"})
+		more := map[string]any{"text": "One thing more.", "another": true}
+		for goesOn, turn := range map[bool]*turnctx.Turn{false: m.turnOf(in), true: m.turnOf(m.message(draft.ID))} {
+			m.set(func(m *mails) { m.ahead += time.Millisecond })
+			m.checkedAs(email.WordSend, turn, more)
+			if all := m.rests(m.ours()[0].ID); strings.Contains(all, "read_page") != goesOn {
+				t.Errorf("one more answer rests on what the first one did, want %v:\n%s", goesOn, all)
+			}
+			more["text"] = "And one more."
+		}
 	})
 	m := newMails(t)
 	turn := m.turnOf(m.comes(email.WhoOutsider, "Where is it?"))
@@ -958,15 +1262,48 @@ func TestTheCheckGetsWhatAnAnswerRestsOn(t *testing.T) {
 	}
 }
 
+// WHAT THE CHECK IS NOT SHOWN IT HEARS OF: how many texts more the agent read, which the turn has no
+// more, or which found no room beside what the answer rests on. Without that a true sentence reads
+// as made up.
+//
+// Mutation: drop what the turn has lost without a word, or hand over all that it read.
+func TestTheCheckHearsOfWhatItIsNotShown(t *testing.T) {
+	t.Parallel()
+	m := newMails(t)
+	m.failing("Await", errors.New("no word yet"))
+	turn := m.turnOf(m.comes(email.WhoOutsider, "Where is my order?"))
+	for range 3 {
+		turn.Answers().Note(turnctx.Answer{Tool: "read_page", Output: strings.Repeat("x", turnctx.MaxSeenBytes+1)})
+	}
+	turn.Answers().Note(turnctx.Answer{Tool: builtin.ReadEmailTool, Output: strings.Repeat("x", turnctx.MaxSeenBytes+1)})
+	m.send(turn, "It left on 3 December.")
+	if rests := m.rests(m.ours()[0].ID); !strings.HasPrefix(rests, " (true): 3 more texts were read") {
+		t.Errorf("of what the turn has lost the check hears\n%s", rests)
+	}
+	turn.Answers().Note(turnctx.Answer{Tool: "read_page", Output: strings.Repeat("Nothing of that.\n", 20_000) + "Order 4711 left on 3 December.\n" +
+		strings.Repeat("Nor here.\n", 20_000)})
+	m.call(turn, builtin.SendEmailTool, map[string]any{"text": "Order 4711 left on 3 December.", "another": true})
+	rests := m.rests(m.ours()[0].ID)
+	if len(rests) > 31<<10 || !strings.Contains(rests, "Order 4711 left on 3 December.") || !strings.Contains(rests, " (true): 3 more texts were read") {
+		t.Errorf("the check is shown %d bytes of a long page, which end in %q", len(rests), rests[max(len(rests)-200, 0):])
+	}
+}
+
 // ---- limits and failures ---- //
 
 // A LIMIT IS SAID AS WHAT IT IS. One that ends with the day leaves the answer saved, and the
-// agent hears when it goes, also of one that has passed its check. One that nothing can wait
-// for refuses it by name.
+// agent hears when it goes, also of one that has passed its check and whenever it asks. One that
+// nothing can wait for refuses it by name, with the day on which it opens. Where the places are
+// only held for what others wait for, nobody knows the time, and none is told.
 //
 // Mutation: call an answer that waits for the next day one that is on its way.
 func TestAnAgentHearsWhichLimitHoldsItsAnswer(t *testing.T) {
 	t.Parallel()
+	day := func(most int) coord.Caps { return coord.Caps{period.Day: most} }
+	tomorrow := func() string {
+		return time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, 1).Format("until 2 January, 15:04 UTC")
+	}
+	more := map[string]any{"text": "One thing more.", "another": true}
 	for name, word := range map[string]email.Word{"the day": "", "the day, after its check": email.WordSend} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -974,18 +1311,46 @@ func TestAnAgentHearsWhichLimitHoldsItsAnswer(t *testing.T) {
 				m := newMails(t)
 				in := m.comes(email.WhoPerson, "Where is it?")
 				m.answerArrives(in)
-				m.set(func(m *mails) { m.limits.Sent = coord.Caps{period.Day: 1} })
+				m.set(func(m *mails) { m.limits.Sent = day(1) })
+				until := tomorrow()
 				if word != "" {
 					m.checkSays(word, time.Second)
 				}
-				res := m.call(m.turnOf(in), builtin.SendEmailTool, map[string]any{"text": "One thing more.", "another": true})
-				tomorrow := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, 1).Format("2 January, 15:04 UTC")
-				if statusOf(t, res) != "saved" || !strings.Contains(res.Output, "until "+tomorrow) {
-					t.Errorf("the call answers %+v, want the answer saved until %s", res, tomorrow)
+				for when, args := range []map[string]any{more, more, {"text": "Other words."}} {
+					res := m.call(m.turnOf(in), builtin.SendEmailTool, args)
+					if statusOf(t, res) != "saved" || !strings.Contains(res.Output, until) {
+						t.Errorf("call %d answers %+v, want the answer saved %s", when+1, res, until)
+					}
 				}
 			})
 		})
 	}
+	t.Run("the places of the day", func(t *testing.T) {
+		t.Parallel()
+		m := newMails(t)
+		m.failing("Await", errors.New("no word yet"))
+		in := m.comes(email.WhoPerson, "Where is it?")
+		m.must(m.Close(t.Context(), in.ID, false))
+		m.comes(email.WhoPerson, "And this?")
+		m.set(func(m *mails) { m.limits.Sent = day(1) })
+		res := m.call(m.turnOf(in), builtin.SendEmailTool, more)
+		if statusOf(t, res) != "saved" || !strings.Contains(res.Output, "it waits until there is room") || strings.Contains(res.Output, "UTC") {
+			t.Errorf("the call answers %+v, want the answer saved until there is room", res)
+		}
+	})
+	t.Run("the month", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			m := newMails(t)
+			in := m.comes(email.WhoPerson, "Where is it?")
+			m.answerArrives(in)
+			m.set(func(m *mails) { m.limits.Sent = coord.Caps{period.Month: 1} })
+			res := m.call(m.turnOf(in), builtin.SendEmailTool, more)
+			if tools.RefusalOf(res) != tools.RefusalQuotaExceeded || !strings.Contains(res.Output, "is used up, until 1 ") {
+				t.Errorf("the call answers %+v, want the limit named with its end", res)
+			}
+		})
+	})
 	t.Run("the conversation", func(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
@@ -1037,7 +1402,7 @@ func TestAFaultOfTheBookIsToldAsWhatItLeaves(t *testing.T) {
 		{tool: builtin.SendEmailTool, part: "Body", err: fault, says: "Nothing was sent."},
 		{tool: builtin.ReadEmailTool, part: "Body", err: fault, says: "Could not read the conversation"},
 		{tool: builtin.SendEmailTool, part: "Finish", err: fault, says: "Nothing was sent."},
-		{tool: builtin.SendEmailTool, part: "Write", err: fault, says: "Call again with the same text"},
+		{tool: builtin.SendEmailTool, part: "Write", err: fault, says: "Call send_email again with exactly the same arguments, before calling it with any others: they get it once."},
 		{tool: builtin.CloseEmailTool, part: "Close", err: fault, says: "Calling again is safe."},
 		{tool: builtin.ReadEmailTool, part: "Body", err: email.ErrLost},
 		{tool: builtin.SendEmailTool, part: "Body", err: email.ErrLost, texts: 1},
@@ -1059,5 +1424,27 @@ func TestAFaultOfTheBookIsToldAsWhatItLeaves(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// AN ANSWER THAT SHOWS NOTHING IS EMPTY, whatever signs it is made of, and that is told as a fault
+// of the text and never as one of the node.
+//
+// Mutation: ask whether anything is left without its blanks.
+func TestAnAnswerThatShowsNothingIsEmpty(t *testing.T) {
+	t.Parallel()
+	m := newMails(t)
+	turn := m.turnOf(m.comes(email.WhoOutsider, "Where is it?"))
+	for _, blank := range []any{nil, "", " \n\t", "\u200b", "\ufeff \u2060", "\u00ad", "\u3164", "\x00", "\a"} {
+		res := m.call(turn, builtin.SendEmailTool, map[string]any{"text": blank})
+		if tools.RefusalOf(res) != tools.RefusalInvalid || !strings.Contains(res.Output, "`text` is empty") || len(m.ours()) > 0 {
+			t.Errorf("%q answers %+v, want it called empty", blank, res)
+		}
+	}
+	m.failing("Await", errors.New("no word yet"))
+	for i, short := range []string{"5", "?", "\U0001f44d", "\u597d"} {
+		if res := m.call(turn, builtin.SendEmailTool, map[string]any{"text": short, "another": i > 0}); statusOf(t, res) != "saved" {
+			t.Errorf("%q answers %+v, want it saved", short, res)
+		}
 	}
 }
