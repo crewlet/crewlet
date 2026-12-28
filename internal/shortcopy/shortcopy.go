@@ -730,6 +730,8 @@ type record struct {
 	healths map[peerID]health
 	held    map[string]string
 	filling map[string]Short
+	// aside is the old blocks that are kept ([Watch.SetAside]).
+	aside []SetAside
 	// halted is the short streams that take no writes, with whom each lacks, and unled since
 	// when nobody has led one whose members are all there.
 	halted map[string]lacks

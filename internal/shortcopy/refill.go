@@ -1047,6 +1047,7 @@ func (m *mender) keep(ctx context.Context, own map[string]streamCopy, now time.T
 		}
 	}
 	m.w.record.filling = filling
+	m.w.record.keeps(out, err != nil, now)
 	m.w.record.settle(own, now)
 	m.w.mu.Unlock()
 	m.w.remember()

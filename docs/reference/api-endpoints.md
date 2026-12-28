@@ -6179,6 +6179,14 @@ three per-node facts attributed to a fleet.
 `domains`, `nodes`, `snapshots`, `alarms` and each domain's `terms` are always
 lists: `[]` when empty, never `null` (`"alarms": []`).
 
+**`set_aside`** and **`uncompared`** are about the copies of streams that the
+node's embedded broker keeps, and each is absent when there is nothing to say.
+`set_aside` lists the old blocks of copies that were [made
+anew](../guides/deployment.md#the-old-blocks): `stream`, `dir` and `kept_until`,
+the earliest they are removed. `uncompared` lists each stream of which nobody
+could tell for ten minutes after a crash of the node whether its copy is whole:
+its `stream`, the member it was to be held `beside`, `since` when, and `why`.
+
 **`alarms`** holds each standing [alarm](alarms.md) once: `kind`, `title` and
 `person` (what is wrong, what it affects and what to do, in the kind's own
 words for a company owner), `detail` (the measurement, in the thing's units)
