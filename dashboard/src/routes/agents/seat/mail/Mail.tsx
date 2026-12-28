@@ -31,7 +31,7 @@ import { useParam } from "~/app/router.tsx";
 import { PageFailed, QueryState } from "~/components/common.tsx";
 import type { EmailRow } from "~/contract/email.ts";
 import { fmtDateTime, relTime } from "~/lib/format.ts";
-import { reveal } from "~/lib/scroller.ts";
+import { holdScroll, placeOf, reveal, scrollerOf } from "~/lib/scroller.ts";
 import type { Seat } from "~/lib/seats.ts";
 import { useQuiet } from "~/lib/useQuiet.ts";
 import { keepInView } from "../keepInView.ts";
@@ -79,7 +79,8 @@ export function Mail({
   const filter = filterOf(show);
   const typed = looked.trim();
   const settled = useQuiet(typed);
-  const from = isAddress(settled) ? settled : "";
+  // A FIELD THAT WAS EMPTIED looks for nobody at once, and asks no more for whom it held.
+  const from = typed && isAddress(settled) ? settled : "";
   const mails = useEmails({
     agent: seat.handle,
     limit: MAIL_PAGE,
@@ -104,7 +105,13 @@ export function Mail({
   useLayoutEffect(() => {
     if (!open || !chose.current) return;
     chose.current = false;
-    reveal(document.getElementById(CONVERSATION_ID), { focus: true });
+    const heading = document.getElementById(CONVERSATION_ID);
+    reveal(heading, { focus: true });
+    // UNDER THE LIST, on a phone, it is short until its emails are there: scrolled to once, it
+    // landed half-way down the screen. So the page is held at it while it fills.
+    const scroller = scrollerOf(heading);
+    if (!heading || !scroller || document.activeElement !== heading) return;
+    return holdScroll(scroller, () => placeOf(heading, scroller));
   }, [open]);
 
   return (

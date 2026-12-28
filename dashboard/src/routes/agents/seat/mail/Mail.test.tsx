@@ -161,6 +161,12 @@ describe("the list", () => {
       expect(mail.of("email_messages").at(-1)!.params.address).toBe("tom@customer.example"),
     );
     expect(location.hash).toBe(MAIL_AT);
+    // Emptied, the field looks for nobody at once: whom it held is asked for no more.
+    const before = mail.asked.length;
+    fireEvent.click(screen.getByRole("button", { name: "Clear the address" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Refused" }));
+    await waitFor(() => expect(mail.asked.at(-1)!.params.state).toContain("refused"));
+    expect(mail.asked.slice(before).some((a) => "address" in a.params)).toBe(false);
   });
 
   test("nobody has written yet, and the address to try is there", async () => {

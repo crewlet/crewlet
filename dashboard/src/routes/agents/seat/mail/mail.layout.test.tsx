@@ -10,7 +10,9 @@ import { SeatScreen } from "~/routes/agents/Seat.tsx";
 import { ellipsed, overflowing, sidewaysScrollers } from "~/test/layout.tsx";
 import { laidOut } from "~/test/laidOut.ts";
 import { engineAnswer, stubEngine } from "~/test/settingsScreen.tsx";
-import { CHECK, email, LIST, NOON, sent, whole } from "./fixtures.ts";
+import { eventually } from "~/test/settle.ts";
+import { CONVERSATION_ID } from "./Conversation.tsx";
+import { CHECK, email, id, LIST, NOON, page as answered, sent, whole } from "./fixtures.ts";
 import { atNoon, mailAnswers, mountMaya } from "./rig.tsx";
 
 afterEach(() => {
@@ -94,6 +96,31 @@ test.each([390, 1280])("the widest email stays in its boxes at %i px", async (wi
   expect(await screen.findAllByText(/LLL/)).toHaveLength(4);
   await drawn();
   staysInside(tab);
+});
+
+// Mutation: scroll to it once, and it stands half-way down the screen once its emails are there.
+test("on a phone a chosen conversation stands at the top, also once its emails have come", async () => {
+  await page.viewport(390, 900);
+  atNoon(NOON);
+  let answer: (() => void) | undefined;
+  const mail = mailAnswers(ROWS, {
+    email_messages: ({ thread }: { thread?: string }) =>
+      thread
+        ? new Promise((resolve) => (answer = () => resolve(answered(ROWS))))
+        : answered([
+            ...ROWS,
+            ...LIST.map((row, n) => ({ ...row, id: id(n + 50), thread: id(n + 50) })),
+          ]),
+  });
+  mountMaya(mail.answers, { children: framed });
+  fireEvent.click(await screen.findByRole("button", { name: /WWW/ }));
+  await vi.waitFor(() => expect(answer).toBeDefined());
+  await laidOut();
+  answer!();
+  await screen.findAllByText(/Hello Maya/);
+  const heading = document.getElementById(CONVERSATION_ID)!;
+  expect(document.activeElement).toBe(heading);
+  await eventually(() => expect(heading.getBoundingClientRect().top).toBeLessThan(100));
 });
 
 test("the dialog that erases stays inside a phone's screen", async () => {
