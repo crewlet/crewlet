@@ -87,7 +87,7 @@ Skills are markdown files with YAML frontmatter, the format backend pages round-
 ---
 key: mcp:github
 trigger:
-  mcp_server: github
+  mcp_server: github/github
 phases: [execute]
 title: GitHub tools
 summary: |
@@ -119,7 +119,7 @@ Exactly one of these fields:
 | Trigger | Fires when |
 |---|---|
 | `tool: <name>` | `<name>` is in the phase's tool surface |
-| `mcp_server: <server>` | `<server>`'s tools reach the seat: a shared server (the default) reaches every agent seat, a `shared: false` one only a seat that declares it under `mcp_env`, its own or its unit's, and one the company turned off (`enabled: false`) reaches nobody. Read off the tools the seat's registry holds, the set the required-skill guard is armed against, so the catalogue offers exactly the skills the guard enforces; an `mcp_env` block alone, which names credentials, fires nothing |
+| `mcp_server: <server>` | `<server>`'s tools reach the seat (one an [installed module](../getting-started/configuration.md#connecting-an-installed-module) brings is named after its connection, `github/github`): a shared server (the default) reaches every agent seat, a `shared: false` one only a seat that declares it under `mcp_env`, its own or its unit's, and one the company turned off (`enabled: false`) reaches nobody. Read off the tools the seat's registry holds, the set the required-skill guard is armed against, so the catalogue offers exactly the skills the guard enforces; an `mcp_env` block alone, which names credentials, fires nothing |
 | `any_of: [...]` | Any sub-trigger fires (logical OR) |
 | `all_of: [...]` | Every sub-trigger fires (logical AND) |
 
@@ -128,7 +128,7 @@ Examples:
 ```yaml
 # Single MCP server
 trigger:
-  mcp_server: github
+  mcp_server: github/github
 
 # Several tools that share guidance
 trigger:

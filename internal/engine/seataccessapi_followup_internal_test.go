@@ -64,7 +64,7 @@ func TestAnAccessSyncEndsInItsFollowUpWhileItStillReadsAsSyncing(t *testing.T) {
 			fleet := func(context.Context) (*config.Company, string, error) {
 				return company.Config, "rev-1", nil
 			}
-			api := e.SeatAccessAPI(fleet, func() bool { return false })
+			api := e.SeatAccessAPI(fleet)
 			kind := integration.KindGoogleCloud
 			started := make(chan bool, 1)
 			release, done := make(chan struct{}), make(chan struct{})
@@ -125,7 +125,7 @@ func TestASavesSyncRunsAsSoonAsTheIntegrationIsFree(t *testing.T) {
 		}
 		api := e.SeatAccessAPI(func(context.Context) (*config.Company, string, error) {
 			return company.Config, "rev-1", nil
-		}, func() bool { return false })
+		})
 		ran := make(chan time.Time, 1)
 		if err := api.Sync(t.Context(), setupapi.AccessSync{
 			Kind: kind, Revision: "rev-1", Handles: []string{"sre"}, AfterSave: true,

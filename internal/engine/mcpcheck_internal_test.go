@@ -17,7 +17,6 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
-	"github.com/crewlet/crewlet/internal/envref"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/org"
@@ -406,35 +405,26 @@ providers:
     zulu:
       model: claude-sonnet-5
 integrations:
-  github:
-    enabled: true
-    webhook_secret: "${GITHUB_WEBHOOK_SECRET}"
-    provisioning:
-      org: acme
+  slack: {}
 roles:
   - name: CEO
     handle: ceo
     llm: zulu
     integrations:
-      github:
+      slack:
         enabled: true
-        repos: [acme/backend]
-        app_id: 101
-        app_slug: acme-ceo
-        installation_id: 9001
-        private_key: "${GITHUB_APP_KEY_CEO}"
-        permissions:
-          contents: write
+        bot_token: "${SLACK_BOT_TOKEN_CEO}"
+        signing_secret: "${SLACK_SIGNING_SECRET_CEO}"
 `)
 	sealed := config.MapSource{
-		envref.SealedName("github", "APP_TOKEN", "ceo"): "github-seat-token-not-real-0001",
+		"SLACK_BOT_TOKEN_CEO": "xoxb-seat-token-not-real-0001",
 	}
 	e := &Engine{testNode: "node-a", mcp: mcp.NewBridge(nil, mcp.Supervision{}), cipher: valueRing(t, "k1"),
 		environ: sealed}
 	e.epoch.current.Store(company)
 	heldSeatChildren(t, e, "ceo", func() bool { return true })
 
-	for _, kind := range []string{"github"} {
+	for _, kind := range []string{"slack"} {
 		draft := config.MCPServer{Name: kind + "-tools", Transport: config.TransportStdio, Command: os.Args[0],
 			Shared: org.Off(), Env: map[string]string{
 				ToolServerModeEnv:    "server",

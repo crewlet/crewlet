@@ -120,13 +120,13 @@ func TestTheReportDescribesEverySourceTheCompanyConnects(t *testing.T) {
 			Withheld: 1, Digest: "ab", Missed: 3},
 		integration.KindGoogleCloud: {LastAttemptAt: t0, Completed: true, LastCompleteAt: t0,
 			Unread: []collect.Finding{{Part: "monitors", Detail: "Grant monitors_read."}}},
-		integration.KindGitHub: {LastAttemptAt: t0, LastCompleteAt: t0.Add(-time.Hour), LastError: "boom"},
+		integration.KindConfluence: {LastAttemptAt: t0, LastCompleteAt: t0.Add(-time.Hour), LastError: "boom"},
 	}
 	asked := map[integration.Kind]collect.Request{
 		integration.KindJira:        {RequestedAt: t0.Add(time.Minute), By: "ada"},
 		integration.KindGoogleCloud: {RequestedAt: t0.Add(-time.Minute), By: "ada"},
 	}
-	kinds := []integration.Kind{integration.KindSSH, integration.KindGitHub, integration.KindGoogleCloud,
+	kinds := []integration.Kind{integration.KindSSH, integration.KindConfluence, integration.KindGoogleCloud,
 		integration.KindJira}
 	got := collect.Describe(kinds, standings, asked, time.Hour, now)
 	if got.RefreshIntervalSeconds != 3600 || got.RefreshFloorSeconds != 300 {
@@ -142,7 +142,7 @@ func TestTheReportDescribesEverySourceTheCompanyConnects(t *testing.T) {
 	}
 	want := map[integration.Kind]collect.State{
 		integration.KindJira: collect.StateRead, integration.KindGoogleCloud: collect.StatePartial,
-		integration.KindGitHub: collect.StateFailed, integration.KindSSH: collect.StateNever,
+		integration.KindConfluence: collect.StateFailed, integration.KindSSH: collect.StateNever,
 	}
 	for kind, state := range want {
 		if states[kind] != state {
@@ -160,8 +160,8 @@ func TestTheReportDescribesEverySourceTheCompanyConnects(t *testing.T) {
 	if gcp := by[integration.KindGoogleCloud]; !gcp.RefreshRequestedAt.IsZero() {
 		t.Errorf("an ask made before the last read still waits: %+v", gcp)
 	}
-	if gh := by[integration.KindGitHub]; !gh.NextReadAt.Equal(t0.Add(collect.RetryAfter)) || gh.LastError != "boom" {
-		t.Errorf("a failed source is retried at %v with %q", gh.NextReadAt, gh.LastError)
+	if wiki := by[integration.KindConfluence]; !wiki.NextReadAt.Equal(t0.Add(collect.RetryAfter)) || wiki.LastError != "boom" {
+		t.Errorf("a failed source is retried at %v with %q", wiki.NextReadAt, wiki.LastError)
 	}
 	if ssh := by[integration.KindSSH]; !ssh.NextReadAt.IsZero() || !ssh.RefreshableAt.IsZero() || ssh.Unread == nil ||
 		ssh.Scopes == nil {

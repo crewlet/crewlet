@@ -43,7 +43,7 @@ import (
 //
 // The model holds the turn in flight, answering only when the parent says so,
 // which makes the drain observable. It is a real turn on the real path: a signed
-// GitHub delivery through to [heldHarness], the call of the turn's reviewer.
+// Jira delivery through to [heldHarness], the call of the turn's reviewer.
 const (
 	drainProbeEnv     = "CREWLET_RUN_DRAIN_PROBE"
 	drainProbeArgsEnv = "CREWLET_RUN_DRAIN_PROBE_ARGS"
@@ -214,17 +214,17 @@ providers:
 %s
 %s
 integrations:
-  github:
-    enabled: true
+  jira:
     url: %s
+    token: jira-org
     webhook_secret: %s
 roles:
   - name: CEO
     handle: ceo
     llm: [held, coder]
     mcp_env:
-      github:
-        GITHUB_TOKEN: ghp-ceo
+      jira:
+        JIRA_PERSONAL_TOKEN: jira-ceo
 turn_engine:
   max_iterations: 1
 `, model.entry("held", filepath.Join(dir, "llm")), unreachableCoder("coder", filepath.Join(dir, "coder")),
@@ -565,44 +565,46 @@ func unreachableCoder(key, stateDir string) string {
         binary: %q`, key, stateDir, filepath.Join(stateDir, "no-cli-here"))
 }
 
-// newAccountForge is a GitHub that answers the one thing the engine reads a
-// seat's credential for: whose account it is. That is what makes an issue
-// assigned to ceo-bot wake the seat holding that credential.
+// newAccountForge is a Jira that answers whose account a token is, the one thing the
+// engine reads a seat's credential for, and that nobody watches an issue. That is what
+// makes an issue assigned to ceo-bot wake the seat holding that credential.
 func newAccountForge(t *testing.T) *httptest.Server {
 	t.Helper()
+	accounts := map[string]string{"Bearer jira-org": "ops-bot", "Bearer jira-ceo": "ceo-bot"}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/v3/user" || r.Header.Get("Authorization") != "Bearer ghp-ceo" {
-			http.NotFound(w, r)
-			return
-		}
+		account := accounts[r.Header.Get("Authorization")]
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"login":"ceo-bot","id":9}`)
+		switch {
+		case account != "" && strings.HasSuffix(r.URL.Path, "/myself"):
+			_, _ = io.WriteString(w, `{"name":"`+account+`"}`)
+		case account != "" && strings.HasSuffix(r.URL.Path, "/watchers"):
+			_, _ = io.WriteString(w, `{"watchers":[]}`)
+		default:
+			http.NotFound(w, r)
+		}
 	}))
 	t.Cleanup(server.Close)
 	return server
 }
 
-// deliver posts one signed GitHub delivery assigning an issue to the seat,
-// and returns the status it got. Each id is a distinct delivery, so the
-// fleet's dedupe cannot be what answers the second one.
+// deliver posts one signed Jira delivery assigning an issue to the seat, and
+// returns the status it got. Each id is a distinct delivery, so the fleet's
+// dedupe cannot be what answers the second one.
 func deliver(t *testing.T, client *http.Client, base, id string) int {
 	t.Helper()
-	assignee := map[string]any{"login": "ceo-bot"}
 	body, err := json.Marshal(map[string]any{
-		"action":   "assigned",
-		"assignee": assignee,
+		"webhookEvent": "jira:issue_updated",
+		"timestamp":    time.Now().UnixMilli(),
+		"user":         map[string]any{"name": "human-dev", "displayName": "A developer"},
 		"issue": map[string]any{
-			"number": 42, "title": "Fix the login redirect",
-			"body":      "the redirect loops on staging",
-			"html_url":  "https://github.example.com/acme/api/issues/42",
-			"user":      map[string]any{"login": "human-dev"},
-			"assignees": []any{assignee},
+			"id": "10042", "key": "ENG-42",
+			"fields": map[string]any{
+				"summary":     "Fix the login redirect",
+				"description": "the redirect loops on staging",
+				"project":     map[string]any{"key": "ENG", "name": "Engineering"},
+				"assignee":    map[string]any{"name": "ceo-bot", "displayName": "CEO"},
+			},
 		},
-		"repository": map[string]any{
-			"full_name": "acme/api", "name": "api",
-			"owner": map[string]any{"login": "acme"},
-		},
-		"sender": map[string]any{"login": "human-dev"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -611,14 +613,13 @@ func deliver(t *testing.T, client *http.Client, base, id string) int {
 	mac.Write(body)
 
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost,
-		base+"/webhooks/github", bytes.NewReader(body))
+		base+"/webhooks/jira", bytes.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-GitHub-Event", "issues")
-	req.Header.Set("X-GitHub-Delivery", id)
-	req.Header.Set("X-Hub-Signature-256", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+	req.Header.Set("X-Atlassian-Webhook-Identifier", id)
+	req.Header.Set("X-Hub-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
 	res, err := client.Do(req)
 	if err != nil {
 		t.Fatalf("delivering %s: %v", id, err)

@@ -240,7 +240,7 @@ func TestAHumanSeatNeedsNoContactIdentity(t *testing.T) {
 // warnings from reporting it unreachable before the variable is even read.
 func TestAReferenceIsADeclaredContactIdentity(t *testing.T) {
 	t.Parallel()
-	c := &HumanContact{GitHubLogin: "${GH_FOUNDER_LOGIN}"}
+	c := &HumanContact{Accounts: map[string]string{"hub": "${HUB_FOUNDER_LOGIN}"}}
 	if c.IsEmpty() {
 		t.Error("IsEmpty() = true for a contact holding a reference, want false")
 	}
@@ -343,6 +343,13 @@ func TestNamelessSeatIsRejected(t *testing.T) {
 	}
 }
 
+// atHub is a contact with an account at a connected app whose module says that a
+// login has no case, beside slack.
+func atHub(slack, login string) HumanContact {
+	return HumanContact{SlackUserID: slack, Accounts: map[string]string{"hub": login},
+		apps: map[string]PeopleApp{"hub": {Title: "Hub", IgnoreCase: true}}}
+}
+
 func TestContactNormalization(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -351,11 +358,11 @@ func TestContactNormalization(t *testing.T) {
 		want HumanContact
 	}{
 		{
-			// Each platform compares these without case, so a capital
-			// here names the same account.
+			// The app compares these without case, so a capital here
+			// names the same account.
 			name: "case-insensitive accounts are lowercased",
-			in:   HumanContact{GitHubLogin: "JaneDoe"},
-			want: HumanContact{GitHubLogin: "janedoe"},
+			in:   atHub("", "JaneDoe"),
+			want: atHub("", "janedoe"),
 		},
 		{
 			name: "opaque ids keep their case",
@@ -364,15 +371,15 @@ func TestContactNormalization(t *testing.T) {
 		},
 		{
 			name: "whitespace is never part of an identity",
-			in:   HumanContact{SlackUserID: "  U1  ", GitHubLogin: "  JaneDoe "},
-			want: HumanContact{SlackUserID: "U1", GitHubLogin: "janedoe"},
+			in:   atHub("  U1  ", "  JaneDoe "),
+			want: atHub("U1", "janedoe"),
 		},
 		{
 			// Lowercasing a reference would make it permanently
 			// unresolvable: variable names are case-sensitive.
 			name: "a whole ${VAR} reference is stored verbatim",
-			in:   HumanContact{GitHubLogin: " ${GH_FOUNDER_LOGIN} "},
-			want: HumanContact{GitHubLogin: "${GH_FOUNDER_LOGIN}"},
+			in:   atHub("", " ${HUB_FOUNDER_LOGIN} "),
+			want: atHub("", "${HUB_FOUNDER_LOGIN}"),
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -398,11 +405,11 @@ func TestContactRejectsEmbeddedEnvRefs(t *testing.T) {
 		field string
 		in    HumanContact
 	}{
-		{"github_login", HumanContact{GitHubLogin: "acme-${GH_SUFFIX}"}},
+		{"accounts.hub", atHub("", "acme-${HUB_SUFFIX}")},
 		{"slack_user_id", HumanContact{SlackUserID: "U${SLACK_SUFFIX}"}},
 		// Two adjacent whole references still resolve to a concatenation,
 		// which is not an identity.
-		{"github_login", HumanContact{GitHubLogin: "${A}${B}"}},
+		{"accounts.hub", atHub("", "${A}${B}")},
 	} {
 		t.Run(tc.field, func(t *testing.T) {
 			t.Parallel()
@@ -433,9 +440,10 @@ func reached(ids []Identity) []string {
 // registration and rendering walk.
 func TestResolvedIdentitiesEnumeration(t *testing.T) {
 	t.Parallel()
-	c := HumanContact{SlackUserID: "U1", AtlassianAccountID: "abc", GitHubLogin: "jane"}
+	c := atHub("U1", "jane")
+	c.AtlassianAccountID = "abc"
 	got := reached(c.ResolvedIdentities(lookupFrom(nil)))
-	want := []string{"slack U1", "jira abc", "confluence abc", "github jane"}
+	want := []string{"slack U1", "jira abc", "confluence abc", "hub jane"}
 	if !slices.Equal(got, want) {
 		t.Errorf("ResolvedIdentities() = %v, want %v", got, want)
 	}
@@ -446,8 +454,8 @@ func TestResolvedIdentitiesEnumeration(t *testing.T) {
 // and a different method.
 func TestIdentitiesAreConfigVerbatim(t *testing.T) {
 	t.Parallel()
-	c := HumanContact{SlackUserID: "U1", GitHubLogin: "${GH_FOUNDER_LOGIN}"}
-	want := []string{"slack U1", "github ${GH_FOUNDER_LOGIN}"}
+	c := atHub("U1", "${HUB_FOUNDER_LOGIN}")
+	want := []string{"slack U1", "hub ${HUB_FOUNDER_LOGIN}"}
 	if got := reached(c.Identities()); !slices.Equal(got, want) {
 		t.Errorf("Identities() = %v, want %v", got, want)
 	}
@@ -458,10 +466,10 @@ func TestIdentitiesAreConfigVerbatim(t *testing.T) {
 
 func TestResolvedIdentitiesResolveThenNormalize(t *testing.T) {
 	t.Parallel()
-	c := HumanContact{SlackUserID: "U1", GitHubLogin: "${GH_FOUNDER_LOGIN}"}
-	env := lookupFrom(map[string]string{"GH_FOUNDER_LOGIN": " Jane.Doe-0000 "})
+	c := atHub("U1", "${HUB_FOUNDER_LOGIN}")
+	env := lookupFrom(map[string]string{"HUB_FOUNDER_LOGIN": " Jane.Doe-0000 "})
 	got := reached(c.ResolvedIdentities(env))
-	want := []string{"slack U1", "github jane.doe-0000"}
+	want := []string{"slack U1", "hub jane.doe-0000"}
 	if !slices.Equal(got, want) {
 		t.Errorf("ResolvedIdentities() = %v, want %v", got, want)
 	}
@@ -473,13 +481,13 @@ func TestResolvedIdentitiesResolveThenNormalize(t *testing.T) {
 // mentioned.
 func TestResolvedIdentitiesOmitUnresolved(t *testing.T) {
 	t.Parallel()
-	c := HumanContact{SlackUserID: "U1", GitHubLogin: "${GH_FOUNDER_LOGIN}"}
+	c := atHub("U1", "${HUB_FOUNDER_LOGIN}")
 	for _, tc := range []struct {
 		name string
 		env  EnvLookup
 	}{
 		{"unset", lookupFrom(nil)},
-		{"set but empty", lookupFrom(map[string]string{"GH_FOUNDER_LOGIN": "  "})},
+		{"set but empty", lookupFrom(map[string]string{"HUB_FOUNDER_LOGIN": "  "})},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -498,12 +506,11 @@ func TestResolvedIdentitiesOmitUnresolved(t *testing.T) {
 
 // TestContactFieldTableIsConsistent guards the indices the transport table
 // is written against: a reordered field list would silently register Slack
-// ids as GitHub logins.
+// ids as Atlassian accounts.
 func TestContactFieldTableIsConsistent(t *testing.T) {
 	t.Parallel()
 	want := []string{
 		"slack_user_id", "atlassian_account_id",
-		"github_login",
 	}
 	for i, key := range want {
 		if contactFields[i].key != key {

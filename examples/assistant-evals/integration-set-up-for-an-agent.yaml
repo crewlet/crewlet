@@ -41,6 +41,7 @@ answers:
   - route: GET /setup/integrations/{kind}/access
     body:
       kind: github
+      name: GitHub
       revision: r7
       syncing: false
       options:

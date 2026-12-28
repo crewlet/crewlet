@@ -76,20 +76,6 @@ const GENERIC: LaneWords = {
 };
 
 export const LANE_WORDS: Record<string, LaneWords> = {
-  github: {
-    name: "GitHub",
-    access: "Permissions",
-    turnOn:
-      "Turning it on needs a person to create and install its GitHub App, which Crewlet prepares with the chosen permissions.",
-    off: "Crewlet suspends the agent's app installation, so every token it holds stops working at once. The app stays registered, so turning it back on needs no person.",
-    remove:
-      "Crewlet uninstalls the app and clears its key. GitHub has no API to delete an app registration, so a person deletes it there.",
-    rotate: "GitHub issues the app's tokens hourly, so there is nothing to rotate.",
-    scope: { noun: "Repositories", singular: "repository", empty: "All installed repositories" },
-    tool: "GitHub MCP server, one per agent",
-    boxNote:
-      "git and gh read the agent's app token, and the file is kept current for runs longer than an hour; git-auth must be set up in the box",
-  },
   jira: {
     name: "Jira",
     access: "Project role",

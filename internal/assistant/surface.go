@@ -22,7 +22,6 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/proposal"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
-	"github.com/crewlet/crewlet/internal/atlas"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/outside"
@@ -770,11 +769,6 @@ func (s *surface) openOutside(ctx context.Context, tool catalog.Tool, args map[s
 			why = "this integration's settings could not be read just now"
 		}
 	}
-	var missed string
-	values, which, missed = s.atlasPick(ctx, vendor, place, values, which)
-	if why == "" {
-		why = missed
-	}
 	link, fallback, err := catalog.BuildOutside(vendor, place, values, which)
 	if err != nil {
 		s.t.stepEnd(ctx, step, wire.StepRefused, "Not opened", &wire.Refusal{Code: cards.CodeInvalidCall,
@@ -796,32 +790,6 @@ func (s *surface) openOutside(ctx context.Context, tool catalog.Tool, args map[s
 	}
 	return toolloop.ToolResult{Output: said + ". Never write its address or the way to it (menus, " +
 		"tabs, clicks). Say in your reply what to do on that page."}, nil
-}
-
-// atlasPick is values with the atlas's entry for which added where t's root
-// takes a value the atlas holds, as its entry spells it. A pick neither holds
-// is kept and refused where the company holds others, and dropped, with why,
-// where it holds none, so the vendor's home opens.
-func (s *surface) atlasPick(ctx context.Context, vendor outside.Vendor, t outside.Target,
-	values outside.Values, which string) (outside.Values, string, string) {
-
-	param := catalog.AtlasParam(vendor, t)
-	if param == "" || slices.ContainsFunc(values[param], func(v string) bool { return strings.EqualFold(v, which) }) {
-		return values, which, ""
-	}
-	held := ""
-	for _, key := range s.names.AtlasKeys(ctx, which, atlas.Kind(vendor.Params[param].AtlasKind)) {
-		if v, ok := vendor.AtlasValue(param, values, key); ok && which != "" && strings.EqualFold(v, which) {
-			held = v
-		}
-	}
-	switch {
-	case held != "":
-		values[param], which = append(values[param], held), held
-	case len(values[param]) == 0:
-		return values, "", "the atlas holds no entry for that " + param
-	}
-	return values, which, ""
 }
 
 // startPlan answers a start_setup_plan call: the integration's setup and its

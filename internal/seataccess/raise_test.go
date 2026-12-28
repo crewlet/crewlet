@@ -82,19 +82,19 @@ func TestAWriteRaisesOnlyWhereASeatMovesUp(t *testing.T) {
 		return map[seataccess.Lane]seataccess.Options{robots: robotsOffer}
 	}
 	std, admin := robotsSeats("role-std", true), robotsSeats("role-admin", true)
-	if got := seataccess.RaisesBetween(std, admin, false, offers); len(got) != 1 ||
+	if got := seataccess.RaisesBetween(std, admin, offers); len(got) != 1 ||
 		got[0] != (seataccess.Raise{Kind: robotsKind, Handle: "sre",
 			Lane: robots}) {
 		t.Errorf("std to admin = %+v, want the SRE's robots", got)
 	}
-	if got := seataccess.RaisesBetween(nil, admin, false, offers); len(got) != 1 {
+	if got := seataccess.RaisesBetween(nil, admin, offers); len(got) != 1 {
 		t.Errorf("a first document with the SRE at admin = %+v, want one raise", got)
 	}
-	if got := seataccess.RaisesBetween(admin, std, false, offers); len(got) != 0 {
+	if got := seataccess.RaisesBetween(admin, std, offers); len(got) != 0 {
 		t.Errorf("a lowering = %+v, want none", got)
 	}
 	reads = 0
-	if got := seataccess.RaisesBetween(admin, robotsSeats("role-admin", true), false, offers); len(got) != 0 ||
+	if got := seataccess.RaisesBetween(admin, robotsSeats("role-admin", true), offers); len(got) != 0 ||
 		reads != 0 {
 		t.Errorf("an unchanged seat = %+v after %d vendor reads, want none and none", got, reads)
 	}
@@ -118,11 +118,11 @@ func TestLoweringAnAgentIsNoRaiseWhateverTheOffer(t *testing.T) {
 		return seataccess.UnreadOffers(nil, kind, false)
 	}
 	for _, to := range []string{"operate", "read"} {
-		if got := seataccess.RaisesBetween(at("administer"), at(to), false, unread); len(got) != 0 {
+		if got := seataccess.RaisesBetween(at("administer"), at(to), unread); len(got) != 0 {
 			t.Errorf("Administer to %s = %+v, want no raise", to, got)
 		}
 	}
-	if got := seataccess.RaisesBetween(at("read"), at("operate"), false, unread); len(got) != 1 {
+	if got := seataccess.RaisesBetween(at("read"), at("operate"), unread); len(got) != 1 {
 		t.Errorf("Read to Operate = %+v, want one raise", got)
 	}
 }
@@ -172,15 +172,15 @@ func TestAKindTheEngineStartsGrantingIsATurnOn(t *testing.T) {
 	external := robotsSeats("role-admin", true)
 	external.Integrations = config.Integrations{}
 	provisioned := robotsSeats("role-admin", true)
-	got := seataccess.RaisesBetween(external, provisioned, false, offers)
+	got := seataccess.RaisesBetween(external, provisioned, offers)
 	if len(got) != 1 || got[0] != (seataccess.Raise{Kind: robotsKind,
 		Handle: "sre", Lane: robots}) {
 		t.Errorf("provisioning a kind under a seat already at admin = %+v, want the SRE's robots", got)
 	}
-	if got := seataccess.RaisesBetween(provisioned, robotsSeats("role-admin", true), false, offers); len(got) != 0 {
+	if got := seataccess.RaisesBetween(provisioned, robotsSeats("role-admin", true), offers); len(got) != 0 {
 		t.Errorf("a provisioned kind left as it was = %+v, want none", got)
 	}
-	if got := seataccess.RaisesBetween(external, robotsSeats("role-std", true), false, offers); len(got) != 0 {
+	if got := seataccess.RaisesBetween(external, robotsSeats("role-std", true), offers); len(got) != 0 {
 		t.Errorf("provisioning a kind under a seat at an ordinary role = %+v, want none", got)
 	}
 }

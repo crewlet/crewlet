@@ -3,7 +3,6 @@
 - **Status:** accepted
 - **Authority:** `internal/atlas`
 - **Enforced-by:**
-  - `internal/atlas/derive.TestANamedRepositoryIsKeyedByItsForgesAddress`
   - `internal/atlas.TestARepositoryIsKnownByOneKeyWhereverItIsNamed`
 - **Cost-when-tried:** not tried. GitHub (ADR-0131) is read through an app per agent because the engine holds no company credential there that can read. GitLab is the first forge where it holds two, one made for reading and one that owns the group, so "which credential" has an answer to choose.
 - **Tag-status:** unreleased
@@ -20,7 +19,7 @@ GitLab is an installed module, and its program reads it for the atlas. What the 
 
 **A project's CI is one pipeline, and an environment is another.** A GitLab project has one CI configuration, so it has one pipeline, keyed the repository's key and `#pipeline`, claimed once a pipeline has finished on the default branch, with that pipeline's result as its `last_result`. An environment that is available is a pipeline keyed the repository's key, `#environment:` and its name as one key segment (ADR-0131's escape, now `collect.KeySegment`), with the state of its newest deployment, the environment GitLab's own deployment tier says it is, and the address and the host name it serves, each `deployed_by` it and named, never claimed. An environment that is stopped is not read, which is what every review environment becomes when its branch merges. Of a project's available environments the twenty nearest production are read, by tier and then by name, so the bound keeps the same environments at every read; the rest are counted.
 
-**A repository's key is what its forge's address reduces to.** A project is keyed by `atlas.ForgeRepositoryKey`: the instance's address and the project's path, reduced as a mirror's source address is. The settings key the repositories they name the same way. A GitLab served under a path of its host (`https://git.acme.example/gitlab`) therefore names one entry from the settings, from the read and from a Gitlet mirror of the project.
+**A repository's key is what its forge's address reduces to.** A project is keyed as `atlas.RepositoryKeyOf` keys an address: the instance's address and the project's path, reduced as a mirror's source address is. A GitLab served under a path of its host (`https://git.acme.example/gitlab`) therefore names one entry from the read and from a Gitlet mirror of the project.
 
 ## Why the obvious alternative is wrong
 

@@ -82,7 +82,7 @@ test("an artifact's preview is marked with its own kind's glyph", () => {
 // drawn as GitHub's.
 test("a pull request's preview carries the name and mark of its own code host", () => {
   const hosts: LinkHost[] = [
-    { kind: "github", url: "https://github.example.com", owners: ["acme"] },
+    { kind: "jira", url: "https://jira.example.com" },
     {
       kind: "module",
       url: "https://forge.example.com",
@@ -105,7 +105,7 @@ test("a pull request's preview carries the name and mark of its own code host", 
     const vendor = container.querySelector("[data-vendor]")?.getAttribute("data-vendor");
     return [name, vendor ?? (container.querySelector("img") ? "logo" : "glyph")];
   };
-  expect(drawn("https://github.example.com/acme/web/pull/7")).toEqual(["GitHub", "github"]);
+  expect(drawn("https://github.com/acme/web/pull/7")).toEqual(["GitHub", "github"]);
   expect(drawn("https://forge.example.com/acme/web/changes/7")).toEqual(["Acme Forge", "logo"]);
   // BEFORE THE FRAME HAS READ THE COMPANY'S HOSTS, nobody's.
   expect(drawn("https://forge.example.com/acme/web/changes/7", [])).toEqual([

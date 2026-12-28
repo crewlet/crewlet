@@ -53,7 +53,7 @@ test("values, routes, references and links are picked out of a sentence", () => 
     <span>
       {marked(
         'set ${ATLASSIAN_ORG_ID}, the /webhooks/confluence route, "auto", ' +
-          "integrations.github.provisioning.org, or see https://example.com/docs",
+          "integrations.jira.cloud_id, or see https://example.com/docs",
       )}
     </span>,
   );
@@ -72,7 +72,7 @@ test("values, routes, references and links are picked out of a sentence", () => 
   const ref = screen.getByText(
     (_, el) => el?.tagName === "CODE" && el.textContent === "${ATLASSIAN_ORG_ID}",
   );
-  const path = screen.getByText("integrations.github.provisioning.org");
+  const path = screen.getByText("integrations.jira.cloud_id");
   expect(ref.tagName).toBe("CODE");
   expect(path.tagName).toBe("CODE");
   expect(ref.className).toContain("crewlet-inline-code--reference");

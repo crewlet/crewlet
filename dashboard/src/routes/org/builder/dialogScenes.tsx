@@ -21,7 +21,7 @@ import { keyedState, scopedState } from "./testState.ts";
 export const LONG_SEAT =
   "Senior Site Reliability Engineer, Payments Platform and Regional Failover";
 export const LONG_UNIT = "Platform Reliability and Regional Failover Engineering";
-export const LONG_SECRET = "DEV_GITHUB_APP_PRIVATE_KEY_FOR_THE_PAYMENTS_PLATFORM_REPOSITORIES";
+export const LONG_SECRET = "DEV_SLACK_APP_SIGNING_SECRET_FOR_THE_PAYMENTS_PLATFORM_REPOSITORIES";
 
 /** The fixture company with a long seat, unit and secret name, and vendor identities. */
 export function longCompany(): CompanyDocument {
@@ -36,8 +36,7 @@ export function longCompany(): CompanyDocument {
     handle: "dev",
     goal: "Build",
     integrations: {
-      github: { app_slug: "acme-dev", private_key: `\${${LONG_SECRET}}` },
-      slack: { bot_token: "${DEV_SLACK_TOKEN}" },
+      slack: { bot_token: "${DEV_SLACK_TOKEN}", signing_secret: `\${${LONG_SECRET}}` },
     },
   };
   engineering.children![0]!.name = LONG_UNIT;
@@ -53,7 +52,6 @@ function ledState(): BuilderState {
   const doc = longCompany();
   const on = { enabled: true };
   doc.units![0]!.roles![1]!.integrations = {
-    github: on,
     slack: on,
     jira: on,
     google_cloud: on,

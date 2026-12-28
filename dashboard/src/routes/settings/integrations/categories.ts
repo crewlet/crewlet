@@ -61,10 +61,7 @@ export const DIRECTORY: Group[] = [
   {
     key: "code",
     label: "Code",
-    lines: [
-      { kind: "service", key: "gitlet" },
-      { kind: "app", key: "github" },
-    ],
+    lines: [{ kind: "service", key: "gitlet" }],
   },
   {
     key: "cloud",

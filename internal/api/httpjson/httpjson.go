@@ -356,9 +356,8 @@ const (
 
 	// CodeUnknownKind is an integration this build does not know.
 	CodeUnknownKind Code = "unknown_kind"
-	// CodeSeatRequired is a per-seat gesture that named no seat: a GitHub App, or
-	// (a person holds a human seat as long as they exist, ADR-0032) a person's
-	// create or invitation naming none or an edit clearing it. ONE CODE for all.
+	// CodeSeatRequired is a person's create or invitation that named no seat, or an
+	// edit clearing it: a person holds a human seat as long as they exist (ADR-0032).
 	CodeSeatRequired Code = "seat_required"
 	// CodeNoSuchSeat is a seat the company does not hold.
 	CodeNoSuchSeat Code = "no_such_seat"

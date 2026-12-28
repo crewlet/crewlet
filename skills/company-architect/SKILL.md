@@ -6,8 +6,8 @@ description: >
   schedules, integrations) and the Tier A crewlet.yaml bootstrap. Use
   when someone wants to set up, design, extend, or restructure a Crewlet
   AI agent company, add or remove a seat or team, wire in an integration
-  (Jira, Confluence, Slack, GitHub,
-  Google Cloud, the code sandbox), or
+  (Jira, Confluence, Slack, Google Cloud,
+  an app from the integration store, the code sandbox), or
   when they hand you a company.yaml to review, fix, or explain.
 ---
 
