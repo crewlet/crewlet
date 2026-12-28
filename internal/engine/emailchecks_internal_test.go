@@ -429,7 +429,7 @@ func cappedEmailDoc(company, checks string) string {
 // for whoever asks why email waits.
 //
 // Mutation: ask one of the two budgets alone, start on one that can't be read, have the half
-// hold everybody, or record no refusal of the half.
+// hold everybody, or record no refusal of the half or in front of an email's text.
 func TestACheckIsHeldToBothBudgets(t *testing.T) {
 	t.Parallel()
 	day, month := snapshotWindows[0].End, snapshotWindows[2].End
@@ -455,7 +455,23 @@ func TestACheckIsHeldToBothBudgets(t *testing.T) {
 			for scope, tokens := range tc.spent {
 				r.spends(t, scope, tokens)
 			}
+			scope, period := coord.EmailChecksScope, period.Day
+			switch {
+			case tc.of == "token_budget":
+				scope = coord.OrgScope
+			case tc.refused == "new":
+				scope = coord.EmailChecksNewScope
+			}
+			if tc.until.Equal(month) {
+				period = "month"
+			}
+			stamped := func(what string, want bool) {
+				if got := !stampOf(t, r.fleet, scope, period, snapshotWindows).IsZero(); got != want {
+					t.Errorf("%s the counter of %s says that it refused something: %t", what, scope, got)
+				}
+			}
 			_, ready := r.Ready(t.Context())
+			stamped("before the text", tc.refused == "all") // nobody knows yet who writes
 			_, _, stranger := r.In(t.Context(), letter(email.WhoOutsider, true))
 			asked := map[string]error{"before the text": ready, "a new writer": stranger}
 			if tc.refused != "" { // where there is room, the first question may use it up
@@ -477,19 +493,7 @@ func TestACheckIsHeldToBothBudgets(t *testing.T) {
 			if tc.refused == "all" && len(big.Seen()) != 0 {
 				t.Errorf("the model was asked %d times with nothing left to spend", len(big.Seen()))
 			}
-			scope, period := coord.EmailChecksScope, period.Day
-			switch {
-			case tc.of == "token_budget":
-				scope = coord.OrgScope
-			case tc.refused == "new":
-				scope = coord.EmailChecksNewScope
-			}
-			if tc.until.Equal(month) {
-				period = "month"
-			}
-			if stamped := !stampOf(t, r.fleet, scope, period, snapshotWindows).IsZero(); stamped != (tc.refused != "") {
-				t.Errorf("the counter of %s says that it refused something: %t", scope, stamped)
-			}
+			stamped("with all of them asked", tc.refused != "")
 		})
 	}
 	t.Run("a budget nobody can read", func(t *testing.T) {
@@ -508,6 +512,46 @@ func TestACheckIsHeldToBothBudgets(t *testing.T) {
 			t.Error("the model was asked on a budget that nobody could read")
 		}
 	})
+}
+
+// A FLOOD OF EMAILS WRITES ONE REFUSAL A MINUTE where a budget is used up, since how many come is for
+// strangers to say, and each stamp is a write to the store that the whole company shares.
+//
+// Mutation: stamp the counter for each email.
+func TestAFloodOfEmailsStampsAFullBudgetOnceAMinute(t *testing.T) {
+	t.Parallel()
+	r := newCheckRig(t, cappedEmailDoc("{day: 1000}", "{day: 800}"), map[string]llm.Provider{"big": plays(), "other": plays()})
+	r.spends(t, coord.EmailChecksScope, 800)
+	store, stamps := counted(r.fleet, nil)
+	r.e.backends.Fleet = store
+	now := budgetNow
+	r.e.clock = func() time.Time { return now }
+	for minute := 1; minute <= 3; minute++ {
+		for range 20 {
+			_, err := r.Ready(t.Context())
+			noWord(t, "one of many", err, noWordSpent)
+		}
+		if got := len(stamps.refused()); got != minute {
+			t.Errorf("after %d minutes of emails the counter was written %d times", minute, got)
+		}
+		now = now.Add(time.Minute)
+	}
+}
+
+// NEW WRITERS HAVE HALF OF EVERY BUDGET OF THE CHECKS, AND ONE TOKEN OF A BUDGET OF ONE: with a
+// ceiling of nothing none of them could ever write to an agent.
+//
+// Mutation: round the half down.
+func TestNewWritersHaveAShareOfTheSmallestBudgetToo(t *testing.T) {
+	t.Parallel()
+	c := emailCompany(t, cappedEmailDoc("{}", "{day: 1, week: 5, month: 800}"))
+	all, half := EmailCheckCaps(c.Config)
+	if want := (coord.Caps{"day": 1, "week": 5, "month": 800}); !maps.Equal(all, want) {
+		t.Errorf("the checks may spend %v, want %v", all, want)
+	}
+	if want := (coord.Caps{"day": 1, "week": 3, "month": 400}); !maps.Equal(half, want) {
+		t.Errorf("new writers may spend %v of that, want %v", half, want)
+	}
 }
 
 // WHAT A CHECK SPENDS IS BOOKED ONCE ON EACH COUNTER AND UNDER ITS PURPOSE, the second look's

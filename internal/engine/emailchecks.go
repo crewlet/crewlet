@@ -74,7 +74,14 @@ func (c emailChecker) Ready(ctx context.Context) (with string, err error) {
 		with += " " + m.what()
 	}
 	// Nobody knows yet who writes, so this is what holds for everybody.
-	if err := c.meter(company, checkFirst).room(ctx); err != nil {
+	meter := c.meter(company, checkFirst)
+	if err := meter.room(ctx); err != nil {
+		// The email is turned away here, so the full counter says that it refused one, ONCE A MINUTE: how
+		// many emails come is for strangers to say, and each stamp is a write that all nodes share.
+		minute := c.e.now().Unix() / 60
+		if noWordIn(err).Why == noWordSpent && c.e.email.checks.stamped.Swap(minute) != minute {
+			meter.Refused(ctx)
+		}
 		return "", err
 	}
 	return with, nil

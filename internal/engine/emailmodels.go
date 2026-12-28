@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
@@ -30,6 +31,9 @@ type emailChecks struct {
 	line checkLine
 	// first and second are touched by the worker that asks their tests, and by nobody else.
 	first, second emailTrial
+	// stamped is the minute in which a full budget last heard that it turned an email away
+	// ([emailChecker.Ready]).
+	stamped atomic.Int64
 }
 
 // of is how the first or the second model was tried.
