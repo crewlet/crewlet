@@ -1175,8 +1175,8 @@ func TestWaitingForDNSCostsNoModelCall(t *testing.T) {
 		r := newCheckRig(t, emailDoc, map[string]llm.Provider{"big": big, "other": other})
 		r.e.clock = nil
 		dns := &scriptedTest{answer: coord.MailNo}
-		// builds and the two models, and nothing that asks who is outside
-		r.e.email.tests = append(r.e.emailTests()[:3:3], dns.test("dns", false, false))
+		// the two models beside the entry, and nothing that asks who is outside
+		r.e.email.tests = append(testsCalled(t, r.e, "builds", "check_model", "check_second_model"), dns.test("dns", false, false))
 		r.e.startEmail(t.Context())
 		defer r.e.stopEmail()
 		time.Sleep(6 * time.Hour)

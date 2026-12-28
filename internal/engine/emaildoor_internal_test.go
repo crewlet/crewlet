@@ -78,13 +78,20 @@ func meets(e *Engine, change func(*emailWorld)) {
 	e.email.world = &world
 }
 
-// theTests are the tests of a mail server called names, as every server has them, but that each says yes.
-func theTests(t *testing.T, e *Engine, names ...string) []emailTest {
+// testsCalled are the tests of a mail server called names, as every server has them.
+func testsCalled(t *testing.T, e *Engine, names ...string) []emailTest {
 	t.Helper()
 	tests := slices.DeleteFunc(e.emailTests(), func(test emailTest) bool { return !slices.Contains(names, test.name) })
 	if len(tests) != len(names) {
 		t.Fatalf("of the tests %q a mail server has %d", names, len(tests))
 	}
+	return tests
+}
+
+// theTests are [testsCalled], but that each says yes.
+func theTests(t *testing.T, e *Engine, names ...string) []emailTest {
+	t.Helper()
+	tests := testsCalled(t, e, names...)
 	for i := range tests {
 		tests[i].run = (&scriptedTest{answer: coord.MailYes}).test("", false, false).run
 	}

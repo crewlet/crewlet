@@ -335,8 +335,7 @@ func TestNoRoomForAnEmailIsSaidAndShutsNothing(t *testing.T) {
 	if err := os.WriteFile(noFolder, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	room := theTests(t, e, "room")[0]
-	room.run = e.testEmailRoom
+	room := testsCalled(t, e, "room")[0]
 	e.judgeEmailDoor(t.Context(), func(*emailServer) coord.MailState { return coord.MailOpen })
 	for _, tc := range []struct {
 		what   string
