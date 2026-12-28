@@ -966,7 +966,7 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 		block := company.Integrations.GitHub
 		guide = github.Guide()
 		reqs = github.Requirements(block, s.resolve)
-		// Not credentialSeats: a GitHub seat holds an app, not a pasted
+		// Not atlassianSeats: a GitHub seat holds an app, not a pasted
 		// credential ([githubSeats]).
 		seats = githubSeats(company, roster, s.resolve)
 		managePath = github.ManagePath()
@@ -980,10 +980,7 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 		// deployments; only the dynamic webhook API needs a Connect or OAuth
 		// app. The route and config field stay as the fallback if Atlassian
 		// retires the admin API.
-		at := atlassianAt(atlassian.ProductJira)
-		at.Identity = atlassianIdentity(s.resolve)
-		at.Configured = block != nil
-		seats = credentialSeats(roster, s.resolve, at, "Jira", false)
+		seats = atlassianSeats(roster, s.resolve, atlassian.ProductJira, "Jira", block != nil, false)
 		heldBy = string(company.JiraHeldBy())
 		// The Atlassian blocks have no `enabled` field: presence is the
 		// switch, so a disconnect removes the block and enabled tracks
@@ -992,21 +989,15 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 	case integration.KindConfluence:
 		block := company.Integrations.Confluence
 		reqs = confluence.Requirements(block, company.Integrations.Atlassian.IsCloud(), s.resolve)
-		at := atlassianAt(atlassian.ProductConfluence)
-		at.Identity = atlassianIdentity(s.resolve)
-		at.Configured = block != nil
-		seats = credentialSeats(roster, s.resolve, at, "Confluence", false)
+		seats = atlassianSeats(roster, s.resolve, atlassian.ProductConfluence, "Confluence", block != nil, false)
 		heldBy = string(company.ConfluenceHeldBy())
 		configured, enabled = block != nil, block != nil
 	case integration.KindAtlassian:
 		block := company.Integrations.Atlassian
 		guide = atlassian.Guide(block)
 		reqs = atlassian.Requirements(block, s.resolve)
-		at := atlassianAt(atlassian.ProductAny)
-		at.Identity = atlassianIdentity(s.resolve)
-		at.Configured = block != nil
-		seats = credentialSeats(roster, s.resolve, at, "Atlassian",
-			s.passes.Serves(kind))
+		seats = atlassianSeats(roster, s.resolve, atlassian.ProductAny, "Atlassian",
+			block != nil, s.passes.Serves(kind))
 		configured, enabled = block != nil, block != nil
 	case integration.KindMetaAds:
 		// No roster: no seat holds a token (ADR-0170).
@@ -1196,12 +1187,12 @@ func (s *Service) connected(company *config.Company, roster *org.Organization, k
 	return ok && state.Enabled && state.Satisfied
 }
 
-// credentialSeats is the roster of agents for an app whose seats each hold
-// their own credential: one builder over every app, fed by the app's own list
-// of where it keeps one, since a second list would drift and a seat whose
-// credential was not found looks like one with none.
-func credentialSeats(roster *org.Organization, resolve func(string) (string, bool),
-	at seatCredentialAt, app string, provisions bool,
+// atlassianSeats is the roster of agents on one of Atlassian's three surfaces,
+// whose seats each hold a credential. Configured says whether the company
+// declares the surface at all: without it a seat whose `${VAR}` resolved was
+// satisfied on a surface the company does not have.
+func atlassianSeats(roster *org.Organization, resolve func(string) (string, bool),
+	product atlassian.Product, app string, configured, provisions bool,
 ) []SeatState {
 	out := []SeatState{}
 	for role := range roster.AllRoles() {
@@ -1212,11 +1203,11 @@ func credentialSeats(roster *org.Organization, resolve func(string) (string, boo
 			continue
 		}
 		state := SeatState{Handle: seat.Handle(), Name: role.Name, Requirements: []setup.Requirement{}}
-		stored, where := at.Find(role)
+		stored, where := atlassianCredential(product, role)
 		state.Present = stored != ""
-		state.Secrets = seatSecretNames(at, role, stored)
+		state.Secrets = atlassianSecretNames(product, role)
 		switch {
-		case !at.Configured:
+		case !configured:
 			// No integration, so nothing is satisfied: nothing reads what the
 			// seat holds. Said first as the larger fact; the operator needs a
 			// sentence about the integration, not a variable.
@@ -1238,7 +1229,7 @@ func credentialSeats(roster *org.Organization, resolve func(string) (string, boo
 				break
 			}
 			state.Detail = "no " + app + " credential yet, and " + app +
-				" issues none on request: add one to this seat's " + at.Address
+				" issues none on request: add one to this seat's mcp_env.atlassian"
 		default:
 			// Resolved, not merely written down: a ${VAR} naming a secret the
 			// store lacks reads as configured elsewhere while the agent
@@ -1259,10 +1250,11 @@ func credentialSeats(roster *org.Organization, resolve func(string) (string, boo
 			}
 			state.Satisfied = true
 			state.Detail = where
-			if at.Identity != nil {
-				if who := at.Identity(role); who != "" {
-					state.Detail = who
-				}
+			// Who this agent is at Atlassian says more than where its credential
+			// is kept, which is the same for every agent. Recorded, not derived:
+			// Atlassian assigns the address, and the pass writes it on the seat.
+			if who := setup.Deref(atlassian.SeatEmail(role.MCPEnv), resolve); who != "" {
+				state.Detail = who
 			}
 		}
 		out = append(out, state)
@@ -1271,7 +1263,7 @@ func credentialSeats(roster *org.Organization, resolve func(string) (string, boo
 }
 
 // withLoopFindings un-satisfies the seats the reconcile loop has a finding
-// about: [credentialSeats] only knows a credential is sealed where the app
+// about: [atlassianSeats] only knows a credential is sealed where the app
 // looks, so a key deleted at the vendor leaves the pointer resolving while
 // every call is refused, and only the loop has asked the vendor.
 //
@@ -1377,51 +1369,6 @@ func (s *Service) loopFindings(ctx context.Context, kind integration.Kind) loopF
 	return found
 }
 
-// seatCredentialAt is where one app keeps a seat's credential, passed in rather
-// than switched on because the apps disagree: most hand a seat's token to a
-// child MCP server through mcp_env ([mcpEnvAt]), while Atlassian's products
-// read one shared credential, the engine's sealed names first ([atlassianAt]).
-type seatCredentialAt struct {
-	// Find reports the value this seat holds for the app and the address it
-	// sits at, both empty when none.
-	Find func(role *org.Role) (stored, where string)
-	// Address is where a seat holding nothing writes one: what the opt-in
-	// sentence names, so the address an operator edits.
-	Address string
-
-	// Vars names every variable this seat's credentials live in, which may
-	// exceed what [seatCredentialAt.Find] returns: Atlassian seals the seat's
-	// address beside its token (its products authenticate
-	// base64(address:token)). Nil derives it from Find, right for every app
-	// sealing one value per seat.
-	Vars func(role *org.Role) []string
-
-	// Configured reports whether the company declares this app at all. Without
-	// it a seat whose `${VAR}` resolved was satisfied on a surface the company
-	// does not have (every agent ready on a disconnected app). Per call
-	// site: the Atlassian blocks have no `enabled` field, so presence is the
-	// switch.
-	Configured bool
-
-	// Identity is who this agent is at the app, in the app's words (service
-	// account, bot, registration); empty where nothing can say. It answers what
-	// the roster is for, since where the credential is kept is identical for
-	// every agent. Only over a working seat: a derived name is what the engine
-	// would create, not proof it did.
-	Identity func(role *org.Role) string
-}
-
-// mcpEnvAt is the seat credential of an app whose token reaches a child MCP
-// server through the environment.
-func mcpEnvAt(envs, keys []string) seatCredentialAt {
-	return seatCredentialAt{
-		Find: func(role *org.Role) (string, string) {
-			return seatCredential(role.MCPEnv, envs, keys)
-		},
-		Address: "mcp_env." + envs[0],
-	}
-}
-
 // stillUsedBySibling reports the credential names this disconnect must not call
 // orphaned because a surface that is staying still reads them: Jira and
 // Confluence share the `mcp_env.atlassian` token and address.
@@ -1507,10 +1454,9 @@ func atlassianSeatVars(roster *org.Organization, kind integration.Kind) []string
 	case integration.KindConfluence:
 		product = atlassian.ProductConfluence
 	}
-	at := atlassianAt(product)
 	var out []string
 	for role := range roster.AllRoles() {
-		out = append(out, seatSecretNames(at, role, "")...)
+		out = append(out, atlassianSecretNames(product, role)...)
 	}
 	slices.Sort(out)
 	return slices.Compact(out)
@@ -1549,18 +1495,14 @@ func orphanedSecrets(kind integration.Kind, state ToolState) []string {
 	return slices.Compact(out)
 }
 
-// seatSecretNames is the variables one seat's credentials for an app live in,
-// through provision.SoleVar: a literal rather than a whole `${VAR}` names
-// nothing, having no store row to orphan.
-func seatSecretNames(at seatCredentialAt, role *org.Role, stored string) []string {
-	var raw []string
-	if at.Vars != nil {
-		raw = at.Vars(role)
-	} else {
-		raw = []string{stored}
-	}
+// atlassianSecretNames is the variables one seat's Atlassian credential lives
+// in, through provision.SoleVar: a literal rather than a whole `${VAR}` names
+// nothing, having no store row to orphan. Two per seat, since the pass seals the
+// address Atlassian assigns beside the token, and a disconnect orphans both.
+func atlassianSecretNames(product atlassian.Product, role *org.Role) []string {
+	token := atlassian.CredentialOf(product, role, verbatim).Token
 	var out []string
-	for _, value := range raw {
+	for _, value := range []string{token, atlassian.SeatEmail(role.MCPEnv)} {
 		if name, ok := provision.SoleVar(value); ok {
 			out = append(out, name)
 		}
@@ -1569,78 +1511,26 @@ func seatSecretNames(at seatCredentialAt, role *org.Role, stored string) []strin
 	return slices.Compact(out)
 }
 
-// atlassianAt reads a seat's Atlassian credential through the one reader all
-// three surfaces share ([atlassian.CredentialAt]); per-surface lists drifted
-// (a seat with `mcp_env.atlassian.JIRA_API_TOKEN` was configured under Jira and
-// credential-less under Confluence). Unresolved: the roster reports where a
-// credential is declared and resolves it separately.
-func atlassianAt(product atlassian.Product) seatCredentialAt {
-	return seatCredentialAt{
-		// The seat's credential as the products read it
-		// ([atlassian.CredentialOf]): the engine's sealed names first, then
-		// `mcp_env`.
-		Find: func(role *org.Role) (stored, where string) {
-			cred := atlassian.CredentialOf(product, role, verbatim)
-			if cred.Token == "" {
-				return "", ""
-			}
-			if _, at := atlassian.CredentialAt(product, role.MCPEnv, verbatim); at != "" {
-				return cred.Token, "mcp_env." + at
-			}
-			return cred.Token, "the engine's sealed credential"
-		},
-		// The shared block: where a provisioned seat's credential lands; the
-		// product-specific blocks exist only where somebody chose one.
-		Address: "mcp_env.atlassian",
-		// Two slots per seat: the pass seals the address Atlassian assigns and
-		// the token, and a disconnect orphans both.
-		Vars: func(role *org.Role) []string {
-			cred := atlassian.CredentialOf(product, role, verbatim)
-			return []string{cred.Token, atlassian.SeatEmail(role.MCPEnv)}
-		},
+// atlassianCredential is the credential a seat holds and where, both empty when
+// it holds none, through the one reader all three surfaces share
+// ([atlassian.CredentialOf]: the engine's sealed names first, then `mcp_env`);
+// per-surface lists drifted (a seat with `mcp_env.atlassian.JIRA_API_TOKEN` was
+// configured under Jira and credential-less under Confluence). Unresolved: the
+// roster reports where a credential is declared and resolves it separately.
+func atlassianCredential(product atlassian.Product, role *org.Role) (stored, where string) {
+	cred := atlassian.CredentialOf(product, role, verbatim)
+	if cred.Token == "" {
+		return "", ""
 	}
+	if _, at := atlassian.CredentialAt(product, role.MCPEnv, verbatim); at != "" {
+		return cred.Token, "mcp_env." + at
+	}
+	return cred.Token, "the engine's sealed credential"
 }
 
 // verbatim is the resolver [atlassian.CredentialAt] takes when the caller
 // wants the reference rather than the value.
 func verbatim(v string) string { return v }
-
-// atlassianIdentity is the account an Atlassian seat authenticates as: recorded,
-// not derived, since Atlassian assigns the address at creation and the pass
-// writes it onto the seat. Resolved, as the document holds a reference.
-func atlassianIdentity(resolve func(string) (string, bool)) func(*org.Role) string {
-	return func(role *org.Role) string {
-		return setup.Deref(atlassian.SeatEmail(role.MCPEnv), resolve)
-	}
-}
-
-// derivedIdentity is the account an app's provisioner names a seat by, for apps
-// that derive it from the handle. The value alone, no noun in front: the row is
-// matched against the app's user list. It is the pass's own function, so a
-// second rule cannot name an account nothing created.
-func derivedIdentity(name func(handle string) string) func(*org.Role) string {
-	return func(role *org.Role) string {
-		return name(role.Handle())
-	}
-}
-
-// seatCredential finds a seat's credential for one app and says where it is.
-// The roster shows the mcp_env address, never the value, which has no business
-// on this wire.
-func seatCredential(env map[string]map[string]string, envs, keys []string) (stored, where string) {
-	for _, name := range envs {
-		block := env[name]
-		if len(block) == 0 {
-			continue
-		}
-		for _, key := range keys {
-			if value := strings.TrimSpace(block[key]); value != "" {
-				return value, "mcp_env." + name + "." + key
-			}
-		}
-	}
-	return "", ""
-}
 
 // discoverSite fills in the Atlassian address a submission left blank, only when
 // the surface is Jira or Confluence, neither submission nor document names an
@@ -1835,7 +1725,7 @@ func repoScope(repos []string) string {
 // githubSeats is every agent seat's own GitHub App, and which of the two acts
 // that produce one is still outstanding.
 //
-// Not [credentialSeats]: a GitHub seat holds an app (one bot identity, created
+// Not [atlassianSeats]: a GitHub seat holds an app (one bot identity, created
 // from a manifest by somebody carrying a GitHub session, installed in a second
 // act, its key written by the engine since GitHub returns it once), not a
 // credential pasted into mcp_env.

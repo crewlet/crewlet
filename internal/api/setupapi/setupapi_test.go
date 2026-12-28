@@ -2713,15 +2713,6 @@ func TestAMintedTokenIsAPlainSharedSecret(t *testing.T) {
 	}
 }
 
-// firstRunes is the head of a value, for an error that must not carry the
-// whole of a credential even when that credential is unusable.
-func firstRunes(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n]
-}
-
 // A SEAT OPTS IN BY BEING TURNED ON, and the roster says which side of that
 // each seat is on.
 //
