@@ -68,6 +68,7 @@ import type { RestResult } from "~/lib/useRest.ts";
 import { useRecheck } from "~/routes/settings/recheck.ts";
 import { workspaceRow, type Workspace } from "~/app/nav.ts";
 import { splitFields } from "../SetupForm.tsx";
+import type { EmailReading } from "./email/use.ts";
 import { refusalText } from "~/lib/refusal.ts";
 
 /**
@@ -458,6 +459,8 @@ export interface Model {
   /** What the disconnect dialog needs for one tool. */
   dropFor: (tool: Tool) => DropPlan;
   watch: () => void;
+  /** How agents' email stands, which the directory reads beside this: an agent's page doesn't. */
+  email?: EmailReading;
 }
 
 export interface DropPlan {

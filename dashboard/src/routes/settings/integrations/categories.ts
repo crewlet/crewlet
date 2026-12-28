@@ -14,12 +14,13 @@ import type { BuiltInService } from "./model.ts";
 import { CATALOG, type Entry } from "./entries.ts";
 
 /**
- * One line of the directory: a built-in service, an app, one product of an
- * app, Google, the one connection the Google products
+ * One line of the directory: a built-in service, agents' email, an app, one
+ * product of an app, Google, the one connection the Google products
  * share, or a connection to an installed module.
  */
 export type Line =
   | { kind: "service"; key: BuiltInService["key"] }
+  | { kind: "email"; key: "email" }
   | { kind: "app"; key: string }
   | { kind: "product"; key: string; name: string; app: string }
   | { kind: "google"; key: "google" }
@@ -39,6 +40,7 @@ export const DIRECTORY: Group[] = [
     label: "Chat",
     lines: [
       { kind: "service", key: "chat" },
+      { kind: "email", key: "email" },
       { kind: "app", key: "slack" },
     ],
   },
@@ -112,14 +114,14 @@ export function moduleLines(entries: readonly Entry[]): Line[] {
 
 /** The catalogue entry an app line or a product line stands for. */
 export function entryOf(line: Line, catalog: readonly Entry[] = CATALOG): Entry | undefined {
-  if (line.kind === "service" || line.kind === "google") return undefined;
+  if (line.kind === "service" || line.kind === "email" || line.kind === "google") return undefined;
   if (line.kind === "module") return line.entry;
   return catalog.find((e) => e.key === (line.kind === "product" ? line.app : line.key));
 }
 
 /**
  * The groups as drawn: each line whose app this build serves, and each group
- * with a line left. A built-in service is always served.
+ * with a line left. A built-in service and agents' email are always served.
  */
 export function shownDirectory(catalog: readonly Entry[] = CATALOG): Group[] {
   return DIRECTORY.map((group) => ({
@@ -127,6 +129,7 @@ export function shownDirectory(catalog: readonly Entry[] = CATALOG): Group[] {
     lines: group.lines.filter(
       (line) =>
         line.kind === "service" ||
+        line.kind === "email" ||
         // GOOGLE IS SERVED WHERE ITS CONNECTION, Google Cloud, is.
         (line.kind === "google"
           ? catalog.some((e) => e.key === "google_cloud")

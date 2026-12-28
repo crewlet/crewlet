@@ -21,8 +21,8 @@
  * `#/company/integrations/{kind}` selects a line: an app's key, a surface
  * (`jira`, `confluence`, the `forge` relay and `atlassian` select Jira's
  * line, on the Atlassian page), a service (`worklet`, `doclet`, `chat`,
- * `gitlet`), or `google`, the connection every Google product shares; an
- * app's tab and form are its query (`address.ts`).
+ * `gitlet`), `email`, the agents' own addresses, or `google`, the connection
+ * every Google product shares; an app's tab and form are its query (`address.ts`).
  * The bare address shows what the company has active, and `store` everything
  * it can add (`store/Store.tsx`).
  *
@@ -94,6 +94,9 @@ import { ServiceDot, ServiceMark, useDisconnect } from "./parts.tsx";
 import { GOOGLE, connectionTo } from "./address.ts";
 import { googlePlace } from "./google.ts";
 import { GooglePane, googleWords } from "./GooglePane.tsx";
+import { EmailPane } from "./email/EmailPane.tsx";
+import { useEmail } from "./email/use.ts";
+import { EMAIL, EMAIL_LINE, EMAIL_NAME, EmailDot, EmailMark } from "./email/words.tsx";
 import { MODULE_CATEGORIES } from "./store/categories.ts";
 import { STORE, storeHref } from "./store/modules.ts";
 import { EntryMark } from "./EntryMark.tsx";
@@ -141,6 +144,19 @@ export function directoryGroups(
           label: s.name,
           ...(s.vendor ? { hint: s.vendor } : {}),
           status: <ServiceDot service={s} />,
+        };
+      }
+      if (line.kind === "email") {
+        return {
+          key: line.key,
+          href: itemHref,
+          selected,
+          mark: <EmailMark size="md" />,
+          label: EMAIL_NAME,
+          hint: "Crewlet",
+          ...(model?.email?.standing
+            ? { status: <EmailDot standing={model.email.standing} /> }
+            : {}),
         };
       }
       if (line.kind === "google") {
@@ -274,7 +290,7 @@ export function Integrations({
  * A reader without Admin never builds one.
  */
 function AdminPage({ kind, module }: { kind?: string | undefined; module?: string | undefined }) {
-  const model = useIntegrations();
+  const model = { ...useIntegrations(), email: useEmail(kind === EMAIL) };
   if (model.loading) return <Skeleton variant="text" rows={8} label="Loading integrations" />;
   return (
     <>
@@ -316,9 +332,11 @@ function Directory({
   const google = kind === GOOGLE;
   const crumb = google
     ? "Google"
-    : store
-      ? "Store"
-      : (service?.name ?? product?.name ?? entry?.name ?? tool?.entry.name);
+    : kind === EMAIL
+      ? EMAIL_NAME
+      : store
+        ? "Store"
+        : (service?.name ?? product?.name ?? entry?.name ?? tool?.entry.name);
   const title = installed?.find((m) => m.name === module)?.title;
   usePageLabels(
     useMemo(
@@ -349,6 +367,8 @@ function Directory({
     );
   } else if (service) {
     pane = <ServicePane key={service.key} service={service} model={model} />;
+  } else if (kind === EMAIL) {
+    pane = model?.email ? <EmailPane reading={model.email} /> : <EmailHeld />;
   } else if (google && model && cloud) {
     pane = <GooglePane model={model} onDisconnect={() => disconnect(cloud)} />;
   } else if (google && !model) {
@@ -453,6 +473,22 @@ function HeldPane({ entry }: { entry: Entry }) {
   return (
     <>
       <ObjectHeader {...appHeading(entry, 36)} description={entry.description} />
+      <AdminNote />
+    </>
+  );
+}
+
+/** Email's page for a reader without Admin. */
+function EmailHeld() {
+  return (
+    <>
+      <ObjectHeader
+        kind="Built into Crewlet"
+        icon="plug"
+        mark={<EmailMark size={36} />}
+        title={EMAIL_NAME}
+        description={EMAIL_LINE}
+      />
       <AdminNote />
     </>
   );
