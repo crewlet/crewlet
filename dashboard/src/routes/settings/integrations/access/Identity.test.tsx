@@ -234,9 +234,7 @@ test("a refused check marks the read it stopped at, says why, and runs nothing a
       summary: reason,
       failed_at: "token",
       steps: [{ id: "token", said: reason }],
-      warnings: [
-        { action: "Sign in to App Store Connect as the Account Holder, then check again." },
-      ],
+      warnings: [{ action: "Sign in to Google Analytics as an Administrator, then check again." }],
     }),
   );
   render(

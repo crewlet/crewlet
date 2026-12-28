@@ -1430,6 +1430,21 @@ type PendingRun struct {
 	// carrying later keys inside it ([HeldCall.Extra]).
 	HeldCall *HeldCall `json:"held_call,omitempty"`
 
+	// HarnessPrompt is the prompt of the job's harness the question puts to a
+	// person, nil for any other question (harnessprompt.go): written with the
+	// question by [PendingStore.RecordAsk], pinned to the job whose harness asked
+	// ([HarnessPrompt.Job]), and cleared with the question. A KEY OF ITS OWN AT
+	// THE TOP OF THE ROW, carrying later keys inside it ([HarnessPrompt.Extra]).
+	HarnessPrompt *HarnessPrompt `json:"harness_prompt,omitempty"`
+
+	// AllowedSteps is each step a person let the run take at a prompt of its
+	// harness's, oldest first, at most [MaxAllowedSteps]: added by the write that
+	// records the answer ([PendingStore.RecordAnswer]), taken back by the one that
+	// lets it go, marked taken as the run takes one it was allowed once
+	// ([PendingStore.TakeStep]). THE TURN'S, so every later job of it is let
+	// through too, and gone with the row.
+	AllowedSteps []AllowedStep `json:"allowed_steps,omitempty"`
+
 	// WaitsFor is the run the job parked to wait for (`wait_for_run`), nil for
 	// any other question: written with the question by [PendingStore.RecordAsk],
 	// answered by the engine once that run leaves [Holding] (ADR-0176), and
@@ -2974,6 +2989,14 @@ type PendingStore interface {
 	// their share of the row ([ErrHeldCallTooLarge], [HeldArgsFit]).
 	RecordAsk(ctx context.Context, turnID, launch string, ask Ask) (AskOutcome, error)
 
+	// TakeStep reports whether a person let job `launch` take step, as its harness
+	// asks about it under the call id call ([PendingRun.AllowedSteps]): one allowed
+	// each time always, one allowed once the first time, which this marks taken, and
+	// again to the same call, whose answer may have been lost. PINNED TO THE JOB AND
+	// ITS RUNNING, as [PendingStore.RecordAsk] is. An error is no answer: nothing says
+	// whether the step was marked, and the same call asked again learns it.
+	TakeStep(ctx context.Context, turnID, launch, step, call string) (bool, error)
+
 	// ClaimPut claims putting the question job `launch` asked a person while its
 	// run is held ([RunHold.ToPut]), stamping [RunHold.PutAt] where nobody has:
 	// [HeldPutClaimed] for a question still to put, whoever claimed it first, so
@@ -3686,6 +3709,13 @@ type RecordedAnswer struct {
 	// decide on it, and inside the seal too, where a reader holds the two to each
 	// other.
 	Via types.AnswerVia `json:"via"`
+
+	// Leave is what the answer lets the run do of the step its harness asked about
+	// ([PendingRun.HarnessPrompt]), "" for every other answer: what
+	// [PendingStore.RecordAnswer] adds to [PendingRun.AllowedSteps] in its write. IN
+	// THE CLEAR, for the store acts on it, and worth nothing forged: it lets through a
+	// step in a box whose agent is held to nothing else there.
+	Leave StepLeave `json:"leave,omitempty"`
 
 	// EventIDs are the deliveries the answer was made of. A copy of one reaching the
 	// seat again is the same answer, already recorded, never a second one or an

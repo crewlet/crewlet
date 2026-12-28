@@ -68,16 +68,19 @@ var Bys = []By{ByProgram}
 func (b By) Valid() bool { return slices.Contains(Bys, b) }
 
 // asked is one place that asks the program something, and the halves of the
-// definition whose kept values it may bring there.
+// definition whose kept values it may bring there: a secret too, but where open says that
+// it is never one.
 type asked struct {
 	at     at
 	brings []half
+	open   bool
 }
 
 // brought is one kept value that the program brings.
 type brought struct {
-	at   at
-	half half
+	at     at
+	half   half
+	secret bool
 }
 
 const maxReads = 32
@@ -197,8 +200,9 @@ func (r *reader) settleProgram(d *Definition) {
 		}
 	}
 	for _, k := range r.brought {
-		if !slices.ContainsFunc(r.asked, func(a asked) bool { return slices.Contains(a.brings, k.half) }) {
-			k.at.fail("is brought by the program, and nothing it is asked keeps a value of %s",
+		if !slices.ContainsFunc(r.asked, func(a asked) bool { return slices.Contains(a.brings, k.half) && (!k.secret || !a.open) }) {
+			k.at.fail("is brought by the program, and nothing it is asked keeps a %s of %s",
+				map[bool]string{false: "value", true: "secret"}[k.secret],
 				map[half]string{companyHalf: "the company's", agentHalf: "an agent's"}[k.half])
 		}
 	}

@@ -1491,6 +1491,24 @@ export async function stopTurn(turnId: string, cause: StopCause = "you"): Promis
   }
 }
 
+/** How long a word that Ask Crewlet is open lasts the engine: it makes ready for twice that. */
+const OPENED_LASTS_MS = 5 * 60_000;
+
+/** When it was last said, null before the first. */
+let openedSaid: number | null = null;
+
+/**
+ * SAY THAT A QUESTION IS ON ITS WAY, as the conversation is shown and as one is typed: what an
+ * answer needs and takes the engine seconds to make (its box in a cluster) is begun meanwhile.
+ * Nothing waits for this, and where it is lost the question waits those seconds instead.
+ */
+export function sayOpened(): void {
+  const now = Date.now();
+  if (openedSaid !== null && Math.abs(now - openedSaid) < OPENED_LASTS_MS) return;
+  openedSaid = now;
+  call("POST /assistant/opened", versioned).catch(() => undefined);
+}
+
 /** Leave the conversation for the home; it stays in Conversations. */
 export function newConversation(): void {
   parkPending();
@@ -1982,6 +2000,7 @@ export function resetSessionForTest(): void {
   channel = null;
   movedElsewhere = 0;
   creating = null;
+  openedSaid = null;
   restores.clear();
   for (const given of givenBack.values()) given.off();
   givenBack.clear();

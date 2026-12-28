@@ -92,6 +92,13 @@ func (p Paths) HermesPluginConfig() string { return p.WorkDir() + "/hermes-plugi
 // window.
 func (p Paths) HermesRecord() string { return p.WorkDir() + "/hermes-requests.jsonl" }
 
+// HermesWaits is the file the run's plugin writes a line to as Hermes begins to wait for
+// an address on the way to a model, and one as it goes on ([hermesWaits]).
+func (p Paths) HermesWaits() string { return p.WorkDir() + "/hermes-waits.jsonl" }
+
+// HermesWaitsAdded is how many lines of [Paths.HermesWaits] are in the stream.
+func (p Paths) HermesWaitsAdded() string { return p.HermesWaits() + ".added" }
+
 // HermesOpenRequests is the file the run's plugin holds [unansweredMark] in while
 // a model request of the run's has no answer, [noneSentMark] until its first turn or
 // request, and nothing otherwise.

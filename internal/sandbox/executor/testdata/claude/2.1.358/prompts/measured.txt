@@ -1,0 +1,30 @@
+Claude Code 2.1.358 under -p --permission-mode bypassPermissions --permission-prompt-tool naming a tool of
+its MCP server, against a stand-in model that called what each case names, with `Bash(echo asked-rule*)`,
+`mcp__crewlet` or a skill under `permissions.ask` in its user settings.
+
+  handed.jsonl   what the tool was called with, a prompt a line, the plan's path replaced
+
+Handed over: a command under an ask rule, in the run and again in the run that resumed it; a plan; `rm -rf ~`,
+under no rule; a call of the server's own tool under one; a skill under one; a question of its own. A command
+of a subagent, waited for or in the background, arrives as the main agent's does, with nothing saying so, and
+several prompts of one step arrive at once. Entering plan mode is not handed over, nor is a hook's own call of
+the server's tools, which no ask rule on the server holds either.
+
+  answered {"behavior":"deny","message":…}   the message whole is the step's own result, the run goes on, ends
+                                             "success" and exits 0
+  the same with "interrupt":true             the message is dropped, the run ends "error_during_execution" and
+                                             exits 1
+  answered {"behavior":"allow","updatedInput":…}   the step is taken
+
+Resumed with --resume after a refused plan, the session is out of plan mode and says so, and carries a plan out
+with its file gone; ExitPlanMode then answers "You are not in plan mode".
+
+The model is never offered the tool itself. It is offered AskUserQuestion, EnterPlanMode and ExitPlanMode with
+the flag alone, the last two behind ToolSearch, and still finds them with AskUserQuestion disallowed.
+
+A server that connects and lists no such tool ends the run at its first step of any tool: exit 1, "MCP tool …
+(passed via --permission-prompt-tool) not found". One that is slow, late, failing or absent leaves the run as
+it is without the flag.
+
+2.1.163, 2.1.207, 2.1.250 and 2.1.310 hand over and resume alike. 2.1.163 refuses an allow with no
+`updatedInput`, and before 2.1.310 plan mode is offered outright.

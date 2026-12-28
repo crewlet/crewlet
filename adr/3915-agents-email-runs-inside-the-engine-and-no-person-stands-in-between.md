@@ -11,8 +11,13 @@
   - `internal/config.TestNoAgentIsCalledWhatAMailDomainMeansOtherwise`
   - `internal/config.TestACheckOfEmailRunsOnWhatAHelperCanRunOn`
   - `internal/config.TestTheSecondCheckSharesNoEntryWithTheFirst`
+  - `internal/email/door.TestEveryRuleRefuses`
+  - `internal/email/door.TestNoErrorLeadsToAccepted`
   - `internal/email/mailcheck.TestNoErrorIsAYes`
   - `internal/email/mailcheck.TestNoErrorLetsAnEmailLeave`
+  - `internal/email/mailout.TestNoSecretWeHoldLeaves`
+  - `internal/email/mailout.TestALinkFromNoSourceIsAFault`
+  - `internal/email/mailout.TestTheLastBytesWaitForAhead`
   - `internal/config.TestOnlyATestRunsEmail`
   - `internal/engine.TestWhatIsNotReadYetIsANo`
   - `internal/engine.TestTheStopWinsUntilItIsLifted`

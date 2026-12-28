@@ -106,7 +106,7 @@ func (c *Client) HookDeliveries(ctx context.Context, hook HookRef, since time.Ti
 }
 
 // RedeliverHook asks GitHub to send the hook's attempt again.
-func (c *Client) RedeliverHook(ctx context.Context, hook HookRef, deliveryID int64) error {
+func (c *Client) RedeliverHook(ctx context.Context, hook HookRef, deliveryID string) error {
 	return c.do(ctx, http.MethodPost, attemptsPath(hook.path(), deliveryID), nil, nil, nil)
 }
 
@@ -135,7 +135,7 @@ func (c *AppClient) HookDeliveries(ctx context.Context, since time.Time) ([]Deli
 }
 
 // RedeliverHook asks GitHub to send the app hook's attempt again.
-func (c *AppClient) RedeliverHook(ctx context.Context, deliveryID int64) error {
+func (c *AppClient) RedeliverHook(ctx context.Context, deliveryID string) error {
 	return c.call(ctx, http.MethodPost, attemptsPath("/app/hook", deliveryID), nil, nil)
 }
 
@@ -147,8 +147,8 @@ func SeatHookTarget(base, handle string) string {
 	return ""
 }
 
-func attemptsPath(hook string, deliveryID int64) string {
-	return hook + "/deliveries/" + strconv.FormatInt(deliveryID, 10) + "/attempts"
+func attemptsPath(hook, deliveryID string) string {
+	return hook + "/deliveries/" + url.PathEscape(deliveryID) + "/attempts"
 }
 
 // walkDeliveries reads a listing newest first through its Link cursor, down

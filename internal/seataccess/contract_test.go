@@ -297,7 +297,7 @@ func TestTwoNodesShareTheLedger(t *testing.T) {
 // EVERY GROWTH SEAT READS AND WRITES THROUGH ITS PRODUCT'S ONE PATH: each
 // growth seat key the document declares is a lane, and its block round-trips
 // through DesiredOf and SetDesired exactly as config's growth seat access
-// reads it, App Store Connect's team_resources left as it was.
+// reads it.
 //
 // Mutation: break a growth block's SeatAccess or SetSeatAccess (drop its
 // scope), or leave a growth key out of Lanes, and the sweep names the lane; a
@@ -316,8 +316,7 @@ func TestEveryGrowthSeatRoundTripsThroughItsOnePath(t *testing.T) {
 			continue
 		}
 		want := seataccess.Desired{Enabled: true, Level: "operate", Scope: []string{"123", "456"}}
-		role := &config.Role{Handle: "growth", Integrations: config.RoleIntegrations{
-			AppStoreConnect: &config.RoleAppStoreConnect{TeamResources: true}}}
+		role := &config.Role{Handle: "growth"}
 		if err := seataccess.SetDesired(role, lane, want); err != nil {
 			t.Fatalf("%s: SetDesired: %v", lane, err)
 		}
@@ -327,11 +326,8 @@ func TestEveryGrowthSeatRoundTripsThroughItsOnePath(t *testing.T) {
 			generic.Level != got.Level || !config.SeatAccessOn(generic.On) {
 			t.Errorf("%s: read back %+v (present %v), config reads %+v, want %+v", lane, got, present, generic, want)
 		}
-		if !role.Integrations.AppStoreConnect.TeamResources {
-			t.Errorf("%s: writing the seat lost App Store Connect's team_resources", lane)
-		}
 	}
 	if growthLanes < 2 {
-		t.Errorf("the sweep found %d growth seats, want App Store Connect's and Google Analytics' at least", growthLanes)
+		t.Errorf("the sweep found %d growth seats, want Apple Ads' and Google Analytics' at least", growthLanes)
 	}
 }

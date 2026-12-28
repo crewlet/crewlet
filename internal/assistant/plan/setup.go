@@ -513,7 +513,7 @@ func BrowserOf(vendors outside.Set, page *wire.OpenOutsideCard, upload string) *
 }
 
 // uploadOf is the field g makes the value of where that field takes a file
-// the person hands over (App Store Connect's .p8 key): the step the file a
+// the person hands over (a vendor's .p8 key): the step the file a
 // browser download brings goes to. "" for none.
 func uploadOf(g setup.Step, reqs map[string]setup.Requirement) string {
 	r, ok := reqs[g.Yields]

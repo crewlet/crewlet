@@ -100,7 +100,6 @@ var seatListAbsence = map[string]absence{
 	// empty one reaches nothing. The COMPANY's list of the same name is the one
 	// whose absence is everything, and no lead writes it.
 	"meta_ads.ad_accounts":        reachesNothing,
-	"app_store_connect.apps":      reachesNothing,
 	"apple_ads.ad_accounts":       reachesNothing,
 	"google_analytics.properties": reachesNothing,
 	"admob.accounts":              reachesNothing,

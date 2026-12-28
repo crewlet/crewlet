@@ -25,6 +25,7 @@ const racedKey = "iam/test-company-key"
 // its own value back before the first lands.
 type racingFleet struct {
 	sharedFleet
+	raced string // the key's name
 
 	mu     sync.Mutex
 	writes int
@@ -33,7 +34,7 @@ type racingFleet struct {
 }
 
 func newRacingFleet() *racingFleet {
-	return &racingFleet{sharedFleet: coordmem.NewFleet(), second: make(chan struct{})}
+	return &racingFleet{sharedFleet: coordmem.NewFleet(), raced: racedKey, second: make(chan struct{})}
 }
 
 func (f *racingFleet) PutSecret(ctx context.Context, rec coord.SecretRecord) error {
@@ -54,7 +55,7 @@ func (f *racingFleet) CreateSecret(ctx context.Context, rec coord.SecretRecord) 
 func (f *racingFleet) race(ctx context.Context, name string, write func() (bool, error)) (
 	bool, error) {
 
-	if name != racedKey {
+	if name != f.raced {
 		return write()
 	}
 	f.mu.Lock()
@@ -105,7 +106,7 @@ func mintConcurrently(t *testing.T, nodes []*Engine, fleet coord.Fleet) ([]strin
 	var wg sync.WaitGroup
 	for i, node := range nodes {
 		wg.Go(func() {
-			got[i], errs[i] = node.companyKey(ctx, racedKey, noEstate)
+			got[i], errs[i] = node.companyKey(ctx, racedKey, randomKey, noEstate)
 		})
 	}
 	wg.Wait()

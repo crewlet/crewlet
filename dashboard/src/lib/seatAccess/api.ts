@@ -150,7 +150,7 @@ export interface IdentityRequest {
   value?: string;
   file_name?: string;
   id?: string;
-  /** The optional value the guide asks for beside a file (Apple's vendor number). */
+  /** The optional value the guide asks for beside a file (a report's vendor number). */
   detail?: string;
 }
 

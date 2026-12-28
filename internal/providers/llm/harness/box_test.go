@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -223,6 +224,9 @@ func TestARunInABoxIsTheEntrysOwn(t *testing.T) {
 	if !slices.Equal(needs.Dirs, []string{filepath.Dir(home), "/work"}) || !slices.Equal(job.Dirs, []string{filepath.Join(home, "cache")}) {
 		t.Errorf("the box was made with %v and in it %v", needs.Dirs, job.Dirs)
 	}
+	if ahead, err := p.BoxNeeds("/work"); err != nil || !reflect.DeepEqual(ahead, needs) {
+		t.Errorf("before the run its box was to have %v, %v, and the run asked for %v", ahead, err, needs)
+	}
 	if env["HOME"] != filepath.Join(home, "home") || env["CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"] != "1" {
 		t.Errorf("its home is %q, and its background tasks are %q", env["HOME"], env["CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"])
 	}
@@ -358,8 +362,9 @@ func TestABoxThatWentIsSaid(t *testing.T) {
 	files.kept, files.lost = []byte("not opened by a case"), nil
 	outcome, failed = nil, errors.New("the box did not ask for its run")
 	_, err = b.Complete(t.Context(), phase(newTestHost(t)))
-	if none, ok := errors.AsType[*NoBoxError](err); !ok || !errors.Is(none.Cause, failed) || llm.KindOf(err) != llm.KindFatal {
-		t.Errorf("a box that never came to its run is said as %v, want a run that never was", err)
+	if none, ok := errors.AsType[*NoBoxError](err); !ok || none.Cause.Error() != failed.Error() || !errors.Is(none.Cause, failed) ||
+		llm.KindOf(err) != llm.KindFatal {
+		t.Errorf("a box that never came to its run is said as %v, want a run that never was, for %q alone", err, failed)
 	}
 	if held := b.KnownUnready(); held != nil {
 		t.Errorf("the entry is held back for it: %v", held)
@@ -481,6 +486,44 @@ func TestABoxReachesItsModelAlone(t *testing.T) {
 		if named := strings.Join(got.Addresses, " "); one.address != "" && !strings.Contains(named, one.address) {
 			t.Errorf("%s: it reaches %q, want %s", what, named, one.address)
 		}
+	}
+}
+
+// WHERE AN ENTRY'S CALLS GO IS KNOWN BEFORE IT HAS A RUN, for whoever makes a box ahead, in
+// which none of it may answer: its model's service, what it names, and the proxies on their
+// way, its own and this machine's. A name that stands for many is no address.
+//
+// Mutation: leave a proxy out, and a box that has the whole internet through it is closed.
+func TestWhereABoxsCallsGoIsKnown(t *testing.T) {
+	for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"} {
+		t.Setenv(name, "")
+		t.Setenv(strings.ToLower(name), "")
+	}
+	apart := func(env map[string]string) []string {
+		t.Helper()
+		p, err := New(Config{Key: "seat-llm", Harness: "claude-code", StateDir: t.TempDir(), Timeout: time.Minute, Env: env})
+		if err != nil {
+			t.Fatal(err)
+		}
+		needs, err := p.BoxNeeds("/work")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return needs.Apart
+	}
+	gateway := map[string]string{"ANTHROPIC_BASE_URL": "http://gateway.internal:8080/v1"}
+	if got, want := apart(gateway), []string{"api.anthropic.com:443", "gateway.internal:8080", "platform.claude.com:443"}; !slices.Equal(got, want) {
+		t.Errorf("its calls go to %q, want %q", got, want)
+	}
+	aws := map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1", "AWS_REGION": "eu-central-1", "AWS_ACCESS_KEY_ID": "AKIAIOSFODNN7EXAMPLE"}
+	if got, want := apart(aws), []string{"sts.amazonaws.com:443"}; !slices.Equal(got, want) {
+		t.Errorf("Bedrock's calls go to %q, want %q", got, want)
+	}
+	t.Setenv("HTTPS_PROXY", "http://crew:hunter2@proxy.internal:3128")
+	gateway["HTTP_PROXY"] = "http://nearer.internal"
+	if got, want := apart(gateway), []string{"api.anthropic.com:443", "gateway.internal:8080", "nearer.internal:80",
+		"platform.claude.com:443", "proxy.internal:3128"}; !slices.Equal(got, want) {
+		t.Errorf("behind two proxies its calls go to %q, want %q", got, want)
 	}
 }
 

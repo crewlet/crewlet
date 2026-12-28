@@ -116,10 +116,6 @@ const (
 	// through the engine's own tools and ingests nothing.
 	KindMetaAds Kind = "meta_ads"
 
-	// KindAppStoreConnect reaches the company's App Store Connect teams for
-	// the agents through the engine's own tools and ingests nothing.
-	KindAppStoreConnect Kind = "app_store_connect"
-
 	// KindAppleAds reaches the company's Apple Ads organizations for the
 	// agents through the engine's own tools and ingests nothing.
 	KindAppleAds Kind = "apple_ads"
@@ -167,7 +163,7 @@ const (
 var Kinds = []Kind{
 	KindSlack, KindJira, KindConfluence,
 	KindGitHub, KindGitLab,
-	KindAWS, KindGoogleCloud, KindSSH, KindMetaAds, KindAppStoreConnect, KindAppleAds, KindAtlassian,
+	KindAWS, KindGoogleCloud, KindSSH, KindMetaAds, KindAppleAds, KindAtlassian,
 	KindGoogleAnalytics, KindAdMob, KindAdSense, KindGoogleAds, KindSearchConsole, KindGooglePlay,
 }
 
@@ -188,7 +184,7 @@ var ConvergeOrder = []Kind{
 	KindAtlassian, KindJira, KindConfluence,
 	KindSlack,
 	KindGitHub, KindGitLab,
-	KindAWS, KindGoogleCloud, KindSSH, KindMetaAds, KindAppStoreConnect, KindAppleAds, KindAdMob, KindAdSense,
+	KindAWS, KindGoogleCloud, KindSSH, KindMetaAds, KindAppleAds, KindAdMob, KindAdSense,
 	// THE GOOGLE GROWTH PRODUCTS AFTER GOOGLE CLOUD, whose company pass makes
 	// the growth identities they sign in as (internal/googleauth).
 	KindGoogleAnalytics, KindGoogleAds, KindSearchConsole, KindGooglePlay,
@@ -270,6 +266,6 @@ func (k Kind) Ingress() Ingress {
 func (k Kind) Ingests() bool {
 	return k != KindAtlassian &&
 		k != KindAWS && k != KindGoogleCloud && k != KindSSH && k != KindMetaAds &&
-		k != KindAppStoreConnect && k != KindAppleAds && k != KindGoogleAnalytics && k != KindAdMob &&
+		k != KindAppleAds && k != KindGoogleAnalytics && k != KindAdMob &&
 		k != KindAdSense && k != KindGoogleAds && k != KindSearchConsole && k != KindGooglePlay
 }

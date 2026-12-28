@@ -68,7 +68,7 @@ type WebhookAnswer struct {
 // webhookKinds are the kinds of finding this answer may name.
 var webhookKinds = []integration.FindingKind{
 	integration.FindingIngressBlocked, integration.FindingIngressPending, integration.FindingApprovalRequired,
-	integration.FindingRegistrationOrphaned, integration.FindingCoveragePartial,
+	integration.FindingRegistrationOrphaned, integration.FindingCoveragePartial, integration.FindingDeliveriesMissed,
 }
 
 // KeepWebhook has the program see to it that the vendor sends its events to address.
@@ -82,7 +82,7 @@ func (a *Asker) KeepWebhook(ctx context.Context, address string, keep Keeper) (*
 	if err != nil || keep == nil {
 		return answer, err
 	}
-	return answer, a.seal(ctx, keep, answer.Keep)
+	return answer, a.seal(ctx, keep, "", answer.Keep)
 }
 
 // RemoveWebhook has the program take it away again. Only a refusal says anything in
@@ -146,7 +146,7 @@ func (a *Asker) fingerprint(ctx context.Context) (string, error) {
 }
 
 func (w *WebhookAnswer) judge(d *module.Definition) error {
-	if err := judgeKept(d, w.Keep); err != nil {
+	if err := judgeKept(d, module.AddressCompany, w.Keep); err != nil {
 		return err
 	}
 	if w.Refused != nil {

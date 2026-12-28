@@ -240,6 +240,7 @@ func Run(t *testing.T, newRuns func(t *testing.T) (node func() coord.SandboxRuns
 	}
 	cases = append(cases, noteCases...)
 	cases = append(cases, askCases...)
+	cases = append(cases, promptCases...)
 	cases = append(cases, runHoldCases...)
 	cases = append(cases, heldCases...)
 	cases = append(cases, delegatedCases...)

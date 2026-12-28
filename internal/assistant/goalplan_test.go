@@ -378,12 +378,12 @@ func TestACrewletStepOpensTheAgentItNames(t *testing.T) {
 	}
 	steps := func(handle string) []any {
 		return []any{
-			map[string]any{"id": "identity", "title": "Set up its App Store Connect identity",
-				"kind": "crewlet", "text": "Make its key at Apple and hand it in on its sheet.",
-				"open": map[string]any{"screen": "integration-agent-action", "kind": "app_store_connect",
+			map[string]any{"id": "identity", "title": "Set up its Meta Ads Manager identity",
+				"kind": "crewlet", "text": "Make its key at Meta and hand it in on its sheet.",
+				"open": map[string]any{"screen": "integration-agent-action", "kind": "meta_ads",
 					"handle": handle, "action": "identity"}},
 			map[string]any{"id": "row", "title": "See it on the Agents tab", "kind": "crewlet",
-				"open": map[string]any{"screen": "integration-agent", "kind": "app_store_connect",
+				"open": map[string]any{"screen": "integration-agent", "kind": "meta_ads",
 					"handle": handle}},
 		}
 	}
@@ -393,9 +393,9 @@ func TestACrewletStepOpensTheAgentItNames(t *testing.T) {
 			Person: &person,
 			Rounds: []evals.Round{
 				evals.Call("c1", catalog.StartPlanTool, map[string]any{
-					"title": "Give Site Reliability Engineer its App Store Connect key", "steps": steps(handle)}),
+					"title": "Give Site Reliability Engineer its Meta Ads Manager key", "steps": steps(handle)}),
 				evals.Say("Its identity is next.")}})
-		accepted, err := f.Ask("plan", "Give Site Reliability Engineer its App Store Connect key", nil)
+		accepted, err := f.Ask("plan", "Give Site Reliability Engineer its Meta Ads Manager key", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -413,11 +413,11 @@ func TestACrewletStepOpensTheAgentItNames(t *testing.T) {
 		t.Fatalf("no plan was drawn: %s", said)
 	}
 	for id, want := range map[string]wire.Link{
-		"identity": {Label: "Site Reliability Engineer's App Store Connect identity",
+		"identity": {Label: "Site Reliability Engineer's Meta Ads Manager identity",
 			Screen: "integration-agent-action",
-			Href:   "#/company/integrations/app_store_connect?do=identity&seat=sre&tab=agents"},
-		"row": {Label: "Site Reliability Engineer on App Store Connect", Screen: "integration-agent",
-			Href: "#/company/integrations/app_store_connect?seat=sre&tab=agents"},
+			Href:   "#/company/integrations/meta_ads?do=identity&seat=sre&tab=agents"},
+		"row": {Label: "Site Reliability Engineer on Meta Ads Manager", Screen: "integration-agent",
+			Href: "#/company/integrations/meta_ads?seat=sre&tab=agents"},
 	} {
 		if got := stepOf(*card, id).Open; got == nil || *got != want {
 			t.Errorf("step %s opens %+v, want %+v", id, got, want)
@@ -450,20 +450,20 @@ func TestAPlansCheckIsRecordedInWordsNotItsPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	handler := func(r exec.Request) exec.Response {
-		if r.Method+" "+r.Path == "GET /setup/integrations/app_store_connect/access/seats/ada/app_store_connect" {
+		if r.Method+" "+r.Path == "GET /setup/integrations/meta_ads/access/seats/ada/meta_ads" {
 			return evals.JSON(map[string]any{"status": "refused"})
 		}
 		return assistanttest.Routes(nil)(r)
 	}
 	unrefused := map[string]any{"kind": "engine_read", "route": catalog.AccessSeatRoute,
-		"path":  map[string]any{"kind": "app_store_connect", "handle": "ada", "lane": "app_store_connect"},
+		"path":  map[string]any{"kind": "meta_ads", "handle": "ada", "lane": "meta_ads"},
 		"field": "/status", "cond": map[string]any{"op": "not_equals", "value": "refused"}}
 	f := assistanttest.NewRig(t, evals.RigOptions{Catalogue: api, Handler: handler, Person: &admin,
 		Rounds: []evals.Round{evals.Call("c1", catalog.StartPlanTool, map[string]any{
-			"title": "Fix ada's App Store Connect key", "steps": []any{
+			"title": "Fix ada's Meta Ads Manager key", "steps": []any{
 				map[string]any{"id": "row", "title": "The row is no longer refused", "kind": "check",
 					"check": unrefused}}}), evals.Say("Planned.")}})
-	accepted, err := f.Ask("plan", "Fix my App Store Connect key", nil)
+	accepted, err := f.Ask("plan", "Fix my Meta Ads Manager key", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -485,7 +485,7 @@ func TestAPlansCheckIsRecordedInWordsNotItsPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const want = "ada's App Store Connect row is Refused."
+	const want = "ada's Meta Ads Manager row is Refused."
 	if s := stepOf(got, "row"); s.Check == nil || s.Check.Said != want {
 		t.Errorf("the step's check reads %+v, want %q", s.Check, want)
 	}
