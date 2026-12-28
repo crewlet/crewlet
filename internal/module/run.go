@@ -74,6 +74,13 @@ func (d *Definition) Runs() []*Setting {
 	return out
 }
 
+// RunsFrom reports a setting of the company's that a text to run is written from. A form has
+// it beside the text even where it is optional: folded away, the text would be run without.
+func (d *Definition) RunsFrom(s *Setting) bool {
+	of, _ := d.Find(companyHalf.String() + "." + s.Name)
+	return of == s && slices.ContainsFunc(d.Runs(), func(o *Setting) bool { return slices.Contains(o.Run.From, s.Name) })
+}
+
 // settleRuns holds what a text is written from to the definition, and takes the key out of
 // it: each text carries one key, and each key is in one text.
 func (r *reader) settleRuns(d *Definition, company map[string]*held) {

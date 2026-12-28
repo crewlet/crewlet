@@ -58,7 +58,7 @@ func (c *Connection) Requirements(agent string, read Lookup) []setup.Requirement
 		}
 		r := setup.Requirement{
 			Field: s.Name, Label: s.Label, Kind: kinds[s.Kind], ConfigPath: c.path("settings", s.Name),
-			Connect: !s.Optional || s.None != "", Required: !s.Optional && s.Default == "" && s.Kind != module.SettingToggle,
+			Connect: !s.Optional || s.None != "" || c.Module.RunsFrom(s), Required: !s.Optional && s.Default == "" && s.Kind != module.SettingToggle,
 			Default: s.Default, Example: s.Example, Hint: wording(s.Hint), More: wording(s.More),
 			Judge: func(value string) string { return c.judge(party, s, value) },
 		}
