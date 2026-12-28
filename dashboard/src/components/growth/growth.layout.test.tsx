@@ -171,6 +171,7 @@ function asked(): GrowthCard {
         address: `https://desk.example.com/v1/tickets/T-12/refunds?expand=${"a".repeat(300)}`,
         as: "company",
         own: false,
+        where: { project: LONG_ID },
         header: { "Content-Type": "application/json", "Idempotency-Key": "9".repeat(120) },
         body: JSON.stringify({ note, lines }),
       },
@@ -244,20 +245,20 @@ const card = (data: GrowthCard) => (
   />
 );
 
-/** An App Store Connect team, two apps read by name with an agent's key, and the roles reference. */
-const ASC_ROW = {
-  key: "app_store_connect",
+/** A product's connection with two accounts, and the roles reference. */
+const PRODUCT_ROW = {
+  key: "google_ads",
   configured: true,
   connections: [
     {
       id: "main",
       name: "",
-      identity: "57246542-96fe-1a63-e053-0824d011072a",
+      identity: "crewlet-reader@identity.example.com",
       state: "",
       roles_held: [],
       accounts: [
-        { product: "app_store_connect", account: "6763222842", account_name: "Field Notes" },
-        { product: "app_store_connect", account: "1234567890", account_name: "Trail Maps" },
+        { product: "google_ads", account: "6763222842", account_name: "Field Notes" },
+        { product: "google_ads", account: "1234567890", account_name: "Trail Maps" },
       ],
       open: true,
     },
@@ -276,7 +277,7 @@ describe.each(["light", "dark"] as const)("on a %s document", (theme) => {
     await mount(
       1440,
       theme,
-      <GrowthProductSection kind="app_store_connect" product="App Store Connect" row={ASC_ROW} />,
+      <GrowthProductSection kind="google_ads" product="Google Ads" row={PRODUCT_ROW} />,
     );
     const sections = [...host!.querySelectorAll<HTMLElement>(".crewlet-section")];
     expect(sections.length).toBeGreaterThanOrEqual(3);
@@ -351,7 +352,6 @@ describe.each(["light", "dark"] as const)("on a %s document", (theme) => {
         width,
         theme,
         <GrowthConnections
-          kind="search_console"
           product="Search Console"
           roles={[]}
           connections={[

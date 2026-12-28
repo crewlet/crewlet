@@ -21,7 +21,6 @@ type LinkHostKind string
 // and an app that a module connects, whose row says it ([LinkHost.App]).
 const (
 	LinkHostGitHub     LinkHostKind = "github"
-	LinkHostGitLab     LinkHostKind = "gitlab"
 	LinkHostJira       LinkHostKind = "jira"
 	LinkHostConfluence LinkHostKind = "confluence"
 	LinkHostModule     LinkHostKind = "module"
@@ -30,7 +29,7 @@ const (
 // LinkHostKinds is every kind this answer sends, the closed set the
 // dashboard's `LinkHostKind` declares.
 var LinkHostKinds = []LinkHostKind{
-	LinkHostGitHub, LinkHostGitLab, LinkHostJira, LinkHostConfluence, LinkHostModule,
+	LinkHostGitHub, LinkHostJira, LinkHostConfluence, LinkHostModule,
 }
 
 // Valid reports whether k is one of the kinds this answer sends.
@@ -41,9 +40,9 @@ func (k LinkHostKind) Valid() bool { return slices.Contains(LinkHostKinds, k) }
 type LinkHost struct {
 	Kind LinkHostKind `json:"kind"`
 	URL  string       `json:"url"`
-	// Owners are a code host's organizations (GitHub) or top-level groups
-	// (GitLab, and any a module connects), in small letters, sorted, each once.
-	// Absent on every other kind. See [config.CodeOwners].
+	// Owners are a code host's organizations (GitHub) or top-level groups (any
+	// that a module connects), in small letters, sorted, each once. Absent on
+	// every other kind. See [config.CodeOwners].
 	Owners []string `json:"owners,omitempty"`
 	// App is a module's app, on that kind alone.
 	App *LinkApp `json:"app,omitempty"`
@@ -97,13 +96,6 @@ func (s Sources) linkHosts(ctx context.Context, _ Params) (any, error) {
 	in := company.Integrations
 	if web, owners, ok := githubHost(company, lookup, expand); ok {
 		add(LinkHostGitHub, web, owners)
-	}
-	if in.GitLab != nil {
-		var groups, projects []string
-		if p := in.GitLab.Provisioning; p != nil {
-			groups, projects = []string{p.Group}, p.Projects
-		}
-		add(LinkHostGitLab, expand(in.GitLab.URL), config.CodeOwners(groups, projects, expand))
 	}
 	// THE SHAREABLE BASE, never the REST one: a cloud id's API gateway is
 	// not a place a browser goes, and a cloud id with no site URL has no

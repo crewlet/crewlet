@@ -16,7 +16,6 @@ import (
 func TestEverySurfaceDeclaresWhoOwnsItsAddress(t *testing.T) {
 	want := map[integration.Kind]integration.Ingress{
 		integration.KindGitHub:          integration.IngressEngine,
-		integration.KindGitLab:          integration.IngressEngine,
 		integration.KindJira:            integration.IngressEngine,
 		integration.KindConfluence:      integration.IngressEngine,
 		integration.KindSlack:           integration.IngressOperator,
@@ -25,7 +24,6 @@ func TestEverySurfaceDeclaresWhoOwnsItsAddress(t *testing.T) {
 		integration.KindGoogleCloud:     integration.IngressNone,
 		integration.KindSSH:             integration.IngressNone,
 		integration.KindMetaAds:         integration.IngressNone,
-		integration.KindAppStoreConnect: integration.IngressNone,
 		integration.KindAppleAds:        integration.IngressNone,
 		integration.KindGoogleAnalytics: integration.IngressNone,
 		integration.KindAdMob:           integration.IngressNone,

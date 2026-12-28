@@ -518,7 +518,7 @@ func (a RecordedAnswer) answerer() answerer {
 		return answerer{}
 	}
 	return answerer{by: given.AnsweredBy, kind: given.AnsweredByKind, operatorID: given.OperatorID,
-		choice: given.Choice, delegatedRule: given.DelegatedRule}
+		choice: given.Choice, answers: chosenAlone(given.Answers), delegatedRule: given.DelegatedRule}
 }
 
 // declinedCopyNamespace derives the ids of the copies a declined answer hands
@@ -957,6 +957,7 @@ func (c *Coordinator) record(ctx context.Context, run PendingRun, words AnswerWo
 	if err != nil {
 		return PendingRun{}, false, err
 	}
+	answer.Leave = leaveOf(run, words)
 	// OUT OF THE QUESTION SET, once, as the record's answer is taken: nobody is
 	// waited on, and the screening offers this seat's mail to no question that
 	// already has its answer. Recorded before the write, so a recount meanwhile

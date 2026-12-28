@@ -153,7 +153,7 @@ var objectBodies = map[string]map[string]any{
 		"token_budget": map[string]any{"day": float64(1500000)},
 		catalog.SummaryKey: "Raise QA Engineer's daily token budget from 1,000,000 tokens " +
 			"to 1,500,000 tokens"},
-	"set_seat_access": {"seats": map[string]any{"qa": map[string]any{"gitlab": map[string]any{
+	"set_seat_access": {"seats": map[string]any{"qa": map[string]any{"hub": map[string]any{
 		"enabled": true, "level": "20"}}}},
 	"do_setup_step": {"values": map[string]any{"enabled": "true"}, "summary": "Turn Google Play on",
 		"if_match": "rev-4"},
@@ -562,6 +562,58 @@ func TestARunsAnswerIsPreviewedAgainstItsQuestion(t *testing.T) {
 		if _, err := tool.Preview(t.Context(), read, wednesday, args); !errors.Is(err, catalog.ErrInvalidArguments) {
 			t.Errorf("%s previewed (%v), want it refused", name, err)
 		}
+	}
+}
+
+// AN ANSWER TO SEVERAL QUESTIONS IS APPROVED QUESTION BY QUESTION: each is shown whole over
+// what answers it, by its options' labels and the person's words, and one left out says so.
+// What a question does not take is refused before anybody approves it.
+//
+// Mutation: show the answers with no question over them, an option by its id, or leave out
+// the question not answered, and this is red.
+func TestSeveralAnswersArePreviewedBesideTheirQuestions(t *testing.T) {
+	t.Parallel()
+	world := assistanttest.World()
+	run := map[string]any{"turn_id": assistanttest.RecordID, "status": "awaiting_input", "launch_id": "launch-1",
+		"agent_handle": "dev", "question": "3 questions: Database, Checks, Name",
+		"questions": []any{
+			map[string]any{"id": "1", "header": "Database", "question": "Which database?", "options": []any{
+				map[string]any{"id": "1", "label": "Postgres"}, map[string]any{"id": "2", "label": "SQLite"}}},
+			map[string]any{"id": "2", "question": "Which checks?", "multiple": true, "options": []any{
+				map[string]any{"id": "1", "label": "Lint"}, map[string]any{"id": "2", "label": "Tests"}}},
+			map[string]any{"id": "3", "question": "Which name?", "options": []any{
+				map[string]any{"id": "1", "label": "api"}, map[string]any{"id": "2", "label": "server"}}}}}
+	world["/executors"] = map[string]any{"runs": []any{run}}
+	tool, _ := catalog.Lookup("answer_executor")
+	preview := func(answers ...any) (map[string]string, error) {
+		p, err := tool.Preview(t.Context(), reader(world), wednesday, map[string]any{
+			"turn_id": assistanttest.RecordID, "launch_id": "launch-1", "answers": answers})
+		rows := map[string]string{}
+		for _, c := range p.Changes {
+			rows[c.Field] = c.To.Text()
+		}
+		return rows, err
+	}
+	rows, err := preview(map[string]any{"question": "2", "options": []any{"1", "2"}, "words": "nightly"},
+		map[string]any{"question": "1", "options": []any{"2"}})
+	if err != nil {
+		t.Fatalf("an answer its questions take: %v", err)
+	}
+	for field, want := range map[string]string{"question_1": "Which database?", "answer_1": "SQLite",
+		"question_2": "Which checks?", "answer_2": "Lint, Tests: nightly",
+		"question_3": "Which name?", "answer_3": "Not answered"} {
+		if rows[field] != want {
+			t.Errorf("the card's %s reads %q, want %q", field, rows[field], want)
+		}
+	}
+	_, err = preview(map[string]any{"question": "1", "options": []any{"9"}})
+	if !errors.Is(err, catalog.ErrInvalidArguments) {
+		t.Errorf("an option not offered was previewed (%v), want it refused", err)
+	}
+	delete(run, "questions")
+	_, err = preview(map[string]any{"question": "1", "options": []any{"1"}})
+	if !errors.Is(err, catalog.ErrInvalidArguments) || !strings.Contains(err.Error(), "one question alone") {
+		t.Errorf("answers to one question were previewed (%v), want them refused", err)
 	}
 }
 

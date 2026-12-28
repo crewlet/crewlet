@@ -513,7 +513,7 @@ func BrowserOf(vendors outside.Set, page *wire.OpenOutsideCard, upload string) *
 }
 
 // uploadOf is the field g makes the value of where that field takes a file
-// the person hands over (App Store Connect's .p8 key): the step the file a
+// the person hands over (a vendor's .p8 key): the step the file a
 // browser download brings goes to. "" for none.
 func uploadOf(g setup.Step, reqs map[string]setup.Requirement) string {
 	r, ok := reqs[g.Yields]
@@ -736,12 +736,9 @@ func Current(plan wire.PlanCard) (wire.PlanStep, bool) {
 }
 
 // Asked is what a question says about where the person works the plan from:
-// the desktop app, whose browser can work its outside steps, and where the
-// files its browser steps downloaded are now, by the step whose page takes
-// each.
+// the desktop app, whose browser can work its outside steps.
 type Asked struct {
 	Desktop bool
-	Held    map[string]wire.HeldFileWhere
 	// Move is the tool that makes the person's own moves on the plan from
 	// the chat where this turn is offered it, "" where it is not (a question
 	// the plan asked, or one outside text reached): what the model is told to
@@ -776,9 +773,8 @@ func Next(plan wire.PlanCard, at Asked) string {
 			"showing no step's button until then.", s.Title, s.Where, quote(wire.PlanLabelAuto),
 			quote(wire.PlanLabelGuide)) + movesSaid(at)
 	}
-	identity := KeyIdentity(plan, s.ID)
 	if browsable && plan.Mode == wire.PlanAuto {
-		if act, ok := running(s, at, identity); ok {
+		if act, ok := running(plan, s, at); ok {
 			return fmt.Sprintf("The plan is running: the person chose %s, so the dashboard "+
 				"works each step in turn by itself. Now on step “%s” (%s): %s.",
 				quote(wire.PlanLabelAuto), s.Title, s.Where, act) + movesSaid(at)
@@ -831,6 +827,8 @@ func Next(plan wire.PlanCard, at Asked) string {
 		act = "press " + quote(wire.PlanLabelPrepare)
 	case s.Kind == wire.PlanWait:
 		act = "nothing: it comes back on its own"
+	case takesFile(plan, s):
+		act = fileSaid(s)
 	case s.Kind == wire.PlanCrewlet && s.Field != "":
 		// A SIGN-IN OR A VALUE AT THE VENDOR IS THE PERSON'S, checked by the plan.
 		act = "finish it on its own page (" + firstNonEmptyText(open, "the setup form") + "), a sign-in " +
@@ -856,14 +854,7 @@ func Next(plan wire.PlanCard, at Asked) string {
 		act = "do it, then press " + quote(wire.PlanLabelDone)
 	}
 	said := fmt.Sprintf("The person is on step “%s” (%s): %s.", s.Title, s.Where, act)
-	said += movesSaid(at)
-	if identity != nil {
-		// A CREDENTIAL IS THE PERSON'S PRESS: asked to do it for them, the
-		// model names that press and why, and still helps with the rest.
-		said += " The step hands over a key, which only the person's own press saves and you " +
-			"never handle: asked to do it for them, name that press and why, and help with the rest."
-	}
-	return said
+	return said + movesSaid(at)
 }
 
 // movesSaid is what the model is told of the person's moves on the plan
@@ -884,17 +875,29 @@ func movesSaid(at Asked) string {
 		"plan or to change how it is worked, call " + at.Move + said
 }
 
-// KeyIdentity is the agent's identity whose key a browser step of plan
-// downloads for step to save, nil where step saves none: a key is a
-// credential, saved only at the person's own press (ADR-0186).
-func KeyIdentity(plan wire.PlanCard, step string) *wire.PlanBrowserIdentity {
-	var identity *wire.PlanBrowserIdentity
-	for _, from := range plan.Steps {
-		if from.Browser != nil && from.Browser.Upload == step && from.Browser.Identity != nil {
-			identity = from.Browser.Identity
-		}
+// takesFile reports whether s is a step in Crewlet whose form takes the file a
+// browser step of plan downloads.
+func takesFile(plan wire.PlanCard, s wire.PlanStep) bool {
+	return s.Kind == wire.PlanCrewlet && s.Open != nil && slices.ContainsFunc(plan.Steps, func(from wire.PlanStep) bool {
+		return from.Browser != nil && from.Browser.Upload == s.ID
+	})
+}
+
+// fileSaid is what the person does on step s, whose form takes a downloaded
+// file ([takesFile]): the file is theirs to save, and their word says it is
+// done only where the plan cannot read it (one key in place of another). The
+// model holds none of it, so asked to save it, it names the press.
+func fileSaid(s wire.PlanStep) string {
+	const never = ". You never see or handle that file: asked to save it for them, name that press " +
+		"and say so in one sentence, and still help with the rest"
+	said := "press “" + wire.PlanLabelOpen + " " + s.Open.Label + "”, check the file the browser step " +
+		"downloaded there, or choose it from their Downloads where the form does not hold it, and save " +
+		"the form"
+	if s.Watch.Valid() || s.CheckSpec != nil || s.Field != "" {
+		return said + "; the plan reads it saved and goes on by itself" + never
 	}
-	return identity
+	return said + ", then press “" + wire.PlanLabelDone + "”: nothing Crewlet reads tells a new key " +
+		"from the one it replaces" + never
 }
 
 // running is what the dashboard does on step s of a plan the person started
@@ -904,7 +907,7 @@ func KeyIdentity(plan wire.PlanCard, step string) *wire.PlanBrowserIdentity {
 // their choice took the plan as they saw it, ADR-0186). False where s is the
 // person's own to do in either mode (a value to paste, a step only their word
 // finishes).
-func running(s wire.PlanStep, at Asked, identity *wire.PlanBrowserIdentity) (string, bool) {
+func running(plan wire.PlanCard, s wire.PlanStep, at Asked) (string, bool) {
 	quote := func(label string) string { return "“" + label + "”" }
 	resume := "; where the step offers " + quote(wire.PlanLabelContinue) + " or " +
 		quote(wire.PlanLabelRetry) + " instead (it was stopped, refused, or the page was opened " +
@@ -913,9 +916,9 @@ func running(s wire.PlanStep, at Asked, identity *wire.PlanBrowserIdentity) (str
 		quote(wire.PlanLabelAuto) + ", so it starts only at their own word"
 	waits := "press " + quote(wire.PlanLabelContinue) + " on it: " + held
 	if at.Move != "" {
-		// THE CHAT MAKES THE PERSON'S RESUME (a key's save aside): the
-		// model is told the move, never a press for it ([movesSaid]), save
-		// on a held step once outside text reached the conversation.
+		// THE CHAT MAKES THE PERSON'S RESUME: the model is told the move, never
+		// a press for it ([movesSaid]), save on a held step once outside text
+		// reached the conversation.
 		resume = "; where it was stopped, refused, or the page was opened again, it waits for the " +
 			"person's word, and asked to go on, you make the resume move with " + at.Move
 		if !at.SamePlan {
@@ -926,9 +929,6 @@ func running(s wire.PlanStep, at Asked, identity *wire.PlanBrowserIdentity) (str
 	switch {
 	case s.AwaitsPress && s.Kind == wire.PlanOutside && s.Browser != nil:
 		return waits + ", and the app then asks them to allow it", true
-	case s.AwaitsPress && identity != nil && at.Held[s.ID] == wire.HeldInApp:
-		return "press " + quote(wire.PlanLabelContinue) + " on it: " + held + ", which saves the key the browser step downloaded as " + identity.Agent +
-			"'s " + identity.LaneName + " identity. You never see or handle the key", true
 	case Refuted(s) && (s.Run.Attempt < wire.PlanRunsByItself || PressedSinceRun(s)):
 		return "its browser run ended done, but Crewlet's check since reads it missing, so the " +
 			"dashboard runs it once more in the person's browser by itself, to find out why: the run " +
@@ -954,31 +954,14 @@ func running(s wire.PlanStep, at Asked, identity *wire.PlanBrowserIdentity) (str
 		return "the dashboard works it in the person's desktop browser by itself, with nothing to " +
 			"press: the app asks them to allow the step and every risky action in it, and they " +
 			"sign in themselves" + resume, true
-	case identity != nil && at.Held[s.ID] == wire.HeldInApp:
-		return "the dashboard saves the key the browser step downloaded as " + identity.Agent +
-			"'s " + identity.LaneName + " identity by itself, asking the person to confirm it is " +
-			"them where Crewlet needs that; nothing to press, and you never see or handle the " +
-			"key: asked to do it for them, say the plan saves it, and still help with the rest " +
-			"of the request" + resume, true
-	case identity != nil && s.Kind == wire.PlanCrewlet:
-		// NO KEY THE APP HOLDS: the running card says it cannot save one and
-		// offers the identity's Open alone, never the person's word for it.
-		offers := "nothing to press"
-		if s.Open != nil {
-			offers = quote(wire.PlanLabelOpen+" "+s.Open.Label) + " alone"
-		}
-		return "the app holds no key from the browser step, so the dashboard cannot save it: the " +
-			"step says so and offers " + offers + ", where the person adds the key on " +
-			identity.Agent + "'s " + identity.LaneName + " identity themselves (choosing it from " +
-			"their Downloads where it went there), and the plan reads the step done once that " +
-			"identity works. You never see or handle the key: asked to do it for them, name that " +
-			"press and say so in one sentence, and still help with the rest of the request", true
 	case s.Watch.Valid() && s.Kind == wire.PlanCheckStep:
 		return "nothing to press: the plan checks it on its own every so often and moves on " +
 			"once it is done", true
 	case s.Kind == wire.PlanOutside && s.Watch.Valid():
 		return "nothing to press yet: " + firstNonEmptyText(s.Text, "the step waits on the vendor") +
 			"; the dashboard reads it again on its own and starts its browser step once it can", true
+	case takesFile(plan, s):
+		return "it waits on the person alone: they " + fileSaid(s), true
 	case s.Kind == wire.PlanCrewlet && s.Watch.Valid():
 		return "nothing to press: the dashboard reads it from what is set up now and moves on once " +
 			"it is done", true

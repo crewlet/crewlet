@@ -9,12 +9,17 @@ import (
 )
 
 // Values gives what stands in a place: a string, a bool, a number ([json.Number]
-// or float64), or a list of them ([]any). False is a place with nothing in it.
+// or float64), a list of them ([]any), or what an agent was given (map[string]any).
+// False is a place with nothing in it.
 type Values func(place string) (any, bool, error)
 
 // Missing is a place that has to hold something and holds nothing: a setting
 // nobody filled in yet, or a kept value nothing brought yet.
 type Missing struct{ Place string }
+
+// OfBase reports a place that is filled in where the module itself is connected, and not
+// at the product's connection that lacks it.
+func (e *Missing) OfBase() bool { return strings.HasPrefix(e.Place, "base.") }
 
 // Error names the place, and never what else stands beside it.
 func (e *Missing) Error() string { return "{" + e.Place + "} has no value" }
@@ -221,7 +226,8 @@ func (d *Definition) Find(place string) (*Setting, *Keep) {
 const addressHost = "host"
 
 // valuePlace is a place without what may follow the value's own name: a part of
-// a credential, the host of an address, or what a choice's answer also stands for.
+// a credential, a key's public half, the host of an address, a part of a text, or what a
+// choice's answer also stands for.
 func valuePlace(place string) string {
 	of, name, _ := strings.Cut(place, ".")
 	name, _, _ = strings.Cut(name, ".")
@@ -239,11 +245,43 @@ func (d *Definition) Issued(place string) (i *Issued, all, part string) {
 	return kept.Issued, all, strings.TrimPrefix(place[len(all):], ".")
 }
 
+// UsesUp reports whether making check may use up a value that works once ([Issued.Next]):
+// where it goes out with a credential that is fetched with one. A program may sign as any
+// auth.
+func (d *Definition) UsesUp(check *Check) bool {
+	switch {
+	case check == nil:
+		return false
+	case !check.Asks():
+		return d.usesUp(&check.Request)
+	}
+	return slices.ContainsFunc(d.Auths, func(a Auth) bool { return d.usesUp(&Request{As: a.Name}) })
+}
+
+func (d *Definition) usesUp(r *Request) bool {
+	places := r.Places()
+	for i := range d.Auths {
+		if d.Auths[i].Name == r.As {
+			places = append(places, d.Auths[i].Places()...)
+		}
+	}
+	return slices.ContainsFunc(places, func(place string) bool {
+		i, all, _ := d.Issued(place)
+		of := d
+		if strings.HasPrefix(all, baseHalf.String()+".") {
+			of = d.Base
+		}
+		return i != nil && (i.Spends() || of.usesUp(&i.Request))
+	})
+}
+
 // party is the half a place begins with, nil for a place in neither.
 func (d *Definition) party(of string) *Party {
 	switch {
 	case of == companyHalf.String():
 		return &d.Company
+	case of == baseHalf.String() && d.Base != nil:
+		return &d.Base.Company
 	case of == agentHalf.String() && d.Agent != nil:
 		return &d.Agent.Party
 	}
@@ -253,18 +291,41 @@ func (d *Definition) party(of string) *Party {
 // Secret reports whether what a place names is a secret.
 func (d *Definition) Secret(place string) bool {
 	s, k := d.Find(place)
-	return s != nil && s.Kind == SettingSecret || k != nil && k.Secret
+	return s != nil && s.Kind == SettingSecret || k != nil && k.Secret && !k.Make.shows(place)
+}
+
+// shows reports a place that is a public half of what this form makes.
+func (m Make) shows(place string) bool {
+	return m.Pair() && slices.Contains(m.Publics(), strings.TrimPrefix(place[len(valuePlace(place)):], "."))
 }
 
 // Value is what stands in a place, worked out from what a person filled in and
 // what the engine keeps, which stored gives by its own name (`company.region`).
 // It gives a setting its default and its kind's own type, a choice's further value
-// (`company.region.files`) what the answer stands for, and [addressHost] an address's.
+// (`company.region.files`) what the answer stands for, [addressHost] an address's, a named
+// group of a text's pattern that part of it, a public half of a made key that half, and an
+// agent's short name its handle's.
 //
 // A SETTING THAT IS NOT ASKED HAS NO VALUE, whatever is still stored for it: an
 // earlier answer's key would else go on signing requests.
 func (d *Definition) Value(place string, stored Values) (any, bool, error) {
-	if s, _ := d.Find(place); s == nil {
+	s, k := d.Find(place)
+	if k != nil && k.Make.shows(place) {
+		whole := valuePlace(place)
+		v, ok, err := stored(whole)
+		if text, _ := v.(string); ok && err == nil {
+			if v, err = k.Make.Public(text, place[len(whole)+1:]); err != nil {
+				err = fmt.Errorf("{%s}: %w", place, err)
+			}
+		}
+		return v, ok && err == nil, err
+	}
+	if place == agentHalf.String()+".short" {
+		handle, ok, err := stored(agentHalf.String() + ".handle")
+		text, _ := handle.(string)
+		return Short(text), ok && err == nil, err
+	}
+	if s == nil {
 		return stored(place)
 	}
 	of, name, _ := strings.Cut(place, ".")
@@ -310,6 +371,12 @@ func (p *Party) value(name string, stored Values) (any, bool, error) {
 			}
 			_, rest, _ := strings.Cut(address, "://")
 			return hostIn(rest), true, nil
+		}
+	case SettingText:
+		if isFurther {
+			text, _ := scalarText(v)
+			part, ok := s.Shape.part(text, further)
+			return part, ok, nil
 		}
 	case SettingChoice:
 		i := slices.IndexFunc(s.Options, func(o Option) bool { return o.Value == v })

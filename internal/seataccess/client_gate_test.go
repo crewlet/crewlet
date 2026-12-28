@@ -43,7 +43,6 @@ func TestTheDashboardReadsAccessAsTheEngineWritesIt(t *testing.T) {
 		{"AccessIdentityEntry", reflect.TypeFor[seataccess.IdentityEntry]()},
 		{"AccessGuideWider", reflect.TypeFor[seataccess.GuideWider]()},
 		{"AccessGuideBack", reflect.TypeFor[seataccess.GuideBack]()},
-		{"AccessGuideDetail", reflect.TypeFor[seataccess.GuideDetail]()},
 		{"AccessGuideMake", reflect.TypeFor[seataccess.GuideMake]()},
 		{"AccessGuideCheck", reflect.TypeFor[seataccess.GuideCheck]()},
 		{"AccessBoxLine", reflect.TypeFor[seataccess.BoxLine]()},
@@ -130,8 +129,8 @@ func TestTheDashboardKnowsExactlyTheAccessValues(t *testing.T) {
 		engine []string
 		valid  func(string) bool
 	}{
-		{"GitHubAccess", strs(string(config.GitHubRead), string(config.GitHubWrite)),
-			func(v string) bool { return config.GitHubAccess(v).Valid() }},
+		{"PermissionLevel", strs(string(config.PermissionRead), string(config.PermissionWrite)),
+			func(v string) bool { return config.PermissionLevel(v).Valid() }},
 		{"AccessSeatAction", strs(
 			string(seataccess.ActionRotate), string(seataccess.ActionRemove),
 			string(seataccess.ActionKeep), string(seataccess.ActionRestore),

@@ -4,8 +4,8 @@
 //
 // # Why a contract of its own
 //
-// Four vendor packages create an account per agent: GitLab, Atlassian
-// (for Jira and Confluence), Slack and GitHub. Before this package
+// Several vendor packages create an account per agent: Atlassian (for Jira and
+// Confluence), Slack and GitHub among them. Before this package
 // each decided on its own whether a seat was "on" (by finding a `${VAR}` in the
 // seat's `mcp_env`), what it could do (one company-wide role), and what to do
 // when the vendor disagreed (nothing: no pass read an account back). Three
@@ -100,7 +100,6 @@ type Lane string
 // The lanes this build manages.
 const (
 	LaneGitHub      Lane = "github"
-	LaneGitLab      Lane = "gitlab"
 	LaneJira        Lane = "jira"
 	LaneConfluence  Lane = "confluence"
 	LaneSlack       Lane = "slack"
@@ -110,9 +109,6 @@ const (
 	// LaneMetaAds is a seat's level and ad accounts at Meta Ads, which the
 	// engine reaches for it with the company's system user.
 	LaneMetaAds Lane = "meta_ads"
-	// LaneAppStoreConnect is a seat's level and apps at App Store Connect,
-	// which the engine reaches for it with the company's keys.
-	LaneAppStoreConnect Lane = "app_store_connect"
 	// LaneAppleAds is a seat's level and ad accounts at Apple Ads, which the
 	// engine reaches for it with the company's API users.
 	LaneAppleAds Lane = "apple_ads"
@@ -148,8 +144,8 @@ const (
 func Lanes() []Lane {
 	return []Lane{
 		LaneSlack, LaneJira, LaneConfluence,
-		LaneGitHub, LaneGitLab, LaneAWS, LaneGoogleCloud,
-		LaneSSH, LaneMetaAds, LaneAppStoreConnect, LaneAppleAds, LaneGoogleAnalytics, LaneAdMob, LaneAdSense,
+		LaneGitHub, LaneAWS, LaneGoogleCloud,
+		LaneSSH, LaneMetaAds, LaneAppleAds, LaneGoogleAnalytics, LaneAdMob, LaneAdSense,
 		LaneGoogleAds, LaneSearchConsole, LaneGooglePlay,
 	}
 }
@@ -225,19 +221,19 @@ func LanesOf(kind integration.Kind) []Lane {
 	return out
 }
 
-// Access is GitHub's word for one permission's grant: read or write. Absent
-// from [Permissions] is GitHub's "No access". The document's own type, so the
-// document and the wire cannot spell a grant two ways.
-type Access = config.GitHubAccess
+// Access is how much of one permission is held: read or write. Absent from
+// [Permissions] is no access. The document's own type, so the document and the
+// wire cannot spell one two ways.
+type Access = config.PermissionLevel
 
-// GitHub's two grants, in its own order.
+// The two there are, least first.
 const (
-	AccessRead  = config.GitHubRead
-	AccessWrite = config.GitHubWrite
+	AccessRead  = config.PermissionRead
+	AccessWrite = config.PermissionWrite
 )
 
-// Permissions is a GitHub App's repository permissions, by GitHub's own key
-// (`contents`, `issues`, `pull_requests`, `checks`, `actions`, `workflows`).
+// Permissions are an app's permissions, by the vendor's own key for each
+// (GitHub's `contents`, `issues`, `pull_requests`).
 type Permissions map[string]Access
 
 // Equal reports whether two permission sets grant the same, treating an
@@ -276,8 +272,7 @@ func unionKeys(a, b Permissions) []string {
 // Desired is what the company document asks for one seat on one lane.
 //
 // IN THE VENDOR'S TERMS. Level is the identifier the vendor's API takes (a
-// GitLab access level as its integer, a Jira project role
-// id, a Confluence space role id), never a cross-vendor word. GitHub has no levels: it holds Permissions.
+// Jira project role id, a Confluence space role id), never a cross-vendor word. A lane without levels may hold Permissions, as GitHub's does.
 //
 // The wire shape is the dashboard's (`desired` on the access routes).
 type Desired struct {
@@ -289,14 +284,14 @@ type Desired struct {
 	// has no levels (GitHub, Slack). Per lane:
 	//
 	//   - jira: the role id.
-	//   - gitlab: the access level integer (`30`), or `member_role:<id>` (Ultimate).
 	//   - confluence: the space role id, else the space permissions as sorted,
 	//     space-separated `<operation>:<target>` (`create:page read:space`).
 	//   - aws `read`, `operate`, `administer`; google_cloud `viewer`, `operator`, `administer`; ssh
 	//     `read`, `operate`. Unset reads as the first.
 	Level string `json:"level,omitempty"`
 
-	// Permissions is GitHub's per-permission grant; nil elsewhere.
+	// Permissions is what it holds of each permission, on a lane that gives them one
+	// by one ([LaneSpec.Permissions]); nil elsewhere.
 	Permissions Permissions `json:"permissions,omitempty"`
 
 	// Scope is the repositories, projects, spaces or channels the seat is
@@ -468,9 +463,9 @@ type Observed struct {
 	Scope       []string    `json:"scope,omitempty"`
 	Grants      []Grant     `json:"grants,omitempty"`
 
-	// Ceiling is GitHub's only: the permissions the app is registered with,
-	// which every token is narrowed from. A raise past it needs an owner to
-	// accept the app's new permissions (D5).
+	// Ceiling is the permissions the vendor has the app registered with, which
+	// its credentials are narrowed from; nil where there is no such thing. A
+	// raise past it needs a person at the vendor (D5).
 	Ceiling Permissions `json:"ceiling,omitempty"`
 
 	// Credential is the sealed variable and when it was minted; nil where

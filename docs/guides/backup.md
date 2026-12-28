@@ -32,8 +32,8 @@ Durable state lives in six places:
 | Estate | Where | What it holds |
 |---|---|---|
 | **The node's own store file** | `store.path`, with its `-wal` sidecar | Held here **only**: the audit event log (30 days), scheduled-run history, the company-config revision history, the [secret store's](../concepts/secret-store.md) bootstrap rows, and this node's record of any snapshot it has adopted |
-| **The replicated estate** | `store.replicated_path`, with its `-wal` sidecar | Everything a state log's applier derives from the fleet's records (Worklet, Doclet's pages, the [identity directory](../concepts/identity-and-access.md), the company's [git repositories](../concepts/gitlet.md), every data node's [daily usage](replication.md#the-compacted-domain-each-data-nodes-day), the artifacts and their datastores, Ask Crewlet's conversations, the engine's own chat and the rows naming each seat's executor sessions), plus the checkpoint of how far this node has applied. Derivable by replay **only while the log still holds the records**: past the trim floor, a node with no copy of this file adopts a peer's snapshot |
-| **The object store** | `store.objects`: the `OBJ_crewlet_files` stream on the broker's members (`nats`, the default), or an S3-compatible bucket (`s3`) | The bytes of the company's [files](../concepts/object-store.md), one object per upload, and of each seat's sealed executor sessions, one per capture. **One store the whole fleet shares**, not any node's directory. The rows naming the files are in the replicated estate |
+| **The replicated estate** | `store.replicated_path`, with its `-wal` sidecar | Everything a state log's applier derives from the fleet's records (Worklet, Doclet's pages, the [identity directory](../concepts/identity-and-access.md), the company's [git repositories](../concepts/gitlet.md), every data node's [daily usage](replication.md#the-compacted-domain-each-data-nodes-day), the artifacts and their datastores, Ask Crewlet's conversations, the engine's own chat, how each of the agents' [emails](../concepts/email.md) stands and the rows naming each seat's executor sessions), plus the checkpoint of how far this node has applied. Derivable by replay **only while the log still holds the records**: past the trim floor, a node with no copy of this file adopts a peer's snapshot |
+| **The object store** | `store.objects`: the `OBJ_crewlet_files` stream on the broker's members (`nats`, the default), or an S3-compatible bucket (`s3`) | The bytes of the company's [files](../concepts/object-store.md), one object per upload, of each seat's sealed executor sessions, one per capture, and what each of the agents' emails says, sealed, one per email. **One store the whole fleet shares**, not any node's directory. The rows naming the files are in the replicated estate |
 | **The stream estate** | `stream.store_dir` per embedded member, or the external NATS cluster | Agent mailboxes (unacked in-flight work), the shared event and config streams, one ordered **log per state-log domain** (the record of truth the replicated estate is derived from), and every [coordination](../concepts/coordination.md) KV bucket: seat, presence and duty leases and fencing epochs, the activation pointer and the current company document it names, the completion ledger, delivery dedupe, budget counters, scheduled-fire claims, the executors' records, each human seat's chat read state and Home board, the sealed credentials |
 | **Tier A, on disk** | `crewlet.yaml` and the environment it reads | The keyring (`CREWLET_SECRET_KEY_*`), the sole root of trust for everything sealed, plus API tokens and any NATS credential/TLS files |
 | **LLM harness homes** | Each `providers.llm` entry's state directory on the engine host (`state_dir`, or one per key under `CREWLET_LLM_HARNESS_HOME`), each harness's files under `<state_dir>/<harness>` | The harnesses' logins and per-seat homes (a login is portable via `crewlet llm export`) |
@@ -78,7 +78,7 @@ One directory, and the **manifest is the claim**: a directory holding `manifest.
   - **A backup that runs out of room part-way removes what it wrote**, whichever disk was full, since that is the room somebody now has to find. It answers the same `507`.
 - **`VACUUM INTO` needs a writable temporary directory**: a new directory under `TURSO_TMPDIR`, `SQLITE_TMPDIR` or `TMPDIR` (the first one set, else `/tmp`), and another under `TMPDIR` for sorting a large index. Both are removed when the copy ends; a process killed mid-copy leaves only those. A backup and the [snapshot](retention.md#snapshots) every data node takes for its peers are the only things the store writes there (every other connection keeps temporary storage in memory; see [Deployment](deployment.md#the-store)). A node whose temporary directory is missing or read-only fails every backup and snapshot, and the error names the variable and the directory.
 - **A node is two databases, and a backup carries both.** The node estate holds the audit log, config revisions and the secret bootstrap; the replicated estate holds everything a state log's applier writes. They are separate because a snapshot for a joining node copies the second alone and must not carry the donor's audit log or bootstrap half of its secret store. Restoring one without the other gives halves from different moments. Every node with the `data` role **holds** the replicated estate from start, whatever the company runs, and the backup copies what the node holds. An estate it holds that is closed at that instant (an adoption replacing its file, or a failed reopen) **refuses the backup, naming it**; retry once the node reports the estate serving. A node without `data` holds none and is never asked: the route is `ingress`'s, which requires `data`.
-- **The objects come from the object store, not this node's disk.** The rows naming them are the declared live references: a Worklet project's files (`tracker_files`), an artifact's objects, assets and brand files (`artifact_objects`, `artifact_assets`, `artifact_brand_files`), the packages of the [modules](../getting-started/configuration.md#modules) the company installed (`module_packages`), the files attached to an Ask Crewlet conversation (`assistant_files`), the pack bundles the company's [git repositories'](../concepts/gitlet.md) pushes stored (`code_packs`) and the logs of their checks (`code_check_logs`). A repository's other rows (refs, settings) are in the replicated store copy, and its packs ride the backup as these objects.
+- **The objects come from the object store, not this node's disk.** The rows naming them are the declared live references: a Worklet project's files (`tracker_files`), an artifact's objects, assets and brand files (`artifact_objects`, `artifact_assets`, `artifact_brand_files`), the packages of the [modules](../getting-started/configuration.md#modules) the company installed (`module_packages`), the files attached to an Ask Crewlet conversation (`assistant_files`), the pack bundles the company's [git repositories'](../concepts/gitlet.md) pushes stored (`code_packs`), the logs of their checks (`code_check_logs`) and what the agents' emails say (`email_messages`). A repository's other rows (refs, settings) are in the replicated store copy, and its packs ride the backup as these objects.
   - On `nats` they are already a stream, `OBJ_crewlet_files`, and the stream snapshot carries them; no object is copied on its own, and the manifest's `objects.stream` names the stream. After the snapshot, the backup asks the stream's leader about every object a live row of the replicated copy names, **thirty-two at a time** (the collector's audit asks at the same depth), and `objects.objects` and `objects.bytes` count the ones it holds. A key is never reused, so an object the store holds after the snapshot finished is one the snapshot holds too.
   - On `s3` the backup reads every object a **live** row of the replicated copy names (read from the copy itself, for the position's reason below) from the bucket, **thirty-two at a time**. A first copy is bound by each request's wait for its first byte (S3 answers in about 100 to 200 ms), not the link: thirty-two out keep a 1 Gbit/s link busy (sixteen left it a third idle; the large model's first copy, about 2.1 million objects and 1.15 TB, took about three hours against five), and stay under a twentieth of what S3 serves one prefix, so the company's own downloads keep the rest. Each is streamed to disk and checked against its row's size and SHA-256 as written, and lands under `objects/files/<key>`, first under a temporary name, renamed once it checks out.
   - Either way the copy's rows are read **a page at a time**, in key order across every table, while the previous page's objects are fetched: the backup never holds the company's whole inventory. An object only a [retired, derived or expendable](../concepts/object-store.md#live-retired-derived-and-expendable-references) row names is neither copied nor asked after: a restore brings the row back without it, and nothing is owed it (a retired object was let go; the engine rebuilds a derived one; a sealed box's next turn starts in a new box).
@@ -260,6 +260,8 @@ So a purge is for tidiness after the credential has been **rotated**, never inst
 `code_get_repo`'s `expunge.expunged_at` — and `crewlet gitlet status -repo
 <name>`'s `expunge:` line — is the instant the purge committed: a backup
 whose manifest's `taken_at` is earlier holds the purged objects.
+
+**An agents' email that was erased is the same.** A backup taken before keeps its row and its file, sealed under the company's key, for as long as the backup is kept. Restoring it brings the email back, and the [stop](#restoring) that the restore sets keeps it where it is until an administrator has looked. One taken after brings nothing back, though on `nats` its stream snapshot still carries the sealed file for the day until the store deletes it.
 ## Moving the files to a bucket
 
 `crewlet objects migrate --to s3` moves the company's files from the fleet's
@@ -440,11 +442,20 @@ It restores, a line of progress for each step:
 6. **The usage totals' epoch**: the restored [usage totals](operate.md#usage-totals)
    are the backup's, older than any reported since, so the restore mints them
    a new epoch in the coordination store and says so. Their source stays.
-7. **The store files**: each is copied beside its destination, checked, opened,
-   and renamed into place with no stale `-wal` beside it. Then the node's own
-   snapshots are removed, since they are of the database that was replaced, and
-   then the marker. Without `-force` the refusal says where the newest of them
-   reads a log further than the backup does.
+7. **The store files**: each copied beside its destination, checked, opened,
+   then renamed into place with no stale `-wal` beside it.
+8. **The stop of the agents' [email](../concepts/email.md)**, where the backup
+   holds any. The restored company knows nothing of what its emails did after
+   the backup: an answer that arrived long ago would go out once more, and one
+   that was erased since is back. So no node takes, checks or sends an email
+   until an administrator has looked at both and run `crewlet email resume`.
+   `crewlet email status` and the log line `email_stopped` of every node say
+   so. This stop takes the place of one that the backup holds, and names whose
+   that was, who has to agree as well.
+
+Then the node's own snapshots are removed, since they are of the database that
+was replaced, and then the marker. Without `-force` the refusal says where the
+newest of them reads a log further than the backup does.
 
 A backup taken on a node of an external NATS cluster holds no streams: restore
 those at the cluster from the same moment (`nats account restore`) first, then
@@ -561,6 +572,17 @@ bucket](#restoring-into-a-new-bucket) leaves out. Then:
   the usage log the copies are on a new generation and nothing is detected:
   the answers hold at the old largest totals, meter by meter, until the usage
   since passes them.
+- **Stop the agents' email** before any node starts, where the company has
+  any, for the reason [a restore does](#restoring): what went out since the
+  backup would go out again. It takes the place of a stop that stands, so ask
+  whoever set that one too (`nats kv get` on the same key). An administrator
+  lifts it with `crewlet email resume`, once somebody has looked:
+
+  ```sh
+  nats kv put crewlet_statelog_positions email_stop.company "{\"by\":\"restore by hand\",\"by_kind\":\"system\",
+    \"reason\":\"Restored by hand. What went out since the backup would go out again, and what was erased since is back.\",
+    \"at\":\"$(date -u +%FT%TZ)\"}"
+  ```
 - **Put back where every node stood**, before any node starts, with the
   manifest's `positions` ([why](#what-crewlet-backup-produces)). A row
   that nobody wrote since the backup began stays as it is: the time of its
@@ -819,6 +841,11 @@ removal reaches](../concepts/identity-and-access.md#removing-somebody-erases-wha
   backup holds what the issuer is asked again with about each sign-in, and an
   issuer that sees one asked with twice may end it: take the block out of the
   copy's `crewlet.yaml`.
+- **Do not let a copy of a running company reach its apps.** The backup holds
+  what an MCP server's sign-in and [an app's token that works
+  once](../getting-started/configuration.md#connecting-an-installed-module) are
+  renewed with, and the first of the two companies to renew one ends the
+  other's: disconnect both in the copy before it has a network.
 
 ## Filesystem snapshots — the other online option
 

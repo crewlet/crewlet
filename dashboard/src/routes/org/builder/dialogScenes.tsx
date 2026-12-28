@@ -55,10 +55,8 @@ function ledState(): BuilderState {
   doc.units![0]!.roles![1]!.integrations = {
     github: on,
     slack: on,
-    gitlab: on,
     jira: on,
     google_cloud: on,
-    app_store_connect: on,
     search_console: on,
   };
   return scopedState(doc, "engineering");

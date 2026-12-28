@@ -49,7 +49,7 @@ func bob() Member {
 // secret only that there is one.
 func TestAProgramIsToldWhoHasWhatAndWhoShould(t *testing.T) {
 	const base = `"now":"2026-12-27T05:00:00Z","module":{"name":"robots","version":"1.0.0"},"connection":"meter_eu","company":{}`
-	const isAda = `{"handle":"ada","name":"Ada","settings":{"token":true},"on":true,"level":"build","scope":["p1"],
+	const isAda = `{"handle":"ada","name":"Ada","short":"ada-fdee43","settings":{"token":true},"on":true,"level":"build","scope":["p1"],
 		"grants":[{"permission":"logs","scope":["p1"]}],"account":{"id":"r-1","name":"ada-bot","also":["7"]},
 		"credential":{"id":"t-1"},"applied":{"level":"view"}}`
 	b := benchOf(t, []byte(moduletest.Robots))
@@ -59,7 +59,7 @@ func TestAProgramIsToldWhoHasWhatAndWhoShould(t *testing.T) {
 		t.Fatal(err)
 	}
 	same(t, "the accounts' question", asked, `{"do":"accounts","until":"2026-12-27T05:01:30Z",`+base+`,"agents":[`+isAda+`,
-		{"handle":"bob","name":"Bob","settings":{},"on":false,"tried":"2026-12-26T01:00:00Z"}]}`)
+		{"handle":"bob","name":"Bob","short":"bob-81b637","settings":{},"on":false,"tried":"2026-12-26T01:00:00Z"}]}`)
 
 	b.program[string(DoOptions)] = says(`{}`, &asked)
 	if _, err := b.Offer(t.Context()); err != nil {
@@ -163,6 +163,18 @@ func TestAnAccountHasNothingTheDefinitionHasNot(t *testing.T) {
 // an agent may do is judged by it.
 func TestWhatCanBeGivenIsWhatTheDefinitionHas(t *testing.T) {
 	many := strings.TrimSuffix(strings.Repeat(`"a",`, maxOf+1), ",")
+	grants := func(n int) string {
+		all := make([]string, n)
+		for i := range all {
+			all[i] = fmt.Sprintf(`{"value":"g%d"}`, i)
+		}
+		return strings.Join(all, ",")
+	}
+	full := benchOf(t, []byte(moduletest.Robots))
+	full.program[string(DoOptions)] = says(`{"grants":[`+grants(maxOffered)+`]}`, nil)
+	if got, err := full.Offer(t.Context()); err != nil || len(got.Grants) != maxOffered {
+		t.Errorf("as many grants as are read: %d, %v", len(got.Grants), err)
+	}
 	for name, said := range map[string]string{
 		"a level of nobody's":         `{"levels":[{"value":"owner"}]}`,
 		"a level twice":               `{"levels":[{"value":"view"},{"value":"view"}]}`,
@@ -174,6 +186,7 @@ func TestWhatCanBeGivenIsWhatTheDefinitionHas(t *testing.T) {
 		"a grant for less than none":  `{"grants":[{"value":"logs","at_most_hours":-1}]}`,
 		"a grant closed and no why":   `{"grants":[{"value":"logs","closed":{"why":" "}}]}`,
 		"more than can be chosen":     `{"grant_scope":[` + many + `]}`,
+		"more grants than are read":   `{"grants":[` + grants(maxOffered+1) + `]}`,
 		"a word the engine knows not": `{"grants":[{"value":"logs","writes":true}]}`,
 	} {
 		b := benchOf(t, []byte(moduletest.Robots))
@@ -311,16 +324,26 @@ func TestOnlyAChangeChangesAnAccount(t *testing.T) {
 // is back with is given up for it.
 func TestACredentialTheVendorDoesNotGiveIsItsNo(t *testing.T) {
 	const kept, own = "secret: true, by: program}\n", "  agent:\n    headers: {Authorization: \"Bearer {agent.token}\"}\n"
+	const webhook = `
+webhook:
+  address: agent
+  register: {by: program}
+  proof: {kind: token, header: X-Token, secret: "{agent.hook}"}
+  id: id
+  events: [{when: {type: run}, did: A run failed, for: {addressee: true}, by: nobody, about: on}]
+`
 	if strings.Count(moduletest.Robots, kept) != 1 || strings.Count(moduletest.Robots, own) != 1 {
 		t.Fatal("the premise: an agent's token is kept in one place and signs in one")
 	}
 	file := []byte(strings.NewReplacer(
-		kept, kept+"    pass: {secret: true, issued: {post: "+robots+"/passes, as: app, value: pass, expires: ends}}\n",
+		kept, kept+"    pass: {secret: true, issued: {post: "+robots+"/passes, as: app, value: pass, expires: ends}}\n"+
+			"    hook: {secret: true, make: token}\n",
 		own, strings.Replace(own, "agent:", "app:", 1)+strings.Replace(own, "agent.token", "agent.pass", 1),
-	).Replace(moduletest.Visits()) + "answers: {says: message}\ntools: {runs: {about: What it runs now., by: program, writes: false}}\n")
+	).Replace(moduletest.Visits()) + "answers: {says: message}\ntools: {runs: {about: What it runs now., by: program, writes: false}}\n" + webhook)
 	for do, ask := range map[Do]func(b *bench) error{
 		DoTool:     func(b *bench) error { return second(b.Tool(t.Context(), "ada", &b.Definition.Tools[0], nil)) },
 		DoAccounts: func(b *bench) error { return second(b.Accounts(t.Context(), []Member{ada()})) },
+		DoWebhook:  func(b *bench) error { return second(b.KeepWebhook(t.Context(), "ada", address, nil)) },
 		DoChange: func(b *bench) error {
 			return second(b.Change(t.Context(), ChangeQuestion{Change: "mint", Steps: 1, Agent: ada()}, new(vault).keep))
 		},
@@ -361,14 +384,53 @@ func TestACredentialTheVendorDoesNotGiveIsItsNo(t *testing.T) {
 // TestAPassKeepsTimeForItsChanges holds that a look takes no more than half of what is
 // left of a pass.
 func TestAPassKeepsTimeForItsChanges(t *testing.T) {
-	if got := shareOf(t.Context(), time.Minute); got != time.Minute {
+	if got := ShareOf(t.Context(), time.Minute); got != time.Minute {
 		t.Errorf("without an end it has %s", got)
 	}
 	for left, want := range map[time.Duration]time.Duration{time.Hour: time.Minute, 40 * time.Second: 20 * time.Second, time.Second: time.Second} {
 		ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(left))
-		if got := shareOf(ctx, time.Minute); got > want || got < want-time.Second {
+		if got := ShareOf(ctx, time.Minute); got > want || got < want-time.Second {
 			t.Errorf("with %s left it has %s, want %s", left, got, want)
 		}
 		cancel()
+	}
+}
+
+// TestPermissionsAreJudgedByTheDefinition holds what an account has, and what can't be
+// given, to the permissions the file has. What its vendor registered the app with beside
+// those is none of the engine's business.
+func TestPermissionsAreJudgedByTheDefinition(t *testing.T) {
+	for said, want := range map[string]string{
+		`"permissions":{"contents":"read"},"ceiling":{"contents":"write","pages":"write"}`: "",
+		`"permissions":{"pages":"read"}`:     "has a permission that is none of the definition's",
+		`"permissions":{"contents":"admin"}`: "has a permission that is none of the definition's",
+		`"permissions":{"workflows":"read"}`: "at a level it does not have",
+		`"ceiling":{"contents":"all"}`:       `is registered with "contents" at "all"`,
+	} {
+		b := benchOf(t, []byte(moduletest.Hub))
+		b.program[string(DoAccounts)] = says(`{"agents":{"bob":{"there":true,"on":true,"id":"a",`+said+`}}}`, nil)
+		got, err := b.Accounts(t.Context(), []Member{bob()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch s := got["bob"]; {
+		case want != "" && (s.There || !strings.Contains(s.Failed, want)):
+			t.Errorf("an account with %s comes to %+v, want %q", said, s, want)
+		case want == "" && (!s.There || len(s.Permissions) != 1 || len(s.Ceiling) != 1):
+			t.Errorf("an account with %s comes to %+v", said, s)
+		}
+	}
+	const closed = `"closed":{"why":"Your plan has none","fix":"Upgrade it"}`
+	for said, good := range map[string]bool{
+		`{"value":"workflows",` + closed + `}`:                                true,
+		`{"value":"pages",` + closed + `}`:                                    false,
+		`{"value":"workflows"}`:                                               false,
+		`{"value":"issues",` + closed + `},{"value":"issues",` + closed + `}`: false,
+	} {
+		b := benchOf(t, []byte(moduletest.Hub))
+		b.program[string(DoOptions)] = says(`{"permissions":[`+said+`]}`, nil)
+		if _, err := b.Offer(t.Context()); (err == nil) != good {
+			t.Errorf("an offer of %s: %v", said, err)
+		}
 	}
 }

@@ -135,12 +135,14 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 		// object at the end and nothing before it, leaving a failed run no
 		// transcript; print mode refuses it without --verbose.
 		"--output-format", "stream-json", "--verbose",
-		// Permissions are bypassed in every cell, deliberately: a headless run has
-		// nobody to answer a prompt and no per-tool allowlist. What the agent may
+		// Permissions are bypassed in every cell, deliberately: what the agent may
 		// reach is its box's cell's to bound (`container` keeps it off the engine
 		// host, `direct` does not) beside the run env's credentials.
 		"--permission-mode", "bypassPermissions",
 	}
+	// AND WHAT THAT STILL HOLDS FOR A PERSON GOES TO ONE: a step its settings ask
+	// about, and a plan (claudeprompt.go).
+	parts = append(parts, claudePromptFlag(req)...)
 	// ONE FLAG FOR EVERY TOOL REFUSED ([claudeDisallowedTools]), before "$@",
 	// whose first value is a flag, so the list takes these alone; none where
 	// none is, as the flag with no value would take the next flag for one.
@@ -347,7 +349,7 @@ var claudeWorkflowTools = []string{"Workflow"}
 const claudeWorkflowsOff = "CLAUDE_CODE_DISABLE_WORKFLOWS"
 
 // claudeDisallowedTools is every tool of Claude Code's own a run is refused: its
-// workflows unless it is offered them ([sandbox.RunRequest.WorkflowsOn]), the
+// workflows unless it is offered them ([sandbox.RunRequest.WorkflowsOn]), and the
 // web where the entry denies it.
 // On 2.1.330, under bypassPermissions, each is refused as "disabled for this
 // session, in subagents as well as here"; a repository's settings allowing a

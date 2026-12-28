@@ -29,7 +29,7 @@ var changeWords = map[seataccess.Op]struct {
 }{
 	seataccess.OpCreate:  {seataccess.VerbCreate, "Create its account", "Create its account with the level {level}"},
 	seataccess.OpEnable:  {seataccess.VerbEnable, "Turn its account back on", "Turn its account back on with the level {level}"},
-	seataccess.OpLevel:   {seataccess.VerbRerole, "Give its account the level {level}", ""},
+	seataccess.OpLevel:   {seataccess.VerbRerole, "Give its account the level {level}", ""}, // [vendor.usual] says permissions
 	seataccess.OpScope:   {seataccess.VerbScope, "Let its account reach {scope}", ""},
 	seataccess.OpMint:    {seataccess.VerbMint, "Make what it signs in with", ""},
 	seataccess.OpDisable: {seataccess.VerbDisable, "Turn its account off", ""},
@@ -43,7 +43,7 @@ var changeWords = map[seataccess.Op]struct {
 func (v vendor) changes(op seataccess.Op) bool {
 	switch op {
 	case seataccess.OpLevel:
-		return v.hasLevels()
+		return v.hasLevels() || v.ofPermissions()
 	case seataccess.OpMint, seataccess.OpRetire:
 		return v.Module.Agent.Brings()
 	case seataccess.OpRevoke:
@@ -55,6 +55,9 @@ func (v vendor) changes(op seataccess.Op) bool {
 }
 
 func (v vendor) hasLevels() bool { return len(v.Module.Levels()) > 0 || v.Module.ListsLevels() }
+
+// ofPermissions reports a module that gives its agents permissions one by one.
+func (v vendor) ofPermissions() bool { return len(v.Module.Permissions()) > 0 }
 
 // stepsOf is how many steps op has.
 func (v vendor) stepsOf(op seataccess.Op) int {
@@ -87,7 +90,7 @@ func (v vendor) worded(in seataccess.StepsInput, by seataccess.StepActor) []seat
 	fill := func(place string) (string, error) {
 		switch place {
 		case "level":
-			return v.levelIn(in.Options, in.Want.Level), nil
+			return v.levelOf(in), nil
 		case "scope":
 			return v.scopeNamed(in.Options, in.Want.Scope), nil
 		case "account":
@@ -120,13 +123,40 @@ func (v vendor) usual(in seataccess.StepsInput) (seataccess.StepVerb, string) {
 		usual.verb, usual.say = v.grantWords(in)
 	}
 	text := usual.say
-	if usual.with != "" && v.hasLevels() {
+	switch {
+	case v.ofPermissions() && in.Op == seataccess.OpLevel:
+		text = "Change what its account may do to {level}"
+	case v.ofPermissions() && usual.with != "":
+		text += " with {level}"
+	case usual.with != "" && v.hasLevels():
 		text = usual.with
 	}
 	text = strings.NewReplacer(
-		"{level}", v.levelIn(in.Options, in.Want.Level), "{scope}", v.scopeNamed(in.Options, in.Want.Scope),
+		"{level}", v.levelOf(in), "{scope}", v.scopeNamed(in.Options, in.Want.Scope),
 	).Replace(text)
 	return usual.verb, text + " at " + v.Module.Title
+}
+
+// levelOf is what a person calls what an agent is to have: its level, or its permissions.
+// Of an account that changes those are the ones that do.
+func (v vendor) levelOf(in seataccess.StepsInput) string {
+	if !v.ofPermissions() {
+		return v.levelIn(in.Options, in.Want.Level)
+	}
+	held := map[string]module.PermissionLevel{}
+	if in.Op == seataccess.OpLevel {
+		held = in.Have.Permissions
+	}
+	var keys []string
+	for _, p := range v.Module.Permissions() {
+		if in.Want.Permissions[p.Key] != held[p.Key] {
+			keys = append(keys, p.Key)
+		}
+	}
+	if len(keys) == 0 {
+		return "no permissions"
+	}
+	return v.Module.PermissionWords(in.Want.Permissions, keys)
 }
 
 // levelIn is what a person calls a level: as the vendor offers it now, or as the file
@@ -265,6 +295,13 @@ func (s *session) fromProgram(ctx context.Context, out seataccess.Options) (seat
 			}
 		}
 	}
+	for _, p := range answer.Permissions {
+		for i := range out.Permissions {
+			if out.Permissions[i].Key == p.Value {
+				out.Permissions[i].Unavailable = closed(p.Closed)
+			}
+		}
+	}
 	reach := s.Module.Reach()
 	if reach == nil {
 		return out, nil
@@ -379,14 +416,15 @@ func (g granting) GrantCatalogue(ctx context.Context, _ seataccess.Lane) ([]seat
 	return out, scope, nil
 }
 
-// member is what the engine knows of an agent, for a question about its account.
+// member is what the engine knows of an agent, for a question about its account. One that a
+// person makes is nobody's yet until the program said whose it is ([noAccount]).
 func (c *Connection) member(seat seataccess.SeatRef, want seataccess.Desired, rec *seataccess.Record) ask.Member {
 	m := ask.Member{Agent: ask.Agent{Handle: seat.Handle, Name: seat.Name}, On: want.Enabled, Access: accessOf(want)}
 	if rec == nil {
 		return m
 	}
 	m.Tried = rec.Tried
-	if rec.Held() {
+	if rec.Held() && Known(*rec) {
 		m.Account = &ask.Account{ID: rec.Account.ID, Name: rec.Account.Name, Also: rec.Account.Also}
 	}
 	m.Credential = credentialOf(rec.Credential)
@@ -421,7 +459,7 @@ func (c *Connection) Access(handle string, fleet fleettime.Clock) ask.Access {
 }
 
 func accessOf(d seataccess.Desired) ask.Access {
-	out := ask.Access{Level: d.Level, Scope: d.Scope}
+	out := ask.Access{Level: d.Level, Permissions: d.Permissions, Scope: d.Scope}
 	for _, g := range d.Grants {
 		out.Grants = append(out.Grants, ask.Grant{Permission: g.Permission, Scope: g.Scope})
 	}
@@ -482,9 +520,16 @@ func (s *session) look(
 	if s.asker == nil {
 		return s.noProgram()
 	}
-	members := make([]ask.Member, 0, len(seats))
+	members, handles := make([]ask.Member, 0, len(seats)), make([]string, 0, len(seats))
 	for _, seat := range seats {
-		members = append(members, s.member(seat, s.wanted(seat.Handle, in.Fleet), in.Record(seat.Handle)))
+		members, handles = append(members, s.member(seat, s.wanted(seat.Handle, in.Fleet), in.Record(seat.Handle))), append(handles, seat.Handle)
+	}
+	var err error
+	if s.beside, err = s.besides(ctx, s.records, handles); err != nil {
+		return err
+	}
+	for i := range members {
+		members[i].Beside = s.beside[members[i].Handle]
 	}
 	all, err := s.asker.Accounts(ctx, members)
 	if refused, ok := errors.AsType[*ask.Refused](err); ok {
@@ -547,6 +592,7 @@ func (s *session) seen(
 	}
 	out.AccountID, out.Account, out.Also = seen.ID, seen.Name, seen.Also
 	out.Level, out.Scope, out.Grants = seen.Level, seen.Scope, grantsOf(seen.Access)
+	out.Permissions, out.Ceiling = seen.Permissions, seen.Ceiling
 	for _, r := range seen.Retired {
 		out.Retired = append(out.Retired, seataccess.Retired{Label: r.Label, Since: r.Since})
 	}
@@ -620,6 +666,7 @@ func (s *session) change(ctx context.Context, in seataccess.ApplyInput) (seatacc
 	q := ask.ChangeQuestion{
 		Change: string(op), Step: in.Step.Index, Steps: s.stepsOf(op), Agent: s.member(in.Seat, in.Want, in.Record), Have: s.looked[handle],
 	}
+	q.Agent.Beside = s.beside[handle]
 	// THE ONE IT HAD BEFORE THE CHANGE, to the change's end: the record has a new one from
 	// the step that made it, and a later step that deletes the old one would delete that.
 	q.Agent.Credential = credentialOf(in.Credential)
@@ -637,6 +684,9 @@ func (s *session) change(ctx context.Context, in seataccess.ApplyInput) (seatacc
 		}
 		if err := s.seal.Flush(ctx); err != nil {
 			return err
+		}
+		if agent == "" {
+			return nil // the company's, whose names say nothing of what the agent has
 		}
 		if !slices.Contains(res.Kept, name) {
 			res.Kept = append(res.Kept, name)

@@ -491,10 +491,10 @@ func (s *CoordStore) reset(existing *PendingRun, r *launchReset) bool {
 	existing.ExecuteState = nil
 	// Its question is answered or never asked; a reply now is the new job's.
 	existing.Question, existing.Audience = "", ""
-	existing.QuestionContext, existing.Decision = "", nil
+	existing.QuestionContext, existing.Decision, existing.Questions = "", nil, nil
 	// The held call and its audience are the old job's.
 	existing.HeldCall, existing.WaitsFor, existing.ParkedCalls, existing.WaitOver = nil, nil, nil, nil
-	existing.MeetWait = nil
+	existing.HarnessPrompt, existing.MeetWait = nil, nil // the steps a person allowed are the turn's, and stay
 	existing.AudienceHandles, existing.AudienceFallback = nil, false
 	// EVERYTHING ITS ANSWER WAS MEASURED AGAINST: the next question is
 	// anchored on its own asking, and a reply one question declined may be
@@ -1574,6 +1574,11 @@ func (s *CoordStore) recordOutcome(ctx context.Context, turnID, launch string, a
 			run.Status = StatusAnswered
 		}
 		run.Answer = &recorded
+		// AND WHAT IT LETS THE RUN DO, in the same write: the step its harness
+		// asked about is let through once the run takes it again.
+		if p := run.HarnessPrompt; p != nil && recorded.Leave.Valid() {
+			run.allow(p.Step, recorded.Leave)
+		}
 		// THE QUESTION'S OUTCOME IS THIS ANSWER, not the engine's carrying on
 		// a claim of it gave back ([WaitOver]).
 		run.WaitOver = nil
@@ -1618,6 +1623,9 @@ func (s *CoordStore) DeclineAnswer(ctx context.Context, turnID, launch string, a
 			ids = append(ids, copied.ID)
 		}
 		run.Status = run.Answer.declinedTo()
+		if p := run.HarnessPrompt; p != nil && run.Answer.Leave.Valid() {
+			run.disallow(p.Step) // the question waits again, unanswered
+		}
 		run.Answer, run.AnswerRefusal = nil, nil
 		run.DeclinedAnswers = boundedDeclined(run.DeclinedAnswers, ids)
 		run.HandBack = slices.Clone(handBack)
@@ -3419,21 +3427,28 @@ func (s *CoordStore) RecordAsk(ctx context.Context, turnID, launch string, ask A
 		}
 		run.askAgain() // a question in the turn a held answer gave spends that answer
 		run.Question, run.QuestionContext = ask.Question, ask.Context
-		run.Decision, run.Audience = ask.Decision, ask.To
-		run.WaitsFor = ask.Wait
+		run.Decision, run.Questions, run.Audience = ask.Decision, ask.Questions, ask.To
+		run.WaitsFor, run.HarnessPrompt = ask.Wait, nil
+		if ask.Prompt != nil {
+			// THE ASKING JOB'S, whatever the ask carried ([HarnessPrompt.Job]).
+			prompt := *ask.Prompt
+			prompt.Job = launch
+			run.HarnessPrompt = &prompt
+		}
 		if ask.Meet != nil {
 			// THE PARK'S OWN JOB, whatever the ask carried ([MeetWait.Job]).
 			wait := *ask.Meet
 			wait.Job = launch
 			run.MeetWait = &wait
 		}
-		if ask.Held != nil {
-			// A HELD CALL NAMES NO BRANCH (the run did not choose to stop): an
-			// earlier question's branch stays for the job carrying on.
+		// A HELD CALL AND A PROMPT NAME NO BRANCH (the run did not choose to
+		// stop): an earlier question's branch stays for the job carrying on.
+		switch {
+		case ask.Held != nil:
 			held := *ask.Held
 			held.LaunchID = launch
 			run.HeldCall = &held
-		} else {
+		case ask.Prompt == nil:
 			run.Branch = ask.Branch
 		}
 		hold := run.JobHold()

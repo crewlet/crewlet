@@ -12,7 +12,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/appleads"
-	"github.com/crewlet/crewlet/internal/appstoreconnect"
 	"github.com/crewlet/crewlet/internal/metaads"
 
 	"github.com/crewlet/crewlet/internal/authz"
@@ -328,10 +327,6 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 		add("github", in.GitHub.Enabled,
 			boolPtr(seatSecrets(company, roster, "github") > 0 || in.GitHub.WebhookSecret != ""), nil)
 	}
-	if in.GitLab != nil {
-		add("gitlab", in.GitLab.Enabled, boolPtr(in.GitLab.SigningSecret != ""),
-			map[string]any{"url": in.GitLab.URL})
-	}
 	if in.Jira != nil {
 		add("jira", true, boolPtr(in.Jira.WebhookSecret != ""),
 			map[string]any{"url": in.Jira.BaseURL()})
@@ -386,25 +381,21 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 		add("meta_ads", m.Enabled, nil, map[string]any{"app_id": m.AppID, "business_id": m.BusinessID,
 			"tokens": tokens, "ad_accounts": len(m.AdAccounts), "permissions": metaads.Catalog().Permissions})
 	}
-	if a := in.AppStoreConnect; a != nil {
-		// THE TEAMS AND THE ROLES: each connection's issuer, the apps this node
-		// last read an agent's key list (never asked of Apple here), and what
-		// each Apple role allows.
-		var held appstoreconnect.Reach
-		if s.AppStoreConnectReach != nil {
-			held = s.AppStoreConnectReach()
-		}
-		add("app_store_connect", a.Enabled, nil, map[string]any{
-			"connections": appstoreconnect.Connections(a, held),
-			"roles":       appstoreconnect.Catalog().RoleOffers()})
-	}
 	if a := in.AppleAds; a != nil {
 		// THE API USERS AND THE ROLES, never a key: each connection's client ID
-		// and organization, and what each Apple Ads role allows.
-		var users []map[string]any
+		// and what each Apple Ads role allows. The company's list of ad accounts
+		// names no connection, so only a lone one is said to reach it; any other
+		// is open, reaching what its sign-in reaches.
+		accounts := []growth.Account{}
+		if len(a.Connections) == 1 {
+			for _, id := range a.AdAccounts {
+				accounts = append(accounts, growth.Account{Kind: "apple_ads", ID: id})
+			}
+		}
+		users := make([]growth.Connection, 0, len(a.Connections))
 		for _, id := range a.ConnectionIDs() {
-			c := a.Connections[id]
-			users = append(users, map[string]any{"id": id, "identity": c.ClientID, "org_id": c.OrgID})
+			users = append(users, growth.Connection{ID: id, Identity: a.Connections[id].ClientID,
+				RolesHeld: []string{}, Accounts: accounts, Open: len(accounts) == 0})
 		}
 		add("apple_ads", a.Enabled, nil, map[string]any{"connections": users, "ad_accounts": len(a.AdAccounts),
 			"roles": appleads.Catalog().RoleOffers()})
@@ -486,11 +477,14 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 		add("forge", true, nil, map[string]any{"app_id": in.ForgeAppID})
 	}
 	for name, c := range modules {
-		made, connected := in.Connections[name]
-		if !connected {
+		if _, connected := in.Connections[name]; !connected {
 			continue
 		}
-		detail := map[string]any{"module": cmp.Or(made.Module, name)}
+		of := company.ConnectionOf(name)
+		detail := map[string]any{"module": of.Installed}
+		if of.Product != "" {
+			detail["product"] = of.Product
+		}
 		if c != nil {
 			detail["title"], detail["version"] = c.Module.Title, c.Module.Version
 		}
@@ -636,7 +630,7 @@ func inboundPath(kind string) string {
 //
 // Grouped BY THE STORE rather than by a live counter: a live counter resets
 // with the process, and the question an operator asks — "is anything arriving
-// from GitLab" — is about recent history rather than about this pod's uptime.
+// from GitHub" — is about recent history rather than about this pod's uptime.
 //
 // `known` is the load-bearing field. A store that cannot be read and a store
 // with nothing in it are opposite facts, and a count of 0 expresses both — so
@@ -780,7 +774,7 @@ func (s Sources) countOutcomes(ctx context.Context, out *traffic, listing eventf
 }
 
 // seatsFor lists the handles that carry this surface in their own config:
-// LISTED, not counted, since "which seats reach GitLab" is followed at once by
+// LISTED, not counted, since "which seats reach GitHub" is followed at once by
 // "which ones". A seat carries a surface by its OWN field for it (a Slack
 // app, a per-seat project or space); one with none is
 // served by the company-wide account.

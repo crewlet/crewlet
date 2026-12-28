@@ -28,6 +28,7 @@ import (
 	"github.com/crewlet/crewlet/internal/module/pack"
 	"github.com/crewlet/crewlet/internal/nodememory"
 	"github.com/crewlet/crewlet/internal/objstore"
+	"github.com/crewlet/crewlet/internal/redeliver"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/setup"
 )
@@ -159,18 +160,18 @@ roles: [{name: Ada, integrations: {desk: {enabled: true}}}]
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reads, _ := e.seatReads(t.Context(), "desk", e.Company().Config).(connection.Reads); by.asker == nil || reads.Asker != by.asker {
+	if reads, _ := e.seatReads("desk", e.Company().Config).(connection.Reads); by.asker == nil || reads.Asker != by.asker {
 		t.Error("a sync a person starts asks a program that knows nothing of the last time")
 	}
 
 	// A CHANGE NOBODY SAVED is judged by the connection it would make, and one that
 	// leaves the connection alone by the one that runs.
 	draft := revised(t, e, strings.Replace(settings, "Ada", "Adah", 1), programmedDesk).Config
-	if reads, _ := e.seatReads(t.Context(), "desk", draft).(connection.Reads); reads.Asker != by.asker || reads.Sender != by.caller {
+	if reads, _ := e.seatReads("desk", draft).(connection.Reads); reads.Asker != by.asker || reads.Sender != by.caller {
 		t.Error("a change of something else has an asker and a sender of its own")
 	}
 	draft = revised(t, e, strings.Replace(settings, vendor.URL, "https://another.example.com", 1), programmedDesk).Config
-	if reads, _ := e.seatReads(t.Context(), "desk", draft).(connection.Reads); reads.Asker == nil || reads.Asker == by.asker || reads.Sender == by.caller {
+	if reads, _ := e.seatReads("desk", draft).(connection.Reads); reads.Asker == nil || reads.Asker == by.asker || reads.Sender == by.caller {
 		t.Error("another address of the desk is judged by what the one that runs says")
 	}
 }
@@ -292,6 +293,77 @@ func TestAProgramIsToldWhereAnAppsEventsGo(t *testing.T) {
 		if err != nil || told != c.want {
 			t.Errorf("reached at %q, the program is told %+v, want %+v (%v)", c.public, told, c.want, err)
 		}
+	}
+}
+
+// A MODULE'S ADDRESSES ARE CAUGHT UP ON WITH THE VENDORS': the company's, and that of each
+// agent that is on, can sign in, and whose deliveries this node could prove. Its program is
+// asked about each with where this deployment takes them.
+func TestAModulesAddressesAreCaughtUpOn(t *testing.T) {
+	t.Parallel()
+	e := connectedEngine(t, "")
+	e.webhookBase = "https://hooks.example.com"
+	var asked []string
+	(&standInHost{Program: asktest.Program{"missed": func(_ context.Context, q asktest.Question) (any, error) {
+		var about ask.MissedQuestion
+		err := q.Into(&about)
+		asked = append(asked, about.Address)
+		return ask.MissedAnswer{Tries: []ask.Try{}}, err
+	}}}).on(e)
+	sink, err := e.SetupSink(testParty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(sink.Record(t.Context(), "MODULE_DESK__HOOK", "s-0"), sink.Record(t.Context(), "MODULE_DESK__HOOK__ADA", "s-1"),
+		sink.Record(t.Context(), "MODULE_DESK__TOKEN__ADA", "t-1"), sink.Flush(t.Context())); err != nil {
+		t.Fatal(err)
+	}
+	e.refreshSecrets(t.Context())
+	for definition, want := range map[string][]string{
+		moduletest.Apps(): {"https://hooks.example.com/webhooks/desk", "https://hooks.example.com/webhooks/desk/ada"},
+		strings.Replace(moduletest.Apps(), "  missed: {by: program, horizon: 72h}\n", "", 1): nil,
+		moduletest.Robots: nil,
+	} {
+		runs(t, e, "roles: [{name: Ada, integrations: {desk: {enabled: true}}}, {name: Sam}]\nintegrations: {desk: {}}\n", definition)
+		asked = nil
+		for _, target := range e.catchUpTargets(t.Context()) {
+			if _, err := target.Failed(t.Context()); err != nil {
+				t.Error(err)
+			}
+		}
+		if !slices.Equal(asked, want) {
+			t.Errorf("the program is asked about %q, want %q", asked, want)
+		}
+	}
+}
+
+// WHAT CHANGED AT THE VENDOR AS A DELIVERY WAS SENT AGAIN IS THERE FOR THE NEXT PASS: the
+// round is nobody's pass, and its node seals it all the same and reads it from then on.
+func TestWhatSendingAgainChangedIsSealed(t *testing.T) {
+	t.Parallel()
+	e := connectedEngine(t, "")
+	e.webhookBase = "https://hooks.example.com"
+	(&standInHost{Program: asktest.Program{"resend": func(context.Context, asktest.Question) (any, error) {
+		return ask.ResendAnswer{Keep: map[string]string{"woken": "2026-12-27T05:00:00Z"}}, nil
+	}}}).on(e)
+	sink, err := e.SetupSink(testParty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(sink.Record(t.Context(), "MODULE_DESK__HOOK", "s-0"), sink.Flush(t.Context())); err != nil {
+		t.Fatal(err)
+	}
+	const hook, woken = "    hook: {", "    woken: {label: Switched on, by: program}\n"
+	runs(t, e, "integrations: {desk: {}}\n", strings.Replace(moduletest.Apps(), hook, woken+hook, 1))
+	targets := e.catchUpTargets(t.Context())
+	if len(targets) != 1 {
+		t.Fatalf("there are %d addresses, and the company has the only one", len(targets))
+	}
+	if err := targets[0].Redeliver(t.Context(), redeliver.Failure{Attempt: "12"}); err != nil {
+		t.Error(err)
+	}
+	if at, there := e.LookupSecret("MODULE_DESK__WOKEN"); !there || at != "2026-12-27T05:00:00Z" {
+		t.Errorf("the next pass reads %q, %t", at, there)
 	}
 }
 

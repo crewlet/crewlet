@@ -138,9 +138,9 @@ var secretCases = []fleetCase{{
 	// their values, never a failure one of them has to notice and retry.
 	name: "a rotation replaces the prior value",
 	fn: func(h *fleetHarness) {
-		h.putSecret("GITLAB_TOKEN", "v1:old", "key-1")
-		h.putSecret("GITLAB_TOKEN", "v2:new", "key-2")
-		rec, found := h.secret("GITLAB_TOKEN")
+		h.putSecret("HUB_TOKEN", "v1:old", "key-1")
+		h.putSecret("HUB_TOKEN", "v2:new", "key-2")
+		rec, found := h.secret("HUB_TOKEN")
 		if !found {
 			h.t.Fatal("the rotation removed the credential")
 		}
@@ -329,14 +329,14 @@ var secretCases = []fleetCase{{
 	// against a row it never saw.
 	name: "every read carries the row's version and every write moves it",
 	fn: func(h *fleetHarness) {
-		h.putSecret("GITLAB_TOKEN", "v1:old", "key-1")
-		first, _ := h.secret("GITLAB_TOKEN")
+		h.putSecret("HUB_TOKEN", "v1:old", "key-1")
+		first, _ := h.secret("HUB_TOKEN")
 		if first.Version == 0 {
 			h.t.Fatal("a stored row reads back with no version, so nothing " +
 				"can be conditioned on it")
 		}
-		h.putSecret("GITLAB_TOKEN", "v2:new", "key-1")
-		second, _ := h.secret("GITLAB_TOKEN")
+		h.putSecret("HUB_TOKEN", "v2:new", "key-1")
+		second, _ := h.secret("HUB_TOKEN")
 		if second.Version == first.Version {
 			h.t.Fatalf("a rotation left the version at %d", first.Version)
 		}
@@ -354,23 +354,23 @@ var secretCases = []fleetCase{{
 	// Both are an update at a version the row no longer holds.
 	name: "an update writes only while the row is at the version read",
 	fn: func(h *fleetHarness) {
-		h.putSecret("GITLAB_TOKEN", "v1:old", "key-1")
-		read, _ := h.secret("GITLAB_TOKEN")
-		h.putSecret("GITLAB_TOKEN", "v2:rotated", "key-1")
+		h.putSecret("HUB_TOKEN", "v1:old", "key-1")
+		read, _ := h.secret("HUB_TOKEN")
+		h.putSecret("HUB_TOKEN", "v2:rotated", "key-1")
 		wrote, err := h.f.UpdateSecret(h.ctx, coord.SecretRecord{
-			Name: "GITLAB_TOKEN", Value: "v3:resealed-old", KeyID: "key-2",
+			Name: "HUB_TOKEN", Value: "v3:resealed-old", KeyID: "key-2",
 			UpdatedAt: h.now(),
 		}, read.Version)
 		if err != nil || wrote {
 			h.t.Fatalf("an update at a version the row moved past = (%v, %v), "+
 				"want it refused", wrote, err)
 		}
-		if rec, _ := h.secret("GITLAB_TOKEN"); rec.Value != "v2:rotated" {
+		if rec, _ := h.secret("HUB_TOKEN"); rec.Value != "v2:rotated" {
 			h.t.Fatalf("the refused update replaced the rotation: %q", rec.Value)
 		}
-		current, _ := h.secret("GITLAB_TOKEN")
+		current, _ := h.secret("HUB_TOKEN")
 		wrote, err = h.f.UpdateSecret(h.ctx, coord.SecretRecord{
-			Name: "GITLAB_TOKEN", Value: "v3:resealed", KeyID: "key-2",
+			Name: "HUB_TOKEN", Value: "v3:resealed", KeyID: "key-2",
 			UpdatedAt: h.now(),
 		}, current.Version)
 		if err != nil || !wrote {
@@ -378,29 +378,29 @@ var secretCases = []fleetCase{{
 				"written", wrote, err)
 		}
 		// GONE IS NOT A VERSION.
-		gone, _ := h.secret("GITLAB_TOKEN")
-		if _, err = h.f.DeleteSecret(h.ctx, "GITLAB_TOKEN"); err != nil {
+		gone, _ := h.secret("HUB_TOKEN")
+		if _, err = h.f.DeleteSecret(h.ctx, "HUB_TOKEN"); err != nil {
 			h.t.Fatalf("DeleteSecret: %v", err)
 		}
 		wrote, err = h.f.UpdateSecret(h.ctx, coord.SecretRecord{
-			Name: "GITLAB_TOKEN", Value: "v4:resurrected", KeyID: "key-2",
+			Name: "HUB_TOKEN", Value: "v4:resurrected", KeyID: "key-2",
 			UpdatedAt: h.now(),
 		}, gone.Version)
 		if err != nil || wrote {
 			h.t.Fatalf("an update of a deleted row = (%v, %v), want it refused", wrote, err)
 		}
-		if _, found := h.secret("GITLAB_TOKEN"); found {
+		if _, found := h.secret("HUB_TOKEN"); found {
 			h.t.Fatal("an update brought a deleted row back")
 		}
 		// NOR IS ZERO: a caller that never read one has judged nothing.
 		if wrote, err := h.f.UpdateSecret(h.ctx, coord.SecretRecord{
-			Name: "GITLAB_TOKEN", Value: "v5:blind", KeyID: "key-2",
+			Name: "HUB_TOKEN", Value: "v5:blind", KeyID: "key-2",
 			UpdatedAt: h.now(),
 		}, 0); err != nil || wrote {
 			h.t.Fatalf("an update at version zero = (%v, %v), want nothing written",
 				wrote, err)
 		}
-		if _, found := h.secret("GITLAB_TOKEN"); found {
+		if _, found := h.secret("HUB_TOKEN"); found {
 			h.t.Fatal("an update at version zero created the row")
 		}
 	},

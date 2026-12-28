@@ -320,8 +320,8 @@ test("a public act without text is drawn as the fields it changes, and a live de
   const live: GrowthCard = {
     ...spend(),
     act: "public_post",
-    product: "app_store_connect",
-    app: "App Store Connect",
+    product: "google_play",
+    app: "Google Play",
     money: null,
     acts: [
       {
@@ -353,7 +353,7 @@ test("a public act without text is drawn as the fields it changes, and a live de
   draw(live);
   expect(screen.getByText("Notes that sync")).toBeTruthy();
   expect(screen.getByText("Notes for teams")).toBeTruthy();
-  expect(screen.getByText(/Customers see all 2 on App Store Connect/)).toBeTruthy();
+  expect(screen.getByText(/Customers see all 2 on Google Play/)).toBeTruthy();
   expect(screen.queryByText(/where anyone can read/)).toBeNull();
   expect(screen.getByText("What will change (2)")).toBeTruthy();
   expect(screen.getByRole("checkbox", { name: /cannot be undone/ })).toBeTruthy();
@@ -427,6 +427,7 @@ function refund(extra: Partial<GrowthCard> = {}): GrowthCard {
         address: "https://desk.example.com/api/tickets/T-12/refunds",
         as: "agent",
         own: true,
+        where: {},
         header: { "X-Region": "eu" },
         body: '{"note":"Sorry"}',
       },
@@ -541,10 +542,11 @@ test("a module's call says in whose name each of its requests goes", () => {
       sends: [
         { ...one!, as: "company", own: false, header: {}, body: "" },
         { ...one!, method: "DELETE", as: "nobody", own: false },
+        { ...one!, method: "PUT", where: { project: "abc-0001", mode: "plain" } },
       ],
     }),
   );
-  fireEvent.click(screen.getByText("All 2 requests"));
+  fireEvent.click(screen.getByText("All 3 requests"));
   expect(screen.getByText(/^POST https:/).textContent).toBe(
     "POST https://desk.example.com/api/tickets/T-12/refunds",
   );
@@ -553,4 +555,9 @@ test("a module's call says in whose name each of its requests goes", () => {
     screen.getByText("Sent in the company's name, with a credential that isn't shown."),
   ).toBeTruthy();
   expect(screen.getByText("Sent without a credential.")).toBeTruthy();
+  expect(
+    screen.getByText(
+      "Sent in the agent's own name, with a credential that isn't shown. Signed for project abc-0001, mode plain.",
+    ),
+  ).toBeTruthy();
 });

@@ -38,12 +38,12 @@ type Page struct {
 func (p *Page) Host() string { return hostOf(p.URL) }
 
 // PageHosts are the hosts of d's pages, each once.
-func (d *Definition) PageHosts() []Template {
-	var out []Template
+func (d *Definition) PageHosts() []Host {
+	var out []Host
 	for i := range d.Pages {
 		h, err := parseTemplate(d.Pages[i].Host())
-		if err == nil && !slices.ContainsFunc(out, func(o Template) bool { return o.String() == h.String() }) {
-			out = append(out, h)
+		if err == nil && !slices.ContainsFunc(out, func(o Host) bool { return o.String() == h.String() }) {
+			out = append(out, Host{Template: h})
 		}
 	}
 	return out

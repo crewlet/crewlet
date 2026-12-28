@@ -155,26 +155,20 @@ test("an identity is handed in to its own route, and given up with a DELETE ther
     verdict: { outcome: "works", summary: "Works." },
     access: pagerAnswer(),
   });
-  await accessApi.identity("app_store_connect", "growth", "app_store_connect", {
+  await accessApi.identity("storefront", "growth", "storefront", {
     way: "handed_in",
-    value: "-----BEGIN PRIVATE KEY-----",
-    file_name: "AuthKey_TESTKEY001.p8",
-    id: "TESTKEY001",
-    detail: "85012345",
+    value: "a-token",
   });
   const keep = calls.at(-1)!;
   expect(keep.url).toContain(
-    "/setup/integrations/app_store_connect/access/seats/growth/app_store_connect/identity",
+    "/setup/integrations/storefront/access/seats/growth/storefront/identity",
   );
   expect(keep.init.method).toBe("POST");
   expect(JSON.parse(String(keep.init.body))).toEqual({
     way: "handed_in",
-    value: "-----BEGIN PRIVATE KEY-----",
-    file_name: "AuthKey_TESTKEY001.p8",
-    id: "TESTKEY001",
-    detail: "85012345",
+    value: "a-token",
   });
-  // GIVEN UP WHERE THE VENDOR KEEPS A COMPANY IDENTITY: App Store Connect keeps none.
+  // GIVEN UP WHERE THE VENDOR KEEPS A COMPANY IDENTITY.
   await accessApi.useCompany("meta_ads", "growth", "meta_ads");
   const drop = calls.at(-1)!;
   expect(drop.url).toContain("/setup/integrations/meta_ads/access/seats/growth/meta_ads/identity");

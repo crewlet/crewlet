@@ -33,7 +33,7 @@ type Settings struct {
 // a method that reaches no secret ([connection.Connection.AtlasAccount]).
 type connected struct {
 	name    string
-	module  string
+	to      module.Ref
 	title   string
 	account connection.AtlasAccount
 }
@@ -47,8 +47,7 @@ func connections(c *config.Company) []connected {
 	var out []connected
 	for _, name := range connection.Names(c) {
 		if conn, err := connection.Of(c, name); err == nil && conn.Made {
-			out = append(out, connected{name: name, module: conn.Installed, title: conn.Module.Title,
-				account: conn.AtlasAccount()})
+			out = append(out, connected{name: name, to: conn.Ref, title: conn.Module.Title, account: conn.AtlasAccount()})
 		}
 	}
 	return out
@@ -157,12 +156,10 @@ var integrationRows = map[integration.Kind]func(b *builder, c *config.Company){
 	integration.KindJira:            jira,
 	integration.KindConfluence:      confluence,
 	integration.KindGitHub:          github,
-	integration.KindGitLab:          gitlab,
 	integration.KindAWS:             aws,
 	integration.KindGoogleCloud:     googleCloud,
 	integration.KindSSH:             sshHosts,
 	integration.KindMetaAds:         metaAds,
-	integration.KindAppStoreConnect: appStoreConnect,
 	integration.KindAppleAds:        appleAds,
 	integration.KindGoogleAnalytics: googleAnalytics,
 	integration.KindAdMob:           adMob,
@@ -215,7 +212,7 @@ func (b *builder) connection(of connected) {
 func (s Settings) VendorTitles() map[atlas.Vendor]string {
 	out := map[atlas.Vendor]string{}
 	for _, of := range s.connected {
-		if v := of.account.Vendor; !v.Known() && string(v) == of.module {
+		if v := of.account.Vendor; !v.Known() && string(v) == of.to.Own() {
 			out[v] = of.title
 		}
 	}
@@ -227,7 +224,7 @@ func (s Settings) VendorTitles() map[atlas.Vendor]string {
 func (s Settings) SourceTitles() map[string]string {
 	out := map[string]string{}
 	for _, of := range s.connected {
-		out[of.name] = module.ConnectionName(of.title, of.module, of.name)
+		out[of.name] = module.ConnectionName(of.title, of.to, of.name)
 	}
 	return out
 }
@@ -333,19 +330,6 @@ func github(b *builder, c *config.Company) {
 	forge(b, "integrations.github", atlas.VendorGitHub, g.WebURL(), org, "GitHub", g.Enabled, repos)
 }
 
-func gitlab(b *builder, c *config.Company) {
-	g := c.Integrations.GitLab
-	if g == nil {
-		return
-	}
-	var group string
-	var projects []string
-	if p := g.Provisioning; p != nil {
-		group, projects = p.Group, p.Projects
-	}
-	forge(b, "integrations.gitlab", atlas.VendorGitLab, g.URL, group, "GitLab", g.Enabled, projects)
-}
-
 // metaAds records the connected Meta business portfolio, keyed by its ID
 // where the document names it, else by its app's ID; neither is a secret.
 func metaAds(b *builder, c *config.Company) {
@@ -358,20 +342,6 @@ func metaAds(b *builder, c *config.Company) {
 		where, key = "integrations.meta_ads.app_id", strings.TrimSpace(m.AppID)
 	}
 	b.account(where, atlas.VendorMeta, key, key, "Meta Ads Manager", m.Enabled)
-}
-
-// appStoreConnect records each connected App Store Connect team, keyed by its
-// issuer ID, which is not a secret.
-func appStoreConnect(b *builder, c *config.Company) {
-	a := c.Integrations.AppStoreConnect
-	if a == nil {
-		return
-	}
-	for _, id := range a.ConnectionIDs() {
-		issuer := strings.ToLower(a.Connections[id].IssuerID)
-		b.account("integrations.app_store_connect.connections."+id+".issuer_id", atlas.VendorApple, issuer, issuer,
-			"App Store Connect", a.Enabled, atlas.CapabilityAppDelivery)
-	}
 }
 
 // appleAds records each connected Apple Ads organization, keyed by its ID

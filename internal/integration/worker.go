@@ -131,9 +131,9 @@ var ErrCredentialRejected = errors.New("integration: the third-party app refused
 // disconnect that is simply early.
 var ErrDisconnectUnavailable = errors.New("integration: this node cannot complete a disconnect yet")
 
-// ErrBlockNotRemoved reports a disconnect whose own teardown finished and
-// whose last step, the revision that removes the integration from the company
-// document, was refused.
+// ErrBlockNotRemoved reports a disconnect whose last step, the revision that
+// removes the integration from the company document, was refused, or would be:
+// a connection that others rest on is not torn down first to find that out.
 //
 // A DIFFERENT FAILURE FROM THE VENDOR'S, and said as one: nothing at the
 // third-party app is in the way, so "the vendor has not let the disconnect

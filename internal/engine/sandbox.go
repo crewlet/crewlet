@@ -438,7 +438,7 @@ type runEnv struct {
 
 	// tools is the names of env that hand a tool in the box one of the
 	// seat's own vendor credentials ([config.Company.SeatCredentialVariables]),
-	// glab's GITLAB_TOKEN set to the seat's sealed token: in the box like the
+	// gh's GITHUB_TOKEN set to the seat's sealed token: in the box like the
 	// rest of env, and never judged as a sign-in ([newExecutorEnv]).
 	tools []string
 
@@ -2109,7 +2109,7 @@ func runnerAsked(asked *sandbox.AskedRun, seal *sandbox.CallSeal) *runner.Asked 
 		Question: asked.Question, Answer: asked.Answer, By: asked.By,
 		Branch: asked.Branch, SessionID: asked.SessionID, BoxKept: asked.BoxKept,
 		Label: asked.Label, Withdrawn: asked.Withdrawn, Waited: asked.Waited, Called: asked.Called,
-		CallsReturned: asked.CallsReturned,
+		CallsReturned: asked.CallsReturned, Prompt: asked.Prompt,
 	}
 	if m := asked.Meet; m != nil {
 		// UNOPENED UNTIL THE RESUME OPENS IT with the run steers

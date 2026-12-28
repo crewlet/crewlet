@@ -71,14 +71,8 @@ var Crewlet = Rule{What: "Name", Min: 3, Max: 30, LetterFirst: true,
 
 // The vendors' rules, each the vendor's published one where it has one.
 var (
-	// AppStoreConnect is a team key's name: Apple publishes no rule.
-	AppStoreConnect = with(Crewlet, "Team key name")
-
 	// MetaAds is a system user's name: Meta publishes no rule.
 	MetaAds = with(Crewlet, "System user name")
-
-	// GitLab is a personal access token's name: GitLab publishes no rule.
-	GitLab = with(Crewlet, "Token name")
 
 	// Google is a service account's ID: 6 to 30 lowercase letters, digits and
 	// hyphens, a letter first and no hyphen last, unique in an identity

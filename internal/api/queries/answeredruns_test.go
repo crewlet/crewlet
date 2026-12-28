@@ -3,6 +3,8 @@ package queries_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"reflect"
 	"testing"
 	"time"
 
@@ -81,6 +83,54 @@ func TestARunsAnsweredQuestionIsAnAnsweredDecision(t *testing.T) {
 		item.Answer.Body != "The unit suite" || item.Answer.By != "ana" {
 		t.Errorf("the answered run ask is %+v, want the question, its options, the choice "+
 			"and its label as the answer, by ana", item)
+	}
+}
+
+// SEVERAL ANSWERED QUESTIONS ARE ONE ANSWERED DECISION: each question with what it was
+// given, and in a line, for a list that shows one answer beside another, what was chosen of
+// each by its label. The person's own words, where they wrote any, are that line.
+//
+// Mutation: leave the line empty where nobody wrote words, or the answers off the item, and
+// this fails.
+func TestSeveralAnsweredQuestionsAreOneAnsweredDecision(t *testing.T) {
+	t.Parallel()
+	db := openStore(t)
+	now := time.Now().UTC()
+	asked := []decision.Question{{ID: "1", Question: "Which database?",
+		Options: []decision.Option{{ID: "1", Label: "Postgres"}, {ID: "2", Label: "SQLite"}}},
+		{ID: "2", Question: "Which checks?", Multiple: true,
+			Options: []decision.Option{{ID: "1", Label: "Lint"}, {ID: "2", Label: "Tests"}}}}
+	answers := []decision.Answer{{Question: "2", Options: []string{"1", "2"}}, {Question: "1", Words: "whatever ops runs"}}
+	var recs []store.EventRecord
+	for i, words := range []string{"", "ask me again if it fails"} {
+		e := types.ExecutorAnswered{AgentHandle: "swe", TurnID: fmt.Sprintf("t-%d", i), LaunchID: "l",
+			Question: "2 questions", Questions: asked, Answers: answers, Answer: words, Outcome: types.AnswerResumed,
+			AudienceHandles: []string{"ana"}, AnsweredBy: "ana", AnsweredByKind: "human", AskedAt: now.Add(-3 * time.Hour)}
+		raw, err := json.Marshal(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		recs = append(recs, store.EventRecord{ID: e.TurnID, Type: e.EventType(), Source: "engine",
+			Time: now.Add(-time.Duration(i+1) * time.Hour), Category: "task", Actor: "SWE", Summary: "answered",
+			Payload: raw, Tags: store.ExtractTags(raw)})
+	}
+	storetest.WriteEvents(t, db.Events(), recs)
+	s := viewerSources(t, &stubWork{})
+	s.Events = fleetOf(db.Events())
+	got, err := askHolding(t, s, "ana", "answered_decisions", nil, iam.GrantWorklet)
+	if err != nil {
+		t.Fatalf("answered_decisions: %v", err)
+	}
+	items := got.(map[string]any)["items"].([]any)
+	if len(items) != 2 {
+		t.Fatalf("listed %d answered decisions, want both: %+v", len(items), items)
+	}
+	for i, want := range []string{"whatever ops runs; Lint, Tests", "ask me again if it fails"} {
+		item := items[i].(queries.AnsweredRunAsk)
+		if item.Answer.Body != want || !reflect.DeepEqual(item.Answers, answers) ||
+			!reflect.DeepEqual(item.Run.Questions, asked) {
+			t.Errorf("the answered ask is %+v, want both questions with their answers, in a line %q", item, want)
+		}
 	}
 }
 

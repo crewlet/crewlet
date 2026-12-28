@@ -129,8 +129,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 // the process ([runIn]).
 type invocation struct {
 	// environ is where a node-talking command reads its credential
-	// ([nodeTokenOrEmpty]) and a provisioning command the operator's
-	// ([operatorCredential]).
+	// ([nodeTokenOrEmpty]).
 	environ config.Source
 }
 
@@ -287,7 +286,7 @@ func runIn(inv invocation, args []string, stdout, stderr io.Writer) (err error) 
 	case "email-worker":
 		// The literal is mailserver.WorkerCommand, held together as mcp-relay's.
 		return mailserver.RunWorker(rest)
-	case "gitlab", "github", "jira", "slack", "confluence":
+	case "github", "jira", "slack", "confluence":
 		return runIntegration(inv, cmd, rest, stdout, stderr)
 	default:
 		usage(stderr)
@@ -401,7 +400,6 @@ Usage:
                               program in
   crewlet email-worker        Not for people: the walled-off process that opens an
                               email for the engine, or takes one to another mail server
-  crewlet gitlab <cmd>        Register a GitLab group's webhook and its signing secret
   crewlet github <cmd>        Report a GitHub deployment's seat accounts and hook it
   crewlet jira <cmd>          Report a Jira instance's seat accounts and projects
   crewlet slack <cmd>         Retired: each agent's Slack app is the reconcile loop's
@@ -2240,9 +2238,6 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			// Which surfaces a pass converges, so the roll-up can tell one
 			// awaiting its first report from one that never gets any.
 			Converges: e.Converges,
-			// The apps each App Store Connect team was last read to reach,
-			// held on this node by the pass and the access routes' reads.
-			AppStoreConnectReach: e.AppStoreConnectReach,
 			// The durable record of every detached executor, whole: the board
 			// needs the row's own facts (branch, pause TTL, bridge call log)
 			// the live panel lacks. The fleet's record, since a run is

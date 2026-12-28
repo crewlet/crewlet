@@ -58,9 +58,9 @@ func (m *Moves) Tell() {
 	}
 }
 
-// until has look look at the rows, now and whenever they moved, until it is done or ctx
-// ends.
-func (m *Moves) until(ctx context.Context, look func() (done bool, err error)) error {
+// until has look look at the rows until it is done or ctx ends: now, whenever this node's rows
+// moved, and every so often for a node that has none.
+func (m *Moves) until(ctx context.Context, every time.Duration, look func() (done bool, err error)) error {
 	for {
 		moved := m.Next()
 		if done, err := look(); done || err != nil {
@@ -68,6 +68,7 @@ func (m *Moves) until(ctx context.Context, look func() (done bool, err error)) e
 		}
 		select {
 		case <-moved:
+		case <-time.After(every):
 		case <-ctx.Done():
 			return ctx.Err()
 		}

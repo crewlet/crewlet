@@ -272,7 +272,7 @@ function mount(hash: string, c: Case): { writes: { path: string; body: unknown }
 
 /** A product's row on the Google page. */
 async function row(name: string): Promise<HTMLElement> {
-  const label = await screen.findByText(name, { selector: ".int-google-name" });
+  const label = await screen.findByText(name, { selector: ".int-product-name" });
   return label.closest("li") as HTMLElement;
 }
 

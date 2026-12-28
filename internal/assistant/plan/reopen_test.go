@@ -192,81 +192,15 @@ func TestAPlanKeepsAClaimOnlyForAStepStillToDo(t *testing.T) {
 	}
 }
 
-// THE PLAN THE MODEL READS CARRIES EACH STEP'S VERIFY, AND WHO SAVES A KEY.
-// On a plan started with Let Ask Crewlet do it, a key the app holds is saved
-// by the dashboard, the model naming no press, a tainted plan's the same way
-// (the choice took the plan as seen); with no key held the card offers the
-// identity's Open alone, never the person's word; a step held for a press
-// (the model's reopen, a later revision) saves only at Continue; walked
-// through, the press is the person's. Mutation: drop the verify, name a press
-// for the plan's own save or I've done it with no key, hold a tainted plan's
-// key, or let a held step save by itself, and this fails.
-func TestThePlanTheModelReadsCarriesEachVerifyAndWhoSavesTheKey(t *testing.T) {
+// THE PLAN THE MODEL READS CARRIES EACH STEP'S VERIFY. Mutation: drop the
+// verify, and this fails.
+func TestThePlanTheModelReadsCarriesEachVerify(t *testing.T) {
 	t.Parallel()
 	card := wire.PlanCard{Title: "Fix the key", Mode: wire.PlanAuto, Steps: []wire.PlanStep{
-		{ID: "make-key", Title: "Generate a team key at Apple", Where: "App Store Connect",
-			Kind: wire.PlanOutside, State: wire.PlanDone, Verify: "The row no longer reads Refused.",
-			Browser: &wire.PlanBrowser{Sites: []string{"appstoreconnect.apple.com"}, Upload: "hand-in",
-				Identity: &wire.PlanBrowserIdentity{Seat: "sre", Agent: "Site Reliability Engineer",
-					Lane: "app_store_connect", LaneName: "App Store Connect"}}},
-		{ID: "hand-in", Title: "Set up its identity", Where: "Crewlet", Kind: wire.PlanCrewlet,
-			State: wire.PlanNext, Watch: wire.PlanWatchRead},
-	}}
+		{ID: "make-key", Title: "Generate a team key at Meta", Where: "Meta Ads Manager",
+			Kind: wire.PlanOutside, State: wire.PlanNext, Verify: "The row no longer reads Refused."}}}
 	if said := plan.Said(card, provenance.NewBoundary()); !strings.Contains(said, "verified when: The row no longer reads Refused.") {
 		t.Errorf("the plan reads %q, want the step's recorded verify", said)
-	}
-	held := plan.Asked{Desktop: true, Held: map[string]wire.HeldFileWhere{"hand-in": wire.HeldInApp}}
-	next := plan.Next(card, held)
-	for _, want := range []string{"The plan is running", "saves the key the browser step downloaded " +
-		"as Site Reliability Engineer's App Store Connect identity by itself", "nothing to press",
-		"you never see or handle the key", "still help with the rest of the request"} {
-		if !strings.Contains(next, want) {
-			t.Errorf("the key's step reads %q, want %q", next, want)
-		}
-	}
-	if strings.Contains(next, "press “"+wire.PlanLabelOpen) || strings.Contains(next, "“"+wire.PlanLabelDone+"”") {
-		t.Errorf("the key's step names a press the running plan does not show: %q", next)
-	}
-	// NO KEY HELD (its hold over, the app restarted): the running card offers
-	// the identity's Open alone, and the step is done once the identity works.
-	none := card
-	none.Steps = slices.Clone(card.Steps)
-	none.Steps[1].Open = &wire.Link{Label: "the agent's App Store Connect identity",
-		Screen: "integration-agent-action",
-		Href:   "#/company/integrations/app_store_connect?do=identity&seat=sre&tab=agents"}
-	if next := plan.Next(none, plan.Asked{Desktop: true}); !strings.Contains(next, "The plan is running") ||
-		!strings.Contains(next, "offers “"+wire.PlanLabelOpen+" the agent's App Store Connect identity” alone") ||
-		!strings.Contains(next, "done once that identity works") ||
-		!strings.Contains(next, "You never see or handle the key") ||
-		strings.Contains(next, "“"+wire.PlanLabelDone+"”") {
-		t.Errorf("a running plan's key step with no key held reads %q, want its Open alone", next)
-	}
-	reopened := card
-	reopened.Steps = slices.Clone(card.Steps)
-	reopened.Steps[1].AwaitsPress = true
-	if next := plan.Next(reopened, held); !strings.Contains(next, "press “"+wire.PlanLabelContinue+"” on it") ||
-		strings.Contains(next, "by itself, asking") {
-		t.Errorf("a key step the model made current again reads %q, want the person's Continue", next)
-	}
-	tainted := card
-	tainted.Taint = provenance.SourceWebPage
-	if next := plan.Next(tainted, held); !strings.Contains(next, "identity by itself") ||
-		!strings.Contains(next, "nothing to press") || !strings.Contains(next, "you never see or handle the key") ||
-		strings.Contains(next, "press “"+wire.PlanLabelContinue+"” on it") {
-		t.Errorf("a tainted plan's key step the choice took reads %q, want the plan's own save", next)
-	}
-	revised := tainted
-	revised.Steps = slices.Clone(tainted.Steps)
-	revised.Steps[1].AwaitsPress = true
-	if next := plan.Next(revised, held); !strings.Contains(next, "press “"+wire.PlanLabelContinue+"” on it") ||
-		!strings.Contains(next, "You never see or handle the key") || strings.Contains(next, "by itself, asking") {
-		t.Errorf("a tainted plan's key step a later revision changed reads %q, want the person's Continue", next)
-	}
-	guided := card
-	guided.Mode = wire.PlanGuide
-	if next := plan.Next(guided, held); !strings.Contains(next, "which only the person's own press "+
-		"saves") || strings.Contains(next, "The plan is running") {
-		t.Errorf("a walked-through plan's key step reads %q, want the person's own press", next)
 	}
 }
 
@@ -294,7 +228,7 @@ func TestAHeldChangeStepWaitsForThePersonsPrepare(t *testing.T) {
 	}
 	// A SETUP FORM'S HELD CHANGE waits for its own press, Do it; a seat
 	// goal's change on a setup plan is prepared as a goal plan's is.
-	card.Source, card.Kind = wire.PlanFromSetup, "app_store_connect"
+	card.Source, card.Kind = wire.PlanFromSetup, "meta_ads"
 	if next := plan.Next(card, at); !strings.Contains(next, "press “"+wire.PlanLabelPrepare+"” on it") {
 		t.Errorf("a held seat change on a setup plan reads %q, want the person's Prepare", next)
 	}
@@ -309,9 +243,8 @@ func TestAHeldChangeStepWaitsForThePersonsPrepare(t *testing.T) {
 // A PRESS FOR IT (ADR-0186): an unstarted plan, a step the plan works by
 // itself, one held for the person's word and one the check still refutes are
 // each told with the move, and none with the Continue or Try again a move
-// makes. A key's save stays the person's own press. Without the move, the
-// press is named as before. Mutation: drop the move from any of these, or
-// offer a key's save as a move, and this fails.
+// makes. Without the move, the press is named as before. Mutation: drop the
+// move from any of these, and this fails.
 func TestWhereTheChatMovesThePlanItsWordsNameTheMove(t *testing.T) {
 	t.Parallel()
 	const move = "plan_move"
@@ -360,18 +293,5 @@ func TestWhereTheChatMovesThePlanItsWordsNameTheMove(t *testing.T) {
 	if next := plan.Next(held, plan.Asked{Desktop: true}); !strings.Contains(next,
 		"press “"+wire.PlanLabelContinue+"” on it") {
 		t.Errorf("with no move offered a held step reads %q, want the person's Continue", next)
-	}
-	key := wire.PlanCard{Title: "Fix the key", Mode: wire.PlanAuto, Steps: []wire.PlanStep{
-		{ID: "make-key", Title: "Generate a key", Where: "App Store Connect", Kind: wire.PlanOutside,
-			State: wire.PlanDone, Browser: &wire.PlanBrowser{Sites: []string{"appstoreconnect.apple.com"},
-				Upload: "hand-in", Identity: &wire.PlanBrowserIdentity{Seat: "sre", Agent: "SRE",
-					Lane: "app_store_connect", LaneName: "App Store Connect"}}},
-		{ID: "hand-in", Title: "Set up its identity", Where: "Crewlet", Kind: wire.PlanCrewlet,
-			State: wire.PlanNext, Watch: wire.PlanWatchRead, AwaitsPress: true},
-	}}
-	at := plan.Asked{Desktop: true, Move: move, Held: map[string]wire.HeldFileWhere{"hand-in": wire.HeldInApp}}
-	if next := plan.Next(key, at); !strings.Contains(next, "press “"+wire.PlanLabelContinue+"” on it") ||
-		strings.Contains(next, "resume move") {
-		t.Errorf("a held key's save reads %q, want the person's own Continue", next)
 	}
 }

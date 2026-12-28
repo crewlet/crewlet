@@ -277,6 +277,7 @@ func (e *Engine) buildMailboxes(b *Backends, nodeID string) (*maintenance.Mailbo
 		Work:     e.rehomeSeatWork,
 		Runs:     e.retireSeatRuns,
 		Sessions: e.retireSeatSessions,
+		Emails:   e.retireSeatEmails,
 	})
 }
 

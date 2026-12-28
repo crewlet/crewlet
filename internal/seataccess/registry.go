@@ -142,8 +142,8 @@ func Lookup(kind integration.Kind) (Vendor, bool) {
 // FixedLevels is a vendor whose levels are, at least in part, this engine's own
 // fixed set rather than a list it reads from the vendor, so they can be named
 // with no session: those levels as its [Session.Options] offers them, before
-// any is marked unavailable. A vendor that also lists levels live (GitLab's
-// custom roles) answers its fixed ones alone.
+// any is marked unavailable. A vendor that also lists levels live
+// answers its fixed ones alone.
 type FixedLevels interface {
 	FixedLevels(lane Lane) []Level
 }
@@ -154,6 +154,16 @@ func ModuleLevels(d *module.Definition) []Level {
 	var out []Level
 	for _, l := range d.Levels() {
 		out = append(out, Level{ID: l.Value, Name: l.Label, Note: l.Note, Administers: l.Administers})
+	}
+	return out
+}
+
+// ModulePermissions are the permissions the file of an installed module gives its agents
+// one by one, in its order.
+func ModulePermissions(d *module.Definition) []PermissionSpec {
+	var out []PermissionSpec
+	for _, p := range d.Permissions() {
+		out = append(out, PermissionSpec{Key: p.Key, Name: p.Label, WriteOnly: p.WriteOnly, AdministersOnWrite: p.Administers})
 	}
 	return out
 }

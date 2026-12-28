@@ -63,7 +63,7 @@ const diff = {
   to: "01JCFGAAAA0000000000000001",
   changes: [
     { path: "integrations.pager.settings.owner", kind: "added", to: "sre-lead" },
-    { path: "integrations.gitlab.url", kind: "changed", from: "a", to: "b" },
+    { path: "integrations.jira.url", kind: "changed", from: "a", to: "b" },
     { path: "integrations.slack", kind: "removed", from: {} },
   ],
   changes_total: 3,
@@ -196,8 +196,8 @@ test("a change is drawn as its setting's lines, each kind said in words", async 
   ]);
   expect(lines.map((el) => el.querySelector(".crewlet-diff-view__path")?.textContent)).toEqual([
     "integrations.pager.settings.owner",
-    "integrations.gitlab.url",
-    "integrations.gitlab.url",
+    "integrations.jira.url",
+    "integrations.jira.url",
     "integrations.slack",
   ]);
   // AND THE VALUE OF THE SIDE EACH LINE IS: the new for an addition, the old

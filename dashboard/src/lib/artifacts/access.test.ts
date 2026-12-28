@@ -13,7 +13,7 @@ const PERSON: ViewerState = {
   doclet: false,
   chatlet: false,
   gitlet: false,
-  chatVendors: [],
+  chatVendor: null,
   handle: "maya",
   owner: "maya",
   name: "Maya Ortiz",

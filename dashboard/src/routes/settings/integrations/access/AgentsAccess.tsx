@@ -87,14 +87,7 @@ import {
   RotateDialog,
   ScopeDialog,
 } from "./Dialogs.tsx";
-import { saveIdentity, settleHanded } from "~/lib/seatAccess/identitySave.ts";
-import {
-  fileFilled,
-  heldFile,
-  identitySlot,
-  readFile,
-  type HandedFile,
-} from "~/lib/desktop/handoff.ts";
+import { saveIdentity } from "~/lib/seatAccess/identitySave.ts";
 import { IdentityBox, IdentitySheet, identityActs, verdictOf } from "./Identity.tsx";
 import type { AgentArrival, SeatLinkAction } from "../address.ts";
 import {
@@ -169,8 +162,6 @@ export interface AgentsAccessProps {
   stepFor?: ((handle: string) => ReactNode) | undefined;
   /** An agent's own setup at the integration, where it has a form of its own (an installed module's). */
   setupFor?: ((handle: string) => AgentSetup | null) | undefined;
-  /** Why the vendor's list of scope entries could not be read (names may be missing), and the fix; said once. */
-  scopeNote?: string | undefined;
   /** The agent the address names (`seat=`), and the sheet of its row it asks for (`do=`). */
   arrive?: AgentArrival | undefined;
   /**
@@ -275,7 +266,6 @@ export const AgentsAccess = memo(function AgentsAccess({
   only,
   stepFor,
   setupFor,
-  scopeNote,
   arrive,
   settle,
 }: AgentsAccessProps) {
@@ -294,29 +284,9 @@ export const AgentsAccess = memo(function AgentsAccess({
     seat: AccessSeat;
     lane: Lane;
     identity: AccessIdentity;
-    /** A file a plan step downloaded for this agent's sheet, held until it is saved. */
-    handed: { held: HandedFile; file: File } | null;
   } | null>(null);
-  /**
-   * Open the agent's identity sheet; one its plan step's button opened takes
-   * the file that step holds for it.
-   */
-  const identify = (seat: AccessSeat, lane: Lane, identity: AccessIdentity, takes = false) => {
-    const held = takes ? heldFile(kind, identitySlot(seat.handle, lane.key)) : null;
-    setIdentifying({ seat, lane, identity, handed: null });
-    if (!held) return;
-    // THE FILE'S TEXT IS THE APP'S (`file.get` after a reload): the sheet takes
-    // it once it answers, as if the person had chosen it.
-    void readFile(held).then((text) => {
-      if (text === null) return;
-      fileFilled(held);
-      setIdentifying((was) =>
-        was?.seat.handle === seat.handle && was.lane.key === lane.key
-          ? { ...was, handed: { held, file: new File([text], held.name) } }
-          : was,
-      );
-    });
-  };
+  const identify = (seat: AccessSeat, lane: Lane, identity: AccessIdentity) =>
+    setIdentifying({ seat, lane, identity });
   // EVERY ROW'S RUNNING CHECKS, so one finishing never clears another's.
   const [checking, setChecking] = useState<ReadonlySet<string>>(new Set());
   const [said, setSaid] = useState("");
@@ -469,8 +439,8 @@ export const AgentsAccess = memo(function AgentsAccess({
     }
   };
 
-  // AN AGENT'S OWN IDENTITY, saved the one way (`lib/seatAccess/identitySave.ts`), which a
-  // plan's own save of a downloaded key shares: the verdict and the tab as it now stands.
+  // AN AGENT'S OWN IDENTITY, saved (`lib/seatAccess/identitySave.ts`): the
+  // verdict and the tab as it now stands.
   const checkIdentity = async (
     seat: AccessSeat,
     lane: Lane,
@@ -601,7 +571,7 @@ export const AgentsAccess = memo(function AgentsAccess({
     const { seat, lane } = row;
     if (linked) linkedSheet.current = true;
     const identity = identityOf(row);
-    if (action === "identity" && identity) identify(seat, lane, identity, linked);
+    if (action === "identity" && identity) identify(seat, lane, identity);
     else if (action === "grant") setGranting({ seat, lane });
     else if (action === "permissions") setEditing({ seat, lane });
     else if (action === "scope") setScoping({ seat, lane });
@@ -978,10 +948,6 @@ export const AgentsAccess = memo(function AgentsAccess({
         </Callout>
       )}
 
-      {scoped && scopeNote && (
-        <p className="t-caption agent-access-quiet">{asSentence(scopeNote)}</p>
-      )}
-
       {/* ONE KEY PER INTEGRATION: an agent's Access tab draws a grid for each
           integration it reaches, and one shared `access` key re-sorted them all. */}
       <DataGrid<AccessRow>
@@ -1166,7 +1132,6 @@ export const AgentsAccess = memo(function AgentsAccess({
           lane={scoping.lane}
           want={desiredOf(scoping.seat, scoping.lane.key)}
           refused={refusalAt(scoping.seat, scoping.lane, "scope")?.words}
-          note={scopeNote && asSentence(scopeNote)}
           onChange={(scope) =>
             change(scoping.seat, scoping.lane, (d) =>
               withScope(d, scoping.seat, scoping.lane, scope),
@@ -1192,18 +1157,8 @@ export const AgentsAccess = memo(function AgentsAccess({
           seat={identifying.seat}
           identity={identifying.identity}
           guide={identifying.identity.guide}
-          handed={
-            identifying.handed ? { file: identifying.handed.file, from: "your browser" } : undefined
-          }
           onClose={() => setIdentifying(null)}
-          onCheck={async (brought) => {
-            const verdict = await checkIdentity(identifying.seat, identifying.lane, brought);
-            // SAVED AND CHECKED AS HANDED: the app drops its own copy, and keeps
-            // it where the person chose another file.
-            const handed = identifying.handed;
-            if (handed) settleHanded(handed.held, brought.file, handed.file, verdict.ok);
-            return verdict;
-          }}
+          onCheck={(brought) => checkIdentity(identifying.seat, identifying.lane, brought)}
         />
       )}
       {rotating && (

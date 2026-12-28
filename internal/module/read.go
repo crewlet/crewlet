@@ -15,6 +15,9 @@ import (
 
 // Problem is one thing wrong with a definition, and where it stands.
 type Problem struct {
+	// File is the product's it is in ([ProductFile]), and empty for the module's own.
+	File string
+
 	// Path names the value: webhook.events[0].when. Empty for the file.
 	Path string
 
@@ -27,6 +30,9 @@ type Problem struct {
 // String is the problem as a person reads it.
 func (p Problem) String() string {
 	var b strings.Builder
+	if p.File != "" {
+		b.WriteString(p.File + ": ")
+	}
 	if p.Line > 0 {
 		fmt.Fprintf(&b, "line %d: ", p.Line)
 	}
@@ -54,6 +60,17 @@ func (e *Invalid) Error() string {
 type reader struct {
 	problems []Problem
 
+	// file is the product's it reads, whose module's own reader is base. products are
+	// the names of its products that a module's own file has, and askedToo is that one of
+	// them has the program asked something.
+	file     string
+	base     *reader
+	products []named
+	askedToo bool
+
+	// values is every value a place can name, by whose it is ([reader.declareAll]).
+	values map[half]map[string]*held
+
 	// named is where each setting and kept value stands, by half and name.
 	named map[string]at
 
@@ -68,6 +85,9 @@ type reader struct {
 	// root is the whole file, and account the atlas's name for the connection's.
 	root    at
 	account at
+
+	// given is what an agent may do there, nil where the file does not say.
+	given *Access
 
 	// levelPlaces are what an agent's words may name of its level.
 	levelPlaces []string
@@ -91,11 +111,16 @@ type reader struct {
 	people at
 	spend  at
 
-	// jobs are the engine's that the app does, told the events that say something to one,
-	// and timeless those of them that don't say when.
-	jobs     []at
-	told     []at
-	timeless []at
+	// jobs are the engine's that the app does, and chat and codeHost two of them. messages
+	// are where the events say where in the chat they stand, and threads what the chat does
+	// in a thread. told are the events that say something to the code host, and timeless
+	// those of them that don't say when.
+	jobs           []at
+	chat, codeHost at
+	messages       []at
+	threads        []at
+	told           []at
+	timeless       []at
 
 	// access and level are the agent's levels, and where its check reads one.
 	access, level at
@@ -109,11 +134,24 @@ type reader struct {
 	// password is what an agent's git signs in with.
 	password at
 
+	// labels are the parts of a host's name that a program chooses ([Host]).
+	labels map[string]bool
+
+	// words are what a program chooses for each request that goes out as an auth
+	// ([Auth.Where]).
+	words []requestPlace
+
+	// services are the labels that name the service a request is signed for.
+	services []service
+
 	// program is where the file has one, looksAs where it says whose accounts that sees
 	// with, asked each place that asks it something, and brought each value it brings.
 	program, looksAs at
 	asked            []asked
 	brought          []brought
+
+	// successors are where a request says what it uses up.
+	successors []successor
 }
 
 // at is one value of the file: its node, and the path a problem names it by.
@@ -124,7 +162,7 @@ type at struct {
 }
 
 func (a at) fail(format string, args ...any) {
-	a.r.problems = append(a.r.problems, Problem{Path: a.path, Line: a.node.Line, Message: fmt.Sprintf(format, args...)})
+	a.r.problems = append(a.r.problems, Problem{File: a.r.file, Path: a.path, Line: a.node.Line, Message: fmt.Sprintf(format, args...)})
 }
 
 // pair is one entry of a mapping. name stands for the key itself.

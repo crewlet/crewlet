@@ -100,24 +100,20 @@ roles:
 	}
 }
 
-// provisioningDoc is a company whose agents are each on at a vendor under
-// per-seat access, with the provisioning blocks iff provisioned. Off, no
+// provisioningDoc is a company whose agents are each on at Atlassian under
+// per-seat access, with the organization's block iff provisioned. Off, no
 // integration may create an agent's account, so the accounts are made by hand.
 //
 // Each seat's tool names its own sealed names ([envref.SealedName]): what the
 // engine seals under where it provisions, and what an operator hands an
 // external credential in under where it does not.
 func provisioningDoc(provisioned bool) string {
-	atlassian, gitlab := "", ""
+	atlassian := ""
 	if provisioned {
 		atlassian = `
   atlassian:
     org_id: "${ATLASSIAN_ORG_ID}"
     api_key: "${ATLASSIAN_ORG_KEY}"`
-		gitlab = `
-    provisioning:
-      group: acme
-      admin_token: "${GITLAB_ADMIN_TOKEN}"`
 	}
 	return `
 name: Acme
@@ -130,10 +126,6 @@ integrations:` + atlassian + `
   jira:
     url: https://acme.atlassian.net
     token: "${JIRA_ORG_TOKEN}"
-  gitlab:
-    enabled: true
-    url: https://gitlab.example.com
-    signing_secret: "whsec_Y3Jld2xldC10ZXN0LXNpZ25pbmcta2V5LTMyYnl0ZXM="` + gitlab + `
 roles:
   - name: CEO
     handle: ceo
@@ -148,10 +140,11 @@ roles:
     handle: swe
     llm: zulu
     integrations:
-      gitlab: {enabled: true, access_level: 30}
+      jira: {enabled: true, project_role: "10101"}
     mcp_env:
-      gitlab:
-        GITLAB_TOKEN: "${GITLAB_TOKEN_SWE}"
+      atlassian:
+        JIRA_USERNAME: "${ATLASSIAN_EMAIL_SWE}"
+        JIRA_API_TOKEN: "${ATLASSIAN_TOKEN_SWE}"
 `
 }
 
@@ -172,7 +165,10 @@ func TestWhatAPassMintsIsReadFromItsOwnPlan(t *testing.T) {
 			"ATLASSIAN_EMAIL_CEO": integration.KindAtlassian,
 			"ATLASSIAN_TOKEN_CEO": integration.KindAtlassian,
 		},
-		"swe": {"GITLAB_TOKEN_SWE": integration.KindGitLab},
+		"swe": {
+			"ATLASSIAN_EMAIL_SWE": integration.KindAtlassian,
+			"ATLASSIAN_TOKEN_SWE": integration.KindAtlassian,
+		},
 	}
 	for handle, minted := range want {
 		if got := e.mintedFor(provisioned, handle); !maps.Equal(got, minted) {
@@ -213,8 +209,6 @@ func TestEveryPassThatMintsASeatsCredentialDeclaresItsPlan(t *testing.T) {
 		integration.KindSSH: "no pass mints a seat's SSH credential",
 		// The system user's tokens stay in the engine, which makes every call (ADR-0170).
 		integration.KindMetaAds: "no seat holds a Meta Ads token",
-		// The team's keys stay in the engine, which makes every call (ADR-0170).
-		integration.KindAppStoreConnect: "no seat holds an App Store Connect key",
 		// The API users' keys stay in the engine, which makes every call (ADR-0170).
 		integration.KindAppleAds:        "no seat holds an Apple Ads key",
 		integration.KindGoogleAnalytics: "no pass mints a seat's Google Analytics credential: its tokens are minted at use",

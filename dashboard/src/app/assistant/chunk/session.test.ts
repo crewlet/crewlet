@@ -286,7 +286,7 @@ test("Stop ends the desktop browser scope its turn was working in", async () => 
     on: vi.fn(() => () => {}) as never,
   };
   try {
-    holdScope({ scopeId: scope, kind: "app_store_connect", upload: null });
+    holdScope({ scopeId: scope, kind: "storefront", upload: null });
     await send("Do the plan step in my browser.", null, [], "ask", {
       request: { card_id: "card-1", step: "guide-1", scope_id: scope },
       step: { plan_id: "plan-1", step: "guide-1" },
@@ -333,14 +333,14 @@ test("a browser step's scope ends with its turn however the turn ends, and never
   const ended = () => invoke.mock.calls.filter((c) => c[0] === "browser.end").length;
   try {
     // REFUSED: the turn never ran.
-    holdScope({ scopeId: stepScope, kind: "app_store_connect", upload: null });
+    holdScope({ scopeId: stepScope, kind: "storefront", upload: null });
     call.mockRejectedValueOnce(new Error("offline"));
     await send("Do the plan step in my browser.", null, [], "ask", inBrowser);
     await eventually(() => expect(ended()).toBe(1));
     expect(scopeOf(stepScope)).toBeNull();
 
     // PARKED, then ENDED on the stream.
-    holdScope({ scopeId: stepScope, kind: "app_store_connect", upload: null });
+    holdScope({ scopeId: stepScope, kind: "storefront", upload: null });
     await send("Do the plan step in my browser.", null, [], "ask", inBrowser);
     const frame = { v: 1, conversation_id: "c1", turn_id: "t1", at: "2026-10-25T09:00:42Z" };
     streams.at(-1)!.frame({
@@ -368,7 +368,7 @@ test("a conversation left while a browser start is in flight ends the step's sco
   const invoke = endingApp();
   try {
     await send("What is set up?", null);
-    holdScope({ scopeId: stepScope, kind: "app_store_connect", upload: null });
+    holdScope({ scopeId: stepScope, kind: "storefront", upload: null });
     let accept: ((v: unknown) => void) | undefined;
     call.mockImplementationOnce(
       () => new Promise((done) => (accept = done as (v: unknown) => void)) as never,
@@ -410,7 +410,7 @@ test("a browser step's scope ends when its turn is superseded or its conversatio
     turns: [{ turn_id: "t1", state: "waiting_for_approval" }],
   } as never;
   try {
-    holdScope({ scopeId: stepScope, kind: "app_store_connect", upload: null });
+    holdScope({ scopeId: stepScope, kind: "storefront", upload: null });
     await send("Do the plan step in my browser.", null, [], "ask", inBrowser);
     call.mockResolvedValueOnce(transcript);
     await openConversation("c1");
@@ -426,7 +426,7 @@ test("a browser step's scope ends when its turn is superseded or its conversatio
     await eventually(() => expect(ended()).toBe(1));
     expect(scopeOf(stepScope)).toBeNull();
 
-    holdScope({ scopeId: stepScope, kind: "app_store_connect", upload: null });
+    holdScope({ scopeId: stepScope, kind: "storefront", upload: null });
     call.mockResolvedValueOnce({
       turn_id: "t3",
       stream_url: "/assistant/conversations/c1/stream?turn=t3",
@@ -445,7 +445,7 @@ test("a browser step's scope ends when its turn is superseded or its conversatio
 test("a transcript read again ends the scope of a turn that ended while nobody followed it", async () => {
   const invoke = endingApp();
   try {
-    holdScope({ scopeId: stepScope, kind: "app_store_connect", upload: null });
+    holdScope({ scopeId: stepScope, kind: "storefront", upload: null });
     await send("Do the plan step in my browser.", null, [], "ask", inBrowser);
     call.mockResolvedValueOnce({
       conversation: { id: "c1", title: "" },
@@ -545,7 +545,7 @@ const parkedTranscript = (afterSeq: number, steps: unknown[]) =>
  */
 async function lostCall() {
   const invoke = endingApp();
-  holdScope({ scopeId: stepScope, kind: "app_store_connect", upload: null });
+  holdScope({ scopeId: stepScope, kind: "storefront", upload: null });
   await send("Do the plan step in my browser.", null, [], "ask", inBrowser);
   vi.mocked(takeBrowserAction).mockImplementationOnce(async (_action, deps) => {
     noteUnconfirmed(stepScope, deps.turn.step);
@@ -647,7 +647,7 @@ test("a step's scope whose report nobody answered ends once the turn's next read
     // A RELOAD: the note is the tab's storage's, and the reload's read
     // replays the call's own segment from its start.
     const invoke = endingApp();
-    holdScope({ scopeId: stepScope, kind: "app_store_connect", upload: null });
+    holdScope({ scopeId: stepScope, kind: "storefront", upload: null });
     bindTurn(stepScope, "c1", "t1");
     noteUnconfirmed(stepScope, "s1");
     resetSessionForTest();
@@ -695,7 +695,7 @@ test("a step's scope whose report nobody answered goes on where the turn's read 
     // A RELOAD AFTER THE ENGINE TOOK THE REPORT, resumed the turn and parked it
     // again on a later step: its transcript, and the read after its last frame.
     const invoke = endingApp();
-    holdScope({ scopeId: stepScope, kind: "app_store_connect", upload: null });
+    holdScope({ scopeId: stepScope, kind: "storefront", upload: null });
     bindTurn(stepScope, "c1", "t1");
     noteUnconfirmed(stepScope, "s1");
     resetSessionForTest();
@@ -773,7 +773,7 @@ const toldTranscript = (afterSeq: number, steps: unknown[]) =>
  */
 async function callHeld(kind: "browser" | "page" = "browser") {
   const invoke = endingApp();
-  holdScope({ scopeId: stepScope, kind: "app_store_connect", upload: null });
+  holdScope({ scopeId: stepScope, kind: "storefront", upload: null });
   bindTurn(stepScope, told, "t1");
   call.mockResolvedValueOnce(toldTranscript(5, []));
   await openConversation(told);
@@ -911,7 +911,7 @@ test("a tab that reads its conversation again during a browser call reads the tu
 test("a step's scope whose report nobody answered ends at once where the tab reads its turn no more", async () => {
   const invoke = endingApp();
   try {
-    holdScope({ scopeId: stepScope, kind: "app_store_connect", upload: null });
+    holdScope({ scopeId: stepScope, kind: "storefront", upload: null });
     await send("Do the plan step in my browser.", null, [], "ask", inBrowser);
     let settle!: () => void;
     const held = new Promise<void>((done) => (settle = done));
@@ -1471,8 +1471,8 @@ test("a question asked while the app holds a downloaded key carries neither the 
     await send("What is set up?", null);
     routeFile(
       {
-        kind: "app_store_connect",
-        field: "identity:growth:app_store_connect",
+        kind: "storefront",
+        field: "agent:growth:private_key",
         conversation: "c1",
         plan: "0193a5c0-0000-7000-8000-00000000a001",
         step: "hand-in",

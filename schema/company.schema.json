@@ -277,67 +277,6 @@
         "null"
       ]
     },
-    "AppStoreConnect": {
-      "additionalProperties": false,
-      "properties": {
-        "approvers": {
-          "description": "Optional. Handles of human seats asked first about a reply, a submission, a price or an account change an agent asks for. Only an administrator may answer; without this list every administrator is asked.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "connections": {
-          "additionalProperties": {
-            "$ref": "#/$defs/AppStoreConnectTeam"
-          },
-          "description": "The App Store Connect teams the agents work in, each under its connection id (lowercase letters, digits and hyphens, starting with a letter). Required when enabled.",
-          "type": [
-            "object",
-            "null"
-          ]
-        },
-        "enabled": {
-          "description": "Turn the integration on.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "AppStoreConnectTeam": {
-      "additionalProperties": false,
-      "properties": {
-        "issuer_id": {
-          "description": "The team's issuer ID, a UUID shown on Users and Access, Integrations, App Store Connect API.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "AppleAds": {
       "additionalProperties": false,
       "properties": {
@@ -630,7 +569,7 @@
       "additionalProperties": false,
       "properties": {
         "backend": {
-          "description": "Which chat surface: chatlet, vendor, or none. Empty derives from integrations.slack and the seats' Slack apps.",
+          "description": "Which chat surface: chatlet, vendor, or none. Empty derives from integrations.slack, the seats' Slack apps and any connection to a module that is a chat.",
           "enum": [
             "chatlet",
             "vendor",
@@ -641,6 +580,19 @@
         },
         "chatlet": {
           "$ref": "#/$defs/ChatletConfig"
+        },
+        "status_phrases": {
+          "$ref": "#/$defs/StatusPhrases",
+          "description": "What the working indicator says in each phase, in place of the built-in lines."
+        },
+        "typing_status": {
+          "description": "When an agent shows that it is working on a message, on whichever chat the company runs (default always).",
+          "enum": [
+            "always",
+            "addressed",
+            "",
+            null
+          ]
         }
       },
       "type": [
@@ -667,15 +619,6 @@
           "type": [
             "integer",
             "null"
-          ]
-        },
-        "typing_status": {
-          "description": "When to show the working indicator (default always).",
-          "enum": [
-            "always",
-            "addressed",
-            "",
-            null
           ]
         }
       },
@@ -1251,7 +1194,7 @@
       "additionalProperties": false,
       "properties": {
         "hosts": {
-          "description": "The hosts this variable's value may be sent to, each a host name or an IP address with an optional :port (github.com, gitlab.example.com:8443), matched whole against a mirror's or an import's URL, its port included (443 where none is written): at least one, at most 16, each once.",
+          "description": "The hosts this variable's value may be sent to, each a host name or an IP address with an optional :port (github.com, git.example.com:8443), matched whole against a mirror's or an import's URL, its port included (443 where none is written): at least one, at most 16, each once.",
           "items": {
             "type": [
               "string",
@@ -1530,8 +1473,28 @@
             "null"
           ]
         },
+        "base": {
+          "description": "For a product of a module that has several: the connection to that module it rests on, by its name here. The module is then that one's.",
+          "maxLength": 40,
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
         "module": {
           "description": "The installed module this connects, by its name under modules. Absent: the one of the connection's own name. A second account at the same app is a second connection with a name of its own.",
+          "maxLength": 40,
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "product": {
+          "description": "With base: which of the module's products this connects. Absent: the one of the connection's own name.",
           "maxLength": 40,
           "type": [
             "string",
@@ -1857,6 +1820,16 @@
             "null"
           ]
         },
+        "footer": {
+          "description": "The company's details, which stand below every email an agent sends, over as many lines as you write: what the law asks of a business letter where you are, such as the registered name, the address and the register number, and a link to your privacy notice. At most 1000 characters. A credential is refused, and so is a ${VAR}, since nothing looks one up here.",
+          "maxLength": 1000,
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
         "postmaster": {
           "description": "The agent, by handle, who reads what is written to postmaster and to abuse at the domain.",
           "type": [
@@ -2097,139 +2070,6 @@
           },
           "type": [
             "array",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "GitLab": {
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "description": "Turn the integration on.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "provisioning": {
-          "$ref": "#/$defs/GitLabProvisioning",
-          "description": "Inputs the reconcile loop and the provisioning CLI both read."
-        },
-        "signing_secret": {
-          "description": "Standard-Webhooks signing token; required when enabled.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        },
-        "token": {
-          "description": "Read PAT (read_api) for participants-based routing and the atlas's read of the group; empty degrades routing.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        },
-        "url": {
-          "description": "Instance base URL, e.g. https://gitlab.com.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "webhook_name": {
-          "description": "Name every hook the engine registers on this instance carries; give two deployments watching one instance two names (default crewlet).",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "GitLabProvisioning": {
-      "additionalProperties": false,
-      "properties": {
-        "admin_token": {
-          "description": "Personal access token with the full api scope, belonging to a group owner. Creates and removes the service accounts.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        },
-        "group": {
-          "description": "Top-level group the service accounts join.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "group_webhook": {
-          "description": "auto (one group hook if the plan allows), true, or false.",
-          "enum": [
-            "auto",
-            "true",
-            "false",
-            true,
-            false,
-            "",
-            null
-          ]
-        },
-        "mode": {
-          "description": "Where service accounts are owned: group (default, and all GitLab.com offers) or instance (self-managed only; needs an instance-administrator token).",
-          "enum": [
-            "group",
-            "instance",
-            "",
-            null
-          ]
-        },
-        "projects": {
-          "description": "Extra projects to join and hook.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "username_prefix": {
-          "description": "Prefix on each service-account username.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
             "null"
           ]
         }
@@ -2719,14 +2559,6 @@
             "null"
           ]
         },
-        "gitlab_username": {
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
         "slack_user_id": {
           "type": [
             "string",
@@ -2813,10 +2645,6 @@
           "$ref": "#/$defs/AdSense",
           "description": "AdSense: agents read and change website monetization through one Google sign-in by a person who manages the account, made as the company's own OAuth client. Absent = disabled."
         },
-        "app_store_connect": {
-          "$ref": "#/$defs/AppStoreConnect",
-          "description": "App Store Connect teams by their issuer IDs; each agent signs every call with its own team key, handed in on the Agents tab. Absent = disabled."
-        },
         "apple_ads": {
           "$ref": "#/$defs/AppleAds",
           "description": "Apple Ads API users, each one organization's client credentials and private key, through which the engine makes every Apple Ads Platform API call for the agents. Absent = disabled."
@@ -2853,10 +2681,6 @@
           "$ref": "#/$defs/GitHub",
           "description": "GitHub.com or Enterprise Server, webhook secret and provisioning. Absent = disabled."
         },
-        "gitlab": {
-          "$ref": "#/$defs/GitLab",
-          "description": "GitLab instance, webhook signing and provisioning. Absent = disabled."
-        },
         "google_ads": {
           "$ref": "#/$defs/GoogleAds",
           "description": "Google Ads: agents read and manage accounts as their own Google growth identity, through the Google Cloud connection's identity, spend held to each account's caps. Absent = disabled."
@@ -2887,7 +2711,7 @@
         },
         "slack": {
           "$ref": "#/$defs/Slack",
-          "description": "Slack working-indicator settings. Each seat carries its own app under role.integrations.slack. Absent = disabled."
+          "description": "Slack, where each seat has its own app under role.integrations.slack. Absent = disabled."
         },
         "ssh": {
           "$ref": "#/$defs/SSH",
@@ -4685,58 +4509,6 @@
         "null"
       ]
     },
-    "RoleAppStoreConnect": {
-      "additionalProperties": false,
-      "properties": {
-        "apps": {
-          "description": "Apple IDs of the apps this agent may touch, in the team its own key is in. Required while enabled.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "enabled": {
-          "description": "Whether this agent may use App Store Connect through the engine's tools, each call signed with its own team key, which a person hands in on the Agents tab.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "level": {
-          "description": "read (the default): reads apps, listings, reviews, TestFlight, reports. operate: also edits drafts and internal testing, and asks an administrator for anything customers or external testers see. administer: also asks for account changes (users, certificates, devices, profiles) and deletes.",
-          "enum": [
-            "read",
-            "operate",
-            "administer",
-            "",
-            null
-          ]
-        },
-        "team_resources": {
-          "description": "Optional. Let this agent reach the team's resources no app owns (users, devices, certificates, profiles, sandbox testers, reports across apps), within its level.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "RoleAppleAds": {
       "additionalProperties": false,
       "properties": {
@@ -4947,6 +4719,21 @@
             "null"
           ]
         },
+        "permissions": {
+          "additionalProperties": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          },
+          "description": "What the agent holds of each of the app's permissions, where the module gives them one by one in place of levels: read or write, each under the name the vendor's API has for it. One left out is No access.",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
         "scope": {
           "description": "What the agent is narrowed to, where the module has a scope, such as the zones it may work on. Absent: what the module says an agent without one reaches.",
           "items": {
@@ -5060,53 +4847,6 @@
             "null"
           ],
           "x-crewlet-secret": true
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "RoleGitLab": {
-      "additionalProperties": false,
-      "properties": {
-        "access_level": {
-          "description": "GitLab role: 10 Guest, 15 Planner, 20 Reporter, 30 Developer, 40 Maintainer, 50 Owner.",
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "enabled": {
-          "description": "Whether this agent has a GitLab service account. Off blocks the account and keeps it.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "member_role_id": {
-          "description": "GitLab custom role id (Ultimate), instead of access_level.",
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "projects": {
-          "description": "Projects this agent is a member of; empty means the whole group.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
         }
       },
       "type": [
@@ -5317,10 +5057,6 @@
           "$ref": "#/$defs/RoleAdSense",
           "description": "This seat's AdSense access: whether it is on, its level and its publisher accounts."
         },
-        "app_store_connect": {
-          "$ref": "#/$defs/RoleAppStoreConnect",
-          "description": "This seat's App Store Connect access: whether it is on, its level and its apps."
-        },
         "apple_ads": {
           "$ref": "#/$defs/RoleAppleAds",
           "description": "This seat's Apple Ads access: whether it is on, its level and its ad accounts."
@@ -5336,10 +5072,6 @@
         "github": {
           "$ref": "#/$defs/RoleGitHub",
           "description": "This seat's own GitHub App: whether it is on, its permissions, and where."
-        },
-        "gitlab": {
-          "$ref": "#/$defs/RoleGitLab",
-          "description": "This seat's GitLab service account: whether it is on, its role and its projects."
         },
         "google_ads": {
           "$ref": "#/$defs/RoleGoogleAds",
@@ -6447,7 +6179,6 @@
           "enum": [
             "atlassian",
             "github",
-            "gitlab",
             "google_cloud",
             "slack",
             "",
@@ -6673,18 +6404,6 @@
             "null"
           ],
           "x-crewlet-secret": true
-        },
-        "status_phrases": {
-          "$ref": "#/$defs/StatusPhrases"
-        },
-        "typing_status": {
-          "description": "When to show the working indicator (default always).",
-          "enum": [
-            "always",
-            "addressed",
-            "",
-            null
-          ]
         }
       },
       "type": [

@@ -16,9 +16,9 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
-// The email log, wired: its register entry, the company's two keys for email and the book
-// of all emails over the running log. Every data node runs the log, with email on or off:
-// the register runs every domain or none ([register]).
+// The email log, wired: its register entry, the company's two keys for email and the book of
+// all emails over this node's rows. Every data node runs the log, with email on or off: the
+// register runs every domain or none ([register]). emailfiles.go has the book on any node.
 
 // emailRegistrations is the email domain's register entry, its Tier A ceiling
 // `stream.email_log_max_bytes`.
@@ -101,34 +101,31 @@ func (e *Engine) EmailLogReader() *statelog.Reader {
 	return running.reader
 }
 
-// EmailBook is the book of all the company's emails over this node's email log, THE SAME ONE
-// AT EVERY CALL: it decides its emails one after another, and two would race each other at
-// the broker. The first call says where the files of emails are kept, and how many bytes of
-// them there may be.
-func (e *Engine) EmailBook(files emaildomain.Files, space func(context.Context) (int64, error)) (*emaildomain.Book, error) {
+// emailRows is the book of all emails over this node's own rows, for its own calls and for those
+// of other nodes ([Engine.estateBackend]), THE SAME ONE AT EVERY CALL: it decides its emails one
+// after another, and two would race each other at the broker.
+func (e *Engine) emailRows() (*emaildomain.Log, error) {
 	running, err := e.runningEmailLog()
 	if err != nil {
 		return nil, err
 	}
-	e.emailBookMu.Lock()
-	defer e.emailBookMu.Unlock()
-	if e.emailBook != nil {
-		return e.emailBook, nil
+	b := &e.emailBooks
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.rows != nil {
+		return b.rows, nil
 	}
-	e.emailBook, err = emaildomain.NewBook(emaildomain.Options{
-		Publisher: running.publisher, Reader: running.reader, Moves: &e.emailMoves,
-		Keys: e.emailKeys, Files: files,
-		Limits: func(ctx context.Context) (book.Limits, error) { return e.emailLimits(ctx, running, space) },
+	b.rows, err = emaildomain.NewLog(emaildomain.Options{
+		Publisher: running.publisher, Reader: running.reader, Keys: e.emailKeys,
+		Limits: func(ctx context.Context) (book.Limits, error) { return e.emailLimits(ctx, running) },
 	})
-	return e.emailBook, err
+	return b.rows, err
 }
 
 // emailLimits are the limits one decision about an email is held to, read anew for each:
 // the budgets as the settings have them now, and the log's own clock, which every server
 // decides by whatever its own says.
-func (e *Engine) emailLimits(ctx context.Context, running *runningLog,
-	space func(context.Context) (int64, error)) (book.Limits, error) {
-
+func (e *Engine) emailLimits(ctx context.Context, running *runningLog) (book.Limits, error) {
 	company := e.Company()
 	if company == nil {
 		return book.Limits{}, errors.New("engine: there is no company whose limits an email could be held to")
@@ -137,9 +134,9 @@ func (e *Engine) emailLimits(ctx context.Context, running *runningLog,
 	if err != nil {
 		return book.Limits{}, err
 	}
-	room, err := space(ctx)
+	room, err := e.roomForEmail(ctx)
 	if err != nil {
-		return book.Limits{}, fmt.Errorf("engine: read how much room the company's emails have: %w", err)
+		return book.Limits{}, err
 	}
 	caps := func(c config.EmailCeilings) (received, sent coord.Caps) { return c.Received, c.Sent }
 	limits := book.Limits{Now: now, Space: room, Domain: company.Config.Email.Domain,
@@ -162,11 +159,11 @@ func (e *Engine) emailKeys(ctx context.Context) (*emaildomain.Keys, error) {
 	if keys := e.emailKeysHeld.Load(); keys != nil {
 		return keys, nil
 	}
-	content, err := e.companyKey(ctx, emaildomain.ContentKeyName, e.mayMintEmailKey)
+	content, err := e.companyKey(ctx, emaildomain.ContentKeyName, randomKey, e.mayMintEmailKey)
 	if err != nil {
 		return nil, err
 	}
-	lookup, err := e.companyKey(ctx, emaildomain.LookupKeyName, e.mayMintEmailKey)
+	lookup, err := e.companyKey(ctx, emaildomain.LookupKeyName, randomKey, e.mayMintEmailKey)
 	if err != nil {
 		return nil, err
 	}

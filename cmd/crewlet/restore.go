@@ -130,6 +130,10 @@ func runRestore(args []string, stdout, stderr io.Writer) error {
 	fmt.Fprintln(stdout, "Start the node, then run `crewlet iam invalidate-all` before anybody "+
 		"is told the restore is finished: every session and token issued since the backup "+
 		"was taken is valid again until then.")
+	if report.EmailStopped {
+		fmt.Fprintln(stdout, "The agents take and send no email until an administrator lifts the stop: "+
+			"`crewlet email status` says why, and what to look at first.")
+	}
 	return nil
 }
 

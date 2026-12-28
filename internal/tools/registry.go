@@ -781,7 +781,7 @@ func (s Snapshot) MCPNames() []string {
 // MCPServers returns the distinct MCP server names in the snapshot, sorted.
 //
 // The SERVERS rather than their tools, which is the vocabulary a tool-skill
-// trigger is written in: an operator documents "how we use GitLab", not each
+// trigger is written in: an operator documents "how we use GitHub", not each
 // of the forty tools that server publishes.
 func (s Snapshot) MCPServers() []string {
 	var out []string

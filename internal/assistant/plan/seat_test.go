@@ -12,14 +12,12 @@ import (
 	"github.com/crewlet/crewlet/internal/admob"
 	"github.com/crewlet/crewlet/internal/adsense"
 	"github.com/crewlet/crewlet/internal/appleads"
-	"github.com/crewlet/crewlet/internal/appstoreconnect"
 	"github.com/crewlet/crewlet/internal/assistant/plan"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/aws"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/github"
-	"github.com/crewlet/crewlet/internal/gitlab"
 	"github.com/crewlet/crewlet/internal/googleads"
 	"github.com/crewlet/crewlet/internal/googleanalytics"
 	"github.com/crewlet/crewlet/internal/googlecloud"
@@ -36,7 +34,7 @@ import (
 const sreEmail = "sre@acme-id.iam.gserviceaccount.com"
 
 // seated is Google Play's setup with the company reader invited and checked,
-// and the goal SRE at Operate, like its App Store Connect access: what the
+// and the goal SRE at Operate, like its Meta Ads Manager access: what the
 // person asked for, read as the engine reads SRE's row with read.
 func seated(read plan.SeatRead) plan.Input {
 	in := play()
@@ -179,14 +177,12 @@ func guides() []plan.Input {
 		in("search_console", searchconsole.Guide(), searchconsole.Requirements(nil)),
 		in("admob", admob.Guide(), admob.Requirements(nil)),
 		in("adsense", adsense.Guide(), adsense.Requirements(nil)),
-		in("gitlab", gitlab.Guide(), gitlab.Requirements(nil, nothing)),
 		in("aws", aws.Guide(), aws.Requirements(nil, "Acme", nothing)),
 		in("ssh", ssh.Guide(), ssh.Requirements(nil, nothing)),
 		in("github", github.Guide(), github.Requirements(nil, nothing)),
 		in("meta_ads", metaads.Guide(), metaads.Requirements(nil, nothing)),
 		in("apple_ads", appleads.Guide(), appleads.Requirements(nil, nothing)),
 		in("google_cloud", googlecloud.Guide(), googlecloud.Requirements("Acme", nil, nothing)),
-		in("app_store_connect", appstoreconnect.Guide(), appstoreconnect.Requirements(nil, nothing)),
 	}
 }
 

@@ -1,9 +1,11 @@
 package email
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/base32"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"time"
@@ -229,7 +231,8 @@ type Arrival struct {
 	// With names the prompt and the models that are asked. A word given under another
 	// name is no word about this email.
 	With string
-	// SPF is whether the sending domain lists the client's address.
+	// SPF is whether the writer's own domain lists the client's address. Where it doesn't, a
+	// signature alone proves the writer, and that holds on every copy that anybody sends on.
 	SPF bool
 	// To is whom it was written to. The first of them answers.
 	To   []Target
@@ -238,6 +241,9 @@ type Arrival struct {
 	Subject, MessageID string   `untrusted:"name"`
 	Refers             []string `untrusted:"name"`
 	Date               time.Time
+	// Digest is the SHA-256 of the whole email where nobody can read what it says, and so
+	// all that tells it from the next such one.
+	Digest [32]byte
 	// Original is the email as it came, Size bytes of it.
 	Original io.Reader
 	Size     int64
@@ -250,6 +256,39 @@ type Arrival struct {
 	// Gone is a sender that left before it was answered. Nothing is taken then, and only
 	// the word is kept, for when the email is brought again.
 	Gone bool
+	// Print is of what [Arrival.Unread] leaves out.
+	Print Print
+}
+
+// Print is what has to be known of what an email says to know it again and to keep room for it,
+// without a word of it.
+type Print struct {
+	// Sum is the SHA-256 of its Copy, and Size how many bytes that has.
+	Sum  [sha256.Size]byte
+	Size int64
+	// Facts is the SHA-256 of its Facts, which have words of the email's own as examples.
+	Facts [sha256.Size]byte
+}
+
+// Printed is the print of a, also where what it says is left out.
+func (a Arrival) Printed() Print {
+	if a.Print != (Print{}) {
+		return a.Print
+	}
+	// QUOTED, so nothing in a name or a value looks like the end of it.
+	var facts []byte
+	for _, f := range a.Facts {
+		facts = fmt.Appendf(facts, "%q%q", f.Name, f.Value)
+	}
+	return Print{Sum: sha256.Sum256([]byte(a.Copy)), Size: int64(len(a.Copy)), Facts: sha256.Sum256(facts)}
+}
+
+// Unread is a for whoever decides about it and keeps none of what it says: with the print of
+// its Copy and its Facts, and without those and the Original. So the server that has an email
+// can ask another one about it, and no text of it goes there.
+func (a Arrival) Unread() Arrival {
+	a.Print, a.Copy, a.Facts, a.Original = a.Printed(), "", nil, nil
+	return a
 }
 
 // May is whether there is room for something.
@@ -307,7 +346,7 @@ type Message struct {
 	Return             mailtext.Address
 	Subject, MessageID string   `untrusted:"name"`
 	Refers             []string `untrusted:"name"`
-	// SPF is whether the domain it came from lists the address that brought it. Whoever
+	// SPF is whether the writer's own domain lists the address that brought it. Whoever
 	// brought it then reached the company from outside, at the address the world is given.
 	SPF bool
 	// Tries is how often it was tried to deliver it, and Rewrites how often its agent
@@ -344,6 +383,15 @@ type Body struct {
 	Bytes []byte
 }
 
+// Size is how many bytes b has, as room is kept for them.
+func (b Body) Size() int64 {
+	n := len(b.Text) + len(b.Order) + len(b.Bytes)
+	for _, s := range b.Sources {
+		n += len(s.Tool) + len(s.Text)
+	}
+	return int64(n)
+}
+
 // Draft is an email an agent wrote.
 type Draft struct {
 	// ID is the call's that wrote it, so the same call again is the same draft. Answers
@@ -360,6 +408,15 @@ type Draft struct {
 	// To is whom it goes to where it answers nobody.
 	To   Party
 	Body Body
+	// Size is the Body's where that is left out ([Draft.Unread]).
+	Size int64
+}
+
+// Unread is d for whoever decides about it and keeps none of what it says, as
+// [Arrival.Unread] is.
+func (d Draft) Unread() Draft {
+	d.Size, d.Body = cmp.Or(d.Size, d.Body.Size()), Body{}
+	return d
 }
 
 // Letter is what the check of an email that wants to leave is told.

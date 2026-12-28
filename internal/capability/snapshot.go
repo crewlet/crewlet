@@ -180,15 +180,15 @@ type Integration struct {
 	LevelName string `json:"level_name,omitempty"`
 	LevelNote string `json:"level_note,omitempty"`
 
-	// Permissions is GitHub's grants in effect, by key; PermissionNames
+	// Permissions is the permissions in effect, by key; PermissionNames
 	// every permission the vendor offers, by key, so a renderer can say
 	// what is not granted.
 	Permissions     map[string]string `json:"permissions,omitempty"`
 	PermissionNames map[string]string `json:"permission_names,omitempty"`
 
-	// AppHolds is the offered GitHub permissions the seat's app holds and its
+	// AppHolds is the offered permissions the seat's app holds and its
 	// grant leaves out, by key, each at the level the app holds it: a grant up
-	// to that level waits on no organization owner, and one past it does. The
+	// to that level waits on no owner at the vendor, and one past it does. The
 	// app's registration is not the seat's access, so it is never a change.
 	AppHolds map[string]string `json:"app_holds,omitempty"`
 

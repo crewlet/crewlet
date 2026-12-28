@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/integration"
@@ -32,46 +32,56 @@ func (c *Connection) asked(ctx context.Context, p Pass) ([]integration.Finding, 
 }
 
 // registered has the module's program see to it that the vendor sends its events here.
-//
-// ONE WITHOUT AN ANSWER IS A FINDING, where the same at the company's check ends the
-// look: the agents' own accounts, which come after this, need no webhook.
 func (c *Connection) registered(ctx context.Context, p Pass) ([]integration.Finding, error) {
-	var (
-		answer  *ask.WebhookAnswer
-		stopped string // why there is none
-	)
+	var findings []integration.Finding
 	err := c.keeping(ctx, p, func(keep ask.Keeper) (err error) {
-		answer, err = p.Asker.KeepWebhook(ctx, p.PublicURL+c.Inbound(""), keep)
-		if run, ok := errors.AsType[*host.RunError](err); ok {
-			answer, stopped, err = nil, unstopped(run.Why), nil
-		}
+		findings, err = c.hooked(ctx, p.Asker, "", p.PublicURL, keep)
 		return err
 	})
-	subject := "integrations." + c.Name
-	switch {
-	case err != nil:
+	return findings, err
+}
+
+// hooked has the module's program see to it that the vendor sends its events to agent's own
+// address, or to the company's where none is named, and is what stands in the way of that.
+//
+// ONE WITHOUT AN ANSWER IS A FINDING, where the same at the company's check ends the
+// look: nothing else that a pass does needs a webhook.
+func (c *Connection) hooked(
+	ctx context.Context, asker *ask.Asker, agent, base string, keep ask.Keeper,
+) ([]integration.Finding, error) {
+	answer, err := asker.KeepWebhook(ctx, agent, base+c.Inbound(agent), keep)
+	if run, ok := errors.AsType[*host.RunError](err); ok {
+		return []integration.Finding{c.unsettled(agent, run.Why)}, nil
+	}
+	if err != nil {
 		return nil, err
-	case answer == nil:
-		return []integration.Finding{{
-			Kind: integration.FindingIngressPending, Subject: subject, Title: "Webhook not settled",
-			Detail: "The " + c.Module.Title + " module could not see to it that events arrive: " + stopped,
-			Remedy: "Wait for the next try, or check again",
-		}}, nil
 	}
 	var findings []integration.Finding
 	if r := answer.Refused; r != nil {
 		findings = append(findings, integration.Finding{
-			Kind: integration.FindingIngressBlocked, Subject: subject, Title: "Webhook refused",
+			Kind: integration.FindingIngressBlocked, Subject: c.subject(agent), Title: "Webhook refused",
 			Detail: unstopped(r.Said), Remedy: c.todo(r.Remedy), ActionURL: r.URL,
 		})
 	}
-	return append(findings, c.seen(answer.Found)...), nil
+	return append(findings, c.seen(agent, answer.Found)...), nil
 }
+
+// unsettled is that nobody could say whether such an address's events arrive, and why.
+func (c *Connection) unsettled(agent, why string) integration.Finding {
+	return integration.Finding{
+		Kind: integration.FindingIngressPending, Subject: c.subject(agent), Title: "Webhook not settled",
+		Detail: "The " + c.Module.Title + " module could not see to it that events arrive: " + unstopped(why),
+		Remedy: "Wait for the next try, or check again",
+	}
+}
+
+// subject is whose a finding is: agent's, or the connection's where none is named.
+func (c *Connection) subject(agent string) string { return cmp.Or(agent, "integrations."+c.Name) }
 
 // Unregister has the module's program take the webhook away that it registered at
 // address, where it did. A connection whose setup nobody finished has none.
 func (c *Connection) Unregister(ctx context.Context, asker *ask.Asker, read Lookup, address string) error {
-	if !c.Made || !c.Registers() || c.unfinished(read) {
+	if !c.Made || !c.Module.Webhook.Registers(module.AddressCompany) || c.unfinished(read) {
 		return nil
 	}
 	if asker == nil {
@@ -87,33 +97,31 @@ func (c *Connection) Unregister(ctx context.Context, asker *ask.Asker, read Look
 	return nil
 }
 
-// Registers reports whether the module's program gives the vendor the address, so that
-// nobody has to.
-func (c *Connection) Registers() bool {
-	return c.Module.Webhook != nil && c.Module.Webhook.Register == module.ByProgram
-}
-
 // keeping asks something whose answer may bring values to keep, and seals them where p
-// may write. What asks has no keeper where p only looks.
+// may write. What asks has no keeper where p only looks. It may ask several things at once:
+// their values are sealed one after the other.
 func (c *Connection) keeping(ctx context.Context, p Pass, asks func(keep ask.Keeper) error) error {
 	if p.Asker == nil {
 		return fmt.Errorf("%s: this look has nothing to ask the module's program with", c.Name)
 	}
 	var (
 		keep    ask.Keeper
-		changed atomic.Bool
+		sealing sync.Mutex
+		changed bool
 	)
 	if p.Seal != nil {
 		keep = func(ctx context.Context, agent, name, value string) error {
+			sealing.Lock()
+			defer sealing.Unlock()
 			wrote, err := c.record(ctx, p.Seal, agent, name, value)
-			if wrote {
-				changed.Store(true)
-			}
+			changed = changed || wrote
 			return err
 		}
 	}
 	err := asks(keep)
-	if changed.Load() {
+	sealing.Lock()
+	defer sealing.Unlock()
+	if changed {
 		// What is sealed by now is there for good, whatever came of the question.
 		err = errors.Join(err, p.Seal.Flush(ctx))
 	}
@@ -131,14 +139,15 @@ func (c *Connection) found(answer *ask.CompanyAnswer, now time.Time) []integrati
 			Remedy: cmp.Or(unstopped(r.Remedy), "Check each answer against "+c.Module.Title), ActionURL: r.URL,
 		})
 	}
-	return append(findings, c.seen(answer.Found)...)
+	return append(findings, c.seen("", answer.Found)...)
 }
 
-// seen is what a program found that somebody has to see to.
-func (c *Connection) seen(found []ask.Found) []integration.Finding {
+// seen is what a program found that somebody has to see to, of agent or of the connection
+// where none is named.
+func (c *Connection) seen(agent string, found []ask.Found) []integration.Finding {
 	var findings []integration.Finding
 	for _, f := range found {
-		subject := "integrations." + c.Name
+		subject := c.subject(agent)
 		if f.About != "" {
 			subject = c.path("settings", f.About)
 		}

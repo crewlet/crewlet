@@ -156,7 +156,7 @@ Events are delivered via Forge Remote to `POST /webhooks/forge`, each with a For
 
 Or let `crewlet jira provision -public-url https://your-server.com` register it for you; see [Provisioning](#provisioning).
 
-Inbound requests are verified with **HMAC-SHA256** against the `X-Hub-Signature` header, at the route, before the delivery is recorded or published (as the GitHub and GitLab webhooks do). `POST /webhooks/jira` is exempt from the API's bearer token because it authenticates by provider HMAC. Invalid or missing signatures are rejected with `401`.
+Inbound requests are verified with **HMAC-SHA256** against the `X-Hub-Signature` header, at the route, before the delivery is recorded or published (as the GitHub webhook does). `POST /webhooks/jira` is exempt from the API's bearer token because it authenticates by provider HMAC. Invalid or missing signatures are rejected with `401`.
 
 **The webhook address is what a hook points at**: `api.public.external_url` when the deployment has a [public listener](../guides/deployment.md#exposing-webhooks-without-the-admin-api) (`api.public`), `api.external_url` otherwise. With neither set, the reconcile registers nothing; on Data Center that is reported as **degraded**, naming the key this deployment reads. Cloud is exempt: its events can arrive through the Forge app at an address this engine never registered, so silence there is a working company.
 

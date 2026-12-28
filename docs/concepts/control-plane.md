@@ -283,7 +283,7 @@ Re-activating an unchanged revision is the documented gesture for picking up a r
 | Holder | Rotated by a re-activation? |
 |---|---|
 | LLM providers | **Yes**: constructed from the fresh resolver. |
-| Jira / Confluence / GitLab / GitHub | **Yes**: each tracker is reconciled against the new epoch and re-resolves the engine credential. |
+| Jira / Confluence / GitHub | **Yes**: each tracker is reconciled against the new epoch and re-resolves the engine credential. |
 | Atlassian | **Yes**: nothing holds its credential between uses. The [integration pass](integration-reconcile.md) resolves the organization API key at the start of every pass. |
 | Shared MCP children | **Yes, selectively**: see below. |
 | Per-role MCP children | **Yes, selectively**, on the node holding each seat, just after the apply. They belong to a seat's *lease*, not the epoch, but the `seat_tools` step of the [convergence](configuration.md#what-follows-a-published-company) reconciles every held seat's children over resolved values, so a rotated `mcp_env` value restarts that seat's one child and leaves the rest running. |

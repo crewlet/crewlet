@@ -8,7 +8,6 @@ import (
 	"github.com/crewlet/crewlet/internal/atlassianhost"
 	"github.com/crewlet/crewlet/internal/envref"
 	"github.com/crewlet/crewlet/internal/secrets"
-	"github.com/crewlet/crewlet/internal/whsec"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -25,9 +24,8 @@ import (
 type Integrations struct {
 	Jira            *Jira            `yaml:"jira,omitempty" json:"jira,omitempty" desc:"Jira instance or Cloud site, org read account and webhook secret. Absent = disabled."`
 	Confluence      *Confluence      `yaml:"confluence,omitempty" json:"confluence,omitempty" desc:"Confluence instance or Cloud site, org read account and webhook secret. Absent = disabled."`
-	Slack           *Slack           `yaml:"slack,omitempty" json:"slack,omitempty" desc:"Slack working-indicator settings. Each seat carries its own app under role.integrations.slack. Absent = disabled."`
+	Slack           *Slack           `yaml:"slack,omitempty" json:"slack,omitempty" desc:"Slack, where each seat has its own app under role.integrations.slack. Absent = disabled."`
 	GitHub          *GitHub          `yaml:"github,omitempty" json:"github,omitempty" desc:"GitHub.com or Enterprise Server, webhook secret and provisioning. Absent = disabled."`
-	GitLab          *GitLab          `yaml:"gitlab,omitempty" json:"gitlab,omitempty" desc:"GitLab instance, webhook signing and provisioning. Absent = disabled."`
 	GoogleCloud     *GoogleCloud     `yaml:"google_cloud,omitempty" json:"google_cloud,omitempty" desc:"Google Cloud provisioner service account and federation key, used to create one service account per agent and grant it on the projects prepared for Crewlet. Absent = disabled."`
 	Atlassian       *Atlassian       `yaml:"atlassian,omitempty" json:"atlassian,omitempty" desc:"Atlassian organization and its unscoped API key, used to create one service account per agent. Absent = accounts are made by hand."`
 	AWS             *AWS             `yaml:"aws,omitempty" json:"aws,omitempty" desc:"The Crewlet stack in an AWS account and the engine's certificate authority, used to create one IAM role per agent through IAM Roles Anywhere. Absent = disabled."`
@@ -41,8 +39,7 @@ type Integrations struct {
 
 	MetaAds *MetaAds `yaml:"meta_ads,omitempty" json:"meta_ads,omitempty" desc:"The company's Meta app and one system user's tokens, through which the engine makes every Marketing API call for the agents. Absent = disabled."`
 
-	AppStoreConnect *AppStoreConnect `yaml:"app_store_connect,omitempty" json:"app_store_connect,omitempty" desc:"App Store Connect teams by their issuer IDs; each agent signs every call with its own team key, handed in on the Agents tab. Absent = disabled."`
-	AppleAds        *AppleAds        `yaml:"apple_ads,omitempty" json:"apple_ads,omitempty" desc:"Apple Ads API users, each one organization's client credentials and private key, through which the engine makes every Apple Ads Platform API call for the agents. Absent = disabled."`
+	AppleAds *AppleAds `yaml:"apple_ads,omitempty" json:"apple_ads,omitempty" desc:"Apple Ads API users, each one organization's client credentials and private key, through which the engine makes every Apple Ads Platform API call for the agents. Absent = disabled."`
 
 	// ForgeAppID verifies the Forge app's invocation tokens: the JWT's
 	// audience claim must match it. Required when the Forge app is used —
@@ -165,9 +162,6 @@ func (i *Integrations) validate(path Path) error {
 	if i.AdSense != nil {
 		p.wrap(i.AdSense.validate(i, at(path, "adsense")))
 	}
-	if i.AppStoreConnect != nil {
-		p.wrap(i.AppStoreConnect.validate(at(path, "app_store_connect")))
-	}
 	if i.AppleAds != nil {
 		p.wrap(i.AppleAds.validate(at(path, "apple_ads")))
 	}
@@ -176,9 +170,6 @@ func (i *Integrations) validate(path Path) error {
 	}
 	if i.GitHub != nil {
 		p.wrap(i.GitHub.validate(at(path, "github")))
-	}
-	if i.GitLab != nil {
-		p.wrap(i.GitLab.validate(at(path, "gitlab")))
 	}
 	if i.Slack != nil {
 		p.wrap(i.Slack.validate(at(path, "slack")))
@@ -491,7 +482,7 @@ func (c *Confluence) validate(path Path, discovers bool, declared atlassianhost.
 //
 // ONE ROUTE HAS NOTHING ELSE: Confluence Cloud signs no delivery; see
 // [secrets.CheckSharedToken] for the rule and the number. Every other inbound
-// route verifies an HMAC, where [whsec] refuses a weak secret.
+// route verifies an HMAC.
 //
 // A ${VAR} IS UNKNOWN, NOT WRONG: Tier B holds a pointer verbatim and resolves
 // it where the transport is built. The webhook edge makes the same check on the
@@ -506,65 +497,13 @@ func sharedToken(p *problems, path Path, value string) {
 	}
 }
 
-// WorkingStatus is when a seat raises the "is thinking…" indicator while it
-// reasons about a chat message.
-type WorkingStatus string
-
-const (
-	// StatusAddressed shows it only when a human is plausibly waiting on
-	// this seat, which is whatever the chat surface's own address rule says
-	// (notify.AddressRule): a direct message, a personal mention, or a
-	// thread the seat is in for a reason that owes an answer — never one it
-	// reached through a room-wide address or only by having spoken there
-	// once, which every seat in the room shares and most stay silent on.
-	StatusAddressed WorkingStatus = "addressed"
-	// StatusAlways shows it on every chat-triggered turn, including
-	// passive channel messages and broadcasts. It is the DEFAULT: a turn
-	// takes minutes, and a reader who sees nothing cannot tell an agent
-	// working from an agent that is dead.
-	StatusAlways WorkingStatus = "always"
-)
-
-// WorkingStatuses is the closed set.
-//
-// THERE IS NO "off". It was here, and what it bought was a company whose
-// agents think in silence for minutes at a time, which is the state this
-// whole feature exists to remove. An operator who finds the indicator noisy
-// wants `addressed`, which is the same judgement made per message rather
-// than once for the deployment.
-var WorkingStatuses = []WorkingStatus{StatusAlways, StatusAddressed}
-
-// validate refuses a status outside the set, at the path it was written.
-//
-// Without it `typing_status: alwyas` validates clean and then degrades
-// silently to the default: the indicator appears on some turns and
-// not others, and the operator concludes the feature is flaky rather than
-// that they typed it wrong. Empty is valid — it is how a block takes the
-// default.
-func (w WorkingStatus) validate(path Path) error {
-	if w == "" || slices.Contains(WorkingStatuses, w) {
-		return nil
-	}
-	var p problems
-	p.add(path, ErrUnknownValue, "%q (want %s)", w, words.Or(WorkingStatuses))
-	return p.err()
-}
-
 // Slack is the org-level Slack block.
 //
-// Every CREDENTIAL is per-agent (role.integrations.slack); this block is
-// the transport-enable marker plus the genuinely org-wide behaviour.
-// Declaring it at all — even as `slack: {}` — turns the transport and
-// per-agent webhook routing on.
+// Every CREDENTIAL is per-agent (role.integrations.slack), and what the
+// company decides about its chat, whichever that is, is under `chat`. This
+// block connects Slack: declaring it at all, even as `slack: {}`, turns the
+// transport and per-agent webhook routing on.
 type Slack struct {
-	// TypingStatus defaults to always: a Slack turn takes minutes, and its
-	// indicator renders TEXT, so the reader waiting on it learns which
-	// phase is running rather than merely that something is.
-	TypingStatus WorkingStatus `yaml:"typing_status,omitempty" json:"typing_status,omitempty" js:"enum=always|addressed" desc:"When to show the working indicator (default always)."`
-
-	// StatusPhrases replaces the words the indicator shows.
-	StatusPhrases StatusPhrases `yaml:"status_phrases,omitempty" json:"status_phrases,omitzero"`
-
 	// AppConfigToken points at the sealed app-configuration token the
 	// engine creates and keeps every agent's Slack app with (D11). A whole
 	// ${VAR} and never a literal: Slack's refresh token works once, so each
@@ -572,15 +511,8 @@ type Slack struct {
 	AppConfigToken string `secret:"true" yaml:"app_config_token,omitempty" json:"app_config_token,omitempty" desc:"Reference to the sealed Slack app-configuration token the engine creates agents' apps with; a whole ${VAR}."`
 }
 
-// validate refuses a typing_status outside the closed set.
-//
-// The block had NO validator, which is why an unknown value reached
-// [Slack.Status] and silently became the default. StatusPhrases is
-// deliberately not validated: its values are free text an operator writes to
-// complete the sentence "<seat> is …", so there is no set to check against.
 func (s *Slack) validate(path Path) error {
 	var p problems
-	p.wrap(s.TypingStatus.validate(at(path, "typing_status")))
 	if token := strings.TrimSpace(s.AppConfigToken); token != "" {
 		if _, whole := envref.Whole(token); !whole {
 			p.add(at(path, "app_config_token"), ErrShape,
@@ -589,37 +521,6 @@ func (s *Slack) validate(path Path) error {
 		}
 	}
 	return p.err()
-}
-
-// Status is the indicator mode, applying the default.
-func (s *Slack) Status() WorkingStatus {
-	if s.TypingStatus == "" {
-		return StatusAlways
-	}
-	return s.TypingStatus
-}
-
-// StatusPhrases overrides the per-phase working-status lines.
-//
-// Each line is suffixed to the seat's name, so every phrase must complete
-// that sentence: "is thinking very hard..." reads as "Agent SWE is thinking
-// very hard…". A phase draws from its whole list — one line is picked per
-// phase and held for its duration — so a list of one is a fixed label and a
-// longer list gives the indicator variety across turns.
-//
-// Keep every phrase GENERIC TO THE PHASE. The pick is arbitrary and never
-// inspects what the agent is doing, so a line naming real work ("is
-// checking Jira...") is a claim that is false most of the time it shows.
-type StatusPhrases struct {
-	Execute []string `yaml:"execute,omitempty" json:"execute,omitempty" desc:"Lines shown while the agent works."`
-	Review  []string `yaml:"review,omitempty" json:"review,omitempty" desc:"Lines shown while the reviewer judges the work."`
-	// Default covers any phase added later that has no pool of its own.
-	Default []string `yaml:"default,omitempty" json:"default,omitempty" desc:"Lines for any phase with no pool of its own."`
-}
-
-// IsZero lets an unset block drop out of a round trip.
-func (s StatusPhrases) IsZero() bool {
-	return len(s.Execute) == 0 && len(s.Review) == 0 && len(s.Default) == 0
 }
 
 // atlassianDeployment is the deployment a Jira or Confluence block is on as far
@@ -682,7 +583,7 @@ func hasHTTPScheme(url string) bool {
 
 // GitHub is the org-level GitHub block.
 //
-// Symmetric with [GitLab] with two differences that come from what GitHub is:
+// Two things come from what GitHub is:
 //
 //   - URL IS OPTIONAL. github.com's API is on a different host from its web UI,
 //     so there is no instance address to write; an Enterprise Server deployment
@@ -779,11 +680,9 @@ func (g *GitHub) WebURL() string {
 
 // GitHubProvisioning is the provisioning CLI's inputs.
 //
-// SHORT, and deliberately so: the GitLab block beside it carries access
-// levels, a username prefix and token scopes because GitLab's provisioner
-// CREATES accounts and mints their tokens. GitHub's cannot, so a field here
-// describing an account it will never create would be a promise the command
-// does not keep.
+// SHORT, and deliberately so: GitHub's provisioner creates no account and mints
+// no token, so a field here describing an account it will never create would be
+// a promise the command does not keep.
 type GitHubProvisioning struct {
 	// Org is the GitHub organization the repositories live under. Setting
 	// it lets one ORG-LEVEL webhook cover every repository in it, which is
@@ -801,13 +700,7 @@ type GitHubProvisioning struct {
 // ContainerWebhookMode is how a provisioner registers hooks: once on the
 // container that holds the repositories, or once per repository.
 //
-// ONE type for both code hosts, because it is one question: a GitLab group and
-// a GitHub organization are the same here, and both hosts can refuse a
-// container hook for the same kind of reason (a plan without them, a credential
-// without the scope). Two enums would be two `Valid()` methods to keep in step
-// and two chances for `auto` to come to mean different things. The FIELD names
-// stay each app's own (`group_webhook`, `org_webhook`), the words its
-// documentation uses.
+// GitHub can refuse a container hook: a credential without the scope.
 type ContainerWebhookMode string
 
 // The container-webhook modes.
@@ -825,158 +718,6 @@ const (
 // ContainerWebhookModes is the closed set.
 var ContainerWebhookModes = []ContainerWebhookMode{
 	ContainerWebhookAuto, ContainerWebhookRequire, ContainerWebhookNever}
-
-// GitLab is the org-level GitLab block.
-//
-// Symmetric with GitHub with two differences: url is REQUIRED (webhook
-// links, boot-time identity resolution and provisioning all need the
-// instance address), and inbound webhooks are verified by the signing
-// token — a Standard-Webhooks HMAC over id.timestamp.body — so
-// signing_secret is required when enabled. The weaker plain-token scheme is
-// deliberately unsupported.
-type GitLab struct {
-	Enabled bool   `yaml:"enabled,omitempty" json:"enabled,omitempty" desc:"Turn the integration on."`
-	URL     string `yaml:"url,omitempty" json:"url,omitempty" desc:"Instance base URL, e.g. https://gitlab.com."`
-
-	// SigningSecret verifies inbound webhooks.
-	SigningSecret string `secret:"true" yaml:"signing_secret,omitempty" json:"signing_secret,omitempty" desc:"Standard-Webhooks signing token; required when enabled."`
-
-	// Token is an optional READ credential for participants-based routing.
-	//
-	// Webhook payloads carry assignees and reviewers but not the
-	// participants list, so mirroring GitLab's own notification semantics
-	// — everyone in a thread hears its activity — needs one REST call per
-	// comment or state change. When empty, routing degrades to the
-	// payload-derived targets; directed events are unaffected.
-	//
-	// It is also the credential the atlas reads the group with (ADR-0135),
-	// ahead of the provisioning token, so a read never needs the wider one.
-	Token string `secret:"true" yaml:"token,omitempty" json:"token,omitempty" desc:"Read PAT (read_api) for participants-based routing and the atlas's read of the group; empty degrades routing."`
-
-	// WebhookName is the name every hook this engine registers carries, and so
-	// WHICH HOOKS ON THIS INSTANCE ARE THIS DEPLOYMENT'S.
-	//
-	// The reconcile converges the hooks carrying this name whatever address
-	// they point at, so a change of public base leaves no live orphans (a group
-	// hook and one per project per change, delivering nowhere). It must differ
-	// between two deployments watching ONE instance (staging and production
-	// share this document): with one name each pass would repoint the other's
-	// hooks. Jira has the same knob for the same reason.
-	WebhookName string `yaml:"webhook_name,omitempty" json:"webhook_name,omitempty" desc:"Name every hook the engine registers on this instance carries; give two deployments watching one instance two names (default crewlet)."`
-
-	// Provisioning is read by the engine's own reconcile loop as well as by
-	// the provisioning CLI — see [GitHub.Provisioning]. [GitLabMode] is
-	// what that reversal cost while this said otherwise.
-	Provisioning *GitLabProvisioning `yaml:"provisioning,omitempty" json:"provisioning,omitempty" desc:"Inputs the reconcile loop and the provisioning CLI both read."`
-}
-
-// WebhookNameOrDefault is the name this engine's hooks carry at GitLab.
-//
-// Restated here rather than imported from internal/gitlab, since config
-// is the leaf the vendor packages depend on, and asserted equal by a test.
-func (g *GitLab) WebhookNameOrDefault() string {
-	if name := strings.TrimSpace(g.WebhookName); name != "" {
-		return name
-	}
-	return "crewlet"
-}
-
-// APIBase is the REST base derived from URL.
-func (g *GitLab) APIBase() string { return strings.TrimRight(g.URL, "/") + "/api/v4" }
-
-// validSigningSecret reports whether a value is one GitLab would accept.
-//
-// "Must be in whsec_<base64> format encoding a 32-byte key" — the API's own
-// words. STANDARD base64: the URL-safe alphabet usually still decodes to
-// something, which is a mismatch with no message rather than an error.
-func validSigningSecret(secret string) bool { return whsec.Valid(secret) }
-
-// GitLabProvisioning is the provisioning CLI's inputs: one service account
-// per agent seat, memberships, per-agent tokens minted into the config's
-// own ${VAR} references, and project webhooks.
-type GitLabProvisioning struct {
-	// Group is the top-level group the service accounts join.
-	Group string `yaml:"group,omitempty" json:"group,omitempty" desc:"Top-level group the service accounts join."`
-
-	// AdminToken is the group Owner credential the provisioning and the
-	// teardown both authenticate with.
-	//
-	// HELD, a deliberate reversal: it was asked for each run and dropped,
-	// because a token that can create service accounts is a standing power once
-	// kept. But removing an account needs the authority that created it, so
-	// with nothing held every account this engine made outlived the
-	// integration. It is a ${VAR} like every credential here, sealed in the
-	// fleet's secret store, and a disconnect names it in the orphaned list so
-	// an operator knows what to revoke.
-	AdminToken string `secret:"true" yaml:"admin_token,omitempty" json:"admin_token,omitempty" desc:"Personal access token with the full api scope, belonging to a group owner. Creates and removes the service accounts."`
-
-	UsernamePrefix string `yaml:"username_prefix,omitempty" json:"username_prefix,omitempty" desc:"Prefix on each service-account username."`
-
-	// Projects are extra projects to add each account to and register
-	// webhooks on, beyond the group itself.
-	Projects []string `yaml:"projects,omitempty" json:"projects,omitempty" desc:"Extra projects to join and hook."`
-
-	GroupWebhook ContainerWebhookMode `yaml:"group_webhook,omitempty" json:"group_webhook,omitempty" js:"enum=auto|true|false" desc:"auto (one group hook if the plan allows), true, or false."`
-
-	// Mode is WHERE A SERVICE ACCOUNT IS OWNED, and so which route creates one,
-	// mints its tokens and deletes it.
-	//
-	// It is in the document, not only `-mode` on `crewlet gitlab provision`,
-	// because the engine provisions now and reads no flag: assuming "group",
-	// against accounts created with `-mode instance` it was refused minting,
-	// and its DISCONNECT deleted through the group route, whose 404 for an
-	// unknown account was read as success, leaving accounts live with every
-	// credential.
-	//
-	// Empty is [GitLabModeGroup], the only shape GitLab.com has. The flag still
-	// overrides for one invocation.
-	Mode GitLabMode `yaml:"mode,omitempty" json:"mode,omitempty" js:"enum=group|instance" desc:"Where service accounts are owned: group (default, and all GitLab.com offers) or instance (self-managed only; needs an instance-administrator token)."`
-}
-
-// GitLabMode is where this company's GitLab service accounts are owned.
-//
-// Restated here rather than imported from internal/gitlab, since config
-// is the leaf the vendor packages depend on, and asserted equal to gitlab.Modes() by a test.
-type GitLabMode string
-
-const (
-	// GitLabModeGroup owns service accounts from provisioning.group, which
-	// is the only shape GitLab.com offers.
-	GitLabModeGroup GitLabMode = "group"
-	// GitLabModeInstance owns them from the instance itself. Self-managed
-	// only, and it needs an instance-administrator token.
-	GitLabModeInstance GitLabMode = "instance"
-)
-
-// GitLabModes is every mode, for an error that has to name them.
-func GitLabModes() []string {
-	return []string{string(GitLabModeGroup), string(GitLabModeInstance)}
-}
-
-// Valid reports a mode this build serves. Empty is [GitLabModeGroup].
-func (m GitLabMode) Valid() bool {
-	switch m {
-	case "", GitLabModeGroup, GitLabModeInstance:
-		return true
-	}
-	return false
-}
-
-// Or resolves the empty value.
-func (m GitLabMode) Or() GitLabMode {
-	if m == "" {
-		return GitLabModeGroup
-	}
-	return m
-}
-
-// ModeOrDefault is where this company's service accounts are owned.
-func (p *GitLabProvisioning) ModeOrDefault() GitLabMode {
-	if p == nil {
-		return GitLabModeGroup
-	}
-	return p.Mode.Or()
-}
 
 func (g *GitHub) validate(path Path) error {
 	var p problems
@@ -997,7 +738,7 @@ func (g *GitHub) validate(path Path) error {
 					"against it, and a route with nothing to verify with "+
 					"answers 503 rather than accepting one")
 		}
-		// NO SHAPE CHECK on the secret, unlike GitLab's. GitHub takes any
+		// NO SHAPE CHECK on the secret. GitHub takes any
 		// string as a webhook secret and signs with it verbatim, so there
 		// is no wrong shape to catch — only a wrong VALUE, which is
 		// indistinguishable from a right one until a delivery arrives.
@@ -1027,62 +768,6 @@ func (g *GitHub) validate(path Path) error {
 				"%q is not owner/repo: GitHub has no repository-only "+
 					"addressing, so there is nothing for a run to look up", repo)
 		}
-	}
-	return p.err()
-}
-
-func (g *GitLab) validate(path Path) error {
-	var p problems
-	if g.Enabled {
-		if strings.TrimSpace(g.URL) == "" {
-			p.add(at(path, "url"), ErrMissing, "required when gitlab is enabled")
-		} else if !hasHTTPScheme(g.URL) {
-			p.add(at(path, "url"), ErrUnknownValue,
-				"%q must start with http:// or https://", g.URL)
-		}
-		secret := strings.TrimSpace(g.SigningSecret)
-		_, isRef := envref.Whole(secret)
-		switch {
-		case secret == "":
-			p.add(at(path, "signing_secret"), ErrMissing,
-				"required when gitlab is enabled: it is the only supported "+
-					"webhook verification mode")
-		case isRef:
-			// A ${VAR} is checked where it is RESOLVED, not here. Tier B
-			// stores the reference verbatim, so the reference is all this
-			// layer ever sees and validating its shape would reject every
-			// correctly-written config.
-		case !validSigningSecret(secret):
-			// THE SHAPE IS A CONTRACT WITH GITLAB, and getting it wrong is
-			// silent in both directions: the API rejects the hook with a
-			// 400 an operator may never see, and a value that slips past
-			// produces an HMAC that cannot match anything GitLab computes
-			// — an endless run of signature mismatches that reads as an
-			// attack, with nothing naming the encoding.
-			p.add(at(path, "signing_secret"), ErrShape,
-				"must be whsec_ followed by standard base64 over a 32-byte "+
-					"key, which is the only shape GitLab's API accepts. "+
-					"`crewlet gitlab provision` mints one, and GitLab's own "+
-					"Generate signing token button produces the same shape")
-		}
-	}
-	if g.Provisioning == nil {
-		return p.err()
-	}
-	pv := g.Provisioning
-	pp := at(path, "provisioning")
-	// REFUSED HERE rather than discovered from a 404 half way through a run.
-	// This one input decides which endpoint every account is created on,
-	// which tokens are minted through and which a disconnect deletes down —
-	// and the delete route answers 404 as success, so a typo here is an
-	// account reported removed and still live.
-	if !pv.Mode.Valid() {
-		p.add(at(pp, "mode"), ErrUnknownValue, "%q is not one of %s",
-			pv.Mode, words.Or(GitLabModes()))
-	}
-	if pv.GroupWebhook != "" && !slices.Contains(ContainerWebhookModes, pv.GroupWebhook) {
-		p.add(at(pp, "group_webhook"), ErrUnknownValue, "%q (want %s)",
-			pv.GroupWebhook, words.Or(ContainerWebhookModes))
 	}
 	return p.err()
 }

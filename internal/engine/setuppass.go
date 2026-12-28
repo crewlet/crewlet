@@ -11,7 +11,6 @@ import (
 	"github.com/crewlet/crewlet/internal/confluence"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
 	"github.com/crewlet/crewlet/internal/github"
-	"github.com/crewlet/crewlet/internal/gitlab"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/jira"
@@ -34,11 +33,7 @@ import (
 
 // setupPasses are the third-party apps this build can provision over the API.
 //
-// GitLab creates an account per agent, which outlives the run and is visible
-// company-wide, so it runs only on the admin token the company document holds
-// ([gitlab.AdminCredential]) and the pass never deletes: decommissioning is
-// the command line's, since a company mid-edit looks exactly like one that
-// removed a seat. The per-agent identities of Slack (app
+// The per-agent identities of Slack (app
 // manifest, D11; the install stays a person's click), Google Cloud and SSH are the access sync's alone.
 func (e *Engine) setupPasses() []setup.Pass {
 	return []setup.Pass{
@@ -46,12 +41,10 @@ func (e *Engine) setupPasses() []setup.Pass {
 		&githubPass{engine: e},
 		&jiraPass{engine: e},
 		&confluencePass{engine: e},
-		&gitlabPass{engine: e},
 		&awsPass{engine: e},
 		&googleCloudPass{engine: e},
 		&sshPass{engine: e},
 		&metaAdsPass{engine: e},
-		&appStoreConnectPass{engine: e},
 		&appleAdsPass{engine: e},
 		&googleGrowthPass{engine: e, kind: integration.KindGoogleAnalytics, name: "Google Analytics"},
 		&googleGrowthPass{engine: e, kind: integration.KindGoogleAds, name: "Google Ads"},
@@ -673,97 +666,6 @@ func (p *confluencePass) Teardown(ctx context.Context, in setup.TeardownInput) (
 	return provision.Removed{}, confluence.Teardown(ctx, confluence.Options{Client: client, Config: cfg})
 }
 
-// gitlabPass adapts gitlab.Reconcile to the pass contract.
-type gitlabPass struct{ engine *Engine }
-
-func (*gitlabPass) Kind() integration.Kind { return integration.KindGitLab }
-
-// Needs is nil: the Owner token is held in the company document like every
-// other credential, so there is nothing transient to ask for. See
-// [gitlab.AdminCredential] for why it is kept.
-func (*gitlabPass) Needs() *setup.Requirement { return nil }
-
-// Run is the company-level pass, then the agents' own access ([Engine.withSeatAccess]).
-func (p *gitlabPass) Run(ctx context.Context, in setup.PassInput) ([]integration.Finding, error) {
-	return p.engine.withSeatAccess(ctx, p.Kind(), in, p.run)
-}
-
-func (p *gitlabPass) run(ctx context.Context, in setup.PassInput) ([]integration.Finding, error) {
-	company := p.engine.Company()
-	cfg := company.Config.Integrations.GitLab
-	if cfg == nil || !cfg.Enabled {
-		return nil, integration.ErrNotConfigured
-	}
-	env := p.engine.resolver()
-	admin := gitlabAdminToken(cfg, env, in.Operator)
-	if admin == "" {
-		// A finding, not a fault: the one credential this pass cannot mint
-		// for itself is missing.
-		return []integration.Finding{{
-			Kind: integration.FindingCredentialMissing,
-			Detail: "no group Owner token resolved, and the seats' own tokens " +
-				"are what this pass mints, so it cannot bootstrap itself from them",
-		}}, nil
-	}
-	// NO SEATS: every agent's account is the access sync's, which runs after
-	// this ([Engine.withSeatAccess]); this converges the company's half.
-	client, err := gitlab.NewClient(gitlab.ClientOptions{
-		URL: env.Value(cfg.URL), Token: admin,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("engine: gitlab pass: %w", err)
-	}
-	signingVar, _ := provision.SoleVar(cfg.SigningSecret)
-	res, err := gitlab.Reconcile(ctx, gitlab.Options{
-		Client: client, Config: cfg, Sink: in.Sink,
-		WebhookBase:      in.WebhookBase,
-		WebhookBaseKey:   in.WebhookBaseKey,
-		SigningSecret:    env.Value(cfg.SigningSecret),
-		SigningSecretVar: signingVar,
-		// ROTATE ONLY WHEN ASKED: a new signing secret re-points the hook
-		// at a key the running engine does not hold yet.
-		Rotate: in.Recreate.Asked(),
-	})
-	if err != nil {
-		return nil, fmt.Errorf("engine: gitlab pass: %w", err)
-	}
-	for _, woken := range res.Woken {
-		if woken.Err == nil {
-			p.engine.noteHookWoken(ctx, woken.Hook)
-		}
-	}
-	return append(res.Findings(), p.engine.gitlabWokenFindings(ctx, res.Checked)...), nil
-}
-
-// Teardown withdraws the hooks, as the group Owner token the pass uses
-// ([gitlabAdminToken]); the seats' own tokens cannot remove what created them.
-func (p *gitlabPass) Teardown(ctx context.Context, in setup.TeardownInput) (provision.Removed, error) {
-	company := p.engine.Company()
-	cfg := company.Config.Integrations.GitLab
-	if cfg == nil {
-		return provision.Removed{}, nil
-	}
-	env := p.engine.resolver()
-	admin := gitlabAdminToken(cfg, env, in.Operator)
-	if admin == "" {
-		return provision.Removed{}, fmt.Errorf(
-			"engine: gitlab teardown: no group Owner token resolved, and the " +
-				"seats' own tokens cannot remove what created them")
-	}
-	client, err := gitlab.NewClient(gitlab.ClientOptions{
-		URL: env.Value(cfg.URL), Token: admin,
-	})
-	if err != nil {
-		return provision.Removed{}, fmt.Errorf("engine: gitlab teardown: %w", err)
-	}
-	// THE HOOKS ONLY: every agent's account is turned off, or removed when
-	// asked, by the disconnect's access sync before this runs
-	// ([Engine.tearDownSeatAccess]).
-	return gitlab.Teardown(ctx, gitlab.TeardownOptions{
-		Client: client, Config: cfg,
-	})
-}
-
 // githubPass adapts github.Reconcile to the pass contract.
 type githubPass struct{ engine *Engine }
 
@@ -877,21 +779,7 @@ var (
 	_ setup.Teardowner = (*jiraPass)(nil)
 	_ setup.Teardowner = (*confluencePass)(nil)
 	_ setup.Teardowner = (*githubPass)(nil)
-	_ setup.Teardowner = (*gitlabPass)(nil)
 )
-
-// gitlabAdminToken resolves the group Owner credential: the per-run override
-// first, so an operator can rotate to a new token before the document
-// carries it, then the document's.
-func gitlabAdminToken(cfg *config.GitLab, env *config.Resolver, override string) string {
-	if v := strings.TrimSpace(override); v != "" {
-		return v
-	}
-	if cfg == nil || cfg.Provisioning == nil {
-		return ""
-	}
-	return strings.TrimSpace(env.Value(cfg.Provisioning.AdminToken))
-}
 
 // atlassianCredentialSealed answers when a seat's Atlassian credential was
 // sealed into this company's secret store: a refusal means opposite things

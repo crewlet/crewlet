@@ -592,6 +592,9 @@ var _ sandbox.HoldAsker = (*Runner)(nil)
 // Runner says how its harness shows its model a tool.
 var _ sandbox.ToolNamer = (*Runner)(nil)
 
+// And reads what its harness would ask a person at its terminal.
+var _ sandbox.Prompter = (*Runner)(nil)
+
 // New wraps a harness in the shared plumbing.
 func New(harness Harness) *Runner {
 	return &Runner{harness: harness, failureBound: sandbox.MaxFailureBytes, lineBound: maxLineBytes, now: time.Now,
@@ -627,6 +630,15 @@ func (r *Runner) MCPCallCeiling() time.Duration { return r.harness.MCPCallCeilin
 // of server ([Harness.NamesTool], [sandbox.ToolNamer]).
 func (r *Runner) NamesTool(name, server, tool string) bool {
 	return r.harness.NamesTool(name, server, tool)
+}
+
+// Prompts reads and answers what this runner's harness would ask the person at its
+// terminal, nil for one that hands no prompt over ([sandbox.Prompter]).
+func (r *Runner) Prompts() sandbox.Prompts {
+	if prompter, ok := r.harness.(sandbox.Prompter); ok {
+		return prompter.Prompts()
+	}
+	return nil
 }
 
 // callIDKeys is the `_meta` key of each harness this build drives

@@ -1,7 +1,6 @@
 package setupapi
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -282,13 +281,12 @@ func (s *Service) accessQuery(w http.ResponseWriter, r *http.Request,
 		return AccessQuery{}, false
 	}
 	if !kind.Valid() {
-		connection, made := fc.company.Integrations.Connections[string(kind)]
-		if !made {
+		if _, made := fc.company.Integrations.Connections[string(kind)]; !made {
 			refuseSeatless(w, kind)
 			return AccessQuery{}, false
 		}
 		if _, read := fc.company.Connected(string(kind)); !read {
-			refuseUnread(w, cmp.Or(connection.Module, string(kind)))
+			refuseUnread(w, fc.company.ConnectionOf(string(kind)).Installed)
 			return AccessQuery{}, false
 		}
 	}
@@ -619,7 +617,7 @@ func accessSavePolicy() authz.Policy {
 // route refuses such a kind with, and what it declares ([authz.Absent]).
 const accessElsewhere = "an agent's access is set on an integration that manages one " +
 	"account per agent (slack, atlassian for Jira and Confluence, github, " +
-	"gitlab, aws, google_cloud, ssh, google_analytics, admob, " +
+	"aws, google_cloud, ssh, google_analytics, admob, " +
 	"adsense, google_ads, search_console, google_play, and every connected module); connect one with POST " +
 	"/setup/integrations/{kind}/inputs first"
 
@@ -969,7 +967,7 @@ func notOffered(company *config.Company, lane seataccess.Lane, name string, o se
 			called   string
 		}{
 			{seataccess.FieldLevel, want.Level != "", spec.Levels, "levels"},
-			{seataccess.FieldPermissions, len(want.Permissions) > 0, false, "permissions to set by their name"},
+			{seataccess.FieldPermissions, len(want.Permissions) > 0, len(spec.Permissions) > 0, "permissions to set by their name"},
 			{seataccess.FieldScope, len(want.Scope) > 0, spec.Scoped, "scope to choose"},
 			{seataccess.FieldGrants, len(want.Grants) > 0, spec.Grants, "permissions to give beside a level"},
 		} {
@@ -1013,10 +1011,10 @@ func notOffered(company *config.Company, lane seataccess.Lane, name string, o se
 			return r
 		case !grant.Valid():
 			return refuse(seataccess.FieldPermissions, fmt.Sprintf("permission %q is %q, and "+
-				"GitHub grants read or write", key, grant))
+				"%s grants read or write", key, grant, name))
 		case o.Permissions[i].WriteOnly && grant != seataccess.AccessWrite:
-			return refuse(seataccess.FieldPermissions, fmt.Sprintf("GitHub grants %s as write "+
-				"or not at all", o.Permissions[i].Name))
+			return refuse(seataccess.FieldPermissions, fmt.Sprintf("%s grants %s as write "+
+				"or not at all", name, o.Permissions[i].Name))
 		}
 	}
 	if o.ScopeRequired && want.Enabled && len(want.Scope) == 0 {
@@ -1036,15 +1034,6 @@ func notOffered(company *config.Company, lane seataccess.Lane, name string, o se
 			}
 		}
 	}
-	if under := within(company, lane); o.ScopeOpen && under != "" {
-		prefix := strings.ToLower(strings.Trim(under, "/")) + "/"
-		for _, entry := range want.Scope {
-			if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(entry)), prefix) {
-				return refuse(seataccess.FieldScope, fmt.Sprintf("%q is outside %s, the group "+
-					"the company's connection reaches", entry, under))
-			}
-		}
-	}
 	return nil
 }
 
@@ -1059,18 +1048,6 @@ func refusalFields(r seataccess.OfferRefusal) httpjson.Detail {
 		out["required"] = r.Required
 	}
 	return out
-}
-
-// within is the path a lane's scope entries must sit under where its
-// connection does not list its reach: a GitLab project inside the group the
-// company's connection joins agents to, since the engine grants a seat its
-// projects as a member of that group. Empty for every other lane.
-func within(company *config.Company, lane seataccess.Lane) string {
-	if lane != seataccess.LaneGitLab || company == nil || company.Integrations.GitLab == nil ||
-		company.Integrations.GitLab.Provisioning == nil {
-		return ""
-	}
-	return strings.TrimSpace(company.Integrations.GitLab.Provisioning.Group)
 }
 
 // laneSpec is what company's lane can hold, as its vendor says; empty for one that

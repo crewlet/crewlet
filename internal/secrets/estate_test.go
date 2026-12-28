@@ -37,6 +37,10 @@ func TestTheEnginesNamespaceAndTheOperatorsNeverOverlap(t *testing.T) {
 		// A GROWTH PRODUCT'S RENEWED TOKEN, under the engine's own owner.
 		{"growth/meta_ads/token/read", true, true},
 		{"growth/", true, false},
+		// WHAT A MODULE'S CONNECTION RENEWS, apart from the values a ${VAR} names.
+		{"module/connection_depot_eu__depot/access", true, true},
+		{"module/", true, false},
+		{"MODULE_DEPOT__REFRESH_TOKEN", false, false},
 		// A KEY OF AGENTS' EMAIL, under its own owner.
 		{"email/dkim/1", true, true},
 		{"email/", true, false},

@@ -27,7 +27,7 @@ const (
 	contentKeyID = "1"
 )
 
-// Keys seal what the book stores and find it again.
+// Keys seal what the book stores, the files of emails among it, and find it again.
 //
 // A hash is an HMAC and no plain digest, because addresses can be guessed: a domain and a
 // list of names is a few million tries. AES-GCM draws its nonce at random, which NIST
@@ -35,6 +35,7 @@ const (
 // thousand emails a day, that is more than a thousand years.
 type Keys struct {
 	cipher secrets.Cipher
+	files  *secrets.StreamSealer
 	lookup []byte
 }
 
@@ -49,11 +50,16 @@ func NewKeys(content, lookup string) (*Keys, error) {
 	if err != nil {
 		return nil, fmt.Errorf("emaildomain: the company's %s: %w", LookupKeyName, err)
 	}
-	cipher, err := secrets.NewCipher(secrets.Keyring{ActiveID: contentKeyID, Keys: map[string][]byte{contentKeyID: key}})
+	ring := secrets.Keyring{ActiveID: contentKeyID, Keys: map[string][]byte{contentKeyID: key}}
+	cipher, err := secrets.NewCipher(ring)
 	if err != nil {
 		return nil, fmt.Errorf("emaildomain: the company's %s: %w", ContentKeyName, err)
 	}
-	return &Keys{cipher: cipher, lookup: blind}, nil
+	files, err := secrets.NewStreamSealer(ring)
+	if err != nil {
+		return nil, fmt.Errorf("emaildomain: the company's %s: %w", ContentKeyName, err)
+	}
+	return &Keys{cipher: cipher, files: files, lookup: blind}, nil
 }
 
 // KeySource is where the book gets the company's keys, asked at each call. The first call in

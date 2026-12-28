@@ -25,12 +25,13 @@ import { pageContextFits } from "~/protocol/assistantWire.ts";
 import type { AccessDraft } from "~/lib/seatAccess/api.ts";
 import { accessDraft, accessDraftPart, accessDraftsOf } from "./assistantDraft.ts";
 import {
-  appStoreConnectAnswer,
+  storefrontAnswer,
   robotsAnswer,
   confluenceAnswer,
   pagerAnswer,
+  depotAnswer,
   githubAnswer,
-  gitlabAnswer,
+  hubAnswer,
   jiraAnswer,
   offLane,
   cloudAnswer,
@@ -349,6 +350,13 @@ describe("a change Ask Crewlet proposes to the Agents tab", () => {
     );
   });
 
+  // Mutation: leave `closedTo` out of the field, and Ask Crewlet proposes what the save refuses.
+  test("refuses a permission that can't be given yet, in the engine's words", () => {
+    expect(proposed(hubAnswer(), { "agent_2.hub.permission.workflows": "Read and write" })).toBe(
+      "Your plan has no workflows: upgrade it",
+    );
+  });
+
   // A SCOPE ENTRY BY THE NAME THE DIALOG SHOWS, or by its id as the dialog's
   // search finds it, and typed where the lane takes typed entries. Mutation:
   // store the name a proposal gave, and a module's projects are stored as
@@ -364,27 +372,27 @@ describe("a change Ask Crewlet proposes to the Agents tab", () => {
     expect(proposed(cloud, { "agent_2.cloud.scope": ["acme-prod", CLOUD_STAGING] })).toEqual(
       withScope({}, sre.seat, sre.lane, [CLOUD_PROD, CLOUD_STAGING]),
     );
-    const gitlab = gitlabAnswer();
-    const dev = at(gitlab, "dev", "gitlab");
+    const depot = depotAnswer();
+    const dev = at(depot, "dev", "depot");
     expect(
-      proposed(gitlab, { "agent_1.gitlab.scope": ["acme/backend", "acme/new-service"] }),
+      proposed(depot, { "agent_1.depot.scope": ["acme/backend", "acme/new-service"] }),
     ).toEqual(withScope({}, dev.seat, dev.lane, ["acme/backend", "acme/new-service"]));
   });
 
-  // AN APP BY ITS NAME, ITS BUNDLE ID OR A TYPED APPLE ID, as the app chooser
+  // AN APP BY ITS NAME, ITS SECOND IDENTIFIER OR A TYPED ID, as the app chooser
   // finds and takes it; a name it lists no app by is refused, never stored as
-  // an Apple ID. Mutation: drop the bundle ID from the names, or take any text
+  // an ID. Mutation: drop the second identifier from the names, or take any text
   // on an open lane, and its case here is set.
   test("chooses an app as the app chooser does", () => {
-    const apps = appStoreConnectAnswer();
-    const growth = at(apps, "growth", "app_store_connect");
+    const apps = storefrontAnswer();
+    const growth = at(apps, "growth", "storefront");
     expect(
       proposed(apps, {
-        "agent_1.app_store_connect.scope": ["Field Notes", "com.example.maps", "987654321"],
+        "agent_1.storefront.scope": ["Field Notes", "com.example.maps", "987654321"],
       }),
     ).toEqual(withScope({}, growth.seat, growth.lane, ["6763222842", "1234567890", "987654321"]));
-    expect(proposed(apps, { "agent_1.app_store_connect.scope": ["Trail Map Pro"] })).toBe(
-      "App Store Connect lists no app called “Trail Map Pro”: name one it lists, or give its ID.",
+    expect(proposed(apps, { "agent_1.storefront.scope": ["Trail Map Pro"] })).toBe(
+      "Acme Storefront lists no app called “Trail Map Pro”: name one it lists, or give its ID.",
     );
   });
 
@@ -563,27 +571,27 @@ describe("an agent's Access page, every tab one draft", () => {
   // Atlassian tab is handed a draft it did not change.
   test("reads and sets each tab's fields through that tab", () => {
     const pager = pagerAnswer();
-    const gitlab = gitlabAnswer();
+    const depot = depotAnswer();
     const only = (answer: AccessAnswer, handle: string): AccessAnswer => ({
       ...answer,
       seats: answer.seats.filter((s) => s.handle === handle),
     });
     const sre = at(pager, "sre", "pager");
     const first = tab(only(pager, "sre"), withEnabled({}, sre.seat, sre.lane, false));
-    const second = tab(only(gitlab, "dev"));
+    const second = tab(only(depot, "dev"));
     const spec = accessDraftsOf([second.part, first.part], "SRE")!;
     expect(spec.scope).toBe("SRE's access (not saved)");
     expect(draftSnapshot(spec).fields.map((f) => [f.path, f.value])).toEqual([
       ["agent_1.pager.enabled", "Off"],
       ["agent_1.pager.level", "Admin"],
-      ["agent_1.gitlab.enabled", "On"],
-      ["agent_1.gitlab.level", "Developer"],
-      ["agent_1.gitlab.scope", "acme/backend"],
+      ["agent_1.depot.enabled", "On"],
+      ["agent_1.depot.level", "Developer"],
+      ["agent_1.depot.scope", "acme/backend"],
     ]);
-    const parsed = parseDraftChange(spec, { values: { "agent_1.gitlab.level": "Maintainer" } });
+    const parsed = parseDraftChange(spec, { values: { "agent_1.depot.level": "Maintainer" } });
     if (!parsed.ok) throw new Error(parsed.reason);
     if (typeof spec.write === "function") spec.write(parsed.value.next);
-    const dev = at(gitlab, "dev", "gitlab");
+    const dev = at(depot, "dev", "depot");
     expect(second.apply).toHaveBeenCalledWith(withLevel({}, dev.seat, dev.lane, "40"));
     expect(first.apply).not.toHaveBeenCalled();
   });

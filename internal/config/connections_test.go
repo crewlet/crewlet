@@ -230,10 +230,10 @@ func TestAnAgentIsOnWhereAModuleHasSomethingForIt(t *testing.T) {
 func TestAnIntegrationOfTheEnginesOwnIsNoConnection(t *testing.T) {
 	t.Parallel()
 	var c config.Integrations
-	if err := json.Unmarshal([]byte(`{"gitlab": {}, "Slack": {}, "stripe": {}}`), &c); err != nil {
+	if err := json.Unmarshal([]byte(`{"github": {}, "Slack": {}, "stripe": {}}`), &c); err != nil {
 		t.Fatal(err)
 	}
-	if len(c.Connections) != 1 || c.GitLab == nil || c.Slack == nil {
+	if len(c.Connections) != 1 || c.GitHub == nil || c.Slack == nil {
 		t.Errorf("it reads as %+v", c)
 	}
 	c.Connections["slack"] = config.Connection{}
@@ -248,9 +248,9 @@ func TestAMisspeltIntegrationIsToldByItsName(t *testing.T) {
 	t.Parallel()
 	for _, doc := range []string{
 		"name: Acme\nintegrations:\n  gihub: {token: x}\n",
-		"name: Acme\nroles:\n  - name: Ada\n    integrations: {gitlabb: {level: viewer}}\n",
-		"name: Acme\nroles:\n  - name: Ada\n    integrations: {gitlabb: {enabled: true, level: viewer}}\n",
-		"name: Acme\nroles:\n  - name: Ada\n    integrations: {gitlabb: {scope: [x]}}\n",
+		"name: Acme\nroles:\n  - name: Ada\n    integrations: {githubb: {level: viewer}}\n",
+		"name: Acme\nroles:\n  - name: Ada\n    integrations: {githubb: {enabled: true, level: viewer}}\n",
+		"name: Acme\nroles:\n  - name: Ada\n    integrations: {githubb: {scope: [x]}}\n",
 	} {
 		_, err := config.ParseCompany([]byte(doc))
 		if err == nil || !strings.Contains(err.Error(), "the spelling of the integration's name") {
@@ -861,7 +861,7 @@ func TestAConnectionsNameHasToSuitItsTools(t *testing.T) {
 		{"stripey", "stripe", "Take a name of at most 6 characters"},
 	} {
 		var says string
-		for _, p := range config.Problems(c.CanConnect(tc.name, tc.installed)) {
+		for _, p := range config.Problems(c.CanConnect(tc.name, config.Connection{Module: tc.installed})) {
 			says += p.Path + ": " + p.Message
 		}
 		if !strings.Contains(says, tc.says) || (says == "") != (tc.says == "") {
@@ -907,7 +907,7 @@ func TestAConnectionsNameIsJudgedBeforeItsForm(t *testing.T) {
 		{"stripe_us", "stirpe", "integrations.stripe_us.module", "no module is installed under modules.stirpe"},
 	} {
 		var at, says string
-		for _, p := range config.Problems(c.CanConnect(tc.name, tc.installed)) {
+		for _, p := range config.Problems(c.CanConnect(tc.name, config.Connection{Module: tc.installed})) {
 			at, says = at+p.Path, says+p.Message
 		}
 		if at != tc.at || !strings.Contains(says, tc.says) || (says == "") != (tc.says == "") {
@@ -927,7 +927,7 @@ func TestAConnectionsNameIsNoOtherPages(t *testing.T) {
 		if got := config.IsConnectionName(name); got != want {
 			t.Errorf("%q is a connection's name: %v, want %v", name, got, want)
 		}
-		if err := c.CanConnect(name, "stripe"); (err == nil) != want {
+		if err := c.CanConnect(name, config.Connection{Module: "stripe"}); (err == nil) != want {
 			t.Errorf("a module is connected as %q: %v, want that to be %v", name, err, want)
 		}
 	}
@@ -1056,4 +1056,81 @@ func TestWhatIsIssuedForAnAgentIsItsOwn(t *testing.T) {
 	if err := c.Validate(); !slices.Equal(moduleFaults(err), []string{"roles[1]"}) || !strings.Contains(err.Error(), "seat ada's own credential") {
 		t.Errorf("with it in Bob's box the company is refused at %q: %v", moduleFaults(err), err)
 	}
+}
+
+// permitted is Stripe with permissions given one by one, and Ada on with those said.
+func permitted(t *testing.T, on bool, said string) *config.Company {
+	t.Helper()
+	c := withModules(t, stripe+fmt.Sprintf(`integrations: {stripe: {}}
+roles: [{name: Ada, integrations: {stripe: {enabled: %t, permissions: {%s}}}}]
+`, on, said))
+	d := stripeDefinition()
+	d.Agent.Access = &module.Access{By: module.ByProgram, Permissions: []module.Permission{
+		{Key: "contents", Label: "Contents", Administers: true}, {Key: "issues", Label: "Issues"},
+		{Key: "workflows", Label: "Workflows", WriteOnly: true, Because: "a changed workflow is a push",
+			Needs: []module.PermissionNeed{{Key: "contents", Level: module.PermissionWrite}}},
+	}}
+	if err := c.AttachModules(t.Context(), packages{stripeDigest: d}); err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// A PERMISSION THAT IS NEW OR HIGHER IS MORE ACCESS, and nothing else about them is.
+func TestAPermissionOfAModuleIsARaise(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		was, is string
+		on      bool
+		raises  bool
+	}{
+		{"", "issues: read", true, true},
+		{"issues: read", "issues: write", true, true},
+		{"issues: write", "issues: read, contents: read", true, true},
+		{"issues: write", "issues: read", true, false},
+		{"issues: write, contents: read", "contents: read", true, false},
+		{"contents: read", "contents: read", true, false},
+		{"contents: read", "contents: admin", true, true},
+		{"", "issues: read", false, true},
+	} {
+		raised := config.DiffOrg(permitted(t, c.on, c.was), permitted(t, c.on, c.is)).Raised
+		if (len(raised) > 0) != c.raises {
+			t.Errorf("from {%s} to {%s} (on: %v) raises %+v", c.was, c.is, c.on, raised)
+		}
+		for _, r := range raised {
+			if r.Kind != config.RaisePermission || r.Field() != "integrations.stripe.permissions" {
+				t.Errorf("from {%s} to {%s} raises %+v", c.was, c.is, r)
+			}
+		}
+	}
+}
+
+// AN AGENT HOLDS PERMISSIONS ITS MODULE HAS, each at a level it has and with what it
+// needs, and none of a module that has none.
+func TestAnAgentsPermissionsAreItsModules(t *testing.T) {
+	t.Parallel()
+	refused := func(c *config.Company, want string) {
+		t.Helper()
+		err := c.ValidateAdmission()
+		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+			t.Errorf("admission says %v, want %q", err, want)
+		}
+	}
+	for said, want := range map[string]string{
+		"":                                  "",
+		"contents: write, workflows: write": "",
+		"pages: read":                       `"pages" is no permission of Stripe: write one of "contents", "issues" or "workflows"`,
+		"issues: admin":                     `"admin" is no level of a permission: write read or write`,
+		"contents: write, workflows: read":  "Stripe gives Workflows as write or not at all",
+		"contents: read, workflows: write":  "Workflows needs Contents at Read and write: a changed workflow is a push",
+	} {
+		refused(permitted(t, true, said), want)
+	}
+	plain := withModules(t, stripe+`integrations: {stripe: {}}
+roles: [{name: Ada, integrations: {stripe: {enabled: true, permissions: {issues: read}}}}]
+`)
+	if err := plain.AttachModules(t.Context(), packages{stripeDigest: stripeDefinition()}); err != nil {
+		t.Fatal(err)
+	}
+	refused(plain, "Stripe has no permissions to give one by one")
 }

@@ -26,7 +26,7 @@ var ErrNoAWSLevel = errors.New("the role's AWS policies match no level: " +
 //   - an account turned off is kept off with the access the document names, so
 //     turning it back on restores that rather than nothing;
 //   - Slack keeps only on or off (its scopes are its app's);
-//   - GitHub keeps the app's permissions, every other vendor its level;
+//   - an app keeps its permissions, and an account its level;
 //   - a lane that narrows by scope keeps the vendor's scope.
 func KeptAccess(lane Lane, want Desired, have Observed) (Desired, error) {
 	kept := want.Normalized()
@@ -35,8 +35,6 @@ func KeptAccess(lane Lane, want Desired, have Observed) (Desired, error) {
 		return kept, nil
 	}
 	switch lane {
-	case LaneGitHub:
-		kept.Permissions = maps.Clone(have.Permissions)
 	case LaneAWS:
 		if !slices.Contains(config.AWSLevels(), have.Level) {
 			return Desired{}, ErrNoAWSLevel
@@ -48,7 +46,7 @@ func KeptAccess(lane Lane, want Desired, have Observed) (Desired, error) {
 		}
 		kept.Level = have.Level
 	default:
-		kept.Level = have.Level
+		kept.Level, kept.Permissions = have.Level, maps.Clone(have.Permissions)
 	}
 	if scoped(lane) {
 		kept.Scope = have.Scope

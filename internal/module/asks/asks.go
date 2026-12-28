@@ -8,6 +8,7 @@
 package asks
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -23,7 +24,8 @@ import (
 
 // Asks is what one version of a module asks for.
 type Asks struct {
-	// Hosts are the hosts its requests go to. One a choice completes is
+	// Hosts are the hosts its requests go to, with <region> where a program chooses a part
+	// of the name by a pattern ([module.Host]). One a choice completes is
 	// listed once for each answer, and what somebody types stands there by
 	// its label (`<Workspace>.example.com`).
 	Hosts []string `json:"hosts"`
@@ -72,9 +74,17 @@ type Asks struct {
 	// the vendor, changes what the account may do and takes it away again.
 	Accounts bool `json:"accounts"`
 
+	// Permissions are the ones each agent is given there, one by one, as somebody
+	// chooses for it.
+	Permissions []Permission `json:"permissions"`
+
 	// Ends is whether what an agent signs in with is ended at the vendor once the agent is
 	// turned off or gets another: it then works nowhere, also where a person uses it too.
 	Ends bool `json:"ends"`
+
+	// Runs are the texts of the program's that a person runs at the vendor, with all the
+	// rights they have there ([module.Run]).
+	Runs []Run `json:"runs"`
 
 	// Trips are what a person is sent to the vendor for, to one of Hosts or Links, so
 	// that they approve there what an agent then works with.
@@ -86,13 +96,35 @@ type Asks struct {
 	// Jobs are the parts of the engine it answers for.
 	Jobs []Job `json:"jobs"`
 
+	// Products are the module's, each with what it asks for beside that once it is
+	// connected.
+	Products []Product `json:"products"`
+
 	// levels are what an agent may be given there, least first: whether an update
 	// gives a tool to more agents is read in the order they had before it.
 	levels []string
 }
 
+// Product is one product of a module, and what it asks for: told apart from what another
+// asks for, since two of them may each have a tool called the same.
+type Product struct {
+	Name     string          `json:"name"`
+	Title    string          `json:"title"`
+	Summary  string          `json:"summary"`
+	Category module.Category `json:"category"`
+	Asks     Asks            `json:"asks"`
+}
+
 // Job is a part of the engine that a module answers for, whose word on it the engine takes.
 type Job string
+
+// JobChat is the company's chat: its people and agents talk there and nowhere else, and it
+// shows there that an agent works.
+const JobChat Job = "chat"
+
+// JobChatThread is what was said in a thread of that chat, which an agent is shown as its
+// program tells it.
+const JobChatThread Job = "chat_thread"
 
 // JobCodeHost is the company's code: its repositories, changes and checks are read there,
 // a merge or a deployment is decided on what it says, and a merge is made through it.
@@ -103,7 +135,7 @@ const JobCodeHost Job = "code_host"
 const JobCodeFiles Job = "code_files"
 
 // AllJobs is every one.
-var AllJobs = []Job{JobCodeHost, JobCodeFiles}
+var AllJobs = []Job{JobChat, JobChatThread, JobCodeHost, JobCodeFiles}
 
 // Valid reports whether j is one this build knows.
 func (j Job) Valid() bool { return slices.Contains(AllJobs, j) }
@@ -115,6 +147,13 @@ type Secret struct {
 	Label string `json:"label"`
 	// Agents is one for each agent, and false for one of the company's.
 	Agents bool `json:"agents"`
+}
+
+// Run is a text that the program writes and a person runs at the vendor, by the setting it
+// answers.
+type Run struct {
+	Name  string `json:"name"`
+	Label string `json:"label"`
 }
 
 // Trip is one way a person is sent to the vendor and back, by what its button says.
@@ -233,6 +272,12 @@ type Check struct {
 	Said string `json:"said"`
 }
 
+// Permission is one an agent can be given.
+type Permission struct {
+	Name  string `json:"name"`
+	Label string `json:"label"`
+}
+
 // AtlasPart is one listing that goes on the atlas.
 type AtlasPart struct {
 	Name  string `json:"name"`
@@ -243,9 +288,14 @@ type AtlasPart struct {
 	As string `json:"as"`
 }
 
-// Of is what d asks for.
+// Of is what d asks for. A product says nothing of the program: there is one, and the module
+// brings it.
 func Of(d *module.Definition) Asks {
-	a := Asks{Hosts: hosts(d, d.Hosts), Links: hosts(d, d.PageHosts()), Secrets: secrets(d.Company, false), Program: d.Program != nil}.Beyond(Asks{})
+	a := Asks{Hosts: hosts(d, d.Hosts), Links: hosts(d, d.PageHosts()), Secrets: secrets(d.Company, false),
+		Program: d.Program != nil && d.Base == nil}.Beyond(Asks{})
+	for _, p := range d.Products {
+		a.Products = append(a.Products, Product{Name: p.Name, Title: p.Title, Summary: p.Summary, Category: p.Category, Asks: Of(p)})
+	}
 	if d.Agent != nil {
 		a.Secrets = append(a.Secrets, secrets(d.Agent.Party, true)...)
 		for _, v := range d.Agent.Box.Env {
@@ -255,13 +305,19 @@ func Of(d *module.Definition) Asks {
 			a.Box = append(a.Box, f.Path)
 		}
 		if git := d.Agent.Box.Git; git != nil {
-			a.Git = hosts(d, []module.Template{git.Host})
+			a.Git = hosts(d, []module.Host{{Template: git.Host}})
 		}
 		for _, s := range d.Agent.Servers {
 			a.Servers = append(a.Servers, s.Name)
 		}
 		a.Accounts = d.Agent.Access != nil && d.Agent.Access.By == module.ByProgram
 		a.Ends = d.Revokes()
+	}
+	for _, p := range d.Permissions() {
+		a.Permissions = append(a.Permissions, Permission{Name: p.Key, Label: p.Label})
+	}
+	for _, s := range d.Runs() {
+		a.Runs = append(a.Runs, Run{Name: s.Name, Label: s.Run.Label})
 	}
 	for _, t := range d.Trips() {
 		a.Trips = append(a.Trips, Trip{Name: t.Name, Label: t.Label})
@@ -277,6 +333,12 @@ func Of(d *module.Definition) Asks {
 			if len(e.For) > 0 {
 				a.Events = append(a.Events, eventOf(e))
 			}
+		}
+	}
+	if c := d.Jobs.Chat; c != nil {
+		a.Jobs = append(a.Jobs, JobChat)
+		if c.Thread {
+			a.Jobs = append(a.Jobs, JobChatThread)
 		}
 	}
 	if h := d.Jobs.CodeHost; h != nil {
@@ -365,15 +427,19 @@ func (a Asks) Beyond(before Asks) Asks {
 		Program:  a.Program && !before.Program,
 		Accounts: a.Accounts && !before.Accounts,
 		Ends:     a.Ends && !before.Ends,
-		Trips:    without(a.Trips, before.Trips, func(t Trip) string { return t.Name }),
-		Jobs:     without(a.Jobs, before.Jobs, func(j Job) string { return string(j) }),
+
+		Permissions: without(a.Permissions, before.Permissions, func(p Permission) string { return p.Name }),
+		Runs:        without(a.Runs, before.Runs, func(r Run) string { return r.Name }),
+		Trips:       without(a.Trips, before.Trips, func(t Trip) string { return t.Name }),
+		Jobs:        without(a.Jobs, before.Jobs, func(j Job) string { return string(j) }),
+		Products:    newProducts(a.Products, before.Products),
 	}
 }
 
 // None reports that nothing is asked for.
 func (a Asks) None() bool {
 	return !a.Program && !a.Accounts && !a.Ends && a.People == nil && a.Spend == nil && len(a.Hosts)+len(a.Links)+len(a.Secrets)+len(a.Box)+len(a.Git)+len(a.Events)+len(a.Tools)+len(a.Checks)+len(a.Atlas)+len(a.Owns)+
-		len(a.Servers)+len(a.Trips)+len(a.Jobs) == 0
+		len(a.Servers)+len(a.Jobs)+len(a.Permissions)+len(a.Runs)+len(a.Trips)+len(a.Products) == 0
 }
 
 func itself(s string) string { return s }
@@ -403,11 +469,32 @@ func newEvents(all, known []Event) []Event {
 	return out
 }
 
+// newProducts are those of all that known has not, and of any other what it asks for beyond
+// what it did there.
+func newProducts(all, known []Product) []Product {
+	out := []Product{}
+	for _, p := range all {
+		before, there := productOf(known, p.Name)
+		if p.Asks = p.Asks.Beyond(before.Asks); !there || !p.Asks.None() {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func productOf(all []Product, name string) (Product, bool) {
+	i := slices.IndexFunc(all, func(p Product) bool { return p.Name == name })
+	if i < 0 {
+		return Product{}, false
+	}
+	return all[i], true
+}
+
 // Rewording is one tool, check or event whose words an update changes, or the way
 // agents name a person.
 type Rewording struct {
 	// Of is the tool's or the check's name, what happened as the update says it, or
-	// what a person's account is called.
+	// what a person's account is called, with the product before it where it is one's.
 	Of  string   `json:"of"`
 	Was []string `json:"was"`
 	Now []string `json:"now"`
@@ -444,6 +531,14 @@ func (a Asks) Reworded(before Asks) []Rewording {
 			out = append(out, Rewording{Of: e.Did, Was: was, Now: now})
 		}
 	}
+	for _, p := range a.Products {
+		if was, there := productOf(before.Products, p.Name); there {
+			for _, r := range p.Asks.Reworded(was.Asks) {
+				r.Of = p.Title + ": " + r.Of
+				out = append(out, r)
+			}
+		}
+	}
 	return out
 }
 
@@ -468,15 +563,24 @@ func secrets(p module.Party, agents bool) []Secret {
 }
 
 // hosts writes out every host that list, one of d's, can come to.
-func hosts(d *module.Definition, list []module.Template) []string {
+func hosts(d *module.Definition, list []module.Host) []string {
 	var out []string
 	for _, h := range list {
 		answers := []map[string]string{{}}
 		for _, place := range h.Places() {
+			if l := h.Label(place); l != nil && len(l.OneOf) > 0 {
+				answers = each(answers, place, l.OneOf)
+				continue
+			}
 			answers = answer(d, place, answers)
 		}
 		for _, given := range answers {
-			host, err := h.Fill(func(place string) (string, error) { return stands(d, place, given) })
+			host, err := h.Fill(func(place string) (string, error) {
+				if l := h.Label(place); l != nil {
+					return cmp.Or(given[place], "<"+l.Name+">"), nil
+				}
+				return stands(d, place, given)
+			})
 			if err == nil && !slices.Contains(out, host) {
 				out = append(out, host)
 			}
@@ -512,6 +616,11 @@ func answer(d *module.Definition, place string, answers []map[string]string) []m
 	if _, answered := answers[0][name]; answered {
 		return answers
 	}
+	return each(answers, name, options)
+}
+
+// each is every one of answers with each of options as name.
+func each(answers []map[string]string, name string, options []string) []map[string]string {
 	var next []map[string]string
 	for _, given := range answers {
 		for _, o := range options {

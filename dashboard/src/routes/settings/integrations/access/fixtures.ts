@@ -2,8 +2,8 @@
  * Per-seat access answers as the engine sends them, for the Agents tab's
  * suites: a made-up module's Pager (SRE an Admin, its tool live, the rest
  * off), Acme's GitHub (every agent on, with the app permissions its
- * old tier registered), its GitLab (Dev a Developer in a group that lists no
- * projects), its robots module (SRE able to build, the rest off), its
+ * old tier registered), its code host's module (Dev a Developer, its
+ * projects unlisted), its robots module (SRE able to build, the rest off), its
  * cloud module (SRE operating the production project, PM off), its AWS (SRE's role on Operate,
  * the rest off) and its Google Cloud (SRE an Operator on production, the rest
  * off), built from the fields a case names.
@@ -69,10 +69,9 @@ const GITHUB_OPTIONS: AccessOptions = {
   scope: ["acme/backend", "acme/frontend", "acme/mobile-app"],
 };
 
-/** A GitLab group whose connection lists no projects, so any project in it may be typed. */
-const GITLAB_OPTIONS: AccessOptions = {
-  lane: "gitlab",
-  tool_server: "gitlab",
+const DEPOT_OPTIONS: AccessOptions = {
+  lane: "depot",
+  tool_server: "depot",
   live: true,
   rotatable: true,
   levels: [
@@ -80,7 +79,9 @@ const GITLAB_OPTIONS: AccessOptions = {
     { id: "30", name: "Developer" },
     { id: "40", name: "Maintainer", administers: true },
   ],
+  levelled: true,
   scoped: true,
+  scope_words: { label: "Projects", one: "project", empty: "Every project" },
   scope_live: true,
   scope_open: true,
 };
@@ -118,6 +119,25 @@ const ROBOTS_OPTIONS: AccessOptions = {
       note: "Everything Configure does, plus managing members and shared secrets. It can leave access behind that outlives the agent's token: a member it added, or a secret it shared with another project of the company.",
       unavailable:
         "The Secure level is unavailable until the admin key may manage members and shared secrets",
+    },
+  ],
+};
+
+/** A module that gives its agents permissions one by one; the plan has no Workflows yet. */
+const HUB_OPTIONS: AccessOptions = {
+  lane: "hub",
+  tool_server: "hub",
+  live: false,
+  rotatable: true,
+  permissions: [
+    { key: "contents", name: "Contents", administers_on_write: true },
+    { key: "issues", name: "Issues" },
+    {
+      key: "workflows",
+      name: "Workflows",
+      write_only: true,
+      administers_on_write: true,
+      unavailable: "Your plan has no workflows: upgrade it",
     },
   ],
 };
@@ -271,7 +291,7 @@ export const PAGER_LANE = laneOf(PAGER_OPTIONS, "Pager");
 export const JIRA_LANE = laneOf(JIRA_OPTIONS);
 export const CONFLUENCE_LANE = laneOf(CONFLUENCE_OPTIONS);
 export const GITHUB_LANE = laneOf(GITHUB_OPTIONS);
-export const GITLAB_LANE = laneOf(GITLAB_OPTIONS);
+export const DEPOT_LANE = laneOf(DEPOT_OPTIONS);
 export const CLOUD_LANE = laneOf(CLOUD_OPTIONS);
 export const GOOGLE_CLOUD_LANE = laneOf(GOOGLE_CLOUD_OPTIONS);
 
@@ -379,18 +399,18 @@ export function githubAnswer(): AccessAnswer {
   };
 }
 
-/** GitLab with Dev a Developer on one project, in a group that lists none. */
-export function gitlabAnswer(): AccessAnswer {
+/** The code host with Dev a Developer on one project, on a connection that lists none. */
+export function depotAnswer(): AccessAnswer {
   return {
-    kind: "gitlab",
-    name: "GitLab",
+    kind: "depot",
+    name: "Depot",
     revision: "rev-7",
     syncing: false,
-    options: [GITLAB_OPTIONS],
+    options: [DEPOT_OPTIONS],
     seats: [
       seat("dev", "Dev", {
-        gitlab: onLane({
-          variable: "GITLAB_TOKEN_DEV",
+        depot: onLane({
+          variable: "DEPOT_TOKEN_DEV",
           desired: { enabled: true, level: "30", scope: ["acme/backend"] },
           observed: {
             exists: true,
@@ -398,7 +418,7 @@ export function gitlabAnswer(): AccessAnswer {
             account: "crewlet-acme-dev",
             level: "30",
             scope: ["acme/backend"],
-            credential: { variable: "GITLAB_TOKEN_DEV", minted_at: ago(DAY) },
+            credential: { variable: "DEPOT_TOKEN_DEV", minted_at: ago(DAY) },
           },
         }),
       }),
@@ -407,20 +427,22 @@ export function gitlabAnswer(): AccessAnswer {
 }
 
 /**
- * App Store Connect with Growth operating one app, on a team whose apps the
- * engine listed with an agent's own key: each by name with its bundle ID, and
- * an Apple ID it does not list still typed.
+ * An installed module with Growth operating one app, whose program lists the
+ * apps its connection reaches: each by name with its second identifier, and an
+ * ID it does not list still typed.
  */
-export function appStoreConnectAnswer(): AccessAnswer {
+export function storefrontAnswer(): AccessAnswer {
   return {
-    kind: "app_store_connect",
-    name: "App Store Connect",
+    kind: "storefront",
+    name: "Acme Storefront",
     revision: "rev-7",
     syncing: false,
     options: [
       {
-        lane: "app_store_connect",
+        lane: "storefront",
         live: false,
+        levelled: true,
+        scope_words: { label: "Apps", one: "app" },
         levels: [
           { id: "read", name: "View" },
           { id: "operate", name: "Manage", administers: true },
@@ -438,7 +460,7 @@ export function appStoreConnectAnswer(): AccessAnswer {
     ],
     seats: [
       seat("growth", "Growth", {
-        app_store_connect: {
+        storefront: {
           ...onLane({ variable: "" }),
           desired: { enabled: true, level: "operate", scope: ["6763222842"] },
           observed: {
@@ -453,89 +475,6 @@ export function appStoreConnectAnswer(): AccessAnswer {
     ],
   };
 }
-
-/** Apple's sheet for Growth's own key at Manage, as the engine words it: no company key to fall back to. */
-export const ASC_GUIDE: AccessIdentityGuide = {
-  vendor: "Apple",
-  noun: "key",
-  records: "its submissions",
-  why: "Apple then records its submissions under its own key, and you can revoke it alone.",
-  name: "crewlet-growth",
-  name_rule: "Lowercase letters, digits and hyphens, at most 30.",
-  name_what: "Team key name",
-  role: "App Manager",
-  never: "Admin",
-  steps: [
-    {
-      text: [
-        { text: "Open " },
-        {
-          ui: ["Users and Access", "Integrations", "Team Keys"],
-          url: "https://appstoreconnect.apple.com/access/integrations/api",
-        },
-        { text: "." },
-      ],
-    },
-    {
-      text: [
-        { text: "Press " },
-        { ui: ["Generate API Key"] },
-        { text: ", or " },
-        { ui: ["+"] },
-        { text: " if the team already has keys." },
-      ],
-    },
-    {
-      text: [{ text: "Name:" }],
-      copy: {
-        label: "key's name",
-        value: "crewlet-growth",
-        rule: "Lowercase letters, digits and hyphens, at most 30.",
-      },
-    },
-    {
-      text: [
-        { ui: ["Access"] },
-        { text: ": " },
-        { ui: ["App Manager"] },
-        { text: ", or " },
-        { ui: ["Customer Support"] },
-        { text: " for an agent that answers reviews. Never " },
-        { ui: ["Admin"] },
-        { text: "." },
-      ],
-    },
-    { text: [{ text: "Press " }, { ui: ["Generate"] }, { text: "." }] },
-    {
-      text: [
-        { text: "On the new key's row, press " },
-        { ui: ["Download API Key"] },
-        { text: ". Apple offers the file once." },
-      ],
-    },
-  ],
-  note: [
-    {
-      text: "Only the Account Holder or an Admin can make team keys. A key reaches every app of the team; Crewlet keeps the agent to its own.",
-    },
-  ],
-  back: {
-    kind: "file",
-    accept: ".p8",
-    hint: [{ text: "The file Apple offered: `AuthKey_<Key ID>.p8`" }],
-    label: "Key ID",
-    detail: {
-      label: "Vendor number",
-      hint: "Only for a Sales key: digits, on Payments and Financial Reports.",
-    },
-  },
-  checks: [
-    { id: "sign", label: "Sign in with the key and the team's issuer" },
-    { id: "alive", label: "Make a read every role may make" },
-    { id: "role", label: "Read its role from seven reads" },
-    { id: "apps", label: "Find the agent's apps in the key's team" },
-  ],
-};
 
 const IDENTITY_LABEL: Record<AccessIdentityStatus, string> = {
   company: "Company's",
@@ -554,111 +493,6 @@ const NO_ACTIONS = { set_up: false, replace: false, use_company: false };
 
 /** The setting a seat on its own identity holds, which the route writes before its check. */
 const OWN_MODE: AccessIdentityMode = "own";
-
-/** The states an App Store Connect identity takes: its own key or none, never the company's. */
-export type AscIdentityStatus = Exclude<AccessIdentityStatus, "company">;
-
-/**
- * Growth's identity at Apple in one state, as the engine answers it. The lane
- * is own-only: no company key signs for it, so nothing offers the company's
- * and an agent with no working key makes no call.
- */
-export function ascIdentity(status: AscIdentityStatus): AccessIdentity {
-  const base = {
-    ...NO_ACTIONS,
-    offered: true,
-    status,
-    status_label: IDENTITY_LABEL[status],
-    needs: "App Manager",
-    guide: ASC_GUIDE,
-  };
-  const needsYou = "Needs you: set up Growth's own key so Apple records its actions.";
-  switch (status) {
-    case "none":
-      return { ...base, mode: OWN_MODE, holds: "own", said: needsYou, set_up: true };
-    case "wrong_role":
-      return {
-        ...base,
-        mode: "own",
-        holds: "own",
-        role: "Marketing",
-        said: needsYou,
-        set_up: true,
-        problem: {
-          title: "Wrong role",
-          body: "Key TESTKEY001 holds the Marketing role, and this agent's level needs App Manager.",
-        },
-      };
-    case "wrong_team":
-      return {
-        ...base,
-        mode: "own",
-        holds: "own",
-        team: "other",
-        said: needsYou,
-        set_up: true,
-        problem: {
-          title: "Wrong team",
-          body: "Apple accepts key TESTKEY001 with none of the company's teams.",
-        },
-      };
-    case "refused":
-      return {
-        ...base,
-        mode: "own",
-        holds: "none",
-        name: "crewlet-growth",
-        id: "TESTKEY001",
-        said: "Refused: Apple no longer accepts Growth's own key, so its calls stop until it has a working one.",
-        set_up: true,
-        problem: { title: "Refused", body: "Apple refuses key TESTKEY001: it was revoked." },
-      };
-    case "replacing":
-      return {
-        ...base,
-        mode: "own",
-        holds: "own",
-        name: "crewlet-growth",
-        id: "3HN8RT6YQ1",
-        role: "App Manager",
-        team: "main",
-        said: "Apple sees Growth's own key, crewlet-growth.",
-        replace: true,
-        retiring: [{ id: "TESTKEY001", name: "crewlet-growth" }],
-        problem: {
-          title: "Revoke the old key at Apple",
-          body: "crewlet-growth is no longer used. Revoke it at Apple; Crewlet clears this once Apple refuses it.",
-        },
-      };
-    default:
-      return {
-        ...base,
-        mode: "own",
-        holds: "own",
-        name: "crewlet-growth",
-        id: "TESTKEY001",
-        role: "App Manager",
-        team: "main",
-        said: "Apple sees Growth's own key, crewlet-growth.",
-        replace: true,
-      };
-  }
-}
-
-/** App Store Connect with Growth's identity in one state, its row's status folded in as the engine folds it. */
-export function appStoreConnectIdentityAnswer(status: AscIdentityStatus): AccessAnswer {
-  const answer = appStoreConnectAnswer();
-  const lane = answer.seats[0]!.lanes.app_store_connect!;
-  lane.identity = ascIdentity(status);
-  if (status === "refused") {
-    lane.status = "refused";
-    lane.status_label = "Refused";
-  } else if (status !== "ready" && status !== "replacing") {
-    lane.status = "needs_you";
-    lane.status_label = "Needs you";
-  }
-  return answer;
-}
 
 /** Apple Ads, which offers no identity per agent: the company's is the finished state. */
 export function appleAdsAnswer(): AccessAnswer {
@@ -797,13 +631,32 @@ function metaGuide(canMake: boolean): AccessIdentityGuide {
   };
 }
 
+/** Growth's own system user in a state the agent waits on, or its new one waiting on the old one's removal. */
+const OWN_AT_META: Record<
+  "wrong_role" | "wrong_team" | "replacing",
+  { title: string; body: string }
+> = {
+  wrong_role: {
+    title: "Wrong role",
+    body: 'crewlet-growth holds View performance on "act_111", and this agent\'s level needs Manage campaigns.',
+  },
+  wrong_team: {
+    title: "Wrong team",
+    body: "crewlet-growth is a system user of another business portfolio.",
+  },
+  replacing: {
+    title: "Remove the old system user at Meta",
+    body: "The system user crewlet-growth had before is no longer used. Remove it at Meta; Crewlet clears this once Meta refuses it.",
+  },
+};
+
 /**
  * Meta Ads with Growth at Operate on one ad account: on the company's system
  * user, past Meta's system user cap, on its own and refused (which offers the
- * company's for now), or on its own, ready.
+ * company's for now), its own wrong or replaced, or on its own, ready.
  */
 export function metaAdsIdentityAnswer(
-  state: "company" | "blocked" | "refused" | "ready",
+  state: "company" | "blocked" | "refused" | "ready" | keyof typeof OWN_AT_META,
   canMake = true,
 ): AccessAnswer {
   const guide = metaGuide(canMake);
@@ -844,26 +697,47 @@ export function metaAdsIdentityAnswer(
             replace: true,
             guide,
           }
-        : {
-            ...NO_ACTIONS,
-            offered: true,
-            mode: state === "blocked" ? "own" : "company",
-            holds: "company",
-            status: state === "blocked" ? "none" : "company",
-            status_label: state === "blocked" ? "Not set up" : "Company's",
-            needs: guide.role,
-            said:
-              state === "blocked"
-                ? "Meta allows this business 10 system users and all 10 are used, so Growth stays on the company's system user. Meta sees the company's system user."
-                : needsYou,
-            ...(state === "blocked"
-              ? {
-                  blocked:
-                    "Meta allows this business 10 system users and all 10 are used, so Growth stays on the company's system user.",
-                }
-              : { set_up: true }),
-            guide,
-          };
+        : state === "wrong_role" || state === "wrong_team" || state === "replacing"
+          ? {
+              ...NO_ACTIONS,
+              offered: true,
+              mode: "own",
+              holds: "own",
+              status: state,
+              status_label: IDENTITY_LABEL[state],
+              name: "crewlet-growth",
+              id: "100200300",
+              needs: guide.role,
+              ...(state === "replacing"
+                ? {
+                    said: "Meta sees Growth's own system user, crewlet-growth.",
+                    replace: true,
+                    retiring: [{ id: "100200299", name: "crewlet-growth" }],
+                  }
+                : { said: needsYou, set_up: true }),
+              problem: OWN_AT_META[state],
+              guide,
+            }
+          : {
+              ...NO_ACTIONS,
+              offered: true,
+              mode: state === "blocked" ? "own" : "company",
+              holds: "company",
+              status: state === "blocked" ? "none" : "company",
+              status_label: state === "blocked" ? "Not set up" : "Company's",
+              needs: guide.role,
+              said:
+                state === "blocked"
+                  ? "Meta allows this business 10 system users and all 10 are used, so Growth stays on the company's system user. Meta sees the company's system user."
+                  : needsYou,
+              ...(state === "blocked"
+                ? {
+                    blocked:
+                      "Meta allows this business 10 system users and all 10 are used, so Growth stays on the company's system user.",
+                  }
+                : { set_up: true }),
+              guide,
+            };
   return {
     kind: "meta_ads",
     name: "Meta Ads Manager",
@@ -896,7 +770,7 @@ export function metaAdsIdentityAnswer(
             level: "operate",
             scope: ["act_111"],
           },
-          ...(state === "ready"
+          ...(state === "ready" || state === "replacing"
             ? {}
             : state === "refused"
               ? { status: "refused", status_label: "Refused" }
@@ -979,6 +853,35 @@ export function robotsAnswer(): AccessAnswer {
             account: "crewlet-acme-sre",
             level: "operate",
             credential: { variable: "MODULE_ROBOTS__TOKEN__SRE", minted_at: ago(DAY) },
+          },
+        }),
+      }),
+    ],
+  };
+}
+
+/** A module of an app per agent: SRE on with two permissions, PM off. */
+export function hubAnswer(): AccessAnswer {
+  const permissions = { contents: "read", issues: "write" } as const;
+  return {
+    kind: "hub",
+    name: "Acme Hub",
+    revision: "rev-7",
+    syncing: false,
+    last_sync_at: ago(4 * MIN),
+    options: [HUB_OPTIONS],
+    seats: [
+      seat("pm", "PM", { hub: offLane() }),
+      seat("sre", "SRE", {
+        hub: onLane({
+          variable: "MODULE_HUB__KEY__SRE",
+          desired: { enabled: true, permissions: { ...permissions } },
+          observed: {
+            exists: true,
+            enabled: true,
+            account: "crewlet-acme-sre",
+            permissions: { ...permissions },
+            ceiling: { ...permissions, workflows: "write" },
           },
         }),
       }),

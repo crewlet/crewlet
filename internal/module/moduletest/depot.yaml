@@ -1,0 +1,54 @@
+# A made-up parts depot, whose token is fetched with a refresh token that works once.
+format: 1
+name: depot
+version: 1.0.0
+title: Acme Depot
+summary: Parts on shelves nobody has.
+category: work
+hosts: ["{company.url}"]
+
+company:
+  settings:
+    url: {kind: url, label: Address, example: "https://depot.example.com"}
+    client_secret: {kind: secret, label: Client secret}
+    refresh_token: {kind: secret, label: Refresh token, hint: Shown once.}
+    branch: {kind: text, label: Branch, optional: true}
+  keeps:
+    access:
+      secret: true
+      issued:
+        post: "{company.url}/oauth/rotate"
+        as: client
+        form: {refresh_token: "{company.refresh_token}", branch: "{company.branch}"}
+        value: token
+        expires: ends
+        next: {refresh_token: refresh_token}
+  check:
+    get: "{company.url}/api/depot"
+
+agent:
+  settings:
+    badge: {kind: secret, label: Badge}
+  check:
+    get: "{company.url}/api/me"
+    account: {id: id}
+
+auth:
+  client: {headers: {X-Client: "{company.client_secret}"}}
+  company: {headers: {Authorization: "Bearer {company.access}"}}
+  agent: {headers: {Authorization: "Bearer {company.access}", X-Badge: "{agent.badge}"}}
+
+answers:
+  says: error
+
+tools:
+  shelves:
+    about: List the shelves.
+    as: company
+    get: "{company.url}/api/shelves"
+  move:
+    about: Move a part.
+    as: company
+    args: {part: {about: Which}}
+    post: "{company.url}/api/moves"
+    json: {part: "{args.part}"}

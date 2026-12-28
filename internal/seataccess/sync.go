@@ -166,11 +166,36 @@ func Sync(ctx context.Context, in SyncInput) (SyncReport, error) {
 			return s.report, err
 		}
 	}
+	if f, ok := sess.(Finisher); ok && !in.Disconnect {
+		if err := f.Finish(ctx, s.working(unread)); err != nil {
+			return s.report, err
+		}
+	}
 	s.report.Findings = append(s.report.Findings, unboundTools(in.Open.Config, kind)...)
 	if r, ok := sess.(Reporter); ok {
 		s.report.Findings = append(s.report.Findings, r.Findings()...)
 	}
 	return s.report, nil
+}
+
+// working is the record of each seat whose account works now, as far as this sync
+// could read it: what a [Finisher] is handed.
+func (s *syncer) working(unread SeatFaults) map[string]Record {
+	out := map[string]Record{}
+	for h, rec := range s.report.Records {
+		if _, faulty := unread[h]; faulty || rec.Account == nil || rec.Account.State != AccountActive {
+			continue
+		}
+		on, settling := false, false
+		for _, lr := range rec.Lanes {
+			on = on || lr.Observed.Exists && lr.Observed.Enabled && !lr.Observed.CredentialGone
+			settling = settling || lr.Settling.active(s.fleet)
+		}
+		if on && !settling {
+			out[h] = rec
+		}
+	}
+	return out
 }
 
 // unboundTools is the finding for each per-seat server named after kind that
@@ -962,6 +987,7 @@ func converged(rec *Record, want Desired, have Observed) Observed {
 		out.Level, out.Permissions, out.Scope, out.Grants = want.Level, want.Permissions, want.Scope, want.Grants
 		out.DisabledBy = ""
 		out.ChangedByHandAt = time.Time{}
+		out.CredentialGone = false // a mint was among the steps
 	} else {
 		out.DisabledBy = DisabledByCrewlet
 	}
@@ -1082,8 +1108,8 @@ func (s *syncer) seatFinding(kind integration.FindingKind, h string, lane Lane, 
 	}
 }
 
-// refusedWhole is the report where the vendor refuses the company as configured (an App
-// Store Connect agreement nobody accepted, say), which stops every seat alike and only a
+// refusedWhole is the report where the vendor refuses the company as configured (new
+// terms nobody accepted, say), which stops every seat alike and only a
 // person can fix: one finding on the integration with the vendor's reason and remedy, and
 // nothing changed. Reported, not raised, because the pass ran and found exactly that; a
 // fault (the vendor not answering) still fails the pass.
@@ -1193,8 +1219,6 @@ func LaneName(lane Lane) string {
 	switch lane {
 	case LaneGitHub:
 		return "GitHub"
-	case LaneGitLab:
-		return "GitLab"
 	case LaneJira:
 		return "Jira"
 	case LaneConfluence:
@@ -1209,8 +1233,6 @@ func LaneName(lane Lane) string {
 		return "SSH"
 	case LaneMetaAds:
 		return "Meta Ads Manager"
-	case LaneAppStoreConnect:
-		return "App Store Connect"
 	case LaneAppleAds:
 		return "Apple Ads"
 	case LaneGoogleAnalytics:

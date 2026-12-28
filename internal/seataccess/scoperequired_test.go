@@ -12,11 +12,9 @@ import (
 	_ "github.com/crewlet/crewlet/internal/admob"
 	_ "github.com/crewlet/crewlet/internal/adsense"
 	_ "github.com/crewlet/crewlet/internal/appleads"
-	_ "github.com/crewlet/crewlet/internal/appstoreconnect"
 	_ "github.com/crewlet/crewlet/internal/atlassian/agentaccess"
 	_ "github.com/crewlet/crewlet/internal/aws"
 	_ "github.com/crewlet/crewlet/internal/github"
-	_ "github.com/crewlet/crewlet/internal/gitlab"
 	_ "github.com/crewlet/crewlet/internal/googleads"
 	_ "github.com/crewlet/crewlet/internal/googleanalytics"
 	_ "github.com/crewlet/crewlet/internal/googlecloud"
@@ -55,7 +53,6 @@ func TestEveryDocumentScopedLaneReadsItsReachWithoutItsVendor(t *testing.T) {
 	t.Parallel()
 	listed := &config.Company{
 		Integrations: config.Integrations{
-			GitLab: &config.GitLab{Provisioning: &config.GitLabProvisioning{Projects: []string{"acme/api"}}},
 			GitHub: &config.GitHub{Provisioning: &config.GitHubProvisioning{Repos: []string{"acme/web"}}},
 		},
 		Roles: []config.Role{{Name: "SRE", Handle: "sre", Project: "ENG", Space: "OPS"}},
@@ -73,7 +70,6 @@ func TestEveryDocumentScopedLaneReadsItsReachWithoutItsVendor(t *testing.T) {
 		lane seataccess.Lane
 		want []string
 	}{
-		{seataccess.LaneGitLab, []string{"acme/api"}},
 		{seataccess.LaneGitHub, []string{"acme/web"}},
 		{seataccess.LaneJira, []string{"ENG"}},
 		{seataccess.LaneConfluence, []string{"OPS"}},
@@ -94,11 +90,11 @@ func TestEveryDocumentScopedLaneReadsItsReachWithoutItsVendor(t *testing.T) {
 	}
 	// WHAT THE VENDOR LISTED STAYS ITS LISTING when the document's list
 	// replaces Scope, and an open reach's Scope is that listing.
-	v, _ := seataccess.Lookup(integration.KindGitLab)
-	vendorListed := seataccess.Options{Lane: seataccess.LaneGitLab, Scoped: true, Scope: []string{"acme/other"}}
+	v, _ := seataccess.Lookup(integration.KindGitHub)
+	vendorListed := seataccess.Options{Lane: seataccess.LaneGitHub, Scoped: true, Scope: []string{"acme/other"}}
 	if got := seataccess.WithReach(vendorListed, v, listed, roster); !slices.Equal(got.Listing(), []string{"acme/other"}) ||
-		!slices.Equal(got.Scope, []string{"acme/api"}) {
-		t.Errorf("a document's list over a listing: scope %v listing %v, want acme/api over acme/other",
+		!slices.Equal(got.Scope, []string{"acme/web"}) {
+		t.Errorf("a document's list over a listing: scope %v listing %v, want acme/web over acme/other",
 			got.Scope, got.Listing())
 	}
 	if got := seataccess.WithReach(vendorListed, v, empty, none); !slices.Equal(got.Listing(), []string{"acme/other"}) {

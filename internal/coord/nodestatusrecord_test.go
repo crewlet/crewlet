@@ -724,7 +724,7 @@ func TestAStatusRecordCarriesItsGrowthSignals(t *testing.T) {
 	t.Parallel()
 	since := time.Date(2026, 11, 20, 9, 0, 0, 7, time.UTC)
 	want := coord.NodeStatusRecord{Node: "n1", Epoch: 2, At: since, Growth: &coord.GrowthSignals{
-		ClockSkews: []coord.GrowthClockSkew{{Product: "appstoreconnect", Vendor: "Apple", OffsetSeconds: 95,
+		ClockSkews: []coord.GrowthClockSkew{{Product: "appleads", Vendor: "Apple", OffsetSeconds: 95,
 			Since: since}},
 		Deprecations: []coord.GrowthDeprecation{{Product: "metaads", Version: "v23.0",
 			Retires: time.Date(2027, 2, 1, 0, 0, 0, 0, time.UTC), Since: since},

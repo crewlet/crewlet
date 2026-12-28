@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -11,6 +13,8 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module/ask"
+	"github.com/crewlet/crewlet/internal/module/ask/asktest"
 	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/seataccess"
@@ -30,9 +34,8 @@ roles: [{name: Ada, handle: ada, integrations: {desk: {enabled: ` + on + `}}}]
 `
 }
 
-// adaAtDesk syncs Ada's account as a save of her form does, and is what the
-// Agents tab then says of it.
-func adaAtDesk(t *testing.T, e *Engine) seataccess.LaneAnswer {
+// savesAda syncs Ada's account at the desk as a save of her form does.
+func savesAda(t *testing.T, e *Engine) *SeatAccessAPI {
 	t.Helper()
 	company := e.Company()
 	api := e.SeatAccessAPI(func(context.Context) (*config.Company, string, error) {
@@ -51,6 +54,14 @@ func adaAtDesk(t *testing.T, e *Engine) seataccess.LaneAnswer {
 	}
 	// THE FOLLOW-UP'S END IS NOT THE SYNC'S: the desk reads as syncing until it has returned.
 	eventually(t, "the desk stops reading as syncing", func() bool { return !syncingNow(api, "desk") })
+	return api
+}
+
+// adaAtDesk is what the Agents tab says of Ada's account at the desk once a save of her form
+// has synced it.
+func adaAtDesk(t *testing.T, e *Engine) seataccess.LaneAnswer {
+	t.Helper()
+	api, company := savesAda(t, e), e.Company()
 	answer, err := api.Answer(t.Context(), setupapi.AccessQuery{Kind: "desk", Company: company.Config, Roster: company.Org})
 	if err != nil {
 		t.Fatal(err)
@@ -138,7 +149,7 @@ func TestAConnectionsPassLooksAfterItsAgents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reads, _ := e.seatReads(t.Context(), "desk", e.Company().Config).(connection.Reads); reads.Sender != by.caller {
+	if reads, _ := e.seatReads("desk", e.Company().Config).(connection.Reads); reads.Sender != by.caller {
 		t.Error("a sync a person starts has a sender of its own, which knows of no wait the vendor asked for")
 	}
 
@@ -154,6 +165,84 @@ func TestAConnectionsPassLooksAfterItsAgents(t *testing.T) {
 	}
 	if left, err := ledger.Records(t.Context(), "desk"); err != nil || len(left) > 0 {
 		t.Errorf("after the teardown the ledger has %+v, %v", left, err)
+	}
+}
+
+// ONE PASS SEES TO EVERY WEBHOOK THAT A PROGRAM REGISTERS: the company's, then each agent's
+// own once it can sign in as that agent. What is wrong with one agent's is said of that agent
+// and keeps no other from its turn, and an agent somebody saves has its own seen to at once.
+func TestAPassSeesToEveryWebhookAProgramRegisters(t *testing.T) {
+	t.Parallel()
+	e := connectedEngine(t, "")
+	e.webhookBase = "https://hooks.example.com"
+	var (
+		mu    sync.Mutex
+		asked []string
+	)
+	(&standInHost{Program: asktest.Program{
+		"company": func(context.Context, asktest.Question) (any, error) { return ask.CompanyAnswer{}, nil },
+		"options": func(context.Context, asktest.Question) (any, error) { return ask.OptionsAnswer{}, nil },
+		"accounts": func(_ context.Context, q asktest.Question) (any, error) {
+			var about ask.AccountsQuestion
+			err := q.Into(&about)
+			all := map[string]*ask.Seen{}
+			for _, m := range about.Agents {
+				all[m.Handle] = &ask.Seen{There: true, On: true, ID: "rob-" + m.Handle, Name: m.Handle, Access: m.Access, Credential: ask.Good}
+			}
+			return ask.AccountsAnswer{Agents: all}, err
+		},
+		"webhook": func(_ context.Context, q asktest.Question) (any, error) {
+			var about ask.WebhookQuestion
+			err := q.Into(&about)
+			mu.Lock()
+			defer mu.Unlock()
+			asked = append(asked, about.Address)
+			if strings.HasSuffix(about.Address, "/ada") {
+				return ask.WebhookAnswer{Refused: &ask.Refused{Said: "Acme lets this robot have no webhook"}}, err
+			}
+			return ask.WebhookAnswer{}, err
+		},
+	}}).on(e)
+	sink, err := e.SetupSink(testParty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{adasToken, "MODULE_DESK__HOOK__ADA", "MODULE_DESK__TOKEN__SAM", "MODULE_DESK__HOOK__SAM"} {
+		if err := sink.Record(t.Context(), name, "s-of-"+name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := sink.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	e.refreshSecrets(t.Context())
+	runs(t, e, `integrations: {desk: {settings: {key: "${DESK_KEY}"}}}
+roles: [{name: Ada, integrations: {desk: {enabled: true, level: build}}}, {name: Sam, integrations: {desk: {enabled: true, level: build}}}]
+`, moduletest.Apps())
+	about := func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		got := asked
+		asked = nil
+		slices.Sort(got)
+		return got
+	}
+
+	pass, _ := e.connectionPass("desk")
+	findings, err := pass.Run(t.Context(), setup.PassInput{Sink: sink, By: testParty, WebhookBase: e.webhookBase})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const inbox = "https://hooks.example.com/webhooks/desk"
+	if got, want := about(), []string{inbox, inbox + "/ada", inbox + "/sam"}; !slices.Equal(got, want) {
+		t.Errorf("a pass asks the program about %q, want %q", got, want)
+	}
+	if len(findings) != 1 || findings[0].Kind != integration.FindingIngressBlocked || findings[0].Subject != "ada" {
+		t.Errorf("with Ada's refused the pass finds %+v", findings)
+	}
+	savesAda(t, e)
+	if got, want := about(), []string{inbox + "/ada"}; !slices.Equal(got, want) {
+		t.Errorf("a save of Ada's form asks the program about %q, want %q", got, want)
 	}
 }
 

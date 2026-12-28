@@ -157,7 +157,7 @@ const toolTag = (t: string) => (
   </Tag>
 );
 
-/** A tool source in the words a reader uses: `mcp:gitlab` is "gitlab". */
+/** A tool source in the words a reader uses: `mcp:sentry` is "sentry". */
 export function toolSourceLabel(source: string): string {
   if (source === "builtin") return "Built-in";
   return source.startsWith("mcp:") ? source.slice(4) : source;

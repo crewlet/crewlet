@@ -90,18 +90,6 @@ export const LANE_WORDS: Record<string, LaneWords> = {
     boxNote:
       "git and gh read the agent's app token, and the file is kept current for runs longer than an hour; git-auth must be set up in the box",
   },
-  gitlab: {
-    name: "GitLab",
-    access: "Role at GitLab",
-    turnOn:
-      "Turning it on creates a GitLab service account with the chosen role and its own token.",
-    off: "Crewlet revokes the service account's tokens. With an instance administrator token it also blocks the account; otherwise it removes the account's memberships. Its commits and comments stay.",
-    remove: "Crewlet deletes the account. GitLab keeps its contributions under Ghost User.",
-    rotate:
-      "Crewlet mints a new token for the service account and revokes the old one. Anything still using the old token stops working.",
-    scope: { noun: "Projects", singular: "project", empty: "The whole group" },
-    tool: "GitLab MCP server, one per agent",
-  },
   jira: {
     name: "Jira",
     access: "Project role",
@@ -220,27 +208,6 @@ export const LANE_WORDS: Record<string, LaneWords> = {
       },
     },
     tool: "meta_ads tools, built in",
-    issued: "never: Crewlet makes every call",
-  },
-  app_store_connect: {
-    name: "App Store Connect",
-    access: "Level on its apps",
-    turnOn:
-      "Turning it on lets the agent use the chosen apps at the chosen level through Crewlet's own tools, each call signed with its own team key once you set it up.",
-    off: "The agent's next App Store Connect call is refused.",
-    remove: "Crewlet deletes the agent's sealed team key. Revoke the key in App Store Connect too.",
-    rotate:
-      "Make a new team key for the agent in App Store Connect and hand it in with Replace identity, then revoke the old one there.",
-    scope: {
-      noun: "Apps",
-      singular: "app",
-      empty: "No app",
-      // A TEAM'S APPS ARE LISTED WITH AN AGENT'S OWN KEY, and an agent is
-      // turned on with at least one: the first is added by its Apple ID.
-      none: "No app is listed yet: add one by its Apple ID",
-      typedHint: "An Apple ID is the app's digits, under App Information in App Store Connect",
-    },
-    tool: "app_store_connect tools, built in",
     issued: "never: Crewlet makes every call",
   },
   apple_ads: {
@@ -452,8 +419,8 @@ export function laneWords(
   };
 }
 
-/** GitHub's own words for each access a permission can hold. */
-export const GITHUB_ACCESS_NAMES = {
+/** What each level of a permission is called. */
+export const PERMISSION_LEVEL_NAMES = {
   none: "No access",
   read: "Read-only",
   write: "Read and write",
