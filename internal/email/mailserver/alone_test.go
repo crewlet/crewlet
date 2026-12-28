@@ -31,7 +31,8 @@ func TestNobodyElseOpensAnEmail(t *testing.T) {
 		"internal/email/mailout/sign.go calls mailtext.SplitHeader", // of an email that Crewlet has composed
 		"internal/email/mailproof/mailproof.go calls mailtext.ReadHeader", "internal/email/mailproof/mailproof.go calls mailtext.SplitHeader",
 		"internal/email/mailread/mime.go calls mailtext.ReadHeader",
-		"internal/email/mailready/proof.go calls mailproof.Check", // of an email that Crewlet has written
+		"internal/email/mailread/notice.go calls mailtext.ReadHeader", // for [mailread.Read] alone, of the lines in a notice
+		"internal/email/mailready/proof.go calls mailproof.Check",     // of an email that Crewlet has written
 		"internal/email/mailserver/deliver.go calls smtptalk.Deliver", "internal/email/mailserver/deliver.go calls smtptalk.Greet",
 		"internal/email/mailserver/proof.go calls mailproof.Check", "internal/email/mailserver/proof.go calls mailtext.ReadHeader",
 		"internal/email/mailserver/reading.go calls mailread.Read",
