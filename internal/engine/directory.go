@@ -164,10 +164,10 @@ func (e *Engine) useDirectory(dir notify.Directory, at func() statelog.Position)
 
 // WithheldContacts reports, for the party registry live NOW, whether a human
 // seat's contact identities are withheld, so everything an agent is shown (a
-// roster, a colleague lookup, an assignment by Slack id) leaves out exactly the
-// people an inbound message would not be attributed to. A registry is fixed for
-// its life, so a turn that captures this at its start keeps one reading, as it
-// keeps one org. A node with no registry yet runs no turn: it withholds nothing.
+// roster, a colleague lookup, an assignment by an account at an app) leaves out
+// exactly the people an inbound message would not be attributed to. A registry
+// is fixed for its life, so a turn that captures this at its start keeps one
+// reading, as it keeps one org. A node with no registry yet runs no turn: it withholds nothing.
 func (e *Engine) WithheldContacts() func(handle string) bool {
 	reg := e.Registry()
 	if reg == nil {

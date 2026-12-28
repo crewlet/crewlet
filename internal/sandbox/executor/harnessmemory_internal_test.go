@@ -881,8 +881,8 @@ func TestAVendorRowNamesItsMemoryToolsAndEachIsMeasuredOrRead(t *testing.T) {
 func TestTheSeatsMemorySectionNamesNoToolALaunchDecides(t *testing.T) {
 	t.Parallel()
 	declared := slices.Concat(toolnametest.Names(t), agyBoxTools, agyDenied, claudeAskingTools,
-		claudeWorkflowTools, copilotWorkflowTools, grokDenied, kimiDefaultTools, kimiGoalTools, kimiWorkflowTools,
-		qwenDenied)
+		claudeWorkflowTools, copilotWorkflowTools, grokDenied, kimiAskingTools, kimiGoalTools, kimiWebTools,
+		kimiWorkflowTools, qwenDenied)
 	for _, row := range harnessMemory {
 		declared = append(declared, row.Tools...)
 	}
@@ -891,7 +891,7 @@ func TestTheSeatsMemorySectionNamesNoToolALaunchDecides(t *testing.T) {
 	}
 	slices.Sort(declared)
 	declared = slices.Compact(declared)
-	for _, premise := range []string{"store_memory", "add_memory", "TodoWrite", "CronCreate", toolname.SubmitWork} {
+	for _, premise := range []string{"store_memory", "add_memory", "TodoWrite", "CreateGoal", toolname.SubmitWork} {
 		if !slices.Contains(declared, premise) {
 			t.Fatalf("the premise: the tools swept lack %s, which a runner or the engine declares", premise)
 		}
@@ -938,7 +938,7 @@ func TestTheSeatsMemorySectionNamesNoToolALaunchDecides(t *testing.T) {
 }
 
 // namesTool is whether a text names tool as a word of its own: a name with an
-// underscore or a capital past its first letter (store_memory, CronCreate)
+// underscore or a capital past its first letter (store_memory, CreateGoal)
 // wherever it stands, a plain word ("memory", "Write") only where the text
 // marks it as code, in backticks or called, as internal/toolname's walk reads
 // one, so prose about memory or writing names no tool.

@@ -180,7 +180,7 @@ func TestTheRouteHoldsExactlyWhatTheIntegrationsAnswerHolds(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			tc.in.ForgeAppID = "app-123"
-			material := webhooks.SecretsOf(&config.Company{Integrations: tc.in}, nil, literal)
+			material := webhooks.SecretsOf(&config.Company{Integrations: tc.in}, literal)
 			sites := &siteIDs{ids: map[string]string{acme: ownSite}}
 			for product, body := range events {
 				e := newEdge(t, func(o *webhooks.Options) { o.CloudIDs = sites })
@@ -383,7 +383,7 @@ func TestAStaticForgeHoldIsABlockWithNoAddressYet(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got := webhooks.SecretsOf(&config.Company{Integrations: tc.in}, nil, literal).IngressHolds()
+			got := webhooks.SecretsOf(&config.Company{Integrations: tc.in}, literal).IngressHolds()
 			if got["forge"] != tc.want || (tc.want == "") != (len(got) == 0) {
 				t.Errorf("IngressHolds() = %v, want forge: %q", got, tc.want)
 			}

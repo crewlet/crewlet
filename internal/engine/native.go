@@ -43,7 +43,6 @@ import (
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/search"
 	"github.com/crewlet/crewlet/internal/seat/placement"
-	"github.com/crewlet/crewlet/internal/slack"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -1698,9 +1697,8 @@ var _ builtin.ChannelDirectory = liveChannels{}
 // ChatOf is the company's chat where a seat can post on it.
 //
 // BOTH HALVES, since each alone admits a promise nobody can keep: a chat the
-// seat has no bot on gives it no tools, and a bot on a chat the company
-// doesn't run has no transport. Slack runs by being declared
-// ([Engine.startNotifications]'s rule); at a connection it is the account that the seat
+// seat has no account on gives it no tools, and an account at a chat the company
+// doesn't run is not where its people read. The account is the one that the seat
 // was found to have there.
 //
 // THE ENGINE'S OWN CHAT NEEDS NO BOT: an agent seat of a Chatlet company posts
@@ -1716,9 +1714,6 @@ func (c liveChannels) ChatOf(handle string) string {
 	}
 	if company.Config.ChatBackendFor() == config.ChatChatlet {
 		return chatlet.Source
-	}
-	if company.Config.Integrations.Slack != nil && seat.Slack.BotToken != "" {
-		return slack.Backend
 	}
 	on, _ := company.Config.VendorChat()
 	conn, err := c.engine.connection(on.Name)

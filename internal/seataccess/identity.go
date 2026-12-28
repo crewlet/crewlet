@@ -145,6 +145,11 @@ type IdentitySpec struct {
 	// identity), so `identity` is never written there.
 	Company bool
 
+	// Account is a lane whose own changes make the seat's identity, which is the account it is
+	// given there: nothing is handed in and [IdentityMaker] has no part in it. A seat on the
+	// company's has that account turned off and kept ([Catalog.accountFor]).
+	Account bool
+
 	// Name is the vendor's rule for the name Crewlet gives the identity.
 	Name seatname.Rule
 
@@ -187,7 +192,7 @@ func IdentitySink(kind integration.Kind, spec IdentitySpec, handle string) strin
 }
 
 // Offered reports whether the vendor offers a seat an identity of its own.
-func (s IdentitySpec) Offered() bool { return len(s.Ways) > 0 }
+func (s IdentitySpec) Offered() bool { return len(s.Ways) > 0 || s.Account }
 
 // Declared reports a lane that says who its vendor sees: its own identity
 // offered, or the company's alone ([CompanyOnly]). A lane that declares
@@ -214,6 +219,22 @@ func (s IdentitySpec) ModeOf(d Desired) IdentityMode {
 		return s.Default
 	}
 	return IdentityCompany
+}
+
+// accountFor is what d asks of the account that lane's changes make for a seat. FOR ONE THAT
+// WORKS AS THE COMPANY THAT IS NOTHING: an account it had is turned off as for a seat that is
+// off, and its record stays, or turning it on again would be undoing somebody's hand.
+func (c Catalog) accountFor(lane Lane, d Desired) Desired {
+	if spec, ok := c.Lane(lane); ok && spec.SharesAccount(d) {
+		d.Enabled = false
+	}
+	return d
+}
+
+// SharesAccount reports a seat that is on and works as the company, on a lane whose changes
+// would make it an account of its own.
+func (s LaneSpec) SharesAccount(d Desired) bool {
+	return d.Enabled && s.Identity.Account && s.Identity.ModeOf(d) == IdentityCompany
 }
 
 // IdentityRecord is what the ledger keeps of a seat's identity at one lane.

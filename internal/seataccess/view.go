@@ -158,6 +158,8 @@ func rowOf(answer Answer, handle string, lane Lane) (LaneView, Options, LaneAnsw
 		out.Grant = "On"
 	}
 	switch {
+	case la.Identity != nil && la.Identity.Choice && la.Identity.Mode == IdentityCompany && want.Enabled:
+		out.Holds = "The company's account"
 	case !have.Exists:
 		out.Holds = "No account yet"
 	case len(offer.Permissions) > 0:

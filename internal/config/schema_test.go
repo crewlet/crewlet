@@ -698,7 +698,6 @@ chat:
   typing_status: addressed
   status_phrases: {execute: ["is working on it"]}
 integrations:
-  slack: {app_config_token: "${SLACK_APP_CONFIG_TOKEN}"}
   jira: {url: "https://jira.example.com", token: "${JIRA_TOKEN}", webhook_secret: "${JIRA_WEBHOOK_SECRET}"}
 mcp_servers:
   - name: tracker
@@ -718,7 +717,7 @@ roles:
   - name: Founder
     kind: human
     manages: [ceo]
-    contact: {slack_user_id: U0FOUNDER}
+    contact: {atlassian_account_id: acc-founder}
   - name: CEO
     handle: ceo
     llm: {default: default, intake: sub}
@@ -734,7 +733,7 @@ units:
       - name: CTO
         handle: cto
         llm: [oc, default]
-        integrations: {slack: {enabled: false, bot_token: "${SLACK_BOT_TOKEN_CTO}", signing_secret: "${SLACK_SIGNING_SECRET_CTO}"}, jira: {enabled: true, project_role: "10101"}}
+        integrations: {jira: {enabled: true, project_role: "10101"}}
         sandbox:
           max_turns: 0
           pause_ttl_seconds: 600
@@ -1044,13 +1043,6 @@ units:
 			name: "a unit id written as a reference", tier: TierCompany, editorCatches: true,
 			yaml: "name: Acme\nunits:\n  - {name: Core, id: \"${UNIT_ID}\"}\n",
 		},
-		// A token has no pattern for the schema to hang the rule on, so the
-		// refusal of a reference inside other text is the validator's alone.
-		{
-			name: "a Slack bot token with a reference inside it", tier: TierCompany, validatorOnly: true,
-			yaml: "name: Acme\nroles:\n  - {name: CEO, integrations: {slack: " +
-				"{bot_token: \"xoxb-${SLACK_CEO}\", signing_secret: \"${S}\"}}}\n",
-		},
 		// The company's root is the one position a null is refused at: an
 		// empty company document is refused by name.
 		{name: "a company that is YAML null", tier: TierCompany, yaml: "~\n", editorCatches: true},
@@ -1123,15 +1115,8 @@ units:
 			name: "a confluence knowledge base", tier: TierCompany,
 			yaml: "name: Acme\nintegrations:\n  confluence: {url: \"https://wiki.example.com\", token: t, webhook_secret: s}\nknowledge:\n  scope: [HANDBOOK]\n",
 		},
-		// The hosted chat surface, which IS served. Neither layer may
-		// refuse it: the schema because it would underline a working
-		// file, the validator because the engine boots on it.
-		{
-			name: "a slack workspace and its working indicator", tier: TierCompany,
-			yaml: "name: Acme\nintegrations:\n  slack: {}\nchat: {typing_status: addressed}\n",
-		},
-		// GITLET, a branch rule gating its merges with
-		// every field of its gate: neither layer may refuse it.
+		// GITLET, a branch rule gating its merges with every field of its gate:
+		// neither layer may refuse it.
 		{
 			name: "a merge gate on a protected branch", tier: TierCompany,
 			yaml: "name: Acme\nroles:\n  - {name: Dev, handle: dev}\ncode:\n  backend: gitlet\n  merge_by_floor: maintainers\n" +
@@ -1175,18 +1160,6 @@ units:
 			name: "a jira block naming its instance twice", tier: TierCompany, validatorOnly: true,
 			yaml: "name: Acme\nintegrations:\n  jira: {url: \"https://jira.example.com\", cloud_id: acme-cloud, token: t, webhook_secret: s}\n",
 		},
-		// The per-seat half: the engine names a seat's Slack credentials
-		// (D4), so a block naming both, one or neither is a working config.
-		{
-			name: "a per-seat Slack app", tier: TierCompany,
-			yaml: "name: Acme\nroles:\n  - {name: CEO, integrations: {slack: {enabled: false, bot_token: \"${T}\", signing_secret: \"${S}\"}}}\n",
-		},
-		{
-			// D4: the engine names a seat's Slack credentials, so a block
-			// naming only one, or neither, is a working config.
-			name: "a per-seat Slack app naming one credential", tier: TierCompany,
-			yaml: "name: Acme\nroles:\n  - {name: CEO, integrations: {slack: {enabled: false, bot_token: \"${T}\"}}}\n",
-		},
 		{
 			// validatorOnly, and for one reason: the schema cannot express
 			// "this setting needs that backend" — the rule turns on a value
@@ -1214,7 +1187,7 @@ units:
 		{
 			name: "a chat backend that is a product name", tier: TierCompany,
 			editorCatches: true,
-			yaml:          "name: Acme\nchat: {backend: slack}\n",
+			yaml:          "name: Acme\nchat: {backend: lounge}\n",
 		},
 		// A UNIT CHANNEL IS AN ADDRESS, and the pattern is on the field, so
 		// an editor catches the `#` an author renders it with before the
@@ -1233,15 +1206,6 @@ units:
 			name: "a message horizon below the floor", tier: TierCompany,
 			validatorOnly: true,
 			yaml:          "name: Acme\nchat:\n  chatlet: {message_retention_days: 14}\n",
-		},
-		// CHATLET BESIDE THE VENDOR IT WOULD DUPLICATE, which turns on
-		// a block's mere presence — the same shape of rule the knowledge
-		// and tracker axes leave to the validator alone.
-		{
-			name: "Chatlet beside a Slack workspace", tier: TierCompany,
-			validatorOnly: true,
-			yaml: "name: Acme\nchat: {backend: chatlet}\nintegrations:\n" +
-				"  slack: {}\n",
 		},
 		{
 			name: "unknown bootstrap key", tier: TierBootstrap, editorCatches: true,

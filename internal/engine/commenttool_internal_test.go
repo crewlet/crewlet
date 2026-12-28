@@ -91,7 +91,7 @@ roles:
     kind: human
     manages: [web]
     contact:
-      slack_user_id: U0ANA
+      atlassian_account_id: acc-ana
   - name: Web
     handle: web
     llm: ` + chain + `

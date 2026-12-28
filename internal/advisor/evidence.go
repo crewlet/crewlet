@@ -297,7 +297,6 @@ var detectors = []detector{
 	{ClassBoxRoomHeld, sourceEpisodes, boxRoomHeld},
 	{ClassBoxQuotaHeld, sourceEpisodes, boxQuotaHeld},
 	{ClassFalseAlarm, sourceEpisodes, falseAlarm},
-	{ClassOutsideUnlinked, sourceUnlinked, outsideUnlinked},
 }
 
 // Thresholds, each the point where a pattern stops being a slip: routing on

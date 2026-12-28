@@ -472,7 +472,7 @@ func TestAnAnswerNamesAnotherToolOnlyToACallerOfferedIt(t *testing.T) {
 		"a person looked up": {builtin.CallMeetTool, func(t *testing.T, ctx context.Context) tools.Result {
 			tool := registered(t, builtin.Deps{}, builtin.LookupColleagueTool)
 			got, err := tool.(tools.SeatCallable).CallForTurn(ctx, turnFor(t, "agent-ceo"),
-				map[string]any{"query": "U0FOUNDER"})
+				map[string]any{"query": "acc-founder"})
 			if err != nil {
 				t.Fatal(err)
 			}

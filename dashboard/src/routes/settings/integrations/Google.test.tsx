@@ -54,7 +54,6 @@ function cloud(connection: Connection, client: boolean): SetupToolState {
     configured: on,
     enabled: on,
     satisfied: done,
-    form_complete: done,
     agents_waiting: [],
     can_provision: true,
     requirements: [
@@ -147,7 +146,6 @@ function product(
     configured: on,
     enabled: on,
     satisfied: on,
-    form_complete: on,
     agents_waiting: [],
     can_provision: true,
     requirements: reqs,

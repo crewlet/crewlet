@@ -105,6 +105,7 @@ From it the engine makes:
 |---|---|---|
 | Each agent has an account that a person makes | Few agents, or an app without an API for accounts | `agent.settings` with a `secret`, and `agent.check` with its `account` |
 | Each agent has an account that the program makes | The app has service accounts, robots or apps | `agent.access: {by: program}` |
+| An administrator chooses for each agent: an account that the program makes, or the company's | Accounts at the app are few, cost money or have to be approved first | `agent.access: {by: program, company: default}` |
 | All agents work as the company | The app knows no other account | Nothing but `access.levels` under `agent` |
 
 An account of an agent's own is worth the work: the app then shows who did what, an event can name one agent, and turning an agent off ends what only it had. Give every module `levels` or `permissions` if the app has them, least first, since an agent without a level gets the first.
@@ -119,7 +120,7 @@ Say in `agent.leaves` what stays at the app of an agent that is turned off. If a
 - **`about` is an id that stays**, not a title. Events about one thing are handled together.
 - **An edit wakes only whom it newly names**: `except` takes the path to who was named before, and `when: {changes.body: {present: true}}` leaves out an edit of something else.
 - **A mention is written as the app writes it.** `"@{account}"` holds the account's name, `"<@{id}>"` its id.
-- **An event goes to somebody.** Where nobody is named, `{followers: true}` tells those who were in the conversation, and an entry with `otherwise: true` whoever looks after it.
+- **An event goes to somebody.** Where nobody is named, `{followers: true}` tells those who were in the conversation, and an entry with `otherwise: true` whoever looks after it. A person of the company counts as named.
 - **What a message leaves out**, the program can look up: `fetch: {by: program}`.
 
 Replay a few recorded deliveries of the app before you publish. Most mistakes are a path that one kind of event doesn't have.

@@ -38,14 +38,14 @@ integrations:
     url: "${CONFLUENCE_URL}"
     webhook_secret: "${CONFLUENCE_WEBHOOK_SECRET}"
     token: "${CONFLUENCE_TOKEN}"
-  slack: {}
+  ssh: {}
 chat:
   typing_status: addressed
 roles:
   - name: Founder
     kind: human
     contact:
-      slack_user_id: U0FOUNDER
+      atlassian_account_id: acc-founder
   - name: CEO
     handle: ceo
     llm: fast
@@ -96,7 +96,7 @@ func TestCompanyRoundTripsThroughYAML(t *testing.T) {
 	if got := reloaded.Providers.LLM["default"].Auth.APIKey; got != "${ANTHROPIC_API_KEY}" {
 		t.Fatalf("the key was rewritten as %q", got)
 	}
-	if reloaded.Integrations.Slack == nil {
+	if reloaded.Integrations.SSH == nil {
 		t.Fatal("an integration declared with nothing in it did not survive")
 	}
 	if reloaded.Chat.TypingStatus != StatusAddressed {

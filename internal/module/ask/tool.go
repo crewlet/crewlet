@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
+	"strings"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/module"
@@ -32,7 +33,35 @@ type ToolQuestion struct {
 // LESS OF THAT: a credential that reaches a whole account is narrowed by the program alone.
 type Caller struct {
 	Agent
+
+	// As is who it works as there, and empty where the definition leaves no choice of that
+	// ([module.Definition.CompanyOr]). THE ENGINE NEVER TAKES ONE FOR THE OTHER: a call of an
+	// agent whose own account is not there is refused before the program is asked.
+	As As `json:"as,omitempty"`
+
 	Access
+}
+
+// As is who an agent works as at the vendor.
+type As string
+
+const (
+	// AsOwn is an account of its own.
+	AsOwn As = "own"
+
+	// AsCompany is the company, which has no account of the agent's to sign with.
+	AsCompany As = "company"
+)
+
+// Valid reports whether a is one this build knows.
+func (a As) Valid() bool { return a == AsOwn || a == AsCompany }
+
+// signs are the agents whose own credentials a request made for c may be signed with.
+func (c Caller) signs() []string {
+	if c.As == AsCompany {
+		return nil
+	}
+	return []string{c.Handle}
 }
 
 // ToolAnswer is what came of the call: one of the two.
@@ -50,7 +79,7 @@ func (a *Asker) Tool(ctx context.Context, agent string, t *module.Tool, args map
 	if err != nil {
 		return nil, err
 	}
-	may := allowed{agents: []string{agent}, writes: t.Request.Writes, within: toolWithin}
+	may := allowed{agents: asked.Agent.signs(), writes: t.Request.Writes, within: toolWithin}
 	answer := &ToolAnswer{}
 	if err := a.ask(ctx, DoTool, may, asked, answer); err != nil {
 		return nil, err
@@ -84,12 +113,24 @@ func (a *Asker) called(
 }
 
 func (a *Asker) caller(ctx context.Context, agent string) (Caller, error) {
-	who, err := a.agent(ctx, agent)
-	if err != nil || a.Access == nil {
-		return Caller{Agent: who}, err
+	var as As
+	var may Access
+	if a.Access != nil {
+		var err error
+		if as, may, err = a.Access(agent); err != nil {
+			return Caller{}, err
+		}
 	}
-	may, err := a.Access(agent)
-	return Caller{Agent: who, Access: may}, err
+	who, err := a.agent(ctx, agent)
+	if as == AsCompany && a.Definition.Agent != nil {
+		// WHAT IS KEPT OF AN ACCOUNT THAT IS TURNED OFF is nothing it could sign with.
+		for _, k := range a.Definition.Agent.Keeps {
+			maps.DeleteFunc(who.Settings, func(name string, _ any) bool {
+				return name == k.Name || strings.HasPrefix(name, k.Name+".")
+			})
+		}
+	}
+	return Caller{Agent: who, As: as, Access: may}, err
 }
 
 func (t *ToolAnswer) judge(*module.Definition) error {

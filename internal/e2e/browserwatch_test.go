@@ -89,7 +89,7 @@ providers:
     kind: human
     manages: [swe]
     contact:
-      slack_user_id: U0FOUNDER
+      atlassian_account_id: acc-founder
 sign_in:
   require_second_factor: false
 turn_engine:

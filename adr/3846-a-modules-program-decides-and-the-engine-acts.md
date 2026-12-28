@@ -80,8 +80,8 @@ stand, as the agent it is asked for; the engine decides a merge on that by the s
 rules everywhere. What is asked of every link in a chat, whether it is a change of the
 company's, stands in the file as an address, so no program runs for it.
 
-An app that is the company's chat is a `notify.StatusPoster` and a `notify.ThreadReader`,
-as Slack's client is. The program tells what was said in a thread. That an agent is at work
+An app that is the company's chat is a `notify.StatusPoster` and a `notify.ThreadReader`.
+The program tells what was said in a thread. That an agent is at work
 is shown by requests in the file, since one goes out every few seconds for each agent that is.
 
 **A program never keeps a node from starting.** It is read, compiled and tried on the

@@ -36,7 +36,6 @@ import (
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/provenance"
-	"github.com/crewlet/crewlet/internal/slack"
 	"github.com/crewlet/crewlet/internal/sourcetree"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -153,10 +152,6 @@ func wakeSurfaces() map[string]wakeSurface {
 			reg *notify.Registry, said string) *events.Event {
 			return deliveredTo(t, o, reg, "swe", chatMessageSaying(t, "ada", said))
 		}, provenance.SourceChatThread},
-		slack.Backend: {slack.Prompt(), routedWake(slack.Backend, slack.Prompt(), "message", map[string]string{
-			notify.TransportField: slack.Backend, notify.ChannelField: "C0ENG", notify.MessageIDField: "1700000000.000100",
-			notify.UserField: "U0ANA", notify.ActorField: "U0ANA", notify.ChannelTypeField: "channel",
-		}), provenance.SourceChatThread},
 		jira.Backend: {jiraPrompt(), routedWake(jira.Backend, jiraPrompt(),
 			"comment_created", map[string]string{
 				jira.RoutedViaField: jira.ViaMention, "event_type": "comment_created",
@@ -397,6 +392,12 @@ func TestEveryPromptBuilderIsAWakeSurface(t *testing.T) {
 			of = of.Elem()
 		}
 		driven[of.PkgPath()+"."+of.Name()] = true
+		// AND THE SHARED PROMPT IT BUILDS ON, which it hands its wake to.
+		for i := 0; of.Kind() == reflect.Struct && i < of.NumField(); i++ {
+			if f := of.Field(i); f.Anonymous {
+				driven[f.Type.PkgPath()+"."+f.Type.Name()] = true
+			}
+		}
 	}
 	builders := promptBuilders(t)
 	if len(builders) < len(driven) {

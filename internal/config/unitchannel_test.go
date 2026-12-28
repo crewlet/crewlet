@@ -15,11 +15,11 @@ import (
 // the unit's room. Wider here, and a company validates but the room is never
 // created, logging `chat_unit_room_not_reconciled` at every apply.
 //
-// ONE DIRECTION, per roles.go: unitChannel is the INTERSECTION of the
-// Slack and Chatlet grammars, so a chart survives a chat backend
-// change; accepting fewer names than chat does is not a defect. EVERY ONE IS
-// ITS OWN ADDRESS: [chatlet.NormalizeName] leaves it unchanged. Probes are
-// built, not listed: every byte class at the start and middle, both length edges.
+// ONE DIRECTION, per roles.go: unitChannel accepts what Chatlet and the
+// vendors' chats all accept, so a chart survives a chat backend change;
+// accepting fewer names than chat does is not a defect. EVERY ONE IS ITS OWN
+// ADDRESS: [chatlet.NormalizeName] leaves it unchanged. Probes are built, not
+// listed: every byte class at the start and middle, both length edges.
 func TestEveryUnitChannelConfigAcceptsIsANameChatletAccepts(t *testing.T) {
 	t.Parallel()
 	var probes []string

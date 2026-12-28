@@ -69,11 +69,17 @@ func lead() Seat { return seatIn(acme(), "lead") }
 // binary's shared environment and resolves the same on a laptop and in CI.
 func noEnv(string) (string, bool) { return "", false }
 
+// onTheLounge is the made-up chat as an app a person can have an account at.
+func onTheLounge() map[string]org.PeopleApp {
+	return map[string]org.PeopleApp{"lounge": {Title: "Acme Lounge", Mention: []string{"<@", ">"}}}
+}
+
 // mixedAcme is the same company with a human seat holding the lead role —
 // the shape the human-colleague sections switch on.
 func mixedAcme() *org.Organization {
 	o := &org.Organization{
-		Name: "Acme",
+		Name:       "Acme",
+		PeopleApps: onTheLounge(),
 		Units: []*org.Unit{{
 			Name: "Eng Team",
 			Type: org.UnitTypeTeam,
@@ -83,7 +89,7 @@ func mixedAcme() *org.Organization {
 					Name: "Sarah Chen",
 					Kind: org.KindHuman,
 					Contact: &org.HumanContact{
-						SlackUserID:        "U0HUMAN",
+						Accounts:           map[string]string{"lounge": "u-sarah"},
 						AtlassianAccountID: "5b10-s",
 					},
 					Availability: "CET business hours; replies within ~4h",
@@ -175,7 +181,7 @@ func profiledReports(n int) *org.Organization {
 		}
 		if i%2 == 1 {
 			report.Kind = org.KindHuman
-			report.Contact = &org.HumanContact{SlackUserID: fmt.Sprintf("U0REPORT%03d", i)}
+			report.Contact = &org.HumanContact{AtlassianAccountID: fmt.Sprintf("5b1REPORT%03d", i)}
 			report.Availability = "CET business hours; replies within about four hours"
 		} else {
 			report.DeclaredHandle = fmt.Sprintf("report-%03d", i)

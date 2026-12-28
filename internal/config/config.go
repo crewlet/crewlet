@@ -322,7 +322,7 @@ func extend(parent Path, segments ...any) Path {
 }
 
 // at extends a path with FIELD NAMES, written dotted when there are several
-// (at(path, "integrations.slack")). Only ever a schema's own field names,
+// (at(path, "integrations.jira")). Only ever a schema's own field names,
 // which never contain a dot; a map key goes through [entry], because it is the
 // operator's text and a dot in it is part of the key.
 func at(parent Path, fields string) Path {
@@ -335,7 +335,7 @@ func at(parent Path, fields string) Path {
 }
 
 // field is a path from the document root, for the rules that name a fixed
-// place (field("integrations.slack.url")).
+// place (field("integrations.jira.url")).
 func field(fields string) Path { return at(nil, fields) }
 
 // entry extends a path with one MAP KEY, verbatim: a provider name, an MCP

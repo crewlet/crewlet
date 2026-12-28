@@ -233,7 +233,7 @@ refused at publish naming every field to fix, never dropped.
   shares the data behind it, so publish one board for everybody rather than
   one per person.
 - **Integration data arrives through the store.** Crewlet holds no
-  per-viewer connector to GitHub, Jira or Slack: read them with your own
+  per-viewer connector to GitHub, Jira or a chat: read them with your own
   tools, declare a `store` collection with `set_artifact_schema`, and write
   the rows with `write_artifact_data`. Every open board redraws as the rows
   land.

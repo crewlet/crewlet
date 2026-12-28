@@ -4,13 +4,14 @@
 // # What it is for
 //
 // A company running Crewlet talks to itself, and without this that talking
-// happens in somebody else's workspace (Slack), so a company that configures
-// none has no way for a person to say anything to a seat at all. This is the first-party alternative, on exactly the terms
+// happens in somebody else's workspace, so a company that configures none has
+// no way for a person to say anything to a seat at all. This is the first-party
+// alternative, on exactly the terms
 // [github.com/crewlet/crewlet/internal/worklet] is Worklet's and
-// [github.com/crewlet/crewlet/internal/doclet] is Doclet's: every change is
-// ONE RECORD on an ordered stream, arbitrated at the broker on the subject of
-// the object it changes and applied into N identical SQL copies with the
-// checkpoint in the same transaction as the rows.
+// [github.com/crewlet/crewlet/internal/doclet] is Doclet's: every change is ONE
+// RECORD on an ordered stream, arbitrated at the broker on the subject of the
+// object it changes and applied into N identical SQL copies with the checkpoint
+// in the same transaction as the rows.
 //
 // That shape is ADR-0002 and [github.com/crewlet/crewlet/internal/statelog] is
 // the record's authority. What is particular to a conversation is below.
@@ -532,7 +533,7 @@ func NormalizeName(name string) string {
 //
 // THE UNDERSCORE IS ADMITTED: a unit's channel is one name for every chat
 // backend ([github.com/crewlet/crewlet/internal/config]'s grammar is this one)
-// and Slack admits it; it risks nothing, since a subject carries only a
+// and a vendor's admits it; it risks nothing, since a subject carries only a
 // digest ([ChannelToken]). Not org.ValidHandle: that has no length bound and
 // widening it re-derives every agent id, so the namespaces must not move
 // together. The bound and [MaxChannelName] must agree; a test holds them.

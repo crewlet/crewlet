@@ -129,8 +129,8 @@ func StepVerbs() []StepVerb {
 // at.
 func (v StepVerb) Valid() bool { return slices.Contains(StepVerbs(), v) }
 
-// StepActor is who takes a step: this engine, or a person at the vendor (a Slack
-// install, an app registration only a person can delete). The values are the
+// StepActor is who takes a step: this engine, or a person at the vendor (an
+// approval, an app registration only a person can delete). The values are the
 // wire's (`by` on a plan step).
 type StepActor string
 

@@ -237,7 +237,7 @@ func TestSeatBoxesArePlacedAsTheEngineLaunchesThem(t *testing.T) {
 		"    boxed:\n      model: anthropic/claude-sonnet-5\n      harness: opencode\n      run_in: container\n"+
 		customEntry+
 		"roles:\n"+
-		"  - name: Founder\n    kind: human\n    contact: {slack_user_id: U0FOUNDER}\n"+
+		"  - name: Founder\n    kind: human\n    contact: {atlassian_account_id: acc-founder}\n"+
 		// Every cell the chain can land in, each with the seat's steps.
 		"  - name: Fallback\n    llm: [main, boxedcc]\n    sandbox:\n"+
 		"      setup:\n        - {name: mine, brief: b}\n"+

@@ -77,7 +77,7 @@ No member can see what the others are still at, so none of them ends the meet al
 
 **Two runs of one seat can settle in a meet that one of them does the work of both.** The other ends by [handing its work over](code-sandbox.md#a-seats-runs-see-each-other), since the outcome answers nobody outside the meet, and the run that took the work owes the answer.
 
-**The meet's page says where it was posted**: the first comment, review or message by the seat that posts it, written with Crewlet's own tools and citing the meet by its id or the id's first eight characters, and from then on the task the meet is about, once the outcome is there too. The page says nothing of an outcome that cites no meet, or that went through a vendor's tools (GitHub, Jira, Slack).
+**The meet's page says where it was posted**: the first comment, review or message by the seat that posts it, written with Crewlet's own tools and citing the meet by its id or the id's first eight characters, and from then on the task the meet is about, once the outcome is there too. The page says nothing of an outcome that cites no meet, or that went through a vendor's tools (Jira, an installed module's).
 
 A meet idle for an hour closes; its record is kept seven days after it closes.
 

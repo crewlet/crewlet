@@ -394,7 +394,7 @@ func logReaderGate(t *testing.T, needs []string, got func(sandbox.SessionPolicy)
 // The log's evictions are this node's own rows. A second at least stays spare,
 // and the figure is MediaReadersRoom's doc's. [mediaFleet] holds the one listing.
 //
-// Mutation: drop a part, raise coord.MaxReadFields to 96, or ask for every record at once.
+// Mutation: drop a part, raise coord.MaxReadFieldsBytes by half, or ask for every record at once.
 func TestTheMediaGatesReadsFitItsRoomAtTheFloor(t *testing.T) {
 	t.Parallel()
 	widest := map[string]int{}

@@ -82,8 +82,8 @@ func companyAt(t *testing.T, doc, vendor string) string {
 }
 
 // readerCompanyDoc is a company every reader of the company has work in: a
-// seat with a Jira token and a Slack app, a Jira and a Confluence block, each
-// signing secret a whole ${VAR}, every vendor at VENDOR.
+// seat with a Jira token, a Jira and a Confluence block, each signing secret a
+// whole ${VAR}, every vendor at VENDOR.
 const readerCompanyDoc = `
 name: Nimbus
 providers:
@@ -109,11 +109,6 @@ roles:
     mcp_env:
       jira:
         JIRA_API_TOKEN: "${JIRA_TOKEN_CEO}"
-    integrations:
-      slack:
-        enabled: false
-        bot_token: "${SLACK_BOT_TOKEN_CEO}"
-        signing_secret: "${SLACK_SIGNING_SECRET_CEO}"
 `
 
 // harnessCompanyFile is a company whose one entry, "sub", names no credential
@@ -193,10 +188,8 @@ type readerRun struct {
 
 // readersOfTheCompany is every command that reads the company's stored values:
 // each vendor command that resolves the company, its -dry-run where that dry
-// run resolves values, the command's flag for a fresh value, a real `slack
-// provision` whatever its sink — `-secret-store` reads the seats' tokens back,
-// and `-print` asks which of its names the store holds, which it outranks —
-// and the four llm reports.
+// run resolves values, the command's flag for a fresh value, and the four llm
+// reports.
 func readersOfTheCompany() []readerRun {
 	vendorRun := func(name string, extra ...string) readerRun {
 		fields := strings.Fields(name)

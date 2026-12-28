@@ -16,7 +16,7 @@ import {
   withDesks,
   withSuites,
 } from "~/routes/settings/integrations/moduleFixtures.ts";
-import { accountsOf, appAccounts, heldAccounts } from "./connectedApps.ts";
+import { accountsOf, appAccounts, connectionNamed, heldAccounts } from "./connectedApps.ts";
 
 const company = withDesks({ name: "Acme" });
 const installed = [PEOPLED_DESK, { ...DESK, name: "meter", title: "Meter" }];
@@ -54,6 +54,18 @@ test("a connection to a module's product asks for an account at the product", ()
   ]);
 });
 
+// A CONNECTION IS NAMED BY ITS APP, told apart where it is connected twice, and by
+// its own name where nothing read says what it is to.
+test("a connection goes by its app's title, or its own name where that was not read", () => {
+  const named = (name: string) => connectionNamed(company, installed, name);
+  expect(named("desk")).toEqual({ title: "Acme Desk", logo: "<svg/>" });
+  expect(named("desk_eu").title).toBe("Acme Desk (desk_eu)");
+  expect(named("old")).toEqual({ title: "old", logo: "" });
+  expect(connectionNamed(company, undefined, "desk")).toEqual({ title: "desk", logo: "" });
+  const suites = withSuites({ name: "Acme" });
+  expect(connectionNamed(suites, [SUITE], "suite_mail").title).toBe("Acme Mail");
+});
+
 test("a stored account is listed where its app asks for none, is gone or was not read", () => {
   const held = { desk: "d-1", meter: "m-1", old: "o-1" };
   expect(labels(appAccounts(company, installed, held))).toEqual([
@@ -72,7 +84,7 @@ test("a stored account is listed where its app asks for none, is gone or was not
 
 test("a person's own accounts are those they hold, each with its value", () => {
   const contact: HumanContact = {
-    slack_user_id: "U0JANE",
+    atlassian_account_id: "acc-jane",
     accounts: { desk_eu: "d-2", old: "o-1" },
   };
   expect(heldAccounts(company, installed, contact).map((a) => [a.app, a.value])).toEqual([

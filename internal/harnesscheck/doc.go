@@ -19,7 +19,9 @@
 // where the harness's stream says nothing of that one ([rig.delegates]), answers in its
 // model's words once where a reply was cut short and asked for again, waits for what its
 // memory asks of a turn once it is answered, and is held to its
-// cap; its session, kept with every field its harness wrote and carried into
+// cap; that has every tool its harness offers a person's session but those it is
+// refused by name, where it is refused some so ([rig.refused]);
+// its session, kept with every field its harness wrote and carried into
 // another box, remembered there, sent whole just short of the point its box says
 // it compacts at and compacted first at that point; where its session is what shows a
 // note was read, one it compacts right after the note came is read by what the next
@@ -32,7 +34,8 @@
 // And a harness whose resume this build models (Claude Code) resumes every recorded
 // session, under every set of its flags, and its first request is held to what the
 // model answers and to what each older release sent (internal/harnesscheck/resumes);
-// a session of its own holds no name the model does not know.
+// a session of its own, and one of each way its auto mode goes on, holds no name the model
+// does not know.
 // What one harness alone does is its runner's suite's, but for ten things: what a run
 // goes by of its harness's own state, Claude Code's approval of imports from outside the
 // run's directory; what Claude Code loads of a checkout it starts in, a plugin of the

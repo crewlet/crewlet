@@ -52,6 +52,8 @@ import {
   grantExpiry,
   lanesOf,
   withGrant,
+  withIdentity,
+  withLevel,
   withoutGrant,
   type Lane,
 } from "./logic.ts";
@@ -707,4 +709,29 @@ test("an agent off at a module is forgotten, never an account to remove", () => 
     "This agent left the company. The next sync forgets what it signed in with.",
   );
   expect(offSentence(person, offLane())).toMatch(/^Off\. Turning it on lets it act here/);
+});
+
+// WHO AN AGENT WORKS AS is a setting of the draft where a company chooses it, and one that
+// nobody chose stays unsaid through a change of something else. Elsewhere only its own route
+// changes it, and no draft carries it.
+test("an agent's account is chosen in the draft only where a company chooses it", () => {
+  const shared: Lane = { ...PAGER_LANE, identity: "own" };
+  const sre = pagerAnswer().seats[2]!;
+  const at = (d: ReturnType<typeof withIdentity>) => d.sre?.[PAGER];
+  const company = withIdentity({}, sre, shared, "company");
+  expect(at(company)?.identity).toBe("company");
+  expect(withIdentity(company, sre, shared, "own")).toEqual({});
+  expect(changeSummary(shared, sre.lanes[PAGER]!.desired, at(company)!).label).toBe(
+    "Account changed",
+  );
+  const levelled = at(withLevel(company, sre, shared, "r-ro"))!;
+  expect(levelled).toMatchObject({ level: "r-ro", identity: "company" });
+  expect(at(withLevel({}, sre, shared, "r-ro"))).not.toHaveProperty("identity");
+  const elsewhere = pagerAnswer({
+    desired: { enabled: true, level: "r-admin", identity: "own" },
+  }).seats[2]!;
+  expect(at(withLevel({}, elsewhere, PAGER_LANE, "r-ro"))).toEqual({
+    enabled: true,
+    level: "r-ro",
+  });
 });

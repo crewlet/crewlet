@@ -170,29 +170,6 @@ const holdID = holdPrefix + randomUUID() + "-"
 // end is in, and the turn telling of it has begun, well within.
 const holdEndBoundMs = 15_000
 
-// webTools is Kimi's own web tools, posted with the brief and every steered
-// note as the session's disabled_tools on a web-denied run, which every agent
-// of the session is held to, a subagent included; any other run leaves them
-// out, so a session a denied run carried here gets its web back (kimi.go,
-// kimiWebTools).
-const webTools = ["FetchURL", "WebSearch"]
-
-// goalTools is Kimi's goal tools, posted as the session's disabled_tools on a
-// run with no turn cap: Kimi continues a goal turn after turn with no bound of
-// its own a run can set, so an uncapped one never ends (kimi.go, kimiGoalTools).
-const goalTools = ["CreateGoal", "GetGoal", "SetGoalBudget", "UpdateGoal"]
-
-// workflowTools is Kimi's multi-agent workflow, posted as the session's
-// disabled_tools on every run beside the allowlist that leaves it out (kimi.go,
-// kimiWorkflowTools, says which of the two was measured).
-const workflowTools = ["AgentSwarm"]
-
-// disabledTools is the session's disabled_tools for this run ([workflowTools],
-// [webTools], [goalTools]).
-function disabledTools() {
-  return [...workflowTools, ...(settings.webDenied ? webTools : []), ...(settings.turnCap > 0 ? [] : goalTools)]
-}
-
 // stepped holds the run to its turn cap across its turns and agents, a goal's
 // included, as Kimi's own cap (KIMI_LOOP_MAX_STEPS_PER_TURN) holds one turn of
 // one agent alone: it counts an agent's step (a model request each) as its
@@ -444,7 +421,7 @@ async function run() {
   if (settings.turnCap > 0) setInterval(readRecords, recordPollMs).unref()
   const briefID = briefPrefix + randomUUID()
   ours.add(briefID)
-  const posted = await call("POST", `/api/v1/sessions/${sid}/prompts`, { prompt_id: briefID, content: [{ type: "text", text: brief }], disabled_tools: disabledTools() })
+  const posted = await call("POST", `/api/v1/sessions/${sid}/prompts`, { prompt_id: briefID, content: [{ type: "text", text: brief }], disabled_tools: settings.disabledTools })
   if (refused !== "") return refuse()
   if (!posted.ok) return fail("Kimi refused the brief: " + posted.why)
 
@@ -1135,7 +1112,7 @@ async function steerable() {
 // (steerable), so neither ever cuts a turn Kimi opened itself.
 async function handOver(id, text) {
   const route = (await steerable()) ? "steer" : "prompts"
-  const handed = await call("POST", `/api/v1/sessions/${sid}/${route}`, { prompt_id: id, content: [{ type: "text", text }], disabled_tools: disabledTools() })
+  const handed = await call("POST", `/api/v1/sessions/${sid}/${route}`, { prompt_id: id, content: [{ type: "text", text }], disabled_tools: settings.disabledTools })
   // The main agent's record says which turn took a steer (steeredInto).
   if (route === "steer") readAgents()
   return handed
@@ -1177,7 +1154,7 @@ async function holdSay(text, number) {
     return true
   }
   holdUnheard(id, mine, () => undelivered() && quietly(holdBlocked()))
-  const posted = await call("POST", `/api/v1/sessions/${sid}/prompts`, { prompt_id: id, content: [{ type: "text", text }], disabled_tools: disabledTools() })
+  const posted = await call("POST", `/api/v1/sessions/${sid}/prompts`, { prompt_id: id, content: [{ type: "text", text }], disabled_tools: settings.disabledTools })
   if (posted.ok || posted.code === 40927) return true
   return !undelivered()
 }

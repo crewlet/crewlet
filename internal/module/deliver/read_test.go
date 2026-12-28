@@ -371,6 +371,54 @@ func TestALeadIsNamedByWhatTheirUnitHas(t *testing.T) {
 	}
 }
 
+// TestAPersonWhoIsNamedSparesTheLead holds that an entry for want of anybody names nobody
+// where an earlier one names a person of the company, who isn't woken by it either.
+func TestAPersonWhoIsNamedSparesTheLead(t *testing.T) {
+	t.Parallel()
+	const (
+		issue   = `{"type": "issue", "action": "edited", "project": {"key": "ENG"}, `
+		comment = `{"type": "comment", "action": "created", "comment": {"body": `
+	)
+	w := tracker(t, "- {followers: true}", "- {followers: true}\n        - {agent: \"{company.triage}\", otherwise: true}").Webhook
+	company := crew
+	company.People = []string{"u-pat", "u-max"}
+	company.Account = strings.ToLower
+	company.ProjectLead = func(string) string { return "ben" }
+	for name, c := range map[string]struct {
+		body  string
+		wakes string
+	}{
+		"has the issue":                    {issue + `"issue": {"assignees": [{"id": "u-pat"}]}}`, ""},
+		"has it, in another case":          {issue + `"issue": {"assignees": [{"id": "U-Pat"}]}}`, ""},
+		"took it, and is who acted":        {issue + `"actor": {"id": "u-pat"}, "issue": {"assignees": [{"id": "u-pat"}]}}`, ""},
+		"has it beside a stranger":         {issue + `"issue": {"assignees": [{"id": "u-zoe"}, {"id": "u-max"}]}}`, ""},
+		"has it beside an agent":           {issue + `"issue": {"assignees": [{"id": "u-pat"}, {"id": "101"}]}}`, "ana"},
+		"had it before, and is not added":  {issue + `"issue": {"assignees": [{"id": "u-pat"}]}, "was": {"assignees": [{"id": "U-PAT"}]}}`, "cleo"},
+		"acted, and nobody has it":         {issue + `"actor": {"id": "u-pat"}, "issue": {"assignees": []}}`, "cleo"},
+		"a stranger, whom nobody wrote":    {issue + `"issue": {"assignees": [{"id": "u-zoe"}]}}`, "cleo"},
+		"is mentioned":                     {comment + `"@u-Pat please look"}}`, ""},
+		"was mentioned before the edit":    {comment + `"@u-pat please look"}, "was": {"body": "@u-pat"}}`, "cleo"},
+		"is part of another's name":        {comment + `"@u-pattern please look"}}`, "cleo"},
+		"is mentioned as only an agent is": {comment + `"look"}, "issue": {"labels": ["agent:u-pat"]}}`, "cleo"},
+	} {
+		var woken []string
+		for _, wake := range read(t, w, c.body).Wakes(company) {
+			woken = append(woken, wake.Handle)
+		}
+		// Of two entries for want of anybody the first names cleo, so ben is named by none.
+		if got := strings.Join(woken, " "); got != c.wakes {
+			t.Errorf("a person %s: it wakes %q, want %q", name, got, c.wakes)
+		}
+	}
+	company.Setting = nil // Now the first of the two names nobody, and the second has its turn.
+	if got := read(t, w, issue+`"issue": {"assignees": [{"id": "u-pat"}]}}`).Wakes(company); got != nil {
+		t.Errorf("the second entry for want of anybody wakes %+v beside a person", got)
+	}
+	if got := read(t, w, issue+`"issue": {"assignees": []}}`).Wakes(company); len(got) != 1 || got[0].Handle != "ben" {
+		t.Errorf("where nobody is named the second entry wakes %+v, want ben", got)
+	}
+}
+
 // TestAccountsThatDifferInCaseAreOne holds an agent's own act, an assignment and one
 // that stood before to the account and not to how the message spells it.
 func TestAccountsThatDifferInCaseAreOne(t *testing.T) {

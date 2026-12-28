@@ -99,15 +99,8 @@ func (s Schedule) WithDefaults() Schedule {
 // Next returns how long to wait after a report, given how many consecutive
 // passes have not settled.
 //
-// ONE SCHEDULE FOR EVERY SURFACE. A per-surface override lived here, justified
-// by Slack's app-manifest methods being rate limited to about one request a
-// minute — but Slack registers no reconciler at all, so the surface it was
-// written for could never have used it, and nothing ever set it. It is
-// collapsed rather than left half-wired: a knob with no caller is
-// indistinguishable to the next reader from one whose caller nobody found.
-//
-// If a surface with a real reconciler and a measured rate limit needs its own
-// interval, this is where it goes back — with that surface setting it.
+// ONE SCHEDULE FOR EVERY SURFACE. A surface with a measured rate limit that
+// needs its own interval is what would bring a second one, set by that surface.
 func (s Schedule) Next(report Report, attempts int) time.Duration {
 	switch {
 	case report.Phase == PhaseReady:

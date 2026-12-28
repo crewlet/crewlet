@@ -119,7 +119,7 @@ func TestAToolPrefixLeavesRoomForAName(t *testing.T) {
 	if room != MaxMCPToolPrefix() {
 		t.Fatalf("MaxMCPToolPrefix() = %d, want %d: one less than the longest tool name", MaxMCPToolPrefix(), room)
 	}
-	for _, ok := range []string{"docs_", "Slack-", "gh", strings.Repeat("p", room)} {
+	for _, ok := range []string{"docs_", "Work-", "gh", strings.Repeat("p", room)} {
 		mustCompany(t, namedDoc(prefixed(ok), ""))
 	}
 	for _, tc := range []struct {
@@ -174,10 +174,10 @@ func TestAValuesKeyIsNamedAsItsServerReadsIt(t *testing.T) {
 		{"a seat's header", http, seat("X Seat Token"), "roles[0].mcp_env.docs.X Seat Token"},
 		{"a seat's variable", stdio, seat("SRE-TOKEN"), "roles[0].mcp_env.docs.SRE-TOKEN"},
 		{"a seat credential's header", http +
-			"    seat_credentials:\n      - kind: slack\n        key: \"Bearer Token\"\n", "",
+			"    seat_credentials:\n      - kind: atlassian\n        key: \"Bearer Token\"\n", "",
 			"mcp_servers[0].seat_credentials[0].key"},
 		{"a seat credential's variable", stdio +
-			"    seat_credentials:\n      - kind: slack\n        key: SLACK.TOKEN\n", "",
+			"    seat_credentials:\n      - kind: atlassian\n        key: WORK.TOKEN\n", "",
 			"mcp_servers[0].seat_credentials[0].key"},
 	} {
 		err := rejects(t, namedDoc(tc.server, tc.block), tc.path)
@@ -391,7 +391,7 @@ func TestTheSchemaStatesANameAndAPrefixAsTheValidatorDoes(t *testing.T) {
 			t.Errorf("%s maxLength = %v, the validator's bound is %d", tc.field, bound, tc.bound)
 		}
 	}
-	for _, prefix := range []string{"docs_", "Slack-", "gh"} {
+	for _, prefix := range []string{"docs_", "Work-", "gh"} {
 		if !harnessprofile.ToolNameChars(prefix) {
 			t.Errorf("the schema's prefix pattern admits %q and the validator does not", prefix)
 		}

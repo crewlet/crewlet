@@ -30,8 +30,13 @@ type Follower struct {
 type Company struct {
 	Agents []Agent
 
-	// Account is an account as Agents have it, for a vendor to whom two that differ
-	// in case alone are one. Nil where case tells them apart.
+	// People are the accounts that the company's people have there, as each wrote theirs
+	// down. An event wakes none of them, but one that names a person is no orphan
+	// ([module.Audience.Otherwise]).
+	People []string
+
+	// Account is an account as Agents and People have it, for a vendor to whom two that
+	// differ in case alone are one. Nil where case tells them apart.
 	Account func(id string) string
 
 	// ProjectLead and SpaceLead are the handle of whoever has this project, or this
@@ -109,8 +114,8 @@ func (c Company) accounts(ids []string) []string {
 // why an agent was not woken.
 func (r Reading) Wakes(c Company) []Wake {
 	var out []Wake
-	for _, a := range r.Event.For {
-		if a.Otherwise && len(out) > 0 {
+	for i, a := range r.Event.For {
+		if a.Otherwise && (len(out) > 0 || r.namesPerson(r.Event.For[:i], c)) {
 			continue
 		}
 		for _, w := range r.named(a, c) {
@@ -123,6 +128,44 @@ func (r Reading) Wakes(c Company) []Wake {
 	// LAST, or an entry that counts only where nobody was named would count at every
 	// address but that of the one who was.
 	return slices.DeleteFunc(out, func(w Wake) bool { return c.Addressee != "" && w.Handle != c.Addressee })
+}
+
+// namesPerson reports whether one of the entries names a person of the company's, who has the
+// thing then: a lead need not look after it. The one who acted counts as an agent does.
+func (r Reading) namesPerson(entries []module.Audience, c Company) bool {
+	return slices.ContainsFunc(entries, func(a module.Audience) bool {
+		switch {
+		case !a.Account.IsZero():
+			return slices.ContainsFunc(r.accountsOf(a, c), func(id string) bool { return slices.Contains(c.People, id) })
+		case !a.Mention.IsZero():
+			mentioned := r.mentionedBy(a, c)
+			// THE ONE ACCOUNT THEY WROTE DOWN stands for the id and for the name: which of
+			// the two it is, their app's module decided when it asked for it.
+			return slices.ContainsFunc(c.People, func(id string) bool { return mentioned(Agent{IDs: []string{id}, Name: id}) })
+		}
+		return false
+	})
+}
+
+// accountsOf are the accounts that an entry names, but for those it leaves out, in the order
+// the message has them, so the same delivery wakes in the same order on every node.
+func (r Reading) accountsOf(a module.Audience, c Company) []string {
+	before := c.accounts(a.Except.Values(r.doc))
+	return slices.DeleteFunc(c.accounts(a.Account.All(r.doc)), func(id string) bool {
+		return id == "" || slices.Contains(before, id)
+	})
+}
+
+// mentionedBy is whether an entry's text mentions somebody, and the one before it did not.
+func (r Reading) mentionedBy(a module.Audience, c Company) func(Agent) bool {
+	texts, before := folded(a.Mention.All(r.doc)), folded(a.Except.Values(r.doc))
+	return func(g Agent) bool {
+		ways := mentionsOf(a.As, g, c.Setting)
+		in := func(text string) bool {
+			return slices.ContainsFunc(ways, func(as string) bool { return mentions(text, as) })
+		}
+		return slices.ContainsFunc(texts, in) && !slices.ContainsFunc(before, in)
+	}
 }
 
 // named is whom one entry names.
@@ -146,13 +189,7 @@ func (r Reading) named(a module.Audience, c Company) []Wake {
 	}
 	switch {
 	case !a.Account.IsZero():
-		before := c.accounts(a.Except.Values(r.doc))
-		// In the order the message names them, so the same delivery wakes in
-		// the same order on every node.
-		for _, id := range c.accounts(a.Account.All(r.doc)) {
-			if id == "" || slices.Contains(before, id) {
-				continue
-			}
+		for _, id := range r.accountsOf(a, c) {
 			for _, g := range c.Agents {
 				if slices.Contains(g.IDs, id) {
 					add(g.Handle, a.Waits, true)
@@ -160,13 +197,9 @@ func (r Reading) named(a module.Audience, c Company) []Wake {
 			}
 		}
 	case !a.Mention.IsZero():
-		texts, before := folded(a.Mention.All(r.doc)), folded(a.Except.Values(r.doc))
+		mentioned := r.mentionedBy(a, c)
 		for _, g := range c.Agents {
-			ways := mentionsOf(a.As, g, c.Setting)
-			in := func(text string) bool {
-				return slices.ContainsFunc(ways, func(as string) bool { return mentions(text, as) })
-			}
-			if slices.ContainsFunc(texts, in) && !slices.ContainsFunc(before, in) {
+			if mentioned(g) {
 				add(g.Handle, a.Waits, true)
 			}
 		}

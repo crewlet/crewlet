@@ -1,4 +1,4 @@
-import type { AccessOptions } from "~/contract/access.ts";
+import type { AccessIdentityMode, AccessOptions } from "~/contract/access.ts";
 import type { DocSection } from "../docs.ts";
 
 /**
@@ -20,8 +20,6 @@ export interface LaneWords {
   name: string;
   /** What the details call the access a seat holds there, in the vendor's word. */
   access: string;
-  /** The access every seat holds where the vendor offers no choice (Slack's bot token scopes). */
-  fixed?: string;
   /** What a seat that is off and has no account reads as, after "Off.". */
   turnOn: string;
   /** What turning a seat off does there, said in the review. */
@@ -58,8 +56,6 @@ export interface LaneWords {
    * where the CLI they serve has to come with the box image.
    */
   boxNote?: string;
-  /** Where a person approves a seat's install at the vendor through a fresh link, its button label. */
-  install?: string;
 }
 
 /** What a credential the account still holds besides the sealed one is called: one of them, and several. */
@@ -101,19 +97,6 @@ export const LANE_WORDS: Record<string, LaneWords> = {
       "Crewlet mints a new API token for the service account and revokes the old one, for Jira and Confluence alike.",
     scope: { noun: "Spaces", singular: "space", empty: "No space" },
     tool: "Crewlet's own Confluence tools",
-  },
-  slack: {
-    name: "Slack",
-    access: "Scopes",
-    fixed: "The bot token scopes every agent's app holds",
-    turnOn: "Turning it on creates its Slack app, and a person approves the install in Slack.",
-    off: "Crewlet revokes the app's bot token, so the agent stops reading and posting. The app stays in your workspace, and turning it back on needs a person to approve the install.",
-    remove:
-      "Slack has no API to delete an app, so a person deletes it at Slack under Basic Information.",
-    rotate:
-      "Crewlet revokes the app's bot token. The agent stays off Slack until a person approves the install again.",
-    tool: "Slack MCP server, one per agent",
-    install: "Install in Slack",
   },
   google_cloud: {
     name: "Google Cloud",
@@ -242,6 +225,12 @@ export function laneWords(
     },
   };
 }
+
+/** Whose account an agent works with, as the choice names each. */
+export const IDENTITY_NAMES: Record<AccessIdentityMode, string> = {
+  own: "Its own account",
+  company: "The company's account",
+};
 
 /** What each level of a permission is called. */
 export const PERMISSION_LEVEL_NAMES = {
