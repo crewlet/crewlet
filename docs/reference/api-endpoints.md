@@ -6288,7 +6288,9 @@ engine can't run, `failed` (`tries`, `since`) of its entry in
 [`GET /fleet`'s `away`](#restarting-and-draining-a-node).
 It has the last word where `live` is true beside it, which is then the lease of
 the process before this one. An eviction is refused for either, but for a node that was
-stopped.
+stopped. **`removal`** is present where somebody [removed the node](#removing-a-node): the
+`step` that has come to. Such a node is had back with `POST /fleet/readmit/{node}`, and a
+readmission by itself is refused.
 **`presence_readable`** is `false` where this node could read neither, so no row
 says where its node is.
 

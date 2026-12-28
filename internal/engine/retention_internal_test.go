@@ -2569,7 +2569,8 @@ func (c *countingLister) ListLive(ctx context.Context, class coord.Class) ([]coo
 // that listing: the live data nodes are both who is live and who every log's
 // counted set counts. A second listing costs every tick a certified round trip
 // and can disagree with the first about who is there. One that failed is said to
-// have: a report that names no node live would have every one of them gone.
+// have: a report that names no node live would have every one of them gone. WHO WAS
+// REMOVED is on their rows: a readmission of one is refused.
 func TestTheReportListsPresenceOnce(t *testing.T) {
 	t.Parallel()
 	e, _ := aRunningNode(t)
@@ -2581,17 +2582,20 @@ func TestTheReportListsPresenceOnce(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	asksFor(t, e.backends.Fleet, nil, "node-joiner")
 	looks := &Engine{id: e.id, backends: &Backends{Coord: lister, Fleet: e.backends.Fleet}}
 	r := onDutysClock(&retention{fleet: e.backends.Fleet, state: s, nodeID: "node-a", where: looks.whereAll})
 	report := r.Report(t.Context())
 	if n := lister.calls.Load(); n != 1 {
 		t.Errorf("one report listed the presence leases %d times, want once", n)
 	}
-	for _, node := range report.Nodes {
-		if node.NodeID == "node-joiner" && (!node.Counted || !node.Live) {
-			t.Errorf("a live data node with no row is marked counted %v, live %v; want both",
-				node.Counted, node.Live)
-		}
+	i := slices.IndexFunc(report.Nodes, func(n statelog.NodeReport) bool { return n.NodeID == "node-joiner" })
+	if i < 0 {
+		t.Fatalf("the report has no row of a live data node: %+v", report.Nodes)
+	}
+	if node := report.Nodes[i]; !node.Counted || !node.Live || node.Removal == "" {
+		t.Errorf("a live data node with no position that somebody removes is marked counted %v, live %v, removal %q; want all three",
+			node.Counted, node.Live, node.Removal)
 	}
 	lost := func(context.Context) (fleetWhere, error) { return fleetWhere{}, errStoreDown }
 	unread := onDutysClock(&retention{fleet: e.backends.Fleet, state: s, nodeID: "node-a", where: lost})
