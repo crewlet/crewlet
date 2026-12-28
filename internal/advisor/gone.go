@@ -7,7 +7,7 @@ import (
 )
 
 // ClassRemovalUnfinished is the owner's: a server that is gone was evicted from every log of
-// the company's, and the message broker still counts its vote.
+// the company's by that gesture alone, and the message broker still counts its vote.
 const ClassRemovalUnfinished Class = "fleet.removal_unfinished"
 
 // goneSpan is how long nothing has come from a node before it is called gone: as long as the
@@ -46,11 +46,11 @@ func removalUnfinished(ev Evidence, _ func(string) SeatKind) []Finding {
 		}
 		out = append(out, stallFinding(ClassRemovalUnfinished, AreaDurability, Subject{Kind: SubjectNode, Name: n.Node},
 			"still a member of the message broker", []Fact{}, nil, Fix{Kind: FixAskCrewlet, Options: []Option{},
-				Sentence:  "Let Ask Crewlet finish its removal: the message broker still counts it.",
+				Sentence:  "Let Ask Crewlet prepare its removal: the message broker still counts it.",
 				Unchanged: "Nothing is removed until you approve it.",
 				Prompt: fmt.Sprintf("The server %s is gone. It was evicted from the company's logs, and the message "+
-					"broker still counts it as a member. Finish its removal: take it out of the broker's members. "+
-					"Show me the step before making it.", n.Node)}))
+					"broker still counts it as a member. Prepare its removal from the fleet, which ends that too, and "+
+					"show me what it comes to before making it.", n.Node)}))
 	}
 	return out
 }
@@ -58,17 +58,15 @@ func removalUnfinished(ev Evidence, _ func(string) SeatKind) []Finding {
 // bringBack is the fix of node's alarm that it is gone ([AlarmNodeGone]), and what the company
 // still keeps for it, as far as gone says. REMOVING IT IS THE OWNER'S WORD ALONE, since
 // nothing the engine sees tells a server that is off from one that is lost: so the fix is a
-// question that ends in steps to approve.
+// question that ends in one change to approve.
 func bringBack(node string, gone []GoneNode) (Fix, []Fact) {
-	facts, kept, removal := []Fact{}, "", ""
+	facts, kept := []Fact{}, ""
 	if i := slices.IndexFunc(gone, func(n GoneNode) bool { return n.Node == node }); i >= 0 && gone[i].Logs > 0 {
 		n := gone[i]
 		facts = append(facts, Fact{Key: "waiting_logs", Value: int64(n.Logs)})
 		kept = " " + countSaid(n.Logs, "of the company's logs keeps", "of the company's logs keep") + " every change for it"
-		removal = ": evict it from the logs"
 		if n.Member {
 			kept += ", and the message broker still counts it as a member"
-			removal = ": take it out of the broker's members first, then evict it from the logs"
 		}
 		kept += "."
 	}
@@ -77,5 +75,5 @@ func bringBack(node string, gone []GoneNode) (Fix, []Fact) {
 		Unchanged: "Nothing is removed until you approve it.",
 		Prompt: fmt.Sprintf("The server %s is gone: it should run, and nothing comes from it any more.%s Read what the "+
 			"other servers last knew of it, and tell me what to check to start it again. If it isn't coming back, "+
-			"prepare its removal%s. Show me each step before making it.", node, kept, removal)}, facts
+			"prepare its removal from the fleet, and show me what that comes to before making it.", node, kept)}, facts
 }
