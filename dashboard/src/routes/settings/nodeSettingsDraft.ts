@@ -23,7 +23,6 @@ import type { NodeSetting, NodeSettingInForce, NodeSettings } from "~/contract/n
 import {
   heldBy,
   OPEN,
-  PROCEDURE,
   rangeWords,
   readEntries,
   readText,
@@ -130,7 +129,7 @@ function notAsked(
   inForce: NodeSettingInForce | undefined,
   held: unknown,
 ): string | undefined {
-  if (setting.class === PROCEDURE) return `It takes the steps of ${setting.how}.`;
+  if (setting.how) return `It isn't changed in this file: ${setting.how} says how.`;
   if (setting.class !== OPEN) return "Only a person changes it.";
   return heldBy(inForce, settingKind(setting, held));
 }
