@@ -63,7 +63,7 @@ func staleChange(title string) wire.Card {
 // each pressed case starts the plan.
 func TestAQuestionACardOfferedNeverStartsAPlan(t *testing.T) {
 	t.Parallel()
-	const ask = "Please invite the account at GitHub for me"
+	const ask = "Please invite the account at Google Cloud for me"
 	for name, c := range map[string]struct {
 		offer wire.Card
 		input string
@@ -71,15 +71,15 @@ func TestAQuestionACardOfferedNeverStartsAPlan(t *testing.T) {
 	}{
 		"a brief row's Ask":   {offer: briefOffering(ask, "What else is waiting?"), input: ask},
 		"a brief's follow-up": {offer: briefOffering("What is waiting?", ask), input: "  " + ask + " "},
-		"Prepare it again": {offer: staleChange("Invite the account at GitHub"),
-			input: "Please prepare that change again (Invite the account at GitHub), from how " +
+		"Prepare it again": {offer: staleChange("Invite the account at Google Cloud"),
+			input: "Please prepare that change again (Invite the account at Google Cloud), from how " +
 				"things stand now."},
 		"the person's own words": {offer: briefOffering("What is waiting?", "What else?"), input: ask,
 			start: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			f := runRig(t, evals.Call("p1", catalog.StartPlanTool, githubPlan(true)),
+			f := runRig(t, evals.Call("p1", catalog.StartPlanTool, cloudPlan(true)),
 				evals.Say("The card shows it."))
 			seedOffer(t, f, "offer", c.offer)
 			accepted, err := askFrom(f, "do", c.input, true)

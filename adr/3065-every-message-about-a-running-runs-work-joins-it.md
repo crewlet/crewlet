@@ -108,7 +108,6 @@
   - `internal/engine.TestAMessageStartsBesideARunThatNoLongerHoldsItsWork`
   - `internal/engine.TestAMessageACutWaitHasNoRoomForIsToldToItsWriter`
   - `internal/notify.TestAParsersDeclarationOfACommentReachesTheInbox`
-  - `internal/github.TestACommentOnALineSaysWhichLine`
   - `internal/engine.TestEveryPairOfRunsAMessageIsAbout`
   - `internal/engine.TestTheEnginesWordInAMeetWaitsForAFullRun`
   - `internal/engine.TestAWriterIsToldOnceTheMeetsRecordAnswers`
@@ -126,7 +125,6 @@
   - `internal/engine.TestALastMessageBehindTheCloseReachesTheNextJob`
   - `internal/agent/prompts.TestAnEventIsToldAsWhatHappenedAndAsNobodysWords`
   - `internal/notify.TestWhatAnEventStatesIsBoundedAndCountsWhatItLeavesOut`
-  - `internal/github.TestAnEventStatesWhatHappened`
   - `internal/gitlet.TestEveryReasonStatesWhatHappenedToItsChange`
   - `internal/artifactsdomain.TestAThreadsEndIsStatedAndItsRemarksAreNot`
   - `internal/engine.TestAFailedCheckReachesTheRunWhoseBoxMadeTheCommit`
@@ -140,7 +138,6 @@
   - `internal/engine.TestARunIsToldWhatItsTurnOwes`
   - `internal/engine.TestAMootStateNoticeJoinsNoRun`
   - `internal/engine.TestAMessageLeftToTheDispatcherIsToldItWaitsOnlyAtTheCap`
-  - `internal/github.TestSomebodyWhoOnlyTakesPartIsNotToldTheItemIsTheirs`
   - `internal/events/types.TestAJoinedEventsRecordSaysWhatHappened`
   - `internal/engine.TestBelowTheCapARunHearsThatItsTaskEnded`
   - `internal/engine.TestTheNoticeOfAnEndIsNobodysAnswer`
@@ -209,7 +206,7 @@
 
 **A comment is what its source declares one** (`ExternalNotification.Comment`): words just written by the actor who sent them, and nothing more that happened. The declaration also names the part of the item a comment is on, a line of a diff or a slide, or says its source does not name it, and the run is told it.
 
-**An event joins as what happened, never as somebody's words.** An assignment, a closed issue, a review's verdict or a failed check says more than any words it carries, so its source states it (`ExternalNotification.Happened`): one sentence of the engine's own, holding nothing anybody else chose, and what it names (the item, its link, and what else the source says of it) as quoted facts. On GitHub and GitLab it says whether the item is the seat's own or one it only takes part in. The turn's prompt opens on the same sentence, so each source writes it once. The run is told it from the engine, with who did it, and any words it carries inside their fence. A wake its source neither declares nor states runs as a turn of its own, whose prompt says all of it: a mention in a description, a question put for a decision, and an answer that picks an option. The router never guesses.
+**An event joins as what happened, never as somebody's words.** An assignment, a closed issue, a review's verdict or a failed check says more than any words it carries, so its source states it (`ExternalNotification.Happened`): one sentence of the engine's own, holding nothing anybody else chose, and what it names (the item, its link, and what else the source says of it) as quoted facts. At a code host it says whether the item is the seat's own or one it only takes part in. The turn's prompt opens on the same sentence, so each source writes it once. The run is told it from the engine, with who did it, and any words it carries inside their fence. A wake its source neither declares nor states runs as a turn of its own, whose prompt says all of it: a mention in a description, a question put for a decision, and an answer that picks an option. The router never guesses.
 
 **About the run's work is an identity, never a likeness.** A wake is about a run when it was written in the run's own conversation (`conversation`), about the work item the run is charged to (`work_item`), in another conversation it read a message of (`read`), about a record its calls created or wrote (`wrote`), or a check that failed on a commit the run's box made (`commit`), which the engine asks the boxes and no box reports: git logs each commit where it was created, so a run that only checked the branch out is not taken for its maker, as a remote-tracking branch would have it, and a shallow clone, which records none, is still told. A likeness, a model's or a matcher's, would let a wake's own words claim a run's work. A run nobody woke is joined as any other. What no identity ties to a run, the seat may still give to one, where it decides what it takes on (`intake_same_work`, [ADR-0169](0169-a-seat-runs-up-to-its-cap-of-runs-one-per-conversation.md)): its own judgment, which the run is told of and may refuse, claims the work, never the wake's words.
 

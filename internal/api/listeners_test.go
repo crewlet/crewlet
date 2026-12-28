@@ -38,10 +38,10 @@ import (
 // reads of its commit. Each is mounted on [listenerApp], so reaching its
 // handler is any answer but the mux's own 404.
 var publicRoutes = []struct{ method, path string }{
-	{http.MethodPost, "/webhooks/github"},
+	{http.MethodPost, "/webhooks/hub"},
 	{http.MethodPost, "/webhooks/slack/ceo"},
 	{http.MethodGet, "/webhooks/slack-oauth?code=c"},
-	{http.MethodGet, "/webhooks/github-app?code=c&state=s"},
+	{http.MethodGet, "/webhooks/hub?code=c&state=s"},
 	{http.MethodPost, "/otlp/not-a-token/v1/traces"},
 	{http.MethodPost, mcpbridge.PathPrefix + "not-a-token"},
 	{http.MethodGet, mcpbridge.PathPrefix + "not-a-token/steer/notes"},
@@ -90,7 +90,7 @@ func listenerOptions(t *testing.T, public bool, draining bool) api.Options {
 			ShuttingDown: draining, Posture: "serve",
 		}},
 		Inbound: api.Inbound{
-			Secrets:   func() webhooks.Secrets { return webhooks.Secrets{GitHub: "gh-secret"} },
+			Secrets:   func() webhooks.Secrets { return webhooks.Secrets{Jira: "jira-secret"} },
 			Publisher: memory.New(),
 		},
 		OtelReceiver: otlpReceiver(t, "http://127.0.0.1:1"),
@@ -145,15 +145,12 @@ func absent(t *testing.T, rec *httptest.ResponseRecorder) bool {
 // it was meant to be, so a new one has to be somebody's decision in a diff, not
 // a side effect of where a path happened to be mounted.
 var publishedRoutes = []string{
-	"POST /webhooks/github",
-	"POST /webhooks/github/{handle}",
 	"POST /webhooks/jira",
 	"POST /webhooks/confluence",
 	"POST /webhooks/confluence/{event}",
 	"POST /webhooks/slack/{handle}",
 	"POST /webhooks/forge",
 	"GET /webhooks/slack-oauth",
-	"GET /webhooks/github-app",
 	// AN MCP SERVER'S SIGN-IN: the page a vendor sends the person back to,
 	// which trusts nothing but the state's signature, and the engine's
 	// client metadata document a vendor reads its client id from.
@@ -362,7 +359,7 @@ func TestOnlyTheAPIPortSaysWhichListenerIsRight(t *testing.T) {
 		}
 	}
 
-	rec := sendTo(t, a, http.MethodPost, "/webhooks/github")
+	rec := sendTo(t, a, http.MethodPost, "/webhooks/jira")
 	var body map[string]string
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatalf("not JSON: %v", err)
@@ -397,7 +394,7 @@ func TestBothListenersDrain(t *testing.T) {
 	t.Parallel()
 	a := listenerApp(t, true, true)
 	public := a.Public()
-	for _, path := range []string{"/webhooks/github", "/webhooks/slack/ceo"} {
+	for _, path := range []string{"/webhooks/jira", "/webhooks/slack/ceo"} {
 		if rec := sendTo(t, public, http.MethodPost, path); !refusedForDraining(t, rec) {
 			t.Errorf("POST %s on the public listener answered %d during a drain, "+
 				"want the draining 503", path, rec.Code)

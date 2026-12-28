@@ -43,7 +43,7 @@
 // An agent asks for more access by naming one key of the closed catalogue in
 // access.go, and the change is built here for that agent alone; a person
 // previews and sends it before the question is answered (ADR-0118). The
-// catalogue is derived from what a seat can hold (every level of every GitHub
+// catalogue is derived from what a seat can hold (every level of every
 // permission the seat catalogue offers), never listed by hand, so it cannot
 // fall behind the Agents tab.
 //

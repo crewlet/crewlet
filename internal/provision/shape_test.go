@@ -60,7 +60,7 @@ func TestTheShapeTellsALiteralFromAComposite(t *testing.T) {
 // switch as its surface spells it (the flag, or the setup route's body field).
 func TestAFreshValueOverOneTheDocumentOwnsNamesTheSwitchAndBothWaysOn(t *testing.T) {
 	t.Parallel()
-	const path = "integrations.github.webhook_secret"
+	const path = "integrations.jira.webhook_secret"
 	for _, fresh := range []provision.FreshSwitch{"-recreate-webhooks", "recreate_webhooks"} {
 		for value, shape := range map[string]string{
 			"whsec_aLiteralNobodyShouldEverSee": "a literal",

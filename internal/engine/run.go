@@ -47,7 +47,6 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	gitletcompact "github.com/crewlet/crewlet/internal/gitlet/compact"
 	gitlethome "github.com/crewlet/crewlet/internal/gitlet/home"
@@ -120,13 +119,6 @@ type Engine struct {
 	backends *Backends
 	node     *node.Node
 
-	// githubIssuer holds the installation tokens this process has issued its
-	// agents' GitHub Apps, one per installation and scope, in memory only.
-	// ONE for every reader of a seat's token, so an installation costs one
-	// mint an hour however many ask, and a refusal one request per wait of
-	// [Engine.seatRetryDelay]. See githubtoken.go.
-	githubIssuer github.Issuer
-
 	// googleIssuer holds the access tokens issued to agents' Google
 	// accounts, the cloud identity's and the growth identity's, one per
 	// account and scope set, in memory only. See googlecloudtoken.go and
@@ -180,11 +172,6 @@ type Engine struct {
 	// for a turn such a token woke, whose every call is bounded by the apps it
 	// holds HERE (turnRequesters.Credential, ADR-0109). Read once at boot.
 	tierATokens map[string][]iam.Grant
-
-	// companyManaged is whether only named systems write the company document
-	// (`api.auth.company_writers`), which decides who holds an agent's GitHub
-	// App ([config.Company.SeatCredentialMode]). Tier A, read once at boot.
-	companyManaged bool
 
 	// identity is the identity duties' loops, nil on a node arming none. See
 	// identityduties.go. Atomic: `/health` reads the roster from the socket's
@@ -2143,7 +2130,6 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	if opts.Bootstrap.ServesAPI() {
 		e.adminPosture = opts.Bootstrap.API.Auth.Admin
 	}
-	e.companyManaged = opts.Bootstrap.API.Auth.CompanyManaged()
 	e.tierATokens = make(map[string][]iam.Grant, len(opts.Bootstrap.API.Auth.Tokens))
 	for _, token := range opts.Bootstrap.API.Auth.Tokens {
 		e.tierATokens[token.ID] = slices.Clone(token.Grants)
@@ -2168,12 +2154,10 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// engine's registries when a catalogue changes; before equip, which starts
 	// the company's shared servers on it.
 	e.mcp = mcp.NewBridge(nil, e.sharedSupervision())
-	// A mint GitHub refused is held on the restart schedule the seats' tool
+	// A token Google refused is held on the restart schedule the seats' tool
 	// servers retry that refusal on, before anything reads a seat's token:
-	// every reader of one installation meets the held refusal within the wait
-	// instead of asking GitHub again ([github.Issuer]). The same for every
-	// agent's Google tokens ([googleauth.SeatIssuer]).
-	e.githubIssuer.RetryWait = e.seatRetryDelay
+	// every reader of one account meets the held refusal within the wait
+	// instead of asking Google again ([googleauth.SeatIssuer]).
 	e.googleIssuer.RetryWait = e.seatRetryDelay
 
 	// The view of the fleet's data nodes, built before the router that asks it

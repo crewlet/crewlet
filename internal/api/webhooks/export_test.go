@@ -20,16 +20,6 @@ import (
 // cannot produce it.
 func BodyKeyForTest(raw []byte) string { return bodyKey(raw) }
 
-// GitHubSecretForTest exposes which credential a delivery to one path is
-// checked against.
-//
-// Asserted directly because the two deployments it decides between cannot be
-// told apart from outside: an agent's own app and one organization app
-// pointed at a seat both POST to the same route, and picking the wrong
-// credential refuses every delivery with a 503 the third-party app's own
-// settings page reports as healthy.
-func GitHubSecretForTest(s Secrets, handle string) string { return githubSecret(s, handle) }
-
 // DeliveryRecordForTest exposes the record one accepted delivery publishes.
 //
 // Asserted directly because the thing it decides is invisible from a route:

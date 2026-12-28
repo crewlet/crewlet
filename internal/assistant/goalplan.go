@@ -899,14 +899,11 @@ func (b *binder) Outside(ctx context.Context, open map[string]any) (*wire.OpenOu
 	if err != nil {
 		return nil, err
 	}
-	values, which, missed := b.s.atlasPick(ctx, vendor, target,
-		outside.Merged(vendor.Values(nil, nil), b.valuesOf(ctx, vendor.Kind)), which)
+	values := outside.Merged(vendor.Values(nil, nil), b.valuesOf(ctx, vendor.Kind))
 	link, fallback, err := catalog.BuildOutside(vendor, target, values, which)
 	switch {
 	case err != nil:
 		return nil, err
-	case missed != "":
-		return nil, fmt.Errorf("that page cannot be opened: %s", missed)
 	case fallback != "" || catalog.FellBack(target, link):
 		return nil, fmt.Errorf("that page cannot be opened: %s", fallback)
 	}

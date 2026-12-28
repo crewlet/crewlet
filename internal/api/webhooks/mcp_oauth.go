@@ -80,7 +80,7 @@ const (
 // renders is escaped for where it lands, and none is anything the query
 // carried.
 //
-// BUILT AT THE FIRST REQUEST THAT RENDERS IT, for [githubAppPage]'s reason:
+// BUILT AT THE FIRST REQUEST THAT RENDERS IT, never at package init:
 // every push's proc-receive hook is this binary, and runs every package's
 // init. Built at init it was this package's largest cost there, and its
 // least steady: the policy matches the rendered page against patterns whose

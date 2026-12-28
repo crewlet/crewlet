@@ -11,7 +11,7 @@ package types
 //
 // NOT the company's configured tracker (config.TrackerBackend): that says
 // where a company keeps ITS work; this says where one ITEM lives. A company on
-// the Worklet still has seats woken by a GitHub issue, so the set
+// the Worklet still has seats woken by an issue at a connected app, so the set
 // here is wider than the trackers a company can choose.
 type WorkBackend string
 
@@ -23,9 +23,6 @@ const (
 
 	// WorkJira is a Jira issue.
 	WorkJira WorkBackend = "jira"
-
-	// WorkGitHub is a GitHub issue or pull request.
-	WorkGitHub WorkBackend = "github"
 )
 
 // Valid reports whether b could name a tracker: small letters, digits and
@@ -43,7 +40,7 @@ func (b WorkBackend) Valid() bool {
 // BuiltIn reports a tracker the engine hosts or has an integration of its own for.
 func (b WorkBackend) BuiltIn() bool {
 	switch b {
-	case WorkWorklet, WorkJira, WorkGitHub:
+	case WorkWorklet, WorkJira:
 		return true
 	}
 	return false
@@ -68,10 +65,8 @@ type WorkItem struct {
 	// ID is the item's identity inside that tracker: the value it never
 	// hands to another item and does not change when the item is renamed
 	// or moved: a Worklet task id, a Jira issue id, the id a connected app's
-	// module names, and on GitHub the repository's numeric
-	// id joined to the item's number, `<repository id>#<number>`. NOT GitHub's own global id, because GitHub gives a
-	// pull request two of those — an issue comment carries the issue face's and
-	// a review the pull request's — so one pull request would be two items.
+	// module names, which a code host's makes of its repository's id and the
+	// item's number, `<repository id>#<number>`.
 	// Never a bare number either, which is only unique inside one repository
 	// and would make two different items one [WorkItem.Ref].
 	ID string `json:"id"`

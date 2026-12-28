@@ -262,7 +262,7 @@
   - `internal/sandbox.TestARenewalTheStoreDidNotAnswerIsKeptOutOfTheBox`
   - `internal/sandbox.TestALaterBuildsKeysInTheHandedSetSurviveARenewal`
   - `internal/sandbox.TestAWaiterThatRefreshesIsRefusedWithoutARecorderOrAHold`
-  - `internal/engine.TestTheWaiterKeepsARunsTokenFileCurrent`
+  - `internal/engine.TestTokenFilesAreRefreshedPerVariable`
   - `internal/executordomain.TestAnEndWhoseTurnWentOnPastItsSessionKeepsIt`
   - `internal/executordomain.TestARowKeptUpToASessionItsTurnWentPastSaysSo`
   - `internal/sandbox.TestAnEndOfATurnThatEndedOnASaveSaysItWentOn`

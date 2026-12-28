@@ -13,7 +13,6 @@ import (
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/atlassian"
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/googleplay"
 	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/provenance"
@@ -138,10 +137,10 @@ func TestACredentialIsAHandOffAndCarriesNoValue(t *testing.T) {
 	if !ok || s.Kind != wire.PlanHandOff || s.Value != "" || len(s.Copy) != 0 || s.State != wire.PlanDone {
 		t.Errorf("a saved key = %+v, want a hand-off that is done, with no value", s)
 	}
-	missing := plan.Build(plan.Input{Vendors: outside.BuiltIn(), Setup: plan.Setup{Kind: "github",
+	missing := plan.Build(plan.Input{Vendors: outside.BuiltIn(), Setup: plan.Setup{Kind: "shop",
 		Requirements: []setup.Requirement{{Field: "url", Label: "Address", Kind: setup.KindURL, Required: true,
-			Connect: true, Default: "https://github.com"}}}})
-	if url, _ := plan.Step(missing, "url"); url.Kind != wire.PlanChangeStep || url.Value != "https://github.com" {
+			Connect: true, Default: "https://shop.example.com"}}}})
+	if url, _ := plan.Step(missing, "url"); url.Kind != wire.PlanChangeStep || url.Value != "https://shop.example.com" {
 		t.Errorf("the address = %+v, want a form step proposing the default", url)
 	}
 	if strings.Contains(plan.Said(card, provenance.NewBoundary()), secret) {
@@ -227,39 +226,60 @@ func answered(t *testing.T, s plan.Setup) plan.Setup {
 	return read
 }
 
-// githubPlan is GitHub's plan for a company with the organization and webhook
-// secret set or not, and its agents' own setups.
-func githubPlan(t *testing.T, org string, seats []plan.Seat, waiting ...string) wire.PlanCard {
-	t.Helper()
-	block := &config.GitHub{Enabled: true, WebhookSecret: "${GH_SIGN}"}
-	if org != "" {
-		block.Provisioning = &config.GitHubProvisioning{Org: org}
+// shopForm is the form of a made-up shop whose agents each need an app of their own:
+// its organization, which of its events to send, and the token one answer to that needs.
+func shopForm(org, events string) []setup.Requirement {
+	return []setup.Requirement{
+		{Field: "org", Label: "Organization", Kind: setup.KindID, Required: true, Connect: true,
+			Present: org != "", Resolved: new(org != ""), Stored: org},
+		{Field: "events", Label: "Which events reach your agents", Kind: setup.KindChoice, Default: "each",
+			Present: events != "", Resolved: new(events != ""), Stored: events,
+			Choices: []setup.Choice{{Value: "each", Label: "Each app's own"}, {Value: "all", Label: "Everything"}}},
+		{Field: "token", Label: "Organization token", Kind: setup.KindSecret, Required: true,
+			AskedWhen: &setup.Gate{Field: "events", In: []string{"all"}}},
 	}
-	return githubPlanOf(t, block, seats, waiting...)
 }
 
-// githubPlanOf is GitHub's plan for a company whose document has block.
-func githubPlanOf(t *testing.T, block *config.GitHub, seats []plan.Seat, waiting ...string) wire.PlanCard {
+// shopGuide is what that form says around its fields.
+func shopGuide() []setup.Step {
+	return []setup.Step{
+		{ID: "name-the-organization", Text: vendortext.Plain("Name the organization you sell as."),
+			Yields: "org", Asks: []string{"org"}},
+		{ID: "only-for-every-event", Text: vendortext.Plain("Only for every event, create a token with:"),
+			Grants: []string{"events:all"}, Yields: "token"},
+		{ID: "create-each-agents-app", Text: vendortext.Plain("Connect, then create each agent's app from the Agents tab."),
+			PerAgent: true},
+	}
+}
+
+// agentsPlan is the shop's plan for a company with its organization set or not, and its
+// agents' own setups.
+func agentsPlan(t *testing.T, org string, seats []plan.Seat, waiting ...string) wire.PlanCard {
 	t.Helper()
-	reqs := github.Requirements(block, func(string) (string, bool) { return "s", true })
+	return agentsPlanOf(t, shopForm(org, ""), seats, waiting...)
+}
+
+// agentsPlanOf is the shop's plan for a company that answered its form as reqs hold.
+func agentsPlanOf(t *testing.T, reqs []setup.Requirement, seats []plan.Seat, waiting ...string) wire.PlanCard {
+	t.Helper()
 	return plan.Build(plan.Input{Vendors: outside.BuiltIn(),
 		ID: uuid.New(),
-		Setup: answered(t, plan.Setup{Kind: "github", Configured: true, Requirements: reqs,
-			Prepare: github.Guide().Prepare, Satisfied: len(setup.Outstanding(reqs)) == 0,
+		Setup: answered(t, plan.Setup{Kind: "shop", Configured: true, Requirements: reqs,
+			Prepare: shopGuide(), Satisfied: len(setup.Outstanding(reqs)) == 0,
 			AgentsWaiting: append([]string{}, waiting...), Seats: seats}),
-		Open: wire.Link{Label: "GitHub setup", Href: "#/company/integrations/github?edit=settings"},
-		Page: wire.Link{Label: "GitHub", Href: "#/company/integrations/github"},
+		Open: wire.Link{Label: "Acme Shop setup", Href: "#/company/integrations/shop?edit=settings"},
+		Page: wire.Link{Label: "Acme Shop", Href: "#/company/integrations/shop"},
 		Agent: func(handle, name string) wire.Link {
-			return wire.Link{Label: name + " on GitHub", Screen: "integration-agent",
-				Href: "#/company/integrations/github?seat=" + handle + "&tab=agents"}
+			return wire.Link{Label: name + " on Acme Shop", Screen: "integration-agent",
+				Href: "#/company/integrations/shop?seat=" + handle + "&tab=agents"}
 		},
 	})
 }
 
 var (
 	reviewer = plan.Seat{Handle: "reviewer", Name: "Reviewer", Satisfied: true, Detail: "acme-reviewer"}
-	coder    = plan.Seat{Handle: "coder", Name: "Coder", Step: "create_app",
-		Detail: "no app of its own yet, so this agent acts as nobody on GitHub"}
+	coder    = plan.Seat{Handle: "coder", Name: "Coder",
+		Detail: "no app of its own yet, so this agent acts as nobody on Acme Shop"}
 )
 
 // A CONNECTED INTEGRATION'S PLAN OFFERS NO CONNECT STEP: its connection is
@@ -269,38 +289,34 @@ var (
 // integration's page in place of the agent's row, and this fails.
 func TestAConnectedPlanNamesTheAgentWaitingAndNoConnectStep(t *testing.T) {
 	t.Parallel()
-	card := githubPlan(t, "acme", []plan.Seat{reviewer, coder}, "coder")
+	card := agentsPlan(t, "acme", []plan.Seat{reviewer, coder}, "coder")
 	if err := (wire.Card{Type: wire.CardPlan, Plan: &card}).Validate(); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := states(card), "provisioning.org=done guide-only-for-organization-wide-events=optional "+
-		"seat-coder=next"; got != want {
+	if got, want := states(card), "org=done guide-only-for-every-event=optional seat-coder=next"; got != want {
 		t.Fatalf("steps = %s, want %s", got, want)
 	}
 	s, _ := plan.Step(card, "seat-coder")
-	if s.Title != "Create Coder's app on GitHub" || s.Kind != wire.PlanCrewlet || s.Open == nil ||
-		s.Open.Href != "#/company/integrations/github?seat=coder&tab=agents" ||
-		s.Open.Label != "Coder on GitHub" {
+	if s.Title != "Finish Coder's setup on shop" || s.Kind != wire.PlanCrewlet || s.Open == nil ||
+		s.Open.Href != "#/company/integrations/shop?seat=coder&tab=agents" ||
+		s.Open.Label != "Coder on Acme Shop" {
 		t.Errorf("the agent's step = %+v, want its app created from its row of the Agents tab", s)
 	}
 }
 
 // WHAT ONLY ONE ANSWER ASKS FOR IS A STEP WHILE THAT ANSWER STANDS, and none
-// otherwise: the token of organization-wide events here, which the cases beside
+// otherwise: the token of every event here, which the cases beside
 // this one leave out. Mutation: read a field as required without its gate, or
 // leave every gated field out, and this fails.
 func TestAPlanAsksForWhatAnAnswerNeedsWhileItStands(t *testing.T) {
 	t.Parallel()
-	block := &config.GitHub{Enabled: true, WebhookSecret: "${GH_SIGN}",
-		Provisioning: &config.GitHubProvisioning{Org: "acme", OrgWebhook: config.ContainerWebhookRequire}}
-	want := "provisioning.org=done guide-only-for-organization-wide-events=next " +
-		"guide-connect-then-create-each-agents=waiting token=waiting"
-	if got := states(githubPlanOf(t, block, []plan.Seat{reviewer})); got != want {
-		t.Errorf("organization-wide: steps = %s, want %s", got, want)
+	want := "org=done guide-only-for-every-event=next guide-create-each-agents-app=waiting token=waiting"
+	if got := states(agentsPlanOf(t, shopForm("acme", "all"), []plan.Seat{reviewer})); got != want {
+		t.Errorf("every event: steps = %s, want %s", got, want)
 	}
 
 	gated := func(site string) string {
-		return states(plan.Build(plan.Input{Vendors: outside.BuiltIn(), ID: uuid.New(), Setup: answered(t, plan.Setup{Kind: "github", Requirements: []setup.Requirement{
+		return states(plan.Build(plan.Input{Vendors: outside.BuiltIn(), ID: uuid.New(), Setup: answered(t, plan.Setup{Kind: "shop", Requirements: []setup.Requirement{
 			{Field: "site", Label: "Site", Kind: setup.KindChoice, Required: true, Present: true, Stored: site},
 			{Field: "address", Label: "Address", Kind: setup.KindURL, Required: true, Connect: true,
 				AskedWhen: &setup.Gate{Field: "site", In: []string{"own"}}},
@@ -317,9 +333,9 @@ func TestAPlanAsksForWhatAnAnswerNeedsWhileItStands(t *testing.T) {
 // AND AN UNFINISHED CONNECTION IS STILL THE PLAN'S FIRST STEP, with no agent's.
 func TestAnUnfinishedPlanLeadsWithTheConnection(t *testing.T) {
 	t.Parallel()
-	card := githubPlan(t, "", []plan.Seat{coder}, "coder")
-	if got, want := states(card), "provisioning.org=next guide-only-for-organization-wide-events=optional "+
-		"guide-connect-then-create-each-agents=waiting"; got != want {
+	card := agentsPlan(t, "", []plan.Seat{coder}, "coder")
+	if got, want := states(card), "org=next guide-only-for-every-event=optional "+
+		"guide-create-each-agents-app=waiting"; got != want {
 		t.Fatalf("steps = %s, want %s", got, want)
 	}
 }
@@ -328,14 +344,12 @@ func TestAnUnfinishedPlanLeadsWithTheConnection(t *testing.T) {
 // agent acts and none waits is done.
 func TestAConnectedPlanWithNoAgentWaitingReadsTheAgents(t *testing.T) {
 	t.Parallel()
-	if got, want := states(githubPlan(t, "acme", []plan.Seat{{Handle: "coder", Name: "Coder", Step: "create_app"}})),
-		"provisioning.org=done guide-only-for-organization-wide-events=optional "+
-			"guide-connect-then-create-each-agents=next"; got != want {
+	if got, want := states(agentsPlan(t, "acme", []plan.Seat{{Handle: "coder", Name: "Coder"}})),
+		"org=done guide-only-for-every-event=optional guide-create-each-agents-app=next"; got != want {
 		t.Errorf("nobody acting: steps = %s, want %s", got, want)
 	}
-	if got, want := states(githubPlan(t, "acme", []plan.Seat{reviewer, {Handle: "writer", Step: "create_app"}})),
-		"provisioning.org=done guide-only-for-organization-wide-events=optional "+
-			"guide-connect-then-create-each-agents=done"; got != want {
+	if got, want := states(agentsPlan(t, "acme", []plan.Seat{reviewer, {Handle: "writer"}})),
+		"org=done guide-only-for-every-event=optional guide-create-each-agents-app=done"; got != want {
 		t.Errorf("one acting: steps = %s, want %s", got, want)
 	}
 }

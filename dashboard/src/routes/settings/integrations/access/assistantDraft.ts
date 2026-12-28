@@ -7,12 +7,12 @@
  *
  * An agent's product is a row of the tab, and each control on the row is a
  * field: its switch (On or Off); its level where the product has levels, one,
- * or several on a product of sets; each GitHub permission where it has those;
+ * or several on a product of sets; each permission where it has those;
  * and its scope where it narrows by one. A product whose access is managed
  * outside Crewlet, or fixed by the vendor, has its switch alone, and an agent
  * that left the company has no control, so no field. A value reads as its
  * control shows it: a level by the name its menu gives it, a permission in
- * GitHub's words, a scope entry by the vendor's name.
+ * the vendor's words, a scope entry by the vendor's name.
  *
  * # What is not saved comes first
  *
@@ -361,7 +361,7 @@ function permissionField(
   path: string,
   perm: NonNullable<Lane["permissions"]>[number],
 ): Field {
-  // WRITE ONLY IS THE VENDOR'S RULE (GitHub's Workflows): the dialog offers no Read-only.
+  // WRITE ONLY IS THE VENDOR'S RULE (a code host's workflow files): the dialog offers no Read-only.
   const allowed: readonly ("none" | PermissionLevel)[] = perm.write_only
     ? ["none", "write"]
     : ["none", "read", "write"];
