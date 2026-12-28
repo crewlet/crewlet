@@ -11,9 +11,11 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/crewlet/crewlet/internal/textcut"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -71,8 +73,14 @@ type Field struct {
 // out. It is the only place beside a webhook's proof and a box where a secret
 // may stand, so what a module does with one is read in one place, and a
 // request without it can be logged as it is.
+//
+// WHERE IS WHAT A PROGRAM SAYS OF EACH REQUEST that the signature has to name, such as the
+// project whose files it lists ({request.project}). The file says what may stand there, as
+// it does of a [Host], and nothing but a program's request goes out as such an auth: nobody
+// else could choose. The words are no secrets, so whoever allows a request reads them.
 type Auth struct {
 	Name    string
+	Where   []Label
 	Headers []Field
 	Query   []Field
 	Basic   *Basic
@@ -99,8 +107,45 @@ const (
 	placeHMAC = "hmac"
 )
 
-// Places is every place the auth names besides its own {jwt} and {hmac}, a
-// repeat included.
+// requestWord is the scope of a word that a program chooses for each request
+// ([Auth.Where]).
+const requestWord = "request"
+
+// maxWord is the most characters of one.
+const maxWord = 256
+
+// Chosen are the words a program's request brings for a, held to the file: every one, and
+// no other. The error says what is wrong with them, by name.
+func (a *Auth) Chosen(brings map[string]string) error {
+	for _, l := range a.Where {
+		switch word, there := brings[l.Name]; {
+		case !there:
+			return fmt.Errorf("says nothing under where of the %s that %q signs for", l.Name, a.Name)
+		case word == "" || len(word) > maxWord || strings.ContainsFunc(word, unicode.IsControl) || !l.takes(word):
+			return fmt.Errorf("has %q under where as the %s, which is not what %q takes", textcut.Within(word, maxLabel), l.Name, a.Name)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(brings)) {
+		if !slices.ContainsFunc(a.Where, func(l Label) bool { return l.Name == name }) {
+			return fmt.Errorf("has %q under where, and %q signs for nothing of that name", textcut.Within(name, maxLabel), a.Name)
+		}
+	}
+	return nil
+}
+
+// With is values for a request that brings these words.
+func With(brings map[string]string, values Values) Values {
+	return func(place string) (any, bool, error) {
+		if name, ok := strings.CutPrefix(place, requestWord+"."); ok {
+			word, there := brings[name]
+			return word, there, nil
+		}
+		return values(place)
+	}
+}
+
+// Places is every place the auth names, a repeat included, but for what each request fills
+// itself: {jwt}, {hmac}, a label of its host and a word its program chooses.
 func (a *Auth) Places() []string {
 	out := placesOf(slices.Concat(a.Headers, a.Query, a.Form, a.JSON))
 	var more []Template
@@ -124,7 +169,7 @@ func (a *Auth) Places() []string {
 		out = append(out, t.Places()...)
 	}
 	return slices.DeleteFunc(out, func(place string) bool {
-		return place == placeJWT || place == placeHMAC || strings.HasPrefix(place, hostLabel+".") // which each request fills itself
+		return place == placeJWT || place == placeHMAC || strings.HasPrefix(place, hostLabel+".") || strings.HasPrefix(place, requestWord+".")
 	})
 }
 
@@ -563,6 +608,14 @@ func (a at) auth(name string) Auth {
 	left := plain
 	left.alone = true
 	a.object(keys{
+		"where": func(v at) {
+			v.named(maxLabels, func(name string, v at) {
+				if l := v.label(name, false); l.Pattern != nil || len(l.OneOf) > 0 {
+					auth.Where = append(auth.Where, l)
+				}
+				v.r.words = append(v.r.words, requestPlace{at: v, auth: auth.Name, name: name})
+			})
+		},
 		"headers": func(v at) { auth.Headers = v.fields(header) },
 		"query":   func(v at) { auth.Query = v.fields(s) },
 		"form":    func(v at) { auth.Form = v.fields(s) },

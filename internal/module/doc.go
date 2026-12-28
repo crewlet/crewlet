@@ -28,7 +28,9 @@
 // [JWT] is good for any request while it lasts. Two are good for one alone, made
 // anew for each try: a token that says which request it is for ([RequestClaim]),
 // and a signature over all that is sent ([SigV4]). An [HMAC] beside a credential
-// shows that its sender has a second secret, which never goes out itself.
+// shows that its sender has a second secret, which never goes out itself. Where the
+// vendor takes a word in what signs a request, such as whose project it is for, a program
+// says it for each, as the file allows ([Auth.Where]).
 //
 // Some vendors hold no key of a company's, and trust what its own key signs. The engine
 // makes that key and keeps it ([Make]): [MakeES256] signs a token, and [MakeAuthority]

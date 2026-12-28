@@ -62,6 +62,12 @@ auth:
     headers: {X-Pass: "{agent.pass}"}
     sigv4: {service: api, region: "{company.region}", key_id: "{agent.broker.id}", secret: "{agent.broker.key}", token: "{agent.broker.token}"}
 
+  # A project's files are listed under a key that names the project.
+  files:
+    where: {project: "[a-z]{3}-[0-9]{4}", mode: [plain, "as team"]}
+    headers: {X-Mode: "{request.mode}"}
+    sigv4: {service: s3, region: "{company.region}", key_id: "{agent.broker.id}@{request.project}", secret: "{agent.broker.key}", token: "{agent.broker.token}"}
+
   anywhere:
     sigv4: {service: "{host.service}", region: "{host.region}", key_id: "{agent.broker.id}", secret: "{agent.broker.key}", token: "{agent.broker.token}"}
 

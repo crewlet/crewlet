@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -199,6 +200,57 @@ func TestAProgramsRequestIsSignedForTheHostItChose(t *testing.T) {
 	}
 	if after := len(b.vendor.requests()); after != before {
 		t.Errorf("%d requests went out all the same", after-before)
+	}
+}
+
+// A PROGRAM SAYS WHAT EACH REQUEST IS SIGNED FOR, one word for each that the file asks for,
+// and nothing goes out with another. Whoever allows the request reads them.
+func TestAProgramsRequestIsSignedForTheWordsItBrings(t *testing.T) {
+	b, _ := signingIn(t)
+	send := func(as string, where map[string]string) (*Answer, error) {
+		return b.pass(t, Passed{Method: "GET", URL: "https://api.eu-1.cloud.example/", As: as, Agent: "ada", Where: where})
+	}
+	for _, project := range []string{"abc-0001", "abc-0002"} {
+		if _, err := send("files", map[string]string{"project": project, "mode": "as team"}); err != nil {
+			t.Fatal(err)
+		}
+		got := b.last(t).header
+		id := "id-" + strings.TrimPrefix(got.Get("X-Amz-Security-Token"), "token-")
+		if !strings.Contains(got.Get("Authorization"), " Credential="+id+"@"+project+"/") || got.Get("X-Mode") != "as team" {
+			t.Errorf("for %s it goes out as %v", project, got)
+		}
+	}
+	before := len(b.vendor.requests())
+	for name, c := range map[string]struct {
+		as    string
+		where map[string]string
+		want  string
+	}{
+		"none":              {"files", nil, `the request says nothing under where of the project that "files" signs for`},
+		"one is left out":   {"files", map[string]string{"project": "abc-0001"}, "of the mode"},
+		"one more":          {"files", map[string]string{"project": "abc-0001", "mode": "plain", "zone": "a"}, `has "zone" under where`},
+		"another word":      {"files", map[string]string{"project": "abc-0001", "mode": "team"}, `has "team" under where as the mode`},
+		"more than a match": {"files", map[string]string{"project": "abc-0001/x", "mode": "plain"}, `has "abc-0001/x" under where as the project`},
+		"a line break":      {"files", map[string]string{"project": "abc-0001\n", "mode": "plain"}, "under where as the project"},
+		"an empty one":      {"files", map[string]string{"project": "", "mode": "plain"}, `has "" under where as the project`},
+		"an auth without":   {"agent", map[string]string{"project": "abc-0001"}, `"agent" signs for nothing of that name`},
+		"nobody":            {module.Nobody, map[string]string{"project": "abc-0001"}, "which only an auth takes"},
+	} {
+		_, err := send(c.as, c.where)
+		if unsent, ok := errors.AsType[*Unsent](err); !ok || !strings.Contains(unsent.Why, c.want) {
+			t.Errorf("%s: it says %v, want %q", name, err, c.want)
+		}
+		if shown, err := b.Show(t.Context(), Passed{Method: "GET", URL: "https://api.eu-1.cloud.example/", As: c.as, Agent: "ada", Where: c.where}); err == nil {
+			t.Errorf("%s: it is never sent, and shown as %+v", name, shown)
+		}
+	}
+	if after := len(b.vendor.requests()); after != before {
+		t.Errorf("%d requests went out all the same", after-before)
+	}
+	where := map[string]string{"project": "abc-0001", "mode": "plain"}
+	shown, err := b.Show(t.Context(), Passed{Method: "GET", URL: "https://api.eu-1.cloud.example/", As: "files", Agent: "ada", Where: where})
+	if err != nil || !maps.Equal(shown.Where, where) {
+		t.Errorf("it is shown as %+v, %v", shown, err)
 	}
 }
 
