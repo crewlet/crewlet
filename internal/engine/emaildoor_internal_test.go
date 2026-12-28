@@ -832,7 +832,7 @@ func TestAnotherServersNameIsNoAlarm(t *testing.T) {
 		elsewhere := coord.MailTest{Name: emailAddressTest, Answer: coord.MailNo, Said: "The name points to another server."}
 		e.email.tests = []emailTest{{name: emailAddressTest, where: emailWhereServer}}
 		e.email.server.state = coord.MailShut
-		e.email.server.found = map[string]emailFound{emailAddressTest: {MailTest: elsewhere}}
+		e.email.server.found = map[string]emailFound{emailAddressTest: {of: e.Company(), MailTest: elsewhere}}
 		e.email.told.past = "it could read a file (Linux 6.1.0)" // before the name led elsewhere, or as it said hello
 		silent := func(other coord.MailState, its ...coord.MailTest) {
 			t.Helper()
@@ -895,7 +895,7 @@ func TestAnOpenDoorThatTakesNoEmailIsAnAlarm(t *testing.T) {
 				e := readyEmailNode(t, coordmem.NewFleet(), "node-a", emailCompany(t, emailDoc))
 				e.email.server.state, e.email.server.found = coord.MailOpen, map[string]emailFound{}
 				finds := func(name string, answer coord.MailAnswer, said string) {
-					e.email.server.found[name] = emailFound{MailTest: coord.MailTest{Name: name, Answer: answer, Said: said}}
+					e.email.server.found[name] = emailFound{of: e.Company(), MailTest: coord.MailTest{Name: name, Answer: answer, Said: said}}
 				}
 				for _, name := range []string{emailModelTest, emailSecondModelTest, emailRoomTest} {
 					finds(name, coord.MailYes, "All is well.")
