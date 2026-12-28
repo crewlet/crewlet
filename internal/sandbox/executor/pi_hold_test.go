@@ -141,7 +141,11 @@ func newPiHoldEngine(t *testing.T, silent bool, choose func(sandbox.RunHold, coo
 		if err := json.Unmarshal(raw, &in); err != nil {
 			t.Errorf("a report reads %s: %v", raw, err)
 		}
-		report := sandbox.HoldReport{Work: in.Work, Said: in.Said, Tells: in.Tells, Working: in.Working, StepsLeft: -1}
+		report := sandbox.HoldReport{Work: in.Work, Said: in.Said, Tells: in.Tells, Working: in.Working, StepsLeft: -1,
+			TurnAges: map[string]time.Duration{}}
+		for id, ms := range turnAges(raw) {
+			report.TurnAges[id] = time.Duration(ms) * time.Millisecond
+		}
 		if in.StepsLeft != nil {
 			report.StepsLeft = *in.StepsLeft
 		}

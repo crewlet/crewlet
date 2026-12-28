@@ -901,6 +901,9 @@ func HoldHeard(t *testing.T, log string) (started map[string]any, lines []map[st
 	return holdHeard(t, log)
 }
 
+// TakeOpenings is [takeOpenings].
+func TakeOpenings(report map[string]any) map[string]any { return takeOpenings(report) }
+
 // HoldHome holds live at held in box as a run's launch does ([holdHomeShell]).
 func HoldHome(ctx context.Context, box sandbox.Sandbox, live, held string) error {
 	return execOK(ctx, box, holdHomeShell(live, held, PathsFor(box).Box), "holding "+live)

@@ -66,7 +66,7 @@ async function asks() {
   const settle = async () => {
     for (let i = 0; i < 50; i++) await new Promise((done) => immediate(done))
   }
-  mock.timers.enable({ apis: ["setTimeout", "setInterval"] })
+  mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: 1_000_000 })
   let helper
   childProcess.spawn = (_file, args) => {
     const child = new EventEmitter()

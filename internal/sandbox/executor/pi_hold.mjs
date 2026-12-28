@@ -5,7 +5,7 @@
 // `&` is a process and nothing else, so what runs is read off /proc.
 import { readFileSync, readdirSync } from "node:fs"
 
-import { commandName, holdThrough } from "./hold_client.mjs"
+import { commandName, dated, holdThrough } from "./hold_client.mjs"
 
 // lookMs is how often a held run looks at what runs: a job's end reaches the
 // agent within it. A look took 1 to 10 ms beside 126 processes (measured).
@@ -118,9 +118,14 @@ export function asking({ hold, jobs, stepsLeft, note, warn }) {
   let blind = false
   let put = null // the engine's note given to the agent, its turn not over
   let heard = 0
+  // opened is when the turn under way opened, undefined in the first, and
+  // startedIn that of the turn each job was first seen in: every rest looks, so a
+  // job new to one was started since the last.
+  let opened
+  const startedIn = new Map()
 
   const report = () => {
-    const work = left.map(({ id, name }) => ({ id, kind: "shell", name }))
+    const work = left.map(({ id, name }) => dated({ id, kind: "shell", name }, startedIn.get(id)))
     if (wake === null) return asked ? { work, said: heard, working: true } : null
     const steps = stepsLeft()
     return { work, said: heard, ...(steps === undefined ? {} : { steps_left: steps }) }
@@ -152,9 +157,11 @@ export function asking({ hold, jobs, stepsLeft, note, warn }) {
       end: stop,
     })
   }
-  const look = () => {
-    left = jobs() ?? []
+  const saw = (found) => {
+    left = found
+    for (const { id } of left) if (!startedIn.has(id)) startedIn.set(id, opened)
   }
+  const look = () => saw(jobs() ?? [])
 
   return {
     // rest comes with the turn a note of the engine's opened over.
@@ -168,7 +175,7 @@ export function asking({ hold, jobs, stepsLeft, note, warn }) {
         blind = true
         return null
       }
-      left = seen
+      saw(seen)
       if (left.length === 0 && !asked) return null
       asked = true
       let timer
@@ -195,6 +202,7 @@ export function asking({ hold, jobs, stepsLeft, note, warn }) {
       })
       clearInterval(timer)
       process.removeListener("SIGTERM", term)
+      if (woken !== null) opened = Date.now()
       if (woken?.said) put = { said: woken.said, given: false }
       client.changed()
       return woken

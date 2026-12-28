@@ -88,6 +88,8 @@ func TestAHermesRunReportsWhatItsPluginLists(t *testing.T) {
 		want  holdReport
 	}{
 		"at rest": {`{"held":true,"steps":3,"work":[{"id":"proc_1","command":"make watch"}]}`, 0, holdReport{Work: work, Said: 2}},
+		"dated": {`{"held":true,"steps":3,"work":[{"id":"proc_1","command":"make watch","turn_opened_ms":1700}]}`, 0,
+			holdReport{Work: []heldWork{{ID: "proc_1", Kind: "shell", Name: "make watch", TurnOpened: new(int64(1700))}}, Said: 2}},
 		"capped":  {`{"held":true,"steps":3,"work":[{"id":"proc_1","command":"make watch"}]}`, 5, holdReport{Work: work, Said: 2, StepsLeft: new(2)}},
 		"past it": {`{"held":true,"steps":7,"work":[]}`, 5, holdReport{Work: []heldWork{}, Said: 2, StepsLeft: new(0)}},
 		"in turn": {`{"running":true,"steps":3,"work":[{"id":"proc_1","command":"make watch"}],"ended":["proc_2"]}`, 5, holdReport{Work: work, Said: 2, Working: true}},

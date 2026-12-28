@@ -12,7 +12,7 @@
 import { execFileSync } from "node:child_process"
 import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 
-import { boundedName, commandName, holdThrough } from "./hold_client.mjs"
+import { boundedName, commandName, dated, holdThrough, turnOpenings } from "./hold_client.mjs"
 
 // lookMs is how often a run being held looks at what runs.
 const lookMs = 1_000
@@ -61,8 +61,9 @@ export function startOf(pid) {
 // jobsOf keeps what Copilot's task list says of each piece of work: whether it
 // runs, and whether its end was told. EACH HAS AN ID OF ITS OWN: Copilot uses a
 // shell's id again, so its start is in it, and a sub-agent given more work keeps
-// its id, so each round of work after the first is numbered.
-export function jobsOf(own) {
+// its id, so each round of work after the first is numbered. turnAt is when the
+// main agent's turn under way at an instant opened.
+export function jobsOf(own, turnAt = () => undefined) {
   const jobs = new Map()
   const kinds = { shell: "shell", agent: "subagent" }
   const nameOf = (t) => (t.type === "shell" ? commandName(t.command ?? "") : boundedName(t.description ?? "")) || t.type
@@ -81,9 +82,9 @@ export function jobsOf(own) {
         // Stopped by its agent or the run: nobody waits to be told.
         if (job !== undefined) ended(job, now, t.status === "cancelled")
       } else if (job === undefined) {
-        jobs.set(key, { key, task: t.id, kind: kinds[t.type] ?? "unknown", name: nameOf(t), round: 1, runs: true, told: false })
+        jobs.set(key, { key, task: t.id, kind: kinds[t.type] ?? "unknown", name: nameOf(t), round: 1, runs: true, told: false, opened: turnAt(Date.parse(t.startedAt)) })
       } else if (!job.runs) {
-        Object.assign(job, { round: job.round + 1, runs: true, told: false })
+        Object.assign(job, { round: job.round + 1, runs: true, told: false, opened: turnAt(now) })
       }
     }
     for (const job of jobs.values()) if (!seen.has(job.key)) ended(job, now, false)
@@ -101,7 +102,7 @@ export function jobsOf(own) {
     left: () =>
       [...jobs.values()]
         .filter((job) => job.runs || !job.told)
-        .map(({ key, kind, name, round }) => ({ id: round === 1 ? key : `${key}:${round}`, kind, name })),
+        .map(({ key, kind, name, round, opened }) => dated({ id: round === 1 ? key : `${key}:${round}`, kind, name }, opened)),
     // told is that an agent was told of the end of the task id, a shell's by its start too.
     told(id, startedAt) {
       for (const job of jobs.values()) {
@@ -138,7 +139,9 @@ export function holding({ hold, session, stepsLeft, warn, ending }) {
   // agent, by its clientTurnId, with how long the agent has rested since.
   const sent = new Map()
   const calls = new Map()
-  const jobs = jobsOf(() => task?.id)
+  const turns = turnOpenings()
+  let stopped = true // the next request opens a turn
+  const jobs = jobsOf(() => task?.id, turns.of)
 
   const settled = () => resting && sent.size === 0 && put === null
 
@@ -294,11 +297,14 @@ export function holding({ hold, session, stepsLeft, warn, ending }) {
     // stopping comes as the main agent stops, awaited by Copilot, so the run is
     // held before the agent is idle.
     async stopping() {
+      stopped = true
       if (over) return leave()
       if (!(await look()) || task !== null || jobs.left().length === 0) return
       await start()
     },
-    // idle comes as the main agent rests, and turn as it has a turn.
+    // idle comes as the main agent rests, and turn with each of its requests, at.
+    // THE FIRST AFTER A STOP OPENS A TURN: Copilot opens one of its own with no
+    // idle before it (measured on 1.0.129).
     idle() {
       resting = true
       restedAt = Date.now()
@@ -312,7 +318,9 @@ export function holding({ hold, session, stepsLeft, warn, ending }) {
       }
       client?.changed()
     },
-    turn() {
+    turn(at) {
+      if (stopped) turns.opened(Number.isFinite(at) ? at : Date.now())
+      stopped = false
       resting = false
       client?.changed()
     },
