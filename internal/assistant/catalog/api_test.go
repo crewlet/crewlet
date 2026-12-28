@@ -470,7 +470,7 @@ func TestAPostIsNamedForWhatItsRouteDeclares(t *testing.T) {
 		{Pattern: "POST /worklet/items", Action: authz.ActionWorkCreate,
 			Effect: authz.EffectCreates},
 		{Pattern: "POST /doclet/pages", Action: authz.ActionPageCreate},
-		{Pattern: "POST /worklet/retention/maintenance/retire", Action: authz.ActionFleetOperate,
+		{Pattern: "POST /worklet/retention/retire", Action: authz.ActionFleetOperate,
 			Effect: authz.EffectRewrites},
 	})
 	if err != nil {
@@ -527,10 +527,9 @@ func TestAPostIsNamedForWhatItsRouteDeclares(t *testing.T) {
 		t.Errorf("a check reads %q: %q with %+v (%v)", p.Title, p.Note.Text(), p.Changes, err)
 	}
 
-	// A NODE'S RETIREMENT reads as what it asserts, never as ending a
-	// window's maintenance.
-	p, err = preview("POST /worklet/retention/maintenance/retire", nil, nil)
-	if err != nil || p.Title != "Retire a node id from every capacity window" ||
+	// A NODE'S RETIREMENT reads as what it asserts.
+	p, err = preview("POST /worklet/retention/retire", nil, nil)
+	if err != nil || p.Title != "Retire a node id for good" ||
 		p.ApproveLabel != "Approve and retire" {
 		t.Errorf("a retirement reads %q / %q (%v)", p.Title, p.ApproveLabel, err)
 	}
