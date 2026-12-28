@@ -88,7 +88,7 @@ func scopesOf(t *testing.T, latest map[string]jetstream.KeyValueEntry) map[strin
 // A BUCKET'S PASS HANDS ON THE REVISION IT MUST REACH: over a copy that ends before it, as that of
 // a leader that was replaced does, the pass is lost.
 //
-// Mutation: leave the pass's UpTo or its Prove unset in passUnder, and it is red.
+// Mutation: leave the pass's UpTo or its Prove unset in passOf, and it is red.
 func TestAPassOfABucketIsLostBeforeTheRevisionItMustReach(t *testing.T) {
 	t.Parallel()
 	f := openFleetForTest(t, embeddedNATS(t), fmt.Sprintf("f%d", bucketSeq.Add(1)))
@@ -103,6 +103,23 @@ func TestAPassOfABucketIsLostBeforeTheRevisionItMustReach(t *testing.T) {
 	}
 	if _, err := bucket.passUnder(t.Context(), []string{jetstream.AllKeys}, false, jsapi.Index{Last: index.Last + 1}); !errors.Is(err, jsapi.ErrPassLost) {
 		t.Errorf("a pass over a copy that ends one before = %v, want it lost", err)
+	}
+}
+
+// A PASS ALWAYS KNOWS HOW FAR IT GOES, or a heartbeat between two deliveries ends it; and its copy
+// has to show that it goes there only while a member is away, or every listing of a few keys waits
+// for a heartbeat.
+//
+// Mutation: hand UpTo on only where the leader is not settled, or set Prove always, and it is red.
+func TestAPassOfABucketKnowsItsEndAndProvesItOnlyWhileAMemberIsAway(t *testing.T) {
+	t.Parallel()
+	bucket := openFleetForTest(t, embeddedNATS(t), fmt.Sprintf("f%d", bucketSeq.Add(1))).budgets.(settledBucket)
+	for _, settled := range []bool{true, false} {
+		pass := bucket.passOf([]string{jetstream.AllKeys}, false, jsapi.Index{Last: 7, Settled: settled})
+		if pass.UpTo != 7 || pass.Prove == settled {
+			t.Errorf("a pass whose leader heard from every member (%v) goes to %d and shows it: %v, want 7 and %v",
+				settled, pass.UpTo, pass.Prove, !settled)
+		}
 	}
 }
 
