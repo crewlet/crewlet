@@ -119,6 +119,7 @@
    wide enough to push the page. Those of somebody else stand behind a bar. */
 .mail-words {
   max-width: var(--size-measure);
+  overflow-wrap: anywhere;
   white-space: pre-wrap;
   unicode-bidi: plaintext;
 }

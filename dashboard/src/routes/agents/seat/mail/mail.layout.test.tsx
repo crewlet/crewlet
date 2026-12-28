@@ -98,6 +98,31 @@ test.each([390, 1280])("the widest email stays in its boxes at %i px", async (wi
   staysInside(tab);
 });
 
+// THE LINES OF A TEXT ARE ITS WRITER'S, and each runs the way its own letters do: a list that is one
+// line, or an answer in Hebrew that begins at the wrong end, is read as something else.
+// Mutations, each red: take `white-space`, or `unicode-bidi`, from the words.
+test("a text keeps its lines, and each of them its direction", async () => {
+  await page.viewport(1280, 900);
+  atNoon(NOON);
+  const lines = ["Hello Maya, where is the order that I paid on Monday?", "שלום"];
+  const said = whole(email(), { text: lines.join("\n") });
+  mountMaya(mailAnswers([email()], { email_message: said }).answers, { children: framed });
+  fireEvent.click(await screen.findByRole("button", { name: /Invoice 2231/ }));
+  const words = await screen.findByText(/Hello Maya/);
+  await drawn();
+  const [first, second] = lines.map((line) => {
+    const at = document.createRange();
+    const from = words.textContent!.indexOf(line);
+    at.setStart(words.firstChild!, from);
+    at.setEnd(words.firstChild!, from + line.length);
+    return at.getBoundingClientRect();
+  });
+  expect(second!.top).toBeGreaterThan(first!.top + first!.height / 2);
+  // The short one ends where the long one does, and begins there.
+  expect(first!.right - second!.right).toBeLessThan(first!.width / 4);
+  expect(second!.left).toBeGreaterThan(first!.left + first!.width / 2);
+});
+
 // Mutation: scroll to it once, and it stands half-way down the screen once its emails are there.
 test("on a phone a chosen conversation stands at the top, also once its emails have come", async () => {
   await page.viewport(390, 900);
