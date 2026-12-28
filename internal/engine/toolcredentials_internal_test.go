@@ -416,7 +416,7 @@ mcp_servers:
     tools: {default: allow}
     shared: false
     command: "/nonexistent/definitely-not-mcp-atlassian"
-    optional_keys: [JIRA_USERNAME, JIRA_API_TOKEN]
+    optional_keys: [JIRA_USERNAME, JIRA_API_TOKEN, CONFLUENCE_USERNAME, CONFLUENCE_API_TOKEN]
 `)
 	e := &Engine{}
 	seat := c.Org.AgentSeatByHandle("swe")
@@ -430,6 +430,9 @@ mcp_servers:
 	}
 
 	specs, held = seatSpecs(c, seat, nothing, nil)
+	for _, h := range held {
+		t.Errorf("held back by %v: a declared key nothing mints holds nothing back", h.err)
+	}
 	if len(specs) != 1 || len(held) != 0 {
 		t.Fatalf("specs %+v, held %+v: a declared key nothing mints holds nothing back", specs, held)
 	}
