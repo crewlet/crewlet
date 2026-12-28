@@ -384,7 +384,8 @@ type streamCopy struct {
 	// group is the stream's raft group: a stream made again under its name gets
 	// another, whose count says nothing about this one.
 	group string
-	// created is when the stream was made, by its server ([streamCopy.remade]).
+	// created is when the stream was made, by its server and not its creator's stamp: a stream restored
+	// in place of an old one keeps that, on new copies (ADR-0083, [streamCopy.remade]).
 	created time.Time
 	// members are the servers this copy's server counts in the group, itself
 	// among them.
@@ -1194,6 +1195,7 @@ func (r *record) mends(p pair, mailbox bool, now time.Time) bool {
 // alone gets a new name where one of two copies is refilled, as the stream has a single one for a moment. The time alone
 // changes at the member that took a restore in: it tells the snapshot's until its next start. Where that snapshot is of
 // the very stream it had, it tells no other one until then, and a copy noted as short counts as that until it is compared.
+// So created decides nothing alone, and is told to nobody outside this package (ADR-0083).
 func (c streamCopy) remade(group string, created time.Time) bool {
 	return c.group != group && !c.created.Equal(created)
 }
