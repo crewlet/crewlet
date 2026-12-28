@@ -30,6 +30,7 @@ import (
 var (
 	tom = booktest.Outsider("tom@customer.example", "Tom")
 	eve = booktest.Outsider("eve@stranger.example", "Your\nbank\x1b[2J")
+	tim = booktest.Outsider("tim@customer.example", "Tim")
 )
 
 // A LIST SAYS WHO WROTE, WHOM CREWLET TOOK THEM FOR, HOW FAR EACH EMAIL GOT AND WHY, and goes on where
@@ -342,6 +343,22 @@ func TestEmailEraseSaysWhatGoesAsksAndSaysWhatStays(t *testing.T) {
 	}
 	if out, err := n.run(t, "", "erase", "-address", "tom@customer.example"); err != nil || !strings.Contains(out, "nothing was erased") {
 		t.Errorf("an erase of nothing printed %q (%v)", out, err)
+	}
+
+	// One conversation, and one email that belongs to none.
+	order := n.shelf.Bring(booktest.Letter{From: tim, To: []string{"maya"}, Subject: "An order", Text: "Where is it?"})
+	n.shelf.Reply(order, "It left on Monday.")
+	spam := n.shelf.Bring(booktest.Letter{From: tim, To: []string{"maya"}, Subject: "Hello", Text: "Hello.", Word: email.WordSpam})
+	for _, tc := range []struct{ flag, id, goes string }{
+		{"-thread", order.Thread.String(), "This erases 2 emails of conversation "},
+		{"-id", spam.ID.String(), "This erases 1 email with the id "},
+	} {
+		if out, err := n.run(t, "", "erase", tc.flag, tc.id, "-yes"); err != nil || !strings.Contains(out, tc.goes+tc.id+", from ") {
+			t.Errorf("an erase by %s printed %q (%v)", tc.flag, out, err)
+		}
+	}
+	if n.left(t) != 1 {
+		t.Errorf("%d emails are left, want Eve's", n.left(t))
 	}
 
 	for _, args := range [][]string{{"-all"}, {"-waiting"}} {

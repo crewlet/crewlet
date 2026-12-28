@@ -316,7 +316,7 @@ The CLI and dashboard rely on it. A non-2xx answer with no code was written by s
 | `POST` | `/email/messages/search` | The same list, its parameters in the body, and one more: `address`, which no URL may hold |
 | `GET` | `/email/messages/{id}` | One email as plain text, read by whom its list is |
 | `GET` | `/email/messages/{id}/original` | The email as it came, or as it was to leave: a download, never a page |
-| `POST` | `/email/erase` | Erase emails for good: those of an address, those older than a date, and while email is off those that wait to go out, or all. `?dry_run=true` says which. **Takes `admin`** and a [recent proof](#some-gestures-ask-how-recently-you-proved-who-you-are) |
+| `POST` | `/email/erase` | Erase emails for good: those of an address, a conversation, one email, those older than a date, and while email is off those that wait to go out, or all. `?dry_run=true` says which. **Takes `admin`** and a [recent proof](#some-gestures-ask-how-recently-you-proved-who-you-are) |
 | `GET` | `/integrations` | Every inbound surface, how it is wired, whether a signing secret is present, and what has arrived through it (see [below](#get-integrations)) |
 | `GET` | `/link-hosts` | Where the company's own apps live in a browser: one `{kind, url}` per configured Jira and Confluence and per module that hosts the company's code, and on a code host its `owners`. **Everybody's**: no repository, project, team, credential or health, and each `url` is reduced to scheme, host, port and path. `owners` are the organizations or top-level groups the company works in (the first part of each organization, group or repository a module's settings name), lower case and sorted, never the repositories. The dashboard uses it for an app's mark beside a link, to link a bare `owner/repo#14`, and to read a bare `owner/repo` as a repository only under one of the owners. A Jira or Confluence on a cloud id with no `site_url` has no browser address and adds no row |
 | `GET` | `/advisor/access` | The change that grants an agent one access it asked for (`seat=` the agent's handle, `access=` the grant's key), built from the redacted company for that agent alone ([ADR-0118](../../adr/0118-an-agent-asks-for-access-as-one-grant-a-person-previews-and-sends.md)). **Takes `admin`**. Refused in its own words for a key the catalogue does not name, a grant the agent holds, or one it has nothing to add to |
@@ -10276,6 +10276,8 @@ All four are `email.read`: a person's or a machine token's, an administrator's f
 | Body | Erases |
 |---|---|
 | `{"address": "tom@customer.example"}` | every email to and from that very address. One with a plus tag (`tom+news@…`) is another address |
+| `{"thread": "019b5f7e-…"}` | every email of one conversation, by the `thread` of a list |
+| `{"id": "019b5f7e-…"}` | one email, by its `id`. What was refused belongs to no conversation |
 | `{"older_than": "2026-01-31T00:00:00Z"}` | every email from before that time, but for those that somebody still waits for: in the state `accepted`, `handed`, `checking`, `rewrite` or `waiting` |
 | `{"waiting": true}` | what is written and waits to go out, while email is off: in the state `checking`, `rewrite` or `waiting` |
 | `{"all": true}` | everything, while email is off |

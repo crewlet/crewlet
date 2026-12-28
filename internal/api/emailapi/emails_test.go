@@ -168,6 +168,53 @@ func TestAnErasedAddressIsNowhere(t *testing.T) {
 	}
 }
 
+// ONE CONVERSATION IS ERASED WITH EVERY EMAIL OF IT, the answer that waits to go out included, and
+// one email by its id: what a rule or the checks refused belongs to no conversation. What else the
+// same address wrote stays.
+//
+// Mutation: erase the emails of the conversation's address, or that one email of it alone.
+func TestAnErasedConversationLeavesTheOthers(t *testing.T) {
+	t.Parallel()
+	shelf, audit := booktest.NewShelf(t), &audits{}
+	first := shelf.Bring(letter(tom, "maya"))
+	shelf.Reply(first, "It left on Monday.")
+	shelf.Pass(time.Hour)
+	other := letter(tom, "maya")
+	other.Subject = "Another order"
+	second := shelf.Bring(other)
+	other.Word = email.WordSpam
+	other.Subject = "Cheap orders"
+	refused := shelf.Bring(other)
+	if first.Thread == second.Thread || refused.Thread != uuid.Nil {
+		t.Fatalf("the premise: two conversations and a refused email in none, got %s, %s and %s", first.Thread, second.Thread, refused.Thread)
+	}
+	h := mails(t, shelf, on, audit)
+	for i, tc := range []struct {
+		body, verb string
+		takes      int
+		left       []uuid.UUID
+	}{
+		{`{"thread": "` + first.Thread.String() + `"}`, emailapi.AuditEraseThread, 2, []uuid.UUID{refused.ID, second.ID}},
+		{`{"id": "` + refused.ID.String() + `"}`, emailapi.AuditEraseOne, 1, []uuid.UUID{second.ID}},
+	} {
+		if look := erase(t, h, "?dry_run=true", tc.body); look.status != http.StatusOK || look.body["emails"] != float64(tc.takes) {
+			t.Errorf("a look at %s answers %+v, want %d emails", tc.body, look, tc.takes)
+		}
+		if got := erase(t, h, "?confirm="+strconv.Itoa(tc.takes), tc.body); got.status != http.StatusOK || got.body["erased"] != float64(tc.takes) {
+			t.Errorf("the erase of %s is answered %+v", tc.body, got)
+		}
+		ids := left(t, shelf)
+		slices.SortFunc(ids, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
+		slices.SortFunc(tc.left, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
+		if !slices.Equal(ids, tc.left) {
+			t.Errorf("after the erase of %s %v are left, want %v", tc.body, ids, tc.left)
+		}
+		if acts := audit.last(t, i+1); acts.Tool != tc.verb || acts.Count != tc.takes {
+			t.Errorf("the erase of %s is audited as %+v", tc.body, acts)
+		}
+	}
+}
+
 // stands is every email there is, and how far each of them got.
 func stands(t *testing.T, shelf *booktest.Shelf) map[uuid.UUID]email.State {
 	t.Helper()
@@ -331,9 +378,10 @@ func TestAnEraseTakesWhatItCounted(t *testing.T) {
 
 // AN ERASE NAMES ONE THING. One that names nothing would take everything, and two together what
 // nobody meant. A name nobody knows is refused: passed over, a wrong word for the address would
-// leave the date beside it, and every email that is older would go.
+// leave the date beside it, and every email that is older would go. And an id of nothing but zeros is
+// one that a script forgot to fill in, which a book would take for no id at all.
 //
-// Mutation: take the first thing of a body and leave the rest.
+// Mutation: take the first thing of a body and leave the rest, or an id of zeros.
 func TestAnEraseNamesOneThing(t *testing.T) {
 	t.Parallel()
 	shelf := booktest.NewShelf(t)
@@ -347,6 +395,7 @@ func TestAnEraseNamesOneThing(t *testing.T) {
 		`{"address": "tom@customer.example", "all": true}`, `{"address": "tom@customer.example", ` + older + `}`,
 		`{"mail": "tom@customer.example", ` + older + `}`, `{"older_than": "yesterday"}`, `{"older_than": ""}`, `{"waiting": true, "all": true}`,
 		`{"older_than": "0001-01-01T00:00:00Z"}`, `{"older_than": "0001-01-01T00:00:00+01:00"}`,
+		`{"thread": "` + uuid.Nil.String() + `"}`, `{"id": "` + uuid.Nil.String() + `"}`, `{"thread": ""}`, `{"id": "tom@customer.example"}`,
 		`{"all": false}`, `{"all": "yes"}`, `{"all": true} {"all": true}`, `["all"]`} {
 		for _, query := range []string{"?confirm=1", "?dry_run=true"} {
 			got := erase(t, h, query, body)

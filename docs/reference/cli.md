@@ -56,7 +56,7 @@ subcommand below is served by it.
 | `crewlet email resume [config] [-yes]` | Show that stop, ask, and lift it, which turns nothing on |
 | `crewlet email list [config] [-agent HANDLE] [-address A] [-ref REF] [-largest]` | What your agents got and sent by email, whom Crewlet took each writer for, and why an email is where it is |
 | `crewlet email show ID [config] [-original FILE]` | One email as plain text, or the email as it came in a new file |
-| `crewlet email erase [config] (-address A \| -older-than DAY \| -waiting \| -all) [-yes]` | Say which emails go, ask, and erase them for good |
+| `crewlet email erase [config] (-address A \| -thread ID \| -id ID \| -older-than DAY \| -waiting \| -all) [-yes]` | Say which emails go, ask, and erase them for good |
 | `crewlet email eval -paid` | Ask the company's two checking models about invented emails, with email on or off: which good ones would be held up, which bad ones would get through, and what that cost |
 | `crewlet doctor [config] [-json] [-words]` | The [Advisor](../guides/advisor.md)'s open findings from a running node: per class its severity, who acts, class, every subject as a kind and ordinal (`seat#1`), and evidence as counts. Subjects' handles and each finding's title and reason (the company's own names) only with `-words`. **Exits 2** while a finding blocks the company, 1 when it could not ask, the latest run could not read a source, or the Advisor has not run. Token takes `admin` |
 | `crewlet seats pause <handle> [-stop] [-reason TEXT] [-op-id ID]` | Pause an agent seat: no new turn, mail waits in order, scheduled runs skipped. `-stop` also ends running work (the turn at its next round, its executor in its box at once). Taken by the seat's holder, whoever leads it, or an administrator; recorded under the caller's name, kind and credential |
@@ -2218,7 +2218,8 @@ crewlet email resume [-yes] [<config.yaml>] [-api URL]
 crewlet email list   [-agent HANDLE] [-address ADDRESS] [-state STATE,...] [-ref REF] [-thread ID] [-older-than DAY]
                      [-largest] [-limit N] [-before PLACE] [-json] [<config.yaml>] [-api URL]
 crewlet email show   ID [-original FILE] [-json] [<config.yaml>] [-api URL]
-crewlet email erase  (-address ADDRESS | -older-than DAY | -waiting | -all) [-yes] [<config.yaml>] [-api URL]
+crewlet email erase  (-address ADDRESS | -thread ID | -id ID | -older-than DAY | -waiting | -all) [-yes]
+                     [<config.yaml>] [-api URL]
 crewlet email eval -paid [-company PATH] [-config PATH] [-api URL]
 ```
 
@@ -2244,7 +2245,7 @@ An `on`, `off`, `stop` or `resume` the node gave no answer to may have been done
 
 **`show`** takes an id that `list` printed, and prints that email as plain text, each line of it behind a bar, so that none can pass for a line of the command's own. Of a refused email there is only what `list` says. **`-original FILE`** writes the email as it came, or as it was to leave, to a new file instead, which only you can read, and prints nothing of it. One that breaks off leaves no file. Open it only with a program that a stranger's file can't harm.
 
-**`erase`** takes one thing: `-address` every email to and from an address, `-older-than` every email from before a day, but for those that somebody still waits for, and while email is off `-waiting` what is written and waits to go out, or `-all`. It prints how many emails that is, whose, and from when to when, asks, and erases them for good. After that it prints [what an erase doesn't reach](../concepts/email.md#erasing). `-yes` leaves out the question. Where an email came in between, nothing is erased and you run it again. After an erase the node gave no answer to, run it again too: it says what is left.
+**`erase`** takes one thing: `-address` every email to and from an address, `-thread` every email of one conversation, `-id` one email, `-older-than` every email from before a day, but for those that somebody still waits for, and while email is off `-waiting` what is written and waits to go out, or `-all`. It prints how many emails that is, whose, and from when to when, asks, and erases them for good. After that it prints [what an erase doesn't reach](../concepts/email.md#erasing). `-yes` leaves out the question. Where an email came in between, nothing is erased and you run it again. After an erase the node gave no answer to, run it again too: it says what is left.
 
 **`eval`** shows the two models of `email.checks` in the company file at `-company` (default `./company.yaml`) some 90 invented emails, each with the word it should get, and prints the mistakes, those that hold a good email up apart from those that let a bad one through. It asks them as a check does, with the engine's own questions and no tool, [in the time a check has](../concepts/email.md#without-a-word), and as many at once as their entries let run. Email may be off, and the file need not be the settings the company runs, so another pair can be tried before it is chosen. Each member of a [fleet](../concepts/llm-fleets.md) has its turn at all of them.
 

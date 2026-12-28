@@ -394,10 +394,12 @@ func (c *nodeClient) saveOriginal(ctx context.Context, path, file string) (err e
 const eraseWait = time.Minute
 
 func emailErase(environ config.Source, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
-	var address, older *string
+	var address, thread, one, older *string
 	var waiting, all, yes *bool
 	client, err := nodeClientFor(environ, args, "email erase", stderr, func(fs *flag.FlagSet) {
 		address = fs.String("address", "", "erase every email to and from this address")
+		thread = fs.String("thread", "", "erase every email of one conversation, by its id")
+		one = fs.String("id", "", "erase one email, by its id")
 		older = fs.String("older-than", "", "erase every email from before this day or time, but for those that somebody still waits for")
 		waiting = fs.Bool("waiting", false, "erase what waits to go out, while email is off")
 		all = fs.Bool("all", false, "erase every email, while email is off")
@@ -415,6 +417,8 @@ func emailErase(environ config.Source, args []string, stdin io.Reader, stdout, s
 		}
 	}
 	name(*address != "", "address", *address, " to and from "+printed(*address))
+	name(*thread != "", "thread", *thread, " of conversation "+printed(*thread))
+	name(*one != "", "id", *one, " with the id "+printed(*one))
 	if *older != "" {
 		than, err := emailDate(strings.TrimSpace(*older))
 		if err != nil {
@@ -426,7 +430,8 @@ func emailErase(environ config.Source, args []string, stdin io.Reader, stdout, s
 	name(*waiting, "waiting", true, " that still wait to go out")
 	name(*all, "all", true, ", which are all there are")
 	if named != 1 {
-		return errors.New("say what to erase, one thing at a time: -address ADDRESS, -older-than DAY, or while email is off -waiting or -all")
+		return errors.New("say what to erase, one thing at a time: -address ADDRESS, -thread ID, -id ID, -older-than DAY, " +
+			"or while email is off -waiting or -all")
 	}
 	ctx, erased, uncounted := context.Background(), 0, 0
 	var stays []string

@@ -121,6 +121,8 @@ const (
 const (
 	AuditErase        = "email.erase"
 	AuditEraseAddress = AuditErase + ".address"
+	AuditEraseThread  = AuditErase + ".thread"
+	AuditEraseOne     = AuditErase + ".id"
 	AuditEraseOlder   = AuditErase + ".older_than"
 	AuditEraseWaiting = AuditErase + ".waiting"
 	AuditEraseAll     = AuditErase + ".all"

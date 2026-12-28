@@ -453,6 +453,7 @@ An administrator erases emails for good with [`crewlet email erase`](../referenc
 | What | When |
 |---|---|
 | every email to and from one address | at any time |
+| one conversation with every email of it, or one email by its id | at any time |
 | every email older than a date, but for those that somebody still waits for | at any time |
 | what waits to go out | while email is off |
 | everything | while email is off |
