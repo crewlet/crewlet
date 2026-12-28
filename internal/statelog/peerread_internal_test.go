@@ -188,6 +188,45 @@ func TestAnEmptyLogIsServedOnlyWhereNobodyHoldsAnyOfIt(t *testing.T) {
 	}
 }
 
+// WHO WOULD SERVE A LOG THAT NEVER HELD A RECORD, but is stopped, is started first, by the same rule. On a log with records
+// one that holds none of them isn't named: it comes back to whatever the log is then.
+//
+// Mutations: name nobody at 0; name one at 0 on any log; name one while somebody's rows hold records of it.
+func TestAStoppedNodeIsStartedFirstOnAnEmptyLogToo(t *testing.T) {
+	t.Parallel()
+	own := HeldRecord{StreamCreatedAt: atHour(0), Seq: 1, StoredAt: atHour(1)}
+	rows := PeerStanding{GivenUp: GivenUp{Node: "node-c", Seq: 3, StoredAt: atHour(3)}, Created: atHour(0), Runs: true, AsksNothing: true}
+	for name, c := range map[string]struct {
+		peer   PeerStanding
+		beside []PeerStanding
+		last   uint64
+		named  bool
+	}{
+		"its row names no log":     {peer: PeerStanding{}, named: true},
+		"its row names this one":   {peer: PeerStanding{Live: true}, named: true},
+		"it runs":                  {peer: PeerStanding{Runs: true}},
+		"it had read something":    {peer: PeerStanding{Stood: coord.StoodIn{StreamCreatedAt: atHour(0), Seq: 1, StoredAt: atHour(1)}}},
+		"it says the log diverged": {peer: PeerStanding{Live: true, Diverged: true}},
+		"a third one has rows":     {beside: []PeerStanding{rows}},
+		"the log holds a record":   {peer: PeerStanding{Live: true}, last: 1},
+	} {
+		c.peer.Node, c.peer.Created = "node-b", atHour(0)
+		in := ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: atHour(0), FirstSeq: 1,
+			LastSeq: c.last, RegisterReadable: true, ReadBefore: &own}
+		if err := in.Weigh(t.Context(), stoodLog{1: atHour(5)}, append([]PeerStanding{c.peer}, c.beside...), nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		_, err := PermitReanchor(in, ReanchorGuard{Confirm: ConfirmationOf(in.StreamCreatedAt), Discard: true})
+		said, _ := Tell(err)
+		if named := errors.Is(err, ErrReanchorRefused) && strings.Contains(said, `"node-b" isn't running`); named != c.named {
+			t.Errorf("%s: the answer says %q (%v), want the stopped node named: %v", name, said, err, c.named)
+		}
+		if _, err := PermitReanchor(in, ReanchorGuard{Confirm: ConfirmationOf(in.StreamCreatedAt), Discard: true, Force: true}); err != nil {
+			t.Errorf("%s: with the force flag = %v, want it to go on", name, err)
+		}
+	}
+}
+
 // ONE FROM BEFORE THE RESTORE ISN'T STARTED ON ITS OLD ROWS, on which it refuses the log and stops the writes of whoever
 // serves it: they are moved aside first, or it is evicted. The force flag goes past it.
 //

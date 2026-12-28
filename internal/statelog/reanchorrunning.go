@@ -94,15 +94,11 @@ func ServedBy(ctx context.Context, log LogReader, ends LogEnds, at Position, pee
 	return serving(peers, ends, at), nil
 }
 
-// serving is [ServedBy] of peers that were read.
-//
-// A LOG THAT NEVER HELD A RECORD has none to tell a node's rows by. Whoever holds nothing of it either serves it, but
-// ONLY WHERE NOBODY HOLDS ANY: rows that are left somewhere may be all there is of a log that was built anew.
+// serving is [ServedBy] of peers that were read. On a log nobody holds any of ([unheld]), whoever read nothing serves it.
 func serving(peers []PeerStanding, ends LogEnds, at Position) (nodes []string) {
-	empty := ends.Last == 0 && at.Seq == 0 && at.Generation == 0 &&
-		!slices.ContainsFunc(peers, func(p PeerStanding) bool { return p.Seq > 0 || p.Generation > 0 })
+	none := unheld(peers, ends, at)
 	for _, peer := range peers {
-		if peer.servesAt(at.Generation) || empty && peer.Runs && peer.AsksNothing && !peer.Diverged && peer.Stood.Seq == 0 {
+		if peer.servesAt(at.Generation) || none && peer.Runs && peer.AsksNothing && peer.readNothing() {
 			nodes = append(nodes, peer.Node)
 		}
 	}
@@ -110,10 +106,25 @@ func serving(peers []PeerStanding, ends LogEnds, at Position) (nodes []string) {
 	return nodes
 }
 
+// unheld is whether the log that ends at ends never held a record, and neither rows at at nor those of any of peers hold
+// one. Such a log has no record to tell a node's rows by. ONLY WHERE NOBODY HOLDS ANY: rows that are left somewhere may be
+// all there is of a log that was built anew.
+func unheld(peers []PeerStanding, ends LogEnds, at Position) bool {
+	return ends.Last == 0 && at.Seq == 0 && at.Generation == 0 &&
+		!slices.ContainsFunc(peers, func(p PeerStanding) bool { return p.Seq > 0 || p.Generation > 0 })
+}
+
+// readNothing is whether p's row says neither that its node had read any of the log nor that the log diverged.
+func (p PeerStanding) readNothing() bool { return p.Stood.Seq == 0 && !p.Diverged }
+
 // servedBy is [ServedBy] of these facts, once they are weighed.
 func (in ReanchorInputs) servedBy() []string {
-	return serving(in.Peers, LogEnds{First: in.FirstSeq, Last: in.LastSeq}, Position{Generation: in.Generation, Seq: in.Position})
+	return serving(in.Peers, in.ends(), in.at())
 }
+
+// ends is where the log begins and ends, and at how far these rows have read it.
+func (in ReanchorInputs) ends() LogEnds { return LogEnds{First: in.FirstSeq, Last: in.LastSeq} }
+func (in ReanchorInputs) at() Position  { return Position{Generation: in.Generation, Seq: in.Position} }
 
 // away is, where a reanchor from these facts would open a generation over what this node had read, who counts there and
 // isn't running: EACH MAY SERVE THE LOG AS IT IS, and would come back to a log it has to take this node's rows for. Not
@@ -121,14 +132,16 @@ func (in ReanchorInputs) servedBy() []string {
 // those whose rows are from before a restore by the register: STARTED ON THEM, one stops the writes of whoever serves.
 func (in ReanchorInputs) away() (nodes, parted []string) {
 	which, _, err := in.Case()
-	unread := which == ReanchorRecreated && in.KeyedTo.IsZero() && in.lostRead() // its rows hold nothing of the log YET
-	if err != nil || which != ReanchorLost && !unread || in.OwnOpened > in.Generation {
+	asks := which == ReanchorLost || which == ReanchorRecreated && in.asksRowless()
+	if err != nil || !asks || in.OwnOpened > in.Generation {
 		return nil, nil
 	}
+	none := unheld(in.Peers, in.ends(), in.at())
 	for _, peer := range in.Peers {
 		lost := slices.ContainsFunc(in.PeersRead, func(p PeerRead) bool { return p.Node == peer.Node })
+		reads := peer.Live && peer.Seq > 0 && peer.Generation == in.Generation || none && peer.readNothing()
 		switch {
-		case !peer.Live || peer.Runs || lost || peer.Seq == 0 || peer.Generation != in.Generation:
+		case peer.Runs || lost || !reads:
 		case peer.parted || peer.Diverged:
 			parted = append(parted, peer.Node)
 		default:

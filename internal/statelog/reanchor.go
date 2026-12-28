@@ -1132,8 +1132,7 @@ func (in ReanchorInputs) Case() (ReanchorCase, uint64, error) {
 	if in.Followed != nil {
 		return ReanchorReplaced, in.Followed.Cursor, nil
 	}
-	if in.KeyedTo.IsZero() && in.lostRead() && in.OwnOpened <= in.Generation && len(in.ReanchoredPeers) == 0 && len(in.servedBy()) > 0 {
-		// ROWS THAT HOLD NOTHING YET, as right after they were moved aside: they come with the log or a snapshot.
+	if in.asksRowless() && in.OwnOpened <= in.Generation && len(in.ReanchoredPeers) == 0 && len(in.servedBy()) > 0 {
 		return ReanchorServed, in.Position, nil
 	}
 	if IdentityOf(in.KeyedTo, in.StreamCreatedAt, !in.KeyedTo.IsZero()) != StreamSame {

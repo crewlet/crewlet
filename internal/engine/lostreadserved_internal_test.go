@@ -595,10 +595,10 @@ func TestAnEvictionGivesUpOnlyWhatWasReadBeforeIt(t *testing.T) {
 // A HEALTHY NODE THAT IS ONLY STOPPED IS STARTED FIRST: opened past it, a new generation would keep it from its own log
 // once it is back. The verb names it, and beside it once it runs opens nothing.
 //
-// Mutations: open the generation where nobody runs who serves the log, or while this node's rows hold nothing of it yet.
+// Mutations: open the generation where nobody runs who serves the log, while this node's rows hold nothing of it yet, or on
+// a log that never held a record.
 func TestAHealthyNodeThatIsStoppedIsStartedFirst(t *testing.T) {
 	t.Parallel()
-	stream := worklet.Domain{}.Stream().Name
 	n := readsPastACopy(t)
 	other := n.aged.Node.ID
 	n.brokerBack(t)
@@ -614,14 +614,12 @@ func TestAHealthyNodeThatIsStoppedIsStartedFirst(t *testing.T) {
 	quietRetention(t, b)
 	tracker := b.core.Load().log.Domain(worklet.Domain{}.Name())
 	waitApplied(t, tracker)
-	goesOn := func() {}
-	for _, which := range []statelog.ReanchorCase{statelog.ReanchorLost, statelog.ReanchorRecreated} {
-		if which == statelog.ReanchorRecreated {
-			goesOn = beforeItsFirstRecord(t, b, tracker)
-		}
-		ends, err := tracker.log.Stats(t.Context())
-		if err != nil {
-			t.Fatal(err)
+	named := func(running *runningLog, which statelog.ReanchorCase, holds bool) {
+		t.Helper()
+		stream := running.spec.Name
+		ends, err := running.log.Stats(t.Context())
+		if err != nil || (ends.LastSeq > 0) != holds {
+			t.Fatalf("%s ends at %d (%v), want records on it: %v", stream, ends.LastSeq, err, holds)
 		}
 		view, err := b.ReanchorStatus(t.Context(), stream)
 		if err != nil || view.Case != which || !strings.Contains(view.ReadElsewhere, other) {
@@ -632,11 +630,15 @@ func TestAHealthyNodeThatIsStoppedIsStartedFirst(t *testing.T) {
 		if said, _ := statelog.Tell(err); !errors.Is(err, statelog.ErrReanchorRefused) || !strings.Contains(said, other+"\" isn't running") {
 			t.Fatalf("with the flag it says %q (%v) in case %s, want %s started first", said, err, which, other)
 		}
-		if now, err := tracker.log.Stats(t.Context()); err != nil || now.LastSeq != ends.LastSeq {
-			t.Fatalf("a refused answer left the log ending at %d (%v), and before it at %d", now.LastSeq, err, ends.LastSeq)
+		if now, err := running.log.Stats(t.Context()); err != nil || now.LastSeq != ends.LastSeq {
+			t.Fatalf("a refused answer left %s ending at %d (%v), and before it at %d", stream, now.LastSeq, err, ends.LastSeq)
 		}
 	}
+	named(tracker, statelog.ReanchorLost, true)
+	goesOn := beforeItsFirstRecord(t, b, tracker)
+	named(tracker, statelog.ReanchorRecreated, true)
 	goesOn()
+	named(b.core.Load().log.Domain(iamdomain.Domain{}.Name()), statelog.ReanchorRecreated, false)
 
 	a, _ = bootPresent(t, &n.aged, n.cfg)
 	quietRetention(t, a)

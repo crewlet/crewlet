@@ -130,6 +130,10 @@ func (in ReanchorInputs) goesPast(created time.Time, gen uint32) bool {
 // lostRead is whether this node had read more than its rows and the log hold, or may have.
 func (in ReanchorInputs) lostRead() bool { return in.ReadBefore != nil || in.ReadUnread != "" }
 
+// asksRowless is whether this node asks that while its rows hold nothing of the log YET, as right after they were moved
+// aside: they come with the log or a snapshot. [ReanchorInputs.Case] goes by it, so it asks no case.
+func (in ReanchorInputs) asksRowless() bool { return in.KeyedTo.IsZero() && in.lostRead() }
+
 // losing is refusal, which may be nil, and what this node had read before its database was replaced
 // ([ReadBefore]): ONE FLAG ACCEPTS BOTH, so one refusal says both.
 func (in ReanchorInputs) losing(refusal error) error {
