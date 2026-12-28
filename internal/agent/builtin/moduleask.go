@@ -129,6 +129,9 @@ func (t *ModuleTool) unplanned(ctx context.Context, turn *turnctx.Turn, err erro
 	if more, ok := errors.AsType[*ask.Above](err); ok {
 		return t.above(ctx, more)
 	}
+	if no, ok := errors.AsType[*plan.Capped](err); ok {
+		return refusedBy(tools.RefusalForbidden, err, t.Name()+" didn't run: "+no.Said+"."+t.integrationSays(turn, no.State)+" Nothing was sent.")
+	}
 	if no, ok := errors.AsType[*ask.Refused](err); ok {
 		return t.declined(turn, no)
 	}
@@ -203,7 +206,7 @@ func (t *ModuleTool) allowed(ctx context.Context, turn *turnctx.Turn, args map[s
 // such call waits for, on every node: so none is made on what another one changed a
 // moment ago. What the file writes down reads nothing, and needs no lease.
 func (t *ModuleTool) apply(ctx context.Context, c planned, p *plan.Plan) tools.Result {
-	if !growth.BindingHolds(c.binding, p.Binding()) {
+	if !p.Holds(c.binding) {
 		return t.moved(ctx, c, p)
 	}
 	within := ctx
@@ -220,7 +223,7 @@ func (t *ModuleTool) apply(ctx context.Context, c planned, p *plan.Plan) tools.R
 		if p, err = t.plan(within, c.turn.Handle(), c.args); err != nil {
 			return t.stopped(ctx, c, p, err)
 		}
-		if !growth.BindingHolds(c.binding, p.Binding()) {
+		if !p.Holds(c.binding) {
 			return t.moved(ctx, c, p)
 		}
 	}
@@ -247,7 +250,7 @@ func (t *ModuleTool) failed(ctx context.Context, c planned, r growth.Record, don
 
 // stopped is a call that can't be planned any more. One that is refused by now, by the
 // program or because it comes to more than the tool asks for, is something that changed
-// since.
+// since. One past the company's caps failed at those.
 func (t *ModuleTool) stopped(ctx context.Context, c planned, p *plan.Plan, err error) tools.Result {
 	r := c.record(p)
 	if _, no := errors.AsType[*ask.Refused](err); no {

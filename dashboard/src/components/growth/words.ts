@@ -5,6 +5,8 @@
  * screen's module, and the integrations catalogue names each product here.
  */
 
+import type { VendorTextPart } from "~/contract/vendortext.ts";
+
 /** Each growth product's name, which its catalogue tile shows too. */
 const NAMES: Readonly<Record<string, string>> = {
   app_store_connect: "App Store Connect",
@@ -66,12 +68,29 @@ const OVERDELIVERY: Readonly<Record<string, string>> = {
   apple_ads: "Apple bills by the UTC day.",
 };
 
-/** The caps' sentence for one product: what they limit, and what its vendor may still spend. */
-export function spendCapsNote(kind: string): string {
-  const vendor = OVERDELIVERY[kind];
-  return vendor
-    ? `Caps limit the budgets agents may set. ${vendor}`
-    : "Caps limit the budgets agents may set.";
+/** What a product's vendor may still spend, empty for one not named here. */
+export function overdelivery(kind: string): string {
+  return OVERDELIVERY[kind] ?? "";
+}
+
+/** The caps' sentence: what they limit, and what the vendor may still spend. */
+export function spendCapsNote(vendor: string): string {
+  return `Caps limit the budgets agents may set. ${vendor}`.trim();
+}
+
+/** The words an app's caps are drawn in. */
+export interface CapWords {
+  /** The app's name. */
+  product: string;
+  /** What the vendor may still spend past a cap, empty for nothing to know. */
+  note: string;
+  /** What the vendor calls an account, where a person finds one, and one nobody has. */
+  account: { label: string; hint?: VendorTextPart[]; example?: string };
+}
+
+/** A growth product's. */
+export function capWords(kind: string, product: string): CapWords {
+  return { product, note: overdelivery(kind), account: { label: "Account ID" } };
 }
 
 /** The products whose agents may ask to spend, each held to its own caps. */

@@ -174,6 +174,8 @@ type Answer struct {
 	// company's own.
 	Agent string `json:"agent"`
 
+	// Setting is the setting it answers, and empty for the connection's spending caps, which
+	// stand under its `spend`.
 	Setting string `json:"setting"`
 	Label   string `json:"label"`
 }

@@ -127,7 +127,7 @@ func TestAModulesCallIsHeldForAnAdministrator(t *testing.T) {
 	if h.Server != "desk_eu" || h.Raw != "refund" || h.Tool != "desk_eu_refund" || !h.Fixed || h.Digest != tool.Digest() {
 		t.Errorf("the held call is %+v", h)
 	}
-	if h.Approvers != sandbox.HeldApproversAdmin || h.Act != string(delegated.KindSpend) || h.LapsesAt.IsZero() ||
+	if h.Approvers != sandbox.HeldApproversAdmin || h.Act != string(delegated.KindAccountAdmin) || h.LapsesAt.IsZero() ||
 		len(h.Binding) != 64 || h.Subject == "" || h.Delegation != nil {
 		t.Errorf("it is put to %q as %q, until %v, bound to %q", h.Approvers, h.Act, h.LapsesAt, h.Binding)
 	}
@@ -143,7 +143,7 @@ func TestAModulesCallIsHeldForAnAdministrator(t *testing.T) {
 		t.Fatalf("%d requests were sent, and the log has %v", o.sent, log.steps)
 	}
 	if r := log.records[0]; r.HeldCall != h.ID || r.Turn == "" || r.Handle != "agent-cto" || r.Product != "desk_eu" ||
-		r.Connection != "desk_eu" || r.Tool != "desk_eu_refund" || r.Class != growth.ClassSpend || r.Signer != growth.SignerOwn {
+		r.Connection != "desk_eu" || r.Tool != "desk_eu_refund" || r.Class != growth.ClassAdmin || r.Signer != growth.SignerOwn {
 		t.Errorf("the ask is recorded as %+v", r)
 	}
 }
@@ -481,7 +481,7 @@ func TestAPlannedCallIsHeldForWhatItIs(t *testing.T) {
 // one request of its own. Nobody is asked, and nothing is recorded.
 func TestACallAboveItsToolIsSentToTheOneForIt(t *testing.T) {
 	t.Parallel()
-	desk, err := module.Parse([]byte(moduletest.Moves() + `  announce:
+	desk, err := module.Parse([]byte(strings.Replace(moduletest.Moves(), "\nhosts:", "\nspend: {account: {label: Ad account}}\nhosts:", 1) + `  announce:
     about: Tell every customer.
     by: program
     asks: {for: public}

@@ -203,6 +203,7 @@ func (r *reader) settle(d *Definition) {
 	r.settleOutgoing(d, perAgent)
 	r.settleServed(values)
 	r.settleTools(d)
+	r.settleSpend(d)
 	r.settleProbes(d, values)
 	r.settlePages(d, values)
 	r.settleJobs(d)

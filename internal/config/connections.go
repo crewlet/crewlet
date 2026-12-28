@@ -27,6 +27,7 @@ import (
 type Connection struct {
 	Module    string         `yaml:"module,omitempty" json:"module,omitempty" js:"maxlen=40" desc:"The installed module this connects, by its name under modules. Absent: the one of the connection's own name. A second account at the same app is a second connection with a name of its own."`
 	Approvers []string       `yaml:"approvers,omitempty" json:"approvers,omitempty" desc:"Optional. Handles of human seats asked first about a call of a tool that asks an administrator, where the module has any. Only an administrator may allow or deny one."`
+	Spend     *GrowthSpend   `yaml:"spend,omitempty" json:"spend,omitempty" desc:"Optional. The spending caps of each account agents may ask to spend on, in its currency, where the module has a tool that spends. An account without both caps refuses every spend call; reading and pausing go on."`
 	Settings  map[string]any `yaml:"settings,omitempty" json:"settings,omitempty" secret:"true" desc:"The answers to the module's form, each under its setting's name. A secret is written as a ${NAME} the engine keeps the value under."`
 }
 
@@ -212,8 +213,29 @@ func (c *Company) validateConnections(o *org.Organization) error {
 			p.add(f.path, ErrConflict, "%s gives an agent nothing to use, so none is turned on there", f.module.Title)
 		}
 		f.judgeAccess(&p)
+		if f.agent == "" {
+			f.judgeSpend(&p, c.Integrations.Connections[f.connection].Spend)
+		}
 	}
 	return p.err()
+}
+
+// judgeSpend holds what a connection's spending is limited to, to accounts of its module's.
+// The amounts are held to every product's rules ([Company.validateGrowth]).
+func (f form) judgeSpend(p *problems, limits *GrowthSpend) {
+	here, spend := at(f.path, "spend"), f.module.Spend
+	if limits == nil {
+		return
+	}
+	if spend == nil {
+		p.add(here, ErrUnknownValue, "%s has no tool that spends, so leave spend out", f.module.Title)
+		return
+	}
+	for i, c := range limits.Accounts {
+		if account := strings.TrimSpace(c.Account); account != "" && !spend.Account.Fits(account) {
+			p.add(at(idx(at(here, "accounts"), i), "account"), ErrShape, "%q is no %s: %s", account, spend.Account.Label, spend.Account.Shape.Says)
+		}
+	}
 }
 
 // judgeAccess holds what an agent may do to what its module has. Which entries and
@@ -410,7 +432,8 @@ type Answer struct {
 	// Agent is the agent whose answer it is, and empty for the company's own.
 	Agent string
 
-	// Setting is what it answers, and Label how a person reads that.
+	// Setting is what it answers, and Label how a person reads that. The connection's own
+	// spending caps, which no setting asks for, have none.
 	Setting, Label string
 }
 
@@ -448,6 +471,9 @@ func (c *Company) Refit(installed string, to *module.Definition) (stale, needed 
 			if f.on && !(read && slices.ContainsFunc(before.unanswered(), func(b *module.Setting) bool { return b.Name == s.Name })) {
 				needed = append(needed, f.answer(s.Name))
 			}
+		}
+		if f.agent == "" && to.Spend == nil && c.Integrations.Connections[f.connection].Spend != nil {
+			stale = append(stale, Answer{Path: at(f.path, "spend"), Connection: f.connection, Label: "Spending caps"})
 		}
 	}
 	return stale, needed

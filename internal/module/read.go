@@ -86,8 +86,10 @@ type reader struct {
 	addressed []at
 	proof     at
 
-	// people is where the file says how the vendor knows a person.
+	// people is where the file says how the vendor knows a person, and spend which
+	// account the company limits.
 	people at
+	spend  at
 
 	// jobs are the engine's that the app does, told the events that say something to one,
 	// and timeless those of them that don't say when.
