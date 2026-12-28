@@ -188,9 +188,11 @@ const settleOver = `hzplace() { hzname "$1" || return 1; hze=$hzbRAN hzj=0; for 
 	`hzha=; if [ -d "$hzt2" ]; then [ ! -e "$hzt2/half" ] || hzha=1; elif [ -z "$hzt1" ] || [ "$hzt1" = "${crh-}LINKED" ]; then hzhalf "$hwt" "$1"; [ ! -e "$hzbHALVES/$hzg" ] || hzha=1; fi; ` +
 	`( umask 077; cat < "$hwa" > "$hzbOVER" && { [ -d "$hzr" ] || { rm -rf "$hzr.new"; mkdir "$hzr.new" && { hzf=; [ -e "$2" ] || hzf=$1; [ -z "$hzf" ] || { cat < "$hzf" > "$hzr.new/launched" && cat < "$hzf" > "$hzr.new/from"; }; } && : > "$hzr.new/whole" && mv -f "$hzr.new" "$hzr"; }; } && ` +
 	`rm -rf "$hzr/new.over" && mkdir "$hzr/new.over" && cat < "$hzbOVER" > "$hzr/new.over/text" && printf '%s\n' "$hwa" > "$hzr/new.over/path" && hmode "$hwa" && printf '%s\n' "$hmo" > "$hzr/new.over/mode" && { [ -z "$hzaf" ] || : > "$hzr/new.over/after"; } && { [ -z "$hzha" ] || : > "$hzr/new.over/half"; } && ` +
+	// THE FILE AS IT STANDS THEN goes along where the path is about to be the link again: what it has too is its own to say since.
+	`{ [ ! -f "${hzbes-}" ] || cat < "$hzbes" > "$hzr/new.over/beside"; } && ` +
 	`if [ -n "$hzt1" ]; then for hzf in launched from seen; do cat < "$hzt1" > "$hzr/new.over/$hzf" || exit 1; done; else for hzf in launched from; do [ ! -f "$hze/$hzf" ] || cat < "$hze/$hzf" > "$hzr/new.over/$hzf" || exit 1; done; fi && rm -rf "$hzr/over.$hzg" && mv -f "$hzr/new.over" "$hzr/over.$hzg" && rm -f "$hzbHALVES/$hzg" && ` +
 	`{ [ -z "${crh-}" ] || { cat < "$hzbOVER" > "$crhSEEN" && rm -f "$crhLINKED"; }; } ) || { echo "crewlet: $hwa could not be looked at, so nothing was put back there" >&2; return 1; }; hzp=$hwa; }; ` +
-	`hzleave() { hzb=$2 hzv= hzm=1; hzover "$2" "$3" || return 1; [ -z "$hzp" ] || { hzask "$@" && hzbar "$1" "$2" "$3"; }; }; ` +
+	`hzleave() { hzb=$2 hzv= hzm=1 hzbes=$1; hzover "$2" "$3" || return 1; hzbes=; [ -z "$hzp" ] || { hzask "$@" && hzbar "$1" "$2" "$3"; }; }; ` +
 	// NOTED ONCE THE PATH IS EMPTY: a file saved over one still there was read from that one, never from the file the link leads to.
 	`hzlaid() { [ -z "${1-}" ] || { [ -z "${crh-}" ] || rm -f "$crhLINKED"; return 0; }; [ -n "${crh-}" ] && [ -f "$hwt" ] && [ ! -L "$hwt" ] || return 0; ( umask 077; cat < "$hwt" > "$crhLINKED.new" ) 2> /dev/null && mv -f "$crhLINKED.new" "$crhLINKED" || rm -f "$crhLINKED.new" "$crhLINKED"; }; ` +
 	`hzfree() { [ -n "${crh-}" ] && [ -L "$hwa" ] || return 0; ( umask 077; : > "$crhLED" ) 2> /dev/null || return 0; [ -L "$hwa" ] || { rm -f "$crhLED"; return 1; }; }; ` +

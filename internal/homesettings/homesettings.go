@@ -101,6 +101,9 @@ type Texts struct {
 	Home, From, Launched, Now Text
 	Launches                  []Launch
 	Seen, Over                bool
+	// Beside is the file as it stood when Now, saved over a link to it, was taken up and the link made again: WHAT BOTH
+	// SAID THEN IS THE FILE'S TO SAY SINCE, so an entry taken out of it later does not come back by Now.
+	Beside Text
 }
 
 // Result is what [Back] answers: the file as it is to stand, whether the
@@ -211,6 +214,10 @@ func (r Run) Changed(t Texts) (Change, error) {
 	}
 	says := func(adds bool) Change {
 		m := r.merged(h, all, n, looked, adds)
+		if b, berr := r.Form.values(t.Beside.Bytes); t.Beside.Exists && berr == nil {
+			file := r.merged(h, r.wrote(all, t.Beside, b, true), b, false, false)
+			m.want, _ = r.beyond(nil, entry{h, true}, entry{file.want, true}, entry{m.want, true}).value.(map[string]any)
+		}
 		if same(m.want, h) {
 			m.want = nil
 		}

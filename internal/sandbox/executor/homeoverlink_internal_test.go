@@ -103,6 +103,58 @@ func (h *linkedRuns) starts(i int) {
 	h.must(launchedStands(s, p) + "ownhome")
 }
 
+// linesOf is text with its lines in order: what a put-back adds goes where it finds a place.
+func linesOf(text string) string {
+	all := strings.Split(text, "\n")
+	slices.Sort(all)
+	return strings.Join(all, "\n")
+}
+
+// A LINE TAKEN OUT OF THE FILE STAYS OUT THOUGH A SAVE OVER A LINK HELD IT TOO, once that link was made again by the
+// end of its run, others still at the file; what that save alone added stays, and so does the line where nobody took it out.
+//
+// Mutation, red: record no text of the file's beside the save.
+func TestALineTakenOutOfTheFileStaysOutThoughASaveOverALinkHadIt(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		third, stays bool
+	}{
+		"taken out": {}, "taken out, a third run started before": {third: true}, "left there": {stays: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			underEveryShell(t, func(t *testing.T, argv []string) {
+				h := newLinkedRuns(t, argv, [3]string{"one", "two", "two"})
+				two := h.root + "/two/settings.json"
+				h.starts(0)
+				h.starts(1)
+				h.savedOver(h.end, readAt(h.end)+"both\n")
+				h.savedOver(two, readAt(two)+"path\n")
+				said := h.must(h.run(1).putBack())
+				if to, _ := os.Readlink(two); to == "" {
+					t.Fatalf("the path is no link after its run's end; said %q", said)
+				}
+				if c.third {
+					h.starts(2)
+				}
+				want := "own\npath\n"
+				if c.stays {
+					want = "own\nboth\npath\n"
+				} else {
+					h.savedOver(h.end, strings.Replace(readAt(h.end), "both\n", "", 1))
+				}
+				if c.third {
+					said += h.must(h.run(2).putBack())
+				}
+				said += h.must(h.run(0).putBack())
+				if to, _ := os.Readlink(two); linesOf(readAt(h.end)) != linesOf(want) || to == "" {
+					t.Errorf("the file reads %q, want the lines of %q, the path a link to %q; said %q", readAt(h.end), want, to, said)
+				}
+			})
+		})
+	}
+}
+
 // WITH OTHER RUNS AT THE FILE A CHANGE SAVED OVER A LINK TO IT STAYS TOO, whichever of them ends first,
 // beside one saved over another link to that file, one saved where they lead, and a run that starts in
 // between: every path is its link again, the file has it all, and no run's entries or records are left.

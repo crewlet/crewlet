@@ -24,7 +24,8 @@ const runsLine = "run\n"
 // linesHelper stands in for the note helper: a settings file is its lines, the run's among them, and
 // the copy as the launch left it is what each look starts at. A line of its own is kept where every text
 // has it, the file's and one saved over a link to it, and one somebody added where any has. One saved after another there
-// changes what is made by then, by what it has otherwise than the text it was held to. With no
+// changes what is made by then, by what it has otherwise than the text it was held to. What the file had as that link was made
+// again (`beside`) is the file's alone to say. With no
 // record of a launch, the copy is what the file held. A launch's record that lacks what it wrote is no answer,
 // nor is a file set aside asked about without the launches' records. One left behind is its lines but a run's,
 // told by that word or by the records; "strange" is one nobody can tell, given the copy.
@@ -88,10 +89,10 @@ for v in "$r"/over.*; do
   fi
   tells "$v/text" "$v/launched" > "$o.2"
   { while IFS= read -r line; do
-      if [ -z "$b" ] || ! grep -qxF -- "$line" "$b" || grep -qxF -- "$line" "$o.2"; then printf '%s\n' "$line"; fi
+      if [ -z "$b" ] || ! grep -qxF -- "$line" "$b" || grep -qxF -- "$line" "$o.2" || { [ -f "$v/beside" ] && ! grep -qxF -- "$line" "$v/beside"; }; then printf '%s\n' "$line"; fi
     done < "$o"
     while IFS= read -r line; do
-      { [ -n "$b" ] && grep -qxF -- "$line" "$b"; } || grep -qxF -- "$line" "$o" || printf '%s\n' "$line"
+      { [ -n "$b" ] && grep -qxF -- "$line" "$b"; } || grep -qxF -- "$line" "$o" || grep -qsxF -- "$line" "$v/beside" || printf '%s\n' "$line"
     done < "$o.2"
   } > "$o.3" 2> /dev/null; mv -f "$o.3" "$o"; rm -f "$o.2"
 done

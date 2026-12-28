@@ -265,6 +265,41 @@ func TestAFileKeptToLookAtHoldsThePersonsWords(t *testing.T) {
 	}
 }
 
+// WHAT THE FILE HAD TOO AS A SAVE OVER A LINK WAS TAKEN UP IS THE FILE'S TO SAY SINCE: taken out of it, it stays out,
+// and what that save alone had stays. A server it had otherwise comes whole.
+//
+// Mutations, each red: take all that the save changed; take the file's text then for the launch's; go through a
+// server's own entries.
+func TestAnEntryTakenOutOfTheFileStaysOutThoughASaveHadIt(t *testing.T) {
+	for harness, home := range launchHomes {
+		wrote := laidOver(harness, home, 1)
+		dark := strings.Replace(wrote, "light", "dark", 1)
+		for name, c := range map[string]struct{ beside, now, want string }{
+			"taken out":      {dark, wrote, "light"},
+			"still there":    {dark, dark, "dark"},
+			"the save's own": {wrote, wrote, "dark"},
+			"none recorded":  {none, wrote, "dark"},
+			"unread":         {dark + "= {", wrote, "dark"},
+		} {
+			run, over := known(harness), one(home, wrote, dark)
+			over.Beside = text(c.beside)
+			file, ferr := run.Changed(one(home, wrote, c.now))
+			save, serr := run.Changed(over)
+			got, err := run.Apply(text(home), file, save)
+			if want := strings.Replace(home, "light", c.want, 1); ferr != nil || serr != nil || err != nil || shown(got.Text) != want {
+				t.Errorf("%s, %s: %q (%v, %v, %v), want %q", harness, name, shown(got.Text), ferr, serr, err, want)
+			}
+		}
+	}
+	const server = "[mcp_servers.docs]\ncommand = \"docs\"\n"
+	run, over := known("codex"), one("a = 1\n", "a = 1\n", "a = 1\n"+server+"args = [\"-v\"]\n")
+	over.Beside = text("a = 1\n" + server)
+	save, serr := run.Changed(over)
+	if got, err := run.Apply(text("a = 1\n"), save); serr != nil || err != nil || !strings.Contains(shown(got.Text), "command") || !strings.Contains(shown(got.Text), "args") {
+		t.Errorf("a server the save had otherwise is %q (%v, %v), want it whole", shown(got.Text), serr, err)
+	}
+}
+
 // A VALUE CHANGED BEFORE A LAUNCH AND CHANGED BACK AFTER IT IS BACK, whichever launch the file's place names: the
 // text holds that later launch's own, and against what that one wrote the value is a change, though an earlier
 // one wrote it so.

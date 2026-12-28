@@ -278,6 +278,31 @@ func unwritten(f, l, n entry) entry {
 	return entry{out, true}
 }
 
+// beyond is b, an entry as one text has it, but for what a, another's, has as it does: there it is h, the home's. A server is one
+// entry here too.
+func (r Run) beyond(path []string, h, a, b entry) entry {
+	ht, hok := h.table()
+	at1, aok := a.value.(map[string]any)
+	bt, bok := b.value.(map[string]any)
+	switch {
+	case b.equal(a):
+		return h
+	case !hok || !aok || !bok || r.server(path):
+		return b
+	}
+	out := map[string]any{}
+	keys := slices.AppendSeq(slices.AppendSeq(slices.Collect(maps.Keys(ht)), maps.Keys(at1)), maps.Keys(bt))
+	for _, key := range slices.Compact(slices.Sorted(slices.Values(keys))) {
+		if e := r.beyond(append(slices.Clone(path), key), at(ht, key), at(at1, key), at(bt, key)); e.set {
+			out[key] = e.value
+		}
+	}
+	if len(out) == 0 {
+		return h
+	}
+	return entry{out, true}
+}
+
 // both is the entry at path as two texts have it, a and b, each a change of the home's own h
 // or h itself: b's where both changed it, named. A server is one entry here too.
 func (r *merging) both(path []string, h, a, b entry) entry {

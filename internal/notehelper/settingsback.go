@@ -34,9 +34,9 @@ const (
 // the file as that look read it where it told something, and by settingsOver a directory for each file saved over a
 // link to it: its text, its path, and what the last launch through that link wrote, or, marked by settingsSeen,
 // what an earlier look had taken up there, settingsAfter, that it was saved after those before it, and
-// settingsHalf, that the file may have been half written as it was read there; settingsRuns, the homes of the runs
-// that held it, a line each; and settingsTold, until a launch writes the file, the text whose entries of a run's
-// have been named.
+// settingsHalf, that the file may have been half written as it was read there, and settingsBeside, the file as the end
+// that made that link again read it; settingsRuns, the homes of the runs that held it, a line each; and settingsTold,
+// until a launch writes the file, the text whose entries of a run's have been named.
 //
 // settingsWrites is every launch's since the hold began, a directory for each by its number: what it
 // wrote and the copy it wrote that over, by the names settingsRan has, or a mark that there was none.
@@ -50,6 +50,7 @@ const (
 	settingsOver    = "over."
 	settingsSeen    = "seen"
 	settingsAfter   = "after"
+	settingsBeside  = "beside"
 	settingsRuns    = ".runs"
 	settingsHalf    = "half"
 	settingsTold    = ".told"
@@ -485,7 +486,7 @@ func readOvers(dir string) ([]overText, error) {
 		o := overText{at: at}
 		path, err := os.ReadFile(filepath.Join(at, "path")) //nolint:gosec // the run's own script names it
 		o.path = strings.TrimSuffix(string(path), "\n")
-		for name, into := range map[string]*homesettings.Text{"text": &o.texts.Now, "launched": &o.texts.Launched, "from": &o.texts.From} {
+		for name, into := range map[string]*homesettings.Text{"text": &o.texts.Now, settingsBeside: &o.texts.Beside, "launched": &o.texts.Launched, "from": &o.texts.From} {
 			var readErr error
 			*into, readErr = settingsText(filepath.Join(at, name))
 			err = errors.Join(err, readErr)
