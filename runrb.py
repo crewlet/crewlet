@@ -801,7 +801,7 @@ _Z=[
 BREAKS+=_Z+[(b[0].replace('z0','z1',1),b[1],b[2],b[3],EE,AQ) for b in _Z[1:4]]
 OT='TestOnlyTheLogThatLostRecordsIsAskedAbout|TestAnAnswerEndsTheQuestionOfANodeThatTakesItsRows'
 BREAKS+=[
-('z07-past-peers-that-stand-unit',A,'if in.lostRead() && len(in.ReanchoredPeers) == 0 {','if in.lostRead() {','./internal/statelog','Reanchor|Read|Lost|Replaced'),
+('z07-past-peers-that-stand-unit',A,'if in.lostRead() && len(in.ReanchoredPeers) == 0 {','if in.lostRead() {','./internal/statelog','TestNoFlagTakes'),
 ('z20-the-checkpoint-was-read','internal/engine/lostread.go','		stood = coord.StoodIn{}\n','',EE,OT),
 ('z21-held-to-the-barrier',ST+'ownsnapshot.go','			case place != nil:\n','			case place != nil && place.At.Seq > 1<<40:\n',EE,OT),
 ('z22-the-record-is-not-asked',ST+'ownsnapshot.go','err != nil || !on {','err != nil {','./internal/statelog','TestAnOwnSnapshotFits|TestRowsStandBack'),

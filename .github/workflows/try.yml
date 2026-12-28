@@ -14,14 +14,10 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'say ./internal/engine TestOnlyTheLogThatLostRecordsIsAskedAbout|TestAnAnswerEndsTheQuestionOfANodeThatTakesItsRows 1'
-          - 'say ./internal/engine TestANodeAsks|TestBarriers|TestANodes|TestANodeGoesBack|TestAHealthyNode|TestARefusedSnapshot|TestATrimBefore|TestALogWritten|TestANodeWith|TestABackups|TestARestoreOver 1'
-          - 'say ./internal/engine TestWhatAnother|TestASnapshotFromBefore|TestReplacedUsage|TestTheAnswerNames|TestAdoptSnapshot|TestATrimPast|TestANodeKilled|TestAStoppedNode|TestEveryRegistered|TestAHoldPut 1'
-          - 'race ./internal/statelog TestAnOwnSnapshotFits|TestNoFlagTakes|TestRowsStandBack|TestPlace 1'
-          - 'suite ./internal/statelog'
-          - 'lint ./internal/engine ./internal/statelog'
-          - 'brkset z07-past-peers-that-stand-unit z22-the-record-is-not-asked z23-trimmed-goes-to-the-start z24-another-generation-goes-back z26-anchors-left-behind'
-          - 'brkset z21-held-to-the-barrier z27-placed-in-the-next-generation z28-not-placed-after-the-hold'
+          - 'say ./internal/engine TestANodesRowSaysWhereItStoodAfterItsDatabaseWasReplaced|TestAPeersDaysOutliveTheAdoptionAnotherLogAskedFor 1'
+          - 'say ./internal/engine TestAReanchorAsksWhatAnotherNodeHadRead 1'
+          - 'on e0106fc21ab5ecc55fad0709997ca770a4bc6a5f say ./internal/engine TestANodesRowSaysWhereItStoodAfterItsDatabaseWasReplaced|TestAPeersDaysOutliveTheAdoptionAnotherLogAskedFor 1'
+          - 'on 5a5a072d3de3bd2e8e6c4e694387a5075d379379 say ./internal/engine TestANodesRowSaysWhereItStoodAfterItsDatabaseWasReplaced|TestAPeersDaysOutliveTheAdoptionAnotherLogAskedFor|TestAReanchorAsksWhatAnotherNodeHadRead 1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,7 +26,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: f0680789dd5a28c5841781ff1429697549ecaeb8
+          ref: 33e12f8b4d69b2c72962a7812556e345937aa37e
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
