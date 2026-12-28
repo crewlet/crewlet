@@ -130,8 +130,10 @@ func (e *Engine) emailTests() []emailTest {
 	}
 	return []emailTest{
 		{name: "builds", always: true, shuts: true, run: e.testEmailBuilds},
-		{name: "check_model", run: func(ctx context.Context) coord.MailTest { return e.testCheckModel(ctx, false) }},
-		{name: "check_second_model", run: func(ctx context.Context) coord.MailTest { return e.testCheckModel(ctx, true) }},
+		// EVERY MINUTE, since nobody's email comes in without both models, and an operator has to hear of it
+		// ([TakesEmail]). Hardly any of these tests asks the model itself.
+		{name: emailModelTest, always: true, run: func(ctx context.Context) coord.MailTest { return e.testCheckModel(ctx, false) }},
+		{name: emailSecondModelTest, always: true, run: func(ctx context.Context) coord.MailTest { return e.testCheckModel(ctx, true) }},
 		{name: emailAddressTest, where: emailWhereServer, sends: true, run: e.testEmailAddress},
 		{name: "dns", sends: true, run: e.testEmailEntries},
 		{name: "reverse_name", sends: true, run: e.testEmailReverse},

@@ -21,6 +21,16 @@ import (
 // a start and after a change of the model or of what signs it in, and is asked again each hour
 // until it answers one. Any other time a test costs nothing, however long the door waits for
 // another one, such as a DNS entry that somebody has yet to write.
+//
+// THE EMAILS THAT COME ARE TRIALS AS WELL. A model that was asked about one and broke off, or was too
+// late, may be down or have choked on that email alone, so the next test asks it itself. One that
+// has answered an email since needs no question.
+
+// The tests of the two models.
+const (
+	emailModelTest       = "check_model"
+	emailSecondModelTest = "check_second_model"
+)
 
 // emailTrialEvery is how often a model that gave no answer is asked again. What keeps it from
 // answering is somebody's to mend, and a mended sign-in or another model is tried at once.
@@ -32,6 +42,9 @@ type emailChecks struct {
 	line checkLine
 	// first and second are touched by the worker that asks their tests, and by nobody else.
 	first, second emailTrial
+	// heard is whether the first and the second answered the last email they were asked about, nil where
+	// neither an answer nor a failure came since the test last looked.
+	heard [2]atomic.Pointer[bool]
 	// stamped is the minute in which a full budget last heard that it turned an email away
 	// ([emailChecker.Ready]).
 	stamped atomic.Int64
@@ -45,6 +58,14 @@ func (c *emailChecks) of(second bool) *emailTrial {
 		return &c.second
 	}
 	return &c.first
+}
+
+// hears is where the checks of emails tell the test of the first or the second model how it did.
+func (c *emailChecks) hears(second bool) *atomic.Pointer[bool] {
+	if second {
+		return &c.heard[1]
+	}
+	return &c.heard[0]
 }
 
 // emailModelNamed is the entry or fleet that an epoch names for a check, or why none.
@@ -94,6 +115,15 @@ func (e *Engine) testCheckModel(ctx context.Context, second bool) coord.MailTest
 		return m.told(err)
 	}
 	of, now := m.identity(), e.now()
+	// WHAT EMAILS HAVE SHOWN since the last test: an answer is as good as a trial's, and after a failure
+	// the yes of the last trial says nothing more.
+	switch answered := e.email.checks.hears(second).Swap(nil); {
+	case answered == nil || last.of != of:
+	case *answered:
+		last.MailTest = m.told(nil)
+	case last.Answer == coord.MailYes:
+		*last = emailTrial{}
+	}
 	if last.of == of && (last.Answer == coord.MailYes || now.Sub(last.at) < emailTrialEvery) {
 		return last.MailTest
 	}

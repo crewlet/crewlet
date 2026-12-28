@@ -1050,6 +1050,48 @@ func TestAModelIsTriedOnceAndAgainAsItChanges(t *testing.T) {
 	}
 }
 
+// THE EMAILS THAT COME ARE TRIALS AS WELL. A model that broke off at one is asked itself at the next test,
+// so an operator hears within minutes that nobody checks what comes, and that model then waits for its
+// hour like any that gave no answer. One that has answered an email since needs no question. What an
+// email shows of one of the two says nothing of the other.
+//
+// Mutation: keep the yes over a failure, ask at every test after one, wait for the hour or ask though an
+// email was answered, or tell it of the other model.
+func TestAnEmailShowsWhetherAModelAnswers(t *testing.T) {
+	t.Parallel()
+	for _, second := range []bool{false, true} {
+		t.Run(fmt.Sprintf("second %t", second), func(t *testing.T) {
+			t.Parallel()
+			broken := &llm.Error{Kind: llm.KindServer, Err: errUnsaid}
+			model := plays(submits("fine"), fails(broken), fails(broken), submits("fine"))
+			models := map[string]llm.Provider{"big": model, "other": plays()}
+			if second { // The first has to object before anybody asks the second.
+				models = map[string]llm.Provider{"big": plays(submits("attack"), submits("attack")), "other": model}
+			}
+			r := newCheckRig(t, emailDoc, models)
+			tested := func(when string, answer coord.MailAnswer, asked int) {
+				t.Helper()
+				if got := r.e.testCheckModel(t.Context(), second); got.Answer != answer || len(model.Seen()) != asked {
+					t.Errorf("%s the test says %+v and the model was asked %d times, want %s and %d", when, got, len(model.Seen()), answer, asked)
+				}
+			}
+			comes := func(fails bool) {
+				t.Helper()
+				if _, _, err := r.In(t.Context(), letter(email.WhoOutsider, false)); (err != nil) != fails {
+					t.Fatalf("premise: the check of an email ends with %v", err)
+				}
+			}
+			tested("after a start", coord.MailYes, 1)
+			comes(true)
+			tested("after an email that it failed", coord.MailNo, 3)
+			tested("a minute later", coord.MailNo, 3)
+			comes(false)
+			tested("after an email that it answered", coord.MailYes, 4)
+			tested("a minute after that", coord.MailYes, 4)
+		})
+	}
+}
+
 // A TRIAL THAT ASKED NOBODY IS NO ANSWER OF THE MODEL'S, and is made again at the next test: no
 // slot came free for it, the coordination store didn't say what was left, the last tokens went
 // meanwhile, or email went off while the model thought. Kept for an hour, it would hold a door

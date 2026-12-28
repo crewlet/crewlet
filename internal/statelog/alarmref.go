@@ -238,7 +238,7 @@ var alarmMeaning = map[Kind]string{
 		"company listed, within the last " + spoken(EmailSystemStoppedWindow) + ". Raised by the node " +
 		"that holds the object collector's duty, while the settings list a system or a site.",
 	KindEmailNotTaken: "The company's agents have email, and for " + spoken(EmailNotTakenAlarm) +
-		" none of its servers could take one, or everybody who connected to this mail server came " +
+		" none of its servers could take or check one, or everybody who connected to this mail server came " +
 		"from an address inside a network, as it is behind a load balancer that hides who comes. " +
 		"The detail says which tests say no. Raised by the mail servers that are meant to take email, " +
 		"or by every one where none is. A server whose lock is open raises `email_lock_open` instead.",

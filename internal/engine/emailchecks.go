@@ -200,13 +200,22 @@ func (a checkAsker) ask(ctx context.Context, q mailcheck.Question) (mailcheck.An
 		no := noWordOf(ctx, cmp.Or(got.Look.Entry, m.ref), err)
 		if no.Why == noWordLate || no.Why == noWordFailed {
 			got.Look.Entry, got.Look.Broke = no.Of, true
+			a.hears(q.Second, false)
 		}
 		if a.trial {
 			no.said = err
 		}
 		return got, no
 	}
+	a.hears(q.Second, true)
 	return got, nil
+}
+
+// hears tells the test of a model whether it answered an email. A trial's answer that test has itself.
+func (a checkAsker) hears(second, answered bool) {
+	if !a.trial {
+		a.e.email.checks.hears(second).Store(&answered)
+	}
 }
 
 // checkForm is the call a model answers a check by ([mailcheck.Tool]). Its quote is looked

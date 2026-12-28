@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -100,8 +101,10 @@ func (e *Engine) emailDoorReading(ctx context.Context, out *statelog.Reading) {
 	}
 	own := e.mailStatus()
 	if own.State == coord.MailOpen {
-		told.notTaken(true)
 		out.EmailHidden, out.EmailHiddenFor = told.hides()
+	}
+	if TakesEmail(own) {
+		told.notTaken(true)
 		return
 	}
 	told.mu.Lock()
@@ -114,7 +117,7 @@ func (e *Engine) emailDoorReading(ctx context.Context, out *statelog.Reading) {
 		if r.Mail == nil || node == e.selfNode() {
 			continue
 		}
-		taken = taken || r.Mail.State == coord.MailOpen
+		taken = taken || TakesEmail(r.Mail)
 		meant = meant || r.Mail.State == coord.MailShut && emailAnswer(r.Mail.Tests, emailAddressTest).Answer == coord.MailYes
 	}
 	if err != nil {
@@ -128,10 +131,29 @@ func (e *Engine) emailDoorReading(ctx context.Context, out *statelog.Reading) {
 	if meant && emailAnswer(own.Tests, emailAddressTest).Answer == coord.MailNo {
 		return
 	}
-	out.EmailShutFor, out.EmailShutWhy = since, emailShutWhy(own.Tests)
+	out.EmailShutFor, out.EmailShutWhy = since, emailShutWhy(emailKeptOutBy(own))
 }
 
-// emailShutWhy is what keeps a server's door shut by its tests: what the first that says no found, or
+// TakesEmail reports whether a mail server that stands so takes email at this moment, and doesn't tell
+// everybody to come again.
+func TakesEmail(m *coord.MailStatus) bool {
+	return m.State == coord.MailOpen &&
+		!slices.ContainsFunc(emailKeptOutBy(m), func(t coord.MailTest) bool { return t.Answer == coord.MailNo })
+}
+
+// emailKeptOutBy is the tests of m whose no keeps email from coming in: every one while the door is shut.
+// BEHIND AN OPEN DOOR THOSE OF THE TWO MODELS: it stays open for what was checked already, and without
+// both of them no email that comes gets a yes ([emailChecker.Ready]).
+func emailKeptOutBy(m *coord.MailStatus) []coord.MailTest {
+	if m.State != coord.MailOpen {
+		return m.Tests
+	}
+	return slices.DeleteFunc(slices.Clone(m.Tests), func(t coord.MailTest) bool {
+		return t.Name != emailModelTest && t.Name != emailSecondModelTest
+	})
+}
+
+// emailShutWhy is what keeps a server from taking email by its tests: what the first that says no found, or
 // where none does the first that can't tell, and how many more there are like it.
 func emailShutWhy(tests []coord.MailTest) string {
 	for _, answer := range []coord.MailAnswer{coord.MailNo, coord.MailCantTell} {

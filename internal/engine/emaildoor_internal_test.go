@@ -578,6 +578,51 @@ func TestAnotherServersNameIsNoAlarm(t *testing.T) {
 	})
 }
 
+// AN OPEN DOOR IS NOT ENOUGH TO TAKE EMAIL: while one of the two checking models can't be asked everybody
+// is told to come again, and an operator hears of it as of a shut door, with what that model's test
+// says. It is no alarm while another server takes email, nor is a no that holds back sending alone.
+//
+// Mutation: go by the door alone, here or at the other server, count every test's no, or say what else
+// this server lacks.
+func TestAnOpenDoorWithoutItsModelsIsAnAlarm(t *testing.T) {
+	t.Parallel()
+	for _, model := range []string{emailModelTest, emailSecondModelTest} {
+		t.Run(model, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				e := readyEmailNode(t, coordmem.NewFleet(), "node-a", emailCompany(t, emailDoc))
+				e.email.server.state, e.email.server.found = coord.MailOpen, map[string]emailFound{}
+				finds := func(name string, answer coord.MailAnswer, said string) {
+					e.email.server.found[name] = emailFound{MailTest: coord.MailTest{Name: name, Answer: answer, Said: said}}
+				}
+				finds(emailModelTest, coord.MailYes, "It answers.")
+				finds(emailSecondModelTest, coord.MailYes, "It answers.")
+				finds("dns", coord.MailNo, "An entry is missing.")
+				tells := func(when string, since time.Duration, why string) {
+					t.Helper()
+					if got := doorReading(t, e); got.EmailShutFor != since || got.EmailShutWhy != why {
+						t.Errorf("%s an operator is told %q for %v, want %q for %v", when, got.EmailShutWhy, got.EmailShutFor, why, since)
+					}
+				}
+				other := func(answer coord.MailAnswer) {
+					fleetOf(t, e, map[string]*coord.NodeStatusRecord{"node-b": {Mail: &coord.MailStatus{Carries: 1, State: coord.MailOpen,
+						Tests: []coord.MailTest{{Name: model, Answer: answer}}}}})
+				}
+				tells("while both models answer", 0, "")
+				finds(model, coord.MailNo, "It is at its limit.")
+				tells("as one can't be asked", 0, "It is at its limit.")
+				time.Sleep(10 * time.Minute)
+				other(coord.MailNo)
+				tells("ten minutes later, beside a server that has no model either,", 10*time.Minute, "It is at its limit.")
+				other(coord.MailYes)
+				tells("beside a server that takes email", 0, "It is at its limit.")
+				finds(model, coord.MailYes, "It answers.")
+				tells("once the model answers", 0, "")
+			})
+		})
+	}
+}
+
 // A SERVER THAT CAN'T TELL WHO COMES SAYS SO, on its test and to an operator: behind a load balancer
 // that hides them every client has an address inside a network, is turned away, and nothing else
 // looks wrong. One who comes from the internet ends it for a day, so somebody of the company's own
