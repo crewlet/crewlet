@@ -1676,6 +1676,12 @@ export interface BudgetsAnswer {
    * nobody measured, and a screen draws no figure.
    */
   assistant: { counted: boolean; windows: BudgetWindow[] };
+  /**
+   * The ceiling on what checking the company's emails spends
+   * (`email.checks.token_budget`), and the half of it that writers no agent has
+   * answered yet have.
+   */
+  email_checks: { windows: BudgetWindow[]; new_writers: BudgetWindow[] };
 }
 
 // ---------------------------------------------------------------------------

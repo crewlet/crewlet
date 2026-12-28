@@ -110,6 +110,10 @@ function answer(extra: Partial<BudgetsAnswer> = {}): BudgetsAnswer {
         win("month", { used: 900_000 }),
       ],
     },
+    email_checks: {
+      windows: [win("day"), win("week"), win("month")],
+      new_writers: [win("day"), win("week"), win("month")],
+    },
     ...extra,
   };
 }
@@ -699,6 +703,32 @@ test("the assistant's row draws the viewer's own spend only where it is counted"
   expect(within(uncounted).queryByRole("meter")).toBeNull();
   expect(
     within(uncounted).getByRole("button", { name: /Ask Crewlet's per-person daily token ceiling/ }),
+  ).toBeDefined();
+});
+
+// A COMPANY WITHOUT EMAIL IS SHOWN NOTHING OF IT, and one whose checks spend, or are held to a
+// ceiling, sees both and can change the ceiling.
+test("what checking emails spends has its card once there is something of it", async () => {
+  mount(answer());
+  await settle();
+  expect(screen.queryByRole("region", { name: "Checking emails" })).toBeNull();
+  cleanup();
+
+  const halves = [win("day", { used: 150_000, limit: 150_000, state: "refusing" })];
+  mount(
+    answer({
+      email_checks: {
+        windows: [win("day", { used: 180_000, limit: 300_000 }), win("week"), win("month")],
+        new_writers: halves,
+      },
+    }),
+  );
+  await settle();
+  const card = screen.getByRole("region", { name: "Checking emails" });
+  expect(within(card).getByText("180k")).toBeDefined();
+  expect(within(card).getByText(/used up their half today, so their emails wait/)).toBeDefined();
+  expect(
+    within(card).getByRole("button", { name: /the email checks' daily token ceiling/ }),
   ).toBeDefined();
 });
 

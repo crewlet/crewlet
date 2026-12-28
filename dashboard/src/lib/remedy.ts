@@ -96,8 +96,11 @@ export function remedyDestination(remedy: Remedy): RemedyDestination {
   }
 }
 
+/** A scope whose ceiling stops somebody's work: the email checks' has emails wait instead. */
+export type SeatedScope = Exclude<CeilingScope, { readonly kind: "email_checks" }>;
+
 /** The remedy naming a scope's own ceilings, for a screen that knows which scope refused. */
-export function scopeRemedy(scope: CeilingScope): Remedy {
+export function scopeRemedy(scope: SeatedScope): Remedy {
   switch (scope.kind) {
     case "company":
       return { setting: "company_token_budget" };

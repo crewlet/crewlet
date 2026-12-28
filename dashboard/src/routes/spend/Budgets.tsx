@@ -74,7 +74,7 @@ import {
   TableEntityCell,
   peekClickHandler,
 } from "@crewlethq/ui";
-import { BuildingComplexGlyph, UsersGlyph } from "@crewlethq/icons/glyphs";
+import { AtSignGlyph, BuildingComplexGlyph, UsersGlyph } from "@crewlethq/icons/glyphs";
 import { ProductMark } from "@crewlethq/icons/product-mark";
 import { DataGrid } from "~/app/frame/DataGrid.tsx";
 import { plainSeat } from "~/app/frame/cells.tsx";
@@ -90,9 +90,15 @@ import {
 } from "./assistantActions.ts";
 import { QueryState } from "~/components/common.tsx";
 import { BUDGET_WINDOWS } from "~/contract/config.ts";
-import { PERIOD_ADJECTIVE, windowOf } from "~/lib/budget.ts";
+import { PERIOD_ADJECTIVE, PERIOD_WORDS, windowOf } from "~/lib/budget.ts";
 import { PERIOD_HEADING, refusedWords, resetWords, windowName } from "~/lib/budgetWords.ts";
-import { scopeName, whoseCeiling, type CeilingScope, type Period } from "~/lib/ceilings.ts";
+import {
+  scopeName,
+  whoseCeiling,
+  type CeilingScope,
+  type DocumentScope,
+  type Period,
+} from "~/lib/ceilings.ts";
 import { useArrivedSection, useSectionArrival } from "~/lib/arrival.ts";
 import { ASSISTANT_SECTION, COMPANY_SECTION, seatSection } from "~/lib/remedy.ts";
 import { useNow } from "~/lib/clock.ts";
@@ -108,11 +114,9 @@ import { useWithheld, WithheldNotice } from "~/components/WithheldNotice.tsx";
  *  half-minute, not a poll that outruns what the fleet reports. */
 const BUDGETS_POLL_MS = 30_000;
 
-/** A scope whose ceilings are a key of the company document, drawn as a row of tiles. */
-type DocumentScope = Extract<CeilingScope, { kind: "company" | "assistant" }>;
-
 const COMPANY: DocumentScope = { kind: "company" };
 const ASSISTANT: DocumentScope = { kind: "assistant" };
+const EMAIL_CHECKS: DocumentScope = { kind: "email_checks" };
 
 /** The seat a `section=seat:<handle>` address names, or "" for none. */
 function arrivedSeat(section: string): string {
@@ -150,9 +154,9 @@ function RefusedLine({ w, now }: { w: BudgetWindow; now: number }) {
 }
 
 /**
- * One of a document-kept scope's three windows (the company's, or each
- * person's assistant): what it spent, the bar against its ceiling, the ceiling
- * (editable), and when it turns over.
+ * One of a document-kept scope's three windows (the company's, each person's
+ * assistant's, or the email checks'): what it spent, the bar against its
+ * ceiling, the ceiling (editable), and when it turns over.
  *
  * `counted` false draws NO FIGURE and no bar: the spend beside the ceiling is
  * a zero nobody measured (the assistant's, for a reader with no counter of
@@ -294,6 +298,23 @@ function assistantLine(answer: BudgetsAnswer): string {
   return answer.assistant.counted
     ? "Every person's questions to Ask Crewlet, each person on their own. The figures are yours."
     : "Every person's questions to Ask Crewlet, each person on their own.";
+}
+
+/**
+ * Whether anything of email's checks is there to see: a ceiling, or tokens they spent. A
+ * company without email is shown nothing of it.
+ */
+function emailChecked(answer: BudgetsAnswer): boolean {
+  return answer.email_checks.windows.some((w) => w.limit !== undefined || w.used > 0);
+}
+
+/** What the email checks' row says first: what is counted there, and whose emails wait. */
+function emailChecksLine(answer: BudgetsAnswer): string {
+  const spent = answer.email_checks.new_writers.find((w) => w.state === "refusing");
+  const half = spent
+    ? `have used up their half ${PERIOD_WORDS[spent.period]}, so their emails wait.`
+    : "have half of each ceiling.";
+  return `What the checking models spend on every email. Writers no agent has answered yet ${half}`;
 }
 
 /** "the company's" as a sentence starts it. */
@@ -475,6 +496,28 @@ export function Budgets() {
                 </div>
               </Card>
             </div>
+
+            {emailChecked(answer) && (
+              <Card as="section" padding="none">
+                <Card.Header icon={<AtSignGlyph size="sm" />}>
+                  <Card.Title>Checking emails</Card.Title>
+                </Card.Header>
+                <div className="budget-row" style={{ "--budget-tracks": TRACKS } as CSSProperties}>
+                  <p className="budget-row-scope t-caption muted">{emailChecksLine(answer)}</p>
+                  {BUDGET_WINDOWS.map(({ period }) => (
+                    <ScopeWindow
+                      key={period}
+                      scope={EMAIL_CHECKS}
+                      period={period}
+                      w={windowOf(answer.email_checks.windows, period)}
+                      zone={zone}
+                      now={now}
+                      onApplied={refetch}
+                    />
+                  ))}
+                </div>
+              </Card>
+            )}
 
             <div ref={seatRow.ref}>
               <Card as="section" padding="none">
