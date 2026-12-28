@@ -191,6 +191,10 @@ type Request struct {
 	// it knows which one the trigger is.
 	Message string
 
+	// Requester is whose message woke this turn, by handle
+	// ([turnctx.Turn.Requester]), and empty where that is no seat's.
+	Requester string
+
 	// WorkingFor is whom this turn works for (ADR-0109): the carrier the
 	// turn's own ceiling is composed from, handed over by the caller rather
 	// than derived again here, and nil for the seat's own work and a turn a

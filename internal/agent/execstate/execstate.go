@@ -282,6 +282,11 @@ type State struct {
 	// for a turn no interaction woke.
 	Interactions []types.InboundInteraction `json:"interactions,omitempty"`
 
+	// Asked is who asked for the turn's work and for what
+	// (turnctx.Turn.Asked), parked because it was made of the trigger and of
+	// its thread as it stood then.
+	Asked types.Asked `json:"asked,omitzero"`
+
 	// Context is what the turn fetched and rendered ONCE, at its start, that
 	// every launch's prompt is built from: the prefetched blocks, and how the
 	// conversation's earlier turns ended.

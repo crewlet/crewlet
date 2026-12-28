@@ -18,6 +18,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/ledger"
+	"github.com/crewlet/crewlet/internal/agent/prefetch"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/coord"
@@ -421,6 +422,9 @@ func (m *mails) turnOf(by ...email.Message) *turnctx.Turn {
 // call is a tool called in a turn, which keeps what it was shown as the engine has it do.
 func (m *mails) call(turn *turnctx.Turn, name string, args map[string]any) tools.Result {
 	m.Helper()
+	if turn != nil && turn.Asked == (types.Asked{}) { // made when the turn begins (internal/engine/run.go)
+		turn.Asked = builtin.AskedOf(turn, prefetch.Heard{}, nil)
+	}
 	res := callFor(m.T, m.tools[name], turn, args)
 	if !res.Failed {
 		turn.Answers().Note(turnctx.Answer{Tool: name, Args: args, Output: res.Output})

@@ -344,9 +344,13 @@ func (t *sendEmail) CallForTurn(ctx context.Context, turn *turnctx.Turn, args ma
 		return failed(tool + ": nothing was sent. Change this and call again:\n- " + strings.Join(faults, "\n- ")), nil
 	}
 	said := m.said(text)
+	if note := turn.Asked.Note; note != "" { // what the agent says that it was asked, and nothing that it read
+		read.sources = append(read.sources, email.Source{Tool: "its own note from when it planned this", Text: note})
+	}
 	draft := email.Draft{ID: id, Thread: m.in.Thread, Answers: m.in.ID, Given: m.talk.woke, Another: argBool(args, "another"),
 		Again: read.again, Agent: m.talk.agent, Body: email.Body{Text: text, Order: mailcheck.Order(said, m.ask.order),
-			Forwarded: mailcheck.Forwarded(said, m.ask.forwarded), Sources: mailcheck.Passages(said, read.sources), Bytes: finished}}
+			Forwarded: mailcheck.Forwarded(said, m.ask.forwarded), Proposed: mailcheck.Order(said, m.ask.proposed),
+			Sources: mailcheck.Passages(said, read.sources), Bytes: finished}}
 	if m.begins() {
 		draft.To, draft.Subject = m.to, m.subject
 	}
@@ -403,18 +407,19 @@ type readings struct {
 const companySettings = "the company's settings"
 
 // read is what the email m can rest on: all that Crewlet's tools gave back since the run began or
-// went on, without what the agent had said itself; what the company's settings tell it; what it
-// quotes; and what those of its emails rested on that this one goes on from, since another run may
-// have written them. WHO ASKED FOR IT IS NONE OF THEM: the check is shown that by itself.
+// went on, without what the agent had said itself; what others said in the chat thread that started
+// it; what the company's settings tell it; what it quotes; and what those of its emails rested on
+// that this one goes on from, since another run may have written them. WHO ASKED FOR IT IS NONE OF
+// THEM: the check is shown that by itself.
 func (t *sendEmail) read(ctx context.Context, turn *turnctx.Turn, m mailing, text string, quoted []email.Source) (
 	r readings, err error) {
 
 	settings := prompts.CompanyWords(prompts.Seat{Org: turn.Org, Role: turn.Seat})
 	var own mailcheck.Own
-	for _, known := range []string{m.to.Name, m.to.Address.String(), settings, m.ask.order, m.ask.forwarded} {
+	for _, known := range []string{m.to.Name, m.to.Address.String(), settings, m.ask.order, m.ask.forwarded, turn.Asked.Others} {
 		own.Read(known)
 	}
-	if len(m.talk.told) == 0 { // else the task has the agent's own words in it
+	if len(m.talk.told) == 0 && turn.Asked.Note == "" { // else the task has the agent's own words in it
 		own.Read(turn.Task)
 	}
 	theirs := m.talk.woke
@@ -459,6 +464,9 @@ func (t *sendEmail) read(ctx context.Context, turn *turnctx.Turn, m mailing, tex
 	for _, tool := range []string{SendEmailTool, CloseEmailTool, SignUpEmailTool, ReadEmailTool, ListEmailsTool} {
 		_, none := turn.Answers().Of(tool)
 		lost -= none // which were no sources
+	}
+	if turn.Asked.Others != "" {
+		r.sources = append(r.sources, email.Source{Tool: "the chat thread", Text: turn.Asked.Others, Seen: true})
 	}
 	slices.Reverse(r.sources)
 	if settings != "" {

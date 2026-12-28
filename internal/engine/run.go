@@ -4111,12 +4111,16 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 	// read once and frozen on the turn like the endings below (capability.go).
 	told := e.capabilityFor(ctx, company, req.Handle, req.RunID, tel.workKey, tel.workSince,
 		types.AsksNobody(req.ConversationKey, tel.workingFor))
-	blocks := e.prefetchFor(ctx, company, req, task, tel.askParts, tel.boundary,
+	blocks := e.prefetchFor(ctx, company, req, task, tel.askParts, tel.boundary, tel.requester,
 		tel.workingFor, e.turnReadsAtlas(ctx, company, req.Handle, tel), tel.workItem)
 
 	reply := ReplyFor(req.Events)
 	turnIdentity := tel.runnerTurn(company, req.Depth, req.DelegationChain,
 		task, reply, e.WithheldContacts())
+	// Who asked, for the check of an email, made here alone and parked with the
+	// turn: it needs the thread as it stood when the turn began.
+	tel.asked = askedOf(req.Events, turnIdentity.Context, blocks.Heard)
+	turnIdentity.Context.Asked = tel.asked
 	// The meets whose message started it, which name it as the seat's turn in
 	// them from here (meetroute.go).
 	e.joinMeetTurn(ctx, req.Handle, req.RunID, req.Events)

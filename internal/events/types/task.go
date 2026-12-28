@@ -117,6 +117,30 @@ type FollowUpFire struct {
 	// WorkItem is the work item the scheduling turn was on, which the woken
 	// turn is charged to (ADR-0022), nil for none.
 	WorkItem *WorkItem `json:"work_item,omitempty"`
+	// Asked is who asked for the work of the scheduling turn and for what, as
+	// the engine had it then ([Asked.Carried]): Task is the seat's word, and
+	// nobody's order.
+	Asked Asked `json:"asked,omitzero"`
+}
+
+// Asked is who asked for a turn's work and for what, as the engine wrote it down
+// when the turn began. THE CHECK OF AN EMAIL THAT THE TURN BEGINS GOES BY IT: what
+// the turn's own model says about its order is what the check is there to doubt.
+// Of a turn in an email conversation it holds none of the emails' words, which the
+// book of emails alone keeps.
+type Asked struct {
+	// Order is who asked, and their own words.
+	Order string `json:"order,omitempty" untrusted:"fence"`
+	// Proposed is what the seat itself had said to them before, such as the
+	// email that a "Yes, send it" is about.
+	Proposed string `json:"proposed,omitempty" untrusted:"fence"`
+	// Others is what everybody else had said in the chat thread that woke it,
+	// each with their name.
+	Others string `json:"others,omitempty" untrusted:"fence"`
+	// Planned is when the seat planned the turn itself, zero where it did not,
+	// and Note what it wrote down for it then ([FollowUpFire]).
+	Planned time.Time `json:"planned,omitzero"`
+	Note    string    `json:"note,omitempty" untrusted:"fence"`
 }
 
 // WorkPickup hands an idle agent seat its next ready work item (ADR-0112). A

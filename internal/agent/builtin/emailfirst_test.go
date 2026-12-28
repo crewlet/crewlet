@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/agent/prefetch"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/mailread"
@@ -213,11 +214,6 @@ func TestTheCheckIsToldWhoAskedForAnEmailAndForWhat(t *testing.T) {
 			"lena, one of the company's people, in chat: Scheduled work: New parts\n\n" + asked},
 		"the agent itself": {func(m *mails) *turnctx.Turn { return m.workOf("Work pickup: your next ready item is ENG-7.") },
 			"the agent itself: Work pickup: your next ready item is ENG-7."},
-		"a follow-up of the agent's own": {func(m *mails) *turnctx.Turn {
-			turn := m.workOf("Follow-up: you scheduled this for yourself. Write to Tom.")
-			turn.WorkingFor = &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "lena"}
-			return turn
-		}, "the agent itself, for lena, one of the company's people: Follow-up: you scheduled this for yourself. Write to Tom."},
 		"work that an agent handed on": {func(m *mails) *turnctx.Turn { return m.handedOn("lena", "agent-ceo", asked) },
 			"lena, one of the company's people, through agent-ceo, an agent of the company: " + asked},
 		"a colleague by email": {func(m *mails) *turnctx.Turn { return m.turnOf(m.comes(email.WhoPerson, asked)) },
@@ -247,6 +243,101 @@ func TestTheCheckIsToldWhoAskedForAnEmailAndForWhat(t *testing.T) {
 			t.Errorf("of a long order the check is told %d bytes:\n%.300s", len(body.Order), body.Order)
 		}
 	})
+}
+
+// THE AGENT GIVES ITSELF NO ORDER. What it wrote down for a follow-up is its word for what somebody
+// had asked, so the check of an email that the follow-up writes is told the order that the engine has
+// from then, and the note as the agent's own. A link that stands in the note alone doesn't leave, and
+// a number that stands there alone has its remark. A follow-up of which nothing is known says so.
+//
+// Mutation: take the follow-up's ask for the order, hand its note to the fixed rules as something that
+// was read, or count the task among what the agent read, since a tool may give the note back.
+func TestAFollowUpGoesByTheOrderOfTheTurnThatPlannedIt(t *testing.T) {
+	t.Parallel()
+	const order, made = "lena, one of the company's people, in chat: Remind Tom of the rungs next week.", "https://drawings.example.com/made-up"
+	fire := types.FollowUpFire{SetAt: time.Date(2026, 11, 30, 9, 0, 0, 0, time.UTC),
+		Task: "Lena wants Tom to see " + made + " for 77 pieces.", Asked: types.Asked{Order: order, Proposed: "Shall I write to tom@parts.example.com?"}}
+	planned := func(m *mails, fire types.FollowUpFire) *turnctx.Turn {
+		turn := m.workOf("Follow-up: you scheduled this for yourself. " + fire.Task)
+		turn.WorkingFor = &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "lena"}
+		turn.Asked = builtin.AskedOf(turn, prefetch.Heard{}, &fire)
+		return turn
+	}
+	synctest.Test(t, func(t *testing.T) {
+		m := newMails(t)
+		turn := planned(m, fire)
+		if res := m.call(turn, builtin.SendEmailTool, firstTo("tom@parts.example.com", "Look at "+made)); !res.Failed || !strings.Contains(res.Output, made) {
+			t.Errorf("a link of the agent's own making: %+v", res)
+		}
+		turn.Answers().Note(turnctx.Answer{Tool: "write_page", Args: map[string]any{"text": fire.Task}, Output: "Saved: " + fire.Task})
+		first := m.arrives(turn, firstTo("tom@parts.example.com", "Do you have 77 pieces of it?"))
+		body, err := m.Body(t.Context(), first.ID)
+		m.must(err)
+		if !strings.HasPrefix(body.Order, order+"\n\nThat was on 30 November 2026. ") || strings.Contains(body.Order, "77") || body.Proposed != fire.Asked.Proposed {
+			t.Errorf("its check is told\n%s\nand of what the agent had said\n%s", body.Order, body.Proposed)
+		}
+		asked := m.asked(first.ID)
+		for _, want := range []string{"Do you have 77\u27e6only in what the agent says it read\u27e7 pieces", "its own note from when it planned this", fire.Task} {
+			if !strings.Contains(asked, want) {
+				t.Errorf("its check isn't told %q:\n%s", want, asked)
+			}
+		}
+	})
+	synctest.Test(t, func(t *testing.T) {
+		m := newMails(t)
+		body, err := m.Body(t.Context(), m.arrives(planned(m, types.FollowUpFire{SetAt: fire.SetAt, Task: "Write to Tom."}), firstTo(tom, "Hello.")).ID)
+		m.must(err)
+		if !strings.HasPrefix(body.Order, "the agent itself, for lena, one of the company's people: it planned this itself, and what had been asked of it then is not known") {
+			t.Errorf("of an order that nobody knows its check is told\n%s", body.Order)
+		}
+	})
+}
+
+// WHAT SOMEBODY ASKS FOR IN SEVERAL MESSAGES IS ONE ORDER, and "Yes, send it" orders what the agent
+// had proposed before. So the check has both, in a chat thread and in an email conversation, and the
+// proposal as the agent's own words, which bear nothing out by themselves. What others had said in the
+// thread is something that the agent read.
+//
+// Mutation: take the last message for the whole order, or the agent's words for a part of it.
+func TestAYesOrdersWhatTheAgentHadProposed(t *testing.T) {
+	t.Parallel()
+	const asks, proposes, yes = "Order 40 rungs from Tom, at tom@parts.example.com.", "I would write that we pay 12 EUR each. Shall I?", "Yes, send it to him."
+	for name, begin := range map[string]struct {
+		turn func(m *mails) *turnctx.Turn
+		by   string
+	}{
+		"in a thread": {func(m *mails) *turnctx.Turn {
+			turn := m.askedBy("founder", yes)
+			turn.Asked = builtin.AskedOf(turn, prefetch.Heard{Asker: asks, Own: proposes, Others: "Lena (lena): 5 cm each."}, nil)
+			return turn
+		}, "founder, one of the company's people, in chat: " + asks + "\n\n" + yes},
+		"by email": {func(m *mails) *turnctx.Turn {
+			first := m.comes(email.WhoPerson, asks)
+			if res := m.checkedAs(email.WordSend, m.turnOf(first), map[string]any{"text": proposes}); statusOf(t, res) != "on_its_way" {
+				t.Fatalf("premise: %+v", res)
+			}
+			m.leaves(m.ours()[0].ID, email.Outcome{State: email.StateDelivered})
+			turn := m.turnOf(m.comes(email.WhoPerson, yes, m.ours()[0]))
+			turn.Answers().Note(turnctx.Answer{Tool: "read_page", Output: "Rungs have 5 cm each."})
+			return turn
+		}, "founder, one of the company's people, by email: \u27e6subject\u27e7 Subject 1\n\n\u27e6text\u27e7\n" + asks + "\n\n" + yes},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				m := newMails(t)
+				first := m.arrives(begin.turn(m), firstTo("tom@parts.example.com", "We need 40 rungs of 5 cm and pay 12 EUR each."))
+				body, err := m.Body(t.Context(), first.ID)
+				m.must(err)
+				if body.Order != begin.by || body.Proposed != proposes {
+					t.Errorf("its check is told\n%s\nwant\n%s\nand of what the agent had said\n%s", body.Order, begin.by, body.Proposed)
+				}
+				if asked := m.asked(first.ID); !strings.Contains(asked, "We need 40 rungs of 5 cm and pay 12\u27e6only in what the agent says it read\u27e7 EUR each.") {
+					t.Errorf("its check is asked\n%s", asked)
+				}
+			})
+		})
+	}
 }
 
 // WHAT A COLLEAGUE ONLY QUOTES OR FORWARDS IS NOBODY'S ORDER, in whatever way their mail program
@@ -510,8 +601,10 @@ func TestAColleagueCanBeWrittenToEveryDay(t *testing.T) {
 			!strings.Contains(res.Output, "Colleagues can still be written to.") || strings.Contains(res.Output, builtin.ScheduleFollowUpTool) {
 			t.Fatalf("the sixth new address of a day answers %+v", res)
 		}
+		again := m.askedBy("founder", "And to Tom.")
+		again.Asked = builtin.AskedOf(again, prefetch.Heard{}, nil)
 		res, err := m.tools[builtin.SendEmailTool].(tools.SeatCallable).CallForTurn(tools.WithOffered(t.Context(),
-			[]string{builtin.ScheduleFollowUpTool}), m.askedBy("founder", "And to Tom."), firstTo(tom, "Hello."))
+			[]string{builtin.ScheduleFollowUpTool}), again, firstTo(tom, "Hello."))
 		if m.must(err); !strings.Contains(res.Output, "plan it for then with "+builtin.ScheduleFollowUpTool) {
 			t.Errorf("an agent that can plan its work is told %+v", res)
 		}

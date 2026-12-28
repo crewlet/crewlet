@@ -2,6 +2,7 @@ package builtin
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -42,9 +43,10 @@ type mailing struct {
 	drafts []email.Message
 }
 
-// ordered is who asked for an email and for what, all of it, as [email.Body] keeps the two apart:
-// the order, and what whoever asked only quoted or forwarded with it, which is nobody's order.
-type ordered struct{ order, forwarded string }
+// ordered is who asked for an email and for what, all of it, as [email.Body] keeps it apart: the order,
+// what whoever asked only quoted or forwarded with it, and what the agent itself had said to them
+// before. The last two are nobody's order.
+type ordered struct{ order, forwarded, proposed string }
 
 // begins is whether it begins a conversation.
 func (m mailing) begins() bool { return m.in.ID == uuid.Nil }
@@ -191,7 +193,7 @@ func (t *sendEmail) answer(ctx context.Context, talk mailTalk, in, ours email.Me
 		return mailing{}, &no
 	}
 	if began.Order != "" {
-		m.ask = ordered{mailcheck.OrderOfConversation(began.Order), began.Forwarded}
+		m.ask = ordered{mailcheck.OrderOfConversation(began.Order), began.Forwarded, began.Proposed}
 	}
 	return m, nil
 }
@@ -209,7 +211,7 @@ func (t *sendEmail) oncemore(ctx context.Context, talk mailTalk, ours email.Mess
 		no, _ := jsonResult(emailDeleted)
 		return mailing{}, &no
 	}
-	m := mailing{talk: talk, to: ours.Party, subject: givenSubject(args), ask: ordered{body.Order, body.Forwarded}, drafts: talk.emails}
+	m := mailing{talk: talk, to: ours.Party, subject: givenSubject(args), ask: ordered{body.Order, body.Forwarded, body.Proposed}, drafts: talk.emails}
 	if m.subject == "" {
 		m.subject = ours.Subject
 	}
@@ -310,92 +312,79 @@ func (d EmailDeps) mayBegin(ctx context.Context, turn *turnctx.Turn) *tools.Resu
 // orderIn is who asked for an email that a turn begins, and for what, and empty where that is
 // deleted. A TURN THAT HEARS WHAT BECAME OF AN EMAIL OF THE AGENT'S OWN HAS THE AGENT'S WORDS FOR
 // ITS ASK. What it goes by is that email's own order, or the email that it answered.
-//
-// OF A COLLEAGUE'S EMAIL THE ORDER IS WHAT THEY WROTE THEMSELVES. A stranger chose every word of one
-// that they forward, and to take that for an order would let the stranger give one.
 func (t *sendEmail) orderIn(ctx context.Context, turn *turnctx.Turn, talk mailTalk) (ordered, error) {
-	by, emails := turn.Requester, talk.woke
 	if len(talk.told) > 0 {
 		told := talk.told[0] // each has a turn to itself
-		if told.Answers == uuid.Nil {
-			body, err := t.body(ctx, told.ID)
-			return ordered{body.Order, body.Forwarded}, err
+		if told.Answers != uuid.Nil {
+			return t.orderByEmail(ctx, turn, talk, func(m email.Message) bool { return m.ID == told.Answers })
 		}
-		by, emails = told.Party.Seat, []uuid.UUID{told.Answers}
+		body, err := t.body(ctx, told.ID)
+		return ordered{body.Order, body.Forwarded, body.Proposed}, err
 	}
-	if len(emails) == 0 {
-		return ordered{order: orderOf(turn, by, turn.Title, false)}, nil
+	var err error
+	asked, planned := ordered{order: turn.Asked.Order, proposed: turn.Asked.Proposed}, turn.Asked.Planned
+	switch {
+	case types.InEmail(turn.ConversationKey):
+		asked, err = t.orderByEmail(ctx, turn, talk, func(m email.Message) bool {
+			return slices.Contains(talk.woke, m.ID) || !planned.IsZero() && !m.At.After(planned)
+		})
+	case asked.order == "":
+		err = errors.New("builtin: the turn began without a word of who asked for it")
 	}
-	var asked, forwarded []string
-	for _, id := range slices.Backward(emails) { // the oldest first
-		body, err := t.body(ctx, id)
-		if err != nil {
-			return ordered{}, err
-		}
-		if body.Text == "" {
+	if asked.order != "" && !planned.IsZero() {
+		asked.order += plannedOn(planned)
+	}
+	return asked, err
+}
+
+// maxAskedEmails is how many emails of a conversation with a colleague an order is made of, the newest
+// ones. Each is read from the book, and what somebody asks for stands in the last few.
+const maxAskedEmails = 10
+
+// orderByEmail is what a colleague asked for in an email conversation, from the newest email of theirs
+// that is one the turn goes by. THEY SAY IT IN SEVERAL, as in "Yes, send it": so theirs before that
+// one are in the order too, and what the agent had written between them stands beside it.
+//
+// THE ORDER IS WHAT THEY WROTE THEMSELVES. A stranger chose every word of an email that they forward,
+// and to take that for an order would let the stranger give one.
+func (t *sendEmail) orderByEmail(ctx context.Context, turn *turnctx.Turn, talk mailTalk, goesBy func(email.Message) bool) (
+	ordered, error) {
+
+	from := slices.IndexFunc(talk.emails, func(m email.Message) bool { return !m.Out && shownToAgent(m) && goesBy(m) })
+	if from < 0 {
+		return ordered{}, nil
+	}
+	by, found := talk.emails[from].Party.Seat, false
+	var asked, forwarded, proposed []string
+	for _, m := range slices.Backward(talk.emails[from:min(from+maxAskedEmails, len(talk.emails))]) { // the oldest first
+		if !shownToAgent(m) || m.Party.Seat != by {
 			continue
 		}
-		in := slices.IndexFunc(talk.emails, func(m email.Message) bool { return m.ID == id })
-		own, others := mailread.OwnWords(body.Text, in < 0 || len(talk.emails[in].Refers) > 0)
-		if asked = append(asked, redact.Secrets(own)); others != "" { // as the title of any other work is
+		body, err := t.body(ctx, m.ID)
+		switch {
+		case err != nil:
+			return ordered{}, err
+		case body.Text == "":
+			continue
+		case m.Out:
+			proposed = append(proposed, body.Text)
+			continue
+		}
+		found = true
+		own, others := mailread.OwnWords(body.Text, len(m.Refers) > 0)
+		if own != "" {
+			asked = append(asked, redact.Secrets(own)) // as the ask of any other work is
+		}
+		if others != "" {
 			forwarded = append(forwarded, others)
 		}
 	}
-	if len(asked) == 0 {
+	if !found {
 		return ordered{}, nil
 	}
-	return ordered{orderOf(turn, by, strings.Join(asked, "\n\n"), len(forwarded) > 0), strings.Join(forwarded, "\n\n")}, nil
-}
-
-// onlyForwarded names what is kept apart from an order, for whoever reads that alone.
-const onlyForwarded = "words that they only quote or forward, which are not shown here"
-
-// orderOf is who asked for the work of a turn and for what: the message, the task or the schedule,
-// asked being its own words and by whose message it is, if it is one. forwards is whether something
-// was taken out of them that they only passed on. IT IS THE ENGINE'S AND NEVER THE
-// AGENT'S, since the check goes by it. Of work that a colleague's agent handed on it names the first
-// one who asked, and the agent. A follow-up is the agent's own, for whoever it works for: its words
-// are the agent's from then. The check was tested with these forms (internal/email/mailcheck).
-func orderOf(turn *turnctx.Turn, by, asked string, forwards bool) string {
-	asked, by = strings.TrimSpace(asked), strings.TrimSpace(by)
-	self := turn.Handle()
-	as := types.ActingAs(self, by, turn.RequesterLogin, turn.RequesterApps, turn.WorkingFor)
-	if as.Kind != types.ActsAsSeat {
-		if schedule, task, ok := types.ScheduleOf(asked); ok {
-			return `the schedule "` + schedule + `": ` + task
-		}
-		return "the agent itself: " + asked
-	}
-	who := whoIs(turn, as.Seat)
-	switch by {
-	case as.Seat:
-	case "", self:
-		who = "the agent itself, for " + who
-	default:
-		who += ", through " + whoIs(turn, by)
-	}
-	if _, byEmail := types.EmailThread(turn.ConversationKey); byEmail {
-		who += ", by email"
-	} else if turn.Transport != "" {
-		who += ", in chat"
-	}
-	switch {
-	case forwards && asked == "":
-		return who + ": nothing but " + onlyForwarded + "."
-	case forwards:
-		who += ", with " + onlyForwarded
-	}
-	return who + ": " + asked
-}
-
-// whoIs is a seat as an order names it: its handle, and whether that is a person or an agent.
-func whoIs(turn *turnctx.Turn, handle string) string {
-	if turn.Org != nil {
-		if seat := turn.Org.SeatByHandle(handle); seat != nil && !seat.IsHuman() {
-			return handle + ", an agent of the company"
-		}
-	}
-	return handle + ", one of the company's people"
+	const between = "\n\n"
+	return ordered{orderOf(turn, by, strings.Join(asked, between), len(forwarded) > 0), strings.Join(forwarded, between),
+		strings.Join(proposed, between)}, nil
 }
 
 // tellWhoAsked ends what an agent hears of an email that nobody gets.

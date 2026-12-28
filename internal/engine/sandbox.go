@@ -2446,6 +2446,7 @@ func (e *Engine) persistSuspension(ctx context.Context, r *runner.Runner, turnID
 	suspension.State.Ask = tel.ask
 	suspension.State.AskProvenance = tel.askLabel
 	suspension.State.Interactions = tel.interactions
+	suspension.State.Asked = tel.asked
 	suspension.State.Deadline = tel.deadline
 	// HELD TO ITS SHARE OF THE RUN'S ROW ([sandbox.ExecuteStateBytes]): the
 	// closed rounds condensed where the state is past it — down to one count
