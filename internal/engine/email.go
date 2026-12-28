@@ -22,11 +22,13 @@ type emailPart struct {
 	server  emailServer  // what its tests found, and so how its door stands (emailtests.go)
 	signing emailSigning // its copy of the key emails are signed with (emailkeys.go)
 
-	// workers, tests and book stand in for the lists below and for the company's book
-	// ([Engine.EmailBook]), for a test of the engine.
+	// workers, tests, book and people stand in for the lists below, for the company's book
+	// ([Engine.EmailBook]) and for its accounts ([Engine.emailPeople]), for a test of the
+	// engine.
 	workers []emailWorker
 	tests   []emailTest
 	book    allEmails
+	people  emailPeople
 }
 
 // emailNeed is what has to hold for a worker to run.
