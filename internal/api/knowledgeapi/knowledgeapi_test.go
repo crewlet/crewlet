@@ -69,6 +69,12 @@ func node(a *app) knowledgeapi.Options {
 
 func send(t *testing.T, with knowledgeapi.Options, grants []iam.Grant, route, body string, into any) *httptest.ResponseRecorder {
 	t.Helper()
+	return sendAs(t, with, iam.Principal{ID: uuid.NewSHA1(auth.TokenNamespace, []byte("ops")), Login: iam.TokenLogin("ops"),
+		Kind: iam.KindMachine, Stage: iam.StageActive, Grants: grants, ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour)}, route, body, into)
+}
+
+func sendAs(t *testing.T, with knowledgeapi.Options, caller iam.Principal, route, body string, into any) *httptest.ResponseRecorder {
+	t.Helper()
 	s, err := knowledgeapi.New(with)
 	if err != nil {
 		t.Fatal(err)
@@ -79,8 +85,6 @@ func send(t *testing.T, with knowledgeapi.Options, grants []iam.Grant, route, bo
 	}
 	method, path, _ := strings.Cut(route, " ")
 	r := httptest.NewRequest(method, path, strings.NewReader(body))
-	caller := iam.Principal{ID: uuid.NewSHA1(auth.TokenNamespace, []byte("ops")), Login: iam.TokenLogin("ops"),
-		Kind: iam.KindMachine, Stage: iam.StageActive, Grants: grants, ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour)}
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, r.WithContext(iam.WithPrincipal(r.Context(), caller)))
 	if into != nil {
@@ -107,6 +111,22 @@ func TestOnlyAnAdministratorPublishes(t *testing.T) {
 		}
 		if w := send(t, node(a), []iam.Grant{iam.GrantAdmin}, route, body, nil); w.Code/100 != 2 {
 			t.Errorf("%s answers an administrator %d %s", route, w.Code, w.Body)
+		}
+	}
+}
+
+// WHAT CHANGES A PAGE ASKS WHO IT IS AGAIN, as every change an administrator makes does, and
+// looking doesn't: a browser that was left open publishes nothing.
+func TestAChangeNeedsAFreshSignIn(t *testing.T) {
+	t.Parallel()
+	away := iam.Principal{ID: uuid.New(), Login: "ada", Kind: iam.KindPerson, Stage: iam.StageActive, Grants: []iam.Grant{iam.GrantAdmin}}
+	for route, body := range map[string]string{
+		"GET /knowledge/base": "", "GET /knowledge/skills/imported": "", "PUT /knowledge/pages": onePage, "DELETE /knowledge/skills/1": "",
+	} {
+		a := &app{pages: []skills.Page{{ID: "1", Title: "Deploying", Text: deploy}}}
+		looks := strings.HasPrefix(route, "GET ")
+		if w := sendAs(t, node(a), away, route, body, nil); (w.Code/100 == 2) != looks || len(a.did) != 0 {
+			t.Errorf("%s after an old sign-in answers %d %s, and did %v", route, w.Code, w.Body, a.did)
 		}
 	}
 }

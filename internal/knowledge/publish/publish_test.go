@@ -159,6 +159,17 @@ func skillText(key, title string) string {
 	return "---\nkey: " + key + "\ntitle: " + title + "\nsummary: How this company does it.\nphases: [execute]\ntrigger:\n  mcp_server: gitlab\n---\n\n# " + title + "\n\n- Tag the release.\n"
 }
 
+// A head with a fence of its own is still one block, which ends where the head does.
+func TestAToolSkillsHeadIsOneBlockWhateverIsInIt(t *testing.T) {
+	t.Parallel()
+	text := strings.Replace(skillText("Deploy", "Deploying"), "summary: How this company does it.\n", "summary: |\n  Run\n  ```\n  make deploy\n  ```\n", 1)
+	files := read(t, map[string]string{"eng/deploy.md": text})
+	skill, err := skills.Parse(skills.FromMarkdown(files[0].Page.Text), skills.Source{})
+	if err != nil || skill.Summary != "Run\n```\nmake deploy\n```" || !strings.Contains(skill.Body, "Tag the release.") {
+		t.Errorf("the page reads back as %+v, %v:\n%s", skill, err, files[0].Page.Text)
+	}
+}
+
 // A FILE GOES WHERE IT SAYS, not where it lies: a tool skill in another folder's space would
 // be an instruction for one moment that every agent's search finds.
 func TestAToolSkillGoesToTheSpaceOfTheSkillsWhereverItLies(t *testing.T) {

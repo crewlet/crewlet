@@ -3,6 +3,7 @@ package confluence_test
 import (
 	"context"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"maps"
@@ -350,6 +351,13 @@ func TestAPageIsStoredAsItsMarkdownRendersIt(t *testing.T) {
 		stored := w.pages[done.ID].Body
 		if strings.Contains(stored, "&lt;") || !strings.Contains(stored, "<li>") || !strings.Contains(stored, "<em>it</em>") {
 			t.Errorf("the page is stored as %q", stored)
+		}
+		// Confluence reads XML, where the first `]]>` ends a section of characters.
+		var page struct {
+			Head string `xml:"structured-macro>plain-text-body"`
+		}
+		if err := xml.Unmarshal([]byte("<page>"+stored+"</page>"), &page); err != nil || page.Head != "" && page.Head != head {
+			t.Errorf("the page's head is stored as %q, %v", page.Head, err)
 		}
 	}
 	page, _, err := confluence.SkillPage(t.Context(), to.Client, "p2")

@@ -30,7 +30,7 @@ func TestAPageIsWrittenAsTheCompany(t *testing.T) {
 			var signed error
 			b.program["knowledge_write"] = func(ctx context.Context, q asktest.Question) (any, error) {
 				asked = string(q.Raw)
-				_, signed = q.Get(ctx, pages, "company")
+				_, signed = q.Post(ctx, pages, "company", map[string]any{}, nil)
 				return map[string]any{"id": "7", "version": "13", "url": "https://acme.shelf.example.com/ENG/7", "labels": []string{"Crewlet-Skill"}[:len(c.page.Labels)]}, nil
 			}
 			got, err := b.WritePage(t.Context(), c.page)
@@ -41,7 +41,7 @@ func TestAPageIsWrittenAsTheCompany(t *testing.T) {
 			if !strings.HasSuffix(asked, c.ends) || strings.Contains(asked, `"agent"`) {
 				t.Errorf("the question is\n%s\nand should end with\n%s", asked, c.ends)
 			}
-			if signed != nil || b.requests() != "GET "+pages+" Bearer the-key-of-the-company" {
+			if signed != nil || b.requests() != "POST "+pages+" Bearer the-key-of-the-company" {
 				t.Errorf("the wiki got %q, %v", b.requests(), signed)
 			}
 		})
