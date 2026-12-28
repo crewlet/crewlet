@@ -987,10 +987,10 @@ func TestALateYesToFormerSettingsOpensNoDoor(t *testing.T) {
 	})
 }
 
-// WHAT NEEDS AN OPEN DOOR ENDS THE MOMENT EMAIL DOES, though the door's own state comes a
-// moment later: it shuts once its tests have ended, and one of them may heed nothing.
+// WHAT NEEDS AN OPEN DOOR ENDS THE MOMENT EMAIL DOES, and the door's own state with it, though a
+// test under way heeds nothing.
 //
-// Mutation: ask only the door whether it is open.
+// Mutations, each red: ask only the door whether it is open, or have only its tests shut it.
 func TestWhatNeedsAnOpenDoorEndsWithEmail(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -1007,8 +1007,8 @@ func TestWhatNeedsAnOpenDoorEndsWithEmail(t *testing.T) {
 			t.Fatalf("premise: behind an open door the lane ran %d times", runs)
 		}
 		stopEmailOf(t, fleet)
-		if _, stops, behind := lane.since(); stops != 1 || behind || !e.emailDoorOpen() {
-			t.Errorf("as email is stopped the lane was stopped %d times and goes on: %t, with the door's own state open: %t",
+		if _, stops, behind := lane.since(); stops != 1 || behind || e.emailDoorOpen() {
+			t.Errorf("as email is stopped the lane was stopped %d times, goes on: %t, and the door is open: %t, want it stopped once and the door shut",
 				stops, behind, e.emailDoorOpen())
 		}
 		time.Sleep(5 * time.Second)
