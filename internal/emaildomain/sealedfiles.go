@@ -50,6 +50,7 @@ type contents struct {
 	Text      int64          `json:"text,omitempty"`
 	Order     int64          `json:"order,omitempty"`
 	Forwarded int64          `json:"forwarded,omitempty"`
+	Proposed  int64          `json:"proposed,omitempty"`
 	Bytes     int64          `json:"bytes,omitempty"`
 	Sources   []sourceLength `json:"sources,omitempty"`
 	Original  int64          `json:"original,omitempty"`
@@ -64,7 +65,7 @@ type sourceLength struct {
 
 // beforeOriginal is how many bytes stand between the contents and the original.
 func (c contents) beforeOriginal() int64 {
-	n := c.Text + c.Order + c.Forwarded + c.Bytes
+	n := c.Text + c.Order + c.Forwarded + c.Proposed + c.Bytes
 	for _, s := range c.Sources {
 		n += s.Text
 	}
@@ -81,9 +82,9 @@ func (s *SealedFiles) Keep(ctx context.Context, f File) (objstore.Object, error)
 		return objstore.Object{}, fmt.Errorf("emaildomain: get the company's keys for email: %w", err)
 	}
 	c := contents{Text: int64(len(f.Body.Text)), Order: int64(len(f.Body.Order)), Forwarded: int64(len(f.Body.Forwarded)),
-		Bytes: int64(len(f.Body.Bytes))}
+		Proposed: int64(len(f.Body.Proposed)), Bytes: int64(len(f.Body.Bytes))}
 	parts := []io.Reader{strings.NewReader(f.Body.Text), strings.NewReader(f.Body.Order), strings.NewReader(f.Body.Forwarded),
-		bytes.NewReader(f.Body.Bytes)}
+		strings.NewReader(f.Body.Proposed), bytes.NewReader(f.Body.Bytes)}
 	for _, source := range f.Body.Sources {
 		c.Sources = append(c.Sources, sourceLength{Tool: source.Tool, Seen: source.Seen, Text: int64(len(source.Text))})
 		parts = append(parts, strings.NewReader(source.Text))
@@ -249,7 +250,8 @@ func (f *openFile) body() (b email.Body, err error) {
 		return text
 	}
 	b.Text, b.Order = string(next(f.holds.Text)), string(next(f.holds.Order))
-	b.Forwarded, b.Bytes = string(next(f.holds.Forwarded)), next(f.holds.Bytes)
+	b.Forwarded, b.Proposed = string(next(f.holds.Forwarded)), string(next(f.holds.Proposed))
+	b.Bytes = next(f.holds.Bytes)
 	for _, source := range f.holds.Sources {
 		b.Sources = append(b.Sources, email.Source{Tool: source.Tool, Seen: source.Seen, Text: string(next(source.Text))})
 	}

@@ -156,7 +156,8 @@ func TestNoTextOfAnEmailCrossesToAnotherNode(t *testing.T) {
 		t.Fatalf("take it: %+v, %v", in, err)
 	}
 	d := answer(in.ID)
-	d.Body = email.Body{Text: "Dear Jane, it is narwhal", Order: "tell her narwhal", Forwarded: "> a narwhal?", Bytes: []byte("To: Jane narwhal"),
+	d.Body = email.Body{Text: "Dear Jane, it is narwhal", Order: "tell her narwhal", Forwarded: "> a narwhal?", Proposed: "Is it a narwhal?",
+		Bytes:   []byte("To: Jane narwhal"),
 		Sources: []email.Source{{Tool: "read_page", Text: "the page says narwhal"}}}
 	out, err := from.Write(t.Context(), d)
 	if err != nil || out.State != email.StateChecking {
