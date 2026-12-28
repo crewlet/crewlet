@@ -104,8 +104,8 @@ func (e *Engine) testCheckModel(ctx context.Context, second bool) coord.MailTest
 				"detail", "it was asked about an invented email, and is asked again in an hour, or as soon as "+
 					"the model or its sign-in changes; no email is taken until it answers")
 		default:
-			// The model read nothing. What kept it from that is seen without a question for as long as
-			// it lasts, so the first test after it asks the model.
+			// That says nothing of the model. What it was is seen without a question for as long as it
+			// lasts, so the first test after it asks the model.
 			return m.told(err)
 		}
 	}

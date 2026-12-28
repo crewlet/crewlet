@@ -183,7 +183,7 @@ func (a checkAsker) ask(ctx context.Context, q mailcheck.Question) (mailcheck.An
 	}
 	provider, err := m.run.from(place.entry).called(func(key string, inner llm.Provider) llm.Provider {
 		member := checkMember{key: key, place: place, trial: a.trial, Provider: recordedProvider{inner: inner, key: key,
-			use:    auxspend.Use{Stage: types.AuxStageBackground, Purpose: m.purpose},
+			use:    m.use,
 			ledger: a.e.auxSpend, zone: meter.basis.zone, now: a.e.now, clock: a.e.budgetClock,
 			begin: m.run.inFlight(a.e.ledger, key)}}
 		if len(m.run.members) > 1 {
@@ -263,7 +263,8 @@ type checkModel struct {
 	// setting is where the company names it, and ref the entry or fleet that it names there.
 	setting, ref string
 	company      *Company
-	purpose      types.AuxPurpose
+	// use is what an answer of it is booked as.
+	use auxspend.Use
 	// run is the entries that can be asked now, and slots how many checks each may run.
 	run   helperRun
 	slots []checkSlots
@@ -272,9 +273,11 @@ type checkModel struct {
 // model is the first or the second model of company, and the [emailNoWord] of asking it where
 // it would refuse as far as this node knows without a call.
 func (c emailChecker) model(ctx context.Context, company *Company, second bool) (checkModel, error) {
-	m, job := checkModel{setting: "email.checks.model", company: company, purpose: types.AuxEmailCheck}, config.JobEmailCheck
+	job, m := config.JobEmailCheck, checkModel{setting: "email.checks.model", company: company,
+		use: auxspend.Use{Stage: types.AuxStageBackground, Purpose: types.AuxEmailCheck}}
 	if second {
-		m.setting, m.purpose, job = "email.checks.second_model", types.AuxEmailSecondCheck, config.JobEmailSecondCheck
+		job, m.setting = config.JobEmailSecondCheck, "email.checks.second_model"
+		m.use = auxspend.Use{Stage: types.AuxStageBackground, Purpose: types.AuxEmailSecondCheck}
 	}
 	ref, err := c.e.email.checks.ref(company, job)
 	if err != nil {
