@@ -1,0 +1,60 @@
+name: try
+# TEMPORARY, this branch only: a tree's own cases on the runners.
+on:
+  push:
+    branches: [tmp/rebuilt-breaks]
+permissions:
+  contents: read
+jobs:
+  try:
+    name: try ${{ strategy.job-index }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        what:
+          - 'grp x18-went-back-unseen x19-new-node-unseen w22-manifest-names-checkpoint x16-database-first z20-by-the-rows-alone z21-evicted-asks-all-the-same z22-unsaid-to-who-evicts v08-gives-up-unasked v18-mark-unwritten'
+          - 'grp v19-own-word-kept v21-unsaid-in-the-row w41-known-under-publishing w30-peer-unlooked w31-peer-unfetched w32-status-unsaid w33-permit-goes-on x20-snapshots-first x21-reach-unsaid'
+          - 'grp x27-restore-leaves-one-out v15-row-age-alone v16-presence-alone v17-unsaid-is-nothing z28-away-row-unseen x11-older-generation-back x17-stop-writes-nothing x08-asked-unsaid x09-reanchor-unasked'
+          - 'grp x10-decision-unwritten z34-no-checkpoint-is-recreated z35-granted-without-the-question z30-served-stops-nothing-in-the-engine z31-stop-unsaid-beside-an-error z18-any-eviction z19-another-nodes z23-names-what-is-held z24-names-what-a-trim-took'
+          - 'grp z25-deleted-log-judged-by-number x24-a-log-unjudged x25-usage-judged x26-a-log-unlisted v20-chosen-one-stopped z26-goes-on-unwritten z43-empty-never-served x13-own-log-by-its-beginning x15-asking-log-unnamed'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: rig
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: tree
+          ref: cee6e065f474100d688b8d030411248d7516dc52
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: tree/go.mod
+          cache: false
+      - name: try it
+        working-directory: tree
+        env:
+          WHAT: ${{ matrix.what }}
+          JOB: ${{ strategy.job-index }}
+        run: |
+          # shellcheck disable=SC2086 # WHAT is a list of arguments
+          set -o pipefail
+          bash ../rig/try.sh $WHAT 2>&1 | grep --line-buffered -v '^go: ' | tee "/tmp/try-$JOB.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: try-${{ strategy.job-index }}
+          path: /tmp/try-*.txt
+  sum:
+    needs: try
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: all
+          merge-multiple: true
+      - run: for f in all/*.txt; do echo "##### $f"; head -c 15000 "$f"; echo; done
