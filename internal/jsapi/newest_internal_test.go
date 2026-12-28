@@ -2,15 +2,21 @@ package jsapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
+	_ "unsafe" // The server's clock is linked to by name.
 
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
+
+	"github.com/crewlet/crewlet/internal/jsprovision"
 )
 
 // A PASS THAT DID NOT COME TO ITS END SAYS SO, whatever was handed over by then: a delivery
@@ -143,5 +149,86 @@ func TestALeaderIsBelievedOnlyWhileItHearsFromItsGroup(t *testing.T) {
 		if got := settledLeader(&server.StreamInfo{Cluster: tc.cluster, TimeStamp: now}); got != tc.settled {
 			t.Errorf("%s: settled %t, want %t", tc.name, got, tc.settled)
 		}
+	}
+}
+
+// The server's own clock, which it keeps to itself: linked to by name, so these are what the
+// server in this build goes by, and one that is renamed doesn't link.
+var (
+	//go:linkname serverHeartbeat github.com/nats-io/nats-server/v2/server.hbInterval
+	serverHeartbeat time.Duration
+	//go:linkname serverShortestElection github.com/nats-io/nats-server/v2/server.minElectionTimeout
+	serverShortestElection time.Duration
+	//go:linkname serverLostQuorum github.com/nats-io/nats-server/v2/server.lostQuorumInterval
+	serverLostQuorum time.Duration
+	//go:linkname serverLostQuorumCheck github.com/nats-io/nats-server/v2/server.lostQuorumCheck
+	serverLostQuorumCheck time.Duration
+)
+
+// WHAT A LEADER'S WORD IS WORTH IS THE SERVER'S CLOCK TO SAY: it is believed for less time
+// than another needs to be elected, and for more than one heartbeat lost; and the one before
+// it is reckoned with for longer than it needs to notice that it leads no more.
+//
+// Mutation: set either bound past the server's.
+func TestTheBoundsOnALeadersWordRestOnTheServersClock(t *testing.T) {
+	t.Parallel()
+	if heardWithin >= serverShortestElection {
+		t.Errorf("a leader is believed %v after it last heard from its group, which may have elected another after %v",
+			heardWithin, serverShortestElection)
+	}
+	if heardWithin <= 2*serverHeartbeat {
+		t.Errorf("a leader is believed for %v, so one heartbeat lost of one every %v and a well one is not",
+			heardWithin, serverHeartbeat)
+	}
+	if notices := serverLostQuorum + serverLostQuorumCheck; reignSettles <= notices {
+		t.Errorf("a leader is alone %v after its election, and the one before it notices after %v at most",
+			reignSettles, notices)
+	}
+}
+
+// A LEADER THAT NEVER HEARS FROM A MAJORITY IS ASKED FOR AS LONG AS ITS READER HAS, and no
+// longer: the read then says that the group has no leader, and hands on nothing that this
+// one holds. It is asked at the pace of a group that elects, not at once again.
+//
+// Mutation: have [Leader.subjectsPage] read what any leader states, and its copy is listed.
+func TestALeaderHeardByNobodyIsAskedForAsLongAsItsReaderHas(t *testing.T) {
+	t.Parallel()
+	for name, has := range map[string]time.Duration{"its caller's term": 7 * time.Second, "the client's own": 0} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				const own = 5 * time.Second
+				asked := 0
+				leader := &Leader{stream: "LOG", info: "info", timeout: own, paged: new(atomic.Int64),
+					conn: requests(func(context.Context, string) (*nats.Msg, error) {
+						asked++
+						since := time.Now().Add(-time.Hour)
+						data, err := json.Marshal(server.JSApiStreamInfoResponse{ApiPaged: server.ApiPaged{Total: 1},
+							StreamInfo: &server.StreamInfo{Config: server.StreamConfig{Storage: server.FileStorage},
+								State: server.StreamState{LastSeq: 7, Subjects: map[string]uint64{"log.a": 1}},
+								Cluster: &server.ClusterInfo{Leader: "a", LeaderSince: &since,
+									Replicas: []*server.PeerInfo{{Name: "b", Active: time.Minute}, {Name: "c", Active: time.Minute}}}}})
+						return &nats.Msg{Data: data}, err
+					})}
+				ctx, bound := t.Context(), own
+				if has > 0 {
+					var cancel context.CancelFunc
+					ctx, cancel = context.WithTimeout(ctx, has)
+					defer cancel()
+					bound = has
+				}
+				named, began := 0, time.Now()
+				index, err := leader.Index(ctx, "log.>", func(names map[string]uint64) error { named += len(names); return nil })
+				if took := time.Since(began); took > bound {
+					t.Errorf("the read ended after %v, and it had %v", took, bound)
+				}
+				if !jsprovision.Leaderless(err) || index != (Index{}) || named != 0 {
+					t.Errorf("a leader heard by nobody = %+v, %d names, %v, want a group without a leader", index, named, err)
+				}
+				if most := int(bound/jsprovision.Clustered(false).Timing().ReAsk) + 1; asked < 2 || asked > most {
+					t.Errorf("it was asked %d times, want 2 to %d", asked, most)
+				}
+			})
+		})
 	}
 }

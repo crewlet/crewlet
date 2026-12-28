@@ -462,9 +462,11 @@ record and the store's clock first.
 A leader cut off from its quorum does not know it at once. Until nats-server's
 lost-quorum check notices (ten seconds without a quorum, checked every ten
 seconds) it goes on answering reads by key from its own copy, while the other members
-have elected a successor. A listing doesn't take [such a leader's
-word](#the-three-valued-answer). Every **write** through it fails for that whole
-time, since it has nothing to commit against. This is the isolated former
+have elected a successor. A listing is held to more ([The three-valued
+answer](#the-three-valued-answer)): to a leader that heard from a majority within
+the last three seconds, where the others take at least four to elect another.
+Every **write** through a leader cut off fails for that whole time, since it has
+nothing to commit against. This is the isolated former
 leader the state logs' `linearizable` level is built around
 ([Read consistency](../guides/consistency.md#how-linearizable-actually-works)).
 The coordination store pays no barrier append per read to rule it out, because

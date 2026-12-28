@@ -450,10 +450,12 @@ func leads(cluster *server.ClusterInfo) bool {
 	return heard > (len(cluster.Replicas)+1)/2
 }
 
-// heardWithin is how lately a leader must have heard from its group. Three seconds: a
-// member that hears nothing from its leader waits at least four before it stands for
-// election (raft.go, minElectionTimeout), and one that is well answers a heartbeat a
-// second.
+// heardWithin is how lately a leader must have heard from its group. Three seconds rest on
+// two of the server's own (nats-server raft.go): LESS than the four that a member which
+// hears nothing from its leader waits before it stands for election (minElectionTimeout), so
+// a leader believed has no other beside it; and MORE than two of the heartbeats that a
+// member which is well answers once a second (hbInterval), so one lost costs nothing.
+// TestTheBoundsOnALeadersWordRestOnTheServersClock goes red where a server's differ.
 const heardWithin = 3 * time.Second
 
 // settledLeader reports whether info's leader has led for [reignSettles], or has nobody
@@ -464,8 +466,10 @@ func settledLeader(info *server.StreamInfo) bool {
 }
 
 // reignSettles is how long after an election the leader before may still answer as one:
-// the twenty seconds it takes to notice ([led]), and ten for an answer of its group that
-// was under way.
+// the twenty seconds it takes at most to notice that it hears from nobody (nats-server
+// raft.go: ten of silence, lostQuorumInterval, looked at every ten, lostQuorumCheck), and
+// ten more for an answer of its group that was under way.
+// TestTheBoundsOnALeadersWordRestOnTheServersClock holds it to those two.
 const reignSettles = 30 * time.Second
 
 // refused is why an answer to a request for the stream's info states no leader's
