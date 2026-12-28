@@ -1854,7 +1854,7 @@
           ]
         },
         "signups": {
-          "description": "The sites an agent may sign up at with an email address: each by the domain its emails come from, such as tool.example.com. The agent asks for its address there with the sign_up_email tool, and only emails proven to come from that domain, or a name below it, reach the agent at it. At most 100. One that is taken out ends its addresses at once.",
+          "description": "The sites an agent may sign up at with an email address: each by the domain its emails come from, such as tool.example.com. The agent has a tool that gives it an address for each, and only emails proven to come from that domain, or a name below it, reach the agent there. At most 100. One that is taken out ends its addresses at once.",
           "items": {
             "type": [
               "string",

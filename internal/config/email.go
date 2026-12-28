@@ -35,7 +35,7 @@ type Email struct {
 	// Systems are the programs whose emails start a job of one agent's, and Signups the sites
 	// that agents may sign up at. Each has an address of its own (emailsystems.go).
 	Systems []EmailSystem `yaml:"systems,omitempty" json:"systems,omitempty" desc:"The systems whose emails start a job: each writes to an address of its own that nobody can guess, which crewlet email status shows an administrator. At most 100. One that is taken out ends its address at once."`
-	Signups []string      `yaml:"signups,omitempty" json:"signups,omitempty" desc:"The sites an agent may sign up at with an email address: each by the domain its emails come from, such as tool.example.com. The agent asks for its address there with the sign_up_email tool, and only emails proven to come from that domain, or a name below it, reach the agent at it. At most 100. One that is taken out ends its addresses at once."`
+	Signups []string      `yaml:"signups,omitempty" json:"signups,omitempty" desc:"The sites an agent may sign up at with an email address: each by the domain its emails come from, such as tool.example.com. The agent has a tool that gives it an address for each, and only emails proven to come from that domain, or a name below it, reach the agent there. At most 100. One that is taken out ends its addresses at once."`
 
 	// Budget is how many emails the whole company may receive and send, and SeatBudget
 	// how many each agent may, unless its role's `email_budget` says. See [EmailBudget].
