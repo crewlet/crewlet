@@ -1,20 +1,8 @@
 # ADR-0148: AWS is read for the atlas as a role of its own, which holds no action that answers a secret
 
 - **Status:** accepted
-- **Authority:** `internal/aws`
-- **Enforced-by:**
-  - `internal/aws.TestTheAccountIsReadAsTheAtlasDrawsIt`
-  - `internal/aws.TestTheReadAsksOnlyWhatTheRoleAllowsAndTheRoleAllowsOnlyThat`
-  - `internal/aws.TestTheAtlasRoleNamesEveryActionAndNoneAnswersASecret`
-  - `internal/aws.TestReadReadsNoFunctionConfiguration`
-  - `internal/aws.TestNoUnmappedFieldReachesTheAtlasFromAWS`
-  - `internal/aws.TestNoCredentialShapeReachesTheAtlasFromAWS`
-  - `internal/aws.TestARefusedListingIsUnreadAndItsEarlierClaimsStand`
-  - `internal/aws.TestAFaultOrARefusedSignInFailsTheReadWhole`
-  - `internal/aws.TestTheReaderIsOffUntilAskedForAndSaysTheStepWhenTheStackLacksIt`
-  - `internal/aws.TestTheStackHoldsTheAtlasRoleOnlyWhenAskedFor`
-  - `internal/aws.TestTheCheckHoldsTheAtlasRoleApartFromTheAgents`
-  - `internal/aws.TestTheConnectFormOffersTheAtlasReader`
+- **Authority:** `internal/atlas/collect`
+- **Enforced-by:** nothing
 - **Cost-when-tried:** not tried. The provisioner reads only IAM, and an agent's session is named for the agent in CloudTrail, so neither identity the stack held could read the account for the atlas honestly.
 - **Tag-status:** unreleased
 

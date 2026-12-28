@@ -13,11 +13,6 @@ import (
 var ErrNoGoogleCloudLevel = errors.New("the agent's roles are not one Google Cloud level on every project: " +
 	"save the level it should hold here, and Crewlet sets its roles to that")
 
-// ErrNoAWSLevel refuses keeping an IAM role's policies when they are no
-// level's: a seat names a level, and none of them is what it holds.
-var ErrNoAWSLevel = errors.New("the role's AWS policies match no level: " +
-	"save the level it should hold here, and Crewlet attaches that level's policies")
-
 // KeptAccess is one seat's lane as the vendor holds it, in the document's
 // terms: what "Keep the vendor's setting" (after drift, D2) and "Keep off"
 // (after the account was turned off at the vendor, D3) write, so the next sync
@@ -35,11 +30,6 @@ func KeptAccess(lane Lane, want Desired, have Observed) (Desired, error) {
 		return kept, nil
 	}
 	switch lane {
-	case LaneAWS:
-		if !slices.Contains(config.AWSLevels(), have.Level) {
-			return Desired{}, ErrNoAWSLevel
-		}
-		kept.Level = have.Level
 	case LaneGoogleCloud:
 		if !slices.Contains(config.GoogleCloudLevels(), have.Level) {
 			return Desired{}, ErrNoGoogleCloudLevel

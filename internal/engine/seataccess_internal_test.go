@@ -261,7 +261,7 @@ roles:
 	}
 	// AN INTEGRATION THE COMPANY DOES NOT CONNECT is not configured, and
 	// says nothing.
-	if _, err := managed.syncSeatAccess(t.Context(), integration.KindAWS, seatSync{}); !errors.Is(err, integration.ErrNotConfigured) {
+	if _, err := managed.syncSeatAccess(t.Context(), integration.KindGoogleCloud, seatSync{}); !errors.Is(err, integration.ErrNotConfigured) {
 		t.Fatalf("an unconnected integration's sync = %v, want it not configured", err)
 	}
 }

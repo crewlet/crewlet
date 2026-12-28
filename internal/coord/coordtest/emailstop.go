@@ -63,6 +63,47 @@ var emailStopCases = []fleetCase{{
 		}
 	},
 }, {
+	// ANOTHER STOP TAKES ITS PLACE IN ONE STEP, at the version that was read: a watch hears
+	// the second and no lift between the two, since a node that hears one sends email.
+	name: "a stop of email is replaced without a moment of none",
+	fn: func(h *fleetHarness) {
+		if _, replaced, err := h.f.ReplaceEmailStop(h.ctx, h.emailStop("jane-doe", "a customer complained"), 0); err != nil || replaced {
+			h.t.Fatalf("replacing no stop = (%v, %v), want nothing written and no error", replaced, err)
+		}
+		first, _, err := h.f.CreateEmailStop(h.ctx, h.emailStop("jane-doe", "a customer complained"))
+		if err != nil {
+			h.t.Fatalf("CreateEmailStop: %v", err)
+		}
+		ctx, cancel := context.WithCancel(h.ctx)
+		defer cancel()
+		const what = "email stop"
+		updates, err := h.f.WatchEmailStop(ctx)
+		if err != nil {
+			h.t.Fatalf("WatchEmailStop: %v", err)
+		}
+		next(h, updates, what)
+		next(h, updates, what)
+		for _, version := range []uint64{0, first.Version + 1} {
+			if _, replaced, missErr := h.f.ReplaceEmailStop(h.ctx, h.emailStop("omar-ali", "the bill"), version); missErr != nil || replaced {
+				h.t.Fatalf("replacing at version %d = (%v, %v), want the stop left standing", version, replaced, missErr)
+			}
+		}
+		unasked := h.emailStop("omar-ali", "")
+		if _, _, err = h.f.ReplaceEmailStop(h.ctx, unasked, first.Version); !errors.Is(err, coord.ErrInvalidEmailStop) {
+			h.t.Fatalf("a stop with no reason = %v, want it refused", err)
+		}
+		second, replaced, err := h.f.ReplaceEmailStop(h.ctx, h.emailStop("omar-ali", "the bill"), first.Version)
+		if err != nil || !replaced || second.Version == first.Version || second.At.Location() != time.UTC {
+			h.t.Fatalf("ReplaceEmailStop = (%+v, %v, %v)", second, replaced, err)
+		}
+		if held, found, err := h.f.EmailStop(h.ctx); err != nil || !found || held != second {
+			h.t.Fatalf("EmailStop = (%+v, %v, %v), want omar's stop whole", held, found, err)
+		}
+		if u := next(h, updates, what); u.Current || u.Stop == nil || *u.Stop != second {
+			h.t.Fatalf("the watch saw %+v, want the second stop at once", u)
+		}
+	},
+}, {
 	// EVERY NODE HEARS IT: the stop as it stands, the marker, then each change, a lift
 	// among them, and a watch opened while one stands begins with it.
 	name: "a watch of email hears it stopped and lifted",

@@ -143,6 +143,12 @@ var Unenforced = []Exemption{
 			"repository no gate here reads.",
 	},
 	{
+		ID: "ADR-0148",
+		Why: "The integration this record governed is an installed module's now, " +
+			"so its code left the engine, and a module's program is in a " +
+			"repository no gate here reads.",
+	},
+	{
 		ID: "ADR-0010",
 		Why: "The engine's exporter and the sandbox forwarder agree because " +
 			"they read the same standard environment variables directly, " +

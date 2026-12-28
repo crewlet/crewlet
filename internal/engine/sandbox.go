@@ -2853,13 +2853,6 @@ func boxHolds(server *config.MCPServer, seat *org.Role) *serverHeld {
 			"the executor is not given this server: a limit turns it off for this seat (mcp_limits on " +
 				"the seat or a unit above it), and an executor launched once the limit is lifted is given it"}
 	}
-	if _, signed := server.SignedBinding(); signed {
-		// The box's own CLI reaches the vendor through its credentials file
-		// instead.
-		return &serverHeld{slog.LevelInfo, "sandbox_mcp_server_signed",
-			"the executor is not given this server: the engine signs each request to it with the seat's " +
-				"own session, which never enters the box"}
-	}
 	if !server.Grants(seat) {
 		// Admission refuses the listing, so only a stored revision reaches here.
 		return &serverHeld{slog.LevelWarn, "sandbox_mcp_server_not_granted",

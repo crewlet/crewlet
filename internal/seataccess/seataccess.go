@@ -103,7 +103,6 @@ const (
 	LaneJira        Lane = "jira"
 	LaneConfluence  Lane = "confluence"
 	LaneSlack       Lane = "slack"
-	LaneAWS         Lane = "aws"
 	LaneGoogleCloud Lane = "google_cloud"
 	LaneSSH         Lane = "ssh"
 	// LaneMetaAds is a seat's level and ad accounts at Meta Ads, which the
@@ -144,7 +143,7 @@ const (
 func Lanes() []Lane {
 	return []Lane{
 		LaneSlack, LaneJira, LaneConfluence,
-		LaneGitHub, LaneAWS, LaneGoogleCloud,
+		LaneGitHub, LaneGoogleCloud,
 		LaneSSH, LaneMetaAds, LaneAppleAds, LaneGoogleAnalytics, LaneAdMob, LaneAdSense,
 		LaneGoogleAds, LaneSearchConsole, LaneGooglePlay,
 	}
@@ -286,7 +285,7 @@ type Desired struct {
 	//   - jira: the role id.
 	//   - confluence: the space role id, else the space permissions as sorted,
 	//     space-separated `<operation>:<target>` (`create:page read:space`).
-	//   - aws `read`, `operate`, `administer`; google_cloud `viewer`, `operator`, `administer`; ssh
+	//   - google_cloud `viewer`, `operator`, `administer`; ssh
 	//     `read`, `operate`. Unset reads as the first.
 	Level string `json:"level,omitempty"`
 

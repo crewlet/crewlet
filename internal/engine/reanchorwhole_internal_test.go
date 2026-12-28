@@ -351,7 +351,7 @@ func TestANodeEvictsThePeerThatReanchoredARebuiltLogAndGoesOn(t *testing.T) {
 	if err := os.CopyFS(filepath.Dir(b.Store.Path), os.DirFS(filepath.Dir(a.Store.Path))); err != nil {
 		t.Fatalf("copy node A's store as node B's: %v", err)
 	}
-	reanchor := func(e *Engine, name string) (statelog.ReanchorPlan, error) {
+	reanchor := func(e *Engine, name string) (Reanchored, error) {
 		running := e.core.Load().log.Domain(name)
 		waitUntil(t, 10*time.Second, name+" to stop on its rebuilt log", func() bool {
 			return errors.Is(running.runner.StreamIdentity(), statelog.ErrStreamRecreated)

@@ -99,7 +99,8 @@ func (c planned) record(p *plan.Plan, done ...plan.Done) growth.Record {
 // log once it is held. A CALL THAT NOBODY HAS TO ALLOW, a pause for one, is made now: a
 // brake never waits for somebody to sign in.
 func (t *ModuleTool) PrepareHold(ctx context.Context, turn *turnctx.Turn, args map[string]any) (HeldPrep, *tools.Result) {
-	p, err := t.plan(ctx, turn.Handle(), args)
+	args = t.def.Given(args)
+	p, err := t.plan(ctx, turn, args)
 	if err != nil {
 		r := t.unplanned(ctx, turn, err)
 		return HeldPrep{}, &r
@@ -115,12 +116,13 @@ func (t *ModuleTool) PrepareHold(ctx context.Context, turn *turnctx.Turn, args m
 		}}, nil
 }
 
-// plan is what agent's call would change and send, and with an error what it says of
-// itself.
-func (t *ModuleTool) plan(ctx context.Context, agent string, args map[string]any) (*plan.Plan, error) {
-	to := call.For{Agent: agent, Args: args}
+// plan is what a call in turn would change and send, and with an error what it says of
+// itself. It is bound to whom the turn works for: a file it names is sent only where they
+// may open it too, and no gate stands before a module's tool.
+func (t *ModuleTool) plan(ctx context.Context, turn *turnctx.Turn, args map[string]any) (*plan.Plan, error) {
+	to := call.For{Agent: turn.Handle(), Args: args}
 	p := plan.Of(t.of, t.connection, t.def, to)
-	return p, t.connections.Plan(ctx, p, t.def, to)
+	return p, t.connections.Plan(bindCeiling(turnctx.WithPrincipal(ctx, turn), turn, t.requesters), p, t.def, to)
 }
 
 // unplanned is what the agent is told of a call that has no plan, so that nothing of it
@@ -134,6 +136,9 @@ func (t *ModuleTool) unplanned(ctx context.Context, turn *turnctx.Turn, err erro
 	}
 	if no, ok := errors.AsType[*ask.Refused](err); ok {
 		return t.declined(turn, no)
+	}
+	if no, ok := errors.AsType[*growth.Refusal](err); ok { // Of a file that it names.
+		return refusedBy(growthRefusals[no.Kind], err, t.Name()+" didn't run: "+no.Said+" Nothing was sent.")
 	}
 	return t.unanswered(ctx, turn, err)
 }
@@ -178,7 +183,7 @@ func (t *ModuleTool) allowed(ctx context.Context, turn *turnctx.Turn, args map[s
 	refusal := t.refusal(agent, args)
 	p, err := plan.Of(t.of, t.connection, t.def, call.For{Agent: agent, Args: args}), error(nil)
 	if refusal == nil {
-		p, err = t.plan(ctx, agent, args)
+		p, err = t.plan(ctx, turn, args)
 	}
 	// THE ANSWER FIRST, then one outcome, whichever way the call ends.
 	r := c.record(p)
@@ -220,7 +225,7 @@ func (t *ModuleTool) apply(ctx context.Context, c planned, p *plan.Plan) tools.R
 		bounded, cancel := context.WithTimeout(ctx, growth.ApplyBound)
 		defer cancel()
 		within = bounded
-		if p, err = t.plan(within, c.turn.Handle(), c.args); err != nil {
+		if p, err = t.plan(within, c.turn, c.args); err != nil {
 			return t.stopped(ctx, c, p, err)
 		}
 		if !p.Holds(c.binding) {
@@ -249,11 +254,13 @@ func (t *ModuleTool) failed(ctx context.Context, c planned, r growth.Record, don
 }
 
 // stopped is a call that can't be planned any more. One that is refused by now, by the
-// program or because it comes to more than the tool asks for, is something that changed
-// since. One past the company's caps failed at those.
+// program, because it comes to more than the tool asks for or because its file can't be
+// sent, is something that changed since. One past the company's caps failed at those.
 func (t *ModuleTool) stopped(ctx context.Context, c planned, p *plan.Plan, err error) tools.Result {
 	r := c.record(p)
-	if _, no := errors.AsType[*ask.Refused](err); no {
+	_, no := errors.AsType[*ask.Refused](err)
+	file, unfound := errors.AsType[*growth.Refusal](err)
+	if no || unfound && file.Kind != growth.RefusedUnavailable {
 		t.void(ctx, c, r)
 	} else {
 		r.Failure = plan.FailureOf(err)
@@ -395,7 +402,7 @@ func (t *ModuleTool) RecordDenied(ctx context.Context, turn *turnctx.Turn, args 
 	if !ok || approval.HeldID == "" {
 		return errors.New("builtin: a denied call of a module's tool names no held call")
 	}
-	p, _ := t.plan(ctx, turn.Handle(), args) // What can't be planned now is recorded by what it says.
+	p, _ := t.plan(ctx, turn, args) // What can't be planned now is recorded by what it says.
 	step, answerer := growth.Call{Approver: approval.By}.Denial()
 	r := planned{turn: turn, held: approval.HeldID}.record(p)
 	r.Answerer = answerer

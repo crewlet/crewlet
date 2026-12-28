@@ -98,7 +98,9 @@ const (
 	FindingLevelUnavailable FindingKind = "level_unavailable"
 
 	// FindingRegistrationOrphaned is something this engine registered at the
-	// third-party app that it no longer manages, because its name changed.
+	// third-party app that it no longer manages: its name changed, or the app
+	// did not let it go with the seat whose it was (a seat's Leftovers in
+	// internal/seataccess).
 	//
 	// ADVISORY, because the orphan still WORKS: where the app's own settings
 	// name the registration, those that name the old one go on delivering

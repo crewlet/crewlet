@@ -55,7 +55,7 @@ func newHooked(t *testing.T) *works {
 }
 
 // webhook sets a robot's webhook to what it is asked for, where that is something else, and
-// tells of one that it had to switch on.
+// tells of one that it had to switch on. One that is to go it deletes.
 func (w *works) webhook(ctx context.Context, q asktest.Question) (any, error) {
 	const mine = "https://api.robots.example.com/v1/robots/me/hook"
 	var asked ask.WebhookQuestion
@@ -63,6 +63,13 @@ func (w *works) webhook(ctx context.Context, q asktest.Question) (any, error) {
 		return nil, err
 	}
 	w.saw(asked)
+	if asked.Want == ask.WantGone {
+		got, err := q.Send(ctx, protocol.Request{Method: http.MethodDelete, URL: mine, As: "agent"})
+		if err == nil && got.Status != http.StatusOK {
+			return ask.WebhookAnswer{Refused: &ask.Refused{Said: "It is told " + strings.TrimSpace(got.Body)}}, nil
+		}
+		return ask.WebhookAnswer{}, err
+	}
 	got, err := q.Get(ctx, mine, "agent")
 	if err != nil {
 		return nil, err
@@ -94,19 +101,23 @@ func (w *works) webhook(ctx context.Context, q asktest.Question) (any, error) {
 
 // saw notes whose webhook the program is asked about, and where it is to lead.
 func (w *works) saw(asked ask.WebhookQuestion) {
-	who, looks := "the company", ""
+	who, does := "the company", ""
 	if asked.Agent != nil {
 		who = asked.Agent.Handle
 	}
-	if asked.Test {
-		looks = ", to look"
+	switch {
+	case asked.Test:
+		does = ", to look"
+	case asked.Want == ask.WantGone:
+		does = ", to go"
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.seenTo = append(w.seenTo, who+" at "+asked.Address+looks)
+	w.seenTo = append(w.seenTo, who+" at "+asked.Address+does)
 }
 
-// serveHook is a robot's own webhook, which its token reads and sets. The secret is never shown.
+// serveHook is a robot's own webhook, which its token reads, sets and deletes. The secret is
+// never shown.
 func (w *works) serveHook(rw http.ResponseWriter, r *http.Request) {
 	token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer secret-of-")
 	at := slices.IndexFunc(w.robots, func(r *robot) bool { return slices.Contains(r.Tokens, token) })
@@ -118,6 +129,11 @@ func (w *works) serveHook(rw http.ResponseWriter, r *http.Request) {
 		w.hooks = map[string]hook{}
 	}
 	whose := w.robots[at].For
+	if r.Method == http.MethodDelete {
+		delete(w.hooks, whose)
+		w.changes = append(w.changes, "no webhook of "+whose)
+		return
+	}
 	if r.Method == http.MethodPatch {
 		var set hook
 		if err := json.NewDecoder(r.Body).Decode(&set); err != nil {
@@ -437,19 +453,15 @@ func TestALookAtAnAgentsWebhookChangesNothing(t *testing.T) {
 // for the agent is there: until then nothing could sign in as it.
 func TestAnAccountAPersonMadeHasItsWebhookSet(t *testing.T) {
 	t.Parallel()
-	const role = "Ada, integrations: {desk: {enabled: true, level: build, scope: [p1]}}"
-	w := newHooked(t)
-	w.definition = strings.NewReplacer("    hook: {secret: true, make: token}\n", "    hook: {secret: true, make: token}\n    number: {label: Webhook, by: program}\n",
-		"  steps: [Add the address with this secret.]\n", register).Replace(pastedWithWebhooks())
-	w.robots = []*robot{{ID: "rob-7", For: "ada", On: true, Tokens: []string{"tok-7"}, Access: ask.Access{Level: "build", Scope: []string{"p1"}}}}
-	if got := w.asksAbout(w.at(public, role)); got != nil {
+	w := newByHand(t)
+	if got := w.asksAbout(w.at(public, handAda)); got != nil {
 		t.Errorf("before its token is filled in the program is asked about %q", got)
 	}
 	w.did("ada", "waiting: Fill in its \"Token\".")
 	if err := w.sealed.Record(t.Context(), robotToken, "secret-of-tok-7"); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := w.asksAbout(w.at(public, role)), []string{"ada at " + adasInbox}; !slices.Equal(got, want) {
+	if got, want := w.asksAbout(w.at(public, handAda)), []string{"ada at " + adasInbox}; !slices.Equal(got, want) {
 		t.Errorf("once it is, the program is asked about %q, want %q", got, want)
 	}
 	if secret, _ := w.sealed.Held(adasSecret); w.hooks["ada"].URL != adasInbox || w.hooks["ada"].Secret != secret || secret == "" {

@@ -56,7 +56,7 @@ func budgeting(t *testing.T, account *adAccount) (*oneConnection, *deskLedger, *
 		return p.Within(t.Context(), spendguard.Caps{Currency: "EUR", PerChangeMicros: new(account.perChange * unit), DailyMicros: new(account.capDaily * unit)})
 	}
 	log := &deskLedger{}
-	for _, tool := range builtin.ModuleTools(o, log, "desk_eu", "", desk) {
+	for _, tool := range builtin.ModuleTools(o, log, nil, "desk_eu", "", desk) {
 		if tool.RawName() == "set_budget" {
 			return o, log, tool
 		}

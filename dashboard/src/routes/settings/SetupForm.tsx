@@ -849,7 +849,7 @@ export function SetupForm({
         // no longer opens showing On and re-enables itself on the next Save.
         // ONE NOBODY HAS CONFIGURED opens on what the engine declares: on
         // for the app itself, since nobody connects one to leave it off, and
-        // off for what a person has to choose (agents reading AWS's IAM).
+        // off for what a person has to choose (agents reading an account's IAM).
         initial[key] = (configured ? r.value : r.default) === "false" ? "false" : "true";
         return;
       }

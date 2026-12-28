@@ -3632,7 +3632,7 @@ test("a refusal's action is drawn in the danger tone, with or without a title", 
   stubCheck({
     outcome: "refused",
     summary: "The stack is out of date.",
-    facts: [{ label: "AWS said", value: "Access denied" }],
+    facts: [{ label: "Google said", value: "Access denied" }],
     warnings: [
       { action: "Run the CloudShell block again." },
       { title: "The trust anchor must hold this certificate.", action: "Run it again." },
@@ -3640,7 +3640,7 @@ test("a refusal's action is drawn in the danger tone, with or without a title", 
   });
   renderCheckable();
   await screen.findByText("The stack is out of date.");
-  expect(pairs()).toEqual([["AWS said", "Access denied"]]);
+  expect(pairs()).toEqual([["Google said", "Access denied"]]);
   const callouts = Array.from(document.querySelectorAll(".int-verdict .crewlet-callout"));
   expect(callouts.map((c) => c.classList.contains("crewlet-callout--danger"))).toEqual([
     true,

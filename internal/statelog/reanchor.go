@@ -1905,6 +1905,10 @@ type ReanchorDeps struct {
 	// record that needs a field ([RecordFields]).
 	Readers func(ctx context.Context) (LogReaders, error)
 
+	// BeforeLoss, nil for nothing to do, is called once a reanchor that gives records up is permitted
+	// ([ReanchorInputs.givesUp]), and before anything of it is written. Its error stops the reanchor.
+	BeforeLoss func(ctx context.Context) error
+
 	// DB is the replicated estate, which holds the checkpoint.
 	DB Estate
 
@@ -2024,6 +2028,9 @@ func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
 			"stream", in.Stream, "stream_created_at", in.StreamCreatedAt,
 			"keyed_to", in.KeyedTo, "position", in.Position, "last_seq", in.LastSeq,
 			"cursor", plan.Cursor, "from_generation", in.Generation, "forced", guard.Force)
+		if err = d.beforeLoss(ctx, in, plan, guard); err != nil {
+			return ReanchorPlan{}, err
+		}
 		post, cancel := context.WithTimeout(context.WithoutCancel(ctx), d.CompletionBudget)
 		defer cancel()
 		if err = d.follow(post, t, spec, in, plan); err != nil {
@@ -2112,6 +2119,11 @@ func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
 		if err = nobodyMeanwhile(ctx, d, spec, in, gen, guard); err != nil {
 			return ReanchorPlan{}, err
 		}
+	}
+	if err = d.beforeLoss(ctx, in, plan, guard); err != nil {
+		return ReanchorPlan{}, err
+	}
+	if keeps {
 		var landed SkippedRecords
 		if opened, landed, err = opensNamed(ctx, d, spec, in, plan, guard, record); err != nil {
 			return ReanchorPlan{}, fmt.Errorf("statelog: publish %s's generation "+

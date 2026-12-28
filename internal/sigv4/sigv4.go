@@ -5,11 +5,9 @@
 // It exists because AWS ships the X.509 form (Roles Anywhere's CreateSession)
 // in no SDK, and the one client AWS publishes for it needs cgo for its PKCS #11
 // and TPM signers, which a CGO_ENABLED=0 build cannot link. Both forms share
-// one canonical request here, so the two can never drift apart, and the access
-// key form also signs what the SDK does not reach: each request to AWS's MCP
-// Server, which takes no bearer header, and those a module's file has signed so
-// ([github.com/crewlet/crewlet/internal/module.SigV4]). The SDK's own signer
-// stays where the SDK sends the request.
+// one canonical request here, so the two can never drift apart. Each signs what a
+// module's file has signed so ([github.com/crewlet/crewlet/internal/module.SigV4]);
+// the SDK's own signer stays where the SDK sends the request.
 //
 // A leaf: the standard library only. Its tests run AWS's published
 // Signature Version 4 test suite (testdata/aws4_testsuite, with AWS's NOTICE
