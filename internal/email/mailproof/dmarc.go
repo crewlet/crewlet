@@ -114,13 +114,16 @@ func (q *questions) aligned(ctx context.Context, a author, domain string, strict
 }
 
 // related is as much of whether domain speaks for the writer's as the two names say. Two
-// customers of one public suffix never do for each other, whatever a record above them
-// says.
+// customers of one public suffix never do for each other, nor do two of a service that shares
+// its domain out, whatever a record above them says. The service itself may for each of them.
 func related(domain, writer string) Answer {
+	isService := mailtext.IsShared(domain) && mailtext.IsWithin(writer, domain)
 	switch {
 	case domain == writer:
 		return Yes
 	case mailtext.Registered(domain) != mailtext.Registered(writer):
+		return No
+	case mailtext.Owner(domain) != mailtext.Owner(writer) && !isService:
 		return No
 	}
 	return Unknown
