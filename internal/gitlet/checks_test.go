@@ -403,7 +403,7 @@ func TestTheLargestCheckRecordsFitARecord(t *testing.T) {
 		ChangeRef: gitlet.ChangeRef(strings.Repeat("r", gitref.MaxRepoNameBytes), 1<<40),
 		RepoName:  strings.Repeat("r", gitref.MaxRepoNameBytes), Title: wide(gitlet.MaxChangeTitleBytes),
 		Actor: handle(gitlet.MaxRoutedParticipants), Owner: handle(0), OwnerKind: gitlet.PartyPerson,
-		WorkItem:     &types.WorkItem{Backend: types.WorkJira, ID: wide(256), Key: wide(256), Project: wide(256)},
+		WorkItem:     &types.WorkItem{Backend: "desk", ID: wide(256), Key: wide(256), Project: wide(256)},
 		ChecksFailed: true}
 	for i := range gitlet.MaxRoutedParticipants {
 		routing.Authors = append(routing.Authors, handle(i))

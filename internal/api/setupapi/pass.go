@@ -432,9 +432,9 @@ const MaxRunsListed = 10
 // not have.
 func (s *Service) runs(w http.ResponseWriter, r *http.Request) {
 	kind := integration.Kind(r.PathValue("kind"))
-	if !kind.Valid() {
+	if !kind.Valid() && !s.passes.Serves(kind) {
 		httpjson.FailWith(w, http.StatusNotFound, httpjson.CodeRunNotFound, map[string]string{
-			"hint": "this build knows no integration by that name",
+			"hint": "there is no integration or connection called " + string(kind),
 		})
 		return
 	}

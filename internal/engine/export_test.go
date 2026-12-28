@@ -20,6 +20,7 @@ import (
 	gitlethome "github.com/crewlet/crewlet/internal/gitlet/home"
 	"github.com/crewlet/crewlet/internal/gitlet/mirror"
 	"github.com/crewlet/crewlet/internal/jsapi"
+	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/objstore/natsobj"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -38,6 +39,25 @@ import (
 const Lounge = lounge
 
 func LoungePrompt() notify.Prompt { return loungePrompt() }
+
+// ItsWiki connects a company to the made-up wiki as its knowledge base, and SkillPage is the
+// head of a page there that is the tool skill deploy ([itsWiki], [skillPage]).
+const (
+	ItsWiki   = itsWiki
+	SkillPage = skillPage
+)
+
+// WithShelf is opts for a node where that wiki holds pages, for a test outside the package
+// whose subject is an apply that connects it.
+func WithShelf(opts Options, pages ...ask.WikiPage) Options {
+	at := &shelf{pages: map[string]ask.WikiPage{}}
+	for _, p := range pages {
+		at.put(p)
+	}
+	host := &standInHost{Program: at.program()}
+	opts.programs = func() programHost { return host }
+	return opts
+}
 
 // MailboxTurn hands e one inbox partition for handle's seat as the node's
 // mailbox does once it has admitted the turn ([Engine.mailboxTurn]), for a test
