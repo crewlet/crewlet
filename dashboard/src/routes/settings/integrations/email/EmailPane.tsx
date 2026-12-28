@@ -505,7 +505,10 @@ function Unread({
       act={stopAct(held, onStop)}
       button={button}
     >
-      <p>How it stands can’t be read now. It can be stopped all the same.</p>
+      <p>
+        How it stands can’t be read now. The stop may go through all the same, and the page says
+        whether it did.
+      </p>
     </State>
   );
 }

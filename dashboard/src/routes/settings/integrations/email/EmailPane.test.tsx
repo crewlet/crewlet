@@ -691,7 +691,13 @@ describe("the stop", () => {
   ])("is there for %s where how email stands can't be read", async (_, viewer) => {
     engine(ON, stopped);
     await open(failing, ON, viewer);
-    expect(await screen.findByText("Email is on in the settings")).toBeTruthy();
+    // WHAT KEEPS IT FROM BEING READ MAY KEEP THE STOP FROM GOING THROUGH, so neither is promised.
+    expect(await top("Email is on in the settings")).toEqual({
+      lines: [
+        "How it stands can’t be read now. The stop may go through all the same, and the page says whether it did.",
+      ],
+      act: "Stop email",
+    });
     await press();
     expect(await screen.findByText(/^Email is stopped: nothing comes in/)).toBeTruthy();
     expect((await button("Let email go on")).getAttribute("aria-disabled")).not.toBe("true");
