@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -366,13 +367,13 @@ func TestWithoutEmailNoModelIsAsked(t *testing.T) {
 	}
 }
 
-// NOTHING THAT A MODEL OR ITS PROGRAM SAYS REACHES THE LOG, since both have just read what a
-// stranger wrote: not as a fleet hands a question from one member to the next, and not in
-// what a check says of itself. Of a question that is the engine's own the failure is kept,
-// for whoever has to mend the model.
+// WHAT IS WRITTEN OF A CHECK HOLDS NO WORD OF A MODEL'S FAILURE, since its program has just read
+// what a stranger wrote and may repeat it: neither the line in which a fleet hands a question
+// from one member to the next, nor what a check says of itself. Of a question that is the
+// engine's own the failure is kept, for whoever has to mend the model.
 //
 // Mutation: hand a member's failure to the fleet's walk as it is, or drop a trial's.
-func TestNothingAModelSaysOfAnEmailReachesTheLog(t *testing.T) {
+func TestWhatIsWrittenOfACheckLeavesAModelsFailureOut(t *testing.T) {
 	logs := captureLogs(t)
 	said := func() string {
 		logs.mu.Lock()
@@ -600,6 +601,81 @@ func TestAChecksSpendIsBookedOnBothBudgetsAndCostsNoWord(t *testing.T) {
 	if fmt.Sprint(spent) != fmt.Sprint(want) {
 		t.Errorf("the spend history has %v, want %v", spent, want)
 	}
+}
+
+// chargedCounted is a counted fleet that takes no charge from a caller that has gone, as a store
+// over a network takes none, nor any where refused is set.
+type chargedCounted struct {
+	countedFleet
+	refused error
+}
+
+func (f chargedCounted) PostCharge(ctx context.Context, seat string, tokens int, w coord.Windows) (coord.Spend, error) {
+	if err := cmp.Or(ctx.Err(), f.refused); err != nil {
+		return coord.Spend{}, err
+	}
+	return f.countedFleet.PostCharge(ctx, seat, tokens, w)
+}
+
+func (f chargedCounted) PostChargeSeat(ctx context.Context, seat string, tokens int, w coord.Windows) (coord.Usage, error) {
+	if err := cmp.Or(ctx.Err(), f.refused); err != nil {
+		return coord.Usage{}, err
+	}
+	return f.countedFleet.PostChargeSeat(ctx, seat, tokens, w)
+}
+
+// WHAT A MODEL WAS PAID FOR IS BOOKED THOUGH WHOEVER ASKED HAS GONE, as where email is switched
+// off while it answers; AND A WORD THAT WAS PAID FOR IS NOT LOST TO A COUNTER THAT TAKES NO
+// CHARGE.
+//
+// Mutation: charge it on the caller's context, or end the question on a charge that failed.
+func TestAPaidAnswerIsBookedAndHeard(t *testing.T) {
+	t.Parallel()
+	each := llmtest.DefaultUsage.Input + llmtest.DefaultUsage.Output
+	for name, tc := range map[string]struct {
+		refused error
+		leaves  bool
+		booked  int
+	}{
+		"whoever asked has gone":      {leaves: true, booked: each},
+		"the counters take no charge": {refused: errors.New("the coordination store is unreachable")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx, leave := context.WithCancel(t.Context())
+			defer leave()
+			big := &partingModel{promptModel: promptModel{word: "fine"}}
+			if tc.leaves {
+				big.parts = leave
+			}
+			r := newCheckRig(t, cappedEmailDoc("{day: 100000}", "{day: 90000}"), map[string]llm.Provider{"big": big, "other": plays()})
+			store, _ := counted(r.fleet, nil)
+			r.e.backends.Fleet = chargedCounted{countedFleet: store, refused: tc.refused}
+			word, _, err := r.In(ctx, letter(email.WhoOutsider, true))
+			if !tc.leaves && (word != email.WordFine || err != nil) {
+				t.Errorf("the check comes to %q (%v), though the model gave its word", word, err)
+			}
+			for _, scope := range []string{coord.OrgScope, coord.EmailChecksScope, coord.EmailChecksNewScope} {
+				if got := spentIn(t, r.fleet, scope, snapshotWindows, period.Day); got != tc.booked {
+					t.Errorf("the counter %s holds %d tokens, want %d", scope, got, tc.booked)
+				}
+			}
+		})
+	}
+}
+
+// partingModel calls parts once it has given its word.
+type partingModel struct {
+	promptModel
+	parts func()
+}
+
+func (m *partingModel) Complete(ctx context.Context, req llm.Request) (*llm.Completion, error) {
+	got, err := m.promptModel.Complete(ctx, req)
+	if m.parts != nil {
+		m.parts()
+	}
+	return got, err
 }
 
 // EVERY CHECK IS COUNTED ONCE, by its direction and by its word or why it has none, and the
