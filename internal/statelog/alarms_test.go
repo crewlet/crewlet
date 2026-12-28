@@ -388,6 +388,21 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			"take 2.2 GiB of the 2.5 GiB they may, and those of new writers 256.0 MiB of their half; " +
 				"the largest takes 24.0 MiB and is an email of swe",
 		},
+		"a company whose mail server says no to itself": {
+			statelog.KindEmailNotTaken,
+			statelog.Reading{EmailShutFor: 7 * time.Minute, EmailShutWhy: "Another program has port 25 on this server."},
+			"no server has taken an email for the agents for 7m, though email is on. Another program has port 25 on this server.",
+		},
+		"a mail server behind a load balancer": {
+			statelog.KindEmailNotTaken,
+			statelog.Reading{EmailHiddenFor: 40 * time.Minute, EmailHidden: 12},
+			"everybody who connected to this mail server for 40m, 12 in all, came from an address inside a network",
+		},
+		"a wall that does not hold": {
+			statelog.KindEmailLockOpen,
+			statelog.Reading{EmailLockOpen: "it could read a file (Linux 6.1.0)"},
+			"since a process that does so got past its lock: it could read a file (Linux 6.1.0)",
+		},
 		"harness memory that waits near its bound": {
 			statelog.KindHarnessMemoryHeldUp,
 			statelog.Reading{HarnessMemoryWaits: 27, HarnessMemoryBytes: 2 << 20, HarnessMemoryMaxBytes: 64 << 20,
@@ -1928,6 +1943,39 @@ func TestTheEmailSpaceAlarmFiresBeforeEitherRoomIsFull(t *testing.T) {
 		if fired != c.fires {
 			t.Errorf("%d MiB, %d of new writers, of %d MiB: fired %v, want %v", c.all, c.ofNew, c.may, fired, c.fires)
 		}
+	}
+}
+
+// NOBODY CAN WRITE TO THE AGENTS FOR FIVE MINUTES before an operator is told, whether no server takes
+// an email or none can tell who comes. A lock that is open is told at once, and alone, though it shuts
+// the door too: one fault is one alarm.
+//
+// Mutations: fire within the five minutes, on a node that measured nothing, or both for one lock.
+func TestAnOperatorIsToldThatNobodyCanWriteToTheAgents(t *testing.T) {
+	t.Parallel()
+	const late = statelog.EmailNotTakenAlarm
+	for name, tc := range map[string]struct {
+		r    statelog.Reading
+		want []statelog.Kind
+	}{
+		"nothing measured":                 {},
+		"no server for five minutes":       {r: statelog.Reading{EmailShutFor: late}},
+		"and a second more":                {r: statelog.Reading{EmailShutFor: late + time.Second}, want: []statelog.Kind{statelog.KindEmailNotTaken}},
+		"hidden for five minutes":          {r: statelog.Reading{EmailHiddenFor: late, EmailHidden: 9}},
+		"and hidden for a second more":     {r: statelog.Reading{EmailHiddenFor: late + time.Second, EmailHidden: 9}, want: []statelog.Kind{statelog.KindEmailNotTaken}},
+		"a lock that has just been opened": {r: statelog.Reading{EmailLockOpen: "it could start a program"}, want: []statelog.Kind{statelog.KindEmailLockOpen}},
+		"and for an hour":                  {r: statelog.Reading{EmailLockOpen: "it could start a program", EmailShutFor: time.Hour}, want: []statelog.Kind{statelog.KindEmailLockOpen}},
+	} {
+		var got []statelog.Kind
+		for _, a := range statelog.Evaluate(tc.r) {
+			got = append(got, a.Kind)
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %q, want %q", name, got, tc.want)
+		}
+	}
+	if !statelog.Halts(statelog.KindEmailLockOpen) || statelog.Halts(statelog.KindEmailNotTaken) {
+		t.Error("only a lock that is open waits for a person, whatever else is done")
 	}
 }
 

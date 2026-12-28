@@ -4,6 +4,36 @@ package metrics
 func emailInstruments() []Instrument {
 	return []Instrument{
 		{
+			Name: EmailDoorOpen, Kind: KindGauge, Unit: UnitCount,
+			Shows: "Whether this mail server takes email: 1 while every test of it says yes, and 0 while " +
+				"one says no. There is none where the company has no email, or this node is no mail " +
+				"server. A 0 on every node is a company that nobody can write to: other mail servers " +
+				"keep their emails and come again for some days. `crewlet email status` says which " +
+				"test it is and what to do.",
+		},
+		{
+			Name: EmailConnections, Kind: KindCounter, Unit: UnitCount,
+			Attributes: []string{"outcome"},
+			Shows: "Connections of other mail servers to this one's port, by what became of each: `open`, " +
+				"or turned away with \"try again later\", as `closed` (it takes no email at the moment), " +
+				"`private_client` (it came from an address inside a network), `busy` (200 are open " +
+				"already) or `network_busy` (too many from one network). A run of `private_client` with " +
+				"no `open` is a load balancer or a router that hides who comes, and no email arrives: " +
+				"have it hand connections on with the address they came from.",
+		},
+		{
+			Name: EmailMessages, Kind: KindCounter, Unit: UnitCount,
+			Attributes: []string{"direction", "outcome"},
+			Shows: "Emails, and recipients of one that was turned away before its text, by `direction` " +
+				"(`in`) and by what the other mail server heard. `accepted`, `held` (an agent does not " +
+				"get it), `automatic`, `returned` and `again` are a yes. `alone`, `unfinished` and what " +
+				"begins with `later_` are \"try again later\", by who had no answer: `later_dns`, " +
+				"`later_word` (no word from the check in time), `later_checks`, `later_book`, " +
+				"`later_directory`, `later_server`, `later_place`, `later_room` or `later_fault`, a fault " +
+				"in Crewlet. All others are a no for good, by the rule that said it: a run of `stopped` " +
+				"is the check at work, and one of `unproven` mostly senders that nobody knows.",
+		},
+		{
 			Name: EmailWorkerRuns, Kind: KindCounter, Unit: UnitCount,
 			Attributes: []string{"job", "outcome"},
 			Shows: "The walled-off processes that take emails in, open one or carry one, by `job` and " +
