@@ -14,7 +14,13 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'say ./internal/engine TestAPeersDaysOutlive|TestATickRemoves|TestAnEvictionStops 3'
+          - 'seeds 14000196 14000141 14000548 14000441 14000532 14000096 14000263 14000101 11000073 11000013 12000413 12000208 13000147'
+          - 'seeds 11000000-11000250 11000250-11000500'
+          - 'seeds 12000000-12000250 12000250-12000500'
+          - 'seeds 13000000-13000250 13000250-13000500'
+          - 'seeds 14000000-14000250 14000250-14000500'
+          - 'suite ./internal/statelog ./internal/emaildomain ./internal/coord/...'
+          - 'say ./internal/engine TestRestore|TestARestore|TestAPeersDaysOutlive|TestANodeFollowsTheCompanysEmail|TestEveryRegisteredLog|TestAnAnswerEnds|TestOnlyTheLog 1'
           - 'lint ./internal/engine ./internal/statelog ./internal/chatlet'
           - 'on 8f2ed56106e2e4fccd98c9db1c7ad9be6486e60f lint ./internal/engine ./internal/statelog'
     steps:
@@ -25,7 +31,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: be07cd1fc6849fbf418ff04cf42d19ec3842ed7f
+          ref: 38900d4a18912ff1bd3997ef7c9c96545dd21890
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:

@@ -128,6 +128,16 @@ race) # PKG REGEX COUNT: vet, then the rounds under the race detector
 say)
 	go test -vet=off -count="$3" -v -timeout 15m -run "$2" "$1" > /tmp/m.log 2>&1; rc=$?
 	died; echo "pass $(grep -cE "^--- PASS" /tmp/m.log) fail $(grep -cE "^--- FAIL" /tmp/m.log)"; grep -E "^\s*--- FAIL|^\s+[a-z_]+\.go:[0-9]+:|^(ok|FAIL|#)" /tmp/m.log | grep -v "a forced reanchor while" | cut -c1-7000 | head -40; [ $rc = 0 ] || tails /tmp/m.log; exit $rc ;;
+part) # PKG I N: the Ith of N parts of a package's tests, under race, with the git the suite pins
+	bin=$(scripts/git.sh node) || exit 4; export PATH="$bin:$PATH"
+	go test -race -vet=off -c -o /tmp/part.test "$1" || exit 3
+	cd "$1" || exit 4
+	R=$(/tmp/part.test -test.list '^Test' | grep '^Test' | awk -v i="$2" -v n="$3" 'NR%n==i' | paste -sd'|'); echo "tests here: $(echo "$R" | tr '|' '\n' | wc -l)"
+	/tmp/part.test -test.count=1 -test.timeout 65m -test.v -test.run "^($R)\$" > /tmp/m.log 2>&1; rc=$?
+	echo "rc $rc pass $(grep -acE '^--- PASS' /tmp/m.log) fail $(grep -acE '^--- FAIL' /tmp/m.log) skip $(grep -acE '^--- SKIP' /tmp/m.log) races $(grep -ac 'DATA RACE' /tmp/m.log)"
+	grep -aE '^ *--- (FAIL|SKIP)|^(FAIL|panic)' /tmp/m.log | cut -c1-300 | head -40
+	[ $rc = 0 ] || grep -aB12 -E '^ *--- FAIL' /tmp/m.log | grep -aE '_test.go:[0-9]+:|--- FAIL' | cut -c1-900 | head -40
+	exit $rc ;;
 lint) # PKGS…: the linter of the newest release, as ci.yml runs it
 	GOBIN=/tmp/lintbin go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest > /tmp/m.log 2>&1 || { tail -5 /tmp/m.log; exit 4; }
 	/tmp/lintbin/golangci-lint run --timeout 20m "$@" > /tmp/m.log 2>&1; rc=$?
