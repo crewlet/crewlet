@@ -676,7 +676,7 @@ test("offline, nothing can be said, and Send says why", async () => {
 
 // A MESSAGE'S LINKS ARE DRAWN BY THE DASHBOARD'S LINK RULES, read `checked`
 // whoever wrote the message: an address on a host the company configured opens
-// as the dashboard rebuilds it, in a new tab, a GitHub or GitLab address only
+// as the dashboard rebuilds it, in a new tab, a code host's address only
 // under an owner that host's `link_hosts` row names; any other is its words,
 // whole, and never a control; and a reply's links are drawn in the thread pane
 // as in the room.

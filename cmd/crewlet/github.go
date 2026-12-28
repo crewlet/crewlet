@@ -79,8 +79,8 @@ func runGitHubProvision(inv invocation, args []string, stdout, stderr io.Writer)
 	// secret it would register, so it reads the store as a real run does
 	// and is refused where a real run would be. Its webhook secret's
 	// whole ${VAR}, which a real run's sink reads back before it mints,
-	// is in the reads already. A real run's sink is chosen before that, for
-	// the reason GitLab's command gives.
+	// is in the reads already. A real run's sink is chosen before that: a run
+	// with nowhere to write is refused before it opens a store.
 	if !*dryRun {
 		if err = sinks.check(); err != nil {
 			return err

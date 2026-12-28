@@ -290,14 +290,14 @@ describe("a lead's draft of one unit", () => {
       /Turning an integration on for an agent, or raising what it may do there, takes Admin access, on the integration's Agents tab\./;
     const company = fixtureCompany();
     company.units![0]!.roles![1]!.integrations = {
-      gitlab: { enabled: true, access_level: 30 },
+      aws: { enabled: true, level: "operate" },
       jira: { enabled: true },
-      aws: { enabled: false },
+      google_cloud: { enabled: false },
     };
     edit(scopedState(company, "engineering"), "seat:dev");
     tab("Integrations");
     const on = screen.getByRole("list", { name: "Integrations this agent is on at" });
-    expect([...on.children].map((li) => li.textContent)).toEqual(["Atlassian", "GitLab"]);
+    expect([...on.children].map((li) => li.textContent)).toEqual(["Atlassian", "AWS"]);
     expect(screen.getByText(reason)).toBeDefined();
     expect(screen.queryByText(/not in use/)).toBeNull();
     cleanup();
@@ -318,7 +318,7 @@ describe("a lead's draft of one unit", () => {
   // engine refuses a lead the replacement and the editor offers none.
   test("an agent with access at an integration is not replaced by its lead", () => {
     const company = fixtureCompany();
-    company.units![0]!.roles![1]!.integrations = { gitlab: { enabled: true, access_level: 20 } };
+    company.units![0]!.roles![1]!.integrations = { aws: { enabled: true, level: "read" } };
     const button = () => screen.getByRole("button", { name: "Replace this seat…" });
     edit(scopedState(company, "engineering"), "seat:dev");
     expect(disabled(button())).toBe(true);
@@ -798,14 +798,6 @@ describe("seat fields", () => {
     expect(seatData(view.state(), "seat:dev").llm).toEqual(["fast", "smart"]);
   });
 
-  test("a GitLab block without provisioning says GitLab is not set up", () => {
-    const doc = fixtureCompany();
-    doc.integrations = { ...doc.integrations, gitlab: { enabled: true } };
-    edit(keyedState(doc), "seat:dev");
-    tab("Integrations");
-    expect(screen.getByText(/GitLab isn’t set up\./)).toBeDefined();
-  });
-
   test("a seat, a unit and the company each need a name before Apply", () => {
     const cases: [NodeKey, string, string][] = [
       ["seat:dev", "Name", "A seat needs a name."],
@@ -1193,7 +1185,7 @@ describe("who holds a person's seat", () => {
     project: "",
     config_writer: true,
     config_managed_by: [],
-    chat_vendors: [],
+    chat_vendor: null,
   });
   const seats = vi.fn((input: RequestInfo | URL) =>
     Promise.resolve(
@@ -1277,25 +1269,6 @@ describe("integrations", () => {
     expect(field("Knowledge space")).toBeDefined();
   });
 
-  // SHOWN, NEVER EDITED: GitLab's Agents tab sets it, so a second control here
-  // would be a second place to grant it from.
-  test("an agent's GitLab access is its own, with the way to where it is set", () => {
-    const shown = (gitlab?: Record<string, unknown>) => {
-      const doc = fixtureCompany();
-      if (gitlab) doc.units![0]!.roles![1]!.integrations = { gitlab };
-      edit(keyedState(doc), "seat:dev");
-      tab("Integrations");
-      const card = screen.getByRole("region", { name: "GitLab" });
-      expect(within(card).queryByRole("combobox")).toBeNull();
-      expect(within(card).getByRole("link").getAttribute("href")).toBe("#/company/integrations");
-      const text = card.textContent;
-      cleanup();
-      return text;
-    };
-    expect(shown()).toContain("No access");
-    expect(shown({ enabled: true, access_level: 40 })).toContain("Maintainer");
-  });
-
   // A PERSON OWNS NO PROJECT OR SPACE: the engine refuses a human seat either
   // field, so its editor offers neither.
   test("a human seat's editor offers no tracker project or knowledge space", () => {
@@ -1360,9 +1333,12 @@ describe("integrations", () => {
     expect(within(github).queryByText("Connected")).toBeNull();
     const slack = screen.getByRole("region", { name: "Slack" });
     expect(within(slack).getByText("Connected")).toBeDefined();
+    cleanup();
     // A tool the engine has not rolled up yet says nothing rather than guess.
+    edit(keyedState(connected()), "seat:dev", { tools: [] });
+    tab("Integrations");
     expect(
-      within(screen.getByRole("region", { name: "GitLab" })).queryByText(/Connected|needed/),
+      within(screen.getByRole("region", { name: "Slack" })).queryByText(/Connected|needed/),
     ).toBeNull();
   });
 

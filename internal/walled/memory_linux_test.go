@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -50,10 +51,18 @@ func TestWhatAProcessSaysThatIsRefusedMemory(t *testing.T) {
 }
 
 // A THREAD IT CANNOT HAVE IS MEMORY IT CANNOT HAVE, which the thread's stack is: whichever
-// a process is refused first, its end is told as the same.
+// a process is refused first, its end is told as the same. Nearly always that is a thread, and
+// the words for it are the ones that [OutOfThreads] goes by.
 func TestAThreadRefusedIsMemoryRefused(t *testing.T) {
-	said, err := exec.CommandContext(t.Context(), os.Args[0], "threads").CombinedOutput()
-	if err == nil || !OutOfMemory(string(said)) {
-		t.Errorf("a process that is refused a thread ended with %v and said %.300s", err, said)
+	words := raceBuild // its detector runs out of memory first
+	for range 3 {      // one in 300 is refused a piece of heap before a thread
+		said, err := exec.CommandContext(t.Context(), os.Args[0], "threads").CombinedOutput()
+		if err == nil || !OutOfMemory(string(said)) {
+			t.Errorf("a process that is refused a thread ended with %v and said %.300s", err, said)
+		}
+		words = words || strings.Contains(string(said), noThread)
+	}
+	if !words {
+		t.Errorf("no process that is refused a thread said %q", noThread)
 	}
 }

@@ -216,14 +216,21 @@ func (r *roomSaid) Post(_ context.Context, actor chatlet.Actor, channelID string
 		Outcome: statelog.Result{Outcome: statelog.OutcomeApplied}}, nil
 }
 
+// roomRead is chat's reader as a post reads the room it asks in: a public one.
+type roomRead struct{ builtin.ChatReader }
+
+func (roomRead) Channel(_ context.Context, _, channelID string, _ statelog.Freshness) (chatlet.ChannelDetail, error) {
+	return chatlet.ChannelDetail{Channel: chatlet.Channel{ID: channelID, Name: "launch", Kind: chatlet.KindPublic}}, nil
+}
+
 // askInRoom is post_message in turn, asking woken.
 func askInRoom(t *testing.T, o *org.Organization, people personSeats, turn *turnctx.Turn,
 	woken string) *types.WorkingFor {
 
 	t.Helper()
 	room := &roomSaid{}
-	got := called(t, seatTool(t, o, people, builtin.Deps{Chat: builtin.ChatDeps{Writer: room}},
-		builtin.PostMessageTool), turn, map[string]any{
+	got := called(t, seatTool(t, o, people, builtin.Deps{Chat: builtin.ChatDeps{Writer: room, Reader: roomRead{},
+		Mentions: seatMentions{org: o}}}, builtin.PostMessageTool), turn, map[string]any{
 		"channel": launchRoom, "asks": true, "body": "@" + woken + " can you read the runbook?"})
 	if got.Failed || len(room.actors) != 1 {
 		t.Fatalf("post_message answered %q, writing %d times", got.Output, len(room.actors))
@@ -637,9 +644,10 @@ func TestAWriteWakesATurnWorkingForWhoeverItWasWrittenFor(t *testing.T) {
 }
 
 // A TURN A WRITE WOKE IS STILL ITS REQUESTER'S WHEN IT RESUMES (ADR-0109), for
-// every family: whom cto's write was made for reaches swe's dispatched turn, the
-// run's row the launch records, and the turn a resumed segment rebuilds from it,
-// so every call after the executor parks is held to ada, never cto.
+// every family: whom cto's write was made for, a person or an outsider, reaches
+// swe's dispatched turn, the run's row the launch records, and the turn a resumed
+// segment rebuilds from it, so every call after the executor parks is held to
+// them, never cto.
 //
 // Mutation: leave WorkingFor off the run's row (sandboxTurnRef), and the
 // resumed turn works for cto.
@@ -651,37 +659,48 @@ func TestATurnAWriteWokeIsStillItsRequestersWhenItResumes(t *testing.T) {
 	reg := partyRegistry(o, nil)
 	ada := &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada"}
 	for _, family := range writeFamilies() {
-		wake := deliveredTo(t, o, reg, "swe", family.wake(t, "cto", "swe", ada))
-		tel, err := e.describeTurn(t.Context(), company, Request{
-			RunID: "run-1", Handle: "swe", Events: []*events.Event{wake},
-		})
-		if err != nil {
-			t.Fatalf("%s: describeTurn: %v", family.name, err)
+		// ADA, or bob, who wrote an email from outside the company.
+		for _, whom := range []*types.WorkingFor{ada, bob} {
+			resumesFor(t, e, company, family.name, deliveredTo(t, o, reg, "swe", family.wake(t, "cto", "swe", whom)), whom)
 		}
-		dispatched := tel.runnerTurn(company, 0, nil, "task", turn.Reply{}, nil).Context
-		if !reflect.DeepEqual(dispatched.WorkingFor, ada) {
-			t.Errorf("%s: the dispatched turn works for %+v, want ada", family.name, dispatched.WorkingFor)
-			continue
-		}
-		ref := sandboxTurnRef(t.Context(), dispatched, "SWE")
-		if !reflect.DeepEqual(ref.WorkingFor, ada) {
-			t.Errorf("%s: the launch records the run working for %+v, want ada", family.name, ref.WorkingFor)
-		}
-		run := sandbox.PendingRun{TurnID: "run-1", AgentHandle: "swe", Requester: ref.Requester,
-			WorkingFor: ref.WorkingFor}
-		resumed, err := e.describeResume(t.Context(), company, resumeInput{
-			Run: run,
-			Turn: resumedTurn(run, company.Org.AgentSeatByHandle("swe"), company.Org,
-				turnctx.NewHolds(run.CodeHolds)),
-		})
-		if err != nil {
-			t.Fatalf("%s: describeResume: %v", family.name, err)
-		}
-		if again := resumed.runnerTurn(company, 0, nil, "task", turn.Reply{}, nil).Context; !reflect.DeepEqual(
-			again.WorkingFor, ada) {
-			t.Errorf("%s: the resumed turn works for %+v, want the requester its row recorded", family.name,
-				again.WorkingFor)
-		}
+	}
+}
+
+// resumesFor holds that the turn wake starts, written for whom, works for them as it is
+// dispatched, on its run's row and as it resumes from that.
+func resumesFor(t *testing.T, e *Engine, company *Company, family string, wake *events.Event,
+	whom *types.WorkingFor) {
+
+	t.Helper()
+	tel, err := e.describeTurn(t.Context(), company, Request{
+		RunID: "run-1", Handle: "swe", Events: []*events.Event{wake},
+	})
+	if err != nil {
+		t.Fatalf("%s: describeTurn: %v", family, err)
+	}
+	dispatched := tel.runnerTurn(company, 0, nil, "task", turn.Reply{}, nil).Context
+	if !reflect.DeepEqual(dispatched.WorkingFor, whom) {
+		t.Errorf("%s: the dispatched turn works for %+v, want %+v", family, dispatched.WorkingFor, whom)
+		return
+	}
+	ref := sandboxTurnRef(t.Context(), dispatched, "SWE")
+	if !reflect.DeepEqual(ref.WorkingFor, whom) {
+		t.Errorf("%s: the launch records the run working for %+v, want %+v", family, ref.WorkingFor, whom)
+	}
+	run := sandbox.PendingRun{TurnID: "run-1", AgentHandle: "swe", Requester: ref.Requester,
+		WorkingFor: ref.WorkingFor}
+	resumed, err := e.describeResume(t.Context(), company, resumeInput{
+		Run: run,
+		Turn: resumedTurn(run, company.Org.AgentSeatByHandle("swe"), company.Org,
+			turnctx.NewHolds(run.CodeHolds)),
+	})
+	if err != nil {
+		t.Fatalf("%s: describeResume: %v", family, err)
+	}
+	if again := resumed.runnerTurn(company, 0, nil, "task", turn.Reply{}, nil).Context; !reflect.DeepEqual(
+		again.WorkingFor, whom) {
+		t.Errorf("%s: the resumed turn works for %+v, want the requester its row recorded", family,
+			again.WorkingFor)
 	}
 }
 
@@ -723,6 +742,61 @@ func ejectionWake(t *testing.T, enqueuer, told string, carrier *types.WorkingFor
 		t.Fatalf("the ejection relayed nothing: %v", err)
 	}
 	return rawDelivery(t, gitlet.Source, delivery.Body)
+}
+
+// readyWake is the home's word that author's change launch!1 may be merged, carrying
+// carrier as whom its head was pushed for ([gitlet.Mergeability]).
+func readyWake(t *testing.T, author string, carrier *types.WorkingFor) *events.Event {
+	t.Helper()
+	body, err := json.Marshal(gitlet.Mergeability{RepoID: launchRepoID, ChangeID: launchChangeID, Revision: 1,
+		HeadOID: strings.Repeat("b", 40), TargetRef: "refs/heads/main", TargetOID: strings.Repeat("a", 40),
+		TargetPosition: codeLogAt(3), State: gitlet.MergeClean, Ready: true, Node: "node-a",
+		Routing: &gitlet.ChangeRouting{ChangeID: launchChangeID, ChangeRef: "launch!1", RepoName: "launch",
+			Title: "Retry the upload", Owner: author, OwnerKind: gitlet.PartyAgent, ReadyFor: []string{author},
+			WorkingFor: carrier}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := gitlet.MutationRecord{
+		RecordEnvelope: gitlet.RecordEnvelope{
+			OpID: "op-ready", Subject: gitlet.ChangeSubject(launchChangeID), Op: gitlet.OpMergeability,
+			CreatedAt: time.Unix(1_700_000_000, 0).UTC(), Gen: 1, Writer: "node-a",
+			Scope: gitlet.Scope{gitlet.RepoPath(launchRepoID)},
+		},
+		Mutation: body, Actor: "node-a", ActorKind: gitlet.ActorSystem,
+	}
+	payload, err := gitlet.Encode(record)
+	if err != nil {
+		t.Fatalf("encode the mergeability: %v", err)
+	}
+	delivery, wake, err := gitlet.NewTranslator().Translate(t.Context(),
+		changefeed.Record{Payload: payload, Key: record.Subject.Wire()})
+	if err != nil || !wake {
+		t.Fatalf("the mergeability relayed nothing: %v", err)
+	}
+	return rawDelivery(t, gitlet.Source, delivery.Body)
+}
+
+// unblockedWake is the engine's word to holder that a work item's blocker ended, carrying
+// carrier as whom the item is for ([worklet.Writer.TellUnblocked]).
+func unblockedWake(t *testing.T, holder string, carrier *types.WorkingFor) *events.Event {
+	t.Helper()
+	record := worklet.MutationRecord{
+		RecordEnvelope: worklet.RecordEnvelope{
+			OpID: "op-unblocked", Subject: worklet.TaskSubject("t-9"), Op: worklet.OpPatch,
+			CreatedAt: time.Unix(1_700_000_000, 0).UTC(), Writer: "node-a",
+			Scope: worklet.ScopeSet{Subject: true, Container: "ENG"},
+		},
+		Kind: worklet.ChangeRelations, Mutation: json.RawMessage(`{}`), Actor: "node-a",
+		ActorKind: worklet.AuthorSystem, WorkingFor: carrier,
+		Notify: &worklet.Notify{Kind: worklet.ChangeRelations, Late: true, Snapshot: worklet.Snapshot{Key: "ENG-9",
+			Project: "ENG", Unblocked: []worklet.TaskParty{{Task: "t-9", Key: "ENG-9", Assignee: holder}}}},
+	}
+	payload, err := record.Encode()
+	if err != nil {
+		t.Fatalf("encode the unblocked notice: %v", err)
+	}
+	return inboundDelivery(t, worklet.Source, payload)
 }
 
 // AN ENGINE RECORD ABOUT AN AGENT'S ACT IS WORKED FOR WHOM THE ACT WAS MADE FOR

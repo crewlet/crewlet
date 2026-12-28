@@ -8,13 +8,9 @@ import (
 )
 
 var rules = map[string]seatname.Rule{
-	"app_store_connect": seatname.AppStoreConnect,
-	"meta_ads":          seatname.MetaAds,
-	"digitalocean":      seatname.DigitalOcean,
-	"google":            seatname.Google,
-	"gitlab":            seatname.GitLab,
-	"scaleway":          seatname.Scaleway,
-	"underscores":       {What: "Name", Min: 3, Max: 30, Underscores: true, LetterFirst: true},
+	"meta_ads":    seatname.MetaAds,
+	"google":      seatname.Google,
+	"underscores": {What: "Name", Min: 3, Max: 30, Underscores: true, LetterFirst: true},
 }
 
 // Every name the function answers passes its vendor's rule, whatever the
@@ -44,11 +40,11 @@ func TestTheNameIsCrewletAndTheHandle(t *testing.T) {
 		rule         seatname.Rule
 		handle, want string
 	}{
-		{seatname.AppStoreConnect, "growth", "crewlet-growth"},
+		{seatname.MetaAds, "growth", "crewlet-growth"},
 		{seatname.MetaAds, "Growth Marketer", "crewlet-growth-marketer"},
-		{seatname.DigitalOcean, "qa.lead", "crewlet-qa-lead"},
+		{seatname.Crewlet, "qa.lead", "crewlet-qa-lead"},
 		{rules["underscores"], "growth marketer", "crewlet_growth_marketer"},
-		{seatname.AppStoreConnect, "!!", "crewlet-agent"},
+		{seatname.MetaAds, "!!", "crewlet-agent"},
 	} {
 		if got := seatname.For(c.rule, "Example Co", c.handle); got != c.want {
 			t.Errorf("For(%s, %q) = %q, want %q", c.rule.What, c.handle, got, c.want)
@@ -98,8 +94,7 @@ func TestEachVendorCutsToItsOwnLength(t *testing.T) {
 		rule seatname.Rule
 		max  int
 	}{
-		{seatname.GitLab, 30}, {seatname.DigitalOcean, 30},
-		{seatname.Scaleway, 64},
+		{seatname.MetaAds, 30},
 	} {
 		if got := seatname.For(c.rule, "Example Co", long); len(got) != c.max {
 			t.Errorf("%s: a %d-character handle gave %d characters, want the vendor's %d",
@@ -111,12 +106,12 @@ func TestEachVendorCutsToItsOwnLength(t *testing.T) {
 // Words after the handle survive a cut: a seat's tokens at two levels stay
 // two names a person tells apart, the handle giving way rather than the level.
 func TestWordsAfterTheHandleSurviveTheCut(t *testing.T) {
-	if got := seatname.ForWith(seatname.DigitalOcean, "Example Co", "growth", "Operate"); got != "crewlet-growth-operate" {
+	if got := seatname.ForWith(seatname.Crewlet, "Example Co", "growth", "Operate"); got != "crewlet-growth-operate" {
 		t.Fatalf("ForWith = %q, want crewlet-growth-operate", got)
 	}
 	long := strings.Repeat("handle", 10)
-	read := seatname.ForWith(seatname.DigitalOcean, "Example Co", long, "read")
-	admin := seatname.ForWith(seatname.DigitalOcean, "Example Co", long, "administer")
+	read := seatname.ForWith(seatname.Crewlet, "Example Co", long, "read")
+	admin := seatname.ForWith(seatname.Crewlet, "Example Co", long, "administer")
 	if !strings.HasSuffix(read, "-read") || !strings.HasSuffix(admin, "-administer") || len(admin) != 30 {
 		t.Fatalf("cut names %q and %q lost their level or the cap", read, admin)
 	}
@@ -124,7 +119,7 @@ func TestWordsAfterTheHandleSurviveTheCut(t *testing.T) {
 		!strings.HasPrefix(got, "crewlet-growth-word") {
 		t.Fatalf("words longer than the cap gave %q", got)
 	}
-	if got := seatname.ForWith(seatname.DigitalOcean, "Example Co", "growth", "", "--"); got != "crewlet-growth" {
+	if got := seatname.ForWith(seatname.Crewlet, "Example Co", "growth", "", "--"); got != "crewlet-growth" {
 		t.Fatalf("empty words gave %q, want crewlet-growth", got)
 	}
 }

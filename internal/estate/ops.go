@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/caveat"
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/gitlet"
@@ -444,6 +445,10 @@ type Backend struct {
 	// ([AdvisorHalf]).
 	Advisor AdvisorHalf
 
+	// Email is the email log, which every data node runs from boot, with
+	// email on or off ([EmailHalf]).
+	Email EmailHalf
+
 	// Reached waits until this node's applier of the floor's log has reached
 	// a position, every request's floor the node's own included: every
 	// row-writing record through it committed and every barrier decoded
@@ -567,8 +572,8 @@ const SeatCopy = ""
 // on unless it is floorless ([op.floorless]). The floor is on its OWN domain's
 // log and no other ([ready]).
 //
-// TWELVE of the estate's thirteen domains: the Dashboard Assistant's
-// conversations are read and written only on the data node the API runs on.
+// THIRTEEN of the estate's fourteen domains: the Dashboard Assistant's
+// conversations are read and written only on a data node, by what runs there.
 // The executor and access logs are here though no surface writes
 // them: a seat's node records them, `data` or not, and only a data node
 // publishes ([originEngine], executor.go, access.go).
@@ -585,6 +590,7 @@ var (
 	accessDomain       = accessdomain.Domain{}.Name()
 	atlasDomain        = atlasdomain.Domain{}.Name()
 	advisorDomain      = advisordomain.Domain{}.Name()
+	emailDomain        = emaildomain.Domain{}.Name()
 
 	floorStreams = map[string]string{
 		trackerDomain:      worklet.Domain{}.Stream().Name,
@@ -599,6 +605,7 @@ var (
 		accessDomain:       accessdomain.Domain{}.Stream().Name,
 		atlasDomain:        atlasdomain.Domain{}.Stream().Name,
 		advisorDomain:      advisordomain.Domain{}.Stream().Name,
+		emailDomain:        emaildomain.Domain{}.Stream().Name,
 	}
 )
 

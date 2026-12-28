@@ -119,7 +119,7 @@ var positionsValueCases = []fleetCase{
 				return err
 			}},
 			{"a seat's access record", coord.MaxSeatAccessBytes, func(value []byte) error {
-				return h.f.PutSeatAccessRecord(h.ctx, "gitlab", "seat-"+itoa(len(value)), value)
+				return h.f.PutSeatAccessRecord(h.ctx, "hub", "seat-"+itoa(len(value)), value)
 			}},
 			{"an atlas wake", coord.SmallValueBytes, func(value []byte) error {
 				_, err := h.f.CreateAtlasWake(h.ctx, "sre", "entry-"+itoa(len(value)), value)
@@ -237,22 +237,22 @@ var chatReadsValueCases = []fleetCase{
 var integrationsValueCases = []fleetCase{
 	{"an integrations record past its class's bound is refused as too large, and at it is written", func(h *fleetHarness) {
 		status, findings := coord.MaxIntegrationStatusBytes, coord.MaxIntegrationFindingsBytes
-		h.tooLarge("a status", h.f.PutIntegrationStatus(h.ctx, "gitlab", paddedValue(status+1)))
-		h.tooLarge("a pass's status", h.f.RecordIntegrationPass(h.ctx, "gitlab", paddedValue(status+1),
+		h.tooLarge("a status", h.f.PutIntegrationStatus(h.ctx, "hub", paddedValue(status+1)))
+		h.tooLarge("a pass's status", h.f.RecordIntegrationPass(h.ctx, "hub", paddedValue(status+1),
 			paddedValue(findings)))
-		h.tooLarge("a pass's findings", h.f.RecordIntegrationPass(h.ctx, "gitlab", paddedValue(status),
+		h.tooLarge("a pass's findings", h.f.RecordIntegrationPass(h.ctx, "hub", paddedValue(status),
 			paddedValue(findings+1)))
 		if got := h.integrations(); len(got) != 0 {
 			h.t.Errorf("after the refused writes the statuses read %d records, want none", len(got))
 		}
-		if got, found := h.integrationFindingsOf("gitlab"); found {
+		if got, found := h.integrationFindingsOf("hub"); found {
 			h.t.Errorf("a refused pass left findings of %d bytes", len(got))
 		}
-		h.recordPass("gitlab", string(paddedValue(status)), paddedValue(findings))
-		if got, found := h.integrationStatus("gitlab"); !found || len(got) != status {
+		h.recordPass("hub", string(paddedValue(status)), paddedValue(findings))
+		if got, found := h.integrationStatus("hub"); !found || len(got) != status {
 			h.t.Errorf("a status at its bound reads back as %d bytes (found %t), want %d", len(got), found, status)
 		}
-		if got, found := h.integrationFindingsOf("gitlab"); !found || len(got) != findings {
+		if got, found := h.integrationFindingsOf("hub"); !found || len(got) != findings {
 			h.t.Errorf("findings at their bound read back as %d bytes (found %t), want %d", len(got), found,
 				findings)
 		}
@@ -276,17 +276,17 @@ var secretsValueCases = []fleetCase{
 		if created {
 			h.t.Error("a secret's record past its bound reads as created")
 		}
-		if _, found := h.secret("GITLAB_TOKEN"); found {
+		if _, found := h.secret("HUB_TOKEN"); found {
 			h.t.Fatal("a secret's record past its bound was stored")
 		}
 		held := secretRecordOf(h, 1<<10)
 		if putErr := h.f.PutSecret(h.ctx, held); putErr != nil {
 			h.t.Fatal(putErr)
 		}
-		stored, _ := h.secret("GITLAB_TOKEN")
+		stored, _ := h.secret("HUB_TOKEN")
 		wrote, err := h.f.UpdateSecret(h.ctx, past, stored.Version)
 		h.tooLarge("a secret's update", err)
-		if now, _ := h.secret("GITLAB_TOKEN"); wrote || now.Value != held.Value {
+		if now, _ := h.secret("HUB_TOKEN"); wrote || now.Value != held.Value {
 			h.t.Errorf("a secret's update past its bound changed it (%t)", wrote)
 		}
 	}},
@@ -295,7 +295,7 @@ var secretsValueCases = []fleetCase{
 		if err := h.f.PutSecret(h.ctx, at); err != nil {
 			h.t.Fatalf("put a secret's record at its bound: %v", err)
 		}
-		read, found := h.secret("GITLAB_TOKEN")
+		read, found := h.secret("HUB_TOKEN")
 		read.Version = 0
 		if got, err := coord.EncodeSecret(read); !found || err != nil || len(got) != coord.MaxSecretRecordBytes {
 			h.t.Errorf("the record at its bound read back as %d bytes (found %t, %v), want %d", len(got),
@@ -321,20 +321,20 @@ var atlasValueCases = []fleetCase{
 			read  func() ([]byte, bool, error)
 		}{
 			{"a source's standing", coord.MaxAtlasSourceStandingBytes, func(value []byte) error {
-				return h.f.PutAtlasSourceStatus(h.ctx, "scaleway", value)
+				return h.f.PutAtlasSourceStatus(h.ctx, "aws", value)
 			}, func() ([]byte, bool, error) {
 				all, err := h.f.AtlasSourceStatuses(h.ctx)
-				value, found := all["scaleway"]
+				value, found := all["aws"]
 				return value, found, err
 			}},
 			{"a source's misses", coord.MaxAtlasSourceMissesBytes, func(value []byte) error {
-				return h.f.PutAtlasSourceMisses(h.ctx, "scaleway", value)
-			}, func() ([]byte, bool, error) { return h.f.AtlasSourceMisses(h.ctx, "scaleway") }},
+				return h.f.PutAtlasSourceMisses(h.ctx, "aws", value)
+			}, func() ([]byte, bool, error) { return h.f.AtlasSourceMisses(h.ctx, "aws") }},
 			{"an ask that a source be read now", coord.SmallValueBytes, func(value []byte) error {
-				return h.f.PutAtlasSourceRefresh(h.ctx, "scaleway", value)
+				return h.f.PutAtlasSourceRefresh(h.ctx, "aws", value)
 			}, func() ([]byte, bool, error) {
 				all, err := h.f.AtlasSourceRefreshes(h.ctx)
-				value, found := all["scaleway"]
+				value, found := all["aws"]
 				return value, found, err
 			}},
 			{"a repository's code scan standing", coord.SmallValueBytes, func(value []byte) error {
@@ -364,7 +364,7 @@ var atlasValueCases = []fleetCase{
 // (coord.EncodeSecret), its sealed value padded to make it so.
 func secretRecordOf(h *fleetHarness, size int) coord.SecretRecord {
 	h.t.Helper()
-	rec := coord.SecretRecord{Name: "GITLAB_TOKEN", Value: "x", KeyID: "k1", UpdatedAt: h.now(),
+	rec := coord.SecretRecord{Name: "HUB_TOKEN", Value: "x", KeyID: "k1", UpdatedAt: h.now(),
 		UpdatedBy: "founder", UpdatedByKind: "operator", Source: "api"}
 	small, err := coord.EncodeSecret(rec)
 	if err != nil {

@@ -35,7 +35,7 @@
 // session, under every set of its flags, and its first request is held to what the
 // model answers and to what each older release sent (internal/harnesscheck/resumes);
 // a session of its own holds no name the model does not know.
-// What one harness alone does is its runner's suite's, but for eight things: what a run
+// What one harness alone does is its runner's suite's, but for nine things: what a run
 // goes by of its harness's own state, Claude Code's approval of imports from outside the
 // run's directory; what Claude Code loads of a checkout it starts in, a plugin of the
 // checkout's own among it, before and after that changed; and, of Hermes, which values it
@@ -43,7 +43,8 @@
 // address beside its key, for a model by the name a person wrote, which provider it picks
 // by itself, that a session on an endpoint of a person's own goes on there, that a
 // settings file it saves beside a run's own settings stays one it reads, and how it refuses
-// a session begun with a key since replaced, told from a provider that refuses the request.
+// a session begun with a key since replaced, told from a provider that refuses the request,
+// and that a run whose model takes no connection says it waits for it and goes on once it does.
 // What a runner reads of its harness's own code is held by a run that says it went without
 // nothing: each says what it did without on its error stream, a name gone from that code
 // among it.

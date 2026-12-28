@@ -990,7 +990,7 @@ const (
 	// TrackerNone is a company with no tracker at all: nothing is filed or
 	// routed as a work item, and a seat is woken by everything else — chat,
 	// schedules, a meet, and its connected integrations' webhooks (a
-	// GitHub or GitLab issue among them).
+	// GitHub issue among them).
 	TrackerNone TrackerBackend = "none"
 )
 
@@ -1128,7 +1128,7 @@ func (c *Company) DeclaresIntegration(surface string) bool {
 	// statement of it the chat backend is derived from too: Slack counts on
 	// a seat's own app as well as on the org block.
 	if vendor, ok := chatVendorNamed(surface); ok {
-		return vendor.declaredAt(c) != ""
+		return vendor.declaredAt(c) != nil
 	}
 	in := c.Integrations
 	if slices.Contains(growthBlockKeys(), surface) {
@@ -1141,12 +1141,6 @@ func (c *Company) DeclaresIntegration(surface string) bool {
 		return in.Confluence != nil
 	case "github":
 		return in.GitHub != nil
-	case "gitlab":
-		return in.GitLab != nil
-	case "digitalocean":
-		return in.DigitalOcean != nil
-	case "scaleway":
-		return in.Scaleway != nil
 	case "aws":
 		return in.AWS != nil
 	case "google_cloud":
@@ -1203,8 +1197,8 @@ func (c *Company) EachRole() iter.Seq2[*Role, Path] {
 	}
 }
 
-// SandboxPlacements is every cell an executor run could ACTUALLY land in, each
-// mapped to the path of the first thing that named it.
+// SandboxPlacements is every cell a run could ACTUALLY land in, each mapped to the
+// path of the first thing that named it.
 //
 // ONE COMPUTATION, TWO CALLERS, and they must agree or the company is refused
 // for a rule the engine then breaks anyway: validation requires a container
@@ -1213,12 +1207,21 @@ func (c *Company) EachRole() iter.Seq2[*Role, Path] {
 //
 // The DEFAULT IS ALWAYS REACHED when the catalogue is enabled: a run on an
 // entry naming no cell goes there. So is the cell a company's checks run in
-// ([Company.ChecksCell]).
+// ([Company.ChecksCell]), and the one that Ask Crewlet's boxes are made in
+// ([Company.AssistantBoxes]).
 func (c *Company) SandboxPlacements() map[Placement]string {
 	reached := c.SeatPlacements()
 	if cell, at := c.checksCell(); cell != "" {
 		if _, seen := reached[cell]; !seen {
 			reached[cell] = at
+		}
+	}
+	if !c.Assistant.On() {
+		return reached
+	}
+	for _, key := range c.FleetMembers(c.Assistant.Model) {
+		if _, seen := reached[c.EntryCell(key)]; !seen && c.AssistantBoxProblem(key) == "" {
+			reached[c.EntryCell(key)] = at(entryPath(key), "run_in").String()
 		}
 	}
 	return reached
@@ -1673,13 +1676,13 @@ func (c *Company) validateSandboxPlacement() error {
 	p.wrap(c.validateOffHostSignIns())
 	p.wrap(c.validateChecksPodLife())
 	if local := catalogue.localBlock(); local != nil {
-		// THE IMAGE IS ONLY NEEDED WHERE A SEAT'S CONTAINER IS ACTUALLY RUN,
-		// and only the walk above knows that. Required unconditionally it
-		// would refuse a perfectly good direct-only company; unchecked, a
-		// seat's first launch fails at container create, minutes into a turn.
-		// A check reaches the container only through the image, so only a
-		// seat ever asks for one; where the image is what a company's checks
-		// run in ([Company.imageRunsChecks]), it holds what they build with too.
+		// THE IMAGE IS ONLY NEEDED WHERE A CONTAINER IS ACTUALLY RUN on an entry,
+		// a seat's or Ask Crewlet's, and only the walk above knows that. Required
+		// unconditionally it would refuse a perfectly good direct-only company;
+		// unchecked, a seat's first launch fails at container create, minutes into
+		// a turn. A check reaches the container only through the image, so it
+		// never asks for one; where the image is what a company's checks run in
+		// ([Company.imageRunsChecks]), it holds what they build with too.
 		hosting := c.imageRunsChecks()
 		if named, wanted := reached[PlacementContainer]; wanted && strings.TrimSpace(local.Image) == "" {
 			holding := "with the harness installed"
@@ -1691,10 +1694,10 @@ func (c *Company) validateSandboxPlacement() error {
 				"%s runs in a container, so the local backend needs an image %s", named, holding)
 		}
 		if _, wanted := reached[PlacementContainer]; !wanted {
-			remedy := "Give an entry a seat runs on `run_in: container` (or make it " +
+			remedy := "Give an entry that a seat or Ask Crewlet runs on `run_in: container` (or make it " +
 				"providers.sandbox.default_run_in), or remove the field"
 			if hosting {
-				remedy = "Give an entry a seat runs on `run_in: container` (or make it " +
+				remedy = "Give an entry that a seat or Ask Crewlet runs on `run_in: container` (or make it " +
 					"providers.sandbox.default_run_in), set providers.sandbox.local.image to " +
 					"run this company's checks in containers, or remove the field"
 			}
@@ -1703,7 +1706,8 @@ func (c *Company) validateSandboxPlacement() error {
 					continue
 				}
 				p.add(at(field("providers.sandbox.local"), unread.field), ErrConflict,
-					"only a container box reads this, and no executor or check runs in one. %s", remedy)
+					"only a container box reads this, and no executor, check or answer of Ask Crewlet's runs in "+
+						"one. %s", remedy)
 			}
 		}
 	}
@@ -1736,13 +1740,13 @@ func (c *Company) validateSandboxBackends(reached map[Placement]string) error {
 	if _, wanted := reached[PlacementKubernetes]; catalogue.serves(PlacementKubernetes) && !wanted {
 		// Only a company hosting code runs checks, and only the kubernetes
 		// cell takes them; its default naming the cell sends them there.
-		nothing, checks := "no executor", ""
+		nothing, checks := "no executor or answer of Ask Crewlet's", ""
 		if c.CodeBackendFor() == CodeGitlet {
-			nothing, checks = "no executor or check", ", which runs this company's checks there too"
+			nothing, checks = "no executor, check or answer of Ask Crewlet's", ", which runs this company's checks there too"
 		}
 		p.add(field(servingBlock(PlacementKubernetes)), ErrConflict,
 			"%s runs in the %s cell, so the block is never asked for a box. "+
-				"Give an entry a seat runs on `run_in: %s` (or make it providers.sandbox.default_run_in%s), "+
+				"Give an entry that a seat or Ask Crewlet runs on `run_in: %s` (or make it providers.sandbox.default_run_in%s), "+
 				"or remove the block", nothing, PlacementKubernetes, PlacementKubernetes, checks)
 	}
 	return p.err()
@@ -1787,22 +1791,22 @@ func (c *Company) validateOffHostSignIns() error {
 		return nil
 	}
 	for _, key := range c.executorKeys() {
-		cell := c.EntryCell(key)
-		if !cell.OffHost() {
-			continue
-		}
 		entry := c.Providers.LLM[key]
-		if entry.ResolvedAuthMode() != AuthSubscription {
-			continue
-		}
 		profile, err := harnessprofile.Load(entry.HarnessName(), entry.Overrides)
-		if err != nil || !profile.KeepsLogin() {
+		if err != nil || !c.keptLoginLeaves(key, &profile) {
 			continue
 		}
 		p.add(at(entryPath(key), "auth.mode"), ErrConflict,
 			"this entry runs in the %s cell and signs %s in with the login this host keeps, "+
 				"which never leaves this host: sign it in with a key (auth.mode: api-key "+
-				"with auth.api_key, or env), or run the entry in a cell on this host", cell, entry.HarnessName())
+				"with auth.api_key, or env), or run the entry in a cell on this host", c.EntryCell(key), entry.HarnessName())
 	}
 	return p.err()
+}
+
+// keptLoginLeaves reports whether a run of entry key, its harness as profile has it, would
+// take a login that this host keeps off it.
+func (c *Company) keptLoginLeaves(key string, profile *harnessprofile.Profile) bool {
+	entry := c.Providers.LLM[key]
+	return c.EntryCell(key).OffHost() && entry.ResolvedAuthMode() == AuthSubscription && profile.KeepsLogin()
 }

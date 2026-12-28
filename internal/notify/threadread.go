@@ -179,8 +179,8 @@ func ThreadOf(metadata map[string]string) (Thread, bool) {
 type ThreadReader interface {
 	// ThreadBackend is the transport name, matched against
 	// [Thread.Backend]. The same discriminator the write side matches on,
-	// so a company running two chat surfaces never reads one backend's
-	// thread into the other's turn.
+	// so a thread of the chat a company has left is never looked up on the
+	// one it moved to.
 	ThreadBackend() string
 
 	// ReadThread returns the thread's messages OLDEST FIRST, root first: the
@@ -196,13 +196,10 @@ type ThreadReader interface {
 	ReadThread(ctx context.Context, handle, channel, root string) (Transcript, bool)
 }
 
-// ThreadReaders is every chat backend's reader, addressed as one.
-//
-// The same argument [Statuses] makes for the write side, and it has to be
-// made again rather than shared: a company can run more than one chat surface
-// (an org migrating between them runs both for a while), and a turn is
-// triggered by exactly one of them. A caller holding a single reader would
-// read the wrong backend's thread or, far more likely, none at all.
+// ThreadReaders is the reader of each chat this node runs, addressed as one: a
+// set on [Statuses]'s argument, made for the read side. A caller holding a
+// single reader would read the wrong chat's thread or, far more likely, none at
+// all.
 type ThreadReaders struct{ readers []ThreadReader }
 
 // NewThreadReaders collects the readers a node is running.

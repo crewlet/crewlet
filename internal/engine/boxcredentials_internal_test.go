@@ -12,10 +12,10 @@ import (
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
 )
 
-// boxLinesDoc is a company that provisions DigitalOcean, whose QA agent is on and
-// still writes the DIGITALOCEAN_ACCESS_TOKEN line Crewlet now sets itself, beside a
+// boxLinesDoc is a company that provisions GitHub, whose QA agent is on and
+// still writes the GITHUB_TOKEN line Crewlet now sets itself, beside a
 // provider-wide step setting it for every box, and whose SRE agent is off at
-// DigitalOcean and keeps a line of its own.
+// GitHub and keeps a line of its own.
 const boxLinesDoc = `
 name: Acme
 providers:
@@ -25,31 +25,40 @@ providers:
   sandbox:
     fake: true
     setup:
-      - name: shared-doctl
+      - name: shared-gh
         env:
-          DIGITALOCEAN_ACCESS_TOKEN: "${SHARED_DO}"
+          GITHUB_TOKEN: "${SHARED_GH}"
 integrations:
-  digitalocean:
+  github:
     enabled: true
+    webhook_secret: "${GITHUB_WEBHOOK_SECRET}"
     provisioning:
-      team: acme
+      org: acme
 roles:
   - name: QA
     handle: qa
     llm: zulu
     integrations:
-      digitalocean: {enabled: true, level: operate}
+      github:
+        enabled: true
+        repos: [acme/backend]
+        app_id: 101
+        app_slug: acme-qa
+        installation_id: 9001
+        private_key: "${GITHUB_APP_KEY_QA}"
+        permissions:
+          contents: write
     sandbox:
       env:
-        DIGITALOCEAN_ACCESS_TOKEN: "${DIGITALOCEAN_TOKEN_QA}"
+        GITHUB_TOKEN: "${GITHUB_APP_TOKEN_QA}"
   - name: SRE
     handle: sre
     llm: zulu
     integrations:
-      digitalocean: {enabled: false}
+      github: {enabled: false}
     sandbox:
       env:
-        DIGITALOCEAN_ACCESS_TOKEN: "${SHARED_DO}"
+        GITHUB_TOKEN: "${SHARED_GH}"
 `
 
 // A LINE CREWLET'S OWN CREDENTIAL REPLACES IS SAID WHERE IT IS WRITTEN: the on
@@ -67,15 +76,15 @@ func TestALineAnIntegrationsCredentialReplacesIsSaid(t *testing.T) {
 			t.Errorf("%s carries no words for a person: %+v", w.Path, w)
 		}
 	}
-	own, ok := got["roles[0].sandbox.env.DIGITALOCEAN_ACCESS_TOKEN"]
+	own, ok := got["roles[0].sandbox.env.GITHUB_TOKEN"]
 	if !ok || !strings.HasPrefix(own, "qa: ") || !strings.Contains(own, "ignored") {
 		t.Errorf("the on agent's own line is said as %q, want it ignored for qa (%v)", own, got)
 	}
-	shared, ok := got["providers.sandbox.setup[0].env.DIGITALOCEAN_ACCESS_TOKEN"]
+	shared, ok := got["providers.sandbox.setup[0].env.GITHUB_TOKEN"]
 	if !ok || !strings.Contains(shared, "the box of qa") || strings.Contains(shared, "sre") {
 		t.Errorf("the provider-wide line is said as %q, want it ignored for qa alone (%v)", shared, got)
 	}
-	if _, said := got["roles[1].sandbox.env.DIGITALOCEAN_ACCESS_TOKEN"]; said || len(got) != 2 {
+	if _, said := got["roles[1].sandbox.env.GITHUB_TOKEN"]; said || len(got) != 2 {
 		t.Errorf("warnings = %v, want the two lines Crewlet replaces and nothing for the off agent", got)
 	}
 
@@ -83,39 +92,48 @@ func TestALineAnIntegrationsCredentialReplacesIsSaid(t *testing.T) {
 	// handed its own token alone.
 	e := &Engine{}
 	e.secretsMu.Lock()
-	e.installSecrets(map[string]string{"DIGITALOCEAN_TOKEN_QA": "fake-qa-token", "SHARED_DO": "fake-shared-token"})
+	e.installSecrets(map[string]string{"GITHUB_APP_TOKEN_QA": "fake-qa-token", "SHARED_GH": "fake-shared-token"})
 	e.secretsMu.Unlock()
 	seat := c.Org.AgentSeatByHandle("qa")
 	run := launchEnvironment(t.Context(), e, c, seat, seatSandbox(c, "qa"), nil, e.boxDefaults(c.Config, "qa"))
-	if _, kept := run.env["DIGITALOCEAN_ACCESS_TOKEN"]; kept || run.credentials["DIGITALOCEAN_ACCESS_TOKEN"] != "fake-qa-token" {
+	if _, kept := run.env["GITHUB_TOKEN"]; kept || run.credentials["GITHUB_TOKEN"] != "fake-qa-token" {
 		t.Errorf("env = %v, credentials = %v: want the agent's own token alone", run.env, run.credentials)
 	}
 }
 
-// withheldDoc is a company whose SRE agent is on at DigitalOcean and whose
-// executor runs OpenCode on DigitalOcean's own models, which OpenCode signs in
-// to by DIGITALOCEAN_ACCESS_TOKEN, the name doctl reads the agent's token by.
+// withheldDoc is a company whose SRE agent is on at GitHub and whose
+// executor runs GitHub Copilot CLI on the entry's own key under GITHUB_TOKEN,
+// the name gh reads the agent's token by.
 const withheldDoc = `
 name: Acme
 providers:
   sandbox: {fake: true}
   llm:
-    oc:
-      harness: opencode
-      model: digitalocean/llama3.3-70b-instruct
+    cp:
+      harness: copilot
+      model: gpt-5.5
       auth: {mode: env}
-      env: {DIGITALOCEAN_ACCESS_TOKEN: "${DO_MODEL_ACCESS_KEY}"}
+      env: {GITHUB_TOKEN: "${COPILOT_KEY}"}
 integrations:
-  digitalocean:
+  github:
     enabled: true
+    webhook_secret: "${GITHUB_WEBHOOK_SECRET}"
     provisioning:
-      team: "${DO_TEAM}"
+      org: acme
 roles:
   - name: SRE
     handle: sre
-    llm: oc
+    llm: cp
     integrations:
-      digitalocean: {enabled: true, level: operate}
+      github:
+        enabled: true
+        repos: [acme/backend]
+        app_id: 102
+        app_slug: acme-sre
+        installation_id: 9002
+        private_key: "${GITHUB_APP_KEY_SRE}"
+        permissions:
+          contents: write
 `
 
 // AN AGENT'S TOOL TOKEN NEVER SIGNS ITS MODEL IN: under a name its executor
@@ -127,7 +145,7 @@ func TestAToolTokenUnderASignInNameIsWithheldAndSaid(t *testing.T) {
 	c := specCompany(t, withheldDoc)
 	warnings := BoxCredentialWarnings(c.Config)
 	if len(warnings) != 1 || warnings[0].Path != "roles[0].integrations" ||
-		!strings.Contains(warnings[0].Message, "does not put the agent's own DigitalOcean credential there") {
+		!strings.Contains(warnings[0].Message, "does not put the agent's own GitHub credential there") {
 		t.Fatalf("warnings = %+v, want the withheld token said at the seat", warnings)
 	}
 	if w := warnings[0]; w.Title != config.BoxSignInAdvice.On(config.Warning{}).Title || w.Item == "" {
@@ -135,7 +153,7 @@ func TestAToolTokenUnderASignInNameIsWithheldAndSaid(t *testing.T) {
 	}
 	e := &Engine{}
 	e.secretsMu.Lock()
-	e.installSecrets(map[string]string{"DIGITALOCEAN_TOKEN_SRE": "fake-agent-token", "DO_MODEL_ACCESS_KEY": "fake-model-key"})
+	e.installSecrets(map[string]string{"GITHUB_APP_TOKEN_SRE": "fake-agent-token", "COPILOT_KEY": "fake-model-key"})
 	e.secretsMu.Unlock()
 	seat := c.Org.AgentSeatByHandle("sre")
 	run := launchEnvironment(t.Context(), e, c, seat, nil, nil, e.boxDefaults(c.Config, "sre"))
@@ -144,8 +162,8 @@ func TestAToolTokenUnderASignInNameIsWithheldAndSaid(t *testing.T) {
 		t.Fatalf("executor chain: %v", err)
 	}
 	executor := newExecutorEnv(member.Provider.(*harness.Provider), run)
-	if executor.env["DIGITALOCEAN_ACCESS_TOKEN"] == "fake-agent-token" ||
-		!slices.Equal(executor.withheld, []string{"DIGITALOCEAN_ACCESS_TOKEN"}) {
+	if executor.env["GITHUB_TOKEN"] == "fake-agent-token" ||
+		!slices.Equal(executor.withheld, []string{"GITHUB_TOKEN"}) {
 		t.Errorf("env = %v, withheld = %v: want the agent's token withheld from the model's name",
 			executor.env, executor.withheld)
 	}
@@ -226,9 +244,9 @@ func TestAGitHubAppTokenNeverSignsCopilotIn(t *testing.T) {
 	}
 }
 
-// TWO ACCOUNTS AT ONE APP AND ONE VARIABLE for them in the box: said once at the
-// agent, on the account that has not got it, and to nobody who has only one.
-// Mutation: name the account that has it, or say it of every agent.
+// TWO ACCOUNTS AT ONE APP AND ONE VARIABLE for them in the box, or one host for git to
+// sign in to: said once at the agent, on the account that has not got it, and to nobody
+// who has only one. Mutation: name the account that has it, or say it of every agent.
 func TestTwoAccountsForOneBoxSettingAreSaidAtTheAgent(t *testing.T) {
 	t.Parallel()
 	cfg, err := config.ParseCompanyDocument([]byte("name: Acme\n" + moduletest.Installed + `integrations:
@@ -241,13 +259,19 @@ roles:
 	if err != nil {
 		t.Fatal(err)
 	}
-	boxed := strings.Replace(moduletest.Desk, "\nauth:\n", "\n  box: {env: {DESK_TOKEN: \"{agent.token}\"}}\nauth:\n", 1)
-	if err := cfg.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: boxed}); err != nil {
-		t.Fatal(err)
-	}
-	warnings := BoxCredentialWarnings(cfg)
-	if len(warnings) != 1 || warnings[0].Item != "DESK_TOKEN" ||
-		warnings[0].Path != "roles[0].integrations.desk_eu" {
-		t.Errorf("warnings = %+v, want DESK_TOKEN said once, at the QA's second account", warnings)
+	for box, want := range map[string]struct{ item, says string }{
+		`env: {DESK_TOKEN: "{agent.token}"}`: {"DESK_TOKEN", "both set DESK_TOKEN in the box of qa"},
+		`git: {host: git.example.com, user: x, password: "{agent.token}"}`: {"git.example.com",
+			"both sign git in to git.example.com in the box of qa"},
+	} {
+		boxed := strings.Replace(moduletest.Desk, "\nauth:\n", "\n  box: {"+box+"}\nauth:\n", 1)
+		if err := cfg.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: boxed}); err != nil {
+			t.Fatal(err)
+		}
+		warnings := BoxCredentialWarnings(cfg)
+		if len(warnings) != 1 || warnings[0].Item != want.item || !strings.Contains(warnings[0].Message, want.says) ||
+			warnings[0].Path != "roles[0].integrations.desk_eu" {
+			t.Errorf("warnings = %+v, want %s said once, at the QA's second account", warnings, want.item)
+		}
 	}
 }

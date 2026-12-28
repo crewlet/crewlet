@@ -87,7 +87,7 @@ func TestAModuleIsConnectedAgainUnderAnotherName(t *testing.T) {
 	c := company(t, moduletest.Desk, `integrations:
   desk: {settings: {url: "https://desk.example.com", key: "${MODULE_DESK__KEY}"}}
 `)
-	got, err := connection.New(c, "desk_eu", "desk")
+	got, err := connection.New(c, "desk_eu", config.Connection{Module: "desk"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,10 +105,10 @@ func TestAModuleIsConnectedAgainUnderAnotherName(t *testing.T) {
 		t.Errorf("it is made=%v, with its events at %q", got.Made, got.Inbound(""))
 	}
 
-	if _, err := connection.New(c, "desk", "desk"); err == nil {
+	if _, err := connection.New(c, "desk", config.Connection{Module: "desk"}); err == nil {
 		t.Error("the name of a connection there is was given twice")
 	}
-	if _, err := connection.New(company(t, "", ""), "desk_eu", "desk"); !errors.Is(err, config.ErrModuleUnavailable) {
+	if _, err := connection.New(company(t, "", ""), "desk_eu", config.Connection{Module: "desk"}); !errors.Is(err, config.ErrModuleUnavailable) {
 		t.Errorf("a module this node has not read answered %v", err)
 	}
 }
@@ -215,8 +215,10 @@ func TestAPlaceAsOneText(t *testing.T) {
 	}
 }
 
-// A CONNECTION'S EVENTS COME TO ONE KIND OF ADDRESS, and only the company's has steps on
-// the company's form. Whoever gave it to the vendor keeps it current there.
+// EVENTS COME TO THE COMPANY'S ADDRESS, TO EACH AGENT'S, OR TO BOTH, and each has its steps
+// on its own form, where a person gives it to the vendor. Only one that the program registers
+// is kept current there by the engine: once the deployment's address moves, any other stays
+// behind, whoever set it up.
 func TestWhereAConnectionsEventsArrive(t *testing.T) {
 	t.Parallel()
 	perAgent := strings.NewReplacer("  steps:\n    - Under **Webhooks**, add the address with the signing secret.\n", "  address: agent\n",
@@ -224,16 +226,28 @@ func TestWhereAConnectionsEventsArrive(t *testing.T) {
 	none := moduletest.Desk[:strings.Index(moduletest.Desk, "webhook:")] + moduletest.Desk[strings.Index(moduletest.Desk, "tools:"):]
 	none = strings.NewReplacer("    signing_secret: {secret: true, make: token}\n", "",
 		"    triage: {kind: agent, label: Who gets a ticket nobody owns, optional: true}\n", "").Replace(none)
+	const byProgram, atAgents = "  register: {by: program}\n", "    - Under **Webhooks**, add the address of {agent.name}.\n"
+	one := func(old, new string) string { return strings.Replace(moduletest.Apps(), old, new, 1) }
+	withAccount := strings.NewReplacer("  address: [agent, company]\n"+byProgram, "  address: agent\n", `{agent: "{agent.hook}", company: "{company.hook}"}`, `"{agent.hook}"`,
+		"  keeps:\n    hook: {secret: true, make: token}\n", "").Replace(moduletest.Apps())
 	for name, tc := range map[string]struct {
 		definition     string
 		company, agent string
-		steps          int
+		pasted         []string // whose of the two a person gives the vendor
 		keeps          integration.Ingress
 	}{
-		"the company's":  {moduletest.Desk, "/webhooks/desk", "", 1, integration.IngressOperator},
-		"each agent's":   {perAgent, "", "/webhooks/desk/ada", 0, integration.IngressOperator},
-		"by the program": {registers(t, false), "/webhooks/desk", "", 0, integration.IngressEngine},
-		"none":           {none, "", "", 0, integration.IngressNone},
+		"the company's":        {moduletest.Desk, "/webhooks/desk", "", []string{""}, integration.IngressOperator},
+		"each agent's":         {perAgent, "", "/webhooks/desk/ada", []string{"ada"}, integration.IngressOperator},
+		"with each account":    {withAccount, "", "/webhooks/desk/ada", nil, integration.IngressOperator},
+		"by the program":       {registers(t, false), "/webhooks/desk", "", nil, integration.IngressEngine},
+		"none":                 {none, "", "", nil, integration.IngressNone},
+		"both, by the program": {moduletest.Apps(), "/webhooks/desk", "/webhooks/desk/ada", nil, integration.IngressEngine},
+		"both, the agents' by a person": {one(byProgram, byProgram+"  steps:\n    agent:\n  "+atAgents), "/webhooks/desk", "/webhooks/desk/ada",
+			[]string{"ada"}, integration.IngressOperator},
+		"both, the company's by a person": {one(byProgram, byProgram+"  steps:\n    company: [Add the address.]\n"), "/webhooks/desk", "/webhooks/desk/ada",
+			[]string{""}, integration.IngressOperator},
+		"both, the company's by a person and the agents' with the account": {one(byProgram, "  steps:\n    company: [Add the address.]\n"),
+			"/webhooks/desk", "/webhooks/desk/ada", []string{""}, integration.IngressOperator},
 	} {
 		c := connected(t, tc.definition, "")
 		if got := c.Ingress(); got != tc.keeps {
@@ -245,8 +259,74 @@ func TestWhereAConnectionsEventsArrive(t *testing.T) {
 		if got := c.Inbound("ada"); got != tc.agent {
 			t.Errorf("%s: an agent's address is %q, want %q", name, got, tc.agent)
 		}
-		if got := c.Announce("", nil); len(got) != tc.steps {
-			t.Errorf("%s: the company's form says %+v", name, got)
+		for _, whose := range []string{"", "ada"} {
+			want := ""
+			if slices.Contains(tc.pasted, whose) {
+				want = c.Inbound(whose)
+			}
+			if got := c.Pasted(whose); got != want {
+				t.Errorf("%s: the form of %q asks a person to paste %q, want %q", name, whose, got, want)
+			}
+			// A person who has an address to paste may have no step for it, and never the reverse.
+			if got := c.Announce(whose, nil); len(got) > 0 && want == "" {
+				t.Errorf("%s: the form of %q says %+v", name, whose, got)
+			}
 		}
+	}
+}
+
+// WHAT THE PROGRAM TELLS THE VENDOR IS NOT A PERSON'S TO PASTE, so no form shows it, and it
+// goes with the connection all the same. One that a person does paste is on their form.
+func TestASecretNobodyPastesIsNotShown(t *testing.T) {
+	t.Parallel()
+	c := connected(t, moduletest.Apps(), "")
+	of := func(kept []connection.Kept) (names []string) {
+		for _, k := range kept {
+			names = append(names, k.SecretName)
+		}
+		return names
+	}
+	if got := of(c.Kept("", nil)); len(got) > 0 {
+		t.Errorf("the company's form shows %q", got)
+	}
+	if got := of(c.Kept("ada", nil)); !slices.Equal(got, []string{"MODULE_DESK__TOKEN__ADA"}) {
+		t.Errorf("the agent's shows %q", got)
+	}
+	if got := append(c.Sealed(""), c.Sealed("ada")...); !slices.Equal(got, []string{"MODULE_DESK__HOOK", "MODULE_DESK__TOKEN__ADA", "MODULE_DESK__HOOK__ADA"}) {
+		t.Errorf("%q go with the connection", got)
+	}
+	if got := of(connected(t, moduletest.Desk, "").Kept("", nil)); !slices.Contains(got, "MODULE_DESK__SIGNING_SECRET") {
+		t.Errorf("a person pastes the signing secret, and their form shows %q", got)
+	}
+}
+
+// WHOSE DELIVERIES A NODE CAN PROVE is by the secret it holds for each address, in the form
+// the proof needs.
+func TestWhoseDeliveriesCanBeProven(t *testing.T) {
+	t.Parallel()
+	const company, adas, bobs = "MODULE_DESK__HOOK", "MODULE_DESK__HOOK__ADA", "MODULE_DESK__HOOK__BOB"
+	c := connected(t, moduletest.Apps(), "roles: [{name: Bob}, {name: Ada}, {name: Pat, kind: human}]\n")
+	for name, tc := range map[string]struct {
+		held variables
+		want []string
+	}{
+		"nothing":        {},
+		"the company's":  {variables{company: "s-0"}, []string{""}},
+		"one agent's":    {variables{adas: "s-1"}, []string{"ada"}},
+		"everybody's":    {variables{company: "s-0", bobs: "s-2", adas: "s-1"}, []string{"", "ada", "bob"}},
+		"an empty one's": {variables{company: "", adas: "s-1"}, []string{"ada"}},
+	} {
+		if got := c.Proven(tc.held.read); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %q can be proven, want %q", name, got, tc.want)
+		}
+	}
+	byToken := strings.Replace(moduletest.Apps(), "    kind: hmac\n    header: X-Robots-Signature\n    hash: sha256\n    value: \"sha256={hex}\"\n    signs: \"{body}\"\n",
+		"    kind: token\n    header: X-Robots-Token\n", 1)
+	guessed := variables{company: "s-0", adas: "a-token-that-is-long-enough-not-to-be-guessed-1"}
+	if got := connected(t, byToken, "roles: [{name: Ada}]\n").Proven(guessed.read); !slices.Equal(got, []string{"ada"}) {
+		t.Errorf("with a token that anybody could guess for the company's, %q can be proven", got)
+	}
+	if got := connected(t, moduletest.Robots, "").Proven(variables{}.read); got != nil {
+		t.Errorf("a module without a webhook can prove %q", got)
 	}
 }

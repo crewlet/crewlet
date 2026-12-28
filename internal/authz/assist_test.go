@@ -288,10 +288,12 @@ func TestTheHumanOnlyListIsExactlyTheIntendedSet(t *testing.T) {
 		authz.ActionSecretReveal, authz.ActionSecretWrite, authz.ActionSetupConnect,
 		authz.ActionArtifactTicket, authz.ActionSSHAuditRead, authz.ActionBrowserWatch,
 		// Crewlet's own AI deciding about itself: the assistant's own verbs,
-		// what the Advisor may do with nobody asked, and what a node trusts
+		// what the Advisor may do with nobody asked, what a node trusts, and
+		// the stop of agents' email
 		authz.ActionAssistantConverse, authz.ActionAssistantConversationRead,
 		authz.ActionAssistantApprove, authz.ActionAssistantDecline,
 		authz.ActionAssistantAuditRead, authz.ActionAdvisorAlone, authz.ActionFleetTrust,
+		authz.ActionEmailStop,
 		// an effect a grant would falsify or hide: a render only an open frame
 		// reports, a check result only the CI that ran the check reports, and
 		// a hold of an agent's browser in a person's own hands
@@ -350,11 +352,13 @@ func TestTheHumanOnlyListIsExactlyTheIntendedSet(t *testing.T) {
 				"so a machine token may take it", a, presence)
 		}
 	}
-	// AND THE PRINCIPLES ARE STILL DECIDED AS THE DOCUMENT IS: their own
-	// verbs, at the class and window of config.read and config.write.
+	// AND THE PRINCIPLES ARE STILL DECIDED AS THE DOCUMENT IS, and the stop of
+	// email as the switch in it: their own verbs, at the class and window of
+	// config.read and config.write.
 	for a, document := range map[authz.Action]authz.Action{
 		authz.ActionPrinciplesRead:  authz.ActionConfigRead,
 		authz.ActionPrinciplesWrite: authz.ActionConfigWrite,
+		authz.ActionEmailStop:       authz.ActionConfigWrite,
 	} {
 		class, _ := authz.ClassOf(a)
 		recency, _ := authz.RecencyOf(a)

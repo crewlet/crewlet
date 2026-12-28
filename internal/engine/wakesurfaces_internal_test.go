@@ -24,7 +24,6 @@ import (
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/github"
-	"github.com/crewlet/crewlet/internal/gitlab"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/jira"
@@ -60,7 +59,7 @@ func modulePrompt() notify.Prompt {
 	}
 	fleet := coordmemory.NewFleet()
 	_, prompt, err := notify.NewModule(notify.ModuleOptions{Connection: moduleSource, Definition: definition,
-		Follows: fleet, Counter: fleet, Org: &org.Organization{},
+		Follows: fleet, Counter: fleet, Claims: fleet, Org: &org.Organization{},
 		Setting: func(context.Context, string) (string, bool, error) { return "", false, nil }})
 	if err != nil {
 		panic(err)
@@ -128,11 +127,6 @@ func wakeSurfaces() map[string]wakeSurface {
 				"event_type": github.CommentMention, "repo": "acme/api", "issue_number": "3",
 				notify.BodySourceField: string(provenance.SourceWorkComment),
 				notify.BodyAuthorField: "mallory",
-			}), provenance.SourceWorkComment},
-		gitlab.Backend: {gitlabPrompt(), routedWake(gitlab.Backend, gitlabPrompt(),
-			gitlab.NoteMention, map[string]string{
-				"event_type": gitlab.NoteMention, "project": "nimbus/api", "mr_iid": "42",
-				notify.BodySourceField: string(provenance.SourceWorkComment),
 			}), provenance.SourceWorkComment},
 		jira.Backend: {jiraPrompt(), routedWake(jira.Backend, jiraPrompt(),
 			"comment_created", map[string]string{
@@ -217,7 +211,7 @@ func TestEveryWakeSurfaceFencesWhatSomebodyWrote(t *testing.T) {
 		if !kind.Ingests() {
 			// NO SOURCE OF ITS OWN ([integration.Kind.Ingests]): Atlassian's
 			// events arrive as Jira's and Confluence's, fenced by their
-			// prompts, and Scaleway delivers none in this build.
+			// prompts, and AWS delivers none in this build.
 			continue
 		}
 		want[string(kind)] = true

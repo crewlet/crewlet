@@ -8,6 +8,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { useRoute } from "~/app/router.tsx";
+import type { AccessOptions } from "~/contract/access.ts";
 import type { ModuleRow } from "~/contract/modules.ts";
 import {
   engineAnswer,
@@ -16,7 +17,7 @@ import {
   type EngineCall,
 } from "~/test/settingsScreen.tsx";
 import { Integrations } from "./Directory.tsx";
-import { DESK, connectedAs, deskAccess, deskSetup } from "./moduleFixtures.ts";
+import { DESK, SPENDING_DESK, connectedAs, deskAccess, deskSetup } from "./moduleFixtures.ts";
 
 afterEach(() => {
   cleanup();
@@ -33,11 +34,26 @@ async function open(
   hash: string,
   connected: readonly string[],
   secret: () => Response = () => engineAnswer({ value: "made-up-secret" }, 200),
-  { module = DESK, answers = {} }: { module?: ModuleRow; answers?: Record<string, unknown> } = {},
+  {
+    module = DESK,
+    answers = {},
+    offers,
+    document = {},
+    engine = () => undefined,
+  }: {
+    module?: ModuleRow;
+    answers?: Record<string, unknown>;
+    offers?: Partial<AccessOptions>;
+    document?: Record<string, unknown>;
+    /** What answers before the answers below do. */
+    engine?: (call: EngineCall) => Response | undefined;
+  } = {},
 ): Promise<EngineCall[]> {
   const keys = [...new Set(["desk", ...connected])];
   const calls = stubEngine((call) => {
     const [path] = call.path.split("?");
+    const own = engine(call);
+    if (own) return own;
     if (call.method === "DELETE") {
       return engineAnswer({ orphaned_secrets: ["DESK_API_KEY"], disconnecting: true }, 202);
     }
@@ -54,7 +70,10 @@ async function open(
     }
     if (path === "/setup/integrations/desk_eu")
       return engineAnswer(deskSetup("desk_eu", false), 200);
-    if (path?.endsWith("/access")) return engineAnswer(deskAccess("desk", {}), 200);
+    if (path?.endsWith("/access")) {
+      return engineAnswer(deskAccess("desk", {}, undefined, offers), 200);
+    }
+    if (path === "/config") return engineAnswer(document, 200, { ETag: '"r1"' });
     if (path?.startsWith("/secrets/")) return secret();
     if (path?.endsWith("/inputs")) return engineAnswer({ revision_id: "r2" }, 200);
     return engineAnswer({}, 200);
@@ -160,6 +179,47 @@ test("another account asks for a name, then the same form under it", async () =>
   await waitFor(() => expect(location.hash).toBe(`${PAGE}_eu?module=desk&tab=settings`));
 });
 
+// A TEXT TO RUN NEEDS A KEY BEFORE ANYTHING IS SAVED, a second account's too: every request
+// says which module it is to, and the form stays open once the key is made.
+// Mutation: leave the module off either request, or take the made key for the connection.
+test("a second account's text to run is written before it is connected", async () => {
+  let made = false;
+  const calls = await open(`${PAGE}_eu?module=desk`, ["desk"], undefined, {
+    engine: (call) => {
+      if (call.path === "/setup/integrations/desk_eu?module=desk") {
+        const setup = deskSetup("desk_eu", false);
+        const text = { text: "", language: "sh", drawn_from: ["plan"], live: true };
+        setup.requirements.push({
+          field: "authority",
+          label: "Setup script",
+          kind: "secret",
+          config_path: "integrations.desk_eu.settings.authority",
+          required: true,
+          present: made,
+          resolved: made,
+          mintable: true,
+          mint_first: true,
+          sealed_only: true,
+          ...(made ? { public: text } : {}),
+        });
+        return engineAnswer(setup, 200);
+      }
+      if (call.path === "/setup/integrations/desk_eu/inputs?module=desk") {
+        made = true;
+        return engineAnswer({ revision_id: "r2" }, 201);
+      }
+      if (call.path === "/setup/integrations/desk_eu/draw?module=desk") {
+        return engineAnswer({ public: { text: "trust acme", language: "sh", live: true } }, 200);
+      }
+      return undefined;
+    },
+  });
+  await waitFor(() => expect(document.body.textContent).toContain("trust acme"));
+  expect(screen.getByRole("button", { name: "Connect" })).toBeTruthy();
+  expect(location.hash).toBe(`${PAGE}_eu?module=desk`);
+  expect(calls.filter((c) => c.path.includes("/inputs"))).toHaveLength(1);
+});
+
 // ONE ACCOUNT LEAVES AND THE OTHER STAYS, and what stays sealed is named, since
 // only a person can take it back at the app.
 test("disconnecting one of two accounts asks for that one, and names what it leaves", async () => {
@@ -206,4 +266,44 @@ test("a connection lists what its agents asked an administrator for", async () =
   await open(SETTINGS, ["desk"], undefined, { module: withRefund(""), answers });
   await screen.findByRole("heading", { name: "At Acme Desk" });
   expect(screen.queryByRole("heading", { name: "Recent agent changes" })).toBeNull();
+});
+
+// THE CAPS OF AN APP WHERE AGENTS MAY ASK TO SPEND ARE SET WHERE ITS SETTINGS ARE, for the
+// accounts it lists. Mutation: read the caps by the module's name, or leave the accounts the
+// access answer lists out, and this is red.
+test("a connection whose agents may ask to spend has its caps per account", async () => {
+  const cap = { account: "act_7", currency: "EUR", per_change: "50.00", daily: "500.00" };
+  const spends = {
+    module: SPENDING_DESK,
+    offers: {
+      spend_accounts: [{ id: "act_7", name: "Acme GmbH", currency: "EUR" }, { id: "act_8" }],
+    },
+    document: {
+      integrations: {
+        desk: { settings: {} },
+        desk_eu: { module: "desk", spend: { accounts: [cap] } },
+      },
+    },
+  };
+  await open(`${PAGE}_eu?tab=settings`, ["desk", "desk_eu"], undefined, spends);
+  const caps = (await screen.findByRole("heading", { name: "Spending caps" })).closest("section")!;
+  expect(await within(caps).findByText("€500.00")).toBeTruthy();
+  expect(caps.textContent).toContain("Acme GmbH");
+  expect(caps.textContent).toContain("act_8 has no caps, so agents cannot ask to spend on it.");
+  expect(caps.textContent).toContain(
+    "Acme Desk may spend more than a daily budget on a single day.",
+  );
+  cleanup();
+
+  await open(SETTINGS, ["desk", "desk_eu"], undefined, {
+    ...spends,
+    offers: { spend_unlisted: "Acme Desk did not list its accounts just now." },
+  });
+  expect(await screen.findByText(/^No account has spending caps/)).toBeTruthy();
+  expect(await screen.findByText(/^Acme Desk did not list its accounts just now\./)).toBeTruthy();
+  cleanup();
+
+  await open(SETTINGS, ["desk"]);
+  await screen.findByRole("heading", { name: "At Acme Desk" });
+  expect(screen.queryByRole("heading", { name: "Spending caps" })).toBeNull();
 });

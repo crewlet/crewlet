@@ -84,8 +84,13 @@ func TestADefinitionSaysWhatItsFileSays(t *testing.T) {
 		t.Errorf("a request goes out as %q and %q, and each half signs its own unless it says otherwise", d.Agent.Check.Request.As, d.Company.Check.Request.As)
 	}
 
+	if g := d.Agent.Box.Git; g == nil || g.Host.String() != "git.{company.region.files}.example.com" || g.User.String() != "x-token" ||
+		g.Password.String() != "{agent.session}" || g.Name.String() != "{agent.nickname}" || g.Email.String() != "{agent.handle}@bots.example.com" {
+		t.Errorf("an agent's git signs in as %+v", g)
+	}
+
 	w := d.Webhook
-	if w.Address != AddressCompany || w.Proof.Kind != ProofHMAC || w.Proof.Part != "v1" || w.Proof.Time.Within != 5*time.Minute {
+	if !slices.Equal(w.Addresses, []Address{AddressCompany}) || w.Proof.Kind != ProofHMAC || w.Proof.Part != "v1" || w.Proof.Time.Within != 5*time.Minute {
 		t.Errorf("the webhook is %+v", w)
 	}
 	if len(w.Events) != 5 || !w.Events[1].Whole || !w.Events[2].TellAuthor || !w.Events[3].By.IsZero() {
@@ -109,7 +114,7 @@ func TestADefinitionSaysWhatItsFileSays(t *testing.T) {
 	if h := scoped.HMAC; h.Hash != SHA512 || h.Value.String() != "v2={base64}" || h.Signs.String() != "{company.workspace}:{agent.token}" || h.Secret.String() != "{company.api_key}" {
 		t.Errorf("the hash beside it is %+v", h)
 	}
-	if s := files.SigV4; s.Service != "s3" || !s.S3() || s.Region.String() != "{company.region.files}" || s.KeyID.String() != "{agent.token}@{company.workspace}" ||
+	if s := files.SigV4; s.Service.String() != "s3" || !s.S3() || s.Region.String() != "{company.region.files}" || s.KeyID.String() != "{agent.token}@{company.workspace}" ||
 		s.Secret.String() != "{company.api_key}" || s.Token.String() != "{company.audit_key}" {
 		t.Errorf("the files are signed for as %+v", s)
 	}
@@ -198,6 +203,9 @@ func TestAWrongDefinitionIsRefusedWithItsLine(t *testing.T) {
 		"a secret in a tool":           {[]string{"source: crewlet", `source: "{agent.token}"`}, "a secret, where one may not stand"},
 		"a secret in a form's words":   {[]string{"Invite a user named {agent.nickname}", "Invite {agent.nickname} with {agent.token}"}, "a secret, where one may not stand"},
 		"the company's in a box":       {[]string{`TRACKER_TOKEN: "{agent.session}"`, `TRACKER_TOKEN: "{company.api_key}"`}, "only an agent's own secret goes there"},
+		"the company's in git":         {[]string{`password: "{agent.session}"`, `password: "{company.api_key}"`}, "only an agent's own secret goes there"},
+		"nobody's secret in git":       {[]string{`password: "{agent.session}"`, `password: "{agent.handle}"`}, "agent.box.git.password holds no secret of the agent's"},
+		"a secret for who commits":     {[]string{`name: "{agent.nickname}"`, `name: "{agent.token}"`}, "a secret, where one may not stand"},
 		"a secret with a default":      {[]string{"{kind: secret, label: API key}", "{kind: secret, label: API key, default: abc}"}, "is a secret, which has no default"},
 		"a kept credential not secret": {[]string{"signing_secret: {secret: true, make: token}", "signing_secret: {make: token}"}, "is a credential: write secret: true"},
 
@@ -231,6 +239,11 @@ func TestAWrongDefinitionIsRefusedWithItsLine(t *testing.T) {
 		"a file outside its folder": {[]string{"      config.json:", "      ../config.json:"}, "must be a plain path inside the module's own folder"},
 		"a file nobody can find":    {[]string{`, TRACKER_CONFIG: "{box.folder}/config.json"`, ""}, "no variable that says where"},
 		"a proxy in a box":          {[]string{"env: {TRACKER_TOKEN", `env: {HTTPS_PROXY: "http://x", TRACKER_TOKEN`}, "is a variable the box itself runs on"},
+		"half of who commits":       {[]string{`, email: "{agent.handle}@bots.example.com"`, ""}, "agent.box.git has one of name and email"},
+		"git without a host":        {[]string{`git: {host: "git.{company.region.files}.example.com", `, "git: {"}, `agent.box.git needs "host"`},
+		"git at an address":         {[]string{`host: "git.{company.region.files}.example.com"`, "host: https://git.example.com"}, "agent.box.git.host must be a host alone"},
+		"git for two lines":         {[]string{"user: x-token", `user: "x\ntoken"`}, "agent.box.git.user must be one line"},
+		"git at anybody's host":     {[]string{`host: "git.{company.region.files}.example.com"`, `host: "{company.workspace}"`}, "agent.box.git.host may hold a choice"},
 		"a host through an option":  {[]string{"with: {files: files-eu,", `with: {files: "evil.test/x#",`}, `may hold "evil.test/x#", which is no part of a host`},
 		"a port through an option":  {[]string{"with: {files: files-eu,", `with: {files: "evil.test:443",`}, "which is no part of a host"},
 		"a value only some have":    {[]string{"{company.region.files}.example.com/issues", "{company.region.mcp}.example.com/issues"}, "names {company.region.mcp}, which nothing here fills"},
@@ -321,6 +334,20 @@ func TestAWayToSignIsNotRefused(t *testing.T) {
 	}
 }
 
+// TestWhatAServerAloneRestsOnIsUsed holds that a form may ask what decides nothing but
+// whether agents have one of the vendor's servers.
+func TestWhatAServerAloneRestsOnIsUsed(t *testing.T) {
+	const url, triage = "{url: https://mcp.tracker.example.com/v1", "    triage: {kind: agent,"
+	d := mustParse(t, tracker(t, triage, "    cloud: {kind: toggle, label: Cloud}\n"+triage, url, url+", only: {company.cloud: true}"))
+	for answer, has := range map[any]bool{true: true, false: false, nil: false} {
+		answered := func(string) (any, bool, error) { return answer, answer != nil, nil }
+		got, err := d.Served(&d.Agent.Servers[0], func(place string) (any, bool, error) { return d.Value(place, answered) })
+		if got != has || err != nil {
+			t.Errorf("an agent of a tracker whose answer is %v has the server: %v, %v", answer, got, err)
+		}
+	}
+}
+
 // TestAnAgentsAddressIsAnnouncedOnItsOwnForm holds that the steps of an address
 // per agent know that agent's answers, wherever the file says whose it is.
 func TestAnAgentsAddressIsAnnouncedOnItsOwnForm(t *testing.T) {
@@ -330,8 +357,8 @@ func TestAnAgentsAddressIsAnnouncedOnItsOwnForm(t *testing.T) {
 		"    signing_secret: {secret: true, make: token}\n", "",
 		"  keeps:\n    session:\n", "  keeps:\n    hook: {secret: true, make: token}\n    session:\n",
 		"{company.signing_secret}", "{agent.hook}"))
-	if got := d.Webhook.Steps[0].String(); d.Webhook.Address != AddressAgent || got != strings.ReplaceAll(steps, "**", "") {
-		t.Errorf("the address of an %s is announced with %q", d.Webhook.Address, got)
+	if got := d.Webhook.Steps[AddressAgent]; len(got) != 1 || got[0].String() != strings.ReplaceAll(steps, "**", "") || d.Webhook.Has(AddressCompany) {
+		t.Errorf("the addresses of %v are announced with %v", d.Webhook.Addresses, got)
 	}
 }
 

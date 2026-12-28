@@ -190,6 +190,18 @@ type Models struct {
 	// background where set, so a case's scripted or measured rounds are its
 	// turns' own; nil answers from Provider.
 	Title, Summary llm.Provider
+	// Boxed is run with its runs in box, for a suite about a node that makes them. nil
+	// makes none, and nothing is said of one.
+	Boxed func(run llm.Provider, box *assistant.Box) llm.Provider
+	// Expected hears that a question is on its way; nil is told nothing.
+	Expected func()
+}
+
+// Expect implements [assistant.Models].
+func (m Models) Expect() {
+	if m.Expected != nil {
+		m.Expected()
+	}
 }
 
 // ReadsImages implements [assistant.Models].
@@ -199,7 +211,8 @@ func (m Models) ReadsImages() bool { return m.Images && m.Err == nil }
 func (m Models) Searches() bool { return m.Search && m.Err == nil }
 
 // Model implements [assistant.Models].
-func (m Models) Model(ctx context.Context, _ iam.Principal, use auxspend.Use) (llm.Provider, string, error) {
+func (m Models) Model(ctx context.Context, _ iam.Principal, use auxspend.Use,
+	box *assistant.Box) (llm.Provider, string, error) {
 	if m.Err != nil {
 		return nil, "", m.Err
 	}
@@ -216,6 +229,9 @@ func (m Models) Model(ctx context.Context, _ iam.Principal, use auxspend.Use) (l
 		provider = m.Title
 	case use.Purpose == types.AuxAssistantSummary && m.Summary != nil:
 		provider = m.Summary
+	}
+	if box != nil && m.Boxed != nil {
+		provider = m.Boxed(provider, box)
 	}
 	return provider, m.Key, nil
 }

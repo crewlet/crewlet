@@ -5,6 +5,8 @@ import (
 	"context"
 	_ "embed"
 	"errors"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 
@@ -25,11 +27,116 @@ var Desk string
 //go:embed robots.yaml
 var Robots string
 
+// Hub is a module of a code hub whose program gives each agent an app: permissions one by
+// one, a scope, and a token the engine fetches with both.
+//
+//go:embed hub.yaml
+var Hub string
+
+// Visits is the robots' service where a person makes each robot and approves it: two trips,
+// the first of which brings the token, to pages at a host of their own.
+func Visits() string {
+	return strings.NewReplacer("\nprogram:\n", `
+pages:
+  robots: {label: Robots, url: "https://console.robots.example.com/robots"}
+
+program:
+`, "    rotates: true\n", `    rotates: true
+    trips:
+      create: {by: program, label: Create the robot at Acme}
+      approve: {by: program, label: Approve the robot at Acme}
+`).Replace(Robots)
+}
+
 // Forge is a module of a code host nobody runs, whose program reads the company's merge
 // requests there, and whose webhook tells of one that ended.
 //
 //go:embed forge.yaml
 var Forge string
+
+// Lounge is a module of a chat nobody runs, which a company's people and its agents talk
+// in: it shows there that an agent works, and its program reads what was said in a thread.
+//
+//go:embed lounge.yaml
+var Lounge string
+
+// Apps is the robots' service where each robot is an app, with a webhook of its own whose
+// secret comes with the robot. Beside those the company has one. The program registers them all.
+func Apps() string {
+	return strings.NewReplacer("  check: {by: program}\n", `  keeps:
+    hook: {secret: true, make: token}
+  check: {by: program}
+`, "secret: true, by: program}\n", `secret: true, by: program}
+    hook: {label: Webhook secret, secret: true, by: program}
+`, "\nauth:\n", `
+webhook:
+  address: [agent, company]
+  register: {by: program}
+  proof:
+    kind: hmac
+    header: X-Robots-Signature
+    hash: sha256
+    value: "sha256={hex}"
+    signs: "{body}"
+    secret: {agent: "{agent.hook}", company: "{company.hook}"}
+  missed: {by: program, horizon: 72h}
+  id: header.X-Robots-Delivery
+  events:
+    - when: {type: comment}
+      did: Somebody named you
+      do: Answer the comment if it asks you something.
+      for: {mention: text, as: "@{account}", because: You were named, waits: true}
+      by: by
+      about: on
+      text: text
+    - when: {type: run}
+      did: A run failed
+      for: {account: "for[]", because: The run was yours}
+      by: nobody
+      about: on
+
+auth:
+`).Replace(Robots)
+}
+
+// Suite is a module with two products, and a session of the company's that both would sign
+// in with: one whose program makes each agent an account, and one without a part in it.
+func Suite() string {
+	return Bundle(suite, map[string]string{"suite_mail": Mail, "suite_ads": Ads})
+}
+
+// Mail and Ads are the files of the suite's products.
+var (
+	//go:embed suite.yaml
+	suite string
+	//go:embed suite_mail.yaml
+	Mail string
+	//go:embed suite_ads.yaml
+	Ads string
+)
+
+// bundled begins the file of a product in a [Bundle], and its name follows. It is a line of
+// YAML that says nothing.
+const bundled = "\n#### "
+
+// Bundle is a module's file with its products', by name, as [Packages] has them.
+func Bundle(file string, products map[string]string) string {
+	for _, name := range slices.Sorted(maps.Keys(products)) {
+		file += bundled + name + "\n" + products[name]
+	}
+	return file
+}
+
+// Unbundled is what [Bundle] was made of.
+func Unbundled(bundle string) (file []byte, products map[string][]byte) {
+	parts := strings.Split(bundle, bundled)
+	products = map[string][]byte{}
+	for _, part := range parts[1:] {
+		name, body, _ := strings.Cut(part, "\n")
+		products[name] = []byte(body)
+	}
+	return []byte(parts[0]), products
+}
 
 // Refunds is the desk whose agents have the levels read and operate, with a tool from
 // the second on, refund, whose every call an administrator allows.
@@ -46,7 +153,7 @@ agent:
     about: Give a customer their money back.
     from: operate
     args: {ticket: {about: The ticket}, note: {about: What the customer reads, optional: true}}
-    asks: {for: spend, to: "refund ticket {args.ticket}", final: true}
+    asks: {for: admin, to: "refund ticket {args.ticket}", final: true}
     post: "{company.url}/api/tickets/{args.ticket}/refunds"
     json: {note: "{args.note}"}
 `
@@ -64,6 +171,26 @@ func Moves() string {
 `
 }
 
+// Budgets is the desk whose program plans what a campaign may spend in a day, in an ad
+// account whose spending the company limits.
+func Budgets() string {
+	return strings.Replace(Desk, "\nhosts:", `
+program: {protocol: 1}
+spend:
+  account:
+    label: Ad account
+    hint: "The number after **act_** in the address of the desk's ads."
+    example: act_1234567890
+    shape: {pattern: "act_[0-9]{1,20}", says: act_ and a number}
+  note: Acme Desk may spend more than a daily budget on a single day.
+hosts:`, 1) + `  set_budget:
+    about: Set what a campaign may spend in a day.
+    args: {campaign: {about: Which}, amount: {about: "What a day may cost, as 60.00"}}
+    by: program
+    asks: {for: spend}
+`
+}
+
 // Silent is the desk without its webhook, and without what only that uses.
 func Silent() string {
 	before, rest, _ := strings.Cut(Desk, "\nwebhook:\n")
@@ -77,6 +204,12 @@ func Silent() string {
 	return strings.Join(kept, "") + "\ntools:\n" + tools
 }
 
+// Cloud is a module of a cloud that stores no key of a company's: agents sign in there with
+// keys the engine makes, which a text that a person runs has the cloud trust.
+//
+//go:embed cloud.yaml
+var Cloud string
+
 // Digest is what a document pins the desk's package by.
 const Digest = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
 
@@ -85,7 +218,13 @@ const Installed = `modules:
   desk: {source: ghcr.io/acme/crewlet-desk, version: 1.0.0, digest: "` + Digest + `"}
 `
 
-// Packages are the definitions a node has the packages of, each by its digest.
+// InstalledSuite is [Installed] for the suite in the desk's place.
+const InstalledSuite = `modules:
+  suite: {source: ghcr.io/acme/crewlet-suite, version: 1.0.0, digest: "` + Digest + `"}
+`
+
+// Packages are the definitions a node has the packages of, each by its digest: a module's
+// file, or a [Bundle].
 type Packages map[string]string
 
 // read holds each file's definition, which so stays the same one from revision
@@ -101,7 +240,7 @@ func (p Packages) Definition(_ context.Context, _ string, m config.Module) (*mod
 	if held, ok := read.Load(file); ok {
 		return held.(*module.Definition), nil
 	}
-	d, err := module.Parse([]byte(file))
+	d, err := module.ParseAll(Unbundled(file))
 	if err != nil {
 		return nil, err
 	}

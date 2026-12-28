@@ -183,7 +183,7 @@ func guardedAt(
 // starts converging on the first tick rather than after one interval.
 func TestFirstSightIsDue(t *testing.T) {
 	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
-	r := &fakeReconciler{kind: KindGitLab}
+	r := &fakeReconciler{kind: KindConfluence}
 	store := newStore()
 
 	at(t, now, store, nil, Registration{Reconciler: r}).Tick(context.Background())
@@ -191,7 +191,7 @@ func TestFirstSightIsDue(t *testing.T) {
 	if r.count() != 1 {
 		t.Fatalf("a surface with no recorded state ran %d passes, want 1", r.count())
 	}
-	row := store.get(t, KindGitLab)
+	row := store.get(t, KindConfluence)
 	if row.Report.Phase != PhaseReady {
 		t.Fatalf("a pass that found nothing recorded %s, want ready", row.Report.Phase)
 	}
@@ -209,8 +209,8 @@ func TestFirstSightIsDue(t *testing.T) {
 // design that makes the loop too expensive to leave switched on.
 func TestNotDueIsNotReconciled(t *testing.T) {
 	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
-	r := &fakeReconciler{kind: KindGitLab}
-	store := newStore(State{Kind: KindGitLab, NextAttemptAt: now.Add(time.Minute)})
+	r := &fakeReconciler{kind: KindConfluence}
+	store := newStore(State{Kind: KindConfluence, NextAttemptAt: now.Add(time.Minute)})
 
 	at(t, now, store, nil, Registration{Reconciler: r}).Tick(context.Background())
 
@@ -230,8 +230,8 @@ func TestNotDueIsNotReconciled(t *testing.T) {
 // for as long as the settled cadence had left to run.
 func TestAChangedConfigurationMakesEverySurfaceDue(t *testing.T) {
 	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
-	r := &fakeReconciler{kind: KindGitLab}
-	store := newStore(State{Kind: KindGitLab, NextAttemptAt: now.Add(10 * time.Minute)})
+	r := &fakeReconciler{kind: KindConfluence}
+	store := newStore(State{Kind: KindConfluence, NextAttemptAt: now.Add(10 * time.Minute)})
 	w := at(t, now, store, nil, Registration{Reconciler: r})
 
 	// Settled ten minutes out, so nothing runs.
@@ -262,7 +262,7 @@ func TestAChangedConfigurationMakesEverySurfaceDue(t *testing.T) {
 // detect or repair.
 func TestUnknownDutyDoesNotReconcile(t *testing.T) {
 	now := time.Now().UTC()
-	r := &fakeReconciler{kind: KindGitLab}
+	r := &fakeReconciler{kind: KindConfluence}
 	unknown := func(context.Context) (bool, error) {
 		return false, errors.New("the coordination store could not be reached")
 	}
@@ -276,7 +276,7 @@ func TestUnknownDutyDoesNotReconcile(t *testing.T) {
 
 // A node that does not hold the duty does nothing, quietly.
 func TestDutyNotHeldDoesNotReconcile(t *testing.T) {
-	r := &fakeReconciler{kind: KindGitLab}
+	r := &fakeReconciler{kind: KindConfluence}
 	refuse := func(context.Context) (bool, error) { return false, nil }
 
 	at(t, time.Now().UTC(), newStore(), refuse, Registration{Reconciler: r}).
@@ -292,7 +292,7 @@ func TestDutyNotHeldDoesNotReconcile(t *testing.T) {
 // empty one would re-run every surface on every tick for as long as the
 // outage lasted.
 func TestUnreadableStoreReconcilesNothing(t *testing.T) {
-	r := &fakeReconciler{kind: KindGitLab}
+	r := &fakeReconciler{kind: KindConfluence}
 	store := newStore()
 	store.loadErr = errors.New("coordination store unavailable")
 
@@ -310,16 +310,16 @@ func TestUnreadableStoreReconcilesNothing(t *testing.T) {
 // current one.
 func TestAFaultIsAWaitAndDropsStaleFindings(t *testing.T) {
 	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
-	r := &fakeReconciler{kind: KindGitLab, err: errors.New("gitlab: 502 from the instance")}
+	r := &fakeReconciler{kind: KindConfluence, err: errors.New("confluence: 502 from the instance")}
 	store := newStore(State{
-		Kind:      KindGitLab,
+		Kind:      KindConfluence,
 		Findings:  []Finding{{Kind: FindingGrantShort, Subject: "ceo"}},
 		SettledAt: now.Add(-time.Hour),
 	})
 
 	at(t, now, store, nil, Registration{Reconciler: r}).Tick(context.Background())
 
-	row := store.get(t, KindGitLab)
+	row := store.get(t, KindConfluence)
 	if row.Findings != nil {
 		t.Fatalf("a failed pass kept %d findings from an earlier one", len(row.Findings))
 	}
@@ -344,14 +344,14 @@ func TestAFaultIsAWaitAndDropsStaleFindings(t *testing.T) {
 // as long as nobody looked at the phase beside it.
 func TestSettlingResetsAttemptsAndClearsTheFault(t *testing.T) {
 	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
-	r := &fakeReconciler{kind: KindGitLab}
+	r := &fakeReconciler{kind: KindConfluence}
 	store := newStore(State{
-		Kind: KindGitLab, Attempts: 7, LastError: "gitlab: 502 from the instance",
+		Kind: KindConfluence, Attempts: 7, LastError: "confluence: 502 from the instance",
 	})
 
 	at(t, now, store, nil, Registration{Reconciler: r}).Tick(context.Background())
 
-	row := store.get(t, KindGitLab)
+	row := store.get(t, KindConfluence)
 	if row.Attempts != 0 {
 		t.Fatalf("attempts is %d after settling, want 0", row.Attempts)
 	}
@@ -365,7 +365,7 @@ func TestSettlingResetsAttemptsAndClearsTheFault(t *testing.T) {
 func TestAttemptsAccumulateAcrossPasses(t *testing.T) {
 	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
 	r := &fakeReconciler{
-		kind:     KindGitLab,
+		kind:     KindConfluence,
 		findings: []Finding{{Kind: FindingGrantPending, Subject: "ceo"}},
 	}
 	store := newStore()
@@ -375,14 +375,14 @@ func TestAttemptsAccumulateAcrossPasses(t *testing.T) {
 		// The clock stands still, so each tick has to be made due by the
 		// previous one's own record rather than by time passing.
 		store.mu.Lock()
-		row := store.rows[KindGitLab]
+		row := store.rows[KindConfluence]
 		row.NextAttemptAt = time.Time{}
-		store.rows[KindGitLab] = row
+		store.rows[KindConfluence] = row
 		store.mu.Unlock()
 
 		at(t, now, store, nil, Registration{Reconciler: r}).Tick(context.Background())
 
-		got := store.get(t, KindGitLab)
+		got := store.get(t, KindConfluence)
 		if got.Attempts != pass {
 			t.Fatalf("pass %d recorded %d attempts", pass, got.Attempts)
 		}
@@ -400,7 +400,7 @@ func TestAttemptsAccumulateAcrossPasses(t *testing.T) {
 func TestAnAdvisorySettles(t *testing.T) {
 	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
 	r := &fakeReconciler{
-		kind: KindGitLab,
+		kind: KindConfluence,
 		findings: []Finding{{
 			Kind: FindingGrantExcess, Subject: "ceo",
 			Detail: "ceo holds owner on api-gateway", ActionURL: "https://example.com/x",
@@ -410,7 +410,7 @@ func TestAnAdvisorySettles(t *testing.T) {
 
 	at(t, now, store, nil, Registration{Reconciler: r}).Tick(context.Background())
 
-	row := store.get(t, KindGitLab)
+	row := store.get(t, KindConfluence)
 	if row.Outcome != OutcomeSettled {
 		t.Fatalf("an advisory recorded outcome %q, want %q", row.Outcome, OutcomeSettled)
 	}
@@ -472,13 +472,13 @@ func TestAConfiguredTeardownOnlySurfaceKeepsItsRow(t *testing.T) {
 // integration flap between them.
 func TestAReconciledSurfaceIsNotForgottenByTheDocumentTest(t *testing.T) {
 	now := time.Now().UTC()
-	store := newStore(State{Kind: KindGitLab, Report: Ready()})
+	store := newStore(State{Kind: KindConfluence, Report: Ready()})
 
 	w := configuredAt(t, now, store, func(Kind) bool { return false },
-		Registration{Reconciler: &fakeReconciler{kind: KindGitLab}})
+		Registration{Reconciler: &fakeReconciler{kind: KindConfluence}})
 	w.Tick(context.Background())
 
-	if !store.has(KindGitLab) {
+	if !store.has(KindConfluence) {
 		t.Fatal("the document test forgot a surface whose own pass owns that answer")
 	}
 }
@@ -612,7 +612,7 @@ func TestNewAcceptsNoReconcilers(t *testing.T) {
 // wedge the loop. The work at the third-party app is already durable; what is lost is
 // the record of it, so the next tick re-runs a pass with nothing left to do.
 func TestASaveFailureDoesNotStopTheLoop(t *testing.T) {
-	r := &fakeReconciler{kind: KindGitLab}
+	r := &fakeReconciler{kind: KindConfluence}
 	store := newStore()
 	store.saveErr = errors.New("coordination store unavailable")
 
@@ -628,7 +628,7 @@ func TestASaveFailureDoesNotStopTheLoop(t *testing.T) {
 // Stop waits for a tick already in flight, and a second Stop is harmless.
 func TestStartAndStopAreIdempotent(t *testing.T) {
 	w := at(t, time.Now().UTC(), newStore(), nil,
-		Registration{Reconciler: &fakeReconciler{kind: KindGitLab}})
+		Registration{Reconciler: &fakeReconciler{kind: KindConfluence}})
 
 	ctx := context.Background()
 	w.Start(ctx)
@@ -828,7 +828,7 @@ func TestATeardownThatIsMerelyEarlyIsNotRecordedAsAFailure(t *testing.T) {
 // and read that as the save not working. The cadence is for asking a
 // third-party app again; this is the answer changing here.
 func TestAnAppliedRevisionBringsTheTickForward(t *testing.T) {
-	r := &fakeReconciler{kind: KindGitLab}
+	r := &fakeReconciler{kind: KindConfluence}
 	// AN INTERVAL NO TEST COULD WAIT OUT, so a pass inside this test can
 	// only have come from the wake.
 	w, err := New(Options{
@@ -896,13 +896,13 @@ func TestOnlyAnEngineRegisteredAddressIsStampedByAPass(t *testing.T) {
 	// surface with no inbound address at all.
 	store := newStore(
 		State{Kind: KindSlack, Endpoint: stale},
-		State{Kind: KindScaleway},
+		State{Kind: KindAWS},
 	)
 	w, err := New(Options{
 		Registrations: []Registration{
-			{Reconciler: &fakeReconciler{kind: KindGitLab}},
+			{Reconciler: &fakeReconciler{kind: KindConfluence}},
 			{Reconciler: &fakeReconciler{kind: KindSlack}},
-			{Reconciler: &fakeReconciler{kind: KindScaleway}},
+			{Reconciler: &fakeReconciler{kind: KindAWS}},
 		},
 		Store:    store,
 		Now:      func() time.Time { return now },
@@ -913,15 +913,15 @@ func TestOnlyAnEngineRegisteredAddressIsStampedByAPass(t *testing.T) {
 	}
 	w.Tick(context.Background())
 
-	if got := store.get(t, KindGitLab).Endpoint; got != base {
-		t.Errorf("gitlab endpoint = %q, want %q: its pass registers the hook", got, base)
+	if got := store.get(t, KindConfluence).Endpoint; got != base {
+		t.Errorf("confluence endpoint = %q, want %q: its pass registers the hook", got, base)
 	}
 	if got := store.get(t, KindSlack).Endpoint; got != stale {
 		t.Errorf("slack endpoint = %q, want %q left alone: only a person "+
 			"can move an address they typed at the third-party app", got, stale)
 	}
-	if got := store.get(t, KindScaleway).Endpoint; got != "" {
-		t.Errorf("scaleway endpoint = %q, want none: nothing delivers to an "+
+	if got := store.get(t, KindAWS).Endpoint; got != "" {
+		t.Errorf("aws endpoint = %q, want none: nothing delivers to an "+
 			"address for this surface, so one would be a false alarm waiting "+
 			"for the next base change", got)
 	}
@@ -941,7 +941,7 @@ func TestOnlyAnEngineRegisteredAddressIsStampedByAPass(t *testing.T) {
 // holds this", it has already reached the third-party app.
 func TestABusySurfaceIsNotTouchedAtAll(t *testing.T) {
 	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
-	r := &fakeReconciler{kind: KindGitLab}
+	r := &fakeReconciler{kind: KindConfluence}
 	store := newStore()
 
 	w := guardedAt(t, now, store, Registration{Reconciler: r},
@@ -953,9 +953,9 @@ func TestABusySurfaceIsNotTouchedAtAll(t *testing.T) {
 	if r.count() != 0 {
 		t.Fatalf("the reconciler ran %d times behind a held guard, want 0", r.count())
 	}
-	if store.has(KindGitLab) {
+	if store.has(KindConfluence) {
 		t.Errorf("a tick that reconciled nothing wrote a status row: %+v",
-			store.get(t, KindGitLab))
+			store.get(t, KindConfluence))
 	}
 }
 
@@ -966,7 +966,7 @@ func TestABusySurfaceIsNotTouchedAtAll(t *testing.T) {
 // either of the other two.
 func TestAnUnreadableGuardTouchesNothing(t *testing.T) {
 	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
-	r := &fakeReconciler{kind: KindGitLab}
+	r := &fakeReconciler{kind: KindConfluence}
 	store := newStore()
 
 	w := guardedAt(t, now, store, Registration{Reconciler: r},
@@ -978,8 +978,8 @@ func TestAnUnreadableGuardTouchesNothing(t *testing.T) {
 	if r.count() != 0 {
 		t.Fatalf("the reconciler ran %d times on an unreadable guard, want 0", r.count())
 	}
-	if store.has(KindGitLab) {
-		t.Errorf("an unreadable guard wrote a status row: %+v", store.get(t, KindGitLab))
+	if store.has(KindConfluence) {
+		t.Errorf("an unreadable guard wrote a status row: %+v", store.get(t, KindConfluence))
 	}
 }
 
@@ -987,7 +987,7 @@ func TestAnUnreadableGuardTouchesNothing(t *testing.T) {
 // would lock every later writer out for the whole lease TTL.
 func TestTheGuardIsReleasedAfterAFailedPass(t *testing.T) {
 	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
-	r := &fakeReconciler{kind: KindGitLab, err: errors.New("vendor unreachable")}
+	r := &fakeReconciler{kind: KindConfluence, err: errors.New("vendor unreachable")}
 	store := newStore()
 
 	var taken, released int
@@ -1007,15 +1007,15 @@ func TestTheGuardIsReleasedAfterAFailedPass(t *testing.T) {
 // lose every real failure.
 func TestAnOrdinaryFaultIsStillRecorded(t *testing.T) {
 	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
-	r := &fakeReconciler{kind: KindGitLab, err: errors.New("the vendor refused")}
+	r := &fakeReconciler{kind: KindConfluence, err: errors.New("the vendor refused")}
 	store := newStore()
 
 	at(t, now, store, nil, Registration{Reconciler: r}).Tick(context.Background())
 
-	if !store.has(KindGitLab) {
+	if !store.has(KindConfluence) {
 		t.Fatal("a failed pass recorded nothing")
 	}
-	if got := store.get(t, KindGitLab); got.LastError == "" {
+	if got := store.get(t, KindConfluence); got.LastError == "" {
 		t.Error("the recorded row carries no fault")
 	}
 }
@@ -1038,7 +1038,7 @@ func TestStampEndpointFollowsTheSurfacesIngress(t *testing.T) {
 		// A pass registers the delivery, so where it ran IS where the
 		// registration points.
 		"engine-registered takes the current address": {
-			kind: KindGitLab, start: "https://old.example.com", want: "https://now.example.com",
+			kind: KindConfluence, start: "https://old.example.com", want: "https://now.example.com",
 		},
 		// A person typed the address at the third-party app. Stamping it
 		// would turn the one warning about a moved address into a green row.
@@ -1093,7 +1093,7 @@ func TestAKindThisBuildDoesNotKnowIsLeftAlone(t *testing.T) {
 	w := configuredAt(t, now, store,
 		// The harshest answer available: this document declares NOTHING.
 		func(Kind) bool { return false },
-		Registration{Reconciler: &fakeReconciler{kind: KindGitLab}})
+		Registration{Reconciler: &fakeReconciler{kind: KindConfluence}})
 	w.Tick(context.Background())
 
 	if !store.has(peer) {
@@ -1120,7 +1120,7 @@ func TestTheDutyIsReclaimedBeforeEachSurface(t *testing.T) {
 		return claims <= 2, nil
 	}
 	first := &fakeReconciler{kind: KindJira}
-	second := &fakeReconciler{kind: KindGitLab}
+	second := &fakeReconciler{kind: KindConfluence}
 
 	at(t, now, newStore(), claim,
 		Registration{Reconciler: first}, Registration{Reconciler: second}).
@@ -1167,8 +1167,8 @@ func TestATickWithNothingDueClaimsOnce(t *testing.T) {
 // just before the loop takes it.
 func TestADisconnectLandingBeforeTheGuardIsNotOverwritten(t *testing.T) {
 	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
-	store := newStore(State{Kind: KindGitLab, Report: Ready()})
-	r := &fakeReconciler{kind: KindGitLab}
+	store := newStore(State{Kind: KindConfluence, Report: Ready()})
+	r := &fakeReconciler{kind: KindConfluence}
 
 	w := guardedAt(t, now, store, Registration{Reconciler: r},
 		func(ctx context.Context, kind Kind) (context.Context, func(), bool, error) {
@@ -1182,7 +1182,7 @@ func TestADisconnectLandingBeforeTheGuardIsNotOverwritten(t *testing.T) {
 		})
 	w.Tick(context.Background())
 
-	row := store.get(t, KindGitLab)
+	row := store.get(t, KindConfluence)
 	if !row.Disconnecting {
 		t.Fatalf("the tick overwrote an operator's disconnect: %+v", row)
 	}
@@ -1206,7 +1206,7 @@ func TestADisconnectLandingBeforeTheGuardIsNotOverwritten(t *testing.T) {
 // nothing would hold the duty hostage on the node least able to do it.
 func TestASheddingNodeNeitherClaimsNorConverges(t *testing.T) {
 	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
-	r := &fakeReconciler{kind: KindGitLab}
+	r := &fakeReconciler{kind: KindConfluence}
 	store := newStore()
 
 	var claims int
@@ -1233,8 +1233,8 @@ func TestASheddingNodeNeitherClaimsNorConverges(t *testing.T) {
 	if r.count() != 0 {
 		t.Errorf("a shedding node ran %d passes against a stale company", r.count())
 	}
-	if store.has(KindGitLab) {
-		t.Errorf("a shedding node wrote a status row: %+v", store.get(t, KindGitLab))
+	if store.has(KindConfluence) {
+		t.Errorf("a shedding node wrote a status row: %+v", store.get(t, KindConfluence))
 	}
 }
 
@@ -1245,7 +1245,7 @@ func TestASheddingNodeNeitherClaimsNorConverges(t *testing.T) {
 // the answer is always "admit".
 func TestANodeThatCatchesUpResumes(t *testing.T) {
 	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
-	r := &fakeReconciler{kind: KindGitLab}
+	r := &fakeReconciler{kind: KindConfluence}
 	store := newStore()
 
 	current := false
@@ -1285,7 +1285,7 @@ func TestThePassRunsOnTheGuardsContext(t *testing.T) {
 
 	type key struct{}
 	var sawMark bool
-	r := &fakeReconciler{kind: KindGitLab}
+	r := &fakeReconciler{kind: KindConfluence}
 	r.observe = func(ctx context.Context) { sawMark = ctx.Value(key{}) == "bounded" }
 
 	w := guardedAt(t, now, store, Registration{Reconciler: r},
@@ -1312,7 +1312,7 @@ func TestASettledSurfaceWaitsTheCompanysOwnCheckInterval(t *testing.T) {
 	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
 	store := newStore()
 	w, err := New(Options{
-		Registrations:   []Registration{{Reconciler: &fakeReconciler{kind: KindGitLab}}},
+		Registrations:   []Registration{{Reconciler: &fakeReconciler{kind: KindConfluence}}},
 		Store:           store,
 		Now:             func() time.Time { return now },
 		Spread:          func(d time.Duration) time.Duration { return d },
@@ -1323,7 +1323,7 @@ func TestASettledSurfaceWaitsTheCompanysOwnCheckInterval(t *testing.T) {
 	}
 	w.Tick(context.Background())
 
-	row := store.get(t, KindGitLab)
+	row := store.get(t, KindConfluence)
 	if !row.NextAttemptAt.Equal(now.Add(time.Minute)) {
 		t.Fatalf("the next attempt is %s, want the company's own interval at %s",
 			row.NextAttemptAt, now.Add(time.Minute))
@@ -1340,7 +1340,7 @@ func TestTheCheckIntervalDoesNotChangeTheOtherWaits(t *testing.T) {
 	store := newStore()
 	w, err := New(Options{
 		Registrations: []Registration{{Reconciler: &fakeReconciler{
-			kind: KindGitLab,
+			kind: KindConfluence,
 			findings: []Finding{{
 				Kind: FindingApprovalRequired, Subject: "nimbus",
 			}},
@@ -1355,7 +1355,7 @@ func TestTheCheckIntervalDoesNotChangeTheOtherWaits(t *testing.T) {
 	}
 	w.Tick(context.Background())
 
-	row := store.get(t, KindGitLab)
+	row := store.get(t, KindConfluence)
 	if row.Report.Phase == PhaseReady {
 		t.Fatalf("the fixture settled, so this case asserts nothing: %+v", row.Report)
 	}
@@ -1373,7 +1373,7 @@ func TestAnUnsetCheckIntervalTakesTheDefault(t *testing.T) {
 	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
 	store := newStore()
 	w, err := New(Options{
-		Registrations:   []Registration{{Reconciler: &fakeReconciler{kind: KindGitLab}}},
+		Registrations:   []Registration{{Reconciler: &fakeReconciler{kind: KindConfluence}}},
 		Store:           store,
 		Now:             func() time.Time { return now },
 		Spread:          func(d time.Duration) time.Duration { return d },
@@ -1384,7 +1384,7 @@ func TestAnUnsetCheckIntervalTakesTheDefault(t *testing.T) {
 	}
 	w.Tick(context.Background())
 
-	row := store.get(t, KindGitLab)
+	row := store.get(t, KindConfluence)
 	if !row.NextAttemptAt.Equal(now.Add(DefaultSchedule.Settled)) {
 		t.Fatalf("the next attempt is %s, want the default settled cadence",
 			row.NextAttemptAt)
@@ -1405,8 +1405,8 @@ func TestAnUnsetCheckIntervalTakesTheDefault(t *testing.T) {
 // which is what makes it safe to reach from an unauthenticated redirect.
 func TestARefreshedSurfaceIgnoresItsBackoff(t *testing.T) {
 	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
-	r := &fakeReconciler{kind: KindGitLab}
-	store := newStore(State{Kind: KindGitLab, NextAttemptAt: now.Add(10 * time.Minute)})
+	r := &fakeReconciler{kind: KindConfluence}
+	store := newStore(State{Kind: KindConfluence, NextAttemptAt: now.Add(10 * time.Minute)})
 	w := at(t, now, store, nil, Registration{Reconciler: r})
 
 	w.Tick(context.Background())
@@ -1414,7 +1414,7 @@ func TestARefreshedSurfaceIgnoresItsBackoff(t *testing.T) {
 		t.Fatalf("a surface due in ten minutes ran %d passes", r.count())
 	}
 
-	w.Refresh(KindGitLab)
+	w.Refresh(KindConfluence)
 	w.Tick(context.Background())
 	if r.count() != 1 {
 		t.Fatalf("the surface stayed on its backoff after somebody acted at "+
@@ -1439,16 +1439,16 @@ func TestARefreshedSurfaceIgnoresItsBackoff(t *testing.T) {
 // that said nothing about them.
 func TestARefreshWakesOnlyItsOwnSurface(t *testing.T) {
 	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
-	lab := &fakeReconciler{kind: KindGitLab}
+	lab := &fakeReconciler{kind: KindConfluence}
 	aws := &fakeReconciler{kind: KindAWS}
 	store := newStore(
-		State{Kind: KindGitLab, NextAttemptAt: now.Add(10 * time.Minute)},
+		State{Kind: KindConfluence, NextAttemptAt: now.Add(10 * time.Minute)},
 		State{Kind: KindAWS, NextAttemptAt: now.Add(10 * time.Minute)},
 	)
 	w := at(t, now, store, nil,
 		Registration{Reconciler: lab}, Registration{Reconciler: aws})
 
-	w.Refresh(KindGitLab)
+	w.Refresh(KindConfluence)
 	w.Tick(context.Background())
 	if lab.count() != 1 {
 		t.Errorf("the refreshed surface ran %d passes", lab.count())
@@ -1466,11 +1466,11 @@ func TestARefreshWakesOnlyItsOwnSurface(t *testing.T) {
 // than left set to force a second one.
 func TestARefreshIsSpentByTheSweepItLandsIn(t *testing.T) {
 	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
-	r := &fakeReconciler{kind: KindGitLab}
-	store := newStore(State{Kind: KindGitLab, NextAttemptAt: now.Add(10 * time.Minute)})
+	r := &fakeReconciler{kind: KindConfluence}
+	store := newStore(State{Kind: KindConfluence, NextAttemptAt: now.Add(10 * time.Minute)})
 	w := at(t, now, store, nil, Registration{Reconciler: r})
 
-	w.Refresh(KindGitLab)
+	w.Refresh(KindConfluence)
 	w.MarkStale()
 	w.Tick(context.Background())
 	if r.count() != 1 {
@@ -1493,8 +1493,8 @@ func TestARefreshIsSpentByTheSweepItLandsIn(t *testing.T) {
 // Mutation: drop the re-arm in [Worker.visit] and the second tick runs nothing.
 func TestAForcedLookAtAHeldSurfaceIsStillOwed(t *testing.T) {
 	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
-	r := &fakeReconciler{kind: KindGitLab}
-	store := newStore(State{Kind: KindGitLab, NextAttemptAt: now.Add(10 * time.Minute)})
+	r := &fakeReconciler{kind: KindConfluence}
+	store := newStore(State{Kind: KindConfluence, NextAttemptAt: now.Add(10 * time.Minute)})
 	held := true
 	w := guardedAt(t, now, store, Registration{Reconciler: r},
 		func(ctx context.Context, _ Kind) (context.Context, func(), bool, error) {
@@ -1540,7 +1540,7 @@ func TestRefreshingANilWorkerIsSafe(t *testing.T) {
 // of the process, which is what an operator's log actually showed.
 func TestAnUnconfiguredSurfaceIsNotReconciledEveryTick(t *testing.T) {
 	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
-	r := &fakeReconciler{kind: KindGitLab, err: ErrNotConfigured}
+	r := &fakeReconciler{kind: KindConfluence, err: ErrNotConfigured}
 	w := at(t, now, newStore(), nil, Registration{Reconciler: r})
 
 	for range 5 {
@@ -1558,7 +1558,7 @@ func TestAnUnconfiguredSurfaceIsNotReconciledEveryTick(t *testing.T) {
 // answer. The loop already has that signal; nothing was reading it here.
 func TestAnUnconfiguredSurfaceIsAskedAgainAfterAnApply(t *testing.T) {
 	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
-	r := &fakeReconciler{kind: KindGitLab, err: ErrNotConfigured}
+	r := &fakeReconciler{kind: KindConfluence, err: ErrNotConfigured}
 	w := at(t, now, newStore(), nil, Registration{Reconciler: r})
 
 	w.Tick(context.Background())
@@ -1593,10 +1593,10 @@ func TestASurfaceHoldingALapseIsDueAtIt(t *testing.T) {
 		"past":     {now.Add(-time.Minute), now},
 		"no lapse": {time.Time{}, now.Add(DefaultSchedule.Settled)},
 	} {
-		r := &pacedReconciler{fakeReconciler: fakeReconciler{kind: KindScaleway}, due: c.due}
+		r := &pacedReconciler{fakeReconciler: fakeReconciler{kind: KindAWS}, due: c.due}
 		store := newStore()
 		at(t, now, store, nil, Registration{Reconciler: r}).Tick(context.Background())
-		if row := store.get(t, KindScaleway); !row.NextAttemptAt.Equal(c.want) {
+		if row := store.get(t, KindAWS); !row.NextAttemptAt.Equal(c.want) {
 			t.Errorf("%s: the next attempt is %s, want %s", name, row.NextAttemptAt, c.want)
 		}
 	}

@@ -20,7 +20,7 @@ func reconciled(kind integration.Kind, findings ...integration.Finding) integrat
 func TestAnIntegrationFindingIsTheOwnersOnlyWhereItsVerdictSaysSo(t *testing.T) {
 	t.Parallel()
 	got := advisor.FromIntegrations([]integration.State{
-		reconciled(integration.KindGitLab, integration.Finding{Kind: integration.FindingCredentialRejected,
+		reconciled(integration.KindJira, integration.Finding{Kind: integration.FindingCredentialRejected,
 			Detail: "The key pair was refused.", Remedy: "Replace the credential."}),
 		reconciled(integration.KindGitHub,
 			integration.Finding{Kind: integration.FindingApprovalRequired, Title: "GitHub is waiting for you",
@@ -58,7 +58,7 @@ func TestAnIntegrationFindingIsTheOwnersOnlyWhereItsVerdictSaysSo(t *testing.T) 
 
 func TestADisconnectingIntegrationIsNotAdvisedAbout(t *testing.T) {
 	t.Parallel()
-	state := reconciled(integration.KindDigitalOcean, integration.Finding{Kind: integration.FindingCredentialRejected})
+	state := reconciled(integration.KindAWS, integration.Finding{Kind: integration.FindingCredentialRejected})
 	state.Disconnecting = true
 	if got := advisor.FromIntegrations([]integration.State{state}); len(got) != 0 {
 		t.Errorf("findings = %+v, want none for a surface being removed", got)
@@ -91,7 +91,7 @@ func TestAnswerNamesTheIntegrationsItCouldNotRead(t *testing.T) {
 // class in Outcomes, and an arm below fails.
 func TestIntegrationFindingsNotInHandLeaveTheIntegrationsUnread(t *testing.T) {
 	t.Parallel()
-	unread := reconciled(integration.KindGitLab)
+	unread := reconciled(integration.KindJira)
 	unread.FindingsUnread = true
 	a := advisor.Read(advisor.Inputs{Company: liveShape(t), Revision: "r1", Integrations: []integration.State{unread}})
 	if !slices.Equal(a.Unread, []string{advisor.UnreadIntegrations}) {
@@ -107,10 +107,10 @@ func TestIntegrationFindingsNotInHandLeaveTheIntegrationsUnread(t *testing.T) {
 		{1, 0, "1 more finding than", advisor.Cut{Unowed: true}},
 		{1, 1, "1 more finding than", advisor.Cut{Owed: true}},
 	} {
-		cut := reconciled(integration.KindDigitalOcean, integration.Finding{Kind: integration.FindingGrantShort, Subject: "sre"})
+		cut := reconciled(integration.KindAWS, integration.Finding{Kind: integration.FindingGrantShort, Subject: "sre"})
 		cut.FindingsRecord.Omitted, cut.FindingsRecord.OwedOmitted = c.omitted, c.owed
 		a = advisor.Read(advisor.Inputs{Company: liveShape(t), Revision: "r1", Integrations: []integration.State{cut}})
-		c.want.Path = advisor.IntegrationPath(integration.KindDigitalOcean)
+		c.want.Path = advisor.IntegrationPath(integration.KindAWS)
 		if len(a.Unread) != 0 || !slices.Equal(a.Partial, []advisor.Cut{c.want}) {
 			t.Errorf("%d cut, %d owed: unread %v, partial %+v; want none unread and %+v", c.omitted, c.owed,
 				a.Unread, a.Partial, c.want)
@@ -121,7 +121,7 @@ func TestIntegrationFindingsNotInHandLeaveTheIntegrationsUnread(t *testing.T) {
 				said = o.Reason
 			}
 		}
-		if !strings.Contains(said, advisor.SurfaceName(integration.KindDigitalOcean)+"'s last pass found "+c.said) ||
+		if !strings.Contains(said, advisor.SurfaceName(integration.KindAWS)+"'s last pass found "+c.said) ||
 			!strings.HasSuffix(said, ", so its open findings the record may have left out stay open until a "+
 				"pass keeps them.") {
 			t.Errorf("%d cut: the run's outcomes say %q, want a silence saying %q of its record", c.omitted, said,
@@ -129,13 +129,13 @@ func TestIntegrationFindingsNotInHandLeaveTheIntegrationsUnread(t *testing.T) {
 		}
 	}
 
-	digitalocean := reconciled(integration.KindDigitalOcean)
-	digitalocean.FindingsRecord.Omitted = 3
+	aws := reconciled(integration.KindAWS)
+	aws.FindingsRecord.Omitted = 3
 	slack := reconciled(integration.KindSlack)
 	slack.FindingsRecord.Omitted = 1
 	a = advisor.Read(advisor.Inputs{Company: liveShape(t), Revision: "r1",
-		Integrations: []integration.State{digitalocean, slack}})
-	want := "DigitalOcean's last pass found 3 more findings than its record keeps; Slack's last pass found 1 " +
+		Integrations: []integration.State{aws, slack}})
+	want := "AWS's last pass found 3 more findings than its record keeps; Slack's last pass found 1 " +
 		"more finding than its record keeps, so the open findings their records may have left out stay open " +
 		"until a pass keeps them."
 	if len(a.Silent) != 1 || a.Silent[0].Reason != want {
@@ -144,7 +144,7 @@ func TestIntegrationFindingsNotInHandLeaveTheIntegrationsUnread(t *testing.T) {
 }
 
 // cutReading is what Reconcile does of stored on a run that read GitHub's cut
-// record, whose drop counts are omitted and owed, beside GitLab's empty one:
+// record, whose drop counts are omitted and owed, beside Jira's empty one:
 // the keys it resolved, and the paths it opened.
 func cutReading(t *testing.T, stored []advisor.Stored, omitted, owed int) (resolved map[string]bool,
 	opened map[string]bool) {
@@ -153,7 +153,7 @@ func cutReading(t *testing.T, stored []advisor.Stored, omitted, owed int) (resol
 	cut := reconciled(integration.KindGitHub, integration.Finding{Kind: integration.FindingGrantShort, Subject: "cto"})
 	cut.FindingsRecord.Omitted, cut.FindingsRecord.OwedOmitted = omitted, owed
 	a := advisor.Read(advisor.Inputs{Company: liveShape(t), Revision: "r1", Integrations: []integration.State{
-		cut, reconciled(integration.KindGitLab)}})
+		cut, reconciled(integration.KindJira)}})
 	var obs []advisor.Observation
 	for _, f := range a.Findings {
 		if f.Area == advisor.AreaIntegrations {
@@ -179,7 +179,7 @@ func cutReading(t *testing.T, stored []advisor.Stored, omitted, owed int) (resol
 // carries, one a person owes stays open only where the record dropped one a
 // person owes, and one nobody owes only where it dropped one nobody owes;
 // an inbound silence and a stale atlas source on the same path, which no
-// record carries, resolve when cleared, as does GitLab's.
+// record carries, resolve when cleared, as does Jira's.
 //
 // Mutation: hold every finding on a cut path whatever its source, hold one a
 // person owes where none was dropped, or hold none, and an arm below differs.
@@ -201,7 +201,7 @@ func TestACutSurfaceHoldsOnlyItsOwnFindingsOpen(t *testing.T) {
 		Actor: advisor.ActorOwner, Source: advisor.SourceAtlas, Area: advisor.AreaAtlas,
 		Subject: advisor.Subject{Kind: advisor.SubjectIntegration, Name: "GitHub"}, Path: path,
 		Evidence: []advisor.Fact{}, Fix: advisor.Fix{Kind: advisor.FixNone, Options: []advisor.Option{}}}
-	cleared := only(reconciled(integration.KindGitLab,
+	cleared := only(reconciled(integration.KindJira,
 		integration.Finding{Kind: integration.FindingCredentialRejected}))
 	all := []advisor.Finding{owed, unowed, silent, stale, cleared}
 	for _, c := range []struct {
@@ -307,7 +307,7 @@ func TestARecheckOfAFindingACutRecordMayHaveDroppedConcludesNothing(t *testing.T
 func TestABlockingIntegrationLeadsTheAnswer(t *testing.T) {
 	t.Parallel()
 	a := advisor.Read(advisor.Inputs{Company: liveShape(t), Revision: "r1",
-		Integrations: []integration.State{reconciled(integration.KindGitLab,
+		Integrations: []integration.State{reconciled(integration.KindJira,
 			integration.Finding{Kind: integration.FindingCredentialMissing})}})
 	if a.Findings[0].Class != "integration.credential_missing" {
 		t.Errorf("first finding = %s, want the blocking integration ahead of every cost", a.Findings[0].Class)
@@ -324,12 +324,12 @@ func TestTwoFindingsOfOneKindOnASurfaceSayWhich(t *testing.T) {
 		{Kind: integration.FindingIdentityFailed, Subject: "pm", Detail: "Refused."},
 		{Kind: integration.FindingIdentityFailed, Subject: "sre", Detail: "Refused."},
 	}
-	got := advisor.FromIntegrations([]integration.State{reconciled(integration.KindGitLab, findings...)})
+	got := advisor.FromIntegrations([]integration.State{reconciled(integration.KindJira, findings...)})
 	if len(got) != 2 || got[0].Title == got[1].Title {
 		t.Fatalf("findings = %+v, want two with titles that differ", got)
 	}
 	for i, who := range []string{"pm", "sre"} {
-		if want := "GitLab: " + findings[i].Label() + "."; got[i].Title != want ||
+		if want := "Jira: " + findings[i].Label() + "."; got[i].Title != want ||
 			!strings.HasSuffix(findings[i].Label(), "for "+who) {
 			t.Errorf("title %q, want %q naming %s", got[i].Title, want, who)
 		}

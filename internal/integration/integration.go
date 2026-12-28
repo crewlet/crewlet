@@ -3,8 +3,8 @@
 //
 // # Why this exists before any third-party app sits on it
 //
-// Five integration packages already know how to bring their surface into line:
-// slack, jira, github, gitlab and confluence. What none of them had was a way to SAY WHERE THEY GOT TO. Each returned a
+// Four integration packages already know how to bring their surface into line:
+// slack, jira, github and confluence. What none of them had was a way to SAY WHERE THEY GOT TO. Each returned a
 // bag of its own nouns (Created, Rotated, Kept, Pending, Failed, Notes), each
 // was called once from its own CLI subcommand, and nothing anywhere turned
 // one of those bags into "this integration is waiting on you to install an
@@ -22,7 +22,7 @@
 //
 //   - The VOCABULARY a pass reports in: [Phase], [Actor], [Finding] and the
 //     [Report] they fold into. One vocabulary for every surface, because a
-//     founder asking "is my Slack working" and "is my GitLab working" is
+//     founder asking "is my Slack working" and "is my GitHub working" is
 //     asking one question, and answering it in two third-party apps' words makes them
 //     compare two things that were never the same shape.
 //   - The CADENCE the next pass runs on ([Schedule]), which is derived from
@@ -65,7 +65,7 @@
 //
 // It cannot. The control plane this was ported from has a tenant who
 // disconnects an integration, and a loop that then removes the identities it
-// provisioned. An engine has no tenant: an operator who deletes the `gitlab:`
+// provisioned. An engine has no tenant: an operator who deletes the `atlassian:`
 // block from the company document has said what the engine should stop
 // talking to, NOT that fifteen service accounts and everything attributable
 // to them should be destroyed. So a removed block still makes this package
@@ -98,15 +98,6 @@ const (
 	KindJira       Kind = "jira"
 	KindConfluence Kind = "confluence"
 	KindGitHub     Kind = "github"
-	KindGitLab     Kind = "gitlab"
-
-	// KindScaleway provisions one IAM application, policy and API key per
-	// agent and, in this build, ingests nothing.
-	KindScaleway Kind = "scaleway"
-
-	// KindDigitalOcean checks and keeps one personal access token per agent,
-	// which a person creates and pastes, and ingests nothing.
-	KindDigitalOcean Kind = "digitalocean"
 
 	// KindAWS provisions one IAM role per agent and, in this build, ingests
 	// nothing.
@@ -123,10 +114,6 @@ const (
 	// KindMetaAds reaches the company's Meta ad accounts for the agents
 	// through the engine's own tools and ingests nothing.
 	KindMetaAds Kind = "meta_ads"
-
-	// KindAppStoreConnect reaches the company's App Store Connect teams for
-	// the agents through the engine's own tools and ingests nothing.
-	KindAppStoreConnect Kind = "app_store_connect"
 
 	// KindAppleAds reaches the company's Apple Ads organizations for the
 	// agents through the engine's own tools and ingests nothing.
@@ -174,8 +161,8 @@ const (
 // so a status listing does not reshuffle between two reads of the same fleet.
 var Kinds = []Kind{
 	KindSlack, KindJira, KindConfluence,
-	KindGitHub, KindGitLab, KindDigitalOcean,
-	KindScaleway, KindAWS, KindGoogleCloud, KindSSH, KindMetaAds, KindAppStoreConnect, KindAppleAds, KindAtlassian,
+	KindGitHub,
+	KindAWS, KindGoogleCloud, KindSSH, KindMetaAds, KindAppleAds, KindAtlassian,
 	KindGoogleAnalytics, KindAdMob, KindAdSense, KindGoogleAds, KindSearchConsole, KindGooglePlay,
 }
 
@@ -195,8 +182,8 @@ var ConvergeOrder = []Kind{
 	// THE ACCOUNTS FIRST, then the products that authenticate as them.
 	KindAtlassian, KindJira, KindConfluence,
 	KindSlack,
-	KindGitHub, KindGitLab, KindDigitalOcean,
-	KindScaleway, KindAWS, KindGoogleCloud, KindSSH, KindMetaAds, KindAppStoreConnect, KindAppleAds, KindAdMob, KindAdSense,
+	KindGitHub,
+	KindAWS, KindGoogleCloud, KindSSH, KindMetaAds, KindAppleAds, KindAdMob, KindAdSense,
 	// THE GOOGLE GROWTH PRODUCTS AFTER GOOGLE CLOUD, whose company pass makes
 	// the growth identities they sign in as (internal/googleauth).
 	KindGoogleAnalytics, KindGoogleAds, KindSearchConsole, KindGooglePlay,
@@ -250,14 +237,13 @@ const (
 
 // Ingress reports who maintains this surface's inbound address.
 //
-// GitHub, GitLab, Jira and Confluence expose an API for registering
-// their delivery address, which each pass uses. Slack's Request URL is a
+// GitHub, Jira and Confluence expose an API for registering their delivery address, which each pass uses. Slack's Request URL is a
 // settings-page field with no write API, so it holds whatever a person last
 // typed. Atlassian, AWS and the other identity-only surfaces ingest
 // nothing, so none has an inbound address to go stale.
 func (k Kind) Ingress() Ingress {
 	switch k {
-	case KindGitHub, KindGitLab, KindJira, KindConfluence:
+	case KindGitHub, KindJira, KindConfluence:
 		return IngressEngine
 	case KindSlack:
 		return IngressOperator
@@ -272,12 +258,12 @@ func (k Kind) Ingress() Ingress {
 // address current, this one whether anything a surface sends is routed to a
 // seat, which is what "no parser turns deliveries into work" is judged on.
 // Atlassian only CREATES accounts (Jira and Confluence have their own webhook
-// and parser); DigitalOcean, Scaleway, AWS, Google Cloud,
+// and parser); AWS, Google Cloud,
 // SSH and the growth products are likewise: credentials there are minted,
 // pasted or issued, and nothing they send is routed to a seat.
 func (k Kind) Ingests() bool {
-	return k != KindAtlassian && k != KindDigitalOcean &&
-		k != KindScaleway && k != KindAWS && k != KindGoogleCloud && k != KindSSH && k != KindMetaAds &&
-		k != KindAppStoreConnect && k != KindAppleAds && k != KindGoogleAnalytics && k != KindAdMob &&
+	return k != KindAtlassian &&
+		k != KindAWS && k != KindGoogleCloud && k != KindSSH && k != KindMetaAds &&
+		k != KindAppleAds && k != KindGoogleAnalytics && k != KindAdMob &&
 		k != KindAdSense && k != KindGoogleAds && k != KindSearchConsole && k != KindGooglePlay
 }

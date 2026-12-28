@@ -75,8 +75,8 @@ func TestAProgramGivesTheVendorTheAddress(t *testing.T) {
 	}
 
 	// WHAT NOBODY DOES BY HAND IS NOT ON THE PAGE, and the address still takes events.
-	if c := l.Connection; c.Pasted() != "" || c.Inbound("") != "/webhooks/desk" {
-		t.Errorf("the page has the address %q, and events come to %q", c.Pasted(), c.Inbound(""))
+	if c := l.Connection; c.Pasted("") != "" || c.Inbound("") != "/webhooks/desk" {
+		t.Errorf("the page has the address %q, and events come to %q", c.Pasted(""), c.Inbound(""))
 	}
 	if of := l.Kept("", l.kept.read); slices.ContainsFunc(of, func(k connection.Kept) bool { return k.SecretName == signer }) || len(of) == 0 {
 		t.Errorf("the page has %+v", of)
@@ -92,12 +92,19 @@ func TestAProgramGivesTheVendorTheAddress(t *testing.T) {
 	}
 }
 
+// companyByHand are the robots' apps where the program registers each agent's address, and a
+// person gives the vendor the company's.
+func companyByHand() string {
+	return strings.Replace(moduletest.Apps(), register, register+"  steps: {company: [Add its address.]}\n", 1)
+}
+
 // TestNoWebhookIsAskedForThatCouldNotBe holds that a program is not sent to register an
-// address there is none of, or with credentials the vendor just refused: what is left on
-// the card is the one thing to do about it.
+// address there is none of, or that a person gives, or with credentials the vendor just
+// refused: what is left on the card is the one thing to do about it.
 func TestNoWebhookIsAskedForThatCouldNotBe(t *testing.T) {
 	refused := ask.CompanyAnswer{Refused: &ask.Refused{Said: "The key is of another account"}}
 	for name, c := range map[string]struct {
+		file     string // the desk that registers its webhook, where none is named
 		settings string
 		looks    bool // the program looks at the company too, and says says
 		says     ask.CompanyAnswer
@@ -114,10 +121,11 @@ func TestNoWebhookIsAskedForThatCouldNotBe(t *testing.T) {
 			want: []string{"credential_rejected integrations.desk"}},
 		"a key the program refuses": {settings: ready, looks: true, says: refused, want: []string{"credential_rejected integrations.desk"}},
 		"a look that failed":        {settings: ready, looks: true, fails: errors.New("nobody there")},
+		"a person gives this one":   {file: companyByHand(), settings: `key: "${KEY}"`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var asked []string
-			l := lookAsking(t, registers(t, c.looks), c.settings, variables{"KEY": "sk-1"}, answers(cmp.Or(c.status, http.StatusOK), `{"team": {"name": "Acme"}}`),
+			l := lookAsking(t, cmp.Or(c.file, registers(t, c.looks)), c.settings, variables{"KEY": "sk-1"}, answers(cmp.Or(c.status, http.StatusOK), `{"team": {"name": "Acme"}}`),
 				asktest.Program{
 					"company": answering(&asked, "company", c.says, c.fails),
 					"webhook": answering(&asked, "webhook", ask.WebhookAnswer{}, nil),
@@ -216,6 +224,7 @@ func TestAWebhookGoesWithItsConnection(t *testing.T) {
 		"one it registered":       {file: registers(t, true), settings: ready, asked: true},
 		"one a person set up":     {file: programmed(t), settings: ready},
 		"one of a file":           {file: moduletest.Desk, settings: ready},
+		"the agents' alone":       {file: companyByHand(), settings: `key: "${KEY}"`},
 		"a setup nobody finished": {file: registers(t, true), settings: `url: "${DESK}"`},
 		"one that may not go": {file: registers(t, true), settings: ready, asked: true,
 			says: ask.WebhookAnswer{Refused: &ask.Refused{Said: "The key may not.", Remedy: "Remove it at the desk."}},

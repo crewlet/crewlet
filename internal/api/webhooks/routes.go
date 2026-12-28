@@ -21,16 +21,9 @@ import (
 // unsigned url_verification handshake, Forge reads `eventType` for readiness.
 
 func (r *Receiver) github(w http.ResponseWriter, req *http.Request) {
-	// PER SEAT WHEN ADDRESSED TO ONE. GitHub delivers to every app
-	// installed on a repository, each delivery carrying its own id, so a
-	// repository five agents work produces five deliveries of one
-	// comment. Those are not duplicates to collapse — they are five
-	// agents being told, which is the point of each holding its own app —
-	// and without the handle nothing downstream can tell them apart from
-	// a redelivery of one.
-	//
-	// Empty for a single app serving a whole organisation, which names no
-	// seat and must still be accepted.
+	// PER SEAT WHEN ADDRESSED TO ONE, whose app signs with a secret of its
+	// own. Empty for a single app serving a whole organisation, which names
+	// no seat and must still be accepted.
 	handle := req.PathValue("handle")
 
 	raw, ok := r.body(w, req)
@@ -56,10 +49,15 @@ func (r *Receiver) github(w http.ResponseWriter, req *http.Request) {
 		summary: githubSummary(event, body),
 		body:    body,
 		raw:     raw,
-		// GitHub sends a stable per-delivery uuid, and it is the same on
-		// every retry and on a redelivery an operator triggers from the
-		// provider UI. Without it every one of those woke the seat again.
+		// GitHub sends a uuid of the event, the same on every retry and
+		// on a redelivery an operator triggers from the provider UI.
+		// Without it every one of those woke the seat again.
+		//
+		// AND THE SAME AT EVERY HOOK it is sent to: a repository that five
+		// agents' apps are installed on makes five deliveries under one
+		// id, of which the first wakes everybody the event is for.
 		key:      req.Header.Get("X-GitHub-Delivery"),
+		shared:   true,
 		remember: true,
 		handle:   handle,
 		headers:  safeHeaders(req.Header),
@@ -85,72 +83,6 @@ func githubSecret(s Secrets, handle string) string {
 		}
 	}
 	return s.GitHub
-}
-
-func (r *Receiver) gitlab(w http.ResponseWriter, req *http.Request) {
-	raw, ok := r.body(w, req)
-	if !ok {
-		return
-	}
-	event := headerOr(req, "X-Gitlab-Event", "unknown")
-	if !r.serving(w, "gitlab", event) {
-		return
-	}
-	// Standard-Webhooks signs {webhook-id}.{webhook-timestamp}.{body}, so
-	// the scheme needs two more headers and the clock. Closed over rather
-	// than widening the shared gate's signature for the one route that
-	// needs them.
-	now := r.now()
-	standardWebhooks := func(body []byte, secret, signature string) bool {
-		return verifyGitLab(body, secret,
-			req.Header.Get("webhook-id"), req.Header.Get("webhook-timestamp"),
-			signature, now)
-	}
-	// ONE SCHEME: a delivery without a valid signature is refused, with NO
-	// FALLBACK TO THE PLAINTEXT X-Gitlab-Token. A delivery with no
-	// `webhook-signature` comes from a hook given its key as `token` rather
-	// than `signing_token`; GitLab signs from 19.1 whenever a hook has one,
-	// and this engine's provisioner sets it. A fallback would accept a weaker
-	// bearer string and be reachable by omitting the signature header: a
-	// downgrade attack.
-	//
-	// A SECRET THAT CANNOT BE A KEY IS NOTHING TO VERIFY WITH. The signing
-	// token is whsec_<standard base64>, keyed on the decoded bytes; any other
-	// shape matches no delivery, turning a mistyped secret into 401s that read
-	// as an attack. Answered as the 503 case: what is missing is on this side.
-	secret := r.secrets().GitLab
-	if _, usable := gitlabKey(secret); secret != "" && !usable {
-		log.ErrorContext(req.Context(), "gitlab_signing_secret_malformed", "source", "gitlab",
-			"detail", "integrations.gitlab.signing_secret is not a "+
-				"whsec_<standard base64> value, so it cannot be the HMAC key "+
-				"GitLab signs with and no delivery can ever verify. Re-run "+
-				"`crewlet gitlab provision` or set the value GitLab was given")
-		unusableSecret(w)
-		return
-	}
-	v, ok := r.authenticate(w, "gitlab", secret,
-		req.Header.Get("webhook-signature"), raw, signed(standardWebhooks))
-	if !ok {
-		return
-	}
-	body, ok := parseBody(w, raw)
-	if !ok {
-		return
-	}
-	// THE SIGNED webhook-id, which verifyGitLab refuses empty: the same on
-	// every resend (it is GitLab's Idempotency-Key). X-Gitlab-Event-UUID is
-	// unsigned and names the REQUEST behind an event, so two events of one
-	// request share it while a resend of one event does not (ADR-0193).
-	r.accept(w, req, v, delivery{
-		source:   "gitlab",
-		label:    "webhook:" + event,
-		summary:  gitlabSummary(event, body),
-		body:     body,
-		raw:      raw,
-		key:      req.Header.Get("webhook-id"),
-		remember: true,
-		headers:  safeHeaders(req.Header),
-	}, statusOK)
 }
 
 func (r *Receiver) jira(w http.ResponseWriter, req *http.Request) {

@@ -280,6 +280,31 @@ func (m *Manager) configured(placement Placement) (Provider, error) {
 	return provider, nil
 }
 
+// ClosedBoxes is the backend that makes closed boxes ([Local.RunClosed]): the CURRENT
+// catalogue's container cell. A closed box is gone with its command, so there is none left
+// on a cell that the company dropped.
+func (m *Manager) ClosedBoxes() (*Local, bool) {
+	if m == nil {
+		return nil, false
+	}
+	l, ok := m.providers[Container].(*Local)
+	return l, ok
+}
+
+// ClosedPods is [Manager.ClosedBoxes] for the boxes that are pods.
+func (m *Manager) ClosedPods() (*KubeBoxes, bool) {
+	if m == nil {
+		return nil, false
+	}
+	switch cell := m.providers[Kubernetes].(type) {
+	case *KubeBoxes:
+		return cell, true
+	case *KubeHomes:
+		return cell.KubeBoxes, true
+	}
+	return nil, false
+}
+
 // EngineHost is the name the engine host answers to inside a box of placement
 // ([EngineHost]), from its backend, before any such box exists: the
 // environment a box is made with is written then, and an address of the
@@ -566,6 +591,9 @@ func (m *Manager) JobTerms(harness string) JobTerms {
 	if saver, ok := runner.(MemorySaver); ok {
 		terms.SavedMemoryDir, _ = saver.SavedMemoryDir()
 	}
+	if prompter, ok := runner.(Prompter); ok {
+		terms.Prompts = prompter.Prompts()
+	}
 	return terms
 }
 
@@ -773,7 +801,7 @@ func (m *Manager) provision(ctx context.Context, spec Spec, setup []SetupStep, r
 		}
 	}
 	setup = still(setup)
-	if err := ApplySetup(ctx, box, setup, env); err != nil {
+	if err := ApplySetup(ctx, box, setup, spec.gitHosts.over(env, box.Home())); err != nil {
 		stopKeepalive()
 		// Apart from an install failure: this one is the operator's config,
 		// or the box's git.

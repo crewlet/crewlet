@@ -29,16 +29,16 @@ func TestTheDocsQuoteWhatARunIsToldOfItsBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	page := string(raw)
-	leads := []string{"jane-founder"}
-	for _, told := range []string{browserReadyBrief(leads),
-		browserControlBrief([]string{toolname.CommentOnWorkItem, toolname.WithdrawAsk}, leads)} {
+	ask := AskBrief{Leads: []string{"jane-founder"}}
+	for _, told := range []string{browserReadyBrief(ask),
+		browserControlBrief([]string{toolname.CommentOnWorkItem, toolname.WithdrawAsk}, ask)} {
 		if !strings.Contains(page, "\n> "+told+"\n") {
 			t.Errorf("code-sandbox.md quotes no paragraph that is the one a ready browser's run is told:\n%s", told)
 		}
 	}
 	withheld := BrowserOutcome{Record: types.ExecutorBrowser{State: browser.EnsureWithheld,
 		Reason: browser.ReasonCellNotContainer}}
-	line := strings.Replace(withheld.Brief(nil, leads), browserWithheldWords(browser.ReasonCellNotContainer),
+	line := strings.Replace(withheld.Brief(nil, ask), browserWithheldWords(browser.ReasonCellNotContainer),
 		"*the reason*", 1)
 	if !strings.Contains(page, "\n> "+line+"\n") {
 		t.Errorf("code-sandbox.md quotes no line that is the one a withheld browser's run is told:\n%s", line)

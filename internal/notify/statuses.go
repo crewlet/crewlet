@@ -5,16 +5,17 @@ import (
 	"slices"
 )
 
-// Statuses is every chat backend's indicator driver, addressed as one.
+// Statuses is the indicator driver of each chat this node runs, addressed as
+// one.
 //
 // # Why a set rather than "the" driver
 //
-// A company can run several chat surfaces, and a turn is triggered by exactly
-// one. A driver refuses a trigger whose `transport` key is not its own, so
-// handing out the FIRST backend wired would leave every turn on the second
-// silently unindicated. [StatusDriver.Begin] already answers nil for a
-// conversation it does not own, so this walks the drivers and keeps the one
-// that claims the trigger; at most one can.
+// A company is on one chat, and a turn is triggered by the chat its message
+// came on, which after a move is the one the company left. A driver refuses a
+// trigger whose `transport` key is not its own ([StatusDriver.Begin] answers nil
+// for a conversation it does not own), so this walks the drivers and keeps the
+// one that claims the trigger; at most one can. And no chat at all is an
+// ordinary state: an empty set, which no caller has to ask about.
 type Statuses struct{ drivers []*StatusDriver }
 
 // NewStatuses collects the drivers a node is running.
@@ -140,12 +141,9 @@ func (s *Statuses) Dequeue(ctx context.Context, handle string, wakes []string) {
 	}
 }
 
-// ClearFor takes down every indicator either backend holds for one seat.
-//
-// Both, unconditionally: a seat can be configured on two chat surfaces at
-// once, and a driver holding nothing for it does nothing. See
-// [StatusDriver.ClearFor] for why a node that stops running a seat has to make
-// this call.
+// ClearFor takes down every indicator any driver holds for one seat: a driver
+// holding nothing for it does nothing. See [StatusDriver.ClearFor] for why a
+// node that stops running a seat has to make this call.
 func (s *Statuses) ClearFor(ctx context.Context, handle string) {
 	if s == nil {
 		return

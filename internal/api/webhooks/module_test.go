@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 )
 
 const trackerSecret = "the-trackers-own-signing-secret"
@@ -272,6 +273,50 @@ func TestAnAgentsAddressTellsNobodyWhoIsConnected(t *testing.T) {
 	}
 }
 
+// EACH APP IS SENT A COPY OF AN EVENT, and the company's webhook one more, all under one id:
+// each is proven with its own address's secret, and taken once.
+func TestEveryAddressTakesItsOwnCopy(t *testing.T) {
+	t.Parallel()
+	d, err := module.Parse([]byte(moduletest.Apps()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	secrets := map[string]string{"": "the-companys-own-secret", "ana": "the-secret-of-anas-app", "ben": "the-secret-of-bens-app"}
+	company := &connections{made: map[string]*module.Definition{"robots": d}, places: map[string]string{"/company.hook": secrets[""],
+		"ana/agent.hook": secrets["ana"], "ben/agent.hook": secrets["ben"]}}
+	e := newEdge(t, company.option)
+	body := []byte(`{"type": "comment", "text": "@ana look", "by": "u-x", "on": "7"}`)
+	send := func(agent, signer string) int {
+		path := "/webhooks/robots"
+		if agent != "" {
+			path += "/" + agent
+		}
+		return e.post(t, path, body, map[string]string{"X-Robots-Delivery": "d-1",
+			"X-Robots-Signature": "sha256=" + hexMAC(secrets[signer], body)}).Code
+	}
+	for _, c := range [][2]string{{"ana", ""}, {"ana", "ben"}, {"", "ana"}} {
+		if code := send(c[0], c[1]); code != http.StatusUnauthorized {
+			t.Errorf("the address of %q takes what is signed with the secret of %q: %d", c[0], c[1], code)
+		}
+	}
+	for range 2 { // the second time each is a repeat
+		for _, agent := range []string{"ana", "ben", ""} {
+			if code := send(agent, agent); code != http.StatusOK {
+				t.Errorf("the copy to %q is answered %d", agent, code)
+			}
+		}
+	}
+	var came []string
+	for _, ev := range e.published.wakes() {
+		if w, ok := events.DataAs[*types.RawWebhook](ev); ok {
+			came = append(came, w.Handle)
+		}
+	}
+	if !slices.Equal(came, []string{"ana", "ben", ""}) {
+		t.Errorf("the queue has a copy for each of %q", came)
+	}
+}
+
 // TestADecoyCanDoTheCheck holds that the secret an unknown agent's delivery is
 // checked with is one the check can use: refused before the hash, it would be
 // answered sooner than a wrong signature is.
@@ -384,7 +429,7 @@ func TestAModulesAddressAnswersATrial(t *testing.T) {
 func TestAModuleNeverTakesABuiltInAddress(t *testing.T) {
 	t.Parallel()
 	company := oneTracker(t)
-	for _, name := range []string{"github", "gitlab", "jira", "confluence", "forge"} {
+	for _, name := range []string{"github", "jira", "confluence", "forge"} {
 		company.made[name] = company.made["tracker"]
 	}
 	e := newEdge(t, company.option)
@@ -400,13 +445,12 @@ func TestAModuleNeverTakesABuiltInAddress(t *testing.T) {
 	}
 
 	trial := oneTracker(t, trackerPing, "  handshakes: {when: {query.mode: subscribe}, echo: query.challenge, unsigned: true}\n")
-	for _, name := range []string{"github", "gitlab", "slack-oauth", "github-app"} {
+	for _, name := range []string{"github", "slack-oauth", "github-app"} {
 		trial.made[name] = trial.made["tracker"]
 	}
 	e = newEdge(t, trial.option)
 	for _, c := range []struct{ method, path, allow string }{
 		{http.MethodGet, "/webhooks/github", http.MethodPost},
-		{http.MethodGet, "/webhooks/gitlab", http.MethodPost},
 		{http.MethodPost, "/webhooks/slack-oauth", "GET, HEAD"},
 		{http.MethodPost, "/webhooks/github-app", "GET, HEAD"},
 	} {

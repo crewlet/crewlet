@@ -91,7 +91,7 @@ import { SHOWN, entryOf, type Group, type Line } from "./categories.ts";
 import { active, Landing } from "./Landing.tsx";
 import { ServicePane } from "./ServicePane.tsx";
 import { ServiceDot, ServiceMark, useDisconnect } from "./parts.tsx";
-import { GOOGLE } from "./address.ts";
+import { GOOGLE, connectionTo } from "./address.ts";
 import { googlePlace } from "./google.ts";
 import { GooglePane, googleWords } from "./GooglePane.tsx";
 import { MODULE_CATEGORIES } from "./store/categories.ts";
@@ -304,8 +304,8 @@ function Directory({
   const services = useBuiltIns();
   const installed = model?.modules.data?.modules;
   const store = kind === STORE;
-  // A CONNECTION NOBODY HAS MADE YET, named by its address with the module it is to.
-  const ofModule = useRoute().query.get("module");
+  // A CONNECTION NOBODY HAS MADE YET, named by its address with what it is to.
+  const to = connectionTo(useRoute().query);
   const service = services.find((s) => s.key === kind);
   const tool = model ? toolFor(model, kind) : undefined;
   const entry = CATALOG.find((e) => e.key === kind || e.surfaces.some((s) => s.key === kind));
@@ -362,8 +362,8 @@ function Directory({
         onDisconnect={() => disconnect(tool)}
       />
     );
-  } else if (kind && model && ofModule) {
-    pane = <NewConnection key={kind} name={kind} module={ofModule} model={model} />;
+  } else if (kind && model && to) {
+    pane = <NewConnection key={kind} name={kind} to={to} model={model} />;
   } else if (entry) {
     pane = <HeldPane key={entry.key} entry={entry} />;
   } else if (kind) {

@@ -5,9 +5,10 @@
 //
 // What an integration of the engine's answers in Go, a program answers in JSON, in
 // the same terms: the agents' accounts, one step of a change to one, a check, a part
-// of the atlas, a tool's call. So the engine keeps all it decides for either kind,
-// and code that is written for the one kind moves to the other nearly as it stands.
-// Why the program decides and the engine acts, and what else was tried, is ADR-3846.
+// of the atlas, a thread of the company's chat, a tool's call. So the engine keeps all
+// it decides for either kind, and code that is written for the one kind moves to the
+// other nearly as it stands. Why the program decides and the engine acts, and what
+// else was tried, is ADR-3846.
 //
 // Each question is a struct here with [Question] in it, and so is its answer. What
 // the definition must say before the engine asks is internal/module's: `by: program`
@@ -16,7 +17,8 @@
 // # What a program is told
 //
 // Every answer the company gave and every value kept for it, by name, but A SECRET IS
-// ONLY EVER true ([Values]). What a request must carry of one, the engine adds.
+// ONLY EVER true ([Values]). What a request must carry of one, the engine adds. A
+// program that makes an agent's app is told where the app's events go too ([Addresses]).
 //
 // # What it may have done
 //
@@ -32,7 +34,8 @@
 //     is lost with a run that ends there. One that cannot be sealed is told as
 //     `unkept`: the program undoes it.
 //   - A SECRET WRITTEN into the body of a request, the one the engine made for the
-//     vendor to prove its webhook with. A key somebody typed is written nowhere.
+//     vendor to prove what it sends to the address the question is about. A key
+//     somebody typed is written nowhere.
 //   - A SMALL MEMORY, on this node, for as long as the connection is to the same
 //     package and what the company gave stays as it is. It saves a program from asking
 //     twice, and may be empty at any time.
@@ -43,13 +46,39 @@
 // (internal/module/plan). So a plan can be made again, for whoever opens the call and
 // twice after the yes, and must come out the same while nothing has changed. A call that
 // comes to more than the file has its tool ask for is refused, whoever would allow it
-// ([Above]).
+// ([Above]). One that spends says what it adds to a day and what the day holds
+// ([PlanMoney]), in whole numbers, or it is no plan: a figure that is missing is never
+// read as nothing. The program is not told the company's caps, which the engine holds
+// both figures to.
 //
 // NO ANSWER SHOWS IT A SECRET of the company's, or of an agent the question is about,
 // not even where the vendor sends one back: [call.Withheld] stands in its place. So a
 // program sees that a webhook still carries the secret of today, and never which that
 // is. Of a vendor that sends none back, it compares the fingerprint
 // ([WebhookQuestion.Fingerprint]).
+//
+// # A person on a trip
+//
+// Some things at a vendor only a person can do, who goes there and comes back
+// ([Asker.Trip], [Asker.TripBack]). As they set out, the program says where to: an
+// address, or a form for their browser to send. Either is held to the definition's hosts
+// and pages, and carries the state that the engine made for this person, so the program
+// is asked what came of it only once that state is back.
+//
+// WHAT COMES BACK WITH THEM IS AS GOOD AS A PASSWORD for some minutes. The program reads
+// it, and nothing that is logged of either question has it, nor the state.
+//
+// # What was not delivered
+//
+// Of a vendor that keeps a log of what it sent, a program says what came of each try
+// ([Asker.Missed]) and has the vendor make one again ([Asker.Resend]). WHICH ARE OWED IS THE
+// ENGINE'S TO SAY, as for its own integrations (internal/redeliver): it knows what the fleet
+// took, how often one was asked for and how fast to go. So these are two questions, one that
+// only looks and one for each delivery. A program that did both in one run would decide all
+// that itself, and one that was cut short would have sent again nobody knows which.
+//
+// WHAT CHANGED AS ONE WAS SENT AGAIN IS KEPT value by value, each under a name of its own: a
+// pass may be keeping others on another node meanwhile, and neither undoes the other's.
 //
 // # When it fails
 //

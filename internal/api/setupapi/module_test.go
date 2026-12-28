@@ -13,6 +13,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/setupapi"
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/module/ask/asktest"
@@ -248,6 +249,21 @@ func TestAModulesTestAsksItsVendor(t *testing.T) {
 	}
 }
 
+// programmedBy has asked answer for the program of every module.
+func (s *surface) programmedBy(t *testing.T, asked asktest.Program) {
+	t.Helper()
+	s.setup = newService(t, setupapi.Options{
+		Config: s.config, Secrets: s.vault, Access: s.access, Resolve: s.vault.get, Status: s.status,
+		Now: func() time.Time { return pinned }, WebhookBase: s.webhookBase, WebhookBaseKey: s.webhookBaseKey,
+		Asks: func(c *connection.Connection, sender *call.Caller, stored connection.Stored) (*ask.Asker, error) {
+			return ask.New(ask.Options{Definition: c.Module, Connection: c.Name, Program: host.Program{Module: c.Module.Name},
+				Runner: asked, Sender: sender, Stored: stored})
+		},
+	})
+	s.mux = http.NewServeMux()
+	mount(t, s.mux, s.setup, s.config)
+}
+
 // A MODULE'S OWN PROGRAM ANSWERS THE TEST where the module says so, from what is typed.
 func TestAModulesTestAsksItsProgram(t *testing.T) {
 	t.Parallel()
@@ -271,16 +287,7 @@ func TestAModulesTestAsksItsProgram(t *testing.T) {
 		}
 		return map[string]any{"facts": []map[string]string{{"label": "Tickets", "value": "12"}}}, nil
 	}}
-	s.setup = newService(t, setupapi.Options{
-		Config: s.config, Secrets: s.vault, Access: s.access, Resolve: s.vault.get, Status: s.status,
-		Now: func() time.Time { return pinned }, WebhookBase: s.webhookBase, WebhookBaseKey: s.webhookBaseKey,
-		Asks: func(c *connection.Connection, sender *call.Caller, stored connection.Stored) (*ask.Asker, error) {
-			return ask.New(ask.Options{Definition: c.Module, Connection: c.Name, Program: host.Program{Module: c.Module.Name},
-				Runner: asked, Sender: sender, Stored: stored})
-		},
-	})
-	s.mux = http.NewServeMux()
-	mount(t, s.mux, s.setup, s.config)
+	s.programmedBy(t, asked)
 	res := s.do(t, http.MethodPost, "/setup/integrations/desk/verify",
 		`{"field": "key", "value": "sk-typed", "values": {"url": "`+vendor.URL+`"}}`, nil)
 	body := decode(t, res)
@@ -470,6 +477,13 @@ var levelled = strings.NewReplacer("agent:\n  settings:", `agent:
 var ending = strings.Replace(moduletest.Desk, "\nauth:\n",
 	"\n  revoke: {post: \"{company.url}/api/tokens/end\", as: ending}\nauth:\n  ending: {form: {token: \"{agent.token}\"}}\n", 1)
 
+// silent is the made-up chat where nothing shows that an agent works.
+var silent = func() string {
+	before, rest, _ := strings.Cut(moduletest.Lounge, "    status:\n")
+	_, after, _ := strings.Cut(rest, "    thread: {by: program}\n")
+	return before + "    thread: {by: program}\n" + after
+}()
+
 // What a document pins their packages by.
 var (
 	postedDigest       = strings.ReplaceAll(moduletest.Digest, "1", "3")
@@ -478,9 +492,43 @@ var (
 	registeredDigest   = strings.ReplaceAll(moduletest.Digest, "1", "6")
 	pagedDigest        = strings.ReplaceAll(moduletest.Digest, "1", "9")
 	robotsDigest       = strings.ReplaceAll(moduletest.Digest, "1", "7")
+	cloudDigest        = strings.ReplaceAll(moduletest.Digest, "1", "d")
+	visitsDigest       = strings.ReplaceAll(moduletest.Digest, "1", "b")
 	levelledDigest     = strings.ReplaceAll(moduletest.Digest, "1", "8")
 	endingDigest       = strings.ReplaceAll(moduletest.Digest, "1", "a")
+	appsDigest         = strings.ReplaceAll(moduletest.Digest, "1", "c")
+	suiteDigest        = strings.ReplaceAll(moduletest.Digest, "1", "e")
+	loungeDigest       = strings.ReplaceAll(moduletest.Digest, "1", "f")
+	silentDigest       = strings.ReplaceAll(moduletest.Digest, "1", "0")
 )
+
+// A CHAT FROM A MODULE ASKS WHEN AN AGENT SHOWS THAT IT WORKS, as Slack's form does, beside
+// what the module asks itself. The answer is the company's, for whichever chat it is on. An
+// app that shows nothing is not asked about.
+//
+// Mutations: ask it for every chat; keep the answer among the connection's settings.
+func TestAModulesChatAsksForTheWorkingIndicator(t *testing.T) {
+	t.Parallel()
+	for digest, shows := range map[string]bool{loungeDigest: true, silentDigest: false} {
+		s := newSurface(t)
+		s.seedDocument(t, strings.Replace(companyDoc, `"name": "Acme",`, `"name": "Acme",
+	"modules": {"lounge": {"source": "ghcr.io/acme/crewlet-lounge", "version": "1.0.0", "digest": "`+digest+`"}},`, 1))
+		said, _ := json.Marshal(s.state(t, "lounge")["requirements"])
+		if asked := strings.Contains(string(said), `"chat.typing_status"`); asked != shows {
+			t.Errorf("a chat that shows it: %v, and its form asks when: %v\n%s", shows, asked, said)
+		}
+		if !shows {
+			continue
+		}
+		s.connect(t, "lounge", `{"values": {"connection.module": "lounge", "chat.typing_status": "addressed"}}`)
+		if got := s.activeCompany(t).Chat.TypingStatus; got != config.StatusAddressed {
+			t.Errorf("chat.typing_status = %q, want addressed", got)
+		}
+		if held, _ := json.Marshal(s.block(t, "lounge")); string(held) != `{"module":"lounge"}` {
+			t.Errorf("the connection holds %s", held)
+		}
+	}
+}
 
 // A WEBHOOK THE MODULE REGISTERS IS NOBODY'S TO SET UP: its page has no address to
 // paste, no step about one and not the secret that goes with it. Its row is the passes'
@@ -505,6 +553,24 @@ func TestAWebhookAModuleRegistersAsksNothingOfAnybody(t *testing.T) {
 		s.connect(t, "desk", `{"values": {"connection.module": "desk", "url": "https://desk.example.com", "key": "sk-2"}}`)
 		if row := s.status.states["desk"]; (row.Endpoint == fixtureWebhookBase) != byHand {
 			t.Errorf("registered by hand: %v, and the row says %+v", byHand, row)
+		}
+	}
+}
+
+// SO IS ONE THAT COMES WITH AN AGENT'S ACCOUNT: the agent's form has no address to paste,
+// and nothing of the secret that goes with it.
+func TestAWebhookThatComesWithTheAccountIsOnNoForm(t *testing.T) {
+	t.Parallel()
+	s := newSurface(t)
+	s.seedDocument(t, strings.NewReplacer(`"name": "Acme",`, `"name": "Acme",
+	"integrations": {"robots": {"settings": {"key": "${MODULE_ROBOTS__KEY}"}}},
+	"modules": {"robots": {"source": "ghcr.io/acme/crewlet-robots", "version": "1.0.0", "digest": "`+appsDigest+`"}},`,
+		`"handle": "sre-lead",`, `"handle": "sre-lead", "integrations": {"robots": {"enabled": true}},`).Replace(companyDoc))
+	s.vault.values = map[string]string{"MODULE_ROBOTS__KEY": "sk-1", "MODULE_ROBOTS__TOKEN__SRE_LEAD": "tok-1", "MODULE_ROBOTS__HOOK__SRE_LEAD": "s-1"}
+	said, _ := json.Marshal(seat(t, s.state(t, "robots"), "sre-lead"))
+	for what, there := range map[string]bool{"/webhooks/robots": false, "MODULE_ROBOTS__HOOK": false, "MODULE_ROBOTS__TOKEN__SRE_LEAD": true} {
+		if strings.Contains(string(said), what) != there {
+			t.Errorf("the agent's form has %s=%v, want %v: %s", what, !there, there, said)
 		}
 	}
 }

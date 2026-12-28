@@ -4,16 +4,22 @@ import type { ReactNode } from "react";
 import { Callout, CodeBlock, Disclosure, InlineCode, Section } from "@crewlethq/ui";
 import {
   AtSignGlyph,
+  BadgeCheckGlyph,
   CodeGlyph,
+  CoinsGlyph,
   ExternalLinkGlyph,
+  GitBranchGlyph,
   GitMergeGlyph,
   GlobeGlyph,
   KeyGlyph,
   ListChecksGlyph,
   MapGlyph,
   MessageSquareGlyph,
+  MessagesSquareGlyph,
   PlugGlyph,
+  ScrollTextGlyph,
   ServerGlyph,
+  SquareTerminalGlyph,
   UsersGlyph,
   WrenchGlyph,
 } from "@crewlethq/icons/glyphs";
@@ -25,12 +31,24 @@ import { snippetOf } from "./modules.ts";
 
 const OWNED: Readonly<Record<string, string>> = { domain: "domains", hostname: "host names" };
 
-function Row({ glyph, title, children }: { glyph: ReactNode; title: string; children: ReactNode }) {
+function Row({
+  glyph,
+  title,
+  within,
+  children,
+}: {
+  glyph: ReactNode;
+  title: string;
+  /** Under a product's own heading. */
+  within: boolean;
+  children: ReactNode;
+}) {
+  const Title = within ? "h4" : "h3";
   return (
     <li className="int-asks-row">
       {glyph}
       <div>
-        <h3 className="int-asks-title">{title}</h3>
+        <Title className="int-asks-title">{title}</Title>
         {children}
       </div>
     </li>
@@ -38,11 +56,34 @@ function Row({ glyph, title, children }: { glyph: ReactNode; title: string; chil
 }
 
 /**
- * What a module asks for, a row a kind and nothing for a kind it has none of.
+ * What a module asks for, and each of its products once it is connected.
  * EVERY LINE IS SHOWN, however many: this is what a person agrees to. `also` is
  * an update, whose rows are only what is new.
  */
 export function Asks({ asks, also = false }: { asks: ModuleAsks; also?: boolean }) {
+  return (
+    <div className="int-asks-all">
+      <Rows asks={asks} also={also} />
+      {asks.products.map((p) => (
+        <section key={p.name} className="int-asks-product">
+          <h3 className="t-label">Once you connect {p.title}</h3>
+          <Rows asks={p.asks} also={also} within />
+        </section>
+      ))}
+    </div>
+  );
+}
+
+/** What one of them asks for, a row a kind and nothing for a kind it has none of. */
+function Rows({
+  asks,
+  also,
+  within = false,
+}: {
+  asks: ModuleAsks;
+  also: boolean;
+  within?: boolean;
+}) {
   const title = (words: string) =>
     also ? `Also ${words.charAt(0).toLowerCase()}${words.slice(1)}` : words;
   const told = asks.events;
@@ -50,7 +91,7 @@ export function Asks({ asks, also = false }: { asks: ModuleAsks; also?: boolean 
   return (
     <ul className="int-asks">
       {asks.hosts.length > 0 && (
-        <Row glyph={<GlobeGlyph size="sm" aria-hidden />} title={title("Talks to")}>
+        <Row within={within} glyph={<GlobeGlyph size="sm" aria-hidden />} title={title("Talks to")}>
           {asks.hosts.map((host) => (
             <p key={host}>
               <InlineCode>{host}</InlineCode>
@@ -60,6 +101,7 @@ export function Asks({ asks, also = false }: { asks: ModuleAsks; also?: boolean 
       )}
       {asks.links.length > 0 && (
         <Row
+          within={within}
           glyph={<ExternalLinkGlyph size="sm" aria-hidden />}
           title={title("Links you to pages at")}
         >
@@ -68,10 +110,15 @@ export function Asks({ asks, also = false }: { asks: ModuleAsks; also?: boolean 
               <InlineCode>{host}</InlineCode>
             </p>
           ))}
+          <p>Ask Crewlet may work on these sites in your browser, once you start it.</p>
         </Row>
       )}
       {asks.program && (
-        <Row glyph={<CodeGlyph size="sm" aria-hidden />} title={title("Runs a program of its own")}>
+        <Row
+          within={within}
+          glyph={<CodeGlyph size="sm" aria-hidden />}
+          title={title("Runs a program of its own")}
+        >
           <p>
             On your machines, where it sees no files and none of your secrets. It reaches nothing
             but the hosts this integration talks to.
@@ -80,6 +127,7 @@ export function Asks({ asks, also = false }: { asks: ModuleAsks; also?: boolean 
       )}
       {asks.accounts && (
         <Row
+          within={within}
           glyph={<UsersGlyph size="sm" aria-hidden />}
           title={title("Makes accounts for your agents")}
         >
@@ -87,10 +135,14 @@ export function Asks({ asks, also = false }: { asks: ModuleAsks; also?: boolean 
             One for each agent you turn on. It changes what an account may do as you choose here,
             and turns it off or deletes it with the agent.
           </p>
+          {asks.permissions.length > 0 && (
+            <p>You choose for each: {asks.permissions.map((p) => p.label).join(", ")}.</p>
+          )}
         </Row>
       )}
       {asks.ends && (
         <Row
+          within={within}
           glyph={<KeyGlyph size="sm" aria-hidden />}
           title={title("Ends what an agent signs in with")}
         >
@@ -100,8 +152,56 @@ export function Asks({ asks, also = false }: { asks: ModuleAsks; also?: boolean 
           </p>
         </Row>
       )}
+      {asks.runs.length > 0 && (
+        <Row
+          within={within}
+          glyph={<SquareTerminalGlyph size="sm" aria-hidden />}
+          title={title("Gives you something to run there")}
+        >
+          {asks.runs.map((r) => (
+            <p key={r.name}>{r.label}</p>
+          ))}
+          <p>It runs with your own rights there. You see all of it first.</p>
+        </Row>
+      )}
+      {asks.trips.length > 0 && (
+        <Row
+          within={within}
+          glyph={<BadgeCheckGlyph size="sm" aria-hidden />}
+          title={title("Sends you there to approve")}
+        >
+          {asks.trips.map((t) => (
+            <p key={t.name}>{t.label}</p>
+          ))}
+        </Row>
+      )}
+      {asks.jobs.includes("chat") && (
+        <Row
+          within={within}
+          glyph={<MessagesSquareGlyph size="sm" aria-hidden />}
+          title={title("Becomes your company's chat")}
+        >
+          <p>
+            Your people and your agents talk with each other there, in place of Crewlet&apos;s own
+            chat, and it can show there that an agent works.
+          </p>
+        </Row>
+      )}
+      {asks.jobs.includes("chat_thread") && (
+        <Row
+          within={within}
+          glyph={<ScrollTextGlyph size="sm" aria-hidden />}
+          title={title("Reads threads for your agents")}
+        >
+          <p>
+            An agent is shown what was said before in a thread it answers in. It takes the
+            program&apos;s word for what that was, and who said it.
+          </p>
+        </Row>
+      )}
       {asks.jobs.includes("code_host") && (
         <Row
+          within={within}
           glyph={<GitMergeGlyph size="sm" aria-hidden />}
           title={title("Answers for your company's code")}
         >
@@ -113,7 +213,11 @@ export function Asks({ asks, also = false }: { asks: ModuleAsks; also?: boolean 
         </Row>
       )}
       {asks.servers.length > 0 && (
-        <Row glyph={<ServerGlyph size="sm" aria-hidden />} title={title("Connects agents to")}>
+        <Row
+          within={within}
+          glyph={<ServerGlyph size="sm" aria-hidden />}
+          title={title("Connects agents to")}
+        >
           {asks.servers.map((name) => (
             <p key={name}>
               <InlineCode close=",">{name}</InlineCode> whose tools its maker can change
@@ -122,7 +226,7 @@ export function Asks({ asks, also = false }: { asks: ModuleAsks; also?: boolean 
         </Row>
       )}
       {asks.secrets.length > 0 && (
-        <Row glyph={<KeyGlyph size="sm" aria-hidden />} title={title("Keeps")}>
+        <Row within={within} glyph={<KeyGlyph size="sm" aria-hidden />} title={title("Keeps")}>
           {asks.secrets.map((s) => (
             <p key={`${s.agents}:${s.name}`}>
               {s.label}, {s.agents ? "one for each agent" : "one for the company"}
@@ -132,6 +236,7 @@ export function Asks({ asks, also = false }: { asks: ModuleAsks; also?: boolean 
       )}
       {asks.people && (
         <Row
+          within={within}
           glyph={<AtSignGlyph size="sm" aria-hidden />}
           title={title("Asks each of your people for")}
         >
@@ -144,7 +249,11 @@ export function Asks({ asks, also = false }: { asks: ModuleAsks; also?: boolean 
         </Row>
       )}
       {asks.box.length > 0 && (
-        <Row glyph={<PlugGlyph size="sm" aria-hidden />} title={title("Puts in each agent's box")}>
+        <Row
+          within={within}
+          glyph={<PlugGlyph size="sm" aria-hidden />}
+          title={title("Puts in each agent's box")}
+        >
           {asks.box.map((name) => (
             <p key={name}>
               <InlineCode>{name}</InlineCode>
@@ -152,8 +261,26 @@ export function Asks({ asks, also = false }: { asks: ModuleAsks; also?: boolean 
           ))}
         </Row>
       )}
+      {asks.git.length > 0 && (
+        <Row
+          within={within}
+          glyph={<GitBranchGlyph size="sm" aria-hidden />}
+          title={title("Signs each agent's git in to")}
+        >
+          {asks.git.map((host) => (
+            <p key={host}>
+              <InlineCode>{host}</InlineCode>
+            </p>
+          ))}
+          <p>In the agent's box, with its own credential.</p>
+        </Row>
+      )}
       {asks.tools.length > 0 && (
-        <Row glyph={<WrenchGlyph size="sm" aria-hidden />} title={title("Lets agents")}>
+        <Row
+          within={within}
+          glyph={<WrenchGlyph size="sm" aria-hidden />}
+          title={title("Lets agents")}
+        >
           {asks.tools.map((t) => (
             <p key={t.name}>
               {t.about} {t.writes && <span className="t-caption">Makes changes.</span>}{" "}
@@ -169,8 +296,22 @@ export function Asks({ asks, also = false }: { asks: ModuleAsks; also?: boolean 
           ))}
         </Row>
       )}
+      {asks.spend && (
+        <Row
+          within={within}
+          glyph={<CoinsGlyph size="sm" aria-hidden />}
+          title={title("Lets agents ask to spend money")}
+        >
+          <p>
+            An administrator allows each call that does, within the two caps you set for each
+            account: for one change, and for a day. An account without them spends nothing.
+          </p>
+          {asks.spend.note && <p>{asks.spend.note}</p>}
+        </Row>
+      )}
       {asks.checks.length > 0 && (
         <Row
+          within={within}
           glyph={<ListChecksGlyph size="sm" aria-hidden />}
           title={title("Lets plans and watches check")}
         >
@@ -180,7 +321,11 @@ export function Asks({ asks, also = false }: { asks: ModuleAsks; also?: boolean 
         </Row>
       )}
       {(asks.atlas.length + asks.owns.length > 0 || files) && (
-        <Row glyph={<MapGlyph size="sm" aria-hidden />} title={title("Adds to your atlas")}>
+        <Row
+          within={within}
+          glyph={<MapGlyph size="sm" aria-hidden />}
+          title={title("Adds to your atlas")}
+        >
           {asks.atlas.map((part) => (
             <p key={part.name}>
               {part.label}, as <InlineCode>{part.as}</InlineCode>
@@ -197,6 +342,7 @@ export function Asks({ asks, also = false }: { asks: ModuleAsks; also?: boolean 
       )}
       {told.length > 0 && (
         <Row
+          within={within}
           glyph={<MessageSquareGlyph size="sm" aria-hidden />}
           title={title("Tells your agents")}
         >
@@ -239,12 +385,15 @@ export function Reworded({ words }: { words: readonly ModuleRewording[] }) {
 /** What becomes of the answers to a module's form: those that go, and those it now needs. */
 export function Answers({ offer: { module: m, stale, needed } }: { offer: ModuleOffer }) {
   const { byHandle } = useOrgIndex();
+  // ONCE EACH, whichever of its connections has given it.
   const names = (answers: readonly ModuleAnswer[]) =>
-    listed(
-      answers.map((a) =>
-        a.agent ? `${a.label} for ${byHandle.get(a.agent)?.name ?? a.agent}` : a.label,
+    listed([
+      ...new Set(
+        answers.map((a) =>
+          a.agent ? `${a.label} for ${byHandle.get(a.agent)?.name ?? a.agent}` : a.label,
+        ),
       ),
-    );
+    ]);
   return (
     <>
       {stale.length > 0 && (

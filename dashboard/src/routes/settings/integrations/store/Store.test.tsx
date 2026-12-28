@@ -39,6 +39,7 @@ const NOTHING: ModuleAsks = {
   secrets: [],
   people: null,
   box: [],
+  git: [],
   events: [],
   tools: [],
   checks: [],
@@ -47,8 +48,13 @@ const NOTHING: ModuleAsks = {
   servers: [],
   program: false,
   accounts: false,
+  permissions: [],
   ends: false,
+  runs: [],
+  trips: [],
+  spend: null,
   jobs: [],
+  products: [],
 };
 
 const ASKS: ModuleAsks = {
@@ -57,6 +63,7 @@ const ASKS: ModuleAsks = {
   secrets: [{ name: "key", label: "Stripe key", agents: false }],
   people: { label: "Stripe user ID", hint: [], mention: "@{id}" },
   box: ["STRIPE_KEY"],
+  git: ["git.stripe.example.com"],
   events: [{ did: "A payment failed", told: ["Find out why."], wakes: ["a1"] }],
   tools: [
     {
@@ -74,8 +81,30 @@ const ASKS: ModuleAsks = {
   servers: ["stripe-docs"],
   program: true,
   accounts: true,
+  permissions: [],
   ends: true,
-  jobs: ["code_host", "code_files"],
+  runs: [{ name: "anchor", label: "Setup script" }],
+  trips: [{ name: "install", label: "Install at Stripe" }],
+  spend: {
+    label: "Balance",
+    hint: [],
+    example: "",
+    note: "Stripe may pay out more on a Monday.",
+  },
+  jobs: ["chat", "chat_thread", "code_host", "code_files"],
+  products: [
+    {
+      name: "stripe_tax",
+      title: "Stripe Tax",
+      summary: "What is owed where",
+      category: "payments",
+      asks: {
+        ...NOTHING,
+        hosts: ["tax.stripe.example.com"],
+        tools: [{ name: "find", about: "Look a rate up.", writes: false, asks: "", from: "" }],
+      },
+    },
+  ],
 };
 
 const digest = (c: string) => `sha256:${c.repeat(64)}`;
@@ -215,17 +244,27 @@ test("the store lists the engine's own and other people's, who made them named",
   expect(screen.getByRole("link", { name: "Stripe" })).toBeTruthy();
 });
 
-test("a search reads every word against the title, the summary, the maker and the category", () => {
+test("a search reads every word against the titles, the summaries, the maker and the categories", () => {
   const offers = [
     { key: "a", category: "payments", title: "Stripe", summary: "Invoices", publisher: "acme" },
     { key: "b", category: "chat", title: "Slack", summary: "Channels" },
+    {
+      key: "c",
+      category: "cloud",
+      title: "Google",
+      summary: "Projects",
+      products: [{ title: "Search Console", summary: "How pages rank", category: "analytics" }],
+    },
   ].map((o) => ({ ...o, href: "", mark: null }));
   const names = (words: string, category = "") => found(offers, words, category).map((o) => o.key);
-  expect(names("")).toEqual(["b", "a"]);
+  expect(names("")).toEqual(["b", "c", "a"]);
   expect(names("ACME invoices")).toEqual(["a"]);
   expect(names("payments")).toEqual(["a"]);
   expect(names("acme channels")).toEqual([]);
   expect(names("", "chat")).toEqual(["b"]);
+  // WHAT COMES WITH A MODULE is looked for by its own name, and in its own category.
+  expect(names("rank google")).toEqual(["c"]);
+  expect(names("console", "analytics")).toEqual(["c"]);
 });
 
 // SOMEBODY ELSE'S FILE never becomes part of the page, where its script would
@@ -262,11 +301,13 @@ test("an install says all it asks for, then writes the one entry", async () => {
     "Version 2.1.0, made by acme.",
     "api.stripe.com",
     "dashboard.stripe.com",
+    "Ask Crewlet may work on these sites in your browser, once you start it.",
     "stripe-docs",
     "Stripe key, one for the company",
     "Stripe user ID",
     "Your agents name them there as @{id}",
     "STRIPE_KEY",
+    "git.stripe.example.com",
     "Give a payment back. Makes changes. An administrator allows each call. Only from the access Read and refund up.",
     "Look a customer up.",
     "Where a payout has got to.",
@@ -276,7 +317,17 @@ test("an install says all it asks for, then writes the one entry", async () => {
     "Runs a program of its own",
     "Makes accounts for your agents",
     "Ends what an agent signs in with",
+    "Gives you something to run there",
+    "Setup script",
+    "Sends you there to approve",
+    "Install at Stripe",
+    "Lets agents ask to spend money",
+    "within the two caps you set for each account",
+    "Stripe may pay out more on a Monday.",
     "Answers for your company's code",
+    "Once you connect Stripe Tax",
+    "tax.stripe.example.com",
+    "Look a rate up.",
   ]) {
     expect(asked.textContent, words).toContain(words);
   }
@@ -323,7 +374,12 @@ test("an update asks only for what the installed version didn't", async () => {
         hosts: ["files.stripe.com"],
         program: true,
         accounts: true,
-        jobs: ["code_host", "code_files"],
+        permissions: [
+          { name: "contents", label: "Contents" },
+          { name: "issues", label: "Issues" },
+        ],
+        jobs: ["chat", "chat_thread", "code_host", "code_files"],
+        products: ASKS.products,
       },
       reworded: [{ of: "find", was: ["Find a customer."], now: ["Look a customer up."] }],
       stale: [],
@@ -336,12 +392,16 @@ test("an update asks only for what the installed version didn't", async () => {
   expect(asked.textContent).toContain("Also talks to");
   expect(asked.textContent).toContain("Also runs a program of its own");
   expect(asked.textContent).toContain("Also makes accounts for your agents");
+  expect(asked.textContent).toContain("You choose for each: Contents, Issues.");
+  expect(asked.textContent).toContain("Also becomes your company's chat");
+  expect(asked.textContent).toContain("Also reads threads for your agents");
   expect(asked.textContent).toContain("Also answers for your company's code");
   expect(asked.textContent).toContain(
     "Also adds to your atlasWhat your repositories' deploy and dependency files say",
   );
   expect(asked.textContent).toContain("files.stripe.com");
   expect(asked.textContent).not.toContain("api.stripe.com");
+  expect(asked.textContent).toContain("Once you connect Stripe TaxAlso talks to");
   fireEvent.click(within(asked).getByRole("button", { name: /Words that changed/ }));
   expect(asked.textContent).toContain("“Find a customer.”");
   expect(asked.textContent).toContain("“Look a customer up.”");
@@ -360,7 +420,12 @@ test("an update names the answers it removes and those it needs, and removes the
       ...FRESH,
       installed: OLD,
       new: NOTHING,
-      stale: [answer, { ...answer, agent: "ana", setting: "nickname", label: "Nickname" }],
+      stale: [
+        answer,
+        { ...answer, setting: "", label: "Spending caps" },
+        { ...answer, connection: "stripe_eu", setting: "", label: "Spending caps" },
+        { ...answer, agent: "ana", setting: "nickname", label: "Nickname" },
+      ],
       needed: [{ ...answer, setting: "plan", label: "Plan" }],
     },
     document: {
@@ -387,14 +452,17 @@ test("an update names the answers it removes and those it needs, and removes the
   fireEvent.click(await screen.findByRole("button", { name: "Update to 2.1.0" }));
   const asked = await dialog();
   expect(asked.textContent).toContain(
-    "It no longer asks for Region and Nickname for ana. Those answers are removed.",
+    "It no longer asks for Region, Spending caps, and Nickname for ana. Those answers are removed.",
   );
   expect(asked.textContent).toContain("It needs Plan filled in. Until then, Stripe doesn't work.");
   fireEvent.click(within(asked).getByRole("button", { name: "Update" }));
   await waitFor(() => expect(saves(calls)).toHaveLength(1));
   const { integrations, units, roles } = saves(calls)[0]!.body as Record<string, unknown>;
   expect({ integrations, units, roles }).toEqual({
-    integrations: { stripe: { settings: { region: null } } },
+    integrations: {
+      stripe: { settings: { region: null }, spend: null },
+      stripe_eu: { spend: null },
+    },
     units: [
       {
         id: "eng",

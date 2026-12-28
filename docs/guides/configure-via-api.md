@@ -276,8 +276,8 @@ curl -X PATCH $CREWLET_URL/config -H "$AUTH" \
 The dashboard shows the document as managed by `gitops`: the org builder opens read-only and every control that writes the document is disabled with that sentence. What stays open is the break-glass for a leaked credential, which the managing system cannot know about: write the new value and re-publish the unchanged document (Settings › Configuration's **Reload** sends the same request):
 
 ```bash
-printf %s "$NEW_VALUE" | curl -X PUT $CREWLET_URL/secrets/GITLAB_TOKEN -H "$AUTH" --data-binary @-
-curl -X POST $CREWLET_URL/config/reload -H "$AUTH" -H "X-Summary: rotate the leaked GitLab token"
+printf %s "$NEW_VALUE" | curl -X PUT $CREWLET_URL/secrets/GITHUB_TOKEN -H "$AUTH" --data-binary @-
+curl -X POST $CREWLET_URL/config/reload -H "$AUTH" -H "X-Summary: rotate the leaked GitHub token"
 ```
 
 An MCP server's header or variable stored from its page ([`PUT /mcp-servers/{name}/values/{key}`](../reference/api-endpoints.md#put-mcp-serversnamevalueskey)) is refused too (`403 config_managed`), since it writes the key's `${VAR}` into the document: the managing system names the variable, and a value rotation goes through `/secrets` as above.

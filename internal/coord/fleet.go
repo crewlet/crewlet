@@ -199,8 +199,8 @@ const (
 	// DeliveryRetention is how long the fleet remembers a webhook delivery it
 	// took ([Deliveries]), and so the deliveries bucket's age.
 	//
-	// Eight days: GitLab resends an event for seven days after its log entry
-	// and GitHub redelivers for three, each under the delivery's own id, so a
+	// Eight days: a vendor resends an event for up to seven days after its log
+	// entry (GitLab; GitHub for three), each under the delivery's own id, so a
 	// shorter memory would take a resend for a new delivery. The eighth day is
 	// clock margin. Longer keeps records no vendor can resend against.
 	DeliveryRetention = 8 * 24 * time.Hour
@@ -306,7 +306,8 @@ type Claims interface {
 }
 
 // SpendClaims records that a one-time setup state was issued and spent: a
-// GitHub App manifest's state, a Slack install link's nonce. A [Claims] claim
+// GitHub App manifest's state, a Slack install link's nonce, the state of a
+// person's trip to an app (internal/api/trips). A [Claims] claim
 // in a bucket of its own, aged [MaxSpendClaimTTL], so a spent marker outlives
 // its state on any bucket leader. FAILS CLOSED, unlike [Claims]: a caller
 // that cannot learn whether a state was spent refuses it.
@@ -1761,6 +1762,7 @@ type Fleet interface {
 	GoogleIdentities
 	OperatorLimitsRecords
 	OperatorLimitsWatch
+	EmailStops
 	NodesAwayRecords
 	StorageCounts
 	UsageTotalsRecords

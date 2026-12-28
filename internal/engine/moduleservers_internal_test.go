@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -23,13 +24,15 @@ import (
 )
 
 // deskServers is the desk with two MCP servers of its own beside its file's
-// tools, and longTool a tool of the first that no model can call.
+// tools, and one that is not for this desk. longTool is a tool of the first that
+// no model can call.
 var (
 	longTool    = strings.Repeat("find_everything_", 4)
 	deskServers = strings.Replace(moduletest.Desk, "agent:\n", `agent:
   servers:
     wiki: {url: "{company.url}/wiki"}
     articles: {url: "{company.url}/articles"}
+    cloud: {url: "{company.url}/cloud", only: {company.url: https://desk.example}}
 `, 1) + deskTools
 )
 
@@ -108,6 +111,13 @@ func (v *deskMCP) askedWith() []string {
 	return slices.Compact(out)
 }
 
+// at is each server that was asked something since then.
+func (v *deskMCP) at() []string {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return slices.Sorted(maps.Keys(v.asked))
+}
+
 // deskServed is the company of [deskCompany] at a desk with servers of its own,
 // and pass reads each agent's servers as the node that holds it does.
 func deskServed(t *testing.T) (e *Engine, vendor *deskMCP, settings string, pass func(handles ...string)) {
@@ -183,10 +193,14 @@ func deskToolsOf(e *Engine, handle string) []string {
 // AN AGENT HAS THE TOOLS OF THE VENDOR'S OWN SERVERS BESIDE THE FILE'S, under the
 // connection's name and called with its own token and no other's. The file's tool
 // keeps a name both have, and so does the server that stands first in the file.
+// One that the file has for other desks is asked nothing.
 func TestAnAgentUsesTheVendorsOwnServers(t *testing.T) {
 	t.Parallel()
 	e, vendor, _, pass := deskServed(t)
 	pass("ada")
+	if got := vendor.at(); !slices.Equal(got, []string{"/articles", "/wiki"}) {
+		t.Errorf("Ada's servers are at %q", got)
+	}
 	if got := vendor.askedWith(); !slices.Equal(got, []string{"Bearer pat-ada"}) {
 		t.Errorf("Ada's servers were asked with %q", got)
 	}

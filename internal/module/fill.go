@@ -9,12 +9,17 @@ import (
 )
 
 // Values gives what stands in a place: a string, a bool, a number ([json.Number]
-// or float64), or a list of them ([]any). False is a place with nothing in it.
+// or float64), a list of them ([]any), or what an agent was given (map[string]any).
+// False is a place with nothing in it.
 type Values func(place string) (any, bool, error)
 
 // Missing is a place that has to hold something and holds nothing: a setting
 // nobody filled in yet, or a kept value nothing brought yet.
 type Missing struct{ Place string }
+
+// OfBase reports a place that is filled in where the module itself is connected, and not
+// at the product's connection that lacks it.
+func (e *Missing) OfBase() bool { return strings.HasPrefix(e.Place, "base.") }
 
 // Error names the place, and never what else stands beside it.
 func (e *Missing) Error() string { return "{" + e.Place + "} has no value" }
@@ -159,6 +164,20 @@ func Steps(path string) bool {
 	return slices.ContainsFunc(strings.Split(path, "/"), func(part string) bool { return part == "." || part == ".." })
 }
 
+// Base is the address that a host, as [Definition.Hosts] has them, comes to: its
+// scheme and name, and the path of a url setting that has one, with no slash at its
+// end. given says that a person of the company gave all of it.
+//
+// FILLED AS A REQUEST'S ADDRESS IS, so an answer in a host is part of a name and
+// can't end one: "evil.example/x" would.
+func (t Template) Base(values Values) (address string, given bool, err error) {
+	if _, given = t.Only(); !given {
+		t = Template{parts: slices.Concat([]part{{words: "https://"}}, t.parts)}
+	}
+	address, err = t.Address(values)
+	return address, given, err
+}
+
 // base is an address a person gave, as what an address begins with.
 func base(s string) (string, error) {
 	u, err := url.Parse(s)
@@ -168,7 +187,7 @@ func base(s string) (string, error) {
 	case u.User != nil, u.RawQuery != "" || u.ForceQuery, u.Fragment != "":
 		return "", errors.New("is more than an address: it has a user, a query or a fragment")
 	}
-	return strings.TrimRight(u.Scheme+"://"+u.Host+u.EscapedPath(), "/"), nil
+	return strings.TrimRight(u.Scheme+"://"+strings.ToLower(u.Host)+u.EscapedPath(), "/"), nil
 }
 
 // hostIn is the host at the front of an address without its scheme.
@@ -201,8 +220,14 @@ func (d *Definition) Find(place string) (*Setting, *Keep) {
 	return nil, nil
 }
 
+// addressHost is what follows an address in a place for its host alone, with the port
+// where it has one (`{company.url.host}`): what a command line tool or a registry's file
+// calls the server it signs in to.
+const addressHost = "host"
+
 // valuePlace is a place without what may follow the value's own name: a part of
-// a credential, or what a choice's answer also stands for.
+// a credential, a key's public half, the host of an address, a part of a text, or what a
+// choice's answer also stands for.
 func valuePlace(place string) string {
 	of, name, _ := strings.Cut(place, ".")
 	name, _, _ = strings.Cut(name, ".")
@@ -220,11 +245,43 @@ func (d *Definition) Issued(place string) (i *Issued, all, part string) {
 	return kept.Issued, all, strings.TrimPrefix(place[len(all):], ".")
 }
 
+// UsesUp reports whether making check may use up a value that works once ([Issued.Next]):
+// where it goes out with a credential that is fetched with one. A program may sign as any
+// auth.
+func (d *Definition) UsesUp(check *Check) bool {
+	switch {
+	case check == nil:
+		return false
+	case !check.Asks():
+		return d.usesUp(&check.Request)
+	}
+	return slices.ContainsFunc(d.Auths, func(a Auth) bool { return d.usesUp(&Request{As: a.Name}) })
+}
+
+func (d *Definition) usesUp(r *Request) bool {
+	places := r.Places()
+	for i := range d.Auths {
+		if d.Auths[i].Name == r.As {
+			places = append(places, d.Auths[i].Places()...)
+		}
+	}
+	return slices.ContainsFunc(places, func(place string) bool {
+		i, all, _ := d.Issued(place)
+		of := d
+		if strings.HasPrefix(all, baseHalf.String()+".") {
+			of = d.Base
+		}
+		return i != nil && (i.Spends() || of.usesUp(&i.Request))
+	})
+}
+
 // party is the half a place begins with, nil for a place in neither.
 func (d *Definition) party(of string) *Party {
 	switch {
 	case of == companyHalf.String():
 		return &d.Company
+	case of == baseHalf.String() && d.Base != nil:
+		return &d.Base.Company
 	case of == agentHalf.String() && d.Agent != nil:
 		return &d.Agent.Party
 	}
@@ -234,18 +291,41 @@ func (d *Definition) party(of string) *Party {
 // Secret reports whether what a place names is a secret.
 func (d *Definition) Secret(place string) bool {
 	s, k := d.Find(place)
-	return s != nil && s.Kind == SettingSecret || k != nil && k.Secret
+	return s != nil && s.Kind == SettingSecret || k != nil && k.Secret && !k.Make.shows(place)
+}
+
+// shows reports a place that is a public half of what this form makes.
+func (m Make) shows(place string) bool {
+	return m.Pair() && slices.Contains(m.Publics(), strings.TrimPrefix(place[len(valuePlace(place)):], "."))
 }
 
 // Value is what stands in a place, worked out from what a person filled in and
 // what the engine keeps, which stored gives by its own name (`company.region`).
-// It gives a setting its default and its kind's own type, and a choice's
-// further value (`company.region.files`) what the answer stands for.
+// It gives a setting its default and its kind's own type, a choice's further value
+// (`company.region.files`) what the answer stands for, [addressHost] an address's, a named
+// group of a text's pattern that part of it, a public half of a made key that half, and an
+// agent's short name its handle's.
 //
 // A SETTING THAT IS NOT ASKED HAS NO VALUE, whatever is still stored for it: an
 // earlier answer's key would else go on signing requests.
 func (d *Definition) Value(place string, stored Values) (any, bool, error) {
-	if s, _ := d.Find(place); s == nil {
+	s, k := d.Find(place)
+	if k != nil && k.Make.shows(place) {
+		whole := valuePlace(place)
+		v, ok, err := stored(whole)
+		if text, _ := v.(string); ok && err == nil {
+			if v, err = k.Make.Public(text, place[len(whole)+1:]); err != nil {
+				err = fmt.Errorf("{%s}: %w", place, err)
+			}
+		}
+		return v, ok && err == nil, err
+	}
+	if place == agentHalf.String()+".short" {
+		handle, ok, err := stored(agentHalf.String() + ".handle")
+		text, _ := handle.(string)
+		return Short(text), ok && err == nil, err
+	}
+	if s == nil {
 		return stored(place)
 	}
 	of, name, _ := strings.Cut(place, ".")
@@ -282,6 +362,22 @@ func (p *Party) value(name string, stored Values) (any, bool, error) {
 		if s.None != "" && v == NoAgent {
 			return nil, false, nil
 		}
+	case SettingURL:
+		if isFurther {
+			text, _ := scalarText(v)
+			address, err := base(text)
+			if err != nil {
+				return nil, false, fmt.Errorf("%s %w", s.Label, err)
+			}
+			_, rest, _ := strings.Cut(address, "://")
+			return hostIn(rest), true, nil
+		}
+	case SettingText:
+		if isFurther {
+			text, _ := scalarText(v)
+			part, ok := s.Shape.part(text, further)
+			return part, ok, nil
+		}
 	case SettingChoice:
 		i := slices.IndexFunc(s.Options, func(o Option) bool { return o.Value == v })
 		if i < 0 {
@@ -317,6 +413,25 @@ func (p *Party) asked(s *Setting, stored Values) (bool, error) {
 		return false, err
 	}
 	answer, _ := scalarText(on)
+	return slices.Contains(s.Only.Is, answer), nil
+}
+
+// Served reports whether agents have the vendor's server s, by the answer that it rests on,
+// which values gives as [Definition.Value] has it.
+func (d *Definition) Served(s *Server, values Values) (bool, error) {
+	if s.Only == nil {
+		return true, nil
+	}
+	v, ok, err := values(s.Only.Setting)
+	if err != nil || !ok {
+		return false, err
+	}
+	answer, _ := scalarText(v)
+	if on, _ := d.Find(s.Only.Setting); on != nil && on.Kind == SettingURL {
+		if answer, err = base(answer); err != nil {
+			return false, err
+		}
+	}
 	return slices.Contains(s.Only.Is, answer), nil
 }
 

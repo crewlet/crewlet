@@ -12,8 +12,8 @@ A founder designs a company structure, defines its mission, and deploys AI agent
 
 - **Organizational hierarchy**: departments, teams and roles; seats are held by AI agents or [human teammates](humans-in-the-org.md)
 - **Communication**: channels, direct messages and external tools (Slack, the work-item tracker, the code host)
-- **Task management**: Worklet, the engine's own tracker, by default (items, threads, hand-offs, a board, an MCP surface), or an external PM tool it deliberately mirrors none of (Jira, GitHub/GitLab issues); see [The Tracker](task-engine.md)
-- **Code hosting**: agents read, review and track code via GitHub or GitLab MCP tools, and author code in their own checkout, as their executor's run in the [code sandbox](code-sandbox.md). A company can also host its repositories in Gitlet, the engine's own git host (`code.backend: gitlet`). Repositories are declared in configuration or made by a seat's tools, and kept as replicated rows with each push's bytes in the object store. Seats read them on the server and change them in their own names: a branch through an engine-built commit landed as a push, a repository or a change through one record on the code log and no push. A seat's coding box clones and pushes over git as one more git user, with its run's own credential, each push recorded under the run that made it; see [Gitlet](gitlet.md)
+- **Task management**: Worklet, the engine's own tracker, by default (items, threads, hand-offs, a board, an MCP surface), or an external PM tool it deliberately mirrors none of (Jira, GitHub issues); see [The Tracker](task-engine.md)
+- **Code hosting**: agents read, review and track code via their code host's MCP tools, and author code in their own checkout, as their executor's run in the [code sandbox](code-sandbox.md). A company can also host its repositories in Gitlet, the engine's own git host (`code.backend: gitlet`). Repositories are declared in configuration or made by a seat's tools, and kept as replicated rows with each push's bytes in the object store. Seats read them on the server and change them in their own names: a branch through an engine-built commit landed as a push, a repository or a change through one record on the code log and no push. A seat's coding box clones and pushes over git as one more git user, with its run's own credential, each push recorded under the run that made it; see [Gitlet](gitlet.md)
 - **Knowledge**: a shared knowledge base behind one seam, either Doclet, the engine's own pages, searched by keyword over a BM25 index this node holds, or a live Confluence search
 - **Decision-making**: structured DACI framework with clear authority
 
@@ -53,7 +53,7 @@ The hierarchy is informational and delegation-routing, with no special upward es
 
 ```mermaid
 flowchart TB
-    EXT["<b>External surfaces</b> (all optional)<br/>Slack · Jira · Confluence · GitHub · GitLab"]
+    EXT["<b>External surfaces</b> (all optional)<br/>Slack · Jira · Confluence · GitHub"]
     SUPPLY["<b>What a turn consumes</b><br/>a harness per model — Claude Code · Codex · OpenCode · …<br/>MCP servers · a code sandbox"]
 
     subgraph proc["<b>crewlet run</b> — one node by default; node.roles picks the groups"]
@@ -66,7 +66,7 @@ flowchart TB
 
     STREAM[("<b>Event stream</b><br/><i>embedded NATS JetStream by default</i><br/>crewlet.agent.SEAT-ID.inbox · .control<br/>crewlet.notifications.inbound · crewlet.events.*<br/>crewlet.config.* · dlq.*")]
     KV[("<b>Coordination KV</b><br/><i>on the stream's own broker</i><br/>seat · node · worker leases with a fencing epoch<br/>activation pointer · per-node status<br/>ledgers · counters · the company's secrets")]
-    DB[("<b>Store</b><br/><i>two local files, owned exclusively</i><br/>this node's: crewlet_events · scheduled_runs<br/>replicated: the tracker, the pages,<br/>the identity directory, the usage history, the artifacts,<br/>their datastores, Ask Crewlet's conversations, chat,<br/>the seats' executor sessions, Gitlet's repositories")]
+    DB[("<b>Store</b><br/><i>two local files, owned exclusively</i><br/>this node's: crewlet_events · scheduled_runs<br/>replicated: the tracker, the pages,<br/>the identity directory, the usage history, the artifacts,<br/>their datastores, Ask Crewlet's conversations, chat,<br/>the seats' executor sessions, Gitlet's repositories,<br/>the agents' emails")]
 
     EXT -->|"webhooks / websocket"| API
     API -->|"verify · claim once per fleet · publish"| STREAM
@@ -125,7 +125,7 @@ External dependencies sit behind small Go interfaces, each declared by its consu
 - `Model()` is the entry's configured model id, for log lines and config display.
 - A request carries nothing else: no temperature, output cap or effort, because a headless harness takes none per call (each reads its model's behaviour from its own configuration). A caller wanting a short answer says so in its prompt.
 - There is no streaming method: a caller setting `Request.OnDelta` asks the backend to stream; it calls `OnDelta` as text arrives and still returns the whole `Completion`. A harness whose answer is read from all it printed delivers it at the end.
-- An entry's `timeout_seconds` (600 by default) caps one stretch of the harness's own work, wall clock (launch, model answers and its retries, from its start or the end of the tool call it last waited on to its next call or exit), so the seat's tools are never on that clock. `max_concurrent` (4) caps how many of the entry's processes are alive at once on this host. Both bound phases on this host, not an executor run, whose rounds are capped only by its seat's or company's turn cap. A process holds its slot for its whole run; a model call made inside one of its tool calls on the same entry borrows that slot.
+- An entry's `timeout_seconds` (600 by default) caps one stretch of the harness's own work, wall clock (launch, model answers and its retries, from its start or the end of the tool call it last waited on to its next call or exit), so the seat's tools are never on that clock. `max_concurrent` (4) caps how many of the entry's processes are alive at once on this host, for [each kind of caller](llm-backends.md#configuration-reference). Both bound phases on this host, not an executor run, whose rounds are capped only by its seat's or company's turn cap. A process holds its slot for its whole run; a model call made inside one of its tool calls on the same entry borrows that slot.
 - `Completion.Model` is the model that served the call, and the per-model token breakdown is built from it, not from `Model()`, because a fallback chain shared by concurrent callers has no single answer for a no-argument method. `Completion.ProviderKey` is the `providers.llm` entry that answered, filled in by a chain from the serving member, since a backend is never told its key.
 
 A provider does not retry and classifies a failure only as a coarse `llm.ErrorKind` (`rate_limit`, `auth`, `timeout`, `server`, `profile_drift`, `oversize`, or fatal). The harness backend classifies from what the harness said:
@@ -161,9 +161,8 @@ cmd/crewlet/              # The one binary: run, validate, schema, migrate,
                           #   budgets, backup, retention, worklet, objects,
                           #   gitlet, fleet, feeds, seats, artifacts, chatlet,
                           #   secrets, config, iam, llm, search, assistant,
-                          #   and the five integration CLIs —
-                          #   gitlab, github, jira, slack,
-                          #   confluence
+                          #   and the four integration CLIs —
+                          #   github, jira, slack, confluence
 internal/
 ├── engine/               # The wiring: which concrete thing satisfies which seam
 ├── config/               # The two config tiers → typed structs → JSON Schema
@@ -271,9 +270,9 @@ internal/
 ├── tools/                # The registry, and the per-phase tool surfaces
 ├── notify/               # The backend-neutral notification spine
 ├── slack/ jira/          # The third-party apps: client, parser,
-│   confluence/ gitlab/   #   transport, prompt, provisioning reconcile — each
-│   github/ atlassian/    #   contributing only what is genuinely its own,
-│   scaleway/ aws/        #   which is why Jira has no transport
+│   confluence/ github/   #   transport, prompt, provisioning reconcile — each
+│   atlassian/            #   contributing only what is genuinely its own,
+│   aws/ ssh/             #   which is why Jira has no transport
 ├── integration/          # The app-neutral reconcile spine: the finding
 │                         #   vocabulary every pass reports in, the cadence
 │                         #   derived from who has to act, the fleet singleton

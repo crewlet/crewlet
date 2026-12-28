@@ -284,6 +284,9 @@ func (w Writer) Write(ctx context.Context, reqs []Requirement, in Submission) (R
 	if len(patch) == 0 && len(secretsToWrite) == 0 {
 		return Result{}, fmt.Errorf("setup: the submission carried no values")
 	}
+	if len(patch) > 0 {
+		stateBlock(patch, in.Kind)
+	}
 
 	// THE PATCH IS ENCODED BEFORE ANY VALUE IS SEALED, beside every other
 	// refusal that needs nothing written, so no return after the first seal
@@ -607,10 +610,25 @@ func typed(r Requirement, value string) any {
 	}
 }
 
+// stateBlock has a patch name the app's own block. An app is connected by its
+// block, and its form may write to another alone (Slack's asks when an agent
+// shows that it is working, which is the chat's). In a merge patch the empty
+// object makes a missing block and changes nothing of one that is there.
+func stateBlock(patch map[string]any, kind integration.Kind) {
+	apps, _ := patch["integrations"].(map[string]any)
+	if apps == nil {
+		apps = map[string]any{}
+		patch["integrations"] = apps
+	}
+	if _, stated := apps[string(kind)]; !stated {
+		apps[string(kind)] = map[string]any{}
+	}
+}
+
 // setPath writes a value into a nested map from a dotted config path.
 //
-// Merge-patch shaped: `integrations.gitlab.url` becomes
-// {"integrations":{"gitlab":{"url":"..."}}}, so two fields of one
+// Merge-patch shaped: `integrations.github.url` becomes
+// {"integrations":{"github":{"url":"..."}}}, so two fields of one
 // third-party app merge into one object rather than the second replacing the
 // first.
 //

@@ -71,11 +71,9 @@ const { pendingFill, proposalMoved, stopFill, stopRing } = await import("./planF
 const { clearSpotlight } = await import("../spotlight.ts");
 const { SpotlitFields } = await import("~/components/Spotlit.tsx");
 const { SCREEN_SCROLL_ID } = await import("~/lib/scroller.ts");
-const { fileReleased, fileSaved, reloadHandoffForTest, resetHandoffForTest, waitingFile } =
+const { fileReleased, fileSaved, heldFile, resetHandoffForTest, waitingFile } =
   await import("~/lib/desktop/handoff.ts");
 const { installDesktop, removeDesktop, routeFile } = await import("~/test/desktopApp.ts");
-const { appStoreConnectIdentityAnswer } =
-  await import("~/routes/settings/integrations/access/fixtures.ts");
 const { bindTurn, holdScope } = await import("~/lib/desktop/scopes.ts");
 const { noteWaiting, resetWaitingForTest } = await import("~/lib/desktop/waiting.ts");
 const { notePageRead, resetPagesForTest } = await import("~/lib/desktop/pages.ts");
@@ -84,7 +82,6 @@ const { reloadLeaseForTest, resetLeaseForTest } = await import("./planLease.ts")
 const { RestError: LeaseError } = await import("~/protocol/rest.ts");
 const { AssistantControlContext } = await import("../control.ts");
 const { LayerHost } = await import("@crewlethq/ui");
-const { StepUpHost } = await import("~/app/StepUp.tsx");
 
 afterEach(() => {
   cleanup();
@@ -1063,10 +1060,13 @@ test("a done step whose run waits on a change still draws the run and what it ne
   expect(within(step).getByText("Approve “Cap the agent” below.")).toBeTruthy();
 });
 
-// A STOPPED PLAN LETS GO OF ITS FILES at once, never at the hold limit.
-// Mutation: keep a stopped plan's file, and it still waits.
-test("a stopped plan lets go of a file held for its step", async () => {
-  const stopped = { ...plan, stopped: true };
+// A STOPPED PLAN, OR ONE THE PERSON WALKS THROUGH, LETS GO OF ITS FILES at once,
+// never at the hold limit. Mutation: keep either's file, and it still waits.
+test.each([
+  ["a stopped plan", { stopped: true }],
+  ["a plan walked through", { mode: "guide" as const }],
+])("%s lets go of a file held for its step", async (_, over) => {
+  const stopped = { ...plan, ...over };
   call.mockResolvedValue(stopped);
   routeFile(
     {
@@ -2368,6 +2368,33 @@ test("Change reopens the two ways, and the way already recorded sends nothing", 
   }
 });
 
+// AN INTEGRATION'S OWN SENTENCES ARE ALL ON THE CARD, each on its own, whoever does the
+// step, and where one page is not enough Crewlet's own is beside it. Mutation: draw the
+// first sentence alone, or drop the button where the vendor's page is linked, and this
+// fails.
+test.each(["guide", "auto"] as const)(
+  "a step shows every sentence of an integration's file, plan on %s",
+  async (mode) => {
+    const says = ["Open **Keys**.", "Press Generate.", "Download the file."];
+    const moduled: AssistantPlanCard = {
+      ...plan,
+      mode,
+      steps: plan.steps.map((s) => (s.id === "reader" ? { ...s, says, open: plan.open } : s)),
+    };
+    call.mockResolvedValue(moduled);
+    draw(moduled);
+    const step = stepItem("Invite the company reader");
+    await waitFor(() =>
+      expect(
+        within(step)
+          .getAllByRole("listitem")
+          .map((li) => li.textContent),
+      ).toEqual(says),
+    );
+    expect(within(step).getByRole("button", { name: `Open ${plan.open!.label}` })).toBeTruthy();
+  },
+);
+
 // NO HELD-FILE NOTICE: the app saves a copy to Downloads as a file arrives and
 // says so itself, so a step whose file the app holds, or let go to Downloads,
 // says nothing of where it is and offers no copy. Mutation: draw the old
@@ -2423,7 +2450,7 @@ test("a step whose downloaded file the app holds says nothing of where it is", a
   }
 });
 
-/** A goal plan whose browser step downloaded Growth's key for its identity step, current now. */
+/** A goal plan whose browser step downloaded Growth's key for its own form's step, current now. */
 function keyPlanOf(mode: "auto" | "guide" | undefined): AssistantPlanCard {
   return {
     ...plan,
@@ -2434,21 +2461,17 @@ function keyPlanOf(mode: "auto" | "guide" | undefined): AssistantPlanCard {
       {
         reopenable: true,
         id: "make-key",
-        title: "Make a new team key at Apple",
-        where: "App Store Connect",
+        title: "Make a new team key at Acme",
+        where: "Acme Storefront",
         kind: "outside",
         state: "done",
-        outside: { ...plan.steps[2]!.outside!, integration: "app_store_connect" },
+        outside: { ...plan.steps[2]!.outside!, integration: "storefront" },
         browser: {
-          sites: ["appstoreconnect.apple.com"],
+          sites: ["console.storefront.example"],
           url: users,
           upload: "hand-in",
-          identity: {
-            seat: "growth",
-            agent: "Growth",
-            lane: "app_store_connect",
-            lane_name: "App Store Connect",
-          },
+          field: "private_key",
+          seat: "growth",
         },
       },
       {
@@ -2460,522 +2483,110 @@ function keyPlanOf(mode: "auto" | "guide" | undefined): AssistantPlanCard {
         state: "next",
         watch: "read",
         open: {
-          label: "the agent's App Store Connect identity",
-          screen: "integration-agent-action",
-          href: "#/company/integrations/app_store_connect?tab=agents&seat=growth&do=identity",
+          label: "Growth's Acme Storefront setup",
+          screen: "integration-agent-form",
+          href: "#/company/integrations/storefront?tab=agents&seat=growth&edit=agent",
         },
       },
     ],
   };
 }
 
-/** The engine for a key save: the access tab, a step-up asked `refusals` times, and the save. */
-function keyEngine(refusals: number) {
-  const posted: string[] = [];
-  let refused = 0;
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const path = new URL(String(input), "http://engine.test").pathname;
-      const method = (init?.method ?? "GET").toUpperCase();
-      if (method === "GET" && path === "/setup/integrations/app_store_connect/access") {
-        return engineJson(appStoreConnectIdentityAnswer("none"), 200);
-      }
-      if (method === "POST" && path === "/auth/step-up") {
-        posted.push("step-up");
-        return engineJson({ login: "ana" }, 200);
-      }
-      if (method === "POST" && path.endsWith("/access/seats/growth/app_store_connect/identity")) {
-        posted.push(String(init?.body));
-        if (refused < refusals) {
-          refused++;
-          return engineJson(
-            { error: "step_up_required", message: "Confirm it’s you.", window: "step_up" },
-            403,
-          );
-        }
-        return engineJson(
-          {
-            verdict: { outcome: "works", summary: "Apple accepts Growth's own key." },
-            access: appStoreConnectIdentityAnswer("ready"),
-          },
-          200,
-        );
-      }
-      return engineJson({}, 200);
-    }),
-  );
-  return { saves: () => posted.filter((p) => p !== "step-up"), posted };
-}
-
-/** The plan card beside the application's own step-up dialog. */
-function drawWithStepUp(card: AssistantPlanCard, using: typeof on) {
-  const own = event(card);
-  return render(
-    <Router>
-      <Announcer label="Announcements" />
-      <LayerHost>
-        <StepUpHost />
-        <CardBlock
-          event={own}
-          local={undefined}
-          on={using}
-          opened={false}
-          plans={threadPlansOf([own], [])}
-        />
-      </LayerHost>
-    </Router>,
-  );
-}
-
-const REQUESTED = "Requested by Ask Crewlet to save the App Store Connect key for Growth";
-
-// THE PLAN SAVES THE KEY ITSELF ON THE PERSON'S CHOICE (ADR-0186): the key the
-// browser step downloaded is saved to the agent and lane the step names,
-// through the identity sheet's own save, with no button to press; the step-up
-// is the application's own dialog over everything, naming who asked, and the
-// save goes through once confirmed, the app told the file was taken. Mutation:
-// draw a Save the key button, ask the step-up in the step, or drop who asked,
-// and this fails.
-test("the plan saves the key itself once chosen, confirmed in the application's dialog naming who asked", async () => {
-  let now = keyPlanOf(undefined);
-  call.mockImplementation(async (route: string, body: { mode?: "auto" | "guide" }) => {
-    if (route === "POST /assistant/cards/{id}/plan/mode") now = keyPlanOf(body.mode);
-    return now;
-  });
-  const app = installDesktop(["browser.begin", "file.taken", "file.get"]);
+/** Growth's key, as the desktop app hands it over for its own form's step. */
+const holdKey = () =>
   routeFile(
     {
-      kind: "app_store_connect",
-      field: "identity:growth:app_store_connect",
+      kind: "storefront",
+      field: "agent:growth:private_key",
+      name: "AuthKey_TESTKEY001.p8",
       plan: plan.plan_id,
       step: "hand-in",
     },
     "-----BEGIN PRIVATE KEY-----",
   );
-  const engine = keyEngine(1);
-  try {
-    drawWithStepUp(now, { ...handlers(), askInBrowser: vi.fn() } as typeof on);
-    await pressWay(AUTO_WAY);
-    const dialog = await screen.findByRole("dialog", { name: "Confirm it’s you" });
-    expect(within(dialog).getByText(REQUESTED)).toBeTruthy();
-    expect(screen.queryByRole("form", { name: "Confirm it’s you" })).toBeNull();
-    expect(screen.queryByRole("button", { name: /Save the key/ })).toBeNull();
-    fireEvent.change(within(dialog).getByLabelText("Password"), { target: { value: "s3cret" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Confirm" }));
-    await waitFor(() => expect(app.invoke).toHaveBeenCalledWith("file.taken", { fileId: "f-1" }));
-    expect(engine.posted[1]).toBe("step-up");
-    expect(engine.saves()).toHaveLength(2);
-    expect(engine.saves()[0]).toBe(engine.saves()[1]);
-    expect(JSON.parse(engine.saves()[0]!)).toMatchObject({
-      way: "handed_in",
-      file_name: "AuthKey_TESTKEY001.p8",
-      id: "TESTKEY001",
-    });
-  } finally {
-    removeDesktop();
-    vi.unstubAllGlobals();
-  }
-});
 
-// A CANCELLED CONFIRMATION LEAVES THE STEP WAITING WITH ONE WAY TO RETRY: the
-// key is not saved, the step says why, nothing tries again by itself, and Try
-// again saves it. Mutation: retry on its own, or offer no retry, and this fails.
-test("a cancelled confirmation leaves the key step waiting with Try again", async () => {
-  let now = keyPlanOf(undefined);
-  call.mockImplementation(async (route: string, body: { mode?: "auto" | "guide" }) => {
-    if (route === "POST /assistant/cards/{id}/plan/mode") now = keyPlanOf(body.mode);
-    return now;
-  });
-  const app = installDesktop(["browser.begin", "file.taken", "file.get"]);
-  routeFile(
-    {
-      kind: "app_store_connect",
-      field: "identity:growth:app_store_connect",
-      plan: plan.plan_id,
-      step: "hand-in",
-    },
-    "-----BEGIN PRIVATE KEY-----",
-  );
-  const engine = keyEngine(2);
-  try {
-    drawWithStepUp(now, { ...handlers(), askInBrowser: vi.fn() } as typeof on);
-    await pressWay(AUTO_WAY);
-    const dialog = await screen.findByRole("dialog", { name: "Confirm it’s you" });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
-    const step = stepItem("Hand the key to Crewlet");
-    expect(
-      await within(step).findByText("You did not confirm it’s you, so the key was not saved."),
-    ).toBeTruthy();
-    await act(async () => {});
-    expect(engine.saves()).toHaveLength(1);
-    expect(screen.queryByRole("dialog")).toBeNull();
-    // ONE QUIET WAY OUT after a refusal, never a second primary button.
-    expect(within(step).getAllByRole("button")).toHaveLength(1);
-    expect(within(step).getByRole("button", { name: "Try again" }).className).toMatch(
-      /crewlet-btn--secondary/,
-    );
-    fireEvent.click(within(step).getByRole("button", { name: "Try again" }));
-    const again = await screen.findByRole("dialog", { name: "Confirm it’s you" });
-    fireEvent.change(within(again).getByLabelText("Password"), { target: { value: "s3cret" } });
-    fireEvent.click(within(again).getByRole("button", { name: "Confirm" }));
-    await waitFor(() => expect(app.invoke).toHaveBeenCalledWith("file.taken", { fileId: "f-1" }));
-    expect(engine.saves()).toHaveLength(3);
-  } finally {
-    removeDesktop();
-    vi.unstubAllGlobals();
-  }
-});
+const READY =
+  "The file the browser step downloaded is ready on the form: check it and save it there.";
+const CHOOSE =
+  "Choose the file on the form and save it there. One the browser step downloaded is in your Downloads.";
 
-// A STEP-UP IS ONLY EVER THE ENGINE'S TO ASK ([RestError.unanswered]): a
-// gateway's 403 naming the code asks for no confirmation, so the key step
-// says who answered, never that the person declined one. Mutation: read the
-// code whoever wrote it, and the step says the person did not confirm.
-test("a gateway's step-up code asks nothing, and the key step says who answered", async () => {
-  let now = keyPlanOf(undefined);
-  call.mockImplementation(async (route: string, body: { mode?: "auto" | "guide" }) => {
-    if (route === "POST /assistant/cards/{id}/plan/mode") now = keyPlanOf(body.mode);
-    return now;
-  });
+// THE PERSON SAVES A DOWNLOADED FILE, ON THE FORM THAT TAKES IT (ADR-0186): on
+// a running plan the step says where the file is and offers the form alone,
+// which its button hands the file to; one the app let go to Downloads is
+// theirs to choose there, the form still offered. Mutation: watch the step
+// with no way to its form once the app holds no file, and this fails.
+test("a running plan's step whose form takes a downloaded file always offers that form", async () => {
+  const now = { ...keyPlanOf("auto"), proceeded: 1 };
+  call.mockResolvedValue(now);
   installDesktop(["browser.begin", "file.taken", "file.get"]);
-  routeFile(
-    {
-      kind: "app_store_connect",
-      field: "identity:growth:app_store_connect",
-      plan: plan.plan_id,
-      step: "hand-in",
-    },
-    "-----BEGIN PRIVATE KEY-----",
-  );
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const path = new URL(String(input), "http://engine.test").pathname;
-      const method = (init?.method ?? "GET").toUpperCase();
-      if (method === "POST" && path.endsWith("/identity")) {
-        // A GATEWAY'S, without the engine's mark.
-        return new Response(
-          JSON.stringify({ error: "step_up_required", message: "Confirm it’s you." }),
-          { status: 403, headers: { "Content-Type": "application/json" } },
-        );
-      }
-      return engineJson(path.endsWith("/access") ? appStoreConnectIdentityAnswer("none") : {}, 200);
-    }),
-  );
+  holdKey();
   try {
-    drawWithStepUp(now, { ...handlers(), askInBrowser: vi.fn() } as typeof on);
-    await pressWay(AUTO_WAY);
-    const step = stepItem("Hand the key to Crewlet");
-    expect(
-      await within(step).findByText("Something in front of the engine answered 403."),
-    ).toBeTruthy();
-    expect(within(step).queryByText(/You did not confirm/)).toBeNull();
-    expect(screen.queryByRole("dialog")).toBeNull();
-  } finally {
-    removeDesktop();
-    vi.unstubAllGlobals();
-  }
-});
-
-/** The person's own buttons on a key step: its identity's Open and their word that it is done. */
-function manualButtons(step: HTMLElement): HTMLElement[] {
-  return [
-    ...within(step).queryAllByRole("button", { name: /Open the agent's App Store Connect/ }),
-    ...within(step).queryAllByRole("button", { name: /I've done it/ }),
-  ];
-}
-
-// A KEY STEP THE PLAN WORKS IS THE RUNNER'S FROM THE CHOICE TO ITS DONE: while
-// the key is saved, and once it is saved until the plan reads the step done,
-// the step says what the runner does and offers none of the person's own
-// buttons. Mutation: let the step fall back to the person's once its key is
-// handed over, and Open and I've done it show while the plan is read again.
-test("a key step the plan saves shows its own line and none of the person's buttons until the plan reads it done", async () => {
-  let now = keyPlanOf(undefined);
-  let chosen = false;
-  const reads: (() => void)[] = [];
-  call.mockImplementation(async (route: string, body: { mode?: "auto" | "guide" }) => {
-    if (route === "POST /assistant/cards/{id}/plan/mode") {
-      chosen = true;
-      now = keyPlanOf(body.mode);
-      return now;
-    }
-    // THE PLAN IS READ AGAIN ONLY WHEN THE SUITE SAYS, after the choice.
-    if (chosen && route === "GET /assistant/cards/{id}/plan") {
-      return new Promise<AssistantPlanCard>((resolve) => reads.push(() => resolve(now)));
-    }
-    return now;
-  });
-  const app = installDesktop(["browser.begin", "file.taken", "file.get"]);
-  routeFile(
-    {
-      kind: "app_store_connect",
-      field: "identity:growth:app_store_connect",
-      plan: plan.plan_id,
-      step: "hand-in",
-    },
-    "-----BEGIN PRIVATE KEY-----",
-  );
-  const engine = keyEngine(0);
-  try {
-    drawWithStepUp(now, { ...handlers(), askInBrowser: vi.fn() } as typeof on);
-    await pressWay(AUTO_WAY);
-    expect(
-      await within(stepItem("Hand the key to Crewlet")).findByText("Saving the key to Growth…"),
-    ).toBeTruthy();
-    expect(manualButtons(stepItem("Hand the key to Crewlet"))).toEqual([]);
-    await waitFor(() => expect(app.invoke).toHaveBeenCalledWith("file.taken", { fileId: "f-1" }));
-    expect(engine.saves()).toHaveLength(1);
-    // SAVED, AND THE PLAN NOT READ AGAIN YET: still the runner's line.
-    await act(async () => {});
-    const step = stepItem("Hand the key to Crewlet");
-    expect(within(step).getByText("Saving the key to Growth…")).toBeTruthy();
-    expect(manualButtons(step)).toEqual([]);
-    // THE PLAN READS IT DONE.
-    now = {
-      ...keyPlanOf("auto"),
-      steps: keyPlanOf("auto").steps.map((s) => ({ ...s, state: "done" as const })),
-    };
-    await act(async () => {
-      for (const read of reads.splice(0)) read();
-    });
-    expect(await screen.findByText("Every step is done")).toBeTruthy();
-  } finally {
-    removeDesktop();
-    vi.unstubAllGlobals();
-  }
-});
-
-// THE PLAN DECIDES A KEY STEP IS THE PERSON'S ONLY ONCE IT KNOWS: while the
-// app has not said what it holds the step says the runner looks for the key;
-// once it said it holds none, the step says why in one line with one quiet
-// way out, its identity's Open, and never the person's I've done it. Walk me
-// through it keeps the person's buttons. Mutation: decide before the app's
-// list answered, or draw the person's two buttons on a running plan, and this
-// fails.
-test("a key step with no key held waits for the app's list, then says why with one quiet way out", async () => {
-  const { readHeld } = await import("~/lib/desktop/handoff.ts");
-  let now = keyPlanOf("auto");
-  call.mockImplementation(async (route: string, body: { mode?: "auto" | "guide" }) => {
-    if (route === "POST /assistant/cards/{id}/plan/mode") now = keyPlanOf(body.mode);
-    return now;
-  });
-  let listed: (files: { files: never[] }) => void = () => {};
-  installDesktop(["browser.begin", "file.taken", "file.get", "file.list"], (m) =>
-    m === "file.list"
-      ? new Promise((resolve) => {
-          listed = resolve;
-        })
-      : {},
-  );
-  const ui = await import("@crewlethq/ui");
-  const said: string[] = [];
-  vi.spyOn(ui, "announce").mockImplementation((text: string) => void said.push(text));
-  try {
-    // THE FRAME ASKS THE APP WHAT IT HOLDS as it starts.
-    const asked = readHeld();
-    drawWithStepUp(now, { ...handlers(), askInBrowser: vi.fn() } as typeof on);
-    const step = await waitFor(() => stepItem("Hand the key to Crewlet"));
-    expect(await within(step).findByText("Looking for the key in the Crewlet app…")).toBeTruthy();
-    expect(manualButtons(step)).toEqual([]);
-    expect(said.filter((s) => s === "Looking for the key in the Crewlet app…")).toHaveLength(1);
-    await act(async () => {
-      listed({ files: [] });
-      await asked;
-    });
-    const missing = stepItem("Hand the key to Crewlet");
-    expect(
-      await within(missing).findByText(
-        "The Crewlet app holds no key from the browser step, so add the key on the agent's identity.",
-      ),
-    ).toBeTruthy();
-    const buttons = within(missing).getAllByRole("button");
-    expect(buttons).toHaveLength(1);
-    expect(buttons[0]!.textContent).toBe("Open the agent's App Store Connect identity");
-    expect(buttons[0]!.className).toMatch(/ghost/);
-    // WALK ME THROUGH IT KEEPS THE PERSON'S BUTTONS.
-    await switchTo(GUIDE_WAY);
-    const guided = stepItem("Hand the key to Crewlet");
-    expect(await within(guided).findByRole("button", { name: "Check now" })).toBeTruthy();
-    expect(
-      within(guided).getByRole("button", { name: /Open the agent's App Store Connect/ }),
-    ).toBeTruthy();
-  } finally {
-    vi.restoreAllMocks();
-    removeDesktop();
-  }
-});
-
-// THE MODEL NEVER SAVES A KEY: only the person's own press in this page view
-// arms the plan, so a card drawn on a plan already running (a reload) saves
-// nothing and offers Continue; and once the key is saved and its step done,
-// a turn that makes the step current again with a new key held waits for
-// that press too. Mutation: arm the runner on a plan read, or run a step this
-// view saw done again, and a key is saved with no press of the person's.
-test("a key step waits for Continue on a plan drawn running, and again when a turn reopens it", async () => {
-  let now = keyPlanOf("auto");
-  call.mockImplementation(async () => now);
-  const app = installDesktop(["browser.begin", "file.taken", "file.get"]);
-  routeFile(
-    {
-      kind: "app_store_connect",
-      field: "identity:growth:app_store_connect",
-      plan: plan.plan_id,
-      step: "hand-in",
-    },
-    "-----BEGIN PRIVATE KEY-----",
-  );
-  const engine = keyEngine(0);
-  try {
-    drawWithStepUp(now, { ...handlers(), askInBrowser: vi.fn() } as typeof on);
-    const step = await waitFor(() => stepItem("Hand the key to Crewlet"));
-    const resume = await within(step).findByRole("button", { name: "Continue" });
-    expect(resume.className).toMatch(/crewlet-btn--primary/);
-    await act(async () => {});
-    expect(engine.saves()).toHaveLength(0);
-    fireEvent.click(resume);
-    await waitFor(() => expect(app.invoke).toHaveBeenCalledWith("file.taken", { fileId: "f-1" }));
-    expect(engine.saves()).toHaveLength(1);
-
-    // THE KEY IS SAVED and its step done.
-    const k = keyPlanOf("auto");
-    now = {
-      ...k,
-      steps: [k.steps[0]!, { ...k.steps[1]!, state: "done" as const }],
-    };
-    await act(async () => {
-      for (const told of turnDone) told();
-    });
-    // SEEN DONE IN THIS VIEW, as drawn once the phase before it was on
-    // screen long enough to read: told again before that, the turn's answer
-    // took the done one's place, and the view never saw the step done.
-    await waitFor(() => expect(stateOfStep("Hand the key to Crewlet")).toBe("done"));
-    // A TURN MAKES THE STEP CURRENT AGAIN, with a new key held: nothing saves it.
-    routeFile(
-      {
-        fileId: "f-2",
-        kind: "app_store_connect",
-        field: "identity:growth:app_store_connect",
-        plan: plan.plan_id,
-        step: "hand-in",
-      },
-      "-----BEGIN PRIVATE KEY-----",
+    draw(now, { using: { ...handlers(), askInBrowser: vi.fn() } as typeof on });
+    const step = () => stepItem("Hand the key to Crewlet");
+    const buttons = () =>
+      within(step())
+        .getAllByRole("button")
+        .map((b) => b.textContent);
+    expect(await within(step()).findByText(READY)).toBeTruthy();
+    expect(buttons()).toEqual(["Open Growth's Acme Storefront setup"]);
+    expect(heldFile("storefront", "agent:growth:private_key")).toBeNull();
+    fireEvent.click(within(step()).getByRole("button", { name: /^Open Growth's/ }));
+    expect(heldFile("storefront", "agent:growth:private_key")).not.toBeNull();
+    act(() =>
+      fileReleased({
+        fileId: "f-1",
+        name: "AuthKey_TESTKEY001.p8",
+        reason: "downloads",
+        savedAs: "AuthKey_TESTKEY001.p8",
+      }),
     );
-    now = keyPlanOf("auto");
-    await act(async () => {
-      for (const told of turnDone) told();
-    });
-    expect(
-      await within(stepItem("Hand the key to Crewlet")).findByRole("button", { name: "Continue" }),
-    ).toBeTruthy();
-    await act(async () => {});
-    expect(engine.saves()).toHaveLength(1);
+    expect(await within(step()).findByText(CHOOSE)).toBeTruthy();
+    expect(buttons()).toEqual(["Open Growth's Acme Storefront setup"]);
   } finally {
     removeDesktop();
-    vi.unstubAllGlobals();
   }
 });
 
-// A PRESS BEFORE WALK ME THROUGH IT SAVES NO LATER KEY: the person chose Let
-// Ask Crewlet do it here, then Walk me through it, and the plan was chosen to
-// run again elsewhere (the chat); the key step that comes current then waits
-// for their Continue here. Mutation: keep this view's press once it sees the
-// plan walked through, and the key is saved with no press since.
-test("a press made before Walk me through it saves no key once the plan runs again from elsewhere", async () => {
-  const browsing = (mode?: "auto" | "guide"): AssistantPlanCard => {
-    const k = keyPlanOf(mode);
-    return {
-      ...k,
-      steps: [
-        { ...k.steps[0]!, state: "next" as const },
-        { ...k.steps[1]!, state: "waiting" as const },
-      ],
-    };
-  };
-  let now = browsing(undefined);
-  call.mockImplementation(async (route: string, body: { mode?: "auto" | "guide" }) => {
-    if (route === "POST /assistant/cards/{id}/plan/mode") now = browsing(body.mode);
-    return now;
-  });
-  const app = installDesktop(["browser.begin", "file.taken", "file.get"]);
-  const engine = keyEngine(0);
+// A KEY IN PLACE OF ANOTHER IS DONE BY THE PERSON'S WORD: nothing Crewlet reads
+// tells the two apart, so the step no read watches offers it beside the form.
+// Mutation: offer the form alone, and the plan never goes on.
+test("a form's step that nothing reads done takes the person's word beside the form", async () => {
+  const p = { ...keyPlanOf("auto"), proceeded: 1 };
+  const now = { ...p, steps: [p.steps[0]!, { ...p.steps[1]!, watch: undefined }] };
+  call.mockResolvedValue(now);
+  installDesktop(["browser.begin", "file.taken", "file.get"]);
   try {
-    drawWithStepUp(now, { ...handlers(), askInBrowser: vi.fn() } as typeof on);
-    await pressWay(AUTO_WAY);
-    await switchTo(GUIDE_WAY);
+    draw(now, { using: { ...handlers(), askInBrowser: vi.fn() } as typeof on });
+    const step = stepItem("Hand the key to Crewlet");
+    expect(await within(step).findByText(CHOOSE)).toBeTruthy();
+    fireEvent.click(within(step).getByRole("button", { name: "I've done it" }));
     await waitFor(() =>
       expect(call).toHaveBeenCalledWith(
-        "POST /assistant/cards/{id}/plan/mode",
-        expect.objectContaining({ mode: "guide" }),
+        "POST /assistant/cards/{id}/plan/check",
+        expect.objectContaining({ step: "hand-in" }),
         expect.anything(),
       ),
     );
-    // CHOSEN AGAIN ELSEWHERE, the browser step done and its key held.
-    routeFile(
-      {
-        kind: "app_store_connect",
-        field: "identity:growth:app_store_connect",
-        plan: plan.plan_id,
-        step: "hand-in",
-      },
-      "-----BEGIN PRIVATE KEY-----",
-    );
-    now = { ...keyPlanOf("auto"), proceeded: plan.revision };
-    await act(async () => {
-      for (const told of turnDone) told();
-    });
-    const resume = await within(stepItem("Hand the key to Crewlet")).findByRole("button", {
-      name: "Continue",
-    });
-    await act(async () => {});
-    expect(engine.saves()).toHaveLength(0);
-    fireEvent.click(resume);
-    await waitFor(() => expect(app.invoke).toHaveBeenCalledWith("file.taken", { fileId: "f-1" }));
-    expect(engine.saves()).toHaveLength(1);
   } finally {
     removeDesktop();
-    vi.unstubAllGlobals();
   }
 });
 
-/** What the model could read: every request to the assistant's routes and every question asked. */
-function modelSide(using: Record<string, unknown>): string {
-  const asked = Object.values(using)
-    .filter((f): f is ReturnType<typeof vi.fn> => vi.isMockFunction(f))
-    .flatMap((f) => f.mock.calls);
-  return JSON.stringify([call.mock.calls, asked]);
-}
-
-// A REVISION AFTER THE CHOICE HOLDS THE KEY STEP IT CHANGED: the person chose
-// the plan as it stood, so a key step that a revision written after outside
-// text changed later says why it waits, saves nothing until their Continue,
-// which tells the engine first, and the key reaches no request of the
-// model's. Mutation: let the choice cover a later revision's change, and the
-// key is saved with no press.
-test("a key step a revision written after outside text changed after the choice waits for Continue", async () => {
+// A REVISION AFTER THE CHOICE HOLDS THE STEP IT CHANGED: the person chose the
+// plan as it stood, so a step that a revision written after outside text
+// changed later says why it waits, and starts nothing until their Continue,
+// which tells the engine first. Mutation: let the choice cover a later
+// revision's change, and the app is asked with no press.
+test("a step a revision written after outside text changed after the choice waits for Continue", async () => {
   const card = (rev: 1 | 2, mode?: "auto" | "guide", held = true): AssistantPlanCard => {
-    const p = { ...keyPlanOf(mode), taint: "web_page" as const };
-    if (rev === 1) {
-      return {
-        ...p,
-        steps: [
-          { ...p.steps[0]!, state: "next" as const },
-          { ...p.steps[1]!, state: "waiting" as const },
-        ],
-      };
-    }
+    const p = taintedAfterBrowser("browser", rev === 1 ? 0 : 1, mode);
+    if (rev === 1) return p;
     return {
       ...p,
       revision: 2,
       proceeded: 1,
-      revised: { edited: ["hand-in"], reason: "the key goes to a new sheet" },
-      steps: [
-        {
-          ...p.steps[0]!,
-          run: { turn_id: "t", outcome: "done" as const, said: "Made.", at: "", attempt: 1 },
-        },
-        { ...p.steps[1]!, title: "Hand the new key to Crewlet", awaits_press: held },
-      ],
+      revised: { edited: ["invite"], reason: "the reader is another person" },
+      steps: [p.steps[0]!, { ...p.steps[1]!, title: "Invite the new reader", awaits_press: held }],
     };
   };
   let now = card(1);
@@ -2988,49 +2599,32 @@ test("a key step a revision written after outside text changed after the choice 
     }
     return now;
   });
-  const app = installDesktop(["browser.begin", "file.taken", "file.get"], (m) =>
-    m === "browser.begin" ? { scopeId: SCOPE } : { taken: true },
-  );
-  const engine = keyEngine(0);
-  const using = { ...handlers(), askInBrowser: vi.fn(), askForPlan: vi.fn() };
+  const app = installDesktop(["browser.begin"], () => ({ scopeId: SCOPE }));
+  const begun = () => app.invoke.mock.calls.filter(([m]) => m === "browser.begin").length;
+  const askInBrowser = vi.fn();
   try {
-    drawWithStepUp(now, using as typeof on);
+    draw(now, { using: { ...handlers(), askInBrowser } as typeof on });
     await pressWay(AUTO_WAY);
-    await waitFor(() => expect(using.askInBrowser).toHaveBeenCalledOnce());
-    routeFile(
-      {
-        kind: "app_store_connect",
-        field: "identity:growth:app_store_connect",
-        plan: plan.plan_id,
-        step: "hand-in",
-      },
-      "-----BEGIN PRIVATE KEY-----",
-    );
+    await waitFor(() => expect(askInBrowser).toHaveBeenCalledOnce());
     now = card(2, "auto");
     await act(async () => {
       for (const told of turnDone) told();
     });
     // THE REVISION IS DRAWN ONCE THE PHASE BEFORE IT WAS READ.
-    const step = await waitFor(() => stepItem("Hand the new key to Crewlet"));
+    const step = await waitFor(() => stepItem("Invite the new reader"));
     // WHY IT WAITS, in the revision's own reason.
     expect(
       await within(step).findByText(
-        "Ask Crewlet changed this step after the key goes to a new sheet.",
+        "Ask Crewlet changed this step after the reader is another person.",
       ),
     ).toBeTruthy();
-    expect(
-      within(step).getByText("The key is saved to Growth only when you press Continue."),
-    ).toBeTruthy();
     await act(async () => {});
-    expect(engine.saves()).toHaveLength(0);
+    expect(begun()).toBe(1);
     fireEvent.click(within(step).getByRole("button", { name: "Continue" }));
-    await waitFor(() => expect(app.invoke).toHaveBeenCalledWith("file.taken", { fileId: "f-1" }));
+    await waitFor(() => expect(begun()).toBe(2));
     expect(order).toEqual(["resume"]);
-    expect(engine.saves()).toHaveLength(1);
-    expect(modelSide(using)).not.toContain("BEGIN PRIVATE KEY");
   } finally {
     removeDesktop();
-    vi.unstubAllGlobals();
   }
 });
 
@@ -5366,65 +4960,38 @@ test("a change step is prepared once after the choice, and keeps its own buttons
 });
 
 // A KEY GOES ONLY WHERE IT WAS DOWNLOADED FOR: the app's file is held for the
-// agent and lane the step named when the browser step ran, so a revision that
-// names another agent finds no key to save, and the plan saves nothing.
-// Mutation: look a held file up by its step alone, and the key is saved to
-// the agent the revision named.
-test("a revision naming another agent saves no key the app holds for the first", async () => {
-  const repointed = (mode?: "auto" | "guide"): AssistantPlanCard => {
-    const p = keyPlanOf(mode);
-    return {
-      ...p,
-      revision: 2,
-      revised: { edited: ["make-key"], reason: "the key is for another agent" },
-      steps: [
-        {
-          ...p.steps[0]!,
-          browser: {
-            ...p.steps[0]!.browser!,
-            identity: { ...p.steps[0]!.browser!.identity!, seat: "sre", agent: "SRE" },
-          },
+// form of the agent the step named when the browser step ran, so a revision
+// that names another agent's form finds no file for it. Mutation: look a held
+// file up by its step alone, and the other agent's form is said to have it.
+test("a revision naming another agent's form finds no file held for the first", async () => {
+  const p = { ...keyPlanOf("auto"), proceeded: 1 };
+  const now: AssistantPlanCard = {
+    ...p,
+    revision: 2,
+    revised: { edited: ["make-key"], reason: "the key is for another agent" },
+    steps: [
+      { ...p.steps[0]!, browser: { ...p.steps[0]!.browser!, seat: "sre" } },
+      {
+        ...p.steps[1]!,
+        open: {
+          ...p.steps[1]!.open!,
+          label: "SRE's Acme Storefront setup",
+          href: "#/company/integrations/storefront?tab=agents&seat=sre&edit=agent",
         },
-        p.steps[1]!,
-      ],
-    };
+      },
+    ],
   };
-  let now = repointed(undefined);
-  call.mockImplementation(async (route: string, body: { mode?: "auto" | "guide" }) => {
-    if (route === "POST /assistant/cards/{id}/plan/mode") now = repointed(body.mode);
-    return now;
-  });
+  call.mockResolvedValue(now);
   installDesktop(["browser.begin", "file.taken", "file.get"]);
-  routeFile(
-    {
-      kind: "app_store_connect",
-      field: "identity:growth:app_store_connect",
-      plan: plan.plan_id,
-      step: "hand-in",
-    },
-    "-----BEGIN PRIVATE KEY-----",
-  );
-  const engine = keyEngine(0);
+  holdKey();
   try {
-    drawWithStepUp(now, { ...handlers(), askInBrowser: vi.fn() } as typeof on);
-    await pressWay(AUTO_WAY);
-    await waitFor(() =>
-      expect(call).toHaveBeenCalledWith(
-        "POST /assistant/cards/{id}/plan/mode",
-        expect.objectContaining({ mode: "auto" }),
-        expect.anything(),
-      ),
-    );
-    expect(
-      await within(stepItem("Hand the key to Crewlet")).findByRole("button", {
-        name: /Open the agent's App Store Connect identity/,
-      }),
-    ).toBeTruthy();
-    await act(async () => {});
-    expect(engine.saves()).toHaveLength(0);
+    draw(now, { using: { ...handlers(), askInBrowser: vi.fn() } as typeof on });
+    const step = stepItem("Hand the key to Crewlet");
+    expect(await within(step).findByText(CHOOSE)).toBeTruthy();
+    fireEvent.click(within(step).getByRole("button", { name: /^Open SRE's/ }));
+    expect(heldFile("storefront", "agent:growth:private_key")).toBeNull();
   } finally {
     removeDesktop();
-    vi.unstubAllGlobals();
   }
 });
 
@@ -5458,80 +5025,57 @@ test("a running plan's finished steps recede, and a done plan's card is unchange
 // told. Mutation: let a press for one step re-arm every step, and the
 // browser is asked with no press for this one.
 test("a step the model made current again after a later press waits for Continue", async () => {
-  const both = (makeKey: "done" | "next"): AssistantPlanCard => {
-    const p = keyPlanOf("auto");
-    return {
-      ...p,
-      steps: [
-        { ...p.steps[0]!, state: makeKey },
-        { ...p.steps[1]!, state: makeKey === "done" ? ("next" as const) : ("waiting" as const) },
-      ],
-    };
-  };
-  let now = both("next");
+  const both = (at: 0 | 1): AssistantPlanCard => taintedAfterBrowser("browser", at, "auto");
+  let now = both(0);
   call.mockImplementation(async () => now);
-  const app = installDesktop(["browser.begin", "file.taken", "file.get"], (m) =>
-    m === "browser.begin" ? { scopeId: SCOPE } : { taken: true },
-  );
+  // THE SECOND STEP'S QUESTION IN THE APP is declined once.
+  let begun = 0;
+  installDesktop(["browser.begin"], async () => {
+    if (++begun === 2) throw { name: "CrewletDesktopError", code: "denied", message: "No." };
+    return { scopeId: SCOPE };
+  });
   const askInBrowser = vi.fn();
-  const engine = keyEngine(1);
   const told = async () => {
     await act(async () => {
       for (const t of turnDone) t();
     });
   };
   try {
-    drawWithStepUp(now, { ...handlers(), askInBrowser } as typeof on);
-    // THE PERSON'S CONTINUE on the vendor step runs it once.
+    draw(now, { using: { ...handlers(), askInBrowser } as typeof on });
+    // THE PERSON'S CONTINUE on the first step runs it once.
     fireEvent.click(
-      await within(stepItem("Make a new team key at Apple")).findByRole("button", {
+      await within(stepItem("Make a new team key at Acme")).findByRole("button", {
         name: "Continue",
       }),
     );
     await waitFor(() => expect(askInBrowser).toHaveBeenCalledOnce());
-    routeFile(
-      {
-        kind: "app_store_connect",
-        field: "identity:growth:app_store_connect",
-        plan: plan.plan_id,
-        step: "hand-in",
-      },
-      "-----BEGIN PRIVATE KEY-----",
-    );
-    now = both("done");
+    now = both(1);
     await told();
-    // THE PLAN GOES ON to the key, whose confirmation is cancelled, then Try again saves it.
-    const asked = await screen.findByRole("dialog", { name: "Confirm it’s you" });
-    fireEvent.click(within(asked).getByRole("button", { name: "Cancel" }));
+    // THE PLAN GOES ON to the second, which the person declines, then tries again.
     fireEvent.click(
-      await within(stepItem("Hand the key to Crewlet")).findByRole("button", { name: "Try again" }),
+      await within(stepItem("Invite the company reader")).findByRole("button", {
+        name: "Try again",
+      }),
     );
-    await waitFor(() => expect(app.invoke).toHaveBeenCalledWith("file.taken", { fileId: "f-1" }));
-    // ASK CREWLET REOPENS THE VENDOR STEP: nothing starts it.
-    now = both("next");
+    await waitFor(() => expect(askInBrowser).toHaveBeenCalledTimes(2));
+    // ASK CREWLET REOPENS THE FIRST STEP: nothing starts it.
+    now = both(0);
     await told();
     expect(
-      await within(stepItem("Make a new team key at Apple")).findByRole("button", {
+      await within(stepItem("Make a new team key at Acme")).findByRole("button", {
         name: "Continue",
       }),
     ).toBeTruthy();
     await act(async () => {});
-    expect(app.invoke.mock.calls.filter(([m]) => m === "browser.begin")).toHaveLength(1);
-    expect(askInBrowser).toHaveBeenCalledOnce();
-    expect(engine.saves()).toHaveLength(2);
+    expect(begun).toBe(3);
+    expect(askInBrowser).toHaveBeenCalledTimes(2);
   } finally {
     removeDesktop();
-    vi.unstubAllGlobals();
   }
 });
 
-// THE PLAN WORKS EVERY STEP IN ORDER AFTER ONE CHOICE: the vendor step starts
-// in the browser, the key it downloaded is saved once that step is done, and
-// the check after it is looked at, each as its step becomes current, with no
-// other press. Mutation: let one press run one step only, and the key is
-// never saved.
-/** The key plan with a check after it, its first `at` steps done (3: every one). */
-function threeStepKeyPlan(at: 0 | 1 | 2 | 3, mode?: "auto" | "guide"): AssistantPlanCard {
+/** A browser step, a change to prepare and a check, the first `at` done (3: every one). */
+function threeStepPlan(at: 0 | 1 | 2 | 3, mode?: "auto" | "guide"): AssistantPlanCard {
   const p = keyPlanOf(mode);
   const state = (i: number) => (i < at ? "done" : i === at ? "next" : "waiting") as "done";
   return {
@@ -5539,12 +5083,21 @@ function threeStepKeyPlan(at: 0 | 1 | 2 | 3, mode?: "auto" | "guide"): Assistant
     steps: [
       {
         ...p.steps[0]!,
+        browser: { sites: ["console.storefront.example"], url: users },
         state: state(0),
         ...(at > 0
           ? { run: { turn_id: "t", outcome: "done" as const, said: "Made.", at: "", attempt: 1 } }
           : {}),
       },
-      { ...p.steps[1]!, state: state(1) },
+      {
+        id: "cap",
+        title: CAP,
+        where: "Crewlet",
+        kind: "change",
+        state: state(1),
+        reopenable: false,
+        change: { tool: "set_token_budget", summary: "Cap release at 1M tokens a day" },
+      },
       {
         id: "works",
         title: "Its identity works",
@@ -5558,19 +5111,25 @@ function threeStepKeyPlan(at: 0 | 1 | 2 | 3, mode?: "auto" | "guide"): Assistant
   };
 }
 
-test("after one choice the plan starts the browser step, saves the key and checks the result", async () => {
+/** The title of [threeStepPlan]'s change. */
+const CAP = "Cap the release agent";
+
+// THE PLAN WORKS EVERY STEP IN ORDER AFTER ONE CHOICE: the vendor step starts
+// in the browser, the change after it is asked for once that step is done, and
+// the check after it is looked at, each as its step becomes current, with no
+// other press. Mutation: let one press run one step only, and the change is
+// never asked for.
+test("after one choice the plan starts the browser step, prepares the change and checks the result", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
-  const three = threeStepKeyPlan;
+  const three = threeStepPlan;
   let now = three(0);
   call.mockImplementation(async (route: string, body: { mode?: "auto" | "guide" }) => {
     if (route === "POST /assistant/cards/{id}/plan/mode") now = { ...three(0), mode: body.mode };
     return now;
   });
-  const app = installDesktop(["browser.begin", "file.taken", "file.get"], (m) =>
-    m === "browser.begin" ? { scopeId: SCOPE } : { taken: true },
-  );
+  const app = installDesktop(["browser.begin"], () => ({ scopeId: SCOPE }));
   const askInBrowser = vi.fn();
-  const engine = keyEngine(0);
+  const askForPlan = vi.fn(async () => null);
   const own = event(now);
   const told = async () => {
     await act(async () => {
@@ -5593,11 +5152,10 @@ test("after one choice the plan starts the browser step, saves the key and check
         <Router>
           <Announcer label="Announcements" />
           <LayerHost>
-            <StepUpHost />
             <CardBlock
               event={own}
               local={undefined}
-              on={{ ...handlers(), askInBrowser } as typeof on}
+              on={{ ...handlers(), askInBrowser, askForPlan } as typeof on}
               opened={false}
               plans={threadPlansOf([own], [])}
             />
@@ -5608,21 +5166,12 @@ test("after one choice the plan starts the browser step, saves the key and check
     await pressWay(AUTO_WAY);
     await waitFor(() => expect(askInBrowser).toHaveBeenCalledOnce());
     expect(app.invoke).toHaveBeenCalledWith("browser.begin", expect.anything());
-    // THE RUN DOWNLOADED THE KEY, and the step is done: the key is saved.
-    routeFile(
-      {
-        kind: "app_store_connect",
-        field: "identity:growth:app_store_connect",
-        plan: plan.plan_id,
-        step: "hand-in",
-      },
-      "-----BEGIN PRIVATE KEY-----",
-    );
+    // THE STEP IS DONE: the change after it is asked for.
     now = { ...three(1), mode: "auto" };
     await told();
-    await waitFor(() => expect(app.invoke).toHaveBeenCalledWith("file.taken", { fileId: "f-1" }));
-    expect(engine.saves()).toHaveLength(1);
-    // THE IDENTITY WORKS NOW: the check step is looked at on its own.
+    await waitFor(() => expect(askForPlan).toHaveBeenCalledWith(...asks(plan, "cap", "prepare")));
+    expect(checks()).toBe(0);
+    // THE CHANGE IS APPLIED: the check step is looked at on its own.
     now = { ...three(2), mode: "auto" };
     await told();
     await waitFor(() => expect(checks()).toBeGreaterThanOrEqual(1));
@@ -5631,12 +5180,11 @@ test("after one choice the plan starts the browser step, saves the key and check
   } finally {
     vi.useRealTimers();
     removeDesktop();
-    vi.unstubAllGlobals();
   }
 });
 
 /**
- * The plan card in an open panel beside the step-up dialog, its thread's
+ * The plan card in an open panel, its thread's
  * browser runs `turns`; `redraw` draws it again with other runs.
  */
 function drawInPanel(card: AssistantPlanCard, using: typeof on, turns: TurnView[] = []) {
@@ -5648,7 +5196,6 @@ function drawInPanel(card: AssistantPlanCard, using: typeof on, turns: TurnView[
       <Router>
         <Announcer label="Announcements" />
         <LayerHost>
-          <StepUpHost />
           <CardBlock
             event={own}
             local={undefined}
@@ -5685,7 +5232,6 @@ function drawThread(card: AssistantPlanCard, runs: TurnView[], deleted: boolean)
       <Router>
         <Announcer label="Announcements" />
         <LayerHost>
-          <StepUpHost />
           <Thread
             view={{ ...EMPTY, id: "c1", turns: [asked, ...runs], deleted }}
             now={Date.parse("2026-12-01T09:05:00Z")}
@@ -5710,72 +5256,60 @@ const stateOfStep = (title: string) =>
 // screen reader. Mutation: draw every state's chip, or drop the state from
 // the step's name, and this fails.
 test("a plan draws no Next or Waiting chip, keeps Done, and still says every step's state", async () => {
-  const now = threeStepKeyPlan(1, "auto");
+  const now = threeStepPlan(1, "auto");
   call.mockResolvedValue(now);
   installDesktop(["browser.begin", "file.taken", "file.get"]);
   try {
     drawInPanel(now, { ...handlers(), askInBrowser: vi.fn() } as typeof on);
     await waitFor(() => expect(call).toHaveBeenCalled());
     const chip = (title: string) => stepItem(title).querySelector(".crewlet-stepper__state");
-    expect(chip("Make a new team key at Apple")?.textContent).toBe("Done");
-    expect(chip("Hand the key to Crewlet")).toBeNull();
+    expect(chip("Make a new team key at Acme")?.textContent).toBe("Done");
+    expect(chip(CAP)).toBeNull();
     expect(chip("Its identity works")).toBeNull();
-    expect(screen.getByRole("listitem", { name: "Hand the key to Crewlet, Next" })).toBeTruthy();
+    expect(screen.getByRole("listitem", { name: `${CAP}, Next` })).toBeTruthy();
     expect(screen.getByRole("listitem", { name: "Its identity works, Waiting" })).toBeTruthy();
     expect(
-      screen.getByRole("listitem", { name: /^Make a new team key at Apple, Done/ }),
+      screen.getByRole("listitem", { name: /^Make a new team key at Acme, Done/ }),
     ).toBeTruthy();
   } finally {
     removeDesktop();
   }
 });
 
-// THE PERSON SEES EACH PHASE OF A RUNNING PLAN, IN ORDER: the key saving, its
+// THE PERSON SEES EACH PHASE OF A RUNNING PLAN, IN ORDER: a step under way, its
 // step done with the check after it under way, then that step done, each on
 // screen long enough to read though the engine answers at once, and the plan
-// following the step under way. Mutation: draw an answer as it lands, keep no
-// checking state while a check is out, or clear the saving line before the
-// plan is read again, and a phase is skipped.
-test("a running plan draws saving, done, checking and done in turn, each long enough to read", async () => {
+// following the step under way. Mutation: draw an answer as it lands, or keep
+// no checking state while a check is out, and a phase is skipped.
+test("a running plan draws a step under way, done, checking and done in turn, each long enough to read", async () => {
   vi.useFakeTimers();
   const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
-  let now = threeStepKeyPlan(1);
+  let now = threeStepPlan(1);
   call.mockImplementation(async (route: string, body: { mode?: "auto" | "guide" }) => {
-    if (route === "POST /assistant/cards/{id}/plan/mode") now = threeStepKeyPlan(1, body.mode);
-    // THE ENGINE ANSWERS AT ONCE: the key read in place, then the check met.
-    if (route === "GET /assistant/cards/{id}/plan" && now.mode === "auto") {
-      now = threeStepKeyPlan(2, "auto");
-    }
-    if (route === "POST /assistant/cards/{id}/plan/check") now = threeStepKeyPlan(3, "auto");
+    if (route === "POST /assistant/cards/{id}/plan/mode") now = threeStepPlan(1, body.mode);
+    if (route === "POST /assistant/cards/{id}/plan/check") now = threeStepPlan(3, "auto");
     return now;
   });
-  installDesktop(["browser.begin", "file.taken", "file.get"]);
-  routeFile(
-    {
-      kind: "app_store_connect",
-      field: "identity:growth:app_store_connect",
-      plan: plan.plan_id,
-      step: "hand-in",
-    },
-    "-----BEGIN PRIVATE KEY-----",
-  );
-  const engine = keyEngine(0);
+  installDesktop(["browser.begin"]);
+  const askForPlan = vi.fn(async () => null);
   try {
-    drawInPanel(now, { ...handlers(), askInBrowser: vi.fn() } as typeof on);
+    drawInPanel(now, { ...handlers(), askInBrowser: vi.fn(), askForPlan } as typeof on);
     await wait(0);
     fireEvent.click(
       within(screen.getByRole("group", { name: WAYS })).getByRole("button", { name: AUTO_WAY }),
     );
     await wait(0);
-    // SAVING: the key is saved, and the plan's answer waits its turn.
-    expect(engine.saves()).toHaveLength(1);
-    expect(within(stepItem("Hand the key to Crewlet")).getByText("Saving the key to Growth…"));
-    expect(stateOfStep("Hand the key to Crewlet")).toBe("in-progress");
+    // UNDER WAY, and the plan's answer, landing at once, waits its turn.
+    expect(askForPlan).toHaveBeenCalledOnce();
+    now = threeStepPlan(2, "auto");
+    await act(async () => {
+      for (const told of turnDone) told();
+    });
     await wait(650);
-    expect(stateOfStep("Hand the key to Crewlet")).toBe("in-progress");
+    expect(stateOfStep(CAP)).not.toBe("done");
     // DONE, AND THE CHECK AFTER IT CURRENT.
     await wait(50);
-    expect(stateOfStep("Hand the key to Crewlet")).toBe("done");
+    expect(stateOfStep(CAP)).toBe("done");
     expect(stepItem("Its identity works").getAttribute("aria-current")).toBe("step");
     // CHECKING, as the runner's first look goes out.
     await wait(1);
@@ -5792,30 +5326,27 @@ test("a running plan draws saving, done, checking and done in turn, each long en
   } finally {
     vi.useRealTimers();
     removeDesktop();
-    vi.unstubAllGlobals();
   }
 });
 
 /**
- * The key plan in an open panel, chosen Let Ask Crewlet do it with fake
- * timers: its browser step begun, `now` what the engine answers next.
+ * [threeStepPlan] in an open panel, chosen Let Ask Crewlet do it with fake
+ * timers: its browser step begun, `engine.now` what the engine answers next.
  */
-async function runKeyPlan() {
+async function runPlan() {
   vi.useFakeTimers();
   const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
-  const engine = { now: threeStepKeyPlan(0) };
+  const engine = { now: threeStepPlan(0) };
   call.mockImplementation(async (route: string, body: { mode?: "auto" | "guide" }) => {
     if (route === "POST /assistant/cards/{id}/plan/mode") {
-      engine.now = threeStepKeyPlan(0, body.mode);
+      engine.now = threeStepPlan(0, body.mode);
     }
     return engine.now;
   });
-  const app = installDesktop(["browser.begin", "file.taken", "file.get"], (m) =>
-    m === "browser.begin" ? { scopeId: SCOPE } : { taken: true },
-  );
+  installDesktop(["browser.begin"], () => ({ scopeId: SCOPE }));
   const askInBrowser = vi.fn();
-  const keys = keyEngine(0);
-  drawInPanel(engine.now, { ...handlers(), askInBrowser } as typeof on);
+  const askForPlan = vi.fn(async () => null);
+  drawInPanel(engine.now, { ...handlers(), askInBrowser, askForPlan } as typeof on);
   await wait(0);
   fireEvent.click(
     within(screen.getByRole("group", { name: WAYS })).getByRole("button", { name: AUTO_WAY }),
@@ -5826,81 +5357,29 @@ async function runKeyPlan() {
     act(async () => {
       for (const t of turnDone) t();
     });
-  const keyArrives = () =>
-    routeFile(
-      {
-        kind: "app_store_connect",
-        field: "identity:growth:app_store_connect",
-        plan: plan.plan_id,
-        step: "hand-in",
-      },
-      "-----BEGIN PRIVATE KEY-----",
-    );
-  return { engine, app, keys, wait, told, keyArrives };
+  return { engine, askForPlan, wait, told };
 }
 
-/** The key plan's revision 2, holding its key step for the person's press. */
-function heldKeyStep(): AssistantPlanCard {
-  const held = threeStepKeyPlan(1, "auto");
-  return {
-    ...held,
-    revision: 2,
-    proceeded: 1,
-    revised: { edited: ["hand-in"], reason: "the key goes to a new sheet" },
-    steps: held.steps.map((s) => (s.id === "hand-in" ? { ...s, awaits_press: true } : s)),
-  };
-}
-
-// ONE ANSWER WAITS ITS TURN, THE NEWEST: an answer making the key step current
-// with its key held, then a newer one reading that step done, both landing
-// while the browser step's phase is still on screen, draw the newer and save
-// nothing. Mutation: draw the waiting answers in turn, or keep the older, and
-// the key is saved from a frame the engine already moved past.
+// ONE ANSWER WAITS ITS TURN, THE NEWEST: an answer making the change current,
+// then a newer one reading that step done, both landing while the browser
+// step's phase is still on screen, draw the newer and prepare nothing.
+// Mutation: draw the waiting answers in turn, or keep the older, and the
+// change is asked for from a frame the engine already moved past.
 test("an answer waiting its turn gives way to a newer one, and the runner acts only on that", async () => {
-  const run = await runKeyPlan();
+  const run = await runPlan();
   try {
-    run.keyArrives();
-    run.engine.now = threeStepKeyPlan(1, "auto");
+    run.engine.now = threeStepPlan(1, "auto");
     await run.told();
-    run.engine.now = threeStepKeyPlan(2, "auto");
+    run.engine.now = threeStepPlan(2, "auto");
     await run.told();
-    expect(stateOfStep("Hand the key to Crewlet")).not.toBe("done");
+    expect(stateOfStep(CAP)).not.toBe("done");
     await run.wait(700);
-    expect(stateOfStep("Hand the key to Crewlet")).toBe("done");
+    expect(stateOfStep(CAP)).toBe("done");
     await run.wait(0);
-    expect(run.keys.saves()).toHaveLength(0);
-    expect(run.app.invoke).not.toHaveBeenCalledWith("file.taken", expect.anything());
+    expect(run.askForPlan).not.toHaveBeenCalled();
   } finally {
     vi.useRealTimers();
     removeDesktop();
-    vi.unstubAllGlobals();
-  }
-});
-
-// AN ANSWER THAT HOLDS THE RUNNER BACK IS DRAWN AT ONCE: a revision holding
-// the current key step for the person's press, landing inside a phase, is
-// drawn as it lands, so a key arriving meanwhile is not saved. Mutation: keep
-// it waiting behind the phase, and the key is saved from the older frame.
-test("a revision holding the key step is drawn at once, and a key arriving meanwhile is not saved", async () => {
-  const run = await runKeyPlan();
-  try {
-    run.engine.now = threeStepKeyPlan(1, "auto");
-    await run.told();
-    await run.wait(700);
-    expect(stepItem("Hand the key to Crewlet").getAttribute("aria-current")).toBe("step");
-    run.engine.now = heldKeyStep();
-    await run.told();
-    run.keyArrives();
-    await run.wait(0);
-    expect(
-      within(stepItem("Hand the key to Crewlet")).getByRole("button", { name: "Continue" }),
-    ).toBeTruthy();
-    expect(run.keys.saves()).toHaveLength(0);
-    expect(run.app.invoke).not.toHaveBeenCalledWith("file.taken", expect.anything());
-  } finally {
-    vi.useRealTimers();
-    removeDesktop();
-    vi.unstubAllGlobals();
   }
 });
 
@@ -5910,7 +5389,7 @@ test("a revision holding the key step is drawn at once, and a key arriving meanw
 // the step fall idle as its run ends, or settle it in an effect after the
 // frame that drew it idle, and Continue shows before the engine's word.
 test("a browser step whose run ended offers no press until the plan is read again", async () => {
-  let now = threeStepKeyPlan(0, "auto");
+  let now = threeStepPlan(0, "auto");
   const reads: (() => void)[] = [];
   let ended = false;
   call.mockImplementation(async (route: string) => {
@@ -5924,7 +5403,7 @@ test("a browser step whose run ended offers no press until the plan is read agai
     const view = drawInPanel(now, { ...handlers(), askInBrowser: vi.fn() } as typeof on, [
       runTurn("make-key", "working"),
     ]);
-    const step = await waitFor(() => stepItem("Make a new team key at Apple"));
+    const step = await waitFor(() => stepItem("Make a new team key at Acme"));
     await act(async () => {});
     expect(within(step).queryByRole("button", { name: /Continue|Try again/ })).toBeNull();
     // THE RUN ENDS; the plan is read again, and the read is out. No frame
@@ -5941,7 +5420,7 @@ test("a browser step whose run ended offers no press until the plan is read agai
     await act(async () => {});
     watch.disconnect();
     expect(drawn.filter((t) => /Continue|Try again/.test(t))).toEqual([]);
-    const settling = stepItem("Make a new team key at Apple");
+    const settling = stepItem("Make a new team key at Acme");
     expect(within(settling).getByText("Reading where the step stands…")).toBeTruthy();
     expect(within(settling).queryByRole("button", { name: /Continue|Try again/ })).toBeNull();
     // THE ENGINE RECORDED IT NOT DONE: Try again.
@@ -5960,7 +5439,7 @@ test("a browser step whose run ended offers no press until the plan is read agai
       for (const read of reads.splice(0)) read();
     });
     expect(
-      await within(stepItem("Make a new team key at Apple")).findByRole("button", {
+      await within(stepItem("Make a new team key at Acme")).findByRole("button", {
         name: "Try again",
       }),
     ).toBeTruthy();
@@ -5975,7 +5454,7 @@ test("a browser step whose run ended offers no press until the plan is read agai
 // nothing. Mutation: settle only a run seen ending here, or settle a stopped
 // plan's, and this fails.
 test("a run that ended unseen settles on the card's first read, and a stopped plan's never", async () => {
-  let now = threeStepKeyPlan(0, "auto");
+  let now = threeStepPlan(0, "auto");
   const reads: (() => void)[] = [];
   call.mockImplementation(async (route: string) =>
     route === "GET /assistant/cards/{id}/plan"
@@ -5987,24 +5466,24 @@ test("a run that ended unseen settles on the card's first read, and a stopped pl
   try {
     drawInPanel(now, { ...handlers(), askInBrowser: vi.fn() } as typeof on, [ended]);
     await act(async () => {});
-    const step = stepItem("Make a new team key at Apple");
+    const step = stepItem("Make a new team key at Acme");
     expect(within(step).getByText("Reading where the step stands…")).toBeTruthy();
     expect(within(step).queryByRole("button", { name: /Continue|Try again/ })).toBeNull();
     await act(async () => {
       for (const read of reads.splice(0)) read();
     });
     expect(
-      await within(stepItem("Make a new team key at Apple")).findByRole("button", {
+      await within(stepItem("Make a new team key at Acme")).findByRole("button", {
         name: "Continue",
       }),
     ).toBeTruthy();
     cleanup();
 
-    now = { ...threeStepKeyPlan(0, "auto"), stopped: true };
+    now = { ...threeStepPlan(0, "auto"), stopped: true };
     drawInPanel(now, { ...handlers(), askInBrowser: vi.fn() } as typeof on, [ended]);
     await act(async () => {});
     expect(screen.queryByText("Reading where the step stands…")).toBeNull();
-    expect(stateOfStep("Make a new team key at Apple")).toBe("next");
+    expect(stateOfStep("Make a new team key at Acme")).toBe("next");
   } finally {
     removeDesktop();
   }
@@ -6016,7 +5495,7 @@ const CLOSING =
 
 /** The key plan with its key step's run recorded as `outcome` for `turn`. */
 function recordedOn(turn: TurnView, outcome: "done" | "not_done", said: string): AssistantPlanCard {
-  const p = threeStepKeyPlan(outcome === "done" ? 1 : 0, "auto");
+  const p = threeStepPlan(outcome === "done" ? 1 : 0, "auto");
   return {
     ...p,
     steps: p.steps.map((s) =>
@@ -6049,7 +5528,7 @@ function drawnText(): { texts: string[]; stop: () => void } {
 test("a run's end shows no warning and none of its words before the engine's record", async () => {
   vi.useFakeTimers();
   const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
-  let now = threeStepKeyPlan(0, "auto");
+  let now = threeStepPlan(0, "auto");
   call.mockImplementation(async () => now);
   installDesktop(["browser.begin", "file.taken", "file.get"]);
   try {
@@ -6063,11 +5542,11 @@ test("a run's end shows no warning and none of its words before the engine's rec
     view.redraw([ended]);
     await wait(0);
     expect(
-      within(stepItem("Make a new team key at Apple")).getByText("Reading where the step stands…"),
+      within(stepItem("Make a new team key at Acme")).getByText("Reading where the step stands…"),
     ).toBeTruthy();
     await wait(700);
     drawn.stop();
-    expect(stateOfStep("Make a new team key at Apple")).toBe("done");
+    expect(stateOfStep("Make a new team key at Acme")).toBe("done");
     expect(screen.getByText("Done in your browser: Made the key.")).toBeTruthy();
     expect(drawn.texts.filter((t) => /Not done|What's left|Made the key and/.test(t))).toEqual([]);
   } finally {
@@ -6085,7 +5564,7 @@ test("a run's end shows no warning and none of its words before the engine's rec
 test("a run the plan holds no record of says nothing of its end, and the step offers its press", async () => {
   vi.useFakeTimers();
   const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
-  let now = threeStepKeyPlan(0, "auto");
+  let now = threeStepPlan(0, "auto");
   call.mockImplementation(async () => now);
   installDesktop(["browser.begin", "file.taken", "file.get"]);
   try {
@@ -6097,7 +5576,7 @@ test("a run the plan holds no record of says nothing of its end, and the step of
     const ended = runTurn("make-key", "completed", [{}], CLOSING);
     view.redraw([ended]);
     await wait(700);
-    const step = stepItem("Make a new team key at Apple");
+    const step = stepItem("Make a new team key at Acme");
     expect(within(step).queryByText("Reading where the step stands…")).toBeNull();
     expect(within(step).getByRole("button", { name: "Continue" })).toBeTruthy();
     // THE ENGINE'S RECORD, read later, is what the step says.
@@ -6107,7 +5586,7 @@ test("a run the plan holds no record of says nothing of its end, and the step of
     });
     await wait(700);
     drawn.stop();
-    expect(within(stepItem("Make a new team key at Apple")).getByText("Not done in your browser"));
+    expect(within(stepItem("Make a new team key at Acme")).getByText("Not done in your browser"));
     expect(
       screen.getByText("No file came from the browser, so the step is not done."),
     ).toBeTruthy();
@@ -6201,8 +5680,8 @@ test.each([2, null] as const)(
   async (seconds) => {
     vi.useFakeTimers();
     const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
-    const title = "Make a new team key at Apple";
-    let now = threeStepKeyPlan(0, "auto");
+    const title = "Make a new team key at Acme";
+    let now = threeStepPlan(0, "auto");
     let refuse = false;
     call.mockImplementation(async (route: string) => {
       if (route === "GET /assistant/cards/{id}/plan" && refuse) {
@@ -6273,14 +5752,14 @@ test.each(["nothing answered", "a gateway answered", "the engine failed"] as con
     const { RestError } = await import("~/protocol/rest.ts");
     vi.useFakeTimers();
     const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
-    const title = "Make a new team key at Apple";
+    const title = "Make a new team key at Acme";
     const failed = () =>
       failure === "nothing answered"
         ? new RestError(0, { error: "network" })
         : failure === "a gateway answered"
           ? new RestError(502, {}, null, false)
           : new RestError(500, { error: "internal", message: "Something broke." }, null, true);
-    let now = threeStepKeyPlan(0, "auto");
+    let now = threeStepPlan(0, "auto");
     let fails = 0;
     call.mockImplementation(async (route: string) => {
       if (route === "GET /assistant/cards/{id}/plan" && fails > 0) {
@@ -6349,8 +5828,8 @@ test("a run's end refused naming no wait says so through a later failure, read a
   const { RestError } = await import("~/protocol/rest.ts");
   vi.useFakeTimers();
   const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
-  const title = "Make a new team key at Apple";
-  let now = threeStepKeyPlan(0, "auto");
+  const title = "Make a new team key at Acme";
+  let now = threeStepPlan(0, "auto");
   const outcomes: Error[] = [];
   call.mockImplementation(async (route: string) => {
     const failure = route === "GET /assistant/cards/{id}/plan" ? outcomes.shift() : undefined;
@@ -6424,9 +5903,9 @@ test.each([
     const pass = async (ms: number) => {
       for (let t = 0; t < ms; t += 100) await wait(100);
     };
-    const title = "Make a new team key at Apple";
+    const title = "Make a new team key at Acme";
     const failure = () => new RestError(0, { error: "network" });
-    let now = threeStepKeyPlan(0, "auto");
+    let now = threeStepPlan(0, "auto");
     let fails = 0;
     let hold = false;
     let release: (err: Error) => void = () => {};
@@ -6505,7 +5984,7 @@ test.each([
       if (how === "the card drawn again after the run ended fails its first read") {
         now = recordedOn(ended, "done", "Made the key.");
         fails = 3;
-        drawInPanel(threeStepKeyPlan(0, "auto"), using, [ended]);
+        drawInPanel(threeStepPlan(0, "auto"), using, [ended]);
       } else {
         const view = drawInPanel(now, using, [runTurn("make-key", "working")]);
         await wait(0);
@@ -6558,9 +6037,9 @@ test.each([
     const pass = async (ms: number) => {
       for (let t = 0; t < ms; t += 100) await wait(100);
     };
-    const title = "Make a new team key at Apple";
+    const title = "Make a new team key at Acme";
     const failure = () => new RestError(0, { error: "network" });
-    let now = threeStepKeyPlan(0, "auto");
+    let now = threeStepPlan(0, "auto");
     const outcomes: (Error | "hold")[] = [];
     let release: (err: Error) => void = () => {};
     let from = Date.now();
@@ -6668,9 +6147,9 @@ test.each([
     const pass = async (ms: number) => {
       for (let t = 0; t < ms; t += 100) await wait(100);
     };
-    const title = "Make a new team key at Apple";
+    const title = "Make a new team key at Acme";
     const failure = () => new RestError(0, { error: "network" });
-    let now = threeStepKeyPlan(0, "auto");
+    let now = threeStepPlan(0, "auto");
     // HOW EACH READ OF THE PLAN COMES BACK, in the order sent: answered once these run out.
     const reads: ("fails" | "held")[] = [];
     const held: ((card: AssistantPlanCard) => void)[] = [];
@@ -6824,7 +6303,7 @@ test("a step made current again shows its earlier run's words nowhere and waits 
     drawInPanel(now, { ...handlers(), askInBrowser: vi.fn() } as typeof on, [ended]);
     await wait(700);
     const drawn = drawnText();
-    const p = threeStepKeyPlan(0, "auto");
+    const p = threeStepPlan(0, "auto");
     now = {
       ...p,
       steps: p.steps.map((s) => (s.id === "make-key" ? { ...s, awaits_press: true } : s)),
@@ -6834,7 +6313,7 @@ test("a step made current again shows its earlier run's words nowhere and waits 
     });
     await wait(700);
     drawn.stop();
-    const step = stepItem("Make a new team key at Apple");
+    const step = stepItem("Make a new team key at Acme");
     expect(within(step).getByRole("button", { name: "Continue" })).toBeTruthy();
     expect(within(step).queryByRole("button", { name: "Try again" })).toBeNull();
     expect(drawn.texts.filter((t) => /Not done|What's left|Made the key and/.test(t))).toEqual([]);
@@ -6851,7 +6330,7 @@ test("a step made current again shows its earlier run's words nowhere and waits 
 test("a browser send refused before its turn began settles, and its step offers its press", async () => {
   vi.useFakeTimers();
   const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
-  const now = threeStepKeyPlan(0, "auto");
+  const now = threeStepPlan(0, "auto");
   call.mockImplementation(async () => now);
   installDesktop(["browser.begin", "file.taken", "file.get"]);
   try {
@@ -6869,7 +6348,7 @@ test("a browser send refused before its turn began settles, and its step offers 
     } as TurnView;
     drawInPanel(now, { ...handlers(), askInBrowser: vi.fn() } as typeof on, [refused]);
     await wait(700);
-    const step = stepItem("Make a new team key at Apple");
+    const step = stepItem("Make a new team key at Acme");
     expect(within(step).getByText("Not started in your browser")).toBeTruthy();
     expect(within(step).queryByText("Reading where the step stands…")).toBeNull();
     expect(within(step).getByRole("button", { name: /Continue|Try again/ })).toBeTruthy();
@@ -6886,7 +6365,7 @@ test("a browser send refused before its turn began settles, and its step offers 
 test("a run stopped or ended on an error is said as stopped, in the dashboard's words", async () => {
   vi.useFakeTimers();
   const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
-  const now = threeStepKeyPlan(0, "auto");
+  const now = threeStepPlan(0, "auto");
   call.mockImplementation(async () => now);
   installDesktop(["browser.begin", "file.taken", "file.get"]);
   try {
@@ -6899,7 +6378,7 @@ test("a run stopped or ended on an error is said as stopped, in the dashboard's 
     ] as TurnView[]) {
       drawInPanel(now, { ...handlers(), askInBrowser: vi.fn() } as typeof on, [ended]);
       await wait(700);
-      const step = stepItem("Make a new team key at Apple");
+      const step = stepItem("Make a new team key at Acme");
       expect(within(step).getByText("Stopped in your browser")).toBeTruthy();
       expect(within(step).queryByText(/Not done|What's left|Made the key and/)).toBeNull();
       cleanup();
@@ -6919,7 +6398,7 @@ test("a run stopped or ended on an error is said as stopped, in the dashboard's 
 test("a run in a deleted conversation says why it stopped, and that nothing picks it up", async () => {
   vi.useFakeTimers();
   const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
-  const now = threeStepKeyPlan(0, "auto");
+  const now = threeStepPlan(0, "auto");
   call.mockImplementation(async () => now);
   installDesktop(["browser.begin", "file.taken", "file.get"]);
   try {
@@ -6935,7 +6414,7 @@ test("a run in a deleted conversation says why it stopped, and that nothing pick
       const run: TurnView = { ...runTurn("make-key", "stopped", [{}], CLOSING), stoppedBy };
       drawThread(now, [run], deleted);
       await wait(700);
-      const step = stepItem("Make a new team key at Apple");
+      const step = stepItem("Make a new team key at Acme");
       expect(within(step).getByText("Stopped in your browser")).toBeTruthy();
       expect(within(step).getByText(words)).toBeTruthy();
       cleanup();
@@ -6946,154 +6425,108 @@ test("a run in a deleted conversation says why it stopped, and that nothing pick
   }
 });
 
-/** The plan's revision-1 frame with its key step current and no key held, drawn and settled. */
-async function keyStepCurrent(run: Awaited<ReturnType<typeof runKeyPlan>>) {
-  run.engine.now = threeStepKeyPlan(1, "auto");
-  await run.told();
-  await run.wait(700);
-  expect(stepItem("Hand the key to Crewlet").getAttribute("aria-current")).toBe("step");
-}
-
-// EVERY ANSWER THAT HOLDS THE RUNNER BACK IS DRAWN AS IT LANDS, each read
-// through a plan read while the key step is current with no key: a Stop, a
-// switch to Walk me through it, Ask Crewlet's own reopen at the same
-// revision, and a revision naming another agent; a key arriving meanwhile
-// for the first agent is never saved. Mutation: drop any one clause of the
-// hold, and the key is saved from the older frame.
-test("a stop, a switch, a reopen or a revision read in a plan read is drawn at once", async () => {
-  const reopened = (): AssistantPlanCard => {
-    const p = threeStepKeyPlan(0, "auto");
-    return { ...p, steps: p.steps.map((s) => ({ ...s, awaits_press: true })) };
-  };
-  const repointed = (): AssistantPlanCard => {
-    const p = threeStepKeyPlan(1, "auto");
-    return {
-      ...p,
+// EVERY ANSWER THAT HOLDS THE RUNNER BACK IS DRAWN AS IT LANDS, inside the phase
+// of the step under way: a Stop, a switch to Walk me through it, Ask Crewlet's
+// own hold at the same revision, and a new revision. Mutation: drop any one
+// clause of the hold, and its answer waits behind the phase.
+test.each([
+  {
+    what: "a stop",
+    holds: () => ({ ...threeStepPlan(0, "auto"), stopped: true }),
+    drawn: () => screen.queryByText("Plan stopped"),
+  },
+  {
+    what: "a switch to Walk me through it",
+    holds: () => threeStepPlan(0, "guide"),
+    drawn: () => screen.queryByText(/^Recorded: Walk me through it/),
+  },
+  {
+    what: "a hold at the same revision",
+    holds: () => {
+      const p = threeStepPlan(1, "auto");
+      return {
+        ...p,
+        steps: p.steps.map((s) => (s.id === "cap" ? { ...s, awaits_press: true } : s)),
+      };
+    },
+    drawn: () => within(stepItem(CAP)).queryByRole("button", { name: "Prepare" }),
+  },
+  {
+    what: "a new revision",
+    holds: () => ({
+      ...threeStepPlan(0, "auto"),
       revision: 2,
       proceeded: 1,
-      revised: { edited: ["make-key"], reason: "the key is for another agent" },
-      steps: p.steps.map((s) =>
-        s.browser
-          ? {
-              ...s,
-              browser: {
-                ...s.browser,
-                identity: { ...s.browser.identity!, seat: "sre", agent: "SRE" },
-              },
-            }
-          : s,
-      ),
-    };
-  };
-  for (const [what, holds] of [
-    ["a stop", () => ({ ...threeStepKeyPlan(1, "auto"), stopped: true })],
-    ["a switch to Walk me through it", () => threeStepKeyPlan(1, "guide")],
-    ["a reopen at the same revision", reopened],
-    ["a revision naming another agent", repointed],
-  ] as const) {
-    const run = await runKeyPlan();
-    try {
-      await keyStepCurrent(run);
-      run.engine.now = holds();
-      await run.told();
-      run.keyArrives();
-      await run.wait(0);
-      expect(run.keys.saves(), what).toHaveLength(0);
-      expect(run.app.invoke, what).not.toHaveBeenCalledWith("file.taken", expect.anything());
-    } finally {
-      vi.useRealTimers();
-      removeDesktop();
-      vi.unstubAllGlobals();
-      cleanup();
-      call.mockReset();
-      resetHandoffForTest();
-      resetRunnerForTest();
-    }
+      revised: { edited: ["cap"], reason: "the cap is lower" },
+    }),
+    drawn: () => screen.queryByText("Updated after: the cap is lower"),
+  },
+])("$what read in a plan read is drawn at once", async ({ holds, drawn }) => {
+  const run = await runPlan();
+  try {
+    expect(drawn()).toBeNull();
+    run.engine.now = holds();
+    await run.told();
+    await run.wait(0);
+    expect(drawn()).toBeTruthy();
+    expect(run.askForPlan).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+    removeDesktop();
   }
 });
 
 // AN OLDER ANSWER NEVER TAKES A NEWER ONE'S PLACE IN WAITING: a read of an
 // older version of the plan, answered after one of a newer version is
-// already waiting, is not drawn, and the key step that older one shows
-// current is not saved. Mutation: keep whichever answer came last, and the
-// older plan is drawn and its key saved.
+// already waiting, is not drawn, and the change that older one shows current
+// is not prepared. Mutation: keep whichever answer came last, and the older
+// plan is drawn and its change asked for.
 test("an older version of the plan answered later never replaces a newer one waiting", async () => {
-  const run = await runKeyPlan();
+  const run = await runPlan();
   try {
-    run.engine.now = { ...threeStepKeyPlan(2, "auto"), version: 3 };
+    run.engine.now = { ...threeStepPlan(2, "auto"), version: 3 };
     await run.told();
-    run.keyArrives();
-    run.engine.now = { ...threeStepKeyPlan(1, "auto"), version: 2 };
+    run.engine.now = { ...threeStepPlan(1, "auto"), version: 2 };
     await run.told();
     await run.wait(700);
-    expect(stateOfStep("Hand the key to Crewlet")).toBe("done");
+    expect(stateOfStep(CAP)).toBe("done");
     await run.wait(0);
-    expect(run.keys.saves()).toHaveLength(0);
+    expect(run.askForPlan).not.toHaveBeenCalled();
   } finally {
     vi.useRealTimers();
     removeDesktop();
-    vi.unstubAllGlobals();
   }
 });
 
 // THE PERSON'S PRESS WINS OVER A WAITING ANSWER: Stop plan drops an answer
-// waiting its turn, which is never drawn, and while their move is out the
-// runner starts nothing, a key arriving meanwhile included. Mutation: draw
-// the waiting answer anyway, or let the runner act while a move is out, and
-// this fails.
-test("a press drops the answer waiting its turn, and the runner waits on the press", async () => {
-  const stopOf = () => {
-    let answer: () => void = () => {};
-    const sent = vi.fn();
-    return {
-      sent,
-      answer: () => answer(),
-      route: (now: () => AssistantPlanCard) =>
-        new Promise<AssistantPlanCard>((resolve) => {
-          sent();
+// waiting its turn, which is never drawn, so the runner prepares nothing it
+// said was next. Mutation: draw the waiting answer anyway, and this fails.
+test("a press drops the answer waiting its turn", async () => {
+  const run = await runPlan();
+  let answer: () => void = () => {};
+  const answered = call.getMockImplementation()!;
+  call.mockImplementation(async (route: string, body: unknown) =>
+    route === "POST /assistant/cards/{id}/plan/stop"
+      ? new Promise<AssistantPlanCard>((resolve) => {
           // THE ENGINE COUNTS THE MOVE on the plan's version.
-          answer = () => resolve({ ...now(), stopped: true, version: 1 });
-        }),
-    };
-  };
-  for (const key of ["waiting", "arriving"] as const) {
-    const run = await runKeyPlan();
-    const stop = stopOf();
-    const answered = call.getMockImplementation()!;
-    call.mockImplementation(async (route: string, body: unknown) =>
-      route === "POST /assistant/cards/{id}/plan/stop"
-        ? stop.route(() => run.engine.now)
-        : answered(route, body),
-    );
-    try {
-      if (key === "waiting") {
-        run.keyArrives();
-        run.engine.now = threeStepKeyPlan(1, "auto");
-        await run.told();
-      } else {
-        await keyStepCurrent(run);
-      }
-      fireEvent.click(screen.getByRole("button", { name: "Stop plan" }));
-      expect(stop.sent).toHaveBeenCalledOnce();
-      if (key === "arriving") run.keyArrives();
-      await run.wait(800);
-      if (key === "waiting") {
-        expect(screen.getByText(/^0 of 3 steps done/)).toBeTruthy();
-      }
-      expect(run.keys.saves(), key).toHaveLength(0);
-      await act(async () => stop.answer());
-      await run.wait(0);
-      expect(screen.getByText("Plan stopped")).toBeTruthy();
-      expect(run.keys.saves(), key).toHaveLength(0);
-    } finally {
-      vi.useRealTimers();
-      removeDesktop();
-      vi.unstubAllGlobals();
-      cleanup();
-      call.mockReset();
-      resetHandoffForTest();
-      resetRunnerForTest();
-    }
+          answer = () => resolve({ ...run.engine.now, stopped: true, version: 1 });
+        })
+      : answered(route, body),
+  );
+  try {
+    run.engine.now = threeStepPlan(1, "auto");
+    await run.told();
+    fireEvent.click(screen.getByRole("button", { name: "Stop plan" }));
+    await run.wait(800);
+    expect(screen.getByText(/^0 of 3 steps done/)).toBeTruthy();
+    expect(run.askForPlan).not.toHaveBeenCalled();
+    await act(async () => answer());
+    await run.wait(0);
+    expect(screen.getByText("Plan stopped")).toBeTruthy();
+    expect(run.askForPlan).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+    removeDesktop();
   }
 });
 
@@ -7102,7 +6535,7 @@ test("a press drops the answer waiting its turn, and the runner waits on the pre
 // unread after a refusal, and the card stays on the older frame.
 test("a refused press reads the plan again, drawing what the dropped answer said", async () => {
   const { RestError } = await import("~/protocol/rest.ts");
-  const run = await runKeyPlan();
+  const run = await runPlan();
   const answered = call.getMockImplementation()!;
   call.mockImplementation(async (route: string, body: unknown) => {
     if (route === "POST /assistant/cards/{id}/plan/stop") {
@@ -7111,7 +6544,7 @@ test("a refused press reads the plan again, drawing what the dropped answer said
     return answered(route, body);
   });
   try {
-    run.engine.now = threeStepKeyPlan(2, "auto");
+    run.engine.now = threeStepPlan(2, "auto");
     await run.told();
     fireEvent.click(screen.getByRole("button", { name: "Stop plan" }));
     await run.wait(0);
@@ -7125,143 +6558,34 @@ test("a refused press reads the plan again, drawing what the dropped answer said
   }
 });
 
-/** The key plan run to its key's save, the engine not yet reading the step done. */
-async function keySaved(said: string[] = []) {
-  const ui = await import("@crewlethq/ui");
-  vi.spyOn(ui, "announce").mockImplementation((text: string) => void said.push(text));
-  const run = await runKeyPlan();
-  run.keyArrives();
-  run.engine.now = threeStepKeyPlan(1, "auto");
-  await run.told();
-  await run.wait(700);
-  await run.wait(1);
-  expect(run.keys.saves()).toHaveLength(1);
-  return run;
-}
-
-const SAVED_LINE = "Saved the key to Growth and checking that it works…";
-
-// A KEY SAVED, NOT YET READ DONE, IS CHECKED: the step says the key is saved
-// and that Crewlet checks its identity works, reads as Checking, offers
-// nothing to press, and is read again on the watch's backoff until the plan
-// reads it done, which then draws the next phase. It is said aloud once.
-// Mutation: drop the saved step's line or its reads again, and this fails.
-test("a key saved and not yet read done is checked, then the plan goes on", async () => {
-  const said: string[] = [];
-  const run = await keySaved(said);
-  try {
-    const step = stepItem("Hand the key to Crewlet");
-    expect(within(step).getByText(SAVED_LINE)).toBeTruthy();
-    expect(stateOfStep("Hand the key to Crewlet")).toBe("checking");
-    expect(within(step).queryAllByRole("button")).toHaveLength(0);
-    run.engine.now = threeStepKeyPlan(2, "auto");
-    await run.wait(10_100);
-    await run.wait(700);
-    expect(stateOfStep("Hand the key to Crewlet")).toBe("done");
-    expect(stepItem("Its identity works").getAttribute("aria-current")).toBe("step");
-    expect(said.filter((s) => s === SAVED_LINE)).toHaveLength(1);
-  } finally {
-    vi.useRealTimers();
-    vi.restoreAllMocks();
-    removeDesktop();
-    vi.unstubAllGlobals();
-  }
-});
-
-// A SAVED KEY THE PLAN STILL DOES NOT READ DONE GETS A WAY OUT: once its checks
-// back off to a minute apart, the identity's Open is offered beside the line,
-// quietly, and never I've done it; the step is still checked. Mutation: offer
-// no way out, or offer it at once, and this fails.
-test("a saved key's step offers the identity's Open once its checks are a minute apart", async () => {
-  const run = await keySaved();
-  try {
-    await run.wait(54_000);
-    expect(within(stepItem("Hand the key to Crewlet")).queryAllByRole("button")).toHaveLength(0);
-    await run.wait(1_100);
-    const step = stepItem("Hand the key to Crewlet");
-    const buttons = within(step).getAllByRole("button");
-    expect(buttons.map((b) => b.textContent)).toEqual([
-      "Open the agent's App Store Connect identity",
-    ]);
-    expect(buttons[0]!.className).toMatch(/crewlet-btn--ghost/);
-    expect(within(step).getByText(SAVED_LINE)).toBeTruthy();
-  } finally {
-    vi.useRealTimers();
-    vi.restoreAllMocks();
-    removeDesktop();
-    vi.unstubAllGlobals();
-  }
-});
-
-// A KEY SAVED IS STILL SAVED AFTER A RELOAD of the tab: the step says it is
-// saved and checked, never that the app holds no key. Mutation: keep the save
-// in the page's memory alone, and a reload says the key is missing.
-test("a reload keeps a saved key's step saying it is saved", async () => {
-  const run = await keySaved();
-  try {
-    cleanup();
-    reloadRunnerForTest();
-    reloadHandoffForTest();
-    drawInPanel(run.engine.now, { ...handlers(), askInBrowser: vi.fn() } as typeof on);
-    await run.wait(0);
-    expect(within(stepItem("Hand the key to Crewlet")).getByText(SAVED_LINE)).toBeTruthy();
-    expect(screen.queryByText(/holds no key/)).toBeNull();
-  } finally {
-    vi.useRealTimers();
-    vi.restoreAllMocks();
-    removeDesktop();
-    vi.unstubAllGlobals();
-  }
-});
-
 // A STEP NEVER RUN HERE, MADE CURRENT AGAIN BY ASK CREWLET, WAITS FOR CONTINUE:
-// on a plan drawn already running, the person's Continue saves the key; Ask
-// Crewlet's own reopen then makes the vendor step, done when the card was
-// drawn, current again, and nothing starts it. Mutation: run a step that
-// never ran here whatever made it current, and the browser is asked.
+// on a plan drawn already running, the person's press runs its current step;
+// Ask Crewlet's own reopen then makes the first vendor step, done when the card
+// was drawn, current again, and nothing starts it. Mutation: run a step that
+// never ran here whatever made it current, and the browser is asked for it.
 test("a browser step the model reopened waits for Continue, though it never ran here", async () => {
-  let now = keyPlanOf("auto");
+  let now = taintedAfterBrowser("browser", 1, "auto");
   call.mockImplementation(async () => now);
-  const app = installDesktop(["browser.begin", "file.taken", "file.get"], (m: string) =>
-    m === "browser.begin" ? { scopeId: SCOPE } : { taken: true },
-  );
-  routeFile(
-    {
-      kind: "app_store_connect",
-      field: "identity:growth:app_store_connect",
-      plan: plan.plan_id,
-      step: "hand-in",
-    },
-    "-----BEGIN PRIVATE KEY-----",
-  );
-  const engine = keyEngine(0);
+  const app = installDesktop(["browser.begin"], () => ({ scopeId: SCOPE }));
+  const askInBrowser = vi.fn();
   try {
-    drawWithStepUp(now, { ...handlers(), askInBrowser: vi.fn() } as typeof on);
-    const step = await waitFor(() => stepItem("Hand the key to Crewlet"));
+    draw(now, { using: { ...handlers(), askInBrowser } as typeof on });
+    const step = await waitFor(() => stepItem("Invite the company reader"));
     fireEvent.click(await within(step).findByRole("button", { name: "Continue" }));
-    await waitFor(() => expect(app.invoke).toHaveBeenCalledWith("file.taken", { fileId: "f-1" }));
-    expect(engine.saves()).toHaveLength(1);
-    const k = keyPlanOf("auto");
-    now = {
-      ...k,
-      steps: [
-        { ...k.steps[0]!, state: "next" as const },
-        { ...k.steps[1]!, state: "waiting" as const },
-      ],
-    };
+    await waitFor(() => expect(askInBrowser).toHaveBeenCalledOnce());
+    now = taintedAfterBrowser("browser", 0, "auto");
     await act(async () => {
       for (const told of turnDone) told();
     });
     expect(
-      await within(stepItem("Make a new team key at Apple")).findByRole("button", {
+      await within(stepItem("Make a new team key at Acme")).findByRole("button", {
         name: "Continue",
       }),
     ).toBeTruthy();
     await act(async () => {});
-    expect(app.invoke.mock.calls.filter(([m]) => m === "browser.begin")).toHaveLength(0);
+    expect(app.invoke.mock.calls.filter(([m]) => m === "browser.begin")).toHaveLength(1);
   } finally {
     removeDesktop();
-    vi.unstubAllGlobals();
   }
 });
 
@@ -8574,8 +7898,8 @@ const applyingNext = (): AssistantPlanCard => {
 
 /**
  * The steps Crewlet reads in place, as the runner draws each while its reads
- * are held: a watched one, and three nothing watches, whose Check now is drawn
- * only while the hold stands. `card` is null for the key plan run to its save.
+ * are held: a watched one, and two nothing watches, whose Check now is drawn
+ * only while the hold stands.
  */
 const heldKinds = [
   {
@@ -8584,14 +7908,6 @@ const heldKinds = [
     card: () => watchPlan("next", "read"),
     watched: true,
     checking: CHECKS_AGAIN,
-    buttons: ["Check now"],
-  },
-  {
-    kind: "a saved key",
-    title: "Hand the key to Crewlet",
-    card: null,
-    watched: false,
-    checking: SAVED_LINE,
     buttons: ["Check now"],
   },
   {
@@ -8613,26 +7929,10 @@ const heldKinds = [
 ] as const;
 
 /**
- * `card` drawn running (the key plan run to its save where it is null), the
- * next read of its step's watch refused with `refusal`, every read after it
- * answered. Answers the test's clock.
+ * `card` drawn running, the next read of its step's watch refused with
+ * `refusal`, every read after it answered. Answers the test's clock.
  */
-async function holdReads(card: (() => AssistantPlanCard) | null, refusal: unknown) {
-  if (card === null) {
-    // THE KEY SAVED, its next read refused.
-    const run = await keySaved();
-    const answered = call.getMockImplementation()!;
-    let refuse = true;
-    call.mockImplementation(async (route: string, body: unknown) => {
-      if (route === "GET /assistant/cards/{id}/plan" && refuse) {
-        refuse = false;
-        throw refusal;
-      }
-      return answered(route, body);
-    });
-    await run.wait(10_100);
-    return run.wait;
-  }
+async function holdReads(card: () => AssistantPlanCard, refusal: unknown) {
   // THE CARD'S FIRST READ ANSWERED, its watch's first refused.
   vi.useFakeTimers();
   const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
@@ -8650,11 +7950,10 @@ async function holdReads(card: (() => AssistantPlanCard) | null, refusal: unknow
 
 // A HELD STEP READ IN PLACE SAYS WHY, WITH ONE PRESS THAT READS IT AGAIN:
 // whatever its kind, a read the engine refused with no wait puts the engine's
-// words on the step, takes back every word that says it is checking and the
-// Checking state, and draws one quiet Check now, beside the step's own way out
+// words on the step, takes back every word that says it is checking, and draws one quiet Check now, beside the step's own way out
 // where it has one; the press reads the plan once, and its answer lifts the
 // hold, the step saying it checks again. Mutation: draw Check now only on a
-// watched step, keep the saved key's checking line or state, or read nothing
+// watched step, keep a line that says it checks, or read nothing
 // at the press, and this fails.
 test.each(heldKinds)(
   "$kind whose reads are held says why, with one quiet Check now",
@@ -8668,10 +7967,6 @@ test.each(heldKinds)(
       expect(within(step()).getByText(words)).toBeTruthy();
       expect(within(step()).queryByText(CHECKS_AGAIN)).toBeNull();
       if (row.checking !== null) expect(within(step()).queryByText(row.checking)).toBeNull();
-      if (row.card === null) {
-        expect(within(step()).getByText("Saved the key to Growth.")).toBeTruthy();
-        expect(stateOfStep(row.title)).not.toBe("checking");
-      }
       const buttons = within(step()).getAllByRole("button");
       expect(buttons.map((b) => b.textContent)).toEqual(row.buttons);
       for (const b of buttons) expect(b.className).toMatch(/crewlet-btn--ghost/);
@@ -8688,7 +7983,6 @@ test.each(heldKinds)(
         row.watched ? 1 : 0,
       );
       if (row.checking !== null) expect(within(step()).getByText(row.checking)).toBeTruthy();
-      if (row.card === null) expect(stateOfStep(row.title)).toBe("checking");
     } finally {
       vi.useRealTimers();
       vi.restoreAllMocks();
@@ -9790,8 +9084,7 @@ test("focus lands on the step after a choice and after Try again, and the runner
 });
 
 // A HELD STEP'S CHECK NOW LEAVES FOCUS IN THE CARD: on a step read in place
-// that nothing watches (a saved key, a change being applied, a value only the
-// person gives) Check now is drawn only while its reads are held, so the
+// that nothing watches (a change being applied, a value only the person gives) Check now is drawn only while its reads are held, so the
 // answer to the read it makes takes it away, and the focus it held lands on
 // the step's own content, never on the page; a watched step's Check now
 // stays, and keeps focus. Mutation: land focus only where a press names it,
@@ -10047,51 +9340,6 @@ test("a Do it again press does not start a step a later revision changed", async
     expect(begins()).toBe(1);
   } finally {
     removeDesktop();
-  }
-});
-
-// A CHOICE THAT PREDATES THE ENGINE'S HOLD SAVES NOTHING: a key step the
-// choice asked for while no key was held, later held by the engine for a
-// press with a key arrived, waits for Continue. Mutation: let the choice's
-// ask lift the engine's hold, and the key is saved with no press on the step.
-test("a key step the engine holds for a press saves nothing on a press that predates the mark", async () => {
-  let now = keyPlanOf(undefined);
-  call.mockImplementation(async (route: string, body: { mode?: "auto" | "guide" }) => {
-    if (route === "POST /assistant/cards/{id}/plan/mode") now = keyPlanOf(body.mode);
-    return now;
-  });
-  installDesktop(["browser.begin", "file.taken", "file.get"]);
-  const engine = keyEngine(0);
-  try {
-    drawWithStepUp(now, { ...handlers(), askInBrowser: vi.fn() } as typeof on);
-    await pressWay(AUTO_WAY);
-    await screen.findByText(/^Recorded: Let Ask Crewlet do it/);
-    await act(async () => {});
-    expect(engine.saves()).toHaveLength(0);
-    const k = keyPlanOf("auto");
-    now = { ...k, steps: [k.steps[0]!, { ...k.steps[1]!, awaits_press: true }] };
-    await act(async () => {
-      for (const told of turnDone) told();
-    });
-    act(() => {
-      routeFile(
-        {
-          kind: "app_store_connect",
-          field: "identity:growth:app_store_connect",
-          plan: plan.plan_id,
-          step: "hand-in",
-        },
-        "-----BEGIN PRIVATE KEY-----",
-      );
-    });
-    expect(
-      await within(stepItem("Hand the key to Crewlet")).findByRole("button", { name: "Continue" }),
-    ).toBeTruthy();
-    await act(async () => {});
-    expect(engine.saves()).toHaveLength(0);
-  } finally {
-    removeDesktop();
-    vi.unstubAllGlobals();
   }
 });
 
@@ -10389,68 +9637,6 @@ test("a check sent before Stop and answered at its version keeps the card stoppe
   }
 });
 
-// WALK ME THROUGH IT LETS THE KEY GO (ADR-0186): a switch made while the plan
-// saves the key the app holds saves nothing, as Stop plan would. Mutation:
-// keep the key on a switch, or save a key the plan let go of, and the
-// identity is saved after the person took the plan into their own hands.
-test("a switch to Walk me through it while the key is being saved saves nothing", async () => {
-  let now = keyPlanOf(undefined);
-  call.mockImplementation(async (route: string, body: { mode?: "auto" | "guide" }) => {
-    if (route === "POST /assistant/cards/{id}/plan/mode") now = keyPlanOf(body.mode);
-    return now;
-  });
-  installDesktop(["browser.begin", "file.taken", "file.get"]);
-  routeFile(
-    {
-      kind: "app_store_connect",
-      field: "identity:growth:app_store_connect",
-      plan: plan.plan_id,
-      step: "hand-in",
-    },
-    "-----BEGIN PRIVATE KEY-----",
-  );
-  let answer: (() => void) | null = null;
-  const saves: string[] = [];
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const path = new URL(String(input), "http://engine.test").pathname;
-      const method = (init?.method ?? "GET").toUpperCase();
-      if (method === "GET" && path === "/setup/integrations/app_store_connect/access") {
-        // THE SHEET'S READ is under way when the person switches.
-        await new Promise<void>((resolve) => {
-          answer = resolve;
-        });
-        return new Response(JSON.stringify(appStoreConnectIdentityAnswer("none")), { status: 200 });
-      }
-      if (method === "POST" && path.endsWith("/identity")) saves.push(String(init?.body));
-      return new Response(JSON.stringify({}), { status: 200 });
-    }),
-  );
-  try {
-    draw(now, { using: { ...handlers(), askInBrowser: vi.fn() } as typeof on });
-    await pressWay(AUTO_WAY);
-    await waitFor(() => expect(answer).not.toBeNull());
-    await switchTo(GUIDE_WAY);
-    await waitFor(() =>
-      expect(
-        waitingFile(
-          "app_store_connect",
-          "identity:growth:app_store_connect",
-          plan.plan_id,
-          "hand-in",
-        ),
-      ).toBeNull(),
-    );
-    await act(async () => answer!());
-    await act(async () => {});
-    expect(saves).toHaveLength(0);
-  } finally {
-    removeDesktop();
-    vi.unstubAllGlobals();
-  }
-});
-
 // A HELD CHANGE IS PREPARED AT THE PERSON'S OWN PRESS: Prepare on a change step
 // the engine holds tells the engine it was pressed, and claims the change for
 // this tab, before asking, so the change may be prepared, here alone.
@@ -10627,7 +9813,7 @@ test("Prepare on a change a revision added after the choice lifts the hold befor
 
 /** A plan written after outside text: a browser step, then the step `next` names, current at `at`. */
 function taintedAfterBrowser(
-  next: "key" | "prepare" | "browser",
+  next: "prepare" | "browser",
   at: 0 | 1,
   mode?: "auto" | "guide",
 ): AssistantPlanCard {
@@ -10641,51 +9827,36 @@ function taintedAfterBrowser(
   };
   const state = (at === 1 ? "next" : "waiting") as "next";
   const second =
-    next === "key"
-      ? { ...p.steps[1]!, state }
-      : next === "prepare"
-        ? {
-            id: "cap",
-            title: "Cap the release agent",
-            where: "Crewlet",
-            kind: "change" as const,
-            state,
-            reopenable: false,
-            change: { tool: "set_token_budget", summary: "Cap release at 1M tokens a day" },
-          }
-        : {
-            id: "invite",
-            title: "Invite the company reader",
-            where: "Play Console",
-            kind: "outside" as const,
-            state,
-            reopenable: false,
-            outside: plan.steps[2]!.outside!,
-            browser: { sites: ["play.google.com"], url: users },
-          };
+    next === "prepare"
+      ? {
+          id: "cap",
+          title: "Cap the release agent",
+          where: "Crewlet",
+          kind: "change" as const,
+          state,
+          reopenable: false,
+          change: { tool: "set_token_budget", summary: "Cap release at 1M tokens a day" },
+        }
+      : {
+          id: "invite",
+          title: "Invite the company reader",
+          where: "Play Console",
+          kind: "outside" as const,
+          state,
+          reopenable: false,
+          outside: plan.steps[2]!.outside!,
+          browser: { sites: ["play.google.com"], url: users },
+        };
   return { ...p, taint: "web_page", steps: [first, second] };
 }
 
 // THE STEP AFTER A BROWSER STEP STARTS BY ITSELF on a plan written after
 // outside text, once the person chose Let Ask Crewlet do it on the revision
-// they saw: a key the step downloaded is saved (the card naming no press, and
-// the key reaching no request of the model's). Mutation: hold a step of a
-// tainted plan the choice took unchanged, and the key case fails. The change
-// and second vendor step cases are guards: no taint held them before, and
-// none may now.
+// they saw. Mutation: hold a step of a tainted plan the choice took unchanged,
+// and both cases fail.
 test.each([
-  {
-    next: "key",
-    title: "after the choice, a tainted plan's key step after a browser step saves with no press",
-  },
-  {
-    next: "prepare",
-    title: "guard: a tainted plan's change after a browser step is still prepared by itself",
-  },
-  {
-    next: "browser",
-    title: "guard: a tainted plan's second browser step still starts by itself",
-  },
+  { next: "prepare", title: "a tainted plan's change after a browser step is prepared by itself" },
+  { next: "browser", title: "a tainted plan's second browser step starts by itself" },
 ] as const)("$title", async ({ next }) => {
   let now = taintedAfterBrowser(next, 0);
   call.mockImplementation(async (route: string, body: { mode?: "auto" | "guide" }) => {
@@ -10696,42 +9867,21 @@ test.each([
   // THE SECOND STEP'S QUESTION IN THE APP stays open, so its begin is seen
   // and no run of it is drawn as ended.
   let begun = 0;
-  const app = installDesktop(["browser.begin", "file.taken", "file.get"], (m) =>
-    m !== "browser.begin"
-      ? { taken: true }
-      : begun++ === 0
-        ? { scopeId: SCOPE }
-        : new Promise(() => {}),
+  installDesktop(["browser.begin"], () =>
+    begun++ === 0 ? { scopeId: SCOPE } : new Promise(() => {}),
   );
   const askInBrowser = vi.fn();
   const askForPlan = vi.fn();
-  const engine = keyEngine(0);
   const using = { ...handlers(), askInBrowser, askForPlan };
   try {
-    drawWithStepUp(now, using as typeof on);
+    draw(now, { using: using as typeof on });
     await pressWay(AUTO_WAY);
     await waitFor(() => expect(askInBrowser).toHaveBeenCalledOnce());
-    if (next === "key") {
-      routeFile(
-        {
-          kind: "app_store_connect",
-          field: "identity:growth:app_store_connect",
-          plan: plan.plan_id,
-          step: "hand-in",
-        },
-        "-----BEGIN PRIVATE KEY-----",
-      );
-    }
     now = taintedAfterBrowser(next, 1, "auto");
     await act(async () => {
       for (const told of turnDone) told();
     });
-    if (next === "key") {
-      await waitFor(() => expect(app.invoke).toHaveBeenCalledWith("file.taken", { fileId: "f-1" }));
-      expect(engine.saves()).toHaveLength(1);
-      expect(screen.queryByText(/only when you press/)).toBeNull();
-      expect(modelSide(using)).not.toContain("BEGIN PRIVATE KEY");
-    } else if (next === "prepare") {
+    if (next === "prepare") {
       await waitFor(() => expect(askForPlan).toHaveBeenCalledOnce());
     } else {
       await waitFor(() => expect(begun).toBe(2));
@@ -10739,17 +9889,13 @@ test.each([
     expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
   } finally {
     removeDesktop();
-    vi.unstubAllGlobals();
   }
 });
 
 // WHAT THE CHOICE COVERS IS IN VIEW BEFORE IT (ADR-0186): a plan written
-// after outside text says so above the two ways, and each key step's row
-// names the agent and identity the plan saves its key as, from the engine's
-// binding, while the step is still folded; once chosen, the record keeps
-// where the key goes. Mutation: drop the plan's label, a key step's
-// destination or the record's, and this fails.
-test("before the choice a plan says whose words wrote it and where each key goes, and the record keeps it", async () => {
+// after outside text says so above the two ways. Mutation: drop the plan's
+// label, and this fails.
+test("before the choice a plan says whose words wrote it", async () => {
   const card = (mode?: "auto" | "guide"): AssistantPlanCard => {
     const p = keyPlanOf(mode);
     return {
@@ -10768,7 +9914,6 @@ test("before the choice a plan says whose words wrote it and where each key goes
   });
   // THE APP'S QUESTION before the vendor step stays open.
   installDesktop(["browser.begin"], () => new Promise(() => {}));
-  const where = "Saves the key to Growth as its App Store Connect identity";
   try {
     draw(now, { using: { ...handlers(), askInBrowser: vi.fn() } as typeof on });
     const choice = await screen.findByRole("group", { name: WAYS });
@@ -10776,11 +9921,6 @@ test("before the choice a plan says whose words wrote it and where each key goes
       "This plan was written after reading an agent's question, which may hold words written outside the company, so check each step before you allow it.",
     );
     expect(label.compareDocumentPosition(choice) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    const key = stepItem("Hand the key to Crewlet");
-    expect(within(key).getByText(where)).toBeTruthy();
-    expect(within(key).queryByRole("button")).toBeNull();
-    await pressWay(AUTO_WAY);
-    expect(await screen.findByText(`Recorded: Let Ask Crewlet do it. ${where}.`)).toBeTruthy();
   } finally {
     removeDesktop();
   }
@@ -10920,7 +10060,7 @@ const SEAT_INVITE = "seat-invite:11950798a4";
 const SEAT_READY = "seat-ready:11950798a4";
 
 /**
- * Google Play's setup carrying SRE's goal, Operate like its App Store Connect
+ * Google Play's setup carrying SRE's goal, Operate like its Acme Storefront
  * access, at `stage`: SRE turned on, its change proposed, its own account to
  * invite, invited in the browser and not yet read, and its row working.
  */
@@ -11407,7 +10547,6 @@ interface ClaimBody {
 /** The acts the engine takes a claim on (`wire.PlanActs`); it refuses any other. */
 const ENGINE_ACTS: ReadonlySet<string> = new Set([
   "browser",
-  "save_key",
   "prepare",
   "fill",
   "ask",
@@ -12239,12 +11378,11 @@ test.each([
   },
 );
 
-// A HELD STEP, AND A KEY'S SAVE, STILL WAIT FOR A PRESS AFTER A RELOAD
-// (ADR-0186): the recorded choice arms a new view, but a step the engine
-// holds for the person's press starts only at Continue, and a key the app
-// holds is saved only after a press made in that view. Mutation: let the
-// recorded choice lift a hold, or save the key on it, and this fails.
-test("a held step and a key's save still wait for a press after a reload", async () => {
+// A HELD STEP STILL WAITS FOR A PRESS AFTER A RELOAD (ADR-0186): the recorded
+// choice arms a new view, but a step the engine holds for the person's press
+// starts only at Continue. Mutation: let the recorded choice lift a hold, and
+// this fails.
+test("a held step still waits for a press after a reload", async () => {
   const held = heldSecond({ marked: true, revised: false });
   leaseEngine(held);
   const app = installDesktop(["browser.begin"], () => ({ scopeId: SCOPE }));
@@ -12259,43 +11397,15 @@ test("a held step and a key's save still wait for a press after a reload", async
     expect(app.invoke.mock.calls.filter(([m]) => m === "browser.begin")).toHaveLength(0);
   } finally {
     removeDesktop();
-    cleanup();
-  }
-
-  const keyed = { ...keyPlanOf("auto"), proceeded: 1 };
-  leaseEngine(keyed);
-  installDesktop(["browser.begin", "file.taken", "file.get"]);
-  routeFile(
-    {
-      kind: "app_store_connect",
-      field: "identity:growth:app_store_connect",
-      plan: plan.plan_id,
-      step: "hand-in",
-    },
-    "-----BEGIN PRIVATE KEY-----",
-  );
-  const engine = keyEngine(0);
-  try {
-    drawWithStepUp(keyed, { ...handlers(), askInBrowser: vi.fn() } as typeof on);
-    const step = stepItem("Hand the key to Crewlet");
-    const go = await within(step).findByRole("button", { name: "Continue" });
-    await act(async () => {});
-    expect(engine.saves()).toHaveLength(0);
-    fireEvent.click(go);
-    await waitFor(() => expect(engine.saves()).toHaveLength(1));
-  } finally {
-    removeDesktop();
-    vi.unstubAllGlobals();
   }
 });
 
 /** Where a plan of every kind of step stands: before each step, then done. */
-const EVERY_STAGES = ["chosen", "proposed", "applied", "downloaded", "saved", "checked"] as const;
+const EVERY_STAGES = ["chosen", "proposed", "applied", "browsed", "checked"] as const;
 
 /**
  * A goal plan with one step of each kind the runner works: a change, a step
- * in the browser that downloads a key, the key's save to an agent, and a
- * check; at `stage`, every step before it done.
+ * in the browser, and a check; at `stage`, every step before it done.
  */
 function everyKind(stage: (typeof EVERY_STAGES)[number] | null): AssistantPlanCard {
   const at = stage === null ? -1 : EVERY_STAGES.indexOf(stage);
@@ -12327,6 +11437,7 @@ function everyKind(stage: (typeof EVERY_STAGES)[number] | null): AssistantPlanCa
       },
       {
         ...keyed.steps[0]!,
+        browser: { sites: ["console.storefront.example"], url: users },
         reopenable: false,
         state: state(at >= 3, at === 2),
         ...(at >= 3
@@ -12341,14 +11452,13 @@ function everyKind(stage: (typeof EVERY_STAGES)[number] | null): AssistantPlanCa
             }
           : {}),
       },
-      { ...keyed.steps[1]!, state: state(at >= 4, at === 3) },
       {
         reopenable: false,
         id: "works",
-        title: "Growth reaches App Store Connect",
+        title: "Growth reaches Acme Storefront",
         where: "Crewlet",
         kind: "check",
-        state: state(at >= 5, at === 4),
+        state: state(at >= 4, at === 3),
         watch: "check",
       },
     ],
@@ -12356,11 +11466,9 @@ function everyKind(stage: (typeof EVERY_STAGES)[number] | null): AssistantPlanCa
 }
 
 // THE PLAN THE PERSON LET ASK CREWLET DO FINISHES WITH NO PRESS BUT THE
-// CONSENTS (ADR-0186): a change, a step in the browser that downloads a key,
-// the key's save to an agent and a check, worked one after another in one
-// view; the person presses Let Ask Crewlet do it, approves the change, allows
-// the browser in the app and confirms it is them for the key, and nothing
-// else. Mutation: hold any act for a press, or drop a claim the engine
+// CONSENTS (ADR-0186): a change, a step in the browser and a check, worked one
+// after another in one view; the person presses Let Ask Crewlet do it, approves
+// the change and allows the browser in the app, and nothing else. Mutation: hold any act for a press, or drop a claim the engine
 // refuses again, and the plan stops short of done.
 test("a plan of every kind of step finishes with no press but the person's consents", async () => {
   let thread: AssistantCardEvent[] = [];
@@ -12371,10 +11479,7 @@ test("a plan of every kind of step finishes with no press but the person's conse
       return everyKind("checked");
     }
   });
-  const app = installDesktop(["browser.begin", "file.taken", "file.get"], (method) =>
-    method === "browser.begin" ? { scopeId: SCOPE } : {},
-  );
-  const saves = keyEngine(1);
+  const app = installDesktop(["browser.begin"], () => ({ scopeId: SCOPE }));
   const askForPlan = vi.fn(async (): Promise<SendRefusal | null> => null);
   const askInBrowser = vi.fn(async (): Promise<SendRefusal | null> => null);
   const using = { ...handlers(), askForPlan, askInBrowser } as typeof on;
@@ -12386,7 +11491,6 @@ test("a plan of every kind of step finishes with no press but the person's conse
       <Router>
         <Announcer label="Announcements" />
         <LayerHost>
-          <StepUpHost />
           <CardBlock
             event={own}
             local={undefined}
@@ -12430,30 +11534,14 @@ test("a plan of every kind of step finishes with no press but the person's conse
     noPress();
     turns = [runTurn("make-key", "completed")];
 
-    routeFile(
-      {
-        kind: "app_store_connect",
-        field: "identity:growth:app_store_connect",
-        plan: plan.plan_id,
-        step: "hand-in",
-      },
-      "-----BEGIN PRIVATE KEY-----",
-    );
-    await ends("downloaded");
-    const dialog = await screen.findByRole("dialog", { name: "Confirm it’s you" });
-    fireEvent.change(within(dialog).getByLabelText("Password"), { target: { value: "s3cret" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Confirm" }));
-    await waitFor(() => expect(saves.saves()).toHaveLength(2));
-
-    await ends("saved");
+    await ends("browsed");
     expect(await screen.findByText("Every step is done")).toBeTruthy();
     noPress();
     expect(askForPlan).toHaveBeenCalledOnce();
     expect(askInBrowser).toHaveBeenCalledOnce();
     expect(app.invoke.mock.calls.filter(([m]) => m === "browser.begin")).toHaveLength(1);
-    expect(engine.claims().map((c) => c.act)).toEqual(["prepare", "browser", "save_key"]);
+    expect(engine.claims().map((c) => c.act)).toEqual(["prepare", "browser"]);
   } finally {
     removeDesktop();
-    vi.unstubAllGlobals();
   }
 });

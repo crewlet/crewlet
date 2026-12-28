@@ -10,9 +10,9 @@ import (
 type Agent struct {
 	Handle string
 
-	// IDs are every id its account acts and is named under, and Name is what
-	// a mention of it holds. Both are empty for an agent with no account
-	// there, which can still be named by its handle.
+	// IDs are every id its account acts and is named under, and Name its name
+	// there. A mention holds one or the other. Both are empty for an agent
+	// with no account there, which can still be named by its handle.
 	IDs  []string
 	Name string
 }
@@ -101,9 +101,10 @@ func (c Company) accounts(ids []string) []string {
 }
 
 // Wakes is whom the event names, in the order of its entries, each agent once
-// and with the first reason. The agent that acted is among them where an entry
-// names it: whether its own act is news to it is for the caller, which knows
-// [module.Event.TellAuthor] and records why an agent was not woken.
+// and with the first reason, and at an agent's own address that agent alone. The
+// agent that acted is among them where an entry names it: whether its own act is
+// news to it is for the caller, which knows [module.Event.TellAuthor] and records
+// why an agent was not woken.
 func (r Reading) Wakes(c Company) []Wake {
 	var out []Wake
 	for _, a := range r.Event.For {
@@ -117,7 +118,9 @@ func (r Reading) Wakes(c Company) []Wake {
 			}
 		}
 	}
-	return out
+	// LAST, or an entry that counts only where nobody was named would count at every
+	// address but that of the one who was.
+	return slices.DeleteFunc(out, func(w Wake) bool { return c.Addressee != "" && w.Handle != c.Addressee })
 }
 
 // named is whom one entry names.
@@ -157,9 +160,11 @@ func (r Reading) named(a module.Audience, c Company) []Wake {
 	case !a.Mention.IsZero():
 		texts, before := folded(a.Mention.All(r.doc)), folded(a.Except.Values(r.doc))
 		for _, g := range c.Agents {
-			as, ok := mentionOf(a.As, g, c.Setting)
-			in := func(text string) bool { return mentions(text, as) }
-			if ok && slices.ContainsFunc(texts, in) && !slices.ContainsFunc(before, in) {
+			ways := mentionsOf(a.As, g, c.Setting)
+			in := func(text string) bool {
+				return slices.ContainsFunc(ways, func(as string) bool { return mentions(text, as) })
+			}
+			if slices.ContainsFunc(texts, in) && !slices.ContainsFunc(before, in) {
 				add(g.Handle, a.Waits, true)
 			}
 		}

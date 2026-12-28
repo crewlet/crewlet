@@ -23,7 +23,6 @@ import (
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
-	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/gitlet"
@@ -42,6 +41,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/search"
 	"github.com/crewlet/crewlet/internal/seat/placement"
+	"github.com/crewlet/crewlet/internal/slack"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -656,8 +656,8 @@ func (e *Engine) startNativeCollector(ctx context.Context) {
 }
 
 // startCollectorOver starts the collector over n's estates and the core's
-// artifacts, assistant and executor estates ([objectEstatesFor]), and answers
-// why it did not.
+// artifacts, assistant, executor and email estates ([objectEstatesFor]), and
+// answers why it did not.
 //
 // A RUNTIME THAT OFFERS NO ESTATE IS REFUSED, NEVER SKIPPED: every published
 // runtime offers one per declaring domain, so none is a wiring mistake, and
@@ -668,7 +668,7 @@ func (e *Engine) startCollectorOver(ctx context.Context, n *native) error {
 		return nil
 	}
 	refs, err := collect.Sources(references.All, objectEstatesFor(n, e.ArtifactsReader(),
-		e.AssistantReader(), e.ExecutorReader())...)
+		e.AssistantReader(), e.ExecutorReader(), e.EmailLogReader())...)
 	if err != nil {
 		return err
 	}
@@ -1683,39 +1683,48 @@ func (l liveSeats) ResolveSeat(ref string) (string, bool) {
 	return found[0].Seat.Handle, true
 }
 
-// liveChannels is the chart's chat surfaces and unit channels against the
+// liveChannels is the company's chat and the chart's unit channels against the
 // CURRENT epoch: the [builtin.ChannelDirectory] a decision's inform is checked
 // through.
 type liveChannels struct{ engine *Engine }
 
 var _ builtin.ChannelDirectory = liveChannels{}
 
-// ChatSurfaces is the chat surfaces a seat can post on.
+// ChatOf is the company's chat where a seat can post on it.
 //
-// BOTH HALVES, since each alone admits a promise nobody can keep: a company
-// surface the seat has no bot on gives it no tools, and a bot on a surface the
-// company turned off has no transport. Slack is on by being declared
-// ([Engine.startNotifications]'s rule).
+// BOTH HALVES, since each alone admits a promise nobody can keep: a chat the
+// seat has no bot on gives it no tools, and a bot on a chat the company
+// doesn't run has no transport. Slack runs by being declared
+// ([Engine.startNotifications]'s rule); at a connection it is the account that the seat
+// was found to have there.
 //
 // THE ENGINE'S OWN CHAT NEEDS NO BOT: an agent seat of a Chatlet company posts
-// as itself ([decision.InformChat]) into a public unit room.
-func (c liveChannels) ChatSurfaces(handle string) []decision.InformSurface {
+// as itself, under Chatlet's feed source, into a public unit room.
+func (c liveChannels) ChatOf(handle string) string {
 	company := c.engine.Company()
 	if company == nil || company.Org == nil || company.Config == nil {
-		return nil
+		return ""
 	}
 	seat := company.Org.SeatByHandle(handle)
-	if seat == nil {
-		return nil
+	if seat == nil || seat.IsHuman() {
+		return ""
 	}
-	var out []decision.InformSurface
+	if company.Config.ChatBackendFor() == config.ChatChatlet {
+		return chatlet.Source
+	}
 	if company.Config.Integrations.Slack != nil && seat.Slack.BotToken != "" {
-		out = append(out, decision.InformSlack)
+		return slack.Backend
 	}
-	if company.Config.ChatBackendFor() == config.ChatChatlet && !seat.IsHuman() {
-		out = append(out, decision.InformChat)
+	on, _ := company.Config.VendorChat()
+	conn, err := c.engine.connection(on.Name)
+	if err != nil {
+		return ""
 	}
-	return out
+	able, _, err := conn.Able(c.engine.agentsOn(conn.Name), c.engine.LookupSecret)
+	if err != nil || !slices.Contains(able, seat.Handle()) {
+		return ""
+	}
+	return conn.Name
 }
 
 // UnitChannels is every channel a unit DECLARES, once each, in chart order.

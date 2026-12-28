@@ -36,7 +36,7 @@ const (
 	// RaiseScope is a wider reach: another entry, or the list emptied where an
 	// empty one is everything.
 	RaiseScope OrgRaiseKind = "scope"
-	// RaisePermission is a GitHub App permission added or raised to write.
+	// RaisePermission is one of an app's permissions added or raised to write.
 	RaisePermission OrgRaiseKind = "permission"
 	// RaiseGrant is a grant beside the level, added or altered.
 	RaiseGrant OrgRaiseKind = "grant"
@@ -62,10 +62,10 @@ type OrgRaise struct {
 func (r OrgRaise) Field() string { return "integrations." + r.Lane + "." + r.Name }
 
 // seatLevelFields is every field of a seat block that says its level. A lane's
-// are read together: GitLab holds a default role or a custom one, Confluence a
+// are read together: Confluence holds a
 // space role or space permissions, Google Analytics narrows operate by `role`.
 var seatLevelFields = []string{
-	"level", "role", "access_level", "member_role_id", "project_role", "space_role", "operations",
+	"level", "role", "project_role", "space_role", "operations",
 }
 
 // absence is what an empty list of a seat block reaches.
@@ -84,15 +84,12 @@ const (
 var seatListAbsence = map[string]absence{
 	"github.permissions": reachesNothing,
 	"github.repos":       reachesEverything,
-	"gitlab.projects":    reachesEverything,
 	// Every project or space the company names, once a role is held there.
 	"jira.projects":     reachesEverything,
 	"confluence.spaces": reachesEverything,
 	// Product access only, the least the lane gives.
 	"confluence.operations": reachesNothing,
 
-	"scaleway.projects":     reachesNothing,
-	"scaleway.grants":       reachesNothing,
 	"aws.grants":            reachesNothing,
 	"google_cloud.projects": reachesNothing,
 	"google_cloud.grants":   reachesNothing,
@@ -102,7 +99,6 @@ var seatListAbsence = map[string]absence{
 	// empty one reaches nothing. The COMPANY's list of the same name is the one
 	// whose absence is everything, and no lead writes it.
 	"meta_ads.ad_accounts":        reachesNothing,
-	"app_store_connect.apps":      reachesNothing,
 	"apple_ads.ad_accounts":       reachesNothing,
 	"google_analytics.properties": reachesNothing,
 	"admob.accounts":              reachesNothing,
@@ -213,7 +209,7 @@ func raisedPart(d *module.Definition, was, is RoleConnection) []OrgRaise {
 	if on && !SeatAccessOn(was.Enabled) {
 		return []OrgRaise{{Kind: RaiseOn, Name: "enabled"}}
 	}
-	if !on && len(is.Settings) == 0 && is.Level == "" && len(is.Scope) == 0 && len(is.Grants) == 0 {
+	if !on && len(is.Settings) == 0 && is.Level == "" && len(is.Permissions) == 0 && len(is.Scope) == 0 && len(is.Grants) == 0 {
 		return nil
 	}
 	var out []OrgRaise
@@ -224,6 +220,9 @@ func raisedPart(d *module.Definition, was, is RoleConnection) []OrgRaise {
 		if held, now := place(was.Level), place(is.Level); held < 0 || now < 0 || now > held {
 			out = append(out, OrgRaise{Kind: RaiseLevel, Name: "level"})
 		}
+	}
+	if permissionsMore(was.Permissions, is.Permissions) {
+		out = append(out, OrgRaise{Kind: RaisePermission, Name: "permissions"})
 	}
 	// WHAT AN EMPTY SCOPE REACHES is the module's to say, so of one that was not read
 	// every other scope is more.
@@ -272,14 +271,9 @@ func raisedField(was, is *Role, lane, name string, then, now reflect.Value) (Org
 		return RaiseScope, scopeRaised(lane, name, held, scope)
 	}
 	switch now := now.Interface().(type) {
-	case map[string]GitHubAccess:
-		held, _ := then.Interface().(map[string]GitHubAccess)
-		for permission, access := range now {
-			if access.Rank() > held[permission].Rank() {
-				return RaisePermission, true
-			}
-		}
-		return RaisePermission, false
+	case map[string]PermissionLevel:
+		held, _ := then.Interface().(map[string]PermissionLevel)
+		return RaisePermission, permissionsMore(held, now)
 	case []SeatGrant:
 		held, _ := then.Interface().([]SeatGrant)
 		return RaiseGrant, grantsMore(held, now)
@@ -290,6 +284,17 @@ func raisedField(was, is *Role, lane, name string, then, now reflect.Value) (Org
 		}
 	}
 	return RaiseSetting, true
+}
+
+// permissionsMore reports whether now has a permission that held has not, or has at a
+// lower level. One this build has no level of is a raise wherever it changed.
+func permissionsMore(held, now map[string]PermissionLevel) bool {
+	for permission, level := range now {
+		if level.Rank() > held[permission].Rank() || !level.Valid() && level != held[permission] {
+			return true
+		}
+	}
+	return false
 }
 
 // grantsMore reports whether now has a grant that held has not.
@@ -335,18 +340,6 @@ func widens(lane string, empty absence, held, now []string) bool {
 // the one was holds, cannot be shown to be lower.
 func levelRaised(was, is *Role, lane string) bool {
 	switch lane {
-	case "gitlab":
-		w, i := orZero(was.Integrations.GitLab), orZero(is.Integrations.GitLab)
-		// A CUSTOM ROLE HAS NO PLACE among the default ones, and no level at
-		// all is not a lower one while the agent is on.
-		if w.MemberRoleID != 0 || i.MemberRoleID != 0 || i.AccessLevel == 0 {
-			return true
-		}
-		// PLANNER IS NUMBERED BELOW REPORTER AND HOLDS WHAT IT DOES NOT:
-		// creating, editing and deleting wiki pages
-		// (https://docs.gitlab.com/user/permissions/).
-		return i.AccessLevel > w.AccessLevel ||
-			w.AccessLevel == GitLabRoleReporter && i.AccessLevel == GitLabRolePlanner
 	case "jira":
 		// A PROJECT ROLE is what each project's permission scheme makes of it,
 		// so only holding none is less than holding another.
@@ -369,10 +362,6 @@ func levelRaised(was, is *Role, lane string) bool {
 // them; nil for a lane whose levels the document knows no order for.
 func seatLevels(lane string) []string {
 	switch lane {
-	case "digitalocean":
-		return DigitalOceanLevels()
-	case "scaleway":
-		return ScalewayLevels()
 	case "aws":
 		return AWSLevels()
 	case "google_cloud":

@@ -588,6 +588,11 @@ type Given struct {
 	// of the job's environment for the names it shares. Nil sets none.
 	HomePaths map[string][]string
 
+	// GitHosts are the hosts that the box's git signs in to beside Gitlet, each by a file
+	// of Setup's credential steps: in every setup step's command and in the job. Nil
+	// signs it in to none.
+	GitHosts []GitHost
+
 	// OwnFolder is a folder of the box's home, relative to it, that holds nothing
 	// but files of Setup's credential steps: a box used again holds there what this
 	// launch gives and nothing else ([renewOwnFolder]). Empty for none.
@@ -618,6 +623,21 @@ type AskBrief struct {
 	// and to act in its browser ([BrowserOutcome.Brief]). Empty where no person
 	// leads it.
 	Leads []string
+
+	// nobody says that the run's turn asks nobody ([AskBrief.forTurn]): what a
+	// browser seat's run would ask a person first it leaves undone.
+	nobody bool
+}
+
+// forTurn is a as the run of turn is told it: where that asks nobody
+// ([types.AsksNobody]), with no way to ask, which its seat's own prompt says too. THE
+// LAUNCH DECIDES IT, by what it writes on the run's row: a launcher that had to say so
+// would tell a run how to ask against its own prompt the day it forgot.
+func (a AskBrief) forTurn(turn TurnRef) AskBrief {
+	if types.AsksNobody(turn.ConversationKey, turn.WorkingFor) {
+		a.Text, a.nobody = nil, true
+	}
+	return a
 }
 
 // text is the brief written for a run listed tools, "" where the engine
@@ -715,6 +735,11 @@ type OpenedJob struct {
 	// nothing of it. The runner's, as CallIDMeta is.
 	NamesTool func(name, server, tool string) bool
 
+	// Prompts reads and answers what the job's harness asks a person itself
+	// ([Prompter]), nil for a harness that hands no prompt over, and for a run whose
+	// turn asks nobody ([PendingRun.NamedJob]). The runner's, as CallIDMeta is.
+	Prompts Prompts
+
 	// ParkedCalls is how many calls the job is parked on already, as its row
 	// holds them ([PendingRun.ParkedCalls]): zero for a job just opened, and
 	// the row's count for one a node serves again after taking its seat over.
@@ -748,11 +773,12 @@ type JobTerms struct {
 	CallIDMeta  string
 	CallCeiling time.Duration
 	// AsksHold is [HoldAsker]'s, ShellLimit [ShellLimiter]'s, SavedMemoryDir
-	// [MemorySaver]'s, and NamesTool [ToolNamer]'s.
+	// [MemorySaver]'s, NamesTool [ToolNamer]'s, and Prompts [Prompter]'s.
 	AsksHold       bool
 	ShellLimit     string
 	SavedMemoryDir string
 	NamesTool      func(name, server, tool string) bool
+	Prompts        Prompts
 }
 
 // NamedJob is the job r's row names, as what serves its box is told it
@@ -767,6 +793,12 @@ func (r PendingRun) NamedJob(lastSeq int, terms JobTerms) OpenedJob {
 	job := OpenedJob{LaunchID: r.LaunchID, Round: r.Round, LastSeq: lastSeq, CallIDMeta: terms.CallIDMeta,
 		CallCeiling: terms.CallCeiling, ParkedCalls: len(r.ParkedCalls), AsksHold: terms.AsksHold,
 		ShellLimit: terms.ShellLimit, SavedMemoryDir: terms.SavedMemoryDir, NamesTool: terms.NamesTool}
+	// ITS HARNESS'S PROMPTS TOO, but for a turn that asks nobody: named nobody to hand them
+	// to, the harness refuses each such step itself, and offers no question tool and no plan
+	// mode, which its agent would leave only on somebody's yes.
+	if !types.AsksNobody(r.ConversationKey, r.WorkingFor) {
+		job.Prompts = terms.Prompts
+	}
 	if RelaysScreen(r.Launch.Browser) {
 		job.Browser = JobBrowserReady
 	}
@@ -807,6 +839,11 @@ type Opening struct {
 	// skills it is handed as its own ([RunRequest.SkillLoads]); the zero
 	// value names nowhere, which a job handed none needs.
 	SkillLoads SkillWiring
+
+	// Prompts is where the job's harness hands the prompts it would put to the person
+	// at its terminal ([RunRequest.Prompts]); the zero value names nowhere, for a
+	// harness that hands none over ([OpenedJob.Prompts]).
+	Prompts PromptWiring
 
 	// Browser is where the job's browser relay posts its screen
 	// ([RunRequest.Browser]), handed to the run only once BrowserReady is
@@ -1260,6 +1297,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	var steer SteerWiring
 	var hold, memorySaves string
 	var skillLoads SkillWiring
+	var prompts PromptWiring
 	// servers and freshServers are what naming the job adds to the box's own
 	// tool servers, joined once those are read.
 	var servers, freshServers map[string]MCPServer
@@ -1300,7 +1338,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		servers, bridgedTools = named.Servers, named.Tools
 		tokens = append(tokens, named.Token)
 		steer, hold, memorySaves = named.Steer, named.Hold, named.Memory
-		skillLoads = named.SkillLoads
+		skillLoads, prompts = named.SkillLoads, named.Prompts
 		browserWiring, browserReady = named.Browser, named.BrowserReady
 	}
 
@@ -1371,6 +1409,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		return LaunchResult{}, fmt.Errorf("sandbox: the run's environment: %w", err)
 	}
 	req.Spec.Env, req.Spec.Issued = env, issuedNames(env, req.given.Issued)
+	req.Spec.gitHosts = gitHosts{hosts: req.given.GitHosts, gitlet: added.GitOwn[GitConfigParametersVar]}
 	gitAccess := added.GitAccess
 	if gitAccess != "" {
 		// THE CREDENTIAL'S FILE, named to the job by its path in the box once the
@@ -1681,7 +1720,8 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		Held:         addressed.held,
 		Stated:       addressed.stated,
 		SeededLogin:  launchSeeded(req, box),
-		GitOwn:       added.GitOwn,
+		GitOwn:       req.Spec.gitHosts.over(added.GitOwn, box.Home()),
+		GitHosts:     gitHostsSaid(req.given.GitHosts),
 		// FROM THE SPEC, which is where the provider default and the
 		// seat's override have already been reconciled. A Limits the
 		// caller passed alongside would be a second answer to the same
@@ -1727,6 +1767,9 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		// [Opening.SkillLoads].
 		Skills:     req.Skills,
 		SkillLoads: skillLoads,
+		// AND WHERE ITS HARNESS HANDS THE PROMPTS IT WOULD PUT TO THE PERSON AT ITS
+		// TERMINAL — see [Opening.Prompts].
+		Prompts: prompts,
 		// THE CREDIT ON THE JOB'S OWN COMMITS, naming the turn — the run's
 		// page is addressed by it, and every job of the turn is that one
 		// run's — the seat, and the item the turn is charged to
@@ -2277,11 +2320,12 @@ func buildSystem(req LaunchRequest, workspace string, browserOut *BrowserOutcome
 		own = agentRunNote + "\n\n" + own
 	}
 	listed := toolsListed(req.given.MCPServers)
+	ask := req.Ask.forTurn(req.Turn)
 	parts := []string{
 		own,
 		strings.TrimSpace(EnvironmentBrief(workspace, req.given.Setup, req.given.MCPServers,
-			browserOut.Brief(listed, req.Ask.Leads))),
-		strings.TrimSpace(req.Ask.text(listed)),
+			browserOut.Brief(listed, ask))),
+		strings.TrimSpace(ask.text(listed)),
 		workLeftRunning(listed, shellLimit),
 	}
 	return strings.Join(slices.DeleteFunc(parts, func(p string) bool { return p == "" }), "\n\n")
@@ -2338,7 +2382,7 @@ func withTelemetry(m *Manager, req LaunchRequest, box Sandbox, runner Runner) (m
 }
 
 // jobEnvFor is the environment a job is started with in box: the launch's own
-// with the run's telemetry ([withTelemetry]), and the paths of box's own home
+// with the run's telemetry ([withTelemetry]), and what names box's own home
 // ([withHomePaths]). A copy, never the launch's map.
 // An error where the telemetry's token cannot be minted ([withTelemetry]).
 func jobEnvFor(m *Manager, req LaunchRequest, box Sandbox, runner Runner) (map[string]string, error) {
@@ -2351,7 +2395,8 @@ func jobEnvFor(m *Manager, req LaunchRequest, box Sandbox, runner Runner) (map[s
 
 // withHomePaths is a copy of env with each of [Given.HomePaths] joined
 // onto box's own home beneath it, so the path is right in every backend's box,
-// and box's workspace above it ([WorkspaceVar]): the environment a job is
+// and above it box's workspace ([WorkspaceVar]) and the settings its git signs in
+// to [Given.GitHosts] by, whose files stand in that home: the environment a job is
 // started with but for its telemetry ([jobEnvFor]), which is also what the
 // launch reads an OpenCode box's point under ([PointAsk.Env]).
 func withHomePaths(env map[string]string, req LaunchRequest, box Sandbox) map[string]string {
@@ -2361,7 +2406,7 @@ func withHomePaths(env map[string]string, req LaunchRequest, box Sandbox) map[st
 	}
 	maps.Copy(out, env)
 	out[WorkspaceVar] = Workspace(box.Home())
-	return out
+	return req.Spec.gitHosts.over(out, box.Home())
 }
 
 // RunEnvFor is [withTelemetry] under a name a test can reach.

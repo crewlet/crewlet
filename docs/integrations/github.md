@@ -3,7 +3,7 @@
 GitHub is a **served code host**: a delivery from github.com or a GitHub
 Enterprise Server wakes the seat it concerns, and `crewlet github provision`
 registers the webhooks that carry it. A company can run it beside
-[GitLab](gitlab.md), for a migration or an open-source presence.
+another code host, for a migration or an open-source presence.
 
 Three separate surfaces:
 
@@ -78,7 +78,7 @@ integrations:
   agents all hold apps still sets one, because enabling this block turns on the
   organization route. Every delivery to `POST /webhooks/github` is verified as
   HMAC-SHA256 over the raw body against `X-Hub-Signature-256`; a route with
-  nothing to verify with answers **503**. Unlike GitLab's, this secret has no
+  nothing to verify with answers **503**. This secret has no
   required shape: GitHub signs with any string verbatim.
 - **`POST /webhooks/github/{handle}`** is the same route addressed to one seat,
   and is what a [per-agent GitHub App](#one-github-app-per-agent) delivers to.
@@ -89,11 +89,11 @@ integrations:
   `integrations.github.webhook_secret` (what a single organization app pointed
   at one seat signs with). With neither it answers **503**.
 
-  GitHub delivers to **every** app installed on a repository, each delivery with
-  its own `X-GitHub-Delivery`: a repository five agents work produces five
-  deliveries of one comment. These are five agents being told, not duplicates
-  to collapse; without the seat in the path nothing downstream could tell them
-  from a redelivery. The handle travels on the published event as `handle`.
+  GitHub delivers to **every** app installed on a repository, each time under
+  the event's one `X-GitHub-Delivery`: a repository five agents work produces
+  five deliveries of one comment. The first one taken wakes every agent the
+  comment is for, and the others are answered `duplicate`. The handle travels on
+  the published event as `handle`.
 
   The bare `POST /webhooks/github` stays for a single app serving a whole
   organisation, where a delivery names no seat and only the organization's
@@ -777,11 +777,12 @@ A [check](../concepts/checks.md) reads GitHub through the same agent installatio
 ## Webhooks
 
 `POST /webhooks/github` verifies HMAC-SHA256 over the raw body against
-`X-Hub-Signature-256`, and dedupes on `X-GitHub-Delivery`, a per-delivery uuid
-that is the same on every retry and on a manual redelivery, so a redelivery
-does not wake the seat again. The fleet remembers every delivery it took for
-eight days, past the three GitHub keeps one it can redeliver, so a redelivery
-of a taken delivery is answered `duplicate` however late it comes.
+`X-Hub-Signature-256`, and dedupes on `X-GitHub-Delivery`, a uuid of the event
+that is the same at every hook it is sent to, on every retry and on a manual
+redelivery, so none of these wakes the seat again. The fleet remembers every
+delivery it took for eight days, past the three GitHub keeps one it can
+redeliver, so a redelivery of a taken delivery is answered `duplicate` however
+late it comes.
 
 GitHub does not send a failed delivery again on its own. A node that becomes
 ready asks GitHub to redeliver what got no answer or a `5xx` in the last

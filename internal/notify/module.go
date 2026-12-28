@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -12,6 +13,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -89,8 +92,10 @@ type ModuleOptions struct {
 
 	Follows ModuleFollows
 
-	// Counter counts across the fleet, since a loop's turns run on any node.
+	// Counter counts across the fleet, since a loop's turns run on any node, and
+	// Claims is the fleet's too, since so does what handles an event's copies.
 	Counter coord.Counter
+	Claims  coord.Claims
 
 	// Org is the company, whose units have the projects and the page spaces that an
 	// event names.
@@ -107,9 +112,9 @@ func NewModule(o ModuleOptions) (Parser, Prompt, error) {
 		return nil, nil, errors.New("notify: a module's parser needs the name of its connection")
 	case o.Definition == nil || o.Definition.Webhook == nil:
 		return nil, nil, fmt.Errorf("notify: the module of %q has no webhook, so nothing of it is parsed", o.Connection)
-	case o.Setting == nil, o.Follows == nil, o.Counter == nil, o.Org == nil:
-		return nil, nil, fmt.Errorf("notify: the parser of %q needs its settings, its follows, its counter and the "+
-			"company", o.Connection)
+	case o.Setting == nil, o.Follows == nil, o.Counter == nil, o.Claims == nil, o.Org == nil:
+		return nil, nil, fmt.Errorf("notify: the parser of %q needs its settings, its follows, its counter, its claims "+
+			"and the company", o.Connection)
 	}
 	if o.Now == nil {
 		o.Now = time.Now
@@ -201,18 +206,66 @@ func (p *moduleParser) Parse(ctx context.Context, w types.RawWebhook, r *Registr
 
 	out := make([]Routed, 0, len(wakes))
 	for _, wake := range wakes {
+		id := moduleWakeID(p.Connection, reading.ID, wake.Handle)
+		if p.elsewhere(ctx, id, w.Handle) {
+			continue
+		}
 		if wake.Because == "" && slices.ContainsFunc(company.Followers,
 			func(f deliver.Follower) bool { return f.Handle == wake.Handle }) {
 			// The one reason the engine knows better than the file does.
 			wake.Because = "You are in this conversation"
 		}
-		routed := Routed{Inbound: p.inbound(reading, wake), To: Recipient{Handle: wake.Handle}}
+		routed := Routed{Inbound: p.inbound(reading, wake), To: Recipient{Handle: wake.Handle}, WakeID: id}
 		if reading.By == "" && !p.allow(ctx, wake.Handle, thread) {
 			routed.Refused = ReasonNobodyActed
 		}
 		out = append(out, routed)
 	}
 	return Sequence(out, Sequenced{At: reading.At, Late: ModuleDeliveryWindow}), nil
+}
+
+// moduleWakeID is the id of the wake that an event, by the app's own id for it, is to one
+// agent: the same whichever address the event came to, whenever the app sends it again and
+// on every node. Nil, which takes the delivery's ([DeliveryWakeID]), where the message has
+// no id.
+func moduleWakeID(connection, event, handle string) uuid.UUID {
+	if event == "" {
+		return uuid.Nil
+	}
+	// The app's words LAST, so that no id of one agent's reads as another's.
+	return uuid.NewSHA1(moduleWakeNamespace, []byte(connection+"\x00"+handle+"\x00"+event))
+}
+
+// moduleWakeNamespace scopes the ids [moduleWakeID] makes, fixed as
+// [deliveryWakeNamespace] is.
+var moduleWakeNamespace = uuid.MustParse("5d0f7a3e-9c41-5b8e-b1d6-2e7a4c90f318")
+
+// elsewhere reports whether a copy of the event that came to the other address has this
+// agent already: its own and the company's both name it, and either may come first.
+//
+// ONE ID IS ONE WAKE to the seat's inbox and the completion ledger, but they come after
+// what counts an agent's wakes ([moduleParser.allow], the seat's rate limit). What gets by
+// here is theirs to catch: a copy that is late or handled again, or one that comes while
+// the store is away.
+//
+// TWO CLAIMS, since a delivery whose wake was not published is handled again: the claim of
+// its own address tells it that the one on the wake is its own. The wake's ends first, or
+// a delivery handled again between their ends would be let go of as another's copy.
+func (p *moduleParser) elsewhere(ctx context.Context, wake uuid.UUID, address string) bool {
+	if wake == uuid.Nil || len(p.Definition.Webhook.Addresses) < 2 {
+		return false
+	}
+	key := "module-wake|" + wake.String()
+	fresh, err := p.Claims.Claim(ctx, key+"|"+address, coord.MaxClaimTTL)
+	if err == nil {
+		var first bool
+		if first, err = p.Claims.Claim(ctx, key, coord.ClaimTTL); err == nil {
+			return fresh && !first
+		}
+	}
+	log.WarnContext(ctx, "module_copy_unclaimed", "source", p.Connection, "error", err,
+		"detail", "the event is handled at both addresses, and counts twice for an agent it reaches at both")
+	return false
 }
 
 // followers are the agents in a conversation already.
@@ -294,6 +347,10 @@ func (p *moduleParser) allow(ctx context.Context, handle, thread string) bool {
 		under(bucket, ModuleWakesPerConnection)
 }
 
+// ModuleAddress is the [AddressRule] of every module: whether somebody waits for the agent
+// is said on each event's own entry in the file, and not read off how it reached them.
+func ModuleAddress() AddressRule { return AddressRule{WaitsField: moduleWaitsField} }
+
 // The metadata one agent's copy carries, for the prompt to read back.
 const (
 	moduleBecauseField = "module_because"
@@ -303,6 +360,7 @@ const (
 	moduleTitleField   = "module_title"
 	moduleLinkField    = "module_link"
 	moduleAboutField   = "module_about"
+	moduleBatchField   = "module_batch"
 	moduleAnswerField  = "module_answer"
 
 	moduleWorkIDField      = "module_work_id"
@@ -365,6 +423,16 @@ func (p *moduleParser) inbound(r deliver.Reading, wake deliver.Wake) Inbound {
 		moduleWorkKeyField:     item.Key,
 		moduleWorkProjectField: item.Project,
 	}
+	if at := r.Chat; at != nil {
+		// A MESSAGE IN THE COMPANY'S CHAT is found again by what every chat's is: the
+		// indicator, the thread that was read back, the conversation a reply belongs to.
+		meta[TransportField], meta[ChannelField], meta[MessageIDField] = p.Connection, at.Channel, at.Message
+		meta[ThreadField], meta[ThreadAnchorField], meta[moduleBatchField] = at.Thread, at.Anchor(), at.Batch()
+		meta[BodySourceField] = string(provenance.SourceChatThread)
+		if at.Direct {
+			meta[ChannelKindField] = string(types.ChannelDM)
+		}
+	}
 	for name, value := range meta {
 		if value == "" {
 			delete(meta, name)
@@ -378,7 +446,7 @@ func (p *moduleParser) inbound(r deliver.Reading, wake deliver.Wake) Inbound {
 	if subject == "" {
 		subject = r.Event.Did
 	}
-	return Inbound{
+	in := Inbound{
 		Source: p.Connection,
 		// What happened, in the module's words: it is how a digest and the
 		// feed name the event, and how [modulePrompt.DigestBody] finds it.
@@ -387,8 +455,14 @@ func (p *moduleParser) inbound(r deliver.Reading, wake deliver.Wake) Inbound {
 		Subject:   subject,
 		Body:      r.Text,
 		Metadata:  meta,
-		Happened:  Happening(r.Event.Did, facts...),
 	}
+	if r.Chat != nil && !r.Event.Whole {
+		in.Comment = Commented(meta, r.Text, "")
+	}
+	if in.Comment == nil {
+		in.Happened = Happening(r.Event.Did, facts...)
+	}
+	return in
 }
 
 // answer says which of the module's tools answers, and with what. By the name
@@ -433,11 +507,11 @@ func (p modulePrompt) Source() string { return p.source }
 // the same words every time.
 func (p modulePrompt) SubjectIsLabel(n Inbound) bool { return n.Metadata[moduleTitleField] == "" }
 
-func (p modulePrompt) Addressed(n Inbound) bool  { return n.Metadata[moduleWaitsField] == "true" }
+func (p modulePrompt) Addressed(n Inbound) bool  { return ModuleAddress().Addressed(n.Metadata) }
 func (p modulePrompt) WakesActor(n Inbound) bool { return n.Metadata[moduleTellsField] == "true" }
 
 func (p modulePrompt) PartitionKey(metadata map[string]string, _ string) string {
-	return metadata[moduleAboutField]
+	return cmp.Or(metadata[moduleBatchField], metadata[moduleAboutField])
 }
 
 func (p modulePrompt) ConversationIdentity(metadata map[string]string, _ string) string {

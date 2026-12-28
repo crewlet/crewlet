@@ -22,18 +22,8 @@ const (
 	GoogleCloudCredentialURL = GoogleCloudConsoleURL + "apis/credentials"
 	GoogleCloudAudienceURL   = GoogleCloudConsoleURL + "auth/audience"
 
-	DigitalOceanURL     = "https://cloud.digitalocean.com/"
-	DigitalOceanTeamURL = DigitalOceanURL + "account/team"
-
-	AppStoreConnectURL = "https://appstoreconnect.apple.com/"
-
 	AWSConsoleURL = "https://console.aws.amazon.com/"
 	AWSStacksURL  = AWSConsoleURL + "cloudformation/home"
-
-	GitLabURL         = "https://gitlab.com/"
-	GitLabGroupsURL   = GitLabURL + "dashboard/groups"
-	GitLabTokensURL   = GitLabURL + "-/user_settings/personal_access_tokens"
-	GitLabLegacyToken = GitLabTokensURL + "/legacy/new"
 
 	AtlassianAdminURL     = "https://admin.atlassian.com"
 	AtlassianAPIKeysURL   = AtlassianAdminURL + "/o/{org_id}/api-keys"
@@ -50,23 +40,14 @@ const (
 	GoogleAnalyticsURL    = "https://analytics.google.com/analytics/web/"
 	GoogleAdsAccessURL    = "https://ads.google.com/aw/accountaccess/users"
 	SearchConsoleUsersURL = "https://search.google.com/search-console/users"
-
-	ScalewayConsoleURL      = "https://console.scaleway.com/"
-	ScalewayApplicationsURL = ScalewayConsoleURL + "iam/applications"
-	ScalewayPoliciesURL     = ScalewayConsoleURL + "iam/policies"
-	ScalewayAPIKeysURL      = ScalewayConsoleURL + "iam/api-keys"
-	ScalewayProjectsURL     = ScalewayConsoleURL + "organization/projects"
-	ScalewayOrganizationURL = ScalewayConsoleURL + "organization/settings"
-	ScalewaySecurityURL     = ScalewayConsoleURL + "settings/organization/security"
-	ScalewayQuotasURL       = ScalewayConsoleURL + "organization/quotas"
 )
 
 // grammars are the parameter grammars, each a vendor's own rule for the
 // value, compiled at first use: Gitlet's push hook is this binary and pays
 // every package's init (cmd/crewlet's TestTheHookPaysLittleForTheEnginesInit).
 type grammars struct {
-	digits, packageName, gcpProject, slug, hex32, hostname, orgID, ghLogin, glGroup,
-	repo, glProject, consolePath, awsRegion, scSite *regexp.Regexp
+	digits, packageName, gcpProject, slug, hex32, hostname, orgID, ghLogin,
+	repo, consolePath, awsRegion, scSite *regexp.Regexp
 }
 
 func compileGrammars() grammars {
@@ -79,11 +60,9 @@ func compileGrammars() grammars {
 		hostname:    regexp.MustCompile(`^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`),
 		orgID:       regexp.MustCompile(`^[0-9A-Za-z-]{1,64}$`),
 		ghLogin:     regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$`),
-		glGroup:     regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$`),
 		// repo is owner/name, each held to GitHub's grammar; a name never
 		// starts with a dot, so neither `.` nor `..` can be one.
 		repo:        regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}$`),
-		glProject:   regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,254}$`),
 		consolePath: regexp.MustCompile(`^[0-9]{1,25}/app/[0-9]{1,25}$`),
 		awsRegion:   regexp.MustCompile(`^[a-z]{2}(?:-gov|-iso[a-z]?)?-[a-z]+-[0-9]$`),
 		scSite:      regexp.MustCompile(`^(?:sc-domain:[a-z0-9.-]{1,253}|https?://[a-z0-9.-]{1,253}(?::[0-9]{1,5})?/[^?#\s]*)$`),
@@ -233,84 +212,6 @@ var vendors = sync.OnceValue(func() Set {
 			},
 		},
 		{
-			Kind: "gitlab", Hosts: []string{"gitlab.com"},
-			Params: map[string]Param{"host": host, "group": {Pattern: g.glGroup},
-				"project": {Pattern: g.glProject, Atlas: "{host}/{group}/", AtlasKind: "repository", AtlasOwner: true}},
-			Roots: []Root{
-				{ID: "home", Label: []string{"GitLab"}, URL: "https://{host}/"},
-				{ID: "group", Label: []string{"GitLab", "{group}"}, URL: "https://{host}/groups/{group}", Tail: true},
-				{ID: "project", Label: []string{"GitLab", "{project}"}, URL: "https://{host}/{project}",
-					Which: "project", Tail: true},
-				{ID: "account", Label: []string{"GitLab", "User settings"}, URL: "https://{host}/-/user_settings",
-					Tail: true},
-			},
-			Places: []Place{
-				{ID: "groups", Root: "home", Tail: "dashboard/groups", Label: []string{"GitLab", "Groups"}},
-				{ID: "identity_verification", Root: "home", Tail: "-/identity_verification",
-					Label: []string{"GitLab", "Identity verification"}},
-				{ID: "group", Root: "group", Label: []string{"GitLab", "{group}"}},
-				{ID: "group_members", Root: "group", Tail: "-/group_members",
-					Label: []string{"GitLab", "{group}", "Members"}},
-				{ID: "access_tokens", Root: "account", Tail: "personal_access_tokens",
-					Label: []string{"GitLab", "Personal access tokens"}},
-				{ID: "legacy_token", Root: "account", Tail: "personal_access_tokens/legacy/new",
-					Label: []string{"GitLab", "Personal access tokens", "Add new token"}},
-			},
-			Deny: []string{"users/sign_in", "users/sign_up", "users/sign_out", "oauth", "-/raw", "-/archive",
-				"-/jobs/*/artifacts", "uploads"},
-			Values: func(c *config.Company, deref func(string) string) Values {
-				if c == nil || c.Integrations.GitLab == nil {
-					return Values{"host": {"gitlab.com"}}
-				}
-				b := c.Integrations.GitLab
-				out := Values{"host": one(nil, hostOf(deref, b.URL, "gitlab.com"))}
-				if b.Provisioning != nil {
-					out["group"] = one(deref, b.Provisioning.Group)
-				}
-				return out
-			},
-		},
-		{
-			Kind: "digitalocean", Hosts: []string{"cloud.digitalocean.com"}, Values: none,
-			Roots: []Root{
-				{ID: "home", Label: []string{"DigitalOcean"}, URL: DigitalOceanURL},
-				{ID: "console", Label: []string{"DigitalOcean"}, URL: DigitalOceanURL, Tail: true},
-			},
-			Places: []Place{
-				{ID: "projects", Root: "console", Tail: "projects", Label: []string{"DigitalOcean", "Projects"}},
-				{ID: "team", Root: "console", Tail: "account/team", Label: []string{"DigitalOcean", "Team"}},
-				{ID: "api_tokens", Root: "console", Tail: "account/api/tokens",
-					Label: []string{"DigitalOcean", "API", "Tokens"}},
-				{ID: "new_api_token", Root: "console", Tail: "account/api/tokens/new",
-					Label: []string{"DigitalOcean", "API", "Tokens", "Generate New Token"}},
-				{ID: "security", Root: "console", Tail: "account/security",
-					Label: []string{"DigitalOcean", "Account", "Security"}},
-			},
-			Deny: []string{"login", "logout", "registrations", "sso", "oauth"},
-		},
-		{
-			Kind: "scaleway", Hosts: []string{"console.scaleway.com"}, Values: none,
-			Roots: []Root{
-				{ID: "home", Label: []string{"Scaleway console"}, URL: ScalewayConsoleURL},
-				{ID: "console", Label: []string{"Scaleway console"}, URL: ScalewayConsoleURL, Tail: true},
-			},
-			Places: []Place{
-				{ID: "organization", Root: "console", Tail: "organization/settings",
-					Label: []string{"Scaleway", "Organization", "Settings"}},
-				{ID: "applications", Root: "console", Tail: "iam/applications",
-					Label: []string{"Scaleway", "IAM", "Applications"}},
-				{ID: "policies", Root: "console", Tail: "iam/policies", Label: []string{"Scaleway", "IAM", "Policies"}},
-				{ID: "api_keys", Root: "console", Tail: "iam/api-keys", Label: []string{"Scaleway", "IAM", "API keys"}},
-				{ID: "projects", Root: "console", Tail: "organization/projects",
-					Label: []string{"Scaleway", "Organization", "Projects"}},
-				{ID: "security", Root: "console", Tail: "settings/organization/security",
-					Label: []string{"Scaleway", "Organization", "Security"}},
-				{ID: "quotas", Root: "console", Tail: "organization/quotas",
-					Label: []string{"Scaleway", "Organization", "Quotas"}},
-			},
-			Deny: []string{"login", "register", "logout", "oauth"},
-		},
-		{
 			Kind: "aws", Hosts: []string{"console.aws.amazon.com"},
 			Params: map[string]Param{"region": {Pattern: g.awsRegion, Host: true, HostSuffix: ".console.aws.amazon.com"}},
 			Roots: []Root{
@@ -411,22 +312,6 @@ var vendors = sync.OnceValue(func() Set {
 				}
 				return Values{"app_id": one(deref, c.Integrations.MetaAds.AppID)}
 			},
-		},
-		{
-			Kind: "app_store_connect", Hosts: []string{"appstoreconnect.apple.com"}, Values: none,
-			Roots: []Root{
-				{ID: "home", Label: []string{"App Store Connect"}, URL: AppStoreConnectURL},
-				{ID: "console", Label: []string{"App Store Connect"}, URL: AppStoreConnectURL, Tail: true},
-			},
-			Places: []Place{
-				{ID: "apps", Root: "console", Tail: "apps", Label: []string{"App Store Connect", "Apps"}},
-				{ID: "users", Root: "console", Tail: "access/users", Label: []string{"App Store Connect", "Users and Access"}},
-				{ID: "api_keys", Root: "console", Tail: "access/integrations/api",
-					Label: []string{"App Store Connect", "Users and Access", "Integrations"}},
-				{ID: "agreements", Root: "console", Tail: "business",
-					Label: []string{"App Store Connect", "Business"}},
-			},
-			Deny: []string{"login", "logout"},
 		},
 		{
 			Kind: "apple_ads", Hosts: []string{"ads.apple.com"}, Values: none,

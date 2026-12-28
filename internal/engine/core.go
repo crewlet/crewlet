@@ -429,7 +429,7 @@ func (c *core) openDevices(e *Engine) error {
 			// MINTED WHEREVER IT IS MISSING: no row is derived under it that a
 			// new one would orphan, and the devices made for a lost one come
 			// back as their browsers do (internal/pushdevice).
-			return e.companyKey(ctx, pushdevice.SecretName, func(context.Context) error { return nil })
+			return e.companyKey(ctx, pushdevice.SecretName, randomKey, func(context.Context) error { return nil })
 		},
 	}
 	// A NIL RECORDER STAYS A NIL INTERFACE, as the presence hub's does.

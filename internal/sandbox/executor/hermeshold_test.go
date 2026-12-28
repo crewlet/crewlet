@@ -29,7 +29,7 @@ const hermesHeldStandIn = "#!/bin/sh\n" +
 
 // hermesHeldPython is what [hermesHeldStandIn] runs: a client that hands its
 // prompt to the gateway and prints what it answers, and the gateway.
-const hermesHeldPython = `import contextlib, importlib.util, json, os, signal, socket, subprocess, sys, time, types
+const hermesHeldPython = `import contextlib, importlib.util, json, logging, os, signal, socket, subprocess, sys, time, types
 HOME = os.environ["HOME"]
 SOCKET = HOME + "/gw"
 
@@ -144,6 +144,11 @@ def gateway():
     def worked(step, message):
         out = []
         fire("pre_llm_call", user_message=message)
+        if "offline" in step:
+            log, at = logging.getLogger("agent.conversation_loop"), step["offline"]
+            log.warning("%sNetwork unreachable (%s:%s) \u2014 waiting for connectivity, budget %.0fs left %s", "", *at, 21600.0, "-")
+            awaits("network")
+            log.warning("%sNetwork back (%s:%s) after %.0fs \u2014 resuming the API call", "", *at, 7.0)
         for shell, command in step.get("shells", {}).items():
             registry.shells[shell] = (command, "running")
         registry.quiet.update(step.get("quiet", []))
@@ -393,6 +398,10 @@ func TestAShellThatEndedBeforeTheRestIsToldOfOnce(t *testing.T) {
 			"rest":[{"queued":true,"own":{"message":"[Background process p1 heartbeat #1]","until":"beat1","say":"it goes on"}}]},
 			{"until":"beat2","say":"it passed"}]`,
 			[]string{holdOn, note(1), holdOn, finished}, [][]string{{"p1"}, nil}, "it passed"},
+		"Hermes had word of its watch queued": {`[{"shells":{"p1":"make test"},"ends":["p1"],"say":"it runs",
+			"rest":[{"queued":true,"own":{"message":"[IMPORTANT: Watch patterns disabled for process p1 — too many matches]","until":"beat1","say":"it goes on"}}]},
+			{"until":"beat2","say":"it passed"}]`,
+			[]string{holdOn, note(1), holdOn, finished}, [][]string{{"p1"}, nil}, "it passed"},
 		"the agent polled it": {`[{"shells":{"p1":"make test"},"ends":["p1"],"polls":["p1"],"say":"it passed"}]`,
 			[]string{finished}, [][]string{nil}, "it passed"},
 		"polled on a release that keeps no polls": {`[{"shells":{"p1":"make test"},"ends":["p1"],"keeps_no_polls":true,"say":"it ran"},
@@ -436,8 +445,8 @@ func TestAShellThatEndedBeforeTheRestIsToldOfOnce(t *testing.T) {
 // of, or polled in that turn, is told of by nobody.
 //
 // Mutations, each red: forget what ended as the turn opens; tell of it though the
-// note did, or though it was polled; take a note's word that it runs for its end;
-// tell of one unasked.
+// note did, or though it was polled or read; take a note's word that it runs for its
+// end, or a read of another's, or one that says it runs; tell of one unasked.
 func TestAShellThatEndedInTheRestIsToldOfOnce(t *testing.T) {
 	t.Parallel()
 	say := func(n int, text string) string {
@@ -473,6 +482,22 @@ func TestAShellThatEndedInTheRestIsToldOfOnce(t *testing.T) {
 		"and polled in the note's turn": {`[{"shells":{"p1":"make test"},"say":"it runs","rest":[{"when":"report1","ends":["p1"]}]},
 			{"until":"beat1","polls":["p1"],"say":"it passed"}]`,
 			[]string{say(1, one), holdOn, finished}, [][]string{nil, nil}},
+		"and read in the note's turn": {`[{"shells":{"p1":"make test"},"say":"it runs","rest":[{"when":"report1","ends":["p1"]}]},
+			{"until":"beat1","calls":[["process_manage",{"action":"wait","session_id":"p1"},"{\"status\": \"exited\", \"exit_code\": 0}"]],"say":"it passed"}]`,
+			[]string{say(1, one), holdOn, finished}, [][]string{nil, nil}},
+		"and another read in the note's turn": {`[{"shells":{"p1":"make test"},"say":"it runs","rest":[{"when":"report1","ends":["p1"]}]},
+			{"until":"beat1","calls":[["process_manage",{"action":"log","session_id":"p0"},"{\"status\": \"exited\", \"exit_code\": 0}"],
+			["process_manage",{"action":"wait","session_id":"p1"},"{\"status\": \"timeout\"}"],["process_manage",{"action":"list"},"none"]],"say":"kept open"},
+			{"until":"beat2","say":"it passed"}]`,
+			[]string{say(1, one), holdOn, ended(2, "p1"), holdOn, finished}, [][]string{nil, {"p1"}, nil}},
+		"and killed too late in the note's turn": {`[{"shells":{"p1":"make test"},"say":"it runs","rest":[{"when":"report1","ends":["p1"]}]},
+			{"until":"beat1","calls":[["process_manage",{"action":"kill","session_id":"p1"},"{\"status\": \"already_exited\", \"exit_code\": 0}"]],"say":"it passed"}]`,
+			[]string{say(1, one), holdOn, finished}, [][]string{nil, nil}},
+		"and one of two read in the note's turn": {`[{"shells":{"p1":"make test","p2":"make watch"},"say":"they run",
+			"rest":[{"when":"report1","ends":["p1","p2"]}]},
+			{"until":"beat1","calls":[["process_manage",{"action":"wait","session_id":"p1"},"{\"status\": \"exited\", \"exit_code\": 0}"]],"say":"p1 is done"},
+			{"until":"beat2","say":"it passed"}]`,
+			[]string{say(1, both), holdOn, ended(2, "p2"), holdOn, finished}, [][]string{nil, {"p2"}, nil}},
 		"unasked": {`[{"shells":{"p1":"make test"},"quiet":["p1"],"say":"it runs","rest":[{"when":"report1","ends":["p1"]}]},
 			{"until":"beat1","say":"it passed"}]`,
 			[]string{say(1, one), holdOn, finished}, [][]string{nil, nil}},

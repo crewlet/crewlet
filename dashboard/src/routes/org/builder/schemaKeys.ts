@@ -45,11 +45,3 @@ export function keysRefused(value: unknown, schema: Node = root, at = ""): strin
     return isRecord(child) ? keysRefused(v, child, path(key)) : [];
   });
 }
-
-/** The GitLab roles a seat's `access_level` takes, as its description names them. */
-export function gitLabRolesInSchema(): Record<string, string> {
-  const level = (defs.RoleGitLab!.properties as Readonly<Record<string, Node>>).access_level!;
-  return Object.fromEntries(
-    [...String(level.description).matchAll(/(\d+) (\w+)/g)].map((m) => [m[1]!, m[2]!]),
-  );
-}

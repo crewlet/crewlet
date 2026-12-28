@@ -20,21 +20,21 @@ func TestAClockSkewStandsUntilASignedRequestIsAccepted(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 11, 21, 9, 0, 0, 0, time.UTC)
 	s := growth.NewSignals(func() time.Time { return at })
-	s.ClockRefused("appstoreconnect", "Apple", growth.ClockSkewTolerance)
-	s.ClockRefused("appstoreconnect", "Apple", -growth.ClockSkewTolerance)
+	s.ClockRefused("appleads", "Apple", growth.ClockSkewTolerance)
+	s.ClockRefused("appleads", "Apple", -growth.ClockSkewTolerance)
 	if skews, _ := s.Snapshot(); len(skews) != 0 {
 		t.Fatalf("refusals within the tolerance stand as %+v", skews)
 	}
-	s.ClockRefused("appstoreconnect", "Apple", 95*time.Second)
+	s.ClockRefused("appleads", "Apple", 95*time.Second)
 	first := at
 	at = at.Add(time.Minute)
-	s.ClockRefused("appstoreconnect", "Apple", 97*time.Second)
+	s.ClockRefused("appleads", "Apple", 97*time.Second)
 	skews, _ := s.Snapshot()
 	if len(skews) != 1 || skews[0].Offset != 97*time.Second || !skews[0].Since.Equal(first) ||
 		skews[0].Vendor != "Apple" {
 		t.Fatalf("the skew stands as %+v", skews)
 	}
-	s.ClockAgreed("appstoreconnect")
+	s.ClockAgreed("appleads")
 	if skews, _ := s.Snapshot(); len(skews) != 0 {
 		t.Errorf("an accepted request left %+v", skews)
 	}

@@ -16,22 +16,41 @@ import (
 // Decode is text, written in the character set called name, in UTF-8. It is always
 // valid, and holds a replacement character for whatever could not be read.
 func Decode(name string, text []byte) string {
-	name = strings.ToLower(strings.TrimSpace(name))
-	if name == "" || name == "us-ascii" || name == "ascii" {
-		// A program that names ASCII, or nothing, and writes more than that
-		// means one of two sets, and only text in the first one reads as it.
-		if utf8.Valid(text) {
-			return string(text)
-		}
+	set, known := charset(name)
+	switch {
+	case !known:
+		return readable(text)
+	case set != nil:
+		return decoded(set, text)
+	case utf8.Valid(text):
+		return string(text)
+	default:
 		return decoded(charmap.Windows1252, text)
 	}
+}
+
+// Knows is whether [Decode] reads the character set called name. Of text in one that it
+// does not, only what is ASCII is left.
+func Knows(name string) bool {
+	_, known := charset(name)
+	return known
+}
+
+// charset is the set called name, and whether there is one. It is nil for ASCII and for
+// no name: a program that says so and writes more than that means one of two sets, and
+// only text in the first one, UTF-8, reads as it.
+func charset(name string) (encoding.Encoding, bool) {
+	name = strings.ToLower(strings.TrimSpace(name))
+	if name == "" || name == "us-ascii" || name == "ascii" {
+		return nil, true
+	}
 	if set, err := htmlindex.Get(name); err == nil && set != encoding.Replacement {
-		return decoded(set, text)
+		return set, true
 	}
 	if set, err := ianaindex.MIME.Encoding(name); err == nil && set != nil {
-		return decoded(set, text)
+		return set, true
 	}
-	return readable(text)
+	return nil, false
 }
 
 func decoded(set encoding.Encoding, text []byte) string {
@@ -67,12 +86,17 @@ var words = &mime.WordDecoder{CharsetReader: func(set string, from io.Reader) (i
 
 // Words is a header line that is free text, such as Subject, as a person reads it: on
 // one line, its encoded words decoded, and its control characters taken out.
-func Words(line string) string {
+func Words(line string) string { return tidy(Decoded(line)) }
+
+// Decoded is a header line with its encoded words decoded, and with the control
+// characters that stand in it, which [Words] takes out: whoever reads a file's name has to
+// see a NUL, since many programs end the name there.
+func Decoded(line string) string {
 	line = legible(line)
 	if text, err := words.DecodeHeader(line); err == nil {
-		line = text
+		return text
 	}
-	return tidy(line)
+	return line
 }
 
 // legible is a header line in UTF-8. Older programs write other sets into one as they

@@ -40,8 +40,7 @@ func TestTheDashboardReadsTheGrowthWire(t *testing.T) {
 		Roles: []string{"standard"}}
 	holdObject(t, "GrowthAccount", account)
 	holdObject(t, "GrowthConnection", growth.Connection{ID: "main", Name: "Nimbus", Identity: "reader@example.com",
-		State: "connected", RolesHeld: []string{"standard"}, Accounts: []growth.Account{account}, Open: true,
-		Unread: "Add a key that lists accounts"})
+		State: "connected", RolesHeld: []string{"standard"}, Accounts: []growth.Account{account}, Open: true})
 	holdObject(t, "GrowthRoleOffer", growth.RoleOffer{ID: "standard", Name: "Standard", Note: "Changes campaigns.",
 		Classes: []growth.Class{growth.ClassRead}, Levels: []growth.Level{growth.LevelRead}})
 	change := growth.CardChange{Field: "amount_micros", Label: "Daily budget", Before: "1", After: "2", Money: true}
@@ -53,7 +52,7 @@ func TestTheDashboardReadsTheGrowthWire(t *testing.T) {
 	holdObject(t, "GrowthCardAct", act)
 	holdObject(t, "GrowthCardMoney", money)
 	sent := growth.CardRequest{Method: "POST", Address: "https://api.example.com/refunds", As: "agent", Own: true,
-		Header: map[string]string{"X-Region": "eu"}, Body: "{}"}
+		Where: map[string]string{"project": "abc-0001"}, Header: map[string]string{"X-Region": "eu"}, Body: "{}"}
 	holdObject(t, "GrowthCardRequest", sent)
 	holdObject(t, "GrowthCard", growth.Card{Act: growth.ClassSpend.Act(), Product: "google_ads", App: "Google Ads",
 		Tool: "google_ads_budget", Account: account, Acts: []growth.CardAct{act}, Money: &money,

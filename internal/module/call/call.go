@@ -62,10 +62,18 @@ type Options struct {
 	// empty. It is asked for every request, so a key replaced counts at once.
 	Stored func(ctx context.Context, agent, place string) (any, bool, error)
 
+	// Base sends the requests of the connection this one rests on, where the definition is
+	// a product's. What that keeps is so fetched and held once for all that rest on it.
+	Base *Caller
+
 	// NotYet reports whether a vendor's no to a credential for agent says nothing yet:
 	// a change of what it may do is still being applied there, or it never got in. Nil
 	// where nobody can tell, and a no is then a no.
 	NotYet func(ctx context.Context, agent string) (bool, error)
+
+	// Keeper keeps what is fetched with a value that works once ([module.Issued.Next]). Nil
+	// is for a caller that only looks, perhaps with what nobody saved: it uses none up.
+	Keeper Keeper
 
 	// HTTP takes the place of the engine's own clients, for a test that
 	// brings its vendor.
@@ -77,7 +85,9 @@ type Caller struct {
 	def        *module.Definition
 	connection string
 	stored     func(ctx context.Context, agent, place string) (any, bool, error)
+	base       *Caller // nil for a module's own
 	notYet     func(ctx context.Context, agent string) (bool, error)
+	keeper     Keeper
 	auths      map[string]*module.Auth
 
 	// public reaches public addresses alone, for a host the definition
@@ -90,8 +100,9 @@ type Caller struct {
 
 	fetches fetches
 
-	mu   sync.Mutex
-	held map[string]time.Time // an account, and until when its vendor asked it to wait
+	mu     sync.Mutex
+	held   map[string]time.Time // an account, and until when its vendor asked it to wait
+	unkept map[string]*unkept   // by the name it is to be kept under
 }
 
 // New makes a caller.
@@ -99,8 +110,12 @@ func New(o Options) (*Caller, error) {
 	if o.Definition == nil || o.Connection == "" || o.Stored == nil {
 		return nil, errors.New("call: a caller needs a definition, the connection's name and what is stored for it")
 	}
+	if (o.Definition.Base != nil) != (o.Base != nil) {
+		return nil, errors.New("call: a product's caller needs that of the connection it rests on, and no other has one")
+	}
 	c := &Caller{
-		def: o.Definition, connection: o.Connection, stored: o.Stored, notYet: o.NotYet, auths: map[string]*module.Auth{},
+		def: o.Definition, connection: o.Connection, stored: o.Stored, base: o.Base, notYet: o.NotYet, keeper: o.Keeper,
+		auths:  map[string]*module.Auth{},
 		public: unfollowed(httpx.Guarded(Timeout)), given: unfollowed(httpx.Client(Timeout)),
 		limit: httpx.VendorRateLimit(), now: time.Now, pause: httpx.Sleep,
 		held: map[string]time.Time{},
@@ -134,13 +149,20 @@ type For struct {
 	// brought is what stands before the stored value in a place
 	// ([Passed.Brought]).
 	brought func(place string) (string, bool)
+
+	// spends is the company's setting that the request uses up ([Error.Spent]).
+	spends string
 }
 
 // Signing is f with values standing in their places (`agent.token`) before what is stored
 // there: what somebody signed in with before.
 func (f For) Signing(values map[string]string) For {
+	before := f.brought
 	f.brought = func(place string) (string, bool) {
 		v, there := values[place]
+		if !there && before != nil {
+			return before(place)
+		}
 		return v, there
 	}
 	return f
@@ -183,7 +205,7 @@ func (c *Caller) send(ctx context.Context, o outgoing, prepare func() (*prepared
 		}
 		switch {
 		case failed.Outcome == module.Refused && len(p.fetched) > 0 && !renewed:
-			c.fetches.drop(p.fetched)
+			p.forget()
 			renewed = true
 			continue
 		case failed.Outcome == module.Busy:
@@ -263,7 +285,7 @@ func (c *Caller) once(ctx context.Context, p *prepared) (*Answer, *Error) {
 }
 
 func (c *Caller) read(ctx context.Context, p *prepared) (*Answer, *Error) {
-	failed := &Error{Method: p.method, Address: p.shown, Outcome: module.Down}
+	failed := &Error{Method: p.method, Address: p.shown, Outcome: module.Down, Spent: p.spends}
 	resp, sent, err := c.deliver(ctx, p)
 	switch {
 	case errors.Is(err, errAstray), errors.Is(err, httpx.ErrNotPublic):
@@ -298,7 +320,7 @@ func (c *Caller) read(ctx context.Context, p *prepared) (*Answer, *Error) {
 		return strings.Join(all, ", "), len(all) > 0
 	}}
 	if !p.passed || c.def.Answers.ReadsBody() {
-		doc.Body = module.Decode(text)
+		doc.Body = module.DecodeAnswer(text)
 	}
 	answer := &Answer{Status: resp.StatusCode, Doc: doc, Body: text, Header: p.withholdHeader(resp.Header),
 		Outcome: c.def.Answers.Read(resp.StatusCode, doc)}
@@ -318,7 +340,7 @@ func (c *Caller) read(ctx context.Context, p *prepared) (*Answer, *Error) {
 		if !said {
 			wait = httpx.DefaultRetryAfter
 		}
-		failed.Wait = wait
+		failed.Wait, answer.Wait = wait, wait
 	}
 	return answer, failed
 }

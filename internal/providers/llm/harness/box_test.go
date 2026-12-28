@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -38,28 +39,26 @@ type boxFiles struct {
 // boxFor is a whole box whose files f keeps.
 func boxFor(f *boxFiles) Box {
 	return Box{
-		Start: func(context.Context, []string, []string, io.Reader, io.Writer, io.Writer) error {
-			return errors.New("no case starts a box")
-		},
-		Helper: func(string) ([]byte, error) { return nil, errors.New("no case starts a box") },
+		Open: func(context.Context, BoxNeeds) (OpenBox, error) { return nil, errors.New("no case opens a box") },
 		Files: BoxFiles{Dir: "/work", Bytes: 1 << 20, Puts: &f.puts, Laid: func() []byte { return f.kept },
 			Left: func(archive []byte, lost string) { f.kept, f.lost = archive, append(f.lost, lost) }},
 	}
 }
 
 // played is what becomes of a run in a box, as a case plays it.
-type played func(ctx context.Context, start boxrun.Exec, job boxrun.Job) (*boxrun.Outcome, error)
+type played func(ctx context.Context, job boxrun.Job) (*boxrun.Outcome, error)
+
+func (p played) Run(ctx context.Context, job boxrun.Job) (*boxrun.Outcome, error) { return p(ctx, job) }
 
 // inBox is p with its runs in a box that play plays.
 func inBox(t *testing.T, p *Provider, f *boxFiles, play played) *Provider {
 	t.Helper()
-	b, err := p.Boxed(boxFor(f))
+	box := boxFor(f)
+	box.Open = func(context.Context, BoxNeeds) (OpenBox, error) { return play, nil }
+	b, err := p.Boxed(box)
 	if err != nil {
 		t.Fatalf("Boxed: %v", err)
 	}
-	b.hooks = &runHooks{boxed: func(ctx context.Context, start boxrun.Exec, _ boxrun.Helper, job boxrun.Job) (*boxrun.Outcome, error) {
-		return play(ctx, start, job)
-	}}
 	return b
 }
 
@@ -169,11 +168,10 @@ func TestARunInABoxIsTheEntrysOwn(t *testing.T) {
 	}
 
 	var jobs []boxrun.Job
-	var started []string
+	var needs BoxNeeds
 	files := &boxFiles{}
-	b := inBox(t, p, files, func(ctx context.Context, start boxrun.Exec, job boxrun.Job) (*boxrun.Outcome, error) {
+	b := inBox(t, p, files, func(ctx context.Context, job boxrun.Job) (*boxrun.Outcome, error) {
 		jobs = append(jobs, job)
-		_ = start(ctx, nil, nil, nil, nil)
 		res, err := harnessIn(ctx, job, fakeScript{Responses: []fakeResponse{
 			{Text: "Looking.", Calls: []fakeCall{{Name: "Bash", Args: map[string]any{"command": "wc -l log"}, Own: true, Answer: "40211 log"},
 				{Name: "search", Args: map[string]any{"q": "slow"}}}},
@@ -198,9 +196,10 @@ func TestARunInABoxIsTheEntrysOwn(t *testing.T) {
 		}
 		return &boxrun.Outcome{Result: res, Kept: kept}, nil
 	})
-	b.box.Start = func(_ context.Context, dirs, _ []string, _ io.Reader, _, _ io.Writer) error {
-		started = dirs
-		return nil
+	open := b.box.Open
+	b.box.Open = func(ctx context.Context, has BoxNeeds) (OpenBox, error) {
+		needs = has
+		return open(ctx, has)
 	}
 
 	for range 2 {
@@ -222,8 +221,11 @@ func TestARunInABoxIsTheEntrysOwn(t *testing.T) {
 	if job.Child.Binary != "claude" || job.Child.Dir != "/work" || job.Keep != "/work" || job.KeepBytes != 1<<20 || job.Puts != &files.puts {
 		t.Errorf("the box runs %s in %s and keeps %d bytes of %s", job.Child.Binary, job.Child.Dir, job.KeepBytes, job.Keep)
 	}
-	if !slices.Equal(started, []string{home, "/work"}) || !slices.Equal(job.Dirs, []string{filepath.Join(home, "cache")}) {
-		t.Errorf("the box was made with %v and in it %v", started, job.Dirs)
+	if !slices.Equal(needs.Dirs, []string{filepath.Dir(home), "/work"}) || !slices.Equal(job.Dirs, []string{filepath.Join(home, "cache")}) {
+		t.Errorf("the box was made with %v and in it %v", needs.Dirs, job.Dirs)
+	}
+	if ahead, err := p.BoxNeeds("/work"); err != nil || !reflect.DeepEqual(ahead, needs) {
+		t.Errorf("before the run its box was to have %v, %v, and the run asked for %v", ahead, err, needs)
 	}
 	if env["HOME"] != filepath.Join(home, "home") || env["CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"] != "1" {
 		t.Errorf("its home is %q, and its background tasks are %q", env["HOME"], env["CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"])
@@ -293,7 +295,7 @@ func TestWhatABoxSignsInWithIsNotRepeated(t *testing.T) {
 		t.Run(what, func(t *testing.T) {
 			t.Parallel()
 			p, _ := signedIn(t, oldLogin)
-			b := inBox(t, p, &boxFiles{}, func(ctx context.Context, _ boxrun.Exec, job boxrun.Job) (*boxrun.Outcome, error) {
+			b := inBox(t, p, &boxFiles{}, func(ctx context.Context, job boxrun.Job) (*boxrun.Outcome, error) {
 				err := os.WriteFile(filepath.Join(job.Copies[0].To, ".credentials.json"), []byte(newLogin), 0o600)
 				job.Copies[0].Changed()
 				res, playErr := harnessIn(ctx, job, script)
@@ -340,7 +342,7 @@ func TestABoxThatWentIsSaid(t *testing.T) {
 	outcome, failed := &boxrun.Outcome{Unkept: "its box was lost: its command ended", Result: childrun.Result{ExitCode: -1,
 		WaitErr: errors.New("its box was lost: its command ended")}}, error(nil)
 	b := inBox(t, fakeClaude(t, fakeScript{}, nil), files,
-		func(context.Context, boxrun.Exec, boxrun.Job) (*boxrun.Outcome, error) { return outcome, failed })
+		func(context.Context, boxrun.Job) (*boxrun.Outcome, error) { return outcome, failed })
 	_, err := b.Complete(t.Context(), phase(newTestHost(t)))
 	if llm.KindOf(err) != llm.KindServer || err == nil || !strings.Contains(err.Error(), "its box was lost: its command ended") ||
 		strings.Contains(err.Error(), "-1") {
@@ -359,8 +361,10 @@ func TestABoxThatWentIsSaid(t *testing.T) {
 
 	files.kept, files.lost = []byte("not opened by a case"), nil
 	outcome, failed = nil, errors.New("the box did not ask for its run")
-	if _, err = b.Complete(t.Context(), phase(newTestHost(t))); !errors.Is(err, ErrNoBox) || llm.KindOf(err) != llm.KindFatal {
-		t.Errorf("a box that never came to its run is said as %v, want a run that never was", err)
+	_, err = b.Complete(t.Context(), phase(newTestHost(t)))
+	if none, ok := errors.AsType[*NoBoxError](err); !ok || none.Cause.Error() != failed.Error() || !errors.Is(none.Cause, failed) ||
+		llm.KindOf(err) != llm.KindFatal {
+		t.Errorf("a box that never came to its run is said as %v, want a run that never was, for %q alone", err, failed)
 	}
 	if held := b.KnownUnready(); held != nil {
 		t.Errorf("the entry is held back for it: %v", held)
@@ -422,8 +426,7 @@ func TestAnEntryThatCannotBeBoxedSaysWhy(t *testing.T) {
 
 	p := fakeClaude(t, fakeScript{}, nil)
 	for what, broken := range map[string]func(*Box){
-		"nothing starts it":   func(b *Box) { b.Start = nil },
-		"no helper":           func(b *Box) { b.Helper = nil },
+		"nothing opens it":    func(b *Box) { b.Open = nil },
 		"no directory":        func(b *Box) { b.Files.Dir = "work" },
 		"nothing is kept":     func(b *Box) { b.Files.Bytes = 0 },
 		"nobody lays it out":  func(b *Box) { b.Files.Laid = nil },
@@ -486,6 +489,44 @@ func TestABoxReachesItsModelAlone(t *testing.T) {
 	}
 }
 
+// WHERE AN ENTRY'S CALLS GO IS KNOWN BEFORE IT HAS A RUN, for whoever makes a box ahead, in
+// which none of it may answer: its model's service, what it names, and the proxies on their
+// way, its own and this machine's. A name that stands for many is no address.
+//
+// Mutation: leave a proxy out, and a box that has the whole internet through it is closed.
+func TestWhereABoxsCallsGoIsKnown(t *testing.T) {
+	for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"} {
+		t.Setenv(name, "")
+		t.Setenv(strings.ToLower(name), "")
+	}
+	apart := func(env map[string]string) []string {
+		t.Helper()
+		p, err := New(Config{Key: "seat-llm", Harness: "claude-code", StateDir: t.TempDir(), Timeout: time.Minute, Env: env})
+		if err != nil {
+			t.Fatal(err)
+		}
+		needs, err := p.BoxNeeds("/work")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return needs.Apart
+	}
+	gateway := map[string]string{"ANTHROPIC_BASE_URL": "http://gateway.internal:8080/v1"}
+	if got, want := apart(gateway), []string{"api.anthropic.com:443", "gateway.internal:8080", "platform.claude.com:443"}; !slices.Equal(got, want) {
+		t.Errorf("its calls go to %q, want %q", got, want)
+	}
+	aws := map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1", "AWS_REGION": "eu-central-1", "AWS_ACCESS_KEY_ID": "AKIAIOSFODNN7EXAMPLE"}
+	if got, want := apart(aws), []string{"sts.amazonaws.com:443"}; !slices.Equal(got, want) {
+		t.Errorf("Bedrock's calls go to %q, want %q", got, want)
+	}
+	t.Setenv("HTTPS_PROXY", "http://crew:hunter2@proxy.internal:3128")
+	gateway["HTTP_PROXY"] = "http://nearer.internal"
+	if got, want := apart(gateway), []string{"api.anthropic.com:443", "gateway.internal:8080", "nearer.internal:80",
+		"platform.claude.com:443", "proxy.internal:3128"}; !slices.Equal(got, want) {
+		t.Errorf("behind two proxies its calls go to %q, want %q", got, want)
+	}
+}
+
 // ITS WAY THERE IS THIS MACHINE'S, whose own proxy a box knows nothing of; and that proxy
 // is asked for nothing that the box may not reach.
 //
@@ -499,7 +540,7 @@ func TestABoxsWayOutIsThisMachines(t *testing.T) {
 	t.Setenv("HTTP_PROXY", company.URL)
 	t.Setenv("NO_PROXY", "")
 	p := fakeClaude(t, fakeScript{}, func(c *Config) { c.Env["ANTHROPIC_BASE_URL"] = "http://models.internal:8080" })
-	b := inBox(t, p, &boxFiles{}, func(ctx context.Context, _ boxrun.Exec, job boxrun.Job) (*boxrun.Outcome, error) {
+	b := inBox(t, p, &boxFiles{}, func(ctx context.Context, job boxrun.Job) (*boxrun.Outcome, error) {
 		proxy, err := url.Parse(envOf(recordedCall{Env: job.Child.Env})["HTTP_PROXY"])
 		if err != nil {
 			return nil, err
@@ -579,16 +620,16 @@ func TestABoxGetsTheFilesItsVariablesName(t *testing.T) {
 	}
 }
 
-// A box's own files and its run's home are two directories, and one inside the other would
+// A box's own files and its runs' homes are two directories, and one inside the other would
 // be packed and laid out twice.
-func TestABoxsFilesAreNotItsHome(t *testing.T) {
+func TestABoxsFilesAreNotItsHomes(t *testing.T) {
 	t.Parallel()
-	at := t.TempDir()
-	for _, dir := range []string{at, filepath.Join(at, "0", "home", "work"), filepath.Join(at, "0")} {
+	p := fakeClaude(t, fakeScript{}, nil)
+	homes := p.ws.boxRoot(p.boxEntry())
+	for _, dir := range []string{p.ws.root, homes, filepath.Join(homes, "0", "home", "work")} {
 		box := boxFor(&boxFiles{})
 		box.Files.Dir = dir
-		run := &boxedRun{box: &box, checkout: &Checkout{Home: filepath.Join(at, "0", "home"), Work: filepath.Join(at, "0", "work", "call")}, handed: &handed{}}
-		if _, err := run.job(childrun.Spec{}); err == nil || !strings.Contains(err.Error(), "neither can be inside the other") {
+		if _, err := p.Boxed(box); err == nil || !strings.Contains(err.Error(), "neither can be inside the other") {
 			t.Errorf("files at %s: %v", dir, err)
 		}
 	}
@@ -604,7 +645,7 @@ func TestABoxsRecordIsFollowed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := inBox(t, p, &boxFiles{}, func(ctx context.Context, _ boxrun.Exec, job boxrun.Job) (*boxrun.Outcome, error) {
+	b := inBox(t, p, &boxFiles{}, func(ctx context.Context, job boxrun.Job) (*boxrun.Outcome, error) {
 		cs, err := toolsOf(ctx, job)
 		if err != nil {
 			return nil, err

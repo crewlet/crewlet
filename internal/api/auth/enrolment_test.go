@@ -2,6 +2,7 @@ package auth_test
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -100,6 +101,42 @@ func TestAnEnrolmentOnlySessionWithoutItsSeatIsRefusedAsTheNarrowerOfTheTwo(t *t
 			got.body["error"] != string(httpjson.CodeSecondFactorEnrolmentRequired) {
 			t.Errorf("%s %s was refused as %v, want the enrolment refusal",
 				route.method, route.path, got.body["error"])
+		}
+	}
+}
+
+// A PAGE THE GUARD SPARES IS TOLD WHAT THE GUARD HAD AGAINST ITS CALLER, whom it is
+// handed as resolved: a trip's landing would otherwise act for somebody who has left
+// their seat, or who proved a password and no more. Mutation: drop the refusal in the
+// guard, as every other unguarded route wants it, and all of these pass for a whole one.
+func TestAPageThatIsSparedTheGuardHearsWhatItRefuses(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		change func(s *signedIn)
+		code   httpjson.Code
+	}{
+		"a whole session":               {func(*signedIn) {}, ""},
+		"a session that may only enrol": {func(s *signedIn) { s.dir.identity.Session.EnrolmentOnly = true }, httpjson.CodeSecondFactorEnrolmentRequired},
+		"a seat that is gone":           {func(s *signedIn) { s.chart.seats = map[string]session.Seat{} }, httpjson.CodeSeatUnavailable},
+	} {
+		s := newSignedIn(t)
+		c.change(s)
+		var refused *auth.Refusal
+		var who iam.Principal
+		var how iam.Resolution
+		page := s.guard().Middleware(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			refused = auth.RefusalOf(r)
+			who, how = iam.From(r.Context())
+		}))
+		req := httptest.NewRequest(http.MethodGet, auth.TripLanding("desk"), nil)
+		s.withCookie(req)
+		rec := httptest.NewRecorder()
+		page.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || how != iam.Resolved || who.Login != "sarah.chen" {
+			t.Errorf("%s: the page is answered %d for %q (%v)", name, rec.Code, who.Login, how)
+		}
+		if (refused == nil) != (c.code == "") || refused != nil && (refused.Code != c.code || refused.Detail == "") {
+			t.Errorf("%s: the page hears %+v, want %q", name, refused, c.code)
 		}
 	}
 }

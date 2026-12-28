@@ -38,7 +38,6 @@ func (e *Engine) followCompany(ctx context.Context, c *Company) []string {
 	// an unchanged company spends no requests; each refuses itself when its
 	// surface is not configured.
 	e.rewireJira(ctx, c)
-	e.rewireGitLab(ctx, c)
 	e.rewireGitHub(ctx, c)
 	steps = append(steps, "seat_identities")
 
@@ -51,6 +50,7 @@ func (e *Engine) followCompany(ctx context.Context, c *Company) []string {
 	e.reconcileSeatServers(ctx)
 	// Nor for the programs of its modules, which some of those tools ask.
 	e.prepareModules(c.Config) //nolint:contextcheck // they are compiled on the node's lifetime, past this apply
+	e.prepareQuestionBoxes(c)  //nolint:contextcheck // they are readied on the node's lifetime, likewise
 	steps = append(steps, "seat_tools")
 	// The steps that write a store, before any mail is released
 	// ([Engine.followWrites]).

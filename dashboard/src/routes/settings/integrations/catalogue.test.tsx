@@ -175,8 +175,8 @@ test("every card is one engine tool with its surfaces", () => {
 });
 
 // EVERY SURFACE IS NAMED FOR THIS SCREEN. A surface this screen has no word
-// for falls back to its key, so a sentence would read "scaleway" where it
-// means Scaleway. Mutation: drop a SURFACE_NAMES entry and its card goes red.
+// for falls back to its key, so a sentence would read "google_cloud" where
+// it means Google Cloud. Mutation: drop a SURFACE_NAMES entry and its card goes red.
 test("every surface a card is made of has a name of its own", () => {
   for (const entry of CATALOG) {
     for (const surface of entry.surfaces) {
@@ -230,13 +230,13 @@ test("every docs section a lane links to is a heading on that page", () => {
 // the card while its own surface drew amber below it.
 test("a disconnect in progress offers nothing", () => {
   const going = entryState(
-    CATALOG.find((e) => e.key === "gitlab")!,
+    CATALOG.find((e) => e.key === "google_cloud")!,
     rowsOf({
-      key: "gitlab",
+      key: "google_cloud",
       configured: true,
       reconcile: { phase: "ready", disconnecting: true },
     }),
-    rolled("gitlab", "not_connected", "Disconnecting"),
+    rolled("google_cloud", "not_connected", "Disconnecting"),
   );
   expect([going.tag, going.tone, going.busy]).toEqual(["Disconnecting", "warning", true]);
 });
@@ -271,7 +271,7 @@ function toolState(over: Partial<SetupToolState>): SetupToolState {
 const expiring: ReconcileFinding = {
   kind: "credential_expiring",
   subject: "admin_token",
-  detail: "The GitLab admin token expires in 3 days.",
+  detail: "The Google Cloud key expires in 3 days.",
   expires_at: "2026-10-02T00:00:00Z",
 };
 
@@ -317,15 +317,15 @@ test("the action follows the state", () => {
 // looks, and a half-connected Atlassian has no date on it.
 test("an expiring or refused credential is rotated", () => {
   const owed = entryState(
-    CATALOG.find((e) => e.key === "gitlab")!,
+    CATALOG.find((e) => e.key === "google_cloud")!,
     rowsOf({
-      key: "gitlab",
+      key: "google_cloud",
       configured: true,
       reconcile: { phase: "ready", findings: [expiring] },
     }),
-    rolled("gitlab", "attention", "Credential expiring", expiring.detail),
+    rolled("google_cloud", "attention", "Credential expiring", expiring.detail),
   );
-  const both = [toolState({ key: "gitlab", form_complete: false, satisfied: false })];
+  const both = [toolState({ key: "google_cloud", form_complete: false, satisfied: false })];
   expect(kindOf(owed, both, true, [expiring], false)).toBe("rotate");
   const refused = { ...expiring, kind: "credential_rejected", expires_at: undefined };
   expect(kindOf(owed, both, true, [refused], false)).toBe("rotate");
@@ -501,22 +501,22 @@ test("a per-seat vendor becomes one section per agent", () => {
   expect(sections.map((s) => s.name)).toEqual(["SRE Lead", "CTO"]);
 });
 
-// AND AN INFORMATIONAL ROSTER DOES NOT. A GitLab seat holds a credential
+// AND AN INFORMATIONAL ROSTER DOES NOT. A Google Cloud seat holds a credential
 // the engine sealed for it, which this dialog does not edit: splitting the form
 // into one section per agent gave every one of them a copy of the company's
 // own fields to fill in.
 test("an informational roster stays one section", () => {
-  const gitlab = CATALOG.find((e) => e.key === "gitlab")!;
+  const cloud = CATALOG.find((e) => e.key === "google_cloud")!;
   const tool = toolState({
-    key: "gitlab",
+    key: "google_cloud",
     configured: true,
     seats: [
       { handle: "sre-lead", name: "SRE Lead", requirements: [], satisfied: true },
       { handle: "cto", name: "CTO", requirements: [], satisfied: false },
     ],
   });
-  const sections = sectionsFor(gitlab, new Map([["gitlab", tool]]));
-  expect(sections.map((s) => s.name)).toEqual(["GitLab"]);
+  const sections = sectionsFor(cloud, new Map([["google_cloud", tool]]));
+  expect(sections.map((s) => s.name)).toEqual(["Google Cloud"]);
   expect(sections.map((s) => s.seat)).toEqual([undefined]);
 });
 
@@ -592,7 +592,7 @@ test("a per-seat app leaves the work to the agent's own row", () => {
     state,
     [
       toolState({
-        key: "gitlab",
+        key: "google_cloud",
         configured: true,
         satisfied: true,
         seats: [{ handle: "cto", requirements: [], satisfied: false }],

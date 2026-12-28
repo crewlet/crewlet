@@ -23,6 +23,7 @@ export const DESK: ModuleRow = {
     secrets: [],
     people: null,
     box: [],
+    git: [],
     events: [],
     tools: [],
     checks: [],
@@ -31,8 +32,13 @@ export const DESK: ModuleRow = {
     servers: [],
     program: false,
     accounts: false,
+    permissions: [],
     ends: false,
+    runs: [],
+    trips: [],
+    spend: null,
     jobs: [],
+    products: [],
   },
   connections: [],
   logo: "",
@@ -53,6 +59,62 @@ export const PEOPLED_DESK: ModuleRow = {
     },
   },
 };
+
+/** The module as one whose agents may ask to spend, in accounts the company caps. */
+export const SPENDING_DESK: ModuleRow = {
+  ...DESK,
+  asks: {
+    ...DESK.asks,
+    tools: [{ name: "set_budget", about: "Set a budget.", writes: true, asks: "some", from: "" }],
+    spend: {
+      label: "Ad account",
+      hint: [{ text: "The number after " }, { ui: ["act_"] }],
+      example: "act_1234567890",
+      note: "Acme Desk may spend more than a daily budget on a single day.",
+    },
+  },
+};
+
+/** A module of two connections' worth: its account, and a product that asks people for theirs. */
+export const SUITE: ModuleRow = {
+  ...DESK,
+  name: "suite",
+  title: "Acme Suite",
+  summary: "The account that Acme's products share.",
+  category: "cloud",
+  logo: "<svg/>",
+  asks: {
+    ...DESK.asks,
+    products: [
+      {
+        name: "suite_mail",
+        title: "Acme Mail",
+        summary: "Mail nobody sends.",
+        category: "support",
+        asks: {
+          ...PEOPLED_DESK.asks,
+          accounts: true,
+          tools: [{ name: "send", about: "Send a mail.", writes: true, asks: "each", from: "" }],
+        },
+      },
+    ],
+  },
+};
+
+/** `company` with that module connected twice, and its product at both. */
+export function withSuites(company: CompanyDocument): CompanyDocument {
+  return {
+    ...company,
+    modules: { suite: { version: "1.0.0", digest: SUITE.digest } },
+    integrations: {
+      ...company.integrations,
+      suite: { settings: {} },
+      suite_eu: { module: "suite", settings: {} },
+      suite_mail: { base: "suite", settings: {} },
+      mail_eu: { base: "suite_eu", product: "suite_mail", settings: {} },
+    },
+  } as CompanyDocument;
+}
 
 /** `company` with the module connected twice, and a second module once. */
 export function withDesks(company: CompanyDocument): CompanyDocument {
@@ -140,15 +202,42 @@ export function deskSetup(key: string, connected: boolean): SetupToolState {
   };
 }
 
+/**
+ * What the engine answers for a connection to [SUITE], or with a `base` for one to its
+ * product that rests on the connection of that name.
+ */
+export function suiteSetup(key: string, base: string, connected: boolean): SetupToolState {
+  const says = (name: string, value: string): SetupRequirement =>
+    field(`connection.${name}`, {
+      config_path: `integrations.${key}.${name}`,
+      hidden: true,
+      default: value,
+      ...(connected ? { present: true, value } : {}),
+    });
+  const { public_url: _, ...setup } = deskSetup(key, connected);
+  const at = { name: "suite", version: SUITE.version, announce: [], kept: [] };
+  return {
+    ...setup,
+    requirements: base
+      ? [says("base", base), says("product", "suite_mail")]
+      : [says("module", "suite")],
+    module: base
+      ? { ...at, product: "suite_mail", base, title: "Acme Mail", category: "support" }
+      : { ...at, title: SUITE.title, category: SUITE.category },
+  };
+}
+
 /** The integrations answer of a company with a connection to the module under each of `keys`. */
-export function connectedAs(keys: readonly string[]): IntegrationsAnswer {
+export function connectedAs(
+  keys: readonly string[],
+  to: (key: string) => object = () => ({ module: "desk", title: "Acme Desk" }),
+): IntegrationsAnswer {
   return {
     integrations: keys.map((key) => ({
       key,
       configured: true,
       inbound: 0,
-      module: "desk",
-      title: "Acme Desk",
+      ...to(key),
       reconcile: { phase: "ready" },
     })),
     tools: keys.map((key) => ({

@@ -210,6 +210,11 @@ type Spec struct {
 	// launch makes.
 	Handing Handing
 
+	// gitHosts are what the git of the box's setup steps and of its job signs in to
+	// ([Given.GitHosts]), joined onto the box's home once it is known. Set by
+	// [Coordinator.Launch].
+	gitHosts gitHosts
+
 	// Repos are the repositories on Gitlet this run is
 	// given, each resolved at launch ([RunRepo]), at most [MaxRunRepos]. Empty
 	// for a run that clones nothing from Gitlet — a repository on
@@ -1689,11 +1694,15 @@ type RunRequest struct {
 	SeededLogin bool
 
 	// GitOwn is the variables that give the run's git its access to Gitlet
-	// ([BoxGit.Env]) as they are over no operator's configuration. A runner
-	// whose harness keeps variables from its model's commands hands them these,
-	// never Env's, which hold the operator's own entries too, one of which may
-	// be a credential. Nil for a run with no access to Gitlet.
+	// ([BoxGit.Env]) and to GitHosts, as they are over no operator's
+	// configuration. A runner whose harness keeps variables from its model's
+	// commands hands them these, never Env's, which hold the operator's own entries
+	// too, one of which may be a credential. Nil for a run with neither.
 	GitOwn map[string]string
+
+	// GitHosts is every host but Gitlet that the run's git signs in to, as a person
+	// reads one ([GitHost.Said]).
+	GitHosts []string
 
 	Limits Limits
 
@@ -1833,6 +1842,12 @@ type RunRequest struct {
 	// see [SkillWiring]. NEVER PERSISTED, for the reason Steer is not: it
 	// names the job's own endpoint.
 	SkillLoads SkillWiring
+
+	// Prompts is where the run's harness hands the prompts it would put to the person
+	// at its terminal — see [PromptWiring]. The zero value hands none, and the harness
+	// is then told that nobody is there to ask. It names a tool of MCPServers and no
+	// address, so it is one under either of the job's tokens (FreshWiring).
+	Prompts PromptWiring
 
 	// Browser is where the run's browser relay posts its screen — see
 	// [BrowserWiring]. Set only for a browser ready at or above the floor;

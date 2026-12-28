@@ -425,10 +425,7 @@ func (w *Workspace) AcquireForKey(
 // login could not be carried out is PASSED OVER, kept for a sweep to try again: another
 // home is as good, where a seat has one alone.
 func (w *Workspace) AcquireForBox(ctx context.Context, entry, callID string, store loginStore) (*Checkout, error) {
-	root := filepath.Join(w.root, boxHomes)
-	if entry != "" {
-		root = filepath.Join(w.root, keyBoxHomes, seatSlug(entry))
-	}
+	root := w.boxRoot(entry)
 	var kept error
 	for n := range mostBoxHomes {
 		name := strconv.Itoa(n)
@@ -472,6 +469,14 @@ func (w *Workspace) AcquireForBox(ctx context.Context, entry, callID string, sto
 // dir is the checkout's share of the workspace: its home, its cache and its call's
 // directory, and nothing of another's.
 func (c *Checkout) dir() string { return filepath.Dir(c.Home) }
+
+// boxRoot is the directory that has the homes of [Workspace.AcquireForBox] for entry.
+func (w *Workspace) boxRoot(entry string) string {
+	if entry == "" {
+		return filepath.Join(w.root, boxHomes)
+	}
+	return filepath.Join(w.root, keyBoxHomes, seatSlug(entry))
+}
 
 // checkOut is the part of a checkout the two kinds of home share: the call's
 // own working directory, prepared, and the seat's generation opened by open

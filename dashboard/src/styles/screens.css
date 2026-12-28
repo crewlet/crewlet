@@ -7259,6 +7259,12 @@ a.decision-key:hover,
   padding: 0;
   list-style: none;
 }
+/* AN EXECUTOR'S QUESTIONS, asked and read back: a path among an agent's words
+   breaks, where the kit's section title and box label would run it past a
+   phone's edge. */
+.run-questions {
+  overflow-wrap: anywhere;
+}
 /* THE OPEN ANSWER, the answered line and a refusal take the row's whole
    width under its words. At rest the row layout's wrapper draws nothing of
    its own, so Accept and Change are the row's answers. */
@@ -10786,6 +10792,15 @@ a.decision-key:hover,
 .plan-card-head,
 .plan-card-copy-row {
   gap: var(--spacing-1);
+}
+/* WHAT AN INTEGRATION'S FILE HAS DONE AT A STEP, each sentence on its own. */
+.plan-card-says {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+  margin: 0;
+  padding-inline-start: var(--spacing-5);
+  min-width: 0;
 }
 /* A STEP THE PLAN'S CAUTION COVERS: its quiet tag keeps its own width. */
 .plan-card-tainted {

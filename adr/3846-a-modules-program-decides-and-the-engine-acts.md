@@ -8,12 +8,17 @@
   - `internal/module/ask.TestASecretIsSealedBeforeTheProgramReadsOn`
   - `internal/module/ask.TestARunThatWroteAndHasNoAnswerSaysSo`
   - `internal/module/ask.TestAPlanChangesNothing`
+  - `internal/module/ask.TestATripLeadsWhereItsDefinitionSays`
+  - `internal/module/ask.TestWhatATripBringsIsSealedBeforeTheProgramReadsOn`
+  - `internal/module/plan.TestWhatACallSpendsIsHeldToTheCompanysCaps`
   - `internal/module/call.TestWhatAProgramMayNotSendStaysHere`
   - `internal/module/host.TestAStandInIsAskedAsAProgramIs`
   - `internal/engine.TestAModuleWhoseProgramCannotRunIsNotInstalled`
   - `internal/engine.TestAModulesProgramNeverKeepsANodeFromStarting`
   - `internal/github.TestGitHubIsACodeHost`
   - `internal/module/connection.TestAModuleIsACodeHost`
+  - `internal/module/connection.TestAModulesChatShowsThatAnAgentWorks`
+  - `internal/module/connection.TestAModulesChatIsReadBack`
 - **Measured:** sixteen of the engine's own integrations, each written out in the format of `module.yaml`: every one needed a program for something.
 - **Tag-status:** unreleased
 
@@ -40,7 +45,14 @@ asked at any time, by anybody who may see the page.
 **A change that somebody has to allow is planned, not made.** The program looks, and
 answers what the call would change and the requests that change it. The engine shows
 those, and sends them itself once they are allowed (ADR-0171), so what a person read is
-what is sent.
+what is sent. The program works out what a change spends, and the engine whether the
+company's caps let it: no program is told what they are.
+
+**A person is sent where a request may go.** For a step that only a person can take at the
+app, a program may send them there and have them back. Their browser is led to one of the
+definition's hosts or pages, for the person who pressed the button and once. What they bring
+back is the program's to ask about, and what the app hands over for it is sealed like any
+other secret.
 
 **A run without an answer says whether something may have changed.** The engine knows,
 since each request passes it. Whoever asked looks at the app before asking again, and an
@@ -52,6 +64,10 @@ client is, and one suite holds both. The program says how a change and its check
 stand, as the agent it is asked for; the engine decides a merge on that by the same
 rules everywhere. What is asked of every link in a chat, whether it is a change of the
 company's, stands in the file as an address, so no program runs for it.
+
+An app that is the company's chat is a `notify.StatusPoster` and a `notify.ThreadReader`,
+as Slack's client is. The program tells what was said in a thread. That an agent is at work
+is shown by requests in the file, since one goes out every few seconds for each agent that is.
 
 **A program never keeps a node from starting.** It is read, compiled and tried on the
 node that installs it, and one that cannot run refuses the install. On a node that is too

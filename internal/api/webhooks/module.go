@@ -38,17 +38,17 @@ type Modules struct {
 }
 
 // webhook is the connection's webhook, and false where nothing is delivered
-// to this address: no such connection, a module with no webhook, or one whose
-// addresses are of the other form.
+// to this address: no such connection, a module with no webhook, or one that has
+// no address of that kind.
 func (m Modules) webhook(connection, agent string) (*module.Webhook, bool) {
 	if m.Definition == nil {
 		return nil, false
 	}
 	d, ok := m.Definition(connection)
-	if !ok || d.Webhook == nil {
+	if !ok || !d.Webhook.Has(module.AddressOf(agent)) {
 		return nil, false
 	}
-	return d.Webhook, (agent != "") == (d.Webhook.Address == module.AddressAgent)
+	return d.Webhook, true
 }
 
 // moduleDecoy is a secret of the kind p needs, for a delivery to an agent that
@@ -157,6 +157,8 @@ func (r *Receiver) module(w http.ResponseWriter, req *http.Request) {
 		key:     key,
 		headers: safeHeaders(public.Header),
 		query:   firstOfEach(public.Query),
+		// Its vendor is asked to send it again for days ([module.Missed]).
+		remember: hook.Missed != nil,
 	}, statusOK)
 }
 
@@ -166,8 +168,7 @@ func (r *Receiver) module(w http.ResponseWriter, req *http.Request) {
 func (r *Receiver) prove(w http.ResponseWriter, req *http.Request, hook *module.Webhook, d deliver.Delivery) (verified, bool) {
 	ctx := req.Context()
 	connection, agent := req.PathValue("connection"), req.PathValue("agent")
-	place, _ := hook.Proof.Secret.Only()
-	secret, held, err := r.modules.Place(ctx, connection, agent, place)
+	secret, held, err := r.modules.Place(ctx, connection, agent, hook.Proof.Secret[module.AddressOf(agent)])
 	if err != nil {
 		log.ErrorContext(ctx, "webhook_secret_unread", "source", connection, "handle", agent, "error", err,
 			"detail", "the secret this delivery is checked with could not be read; answering 503 so the sender retries")

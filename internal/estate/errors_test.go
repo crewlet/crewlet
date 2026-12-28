@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/caveat"
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -544,12 +545,12 @@ func TestEveryErrorOfTheCrossingPackagesIsRegistered(t *testing.T) {
 	// errors every domain's answers carry: this one's (the router's, and a
 	// second hop's), the state log's, the identity vocabulary's and the
 	// session's, the artifacts' vocabularies, caveat's (ADR-0060), the inbox
-	// rules', the search index's and executorkeep's session bound. A code is
+	// rules', the search index's, email's and executorkeep's session bound. A code is
 	// the identifier as Go spells it, so a nested package is named by its
 	// last element.
 	packages := append([]string{"statelog", "estate", "iam", "iam/session", "executorkeep",
 		"artifacts", "artifacts/manifest", "artifacts/mediatype",
-		"artifactdata/canon", "artifactdata/query", "caveat", "inbox", "search"},
+		"artifactdata/canon", "artifactdata/query", "caveat", "inbox", "search", "email", "email/book"},
 		crossingDomains(t)...)
 	for _, pkg := range packages {
 		vars, types := declaredErrors(t, filepath.Join(root, "internal", filepath.FromSlash(pkg)))
@@ -602,7 +603,7 @@ var flooredDomains = []statelog.Domain{
 	worklet.Domain{}, doclet.Domain{}, usage.Domain{}, gitlet.Domain{},
 	iamdomain.Domain{}, artifactsdomain.Domain{}, artifactdata.Domain{},
 	chatlet.Domain{}, executordomain.Domain{}, accessdomain.Domain{}, atlasdomain.Domain{},
-	advisordomain.Domain{},
+	advisordomain.Domain{}, emaildomain.Domain{},
 }
 
 // crossingDomains is the package of every domain an operation floors on,

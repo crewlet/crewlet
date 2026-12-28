@@ -28,7 +28,7 @@ type Stored = func(ctx context.Context, agent, place string) (any, bool, error)
 // that its program makes.
 func (c *Connection) Probe(agent string, read Lookup, asks Asks) setup.Probe {
 	return func(ctx context.Context, check setup.Check) (setup.Verdict, error) {
-		if !slices.ContainsFunc(tested(c.checked(agent)), func(s *module.Setting) bool { return s.Name == check.Field }) {
+		if !slices.ContainsFunc(c.tested(agent, c.checked(agent)), func(s *module.Setting) bool { return s.Name == check.Field }) {
 			return setup.Verdict{}, setup.NotCheckable(c.Name, check.Field)
 		}
 		return c.try(ctx, agent, check.Value, read, asks)
@@ -42,7 +42,8 @@ func (c *Connection) Probe(agent string, read Lookup, asks Asks) setup.Probe {
 // WHAT IS REFUSED IS NOT KEPT, since what is kept goes into the agent's box, whatever
 // the next sync finds out about it. It is "" where there is nothing to ask: nothing
 // pasted signs the agent in, or it still lacks a part, and has nothing of the
-// connection's in its box until that is there.
+// connection's in its box until that is there. Nor is anything asked that a value which
+// works once would be used up for: that is for the sync, which keeps the next one.
 func (c *Connection) Vet(
 	ctx context.Context, agent string, pasted map[string]string, value func(string) string, read Lookup, asks Asks,
 ) (string, setup.Verdict, error) {
@@ -53,7 +54,7 @@ func (c *Connection) Vet(
 			field = s.Name
 		}
 	}
-	if field == "" || len(of.forAgents().Unanswered(c.typedIn(value, read))) > 0 {
+	if field == "" || len(of.forAgents().Unanswered(c.typedIn(value, read))) > 0 || c.Module.UsesUp(of.forAgents().Check) {
 		return "", setup.Verdict{}, nil
 	}
 	verdict, err := c.try(ctx, agent, value, read, asks)
@@ -94,10 +95,12 @@ func (c *Connection) signsInAs(agent string, value func(string) string, read Loo
 		return ""
 	}
 	company := map[string]bool{}
-	for _, s := range c.Module.Company.Settings {
-		if v, ok := c.stored(read, "", "company."+s.Name); ok && s.Kind == module.SettingSecret {
-			text, _ := v.(string)
-			company[text] = true
+	for at := c; at != nil; at = at.Base {
+		for _, s := range at.Module.Company.Settings {
+			if v, ok := at.stored(read, "", "company."+s.Name); ok && s.Kind == module.SettingSecret {
+				text, _ := v.(string)
+				company[text] = true
+			}
 		}
 	}
 	companys := true
@@ -121,16 +124,9 @@ func (c *Connection) signsInAs(agent string, value func(string) string, read Loo
 	return ""
 }
 
-// try makes the check of agent's form, or of the company's, with what value has.
-func (c *Connection) try(ctx context.Context, agent string, value func(string) string, read Lookup, asks Asks) (setup.Verdict, error) {
-	party, half := c.party(agent)
-	if agent != "" {
-		if who := c.signsInAs(agent, value, read); who != "" {
-			return setup.Refused("This is what "+who+" signs in to "+c.Module.Title+" with.",
-				setup.Warning{Action: "Paste what an account of its own signs in with."}), nil
-		}
-	}
-	typedIn := func(_ context.Context, agent, place string) (any, bool, error) {
+// typedOver is what stands in each place, with half's settings as value has them.
+func (c *Connection) typedOver(half string, value func(string) string, read Lookup) Stored {
+	return func(_ context.Context, agent, place string) (any, bool, error) {
 		setting, _ := c.Module.Find(place)
 		if setting == nil || !strings.HasPrefix(place, half) {
 			v, ok := c.stored(read, agent, place)
@@ -143,7 +139,19 @@ func (c *Connection) try(ctx context.Context, agent string, value func(string) s
 		answer, ok := resolved(typed(setting, v), read)
 		return answer, ok, nil
 	}
-	sender, err := call.New(call.Options{Definition: c.Module, Connection: c.Name, Stored: typedIn})
+}
+
+// try makes the check of agent's form, or of the company's, with what value has.
+func (c *Connection) try(ctx context.Context, agent string, value func(string) string, read Lookup, asks Asks) (setup.Verdict, error) {
+	party, half := c.party(agent)
+	if agent != "" {
+		if who := c.signsInAs(agent, value, read); who != "" {
+			return setup.Refused("This is what "+who+" signs in to "+c.Module.Title+" with.",
+				setup.Warning{Action: "Paste what an account of its own signs in with."}), nil
+		}
+	}
+	typedIn := c.typedOver(half, value, read)
+	sender, err := c.caller(read, typedIn)
 	if err != nil {
 		return setup.Verdict{}, err
 	}
@@ -188,6 +196,8 @@ func (c *Connection) verdict(half string, err error) (setup.Verdict, error) {
 	if missing, ok := errors.AsType[*module.Missing](err); ok {
 		setting, keep := c.Module.Find(missing.Place)
 		switch {
+		case missing.OfBase():
+			return setup.Verdict{}, setup.Unusable("Finish the company's own setup of " + c.Base.Module.Title + " first.")
 		case !strings.HasPrefix(missing.Place, half):
 			return setup.Verdict{}, setup.Unusable("Finish the company's own setup of " + app + " first.")
 		case setting != nil:
@@ -200,6 +210,9 @@ func (c *Connection) verdict(half string, err error) (setup.Verdict, error) {
 	no, ok := errors.AsType[*call.Error](err)
 	if !ok {
 		return setup.Verdict{}, err
+	}
+	if no.OfBase {
+		return setup.Verdict{}, setup.Unusable("Crewlet can't sign in to " + c.Base.Module.Title + " just now. Test its setup first.")
 	}
 	said := setup.SaidBy(app, no.Says)
 	if no.Status == 0 && (no.Outcome == module.Down || no.Outcome == module.Wrong) {

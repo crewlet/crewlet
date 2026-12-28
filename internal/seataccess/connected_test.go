@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -52,7 +53,7 @@ func TestAConnectionStandsBesideTheEnginesOwn(t *testing.T) {
 	if got, want := seataccess.LanesIn(c), append(seataccess.Lanes(), desk, deskEU); !slices.Equal(got, want) {
 		t.Errorf("its agents have the lanes %q, want %q", got, want)
 	}
-	for lane, want := range map[seataccess.Lane]string{desk: "Acme Desk", deskEU: "Acme Desk (desk_eu)", seataccess.LaneDigitalOcean: "DigitalOcean"} {
+	for lane, want := range map[seataccess.Lane]string{desk: "Acme Desk", deskEU: "Acme Desk (desk_eu)", seataccess.LaneSlack: "Slack"} {
 		if got := seataccess.LaneNameIn(c, lane); got != want {
 			t.Errorf("%s is called %q, want %q", lane, got, want)
 		}
@@ -135,10 +136,10 @@ func TestAnAgentsToolsAtAConnectionAreTheEngines(t *testing.T) {
 	t.Parallel()
 	c := atDesk(t)
 	on, there := seataccess.Desired{Enabled: true}, seataccess.Observed{Exists: true, Enabled: true}
-	if got := seataccess.ToolStateOf(c, "sre", desk, on, there); got != seataccess.ToolBuiltin {
+	if got := seataccess.ToolStateOf(c, desk, on, there); got != seataccess.ToolBuiltin {
 		t.Errorf("on, its tools are %s", got)
 	}
-	if got := seataccess.ToolStateOf(c, "sre", desk, seataccess.Desired{}, there); got != seataccess.ToolOff {
+	if got := seataccess.ToolStateOf(c, desk, seataccess.Desired{}, there); got != seataccess.ToolOff {
 		t.Errorf("off, its tools are %s", got)
 	}
 }
@@ -303,6 +304,21 @@ func TestAnAgentsLevelAtAConnection(t *testing.T) {
 	}
 	if got := c.Roles[0].Integrations.Connections["desk"].Level; got != "run" {
 		t.Errorf("set to run, the document has %q", got)
+	}
+}
+
+// PERMISSIONS ARE WRITTEN TO THE AGENT'S PART OF THE CONNECTION, and none leaves no empty
+// setting behind.
+func TestPermissionsAreWrittenToTheAgentsPart(t *testing.T) {
+	t.Parallel()
+	c := levelledDesk(t, "", true)
+	for _, want := range []seataccess.Permissions{{"contents": module.PermissionWrite}, nil} {
+		if err := seataccess.SetDesired(&c.Roles[0], desk, seataccess.Desired{Enabled: true, Permissions: want}); err != nil {
+			t.Fatal(err)
+		}
+		if got := c.Roles[0].Integrations.Connections["desk"].Permissions; !maps.Equal(got, want) || (got == nil) != (want == nil) {
+			t.Errorf("set to %v, the document has %v", want, got)
+		}
 	}
 }
 

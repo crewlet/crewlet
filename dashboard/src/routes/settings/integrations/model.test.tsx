@@ -68,7 +68,7 @@ function inputs(over: Partial<ToolInputs>): ToolInputs {
 
 // EVERY APP SAYS WHAT CONNECTING IT GIVES. A card with no story opens on an
 // empty "Your agents can" and an empty "Each agent", which reads as an app
-// that does nothing. Mutation: drop Scaleway's story and this goes red.
+// that does nothing. Mutation: drop AWS's story and this goes red.
 test("every app in the catalogue says what agents do there and how each gets in", () => {
   for (const { key } of CATALOG) {
     const story = STORIES[key];
@@ -76,7 +76,7 @@ test("every app in the catalogue says what agents do there and how each gets in"
     expect(story!.does.length, key).toBeGreaterThan(0);
     expect(story!.identity, key).not.toBe("");
   }
-  expect(deriveTool(entry("scaleway"), inputs({})).story).toBe(STORIES.scaleway);
+  expect(deriveTool(entry("aws"), inputs({})).story).toBe(STORIES.aws);
 });
 
 // A WORKING TOOL RAISES NOTHING. Two surfaces at ready, the roll-up connected:
@@ -127,10 +127,10 @@ test("a surface's own fault is an issue naming the surface", () => {
 // AND NOT TWICE: where the loop raised the finding itself, its words stand.
 test("a fault the loop already raised is said once, in the loop's words", () => {
   const tool = deriveTool(
-    entry("gitlab"),
+    entry("github"),
     inputs({
       rows: rowsOf({
-        key: "gitlab",
+        key: "github",
         configured: true,
         secret_usable: false,
         reconcile: {
@@ -150,10 +150,10 @@ test("a fault the loop already raised is said once, in the loop's words", () => 
 // setting moves whether this engine routes an app's deliveries.
 test("a moved address says what to do, and a delivery that reaches nobody is said", () => {
   const tool = deriveTool(
-    entry("gitlab"),
+    entry("github"),
     inputs({
       rows: rowsOf({
-        key: "gitlab",
+        key: "github",
         configured: true,
         endpoint_current: false,
         routes: false,
@@ -163,11 +163,11 @@ test("a moved address says what to do, and a delivery that reaches nobody is sai
   );
   expect(tool.issues.map((i) => [i.problem, i.remedy, i.fix])).toEqual([
     [
-      "GitLab delivers to an old address, so its deliveries are lost.",
-      "Set the address at GitLab to the engine's, at the foot of the list.",
+      "GitHub delivers to an old address, so its deliveries are lost.",
+      "Set the address at GitHub to the engine's, at the foot of the list.",
       undefined,
     ],
-    ["GitLab deliveries arrive but reach no agent.", undefined, undefined],
+    ["GitHub deliveries arrive but reach no agent.", undefined, undefined],
   ]);
 });
 
@@ -175,17 +175,17 @@ test("a moved address says what to do, and a delivery that reaches nobody is sai
 // the next move is the loop's own retry.
 test("a failed pass is reported as a failed pass, owed by Crewlet", () => {
   const tool = deriveTool(
-    entry("gitlab"),
+    entry("github"),
     inputs({
       rows: rowsOf({
-        key: "gitlab",
+        key: "github",
         configured: true,
-        reconcile: { phase: "degraded", last_error: "the GitLab API timed out" },
+        reconcile: { phase: "degraded", last_error: "the GitHub API timed out" },
       }),
     }),
   );
   expect(tool.issues.map((i) => [i.problem, i.owner])).toEqual([
-    ["The last check of GitLab failed: the GitLab API timed out.", "crewlet"],
+    ["The last check of GitHub failed: the GitHub API timed out.", "crewlet"],
   ]);
 });
 
@@ -242,7 +242,9 @@ test("an advisory is a note, and a finding this build does not know un-readies i
 
   const advised = at([{ kind: "grant_wider", subject: "cto", detail: "wider", phase: "ready" }]);
   expect(advised.issues).toEqual([]);
-  expect(advised.notes.map((n) => n.kind)).toEqual(["grant_wider"]);
+  expect(advised.notes.map((n) => [n.kind, n.agents.map((a) => a.name)])).toEqual([
+    ["grant_wider", ["CTO"]],
+  ]);
   expect(advised.seats.map((s) => s.status)).toEqual(["ready"]);
 
   const unknown = at([
@@ -339,10 +341,10 @@ test("an issue lays out its problem, subjects and remedy apart", () => {
 // its reason, where the form behind it cannot open.
 test("an issue a control here answers offers it, and holds it where the form cannot open", () => {
   const tool = deriveTool(
-    entry("gitlab"),
+    entry("github"),
     inputs({
       rows: rowsOf({
-        key: "gitlab",
+        key: "github",
         configured: true,
         reconcile: {
           phase: "unconfigured",
@@ -350,14 +352,14 @@ test("an issue a control here answers offers it, and holds it where the form can
           findings: [
             {
               kind: "credential_rejected",
-              subject: "integrations.gitlab.provisioning.admin_token",
-              detail: "GitLab refused the admin token",
+              subject: "integrations.github.provisioning.org_token",
+              detail: "GitHub refused the organization token",
               phase: "unconfigured",
             },
           ],
         },
       }),
-      setup: new Map([["gitlab", listing("gitlab")]]),
+      setup: new Map([["github", listing("github")]]),
     }),
   );
   const onFix = vi.fn();

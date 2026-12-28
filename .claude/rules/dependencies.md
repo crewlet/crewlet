@@ -43,7 +43,6 @@ Dependabot watches every manifest (the workflows, `go.mod`, `dashboard/package.j
 - **Every action is pinned by full commit SHA**, its release in a trailing comment (`@<sha> # v7.2.3`) that Dependabot rewrites with the pin (`CONTRIBUTING.md`, "Dependency updates"): a version tag can be moved under the workflow, and a branch ref gets no update pull requests.
 
 ## What `scripts/` holds
-- The GitLab dev-loop bootstrap.
 - The DCO gate, `check-signoff.sh`, and its suite `check-signoff_test.sh`.
 - The ADR number gate, `check-adr-numbers.sh`, and its suite `check-adr-numbers_test.sh`.
 - A release's commit: `release-commit.sh` (makes it, for `release-commit.yml`), `check-release-tag.sh` and `check-release-build.sh` (hold a tag and its dashboard build to it, in `release.yml`), and their suite `release-commit_test.sh`, which `check-kept-runtime.sh` (`dashboard-check`'s, for a runtime contract newly committed) shares.

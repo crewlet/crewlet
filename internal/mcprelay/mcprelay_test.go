@@ -3,12 +3,14 @@ package mcprelay
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // socket listens on a fresh unix socket and returns its path and listener.
@@ -56,7 +58,7 @@ func TestTheEngineClosingTheSocketEndsTheRelay(t *testing.T) {
 	defer keepOpen.Close()
 
 	var stdout, stderr bytes.Buffer
-	if err := Run([]string{path}, stdin, &stdout, &stderr); err != nil {
+	if err := Run(t.Context(), []string{path}, stdin, &stdout, &stderr); err != nil {
 		t.Fatalf("Run: %v (stderr %q)", err, stderr.String())
 	}
 	if got := stdout.String(); got != `{"jsonrpc":"2.0","id":1,"result":{}}`+"\n" {
@@ -87,11 +89,45 @@ func TestTheHarnessFinishingStillGetsTheAnswerToItsLastCall(t *testing.T) {
 	}()
 
 	var stdout, stderr bytes.Buffer
-	if err := Run([]string{path}, strings.NewReader("call-7\n"), &stdout, &stderr); err != nil {
+	if err := Run(t.Context(), []string{path}, strings.NewReader("call-7\n"), &stdout, &stderr); err != nil {
 		t.Fatalf("Run: %v (stderr %q)", err, stderr.String())
 	}
 	if got := strings.TrimSpace(stdout.String()); got != "answer to call-7" {
 		t.Errorf("stdout = %q, want the answer to the harness's last call", got)
+	}
+}
+
+// A RELAY THAT IS TOLD TO GO GOES, though the engine and the harness both still hold their
+// ends: the harness that told it waits for that.
+//
+// Mutation: leave its context out of it.
+func TestARelayThatIsToldToGoGoes(t *testing.T) {
+	t.Parallel()
+	path, ln := socket(t)
+	ctx, tell := context.WithCancel(t.Context())
+	defer tell()
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		tell()
+		_, _ = io.Copy(io.Discard, conn)
+	}()
+	stdin, keepOpen := io.Pipe()
+	defer keepOpen.Close()
+
+	var stdout, stderr bytes.Buffer
+	gone := make(chan error, 1)
+	go func() { gone <- Run(ctx, []string{path}, stdin, &stdout, &stderr) }()
+	select {
+	case err := <-gone:
+		if err != nil || stdout.Len()+stderr.Len() > 0 {
+			t.Errorf("it went with %v, having said %q and %q", err, stdout.String(), stderr.String())
+		}
+	case <-time.After(20 * time.Second): //fixedwait:liveness
+		t.Error("it stayed")
 	}
 }
 
@@ -115,7 +151,7 @@ func TestTheRelayCopiesBothWays(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 	in := strings.NewReader("one\ntwo\nthree\n")
-	if err := Run([]string{path}, in, &stdout, &stderr); err != nil {
+	if err := Run(t.Context(), []string{path}, in, &stdout, &stderr); err != nil {
 		t.Fatalf("Run: %v (stderr %q)", err, stderr.String())
 	}
 	if got, want := stdout.String(), "engine:one\nengine:two\nengine:three\n"; got != want {
@@ -130,7 +166,7 @@ func TestAnUnreachableSocketIsNamedOnStderrAlone(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "gone.sock")
 	var stdout, stderr bytes.Buffer
-	if err := Run([]string{path}, strings.NewReader(""), &stdout, &stderr); err == nil {
+	if err := Run(t.Context(), []string{path}, strings.NewReader(""), &stdout, &stderr); err == nil {
 		t.Fatal("the relay reached a socket nobody listens on")
 	}
 	if stdout.Len() != 0 {
@@ -154,7 +190,7 @@ func TestTheRelayTakesExactlyOneAbsolutePath(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			var stdout, stderr bytes.Buffer
-			if err := Run(args, strings.NewReader(""), &stdout, &stderr); err == nil {
+			if err := Run(t.Context(), args, strings.NewReader(""), &stdout, &stderr); err == nil {
 				t.Fatal("the relay accepted the arguments")
 			}
 			if stdout.Len() != 0 {

@@ -33,6 +33,7 @@ func TestAValueOutOfItsFormIsRefused(t *testing.T) {
 		account  = "  account: \"{company.workspace}\"\n"
 		apiKey   = "    api_key: {kind: secret, label: API key}\n"
 		triage   = "    triage: {kind: agent, label: Who gets an issue nobody owns, optional: true}\n"
+		site     = "    site: {kind: url, label: Site}\n"
 		checks   = "\nchecks:\n"
 		space    = "      space: {from: {setting: workspace}}\n"
 
@@ -53,6 +54,7 @@ func TestAValueOutOfItsFormIsRefused(t *testing.T) {
 		"a list for a word":       {[]string{"title: Acme Tracker", "title: [Acme Tracker]"}, "title must be one value"},
 		"two lines for one":       {[]string{"title: Acme Tracker", `title: "Acme\nTracker"`}, "title must be one line"},
 		"a word with a space":     {[]string{"title: Acme Tracker", `title: "Acme Tracker "`}, "title must not be empty, or begin or end with a space"},
+		"Crewlet as its name":     {[]string{"title: Acme Tracker", "title: CREWLET"}, "title must be the vendor's name, and Crewlet is this engine's"},
 		"a word for a list":       {[]string{"options:\n        - team\n        - {value: enterprise, label: Enterprise, note: Has audit events.}", "options: team"}, "options must be a list"},
 		"an empty list":           {[]string{"steps:\n    - Under **Webhooks**, add the address with this secret.", "steps: []"}, "steps is an empty list"},
 		"too long a list":         {[]string{"    - Under **Webhooks**, add the address with this secret.\n", strings.Repeat("    - Once more.\n", maxTodo+1)}, fmt.Sprintf("has %d items, and %d is the most", maxTodo+1, maxTodo)},
@@ -101,8 +103,8 @@ func TestAValueOutOfItsFormIsRefused(t *testing.T) {
 		"a key that may lack":     {[]string{`key_id: "{agent.token}@{company.workspace}"`, `key_id: "{company.audit_key}"`}, "names {company.audit_key}, which may have no value, where one is needed"},
 		"a whole under no secret": {[]string{`secret: "{company.api_key}", token`, `secret: "{company.workspace}", token`}, "sigv4.secret is {company.workspace}, which is no secret"},
 		"a session among words":   {[]string{`token: "{company.audit_key}"`, `token: "s-{company.audit_key}"`}, "names {company.audit_key}, which may have no value, where one is needed"},
-		"a whole without a key":   {[]string{`key_id: "{agent.token}@{company.workspace}", `, ""}, `sigv4 needs "key_id"`},
-		"a whole under nothing":   {[]string{`secret: "{company.api_key}", token`, "token"}, `sigv4 needs "secret"`},
+		"a whole without a key":   {[]string{`key_id: "{agent.token}@{company.workspace}", `, ""}, "sigv4 needs key_id and secret, or a certificate"},
+		"a whole under nothing":   {[]string{`secret: "{company.api_key}", token`, "token"}, "sigv4 needs key_id and secret, or a certificate"},
 		"a whole for nothing":     {[]string{"{service: s3, ", "{"}, `sigv4 needs "service"`},
 		"a whole for nowhere":     {[]string{`region: "{company.region.files}", `, ""}, `sigv4 needs "region"`},
 		"an echo without a name":  {[]string{"echo: challenge}", `echo: "{challenge}"}`}, "sends back an echo that has no name of its own"},
@@ -145,6 +147,15 @@ func TestAValueOutOfItsFormIsRefused(t *testing.T) {
 		"asked under two others":    {[]string{"only: {plan: enterprise}", "only: {plan: enterprise, workspace: x}"}, "names one other setting and its answer"},
 		"asked under a text":        {[]string{"only: {plan: enterprise}", "only: {workspace: acme}"}, "which is neither a choice nor a toggle"},
 		"asked under half a toggle": {[]string{triage, "    loud: {kind: toggle, label: Loud}\n    triage: {kind: agent, label: Who, optional: true, only: {loud: maybe}}\n"}, "it is true or false"},
+		"a server under a text":     {[]string{"{url: https://mcp.tracker.example.com/v1}", "{url: https://mcp.tracker.example.com/v1, only: {company.workspace: acme}}"}, `servers.tracker.only rests on "workspace", which is neither a choice nor a toggle`},
+		"a server under no option":  {[]string{"{url: https://mcp.tracker.example.com/v1}", "{url: https://mcp.tracker.example.com/v1, only: {company.plan: free}}"}, `rests on an answer that is none of "plan"'s options`},
+		"a server under nothing":    {[]string{"{url: https://mcp.tracker.example.com/v1}", "{url: https://mcp.tracker.example.com/v1, only: {plan: team}}"}, `rests on "plan", which is no setting: name one as company.<name> or agent.<name>`},
+		"a server under what stays": {[]string{"{url: https://mcp.tracker.example.com/v1}", "{url: https://mcp.tracker.example.com/v1, only: {company.team: Core}}"}, `rests on "company.team", which is no setting`},
+		"a server under two":        {[]string{"{url: https://mcp.tracker.example.com/v1}", "{url: https://mcp.tracker.example.com/v1, only: {company.plan: team, company.region: eu}}"}, "names one other setting and its answer"},
+		"a server under no address": {[]string{nickname, "    nickname: {kind: url, label: Site, optional: true}\n", "{url: https://mcp.tracker.example.com/v1}", "{url: https://mcp.tracker.example.com/v1, only: {agent.nickname: tracker.example.com}}"}, `rests on "tracker.example.com", which is no address beginning with https:// or http://`},
+		"a part of an address":      {[]string{triage, site + triage, "/api/team\n", "/api/team/{company.site.port}\n"}, "names {company.site.port}, which nothing here fills"},
+		"a host's name for itself":  {[]string{triage, site + triage, "  - mcp.tracker.example.com\n", "  - \"{company.site.host}\"\n"}, "or one url setting alone"},
+		"a hint of a host's name":   {[]string{triage, site + triage, "hint: The first part of your address, before **.tracker.example.com**.", `hint: "Open {company.site.host}."`}, "names {company.site.host}, which is no setting"},
 		"a hint of a kept value":    {[]string{"hint: The first part of your address, before **.tracker.example.com**.", `hint: "You are {company.team}."`}, "names {company.team}, which is no setting"},
 		"a hint with half a place":  {[]string{"hint: The first part of your address, before **.tracker.example.com**.", `hint: "Write { here."`}, "company.settings.workspace.hint "},
 
@@ -182,10 +193,12 @@ func TestAValueOutOfItsFormIsRefused(t *testing.T) {
 
 		// Events and tools.
 		"too many facts":            {[]string{facts, "      facts: " + many(maxFacts+1, func(i int) string { return fmt.Sprintf("F%d: a", i) }) + "\n"}, fmt.Sprintf("has %d entries, and %d is the most", maxFacts+1, maxFacts)},
+		"a place without quotes":    {[]string{"for: build.started_by.id", "for: {build.started_by.id}"}, `for begins with a brace, which YAML reads as a mapping: write it in quotes, "{build.started_by.id}"`},
+		"a key without its value":   {[]string{"for: build.started_by.id", "for: {followers}"}, "for.followers is empty"},
 		"a writer of nothing":       {[]string{"      about: audit.id\n", "      about: audit.id\n      writer: audit.by\n"}, "of a text it does not have"},
 		"an author nobody named":    {[]string{"      by: nobody\n", "      by: nobody\n      tell_author: true\n"}, "tells its author, and says that nobody is named"},
 		"otherwise than nothing":    {[]string{`for: {agent: "{company.triage}"}`, `for: {agent: "{company.triage}", otherwise: true}`}, "begins with an entry that counts only after another"},
-		"a mention of nobody":       {[]string{`as: "agent:{handle}"`, `as: "agent:all"`}, "it needs {account} or {handle}"},
+		"a mention of nobody":       {[]string{`as: "agent:{handle}"`, `as: "agent:all"`}, "it needs {account}, {id} or {handle}"},
 		"an exception of followers": {[]string{"- {followers: true}", "- {followers: true, except: was.body}"}, "which goes with account or mention"},
 		"an exception of a project": {[]string{"- {project: project.key,", "- {project: project.key, except: was.project,"}, "which goes with account or mention"},
 		"a value that is no text":   {[]string{"about: audit.id", `about: "{audit.id"`}, "webhook.events[3].about "},

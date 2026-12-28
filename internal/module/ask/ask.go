@@ -36,6 +36,10 @@ const (
 	// ([Asker.KeepWebhook], [Asker.RemoveWebhook]).
 	DoWebhook Do = "webhook"
 
+	// DoDraw is the text a person runs at the vendor, from what the form holds
+	// ([Asker.Draw]).
+	DoDraw Do = "draw"
+
 	// DoTool is an agent's call of a tool ([Asker.Tool]), and DoPlan what a call would
 	// change of one that asks an administrator ([Asker.Plan]).
 	DoTool Do = "tool"
@@ -58,6 +62,14 @@ const (
 	// DoChange is one step of a change to an agent's account ([Asker.Change]).
 	DoChange Do = "change"
 
+	// DoTrip is where a person is sent whom a change waits for ([Asker.Trip]), and
+	// DoTripBack what came of it once they are back ([Asker.TripBack]).
+	DoTrip     Do = "trip"
+	DoTripBack Do = "trip_back"
+
+	// DoChatThread is what was said in a thread of the company's chat ([Asker.ChatThread]).
+	DoChatThread Do = "chat_thread"
+
 	// The company's code, each as one agent: how a change stands ([Asker.CodeChange]), the
 	// checks of a commit ([Asker.CodeChecks]), whether one commit holds another
 	// ([Asker.CodeContains]), a merge ([Asker.CodeMerge]), and what there is to choose from
@@ -75,12 +87,18 @@ const (
 	DoCodeCommit Do = "code_commit"
 	DoCodeFiles  Do = "code_files"
 	DoCodeFile   Do = "code_file"
+
+	// DoMissed is what the vendor tried to deliver ([Asker.Missed]), and DoResend that it
+	// tries one of them again ([Asker.Resend]).
+	DoMissed Do = "missed"
+	DoResend Do = "resend"
 )
 
 // Dos is every question.
-var Dos = []Do{DoCompany, DoWebhook, DoTool, DoPlan, DoCheck, DoHolds, DoAtlas, DoOptions, DoAccounts, DoChange,
+var Dos = []Do{DoCompany, DoWebhook, DoDraw, DoTool, DoPlan, DoCheck, DoHolds, DoAtlas, DoOptions, DoAccounts, DoChange, DoTrip, DoTripBack,
+	DoChatThread,
 	DoCodeChange, DoCodeChecks, DoCodeContains, DoCodeMerge, DoCodeRepositories, DoCodeBranches,
-	DoCodeCommit, DoCodeFiles, DoCodeFile}
+	DoCodeCommit, DoCodeFiles, DoCodeFile, DoMissed, DoResend}
 
 // Valid reports whether d is one this build asks.
 func (d Do) Valid() bool { return slices.Contains(Dos, d) }
@@ -111,10 +129,18 @@ type Options struct {
 	Sender *call.Caller
 	Stored func(ctx context.Context, agent, place string) (any, bool, error)
 
+	// Addresses are this deployment's for an agent, nil where there are none.
+	Addresses func(agent string) Addresses
+
 	// Agents are those whose accounts a program can look with that sees as them
 	// ([module.Program.AsAgents]), in the company's order, and nil for any other. all is
 	// false where one more is on whose account is not known. It fails where none is yet.
 	Agents func() (handles []string, all bool, err error)
+
+	// Access is what the company gives an agent now, for a call of a tool: a program whose
+	// vendor doesn't narrow the agent has to. Nil is for a definition without such a tool or
+	// without an access.
+	Access func(handle string) (Access, error)
 }
 
 // ErrNobody is that no agent is on whose account a program could look with.
@@ -140,6 +166,10 @@ func New(o Options) (*Asker, error) {
 	if o.Definition.Program.AsAgents && o.Agents == nil {
 		return nil, errors.New("ask: the program looks as the company's agents, and nothing says who they are")
 	}
+	if o.Access == nil && o.Definition.Agent != nil && o.Definition.Agent.Access != nil &&
+		slices.ContainsFunc(o.Definition.Tools, func(t module.Tool) bool { return t.By == module.ByProgram }) {
+		return nil, errors.New("ask: the module's tools do what an agent may, and nothing says what that is")
+	}
 	return &Asker{Options: o, seed: maphash.MakeSeed(), now: time.Now}, nil
 }
 
@@ -153,25 +183,51 @@ type allowed struct {
 	// the name of the agent it is about, never in the company's.
 	writes, own bool
 
-	// records says that the engine writes down what the run finds of an agent's account. A
-	// no that says nothing yet ([call.Early]) is no answer then, or an account that is still
-	// being set up would be taken for one that is gone.
+	// records says that what the run finds of an agent's account lasts: the engine writes it
+	// down, or puts back what somebody brought for it. A no that says nothing yet
+	// ([call.Early]) is no answer then, or an account that is still being set up would be
+	// taken for one that is gone.
 	records bool
+
+	// silent says that it may send nothing.
+	silent bool
 
 	// keep seals what a request brings, nil where the question keeps nothing.
 	keep Keeper
 
-	// tells is the place of the secret a request's body may hold, so that the vendor
-	// has it, and empty where there is none to tell.
-	tells string
+	// tells is the secret a request's body may hold, so that the vendor has it, and empty
+	// where there is none to tell.
+	tells proving
 
 	// within bounds the run, the time it waits for the vendor included.
 	within time.Duration
 
-	// sent counts the requests that left for the vendor, and busy is set once the vendor
-	// has asked to wait. Each is nil where nobody wants to know.
+	// sent counts the requests that left for the vendor, and busy is the wait that the
+	// vendor asked for last ([wait]). Each is nil where nobody wants to know.
 	sent *atomic.Int64
-	busy *atomic.Bool
+	busy *wait
+
+	// unsaid finds what the question tells that is as good as a password for a while. The
+	// program reads it, and nothing that is logged of the run has it. Nil finds nothing.
+	unsaid *redact.Known
+}
+
+// quiet is text as it may be logged.
+func (m *allowed) quiet(text string) string {
+	if m.unsaid == nil {
+		return text
+	}
+	return m.unsaid.Replace(text, call.Withheld)
+}
+
+// wait is how long a vendor asked a run to wait, where it did.
+type wait struct{ nanos atomic.Int64 }
+
+func (w *wait) asked(long time.Duration) { w.nanos.Store(int64(max(long, 1))) }
+
+func (w *wait) of() (long time.Duration, was bool) {
+	long = time.Duration(w.nanos.Load())
+	return long, long > 0
 }
 
 // Unfinished is a question without an answer whose run had sent something by then
@@ -187,6 +243,12 @@ func (u *Unfinished) Unwrap() error { return u.Err }
 // makes its words fit to be shown; its error says what is wrong with the answer.
 type answers interface {
 	judge(d *module.Definition) error
+}
+
+// refusable is an answer that may be the program's word that the vendor won't.
+type refusable interface {
+	answers
+	no() *Refused
 }
 
 // asks is a question whole: a struct with a [Question] in it.
@@ -222,13 +284,13 @@ func (a *Asker) run(ctx context.Context, do Do, calls *calls, asked json.RawMess
 	case err != nil && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded):
 		return a.fault(host.TooSlow, "it had no answer to %q after %s", do, calls.may.within)
 	case err != nil:
-		return a.heard(ctx, do, err)
+		return a.heard(ctx, do, &calls.may, err)
 	}
 	if err := jsonv2.Unmarshal(said, answer, jsonv2.RejectUnknownMembers(true)); err != nil {
-		return a.fault(host.Broke, "its answer to %q is not in the shape of one: %v", do, err)
+		return a.fault(host.Broke, "its answer to %q is not in the shape of one: %s", do, calls.may.quiet(err.Error()))
 	}
 	if err := answer.judge(a.Definition); err != nil {
-		return a.fault(host.Broke, "its answer to %q %v", do, err)
+		return a.fault(host.Broke, "its answer to %q %s", do, calls.may.quiet(err.Error()))
 	}
 	return nil
 }
@@ -236,15 +298,16 @@ func (a *Asker) run(ctx context.Context, do Do, calls *calls, asked json.RawMess
 // heard is why a run came to nothing, in words that may be shown. What the program
 // wrote to its standard error is for the log alone, and all its words there are at
 // debug ([logging]).
-func (a *Asker) heard(ctx context.Context, do Do, err error) error {
+func (a *Asker) heard(ctx context.Context, do Do, may *allowed, err error) error {
 	run, ok := errors.AsType[*host.RunError](err)
 	if !ok {
 		return err
 	}
 	log.WarnContext(ctx, "module_program_failed", "connection", a.Connection, "do", do, "reason", run.Reason,
 		"hint", "its own words are in this node's log at debug, as module_program_failed_why")
-	log.DebugContext(ctx, "module_program_failed_why", "connection", a.Connection, "do", do, "why", run.Why, "said", run.Said)
-	return a.fault(run.Reason, "%s", Said(run.Why))
+	why := may.quiet(run.Why)
+	log.DebugContext(ctx, "module_program_failed_why", "connection", a.Connection, "do", do, "why", why, "said", may.quiet(run.Said))
+	return a.fault(run.Reason, "%s", Said(why))
 }
 
 // Said is a program's sentence as it may be shown: one line, without what nobody sees,
@@ -265,14 +328,22 @@ type Question struct {
 	Now   time.Time `json:"now"`
 	Until time.Time `json:"until"`
 
-	Module     Module `json:"module"`
+	Module Module `json:"module"`
+
+	// Product is which of the module's products the question is of, and left out where it
+	// is of the module itself.
+	Product string `json:"product,omitempty"`
+
 	Connection string `json:"connection"`
 
 	// Company is what the company answered, and what is kept for it.
 	Company Values `json:"company"`
 
-	// with stands for all of Company as it is, each secret by its own text, and for
-	// nothing outside of this process.
+	// Base is the same of the connection that a product's rests on.
+	Base Values `json:"base,omitempty"`
+
+	// with stands for all of Company and Base as they are, each secret by its own text,
+	// and for nothing outside of this process.
 	with uint64
 }
 
@@ -287,6 +358,9 @@ type Agent struct {
 	Handle string `json:"handle"`
 	Name   string `json:"name"`
 
+	// Short is the handle cut short ([module.Short]), as the definition's `{agent.short}`.
+	Short string `json:"short"`
+
 	// Settings are what this agent answered, and what is kept for it.
 	Settings Values `json:"settings"`
 }
@@ -294,21 +368,28 @@ type Agent struct {
 // Values are a form's answers and the values kept beside them, by name and each in
 // its own type: a text, true or false, or a list of texts. What has no value is left
 // out. A SECRET IS true WHERE THERE IS ONE. A choice's further values stand beside it
-// under its name and their own (`region.site`).
+// under its name and their own (`region.site`), and so do a text's parts and what a key
+// that the engine made shows of itself (`key.jwks`).
 type Values map[string]any
 
 // question is do's, before what it asks is added. within is how long it may take.
 func (a *Asker) question(ctx context.Context, do Do, within time.Duration) (Question, error) {
 	var with maphash.Hash
 	with.SetSeed(a.seed)
-	company, err := a.values(ctx, "", &with)
+	d := a.Definition
+	out := Question{Do: do, Module: Module{Name: d.Module().Name, Version: d.Version}, Connection: a.Connection}
+	var err error
+	if out.Company, err = a.values(ctx, "company.", &d.Company, "", &with); err == nil && d.Base != nil {
+		out.Product = d.Name
+		out.Base, err = a.values(ctx, "base.", &d.Base.Company, "", &with)
+	}
 	now := a.now().UTC()
 	until := now.Add(within)
 	if ends, bounded := ctx.Deadline(); bounded && ends.Before(until) {
 		until = ends.UTC()
 	}
-	return Question{Do: do, Now: now, Until: until, Module: Module{Name: a.Definition.Name, Version: a.Definition.Version},
-		Connection: a.Connection, Company: company, with: with.Sum64()}, err
+	out.Now, out.Until, out.with = now, until, with.Sum64()
+	return out, err
 }
 
 // agent is what a question says of the agent with this handle.
@@ -317,9 +398,12 @@ func (a *Asker) agent(ctx context.Context, handle string) (Agent, error) {
 	if err != nil {
 		return Agent{}, err
 	}
-	settings, err := a.values(ctx, handle, io.Discard)
 	called, _ := name.(string)
-	return Agent{Handle: handle, Name: called, Settings: settings}, err
+	out := Agent{Handle: handle, Name: called, Short: module.Short(handle), Settings: Values{}}
+	if of := a.Definition.Agent; of != nil {
+		out.Settings, err = a.values(ctx, "agent.", &of.Party, handle, io.Discard)
+	}
+	return out, err
 }
 
 // looks is what a run may do that looks at something for the engine: with the company's
@@ -349,23 +433,22 @@ func (a *Asker) looks(ctx context.Context, within time.Duration) (may allowed, a
 	return may, as, all, nil
 }
 
-// values are agent's, or the company's where none is named. whole is written each of
-// them as it is, a secret's own text too.
-func (a *Asker) values(ctx context.Context, agent string, whole io.Writer) (Values, error) {
-	party, half := &a.Definition.Company, "company."
-	if agent != "" {
-		if a.Definition.Agent == nil {
-			return Values{}, nil
-		}
-		party, half = &a.Definition.Agent.Party, "agent."
-	}
+// value is what a place holds as the definition reads it ([module.Definition.Value]): agent's,
+// or the company's where none is named.
+func (a *Asker) value(ctx context.Context, agent, place string) (any, bool, error) {
+	return a.Definition.Value(place, func(place string) (any, bool, error) { return a.Stored(ctx, agent, place) })
+}
+
+// values are those of party, whose places begin with half: agent's, or the company's where
+// none is named. whole is written each of them as it is, a secret's own text too.
+func (a *Asker) values(ctx context.Context, half string, party *module.Party, agent string, whole io.Writer) (Values, error) {
 	out := Values{}
 	put := func(name string, secret bool) error {
-		v, ok, err := a.Definition.Value(half+name, func(place string) (any, bool, error) { return a.Stored(ctx, agent, place) })
+		v, ok, err := a.value(ctx, agent, half+name)
 		if err != nil || !ok || v == nil {
 			return err
 		}
-		fmt.Fprintf(whole, "%s=%#v\n", name, v)
+		fmt.Fprintf(whole, "%s%s=%#v\n", half, name, v)
 		if secret {
 			v = true
 		}
@@ -388,6 +471,11 @@ func (a *Asker) values(ctx context.Context, agent string, whole io.Writer) (Valu
 		}
 		if err := put(k.Name, k.Secret); err != nil {
 			return nil, fmt.Errorf("%s: %s: %w", a.Connection, half+k.Name, err)
+		}
+		for _, public := range k.Make.Publics() {
+			if err := put(k.Name+"."+public, false); err != nil {
+				return nil, fmt.Errorf("%s: %s: %w", a.Connection, half+k.Name, err)
+			}
 		}
 	}
 	return out, nil
@@ -426,6 +514,11 @@ func (a *Asker) known(ctx context.Context, agents []string) (*redact.Known, erro
 	}
 	if err := add("", "company.", &a.Definition.Company); err != nil {
 		return nil, err
+	}
+	if base := a.Definition.Base; base != nil {
+		if err := add("", "base.", &base.Company); err != nil {
+			return nil, err
+		}
 	}
 	if of := a.Definition.Agent; of != nil {
 		for _, agent := range agents {

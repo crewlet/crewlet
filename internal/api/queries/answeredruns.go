@@ -27,23 +27,26 @@ import (
 // AnsweredRunAsk is one executor's question a person answered, as
 // `answered_decisions` lists it beside a work item's ([worklet.AnsweredAsk]):
 // the same `at` and `answer`, and the run's ask where a work item's carries
-// its `ask`, so the Inbox draws both with one pane.
+// its `ask`, so the Inbox draws both with one pane. Answers are what they gave
+// each of the run's several questions, which no work item's ask has.
 type AnsweredRunAsk struct {
-	At     time.Time         `json:"at"`
-	Run    RunAsked          `json:"run"`
-	Answer worklet.AskAnswer `json:"answer"`
+	At      time.Time         `json:"at"`
+	Run     RunAsked          `json:"run"`
+	Answer  worklet.AskAnswer `json:"answer"`
+	Answers []decision.Answer `json:"answers,omitempty"`
 }
 
 // RunAsked is a run's question as its answer's record states it.
 type RunAsked struct {
-	TurnID          string             `json:"turn_id"`
-	LaunchID        string             `json:"launch_id"`
-	AgentHandle     string             `json:"agent_handle"`
-	Question        string             `json:"question"`
-	QuestionContext string             `json:"question_context"`
-	Decision        *decision.Decision `json:"decision,omitempty"`
-	AskedAt         time.Time          `json:"asked_at"`
-	WorkItem        *types.WorkItem    `json:"work_item,omitempty"`
+	TurnID          string              `json:"turn_id"`
+	LaunchID        string              `json:"launch_id"`
+	AgentHandle     string              `json:"agent_handle"`
+	Question        string              `json:"question"`
+	QuestionContext string              `json:"question_context"`
+	Decision        *decision.Decision  `json:"decision,omitempty"`
+	Questions       []decision.Question `json:"questions,omitempty"`
+	AskedAt         time.Time           `json:"asked_at"`
+	WorkItem        *types.WorkItem     `json:"work_item,omitempty"`
 }
 
 // answeredRuns is the run questions handle answered within the window, shown
@@ -128,14 +131,18 @@ func answeredRunOf(rec store.EventRecord) (answeredRunItem, bool) {
 			body = option.Label
 		}
 	}
+	if body == "" {
+		body = decision.Gist(e.Questions, e.Answers)
+	}
 	return answeredRunItem{
 		AnsweredRunAsk: AnsweredRunAsk{
 			At: rec.Time.UTC(),
 			Run: RunAsked{TurnID: e.TurnID, LaunchID: e.LaunchID, AgentHandle: e.AgentHandle,
 				Question: e.Question, QuestionContext: e.QuestionContext, Decision: e.Decision,
-				AskedAt: e.AskedAt.UTC(), WorkItem: e.WorkItem},
+				Questions: e.Questions, AskedAt: e.AskedAt.UTC(), WorkItem: e.WorkItem},
 			Answer: worklet.AskAnswer{By: e.AnsweredBy, ByKind: worklet.AuthorKind(e.AnsweredByKind),
 				At: rec.Time.UTC(), Choice: e.Choice, Body: body},
+			Answers: e.Answers,
 		},
 		// THE SEAT THE RUN WAS, which is all [Sources.runReach] decides
 		// a run's reach by.

@@ -37,6 +37,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/stream"
 	"github.com/crewlet/crewlet/internal/api/webhooks"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/email/mailserver"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/engineparent"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
@@ -128,8 +129,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 // the process ([runIn]).
 type invocation struct {
 	// environ is where a node-talking command reads its credential
-	// ([nodeTokenOrEmpty]) and a provisioning command the operator's
-	// ([operatorCredential]).
+	// ([nodeTokenOrEmpty]).
 	environ config.Source
 }
 
@@ -262,6 +262,8 @@ func runIn(inv invocation, args []string, stdout, stderr io.Writer) (err error) 
 		return runArtifacts(environ, rest, stdout, stderr)
 	case "chatlet":
 		return runChatlet(environ, rest, stdout, stderr)
+	case "email":
+		return runEmail(environ, rest, os.Stdin, stdout, stderr)
 	case "llm":
 		return runLLM(environ, rest, os.Stdin, stdout, stderr)
 	case "assistant":
@@ -269,7 +271,7 @@ func runIn(inv invocation, args []string, stdout, stderr io.Writer) (err error) 
 	case "mcp-relay":
 		// The literal is mcprelay.Command; a case is read as the command list
 		// ([TestTheRelayIsDispatchedUnderItsOwnName] holds the two together).
-		return mcprelay.Run(rest, os.Stdin, stdout, stderr)
+		return mcprelay.Run(context.Background(), rest, os.Stdin, stdout, stderr)
 	case "job-supervisor":
 		// The literal is jobsupervisor.Command, held together as mcp-relay's.
 		return jobsupervisor.Run(rest, stderr)
@@ -281,7 +283,10 @@ func runIn(inv invocation, args []string, stdout, stderr io.Writer) (err error) 
 	case "module-worker":
 		// The literal is modulehost.WorkerCommand, held together as mcp-relay's.
 		return modulehost.RunWorker(rest, os.Stdin, stdout, stderr)
-	case "gitlab", "github", "jira", "slack", "confluence":
+	case "email-worker":
+		// The literal is mailserver.WorkerCommand, held together as mcp-relay's.
+		return mailserver.RunWorker(rest)
+	case "github", "jira", "slack", "confluence":
 		return runIntegration(inv, cmd, rest, stdout, stderr)
 	default:
 		usage(stderr)
@@ -366,6 +371,10 @@ Usage:
   crewlet chatlet <cmd>       Read, post and search the company's chat as your
                               seat. Admins can also delete messages and set how
                               long a room keeps them
+  crewlet email <cmd>         Your agents' email: status says whether there is any
+                              and why not, stop stops it on every server at once,
+                              resume lifts that stop, eval tries the two models
+                              that check it on invented emails
   crewlet secrets <cmd>       Read and rotate the encrypted secret store
   crewlet config <cmd>        Import, inspect and activate company revisions
   crewlet module <cmd>        Install integrations from outside the engine, and
@@ -390,7 +399,8 @@ Usage:
                               runs as a child process
   crewlet module-worker       Not for people: the process the engine runs a module's
                               program in
-  crewlet gitlab <cmd>        Register a GitLab group's webhook and its signing secret
+  crewlet email-worker        Not for people: the walled-off process that opens an
+                              email for the engine, or takes one to another mail server
   crewlet github <cmd>        Report a GitHub deployment's seat accounts and hook it
   crewlet jira <cmd>          Report a Jira instance's seat accounts and projects
   crewlet slack <cmd>         Retired: each agent's Slack app is the reconcile loop's
@@ -2229,9 +2239,6 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			// Which surfaces a pass converges, so the roll-up can tell one
 			// awaiting its first report from one that never gets any.
 			Converges: e.Converges,
-			// The apps each App Store Connect team was last read to reach,
-			// held on this node by the pass and the access routes' reads.
-			AppStoreConnectReach: e.AppStoreConnectReach,
 			// The durable record of every detached executor, whole: the board
 			// needs the row's own facts (branch, pause TTL, bridge call log)
 			// the live panel lacks. The fleet's record, since a run is

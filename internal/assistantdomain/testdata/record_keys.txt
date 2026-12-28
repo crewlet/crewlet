@@ -182,6 +182,7 @@ statelog.PeerStands.opener_stored_at
 statelog.PeerStands.seq
 statelog.PeerStands.stored_at
 statelog.PeerStands.stream_created_at
+statelog.ReanchoredRows.ended
 statelog.ReanchoredRows.from
 statelog.ReanchoredRows.held
 statelog.ReanchoredRows.lacked
@@ -190,6 +191,8 @@ statelog.ReanchoredRows.opened
 statelog.ReanchoredRows.restored
 statelog.ReanchoredRows.seq
 statelog.ReanchoredRows.stored_at
+statelog.RowEnd.by
+statelog.RowEnd.from
 wire.CardKind brief
 wire.CardKind entity
 wire.CardKind error
@@ -208,7 +211,6 @@ wire.PlanAct browser
 wire.PlanAct fill
 wire.PlanAct missing
 wire.PlanAct prepare
-wire.PlanAct save_key
 wire.PlanAct unconfirmed
 wire.ProposalScope page
 wire.ProposalScope server

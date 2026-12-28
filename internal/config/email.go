@@ -4,11 +4,13 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"golang.org/x/net/publicsuffix"
 
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
+	"github.com/crewlet/crewlet/internal/envref"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -24,6 +26,7 @@ type Email struct {
 	Domain     string `yaml:"domain,omitempty" json:"domain,omitempty" js:"maxlen=189" desc:"What stands behind the @ of every agent's address, handle@domain: a domain of the company's own, best a subdomain that carries no other mail, such as agents.example.com. At most 189 characters, which leaves room for the longest handle."`
 	ServerName string `yaml:"server_name,omitempty" json:"server_name,omitempty" js:"maxlen=253" desc:"The mail server's own name, such as mx.agents.example.com: the one the domain's MX entry names, that it greets other mail servers with, and that its certificate is for. Not the domain itself."`
 	Contact    string `yaml:"contact,omitempty" json:"contact,omitempty" js:"maxlen=254" desc:"Where somebody who wrote to an agent can turn when that went wrong: an https address, such as https://example.com/contact, or an email address outside the agents' domain. Every refusal names it. At most 254 characters."`
+	Footer     string `yaml:"footer,omitempty" json:"footer,omitempty" js:"maxlen=1000" desc:"The company's details, which stand below every email an agent sends, over as many lines as you write: what the law asks of a business letter where you are, such as the registered name, the address and the register number, and a link to your privacy notice. At most 1000 characters. A credential is refused, and so is a ${VAR}, since nothing looks one up here."`
 	Postmaster string `yaml:"postmaster,omitempty" json:"postmaster,omitempty" desc:"The agent, by handle, who reads what is written to postmaster and to abuse at the domain."`
 
 	// Checks is the models that read every email. See [EmailChecks].
@@ -35,19 +38,26 @@ type Email struct {
 	SeatBudget EmailBudget `yaml:"seat_budget,omitempty" json:"seat_budget,omitzero" desc:"How many emails each agent may receive and send, per calendar window on the company clock, unless its role's email_budget says otherwise. The company's budget holds as well. A direction with no figure keeps its default: 100 sent a day, and no limit on what an agent receives. One with a figure replaces its default whole."`
 }
 
-// emailRuns is whether this version of Crewlet can run agents' email. THE ONE PLACE
-// that says so: while it is false a write that turns email on is refused
-// ([Company.validateEmail]), and [Company.EmailOn] says no of a revision that holds it.
-const emailRuns = false
-
 // maxContact is the longest `email.contact`, in bytes: what an email address may have
 // (RFC 5321, section 4.5.3.1.3). A refusal is one line of the mail server's answer that
 // names it, and such a line has 512 (section 4.5.3.1.5), so an address on the web has no
 // more either.
 const maxContact = 254
 
-// EmailOn reports whether the company's agents have email.
-func (c *Company) EmailOn() bool { return emailRuns && c.Email.Enabled }
+// maxFooter bounds `email.footer`, in characters: some fifteen lines, several times what a
+// business letter has to show anywhere, and they go out with every email.
+const maxFooter = 1000
+
+// EmailOn reports whether the company's settings have its agents' email on.
+func (c *Company) EmailOn() bool { return EmailRuns() && c.Email.Enabled }
+
+// ValidateEmail reports what the rules of agents' email say against this company, nil for
+// nothing. They are admission rules, so a revision that breaks one runs all the same
+// ([Company.ValidateRunnable]); whoever is about to run email asks them again.
+func (c *Company) ValidateEmail() error {
+	_, index := c.organization()
+	return index.locate(c.validateEmail())
+}
 
 // validateEmail holds the `email:` block to its rules, and last of all refuses to have
 // it on in a version that can't run it.
@@ -61,6 +71,7 @@ func (c *Company) validateEmail() error {
 	var p problems
 	p.wrap(c.Email.validateNames(path))
 	p.wrap(c.Email.validateContact(path))
+	p.wrap(c.Email.validateFooter(path))
 	p.wrap(c.validatePostmaster(path))
 	p.wrap(c.validateEmailChecks(path))
 	p.wrap(c.validateEmailBudgets(path))
@@ -70,8 +81,8 @@ func (c *Company) validateEmail() error {
 	p.wrap(c.validateEmailComplete(path))
 	p.wrap(c.validateEmailPlacement())
 	p.wrap(c.validateEmailHandles())
-	if !emailRuns {
-		p.addSaying(at(path, "enabled"), ErrUnknownValue, "This version of Crewlet can't run email yet.",
+	if !EmailRuns() {
+		p.addSaying(at(path, "enabled"), ErrUnknownValue, EmailDoesNotRun,
 			"this version of Crewlet can't run email yet, so it can't be turned on: leave "+
 				"`enabled` out, or set it to false. The rest of the block may stay")
 	}
@@ -158,6 +169,23 @@ func (e Email) validateContact(path Path) error {
 		p.add(path, ErrConflict, "%q is an address at the agents' own mail server, which is what "+
 			"doesn't work when somebody needs the contact: name an address somewhere else, or "+
 			"an https one", e.Contact)
+	}
+	return p.err()
+}
+
+// validateFooter holds the footer to being words that anybody may read as they stand: every
+// stranger an agent writes to gets them.
+func (e Email) validateFooter(path Path) error {
+	path = at(path, "footer")
+	var p problems
+	if n := utf8.RuneCountInString(e.Footer); n > maxFooter {
+		p.add(path, ErrOutOfRange, "the text runs to %d characters; shorten it to at most %d, since "+
+			"it stands below every email", n, maxFooter)
+	}
+	p.addCredentials(path, e.Footer, "everybody an agent writes to gets it")
+	if names := envref.Names(e.Footer); len(names) > 0 {
+		p.add(path, ErrShape, "${%s} is not looked up here, so everybody an agent writes to would "+
+			"read it as it stands: write the text itself", names[0])
 	}
 	return p.err()
 }

@@ -359,8 +359,9 @@ providers:
 
       timeout_seconds: 600           # one stretch of a harness run on this host, wall clock (default 600);
                                      #   an executor run is not on this clock
-      max_concurrent: 4              # live harness processes on this host (default 4); executor
-                                     #   runs are not counted: a node starts one where it has room
+      max_concurrent: 4              # live harness processes on this host (default 4), for each
+                                     #   kind of caller; executor runs are not counted: a node
+                                     #   starts one where it has room
 
       env:                           # extra child environment, ${VAR}-resolved
         OPENROUTER_API_KEY: "${OPENROUTER_API_KEY}"
@@ -418,7 +419,11 @@ the seat or company sets a turn cap (`role.sandbox.max_turns`, else
 their peak memory: each harness is a full Node or Rust runtime, measured at 120
 to 630 MiB resident on one turn ([Each runner's
 memory](code-sandbox.md#each-runners-memory)), so four can hold about 2.5 GB,
-and seats starting turns together could exhaust a small host. A process holds its slot for its whole run, and a model call made from
+and seats starting turns together could exhaust a small host. **Each kind of
+caller has that many slots of its own**, so that none waits for another: the
+seats, Ask Crewlet with the Advisor, Ask Crewlet's web searches, and the
+[checks of agents' email](email.md#who-goes-first). An entry that serves all four
+can run four times as many. A process holds its slot for its whole run, and a model call made from
 *inside* one of its tool calls on the same entry (a memory filter) borrows the run's slot when no free one comes first, since the run is idle
 until the call answers and waiting on a slot only its caller can free would wait
 for ever. Subscription plans throttle concurrency well below what an API key
@@ -426,8 +431,7 @@ allows, so a much higher number mostly buys rate-limit errors. A call waiting fo
 slot gives up when its turn is cancelled. Raise it on a large host with an account
 that permits it; it is per entry, so size entries together (see [Per-phase
 models](#per-phase-models)). Like `timeout_seconds` it counts the phases on this
-host only: an executor run is a process in its own box, not counted, and each seat
-runs at most one at a time.
+host only: an executor run is a process in its own box, not counted.
 
 **`env`** is the one way to give the harness anything beyond `PATH`, locale, TLS
 trust and proxy settings, because the child gets an
@@ -689,7 +693,7 @@ roles:
 
 **Keep the key entry's directory apart.** `claude-key` above takes the default `state_dir`, so its seats' homes hold no plan login; with one, which the harness bills is the vendor's precedence, not the entry's.
 
-**Concurrency is per entry.** `max_concurrent` caps one entry's processes, so the four entries above at the default of 4 can run 16 harness processes at once. Size them together against the engine host's memory.
+**Concurrency is per entry.** `max_concurrent` caps one entry's processes for each kind of caller, so for the seats alone the four entries above at the default of 4 can run 16 harness processes at once. Size them together against the engine host's memory.
 
 ### An entry moved to another harness
 
@@ -709,8 +713,9 @@ The turn-start blocks ask no model, and nothing after a turn asks one. `llm_inta
 |---|---|
 | A working seat's intake (`llm_intake`, `sandbox.concurrency: auto`), the whole decision | 90 s |
 | The same seat's answer to a meet's call | 30 s |
+| A [check of an email](email.md#without-a-word), both its looks and its time in line | 90 s, and 30 s for each member of a fleet |
 
-The entry's `timeout_seconds` caps the process; these cap the *call*; whichever ends first ends it. It is fixed because the intake holds the seat's inbox until it answers, and a meet's call its caller's run. A call cut off degrades rather than fails: the intake starts the work, and the seat joins the meet. A slow side model quietly does less.
+The entry's `timeout_seconds` caps the process; these cap the *call*; whichever ends first ends it. It is fixed because the intake holds the seat's inbox until it answers, and a meet's call its caller's run. An intake cut off degrades rather than fails: it starts the work, and the seat joins the meet. A slow side model quietly does less. A check cut off is the exception: without its word the email waits.
 
 **Point `llm_intake` at a fast, cheap model** (`haiku` on Claude Code, a small open model on OpenCode), not the seat's own: a frontier model thinking at length behind a Node launch is the shape most likely to be cut off.
 
@@ -754,7 +759,7 @@ A harness may hear of a spent plan and go on asking. Antigravity CLI asks nine t
 **The entry then sits out, on this node.** A spent window lasts hours, and without a sit-out every call of every seat on the entry would start a harness (seconds of a runtime holding one of the entry's few slots) only to hear the same sentence. Instead every call to the entry, including one already queued for a slot, fails at once as a rate limit saying `sitting out until …` with the harness's own sentence, until the window ends:
 
 - at the reset instant the vendor named, where its profile can read one, however far away: a weekly limit sits out for days, and no call is sent to learn it is still spent. [The plan's status read](#the-engine-reads-each-plans-status) brings the entry back sooner when the plan resets or is raised, and a renewed login is a new sign-in with nothing to sit out. Claude Code names a time of day and zone, read as the next occurrence: "resets 2am" at 11 pm is three hours away, "resets 5am" at 4 pm is tomorrow's, thirteen hours away; a weekly reset names its day ("resets Nov 30 at 7am (UTC)"). One that passed less than five minutes ago is the window turning over as the report was read, and reads as no instant, and one more than a month away is a misread and reads as none;
-- otherwise after a window that grows with each probe the limit refuses again: **1, 2, 5, then 15 minutes**, back to the first step once the entry answers after the window it sat out (an answer from inside the window, or from a call already running when it began, says nothing about the limit). A probe costs at most the entry's `max_concurrent` process launches (the calls that take a slot once the window ends, before the first answers); every call queued behind them is refused as soon as one reports the plan still spent.
+- otherwise after a window that grows with each probe the limit refuses again: **1, 2, 5, then 15 minutes**, back to the first step once the entry answers after the window it sat out (an answer from inside the window, or from a call already running when it began, says nothing about the limit). A probe costs at most the entry's `max_concurrent` process launches for each kind of caller (the calls that take a slot once the window ends, before the first answers); every call queued behind them is refused as soon as one reports the plan still spent.
 
 The window is kept on the wall clock, so a host that sleeps through its end wakes with the entry tried again.
 
@@ -857,10 +862,13 @@ its own place to run:
     │   │                             #   the harness starts
     │   └── marcus-rivera/
     │       └── …
-    └── key-seats/                    # where a call signed in with a key runs
-        └── sarah-chen/
-            └── <entry>/              # one per providers.llm entry
-                └── …                 # the same layout, never holding the login
+    ├── key-seats/                    # where a call signed in with a key runs
+    │   └── sarah-chen/
+    │       └── <entry>/              # one per providers.llm entry
+    │           └── …                 # the same layout, never holding the login
+    ├── boxes/<n>/                    # what a run in a box of Ask Crewlet's is given,
+    │                                 #   the same layout, reused by the next one
+    └── key-boxes/<entry>/<n>/        # the same for a call signed in with a key
 ```
 
 **Between seats.** Every seat gets its own `home`. `HOME`,
@@ -2043,7 +2051,7 @@ address:
 
 A harness with no web tool on any route has nothing to turn off, and its profile says so with `no_web_tools`: `web_tools: denied` runs it as it stands. That is `pi` (`--no-tools` sends no tools, measured on 1.6.0) and `antigravity-cli` (`search_web` is never declared, since its search is a model request no stream reports and would go unmetered, and 1.5.30 ships no fetch tool). Every other profile has no `web_denial`, says why in `web_tools_note`, and refuses `web_tools: denied`, so it cannot serve Ask Crewlet until one is measured and added (an operator may supply their own `web_denial` in `overrides` and owns that claim). `crewlet llm doctor` runs its web probe on a denied entry, on any entry of a `no_web_tools` profile and on the helper's run of an assigned entry, and reports a fetch that succeeded as a problem, as it does a shell that ran on a profile denying local tools.
 
-**Ask Crewlet needs no tool of its own, by construction.** Its tools are the person's own requests, served to its harness as the `crewlet` server like any phase's ([ADR-0049](https://github.com/crewlet/crewlet/blob/main/adr/0049-a-phases-tools-reach-its-cli-as-one-mcp-server.md)), and nothing else may be on offer. A deny list names the tools a release had: measured on Claude Code 2.1.310 with no login, the seats' deny list still left thirteen tools, Workflow, SendMessage and EnterWorktree among them. So a profile Ask Crewlet runs on declares `tools_off`: the argument runs that leave the harness with no built-in tool and no server but those its `mcp` block names, and the flags that would bring one back. A helper runs on an entry only when the argv its calls run (web denied) carries each run once and none of those flags, and its `mcp` allow list names the engine's tools alone, which an override cannot quietly undo:
+**On the engine's host Ask Crewlet has no tool of the harness's, by construction** ([in a box of its own](../guides/assistant.md#its-box) it has those the profile's `boxed` block allows by name). Its tools are the person's own requests, served to its harness as the `crewlet` server like any phase's ([ADR-0049](https://github.com/crewlet/crewlet/blob/main/adr/0049-a-phases-tools-reach-its-cli-as-one-mcp-server.md)), and there nothing else may be on offer. A deny list names the tools a release had: measured on Claude Code 2.1.310 with no login, the seats' deny list still left thirteen tools, Workflow, SendMessage and EnterWorktree among them. So a profile Ask Crewlet runs on declares `tools_off`: the argument runs that leave the harness with no built-in tool and no server but those its `mcp` block names, and the flags that would bring one back. A helper runs on an entry only when the argv its calls run (web denied) carries each run once and none of those flags, and its `mcp` allow list names the engine's tools alone, which an override cannot quietly undo:
 
 | Profile | No tool by construction | Ask Crewlet |
 |---|---|---|
@@ -2726,12 +2734,11 @@ harness and its sign-in is that harness's, so a launch passes over a `hermes` or
 or `opencode` entry is [refused](code-sandbox.md#failure-modes). A key given in the
 seat's `role.sandbox.env` is counted by the remote-box check as well, except the
 seat's own credential for a tool: a line that hands a box CLI one of the agent's
-integration credentials, such as doctl's
-`DIGITALOCEAN_ACCESS_TOKEN: "${DIGITALOCEAN_TOKEN_SRE}"` or glab's
+integration credentials, such as glab's
 `GITLAB_TOKEN: "${GITLAB_TOKEN_SRE}"`, is never counted as a sign-in, although
-`opencode` reads both names as provider keys. Such a line under a name the seat's
-executor entry signs in by (an `opencode` entry on DigitalOcean's models with
-`DIGITALOCEAN_ACCESS_TOKEN` in its `env`) is
+`opencode` reads that name as a provider key. Such a line under a name the seat's
+executor entry signs in by (an `opencode` entry on GitLab's models with
+`GITLAB_TOKEN` in its `env`) is
 [refused](code-sandbox.md#credentials-and-the-run-environment), since the harness
 would make its model calls with the agent's tool credential. A harness that reads
 its key from one variable of its own declares it as `api_key_env` rather than

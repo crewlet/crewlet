@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/providers/llm"
-	"github.com/crewlet/crewlet/internal/providers/llm/harness/boxrun"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/childrun"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 )
@@ -126,9 +125,6 @@ type runHooks struct {
 
 	// limited is told each child's arguments and how long it is given.
 	limited func(args []string, limit time.Duration)
-
-	// boxed is [boxrun.Run], where a case plays the box.
-	boxed func(ctx context.Context, start boxrun.Exec, helper boxrun.Helper, job boxrun.Job) (*boxrun.Outcome, error)
 }
 
 // child is the seams of the child a run starts.
@@ -269,6 +265,9 @@ func run(ctx context.Context, in invocation) (*rawResult, error) {
 		},
 	})
 	if err != nil {
+		if in.box != nil {
+			return nil, err // what became of its box: nothing was started here
+		}
 		return nil, fmt.Errorf("harness: starting %q: %w", in.binary, err)
 	}
 	res := &rawResult{

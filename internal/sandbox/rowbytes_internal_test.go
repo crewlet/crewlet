@@ -667,7 +667,7 @@ func admitsPanel(n int) bool {
 		delegates[i] = fmt.Sprintf("delegate-%d", i)
 	}
 	held := HeldCall{Act: string(delegated.KindSSHOperate), Delegation: &HeldDelegation{Rule: 1,
-		Delegates: delegates, Digest: strings.Repeat("d", maxHeldBindingBytes)}}
+		Delegates: delegates, Digest: strings.Repeat("d", heldDigestBytes)}}
 	return !slices.ContainsFunc(held.validate(nil), func(err error) bool {
 		return strings.HasPrefix(err.Error(), "held_call.delegation ")
 	})
@@ -925,16 +925,16 @@ func worstRow(t *testing.T) PendingRun {
 	for i := range maxEscalationReasons {
 		overruled[i], said[i] = plain(32), markup(maxEscalationRunes)
 	}
-	delegation := &HeldDelegation{Rule: math.MaxInt, Delegates: delegates, Digest: plain(maxHeldBindingBytes),
+	delegation := &HeldDelegation{Rule: math.MaxInt, Delegates: delegates, Digest: plain(heldDigestBytes),
 		Given: given, Escalated: &HeldEscalation{Overruled: overruled, Engine: said, At: worstAt}}
 	// AND A FIXED CALL'S MARKS BESIDE THEM, which a call to an engine tool
 	// carries: who may answer it, a closed word, and what its tool binds it to
-	// and the identity of what it decides, each a digest at its bound
+	// and the identity of what it decides, each at its bound
 	// ([HeldCall.Binding], [HeldCall.Subject]).
 	held := &HeldCall{ID: uuid.NewString(), LaunchID: uuid.NewString(), Server: plain(32), Tool: plain(128),
 		Raw: plain(128), Digest: plain(64), Arguments: plain(MaxHeldArgsBytes - 2), Fixed: true,
 		Approvers: plain(32), Binding: plain(maxHeldBindingBytes), Acting: acting, Act: plain(32),
-		Subject: plain(maxHeldBindingBytes), Delegation: delegation, HeldAt: worstAt,
+		Subject: plain(heldDigestBytes), Delegation: delegation, HeldAt: worstAt,
 		HeldClock: plain(maxIncarnationBytes), LapsesAt: lapseAt(worstAt), CallingAt: worstAt, MadeAt: worstAt}
 	held.Result = heldResultAtItsWorst(t, *held)
 	// THE CALL A PERSON APPROVED, as the store records it on the held call
@@ -958,7 +958,7 @@ func worstRow(t *testing.T) PendingRun {
 	}
 	answer := paddedTo(t, MaxAnswerBytes, RecordedAnswer{Sealed: []byte(plain(64 << 10)), Via: types.AnswerViaChat,
 		EventIDs: ids(20), PostedAt: worstAt, RecordedAt: worstAt, From: StatusAwaiting, TakenAt: worstAt,
-		LostClaims: math.MaxInt, FirstLostAt: worstAt, LostOn: worstWindow()}, func(a *RecordedAnswer, pad string) {
+		Leave: StepLeaveOnce, LostClaims: math.MaxInt, FirstLostAt: worstAt, LostOn: worstWindow()}, func(a *RecordedAnswer, pad string) {
 		a.Events = []json.RawMessage{json.RawMessage(`"` + pad + `"`)}
 	})
 	// A REFUSAL BESIDE IT, AT ITS BOUND, which the row never holds beside an
@@ -979,6 +979,13 @@ func worstRow(t *testing.T) PendingRun {
 	for i := range roundRefusals {
 		roundRefusals[i] = RoundRefusal{Job: uuid.NewString(), Messages: math.MaxInt, Bytes: math.MaxInt,
 			MaxBytes: math.MaxInt}
+	}
+	// THE STEPS A PERSON ALLOWED, as many as a row holds, each taken by a call whose id is
+	// at its bound ([keptCallID]). One allowed each time is never marked taken
+	// ([CoordStore.TakeStep]), and weighs less.
+	allowed := make([]AllowedStep, MaxAllowedSteps)
+	for i := range allowed {
+		allowed[i] = AllowedStep{Step: plain(stepIDBytes), Each: true, Taken: true, Call: plain(MaxBridgeCallIDBytes)}
 	}
 	// THE MEETS IT IS IN, as many as a run may be.
 	runMeets := make([]uuid.UUID, MaxRunMeets)
@@ -1250,10 +1257,11 @@ func worstRow(t *testing.T) PendingRun {
 		Question: markup(decision.MaxQuestion), QuestionContext: markup(MaxAskContextBytes),
 		Decision: &decision.Decision{Question: markup(decision.MaxQuestion), Options: options,
 			Recommended: options[0].ID, Rationale: markup(decision.MaxRationale), Evidence: evidence,
-			Role: decision.RoleApprover, Inform: &decision.Inform{Surface: decision.InformSlack,
+			Role: decision.RoleApprover, Inform: &decision.Inform{Surface: plain(decision.MaxInformSurface),
 				Channel: markup(decision.MaxInformChannel)}},
 		Audience:          markup(MaxAskToBytes),
 		HeldCall:          held,
+		AllowedSteps:      allowed,
 		OwedCall:          &OwedCall{Round: uuid.NewString(), Call: approved},
 		ParkedInputTokens: math.MaxInt, ParkedOutputTokens: math.MaxInt,
 		ParkedCacheReadTokens: math.MaxInt, ParkedCacheWriteTokens: math.MaxInt, ParkedSpendGap: types.SpendUnknown,
@@ -1515,6 +1523,13 @@ func TestTheWholeRowFitsItsBudget(t *testing.T) {
 	if keys := whole - encoded(t, withoutKeys); keys > wroteRowBytes {
 		t.Errorf("the keys of what the turn wrote weigh %d, past their figure %d", keys, wroteRowBytes)
 	}
+	withoutPrompts := run
+	withoutPrompts.AllowedSteps = nil
+	if prompts := whole - encoded(t, withoutPrompts); prompts > promptRowBytes {
+		t.Errorf("the steps a person allowed weigh %d, past their figure %d", prompts, promptRowBytes)
+	} else {
+		t.Logf("the steps a person allowed weigh %d of their %d", prompts, promptRowBytes)
+	}
 	withoutParked := run
 	withoutParked.ParkedCalls = nil
 	if parked := whole - encoded(t, withoutParked); parked > parkedRowBytes {
@@ -1610,6 +1625,12 @@ var zeroInTheWorstRow = func() map[string]string {
 			"MaxMeetWakes), each carry theirs at their bound",
 		"WaitsFor": "a wait is the job's one question, never beside a held call (RecordAsk takes one per job, " +
 			"and a wait holds no call), and the held call, which the worst row sets, weighs more",
+		"Questions": "several questions are the job's one ask, its harness's, never beside a held call or a decision " +
+			"(RecordAsk takes one ask per job, and HarnessPrompt.validate refuses the two on one), and those, which " +
+			"the worst row sets, weigh more (TestSeveralQuestionsWeighLessThanAHeldCall)",
+		"HarnessPrompt": "a prompt of the job's harness is its one question, never beside a held call (RecordAsk " +
+			"takes one per job, and Ask.Validate refuses the two on one), and the held call, which the worst row " +
+			"sets, weighs more",
 		"MeetWait": "a wait in a meet is the job's one question, never beside a held call (RecordAsk takes one " +
 			"per job, and a wait holds no call), and the held call, which the worst row sets, weighs more: its " +
 			"arguments at MaxHeldArgsBytes against one message sealed at MaxWakeItemBytes",

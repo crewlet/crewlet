@@ -40,7 +40,7 @@ type ChatLive interface {
 	ServesSockets() bool
 
 	// StatusPoster is where a Chatlet seat's working indicator is raised —
-	// in the mode `chat.chatlet.typing_status` names, by the driver
+	// in the mode `chat.typing_status` names, by the driver
 	// [Engine.applyChatStatus] builds over it.
 	notify.StatusPoster
 }

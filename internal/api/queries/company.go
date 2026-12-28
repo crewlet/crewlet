@@ -12,7 +12,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/appleads"
-	"github.com/crewlet/crewlet/internal/appstoreconnect"
 	"github.com/crewlet/crewlet/internal/metaads"
 
 	"github.com/crewlet/crewlet/internal/authz"
@@ -328,10 +327,6 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 		add("github", in.GitHub.Enabled,
 			boolPtr(seatSecrets(company, roster, "github") > 0 || in.GitHub.WebhookSecret != ""), nil)
 	}
-	if in.GitLab != nil {
-		add("gitlab", in.GitLab.Enabled, boolPtr(in.GitLab.SigningSecret != ""),
-			map[string]any{"url": in.GitLab.URL})
-	}
 	if in.Jira != nil {
 		add("jira", true, boolPtr(in.Jira.WebhookSecret != ""),
 			map[string]any{"url": in.Jira.BaseURL()})
@@ -349,27 +344,6 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 				"cloud_path": "/webhooks/confluence/{event}",
 			})
 	}
-	if in.Scaleway != nil {
-		// PROVISIONING ALONE, like the organization below: nothing arrives
-		// from Scaleway, so there is no delivery secret. The organization is
-		// what the row names.
-		var org string
-		if in.Scaleway.Provisioning != nil {
-			org = in.Scaleway.Provisioning.OrganizationID
-		}
-		add("scaleway", in.Scaleway.Enabled, nil, map[string]any{"organization_id": org})
-	}
-	if in.DigitalOcean != nil {
-		// PROVISIONING ONLY, like atlassian below: a person pastes each agent's
-		// token, which the engine checks and seals, and no delivery arrives,
-		// so there is no delivery secret to report. The team is what the row
-		// names, as written in the document.
-		var team string
-		if in.DigitalOcean.Provisioning != nil {
-			team = in.DigitalOcean.Provisioning.Team
-		}
-		add("digitalocean", in.DigitalOcean.Enabled, nil, map[string]any{"team": team})
-	}
 	if in.AWS != nil {
 		// NOTHING INBOUND: the row names the stack, by its short name and
 		// home Region, which every name in the account carries.
@@ -380,7 +354,7 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 		add("aws", in.AWS.Enabled, nil, map[string]any{"slug": slug, "home_region": region})
 	}
 	if in.GoogleCloud.Started() {
-		// PROVISIONING ALONE, like Scaleway's: nothing arrives from Google, so
+		// PROVISIONING ALONE, like AWS's: nothing arrives from Google, so
 		// there is no delivery secret. The identity project, which holds
 		// every agent's account, is what the row names.
 		var project string
@@ -407,25 +381,21 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 		add("meta_ads", m.Enabled, nil, map[string]any{"app_id": m.AppID, "business_id": m.BusinessID,
 			"tokens": tokens, "ad_accounts": len(m.AdAccounts), "permissions": metaads.Catalog().Permissions})
 	}
-	if a := in.AppStoreConnect; a != nil {
-		// THE TEAMS AND THE ROLES: each connection's issuer, the apps this node
-		// last read an agent's key list (never asked of Apple here), and what
-		// each Apple role allows.
-		var held appstoreconnect.Reach
-		if s.AppStoreConnectReach != nil {
-			held = s.AppStoreConnectReach()
-		}
-		add("app_store_connect", a.Enabled, nil, map[string]any{
-			"connections": appstoreconnect.Connections(a, held),
-			"roles":       appstoreconnect.Catalog().RoleOffers()})
-	}
 	if a := in.AppleAds; a != nil {
 		// THE API USERS AND THE ROLES, never a key: each connection's client ID
-		// and organization, and what each Apple Ads role allows.
-		var users []map[string]any
+		// and what each Apple Ads role allows. The company's list of ad accounts
+		// names no connection, so only a lone one is said to reach it; any other
+		// is open, reaching what its sign-in reaches.
+		accounts := []growth.Account{}
+		if len(a.Connections) == 1 {
+			for _, id := range a.AdAccounts {
+				accounts = append(accounts, growth.Account{Kind: "apple_ads", ID: id})
+			}
+		}
+		users := make([]growth.Connection, 0, len(a.Connections))
 		for _, id := range a.ConnectionIDs() {
-			c := a.Connections[id]
-			users = append(users, map[string]any{"id": id, "identity": c.ClientID, "org_id": c.OrgID})
+			users = append(users, growth.Connection{ID: id, Identity: a.Connections[id].ClientID,
+				RolesHeld: []string{}, Accounts: accounts, Open: len(accounts) == 0})
 		}
 		add("apple_ads", a.Enabled, nil, map[string]any{"connections": users, "ad_accounts": len(a.AdAccounts),
 			"roles": appleads.Catalog().RoleOffers()})
@@ -507,11 +477,14 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 		add("forge", true, nil, map[string]any{"app_id": in.ForgeAppID})
 	}
 	for name, c := range modules {
-		made, connected := in.Connections[name]
-		if !connected {
+		if _, connected := in.Connections[name]; !connected {
 			continue
 		}
-		detail := map[string]any{"module": cmp.Or(made.Module, name)}
+		of := company.ConnectionOf(name)
+		detail := map[string]any{"module": of.Installed}
+		if of.Product != "" {
+			detail["product"] = of.Product
+		}
 		if c != nil {
 			detail["title"], detail["version"] = c.Module.Title, c.Module.Version
 		}
@@ -586,10 +559,12 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 // deliverySecretWritten reports whether the document has an answer for the
 // secret c's deliveries are proven with. inDocument is false where that secret
 // never stands there: one the engine makes or a vendor brings, and an agent's
-// own, are sealed, so only the node can say whether it holds one.
+// own, are sealed, so only the node can say whether it holds one. So it is
+// with an agent's address beside the company's, which delivers without it.
 func deliverySecretWritten(c *connection.Connection) (written, inDocument bool) {
-	place, _ := c.Module.Webhook.Proof.Secret.Only()
-	if setting, _ := c.Module.Find(place); setting == nil || c.Module.Webhook.Address == module.AddressAgent {
+	hook := c.Module.Webhook
+	place := hook.Proof.Secret[module.AddressCompany]
+	if setting, _ := c.Module.Find(place); setting == nil || hook.Has(module.AddressAgent) {
 		return false, false
 	}
 	anything := func(string) (string, bool) { return "set", true }
@@ -655,7 +630,7 @@ func inboundPath(kind string) string {
 //
 // Grouped BY THE STORE rather than by a live counter: a live counter resets
 // with the process, and the question an operator asks — "is anything arriving
-// from GitLab" — is about recent history rather than about this pod's uptime.
+// from GitHub" — is about recent history rather than about this pod's uptime.
 //
 // `known` is the load-bearing field. A store that cannot be read and a store
 // with nothing in it are opposite facts, and a count of 0 expresses both — so
@@ -799,7 +774,7 @@ func (s Sources) countOutcomes(ctx context.Context, out *traffic, listing eventf
 }
 
 // seatsFor lists the handles that carry this surface in their own config:
-// LISTED, not counted, since "which seats reach GitLab" is followed at once by
+// LISTED, not counted, since "which seats reach GitHub" is followed at once by
 // "which ones". A seat carries a surface by its OWN field for it (a Slack
 // app, a per-seat project or space); one with none is
 // served by the company-wide account.

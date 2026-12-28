@@ -35,8 +35,6 @@ func (e *Engine) resolveRouting(
 	switch kind {
 	case integration.KindJira:
 		unresolved = e.rewireJira(ctx, company)
-	case integration.KindGitLab:
-		unresolved = e.rewireGitLab(ctx, company)
 	case integration.KindGitHub:
 		unresolved = e.rewireGitHub(ctx, company)
 	default:
@@ -133,36 +131,6 @@ func (r *rewireLog) changed(kind integration.Kind, registered int) bool {
 	// Zero is not news: the pass's finding and the
 	// `*_has_no_seat_identities` warning already say it.
 	return registered > 0
-}
-
-// rewireGitLab is the code host's half, on identical terms.
-func (e *Engine) rewireGitLab(ctx context.Context, c *Company) []string {
-	cfg := c.Config.Integrations.GitLab
-	if cfg == nil || !cfg.Enabled {
-		return nil
-	}
-	env := e.resolver()
-	url := env.Value(cfg.URL)
-	// The start path's refusal, through the same function: without it this
-	// would report agents wired behind a route answering 503 to every
-	// delivery. The pass reports the unusable secret; a finding per seat
-	// here would bury it.
-	if url == "" || gitlabWirable(cfg, env) != nil {
-		return nil
-	}
-	e.notify.gitlab.resolve(ctx, url, gitlabSeatTokens(c, env))
-	// Into the registry built for c or nowhere ([Engine.registryOf]): a
-	// newer revision's registry holds its own credentials' accounts, and
-	// writing c's over them would route a rotated credential to nobody.
-	registered, current := e.intoRegistryOf(c, func(reg *notify.Registry) int {
-		return e.notify.gitlab.register(reg, c, env)
-	})
-	if !current {
-		return nil
-	}
-	unresolved := e.notify.gitlab.unresolved(c, env)
-	e.logRewired(ctx, integration.KindGitLab, registered, unresolved)
-	return unresolved
 }
 
 // rewireGitHub is the hosted code host's rewire. A seat with its own app needs

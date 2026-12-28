@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/gitref"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -127,8 +128,10 @@ func (d CodeDeps) openSeen(c codeCaller, repo gitlet.RepoRef) statelog.Position 
 // resolved at the write by its asker, held to the deciding node's chart), or
 // the refusal, before anything is read, of more than gitlet.MaxMentions: the
 // deciding node refuses that list anyway, and this names the bound rather
-// than letting a mention go unheard.
-func (d CodeDeps) mentionsOf(tool string, texts ...string) ([]string, *tools.Result) {
+// than letting a mention go unheard. A MENTION ON A CHANGE ASKS whom it names
+// ([gitlet.Reason.Addressed]), and no argument says otherwise, so one of a
+// person is refused in a turn that asks nobody ([nobodyAsked]).
+func (d CodeDeps) mentionsOf(turn *turnctx.Turn, tool string, texts ...string) ([]string, *tools.Result) {
 	if d.Mentions == nil {
 		return nil, nil
 	}
@@ -144,6 +147,14 @@ func (d CodeDeps) mentionsOf(tool string, texts ...string) ([]string, *tools.Res
 		r := failed(fmt.Sprintf("%s: the text names %d colleagues, past the %d one write of a change mentions — "+
 			"mention fewer, and say the rest without an @.", tool, len(out), gitlet.MaxMentions))
 		return nil, &r
+	}
+	if turn.AsksNobody() && len(out) > 0 {
+		kindOf := kindIn(turn.Org)
+		if slices.ContainsFunc(out, func(handle string) bool { return kindOf(handle) != iam.ActorAgent }) {
+			refusal := nobodyAsked(tool, turn)
+			refusal.Output += " On a change an @-mention asks whom it names: write a person's name without the @."
+			return nil, refusal
+		}
 	}
 	return out, nil
 }
@@ -394,7 +405,7 @@ func (t *codeOpenChange) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	}
 	open := gitlet.ChangeOpen{SourceRef: source, TargetRef: target, Title: argString(args, "title"),
 		Body: argString(args, "body"), Draft: argBool(args, "draft")}
-	if open.Mentions, refusal = t.deps.mentionsOf(tool, open.Title, open.Body); refusal != nil {
+	if open.Mentions, refusal = t.deps.mentionsOf(turn, tool, open.Title, open.Body); refusal != nil {
 		return *refusal, nil
 	}
 	item, given, clear, refusal := t.deps.workItemArg(ctx, tool, args)
@@ -634,7 +645,7 @@ func (t *codeUpdateChange) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	if refusal != nil {
 		return *refusal, nil
 	}
-	p, refusal := t.update(ctx, args)
+	p, refusal := t.update(ctx, turn, args)
 	if refusal != nil {
 		return *refusal, nil
 	}
@@ -644,7 +655,9 @@ func (t *codeUpdateChange) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 // update is the one write a call asks for (an edit, a draft's state or a
 // retarget) with every field but the change's ids, filled once it is read; or
 // the refusal of a call asking for none or more than one.
-func (t *codeUpdateChange) update(ctx context.Context, args map[string]any) (gitlet.ChangeProposal, *tools.Result) {
+func (t *codeUpdateChange) update(ctx context.Context, turn *turnctx.Turn, args map[string]any) (gitlet.ChangeProposal,
+	*tools.Result) {
+
 	tool := t.Name()
 	var edit gitlet.ChangeEdit
 	// PRESENCE IS THE ASK: a null `title` never reaches a tool (toolargs.Of),
@@ -697,7 +710,7 @@ func (t *codeUpdateChange) update(ctx context.Context, args map[string]any) (git
 			said = append(said, *text)
 		}
 	}
-	if edit.Mentions, refusal = t.deps.mentionsOf(tool, said...); refusal != nil {
+	if edit.Mentions, refusal = t.deps.mentionsOf(turn, tool, said...); refusal != nil {
 		return gitlet.ChangeProposal{}, refusal
 	}
 	return gitlet.ChangeProposal{Edit: &edit}, nil

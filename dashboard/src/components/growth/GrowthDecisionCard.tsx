@@ -33,7 +33,7 @@ import type {
   GrowthCardMoney,
   GrowthCardRequest,
 } from "~/contract/growth.ts";
-import { spendCapsNote } from "./words.ts";
+import { overdelivery, spendCapsNote } from "./words.ts";
 import "~/styles/growth.css";
 
 export interface GrowthDecisionCardProps {
@@ -256,9 +256,12 @@ function requestText(sent: GrowthCardRequest): string {
 }
 
 function sentWords(sent: GrowthCardRequest): string {
-  if (sent.own) return "Sent in the agent's own name, with a credential that isn't shown.";
   if (sent.as === "nobody") return "Sent without a credential.";
-  return "Sent in the company's name, with a credential that isn't shown.";
+  const whose = sent.own ? "the agent's own" : "the company's";
+  // WHAT IT IS SIGNED FOR IS IN NO OTHER PLACE of the request, and decides whose it changes.
+  const signedFor = Object.entries(sent.where).map(([name, value]) => `${name} ${value}`);
+  const said = `Sent in ${whose} name, with a credential that isn't shown.`;
+  return signedFor.length > 0 ? `${said} Signed for ${signedFor.join(", ")}.` : said;
 }
 
 function valueOf(
@@ -429,10 +432,6 @@ function moneyRow(money: GrowthCardMoney, currency: string, product: string): Ch
       lowers
         ? `This change lowers the daily budgets by ${say(-delta)}.`
         : `This change adds ${say(delta)} of the ${say(BigInt(money.per_change_cap_micros))} one change may add.`
-    } ${
-      money.overdelivery
-        ? `Caps limit the budgets agents may set. ${money.overdelivery}`
-        : spendCapsNote(product)
-    }`,
+    } ${spendCapsNote(money.overdelivery || overdelivery(product))}`,
   };
 }

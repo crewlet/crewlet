@@ -151,6 +151,10 @@ func writeLines(b *strings.Builder) {
 			"used less recently makes room for another", fmt.Sprintf("one part in %d of the memory, from %s to %s",
 			modulehost.MemoryParts, mib(modulehost.MemoryOf(0)), mib(modulehost.MemoryOf(1<<50))), "whose company had a module with a program as " +
 			"it started, and room for this beside what it cannot do without"},
+		{"**Ask Crewlet's box**", "The container that Ask Crewlet answers a question from. A second question at the " +
+			"same moment takes room of the boxes' line that no run holds, or is answered without a container",
+			mib(nodebudget.AssistantBox), "running seats and serving ingress, whose company had Ask Crewlet answer from " +
+				"a container when it started, and room for this beside what it cannot do without"},
 		{"**Read lane**", "Gitlet's git processes answering reads", mib(gitproc.ReadMemory) + " a read slot",
 			"serving Gitlet"},
 		{"**Transfers**", "Gitlet's clones, fetches and pushes", "a transfer's memory for each at once",

@@ -43,10 +43,13 @@ func TestADecisionIsValidatedField(t *testing.T) {
 			}
 		}, ""},
 		{"an inform", func(d *decision.Decision) {
-			d.Inform = &decision.Inform{Surface: decision.InformSlack, Channel: "eng"}
+			d.Inform = &decision.Inform{Surface: "slack", Channel: "eng"}
 		}, ""},
 		{"an inform on the engine's own chat", func(d *decision.Decision) {
-			d.Inform = &decision.Inform{Surface: decision.InformChat, Channel: "eng"}
+			d.Inform = &decision.Inform{Surface: "chat", Channel: "eng"}
+		}, ""},
+		{"an inform on a connection the company named", func(d *decision.Decision) {
+			d.Inform = &decision.Inform{Surface: "team_talk2", Channel: "eng"}
 		}, ""},
 
 		{"no question", func(d *decision.Decision) { d.Question = "  " }, "decision.question"},
@@ -105,11 +108,14 @@ func TestADecisionIsValidatedField(t *testing.T) {
 		}, "a lowercase uuid"},
 		{"no role", func(d *decision.Decision) { d.Role = "" }, "decision.role"},
 		{"an unknown role", func(d *decision.Decision) { d.Role = "owner" }, "decision.role"},
-		{"an unknown surface", func(d *decision.Decision) {
-			d.Inform = &decision.Inform{Surface: "teams", Channel: "eng"}
+		{"an inform on no chat", func(d *decision.Decision) {
+			d.Inform = &decision.Inform{Channel: "eng"}
+		}, "inform.surface"},
+		{"an inform on a chat of too long a name", func(d *decision.Decision) {
+			d.Inform = &decision.Inform{Surface: strings.Repeat("a", decision.MaxInformSurface+1), Channel: "eng"}
 		}, "inform.surface"},
 		{"an inform with no channel", func(d *decision.Decision) {
-			d.Inform = &decision.Inform{Surface: decision.InformSlack}
+			d.Inform = &decision.Inform{Surface: "slack"}
 		}, "inform.channel"},
 	} {
 		t.Run(c.name, func(t *testing.T) {

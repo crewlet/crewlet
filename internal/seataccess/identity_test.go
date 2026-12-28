@@ -16,7 +16,7 @@ import (
 )
 
 var ownSpec = seataccess.IdentitySpec{Ways: []seataccess.IdentityWay{seataccess.WayHandedIn},
-	Default: seataccess.IdentityCompany, Company: true, Name: seatname.AppStoreConnect, Credential: "KEY",
+	Default: seataccess.IdentityCompany, Company: true, Name: seatname.MetaAds, Credential: "KEY",
 	Retiring: "RETIRING_KEY"}
 
 // THE RESOLVER NEVER MIXES THE TWO SILENTLY: own where the seat keeps one that
@@ -163,8 +163,8 @@ func (v *identityVendor) KeepIdentity(_ context.Context, in seataccess.IdentityI
 	if in.Value == "unsigned" {
 		return seataccess.IdentityKept{}, fmt.Errorf("check the key: %w", vendorAnswer{})
 	}
-	return seataccess.IdentityKept{Check: v.verdict(in.Value), Way: in.Way, ID: in.FileName,
-		Name:   seatname.For(seatname.AppStoreConnect, "Acme", in.Seat.Handle),
+	return seataccess.IdentityKept{Check: v.verdict(in.Value), Way: in.Way, ID: "id-" + in.Value,
+		Name:   seatname.For(seatname.MetaAds, "Acme", in.Seat.Handle),
 		Minted: []seataccess.Minted{{Field: "KEY", Value: in.Value}}}, nil
 }
 
@@ -179,7 +179,7 @@ func (v *identityVendor) CheckIdentity(_ context.Context, in seataccess.Identity
 
 func (v *identityVendor) DropIdentity(context.Context, seataccess.IdentityInput) (seataccess.IdentityDropped, error) {
 	v.dropped++
-	return seataccess.IdentityDropped{Waiting: &seataccess.Waiting{Detail: "Revoke the key at Apple"}}, nil
+	return seataccess.IdentityDropped{Waiting: &seataccess.Waiting{Detail: "Revoke the key at Meta"}}, nil
 }
 
 // vendorAnswer is a vendor client's error for its definite 4xx answer.
@@ -201,7 +201,7 @@ func TestAVendorsRefusalIsTheAttemptNotAFault(t *testing.T) {
 	v := &identityVendor{roles: map[string]string{}}
 	ledger, sink := seataccesstest.NewLedger(), seataccesstest.NewSink()
 	got := identitySync(t, v, ledger, sink, growthCompany("own", true), &seataccess.IdentityAsk{Keep: true,
-		Way: seataccess.WayHandedIn, Value: "unsigned", FileName: "id-unsigned"})
+		Way: seataccess.WayHandedIn, Value: "unsigned"})
 	if got.Kept() || got.Attempt == nil || got.Attempt.Status != seataccess.IdentityRefused ||
 		got.Attempt.Said != "Accept the latest agreement." || got.Attempt.Remedy != "Sign in as the Account Holder." {
 		t.Fatalf("the vendor's refusal is not the attempt: %+v", got)
@@ -253,7 +253,7 @@ func TestASeatIdentityIsCheckedBeforeItIsKeptAndOnEveryPass(t *testing.T) {
 	const sealed = "META_ADS_KEY_GROWTH"
 
 	got := identitySync(t, v, ledger, sink, c, &seataccess.IdentityAsk{Keep: true, Way: seataccess.WayHandedIn,
-		Value: "wide", FileName: "id-wide"})
+		Value: "wide"})
 	if got.Kept() || got.Status() != seataccess.IdentityWrongRole {
 		t.Fatalf("an Admin key was kept, or not said: %+v", got)
 	}
@@ -262,7 +262,7 @@ func TestASeatIdentityIsCheckedBeforeItIsKeptAndOnEveryPass(t *testing.T) {
 	}
 
 	got = identitySync(t, v, ledger, sink, c, &seataccess.IdentityAsk{Keep: true, Way: seataccess.WayHandedIn,
-		Value: "good", FileName: "id-good"})
+		Value: "good"})
 	if !got.Kept() || got.Status() != seataccess.IdentityReady || got.Attempt != nil {
 		t.Fatalf("a ready key was not kept: %+v", got)
 	}
@@ -274,7 +274,7 @@ func TestASeatIdentityIsCheckedBeforeItIsKeptAndOnEveryPass(t *testing.T) {
 	}
 
 	got = identitySync(t, v, ledger, sink, c, &seataccess.IdentityAsk{Keep: true, Way: seataccess.WayHandedIn,
-		Value: "next", FileName: "id-next"})
+		Value: "next"})
 	if got.Status() != seataccess.IdentityReplacing || len(got.Retiring) != 1 || got.Retiring[0].ID != "id-good" {
 		t.Fatalf("a replacement does not ask for the old key's revoke: %+v", got)
 	}
@@ -371,7 +371,7 @@ func TestADepartedSeatsIdentityIsGivenUpNotForgotten(t *testing.T) {
 	v := &identityVendor{roles: map[string]string{"good": "Marketing"}}
 	ledger, sink := seataccesstest.NewLedger(), seataccesstest.NewSink()
 	identitySync(t, v, ledger, sink, growthCompany("own", true), &seataccess.IdentityAsk{Keep: true,
-		Way: seataccess.WayHandedIn, Value: "good", FileName: "id-good"})
+		Way: seataccess.WayHandedIn, Value: "good"})
 	gone := growthCompany("own", true)
 	gone.Roles = nil
 	in := seataccess.SyncInput{Vendor: v, Open: seataccess.OpenInput{Config: gone}, Ledger: ledger, Sink: sink,

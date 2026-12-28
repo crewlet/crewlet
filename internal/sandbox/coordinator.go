@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
@@ -3800,7 +3801,8 @@ func (c *Coordinator) AnswerByTurn(ctx context.Context, given types.ExecutorAnsw
 	answered := func(run PendingRun, outcome types.AnswerOutcome) {
 		c.announceAnswered(ctx, run, types.AnswerViaOperator, outcome, answerer{
 			by: given.AnsweredBy, kind: given.AnsweredByKind, operatorID: given.OperatorID,
-			choice: given.Choice, said: redact.Secrets(strings.TrimSpace(given.Answer)),
+			choice: given.Choice, answers: redactedAnswers(given.Answers),
+			said:          redact.Secrets(strings.TrimSpace(given.Answer)),
 			delegatedRule: given.DelegatedRule,
 		})
 	}
@@ -3929,7 +3931,7 @@ func (c *Coordinator) AnswerByTurn(ctx context.Context, given types.ExecutorAnsw
 		// [MaxAnswerTextBytes], so a tool-accepted answer is never refused here
 		// for a redaction it did not write. Before the choice is read, in the
 		// tool's order.
-		if said := len(strings.TrimSpace(given.Answer)); said > MaxAnswerTextBytes {
+		if said := SaidBytes(given.Answer, given.Answers); said > MaxAnswerTextBytes {
 			return c.answerByTurnTooLarge(ctx, run, given, "words", said, MaxAnswerTextBytes)
 		}
 		words, answer, err := answerGivenOf(run, given, trigger, c.now())
@@ -4005,7 +4007,7 @@ func (c *Coordinator) answerByTurnTooLarge(ctx context.Context, run PendingRun,
 			"unrecorded, and the run waits on its question")
 	c.announceAnswered(ctx, run, types.AnswerViaOperator, types.AnswerTooLarge, answerer{
 		by: given.AnsweredBy, kind: given.AnsweredByKind, operatorID: given.OperatorID,
-		choice: given.Choice, answerBytes: weighs, answerMaxBytes: may,
+		choice: given.Choice, answers: chosenAlone(given.Answers), answerBytes: weighs, answerMaxBytes: may,
 	})
 	return AnswerNotMine, nil
 }
@@ -4080,23 +4082,23 @@ func declinedCopy(declined []string, delivery string) bool {
 }
 
 // answerGivenOf is what recording an answer by turn writes: the sealed words
-// (the answer as the run reads it, [AnswerText], and who gave it per
-// iam.ActorFor) and the record they are sealed onto ([Coordinator.record]), with
+// (what the person gave, told the run as [PendingRun.AnswerText], and who gave it
+// per iam.ActorFor) and the record they are sealed onto ([Coordinator.record]), with
 // the one delivery it arrived in, the [types.ExecutorAnswerGiven] event, carried
 // so a copy can be handed back if the answer is let go. An error is a choice the
 // run's question does not offer.
 func answerGivenOf(run PendingRun, given types.ExecutorAnswerGiven, trigger *events.Event,
 	now time.Time,
 ) (AnswerWords, RecordedAnswer, error) {
-	if _, err := AnswerText(run.Decision, given.Choice, given.Answer); err != nil {
+	if _, err := run.AnswerText(given.Choice, given.Answers, given.Answer); err != nil {
 		return AnswerWords{}, RecordedAnswer{}, err
 	}
 	words := AnswerWords{
 		// Redacted HERE, as a chat reply is: it is sealed on the row and handed
 		// as is to the harness, whose box and session keep it.
 		Text: redact.Secrets(strings.TrimSpace(given.Answer)), Choice: given.Choice,
-		Via: types.AnswerViaOperator,
-		By:  given.AnsweredBy, ByKind: given.AnsweredByKind, OperatorID: given.OperatorID,
+		Answers: redactedAnswers(given.Answers), Via: types.AnswerViaOperator,
+		By: given.AnsweredBy, ByKind: given.AnsweredByKind, OperatorID: given.OperatorID,
 	}
 	answer := RecordedAnswer{
 		EventIDs: []string{trigger.ID.String()}, PostedAt: trigger.Timestamp, RecordedAt: now,
@@ -4123,10 +4125,12 @@ func answeredAs(disposition AnswerDisposition) types.AnswerOutcome {
 
 // answerer is who gave an answer, in iam.ActorFor's three halves
 // ([types.ExecutorAnswered.AnsweredBy]), and what they answered: the option
-// chosen by id and their words, announced beside the question.
+// chosen by id, or the answers to several questions, and their words, announced
+// beside the question.
 type answerer struct {
 	by, kind, operatorID string
 	choice, said         string
+	answers              []decision.Answer
 	// delegatedRule is the rule a delegate answered under, 0 for a person.
 	delegatedRule int
 	// answerBytes and answerMaxBytes are an answer refused as too large and what
@@ -4182,8 +4186,8 @@ func (c *Coordinator) publishAnswered(ctx context.Context, run PendingRun,
 		// on: the one account outliving the run, read from the event log for a
 		// person's answered decisions (ADR-0068).
 		LaunchID: run.LaunchID, Question: run.Question, QuestionContext: run.QuestionContext,
-		Decision: run.Decision, AudienceHandles: slices.Clone(run.AudienceHandles),
-		Choice: by.choice, Answer: by.said,
+		Decision: run.Decision, Questions: run.Questions, AudienceHandles: slices.Clone(run.AudienceHandles),
+		Choice: by.choice, Answers: by.answers, Answer: by.said,
 	}
 	if by.answerBytes > 0 {
 		payload.AnswerBytes, payload.AnswerMaxBytes = by.answerBytes, by.answerMaxBytes
@@ -5118,7 +5122,7 @@ func askedAnnouncement(run PendingRun) types.ExecutorAsked {
 		Agent: run.AgentID, AgentHandle: run.AgentHandle, RoleName: run.Role,
 		TurnID: run.TurnID, WorkKey: run.WorkKey, SandboxID: run.SandboxID,
 		Question: run.Question, QuestionContext: run.QuestionContext, Decision: run.Decision,
-		Audience: run.Audience,
+		Questions: run.Questions, Audience: run.Audience,
 		// THE IDENTITY, like the launch announcement: this event is display and
 		// the durable thread is what a feed reader means by the conversation.
 		ConversationKey: run.ConversationKey,
@@ -7109,6 +7113,10 @@ type AskedRun struct {
 	// sender is already in the conversation), else "".
 	Question, Answer, By string
 
+	// Prompt is the harness's prompt the question was, with the option chosen, nil
+	// for a question the run asked itself: what the run does next depends on it.
+	Prompt *AnsweredPrompt
+
 	// Branch is the work-in-progress branch the run pushed before asking, "" if its
 	// ask named none: the durable half of the work, which a run on a fresh machine
 	// starts from.
@@ -7178,11 +7186,12 @@ func askedRun(run PendingRun, answer AnswerWords) *AskedRun {
 	if answer.Refusal != nil {
 		refusal := *answer.Refusal
 		return &AskedRun{
-			Question: redact.Secrets(run.Question), Branch: run.Branch, SessionID: run.SessionRan(),
+			Question: redact.Secrets(run.AskedText()), Branch: run.Branch, SessionID: run.SessionRan(),
 			BoxKept: run.SandboxID != "", Refused: &refusal, Called: run.CallsReturned(),
+			Prompt: answeredPrompt(run, ""),
 		}
 	}
-	text, err := AnswerText(run.Decision, answer.Choice, answer.Text)
+	text, err := run.AnswerText(answer.Choice, answer.Answers, answer.Text)
 	if err != nil {
 		// UNREACHABLE: a choice is checked against its question before recording,
 		// and a new question comes only under a new job. Said, and the run is handed
@@ -7192,11 +7201,12 @@ func askedRun(run PendingRun, answer AnswerWords) *AskedRun {
 		text = answer.Text
 	}
 	return &AskedRun{
-		Question: redact.Secrets(run.Question), Answer: redact.Secrets(text),
+		Question: redact.Secrets(run.AskedText()), Answer: redact.Secrets(text),
 		By: answer.attribution(), Branch: run.Branch, SessionID: run.SessionRan(),
 		BoxKept:   run.SandboxID != "",
 		Label:     answer.Label,
 		Withdrawn: WithdrawnBy(run, answer.By, answer.ByKind),
 		Called:    run.CallsReturned(),
+		Prompt:    answeredPrompt(run, answer.Choice),
 	}
 }

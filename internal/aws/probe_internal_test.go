@@ -165,7 +165,7 @@ func TestTheMintedCertificateAuthoritySignsLeaves(t *testing.T) {
 	if !ca.Cert.IsCA || !cnPattern().MatchString(ca.Cert.Subject.CommonName) || hasPEMPrivateKey(ca.CertificatePEM()) {
 		t.Fatalf("%+v", ca.Cert.Subject)
 	}
-	leaf, _, err := ca.Leaf(seatCN("acme", SeatSlug("sre")), ca.Cert.NotBefore.Add(time.Hour), LeafECDSA)
+	leaf, _, err := leafOf(ca, seatCN("acme", SeatSlug("sre")), ca.Cert.NotBefore.Add(time.Hour))
 	if err != nil || leaf.CheckSignatureFrom(ca.Cert) != nil {
 		t.Fatalf("a leaf of the minted authority: %v", err)
 	}

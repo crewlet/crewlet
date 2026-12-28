@@ -433,7 +433,9 @@ func TestATickNamesWhatWasRemovedOfItsOwnStream(t *testing.T) {
 	t.Parallel()
 	made := time.Date(2026, 9, 1, 8, 0, 0, 0, time.UTC)
 	then, purged := made.Add(time.Hour), made.Add(2*time.Hour)
-	earlier := coord.TrimFloor{Domain: "usage", Removed: 40, RemovedFrom: made, RemovedAt: then}
+	left := func(at time.Time) time.Time { return at.Add(time.Minute) } // of the record beside each
+	earlier := coord.TrimFloor{Domain: "usage", Removed: 40, RemovedFrom: made, RemovedAt: then, LeftAt: left(then),
+		OpenedSeq: 7, OpenedAt: made}
 	later := earlier
 	later.RemovedAt = purged.Add(time.Hour)
 	unsaid := coord.TrimFloor{Domain: "usage", Floor: 40}
@@ -464,7 +466,16 @@ func TestATickNamesWhatWasRemovedOfItsOwnStream(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			for exact, want := range map[bool]time.Time{false: tc.newest, true: tc.last} {
-				removed, newest, from := nextRemoved(tc.previous, tc.previous.Domain != "", exact, tc.decision, tc.ends, tc.created, purged)
+				edge := trimEdge{removed: purged}
+				if exact {
+					edge.left, edge.opened = left(purged), statelog.Opener{Seq: 7, StoredAt: made}
+				}
+				removed, at, from := nextRemoved(tc.previous, tc.previous.Domain != "", exact, tc.decision, tc.ends, tc.created, edge)
+				newest := at.removed
+				if exact && !want.IsZero() && !at.left.Equal(left(want)) || exact && want.IsZero() && !at.left.IsZero() ||
+					exact && (at.opened.Seq == 7) == want.IsZero() {
+					t.Errorf("it names a record left at %s, opened by %+v, beside the one removed at %s", at.left, at.opened, newest)
+				}
 				if removed != tc.want || !newest.Equal(want) || !from.Equal(tc.created) {
 					t.Errorf("where one instant is exact (%v) it names records removed below %d, by %s, of the stream created at %s, want %d and %s",
 						exact, removed, newest, from, tc.want, want)

@@ -174,6 +174,8 @@ type Answer struct {
 	// company's own.
 	Agent string `json:"agent"`
 
+	// Setting is the setting it answers, and empty for the connection's spending caps, which
+	// stand under its `spend`.
 	Setting string `json:"setting"`
 	Label   string `json:"label"`
 }
@@ -201,7 +203,7 @@ func (s *Service) installed(ctx context.Context) []Module {
 		if d, ok := company.Module(name); ok {
 			m := s.moduleOf(ctx, name, company.Modules[name], d)
 			for _, connection := range company.Connections() {
-				if cmp.Or(company.Integrations.Connections[connection].Module, connection) == name {
+				if company.ConnectionOf(connection).Installed == name {
 					m.Connections = append(m.Connections, connection)
 				}
 			}

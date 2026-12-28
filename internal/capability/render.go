@@ -23,7 +23,7 @@ const MaxNotGranted = 32
 const (
 	YourAccessHeading = "## Your access"
 	yourAccessIntro   = "What you can reach with your own credentials now. Crewlet holds each to the grant " +
-		"an administrator sets for you, whatever a vendor's own settings say: ask one for more %s. This is " +
+		"an administrator sets for you, whatever a vendor's own settings say%s. This is " +
 		"current on every turn, and wins over anything you remember or read earlier."
 
 	ChangesHeading = "## What changed since your last turn"
@@ -31,21 +31,44 @@ const (
 		"the same access."
 )
 
+// asking is how a seat's section says that more access is asked for: with
+// request_access where it is offered the tool, in a message where it is not, so a
+// seat never reads of a tool it lacks (ADR-0214), and not at all in a turn that asks
+// nobody, which names what it lacks in its report instead.
+type asking int
+
+const (
+	asksInMessage asking = iota
+	asksWithTool
+	asksNobody
+)
+
 // YourAccess renders the "## Your access" section for a seat offered the
 // builtins named in offered: one line per granted integration, one per box the
 // seat's runs use, and one naming the integrations not granted, at most
-// [MaxLines], asking for more as [askedWith] says. Empty for a company that
+// [MaxLines], asking for more as [asking] says. Empty for a company that
 // connects no integration and runs no box. A function of the snapshot and the
 // offer alone, so it is byte-stable while both are.
 func YourAccess(s Snapshot, offered []string) string {
+	if slices.Contains(offered, toolname.RequestAccess) {
+		return yourAccess(s, asksWithTool)
+	}
+	return yourAccess(s, asksInMessage)
+}
+
+// YourAccessAskingNobody is [YourAccess] for a turn that asks nobody
+// (internal/agent/turnctx's Turn.AsksNobody), whatever its seat is offered: every
+// request for access is refused there.
+func YourAccessAskingNobody(s Snapshot) string { return yourAccess(s, asksNobody) }
+
+func yourAccess(s Snapshot, how asking) string {
 	s = s.normal()
 	if len(s.Integrations) == 0 && len(s.NotGranted) == 0 && len(s.Boxes) == 0 {
 		return ""
 	}
-	requestAccess := slices.Contains(offered, toolname.RequestAccess)
 	var lines []string
 	for _, in := range s.Integrations {
-		lines = append(lines, "- "+integrationLine(in, s.name(in.Lane), requestAccess))
+		lines = append(lines, "- "+integrationLine(in, s.name(in.Lane), how))
 	}
 	room := MaxLines - len(s.Boxes)
 	if len(s.NotGranted) > 0 {
@@ -70,23 +93,24 @@ func YourAccess(s Snapshot, offered []string) string {
 			". An administrator grants an integration under Settings, Integrations, then "+
 			"its Agents tab.")
 	}
-	intro := fmt.Sprintf(yourAccessIntro, askedWith(requestAccess))
+	intro := fmt.Sprintf(yourAccessIntro, moreAccess(how))
 	return strings.Join(append([]string{YourAccessHeading, intro}, lines...), "\n")
 }
 
-// askedWith is how the seat asks an administrator for access: with
-// request_access where it is offered the tool, and in a message where it is
-// not, so a seat never reads of a tool it lacks (ADR-0214).
-func askedWith(requestAccess bool) string {
-	if requestAccess {
-		return "with `" + toolname.RequestAccess + "`"
+// moreAccess is what the section's opening says of asking for more.
+func moreAccess(how asking) string {
+	switch how {
+	case asksWithTool:
+		return ": ask one for more with `" + toolname.RequestAccess + "`"
+	case asksNobody:
+		return ". Nobody is asked for more in this work: name what you lack in `" + toolname.SubmitWork + "`"
 	}
-	return "in a message"
+	return ": ask one for more in a message"
 }
 
 // integrationLine is one granted integration by its name, in its vendor's words,
-// asked for more as [askedWith] says.
-func integrationLine(in Integration, name string, requestAccess bool) string {
+// asked for more as [asking] says.
+func integrationLine(in Integration, name string, how asking) string {
 	head := name
 	switch {
 	case len(in.Scope) > 0 && in.ScopeMore > 0:
@@ -108,7 +132,7 @@ func integrationLine(in Integration, name string, requestAccess bool) string {
 		parts = append(parts, level)
 	}
 	if len(in.PermissionNames) > 0 || len(in.Permissions) > 0 {
-		parts = append(parts, permissionWords(in)...)
+		parts = append(parts, permissionWords(in, name)...)
 	}
 	if len(parts) == 0 {
 		whose := "your own account."
@@ -120,7 +144,7 @@ func integrationLine(in Integration, name string, requestAccess bool) string {
 	if len(in.Grants) > 0 {
 		parts = append(parts, "Beside it: "+strings.Join(in.Grants, "; ")+".")
 	}
-	parts = append(parts, grantSentence(in, name, requestAccess))
+	parts = append(parts, grantSentence(in, name, how))
 	if tool := toolSentence(seataccess.ToolState(in.Tool), false, voiceOf(ForSeat)); tool != "" {
 		parts = append(parts, capitalized(tool))
 	}
@@ -133,9 +157,10 @@ func integrationLine(in Integration, name string, requestAccess bool) string {
 // grantSentence is where a lane's level, permissions and scope are decided (the
 // seat's Crewlet grant, and the screen an administrator changes it on) and, on
 // a lane that takes grants, how the seat asks for the one permission it was
-// refused. What the vendor calls a permission and a scope is said here and not
-// by request_access, whose text every seat reads whatever it is connected to.
-func grantSentence(in Integration, name string, requestAccess bool) string {
+// refused, or, in a turn that asks nobody, where it names that one. What the
+// vendor calls a permission and a scope is said here and not by request_access,
+// whose text every seat reads whatever it is connected to.
+func grantSentence(in Integration, name string, how asking) string {
 	lane := seataccess.Lane(in.Lane)
 	place := seataccess.GrantPlace(lane)
 	if !lane.Valid() {
@@ -150,11 +175,14 @@ func grantSentence(in Integration, name string, requestAccess bool) string {
 		return out
 	}
 	out += " When " + name + " refuses a call for a permission you lack (" + terms.Refusal + "), "
-	if !requestAccess {
+	switch how {
+	case asksInMessage:
 		// A person editing the token at the vendor is drift the next sync
 		// undoes, which request_access says for a seat offered it.
-		return out + "ask an administrator for that one permission " + askedWith(false) +
-			"; never ask a person to change your credential at " + name + " by hand."
+		return out + "ask an administrator for that one permission in a message; never ask a person to change " +
+			"your credential at " + name + " by hand."
+	case asksNobody:
+		return out + "name that one permission in `" + toolname.SubmitWork + "`."
 	}
 	out += "ask for that one permission with " + toolname.RequestAccess + ": `integration` is `" + in.Lane +
 		"`, `permission` is " + terms.Permission
@@ -177,10 +205,10 @@ func commandsSentence(hc HostCommands) string {
 	return out + "."
 }
 
-// permissionWords is GitHub's grants in effect, what is requested and not in
+// permissionWords is the permissions in effect, what is requested and not in
 // effect yet, and what the grant leaves out (noting what the app already
-// holds), each in GitHub's names.
-func permissionWords(in Integration) []string {
+// holds), each in the names of the vendor, which is called vendor.
+func permissionWords(in Integration, vendor string) []string {
 	keys := slices.Sorted(maps.Keys(in.PermissionNames))
 	for key := range in.Permissions {
 		if !slices.Contains(keys, key) {
@@ -188,7 +216,7 @@ func permissionWords(in Integration) []string {
 		}
 	}
 	slices.Sort(keys)
-	pending := map[string]config.GitHubAccess{}
+	pending := map[string]config.PermissionLevel{}
 	for _, entry := range pendingOf(in.Pending) {
 		key, access := pendingEntry(entry)
 		pending[key] = access
@@ -196,14 +224,14 @@ func permissionWords(in Integration) []string {
 	var held, requested, none []string
 	for _, key := range keys {
 		name := nameOr(in.PermissionNames[key], key)
-		access := config.GitHubAccess(in.Permissions[key])
+		access := config.PermissionLevel(in.Permissions[key])
 		if access != "" {
 			held = append(held, name+" "+access.Label())
 		}
 		if want, ok := pending[key]; ok {
 			requested = append(requested, name+" "+want.Label())
 		} else if access == "" {
-			none = append(none, name+appHoldsWords(in, key))
+			none = append(none, name+appHoldsWords(in, key, vendor))
 		}
 	}
 	var out []string
@@ -214,7 +242,7 @@ func permissionWords(in Integration) []string {
 	}
 	if len(requested) > 0 {
 		out = append(out, "Requested in your Crewlet grant and not in effect yet, until an "+
-			"organization owner accepts the app's new permissions at GitHub: "+
+			"owner accepts the app's new permissions at "+vendor+": "+
 			strings.Join(requested, ", ")+".")
 	}
 	if len(none) > 0 {
@@ -223,16 +251,16 @@ func permissionWords(in Integration) []string {
 	return out
 }
 
-// appHoldsWords is what a permission the grant leaves out waits on at GitHub,
-// where the seat's app already holds it: nothing up to the level the app
-// holds, and an organization owner past it. Empty where the app holds none.
-func appHoldsWords(in Integration, key string) string {
-	switch held := config.GitHubAccess(in.AppHolds[key]); held {
-	case config.GitHubWrite:
-		return " (the app already holds it at " + held.Label() + ", so nothing at GitHub waits)"
-	case config.GitHubRead:
+// appHoldsWords is what a permission the grant leaves out waits on at the
+// vendor, where the seat's app already holds it: nothing up to the level the app
+// holds, and an owner there past it. Empty where the app holds none.
+func appHoldsWords(in Integration, key, vendor string) string {
+	switch held := config.PermissionLevel(in.AppHolds[key]); held {
+	case config.PermissionWrite:
+		return " (the app already holds it at " + held.Label() + ", so nothing at " + vendor + " waits)"
+	case config.PermissionRead:
 		return " (the app already holds it at " + held.Label() + ", so that waits on nothing at " +
-			"GitHub; " + config.GitHubWrite.Label() + " waits on an organization owner accepting it there)"
+			vendor + "; " + config.PermissionWrite.Label() + " waits on an owner accepting it there)"
 	}
 	return ""
 }

@@ -115,6 +115,9 @@ type RestoreReport struct {
 	// which go back to the backup's; BackupUsageTotalsEpoch is the one the
 	// restored record held, empty where it held none.
 	UsageTotalsEpoch, BackupUsageTotalsEpoch string
+	// EmailStopped is whether the agents' email is stopped, since the backup
+	// holds emails ([stopRestoredEmail]).
+	EmailStopped bool
 }
 
 // RestoreMarker is the file a restore writes beside the node's store before
@@ -140,8 +143,8 @@ func refuseUnfinishedRestore(b *config.Bootstrap) error {
 // id, keyring), verifies the whole backup and that it fits, refuses a node
 // already holding a company unless forced, reaches the object store and the
 // broker, and only then writes: the marker, the objects, the streams, the
-// object store's record, the usage totals' epoch and, last, the store files. docs/guides/backup.md,
-// "Restoring", is the procedure.
+// object store's record, the usage totals' epoch, the store files and, where they
+// hold emails, the stop of email. docs/guides/backup.md, "Restoring", is the procedure.
 //
 // THE NODE'S STORE LOCKS ARE HELD THROUGHOUT and its broker's directory lock
 // while the streams are restored, so an engine starting part way is refused,
@@ -260,12 +263,20 @@ func Restore(ctx context.Context, b *config.Bootstrap, opts RestoreOptions) (Res
 	if err = restoreAll(ctx, b, v, &report, objects, broker, replace, opts.Progress); err != nil {
 		return report, fmt.Errorf("%w: %w", ErrPartlyRestored, err)
 	}
+	if err = v.PlaceStores(ctx, paths[0], paths[1], opts.Progress); err != nil {
+		return report, fmt.Errorf("%w: %w", ErrPartlyRestored, err)
+	}
+	// ONCE THE ROWS ARE IN PLACE, which say whether there is an email, and
+	// before the broker is sealed, which takes nothing after that.
+	if report.EmailStopped, err = stopRestoredEmail(ctx, b, broker, m); err != nil {
+		return report, fmt.Errorf("%w: %w", ErrPartlyRestored, err)
+	}
+	if report.EmailStopped {
+		opts.Progress.Say("stopped the company's email: the backup holds emails, and what they did since is in none of them")
+	}
 	// THE STREAMS ARE DURABLE BEFORE THE MARKER GOES: the broker stored them
 	// with no fsync per write ([jetstream.OpenRestore]).
 	if err = broker.Seal(); err != nil {
-		return report, fmt.Errorf("%w: %w", ErrPartlyRestored, err)
-	}
-	if err = v.PlaceStores(ctx, paths[0], paths[1], opts.Progress); err != nil {
 		return report, fmt.Errorf("%w: %w", ErrPartlyRestored, err)
 	}
 	if err = os.Remove(RestoreMarker(b)); err != nil {
@@ -326,13 +337,22 @@ func restoreAll(ctx context.Context, b *config.Bootstrap, v backup.Verified, rep
 	return nil
 }
 
+// openRestoredFleet is the coordination store as the restore left it.
+func openRestoredFleet(ctx context.Context, b *config.Bootstrap, broker *jetstream.Coordination) (*kv.FleetStore, error) {
+	ctx, cancel := context.WithTimeout(ctx, jsprovision.Clustered(clusteredStream(b)).SequenceBudget())
+	defer cancel()
+	fleet, err := kv.OpenFleet(ctx, broker.JetStream(), coordinationStoresOf(b).fleet)
+	if err != nil {
+		return nil, fmt.Errorf("engine: open the restored fleet store: %w", err)
+	}
+	return fleet, nil
+}
+
 // restorePositions makes the restored register say what m does ([backup.Manifest.Positions]).
 func restorePositions(ctx context.Context, b *config.Bootstrap, broker *jetstream.Coordination, m backup.Manifest) error {
-	openCtx, cancel := context.WithTimeout(ctx, jsprovision.Clustered(clusteredStream(b)).SequenceBudget())
-	defer cancel()
-	fleet, err := kv.OpenFleet(openCtx, broker.JetStream(), coordinationStoresOf(b).fleet)
+	fleet, err := openRestoredFleet(ctx, b, broker)
 	if err != nil {
-		return fmt.Errorf("engine: open the restored fleet store: %w", err)
+		return err
 	}
 	if _, err = fleet.RestorePositions(ctx, m.Positions, m.PositionsUnread); err != nil {
 		return fmt.Errorf("engine: put back where every node stood: %w", err)
@@ -345,11 +365,9 @@ func restorePositions(ctx context.Context, b *config.Bootstrap, broker *jetstrea
 // restored record held.
 func renewUsageTotalsEpoch(ctx context.Context, b *config.Bootstrap, broker *jetstream.Coordination) (
 	minted, previous string, err error) {
-	openCtx, cancel := context.WithTimeout(ctx, jsprovision.Clustered(clusteredStream(b)).SequenceBudget())
-	defer cancel()
-	fleet, err := kv.OpenFleet(openCtx, broker.JetStream(), coordinationStoresOf(b).fleet)
+	fleet, err := openRestoredFleet(ctx, b, broker)
 	if err != nil {
-		return "", "", fmt.Errorf("engine: open the restored fleet store: %w", err)
+		return "", "", err
 	}
 	next := coord.MintUsageTotalsSeries(time.Now()).Epoch
 	if previous, err = fleet.RenewUsageTotalsEpoch(ctx, next); err != nil {
@@ -793,11 +811,9 @@ func standingAway(ctx context.Context, broker *jetstream.Coordination, fleet kv.
 // when it already did. A backup restored into another bucket carries the old
 // one's record, which every node would otherwise refuse to boot against.
 func pointObjectStore(ctx context.Context, b *config.Bootstrap, broker *jetstream.Coordination) (string, error) {
-	openCtx, cancel := context.WithTimeout(ctx, jsprovision.Clustered(clusteredStream(b)).SequenceBudget())
-	defer cancel()
-	fleet, err := kv.OpenFleet(openCtx, broker.JetStream(), coordinationStoresOf(b).fleet)
+	fleet, err := openRestoredFleet(ctx, b, broker)
 	if err != nil {
-		return "", fmt.Errorf("engine: open the restored fleet store: %w", err)
+		return "", err
 	}
 	identity := b.Store.Objects.Identity()
 	recorded, err := fleet.AgreeObjectBackend(ctx, identity)

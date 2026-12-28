@@ -557,8 +557,8 @@ var (
 		"An integration sets this in the agent's box to the agent's own credential, so this line "+
 			"is ignored there. Remove it.")
 	BoxOneAccountAdvice = saysElsewhere("Two accounts, one box setting",
-		"Two of this agent's apps set the same variable in its box, which holds one value. Commands "+
-			"there use the first account. The agent's tools reach the other one.")
+		"Two of this agent's apps set one variable in its box, or sign its git in to one host. "+
+			"Commands there use the first account. The agent's tools use both.")
 	BoxSharedLineIgnoredAdvice = saysElsewhere("Shared box settings some integrations replace",
 		"Agents on that integration get their own credential here, so this line is ignored for "+
 			"them. Keep it for the other agents or remove it.")
@@ -863,48 +863,42 @@ var peoplelessAdvice = says("Nobody can join this company",
 	"The company has no seat for a person, so nobody can be invited. Add a seat for each "+
 		"teammate, unless agents run it alone.")
 
-// unreachableWarnings is every human seat with no account on the vendor chat
-// surfaces this company talks on: nothing addressed there reaches them.
+// unreachableWarnings is every human seat with no account on the vendor's chat
+// this company talks on: nothing addressed there reaches them.
 //
 // ONLY ON A VENDOR SURFACE (`chat.backend: vendor`): on the engine's chat a
 // person reads rooms on the dashboard as their seat, and `none` has no surface.
 // Said everywhere, it falsely told every Chatlet founder their people were
-// unreachable. JUDGED AGAINST THE DECLARED SURFACES ([Company.chatSurfaces]), not
-// the whole contact block: a GitHub login says nothing about a Slack mention.
+// unreachable. JUDGED AGAINST THAT ONE CHAT ([Company.VendorChat]), not the whole
+// contact block: a GitHub login says nothing about a Slack mention.
 //
 // A WARNING AND NOT A RULE: a dashboard-only person has no chat account.
 // Located AT the seat's `contact`. The HANDLE IS QUOTED: a reader that
 // sentence-cases an opening word wrote `founder` as "Founder".
 func (c *Company) unreachableWarnings() []Warning {
-	if c.ChatBackendFor() != ChatVendor {
+	chat, on := c.onVendorChat()
+	if !on || chat.contactKey == "" {
 		return nil
-	}
-	surfaces := c.chatSurfaces()
-	var titles, keys []words.Said
-	for _, s := range surfaces {
-		titles = append(titles, words.Said(s.title))
-		keys = append(keys, words.Said("`"+s.contactKey+"`"))
 	}
 	var out []Warning
 	for role, path := range c.EachRole() {
 		// A ${VAR} counts: it is an account the operator has committed to.
-		if role.Kind != org.KindHuman ||
-			slices.ContainsFunc(surfaces, func(s chatSurface) bool { return role.Contact.Has(s.contactKey) }) {
+		if role.Kind != org.KindHuman || role.Contact.Has(chat.contactKey) {
 			continue
 		}
 		handle := role.IdentityKey()
 		w := unreachableAdvice.raise(at(path, "contact"), fmt.Sprintf("the human seat %q has no "+
-			"account on %s, so chat messages to it there reach nobody. Add a %s to "+
+			"account on %s, so chat messages to it there reach nobody. Add a `%s` to "+
 			"its `contact`, or leave it if they only use the dashboard",
-			handle, words.Or(titles), words.Or(keys)))
-		w.Seat, w.Item = handle, words.Or(titles)
+			handle, chat.Title, chat.contactKey))
+		w.Seat, w.Item = handle, chat.Title
 		out = append(out, w)
 	}
 	return out
 }
 
-// unreachableAdvice is a human seat with no account on the vendor chat the
-// company talks on; the warning's Item names the surfaces.
+// unreachableAdvice is a human seat with no account on the vendor's chat the
+// company talks on, which the warning's Item names.
 var unreachableAdvice = says("People with no chat account",
 	"Chat messages to this person reach nobody, because their seat has no chat account. "+
 		"Add one, unless they only use the dashboard.")
@@ -970,9 +964,11 @@ func (b *Bootstrap) Warnings() []Warning {
 				"`stream.access_log_max_bytes`, where it refuses every SSH "+
 				"command and tells no seat a change of its access, "+
 				"`stream.atlas_log_max_bytes`, where it refuses every edit "+
-				"somebody makes to the atlas, and "+
+				"somebody makes to the atlas, "+
 				"`stream.advisor_log_max_bytes`, where the Advisor records "+
-				"nothing new and refuses every decision on a finding. The "+
+				"nothing new and refuses every decision on a finding, and "+
+				"`stream.email_log_max_bytes`, where it takes no email for an "+
+				"agent and sends none. The "+
 				"compacted usage log (`stream.usage_log_max_bytes`) ages its "+
 				"records out on the broker regardless, but waits on an "+
 				"acknowledgement just the same: each log's `backup_age` alarm "+

@@ -330,17 +330,18 @@ node:
 
 | Role | What it does |
 |---|---|
-| `data` | Keeps the company's durable state on this node's disk: a full copy of the replicated estate (the tracker, the knowledge base, chat, the identity directory, the usage days, the artifacts, their datastores, Ask Crewlet's conversations, the seats' executor sessions and Gitlet's repositories) and the event log. The company's files are not under it: they are in the [object store](../concepts/object-store.md), which on the default `nats` backend is a stream the broker's members keep. The one role that is a promise about the **disk** rather than about work — see [Nodes that hold no data](#nodes-that-hold-no-data). It says nothing about the broker, which is the node's [broker kind](#the-broker-members-and-leaves) |
+| `data` | Keeps the company's durable state on this node's disk: a full copy of the replicated estate (the tracker, the knowledge base, chat, the identity directory, the usage days, the artifacts, their datastores, Ask Crewlet's conversations, the seats' executor sessions and access history, Gitlet's repositories, the atlas, the Advisor's findings and the agents' emails) and the event log. The company's files are not under it: they are in the [object store](../concepts/object-store.md), which on the default `nats` backend is a stream the broker's members keep. The one role that is a promise about the **disk** rather than about work — see [Nodes that hold no data](#nodes-that-hold-no-data). It says nothing about the broker, which is the node's [broker kind](#the-broker-members-and-leaves) |
 | `gitlet` | Serves the company's git repositories, where the company sets [`code.backend: gitlet`](../concepts/gitlet.md): a disposable [cache](../concepts/gitlet.md#the-cache-on-a-gitlet-node) of them on this node's disk, sized by its Tier A [`gitlet` block](../concepts/configuration.md#gitlet), and git itself run for their clones, fetches and pushes. Needs `ingress`, whose listener its routes are served on — and so, in this release, `data` too. Does nothing for a company that hosts no code |
 | `ingress` | Serves the HTTP API: webhooks from every integration, the dashboard, the REST endpoints, and the tool bridge (`/mcp/{token}`) every seat's executor reaches its tools through from its box, which relays each call to the node holding the run's seat — served where the node is given `CREWLET_MCP_BRIDGE_URL`, or, for its own `direct` boxes alone, where it runs `seats` too (see [What a fleet needs](#what-a-fleet-needs)). A node without it serves the network only its [probes](../reference/api-endpoints.md#probes-on-a-node-without-ingress) on `api.port` |
 | `seats` | Claims seat leases, spawns the agents, consumes their inboxes, runs turns. Answers its own seats' executor runs' tool calls — relayed to it over the broker by whichever `ingress` node a box's call reached, or, for a `direct` box, taken on its own listener on loopback, which a node without `ingress` serves on `api.port` to its own host alone — because a bridged session lives in the process holding the seat |
 | `workers` | The company-wide [singleton duties](../concepts/seat-ownership.md#singleton-duties): the scheduler tick, the maintenance sweep (retention, removed-seat mailbox retirement, and forgetting the chat read state and Home board of a human seat the company no longer has), the state-log trim, the object store's collector, the storage count, the identity sweep, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter, the machine history, the delegated decisions sweep, the launch-node watch, the integration reconcile loop, the atlas collect duty, and the atlas wake duty on one lease |
 
 Roles decide what a node serves and which duties it holds. Only `data` decides
-**which state logs it applies**: a data node applies all eleven (the tracker,
-the knowledge base, the identity directory, the usage history, the
+**which state logs it applies**: a data node applies all fourteen (the
+tracker, the knowledge base, the identity directory, the usage history, the
 artifacts, their datastores, Ask Crewlet's conversations, chat, the seats'
-executor sessions and Gitlet), whatever its other roles and whether or not a
+executor sessions, Gitlet, the seats' access history, the atlas, the
+Advisor's findings and the agents' emails), whatever its other roles and whether or not a
 company has been published. A node without `data` applies none. So every data
 node holds your people, the verifiers of their credentials and their sessions,
 and decides a sign-in from its own rows with nothing cached; a seats-only
@@ -719,7 +720,16 @@ members a restart is refused:
 - **while another member's copy of a stream lacks messages** that the node's own
   copy holds, since [a restart now could lose them](deployment.md#a-member-whose-copy-is-short).
   The member with that copy fills it by itself, and its `stream_copy_short` alarm
-  says how far that is;
+  says how far that is. One found short after a crash holds the others until it has
+  stayed whole for half a minute, once it is filled or by itself, however long that takes.
+  A mailbox's copy that stays short is looked at once a minute, so add that minute;
+- **while another member has just started after a crash**, and it can't be told yet
+  whether its copies are whole: its broker may still drop messages for some seconds. They
+  count once they have stayed whole for half a minute, so ask again a minute later. Nobody
+  waits for that longer than two minutes after such a start. Each start counts anew. Where
+  one comes within ten minutes of the last, the refusal says how many there were in a row and
+  offers to force, unless another member is on its first. A clean stop ends this only where
+  the copies were shown to be whole by then;
 - **while another member is about to go as well, or has [stepped
   aside](deployment.md#when-it-is-the-list-of-streams)**, and too few would be left. The
   members ask each other last of all, so of two nodes told at the same moment only as
@@ -778,10 +788,12 @@ Two kinds of pair do wait for each other, both while a node no longer writes the
   node is back, and the refusal says where forcing may lose messages.
 
 `-force` has the node you name go all the same. A refusal says what to do first, and
-offers forcing except where another member's copy lacks messages that this node's holds:
-no other node may have them. Where not every copy could be compared, it says that forcing
-may lose messages that only this node's copies hold. A stop by the machine itself (`SIGTERM`) is never held
-up ([ADR-3395](https://github.com/crewlet/crewlet/blob/main/adr/3395-a-node-restarts-when-the-fleet-can-spare-it.md)).
+offers forcing except where another member's copy is known to lack messages that this
+node's holds, since no other node may have them, or where a member has just crashed for the
+first time in ten minutes: whatever the refusal is for, a minute tells whether its copies do. Where not
+every copy could be compared, or [only a mailbox's seem to lack
+some](deployment.md#a-member-whose-copy-is-short), it says that forcing may lose messages
+that only this node's copies hold. A stop by the machine itself (`SIGTERM`) is never held up ([ADR-3395](https://github.com/crewlet/crewlet/blob/main/adr/3395-a-node-restarts-when-the-fleet-can-spare-it.md)).
 
 **A drain waits for the turns it runs**, however long they take. `-now` ends them
 where they are, and whichever node takes each seat runs its turn again, so what a
@@ -1299,7 +1311,7 @@ Every seat's registry holds both tools, but the authority table refuses a seat w
 
 ## How a node that fell behind catches up
 
-Worklet, Doclet's pages, the identity directory, the artifacts and their datastores, Ask Crewlet's conversations, chat, the usage history, the seats' executor sessions and Gitlet's repositories are each derived on every data node from an ordered log the fleet shares. A node replays each log from where its rows say it stopped, which works only while the log still **holds** those records. A record is trimmed once every data node has applied past it, a backup covers it and it is at least a week old.
+Worklet, Doclet's pages, the identity directory, the artifacts and their datastores, Ask Crewlet's conversations, chat, the usage history, the seats' executor sessions and access history, Gitlet's repositories, the atlas, the Advisor's findings and the agents' emails are each derived on every data node from an ordered log the fleet shares. A node replays each log from where its rows say it stopped, which works only while the log still **holds** those records. A record is trimmed once every data node has applied past it, a backup covers it and it is at least a week old.
 
 A node down long enough, or never run, can wake below what the log holds; waiting produces nothing to replay. It asks the fleet for a **snapshot** (a copy of another member's replicated estate), verifies it against its own requirements and a checksum, and installs it wholesale before anything reads from it. This is automatic, at boot, before the node serves anything, inside its recovery, so an orchestrator's startup probe must allow for it: see [Sizing the startup probe](deployment.md#sizing-the-startup-probe), which sizes it by `stream.tracker_retention.rejoin_window`. The transfer logs `statelog_join_progress` every ten seconds. A fleet with one data node never transfers anything: nobody can donate.
 

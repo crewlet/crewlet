@@ -53,10 +53,13 @@ type Company struct {
 	// rather than crashed.
 	Models *phase.Registry
 
-	// Helpers are the entries a helper ([config.Company.HelperModels]) runs on,
-	// each built again as a helper's run ([buildHelpers]), by key. Nil where
-	// no helper runs on any.
+	// Helpers are the entries Ask Crewlet and the Advisor run on, each built
+	// again as a helper's run ([buildHelpers]), by key. Nil where neither runs on
+	// any.
 	Helpers map[string]llm.Provider
+	// Checkers are the same of the two checks of agents' email, which have runs of
+	// their own (emailchecks.go). Nil in a company without email.
+	Checkers map[string]llm.Provider
 	// Searchers are Ask Crewlet's search runs of the entries its model runs
 	// on ([buildSearchers]), by key; an entry whose harness has none is absent.
 	Searchers map[string]searchRun
@@ -170,6 +173,9 @@ type Company struct {
 	// node is asked, never treating the seat as standing nowhere. A function,
 	// so an epoch copied whole copies no lock.
 	roster func() codeRoster
+	// emailRules is each rule of email that this epoch's settings break, none where they keep
+	// them all ([Engine.emailRulesOf]), stamped at install. A function, as roster is.
+	emailRules func() []EmailOff
 	// catalogue is the sandbox catalogue this epoch was built with
 	// ([buildSandbox]): cells, runners, engine-wide setup steps and the
 	// default turn cap. Nil where the company reaches no cell.
@@ -180,6 +186,10 @@ type Company struct {
 	// coordinator keeps the live manager, whose newest catalogue carries every
 	// cell a run already out may be in ([sandbox.Coordinator.SetManager]).
 	catalogue *sandbox.Manager
+	// questionBoxes is what this node knows of the boxes this epoch has made for Ask
+	// Crewlet's questions (assistantbox.go). A pointer, so an epoch copied whole copies
+	// no lock.
+	questionBoxes *questionBoxes
 }
 
 // NewCompany builds an epoch from a validated config, for a caller that judges
@@ -250,7 +260,11 @@ func buildCompany(c *config.Company, invalid error, env *config.Resolver, plans 
 	if err != nil {
 		return nil, err
 	}
-	helpers, err := buildHelpers(c, env, plans)
+	helpers, err := buildHelpers(c, env, plans, config.JobAssistant, config.JobAdvisor)
+	if err != nil {
+		return nil, err
+	}
+	checkers, err := buildHelpers(c, env, plans, config.JobEmailCheck, config.JobEmailSecondCheck)
 	if err != nil {
 		return nil, err
 	}
@@ -267,9 +281,12 @@ func buildCompany(c *config.Company, invalid error, env *config.Resolver, plans 
 		Org:       organization,
 		Models:    models,
 		Helpers:   helpers,
+		Checkers:  checkers,
 		Searchers: searchers,
 		Tools:     registry,
 		contacts:  env.LookupOK,
+
+		questionBoxes: &questionBoxes{},
 	}, nil
 }
 

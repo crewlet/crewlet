@@ -3,6 +3,7 @@ package module
 import (
 	"encoding/json/jsontext"
 	"errors"
+	"maps"
 	"net/url"
 	"slices"
 	"strconv"
@@ -25,8 +26,9 @@ type Program struct {
 	// no GET.
 	Reads []Reading
 
-	// AsAgents says that what it looks at for the atlas and for a check it sees with the
-	// accounts of the company's agents, at a vendor where the company has none of its own.
+	// AsAgents says that what it looks at for the atlas, for a check, for what an agent can
+	// be given and for the accounts to spend in it sees with the accounts of the company's
+	// agents, at a vendor where the company has none of its own.
 	// Each of those questions then says which agents are on, and is signed as any of them.
 	AsAgents bool
 
@@ -67,16 +69,19 @@ var Bys = []By{ByProgram}
 func (b By) Valid() bool { return slices.Contains(Bys, b) }
 
 // asked is one place that asks the program something, and the halves of the
-// definition whose kept values it may bring there.
+// definition whose kept values it may bring there: a secret too, but where open says that
+// it is never one.
 type asked struct {
 	at     at
 	brings []half
+	open   bool
 }
 
 // brought is one kept value that the program brings.
 type brought struct {
-	at   at
-	half half
+	at     at
+	half   half
+	secret bool
 }
 
 const maxReads = 32
@@ -91,7 +96,18 @@ func (a at) asks(brings ...half) { a.r.asked = append(a.r.asked, asked{at: a, br
 func (a at) program() *Program {
 	p := &Program{}
 	a.r.program = a
-	a.object(keys{
+	known := keys{
+		"reads": func(v at) { v.list(maxReads, func(v at) { p.Reads = append(p.Reads, v.reading()) }) },
+		"looks_as": func(v at) {
+			p.AsAgents = oneOf(v, []string{asAgents}) != ""
+			a.r.looksAs = v
+		},
+	}
+	if a.r.base != nil {
+		a.object(known) // the package has one program, whose protocol the module's own file says
+		return p
+	}
+	maps.Copy(known, keys{
 		"protocol": func(v at) {
 			s, ok := v.scalar()
 			if !ok {
@@ -106,12 +122,8 @@ func (a at) program() *Program {
 				p.Protocol = n
 			}
 		},
-		"reads": func(v at) { v.list(maxReads, func(v at) { p.Reads = append(p.Reads, v.reading()) }) },
-		"looks_as": func(v at) {
-			p.AsAgents = oneOf(v, []string{asAgents}) != ""
-			a.r.looksAs = v
-		},
-	}, "protocol")
+	})
+	a.object(known, "protocol")
 	return p
 }
 
@@ -171,16 +183,19 @@ func (a at) requestTelling() Condition {
 // settleProgram holds the program, and each thing it is asked, to one another.
 func (r *reader) settleProgram(d *Definition) {
 	if d.Program == nil {
-		const none = "is done by the module's program, and the file has none: add program, with its protocol"
+		none := "is done by the module's program, and the file has none: add program, with its protocol"
+		if r.base != nil {
+			none = "is done by the module's program, and it has none: add program to module.yaml, with its protocol"
+		}
 		for _, a := range r.asked {
-			a.at.fail(none)
+			a.at.fail("%s", none)
 		}
 		for _, k := range r.brought {
-			k.at.fail(none)
+			k.at.fail("%s", none)
 		}
 		return
 	}
-	if len(r.asked) == 0 {
+	if len(r.asked) == 0 && !r.askedToo {
 		r.program.fail("is asked nothing: write by: %s where it does something", ByProgram)
 		return
 	}
@@ -188,13 +203,17 @@ func (r *reader) settleProgram(d *Definition) {
 		switch {
 		case d.Agent == nil:
 			r.looksAs.fail("is with accounts that nobody has: the file says nothing of an agent")
-		case len(d.Atlas.Parts) == 0 && !slices.ContainsFunc(d.Checks, func(c Probe) bool { return c.By == ByProgram }):
-			r.looksAs.fail("is how it looks at things for the atlas and for a check, and it does neither")
+		case len(d.Atlas.Parts) == 0 && !d.Offers() && d.Spend == nil && !slices.ContainsFunc(d.Checks, func(c Probe) bool { return c.By == ByProgram }):
+			r.looksAs.fail("is how it looks at things for the atlas, for a check, for what an agent can be given and for the accounts to spend in, " +
+				"and it does none of these")
+		case d.ListsLevels():
+			r.looksAs.fail("can't be agents where the program lists the levels: the first agent needs one before anybody is on. Write them in the file")
 		}
 	}
 	for _, k := range r.brought {
-		if !slices.ContainsFunc(r.asked, func(a asked) bool { return slices.Contains(a.brings, k.half) }) {
-			k.at.fail("is brought by the program, and nothing it is asked keeps a value of %s",
+		if !slices.ContainsFunc(r.asked, func(a asked) bool { return slices.Contains(a.brings, k.half) && (!k.secret || !a.open) }) {
+			k.at.fail("is brought by the program, and nothing it is asked keeps a %s of %s",
+				map[bool]string{false: "value", true: "secret"}[k.secret],
 				map[half]string{companyHalf: "the company's", agentHalf: "an agent's"}[k.half])
 		}
 	}
@@ -266,23 +285,34 @@ func originOf(u *url.URL) origin {
 // [Definition.Hosts], with the company's answers in it. given says that a person of
 // the company gave that address, where the definition names every other one.
 func (d *Definition) Reaches(u *url.URL, values Values) (reaches, given bool, err error) {
-	for _, h := range d.Hosts {
-		_, whole := h.Only()
-		if !whole {
-			// AS A REQUEST'S ADDRESS IS FILLED, so an answer in it is part of a name and
-			// can't end one: "evil.example/x" would.
-			h = Template{parts: slices.Concat([]part{{words: "https://"}}, h.parts)}
+	_, reaches, given, err = among(d.Hosts, u, values)
+	return reaches, given, err
+}
+
+// AtHost is values for a request to u, and what stands at each label of its host that a
+// program chose ([Host]).
+func (d *Definition) AtHost(u *url.URL, values Values) (Values, error) {
+	labels, _, _, err := among(d.Hosts, u, values)
+	return func(place string) (any, bool, error) {
+		if name, ok := strings.CutPrefix(place, hostLabel+"."); ok {
+			v, there := labels[name]
+			return v, there, nil
 		}
-		address, err := h.Address(values)
+		return values(place)
+	}, err
+}
+
+// among reports whether u is at one of hosts, with what stands at that one's labels, and
+// whether it is an address a person of the company gave.
+func among(hosts []Host, u *url.URL, values Values) (labels map[string]string, is, given bool, err error) {
+	for _, h := range hosts {
+		labels, is, given, err = h.at(u, values)
 		if _, unanswered := errors.AsType[*Missing](err); unanswered {
 			continue // nothing goes there yet
 		}
-		if err != nil {
-			return false, false, err
-		}
-		if at, bad := url.Parse(address); bad == nil && originOf(at) == originOf(u) {
-			return true, whole, nil
+		if err != nil || is {
+			return labels, is, given, err
 		}
 	}
-	return false, false, nil
+	return nil, false, false, nil
 }

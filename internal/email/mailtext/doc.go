@@ -1,5 +1,6 @@
-// Package mailtext reads the three things of a message that every part of the engine's
-// email has to read alike: its header lines, its addresses and its character sets.
+// Package mailtext reads what every part of the engine's email has to read alike of a message:
+// its header lines, its addresses, its character sets, the links in its text, and what of a text
+// a person sees.
 //
 // ONE READER, because two that disagree are a hole. One part proves who wrote a
 // message, another counts what that writer sent, a third answers them. A line that
@@ -25,7 +26,8 @@
 // SMTPUTF8, so no honest server sends one, and each of them is a way to make one
 // address look like another. The domain is kept in lower case. The name keeps its
 // case, which some servers mind when they are written to; [Address.Key] is what two
-// spellings of one address have in common, and what the engine counts by.
+// spellings of one address have in common, and what the engine counts by. [Registered] is
+// the domain whose owner has the names below it too.
 //
 // # Character sets
 //
@@ -33,4 +35,18 @@
 // that nobody knows is no error: what is ASCII in it stands, and each other byte is a
 // replacement character, so a message is read as far as it can be and what is missing
 // shows. UTF-7 is one of those on purpose. It writes a `<` without a `<`.
+//
+// # Links
+//
+// [Links] finds the addresses in a text that a program would open. Mail programs differ in what
+// they make a link of, so where in doubt it is one: whoever asks wants to know where a reader
+// may end up, and a link that one part of the engine passes over is one that no part looked at.
+// [Link.Key] is the same for all ways to write one address, and different where a server could
+// tell two apart.
+//
+// # What a person sees
+//
+// An agent writes down what it read, and not the JSON or the page that it came in. So whoever
+// looks for its words in what a program answered reads that by [Shown]. [IsUnseen] are the signs
+// that no program shows, and [IsNeeded] the ones among them that stand there for a reason.
 package mailtext

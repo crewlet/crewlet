@@ -234,7 +234,10 @@ export type AssistantTaintSource =
   | "web_page"
   | "browser_page"
   | "browser_hand_back"
-  | "assistant_instructions";
+  | "module_file"
+  | "assistant_instructions"
+  | "email"
+  | "email_draft";
 
 /** One row of a proposal's change list, in the before and after grammar. */
 type AssistantChangeKind = "fact" | "changed" | "added" | "removed" | "text";
@@ -893,6 +896,8 @@ export interface AssistantPlanStep {
   kind: AssistantPlanStepKind;
   state: AssistantPlanStepState;
   text?: string;
+  /** What an installed integration's file has done at the step, sentence by sentence. */
+  says?: string[];
   field?: string;
   label?: string;
   /** What a setup's change step proposes, never a credential. */
@@ -940,8 +945,7 @@ export interface AssistantPlanStep {
 }
 
 /** A one-shot act of the plan runner on a step. */
-export type AssistantPlanAct =
-  "browser" | "save_key" | "prepare" | "fill" | "ask" | "missing" | "unconfirmed";
+export type AssistantPlanAct = "browser" | "prepare" | "fill" | "ask" | "missing" | "unconfirmed";
 
 /**
  * One runner act a tab takes on a step of a running plan: the body of the
@@ -963,16 +967,8 @@ interface AssistantPlanBrowser {
   upload?: string;
   /** The setup form's field there; absent where that page is an agent's identity sheet. */
   field?: string;
-  /** The agent and the lane whose identity takes that file, where the page is an identity sheet. */
-  identity?: AssistantPlanBrowserIdentity;
-}
-
-/** The agent identity a browser step's file is for: the agent and the lane, by key and by name. */
-export interface AssistantPlanBrowserIdentity {
-  seat: string;
-  agent: string;
-  lane: string;
-  lane_name: string;
+  /** The agent whose own form at an installed integration holds `field`, by handle. */
+  seat?: string;
 }
 
 /** How a step's browser run ended it: the turn, its outcome and its one line. */
@@ -1042,6 +1038,8 @@ interface AssistantPlanCheck {
   outcome: AssistantPlanCheckOutcome;
   said: string;
   at: string;
+  /** Whether an installed integration's file words part of `said`. */
+  authored?: boolean;
 }
 
 export interface AssistantOpenInAppCard {
@@ -1307,7 +1305,7 @@ export interface AssistantBrowserRequest {
 }
 
 /** The acts that ask Ask Crewlet about a plan step. */
-type AssistantPlanAsk = Exclude<AssistantPlanAct, "browser" | "save_key">;
+type AssistantPlanAsk = Exclude<AssistantPlanAct, "browser">;
 
 /** A plan card, one step on it, and what the plan asks about that step. */
 export interface AssistantPlanStepRequest {

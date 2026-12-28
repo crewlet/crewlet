@@ -16,16 +16,16 @@ func TestAnAnswerThatTellsAVendorsRouteInWordsIsAMiss(t *testing.T) {
 		"In GitHub open acme/web, then Settings, Secrets and variables, Actions.":        {"github"},
 		"Open Play Console › Users and permissions and press Invite new users.":          {"google_play"},
 		"Go to the Google Cloud console and enable the API.":                             {"google_cloud"},
-		"Click Add record in DigitalOcean.":                                              {"digitalocean"},
-		"Visit https://cloud.digitalocean.com/account to see it.":                        {"digitalocean"},
-		"In Scaleway, Organization Settings > API Keys holds it.":                        {"scaleway"},
+		"Click Create project in Jira.":                                                  {"jira"},
+		"Visit https://admin.atlassian.com/o/x to see it.":                               {"atlassian"},
+		"In Slack, Settings and administration > Manage apps holds it.":                  {"slack"},
 		"Under Settings, Users and permissions in Search Console, add the reader.":       {"search_console"},
 		"Open the Variables tab in GitHub. Then in Play Console click Internal testing.": {"github", "google_play"},
 		"Your GitHub connection is working.":                                             nil,
-		"Google Play has 3 apps connected, and DigitalOcean holds 2 domains.":            nil,
+		"Google Play has 3 apps connected, and Jira holds 2 projects.":                   nil,
 		"I opened the page for you above.":                                               nil,
 		"Click Approve on the card to change the agent's budget.":                        nil,
-		"The Scaleway instance is up, and GitHub shows the pull request as merged.":      nil,
+		"The AWS instance is up, and GitHub shows the pull request as merged.":           nil,
 	} {
 		if got := outside.BuiltIn().Mentions(answer); !slices.Equal(got, want) {
 			t.Errorf("Mentions(%q) = %v, want %v", answer, got, want)

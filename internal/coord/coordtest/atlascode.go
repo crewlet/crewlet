@@ -101,7 +101,7 @@ var atlasCodeScanCases = []fleetCase{
 		h.putAtlasCodeScan("repo-a", `{"tip":"g"}`)
 		h.putAtlasCodeScanOf("github", voice, `{"tip":"f"}`)
 		h.putAtlasCodeScanOf("github", "", `{"repositories":1}`)
-		h.putAtlasCodeScanOf("gitlab", voice, `{"tip":"l"}`)
+		h.putAtlasCodeScanOf("hub", voice, `{"tip":"l"}`)
 		if got := h.atlasCodeScanRepos(); !slices.Equal(got, []string{"repo-a"}) {
 			h.t.Fatalf("Gitlet's repositories listed %v, want repo-a alone", got)
 		}
@@ -158,12 +158,12 @@ var atlasCodeScanCases = []fleetCase{
 	{name: "a standing is kept apart from the atlas sources' standings", fn: func(h *fleetHarness) {
 		// The collect duty forgets every key of its bucket that is no source
 		// of its build, which is what a repository's id is to it.
-		h.putAtlasCodeScan("scaleway", `{"tip":"1"}`)
-		h.putAtlasSource("scaleway", `{"calls":1}`)
-		if err := h.f.DeleteAtlasSourceStatus(h.ctx, "scaleway"); err != nil {
+		h.putAtlasCodeScan("aws", `{"tip":"1"}`)
+		h.putAtlasSource("aws", `{"calls":1}`)
+		if err := h.f.DeleteAtlasSourceStatus(h.ctx, "aws"); err != nil {
 			h.t.Fatal(err)
 		}
-		if got, _ := h.atlasCodeScan(coord.AtlasCodeGitlet, "scaleway"); got != `{"tip":"1"}` {
+		if got, _ := h.atlasCodeScan(coord.AtlasCodeGitlet, "aws"); got != `{"tip":"1"}` {
 			h.t.Fatalf("forgetting the source's standing took the scan's with it: %q", got)
 		}
 	}},

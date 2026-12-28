@@ -52,10 +52,10 @@ func (v vendor) Catalog() seataccess.Catalog {
 		said = &seataccess.ScopeWords{Label: reach.Label, One: reach.One, Empty: reach.Empty}
 	}
 	return seataccess.Catalog{
-		Kind: v.Kind(), Credentials: fields, Space: v.space(), SignedIn: !makes, Looks: makes,
+		Kind: v.Kind(), Credentials: fields, Space: v.Space(v.Name), SignedIn: !makes, Looks: makes,
 		Lanes: []seataccess.LaneSpec{{
 			Lane: seataccess.Lane(v.Name), CreatedBy: by, EnabledBy: by, EngineHeld: len(fields) == 0,
-			Levels: v.hasLevels(), LiveLevels: v.Module.ListsLevels(),
+			Levels: v.hasLevels(), LiveLevels: v.Module.ListsLevels(), Permissions: seataccess.ModulePermissions(v.Module),
 			Scoped: reach != nil, ScopeRequired: reach != nil && reach.Required, ScopeWords: said,
 			Rotatable: makes && v.changes(seataccess.OpRotate),
 			Grants:    v.Module.Grantable() != nil, GrantTerms: v.grantTerms(),
@@ -73,8 +73,11 @@ func (v vendor) forAgents() *module.Party {
 
 // sealedFields is each value kept sealed for an agent, with one it cannot do
 // without first: what its program makes, or what a person has to fill in.
+//
+// THE FIRST IS THE AGENT'S CREDENTIAL to the sync, which has the program revoke it for as
+// long as it is there. So one that a revoke deletes stands before any that is given out once.
 func (v vendor) sealedFields() []string {
-	var made, first, rest []string
+	var made, once, first, rest []string
 	for _, s := range v.forAgents().Settings {
 		switch {
 		case s.Kind != module.SettingSecret:
@@ -87,13 +90,15 @@ func (v vendor) sealedFields() []string {
 	for _, keep := range v.forAgents().Keeps {
 		switch {
 		case keep.Issued != nil:
-		case keep.Secret && keep.By == module.ByProgram:
+		case keep.Revocable():
 			made = append(made, keep.Name)
+		case keep.Brought():
+			once = append(once, keep.Name)
 		default:
 			rest = append(rest, keep.Name)
 		}
 	}
-	return slices.Concat(made, first, rest)
+	return slices.Concat(made, once, first, rest)
 }
 
 // allSealed is [vendor.sealedFields] and, last, what waits for the vendor to end it, which
@@ -118,6 +123,28 @@ func (v vendor) provedBy() []*module.Setting {
 		}
 	}
 	return out
+}
+
+// signsIn reports whether read has what agent signs in with: all that a person fills in for
+// it, and one of the secrets that the program brings. The one that proves its webhook doesn't
+// count: the engine may make that before there is an account, and an account made without a
+// webhook has none.
+func (v vendor) signsIn(agent string, read Lookup) bool {
+	if len(v.forAgents().Unanswered(v.answered(read, agent))) > 0 {
+		return false
+	}
+	needs := false
+	for _, keep := range v.forAgents().Keeps {
+		place := "agent." + keep.Name
+		if !keep.Brought() || v.proves(place) {
+			continue
+		}
+		if _, there := v.stored(read, agent, place); there {
+			return true
+		}
+		needs = true
+	}
+	return !needs
 }
 
 // Steps is [vendor.StepsFor] without what the vendor offers.
@@ -240,6 +267,10 @@ type Reads struct {
 	Sender     *call.Caller
 	Asker      *ask.Asker // nil for a module without a program
 	Read       Lookup
+
+	// Records are the accounts the ledger has at another connection, which rests on the
+	// same one as this or is that ([ask.Beside]).
+	Records func(ctx context.Context, connection string) (map[string]seataccess.Record, error)
 }
 
 // ReadFor implements [seataccess.PassReads].
@@ -260,11 +291,12 @@ func (v vendor) Open(_ context.Context, in seataccess.OpenInput) (seataccess.Ses
 		}
 		s.seal = seal
 	}
+	s.base = in.WebhookBase
 	if reads, ok := in.Reads.(Reads); ok {
-		s.sender, s.asker, s.read = reads.Sender, reads.Asker, reads.Read
+		s.sender, s.asker, s.read, s.records = reads.Sender, reads.Asker, reads.Read, reads.Records
 		return s.opened(), nil
 	}
-	sender, err := call.New(call.Options{Definition: v.Module, Connection: v.Name, Stored: v.Stored(s.read)})
+	sender, err := v.caller(s.read, v.Stored(s.read))
 	if err != nil {
 		return nil, fmt.Errorf("connection: %s: %w", v.Name, err)
 	}
@@ -285,39 +317,46 @@ func (s *session) opened() seataccess.Session {
 type session struct {
 	vendor
 
-	read   Lookup
-	sender *call.Caller
-	asker  *ask.Asker
-	seal   Sealer // nil for a pass that only looks
-	now    time.Time
+	read    Lookup
+	sender  *call.Caller
+	asker   *ask.Asker
+	seal    Sealer // nil for a pass that only looks
+	now     time.Time
+	records func(ctx context.Context, connection string) (map[string]seataccess.Record, error)
+
+	// base is where vendors can reach this deployment, and empty where they can't.
+	base string
 
 	// offered is what the program said can be given, nil until it was asked, and
-	// unoffered why it won't say.
+	// unoffered why it won't say. nobody is that it looks as the agents, and none is on.
 	offered   *ask.OptionsAnswer
 	unoffered error
+	nobody    bool
 
 	// left is what an agent was found to still need, and said the vendor's
 	// words for refusing its credential: the step that waits says both.
 	left map[string][]*module.Setting
 	said map[string]string
 
-	// looked is what the program said of each account there is, for a change to it.
+	// looked is what the program said of each account there is, for a change to it, and
+	// beside what it was told of where else the agent is, which nobody changes meanwhile.
 	looked map[string]*ask.Seen
+	beside map[string][]ask.Beside
 
 	// silent counts the agents in a row that the vendor gave no answer for.
 	silent int
 
 	ending []integration.Finding
+
+	// unhooked is what stands in the way of the agents' own webhooks.
+	unhooked []integration.Finding
 }
 
 // Options is the module's levels, or on and off alone, which no vendor has to be
 // asked for, and what its program says beside that.
 func (s *session) Options(ctx context.Context, lane seataccess.Lane) (seataccess.Options, error) {
-	out := seataccess.Options{Lane: lane, Levels: s.FixedLevels(lane)}
-	if agent := s.Module.Agent; agent != nil && agent.Access != nil {
-		out.Refused = agent.Access.Never
-	}
-	if !s.offersMore() {
+	out := seataccess.Options{Lane: lane, Levels: s.FixedLevels(lane), Permissions: seataccess.ModulePermissions(s.Module)}
+	if !s.Module.Offers() {
 		return out, nil
 	}
 	return s.fromProgram(ctx, out)
@@ -338,8 +377,39 @@ func (v vendor) levelNamed(value string) string {
 	return value
 }
 
-// Findings is each agent's credential that ends soon ([seataccess.Reporter]).
-func (s *session) Findings() []integration.Finding { return s.ending }
+// Findings is each agent's credential that ends soon, and what is wrong with the webhooks
+// of their own ([seataccess.Reporter]).
+func (s *session) Findings() []integration.Finding {
+	return slices.Concat(s.ending, s.unhooked, s.unheard())
+}
+
+// unheard tells of the agents whose accounts have no webhook, where one comes with the
+// account and nobody registers it since: an account made before the vendor could reach
+// this deployment has none, and no later pass adds it.
+func (s *session) unheard() []integration.Finding {
+	hook := s.Module.Webhook
+	if s.base == "" || !hook.Has(module.AddressAgent) || hook.Registers(module.AddressAgent) || s.Module.Pasted(module.AddressAgent) {
+		return nil // The company's own finding asks for an address, or the agent's form for the rest.
+	}
+	var without []string
+	for _, handle := range slices.Sorted(maps.Keys(s.looked)) {
+		_, held, err := s.Text(s.read, handle, hook.Proof.Secret[module.AddressAgent])
+		if s.On(handle) && !held && err == nil {
+			without = append(without, handle)
+		}
+	}
+	if len(without) == 0 {
+		return nil
+	}
+	app := s.Module.Title
+	return []integration.Finding{{
+		Kind: integration.FindingCoveragePartial, Subject: "webhooks", Subjects: without, Title: "Agents without a webhook of their own",
+		Detail: integration.Count(len(without), "agent") + " got an account at " + app + " without a webhook, " +
+			"so what " + app + " sends to one agent alone never arrives",
+		Remedy: "Where " + app + " can reach this deployment's public address, remove the account and turn the agent on again: " +
+			"the new account has one",
+	}}
+}
 
 // Observe asks the vendor who each agent signs in as.
 func (s *session) Observe(ctx context.Context, in seataccess.ObserveInput) (seataccess.Observation, error) {
@@ -459,14 +529,18 @@ func (s *session) sealed(handle string) []string {
 	})
 }
 
-// behind fails where this node reads nothing sealed for an agent that has
-// something. A record whose account is nowhere is closed and its values deleted,
-// which a node behind the store would do to what was only just pasted.
+// behind fails where the store holds something for an agent that this node has not
+// read. A record whose account is nowhere is closed and its values deleted, which a
+// node behind the store would do to what was only just pasted.
 func (s *session) behind(ctx context.Context, handle string, held bool) error {
 	if !held || s.seal == nil {
 		return nil
 	}
+	read := s.sealed(handle)
 	for _, field := range s.allSealed() {
+		if slices.Contains(read, field) {
+			continue
+		}
 		name := s.SecretName(field, handle)
 		if _, there, err := s.seal.Value(ctx, name); err != nil {
 			return fmt.Errorf("reading %s: %w", name, err)
@@ -574,15 +648,18 @@ func (s *session) refusedFor(handle string, out seataccess.Observed, err error) 
 	}
 	s.silent = 0
 	refusal := &seataccess.Refusal{Actor: seataccess.ByYou}
-	switch no.Outcome {
-	case module.Refused:
+	switch {
+	case no.OfBase:
+		refusal.Said = s.Base.Module.Title + " does not take what Crewlet signs in with"
+		refusal.Remedy = "Repair the company's own setup of " + s.Base.Module.Title + " first"
+	case no.Outcome == module.Refused:
 		if len(s.provedBy()) > 0 {
 			out.CredentialGone, s.said[handle] = true, no.Says
 			return out, nil
 		}
 		refusal.Said = app + " does not take what Crewlet signs in with for it"
 		refusal.Remedy = "Repair the company's own setup first"
-	case module.Forbidden:
+	case no.Outcome == module.Forbidden:
 		refusal.Said = app + " knows its account, and does not let it do what is needed"
 		refusal.Remedy = "Give the account the access its steps name"
 	default:

@@ -67,12 +67,13 @@ func TestEverythingAModuleAsksForIsNamed(t *testing.T) {
 		People: &asks.People{Label: "Tracker user ID", Mention: "@[{id}]",
 			Hint: vendortext.Of(vendortext.W("Open "), vendortext.UI("Profile"), vendortext.W(" in the tracker and copy the ID."))},
 		Box: []string{"TRACKER_TOKEN", "TRACKER_CONFIG", "config.json"},
+		Git: []string{"git.files-eu.example.com", "git.files.example.com"},
 		Tools: []asks.Tool{{Name: "comment", About: "Comment on an issue.", Writes: true},
 			{Name: "find_issues", About: "Search issues by their words."},
 			{Name: "attach", About: "Attach a text file to an issue.", Writes: true}},
 		Checks: []asks.Check{{Name: "issue_state", About: "The state of an issue.", Said: "Issue {args.issue} is {state}."}},
-		Atlas:  []asks.AtlasPart{}, Owns: []string{},
-		Servers: []string{"tracker", "regional"}, Jobs: []asks.Job{},
+		Atlas:  []asks.AtlasPart{}, Owns: []string{}, Permissions: []asks.Permission{},
+		Servers: []string{"tracker", "regional"}, Runs: []asks.Run{}, Trips: []asks.Trip{}, Jobs: []asks.Job{}, Products: []asks.Product{},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("asks for\n %+v\nwant\n %+v", got, want)
@@ -154,7 +155,8 @@ func TestAProgramThatMakesAccountsIsAgreedToForIt(t *testing.T) {
 
 // WHAT A MODULE'S WORD IS TAKEN FOR IS AGREED TO: one that hosts the company's code decides
 // what a merge waits on. What it tells the engine of there is part of that and wakes nobody,
-// so it stands under no event.
+// so it stands under no event. One that is the company's chat takes the place of another,
+// and what it says was said there an agent believes.
 func TestThePartsAModuleAnswersForAreAgreedTo(t *testing.T) {
 	t.Parallel()
 	version := func(text string) asks.Asks {
@@ -170,11 +172,17 @@ func TestThePartsAModuleAnswersForAreAgreedTo(t *testing.T) {
 	for _, e := range now.Events {
 		events = append(events, e.Did)
 	}
-	if !slices.Equal(now.Jobs, asks.AllJobs) || !slices.Equal(events, []string{"Somebody commented"}) {
+	if !slices.Equal(now.Jobs, []asks.Job{asks.JobCodeHost, asks.JobCodeFiles}) || !slices.Equal(events, []string{"Somebody commented"}) {
 		t.Errorf("it answers for %q and wakes agents when %q", now.Jobs, events)
 	}
 	if quiet := version(strings.Replace(moduletest.Forge, "    files: true\n", "", 1)); !slices.Equal(quiet.Jobs, []asks.Job{asks.JobCodeHost}) {
 		t.Errorf("without files it answers for %q", quiet.Jobs)
+	}
+	if chat := version(moduletest.Lounge); !slices.Equal(chat.Jobs, []asks.Job{asks.JobChat, asks.JobChatThread}) {
+		t.Errorf("a chat answers for %q", chat.Jobs)
+	}
+	if deaf := version(strings.Replace(moduletest.Lounge, "    thread: {by: program}\n", "", 1)); !slices.Equal(deaf.Jobs, []asks.Job{asks.JobChat}) {
+		t.Errorf("a chat that reads no thread answers for %q", deaf.Jobs)
 	}
 	before := now
 	before.Jobs = nil
@@ -200,11 +208,12 @@ func TestAnUpdateAsksOnlyForWhatIsNew(t *testing.T) {
 		more, words []string
 	}{
 		"nothing":            {[]string{"version: 1.4.0", "version: 1.5.0"}, nil, nil},
-		"a host":             {[]string{"files-eu", "files-de"}, []string{"files-de.example.com"}, nil},
+		"a host":             {[]string{"files-eu", "files-de"}, []string{"files-de.example.com", "git.files-de.example.com"}, nil},
 		"a secret":           {[]string{"api_key", "admin_key"}, []string{"admin_key"}, nil},
 		"a secret's label":   {[]string{"label: API key", "label: Admin key"}, nil, nil},
 		"a variable":         {[]string{"TRACKER_TOKEN:", "TRACKER_KEY:"}, []string{"TRACKER_KEY"}, nil},
 		"a server":           {[]string{"    regional: {url", "    local: {url"}, []string{"local"}, nil},
+		"git's sign-in":      {[]string{"host: \"git.{company.region.files}", "host: \"git.{company.region.mcp}"}, []string{"git.mcp-eu.example.com"}, nil},
 		"a tool that writes": {[]string{"    writes: false\n", ""}, []string{"find_issues"}, nil},
 		"a wider event":      {[]string{"action: [opened, edited]", "action: [opened, edited, moved]"}, []string{"An issue was opened or changed"}, nil},
 		"somebody it wakes":  {[]string{"      for: build.started_by.id\n", "      for: [build.started_by.id, build.owner.id]\n"}, []string{"A build you started failed"}, nil},
@@ -228,7 +237,7 @@ func TestAnUpdateAsksOnlyForWhatIsNew(t *testing.T) {
 		for _, s := range got.Secrets {
 			more = append(more, s.Name)
 		}
-		more = append(append(more, got.Box...), got.Servers...)
+		more = slices.Concat(more, got.Box, got.Git, got.Servers)
 		for _, x := range got.Tools {
 			more = append(more, x.Name)
 		}
@@ -296,13 +305,93 @@ func TestAModuleThatEndsTokensIsAgreedToForIt(t *testing.T) {
 	}
 }
 
+// WHAT SOMEBODY IS SENT TO THE VENDOR FOR IS AGREED TO, since what they approve there an
+// agent works with: another trip is asked about anew, and another word for one isn't.
+func TestAModuleIsAgreedToForItsTrips(t *testing.T) {
+	t.Parallel()
+	read := func(edits ...string) asks.Asks {
+		t.Helper()
+		d, err := module.Parse([]byte(strings.NewReplacer(edits...).Replace(moduletest.Visits())))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return asks.Of(d)
+	}
+	create, approve := asks.Trip{Name: "create", Label: "Create the robot at Acme"}, asks.Trip{Name: "approve", Label: "Approve the robot at Acme"}
+	now := read()
+	if !slices.Equal(now.Trips, []asks.Trip{create, approve}) {
+		t.Errorf("asks for %+v", now.Trips)
+	}
+	if got := now.Beyond(read("      approve: {by: program, label: Approve the robot at Acme}\n", "")); !slices.Equal(got.Trips, []asks.Trip{approve}) || got.None() {
+		t.Errorf("one trip more asks for %+v", got)
+	}
+	if got := now.Beyond(read("Approve the robot at Acme", "Approve it")); !got.None() {
+		t.Errorf("another word for a trip asks for %+v", got)
+	}
+}
+
+// WHAT A PERSON IS GIVEN TO RUN IS AGREED TO, since it runs with all the rights they have at
+// the vendor.
+func TestAModuleIsAgreedToForWhatAPersonRuns(t *testing.T) {
+	t.Parallel()
+	d, err := module.Parse([]byte(moduletest.Cloud))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := asks.Of(d)
+	if want := []asks.Run{{Name: "anchor", Label: "Setup script"}}; !slices.Equal(now.Runs, want) {
+		t.Errorf("asks for %+v, want %+v", now.Runs, want)
+	}
+	before := now
+	before.Runs = nil
+	if got := now.Beyond(before); !slices.Equal(got.Runs, now.Runs) || got.None() {
+		t.Errorf("an update that begins to asks for %+v", got)
+	}
+	if got := now.Beyond(now); !got.None() {
+		t.Errorf("an update without one more asks for %+v", got)
+	}
+}
+
+// A MODULE WHOSE AGENTS MAY ASK TO SPEND IS AGREED TO FOR IT, once: by the first version with
+// a tool that does. Whoever sets the caps reads what account is meant.
+func TestAModuleThatSpendsIsAgreedToForIt(t *testing.T) {
+	t.Parallel()
+	of := func(file string) asks.Asks {
+		t.Helper()
+		d, err := module.Parse([]byte(file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return asks.Of(d)
+	}
+	before, now := of(moduletest.Desk), of(moduletest.Budgets())
+	want := &asks.Spend{Label: "Ad account", Example: "act_1234567890", Note: "Acme Desk may spend more than a daily budget on a single day.",
+		Hint: vendortext.Of(vendortext.W("The number after "), vendortext.UI("act_"), vendortext.W(" in the address of the desk's ads."))}
+	if before.Spend != nil || !reflect.DeepEqual(now.Spend, want) {
+		t.Errorf("it asks for %+v, and the one that spends for %+v", before.Spend, now.Spend)
+	}
+	if more := now.Beyond(before); !reflect.DeepEqual(more.Spend, want) {
+		t.Errorf("an update that begins to spend asks for %+v", more)
+	}
+	if (asks.Asks{Spend: want}).None() {
+		t.Error("asking to spend is asking for nothing")
+	}
+	other := now
+	other.Spend = &asks.Spend{Label: "Billing account"}
+	for name, more := range map[string]asks.Asks{"no longer spends": before.Beyond(now), "says it otherwise": other.Beyond(now)} {
+		if !more.None() {
+			t.Errorf("an update that %s asks for %+v", name, more)
+		}
+	}
+}
+
 // A TOOL IS AGREED TO FOR WHO HAS IT AND WHO IS ASKED, and one that asks nobody any more,
 // or that agents of a lower level have now, is asked about anew.
 func TestAToolIsAgreedToForWhoIsAsked(t *testing.T) {
 	t.Parallel()
 	const (
-		asked  = "    asks: {for: spend, to: refund it}\n"
-		chosen = "    by: program\n    asks: {for: spend}\n"
+		asked  = "    asks: {for: admin, to: refund it}\n"
+		chosen = "    by: program\n    asks: {for: admin}\n"
 	)
 	version := func(from, rest string, changed ...string) asks.Asks {
 		t.Helper()
@@ -355,5 +444,107 @@ func TestAToolIsAgreedToForWhoIsAsked(t *testing.T) {
 		if got := version("    from: "+from+"\n", asked, added...).Beyond(now); (len(got.Tools) == 1) != isNew {
 			t.Errorf("from %s, with a level before the others, an update asks for %+v", from, got.Tools)
 		}
+	}
+}
+
+// suite is what the made-up module with products asks for, with each pair of edits made to
+// its files.
+func suite(t *testing.T, edits ...string) asks.Asks {
+	t.Helper()
+	bundle := moduletest.Suite()
+	for i := 0; i < len(edits); i += 2 {
+		if !strings.Contains(bundle, edits[i]) {
+			t.Fatalf("the files have no %q", edits[i])
+		}
+		bundle = strings.ReplaceAll(bundle, edits[i], edits[i+1])
+	}
+	d, err := module.ParseAll(moduletest.Unbundled(bundle))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return asks.Of(d)
+}
+
+// WHAT EACH PRODUCT ASKS FOR IS TOLD APART FROM ITS MODULE'S, and a person agrees to it by the
+// product: two may each have a tool called the same, and one is new where the other is not.
+func TestAProductIsAgreedToByItself(t *testing.T) {
+	t.Parallel()
+	got := suite(t)
+	if !got.Program || !slices.Equal(got.Hosts, []string{"api.suite.example.com"}) || len(got.Tools) > 0 || len(got.Products) != 2 {
+		t.Fatalf("the module itself asks for %+v", got)
+	}
+	mail, ads := got.Products[0], got.Products[1]
+	if mail.Name != "suite_mail" || mail.Title != "Acme Mail" || mail.Summary == "" || mail.Category != module.CategorySupport || mail.Asks.Program ||
+		!mail.Asks.Accounts ||
+		!slices.Equal(mail.Asks.Hosts, []string{"mail-eu.suite.example.com", "mail-us.suite.example.com"}) {
+		t.Errorf("the first product asks for %+v", mail)
+	}
+	if want := []asks.Secret{{Name: "token", Label: "Token", Agents: true}}; ads.Name != "suite_ads" || ads.Asks.Accounts ||
+		!slices.Equal(ads.Asks.Secrets, want) || len(ads.Asks.Tools) != 1 || ads.Asks.Tools[0].Name != "spent" {
+		t.Errorf("the second product asks for %+v", ads)
+	}
+	if again := got.Beyond(suite(t)); !again.None() || len(again.Products) > 0 {
+		t.Errorf("the same version asks for %+v beyond itself", again)
+	}
+
+	const tool = "What the ads cost in a month."
+	moved := suite(t, "ads.suite.example.com", "adverts.suite.example.com").Beyond(got)
+	if len(moved.Hosts) > 0 || len(moved.Products) != 1 || moved.Products[0].Name != "suite_ads" ||
+		!slices.Equal(moved.Products[0].Asks.Hosts, []string{"adverts.suite.example.com"}) || len(moved.Products[0].Asks.Tools) > 0 {
+		t.Errorf("with another host for one product it asks for %+v more", moved)
+	}
+	alone := got
+	alone.Products = got.Products[:1]
+	if new := got.Beyond(alone); new.Program || len(new.Products) != 1 || !reflect.DeepEqual(new.Products[0], ads) {
+		t.Errorf("with a product more it asks for %+v more", new)
+	}
+	reworded := suite(t, tool, "The month's bill.")
+	if beyond := reworded.Beyond(got); !beyond.None() {
+		t.Errorf("another wording is something new: %+v", beyond)
+	}
+	want := []asks.Rewording{{Of: "Acme Ads: spent", Was: []string{tool}, Now: []string{"The month's bill."}}}
+	if got := reworded.Reworded(got); !reflect.DeepEqual(got, want) {
+		t.Errorf("reworded are %+v, want %+v", got, want)
+	}
+}
+
+// WHAT AN AGENT CAN BE GIVEN THERE IS AGREED TO, and one more of it with an update is
+// asked about, by its name and not by its words.
+func TestThePermissionsAnAgentCanBeGivenAreAgreedTo(t *testing.T) {
+	t.Parallel()
+	version := func(changed ...string) asks.Asks {
+		t.Helper()
+		d, err := module.Parse([]byte(strings.NewReplacer(changed...).Replace(moduletest.Hub)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return asks.Of(d)
+	}
+	now := version()
+	if want := []asks.Permission{{Name: "contents", Label: "Contents"}, {Name: "issues", Label: "Issues"}, {Name: "workflows", Label: "Workflows"}}; !slices.Equal(now.Permissions, want) {
+		t.Errorf("it asks for %+v, want %+v", now.Permissions, want)
+	}
+	const issues = "      issues: {label: Issues}\n"
+	if got := now.Beyond(version(issues, "")); len(got.Permissions) != 1 || got.Permissions[0].Name != "issues" || got.None() {
+		t.Errorf("an update with one more asks for %+v", got)
+	}
+	if got := version(issues, "      issues: {label: Tickets}\n").Beyond(now); !got.None() {
+		t.Errorf("an update with another word for one asks for %+v", got)
+	}
+}
+
+// A HOST WHOSE NAME A PROGRAM CHOOSES A PART OF is shown with each word it may choose, and
+// with the part's name where a pattern says what may stand there.
+func TestAHostAProgramCompletesIsShownInFull(t *testing.T) {
+	t.Parallel()
+	d, err := module.Parse([]byte(moduletest.Cloud))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"signin.eu-1.cloud.example", "signin.us-1.cloud.example", "api.eu-1.cloud.example", "api.us-1.cloud.example",
+		"tokens.cloud.example", "tools.eu-1.cloud.example",
+		"compute.<region>.cloud.example", "compute.<region>.cloud.example.us", "queues.<region>.cloud.example", "queues.<region>.cloud.example.us"}
+	if got := asks.Of(d).Hosts; !slices.Equal(got, want) {
+		t.Errorf("the hosts are\n%q, want\n%q", got, want)
 	}
 }

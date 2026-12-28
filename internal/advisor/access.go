@@ -31,7 +31,7 @@ const AccessHealth AccessKey = "grant-health"
 
 // GitHubAccessKey is the grant of permission at level on the seat's own GitHub
 // App: `grant-github-<permission>-<level>`, the key's underscores as hyphens.
-func GitHubAccessKey(permission string, level config.GitHubAccess) AccessKey {
+func GitHubAccessKey(permission string, level config.PermissionLevel) AccessKey {
 	return AccessKey(AccessPrefix + "github-" + strings.ReplaceAll(permission, "_", "-") +
 		"-" + string(level))
 }
@@ -72,7 +72,7 @@ var accessGrants = func() []accessGrant {
 // gitHubGrant is the grant of permission p at level on the seat's own GitHub
 // App, which it must already have: that field and whatever the level needs
 // ([github.Needs]), merged into the seat's entity as the person's preview reads it.
-func gitHubGrant(p github.Permission, level config.GitHubAccess) accessGrant {
+func gitHubGrant(p github.Permission, level config.PermissionLevel) accessGrant {
 	does := "hold GitHub's " + p.Name + " permission at " + level.Label()
 	fields := map[string]any{p.Key: string(level)}
 	for _, need := range github.Needs(p.Key, level) {
@@ -83,7 +83,7 @@ func gitHubGrant(p github.Permission, level config.GitHubAccess) accessGrant {
 	return accessGrant{
 		key: GitHubAccessKey(p.Key, level), does: does, lane: seataccess.LaneGitHub,
 		held: func(s *org.Role) bool {
-			return s.GitHub != nil && config.GitHubAccess(s.GitHub.Permissions[p.Key]).Rank() >= level.Rank()
+			return s.GitHub != nil && config.PermissionLevel(s.GitHub.Permissions[p.Key]).Rank() >= level.Rank()
 		},
 		takes: func(s *org.Role) bool { return s.GitHub != nil && s.GitHub.Enabled },
 		merge: func() map[string]any {

@@ -54,9 +54,10 @@ func (e *Engine) identityMoved(moved iamdomain.Moved) {
 // ([iamdomain.Moved.Everyone]), closing every socket for its handshake to
 // decide, and rebuilds the party registry now rather than at its next re-read;
 // the artifacts estate's and the datastore's listeners are told everything
-// moved ([artifactsdomain.MoveReset], [artifactdata.Moved.Reset]); and so is
-// what a forward walk derived from the rows, which cannot see a row it already
-// passed being replaced ([Engine.estateReplaced]).
+// moved ([artifactsdomain.MoveReset], [artifactdata.Moved.Reset]); whoever waits
+// for the word about an email looks again ([emaildomain.Moves.Tell]); and what a
+// forward walk derived from the rows is made again, since it cannot see a row it
+// already passed being replaced ([Engine.estateReplaced]).
 func (s *stateLog) estateReplaced() {
 	if s.identityMoved != nil {
 		s.identityMoved(iamdomain.Moved{Seats: true, Everyone: true})
@@ -67,6 +68,7 @@ func (s *stateLog) estateReplaced() {
 	if s.artifactDataMoved != nil {
 		s.artifactDataMoved([]artifactdata.Moved{artifactdata.ResetMove()})
 	}
+	s.emailMoves.Tell()
 	if s.replaced != nil {
 		s.replaced()
 	}

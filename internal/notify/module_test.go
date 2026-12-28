@@ -12,6 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -28,10 +31,12 @@ import (
 // lead's; Lee is who gets what nobody owns.
 type moduleRig struct {
 	*harness
+	name    string // of the connection
 	coord   *coordmemory.Fleet
 	setting error // what reading a setting fails with
 	follows error // what reading who follows fails with
 	counter error // what counting fails with
+	claims  error // what claiming fails with
 	sent    int
 }
 
@@ -58,6 +63,15 @@ func (m *moduleRig) Allow(ctx context.Context, bucket string, limit int, window 
 	return m.coord.Allow(ctx, bucket, limit, window, now)
 }
 
+func (m *moduleRig) Claim(ctx context.Context, key string, ttl time.Duration) (bool, error) {
+	if m.claims != nil {
+		return false, m.claims
+	}
+	return m.coord.Claim(ctx, key, ttl)
+}
+
+func (m *moduleRig) Release(ctx context.Context, key string) error { return m.coord.Release(ctx, key) }
+
 // The passages of the file given as pairs are replaced.
 func newModuleRig(t *testing.T, replace ...string) *moduleRig {
 	t.Helper()
@@ -77,15 +91,21 @@ func newModuleRigIn(t *testing.T, o *org.Organization, replace ...string) *modul
 		}
 		raw = []byte(strings.Replace(string(raw), replace[i], replace[i+1], 1))
 	}
-	d, err := module.Parse(raw)
+	return moduleRigOf(t, o, "tracker", raw)
+}
+
+// moduleRigOf is the rig whose connection has this name and module.
+func moduleRigOf(t *testing.T, o *org.Organization, name string, file []byte) *moduleRig {
+	t.Helper()
+	d, err := module.Parse(file)
 	if err != nil {
 		t.Fatal(err)
 	}
-	o.PeopleApps = map[string]org.PeopleApp{"tracker": {Title: d.Title, IgnoreCase: d.People.IgnoreCase}}
+	o.PeopleApps = map[string]org.PeopleApp{name: {Title: d.Title, IgnoreCase: d.People.IgnoreCase}}
 	o.Normalize()
-	m := &moduleRig{coord: coordmemory.NewFleet()}
+	m := &moduleRig{name: name, coord: coordmemory.NewFleet()}
 	parser, prompt, err := notify.NewModule(notify.ModuleOptions{
-		Connection: "tracker", Definition: d, Follows: m, Counter: m, Org: o,
+		Connection: name, Definition: d, Follows: m, Counter: m, Claims: m, Org: o,
 		Setting: func(_ context.Context, place string) (string, bool, error) {
 			return "engineering-lead", place == "company.triage", m.setting
 		},
@@ -99,17 +119,40 @@ func newModuleRigIn(t *testing.T, o *org.Organization, replace ...string) *modul
 	})
 	m.reg = notify.NewRegistry(o, nil)
 	m.reg.ReconcileHumanContacts(o, env(nil), notify.Standing{})
-	m.reg.SetAccounts(trackerAccounts)
+	m.reg.SetAccounts(notify.Accounts{name: moduleAccounts})
 	return m
 }
 
-var trackerAccounts = notify.Accounts{"tracker": {
+var moduleAccounts = map[string]notify.Account{
 	"backend-engineer": {IDs: []string{"u-ana", "ana"}, Name: "ana"},
 	"engineering-lead": {IDs: []string{"u-lee", "lee"}, Name: "lee"},
-}}
+	"new-seat":         {IDs: []string{"u-cy", "cy"}, Name: "cy"},
+}
+
+// newAppsRig is the rig where each agent is an app with an address of its own, beside the
+// company's, but for a third agent, Cy.
+func newAppsRig(t *testing.T) *moduleRig {
+	t.Helper()
+	o := company()
+	o.Roles = append(o.Roles, &org.Role{Name: "New Seat"})
+	return newModuleRigIn(t, o,
+		"webhook:\n  steps:\n    - Under **Webhooks**, add the address with this secret.\n",
+		"webhook:\n  address: [agent, company]\n  steps: {agent: [Add its address.], company: [Add the address.]}\n",
+		"    secret: \"{company.signing_secret}\"\n", "    secret: {agent: \"{agent.hook}\", company: \"{company.signing_secret}\"}\n",
+		"    token: {kind: secret, label: Personal token}\n",
+		"    token: {kind: secret, label: Personal token}\n    hook: {kind: secret, label: Signing secret}\n")
+}
 
 // send hands the service one delivery and answers whom it woke.
 func (m *moduleRig) send(t *testing.T, body string) (map[string]*types.ExternalNotification, queue.Result) {
+	t.Helper()
+	m.sent++
+	return m.sendTo(t, "", fmt.Sprint(m.sent), body)
+}
+
+// sendTo is send for the copy of an event, by its id, that came to agent's own address, or to
+// the company's.
+func (m *moduleRig) sendTo(t *testing.T, agent, event, body string) (map[string]*types.ExternalNotification, queue.Result) {
 	t.Helper()
 	before := map[string]int{}
 	m.mu.Lock()
@@ -117,11 +160,10 @@ func (m *moduleRig) send(t *testing.T, body string) (map[string]*types.ExternalN
 		before[topic] = len(seen)
 	}
 	m.mu.Unlock()
-	m.sent++
 	ev := events.New(types.RawWebhook{
-		BodyRaw: []byte(body), Headers: map[string]string{"X-Tracker-Delivery": fmt.Sprint(m.sent)},
+		Handle: agent, BodyRaw: []byte(body), Headers: map[string]string{"X-Tracker-Delivery": event},
 	}, events.NewTrace())
-	ev.Source, ev.Timestamp = "tracker", t0
+	ev.Source, ev.Timestamp = m.name, t0
 	result := m.svc.Handle(t.Context(), ev)
 
 	woke := map[string]*types.ExternalNotification{}
@@ -137,6 +179,16 @@ func (m *moduleRig) send(t *testing.T, body string) (map[string]*types.ExternalN
 		}
 	}
 	return woke, result
+}
+
+// wakeIDs are the ids of the wakes the agent got, in order.
+func (m *moduleRig) wakeIDs(handle string) (out []uuid.UUID) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, ev := range m.seen[inbox(handle)] {
+		out = append(out, ev.ID)
+	}
+	return out
 }
 
 // lastSkip is the reason the last skip was recorded with, "" for none.
@@ -380,8 +432,105 @@ func TestAnEventByNobodyCannotWakeForEver(t *testing.T) {
 	wantWoken(t, "an event that says who acted", woke, "engineering-lead")
 }
 
-// TestWhatAStoreThatIsAwayCosts: a cap that cannot count lets through, who is
-// in a conversation is nobody while whom it names is still woken, and a
+// AN EVENT WAKES EACH AGENT IT NAMES ONCE, whichever of the addresses it is sent to it comes
+// to first: an agent's own wakes that agent, and the company's everybody, so that one with no
+// address of its own, or none that hears of this, is woken too.
+func TestAnEventAtEveryAddressWakesEachAgentOnce(t *testing.T) {
+	m := newAppsRig(t)
+	const ana, lee = "backend-engineer", "engineering-lead"
+	body := comment(7, "u-x", "@ana, @lee and @cy, look")
+	for i, order := range [][]string{{ana, lee, ""}, {ana, "", lee}, {lee, ana, ""}, {lee, "", ana}, {"", ana, lee}, {"", lee, ana}} {
+		var got []string
+		for _, at := range order {
+			woke, _ := m.sendTo(t, at, fmt.Sprint("event-", i), body)
+			got = append(got, woken(woke)...)
+		}
+		if slices.Sort(got); !slices.Equal(got, []string{ana, lee, "new-seat"}) {
+			t.Errorf("sent to %q one after another it wakes %q, want each once", order, got)
+		}
+	}
+	woke, _ := m.sendTo(t, "", "alone", body)
+	wantWoken(t, "an event at the company's address alone", woke, lee, ana, "new-seat")
+}
+
+// A COPY HANDLED AGAIN IS NOT ANOTHER'S: the wake of the first try may not have been
+// published, and nobody else would bring it.
+func TestACopyHandledAgainStillWakes(t *testing.T) {
+	m := newAppsRig(t)
+	// First, then again at once, once the wake's claim has ended, and once both have.
+	for _, later := range []time.Duration{0, 0, coord.ClaimTTL + time.Minute, coord.MaxClaimTTL} {
+		m.coord.JumpStoreClock(later)
+		woke, _ := m.sendTo(t, "backend-engineer", "event", comment(7, "u-x", "@ana look"))
+		wantWoken(t, fmt.Sprintf("the agent's own copy, %s later", later), woke, "backend-engineer")
+	}
+	if ids := m.wakeIDs("backend-engineer"); len(slices.Compact(ids)) != 1 {
+		t.Errorf("handled again it is another wake: %v", ids)
+	}
+}
+
+// AN EVENT COUNTS ONCE FOR AN AGENT toward the cap, however many addresses it is sent to.
+func TestTheCopiesOfAnEventCountOnce(t *testing.T) {
+	m := newAppsRig(t)
+	for i := range notify.ModuleWakesPerSubject {
+		id := fmt.Sprint("event-", i)
+		woke, _ := m.sendTo(t, "engineering-lead", id, audit("same"))
+		wantWoken(t, id+" at the agent's own address", woke, "engineering-lead")
+		woke, _ = m.sendTo(t, "", id, audit("same"))
+		wantWoken(t, id+" at the company's", woke)
+	}
+	woke, _ := m.sendTo(t, "engineering-lead", "one-more", audit("same"))
+	wantWoken(t, "one more about the same", woke)
+	if got := m.lastSkip(t); got != notify.ReasonNobodyActed {
+		t.Errorf("it is recorded as %q", got)
+	}
+}
+
+// ONE EVENT IS ONE WAKE OF AN AGENT BY ITS ID TOO, which is what the agent's inbox and the
+// completion ledger know a second by. Nothing else is that wake.
+func TestAWakeIsNamedByTheEventAndTheAgent(t *testing.T) {
+	d, err := module.Parse([]byte(moduletest.Apps()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const ana, lee = "backend-engineer", "engineering-lead"
+	agents := map[string]notify.Account{ana: {IDs: []string{"u-ana"}, Name: "ana"}, lee: {IDs: []string{"u-lee"}, Name: "lee"}}
+	reg := registry(t)
+	reg.SetAccounts(notify.Accounts{"robots": agents, "robots_eu": agents})
+	wake := func(connection, at, event, handle string) uuid.UUID {
+		t.Helper()
+		m := &moduleRig{coord: coordmemory.NewFleet()} // One of its own, where no other copy was.
+		parser, _, err := notify.NewModule(notify.ModuleOptions{Connection: connection, Definition: d, Follows: m, Counter: m, Claims: m,
+			Org: &org.Organization{Name: "acme"}, Setting: func(context.Context, string) (string, bool, error) { return "", false, nil }})
+		if err != nil {
+			t.Fatal(err)
+		}
+		routed, err := parser.Parse(t.Context(), types.RawWebhook{Handle: at, Headers: map[string]string{"X-Robots-Delivery": event},
+			BodyRaw: []byte(`{"type": "comment", "text": "@ana and @lee, look", "by": "u-x", "on": "7"}`)}, reg)
+		i := slices.IndexFunc(routed, func(r notify.Routed) bool { return r.To.Handle == handle })
+		if err != nil || i < 0 {
+			t.Fatalf("the event does not wake %s: %+v, %v", handle, routed, err)
+		}
+		return routed[i].WakeID
+	}
+	id := wake("robots", ana, "e-1", ana)
+	if company := wake("robots", "", "e-1", ana); id == uuid.Nil || company != id {
+		t.Errorf("at the agent's own address it is %s, and at the company's %s", id, company)
+	}
+	for what, other := range map[string]uuid.UUID{
+		"another agent's": wake("robots", "", "e-1", lee), "another event's": wake("robots", "", "e-2", ana),
+		"another connection's": wake("robots_eu", "", "e-1", ana),
+	} {
+		if other == uuid.Nil || other == id {
+			t.Errorf("%s wake is %s, as its own is", what, other)
+		}
+	}
+	if got := wake("robots", "", "", ana); got != uuid.Nil {
+		t.Errorf("an event without an id is the wake %s, and so is every other", got)
+	}
+}
+
+// TestWhatAStoreThatIsAwayCosts: a cap that cannot count lets through, so does a claim nobody
+// can take, who is in a conversation is nobody while whom it names is still woken, and a
 // setting that cannot be read hands the delivery to a peer.
 func TestWhatAStoreThatIsAwayCosts(t *testing.T) {
 	away := errors.New("away")
@@ -390,6 +539,16 @@ func TestWhatAStoreThatIsAwayCosts(t *testing.T) {
 	m.counter = away
 	woke, _ := m.send(t, audit("a"))
 	wantWoken(t, "an event nobody can count", woke, "engineering-lead")
+
+	m = newAppsRig(t)
+	m.claims = away
+	for _, at := range []string{"backend-engineer", ""} {
+		woke, _ = m.sendTo(t, at, "event", comment(7, "u-x", "@ana look"))
+		wantWoken(t, "a copy nobody can tell from another", woke, "backend-engineer")
+	}
+	if ids := m.wakeIDs("backend-engineer"); len(slices.Compact(ids)) != 1 {
+		t.Errorf("the copies nobody could tell apart are the wakes %v, want one", ids)
+	}
 
 	m = newModuleRig(t)
 	m.send(t, comment(7, "u-lee", "hello"))
@@ -495,7 +654,7 @@ func TestAnEventForTheEngineAloneWakesNobody(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := &moduleRig{coord: coordmemory.NewFleet()}
-	parser, _, err := notify.NewModule(notify.ModuleOptions{Connection: "forge", Definition: d, Follows: m, Counter: m,
+	parser, _, err := notify.NewModule(notify.ModuleOptions{Connection: "forge", Definition: d, Follows: m, Counter: m, Claims: m,
 		Org: &org.Organization{Name: "acme"}, Setting: func(context.Context, string) (string, bool, error) { return "", false, nil }})
 	if err != nil {
 		t.Fatal(err)
@@ -509,5 +668,79 @@ func TestAnEventForTheEngineAloneWakesNobody(t *testing.T) {
 		BodyRaw: []byte(`{"id": "2", "type": "comment", "text": "@ana look", "writer": "u-x", ` + change + `}`)}, registry(t))
 	if deferred, ok := errors.AsType[*notify.Deferral](err); !ok || deferred.Reason != notify.DeferUnreadAccounts {
 		t.Errorf("a comment before the accounts are read answers %v", err)
+	}
+}
+
+// A MESSAGE IN THE COMPANY'S CHAT IS ONE OF ANY CHAT'S: it is found again where that reads
+// it, for the indicator, for the thread before it and for the run that is at work there,
+// which is handed it as its writer's words.
+//
+// Mutations: state it as something that happened; leave the connection out of what it came
+// by; answer a direct message under the thread of another.
+func TestAChatMessageOfAModuleIsOneOfAnyChats(t *testing.T) {
+	m := moduleRigOf(t, company(), "team_talk", []byte(moduletest.Lounge))
+	said := func(id, more string) string {
+		return fmt.Sprintf(`{"id":%q,"from":"u-x","text":"Look at this.","named":["u-ana"],"message":"2.5",%s}`, id, more)
+	}
+	for _, c := range []struct {
+		name, body          string
+		place               notify.Conversation
+		under               string // the thread that has something to read back
+		conversation, batch string
+		kind                string
+	}{
+		{"a reply", said("e-1", `"type":"message","channel":"C-1","thread":"2.0"`),
+			notify.Conversation{Channel: "C-1", Thread: "2.0"}, "2.0", "C-1:2.0", "C-1:2.0", ""},
+		{"one that stands alone", said("e-2", `"type":"message","channel":"C-1"`),
+			notify.Conversation{Channel: "C-1", Thread: "2.5"}, "", "C-1:2.5", "C-1:2.5", ""},
+		{"a direct one", said("e-3", `"direct":true,"to":"u-ana","channel":"D-1"`),
+			notify.Conversation{Channel: "D-1", Thread: "2.5"}, "", "D-1", "D-1", "dm"},
+		{"a direct one's reply", said("e-4", `"direct":true,"to":"u-ana","channel":"D-1","thread":"2.0"`),
+			notify.Conversation{Channel: "D-1", Thread: "2.0"}, "2.0", "D-1", "D-1:2.0", "dm"},
+	} {
+		woke, _ := m.send(t, c.body)
+		wantWoken(t, c.name, woke, "backend-engineer")
+		n := woke["backend-engineer"]
+		if !n.Addressed || n.Comment == nil || n.Happened != nil {
+			t.Errorf("%s: it is addressed %v, declared %+v and happened as %+v; want its writer's words, which wait for an answer",
+				c.name, n.Addressed, n.Comment, n.Happened)
+		}
+		place, ok := notify.ConversationOf(n.Metadata, "team_talk")
+		if !ok || place != c.place {
+			t.Errorf("%s: an answer goes to %+v (%v), want %+v", c.name, place, ok, c.place)
+		}
+		under, ok := notify.ThreadOf(n.Metadata)
+		if want := (notify.Thread{Backend: "team_talk", Channel: c.place.Channel, Root: c.under}); ok != (c.under != "") || ok && under != want {
+			t.Errorf("%s: before it stands %+v (%v), want %+v", c.name, under, ok, want)
+		}
+		for key, want := range map[string]string{
+			notify.ConversationField: "team_talk:" + c.conversation, notify.PartitionField: "team_talk:" + c.batch,
+			notify.MessageIDField: "2.5", notify.ChannelKindField: c.kind, notify.ActorField: "u-x",
+			notify.BodySourceField: string(provenance.SourceChatThread),
+		} {
+			if got := n.Metadata[key]; got != want {
+				t.Errorf("%s: its %s is %q, want %q", c.name, key, got, want)
+			}
+		}
+	}
+
+	woke, _ := m.send(t, `{"id":"e-5","from":"u-x","direct":true,"to":"u-ana","channel":"D-1","message":"3.0"}`)
+	wantWoken(t, "one without words", woke, "backend-engineer")
+	if n := woke["backend-engineer"]; n.Comment != nil || n.Happened == nil || n.Happened.Did != "Somebody wrote to you" {
+		t.Errorf("one without words is declared %+v, and happened as %+v", n.Comment, n.Happened)
+	}
+	woke, _ = m.send(t, `{"id":"e-6","from":"u-x","type":"message","text":"and this","channel":"C-1","message":"2.9","thread":"2.0"}`)
+	wantWoken(t, "a later message of a thread that ana was named in", woke, "backend-engineer")
+	if n := woke["backend-engineer"]; n.Addressed || n.Metadata[notify.ConversationField] != "team_talk:C-1:2.0" {
+		t.Errorf("it is addressed %v in %q", n.Addressed, n.Metadata[notify.ConversationField])
+	}
+
+	edits := strings.Replace(moduletest.Lounge, "      text: text\n      chat: {channel: channel, message: message, thread: thread}\n",
+		"      text: text\n      whole: true\n      chat: {channel: channel, message: message, thread: thread}\n", 1)
+	m = moduleRigOf(t, company(), "team_talk", []byte(edits))
+	woke, _ = m.send(t, said("e-1", `"type":"message","channel":"C-1"`))
+	wantWoken(t, "a message whose whole text came again", woke, "backend-engineer")
+	if n := woke["backend-engineer"]; n.Comment != nil || n.Happened == nil {
+		t.Errorf("an edit is declared %+v, and happened as %+v", n.Comment, n.Happened)
 	}
 }

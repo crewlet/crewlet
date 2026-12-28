@@ -88,6 +88,7 @@ import { useAssistantDraft, useDraftState, writeVia } from "~/app/assistant/draf
 import { clearSpotlight, useSpotlight } from "~/app/assistant/spotlight.ts";
 import {
   fileFilled,
+  formSlot,
   fileSaved,
   heldFile,
   letGo,
@@ -106,6 +107,7 @@ import { AddIdentity } from "~/components/growth/SetupSteps.tsx";
 import { useNarrowerThan } from "~/lib/useNarrowerThan.ts";
 import { SERVICE_NAMES } from "~/lib/services.ts";
 import { useWaiting } from "~/lib/waiting.ts";
+import type { ConnectionTo } from "./integrations/address.ts";
 
 /** What the engine answers a submission with. */
 interface Submitted {
@@ -524,9 +526,10 @@ export function SetupForm({
   stepsOpen,
   onStepsOpen,
   rotate,
-  ofModule,
+  to,
   onClose,
   onDone,
+  onKeyMade = onDone,
 }: {
   /**
    * The surfaces this tool is made of. Usually one; Atlassian is three,
@@ -559,10 +562,10 @@ export function SetupForm({
    */
   rotate?: string;
   /**
-   * The installed module the connection being made is to, where its name is not
-   * the module's: until it is made, the engine is told which on every request.
+   * What the connection being made is to, where its name doesn't say it: until it
+   * is made, the engine is told on every request.
    */
-  ofModule?: string;
+  to?: ConnectionTo;
   onClose: () => void;
   /**
    * The write landed. A returned promise is the wait for the page's readings
@@ -570,6 +573,11 @@ export function SetupForm({
    * never redraws from a reading that predates the write.
    */
   onDone: () => void | Promise<void>;
+  /**
+   * A key a block needs was made as the form opened (`mint_first`), and nothing is
+   * saved yet: read the form again. `onDone` where a write ends nothing.
+   */
+  onKeyMade?: () => void | Promise<void>;
 }) {
   const waiting = useWaiting();
   const toast = useToast();
@@ -777,9 +785,9 @@ export function SetupForm({
     [sections, ownBy],
   );
   const refresh = useCallback(async () => {
-    await onDone();
-  }, [onDone]);
-  const mintFailed = useMintFirst(minting, refresh);
+    await onKeyMade();
+  }, [onKeyMade]);
+  const mintFailed = useMintFirst(minting, refresh, to);
   const grouped = useMemo(
     () =>
       sections
@@ -1004,7 +1012,7 @@ export function SetupForm({
   // A FILE THE PERSON'S BROWSER STEP DOWNLOADED (the desktop app's
   // `file.received`, `app/desktopSteps.ts`) goes on its field as a person
   // choosing it would; it stays held until this form's save lands.
-  // Only the company's own fields take one, never an agent's section.
+  // An agent's own field at a module takes only what was routed to that agent.
   // ITS TEXT IS READ FROM THE APP, which holds the file (`file.get` after a
   // reload), and the field is filled once it answers.
   const handed = useRef(new Map<string, { file: HandedFile; key: string; text: string }>());
@@ -1012,8 +1020,7 @@ export function SetupForm({
   const takeFiles = useRef<() => void>(() => {});
   takeFiles.current = () => {
     for (const { section, r } of onForm()) {
-      if (section.seat) continue;
-      const file = heldFile(section.tool.key, r.field);
+      const file = heldFile(section.tool.key, formSlot(r.field, section.seat));
       if (!file || handed.current.has(file.fileId) || taking.current.has(file.fileId)) continue;
       taking.current.add(file.fileId);
       void readFile(file).then((text) => {
@@ -1259,7 +1266,7 @@ export function SetupForm({
           "POST",
           `/setup/integrations/${pathSegment(section.tool.key)}/inputs`,
           {
-            query: { module: ofModule },
+            ...(to ? { query: to } : {}),
             body: { ...body, ...(section.seat ? { seat: section.seat } : {}) },
           },
         );
@@ -1303,8 +1310,8 @@ export function SetupForm({
       const connected = next === null && (connecting || finished);
       // WHAT THE BUTTON SAID. The title and the button already branch on
       // `connecting` — "a title reading Connect over a Save button is the
-      // wrong promise" — and the toast did not, so a dialog headed "GitLab
-      // settings", submitted with Save, confirmed with "GitLab connected".
+      // wrong promise" — and the toast did not, so a dialog headed "GitHub
+      // settings", submitted with Save, confirmed with "GitHub connected".
       toast.ok(
         rotated
           ? `${title} credentials rotated and republished`
@@ -1955,6 +1962,7 @@ export function SetupForm({
             field={r.field}
             view={shown}
             typed={typedIn(section, shown.drawn_from ?? [])}
+            to={to}
             onRefused={(field, said) => {
               const at = own.find((o) => o.field === field);
               if (at) setFieldErrors((was) => ({ ...was, [valueKey(section, at)]: said }));
@@ -2046,7 +2054,7 @@ export function SetupForm({
         "POST",
         `/setup/integrations/${pathSegment(section.tool.key)}/verify`,
         {
-          query: { module: ofModule },
+          ...(to ? { query: to } : {}),
           body: {
             field: r.field,
             value,

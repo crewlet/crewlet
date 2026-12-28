@@ -28,13 +28,12 @@ func TestACredentialHandedInIsNamedAndNeverShown(t *testing.T) {
 	}{
 		"slack's block":         {slack, integration.KindSlack, "SLACK_BOT"},
 		"github's block":        {github, integration.KindGitHub, "APP_KEY"},
-		"gitlab's tool server":  {server("gitlab", "GITLAB_TOKEN", "${GL}"), integration.KindGitLab, "GL"},
-		"a bearer header":       {server("gitlab", "Authorization", "Bearer ${GL}"), integration.KindGitLab, "GL"},
+		"a bearer header":       {server("jira", "Authorization", "Bearer ${JT}"), integration.KindAtlassian, "JT"},
 		"jira's own server":     {server("jira", "JIRA_API_TOKEN", "${JT}"), integration.KindAtlassian, "JT"},
 		"another app's block":   {slack, integration.KindGitHub, ""},
-		"a literal":             {server("gitlab", "GITLAB_TOKEN", "written-in-place"), integration.KindGitLab, ""},
-		"an agent naming none":  {&config.Role{}, integration.KindGitLab, ""},
-		"a key nothing here is": {server("gitlab", "GITLAB_URL", "${URL}"), integration.KindGitLab, ""},
+		"a literal":             {server("jira", "JIRA_API_TOKEN", "written-in-place"), integration.KindAtlassian, ""},
+		"an agent naming none":  {&config.Role{}, integration.KindAtlassian, ""},
+		"a key nothing here is": {server("jira", "JIRA_URL", "${URL}"), integration.KindAtlassian, ""},
 	} {
 		if got := seataccess.HandedInName(tc.role, tc.kind); got != tc.want {
 			t.Errorf("%s: %q, want %q", name, got, tc.want)

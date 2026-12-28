@@ -2,6 +2,7 @@ package config_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -49,7 +50,7 @@ func emailProblems(t *testing.T, doc string) []config.Problem {
 	company := parsed(t, doc)
 	problems := config.Problems(company.Validate())
 	at := slices.IndexFunc(problems, func(p config.Problem) bool { return strings.Contains(p.Message, notYet) })
-	if !company.Email.Enabled || config.EmailRuns {
+	if !company.Email.Enabled || config.EmailRuns() {
 		if at >= 0 {
 			t.Errorf("a document that has email off is refused for having it on: %+v", problems[at])
 		}
@@ -161,6 +162,32 @@ func TestAnEmailSettingWrittenRightIsAdmitted(t *testing.T) {
 	}
 }
 
+// A FOOTER IS WORDS THAT ANYBODY MAY READ AS THEY STAND, since every stranger an agent writes
+// to gets them: at most 1,000 characters, however many bytes they take, no credential, which
+// the refusal does not repeat, and no variable, which nothing looks up.
+//
+// Mutation: drop any one arm of config's validateFooter, or count bytes.
+func TestAFooterIsWordsAnybodyMayRead(t *testing.T) {
+	t.Parallel()
+	refused := func(text string) []config.Problem {
+		return emailProblems(t, "name: Acme\nemail:\n  footer: \""+text+"\"\n")
+	}
+	for _, text := range []string{strings.Repeat("ß", config.MaxFooter), `Example Ltd.\n1 Main Street, $5 a visit`} {
+		if problems := refused(text); len(problems) > 0 {
+			t.Errorf("the footer %.40q is refused: %+v", text, problems)
+		}
+	}
+	oneProblem(t, refused(strings.Repeat("ß", config.MaxFooter+1)), "email.footer", "out_of_range",
+		fmt.Sprintf("runs to %d characters; shorten it to at most %d", config.MaxFooter+1, config.MaxFooter))
+	oneProblem(t, refused("Example Ltd., ${COMPANY_ADDRESS}"), "email.footer", "shape", "${COMPANY_ADDRESS} is not looked up here")
+	secret := "ghp_" + strings.Repeat("a1B2", 9)
+	problems := refused("Example Ltd., our key is " + secret)
+	oneProblem(t, problems, "email.footer", "conflict", "looks like a credential")
+	if strings.Contains(fmt.Sprint(problems), secret) {
+		t.Error("the refusal repeats the credential")
+	}
+}
+
 // EMAIL CAN'T BE ON WITHOUT WHAT IT RUNS WITH, each missing part named at its own field,
 // all in one answer.
 //
@@ -193,9 +220,9 @@ func TestEmailOnAsksForEverythingItRunsWith(t *testing.T) {
 
 // THIS VERSION REFUSES EMAIL ITSELF, AND NOTHING ELSE OF A COMPANY THAT HAS ALL OF IT,
 // after whatever else is wrong anywhere in the company, and says so wherever somebody
-// reads about the switch: the refusal's words for a person, the setting's own, the docs
-// and the package's doc. A revision that holds it all the same (a peer of another version
-// wrote it) runs without email.
+// reads about the switch: the refusal's words for a person, the setting's own, the docs,
+// an example answer among them, and the package's doc. A revision that holds it all the
+// same (a peer of another version wrote it) runs without email.
 //
 // Mutation: turn config's emailRuns on, and what still says that email can't run is
 // named here; or judge email before another part of the company.
@@ -207,8 +234,8 @@ func TestThisVersionRefusesToTurnEmailOn(t *testing.T) {
 	oneProblem(t, emailProblems(t, emailCompany+"assistant: {model: ghost}\n"), "assistant.model", "unknown_value",
 		`"ghost" is not a configured provider`)
 	company := parsed(t, emailCompany)
-	if company.EmailOn() != config.EmailRuns {
-		t.Errorf("email is on: %t, want %t", company.EmailOn(), config.EmailRuns)
+	if company.EmailOn() != config.EmailRuns() {
+		t.Errorf("email is on: %t, want %t", company.EmailOn(), config.EmailRuns())
 	}
 	if err := company.ValidateRunnable(); err != nil {
 		t.Errorf("a stored revision with email on is not applied, which stops every seat: %v", err)
@@ -222,7 +249,8 @@ func TestThisVersionRefusesToTurnEmailOn(t *testing.T) {
 		"the refusal's words for a person": said, "the setting's description": field.Tag.Get("desc"),
 	}
 	for _, page := range []string{
-		"docs/concepts/email.md", "docs/getting-started/configuration.md", "docs/index.md", "internal/email/email.go",
+		"docs/concepts/email.md", "docs/getting-started/configuration.md", "docs/reference/api-endpoints.md", "docs/index.md",
+		"internal/email/email.go",
 	} {
 		raw, err := os.ReadFile(filepath.Join(sourcetree.Root(t), filepath.FromSlash(page)))
 		if err != nil {
@@ -231,9 +259,11 @@ func TestThisVersionRefusesToTurnEmailOn(t *testing.T) {
 		// One line, since a sentence wraps where its page does, in Go behind slashes.
 		texts[page] = strings.Join(strings.Fields(strings.ReplaceAll(string(raw), "\n//", "\n")), " ")
 	}
+	// In the middle of a line too, so without its first letter and its full stop.
+	sentence := strings.TrimSuffix(config.EmailDoesNotRun, ".")[1:]
 	for where, text := range texts {
-		if says := strings.Contains(text, "his version of Crewlet can't run email yet"); says == config.EmailRuns {
-			t.Errorf("%s says that email can't run: %t, and it can: %t", where, says, config.EmailRuns)
+		if says := strings.Contains(text, sentence); says == config.EmailRuns() {
+			t.Errorf("%s says that email can't run: %t, and it can: %t", where, says, config.EmailRuns())
 		}
 	}
 	if parsed(t, "name: Acme").EmailOn() {
@@ -375,6 +405,9 @@ email:
   domain: agents.example.com
   server_name: mx.agents.example.com
   contact: https://example.com/contact
+  footer: |
+    Example Ltd., 1 Main Street
+    Managing directors: "Jane" Doe
   postmaster: maya
   checks:
     model: fleet:strong
@@ -442,6 +475,7 @@ func TestEmailsLengthsInTheSchemaAreTheRules(t *testing.T) {
 			const page = "https://example.com/"
 			return page + strings.Repeat("c", n-len(page))
 		}},
+		{reflect.TypeFor[config.Email](), "Footer", "footer", func(n int) string { return strings.Repeat("f", n) }},
 		{reflect.TypeFor[config.EmailChecks](), "NeverSend", "checks.never_send", func(n int) string { return strings.Repeat("n", n) }},
 	} {
 		f, _ := tc.block.FieldByName(tc.field)

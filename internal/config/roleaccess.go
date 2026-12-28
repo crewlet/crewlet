@@ -3,6 +3,8 @@ package config
 import (
 	"maps"
 	"slices"
+
+	"github.com/crewlet/crewlet/internal/module"
 )
 
 // PER-SEAT ACCESS, IN THE VENDOR'S OWN TERMS.
@@ -29,7 +31,7 @@ func SeatAccessOn(enabled *bool) bool { return enabled != nil && *enabled }
 // SeatAccessLanes is every per-seat block, by its key under
 // `roles[].integrations`.
 func SeatAccessLanes() []string {
-	return append([]string{"slack", "jira", "confluence", "github", "gitlab", "digitalocean", "scaleway", "aws", "google_cloud", "ssh"}, growthSeatKeys()...)
+	return append([]string{"slack", "jira", "confluence", "github", "aws", "google_cloud", "ssh"}, growthSeatKeys()...)
 }
 
 // SeatScope is the key and the entries of r's scope at lane: the containers
@@ -38,10 +40,6 @@ func SeatAccessLanes() []string {
 func (r *Role) SeatScope(lane string) (string, []string) {
 	in := r.Integrations
 	switch lane {
-	case "gitlab":
-		if in.GitLab != nil {
-			return "projects", in.GitLab.Projects
-		}
 	case "jira":
 		if in.Jira != nil {
 			return "projects", in.Jira.Projects
@@ -53,10 +51,6 @@ func (r *Role) SeatScope(lane string) (string, []string) {
 	case "github":
 		if in.GitHub != nil {
 			return "repos", in.GitHub.Repos
-		}
-	case "scaleway":
-		if in.Scaleway != nil {
-			return "projects", in.Scaleway.Projects
 		}
 	case "google_cloud":
 		if in.GoogleCloud != nil {
@@ -85,11 +79,10 @@ func SeatScopeRequired(lane string) bool {
 }
 
 // scopeRequiredLanes is every lane whose agents must name a scope entry:
-// Scaleway's, whose policy names its projects and grants nothing without one,
 // Google Cloud's, whose roles are granted per project and so on none without
 // one, and SSH's, whose certificates name one principal per host. Every growth
 // product's is required too: its engine refuses a call outside the seat's scope.
-var scopeRequiredLanes = []string{"scaleway", "google_cloud", "ssh"}
+var scopeRequiredLanes = []string{"google_cloud", "ssh"}
 
 // checkScopeChosen refuses an agent turned on at lane with no scope entry
 // where required says the lane needs one.
@@ -144,10 +137,6 @@ func (r *Role) turnOff(lane string) bool {
 func (r *Role) seatEnabledField(lane string) **bool {
 	in := &r.Integrations
 	switch lane {
-	case "gitlab":
-		if in.GitLab != nil {
-			return &in.GitLab.Enabled
-		}
 	case "jira":
 		if in.Jira != nil {
 			return &in.Jira.Enabled
@@ -163,14 +152,6 @@ func (r *Role) seatEnabledField(lane string) **bool {
 	case "slack":
 		if in.Slack != nil {
 			return &in.Slack.Enabled
-		}
-	case "digitalocean":
-		if in.DigitalOcean != nil {
-			return &in.DigitalOcean.Enabled
-		}
-	case "scaleway":
-		if in.Scaleway != nil {
-			return &in.Scaleway.Enabled
 		}
 	case "aws":
 		if in.AWS != nil {
@@ -216,43 +197,15 @@ func (c *Company) TurnOffDisconnected(prior *Company) []string {
 	return off
 }
 
-// GitHubAccess is GitHub's grant on one App permission: read or write. Absent
-// is GitHub's "No access".
-type GitHubAccess string
+// PermissionLevel is how much of one of an app's permissions an agent holds. Absent
+// is no access.
+type PermissionLevel = module.PermissionLevel
 
-// GitHub's two grants.
+// The two there are.
 const (
-	GitHubRead  GitHubAccess = "read"
-	GitHubWrite GitHubAccess = "write"
+	PermissionRead  = module.PermissionRead
+	PermissionWrite = module.PermissionWrite
 )
-
-// Valid reports whether a is a grant GitHub knows.
-func (a GitHubAccess) Valid() bool { return a == GitHubRead || a == GitHubWrite }
-
-// Label is a grant as GitHub's settings page names it: "Read-only", "Read and
-// write", or "No access" for an absent grant.
-func (a GitHubAccess) Label() string {
-	switch a {
-	case GitHubRead:
-		return "Read-only"
-	case GitHubWrite:
-		return "Read and write"
-	default:
-		return "No access"
-	}
-}
-
-// Rank is a grant's place in GitHub's order: no access, read, write.
-func (a GitHubAccess) Rank() int {
-	switch a {
-	case GitHubRead:
-		return 1
-	case GitHubWrite:
-		return 2
-	default:
-		return 0
-	}
-}
 
 // The repository permissions a seat's GitHub App can hold, by GitHub's own
 // keys. Metadata is not here: GitHub grants every App read on it.
@@ -272,45 +225,6 @@ func GitHubPermissionKeys() []string {
 		GitHubPermContents, GitHubPermIssues, GitHubPermPullRequests,
 		GitHubPermChecks, GitHubPermActions, GitHubPermDeployments, GitHubPermWorkflows,
 	}
-}
-
-// GitLab's member roles, by the integer its Members API takes (D6). Security
-// Manager and Minimal Access are deliberately absent: the first is a beta
-// disabled by default outside GitLab.com, and the second grants an agent
-// nothing by itself.
-const (
-	GitLabRoleGuest      = 10
-	GitLabRolePlanner    = 15
-	GitLabRoleReporter   = 20
-	GitLabRoleDeveloper  = 30
-	GitLabRoleMaintainer = 40
-	GitLabRoleOwner      = 50
-)
-
-// GitLabRoles is the closed set, least access first.
-func GitLabRoles() []int {
-	return []int{
-		GitLabRoleGuest, GitLabRolePlanner, GitLabRoleReporter,
-		GitLabRoleDeveloper, GitLabRoleMaintainer, GitLabRoleOwner,
-	}
-}
-
-// RoleGitLab is a seat's GitLab service account.
-type RoleGitLab struct {
-	Enabled *bool `yaml:"enabled,omitempty" json:"enabled,omitempty" desc:"Whether this agent has a GitLab service account. Off blocks the account and keeps it."`
-
-	// AccessLevel is GitLab's integer: 10 Guest, 15 Planner, 20 Reporter,
-	// 30 Developer, 40 Maintainer, 50 Owner. Zero is unset.
-	AccessLevel int `yaml:"access_level,omitempty" json:"access_level,omitempty" js:"enum=10|15|20|30|40|50" desc:"GitLab role: 10 Guest, 15 Planner, 20 Reporter, 30 Developer, 40 Maintainer, 50 Owner."`
-
-	// MemberRoleID is a custom role on GitLab Ultimate, held INSTEAD of a
-	// default role. Checked against the group by the GitLab pass.
-	MemberRoleID int64 `yaml:"member_role_id,omitempty" json:"member_role_id,omitempty" desc:"GitLab custom role id (Ultimate), instead of access_level."`
-
-	// Projects narrow the account to these projects, as group/project;
-	// empty is the whole group. Each must be in provisioning.projects where
-	// that list is set.
-	Projects []string `yaml:"projects,omitempty" json:"projects,omitempty" desc:"Projects this agent is a member of; empty means the whole group."`
 }
 
 // RoleJira is a seat's access to Jira, through its Atlassian account.

@@ -11,9 +11,11 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/crewlet/crewlet/internal/textcut"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -70,9 +72,17 @@ type Field struct {
 // Auth is one way a request is signed: what the engine adds to it on the way
 // out. It is the only place beside a webhook's proof and a box where a secret
 // may stand, so what a module does with one is read in one place, and a
-// request without it can be logged as it is.
+// request without it can be logged as it is. ONE THAT WORKS ONCE STANDS IN THE
+// REQUEST THAT USES IT UP ([Issued.Next]), and not here: a program may sign any
+// request as any auth, and would use it up with its first.
+//
+// WHERE IS WHAT A PROGRAM SAYS OF EACH REQUEST that the signature has to name, such as the
+// project whose files it lists ({request.project}). The file says what may stand there, as
+// it does of a [Host], and nothing but a program's request goes out as such an auth: nobody
+// else could choose. The words are no secrets, so whoever allows a request reads them.
 type Auth struct {
 	Name    string
+	Where   []Label
 	Headers []Field
 	Query   []Field
 	Basic   *Basic
@@ -99,8 +109,45 @@ const (
 	placeHMAC = "hmac"
 )
 
-// Places is every place the auth names besides its own {jwt} and {hmac}, a
-// repeat included.
+// requestWord is the scope of a word that a program chooses for each request
+// ([Auth.Where]).
+const requestWord = "request"
+
+// maxWord is the most characters of one.
+const maxWord = 256
+
+// Chosen are the words a program's request brings for a, held to the file: every one, and
+// no other. The error says what is wrong with them, by name.
+func (a *Auth) Chosen(brings map[string]string) error {
+	for _, l := range a.Where {
+		switch word, there := brings[l.Name]; {
+		case !there:
+			return fmt.Errorf("says nothing under where of the %s that %q signs for", l.Name, a.Name)
+		case word == "" || len(word) > maxWord || strings.ContainsFunc(word, unicode.IsControl) || !l.takes(word):
+			return fmt.Errorf("has %q under where as the %s, which is not what %q takes", textcut.Within(word, maxLabel), l.Name, a.Name)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(brings)) {
+		if !slices.ContainsFunc(a.Where, func(l Label) bool { return l.Name == name }) {
+			return fmt.Errorf("has %q under where, and %q signs for nothing of that name", textcut.Within(name, maxLabel), a.Name)
+		}
+	}
+	return nil
+}
+
+// With is values for a request that brings these words.
+func With(brings map[string]string, values Values) Values {
+	return func(place string) (any, bool, error) {
+		if name, ok := strings.CutPrefix(place, requestWord+"."); ok {
+			word, there := brings[name]
+			return word, there, nil
+		}
+		return values(place)
+	}
+}
+
+// Places is every place the auth names, a repeat included, but for what each request fills
+// itself: {jwt}, {hmac}, a label of its host and a word its program chooses.
 func (a *Auth) Places() []string {
 	out := placesOf(slices.Concat(a.Headers, a.Query, a.Form, a.JSON))
 	var more []Template
@@ -116,11 +163,32 @@ func (a *Auth) Places() []string {
 	}
 	if s := a.SigV4; s != nil {
 		more = append(more, s.Region, s.KeyID, s.Secret, s.Token)
+		if c := s.Certificate; c != nil {
+			more = append(more, c.By, c.Name)
+		}
 	}
 	for _, t := range more {
 		out = append(out, t.Places()...)
 	}
-	return slices.DeleteFunc(out, func(place string) bool { return place == placeJWT || place == placeHMAC })
+	return slices.DeleteFunc(out, func(place string) bool {
+		return place == placeJWT || place == placeHMAC || strings.HasPrefix(place, hostLabel+".") || strings.HasPrefix(place, requestWord+".")
+	})
+}
+
+// HostLabels are the labels of a request's host that it is signed for, by name.
+func (a *Auth) HostLabels() []string {
+	if a.SigV4 == nil {
+		return nil
+	}
+	var out []string
+	for _, t := range []Template{a.SigV4.Service, a.SigV4.Region} {
+		for _, place := range t.Places() {
+			if name, ok := strings.CutPrefix(place, hostLabel+"."); ok && !slices.Contains(out, name) {
+				out = append(out, name)
+			}
+		}
+	}
+	return out
 }
 
 // Bound reports whether what signs a request says which one it is for, so that it is no
@@ -143,6 +211,8 @@ func (a *Auth) signature() (headers []string, key string) {
 	switch {
 	case a.SigV4 != nil && a.SigV4.S3():
 		return []string{"Authorization", "X-Amz-Date", "X-Amz-Security-Token", "X-Amz-Content-Sha256"}, "sigv4"
+	case a.SigV4 != nil && a.SigV4.Certificate != nil:
+		return []string{"Authorization", "X-Amz-Date", "X-Amz-X509"}, "sigv4"
 	case a.SigV4 != nil:
 		return []string{"Authorization", "X-Amz-Date", "X-Amz-Security-Token"}, "sigv4"
 	case a.Basic != nil:
@@ -206,7 +276,10 @@ func (r *RequestClaim) Of(method, path string, query url.Values) string {
 type SigV4 struct {
 	// Service and Region are what the signature is good for, by the vendor's own
 	// names.
-	Service string
+	//
+	// ONE AUTH SIGNS FOR ALL THE HOSTS OF A CLOUD where the two are labels of the host the
+	// request goes to (`{host.service}`, `{host.region}`), which only a program chooses.
+	Service Template
 	Region  Template
 
 	// KeyID says whose the Secret is. Token goes out beside them where the vendor
@@ -214,11 +287,27 @@ type SigV4 struct {
 	KeyID  Template
 	Secret Template
 	Token  Template
+
+	// Certificate signs in place of the three, nil where a key does. This is how one
+	// signs in with IAM Roles Anywhere, whose answer is such three.
+	Certificate *Certificate
+}
+
+// Certificate is one that the engine makes for each request, of a company's own authority
+// ([MakeAuthority]), with a fresh key that signs the request.
+//
+// NAME IS WHO SIGNS IN: the vendor holds each of its roles to one. So only the definition,
+// the company's settings and an agent's own handle make it up, and never a program or a
+// vendor's answer, which could so be any agent.
+type Certificate struct {
+	By    Template
+	Name  Template
+	Lasts time.Duration
 }
 
 // S3 reports whether the request is one of S3's, which signs a path another way, knows
 // one slash only, a place's own included, and is sent the hash of the body.
-func (s *SigV4) S3() bool { return s.Service == "s3" }
+func (s *SigV4) S3() bool { return s.Service.String() == "s3" }
 
 // Algorithm is how a [JWT] is signed.
 type Algorithm string
@@ -333,6 +422,7 @@ var methods = []string{"get", "head", "post", "put", "patch", "delete"}
 func (a at) requestKeys(r *Request, s spot) keys {
 	several, whole, header := s, s, s
 	several.many, whole.alone, header.header = true, true, true
+	s.spends = nil // no secret stands in an address, which is logged
 	known := keys{
 		"as":      func(v at) { r.As = v.phrase(MaxName) },
 		"headers": func(v at) { r.Headers = v.fields(header) },
@@ -508,7 +598,7 @@ func (a at) json(s spot, depth int) JSON {
 		}
 		return JSON{plain: json.Number(a.node.Value)}
 	}
-	s.alone = true
+	s.alone, s.body = true, true
 	t := a.template(maxText, s)
 	return JSON{kind: jsonText, text: &t}
 }
@@ -521,6 +611,14 @@ func (a at) auth(name string) Auth {
 	left := plain
 	left.alone = true
 	a.object(keys{
+		"where": func(v at) {
+			v.named(maxLabels, func(name string, v at) {
+				if l := v.label(name, false); l.Pattern != nil || len(l.OneOf) > 0 {
+					auth.Where = append(auth.Where, l)
+				}
+				v.r.words = append(v.r.words, requestPlace{at: v, auth: auth.Name, name: name})
+			})
+		},
 		"headers": func(v at) { auth.Headers = v.fields(header) },
 		"query":   func(v at) { auth.Query = v.fields(s) },
 		"form":    func(v at) { auth.Form = v.fields(s) },
@@ -561,40 +659,60 @@ func (a at) auth(name string) Auth {
 	return auth
 }
 
-// hmac reads a hash of one value under another, beside the credential of a request.
-func (a at) hmac(s spot) *HMAC {
-	var h HMAC
-	a.object(h.keys(s, s), "hash", "signs", "secret", "value")
-	return &h
-}
-
 // sigv4 reads whose key signs a request whole, and what for.
 func (a at) sigv4(s spot) *SigV4 {
 	var out SigV4
 	open, left := s, s
-	open.secrets, left.alone = false, true
+	open.secrets, open.hosted, open.rests, left.alone = false, true, true, true
 	a.object(keys{
 		"service": func(v at) {
-			out.Service = v.phrase(MaxName)
-			if strings.ContainsFunc(out.Service, func(r rune) bool { return (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' }) {
-				v.fail("is no name that a signature gives a service: small letters, digits and dashes, such as s3")
+			out.Service = v.template(maxLabel, spot{half: s.half, hosted: true})
+			if place, only := out.Service.Only(); only && strings.HasPrefix(place, hostLabel+".") {
+				v.r.services = append(v.r.services, service{at: v, label: strings.TrimPrefix(place, hostLabel+".")})
+				return
+			}
+			if name := out.Service.String(); len(name) > MaxName || strings.ContainsFunc(name, func(r rune) bool { return (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' }) {
+				v.fail("is no name that a signature gives a service: small letters, digits and dashes, such as s3, or {host.<label>}")
 			}
 		},
-		"region": func(v at) { out.Region = v.template(maxLabel, open) },
-		"key_id": func(v at) { out.KeyID = v.template(maxText, s) },
-		"secret": func(v at) { out.Secret = v.signingSecret(s) },
-		"token":  func(v at) { out.Token = v.template(maxText, left) },
-	}, "service", "region", "key_id", "secret")
+		"region":      func(v at) { out.Region = v.template(maxLabel, open) },
+		"key_id":      func(v at) { out.KeyID = v.template(maxText, s) },
+		"secret":      func(v at) { out.Secret = v.signingSecret(s) },
+		"token":       func(v at) { out.Token = v.template(maxText, left) },
+		"certificate": func(v at) { out.Certificate = v.certificate(s) },
+	}, "service", "region")
+	switch keyed := !out.KeyID.IsZero() || !out.Secret.IsZero(); {
+	case out.Certificate == nil && (out.KeyID.IsZero() || out.Secret.IsZero()):
+		a.fail("needs key_id and secret, or a certificate")
+	case out.Certificate != nil && (keyed || !out.Token.IsZero()):
+		a.fail("signs with a certificate or with a key, not both: leave out key_id, secret and token")
+	case out.Certificate != nil && out.S3():
+		a.fail("signs with a certificate, which is how one signs in with rolesanywhere: s3 takes the key that brings")
+	}
 	return &out
+}
+
+func (a at) certificate(s spot) *Certificate {
+	var c Certificate
+	by, name := s, s
+	by.signer = MakeAuthority
+	name.secrets, name.identity = false, true
+	a.object(keys{
+		"by":    func(v at) { c.By = v.signingSecret(by) },
+		"name":  func(v at) { c.Name = v.template(maxText, name) },
+		"lasts": func(v at) { c.Lasts = v.span(time.Minute, time.Hour) },
+	}, "by", "name", "lasts")
+	return &c
 }
 
 func (a at) jwt(s spot) *JWT {
 	var j JWT
 	open := s
 	open.secrets, open.alone = false, true
+	var key *at
 	a.object(keys{
 		"algorithm": func(v at) { j.Algorithm = oneOf(v, Algorithms) },
-		"key":       func(v at) { j.Key = v.template(maxText, s) },
+		"key":       func(v at) { key = &v },
 		"key_id":    func(v at) { j.KeyID = v.template(maxText, open) },
 		"issuer":    func(v at) { j.Issuer = v.template(maxText, open) },
 		"subject":   func(v at) { j.Subject = v.template(maxText, open) },
@@ -603,6 +721,12 @@ func (a at) jwt(s spot) *JWT {
 		"lasts":     func(v at) { j.Lasts = v.span(time.Minute, time.Hour) },
 		"request":   func(v at) { j.Request = v.requestClaim() },
 	}, "algorithm", "key", "lasts")
+	if key != nil {
+		if j.Algorithm == ES256 {
+			s.signer = MakeES256
+		}
+		j.Key = key.template(maxText, s)
+	}
 	switch r := j.Request; {
 	case r == nil:
 	case slices.Contains(engineClaims, r.Name):

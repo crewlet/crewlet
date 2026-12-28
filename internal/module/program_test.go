@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/atlas"
 )
@@ -40,6 +41,12 @@ func TestADefinitionSaysWhatItsProgramDoes(t *testing.T) {
 	if d.Webhook == nil || d.Webhook.Register != ByProgram {
 		t.Errorf("the webhook is %+v", d.Webhook)
 	}
+	if m := d.Webhook.Missed; m == nil || *m != (Missed{Horizon: 72 * time.Hour, Pace: 13 * time.Second}) {
+		t.Errorf("what the vendor keeps is %+v", m)
+	}
+	if m := mustParse(t, meter(t, ", pace: 13s}", "}")).Webhook.Missed; m == nil || m.Pace != time.Second {
+		t.Errorf("a file that names no pace has %+v", m)
+	}
 	// What registers the webhook brings the company's values too, its number at the vendor.
 	alone := mustParse(t, meter(t, "  check: {by: program}\n", ""))
 	if _, org := alone.Find("company.org"); alone.Company.Check != nil || org == nil || org.By != ByProgram {
@@ -56,8 +63,88 @@ func TestADefinitionSaysWhatItsProgramDoes(t *testing.T) {
 	if d.Program.AsAgents || !mustParse(t, meter(t, "  protocol: 1\n", "  protocol: 1\n  looks_as: agents\n")).Program.AsAgents {
 		t.Error("a program looks as the agents where the file does not say so, or not where it does")
 	}
-	if d := mustParse(t, tracker(t)); d.Program != nil || d.Webhook.Register != "" {
-		t.Errorf("a file without a program has %+v, and %q registers its webhook", d.Program, d.Webhook.Register)
+	if d := mustParse(t, tracker(t)); d.Program != nil || d.Webhook.Register != "" || d.Webhook.Missed != nil {
+		t.Errorf("a file without a program has %+v, and %q registers its webhook, whose vendor keeps %+v",
+			d.Program, d.Webhook.Register, d.Webhook.Missed)
+	}
+}
+
+// TestWhatSendingAgainMayBring holds that a program may keep what it learns as it has an
+// event sent again, a secret never: the company's where the event was for its address, and an
+// agent's where it was for that agent's.
+func TestWhatSendingAgainMayBring(t *testing.T) {
+	const (
+		made  = "    hook: {label: Webhook secret, secret: true, make: token}\n"
+		woken = "    woken: {by: program}\n"
+		token = "    fresh: {label: Token, secret: true, by: program}\n"
+
+		none = ".by is brought by the program, and nothing it is asked keeps a "
+	)
+	for _, c := range []struct{ address, company, agent, refused string }{
+		{"company", woken, "", ""},
+		{"agent", "", woken, ""},
+		{"company", "", woken, "agent.keeps.woken" + none + "value of an agent's"},
+		{"agent", woken, "", "company.keeps.woken" + none + "value of the company's"},
+		{"company", token, "", "company.keeps.fresh" + none + "secret of the company's"},
+		{"agent", "", token, "agent.keeps.fresh" + none + "secret of an agent's"},
+	} {
+		_, err := Parse(meter(t,
+			"  check: {by: program}\n", "",
+			"  register: {by: program}\n", "  address: "+c.address+"\n  steps: [Add the address with this secret.]\n",
+			"  session:\n    headers: {X-Session: \"{company.session}\"}\n", "",
+			"    org: {label: Organization, by: program}\n    session: {secret: true, by: program}\n    hook_secret: {secret: true, make: token}\n", made+c.company,
+			"\nagent:\n", "\nagent:\n  keeps:\n"+made+c.agent,
+			"{company.hook_secret}", "{"+c.address+".hook}"))
+		if (err == nil) != (c.refused == "") || err != nil && !strings.Contains(err.Error(), c.refused) {
+			t.Errorf("at %s's address the company keeps %q and an agent %q: %v", c.address, c.company, c.agent, err)
+		}
+	}
+}
+
+// TestWhatRegisteringMayBring holds that a program may keep what it learns as it registers an
+// address, with a secret that a request of its brings: the company's at its address, an agent's
+// at that agent's, whoever made the account, and nothing at one that a person has steps for.
+func TestWhatRegisteringMayBring(t *testing.T) {
+	const (
+		made     = "    hook: {label: Webhook secret, secret: true, make: token}\n"
+		brings   = "    number: {by: program}\n    fresh: {label: Token, secret: true, by: program}\n"
+		steps    = "  steps: [Add the address with this secret.]\n"
+		register = "  register: {by: program}\n"
+		both     = "[agent, company]"
+
+		none = ".by is brought by the program, and nothing it is asked keeps a "
+	)
+	but := func(whose string) string {
+		return register + "  steps: {" + whose + ": [Add the address with this secret.]}\n"
+	}
+	for _, c := range []struct{ address, how, company, agent, refused string }{
+		{"company", register, brings, "", ""},
+		{"agent", register, "", brings, ""},
+		{"company", register, "", brings, "agent.keeps.number" + none + "value of an agent's"},
+		{"agent", register, brings, "", "company.keeps.number" + none + "value of the company's"},
+		{"company", steps, brings, "", "company.keeps.fresh" + none + "secret of the company's"},
+		{"agent", steps, "", brings, "agent.keeps.fresh" + none + "secret of an agent's"},
+		{both, register, brings, brings, ""},
+		{both, but("company"), "", brings, ""},
+		{both, but("company"), brings, "", "company.keeps.number" + none + "value of the company's"},
+		{both, but("agent"), brings, "", ""},
+		{both, but("agent"), "", brings, "agent.keeps.number" + none + "value of an agent's"},
+	} {
+		secret := `"{` + c.address + `.hook}"`
+		if c.address == both {
+			secret = `{agent: "{agent.hook}", company: "{company.hook}"}`
+		}
+		_, err := Parse(meter(t,
+			"  check: {by: program}\n", "",
+			"  missed: {by: program, horizon: 72h, pace: 13s}\n", "",
+			register, "  address: "+c.address+"\n"+c.how,
+			"  session:\n    headers: {X-Session: \"{company.session}\"}\n", "",
+			"    org: {label: Organization, by: program}\n    session: {secret: true, by: program}\n    hook_secret: {secret: true, make: token}\n", made+c.company,
+			"\nagent:\n", "\nagent:\n  keeps:\n"+made+c.agent,
+			`"{company.hook_secret}"`, secret))
+		if (err == nil) != (c.refused == "") || err != nil && !strings.Contains(err.Error(), c.refused) {
+			t.Errorf("at %s's address, with\n%s\nthe company keeps %q and an agent %q: %v", c.address, c.how, c.company, c.agent, err)
+		}
 	}
 }
 
@@ -72,8 +159,10 @@ func TestAWrongProgramIsRefusedWithItsLine(t *testing.T) {
 		fields  = "    fields: [state, used]\n"
 		request = "    post: https://api.meter.example.com/v1/limit\n    json: {most: \"{args.most}\"}\n"
 		hook    = "  register: {by: program}\n"
+		missed  = "  missed: {by: program, horizon: 72h, pace: 13s}\n"
 
 		looks     = "  protocol: 1\n  looks_as: agents\n"
+		token     = "    token: {kind: secret, label: Token}\n"
 		ownAuth   = "  agent:\n    headers: {Authorization: \"Bearer {agent.token}\"}\n"
 		byProgram = "    by: program\n" + fields
 	)
@@ -112,9 +201,16 @@ func TestAWrongProgramIsRefusedWithItsLine(t *testing.T) {
 		"a webhook of no program":  {[]string{program, ""}, "webhook.register is done by the module's program, and the file has none"},
 		"a webhook of nobody's":    {[]string{hook, "  register: {}\n"}, `webhook.register needs "by"`},
 		"a webhook with steps":     {[]string{hook, hook + "  steps: [Add the address.]\n"}, "webhook.register is the program's to do, so nobody has steps to follow"},
-		"a webhook for each agent": {[]string{hook, hook + "  address: agent\n"}, "webhook.register is for one address of the company's"},
-		"a program without a task": {[]string{usage, "    get: https://api.meter.example.com/v1/usage\n", limit, request, check, "", reading, "", hook, ""}, "program is asked nothing"},
-		"a value nobody may keep":  {[]string{check, "", hook, ""}, "company.keeps.org.by is brought by the program, and nothing it is asked keeps a value of the company's"},
+		"a mention's lost name":    {[]string{`as: "agent:{handle}"`, `as: "@{account}"`}, "webhook.events[0].for names an account, and nothing says which one is an agent's"},
+		"a mention's lost id":      {[]string{`as: "agent:{handle}"`, `as: "<@{id}>"`}, "webhook.events[0].for names an account, and nothing says which one is an agent's"},
+		"a log of no program":      {[]string{program, ""}, "webhook.missed is done by the module's program, and the file has none"},
+		"a log of nobody's":        {[]string{missed, "  missed: {horizon: 72h}\n"}, `webhook.missed needs "by"`},
+		"a log of any length":      {[]string{missed, "  missed: {by: program}\n"}, `webhook.missed needs "horizon"`},
+		"a log by the day":         {[]string{"horizon: 72h", "horizon: 3d"}, "webhook.missed.horizon must be a length of time such as"},
+		"a log longer than ours":   {[]string{"horizon: 72h", "horizon: 169h"}, "webhook.missed.horizon must be between 1h0m0s and 168h0m0s"},
+		"a pace of nobody's":       {[]string{"pace: 13s", "pace: 2m"}, "webhook.missed.pace must be between 1s and 1m0s"},
+		"a program without a task": {[]string{usage, "    get: https://api.meter.example.com/v1/usage\n", limit, request, check, "", reading, "", hook, "", missed, ""}, "program is asked nothing"},
+		"a value nobody may keep":  {[]string{check, "", hook, "", missed, ""}, "company.keeps.org.by is brought by the program, and nothing it is asked keeps a value of the company's"},
 		"an agent's in a check":    {[]string{"\nagent:\n", "\nagent:\n  keeps:\n    id: {by: program}\n"}, "agent.keeps.id.by is brought by the program, and nothing it is asked keeps a value of an agent's"},
 		"a check with a request":   {[]string{"check: {by: program}", "check: {by: program, get: https://api.meter.example.com/v1/me}"}, "company.check is the program's"},
 		"a check that keeps":       {[]string{"check: {by: program}", "check: {by: program, keeps: {org: id}}"}, "company.check is the program's"},
@@ -163,7 +259,8 @@ func TestAWrongProgramIsRefusedWithItsLine(t *testing.T) {
 
 		"looking as nobody known":     {[]string{"  protocol: 1\n", "  protocol: 1\n  looks_as: company\n"}, "program.looks_as is \"company\": choose"},
 		"looking as agents of nobody": {[]string{"  protocol: 1\n", looks, "\nagent:\n  settings:\n    token: {kind: secret, label: Token}\n", "", ownAuth, ""}, "program.looks_as is with accounts that nobody has"},
-		"looking at nothing":          {[]string{"  protocol: 1\n", looks, reading, ""}, "program.looks_as is how it looks at things for the atlas and for a check, and it does neither"},
+		"looking at nothing":          {[]string{"  protocol: 1\n", looks, reading, ""}, "program.looks_as is how it looks at things for the atlas, for a check, for what an agent can be given and for the accounts to spend in, and it does none of these"},
+		"looking for the levels too":  {[]string{"  protocol: 1\n", looks, token, token + "  access: {levels: program}\n"}, "program.looks_as can't be agents where the program lists the levels"},
 		"a yes of the company's":      {[]string{"  protocol: 1\n", looks, "    holds: {by: program}\n", ""}, "checks.project is made by the program or has its holds by it, and the other is a request of the company's"},
 		"a yes to the company's":      {[]string{"  protocol: 1\n", looks, byProgram, "    get: https://api.meter.example.com/v1/projects/{args.project}\n    fields: {state: state, used: used}\n"}, "checks.project is made by the program or has its holds by it"},
 	} {
@@ -366,11 +463,14 @@ func TestAModuleTellsOfItsOwnAlone(t *testing.T) {
 	}{
 		{atlas.KindMonitor, "meter/alert/17", true, "17"},
 		{atlas.KindBucket, "meter/logs", true, "logs"},
+		{atlas.KindBucket, "s3/logs", true, "s3/logs"},
+		{atlas.KindBucket, "crewlet/objects", false, ""},
+		{atlas.KindQueue, "s3/logs", false, ""},
 		{atlas.KindAccount, "meter/acme", true, "acme"},
 		{atlas.KindDatastore, "meter/db/eu/main", true, "eu/main"},
 		{atlas.KindMonitor, "datadog/monitor/17", false, ""},
 		{atlas.KindAccount, "aws/123456789012", false, ""},
-		{atlas.KindCertificate, "scaleway/c1", false, ""},
+		{atlas.KindCertificate, "aws/c1", false, ""},
 		{atlas.KindService, "shop", true, "shop"},
 		{atlas.KindDomain, "example.com", true, "example.com"},
 		{atlas.KindRepository, "github.com/acme/shop", true, "acme/shop"},
@@ -386,5 +486,36 @@ func TestAModuleTellsOfItsOwnAlone(t *testing.T) {
 		} else if called := d.Called(r); c.tells && called != c.called {
 			t.Errorf("%s is called %q, want %q", r, called, c.called)
 		}
+	}
+}
+
+// TestAPersonIsSentWhereTheDefinitionSays holds that a trip leads to a host the module
+// sends requests to or to one of its pages', and nowhere else: whoever sets out signs in
+// there as themselves.
+func TestAPersonIsSentWhereTheDefinitionSays(t *testing.T) {
+	d := mustParse(t, append(meter(t), metersPages...))
+	answers := map[string]any{"company.own": "https://meter.internal:8443/api", "company.region": "eu"}
+	for address, want := range map[string]bool{
+		"https://api.meter.example.com/oauth/authorize?scope=a": true, // sends requests there
+		"https://app.meter.example.com/apps/new":                true, // a page's
+		"https://meter.internal:8443/admin/apps":                true, // what the company gave
+		"https://app.meter.example.com.evil.example/":           false,
+		"https://evil.example/app.meter.example.com":            false,
+		"https://app.meter.example.com@evil.example/":           false,
+		"http://app.meter.example.com/apps/new":                 false,
+		"https://app.meter.example.com:8443/apps/new":           false,
+	} {
+		u, err := url.Parse(address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if leads, err := d.Leads(u, company(d, answers)); err != nil || leads != want {
+			t.Errorf("a trip to %s is let through: %v, %v", address, leads, err)
+		}
+	}
+	away := errors.New("the store is away")
+	u, _ := url.Parse("https://meter.internal:8443/admin")
+	if _, err := d.Leads(u, func(string) (any, bool, error) { return nil, false, away }); !errors.Is(err, away) {
+		t.Errorf("a store that gives no answer reads as %v", err)
 	}
 }

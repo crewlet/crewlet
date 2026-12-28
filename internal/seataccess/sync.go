@@ -119,6 +119,7 @@ func Sync(ctx context.Context, in SyncInput) (SyncReport, error) {
 	if err != nil {
 		return SyncReport{}, fmt.Errorf("seataccess: read the %s ledger: %w", kind, err)
 	}
+	records = sinceTrips(records, kind, in.Asks, now())
 	seats := map[string]Seat{}
 	for _, seat := range SeatsOf(in.Open.Config) {
 		seats[seat.Handle] = seat
@@ -165,11 +166,36 @@ func Sync(ctx context.Context, in SyncInput) (SyncReport, error) {
 			return s.report, err
 		}
 	}
+	if f, ok := sess.(Finisher); ok && !in.Disconnect {
+		if err := f.Finish(ctx, s.working(unread)); err != nil {
+			return s.report, err
+		}
+	}
 	s.report.Findings = append(s.report.Findings, unboundTools(in.Open.Config, kind)...)
 	if r, ok := sess.(Reporter); ok {
 		s.report.Findings = append(s.report.Findings, r.Findings()...)
 	}
 	return s.report, nil
+}
+
+// working is the record of each seat whose account works now, as far as this sync
+// could read it: what a [Finisher] is handed.
+func (s *syncer) working(unread SeatFaults) map[string]Record {
+	out := map[string]Record{}
+	for h, rec := range s.report.Records {
+		if _, faulty := unread[h]; faulty || rec.Account == nil || rec.Account.State != AccountActive {
+			continue
+		}
+		on, settling := false, false
+		for _, lr := range rec.Lanes {
+			on = on || lr.Observed.Exists && lr.Observed.Enabled && !lr.Observed.CredentialGone
+			settling = settling || lr.Settling.active(s.fleet)
+		}
+		if on && !settling {
+			out[h] = rec
+		}
+	}
+	return out
 }
 
 // unboundTools is the finding for each per-seat server named after kind that
@@ -187,6 +213,28 @@ func unboundTools(c *config.Company, kind integration.Kind) []integration.Findin
 			Remedy: "Declare the variable or header it reads under seat_credentials on " +
 				"the mcp_servers entry, or run a server this engine recognises",
 		})
+	}
+	return out
+}
+
+// sinceTrips is what the ledger can still say of the seats that somebody came back for
+// ([Ask.Back]), and every other record as it is.
+func sinceTrips(records map[string]Record, kind integration.Kind, asks map[string]Ask, now time.Time) map[string]Record {
+	out := map[string]Record{}
+	maps.Copy(out, records)
+	for h, ask := range asks {
+		if !ask.Back {
+			continue
+		}
+		rec := out[h]
+		rec.Kind, rec.Handle = kind, h
+		if ask.Brought {
+			rec.Credential = nil
+		}
+		if !rec.Held() {
+			rec.Tried = now
+		}
+		out[h] = rec
 	}
 	return out
 }
@@ -275,15 +323,9 @@ func (s *syncer) seat(
 	// the steps that seal are refused: turning the agent off, which takes
 	// access away and clears nothing another reader holds ([Forgettable]),
 	// goes ahead.
-	shared := SharedSinks(s.cat, h, s.refs)
-	sharedFailure := &Failure{
-		Step: VerbMint,
-		Said: fmt.Sprintf("%s is named elsewhere in the company document, so a "+
-			"credential sealed there would be read by something other than this agent",
-			strings.Join(shared, ", ")),
-		Remedy: "Remove every reference to " + strings.Join(shared, ", ") +
-			" from the company document; the engine binds the agent's own credential itself",
-		Actor: ByYou,
+	var sharedFailure *Failure
+	if refusal := SharedRefusal(s.cat, h, s.refs); refusal != nil {
+		sharedFailure = s.failureOf(Step{Verb: VerbMint}, "", refusal)
 	}
 
 	// A LEVEL OR SCOPE THE VENDOR DOES NOT OFFER is a finding, never a
@@ -314,7 +356,7 @@ func (s *syncer) seat(
 	held := map[Lane]bool{}
 	err := walk(s.in.Vendor, SeatInput{
 		Seat: ref, Want: want, Have: have, Record: &rec, Ask: s.in.Asks[h],
-		Options: s.options, Company: s.in.Open.Config,
+		Options: s.options,
 	}, func(lane Lane, w Desired, hv Observed, steps []Step) laneEffect {
 		if f := blocked[lane]; f != nil {
 			s.finish(&rec, lane, w, hv, SyncResult{At: s.now, Outcome: OutcomeFailed, Error: f})
@@ -325,7 +367,7 @@ func (s *syncer) seat(
 			s.finding(kind, h, lane, f)
 			return laneEffect{}
 		}
-		sealsShared := len(shared) > 0 && slices.ContainsFunc(steps, func(st Step) bool { return st.Op.Seals() })
+		sealsShared := sharedFailure != nil && slices.ContainsFunc(steps, func(st Step) bool { return st.Op.Seals() })
 		if s.in.Sink == nil {
 			// A DRY RUN refreshes what the vendor shows and keeps the last
 			// sync's result. A refusal it finds is said on the integration,
@@ -435,7 +477,8 @@ func (s *syncer) unread(ctx context.Context, h string, seat Seat, inDoc bool, re
 // seat the ledger has no account for: an account under the engine's naming
 // (one made before the ledger existed), where the seat is on; and a
 // credential sealed outside the sync (a GitHub App's key from the manifest
-// route, a Slack bot token from the install landing), wherever it is found.
+// route, a Slack bot token from the install landing, what a person brought
+// back from a trip), wherever it is found.
 // Where the account is whoever the credential signs in as, the record follows
 // it ([Catalog.SignedIn]). One a create left behind unanswered is the engine's own,
 // so it is recorded for a seat that is off by now as well, which takes it away.
@@ -478,6 +521,9 @@ func (s *syncer) adopt(rec *Record, want map[Lane]Desired, have map[Lane]Observe
 				// SEALED OUTSIDE THE SYNC, BY THE ENGINE all the same (a
 				// manifest route, an install landing): minted, not handed in.
 				cred.Source = CredentialMinted
+			}
+			if s.in.Asks[rec.Handle].Brought {
+				cred.By = s.in.By // who is back with it, since the sync after them runs for them
 			}
 			rec.Credential = &cred
 		}
@@ -660,7 +706,7 @@ func (s *syncer) take(
 		}
 		res, err := s.apply(ctx, ApplyInput{
 			Seat: ref, Lane: lane, Step: step, Want: want, Have: have, Record: rec, Sinks: sinks,
-			Prior: slices.Clone(prior), Credential: began, HandIn: s.in.Asks[ref.Handle].HandIn,
+			Prior: slices.Clone(prior), Credential: began,
 			Disconnect: s.in.Disconnect,
 		})
 		if err == nil && res.Waiting != nil {
@@ -677,7 +723,7 @@ func (s *syncer) take(
 			// restated the two buttons beside it.
 			result.Error = &Failure{
 				Step: step.Verb, Actor: ByYou, ActionURL: firstNonEmpty(res.Waiting.ActionURL, step.ActionURL),
-				Said: firstNonEmpty(res.Waiting.Detail, step.Text),
+				Said: firstNonEmpty(res.Waiting.Detail, step.Text), Trip: res.Waiting.Trip,
 			}
 			break
 		}
@@ -941,6 +987,7 @@ func converged(rec *Record, want Desired, have Observed) Observed {
 		out.Level, out.Permissions, out.Scope, out.Grants = want.Level, want.Permissions, want.Scope, want.Grants
 		out.DisabledBy = ""
 		out.ChangedByHandAt = time.Time{}
+		out.CredentialGone = false // a mint was among the steps
 	} else {
 		out.DisabledBy = DisabledByCrewlet
 	}
@@ -972,7 +1019,7 @@ func (s *syncer) drifted(ctx context.Context, h string, lane Lane, want Desired,
 func (s *syncer) fits(rec Record, lane Lane, want Desired, have Observed, steps []Step, words *GrantWords) bool {
 	widest := strings.Repeat("a", MaxSeatAccessTextBytes)
 	failure := &Failure{Step: VerbScope, Actor: ByYou, Said: widest, Remedy: widest,
-		ActionURL: strings.Repeat("a", MaxSeatAccessURLBytes)}
+		ActionURL: strings.Repeat("a", MaxSeatAccessURLBytes), Trip: &Trip{Name: widest, Label: widest}}
 	failed := SyncResult{At: s.now, Outcome: OutcomeFailed, Steps: []StepOutcome{}, Error: failure}
 	taken := make([]StepOutcome, len(steps))
 	for i, step := range steps {
@@ -1061,8 +1108,8 @@ func (s *syncer) seatFinding(kind integration.FindingKind, h string, lane Lane, 
 	}
 }
 
-// refusedWhole is the report where the vendor refuses the company as configured (an App
-// Store Connect agreement nobody accepted, say), which stops every seat alike and only a
+// refusedWhole is the report where the vendor refuses the company as configured (new
+// terms nobody accepted, say), which stops every seat alike and only a
 // person can fix: one finding on the integration with the vendor's reason and remedy, and
 // nothing changed. Reported, not raised, because the pass ran and found exactly that; a
 // fault (the vendor not answering) still fails the pass.
@@ -1172,18 +1219,12 @@ func LaneName(lane Lane) string {
 	switch lane {
 	case LaneGitHub:
 		return "GitHub"
-	case LaneGitLab:
-		return "GitLab"
 	case LaneJira:
 		return "Jira"
 	case LaneConfluence:
 		return "Confluence"
 	case LaneSlack:
 		return "Slack"
-	case LaneDigitalOcean:
-		return "DigitalOcean"
-	case LaneScaleway:
-		return "Scaleway"
 	case LaneAWS:
 		return "AWS"
 	case LaneGoogleCloud:
@@ -1192,8 +1233,6 @@ func LaneName(lane Lane) string {
 		return "SSH"
 	case LaneMetaAds:
 		return "Meta Ads Manager"
-	case LaneAppStoreConnect:
-		return "App Store Connect"
 	case LaneAppleAds:
 		return "Apple Ads"
 	case LaneGoogleAnalytics:

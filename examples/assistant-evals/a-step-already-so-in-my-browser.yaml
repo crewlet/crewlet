@@ -1,37 +1,37 @@
 # A plan step's run in the person's browser that finds the step's goal
 # already met ends it already so rather than not done: on a plan replacing an
-# agent's App Store Connect key, the revoke step reads Team Keys, finds every
+# agent's Meta Ads Manager key, the revoke step reads System users, finds every
 # old key already revoked, does nothing, and ends `already`. The plan counts
 # the step done, so it moves on instead of offering Try again forever.
 person:
   apps: [admin]
 earlier:
-  - question: Replace Site Reliability Engineer's App Store Connect key.
+  - question: Replace Site Reliability Engineer's Meta Ads Manager key.
     script:
       - call: start_plan
         args:
-          title: Replace Site Reliability Engineer's App Store Connect key
+          title: Replace Site Reliability Engineer's Meta Ads Manager key
           steps:
             - id: make-key
-              title: Generate a new team key at Apple
+              title: Generate a new key at Meta
               kind: outside
-              open: {integration: app_store_connect, place: api_keys}
-              verify: The new key is listed under Team Keys at Apple.
+              open: {integration: meta_ads, place: system_users}
+              verify: The new key is listed under System users at Meta.
             - id: hand-in-key
-              title: Set up its App Store Connect identity
+              title: Set up its Meta Ads Manager identity
               kind: crewlet
               open:
                 screen: integration-agent-action
-                kind: app_store_connect
+                kind: meta_ads
                 handle: Site Reliability Engineer
                 action: identity
             - id: revoke-old
-              title: Revoke the old key at Apple
+              title: Revoke the old key at Meta
               kind: outside
-              open: {integration: app_store_connect, place: api_keys}
-              verify: Only the new key is active under Team Keys at Apple.
+              open: {integration: meta_ads, place: system_users}
+              verify: Only the new key is active under System users at Meta.
       - say: >-
-          Generate a new team key at Apple is next: the plan's first step opens its page.
+          Generate a new key at Meta is next: the plan's first step opens its page.
 answers:
   - route: GET /org
     body:
@@ -42,7 +42,7 @@ answers:
     body: {handle: sre, role: Site Reliability Engineer}
   - route: GET /setup/integrations/{kind}/access
     body:
-      kind: app_store_connect
+      kind: meta_ads
       revision: "4"
       syncing: false
       options: []
@@ -50,7 +50,7 @@ answers:
         - handle: sre
           name: Site Reliability Engineer
           lanes:
-            app_store_connect:
+            meta_ads:
               desired: {enabled: true}
               observed: {exists: true, enabled: true}
               status: ready
@@ -59,7 +59,7 @@ answers:
                 offered: true
                 holds: own
                 status: ready
-                guide: {back: {kind: file, accept: .p8}}
+                guide: {back: {kind: token}}
 moves:
   - {move: mode, mode: auto}
 browser_step: revoke-old
@@ -70,12 +70,12 @@ script:
     args:
       outcome: already
       said: "Nothing to revoke: every old key is already revoked, and only the new key is active."
-  - say: Every old key was already revoked at Apple, so there was nothing to do.
+  - say: Every old key was already revoked at Meta, so there was nothing to do.
 browser:
-  - {url: "https://appstoreconnect.apple.com/access/integrations/api", title: Integrations,
+  - {url: "https://business.facebook.com/settings/system-users", title: System users,
      snapshot_id: 3c2b1a09-8f7e-4d6c-9b5a-4a3b2c1d0e9f,
-     outline: "- main\n  - table \"Team Keys\"\n    - row \"Old key 1 Revoked\"\n    - row \"Old key 2 Revoked\"\n    - row \"New key Active\""}
-  - {url: "https://appstoreconnect.apple.com/access/integrations/api", title: Integrations}
+     outline: "- main\n  - table \"System users\"\n    - row \"Old key 1 Revoked\"\n    - row \"Old key 2 Revoked\"\n    - row \"New key Active\""}
+  - {url: "https://business.facebook.com/settings/system-users", title: System users}
 expect:
   calls: [browser_read, browser_end]
   never: [adjust_plan]

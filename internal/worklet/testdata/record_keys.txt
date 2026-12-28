@@ -16,8 +16,6 @@ decision.EvidenceKind turn
 decision.EvidenceKind url
 decision.Inform.channel
 decision.Inform.surface
-decision.InformSurface chat
-decision.InformSurface slack
 decision.Option.detail
 decision.Option.id
 decision.Option.label
@@ -108,6 +106,7 @@ statelog.PeerStands.opener_stored_at
 statelog.PeerStands.seq
 statelog.PeerStands.stored_at
 statelog.PeerStands.stream_created_at
+statelog.ReanchoredRows.ended
 statelog.ReanchoredRows.from
 statelog.ReanchoredRows.held
 statelog.ReanchoredRows.lacked
@@ -116,6 +115,8 @@ statelog.ReanchoredRows.opened
 statelog.ReanchoredRows.restored
 statelog.ReanchoredRows.seq
 statelog.ReanchoredRows.stored_at
+statelog.RowEnd.by
+statelog.RowEnd.from
 struct.reason
 types.WorkingFor.apps
 types.WorkingFor.kind
@@ -123,6 +124,7 @@ types.WorkingFor.login
 types.WorkingFor.seat
 types.WorkingForKind credential
 types.WorkingForKind nobody
+types.WorkingForKind outsider
 types.WorkingForKind seat
 types.WorkingForKind stranger
 worklet.AnsweredDecision.choice

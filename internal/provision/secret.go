@@ -21,8 +21,7 @@ type Secret struct {
 	// deployment no longer holds.
 	//
 	// Prefer a value the app itself returns, which settles every rotation,
-	// not only this process's: gitlab's HookDigest keeps a digest of the key
-	// in the hook's description.
+	// not only this process's.
 	Minted bool
 }
 
@@ -35,9 +34,7 @@ type Secret struct {
 // OLD secret, so a fresh one makes the app sign every delivery with a key the
 // process does not hold. A value that resolves is used as it is.
 //
-// The caller supplies mint because the SHAPE is vendor-specific: gitlab's
-// self-hosted host requires a `whsec_` value over exactly 32 bytes, the rest
-// accept any unguessable string.
+// The caller supplies mint because the SHAPE is vendor-specific.
 func MintSecret(
 	ctx context.Context, sink TokenSink, name string, recreate bool,
 	mint func() (string, error),

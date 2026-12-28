@@ -313,8 +313,8 @@ func (d CodeDeps) asker(ctx context.Context, turn *turnctx.Turn, tool string) (A
 // and a hold name them, the asker its grant is judged by, and — in a turn a
 // colleague seat woke — that seat, whose own grant bounds the asker's on every
 // read ([gitlet.ReadQuery.CeilingSeat]); "" for a call made for nobody else.
-// write is a write's ceiling ([CodeDeps.writeCaller]): nil for a write made
-// for its seat alone or for a person, else a colleague seat's or nobody's — a
+// write is a write's ceiling ([CodeDeps.writeCaller]): nil for a write made for its
+// seat alone, for a person or for an outsider, else a colleague seat's or nobody's — a
 // requester who may change nothing, whose turn the write is still made in for
 // the seat's own work. Actor.WrittenFor, composed from the same ceiling, is
 // stamped beside it on every request the write forms ([written]).
@@ -332,11 +332,11 @@ type codeCaller struct {
 // company reads nothing, and one the node could not compose or decide is
 // answered as a node that could not tell, never as a turn nobody woke. An
 // admitted colleague seat rides on every read as the ceiling, judged by the
-// answering node ([gitlet.JudgeRead]); an admitted person bounds nothing.
+// answering node ([gitlet.JudgeRead]); a person and an outsider bound nothing.
 //
 // Composed FIRST, before any argument is read: whom a call reads for decides
-// whether it reads at all, and composing reads the chart and the identity
-// directory, never a log's barrier. A person's or token's call is no deputy.
+// whether it reads at all, and composing waits on no log's barrier. A person's
+// or token's call is no deputy.
 func (d CodeDeps) caller(ctx context.Context, turn *turnctx.Turn, tool string) (codeCaller, *tools.Result) {
 	return d.callerOn(ctx, turn, tool, authz.Action(tool))
 }
@@ -368,7 +368,7 @@ func (d CodeDeps) callerOn(ctx context.Context, turn *turnctx.Turn, tool string,
 				"decided for as well as for you. Nothing was read. Try again shortly.", tool))
 		return codeCaller{}, &r
 	}
-	if ceiling.Kind == authz.CeilingNone {
+	if ceiling.Unbounded() {
 		return c, nil
 	}
 	dec := authz.DecideWithin(ctx, turnctx.Principal(turn), ceiling, action, authz.Object{}, d.Chart,
