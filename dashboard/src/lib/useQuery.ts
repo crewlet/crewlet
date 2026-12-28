@@ -40,6 +40,12 @@ import { useAskedAgainOnFailure } from "./failedReads.ts";
 
 export interface QueryResult<T> {
   data: T | null;
+  /**
+   * Whether [data] answers the question before the one asked now, which it does until that is
+   * answered, and also where that is refused: for a screen that must not draw one person's rows
+   * under another's name.
+   */
+  ofLastQuestion?: true;
   /** True only before the FIRST answer. A poll keeps the last answer on
    *  screen — replacing a rendered table with a skeleton every 30 seconds is
    *  how a polled screen becomes unreadable. True too, from its first render,
@@ -205,6 +211,16 @@ export function replacesData(code: QueryErrorCode): boolean {
   return code === "not_found" || code === "unauthorized" || code === "artifact_trashed";
 }
 
+/** What a hook holds before its first ask, and while its question is off. */
+const NOTHING_ASKED = {
+  data: null,
+  loading: false,
+  error: null,
+  refusal: null,
+  question: null,
+  answered: null,
+} as const;
+
 export function useQuery<K extends QueryName>(
   what: K,
   params?: Record<string, unknown>,
@@ -242,7 +258,9 @@ export function useQuery<K extends QueryName>(
      * none is active), and that answer is not a question still unanswered.
      */
     question: string | null;
-  }>({ data: null, loading: false, error: null, refusal: null, question: null });
+    /** The question [data] is the answer to, which a refusal of the next one leaves as it is. */
+    answered: string | null;
+  }>(NOTHING_ASKED);
 
   // Which generation of the effect is allowed to write state. A ref rather
   // than a captured boolean so a poll tick started by an earlier generation
@@ -300,7 +318,7 @@ export function useQuery<K extends QueryName>(
 
   useEffect(() => {
     if (!enabled) {
-      setState({ data: null, loading: false, error: null, refusal: null, question: null });
+      setState(NOTHING_ASKED);
       return;
     }
     const mine = ++generation.current;
@@ -321,7 +339,14 @@ export function useQuery<K extends QueryName>(
         // question waits the socket's (`waitMs` undefined).
         const data = await socket.query(what, withFloor(what, key), waitMs, asking.signal);
         if (generation.current !== mine) return;
-        setState({ data, loading: false, error: null, refusal: null, question });
+        setState({
+          data,
+          loading: false,
+          error: null,
+          refusal: null,
+          question,
+          answered: question,
+        });
       } catch (err) {
         if (generation.current !== mine) return;
         // A socket rejection always carries a code; anything else that
@@ -348,6 +373,7 @@ export function useQuery<K extends QueryName>(
           ...(detail ? { detail } : {}),
           ...(withheld ? { featureWithheld: withheld } : {}),
           question,
+          answered: prev.answered,
         }));
       } finally {
         if (generation.current === mine) {
@@ -453,6 +479,7 @@ export function useQuery<K extends QueryName>(
   // question, never off "no data", because null is an answer.
   return {
     data: state.data,
+    ...(state.data !== null && state.answered !== question ? { ofLastQuestion: true } : {}),
     loading: enabled && !current ? state.data === null : state.loading,
     error,
     refusal: current ? state.refusal : null,
