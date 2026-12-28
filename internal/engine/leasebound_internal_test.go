@@ -34,7 +34,7 @@ func TestEveryLeaseThisBuildTakesNamesItselfWithinItsRecord(t *testing.T) {
 		"a node's presence":  coord.NodeResource(node),
 		"a taker":            coord.TakerResource(process),
 		"a browser control":  coord.BrowserControlResource(widest),
-		"a growth act":       growthActResource("write/google_play/" + strings.Repeat("p", 10<<10)),
+		"a growth act":       growthActResource("write/meta_ads/" + strings.Repeat("p", 10<<10)),
 		"a module's renewal": moduleRenewalResource(widestRenewed()),
 		"an incarnation":     process,
 		"a node's hold":      node + "/" + widest.String(),

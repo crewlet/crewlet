@@ -32,13 +32,13 @@ func TestAWatcherIsToldOfEachLineAtError(t *testing.T) {
 	install(settings{level: slog.LevelInfo, format: FormatJSON, console: &out})
 	told := watched(t)
 
-	log := Get("chat.slack").With("seat", "eng.alice")
-	log.Info("slack_ready")
-	log.Warn("slack_slow", "error", "took 9s")
-	log.Error("slack_unavailable", "error", errors.New("bad token "+token), "attempt", 3)
-	log.Error("slack_gone", "attempt", 4)
+	log := Get("chat.lounge").With("seat", "eng.alice")
+	log.Info("lounge_ready")
+	log.Warn("lounge_slow", "error", "took 9s")
+	log.Error("lounge_unavailable", "error", errors.New("bad token "+token), "attempt", 3)
+	log.Error("lounge_gone", "attempt", 4)
 	log.Error("nats_server", "detail", "no space left")
-	log.Error("slack_refused", "detail", "the seat stays off chat", "error", "not_allowed", "detail", "asked again")
+	log.Error("lounge_refused", "detail", "the seat stays off chat", "error", "not_allowed", "detail", "asked again")
 	Get("mcp").WithGroup("server").With("component", "not this").Error("mcp_failed", "err", "exit 1")
 
 	var got []ErrorLine
@@ -51,10 +51,10 @@ func TestAWatcherIsToldOfEachLineAtError(t *testing.T) {
 		}
 		got = append(got, ErrorLine{Component: l.Component, Event: l.Event, Text: strings.SplitN(l.Text, " [", 2)[0]})
 	}
-	want := []ErrorLine{{Component: "chat.slack", Event: "slack_unavailable", Text: "bad token"},
-		{Component: "chat.slack", Event: "slack_gone"},
-		{Component: "chat.slack", Event: "nats_server", Text: "no space left"},
-		{Component: "chat.slack", Event: "slack_refused", Text: "not_allowed"},
+	want := []ErrorLine{{Component: "chat.lounge", Event: "lounge_unavailable", Text: "bad token"},
+		{Component: "chat.lounge", Event: "lounge_gone"},
+		{Component: "chat.lounge", Event: "nats_server", Text: "no space left"},
+		{Component: "chat.lounge", Event: "lounge_refused", Text: "not_allowed"},
 		{Component: "mcp", Event: "mcp_failed", Text: "exit 1"}}
 	if !slices.Equal(got, want) {
 		t.Errorf("told of %+v, want %+v", got, want)

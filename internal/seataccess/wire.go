@@ -142,10 +142,9 @@ func (a Answer) LaneName(lane Lane) string {
 // renders from its custom resources.
 const ManagedByOperator = "operator"
 
-// InstallLink is the answer of the Slack install seat action and of a trip's: a
-// fresh, single-use link a person follows to approve or make one agent's app.
-// Minted on request and never stored or answered on a read.
-type InstallLink struct {
+// TripLink is the answer of a trip that begins: the page of the engine's own a
+// person leaves from, single-use and never answered on a read.
+type TripLink struct {
 	URL string `json:"url"`
 }
 

@@ -18,7 +18,7 @@
  * agent's Seat object, so the tab says so in one line and draws nothing that
  * writes a revision (no switch, picker, scope, Keep or save). Actions at the
  * vendor write none and still run: rotate, remove, restore, retry, check
- * again, install, and a trip there and back.
+ * again, and a trip there and back.
  *
  * THE DRAFT IS ASK CREWLET'S TO READ AND PROPOSE TO (`assistantDraft.ts`):
  * every control is a field, set through the same update path the control
@@ -395,17 +395,15 @@ export const AgentsAccess = memo(function AgentsAccess({
   // THE TAB OPENS IN THE CLICK, so a popup blocker lets it through, and goes
   // to the link once the engine has minted it: single-use, so never stored.
   // A BLOCKED TAB is said, and the link drawn where the button was.
-  const leave = async (seat: AccessSeat, lane: Lane, trip: string | undefined) => {
+  const leave = async (seat: AccessSeat, lane: Lane, trip: string) => {
     const tab = window.open("", "_blank");
     begin(seat, lane, "leave");
     try {
-      const { url } =
-        trip === undefined
-          ? await accessApi.install(kind, seat.handle, lane.key)
-          : await accessApi.trip(kind, seat.handle, lane.key, trip);
+      const { url } = await accessApi.trip(kind, seat.handle, lane.key, trip);
       // A TRIP LEAVES FROM A PAGE OF THE ENGINE'S, at the address that its operator gave it.
-      const safe = trip === undefined ? ["https:"] : ["https:", "http:"];
-      if (!safe.includes(new URL(url).protocol)) throw new Error("The link was not secure.");
+      if (!["https:", "http:"].includes(new URL(url).protocol)) {
+        throw new Error("The link was not a web address.");
+      }
       if (tab) {
         tab.opener = null;
         tab.location.href = url;
@@ -751,7 +749,7 @@ export const AgentsAccess = memo(function AgentsAccess({
               <span className="agent-access-quiet">
                 {lane.permissions
                   ? permissionCount(lane, want.permissions)
-                  : (laneWords(lane).fixed ?? levelName(lane, want.level))}
+                  : levelName(lane, want.level)}
               </span>
             ) : lane.multiple && lane.levels.length > 0 ? (
               <Select
@@ -784,8 +782,6 @@ export const AgentsAccess = memo(function AgentsAccess({
                 disabled={locked || seat.departed}
                 onChange={(v) => change(seat, lane, (d) => withLevel(d, seat, lane, String(v)))}
               />
-            ) : laneWords(lane).fixed ? (
-              <span className="agent-access-quiet">{laneWords(lane).fixed}</span>
             ) : null}
           </>
         );
@@ -1206,7 +1202,7 @@ type Pending = AccessSeatAction | "leave" | undefined;
 /** A link to the vendor that the browser would not open in a new tab, and the trip it is of. */
 interface KeptLink {
   url: string;
-  trip: string | undefined;
+  trip: string;
 }
 
 /**
@@ -1242,8 +1238,8 @@ function laneMessage({
   pending: Pending;
   kept: KeptLink | undefined;
   onAct: (action: "retry" | "keep" | "restore" | "done") => void;
-  /** Goes to the vendor: on the trip named, or for its install. */
-  onLeave: (trip: string | undefined) => void;
+  /** Goes to the vendor, on the trip named. */
+  onLeave: (trip: string) => void;
   /** `kept` was followed, and is good only once: the button is what makes another. */
   onFollow: () => void;
   onRemove: () => void;
@@ -1436,10 +1432,8 @@ function laneMessage({
     const todo = error?.said || waiting?.text;
     if (!todo) return null;
     const trip = error?.trip;
-    const leaves = trip?.label ?? laneWords(lane).install;
     // ONE OF ANOTHER TRIP is of one that somebody has been on since.
     const link = kept?.trip === trip?.name ? kept : undefined;
-    const page = trip ? "page" : "install page";
     // A WAIT FOR A TRIP has the one button that begins it.
     const control = trip ? null : setup;
     const where = at(error?.action_url ?? waiting?.action_url);
@@ -1459,17 +1453,17 @@ function laneMessage({
                   external
                   onClick={onFollow}
                 >
-                  Open the {page}
+                  Open the page
                 </ButtonLink>
-              ) : !busy && leaves ? (
+              ) : !busy && trip ? (
                 <Button
                   size="small"
                   variant="secondary"
                   loading={pending === "leave"}
                   disabled={pending !== undefined && pending !== "leave"}
-                  onClick={() => onLeave(trip?.name)}
+                  onClick={() => onLeave(trip.name)}
                 >
-                  {leaves}
+                  {trip.label}
                 </Button>
               ) : null)}
             {!busy && !control && press("done", "Done, check again", true)}
@@ -1477,7 +1471,7 @@ function laneMessage({
         }
       >
         <p>{asSentence(todo)}</p>
-        {link && <p>{`Your browser kept the ${page} from opening in a new tab.`}</p>}
+        {link && <p>Your browser kept the page from opening in a new tab.</p>}
       </Callout>
     );
   }
@@ -1595,13 +1589,11 @@ function Details({
                       "Provided externally"
                     ) : saved?.identity ? (
                       // AN ENGINE-HELD LANE seals nothing per agent but its own identity's
-                      // credential, and an own-only lane with none kept has nothing at all.
+                      // credential.
                       saved.identity.holds === "company" ? (
                         "The company's, held by Crewlet"
-                      ) : saved.identity.name || saved.identity.id ? (
-                        `${saved.identity.name ?? saved.identity.id}, held by Crewlet`
                       ) : (
-                        "Not set up yet"
+                        `${saved.identity.name ?? saved.identity.id}, held by Crewlet`
                       )
                     ) : (
                       "Not minted yet"

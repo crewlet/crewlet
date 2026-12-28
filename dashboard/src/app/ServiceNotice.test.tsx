@@ -108,7 +108,7 @@ test("a hidden knowledge base offers Doclet's page", async () => {
 
 // EACH SERVICE OPENS ITS OWN LINE. Mutation: send every service but the
 // tracker to Doclet's line, as the link did before chat was a service,
-// and a company talking on Slack is shown Doclet.
+// and a company talking on a vendor's chat is shown Doclet.
 test("a chat run elsewhere offers Chatlet's page", async () => {
   mount(
     "chat",
@@ -231,17 +231,17 @@ test("an address under Doclet names the app that keeps the company's pages", asy
 // Chatlet, and called a vendor's to anybody else. Mutation: drop the chat arm of
 // `noticeTitle` and every case here fails.
 test("an address under Chatlet names where the company talks instead", async () => {
-  const slack: OrgServices = {
+  const elsewhere: OrgServices = {
     tracker: "worklet",
     knowledge: "doclet",
     chat: "vendor",
     code: "gitlet",
   };
-  mount("chat", ["chatlet"], slack, ["chatlet"], { name: "slack", title: "Slack" });
-  expect(await screen.findByText("This company talks on Slack")).toBeTruthy();
+  mount("chat", ["chatlet"], elsewhere, ["chatlet"], { name: "lounge", title: "Acme Lounge" });
+  expect(await screen.findByText("This company talks on Acme Lounge")).toBeTruthy();
   expect(screen.getByText("Chatlet is not in use here.")).toBeTruthy();
-  expect(noticeTitle("chat", slack)).toBe("This company talks on a vendor's chat");
-  expect(noticeTitle("chat", { ...slack, chat: "none" })).toBe("This company runs no chat");
+  expect(noticeTitle("chat", elsewhere)).toBe("This company talks on a vendor's chat");
+  expect(noticeTitle("chat", { ...elsewhere, chat: "none" })).toBe("This company runs no chat");
 });
 
 // A SERVICE THE COMPANY RUNS AND THIS NODE HAS NOT STARTED says so: the company

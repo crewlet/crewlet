@@ -17,8 +17,8 @@ func TestOnlyAConnectedIntegrationHasSeatAccess(t *testing.T) {
 		kind string
 		want bool
 	}{
-		"connected":              {config.Integrations{GoogleCloud: &config.GoogleCloud{}}, "google_cloud", true},
-		"not connected":          {config.Integrations{GoogleCloud: &config.GoogleCloud{}}, "slack", false},
+		"connected":              {config.Integrations{SSH: &config.SSH{}}, "ssh", true},
+		"not connected":          {config.Integrations{SSH: &config.SSH{}}, "atlassian", false},
 		"atlassian through jira": {config.Integrations{Jira: &config.Jira{}}, "atlassian", true},
 		"atlassian with only the organization": {
 			config.Integrations{Atlassian: &config.Atlassian{}}, "atlassian", false},

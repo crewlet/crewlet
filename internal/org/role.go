@@ -44,7 +44,6 @@ type Transport string
 // The transports a typed contact identity can name. Jira and Confluence are two
 // transports over one Atlassian account id.
 const (
-	TransportSlack      Transport = "slack"
 	TransportJira       Transport = "jira"
 	TransportConfluence Transport = "confluence"
 )
@@ -78,11 +77,6 @@ type EnvLookup func(name string) (string, bool)
 // because variable names are case-sensitive and a lowercased reference is
 // permanently unresolvable.
 type HumanContact struct {
-	// SlackUserID is a Slack member id (U0123456789) — <@…> mentions and
-	// DM delivery. Kept in the case it was written: an id is opaque, and
-	// Slack tells a developer to assume nothing about its characters.
-	SlackUserID string `yaml:"slack_user_id,omitempty" json:"slack_user_id,omitempty"`
-
 	// AtlassianAccountID is an Atlassian Cloud account id — one id covers
 	// both Jira and Confluence: assignments, <ri:user> mention markup, and
 	// sender attribution on inbound webhooks. Kept in the case it was
@@ -111,6 +105,11 @@ type PeopleApp struct {
 	// Mention is the text around the account where an agent names a person there:
 	// joined by it, that is what the agent writes. Nil for an app with no way to.
 	Mention []string
+
+	// AccountAt is the connection whose account a person has here too: the one to its
+	// module, for a product that says nothing of people itself. Empty for an app that
+	// has accounts of its own, and an account under such a product's name is nobody's.
+	AccountAt string
 }
 
 // Fold is the one spelling of an account at this app.
@@ -122,7 +121,7 @@ func (a PeopleApp) Fold(account string) string {
 }
 
 // contactField describes one identity field: what an operator writes, and where
-// the value lives. Each holds an OPAQUE id (Slack member id, Atlassian account id):
+// the value lives. Each holds an OPAQUE id (an Atlassian account id):
 // nothing says two that differ in case are one account, so none is folded.
 type contactField struct {
 	// key is the config key, so an error names what the operator typed
@@ -138,14 +137,12 @@ type contactField struct {
 // Indices into contactFields. Named so the transport table below reads as
 // a mapping rather than as magic numbers.
 const (
-	fieldSlackUserID = iota
-	fieldAtlassianAccountID
+	fieldAtlassianAccountID = iota
 )
 
 // contactFields is every identity a contact can carry, in config order.
 // Treat as immutable.
 var contactFields = []contactField{
-	{key: "slack_user_id", value: func(c *HumanContact) *string { return &c.SlackUserID }},
 	{key: "atlassian_account_id", value: func(c *HumanContact) *string { return &c.AtlassianAccountID }},
 }
 
@@ -161,7 +158,6 @@ var contactTransports = []struct {
 	field     int
 	title     string
 }{
-	{TransportSlack, fieldSlackUserID, "Slack"},
 	{TransportJira, fieldAtlassianAccountID, "Jira"},
 	{TransportConfluence, fieldAtlassianAccountID, "Confluence"},
 }
@@ -178,7 +174,7 @@ type Identity struct {
 	Transport  Transport
 	ExternalID string
 
-	// Key is where the contact has the account: `slack_user_id`, `accounts.<name>`.
+	// Key is where the contact has the account: `atlassian_account_id`, `accounts.<name>`.
 	// Two surfaces that know a person by one account share it, and two accounts
 	// that only read alike do not.
 	Key string
@@ -257,9 +253,14 @@ func (c *HumanContact) all() []contactAccount {
 		}
 		a := contactAccount{key: AccountKey(name), path: []any{"contact", "accounts", name},
 			value: c.Accounts[name], set: func(v string) { c.Accounts[name] = v }}
-		if app, known := c.apps[name]; known {
+		if app, known := c.apps[name]; known && app.AccountAt == "" {
 			a.lowercase, a.mention = app.IgnoreCase, app.Mention
 			a.as = []Identity{{Transport: Transport(name), Title: app.Title}}
+			for _, other := range slices.Sorted(maps.Keys(c.apps)) {
+				if c.apps[other].AccountAt == name {
+					a.as = append(a.as, Identity{Transport: Transport(other), Title: c.apps[other].Title})
+				}
+			}
 		}
 		out = append(out, a)
 	}
@@ -395,26 +396,6 @@ func (c *HumanContact) ResolvedIdentities(lookup EnvLookup) []Identity {
 	}
 	return out
 }
-
-// SlackIdentity is a seat's own Slack app: the signing secret its transport
-// verifies inbound deliveries with, and the bot token it resolves the seat's
-// own Slack identity from. Each agent has its own app, which is what makes an
-// agent's messages come from that agent rather than from a shared company
-// bot.
-//
-// These drive the TRANSPORT only. The Slack tool server is a separate MCP
-// entry, and its bot token is named again under mcp_env.slack — two
-// consumers, one secret, named twice on purpose so an operator can split
-// them. The engine's own transport posts no message: every message an agent
-// sends is the MCP server's call on this same token, which is also why
-// nothing here names a channel.
-type SlackIdentity struct {
-	BotToken      string `yaml:"bot_token,omitempty" json:"bot_token,omitempty"`
-	SigningSecret string `yaml:"signing_secret,omitempty" json:"signing_secret,omitempty"`
-}
-
-// IsZero reports an unconfigured Slack identity.
-func (s SlackIdentity) IsZero() bool { return s == SlackIdentity{} }
 
 // RoleSandboxMCP is which of the seat's MCP servers the harness gets.
 //
@@ -783,8 +764,6 @@ type Role struct {
 	// refuses it there.
 	Placement placement.SeatPlacement `yaml:"placement,omitempty" json:"placement,omitzero"`
 
-	Slack SlackIdentity `yaml:"slack,omitempty" json:"slack,omitzero"`
-
 	// Project and Space are this seat's tracker and knowledge IDENTITY:
 	// where inbound activity with no better recipient routes, and where the
 	// seat files its work. Meaningful for a root-level seat; for a
@@ -942,7 +921,6 @@ func (r *Role) humanForbidden() []string {
 		{"token_budget", len(r.TokenBudget) > 0},
 		{"schedules", len(r.Schedules) > 0},
 		{"placement", !r.Placement.IsAnywhere()},
-		{"integrations.slack", !r.Slack.IsZero()},
 		{"project", r.Project != ""},
 		{"space", r.Space != ""},
 		{"mcp_env", len(r.MCPEnv) > 0},
@@ -1093,7 +1071,7 @@ func (r *Role) fieldFaults(name string) []error {
 // fieldOf is where a rule about these authored fields is reported: at the
 // field itself when there is exactly one, and at the seat when there are
 // several, since one message names them all and belongs to none of them
-// alone. A name is dotted field names (integrations.slack), never a map key.
+// alone. A name is dotted field names, never a map key.
 func fieldOf(names []string) []any {
 	if len(names) != 1 {
 		return nil

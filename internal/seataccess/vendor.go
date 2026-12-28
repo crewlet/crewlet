@@ -60,21 +60,19 @@ type OpenInput struct {
 	// run is the loop's.
 	Operator string
 
-	// Sink seals a COMPANY value the session itself must keep current
-	// before it can act: Slack's app-configuration token, whose refresh
-	// token is single use, so a rotation is sealed before it is used. A
-	// seat's credentials never go through it (the sync seals [Minted]), save
-	// for what the engine makes for an agent of a connected module: a second
-	// one would break the vendor's page a person pasted the first into, so
-	// the session makes it only where the store holds none.
-	// Nil on a preview, where the session rotates nothing.
+	// Sink seals a COMPANY value the session itself must keep current before it
+	// can act: a token whose refresh token is single use, so a rotation is
+	// sealed before it is used. A seat's credentials never go through it (the
+	// sync seals [Minted]), save for what the engine makes for an agent of a
+	// connected module: a second one would break the vendor's page a person
+	// pasted the first into, so the session makes it only where the store holds
+	// none. Nil on a preview, where the session rotates nothing.
 	Sink provision.TokenSink
 
 	// WebhookBase is the public address vendors reach this deployment at
-	// ([setup.PassInput.WebhookBase]), which Slack builds each app's
-	// request and redirect URLs from, and a connected module each agent's
-	// own webhook. Empty on a preview, where the session creates and
-	// restores nothing.
+	// ([setup.PassInput.WebhookBase]), which a connected module builds each
+	// agent's own webhook from. Empty on a preview, where the session creates
+	// and restores nothing.
 	WebhookBase string
 
 	// Derive is a 32-byte key for one purpose, derived from the fleet's
@@ -82,11 +80,6 @@ type OpenInput struct {
 	// for a fingerprint the ledger may record in place of a value. Nil where
 	// the caller holds no keyring, as a migration's read does.
 	Derive func(info string) []byte
-
-	// Tokens issues what a session checks an identity with where nothing is
-	// sealed ([IssuedTokens]); nil on a preview or a migration's read, which
-	// check no identity.
-	Tokens IssuedTokens
 
 	// Reads is what the company half of the same pass already read at the
 	// vendor, handed on so the session reads it no second time: Google
@@ -389,10 +382,9 @@ type Catalog struct {
 	Kind integration.Kind
 
 	// Credentials are the fields the engine seals per seat for this kind, the
-	// credential itself first: `TOKEN` and `EMAIL`
-	// for Atlassian; `BOT_TOKEN` and `SIGNING_SECRET` for Slack. Each is sealed under
-	// [Catalog.SinkName]. Empty only where every lane's credential is issued
-	// at use ([LaneSpec.Issued]).
+	// credential itself first: `TOKEN` and `EMAIL` for Atlassian. Each is
+	// sealed under [Catalog.SinkName]. Empty only where every lane's credential
+	// is issued at use ([LaneSpec.Issued]).
 	Credentials []string
 
 	// Space is where a connection to a module has them sealed. Its owner chose
@@ -456,8 +448,7 @@ type LaneSpec struct {
 	Lane Lane
 
 	// Levels is whether the lane grants by level (every lane but one
-	// that grants permissions, and Slack, whose scopes live in the app's
-	// manifest).
+	// that grants permissions).
 	Levels bool
 
 	// LiveLevels is whether the levels are read live from the vendor rather
@@ -482,14 +473,12 @@ type LaneSpec struct {
 	ScopeWords *ScopeWords
 
 	// CreatedBy and EnabledBy are who makes the account and who turns it
-	// back on: [ByYou] for a Slack install.
+	// back on: [ByYou] for one a person approves at the vendor.
 	CreatedBy StepActor
 	EnabledBy StepActor
 
 	// Rotatable is whether a person can ask to rotate the credential.
-	// A lane whose tokens are issued hourly has nothing to rotate; Slack's
-	// rotate revokes the bot token and waits for a person to approve the
-	// reinstall.
+	// A lane whose tokens are issued hourly has nothing to rotate.
 	Rotatable bool
 
 	// Issued is the field of a lane whose credential the engine issues at use
@@ -632,7 +621,7 @@ func WithReach(o Options, v Vendor, c *config.Company, roster *org.Organization)
 }
 
 // Listing is what the vendor's session itself listed for the lane, whatever
-// the company document's list made of Scope: what a company reader reaches.
+// the company document's list made of Scope.
 func (o Options) Listing() []string {
 	if o.ScopeDocument {
 		return o.ScopeListed
@@ -807,12 +796,8 @@ type Options struct {
 	ScopeTyped string `json:"scope_typed,omitempty"`
 
 	// ScopeUnlisted is why the entries a seat may be given could not be
-	// listed, in a person's words; "" where they were. ScopeUnanswered marks
-	// a vendor that did not answer the listing just now, which says nothing
-	// of the company's reach (Crewlet asks again shortly), apart from one
-	// that refused it or a connection not set up yet.
-	ScopeUnlisted   string `json:"scope_unlisted,omitempty"`
-	ScopeUnanswered bool   `json:"scope_unanswered,omitempty"` //wiregate:absent-is-false the vendor answered, or nothing was asked
+	// listed, in a person's words; "" where they were.
+	ScopeUnlisted string `json:"scope_unlisted,omitempty"`
 
 	// ScopeLive is whether Scope and ScopeOpen were answered by the vendor's
 	// session just now; false where it could not be read, so an empty Scope

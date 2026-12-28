@@ -66,7 +66,6 @@ import {
   ValueField,
   type ValueFieldKind,
 } from "@crewlethq/ui";
-import { CopyGlyph, FileTextGlyph } from "@crewlethq/icons/glyphs";
 import { marked, paths, Problems, withProblems } from "~/ui/Problems.tsx";
 import { VerdictResult } from "./VerdictResult.tsx";
 import { pathSegment, rest, RestError } from "~/protocol/index.ts";
@@ -103,7 +102,6 @@ import { fillTemplate, placesIn, settledBy, vendorLink } from "./places.ts";
 import { LiveBlock, useMintFirst } from "./LiveBlock.tsx";
 import { NeedsFirst, SetupStepsAside, SetupStepsSheet } from "./SetupSteps.tsx";
 import { RedirectStep } from "./RedirectStep.tsx";
-import { AddIdentity } from "~/components/growth/SetupSteps.tsx";
 import { useNarrowerThan } from "~/lib/useNarrowerThan.ts";
 import { useWaiting } from "~/lib/waiting.ts";
 import type { ConnectionTo } from "./integrations/address.ts";
@@ -228,7 +226,6 @@ export function FieldHelp({
 export function valueKind(
   kind: Exclude<SetupRequirementKind, "consent" | "redirect">,
 ): ValueFieldKind {
-  if (kind === "add_identity") return "text";
   return kind === "toggle" ? "choice" : kind;
 }
 
@@ -248,7 +245,7 @@ function remPx(): number {
   return Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
 }
 
-/** The risks a form's tools warn of, once each (a per-seat app repeats its caution per agent). */
+/** The risks a form's tools warn of, once each (two surfaces of one tool may say the same). */
 export function cautionsOf(sections: SetupSection[]): SetupCaution[] {
   const seen = new Set<string>();
   return sections
@@ -315,7 +312,7 @@ export function gateOpen(r: SetupRequirement, answered: Answered): boolean {
 
 /** Whether a kind is a step at the vendor, holding no value (`setup.Kind.AtVendor`). */
 export function atVendor(kind: SetupRequirementKind): boolean {
-  return kind === "add_identity" || kind === "consent" || kind === "redirect";
+  return kind === "consent" || kind === "redirect";
 }
 
 /** Whether a requirement must be answered, given what the form now holds. */
@@ -599,8 +596,6 @@ export function SetupForm({
   const sections = useMemo(() => offered.filter((s) => !s.tool.held_by), [offered]);
   // THE NAMES THIS COMPANY HOLDS, so typing `$` in any box offers them.
   const { names: secretNames, refresh: refreshSecrets } = useSecretNames();
-  // Keyed by SECTION rather than by vendor, because a per-seat vendor has
-  // one section per seat and they all carry the same vendor key.
   // CONNECTING is "no section here is configured yet". It no longer decides
   // which fields the form shows — that is one list either way — only what
   // the dialog is CALLED and what its button says, which have to agree: a
@@ -677,27 +672,8 @@ export function SetupForm({
   }, [sections, ownBy]);
   const shown = useMemo(() => [...shownBy.values()].flat(), [shownBy]);
 
-  // WHAT THE ONE FORM RENDERS.
-  //
-  // A per-seat app keeps a heading per section, because each is a different
-  // agent's own credentials and the name is what says whose. Every other
-  // tool is one thing to the person filling the form in, whatever the config
-  // calls its blocks, so its surfaces run together with no headings and one
-  // fold at the end.
-  const perSeat = !alone && sections.some((section) => section.seat !== undefined);
-  // NOBODY IS COMING TO DO THIS FOR YOU, said once, at the top.
-  //
-  // Where an app's seats are mandatory (each agent acts as itself there, so
-  // an agent without its own credentials is an agent that cannot speak) and
-  // this build has no pass that can create them, every seat below is manual
-  // work. The card cannot say it, because a card with no roster looks
-  // exactly like an app with nothing to do.
-  const manualSeats = useMemo(
-    () => sections.some((section) => section.tool.seats_required && !section.tool.can_provision),
-    [sections],
-  );
-  // ONE INTRO PER DISTINCT SENTENCE. Two surfaces of one tool each carry
-  // their own summary, and a per-seat app repeats one summary per agent.
+  // ONE INTRO PER DISTINCT SENTENCE: two surfaces of one tool each carry
+  // their own summary.
   const intros = useMemo(() => {
     const seen = new Set<string>();
     return (alone ? [] : sections)
@@ -708,8 +684,7 @@ export function SetupForm({
   // rather than under the field it is about, where it was one more sentence
   // in a paragraph nobody finished.
   const cautions = useMemo(() => (alone ? [] : cautionsOf(sections)), [sections, alone]);
-  // WHAT TO DO AT THE APP FIRST, from the one surface that says it: the
-  // steps are the tool's, and a per-seat app repeats them per agent.
+  // WHAT TO DO AT THE APP FIRST, from the one surface that says it.
   const steps = useMemo(() => {
     const all = agent
       ? (agent.module?.steps ?? [])
@@ -721,8 +696,7 @@ export function SetupForm({
   // work of connecting, half set up included, and noise to someone changing
   // a setting later. A person's own choice wins.
   const unfinished =
-    connecting ||
-    (agent ? !agent.satisfied : sections.some((section) => !section.tool.form_complete));
+    connecting || (agent ? !agent.satisfied : sections.some((section) => !section.tool.satisfied));
   const [ownChoice, setOwnChoice] = useState<boolean | null>(null);
   const chosen = onStepsOpen ? (stepsOpen ?? null) : ownChoice;
   const chooseSteps = onStepsOpen ?? setOwnChoice;
@@ -734,9 +708,7 @@ export function SetupForm({
   const beside = steps.length > 0 && !narrow;
   // The surfaces whose hooks a person has to register by hand.
   //
-  // COMPANY-LEVEL ONLY. A per-seat app has a delivery route per agent, and
-  // that address is rendered inside the agent's own block, where the name
-  // above it says whose it is.
+  // THE COMPANY'S ALONE: an agent's own address is in the steps of its form.
   const manual = useMemo(
     () =>
       sections.filter(
@@ -803,34 +775,14 @@ export function SetupForm({
       sections
         .map((section) => {
           const own = shownBy.get(sectionKey(section)) ?? [];
-          const { connect, more } = splitFields(own, answeredIn(section, own));
-          return { section, heading: perSeat ? section.name : "", connect, more };
+          return { section, ...splitFields(own, answeredIn(section, own)) };
         })
         .filter((g) => g.connect.length > 0 || g.more.length > 0),
-    [sections, shownBy, perSeat, answeredIn],
+    [sections, shownBy, answeredIn],
   );
-  // AN AGENT'S OWN BLOCK IS ITS OWN DISCLOSURE, and the rest of the form is
-  // not. A per-seat app asks for the same two credentials once per agent, so
-  // a company with ten agents opened a dialog with twenty inputs in one
-  // scroll and no way to see how many were left. Folded, the dialog opens as
-  // the roster it actually is: every agent named, each saying whether it is
-  // done, and one of them expanded to work in.
-  const seatGroups = useMemo(
-    () => (perSeat ? grouped.filter((g) => g.section.seat) : []),
-    [grouped, perSeat],
-  );
-  const plainGroups = useMemo(
-    () => (perSeat ? grouped.filter((g) => !g.section.seat) : grouped),
-    [grouped, perSeat],
-  );
-  // THE SHARED FOLD IS FOR THE COMPANY'S FIELDS ALONE. A seat's optional
-  // fields go inside that seat's own block: gathered at the foot of the
-  // dialog they lost the one thing that said whose they were, and a
-  // three-agent company showed three identical "Default channel" boxes in
-  // one list.
   const folded = useMemo(
-    () => plainGroups.flatMap(({ section, more }) => more.map((r) => ({ section, r }))),
-    [plainGroups],
+    () => grouped.flatMap(({ section, more }) => more.map((r) => ({ section, r }))),
+    [grouped],
   );
 
   /**
@@ -898,25 +850,7 @@ export function SetupForm({
   const [busy, setBusy] = useState(false);
   // The disclosure is closed until somebody opens it, or until a submission
   // is refused for a field inside it.
-  // The section whose write is in flight, so a refusal opens the block it
-  // came from. A ref rather than state: nothing renders from it, and a
-  // re-render between two writes would be a form moving under somebody.
-  const refused = useRef<SetupSection | undefined>(undefined);
   const [moreOpen, setMoreOpen] = useState(false);
-  // WHICH AGENT IS OPEN. Seeded once, from what each seat still needs: one
-  // agent's company opens straight into its fields, and a larger one opens
-  // on the first that is unfinished rather than on all of them at once.
-  //
-  // Seeded rather than derived, because a person opening and closing these
-  // is making a decision the form must not overrule on the next render.
-  const [openSeats, setOpenSeats] = useState<Record<string, boolean>>(() => {
-    const seats = sections.filter((section) => section.seat !== undefined);
-    const first = seats.find((section) => !seatOf(section)?.satisfied) ?? seats[0];
-    return first ? { [sectionKey(first)]: true } : {};
-  });
-  const setSeatOpen = useCallback((key: string, open: boolean) => {
-    setOpenSeats((was) => (was[key] === open ? was : { ...was, [key]: open }));
-  }, []);
   const onMoreToggle = (e: React.SyntheticEvent<HTMLDetailsElement>) => {
     setMoreOpen(e.currentTarget.open);
   };
@@ -964,11 +898,8 @@ export function SetupForm({
         refused.some((p) => p === r.config_path || p.endsWith("." + r.config_path));
 
       if (folded.some(({ r }) => named(r))) setMoreOpen(true);
-      for (const g of seatGroups) {
-        if ([...g.connect, ...g.more].some(named)) setSeatOpen(sectionKey(g.section), true);
-      }
     },
-    [folded, seatGroups, setSeatOpen],
+    [folded],
   );
 
   // A MINTABLE SECRET IS NOT ON THE FORM AT ALL, beyond the public view of
@@ -1122,15 +1053,10 @@ export function SetupForm({
     return out;
   }
 
-  /** Open the fold or the agent's block holding each of these fields. */
+  /** Open the fold where it holds one of these fields. */
   function revealFields(keys: string[]): void {
     const want = new Set(keys);
     if (folded.some(({ section, r }) => want.has(valueKey(section, r)))) setMoreOpen(true);
-    for (const g of seatGroups) {
-      if ([...g.connect, ...g.more].some((r) => want.has(valueKey(g.section, r)))) {
-        setSeatOpen(sectionKey(g.section), true);
-      }
-    }
   }
 
   /**
@@ -1268,10 +1194,6 @@ export function SetupForm({
       const held: string[] = [];
       const answers: { section: SetupSection; state?: SetupToolState }[] = [];
       for (const { section, body } of work) {
-        // WHICH AGENT THE ENGINE WAS ANSWERING ABOUT. A per-seat app writes
-        // one request per agent, so a banner reporting the third one's
-        // refusal over ten closed blocks names nothing a reader can act on.
-        refused.current = section;
         const saved = await rest.request(
           "POST",
           `/setup/integrations/${pathSegment(section.tool.key)}/inputs`,
@@ -1285,7 +1207,6 @@ export function SetupForm({
         if (answer.forge_held) held.push(answer.forge_held);
         answers.push({ section, state: answer.state });
       }
-      refused.current = undefined;
       // A SAVE ENDS WHAT ASK CREWLET POINTED AT on this form, and lets go of
       // the files it filled.
       clearSpotlight();
@@ -1320,8 +1241,8 @@ export function SetupForm({
       const connected = next === null && (connecting || finished);
       // WHAT THE BUTTON SAID. The title and the button already branch on
       // `connecting` — "a title reading Connect over a Save button is the
-      // wrong promise" — and the toast did not, so a dialog headed "Slack
-      // settings", submitted with Save, confirmed with "Slack connected".
+      // wrong promise" — and the toast did not, so a dialog headed "Atlassian
+      // settings", submitted with Save, confirmed with "Atlassian connected".
       toast.ok(
         rotated
           ? `${title} credentials rotated and republished`
@@ -1351,8 +1272,6 @@ export function SetupForm({
       setRerun(again);
       setReveal(next);
     } catch (err) {
-      const at = refused.current;
-      if (at?.seat !== undefined) setSeatOpen(sectionKey(at), true);
       if (!(err instanceof RestError)) {
         setError(String(err));
         return;
@@ -1383,11 +1302,8 @@ export function SetupForm({
             return;
           }
           setFieldErrors({ [valueKey(found.section, target)]: said });
-          // An error inside the disclosure is an error nobody can see. The
-          // same holds for an agent's own block, which is closed whenever
-          // somebody is working on a different agent.
-          if (found.section.seat !== undefined) setSeatOpen(sectionKey(found.section), true);
-          else if (!target.connect) setMoreOpen(true);
+          // An error inside the disclosure is an error nobody can see.
+          if (!target.connect) setMoreOpen(true);
           return;
         }
       }
@@ -1474,11 +1390,7 @@ export function SetupForm({
           person connecting Atlassian is connecting one thing, and this is
           one form: the surfaces are what the ENGINE talks to, and a reader
           filling in a site address does not need to know which of the two
-          config blocks it lands in.
-
-          A PER-SEAT app is the exception and keeps its headings, because
-          there each section is a different agent's own credentials and the
-          name is what says whose. */}
+          config blocks it lands in. */}
           <div className="int-form">
             {rotate !== undefined && !connecting && (
               <Callout variant="warning">
@@ -1506,13 +1418,6 @@ export function SetupForm({
                 <span>{heldWords(heldSurface(section))}</span>
               </Callout>
             ))}
-            {manualSeats && (
-              <Callout variant="neutral">
-                {/* ONE LINE. What follows it is the roster of agents to
-                configure, which says the rest by being there. */}
-                <span>{title} does not support automatic agent provisioning at the moment.</span>
-              </Callout>
-            )}
             {manual.map((section) => (
               // THE LINK MARK RATHER THAN THE NEUTRAL TONE'S INFO GLYPH: what this
               // strip carries IS an address, and the glyph is the half of the
@@ -1525,121 +1430,11 @@ export function SetupForm({
               </Callout>
             ))}
 
-            {plainGroups.map(({ section, heading, connect }) => (
+            {grouped.map(({ section, connect }) => (
               <Fragment key={sectionKey(section) + ":group"}>
-                {/* A HEADING ONLY OVER SOMETHING, AND ONLY TO TELL SURFACES APART.
-                A surface whose every field is optional contributes nothing
-                here (they are all in the fold below), and its heading stood
-                over the next surface's questions. A sheet with one company
-                group names nothing its title does not: "SLACK" under
-                "Connect Slack" was the vendor said twice. */}
-                {heading && connect.length > 0 && plainGroups.length > 1 && (
-                  <h2 className="int-section">{heading}</h2>
-                )}
                 {renderList(section, connect)}
               </Fragment>
             ))}
-
-            {/* ONE BLOCK PER AGENT, folded. Each is that agent's own app: its own
-            credentials, its own delivery address, and its own answer to
-            whether it is finished. */}
-            {seatGroups.map(({ section, heading, connect, more }) => {
-              const key = sectionKey(section);
-              const seat = seatOf(section);
-              const done = seat?.satisfied === true;
-              return (
-                <details
-                  key={key + ":seat"}
-                  className="int-seat-form"
-                  open={openSeats[key] ?? false}
-                  onToggle={(e) => setSeatOpen(key, e.currentTarget.open)}
-                >
-                  <summary className="int-seat-summary">
-                    <span className="int-seat-name">{heading}</span>
-                    {/* SOLID WHEN IT IS DONE. Outlined, the one row a reader
-                    scans for (the finished one) was the quietest thing on the
-                    card. */}
-                    <Tag
-                      variant={done ? "success" : "warning"}
-                      appearance={done ? "soft" : "outline"}
-                    >
-                      {done ? "Configured" : "Needs setup"}
-                    </Tag>
-                  </summary>
-                  <div className="int-seat-fields">
-                    {/* NO DELIVERY-ADDRESS BANNER. This agent's route is IN the
-                    manifest below, as its request URL, so pasting the app
-                    definition sets it: a banner telling somebody to paste the
-                    same address by hand is a second instruction for a step
-                    the first one already did. */}
-                    {/* THE APP THIS AGENT IS BUILT FROM, above the two boxes
-                    that are filled in from it, because it is the first step
-                    and the fields describe what comes back from it.
-
-                    OFFERED RATHER THAN EXPLAINED. Slack issues the
-                    credential that creates an app by hand, so an operator
-                    usually builds each agent's app themselves, and told only
-                    where to click they were reproducing seventeen scopes and
-                    five event subscriptions from a documentation table. One
-                    of them wrong is a bot that installs, reports success and
-                    sees an empty workspace. */}
-                    {/* AND WHY THERE IS NONE, where there could have been one.
-                    The field below tells an operator to paste a manifest, so
-                    an empty block is an instruction pointing at what is not
-                    there, and both causes (no public address, a role name
-                    past Slack's cap) are one edit away from fixed. */}
-                    {!seat?.manifest && seat?.manifest_note && (
-                      <Callout variant="warning">
-                        <span className="col" style={{ gap: 4 }}>
-                          <span>No app manifest for {heading} yet.</span>
-                          <span className="t-caption">{marked(seat.manifest_note)}</span>
-                        </span>
-                      </Callout>
-                    )}
-                    {seat?.manifest && (
-                      <details className="int-manifest">
-                        <summary className="int-summary int-manifest-summary">
-                          <FileTextGlyph size="sm" />
-                          {/* NOT "for SRE Lead". The block this sits in is that
-                          agent's and carries their name two lines above, so
-                          repeating it here says nothing and pushes the words
-                          that do off the end of a narrow dialog. */}
-                          <span>App manifest</span>
-                          <span className="spacer" />
-                          {/* COPYING IT DOES NOT OPEN IT. A button inside a
-                          summary toggles the disclosure on its way through,
-                          so an operator who only wanted the text got the
-                          forty lines they were copying instead of it.
-
-                          AND THAT IS WHY IT IS NOT uilet's `CopyButton`.
-                          That one owns its own handler and passes the event
-                          to nobody, so there is no way to cancel the
-                          summary's default from inside it. The plain button
-                          plus `navigator.clipboard` is what keeps the
-                          disclosure shut. */}
-                          <Button
-                            size="small"
-                            variant="secondary"
-                            leadingIcon={<CopyGlyph size="sm" />}
-                            onClick={(e) => {
-                              e.preventDefault();
-                              void navigator.clipboard?.writeText(seat.manifest ?? "");
-                            }}
-                          >
-                            Copy
-                          </Button>
-                        </summary>
-                        {/* READ AS WELL AS PASTED: an operator comparing this
-                        against an app they already have is reading a diff, so
-                        it scrolls rather than wrapping. */}
-                        <pre className="int-manifest-text">{seat.manifest}</pre>
-                      </details>
-                    )}
-                    {renderList(section, [...connect, ...more])}
-                  </div>
-                </details>
-              );
-            })}
 
             {/* ONE FOLD FOR THE WHOLE TOOL, for the same reason: two "More
             settings" rows in one dialog is the config's shape showing
@@ -1842,9 +1637,7 @@ export function SetupForm({
         className="col gap-1"
         {...(shown ? { id: `${blockIds}${key}`, tabIndex: -1 } : {})}
       >
-        {r.kind === "add_identity" && r.identity ? (
-          <AddIdentity step={r.identity} product={section.name} why={r.hint} />
-        ) : r.kind === "consent" ? (
+        {r.kind === "consent" ? (
           <ConsentSignIn
             kind={section.tool.key}
             label={r.label}

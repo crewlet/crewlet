@@ -497,7 +497,7 @@ export function AvatarField({
 /** An account at a connected app, as a choice among the identities a contact has fields for. */
 export const accountChoice = (connection: string): string => `accounts.${connection}`;
 
-/** One contact identity for a human seat: which surface, and the identity there. */
+/** One contact identity for a human seat: which surface, where there are several, and the identity there. */
 export function ContactField({
   identity,
   accounts,
@@ -522,13 +522,15 @@ export function ContactField({
   const hint = accounts.find((a) => accountChoice(a.connection) === identity)?.people?.hint;
   return (
     <div className="builder-pair">
-      <ConfigField
-        label="Contact"
-        kind="choice"
-        choices={choices}
-        value={identity}
-        onChange={onIdentity}
-      />
+      {choices.length > 1 && (
+        <ConfigField
+          label="Contact"
+          kind="choice"
+          choices={choices}
+          value={identity}
+          onChange={onIdentity}
+        />
+      )}
       <ConfigField
         label={choices.find((c) => c.value === identity)?.label ?? identity}
         kind="id"

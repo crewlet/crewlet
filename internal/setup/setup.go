@@ -136,11 +136,6 @@ const (
 	// surface rejects on every submission.
 	KindToggle Kind = "toggle"
 
-	// KindAddIdentity is a step a person takes at the vendor, never a value
-	// the document holds: adding an identity Crewlet made, by its email, at a
-	// role ([Requirement.Identity]). Nothing is submitted for it.
-	KindAddIdentity Kind = "add_identity"
-
 	// KindConsent is a sign-in a person makes at the vendor, never a value
 	// the document holds: its control starts the integration's consent
 	// sign-in (`POST /setup/integrations/{kind}/consent`, ADR-0178), and the
@@ -155,14 +150,13 @@ const (
 
 // Kinds is every kind, in no significant order.
 var Kinds = []Kind{
-	KindSecret, KindURL, KindID, KindChoice, KindText, KindHandle, KindEmail, KindToggle, KindAddIdentity, KindConsent,
-	KindRedirect,
+	KindSecret, KindURL, KindID, KindChoice, KindText, KindHandle, KindEmail, KindToggle, KindConsent, KindRedirect,
 }
 
-// AtVendor reports whether k is a step a person takes at the vendor (an
-// identity added, a sign-in, an address registered): the document holds no
-// value for it, so nothing is submitted for it and no save waits on it.
-func (k Kind) AtVendor() bool { return k == KindAddIdentity || k == KindConsent || k == KindRedirect }
+// AtVendor reports whether k is a step a person takes at the vendor (a
+// sign-in, an address registered): the document holds no value for it, so
+// nothing is submitted for it and no save waits on it.
+func (k Kind) AtVendor() bool { return k == KindConsent || k == KindRedirect }
 
 // RedirectStep is a [KindRedirect] requirement's address: URL, "" where the
 // engine has no public address, and Key, the Tier A setting URL is built on,
@@ -171,10 +165,6 @@ type RedirectStep struct {
 	URL string `json:"url"`
 	Key string `json:"key"`
 }
-
-// GroupSignIn is [Requirement.Group] for the Google sign-in client, asked on
-// the Google page apart from the connection.
-const GroupSignIn = "sign_in"
 
 // FillRedirects gives every [KindRedirect] requirement in reqs the engine's
 // sign-in callback url and the setting key it is built on: the running
@@ -185,29 +175,6 @@ func FillRedirects(reqs []Requirement, url, key string) {
 			reqs[i].Redirect = &RedirectStep{URL: url, Key: key}
 		}
 	}
-}
-
-// IdentityStep is a [KindAddIdentity] requirement's step: the email a person
-// adds at the vendor, the role it needs, and where.
-type IdentityStep struct {
-	Email string `json:"email"`
-	// Role is the vendor's own role ID and its name.
-	Role IdentityRole `json:"role"`
-	// Where is how to reach the vendor's page for it, the page linked.
-	Where vendortext.Text `json:"where"`
-	// Level is "company" for the company's own identity, "seat" for one
-	// seat's, which Seat then names.
-	Level string `json:"level"`
-	Seat  string `json:"seat,omitempty"`
-	// State is "present" where the engine saw the identity hold the role,
-	// "missing" where it saw it not, and "unknown" before it has looked.
-	State string `json:"state"`
-}
-
-// IdentityRole is a vendor role an identity is added at.
-type IdentityRole struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
 }
 
 // Valid reports whether k is a kind this build knows.
@@ -283,8 +250,7 @@ type Requirement struct {
 	// ordering, not VISIBILITY: the form is the same one in both directions.
 	//
 	// NOT the same as Required: a connect field can be optional to the
-	// integration (Slack works with an app that a person made) and still be what you
-	// are asked for when you press Connect.
+	// integration and still be what you are asked for when you press Connect.
 	Connect bool `json:"connect,omitempty"`
 
 	// Shared marks a value that is ONE value across every surface of its
@@ -297,10 +263,6 @@ type Requirement struct {
 	// NOT "has the same field name": Jira's and Confluence's `url` are
 	// different addresses, which is why this is declared, not inferred.
 	Shared bool `json:"shared,omitempty"`
-
-	// Group is the form a field is asked in where an integration has more
-	// than one: "" its connection, [GroupSignIn] the Google sign-in client.
-	Group string `json:"group,omitempty"`
 
 	// Hidden marks a value the form writes without asking for it.
 	//
@@ -348,10 +310,6 @@ type Requirement struct {
 	// block, run at the vendor, prints this value. Required to finish, it never
 	// holds a save (the package doc's "An outside step's output").
 	PrintedBy string `json:"printed_by,omitempty"`
-
-	// Identity is a [KindAddIdentity] requirement's step, nil for any other
-	// kind.
-	Identity *IdentityStep `json:"identity,omitempty"`
 
 	// Redirect is a [KindRedirect] requirement's address, nil for any other
 	// kind and until [FillRedirects] runs.
@@ -434,13 +392,12 @@ type Requirement struct {
 	// Seat is the handle a per-seat requirement belongs to, empty for a
 	// company-wide one.
 	//
-	// IT CHANGES WHAT ConfigPath MEANS, and it has to. A company-wide
-	// path is absolute (`integrations.slack.app_config_token`); a per-seat
-	// one is RELATIVE TO THE SEAT (`integrations.slack.bot_token`),
-	// because a seat is addressed by its handle rather than by its
-	// position, and a merge patch cannot reach a list element without
-	// replacing the whole list. So a per-seat write goes through the
-	// entity route instead, where the handle IS the address.
+	// IT CHANGES WHAT ConfigPath MEANS, and it has to. A company-wide path is
+	// absolute (`integrations.jira.token`); a per-seat one is RELATIVE TO THE
+	// SEAT (`mcp_env.atlassian.JIRA_API_TOKEN`), because a seat is addressed by
+	// its handle rather than by its position, and a merge patch cannot reach a
+	// list element without replacing the whole list. So a per-seat write goes
+	// through the entity route instead, where the handle IS the address.
 	Seat string `json:"seat,omitempty"`
 
 	// Stored is what the config document holds at ConfigPath right now: a

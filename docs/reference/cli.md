@@ -1176,7 +1176,7 @@ unit keys, bad cron expressions, invalid timezones, two seats declaring one
 contact identity, and a knowledge scope with no backend all fail here rather
 than at run time. A human seat with **no** contact identity is not among them
 (a person who works only through the dashboard has no chat account to name):
-validation admits it, and on a company that talks on Slack, or on a connected
+validation admits it, and on a company that talks on a connected
 chat app whose module says how to mention people, prints a warning at its
 `contact` when it names no account there.
 On the engine's own chat, or no chat, there is no such warning. It reads **no
@@ -3716,12 +3716,6 @@ A hook somebody else registered is reported and never touched.
 The run refuses outright when the org credential in `integrations.jira.token` is rejected, since nothing else it reported would be trustworthy.
 
 See [Jira Integration — Provisioning](../integrations/jira.md#provisioning) for the full walkthrough.
-## `crewlet slack provision` (retired)
-
-The reconcile loop creates and maintains each agent's Slack app, with the app configuration token entered once on Slack's connect form. A person approves each install with **Install** on the Slack integration's **Agents** tab, after which the engine seals the bot token under the name it derives for the seat. The command says this and changes nothing.
-
-An app the command made is adopted by its working bot token, not created again. Its OAuth client stayed unsealed in the command's ledger (`slack-apps.json`), so to let such an app be installed again (after it is turned off, or for a rotate), copy its `client_id` and `client_secret` into the secret store with `crewlet secrets set SLACK_CLIENT_ID_<HANDLE>` and `crewlet secrets set SLACK_CLIENT_SECRET_<HANDLE>`, each value piped on stdin rather than passed with `-value`, then delete `slack-apps.json`. See [Upgrading from `crewlet slack provision`](../integrations/slack.md#upgrading-from-crewlet-slack-provision).
-
 ## `crewlet confluence provision`
 
 ```

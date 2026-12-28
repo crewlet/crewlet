@@ -61,7 +61,12 @@ const (
 // emailDoorWorker is the worker that has the port open.
 func (e *Engine) emailDoorWorker() emailWorker {
 	return emailWorker{name: "door", need: emailNeedsOpen, run: e.openEmailPort,
-		stop: func(context.Context) { e.leaveEmailPort() }}
+		stop: func(ctx context.Context) {
+			if e.emailDoorOpen() { // so email is off, which the worker of no test has heard yet
+				e.forgetEmailTests(ctx)
+			}
+			e.leaveEmailPort()
+		}}
 }
 
 // openEmailPort opens the port with a new door behind it, unless it is open. One that can't be

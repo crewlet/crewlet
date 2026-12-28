@@ -12,11 +12,12 @@
  *   refusal. A list that can do without the name loses it with the removal,
  *   listed with the references above; any other, the dialog asks who takes over
  *   and writes the answer with the removal.
- * - What exists for the seat at the vendors (a Slack app, the
- *   Atlassian account it is enrolled for, an account a person made for an installed module) and the secret store entries it
- *   references stay until someone decommissions them, and the dialog lists
- *   them by name (`vendorIdentities`, `moduleAccounts`). An account a module's
- *   own program made is turned off with the seat, which it says apart.
+ * - What exists for the seat at the vendors (the Atlassian account it is
+ *   enrolled for, an account a person made for an installed module) and the
+ *   secret store entries it references stay until someone decommissions them,
+ *   and the dialog lists them by name (`vendorIdentities`, `moduleAccounts`).
+ *   An account a module's own program made is turned off with the seat, which
+ *   it says apart.
  * - The seat's mailbox is retired 24 hours after the engine applies the
  *   removal, its executor is ended then, and its memory is kept and
  *   reattaches to a seat added later under the same handle

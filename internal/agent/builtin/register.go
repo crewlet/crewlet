@@ -134,10 +134,9 @@ type Deps struct {
 	// reads and writes are [Deps.Work]'s, set by [Register].
 	Withdraw WithdrawDeps
 
-	// Chat is Chatlet. Every half nil omits all nine tools, as a company on
-	// Slack has: there the vendor's own MCP server is the
-	// colleague surface, and `post_message` would answer into a room nobody
-	// reads.
+	// Chat is Chatlet. Every half nil omits all nine tools, as a company on a
+	// vendor's chat has: there the module's tools are the colleague surface,
+	// and `post_message` would answer into a room nobody reads.
 	Chat ChatDeps
 
 	// Authorize decides whether the party behind a call may make it.

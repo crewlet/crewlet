@@ -17,7 +17,6 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/eventfan"
 	"github.com/crewlet/crewlet/internal/events"
-	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module"
@@ -93,7 +92,7 @@ func (s Sources) ConfiguredSchedules() []schedule.Row {
 // integrations answers how each external surface is wired, and what has come
 // through it.
 //
-// IT NEVER INFERS HEALTH: an idle Slack and a 401-ing Slack are identical in
+// IT NEVER INFERS HEALTH: an idle Jira and a 401-ing Jira are identical in
 // the event store (verification runs before a row is written). It answers
 // what is configured, whether this node has the credential, and how many
 // deliveries arrived. `routes` is a property of the BUILD: a webhook route
@@ -296,20 +295,6 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 		out = append(out, row)
 	}
 
-	// Slack's org block is the TRANSPORT MARKER, so it is what says this
-	// surface exists at all; the per-seat apps are what the inbound route
-	// verifies with, and the row reports whether any seat holds one.
-	//
-	// A company with seat apps and NO block is not a half-configured Slack,
-	// which is how this read until a disconnect produced one: the engine
-	// retires the transport when the block goes (`slack_retired`), so every
-	// delivery is verified at the route and then routes to no seat. Reported
-	// as a row it was a surface with nothing enabled — which the dashboard
-	// draws as Paused, a word for a state an operator chose, over the residue
-	// of a disconnect that had removed the block and left the seats.
-	if in.Slack != nil {
-		add("slack", true, boolPtr(seatSecrets(company, roster, "slack") > 0), nil)
-	}
 	if in.Jira != nil {
 		add("jira", true, boolPtr(in.Jira.WebhookSecret != ""),
 			map[string]any{"url": in.Jira.BaseURL()})
@@ -354,14 +339,6 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 		}
 		add("meta_ads", m.Enabled, nil, map[string]any{"app_id": m.AppID, "business_id": m.BusinessID,
 			"tokens": tokens, "ad_accounts": len(m.AdAccounts), "permissions": metaads.Catalog().Permissions})
-	}
-	if in.GooglePlay != nil {
-		// NO SECRET: the apps, developer accounts and reports buckets the
-		// company names, and its catalog's permissions with what each allows.
-		add("google_play", in.GooglePlay.Enabled, nil, map[string]any{
-			"apps": nonNil(in.GooglePlay.Apps), "developer_accounts": nonNil(in.GooglePlay.DeveloperAccounts),
-			"reports_buckets": nonNil(in.GooglePlay.ReportsBuckets), "console_apps": consoleApps(in.GooglePlay),
-			"roles": growthRoles("google_play")})
 	}
 	if in.Atlassian != nil {
 		// THE ORGANIZATION, not a third product: where the account itself is
@@ -519,8 +496,6 @@ func deliversAs(kind string) []string {
 // a kind reaching it has a `/webhooks/<kind>` route unless it is named above.
 func inboundPath(kind string) string {
 	switch kind {
-	case "slack":
-		return "/webhooks/slack/{handle}"
 	case "forge":
 		return "/webhooks/forge"
 	default:
@@ -677,10 +652,9 @@ func (s Sources) countOutcomes(ctx context.Context, out *traffic, listing eventf
 }
 
 // seatsFor lists the handles that carry this surface in their own config:
-// LISTED, not counted, since "which seats reach Slack" is followed at once by
-// "which ones". A seat carries a surface by its OWN field for it (a Slack
-// app, a per-seat project or space); one with none is
-// served by the company-wide account.
+// LISTED, not counted, since "which seats reach Jira" is followed at once by
+// "which ones". A seat carries a surface by its OWN field for it (a
+// per-seat project or space); one with none is served by the company-wide account.
 //
 // THE WALK IS THE COMPANY'S OWN ORG, not the document's `roles:`, which holds
 // only the seats of NO unit and so answered an empty list for a company whose
@@ -693,8 +667,6 @@ func seatsFor(roster *org.Organization, kind string) []string {
 	for r := range roster.AllRoles() {
 		var carries bool
 		switch kind {
-		case "slack":
-			carries = !r.Slack.IsZero()
 		case "jira":
 			// A seat's own PROJECT, which is vendor-neutral now: the same
 			// key names a Worklet project and a Jira one, and this answer
@@ -709,7 +681,7 @@ func seatsFor(roster *org.Organization, kind string) []string {
 		}
 		// THE HANDLE, as this list has always promised, never the
 		// name: a name is prose two seats may share, so a list of names
-		// could not say WHICH two seats carried their own Slack app, and
+		// could not say WHICH two seats carried a project of their own, and
 		// a reader could not follow one to its page.
 		if carries {
 			out = append(out, r.Handle())
@@ -717,37 +689,6 @@ func seatsFor(roster *org.Organization, kind string) []string {
 	}
 	slices.Sort(out)
 	return out
-}
-
-// seatSecrets counts the per-seat apps of one kind that carry a verification
-// credential AND can do anything with it. Counted as well as listed by
-// [seatsFor]: the COUNT says whether the route can verify anything at all.
-//
-// A sealed value is not a surface: each arm below adds the thing that makes
-// the secret MEAN something, because a disconnect removed the meaningful half
-// and left the secret, so the row outlived the integration. A count is a
-// claim that deliveries reach a seat, not that a `${VAR}` is written down.
-// What a half-finished teardown leaves is reported by the SETUP screen's seat
-// roster and by the disconnect itself.
-func seatSecrets(company *config.Company, roster *org.Organization, kind string) int {
-	n := 0
-	if company == nil || roster == nil {
-		return n
-	}
-	for r := range roster.AllRoles() {
-		// AND THE TRANSPORT MARKER. Declaring `integrations.slack` at
-		// all is what turns Slack on; without it the engine retires
-		// the transport (`slack_retired`) and unregisters the parser,
-		// so a delivery to a seat's app is verified at the route and
-		// then turned into work for nobody.
-		//
-		// Counted without it, a disconnect that dropped the block and
-		// left the seats kept the surface alive on two sealed values.
-		if kind == "slack" && company.Integrations.Slack != nil && r.Slack.SigningSecret != "" {
-			n++
-		}
-	}
-	return n
 }
 
 func boolPtr(v bool) *bool { return &v }
@@ -1025,22 +966,4 @@ func instantOrNil(at time.Time) any {
 		return nil
 	}
 	return at.UTC().Format(time.RFC3339)
-}
-
-// growthRoles is kind's catalog's roles, each with what it allows, for the
-// setup card ([growth.Catalog.RoleOffers]); nil for a kind with no catalog.
-func growthRoles(kind string) []growth.RoleOffer {
-	c, ok := growth.CatalogOf(kind)
-	if !ok {
-		return nil
-	}
-	return c.RoleOffers()
-}
-
-// consoleApps are the block's console apps, an empty map for none.
-func consoleApps(b *config.GooglePlay) map[string]string {
-	if b.ConsoleApps == nil {
-		return map[string]string{}
-	}
-	return b.ConsoleApps
 }

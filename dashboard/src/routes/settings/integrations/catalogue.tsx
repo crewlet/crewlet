@@ -92,7 +92,7 @@ import { SUBJECT_NOUN } from "~/lib/listNouns.ts";
  * mark and its name.
  *
  * NEVER ITS KEY. The document's key is the app's name in config spelling, so
- * drawn as the header's identifier it read "Integration slack" over "Slack":
+ * drawn as the header's identifier it read "Integration ssh" over "SSH":
  * one name said twice, once in a face a reader has no use for. One place for
  * every header that names an app, so none names it by its key again.
  */
@@ -646,61 +646,24 @@ export function actionFor(
   if (credentials.length > 0) return ROTATE;
   const configured = tools.filter((t) => t.configured);
   if (configured.length === 0) return MANAGE;
-  // `form_complete` is the engine's own count of unanswered requirements,
-  // company block and seats together, and it decides — never `satisfied`,
-  // which folds the seats' OWN acts in too (a seat whose app a person makes at
-  // the vendor, from its row on the tool's page): a Continue that
-  // opened a form with nothing in it to answer would offer work there is no
-  // box for.
-  if (configured.some((t) => !t.form_complete)) return CONTINUE;
+  // `satisfied` is the engine's own count of the connection's unanswered
+  // requirements, and it decides. An agent's own step is not in it: a Continue
+  // that opened a form with nothing in it to answer would offer work there is
+  // no box for.
+  if (configured.some((t) => !t.satisfied)) return CONTINUE;
   if (tools.some((t) => !t.configured)) return CONTINUE;
   return MANAGE;
 }
 
-/**
- * The sections of one tool's dialog: the surfaces the engine reaches it over,
- * and for a third-party app whose credentials live on the SEAT, one per agent.
- *
- * Slack is the per-seat one, because each agent has its own app. Every agent
- * gets a section whether or not it has one yet: a seat with no app is exactly
- * the seat somebody opened this dialog to give one to.
- */
+/** The sections of one tool's dialog: the surfaces the engine reaches it over. */
 export function sectionsFor(
   entry: Entry,
   byKey: Map<string, SetupToolState>,
-): { name: string; tool: SetupToolState; seat?: string }[] {
-  const out: { name: string; tool: SetupToolState; seat?: string }[] = [];
-  for (const surface of entry.surfaces) {
+): { name: string; tool: SetupToolState }[] {
+  return entry.surfaces.flatMap((surface) => {
     const tool = byKey.get(surface.key);
-    if (!tool) continue;
-    // A SECTION PER SEAT IS SLACK'S SHAPE, and seats_required is what says
-    // so: each agent has its own Slack app with its own credentials, so each
-    // one is a form. Everywhere else a seat holds a credential written in
-    // its mcp_env, which this dialog does not edit, and the roster on the
-    // card is where it is reported.
-    //
-    // Without the flag every app with a roster split its dialog into one
-    // section per agent, each repeating the company's own fields.
-    if (tool.seats_required && tool.seats && tool.seats.length > 0) {
-      // The company-wide block first, when it has anything to set, then a
-      // section per seat.
-      if (tool.requirements.length > 0) out.push({ name: surface.name, tool });
-      for (const seat of tool.seats) {
-        out.push({ name: seat.name || seat.handle, tool, seat: seat.handle });
-      }
-      continue;
-    }
-    out.push({ name: surface.name, tool });
-  }
-  return out;
-}
-
-/** The setup listing's tools behind a card's sections, once each. */
-export function toolsOf(sections: { tool: SetupToolState }[] | undefined): SetupToolState[] {
-  // BY KEY, because a per-seat app contributes one section per agent and
-  // they all carry the same tool. Counting it once per section made a roster
-  // of one agent render four rows on the Atlassian card.
-  return [...new Map((sections ?? []).map((s) => [s.tool.key, s.tool])).values()];
+    return tool ? [{ name: surface.name, tool }] : [];
+  });
 }
 
 /**
@@ -709,17 +672,14 @@ export function toolsOf(sections: { tool: SetupToolState }[] | undefined): Setup
  *
  * A company with one agent saw THREE rows on Atlassian — Organization, Jira,
  * Confluence — because every surface reports its own roster and the card
- * listed them all. They are one person's one account. The surface whose seats
- * carry their own FORM wins (Slack's app per agent), then the one that
- * PROVISIONS, because its answer is about the account rather than about a
- * credential slot; where neither, the first roster with anything in it is as
+ * listed them all. They are one person's one account. The surface that
+ * PROVISIONS wins, because its answer is about the account rather than about a
+ * credential slot; where none does, the first roster with anything in it is as
  * good as any, since they read the same seat's mcp_env.
  */
 export function rosterOf(tools: SetupToolState[]): SetupToolState | undefined {
   const rosters = tools.filter((t) => (t.seats ?? []).length > 0);
-  return (
-    rosters.find((t) => t.seats_required) ?? rosters.find((t) => t.can_provision) ?? rosters[0]
-  );
+  return rosters.find((t) => t.can_provision) ?? rosters[0];
 }
 
 /**
@@ -743,11 +703,10 @@ export function rosterOf(tools: SetupToolState[]): SetupToolState | undefined {
  */
 export function heldProducts(
   entry: Entry,
-  sections: { name: string; tool: SetupToolState; seat?: string }[],
+  sections: { name: string; tool: SetupToolState }[],
 ): HeldSurface[] {
-  const company = sections.filter((s) => s.seat === undefined);
-  const others = company.filter((s) => s.tool.key !== entry.key);
-  const products = others.length > 0 ? others : company;
+  const others = sections.filter((s) => s.tool.key !== entry.key);
+  const products = others.length > 0 ? others : sections;
   if (products.length === 0 || !products.every((s) => s.tool.held_by)) return [];
   return products.map(heldSurface);
 }

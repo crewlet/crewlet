@@ -111,7 +111,7 @@ Where a table says *words*, the text may name what is on the vendor's screen as 
 `hosts` is a list of at most 32. A request goes nowhere else, and whoever installs the module is shown the list. An entry is one of:
 
 - a host: `api.example.com`, with a port where it needs one;
-- a setting of the kind `url`, alone: `"{company.url}"`. Only such an address may lie in the company's own network;
+- a setting of the kind `url`, alone: `"{company.url}"`. Only such an address may lie in the company's own network, and only one that the company gave: its `default` is shown with the hosts, and reached on the public internet;
 - a host with a part that is a choice, or a text with a shape: `"{company.region}.example.com"`;
 - a mapping, for a host of which the program chooses a part:
 
@@ -170,7 +170,7 @@ A module may hold several products that share one connection to the vendor. Each
 | `hint` | | *Words* under the field, at most 160 |
 | `more` | | *Words* behind "Learn more", at most 600 |
 | `example` | | A made-up answer. Not for a secret |
-| `default` | | The answer where nobody gives one. Not for a secret |
+| `default` | | The answer where nobody gives one. Not for a secret. A `url`'s begins with `https://` |
 | `optional` | | `true` where nobody has to answer. Such a setting is folded away. Not beside a `default`, except for a toggle |
 | `none` | | For the kind `agent` alone: the answer "nobody" in words, which the form offers first |
 | `only` | | Another setting of the same half and the answer (one or a list) under which this one is asked: `{plan: team}` |
@@ -375,7 +375,7 @@ By name, at most 12. Their tools reach an agent as `<connection>_<tool>`.
 
 ## People
 
-Each of the company's people may say once who they are at the vendor. From then on the engine knows who acted and who wrote.
+Each of the company's people may say once who they are at the vendor. From then on the engine knows who acted and who wrote. A [product](#products) that leaves `people` out goes by its module's, so a person's one account is for the module and for each such product.
 
 | Key | | What it holds |
 |---|---|---|
@@ -562,6 +562,8 @@ An **argument**:
 | `final` | | `true` where nobody can undo it |
 
 With `by: program` the program says of each call what it does and what would be sent. The engine adds an argument `reason` to a tool that asks.
+
+Once a module has a tool that asks, the credentials of a connection to it stay under `integrations` in the company document: a change that names the variable of one anywhere else is refused ([Connecting an installed module](../getting-started/configuration.md#connecting-an-installed-module)).
 
 ### Spend
 

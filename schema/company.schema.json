@@ -247,7 +247,7 @@
       "additionalProperties": false,
       "properties": {
         "backend": {
-          "description": "Which chat surface: chatlet, vendor, or none. Empty derives from integrations.slack, the seats' Slack apps and any connection to a module that is a chat.",
+          "description": "Which chat surface: chatlet, vendor, or none. Empty is vendor for a company with a connection to a module that is a chat, and chatlet for every other.",
           "enum": [
             "chatlet",
             "vendor",
@@ -1821,10 +1821,6 @@
         "provisioning": {
           "$ref": "#/$defs/GoogleCloudProvisioning",
           "description": "The provisioner service account, the Workload Identity Federation provider and the engine's federation key the agents' service accounts are made with. Required when enabled."
-        },
-        "sign_in_client": {
-          "$ref": "#/$defs/GoogleOAuthClient",
-          "description": "The company's own OAuth client (a Web application, in a Google Cloud project it controls) Google Play's admin sign-in is made as. Google Play's own oauth overrides it. Optional."
         }
       },
       "type": [
@@ -1869,140 +1865,6 @@
             "string",
             "number",
             "boolean",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "GoogleOAuthClient": {
-      "additionalProperties": false,
-      "properties": {
-        "client_id": {
-          "description": "The OAuth client's ID: <project number>-<id>.apps.googleusercontent.com.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "client_secret": {
-          "description": "The OAuth client's secret, usually ${GOOGLE_OAUTH_CLIENT_SECRET}; shown back as __redacted__.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        },
-        "project": {
-          "description": "The Google Cloud project ID the client was made in, such as acme-signin. Lets Ask Crewlet link the client's Credentials and Audience pages and that project's API pages. Optional.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "GooglePlay": {
-      "additionalProperties": false,
-      "properties": {
-        "approvers": {
-          "description": "Handles of human seats an agent's publish, spend and admin acts are routed to first. Only an administrator answers one, at a fresh step-up; without approvers every administrator is asked. Optional.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "apps": {
-          "description": "Package names of the apps agents may be given, at most 200. Absent: every app an agent's identity is invited to. Optional.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "console_apps": {
-          "additionalProperties": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "description": "Each app's Play Console address as the two numbers in it, by package name: com.acme.mobile: <developer account ID>/<app ID>, the digits after /developers/ and /app/. The developer account must be one of developer_accounts. Lets Ask Crewlet link the app's own console pages. Optional.",
-          "type": [
-            "object",
-            "null"
-          ]
-        },
-        "developer_accounts": {
-          "description": "Google Play developer account IDs (the digits after /developers/ in a Play Console address), at most 20, whose users and permissions an administer agent may ask to change. Optional.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "enabled": {
-          "description": "Turn the integration on. Needs integrations.google_cloud on with its provisioning block, whose identity agents sign in through.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "oauth": {
-          "$ref": "#/$defs/GoogleOAuthClient",
-          "description": "The OAuth client Google Play's admin sign-in alone is made as, in place of integrations.google_cloud.sign_in_client. Optional."
-        },
-        "reports_buckets": {
-          "description": "Each developer account's monthly reports bucket, as Play Console's Download reports page copies it (pubsite_prod_rev_ followed by digits), at most 20. The company reader reads them. Optional.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
             "null"
           ]
         }
@@ -2151,14 +2013,6 @@
             "boolean",
             "null"
           ]
-        },
-        "slack_user_id": {
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
         }
       },
       "type": [
@@ -2258,10 +2112,6 @@
           "$ref": "#/$defs/GoogleCloud",
           "description": "Google Cloud provisioner service account and federation key, used to create one service account per agent and grant it on the projects prepared for Crewlet. Absent = disabled."
         },
-        "google_play": {
-          "$ref": "#/$defs/GooglePlay",
-          "description": "Google Play: agents read and manage apps as their own Google growth identity, through the Google Cloud connection's identity, publishing held for an administrator. Absent = disabled."
-        },
         "jira": {
           "$ref": "#/$defs/Jira",
           "description": "Jira instance or Cloud site, org read account and webhook secret. Absent = disabled."
@@ -2269,10 +2119,6 @@
         "meta_ads": {
           "$ref": "#/$defs/MetaAds",
           "description": "The company's Meta app and one system user's tokens, through which the engine makes every Marketing API call for the agents. Absent = disabled."
-        },
-        "slack": {
-          "$ref": "#/$defs/Slack",
-          "description": "Slack, where each seat has its own app under role.integrations.slack. Absent = disabled."
         },
         "ssh": {
           "$ref": "#/$defs/SSH",
@@ -4227,49 +4073,6 @@
         "null"
       ]
     },
-    "RoleGooglePlay": {
-      "additionalProperties": false,
-      "properties": {
-        "apps": {
-          "description": "Package names of the apps this agent may reach, within integrations.google_play.apps when that is set. Required when the agent is on.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "enabled": {
-          "description": "Whether this agent may reach Google Play. Off turns its Google growth identity off once no other Google growth product is on for it.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "level": {
-          "description": "read (the default): reviews, listings, releases, products, vitals and reports, nothing changed. operate: also draft releases, halted rollouts, tester groups and draft products made at once, and asks an administrator to approve each reply, listing change, release, price and refund. administer: also asks for user, access, key, deletion and other irreversible changes.",
-          "enum": [
-            "read",
-            "operate",
-            "administer",
-            "",
-            null
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "RoleIntegrations": {
       "additionalProperties": {
         "$ref": "#/$defs/RoleConnection"
@@ -4283,10 +4086,6 @@
           "$ref": "#/$defs/RoleGoogleCloud",
           "description": "This seat's own Google Cloud service account: whether it is on, its level and its projects."
         },
-        "google_play": {
-          "$ref": "#/$defs/RoleGooglePlay",
-          "description": "This seat's Google Play access: whether it is on, its level and its apps."
-        },
         "jira": {
           "$ref": "#/$defs/RoleJira",
           "description": "This seat's Jira access: whether it is on, its project role and its projects."
@@ -4294,10 +4093,6 @@
         "meta_ads": {
           "$ref": "#/$defs/RoleMetaAds",
           "description": "This seat's Meta Ads access: whether it is on, its level, its ad accounts and whether it reaches what no ad account owns."
-        },
-        "slack": {
-          "$ref": "#/$defs/RoleSlack",
-          "description": "This seat's own Slack app: whether it is on."
         },
         "ssh": {
           "$ref": "#/$defs/RoleSSH",
@@ -4617,44 +4412,6 @@
             "array",
             "null"
           ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "RoleSlack": {
-      "additionalProperties": false,
-      "properties": {
-        "bot_token": {
-          "description": "Bot token for outbound Web API calls.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        },
-        "enabled": {
-          "description": "Whether this agent has its own Slack app. Off revokes the bot token and keeps the app.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "signing_secret": {
-          "description": "Verifies inbound webhooks for this seat's app.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
         }
       },
       "type": [
@@ -5282,7 +5039,6 @@
           "enum": [
             "atlassian",
             "google_cloud",
-            "slack",
             "",
             null
           ]
@@ -5487,25 +5243,6 @@
             "number",
             "null"
           ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "Slack": {
-      "additionalProperties": false,
-      "properties": {
-        "app_config_token": {
-          "description": "Reference to the sealed Slack app-configuration token the engine creates agents' apps with; a whole ${VAR}.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
         }
       },
       "type": [

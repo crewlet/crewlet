@@ -818,7 +818,7 @@ The embedded broker doesn't limit how many consumers a stream holds, so it never
 
 Each is a real window, not a theoretical one:
 
-- **Exactly-once external side effects do not exist**, in this or any design calling non-transactional external APIs at-least-once. The [completion ledger](seat-ownership.md#the-completion-ledger) and the per-round fence *bound* the duplicate window; they cannot close it. A node dying mid-turn may repeat a Slack post, the same window a single engine has on force-stop and broker redelivery.
+- **Exactly-once external side effects do not exist**, in this or any design calling non-transactional external APIs at-least-once. The [completion ledger](seat-ownership.md#the-completion-ledger) and the per-round fence *bound* the duplicate window; they cannot close it. A node dying mid-turn may repeat a chat post, the same window a single engine has on force-stop and broker redelivery.
 - **A wedged-alive zombie can act for up to one LLM round plus one heartbeat interval** after losing its lease. Fencing bounds the damage to that window; it does not prevent it.
 - **Per-company singletons remain singletons.** They sit behind leases so any node can host them, but the scheduler tick, the launch-node watch and the object store's collector are each one logical instance at a time; a fleet does not parallelise them. Boxes are the exception: every node polls the boxes on its own host, under no duty.
 - **Chatlet reaches a person who is not looking at it on their own devices alone**: the laptops and phones [they turned notifications on in](humans-in-the-org.md#on-a-laptop-or-a-phone). There is no email and no SMS, whatever the node count. See [Chatlet § What is not here](chatlet.md#what-is-not-here).

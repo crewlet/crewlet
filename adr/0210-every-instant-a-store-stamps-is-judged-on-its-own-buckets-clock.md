@@ -8,7 +8,6 @@
   - `internal/coord.TestAMissingStampOrClockHasStoodForNothing`
   - `internal/coord/coordtest.TestTheSuiteCatchesAClaimThatDoesNotLapseAtItsOwnTTL`
   - `internal/engine.TestTheSpendsBucketIsOpenedAtTheLongestSpendClaimsLife`
-  - `internal/slack.TestALinksNonceClaimsFitTheSpendsBucket`
   - `internal/api/trips.TestAUsedStateStaysUsed`
   - `internal/insights.TestASendClaimIsAgedOnTheStoresClock`
   - `internal/issuereport.TestASendClaimIsAgedOnTheStoresClock`

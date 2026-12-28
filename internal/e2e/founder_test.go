@@ -18,8 +18,8 @@ import (
 
 // THE GOLDEN COMPANY'S FOUNDER, as a company employs a person.
 //
-// The company document declares the founder's human seat and a Slack id for
-// it, and nobody on it. Inside a turn somebody woke an agent uses only the
+// The company document declares the founder's human seat and an Atlassian account
+// for it, and nobody on it. Inside a turn somebody woke an agent uses only the
 // apps that somebody uses (ADR-0109), and a human seat nobody holds in the
 // identity directory is somebody the company knows by their contacts alone,
 // who uses none — so a case whose subject is what a seat does for the
@@ -82,19 +82,19 @@ func employFounder(t *testing.T, on *node, also ...*node) {
 }
 
 // wakeAsFounder is [wakeWithMessage] from the founder rather than from a
-// stranger: a direct message on Slack from the id the company document gives
-// her seat (`U0FOUNDER`), which the party registry resolves to it, so the turn
+// stranger: a direct message from the Atlassian account the company document
+// gives her seat (`acc-founder`), which the party registry resolves to it, so the turn
 // it wakes is worked for her — with the apps she uses once employed
 // ([employFounder]), where a stranger's uses none.
 func wakeAsFounder(t *testing.T, n *node, handle string) {
 	t.Helper()
 	body := "can you send the weekly numbers, plainly, no preamble"
 	ev := events.New(types.ExternalNotification{
-		NotificationSource: "slack", SourceEventType: "message",
+		NotificationSource: "jira", SourceEventType: "message",
 		Sender: "Jane Doe", Subject: "weekly numbers",
 		Body: body, SalientBody: &body,
 		Metadata: map[string]string{
-			notify.ActorField:       "U0FOUNDER",
+			notify.ActorField:       "acc-founder",
 			notify.ChannelKindField: string(types.ChannelDM),
 		},
 	}, events.TraceContext{})

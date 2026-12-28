@@ -454,8 +454,8 @@ func (s *RoleSandbox) EnvValue(key string) (string, bool) {
 	return "", false
 }
 
-// RoleIntegrations is a seat's own identity on external surfaces: the chat
-// app it speaks as (Slack) and the accounts it acts as.
+// RoleIntegrations is a seat's own identity on external surfaces: the accounts
+// it acts as.
 //
 // The tracker project and knowledge container a seat owns are NOT here. They
 // are [Role.Project] and [Role.Space], beside this block, because each names
@@ -466,13 +466,11 @@ func (s *RoleSandbox) EnvValue(key string) (string, bool) {
 // the server that consumes them. Nothing in this block scopes knowledge
 // reads either; read scope is the org-wide knowledge block only.
 type RoleIntegrations struct {
-	Slack       *RoleSlack       `yaml:"slack,omitempty" json:"slack,omitempty" desc:"This seat's own Slack app: whether it is on."`
 	Jira        *RoleJira        `yaml:"jira,omitempty" json:"jira,omitempty" desc:"This seat's Jira access: whether it is on, its project role and its projects."`
 	Confluence  *RoleConfluence  `yaml:"confluence,omitempty" json:"confluence,omitempty" desc:"This seat's Confluence access: whether it is on, its space role and its spaces."`
 	GoogleCloud *RoleGoogleCloud `yaml:"google_cloud,omitempty" json:"google_cloud,omitempty" desc:"This seat's own Google Cloud service account: whether it is on, its level and its projects."`
 	SSH         *RoleSSH         `yaml:"ssh,omitempty" json:"ssh,omitempty" desc:"This seat's SSH access: whether it is on, its level and its servers."`
 	MetaAds     *RoleMetaAds     `yaml:"meta_ads,omitempty" json:"meta_ads,omitempty" desc:"This seat's Meta Ads access: whether it is on, its level, its ad accounts and whether it reaches what no ad account owns."`
-	GooglePlay  *RoleGooglePlay  `yaml:"google_play,omitempty" json:"google_play,omitempty" desc:"This seat's Google Play access: whether it is on, its level and its apps."`
 
 	// Connections are this seat's parts in the modules the company connected,
 	// by the connection's name. See [RoleConnection].
@@ -481,8 +479,7 @@ type RoleIntegrations struct {
 
 // IsZero lets an unset block drop out of a round trip.
 func (r RoleIntegrations) IsZero() bool {
-	return r.Slack == nil &&
-		r.Jira == nil && r.Confluence == nil &&
+	return r.Jira == nil && r.Confluence == nil &&
 		r.GoogleCloud == nil && r.SSH == nil && !r.holdsGrowthSeat() && len(r.Connections) == 0
 }
 
@@ -556,65 +553,6 @@ const (
 // every value role.code.access accepts.
 var CodeAccessTiers = []string{TierReadOnly, TierReview, TierFullAccess}
 
-// RoleSlack is a seat's own Slack app.
-//
-// One app per agent makes an agent's messages come from that agent rather
-// than a shared company bot. These credentials drive the TRANSPORT only; the
-// Slack tool server is a separate MCP entry whose token is named again under
-// mcp_env: two consumers, one secret, named twice so an operator can split it.
-//
-// TWO FIELDS, deliberately no third: a `channel` here had no caller, since
-// an agent's every message goes out through the Slack MCP server on this
-// same token. The seat's room is [OrgUnit.Channel], one room per unit
-// whatever the chat backend.
-type RoleSlack struct {
-	Enabled *bool `yaml:"enabled,omitempty" json:"enabled,omitempty" desc:"Whether this agent has its own Slack app. Off revokes the bot token and keeps the app."`
-
-	BotToken      string `secret:"true" yaml:"bot_token,omitempty" json:"bot_token,omitempty" desc:"Bot token for outbound Web API calls."`
-	SigningSecret string `secret:"true" yaml:"signing_secret,omitempty" json:"signing_secret,omitempty" desc:"Verifies inbound webhooks for this seat's app."`
-}
-
-// validate checks a seat's Slack app.
-//
-// THE CREDENTIALS ARE NOT REQUIRED (D4): the engine seals a seat's bot token
-// and signing secret under names it derives from the handle, so a block that
-// names neither is the ordinary one. Where a block still names a bot token,
-// it is one whole `${VAR}` or a literal: the transport resolves the token only
-// when it is one whole reference, and anything else would reach Slack as
-// written, braces and all. Which positions a managed seat may name at all is
-// the document's access rules, not this check.
-func (s *RoleSlack) validate(path Path) error {
-	var p problems
-	pointerOrLiteral(&p, at(path, "bot_token"), s.BotToken)
-	return p.err()
-}
-
-// pointerOrLiteral refuses a ${VAR} written INSIDE other text in a field its
-// consumer reads with [envref.Resolve].
-//
-// That consumer, the Slack transport, resolves a value only when the WHOLE of
-// it is one reference, and takes anything else as the literal
-// it looks like: `bot-${SUFFIX}` would reach the server as written, braces and
-// all, as a token that authenticates nobody. It is
-// narrower than the rest of Tier B, whose pointers are expanded wherever they
-// sit ([Resolver.Expand]), and deliberately so — a credential a provisioner
-// mints has to be the whole of one variable ([envref.Whole]) — which is why the
-// refusal is stated here, where the author is still looking at the field,
-// rather than discovered as an authentication failure on a running node.
-func pointerOrLiteral(p *problems, path Path, value string) {
-	if !envref.Has(value) {
-		return
-	}
-	if _, whole := envref.Whole(value); whole {
-		return
-	}
-	p.add(path, ErrShape,
-		"%q has a ${VAR} inside other text, and this field is resolved only when "+
-			"the whole value is one reference: anything else is sent to the server "+
-			"as written, braces and all. Write the whole value as one ${VAR}, or "+
-			"write it out", value)
-}
-
 func (r *Role) validate(path Path) error {
 	var p problems
 	// THE SEAT'S TOKEN BUDGET IS NOT CHECKED HERE: org.Role.Validate holds
@@ -622,9 +560,6 @@ func (r *Role) validate(path Path) error {
 	// seat's `token_budget.<window>` — see [TokenBudget.validate].
 	if r.Code != nil {
 		p.wrap(r.Code.validate(at(path, "code")))
-	}
-	if s := r.Integrations.Slack; s != nil {
-		p.wrap(s.validate(at(path, "integrations.slack")))
 	}
 	if r.Sandbox != nil {
 		p.wrap(r.Sandbox.validate(at(path, "sandbox")))
@@ -679,12 +614,6 @@ func (r *Role) Seat() *org.Role {
 		Schedules:            append([]org.Schedule(nil), r.Schedules...),
 	}
 
-	if s := r.Integrations.Slack; s != nil {
-		seat.Slack = org.SlackIdentity{
-			BotToken:      s.BotToken,
-			SigningSecret: s.SigningSecret,
-		}
-	}
 	seat.Project = strings.TrimSpace(r.Project)
 	seat.Space = strings.TrimSpace(r.Space)
 	if r.Code != nil {
@@ -914,10 +843,10 @@ const MaxUnitID = 64
 // types the name back into tool calls, so `#eng`, `C_BACKEND` and
 // `Engineering (private)` each fail differently.
 //
-// The set is the INTERSECTION of Slack's and Chatlet's grammars (lowercase
-// alphanumerics, `-`, `_`, up to 64: the shorter limit, and a truncating one
-// would give two units one room), so a backend switch
-// needs no chart rewrite. It differs from [entityID] in the first character
+// The set is the INTERSECTION of Chatlet's grammar and what the strictest
+// vendor's chat takes (lowercase alphanumerics, `-`, `_`, up to 64: the shorter
+// limit, and a truncating one would give two units one room), so a backend
+// switch needs no chart rewrite. It differs from [entityID] in the first character
 // on purpose: an id is a minted key, a channel an address where `2fa-rollout`
 // is ordinary. Compiled at first use, not init: Gitlet's push hook is this
 // binary and pays every init (cmd/crewlet's hookinit_test.go).

@@ -89,15 +89,6 @@ func (s *Service) accessIdentity(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	if !keep && !sharesCompanyIdentity(kind, lane) {
-		// ITS OWN BY CONSTRUCTION (a Google growth identity): there is no
-		// company's to go back to, and turning the agent off gives it up.
-		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeConflict, map[string]string{
-			"detail": string(kind) + " has no company identity for " + handle + " to go back to",
-			"hint":   "turn the agent off on this lane to give its identity up",
-		})
-		return
-	}
 	mode := seataccess.IdentityCompany
 	if keep {
 		mode = seataccess.IdentityOwn
@@ -145,7 +136,7 @@ func readIdentity(w http.ResponseWriter, r *http.Request) (identityRequest, bool
 	problem, field := "", "value"
 	switch {
 	case !req.Way.Valid():
-		problem, field = "way is handed_in, invited or made", "way"
+		problem, field = "way is handed_in or made", "way"
 	case req.Way == seataccess.WayHandedIn && strings.TrimSpace(req.Value) == "":
 		problem = "Choose the file the vendor offered, or paste what it gave."
 	case req.Way != seataccess.WayHandedIn && req.Value != "":
@@ -192,7 +183,6 @@ func (s *Service) writeIdentity(w http.ResponseWriter, r *http.Request, q Access
 // identityRefused answers err, true where there is none to answer.
 func (s *Service) identityRefused(w http.ResponseWriter, r *http.Request, kind integration.Kind, handle string,
 	err error) bool {
-	var refusal *AccessRefusal
 	switch {
 	case err == nil:
 		return true
@@ -212,10 +202,6 @@ func (s *Service) identityRefused(w http.ResponseWriter, r *http.Request, kind i
 	case errors.Is(err, ErrAccessSyncInFlight):
 		httpjson.FailWith(w, http.StatusConflict, httpjson.CodePassInFlight, map[string]string{
 			"hint": "a sync of this integration's agents is running; try again when it finishes",
-		})
-	case errors.As(err, &refusal):
-		httpjson.FailWith(w, refusal.Status, httpjson.CodeInvalidInput, map[string]string{
-			"detail": refusal.Reason, "hint": refusal.Remedy, "field": "value",
 		})
 	case errors.Is(err, ErrAccessUnavailable):
 		s.accessFault(w, r, kind, "setup_access_identity_unchecked", err)
@@ -273,7 +259,7 @@ func vendorFault(err error) bool {
 func IdentityVerdict(c seataccess.IdentityCheck, guide *seataccess.IdentityGuide) setup.Verdict {
 	v := setup.Verdict{Outcome: setup.VerifyRefused, Summary: c.Said}
 	switch c.Status {
-	case seataccess.IdentityReady, seataccess.IdentityUnchecked, seataccess.IdentityReplacing, seataccess.IdentityCompanys:
+	case seataccess.IdentityReady, seataccess.IdentityReplacing, seataccess.IdentityCompanys:
 		v.Outcome = setup.VerifyWorks
 	}
 	if guide != nil {
@@ -345,15 +331,4 @@ func checkID(read seataccess.IdentityRead, checks []seataccess.GuideCheck) strin
 		}
 	}
 	return ""
-}
-
-// sharesCompanyIdentity reports whether kind's lane has a company identity a
-// seat may go back to.
-func sharesCompanyIdentity(kind integration.Kind, lane seataccess.Lane) bool {
-	v, ok := seataccess.Lookup(kind)
-	if !ok {
-		return false
-	}
-	spec, ok := v.Catalog().Lane(lane)
-	return ok && spec.Identity.Company
 }

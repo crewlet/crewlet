@@ -11,7 +11,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useSyncExternalStore } from "react";
 import { afterEach, expect, test, vi } from "vitest";
-import { engineJson } from "~/test/engineAnswer.ts";
 import type { SendRefusal, TurnView } from "./turn.ts";
 import type {
   AssistantBrowserRequest,
@@ -77,7 +76,7 @@ const { installDesktop, removeDesktop, routeFile } = await import("~/test/deskto
 const { bindTurn, holdScope } = await import("~/lib/desktop/scopes.ts");
 const { noteWaiting, resetWaitingForTest } = await import("~/lib/desktop/waiting.ts");
 const { notePageRead, resetPagesForTest } = await import("~/lib/desktop/pages.ts");
-const { reloadRunnerForTest, resetRunnerForTest } = await import("./planRunner.ts");
+const { resetRunnerForTest } = await import("./planRunner.ts");
 const { reloadLeaseForTest, resetLeaseForTest } = await import("./planLease.ts");
 const { RestError: LeaseError } = await import("~/protocol/rest.ts");
 const { AssistantControlContext } = await import("../control.ts");
@@ -102,7 +101,7 @@ afterEach(() => {
   location.hash = "";
 });
 
-const users = "https://play.google.com/console/developers/users-and-permissions";
+const users = "https://console.shop.example.com/users";
 
 /** A plan's own question about `step` of `card` for `act`: its request, and the step as the engine records it. */
 function asks(card: AssistantPlanCard, step: string, act: AssistantPlanStepRequest["act"]) {
@@ -116,14 +115,14 @@ const plan: AssistantPlanCard = {
   plan_id: "0193a5c0-0000-7000-8000-00000000a001",
   source: "setup",
   setup: "integration",
-  kind: "google_play",
-  title: "Set up Google Play",
-  from: "From Google Play's own setup",
+  kind: "acme_shop",
+  title: "Set up Acme Shop",
+  from: "From Acme Shop's own setup",
   revision: 1,
   open: {
-    label: "Google Play setup",
+    label: "Acme Shop setup",
     screen: "integration-setup",
-    href: "#/company/integrations/google_play?edit=settings",
+    href: "#/company/integrations/acme_shop?edit=settings",
   },
   stopped: false,
   steps: [
@@ -138,35 +137,34 @@ const plan: AssistantPlanCard = {
     {
       reopenable: true,
       id: "enabled",
-      title: "Turn Google Play on",
+      title: "Turn Acme Shop on",
       where: "Crewlet",
       kind: "change",
       state: "done",
       field: "enabled",
       value: "true",
       value_said: "On",
-      change: { tool: "do_setup_step", summary: "Let agents reach Google Play: On" },
+      change: { tool: "do_setup_step", summary: "Let agents reach Acme Shop: On" },
     },
     {
       reopenable: false,
       id: "reader",
-      title: "Invite the company reader",
-      where: "Play Console",
+      title: "Invite the read-only account",
+      where: "Shop console",
       kind: "outside",
       state: "next",
-      field: "reader",
       outside: {
-        integration: "google_play",
+        integration: "acme_shop",
         place: "users",
         root: "home",
-        path: "developers/users-and-permissions",
+        path: "users",
         declared: true,
-        label: ["Play Console", "Users and permissions"],
+        label: ["Shop console", "Users and permissions"],
         url: users,
-        host: "play.google.com",
+        host: "console.shop.example.com",
       },
       copy: [
-        { label: "Email to invite", value: "reader@acme-id.iam.gserviceaccount.com" },
+        { label: "Email to invite", value: "reader@example.com" },
         { label: "Permission to give", value: "View app information" },
       ],
     },
@@ -183,7 +181,7 @@ const plan: AssistantPlanCard = {
       reopenable: false,
       id: "step-5",
       title: "Invite each agent's account",
-      where: "Play Console",
+      where: "Shop console",
       kind: "outside",
       state: "optional",
     },
@@ -240,7 +238,7 @@ function draw(
   );
 }
 
-test("the plan is redrawn from its route, its outside step carrying the page, the values and a check", async () => {
+test("the plan is redrawn from its route, its outside step carrying the page, the values and the person's word", async () => {
   call.mockImplementation(async (route: string) => {
     if (route === "GET /assistant/cards/{id}/plan") return plan;
     if (route === "POST /assistant/cards/{id}/plan/check") {
@@ -250,10 +248,12 @@ test("the plan is redrawn from its route, its outside step carrying the page, th
           s.id === "reader"
             ? {
                 ...s,
-                state: "failed",
-                check: { outcome: "missing", said: "The reader reaches no app yet.", at: "" },
+                state: "done",
+                check: { outcome: "attested", said: "You said this is done.", at: "" },
               }
-            : s,
+            : s.id === "api_key"
+              ? { ...s, state: "next" }
+              : s,
         ),
       };
     }
@@ -263,17 +263,16 @@ test("the plan is redrawn from its route, its outside step carrying the page, th
   await waitFor(() =>
     expect(call).toHaveBeenCalledWith("GET /assistant/cards/{id}/plan", null, { id: "plan-1" }),
   );
-  expect(screen.getByText("2 of 4 steps done · From Google Play's own setup")).toBeTruthy();
+  expect(screen.getByText("2 of 4 steps done · From Acme Shop's own setup")).toBeTruthy();
   expect(screen.getByRole("link", { name: /Open in new tab/ }).getAttribute("href")).toBe(users);
-  expect(screen.getByText("reader@acme-id.iam.gserviceaccount.com")).toBeTruthy();
-  fireEvent.click(screen.getAllByRole("button", { name: "Check now" })[0]!);
-  expect(await screen.findByText("The reader reaches no app yet.")).toBeTruthy();
+  expect(screen.getByText("reader@example.com")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "I've done it" }));
+  expect(await screen.findByText("3 of 4 steps done · From Acme Shop's own setup")).toBeTruthy();
   const [, body, options] = call.mock.calls.find(
     ([r]) => r === "POST /assistant/cards/{id}/plan/check",
   )!;
   expect(body).toMatchObject({ step: "reader" });
   expect(options.opKey).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Check again" })).toBeTruthy();
 });
 
 // A STEP AT THE VENDOR WITH NO PAGE THE PLAN CAN LINK opens Crewlet's own, which
@@ -797,6 +796,7 @@ test("a check step is run by the engine, never said done", async () => {
   draw(checked);
   fireEvent.click(await screen.findByRole("button", { name: "Check" }));
   expect(await screen.findByText("The latest run failed.")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Check again" })).toBeTruthy();
   const [, body] = call.mock.calls.find(([r]) => r === "POST /assistant/cards/{id}/plan/check")!;
   expect(body).toMatchObject({ step: "deploy-ran" });
   expect(screen.queryByRole("button", { name: "I've done it" })).toBeNull();
@@ -894,7 +894,7 @@ function runTurn(
 const browserPlan: AssistantPlanCard = {
   ...plan,
   steps: plan.steps.map((s) =>
-    s.id === "reader" ? { ...s, browser: { sites: ["play.google.com"], url: users } } : s,
+    s.id === "reader" ? { ...s, browser: { sites: ["console.shop.example.com"], url: users } } : s,
   ),
 };
 
@@ -908,17 +908,17 @@ test("a live browser run is drawn in its step, a hand-off says it needs the pers
     {},
     {
       tool: "browser_handoff",
-      label: "Your turn in your browser: Sign in to Play Console, then press Continue.",
+      label: "Your turn in your browser: Sign in to Shop console, then press Continue.",
       state: "waiting",
     },
   ]);
   draw(browserPlan, { turns: [live] });
   await waitFor(() => expect(call).toHaveBeenCalled());
-  const step = stepItem("Invite the company reader");
+  const step = stepItem("Invite the read-only account");
   expect(within(step).getByText("Needs your input")).toBeTruthy();
-  expect(within(step).getByText("Sign in to Play Console, then press Continue.")).toBeTruthy();
+  expect(within(step).getByText("Sign in to Shop console, then press Continue.")).toBeTruthy();
   expect(within(step).getByText("In progress")).toBeTruthy();
-  const check = within(step).getByRole("button", { name: /Check now/ });
+  const check = within(step).getByRole("button", { name: "I've done it" });
   expect(check.getAttribute("aria-disabled") === "true" || check.hasAttribute("disabled")).toBe(
     true,
   );
@@ -949,11 +949,11 @@ test("a run that ended not done says what the step needs and keeps the step's bu
   call.mockResolvedValue(notDone);
   draw(notDone, { turns: [ended] });
   await waitFor(() => expect(call).toHaveBeenCalled());
-  const step = stepItem("Invite the company reader");
+  const step = stepItem("Invite the read-only account");
   expect(within(step).getByText("Not done in your browser")).toBeTruthy();
   expect(within(step).getByText("A key already exists.")).toBeTruthy();
   expect(within(step).getByText("Next")).toBeTruthy();
-  const check = within(step).getByRole("button", { name: /Check now/ });
+  const check = within(step).getByRole("button", { name: "I've done it" });
   expect(check.getAttribute("aria-disabled") === "true" || check.hasAttribute("disabled")).toBe(
     false,
   );
@@ -991,7 +991,7 @@ test("a handed file saved on its page reads the plan again", async () => {
   await waitFor(() => expect(call).toHaveBeenCalledTimes(1));
   const file = routeFile(
     {
-      kind: "google_play",
+      kind: "acme_shop",
       field: "api_key",
       name: "key.json",
       plan: plan.plan_id,
@@ -1016,12 +1016,12 @@ test("a run waiting on the person's allow in the browser says it needs their inp
       state: "waiting",
     },
   ]);
-  holdScope({ scopeId: "scope-1", kind: "google_play", upload: null });
+  holdScope({ scopeId: "scope-1", kind: "acme_shop", upload: null });
   bindTurn("scope-1", "c1", live.id);
   noteWaiting("scope-1", "approval");
   draw(browserPlan, { turns: [live] });
   await waitFor(() => expect(call).toHaveBeenCalled());
-  const step = stepItem("Invite the company reader");
+  const step = stepItem("Invite the read-only account");
   expect(within(step).getByText("Needs your input")).toBeTruthy();
   expect(within(step).getByText("Allow the step in your browser.")).toBeTruthy();
   expect(within(step).queryByText(/^Done/)).toBeNull();
@@ -1056,7 +1056,7 @@ test("a done step whose run waits on a change still draws the run and what it ne
   };
   draw(done, { turns: [waiting] });
   await waitFor(() => expect(call).toHaveBeenCalled());
-  const step = stepItem("Invite the company reader");
+  const step = stepItem("Invite the read-only account");
   expect(within(step).getByText("Approve “Cap the agent” below.")).toBeTruthy();
 });
 
@@ -1070,7 +1070,7 @@ test.each([
   call.mockResolvedValue(stopped);
   routeFile(
     {
-      kind: "google_play",
+      kind: "acme_shop",
       field: "api_key",
       name: "key.json",
       plan: plan.plan_id,
@@ -1080,7 +1080,7 @@ test.each([
   );
   draw(stopped);
   await waitFor(() =>
-    expect(waitingFile("google_play", "api_key", plan.plan_id, "api_key")).toBeNull(),
+    expect(waitingFile("acme_shop", "api_key", plan.plan_id, "api_key")).toBeNull(),
   );
 });
 
@@ -1102,10 +1102,10 @@ test("Walk me through it, Stop plan or Do it again while a step runs in the brow
   installDesktop(["browser.begin"]);
   try {
     const again = async () => {
-      const item = stepItem("Turn Google Play on");
-      const fold = within(item).queryByRole("button", { name: /Turn Google Play on/ });
+      const item = stepItem("Turn Acme Shop on");
+      const fold = within(item).queryByRole("button", { name: /Turn Acme Shop on/ });
       if (fold && fold.getAttribute("aria-expanded") === "false") fireEvent.click(fold);
-      return within(stepItem("Turn Google Play on")).findByRole("button", { name: "Do it again" });
+      return within(stepItem("Turn Acme Shop on")).findByRole("button", { name: "Do it again" });
     };
     // WALK ME THROUGH IT ASKS FIRST while the run goes on, and Switch takes it back.
     const guide = async () => {
@@ -1227,18 +1227,18 @@ test("a live run says it needs the person, shows its page and lists what it did"
     },
     { tool: "browser_act", label: "Clicking “Done”", state: "waiting" },
   ]);
-  holdScope({ scopeId: "scope-1", kind: "google_play", upload: null });
+  holdScope({ scopeId: "scope-1", kind: "acme_shop", upload: null });
   bindTurn("scope-1", "c1", live.id);
   noteWaiting("scope-1", "approval");
   notePageRead("scope-1", {
-    url: "https://play.google.com/console/users",
+    url: "https://console.shop.example.com/people",
     title: "Users and permissions",
     screenshot: { mime: "image/png", data: "iVBORw0KGgo=", width: 1, height: 1 },
   });
   try {
     draw(browserPlan, { turns: [live] });
     await waitFor(() => expect(call).toHaveBeenCalled());
-    const step = stepItem("Invite the company reader");
+    const step = stepItem("Invite the read-only account");
     expect(within(step).getByText("Needs your input")).toBeTruthy();
     expect(within(step).getByText("Allow the step in your browser.")).toBeTruthy();
     const card = within(step).getByRole("article", { name: "Users and permissions" });
@@ -1288,7 +1288,7 @@ test("a done step offers Do it again, asking first when later steps would be cle
   await waitFor(() => expect(reopened()).toHaveLength(1));
   expect(reopened()[0]![1]).toMatchObject({ step: "step-1" });
 
-  fireEvent.click(await again("Turn Google Play on"));
+  fireEvent.click(await again("Turn Acme Shop on"));
   await waitFor(() => expect(reopened()).toHaveLength(2));
   expect(reopened()[1]![1]).toMatchObject({ step: "enabled" });
   expect(screen.queryByRole("dialog")).toBeNull();
@@ -1311,9 +1311,9 @@ test("Do it again shows only on reopenable steps and counts only what a reopen c
     const fold = within(stepItem(title)).queryByRole("button", { name: new RegExp(title) });
     if (fold && fold.getAttribute("aria-expanded") === "false") fireEvent.click(fold);
   };
-  open("Turn Google Play on");
+  open("Turn Acme Shop on");
   expect(
-    within(stepItem("Turn Google Play on")).queryByRole("button", { name: "Do it again" }),
+    within(stepItem("Turn Acme Shop on")).queryByRole("button", { name: "Do it again" }),
   ).toBeNull();
   open("Connect Google Cloud first");
   fireEvent.click(
@@ -1370,7 +1370,7 @@ test("the plan starts at the person's choice, and Let Ask Crewlet do it starts t
       within(choice).getByText("Step-by-step instructions and links. You do each step."),
     ).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Proceed" })).toBeNull();
-    const step = stepItem("Invite the company reader");
+    const step = stepItem("Invite the read-only account");
     expect(
       within(step).queryByRole("button", { name: /I've done it|Check|Continue|Try again|browser/ }),
     ).toBeNull();
@@ -1389,8 +1389,8 @@ test("the plan starts at the person's choice, and Let Ask Crewlet do it starts t
     );
     await waitFor(() =>
       expect(app.invoke).toHaveBeenCalledWith("browser.begin", {
-        title: "Invite the company reader",
-        sites: ["play.google.com"],
+        title: "Invite the read-only account",
+        sites: ["console.shop.example.com"],
         url: users,
       }),
     );
@@ -1406,10 +1406,10 @@ test("the plan starts at the person's choice, and Let Ask Crewlet do it starts t
     expect(screen.queryByRole("button", { name: /in my browser/ })).toBeNull();
     // THE MODE CAN STILL BE SWITCHED, and walked through the step is the person's.
     await switchTo(GUIDE_WAY);
-    const guided = stepItem("Invite the company reader");
+    const guided = stepItem("Invite the read-only account");
     expect(await within(guided).findByRole("link", { name: /Open in new tab/ })).toBeTruthy();
-    expect(within(guided).getByRole("button", { name: "Check now" })).toBeTruthy();
-    expect(within(guided).queryByRole("button", { name: /I've done it/ })).toBeNull();
+    expect(within(guided).getByRole("button", { name: "I've done it" })).toBeTruthy();
+    expect(within(guided).queryByRole("button", { name: "Check now" })).toBeNull();
     expect(screen.getByText("Recorded: Walk me through it")).toBeTruthy();
   } finally {
     removeDesktop();
@@ -1476,7 +1476,7 @@ test.each(["done", "missing", "unchecked", "refused"] as const)(
       await waitFor(() => expect(order).toContain("POST /assistant/cards/{id}/plan/check"));
       if (outcome === "refused") {
         expect(
-          await within(stepItem("Invite the company reader")).findByText(/The plan moved on/),
+          await within(stepItem("Invite the read-only account")).findByText(/The plan moved on/),
         ).toBeTruthy();
       }
       // JUDGED ONCE THE CHECK'S READING IS DRAWN, which the runner acts on: a
@@ -1485,7 +1485,7 @@ test.each(["done", "missing", "unchecked", "refused"] as const)(
       const drawn = { done: "done", missing: "failed" } as const;
       const reading = async () => {
         if (outcome === "done" || outcome === "missing") {
-          const step = "Invite the company reader";
+          const step = "Invite the read-only account";
           await waitFor(() => expect(stateOfStep(step)).toBe(drawn[outcome]));
         }
         await act(async () => {});
@@ -1570,7 +1570,7 @@ test.each(["engine", "gateway"] as const)(
         return;
       }
       expect(
-        await within(stepItem("Invite the company reader")).findByText(
+        await within(stepItem("Invite the read-only account")).findByText(
           /Something in front of the engine answered 429\./,
         ),
       ).toBeTruthy();
@@ -1652,7 +1652,7 @@ test.each(["past", "inside"] as const)(
     );
     const desk = declinableDesktop(true);
     const checks = () => call.mock.calls.filter(([r]) => r === check).length;
-    const step = () => stepItem("Invite the company reader");
+    const step = () => stepItem("Invite the read-only account");
     const declined = "You did not let Crewlet work in your browser, so nothing was started.";
     const press = (name: string) => fireEvent.click(within(step()).getByRole("button", { name }));
     try {
@@ -1748,7 +1748,7 @@ test.each(["after", "before"] as const)(
       if (method === "browser.begin") begins++;
       return new Promise(() => {});
     });
-    const step = () => stepItem("Invite the company reader");
+    const step = () => stepItem("Invite the read-only account");
     const read = async () => {
       act(() => void window.dispatchEvent(new Event("focus")));
       await wait(700);
@@ -1875,7 +1875,7 @@ test.each([
   const askInBrowser = vi.fn(async (): Promise<SendRefusal | null> =>
     refusal("An answer is still running.", "assistant_turn_running"),
   );
-  const step = () => stepItem("Invite the company reader");
+  const step = () => stepItem("Invite the read-only account");
   const read = async () => {
     act(() => void window.dispatchEvent(new Event("focus")));
     await wait(700);
@@ -1899,7 +1899,7 @@ test.each([
       await wait(700);
       expect({ claims, begins: begins() }).toEqual({ claims: 0, begins: 0 });
     } else if (again) {
-      const fold = within(step()).getByRole("button", { name: /Invite the company reader/ });
+      const fold = within(step()).getByRole("button", { name: /Invite the read-only account/ });
       if (fold.getAttribute("aria-expanded") === "false") fireEvent.click(fold);
       fireEvent.click(within(step()).getByRole("button", { name: "Do it again" }));
       await wait(700);
@@ -2014,13 +2014,13 @@ test("a press a hold spent before its answer came back takes no run, so Continue
     },
   );
   const desk = declinableDesktop(false);
-  const step = () => stepItem("Invite the company reader");
+  const step = () => stepItem("Invite the read-only account");
   const says = () => ({
     checks,
     claims,
     asked: desk.pending.length,
     page:
-      within(step()).queryByRole("article", { name: "Play Console › Users and permissions" }) !==
+      within(step()).queryByRole("article", { name: "Shop console › Users and permissions" }) !==
       null,
   });
   const read = async () => {
@@ -2092,7 +2092,7 @@ test("a check before a run refused says why only while that check is the step's 
     }
     return now;
   });
-  const step = () => stepItem("Invite the company reader");
+  const step = () => stepItem("Invite the read-only account");
   const says = () => ({
     words: within(step()).queryByText(NO_CHECK) !== null,
     checksAgain: within(step()).queryByText(CHECKS_AGAIN) !== null,
@@ -2162,7 +2162,7 @@ test.each(["before", "after"] as const)(
       }
       return now;
     });
-    const step = () => stepItem("Invite the company reader");
+    const step = () => stepItem("Invite the read-only account");
     const says = () => ({
       words: within(step()).queryByText(NO_CHECK) !== null,
       checksAgain: within(step()).queryByText(CHECKS_AGAIN) !== null,
@@ -2230,7 +2230,7 @@ test.each(["within", "after"] as const)(
     });
     const askInBrowser = vi.fn();
     const app = installDesktop(["browser.begin"], () => ({ scopeId: SCOPE }));
-    const step = () => stepItem("Invite the company reader");
+    const step = () => stepItem("Invite the read-only account");
     const taken =
       "Ask Crewlet started this step in another tab or window. Press Continue to start it here instead.";
     try {
@@ -2277,8 +2277,8 @@ test("Walk me through it shows the guided steps at once, and nothing runs by its
   try {
     draw(now, { using: { ...handlers(), askInBrowser: vi.fn() } as typeof on });
     await pressWay(GUIDE_WAY);
-    const step = stepItem("Invite the company reader");
-    expect(await within(step).findByRole("button", { name: "Check now" })).toBeTruthy();
+    const step = stepItem("Invite the read-only account");
+    expect(await within(step).findByRole("button", { name: "I've done it" })).toBeTruthy();
     expect(call).toHaveBeenCalledWith(
       "POST /assistant/cards/{id}/plan/mode",
       expect.objectContaining({ mode: "guide" }),
@@ -2383,7 +2383,7 @@ test.each(["guide", "auto"] as const)(
     };
     call.mockResolvedValue(moduled);
     draw(moduled);
-    const step = stepItem("Invite the company reader");
+    const step = stepItem("Invite the read-only account");
     await waitFor(() =>
       expect(
         within(step)
@@ -2408,7 +2408,7 @@ test("a step whose downloaded file the app holds says nothing of where it is", a
             ...s,
             state: "done" as const,
             browser: {
-              sites: ["play.google.com"],
+              sites: ["console.shop.example.com"],
               url: users,
               upload: "api_key",
               field: "api_key",
@@ -2423,7 +2423,7 @@ test("a step whose downloaded file the app holds says nothing of where it is", a
   installDesktop(["file.export", "file.get"]);
   routeFile(
     {
-      kind: "google_play",
+      kind: "acme_shop",
       field: "api_key",
       name: "key.json",
       plan: plan.plan_id,
@@ -2646,7 +2646,7 @@ test("a browser step the person declined in the app waits with Try again", async
   try {
     draw(now, { using: { ...handlers(), askInBrowser } as typeof on });
     await pressWay(AUTO_WAY);
-    const step = stepItem("Invite the company reader");
+    const step = stepItem("Invite the read-only account");
     expect(
       await within(step).findByText(
         "You did not let Crewlet work in your browser, so nothing was started.",
@@ -2688,7 +2688,7 @@ test("a browser step's question refused before the engine took the press says wh
   try {
     draw(now, { using: { ...handlers(), askInBrowser } as typeof on });
     await pressWay(AUTO_WAY);
-    const step = stepItem("Invite the company reader");
+    const step = stepItem("Invite the read-only account");
     expect(
       await within(step).findByText(
         "You did not let Crewlet work in your browser, so nothing was started.",
@@ -2770,7 +2770,7 @@ test.each(["before", "after"] as const)(
       // ASK CREWLET MAKES THE STEP CURRENT AGAIN, held for the person's press.
       now = reader({ awaits_press: true });
       await focus();
-      const step = stepItem("Invite the company reader");
+      const step = stepItem("Invite the read-only account");
       expect(within(step).queryByText(declined)).toBeNull();
       expect(within(step).queryByRole("button", { name: "Try again" })).toBeNull();
       expect(within(step).getByRole("button", { name: "Continue" })).toBeTruthy();
@@ -2865,7 +2865,7 @@ test.each([
     });
     const declined = "You did not let Crewlet work in your browser, so nothing was started.";
     const says = () => {
-      const step = stepItem("Invite the company reader");
+      const step = stepItem("Invite the read-only account");
       return {
         begins,
         checks,
@@ -2894,7 +2894,7 @@ test.each([
       }
       const press = elsewhere ? "Continue" : "Try again";
       fireEvent.click(
-        within(stepItem("Invite the company reader")).getByRole("button", { name: press }),
+        within(stepItem("Invite the read-only account")).getByRole("button", { name: press }),
       );
       await wait(700);
       if (between === "with the plan read before") await focus();
@@ -2980,7 +2980,7 @@ test("a press on a step's run whose card closed before the engine took it leaves
   });
   const press = () =>
     fireEvent.click(
-      within(stepItem("Invite the company reader")).getByRole("button", { name: "Continue" }),
+      within(stepItem("Invite the read-only account")).getByRole("button", { name: "Continue" }),
     );
   try {
     drawOpen(now, true);
@@ -2994,7 +2994,7 @@ test("a press on a step's run whose card closed before the engine took it leaves
     await wait(700);
     expect({ checks, begins }).toEqual({ checks: 1, begins: 0 });
     expect(
-      within(stepItem("Invite the company reader")).queryByRole("button", { name: "Continue" }),
+      within(stepItem("Invite the read-only account")).queryByRole("button", { name: "Continue" }),
     ).toBeNull();
     await wait(30_000);
     expect({ checks, begins }).toEqual({ checks: 1, begins: 0 });
@@ -3040,7 +3040,7 @@ test.each([
     engine.pressGates.set(1, answered.wait);
     const desk = declinableDesktop(false);
     const says = () => {
-      const step = stepItem("Invite the company reader");
+      const step = stepItem("Invite the read-only account");
       return {
         checks: engine.says().checks,
         claims: call.mock.calls.filter(([r]) => r === "POST /assistant/cards/{id}/plan/claim")
@@ -3058,7 +3058,7 @@ test.each([
       const before = held ? 0 : 1;
       expect(says()).toEqual({ checks: before, claims: 0, asked: 0, said: !held, press: true });
       fireEvent.click(
-        within(stepItem("Invite the company reader")).getByRole("button", { name: label }),
+        within(stepItem("Invite the read-only account")).getByRole("button", { name: label }),
       );
       await wait(0);
       // ASK CREWLET CLOSES before the engine's answer to the press comes back.
@@ -3299,7 +3299,7 @@ function changeUnderWay(prepare: boolean) {
   });
   return {
     id,
-    title: prepare ? "Cap the release agent" : "Turn Google Play on",
+    title: prepare ? "Cap the release agent" : "Turn Acme Shop on",
     act: prepare ? ("prepare" as const) : ("fill" as const),
     moved,
     held: (patch: Partial<AssistantPlanCard>) => moved({ awaits_press: true }, patch),
@@ -3311,8 +3311,8 @@ const declinedFill = {
   ...capProposal,
   proposal_id: "0193a5c0-0000-7000-8000-00000000a0f1",
   tool: "do_setup_step",
-  title: "Turn Google Play on",
-  changes: [{ kind: "changed", field: "enabled", label: "Let agents reach Google Play" }],
+  title: "Turn Acme Shop on",
+  changes: [{ kind: "changed", field: "enabled", label: "Let agents reach Acme Shop" }],
 } as unknown as AssistantProposalCard;
 
 // WHAT A CLOSED CARD'S ACT COMES BACK WITH IS THE PLAN'S (ADR-0186): the
@@ -3355,7 +3355,7 @@ test.each([
     const desk = declinableDesktop(false);
     const refusals = ["Something in front of the engine answered 502.", NO_CHECK];
     const says = () => {
-      const step = stepItem("Invite the company reader");
+      const step = stepItem("Invite the read-only account");
       return {
         checks: engine.says().checks,
         claims: call.mock.calls.filter(([r]) => r === "POST /assistant/cards/{id}/plan/claim")
@@ -3465,7 +3465,7 @@ test("Continue on a step a revision changed, its claim out as Ask Crewlet closes
     await wait(700);
     expect(says()).toEqual({ claims: 0, asked: 0, cont: true });
     fireEvent.click(
-      within(stepItem("Invite the company reader")).getByRole("button", { name: "Continue" }),
+      within(stepItem("Invite the read-only account")).getByRole("button", { name: "Continue" }),
     );
     await wait(700);
     expect(claims()).toBe(1);
@@ -3526,7 +3526,9 @@ test.each([
       await wait(700);
       if (revised) {
         fireEvent.click(
-          within(stepItem("Invite the company reader")).getByRole("button", { name: "Continue" }),
+          within(stepItem("Invite the read-only account")).getByRole("button", {
+            name: "Continue",
+          }),
         );
         await wait(700);
       }
@@ -3583,7 +3585,7 @@ test.each(["an earlier press's", "the runner's own", "a closed card's"] as const
     const claims = () =>
       call.mock.calls.filter(([r]) => r === "POST /assistant/cards/{id}/plan/claim").length;
     const tryAgain = () =>
-      within(stepItem("Invite the company reader")).getByRole("button", { name: "Try again" });
+      within(stepItem("Invite the read-only account")).getByRole("button", { name: "Try again" });
     try {
       drawOpen(engine.now(), true);
       await wait(700);
@@ -3665,7 +3667,7 @@ test.each([
       expect(engine.says()).toEqual({ checks: 1, words: true, tryAgain: true, cont: false });
       await wait(60_000);
       fireEvent.click(
-        within(stepItem("Invite the company reader")).getByRole("button", { name: "Try again" }),
+        within(stepItem("Invite the read-only account")).getByRole("button", { name: "Try again" }),
       );
       await wait(700);
       expect(sent("POST /assistant/cards/{id}/plan/claim")).toBe(out === "its claim" ? 2 : 1);
@@ -3707,7 +3709,7 @@ test.each(["the runner's", "a press's"] as const)(
     engine.checkGates.set(1, answered.wait);
     const desk = declinableDesktop(false);
     const cont = () =>
-      within(stepItem("Invite the company reader")).queryByRole("button", { name: "Continue" });
+      within(stepItem("Invite the read-only account")).queryByRole("button", { name: "Continue" });
     try {
       drawOpen(engine.now(), true);
       await wait(700);
@@ -3762,7 +3764,7 @@ test("a change's Continue, pressed, is drawn waiting until its claim is back", a
     "fetch",
     vi.fn(
       async () =>
-        new Response(JSON.stringify({ kind: "google_play", options: [], seats: [] }), {
+        new Response(JSON.stringify({ kind: "acme_shop", options: [], seats: [] }), {
           status: 200,
         }),
     ),
@@ -3870,7 +3872,7 @@ test.each(["Prepare", "Do it"] as const)(
     });
     installDesktop(["browser.begin"]);
     const using = { ...handlers(), askForPlan, askInBrowser: vi.fn() };
-    const title = label === "Prepare" ? "Cap the release agent" : "Turn Google Play on";
+    const title = label === "Prepare" ? "Cap the release agent" : "Turn Acme Shop on";
     const press = () => within(stepItem(title)).getByRole("button", { name: label });
     const resumes = () =>
       call.mock.calls.filter(([r]) => r === "POST /assistant/cards/{id}/plan/resume").length;
@@ -3953,7 +3955,7 @@ test("a runner step's I've done it takes no second press while its check is out"
 // sends the move again under an operation key of its own. Mutation: draw the
 // press without its move's working state, or keep that state in the card.
 test.each([
-  { label: "Do it again", move: "reopen", step: "Turn Google Play on" },
+  { label: "Do it again", move: "reopen", step: "Turn Acme Shop on" },
   { label: "Skip", move: "skip", step: "Invite each agent's account" },
   { label: "Stop plan", move: "stop", step: null },
 ])(
@@ -4165,7 +4167,7 @@ test("a press's decline outlasts a read counting that press drawn before its ans
     expect(engine.says()).toEqual(said);
     await wait(60_000);
     fireEvent.click(
-      within(stepItem("Invite the company reader")).getByRole("button", { name: "Try again" }),
+      within(stepItem("Invite the read-only account")).getByRole("button", { name: "Try again" }),
     );
     await wait(700);
     act(() => desk.pending.shift()!());
@@ -4208,7 +4210,7 @@ test("a press's claim applied after a newer press it saw counted is that press's
     drawOpen(engine.now(), true);
     await wait(700);
     fireEvent.click(
-      within(stepItem("Invite the company reader")).getByRole("button", { name: "Continue" }),
+      within(stepItem("Invite the read-only account")).getByRole("button", { name: "Continue" }),
     );
     await wait(700);
     // CONTINUE ASKED IN THE CHAT, counted and seen before the claim lands.
@@ -4301,7 +4303,7 @@ test("a press made elsewhere first counted on the answer to the person's check i
     await act(async () => checked.open());
     await waitFor(() => expect(begins).toBe(1));
     expect(
-      within(stepItem("Invite the company reader")).queryByRole("button", { name: "Continue" }),
+      within(stepItem("Invite the read-only account")).queryByRole("button", { name: "Continue" }),
     ).toBeNull();
   } finally {
     removeDesktop();
@@ -4328,7 +4330,7 @@ test("a press made elsewhere before the check of a press's run is answered by th
     drawOpen(engine.now(), true);
     await wait(700);
     fireEvent.click(
-      within(stepItem("Invite the company reader")).getByRole("button", { name: "Continue" }),
+      within(stepItem("Invite the read-only account")).getByRole("button", { name: "Continue" }),
     );
     await wait(0);
     // CONTINUE ASKED IN THE CHAT, counted and seen while the check is out.
@@ -4407,14 +4409,14 @@ test("a press whose claim of a run another tab beat checks nothing beside it", a
     engine.change((s) => ({ ...s, awaits_press: true }));
     await focus();
     fireEvent.click(
-      within(stepItem("Invite the company reader")).getByRole("button", { name: "Try again" }),
+      within(stepItem("Invite the read-only account")).getByRole("button", { name: "Try again" }),
     );
     await wait(700);
     // ANOTHER TAB CLAIMS THE RUN between this press and this view's claim.
     engine.change((s) => ({ ...s, claim: { act: "browser" as const, tab: OTHER_TAB } }));
     await act(async () => own.open());
     await wait(700);
-    const step = stepItem("Invite the company reader");
+    const step = stepItem("Invite the read-only account");
     expect(engine.says().checks).toBe(1);
     expect(step.textContent).toContain("Ask Crewlet started this step in another tab or window");
     await wait(30_000);
@@ -4505,7 +4507,7 @@ function claimingEngine(revised = false) {
   );
   const declined = "You did not let Crewlet work in your browser, so nothing was started.";
   const says = () => {
-    const step = stepItem("Invite the company reader");
+    const step = stepItem("Invite the read-only account");
     return {
       checks,
       words: within(step).queryByText(declined) !== null,
@@ -4555,12 +4557,12 @@ function watchPlan(
       {
         id: "make",
         title: "Add the reader",
-        where: "Google Play",
+        where: "Acme Shop",
         kind: "outside",
         state: "done",
         reopenable: true,
         outside: plan.steps[2]!.outside!,
-        browser: { sites: ["play.google.com"], url: users },
+        browser: { sites: ["console.shop.example.com"], url: users },
       },
       {
         id: "works",
@@ -4871,12 +4873,12 @@ test("a change step is prepared once after the choice, and keeps its own buttons
       {
         id: "make",
         title: "Add the reader",
-        where: "Google Play",
+        where: "Acme Shop",
         kind: "outside",
         state: "next",
         reopenable: false,
         outside: plan.steps[2]!.outside!,
-        browser: { sites: ["play.google.com"], url: users },
+        browser: { sites: ["console.shop.example.com"], url: users },
         run: {
           turn_id: "t",
           outcome: "done",
@@ -5053,7 +5055,7 @@ test("a step the model made current again after a later press waits for Continue
     await told();
     // THE PLAN GOES ON to the second, which the person declines, then tries again.
     fireEvent.click(
-      await within(stepItem("Invite the company reader")).findByRole("button", {
+      await within(stepItem("Invite the read-only account")).findByRole("button", {
         name: "Try again",
       }),
     );
@@ -5316,12 +5318,12 @@ test("a running plan draws a step under way, done, checking and done in turn, ea
     const check = stepItem("Its identity works");
     expect(stateOfStep("Its identity works")).toBe("checking");
     expect(within(check).getByText("Checking the latest status…")).toBeTruthy();
-    expect(screen.getByText("2 of 3 steps done · From Google Play's own setup")).toBeTruthy();
+    expect(screen.getByText("2 of 3 steps done · From Acme Shop's own setup")).toBeTruthy();
     await wait(650);
     expect(stateOfStep("Its identity works")).toBe("checking");
     // DONE.
     await wait(50);
-    expect(screen.getByText("3 of 3 steps done · From Google Play's own setup")).toBeTruthy();
+    expect(screen.getByText("3 of 3 steps done · From Acme Shop's own setup")).toBeTruthy();
     expect(screen.getByText("Every step is done")).toBeTruthy();
   } finally {
     vi.useRealTimers();
@@ -5616,7 +5618,7 @@ test.each([
     vi.useFakeTimers();
     const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
     const { emit } = await import("../bus.ts");
-    const title = "Invite the company reader";
+    const title = "Invite the read-only account";
     let now: AssistantPlanCard = plan;
     let refuse = false;
     call.mockImplementation(async (route: string) => {
@@ -6570,7 +6572,7 @@ test("a browser step the model reopened waits for Continue, though it never ran 
   const askInBrowser = vi.fn();
   try {
     draw(now, { using: { ...handlers(), askInBrowser } as typeof on });
-    const step = await waitFor(() => stepItem("Invite the company reader"));
+    const step = await waitFor(() => stepItem("Invite the read-only account"));
     fireEvent.click(await within(step).findByRole("button", { name: "Continue" }));
     await waitFor(() => expect(askInBrowser).toHaveBeenCalledOnce());
     now = taintedAfterBrowser("browser", 0, "auto");
@@ -6766,7 +6768,7 @@ test("a browser step its run found already so reads Already so, and the plan goe
     await act(async () => {
       for (const told of turnDone) told();
     });
-    const found = await waitFor(() => stepItem("Invite the company reader"));
+    const found = await waitFor(() => stepItem("Invite the read-only account"));
     expect(await within(found).findByText("Already so")).toBeTruthy();
     expect(within(found).queryByText("Done")).toBeNull();
     expect(
@@ -6889,7 +6891,7 @@ test("a browser step whose question in the app is open offers no second begin", 
     await pressWay(AUTO_WAY);
     await waitFor(() => expect(app.invoke).toHaveBeenCalledTimes(1));
     await act(async () => {});
-    const step = stepItem("Invite the company reader");
+    const step = stepItem("Invite the read-only account");
     expect(within(step).getByText("Waiting for you to allow it in the Crewlet app")).toBeTruthy();
     expect(within(step).queryByRole("button", { name: /Continue|Try again/ })).toBeNull();
     expect(app.invoke).toHaveBeenCalledTimes(1);
@@ -7876,7 +7878,11 @@ const handOffNext = (): AssistantPlanCard => ({
   proceeded: 1,
   steps: plan.steps.map((s) =>
     s.id === "reader"
-      ? { ...s, state: "done" as const, browser: { sites: ["play.google.com"], url: users } }
+      ? {
+          ...s,
+          state: "done" as const,
+          browser: { sites: ["console.shop.example.com"], url: users },
+        }
       : s.id === "api_key"
         ? { ...s, state: "next" as const }
         : s,
@@ -7996,184 +8002,72 @@ test.each(heldKinds)(
 // weighed as every look's, so a refusal no wait changes says why again in its
 // own words, a failure nobody answered leaves the hold and its words as they
 // were, and a wait the engine names lifts the hold and times the next read.
-// On an agent's own account the vendor's re-read comes first: failing, it
-// says so beside the hold's words and lifts nothing, and its answer clears
-// only words of its own. Mutation: read through the card's own read, which
-// keeps every refusal to itself, hold the press's look as one on the
-// schedule, let the vendor's failure lift the hold, or clear any words at the
-// vendor's answer, and this fails.
-test.each([
-  ["a step the plan reads", "The reader works"],
-  ["an agent's own account", "Invite SRE's own account"],
-] as const)(
-  "Check now on %s whose reads are held reads it as the watch's first look",
-  async (kind, title) => {
-    const { RestError } = await import("~/protocol/rest.ts");
-    vi.useFakeTimers();
-    const card = () =>
-      kind === "an agent's own account" ? seatPlan("ran", "auto") : watchPlan("next", "read");
-    // THE CARD'S FIRST READ IS ANSWERED; then the watch's is refused with no
-    // wait, Check now's refused with none again, then failed with nobody
-    // answering, then refused naming five seconds; every read after answered.
-    const outcomes = [
-      null,
-      await engineRefusal("This node cannot read the plan now."),
-      await engineRefusal("This node still cannot read the plan."),
-      new RestError(0, { error: "network" }),
-      await engineRefusal("This node reads the plan again shortly.", 5),
-    ];
-    call.mockImplementation(async (route: string) => {
-      const outcome = route === "GET /assistant/cards/{id}/plan" && outcomes.shift();
-      if (outcome) throw outcome;
-      return card();
-    });
-    const done = "/setup/integrations/google_play/access/seats/sre/google_play/done";
-    const rereads: string[] = [];
-    // THE VENDOR ANSWERS each re-read but the one at the press nobody answers.
-    let vendorDown = false;
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const path = new URL(String(input), "http://engine.test").pathname;
-        if ((init?.method ?? "GET").toUpperCase() === "POST" && path === done) {
-          rereads.push(path);
-          if (vendorDown) throw new TypeError("Failed to fetch");
-        }
-        return new Response(JSON.stringify({ kind: "google_play", options: [], seats: [] }), {
-          status: 200,
-        });
-      }),
-    );
-    const reads = () =>
-      call.mock.calls.filter(([r]) => r === "GET /assistant/cards/{id}/plan").length;
-    const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
-    const step = () => stepItem(title);
-    const vendorSaid = /No answer came back from the engine/;
-    // THE PRESS SETTLES with no time passing: the vendor's re-read first, then the read.
-    const press = async () => {
-      fireEvent.click(within(step()).getByRole("button", { name: "Check now" }));
-      for (let i = 0; i < 5; i++) await wait(0);
-    };
-    try {
-      installDesktop(["browser.begin"], () => ({ scopeId: SCOPE }));
-      drawOpen(card(), true, {
-        ...handlers(),
-        askForPlan: vi.fn(),
-        askInBrowser: vi.fn(),
-      } as typeof on);
-      await wait(0);
-      expect(reads()).toBe(2);
-      expect(within(step()).getByText("This node cannot read the plan now.")).toBeTruthy();
-      // REFUSED AGAIN WITH NO WAIT: said again, in its own words, never that it
-      // checks again, and still nothing reads on the schedule.
-      await press();
-      expect(reads()).toBe(3);
-      expect(within(step()).getByText("This node still cannot read the plan.")).toBeTruthy();
-      expect(within(step()).queryByText(CHECKS_AGAIN)).toBeNull();
-      await wait(120_000);
-      expect(reads()).toBe(3);
-      // NOBODY ANSWERED, at the vendor either: the hold and its words stand,
-      // the vendor's failure said beside them, and nothing reads on its own.
-      vendorDown = true;
-      await press();
-      expect(reads()).toBe(4);
-      expect(within(step()).getByText(/This node still cannot read the plan\./)).toBeTruthy();
-      expect(within(step()).queryByText(vendorSaid) !== null).toBe(
-        kind === "an agent's own account",
-      );
-      expect(within(step()).queryByText(CHECKS_AGAIN)).toBeNull();
-      await wait(120_000);
-      expect(reads()).toBe(4);
-      // A WAIT NAMED: the hold goes, and the next read comes five seconds later;
-      // the vendor's answer takes its own words back.
-      vendorDown = false;
-      await press();
-      expect(reads()).toBe(5);
-      expect(within(step()).queryByText(/This node still cannot read the plan/)).toBeNull();
-      expect(within(step()).queryByText(vendorSaid)).toBeNull();
-      expect(within(step()).getByText(CHECKS_AGAIN)).toBeTruthy();
-      await wait(4_999);
-      expect(reads()).toBe(5);
-      await wait(1);
-      expect(reads()).toBe(6);
-      // THE VENDOR READ AGAIN at the first look after the run and at each press.
-      expect(rereads).toHaveLength(kind === "an agent's own account" ? 4 : 0);
-    } finally {
-      vi.useRealTimers();
-      removeDesktop();
-      vi.unstubAllGlobals();
-    }
-  },
-);
-
-// WALKED THROUGH, A STEP WHOSE READS ARE HELD SAYS WHY TOO: a step its browser
-// run did is read on its own while the person walks the plan, and a read the
-// engine refused with no wait puts its words on the step, whose own Check now
-// reads it again, at the vendor first. A press nobody answers, the vendor's
-// re-read failing too, leaves the hold and its words, the vendor's failure
-// said beside them; answered, every word goes. Mutation: draw the hold's
-// words only on a running plan, draw no vendor's words walked through, or let
-// the vendor's failure lift the hold, and this fails.
-test("walked through, a step whose reads the engine holds says why, and its Check now reads it", async () => {
+// Mutation: read through the card's own read, which keeps every refusal to
+// itself, or hold the press's look as one on the schedule, and this fails.
+test("Check now on a step the plan reads whose reads are held reads it as the watch's first look", async () => {
   const { RestError } = await import("~/protocol/rest.ts");
   vi.useFakeTimers();
-  const words = "This node cannot read the plan now.";
-  const outcomes = [null, await engineRefusal(words), new RestError(0, { error: "network" })];
+  // THE CARD'S FIRST READ IS ANSWERED; then the watch's is refused with no
+  // wait, Check now's refused with none again, then failed with nobody
+  // answering, then refused naming five seconds; every read after answered.
+  const outcomes = [
+    null,
+    await engineRefusal("This node cannot read the plan now."),
+    await engineRefusal("This node still cannot read the plan."),
+    new RestError(0, { error: "network" }),
+    await engineRefusal("This node reads the plan again shortly.", 5),
+  ];
   call.mockImplementation(async (route: string) => {
-    const refusal = route === "GET /assistant/cards/{id}/plan" && outcomes.shift();
-    if (refusal) throw refusal;
-    return seatPlan("ran", "guide");
+    const outcome = route === "GET /assistant/cards/{id}/plan" && outcomes.shift();
+    if (outcome) throw outcome;
+    return watchPlan("next", "read");
   });
-  const done = "/setup/integrations/google_play/access/seats/sre/google_play/done";
-  let vendorDown = true;
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const path = new URL(String(input), "http://engine.test").pathname;
-      if ((init?.method ?? "GET").toUpperCase() === "POST" && path === done && vendorDown) {
-        throw new TypeError("Failed to fetch");
-      }
-      return new Response(JSON.stringify({ kind: "google_play", options: [], seats: [] }), {
-        status: 200,
-      });
-    }),
-  );
   const reads = () =>
     call.mock.calls.filter(([r]) => r === "GET /assistant/cards/{id}/plan").length;
   const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
-  const step = () => stepItem("Invite SRE's own account");
+  const step = () => stepItem("The reader works");
+  // THE PRESS SETTLES with no time passing.
   const press = async () => {
     fireEvent.click(within(step()).getByRole("button", { name: "Check now" }));
     for (let i = 0; i < 5; i++) await wait(0);
   };
-  const held = /This node cannot read the plan now\./;
-  const vendorSaid = /No answer came back from the engine/;
   try {
     installDesktop(["browser.begin"], () => ({ scopeId: SCOPE }));
-    drawOpen(seatPlan("ran", "guide"), true);
+    drawOpen(watchPlan("next", "read"), true, {
+      ...handlers(),
+      askForPlan: vi.fn(),
+      askInBrowser: vi.fn(),
+    } as typeof on);
     await wait(0);
     expect(reads()).toBe(2);
-    expect(within(step()).getByText(words)).toBeTruthy();
-    await wait(120_000);
-    expect(reads()).toBe(2);
-    // NOBODY ANSWERED, at the vendor or the engine: the hold and its words
-    // stand, the vendor's failure said beside them, and nothing reads.
+    expect(within(step()).getByText("This node cannot read the plan now.")).toBeTruthy();
+    // REFUSED AGAIN WITH NO WAIT: said again, in its own words, never that it
+    // checks again, and still nothing reads on the schedule.
     await press();
     expect(reads()).toBe(3);
-    expect(within(step()).getByText(held)).toBeTruthy();
-    expect(within(step()).getByText(vendorSaid)).toBeTruthy();
+    expect(within(step()).getByText("This node still cannot read the plan.")).toBeTruthy();
+    expect(within(step()).queryByText(CHECKS_AGAIN)).toBeNull();
     await wait(120_000);
     expect(reads()).toBe(3);
-    // ANSWERED, at the vendor and the engine: every word goes.
-    vendorDown = false;
+    // NOBODY ANSWERED: the hold and its words stand, and nothing reads on its own.
     await press();
     expect(reads()).toBe(4);
-    expect(within(step()).queryByText(held)).toBeNull();
-    expect(within(step()).queryByText(vendorSaid)).toBeNull();
+    expect(within(step()).getByText(/This node still cannot read the plan\./)).toBeTruthy();
+    expect(within(step()).queryByText(CHECKS_AGAIN)).toBeNull();
+    await wait(120_000);
+    expect(reads()).toBe(4);
+    // A WAIT NAMED: the hold goes, and the next read comes five seconds later.
+    await press();
+    expect(reads()).toBe(5);
+    expect(within(step()).queryByText(/This node still cannot read the plan/)).toBeNull();
+    expect(within(step()).getByText(CHECKS_AGAIN)).toBeTruthy();
+    await wait(4_999);
+    expect(reads()).toBe(5);
+    await wait(1);
+    expect(reads()).toBe(6);
   } finally {
     vi.useRealTimers();
     removeDesktop();
-    vi.unstubAllGlobals();
   }
 });
 
@@ -8188,7 +8082,7 @@ function walkedReader(): AssistantPlanCard {
             ...s,
             state: "checking",
             watch: "check",
-            browser: { sites: ["play.google.com"], url: users },
+            browser: { sites: ["console.shop.example.com"], url: users },
             run: {
               turn_id: "run-1",
               outcome: "done",
@@ -8221,7 +8115,7 @@ test("walked through, a step whose check the engine refused says why, and its Ch
   const checks = () =>
     call.mock.calls.filter(([r]) => r === "POST /assistant/cards/{id}/plan/check").length;
   const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
-  const step = () => stepItem("Invite the company reader");
+  const step = () => stepItem("Invite the read-only account");
   try {
     installDesktop(["browser.begin"]);
     drawOpen(walkedReader(), true);
@@ -8268,7 +8162,7 @@ test.each([
   {
     way: "walked through",
     card: walkedReader,
-    title: "Invite the company reader",
+    title: "Invite the read-only account",
     press: "Check again",
   },
 ])("a watch a refused check ended, $way, stays ended until Check now", async (row) => {
@@ -8569,79 +8463,6 @@ test("a step asked about whose reads are held keeps its own press, and says why"
   }
 });
 
-// A VENDOR RE-READ REFUSED IS NO REFUSAL OF THE STEP'S ACT: on an agent's own
-// account asked about once ten minutes confirmed nothing, here or by another
-// tab, Check now reads the agent at the vendor again, and the vendor's
-// refusal is said on the step beside the press its question left, and beside
-// the line naming that press where another tab took the question; Try again
-// would ask the question again for a read the vendor refused. Mutation: count
-// the re-read's words as the act's refusal, or let them hide the other tab's
-// line, and this fails.
-test.each([
-  { where: "here", elsewhere: false },
-  { where: "in another tab", elsewhere: true },
-])(
-  "a vendor re-read refused on a step asked about $where keeps its own press, and says why",
-  async ({ elsewhere }) => {
-    vi.useFakeTimers();
-    const running = { ...seatPlan("ran", "auto"), proceeded: 1 };
-    const card = elsewhere
-      ? claimedInOtherTab(running, SEAT_INVITE, "unconfirmed", "run-1")
-      : running;
-    call.mockImplementation(async () => card);
-    const done = "/setup/integrations/google_play/access/seats/sre/google_play/done";
-    const refused = "The vendor would not show this account now.";
-    let vendorRefuses = false;
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const path = new URL(String(input), "http://engine.test").pathname;
-        if ((init?.method ?? "GET").toUpperCase() === "POST" && path === done && vendorRefuses) {
-          return engineJson({ error: "forbidden", message: refused }, 403);
-        }
-        return new Response(JSON.stringify({ kind: "google_play", options: [], seats: [] }), {
-          status: 200,
-        });
-      }),
-    );
-    const askForPlan = vi.fn(
-      async (_: AssistantPlanStepRequest): Promise<SendRefusal | null> => null,
-    );
-    const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
-    const step = () => stepItem("Invite SRE's own account");
-    const buttons = () =>
-      within(step())
-        .queryAllByRole("button")
-        .map((b) => b.textContent);
-    const taken = () =>
-      within(step()).queryByText(
-        "Ask Crewlet started this step in another tab or window. Press Continue to start it here instead.",
-      ) !== null;
-    try {
-      installDesktop(["browser.begin"], () => ({ scopeId: SCOPE }));
-      drawOpen(card, true, { ...handlers(), askForPlan, askInBrowser: vi.fn() } as typeof on);
-      await wait(0);
-      // TEN MINUTES WITH NOTHING CONFIRMING IT: the runner asks how to go on,
-      // where another tab has not.
-      await wait(660_000);
-      expect(askForPlan).toHaveBeenCalledTimes(elsewhere ? 0 : 1);
-      expect(buttons()).toEqual(["Check now", "Continue"]);
-      expect(taken()).toBe(elsewhere);
-      // THE VENDOR REFUSES the re-read at Check now: said, beside the same press.
-      vendorRefuses = true;
-      fireEvent.click(within(step()).getByRole("button", { name: "Check now" }));
-      for (let i = 0; i < 5; i++) await wait(0);
-      expect(within(step()).getByText(refused)).toBeTruthy();
-      expect(buttons()).toEqual(["Check now", "Continue"]);
-      expect(taken()).toBe(elsewhere);
-    } finally {
-      vi.useRealTimers();
-      removeDesktop();
-      vi.unstubAllGlobals();
-    }
-  },
-);
-
 /** What a step asked about says while its question is out and its watch goes on. */
 const ASKED_HOW =
   "Ask Crewlet asks you in the chat how to go on, and Crewlet keeps checking until this is done.";
@@ -8727,7 +8548,7 @@ test("a check that ended a watch is not said on the run that follows it", async 
               ? {
                   check: {
                     outcome: "missing" as const,
-                    said: "The reader is not listed at Play Console yet.",
+                    said: "The reader is not listed at Shop console yet.",
                     at: "2026-12-01T09:05:00Z",
                   },
                 }
@@ -8748,7 +8569,7 @@ test("a check that ended a watch is not said on the run that follows it", async 
       null,
   );
   const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
-  const step = () => stepItem("Invite the company reader");
+  const step = () => stepItem("Invite the read-only account");
   try {
     installDesktop(["browser.begin"], () => ({ scopeId: SCOPE }));
     drawOpen(now, true, { ...handlers(), askInBrowser } as typeof on);
@@ -8800,7 +8621,7 @@ test("a check that ended a run's watch ends no watch of the run after it", async
               ? {
                   check: {
                     outcome: "missing" as const,
-                    said: "The reader is not listed at Play Console yet.",
+                    said: "The reader is not listed at Shop console yet.",
                     at: "2026-12-01T09:05:00Z",
                   },
                 }
@@ -8823,7 +8644,7 @@ test("a check that ended a run's watch ends no watch of the run after it", async
       null,
   );
   const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
-  const step = () => stepItem("Invite the company reader");
+  const step = () => stepItem("Invite the read-only account");
   try {
     installDesktop(["browser.begin"], () => ({ scopeId: SCOPE }));
     drawOpen(now, true, { ...handlers(), askInBrowser } as typeof on);
@@ -9017,7 +8838,7 @@ test("a browser send the engine refused is said once, by its run in its step", a
     view.redraw([
       { ...runTurn("reader", "refused"), id: "", refusal: refusal(said, "assistant_busy") },
     ]);
-    const step = stepItem("Invite the company reader");
+    const step = stepItem("Invite the read-only account");
     expect(within(step).getByText("Not started in your browser")).toBeTruthy();
     expect(screen.getAllByText(said).map((s) => step.contains(s))).toEqual([true]);
   } finally {
@@ -9044,7 +8865,7 @@ test("focus lands on the step after a choice and after Try again, and the runner
   installDesktop(["browser.begin"], () => answer());
   const onStep = () =>
     document.activeElement?.hasAttribute("data-step-task") === true &&
-    document.activeElement.closest("li") === stepItem("Invite the company reader");
+    document.activeElement.closest("li") === stepItem("Invite the read-only account");
   try {
     draw(now, { using: { ...handlers(), askInBrowser: vi.fn() } as typeof on });
     const auto = within(await screen.findByRole("group", { name: WAYS })).getByRole("button", {
@@ -9054,7 +8875,7 @@ test("focus lands on the step after a choice and after Try again, and the runner
     fireEvent.click(auto);
     await waitFor(() => expect(screen.queryByRole("group", { name: WAYS })).toBeNull());
     await waitFor(() => expect(onStep()).toBe(true));
-    const step = stepItem("Invite the company reader");
+    const step = stepItem("Invite the read-only account");
     const retry = await within(step).findByRole("button", { name: "Try again" });
     expect(said).toContain("Waiting for you to allow it in the Crewlet app");
     // WHY IT STOPPED is said once, by its live callout.
@@ -9072,8 +8893,8 @@ test("focus lands on the step after a choice and after Try again, and the runner
     // WALKED THROUGH, focus lands on the guided step the same way.
     await switchTo(GUIDE_WAY);
     expect(
-      await within(stepItem("Invite the company reader")).findByRole("button", {
-        name: "Check now",
+      await within(stepItem("Invite the read-only account")).findByRole("button", {
+        name: "I've done it",
       }),
     ).toBeTruthy();
     await waitFor(() => expect(onStep()).toBe(true));
@@ -9318,11 +9139,11 @@ test("a Do it again press does not start a step a later revision changed", async
   const begins = () => app.invoke.mock.calls.filter(([m]) => m === "browser.begin").length;
   try {
     draw(now, { using: { ...handlers(), askInBrowser: vi.fn() } as typeof on });
-    const item = await waitFor(() => stepItem("Invite the company reader"));
-    const fold = within(item).queryByRole("button", { name: /Invite the company reader/ });
+    const item = await waitFor(() => stepItem("Invite the read-only account"));
+    const fold = within(item).queryByRole("button", { name: /Invite the read-only account/ });
     if (fold && fold.getAttribute("aria-expanded") === "false") fireEvent.click(fold);
     fireEvent.click(
-      await within(stepItem("Invite the company reader")).findByRole("button", {
+      await within(stepItem("Invite the read-only account")).findByRole("button", {
         name: "Do it again",
       }),
     );
@@ -9417,11 +9238,11 @@ test("a Do it again the engine refuses asks for nothing later", async () => {
   const begins = () => app.invoke.mock.calls.filter(([m]) => m === "browser.begin").length;
   try {
     draw(now, { using: { ...handlers(), askInBrowser: vi.fn() } as typeof on });
-    const item = await waitFor(() => stepItem("Invite the company reader"));
-    const fold = within(item).queryByRole("button", { name: /Invite the company reader/ });
+    const item = await waitFor(() => stepItem("Invite the read-only account"));
+    const fold = within(item).queryByRole("button", { name: /Invite the read-only account/ });
     if (fold && fold.getAttribute("aria-expanded") === "false") fireEvent.click(fold);
     fireEvent.click(
-      await within(stepItem("Invite the company reader")).findByRole("button", {
+      await within(stepItem("Invite the read-only account")).findByRole("button", {
         name: "Do it again",
       }),
     );
@@ -9564,11 +9385,11 @@ test("a Do it again on an earlier step does not start a later step the engine he
   try {
     draw(now, { using: { ...handlers(), askInBrowser: vi.fn() } as typeof on });
     await within(stepItem("Invite the second reader")).findByRole("button", { name: "Continue" });
-    const item = stepItem("Invite the company reader");
-    const fold = within(item).queryByRole("button", { name: /Invite the company reader/ });
+    const item = stepItem("Invite the read-only account");
+    const fold = within(item).queryByRole("button", { name: /Invite the read-only account/ });
     if (fold && fold.getAttribute("aria-expanded") === "false") fireEvent.click(fold);
     fireEvent.click(
-      await within(stepItem("Invite the company reader")).findByRole("button", {
+      await within(stepItem("Invite the read-only account")).findByRole("button", {
         name: "Do it again",
       }),
     );
@@ -9839,13 +9660,13 @@ function taintedAfterBrowser(
         }
       : {
           id: "invite",
-          title: "Invite the company reader",
-          where: "Play Console",
+          title: "Invite the read-only account",
+          where: "Shop console",
           kind: "outside" as const,
           state,
           reopenable: false,
           outside: plan.steps[2]!.outside!,
-          browser: { sites: ["play.google.com"], url: users },
+          browser: { sites: ["console.shop.example.com"], url: users },
         };
   return { ...p, taint: "web_page", steps: [first, second] };
 }
@@ -10049,52 +9870,48 @@ test("one choice is sent at a time, whatever presses the ways", async () => {
   }
 });
 
-const SRE_EMAIL = "sre@acme-id.iam.gserviceaccount.com";
-
-/** The stages of an agent's goal on Google Play's setup, the company reader invited. */
-const SEAT_STAGES = ["on", "proposed", "invite", "ran", "ready"] as const;
+/** The stages of an agent's goal on the shop's setup, the connection made. */
+const SEAT_STAGES = ["on", "proposed", "applied", "ready"] as const;
 
 /** SRE's goal's steps, keyed as the engine keys them: by the agent, the lane and the level. */
 const SEAT_ON = "seat-on:11950798a4";
-const SEAT_INVITE = "seat-invite:11950798a4";
 const SEAT_READY = "seat-ready:11950798a4";
 
 /**
- * Google Play's setup carrying SRE's goal, Operate like its Acme Storefront
- * access, at `stage`: SRE turned on, its change proposed, its own account to
- * invite, invited in the browser and not yet read, and its row working.
+ * The shop's setup carrying SRE's goal, Operate, at `stage`: SRE to turn on,
+ * its change proposed, applied and not yet synced, and its row working.
  */
 function seatPlan(stage: (typeof SEAT_STAGES)[number], mode?: "auto" | "guide"): AssistantPlanCard {
   const at = SEAT_STAGES.indexOf(stage);
-  const row = "#/company/integrations/google_play/agents/sre";
+  const row = "#/company/integrations/acme_shop/agents/sre";
   return {
     ...plan,
-    title: "Set up Google Play for SRE",
-    from: "From Google Play's own setup and your goal",
+    title: "Set up Acme Shop for SRE",
+    from: "From Acme Shop's own setup and your goal",
     mode,
     seat: {
       handle: "sre",
       name: "SRE",
-      lane: "google_play",
-      lane_name: "Google Play",
+      lane: "acme_shop",
+      lane_name: "Acme Shop",
       level: "operate",
       level_name: "Operate",
     },
     goal:
-      at === 4
-        ? { said: "SRE works on Google Play at Operate", met: true }
+      at === 3
+        ? { said: "SRE works on Acme Shop at Operate", met: true }
         : {
-            said: "SRE works on Google Play at Operate",
+            said: "SRE works on Acme Shop at Operate",
             met: false,
             blocks:
               at < 2
-                ? "SRE is not turned on at Google Play yet."
-                : `SRE's Google Play row is still Refused: ${SRE_EMAIL} is not added to com.example.app in Google Play yet.`,
+                ? "SRE is not turned on at Acme Shop yet."
+                : "SRE's Acme Shop row is still Next sync.",
           },
     steps: [
-      plan.steps[0]!,
-      plan.steps[1]!,
-      { ...plan.steps[2]!, state: "done" },
+      browserPlan.steps[0]!,
+      browserPlan.steps[1]!,
+      { ...browserPlan.steps[2]!, state: "done" },
       {
         id: SEAT_ON,
         title: "Turn SRE on at Operate",
@@ -10110,38 +9927,11 @@ function seatPlan(stage: (typeof SEAT_STAGES)[number], mode?: "auto" | "guide"):
         },
       },
       {
-        id: SEAT_INVITE,
-        title: "Invite SRE's own account",
-        where: "Play Console",
-        kind: "outside",
-        state: at >= 4 ? "done" : at >= 2 ? "next" : "waiting",
-        reopenable: false,
-        watch: "read",
-        text: "SRE's own account is not the company reader (Crewlet's read-only account): invite it too.",
-        outside: plan.steps[2]!.outside!,
-        browser: { sites: ["play.google.com"], url: users },
-        copy: [
-          { label: "Email to invite", value: SRE_EMAIL },
-          { label: "Permissions to give", value: "View app information (read-only)" },
-        ],
-        ...(at === 3
-          ? {
-              run: {
-                turn_id: "run-1",
-                outcome: "done" as const,
-                said: "Invited SRE's own account.",
-                at: "2026-12-01T09:05:00Z",
-                attempt: 1,
-              },
-            }
-          : {}),
-      },
-      {
         id: SEAT_READY,
-        title: "Check SRE's Google Play row is In sync",
+        title: "Check SRE's Acme Shop row is In sync",
         where: "Crewlet",
         kind: "check",
-        state: at >= 4 ? "done" : "waiting",
+        state: at >= 3 ? "done" : at === 2 ? "next" : "waiting",
         reopenable: false,
         watch: "read",
         open: { label: "SRE", screen: "integration-agent", href: row },
@@ -10150,43 +9940,28 @@ function seatPlan(stage: (typeof SEAT_STAGES)[number], mode?: "auto" | "guide"):
   };
 }
 
-// LET ASK CREWLET DO IT REACHES THE PERSON'S GOAL (ADR-0186): with the company
-// reader invited and the goal SRE at Operate, the plan prepares SRE's change
-// and waits only for its approval, then invites SRE's own account in the
-// browser, reads SRE's identity at Google Play again once the run did it,
-// rather than taking anybody's word, says what still blocks the goal until
-// the row works, and ends with the goal's own words. No step offers "I've
-// done it". Mutation: hand the change step back with the person's buttons,
-// confirm the invite on the run's word, or end the plan before the row
-// works, and this fails.
+// LET ASK CREWLET DO IT REACHES THE PERSON'S GOAL (ADR-0186): with the shop
+// connected and the goal SRE at Operate, the plan prepares SRE's change and
+// waits only for its approval, says what still blocks the goal until the row
+// works, and ends with the goal's own words. No step offers "I've done it".
+// Mutation: hand the change step back with the person's buttons, or end the
+// plan before the row works, and this fails.
 test("an agent's goal goes on past the setup to its own row, every step worked by the plan", async () => {
   let now = seatPlan("on");
   call.mockImplementation(async (route: string, body: { mode?: "auto" | "guide" }) => {
     if (route === "POST /assistant/cards/{id}/plan/mode") now = { ...now, mode: body.mode };
     return now;
   });
-  const reread: string[] = [];
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const path = new URL(String(input), "http://engine.test").pathname;
-      reread.push(`${(init?.method ?? "GET").toUpperCase()} ${path}`);
-      return new Response(JSON.stringify({ kind: "google_play", options: [], seats: [] }), {
-        status: 200,
-      });
-    }),
-  );
   installDesktop(["browser.begin"], () => ({ scopeId: SCOPE }));
   const askForPlan = vi.fn();
-  const askInBrowser = vi.fn();
   const turnEnds = () =>
     act(async () => {
       for (const told of turnDone) told();
     });
   const noWord = () => expect(screen.queryByRole("button", { name: /I've done it/ })).toBeNull();
   try {
-    drawOpen(now, true, { ...handlers(), askForPlan, askInBrowser } as typeof on);
-    expect(screen.getByText("SRE is not turned on at Google Play yet.")).toBeTruthy();
+    drawOpen(now, true, { ...handlers(), askForPlan, askInBrowser: vi.fn() } as typeof on);
+    expect(screen.getByText("SRE is not turned on at Acme Shop yet.")).toBeTruthy();
     await pressWay(AUTO_WAY);
     await waitFor(() => expect(askForPlan).toHaveBeenCalledWith(...asks(plan, SEAT_ON, "prepare")));
     noWord();
@@ -10198,57 +9973,43 @@ test("an agent's goal goes on past the setup to its own row, every step worked b
     ).toBeTruthy();
     noWord();
 
-    now = seatPlan("invite", "auto");
+    now = seatPlan("applied", "auto");
     await turnEnds();
-    await waitFor(() =>
-      expect(askInBrowser).toHaveBeenCalledWith(
-        { card_id: "plan-1", step: SEAT_INVITE, scope_id: SCOPE },
-        { plan_id: plan.plan_id, step: SEAT_INVITE },
-      ),
-    );
-    expect(screen.getByText(/row is still Refused/)).toBeTruthy();
+    expect(await screen.findByText(/row is still Next sync/)).toBeTruthy();
     expect(screen.queryByText("Every step is done")).toBeNull();
-    noWord();
-
-    now = seatPlan("ran", "auto");
-    await turnEnds();
-    expect(
-      await screen.findByText(
-        "Done in your browser, not confirmed yet: Invited SRE's own account.",
-      ),
-    ).toBeTruthy();
-    await waitFor(() =>
-      expect(reread).toContain(
-        "POST /setup/integrations/google_play/access/seats/sre/google_play/done",
-      ),
-    );
     noWord();
 
     now = seatPlan("ready", "auto");
     await turnEnds();
     expect(await screen.findByText("Every step is done")).toBeTruthy();
-    expect(screen.getByText("SRE works on Google Play at Operate.")).toBeTruthy();
+    expect(screen.getByText("SRE works on Acme Shop at Operate.")).toBeTruthy();
     expect(askForPlan).toHaveBeenCalledOnce();
   } finally {
     removeDesktop();
-    vi.unstubAllGlobals();
   }
 });
 
-/** SRE's goal with its invite's run `attempt` done, and Crewlet's read since finding no account. */
-function refutedSeat(attempt: number, mode?: "auto"): AssistantPlanCard {
-  const ran = seatPlan("ran", mode);
+/** The plan with its reader's run `attempt` done, and Crewlet's check since finding no reader. */
+function refutedRun(attempt: number, mode?: "auto"): AssistantPlanCard {
   return {
-    ...ran,
-    steps: ran.steps.map((s) =>
-      s.id === SEAT_INVITE
+    ...browserPlan,
+    mode,
+    steps: browserPlan.steps.map((s) =>
+      s.id === "reader"
         ? {
             ...s,
             state: "failed" as const,
-            run: { ...s.run!, turn_id: `run-${attempt}`, attempt },
+            watch: "check" as const,
+            run: {
+              turn_id: `run-${attempt}`,
+              outcome: "done" as const,
+              said: "Invited the reader.",
+              at: "2026-12-01T09:05:00Z",
+              attempt,
+            },
             check: {
               outcome: "missing" as const,
-              said: "Crewlet read SRE's own account at Play Console after the browser run, and it is not added there yet.",
+              said: "Crewlet looked after the browser run, and the reader is not there yet.",
               at: "2026-12-01T09:06:00Z",
             },
           }
@@ -10257,15 +10018,15 @@ function refutedSeat(attempt: number, mode?: "auto"): AssistantPlanCard {
   };
 }
 
-// A RUN CREWLET'S READ SINCE REFUTED RUNS ONCE MORE, THEN THE PERSON IS ASKED
-// (ADR-0186): on a running plan, SRE's invite that a run ended done but a
-// read since finds missing is run in the browser again by itself, once; the
+// A RUN CREWLET'S CHECK SINCE REFUTED RUNS ONCE MORE, THEN THE PERSON IS ASKED
+// (ADR-0186): on a running plan, a step that a run ended done but a check
+// since finds missing is run in the browser again by itself, once; the
 // second run refuted too, Ask Crewlet is asked to ask the person how to go
 // on, the card offers Try again, and only that press runs it again. Mutation:
 // key the runner's one action a step by the step alone, which never runs it
 // again, or run it again past the second run by itself, and this fails.
-test("a refuted invite runs once more by itself, then the person is asked, and Try again runs it", async () => {
-  let now = refutedSeat(1);
+test("a refuted step runs once more by itself, then the person is asked, and Try again runs it", async () => {
+  let now = refutedRun(1);
   call.mockImplementation(async (route: string, body: { mode?: "auto" | "guide" }) => {
     if (route === "POST /assistant/cards/{id}/plan/mode") now = { ...now, mode: body.mode };
     return now;
@@ -10274,7 +10035,7 @@ test("a refuted invite runs once more by itself, then the person is asked, and T
     "fetch",
     vi.fn(
       async () =>
-        new Response(JSON.stringify({ kind: "google_play", options: [], seats: [] }), {
+        new Response(JSON.stringify({ kind: "acme_shop", options: [], seats: [] }), {
           status: 200,
         }),
     ),
@@ -10291,16 +10052,16 @@ test("a refuted invite runs once more by itself, then the person is asked, and T
     await pressWay(AUTO_WAY);
     await waitFor(() => expect(askInBrowser).toHaveBeenCalledOnce());
 
-    now = refutedSeat(2, "auto");
+    now = refutedRun(2, "auto");
     await turnEnds();
     await waitFor(() =>
-      expect(askForPlan).toHaveBeenCalledWith(...asks(plan, SEAT_INVITE, "missing")),
+      expect(askForPlan).toHaveBeenCalledWith(...asks(plan, "reader", "missing")),
     );
     await turnEnds();
     expect(askInBrowser).toHaveBeenCalledOnce();
     expect(askForPlan).toHaveBeenCalledOnce();
     fireEvent.click(
-      await within(stepItem("Invite SRE's own account")).findByRole("button", {
+      await within(stepItem("Invite the read-only account")).findByRole("button", {
         name: "Try again",
       }),
     );
@@ -10317,7 +10078,7 @@ test("a refuted invite runs once more by itself, then the person is asked, and T
 // once that answer ends, with no press. Mutation: start the runner's answer
 // whatever the conversation holds, and this fails.
 test("the runner starts its browser run and its question only once the answer under way has ended", async () => {
-  let now = refutedSeat(1);
+  let now = refutedRun(1);
   call.mockImplementation(async (route: string, body: { mode?: "auto" | "guide" }) => {
     if (route === "POST /assistant/cards/{id}/plan/mode") now = { ...now, mode: body.mode };
     return now;
@@ -10326,7 +10087,7 @@ test("the runner starts its browser run and its question only once the answer un
     "fetch",
     vi.fn(
       async () =>
-        new Response(JSON.stringify({ kind: "google_play", options: [], seats: [] }), {
+        new Response(JSON.stringify({ kind: "acme_shop", options: [], seats: [] }), {
           status: 200,
         }),
     ),
@@ -10347,7 +10108,7 @@ test("the runner starts its browser run and its question only once the answer un
     await act(async () => holdAnswer(false));
     await waitFor(() => expect(askInBrowser).toHaveBeenCalledOnce());
 
-    now = refutedSeat(2, "auto");
+    now = refutedRun(2, "auto");
     holdAnswer(true);
     await turnEnds();
     await act(async () => {});
@@ -10362,119 +10123,8 @@ test("the runner starts its browser run and its question only once the answer un
   }
 });
 
-// AN AGENT'S IDENTITY IS READ AT THE VENDOR ONCE AFTER THE RUN THAT DID ITS
-// STEP: the card drawn again, and the tab reloaded, read the plan again but
-// never the vendor, which may ask the person to confirm who they are; only
-// their Check now reads it there again. Mutation: keep the once-only guard
-// per card, as it was, and this fails.
-test("a card drawn again never reads the agent's identity at the vendor again by itself", async () => {
-  const now = seatPlan("ran", "auto");
-  call.mockImplementation(async () => now);
-  const reread: string[] = [];
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const path = new URL(String(input), "http://engine.test").pathname;
-      if ((init?.method ?? "GET").toUpperCase() === "POST") reread.push(path);
-      return new Response(JSON.stringify({ kind: "google_play", options: [], seats: [] }), {
-        status: 200,
-      });
-    }),
-  );
-  installDesktop(["browser.begin"], () => ({ scopeId: SCOPE }));
-  const running = { ...handlers(), askForPlan: vi.fn(), askInBrowser: vi.fn() } as typeof on;
-  const done = "/setup/integrations/google_play/access/seats/sre/google_play/done";
-  const reads = () => reread.filter((p) => p === done).length;
-  try {
-    drawOpen(now, true, running);
-    await waitFor(() => expect(reads()).toBe(1));
-    cleanup();
-    drawOpen(now, true, running);
-    await waitFor(() =>
-      expect(call.mock.calls.some(([r]) => r === "GET /assistant/cards/{id}/plan")).toBe(true),
-    );
-    cleanup();
-    reloadRunnerForTest();
-    call.mockClear();
-    drawOpen(now, true, running);
-    await waitFor(() =>
-      expect(call.mock.calls.some(([r]) => r === "GET /assistant/cards/{id}/plan")).toBe(true),
-    );
-    expect(reads()).toBe(1);
-    fireEvent.click(
-      await within(stepItem("Invite SRE's own account")).findByRole("button", {
-        name: "Check now",
-      }),
-    );
-    await waitFor(() => expect(reads()).toBe(2));
-  } finally {
-    removeDesktop();
-    vi.unstubAllGlobals();
-  }
-});
-
-// A SYNC UNDER WAY ONLY WHERE THE ENGINE SAYS SO ([RestError.unanswered]):
-// its 409 to the agent's identity read again at the vendor says nothing,
-// and the step is still watched; a gateway's 409 is said on the step as who
-// answered. Mutation: read any 409 as the engine's sync under way, and the
-// gateway's goes unsaid.
-test("a vendor re-read a gateway answers 409 says who answered, and the engine's sync under way says nothing", async () => {
-  const now = seatPlan("ran", "auto");
-  const order: string[] = [];
-  call.mockImplementation(async (route: string) => {
-    order.push(route);
-    return now;
-  });
-  const done = "/setup/integrations/google_play/access/seats/sre/google_play/done";
-  const busy = { error: "pass_in_flight", message: "A sync is running." };
-  let gateway = false;
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const path = new URL(String(input), "http://engine.test").pathname;
-      if ((init?.method ?? "GET").toUpperCase() === "POST" && path === done) {
-        order.push(done);
-        return gateway
-          ? new Response(JSON.stringify(busy), {
-              status: 409,
-              headers: { "Content-Type": "application/json" },
-            })
-          : engineJson(busy, 409);
-      }
-      return new Response(JSON.stringify({ kind: "google_play", options: [], seats: [] }), {
-        status: 200,
-      });
-    }),
-  );
-  installDesktop(["browser.begin"], () => ({ scopeId: SCOPE }));
-  const running = { ...handlers(), askForPlan: vi.fn(), askInBrowser: vi.fn() } as typeof on;
-  const step = () => stepItem("Invite SRE's own account");
-  const readAfter = () =>
-    order.lastIndexOf("GET /assistant/cards/{id}/plan") > order.lastIndexOf(done);
-  try {
-    drawOpen(now, true, running);
-    // THE ENGINE'S SYNC UNDER WAY: the plan is read again, and nothing is said.
-    await waitFor(() => expect(order).toContain(done));
-    await waitFor(() => expect(readAfter()).toBe(true));
-    expect(within(step()).queryByText(/Something in front of the engine/)).toBeNull();
-    expect(within(step()).queryByText("Not done")).toBeNull();
-    // A GATEWAY'S 409, on the person's Check now: said as who answered.
-    gateway = true;
-    fireEvent.click(within(step()).getByRole("button", { name: "Check now" }));
-    expect(
-      await within(step()).findByText("Something in front of the engine answered 409."),
-    ).toBeTruthy();
-    expect(
-      within(step()).getByText("Crewlet checks again on its own until this is done."),
-    ).toBeTruthy();
-  } finally {
-    removeDesktop();
-    vi.unstubAllGlobals();
-  }
-});
-
 // A STEP ITS BROWSER RUN DID IS CONFIRMED BY ITS CHECK IN EITHER MODE: walked
-// through, the company reader's step that a run ended done reads done in the
+// through, the read-only account's step that a run ended done reads done in the
 // browser, not confirmed yet, offers no "I've done it" and is checked on its
 // own; a step at a vendor done by hand that nothing Crewlet runs can see
 // keeps "I've done it". Mutation: draw the person's word on a checked step
@@ -10489,7 +10139,7 @@ test("walked through, a step its run did is checked on its own, and only a step 
             ...s,
             state: "checking",
             watch: "check",
-            browser: { sites: ["play.google.com"], url: users },
+            browser: { sites: ["console.shop.example.com"], url: users },
             run: {
               turn_id: "run-1",
               outcome: "done",
@@ -10505,7 +10155,7 @@ test("walked through, a step its run did is checked on its own, and only a step 
   try {
     installDesktop(["browser.begin"]);
     drawOpen(ranReader(), true);
-    const reader = stepItem("Invite the company reader");
+    const reader = stepItem("Invite the read-only account");
     expect(
       await within(reader).findByText(
         "Done in your browser, not confirmed yet: Invited the reader.",
@@ -10632,10 +10282,10 @@ function leaseEngine(
   };
 }
 
-/** A reload of the tab: the runner and the lease keep only what the tab stored. */
+/** A reload of the tab: the runner starts afresh, and the lease keeps only what the tab stored. */
 function reloadTab() {
   cleanup();
-  reloadRunnerForTest();
+  resetRunnerForTest();
   reloadLeaseForTest();
 }
 
@@ -10658,7 +10308,7 @@ test("a reload goes on with the plan the person let Ask Crewlet do, and never st
     reloadTab();
     draw(engine.now(), { using: { ...handlers(), askInBrowser } as typeof on });
     expect(
-      await within(stepItem("Invite the company reader")).findByRole("button", {
+      await within(stepItem("Invite the read-only account")).findByRole("button", {
         name: "Continue",
       }),
     ).toBeTruthy();
@@ -10691,7 +10341,7 @@ test("two tabs never both start a step: the second is refused its claim and star
     resetRunnerForTest();
     resetLeaseForTest();
     draw(before, { using: { ...handlers(), askInBrowser } as typeof on });
-    const step = stepItem("Invite the company reader");
+    const step = stepItem("Invite the read-only account");
     expect(
       await within(step).findByText(/Ask Crewlet started this step in another tab or window/),
     ).toBeTruthy();
@@ -10730,7 +10380,7 @@ function pressedOn(
 }
 
 // A PRESS ASKED IN THE CHAT RUNS THE REFUTED STEP ONCE, IN ONE VIEW (ADR-0186):
-// the plan's own runs of SRE's invite were refuted and the plan asked about
+// the plan's own runs of a step were refuted and the plan asked about
 // it; the person then asks Ask Crewlet to try again, which the engine counts
 // as their press. The view runs the step again in the round of the run it
 // follows, claimed first, once; another view drawn on the plan then reads
@@ -10738,14 +10388,14 @@ function pressedOn(
 // itself, or start the run without its claim, and this fails.
 test("a press asked in the chat runs the refuted step once, in one view", async () => {
   const engine = leaseEngine({
-    ...pressedOn(refutedSeat(2, "auto"), SEAT_INVITE, 1, 1),
+    ...pressedOn(refutedRun(2, "auto"), "reader", 1, 1),
     proceeded: 1,
   });
   vi.stubGlobal(
     "fetch",
     vi.fn(
       async () =>
-        new Response(JSON.stringify({ kind: "google_play", options: [], seats: [] }), {
+        new Response(JSON.stringify({ kind: "acme_shop", options: [], seats: [] }), {
           status: 200,
         }),
     ),
@@ -10761,16 +10411,16 @@ test("a press asked in the chat runs the refuted step once, in one view", async 
   try {
     drawOpen(engine.now(), true, using);
     await waitFor(() =>
-      expect(askForPlan).toHaveBeenCalledWith(...asks(plan, SEAT_INVITE, "missing")),
+      expect(askForPlan).toHaveBeenCalledWith(...asks(plan, "reader", "missing")),
     );
     expect(askInBrowser).not.toHaveBeenCalled();
 
     // THE PERSON'S PRESS, ASKED IN THE CHAT, as the engine records it.
-    engine.set(pressedOn(engine.now(), SEAT_INVITE, 2, 1));
+    engine.set(pressedOn(engine.now(), "reader", 2, 1));
     await turnEnds();
     await waitFor(() => expect(askInBrowser).toHaveBeenCalledOnce());
     const runs = () => engine.claims().filter((c) => c.act === "browser");
-    expect(runs()).toMatchObject([{ step: SEAT_INVITE, act: "browser", round: "run-2" }]);
+    expect(runs()).toMatchObject([{ step: "reader", act: "browser", round: "run-2" }]);
 
     // ANOTHER VIEW, drawn on the plan with that claim.
     cleanup();
@@ -10891,12 +10541,12 @@ const prepareNext = (): AssistantPlanCard => ({
     {
       id: "make",
       title: "Add the reader",
-      where: "Google Play",
+      where: "Acme Shop",
       kind: "outside",
       state: "done",
       reopenable: false,
       outside: plan.steps[2]!.outside!,
-      browser: { sites: ["play.google.com"], url: users },
+      browser: { sites: ["console.shop.example.com"], url: users },
       run: {
         turn_id: "t",
         outcome: "done",
@@ -11055,7 +10705,7 @@ test("a claim drawn before its hand-back does not hold the retry back", async ()
     refusals--;
     // THE WINDOW TAKES FOCUS BACK after the app's question: the plan is read again.
     window.dispatchEvent(new Event("focus"));
-    await waitFor(() => expect(stepItem("Invite the company reader")).toBeTruthy());
+    await waitFor(() => expect(stepItem("Invite the read-only account")).toBeTruthy());
     await act(async () => {});
     holdAnswer(true);
     return refusal("An answer is still running.", "assistant_turn_running");
@@ -11113,7 +10763,7 @@ test("a refused claim says who answered where the engine did not, and starts not
   const askInBrowser = vi.fn(async (): Promise<SendRefusal | null> => null);
   try {
     draw(before, { using: { ...handlers(), askInBrowser } as typeof on });
-    const step = () => stepItem("Invite the company reader");
+    const step = () => stepItem("Invite the read-only account");
     expect(
       await within(step()).findByText("Something in front of the engine answered 409."),
     ).toBeTruthy();
@@ -11162,8 +10812,8 @@ const fillNext = (): AssistantPlanCard => ({
   steps: browserPlan.steps.map((s) => (s.id === "enabled" ? { ...s, state: "next" as const } : s)),
 });
 
-/** SRE's goal running, its invite's second run refuted by a read since: the runner asks about it. */
-const askNext = (): AssistantPlanCard => ({ ...refutedSeat(2, "auto"), proceeded: 1 });
+/** The plan running, its reader's second run refuted by a check since: the runner asks about it. */
+const askNext = (): AssistantPlanCard => ({ ...refutedRun(2, "auto"), proceeded: 1 });
 
 /** The steps another tab takes: a goal's Prepare, a setup form's Do it, and a runner's question. */
 const takenSteps = [
@@ -11182,7 +10832,7 @@ const takenSteps = [
     act: "fill",
     card: fillNext,
     step: "enabled",
-    title: "Turn Google Play on",
+    title: "Turn Acme Shop on",
     own: "Do it",
     press: "Continue",
     takes: "fill",
@@ -11192,8 +10842,8 @@ const takenSteps = [
   {
     act: "missing",
     card: askNext,
-    step: SEAT_INVITE,
-    title: "Invite SRE's own account",
+    step: "reader",
+    title: "Invite the read-only account",
     own: undefined,
     press: "Try again",
     takes: "browser",
@@ -11222,7 +10872,7 @@ test.each(
       "fetch",
       vi.fn(
         async () =>
-          new Response(JSON.stringify({ kind: "google_play", options: [], seats: [] }), {
+          new Response(JSON.stringify({ kind: "acme_shop", options: [], seats: [] }), {
             status: 200,
           }),
       ),
@@ -11315,21 +10965,21 @@ test.each([
   {
     state: "nothing ran",
     card: () => claimedInOtherTab(readerNext(), "reader", "browser"),
-    title: "Invite the company reader",
+    title: "Invite the read-only account",
     press: "Continue",
     other: "Try again",
   },
   {
     state: "its run ended not done",
     card: () => claimedInOtherTab(readerNext("not_done"), "reader", "browser"),
-    title: "Invite the company reader",
+    title: "Invite the read-only account",
     press: "Try again",
     other: "Continue",
   },
   {
     state: "a read since refuted its run",
-    card: () => claimedInOtherTab(askNext(), SEAT_INVITE, "missing", "run-2"),
-    title: "Invite SRE's own account",
+    card: () => claimedInOtherTab(askNext(), "reader", "missing", "run-2"),
+    title: "Invite the read-only account",
     press: "Try again",
     other: "Continue",
   },
@@ -11343,7 +10993,7 @@ test.each([
   {
     state: "it is a setup form's change",
     card: () => claimedInOtherTab(fillNext(), "enabled", "fill"),
-    title: "Turn Google Play on",
+    title: "Turn Acme Shop on",
     press: "Continue",
     other: "Try again",
   },
@@ -11355,7 +11005,7 @@ test.each([
       "fetch",
       vi.fn(
         async () =>
-          new Response(JSON.stringify({ kind: "google_play", options: [], seats: [] }), {
+          new Response(JSON.stringify({ kind: "acme_shop", options: [], seats: [] }), {
             status: 200,
           }),
       ),

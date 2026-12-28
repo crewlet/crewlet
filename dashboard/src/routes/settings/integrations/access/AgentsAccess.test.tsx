@@ -28,7 +28,7 @@ import {
   type FramePage,
 } from "~/app/assistant/context.ts";
 import { Router } from "~/app/router.tsx";
-import type { AccessAnswer, AccessSeatLane } from "~/contract/access.ts";
+import type { AccessAnswer } from "~/contract/access.ts";
 import type { AgentAvatar } from "~/lib/avatar.ts";
 import { pick } from "~/testing.tsx";
 import { afterMicrotasks } from "~/test/settle.ts";
@@ -61,10 +61,6 @@ import {
   CLOUD_PROD,
   cloudAnswer,
   seat,
-  PLAY_IDENTITY,
-  playEntry,
-  googlePlayAnswer,
-  googlePlayIdentityAnswer,
 } from "./fixtures.ts";
 import { laneWords } from "./words.ts";
 import { OPERATOR_MANAGED } from "~/lib/seatAccess/api.ts";
@@ -75,10 +71,8 @@ const calls = vi.hoisted(() => ({
   plan: [] as unknown[],
   save: [] as unknown[],
   act: [] as unknown[],
-  install: [] as unknown[],
   trip: [] as unknown[],
-  /** Where an install and a trip lead. */
-  installsAt: "",
+  /** Where a trip leads. */
   leavesFrom: "",
   identity: [] as unknown[],
   useCompany: [] as unknown[],
@@ -144,10 +138,6 @@ vi.mock("~/lib/seatAccess/api.ts", async (actual) => {
         }
         return pagerAnswer();
       }),
-      install: vi.fn(async (kind: string, handle: string, lane: string) => {
-        calls.install.push({ kind, handle, lane });
-        return { url: calls.installsAt };
-      }),
       trip: vi.fn(async (kind: string, handle: string, lane: string, trip: string) => {
         calls.trip.push({ kind, handle, lane, trip });
         return { url: calls.leavesFrom };
@@ -187,9 +177,7 @@ beforeEach(() => {
   calls.plan = [];
   calls.save = [];
   calls.act = [];
-  calls.install = [];
   calls.trip = [];
-  calls.installsAt = "https://slack.com/oauth/v2/authorize?state=one-use";
   calls.leavesFrom = "http://crewlet.example.com/trips/pager/go?state=one-use";
   calls.identity = [];
   calls.useCompany = [];
@@ -255,9 +243,6 @@ function draw(
   const { rerender } = render(ui(data));
   return { reload, onAnswer, redraw: (next: AccessAnswer) => rerender(ui(next)) };
 }
-
-/** A lane before any sync ran: what the plan says is all there is. */
-const unsynced = ({ sync: _, ...lane }: AccessSeatLane): AccessSeatLane => lane;
 
 const details = (name: string, product = "Pager") =>
   fireEvent.click(screen.getByRole("button", { name: `Show ${name}'s ${product} details` }));
@@ -915,48 +900,6 @@ test("a lane managed outside Crewlet keeps its switch and says so in place of a 
   expect(within(list).getByText("Provided externally")).toBeTruthy();
 });
 
-test("Slack's waiting install opens a freshly minted link in a new tab", async () => {
-  const tab = { opener: {} as unknown, location: { href: "" }, close: vi.fn() };
-  const open = vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
-  draw({
-    kind: "slack",
-    name: "Slack",
-    revision: "rev-7",
-    syncing: false,
-    options: [{ lane: "slack", live: false }],
-    seats: [
-      seat("pm", "PM", {
-        slack: {
-          ...onLane({ variable: "SLACK_BOT_TOKEN_PM" }),
-          sync: {
-            at: new Date().toISOString(),
-            outcome: "waiting",
-            steps: [
-              {
-                op: "create",
-                verb: "approve",
-                by: "you",
-                text: "Approve the install in Slack",
-                done: false,
-              },
-            ],
-          },
-          plan: [
-            { op: "create", verb: "approve", by: "you", text: "Approve the install in Slack" },
-          ],
-        },
-      }),
-    ],
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Install in Slack" }));
-  await waitFor(() =>
-    expect(tab.location.href).toBe("https://slack.com/oauth/v2/authorize?state=one-use"),
-  );
-  expect(tab.opener).toBeNull();
-  expect(calls.install).toEqual([{ kind: "slack", handle: "pm", lane: "slack" }]);
-  open.mockRestore();
-});
-
 test("Confluence's permissions by operation are a set, summarised in the vendor's names", () => {
   draw(confluenceAnswer());
   expect(screen.getByText("View, Add pages")).toBeTruthy();
@@ -1101,33 +1044,6 @@ test("rotating a credential says what it does at the vendor before it runs", asy
   );
 });
 
-/** PM, whose app waits for somebody to install it in Slack. */
-const waitsForSlack = (): AccessAnswer => ({
-  kind: "slack",
-  name: "Slack",
-  revision: "rev-7",
-  syncing: false,
-  options: [{ lane: "slack", live: false }],
-  seats: [
-    seat("pm", "PM", {
-      slack: {
-        ...unsynced(onLane({ variable: "SLACK_BOT_TOKEN_PM" })),
-        plan: [{ op: "create", verb: "approve", by: "you", text: "Approve the install in Slack" }],
-      },
-    }),
-  ],
-});
-
-test("an install the browser would not open in a new tab is drawn as a link", async () => {
-  const open = vi.spyOn(window, "open").mockReturnValue(null);
-  draw(waitsForSlack());
-  fireEvent.click(screen.getByRole("button", { name: "Install in Slack" }));
-  const link = await screen.findByRole("link", { name: /Open the install page/ });
-  expect(link.getAttribute("href")).toBe(calls.installsAt);
-  expect(screen.getByText(/kept the install page from opening/)).toBeTruthy();
-  open.mockRestore();
-});
-
 /** SRE's last sync, waiting for somebody to go on the trip of that name. */
 const waitsFor = (name: string, label: string) =>
   pagerAnswer({
@@ -1161,22 +1077,16 @@ test("a wait for a trip has the button that begins it, and it opens the page the
   await waitFor(() => expect(tab.location.href).toBe(calls.leavesFrom));
   expect(tab.opener).toBeNull();
   expect(calls.trip).toEqual([{ kind: "pager", handle: "sre", lane: PAGER, trip: "create" }]);
-  expect(calls.install).toEqual([]);
   open.mockRestore();
 });
 
-// A VENDOR'S PAGE IS NEVER WITHOUT TLS, and the engine's own is at least a page.
-test.each([
-  ["a trip", () => waitsFor("create", "Create app at Pager"), "Create app at Pager"],
-  ["an install", waitsForSlack, "Install in Slack"],
-])("%s to an address that no page should open is not opened", async (_, answer, button) => {
+test("a trip to an address that no page should open is not opened", async () => {
   calls.leavesFrom = "javascript:alert(1)";
-  calls.installsAt = "http://slack.com/oauth/v2/authorize?state=one-use";
   const tab = { opener: {} as unknown, location: { href: "" }, close: vi.fn() };
   const open = vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
-  draw(answer());
-  fireEvent.click(screen.getByRole("button", { name: button }));
-  expect(await screen.findByText("The link was not secure.")).toBeTruthy();
+  draw(waitsFor("create", "Create app at Pager"));
+  fireEvent.click(screen.getByRole("button", { name: "Create app at Pager" }));
+  expect(await screen.findByText("The link was not a web address.")).toBeTruthy();
   expect(tab.location.href).toBe("");
   expect(tab.close).toHaveBeenCalled();
   open.mockRestore();
@@ -2236,19 +2146,17 @@ test("each identity state heads the agent's box with the engine's chip, line and
   }
 });
 
-// AN OWN-ONLY LANE NEVER NAMES THE COMPANY'S CREDENTIAL: at Google Play no
-// agent borrows the company's, so one with no identity kept has none, and one
-// with its own names it. Mutation: read every identity not its own as the
-// company's, and the first case reads "The company's, held by Crewlet".
-test("an own-only lane's credential is the agent's own or none, never the company's", () => {
+// AN ENGINE-HELD CREDENTIAL IS NAMED FOR WHOSE IT IS: the company's where the
+// agent signs with that, the agent's own by its name once it has one.
+// Mutation: read every identity as the company's, and the second case fails.
+test("an engine-held credential is the company's or the agent's own, by its name", () => {
   for (const [state, credential] of [
-    ["none", "Not set up yet"],
-    ["ready", `${PLAY_IDENTITY}, held by Crewlet`],
+    ["company", "The company's, held by Crewlet"],
+    ["ready", "crewlet-growth, held by Crewlet"],
   ] as const) {
-    draw(googlePlayIdentityAnswer(state));
-    details("Mobile Lead", "Google Play");
+    draw(metaAdsIdentityAnswer(state));
+    details("Growth", "Meta Ads Manager");
     expect(screen.getByText(credential)).toBeTruthy();
-    expect(screen.queryByText("The company's, held by Crewlet")).toBeNull();
     cleanup();
   }
 });
@@ -2424,111 +2332,20 @@ test("the setup step that turns agents on names this tab's own controls", async 
   }
 });
 
-/** Opens Mobile Lead's Google Play chooser, turning the agent on first. */
-async function openAppChooser() {
-  fireEvent.click(screen.getByRole("switch", { name: "Mobile Lead on Google Play" }));
-  fireEvent.click(screen.getByRole("button", { name: "Choose Mobile Lead's Google Play apps" }));
-  return screen.findByRole("dialog", { name: "Mobile Lead's Google Play apps" });
-}
-
-// THE CHOOSER LISTS WHAT THE COMPANY READER SEES, each app by its name
-// under its account with its ID quiet, searched by name, account or ID, and
-// Choose all ticks every one listed. Mutation: drop scope_groups from the
-// rows, and two accounts' apps read as one list with no account.
-test("the Google Play chooser lists the reader's apps by account and name", async () => {
-  draw(googlePlayAnswer());
-  const dialog = await openAppChooser();
-  for (const account of ["Example Apps", "Trail Co"]) {
-    expect(within(dialog).getByRole("group", { name: account })).toBeTruthy();
+// TWO ACCOUNTS' APPS ARE LISTED UNDER THEIR ACCOUNTS, each by its name.
+// Mutation: drop scope_groups from the rows, and they read as one list with no
+// account.
+test("a module's chooser lists its apps under the account that holds each", async () => {
+  draw(storefrontAnswer());
+  fireEvent.click(screen.getByRole("button", { name: "Edit Growth's Acme Storefront apps" }));
+  const dialog = await screen.findByRole("dialog", { name: "Growth's Acme Storefront apps" });
+  for (const [account, app] of [
+    ["Example Apps", "Field Notes"],
+    ["Trail Co", "Trail Maps"],
+  ] as const) {
+    const group = within(dialog).getByRole("group", { name: account });
+    expect(within(group).getByRole("checkbox", { name: app })).toBeTruthy();
   }
-  expect(
-    within(within(dialog).getByRole("group", { name: "Trail Co" })).getByRole("checkbox", {
-      name: "Trail Maps",
-    }),
-  ).toBeTruthy();
-  expect(within(dialog).getByText("com.example.trails")).toBeTruthy();
-  expect(within(dialog).getByText(laneWords({ key: "google_play" }).scope!.listed!)).toBeTruthy();
-  fireEvent.click(within(dialog).getByRole("button", { name: "Choose all" }));
-  expect(within(dialog).getByText("3 of 3 chosen")).toBeTruthy();
-});
-
-// ONE APP LISTED IS CHOSEN AT TURN-ON, the only one there is, and the
-// chooser shows it ticked under its account.
-test("with one app listed, turning the agent on chooses it", async () => {
-  draw(googlePlayAnswer(["com.example.trails"]));
-  fireEvent.click(screen.getByRole("switch", { name: "Mobile Lead on Google Play" }));
-  fireEvent.click(screen.getByRole("button", { name: "Edit Mobile Lead's Google Play apps" }));
-  const dialog = await screen.findByRole("dialog", {
-    name: "Mobile Lead's Google Play apps",
-  });
-  const only = within(dialog).getByRole("checkbox", { name: "Trail Maps" }) as HTMLInputElement;
-  expect(only.checked).toBe(true);
-  expect(within(dialog).getByText("1 of 1 chosen")).toBeTruthy();
-  expect(within(dialog).getByRole("group", { name: "Trail Co" })).toBeTruthy();
-});
-
-// WITH NOTHING LISTED, THE CHOOSER SAYS WHY, and takes an app only by its
-// ID's shape, the engine's: a name typed is never offered as an entry.
-// Mutation: drop scope_typed's check, and "Field Notes" is offered as "Add".
-test("with no app listed the chooser says why and takes only a package name", async () => {
-  const why = "Connect Google Cloud so Crewlet's company reader can list your apps.";
-  draw(googlePlayAnswer([], why));
-  const dialog = await openAppChooser();
-  expect(within(dialog).getByText(why)).toBeTruthy();
-  const add = within(dialog).getByRole("textbox", { name: "Add an app by its ID" });
-  const button = within(dialog).getByRole("button", { name: "Add" });
-  fireEvent.change(add, { target: { value: "Field Notes" } });
-  expect(button.getAttribute("aria-disabled")).toBe("true");
-  expect(dialog.textContent).toContain(laneWords({ key: "google_play" }).scope!.typedHint!);
-  fireEvent.change(add, { target: { value: "com.example.other" } });
-  fireEvent.click(button);
-  expect(
-    (within(dialog).getByRole("checkbox", { name: "com.example.other" }) as HTMLInputElement)
-      .checked,
-  ).toBe(true);
-});
-
-// A NEW IDENTITY IS GETTING READY, NOT THE PERSON'S YET: the row reads
-// Getting ready and the box offers nothing to do; once Google can find it the
-// row needs the person, and the sheet lists each app it is missing from.
-// Mutation: map preparing to Needs you, and the row sends the person to add an
-// identity Google refuses for another minute.
-test("a new Google Play identity is getting ready, then added in Play Console", async () => {
-  draw(googlePlayIdentityAnswer("preparing"));
-  expect(cellWith("Getting ready")).toBeTruthy();
-  expect(screen.queryByText("Needs you")).toBeNull();
-  details("Mobile Lead", "Google Play");
-  const box = screen.getByRole("region", { name: "Identity at Google Play" });
-  expect(box.textContent).toContain("in about a minute");
-  expect(within(box).queryByRole("button", { name: /Set up identity/ })).toBeNull();
-  cleanup();
-
-  draw(googlePlayIdentityAnswer("none"));
-  expect(cellWith("Needs you")).toBeTruthy();
-  details("Mobile Lead", "Google Play");
-  fireEvent.click(screen.getByRole("button", { name: "Set up identity: Mobile Lead" }));
-  const sheet = await screen.findByRole("dialog");
-  expect(sheet.textContent).not.toContain("Ready to add in about a minute");
-  expect(sheet.textContent).toContain("Invite new users");
-  for (const app of ["Field Notes", "Field Notes Lite"])
-    expect(within(sheet).getByText(app)).toBeTruthy();
-});
-
-// A ROLE CREWLET COULD NOT READ IS NEVER IN SYNC: the row says Role not
-// checked and the box which role to set. Mutation: map role_unchecked to In
-// sync's words, and the row claims a role nobody read.
-test("an identity whose role is not checked reads Role not checked, never In sync", () => {
-  draw(
-    googlePlayIdentityAnswer("unchecked", [
-      playEntry("com.example.notes", "unchecked"),
-      playEntry("com.example.notes.lite", "unchecked"),
-    ]),
-  );
-  expect(cellWith("Role not checked")).toBeTruthy();
-  expect(screen.queryByText("In sync")).toBeNull();
-  details("Mobile Lead", "Google Play");
-  const box = screen.getByRole("region", { name: "Identity at Google Play" });
-  expect(box.textContent).toContain("Make sure it holds Release to testing tracks");
 });
 
 // ONE AGENT ON THE TAB IS ADDRESSABLE: `seat=` opens that agent's row, marks it

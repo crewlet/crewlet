@@ -18,11 +18,16 @@ func (c *Company) peopleApps() map[string]org.PeopleApp {
 	apps := map[string]org.PeopleApp{}
 	for _, name := range c.Connections() {
 		d, read := c.Connected(name)
-		if !read || d.People == nil {
+		if !read || d.KnowsPeople() == nil {
 			continue
 		}
-		apps[name] = org.PeopleApp{Title: module.ConnectionName(d.Title, c.ConnectionOf(name), name),
-			IgnoreCase: d.People.IgnoreCase, Mention: d.People.MentionAround()}
+		people := d.KnowsPeople()
+		app := org.PeopleApp{Title: module.ConnectionName(d.Title, c.ConnectionOf(name), name),
+			IgnoreCase: people.IgnoreCase, Mention: people.MentionAround()}
+		if d.People == nil {
+			app.AccountAt = c.Integrations.Connections[name].Base
+		}
+		apps[name] = app
 	}
 	return apps
 }
@@ -35,7 +40,7 @@ type contactAccount struct {
 }
 
 // contactAccounts is every account the company's people have at a connection, an
-// account of nobody's left out as an empty `slack_user_id` is.
+// account of nobody's left out as an empty `atlassian_account_id` is.
 func (c *Company) contactAccounts(apps map[string]org.PeopleApp) []contactAccount {
 	var out []contactAccount
 	for role, path := range c.EachRole() {
@@ -100,6 +105,9 @@ func (c *Company) judgeContactAccount(p *problems, a contactAccount) {
 		p.add(a.path, ErrUnknownValue, "%s is no connection to an installed module, so nobody is known by this "+
 			"account. Write it under the connection's name, or take it out", a.connection)
 	case !read:
+	case d.People == nil && d.KnowsPeople() != nil:
+		p.add(a.path, ErrUnknownValue, "%s knows people by their account at %s. Write it there, once for everything "+
+			"that rests on it, and take this one out", d.Title, c.Integrations.Connections[a.connection].Base)
 	case d.People == nil:
 		p.add(a.path, ErrUnknownValue, "%s knows nobody by an account, so take this one out", d.Title)
 	case envref.Has(a.account): // judged where it is resolved
@@ -110,17 +118,17 @@ func (c *Company) judgeContactAccount(p *problems, a contactAccount) {
 
 // ValidateChange is every rule a write from prior to c is held to in what it
 // changes, and in nothing it leaves as it was: the charter's
-// ([Company.ValidateCharterChange]) and those on people's accounts at connected
-// apps. A nil prior refuses nothing.
+// ([Company.ValidateCharterChange]), those on people's accounts at connected
+// apps and those on a connection's credentials. A nil prior refuses nothing.
 func (c *Company) ValidateChange(prior *Company) error {
 	if prior == nil {
 		return nil
 	}
-	return errors.Join(c.ValidateCharterChange(prior), c.contactFaults(prior))
+	return errors.Join(c.ValidateCharterChange(prior), c.contactFaults(prior), c.credentialFaults(prior))
 }
 
 // ChangeWarnings is every rule of [Company.ValidateChange] that c breaks, whatever
 // wrote it.
 func (c *Company) ChangeWarnings() []Warning {
-	return append(c.CharterWarnings(), warningsOf(c.contactFaults(nil))...)
+	return append(c.CharterWarnings(), warningsOf(errors.Join(c.contactFaults(nil), c.credentialFaults(nil)))...)
 }

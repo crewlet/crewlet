@@ -19,14 +19,12 @@ import (
 // its bot token twice (transport and tool server) pointing at ONE ${VAR}.
 //
 // Every block is a POINTER, and nil turns the integration off. An empty block
-// is not the same: `slack: {}` enables Slack with nothing overridden.
+// is not the same: `ssh: {}` declares SSH with nothing overridden.
 type Integrations struct {
 	Jira        *Jira        `yaml:"jira,omitempty" json:"jira,omitempty" desc:"Jira instance or Cloud site, org read account and webhook secret. Absent = disabled."`
 	Confluence  *Confluence  `yaml:"confluence,omitempty" json:"confluence,omitempty" desc:"Confluence instance or Cloud site, org read account and webhook secret. Absent = disabled."`
-	Slack       *Slack       `yaml:"slack,omitempty" json:"slack,omitempty" desc:"Slack, where each seat has its own app under role.integrations.slack. Absent = disabled."`
 	GoogleCloud *GoogleCloud `yaml:"google_cloud,omitempty" json:"google_cloud,omitempty" desc:"Google Cloud provisioner service account and federation key, used to create one service account per agent and grant it on the projects prepared for Crewlet. Absent = disabled."`
 	Atlassian   *Atlassian   `yaml:"atlassian,omitempty" json:"atlassian,omitempty" desc:"Atlassian organization and its unscoped API key, used to create one service account per agent. Absent = accounts are made by hand."`
-	GooglePlay  *GooglePlay  `yaml:"google_play,omitempty" json:"google_play,omitempty" desc:"Google Play: agents read and manage apps as their own Google growth identity, through the Google Cloud connection's identity, publishing held for an administrator. Absent = disabled."`
 	SSH         *SSH         `yaml:"ssh,omitempty" json:"ssh,omitempty" desc:"The engine's SSH certificate authority and the servers agents may reach with short-lived certificates it signs. Absent = disabled."`
 
 	MetaAds *MetaAds `yaml:"meta_ads,omitempty" json:"meta_ads,omitempty" desc:"The company's Meta app and one system user's tokens, through which the engine makes every Marketing API call for the agents. Absent = disabled."`
@@ -125,9 +123,6 @@ func (i *Integrations) validate(path Path) error {
 	if i.GoogleCloud != nil {
 		p.wrap(i.GoogleCloud.validate(at(path, "google_cloud")))
 	}
-	if i.GooglePlay != nil {
-		p.wrap(i.GooglePlay.validate(i, at(path, "google_play")))
-	}
 	if i.SSH != nil {
 		p.wrap(i.SSH.validate(at(path, "ssh")))
 	}
@@ -136,9 +131,6 @@ func (i *Integrations) validate(path Path) error {
 	}
 	if i.Confluence != nil {
 		p.wrap(i.Confluence.validate(at(path, "confluence"), i.DiscoversAtlassianSite(), i.Atlassian.Declared()))
-	}
-	if i.Slack != nil {
-		p.wrap(i.Slack.validate(at(path, "slack")))
 	}
 	return p.err()
 }
@@ -461,32 +453,6 @@ func sharedToken(p *problems, path Path, value string) {
 	if err := secrets.CheckSharedToken(token); err != nil {
 		p.add(path, ErrUnknownValue, "%s", err.Error())
 	}
-}
-
-// Slack is the org-level Slack block.
-//
-// Every CREDENTIAL is per-agent (role.integrations.slack), and what the
-// company decides about its chat, whichever that is, is under `chat`. This
-// block connects Slack: declaring it at all, even as `slack: {}`, turns the
-// transport and per-agent webhook routing on.
-type Slack struct {
-	// AppConfigToken points at the sealed app-configuration token the
-	// engine creates and keeps every agent's Slack app with (D11). A whole
-	// ${VAR} and never a literal: Slack's refresh token works once, so each
-	// rotation is sealed back under the same name, which a literal has not.
-	AppConfigToken string `secret:"true" yaml:"app_config_token,omitempty" json:"app_config_token,omitempty" desc:"Reference to the sealed Slack app-configuration token the engine creates agents' apps with; a whole ${VAR}."`
-}
-
-func (s *Slack) validate(path Path) error {
-	var p problems
-	if token := strings.TrimSpace(s.AppConfigToken); token != "" {
-		if _, whole := envref.Whole(token); !whole {
-			p.add(at(path, "app_config_token"), ErrShape,
-				"must be one whole ${VAR}: Slack's refresh token works once, and the "+
-					"engine seals each new one back under the same name")
-		}
-	}
-	return p.err()
 }
 
 // atlassianDeployment is the deployment a Jira or Confluence block is on as far

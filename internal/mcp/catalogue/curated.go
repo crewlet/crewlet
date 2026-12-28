@@ -23,7 +23,6 @@ var (
 	// Google's managed servers read a short-lived OAuth access token as a
 	// bearer header: each agent's own, issued at use.
 	googleCloudKeys   = []SeatKey{{Field: "ACCESS_TOKEN", Header: "Authorization", Prefix: "Bearer "}}
-	slackKeys         = []SeatKey{{Field: "BOT_TOKEN", Env: "SLACK_MCP_XOXB_TOKEN", Header: "Authorization", Prefix: "Bearer "}}
 	mcpAtlassianKeys  = []SeatKey{{Field: "TOKEN", Env: "JIRA_API_TOKEN"}, {Field: "EMAIL", Env: "JIRA_USERNAME"}, {Field: "TOKEN", Env: "CONFLUENCE_API_TOKEN"}, {Field: "EMAIL", Env: "CONFLUENCE_USERNAME"}}
 	tavilyReads       = []string{"tavily_search", "tavily_extract", "tavily_crawl", "tavily_map", "tavily_research"}
 	readsTheOpenWorld = Hints{ReadOnly: yes(), OpenWorld: yes()}
@@ -252,31 +251,6 @@ var curated = sync.OnceValue(func() []Entry {
 			Docs:      "https://github.com/scaleway/scaleway-cli/blob/v" + scalewayCLIRelease + "/docs/commands/mcp.md",
 			ReadAt:    "2026-11-03",
 			recognise: []recognition{{match: scwServe}},
-		},
-		{
-			ID: "slack", Name: "slack", Title: "Slack", Vendor: "slack",
-			Description: "Channels, threads, messages and reactions, as each agent's own Slack bot.",
-			Transport:   TransportStdio, Command: "npm",
-			Args: []string{"exec", "--yes", "--", "slack-mcp-server@1.3.0", "--transport", "stdio"},
-			Env: []Input{
-				{Name: "SLACK_MCP_XOXB_TOKEN", Required: true, Secret: true, FromIntegration: true,
-					Description: "Each agent's own bot token, which the Slack integration hands it."},
-				{Name: "SLACK_MCP_ADD_MESSAGE_TOOL", Value: "true",
-					Description: "Registers conversations_add_message: without it an agent reads every " +
-						"message and can answer none."},
-				{Name: "SLACK_MCP_REACTION_TOOL", Value: "true",
-					Description: "Registers reactions_add and reactions_remove."},
-			},
-			ToolPrefix:  "slack_",
-			Auth:        []AuthMethod{AuthIntegration},
-			Integration: "slack",
-			Docs:        "https://github.com/korotovsky/slack-mcp-server",
-			ReadAt:      "2026-10-13",
-			// Read at this release: the switches, the channel cache and the
-			// rules internal/config's slackRefusal restates.
-			Release:   "1.3.0",
-			Package:   "slack-mcp-server",
-			recognise: []recognition{{match: launches("slack-mcp-server"), keys: slackKeys}},
 		},
 		{
 			ID: "atlassian", Name: "atlassian", Title: "Jira and Confluence", Vendor: "atlassian",

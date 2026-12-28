@@ -234,7 +234,7 @@ func TestATokenBudgetThatIsNotAMappingSaysWhatToWrite(t *testing.T) {
 // nothing. An EMPTY block carries no ceiling and is not one.
 func TestAHumanSeatCarryingABudgetIsAConflict(t *testing.T) {
 	t.Parallel()
-	const human = "name: Acme\nroles:\n  - name: Sarah\n    kind: human\n    contact: {slack_user_id: U0F}\n"
+	const human = "name: Acme\nroles:\n  - name: Sarah\n    kind: human\n    contact: {atlassian_account_id: acc-f}\n"
 	_, err := config.ParseCompany([]byte(human + "    token_budget: {week: 5}\n"))
 	var conflict bool
 	for _, p := range config.Problems(err) {

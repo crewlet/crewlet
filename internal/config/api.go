@@ -357,7 +357,7 @@ func checkExternalURL(path Path, raw, why, reachedBy string) error {
 	p.wrap(checkPort(path, raw, parsed.Port()))
 	// A QUERY OR A FRAGMENT IS REFUSED, AND A PATH IS NOT. Every consumer
 	// concatenates onto this value, so `https://x/crewlet/` yields
-	// `https://x/crewlet/webhooks/slack` — which may be exactly what a
+	// `https://x/crewlet/webhooks/jira` — which may be exactly what a
 	// path-routing proxy needs — while a query or a fragment yields an
 	// address no proxy can route and no vendor will accept. Refusing or
 	// trimming the path would break the deployment it is correct for, so

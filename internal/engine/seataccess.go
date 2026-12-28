@@ -178,7 +178,7 @@ func (e *Engine) syncSeatAccess(
 		Vendor: vendor,
 		Open: seataccess.OpenInput{
 			Config: company.Config, Org: company.Org, Env: e.resolver(), Operator: in.operator,
-			Derive: e.deriveKey, Tokens: seatTokens{engine: e},
+			Derive: e.deriveKey,
 			// A DRY RUN HANDS NEITHER, so a session rotates and registers
 			// nothing (vendor.go).
 			Sink: in.sink, WebhookBase: in.webhookBase,
@@ -514,7 +514,7 @@ func (e *Engine) seatAccessPlan(c *Company, kind integration.Kind) (*provision.P
 		// the credential ([provision.Seat.AlsoVars]), such as Atlassian's
 		// address; one issued at use (a Google access token) is sealed
 		// by nobody.
-		for _, field := range config.SeatToolFields(string(kind)) {
+		for _, field := range config.SeatFields(string(kind)) {
 			if name := sinks[field]; name != "" && field != cat.Credentials[0] {
 				s.AlsoVars = append(s.AlsoVars, name)
 			}

@@ -11,7 +11,7 @@ import (
 // product lists its tools in its catalog, so no row is written here per tool:
 // every growth tool is decided as the SSH tools are, by a grant its agent's
 // role carries in place of a class. The grant is the tool's product and the
-// least seat level its class needs (`google_play_operate`), which an
+// least seat level its class needs (`meta_ads_operate`), which an
 // agent's role carries where its lane is on at that level or above
 // (internal/authz/orgchart). A person reaches a growth vendor in its own
 // console, never through these tools.

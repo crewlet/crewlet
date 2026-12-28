@@ -28,7 +28,7 @@ roles:
   - name: Owner
     handle: owner
     kind: human
-    contact: {slack_user_id: U0OWNER}
+    contact: {atlassian_account_id: acc-owner}
 units:
   - name: Engineering
     id: eng

@@ -520,18 +520,18 @@ func TestAFoldThatFoundNothingRemovesTheFindingsItsStatusNamed(t *testing.T) {
 	}
 	// A RECORD NO STATUS NAMES, as a write that failed between its two
 	// keys leaves one, goes with the next pass that found nothing.
-	if err := fleet.RecordIntegrationPass(ctx, "slack", []byte(`{}`), []byte(`[{"kind":"grant_short"}]`)); err != nil {
+	if err := fleet.RecordIntegrationPass(ctx, "jira", []byte(`{}`), []byte(`[{"kind":"grant_short"}]`)); err != nil {
 		t.Fatal(err)
 	}
-	unnamed, _, err := store.LoadIntegration(ctx, KindSlack)
+	unnamed, _, err := store.LoadIntegration(ctx, KindJira)
 	if err != nil || unnamed.FindingsRecord.Named() {
 		t.Fatalf("premise: the status reads %+v (%v), want it naming no record", unnamed, err)
 	}
-	quiet, _ := Observe(unnamed, KindSlack, nil, nil, widestInstant)
+	quiet, _ := Observe(unnamed, KindJira, nil, nil, widestInstant)
 	if err := store.RecordPass(ctx, quiet); err != nil {
 		t.Fatalf("RecordPass: %v", err)
 	}
-	if got, found, _ := fleet.IntegrationFindingsOf(ctx, "slack"); found {
+	if got, found, _ := fleet.IntegrationFindingsOf(ctx, "jira"); found {
 		t.Errorf("a pass that found nothing left a record no status names: %s", got)
 	}
 }
@@ -556,7 +556,7 @@ func TestAFailedFindingsPassReadsTheFindingsUnread(t *testing.T) {
 	ctx := t.Context()
 	named, _ := Observe(State{}, KindConfluence, []Finding{{Kind: FindingGrantShort, Subject: "sre"}}, nil,
 		widestInstant)
-	quiet, _ := Observe(State{}, KindSlack, nil, nil, widestInstant)
+	quiet, _ := Observe(State{}, KindJira, nil, nil, widestInstant)
 	for _, state := range []State{named, quiet} {
 		if err := store.RecordPass(ctx, state); err != nil {
 			t.Fatalf("RecordPass: %v", err)

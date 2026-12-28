@@ -13,6 +13,8 @@ import (
 // vendor credential.
 const accessDoc = `
 name: Acme
+integrations:
+  jira: {url: "https://jira.example.com", token: t, webhook_secret: s}
 mcp_servers:
   - {name: search, command: search-mcp}
   - {name: docs, command: docs-mcp, access: {units: [eng], except: [intern]}}
@@ -20,13 +22,13 @@ mcp_servers:
   - {name: tracker, command: tracker-mcp, shared: false, access: {seats: [ceo]}}
   - {name: nobody, command: nobody-mcp, shared: false, access: {}}
   - {name: off, command: off-mcp, enabled: false, access: {seats: [ceo]}}
-  - name: chat
-    command: chat-mcp
+  - name: work
+    command: work-mcp
     shared: false
-    seat_credentials: [{kind: slack, key: SLACK_MCP_XOXB_TOKEN}]
+    seat_credentials: [{kind: atlassian, key: WORK_TOKEN}]
 roles:
   - {name: Founder, handle: founder, kind: human}
-  - {name: CEO, handle: ceo, integrations: {slack: {enabled: true}}}
+  - {name: CEO, handle: ceo, integrations: {jira: {enabled: true}}}
 units:
   - name: Eng
     id: eng
@@ -76,7 +78,7 @@ func TestASeatHoldsAServerOnlyThroughItsGrant(t *testing.T) {
 		"tracker":  {{"ceo", "seat", ""}},
 		"nobody":   nil,
 		"off":      {{"ceo", "seat", ""}},
-		"chat":     {{"ceo", "integration", "slack"}},
+		"work":     {{"ceo", "integration", "jira"}},
 	} {
 		var got []reach
 		for seat := range o.AllRoles() {
@@ -168,13 +170,13 @@ roles:
 		{"a vendor credential the seat is not on at", `
 name: Acme
 mcp_servers:
-  - name: chat
-    command: chat-mcp
+  - name: work
+    command: work-mcp
     shared: false
-    seat_credentials: [{kind: slack, key: SLACK_MCP_XOXB_TOKEN}]
+    seat_credentials: [{kind: atlassian, key: WORK_TOKEN}]
 roles:
-  - {name: Dev, handle: dev, mcp_env: {chat: {SLACK_MCP_XOXB_TOKEN: "${DEV_SLACK}"}}}
-`, "roles[0].mcp_env.chat"},
+  - {name: Dev, handle: dev, mcp_env: {work: {WORK_TOKEN: "${DEV_WORK}"}}}
+`, "roles[0].mcp_env.work"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -274,8 +276,8 @@ mcp_servers:
 func TestAServerBoundToAVendorCredentialTakesNoAccess(t *testing.T) {
 	t.Parallel()
 	for _, entry := range []string{
-		"{name: chat, command: chat-mcp, shared: false, seat_credentials: [{kind: slack, key: SLACK_MCP_XOXB_TOKEN}], access: {seats: [dev]}}",
-		"{name: room, command: slack-mcp-server, shared: false, access: {seats: [dev]}}",
+		"{name: work, command: work-mcp, shared: false, seat_credentials: [{kind: atlassian, key: WORK_TOKEN}], access: {seats: [dev]}}",
+		"{name: board, command: uvx, args: [mcp-atlassian], shared: false, access: {seats: [dev]}}",
 	} {
 		err := rejects(t, "name: Acme\nroles:\n  - {name: Dev, handle: dev}\nmcp_servers:\n  - "+entry+"\n",
 			"mcp_servers[0].access")
@@ -285,7 +287,7 @@ func TestAServerBoundToAVendorCredentialTakesNoAccess(t *testing.T) {
 	}
 	// SHARED, the same server reads no seat's credential, and takes access.
 	mustCompany(t, "name: Acme\nroles:\n  - {name: Dev, handle: dev}\nmcp_servers:\n"+
-		"  - {name: room, command: slack-mcp-server, access: {seats: [dev]}}\n")
+		"  - {name: board, command: uvx, args: [mcp-atlassian], access: {seats: [dev]}}\n")
 }
 
 // A GRANT TO NOBODY IS ADVISED, never refused: the page writes one while a

@@ -32,14 +32,16 @@ test("a vendor is said with its level and the permissions it writes with", () =>
   ).toBe("github (pull requests: write)");
   expect(
     integrationWords({
-      kind: "google_play",
-      lane: "google_play",
+      kind: "google_cloud",
+      lane: "google_cloud",
       on: true,
       shared: false,
-      level_name: "Operate",
+      level_name: "Operator",
     }),
-  ).toBe("google_play (Operate)");
-  expect(integrationWords({ kind: "slack", lane: "slack", on: true, shared: false })).toBe("slack");
+  ).toBe("google_cloud (Operator)");
+  expect(integrationWords({ kind: "lounge", lane: "lounge", on: true, shared: false })).toBe(
+    "lounge",
+  );
 });
 
 // WHOSE ACCOUNT the vendor sees is part of what an agent may do there.

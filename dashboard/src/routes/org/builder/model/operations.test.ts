@@ -515,7 +515,7 @@ describe("replacing a saved seat", () => {
       jira: { TOKEN: "__redacted__" },
     };
     dev.integrations = {
-      slack: { bot_token: "__redacted__", signing_secret: "__redacted__" },
+      pager: { token: "__redacted__", signing_key: "__redacted__" },
       jira: { scope: ["API"], token: "${JIRA_KEY}" },
     };
     const { draft: next } = run(fixture(company), {
@@ -535,8 +535,8 @@ describe("replacing a saved seat", () => {
     expect(withoutMasked(dev).masked).toEqual([
       "mcp_env.git.TOKEN",
       "mcp_env.jira.TOKEN",
-      "integrations.slack.bot_token",
-      "integrations.slack.signing_secret",
+      "integrations.pager.token",
+      "integrations.pager.signing_key",
     ]);
   });
 

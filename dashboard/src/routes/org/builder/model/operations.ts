@@ -539,7 +539,7 @@ export function kindOf(data: ConfigRole): SeatKind {
   return data.kind === "human" ? "human" : "agent";
 }
 
-/** The authored name of a field path: `integrations.slack`. */
+/** The authored name of a field path: `integrations.jira`. */
 export function fieldName(path: readonly string[]): string {
   return path.join(".");
 }
@@ -555,9 +555,8 @@ export function fieldName(path: readonly string[]): string {
  * the only way out. The value itself cannot be copied, since the builder
  * never holds one, so it is left behind, and so is any block that held only
  * masks. A whole `${VAR}` reference names a credential rather than being one,
- * and carries over as written — so a Slack app written half as a literal and
- * half as a reference keeps only the reference, and the check refuses it
- * naming the credential it lost, as it refuses any app missing one.
+ * and carries over as written — so a tool's variables written half as literals and
+ * half as references keep only the references.
  */
 export function withoutMasked(data: ConfigRole): {
   readonly data: ConfigRole;

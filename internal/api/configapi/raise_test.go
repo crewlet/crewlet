@@ -16,16 +16,16 @@ import (
 	"github.com/crewlet/crewlet/internal/seataccess"
 )
 
-// raiseDoc is a company with Google Play connected and the SRE on it at
-// Operate.
+// raiseDoc is a company with Google Cloud connected and the SRE on it at
+// Operator.
 const raiseDoc = `{
   "name": "Acme",
   "providers": {"sandbox": {"fake": true}, "llm": {"zulu": {"model": "claude-sonnet-5"}}},
-  "integrations": {"google_play": {"enabled": true}, "google_cloud": {"enabled": true, "provisioning": {
+  "integrations": {"google_cloud": {"enabled": true, "provisioning": {
     "identity_project": "acme-crewlet-id", "federation_key": "${CREWLET_GOOGLE_CLOUD_KEY}"}}},
   "roles": [
     {"name": "SRE", "handle": "sre", "llm": "zulu",
-     "integrations": {"google_play": {"enabled": true, "level": "operate", "apps": ["com.acme.app"]}}},
+     "integrations": {"google_cloud": {"enabled": true, "level": "operator", "projects": ["acme-web"]}}},
     {"name": "Owner", "handle": "owner", "kind": "human"}
   ]
 }`
@@ -45,18 +45,18 @@ func adminPerson() iam.Principal {
 		ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour)}
 }
 
-// toLevel sets the SRE's Google Play level on a seat entity.
+// toLevel sets the SRE's Google Cloud level on a seat entity.
 func toLevel(level string) func(map[string]any) {
 	return func(entity map[string]any) {
 		in, _ := entity["integrations"].(map[string]any)
-		at, _ := in["google_play"].(map[string]any)
+		at, _ := in["google_cloud"].(map[string]any)
 		at["level"] = level
 	}
 }
 
 // A RAISE WRITTEN THROUGH THE DOCUMENT IS A PERSON'S, AS IT IS ON THE TAB (D10).
 //
-// The SRE moved to another Google Play level through its seat's own write: with no
+// The SRE moved to another Google Cloud level through its seat's own write: with no
 // vendor to say the role does not administer, the write is judged a raise, so
 // an administrator's machine token is refused it (naming the seat's lane) and
 // nothing is written, while the same write from a person at a keyboard lands.
@@ -75,7 +75,7 @@ func TestARaiseThroughTheDocumentNeedsAPerson(t *testing.T) {
 		t.Fatalf("a token's raise = %d %v, want 403 token_refused", res.Code, body)
 	}
 	if raises, _ := body["raises"].([]any); len(raises) != 1 {
-		t.Errorf("the refusal names %v, want the SRE's Google Play", body["raises"])
+		t.Errorf("the refusal names %v, want the SRE's Google Cloud", body["raises"])
 	}
 	if rev, _, _ := s.active(t.Context()); rev.ID != base {
 		t.Fatal("a refused raise wrote a revision")
@@ -111,7 +111,7 @@ func TestTheSurfaceAsksTheDeciderItIsGiven(t *testing.T) {
 	}
 	s := newSurfaceWith(t, func(o *configapi.Options) { o.Raises = ordinary })
 	s.seed(t, raiseDoc)
-	if res := putEntityAs(t, s, adminToken(), "roles", "sre", toLevel("read"),
+	if res := putEntityAs(t, s, adminToken(), "roles", "sre", toLevel("viewer"),
 		""); res.Code/100 != 2 {
 		t.Fatalf("a move the decider finds ordinary = %d %s", res.Code, res.Body)
 	}

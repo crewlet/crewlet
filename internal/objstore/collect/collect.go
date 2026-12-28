@@ -778,12 +778,15 @@ func (c *Collector) Restore(s Status) {
 // rules is needed, and why none is a lock.
 func (c *Collector) Collect(ctx context.Context) (CollectionReport, error) {
 	var r CollectionReport
-	cut, err := c.readCutoff(ctx)
+	// ONE BACKEND FOR THE WHOLE PASS, whose clock dates what it lists: new
+	// objects may go into another by the time it is through.
+	in := c.opts.Store.Backend()
+	cut, err := c.readCutoff(ctx, in)
 	if err == nil {
 		j := &judgement{opts: &c.opts}
-		err = c.collect(ctx, &r, cut, j)
+		err = c.collect(ctx, &r, in, cut, j)
 		if ctx.Err() == nil {
-			c.sweep(ctx, &r, cut, j)
+			c.sweep(ctx, &r, in, cut, j)
 		}
 	}
 	if err != nil && ctx.Err() != nil {
@@ -824,9 +827,9 @@ type cutoff struct{ stored, minted time.Time }
 // readCutoff reads the clocks a pass judges on. A backend clock that could not
 // be read fails the pass before it judges anything, never falling back to
 // this node's clock: one running ahead would delete bytes early.
-func (c *Collector) readCutoff(ctx context.Context) (cutoff, error) {
+func (c *Collector) readCutoff(ctx context.Context, in objstore.Backend) (cutoff, error) {
 	minted := c.opts.Now().Add(-PendingGrace)
-	now, err := c.opts.Store.Backend().Clock(ctx)
+	now, err := in.Clock(ctx)
 	if err != nil {
 		return cutoff{}, fmt.Errorf("objstore/collect: the object store's clock could not be "+
 			"read, so nothing was deleted or abandoned: %w", err)
@@ -932,7 +935,8 @@ func (j *judgement) pin(ctx context.Context) error {
 	return nil
 }
 
-func (c *Collector) collect(ctx context.Context, r *CollectionReport, cut cutoff, j *judgement) error {
+func (c *Collector) collect(ctx context.Context, r *CollectionReport, in objstore.Backend, cut cutoff,
+	j *judgement) error {
 	// THE DELETIONS RUN BESIDE THE LISTING, at most [deleteConcurrency] at
 	// once; the listing waits only when all are in flight. The estate is read
 	// by this goroutine alone, and a failed deletion ends dctx, which stops
@@ -1041,8 +1045,7 @@ func (c *Collector) collect(ctx context.Context, r *CollectionReport, cut cutoff
 		}
 		return nil
 	}
-	backend := c.opts.Store.Backend()
-	err := backend.List(dctx, func(info objstore.Info) error {
+	err := in.List(dctx, func(info objstore.Info) error {
 		// THE GRAMMAR IS READ HERE, not by the backend: see the package
 		// doc for the two kinds of name.
 		k, ours := keyNamed(info.Name)
@@ -1114,10 +1117,9 @@ const keptShown = 5
 
 // sweep abandons the uploads begun more than the grace ago and never
 // finished: see the package doc. A failure is the report's, never the pass's.
-func (c *Collector) sweep(ctx context.Context, r *CollectionReport, cut cutoff, j *judgement) {
-	backend := c.opts.Store.Backend()
+func (c *Collector) sweep(ctx context.Context, r *CollectionReport, in objstore.Backend, cut cutoff, j *judgement) {
 	abandon := func(p objstore.Pending) error {
-		if err := backend.Abandon(ctx, p); err != nil {
+		if err := in.Abandon(ctx, p); err != nil {
 			return err
 		}
 		r.Abandoned++
@@ -1164,7 +1166,7 @@ func (c *Collector) sweep(ctx context.Context, r *CollectionReport, cut cutoff, 
 		}
 		return nil
 	}
-	err := backend.Pending(ctx, func(p objstore.Pending) error {
+	err := in.Pending(ctx, func(p objstore.Pending) error {
 		if !p.Started.Before(cut.stored) {
 			return nil
 		}
@@ -2144,10 +2146,13 @@ func (a *auditor) listWindow(ctx context.Context, after objstore.Key) (window, e
 	held := map[objstore.Key]listedObject{}
 	var largest keyHeap
 	truncated := false
-	err := a.store.Backend().List(ctx, func(info objstore.Info) error {
+	err := a.store.List(ctx, func(info objstore.Info) error {
 		k, ours := keyNamed(info.Name)
 		if !ours || (!after.IsZero() && k.Compare(after) <= 0) {
 			return nil
+		}
+		if _, again := held[k]; again {
+			return nil // what the backend that is read first holds is what a read gets
 		}
 		held[k] = listedObject{size: info.Size, digest: info.Digest}
 		heap.Push(&largest, k)

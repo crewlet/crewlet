@@ -19,7 +19,7 @@ import type {
   AccessIdentitySaved,
   AccessDraftRequest,
   AccessGrantRequest,
-  AccessInstallLink,
+  AccessTripLink,
   AccessPlanAnswer,
   AccessRefusal,
   AccessRefusalField,
@@ -64,8 +64,6 @@ export const accessApi = {
   /**
    * One action on one seat's lane. Keep writes the vendor's setting into the
    * company document, so it states the revision it read, as a save does.
-   * `stepUpRequestedBy` names who asked, where it was not the person's own
-   * press (a plan Ask Crewlet works reading an identity again).
    */
   act: async (
     kind: string,
@@ -73,7 +71,6 @@ export const accessApi = {
     lane: string,
     action: AccessSeatAction,
     revision?: string,
-    options: { stepUpRequestedBy?: string } = {},
   ) =>
     (
       await rest.request(
@@ -82,7 +79,6 @@ export const accessApi = {
         {
           body: {},
           headers: revision === undefined ? undefined : ifMatch(revision),
-          ...options,
         },
       )
     ).body as AccessAnswer,
@@ -105,23 +101,17 @@ export const accessApi = {
     (await rest.del(
       `/setup/integrations/${pathSegment(kind)}/access/seats/${pathSegment(handle)}/${pathSegment(lane)}/identity`,
     )) as AccessIdentitySaved,
-  /** A fresh, single-use link to install a seat's app at the vendor (Slack's approval). */
-  install: async (kind: string, handle: string, lane: string) =>
-    (await rest.post(
-      `/setup/integrations/${pathSegment(kind)}/access/seats/${pathSegment(handle)}/${pathSegment(lane)}/install`,
-      {},
-    )) as AccessInstallLink,
   /** The page of the engine's own that a person leaves from on `trip`, for them alone and once. */
   trip: async (kind: string, handle: string, lane: string, trip: string) =>
     (await rest.post(
       `/setup/integrations/${pathSegment(kind)}/access/seats/${pathSegment(handle)}/${pathSegment(lane)}/trip`,
       { trip },
-    )) as AccessInstallLink,
+    )) as AccessTripLink,
 };
 
 /** What the identity route takes: how the identity was made, and what came back from the vendor. */
 export interface IdentityRequest {
-  way: "handed_in" | "invited" | "made";
+  way: "handed_in" | "made";
   value?: string;
 }
 

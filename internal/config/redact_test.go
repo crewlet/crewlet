@@ -64,10 +64,6 @@ roles:
     llm: zulu
     mcp_env:
       notion: {NOTION_TOKEN: per-seat-literal}
-    integrations:
-      slack:
-        enabled: false
-        bot_token: xoxb-literal-bot-token
 `
 
 func credentialCompany(t *testing.T) *Company {
@@ -239,8 +235,8 @@ func TestRedactionDoesNotTouchTheOriginal(t *testing.T) {
 	if got := original.Providers.LLM["zulu"].Auth.APIKey; got != "sk-literal-key" {
 		t.Fatalf("the original was masked in place: api key = %q", got)
 	}
-	if got := original.Roles[0].Integrations.Slack.BotToken; got != "xoxb-literal-bot-token" {
-		t.Fatalf("the original was masked in place: bot token = %q", got)
+	if got := original.Roles[0].MCPEnv["notion"]["NOTION_TOKEN"]; got != "per-seat-literal" {
+		t.Fatalf("the original was masked in place: mcp_env credential = %q", got)
 	}
 }
 
@@ -275,9 +271,6 @@ func TestAMaskedConfigCanBeSentBack(t *testing.T) {
 	}
 	if got := edited.Providers.LLM["zulu"].Env["ROTATED_KEY"]; got != "${ROTATED_KEY}" {
 		t.Errorf("the reference was disturbed: %q", got)
-	}
-	if got := edited.Roles[0].Integrations.Slack.BotToken; got != "xoxb-literal-bot-token" {
-		t.Errorf("bot token = %q", got)
 	}
 	if got := edited.Roles[0].MCPEnv["notion"]["NOTION_TOKEN"]; got != "per-seat-literal" {
 		t.Errorf("mcp_env credential = %q", got)

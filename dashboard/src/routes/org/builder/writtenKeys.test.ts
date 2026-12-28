@@ -36,7 +36,7 @@ import { keyedState, run } from "./testState.ts";
 const base = (): CompanyDocument => ({
   name: "Acme",
   integrations: {
-    slack: {},
+    jira: {},
     google_cloud: { provisioning: {} },
     desk: { settings: { triage: "seat" } },
   },
@@ -99,7 +99,6 @@ const CHANGED_SEAT: SeatForm = {
   guidelines: ["Be kind"],
   manages: ["unit"],
   contact: {
-    slack_user_id: "U0FOUNDER",
     atlassian_account_id: "account",
   },
   accounts: { desk: "d-1" },
@@ -165,7 +164,7 @@ describe("every key the builder writes is in the company schema", () => {
     expect(refusedOf(state)).toEqual([]);
   });
 
-  const founder = { name: "Ada", identity: "slack_user_id", value: "ada" } as const;
+  const founder = { name: "Ada", account: "ada" } as const;
   const templates: TemplateOptions[] = [
     { template: "empty", name: "Acme", founder },
     { template: "new_company", name: "Acme", founder },

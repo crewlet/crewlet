@@ -33,14 +33,14 @@ import (
 // socket nobody published.
 
 // publicRoutes are the routes outside parties call, one of each family: a
-// vendor delivery, both vendor app landings, the sandbox telemetry edge, the
+// vendor delivery, a sign-in's landing, the sandbox telemetry edge, the
 // sandbox tool bridge, a box's three git routes and a check's box's three
 // reads of its commit. Each is mounted on [listenerApp], so reaching its
 // handler is any answer but the mux's own 404.
 var publicRoutes = []struct{ method, path string }{
 	{http.MethodPost, "/webhooks/hub"},
-	{http.MethodPost, "/webhooks/slack/ceo"},
-	{http.MethodGet, "/webhooks/slack-oauth?code=c"},
+	{http.MethodPost, "/webhooks/hub/ceo"},
+	{http.MethodGet, "/webhooks/mcp-oauth?code=c"},
 	{http.MethodGet, "/webhooks/hub?code=c&state=s"},
 	{http.MethodPost, "/otlp/not-a-token/v1/traces"},
 	{http.MethodPost, mcpbridge.PathPrefix + "not-a-token"},
@@ -148,9 +148,7 @@ var publishedRoutes = []string{
 	"POST /webhooks/jira",
 	"POST /webhooks/confluence",
 	"POST /webhooks/confluence/{event}",
-	"POST /webhooks/slack/{handle}",
 	"POST /webhooks/forge",
-	"GET /webhooks/slack-oauth",
 	// AN MCP SERVER'S SIGN-IN: the page a vendor sends the person back to,
 	// which trusts nothing but the state's signature, and the engine's
 	// client metadata document a vendor reads its client id from.
@@ -261,13 +259,13 @@ func TestWithoutAPublicListenerEveryRouteIsOnTheAPIPort(t *testing.T) {
 
 // EACH LISTENER SAYS WHETHER IT IS HTTPS BY THE ADDRESS IT IS PUBLISHED AT.
 //
-// The two sockets are published apart, and the natural shape of the split is
-// an admin side on a private http address beside a public side behind TLS —
-// which serves the GitHub App return and the Slack OAuth landing, pages a
-// browser renders. One flag decided from `api.external_url` for both sent no
-// Strict-Transport-Security on exactly those pages, and sent it from a plain
-// http admin socket in the reverse arrangement. Both arrangements are held, so
-// a build that hands either listener the other's answer fails one of them.
+// The two sockets are published apart, and the natural shape of the split is an
+// admin side on a private http address beside a public side behind TLS — which
+// serves the pages a vendor sends a browser back to. One flag decided from
+// `api.external_url` for both sent no Strict-Transport-Security on exactly
+// those pages, and sent it from a plain http admin socket in the reverse
+// arrangement. Both arrangements are held, so a build that hands either
+// listener the other's answer fails one of them.
 func TestEachListenerSendsHSTSByItsOwnAddress(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -394,7 +392,7 @@ func TestBothListenersDrain(t *testing.T) {
 	t.Parallel()
 	a := listenerApp(t, true, true)
 	public := a.Public()
-	for _, path := range []string{"/webhooks/jira", "/webhooks/slack/ceo"} {
+	for _, path := range []string{"/webhooks/jira", "/webhooks/desk/ceo"} {
 		if rec := sendTo(t, public, http.MethodPost, path); !refusedForDraining(t, rec) {
 			t.Errorf("POST %s on the public listener answered %d during a drain, "+
 				"want the draining 503", path, rec.Code)

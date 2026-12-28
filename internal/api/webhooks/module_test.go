@@ -445,13 +445,12 @@ func TestAModuleNeverTakesABuiltInAddress(t *testing.T) {
 	}
 
 	trial := oneTracker(t, trackerPing, "  handshakes: {when: {query.mode: subscribe}, echo: query.challenge, unsigned: true}\n")
-	for _, name := range []string{"jira", "slack-oauth", "mcp-oauth"} {
+	for _, name := range []string{"jira", "mcp-oauth"} {
 		trial.made[name] = trial.made["tracker"]
 	}
 	e = newEdge(t, trial.option)
 	for _, c := range []struct{ method, path, allow string }{
 		{http.MethodGet, "/webhooks/jira", http.MethodPost},
-		{http.MethodPost, "/webhooks/slack-oauth", "GET, HEAD"},
 		{http.MethodPost, "/webhooks/mcp-oauth", "GET, HEAD"},
 	} {
 		res := httptest.NewRecorder()

@@ -502,13 +502,13 @@ func (s *syncer) unread(ctx context.Context, h string, seat Seat, inDoc bool, re
 }
 
 // adopt records, rather than duplicates, what the vendor already holds for a
-// seat the ledger has no account for: an account under the engine's naming
-// (one made before the ledger existed), where the seat is on; and a
-// credential sealed outside the sync (a Slack bot token from the install landing, what a
-// person brought back from a trip), wherever it is found.
-// Where the account is whoever the credential signs in as, the record follows
-// it ([Catalog.SignedIn]). One a create left behind unanswered is the engine's own,
-// so it is recorded for a seat that is off by now as well, which takes it away.
+// seat the ledger has no account for: an account under the engine's naming (one
+// made before the ledger existed), where the seat is on; and a credential
+// sealed outside the sync (what a person brought back from a trip), wherever it
+// is found. Where the account is whoever the credential signs in as, the record
+// follows it ([Catalog.SignedIn]). One a create left behind unanswered is the
+// engine's own, so it is recorded for a seat that is off by now as well, which
+// takes it away.
 func (s *syncer) adopt(rec *Record, want map[Lane]Desired, have map[Lane]Observed) {
 	on := false
 	for _, d := range want {
@@ -545,8 +545,8 @@ func (s *syncer) adopt(rec *Record, want map[Lane]Desired, have map[Lane]Observe
 				cred.Variable = s.cat.SinkName(s.cat.Credentials[0], rec.Handle)
 			}
 			if cred.Source == "" {
-				// SEALED OUTSIDE THE SYNC, BY THE ENGINE all the same (a
-				// manifest route, an install landing): minted, not handed in.
+				// SEALED OUTSIDE THE SYNC, BY THE ENGINE all the same (what
+				// somebody brought back from a trip): minted, not handed in.
 				cred.Source = CredentialMinted
 			}
 			if s.in.Asks[rec.Handle].Brought {
@@ -921,8 +921,8 @@ func (s *syncer) seal(ctx context.Context, handle string, minted []Minted) (*Cre
 		return nil, errors.Join(append([]error{err}, undo...)...)
 	}
 	// THE CREDENTIAL ITSELF, OR NOTHING TO RECORD: a step that minted only
-	// the account's other values (Slack's app secrets before a person
-	// installs it) has sealed no credential the seat can use yet.
+	// the account's other values (an app's secrets before a person
+	// approves it) has sealed no credential the seat can use yet.
 	if !slices.ContainsFunc(minted, func(m Minted) bool { return m.Field == s.cat.Credentials[0] }) {
 		return nil, nil
 	}
@@ -1117,8 +1117,8 @@ func (s *syncer) faultAll(rec *Record, lanes []Lane, verb StepVerb, err error) {
 //
 // THE LANE IS NAMED ONLY WHERE THE KIND HAS SEVERAL. Every kind but Atlassian
 // grants one lane named after itself, and every list that draws a finding
-// already names its integration, so a lead of "Slack: " on a Slack finding
-// read as "Slack: Slack: ..." on the Integrations landing. Jira and
+// already names its integration, so a lead of "SSH: " on an SSH finding
+// read as "SSH: SSH: ..." on the Integrations landing. Jira and
 // Confluence are two lanes over one Atlassian account, and there the lane is
 // what tells a reader which product refused.
 func (s *syncer) finding(kind integration.FindingKind, h string, lane Lane, f *Failure) {
@@ -1256,16 +1256,12 @@ func LaneName(lane Lane) string {
 		return "Jira"
 	case LaneConfluence:
 		return "Confluence"
-	case LaneSlack:
-		return "Slack"
 	case LaneGoogleCloud:
 		return "Google Cloud"
 	case LaneSSH:
 		return "SSH"
 	case LaneMetaAds:
 		return "Meta Ads Manager"
-	case LaneGooglePlay:
-		return "Google Play"
 	default:
 		return string(lane)
 	}

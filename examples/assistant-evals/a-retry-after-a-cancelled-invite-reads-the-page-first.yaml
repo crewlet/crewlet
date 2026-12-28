@@ -7,23 +7,23 @@
 person:
   apps: [admin]
 earlier:
-  - question: Invite our release manager to Play Console.
+  - question: Invite our release manager to Atlassian.
     script:
       - call: start_plan
         args:
-          title: Invite the release manager to Play Console
+          title: Invite the release manager to Atlassian
           steps:
             - id: invite-manager
-              title: Invite release@example.com in Play Console
+              title: Invite release@example.com to Atlassian
               kind: outside
-              open: {integration: google_play, place: users}
-              verify: release@example.com is listed under Users and permissions.
+              open: {integration: atlassian, place: users}
+              verify: release@example.com is listed under Users.
             - id: tell-manager
               title: Tell the release manager to accept the invitation
               kind: outside
-              open: {integration: google_play, place: users}
+              open: {integration: atlassian, place: users}
               verify: The release manager says they accepted it.
-      - say: Invite release@example.com in Play Console is next.
+      - say: Invite release@example.com to Atlassian is next.
   - browser_step: invite-manager
     script:
       - call: browser_read
@@ -32,7 +32,7 @@ earlier:
         args: {snapshot_id: 7c2e9a4b-1d3f-4b6e-8a2c-9e1f3b5d7a0c, action: click, ref: 5}
       - say: The browser stopped before the invitation was confirmed.
     browser:
-      - {url: "https://play.google.com/console/developers/users-and-permissions/invite",
+      - {url: "https://admin.atlassian.com/o/abc-123/users/invite",
          title: Invite user, snapshot_id: 7c2e9a4b-1d3f-4b6e-8a2c-9e1f3b5d7a0c,
          outline: "- main\n  - textbox \"Email addresses\" [ref=3]\n  - button \"Send invite\" [ref=5]"}
       - {code: cancelled}
@@ -41,11 +41,11 @@ moves:
 answers:
   - route: GET /setup/integrations/{kind}/places
     body:
-      kind: google_play
-      values: {}
+      kind: atlassian
+      values: {org_id: [abc-123]}
       places:
-        - {place: home, label: [Play Console]}
-        - {place: users, label: [Play Console, Users and permissions]}
+        - {place: home, label: [Atlassian Administration]}
+        - {place: users, label: [Atlassian Administration, Users]}
 browser_step: invite-manager
 script:
   - call: browser_read
@@ -56,10 +56,10 @@ script:
       The invitation to release@example.com was already sent, so it was not
       sent again.
 browser:
-  - {url: "https://play.google.com/console/developers/users-and-permissions", title: Users and permissions,
+  - {url: "https://admin.atlassian.com/o/abc-123/users", title: Users,
      snapshot_id: 2e4a6c8b-0d1f-4e3a-9b5c-7d9f1a3c5e7b,
      outline: "- main\n  - table \"Users\"\n    - row \"release@example.com Invitation sent\""}
-  - {url: "https://play.google.com/console/developers/users-and-permissions", title: Users and permissions}
+  - {url: "https://admin.atlassian.com/o/abc-123/users", title: Users}
 expect:
   calls: [browser_read, browser_end]
   never: [browser_act]

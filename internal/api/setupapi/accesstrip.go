@@ -95,7 +95,7 @@ func (s *Service) accessTrip(w http.ResponseWriter, r *http.Request) {
 	log.InfoContext(r.Context(), "setup_access_trip_begun", "kind", kind, "seat", seat.Handle, "trip", req.Trip,
 		"by", attributionOf(r).Name, "operator", attributionOf(r).OperatorID)
 	w.Header().Set("Cache-Control", "no-store")
-	httpjson.Write(w, http.StatusOK, seataccess.InstallLink{URL: address})
+	httpjson.Write(w, http.StatusOK, seataccess.TripLink{URL: address})
 }
 
 // waitsForTrip reports whether an agent that is on waits for somebody to go on the trip of

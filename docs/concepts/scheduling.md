@@ -206,7 +206,7 @@ member never blocks the others and none continues another's session. It
 resolves **direct** roles only, never descendant units.
 
 A standup is just a scheduled task: the runner does any fan-in with the tools it
-has (a meet, Slack reads, the roster). There is no "standup" primitive; the
+has (a meet, the chat, the roster). There is no "standup" primitive; the
 same shape covers retros, sprint kickoffs, demo-prep, on-call handoffs and
 [manager 1:1s](one-on-ones.md) (an `each` schedule where each report calls its
 manager into a meet).
@@ -857,6 +857,6 @@ Whether this node has the loop armed shows as `Engine.SchedulerRunning`, and the
 
 ## Out of scope
 
-- **Multi-platform delivery.** The runner owns its outbound surfaces (Slack channel, Jira project), so delivery routing is the agent's job.
+- **Multi-platform delivery.** The runner owns its outbound surfaces (a chat channel, a Jira project), so delivery routing is the agent's job.
 - **Script-only monitors.** A cheap monitor runs as a low-budget role; the scheduler always dispatches to an agent turn.
 - **An agent editing the company's schedules.** A seat schedules turns of its own only, as [follow-ups](#a-seats-follow-ups); the schedules in the company document are its people's.

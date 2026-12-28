@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/api/pagepolicy"
+	"github.com/crewlet/crewlet/internal/api/webhooks"
 )
 
 // A LANDING PAGE RUNS ONLY ITS OWN INLINE BLOCKS.
@@ -28,19 +29,22 @@ func TestALandingPageAllowsExactlyItsOwnInlineBlocks(t *testing.T) {
 	// nothing from it, and a store per arrival was an open each of a real
 	// database for pages that never touch one.
 	db := edgeStore(t)
+	arrive := func(query string) *httptest.ResponseRecorder {
+		return mcpLanding(t, newEdgeOn(t, db, func(o *webhooks.Options) { o.OAuthSignIns = &scriptedSignIns{} }), query)
+	}
 	for _, page := range []struct {
 		name     string
 		arrivals map[string]*httptest.ResponseRecorder
 	}{
-		{"slack-oauth", map[string]*httptest.ResponseRecorder{
-			"the CLI flow":      getLanding(t, newEdgeOn(t, db), "code=abc&state=ceo"),
-			"the manual flow":   getLanding(t, newEdgeOn(t, db), "code=abc"),
-			"Slack's refusal":   getLanding(t, newEdgeOn(t, db), "error=access_denied"),
-			"a direct visit":    getLanding(t, newEdgeOn(t, db), ""),
-			"hostile markup":    getLanding(t, newEdgeOn(t, db), "code=<style>*{}</style>"),
-			"hostile in state":  getLanding(t, newEdgeOn(t, db), "code=ok&state=<script>x()</script>"),
-			"hostile in error":  getLanding(t, newEdgeOn(t, db), "error=</code><script>x()</script>"),
-			"an empty code key": getLanding(t, newEdgeOn(t, db), "code="),
+		{"mcp-oauth", map[string]*httptest.ResponseRecorder{
+			"a server's sign-in":       arrive("code=abc&state=good"),
+			"an integration's sign-in": arrive("code=abc&state=integration"),
+			"the vendor's refusal":     arrive("error=access_denied&state=good"),
+			"a direct visit":           arrive(""),
+			"hostile markup":           arrive("code=<style>*{}</style>&state=good"),
+			"hostile in state":         arrive("code=ok&state=<script>x()</script>"),
+			"hostile in error":         arrive("error=</code><script>x()</script>&state=good"),
+			"an empty code key":        arrive("code=&state=good"),
 		}},
 	} {
 		t.Run(page.name, func(t *testing.T) {

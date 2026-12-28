@@ -118,22 +118,17 @@ func TestTheBundledChatPracticeSkillsFireOnChatlet(t *testing.T) {
 	}
 }
 
-// THE CHAT PRACTICE SKILLS REACH A SEAT ON SLACK TOO. None of them named a
-// Slack tool, so a seat posting through slack-mcp-server was never offered how
-// a mention reaches somebody there (`<@member-id>`, where a typed `@name`
-// notifies nobody), how to answer in a thread, which channel to choose or how
-// to hand a problem to its manager — the gap Chatlet had until its own
-// tools were added. The names are slack-mcp-server's at the release
-// internal/config's pinnedToolServers reads it at, under the `slack_` prefix
-// docs/integrations/slack.md gives its entry; the pin test there is what
-// sends a release that renames them back through every page that names them.
+// THE CHAT PRACTICE SKILLS REACH A SEAT ON SLACK TOO: how a mention reaches
+// somebody there (`<@member-id>`, where a typed `@name` notifies nobody), how to
+// answer in a thread, which channel to choose and how to hand a problem to its
+// manager. The names are those of Slack's module, under the prefix a connection
+// called slack gives them.
 func TestTheBundledChatPracticeSkillsFireOnSlack(t *testing.T) {
 	t.Parallel()
 	const (
-		post     = "slack_conversations_add_message"
-		mine     = "slack_channels_me"
-		channels = "slack_channels_list"
-		users    = "slack_users_search"
+		post     = "slack_send_message"
+		channels = "slack_find_channels"
+		people   = "slack_find_people"
 	)
 	for _, tc := range []struct {
 		file, key string
@@ -143,9 +138,9 @@ func TestTheBundledChatPracticeSkillsFireOnSlack(t *testing.T) {
 		{"platform-mentions.md", "skill:platform_mentions", []string{post}},
 		{"getting-unstuck.md", "skill:getting_unstuck", []string{post}},
 		{"observed-directives.md", "skill:observed_directives", []string{post}},
-		// Choosing a channel is listing them, finding somebody's DM, or
+		// Choosing a channel is listing them, finding somebody, or
 		// posting in one.
-		{"channel-discovery.md", "skill:channel_discovery", []string{mine, channels, users, post}},
+		{"channel-discovery.md", "skill:channel_discovery", []string{channels, people, post}},
 	} {
 		s := bundled(t, tc.file)
 		if s.Key != tc.key {
@@ -164,7 +159,7 @@ func TestTheBundledChatPracticeSkillsFireOnSlack(t *testing.T) {
 	}
 	// READS NEVER WAIT on the mentions skill, on Slack as on Chatlet.
 	mentions := registry(t, bundled(t, "platform-mentions.md"))
-	reads := []string{"slack_conversations_history", "slack_conversations_replies", channels, mine}
+	reads := []string{"slack_read_channel", "slack_read_thread", channels, people}
 	if got := mentions.Matching(prompts.PhaseExecute, surface(reads)); len(got) != 0 {
 		t.Fatalf("a seat holding only Slack's reads (%v) is gated on the mentions skill", reads)
 	}

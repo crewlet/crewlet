@@ -44,7 +44,7 @@ roles:
   - name: Founder
     kind: human
     contact:
-      slack_user_id: U0FOUNDER
+      atlassian_account_id: acc-founder
 `
 
 func organization(t *testing.T) *org.Organization {
@@ -473,7 +473,7 @@ func TestLookupNamesTheSeatAndItsIdentities(t *testing.T) {
 	if res.Failed {
 		t.Fatalf("failed: %s", res.Output)
 	}
-	for _, want := range []string{"founder", "human", "U0FOUNDER"} {
+	for _, want := range []string{"founder", "human", "acc-founder"} {
 		if !strings.Contains(res.Output, want) {
 			t.Errorf("output does not mention %q:\n%s", want, res.Output)
 		}
@@ -525,10 +525,10 @@ func TestAnAmbiguousLookupRefusesToGuess(t *testing.T) {
 // colleague is found by it. The variable is one no process sets.
 func TestALookupResolvesAContactThroughTheNodesOwnLookup(t *testing.T) {
 	t.Parallel()
-	turn, handed := handedFounder(t, "CREWLET_BUILTIN_TEST_HANDED_SLACK_ID")
+	turn, handed := handedFounder(t, "CREWLET_BUILTIN_TEST_HANDED_ACCOUNT_ID")
 
 	tool := registered(t, builtin.Deps{Env: handed}, builtin.LookupColleagueTool)
-	res := callFor(t, tool, turn, map[string]any{"query": "U0HANDED"})
+	res := callFor(t, tool, turn, map[string]any{"query": "acc-handed"})
 	if res.Failed || !strings.Contains(res.Output, "handle: founder") {
 		t.Fatalf("the id the node's lookup resolves the founder's contact to "+
 			"found nobody:\n%s", res.Output)
@@ -537,22 +537,22 @@ func TestALookupResolvesAContactThroughTheNodesOwnLookup(t *testing.T) {
 	// and it has no such variable — or the case above passes on a tool that
 	// ignores what it was handed.
 	plain := registered(t, builtin.Deps{}, builtin.LookupColleagueTool)
-	if res := callFor(t, plain, turn, map[string]any{"query": "U0HANDED"}); !res.Failed {
+	if res := callFor(t, plain, turn, map[string]any{"query": "acc-handed"}); !res.Failed {
 		t.Fatalf("an id no process environment holds was found with no lookup "+
 			"handed in:\n%s", res.Output)
 	}
 }
 
-// handedFounder is agent-ceo's turn over a chart whose founder's Slack id is
+// handedFounder is agent-ceo's turn over a chart whose founder's Atlassian account is
 // the `${VAR}` variable — which the premise holds is set in no process — and a
-// lookup that answers it as U0HANDED, as a node's own chain would.
+// lookup that answers it as acc-handed, as a node's own chain would.
 func handedFounder(t *testing.T, variable string) (*turnctx.Turn, org.EnvLookup) {
 	t.Helper()
 	if _, set := os.LookupEnv(variable); set {
 		t.Fatalf("the premise: %s is set in no process", variable)
 	}
 	cfg, err := config.ParseCompany([]byte(strings.Replace(companyDoc,
-		"slack_user_id: U0FOUNDER", "slack_user_id: ${"+variable+"}", 1)))
+		"atlassian_account_id: acc-founder", "atlassian_account_id: ${"+variable+"}", 1)))
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
@@ -564,7 +564,7 @@ func handedFounder(t *testing.T, variable string) (*turnctx.Turn, org.EnvLookup)
 		Seat: o.AgentSeatByHandle("agent-ceo"), Org: o}
 	return turn, func(name string) (string, bool) {
 		if name == variable {
-			return "U0HANDED", true
+			return "acc-handed", true
 		}
 		return "", false
 	}
@@ -709,31 +709,31 @@ func TestALookupTellsHowToNameAPersonOnAConnectedApp(t *testing.T) {
 // cannot be reached — without saying why.
 //
 // The party registry resolves an inbound message from a suspended person to
-// an outside party; a lookup that still resolved their Slack id to the seat,
+// an outside party; a lookup that still resolved their account to the seat,
 // or printed it, would hand an agent the one address the company has stopped
 // routing. The control is the same lookup on a turn that withholds nobody.
 func TestALookupWithholdsWhatTheDirectoryWithholds(t *testing.T) {
 	t.Parallel()
 	tool := registered(t, builtin.Deps{}, builtin.LookupColleagueTool)
 	turn := turnFor(t, "agent-ceo")
-	if res := callFor(t, tool, turn, map[string]any{"query": "U0FOUNDER"}); res.Failed ||
-		!strings.Contains(res.Output, "U0FOUNDER") {
-		t.Fatalf("the control lookup by Slack id did not find the founder:\n%s", res.Output)
+	if res := callFor(t, tool, turn, map[string]any{"query": "acc-founder"}); res.Failed ||
+		!strings.Contains(res.Output, "acc-founder") {
+		t.Fatalf("the control lookup by account did not find the founder:\n%s", res.Output)
 	}
 
 	turn.Withheld = func(handle string) bool { return handle == "founder" }
 	// THE ID NAMES NOBODY: whatever else a query spelled like it matches, it
 	// is no longer the founder's account.
-	for _, c := range colleague.Resolve("U0FOUNDER", builtin.Corpus(turn.Org, nil, turn.WithholdsContacts)) {
+	for _, c := range colleague.Resolve("acc-founder", builtin.Corpus(turn.Org, nil, turn.WithholdsContacts)) {
 		if c.Method == colleague.MethodExternalID {
-			t.Errorf("a withheld holder's Slack id still names %q by id", c.Seat.Handle)
+			t.Errorf("a withheld holder's account still names %q by id", c.Seat.Handle)
 		}
 	}
 	res := callFor(t, tool, turn, map[string]any{"query": "Founder"})
 	if res.Failed {
 		t.Fatalf("the seat itself stopped resolving: %s", res.Output)
 	}
-	if strings.Contains(res.Output, "U0FOUNDER") {
+	if strings.Contains(res.Output, "acc-founder") {
 		t.Errorf("the lookup prints a withheld holder's account:\n%s", res.Output)
 	}
 	for _, want := range []string{"founder", "cannot be reached"} {
