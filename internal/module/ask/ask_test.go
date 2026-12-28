@@ -50,8 +50,9 @@ type bench struct {
 	// agents are those that a program which looks as them can look as.
 	agents func() ([]string, bool, error)
 
-	// given is what the company gives each agent.
+	// given is what the company gives each agent, and as who each works there.
 	given func(handle string) (Access, error)
+	as    As
 
 	// finds is a file that an agent named.
 	finds func(agent, named string) (*File, error)
@@ -140,8 +141,11 @@ func benchFor(t *testing.T, d *module.Definition) *bench {
 	}
 	b.Asker, err = New(Options{Definition: d, Connection: "meter_eu", Program: host.Program{Module: "meter"},
 		Runner: b.program, Sender: sender, Stored: read, Agents: func() ([]string, bool, error) { return b.agents() },
-		Access: func(handle string) (Access, error) { return b.given(handle) },
-		Files:  func(_ context.Context, agent, named string) (*File, error) { return b.finds(agent, named) }})
+		Access: func(handle string) (As, Access, error) {
+			may, err := b.given(handle)
+			return b.as, may, err
+		},
+		Files: func(_ context.Context, agent, named string) (*File, error) { return b.finds(agent, named) }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -381,6 +385,56 @@ func TestAToolIsToldWhatItsAgentMay(t *testing.T) {
 	b.given = func(string) (Access, error) { return Access{}, away }
 	if _, err := b.tool(t, "usage", func(context.Context, asktest.Question) (any, error) { return nil, errors.New("asked") }); !errors.Is(err, away) {
 		t.Errorf("a call that nobody can say the reach of ends in %v", err)
+	}
+}
+
+// AN AGENT THAT WORKS AS THE COMPANY HAS NOTHING OF ITS OWN THERE: its program hears so, in a
+// call and in a plan, is told of no credential of the agent's, and can sign with none.
+func TestAnAgentThatWorksAsTheCompanySignsWithNothingOfItsOwn(t *testing.T) {
+	b := newBudget(t, "spend")
+	b.Definition.Agent.Keeps = []module.Keep{{Name: "token"}}
+	for as, want := range map[As]string{AsOwn: "<nil>", AsCompany: `the question is not about an agent "ada"`} {
+		b.as = as
+		for _, do := range []Do{DoTool, DoPlan} {
+			var asked struct {
+				Agent struct {
+					As       As
+					Settings map[string]any
+				}
+			}
+			var signed error
+			hear := func(ctx context.Context, q asktest.Question) (any, error) {
+				_, signed = q.Send(ctx, protocol.Request{Method: "GET", URL: api + "/v1/me", As: "agent", Agent: "ada"})
+				return map[string]any{}, q.Into(&asked)
+			}
+			b.program[string(do)] = hear
+			if do == DoTool {
+				_, _ = b.tool(t, "usage", hear)
+			} else {
+				budget, _ := b.Definition.Tool("budget")
+				_, _ = b.Plan(t.Context(), "ada", budget, map[string]any{"most": 50.0})
+			}
+			if _, told := asked.Agent.Settings["token"]; asked.Agent.As != as || told != (as == AsOwn) {
+				t.Errorf("%s as %s: the program hears of %+v", do, as, asked.Agent)
+			}
+			if fmt.Sprint(signed) != want {
+				t.Errorf("%s as %s: signing as the agent ends in %v, want %s", do, as, signed, want)
+			}
+		}
+	}
+}
+
+// WHY NOBODY CAN GET AN ACCOUNT OF ITS OWN NOW is said where a company chooses, and not elsewhere.
+func TestAProgramSaysThatNoAccountCanBeMadeNow(t *testing.T) {
+	const closed = `{"own":{"why":"Acme has no seat left","fix":"Buy one."}}`
+	for file, want := range map[string]string{moduletest.Shared("allowed"): "", moduletest.Robots: "leaves no choice of that"} {
+		b := benchOf(t, []byte(file))
+		b.program[string(DoOptions)] = says(closed, nil)
+		got, err := b.Offer(t.Context())
+		if want == "" && (err != nil || got.Own == nil || got.Own.Why != "Acme has no seat left") ||
+			want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+			t.Errorf("it is read as %+v, %v, want %q", got, err, want)
+		}
 	}
 }
 

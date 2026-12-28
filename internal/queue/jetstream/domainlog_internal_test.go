@@ -3,6 +3,7 @@ package jetstream
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -18,6 +19,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 )
 
@@ -1129,21 +1131,17 @@ func TestTheFirstRecordHeldIsAReadAskedOnlyWhereItCounts(t *testing.T) {
 	})
 }
 
-// silentLeaderStream is a stream handle whose LEADER never answers the first
-// lost requests — each waits out its context, as one reaching a member that
-// still believes in a lost leader does — and answers every later one at once,
-// as the newly elected leader.
-//
-// EMBEDS THE INTERFACE, for [notYetVisibleJS]'s reason.
-type silentLeaderStream struct {
-	jetstream.Stream
+// silentLeader never answers the first lost requests — each waits out its
+// context, as one reaching a member that still believes in a lost leader does —
+// and answers every later one at once, as the newly elected leader.
+type silentLeader struct {
 	lost  atomic.Int32
 	calls atomic.Int32
 }
 
-// unanswered counts a request, and makes it one of the lost ones while any
+// answers counts a request, and makes it one of the lost ones while any
 // are left: it waits out ctx, as a request nobody answers does.
-func (s *silentLeaderStream) unanswered(ctx context.Context) error {
+func (s *silentLeader) answers(ctx context.Context) error {
 	s.calls.Add(1)
 	if s.lost.Add(-1) < 0 {
 		return nil
@@ -1152,41 +1150,17 @@ func (s *silentLeaderStream) unanswered(ctx context.Context) error {
 	return ctx.Err()
 }
 
-func (s *silentLeaderStream) Info(ctx context.Context, _ ...jetstream.StreamInfoOpt) (*jetstream.StreamInfo, error) {
-	if err := s.unanswered(ctx); err != nil {
-		return nil, err
-	}
-	return leadersInfo(), nil
-}
-
-func (s *silentLeaderStream) GetLastMsgForSubject(ctx context.Context, subject string) (*jetstream.RawStreamMsg, error) {
-	if err := s.unanswered(ctx); err != nil {
-		return nil, err
-	}
-	return leadersLast(subject), nil
-}
-
-func (s *silentLeaderStream) GetMsg(ctx context.Context, seq uint64, _ ...jetstream.GetMsgOpt) (*jetstream.RawStreamMsg, error) {
-	if err := s.unanswered(ctx); err != nil {
-		return nil, err
-	}
-	return leadersRecord(seq), nil
-}
-
-// leadersInfo, leadersLast and leadersRecord are what the leader answers each
-// read with once it answers at all — answers only, so a stream that counts
-// its requests its own way counts each of them once.
+// leadersInfo and leadersRecord are what the leader answers a read of the
+// log's state, and one of a message, with once it answers at all.
 func leadersInfo() *jetstream.StreamInfo {
 	return &jetstream.StreamInfo{State: jetstream.StreamState{FirstSeq: 1, LastSeq: 7, Bytes: 640},
 		Config: jetstream.StreamConfig{Name: "CREWLET_CODE_LOG", MaxBytes: 1 << 20}}
 }
 
-func leadersLast(subject string) *jetstream.RawStreamMsg {
-	return &jetstream.RawStreamMsg{Subject: subject, Sequence: 7}
-}
-
-func leadersRecord(seq uint64) *jetstream.RawStreamMsg {
-	return &jetstream.RawStreamMsg{Subject: "crewlet.code.repo.r", Sequence: seq}
+func leadersRecord() (*nats.Msg, error) {
+	reply, err := json.Marshal(server.JSApiMsgGetResponse{
+		Message: &server.StoredMsg{Subject: "crewlet.code.repo.r", Sequence: 7}})
+	return &nats.Msg{Data: reply}, err
 }
 
 // shortReads is the production timing with a read's term and its re-ask short
@@ -1237,9 +1211,9 @@ func TestADomainLogReadItsLeaderNeverAnsweredIsAskedAgain(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			inBubble(t, func(t *testing.T) {
-				s := &silentLeaderStream{}
+				s := &silentLeader{}
 				s.lost.Store(2)
-				l := logOver(s)
+				l := logOver(t, s.answers)
 				// A BUDGET FOUR TERMS LONG: room for two lost requests,
 				// their re-asks and the answer, and none for a wait on
 				// the first.
@@ -1269,9 +1243,9 @@ func TestADomainLogReadItsLeaderNeverAnsweredIsAskedAgain(t *testing.T) {
 func TestADomainLogReadNobodyAnswersEndsAtTheLookupCeiling(t *testing.T) {
 	t.Parallel()
 	inBubble(t, func(t *testing.T) {
-		s := &silentLeaderStream{}
+		s := &silentLeader{}
 		s.lost.Store(1 << 30)
-		l := logOver(s)
+		l := logOver(t, s.answers)
 		// A CEILING OF TWENTY REQUESTS rather than production's thirty
 		// seconds, which at this cadence is over five hundred of them, every
 		// one still outstanding when the ceiling ends the read.
@@ -1304,22 +1278,37 @@ func TestADomainLogReadNobodyAnswersEndsAtTheLookupCeiling(t *testing.T) {
 	})
 }
 
-// logOver is a domain log over s, read at [shortReads].
-func logOver(s jetstream.Stream) *DomainLog {
-	return &DomainLog{stream: s, name: "CREWLET_CODE_LOG", q: &Queue{timing: shortReads()},
-		info: func(ctx context.Context) (*jetstream.StreamInfo, error) { return s.Info(ctx) }}
+// logOver is a domain log read at [shortReads], whose leader answers a request
+// once answers returns nil. A message is read BELOW the re-asking, on a client
+// that answers requests itself ([answeringJS]).
+func logOver(t *testing.T, answers func(context.Context) error) *DomainLog {
+	t.Helper()
+	leader, err := jsapi.NewLeader(&answeringJS{answer: func(ctx context.Context, _ string) (*nats.Msg, error) {
+		if err := answers(ctx); err != nil {
+			return nil, err
+		}
+		return leadersRecord()
+	}}, "CREWLET_CODE_LOG")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &DomainLog{name: "CREWLET_CODE_LOG", leader: leader, q: &Queue{timing: shortReads()},
+		info: func(ctx context.Context) (*jetstream.StreamInfo, error) {
+			if err := answers(ctx); err != nil {
+				return nil, err
+			}
+			return leadersInfo(), nil
+		}}
 }
 
-// slowLeaderStream is a stream handle whose LEADER answers every request late
-// — alive and only slow, its API queue backed up — and counts each request
-// ONCE, never through the silent stream's reads, which would count it again
-// and let the late-answer case's premise hold for a read that asked once.
-type slowLeaderStream struct {
-	silentLeaderStream
-	late time.Duration
+// slowLeader answers every request late — alive and only slow, its API queue
+// backed up.
+type slowLeader struct {
+	calls atomic.Int32
+	late  time.Duration
 }
 
-func (s *slowLeaderStream) slow(ctx context.Context) error {
+func (s *slowLeader) answers(ctx context.Context) error {
 	s.calls.Add(1)
 	select {
 	case <-time.After(s.late): //fixedwait:simulated a leader whose backed-up API queue answers each request late
@@ -1327,27 +1316,6 @@ func (s *slowLeaderStream) slow(ctx context.Context) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-}
-
-func (s *slowLeaderStream) Info(ctx context.Context, _ ...jetstream.StreamInfoOpt) (*jetstream.StreamInfo, error) {
-	if err := s.slow(ctx); err != nil {
-		return nil, err
-	}
-	return leadersInfo(), nil
-}
-
-func (s *slowLeaderStream) GetLastMsgForSubject(ctx context.Context, subject string) (*jetstream.RawStreamMsg, error) {
-	if err := s.slow(ctx); err != nil {
-		return nil, err
-	}
-	return leadersLast(subject), nil
-}
-
-func (s *slowLeaderStream) GetMsg(ctx context.Context, seq uint64, _ ...jetstream.GetMsgOpt) (*jetstream.RawStreamMsg, error) {
-	if err := s.slow(ctx); err != nil {
-		return nil, err
-	}
-	return leadersRecord(seq), nil
 }
 
 // A READ OF A DOMAIN LOG THAT ITS LEADER ANSWERS LATE IS STILL ANSWERED: each
@@ -1383,13 +1351,13 @@ func TestADomainLogReadItsLeaderAnswersLateIsAnswered(t *testing.T) {
 			// two fifths of a term before the first's answer.
 			inBubble(t, func(t *testing.T) {
 				term := shortReads().ReadTerm
-				s := &slowLeaderStream{late: term + term/2}
+				s := &slowLeader{late: term + term/2}
 				// A BUDGET TEN TERMS LONG, which an abandoned request
 				// never reaches the end of with an answer: each is thrown
 				// away half a term before it would have been answered.
 				ctx, cancel := context.WithTimeout(t.Context(), 10*term)
 				defer cancel()
-				if err := c.read(ctx, logOver(s)); err != nil {
+				if err := c.read(ctx, logOver(t, s.answers)); err != nil {
 					t.Fatalf("a read its leader answers %v late: %v", s.late, err)
 				}
 				// THE PREMISE: the answer taken came after a request's

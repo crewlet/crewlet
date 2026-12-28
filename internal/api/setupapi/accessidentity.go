@@ -83,7 +83,7 @@ func (s *Service) accessIdentity(w http.ResponseWriter, r *http.Request) {
 	}
 	seat, found := seatOf(current, handle)
 	la := seat.Lanes[lane]
-	if !found || la.Identity == nil || !la.Identity.Offered {
+	if !found || la.Identity == nil || !la.Identity.Offered || la.Identity.Choice {
 		httpjson.FailWith(w, http.StatusNotFound, httpjson.CodeNoSeatAccess, map[string]string{
 			"detail": string(kind) + " offers " + handle + " no identity of its own",
 		})

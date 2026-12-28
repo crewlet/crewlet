@@ -284,6 +284,7 @@ An **account** is what the engine knows an agent's own acts by, so a module that
 | Key | | What it holds |
 |---|---|---|
 | `by` | | `program`, where it makes and changes the accounts. Left out, a person does |
+| `company` | | Where an agent may also [work as the company](#working-as-the-company): `default`, where it does until somebody gives it an account of its own, or `allowed`, where it has its own until somebody chooses the company's. Needs `by: program` |
 | `levels` | | At most 12, least first: an agent without one has the first. `program` for the vendor's own, which it lists |
 | `permissions` | | In place of levels: what an agent is given one by one. Needs `by: program` |
 | `always` | | What the vendor puts into every credential beside those: `{metadata: read}` |
@@ -339,6 +340,15 @@ A **scope**:
 | `verb` | | What it is drawn as: `create`, `grant`, `mint`, `enable`, `rerole`, `scope`, `disable`, `revoke`, `remove`, `rotate`, `restore` or `ungrant` |
 
 A **trip**, by its name, has `by: program` and the `label` of its button. Both are *needed*.
+
+#### Working as the company
+
+With `access.company`, an administrator chooses for each agent whether it works with an account of its own or with the company's. The company document keeps the choice as the agent's `identity`, `own` or `company`. An agent for which nobody chose follows the file, so a version that turns `default` into `allowed`, or the other way round, moves every such agent.
+
+- **On the company's**, an account the agent had is turned off and kept, as when the agent is turned off. Whatever names something of the agent's own, a setting or a kept value, is left out: a variable or file of its box, a server, and its git. So is a tool whose auth or request does, and a call of one is refused. `{agent.handle}`, `{agent.name}` and `{agent.short}` may stand anywhere. A program is told the agent's settings, and nothing that is kept for it. The engine holds the agent to its level as before. Its scope the program has to hold, since the company's account may reach more.
+- **On its own**, the engine refuses each of the agent's calls until its account is there, and says what that waits for. It never makes them as the company meanwhile.
+- **Not in every module**: `company` is refused beside `permissions`, `grants` or `levels: program`, which are an account's, in a module that is the company's chat or hosts its code, and beside `looks_as`.
+- **The program** reads in `agent.as`, `own` or `company`, whom a call is for. Where it can't make accounts yet, it says why under `own` in its answer to `options`, and nobody can then choose one.
 
 ### Box
 

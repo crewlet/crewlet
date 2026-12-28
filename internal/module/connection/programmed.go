@@ -282,7 +282,7 @@ func (s *session) fromProgram(ctx context.Context, out seataccess.Options) (seat
 		return seataccess.Options{}, err
 	}
 	out.ActionURL, out.VendorAccount = answer.Where, answer.VendorAccount
-	out.Live = s.Module.ListsLevels()
+	out.Live, out.OwnUnavailable = s.Module.ListsLevels(), closed(answer.Own)
 	for _, l := range answer.Levels {
 		if out.Live {
 			out.Levels = append(out.Levels, seataccess.Level{ID: l.Value, Name: l.Label, Note: l.Note,
@@ -452,10 +452,18 @@ func (c *Connection) wanted(handle string, fleet fleettime.Clock) seataccess.Des
 	return want
 }
 
-// Access is what the agent with this handle may do there at fleet's time, as a program is
-// told it.
-func (c *Connection) Access(handle string, fleet fleettime.Clock) ask.Access {
-	return accessOf(c.wanted(handle, fleet))
+// Access is who the agent with this handle works as there, empty where nobody chooses that, and
+// what it may do at fleet's time, as a program is told both.
+func (c *Connection) Access(handle string, fleet fleettime.Clock) (ask.As, ask.Access) {
+	var as ask.As
+	switch {
+	case c.Module.CompanyOr() == "":
+	case c.WorksAsCompany(handle):
+		as = ask.AsCompany
+	default:
+		as = ask.AsOwn
+	}
+	return as, accessOf(c.wanted(handle, fleet))
 }
 
 func accessOf(d seataccess.Desired) ask.Access {

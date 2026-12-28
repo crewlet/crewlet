@@ -39,7 +39,7 @@ import (
 type ModuleConnections interface {
 	// Uses is what agent has of connection. It fails where the company has no such
 	// connection.
-	Uses(connection, agent string) (ModuleUse, error)
+	Uses(ctx context.Context, connection, agent string) (ModuleUse, error)
 
 	// Send sends r as connection's.
 	Send(ctx context.Context, connection string, r *module.Request, to call.For) (*call.Answer, error)
@@ -67,6 +67,13 @@ type ModuleUse struct {
 	// empty for the module's first.
 	On    bool
 	Level string
+
+	// AsCompany is an agent that works there as the company, where one may have an account of
+	// its own. NotReady is one that is to have that and has not, and Waits what for, as far as
+	// the engine knows, in words that may be the vendor's.
+	AsCompany bool
+	NotReady  bool
+	Waits     string
 }
 
 // ModuleTool is one tool of a connection's.
@@ -211,7 +218,7 @@ func (t *ModuleTool) CallForTurn(ctx context.Context, turn *turnctx.Turn, args m
 		return t.allowed(ctx, turn, args), nil
 	}
 	agent := turn.Handle()
-	if refusal := t.refusal(agent, args); refusal != nil {
+	if refusal := t.refusal(ctx, turn, args); refusal != nil {
 		return *refusal, nil
 	}
 	if t.def.By == module.ByProgram {
@@ -273,7 +280,8 @@ func (t *ModuleTool) integrationSays(turn *turnctx.Turn, said string) string {
 }
 
 // refusal is why the call is not made, nil where it is.
-func (t *ModuleTool) refusal(agent string, args map[string]any) *tools.Result {
+func (t *ModuleTool) refusal(ctx context.Context, turn *turnctx.Turn, args map[string]any) *tools.Result {
+	agent := turn.Handle()
 	refuse := func(class tools.Refusal, why string) *tools.Result {
 		r := refused(class, t.Name()+" didn't run: "+why+" Nothing was sent.")
 		return &r
@@ -281,7 +289,7 @@ func (t *ModuleTool) refusal(agent string, args map[string]any) *tools.Result {
 	if agent == "" {
 		return refuse(tools.RefusalForbidden, "it is made for an agent's turn, and this call has none.")
 	}
-	use, err := t.connections.Uses(t.connection, agent)
+	use, err := t.connections.Uses(ctx, t.connection, agent)
 	switch {
 	case err != nil:
 		r := refusedBy(tools.RefusalForbidden, err, t.Name()+" didn't run: the company's connection to "+t.of.Title+
@@ -289,6 +297,13 @@ func (t *ModuleTool) refusal(agent string, args map[string]any) *tools.Result {
 		return &r
 	case !use.On:
 		return refuse(tools.RefusalForbidden, "you are not turned on at "+t.of.Title+" any more.")
+	case use.NotReady:
+		// NEVER AS THE COMPANY MEANWHILE: somebody chose that the vendor sees the agent.
+		why := "you have an account of your own at " + t.of.Title + ", and it isn't ready."
+		if quoted := provenance.Quoted(turn.FenceBoundary(), use.Waits, maxModuleSays); quoted != "" {
+			why += " It waits for this: " + quoted + "."
+		}
+		return refuse(tools.RefusalUnavailable, why+" An administrator sees it on the integration's Agents tab.")
 	}
 	if now, has := use.Of.Tool(t.def.Name); !has || !reflect.DeepEqual(now, t.def) {
 		return refuse(tools.RefusalConflict, "the "+t.of.Title+" integration was updated since you began, so this tool "+
@@ -297,6 +312,10 @@ func (t *ModuleTool) refusal(agent string, args map[string]any) *tools.Result {
 	if !use.Of.AtLeast(use.Level, t.def.From) {
 		return refuse(tools.RefusalForbidden, "it takes the access "+use.Of.LevelLabel(t.def.From)+" at "+t.of.Title+
 			", and yours is "+use.Of.LevelLabel(use.Level)+". An administrator can change that.")
+	}
+	if use.AsCompany && use.Of.NeedsOwn(t.def) {
+		return refuse(tools.RefusalForbidden, "it takes an account of your own at "+t.of.Title+
+			", and you work there as the company. An administrator can change that.")
 	}
 	// HELD TO THE SCHEMA WHOLE: what a request is filled with goes to somebody
 	// else's app, where a value it doesn't take can be read as another.

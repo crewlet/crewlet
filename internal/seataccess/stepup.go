@@ -17,8 +17,8 @@ func NeedsStepUp(opts Options, before, after Desired) bool {
 	if !after.Enabled {
 		return false
 	}
-	if RaisesGrant(opts, before, after) {
-		return true
+	if RaisesGrant(opts, before, after) || opts.identityOf(before) != opts.identityOf(after) {
+		return true // whoever it works as next may reach more there
 	}
 	if after.Level != "" && (!before.Enabled || before.Level != after.Level) {
 		levels, known := opts.LevelsOf(after.Level)
@@ -44,6 +44,14 @@ func NeedsStepUp(opts Options, before, after Desired) bool {
 		}
 	}
 	return false
+}
+
+// identityOf is who a seat with d works as, empty on a lane where nobody chooses that.
+func (o Options) identityOf(d Desired) IdentityMode {
+	if o.Identity != "" && d.Identity.Valid() {
+		return d.Identity
+	}
+	return o.Identity
 }
 
 // Administers reports whether a seat holding d on a lane holds an

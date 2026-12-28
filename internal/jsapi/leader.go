@@ -90,8 +90,9 @@ var ErrRefused = errors.New("jsapi: a member knows no leader to read from")
 // ("no responders" is none), none past [jsprovision.LookupBudget].
 type Leader struct {
 	// conn is what the reads are asked on: the client's connection, the one
-	// call they make of it ([requester]), so a case inside a bubble can
-	// answer them on the bubble's clock.
+	// call they make of it ([requester]), or the client itself where it
+	// answers requests ([requesterOf]), so a case inside a bubble can answer
+	// them on the bubble's clock.
 	conn   requester
 	stream string
 	// msgGet and info are the stream's MSG.GET and STREAM.INFO subjects in
@@ -137,7 +138,7 @@ func NewLeader(js jetstream.JetStream, stream string) (*Leader, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Leader{conn: js.Conn(), stream: stream, msgGet: msgGet, info: info,
+	return &Leader{conn: requesterOf(js), stream: stream, msgGet: msgGet, info: info,
 		timeout: js.Options().DefaultTimeout, paged: new(atomic.Int64)}, nil
 }
 
@@ -632,14 +633,29 @@ func (l *Leader) Leading(ctx context.Context) (name string, replicas int, err er
 //
 // THE REPLY IS DECODED ONCE, after the asking: every request carries the same
 // question, so whichever was answered first is the answer, and a request the
-// hedge cancelled is never read at all.
+// hedge cancelled is never read at all. Decoded where it is asked, a reply of
+// megabytes a busy node takes a second over is one nobody has heard yet, and is
+// asked for again.
 func (l *Leader) get(ctx context.Context, q server.JSApiMsgGetRequest) (Message, error) {
+	return l.read(ctx, q, l.timed(jsprovision.Clustered(false).Timing(), l.handling, l.crossing), l.timeout+l.arrival())
+}
+
+// Read is one question about one message, asked at t up to t's lookup ceiling, for a
+// caller that times its reads itself ([Leader.Timed]) and judges [ErrNoMessage] itself:
+// it is the server's one word here ([Leader.Confirm]).
+func (l *Leader) Read(ctx context.Context, q server.JSApiMsgGetRequest, t jsprovision.Timing) (Message, error) {
+	return l.read(ctx, q, t, t.Lookup)
+}
+
+// read asks q at timing, held to bound where its caller set no deadline ([ask]).
+func (l *Leader) read(ctx context.Context, q server.JSApiMsgGetRequest, timing jsprovision.Timing,
+	bound time.Duration) (Message, error) {
+
 	req, err := json.Marshal(q)
 	if err != nil {
 		return Message{}, fmt.Errorf("jsapi: encode the read: %w", err)
 	}
-	reply, err := ask(ctx, l.conn, l.msgGet, req,
-		l.timed(jsprovision.Clustered(false).Timing(), l.handling, l.crossing), l.timeout+l.arrival())
+	reply, err := ask(ctx, l.conn, l.msgGet, req, timing, bound)
 	if err != nil {
 		return Message{}, fmt.Errorf("jsapi: read %s from its leader: %w", l.stream, err)
 	}

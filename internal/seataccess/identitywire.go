@@ -147,6 +147,11 @@ type IdentityAnswer struct {
 	// is nothing to set up.
 	Offered bool `json:"offered"`
 
+	// Choice is a lane where a company chooses in the agent's own setting
+	// ([IdentitySpec.Account]): neither answer needs a person, and what an account of the
+	// agent's own still waits for is the lane's status.
+	Choice bool `json:"choice,omitempty"` //wiregate:absent-is-false what a lane without the choice is
+
 	// Mode is the document's setting, Holds who signs now.
 	Mode  IdentityMode  `json:"mode"`
 	Holds IdentityHolds `json:"holds"`
@@ -196,7 +201,7 @@ type IdentityProblem struct {
 
 // IdentityOf is the seat's identity at lane for the access answer, or nil
 // where the lane says nothing of one.
-func IdentityOf(v Vendor, c *config.Company, seat SeatRef, lane Lane, want Desired,
+func IdentityOf(v Vendor, c *config.Company, seat SeatRef, lane Lane, want Desired, have Observed,
 	rec *IdentityRecord, now time.Time) *IdentityAnswer {
 
 	spec, ok := v.Catalog().Lane(lane)
@@ -204,6 +209,9 @@ func IdentityOf(v Vendor, c *config.Company, seat SeatRef, lane Lane, want Desir
 		return nil
 	}
 	is := spec.Identity
+	if is.Account {
+		return accountIdentity(is.ModeOf(want), KindNameIn(c, lane.Kind()), seat.Label(), have)
+	}
 	out := &IdentityAnswer{Offered: is.Offered(), Mode: is.ModeOf(want)}
 	var g IdentityGuide
 	if guider, ok := v.(IdentityGuider); ok && is.Offered() && c != nil {
@@ -236,6 +244,30 @@ func IdentityOf(v Vendor, c *config.Company, seat SeatRef, lane Lane, want Desir
 	}
 	if out.Blocked != "" {
 		out.SetUp = false
+	}
+	out.StatusLabel = out.Status.Label()
+	return out
+}
+
+// accountIdentity words who a seat works as where its own identity is the account the lane's
+// changes make, which have is.
+func accountIdentity(mode IdentityMode, app, agent string, have Observed) *IdentityAnswer {
+	out := &IdentityAnswer{Offered: true, Choice: true, Mode: mode, Holds: HoldsCompany, Status: IdentityCompanys}
+	if have.Exists {
+		out.Name, out.ID = have.Account, have.AccountID
+	}
+	switch {
+	case mode == IdentityCompany:
+		out.Said = app + " sees the company's account."
+		if have.Exists {
+			out.Said += " " + agent + "'s own is kept there, turned off."
+		}
+	case have.Exists && have.Enabled:
+		out.Holds, out.Status = HoldsOwn, IdentityReady
+		out.Said = app + " sees " + agent + "'s own account."
+	default:
+		out.Holds, out.Status = HoldsNone, IdentityNone
+		out.Said = agent + "'s own account isn't ready at " + app + ", so its calls are refused until it is."
 	}
 	out.StatusLabel = out.Status.Label()
 	return out
@@ -434,7 +466,7 @@ func problemOf(check *IdentityCheck, vendor string) *IdentityProblem {
 // the row's own status.
 func identityRowStatus(la LaneAnswer) LaneStatus {
 	id := la.Identity
-	if id == nil || !id.Offered || !la.Desired.Enabled {
+	if id == nil || !id.Offered || id.Choice || !la.Desired.Enabled {
 		return ""
 	}
 	switch {

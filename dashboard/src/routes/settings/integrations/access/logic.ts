@@ -14,6 +14,7 @@ import type {
   AccessAnswer,
   AccessDesired,
   AccessGrant,
+  AccessIdentityMode,
   AccessLaneStatus,
   AccessObserved,
   AccessOptions,
@@ -131,8 +132,21 @@ export function sameDesired(lane: Lane, a: AccessDesired, b: AccessDesired): boo
     sameLevel(lane, a.level, b.level) &&
     samePermissions(lane, a.permissions, b.permissions) &&
     sameScope(a.scope, b.scope) &&
-    sameGrants(a.grants, b.grants)
+    sameGrants(a.grants, b.grants) &&
+    identityIn(lane, a) === identityIn(lane, b)
   );
+}
+
+/** Who an agent works as there: what it chose, else the lane's own word; undefined where nobody chooses. */
+export function identityIn(lane: Lane, d: AccessDesired): AccessIdentityMode | undefined {
+  return lane.identity && (d.identity ?? lane.identity);
+}
+
+/** What becomes of an agent moved to `to`, said before anything is saved. */
+export function identityEffect(lane: Lane, agent: string, to: AccessIdentityMode): string {
+  return to === "own"
+    ? `Crewlet makes ${agent} an account of its own at ${lane.name}. Its calls are refused until that is ready.`
+    : `${lane.name} sees the company's account when ${agent} works there. An account of its own is turned off and kept.`;
 }
 
 /** A stored grant as one comparable line: every field the engine stores. */
@@ -213,13 +227,28 @@ export function drafted(
   lane: Lane,
   next: Partial<AccessDesired>,
 ): AccessDraft {
+  const saved = seat.lanes[lane.key]!.desired;
   const merged = { ...wantOf(draft, seat, lane.key), ...next };
+  // THE SAVED WORD WHERE NOTHING CHANGES: one nobody chose is not written by a change of
+  // something else. Where no identity is chosen in a draft, only its own route changes one.
+  if (identityIn(lane, merged) === identityIn(lane, saved)) merged.identity = saved.identity;
+  if (!lane.identity || merged.identity === undefined) delete merged.identity;
   const lanes = { ...(draft[seat.handle] ?? {}) };
-  if (sameDesired(lane, merged, seat.lanes[lane.key]!.desired)) delete lanes[lane.key];
+  if (sameDesired(lane, merged, saved)) delete lanes[lane.key];
   else lanes[lane.key] = merged;
   const out = { ...draft, [seat.handle]: lanes };
   if (Object.keys(lanes).length === 0) delete out[seat.handle];
   return out;
+}
+
+/** Who the agent works as: with an account of its own, or as the company. */
+export function withIdentity(
+  draft: AccessDraft,
+  seat: AccessSeat,
+  lane: Lane,
+  identity: AccessIdentityMode,
+): AccessDraft {
+  return drafted(draft, seat, lane, { identity });
 }
 
 /** The switch: off, or on with the only scope there is where an empty one reaches nothing. */
@@ -285,6 +314,7 @@ export function changeSummary(lane: Lane, from: AccessDesired, to: AccessDesired
   if (!from.enabled && to.enabled) return { label: "Turned on", tone: "success" };
   if (from.enabled && !to.enabled) return { label: "Turned off", tone: "danger" };
   const parts = [
+    identityIn(lane, from) !== identityIn(lane, to) && "Account",
     !sameLevel(lane, from.level, to.level) && "Level",
     !samePermissions(lane, from.permissions, to.permissions) && "Permissions",
     !sameGrants(from.grants, to.grants) && "Grants",
