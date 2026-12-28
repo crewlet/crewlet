@@ -40,9 +40,9 @@ var _ Rows = (*Log)(nil)
 
 // Book is the book of all emails, with what they say, on any node.
 //
-// WHAT AN EMAIL SAYS NEVER LEAVES THE PROCESS THAT HAS IT, BUT SEALED. The rows may be
-// another node's, so they are asked without a text ([email.Arrival.Unread]), and this node
-// seals and stores the file itself.
+// THE BOOK SENDS WHAT AN EMAIL SAYS NOWHERE BUT SEALED. The rows may be another node's, so they
+// are asked without a word of it ([email.Arrival.Unread]), and this node seals and stores the
+// file itself.
 type Book struct {
 	rows  Rows
 	files Files
