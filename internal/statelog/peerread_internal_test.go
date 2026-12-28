@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
 )
@@ -62,7 +63,7 @@ func TestNoFlagTakesANodeThatAsksPastAPeer(t *testing.T) {
 // NO GENERATION IS OPENED WHERE ANOTHER NODE SERVES THE LOG, and only one that does is evidence: it runs, counts, holds
 // a record the log holds, stands in these rows' generation and asks nothing itself.
 //
-// Mutations: drop any of those conditions; open one all the same; let the discard flag go past a peer that may hold more.
+// Mutations: drop any of those conditions; open one all the same, or while its rows hold nothing yet; let the discard flag go past a peer that may hold more.
 func TestOnlyANodeThatServesTheLogSparesItAGeneration(t *testing.T) {
 	t.Parallel()
 	own := HeldRecord{StreamCreatedAt: atHour(0), Seq: 12, StoredAt: atHour(12)}
@@ -103,6 +104,12 @@ func TestOnlyANodeThatServesTheLogSparesItAGeneration(t *testing.T) {
 		}
 		if which, _, err := in.Case(); err != nil || which != c.want {
 			t.Errorf("%s: case %q (%v), want %s", name, which, err, c.want)
+		}
+		// ROWS THAT WERE JUST MOVED ASIDE hold nothing yet, not even which log they are of.
+		empty := in
+		empty.KeyedTo, empty.Position = time.Time{}, 0
+		if which, _, err := empty.Case(); err != nil || (which == ReanchorServed) != (c.want == ReanchorServed) {
+			t.Errorf("%s, with rows that hold nothing yet: case %q (%v), want %s where the others serve", name, which, err, ReanchorServed)
 		}
 		nodes, err := ServedBy(t.Context(), log, 1, 0, []PeerStanding{peer})
 		if err != nil || (len(nodes) == 1) != (c.want == ReanchorServed) {

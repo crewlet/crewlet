@@ -629,6 +629,60 @@ func TestAHealthyNodeThatIsStoppedIsStartedFirst(t *testing.T) {
 	}
 }
 
+// AN ANSWER GIVEN BEFORE THE FIRST RECORD IS APPLIED OPENS NOTHING EITHER: a node whose rows were just moved aside has no
+// checkpoint yet, which alone would read as a log that was deleted and made again.
+//
+// Mutation: ask who serves the log only once the rows have a checkpoint.
+func TestAnAnswerBeforeTheFirstRecordOpensNothing(t *testing.T) {
+	t.Parallel()
+	stream, tracker := worklet.Domain{}.Stream().Name, worklet.Domain{}.Name()
+	n := readsPastACopy(t)
+	n.brokerBack(t)
+	n.together(t)
+	a, _ := bootPresent(t, &n.aged, n.cfg)
+	quietRetention(t, a)
+	servesEveryLog(t, "the other node", a)
+	n.drops(t, false)
+	b, _ := bootPresent(t, &n.node, n.cfg)
+	quietRetention(t, b)
+	s, running := b.core.Load().log, b.core.Load().log.Domain(tracker)
+	waitUntil(t, 20*time.Second, "the question to name who serves the log", func() bool {
+		s.publishPositions(t.Context())
+		lost := running.runner.LostRead()
+		return lost != nil && len(lost.ServedBy) > 0
+	})
+	s.haltApplier(tracker)
+	if err := s.estate().Tx(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), "DELETE FROM statelog_cursor WHERE stream = ?", stream)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stood := generations(a)
+	before, err := running.log.Stats(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := b.ReanchorStatus(t.Context(), stream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, answered := b.Reanchor(t.Context(), ReanchorRequest{Stream: stream, By: reanchorOperator, Discard: true,
+		Confirm: statelog.ConfirmationOf(view.CreatedAt)})
+	s.publishPositions(t.Context())
+	a.core.Load().log.publishPositions(t.Context())
+	after, err := running.log.Stats(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if why := answersNothing(t, a); view.Case != statelog.ReanchorServed || answered != nil || plan.Case != statelog.ReanchorServed ||
+		after.LastSeq != before.LastSeq || len(why) > 0 || !maps.Equal(generations(a), stood) {
+		t.Fatalf("the status says case %s; the answer = case %s in generation %d (%v); the log ends at %d, before it at %d; "+
+			"the other node stands at %v, before it at %v, and refuses %v, want case %s and nothing changed there", view.Case, plan.Case,
+			plan.Generation, answered, after.LastSeq, before.LastSeq, generations(a), stood, why, statelog.ReanchorServed)
+	}
+}
+
 // A DATA NODE THAT WAS AWAY SINCE BEFORE THE RESTORE comes back once the others went on in the generation that was open. It
 // refuses its rows, and while they stand the nodes that serve the log write nothing there and say why. With its rows moved
 // aside they write again, and it asks once like any other.

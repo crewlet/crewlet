@@ -1126,10 +1126,15 @@ func (p ReanchorPlan) keeps() uint32 {
 // Case is which case these facts describe and where the new checkpoint goes,
 // or a refusal when they describe none. A pure function of one reading, so
 // the status read before confirming and the transition after agree. Rows
-// keyed to no instant (no checkpoint) are the recreated case.
+// keyed to no instant (no checkpoint) are the recreated case, but where the
+// node asks what it had read and another serves the log ([ReanchorServed]).
 func (in ReanchorInputs) Case() (ReanchorCase, uint64, error) {
 	if in.Followed != nil {
 		return ReanchorReplaced, in.Followed.Cursor, nil
+	}
+	if in.KeyedTo.IsZero() && in.lostRead() && in.OwnOpened <= in.Generation && len(in.ReanchoredPeers) == 0 && len(in.servedBy()) > 0 {
+		// ROWS THAT HOLD NOTHING YET, as right after they were moved aside: they come with the log or a snapshot.
+		return ReanchorServed, in.Position, nil
 	}
 	if IdentityOf(in.KeyedTo, in.StreamCreatedAt, !in.KeyedTo.IsZero()) != StreamSame {
 		// ONE BELOW THE FIRST SURVIVING SEQUENCE (zero on a fresh stream):
