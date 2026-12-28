@@ -151,7 +151,7 @@ func TestASearchShowsNoSkillAndNothingOutsideTheScope(t *testing.T) {
 	}
 	h := got.Hits[0]
 	if h.Backend != "shelf" || h.Container != "eng" || h.Title != "Deploy 3" || !slices.Equal(h.Ancestors, []string{"Runbooks"}) ||
-		h.Snippet == "" || h.Provenance.Trust != provenance.TrustFor("", nil) {
+		h.Snippet == "" || h.Provenance.Trust != provenance.TrustExternal {
 		t.Errorf("a page is shown as %+v", h)
 	}
 }
