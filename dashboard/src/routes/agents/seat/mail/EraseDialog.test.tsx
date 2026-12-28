@@ -204,6 +204,14 @@ test("what goes is said for one email as for many", () => {
   expect(goesWords({ id: id(1) }, one, maya)).toMatch(
     /^1 email goes for good, with its text and files: of Maya, on .*\. Nothing brings it back\.$/,
   );
+  // SOMEBODY MAY STILL WAIT, and nothing tells them that no answer comes. Mutation: leave it out.
+  const waits = "and gets none, and no word that there is none. Nothing brings";
+  expect(goesWords({ id: id(1) }, { ...one, unanswered: 1 }, maya)).toContain(
+    `. Somebody still waits for an answer to it, ${waits} it back.`,
+  );
+  expect(goesWords({ thread: id(1) }, { ...CHECK, unanswered: 2 }, maya)).toContain(
+    `. Somebody still waits for an answer to 2 of them, ${waits} them back.`,
+  );
   const long = { ...CHECK, oldest: "2026-11-02T10:00:00Z" };
   expect(goesWords({ address: "a@b.example" }, long, maya)).toContain(
     `3 emails to and from a@b.example go for good, with their text and files: ` +

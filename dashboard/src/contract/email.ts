@@ -274,6 +274,8 @@ export interface EmailEraseCheck {
   emails: number;
   /** Whether there are others beside them, which nobody counted. */
   more: boolean;
+  /** To how many of them somebody still waits for an answer. */
+  unanswered: number;
   /** Whose they are, by their handles. */
   agents: string[];
   oldest?: string;

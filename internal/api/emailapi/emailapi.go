@@ -14,19 +14,23 @@
 //
 // # An erase says what it takes before it takes it
 //
-// Its body names one of four things: an address, everything older than a date, and while email
-// is off what waits to go out, or everything. `dry_run=true` answers how many emails that is
-// and whose, and `?confirm=` has to repeat the number, so a wrong date is seen and not learned
-// of. The count is of every email there is by now, also one that this node hasn't heard of, and
-// what comes after it stays. What an erase doesn't reach it says afterwards ([Stays]).
+// Its body names one of six things: an address, one conversation, one email, everything older
+// than a date, and while email is off what waits to go out, or everything. `dry_run=true` answers
+// how many emails that is and whose, and `?confirm=` has to repeat the number, so a wrong date is
+// seen and not learned of. The count is of every email there is by now, also one that this node
+// hasn't heard of, and what comes after it stays. What an erase doesn't reach it says afterwards
+// ([Stays]).
 //
 // EVERYTHING GOES ONLY WHILE EMAIL IS OFF, and off for sure: by the stop, the hold and the
 // settings that the company has at this moment, not by a node's copy of them. While it is on, one
 // whose writer was promised an answer would be gone without a word to them.
 //
 // FOR THAT REASON A DATE TAKES ONLY WHAT RESTS. How old an email is says nothing of who waits:
-// after a stop of a week its writer still does, and so does the answer that was on its way. Both
-// go with their address, since whoever asks to be forgotten has a right to it.
+// after a stop of a week its writer still does, and so does the answer that was on its way. An
+// address, a conversation and one email are named by somebody who means just these, so they go
+// with whoever waits in them: whoever asks to be forgotten has a right to it, and what must not
+// be kept may have come an hour ago. The check says first how many wait for an answer
+// ([EraseCheck].Unanswered).
 //
 // NO ADDRESS LEAVES THE BODY it came in: none is in a path, a log line, a refusal or an audit
 // record, which say what kind of erase it was and how many emails went.

@@ -172,7 +172,11 @@ func TestAnErasedAddressIsNowhere(t *testing.T) {
 // one email by its id: what a rule or the checks refused belongs to no conversation. What else the
 // same address wrote stays.
 //
-// Mutation: erase the emails of the conversation's address, or that one email of it alone.
+// Somebody may still wait for an answer in it, and then gets neither that nor a word that there is
+// none. So the look says of how many that is, whether or not an answer is on its way already.
+//
+// Mutation: erase the emails of the conversation's address, or that one email of it alone; or count
+// as waiting whatever is not at rest.
 func TestAnErasedConversationLeavesTheOthers(t *testing.T) {
 	t.Parallel()
 	shelf, audit := booktest.NewShelf(t), &audits{}
@@ -190,15 +194,16 @@ func TestAnErasedConversationLeavesTheOthers(t *testing.T) {
 	}
 	h := mails(t, shelf, on, audit)
 	for i, tc := range []struct {
-		body, verb string
-		takes      int
-		left       []uuid.UUID
+		body, verb   string
+		takes, waits int
+		left         []uuid.UUID
 	}{
-		{`{"thread": "` + first.Thread.String() + `"}`, emailapi.AuditEraseThread, 2, []uuid.UUID{refused.ID, second.ID}},
-		{`{"id": "` + refused.ID.String() + `"}`, emailapi.AuditEraseOne, 1, []uuid.UUID{second.ID}},
+		{`{"thread": "` + first.Thread.String() + `"}`, emailapi.AuditEraseThread, 2, 1, []uuid.UUID{refused.ID, second.ID}},
+		{`{"id": "` + refused.ID.String() + `"}`, emailapi.AuditEraseOne, 1, 0, []uuid.UUID{second.ID}},
 	} {
-		if look := erase(t, h, "?dry_run=true", tc.body); look.status != http.StatusOK || look.body["emails"] != float64(tc.takes) {
-			t.Errorf("a look at %s answers %+v, want %d emails", tc.body, look, tc.takes)
+		if look := erase(t, h, "?dry_run=true", tc.body); look.status != http.StatusOK || look.body["emails"] != float64(tc.takes) ||
+			look.body["unanswered"] != float64(tc.waits) {
+			t.Errorf("a look at %s answers %+v, want %d emails, and %d whose writer waits", tc.body, look, tc.takes, tc.waits)
 		}
 		if got := erase(t, h, "?confirm="+strconv.Itoa(tc.takes), tc.body); got.status != http.StatusOK || got.body["erased"] != float64(tc.takes) {
 			t.Errorf("the erase of %s is answered %+v", tc.body, got)

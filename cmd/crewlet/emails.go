@@ -437,11 +437,12 @@ func emailErase(environ config.Source, args []string, stdin io.Reader, stdout, s
 	var stays []string
 	for {
 		var found struct {
-			Emails int       `json:"emails"`
-			More   bool      `json:"more"`
-			Agents []string  `json:"agents"`
-			Oldest time.Time `json:"oldest"`
-			Newest time.Time `json:"newest"`
+			Emails     int       `json:"emails"`
+			More       bool      `json:"more"`
+			Unanswered int       `json:"unanswered"`
+			Agents     []string  `json:"agents"`
+			Oldest     time.Time `json:"oldest"`
+			Newest     time.Time `json:"newest"`
 		}
 		if err := client.patiently(eraseWait).postKeyed(ctx, "/email/erase?dry_run=true", "", body, &found); err != nil {
 			return before(err, erased)
@@ -456,6 +457,10 @@ func emailErase(environ config.Source, args []string, stdin io.Reader, stdout, s
 			}
 			fmt.Fprintf(stdout, "This erases %s%s, from %s to %s, of %s.\n", count, what, stampOrDash(found.Oldest),
 				stampOrDash(found.Newest), printed(strings.Join(found.Agents, ", ")))
+			if found.Unanswered > 0 {
+				fmt.Fprintf(stdout, "Somebody still waits for an answer to %d of them, and gets none, and no word that there is none.\n",
+					found.Unanswered)
+			}
 			if err := agree(stdin, stdout, "Nothing brings them back. Erase them?", *yes); err != nil {
 				return err
 			}

@@ -10283,7 +10283,7 @@ All four are `email.read`: a person's or a machine token's, an administrator's f
 | `{"waiting": true}` | what is written and waits to go out, while email is off: in the state `checking`, `rewrite` or `waiting` |
 | `{"all": true}` | everything, while email is off |
 
-- **`?dry_run=true`** erases nothing and answers `{emails, more, agents, oldest, newest}`: how many would go, counted up to 10,000 with `more` behind that, whose they are, and from when to when. It takes no recent proof.
+- **`?dry_run=true`** erases nothing and answers `{emails, more, unanswered, agents, oldest, newest}`: how many would go, counted up to 10,000 with `more` behind that, to how many of them somebody still waits for an answer, whose they are, and from when to when. It takes no recent proof.
 - **`?confirm=`** repeats `emails`. Without it, and where the number is another one by now, the answer is `422 invalid` with the number, and nothing was erased.
 - It takes what it counted, and leaves what comes in after that.
 - It answers `{erased, more, stays}`: how many went, and in `stays` what an erase doesn't reach, a sentence each. `more` says that half a minute was over before all of them went: ask for a dry run and the erase again. Without `more` none of them is left, even where `erased` is less than you confirmed, as after another erase that was quicker.

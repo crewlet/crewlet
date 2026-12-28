@@ -184,6 +184,7 @@ export const whole = (
 export const CHECK: EmailEraseCheck = {
   emails: 3,
   more: false,
+  unanswered: 0,
   agents: ["maya"],
   oldest: "2026-12-28T10:00:00Z",
   newest: "2026-12-28T11:20:00Z",

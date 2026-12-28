@@ -53,6 +53,9 @@ type EraseCheck struct {
 	// they are counted up to 10,000.
 	Emails int  `json:"emails"`
 	More   bool `json:"more"`
+	// Unanswered is to how many of them somebody still waits for an answer. Their writers get none
+	// then, and no word that there is none.
+	Unanswered int `json:"unanswered"`
 	// Agents are whose they are, by their handles. Always a list.
 	Agents []string `json:"agents"`
 	// Oldest and Newest are when the first and the last of them came or was written.
@@ -279,6 +282,9 @@ func (s *Service) count(ctx context.Context, f email.Filter) (EraseCheck, error)
 		for _, m := range shown {
 			if !slices.Contains(found.Agents, m.Agent) {
 				found.Agents = append(found.Agents, m.Agent)
+			}
+			if !m.AnswerBy.IsZero() {
+				found.Unanswered++
 			}
 		}
 		if len(shown) > 0 {

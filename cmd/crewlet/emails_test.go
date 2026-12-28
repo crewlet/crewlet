@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -458,7 +459,7 @@ func TestEmailEraseSaysOfWhatIsGoneThatItIs(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set(httpjson.EngineHeader, httpjson.EngineHeaderValue)
 			if r.URL.Query().Get("dry_run") == "true" {
-				_ = json.NewEncoder(w).Encode(emailapi.EraseCheck{Emails: 3, More: true, Agents: []string{"maya"}})
+				_ = json.NewEncoder(w).Encode(emailapi.EraseCheck{Emails: 3, More: true, Unanswered: counted, Agents: []string{"maya"}})
 				return
 			}
 			_ = json.NewEncoder(w).Encode(emailapi.EraseAnswer{Erased: counted, Stays: emailapi.Stays})
@@ -467,6 +468,11 @@ func TestEmailEraseSaysOfWhatIsGoneThatItIs(t *testing.T) {
 		server.Close()
 		if err != nil || !strings.Contains(out, "This erases more than 3 emails to and from") || !strings.Contains(out, says) || !strings.Contains(out, "\n  - ") {
 			t.Errorf("where the node counted %d of 3 the command printed %q (%v)", counted, out, err)
+		}
+		// WHO STILL WAITS IS SAID BEFORE ANYTHING GOES, and where nobody does nothing is.
+		waits := "Somebody still waits for an answer to " + strconv.Itoa(counted) + " of them"
+		if asks, _, _ := strings.Cut(out, "[y/N]"); strings.Contains(asks, waits) != (counted > 0) {
+			t.Errorf("before an erase of 3 emails, %d of them unanswered, the command says %q", counted, asks)
 		}
 	}
 }

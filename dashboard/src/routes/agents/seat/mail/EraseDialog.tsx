@@ -252,9 +252,15 @@ export function goesWords(
   const count = `${found.more ? "More than " : ""}${plural(found.emails, "email")}`;
   const [first, last] = [fmtDate(found.oldest), fmtDate(found.newest)];
   const span = first === last ? `on ${first}` : `from ${first} to ${last}`;
+  // NOBODY TELLS THEM: the sentence that no answer came goes with the email it would be about.
+  const waits =
+    found.unanswered === 0
+      ? ""
+      : ` Somebody still waits for an answer to ${one ? "it" : `${found.unanswered} of them`}, ` +
+        "and gets none, and no word that there is none.";
   return (
     `${count}${those} ${one ? "goes" : "go"} for good, with ${one ? "its" : "their"} text and files: ` +
-    `of ${listed(found.agents.map(nameOf))}, ${span}. Nothing brings ${one ? "it" : "them"} back.`
+    `of ${listed(found.agents.map(nameOf))}, ${span}.${waits} Nothing brings ${one ? "it" : "them"} back.`
   );
 }
 
