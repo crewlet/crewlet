@@ -116,13 +116,13 @@ func TestLoweringAnAgentIsNoRaiseWhateverTheOffer(t *testing.T) {
 	unread := func(kind integration.Kind) map[seataccess.Lane]seataccess.Options {
 		return seataccess.UnreadOffers(nil, kind, false)
 	}
-	for _, to := range []string{"operate", "read"} {
-		if got := seataccess.RaisesBetween(at("administer"), at(to), unread); len(got) != 0 {
+	for _, to := range []string{config.GoogleCloudLevelOperator, config.GoogleCloudLevelViewer} {
+		if got := seataccess.RaisesBetween(at(config.GoogleCloudLevelAdminister), at(to), unread); len(got) != 0 {
 			t.Errorf("Administer to %s = %+v, want no raise", to, got)
 		}
 	}
-	if got := seataccess.RaisesBetween(at("read"), at("operate"), unread); len(got) != 1 {
-		t.Errorf("Read to Operate = %+v, want one raise", got)
+	if got := seataccess.RaisesBetween(at(config.GoogleCloudLevelViewer), at(config.GoogleCloudLevelOperator), unread); len(got) != 1 {
+		t.Errorf("Viewer to Operator = %+v, want one raise", got)
 	}
 }
 

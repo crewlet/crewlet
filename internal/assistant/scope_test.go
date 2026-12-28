@@ -62,7 +62,7 @@ func TestWorkThatIsNotAskCrewletsIsHandedOver(t *testing.T) {
 func TestAPlanStepsRunIsNobodyElsesWork(t *testing.T) {
 	t.Parallel()
 	f, _, card := browserRig(t, evals.Say("Reading the page."))
-	bound, err := inBrowser(f, "bound", card, "guide-generate-a-team-api-key")
+	bound, err := inBrowser(f, "bound", card, "guide-generate-an-api-key")
 	if err != nil {
 		t.Fatal(err)
 	}

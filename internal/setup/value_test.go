@@ -77,7 +77,7 @@ func TestAFieldJudgesItsValue(t *testing.T) {
 		t.Errorf("a secret with no shape was held to an alphabet: %q", got)
 	}
 	for label, want := range map[string]string{
-		"Provisioner token": "provisioner token", "API key": "API key", "": "app secret",
+		"Provisioner token": "provisioner token", "API key": "API key", "": "api key",
 	} {
 		if got := (setup.Requirement{Field: "app_secret", Label: label}).Noun(); got != want {
 			t.Errorf("Noun of %q = %q, want %q", label, got, want)

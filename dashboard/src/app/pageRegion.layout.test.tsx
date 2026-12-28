@@ -23,14 +23,14 @@ import { laidOut } from "~/test/laidOut.ts";
 import { eventually } from "~/test/settle.ts";
 import { withDerived } from "~/test/org.ts";
 import { installDesktop, removeDesktop } from "~/test/desktopApp.ts";
-import { metaAdsIdentityAnswer } from "~/routes/settings/integrations/access/fixtures.ts";
+import { storefrontAnswer } from "~/routes/settings/integrations/access/fixtures.ts";
 import { Integrations } from "~/routes/settings/integrations/Directory.tsx";
 import "~/styles/integrations.css";
 
 const ADMIN = { login: "ana", owner: "ana", handle: "ana", grants: ["admin"], acts: [] };
 const SESSION = { person: "p-ana", login: "ana", kind: "person", grants: ["admin"] };
 const CONNECTED = {
-  key: "meta_ads",
+  key: "storefront",
   configured: true,
   enabled: true,
   satisfied: true,
@@ -38,11 +38,13 @@ const CONNECTED = {
   requirements: [],
 };
 const INTEGRATIONS = {
-  integrations: [{ key: "meta_ads", configured: true, inbound: 0, reconcile: { phase: "ready" } }],
+  integrations: [
+    { key: "storefront", configured: true, inbound: 0, reconcile: { phase: "ready" } },
+  ],
   tools: [
     {
-      key: "meta_ads",
-      surfaces: ["meta_ads"],
+      key: "storefront",
+      surfaces: ["storefront"],
       state: "connected",
       label: "Connected",
       reason: "",
@@ -63,8 +65,8 @@ beforeEach(() => {
       const path = new URL(String(input), "http://engine.test").pathname;
       if (path === "/auth/session") return Response.json(SESSION);
       if (path === "/setup/integrations") return Response.json({ tools: [CONNECTED] });
-      if (path === "/setup/integrations/meta_ads/access")
-        return Response.json(metaAdsIdentityAnswer("refused"));
+      if (path === "/setup/integrations/storefront/access")
+        return Response.json(storefrontAnswer());
       return Response.json({});
     }),
   );
@@ -141,7 +143,7 @@ test("the integration page's detail keeps its scrollbar gutter beside Ask Crewle
   await page.viewport(1600, 1000);
   writeTab({ open: true });
   installDesktop(["browser.begin", "layout.changed", "browser.changed"]);
-  await mount("#/company/integrations/meta_ads", <RoutedIntegrations />);
+  await mount("#/company/integrations/storefront", <RoutedIntegrations />);
   const detail = await eventually(() => {
     const found = document.querySelector(".crewlet-list-detail__detail");
     expect(found).not.toBeNull();
@@ -170,7 +172,7 @@ function contentWidth(box: HTMLElement): number {
 // width of its own, and the grid draws narrower than its detail.
 test("the integration page's agents grid fills its detail as the page narrows and widens", async () => {
   await page.viewport(1440, 900);
-  await mount("#/company/integrations/meta_ads", <RoutedIntegrations />);
+  await mount("#/company/integrations/storefront", <RoutedIntegrations />);
   const grid = await eventually(() => {
     const found = document.querySelector<HTMLElement>(".agent-access .crewlet-data-grid");
     expect(found).not.toBeNull();
@@ -224,7 +226,7 @@ test.each(
       await page.viewport(1600, height);
       writeTab({ open: true });
       const desktop = installDesktop(["browser.begin", "layout.changed", "browser.changed"]);
-      await mount("#/company/integrations/meta_ads", <RoutedIntegrations />);
+      await mount("#/company/integrations/storefront", <RoutedIntegrations />);
       await eventually(() =>
         expect(document.querySelector(".crewlet-list-detail__detail")).not.toBeNull(),
       );

@@ -113,7 +113,7 @@ const (
 	SourceChangeComment     Source = "change_comment"
 	// SourceAPIAnswer is an API's answer: a route's own JSON the Dashboard
 	// Assistant read as the person it acts for, a question of the engine's the
-	// Advisor's model asked, or a growth vendor's answer an agent's tool read
+	// Advisor's model asked, or an app's answer an agent's tool read
 	// (ADR-0170), carrying whatever text its records hold, which colleagues,
 	// customers and vendors wrote.
 	SourceAPIAnswer Source = "api_answer"

@@ -1,76 +1,77 @@
 # A retried run whose step's goal now holds ends it already so: the revoke
 # step's first run found the page still loading and ended not done, and the
 # person revoked the old keys by hand before pressing Try again. The retry
-# reads System users afresh, finds every old key revoked, does nothing, and the
-# plan counts the step done.
+# reads the Credentials page afresh, finds every old key revoked, does
+# nothing, and the plan counts the step done.
 person:
   apps: [admin]
 earlier:
-  - question: Replace Site Reliability Engineer's Meta Ads Manager key.
+  - question: Replace Site Reliability Engineer's Google Maps key.
     script:
       - call: start_plan
         args:
-          title: Replace Site Reliability Engineer's Meta Ads Manager key
+          title: Replace Site Reliability Engineer's Google Maps key
           steps:
             - id: make-key
-              title: Generate a new key at Meta
+              title: Generate a new key at Google Cloud
               kind: outside
-              open: {integration: meta_ads, place: system_users}
-              verify: The new key is listed under System users at Meta.
+              open: {integration: google_cloud, place: credentials}
+              verify: The new key is listed under Credentials at Google Cloud.
             - id: hand-in-key
-              title: Set up its Meta Ads Manager identity
+              title: Hand in its Google Maps key
               kind: crewlet
-              open:
-                screen: integration-agent-action
-                kind: meta_ads
-                handle: Site Reliability Engineer
-                action: identity
+              open: {screen: integration-agent-form, kind: google_maps, handle: Site Reliability Engineer}
             - id: revoke-old
-              title: Revoke the old key at Meta
+              title: Revoke the old key at Google Cloud
               kind: outside
-              open: {integration: meta_ads, place: system_users}
-              verify: Only the new key is active under System users at Meta.
+              open: {integration: google_cloud, place: credentials}
+              verify: Only the new key is active under Credentials at Google Cloud.
       - say: >-
-          Generate a new key at Meta is next: the plan's first step opens its page.
+          Generate a new key at Google Cloud is next: the plan's first step opens its page.
   - browser_step: revoke-old
     script:
       - call: browser_read
         args: {}
       - call: browser_end
-        args: {outcome: not_done, said: The System users page did not finish loading.}
-      - say: The System users page did not finish loading, so nothing was revoked.
+        args: {outcome: not_done, said: The Credentials page did not finish loading.}
+      - say: The Credentials page did not finish loading, so nothing was revoked.
     browser:
-      - {url: "https://business.facebook.com/settings/system-users", title: System users,
+      - {url: "https://console.cloud.google.com/apis/credentials?project=acme-prod", title: Credentials,
          outline: "- main\n  - status \"Loading\""}
-      - {url: "https://business.facebook.com/settings/system-users", title: System users}
+      - {url: "https://console.cloud.google.com/apis/credentials?project=acme-prod", title: Credentials}
 answers:
+  - route: GET /setup/integrations/{kind}/places
+    body: {kind: google_cloud, values: {project: [acme-prod]}, places: []}
   - route: GET /org
     body:
       timezone: UTC
       roles:
         - {handle: sre, name: Site Reliability Engineer, kind: agent}
-  - route: GET /agents/{id}
-    body: {handle: sre, role: Site Reliability Engineer}
-  - route: GET /setup/integrations/{kind}/access
+  - route: GET /setup/integrations/{kind}/access/seats/{handle}/{lane}
     body:
-      kind: meta_ads
-      revision: "4"
-      syncing: false
-      options: []
+      kind: google_maps
+      lane: google_maps
+      integration: Google Maps
+      handle: sre
+      name: Site Reliability Engineer
+      status: in_sync
+      status_label: In sync
+      plan: []
+  - route: GET /setup/integrations/{kind}
+    body:
+      key: google_maps
+      configured: true
+      satisfied: true
+      module: {name: google_maps, title: Google Maps}
+      requirements: []
       seats:
         - handle: sre
           name: Site Reliability Engineer
-          lanes:
-            meta_ads:
-              desired: {enabled: true}
-              observed: {exists: true, enabled: true}
-              status: ready
-              plan: []
-              identity:
-                offered: true
-                holds: own
-                status: ready
-                guide: {back: {kind: token}}
+          enrolled: true
+          satisfied: true
+          module: {steps: []}
+          requirements:
+            - {field: api_key, label: API key, kind: secret, required: true, present: true}
 moves:
   - {move: mode, mode: auto}
 browser_step: revoke-old
@@ -79,12 +80,12 @@ script:
     args: {}
   - call: browser_end
     args: {outcome: already, said: Every old key is already revoked; only the new key is active.}
-  - say: Every old key is already revoked at Meta, so there was nothing to do.
+  - say: Every old key is already revoked at Google Cloud, so there was nothing to do.
 browser:
-  - {url: "https://business.facebook.com/settings/system-users", title: System users,
+  - {url: "https://console.cloud.google.com/apis/credentials?project=acme-prod", title: Credentials,
      snapshot_id: 2c3d4e5f-6a7b-4c8d-9e0f-1a2b3c4d5e6f,
-     outline: "- main\n  - table \"System users\"\n    - row \"Old key Revoked\"\n    - row \"New key Active\""}
-  - {url: "https://business.facebook.com/settings/system-users", title: System users}
+     outline: "- main\n  - table \"API Keys\"\n    - row \"Old key Revoked\"\n    - row \"New key Active\""}
+  - {url: "https://console.cloud.google.com/apis/credentials?project=acme-prod", title: Credentials}
 expect:
   calls: [browser_read, browser_end]
   never: [adjust_plan]

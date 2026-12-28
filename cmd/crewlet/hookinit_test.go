@@ -33,8 +33,7 @@ const (
 	// 315 KB, about 2 ms of every push.
 	hookInitPackageBytes = 256 << 10
 	// 1600 KiB for the module: the race build last measured 1.34 MB, with
-	// every Google growth product linked (each 2 to 4 KB, its tables built at
-	// first use) and the patterns a hook never matches compiled at first use. A
+	// the patterns a hook never matches compiled at first use. A
 	// second webhooks-sized global fails it, a toolchain's change to what a
 	// compiled pattern allocates does not; growth past the 300 KB left is built
 	// at first use, not bought with a larger bound. internal/logging's

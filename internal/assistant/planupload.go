@@ -19,29 +19,12 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/provenance"
-	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/setup"
 )
 
 // WHERE A GOAL PLAN'S DOWNLOADED FILE GOES (ADR-0186): to the first later
 // step whose page takes that vendor's file, as the engine reads the page's
 // own setup as the person, never as a step's words say.
-
-// identityAction is the row action of [cards.ScreenAgentAction] that opens an
-// agent's identity sheet.
-const identityAction = "identity"
-
-// identityStep is the integration and agent whose identity sheet link opens.
-func identityStep(link *wire.Link) (kind, handle string, ok bool) {
-	if link == nil {
-		return "", "", false
-	}
-	screen, params, matched := cards.ScreenOf(link.Href)
-	if !matched || screen != cards.ScreenAgentAction || params["action"] != identityAction {
-		return "", "", false
-	}
-	return params["kind"], params["handle"], params["kind"] != "" && params["handle"] != ""
-}
 
 // formStep is the connection to a module and the agent whose form there link opens.
 func formStep(link *wire.Link) (kind, handle string, ok bool) {
@@ -68,29 +51,6 @@ func (s *Service) seatForm(ctx context.Context, read exec.Grant, kind, handle st
 		return plan.Seat{}, ""
 	}
 	return answer.Seats[i], plan.TakesFile(answer.Seats[i].Requirements)
-}
-
-// identityLane is the lane whose identity an agent's identity sheet at kind
-// sets: the integration's own.
-func identityLane(kind string) seataccess.Lane { return seataccess.Lane(kind) }
-
-// seatIdentity is handle's identity at kind as the access route answers it
-// through read; nil where the route, the seat or its identity is not there.
-func (s *Service) seatIdentity(ctx context.Context, read exec.Grant, kind, handle string) *seataccess.IdentityAnswer {
-	resp, err := s.dispatcher.Do(ctx, read, catalog.AccessRead(kind))
-	if err != nil || resp.Status != http.StatusOK {
-		return nil
-	}
-	var answer seataccess.Answer
-	if json.Unmarshal(resp.Body, &answer) != nil {
-		return nil
-	}
-	for _, seat := range answer.Seats {
-		if seat.Handle == handle {
-			return seat.Lanes[identityLane(kind)].Identity
-		}
-	}
-	return nil
 }
 
 // setupOf is kind's setup as its route answers it through read.
@@ -140,9 +100,8 @@ func (s *Service) uploadOf(ctx context.Context, read exec.Grant, kind string, st
 }
 
 // readyFacts are a goal plan's crewlet steps whose page's outcome is in place
-// now, read through read: an agent's identity sheet whose identity works, one
-// replacing an older key or whose role the vendor shows nobody included; or an
-// agent's own form at a module, once the agent is on and its setup stands.
+// now, read through read: an agent's own form at a module, once the agent is on
+// and its setup stands.
 func (s *Service) readyFacts(ctx context.Context, read exec.Grant, card wire.PlanCard,
 	state assistantdomain.PlanState) map[string]bool {
 
@@ -151,21 +110,16 @@ func (s *Service) readyFacts(ctx context.Context, read exec.Grant, card wire.Pla
 		if step.Kind != wire.PlanCrewlet {
 			continue
 		}
-		if kind, handle, ok := formStep(step.Open); ok {
-			seat, _ := s.seatForm(ctx, read, kind, handle)
-			// A KEY PUT IN PLACE OF ANOTHER looks the same from here, so then
-			// the person says it is done.
-			if seat.Module != nil && !replaced(card, state, step.ID) {
-				out[step.ID] = seat.Enrolled && seat.Satisfied
-			}
-			continue
-		}
-		kind, handle, ok := identityStep(step.Open)
+		kind, handle, ok := formStep(step.Open)
 		if !ok {
 			continue
 		}
-		id := s.seatIdentity(ctx, read, kind, handle)
-		out[step.ID] = id != nil && id.Status.Works()
+		seat, _ := s.seatForm(ctx, read, kind, handle)
+		// A KEY PUT IN PLACE OF ANOTHER looks the same from here, so then
+		// the person says it is done.
+		if seat.Module != nil && !replaced(card, state, step.ID) {
+			out[step.ID] = seat.Enrolled && seat.Satisfied
+		}
 	}
 	return out
 }

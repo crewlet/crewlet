@@ -394,7 +394,7 @@ the latest, so a grant is honoured at most until that instant on the fleet's
 clock (never late), and leaves the credential a minute before it. So does a
 spend, public or admin
 act held for an administrator, whose ask
-[lapses after a day](../integrations/meta-ads.md): no node lets an allow through past it, and so does
+[lapses after a day](../../adr/0171-spend-public-and-admin-acts-are-held-for-an-administrator-never-a-delegate.md): no node lets an allow through past it, and so does
 an Ask Crewlet [proposal](../concepts/assistant.md#approving-a-change)'s 15 minutes: no node approves it,
 or shows it waiting, past its expiry. A check's
 [running attempt](../concepts/gitlet.md#who-runs-a-check) is stamped and aged the same

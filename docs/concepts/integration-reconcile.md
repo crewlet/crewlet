@@ -152,8 +152,6 @@ flowchart LR
 
 **An agent's account at an app is named after the seat's handle.** None of these apps stores a Crewlet seat id or lets the engine attach a field that survives (Atlassian accepts a description on create, answers `200`, and keeps nothing). So the account's **own name is the only thing a later pass can match on**, and the handle makes it one: it is immutable ([ADR-0013](https://github.com/crewlet/crewlet/blob/main/adr/0013-a-seats-identity-is-derived.md)), and a document that changes it removes the seat and creates another. The new seat gets a new account; the old one is a departed seat's, which `-decommission` removes.
 
-Every `crewlet-<handle>` below is one rule, `internal/seatname`: lowercase letters, digits and hyphens, the handle cut to the vendor's length where it is too long (30 characters where the vendor publishes none). It holds no company name, since the vendor account it sits in is the company's already.
-
 | App | The account's name | What follows the document instead |
 |---|---|---|
 | Google Cloud | the service account's ID, `crewlet-<handle, at most 17 characters>-<4 characters>`, display name `Crewlet <company> <handle>`, beside the unique ID recorded at creation | Nothing |

@@ -48,7 +48,7 @@ func (v vendor) Catalog() seataccess.Catalog {
 	case v.Module.AsCompany():
 		identity = seataccess.CompanyOnly
 	case use != "":
-		identity = seataccess.IdentitySpec{Account: true, Company: true, Default: seataccess.IdentityOwn}
+		identity = seataccess.IdentitySpec{Company: true, Account: true, Default: seataccess.IdentityOwn}
 		if use == module.CompanyDefault {
 			identity.Default = seataccess.IdentityCompany
 		}

@@ -37,7 +37,7 @@ func TestTheModeRouteChoosesOnTheRevisionItsBodyNames(t *testing.T) {
 		Rounds: []evals.Round{
 			evals.Call("c1", catalog.StartPlanTool, map[string]any{"title": "Check the row", "steps": []any{
 				map[string]any{"id": "row", "title": "See it on the Agents tab", "kind": "crewlet",
-					"open": map[string]any{"screen": "integration-agent", "kind": "meta_ads",
+					"open": map[string]any{"screen": "integration-agent", "kind": "google_cloud",
 						"handle": "Site Reliability Engineer"}}}}),
 			evals.Say("Planned.")}})
 	s.rig.Store.Seed(s.rig.Person.ID, s.rig.Conversation, "Check the row")

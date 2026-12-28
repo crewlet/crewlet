@@ -21,7 +21,6 @@ func TestEverySurfaceDeclaresWhoOwnsItsAddress(t *testing.T) {
 		integration.KindAtlassian:   integration.IngressNone,
 		integration.KindGoogleCloud: integration.IngressNone,
 		integration.KindSSH:         integration.IngressNone,
-		integration.KindMetaAds:     integration.IngressNone,
 	}
 	for _, kind := range integration.Kinds {
 		expect, listed := want[kind]

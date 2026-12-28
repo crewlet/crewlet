@@ -152,7 +152,7 @@
   - `dashboard/src/app/assistant/chunk/planRunner.test.ts` (`a run again and a question are claimed once for the run they follow`)
   - `dashboard/src/app/assistant/chunk/planRunner.test.ts` (`a seat goal's revised steps are new steps to the runner`)
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a refuted step runs once more by itself, then the person is asked, and Try again runs it`)
-  - `internal/assistant/plan.TestAConnectionListingTheSameAccountsInAnotherOrderKeepsTheSeatsProposal`
+  - `internal/assistant/plan.TestAConnectionListingTheSameProjectsInAnotherOrderKeepsTheSeatsProposal`
   - `internal/assistant.TestAStepItsCheckReadsDoneBindsNoBrowserRun`
   - `internal/assistant.TestARunIsToldWhatCrewletsCheckReadBeforeIt`
   - `internal/assistant.TestAStepItsCheckReadsOnItsWayBindsNoBrowserRun`
