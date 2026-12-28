@@ -1034,6 +1034,57 @@ func TestAProgramReadsAnAccountAPersonMade(t *testing.T) {
 	w.did("ada", "waiting: Acme Robots no longer takes its \"Token\". Paste a new one.")
 }
 
+// pastedWithWebhooks is [pasted] with a webhook of each agent's own, which a person adds with
+// the secret that the engine made for it.
+func pastedWithWebhooks() string {
+	const token, auth = "    token: {kind: secret, label: Token}\n", "\nauth:\n"
+	return strings.NewReplacer(token, token+"  keeps:\n    hook: {secret: true, make: token}\n", auth, `
+webhook:
+  address: agent
+  steps: [Add the address with this secret.]
+  proof: {kind: token, header: X-Robots-Token, secret: "{agent.hook}"}
+  id: id
+  events: [{when: {type: run}, did: A run failed, for: {addressee: true}, by: nobody, about: on}]
+`+auth).Replace(pasted())
+}
+
+// AN ACCOUNT THAT A PERSON MAKES IS NAMED TO THE PROGRAM ONCE IT SAID WHOSE IT IS. What the
+// engine has of the agent before that can be a secret that it made itself, and a program that is
+// handed an account looks for the one with that id, and finds that there is none.
+func TestAProgramIsNamedNoAccountItDidNotSay(t *testing.T) {
+	t.Parallel()
+	const role = "Ada, integrations: {desk: {enabled: true, level: build, scope: [p1]}}"
+	w := newWorks(t)
+	w.definition = pastedWithWebhooks()
+	w.robots = []*robot{{ID: "rob-7", For: "ada", On: true, Tokens: []string{"t"}, Access: ask.Access{Level: "build", Scope: []string{"p1"}}}}
+	var named []string
+	w.program["accounts"] = func(ctx context.Context, q asktest.Question) (any, error) {
+		var asked ask.AccountsQuestion
+		if err := q.Into(&asked); err != nil {
+			return nil, err
+		}
+		for _, m := range asked.Agents {
+			if m.Account == nil {
+				named = append(named, "none")
+			} else {
+				named = append(named, m.Account.ID)
+			}
+		}
+		return w.accounts(ctx, q)
+	}
+	w.sync(role)
+	w.did("ada", "waiting: Fill in its \"Token\".")
+	if err := w.sealed.Record(t.Context(), robotToken, "pasted"); err != nil {
+		t.Fatal(err)
+	}
+	w.sync(role)
+	w.did("ada", "ok")
+	w.sync(role)
+	if want := []string{"none", "rob-7"}; !slices.Equal(named, want) {
+		t.Errorf("the program is told that the agent has %q, want %q", named, want)
+	}
+}
+
 // EVERY CHANGE CAN BE READ before it is made, whether or not the file words it.
 func TestEveryChangeOfAProgramsHasItsStep(t *testing.T) {
 	t.Parallel()
