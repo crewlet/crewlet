@@ -463,3 +463,37 @@ func TestAnActorAnswersInTheAPIsSnakeCase(t *testing.T) {
 		})
 	}
 }
+
+// WHAT IS DONE LATER FOR SOMEBODY IS DONE IN THE SAME NAME AS WHAT THEY ASKED FOR: whoever is taken from a record writes under the name,
+// the kind and the credential that the record has. An agent asks for nothing that outlasts its turn, and nobody is nobody.
+//
+// Mutation: lose the credential, take a machine for a person, or a person without a seat for a machine.
+func TestWhoARecordNamesWritesUnderThatName(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		a    Actor
+		kind Kind
+	}{
+		"a person with a seat":                 {Actor{Name: "founder", Kind: ActorHuman, OperatorID: "jane.doe"}, KindPerson},
+		"a person without one":                 {Actor{Name: "jane.doe", Kind: ActorOperator, OperatorID: "jane.doe"}, KindPerson},
+		"a person without one, over a session": {Actor{Name: "jane.doe", Kind: ActorOperator, OperatorID: "session:jane"}, KindPerson},
+		"a machine":                            {Actor{Name: "ci:release", Kind: ActorOperator, OperatorID: "ci:release"}, KindMachine},
+		"a machine, over a token": {Actor{Name: "ci:release", Kind: ActorOperator,
+			OperatorID: "0192f00d-0000-7000-8000-00000000000a"}, KindMachine},
+		"the engine": {Actor{Name: "node-7", Kind: ActorSystem, OperatorID: "node-7"}, KindEngine},
+	} {
+		p, err := PrincipalOf(tc.a, GrantAdmin)
+		if err != nil || ActorFor(p) != tc.a || p.Kind != tc.kind || !p.Can(GrantAdmin) {
+			t.Errorf("%s is %+v (%v), which writes as %+v, want %+v of a %s", name, p, err, ActorFor(p), tc.a, tc.kind)
+		}
+	}
+	for name, a := range map[string]Actor{
+		"an agent":        {Name: "backend-lead", Kind: ActorAgent},
+		"nobody":          {Kind: ActorHuman, OperatorID: "jane.doe"},
+		"an unknown kind": {Name: "jane.doe", Kind: "robot", OperatorID: "jane.doe"},
+	} {
+		if p, err := PrincipalOf(a, GrantAdmin); !errors.Is(err, ErrInvalidPrincipal) {
+			t.Errorf("%s is %+v (%v), want nobody", name, p, err)
+		}
+	}
+}
