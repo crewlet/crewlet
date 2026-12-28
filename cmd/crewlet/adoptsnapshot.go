@@ -10,8 +10,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
+	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -47,7 +49,7 @@ func adoptSnapshot(ctx context.Context, client *nodeClient, stream, confirm stri
 	}
 	if confirm == "" {
 		if err := client.get(ctx, path, &answer); err != nil {
-			return err
+			return adoptRefused(client, err)
 		}
 		own := answer.Snapshot
 		fmt.Fprintf(stdout, "This node's snapshot of %s reads %s up to %s, which neither its rows nor the log hold now.\n\n"+
@@ -58,15 +60,14 @@ func adoptSnapshot(ctx context.Context, client *nodeClient, stream, confirm stri
 				log.Stream, log.After, log.To)
 		}
 		if len(own.Decide) > 0 {
-			fmt.Fprintf(stdout, "The snapshot holds more than %s. This node answers nothing from what lost records until "+
-				"that is re-anchored.\n", words.And(own.Decide))
+			fmt.Fprintf(stdout, "This node answers nothing from %s until that is re-anchored.\n", words.And(own.Decide))
 		}
 		fmt.Fprintf(stdout, "\nRe-run with:\n  crewlet retention adopt-snapshot -stream %s -confirm %s\n", stream,
 			statelog.ConfirmationOf(answer.CreatedAt))
 		return errors.New("confirm the stream's own created_at")
 	}
 	if err := client.post(ctx, path+"&confirm="+url.QueryEscape(confirm), &answer); err != nil {
-		return err
+		return adoptRefused(client, err)
 	}
 	own := answer.Snapshot
 	fmt.Fprintf(stdout, "This node's rows are those of its snapshot of %s again, which reads %s up to %s.\n\n"+
@@ -76,4 +77,15 @@ func adoptSnapshot(ctx context.Context, client *nodeClient, stream, confirm stri
 		fmt.Fprintf(stdout, "  crewlet retention reanchor -stream %s\n", log)
 	}
 	return nil
+}
+
+// adoptRefused is a refusal in an operator's words: a node that doesn't know the route is one of an older build, or one
+// that serves no more than its probes.
+func adoptRefused(client *nodeClient, err error) error {
+	var refusal *nodeRefusal
+	if errors.As(err, &refusal) && refusal.Code == string(httpjson.CodeNoRoute) {
+		return fmt.Errorf("%s doesn't know `adopt-snapshot`, and nothing was changed: it runs an older build, or has no %s "+
+			"role. Upgrade it, or point -api at a node with that role", client.base, placement.RoleIngress)
+	}
+	return err
 }

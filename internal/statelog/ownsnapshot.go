@@ -24,7 +24,10 @@ import (
 type OwnLog struct {
 	Log         LogReader
 	Created     time.Time
-	First, Last uint64
+	First, Last uint64 // First is what a trim left alone where each node follows its own (EachOwn)
+
+	// Generation is the newest that it, or what this node had read of it, is known to stand in.
+	Generation uint32
 
 	// Asks is whether this node had read more of it than its rows and the log hold: rows past its end, or beside
 	// another history there, are then what the operator goes back for.
@@ -67,16 +70,21 @@ func ownFits(ctx context.Context, db ReadEstate, at DomainPosition, log OwnLog) 
 	}
 	held = held && now.At.Seq > 0
 	rebuilt := at.Seq > 0 && !SameRecord(at.StreamCreatedAt, log.Created)
+	newest := log.Generation
+	if held {
+		newest = max(newest, now.At.Generation)
+	}
 	switch {
-	case held && now.At.Generation > at.Generation:
-		return fmt.Sprintf("the rows stand in generation %d and the snapshot in %d, before the log was re-anchored",
-			now.At.Generation, at.Generation), nil
+	case newest > at.Generation:
+		// A REANCHOR FROM ROWS THIS OLD would void all that was written since the last one.
+		return fmt.Sprintf("the log was re-anchored to generation %d since, and the snapshot is of generation %d, so it "+
+			"holds nothing written after that", newest, at.Generation), nil
+	case log.EachOwn && Replayable(at.Seq, log.First):
+		return "", nil // what its rows lack is this node's own to derive again
 	case rebuilt && !log.Asks:
 		return "the snapshot is of the log that this one was built in place of", nil
 	case !rebuilt && !Replayable(at.Seq, log.First):
 		return fmt.Sprintf("the log begins at %d, and the snapshot ends at %d", log.First, at.Seq), nil
-	case log.EachOwn:
-		return "", nil // what its rows lack is this node's own to derive again
 	}
 	var onLog bool
 	if !rebuilt && !log.Asks && at.Seq > 0 && at.Seq >= log.First {

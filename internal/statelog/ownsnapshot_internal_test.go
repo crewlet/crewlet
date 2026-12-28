@@ -26,6 +26,8 @@ func TestAnOwnSnapshotFitsOnlyWhereNoLogLoses(t *testing.T) {
 		created time.Time
 		asks    bool
 		each    bool
+		whole   bool   // the trim took nothing
+		open    uint32 // the generation that the log is known to be in
 		refused bool
 	}{
 		"no rows, on the log":                 {at: 4, taken: 4},
@@ -41,6 +43,10 @@ func TestAnOwnSnapshotFitsOnlyWhereNoLogLoses(t *testing.T) {
 		"of a log built again":                {rows: 6, stored: 6, at: 4, taken: 4, created: live.Add(-time.Hour), refused: true},
 		"of one built again, and that asked":  {rows: 6, stored: 6, at: 4, taken: 4, created: live.Add(-time.Hour), asks: true},
 		"of a log that each node has its own": {rows: 9, stored: 9, at: 4, taken: 4, each: true},
+		"of such a log, trimmed past it":      {rows: 6, stored: 6, at: 1, taken: 1, each: true, refused: true},
+		"of such a one built again":           {rows: 6, stored: 6, at: 4, taken: 4, created: live.Add(-time.Hour), each: true, whole: true},
+		"of such a one re-anchored since":     {gen: 1, rows: 6, stored: 6, at: 4, taken: 4, each: true, refused: true},
+		"the log was re-anchored, no rows":    {at: 9, taken: 9, asks: true, open: 1, refused: true},
 	} {
 		if c.created.IsZero() {
 			c.created = live
@@ -50,8 +56,11 @@ func TestAnOwnSnapshotFitsOnlyWhereNoLogLoses(t *testing.T) {
 		}
 		m := Manifest{TakenAt: live, Domains: map[string]DomainPosition{"probe": {Stream: name, Seq: c.at,
 			StreamCreatedAt: c.created, CheckpointStoredAt: atHour(c.taken)}}}
-		err := OwnSnapshotFits(t.Context(), estate, m, map[string]OwnLog{
-			"probe": {Log: log, Created: live, First: 3, Last: 6, Asks: c.asks, EachOwn: c.each}})
+		own := OwnLog{Log: log, Created: live, First: 3, Last: 6, Generation: c.open, Asks: c.asks, EachOwn: c.each}
+		if c.whole {
+			own.First = 0
+		}
+		err := OwnSnapshotFits(t.Context(), estate, m, map[string]OwnLog{"probe": own})
 		if (err != nil) != c.refused || c.refused && !strings.Contains(err.Error(), name) {
 			t.Errorf("%s: %v, want it refused by name: %v", name, err, c.refused)
 		}

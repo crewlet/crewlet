@@ -1393,9 +1393,9 @@ crewlet retention adopt-snapshot -stream CREWLET_TRACKER_LOG -confirm 2031-04-02
 Run it on the node that asks. The first call says what the snapshot holds and what each log does then, and prints the second. **The snapshot is put back whole**, over the rows of every log:
 
 - A log that still holds everything since is read again from there, and loses nothing.
-- Where one doesn't, because a trim removed some of it, or because its rows hold a record that neither the snapshot nor the log does, the command refuses, names that log and the way on, and changes nothing. While it runs, it holds the trim of every log, and looks at each once more under that hold.
+- Where one doesn't, because a trim removed some of it, because its rows hold a record that neither the snapshot nor the log does, or because the log was re-anchored since the snapshot was taken, the command refuses, names that log and the way on, and changes nothing. While it runs, it holds the trim of every log, and looks at each once more under that hold.
 
-**This re-anchors nothing.** The node goes on refusing each log that the snapshot reads further than, also after a restart, and where others wrote to that log in the meantime. The answer lists the `reanchor` commands for those. Each says what it would give up, now over rows that hold more, before you pass `-discard`. The snapshot stays where it is.
+**This re-anchors nothing.** The node goes on refusing each log that the snapshot reads further than, and each other one it still asks about, also after a restart, and where others wrote to that log in the meantime. The answer lists the `reanchor` commands for those. Each says what it would give up, now over rows that hold more, before you pass `-discard`. The snapshot stays where it is.
 
 ### A log that was restored twice
 

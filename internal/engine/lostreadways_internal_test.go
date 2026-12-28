@@ -3,12 +3,15 @@ package engine
 import (
 	"context"
 	"fmt"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -106,6 +109,130 @@ func trimsTo(t *testing.T, fleet fleetRegister, running *runningLog, to uint64) 
 	}
 	if err = running.log.Purge(t.Context(), to); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A SNAPSHOT FROM BEFORE THE LAST REANCHOR IS NOT PUT BACK: a reanchor from rows that old would void all that was
+// written since. The node goes on in the generation it had, and keeps what the log holds of it.
+func TestASnapshotFromBeforeAReanchorIsNotPutBack(t *testing.T) {
+	t.Parallel()
+	ctx, n := t.Context(), readsPastACopy(t)
+	stream, tracker := worklet.Domain{}.Stream().Name, worklet.Domain{}.Name()
+	n.brokerBack(t)
+	// ITS LATER SESSIONS SNAPSHOT ELSEWHERE, so that the one it comes back to is from before the reanchor.
+	later := n.node
+	later.Store.SnapshotDir = filepath.Join(t.TempDir(), "elsewhere")
+	n.drops(t, false)
+	e, back := bootNode(t, &later, n.cfg)
+	waitUntil(t, 20*time.Second, "the loop to read the log to its end", e.core.Load().log.Domain(tracker).runner.Drained)
+	reanchorWhatItIsAheadOn(t, e)
+	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
+	retitle(t, e, "op-since", "t-1", "written since the reanchor")
+	e.core.Load().log.publishPositions(ctx)
+	stopNode(e, back)
+	second := filepath.Join(t.TempDir(), "second")
+	copyStoppedBroker(t, second, n.node.Stream.StoreDir)
+	e, back = bootNode(t, &later, n.cfg)
+	waitUntil(t, 20*time.Second, "the node to admit seats again", hydrated(t, e))
+	retitle(t, e, "op-lost", "t-1", "after the second copy")
+	e.core.Load().log.publishPositions(ctx)
+	stopNode(e, back)
+	restoreBroker(t, second, &n.node)
+	n.drops(t, false)
+
+	e, _ = bootNode(t, &n.node, n.cfg)
+	s := e.core.Load().log
+	if taken, have := newestSnapshot(s.snapshotDir); !have || taken.Domains[tracker].Generation != 0 {
+		t.Fatalf("the node keeps the snapshot %+v (%v), want one of generation 0", taken.Domains[tracker], have)
+	}
+	if s.Domain(tracker).runner.LostRead() == nil {
+		t.Fatal("the node asks nothing, so nothing was staged")
+	}
+	view, err := e.ReanchorStatus(ctx, stream)
+	if err != nil || view.OwnSnapshot != nil && view.OwnSnapshot.Refused == "" {
+		t.Fatalf("the status offers %+v (%v), want no snapshot, or why it can't be put back", view.OwnSnapshot, err)
+	}
+	_, err = e.AdoptOwnSnapshot(ctx, OwnSnapshotRequest{Stream: stream, By: reanchorOperator, Confirm: statelog.ConfirmationOf(view.CreatedAt)})
+	if why, told := statelog.Tell(err); !told || !strings.Contains(why, "reanchor -stream "+stream) {
+		t.Fatalf("it answers %v, want a refusal with the reanchor as the way on", err)
+	}
+	if _, err = e.Reanchor(ctx, ReanchorRequest{Stream: stream, By: reanchorOperator, Discard: true,
+		Confirm: statelog.ConfirmationOf(view.CreatedAt)}); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, 20*time.Second, "the loop to read on in that generation", s.Domain(tracker).runner.Drained)
+	if title := taskState(t, e, "t-1").title; title != "written since the reanchor" {
+		t.Fatalf("the task reads %q, want what the log holds since the reanchor", title)
+	}
+}
+
+// A LOG THAT KEEPS ONE RECORD A SUBJECT BEGINS WHERE ITS OLDEST CURRENT ONE IS, with nothing trimmed: a node's snapshot
+// from before that costs it nothing there, since each node derives those rows from its own.
+func TestReplacedUsageRecordsKeepNoSnapshotFromGoingBack(t *testing.T) {
+	t.Parallel()
+	ctx, n := t.Context(), readsPastACopy(t)
+	e, back := bootNode(t, &n.node, n.cfg)
+	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
+	s := e.core.Load().log
+	taken, _ := newestSnapshot(s.snapshotDir)
+	for turns, last := 1, uint64(0); last < taken.Domains[usageName].Seq+3; turns++ {
+		last = putDay(t, e, "node-x", turns)
+	}
+	stats, err := s.Domain(usageName).log.Stats(ctx)
+	if err != nil || stats.FirstSeq <= taken.Domains[usageName].Seq+1 {
+		t.Fatalf("the usage log begins at %d (%v) and the snapshot ends at %d, want a gap", stats.FirstSeq, err, taken.Domains[usageName].Seq)
+	}
+	s.publishPositions(ctx)
+	stopNode(e, back)
+	n.trackerBack(t)
+	n.drops(t, false)
+	e, _ = bootNode(t, &n.node, n.cfg)
+	stream := worklet.Domain{}.Stream().Name
+	waitUntil(t, 20*time.Second, "the loop to read the log to its end", e.core.Load().log.Domain(worklet.Domain{}.Name()).runner.Drained)
+	_, created, err := e.OwnSnapshotStatus(ctx, stream)
+	if err != nil {
+		t.Fatalf("over a usage log whose records were replaced since, it says %v", err)
+	}
+	if _, err = e.AdoptOwnSnapshot(ctx, OwnSnapshotRequest{Stream: stream, By: reanchorOperator, Confirm: statelog.ConfirmationOf(created)}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// EVERY LOG THAT GOES ON ASKING IS NAMED, one the snapshot holds nothing more of too, or the operator re-anchors all that
+// were named and the node still answers nothing.
+func TestTheAnswerNamesALogThatTheSnapshotDoesNotHelp(t *testing.T) {
+	t.Parallel()
+	ctx, n := t.Context(), readsPastACopy(t)
+	e, back := bootNode(t, &n.node, n.cfg)
+	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
+	for _, op := range []string{"one", "two", "three"} {
+		writesIdentity(t, e, op)
+	}
+	e.core.Load().log.publishPositions(ctx)
+	stopNode(e, back)
+	n.brokerBack(t)
+	n.drops(t, false)
+	e, _ = bootNode(t, &n.node, n.cfg)
+	s, other := e.core.Load().log, iamdomain.Domain{}
+	if s.Domain(other.Name()).runner.LostRead() == nil {
+		t.Fatal("the identity log asks nothing, so nothing was staged")
+	}
+	stream := worklet.Domain{}.Stream().Name
+	_, created, err := e.OwnSnapshotStatus(ctx, stream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := e.AdoptOwnSnapshot(ctx, OwnSnapshotRequest{Stream: stream, By: reanchorOperator, Confirm: statelog.ConfirmationOf(created)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, running := range s.running() {
+		if running.runner.LostRead() != nil && !slices.Contains(got.Decide, running.spec.Name) {
+			t.Errorf("%s still asks, and only %v were named", running.spec.Name, got.Decide)
+		}
+	}
+	if !slices.Contains(got.Decide, other.Stream().Name) {
+		t.Errorf("%v were named, want %s among them", got.Decide, other.Stream().Name)
 	}
 }
 

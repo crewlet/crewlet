@@ -10,6 +10,7 @@ import (
 
 	"github.com/nats-io/nats.go"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/words"
@@ -27,8 +28,8 @@ type OwnSnapshot struct {
 	TakenAt time.Time           `json:"taken_at"`
 	Read    statelog.HeldRecord `json:"read"`
 
-	// Decide is every log that doesn't hold the last record the snapshot read of it, each of which waits for a
-	// reanchor afterwards.
+	// Decide is every log that waits for a reanchor afterwards: one that doesn't hold the last record the snapshot read
+	// of it, or one that this node asks about.
 	Decide []string `json:"decide,omitempty"`
 
 	// Again is every log that this node had read further than the snapshot did, and reads again from there.
@@ -222,7 +223,7 @@ func (s *stateLog) weighOwnSnapshot(ctx context.Context, running *runningLog) (w
 			}
 		}
 		switch {
-		case !follows:
+		case !follows || one.runner.LostRead() != nil: // that one goes on asking
 			out.said.Decide = append(out.said.Decide, one.spec.Name)
 		case to.Seq < now.Seq:
 			out.said.Again = append(out.said.Again, ReadAgain{Stream: one.spec.Name, After: to.Seq, To: now.Seq})
@@ -255,15 +256,19 @@ func (s *stateLog) offersSnapshot(ctx context.Context, running *runningLog) (*Ow
 // snapshotReadsMore is how far taken reads running's log, where that is further than this node's rows and the log do.
 func (s *stateLog) snapshotReadsMore(ctx context.Context, running *runningLog, taken statelog.Manifest) (*statelog.HeldRecord, error) {
 	at, named := taken.Domains[running.domain.Name()]
-	if !named || running.runner.LostRead() == nil {
+	asks := running.runner.LostRead()
+	if !named || asks == nil {
 		return nil, nil
 	}
+	known := readBySnapshot(at)
+	known.Asked = statelog.SameStood(known.Stood, coord.StoodIn{StreamCreatedAt: asks.Read.StreamCreatedAt,
+		Generation: asks.Read.Generation, Seq: asks.Read.Seq, StoredAt: asks.Read.StoredAt})
 	stats, err := running.log.Stats(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("engine: read %s: %w", running.spec.Name, err)
 	}
 	lost, err := statelog.JudgeRead(ctx, s.estate().Reader(), running.log, running.spec.Name, stats.CreatedAt.UTC(),
-		stats.FirstSeq, stats.LastSeq, readBySnapshot(at))
+		stats.FirstSeq, stats.LastSeq, known)
 	if err != nil || lost == nil {
 		return nil, err
 	}
@@ -287,8 +292,23 @@ func (s *stateLog) ownLogs(ctx context.Context) (map[string]statelog.OwnLog, map
 			return nil, nil, stopped(err, "what was trimmed from %s can't be read, so whether this node's snapshot still "+
 				"follows it is unknown. This node's log says why", running.spec.Name)
 		}
-		logs[name] = statelog.OwnLog{Log: running.log, Created: created[name], First: max(stats.FirstSeq, trimmed.Below), Last: stats.LastSeq,
+		own := statelog.OwnLog{Log: running.log, Created: created[name], First: max(stats.FirstSeq, trimmed.Below), Last: stats.LastSeq,
 			Asks: running.runner.LostRead() != nil, EachOwn: !running.domain.ClaimsIdentity()}
+		if own.EachOwn && !trimmed.Unstated {
+			// A RECORD REPLACED BY A NEWER ONE OF ITS SUBJECT leaves such a log too, and costs these rows nothing.
+			own.First = trimmed.Below
+		}
+		if own.EachOwn {
+			logs[name] = own
+			continue
+		}
+		if own.Generation, err = s.openGeneration(ctx, running, created[name]); err != nil {
+			return nil, nil, fmt.Errorf("engine: read which generation %s is in: %w", running.spec.Name, err)
+		}
+		if lost := running.runner.LostRead(); lost != nil {
+			own.Generation = max(own.Generation, lost.Read.Generation)
+		}
+		logs[name] = own
 	}
 	return logs, created, nil
 }

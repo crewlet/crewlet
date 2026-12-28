@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -55,6 +56,22 @@ func TestAdoptSnapshotSaysWhatItDoesAndWhatIsStillToDo(t *testing.T) {
 		"retention reanchor -stream CREWLET_TRACKER_LOG\n")
 	if _, _, err = cli(t, "retention", "adopt-snapshot", base); err == nil {
 		t.Fatal("it takes no name for a log")
+	}
+}
+
+// A NODE OF AN OLDER BUILD ANSWERS THAT IT HAS NO SUCH ROUTE, which says nothing to whoever ran the command.
+func TestAdoptSnapshotOnANodeThatDoesNotKnowItSaysSo(t *testing.T) {
+	t.Parallel()
+	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		httpjson.Fail(w, http.StatusNotFound, httpjson.CodeNoRoute)
+	}))
+	t.Cleanup(node.Close)
+	base := bootstrapForURL(t, node.URL)
+	for _, more := range [][]string{nil, {"-confirm", "2031-04-02T03:00:00Z"}} {
+		_, _, err := cli(t, append([]string{"retention", "adopt-snapshot", base, "-stream", "CREWLET_TRACKER_LOG"}, more...)...)
+		if err == nil || !strings.Contains(err.Error(), "older build") || !strings.Contains(err.Error(), "nothing was changed") {
+			t.Errorf("with %q it answers %v", more, err)
+		}
 	}
 }
 
