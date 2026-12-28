@@ -127,11 +127,13 @@ describe("how far an email got", () => {
   test("an email that can't leave yet says until when, and one that is tried again when", () => {
     const [due, over] = ["2026-12-29T00:00:00Z", "2026-12-28T11:59:00Z"];
     const said = (row: Partial<EmailRow>) => cameTo(sent({ state: "waiting", ...row }), NOON);
-    expect(said({ tries: 0, due })).toEqual({
+    expect(said({ tries: 0, due, reason: "no_room" })).toEqual({
       word: `Not sent before ${fmtAt(due, NOON)}`,
       tone: "warning",
     });
     expect(said({ tries: 0, due: over })).toEqual({ word: "Waits to leave", tone: "neutral" });
+    // One that may leave at once is due by the engine's clock, and this reader's is behind it.
+    expect(said({ tries: 0, due }).word).toBe("Waits to leave");
     expect(said({ tries: 1, due, reason: "451 4.7.1 try later" })).toEqual({
       word: `Next try ${fmtAt(due, NOON)}`,
       tone: "warning",

@@ -109,14 +109,16 @@ const unknownState = (state: never): string => String(state);
  * or a limit is used up nobody does before its time, and why says so.
  */
 function leaving(row: EmailRow, now: number): CameTo {
-  const later = row.due && Date.parse(row.due) > now ? fmtAt(row.due, now) : "";
+  // A TIME ALONE HOLDS NOTHING BACK: the first try has that of the next one while it still runs, and
+  // an email that may leave at once is due by a clock that the reader's may be behind.
+  const heldBack = row.tries > 1 || row.reason;
+  const later = heldBack && row.due && Date.parse(row.due) > now ? fmtAt(row.due, now) : "";
   if (row.tries === 0) {
     return later
       ? { word: `Not sent before ${later}`, tone: "warning" }
       : { word: "Waits to leave", tone: "neutral" };
   }
-  // THE FIRST TRY HAS THE TIME OF THE NEXT ONE while it still runs, and no reason yet.
-  return later && (row.tries > 1 || row.reason)
+  return later
     ? { word: `Next try ${later}`, tone: "warning" }
     : { word: "On its way", tone: "neutral" };
 }
