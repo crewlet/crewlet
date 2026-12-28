@@ -157,16 +157,15 @@ roles:
 }
 
 // seatSignInDoc is a company whose agent SRE runs its executor on chain, over
-// the entries in llm, with its GitLab lane on and box.
+// the entries in llm, with its GitHub lane on and box.
 func seatSignInDoc(llm, chain, box string) string {
 	return `
 name: Acme
 integrations:
-  gitlab:
+  github:
     enabled: true
-    url: https://gitlab.acme.example
-    signing_secret: "whsec_Y3Jld2xldC10ZXN0LXNpZ25pbmcta2V5LTMyYnl0ZXM="
-    provisioning: {admin_token: "${GITLAB_ADMIN}", group: acme}
+    webhook_secret: "${GITHUB_WEBHOOK_SECRET}"
+    provisioning: {org: acme}
 providers:
   sandbox: {local: {}, default_run_in: direct}
   llm:
@@ -175,67 +174,74 @@ roles:
   - name: SRE
     handle: sre
     llm: ` + chain + `
-    integrations: {gitlab: {enabled: true, access_level: 30}}
+    integrations:
+      github:
+        enabled: true
+        repos: [acme/backend]
+        app_id: 101
+        app_slug: acme-sre
+        installation_id: 9001
+        private_key: "${GITHUB_APP_KEY_SRE}"
+        permissions: {contents: write}
     sandbox:
 ` + box
 }
 
-// opencodeOnGitLab is an OpenCode entry on GitLab's own models, which OpenCode
-// signs in to by GITLAB_TOKEN.
-const opencodeOnGitLab = `    oc:
-      harness: opencode
-      model: gitlab/duo-chat-sonnet-4-5
+// copilotEntry is a GitHub Copilot CLI entry, which signs in by GITHUB_TOKEN.
+const copilotEntry = `    cp:
+      harness: copilot
+      model: gpt-5.5
       auth: {mode: env}
-      env: {GITLAB_TOKEN: "${GITLAB_DUO_TOKEN}"}
+      env: {GITHUB_TOKEN: "${COPILOT_KEY}"}
 `
 
-// A SEAT'S OWN VENDOR CREDENTIAL NEVER SIGNS ITS EXECUTOR IN: glab's
-// GITLAB_TOKEN set to the seat's sealed token is refused, in its env or a setup
-// step's, where a member of its executor chain is OpenCode on GitLab's models,
-// which reads that name as its model key. The same line beside an entry signed
+// A SEAT'S OWN VENDOR CREDENTIAL NEVER SIGNS ITS EXECUTOR IN: gh's
+// GITHUB_TOKEN set to the seat's own token is refused, in its env or a setup
+// step's, where a member of its executor chain is Copilot, which signs in by
+// that name. The same line beside an entry signed
 // in by another name, and the seat's own model key under the same name, pass.
 // Mutation: drop validateSeatSignIns from validateSeatAccess, and every
 // refusal here is accepted.
 func TestASeatsToolCredentialNeverSignsItsExecutorIn(t *testing.T) {
 	t.Parallel()
-	const line = `GITLAB_TOKEN: "${GITLAB_TOKEN_SRE}"`
+	const line = `GITHUB_TOKEN: "${GITHUB_APP_TOKEN_SRE}"`
 	claude := `    cc:
       harness: claude-code
       model: sonnet
       auth: {mode: api-key, api_key: "${ANTHROPIC_KEY}"}
 `
-	const glServer = "Give this agent the gitlab MCP server instead"
+	const ghServer = "Give this agent the github MCP server instead"
 	for _, tc := range []struct {
 		name, llm, chain, box, path, server string
 	}{
-		{name: "in its env", llm: opencodeOnGitLab, chain: "oc", server: glServer,
-			box: "      env: {" + line + "}\n", path: "roles[0].sandbox.env.GITLAB_TOKEN"},
-		{name: "in a setup step's env", llm: opencodeOnGitLab, chain: "oc", server: glServer,
-			box:  "      setup: [{name: glab, env: {" + line + "}}]\n",
-			path: "roles[0].sandbox.setup[0].env.GITLAB_TOKEN"},
-		{name: "beside a fallback member", llm: claude + opencodeOnGitLab, chain: "[cc, oc]",
-			server: glServer, box: "      env: {" + line + "}\n",
-			path: "roles[0].sandbox.env.GITLAB_TOKEN"},
+		{name: "in its env", llm: copilotEntry, chain: "cp", server: ghServer,
+			box: "      env: {" + line + "}\n", path: "roles[0].sandbox.env.GITHUB_TOKEN"},
+		{name: "in a setup step's env", llm: copilotEntry, chain: "cp", server: ghServer,
+			box:  "      setup: [{name: gh, env: {" + line + "}}]\n",
+			path: "roles[0].sandbox.setup[0].env.GITHUB_TOKEN"},
+		{name: "beside a fallback member", llm: claude + copilotEntry, chain: "[cc, cp]",
+			server: ghServer, box: "      env: {" + line + "}\n",
+			path: "roles[0].sandbox.env.GITHUB_TOKEN"},
 	} {
 		err := rejects(t, seatSignInDoc(tc.llm, tc.chain, tc.box), tc.path)
 		if !errors.Is(err, ErrConflict) ||
-			!strings.Contains(err.Error(), "is also how providers.llm.oc, the opencode harness") ||
+			!strings.Contains(err.Error(), "is also how providers.llm.cp, the copilot harness") ||
 			!strings.Contains(err.Error(), tc.server) {
 			t.Errorf("%s: %v, want a conflict naming the entry and %q", tc.name, err, tc.server)
 		}
 	}
 
 	for _, tc := range []struct{ name, llm, box string }{
-		{name: "an entry signed in by another name", llm: `    oc:
+		{name: "an entry signed in by another name", llm: `    cp:
       harness: opencode
       model: openrouter/qwen
       auth: {mode: env}
       env: {OPENROUTER_API_KEY: "${OPENROUTER_API_KEY}"}
 `, box: "      env: {" + line + "}\n"},
-		{name: "the seat's own model key", llm: opencodeOnGitLab,
-			box: `      env: {GITLAB_TOKEN: "${SRE_GITLAB_DUO_TOKEN}"}` + "\n"},
+		{name: "the seat's own model key", llm: copilotEntry,
+			box: `      env: {GITHUB_TOKEN: "${SRE_COPILOT_KEY}"}` + "\n"},
 	} {
-		if _, err := ParseCompany([]byte(seatSignInDoc(tc.llm, "oc", tc.box))); err != nil {
+		if _, err := ParseCompany([]byte(seatSignInDoc(tc.llm, "cp", tc.box))); err != nil {
 			t.Errorf("%s was refused: %v", tc.name, err)
 		}
 	}

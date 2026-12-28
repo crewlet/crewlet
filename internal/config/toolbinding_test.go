@@ -237,7 +237,7 @@ func TestASeatsBlockForAnUnsavedEntryIsTheOneItsSaveBinds(t *testing.T) {
 				Provisioning: &config.GitHubProvisioning{Org: "acme"}},
 		},
 		Roles: []config.Role{
-			{Name: "SRE", Handle: "sre", MCPEnv: map[string]map[string]string{"gitlab": {"GITLAB_HOST": "gitlab.example.com"}},
+			{Name: "SRE", Handle: "sre", MCPEnv: map[string]map[string]string{"github": {"GITHUB_HOST": "github.example.com"}},
 				Integrations: config.RoleIntegrations{
 					GitHub: &config.RoleGitHub{Enabled: &on}}},
 			{Name: "Designer", Handle: "designer", Integrations: config.RoleIntegrations{
@@ -248,7 +248,7 @@ func TestASeatsBlockForAnUnsavedEntryIsTheOneItsSaveBinds(t *testing.T) {
 		entry      config.MCPServer
 		key, bound string
 	}{
-		{stdio("gitlab", "glab", "mcp", "serve"), "GITLAB_TOKEN", "${" + envref.SealedName("gitlab", "TOKEN", "sre") + "}"},
+		{stdio("github", "github-mcp-server", "stdio"), "GITHUB_PERSONAL_ACCESS_TOKEN", "${" + envref.SealedName("github", "APP_TOKEN", "sre") + "}"},
 		{declared, "GH_TOKEN", "${" + envref.SealedName("github", "APP_TOKEN", "sre") + "}"},
 	} {
 		got := cfg.SeatToolEnv(&tc.entry, "sre")
@@ -268,7 +268,7 @@ func TestASeatsBlockForAnUnsavedEntryIsTheOneItsSaveBinds(t *testing.T) {
 			t.Errorf("%s: a seat that is off was bound: %v", tc.entry.Name, got)
 		}
 	}
-	if got := cfg.SeatToolEnv(new(stdio("gitlab", "glab", "mcp", "serve")), "sre"); got["GITLAB_HOST"] != "gitlab.example.com" {
+	if got := cfg.SeatToolEnv(new(stdio("github", "github-mcp-server", "stdio")), "sre"); got["GITHUB_HOST"] != "github.example.com" {
 		t.Errorf("the seat's own value was dropped: %v", got)
 	}
 	if len(cfg.MCPServers) != 0 {
