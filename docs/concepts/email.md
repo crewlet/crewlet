@@ -179,7 +179,7 @@ With an address and a subject, `send_email` also writes to a colleague, or to so
 
 An order is often said in several messages, and all of these count:
 
-- what whoever asked had said before in that thread or email conversation;
+- what whoever asked had said before in that thread, or in the last ten emails of the conversation;
 - their answers to the agent's questions while it works, and what they or the agent's lead write to it meanwhile.
 
 What the agent itself had said there stands beside the order as its own words. So the check knows what a "Yes, send it" is about, though nothing the agent says bears out a number. The same holds for a turn that the agent [planned for itself](scheduling.md#a-seats-follow-ups): its order is the one of the turn that planned it, and what the agent noted for itself is its own.
