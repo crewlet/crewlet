@@ -868,9 +868,10 @@ func TestADoorOpensOnceEveryTestSaysYesAndShutsAtOneThatShuts(t *testing.T) {
 }
 
 // THE DOOR ASKS EVERY TEST THAT A MAIL SERVER HAS: one that says no, or can't tell, keeps it shut for as
-// long as it does, though each of the others says yes, and with its yes the door opens.
+// long as it does, though each of the others says yes, and with its yes the door opens. One that is about
+// the way out alone holds back what agents send instead, and the door is open meanwhile.
 //
-// Mutation: open the door without one of them.
+// Mutation: open the door without one of them, shut it for one about the way out, or send past that one.
 func TestTheDoorAsksEveryTest(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -891,13 +892,17 @@ func TestTheDoorAsksEveryTest(t *testing.T) {
 				told[test.name].says(answer)
 				e.adoptEmailStop(t.Context(), nil)
 				time.Sleep(3 * emailEvery)
-				if synctest.Wait(); e.emailDoorOpen() {
-					t.Errorf("%s says %q, and the door is open", test.name, answer)
+				if synctest.Wait(); e.emailDoorOpen() != test.out {
+					t.Errorf("%s says %q, and that the door is open is %t", test.name, answer, !test.out)
+				}
+				if held := e.emailSendingHeld(); test.out && (held == nil || held.Name != test.name) {
+					t.Errorf("%s says %q, and what holds back sending is %+v", test.name, answer, held)
 				}
 				told[test.name].says(coord.MailYes)
 				time.Sleep(3 * emailEvery)
-				if synctest.Wait(); !e.emailDoorOpen() {
-					t.Errorf("%s said %q and says yes now, as the others do, and the door is shut: %+v", test.name, answer, e.mailStatus())
+				if synctest.Wait(); !e.emailDoorOpen() || e.emailSendingHeld() != nil {
+					t.Errorf("%s said %q and says yes now, as the others do: %+v, and %+v holds back sending", test.name, answer,
+						e.mailStatus(), e.emailSendingHeld())
 				}
 			}
 		}
