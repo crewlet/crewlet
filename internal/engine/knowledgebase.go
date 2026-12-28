@@ -7,7 +7,6 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/skills"
 	"github.com/crewlet/crewlet/internal/agent/skillsync"
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/confluence"
 	"github.com/crewlet/crewlet/internal/knowledge/publish"
 	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/module/connection"
@@ -36,16 +35,10 @@ func (e *Engine) KnowledgeBase() publish.Base {
 	case config.KnowledgeDoclet:
 		out.Closed = "This company's pages are in Doclet, where your own assistant publishes a folder: connect it to /operator/mcp, " +
 			"and have it write each file with write_page."
-	case config.KnowledgeConfluence:
-		e.notify.mu.Lock()
-		parts := e.notify.confluence
-		e.notify.mu.Unlock()
-		if parts.pages == nil {
-			out.Closed = "Confluence isn't ready on this node: finish connecting it, with the token of the company's own account."
+	default:
+		if e.builtInWiki(backend, &out) {
 			break
 		}
-		out.Skills, out.Wiki = parts.skillsSpace, confluence.Publisher{Client: parts.pages}
-	default:
 		wiki := e.moduleWiki()
 		if wiki == nil || wiki.Backend() != out.Backend {
 			out.Closed = "The connection " + out.Backend + " isn't ready on this node: finish connecting it."
