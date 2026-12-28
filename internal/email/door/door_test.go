@@ -1261,19 +1261,20 @@ func TestAMessageThatIsNotWholeIsNobodys(t *testing.T) {
 }
 
 // WHAT IS CUT SHORT AT A PRIVATE ADDRESS IS IN THE LOG, by the name of the system or the site and
-// once a minute. SMTP refuses some texts by itself, which nobody there reads, and the book hears
-// of none. The address is not in the line, and what a stranger breaks off leaves none.
+// once a minute for each, also where one agent has them all. SMTP refuses some texts by itself,
+// which nobody there reads, and the book hears of none. The address is not in the line, and what a
+// stranger breaks off leaves none.
 //
-// Mutation: say nothing, say it of everybody's, or name the address.
+// Mutation: say nothing, say it of everybody's, name the address, or count by the agent.
 func TestWhatIsCutShortAtAPrivateAddressIsLogged(t *testing.T) {
 	var lines strings.Builder
 	logging.Configure(slog.LevelDebug, logging.FormatJSON, &lines)
 	t.Cleanup(func() { logging.Configure(slog.LevelInfo, logging.FormatConsole, os.Stderr) })
+	w := newWorld(t)
+	d := w.door()
 	for to, names := range map[string]string{bills: `"system":"Bills","site":"","agent":"maya"`,
 		signup: `"system":"","site":"` + listed + `","agent":"maya"`, "maya": ""} {
 		lines.Reset()
-		w := newWorld(t)
-		d := w.door()
 		for range 2 {
 			v := letterTo(to)
 			v.text = io.MultiReader(strings.NewReader("half a"), readerFunc(func([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }))

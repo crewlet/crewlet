@@ -172,7 +172,7 @@ func (t *Talk) cutShort(ctx context.Context) {
 		return
 	}
 	to := t.to[0].target
-	if t.door.lines.Take("cut short, "+to.Agent, to.System+to.Site, 1) == nil {
+	if t.door.lines.Take("cut short "+to.Agent+" "+to.System+" "+to.Site, "", 1) == nil {
 		log.WarnContext(ctx, "email_cut_short", "system", to.System, "site", to.Site, "agent", to.Agent,
 			"detail", "it is not in the book. Where the connection broke it is brought again. One that is too large, that begins "+
 				"with a space or a tab, or that has a bare CR, a bare LF or a NUL in it was refused for good")
