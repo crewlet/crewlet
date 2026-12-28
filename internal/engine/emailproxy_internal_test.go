@@ -209,7 +209,16 @@ func TestNobodyWaitsForALineForLong(t *testing.T) {
 		t.Parallel()
 		r := newProxyRig(t, balancer, "10.0.0.5")
 		r.l.lines.Store(mostProxyLines)
+		// ONE WHOSE LINE IS THERE ALREADY is turned away too, so nobody has looked for it.
 		conn, theirs := opened(r)
+		if _, err := io.WriteString(theirs, "PROXY TCP4 93.184.216.34 198.51.100.7 40000 25\r\n"); err != nil {
+			t.Fatal(err)
+		}
+		if _, stays := r.e.clientOfEmail(t.Context(), r.l, conn, r.l.door.Talk()); stays {
+			t.Error("the line of one more is read")
+		}
+		r.counted = nil
+		conn, theirs = opened(r)
 		if _, stays := r.e.clientOfEmail(t.Context(), r.l, conn, r.l.door.Talk()); stays || !slices.Equal(r.counted, []door.Outcome{door.NoProxyLine}) {
 			t.Errorf("one more is waited for: %v, counted as %v", stays, r.counted)
 		}
