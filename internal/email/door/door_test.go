@@ -973,17 +973,17 @@ func TestNoticesAreToldApart(t *testing.T) {
 		}
 		return w.has()[i].State, w.has()[i].Reason
 	}
-	comes := func(id string, notice *mailread.Notice, want Outcome) {
+	sends := func(id string, notice *mailread.Notice, want Outcome) {
 		t.Helper()
 		w.message.Header.MessageID, w.message.Notice = id+"@customer.example", notice
 		w.hears(brings(d, letterTo("r1")), want)
 	}
-	comes("delayed", nil, Automatic)
+	sends("delayed", nil, Automatic)
 	if state, _ := stands(); state != email.StateDelivered {
 		t.Errorf("an email that is still tried is %s", state)
 	}
-	comes("failed", &mailread.Notice{Why: mailtext.InboxFull}, Returned)
-	comes("failed", &mailread.Notice{Why: mailtext.InboxFull}, Returned)
+	sends("failed", &mailread.Notice{Why: mailtext.InboxFull}, Returned)
+	sends("failed", &mailread.Notice{Why: mailtext.InboxFull}, Returned)
 	if state, reason := stands(); state != email.StateUndelivered || reason != book.ReasonFull {
 		t.Errorf("an email that came back since the inbox is full is %s for %q", state, reason)
 	}

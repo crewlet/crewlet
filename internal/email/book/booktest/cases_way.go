@@ -814,7 +814,7 @@ func aNoticeEndsOnlyWhatMayHaveArrived(w *world) {
 		if s := w.take(w.notice(id, says)); s.State != email.StateClosed {
 			w.Errorf("a notice about an email that is %s is %s", state, words(s))
 		}
-		if m := w.message(id); m.State != state || m.Reason != before.Reason || !m.Due.Equal(before.Due) { //fixedwait:stated the clock of the book, which the suite sets
+		if m := w.message(id); m.State != state || m.Reason != before.Reason || !m.Due.Equal(before.Due) {
 			w.Errorf("one that was %s is %s for %q", state, m.State, m.Reason)
 		}
 	}

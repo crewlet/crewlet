@@ -78,7 +78,6 @@ type entering struct {
 	refuse bool // it wanted no encryption with this relay
 }
 
-//fixedwait:bubble
 func enter(t *testing.T, account Account) *entering {
 	near, conn := net.Pipe()
 	ctx, stop := context.WithCancel(t.Context())

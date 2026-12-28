@@ -87,7 +87,6 @@ func (l listening) Read(p []byte) (int, error) {
 	return n, err
 }
 
-//fixedwait:bubble
 func (r *relay) dial(_ context.Context, address string) (net.Conn, error) {
 	r.mu.Lock()
 	r.dialled = append(r.dialled, address)
