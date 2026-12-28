@@ -442,6 +442,14 @@ func TestNoKeyIsReadByItselfUnderANewLeader(t *testing.T) {
 		t.Error("every key was read by itself, whose answers prove nothing under a leader this new")
 	}
 
+	// A BUCKET OF ONE COPY has nobody to hear from and no leader before this one, however
+	// new it is: believed at once.
+	one := openFleetOf(t, client, "onecopy", func(cfg *FleetConfig) { cfg.Replicas, cfg.Clustered = 1, true })
+	putBudget(t.Context(), t, one.budgets, "a", 1)
+	if names, index, err := keysUnder(t.Context(), one.js, one.budgets, jetstream.AllKeys); err != nil || len(names) != 1 || !index.Settled {
+		t.Errorf("a new bucket of one copy = %q, settled %t, %v, want its key and nobody else to answer", names, index.Settled, err)
+	}
+
 	// WHAT A PASS MISSED was written over since, so an answer that is no newer than the
 	// index's end is the older leader's, and one that holds nothing may be.
 	_, index, err := keysUnder(t.Context(), f.js, f.budgets, jetstream.AllKeys)
