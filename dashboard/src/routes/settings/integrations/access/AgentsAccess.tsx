@@ -169,8 +169,6 @@ export interface AgentsAccessProps {
   stepFor?: ((handle: string) => ReactNode) | undefined;
   /** An agent's own setup at the integration, where it has a form of its own (an installed module's). */
   setupFor?: ((handle: string) => AgentSetup | null) | undefined;
-  /** Why the vendor's list of scope entries could not be read (names may be missing), and the fix; said once. */
-  scopeNote?: string | undefined;
   /** The agent the address names (`seat=`), and the sheet of its row it asks for (`do=`). */
   arrive?: AgentArrival | undefined;
   /**
@@ -275,7 +273,6 @@ export const AgentsAccess = memo(function AgentsAccess({
   only,
   stepFor,
   setupFor,
-  scopeNote,
   arrive,
   settle,
 }: AgentsAccessProps) {
@@ -978,10 +975,6 @@ export const AgentsAccess = memo(function AgentsAccess({
         </Callout>
       )}
 
-      {scoped && scopeNote && (
-        <p className="t-caption agent-access-quiet">{asSentence(scopeNote)}</p>
-      )}
-
       {/* ONE KEY PER INTEGRATION: an agent's Access tab draws a grid for each
           integration it reaches, and one shared `access` key re-sorted them all. */}
       <DataGrid<AccessRow>
@@ -1166,7 +1159,6 @@ export const AgentsAccess = memo(function AgentsAccess({
           lane={scoping.lane}
           want={desiredOf(scoping.seat, scoping.lane.key)}
           refused={refusalAt(scoping.seat, scoping.lane, "scope")?.words}
-          note={scopeNote && asSentence(scopeNote)}
           onChange={(scope) =>
             change(scoping.seat, scoping.lane, (d) =>
               withScope(d, scoping.seat, scoping.lane, scope),

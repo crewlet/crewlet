@@ -87,15 +87,15 @@ const step = (over: Partial<AssistantPlanStep>): AssistantPlanStep => ({
 const identity = {
   seat: "growth",
   agent: "Growth",
-  lane: "app_store_connect",
-  lane_name: "App Store Connect",
+  lane: "storefront",
+  lane_name: "Acme Storefront",
 };
 
 const file = (at: "app" | "downloads"): HandedFile => ({
   fileId: "f-1",
   scopeId: "scope",
-  kind: "app_store_connect",
-  field: "identity:growth:app_store_connect",
+  kind: "storefront",
+  field: "identity:growth:storefront",
   name: "AuthKey_TESTKEY001.p8",
   conversation: "c1",
   plan: "p1",

@@ -38,7 +38,7 @@ import {
   resetHandoffForTest,
 } from "~/lib/desktop/handoff.ts";
 import { bindTurn, holdScope } from "~/lib/desktop/scopes.ts";
-import { appStoreConnectIdentityAnswer } from "./access/fixtures.ts";
+import { metaAdsIdentityAnswer, STOREFRONT_GUIDE } from "./access/fixtures.ts";
 import { Integrations } from "./Directory.tsx";
 
 class InertWebSocket {
@@ -52,12 +52,12 @@ class InertWebSocket {
 
 const ADMIN = { login: "ana", owner: "ana", handle: "ana", grants: ["admin"], acts: [] };
 const SESSION = { person: "p-ana", login: "ana", kind: "person", grants: ["admin"] };
-const PATH = ["company", "integrations", "app_store_connect"];
-const AGENTS = "#/company/integrations/app_store_connect?tab=agents";
+const PATH = ["company", "integrations", "meta_ads"];
+const AGENTS = "#/company/integrations/meta_ads?tab=agents";
 
-/** App Store Connect connected, as the setup listing sends it. */
+/** Meta Ads Manager connected, as the setup listing sends it. */
 const CONNECTED = {
-  key: "app_store_connect",
+  key: "meta_ads",
   configured: true,
   enabled: true,
   satisfied: true,
@@ -65,26 +65,24 @@ const CONNECTED = {
   agents_waiting: [],
   requirements: [
     {
-      field: "main_issuer_id",
-      label: "Issuer ID",
+      field: "business_id",
+      label: "Business portfolio ID",
       kind: "id",
       connect: true,
       present: true,
       required: true,
-      value: "57246542-96fe-1a63-e053-0824d011072a",
-      config_path: "integrations.app_store_connect.connections.main.issuer_id",
+      value: "5550001",
+      config_path: "integrations.meta_ads.business_id",
     },
   ],
 } as unknown as SetupToolState;
 
 const INTEGRATIONS = {
-  integrations: [
-    { key: "app_store_connect", configured: true, inbound: 0, reconcile: { phase: "ready" } },
-  ],
+  integrations: [{ key: "meta_ads", configured: true, inbound: 0, reconcile: { phase: "ready" } }],
   tools: [
     {
-      key: "app_store_connect",
-      surfaces: ["app_store_connect"],
+      key: "meta_ads",
+      surfaces: ["meta_ads"],
       state: "connected",
       label: "Connected",
       reason: "",
@@ -99,12 +97,11 @@ function RoutedIntegrations() {
   return <Integrations kind={path[2]} />;
 }
 
-/** The access route's answer for App Store Connect, read on every read. */
-let access: () => AccessAnswer = () => appStoreConnectIdentityAnswer("refused");
+/** The access route's answer for Meta Ads Manager, read on every read. */
+let access: () => AccessAnswer = () => metaAdsIdentityAnswer("refused");
 
-/** The identity route of Growth's App Store Connect lane. */
-const GROWTH_IDENTITY =
-  "/setup/integrations/app_store_connect/access/seats/growth/app_store_connect/identity";
+/** The identity route of Growth's Meta Ads Manager lane. */
+const GROWTH_IDENTITY = "/setup/integrations/meta_ads/access/seats/growth/meta_ads/identity";
 
 /** Every body the identity route was sent, in order. */
 let identities: unknown[] = [];
@@ -123,13 +120,13 @@ function mount(hash: string) {
       if (path === "/setup/integrations") {
         return new Response(JSON.stringify({ tools: [CONNECTED] }), { status: 200 });
       }
-      if (path === "/setup/integrations/app_store_connect/access") {
+      if (path === "/setup/integrations/meta_ads/access") {
         return new Response(JSON.stringify(access()), { status: 200 });
       }
       if (path === GROWTH_IDENTITY && init?.method === "POST") {
         identities.push(JSON.parse(String(init.body)));
         const verdict = { outcome: "works", summary: "Key TESTKEY001 works." };
-        const ready = { ...appStoreConnectIdentityAnswer("ready"), revision: "rev-8" };
+        const ready = { ...metaAdsIdentityAnswer("ready"), revision: "rev-8" };
         return new Response(JSON.stringify({ verdict, access: ready }), { status: 200 });
       }
       return new Response(JSON.stringify({}), { status: 200 });
@@ -163,11 +160,11 @@ const openHere = (query: Record<string, string>) =>
 
 const IDENTITY = { tab: "agents", seat: "growth", do: "identity" };
 
-const details = () => screen.findByRole("button", { name: /Growth's App Store Connect details/ });
+const details = () => screen.findByRole("button", { name: /Growth's Meta Ads Manager details/ });
 
 beforeEach(() => {
   Object.defineProperty(globalThis, "WebSocket", { writable: true, value: InertWebSocket });
-  access = () => appStoreConnectIdentityAnswer("refused");
+  access = () => metaAdsIdentityAnswer("refused");
   identities = [];
 });
 
@@ -210,7 +207,7 @@ test.each([1440, 390])(
 test("a link that arrives while a sync runs opens its sheet once the sync ends", async () => {
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   let syncing = true;
-  access = () => ({ ...appStoreConnectIdentityAnswer("refused"), syncing });
+  access = () => ({ ...metaAdsIdentityAnswer("refused"), syncing });
   mount(AGENTS);
   await details();
   await openHere(IDENTITY);
@@ -228,8 +225,8 @@ test("a link that arrives while a sync runs opens its sheet once the sync ends",
 test("a link to a sheet the row does not offer says why and leaves the address", async () => {
   // AN IDENTITY THE ROW OFFERS NOTHING FOR: no set up, no replace.
   access = () => {
-    const answer = appStoreConnectIdentityAnswer("ready");
-    const identity = answer.seats[0]!.lanes.app_store_connect!.identity!;
+    const answer = metaAdsIdentityAnswer("ready");
+    const identity = answer.seats[0]!.lanes.meta_ads!.identity!;
     identity.set_up = false;
     identity.replace = false;
     return answer;
@@ -270,6 +267,12 @@ test("a key downloaded in the desktop browser is saved on the open page after a 
   const name = "AuthKey_TESTKEY001.p8";
   sessionStorage.clear();
   resetHandoffForTest();
+  // AN IDENTITY HANDED IN AS A FILE, on a page this build has.
+  access = () => {
+    const answer = metaAdsIdentityAnswer("refused");
+    answer.seats[0]!.lanes.meta_ads!.identity!.guide = STOREFRONT_GUIDE;
+    return answer;
+  };
   // THE APP'S OWN HOLD, which outlives the tab.
   const holds = new Map<string, number>();
   const heldFile = (fileId: string): HeldFile => ({
@@ -304,9 +307,9 @@ test("a key downloaded in the desktop browser is saved on the open page after a 
   // THE PLAN STEP THIS TAB STARTED in the app's browser, whose download goes to Growth's identity.
   holdScope({
     scopeId,
-    kind: "app_store_connect",
+    kind: "meta_ads",
     upload: {
-      field: identitySlot("growth", "app_store_connect"),
+      field: identitySlot("growth", "meta_ads"),
       path: PATH,
       query: IDENTITY,
       plan: "p1",
@@ -341,9 +344,7 @@ test("a key downloaded in the desktop browser is saved on the open page after a 
   await waitFor(() => expect(app.invoke).toHaveBeenCalledWith("file.list", {}));
   // THE STEP'S OWN BUTTON offers its file and opens its page, as the plan card's Open does.
   await waitFor(() =>
-    expect(
-      armFile("app_store_connect", identitySlot("growth", "app_store_connect"), "p1", "hand-in"),
-    ).toBe(true),
+    expect(armFile("meta_ads", identitySlot("growth", "meta_ads"), "p1", "hand-in")).toBe(true),
   );
   await openHere(IDENTITY);
   const sheet = await screen.findByRole("dialog");

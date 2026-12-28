@@ -159,18 +159,18 @@ roles: [{name: Ada, integrations: {desk: {enabled: true}}}]
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reads, _ := e.seatReads(t.Context(), "desk", e.Company().Config).(connection.Reads); by.asker == nil || reads.Asker != by.asker {
+	if reads, _ := e.seatReads("desk", e.Company().Config).(connection.Reads); by.asker == nil || reads.Asker != by.asker {
 		t.Error("a sync a person starts asks a program that knows nothing of the last time")
 	}
 
 	// A CHANGE NOBODY SAVED is judged by the connection it would make, and one that
 	// leaves the connection alone by the one that runs.
 	draft := revised(t, e, strings.Replace(settings, "Ada", "Adah", 1), programmedDesk).Config
-	if reads, _ := e.seatReads(t.Context(), "desk", draft).(connection.Reads); reads.Asker != by.asker || reads.Sender != by.caller {
+	if reads, _ := e.seatReads("desk", draft).(connection.Reads); reads.Asker != by.asker || reads.Sender != by.caller {
 		t.Error("a change of something else has an asker and a sender of its own")
 	}
 	draft = revised(t, e, strings.Replace(settings, vendor.URL, "https://another.example.com", 1), programmedDesk).Config
-	if reads, _ := e.seatReads(t.Context(), "desk", draft).(connection.Reads); reads.Asker == nil || reads.Asker == by.asker || reads.Sender == by.caller {
+	if reads, _ := e.seatReads("desk", draft).(connection.Reads); reads.Asker == nil || reads.Asker == by.asker || reads.Sender == by.caller {
 		t.Error("another address of the desk is judged by what the one that runs says")
 	}
 }

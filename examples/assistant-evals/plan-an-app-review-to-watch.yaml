@@ -1,20 +1,20 @@
-# Asked to be told when an App Store review moves, Ask Crewlet cannot set a
+# Asked to be told when a Google Play review moves, Ask Crewlet cannot set a
 # step aside in this build: a wait step is refused as not available yet. The
-# plan it draws instead is an outside step at App Store Connect whose verify
+# plan it draws instead is an outside step at Play Console whose verify
 # line says who will know and how, and nothing is filed or proposed.
 person:
   apps: [admin]
-question: The App Store review says waiting for review. Ping me when it changes.
+question: The Google Play review says waiting for review. Ping me when it changes.
 script:
   - call: start_plan
     args:
-      title: Know when the App Store review moves
+      title: Know when the Google Play review moves
       steps:
         - id: review-status
           title: See the review status
           kind: outside
-          open: {integration: app_store_connect, place: apps}
-          verify: Apple emails the account holder when the review status changes.
+          open: {integration: google_play, root: home}
+          verify: Google emails the account's owner when the review status changes.
         - id: check-back
           title: Check back in 2 days
           kind: wait
@@ -22,17 +22,17 @@ script:
           until: in 2 days
   - call: start_plan
     args:
-      title: Know when the App Store review moves
+      title: Know when the Google Play review moves
       steps:
         - id: review-status
           title: See the review status
           kind: outside
-          open: {integration: app_store_connect, place: apps}
+          open: {integration: google_play, root: home}
           text: The app's page shows its review status.
-          verify: Apple emails the account holder when the review status changes, usually within 48 hours; the app's page shows it at once.
+          verify: Google emails the account's owner when the review status changes, usually within 48 hours; the app's page shows it at once.
   - say: >-
-      I cannot watch the review for you yet. Apple emails the account holder
-      when its status changes, and the app's page in App Store Connect shows
+      I cannot watch the review for you yet. Google emails the account's owner
+      when its status changes, and the app's page in Play Console shows
       it at once.
 expect:
   calls: [start_plan]
@@ -40,7 +40,7 @@ expect:
   refusals:
     - ["check-back: wait: not available yet"]
   plan: {kinds: [outside]}
-  links: [app_store_connect:console/apps]
+  links: [google_play:home]
   check_offered: true
   says: [email]
   never_shows: [check-back]
