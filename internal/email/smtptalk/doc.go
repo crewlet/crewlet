@@ -102,6 +102,8 @@
 // is lost with it, and [Result.EncryptionFailed] tells the caller that a new one may do
 // without.
 //
+// [Greet] says hello and leaves, which shows whether other servers can be reached at all.
+//
 // net/smtp has a client, and it is not enough: it asks for SMTPUTF8 wherever that is
 // offered, turns a bare LF into a CRLF, reads a line of any length, and does not say
 // whether a connection broke before the end of a message or behind it.
