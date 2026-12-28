@@ -111,6 +111,9 @@ func anEmailWithoutRoomSaysSo(w *world) {
 			w.Errorf("it is %s for %q after %d tries, want %s for %q after %d", m.State, m.Reason, m.Tries, state, reason, tries)
 		}
 	}
+	if !slices.Contains(book.Reasons(true), book.ReasonNoRoom) { // by which whoever shows emails has a sentence for it
+		w.Error("the book doesn't list that there is no room among its reasons")
+	}
 	midnight := func() time.Time { return w.used("", book.CounterSent, "day").Until }
 	for _, id := range ids[1:] {
 		w.lost(errOf(w.book.Claim(w.Context(), w.message(id), "early")), "one more on a day that is used up")
