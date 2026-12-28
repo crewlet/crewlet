@@ -12,10 +12,10 @@ import type { AccessAnswer } from "~/contract/access.ts";
 import { AppAnnouncer } from "~/app/announcer.tsx";
 import { Router } from "~/app/router.tsx";
 import { AgentsAccess } from "./AgentsAccess.tsx";
-import { metaAdsIdentityAnswer, robotsGrantsAnswer, githubAnswer } from "./fixtures.ts";
+import { metaAdsIdentityAnswer, robotsGrantsAnswer, harborAnswer } from "./fixtures.ts";
 
 // LONGER THAN THE COLUMN at either width, so the chip has to give way: the
-// longest name GitHub allows, a 39 character owner and a 100 character
+// longest name Harbor allows, a 39 character owner and a 100 character
 // repository. A shorter one stopped overflowing at 1440px once the grid drew
 // its short columns at their content (@crewlethq/ui 0.130.1) and gave this
 // one the room, which left the ellipsis this case is about untested there.
@@ -23,13 +23,13 @@ const LONG =
   "example-organization-holding-every-repo/" +
   "customer-onboarding-notification-delivery-service-for-enterprise-tenants-in-every-region-and-zone-xy";
 
-function githubWithLongScope(): AccessAnswer {
-  const data = githubAnswer();
+function harborWithLongScope(): AccessAnswer {
+  const data = harborAnswer();
   data.options[0] = {
     ...data.options[0]!,
     scope: [LONG, "example/backend", "example/frontend"],
   };
-  data.seats[0]!.lanes.github!.desired.scope = [LONG, "example/backend", "example/frontend"];
+  data.seats[0]!.lanes.harbor!.desired.scope = [LONG, "example/backend", "example/frontend"];
   return data;
 }
 
@@ -43,7 +43,7 @@ afterEach(() => {
   host = null;
 });
 
-async function mount(width: number, data: AccessAnswer = githubWithLongScope()) {
+async function mount(width: number, data: AccessAnswer = harborWithLongScope()) {
   await page.viewport(width, 900);
   host = document.createElement("div");
   host.style.cssText = `width: ${width}px;`;
@@ -58,7 +58,7 @@ async function mount(width: number, data: AccessAnswer = githubWithLongScope()) 
             kind={data.kind}
             name={
               {
-                github: "GitHub",
+                harbor: "Harbor",
                 robots: "Acme Robots",
                 meta_ads: "Meta Ads Manager",
               }[data.kind] ?? data.kind
@@ -80,7 +80,7 @@ test.each([1440, 390])(
   async (width) => {
     await mount(width);
     const edit = document.querySelector<HTMLElement>(
-      `[aria-label="Edit QA's GitHub repositories"]`,
+      `[aria-label="Edit QA's Harbor repositories"]`,
     )!;
     const line = edit.parentElement!;
     const chip = line.querySelector<HTMLElement>(`[title="${LONG}"]`)!;

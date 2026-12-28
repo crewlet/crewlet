@@ -11,6 +11,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/caveat/caveattest"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 )
 
 // fieldPath is a document key a person was never shown: a dotted path
@@ -200,11 +201,7 @@ func everyRule(t *testing.T) []config.Warning {
 		// A server an agent at operate can only read.
 		sshDoc(t, sshBlock(t, fmt.Sprintf("      - {id: api-1, address: api-1.example.com, host_keys: [%q], "+
 			"users: {read: crewlet-read}}\n", ed25519Line(t, 1))), "enabled: true, level: operate, hosts: [api-1]"),
-		// Required checks with no GitHub, and outside the GitHub the company
-		// runs.
-		strings.Replace(delegatedDoc(t, "    - {kinds: [pr_merge], delegates: [security-a], escalate_to: [ops-lead], "+
-			"required_checks: [{repo: other/api, branch: main, checks: [test]}]}\n"),
-			"integrations:\n", "integrations:\n  github: {enabled: true, webhook_secret: s, provisioning: {org: Acme}}\n", 1),
+		// Required checks at a company with no code host.
 		delegatedDoc(t, "    - {kinds: [pr_merge], delegates: [security-a], escalate_to: [ops-lead], "+
 			"required_checks: [{repo: acme/api, branch: main, checks: [test]}]}\n"),
 		// A server that runs a browser on the engine host.
@@ -217,6 +214,18 @@ func everyRule(t *testing.T) []config.Warning {
 	out := everyClass(t).Warnings()
 	// A module connected with an answer left out.
 	out = append(out, connected(t, "integrations: {stripe: {}}\n", true).Warnings()...)
+	// Required checks outside the code host the company connected.
+	outside, err := config.ParseCompanyDocument([]byte(strings.ReplaceAll(moduletest.Installed, "desk", "forge") +
+		strings.Replace(delegatedDoc(t, "    - {kinds: [pr_merge], delegates: [security-a], escalate_to: [ops-lead], "+
+			"required_checks: [{repo: other/api, branch: main, checks: [test]}]}\n"),
+			"integrations:\n", "integrations:\n  forge: {settings: {group: Acme}}\n", 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := outside.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: moduletest.Forge}); err != nil {
+		t.Fatal(err)
+	}
+	out = append(out, outside.Warnings()...)
 	for _, doc := range docs {
 		c, err := config.ParseCompany([]byte(doc))
 		if err != nil {

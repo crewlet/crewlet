@@ -75,7 +75,7 @@ const (
 	SourceAPI Source = "api"
 
 	// SourceSetup is a value the dashboard's integration setup stored: a
-	// submitted form, or the GitHub App a person created from it.
+	// submitted form, or what an app handed over for a trip of a person's.
 	SourceSetup Source = "setup"
 
 	// SourceProvision is a credential an integration's provisioning pass

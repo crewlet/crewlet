@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // holdNamed is how many pieces of its work a note names to the agent, which
@@ -153,8 +154,8 @@ func holdMessage(a sandbox.HoldAnswer, work []sandbox.HeldWork, held time.Durati
 			b.WriteString(shellLimit + "\n")
 		}
 	}
-	choose := func() {
-		b.WriteString("Call " + tool + " with your choice, then end your turn:\n" +
+	choose := func(offer string) {
+		b.WriteString("Call " + tool + " " + offer + ", then end your turn:\n" +
 			"- `then: \"end\"` where this work does not need their results. All of them are stopped for good: a later " +
 			"run may find the files they left, never the processes.\n" +
 			"- `then: \"keep_open\"` to wait for them, or for the ones you name in `wait_for`. You get another turn " +
@@ -180,18 +181,34 @@ func holdMessage(a sandbox.HoldAnswer, work []sandbox.HeldWork, held time.Durati
 		}
 		b.WriteString("Still running:\n")
 		still()
-		choose()
+		choose("with your choice")
 		b.WriteString("If you do not choose, the run stays open for all of it.\n")
 	case sandbox.WhyCheck:
 		fmt.Fprintf(&b, "This run has been held open for %s by work that is still running:\n", config.DurationWords(max(held.Round(time.Minute), time.Minute)))
 		still()
 		b.WriteString("Check that it is still getting somewhere, then choose again.\n")
-		choose()
+		choose("with your choice")
 		b.WriteString("If you do not choose, the run ends with this turn and all of it is stopped.\n")
 	default:
 		b.WriteString("You ended your turn while work you started is still running:\n")
 		still()
-		choose()
+		if a.Stands != "" {
+			// WHAT IT CHOSE IS SAID BACK, so the agent need not remember it, and
+			// what silence means for each part of the list.
+			chose, rest := "to end the run", words.AndMore(a.Named, holdNamed)
+			if a.Stands == sandbox.HoldKeepOpen {
+				chose = "to keep the run open"
+				if len(a.Waits) > 0 {
+					chose = "to wait for " + words.AndMore(a.Waits, holdNamed)
+				}
+			}
+			b.WriteString("You chose " + chose + ", and have not chosen for " + rest + ".\n")
+			choose("with a choice for all of this work")
+			b.WriteString("If you do not choose, your earlier choice stands for the rest; of " + rest +
+				", sub-agents are waited for and shells are stopped.\n")
+			break
+		}
+		choose("with your choice")
 		b.WriteString("If you do not choose, sub-agents are waited for and shells are stopped.\n")
 	}
 	return strings.TrimSuffix(b.String(), "\n")

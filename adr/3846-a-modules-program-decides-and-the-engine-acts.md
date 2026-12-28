@@ -17,7 +17,6 @@
   - `internal/module/host.TestAStandInIsAskedAsAProgramIs`
   - `internal/engine.TestAModuleWhoseProgramCannotRunIsNotInstalled`
   - `internal/engine.TestAModulesProgramNeverKeepsANodeFromStarting`
-  - `internal/github.TestGitHubIsACodeHost`
   - `internal/module/connection.TestAModuleIsACodeHost`
   - `internal/module/connection.TestAModulesChatShowsThatAnAgentWorks`
   - `internal/module/connection.TestAModulesChatIsReadBack`
@@ -66,8 +65,8 @@ since each request passes it. Whoever asked looks at the app before asking again
 agent is told the same.
 
 **Where an app answers for a part of the engine, nothing that asks knows it is a
-module's.** An app that hosts the company's code is a `codehost.Service`, as GitHub's
-client is, and one suite holds both. The program says how a change and its checks
+module's.** An app that hosts the company's code is a `codehost.Service`, and one
+suite holds every one. The program says how a change and its checks
 stand, as the agent it is asked for; the engine decides a merge on that by the same
 rules everywhere. What is asked of every link in a chat, whether it is a change of the
 company's, stands in the file as an address, so no program runs for it.

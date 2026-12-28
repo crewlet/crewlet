@@ -106,6 +106,11 @@ type reader struct {
 	addressed []at
 	proof     at
 
+	// headers are those of a message that the file reads, and fetched the places that read
+	// what the program looked up for one.
+	headers []string
+	fetched []at
+
 	// people is where the file says how the vendor knows a person, and spend which
 	// account the company limits.
 	people at

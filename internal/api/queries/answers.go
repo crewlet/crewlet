@@ -193,7 +193,7 @@ type Sources struct {
 	WithheldContacts func() func(handle string) bool
 
 	// Env resolves a `${VAR}` a seat's CONTACT IDS carry — a Slack user id,
-	// a GitHub login — through the serving node's own chain: its secret
+	// an account at a connected app — through the serving node's own chain: its secret
 	// store, then the environment it was handed (the engine's
 	// LookupSecret). `colleague` reports those ids, and a seat's own lookup
 	// resolves them through the same chain ([builtin.Corpus]). Nil reads

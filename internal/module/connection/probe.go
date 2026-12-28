@@ -141,6 +141,9 @@ func (c *Connection) typedOver(half string, value func(string) string, read Look
 			return v, ok, nil
 		}
 		v := value(setting.Name)
+		if of, _ := setting.OfUnits(c.unitsName); v == "" && of != nil {
+			return of, true, nil
+		}
 		if v == "" || setting.Kind == module.SettingSecret {
 			return v, v != "", nil
 		}

@@ -5,7 +5,7 @@
 // # Why a contract of its own
 //
 // Several vendor packages create an account per agent: Atlassian (for Jira and
-// Confluence), Slack and GitHub among them. Before this package
+// Confluence) and Slack among them. Before this package
 // each decided on its own whether a seat was "on" (by finding a `${VAR}` in the
 // seat's `mcp_env`), what it could do (one company-wide role), and what to do
 // when the vendor disagreed (nothing: no pass read an account back). Three
@@ -99,7 +99,6 @@ type Lane string
 
 // The lanes this build manages.
 const (
-	LaneGitHub      Lane = "github"
 	LaneJira        Lane = "jira"
 	LaneConfluence  Lane = "confluence"
 	LaneSlack       Lane = "slack"
@@ -143,7 +142,7 @@ const (
 func Lanes() []Lane {
 	return []Lane{
 		LaneSlack, LaneJira, LaneConfluence,
-		LaneGitHub, LaneGoogleCloud,
+		LaneGoogleCloud,
 		LaneSSH, LaneMetaAds, LaneAppleAds, LaneGoogleAnalytics, LaneAdMob, LaneAdSense,
 		LaneGoogleAds, LaneSearchConsole, LaneGooglePlay,
 	}
@@ -232,7 +231,7 @@ const (
 )
 
 // Permissions are an app's permissions, by the vendor's own key for each
-// (GitHub's `contents`, `issues`, `pull_requests`).
+// (`contents`, `issues`, `pull_requests`).
 type Permissions map[string]Access
 
 // Equal reports whether two permission sets grant the same, treating an
@@ -271,7 +270,8 @@ func unionKeys(a, b Permissions) []string {
 // Desired is what the company document asks for one seat on one lane.
 //
 // IN THE VENDOR'S TERMS. Level is the identifier the vendor's API takes (a
-// Jira project role id, a Confluence space role id), never a cross-vendor word. A lane without levels may hold Permissions, as GitHub's does.
+// Jira project role id, a Confluence space role id), never a cross-vendor word. A lane without levels may hold Permissions, as a
+// connection to a module may.
 //
 // The wire shape is the dashboard's (`desired` on the access routes).
 type Desired struct {
@@ -280,7 +280,7 @@ type Desired struct {
 	Enabled bool `json:"enabled"`
 
 	// Level is the vendor's identifier for the access held; empty on a lane that
-	// has no levels (GitHub, Slack). Per lane:
+	// has no levels (Slack). Per lane:
 	//
 	//   - jira: the role id.
 	//   - confluence: the space role id, else the space permissions as sorted,
@@ -439,7 +439,7 @@ type Observed struct {
 
 	// Enabled is whether it can act on this lane: an active account at
 	// most vendors, product access for an Atlassian lane, an installation
-	// that is not suspended at GitHub.
+	// that is not suspended.
 	Enabled bool `json:"enabled"`
 
 	// DisabledBy says who turned it off, where Enabled is false.

@@ -198,7 +198,7 @@ describe("templates", () => {
     const { doc } = build({
       template: "new_company",
       name: "Acme",
-      founder: { name: "Chief Executive", identity: "github_login", value: "alex" },
+      founder: { name: "Chief Executive", identity: "slack_user_id", value: "alex" },
     });
     expect(doc.roles!.map((r) => [r.name, r.handle, r.manages])).toEqual([
       ["Chief Executive", "chief-executive", ["chief-executive-2"]],
@@ -215,7 +215,7 @@ describe("templates", () => {
       template: "established_company",
       name: "Acme",
       leads: "agents",
-      founder: { name: "Engineering Lead", identity: "github_login", value: "alex" },
+      founder: { name: "Engineering Lead", identity: "slack_user_id", value: "alex" },
     });
     const engineering = doc.units!.find((u) => u.name === "Engineering")!;
     expect(engineering.roles!.map((r) => [r.name, r.handle])).toEqual([

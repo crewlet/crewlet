@@ -676,6 +676,132 @@ func TestAnAccountFoundOffIsNotTurnedOn(t *testing.T) {
 	own.did("ada", "ok", "ada enable 1/1")
 }
 
+// late has the vendor take two minutes until it shows what a change wrote: accounts answers
+// what it says here until a test takes that away.
+func (w *works) late(says *ask.Seen) {
+	now := w.program["change"]
+	w.program["change"] = func(ctx context.Context, q asktest.Question) (any, error) {
+		answer, err := now(ctx, q)
+		if out, ok := answer.(*ask.ChangeAnswer); ok {
+			out.Settles = "2m"
+		}
+		return answer, err
+	}
+	w.program["accounts"] = func(ctx context.Context, q asktest.Question) (any, error) {
+		if says == nil || w.made == 0 {
+			return w.accounts(ctx, q)
+		}
+		return ask.AccountsAnswer{Agents: map[string]*ask.Seen{"ada": says}}, nil
+	}
+}
+
+// AN ANSWER FROM BEFORE THE LAST CHANGE IS NOBODY'S CHANGE while the vendor still applies it:
+// no account is made twice, none counts as turned off by hand, and nothing is put back.
+func TestAnAnswerFromBeforeAChangeIsNoChange(t *testing.T) {
+	t.Parallel()
+	given := ask.Access{Level: "build", Scope: []string{"p1"}, Grants: []ask.Grant{{Permission: "dns.write"}}}
+	for name, old := range map[string]struct {
+		says ask.Seen
+		then []string // what is asked for once the time is over, when it is a change after all
+		went string
+	}{
+		"there is no account yet": {
+			then: []string{"ada create 1/2", "ada create 2/2"}, went: "ok",
+		},
+		"it is still off": {
+			says: ask.Seen{There: true, ID: "rob-1", Access: given, Credential: ask.Good},
+			went: "waiting: the account was turned off at Acme Robots by somebody else",
+		},
+		"it has what it had": {
+			says: ask.Seen{There: true, On: true, ID: "rob-1", Access: ask.Access{Level: "view"}, Credential: ask.Good},
+			then: []string{"ada level 1/1", "ada scope 1/1", "ada grants 1/1"}, went: "ok",
+		},
+		"its credential is not known yet": {
+			says: ask.Seen{There: true, On: true, ID: "rob-1", Access: given, Credential: ask.Gone},
+			then: []string{"ada mint 1/1"}, went: "ok",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorks(t)
+			w.late(&old.says)
+			w.sync(robotAda)
+			w.did("ada", "ok", "ada create 1/2", "ada create 2/2")
+			w.sync(robotAda)
+			w.did("ada", "ok")
+			rec, _ := w.ledger.Record("desk", "ada")
+			if got := rec.Lanes["desk"].Observed; !got.Enabled || got.Level != "build" || !got.ChangedByHandAt.IsZero() {
+				t.Errorf("a person reads %+v of an account that nobody changed", got)
+			}
+
+			in := w.input(w.company(robotAda))
+			in.Fleet = fleettime.New(func() time.Time { return time.Now().Add(time.Hour) }, nil)
+			w.run(in)
+			w.did("ada", old.went, old.then...)
+		})
+	}
+}
+
+// WHAT A PERSON DOES IN CREWLET MEANWHILE IS DONE, whatever the vendor still shows.
+func TestAnAgentIsTurnedOffWhileItsAccountSettles(t *testing.T) {
+	t.Parallel()
+	w := newWorks(t)
+	w.late(&ask.Seen{})
+	w.sync(robotAda)
+	w.sync(robotAdaOff)
+	w.did("ada", "ok", "ada disable 1/1", "ada revoke 1/1")
+	if w.robots[0].On || len(w.robots[0].Tokens) > 0 {
+		t.Errorf("the account of an agent that somebody turned off is %+v", w.robots[0])
+	}
+	w.late(&ask.Seen{There: true, On: true, ID: "rob-1", Credential: ask.Good})
+	w.sync(robotAdaOff)
+	w.did("ada", "ok")
+}
+
+// A SYNC THAT FAILED HAS NOTHING TO WAIT FOR: what the program says is what there is.
+func TestAFailedChangeIsNotWaitedFor(t *testing.T) {
+	t.Parallel()
+	w := newWorks(t)
+	w.late(nil)
+	change := w.program["change"]
+	w.program["change"] = func(ctx context.Context, q asktest.Question) (any, error) {
+		var asked ask.ChangeQuestion
+		if err := q.Into(&asked); err != nil || asked.Change != "scope" {
+			return change(ctx, q)
+		}
+		return nil, errors.New("the vendor is away")
+	}
+	w.sync(robotAda)
+	more := "Ada, integrations: {desk: {enabled: true, level: admin, scope: [p1, p2], grants: [{permission: dns.write}]}}"
+	w.sync(more)
+	if rec, _ := w.ledger.Record("desk", "ada"); rec.Lanes["desk"].Sync.Outcome != seataccess.OutcomeFailed || rec.Lanes["desk"].Settling == nil {
+		t.Fatalf("the sync that was to fail while a change settles left %+v", rec.Lanes["desk"])
+	}
+	w.robots[0].On = false
+	w.sync(more)
+	w.did("ada", "waiting: the account was turned off at Acme Robots by somebody else")
+}
+
+// WHAT THE PROGRAM COULD NOT SAY stays said while a change settles.
+func TestAnAgentThatCannotBeReadIsSaidWhileItSettles(t *testing.T) {
+	t.Parallel()
+	for name, says := range map[string]*ask.Seen{
+		"refused": {Refused: &ask.Refused{Said: "Somebody deleted the team"}}, "failed": {Failed: "the vendor is away"},
+		"another account": {There: true, On: true, ID: "rob-7"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorks(t)
+			w.late(says)
+			w.sync(robotAda)
+			w.sync(robotAda)
+			if went := w.went("ada"); len(w.changes) > 0 || went == "ok" {
+				t.Errorf("the sync went %q and asked for %q, though nobody could read the account", went, w.changes)
+			}
+		})
+	}
+}
+
 // ONE AGENT'S TROUBLE IS ITS OWN, and nothing is changed for an agent nobody could read.
 func TestAnAgentTheProgramCannotReadIsLeftAlone(t *testing.T) {
 	t.Parallel()

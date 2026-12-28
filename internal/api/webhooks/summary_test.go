@@ -31,30 +31,6 @@ func TestSummariesNameWhoWhatAndWhere(t *testing.T) {
 		want    []string
 	}{
 		{
-			name: "a GitHub pull request",
-			path: "/webhooks/github",
-			body: `{"action":"opened","pull_request":{"number":12,"title":"Add retries"},
-			        "sender":{"login":"octocat"},"repository":{"full_name":"acme/widgets"}}`,
-			headers: func(b []byte) map[string]string {
-				h := githubDelivery(b, "gh-secret")
-				h["X-GitHub-Event"] = "pull_request"
-				return h
-			},
-			want: []string{"GitHub", "octocat", "PR #12", "Add retries", "acme/widgets"},
-		},
-		{
-			name: "a GitHub push counts its commits",
-			path: "/webhooks/github",
-			body: `{"ref":"refs/heads/main","commits":[{"id":"a"},{"id":"b"}],
-			        "sender":{"login":"octocat"}}`,
-			headers: func(b []byte) map[string]string {
-				h := githubDelivery(b, "gh-secret")
-				h["X-GitHub-Event"] = "push"
-				return h
-			},
-			want: []string{"pushed 2 commit(s) to main"},
-		},
-		{
 			name: "a Jira issue",
 			path: "/webhooks/jira",
 			body: `{"webhookEvent":"jira:issue_created","user":{"displayName":"Sam"},
@@ -140,12 +116,12 @@ func TestASummaryOfAnUnfamiliarPayloadIsShortNotBroken(t *testing.T) {
 	e := newEdge(t)
 	for _, body := range []string{
 		`{}`,
-		`{"action":null,"sender":"a string where an object was"}`,
-		`{"issue":{"number":"12"},"pull_request":[]}`,
-		`{"object_attributes":{"iid":3.5}}`,
+		`{"webhookEvent":null,"user":"a string where an object was"}`,
+		`{"issue":{"key":12},"user":[]}`,
+		`{"issue":{"key":"OPS-1","fields":{"summary":3.5}}}`,
 	} {
 		raw := []byte(body)
-		res := e.post(t, "/webhooks/github", raw, githubDelivery(raw, "gh-secret"))
+		res := e.post(t, "/webhooks/jira", raw, jiraDelivery(raw, "jira-secret"))
 		if res.Code != http.StatusOK {
 			t.Errorf("body %s got %d, want 200", body, res.Code)
 		}
@@ -161,39 +137,16 @@ func TestASummaryOfAnUnfamiliarPayloadIsShortNotBroken(t *testing.T) {
 	}
 }
 
-func TestAnIdentifierIsNotPrintedAsAFloat(t *testing.T) {
-	t.Parallel()
-	// JSON decodes every number as a float64, so PR #42 reads "42.000000"
-	// from anything that formats it naively.
-	e := newEdge(t)
-	body := []byte(`{"action":"opened","issue":{"number":42,"title":"x"}}`)
-	if got := e.post(t, "/webhooks/github", body, githubDelivery(body, "gh-secret")).Code; got != http.StatusOK {
-		t.Fatalf("got %d", got)
-	}
-	summary := summaryOf(t, e)
-	// "#42" alone is not the assertion: "#42.000000" contains it, which is
-	// exactly the defect. Mutation testing found that — a six-decimal
-	// format survived this test until the check named the whole number.
-	if !strings.Contains(summary, "issue #42 ") {
-		t.Errorf("summary %q does not carry the issue number as a whole number", summary)
-	}
-	if strings.Contains(summary, "42.") {
-		t.Errorf("summary %q rendered the id as a float", summary)
-	}
-}
-
 func TestASummaryHasNoGapsWhereAFieldWasAbsent(t *testing.T) {
 	t.Parallel()
 	// A webhook body routinely omits half of what a summary would like.
-	// Joining blindly produces "GitHub  opened PR #12" with a doubled
+	// Joining blindly produces "Jira  issue created OPS-4" with a doubled
 	// space, or a line that starts or ends with one — the reader sees it
 	// on every row.
 	e := newEdge(t)
-	// No sender, no repository, no title: three of the five parts absent.
-	body := []byte(`{"action":"opened","pull_request":{"number":3}}`)
-	headers := githubDelivery(body, "gh-secret")
-	headers["X-GitHub-Event"] = "pull_request"
-	if got := e.post(t, "/webhooks/github", body, headers).Code; got != http.StatusOK {
+	// Nobody did it and it has no title: two of the five parts absent.
+	body := []byte(`{"webhookEvent":"jira:issue_created","issue":{"key":"OPS-3"}}`)
+	if got := e.post(t, "/webhooks/jira", body, jiraDelivery(body, "jira-secret")).Code; got != http.StatusOK {
 		t.Fatalf("got %d", got)
 	}
 	summary := summaryOf(t, e)

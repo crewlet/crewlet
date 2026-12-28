@@ -165,7 +165,7 @@ function itemFor(
   const who = entry.seat ? data.seatName(entry.seat) : "";
   const refused = row?.refused_tools ?? [];
   const words = ALARM[alarm.kind];
-  const failure = cell ? failureWords(cell.error_class, cell.error) : null;
+  const failure = cell ? failureWords(cell.error_class) : null;
   const since = entry.since ? (
     <>
       since <AgoTime since value={entry.since} />

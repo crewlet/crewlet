@@ -78,7 +78,7 @@ func TestTheDashboardPolicyLetsTheManifestFormReachACodeHost(t *testing.T) {
 		"object-src":      "'none'",
 		"base-uri":        "'none'",
 		"frame-ancestors": "'none'",
-		"form-action":     "'self' https:",
+		"form-action":     "'self'",
 		// TRUSTED TYPES, enforced with the one policy its service worker's
 		// address needs: the dashboard reaches no other markup or script sink
 		// (dashboard/src/app/trustedTypes.test.ts).

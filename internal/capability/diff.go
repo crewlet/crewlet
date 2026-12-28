@@ -95,7 +95,7 @@ func (c Change) serverChange() bool {
 }
 
 // Terms is what a note naming this change contains: the vendor's name, the
-// lane, the scope entries, GitHub permission names, the level names before and
+// lane, the scope entries, permission names, the level names before and
 // after, an MCP server's name, and what a box change names. Nil for a change
 // that is not [Change.Access].
 func (c Change) Terms() []string {

@@ -229,6 +229,7 @@ func (a stopAsk) ask(ctx context.Context, f flags, cfg takeConfig, stderr io.Wri
 	firing := ctx
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
+	look = readHookTurns(f.say).dated(look)
 	src := newHoldSource()
 	left = oneAtATime(left)
 	h.stepsLeft = counted(src, left)

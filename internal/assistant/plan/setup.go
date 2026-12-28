@@ -89,7 +89,6 @@ type Seat struct {
 	Name         string              `json:"name"`
 	Enrolled     bool                `json:"enrolled"`
 	Satisfied    bool                `json:"satisfied"`
-	Step         string              `json:"step"`
 	Detail       string              `json:"detail"`
 	Requirements []setup.Requirement `json:"requirements"`
 	// Module is the agent's own setup at a module, nil at any other
@@ -351,13 +350,6 @@ func agentSteps(in Input, name string) []step {
 		if who == "" {
 			who = handle
 		}
-		title := "Finish " + who + "'s setup on " + name
-		switch seat.Step {
-		case "create_app":
-			title = "Create " + who + "'s app on " + name
-		case "install_app":
-			title = "Install " + who + "'s app on " + name
-		}
 		open := in.Page
 		if in.Agent != nil {
 			open = in.Agent(handle, seat.Name)
@@ -370,7 +362,7 @@ func agentSteps(in Input, name string) []step {
 				open = in.AgentForm(handle, seat.Name) // the company's form has no box of an agent's
 			}
 		}
-		s := step{PlanStep: wire.PlanStep{ID: "seat-" + handle, Title: title, Where: setup.Here,
+		s := step{PlanStep: wire.PlanStep{ID: "seat-" + handle, Title: "Finish " + who + "'s setup on " + name, Where: setup.Here,
 			Kind: wire.PlanCrewlet, Text: seat.Detail}, required: true, live: true}
 		if open.Href != "" {
 			s.Open = &open

@@ -12,7 +12,7 @@ import (
 )
 
 // missWords is the engine's sentence a missed answer is handed back with.
-const missWords = "Your answer sends the person to GitHub without a link"
+const missWords = "Your answer sends the person to Google Cloud console without a link"
 
 // missRig runs one turn of rounds and answers what each harness run read, and
 // the turn's audit record and stream, as JSON.
@@ -22,7 +22,7 @@ func missRig(t *testing.T, rounds ...evals.Round) (requests []string, audit, str
 	f := assistanttest.NewRig(t, evals.RigOptions{
 		Tools:  []catalog.Tool{assistanttest.Tool(t, catalog.OpenOutsideTool)},
 		Person: &person, Rounds: rounds})
-	accepted, err := f.Ask("miss", "How do I add a repository variable?", nil)
+	accepted, err := f.Ask("miss", "How do I add a variable to our service?", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,9 +51,9 @@ func missRig(t *testing.T, rounds ...evals.Round) (requests []string, audit, str
 func TestAnAnswerWithARouteInWordsGetsOneCorrectionRound(t *testing.T) {
 	t.Parallel()
 	requests, audit, stream := missRig(t,
-		evals.Say("In GitHub open acme/web, then Settings, Secrets and variables, Actions."),
-		evals.Call("c1", catalog.OpenOutsideTool, map[string]any{"integration": "github", "root": "home"}),
-		evals.Say("The card opens GitHub."))
+		evals.Say("In Google Cloud open acme-prod, then Cloud Run, Variables and secrets."),
+		evals.Call("c1", catalog.OpenOutsideTool, map[string]any{"integration": "google_cloud", "root": "home"}),
+		evals.Say("The card opens Google Cloud."))
 	if len(requests) != 2 || strings.Contains(requests[0], missWords) || !strings.Contains(requests[1], missWords) {
 		t.Fatalf("%d runs, want two with the second the first to read the correction", len(requests))
 	}
@@ -69,8 +69,8 @@ func TestAnAnswerWithARouteInWordsGetsOneCorrectionRound(t *testing.T) {
 func TestALinkedAnswerGetsNoCorrectionRound(t *testing.T) {
 	t.Parallel()
 	requests, audit, _ := missRig(t,
-		evals.Call("c1", catalog.OpenOutsideTool, map[string]any{"integration": "github", "root": "home"}),
-		evals.Say("Open GitHub, then click Settings on the card's page."))
+		evals.Call("c1", catalog.OpenOutsideTool, map[string]any{"integration": "google_cloud", "root": "home"}),
+		evals.Say("Open Google Cloud, then click Variables on the card's page."))
 	if len(requests) != 1 {
 		t.Fatalf("%d runs, want one and no correction", len(requests))
 	}
@@ -84,12 +84,12 @@ func TestALinkedAnswerGetsNoCorrectionRound(t *testing.T) {
 func TestAMissThatStaysIsRecorded(t *testing.T) {
 	t.Parallel()
 	requests, audit, _ := missRig(t,
-		evals.Say("In GitHub open acme/web, then Settings, Secrets and variables, Actions."),
-		evals.Say("No link reaches it: in GitHub open the repository, then click Settings."))
+		evals.Say("In Google Cloud open acme-prod, then Cloud Run, Variables and secrets."),
+		evals.Say("No link reaches it: in Google Cloud open the service, then click Variables."))
 	if len(requests) != 2 {
 		t.Fatalf("%d runs, want the answer and one correction", len(requests))
 	}
-	if !strings.Contains(audit, `"outside_unlinked":["github"]`) {
-		t.Errorf("audit = %s, want github recorded as unlinked", audit)
+	if !strings.Contains(audit, `"outside_unlinked":["google_cloud"]`) {
+		t.Errorf("audit = %s, want google_cloud recorded as unlinked", audit)
 	}
 }

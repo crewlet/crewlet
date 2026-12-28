@@ -287,7 +287,7 @@ export type Answered = (field: string) => string;
 /**
  * Whether a requirement is asked for, as the form's answers now stand.
  *
- * A FIELD ASKED UNDER AN ANSWER, not in general. GitHub's organization token
+ * A FIELD ASKED UNDER AN ANSWER, not in general. An organization's token
  * is one: choose "every repository in the organization" and it is the one
  * thing standing between that answer and its being true; choose the other and
  * it is a credential the company never uses. Always asked, it blocked a
@@ -1310,8 +1310,8 @@ export function SetupForm({
       const connected = next === null && (connecting || finished);
       // WHAT THE BUTTON SAID. The title and the button already branch on
       // `connecting` — "a title reading Connect over a Save button is the
-      // wrong promise" — and the toast did not, so a dialog headed "GitHub
-      // settings", submitted with Save, confirmed with "GitHub connected".
+      // wrong promise" — and the toast did not, so a dialog headed "Slack
+      // settings", submitted with Save, confirmed with "Slack connected".
       toast.ok(
         rotated
           ? `${title} credentials rotated and republished`

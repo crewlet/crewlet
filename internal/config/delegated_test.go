@@ -160,7 +160,7 @@ func TestAMergeRuleAddsOnlyPathGlobsItCanMatch(t *testing.T) {
 	}
 }
 
-// A rule's required checks are held to a merge or deploy rule, one GitHub
+// A rule's required checks are held to a merge or deploy rule, one
 // repository's branch per entry, and names a check run can carry, each once;
 // the rule hands them to the engine as written.
 //
@@ -229,49 +229,6 @@ func TestARuleRequiresChecksOnlyOfABranchItReleases(t *testing.T) {
 		_, parseErr := config.ParseCompany([]byte(delegatedDoc(t, c.rules)))
 		if p, ok := problemAt(parseErr, c.path); !ok || p.Kind != c.kind {
 			t.Errorf("%s: %v, want %s at %s", c.name, parseErr, c.kind, c.path)
-		}
-	}
-}
-
-// A required check of a repository the company's GitHub does not cover is
-// advised, never refused: it is never read, since no merge or deploy is asked
-// there. An owner given by reference is known only at run time, so nothing is
-// advised against it.
-func TestARequiredCheckOutsideTheCompanysGitHubIsAdvised(t *testing.T) {
-	t.Parallel()
-	rules := "    - {kinds: [pr_merge], delegates: [security-a], escalate_to: [ops-lead], required_checks: [" +
-		"{repo: acme/api, branch: main, checks: [test]}, {repo: other/api, branch: main, checks: [test]}]}\n"
-	advised := func(github string) []string {
-		t.Helper()
-		doc := delegatedDoc(t, rules)
-		if github != "" {
-			doc = strings.Replace(doc, "integrations:\n", "integrations:\n  github: "+github+"\n", 1)
-		}
-		cfg, err := config.ParseCompany([]byte(doc))
-		if err != nil {
-			t.Fatalf("parse: %v", err)
-		}
-		var out []string
-		for _, w := range cfg.AdvisoryWarnings() {
-			if strings.Contains(w.Path, "required_checks") {
-				out = append(out, w.Path)
-			}
-		}
-		return out
-	}
-	first := "delegated_decisions.rules[0].required_checks[0].repo"
-	second := "delegated_decisions.rules[0].required_checks[1].repo"
-	for _, c := range []struct {
-		name, github string
-		want         []string
-	}{
-		{"no GitHub", "", []string{first, second}},
-		{"an organization", "{enabled: true, webhook_secret: s, provisioning: {org: Acme}}", []string{second}},
-		{"an organization by reference", "{enabled: true, webhook_secret: s, provisioning: {org: '${GH_ORG}'}}",
-			nil},
-	} {
-		if got := advised(c.github); strings.Join(got, " ") != strings.Join(c.want, " ") {
-			t.Errorf("%s: advised %v, want %v", c.name, got, c.want)
 		}
 	}
 }

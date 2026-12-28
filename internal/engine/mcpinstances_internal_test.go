@@ -111,7 +111,7 @@ func TestTheStatusRecordRowDatesTheLongestWaitAcrossPasses(t *testing.T) {
 	first := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
 	waits := func(seat string) *credentialMissing {
 		return &credentialMissing{seat: seat, server: "tracker",
-			minting: map[string]integration.Kind{"TRACKER_TOKEN": integration.KindGitHub}}
+			minting: map[string]integration.Kind{"TRACKER_TOKEN": integration.KindJira}}
 	}
 	held := []mcpOutcome{{server: "tracker", seat: pm, err: waits("pm")}}
 	stampSince(nil, held, first)
