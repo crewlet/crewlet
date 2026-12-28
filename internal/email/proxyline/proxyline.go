@@ -143,9 +143,17 @@ func readBytes(from io.Reader, line []byte) (netip.Addr, error) {
 	}
 	how, family, protocol := line[12], line[13]>>4, line[13]&0xf
 	length := int(binary.BigEndian.Uint16(line[14:]))
+	brokeOff := fmt.Errorf("%w: it broke off behind its first %d bytes", ErrNoLine, fixed)
 	const local, proxied = 0x20, 0x21
 	switch {
-	case how != local && how != proxied:
+	case how == local:
+		// THE BALANCER SPEAKS FOR ITSELF, whatever else it says: section 2.2 has a receiver throw all of
+		// that away, its family among it, and leaves no length out.
+		if _, err := io.CopyN(io.Discard, from, int64(length)); err != nil {
+			return netip.Addr{}, brokeOff
+		}
+		return netip.Addr{}, nil
+	case how != proxied:
 		return netip.Addr{}, fmt.Errorf("%w: it is of a version or a kind that isn't there", ErrNoLine)
 	case family > 3 || protocol > 2:
 		return netip.Addr{}, fmt.Errorf("%w: it is of a family or a protocol that isn't there", ErrNoLine)
@@ -154,10 +162,7 @@ func readBytes(from io.Reader, line []byte) (netip.Addr, error) {
 	}
 	rest := line[fixed : fixed+length]
 	if _, err := io.ReadFull(from, rest); err != nil {
-		return netip.Addr{}, fmt.Errorf("%w: it broke off behind its first %d bytes", ErrNoLine, fixed)
-	}
-	if how == local {
-		return netip.Addr{}, nil
+		return netip.Addr{}, brokeOff
 	}
 	const overIPv4, overIPv6 = 0x11, 0x21 // TCP, which an email comes over
 	size := map[byte]int{overIPv4: 4, overIPv6: 16}[line[13]]

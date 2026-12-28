@@ -119,6 +119,12 @@ func TestALineMayNameNobody(t *testing.T) {
 		"PROXY UNKNOWN " + strings.Repeat("f", 107-16) + "\r\n",
 		inBytes(0x20, 0x00, nil),
 		inBytes(0x20, 0x11, ends(v4, mx4)),
+		// A balancer that speaks for itself: section 2.2 has everything behind its first four bytes thrown
+		// away unread, a family that isn't there and any length among it.
+		inBytes(0x20, 0x41, ends(v4, mx4)),
+		inBytes(0x20, 0x13, ends(v4, mx4)),
+		inBytes(0x20, 0x00, make([]byte, 217)),
+		inBytes(0x20, 0xff, make([]byte, 65535)),
 		inBytes(0x21, 0x00, nil),
 		inBytes(0x21, 0x00, ends(v4, mx4)),
 		inBytes(0x21, 0x12, ends(v4, mx4)), // over UDP, which no email comes by
@@ -189,7 +195,8 @@ func TestAConnectionThatSaysNothingIsNoBrokenLine(t *testing.T) {
 	if _, err := proxyline.Read(iotest.ErrReader(os.ErrDeadlineExceeded)); !errors.Is(err, proxyline.ErrNoLine) {
 		t.Errorf("one that stays and says nothing ends with %v", err)
 	}
-	for _, line := range []string{text(at("93.184.215.14:53211"), at("192.0.2.7:25")), of(at("[2606:2800::1]:1"), at("[2001:db8::7]:25"), 4, 0, 0)} {
+	for _, line := range []string{text(at("93.184.215.14:53211"), at("192.0.2.7:25")), of(at("[2606:2800::1]:1"), at("[2001:db8::7]:25"), 4, 0, 0),
+		inBytes(0x20, 0x00, make([]byte, 300))} {
 		for n := 1; n < len(line); n++ {
 			if got, err := proxyline.Read(strings.NewReader(line[:n])); !errors.Is(err, proxyline.ErrNoLine) || got.IsValid() {
 				t.Errorf("the first %d bytes of %q are from %v with %v", n, line, got, err)
@@ -287,13 +294,13 @@ func (c *counted) Read(p []byte) (int, error) {
 
 // FuzzRead: whatever stands in front of a connection, nothing breaks, no more is read than a line may
 // have and exactly the line where it is a good one, and whoever is named by a line of text is named by the
-// same line written anew.
+// same line written anew. What a load balancer says of itself may be of any length.
 func FuzzRead(f *testing.F) {
 	v4, mx4 := at("93.184.215.14:53211"), at("192.0.2.7:25")
 	v6, mx6 := at("[2606:2800:21f::1]:53211"), at("[2001:db8::7]:25")
 	for _, line := range []string{
 		"", behind, text(v4, mx4), text(v6, mx6), of(v4, mx4), of(v6, mx6, 3, 0, 4, 1, 2, 3, 4), "PROXY UNKNOWN\r\n",
-		"PROXY UNKNOWN \r\n", inBytes(0x20, 0, nil), inBytes(0x21, 0x31, make([]byte, 216)), inBytes(0x21, 0x11, nil),
+		"PROXY UNKNOWN \r\n", inBytes(0x20, 0, nil), inBytes(0x20, 0x41, make([]byte, 300)), inBytes(0x21, 0x31, make([]byte, 216)), inBytes(0x21, 0x11, nil),
 	} {
 		f.Add([]byte(line + behind))
 	}
@@ -304,7 +311,7 @@ func FuzzRead(f *testing.F) {
 			if client.IsValid() || !errors.Is(err, proxyline.ErrNoLine) && !errors.Is(err, proxyline.ErrNothing) {
 				t.Fatalf("%q is from %v with %v", raw, client, err)
 			}
-			if from.n > 16+216 {
+			if own := bytes.HasPrefix(raw, []byte("\r\n\r\n\x00\r\nQUIT\n\x20")); from.n > 16+216 && !own {
 				t.Fatalf("%d bytes of %q were read", from.n, raw)
 			}
 			return
