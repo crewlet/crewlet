@@ -44,23 +44,32 @@ var fates = map[email.State]fate{
 			switch why {
 			case WhyAddress:
 				return "the address does not exist."
+			case WhyFull:
+				return "their inbox is full, so it came back."
+			case WhySpam:
+				return "a mail server on its way to them took it for spam, or has another rule against it."
+			case WhyUnsaid:
+				return "a mail server took it and sent it back later, and gave no reason that Crewlet can read."
 			case WhyTried:
-				return "it was tried for days, and their mail server never took it."
+				return "it was tried for days, and no mail server took it."
 			case WhyUnfit:
 				return "Crewlet could not send it as it was written. That is no fault of theirs or yours."
 			}
-			return "their mail server did not take it."
+			return "the mail server that was to take it said no."
 		},
 		next: func(why Why, _ bool) string {
-			if why == WhyAddress {
+			switch why {
+			case WhyAddress:
 				return "nobody writes to this address again. If the work needs the email, look for the right address."
+			case WhySpam:
+				return "do not write the same again in other words, which makes it worse. If the work needs it, find another way."
 			}
 			return "it is not sent again. If the work needs it, write a new one later, or find another way."
 		},
 	},
 	email.StateUnsure: {
 		became:  "may have arrived, and nobody can tell.",
-		because: func(Why) string { return "their mail server took all of it twice, and gave no answer." },
+		because: func(Why) string { return "the mail server it went to took all of it twice, and gave no answer." },
 		next: func(Why, bool) string {
 			return "it is not sent a third time. Do not write the same again, since they may have it twice."
 		},

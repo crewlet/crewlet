@@ -466,7 +466,7 @@ func TestTheReasonIsNeverAnotherServersWords(t *testing.T) {
 	if err != nil || r.Why != "" || strings.Contains(string(w.BodyRaw), "forward your") {
 		t.Fatalf("the wake says why with %q (%v):\n%s", r.Why, err, w.BodyRaw)
 	}
-	if got := told(t, r); strings.Contains(got, "forward your") || !strings.Contains(got, "their mail server did not take it.") {
+	if got := told(t, r); strings.Contains(got, "forward your") || !strings.Contains(got, "the mail server that was to take it said no.") {
 		t.Errorf("the agent reads another server's words, or nothing of why:\n%s", got)
 	}
 }
@@ -477,7 +477,7 @@ func TestAnAgentIsToldWhatBecameOfItsOwnEmail(t *testing.T) {
 	t.Parallel()
 	reasons := map[email.State][]string{
 		email.StateStopped:     {book.ReasonStopped, book.ReasonSilent, book.ReasonBroken},
-		email.StateUndelivered: {book.ReasonGone, book.ReasonTries, book.ReasonUnfit, "450 later"},
+		email.StateUndelivered: {book.ReasonGone, book.ReasonFull, book.ReasonSpam, book.ReasonUnsaid, book.ReasonTries, book.ReasonUnfit, "450 later"},
 		email.StateUnsure:      {""},
 		email.StateDropped:     {book.ReasonDomain},
 	}

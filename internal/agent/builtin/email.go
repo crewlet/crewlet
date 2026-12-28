@@ -505,12 +505,12 @@ func standing(s email.Standing) emailStanding {
 		}
 		return emailStanding{"on_its_way", is + " passed its check and is on its way to them." + more}
 	case email.StateDelivered:
-		return emailStanding{"delivered", is + " has reached their mail server." + more}
+		return emailStanding{"delivered", is + " has left, and a mail server took it." + more}
 	case email.StateUndelivered:
-		return emailStanding{"not_delivered", is + " passed its check, and their mail server did not take it. It is not sent again."}
+		return emailStanding{"not_delivered", is + " passed its check and did not arrive. It is not sent again."}
 	case email.StateUnsure:
-		return emailStanding{"unsure", is + " may have arrived, and nobody can tell: their mail server gave no answer. It is not sent " +
-			"again."}
+		return emailStanding{"unsure", is + " may have arrived, and nobody can tell: the mail server it went to gave no answer. It is " +
+			"not sent again."}
 	case email.StateStopped:
 		return emailStanding{"stopped", is + " will not leave: " + emailwake.Stopped(s) + " Whoever waited for it gets a fixed sentence " +
 			"of the company's instead. Write no other one."}
