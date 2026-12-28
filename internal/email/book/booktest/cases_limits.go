@@ -119,12 +119,12 @@ func anEmailWithoutRoomSaysSo(w *world) {
 		w.lost(errOf(w.book.Claim(w.Context(), w.message(id), "early")), "one more on a day that is used up")
 		stands(id, email.StateWaiting, book.ReasonNoRoom, 0)
 	}
-	w.pass(midnight().Sub(w.time()))
+	w.at(midnight())
 	w.claim(ids[1])
 	stands(ids[1], email.StateWaiting, "", 1)
 	w.lost(errOf(w.book.Claim(w.Context(), w.message(ids[2]), "early")), "a second one on the next day")
 	stands(ids[2], email.StateWaiting, book.ReasonNoRoom, 0)
-	w.pass(midnight().Sub(w.time()))
+	w.at(midnight())
 	w.lost(errOf(w.book.Claim(w.Context(), w.message(ids[2]), "late")), "one whose word is too old")
 	stands(ids[2], email.StateChecking, "", 0)
 }

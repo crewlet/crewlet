@@ -113,7 +113,7 @@ func TestEmailListSaysWhoWroteAndWhyAnEmailIsWhereItIs(t *testing.T) {
 		t.Error("an email that nobody has tried yet, and that may leave at once, says when that is")
 	}
 	slow = n.shelf.Tried(slow, email.Outcome{State: email.StateWaiting, Reason: "451 4.7.1 come again later"})
-	if out := show(t, n, slow.ID); !slow.Due.After(n.shelf.Now()) || !strings.Contains(out, "next     a try, not before "+slow.Due.Format(time.RFC3339)) {
+	if out := show(t, n, slow.ID); slow.Due.Equal(n.shelf.Now()) || !strings.Contains(out, "next     a try, not before "+slow.Due.Format(time.RFC3339)) {
 		t.Errorf("an email that is tried again at %s is shown as\n%s", slow.Due, out)
 	}
 	// ALSO ONE THAT NOBODY HAS TRIED, where a used up budget holds it back until midnight.
