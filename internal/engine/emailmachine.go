@@ -41,11 +41,7 @@ func (e *Engine) emailFits(boot *config.Bootstrap, n nodebudget.Node, bytes int6
 // start: a container is given more in place, and a model gets more slots with a revision. The
 // programs of modules and Ask Crewlet's box give way to email, as they do at a start.
 func (e *Engine) testEmailMemory(context.Context) coord.MailTest {
-	read := e.gitMemory
-	if read == nil {
-		read = nodememory.Read
-	}
-	has, err := read()
+	has, err := e.readMemory()
 	if err != nil {
 		return coord.MailTest{Answer: coord.MailCantTell, Said: fmt.Sprintf("How much memory this server has can't be read: %v.", err)}
 	}

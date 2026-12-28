@@ -64,6 +64,15 @@ func (e *Engine) budgetNode(boot *config.Bootstrap) nodebudget.Node {
 	return n
 }
 
+// readMemory reads this node's memory, or what a test declares in its place. EVERY LINE OF A
+// NODE IS JUDGED BY THE ONE READING, or a node keeps by one what the other refuses it for.
+func (e *Engine) readMemory() (nodememory.Memory, error) {
+	if e.gitMemory != nil {
+		return e.gitMemory()
+	}
+	return nodememory.Read()
+}
+
 // companyWork is what a company has a node run beside the engine: the kinds of run
 // it makes in boxes on the node's own host ([config.Company.HostRuns]), whether its
 // modules bring programs ([config.Company.RunsPrograms]), whether the node answers
@@ -85,11 +94,7 @@ type companyWork struct {
 // them beside what it cannot do without keeps none. EMAIL COMES FIRST, since a node without
 // that line takes none ([Engine.testEmailMemory]), while the other two run all the same.
 func (e *Engine) holdCompanyWork(boot *config.Bootstrap, c *config.Company) {
-	read := e.gitMemory
-	if read == nil {
-		read = nodememory.Read
-	}
-	m, err := read()
+	m, err := e.readMemory()
 	n, gitlet := e.budgetNode(boot), e.hostsGit(builtFrom(c))
 	n.Runs = c.HostRuns()
 	// A memory that can't be read sizes no line at all ([Engine.limitMemory]).
@@ -168,7 +173,7 @@ func (e *Engine) limitMemory(boot *config.Bootstrap, git *gitletMemory) error {
 		m, held, lines = git.memory, git.git, git.lines
 	} else {
 		var err error
-		if m, err = nodememory.Read(); err != nil {
+		if m, err = e.readMemory(); err != nil {
 			log.Warn("engine_memory_limit_unset", "error", err)
 			e.readingsBudget.Store(e.budgetNode(boot).UnsizedReadingBudget())
 			e.keepLiveAdvances(boot, nodememory.Memory{}, nil)

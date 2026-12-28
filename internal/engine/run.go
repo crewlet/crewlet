@@ -665,9 +665,10 @@ type Engine struct {
 	sizedByTheMachine string
 
 	// gitMemory is how nodememory.Declare, on the context New was given, has
-	// the git pool read the node's memory, kept likewise: its lanes and the
-	// code cache's background work are sized by it ([Engine.buildGitletHost]);
-	// nil reads the node's own, which a test binary refuses
+	// this node read its memory, kept likewise: its lines are sized by it
+	// ([Engine.readMemory]), and so are the git pool's lanes and the code
+	// cache's background work ([Engine.buildGitletHost]); nil reads the node's
+	// own, which a test binary refuses for Gitlet
 	// ([Engine.undeclaredCodeCache]).
 	gitMemory nodememory.Reader
 
