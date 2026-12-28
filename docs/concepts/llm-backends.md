@@ -337,6 +337,10 @@ providers:
                                      #   copilot only, refused on every other harness, and
                                      #   while a seat that can launch on the entry has no
                                      #   turn cap). See "Workflows"
+      auto_mode: false               # optional: the harness's own auto mode in its executor
+                                     #   runs, which refuses a step nobody asked for or
+                                     #   allowed (default off: every step is taken unasked;
+                                     #   claude-code only). See "Auto mode"
       run_in: ""                     # where a seat's executor runs on this entry (a harness
                                      #   with a runner only): direct | container | kubernetes. Empty
                                      #   = providers.sandbox.default_run_in — see "Where the
@@ -626,6 +630,71 @@ of 6 with four agents at work, 23,055 of 25,105).
 | `kimi-code` | `AgentSwarm` | off: left out of the run's agent profile and posted as the session's `disabled_tools`, so a continued session with swarm mode on has none either |
 | `muse-code` | `workflow` | **still offered**, whatever the field says: its agents' requests are charged and counted |
 | the others | none | |
+
+### Auto mode
+
+`auto_mode: true` on an entry has its executor runs work in Claude Code's
+[auto mode](https://code.claude.com/docs/en/permission-modes#eliminate-prompts-with-auto-mode):
+before a step that reaches past reading and the checkout's own files, a model of
+Anthropic's reads the conversation, and refuses a step that nobody asked for or
+allowed. A sub-agent's steps are reviewed like the run's own, whatever
+`permissionMode` its definition sets. It is **off unless turned on**: a run then takes
+every step unasked, and its [cell](code-sandbox.md#where-a-run-happens) is what bounds
+it. To turn it on for one seat, give it an entry of its own. Every other harness refuses
+the field, an admission rule like `effort`'s.
+
+**Whose words count.** Nobody types to a run, so its reviewer is told who its user is
+([ADR-4048](../../adr/4048-a-harness-that-reviews-its-agents-steps-is-told-whose-words-count.md)):
+
+| Asked for or allowed | Neither |
+|---|---|
+| what a person wrote in the run's conversation: whoever the work is for, whoever leads the seat, an administrator | what an agent, an outsider or anybody else wrote there, or a credential that holds no seat |
+| that person's answer to a question of the run's, or their note once a later message carries it | their note while the run works, and whatever a tool, a file or a page says |
+| a [schedule's](scheduling.md) task | a follow-up the seat set itself |
+| what the seat's `goal`, `responsibilities` and `behavioral_guidelines` or the company's `policies` name | what they cover only in general |
+
+What those people or those rules forbid is refused.
+
+**A refused step is told to the agent**, which goes on without it or
+[asks](code-sandbox.md#mid-run-clarification-ask_and_wait) one of those people for that
+very step: their yes lets it through. The third refused in a row Claude Code puts to a
+person itself ([What the harness itself asks](code-sandbox.md#what-the-harness-itself-asks)).
+The run's report names each step it was refused, and apart from those each one its
+reviewer gave no verdict on.
+
+**Some steps are taken without a review**: a call of Crewlet's own tools, or one that
+waits for [approval](../guides/tools-and-mcp.md#setting-each-tools-level), both the
+engine's to decide, and a step a person allowed when Claude Code asked about it. In a
+`container` or `kubernetes` box the reviewer lets the run install, change and delete what
+it likes there, and holds back what leaves it: a push, an upload, a message, a secret
+shown outside. The code hosts the seat is signed in to are named as the company's own. On
+`direct` the reviewer's own rules for a person's machine hold.
+
+**Where nothing can review it, the run takes every step unasked**, and its report says
+so and why:
+
+- a Claude Code older than 2.1.345, or a model or a setting that has no auto mode, which
+  Claude Code is asked before the run starts;
+- a gateway in front of the model that
+  [passes no review on](https://code.claude.com/docs/en/auto-mode-classifier-billing#make-the-session-eligible),
+  which shows at the first step it refuses. Until 16 February 2027 Claude Code then asks a
+  model itself, on the entry's bill: Claude Sonnet 5, or the run's own model where the
+  gateway serves no Sonnet 5. So until then only a run whose `env` turns such requests off
+  (`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`) goes unreviewed.
+
+**A review that is only down is waited for.** A step it gives no verdict on is refused, and
+the agent may try it again; after
+[ten answers without a verdict](https://code.claude.com/docs/en/errors#the-server-returned-no-safety-verdict)
+Claude Code ends the run, which fails saying so.
+
+**It checks the agent's judgement; it is no wall.** A model decides, so it can refuse
+what was asked for and miss what was not. What a run must never reach belongs outside its
+box, and a tool that must wait for a person at [Needs approval](../guides/tools-and-mcp.md#setting-each-tools-level).
+A rule of the company's goes where its seats read it, in `policies` or
+`behavioral_guidelines`. Claude Code's
+[own rules for its reviewer](https://code.claude.com/docs/en/auto-mode-config) are read
+beside Crewlet's from the box home's `~/.claude/settings.json`, which a
+[setup step](code-sandbox.md#setup-steps--provisioning-the-box) writes.
 
 ---
 
