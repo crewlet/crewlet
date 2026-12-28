@@ -528,7 +528,7 @@ Beside one of them may stand:
 | `except` | A path to who was named before, with `account` or `mention` |
 | `because` | Why it reaches them, said to them |
 | `waits` | `true` where somebody waits for this agent's answer |
-| `otherwise` | `true` for an entry that counts only where none before it named anybody |
+| `otherwise` | `true` for an entry that counts only where none before it named anybody of the company: an agent, or a [person](#people) by their account. A person is not woken, and counts all the same |
 
 ## Tools
 
