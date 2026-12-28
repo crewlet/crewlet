@@ -56,7 +56,7 @@ const ASKS: ModuleAsks = {
     example: "",
     note: "Payments may take a little more than a daily budget on a single day, and never more than thirty of them in a month.",
   },
-  jobs: ["code_host"],
+  jobs: ["chat", "chat_thread", "code_host"],
   products: [
     {
       name: "payments_tax",

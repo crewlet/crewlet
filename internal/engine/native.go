@@ -1695,7 +1695,8 @@ var _ builtin.ChannelDirectory = liveChannels{}
 // BOTH HALVES, since each alone admits a promise nobody can keep: a chat the
 // seat has no bot on gives it no tools, and a bot on a chat the company
 // doesn't run has no transport. Slack runs by being declared
-// ([Engine.startNotifications]'s rule).
+// ([Engine.startNotifications]'s rule); at a connection it is the account that the seat
+// was found to have there.
 //
 // THE ENGINE'S OWN CHAT NEEDS NO BOT: an agent seat of a Chatlet company posts
 // as itself, under Chatlet's feed source, into a public unit room.
@@ -1714,7 +1715,16 @@ func (c liveChannels) ChatOf(handle string) string {
 	if company.Config.Integrations.Slack != nil && seat.Slack.BotToken != "" {
 		return slack.Backend
 	}
-	return ""
+	on, _ := company.Config.VendorChat()
+	conn, err := c.engine.connection(on.Name)
+	if err != nil {
+		return ""
+	}
+	able, _, err := conn.Able(c.engine.agentsOn(conn.Name), c.engine.LookupSecret)
+	if err != nil || !slices.Contains(able, seat.Handle()) {
+		return ""
+	}
+	return conn.Name
 }
 
 // UnitChannels is every channel a unit DECLARES, once each, in chart order.

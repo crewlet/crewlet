@@ -247,6 +247,7 @@ func (r *reader) settle(d *Definition) {
 	r.settleProgram(d)
 	r.settleOutgoing(d, perAgent)
 	r.settleLabels(d)
+	r.settleWords()
 	r.settleServed(values)
 	r.settleTools(d)
 	r.settleSpend(d)
@@ -408,6 +409,19 @@ func (r *reader) settleUse(u use, values map[half]map[string]*held) {
 		if !r.labels[name] {
 			u.at.fail("names {%s}, and no entry of hosts has %q under where", u.place, name)
 		}
+		return
+	case scope == requestWord && u.spot.auth != "":
+		i := slices.IndexFunc(r.words, func(w requestPlace) bool { return w.auth == u.spot.auth && w.name == name })
+		switch {
+		case i < 0:
+			u.at.fail("names {%s}, and the auth has no %q under where", u.place, name)
+			return
+		case u.spot.identity:
+			u.at.fail(notWho, u.place)
+		case u.spot.signs:
+			u.at.fail(noSecret, u.place)
+		}
+		r.words[i].used = true
 		return
 	case u.spot.identity && scope == agentHalf.String() && !slices.Contains([]string{"handle", "short"}, name):
 		u.at.fail(notWho, u.place)
@@ -598,6 +612,22 @@ func (r *reader) settleTools(d *Definition) {
 	}
 }
 
+// requestPlace is a word that a program chooses for each request that goes out as an auth.
+type requestPlace struct {
+	at         at
+	auth, name string
+	used       bool
+}
+
+// settleWords refuses a word that a program would choose for nothing.
+func (r *reader) settleWords() {
+	for _, w := range r.words {
+		if !w.used {
+			w.at.fail("is chosen for each request and stands nowhere: name it in %s as {%s.%s}", w.auth, requestWord, w.name)
+		}
+	}
+}
+
 func (r *reader) settleOutgoing(d *Definition, perAgent map[string]bool) {
 	usedAuth, usedHost := map[string]bool{}, map[string]bool{}
 	for _, o := range r.outgoing {
@@ -617,6 +647,9 @@ func (r *reader) settleOutgoing(d *Definition, perAgent map[string]bool) {
 		if i := slices.IndexFunc(d.Auths, func(a Auth) bool { return a.Name == o.as }); i >= 0 {
 			if names := d.Auths[i].HostLabels(); len(names) > 0 {
 				o.at.fail("goes out as %q, which signs for {%s.%s}: a program chooses that, and this request's address is the file's", o.as, hostLabel, names[0])
+			}
+			if where := d.Auths[i].Where; len(where) > 0 {
+				o.at.fail("goes out as %q, which signs for {%s.%s}: only a request of the program's says what that is", o.as, requestWord, where[0].Name)
 			}
 			if place := d.lacks(d.Auths[i].SigV4); place != "" && !strings.Contains(o.host, "{"+place+"}") {
 				o.at.fail("goes out as %q, which signs for {%s}, and not every option has one: only a request whose host names that too does", o.as, place)

@@ -156,7 +156,7 @@ Chat is the human↔agent surface (DMs, channels, escalations) and where the DAC
 ```yaml
 chat:
   backend: chatlet   # the default — the engine is the chat system
-# backend: vendor    # Slack
+# backend: vendor    # Slack, or a module that is a chat
 # backend: none      # no chat at all
 ```
 
@@ -215,6 +215,10 @@ Clicking through [api.slack.com/apps](https://api.slack.com/apps) per agent stil
 
 Details (scopes, Events API, thread routing, the working-status indicator):
 [Slack integration](../integrations/slack.md).
+
+### Option C: another chat, from a module
+
+An installed module can be the company's chat, in the place of Slack. The question before its install says whether it is one: see [Configuration § A chat from a module](configuration.md#a-chat-from-a-module).
 
 ---
 

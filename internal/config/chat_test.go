@@ -132,7 +132,7 @@ func TestEveryVendorChatSurfaceIsReadFromOneStatement(t *testing.T) {
 			}
 			// AND CHATLET BESIDE IT IS REFUSED BY THE PATH IT WAS
 			// DECLARED AT, which is what an author has to delete.
-			path := vendor.declaredAt(cfg)
+			path := vendor.declaredAt(cfg).String()
 			if path == "" {
 				t.Fatalf("%s declares no path on a company that declares it", vendor.name)
 			}

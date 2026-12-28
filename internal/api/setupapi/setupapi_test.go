@@ -315,7 +315,7 @@ func newConfigSurface(t *testing.T, writers ...string) configFixture {
 		Modules: moduletest.Packages{moduletest.Digest: moduletest.Desk, postedDigest: posted, companysOnlyDigest: companysOnly,
 			robotsDigest: moduletest.Robots, cloudDigest: moduletest.Cloud, visitsDigest: moduletest.Visits(), levelledDigest: levelled, pagedDigest: paged, endingDigest: ending,
 			programmedDigest: programmed, registeredDigest: registered, appsDigest: moduletest.Apps(),
-			suiteDigest: moduletest.Suite()},
+			suiteDigest: moduletest.Suite(), loungeDigest: moduletest.Lounge, silentDigest: silent},
 		Now: func() time.Time { return pinned },
 	})
 	if err != nil {
@@ -2423,7 +2423,7 @@ func TestSlacksFormWritesTheChatsSettingAndConnectsSlack(t *testing.T) {
 	s.seed(t)
 
 	res := s.do(t, http.MethodPost, "/setup/integrations/slack/inputs",
-		`{"values": {"typing_status": "addressed"}}`, nil)
+		`{"values": {"chat.typing_status": "addressed"}}`, nil)
 	if res.Code != http.StatusCreated {
 		t.Fatalf("status = %d: %s", res.Code, res.Body)
 	}
@@ -2438,7 +2438,7 @@ func TestSlacksFormWritesTheChatsSettingAndConnectsSlack(t *testing.T) {
 	state := decode(t, s.do(t, http.MethodGet, "/setup/integrations/slack", "", nil))
 	rows, _ := state["requirements"].([]any)
 	for _, row := range rows {
-		if field, _ := row.(map[string]any); field["field"] == "typing_status" {
+		if field, _ := row.(map[string]any); field["field"] == "chat.typing_status" {
 			if field["value"] != "addressed" || field["present"] != true {
 				t.Errorf("the form shows %v, want the chat's own answer", field)
 			}

@@ -111,11 +111,16 @@ type reader struct {
 	people at
 	spend  at
 
-	// jobs are the engine's that the app does, told the events that say something to one,
-	// and timeless those of them that don't say when.
-	jobs     []at
-	told     []at
-	timeless []at
+	// jobs are the engine's that the app does, and chat and codeHost two of them. messages
+	// are where the events say where in the chat they stand, and threads what the chat does
+	// in a thread. told are the events that say something to the code host, and timeless
+	// those of them that don't say when.
+	jobs           []at
+	chat, codeHost at
+	messages       []at
+	threads        []at
+	told           []at
+	timeless       []at
 
 	// access and level are the agent's levels, and where its check reads one.
 	access, level at
@@ -131,6 +136,10 @@ type reader struct {
 
 	// labels are the parts of a host's name that a program chooses ([Host]).
 	labels map[string]bool
+
+	// words are what a program chooses for each request that goes out as an auth
+	// ([Auth.Where]).
+	words []requestPlace
 
 	// services are the labels that name the service a request is signed for.
 	services []service

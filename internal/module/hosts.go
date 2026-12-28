@@ -20,7 +20,7 @@ type Host struct {
 	Where []Label
 }
 
-// Label is one part between two dots of a host's name.
+// Label is one part between two dots of a host's name, or a word of an [Auth].
 type Label struct {
 	Name string
 
@@ -124,7 +124,7 @@ func (a at) hostEntry() Host {
 		"host": func(v at) { name = &v },
 		"where": func(v at) {
 			v.named(maxLabels, func(name string, v at) {
-				if l := v.label(name); l.Pattern != nil || len(l.OneOf) > 0 {
+				if l := v.label(name, true); l.Pattern != nil || len(l.OneOf) > 0 {
 					h.Where = append(h.Where, l)
 					if v.r.labels == nil {
 						v.r.labels = map[string]bool{}
@@ -154,7 +154,9 @@ func (a at) hostEntry() Host {
 	return h
 }
 
-func (a at) label(name string) Label {
+// label is what a program may choose for name: one of a list, or what a pattern holds
+// whole. inHost says that it stands between two dots of a host's name.
+func (a at) label(name string, inHost bool) Label {
 	l := Label{Name: name}
 	if a.node.Kind != yaml.SequenceNode {
 		if p := a.phrase(maxPattern); p != "" {
@@ -170,7 +172,7 @@ func (a at) label(name string) Label {
 	a.list(maxLabelValues, func(v at) {
 		switch word := v.phrase(63); {
 		case word == "":
-		case !isHostName(word+".example") || strings.Contains(word, "."):
+		case inHost && !isHostName(word+".example") || strings.Contains(word, "."):
 			v.fail("is no part between two dots of a host's name: small letters, digits and dashes")
 		default:
 			l.OneOf = append(l.OneOf, word)

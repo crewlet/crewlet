@@ -1781,7 +1781,7 @@ const perSeatTool: SetupToolState = {
   can_provision: false,
   requirements: [
     req({
-      field: "typing_status",
+      field: "chat.typing_status",
       label: "Working indicator",
       kind: "choice",
       required: false,

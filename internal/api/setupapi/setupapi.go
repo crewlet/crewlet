@@ -1111,6 +1111,9 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 			return ToolState{}, false
 		}
 		guide, reqs = c.Guide(), c.Requirements("", s.resolve)
+		if chat := c.Module.Jobs.Chat; chat != nil && chat.Status != nil {
+			reqs = append(reqs, workingStatus(company.Chat))
+		}
 		seats = s.moduleSeats(roster, c)
 		configured, enabled = c.Made, c.Made
 		inbound = c.Pasted("")

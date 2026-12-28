@@ -10,6 +10,10 @@
 // same checks in the background and the same status as an integration the engine
 // was built with, and neither the API nor the dashboard asks which it has.
 //
+// Where the app is what the company keeps its code at or talks on, the connection is that
+// part of the engine too, under the interface the engine's own have there ([CodeHost],
+// [Chat]).
+//
 // # Where a value is
 //
 // The company's answers are in its document, a secret as the ${NAME} it is

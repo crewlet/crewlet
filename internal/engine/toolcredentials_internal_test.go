@@ -416,7 +416,7 @@ mcp_servers:
     tools: {default: allow}
     shared: false
     command: "/nonexistent/definitely-not-mcp-atlassian"
-    optional_keys: [JIRA_USERNAME, JIRA_API_TOKEN, CONFLUENCE_USERNAME, CONFLUENCE_API_TOKEN]
+    optional_keys: [JIRA_USERNAME, JIRA_API_TOKEN]
 `)
 	e := &Engine{}
 	seat := c.Org.AgentSeatByHandle("swe")

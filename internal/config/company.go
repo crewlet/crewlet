@@ -1128,7 +1128,7 @@ func (c *Company) DeclaresIntegration(surface string) bool {
 	// statement of it the chat backend is derived from too: Slack counts on
 	// a seat's own app as well as on the org block.
 	if vendor, ok := chatVendorNamed(surface); ok {
-		return vendor.declaredAt(c) != ""
+		return vendor.declaredAt(c) != nil
 	}
 	in := c.Integrations
 	if slices.Contains(growthBlockKeys(), surface) {

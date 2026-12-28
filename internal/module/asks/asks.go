@@ -118,6 +118,14 @@ type Product struct {
 // Job is a part of the engine that a module answers for, whose word on it the engine takes.
 type Job string
 
+// JobChat is the company's chat: its people and agents talk there and nowhere else, and it
+// shows there that an agent works.
+const JobChat Job = "chat"
+
+// JobChatThread is what was said in a thread of that chat, which an agent is shown as its
+// program tells it.
+const JobChatThread Job = "chat_thread"
+
 // JobCodeHost is the company's code: its repositories, changes and checks are read there,
 // a merge or a deployment is decided on what it says, and a merge is made through it.
 const JobCodeHost Job = "code_host"
@@ -127,7 +135,7 @@ const JobCodeHost Job = "code_host"
 const JobCodeFiles Job = "code_files"
 
 // AllJobs is every one.
-var AllJobs = []Job{JobCodeHost, JobCodeFiles}
+var AllJobs = []Job{JobChat, JobChatThread, JobCodeHost, JobCodeFiles}
 
 // Valid reports whether j is one this build knows.
 func (j Job) Valid() bool { return slices.Contains(AllJobs, j) }
@@ -325,6 +333,12 @@ func Of(d *module.Definition) Asks {
 			if len(e.For) > 0 {
 				a.Events = append(a.Events, eventOf(e))
 			}
+		}
+	}
+	if c := d.Jobs.Chat; c != nil {
+		a.Jobs = append(a.Jobs, JobChat)
+		if c.Thread {
+			a.Jobs = append(a.Jobs, JobChatThread)
 		}
 	}
 	if h := d.Jobs.CodeHost; h != nil {

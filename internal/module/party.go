@@ -336,7 +336,7 @@ type Account struct {
 	// ID is what the vendor's events call it.
 	ID Path
 
-	// Name is what a mention holds, and what a person sees.
+	// Name is what a person sees, and a mention holds where it doesn't hold the ID.
 	Name Path
 
 	// Also are other ids the same account acts under.

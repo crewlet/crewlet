@@ -8,10 +8,11 @@ import (
 
 // workingStatus is when an agent shows that it is working on a message, asked
 // among the settings of the vendor's chat the company is on. The answer is the
-// company's own (`chat.typing_status`) and outlives that chat.
+// company's own (`chat.typing_status`) and outlives that chat. The field has the
+// name of its place: no setting of a module's can, since that holds a dot.
 func workingStatus(chat config.Chat) setup.Requirement {
 	req := setup.Requirement{
-		Field:      "typing_status",
+		Field:      "chat.typing_status",
 		Label:      "Working indicator",
 		Kind:       setup.KindChoice,
 		ConfigPath: "chat.typing_status",

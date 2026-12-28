@@ -1,7 +1,6 @@
 package config_test
 
 import (
-	"os"
 	"reflect"
 	"regexp"
 	"slices"
@@ -10,6 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/org"
 )
 
@@ -174,45 +174,40 @@ func TestAPersonsAccountsAreStoredAndCompared(t *testing.T) {
 	}
 }
 
-// A PERSON WITH AN ACCOUNT ON A CONNECTED CHAT APP IS REACHED THERE, so nobody is told
-// that they are not, and one with none on any is told of both.
-func TestAPersonIsReachedOnAConnectedChatApp(t *testing.T) {
+// A PERSON WITH AN ACCOUNT ON THE CHAT THE COMPANY IS ON IS REACHED THERE, whichever that
+// is, and one without it is told of, with what to fill in. An account at any other app is
+// nothing to go by.
+//
+// Mutation: judge a person by the first chat a company declares, though it is on none.
+func TestAPersonIsReachedOnTheCompanysChat(t *testing.T) {
 	t.Parallel()
-	raw, err := os.ReadFile("../module/testdata/tracker.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	chat := func(replace ...string) *module.Definition {
-		d, err := module.Parse([]byte(strings.NewReplacer(append([]string{"category: work", "category: chat", "version: 1.4.0", "version: 2.1.0"}, replace...)...).Replace(string(raw))))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return d
-	}
+	const connectedTo = "integrations: {lounge: {}}\n"
+	lounge := []string{"Acme Lounge", "`accounts.lounge`"}
 	for name, tc := range map[string]struct {
-		app     *module.Definition
-		contact string
-		says    []string
+		file, rest string
+		contact    string
+		says       []string
 	}{
-		"an account there":              {chat(), "{accounts: {stripe: u-jane}}", nil},
-		"one by reference":              {chat(), `{accounts: {stripe: "${JANE}"}}`, nil},
-		"none on either":                {chat(), "{github_login: jane}", []string{"Slack", "`slack_user_id`", "Acme Tracker", "`accounts.stripe`"}},
-		"one on an app that is no chat": {peopled("u-[a-z]+"), "{accounts: {stripe: u-jane}}", []string{"Slack"}},
-		"one where nobody is mentioned": {chat(`  mention: "@[{id}]"`+"\n", ""), "{accounts: {stripe: u-jane}}", []string{"Slack"}},
+		"an account there":              {moduletest.Lounge, connectedTo, "{accounts: {lounge: u-jane}}", nil},
+		"one by reference":              {moduletest.Lounge, connectedTo, `{accounts: {lounge: "${JANE}"}}`, nil},
+		"none anywhere":                 {moduletest.Lounge, connectedTo, "{}", lounge},
+		"one on another chat":           {moduletest.Lounge, connectedTo, "{slack_user_id: U0JANE}", lounge},
+		"one there, and Slack is it":    {moduletest.Desk, "integrations: {slack: {}}\n", "{github_login: jane}", []string{"Slack", "`slack_user_id`"}},
+		"a chat that names nobody":      {strings.Replace(moduletest.Lounge, `  mention: "<@{id}>"`+"\n", "", 1), connectedTo, "{}", nil},
+		"a company that is on no chat":  {moduletest.Lounge, "chat: {backend: none}\n" + connectedTo, "{}", nil},
+		"a chat that nobody connected":  {moduletest.Lounge, "", "{}", nil},
+		"an app that people are not on": {moduletest.Desk, connectedTo, "{}", nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			c := withModules(t, stripe+"integrations:\n  slack: {}\n  stripe: {}\nroles:\n  - {name: Jane, kind: human, contact: "+tc.contact+"}\n")
-			if err := c.AttachModules(t.Context(), packages{stripeDigest: tc.app}); err != nil {
-				t.Fatal(err)
-			}
+			c := lounging(t, tc.file, tc.rest+"roles:\n  - {name: Jane, kind: human, contact: "+tc.contact+"}\n")
 			var said string
 			for _, w := range c.AdvisoryWarnings() {
 				if w.Seat == "jane" {
 					said += w.Message
 				}
 			}
-			if (said == "") != (tc.says == nil) {
+			if (said == "") != (tc.says == nil) || strings.Contains(said, "Slack") && !slices.Contains(tc.says, "Slack") {
 				t.Fatalf("Jane is told of as %q, want %q in it", said, tc.says)
 			}
 			for _, want := range tc.says {
