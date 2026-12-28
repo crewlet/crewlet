@@ -1,0 +1,627 @@
+# Module Format
+
+Every key of a module's file, `module.yaml`: what it holds, and what it is held to. [Writing an Integration](../guides/writing-an-integration.md) shows how the parts work together, and [Modules](../getting-started/configuration.md#modules) is for a company that installs one.
+
+This is version 1 of the format. The engine reads the whole file when a module is packed, installed or loaded, and refuses one with anything wrong in it. It names each problem with its line, and a key it doesn't know is a problem.
+
+## How the file is written
+
+- **One YAML document**, at most 256 KiB, without anchors or aliases.
+- **A value with a brace goes in quotes** where it begins with one, stands inside `[…]`, or stands inside `{…}` with a comma in it: `"{company.key}"`.
+- **A name** (of a setting, a tool, a check) is small letters, digits and single underscores. It begins with a letter and has at most 40 characters.
+- **A length of time** is written `90s`, `5m` or `24h`. There is no unit for days.
+- **One or a list**: where a table says so, a single value may stand in place of a list of one.
+
+The tables mark a key that can't be left out with *needed*. Lengths are in characters.
+
+### Places
+
+A text may hold places in braces, which the engine fills: `Bearer {agent.token}`. Two braces stand for one that is meant as itself. What fills a place is never read as a text with places, so nobody outside gets a value by writing its name.
+
+| Place | Is | Stands in |
+|---|---|---|
+| `{company.<name>}` | An answer or a kept value of the company's | Everywhere but in a product's file |
+| `{agent.<name>}` | The same of the agent | What is done for one agent: its settings, box, servers, tools and its auth |
+| `{base.<name>}` | The company's half of the module's own file | A [product's](#products) file |
+| `{agent.handle}`, `{agent.name}`, `{agent.short}` | The agent's handle, its name, and its handle cut to 27 characters, which the engine fills | Where `{agent.<name>}` does |
+| `{agent.scope}`, `{agent.scope.<group>}`, `{agent.scope.first}` | What the agent is narrowed to, as a list; the named group of the scope's pattern, of each entry; the entry a person named first, for a scope that is `required` | Requests |
+| `{agent.permissions}` | What the agent holds one by one, as an object | A JSON body, alone |
+| `{agent.level}`, `{agent.permissions}`, `{agent.never}` | The level's label, what to tick for it, and what never to | `agent.steps` |
+| `{args.<name>}` | What the agent, the plan or the watch said | A tool's or a check's request |
+| `{jwt}`, `{hmac}` | The token or the signature made for this request | An auth |
+| `{request.<name>}`, `{host.<name>}` | What the program chose for the request, and for a label of its host | An auth |
+
+- **A secret stands only in an `auth`, in a webhook's `proof` and in the agent's own `box`.** Everywhere else it is refused, so what a module does with a credential is read in three places.
+- **A header, query value, form field or JSON key whose whole value is a place with nothing in it is left out** of what is sent. A place that may have no value can't stand beside other text.
+- **A list stands alone**, in a query, a form or a JSON body.
+- **An option's further value** is `{company.<setting>.<name>}`, and one part of a credential of several values `{agent.<kept>.<part>}`.
+
+### Paths
+
+A path says where a value stands in a message, which is a delivery to the webhook or a vendor's answer.
+
+| Written | Is |
+|---|---|
+| `a.b` | A key in an object |
+| `a["x.y"]` | A key with other characters |
+| `a[0]`, `a[]` | One item of a list, and all of them |
+| `header.X-Event`, `query.token` | A header or a query value of what carried the message |
+| `body.header` | A key that the message itself calls `header` or `query` |
+| `fetched.<name>` | What the program [looked up](#events) for the delivery |
+
+A path has at most 16 steps.
+
+### Values
+
+Where a table says *value*, any of these may stand:
+
+- a path: `issue.title`;
+- a text whose places are paths: `"{repository.full_name}#{issue.number}"`;
+- a list of up to six of either, of which the first that the message has counts.
+
+A moment (`at`, `expires`) is read as RFC 3339, the common ways without a zone (then UTC), an HTTP date, or a number since 1970 in seconds or thousandths of one. `expires` also takes a number of seconds from now.
+
+### Conditions
+
+A condition is a mapping of paths, all of which have to hold, at most 16.
+
+| Written | Holds where |
+|---|---|
+| `{action: opened}` | The value is that one |
+| `{action: [opened, reopened]}` | It is one of them, at most 64. `""` among them also takes a message with nothing there |
+| `{action: {not: [closed]}}` | It is none of them |
+| `{title: {has: urgent}}` | It contains one of them, whatever the case |
+| `{changes.body: {present: true}}` | Something is there. `null`, an empty object and an empty list are nothing |
+
+A test of one path takes one of `not`, `has` and `present`, and no two.
+
+### Words for people
+
+Where a table says *words*, the text may name what is on the vendor's screen as `**API keys**` or `**Settings > API keys**`, and link with `[words](https://…)`. Nothing else is markup. It may name an open answer of the form, such as `{company.account}`. A *sentence* is plain text on one line.
+
+## The definition
+
+| Key | | What it holds |
+|---|---|---|
+| `format` | *needed* | `1` |
+| `name` | *needed* | The module's name |
+| `version` | *needed* | Three numbers, `1.4.0`, and a suffix after a dash for one that isn't final |
+| `title` | *needed* | What the vendor calls itself, at most 40 |
+| `summary` | *needed* | What the module does, at most 160 |
+| `category` | *needed* | One of `chat`, `work`, `docs`, `code`, `alerts`, `cloud`, `mobile`, `design`, `support`, `sales`, `payments`, `advertising`, `analytics`, `ad_revenue`, `other` |
+| `products` | | Names of the [products](#products) in the package, at most 12 |
+| `hosts` | | Where requests go: [Hosts](#hosts) |
+| `company`, `agent` | | What is asked, made and kept: [The two halves](#the-two-halves), [The agent](#the-agent) |
+| `people` | | How the vendor knows a person: [People](#people) |
+| `auth` | | How requests are signed: [Auth](#auth) |
+| `answers` | | How the vendor says no: [Answers](#answers) |
+| `webhook` | | What the vendor sends: [Webhook](#webhook) |
+| `tools` | | What an agent can do there: [Tools](#tools) |
+| `spend` | | What is limited before a tool spends money: [Spend](#spend) |
+| `checks` | | What a plan or a watch may look at: [Checks](#checks) |
+| `pages` | | Pages of the vendor's a person can be shown: [Pages](#pages) |
+| `atlas` | | What the connection is on the [atlas](../concepts/atlas.md): [Atlas](#atlas) |
+| `jobs` | | The parts of the engine the app takes: [Jobs](#jobs) |
+| `program` | | The program in the package: [Program](#program) |
+
+### Hosts
+
+`hosts` is a list of at most 32. A request goes nowhere else, and whoever installs the module is shown the list. An entry is one of:
+
+- a host: `api.example.com`, with a port where it needs one;
+- a setting of the kind `url`, alone: `"{company.url}"`. Only such an address may lie in the company's own network;
+- a host with a part that is a choice, or a text with a shape: `"{company.region}.example.com"`;
+- a mapping, for a host of which the program chooses a part:
+
+| Key | | What it holds |
+|---|---|---|
+| `host` | *needed* | The name, with a place for each part: `"{service}.{region}.example.com"` |
+| `where` | *needed* | For each place, a list of at most 24 words or a pattern. At most 3 places, each all that stands between two dots |
+
+An entry comes to at most 64 hosts by what is chosen in it.
+
+### Products
+
+A module may hold several products that share one connection to the vendor. Each has a file of its own, `products/<name>.yaml`, with every key above but `format`, `name`, `version` and `products`. A company connects the module first, which is then the product's *base*, and each product it wants by itself.
+
+- `{base.<name>}` reads the company's half of the module's own file. A product has its own `hosts` and `auth`, and keeps nothing in its base.
+- `program` holds only `reads` and `looks_as` in a product's file.
+
+## The two halves
+
+`company` is asked once for a connection, `agent` for each agent that is turned on. Both have:
+
+| Key | | What it holds |
+|---|---|---|
+| `steps` | | What a person does at the vendor first: at most 12 *words* of 300 |
+| `settings` | | What a person fills in, by name, in the form's order. At most 40 |
+| `keeps` | | What nobody types: made by the engine, or found in an answer. At most 24 |
+| `check` | | The request that says whether the credentials work |
+
+### Settings
+
+| Key | | What it holds |
+|---|---|---|
+| `kind` | *needed* | `text`, `secret`, `url`, `email`, `choice`, `toggle`, `agent` (one of the company's) or `list` |
+| `label` | *needed* | At most 60 |
+| `hint` | | *Words* under the field, at most 160 |
+| `more` | | *Words* behind "Learn more", at most 600 |
+| `example` | | A made-up answer. Not for a secret |
+| `default` | | The answer where nobody gives one. Not for a secret |
+| `optional` | | `true` where nobody has to answer. Such a setting is folded away. Not beside a `default`, except for a toggle |
+| `none` | | For the kind `agent` alone: the answer "nobody" in words, which the form offers first |
+| `only` | | Another setting of the same half and the answer (one or a list) under which this one is asked: `{plan: team}` |
+| `shape` | | What a text, a secret or each entry of a list looks like |
+| `options` | | A choice's answers, at most 64 |
+| `run` | | A text a person runs at the vendor, whose last line is the answer. The company's alone |
+| `units` | | For a list of the company's: `project` or `space`. While nobody fills it in, it is each one that the company's units and seats name |
+
+A setting that nothing uses is refused, unless the module has a program, which is told every answer but the secrets.
+
+A **shape** has both of:
+
+| Key | | What it holds |
+|---|---|---|
+| `pattern` | *needed* | A regular expression (RE2) that the whole value has to match, at most 200 |
+| `says` | *needed* | The same in words, at most 60: a person reads these |
+
+An **option** is a word, or:
+
+| Key | | What it holds |
+|---|---|---|
+| `value` | *needed* | What is stored |
+| `label` | *needed* | What the form shows |
+| `note` | | What it means, at most 160 |
+| `with` | | Further values the answer stands for, by name, such as the hosts of a region |
+
+A **run** sets the vendor up to trust a key of the company's own. The person sees all of it before they run it.
+
+| Key | | What it holds |
+|---|---|---|
+| `by` | *needed* | `program`, which writes the text as the form is filled in |
+| `label` | *needed* | What the form calls it |
+| `language` | *needed* | `sh`, `json`, `yaml`, `sql`, or `text` for none |
+| `from` | *needed* | What the program is told: open settings, and at most one key the engine makes, each as `company.<name>` |
+| `hint`, `more` | | *Words* on where to run it, and what else to know |
+
+### Kept values
+
+| Key | | What it holds |
+|---|---|---|
+| `label` | | What the page calls it. One that nothing uses needs it |
+| `secret` | | `true` seals it. Needed with `make`, `issued` and `sign_in` |
+| `make` | | The engine makes it, once: `token` (43 characters), `hex` (64 digits), `whsec` (a Standard Webhooks key), `es256` (a key that signs a [JWT](#jwt)) or `authority` (which signs a [certificate](#sigv4)) |
+| `issued` | | A request that fetches it while an agent works |
+| `sign_in` | | A person of the company signs in for it. The company's alone, and one for a connection |
+| `by` | | `program`, where a request of the program's brings it |
+| `once` | | `true` for a secret the program brings for an agent and the vendor gives out a single time |
+
+A value with none of these is filled by a `check` or a handshake. Of a key pair, the halves to show are `{company.<name>.<part>}`.
+
+**`issued`** is a [request](#requests), and:
+
+| Key | | What it holds |
+|---|---|---|
+| `value` | one of the two | The path to the credential |
+| `parts` | | Paths by name, at most 8, for one that is several values |
+| `expires` | one of the two | The path to when it ends |
+| `lasts` | | How long it lives, `1m` to `24h`, where the answer never says |
+| `next` | | For a request that uses up what it asks with, such as a refresh token that works once: the company's setting that holds it, and the path to the next one |
+
+**`sign_in`** is OAuth's authorization code with PKCE:
+
+| Key | | What it holds |
+|---|---|---|
+| `authorize` | *needed* | The page the person is sent to |
+| `token` | *needed* | Where the engine trades the code |
+| `client` | *needed* | `id`, the place of a text setting (*needed*); `secret`, the place of a secret one; `in`, `header` or `form`: where the vendor wants the secret. The last two go together |
+| `scopes` | | What is asked for whatever the agents may do. With those of all levels, at most 50 |
+| `separator` | | `","` for a vendor that wants commas between scopes |
+| `query` | | What else the vendor's page wants. OAuth's own parameters are the engine's |
+| `revoke` | | Where a sign-in is ended (RFC 7009) |
+| `hint` | | *Words*: who should sign in |
+| `optional` | | `true` where the module does some of its work without |
+| `refused`, `by_hand` | | *Words*, at most 600: what else to say where the vendor no longer takes it, and how a person ends it there |
+
+### Check
+
+`check` is a [request](#requests) that only reads, and:
+
+| Key | | What it holds |
+|---|---|---|
+| `keeps` | | Kept values to fill, each by a path into the answer |
+| `expires` | | The path to when the credential ends. A person is told before |
+| `account` | | The agent's alone: who the credential is at the vendor |
+| `level` | | The agent's alone: the path to what the account may do, in the vendor's words |
+| `by` | | `program`, in place of all of these. Beside it only `account: {shared: true}` may stand |
+
+An **account** is what the engine knows an agent's own acts by, so a module that wakes agents needs it:
+
+| Key | | What it holds |
+|---|---|---|
+| `id` | *needed* | The path to what the vendor's events call it |
+| `name` | | The path to the name people see |
+| `also` | | One or a list of at most 8 paths to other ids it acts under |
+| `shared` | | `true` where several agents may have one account |
+
+## The agent
+
+`agent` has the keys above, and:
+
+| Key | | What it holds |
+|---|---|---|
+| `access` | | What an agent may do, and who makes its account |
+| `box` | | What enters its box |
+| `servers` | | The vendor's own MCP servers |
+| `leaves` | | A phrase, at most 160: what stays at the vendor of an agent that is turned off, where a person made its account |
+| `revoke` | | A [request](#requests) that ends the credential a person pasted, once the agent is off or gets another |
+
+### Access
+
+| Key | | What it holds |
+|---|---|---|
+| `by` | | `program`, where it makes and changes the accounts. Left out, a person does |
+| `levels` | | At most 12, least first: an agent without one has the first. `program` for the vendor's own, which it lists |
+| `permissions` | | In place of levels: what an agent is given one by one. Needs `by: program` |
+| `always` | | What the vendor puts into every credential beside those: `{metadata: read}` |
+| `scope` | | What an agent may be narrowed to |
+| `grants` | | Single permissions beside the level, which the program lists |
+| `never` | | Permissions, in the vendor's words, that an agent's credential is refused with. For a person who makes the account |
+| `rotates` | | `true` where a person may ask for a new credential |
+| `changes` | | The sentences of each change's steps |
+| `trips` | | What a person is sent to the vendor for |
+
+A **level**:
+
+| Key | | What it holds |
+|---|---|---|
+| `value`, `label` | *needed* | Its name, and what a person reads |
+| `note` | | What it allows, at most 160 |
+| `administers` | | `true` for one that administers the account there: whoever gives it signs in again |
+| `permissions` | | What to tick at the vendor, beside what the level before it has. For a person who makes the account |
+| `scopes` | | What the company's [sign-in](#kept-values) needs for it, all of it |
+| `is` | | One or a list: what the vendor calls it, where `check.level` reads. Left out, its `value` |
+
+A **permission** given one by one, under the name the vendor's API has for it:
+
+| Key | | What it holds |
+|---|---|---|
+| `label` | *needed* | What the vendor's page calls it |
+| `only` | | `write`, for one that isn't given for reading |
+| `administers` | | `write`, where giving that takes a fresh sign-in |
+| `needs`, `because` | | Other permissions it does nothing without, `{contents: write}`, and why. Both or neither |
+
+A **scope**:
+
+| Key | | What it holds |
+|---|---|---|
+| `label`, `one` | *needed* | What they are, and a single one: `Projects`, `project` |
+| `empty` | or `required` | What an agent that names none reaches |
+| `required` | | `true` where every agent has to name one |
+| `shape` | | What an entry looks like. Its pattern's named groups are places |
+
+**Grants** have the words around them:
+
+| Key | | What it holds |
+|---|---|---|
+| `whole`, `account` | *needed* | Where one that names no entry of the scope holds, and one for the whole connection |
+| `permission`, `refusal` | | What an agent asks for one by, and how the vendor says that it lacks one |
+
+**`changes`** has a list of at most 6 steps for any of `create`, `enable`, `level`, `scope`, `grants`, `mint`, `disable`, `revoke`, `remove`, `rotate` and `retire`. Where a person makes the account, only `level`, `scope` and `grants`. A step is a sentence, or:
+
+| Key | | What it holds |
+|---|---|---|
+| `say` | *needed* | The sentence, at most 160. It may name `{agent}`, `{account}`, `{level}` and `{scope}` |
+| `note` | | What else to know |
+| `verb` | | What it is drawn as: `create`, `grant`, `mint`, `enable`, `rerole`, `scope`, `disable`, `revoke`, `remove`, `rotate`, `restore` or `ungrant` |
+
+A **trip**, by its name, has `by: program` and the `label` of its button. Both are *needed*.
+
+### Box
+
+| Key | | What it holds |
+|---|---|---|
+| `env` | | Variables, at most 24, in capitals. Those the box itself runs on (`PATH`, `HOME`, `GIT_…`, proxies) are refused |
+| `files` | | Files by their path in the module's own folder, at most 24 of 8000. A variable has to say where that is, with `{box.folder}`. In a `.json` file, what fills a place is escaped |
+| `git` | | The host that git in the box is signed in to |
+
+**`git`** has `host`, `user` and `password`, all *needed*, and `name` and `email`, both or neither: whom the agent's commits are by.
+
+Only an agent's own secret enters a box, never the company's.
+
+### Servers
+
+By name, at most 12. Their tools reach an agent as `<connection>_<tool>`.
+
+| Key | | What it holds |
+|---|---|---|
+| `url` | *needed* | Its address, at one of `hosts` |
+| `as` | | The [auth](#auth), else `agent` |
+| `meta` | | Fields added to the `_meta` of each message |
+| `only` | | A setting and the answer under which agents have it: `{company.url: "https://example.com"}` |
+
+## People
+
+Each of the company's people may say once who they are at the vendor. From then on the engine knows who acted and who wrote.
+
+| Key | | What it holds |
+|---|---|---|
+| `label` | *needed* | What the vendor calls such an account |
+| `hint` | | *Words*: how a person finds theirs |
+| `shape` | | What one looks like |
+| `ignore_case` | | `true` where two that differ in case alone are one |
+| `mention` | | How an agent names a person in what it writes: `"<@{id}>"` |
+
+## Requests
+
+A request has one address, under its method:
+
+| Key | | What it holds |
+|---|---|---|
+| `get`, `head`, `post`, `put`, `patch`, `delete` | one *needed* | The address, `https://` and one of `hosts` |
+| `as` | | The [auth](#auth) it goes out as. Left out: `company` for the company's half, `agent` for an agent's. `nobody` for no credential |
+| `headers`, `query` | | Fields by name, at most 40 |
+| `json`, `form`, `text` | | The body, one of the three. JSON is at most 12 deep |
+| `writes` | | Whether it changes something at the vendor. Left out: false for GET and HEAD, true for the rest |
+
+The engine writes `Host`, `User-Agent`, `Accept-Encoding` and `Content-Length` itself.
+
+### Auth
+
+By name, at most 12: what the engine adds to a request on its way out.
+
+| Key | What it holds |
+|---|---|
+| `headers`, `query`, `form`, `json` | Fields added to those of the request |
+| `basic` | `user` (*needed*) and `password` |
+| `jwt` | A token signed for each request, which another field names as `{jwt}` |
+| `hmac` | A signature made for each request, which another field names as `{hmac}` |
+| `sigv4` | AWS's signature over all that is sent. Only `headers` and `query` may stand beside it |
+| `where` | Words that a program says of each request, `{request.<name>}`: for each a list or a pattern, at most 3 |
+
+#### JWT
+
+| Key | | What it holds |
+|---|---|---|
+| `algorithm` | *needed* | `RS256`, `ES256` or `HS256` |
+| `key` | *needed* | The secret. For `ES256` one with `make: es256` |
+| `lasts` | *needed* | `1m` to `1h` |
+| `key_id`, `issuer`, `subject`, `audience` | | The token's own fields |
+| `claims` | | Further claims by name |
+| `request` | | Binds the token to one request: `claim`, the claim that says which (*needed*), and `without`, query parameters the vendor leaves out of it |
+
+#### HMAC
+
+`hash` (`sha256`, `sha512` or `sha1`), `secret`, `signs` (the text it covers) and `value` (`"{hex}"` or `"{base64}"`, with what stands around it) are all *needed*.
+
+#### SigV4
+
+| Key | | What it holds |
+|---|---|---|
+| `service`, `region` | *needed* | What the signature is good for. `{host.<name>}` where the program chooses |
+| `key_id`, `secret` | or `certificate` | Whose key signs |
+| `token` | | What goes out beside a key that lives some hours |
+| `certificate` | | One the engine makes for each request, for IAM Roles Anywhere: `by`, a kept value with `make: authority`; `name`, who signs in; `lasts`, `1m` to `1h`. All *needed* |
+
+### Answers
+
+How the vendor says something else than HTTP does: 401 is refused, 403 forbidden, 404 and 410 gone, 429 busy, any 5xx down, and any other 4xx wrong.
+
+| Key | What it holds |
+|---|---|
+| `ok` | A condition that a 2xx has to meet as well |
+| `refused`, `forbidden`, `gone`, `busy`, `down` | One or a list of rules, read before what HTTP says. A rule has `status`, one or a list, `when`, a condition, or both |
+| `says` | A *value*: the vendor's own sentence about its answer |
+| `wait` | Beside `Retry-After`, one or a list of at most 4 headers that say how long to wait. Each is a name, or `header` and `when`, a condition, both *needed* |
+
+## Webhook
+
+| Key | | What it holds |
+|---|---|---|
+| `address` | | `company` (left out), `agent` where each agent's app has an address of its own, or both |
+| `steps` | one of the two | What a person does with the address at the vendor. With two addresses, under the name of each |
+| `register` | | `{by: program}` where the program gives the vendor every address that has no steps |
+| `proof` | *needed* | How a delivery is proven |
+| `handshakes` | | One or a list of at most 4: deliveries that only try the address |
+| `id` | *needed* | A *value*: the vendor's id of the event, the same in every try of it and at every address |
+| `at` | | A *value*: when it happened |
+| `events` | *needed* | At most 100. Every one whose `when` holds counts |
+| `missed` | | How a delivery nobody took comes again |
+| `gives_up` | | That the vendor stops sending after failures |
+
+**`proof`**:
+
+| Key | | What it holds |
+|---|---|---|
+| `kind` | *needed* | `hmac`, `token`, or `standard` for [Standard Webhooks](https://www.standardwebhooks.com), which needs nothing but the secret |
+| `secret` | *needed* | The place of the secret. With two addresses, under the name of each |
+| `header` | | Where the signature or the token stands |
+| `query` | | Where a token stands instead |
+| `part` | | One entry of a header written as a list, `t=…,v1=…` |
+| `hash`, `value`, `signs` | | As in an [HMAC](#hmac). `signs` names `{body}`, and may name `{time}`, `{address}` and `{header.<name>}` |
+| `time` | | When it was signed: `header` or `part`, and `within`, how old one may be, `1m` to `1h` (*needed*). Goes with `{time}` in `signs` |
+
+A **handshake** is answered and never read as an event:
+
+| Key | | What it holds |
+|---|---|---|
+| `when` | *needed* | The condition that tells it |
+| `echo` | *needed* | A *value*: what is sent back |
+| `header`, `text`, `key` | | Where it is sent back: in that header, as the whole body (`text: true`), or as JSON under that key. Left out: JSON under the echo's own last key |
+| `unsigned` | | `true` where it comes before the vendor has the secret |
+| `keep` | | A kept secret that the vendor sends in it, taken once. Needs `unsigned: true` |
+
+**`missed`** has `by: program` and `horizon`, how far back the vendor can send again (`1h` to `168h`), both *needed*, and `pace`, the least time between two (`1s`, which is what it is left out, to `1m`).
+
+**`gives_up`** has `after`, how long the vendor bears failures (`1h` to `168h`), and `remedy`, what a person does then. Both are *needed*.
+
+### Events
+
+| Key | | What it holds |
+|---|---|---|
+| `when` | *needed* | The condition that tells it |
+| `did` | *needed* | What happened, a sentence of the module's own, at most 200. No place may stand in it |
+| `do` | | What to do about it, the same way, at most 600 |
+| `for` | *needed* | Whom it wakes: one or a list of at most 12. An event that only `tells` has none |
+| `by` | with `for` | A *value*: the account that acted, or `nobody` |
+| `about` | with `for` | A *value*: what it belongs to. Events about one thing are handled together. Not beside `chat` |
+| `title`, `link` | | *Values* |
+| `text`, `writer` | | *Values*: what somebody wrote, and who |
+| `whole` | | `true` where `text` is all of the thing's text again |
+| `facts` | | Short pairs shown with it, at most 12. Not beside `chat` |
+| `work` | | The item it is about: `id` (*needed*), `key` and `project`, all *values* |
+| `chat` | | Where a message stands in the company's chat: `channel` and `message` (*needed*), `thread`, all *values*, and `direct`, `true` for one only its readers see. Needs the job [`chat`](#jobs) |
+| `answer` | | The module's tool that answers here: `with`, its name (*needed*), and `args`, *values* by name |
+| `tell_author` | | `true` where it is news to the agent that acted too |
+| `follows` | | For how long the agent that acted hears what else happens there: `1h` to `2160h`, which is what it is left out, or `false` |
+| `tells` | | What it says to the engine. `change`, for a code host: `address` and `state` (`merged` or `closed`), both *needed*, and `at` |
+| `fetch` | | `{by: program}`, which looks up what the delivery leaves out. The event reads it as `fetched.<name>`, but not in `when`, `by` or `tells` |
+
+An entry of **`for`** is a *value* that holds an account, or names agents in one of these ways:
+
+| Key | Names |
+|---|---|
+| `account` | The agents with that account, one or many |
+| `mention` | Whoever is mentioned in that text, written as `as` says: `"@{account}"` with the account's name, `"<@{id}>"` or `"agent:{handle}"` |
+| `project`, `space` | The lead of the unit, or the seat, that has that project or page space |
+| `followers` | `true`: agents named in this conversation before, or that acted in it |
+| `addressee` | `true`: the agent whose own address it came to |
+| `agent` | The agent in that setting: `"{company.owner}"` |
+
+Beside one of them may stand:
+
+| Key | What it holds |
+|---|---|
+| `except` | A path to who was named before, with `account` or `mention` |
+| `because` | Why it reaches them, said to them |
+| `waits` | `true` where somebody waits for this agent's answer |
+| `otherwise` | `true` for an entry that counts only where none before it named anybody |
+
+## Tools
+
+By name, at most 64. An agent calls one as `<connection>_<name>`, which may have at most 49 characters.
+
+| Key | | What it holds |
+|---|---|---|
+| `about` | *needed* | What it does, for the agent, at most 800. It may run over lines |
+| `args` | | What the agent says, by name |
+| a [request](#requests) | or `by` | What is sent |
+| `by` | | `program`, which answers in place of a request. `writes` is then *needed*, unless it `asks` |
+| `answer` | | What the agent reads of the answer: paths by name. Left out, all of it |
+| `from` | | The least level that has it |
+| `asks` | | That an administrator allows each call first |
+
+An **argument**:
+
+| Key | | What it holds |
+|---|---|---|
+| `about` | *needed* | At most 300 |
+| `kind` | | `text` (left out), `number`, `toggle`, `list`, `file` or `files`. A file needs `by: program` and `asks` |
+| `options` | | What a text may be |
+| `optional` | | `true` where the agent may leave it out |
+
+**`asks`**:
+
+| Key | | What it holds |
+|---|---|---|
+| `for` | *needed* | Why somebody is asked: `public`, `spend` or `admin`. With `by: program`, the most a call may come to, and only there `spend` |
+| `to` | *needed* without a program | What a call does, as it stands in the middle of the question: `refund charge {args.charge}` |
+| `final` | | `true` where nobody can undo it |
+
+With `by: program` the program says of each call what it does and what would be sent. The engine adds an argument `reason` to a tool that asks.
+
+### Spend
+
+| Key | | What it holds |
+|---|---|---|
+| `account` | *needed* | What the vendor bills: `label` (*needed*), `hint`, `example` and `shape` |
+| `note` | | How the vendor spends, for whoever allows a call |
+
+## Checks
+
+By name, at most 32: what a [plan or a watch](../concepts/checks.md) may look at, as the company. It only reads.
+
+| Key | | What it holds |
+|---|---|---|
+| `about` | *needed* | What it reads |
+| `needs` | *needed* | What the credential has to be allowed for it, in the vendor's words |
+| `args` | *needed* | What the plan or the watch says. Each has `from` or `shape`, and may be `optional` |
+| `fields` | *needed* | What it reads of the answer: paths by name, or a list of names with `by: program` |
+| a [request](#requests) | or `by` | What is sent, or `program` |
+| `said` | | The reading as a sentence of its arguments and fields, at most 200 |
+| `pending` | | A condition on an answer that isn't settled yet |
+| `holds` | | A request the vendor says yes to where the credential may make this one, or `{by: program}` |
+
+`from` is where the company named what the argument may be: `setting`, one of its settings, `atlas`, a kind of entry there, or both. At least one argument that isn't optional has it.
+
+## Pages
+
+By name, at most 32. The engine builds the address and sends nothing there. The first has nothing but its host to fill in.
+
+| Key | | What it holds |
+|---|---|---|
+| `label` | *needed* | The page in the vendor's words, one or a list of at most 4, outermost first |
+| `url` | *needed* | Its address |
+| `args` | | One name, with `from` as in a [check](#checks): what somebody picks one of |
+| `paths` | | `true` where a path may follow |
+| `except` | | Paths that may not, at most 24: `settings/*/export` |
+
+## Atlas
+
+| Key | What it holds |
+|---|---|
+| `vendor` | Whose account it is, else the module's name |
+| `account` | The vendor's name for it, from the settings. Two connections with one account are one entry |
+| `does` | One or a list of what the vendor does for the company: `chat`, `tracker`, `knowledge`, `code_hosting`, `ci`, `monitoring`, `alerting`, `dns`, `cdn`, `compute`, `object_storage`, `database`, `email`, `model_api`, `app_delivery`, `identity`, `analytics`, `monetization`, `advertising` |
+| `parts` | What the program reads there, by name, at most 16 |
+| `owns` | `domain`, `hostname` or both: names the vendor says are the company's own |
+
+A **part** is one listing behind a permission of its own:
+
+| Key | | What it holds |
+|---|---|---|
+| `by` | *needed* | `program` |
+| `label`, `needs` | *needed* | What it is, and what the credential has to be allowed |
+| `holds` | *needed* | One or a list of what an answer may be about |
+| `optional` | | `true` where a company need not allow it |
+| `does` | | As above, where the part has an entry |
+
+An entry of **`holds`** is a `kind`, narrowed by `under` to keys that have it after the vendor's name, or a `relation` with `from`, and `to` if it matters, each one or a list of kinds. No two parts hold the same.
+
+## Jobs
+
+At least one of:
+
+| Job | What it holds |
+|---|---|
+| `chat` | The app is the company's [chat](../getting-started/configuration.md#a-chat-from-a-module). `{}` is enough. `status` shows that an agent is at work: `every`, how often it is sent again, `3s` to `5m`, and `set`, a [request](#requests), both *needed*, and `clear`, one that takes it away. They may name `{args.channel}` and `{args.thread}`, and `set` also `{args.text}`. `thread: {by: program}` reads what stands before a message |
+| `code_host` | The app keeps the company's code |
+
+**`code_host`**:
+
+| Key | | What it holds |
+|---|---|---|
+| `by` | *needed* | `program` |
+| `called` | *needed* | What its people call a change, in small letters: `pull request` |
+| `repositories`, `changes` | *needed* | The addresses of a repository's page and a change's, with `{owner}/{name}`, or `{repository}` where its path may be longer, and `{number}` |
+| `issues`, `commits` | | The same with `{number}` and `{commit}` |
+| `shown` | *needed* | How its people write a change: `"{repository}#{number}"` |
+| `under` | *needed* | Whose repositories are the company's, at most 12 |
+| `files` | | `true` where the program also hands over a repository's files, for the atlas |
+
+## Program
+
+The package's WebAssembly program, `module.wasm`. What it is asked stands where that is needed, as `by: program`, and the engine asks it nothing else. [The protocol](https://github.com/crewlet/integrations/blob/main/sdk/protocol.md) has each question and its answer.
+
+| Key | | What it holds |
+|---|---|---|
+| `protocol` | *needed* | `1`. Not in a product's file |
+| `reads` | | Requests that change nothing though they are no GET, at most 64. Where the program may only look, it sends these, GET and HEAD |
+| `looks_as` | | `agents`, at a vendor where the company has no account of its own: checks, the atlas and what may be offered are then read as the agents that are on |
+
+An entry of **`reads`** has an address under its method, without a query. `*` stands for any one part of the path, and `*:search` for any with that verb. Beside it may stand:
+
+| Key | What it holds |
+|---|---|
+| `when` | What the request has to say: `query.<name>`, `form.<name>` or `json.<path>`, each with the values that pass |
+| `body` | All that it sends, to the letter |

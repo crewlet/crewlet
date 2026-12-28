@@ -2166,7 +2166,7 @@ An argument that merely *names* something missing (a `parent`, a `waiting_on` it
 Crewlet ships as one binary, and nothing under `internal/` is importable from outside its Go module, so an extension is never a library the engine loads. There are two other ways in, and neither changes the engine:
 
 - **A tool server** brings tools, over MCP. It is a separate process (or a remote URL), carries its own credentials, can be written in any language, and a server that crashes takes down a tool group rather than the engine. Everything above about `mcp_servers` is that surface.
-- **[A module](../getting-started/configuration.md#modules)** brings an integration: its settings, each agent's access, the webhook it receives and whom an event wakes, its tools, its checks and what the atlas reads. It is a file, with a WebAssembly program for what a file can't say, and an administrator installs it. Crewlet's own are in [crewlet/integrations](https://github.com/crewlet/integrations).
+- **[A module](../getting-started/configuration.md#modules)** brings an integration: its settings, each agent's access, the webhook it receives and whom an event wakes, its tools, its checks and what the atlas reads. It is a file, with a WebAssembly program for what a file can't say, and an administrator installs it. [Writing an Integration](writing-an-integration.md) shows how to make one.
 
 Two things they do not cover, and what to do instead:
 
