@@ -14,13 +14,13 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'say ./internal/chatlet TestALongerCopyThatBegins|TestATrimOfTheOpenerAlone 1'
-          - 'suite ./internal/statelog'
-          - 'suite ./internal/chatlet'
-          - 'seeds 14000494-14000494 13000164-13000164 14000000-14000600'
-          - 'seeds 11000000-11000500'
-          - 'seeds 12000000-12000500'
-          - 'say ./internal/engine Parted|Reanchor|Restored|Diverged|Verify|Unverified|Trim|LongerCopy 1'
+          - 'say ./internal/chatlet TestALongerCopyThatBegins|TestATrimOfTheOpenerAlone|TestAWriteThatAReanchor 1'
+          - 'say ./internal/statelog TestAnOlderRecordRightBehind|TestRowsRightBelow|TestAPurgeBetween 1'
+          - 'say ./internal/engine TestANodeRightBelowATrim|TestAPeerWhoseRowsEndRightBelow 1'
+          - 'on tmp/rebuilt-steps seeds 14000196 14000141 14000548 14000441 14000532 14000512 14000096 14000263 14000101 11000338 11000218 11000161 11000443 11000073 11000013 12000208 12000413'
+          - 'hist 14000096 14000141 14000263'
+          - 'hist 11000161 11000338 12000208'
+          - 'seeds 14000196 14000141 14000548 14000441 14000532 14000512 14000096 14000263 14000101 11000338 11000218 11000161 11000443 11000073 11000013 12000208 12000413'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,7 +29,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 2b8262462824440b741d02487f371bf71ff8c130
+          ref: a2a618d3b3f8c77c745bccfe70e8d18bdcceb097
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
