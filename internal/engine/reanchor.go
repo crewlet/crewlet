@@ -478,7 +478,7 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 		}
 	}
 	if in.OwnOpened > in.Generation && in.ClaimsIdentity {
-		if in.OwnElsewhere, err = statelog.OpenedOverOthers(ctx, running.domain, running.spec, enc, running.standing(),
+		if in.OwnHere, in.OwnElsewhere, err = statelog.OpenedOver(ctx, running.domain, running.spec, enc, running.standing(),
 			c.log.estate().Reader(), in.StreamCreatedAt, in.OwnOpened); err != nil {
 			return statelog.ReanchorInputs{}, reanchorUnread(err, "over which rows this node opened generation %d of "+
 				"%s couldn't be read", in.OwnOpened, stream)

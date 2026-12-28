@@ -296,6 +296,9 @@ type fleetNode struct {
 	id     string
 	db     *store.DB
 	estate store.ReplicatedHandle
+
+	// faulty makes a step of n's re-anchors fail, nil for none.
+	faulty func(*statelog.ReanchorDeps)
 	runner *statelog.Runner
 	// drained is told as the applier has read the log to its end.
 	drained chan struct{}
@@ -1085,7 +1088,7 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 		}
 	}
 	if in.OwnOpened > in.Generation {
-		if in.OwnElsewhere, err = statelog.OpenedOverOthers(ctx, d, spec, enc, w.standing(), db, in.StreamCreatedAt,
+		if in.OwnHere, in.OwnElsewhere, err = statelog.OpenedOver(ctx, d, spec, enc, w.standing(), db, in.StreamCreatedAt,
 			in.OwnOpened); err != nil {
 			return in, err
 		}
@@ -1404,7 +1407,11 @@ func (n *fleetNode) reanchorsAs(force, dies, discard bool) (statelog.ReanchorPla
 	landed := len(w.log.recs)
 	guard := fleetGuard(in, force)
 	guard.Discard = discard
-	plan, err := statelog.Reanchor(ctx, n.reanchorDeps(n.stream(), fleetReset{dies}), in, guard)
+	deps := n.reanchorDeps(n.stream(), fleetReset{dies})
+	if n.faulty != nil {
+		n.faulty(&deps)
+	}
+	plan, err := statelog.Reanchor(ctx, deps, in, guard)
 	w.log.answers = 0
 	for _, rec := range w.log.recs[min(landed, len(w.log.recs)):] {
 		if gen, opens := strings.CutPrefix(rec.subject, openerSubject); opens {

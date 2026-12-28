@@ -317,10 +317,11 @@ type ReanchorInputs struct {
 
 	// OwnOpened is the highest generation past these rows' that a record of this node's own
 	// opened on the log, 0 for none: an attempt that stopped behind it, which the next finishes.
-	// OwnElsewhere is that it was opened over other rows than these ([OpenedOverOthers]), so nodes may
-	// stand in it with those: it isn't these rows' to finish, and they open the one after it.
-	OwnOpened    uint32
-	OwnElsewhere bool
+	// OwnHere is that it says it was opened over these very rows ([OpenedOver]), and
+	// OwnElsewhere over others, so nodes may stand in it with those: it isn't these rows' to finish,
+	// and they open the one after it.
+	OwnOpened             uint32
+	OwnHere, OwnElsewhere bool
 
 	// Followed is the generation already open that these rows go on into, nil where they
 	// don't ([FollowOf]): then no other case is weighed.
@@ -1162,6 +1163,11 @@ func (in ReanchorInputs) Case() (ReanchorCase, uint64, error) {
 			"applier stops at that record, and a reanchor can't bring rows that old on. If you still have "+
 			"the database it replaced, stop this node, put the replaced database back and start it again, "+
 			"which loses nothing. If you don't, do the same with this node's newest backup. %s", in.Stream, in.OwnOpened, in.withoutReplaced())
+	if in.OwnOpened > in.Generation && in.OwnHere && in.lostRead() && len(in.ReanchoredPeers) == 0 {
+		// THIS CASE'S OWN ATTEMPT, stopped before it committed: no other leaves rows that the log goes on from. It is
+		// finished whoever serves the log below it, since every applier stops at its record.
+		return ReanchorLost, in.Position, nil
+	}
 	}
 	if in.lostRead() && len(in.ReanchoredPeers) == 0 {
 		return ReanchorLost, in.Position, nil
