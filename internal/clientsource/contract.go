@@ -138,7 +138,8 @@ var contract = []Entry{
 	// alarms.ts
 	{"NOTICE_AFTER_MINUTES", ReadScalar, "internal/statelog.TestTheDashboardSaysTheAlarmsOwnSpans"},
 	{"CLOSES_AFTER_MINUTES", ReadScalar, "internal/statelog.TestTheDashboardSaysTheAlarmsOwnSpans"},
-	{"NODE_GONE_ALARM", ReadScalar, "internal/statelog.TestTheDashboardKnowsTheAlarmOfANodeThatIsGone"},
+	{"NODE_GONE_ALARM", ReadScalar, "internal/statelog.TestTheDashboardKnowsTheAlarmsItActsOn"},
+	{"FLEET_SETTING_NOT_SET_ALARM", ReadScalar, "internal/statelog.TestTheDashboardKnowsTheAlarmsItActsOn"},
 
 	// engineErrors.ts
 	{"EngineErrorsAnswer", ReadInterface, "internal/api/queries.TestAFindingsPageReadsWhatTheErrorsAnswerSends"},
@@ -1151,6 +1152,11 @@ var contract = []Entry{
 	{"NodeSettingsChanged", ReadInterface, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
 	{"NodeSettingMove", ReadInterface, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
 	{"NodeSettingsByHand", ReadInterface, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
+	{"FleetSettings", ReadInterface, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
+	{"FleetSetting", ReadInterface, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
+	{"FleetSettingSaid", ReadInterface, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
+	{"FleetSettingsSet", ReadInterface, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
+	{"FleetSettingsChanged", ReadInterface, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
 
 	// links.ts
 	{"PAGE_ADDRESS_PREFIX", ReadScalar, "internal/doclet.TestTheDashboardAddressesAPageTheWayTheBacklinksReadIt"},
