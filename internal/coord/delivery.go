@@ -122,8 +122,8 @@ func (r EdgeRecord) Resolved(at Stored[InDeliveries]) EdgeRecord {
 }
 
 // EdgeAwayThreshold is how long the edge must have served nothing for the
-// absence to be recorded: Slack switches an app's events off after an hour of
-// failed deliveries, and only a person can switch them on again.
+// absence to be recorded: some apps, Slack among them, switch an app's events
+// off after an hour of failed deliveries, and only a person can switch them on again.
 const EdgeAwayThreshold = time.Hour
 
 // MaxDeliveryKeyBytes bounds a delivery key: a source, a separator and a

@@ -59,9 +59,9 @@ const CONNECTION_SUBJECT = "integrations.google_cloud.provisioning";
  * the subject), which the Google page says once. */
 export const sharedGoogleIssue = (issue: Issue) => issue.key.endsWith(`:${CONNECTION_SUBJECT}`);
 
-/** The company section of a tool: its own block, never an agent's. */
+/** The company section of a tool: its own block. */
 function companySection(tool: Tool): SetupToolState | undefined {
-  return tool.sections.find((s) => s.seat === undefined)?.tool;
+  return tool.sections[0]?.tool;
 }
 
 /** The identity project an answer names: its own field, else the provisioner's address. */

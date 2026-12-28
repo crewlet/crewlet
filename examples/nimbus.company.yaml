@@ -8,10 +8,10 @@
 # needs from outside is a model: Claude Code on the plan you already pay for.
 # examples/nimbus.config.yaml's header has the commands that run it.
 #
-# Every vendor surface is additive and documented on its own page — chat on
-# Slack (docs/integrations/slack.md), the tracker and the wiki on Jira and
-# Confluence (docs/integrations/jira.md, docs/integrations/confluence.md), a
-# code host such as GitHub or GitLab from the integration store
+# Every vendor surface is additive and documented on its own page — the
+# tracker and the wiki on Jira and Confluence (docs/integrations/jira.md,
+# docs/integrations/confluence.md), a chat such as Slack or a code host such
+# as GitHub or GitLab from a module
 # (docs/getting-started/configuration.md#modules).  Chat, the tracker and the
 # wiki are each ONE axis: a vendor there replaces the engine's own
 # (`chat.backend`, `tracker.backend`, `knowledge.backend` below) rather than
@@ -406,9 +406,9 @@ scheduling:
 # NO ``integrations:`` BLOCK, and that is the point of this example: every
 # surface below is the engine's own, so there is no vendor account to
 # provision, no per-seat vendor token to seal and no webhook to register.
-# Each integration a company adds goes here — Slack for chat,
-# Jira and Confluence for the tracker and the wiki — and its page shows the
-# blocks: docs/integrations/.
+# Each integration a company adds goes here — Jira and Confluence for the
+# tracker and the wiki, a module's connection for a chat or a code host —
+# and its page shows the blocks: docs/integrations/.
 
 # Which chat this company talks on: Chatlet, the engine's own — channels,
 # threads, direct messages, mentions and reactions, held as records on the
@@ -419,8 +419,8 @@ scheduling:
 # identity to be reached: she is ``@jane-founder``.
 #
 # ONE AXIS, as the tracker and the knowledge base below are: ``vendor``
-# (Slack) REPLACES Chatlet rather than joining it, and a company naming
-# ``chatlet`` beside an ``integrations.slack`` block is refused — with two
+# (a connected module that is a chat) REPLACES Chatlet rather than joining
+# it, and a company naming ``chatlet`` beside one is refused — with two
 # live chat homes a person replies where the agents are not reading.
 #
 # An unset ``backend`` DERIVES the same answer from the absence of a vendor
@@ -623,7 +623,7 @@ roles:
                                                #   handle and units by their key, so a
                                                #   changed display name moves no reference
     # NO ``contact`` block.  A contact identity is how agents reach a
-    # person on a VENDOR surface — a Slack user id, an Atlassian account —
+    # person on a VENDOR surface — an Atlassian account, one at a module's app —
     # and this company runs none: on Chatlet, Worklet, Doclet and Gitlet
     # she acts AS this seat, so a mention of
     # ``@jane-founder`` is how she is reached.

@@ -29,7 +29,7 @@ func tierA(id string) iam.Principal {
 // writer.
 func managedSetup(t *testing.T) *surface {
 	t.Helper()
-	s := newManagedSurface(t, nil, fixtureWebhookBase, "operator")
+	s := newManagedSurface(t, "operator")
 	res := s.doAs(t, tierA("operator"), http.MethodPut, "/config", companyDoc,
 		map[string]string{"X-Summary": "first import"})
 	if res.Code != http.StatusCreated {

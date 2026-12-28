@@ -31,7 +31,7 @@ roles:
     handle: ana
     kind: human
     contact:
-      slack_user_id: U07XK2PQ
+      atlassian_account_id: U07XK2PQ
 `
 
 func colleagueSources(t *testing.T) queries.Sources {

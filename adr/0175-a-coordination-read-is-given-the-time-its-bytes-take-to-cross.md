@@ -257,7 +257,7 @@ Every class a boot reads (a node's positions, a floor, an admission) is small,
 read at the term, so no boot window moves. Two readers that cannot wait a
 crossing read less: the atlas lists the MCP listings from the node's watched
 copy, never the store, and one seat's access record (a turn's, a Google Cloud
-token's, a Slack install link's) is read by its key, never its integration's
+token's) is read by its key, never its integration's
 ledger. The MCP beat reads the definitions a moved catalogue names on its
 loop's context, each under its own read's crossing, since a few at their bound
 outlast the beat's 15 s.

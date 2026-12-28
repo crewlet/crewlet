@@ -188,7 +188,7 @@ describe("outside the chart", () => {
       integrations: { desk: { settings: { triage: "only" } } },
       roles: [
         { name: "Only" },
-        { name: "Pat", kind: "human", contact: { slack_user_id: "U0PAT" } },
+        { name: "Pat", kind: "human", contact: { atlassian_account_id: "acc-pat" } },
       ],
     };
     open(keyedState(doc), "seat:only");
@@ -287,27 +287,27 @@ describe("outside the chart", () => {
           provisioner: "crewlet-provisioner@acme-crewlet-id.iam.gserviceaccount.com",
         },
       },
-      slack: { enabled: true },
     };
     doc.units![0]!.roles![1] = {
       name: "Dev",
       integrations: {
-        slack: { bot_token: "${DEV_SLACK_TOKEN}", signing_secret: "${DEV_SLACK_KEY}" },
         google_cloud: { enabled: true, level: "operator" },
         jira: { enabled: true },
       },
-      mcp_env: { jira: { JIRA_API_TOKEN: "__redacted__" } },
+      mcp_env: {
+        jira: { JIRA_API_TOKEN: "__redacted__" },
+        wiki: { WIKI_TOKEN: "${DEV_WIKI_TOKEN}", WIKI_KEY: "${DEV_WIKI_KEY}" },
+      },
     };
     const view = open(keyedState(doc), "seat:dev");
     expect(screen.getByText(/These stay until you decommission them./)).toBeDefined();
-    const entry = screen.getByText(/its Slack app/);
-    expect(entry.textContent).toContain("its Google Cloud service account");
+    const entry = screen.getByText(/its Google Cloud service account/);
     expect(entry.textContent).toContain("its Atlassian account");
-    expect(entry.textContent).toContain("DEV_SLACK_KEY");
-    expect(entry.textContent).toContain("DEV_SLACK_TOKEN");
+    expect(entry.textContent).toContain("DEV_WIKI_KEY");
+    expect(entry.textContent).toContain("DEV_WIKI_TOKEN");
     // Named as the kit's code chips, which cut with the whole name on hover.
     expect([...entry.querySelectorAll(".crewlet-resource-name")].map((c) => c.textContent)).toEqual(
-      ["DEV_SLACK_KEY", "DEV_SLACK_TOKEN"],
+      ["DEV_WIKI_KEY", "DEV_WIKI_TOKEN"],
     );
     const html = view.container.ownerDocument.body.innerHTML;
     expect(html).not.toContain("__redacted__");
@@ -472,7 +472,7 @@ describe("before the seats go", () => {
           schedules: [{ name: "sweep", cron: "0 * * * *", task: "Sweep" }],
           roles: [
             { name: "Runner" },
-            { name: "Pat", kind: "human", contact: { slack_user_id: "U0PAT" } },
+            { name: "Pat", kind: "human", contact: { atlassian_account_id: "acc-pat" } },
           ],
         },
       ],

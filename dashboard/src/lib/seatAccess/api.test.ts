@@ -41,13 +41,6 @@ test("a save sends the draft alone, conditional on the revision as an entity tag
   });
 });
 
-test("an install asks for a fresh link and answers it", async () => {
-  const calls = stub(200, { url: "https://slack.com/oauth/v2/authorize?state=one-use" });
-  const link = await accessApi.install("slack", "pm", "slack");
-  expect(calls.at(-1)!.url).toContain("/setup/integrations/slack/access/seats/pm/slack/install");
-  expect(link.url).toBe("https://slack.com/oauth/v2/authorize?state=one-use");
-});
-
 test("a trip is begun by its name, and answers the page to leave from", async () => {
   const calls = stub(200, { url: "https://crewlet.example.com/trips/desk/go?state=one-use" });
   const page = await accessApi.trip("desk", "pm", "desk", "create");
@@ -75,13 +68,13 @@ test("each refusal the access routes answer reads in the reader's words", async 
 
 test("a refusal says the vendor's reason, then its remedy", async () => {
   stub(409, {
-    error: "install_refused",
-    message: "Slack refused the install",
-    detail: "Slack refused the install",
-    hint: "approve the app in Slack's admin settings",
+    error: "vendor_refused",
+    message: "Pager refused the page",
+    detail: "Pager refused the page",
+    hint: "allow Crewlet in Pager's admin settings",
   });
-  const err = await accessApi.install("slack", "pm", "slack").catch((e: unknown) => e);
-  expect(refusalWords(err)).toMatch(/\. Approve the app in Slack's admin settings\.$/);
+  const err = await accessApi.trip("pager", "pm", "pager", "create").catch((e: unknown) => e);
+  expect(refusalWords(err)).toMatch(/\. Allow Crewlet in Pager's admin settings\.$/);
 });
 
 test("Keep states the revision it read, and the other seat actions state none", async () => {

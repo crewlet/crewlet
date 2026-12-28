@@ -589,15 +589,6 @@ func TestACredentialChangeIsListedApart(t *testing.T) {
 	if change := only(t, added); !slices.Equal(change.Credentials, []string{"mcp_env"}) {
 		t.Errorf("a seat added with a credential listed %v", change.Credentials)
 	}
-	// A BLOCK WHOSE CREDENTIAL FIELDS ARE UNSET HOLDS NONE: a seat's own
-	// Slack app declared before it has a token is no credential change.
-	unset := config.DiffOrg(base, edit(t, "          - name: SRE\n",
-		"          - name: Intern\n            handle: intern\n            llm: zulu\n"+
-			"            integrations:\n              slack:\n                enabled: false\n"+
-			"          - name: SRE\n"))
-	if change := only(t, unset); len(change.Credentials) != 0 {
-		t.Errorf("a seat added with no credential listed %v", change.Credentials)
-	}
 	// AND A `${VAR}` IN ANY FIELD IS ONE, credential field or not: a seat's
 	// address and contact ids resolve a whole reference from the engine's
 	// own environment, and are recited back to whoever asks about the seat.

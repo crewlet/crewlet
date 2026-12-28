@@ -611,7 +611,7 @@ func typed(r Requirement, value string) any {
 }
 
 // stateBlock has a patch name the app's own block. An app is connected by its
-// block, and its form may write to another alone (Slack's asks when an agent
+// block, and its form may write to another alone (a chat's asks when an agent
 // shows that it is working, which is the chat's). In a merge patch the empty
 // object makes a missing block and changes nothing of one that is there.
 func stateBlock(patch map[string]any, kind integration.Kind) {

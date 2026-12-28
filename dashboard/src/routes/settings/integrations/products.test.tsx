@@ -58,7 +58,7 @@ async function open(
     if (path === "/setup/integrations") {
       const tools = keys.map((key) => ({
         ...suiteSetup(key, connected[key]!, true),
-        ...(unfinished.includes(key) ? { satisfied: false, form_complete: false } : {}),
+        ...(unfinished.includes(key) ? { satisfied: false } : {}),
       }));
       const others = [deskSetup("desk", false), ...(offered ? [offer(keys[0]!)] : [])];
       return engineAnswer({ tools: [...tools, ...others], external_url: null }, 200);

@@ -97,8 +97,8 @@ func TestEveryAccessKindHasARegisteredVendor(t *testing.T) {
 			t.Errorf("the %s vendor's catalog names %s", kind, got)
 		}
 		for _, field := range vendor.Catalog().Credentials {
-			if !slices.Contains(config.SeatSealedFields(string(kind)), field) {
-				t.Errorf("%s seals %s, which config.SeatSealedFields does not list, so "+
+			if !slices.Contains(config.SeatFields(string(kind)), field) {
+				t.Errorf("%s seals %s, which config.SeatFields does not list, so "+
 					"the document rules would not know it for a seat's own", kind, field)
 			}
 		}
@@ -215,7 +215,8 @@ func TestEveryAccessPassRunsThroughTheSeatAccessWrapper(t *testing.T) {
 // AN INTEGRATION WHOSE CREDENTIALS ARE HANDED IN IS NEVER SYNCED AT THE VENDOR
 // (D4b): the sync opens no session, writes no ledger record, and says once that
 // the agents' accounts are managed outside Crewlet; the same company on a
-// deployment the engine provisions is synced. Slack without a configuration token is the case.
+// deployment the engine provisions is synced. Jira without its Atlassian
+// organization is the case.
 //
 // Mutation: drop the mode gate, and the first company's sync reaches the ledger and
 // the vendor.
@@ -229,19 +230,19 @@ providers:
     zulu:
       model: claude-sonnet-5
 integrations:
-  slack: {}
+  jira: {url: "https://jira.example.com", token: "${JIRA_TOKEN}", webhook_secret: "${JIRA_HOOK}"}
 roles:
   - name: Builder
     handle: builder
     llm: zulu
     integrations:
-      slack: {enabled: true, bot_token: "${BUILDER_BOT}", signing_secret: "${BUILDER_SIGNING}"}
+      jira: {enabled: true, project_role: "10101"}
 `)
 	// NO FLEET STORE: a sync that got past the gate would fail reading the
 	// ledger, which is how the test tells the two apart without a vendor.
 	managed := &Engine{}
 	managed.epoch.current.Store(handedIn)
-	report, err := managed.syncSeatAccess(t.Context(), integration.KindSlack, seatSync{})
+	report, err := managed.syncSeatAccess(t.Context(), integration.KindAtlassian, seatSync{})
 	if err != nil {
 		t.Fatalf("the sync of credentials handed in = %v, want it answered without the vendor", err)
 	}

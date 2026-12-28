@@ -301,7 +301,7 @@ func TestEveryRoutedVendorHasCommands(t *testing.T) {
 		if !isVendorCase(t, cmd) {
 			continue
 		}
-		if len(vendorCommands[cmd]) == 0 && len(retiredCommands[cmd]) == 0 {
+		if len(vendorCommands[cmd]) == 0 {
 			t.Errorf("run() dispatches %q to runIntegration but vendorCommands "+
 				"has no entry, so every invocation answers an internal error", cmd)
 		}
@@ -396,22 +396,8 @@ func TestVendorUsageNamesOnlyRealCommands(t *testing.T) {
 			t.Errorf("%s: an unknown subcommand returned %v, want an unknown-command error",
 				vendor, err)
 		}
-		// Every subcommand spelled in the usage must be dispatchable, and
-		// every one it lists as retired must answer with its retirement.
+		// Every subcommand spelled in the usage must be dispatchable.
 		for line := range strings.SplitSeq(strings.TrimSpace(usage), "\n") {
-			if rest, retired := strings.CutPrefix(line, "retired: "); retired {
-				fields := strings.Fields(rest)
-				if len(fields) < 3 || retiredCommands[vendor][strings.TrimSuffix(fields[2], ":")] == "" {
-					t.Errorf("%s: usage lists %q as retired, which is not", vendor, line)
-					continue
-				}
-				err := runIntegration(invocation{environ: noEnviron}, vendor,
-					[]string{strings.TrimSuffix(fields[2], ":")}, io.Discard, io.Discard)
-				if err == nil || errors.Is(err, errUnknownSub) || errors.Is(err, flag.ErrHelp) {
-					t.Errorf("%s: retired %q answered %v, want its retirement", vendor, fields[2], err)
-				}
-				continue
-			}
 			// "usage: crewlet <vendor> <sub> …", and the continuation
 			// lines are the same without the lead — so the subcommand is
 			// found relative to "crewlet", not from the start of the line.
@@ -575,9 +561,8 @@ var outrankRoutes = []outrankRoute{
 // names, the sink and -secret-store, reaching no vendor, printing only the
 // route line, writing no env file and nothing through the node.
 //
-// Mutation: let refuseOutranked through and every row goes red; leave seats'
-// tokens or a fresh webhook secret out of what can be minted, or count Slack's
-// signing secret only where an install runs, and that row does.
+// Mutation: let refuseOutranked through, or leave a fresh webhook secret out of
+// what can be minted, and the rows go red.
 func TestASinkTheStoreOutranksIsRefusedBeforeTheVendor(t *testing.T) {
 	t.Parallel()
 	const public = "-public-url=https://crewlet.example.com"
@@ -600,7 +585,6 @@ func TestASinkTheStoreOutranksIsRefusedBeforeTheVendor(t *testing.T) {
 					t.Parallel()
 					dir := t.TempDir()
 					envFile := filepath.Join(dir, "minted.env")
-					ledger := filepath.Join(dir, "slack-apps.json")
 					sink, says := []string{"-print"}, "this run's output (-print)"
 					if sinkName == "-env-file" {
 						sink, says = []string{"-env-file", envFile}, "the env file "+envFile
@@ -631,10 +615,8 @@ func TestASinkTheStoreOutranksIsRefusedBeforeTheVendor(t *testing.T) {
 							!strings.Contains(lines[0], "running node") || errs != "" {
 						t.Errorf("a refused run printed more than its route line:\n%s%s", out, errs)
 					}
-					for _, path := range []string{envFile, ledger} {
-						if _, statErr := os.Stat(path); !errors.Is(statErr, os.ErrNotExist) {
-							t.Errorf("a refused run wrote %s: %v", path, statErr)
-						}
+					if _, statErr := os.Stat(envFile); !errors.Is(statErr, os.ErrNotExist) {
+						t.Errorf("a refused run wrote %s: %v", envFile, statErr)
 					}
 					if node != nil {
 						node.mu.Lock()

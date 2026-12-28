@@ -1003,7 +1003,7 @@ settings, plus what the profile and the entry's `env` declare — never the
 process environment. Every child the engine starts gets this allowlist, a
 [stdio MCP server](../guides/tools-and-mcp.md#what-a-stdio-servers-environment-is)
 and a local sandbox's harness included. Inheriting would hand every seat the
-session-cookie keyring, the Tier A token values, `SLACK_BOT_TOKEN` and the
+session-cookie keyring, the Tier A token values, `JIRA_WEBHOOK_SECRET` and the
 collector credential in `OTEL_EXPORTER_OTLP_HEADERS`, and would bill an
 exported metered `ANTHROPIC_API_KEY` to an entry signed in on a plan.
 

@@ -192,8 +192,8 @@ type Sources struct {
 	// alone, which offers a suspended person as somebody to hand work to.
 	WithheldContacts func() func(handle string) bool
 
-	// Env resolves a `${VAR}` a seat's CONTACT IDS carry — a Slack user id,
-	// an account at a connected app — through the serving node's own chain: its secret
+	// Env resolves a `${VAR}` a seat's CONTACT IDS carry — an Atlassian account
+	// id, an account at a connected app — through the serving node's own chain: its secret
 	// store, then the environment it was handed (the engine's
 	// LookupSecret). `colleague` reports those ids, and a seat's own lookup
 	// resolves them through the same chain ([builtin.Corpus]). Nil reads
@@ -509,10 +509,10 @@ type Sources struct {
 	// this build, or is nil when this process cannot say.
 	//
 	// The one fact the tool roll-up needs that no row carries: a surface no
-	// pass converges (Slack, whose apps are created by hand) never gets a
-	// report, so without this its card would read "connecting" for as long
-	// as it is configured. Nil is "cannot say", and the roll-up then reads
-	// an unreported surface as connecting rather than guessing either way.
+	// pass converges never gets a report, so without this its card would read
+	// "connecting" for as long as it is configured. Nil is "cannot say", and
+	// the roll-up then reads an unreported surface as connecting rather than
+	// guessing either way.
 	Converges func(kind integration.Kind) bool
 
 	// Work and Pages are Worklet and Doclet, read through this node's
@@ -556,7 +556,7 @@ type Sources struct {
 
 	// Chat is the company's own conversation through the estate router,
 	// the third native backend beside the tracker and the wiki and resolved
-	// per question the same way: a company talking on Slack has each chat
+	// per question the same way: a company talking on a vendor's has each chat
 	// question answered unknown. Nil leaves them unregistered.
 	//
 	// EVERY QUESTION IT SERVES IS ABOUT THE CALLER, as the seat the

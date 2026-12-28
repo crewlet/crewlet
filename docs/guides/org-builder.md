@@ -151,9 +151,9 @@ identity: human leads are created without one, and the only identity written is
 the optional one you type for your own seat. A human seat with no contact
 identity is legitimate. On the engine's own chat an agent mentions a person by
 the seat's handle (a lead's roster gives each human report as `@handle`); on a
-company that talks on Slack, or on a connected chat app, nothing addressed to
+company that talks on a connected chat app, nothing addressed to
 the seat there reaches anybody, so the configuration warns about it at the seat's `contact`,
-and the review lists that warning, until an id on that workspace is added.
+and the review lists that warning, until an account there is added.
 
 **A contact identity is where a message goes, never what a person may do.** A
 human seat with contacts and no person on it is somebody agents hear from and
@@ -699,11 +699,9 @@ An agent seat's **Code** section, first on its **Integrations** tab, holds its c
 
 ### Seat integrations
 
-Each tool the company has connected is a card with the tool's mark, name and state in the **Integrations** screen's words and colour: **Connected**, **Action needed** (or **Credential expiring**), **Connecting**, **Paused** or **Status unavailable**. That state is the company's, one word per tool everywhere. What is this seat's own (its Slack app, and whether it is installed yet) is a row inside the card, never a second status. Tools the company does not use are one line under the cards, linking to **Integrations**. No credential is ever shown.
+An agent seat's **Integrations** tab lists the integrations the agent is on at, each by its mark and name, a connection to an installed module by the module's. Which they are is changed on each integration's own page, on its **Agents** tab, which the section links to. No credential is ever shown.
 
-- **Slack:** whether the seat speaks as its own Slack app. A seat's app has no channel of its own: the seat speaks in its unit's `channel`.
-
-Not in the builder: a seat's own Slack channel, per-seat allow or block lists for Atlassian (the engine provisions every agent seat), and flags granting access to everything (an empty repository list already does). Also no colour made from a name: an agent seat is drawn in the colour its profile icon names, or the one the engine picks from its handle, and a person's seat and a unit in none.
+Not in the builder: per-seat allow or block lists for Atlassian (the engine provisions every agent seat), and flags granting access to everything (an empty repository list already does). Also no colour made from a name: an agent seat is drawn in the colour its profile icon names, or the one the engine picks from its handle, and a person's seat and a unit in none.
 
 Zoom is the chart's own: zoom in, zoom out and fit are buttons on the chart and keys while it has focus (plus, minus and zero), the percentage between the buttons opens a field to type one into, and Ctrl or Command with the wheel zooms toward the pointer.
 
@@ -750,7 +748,7 @@ Some of what a seat has is not in the chart, and the dialog says so before the s
   - A list that can do without the name loses it with the removal. The dialog names it under **References that are cleared**. A tool server's list left empty stays empty, so the server reaches nobody rather than every agent.
   - Any other, the dialog asks who takes over, and writes the answer with the removal: a setting of one name, the last person an escalation goes to, or a delegate of a rule, since a panel of two decides less strictly as one. Where the setting takes nobody, or others stay in the list, it offers that too.
   - When nobody can take over, the dialog says so and links to where the setting is: add a seat first, or change the setting there.
-- **Vendor identities and sealed credentials.** The seat's Slack app, the Atlassian account it is enrolled for (it is on at that integration), an account you made for it at an [installed module's](../getting-started/configuration.md#modules) app, and the secret store entries its config references, stay until you decommission them. They are listed by name, never value, with links to **Company › Integrations** and **Settings › Secrets**. A seat added in this draft was never saved, so nothing exists for it outside the chart. An account that a module's program made is named apart: the engine turns it off with the seat, and the app's **Agents** tab says what is left there to remove.
+- **Vendor identities and sealed credentials.** The Atlassian account the seat is enrolled for (it is on at that integration), an account you made for it at an [installed module's](../getting-started/configuration.md#modules) app, and the secret store entries its config references, stay until you decommission them. They are listed by name, never value, with links to **Company › Integrations** and **Settings › Secrets**. A seat added in this draft was never saved, so nothing exists for it outside the chart. An account that a module's program made is named apart: the engine turns it off with the seat, and the app's **Agents** tab says what is left there to remove.
 - **The mailbox and executor.** A removed agent seat's mailbox, and the mail still addressed to it, is kept for 24 hours after the engine applies the change and then retired, together with its executor on any turn it still has out. See [Seat Ownership](../concepts/seat-ownership.md#the-removed-seat).
 
 ## A seat keeps its kind
