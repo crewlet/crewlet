@@ -71,9 +71,10 @@
 // client's five seconds: it is hedged ([jsprovision.ReadBoundedWith]), and
 // each page of a listing is its own hedged read, never the whole listing,
 // which would restart from its first page every two seconds. NOR IS A MEMBER'S
-// REFUSAL THE LEADER'S WORD: on the embedded fleet every question that only a
-// leader answers goes where each member's answer comes back, and a refusal is
-// read past ([ServeEveryAnswer]).
+// REFUSAL THE LEADER'S WORD: on the embedded fleet a question that was refused
+// for want of a leader is put once more where each member's answer comes back,
+// and read past every refusal there ([ServeEveryAnswer]). Only a reader with
+// another way to ask ends at the first ([Leader.Heeding]).
 //
 // How long a read waits is ONE rule per direction, so callers do not size it
 // apiece. A reply that may be a whole large message is given the time it takes

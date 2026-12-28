@@ -16,7 +16,6 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/jsapi"
-	"github.com/crewlet/crewlet/internal/jsapi/jsapitest"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	js "github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
@@ -146,12 +145,12 @@ func TestABodyAtItsBoundIsReadAcrossALeafsLinkAtItsFirstAsk(t *testing.T) {
 }
 
 // leaderReadsOf counts the leader reads of stream asked from here on, as the
-// member's broker hears them on nc, a connection of the member's own
-// ([jsapitest.Asked]).
+// member's broker hears them on nc, a connection of the member's own: on the
+// account's API, which the fleet's domain maps a leaf's requests onto.
 // internal/coord/kv_test's leaderReads, for this package's own rigs.
 func leaderReadsOf(t *testing.T, nc *nats.Conn, stream string) func() int {
 	t.Helper()
-	sub, err := nc.SubscribeSync(jsapitest.Asked(t, nc, jsapitest.MsgGet(stream)))
+	sub, err := nc.SubscribeSync(fmt.Sprintf(server.JSApiMsgGetT, stream))
 	if err != nil {
 		t.Fatal(err)
 	}

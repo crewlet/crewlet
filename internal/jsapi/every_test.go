@@ -1,13 +1,17 @@
 package jsapi_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"maps"
+	"net"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -111,60 +115,195 @@ func (c *counted) each() map[string]int { c.mu.Lock(); defer c.mu.Unlock(); retu
 var asked = map[string]int{"STREAM.MSG.GET": 1, "STREAM.INFO": 1, "STREAM.MSG.DELETE": 1, "STREAM.PURGE": 1,
 	"STREAM.NAMES": 1, "CONSUMER.NAMES": 1, "CONSUMER.LIST": 1}
 
-// THE LEADER'S ANSWER IS HEARD PAST A REFUSAL, to every question this package puts to a leader: a
-// member that wrongly knows none answers first, and the leader's word to the same request comes
-// after it. None is asked twice for it, and nothing listens on once a question is answered.
-//
-// Mutation: take the first answer; leave a question out of what is served so; or keep listening.
-func TestTheLeadersAnswerIsHeardPastARefusal(t *testing.T) {
-	t.Parallel()
-	srv, nc, js := domainBroker(t)
-	members, err := nats.Connect("", nats.InProcessServer(srv))
+// refusals are the two ways in which a member says that it knows no leader of a question's group: an
+// error, and, asked for a stream's info, a reading of its own that names none.
+func refusals(t *testing.T) (byError, byInfo []byte) {
+	t.Helper()
+	byError, err := json.Marshal(server.ApiResponse{Error: server.NewJSClusterNotAvailError()})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(members.Close)
-	var put counted
-	if _, err := members.Subscribe(every+">", func(m *nats.Msg) {
-		put.add(m.Subject, every)
-		refusal, _ := json.Marshal(server.ApiResponse{Error: server.NewJSClusterNotAvailError()})
-		if strings.HasPrefix(m.Subject, every+"STREAM.INFO.") {
-			// A member's own reading, which names no leader.
-			refusal, _ = json.Marshal(jetstream.StreamInfo{Cluster: &jetstream.ClusterInfo{}, State: jetstream.StreamState{LastSeq: 1}})
-		}
-		_ = m.Respond(refusal)
-		answer, err := members.Request("$JS."+jsapi.Domain+".API."+strings.TrimPrefix(m.Subject, every), m.Data, 10*time.Second)
+	byInfo, err = json.Marshal(jetstream.StreamInfo{Cluster: &jetstream.ClusterInfo{}, State: jetstream.StreamState{LastSeq: 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return byError, byInfo
+}
+
+// refusing is a client of a broker whose member refuses every question of a leader on the API's own
+// subject, as one does whose copy stopped while it led, and counts them. every, where it isn't nil,
+// is told of each question put where all answers come back, and answers it.
+func refusing(t *testing.T, infoToo bool, everyAnswer func(*nats.Msg)) (*nats.Conn, jetstream.JetStream, *counted) {
+	t.Helper()
+	srv, err := server.NewServer(&server.Options{ServerName: "jsapi-refusing-test", DontListen: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go srv.Start()
+	t.Cleanup(func() { srv.Shutdown(); srv.WaitForShutdown() })
+	if !srv.ReadyForConnections(30 * time.Second) {
+		t.Fatal("the broker did not become ready")
+	}
+	connect := func() *nats.Conn {
+		nc, err := nats.Connect("", nats.InProcessServer(srv))
 		if err != nil {
-			t.Errorf("have the leader answer %s: %v", m.Subject, err)
+			t.Fatal(err)
+		}
+		t.Cleanup(nc.Close)
+		return nc
+	}
+	members, own := connect(), "$JS."+jsapi.Domain+".API."
+	byError, byInfo := refusals(t)
+	var first counted
+	if _, err := members.Subscribe(own+">", func(m *nats.Msg) {
+		first.add(m.Subject, own)
+		if infoToo && strings.HasPrefix(m.Subject, own+"STREAM.INFO.") {
+			_ = m.Respond(byInfo)
 			return
 		}
-		_ = m.Respond(answer.Data)
+		_ = m.Respond(byError)
 	}); err != nil {
 		t.Fatal(err)
+	}
+	if everyAnswer != nil {
+		if _, err := members.Subscribe(every+">", everyAnswer); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := members.Flush(); err != nil {
 		t.Fatal(err)
 	}
-	listening := nc.NumSubscriptions()
-	asksTheLeader(t, js)
-	if got := put.each(); !maps.Equal(got, asked) {
-		t.Errorf("the questions put where every answer comes back = %v, want %v", got, asked)
+	nc := connect()
+	js, err := jsapi.Embedded().Client(nc)
+	if err != nil {
+		t.Fatal(err)
 	}
-	// The client's own inbox for its answers is one more at most.
-	if left := nc.NumSubscriptions(); left > listening+1 {
-		t.Errorf("%d subscriptions are left, of %d before the questions", left, listening)
+	return nc, js, &first
+}
+
+// THE LEADER'S ANSWER IS HEARD PAST A REFUSAL, to every question this package puts to a leader: a member
+// that wrongly knows none answers on the API's own subject, by an error or by an info that names none,
+// and the question goes on where each member's answer comes back. Two refuse it there as well before the
+// leader answers. None is put on either subject twice for it, and nothing listens on once it is answered.
+//
+// Mutation: take a refusal of either kind for the answer; leave a question out of what is served so; or
+// keep listening.
+func TestTheLeadersAnswerIsHeardPastARefusal(t *testing.T) {
+	t.Parallel()
+	for name, infoToo := range map[string]bool{"by an error": false, "by an info that names no leader": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, leads, _ := domainBroker(t)
+			byError, byInfo := refusals(t)
+			var put counted
+			nc, js, first := refusing(t, infoToo, func(m *nats.Msg) {
+				put.add(m.Subject, every)
+				refusal := byError
+				if infoToo && strings.HasPrefix(m.Subject, every+"STREAM.INFO.") {
+					refusal = byInfo
+				}
+				_, _ = m.Respond(refusal), m.Respond(refusal)
+				answer, err := leads.Request(api+strings.TrimPrefix(m.Subject, every), m.Data, 10*time.Second)
+				if err != nil {
+					t.Errorf("have the leader answer %s: %v", m.Subject, err)
+					return
+				}
+				_ = m.Respond(answer.Data)
+			})
+			listening := nc.NumSubscriptions()
+			asksTheLeader(t, js)
+			if got := first.each(); !maps.Equal(got, asked) {
+				t.Errorf("the questions put on the API's own subject = %v, want %v", got, asked)
+			}
+			if got := put.each(); !maps.Equal(got, asked) {
+				t.Errorf("the questions put where every answer comes back = %v, want %v", got, asked)
+			}
+			// The client's own inbox for its answers is one more at most.
+			if left := nc.NumSubscriptions(); left > listening+1 {
+				t.Errorf("%d subscriptions are left, of %d before the questions", left, listening)
+			}
+		})
 	}
 }
 
-// NOTHING OF A QUESTION IS LEFT ONCE IT IS ANSWERED, and its answer comes in once, though the
-// client has asked something else before and listens on its shared inbox from then on: the broker
-// keeps the way back for as long as anybody listens on it.
+// WHERE NOBODY SERVES EVERY ANSWER, A REFUSAL STANDS as it did: across the link to a member that is
+// starting, or runs a build from before this, a question is refused for want of a leader until its
+// asker's time is up, and never waits for an answer there.
 //
-// Mutation: hear the answers on an inbox under the client's shared one.
-func TestAnAnsweredQuestionLeavesNothingBehind(t *testing.T) {
+// Mutation: take "nobody serves it" for the answer.
+func TestWhereNobodyServesEveryAnswerARefusalStands(t *testing.T) {
 	t.Parallel()
-	srv, nc, js := domainBroker(t) // Whose client has published, and heard so on its shared inbox.
+	_, js, first := refusing(t, false, nil)
+	leader, err := jsapi.NewLeader(js, "LOG")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), jsprovision.ReAsk+jsprovision.ReAsk/2)
+	defer cancel()
+	if _, err := leader.Last(ctx, "log.a"); !jsprovision.Leaderless(err) {
+		t.Errorf("a question that every member refuses = %v, want it said that there is no leader", err)
+	}
+	if n := first.each()["STREAM.MSG.GET"]; n != 2 {
+		t.Errorf("it was asked %d times in a second and a half, want at once and a second later", n)
+	}
+}
+
+// wire is a broker's connection to a client that counts what the client subscribes to on it.
+type wire struct {
+	net.Conn
+	subscribed *atomic.Int64
+}
+
+func (w wire) Write(sent []byte) (int, error) {
+	w.subscribed.Add(int64(bytes.Count(sent, []byte("SUB "))))
+	return w.Conn.Write(sent)
+}
+
+type wired struct {
+	srv        *server.Server
+	subscribed atomic.Int64
+}
+
+func (w *wired) InProcessConn() (net.Conn, error) {
+	conn, err := w.srv.InProcessConn()
+	return wire{conn, &w.subscribed}, err
+}
+
+// A QUESTION THAT IS ANSWERED COSTS WHAT IT DID before a member served every answer: it is put on the
+// API's own subject alone, brings one message in, subscribes to nothing, which every linked leaf would
+// hear of, and leaves the broker no way back to keep, though the client has asked something else before
+// and listens on its shared inbox from then on.
+//
+// Mutation: ask first where every answer comes back; or on a subscription of the question's own.
+func TestAnAnsweredQuestionCostsWhatItDid(t *testing.T) {
+	t.Parallel()
+	srv, _, _ := domainBroker(t)
 	if err := jsapi.ServeEveryAnswer(srv); err != nil {
+		t.Fatal(err)
+	}
+	through := &wired{srv: srv}
+	nc, err := nats.Connect("", nats.InProcessServer(through))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(nc.Close)
+	js, err := jsapi.Embedded().Client(nc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := js.Publish(t.Context(), "log.d", nil); err != nil {
+		t.Fatal(err)
+	}
+	listener, err := nats.Connect("", nats.InProcessServer(srv))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(listener.Close)
+	elsewhere, err := listener.SubscribeSync(every + ">")
+	if err == nil {
+		err = listener.Flush()
+	}
+	if err != nil {
 		t.Fatal(err)
 	}
 	leader, err := jsapi.NewLeader(js, "LOG")
@@ -173,15 +312,18 @@ func TestAnAnsweredQuestionLeavesNothingBehind(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	kept, came := srv.SystemAccount().NumPendingAllResponses(), nc.Stats().InMsgs
+	kept, came, subscribed := srv.SystemAccount().NumPendingAllResponses(), nc.Stats().InMsgs, through.subscribed.Load()
+	if subscribed == 0 {
+		t.Fatal("premise: the client's shared inbox was not seen on the wire")
+	}
 	const reads = 20
 	for range reads {
 		if _, err := leader.Last(ctx, "log.a"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	// The broker has taken in all the client sent, and the client all that was on its way.
-	if err := nc.FlushWithContext(ctx); err != nil {
+	// The broker has taken in all the client sent, and each of them all that was on its way.
+	if err := errors.Join(nc.FlushWithContext(ctx), listener.FlushWithContext(ctx)); err != nil {
 		t.Fatal(err)
 	}
 	if left := srv.SystemAccount().NumPendingAllResponses() - kept; left != 0 {
@@ -190,40 +332,84 @@ func TestAnAnsweredQuestionLeavesNothingBehind(t *testing.T) {
 	if n := nc.Stats().InMsgs - came; n != reads {
 		t.Errorf("%d messages came in for %d questions, want one each", n, reads)
 	}
+	if n := through.subscribed.Load() - subscribed; n != 0 {
+		t.Errorf("the client subscribed %d times for %d questions, want never", n, reads)
+	}
+	if n, _, err := elsewhere.Pending(); err != nil || n != 0 {
+		t.Errorf("%d questions were put where every answer comes back, %v; want none", n, err)
+	}
 }
 
-// EVERY MEMBER SERVES EACH OF THEM ([jsapi.ServeEveryAnswer]), so none is put where only the first
-// answer comes back. AND WHERE NO MEMBER DOES, all of them go there and are answered as ever: a
-// leaf's member that is starting, or runs a build from before this, says that nobody serves it.
+// A QUESTION THAT WAITS HOLDS LITTLE: while a stream has no leader every one of a node's readers listens
+// for one at once, for up to half a minute. NOT PARALLEL, since what is measured is the test binary's heap.
 //
-// Mutation: leave a question out of the ones served; or take "nobody serves it" for an answer.
-func TestEveryQuestionOfALeaderIsServedWithEveryAnswer(t *testing.T) {
-	t.Parallel()
-	for name, serves := range map[string]bool{"a member of this build": true, "a member of another": false} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			srv, nc, js := domainBroker(t)
-			if serves {
-				if err := jsapi.ServeEveryAnswer(srv); err != nil {
-					t.Fatal(err)
-				}
-			}
-			var first counted
-			if _, err := nc.Subscribe(api+">", func(m *nats.Msg) { first.add(m.Subject, api) }); err != nil {
-				t.Fatal(err)
-			}
-			asksTheLeader(t, js)
-			if err := nc.Flush(); err != nil {
-				t.Fatal(err)
-			}
-			want := asked
-			if serves {
-				want = nil
-			}
-			if got := first.each(); !maps.Equal(got, want) {
-				t.Errorf("the questions put where the first answer counts = %v, want %v", got, want)
+// Mutation: listen as Conn.SubscribeSync does, with room for 64 Ki messages made ahead.
+func TestQuestionsThatWaitHoldLittle(t *testing.T) {
+	const reads, most = 100, 16 << 20 // Of half a MiB each, they would hold fifty.
+	waiting := make(chan struct{}, 1<<10)
+	byError, _ := refusals(t)
+	_, js, _ := refusing(t, false, func(m *nats.Msg) { _ = m.Respond(byError); waiting <- struct{}{} })
+	leader, err := jsapi.NewLeader(js, "LOG")
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := func() int64 {
+		var m runtime.MemStats
+		runtime.GC()
+		runtime.ReadMemStats(&m)
+		return int64(m.HeapAlloc)
+	}
+	before := held()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var reading sync.WaitGroup
+	for range reads {
+		reading.Go(func() {
+			if _, err := leader.Last(ctx, "log.a"); !errors.Is(err, context.Canceled) {
+				t.Errorf("a read that nobody answered = %v, want its caller's ending", err)
 			}
 		})
+	}
+	for range reads {
+		<-waiting
+	}
+	if grown := held() - before; grown > most {
+		t.Errorf("%d questions that wait hold %d KiB, want %d at most", reads, grown>>10, most>>10)
+	}
+	cancel()
+	reading.Wait()
+}
+
+// EVERY MEMBER SERVES EACH OF THEM ([jsapi.ServeEveryAnswer]): a question that is refused is put there
+// next, and one left out would be refused for good.
+//
+// Mutation: leave a question out of the ones served.
+func TestEveryQuestionOfALeaderIsServedWithEveryAnswer(t *testing.T) {
+	t.Parallel()
+	srv, nc, js := domainBroker(t)
+	if err := jsapi.ServeEveryAnswer(srv); err != nil {
+		t.Fatal(err)
+	}
+	questions, err := nc.SubscribeSync(api + ">")
+	if err != nil {
+		t.Fatal(err)
+	}
+	asksTheLeader(t, js)
+	if err := nc.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	n, _, err := questions.Pending()
+	if err != nil || n != len(asked) {
+		t.Fatalf("%d questions were heard, %v; want %d", n, err, len(asked))
+	}
+	for range n {
+		question, err := questions.NextMsg(time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := nc.Request(every+strings.TrimPrefix(question.Subject, api), question.Data, time.Minute); err != nil {
+			t.Errorf("%s put where every answer comes back: %v, want it answered", question.Subject, err)
+		}
 	}
 }
 

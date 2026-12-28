@@ -73,7 +73,7 @@ const passBeat = 250 * time.Millisecond
 // NOTHING IS MENDED UNDER WAY: a delivery missing, or silence for p.Quiet, is [ErrPassLost],
 // and what visit was handed until then is nothing to go by.
 func (l *Leader) Newest(ctx context.Context, p Pass, visit func(Delivery)) error {
-	inbox, next, stop, err := l.listen()
+	inbox, next, stop, err := openInbox(l.nc())
 	if err != nil {
 		return l.lost(ctx, fmt.Errorf("listen for it: %w", err))
 	}
@@ -87,46 +87,6 @@ func (l *Leader) Newest(ctx context.Context, p Pass, visit func(Delivery)) error
 		return l.lost(ctx, err)
 	}
 	return nil
-}
-
-// listen is an inbox, the next message that came there, and how to stop listening.
-//
-// NOBODY ELSE LISTENS ON IT, so it is none under the client's shared one
-// (Conn.NewRespInbox): every message would cross the connection for that one too.
-//
-// AND NO ROOM IS MADE AHEAD, as Conn.SubscribeSync does for 64 Ki messages, half a MiB of
-// heap a pass: what came and was not taken waits in the client's own list, which the
-// server's flow control bounds.
-func (l *Leader) listen() (inbox string, next func(context.Context) (*nats.Msg, error), stop func(), err error) {
-	came, over, closed := make(chan *nats.Msg), make(chan struct{}), make(chan struct{})
-	sub, err := l.nc().Subscribe(l.nc().NewInbox(), func(msg *nats.Msg) {
-		select {
-		case came <- msg:
-		case <-over:
-		}
-	})
-	if err != nil {
-		return "", nil, nil, err
-	}
-	sub.SetClosedHandler(func(string) { close(closed) })
-	next = func(ctx context.Context) (*nats.Msg, error) {
-		if err := ctx.Err(); err != nil { // Before what has come: the caller left.
-			return nil, err
-		}
-		select {
-		case msg := <-came:
-			return msg, nil
-		case <-closed:
-			return nil, nats.ErrConnectionClosed
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-	}
-	stop = func() {
-		close(over)
-		_ = sub.Unsubscribe() // Fails only on a connection that is gone.
-	}
-	return sub.Subject, next, stop, nil
 }
 
 // deliveries hands visit the pending messages of p as next gives them, and answers

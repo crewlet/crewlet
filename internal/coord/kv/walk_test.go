@@ -21,7 +21,6 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/jsapi"
-	"github.com/crewlet/crewlet/internal/jsapi/jsapitest"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 )
 
@@ -230,7 +229,7 @@ func countWireReads(t *testing.T, nc *nats.Conn, kv jetstream.KeyValue) *wireRea
 	stream := bucketStream(kv)
 	w := &wireReads{
 		conn:   nc,
-		leader: sub(jsapitest.Asked(t, nc, jsapitest.MsgGet(stream))),
+		leader: sub(fmt.Sprintf(server.JSApiMsgGetT, stream)),
 		direct: []*nats.Subscription{
 			sub(fmt.Sprintf(server.JSDirectMsgGetT, stream)),
 			sub(fmt.Sprintf(server.JSDirectGetLastBySubjectT, stream, ">")),

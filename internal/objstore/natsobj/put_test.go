@@ -647,7 +647,8 @@ func TestPutsOnOneConnectionShareOneWindow(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			ns := tcpMember(t)
-			seen := watchInOrder(t, directClient(t, ns), "$O."+natsobj.Bucket+".C.>", "$CREWLET.API.STREAM.PURGE.>")
+			seen := watchInOrder(t, directClient(t, ns), "$O."+natsobj.Bucket+".C.>",
+				"$JS.API.STREAM.PURGE.>", "$JS.*.API.STREAM.PURGE.>")
 			l := relay(t, ns.Addr().String())
 			b := openWith(t, dialThrough(t, l), c.cfg)
 			if c.size == 4<<20 {
@@ -894,9 +895,6 @@ func tcpMember(t *testing.T) *server.Server {
 		ns.Shutdown()
 		ns.WaitForShutdown()
 	})
-	if err := jsapi.ServeEveryAnswer(ns); err != nil {
-		t.Fatal(err)
-	}
 	return ns
 }
 

@@ -47,15 +47,11 @@
 // JetStream domain. A domain's API reaches JetStream through mappings of its
 // own, which the broker consults before any added after them, so a case reads
 // through [jsapi.Account] on a server it started without one.
-//
-// A member of the embedded fleet takes the leader's questions on subjects of its own
-// ([jsapi.ServeEveryAnswer]), so a case that only COUNTS them there listens on [Asked].
 package jsapitest
 
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -72,23 +68,6 @@ import (
 // MsgGet is the account API subject a read of one of stream's messages is
 // asked on ([jsapi.Leader]).
 func MsgGet(stream string) string { return fmt.Sprintf(server.JSApiMsgGetT, stream) }
-
-// Asked is the subject on which the member behind nc hears what the engine asks a leader on
-// subject, one of the account API's: its own where it serves every answer, or else subject. Asked of
-// the member itself, since whoever listens on a subject that nobody serves passes for a responder
-// there, and a reader then waits for its answer.
-func Asked(t testing.TB, nc *nats.Conn, subject string) string {
-	t.Helper()
-	const every, api = "$CREWLET.API.", "$JS.API."
-	_, err := nc.Request(every+strings.TrimPrefix(server.JSApiStreams, api), nil, time.Minute)
-	switch {
-	case errors.Is(err, nats.ErrNoResponders):
-		return subject
-	case err != nil:
-		t.Fatalf("jsapitest: ask the member whether it serves every answer: %v", err)
-	}
-	return every + strings.TrimPrefix(subject, api)
-}
 
 // StreamInfo is the account API subject stream's info is asked on.
 func StreamInfo(stream string) string { return fmt.Sprintf(server.JSApiStreamInfoT, stream) }
