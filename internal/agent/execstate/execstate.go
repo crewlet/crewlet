@@ -285,7 +285,7 @@ type State struct {
 	// Asked is who asked for the turn's work and for what
 	// (turnctx.Turn.Asked), parked because it was made of the trigger and of
 	// its thread as it stood then.
-	Asked types.Asked `json:"asked,omitzero"`
+	Asked types.TurnAsked `json:"asked,omitzero"`
 
 	// Context is what the turn fetched and rendered ONCE, at its start, that
 	// every launch's prompt is built from: the prefetched blocks, and how the

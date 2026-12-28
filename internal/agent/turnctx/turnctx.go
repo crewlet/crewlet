@@ -266,7 +266,7 @@ type Turn struct {
 	// once, when the turn begins (internal/agent/builtin's AskedOf), and
 	// carried across every park (execstate.State.Asked): what woke the turn,
 	// and the thread before it, are not read again.
-	Asked types.Asked
+	Asked types.TurnAsked
 
 	// Requester is the handle of the seat whose message, notice or ask woke
 	// this turn, and empty when no seat did — a schedule, a sender the org

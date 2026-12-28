@@ -422,7 +422,7 @@ func (m *mails) turnOf(by ...email.Message) *turnctx.Turn {
 // call is a tool called in a turn, which keeps what it was shown as the engine has it do.
 func (m *mails) call(turn *turnctx.Turn, name string, args map[string]any) tools.Result {
 	m.Helper()
-	if turn != nil && turn.Asked == (types.Asked{}) { // made when the turn begins (internal/engine/run.go)
+	if turn != nil && turn.Asked == (types.TurnAsked{}) { // made when the turn begins (internal/engine/run.go)
 		turn.Asked = builtin.AskedOf(turn, prefetch.Heard{}, nil)
 	}
 	res := callFor(m.T, m.tools[name], turn, args)

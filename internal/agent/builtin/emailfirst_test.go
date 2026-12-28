@@ -273,7 +273,7 @@ func TestAFollowUpGoesByTheOrderOfTheTurnThatPlannedIt(t *testing.T) {
 		first := m.arrives(turn, firstTo("tom@parts.example.com", "Do you have 77 pieces of it?"))
 		body, err := m.Body(t.Context(), first.ID)
 		m.must(err)
-		if !strings.HasPrefix(body.Order, order+"\n\nThat was on 30 November 2026. ") || strings.Contains(body.Order, "77") || body.Proposed != fire.Asked.Proposed {
+		if !strings.HasPrefix(body.Order, order+"\n\nOn 30 November 2026 the agent planned ") || strings.Contains(body.Order, "77") || body.Proposed != fire.Asked.Proposed {
 			t.Errorf("its check is told\n%s\nand of what the agent had said\n%s", body.Order, body.Proposed)
 		}
 		asked := m.asked(first.ID)

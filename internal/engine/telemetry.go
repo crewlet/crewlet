@@ -129,7 +129,7 @@ type turnTelemetry struct {
 
 	// asked is who asked for the turn's work and for what ([askedOf],
 	// [turnctx.Turn.Asked]), read off the park on a resume.
-	asked types.Asked
+	asked types.TurnAsked
 
 	// senders is who spoke to this seat ([sendersSpoken] over the
 	// interactions, on every segment), whom a tool's ceiling is judged over

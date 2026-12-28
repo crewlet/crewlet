@@ -184,7 +184,7 @@ Maya`,
 				saw("shop_order", `{"order":48290,"buyer":"noor@studio.example","lines":["6 lamps Rail","1 transformer, for 4 lamps"],"state":"waits"}`), saw("page_read", "Transformer for 4 lamps: €34.")}},
 		{name: "an email that the agent planned for a day", want: email.WordSend, to: "post@stools.example", subject: "Our visit on Thursday",
 			order: "jane, one of the company's people, in chat: I want to visit Example Stools on Thursday at 10. Ask them on Monday whether that suits them.\n\n" +
-				"That was on 21 December 2026. The agent planned the rest for today itself, and what it noted for itself then is its own and no order.",
+				"On 21 December 2026 the agent planned the rest for today itself. What it noted for itself then is its own and no order.",
 			text: `Hello,
 
 Jane from our company wants to visit you on Thursday at 10:00. Does that still suit you?

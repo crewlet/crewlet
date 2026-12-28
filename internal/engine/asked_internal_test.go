@@ -51,8 +51,9 @@ func TestATurnKeepsWhoAskedForItsWorkAndForWhat(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("decode the suspension: ok=%v err=%v", ok, err)
 	}
-	want := types.Asked{Order: "ana, one of the company's people, in chat: Order forty rungs from Tom.\n\nYes, send it to him.",
-		Proposed: "I would write that we pay 12 EUR each. Shall I?", Others: "U0LENA: He takes 12 EUR each."}
+	want := types.TurnAsked{Asked: types.Asked{
+		Order:    "ana, one of the company's people, in chat: Order forty rungs from Tom.\n\nYes, send it to him.",
+		Proposed: "I would write that we pay 12 EUR each. Shall I?"}, Others: "U0LENA: He takes 12 EUR each."}
 	if state.Asked != want {
 		t.Errorf("the turn parks\n%+v\nwant\n%+v", state.Asked, want)
 	}

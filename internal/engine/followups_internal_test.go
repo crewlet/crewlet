@@ -92,29 +92,31 @@ func beforeReaders(t *testing.T, rows ...fieldReader) *Engine {
 	return e
 }
 
-// A FOLLOW-UP'S WORK ITEM WAITS FOR EVERY READER, AND THE FOLLOW-UP DOES NOT:
-// beside a node the executor log counts that reads a follow-up but not its item
-// (executordomain.FollowUpItemNeeds) it is set naming none, so a rolling
-// upgrade never costs a seat its follow-up; only a node that reads no follow-up
-// holds it back.
+// A FOLLOW-UP'S ORDER AND ITS WORK ITEM WAIT FOR EVERY READER, AND THE FOLLOW-UP
+// DOES NOT: beside a node the executor log counts that reads a follow-up but not
+// one of them (executordomain.FollowUpAskedNeeds, executordomain.FollowUpItemNeeds)
+// it is set without that one, so a rolling upgrade never costs a seat its
+// follow-up; only a node that reads no follow-up holds it back.
 //
-// Mutation: gate the item on what a follow-up without one needs, refuse the follow-up
-// where its item must wait, or leave the item out for a fleet that reads it.
-func TestAFollowUpsWorkItemWaitsForEveryReader(t *testing.T) {
+// Mutation: gate either on what a follow-up without it needs, refuse the follow-up
+// where one must wait, or leave one out for a fleet that reads it.
+func TestAFollowUpsWorkItemAndOrderWaitForEveryReader(t *testing.T) {
 	t.Parallel()
-	item, read := executordomain.FollowUpItemNeeds(), executordomain.FollowUpNeeds()
+	asked, item, read := executordomain.FollowUpAskedNeeds(), executordomain.FollowUpItemNeeds(), executordomain.FollowUpNeeds()
+	lacking := func(all, reads []string) []string {
+		return readsWithout(slices.DeleteFunc(slices.Clone(all), func(f string) bool { return slices.Contains(reads, f) })...)
+	}
 	for name, tc := range map[string]struct {
 		// other is what data-b reads beside a data-a of this build.
-		other []string
-		named bool
-		why   string
+		other          []string
+		named, ordered bool
+		why            string
 	}{
-		"every node reads the item": {other: item, named: true},
-		"a node that lacks the item alone": {other: readsWithout(slices.DeleteFunc(slices.Clone(item), func(f string) bool {
-			return slices.Contains(read, f)
-		})...)},
+		"every node reads both":                 {other: asked, named: true, ordered: true},
+		"a node that lacks the order alone":     {other: lacking(asked, item), named: true},
+		"a node that lacks both":                {other: lacking(asked, read)},
 		"a node of the follow-ups' first build": {other: read},
-		"a node that reads no follow-up": {other: readsWithout(item...),
+		"a node that reads no follow-up": {other: readsWithout(asked...),
 			why: "node data-b does not read"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -122,12 +124,15 @@ func TestAFollowUpsWorkItemWaitsForEveryReader(t *testing.T) {
 			e := beforeReaders(t, mediaRow("data-a", readsAll()), mediaRow("data-b", tc.other))
 			task := workletTask
 			n, why := e.followUpAsRead(t.Context(), executordomain.NewFollowUp{ID: uuid.New(), Handle: "swe",
-				Turn: uuid.NewString(), Task: "x", WorkItem: &task})
+				Turn: uuid.NewString(), Task: "x", WorkItem: &task, Asked: types.Asked{Order: "ada: Look at it."}})
 			if (why == "") != (tc.why == "") || !strings.Contains(why, tc.why) {
 				t.Errorf("the follow-up waits for %q, want %q", why, tc.why)
 			}
 			if named := n.WorkItem != nil; named != tc.named || named && *n.WorkItem != workletTask {
 				t.Errorf("the follow-up is set on %+v, want its item named: %v", n.WorkItem, tc.named)
+			}
+			if ordered := n.Asked.Order != ""; ordered != tc.ordered {
+				t.Errorf("the follow-up is set for %+v, want its order named: %v", n.Asked, tc.ordered)
 			}
 		})
 	}

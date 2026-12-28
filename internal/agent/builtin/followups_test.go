@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -183,6 +184,37 @@ func TestAFollowUpIsOnTheSchedulingTurnsWorkItem(t *testing.T) {
 				t.Errorf("recorded %+v, want one follow-up on %+v", w, item)
 			}
 		})
+	}
+}
+
+// A FOLLOW-UP TAKES ALONG WHO ASKED FOR THE WORK OF ITS SCHEDULING TURN, AS THE ENGINE HAS IT. An
+// email that it writes is checked against that, and its task is the agent's own word. What others
+// said stays behind, and so does what is longer than the check is shown.
+//
+// Mutation: leave the order out, take the task for it, or take along all of a long one, which the
+// record refuses.
+func TestAFollowUpTakesTheOrderOfItsSchedulingTurnAlong(t *testing.T) {
+	t.Parallel()
+	ledger := &followUpLedger{}
+	tool := registered(t, builtin.Deps{FollowUps: ledger.deps()}, builtin.ScheduleFollowUpTool)
+	turn := followUpTurn(t, "agent-cto")
+	want := types.Asked{Order: "jane: Yes, on Monday.", Proposed: "Shall I ask Tom on Monday?"}
+	turn.Asked = types.TurnAsked{Asked: want, Others: "bo: Never.", Planned: followUpsAt, Note: "I ask Tom."}
+	long := turn.Asked
+	long.Order, long.Proposed = strings.Repeat("jane: Ask Tom. ", 1000), strings.Repeat("Shall I ask Tom? ", 1000)
+	for _, asked := range []types.TurnAsked{turn.Asked, long} {
+		turn.Asked = asked
+		if got := callAsTurn(t, tool, turn, map[string]any{"task": "ask Tom for " + strconv.Itoa(len(asked.Order)),
+			"after": "2h"}); got.Failed {
+			t.Fatalf("schedule_followup refused: %s", got.Output)
+		}
+	}
+	w := ledger.written()
+	if len(w) != 2 || w[0].Asked != want {
+		t.Fatalf("recorded %+v, want two that take along %+v", w, want)
+	}
+	if a := w[1].Asked; !strings.HasPrefix(a.Order, "jane: Ask Tom. jane: ") || !strings.HasPrefix(a.Proposed, "Shall I ask Tom? Shall") {
+		t.Errorf("of a long order it takes along %+v", a)
 	}
 }
 

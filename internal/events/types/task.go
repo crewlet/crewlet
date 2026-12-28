@@ -118,8 +118,7 @@ type FollowUpFire struct {
 	// turn is charged to (ADR-0022), nil for none.
 	WorkItem *WorkItem `json:"work_item,omitempty"`
 	// Asked is who asked for the work of the scheduling turn and for what, as
-	// the engine had it then ([Asked.Carried]): Task is the seat's word, and
-	// nobody's order.
+	// the engine had it then: Task is the seat's word, and nobody's order.
 	Asked Asked `json:"asked,omitzero"`
 }
 
@@ -134,6 +133,12 @@ type Asked struct {
 	// Proposed is what the seat itself had said to them before, such as the
 	// email that a "Yes, send it" is about.
 	Proposed string `json:"proposed,omitempty" untrusted:"fence"`
+}
+
+// TurnAsked is what a turn was asked as that turn has it: Asked, which a follow-up
+// takes along, and what counts in the turn alone.
+type TurnAsked struct {
+	Asked
 	// Others is what everybody else had said in the chat thread that woke it,
 	// each with their name.
 	Others string `json:"others,omitempty" untrusted:"fence"`

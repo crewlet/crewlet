@@ -398,38 +398,38 @@ func TestTheRequesterRidesOnTheFollowUpsRow(t *testing.T) {
 	}
 }
 
-// THE WORK ITEM RIDES ON THE ROW AS THE SCHEDULING TURN HAD IT, read back whole
-// where the duty reads what to fire, and none for a turn that was on none.
-// Mutation: drop work_item from the apply's insert, or its key or project from
-// what is kept.
-func TestTheWorkItemRidesOnTheFollowUpsRow(t *testing.T) {
+// THE WORK ITEM AND THE ORDER RIDE ON THE ROW AS THE SCHEDULING TURN HAD THEM,
+// read back whole where the duty reads what to fire, and none for a turn that had
+// none. An order longer than any that is taken along is refused.
+// Mutation: drop work_item or asked from the apply's insert, or a part of either
+// from what is kept.
+func TestTheWorkItemAndTheOrderRideOnTheFollowUpsRow(t *testing.T) {
 	t.Parallel()
 	n := newWriteNode(t, openExecutorLog(t), "node-a")
 	on, off := oneShot("ana"), oneShot("bo")
 	on.WorkItem = &types.WorkItem{Backend: types.WorkWorklet, ID: "t-1", Key: "ENG-1", Project: "ENG"}
+	on.Asked = types.Asked{Order: "jane, one of the company's people: Yes, on Monday.", Proposed: "Shall I write to Tom?"}
 	for _, spec := range []executordomain.NewFollowUp{on, off} {
 		f := n.scheduled(spec)
 		due, err := n.reader().DueFollowUps(t.Context(), spec.At, executordomain.FollowUpCursor{})
 		if err != nil {
 			t.Fatal(err)
 		}
-		for read, got := range map[string]*types.WorkItem{"scheduled": f.WorkItem, "due": itemOf(due, spec.ID)} {
-			if !reflect.DeepEqual(got, spec.WorkItem) {
-				t.Errorf("%s's follow-up as %s is on %+v, want %+v", spec.Handle, read, got, spec.WorkItem)
+		at := slices.IndexFunc(due, func(f executordomain.FollowUp) bool { return f.ID == spec.ID })
+		if at < 0 {
+			t.Fatalf("%s's follow-up is not due", spec.Handle)
+		}
+		for read, got := range map[string]executordomain.FollowUp{"scheduled": f, "due": due[at]} {
+			if !reflect.DeepEqual(got.WorkItem, spec.WorkItem) || got.Asked != spec.Asked {
+				t.Errorf("%s's follow-up as %s is on %+v for %+v, want %+v for %+v", spec.Handle, read, got.WorkItem, got.Asked,
+					spec.WorkItem, spec.Asked)
 			}
 		}
 	}
-}
-
-// itemOf is the work item the follow-up id is on among rows, one no case names
-// where it is not among them.
-func itemOf(rows []executordomain.FollowUp, id uuid.UUID) *types.WorkItem {
-	for _, f := range rows {
-		if f.ID == id {
-			return f.WorkItem
-		}
+	on.ID, on.Asked.Order = uuid.New(), strings.Repeat("x", executordomain.FollowUpAskedMaxBytes)
+	if _, err := n.writer.SetFollowUp(t.Context(), seatCall("ana"), on); !errors.Is(err, executordomain.ErrInvalid) {
+		t.Errorf("an order past its bound: %v", err)
 	}
-	return &types.WorkItem{ID: "no such follow-up is due"}
 }
 
 // A FOLLOW-UP ALWAYS NAMES WHOM IT WORKS FOR, and a seat requester with the

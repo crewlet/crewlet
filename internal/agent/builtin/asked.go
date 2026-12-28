@@ -22,34 +22,34 @@ const maxAsked = 32 << 10
 //
 // OF WORK THAT AN EMAIL STARTED IT NAMES NOBODY. Whoever is outside orders nothing, and what a
 // colleague wrote stands in the book of emails alone, where [sendEmail.orderIn] reads it.
-func AskedOf(turn *turnctx.Turn, heard prefetch.Heard, fire *types.FollowUpFire) types.Asked {
+func AskedOf(turn *turnctx.Turn, heard prefetch.Heard, fire *types.FollowUpFire) types.TurnAsked {
 	kept := func(words string) string {
 		return textcut.Middle(redact.Secrets(strings.TrimSpace(words)), maxAsked, "")
 	}
 	switch {
 	case fire != nil:
-		asked := types.Asked{Order: fire.Asked.Order, Proposed: fire.Asked.Proposed, Planned: fire.SetAt, Note: kept(fire.Task)}
+		asked := types.TurnAsked{Asked: fire.Asked, Planned: fire.SetAt, Note: kept(fire.Task)}
 		if asked.Order == "" && !turn.AsksNobody() {
 			asked.Order = orderOf(turn, turn.Requester, "it planned this itself, and what had been asked of it then is not known", false)
 		}
 		return asked
 	case turn.AsksNobody():
-		return types.Asked{}
+		return types.TurnAsked{}
 	}
-	return types.Asked{Order: orderOf(turn, turn.Requester, kept(heard.Asker+"\n\n"+turn.Title), false),
-		Proposed: kept(heard.Own), Others: kept(heard.Others)}
+	order := orderOf(turn, turn.Requester, kept(heard.Asker+"\n\n"+turn.Title), false)
+	return types.TurnAsked{Asked: types.Asked{Order: order, Proposed: kept(heard.Own)}, Others: kept(heard.Others)}
 }
 
 // carriedAsked is what a follow-up takes along of what its turn was asked, note being what the agent
-// wrote down for it: as much as the check of an email is shown, which the follow-up may write.
-func carriedAsked(asked types.Asked, note string) types.Asked {
+// wrote down for it: as much as the check of an email that it may write is shown.
+func carriedAsked(asked types.TurnAsked, note string) types.Asked {
 	return types.Asked{Order: mailcheck.Order(note, asked.Order), Proposed: mailcheck.Order(note, asked.Proposed)}
 }
 
-// plannedOn ends an order that a follow-up carries out, which its agent had planned at at.
+// plannedOn ends the order of a turn that its agent had planned at at.
 func plannedOn(at time.Time) string {
-	return "\n\nThat was on " + at.UTC().Format("2 January 2006") + ". The agent planned the rest for today itself, and what it " +
-		"noted for itself then is its own and no order."
+	return "\n\nOn " + at.UTC().Format("2 January 2006") + " the agent planned the rest for today itself. What it noted for " +
+		"itself then is its own and no order."
 }
 
 // onlyForwarded names what is kept apart from an order, for whoever reads that alone.

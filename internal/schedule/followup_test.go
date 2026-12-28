@@ -108,6 +108,7 @@ func followUpOf(handle string, at time.Time, conversation string) executordomain
 		ConversationKey: conversation, Task: "Check whether the deploy finished.", At: at,
 		WorkingFor: &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada", Grants: &[]iam.Grant{iam.GrantWorklet}},
 		WorkItem:   &types.WorkItem{Backend: types.WorkWorklet, ID: "t-1", Key: "ENG-1", Project: "ENG"},
+		Asked:      types.Asked{Order: "ada, one of the company's people: Yes, look at it.", Proposed: "Shall I look at it at nine?"},
 		ByKind:     "agent", By: handle, ScheduledAt: at.Add(-time.Hour), Next: at}
 }
 
@@ -135,10 +136,11 @@ func withBook(book *followUpBook) func(*Options) {
 // A ONE-SHOT FOLLOW-UP FIRES ONCE, INTO ITS SEAT'S INBOX: claimed under scope
 // followup with the `once` label, stamped with its own partition and the
 // conversation its scheduling turn was on, carrying its task, whom that turn
-// worked for and the work item it was on, and then done, so no later tick sends
-// it again.
+// worked for, who had asked for what, and the work item it was on, and then done,
+// so no later tick sends it again.
 // Mutation: skip the record of the fire, and the next tick sends it again; leave
-// the work item off the wake, and the turn it starts is charged to nothing.
+// the work item off the wake, and the turn it starts is charged to nothing; or the
+// order, and the check of an email that the turn writes knows of none.
 func TestAOneShotFollowUpFiresOnceIntoItsSeatsInbox(t *testing.T) {
 	t.Parallel()
 	book := &followUpBook{}
@@ -158,7 +160,7 @@ func TestAOneShotFollowUpFiresOnceIntoItsSeatsInbox(t *testing.T) {
 	wake, _ := events.DataAs[*types.TaskAssigned](tasks[0].ev)
 	if fu := wake.FollowUp; fu == nil || fu.ID != f.ID.String() || fu.Seat != "qa" || fu.Turn != f.Turn ||
 		fu.Task != f.Task || fu.WorkingFor == nil || fu.WorkingFor.Seat != "ada" ||
-		fu.WorkItem == nil || *fu.WorkItem != *f.WorkItem ||
+		fu.WorkItem == nil || *fu.WorkItem != *f.WorkItem || fu.Asked != f.Asked ||
 		wake.Schedule != "" || wake.Description != "" || !wake.ScheduledAt.Equal(f.At) {
 		t.Errorf("the wake carries %+v (follow-up %+v)", wake, wake.FollowUp)
 	}

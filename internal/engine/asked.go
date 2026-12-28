@@ -10,7 +10,7 @@ import (
 
 // askedOf is who asked for the work of a turn that evs woke, and for what: heard is what the chat
 // thread of its trigger had said before ([builtin.AskedOf]).
-func askedOf(evs []*events.Event, turn *turnctx.Turn, heard prefetch.Heard) types.Asked {
+func askedOf(evs []*events.Event, turn *turnctx.Turn, heard prefetch.Heard) types.TurnAsked {
 	for _, ev := range evs {
 		if fire, ok := events.DataAs[*types.TaskAssigned](ev); ok && fire != nil && fire.FollowUp != nil {
 			return builtin.AskedOf(turn, heard, fire.FollowUp)
