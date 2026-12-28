@@ -97,7 +97,7 @@ describe("what it waits for", () => {
     expect(standing.rest.map((t) => t.said)).toContain("It points to node-a.");
     // WHERE IT LEADS TO NONE it is the thing to mend, and the other tests follow it.
     const alone = standingOf({ ...OPEN, nodes: [aside] });
-    expect(alone.open.map((t) => t.title)).toEqual(["The mail server's name"]);
+    expect(alone.open.map((t) => t.title)).toEqual(["The mail server’s name"]);
     expect(alone.othersFollow).toBe(true);
   });
 
@@ -128,7 +128,7 @@ describe("what it waits for", () => {
 
   it("sums up the DNS while email is off, when no server is asked for it", () => {
     expect(standingOf(OFF).open.map((t) => t.said)).toEqual([
-      "6 of 6 aren't there yet. They stand below, to be copied.",
+      "6 of 6 aren’t there yet. They stand below, to be copied.",
     ]);
     // ADVICE IS NOTHING THAT EMAIL WAITS FOR.
     expect(standingOf({ ...OFF, entries: ENTRIES }).open).toEqual([]);
