@@ -1320,7 +1320,8 @@ Move the file with the store. Delete it from a copy of a node's data directory b
 you run the copy beside the original, or each reclaims the other's boxes.
 
 Size the box root's volume for every box at once: one per
-seat whose executor is at work (one at a time per seat), one per
+executor run at work (a seat has up to its
+[`sandbox.max_concurrent_runs`](../concepts/code-sandbox.md#how-a-coding-task-runs)), one per
 run parked on a person's question, which keeps its box until it resumes or its
 pause TTL passes (`role.sandbox.pause_ttl_seconds`, else
 `providers.sandbox.default_pause_ttl_seconds`, 1800 seconds unless set), and
@@ -1421,7 +1422,8 @@ against the engine's memory; a `container` box's count against the machine's. Th
 node starts a run only where it has room for what the runs before it used
 ([How many runs a node takes](#how-many-runs-a-node-takes)). Size it for the rest
 too: its host-run harness calls (each `providers.llm` entry's `max_concurrent` of
-them, at 120–630 MiB a call) and a build larger than its agent's last runs made (see
+them for [each kind of caller](../concepts/llm-backends.md#configuration-reference), at
+120–630 MiB a call) and a build larger than its agent's last runs made (see
 [Replica count](#replica-count)). What those take holds the next run back, and stops
 none already at work. A `container` box can be bounded
 with `run_args: ["--memory", "4g"]`; one that outgrows it is
@@ -1930,8 +1932,10 @@ engine handles many concurrent turns (agent handlers are
 goroutines), so the practical ceiling is your model plans' and keys' rate
 limits and host memory. Every model call is a harness process of 120–630 MiB:
 the reviewer's and the side passes', up to each `providers.llm`
-entry's `max_concurrent` (4) at once, and beside them the executor runs, as many
-as the node [has room for](#how-many-runs-a-node-takes). One node is the
+entry's `max_concurrent` (4) at once, as many again for [each other kind of
+caller](../concepts/llm-backends.md#configuration-reference) that the entry serves (Ask
+Crewlet with the Advisor, its web searches, the checks of agents' email), and
+beside them the executor runs, as many as the node [has room for](#how-many-runs-a-node-takes). One node is the
 design's degenerate case, not a lesser path: it holds every lease, and
 everything a fleet does works the same way.
 
@@ -2074,9 +2078,9 @@ whatever starts it
 a new turn up to the park at its executor's launch, and
 a resume (a run's collection off the seat's control topic, the review and any
 relaunch it sends back, or a person's answer carrying a parked run on, inline or retried) until it
-and its settle return. The executor run in its box holds no slot, and each seat
-runs at most one at a time. It is per node, so an org's ceiling becomes N × the
-configured value: size it per node, not per company. And a spent plan: an entry
+and its settle return. The executor run in its box holds no slot. The setting is per
+node, so an org's ceiling becomes N × the configured value: size it per node, not per
+company. And a spent plan: an entry
 whose harness reported its vendor's rate limit sits out on the node that heard
 it, until the reset the vendor named (never more than an hour away) or, where it
 named none, for a window of 1, 2, 5, then 15 minutes that steps up with each

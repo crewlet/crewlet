@@ -37,9 +37,9 @@ type Checks interface {
 	// with names them and the prompt ([email.Arrival.With]).
 	Ready(ctx context.Context) (with string, err error)
 	// In is what they say. AN ERROR IS NO WORD, whatever comes with it. The looks are those
-	// of the models that answered, also beside an error: one without a word is a model that
-	// works and gave none, and the book counts how often ([email.Arrival.Looks]). One that
-	// could not be asked has none.
+	// of the models that were asked, also beside an error and also of one that broke off, since
+	// the book counts the email by them ([email.Arrival.Looks]). One that could not be asked
+	// has none.
 	In(ctx context.Context, c email.Case) (email.Word, []email.Look, error)
 }
 
@@ -108,7 +108,7 @@ func New(o Options) *Door {
 		asks:        o,
 		connections: newCrowd(maxConnections, maxOfNetwork, 0),
 		places:      newCrowd(maxPlaces, placesOfNetwork, keptPlaces),
-		pace:        newPace(newOfNetwork, wideShare),
+		pace:        newPace(newOfNetwork, email.WideShare),
 		lines:       newPace(1, 1),
 	}
 }
