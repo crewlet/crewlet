@@ -141,11 +141,11 @@ func answerUnder(ctx context.Context, js jetstream.JetStream, read *leaderReader
 		if err != nil {
 			return answer{}, err
 		}
-		upTo := index.Last
+		latest, err := p.passUnder(ctx, keys, headers, index)
+		past := index.Last
 		if index.Settled {
-			upTo = 0
+			past = 0
 		}
-		latest, err := p.passUnder(ctx, keys, headers, upTo)
 		lost, other := errors.Is(err, jsapi.ErrPassLost), errors.Is(err, jsapi.ErrOtherCopy)
 		switch {
 		case lost && (made < passesMost || !index.Settled), other && made < passesMost && !index.Settled:
@@ -159,11 +159,11 @@ func answerUnder(ctx context.Context, js jetstream.JetStream, read *leaderReader
 				slog.WarnContext(ctx, "coordination_listing_read_key_by_key", "bucket", kv.Bucket(), "listing", what,
 					"passes", made, "error", err)
 			})
-			latest, upTo = map[string]jetstream.KeyValueEntry{}, 0
+			latest, past = map[string]jetstream.KeyValueEntry{}, 0
 		case err != nil:
 			return answer{}, unavailable("read "+what, err)
 		}
-		err = certify(ctx, read, what, latest, names, upTo)
+		err = certify(ctx, read, what, latest, names, past)
 		if errors.Is(err, errUnproven) {
 			last = err
 			continue

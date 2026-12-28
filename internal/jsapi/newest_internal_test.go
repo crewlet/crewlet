@@ -21,13 +21,16 @@ import (
 
 // A PASS THAT DID NOT COME TO ITS END SAYS SO, whatever was handed over by then: a delivery
 // that never came, a leader that went quiet, a consumer that ended. And one that has nothing
-// further to deliver ends there, though it counted three as it began.
+// further to deliver ends there, though it counted three as it began. A BEAT ON THE WAY IS
+// NEITHER: a consumer that was held back can beat once more as it goes on, from where its last
+// delivery left it, and what it has yet to deliver follows.
 //
 // The messages are a leader's own, which no client can send: a server refuses a message
 // whose reply is an acknowledgement's.
 //
-// Mutation: in deliveries take any delivery for the next, or in beat any count for the
-// pass's own.
+// Mutation: in deliveries take any delivery for the next, a first beat short of UpTo for the
+// copy's end, a second one from there for a first, or one from further on for a second; or in
+// beat any count for the pass's own.
 func TestAPassThatDidNotComeToItsEndIsLost(t *testing.T) {
 	t.Parallel()
 	const all = 3
@@ -51,29 +54,38 @@ func TestAPassThatDidNotComeToItsEndIsLost(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		upTo    uint64
+		prove   bool
 		sent    []*nats.Msg
 		read    int
 		resumed []string
 		lost    string // what the failure says, or empty for a pass that ended
 	}{
-		{"every message", 0, []*nats.Msg{delivery(1), delivery(2), delivery(3)}, 3, nil, ""},
-		{"held back and let go", 0, []*nats.Msg{delivery(1), flow, stalled, delivery(2), delivery(3)}, 3,
+		{"every message", 40, false, []*nats.Msg{delivery(1), delivery(2), delivery(3)}, 3, nil, ""},
+		{"held back and let go", 40, false, []*nats.Msg{delivery(1), flow, stalled, delivery(2), delivery(3)}, 3,
 			[]string{flow.Reply, "$JS.FC.LOG.pass.stalled"}, ""},
-		{"nothing further to deliver", 0, []*nats.Msg{delivery(1), beatAt("1", "30")}, 1, nil, ""},
-		{"nothing at all to deliver", 0, []*nats.Msg{beatAt("0", "30")}, 0, nil, ""},
-		{"a copy that reaches far enough", 40, []*nats.Msg{delivery(1), delivery(2), delivery(3), beatAt("3", "40")}, 3, nil, ""},
-		{"and says so by a delivery", 30, []*nats.Msg{delivery(1), delivery(2), delivery(3)}, 3, nil, ""},
-		{"a copy that ends too soon", 40, []*nats.Msg{delivery(1), delivery(2), delivery(3), beatAt("3", "39")}, 3, nil,
-			"its copy ends at 39, before 40"},
-		{"a delivery short", 0, []*nats.Msg{delivery(1), delivery(3)}, 1, nil, "delivery 3 arrived where 2 was next"},
-		{"the last delivery short", 0, []*nats.Msg{delivery(1), beatAt("3", "30")}, 1, nil, "delivered 3 messages, and 1 arrived"},
-		{"silence", 0, []*nats.Msg{delivery(1)}, 1, nil, "after 1 of 3 messages"},
-		{"a consumer that ended", 0, []*nats.Msg{delivery(1), status("409", "Description", "Consumer Deleted")}, 1, nil,
+		{"a beat as it goes on", 40, false, []*nats.Msg{delivery(1), stalled, beatAt("1", "10"), delivery(2), delivery(3)}, 3,
+			[]string{"$JS.FC.LOG.pass.stalled"}, ""},
+		{"and as it goes on again", 40, false, []*nats.Msg{beatAt("0", "9"), delivery(1), beatAt("1", "10"), delivery(2),
+			beatAt("2", "20"), delivery(3)}, 3, nil, ""},
+		{"a beat before it looked past its last message", 40, true, []*nats.Msg{delivery(1), delivery(2), delivery(3),
+			beatAt("3", "30"), beatAt("3", "40")}, 3, nil, ""},
+		{"nothing further to deliver", 30, false, []*nats.Msg{delivery(1), beatAt("1", "30")}, 1, nil, ""},
+		{"nothing at all to deliver", 30, false, []*nats.Msg{beatAt("0", "31")}, 0, nil, ""},
+		{"a copy that reaches far enough", 40, true, []*nats.Msg{delivery(1), delivery(2), delivery(3), beatAt("3", "40")}, 3, nil, ""},
+		{"and says so by a delivery", 30, true, []*nats.Msg{delivery(1), delivery(2), delivery(3)}, 3, nil, ""},
+		{"a copy that ends too soon", 40, true, []*nats.Msg{delivery(1), delivery(2), delivery(3), beatAt("3", "39"),
+			beatAt("3", "39")}, 3, nil, "its copy ends at 39, before 40"},
+		{"a copy that ends too soon, and short of what it counted", 40, false, []*nats.Msg{delivery(1), beatAt("1", "10"),
+			beatAt("1", "10")}, 1, nil, "its copy ends at 10, before 40"},
+		{"a delivery short", 40, false, []*nats.Msg{delivery(1), delivery(3)}, 1, nil, "delivery 3 arrived where 2 was next"},
+		{"the last delivery short", 30, false, []*nats.Msg{delivery(1), beatAt("3", "30")}, 1, nil, "delivered 3 messages, and 1 arrived"},
+		{"silence", 40, false, []*nats.Msg{delivery(1)}, 1, nil, "after 1 of 3 messages"},
+		{"a consumer that ended", 40, false, []*nats.Msg{delivery(1), status("409", "Description", "Consumer Deleted")}, 1, nil,
 			"409 Consumer Deleted"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			p := Pass{Quiet: time.Minute, UpTo: tc.upTo}
+			p := Pass{Quiet: time.Minute, UpTo: tc.upTo, Prove: tc.prove}
 			if tc.name == "silence" {
 				p.Quiet = time.Millisecond
 			}

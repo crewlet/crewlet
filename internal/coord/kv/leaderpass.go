@@ -18,12 +18,12 @@ import (
 type passReader interface {
 	// passUnder answers the newest message of the keys under any of the filters keys,
 	// markers included, short of any written again before its turn ([certify]). headers
-	// reads each key's headers alone. upTo is a revision the copy read must reach, or 0
-	// ([jsapi.Pass]).
-	passUnder(ctx context.Context, keys []string, headers bool, upTo uint64) (map[string]jetstream.KeyValueEntry, error)
+	// reads each key's headers alone. index is what the leader said of itself before it: how
+	// far the pass goes, and whether its copy has to show that it does ([jsapi.Pass]).
+	passUnder(ctx context.Context, keys []string, headers bool, index jsapi.Index) (map[string]jetstream.KeyValueEntry, error)
 }
 
-func (b settledBucket) passUnder(ctx context.Context, keys []string, headers bool, upTo uint64) (
+func (b settledBucket) passUnder(ctx context.Context, keys []string, headers bool, index jsapi.Index) (
 	map[string]jetstream.KeyValueEntry, error) {
 
 	leader, err := jsapi.NewLeader(b.js, bucketStream(b))
@@ -32,7 +32,7 @@ func (b settledBucket) passUnder(ctx context.Context, keys []string, headers boo
 	}
 	pre, latest := bucketSubjects(b), map[string]jetstream.KeyValueEntry{}
 	pass := b.passOf(keys, headers)
-	pass.UpTo = upTo
+	pass.UpTo, pass.Prove = index.Last, !index.Settled
 	err = leader.Newest(ctx, pass, func(d jsapi.Delivery) {
 		key := strings.TrimPrefix(d.Subject, pre)
 		latest[key] = leaderEntry{bucket: b.Bucket(), key: key, value: d.Data, revision: d.Sequence,

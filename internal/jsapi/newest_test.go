@@ -73,6 +73,43 @@ func TestAPassIsTheNewestMessageOfEverySubjectUnderItsFilters(t *testing.T) {
 	}
 }
 
+// A PASS THAT MUST SHOW ITS COPY'S END IS SHOWN IT, though the stream ends past the last message
+// it delivers: on a subject no filter names, or with a message that was removed. What a consumer
+// says of itself once it has nothing left is where the stream ends, whatever its filters, and
+// whether it looks up each subject's last message as it begins or walks a stream that holds one.
+//
+// Mutation: set UpTo one further, and each pass is lost: the consumer's word goes no further
+// than the stream does.
+func TestAPassLooksPastItsLastMessageToTheStreamsEnd(t *testing.T) {
+	t.Parallel()
+	_, js := leaderServerFor(t)
+	for _, each := range []int64{1, -1} {
+		stream, err := js.UpdateStream(t.Context(), jetstream.StreamConfig{Name: "LOG", Subjects: []string{"log.>"},
+			MaxMsgsPerSubject: each})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var last uint64
+		for _, subject := range []string{"log.b", "log.c", "log.b", "log.other", "log.b.gone"} {
+			ack, err := js.Publish(t.Context(), subject, []byte(subject))
+			if err != nil {
+				t.Fatalf("publish: %v", err)
+			}
+			last = ack.Sequence
+		}
+		if err := stream.DeleteMsg(t.Context(), last); err != nil {
+			t.Fatal(err)
+		}
+		for want, p := range map[int]jsapi.Pass{4: generous("log.>"), 1: generous("log.b"), 2: generous("log.b", "log.c"),
+			0: generous("log.b.gone")} {
+			p.UpTo, p.Prove = last, true
+			if got, err := passOver(t.Context(), t, js, p); err != nil || len(got) != want {
+				t.Errorf("%d messages a subject, a pass over %q = %q, %v; want %d of them", each, p.Filters, got, err, want)
+			}
+		}
+	}
+}
+
 // A PASS OF MANY LARGE MESSAGES GOES ON TO ITS END: the leader holds back what follows a
 // few MiB until it hears that they were taken in, and one never told so says nothing more.
 // AND EACH CROSSES ITS CONNECTION ONCE, where on an inbox that somebody else listens on too
@@ -229,7 +266,7 @@ func TestAPassOverAClosedConnectionIsLostAtOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := generous("log.>")
-	p.UpTo = 1 << 40 // so that it waits for more than it was sent
+	p.UpTo, p.Prove = 1<<40, true // so that it waits for more than it was sent
 	if err := leader.Newest(ctx, p, func(jsapi.Delivery) { js.Conn().Close() }); !errors.Is(err, jsapi.ErrPassLost) {
 		t.Errorf("a pass whose connection closed at its first message = %v, want it lost", err)
 	}
