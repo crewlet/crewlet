@@ -6,7 +6,7 @@
 //
 // Webhooks reach the engine directly and nothing in front of it stores them.
 // A delivery that arrives while a node drains or boots is answered 503 and
-// waits at its vendor. Jira sends such a delivery again on their own;
+// waits at its vendor. Jira sends such a delivery again on its own;
 // others do not, but keep a log of what they tried and offer an API that sends
 // a logged delivery again, so a node that begins to serve asks them to, through
 // [CatchUp]:
