@@ -91,8 +91,8 @@ func takes(t *testing.T, s sandbox.PendingStore, launch, step, call string) bool
 // earlier question named for the job that carries the work on, since the run did not
 // choose to stop. The next job opens with none.
 //
-// Mutation: keep the ask's own job, clear the branch, or leave the prompt out of the
-// launch's reset, and this is red.
+// Mutation: keep the ask's own job, clear the branch, or read a prompt pinned to another
+// job, and this is red.
 func testAPromptIsRecordedWithItsQuestionAndPinnedToItsJob(t *testing.T, s sandbox.PendingStore) {
 	ctx := t.Context()
 	first := mustLaunched(t, s, run("t1"))
@@ -149,6 +149,12 @@ func testAStepAllowedOnceIsTakenOnce(t *testing.T, s sandbox.PendingStore) {
 	if takes(t, s, job, promptStep, "toolu_2") {
 		t.Error("a second call took a step allowed once")
 	}
+	asked = promptParked(t, s, promptStep)
+	promptAnswered(t, s, asked, "r2", sandbox.StepLeaveOnce)
+	job = carriedOn(t, s, asked)
+	if !takes(t, s, job, promptStep, "") || takes(t, s, job, promptStep, "") {
+		t.Error("of two calls with no id, a step allowed once was not the first's alone")
+	}
 }
 
 // A STEP ALLOWED IN THE RUN IS TAKEN EACH TIME, by every later job of the turn, with no
@@ -164,6 +170,9 @@ func testAStepAllowedInTheRunIsTakenEachTime(t *testing.T, s sandbox.PendingStor
 		if !takes(t, s, job, promptStep, call) {
 			t.Fatalf("call %q was refused a step allowed each time", call)
 		}
+	}
+	if steps := mustGet(t, s, "t1").AllowedSteps; len(steps) != 1 || steps[0].Taken || steps[0].Call != "" {
+		t.Errorf("a step allowed each time is kept as %+v once it was taken, want none of its leave used up", steps)
 	}
 	next := run("t1")
 	next.Continues = true
