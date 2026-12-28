@@ -690,9 +690,9 @@ The waits themselves have no limit of the engine's, so a grace sized to the long
 **No engine-level timeout on the drain.** Step 5 waits as long as in-flight turns need, step 7 as long as the git requests being served need, and the listener stays up throughout. The host already provides the cutoff, and an engine grace window would duplicate that decision and disagree with it:
 
 - **Interactive:** a second Ctrl+C tells us you're done waiting (the first, on a drain the node started itself).
-- **Kubernetes:** `terminationGracePeriodSeconds` (default 30 s), after which the kubelet sends SIGKILL. The default is never enough: set it to the longer of your longest turn and 30 s, plus 150 s, plus any `preStop` sleep.
-- **systemd:** `TimeoutStopSec` (default 90 s), same SIGKILL fallback. Too short for a node that runs seats, whatever its turns: raise it to the longer of your longest turn and 30 s, plus 150 s.
-- **Docker / Compose:** `docker stop -t`, `docker run --stop-timeout`, or Compose's `stop_grace_period` (default 10 s), same SIGKILL fallback, too short for any turn: set it to the longer of your longest turn and 30 s, plus 150 s.
+- **Kubernetes:** `terminationGracePeriodSeconds` (default 30 s), after which the kubelet sends SIGKILL. The default is never enough: set it by the rule below, plus any `preStop` sleep.
+- **systemd:** `TimeoutStopSec` (default 90 s), same SIGKILL fallback. Too short for a node that runs seats, whatever its turns, and for a mail server: raise it by the rule below.
+- **Docker / Compose:** `docker stop -t`, `docker run --stop-timeout`, or Compose's `stop_grace_period` (default 10 s), same SIGKILL fallback, too short for any turn: set it by the rule below.
 
 The rule: at least the longer of your longest turn and 30 s, on a mail server 60 s, plus 150 s (a multi-tool executor → reviewer turn can take 2-5 minutes). The drain needs the longest turn, or the 30 s its session saves take where longer, and what follows its waits is held to 150 s (above, and [Probes](../guides/deployment.md#probes)).
 - On a node that serves Gitlet, the grace must also cover the longest clone or push you want a restart to finish rather than cut, which runs at the client's pace: a gigabyte at 10 MB/s is under two minutes. This overlaps the turns' wait, so the grace covers the longer of the two, not their sum.
