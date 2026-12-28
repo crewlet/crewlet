@@ -185,6 +185,19 @@ func TestTheFormOffersNobody(t *testing.T) {
 	}
 }
 
+// WHAT A TEXT TO RUN IS WRITTEN FROM STANDS BESIDE IT, also where it is optional: somebody
+// who doesn't open the other settings would run the text without it.
+func TestTheFormHasBesideATextWhatItIsWrittenFrom(t *testing.T) {
+	t.Parallel()
+	const own = `, shape: {pattern: "[a-z]+", says: letters}, optional: true}`
+	definition := strings.NewReplacer("    anchor:\n", "    zones: {kind: list, label: Zones"+own+"\n    notes: {kind: list, label: Notes"+own+"\n    anchor:\n",
+		"from: [company.slug,", "from: [company.zones, company.slug,").Replace(moduletest.Cloud)
+	form := asked(t, connected(t, definition, ""), nil)
+	if zones, notes := form["zones"], form["notes"]; !zones.Connect || zones.Required || notes.Connect {
+		t.Errorf("the zones are asked as %+v and the notes as %+v, want the zones alone in front, and neither needed", zones, notes)
+	}
+}
+
 // WHAT IS TYPED IS HELD TO THE MODULE'S OWN RULE before it is saved, in the
 // module's words. A name to read it from is judged when it is read.
 func TestTheFormJudgesWhatIsTyped(t *testing.T) {
