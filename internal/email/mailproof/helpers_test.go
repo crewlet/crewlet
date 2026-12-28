@@ -36,13 +36,9 @@ type zone struct {
 
 func dns(records map[string][]string) *zone { return &zone{records: records} }
 
-// The engine's own resolver is one too.
-var _ mailproof.Resolver = (*net.Resolver)(nil)
-
 var (
 	errNotFound = &net.DNSError{Err: "no such host", IsNotFound: true}
 	errTimeout  = &net.DNSError{Err: "i/o timeout", IsTimeout: true}
-	errBadNames = &net.DNSError{Err: "DNS response contained records which contain invalid names"}
 )
 
 func (z *zone) ask(kind, name string) ([]string, error) {

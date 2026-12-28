@@ -63,7 +63,8 @@ func TestAChildInABoxIsTheSameChild(t *testing.T) {
 				// Where a flood is noticed is a matter of the moment.
 				if got.Cut == nil || got.Cut.Why != want.Cut.Why || got.Cut.Stream != want.Cut.Stream ||
 					!errors.Is(got.Cause, got.Cut) || got.Exited || len(got.Stdout) != len(want.Stdout) {
-					t.Errorf("in a box it ended with %+v, caused by %v, and on this machine with %+v", got.Cut, got.Cause, want.Cut)
+					t.Errorf("in a box it ended with %+v, caused by %v, exited %v, with %d bytes kept, and on this machine with %+v and %d bytes",
+						got.Cut, got.Cause, got.Exited, len(got.Stdout), want.Cut, len(want.Stdout))
 				}
 				return
 			}

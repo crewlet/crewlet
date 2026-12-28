@@ -1,0 +1,85 @@
+package engine
+
+import (
+	"slices"
+
+	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/sandbox"
+)
+
+// mayJoinFor reports whether work for wake may join a run that works for run, THE ONE
+// RULE every way for work into a running run asks: a message about its work ([joins]),
+// another run's start it is given ([Engine.takeOverCheck]), new work its seat judges part
+// of it ([Engine.takersOf]) and a colleague's call to a meet ([meetHolder.joined]). Not a
+// person's note to the run ([runSteers.File]), whom the chart or the company lets steer the
+// seat: it is about the work the run is on, whosever that is, and no work of theirs.
+//
+// EVERYBODY ELSE'S JOINS EVERYBODY ELSE'S (ADR-3065): a message's header says who wrote
+// it. AN OUTSIDER WHO WROTE AN EMAIL JOINS ONLY A RUN FOR THE SAME OUTSIDER, and nobody
+// else's work joins theirs. A run works for one, to its end: what it does, hands on and
+// records is theirs. So an outsider's words in a colleague's run would be done in the
+// colleague's name, and a colleague's work in an outsider's run in the outsider's.
+func mayJoinFor(wake, run types.WorkingFor) bool {
+	if wake.Kind != types.WorkingForOutsider && run.Kind != types.WorkingForOutsider {
+		return true
+	}
+	// ONE THAT NAMES NO THREAD joins nothing: it is nobody's in particular.
+	return wake.IsOutsiders() && wake.Kind == run.Kind && wake.Login == run.Login
+}
+
+// apartLine is why one run of a seat may not take what another works on, as the run that
+// asks is told it: true of either of the two, whichever works for the outsider.
+const apartLine = "one of the two works for " + types.OutsiderSaid + ", and such work is shared only with a run " +
+	"for the same person"
+
+// runsFor is whom run works for, as [mayJoinFor] reads it.
+func runsFor(run sandbox.PendingRun) types.WorkingFor { return whomOf(sandbox.CarrierOf(run)) }
+
+// whomOf is whom w names, nobody for nil.
+func whomOf(w *types.WorkingFor) types.WorkingFor {
+	if w == nil {
+		return types.WorkingFor{Kind: types.WorkingForNobody}
+	}
+	return *w
+}
+
+// joins reports whether ev, from o and about run's work, may join run ([mayJoinFor]).
+//
+// WHAT IS NOBODY'S WORK JOINS WHOEVER'S RUN IT IS ABOUT: the outcome of the seat's own
+// act and the engine's own record, each carrying nobody, and the notice that the run's
+// task is over ([tellsOwnEnd]), which asks for nothing and starts no turn. Kept from an
+// outsider's run, a check that failed on its push would start the seat's own turn on it.
+func joins(ev *events.Event, o wakeOrigin, run sandbox.PendingRun) bool {
+	return tellsOwnEnd(ev) || (o.self || o.engine) && o.workingFor == nil ||
+		mayJoinFor(whomOf(o.workingFor), runsFor(run))
+}
+
+// mayJoin reports whether every one of evs, mail of handle's seat, may join run ([joins]).
+func (e *Engine) mayJoin(handle string, run sandbox.PendingRun, evs ...*events.Event) bool {
+	return !slices.ContainsFunc(evs, func(ev *events.Event) bool {
+		return !joins(ev, e.originOf(handle, ev), run)
+	})
+}
+
+// heldApart is the runs of runs at work on what ev, from o, is about and which it may not
+// join ([joins]): in its conversation or answering there, on its item, or on a commit it
+// speaks of. It waits for them, since a second turn on that work would collide with the
+// first, and then runs as a turn of its own.
+//
+// NEVER FOR ONE THAT ONLY WROTE THERE, beside which it starts a turn as anything else does:
+// one line of news in somebody's own conversation with the seat would keep all they write
+// there waiting for as long as that run goes on. One that read a message there works it,
+// and no other run of the seat may ([sandbox.ErrConversationBusy]).
+func heldApart(runs []sandbox.PendingRun, ev *events.Event, o wakeOrigin, work map[string]runWork) []routed {
+	var out []routed
+	for _, run := range runs {
+		switch aboutRun(run, o, work[run.TurnID]) {
+		case ruleConversation, ruleRead, ruleCommit, ruleWorkItem:
+			if !joins(ev, o, run) {
+				out = append(out, routed{run, ruleOtherWhom})
+			}
+		}
+	}
+	return out
+}

@@ -5,7 +5,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/tools"
 )
@@ -86,6 +89,29 @@ func TestACallToAToolAtNeedsApprovalNeverRunsUntilAPersonApprovesIt(t *testing.T
 	}
 	if len(holder.held) != 1 {
 		t.Fatal("an approved call was held again")
+	}
+}
+
+// A PHASE THAT CANNOT ASK NEVER SENDS A TURN THAT ASKS NOBODY TO ITS OWN RUN, whose call
+// is refused as well: it is told why nobody is asked, and to carry on without the call.
+//
+// Mutation: say the same to every turn.
+func TestAPhaseOfATurnThatAsksNobodyIsNotSentToItsRun(t *testing.T) {
+	t.Parallel()
+	reg, closer := approvalRegistry(t)
+	const run = "own run, its executor, can ask"
+	for conversation, asks := range map[string]bool{types.EmailConversation(uuid.New()): false, "chat:C1": true} {
+		surface := tools.NewSurface("review", reg.Snapshot(), []string{"close_issue"}).ForTurn(
+			&turnctx.Turn{RunID: "t-1", ConversationKey: conversation})
+		res, err := surface.Execute(t.Context(), llm.ToolCall{Name: "close_issue", Arguments: map[string]any{"id": "7"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Refusal() != tools.RefusalForbidden || strings.Contains(res.Output, run) != asks ||
+			strings.Contains(res.Output, turnctx.NobodyAsked) == asks || len(closer.seen) != 0 {
+			t.Errorf("a review of a turn in %s is answered %q, want it sent to the seat's run: %v", conversation,
+				res.Output, asks)
+		}
 	}
 }
 

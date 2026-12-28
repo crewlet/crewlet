@@ -20,8 +20,13 @@ var beforeAuthentication = []Component{
 	"internal/api/authapi",
 	// A box's tool calls, read before their run token is checked.
 	"internal/api/mcpbridge",
+	// The page a trip to an app leaves from and the one it lands on, whose state is read
+	// to tell whose it is.
+	"internal/api/trips",
 	// Vendor deliveries and app landings, read to check their signatures.
 	"internal/api/webhooks",
+	// An email somebody sent, and the talk with their mail server.
+	"internal/email",
 	// A box's git and code reads, and the receive path a push takes.
 	"internal/gitlet/host",
 	// An exchange another node received and relayed here.

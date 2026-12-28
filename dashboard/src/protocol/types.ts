@@ -3198,6 +3198,8 @@ export interface BoxPods {
   at: string;
   runs: number;
   checks: number;
+  /** Ask Crewlet's, one of which may stand ready for the next question. */
+  questions: number;
   /** How many of those the cluster has measured, which are the ones that follow. */
   measured: number;
   /** Absent where boxes are open and none is measured. */

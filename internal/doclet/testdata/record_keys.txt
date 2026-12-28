@@ -174,5 +174,6 @@ types.WorkingFor.login
 types.WorkingFor.seat
 types.WorkingForKind credential
 types.WorkingForKind nobody
+types.WorkingForKind outsider
 types.WorkingForKind seat
 types.WorkingForKind stranger

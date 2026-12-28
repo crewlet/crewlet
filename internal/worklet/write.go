@@ -443,22 +443,47 @@ func (w *Writer) recordedApps(carries bool) []iam.Grant {
 }
 
 // recordedFor is whom a record was written for ([MutationRecord.WorkingFor]),
-// or why this writer may write none: an agent's carrier on a record a later
-// turn reads ([Writer.carries]), nobody on any other, and a refusal for an
-// agent's writer that states nobody or any other writer carrying somebody
-// ([types.WrittenFor.For]).
+// or why this writer may write none: on a record a later turn reads
+// ([Writer.carries]) an agent's carrier, or whom the item the engine tells of is
+// for ([toldFor]); nobody on any other; and a refusal for an agent's writer that
+// states nobody or any other writer carrying somebody ([types.WrittenFor.For]).
 //
 // ASKED OF EVERY RECORD, carrying or not: the rule is the actor's, and refused
 // only where a record carried it would pass every test that wakes nobody.
-func (w *Writer) recordedFor(carries bool) (*types.WorkingFor, error) {
+func (w *Writer) recordedFor(ctx context.Context, tx *sql.Tx, carries bool, subject Subject,
+	notify *Notify) (*types.WorkingFor, error) {
+
 	carrier, err := w.writtenFor.For(iam.ActorKind(w.ActorKind))
-	if err != nil {
+	switch {
+	case err != nil:
 		return nil, fmt.Errorf("worklet: a writer acting as %q: %w", w.Actor, err)
-	}
-	if !carries {
+	case !carries:
 		return nil, nil
+	case w.ActorKind == AuthorSystem:
+		return toldFor(ctx, tx, subject, notify)
 	}
 	return carrier, nil
+}
+
+// toldFor is whom the engine's own word about an item is for: WHOMEVER THE ITEM IS FOR,
+// as its pickup reads it ([forItem]). The engine asks for nobody, but what it tells (a
+// blocker ended, a pull request merged, an item gone quiet) starts a turn on work that is
+// somebody's, and a turn told of it as nobody's would do it as its seat's own. A late
+// mirror tells of the item that waits ([Writer.RepairOneSided]), any other word of its
+// record's. Nobody for a departure's one notice of several items, each for whomever
+// ([Snapshot.DepartureLead]).
+func toldFor(ctx context.Context, tx *sql.Tx, subject Subject, notify *Notify) (*types.WorkingFor, error) {
+	if notify == nil || notify.Snapshot.DepartureLead != "" {
+		return nil, nil
+	}
+	item := notify.Snapshot.TaskID(subject)
+	if waiting := notify.Snapshot.Dependents; notify.Late && len(waiting) > 0 {
+		item = waiting[0].Task
+	}
+	if item == "" {
+		return nil, nil
+	}
+	return forItem(ctx, tx, item)
 }
 
 // carries reports whether a record is one a later turn reads to learn whom it
@@ -1959,7 +1984,7 @@ func (w *Writer) decideAssigning(ctx context.Context, tx *sql.Tx, stamp statelog
 			"no project-scoped probe looks", op, subject, subject.Kind)
 	}
 	carries := w.carries(subject, op, kind, assigns, notify)
-	writtenFor, err := w.recordedFor(carries)
+	writtenFor, err := w.recordedFor(ctx, tx, carries, subject, notify)
 	if err != nil {
 		return statelog.Decision{}, err
 	}

@@ -94,6 +94,9 @@ func (t *requestAccess) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	if turn == nil || turn.Seat == nil || turn.Org == nil {
 		return notInATurn(RequestAccessTool), nil
 	}
+	if refusal := nobodyAsked(RequestAccessTool, turn); refusal != nil {
+		return *refusal, nil
+	}
 	integration := strings.TrimSpace(argString(args, "integration"))
 	switch access := strings.TrimSpace(argString(args, "access")); {
 	case access != "" && integration != "":

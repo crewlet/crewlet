@@ -287,8 +287,8 @@ type Turn struct {
 
 	// WorkingFor is who the turn works for when a meet's call or message, or a
 	// colleague's write on Worklet, Doclet, Chatlet or Gitlet, handed it on
-	// ([types.WorkingFor]): the requester ceiling is theirs whoever called,
-	// spoke or wrote, read
+	// ([types.WorkingFor]), or an outsider's email woke it: the requester
+	// ceiling is theirs whoever called, spoke or wrote, read
 	// before Requester. Nil for a turn no hand-on woke, and for one handed on
 	// by a colleague working for itself. Carried on the run's row with
 	// Requester.
@@ -440,6 +440,17 @@ func (t *Turn) Answers() *Seen {
 		return nil
 	}
 	return t.Seen
+}
+
+// NobodyAsked is why a call that would ask a person is refused in a turn that asks
+// nobody ([Turn.AsksNobody]), as every such refusal says it.
+const NobodyAsked = "an email started this work, and in such work no person is asked a question"
+
+// AsksNobody reports whether this turn puts no question to a person ([types.AsksNobody]),
+// by the conversation it serves and whom it works for. False outside a turn, where a
+// person calls the tool themselves.
+func (t *Turn) AsksNobody() bool {
+	return t != nil && types.AsksNobody(t.ConversationKey, t.WorkingFor)
 }
 
 // WithCalls is this turn with calls as its log: an admitted call's view of the

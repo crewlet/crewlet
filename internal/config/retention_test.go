@@ -376,6 +376,7 @@ func TestALogThatGrowsWithNoCorpusTakesAFloorFarUnderOneThatDoes(t *testing.T) {
 		"access_log_max_bytes":    config.AccessLogMaxBytesFloor,
 		"atlas_log_max_bytes":     config.AtlasLogMaxBytesFloor,
 		"advisor_log_max_bytes":   config.AdvisorLogMaxBytesFloor,
+		"email_log_max_bytes":     config.EmailLogMaxBytesFloor,
 	}
 	// EVERY LOG IS IN EXACTLY ONE OF THE TWO, read off config.Stream rather
 	// than listed: a log that joins the broker with a ceiling and is in
@@ -476,6 +477,12 @@ func TestTheByteCeilingsAreBounded(t *testing.T) {
 		"executor at its floor":    {func(b *config.Bootstrap) { b.Stream.ExecutorLogMaxBytes = mib * 64 }, true, ""},
 		"executor at 64 GiB":       {func(b *config.Bootstrap) { b.Stream.ExecutorLogMaxBytes = 64 * gib }, true, ""},
 		"executor past 64 GiB":     {func(b *config.Bootstrap) { b.Stream.ExecutorLogMaxBytes = 64*gib + 1 }, false, "executor_log_max_bytes"},
+		// AND THE EMAIL LOG'S, which grows with the emails the company's
+		// agents get and send.
+		"email below its floor": {func(b *config.Bootstrap) { b.Stream.EmailLogMaxBytes = mib*64 - 1 }, false, "email_log_max_bytes"},
+		"email at its floor":    {func(b *config.Bootstrap) { b.Stream.EmailLogMaxBytes = mib * 64 }, true, ""},
+		"email at 64 GiB":       {func(b *config.Bootstrap) { b.Stream.EmailLogMaxBytes = 64 * gib }, true, ""},
+		"email past 64 GiB":     {func(b *config.Bootstrap) { b.Stream.EmailLogMaxBytes = 64*gib + 1 }, false, "email_log_max_bytes"},
 		// THE ARTIFACTS LOG AND THE ARTIFACT DATASTORE'S TAKE THE CORPUS-SIZED
 		// LOGS' GIBIBYTE, each under a ceiling of its own.
 		"artifacts below a gibibyte":     {func(b *config.Bootstrap) { b.Stream.ArtifactsLogMaxBytes = gib - 1 }, false, "artifacts_log_max_bytes"},
@@ -649,6 +656,11 @@ func TestTheBrokerStorageLimitIsBoundedEmbeddedOnlyAndFitsItsOwnCeilings(t *test
 			b.Stream.TrackerLogMaxBytes, b.Stream.PagesLogMaxBytes = 32*gib, 16*gib
 			b.Stream.ExecutorLogMaxBytes = 64 * mib
 		}, false, "executor_log_max_bytes"},
+		"tipped past it by the email log": {func(b *config.Bootstrap) {
+			b.Stream.StoreMaxBytes = 48 * gib
+			b.Stream.TrackerLogMaxBytes, b.Stream.PagesLogMaxBytes = 32*gib, 16*gib
+			b.Stream.EmailLogMaxBytes = 64 * mib
+		}, false, "email_log_max_bytes"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := config.RunnableBootstrap()

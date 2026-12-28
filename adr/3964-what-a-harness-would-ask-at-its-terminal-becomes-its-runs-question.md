@@ -35,6 +35,9 @@ decides itself, a tool of its own or one at Needs approval
 ([ADR-0077](0077-a-tool-call-that-needs-approval-parks-its-run-in-the-shape-a-runs-ask-does.md)),
 is let through unasked, so no call is put to people twice. A harness that can
 hand its prompts over says so through `sandbox.Prompter`; any other asks nobody.
+Nor does one in a turn that asks nobody, work an email started: named no tool,
+it refuses each step itself and offers no plan mode, which an agent leaves only
+on a person's yes.
 
 ## Why the obvious alternatives are wrong
 

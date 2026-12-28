@@ -76,6 +76,8 @@ export function workingForWords(w: FollowUpWorkingFor): string {
       return w.seat ?? "";
     case "credential":
       return w.login ? `The credential ${w.login}` : "A credential";
+    case "outsider":
+      return "Somebody outside the company who wrote an email";
     case "stranger":
       return "Somebody the company does not know";
   }

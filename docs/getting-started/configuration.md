@@ -356,7 +356,7 @@ is for, and what turning email on asks for.
 
 | Field | Default | Meaning |
 |---|---|---|
-| `enabled` | `false` | The one switch. |
+| `enabled` | `false` | The one switch. An administrator's [stop](../concepts/email.md#stopping-it-at-once) wins over it. |
 | `domain` | none | What stands behind the @ of every agent's address, `handle@domain`. At most 189 characters, in ASCII (other letters in their `xn--` form), and no ending that many owners share, such as `co.uk`, or that is set aside for private networks and tests, such as `.internal`. |
 | `server_name` | none | The mail server's own name: the domain's MX entry names it, it greets other mail servers with it, and its certificate is for it. A name as `domain` is one, and never the domain itself. |
 | `contact` | none | Where somebody turns when an email went wrong, on the public internet: an https address, or an email address at neither `domain` nor `server_name`. At most 254 characters. |
@@ -1035,6 +1035,20 @@ stream:
                                     #   Closed findings are kept 90 days, runs
                                     #   and the machines' history 30, reports
                                     #   26 weeks
+  # email_log_max_bytes: 536870912  #   the email log, where every step of
+                                    #   every email of the company's agents is
+                                    #   recorded (64 MiB..64 GiB). It runs with
+                                    #   email off too. UNSET TAKES 512 MiB,
+                                    #   sized by the emails the agents get and
+                                    #   send rather than by the disk, and
+                                    #   scaled down as far as 64 MiB where the
+                                    #   broker is short. An email with its
+                                    #   answer is about 9 KB of it (measured),
+                                    #   so 64 MiB holds min_age's week of a
+                                    #   thousand such a day. Crossing it
+                                    #   refuses the append: other mail servers
+                                    #   are told to come again later, and what
+                                    #   waits to go out waits on
   # code_log_max_bytes: 11453246122 #   the code log's ceiling (1 GiB..1 TiB):
                                     #   the ordered stream a repository's refs,
                                     #   packs and settings move on. It runs on
@@ -1973,6 +1987,7 @@ What a module's file can't say, a program in its package can do, such as a tool 
 - **The engine sends its requests**, to the module's hosts alone, and signs them itself. A secret one of them brings back is sealed before the program reads the answer, and no answer shows it a secret of the company or of an agent it is asked about.
 - **It plans a change that an administrator has to allow**, and the engine makes it once they did ([a connected module's tools](../guides/tools-and-mcp.md#a-connected-modules-tools)).
 - **It can set up the app's webhook**, so that nobody pastes an address or a secret there. It is kept in line with your public address, and taken away when you disconnect.
+- **It can send a person to the app and back**, such as to create an app there or approve one, at an address of the module's hosts or of its vendor's pages. You are told of each before you install it, and it happens [when somebody presses the button](#connecting-an-installed-module).
 - **It can say what is at its vendor**: what goes on the [atlas](../concepts/atlas.md#what-a-modules-program-reads), and what a plan or a watch [checks](../concepts/checks.md#an-installed-modules-checks). For these it can only read, with the company's credentials or, where its file says so, with the accounts of the agents that are on there.
 - **One that can't run refuses the install** at `modules.<name>`, saying why, and nothing changes.
 - **One that fails is said where it was asked**: on the connection's row in **Settings → Integrations**, in the form's **Test**, or to the agent whose tool it answers. The node's log says it too (`module_program_failed`), and at debug what the program wrote.
@@ -2013,7 +2028,8 @@ roles:
 - **`scope` is what the agent is narrowed to**, for a module that has one, such as the projects it may work on. The module says what an agent without one reaches, or that each has to name one. A wider scope takes an administrator.
 - **`approvers` are asked first** about a call the module holds for [an administrator's yes](../guides/tools-and-mcp.md#a-connected-modules-tools): handles of people with a seat. Any administrator may answer it, named here or not, and nobody else.
 - **`grants` are single permissions beside the level**, for a module that has any to give. Add one on the **Agents** tab, for some hours or for good, or let the agent ask for it with [`request_access`](../guides/tools-and-mcp.md).
-- **A module's program can make the agents' accounts.** Turning an agent on then has the engine make its account at the app and seal what it signs in with, and nobody pastes anything. The engine holds the account to the settings from then on: it undoes a change made by hand at the app, renews a credential that is about to end, and turns the account off with the agent. One of an agent that is off or left is deleted when you choose **Remove account**. The change's steps, in the module's own words, are in the review before you save.
+- **A module's program can make the agents' accounts.** Turning an agent on then has the engine make its account at the app and seal what it signs in with, and nobody pastes anything. The engine holds the account to the settings from then on: it undoes a change made by hand at the app, renews a credential that is about to end, and turns the account off with the agent. What the agent signed in with is deleted then, except what the app gives out only once, such as an app's private key, which stays sealed until the account is gone. The account of an agent that is off or left is deleted when you choose **Remove account**. The change's steps, in the module's own words, are in the review before you save.
+- **Where only a person can go on at the app**, the agent's row says so and has the button, such as **Create app** or **Install**. It opens the app in a new tab, and once you are done there you are back at the row: the engine has sealed what the app handed over, and goes on by itself. The way back is yours alone and works once, within ten minutes. After that, press the button again. Where the app leaves you elsewhere, or on a page that says there is nothing to take over, press **Done, check again** on the row. The button takes an administrator who signed in recently, and [`api.external_url`](../concepts/configuration.md#what-tier-a-must-state-once-the-api-is-served), which is where the app sends you back to.
 - **An agent's own secret is never in the settings.** You paste it on the agent's own form, where no program makes it. The engine signs in with it, shows which account that is, and tells you when the app stops taking it. Every agent needs an account of its own, and turning an agent off deletes the secret you pasted.
 - **A credential the app gives for a while**, such as a token that lives an hour, is fetched when the agent needs it and renewed while it works, as the module's file says. Nobody pastes it, and the settings never name it.
 - **Texts go in quotes** where YAML would read something else: an account number is a text.
@@ -2025,7 +2041,7 @@ roles:
 - **A person's account at the app stands on their seat**, for a module that asks people for one: `contact: {accounts: {stripe: jane-f}}`, by the connection's name. The seat's editor asks for it in the module's words. An event then says which colleague acted or wrote, and agents are told how to mention them there ([Human seat fields](../concepts/humans-in-the-org.md#human-seat-fields)).
 - **Its events arrive at `/webhooks/<connection>`**, or at `/webhooks/<connection>/<agent>` for a module with an address per agent, and wake [whom the module's file says](../concepts/event-system.md#a-modules-event-wakes-agents). A connection taken out of the settings takes none from then on: its address answers `404` until you remove it at the app.
 - **Its tools are the agents' that are on**, each named `<connection>_<tool>`: see [A connected module's tools](../guides/tools-and-mcp.md#a-connected-modules-tools). So are those of [the app's own MCP servers](../guides/tools-and-mcp.md#an-apps-own-mcp-servers), where the module names some.
-- **A name under `integrations`** that is neither an integration of the engine's own nor an installed module's is refused. A second connection to one module takes a name of its own and says which `module` it is. No connection is called `google` or `store`, which are pages of the dashboard already, nor `access_review`, `alarms`, `artifact`, `atlas_drift`, `chat`, `code`, `native`, `page` or `work`, which the engine calls things of its own.
+- **A name under `integrations`** that is neither an integration of the engine's own nor an installed module's is refused. A second connection to one module takes a name of its own and says which `module` it is. No connection is called `google` or `store`, which are pages of the dashboard already, nor `access_review`, `alarms`, `artifact`, `atlas_drift`, `chat`, `code`, `email`, `native`, `page` or `work`, which the engine calls things of its own.
 
 ## Knowledge
 

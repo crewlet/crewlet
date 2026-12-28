@@ -81,7 +81,7 @@ func FuzzDeliver(f *testing.F) {
 		if yes := aYes.Match(conn.behind); yes != (got.Outcome == Delivered) {
 			t.Fatalf("Deliver gives %+v, and behind the end of the message came %q", got, conn.behind)
 		}
-		if !got.Outcome.Valid() || !got.Step.Valid() || len(got.Text) > 500 || !printable(got.Text) || !printable(got.Enhanced) {
+		if !got.Valid() || got.Outcome == Greeted || len(got.Text) > 500 || !printable(got.Text) || !printable(got.Enhanced) {
 			t.Fatalf("Deliver gives %+v, which is no result", got)
 		}
 	})

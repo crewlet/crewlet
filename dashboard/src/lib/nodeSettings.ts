@@ -209,6 +209,7 @@ export const SETTING_GROUPS: readonly NodeSettingGroup[] = [
       "stream.usage_log_max_bytes": "Usage log",
       "stream.assistant_log_max_bytes": "Ask Crewlet’s log",
       "stream.advisor_log_max_bytes": "Advisor’s log",
+      "stream.email_log_max_bytes": "Agents’ email log",
     },
   },
   {

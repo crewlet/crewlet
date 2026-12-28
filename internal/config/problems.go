@@ -970,9 +970,11 @@ func (b *Bootstrap) Warnings() []Warning {
 				"`stream.access_log_max_bytes`, where it refuses every SSH "+
 				"command and tells no seat a change of its access, "+
 				"`stream.atlas_log_max_bytes`, where it refuses every edit "+
-				"somebody makes to the atlas, and "+
+				"somebody makes to the atlas, "+
 				"`stream.advisor_log_max_bytes`, where the Advisor records "+
-				"nothing new and refuses every decision on a finding. The "+
+				"nothing new and refuses every decision on a finding, and "+
+				"`stream.email_log_max_bytes`, where it takes no email for an "+
+				"agent and sends none. The "+
 				"compacted usage log (`stream.usage_log_max_bytes`) ages its "+
 				"records out on the broker regardless, but waits on an "+
 				"acknowledgement just the same: each log's `backup_age` alarm "+

@@ -212,9 +212,9 @@ func PromptDecision(kind PromptKind, question string, evidence []decision.Eviden
 type StepLeave string
 
 const (
-	// StepLeaveOnce lets it take the step once, and StepLeaveEach each time in
-	// this run.
+	// StepLeaveOnce lets it take the step once.
 	StepLeaveOnce StepLeave = "once"
+	// StepLeaveEach lets it take the step each time, in this run.
 	StepLeaveEach StepLeave = "each"
 )
 
@@ -279,7 +279,8 @@ func (r *PendingRun) allow(step string, leave StepLeave) {
 		oldest := max(slices.IndexFunc(kept, func(a AllowedStep) bool { return a.Taken }), 0)
 		kept = slices.Delete(kept, oldest, oldest+1)
 	}
-	r.AllowedSteps = append(kept, AllowedStep{Step: step, Each: leave == StepLeaveEach})
+	kept = append(kept, AllowedStep{Step: step, Each: leave == StepLeaveEach})
+	r.AllowedSteps = kept
 }
 
 // disallow takes back what the row holds of step: the answer that let it be

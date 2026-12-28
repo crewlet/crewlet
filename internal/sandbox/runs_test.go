@@ -10,9 +10,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -30,12 +33,12 @@ func launchedRun(t *testing.T, store *sandbox.CoordStore, turnID string) string 
 }
 
 // TWO RUNS SHARE A REQUESTER ONLY WHERE THEIR CEILINGS NAME ONE. Whom a run works
-// for is read as its ceiling composes it: a carried seat or credential first,
-// then its requester, then its own work as its seat's; a stranger is nobody's,
-// so two strangers' runs share none.
+// for is read as its ceiling composes it: a carried seat or credential first, or
+// the outsider of one email thread, then its requester, then its own work as its
+// seat's; a stranger is nobody's, so two strangers' runs share none.
 //
-// Mutation: compare requesters by their handles alone (handle-only), or let two
-// strangers share one, and this goes red.
+// Mutation: compare requesters by their handles alone (handle-only), let two
+// strangers share one, or read every outsider as one, and this goes red.
 func TestTwoRunsShareARequesterOnlyWhereTheirCeilingsNameOne(t *testing.T) {
 	t.Parallel()
 	seat := func(handle string) *types.WorkingFor {
@@ -44,10 +47,22 @@ func TestTwoRunsShareARequesterOnlyWhereTheirCeilingsNameOne(t *testing.T) {
 	credential := func(login string, apps ...iam.Grant) *types.WorkingFor {
 		return &types.WorkingFor{Kind: types.WorkingForCredential, Login: login, Apps: apps}
 	}
+	bob, eve := types.OutsiderOf(uuid.New()), types.OutsiderOf(uuid.New())
+	nameless := &types.WorkingFor{Kind: types.WorkingForOutsider}
 	for name, tc := range map[string]struct {
 		a, b sandbox.PendingRun
 		same bool
 	}{
+		"one outsider, and their work handed on": {sandbox.PendingRun{AgentHandle: "swe", WorkingFor: bob},
+			sandbox.PendingRun{AgentHandle: "qa", Requester: "swe", WorkingFor: bob}, true},
+		"two outsiders": {sandbox.PendingRun{AgentHandle: "swe", WorkingFor: bob},
+			sandbox.PendingRun{AgentHandle: "swe", WorkingFor: eve}, false},
+		"an outsider and the seat's own work": {sandbox.PendingRun{AgentHandle: "swe", WorkingFor: bob},
+			sandbox.PendingRun{AgentHandle: "swe"}, false},
+		"an outsider and whoever handed them on": {sandbox.PendingRun{AgentHandle: "swe", Requester: "ana",
+			WorkingFor: bob}, sandbox.PendingRun{AgentHandle: "swe", Requester: "ana"}, false},
+		"two outsiders of no thread": {sandbox.PendingRun{AgentHandle: "swe", WorkingFor: nameless},
+			sandbox.PendingRun{AgentHandle: "swe", WorkingFor: nameless}, false},
 		"one person": {sandbox.PendingRun{AgentHandle: "swe", Requester: "ana"},
 			sandbox.PendingRun{AgentHandle: "swe", Requester: "ana"}, true},
 		"two people": {sandbox.PendingRun{AgentHandle: "swe", Requester: "ana"},
@@ -63,6 +78,41 @@ func TestTwoRunsShareARequesterOnlyWhereTheirCeilingsNameOne(t *testing.T) {
 	} {
 		if got := sandbox.SameRequester(tc.a, tc.b); got != tc.same {
 			t.Errorf("%s: SameRequester = %v, want %v", name, got, tc.same)
+		}
+	}
+}
+
+// A RUN'S END SAYS WHOM IT WORKED FOR, by the kind its ceiling composes and the name a
+// line gives them. An outsider has none there: a name of theirs is theirs to choose, and
+// their thread's id would be read as one.
+//
+// Mutation: leave a kind out and its run's end says nothing of whom it was for; record
+// the principal's id for its name and the outsider is named by a thread.
+func TestWhomARunWorkedForIsRecordedByKind(t *testing.T) {
+	t.Parallel()
+	outsider := types.OutsiderOf(uuid.New())
+	for name, tc := range map[string]struct {
+		run  sandbox.PendingRun
+		want executorkeep.WorkedFor
+	}{
+		"the seat's own": {sandbox.PendingRun{AgentHandle: "swe"}, executorkeep.WorkedFor{Kind: executorkeep.WorkedForOwn}},
+		"a person's": {sandbox.PendingRun{AgentHandle: "swe", Requester: "ana"},
+			executorkeep.WorkedFor{Kind: executorkeep.WorkedForSeat, Name: "ana"}},
+		"a credential's": {sandbox.PendingRun{AgentHandle: "swe", RequesterLogin: "token:ci", RequesterApps: iam.Apps},
+			executorkeep.WorkedFor{Kind: executorkeep.WorkedForCredential, Name: "token:ci"}},
+		"an outsider's": {sandbox.PendingRun{AgentHandle: "swe", WorkingFor: outsider},
+			executorkeep.WorkedFor{Kind: executorkeep.WorkedForOutsider}},
+		"an outsider's, handed on by a person": {sandbox.PendingRun{AgentHandle: "swe", Requester: "ana",
+			WorkingFor: outsider}, executorkeep.WorkedFor{Kind: executorkeep.WorkedForOutsider}},
+		"a stranger's": {sandbox.PendingRun{AgentHandle: "swe",
+			WorkingFor: &types.WorkingFor{Kind: types.WorkingForStranger}},
+			executorkeep.WorkedFor{Kind: executorkeep.WorkedForStranger}},
+	} {
+		if _, got := sandbox.WorkedOn(tc.run); got == nil || *got != tc.want || !got.Kind.Valid() || !got.Within() {
+			t.Errorf("%s run's end says it worked for %+v, want %+v", name, got, tc.want)
+		}
+		if got := sandbox.RequesterName(tc.run); got != tc.want.Name && tc.want.Kind != executorkeep.WorkedForOwn {
+			t.Errorf("%s run is named as working for %q, want %q", name, got, tc.want.Name)
 		}
 	}
 }

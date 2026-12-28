@@ -164,7 +164,18 @@ type Keep struct {
 
 	// By is [ByProgram] where a request of the program's brings it.
 	By By
+
+	// Once says that the vendor gives it out a single time, so that it stays sealed while the
+	// agent is off. Only an agent's secret that the program brings may say so.
+	Once bool
 }
+
+// Brought reports whether k is a secret that the program brings.
+func (k Keep) Brought() bool { return k.Secret && k.By == ByProgram }
+
+// Revocable reports whether a revoke deletes k: a secret that the program can bring again
+// once the agent is back on.
+func (k Keep) Revocable() bool { return k.Brought() && !k.Once }
 
 // Make is a form of secret the engine makes.
 type Make string
@@ -455,7 +466,7 @@ func (a at) keep(name string, half half) Keep {
 	if _, taken := a.r.named[half.String()+"."+name]; !taken {
 		a.r.named[half.String()+"."+name] = a
 	}
-	a.object(keys{
+	known := keys{
 		"label":  func(v at) { k.Label = v.phrase(maxLabel) },
 		"secret": func(v at) { k.Secret = v.flag() },
 		"make":   func(v at) { k.Make = oneOf(v, Makes) },
@@ -465,7 +476,11 @@ func (a at) keep(name string, half half) Keep {
 				a.r.brought = append(a.r.brought, brought{at: v, half: half})
 			}
 		},
-	})
+	}
+	if half == agentHalf {
+		known["once"] = func(v at) { k.Once = v.flag() }
+	}
+	a.object(known)
 	switch {
 	case k.By != "" && (k.Make != "" || k.Issued != nil):
 		a.fail("is brought by the program, so nothing makes it and nothing issues it")
@@ -473,6 +488,8 @@ func (a at) keep(name string, half half) Keep {
 		a.fail("is made by the engine or issued by the vendor, not both")
 	case (k.Make != "" || k.Issued != nil) && !k.Secret:
 		a.fail("is a credential: write secret: true")
+	case k.Once && !k.Brought():
+		a.fail("is given out once, which only a secret that the program brings can be: write secret: true and by: %s", ByProgram)
 	}
 	return k
 }

@@ -291,9 +291,11 @@ func TestAPersonReadsTheStepWhole(t *testing.T) {
 
 // A STEP TOO LONG TO SHOW IS CUT IN ITS LONG FIELDS ALONE, in their middle and marked, and
 // what is left out never hides the short ones. WHATEVER THE STEP HOLDS, its question fits
-// the record: one refused there would leave a run nobody can be asked about.
+// the record: one refused there would leave a run nobody can be asked about. A SECRET IS
+// HIDDEN BEFORE THE CUT, which would leave a part of one that no pattern knows.
 //
-// Mutation: cut every field alike, or drop the last bound, and this is red.
+// Mutation: cut every field alike, drop the last bound, or cut before a secret is hidden,
+// and this is red.
 func TestALongStepIsCutInItsLongFieldsAlone(t *testing.T) {
 	t.Parallel()
 	long := strings.Repeat("line of a file\n", 4000)
@@ -319,7 +321,7 @@ func TestALongStepIsCutInItsLongFieldsAlone(t *testing.T) {
 		"a file":             long,
 		"one line":           strings.Repeat("a", 1<<20),
 		"backticks":          strings.Repeat("`", 1<<20),
-		"secrets":            strings.Repeat("AKIAABCDEFGHIJKLMNOP ", 4000),
+		"secrets":            strings.Repeat("AKIAABCDEFGHIJKLMNOP,", 4000),
 		"no ASCII":           strings.Repeat("世界", 1<<18),
 		"not UTF-8 at a cut": strings.Repeat("é", 1<<16),
 	} {
@@ -330,6 +332,8 @@ func TestALongStepIsCutInItsLongFieldsAlone(t *testing.T) {
 			step.On, step.Input = value, json.RawMessage(input)
 			if got := asker(r, step, &nudged).Answer(t.Context(), nil, ""); got != "no: "+sayOfStep.put {
 				t.Errorf("%s: nobody can be asked about the step: %.200s", name, got)
+			} else if strings.Contains(r.asks[0].Context, "AKIA") {
+				t.Errorf("%s: a person reads a part of a key the cut went through", name)
 			}
 		}
 	}
