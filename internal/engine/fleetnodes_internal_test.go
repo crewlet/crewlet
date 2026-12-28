@@ -13,6 +13,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -315,6 +316,10 @@ func TestEveryRefusalCrossesAsItWasMade(t *testing.T) {
 	fails := &WouldNotStart{Node: "node-a", Reason: "no such key", Installed: "v9.9.9"}
 	if got, is := errors.AsType[*WouldNotStart](crossed(fails)); !is || *got != *fails {
 		t.Errorf("a start that would fail crossed as %+v, want %+v", got, fails)
+	}
+	fleets := &config.FleetSettingError{Moves: []config.SettingMove{{Path: "stream.replicas"}}}
+	if got, is := errors.AsType[*config.FleetSettingError](crossed(fleets)); !is || !reflect.DeepEqual(got, fleets) {
+		t.Errorf("a setting that the whole fleet has one value of crossed as %+v, want %+v", got, fleets)
 	}
 	if got := crossed(errStoreDown); got == nil || errors.Is(got, ErrNodeNotAsked) {
 		t.Errorf("a failure with no code of its own crossed as %v", got)

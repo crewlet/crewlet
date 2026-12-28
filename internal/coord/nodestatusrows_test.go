@@ -125,7 +125,7 @@ func widestRecord(unlisted int) coord.NodeStatusRecord {
 		MCP: []coord.MCPServerStatus{mcp}, Models: []coord.ModelStatus{model},
 		Runners: &coord.RunnerStatus{Direct: cell, Container: cell},
 		Infra: coord.NodeInfra{Address: long, Cluster: long, BrokerServers: servers, ObjectsBackend: long,
-			Bucket: long, Region: long, Endpoint: long},
+			Bucket: long, Region: long, Endpoint: long, RestsOnCopies: math.MaxInt},
 		ResumesBlocked: &coord.ResumesBlocked{Runs: math.MaxInt, Seat: long, Kind: long, Since: widestInstant},
 		Growth:         growth,
 		Machine:        reading,

@@ -111,7 +111,7 @@ func TestATestReadsAnEmptyListAsTheUnits(t *testing.T) {
 	defer srv.Close()
 	values := map[string]string{"url": srv.URL, "plan": "team", "key": "sk-typed"}
 	c := connected(t, definition, strings.Replace(filledIn, "%s", "SHOP", 1)+named)
-	if _, err := c.Probe("", variables{}.read, nil)(t.Context(), setup.Check{
+	if _, err := c.Probe("", variables{}.read, connection.Means{})(t.Context(), setup.Check{
 		Field: "key", Value: func(field string) string { return values[field] },
 	}); err != nil || !slices.Equal(got.Projects, []string{"WEB", "OPS"}) {
 		t.Errorf("the vendor is asked about %q, %v", got.Projects, err)

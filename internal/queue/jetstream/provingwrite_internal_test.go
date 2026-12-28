@@ -323,6 +323,52 @@ func TestAStreamsCopiesAreWhatItsLeaderSays(t *testing.T) {
 	})
 }
 
+// FEWER COPIES ARE GONE BY AS SOON AS THE WHOLE FLEET HAS THEM SET: a node that is cut off reads nothing more, and the
+// one copy left may be its own. What it read before stands until each stream was read again, which nobody can while the
+// list of streams answers nobody, but never for more than was set meanwhile; and one that hears no more of what is set
+// proves nothing.
+//
+// Mutations: go by what was read alone; forget it at a change; take back with what is set the bound it gave; read nothing
+// again; go by a word of long ago.
+func TestFewerCopiesAreGoneByAtOnce(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		var c streamCopies
+		has, asked := 3, 0
+		read := func(string) (copiesSaid, error) {
+			asked++
+			return copiesSaid{copies: has}, nil
+		}
+		want := func(when string, proves bool, times int) {
+			t.Helper()
+			if got := c.prove("S"); got != proves || asked != times {
+				t.Errorf("%s: a write proves its link %v after %d readings, want %v after %d", when, got, asked, proves, times)
+			}
+		}
+		c.goBy(0)
+		c.prove("S")
+		c.learn(read)
+		want("three copies", true, 1)
+		c.goBy(0)
+		c.learn(read)
+		want("nothing set, as before", true, 1)
+		c.goBy(1)
+		want("one set, and nothing read since", false, 1)
+		c.learn(read)
+		want("one set, and three there still", false, 2)
+		c.goBy(0)
+		want("taken back, and nothing read since", false, 2)
+		c.learn(read)
+		want("taken back, with three there", true, 3)
+		c.goBy(5)
+		want("five set, and nothing read since", true, 3)
+		time.Sleep(copiesHeardFor)
+		want("no word for long", false, 3)
+		c.goBy(5)
+		want("the same word again", true, 3)
+	})
+}
+
 // STREAMS THAT NOBODY ANSWERS FOR KEEP THE OTHERS' NUMBERS UNREAD ONLY ONCE EACH, though they are so
 // many that the first is due again before the last was tried.
 //

@@ -135,39 +135,78 @@ func TestARestsWorkIsDatedByTheTurnThatStartedIt(t *testing.T) {
 	}
 }
 
-// A NOTE TAKEN AT A REST OPENS A TURN THOUGH NOTHING WAS ASKED: the hook hands it over
-// before it asks the engine, and what the agent then starts is that turn's.
+// A NOTE TAKEN AT A REST OPENS A TURN, WHETHER THE ENGINE WAS ASKED OR NOT: the hook looks
+// for a note beside its ask, so one that waits is handed over before the first report or
+// after it, and what the agent then starts is that turn's.
 //
-// Mutation: the turns kept only by a hook that asked.
+// Mutations: the turns kept only by a hook that asked; only by one that did not.
 func TestANoteTakenAtARestOpensATurn(t *testing.T) {
 	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		b := newClaudeBox(t)
-		write(t, b.f.config, heldTake)
-		notes := newBubbleNotes()
-		notes.waiting = "Use the release branch."
-		b.works("sub")
-		b.rests()
-		e := &bubbleEngine{answers: []engineAnswer{told(claudeOver)}}
-		out := b.fire(t.Context(), notes.on((&stopRig{}).ask(e)), claudeStopInputOf("sub"))
-		if !strings.Contains(out, "Use the release branch.") || len(e.all()) != 0 {
-			t.Fatalf("the hook answered %q and reported %d times, want the note with nothing asked", out, len(e.all()))
-		}
-		opened := time.Now()
-		time.Sleep(time.Minute)
-		write(t, b.f.config, "{}")
-		b.blocks()
-		b.works("sub", "shell")
-		b.rests()
-		b.fire(t.Context(), (&stopRig{}).ask(e), claudeStopInputOf("sub", "shell"))
-		tries := e.all()
-		if len(tries) == 0 {
-			t.Fatal("the next rest reported nothing")
-		}
-		if got, want := tries[0].ages(), (map[string]time.Duration{claudeShell: tries[0].at.Sub(opened)}); !maps.Equal(got, want) {
-			t.Errorf("the next rest dates %v, want %v", got, want)
-		}
-	})
+	for name, asked := range map[string]bool{"nothing asked": false, "asked before": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				b, notes := newClaudeBox(t), newBubbleNotes()
+				write(t, b.f.config, heldTake)
+				b.works("sub")
+				b.rests()
+				out := &onWrite{do: func() {}}
+				if asked {
+					time.AfterFunc(time.Minute, func() { notes.file("Use the release branch.") })
+				} else {
+					// NOTHING IS REPORTED OF A STREAM THAT CANNOT BE READ, and the note is
+					// taken all the same: it is back by the time the hook leaves the rest.
+					aside := b.f.stream + ".aside"
+					move(t, b.f.stream, aside)
+					out.do = func() { move(t, aside, b.f.stream) }
+					notes.file("Use the release branch.")
+				}
+				e := &bubbleEngine{answers: []engineAnswer{told(claudeHoldOn)}}
+				claudeHook(t.Context(), b.f, strings.NewReader(claudeStopInputOf("sub")), out, io.Discard,
+					notes.on((&stopRig{}).ask(e)), claudeOthersWait, claudeEndWait)
+				if !strings.Contains(out.out.String(), "Use the release branch.") || (len(e.all()) != 0) != asked {
+					t.Fatalf("the hook answered %q and reported %d times, want the note, the engine asked: %v",
+						out.out.String(), len(e.all()), asked)
+				}
+				opened := time.Now()
+				time.Sleep(time.Minute)
+				write(t, b.f.config, "{}")
+				b.blocks()
+				b.works("sub", "shell")
+				b.rests()
+				e = &bubbleEngine{answers: []engineAnswer{told(claudeOver)}}
+				b.fire(t.Context(), (&stopRig{}).ask(e), claudeStopInputOf("sub", "shell"))
+				tries := e.all()
+				if len(tries) == 0 {
+					t.Fatal("the next rest reported nothing")
+				}
+				if got, want := tries[0].ages(), (map[string]time.Duration{claudeShell: tries[0].at.Sub(opened)}); !maps.Equal(got, want) {
+					t.Errorf("the next rest dates %v, want %v", got, want)
+				}
+			})
+		})
+	}
+}
+
+// onWrite is a hook's stdout that does do as the hook first answers.
+type onWrite struct {
+	do  func()
+	out bytes.Buffer
+}
+
+func (w *onWrite) Write(p []byte) (int, error) {
+	if w.out.Len() == 0 {
+		w.do()
+	}
+	return w.out.Write(p)
+}
+
+// move renames the file at from.
+func move(t *testing.T, from, to string) {
+	t.Helper()
+	if err := os.Rename(from, to); err != nil {
+		t.Error(err)
+	}
 }
 
 // A REST WHOSE WORK COULD NOT BE READ LEAVES THE NEXT TURN UNDATED: what ran beside it

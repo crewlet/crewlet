@@ -1764,6 +1764,7 @@ type Fleet interface {
 	OperatorLimitsWatch
 	EmailStops
 	NodesAwayRecords
+	FleetSettingsRecords
 	StorageCounts
 	UsageTotalsRecords
 	MCPAccepted

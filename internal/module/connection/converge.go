@@ -69,11 +69,15 @@ func (c *Connection) Converge(ctx context.Context, p Pass) ([]integration.Findin
 			return nil, err
 		}
 	}
-	if c.Base != nil && c.Base.unfinished(p.Read) {
-		// ITS OWN PAGE SAYS WHAT IS LEFT THERE. Nothing here works before that.
-		return []integration.Finding{c.baseFinding("Setup of "+c.Base.Module.Title+" is not finished",
-			c.Module.Title+" works with the company's connection to "+c.Base.Module.Title+", which still lacks a part of its setup",
-			"Finish the setup of "+c.Base.Module.Title)}, nil
+	if c.Base != nil {
+		if lacks, err := c.Base.lacks(ctx, p.Read, p.Sender, "base."); err != nil {
+			return nil, err
+		} else if lacks {
+			// ITS OWN PAGE SAYS WHAT IS LEFT THERE. Nothing here works before that.
+			return []integration.Finding{c.baseFinding("Setup of "+c.Base.Module.Title+" is not finished",
+				c.Module.Title+" works with the company's connection to "+c.Base.Module.Title+", which still lacks a part of its setup",
+				"Finish the setup of "+c.Base.Module.Title)}, nil
+		}
 	}
 	findings := []integration.Finding{}
 	answers := c.answered(p.Read, "")
@@ -110,9 +114,20 @@ func (c *Connection) Converge(ctx context.Context, p Pass) ([]integration.Findin
 		// can't tell half a form from one that does not work.
 		return findings, nil
 	}
+	if len(left) == 0 {
+		found, stands, err := c.signedIn(ctx, p)
+		if findings = append(findings, found...); err != nil || !stands {
+			return findings, err
+		}
+	}
 	checked, err := c.check(ctx, p)
+	no := refuses(checked)
+	if slices.ContainsFunc(findings, func(f integration.Finding) bool { return f.Kind == integration.FindingGrantShort }) {
+		// WHAT NOBODY ALLOWED IS WHY THE VENDOR SAYS NO, and is told once.
+		checked = slices.DeleteFunc(checked, func(f integration.Finding) bool { return f.Title == signInMayNot })
+	}
 	findings = append(findings, checked...)
-	if err != nil || len(left) > 0 || refuses(checked) {
+	if err != nil || len(left) > 0 || no {
 		// The vendor would say no to all that follows for the same reason.
 		return findings, err
 	}
@@ -125,12 +140,6 @@ func (c *Connection) Converge(ctx context.Context, p Pass) ([]integration.Findin
 	}
 	lacking, err := c.lacking(ctx, p)
 	return append(findings, lacking...), err
-}
-
-// unfinished reports that the company's form still lacks an answer it needs, or the form
-// of the connection it rests on does.
-func (c *Connection) unfinished(read Lookup) bool {
-	return c.Base != nil && c.Base.unfinished(read) || len(c.Module.Company.Unanswered(c.answered(read, ""))) > 0
 }
 
 // baseFinding is what is wrong with the connection that c rests on, which is where it is
@@ -207,9 +216,9 @@ func (c *Connection) check(ctx context.Context, p Pass) ([]integration.Finding, 
 	}
 	answer, err := p.Sender.Send(ctx, &check.Request, call.For{})
 	if missing, ok := errors.AsType[*module.Missing](err); ok {
-		if setting, _ := c.Module.Find(missing.Place); setting != nil || p.Seal == nil {
-			// Among what is left to fill in already, or made by the first
-			// look that may write.
+		if setting, keep := c.Module.Find(missing.Place); setting != nil || keep != nil && keep.SignIn != nil || p.Seal == nil {
+			// Among what is left to do already, or made by the first look that may
+			// write.
 			return nil, nil
 		}
 	}
@@ -231,12 +240,16 @@ func (c *Connection) expiring(ends, now time.Time) []integration.Finding {
 	if !integration.ExpiresSoon(ends, now) {
 		return nil
 	}
+	remedy := "Create its replacement and paste it here"
+	if c.needsSignIn() != nil {
+		remedy = "Sign in again"
+	}
 	return []integration.Finding{{
 		Kind: integration.FindingCredentialExpiring, Subject: "integrations." + c.Name,
 		Title: "Credential expires soon",
 		Detail: "What Crewlet signs in to " + c.Module.Title + " with ends on " + ends.Format(time.DateOnly) +
 			", and nothing works there from then on",
-		Remedy: "Create its replacement and paste it here", ExpiresAt: ends,
+		Remedy: remedy, ExpiresAt: ends,
 	}}
 }
 
@@ -255,12 +268,18 @@ func (c *Connection) refused(err error) ([]integration.Finding, error) {
 		f.Kind, f.Detail = integration.FindingCredentialRejected, quoting(f.Detail, no.Says)
 		return []integration.Finding{f}, nil
 	}
+	if why, over := errors.AsType[*call.Over](err); over {
+		return []integration.Finding{c.over(why, time.Time{})}, nil
+	}
 	f := integration.Finding{Kind: integration.FindingCredentialRejected, Subject: "integrations." + c.Name}
 	if no.Spent != "" {
 		f.Subject = c.path("settings", no.Spent)
 	}
 	switch no.Outcome {
 	case module.Refused:
+		if no.SignIn {
+			return []integration.Finding{c.turnedDown(no.Says)}, nil
+		}
 		f.Title = "Credential refused"
 		f.Detail = c.Module.Title + " does not take what Crewlet signs in with"
 		f.Remedy = "Create a new one and paste it here"
@@ -268,6 +287,11 @@ func (c *Connection) refused(err error) ([]integration.Finding, error) {
 		f.Title = "Credential may not do this"
 		f.Detail = c.Module.Title + " knows what Crewlet signs in with, and does not let it do what is needed"
 		f.Remedy = "Give it the access the steps name, or paste one that has it"
+		if no.SignIn {
+			f.Title = signInMayNot
+			f.Detail = c.Module.Title + " knows who signed in for the company, and does not let them do what is needed"
+			f.Remedy = "Sign in as somebody who may, and allow all that is asked for"
+		}
 	default:
 		f.Title = "Wrong answer in the setup"
 		f.Detail = c.Module.Title + " does not know what the setup names"

@@ -85,30 +85,34 @@ func TestAReplysWriterIsTheSeatTheRegistryNames(t *testing.T) {
 // the reply arrives: an agent seat the chart holds, or a human seat a person
 // holds and may act in. A suspended or removed person, a human seat nobody
 // holds and a seat the chart lost answer nothing; a directory that cannot say
-// is unknown, never a refusal of somebody who may well act.
+// is unknown, never a refusal of somebody who may well act. An approval is no
+// agent's to give.
 //
-// Mutation: drop the stage from holderMayAnswer, and the suspended person's
-// reply answers the question.
+// Mutations, each red: drop the stage from holderMayAnswer, and the suspended
+// person's reply answers the question; drop the approval, and an agent's does.
 func TestASeatAnswersOnlyWhileItsHolderMayAct(t *testing.T) {
 	t.Parallel()
 	person := func(stage iam.Stage) iam.Principal {
 		return iam.Principal{Kind: iam.KindPerson, ID: uuid.New(), Seat: "sarah", Stage: stage}
 	}
 	for name, tc := range map[string]struct {
-		p       iam.Principal
-		err     error
-		may     bool
-		unknown bool
+		p        iam.Principal
+		err      error
+		approval bool
+		may      bool
+		unknown  bool
 	}{
 		"an agent seat":               {p: iam.Principal{Kind: iam.KindSeat, Seat: "lead", Stage: iam.StageActive}, may: true},
+		"an agent seat, an approval":  {p: iam.Principal{Kind: iam.KindSeat, Seat: "lead", Stage: iam.StageActive}, approval: true},
 		"an active person":            {p: person(iam.StageActive), may: true},
+		"a person, an approval":       {p: person(iam.StageActive), approval: true, may: true},
 		"a suspended person":          {p: person(iam.StageSuspended)},
 		"a removed person":            {p: person(iam.StageRetired)},
 		"a human seat nobody holds":   {p: iam.Principal{Kind: iam.KindPerson, Seat: "sarah", Stage: iam.StageActive}},
 		"a seat the chart lost":       {err: errNoSuchSeat},
 		"a directory that cannot say": {err: errors.New("the directory is behind"), unknown: true},
 	} {
-		may, err := holderMayAnswer(tc.p, tc.err)
+		may, err := holderMayAnswer(tc.p, tc.err, tc.approval)
 		if may != tc.may || (err != nil) != tc.unknown {
 			t.Errorf("%s: may answer = %v (%v), want %v, unknown %v", name, may, err, tc.may, tc.unknown)
 		}

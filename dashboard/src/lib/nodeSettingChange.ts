@@ -34,8 +34,6 @@ type SettingSource = (typeof SETTING_SOURCES)[number];
 
 /** One that whoever may operate the node changes, and Ask Crewlet once a person says yes. */
 export const OPEN: (typeof SETTING_CLASSES)[number] = "open";
-/** One that nobody changes through Crewlet: it takes the steps of a page of the docs. */
-export const PROCEDURE: (typeof SETTING_CLASSES)[number] = "procedure";
 
 /** How a setting is typed. */
 export type NodeSettingKind =

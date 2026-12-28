@@ -299,15 +299,16 @@ func TestAClusteredMemberIsReadyOnlyOnceTheLeaderAnswers(t *testing.T) {
 	})
 }
 
-// A START NEEDS EVERY MEMBER TO PLACE A STREAM AND A MAJORITY WHERE THE STREAMS STAND,
-// once the members it isn't routed to have had their time to be: a survivor that
-// restarts beside a lost member comes back, and a fleet that forms waits for all of them.
+// A START NEEDS EVERY MEMBER TO PLACE A STREAM AND NOBODY WHERE THE STREAMS STAND,
+// once the members it isn't routed to have had their time to be: a fleet that forms waits for
+// all of them, and a survivor comes back beside as many lost ones as there may be. That enough
+// of them are up is the metadata leader's word, before which nobody asks this.
 // AND A LEADER OF EACH STREAM IT HOLDS, for as long as its wait: one too few of whose
 // copies are up never has one, and holds no node down for good.
 //
-// Mutation: hold out for every member always, go on with a majority of a broker that
-// holds nothing, go on with fewer, give the others no time, look for no leader, or hold
-// out for one past the wait.
+// Mutation: hold out for every member always, or for a majority of as many as this node's file
+// counts; go on with fewer than all of them where the broker holds nothing; give the others no time;
+// look for no leader, or hold out for one past the wait.
 func TestAStartNeedsEveryMemberOnlyToPlaceAStream(t *testing.T) {
 	t.Parallel()
 	const grace = 5 * time.Second
@@ -320,17 +321,14 @@ func TestAStartNeedsEveryMemberOnlyToPlaceAStream(t *testing.T) {
 		"every member there":                      {3, 2, 0, false, "at once"},
 		"one lost, the streams there":             {3, 1, 40, false, "after the grace"},
 		"one lost, nothing made yet":              {3, 1, 0, false, "never"},
-		"alone of three":                          {3, 0, 40, false, "never"},
-		"two of five lost":                        {5, 2, 40, false, "after the grace"},
-		"three of five lost":                      {5, 1, 40, false, "never"},
-		"one of four lost":                        {4, 2, 40, false, "after the grace"},
-		"two of four lost, which is no majority":  {4, 1, 40, false, "never"},
-		"one of two lost, which is no majority":   {2, 0, 40, false, "never"},
+		"alone, the streams there":                {3, 0, 40, false, "after the grace"},
+		"alone, nothing made yet":                 {3, 0, 0, false, "never"},
+		"three of five lost":                      {5, 1, 40, false, "after the grace"},
 		"one copy, which needs nobody":            {1, 0, 0, false, "at once"},
 		"more members than copies, and one lost":  {3, 3, 40, false, "at once"},
 		"every member there, a stream electing":   {3, 2, 40, true, "at the last look"},
 		"one lost, a stream electing":             {3, 1, 40, true, "at the last look"},
-		"alone of three, and every one electing":  {3, 0, 40, true, "never"},
+		"alone, a stream electing":                {3, 0, 40, true, "at the last look"},
 		"one lost and nothing made, one electing": {3, 1, 0, true, "never"},
 	} {
 		t.Run(name, func(t *testing.T) {

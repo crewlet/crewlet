@@ -259,6 +259,12 @@ type Fleet struct {
 	// nodesAway is the record of the nodes away, version 0 until written.
 	nodesAway coord.NodesAway
 
+	// fleetSettings is what the whole fleet is to have, nil until written, fleetSettingsWatchers the
+	// open watches of it, and fleetSettingsState how far it has come, version 0 until written.
+	fleetSettings         *coord.FleetSettings
+	fleetSettingsWatchers map[*watcher[coord.FleetSettingsUpdate]]struct{}
+	fleetSettingsState    coord.FleetSettingsState
+
 	// usageTotals is the usage totals series by entry, each absent until
 	// minted.
 	usageTotals map[string]coord.UsageTotalsMark

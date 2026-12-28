@@ -18,9 +18,11 @@ import (
 )
 
 // `crewlet fleet settings`: what one node runs with, and what gives each value, as the node itself says it. Any
-// node answers for any other, so it is a client of GET /fleet/settings/{node} (internal/engine/nodesettings.go).
+// node answers for any other, so it is a client of GET /fleet/settings/{node} (internal/engine/nodesettings.go). Where it
+// names no node it says what the whole fleet has one value of (fleetwide.go).
 
-const fleetSettingsUsage = "usage: crewlet fleet settings <node-id> [<config.yaml>] [-all] [-json] [-api URL]"
+const fleetSettingsUsage = "usage: crewlet fleet settings <node-id> [<config.yaml>] [-all] [-json] [-api URL]\n" +
+	"       crewlet fleet settings [-config <config.yaml>] [-json] [-api URL]"
 
 // nodeSettingsView is its answer: a shape of this command's own, for [brokerView]'s reason.
 type nodeSettingsView struct {
@@ -60,9 +62,12 @@ func fleetSettings(environ config.Source, args []string, stdout, stderr io.Write
 	if err != nil {
 		return err
 	}
-	if node == "" {
+	switch {
+	case node == "" && all:
 		fmt.Fprintln(stderr, fleetSettingsUsage)
 		return errUnnamedNode
+	case node == "":
+		return fleetWideSettings(client, asJSON, stdout)
 	}
 	path := "/fleet/settings/" + url.PathEscape(node)
 	if !all {
@@ -93,7 +98,7 @@ func renderNodeSettings(w io.Writer, v nodeSettingsView, all bool) error {
 		fmt.Fprintln(tw, "SETTING\tVALUE\tFROM")
 		for _, s := range v.Effective {
 			from := map[string]string{string(config.FromFile): "the file", string(config.FromFlag): s.By,
-				string(config.FromEnvironment): s.By}[s.From]
+				string(config.FromEnvironment): s.By, string(config.FromFleet): "the whole fleet"}[s.From]
 			if from == "" {
 				from = s.From
 			}

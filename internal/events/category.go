@@ -186,6 +186,8 @@ var categories = map[string]placement{
 	"code_repair_requested": {"lifecycle", RateAuthenticated},
 	// A node a person told to restart, to drain or to start.
 	"node_ordered": {"lifecycle", RateAuthenticated},
+	// What the whole fleet has one value of, changed by a person. NOT FED: see [unfed].
+	"fleet_settings_changed": {"lifecycle", RateAuthenticated},
 	// A backup a node took by itself, or failed to, and its test restore of one:
 	// the ENGINE's, on its own schedule, and NOT FED: see [unfed].
 	"scheduled_backup_ended": {"lifecycle", RateEngine},
@@ -576,6 +578,9 @@ var unfed = map[string]string{
 	"node_changed": "AN AUDIT, NOT ACTIVITY: a node's release, a setting of its own " +
 		"file or a harness's release that is not what it was. The feed reaches every " +
 		"member, and what a node's file says is for whoever runs the deployment",
+	"fleet_settings_changed": "AN AUDIT, NOT ACTIVITY: how many copies the logs are kept " +
+		"in and how long events are, for whoever runs the deployment, as what a node's " +
+		"file says is",
 	"code_mirror_pushed": "AN AUDIT, NOT ACTIVITY: what a repository's home " +
 		"published to its push mirror, as often as once a minute for a busy " +
 		"repository, which went where the repository's " +

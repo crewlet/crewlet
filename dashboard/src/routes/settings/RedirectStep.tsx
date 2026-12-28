@@ -51,7 +51,7 @@ export function RedirectStep({
             truncate={false}
             ariaLabel={`Copy ${r.label}`}
           />
-          <RedirectStale vendor="google" names={integrations} />
+          <RedirectStale integrations={integrations} />
         </Stack>
       ) : (
         <Callout variant="warning">

@@ -14,7 +14,7 @@ import (
 // from what value has of each field: field is the key's, whose row the text is
 // ([Connection.Requirements]). Nothing is sent or kept. An error wrapping
 // [setup.ErrUnusableInput] says what to do first.
-func (c *Connection) Draw(ctx context.Context, field string, value func(string) string, read Lookup, asks Asks) (*setup.PublicView, error) {
+func (c *Connection) Draw(ctx context.Context, field string, value func(string) string, read Lookup, by Means) (*setup.PublicView, error) {
 	var of *module.Setting
 	for _, s := range c.Module.Runs() {
 		if s.Run.Key == field {
@@ -30,11 +30,11 @@ func (c *Connection) Draw(ctx context.Context, field string, value func(string) 
 		return nil, setup.Unusable("Open the form again, so that Crewlet makes the key this text carries.")
 	}
 	typed := c.typedOver("company.", value, read)
-	sender, err := c.caller(read, typed)
+	sender, err := c.caller(read, typed, nil)
 	if err != nil {
 		return nil, err
 	}
-	asker, err := asks(c, sender, typed)
+	asker, err := by.Asker(c, sender, typed)
 	if err != nil {
 		return nil, err
 	}

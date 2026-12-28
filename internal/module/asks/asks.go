@@ -36,6 +36,9 @@ type Asks struct {
 
 	Secrets []Secret `json:"secrets"`
 
+	// SignIn is what somebody of the company signs in there for, null where nobody does.
+	SignIn *SignIn `json:"sign_in"`
+
 	// People is what each of the company's people is asked for, null for nothing.
 	People *People `json:"people"`
 
@@ -156,6 +159,30 @@ type Secret struct {
 	Label string `json:"label"`
 	// Agents is one for each agent, and false for one of the company's.
 	Agents bool `json:"agents"`
+}
+
+// SignIn is a person's sign-in at the vendor for the company: what goes out with it is done
+// there as that person ([module.SignIn]).
+type SignIn struct {
+	// Label is what the form calls it, and Hint who does it and how.
+	Label string          `json:"label"`
+	Hint  vendortext.Text `json:"hint"`
+
+	// Scopes are what the vendor asks them to allow, by its own names, with what every
+	// level needs that an agent can be given.
+	Scopes []string `json:"scopes"`
+}
+
+// beyond is s for a version before that had known, nil where that asked for as much.
+func (s *SignIn) beyond(known *SignIn) *SignIn {
+	if s == nil || known == nil {
+		return s
+	}
+	more := *s
+	if more.Scopes = without(s.Scopes, known.Scopes, itself); len(more.Scopes) == 0 {
+		return nil
+	}
+	return &more
 }
 
 // Run is a text that the program writes and a person runs at the vendor, by the setting it
@@ -331,6 +358,13 @@ func Of(d *module.Definition) Asks {
 	for _, t := range d.Trips() {
 		a.Trips = append(a.Trips, Trip{Name: t.Name, Label: t.Label})
 	}
+	if k := d.SignIn(); k != nil {
+		var levels []string
+		for _, l := range d.Levels() {
+			levels = append(levels, l.Value)
+		}
+		a.SignIn = &SignIn{Label: k.Label, Hint: append(vendortext.Text{}, k.SignIn.Hint...), Scopes: append([]string{}, d.Scopes(levels)...)}
+	}
 	if p := d.People; p != nil {
 		a.People = &People{Label: p.Label, Hint: append(vendortext.Text{}, p.Hint...), Mention: p.Mention.String()}
 	}
@@ -423,6 +457,7 @@ func (a Asks) Beyond(before Asks) Asks {
 	return Asks{
 		People:  people,
 		Spend:   spend,
+		SignIn:  a.SignIn.beyond(before.SignIn),
 		Hosts:   without(a.Hosts, before.Hosts, itself),
 		Links:   without(a.Links, before.Links, itself),
 		Secrets: without(a.Secrets, before.Secrets, func(s Secret) string { return fmt.Sprint(s.Name, s.Agents) }),
@@ -453,7 +488,7 @@ func (a Asks) Beyond(before Asks) Asks {
 
 // None reports that nothing is asked for.
 func (a Asks) None() bool {
-	return !a.Program && !a.Accounts && !a.Ends && a.People == nil && a.Spend == nil && len(a.Hosts)+len(a.Links)+len(a.Secrets)+len(a.Box)+len(a.Git)+len(a.Events)+len(a.Tools)+len(a.Checks)+len(a.Atlas)+len(a.Owns)+
+	return !a.Program && !a.Accounts && !a.Ends && a.People == nil && a.Spend == nil && a.SignIn == nil && len(a.Hosts)+len(a.Links)+len(a.Secrets)+len(a.Box)+len(a.Git)+len(a.Events)+len(a.Tools)+len(a.Checks)+len(a.Atlas)+len(a.Owns)+
 		len(a.Servers)+len(a.Jobs)+len(a.Permissions)+len(a.Runs)+len(a.Trips)+len(a.Products) == 0
 }
 

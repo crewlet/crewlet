@@ -119,6 +119,37 @@ func TestWhatAProductLacksOfItsModuleIsTheModules(t *testing.T) {
 	}
 }
 
+// A KEY OF ITS MODULE'S THAT THE PRODUCT'S OWN VENDOR DOESN'T TAKE is put right where it was
+// typed. What the key may not do there, and a key of the product's own, are the product's.
+func TestARefusedKeyIsWhoseItIs(t *testing.T) {
+	s, status := newSuite(t), http.StatusUnauthorized
+	s.vendor.answer = func(w http.ResponseWriter, r seen, _ int) {
+		if strings.HasSuffix(r.url, "/v1/sessions") {
+			fmt.Fprint(w, `{"token": "session"}`)
+			return
+		}
+		w.WriteHeader(status)
+	}
+	mail := s.products["suite_mail"]
+	sent := func(as string) *Error {
+		t.Helper()
+		r := mail.def.Tools[0].Request
+		r.As = as
+		_, err := mail.Send(t.Context(), &r, For{Agent: "ada", Args: map[string]any{"to": "bob", "text": "Hello"}})
+		return failure(t, err)
+	}
+	if no := sent("company"); !no.OfBase || no.Outcome != module.Refused {
+		t.Errorf("a session that the product's vendor refuses is told as %+v", no)
+	}
+	if no := sent("agent"); no.OfBase || no.Outcome != module.Refused {
+		t.Errorf("an agent's own token that it refuses is told as %+v", no)
+	}
+	status = http.StatusForbidden
+	if no := sent("company"); no.OfBase || no.Outcome != module.Forbidden {
+		t.Errorf("a session that may not send is told as %+v", no)
+	}
+}
+
 // NO REQUEST OF A PRODUCT'S GOES OUT WITHOUT ITS MODULE: a caller made with a half of the
 // two would find that out where a request is already on its way.
 func TestAProductsCallerHasItsModules(t *testing.T) {

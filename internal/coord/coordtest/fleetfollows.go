@@ -262,12 +262,12 @@ var followCases = []fleetCase{{
 				h.t.Fatalf("Followers: %v", err)
 			}
 			if got := slices.Sorted(maps.Keys(all)); !slices.Equal(got, want) {
-				h.t.Errorf("on day %v the followers are %v, want %v", at.Sub(start).Hours()/24, got, want)
+				h.t.Errorf("at %s the followers are %v, want %v", at, got, want)
 			}
 			for _, seat := range []string{"always", "later", "week"} {
 				_, ok, err := h.f.Following(h.ctx, "tracker", seat, "item", "7", at)
 				if err != nil || ok != slices.Contains(want, seat) {
-					h.t.Errorf("on day %v %s follows: %v, %v", at.Sub(start).Hours()/24, seat, ok, err)
+					h.t.Errorf("at %s %s follows: %v, %v", at, seat, ok, err)
 				}
 			}
 		}
