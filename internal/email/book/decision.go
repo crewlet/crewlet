@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/base32"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -32,7 +33,15 @@ func decide(v View, l Limits, by Verb) (*decision, error) {
 	if err := l.Validate(); err != nil {
 		return nil, err
 	}
-	return &decision{numbers: numbers{v: v, l: l}, by: by, from: map[uuid.UUID]email.State{}}, nil
+	if l.Domain == "" && slices.Contains([]Verb{VerbTake, VerbWrite, VerbClaim, VerbEnd}, by) {
+		// Each of them can write or try an email of ours, which has it in its addresses.
+		return nil, errors.New("book: Limits.Domain is not set: an email of ours needs what stands behind the @")
+	}
+	return begin(v, l, by), nil
+}
+
+func begin(v View, l Limits, by Verb) *decision {
+	return &decision{numbers: numbers{v: v, l: l}, by: by, from: map[uuid.UUID]email.State{}}
 }
 
 // change is what the decision comes to.
@@ -167,6 +176,13 @@ func (d *decision) key(c Column, text string) string { return keyOf(d.v, c, text
 // keyOf is the key of a text in column c. The column is part of what is hashed, so that
 // nobody who sees two columns sees that they hold the same.
 func keyOf(v View, c Column, text string) string { return v.Key(string(c) + ":" + text) }
+
+// messageKey is what an email to or from p is found by when p names its Message-ID. THE OTHER
+// SIDE IS PART OF IT: whoever writes chooses the Message-ID, so without that he could leave a
+// thousand emails under the one of somebody else's, and each look for that one would read them.
+func (d *decision) messageKey(p email.Party, id string) string {
+	return d.key(ColumnMessage, writer(p)+"\x00"+id)
+}
 
 // untagged is an address in lower case and without its plus tag, behind which its owner
 // may write anything.

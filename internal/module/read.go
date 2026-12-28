@@ -89,8 +89,10 @@ type reader struct {
 	addressed []at
 	proof     at
 
-	// people is where the file says how the vendor knows a person.
+	// people is where the file says how the vendor knows a person, and spend which
+	// account the company limits.
 	people at
+	spend  at
 
 	// jobs are the engine's that the app does, told the events that say something to one,
 	// and timeless those of them that don't say when.
@@ -248,11 +250,10 @@ func (a at) oneOrMore(limit int, each func(at)) {
 // one value, which it has then said.
 func (a at) scalar() (string, bool) {
 	n := a.node
-	if n.Kind == yaml.MappingNode && n.Style&yaml.FlowStyle != 0 && len(n.Content) == 2 && n.Content[1].Tag == "!!null" {
+	switch {
+	case a.unquoted():
 		a.fail("begins with a brace, which YAML reads as a mapping: write it in quotes, \"{%s}\"", n.Content[0].Value)
 		return "", false
-	}
-	switch {
 	case n.Kind != yaml.ScalarNode:
 		a.fail("must be one value, not a list or a mapping")
 		return "", false
@@ -390,5 +391,15 @@ func IsName(s string) bool {
 }
 
 // isMapping reports a value written as keys, which some keys take beside a
-// plain word. A brace YAML misread stays with [at.scalar], which says so.
-func (a at) isMapping() bool { return a.node.Kind == yaml.MappingNode }
+// plain word. A place that lost its quotes stays with [at.scalar], which says
+// so: no key of the format has a dot.
+func (a at) isMapping() bool {
+	return a.node.Kind == yaml.MappingNode && (!a.unquoted() || !strings.Contains(a.node.Content[0].Value, "."))
+}
+
+// unquoted reports what a place without its quotes is to YAML, `{body.id}`: a
+// mapping of one key to nothing.
+func (a at) unquoted() bool {
+	n := a.node
+	return n.Kind == yaml.MappingNode && n.Style&yaml.FlowStyle != 0 && len(n.Content) == 2 && n.Content[1].Tag == "!!null"
+}

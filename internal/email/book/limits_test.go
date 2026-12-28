@@ -52,19 +52,17 @@ func TestNoDecisionIsMadeWithoutItsLimits(t *testing.T) {
 			_, _, err := book.Write(v, l, email.Draft{ID: id, Agent: "maya"})
 			return err
 		},
-		"close":  func(l book.Limits) error { _, err := book.Close(v, l, id, false); return err },
-		"due":    func(l book.Limits) error { _, err := book.Due(v, l, email.Ripe{Most: 1}); return err },
-		"claim":  func(l book.Limits) error { _, _, err := book.Claim(v, l, id, "a"); return err },
-		"ahead":  func(l book.Limits) error { _, err := book.Ahead(v, l, id, "a"); return err },
-		"end":    func(l book.Limits) error { _, err := book.End(v, l, id, "a", email.Outcome{}); return err },
-		"delete": func(l book.Limits) error { _, err := book.Delete(v, l, email.Filter{ID: id}, nil); return err },
-		"used":   func(l book.Limits) error { _, err := book.Used(v, l); return err },
+		"close": func(l book.Limits) error { _, err := book.Close(v, l, id, false); return err },
+		"due":   func(l book.Limits) error { _, err := book.Due(v, l, email.Ripe{Most: 1}); return err },
+		"claim": func(l book.Limits) error { _, _, err := book.Claim(v, l, id, "a"); return err },
+		"ahead": func(l book.Limits) error { _, err := book.Ahead(v, l, id, "a"); return err },
+		"end":   func(l book.Limits) error { _, err := book.End(v, l, id, "a", email.Outcome{}); return err },
+		"used":  func(l book.Limits) error { _, err := book.Used(v, l); return err },
 	}
 	for missing, without := range map[string]func(l *book.Limits){
 		"everything":           func(l *book.Limits) { *l = book.Limits{} },
 		"the clock":            func(l *book.Limits) { l.Now = time.Time{} },
 		"the windows":          func(l *book.Limits) { l.Windows = coord.Windows{} },
-		"the domain":           func(l *book.Limits) { l.Domain = "" },
 		"an agent's ceilings":  func(l *book.Limits) { l.Agent = nil },
 		"the agents":           func(l *book.Limits) { l.Agents = nil },
 		"the space":            func(l *book.Limits) { l.Space = 0 },
@@ -77,6 +75,13 @@ func TestNoDecisionIsMadeWithoutItsLimits(t *testing.T) {
 			if err := verb(l); err == nil || errors.Is(err, email.ErrLost) {
 				t.Errorf("%s without %s: %v", name, missing, err)
 			}
+		}
+	}
+	nowhere := whole
+	nowhere.Domain = ""
+	for _, name := range []string{"look", "take", "write", "claim", "end"} {
+		if err := verbs[name](nowhere); err == nil || errors.Is(err, email.ErrLost) {
+			t.Errorf("%s without a domain that an email of ours could be from: %v", name, err)
 		}
 	}
 }

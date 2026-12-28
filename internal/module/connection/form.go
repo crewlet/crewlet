@@ -1,6 +1,7 @@
 package connection
 
 import (
+	"maps"
 	"net/url"
 	"reflect"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/envref"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/deliver"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/vendortext"
 )
@@ -300,9 +302,17 @@ func testable(r *setup.Requirement, checked []*module.Setting) {
 	}
 }
 
-// proves reports that a delivery is proven with the setting at place.
+// proves reports that what comes to one of its addresses is proven with the setting at place.
 func (c *Connection) proves(place string) bool {
-	return c.Module.Webhook != nil && slices.Contains(c.Module.Webhook.Proof.Secret.Places(), place)
+	if c.Module.Webhook == nil {
+		return false
+	}
+	for _, secret := range c.Module.Webhook.Proof.Secret {
+		if secret == place {
+			return true
+		}
+	}
+	return false
 }
 
 // signs reports that the setting at place is a key file, which signs a token for
@@ -334,42 +344,65 @@ func (c *Connection) Announce(agent string, read Lookup) []setup.Step {
 	if c.Inbound(agent) == "" {
 		return nil
 	}
-	return steps("webhook", c.Module.Webhook.Steps, c.wording(agent, read))
+	return steps("webhook", c.Module.Webhook.Steps[module.AddressOf(agent)], c.wording(agent, read))
 }
 
 // Inbound is the path the connection's events arrive at: the company's, or
-// agent's own where one is named. A module has one kind of address or none, so
-// it is "" for the other.
+// agent's own where one is named. It is "" where the module has no such address.
 func (c *Connection) Inbound(agent string) string {
 	path := "/webhooks/" + c.Name
 	if agent != "" {
 		path += "/" + agent
 	}
-	if w := c.Module.Webhook; w == nil || (w.Address == module.AddressAgent) != (agent != "") {
+	if !c.Module.Webhook.Has(module.AddressOf(agent)) {
 		return ""
 	}
 	return path
 }
 
-// Ingress is who keeps that address at the vendor: the module's program, or the
-// person who typed it there.
-func (c *Connection) Ingress() integration.Ingress {
-	switch {
-	case c.Module.Webhook == nil:
-		return integration.IngressNone
-	case c.Registers():
-		return integration.IngressEngine
+// Proven is whose addresses a delivery could be proven at now, by handle and "" for the
+// company: those whose secret read has, in a form that proves something.
+func (c *Connection) Proven(read Lookup) []string {
+	hook := c.Module.Webhook
+	var out []string
+	try := func(agent string) {
+		secret, held, err := c.Text(read, agent, hook.Proof.Secret[module.AddressOf(agent)])
+		if err == nil && held && deliver.Usable(hook.Proof, secret) == nil {
+			out = append(out, agent)
+		}
 	}
-	return integration.IngressOperator
+	if hook.Has(module.AddressCompany) {
+		try("")
+	}
+	if hook.Has(module.AddressAgent) {
+		for _, handle := range slices.Sorted(maps.Keys(c.agents())) {
+			try(handle)
+		}
+	}
+	return out
 }
 
-// Pasted is the company's path where a person gives it to the vendor, and "" where the
-// module's program does. An agent's own is always a person's to give.
-func (c *Connection) Pasted() string {
-	if c.Registers() {
+// Ingress is who keeps those addresses current at the vendor: the module's program, which
+// registers the company's anew at every pass, or a person. Nobody but a person moves an
+// agent's, also where it came with the account.
+func (c *Connection) Ingress() integration.Ingress {
+	hook := c.Module.Webhook
+	switch {
+	case hook == nil:
+		return integration.IngressNone
+	case hook.Has(module.AddressAgent), c.Module.Pasted(module.AddressCompany):
+		return integration.IngressOperator
+	}
+	return integration.IngressEngine
+}
+
+// Pasted is the path of [Connection.Inbound] where a person gives it to the vendor, and
+// "" where the module's program does.
+func (c *Connection) Pasted(agent string) string {
+	if !c.Module.Pasted(module.AddressOf(agent)) {
 		return ""
 	}
-	return c.Inbound("")
+	return c.Inbound(agent)
 }
 
 func steps(id string, texts []vendortext.Text, wording func(vendortext.Text) vendortext.Text) []setup.Step {
@@ -446,7 +479,7 @@ func (c *Connection) Kept(agent string, read Lookup) []Kept {
 	party, half := c.party(agent)
 	var out []Kept
 	for _, keep := range party.Keeps {
-		if keep.Issued != nil || c.Registers() && c.proves(half+keep.Name) {
+		if keep.Issued != nil || c.proves(half+keep.Name) && c.Pasted(agent) == "" {
 			continue
 		}
 		k := Kept{Label: keep.Label, Made: keep.Make != "", SecretName: c.SecretName(keep.Name, agent)}

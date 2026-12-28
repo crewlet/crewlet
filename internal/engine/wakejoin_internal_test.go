@@ -62,8 +62,14 @@ func (r *routerRig) heldBy(t *testing.T, turn string) int {
 // wroteIn records on turn's log a call that wrote in conversation.
 func (r *routerRig) wroteIn(t *testing.T, turn, conversation string) {
 	t.Helper()
-	row := mustRow(t, r.store, turn)
-	ledger := newBridgeLedger(r.store)
+	wroteOn(t, r.store, turn, conversation)
+}
+
+// wroteOn records on store that turn's run wrote in conversation.
+func wroteOn(t *testing.T, store sandbox.PendingStore, turn, conversation string) {
+	t.Helper()
+	row := mustRow(t, store, turn)
+	ledger := newBridgeLedger(store)
 	ledger.bind(sandbox.OpenedJob{LaunchID: row.LaunchID, Round: row.Round})
 	if err := ledger.Record(t.Context(), turn, mcpbridge.Call{Call: tools.Call{Name: "chat_post"}, Seq: 1,
 		StartedAt: time.Date(2026, 11, 21, 9, 0, 0, 0, time.UTC),

@@ -4,6 +4,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -18,8 +20,8 @@ import (
 //
 // Mutation: drop the clause, compare kinds alone, read Requester before
 // WorkingFor, let own work match only nobody, read the carrier off any writer,
-// compare apps, read a no-apps credential as itself or an unknown kind as
-// nobody, leave the pin out, read none as no pin, or compare a pin in its
+// compare apps, read a no-apps credential as itself, an outsider or an unknown
+// kind as nobody, leave the pin out, read none as no pin, or compare a pin in its
 // order, and a row goes red.
 func TestAReplyAnswersOnlyARunWorkingForWhomItWasWrittenFor(t *testing.T) {
 	t.Parallel()
@@ -31,6 +33,8 @@ func TestAReplyAnswersOnlyARunWorkingForWhomItWasWrittenFor(t *testing.T) {
 		return &types.WorkingFor{Kind: types.WorkingForCredential, Login: login, Apps: apps}
 	}
 	stranger := &types.WorkingFor{Kind: types.WorkingForStranger}
+	outsider, another := types.OutsiderOf(uuid.New()), types.OutsiderOf(uuid.New())
+	nameless := &types.WorkingFor{Kind: types.WorkingForOutsider}
 	unknown := &types.WorkingFor{Kind: "robot", Seat: "b"}
 	a, b := iam.GrantWorklet, iam.GrantDoclet
 	requester := func(handle string) func(*PendingRun) {
@@ -71,6 +75,13 @@ func TestAReplyAnswersOnlyARunWorkingForWhomItWasWrittenFor(t *testing.T) {
 		{"R's run, a reply for L with no apps", requester("r"), credential("l"), false},
 		{"a stranger's run, a reply for a stranger", workingFor(stranger, ""), stranger, true},
 		{"a stranger's run, a reply for R", workingFor(stranger, ""), seat("r"), false},
+		{"an outsider's run, a reply for them", workingFor(outsider, "b"), outsider, true},
+		{"an outsider's run, a reply for another", workingFor(outsider, ""), another, false},
+		{"an outsider's run, a reply for a stranger", workingFor(outsider, ""), stranger, false},
+		{"an outsider's run, a reply for R", workingFor(outsider, "r"), seat("r"), false},
+		{"the seat's own run, a reply for an outsider", ownWork, outsider, false},
+		{"R's run, a reply for an outsider", requester("r"), outsider, false},
+		{"a stranger's run, a reply for an outsider of no thread", workingFor(stranger, ""), nameless, true},
 		{"a run for its own seat, a reply for nobody else", workingFor(seat("swe"), ""), nil, true},
 		{"a run for its own seat, a reply for its seat", workingFor(seat("swe"), ""), seat("swe"), true},
 		{"the seat's own run, a reply for nobody else", ownWork, nil, true},

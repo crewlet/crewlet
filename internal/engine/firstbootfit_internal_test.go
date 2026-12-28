@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iamdomain"
@@ -123,7 +124,8 @@ func TestThePagesPrintTheCeilingsAFirstBootCreates(t *testing.T) {
 	order := []string{trackerLog, doclet.Domain{}.Name(), artifactsdomain.Domain{}.Name(),
 		artifactdata.Domain{}.Name(), codeLog, usage.Domain{}.Name(), iamdomain.Domain{}.Name(),
 		assistantdomain.Domain{}.Name(), chatlet.Domain{}.Name(), executordomain.Domain{}.Name(),
-		accessdomain.Domain{}.Name(), atlasdomain.Domain{}.Name(), advisordomain.Domain{}.Name()}
+		accessdomain.Domain{}.Name(), atlasdomain.Domain{}.Name(), advisordomain.Domain{}.Name(),
+		emaildomain.Domain{}.Name()}
 	var registered []string
 	for _, domain := range registeredDomains() {
 		registered = append(registered, domain.Name())
@@ -373,7 +375,7 @@ func TestTheHalfThePagesSetIsHalfTheMutationLogCreatedBesideIt(t *testing.T) {
 
 	// ONE SHARE, UNDER THE CAP: the printed rule is the half on every volume
 	// the table prints to a hundredth, not a thousandth: the share moves by
-	// under one percent between 50 and 472 GiB free, since the flat asks stay
+	// under one percent between 50 and 474 GiB free, since the flat asks stay
 	// while the mutation log's grows, and rounding UP to the printed whole
 	// percent covers it (held below).
 	for _, row := range fitTable(t) {

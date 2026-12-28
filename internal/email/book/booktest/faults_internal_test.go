@@ -162,7 +162,7 @@ func TestABookThatCantBeReadDecidesNothing(t *testing.T) {
 		},
 		"delete": func(v book.View, l book.Limits) (err error) {
 			rows, _ := view{w.book.(*twin)}.Rows(book.Pick{Column: book.ColumnAgent, Key: "maya"})
-			change, err = book.Delete(v, l, email.Filter{Agent: "maya"}, rows)
+			change, err = book.Delete(v, email.Filter{Agent: "maya"}, rows)
 			return err
 		},
 	} {

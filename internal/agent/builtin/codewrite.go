@@ -155,9 +155,9 @@ func codeWriteTools(deps CodeDeps) []tools.Callable {
 // request to the deciding node (gitlet.WriteCeiling), so a colleague moved
 // out of the owning unit stops the next write. A colleague seat bounds it and
 // every read the call makes ([codeCaller.ceiling]); a credential acting as no
-// seat bounds it to the seat's own work; a person bounds nothing (ADR-0085).
-// Whom it is written for (ADR-0109) is composed where the caller was resolved
-// ([actorFor], [writtenForTurn]) and stamped beside the ceiling by every
+// seat bounds it to the seat's own work; a person (ADR-0085) and an outsider bound
+// nothing. Whom it is written for (ADR-0109) is composed where the caller was
+// resolved ([actorFor], [writtenForTurn]) and stamped beside the ceiling by every
 // sender ([written], [CodeDeps.proposeChange]), which the decider holds together.
 func (d CodeDeps) writeCaller(ctx context.Context, turn *turnctx.Turn, tool string) (codeCaller, *tools.Result) {
 	actor, asker, refusal := d.asker(ctx, turn, tool)
@@ -180,7 +180,7 @@ func (d CodeDeps) writeCaller(ctx context.Context, turn *turnctx.Turn, tool stri
 				"decided for as well as for you. Nothing was written. Try again shortly.", tool))
 		return codeCaller{}, &r
 	}
-	if ceiling.Kind == authz.CeilingNone {
+	if ceiling.Unbounded() {
 		return c, nil
 	}
 	action := authz.Action(tool)

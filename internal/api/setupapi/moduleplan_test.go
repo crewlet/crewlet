@@ -38,7 +38,8 @@ func (s *surface) planOf(t *testing.T, name string, agent *wire.PlanSeat, read p
 func asRead(card wire.PlanCard) string {
 	var out []string
 	for _, step := range card.Steps {
-		out = append(out, fmt.Sprintf("%s: %s = %s", step.Where, step.Title, step.State))
+		title := strings.Join(append([]string{step.Title}, step.Says...), " | ")
+		out = append(out, fmt.Sprintf("%s: %s = %s", step.Where, title, step.State))
 	}
 	return strings.Join(out, "\n")
 }
@@ -63,10 +64,10 @@ func TestAModulesSetupIsAPlan(t *testing.T) {
 	t.Parallel()
 	s := installed(t, "")
 	before := s.planOf(t, "desk", nil, plan.SeatRead{})
-	if got, want := asRead(before), `Acme Desk: Open Settings > API in Acme Desk and create a key. = next
+	if got, want := asRead(before), `Acme Desk: Prepare the connection | Open Settings > API in Acme Desk and create a key. = next
 Crewlet: Address = waiting
 Crewlet: API key = waiting
-Acme Desk: Under Webhooks, add the address with the signing secret. = waiting
+Acme Desk: Let its events reach Crewlet | Under Webhooks, add the address with the signing secret. = waiting
 Crewlet: Turn agents on = waiting`; got != want {
 		t.Errorf("before anybody connected it, the plan is\n%s\nwant\n%s", got, want)
 	}
@@ -80,14 +81,14 @@ Crewlet: Turn agents on = waiting`; got != want {
 
 	s.connect(t, "desk", `{"values": {"connection.module": "desk", "url": "https://desk.example.com", "key": "sk-1"}}`)
 	after := s.planOf(t, "desk", nil, plan.SeatRead{})
-	if got, want := asRead(after), `Acme Desk: Open Settings > API in Acme Desk and create a key. = done
+	if got, want := asRead(after), `Acme Desk: Prepare the connection | Open Settings > API in Acme Desk and create a key. = done
 Crewlet: Address = done
 Crewlet: API key = done
-Acme Desk: Under Webhooks, add the address with the signing secret. = next
+Acme Desk: Let its events reach Crewlet | Under Webhooks, add the address with the signing secret. = next
 Crewlet: Turn agents on = waiting`; got != want {
 		t.Errorf("once it is connected, the plan is\n%s\nwant\n%s", got, want)
 	}
-	announce := planStep(t, after, "Under Webhooks, add the address with the signing secret.")
+	announce := planStep(t, after, "Let its events reach Crewlet")
 	if len(announce.Copy) != 1 || announce.Copy[0].Value != fixtureWebhookBase+"/webhooks/desk" ||
 		announce.Open == nil || *announce.Open != catalog.SettingsLink("desk", "Acme Desk") {
 		t.Errorf("the vendor is told where its events go with %+v, opening %+v", announce.Copy, announce.Open)
@@ -131,13 +132,13 @@ func TestAModulesPlanForOneAgent(t *testing.T) {
 	s.answersAt(t, func(string) string { return `{"id": "U1"}` })
 	lead := &wire.PlanSeat{Handle: "sre-lead", Name: "SRE Lead", Lane: "desk", LaneName: "Acme Desk"}
 	before := s.planOf(t, "desk", lead, plan.SeatRead{Status: seataccess.StatusOff, StatusLabel: "Off"})
-	if got, want := asRead(before), `Acme Desk: Open Settings > API in Acme Desk and create a key. = done
+	if got, want := asRead(before), `Acme Desk: Prepare the connection | Open Settings > API in Acme Desk and create a key. = done
 Crewlet: Address = done
 Crewlet: API key = done
-Acme Desk: Create an account for SRE Lead. = next
+Acme Desk: Prepare SRE Lead | Create an account for SRE Lead. = next
 Crewlet: Personal token for SRE Lead = waiting
 Crewlet: Turn SRE Lead on = waiting
-Acme Desk: Under Webhooks, add the address of SRE Lead. = waiting
+Acme Desk: Let SRE Lead's events reach Crewlet | Under Webhooks, add the address of SRE Lead. = waiting
 Crewlet: Check SRE Lead's Acme Desk row is In sync = waiting`; got != want {
 		t.Errorf("before it is on, the plan is\n%s\nwant\n%s", got, want)
 	}
@@ -155,17 +156,17 @@ Crewlet: Check SRE Lead's Acme Desk row is In sync = waiting`; got != want {
 		t.Fatalf("the save answered %d: %s", res.Code, res.Body)
 	}
 	after := s.planOf(t, "desk", lead, plan.SeatRead{Enabled: true, Status: seataccess.StatusInSync, StatusLabel: "In sync"})
-	if got, want := asRead(after), `Acme Desk: Open Settings > API in Acme Desk and create a key. = done
+	if got, want := asRead(after), `Acme Desk: Prepare the connection | Open Settings > API in Acme Desk and create a key. = done
 Crewlet: Address = done
 Crewlet: API key = done
-Acme Desk: Create an account for SRE Lead. = done
+Acme Desk: Prepare SRE Lead | Create an account for SRE Lead. = done
 Crewlet: Personal token for SRE Lead = done
 Crewlet: Turn SRE Lead on = done
-Acme Desk: Under Webhooks, add the address of SRE Lead. = next
+Acme Desk: Let SRE Lead's events reach Crewlet | Under Webhooks, add the address of SRE Lead. = next
 Crewlet: Check SRE Lead's Acme Desk row is In sync = done`; got != want {
 		t.Errorf("once it is on, the plan is\n%s\nwant\n%s", got, want)
 	}
-	announce := planStep(t, after, "Under Webhooks, add the address of SRE Lead.")
+	announce := planStep(t, after, "Let SRE Lead's events reach Crewlet")
 	if len(announce.Copy) != 1 || announce.Copy[0].Value != fixtureWebhookBase+"/webhooks/desk/sre-lead" ||
 		announce.Open == nil || *announce.Open != catalog.AgentLink("desk", "Acme Desk", "sre-lead", "SRE Lead") {
 		t.Errorf("the vendor is told where the agent's events go with %+v, opening %+v", announce.Copy, announce.Open)

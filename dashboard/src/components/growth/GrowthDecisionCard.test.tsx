@@ -104,6 +104,22 @@ test("a spend card says the budget before and after, and the account's capacity 
   expect(screen.getByRole("button", { name: "Deny" })).toBeTruthy();
 });
 
+// WHAT A CAP DOESN'T PROMISE is the vendor's rule: the card's own, as an installed app's file
+// has it, else the one known of the product. Mutation: say what the caps limit alone, and
+// this is red.
+test("a spend card says how the vendor may spend past a budget", () => {
+  draw(spend());
+  expect(
+    screen.getByText(/one change may add\. Caps limit [^.]*\. Google may spend up to twice/),
+  ).toBeTruthy();
+  cleanup();
+  const money = { ...spend().money!, overdelivery: "Acme Desk may spend more on a Monday." };
+  draw(spend({ product: "desk_eu", app: "Acme Desk", money }));
+  expect(
+    screen.getByText(/one change may add\. Caps limit [^.]*\. Acme Desk may spend more on a Mon/),
+  ).toBeTruthy();
+});
+
 test("money keeps every digit an int64 of micros can hold, and each currency its own digits", () => {
   const card = spend({
     account: {

@@ -34,7 +34,7 @@ func drawn(t *testing.T, args map[string]any) *plan.Plan {
       amount: {about: How much, kind: number, optional: true}
       line_items: {about: Which items, kind: list, optional: true}
       note: {about: What the customer reads, optional: true}
-    asks: {for: spend, to: "refund ticket {args.ticket}", final: true}
+    asks: {for: admin, to: "refund ticket {args.ticket}", final: true}
     post: "{company.url}/api/refunds"
     json: {ticket: "{args.ticket}", note: "{args.note}"}
 `))
@@ -220,7 +220,7 @@ func TestTheAccessLogKeepsNoWords(t *testing.T) {
 	}
 	r := drawn(t, nil).Record()
 	if r.Product != "desk_eu" || r.Connection != "desk_eu" || r.Account != "desk_eu" || r.Tool != "desk_eu_refund" ||
-		r.Class != growth.ClassSpend || r.Handle != "ops" || r.Signer != growth.SignerOwn || len(r.Changes) != 3 {
+		r.Class != growth.ClassAdmin || r.Handle != "ops" || r.Signer != growth.SignerOwn || len(r.Changes) != 3 {
 		t.Errorf("it is recorded as %+v", r)
 	}
 	named := drawn(t, nil)

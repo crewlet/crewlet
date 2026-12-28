@@ -158,6 +158,8 @@ The bucket also holds key material the **engine** keeps for itself, since every 
 |---|---|
 | `iam/blind-index-key` | The key an address is blinded under in the identity directory |
 | `push/server-key` | What the key push notifications are signed under is derived from |
+| `email/content-key/1` | The key [agents' emails](email.md) are sealed under |
+| `email/blind-index-key` | The key an address or a message's id is hashed under, so that an email is found by it although it stands nowhere in the clear |
 
 A person's own values (name, address, a password's digest, a second factor's seed) are not keyed here: they are sealed under the keyring in the identity estate's rows (see [Identity and Access](identity-and-access.md#what-is-in-the-clear-and-what-is-not)).
 
@@ -175,7 +177,7 @@ The listing does not name them; it **counts** them per keyring key as `engine_ke
 
 A dry run counts whatever it reached still under an old key, so "nothing to move" is never said while something is sealed under the key you are about to retire.
 
-The blind-index key is never minted over one that was deleted: it comes back with the coordination store it lived in, from the backup that holds it ([Backups § Restoring](../guides/backup.md#restoring)). The push key is minted again, which ends every [device](identity-and-access.md#a-device-outlives-the-session-it-was-added-from) made for the lost one.
+The identity directory's key and the two for email are never minted over one that was deleted: they come back with the coordination store they lived in, from the backup that holds it ([Backups § Restoring](../guides/backup.md#restoring)). The push key is minted again, which ends every [device](identity-and-access.md#a-device-outlives-the-session-it-was-added-from) made for the lost one.
 
 ---
 
