@@ -979,13 +979,14 @@ func (h *placedHome) writes() []string {
 }
 
 // WHERE A LAUNCH'S RECORD CAN'T BE READ THE FILE STAYS AS IT IS, and held: the put-back fails, and the next, once the
-// record reads again, has the change and nothing of the run's. What a launch writes there is its owner's alone.
+// record reads again or was moved away, has the change and nothing of the run's. What a launch writes there is its owner's alone.
 //
 // Mutations, each red: go on as where the helper failed; make the records with the shell's own mask.
 func TestAnUnreadLaunchLeavesTheFileHeld(t *testing.T) {
 	t.Parallel()
-	for _, layout := range []string{"a file", "a link"} {
-		t.Run(layout, func(t *testing.T) {
+	for _, name := range []string{"a file", "a link", "a file, its record moved away", "a link, its record moved away"} {
+		layout, _, moved := strings.Cut(name, ",")
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			underEveryShell(t, func(t *testing.T, argv []string) {
 				h, launch, back := launchedHome(t, argv, layout)
@@ -1005,11 +1006,15 @@ func TestAnUnreadLaunchLeavesTheFileHeld(t *testing.T) {
 				}))
 				saved := readAt(h.target) + "mine\n"
 				putAt(t, h.target, saved)
-				h.do(os.Rename(records[0]+"/launched", h.root+"/away"))
+				h.do(os.Rename(records[0]+"/launched", h.root+"/text"))
 				if code, said := h.runs(back); code == 0 || readAt(h.target) != saved {
 					t.Fatalf("with no record the put-back exited %d, the file reading %q, saying %q", code, readAt(h.target), said)
 				}
-				h.do(os.Rename(h.root+"/away", records[0]+"/launched"))
+				if moved { // as the note helper tells a person to
+					h.do(os.Rename(records[0], h.root+"/away"))
+				} else {
+					h.do(os.Rename(h.root+"/text", records[0]+"/launched"))
+				}
 				if code, said := h.runs(back); code != 0 || readAt(h.target) != h.own+"mine\n" || len(h.writes()) != 0 {
 					t.Errorf("the next exited %d, the file reading %q, the records %q still there, saying %q", code, readAt(h.target), h.writes(), said)
 				}

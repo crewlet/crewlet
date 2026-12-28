@@ -270,39 +270,51 @@ func TestASettingsFileSetAsideKeepsNothingOfTheRuns(t *testing.T) {
 }
 
 // A RECORD THAT CAN'T BE READ IS NEVER "NOBODY CHANGED IT": the copy stands, the answer says that the file is
-// to stay for the next look, and nothing a launch wrote is said. A launch's number says how old it is.
+// to stay for the next look and which record it is, and nothing a launch wrote is said. With that one moved away the
+// next look goes by the others. A launch's number says how old it is.
 //
 // Mutations, each red: leave such a launch out; take a text gone from a record for none; answer as for a
-// helper that failed; order the launches by their names' letters.
+// helper that failed; name the directory the records are in, or the last launch's for each; order the launches by their names' letters.
 func TestALaunchsRecordThatCannotBeReadChangesNothing(t *testing.T) {
 	const home, token = "a = 1\n", "Bearer 0123456789abcdef"
 	const wrote = home + "[mcp_servers.crewlet]\nurl = \"http://127.0.0.1/%s\"\nbearer = \"" + token + "\"\n"
 	for name, c := range map[string]struct {
 		plant func(t *testing.T, records string)
 		code  int
+		at    string // the record named
 	}{
-		"all there": {func(*testing.T, string) {}, exitSettingsOut},
+		"all there": {func(*testing.T, string) {}, exitSettingsOut, ""},
 		"one being written": {func(t *testing.T, records string) {
 			writeSettings(t, records+"/.new/launched", "= {")
-		}, exitSettingsOut},
+		}, exitSettingsOut, ""},
 		"a text gone": {func(t *testing.T, records string) {
 			if err := os.Remove(records + "/2/launched"); err != nil {
 				t.Fatal(err)
 			}
-		}, exitSettingsHeld},
+		}, exitSettingsHeld, settingsWrites + "/2"},
 		"a text that is no file": {func(t *testing.T, records string) {
 			if err := errors.Join(os.Remove(records+"/2/from"), os.Mkdir(records+"/2/from", 0o700)); err != nil {
 				t.Fatal(err)
 			}
-		}, exitSettingsHeld},
+		}, exitSettingsHeld, settingsWrites + "/2"},
 		"a text that is no settings": {func(t *testing.T, records string) {
 			writeSettings(t, records+"/2/launched", wrote+token+" = {")
-		}, exitSettingsHeld},
+		}, exitSettingsHeld, settingsWrites + "/2"},
+		"the last launch's": {func(t *testing.T, records string) {
+			writeSettings(t, strings.TrimSuffix(records, settingsWrites)+settingsRan+"/launched", wrote+token+" = {")
+		}, exitSettingsHeld, settingsRan},
+		"a file's saved over the link": {func(t *testing.T, records string) {
+			over := strings.TrimSuffix(records, settingsWrites) + settingsRan + "/" + settingsOver + "1"
+			writeSettings(t, over+"/text", home+"b = 1\n")
+			writeSettings(t, over+"/from", home)
+			writeSettings(t, over+"/path", "/link\n")
+			writeSettings(t, over+"/launched", wrote+token+" = {")
+		}, exitSettingsHeld, settingsRan + "/" + settingsOver + "1"},
 		"no directory": {func(t *testing.T, records string) {
 			if err := errors.Join(os.RemoveAll(records), os.WriteFile(records, nil, 0o600)); err != nil {
 				t.Fatal(err)
 			}
-		}, exitSettingsHeld},
+		}, exitSettingsHeld, settingsWrites},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -319,8 +331,13 @@ func TestALaunchsRecordThatCannotBeReadChangesNothing(t *testing.T) {
 			}
 			c.plant(t, base+settingsWrites)
 			var stderr bytes.Buffer
-			code, _ := runOnce(t.Context(), []string{"-adapter", "settings-back", "-harness", "codex", "-home", dir + "/home", "-base", base, "-kept", base,
-				"-none", base + ".none", "-now", dir + "/now", "-out", dir + "/out", "-file", dir + "/config.toml", "-say", "config.toml"}, nil, nil, nil, &stderr)
+			look := func() int {
+				stderr.Reset()
+				code, _ := runOnce(t.Context(), []string{"-adapter", "settings-back", "-harness", "codex", "-home", dir + "/home", "-base", base, "-kept", base,
+					"-none", base + ".none", "-now", dir + "/now", "-out", dir + "/out", "-file", dir + "/config.toml", "-say", "config.toml"}, nil, nil, nil, &stderr)
+				return code
+			}
+			code := look()
 			out := readSettings(dir + "/out")
 			if code != c.code || strings.Contains(stderr.String(), "0123456789") {
 				t.Fatalf("settings-back = %d, want %d, saying %q", code, c.code, stderr.String())
@@ -328,8 +345,16 @@ func TestALaunchsRecordThatCannotBeReadChangesNothing(t *testing.T) {
 			if c.code == exitSettingsOut && out != "a = 2\n" {
 				t.Errorf("the copy is to be %q, want the change alone", out)
 			}
-			if c.code == exitSettingsHeld && (out != readSettings(dir+"/missing") || !strings.Contains(stderr.String(), "config.toml was not put back")) {
-				t.Errorf("-out holds %q, saying %q", out, stderr.String())
+			if c.code == exitSettingsHeld && (out != readSettings(dir+"/missing") || !strings.Contains(stderr.String(), "config.toml was not put back: "+base+c.at+", a record of")) {
+				t.Errorf("-out holds %q, saying %q, want %s named", out, stderr.String(), c.at)
+			}
+			if c.at != "" {
+				if err := os.Rename(base+c.at, dir+"/away"); err != nil {
+					t.Fatal(err)
+				}
+				if again := look(); again != exitSettingsOut || !strings.HasPrefix(readSettings(dir+"/out"), "a = 2\n") {
+					t.Errorf("with the record moved away it is %d, -out holding %q, saying %q", again, readSettings(dir+"/out"), stderr.String())
+				}
 			}
 		})
 	}

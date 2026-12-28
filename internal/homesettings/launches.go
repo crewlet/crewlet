@@ -2,7 +2,6 @@ package homesettings
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -10,13 +9,20 @@ import (
 )
 
 // Launch is what one launch over the settings file wrote there, and the home's own it wrote it over.
-type Launch struct{ From, Launched Text }
+type Launch struct {
+	From, Launched Text
+	At             string // where that is recorded, for a [RecordError] to name
+}
 
 func (l Launch) same(o Launch) bool { return l.From.equal(o.From) && l.Launched.equal(o.Launched) }
 
-// ErrRecord is a launch's record that does not read, so that nobody can tell what in the file is a
-// run's. IT SAYS NO MORE, since what a launch wrote holds its run's token.
-var ErrRecord = errors.New("what a run's launch wrote there does not read")
+// RecordError is a launch's record that does not read, so that nobody can tell what in the file is a
+// run's. ITS WORDS SAY NO MORE, since what a launch wrote holds its run's token.
+type RecordError struct {
+	At string // the launch's, "" for the one the file's place names
+}
+
+func (*RecordError) Error() string { return "what a run's launch wrote there does not read" }
 
 // laid is a launch's two texts read, f laid out as l has it ([Run.asLaid]).
 type laid struct {
@@ -27,7 +33,7 @@ type laid struct {
 // launches is every launch of t's, read, the one the file's place names first.
 func (r Run) launches(t Texts) ([]laid, error) {
 	all := make([]laid, 0, 1+len(t.Launches))
-	for _, one := range append([]Launch{{t.From, t.Launched}}, t.Launches...) {
+	for _, one := range append([]Launch{{From: t.From, Launched: t.Launched}}, t.Launches...) {
 		if slices.ContainsFunc(all, func(o laid) bool { return o.same(one) }) {
 			continue
 		}
@@ -37,7 +43,7 @@ func (r Run) launches(t Texts) ([]laid, error) {
 		case err != nil && one.Launched.equal(t.Home): // no launch's: the home's own, as it does not read
 			return nil, fmt.Errorf("homesettings: the file as launched: %w", err)
 		case err != nil, ferr != nil && !one.From.equal(t.Home): // which the caller finds of Home itself
-			return nil, ErrRecord
+			return nil, &RecordError{one.At}
 		}
 		f, _ = r.asLaid(f, l)
 		all = append(all, laid{one, f, l})

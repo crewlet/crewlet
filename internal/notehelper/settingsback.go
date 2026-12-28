@@ -210,11 +210,18 @@ func readRan(dir string) (r ranTexts, err error) {
 func settingsBack(f flags) (code int, said []string, err error) {
 	dirs := []string{f.home}
 	held := func(err error) (int, []string, error) {
-		return exitSettingsHeld, []string{f.say + " was not put back: a record of what a run's launch wrote there could not be read, so it stays as it is and is looked at again"}, err
+		at := f.base + settingsRan
+		if one, ok := errors.AsType[*homesettings.RecordError](err); ok && one.At != "" {
+			at = one.At
+		} else if one, ok := errors.AsType[*recordUnread](err); ok {
+			at = one.at
+		}
+		return exitSettingsHeld, []string{fmt.Sprintf("%s was not put back: %s, a record of what a run's launch wrote there, could not be read, so it stays as it is and is looked at again. If this goes on, move that record away: the next look goes by the others, and may leave in the file what that launch wrote",
+			f.say, at)}, err
 	}
 	runs, err := settingsText(f.base + settingsRuns)
 	if err != nil {
-		return held(err)
+		return held(&recordUnread{f.base + settingsRuns, err})
 	}
 	for line := range strings.Lines(string(runs.Bytes)) {
 		if line = strings.TrimSuffix(line, "\n"); filepath.IsAbs(line) {
@@ -261,7 +268,7 @@ func settingsBack(f flags) (code int, said []string, err error) {
 	if f.now != "" {
 		texts := homesettings.Texts{Home: home, From: ran.from, Launched: ran.launched, Now: now, Launches: wrote}
 		change, why, changeErr := settingsChange(run, texts, f.file, f.say, ran.whole)
-		if errors.Is(changeErr, homesettings.ErrRecord) {
+		if _, unread := errors.AsType[*homesettings.RecordError](changeErr); unread {
 			return held(changeErr)
 		}
 		if changeErr != nil {
@@ -282,7 +289,10 @@ func settingsBack(f flags) (code int, said []string, err error) {
 	for _, over := range overs {
 		over.texts.Home, over.texts.Launches = home, wrote
 		change, why, changeErr := settingsChange(run, over.texts, over.path, over.path, true)
-		if errors.Is(changeErr, homesettings.ErrRecord) {
+		if one, unread := errors.AsType[*homesettings.RecordError](changeErr); unread {
+			if one.At == "" {
+				changeErr = &recordUnread{over.at, changeErr}
+			}
 			return held(changeErr)
 		}
 		if changeErr != nil {
@@ -358,8 +368,18 @@ func settingsChange(run homesettings.Run, t homesettings.Texts, path, say string
 	return none, "", err
 }
 
+// recordUnread is a record that can't be read, by the place a person can move it away from.
+type recordUnread struct {
+	at  string
+	err error
+}
+
+func (e *recordUnread) Error() string { return e.err.Error() }
+func (e *recordUnread) Unwrap() error { return e.err }
+
 // overText is a file saved over the link at path, the texts it is held to in the record beside it.
 type overText struct {
+	at    string // its record
 	path  string
 	texts homesettings.Texts
 }
@@ -378,8 +398,8 @@ func readOvers(dir string) ([]overText, error) {
 		if !strings.HasPrefix(e.Name(), settingsOver) {
 			continue
 		}
-		var o overText
 		at := filepath.Join(dir, e.Name())
+		o := overText{at: at}
 		path, err := os.ReadFile(filepath.Join(at, "path")) //nolint:gosec // the run's own script names it
 		o.path = strings.TrimSuffix(string(path), "\n")
 		for name, into := range map[string]*homesettings.Text{"text": &o.texts.Now, "launched": &o.texts.Launched, "from": &o.texts.From} {
@@ -388,7 +408,7 @@ func readOvers(dir string) ([]overText, error) {
 			err = errors.Join(err, readErr)
 		}
 		if err != nil {
-			return nil, err
+			return nil, &recordUnread{at, err}
 		}
 		_, seenErr := os.Stat(filepath.Join(at, settingsSeen))
 		o.texts.Seen = seenErr == nil
@@ -406,7 +426,7 @@ func readWrites(dir string) ([]homesettings.Launch, error) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, &recordUnread{dir, err}
 	}
 	launches := map[int]homesettings.Launch{}
 	for _, e := range entries {
@@ -414,14 +434,14 @@ func readWrites(dir string) ([]homesettings.Launch, error) {
 		if notOne != nil {
 			continue // one being written, or removed
 		}
-		var one homesettings.Launch
+		one := homesettings.Launch{At: filepath.Join(dir, e.Name())}
 		for name, into := range map[string]*homesettings.Text{"launched": &one.Launched, "from": &one.From} {
-			at := filepath.Join(dir, e.Name(), name)
+			at := filepath.Join(one.At, name)
 			if *into, err = settingsText(at); err == nil && !into.Exists {
 				_, err = os.Stat(at + settingsNone)
 			}
 			if err != nil {
-				return nil, err
+				return nil, &recordUnread{one.At, err}
 			}
 		}
 		launches[n] = one

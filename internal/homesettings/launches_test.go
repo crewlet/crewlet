@@ -207,8 +207,8 @@ func TestALaunchThatDoesNotReadIsNoAnswer(t *testing.T) {
 			texts := one(home, wrote, strings.Replace(wrote, "light", "dark", 1))
 			texts.Launches = []Launch{bad, launched(home, wrote)}
 			_, err := Back(texts, known(harness))
-			if err == nil || err.Error() != ErrRecord.Error() {
-				t.Errorf("%s, %s: %v, want %v alone", harness, name, err, ErrRecord)
+			if err == nil || err.Error() != new(RecordError).Error() {
+				t.Errorf("%s, %s: %v, want %v alone", harness, name, err, new(RecordError))
 			}
 			if kept, ok := Kept(texts, known(harness)); ok {
 				t.Errorf("%s, %s: Kept = %s, want none", harness, name, kept)
