@@ -335,6 +335,10 @@ type ReanchorInputs struct {
 	ReadBy     ReadWitness
 	ReadUnread string
 
+	// PeersRead is every peer that counts and had read what neither its rows nor the log hold, nor these for all
+	// that is known ([PeerReadBefore]).
+	PeersRead []PeerRead
+
 	// ClaimsIdentity is the domain's own [Domain.ClaimsIdentity], which
 	// decides whether the two fleet guards apply ([PermitReanchor]).
 	// [Reanchor] takes it from the domain, never its caller.
@@ -1575,7 +1579,7 @@ func (in ReanchorInputs) permit(guard ReanchorGuard) (ReanchorPlan, error) {
 		return ReanchorPlan{}, in.losing(discards)
 	}
 	if refusal := in.Lacking(); refusal != nil && !guard.Force {
-		return ReanchorPlan{}, refusal
+		return ReanchorPlan{}, in.withReadElsewhere(refusal)
 	}
 	if in.ClaimsIdentity && !guard.Force {
 		if !in.RegisterReadable {
@@ -1584,7 +1588,7 @@ func (in ReanchorInputs) permit(guard ReanchorGuard) (ReanchorPlan, error) {
 				"whatever it didn't apply is what the fleet loses. " + unasked + ". Re-run with " +
 				"the force flag if that's accepted")
 		}
-		if refusal := in.surpassed(); refusal != nil {
+		if refusal := in.withReadElsewhere(in.surpassed()); refusal != nil {
 			return ReanchorPlan{}, refusal
 		}
 		if in.FloorUnread != nil {
@@ -1701,16 +1705,19 @@ func (in ReanchorInputs) permitFollowing(guard ReanchorGuard) (ReanchorPlan, err
 	if (in.Followed.Unseen || in.Followed.Asks()) && !guard.Force {
 		// WHAT IT ASKS ABOUT may be in the rows of a peer that counts.
 		if refusal := in.heldFurther(); refusal != nil {
-			return ReanchorPlan{}, refusal
+			return ReanchorPlan{}, in.withReadElsewhere(refusal)
 		}
 	}
 	if refusal := in.Lacking(); refusal != nil && !guard.Force {
-		return ReanchorPlan{}, refusal
+		return ReanchorPlan{}, in.withReadElsewhere(refusal)
 	}
 	if !in.RegisterReadable && !guard.Force {
 		return ReanchorPlan{}, refuseReanchor("the positions register couldn't be read, so whether another node " +
 			"stands in that generation is unknown, whose rows this node would take. " + unasked + ". Re-run in a " +
 			"minute, or with the force flag if none does")
+	}
+	if refusal := in.ReadElsewhere(); refusal != nil && !guard.Force {
+		return ReanchorPlan{}, refusal
 	}
 	if discards := in.Discarding(); discards != nil && !guard.Discard {
 		return ReanchorPlan{}, discards

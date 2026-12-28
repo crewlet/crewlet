@@ -241,9 +241,9 @@ func (in ReanchorInputs) fuller() []GivenUp {
 	})
 }
 
-// givenUp is the peers' rows that a forced reanchor gives up.
+// givenUp is the peers' rows that a forced reanchor gives up, and what peers had read that lost theirs.
 func (in ReanchorInputs) givenUp() []GivenUp {
-	return slices.Concat(givenOf(in.further()), in.fuller(), in.Passed)
+	return slices.Concat(givenOf(in.further()), in.fuller(), in.Passed, in.readGivenUp())
 }
 
 // pastRunning refuses a reanchor that would go past a node which still runs or comes back, WHATEVER THE

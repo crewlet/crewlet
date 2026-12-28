@@ -1488,6 +1488,11 @@ func TestTheReanchorStatusTellsAnUnknownStreamFromAnUnreadableOne(t *testing.T) 
 		body["own_copy"] != true {
 		t.Fatalf("a reanchor that goes on without records answered %v, want why", body)
 	}
+	// AND WHAT ANOTHER NODE HAD READ, whose snapshot comes first.
+	node.view.ReadElsewhere = "node-b had read it up to 112"
+	if _, body := get("/worklet/retention/reanchor?stream=CREWLET_PAGES_LOG"); body["read_elsewhere"] != node.view.ReadElsewhere {
+		t.Fatalf("a reanchor past what another node had read answered %v, want its word", body)
+	}
 	node.view = engine.ReanchorView{Refusal: "nothing to re-anchor: the applier follows it"}
 	if code, body := get("/worklet/retention/reanchor?stream=CREWLET_PAGES_LOG"); code != http.StatusOK ||
 		body["case"] != nil || body["nothing_to_reanchor"] != node.view.Refusal {

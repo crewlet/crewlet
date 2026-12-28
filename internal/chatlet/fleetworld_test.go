@@ -285,6 +285,12 @@ type fleetStands struct {
 	opened  statelog.Opener // and what opened the trimming node's generation
 }
 
+// row is s as the register says it.
+func (s fleetStands) row() coord.DomainPosition {
+	return coord.DomainPosition{Generation: s.gen, Seq: s.seq, StreamCreatedAt: s.created, CheckpointStoredAt: s.stored,
+		OpenerSeq: s.opener.Seq, OpenerStoredAt: s.opener.StoredAt, Stood: s.stood}
+}
+
 type fleetNode struct {
 	w      *fleetWorld
 	id     string
@@ -1170,6 +1176,18 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 		in.Ahead = append(in.Ahead, statelog.AheadPeer{GivenUp: peer, Held: holds})
 		if at.gen > highest || at.gen == highest && at.seq > in.Highest {
 			highest, in.Highest = at.gen, at.seq
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(register)) {
+		if id == n.id || evicted[id] {
+			continue
+		}
+		lost, err := statelog.PeerReadBefore(ctx, d, spec, db, w.log, in, id, register[id].row())
+		if err != nil {
+			return in, err
+		}
+		if lost != nil {
+			in.PeersRead = append(in.PeersRead, *lost)
 		}
 	}
 	for id, at := range register {

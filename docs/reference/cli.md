@@ -2982,6 +2982,13 @@ and holds what this one lacks. The verb never
 opens a generation another node already opened: if a peer got there first,
 the verb reads its record back, names it, and commits nothing.
 
+It refuses too where a peer
+[had read more than its rows hold now](../guides/retention.md#a-log-that-ends-before-what-this-node-had-read),
+and neither the log nor this node's rows are shown to hold that. It names the
+peer, the record and how far the peer's newest snapshot reads: put that one back
+first if it reaches further. `-force` goes on without it, also while that peer
+runs, since it answers nothing from that log.
+
 It also refuses while a peer has already re-anchored **another** of those logs,
 and says what to do instead: the other nodes adopt one node's database whole,
 so two nodes that each re-anchored a log could adopt from neither. `-force`

@@ -857,6 +857,7 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		Discarding string                `json:"discarding"`
 		Splitting  string                `json:"splitting"`
 		Lacking    string                `json:"lacking"`
+		Elsewhere  string                `json:"read_elsewhere"`
 		OwnCopy    bool                  `json:"own_copy"`
 		Snapshot   *engine.OwnSnapshot   `json:"own_snapshot"`
 	}
@@ -913,8 +914,17 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 			fmt.Fprintf(stdout, "%s\n\n", status.Lacking)
 			flags += " -force"
 		}
-		fmt.Fprintf(stdout, "%s\n\nRe-run with:\n  crewlet retention reanchor "+
-			"-stream %s -confirm %s%s\n", reanchorCaseText(status.Case, status.Cursor, status.OwnCopy),
+		run := "Re-run with"
+		if status.Elsewhere != "" {
+			// THE OTHER NODE COMES FIRST, so the command that goes past it is not what to do next.
+			fmt.Fprintf(stdout, "%s\n\n", status.Elsewhere)
+			run = "Only to give that up, re-run with"
+			if status.Lacking == "" {
+				flags += " -force"
+			}
+		}
+		fmt.Fprintf(stdout, "%s\n\n%s:\n  crewlet retention reanchor "+
+			"-stream %s -confirm %s%s\n", reanchorCaseText(status.Case, status.Cursor, status.OwnCopy), run,
 			status.Stream, instant, flags)
 		return errors.New("confirm the stream's own created_at")
 	}

@@ -160,8 +160,8 @@ func (in ReanchorInputs) losing(refusal error) error {
 	}
 	say := fmt.Sprintf("this node's database was replaced. By %s it had read %s up to %s. "+
 		"%s. If you still have the replaced database, stop this node, put "+
-		"that one back and start it again, which loses nothing.%s Otherwise re-run with the discard flag, which gives "+
-		"up for good what those rows don't hold of it", cmp.Or(in.ReadBy, WitnessRegister).said(), which, *in.ReadBefore, gone, held)
+		"that one back and start it again, which loses nothing.%s%s Otherwise re-run with the discard flag, which gives "+
+		"up for good what those rows don't hold of it", cmp.Or(in.ReadBy, WitnessRegister).said(), which, *in.ReadBefore, gone, held, in.lostAsWell())
 	return joined(refusal, say)
 }
 

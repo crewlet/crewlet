@@ -197,6 +197,7 @@ type retentionDomain struct {
 		Seq      uint64 `json:"seq"`
 		Rows     string `json:"rows"`
 		Furthest bool   `json:"furthest"`
+		Read     uint64 `json:"read"`
 	} `json:"lost_records"`
 
 	// EvictionsUnreadable says the answering node could not read this
@@ -578,7 +579,7 @@ func retentionWatermarks(w io.Writer, report retentionReport, only string) {
 // ([statelog.DomainReport.LostRecords]), as it judges the alarm; nothing where there
 // is none.
 func retentionLostTails(w io.Writer, report retentionReport, only string) {
-	headed := false
+	headed, read := false, false
 	for _, d := range report.Domains {
 		if (only != "" && d.Domain != only) || len(d.LostRecords) == 0 {
 			continue
@@ -593,12 +594,20 @@ func retentionLostTails(w io.Writer, report retentionReport, only string) {
 			if at.Furthest {
 				said += ", the furthest"
 			}
+			if at.Read > 0 {
+				said += fmt.Sprintf(", had read %d", at.Read)
+				read = true
+			}
 			fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\n", stream, last, at.NodeID, at.Seq, said)
 			stream, last = "", ""
 		}
 	}
 	if headed {
 		fmt.Fprintln(w, "Re-anchor all of them on one node. The others replace their whole database with its.")
+		if read {
+			fmt.Fprintln(w, "A node that had read more than its rows hold may have a snapshot of it. Before you re-anchor "+
+				"anywhere else, look on that node: `crewlet retention reanchor -stream <log>` there says what it can put back.")
+		}
 	}
 }
 

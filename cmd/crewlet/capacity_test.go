@@ -77,7 +77,10 @@ type fakeCapacityNode struct {
 	// reanchorLacking is why the status says a reanchor takes -force on a log each
 	// node keeps its own copy of, and reanchorOwnCopy whether this is one.
 	reanchorLacking string
-	reanchorOwnCopy bool
+
+	// reanchorElsewhere is why it says that another node comes first.
+	reanchorElsewhere string
+	reanchorOwnCopy   bool
 
 	// reanchorSnapshot is the node's own snapshot that holds more, where the status names one.
 	reanchorSnapshot *engine.OwnSnapshot
@@ -188,6 +191,9 @@ func newFakeCapacityNode(t *testing.T) *fakeCapacityNode {
 		}
 		if n.reanchorLacking != "" {
 			body["lacking"] = n.reanchorLacking
+		}
+		if n.reanchorElsewhere != "" {
+			body["read_elsewhere"] = n.reanchorElsewhere
 		}
 		if n.reanchorOwnCopy {
 			body["own_copy"] = true
@@ -1103,6 +1109,20 @@ func TestAReanchorShowsEveryLogThatLostRecords(t *testing.T) {
 	}
 	if !strings.Contains(rest, "-confirm 2031-04-02T03:00:00Z") {
 		t.Errorf("the command isn't offered after the logs:\n%s", said)
+	}
+
+	// ONE THAT HAD READ FURTHER COMES FIRST, in the table and before the command, which then says what it is for.
+	node.report.Domains[0].LostRecords[1].Read, node.report.Domains[0].LostRecords[0].Furthest = 112, false
+	node.reanchorElsewhere = "node-b had read CREWLET_TRACKER_LOG up to 112."
+	said = prompt()
+	at := -1
+	for _, want := range []string{"within the log, had read 112\n", "says what it can put back", node.reanchorElsewhere,
+		"Only to give that up, re-run with:\n", "-confirm 2031-04-02T03:00:00Z -force\n"} {
+		next := strings.Index(said, want)
+		if next <= at {
+			t.Fatalf("the prompt doesn't show %q, or not in its place:\n%s", want, said)
+		}
+		at = next
 	}
 
 	// NO COMMAND WHERE NONE GETS THROUGH.

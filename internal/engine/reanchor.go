@@ -438,7 +438,7 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 	if readErr == nil {
 		for _, row := range rows {
 			if at, runs := row.Domains[domain]; runs && row.NodeID != self &&
-				(at.Generation >= in.Generation || past.overtakenBy(at)) {
+				(at.Generation >= in.Generation || past.overtakenBy(at) || at.Stood.Seq > 0) {
 				candidates = append(candidates, row.NodeID)
 			}
 		}
@@ -612,6 +612,21 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 			in.Ahead = append(in.Ahead, statelog.AheadPeer{GivenUp: peer, Held: holds})
 			if at.Generation > highest || at.Generation == highest && at.Seq > in.Highest {
 				highest, in.Highest = at.Generation, at.Seq
+			}
+		}
+		for _, row := range rows {
+			at, runs := row.Domains[domain]
+			if !runs || row.NodeID == self || evicted[row.NodeID] {
+				continue
+			}
+			lost, readErr := statelog.PeerReadBefore(ctx, running.domain, running.spec, c.log.estate().Reader(), running.log, in,
+				row.NodeID, at)
+			if readErr != nil {
+				return statelog.ReanchorInputs{}, reanchorUnread(readErr, "whether %s or this node's rows hold record %d, up "+
+					"to which peer %s had read it before it lost its rows, couldn't be read", stream, at.Stood.Seq, row.NodeID)
+			}
+			if lost != nil {
+				in.PeersRead = append(in.PeersRead, *lost)
 			}
 		}
 		for _, row := range rows {
@@ -1016,6 +1031,11 @@ type ReanchorView struct {
 	// [ReanchorRequest.Force] goes on without them.
 	Lacking string
 
+	// ReadElsewhere says that another node had read more of the log than anybody's rows are shown to hold, so that its
+	// snapshot comes first ([statelog.ReanchorInputs.ReadElsewhere]). Empty where none did.
+	// [ReanchorRequest.Force] goes on without it.
+	ReadElsewhere string
+
 	// OwnSnapshot is this node's newest snapshot, where that reads this log further than the rows and the
 	// log do, nil otherwise: it can go back to that first ([Engine.AdoptOwnSnapshot]), or Refused says why not.
 	OwnSnapshot *OwnSnapshot
@@ -1094,6 +1114,9 @@ func (e *Engine) ReanchorStatusWithin(ctx context.Context, stream string, within
 	}
 	if lacking := in.Lacking(); lacking != nil {
 		view.Lacking = toldOrError(lacking)
+	}
+	if read := in.ReadElsewhere(); read != nil {
+		view.ReadElsewhere = toldOrError(read)
 	}
 	if splitting := in.Splitting(); splitting != nil {
 		view.Splitting = toldOrError(splitting)

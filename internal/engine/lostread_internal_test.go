@@ -33,6 +33,14 @@ type lostRead struct {
 // the identity log before that snapshot.
 func readsPastACopy(t *testing.T, beside ...string) *lostRead {
 	t.Helper()
+	n := beforeACopy(t)
+	n.readsOn(t, beside...)
+	return n
+}
+
+// beforeACopy stages that node as the copy is taken, and the other one beside it.
+func beforeACopy(t *testing.T) *lostRead {
+	t.Helper()
 	d := stageRestoredBroker(t)
 	n := &lostRead{node: d.b, cfg: d.cfg, copied: filepath.Join(brokertest.TempDir(t), "older"), kept: "in the copy",
 		last: "after the snapshot 3"}
@@ -42,6 +50,12 @@ func readsPastACopy(t *testing.T, beside ...string) *lostRead {
 	if err := os.CopyFS(filepath.Dir(n.aged.Store.Path), os.DirFS(filepath.Dir(n.node.Store.Path))); err != nil {
 		t.Fatal(err)
 	}
+	return n
+}
+
+// readsOn is the node reading on from there, up to its last writes.
+func (n *lostRead) readsOn(t *testing.T, beside ...string) {
+	t.Helper()
 	// ITS OWN SNAPSHOT LOOP keeps to another directory: two that take at once write over each other's copy.
 	first := n.node
 	first.Store.SnapshotDir = filepath.Join(t.TempDir(), "elsewhere")
@@ -79,7 +93,6 @@ func readsPastACopy(t *testing.T, beside ...string) *lostRead {
 	}
 	s.publishPositions(t.Context())
 	stopNode(e, back)
-	return n
 }
 
 // writesIdentity writes one record to the identity log, a second one beside the tracker's.
