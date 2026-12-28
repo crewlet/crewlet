@@ -52,6 +52,35 @@ const ASKS: ModuleAsks = {
     note: "Payments may take a little more than a daily budget on a single day, and never more than thirty of them in a month.",
   },
   jobs: ["code_host"],
+  products: [
+    {
+      name: "payments_tax",
+      title: "Payments Tax",
+      summary: "What is owed where",
+      category: "payments",
+      asks: {
+        hosts: ["tax.a-rather-long-name-of-a-host.example.com"],
+        links: [],
+        secrets: [{ name: "token", label: "Tax token", agents: true }],
+        people: null,
+        box: [],
+        git: [],
+        events: [],
+        tools: [{ name: "rate", about: "Look a rate up.", writes: false, asks: "", from: "" }],
+        checks: [],
+        atlas: [],
+        owns: [],
+        servers: [],
+        program: false,
+        accounts: false,
+        trips: [],
+        spend: null,
+        ends: false,
+        jobs: [],
+        products: [],
+      },
+    },
+  ],
 };
 
 const listed = (

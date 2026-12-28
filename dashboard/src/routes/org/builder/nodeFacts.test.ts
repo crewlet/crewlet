@@ -40,7 +40,7 @@ import {
   unpinnedProvider,
   vendorIdentities,
 } from "./nodeFacts.ts";
-import { DESK } from "~/routes/settings/integrations/moduleFixtures.ts";
+import { DESK, SUITE, withSuites } from "~/routes/settings/integrations/moduleFixtures.ts";
 import { gitLabRolesInSchema } from "./schemaKeys.ts";
 import { keyedState, recheck } from "./testState.ts";
 
@@ -391,6 +391,22 @@ describe("credentials", () => {
     expect(at().left).toContain("its account at ledger, if it has one");
     role.integrations = { desk: { enabled: false } } as never;
     expect(at(installed)).toEqual({ left: [], turnedOff: [] });
+  });
+
+  test("an account at a module's product is the product's, whatever its module does", () => {
+    const company = withSuites(fixtureCompany());
+    company.units![0]!.children![0]!.roles![0]!.integrations = {
+      suite: { enabled: true },
+      suite_mail: { enabled: true },
+      mail_eu: { enabled: true },
+    } as never;
+    const state = keyedState(company);
+    const sre = locate(state.draft, "seat:sre");
+    if (sre?.kind !== "seat") throw new Error("seat:sre");
+    expect(moduleAccounts(state, sre.node, [SUITE])).toEqual({
+      left: [],
+      turnedOff: ["Acme Mail", "Acme Mail (mail_eu)"],
+    });
   });
 
   // The labels are a map, which the fact once printed as "[object Object]".
