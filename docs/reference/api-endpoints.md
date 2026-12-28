@@ -784,7 +784,7 @@ admitted you: a caller who could never make the gesture is told what they lack.
 
 | Window | Setting (default) | What asks for it |
 |---|---|---|
-| `step_up` | `sign_in.step_up_seconds` (1 hour) | Every write under `/config*` (a [dry run](#dry-runs) excepted), `/setup`'s writes, `PUT`/`DELETE /secrets/{name}`, `POST /secrets/rekey` and revealing a value (`GET /secrets/{name}?reveal=true`, `POST /secrets/reveal`), the deployment's own controls (`POST /backup`, `POST /objects/migrate`, every `POST /worklet/retention*`, `POST /fleet/restart/{node}`, `/drain`, `/stop` and `/start`, `PATCH /fleet/settings` and `PATCH /fleet/settings/{node}` (a check excepted), `POST /fleet/settings/{node}/keep`, both `POST /fleet/broker/remove*` and `POST /feeds/dead-letters/{id}/discard`), `PUT` and `DELETE /email/stop`, `POST /email/erase` (a [dry run](#dry-runs) excepted), the three purges (`POST /worklet/items/{key}/purge`, `POST /doclet/pages/{id}/purge`, `POST /artifacts/{id}/purge`), chat's three destructions (`POST /chatlet/channels/{channel_id}/erase` and `/prune`, `PUT /chatlet/channels/{channel_id}/retention`), and every `/iam` write: `POST /iam/people`, `PATCH /iam/people/{id}`, `DELETE /iam/people/{id}`, `POST /iam/invitations`, `DELETE /iam/invitations/{id}`, `POST /iam/people/{id}/mfa/reset`, `DELETE /iam/people/{id}/issuer-link`, `POST /iam/people/{id}/password-reset`, `POST /iam/credentials`, `DELETE /iam/credentials/{id}`, ending somebody else's sessions and `POST /iam/invalidate-all`; and your own `POST /auth/totp`, `POST /auth/totp/recovery`, `POST /auth/oidc/link` and `POST /auth/push` with `turned_on` |
+| `step_up` | `sign_in.step_up_seconds` (1 hour) | Every write under `/config*` (a [dry run](#dry-runs) excepted), `/setup`'s writes, `PUT`/`DELETE /secrets/{name}`, `POST /secrets/rekey` and revealing a value (`GET /secrets/{name}?reveal=true`, `POST /secrets/reveal`), the deployment's own controls (`POST /backup`, `POST /objects/migrate`, every `POST /worklet/retention*`, `POST /fleet/restart/{node}`, `/drain`, `/stop` and `/start`, `PATCH /fleet/settings` and `PATCH /fleet/settings/{node}` (a check excepted), `POST /fleet/settings/{node}/keep`, both `POST /fleet/broker/remove*` and `POST /feeds/dead-letters/{id}/discard`), `PUT` and `DELETE /email/stop`, `POST /email/erase` (a [dry run](#dry-runs) excepted), `PUT /knowledge/pages`, `DELETE /knowledge/skills/{id}`, the three purges (`POST /worklet/items/{key}/purge`, `POST /doclet/pages/{id}/purge`, `POST /artifacts/{id}/purge`), chat's three destructions (`POST /chatlet/channels/{channel_id}/erase` and `/prune`, `PUT /chatlet/channels/{channel_id}/retention`), and every `/iam` write: `POST /iam/people`, `PATCH /iam/people/{id}`, `DELETE /iam/people/{id}`, `POST /iam/invitations`, `DELETE /iam/invitations/{id}`, `POST /iam/people/{id}/mfa/reset`, `DELETE /iam/people/{id}/issuer-link`, `POST /iam/people/{id}/password-reset`, `POST /iam/credentials`, `DELETE /iam/credentials/{id}`, ending somebody else's sessions and `POST /iam/invalidate-all`; and your own `POST /auth/totp`, `POST /auth/totp/recovery`, `POST /auth/oidc/link` and `POST /auth/push` with `turned_on` |
 | none | | Every read (including `GET /worklet/retention/reanchor`, `GET /feeds/dead-letters`); ending your own sessions (`DELETE /iam/people/{id}/sessions` naming yourself; an administrator ending somebody else's asks `step_up`); changing your own password (`POST /auth/password`), whose current password (and code, if you hold a second factor) is the proof; and every work, knowledge, artifact and chat verb but the three purges and chat's three destructions: the tools, `/operator/mcp`, `/operator/act` and the rest of the human write surface |
 
 A proof that is too old is **`403 step_up_required`**, the code the sign-in
@@ -1980,6 +1980,23 @@ A module is `{name, title, summary, category, source, version, digest, asks, con
 An offer is `{module, installed, new, reworded, stale, needed}`: `installed` is the version installed under the same name, or null, and `new` is what `module` asks for that `installed` does not: something it can newly do or reach, a tool that read before and writes now, or a product it did not have. In `new.products` a product `installed` has too holds only what is new of it. Changed words are not in it but in `reworded`, as `{of, was, now}`. `stale` and `needed` are answers to the module's form, each `{connection, agent, setting, label}` with `agent` the handle of the agent whose answer it is, or empty for the company's: a `stale` one is not taken by this version and has to leave the settings in the same change, one without a `setting` standing for the connection's spending caps, and a `needed` one is missing, so the module does not work until somebody fills it in. To install it, write `source` (none for a file), `version` and `digest` under `modules.<name>`.
 
 Refusals: `422 module_unusable`, `detail` saying what is wrong with the package or why it could not be fetched; `503 unavailable` with a `Retry-After` when the object store did not take a file.
+
+### `/knowledge`: pages on their way into the company's knowledge base (auth-gated)
+
+What [`crewlet knowledge`](cli.md#crewlet-knowledge) asks a node for, one step a request. The pages are written with the company's own account at [Confluence](../integrations/confluence.md) or [a module's app](../getting-started/configuration.md#knowledge). Doclet has [routes of its own](#operatormcp--your-own-assistant).
+
+| Method | Path | Needs | Answer |
+|---|---|---|---|
+| `GET` | `/knowledge/base` | `config.read` | `{backend, title, skills_container, closed}`: what `knowledge.backend` names, what the app is called and the space of the tool skills, empty where they are off. `closed` says why no page can be published there, and is empty where one can |
+| `GET` | `/knowledge/spaces?key=ENG&key=OPS` | `config.read` | `{lacking}`: those of the 1 to 100 spaces that the app doesn't have, or doesn't show to the company's account |
+| `PUT` | `/knowledge/pages` | `knowledge.publish` | The body is `{space, title, text, labels, parent, under}`: `text` is Markdown of at most 512 KiB, `labels` at most 20 are added to those the page has, and a new page goes under the one of the title `parent`, or under the id `under` where the caller knows it. The page of that title in the space, in any case, is changed where it stands, and without one a page is made. It answers `{id, url, created, unlabelled, orphaned}`: `unlabelled` are the labels it doesn't carry, and `orphaned` is a new page at the top of its space because no one page there has its parent's title |
+| `GET` | `/knowledge/skills` | `config.read` | What this node reads in the space of the tool skills now, in Doclet too: `{container, pages, ordinary, loaded, undecodable}`, with `loaded` as `{key, title}` |
+| `GET` | `/knowledge/skills/imported` | `config.read` | `{skills}`: the tool skills there that carry the label `crewlet-skill`, each `{id, title, key, problem}`. `key` is empty where the page can't be read as a skill any more, and `problem` then says why |
+| `DELETE` | `/knowledge/skills/{id}` | `knowledge.publish` | Deletes one of those with a `key`, and no other page. `204` |
+
+`knowledge.publish` is `admin`'s, at the [`step_up`](#some-gestures-ask-how-recently-you-proved-who-you-are) window. No agent takes it: a tool skill is told to every one of them.
+
+Refusals: `409 knowledge_closed`, `detail` as `closed` says it, or that the tool skills are off; `409 knowledge_failed` where somebody saved the page meanwhile, where two pages of the space have the title, and where the page to delete is no tool skill of an import; `502 knowledge_failed` where the app refused or could not be reached, `detail` in its own words.
 
 ### `/secrets/*` — the company's credentials (auth-gated)
 
@@ -5328,7 +5345,7 @@ Answering a run a seat started is `answer_executor`.
 ### Seeding a knowledge base with it
 
 On Doclet this endpoint is also how a directory of version-
-controlled markdown gets published; there is no import CLI:
+controlled markdown gets published: `crewlet knowledge import` is for every other app.
 
 > Publish everything under `examples/nimbus-docs/` — one container per
 > directory, the page title from each file's first `# H1`.

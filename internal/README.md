@@ -130,6 +130,7 @@
 | `gitlet` | The code domain of Gitlet, the engine's own git host: repositories, their changes, reviews and merge queue as records on the `CREWLET_CODE_LOG` state log, with the packs' bytes in the object store. |
 | `chatlet` | Chatlet, the engine's own chat, a `statelog` domain: channels, rooms, DMs, threads, messages, reactions, retention, erase and prune, with the routing snapshot a wake derives from. |
 | `knowledge` | The backend-neutral seam through which `search_knowledge` searches the one team knowledge base, best effort, plus the one bound on ranked-search query text. |
+| `knowledge/publish` | A folder of authored Markdown as pages of the company's wiki: which page a file is, and one page written, or one imported tool skill taken away, through whatever app keeps them. |
 | `providers/llm` | The model contract a harness implements: a conversation in, an answer and usage out, and for a seat at work the phase's tools as a `ToolHost` the harness calls natively |
 | `providers/llm/chain` | The seat's model fallback: an `llm.Provider` over its entries tried in order, per call, with a per-launch `Pick` for executors and `Unready`/`KnownLimit` to answer without a call |
 | `providers/llm/fleet` | The LLM fleet balancer: which member of a fleet of entries takes a seat job's next piece of work, from its sign-ins' readings, sit-outs and refusals, and the walk a failed call takes |
@@ -223,6 +224,7 @@
 | `api/emailapi` | What an administrator does about agents' email: stops it everywhere and lifts that stop, and erases emails; and one email's original as a download |
 | `api/repoconfigapi` | Settings › Access's view of the repository configs seats trust: every seat's or one's, and a person's revoke at the version read, audited |
 | `api/mcpapi` | Settings › MCP & tools' own routes: the catalogue, a server's detail, restart, the tests, tool levels, write-only values and the OAuth sign-in, each guarded and audited |
+| `api/knowledgeapi` | An administrator's folder of Markdown on its way into the app that is the company's knowledge base, one page a request, and what a node reads there as tool skills. |
 | `api/modulesapi` | The modules a company installed, and what one would ask for before it is: an address looked up, a file taken in. |
 | `api/operator` | The operator catalogue: Worklet, Doclet, Chatlet, code and health tools, built per call and served to the people running the company through one dispatch over MCP, the dashboard act route and the write surface. |
 | `assistant` | The Dashboard Assistant's orchestrator: a person's question answered by a model through `agent/toolloop`, every read made as that person and every write a proposal they approve; not a seat (ADR-0050). |
