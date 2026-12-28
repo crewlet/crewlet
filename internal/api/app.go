@@ -193,6 +193,9 @@ type App struct {
 	// fleetnodes.go.
 	fleetNodes FleetNodeControl
 
+	// fleetSettings is what the whole fleet has one value of. See fleetsettings.go.
+	fleetSettings FleetSettingsControl
+
 	// deadLetters lists and discards the wake feeds' dead letters. See
 	// feeddeadletters.go. Never nil: see [Options.DeadLetters].
 	deadLetters FeedDeadLetters
@@ -331,8 +334,8 @@ type guardedMounter interface {
 // Runtime, Inbox, Credentials, Sources.Company, Sources.Chart, Sources.Holders,
 // Sources.WithheldContacts, Sources.Events, Sources.NodeID, Sources.Coord, the
 // Inbound edge's Publisher, Claims, Secrets and AppFlow, Config, Secrets,
-// Setup, Retention, Code, Capacity, FleetBroker, FleetNodes, DeadLetters, Backup,
-// Nodes, AuthEvents and Audit are REQUIRED; [New] refuses a missing one by name. The
+// Setup, Retention, Code, Capacity, FleetBroker, FleetNodes, FleetSettings,
+// DeadLetters, Backup, Nodes, AuthEvents and Audit are REQUIRED; [New] refuses a missing one by name. The
 // engine beside the API holds each, so a nil is a wiring mistake a narrower
 // answer (a 503, an unregistered /config) would hide. What a node can lack is
 // the Gitlet BACKEND ([CodeSurface] answers per request), Worklet, an operator
@@ -710,6 +713,9 @@ type Options struct {
 	// FleetNodes gives the fleet's nodes an administrator's orders, and says which
 	// take no work — see [FleetNodeControl].
 	FleetNodes FleetNodeControl
+
+	// FleetSettings is what the whole fleet has one value of — see [FleetSettingsControl].
+	FleetSettings FleetSettingsControl
 
 	// DeadLetters lists and discards the wake feeds' dead letters — see
 	// [FeedDeadLetters].
@@ -1215,6 +1221,7 @@ func New(opts Options) (*App, error) {
 	a.capacity = opts.Capacity
 	a.fleetBroker = opts.FleetBroker
 	a.fleetNodes = opts.FleetNodes
+	a.fleetSettings = opts.FleetSettings
 	a.deadLetters = opts.DeadLetters
 
 	// ONE TABLE, keeping every pattern it is handed: see [routeTable].
@@ -1607,6 +1614,7 @@ func (o Options) missing() error {
 		{"Capacity", o.Capacity == nil},
 		{"FleetBroker", o.FleetBroker == nil},
 		{"FleetNodes", o.FleetNodes == nil},
+		{"FleetSettings", o.FleetSettings == nil},
 		{"DeadLetters", o.DeadLetters == nil},
 		{"Backup", o.Backup == nil},
 		{"Objects", o.Objects == nil},

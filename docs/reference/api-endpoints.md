@@ -294,7 +294,8 @@ The CLI and dashboard rely on it. A non-2xx answer with no code was written by s
 | `POST` | `/fleet/drain/{node}` | Have a node finish its work, take no more and go on serving, until it is restarted. `?confirm=` repeats the node id. **Takes `admin`** and a recent proof |
 | `POST` | `/fleet/stop/{node}` | Have a node finish its work and go down until somebody starts it. `?confirm=` repeats the node id. **Takes `admin`** and a recent proof |
 | `POST` | `/fleet/start/{node}` | Start a node that was stopped, or that can't run its engine now, rather than at its next try. An engine that runs is left as it is. `?confirm=` repeats the node id. **Takes `admin`** and a recent proof |
-| `GET` | `/fleet/settings` | Every setting a node's file can hold, and what each takes. `?q=` finds some of them. **Takes `admin`** (see [The settings there are](#the-settings-there-are)) |
+| `GET` | `/fleet/settings` | Every setting a node's file can hold, what each takes, and how far the streams are with those that the whole fleet has one value of. `?q=` finds some of them, and `?class=` those of one class. **Takes `admin`** (see [The settings there are](#the-settings-there-are)) |
+| `PATCH` | `/fleet/settings` | Change what the whole fleet has one value of, with no restart. `?dry_run=true` judges the change and does nothing. **Takes `admin`** and a recent proof (see [Changing the whole fleet's settings](#changing-the-whole-fleets-settings)) |
 | `GET` | `/fleet/settings/{node}` | What a node runs with and what gives each value, what its settings file says now, and what would keep Crewlet from changing that file. `?defaults=false` leaves out what is at its default. **Takes `admin`** (see [A node's settings](#a-nodes-settings)) |
 | `PATCH` | `/fleet/settings/{node}` | Change a node's settings file and have the node restart with it. `?confirm=` repeats the node id; `?dry_run=true` judges the change and does nothing. **Takes `admin`** and a recent proof (see [Changing a node's settings](#changing-a-nodes-settings)) |
 | `POST` | `/fleet/settings/{node}/keep` | Have a node keep a change of its settings that it would go back from. No body. **Takes `admin`** and a recent proof (see [Keeping a change of a node's settings](#keeping-a-change-of-a-nodes-settings)) |
@@ -341,7 +342,7 @@ The CLI and dashboard rely on it. A non-2xx answer with no code was written by s
 | `POST` | `/advisor/findings/{id}/applied` | Report that a re-checked change was sent, `{"digest"}`: the finding is marked `applied`, its effect checked by its class's runs until `effect_due_at` (an hour for the setup's classes and an alarm, two hours for an error, a week for a pattern of the week's, on the fleet's time), once the configuration holds the change. `409 {"outcome": "recheck"}` where the finding moved since the re-check or the configuration does not hold the change, and the re-check's `409` for a finding no longer open (`applied` or `closed`). **Takes `advisor.run`** |
 | `GET` | `/diagnostics/issue-reports` | The defects the engine found in itself, and the company's [engine issue reports](../guides/engine-issue-reports.md): whether they are on, the relay, every defect with its `status` (`unsent`, `sending`, `filed`, `duplicate`, `failed` or `held`), when it was first and last recorded (`first_at`, `last_at`), its report as it was sent or kept and the issue the relay named, and what a report of each class would say. **Takes `admin`**. The setting itself is `diagnostics.issue_reports.enabled`, written under `/config` |
 | `GET` | `/diagnostics/errors` | What the live nodes logged at error in the last hour, by the error's name, those that keep coming back first: `{errors, silent}`. Each error is `{name, component, lines, recurring, nodes, explained_by}`, `component` the part of the engine that logs it, `lines` how often over every node, `recurring` whether it came five times or more within an hour with no hour without it since, each of `nodes` `{node, lines, since, last, said}`, on the node's own clock, `said` the newest line's words, redacted, which can be a vendor's or a harness's, and `explained_by` each alarm [it is put down to](../guides/advisor.md#what-it-lists), `{kind, title}`, empty for none. A name an alarm, an integration's finding or a failed turn always speaks for is left out, and each node says at most 16. `silent` is each live node that has not said yet, as one that has just started. **Takes `admin`** |
-| `GET` | `/diagnostics/changes` | What changed under the company between `since` and `until` (RFC 3339; the day before `until`, and now, unless given), newest first: `{since, until, kept_from, changes, more, coverage}`. Each change is `{id, at, kind, node, author, revision, said}`: `kind` is `company` for a revision of the configuration that began to serve (`author` whose, `revision` its id), `order` for a node that `author` [told to restart, drain or start](#restarting-and-draining-a-node), `node` for something `node` runs on that is not what it was (its release, a setting of its own file, or a harness's release as its seats' runs report it), and `start` for a start of `node`; `said` is what changed in one sentence, a credential's only that it did. At most 100 are listed, and `more` says the window holds older ones. `kept_from` is how far back the event log reaches: of a window that ends before it nothing is known. `coverage` says which nodes' logs it was read from, as `GET /events` does. **Takes `admin`** |
+| `GET` | `/diagnostics/changes` | What changed under the company between `since` and `until` (RFC 3339; the day before `until`, and now, unless given), newest first: `{since, until, kept_from, changes, more, coverage}`. Each change is `{id, at, kind, node, author, revision, said}`: `kind` is `company` for a revision of the configuration that began to serve (`author` whose, `revision` its id), `order` for a node that `author` [told to restart, drain or start](#restarting-and-draining-a-node), `fleet` for [a change of the whole fleet's settings](#changing-the-whole-fleets-settings) that `author` made, `node` for something `node` runs on that is not what it was (its release, a setting of its own file, or a harness's release as its seats' runs report it), and `start` for a start of `node`; `said` is what changed in one sentence, a credential's only that it did. At most 100 are listed, and `more` says the window holds older ones. `kept_from` is how far back the event log reaches: of a window that ends before it nothing is known. `coverage` says which nodes' logs it was read from, as `GET /events` does. **Takes `admin`** |
 | `GET` | `/diagnostics/insights` | The company's [operating insights](../guides/operating-insights.md): the consent (`share`, `accepted`, and `always`, the classes sent without review), this build's catalogue schema and catalogue, the relay, and every record the fleet keeps with its status (`observed`, `queued`, `scheduled`, `sending`, `sent`, `failed` or `declined`), when it is due, the relay's last status code (`answer`) and the record itself. A send that never settled reads as `failed` three hours after the coordination store took its claim. **Takes `admin`**. The setting itself is `diagnostics.insights`, written under `/config` |
 | `POST` | `/diagnostics/insights/decisions` | An administrator's answer to a queued insight record, `{"class", "week", "choice": "send" or "decline"}`: send schedules it at its own random time within a day. **Takes `admin` and a step-up**. Refused `409` when the record is not waiting for a decision (sharing is not in review mode, or it was decided) |
 | `GET` | `/backups` | What the fleet has backed up: each node's newest point and the operator's newest acknowledgement of each log, as each log's trim reads them, and every backup a person asked a node for, failures included. **Takes `admin`** (see [below](#get-backups)) |
@@ -607,7 +608,7 @@ The CLI and dashboard rely on it. A non-2xx answer with no code was written by s
 > | `Authorization` | the guard: the bearer token |
 > | `Content-Type` | every route that takes a body |
 > | `Idempotency-Key` | [`/operator/act`](#operatoract--the-dashboards-write-surface), which requires it, and `/worklet`, `/doclet/pages`, `/chatlet` and `/iam`, which make a retry the same write by it |
-> | `If-Match`, `If-None-Match` | `/config` and its entities, a work item, a page, a project file, an artifact's publish, [a node's settings](#a-nodes-settings) and `/setup`'s forced disconnect; see [Conditional requests](#conditional-requests) |
+> | `If-Match`, `If-None-Match` | `/config` and its entities, a work item, a page, a project file, an artifact's publish, [a node's settings](#a-nodes-settings), [the whole fleet's](#changing-the-whole-fleets-settings) and `/setup`'s forced disconnect; see [Conditional requests](#conditional-requests) |
 > | `X-Summary` | a `/config` write's revision summary |
 > | `X-Crewlet-Invite-Secret`, `X-Crewlet-Reset-Secret` | `GET /auth/invite/{id}` and `GET /auth/reset/{id}`: a link's secret, kept out of the URL |
 >
@@ -790,7 +791,7 @@ admitted you: a caller who could never make the gesture is told what they lack.
 
 | Window | Setting (default) | What asks for it |
 |---|---|---|
-| `step_up` | `sign_in.step_up_seconds` (1 hour) | Every write under `/config*` (a [dry run](#dry-runs) excepted), `/setup`'s writes, `PUT`/`DELETE /secrets/{name}`, `POST /secrets/rekey` and revealing a value (`GET /secrets/{name}?reveal=true`, `POST /secrets/reveal`), the deployment's own controls (`POST /backup`, `POST /objects/migrate`, every `POST /worklet/retention*`, `POST /fleet/restart/{node}`, `/drain`, `/stop` and `/start`, `PATCH /fleet/settings/{node}` (a check excepted), `POST /fleet/settings/{node}/keep`, both `POST /fleet/broker/remove*` and `POST /feeds/dead-letters/{id}/discard`), `PUT` and `DELETE /email/stop`, `POST /email/erase` (a [dry run](#dry-runs) excepted), the three purges (`POST /worklet/items/{key}/purge`, `POST /doclet/pages/{id}/purge`, `POST /artifacts/{id}/purge`), chat's three destructions (`POST /chatlet/channels/{channel_id}/erase` and `/prune`, `PUT /chatlet/channels/{channel_id}/retention`), and every `/iam` write: `POST /iam/people`, `PATCH /iam/people/{id}`, `DELETE /iam/people/{id}`, `POST /iam/invitations`, `DELETE /iam/invitations/{id}`, `POST /iam/people/{id}/mfa/reset`, `DELETE /iam/people/{id}/issuer-link`, `POST /iam/people/{id}/password-reset`, `POST /iam/credentials`, `DELETE /iam/credentials/{id}`, ending somebody else's sessions and `POST /iam/invalidate-all`; and your own `POST /auth/totp`, `POST /auth/totp/recovery`, `POST /auth/oidc/link` and `POST /auth/push` with `turned_on` |
+| `step_up` | `sign_in.step_up_seconds` (1 hour) | Every write under `/config*` (a [dry run](#dry-runs) excepted), `/setup`'s writes, `PUT`/`DELETE /secrets/{name}`, `POST /secrets/rekey` and revealing a value (`GET /secrets/{name}?reveal=true`, `POST /secrets/reveal`), the deployment's own controls (`POST /backup`, `POST /objects/migrate`, every `POST /worklet/retention*`, `POST /fleet/restart/{node}`, `/drain`, `/stop` and `/start`, `PATCH /fleet/settings` and `PATCH /fleet/settings/{node}` (a check excepted), `POST /fleet/settings/{node}/keep`, both `POST /fleet/broker/remove*` and `POST /feeds/dead-letters/{id}/discard`), `PUT` and `DELETE /email/stop`, `POST /email/erase` (a [dry run](#dry-runs) excepted), the three purges (`POST /worklet/items/{key}/purge`, `POST /doclet/pages/{id}/purge`, `POST /artifacts/{id}/purge`), chat's three destructions (`POST /chatlet/channels/{channel_id}/erase` and `/prune`, `PUT /chatlet/channels/{channel_id}/retention`), and every `/iam` write: `POST /iam/people`, `PATCH /iam/people/{id}`, `DELETE /iam/people/{id}`, `POST /iam/invitations`, `DELETE /iam/invitations/{id}`, `POST /iam/people/{id}/mfa/reset`, `DELETE /iam/people/{id}/issuer-link`, `POST /iam/people/{id}/password-reset`, `POST /iam/credentials`, `DELETE /iam/credentials/{id}`, ending somebody else's sessions and `POST /iam/invalidate-all`; and your own `POST /auth/totp`, `POST /auth/totp/recovery`, `POST /auth/oidc/link` and `POST /auth/push` with `turned_on` |
 | none | | Every read (including `GET /worklet/retention/maintenance`, `GET /worklet/retention/reanchor`, `GET /feeds/dead-letters`); ending your own sessions (`DELETE /iam/people/{id}/sessions` naming yourself; an administrator ending somebody else's asks `step_up`); changing your own password (`POST /auth/password`), whose current password (and code, if you hold a second factor) is the proof; and every work, knowledge, artifact and chat verb but the three purges and chat's three destructions: the tools, `/operator/mcp`, `/operator/act` and the rest of the human write surface |
 
 A proof that is too old is **`403 step_up_required`**, the code the sign-in
@@ -4005,6 +4006,7 @@ or not it went through:
 | `operator_acted` | Every [operator tool](#operatormcp--your-own-assistant) call that is not a proven read and not a person's own bookkeeping (`own_record_marked`, below), on **all three** transports: a dashboard button (`/operator/act`), a person's own assistant (`/operator/mcp`) and a script on the [human write surface](#the-human-write-surface) (`/worklet`, `/doclet/pages`), whose verbs with no tool behind them are recorded too, as the [stop of agents' email](#agents-email) and its lift are, `tool` `email.stop` and `email.resume`, and an erase of emails, `tool` `email.erase` with what it was to erase behind it (`.address`, `.older_than`, `.waiting`, `.all`) and the `count` that went. A write Ask Crewlet sent after you approved it is recorded under the transport `assistant`, its credential `assist:<grant>`, with an `assistant` reference (`conversation_id`, `turn_id`, `grant_id`, `session`, `proposal_id`) and `conversation_id` beside it as a listing field. The [operate grant's](../guides/operate.md) drain, stop of every box and limits write are recorded under the transport `operate`, actor `operate`, `tool` `drain`, `stop_boxes` or `set_limits`, with the caller's `remote` address and, for a stop, the `count` of seats stopped |
 | `own_record_marked` | Every such call to a tool that keeps only the caller's OWN bookkeeping: `mark_chat_read`, `mark_inbox`, the code inbox's marks and `set_pins`, each taking no name. Same fields as `operator_acted`, under a type the activity feed leaves out ([stored, not in the activity feed](../guides/deployment.md#what-gets-stored-and-under-which-category)): reading one's rooms is not something the company did. A write to a person's record BY NAME (`PUT /worklet/people/{handle}/inbox` and `/pins`) is `operator_acted`, whoever's record it names |
 | `backup_requested` | Every [`POST /backup`](#post-backup) and `POST /operate/v1/backup` that began copying, finished or not, with the caller's `remote` address |
+| `fleet_settings_changed` | Every [change of the whole fleet's settings](#changing-the-whole-fleets-settings) but a check or one that changes nothing, refused ones included: each of the `settings` by `name`, with what it was (`before`) and is to be (`after`), `""` for not set, or of a change that wasn't made the names alone; the caller's `remote` address, and the `outcome`, with its `refusal`. `unknown` is a change that the store gave no answer to |
 | `node_ordered` | Every [`POST /fleet/restart/{node}`, `/drain`, `/stop` and `/start`](#restarting-and-draining-a-node) whose confirmation matched, and every [change of a node's settings](#changing-a-nodes-settings) but a check or one that changes nothing, refused ones included: the node told (`ordered_node`), the `action` (`change` for its settings, with the path of each in `settings` and never a value), its `mode`, `now` and `force`, the caller's `remote` address, and the `outcome`, with its `refusal`. `unknown` is a node that gave no answer |
 | `code_repair_requested` | Every [`POST /gitlet/repair`](#post-gitletrepair), refused ones included: how many damaged `copies` the Gitlet servers are repairing, and the `outcome`, with its `refusal` |
 | `assistant_conversation_read` | Every administrator's compliance read of a person's Ask Crewlet conversation: the reader, `conversation_id`, `owner_id` and the reason given, and `file_id` for a compliance download of one file. The conversation itself is never copied here |
@@ -9970,10 +9972,10 @@ Asked again of a node that does it already, an order changes `mode`, `now` and `
 ### The settings there are
 
 ```
-GET /fleet/settings[?q=]
+GET /fleet/settings[?class=][&q=]
 ```
 
-Every setting that a node's file can hold, one by one, for a client that offers to [change them](#changing-a-nodes-settings). `q` keeps those whose `path` or `description` has every word of it, in any case. [`crewlet schema bootstrap`](cli.md#crewlet-schema) prints the same as a JSON Schema for the whole file.
+Every setting that a node's file can hold, one by one, for a client that offers to [change them](#changing-a-nodes-settings), and what the fleet has of those it has [one value of](../guides/node-settings.md#settings-of-the-whole-fleet). `class` keeps those of one class, and `q` those whose `path` or `description` has every word of it, in any case. [`crewlet schema bootstrap`](cli.md#crewlet-schema) prints the same as a JSON Schema for the whole file.
 
 ```json
 {
@@ -9988,22 +9990,93 @@ Every setting that a node's file can hold, one by one, for a client that offers 
       "secret": false,
       "fleet_wide": false,
       "description": "debug, info (default), warn or error."
+    },
+    {
+      "path": "stream.replicas",
+      "class": "fleet",
+      "how": "docs/guides/node-settings.md#settings-of-the-whole-fleet",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 5,
+      "secret": false,
+      "fleet_wide": false,
+      "description": "Copies of every stream…",
+      "fleet": {
+        "value": 3,
+        "is": 1,
+        "streams": 48,
+        "done": 12,
+        "met": false,
+        "since": "2026-04-16T09:00:00Z",
+        "waits": "node-c is away, and gets its 36 copies once it is back"
+      }
     }
-  ]
+  ],
+  "fleet": {"tag": "7", "by": "jane-founder", "at": "2026-04-16T08:58:11Z"}
 }
 ```
 
 | Field | What it is |
 |---|---|
 | `path` | The setting: a list or a map is one |
-| `class` | Who changes it through Crewlet. `open`: whoever may operate the node, and Ask Crewlet once somebody says yes. `person`: [a person who is there](../guides/node-settings.md#changing-a-setting), or a token of the node's own file. `procedure`: nobody, since [it takes more than a restart](../guides/node-settings.md#settings-that-take-more-than-a-restart), and `how` is the page with its steps |
+| `class` | Who changes it through Crewlet. `open`: whoever may operate the node, and Ask Crewlet once somebody says yes. `person`: [a person who is there](../guides/node-settings.md#changing-a-setting), or a token of the node's own file. `fleet`: who changes an `open` one, but [for the whole fleet](#changing-the-whole-fleets-settings) and on no node. `procedure`: nobody, since [it takes more than a restart](../guides/node-settings.md#settings-that-take-more-than-a-restart) |
+| `how` | The page that says how one of the last two classes is changed. Left out for the others |
 | `type` | `string`, `integer`, `number`, `boolean`, `array` or `object`, and `items` the same of each entry of the last two |
 | `enum` | All that it takes, or that each of its entries does. Left out where it takes any value of its type |
 | `minimum`, `maximum` | A number's bounds, `null` for none |
 | `secret` | Whether it is a credential, or its entries hold one |
-| `fleet_wide` | Whether [every node should have it alike](../guides/node-settings.md#changing-a-setting) |
+| `fleet_wide` | Whether [every node should have it alike](../guides/node-settings.md#changing-a-setting) in its own file |
+| `settings[].fleet` | What the fleet has of one of class `fleet`; the others have none. `value` is what it is to be, `null` where nobody set it, and `is` what the stream furthest from that has, or without a value the least that one has: `null` until a node has looked. `done` of the `streams` it is about are known to have the value, or what `is` says. `met` is whether nothing is left to come, `since` when one more stream last came to have it, and `waits` a sentence on what has to come first |
+| `fleet` | The last change of those: its `tag`, for the `If-Match` of the next one and the answer's `ETag` too, `by` whom, and `at` when, `""` and `null` where nobody ever made one. `null` where the store that keeps them can't be read, and then `fleet_error` says so |
 
-**Takes `admin`.** The node that answers says it of its own release.
+**Takes `admin`.** The node that answers says it of its own release. No cache keeps an answer (`Cache-Control: no-store`).
+
+### Changing the whole fleet's settings
+
+```
+PATCH /fleet/settings[?dry_run=true]
+```
+
+Sets [what the whole fleet has one value of](../guides/node-settings.md#settings-of-the-whole-fleet). No file changes and nothing restarts: the fleet keeps the value, and the running streams are brought to it. `crewlet fleet set` without a node is a client.
+
+```json
+{"settings": {"stream": {"replicas": 3}}}
+```
+
+`settings` is a JSON merge patch (RFC 7396) shaped like a node's settings file, and `null` takes back what was set, which leaves the streams as they are. `dry_run=true` judges the change and does nothing. `If-Match` is the `fleet.tag` that the change was made from.
+
+```json
+{
+  "changed": true,
+  "moves": [
+    {
+      "path": "stream.replicas",
+      "class": "fleet",
+      "how": "docs/guides/node-settings.md#settings-of-the-whole-fleet",
+      "after": 3
+    }
+  ],
+  "deletes": "",
+  "warnings": [],
+  "tag": "8"
+}
+```
+
+It is `202` where something changed: [the settings' `fleet`](#the-settings-there-are) says how far the streams are. It is `200` for a check, and where the fleet has all of it set already, for which nothing is written. `moves` is each setting that comes to hold something else, with its `class` and `how`, what it was (`before`) and is to be (`after`), each left out where it is nothing. `deletes` is a sentence on what goes for good by it, `""` for nothing, and `warnings` is what else is worth knowing beforehand, as [for a node](#changing-a-nodes-settings).
+
+**Takes `admin`** and a [recent proof](#some-gestures-ask-how-recently-you-proved-who-you-are).
+
+| Status | `error` | When |
+|---|---|---|
+| `400` | `invalid_query`, `invalid_body`, `bad_if_match` | The request doesn't say what to change: `detail` says what is wrong with it |
+| `400` | `validation_error` | A setting doesn't take that. `problems` has each, [as for the company's configuration](#refusals-carry-located-problems) |
+| `409` | `fleet_settings_node` | Each node has its own of the `settings` named here: [change it there](#changing-a-nodes-settings) |
+| `409` | `fleet_settings_needed` | The `nodes` named here go by more copies than that |
+| `412` | `version_moved` | Somebody changed them since the `fleet.tag` that `If-Match` names |
+| `413` | `body_too_large` | The body is over 256 KiB |
+| `415` | `unsupported_patch_media_type` | The body is another kind of patch |
+| `503` | `unavailable` | The store that keeps them gave no answer: `detail` says whether the change may have been made |
+| `500` | `fleet_settings_failed` | Anything else |
 
 ### A node's settings
 
@@ -10042,7 +10115,7 @@ GET /fleet/settings/{node}[?defaults=false]
 | `tag` | The answer's `ETag`, for the `If-Match` of [a change](#changing-a-nodes-settings). It moves with the file, and with everything else the answer says |
 | `file` | The file, on the node's machine |
 | `settings` | What the file says now, as it is written: a `${VAR}` stays one, and a credential written out is masked. `null` where the file can't be read |
-| `effective` | Every setting the node runs with, by `path`: a list or a map is one setting, a `${VAR}` is what it stands for, a credential is masked. `from` is `file`, `flag`, `environment` or `default`, and `by` names the flag or the variable. One that is empty and that nobody gives is left out, and with `defaults=false` every one at its default is. While the engine is down this is what the next one would run with, and empty where none could start |
+| `effective` | Every setting the node runs with, by `path`: a list or a map is one setting, a `${VAR}` is what it stands for, a credential is masked. `from` is `file`, `flag`, `environment`, `default`, or `fleet` for what [the whole fleet has set](../guides/node-settings.md#settings-of-the-whole-fleet) whatever the file says, and `by` names the flag or the variable. One that is empty and that nobody gives is left out, and with `defaults=false` every one at its default is. While the engine is down this is what the next one would run with, and empty where none could start |
 | `change` | The last change that Crewlet made in the file, left out where it made none: `by`, `by_kind`, `operator_id` and `at` for whoever asked, `settings` by path, `needs_keeping` where [somebody has to have the node keep it](#keeping-a-change-of-a-nodes-settings), and its `state`. A start tries one that is `untried`. One it is `trying` the node isn't at work with yet, or it is, waits to be told to keep it, and goes back at `keep_by`. It stays with one that was `kept`. The file holds again what it held before one that was `put_back`, and `why` says why the node didn't keep that. An edit made before it was settled stays, and the change is `overwritten`. `settled_at` is when that was |
 | `refusal` | What would keep Crewlet from changing the file, `null` where nothing does. `by_hand` is whether [a change](#changing-a-nodes-settings) asked for all the same is answered with what to put in the file |
 
@@ -10109,6 +10182,7 @@ The answer is `202` where the file was changed, and `200` for a check and for a 
 | `400` | `validation_error` | No node would start with the changed file, or a flag of this one gives a setting in it. `problems` has each, [as for the company's configuration](#refusals-carry-located-problems) |
 | `409` | `node_would_not_start` | This node wouldn't: `detail` says why |
 | `409` | `node_settings_procedure` | [It takes more than a restart](../guides/node-settings.md#settings-that-take-more-than-a-restart): `settings` has the paths, and `detail` the page with the steps for each |
+| `409` | `node_settings_fleet` | The whole fleet has one value of the `settings` named here: [change it for the fleet](#changing-the-whole-fleets-settings) |
 | `409` | `node_settings_managed`, `node_settings_unwritable`, `node_settings_shared`, `node_settings_by_hand` | Crewlet can't change the file, for the reason the `GET` gives, or because of how it is written (`by_hand`), with an anchor for one. `change` is what to write there by hand: `give`, a piece of YAML, and `remove`, the paths to take out |
 | `409` | `node_settings_unreadable`, `node_settings_changing`, `node_settings_edited` | For the reason the `GET` gives |
 | `412` | `version_moved` | The node's settings aren't what `If-Match` names any more, or somebody edited the file as the change was judged |

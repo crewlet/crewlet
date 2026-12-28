@@ -130,6 +130,7 @@ var startsWork = []struct {
 	{http.MethodPost, "/worklet/retention/ack", true},
 	{http.MethodPost, "/fleet/broker/remove/node-c", true},
 	{http.MethodPost, "/fleet/broker/remove-peer/abcdefgh", true},
+	{http.MethodPatch, "/fleet/settings", true},
 	// UNCONFIRMED, so a serving node's handler answers it 400 rather than the
 	// 404 its feeds holding nothing would give a confirmed one — which this
 	// declaration's other half reads as a route that is not mounted.

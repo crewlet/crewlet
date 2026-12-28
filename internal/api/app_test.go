@@ -592,6 +592,9 @@ func withRequired(opts api.Options) api.Options {
 	if opts.FleetNodes == nil {
 		opts.FleetNodes = &fakeFleetNodes{}
 	}
+	if opts.FleetSettings == nil {
+		opts.FleetSettings = &fakeFleetSettings{}
+	}
 	if opts.DeadLetters == nil {
 		// FEEDS HOLDING NO DEAD LETTER: a listing of empty feeds, and every
 		// discard answered as an id nothing holds.
