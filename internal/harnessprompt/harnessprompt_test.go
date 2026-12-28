@@ -54,6 +54,12 @@ type harness struct {
 func (h harness) Read(json.RawMessage) (sandbox.PromptAsked, error) { return h.asked, h.err }
 func (harness) Allow(asked sandbox.PromptAsked) string              { return "yes: " + asked.Tool }
 func (harness) Deny(why string) string                              { return "no: " + why }
+func (harness) Before(may bool) string {
+	if may {
+		return "unreviewed"
+	}
+	return "reviewed"
+}
 
 // publish is a step a harness asks about, and planned a plan it wants approved.
 func publish() sandbox.PromptAsked {
@@ -126,6 +132,50 @@ func TestAStepAPersonAllowedGoesThrough(t *testing.T) {
 	}
 	if len(r.asks) != 0 || nudged != 0 {
 		t.Errorf("a step already allowed was asked about: %+v", r.asks)
+	}
+}
+
+// A HARNESS THAT REVIEWS EACH STEP ITSELF TAKES UNREVIEWED ONLY WHAT A PERSON ALLOWED OR THE
+// ENGINE DECIDES. Everything else is the review's, never let through and never refused here,
+// and nobody is asked: a step nobody allowed, one whose record can't be read, one asked once
+// the run is over, and what is no step at all.
+//
+// Mutations, each red: let a step through on a fault, or on the record's word for a plan; ask a
+// person; leave the engine's own calls to the review.
+func TestAStepIsTakenUnreviewedOnlyWhereSomebodyAllowedIt(t *testing.T) {
+	t.Parallel()
+	own := publish()
+	own.Tool = "mcp__crewlet__work_comment"
+	for name, c := range map[string]struct {
+		asked   sandbox.PromptAsked
+		readErr error
+		record  record
+		closed  string
+		want    string
+	}{
+		"allowed by a person":  {asked: publish(), record: record{allowed: []string{publish().Step}}, want: "unreviewed"},
+		"decided by Crewlet":   {asked: own, want: "unreviewed"},
+		"allowed by nobody":    {asked: publish(), want: "reviewed"},
+		"a prompt that is odd": {asked: publish(), readErr: errors.New("no JSON"), want: "reviewed"},
+		"a record out of reach": {asked: publish(), record: record{allowed: []string{publish().Step},
+			takeErr: errors.New("no broker")}, want: "reviewed"},
+		"a run that is over": {asked: publish(), record: record{allowed: []string{publish().Step}}, closed: "it ended",
+			want: "reviewed"},
+		"a plan": {asked: planned(), record: record{allowed: []string{planned().Step}}, want: "reviewed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			nudged, r := 0, &c.record
+			a := asker(r, c.asked, &nudged)
+			a.Prompts = harness{asked: c.asked, err: c.readErr}
+			a.Decides = func(tool string) bool { return tool == own.Tool }
+			if got := a.Before(t.Context(), nil, c.closed); got != c.want {
+				t.Errorf("the step is to be taken %q, want %q", got, c.want)
+			}
+			if len(r.asks) != 0 || nudged != 0 {
+				t.Errorf("a person was asked: %+v", r.asks)
+			}
+		})
 	}
 }
 

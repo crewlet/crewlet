@@ -226,6 +226,14 @@ type LLMProvider struct {
 	// seat that can launch on it uncapped ([Company.validateWorkflowCaps]).
 	Workflows bool `yaml:"workflows,omitempty" json:"workflows,omitempty" desc:"Turn on the harness's own multi-agent workflows in executor runs on this entry (default off). claude-code and copilot only: refused on every other harness, and on a seat that can launch on it with no turn cap."`
 
+	// AutoMode has the runs launched on this entry work in the harness's own auto
+	// mode, in which its vendor's reviewer reads the conversation before each step
+	// and holds back one that nobody asked for or allowed (docs/concepts/
+	// llm-backends.md, "Auto mode"). OFF UNLESS SET: every step is then taken
+	// unasked, the box being what bounds the run. Refused on every harness but
+	// claude-code ([LLMProvider.validateAutoMode]).
+	AutoMode bool `yaml:"auto_mode,omitempty" json:"auto_mode,omitempty" desc:"Run executor runs on this entry in the harness's own auto mode: a step that nobody asked for or allowed is held back, and the agent asks a person (default off: every step is taken unasked). claude-code only: refused on every other harness. A run that nothing can review takes every step, and its report says so."`
+
 	// RunIn is WHERE a run launched on this entry happens, naming a cell of
 	// providers.sandbox. Empty takes the catalogue's default.
 	//
@@ -788,8 +796,8 @@ func (c *Company) validateLLMCredentials() error {
 }
 
 // validateLLMModels is [LLMProvider.validateModel],
-// [LLMProvider.validateEffort] and [LLMProvider.validateWorkflows] over every
-// entry of the company, in key order.
+// [LLMProvider.validateEffort], [LLMProvider.validateWorkflows] and
+// [LLMProvider.validateAutoMode] over every entry of the company, in key order.
 func (c *Company) validateLLMModels() error {
 	var p problems
 	for _, key := range sortedKeys(c.Providers.LLM) {
@@ -797,6 +805,7 @@ func (c *Company) validateLLMModels() error {
 		p.wrap(spec.validateModel(entryPath(key)))
 		p.wrap(spec.validateEffort(entryPath(key)))
 		p.wrap(spec.validateWorkflows(entryPath(key)))
+		p.wrap(spec.validateAutoMode(entryPath(key)))
 	}
 	return p.err()
 }
@@ -860,6 +869,24 @@ func (l *LLMProvider) validateWorkflows(path Path) error {
 	}
 	var p problems
 	p.add(at(path, "workflows"), ErrConflict, "the %s harness %s. Remove the field", l.HarnessName(), why)
+	return p.err()
+}
+
+// autoModeHeld is the harnesses whose auto mode this build turns on for an entry that
+// asks: one whose reviewer is told who may allow a step, and whose held-back steps
+// reach a person (internal/sandbox/executor's claudeauto.go).
+var autoModeHeld = []Harness{HarnessClaudeCode}
+
+// validateAutoMode refuses an entry that turns on an auto mode its harness has not, or
+// one this build does not turn on. ADMISSION, like validateWorkflows and for its reason.
+func (l *LLMProvider) validateAutoMode(path Path) error {
+	if !l.AutoMode || (l.Harness != "" && !l.Harness.Valid()) ||
+		slices.Contains(autoModeHeld, Harness(l.HarnessName())) {
+		return nil
+	}
+	var p problems
+	p.add(at(path, "auto_mode"), ErrConflict, "the %s harness has no auto mode this release turns on. "+
+		"Remove the field", l.HarnessName())
 	return p.err()
 }
 

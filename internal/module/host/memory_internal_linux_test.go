@@ -19,6 +19,12 @@ func TestAWorkerThatTakesTooMuchIsEnded(t *testing.T) {
 			v := newVendor()
 			beside := begun(t, h, p, `"a"`, v)
 			<-v.came
+			worker := h.worker(p)
+			t.Cleanup(func() {
+				if t.Failed() {
+					t.Logf("its process said %q", worker.said.String())
+				}
+			})
 			_, err := h.Run(t.Context(), p, json.RawMessage(`"b"`), newVendor())
 			wantReason(t, err, Lost, "its process ended: it took more memory than its module's runs may have together")
 			o := <-beside
