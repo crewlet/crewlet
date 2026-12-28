@@ -2191,7 +2191,7 @@ drawn as "no node knows".
   in its list), `{"assistant": "chat", "position": 0}` for Ask Crewlet,
   `{"advisor": "findings", "position": 0}` for the Advisor, and
   `{"email": "check", "position": 0}` and `{"email": "second_check", "position": 0}`
-  for the checks of email, whether or not email is on.
+  for the checks of email, while email is on.
 - `limits` is the sign-in's vendor limit windows, the newest report of each
   across live nodes: `window` (`session`, `weekly`, `model`, `unknown`),
   `hours` (0 where unsaid), `model` (the models a `model` window is of, as the
@@ -10989,7 +10989,7 @@ Where the counter is already on a **later** window than the moment of the answer
 
 **`assistant`** is the ceiling every person's Ask Crewlet questions are held to (`assistant.token_budget`): its three windows, each with the `limit` every person is held to where one is set. `used`, `refused_at` and `state` in it are the CALLER's own spend against that ceiling, and **`counted`** says whether they are real: a person's Ask Crewlet spend is counted on a scope of their own only while the company caps it, and a caller who is not a person spends nothing through Ask Crewlet. Where `counted` is `false` every `used` is a zero nobody measured and a client draws no figure. It is here because it is what refuses a person's question, and the Budgets screen is where that refusal's remedy sends whoever may raise it.
 
-**`email_checks`** is what the two [checks of agents' email](../concepts/email.md#the-checks) spend against `email.checks.token_budget`, in the same three windows. `new_writers` is the part of it spent on writers no agent has answered yet, and its `limit` is the half of that ceiling they may have. Where it is `refusing` and `windows` is not, the emails of new writers wait and nobody else's. What the checks spend is in `org` as well.
+**`email_checks`** is what the two [checks of agents' email](../concepts/email.md#the-checks) spend against `email.checks.token_budget`, in the same three windows. `new_writers` is the part of it spent on writers no agent has answered yet, and its `limit` is the half of that ceiling they may have. Where it is `refusing` and `windows` is not, the emails of new writers wait and nobody else's. What the checks spend is in `org` as well. Both lists are empty while email is off.
 
 What a seat *spent over a window you choose* is not here: that is the per-agent row of the [spend breakdown](#get-tokensbreakdown), a different span that must not be divided into a ceiling. The ceiling and the durable counter are the pair that can be.
 
