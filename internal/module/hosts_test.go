@@ -2,8 +2,12 @@ package module_test
 
 import (
 	"net/url"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/crewlet/crewlet/internal/module"
 )
 
 // A PROGRAM CHOOSES A PART OF A HOST'S NAME ONLY AS THE FILE ALLOWS, and never the end of
@@ -140,5 +144,28 @@ func TestWordsOfAnAuthAreHeldToTheirRules(t *testing.T) {
 		if _, err := cloud(t, c.replace...); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s says %v, want %q", name, err, c.want)
 		}
+	}
+}
+
+// WHAT A PATTERN LETS THROUGH IS NOT ALL THAT IS SENT: nothing, something endless and what
+// nobody can see are no words, whatever the file says. And no word is a value of the company's,
+// so nobody is asked for one before the auth can be used.
+func TestAWordOfARequestIsHeldToMoreThanItsPattern(t *testing.T) {
+	t.Parallel()
+	a := &module.Auth{Name: "files", Where: []module.Label{{Name: "project", Pattern: regexp.MustCompile(`(?s)^.*$`)}}}
+	for word, taken := range map[string]bool{
+		"a b": true, strings.Repeat("a", 256): true, "": false, strings.Repeat("a", 257): false, "a\nb": false, "a\x00": false,
+	} {
+		if err := a.Chosen(map[string]string{"project": word}); (err == nil) != taken {
+			t.Errorf("%.20q comes to %v", word, err)
+		}
+	}
+	d, err := cloud(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(d.Auths, func(a module.Auth) bool { return a.Name == "files" })
+	if got := d.Auths[i].Places(); len(got) == 0 || slices.ContainsFunc(got, func(p string) bool { return strings.HasPrefix(p, "request.") }) {
+		t.Errorf("signing for the files takes %q of the company's", got)
 	}
 }
