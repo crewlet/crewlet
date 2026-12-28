@@ -50,9 +50,12 @@ type emailWorld struct {
 	names mailproof.Resolver
 	// cards is the public IPv4 addresses on this machine's network cards.
 	cards func() []netip.Addr
-	// greet says hello as name to the mail server at an address, and leaves. met is whether
-	// anything there took the connection; an error after that is about this machine.
-	greet func(ctx context.Context, to netip.Addr, name string) (met bool, said smtptalk.Result, err error)
+	// greet says hello as name to the mail server at an address and a port, and leaves. met is
+	// whether anything there took the connection; an error after that is about this machine.
+	greet func(ctx context.Context, to netip.AddrPort, name string) (met bool, said smtptalk.Result, err error)
+	// relay connects to the company's relay, by its name and port ([mailout.Relay.Dial]). Nil is
+	// this machine's own way.
+	relay func(ctx context.Context, address string) (net.Conn, error)
 	// box is how far a container comes with an address that is made as one of c's agents has it.
 	box func(ctx context.Context, c *Company, to netip.AddrPort) (sandbox.Reach, error)
 }
@@ -64,7 +67,8 @@ func (e *Engine) emailOutside() emailWorld {
 	case e.email.world != nil:
 		return *e.email.world
 	case testbinary.Running():
-		return emailWorld{names: silentDNS{}, cards: func() []netip.Addr { return nil }}
+		return emailWorld{names: silentDNS{}, cards: func() []netip.Addr { return nil },
+			relay: func(context.Context, string) (net.Conn, error) { return nil, errSilentDNS }}
 	}
 	return emailWorld{names: mailserver.Names(), cards: publicCards, greet: e.greetAt, box: tryFromBox}
 }
@@ -113,8 +117,8 @@ func (e *Engine) emailAddresses() []netip.Addr {
 	return out
 }
 
-// emailSendsFrom is the address that email leaves this node from, "" where it is no mail server
-// of a company with a mail domain, or doesn't know.
+// emailSendsFrom is this node's own address, which email leaves from unless there is a relay, ""
+// where it is no mail server of a company with a mail domain, or doesn't know.
 func (e *Engine) emailSendsFrom() string {
 	c := e.Company()
 	if c == nil || c.Config == nil || c.Config.Email.Domain == "" || !e.mailServer() {
@@ -127,10 +131,10 @@ func (e *Engine) emailSendsFrom() string {
 }
 
 // emailWant is what the entries of c are made of. EVERY LIVE SERVER THAT CAN BE A MAIL SERVER is
-// in it with the address it sends from, since any node may be asked for the entries, and all of
-// them have to say the same.
+// in it with its address, since any node may be asked for the entries, and all of them have to
+// say the same.
 func (e *Engine) emailWant(ctx context.Context, c *Company) (mailready.Want, error) {
-	want := mailready.Want{Domain: c.Config.Email.Domain, Server: c.Config.Email.ServerName, Key: e.emailKey()}
+	want := mailready.Want{Domain: c.Config.Email.Domain, Server: c.Config.Email.ServerName, Relay: c.Config.Email.Relay.Host, Key: e.emailKey()}
 	if want.Domain == "" || want.Key == nil {
 		return want, nil
 	}
@@ -170,8 +174,8 @@ type emailJudged struct {
 func (j *emailJudged) about(want mailready.Want, fresh time.Duration) ([]mailready.Entry, []coord.MailTest, bool) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	same := j.of.Domain == want.Domain && j.of.Server == want.Server && j.of.Key == want.Key && j.of.Own == want.Own &&
-		slices.Equal(j.of.Addresses, want.Addresses)
+	same := j.of.Domain == want.Domain && j.of.Server == want.Server && j.of.Relay == want.Relay && j.of.Key == want.Key &&
+		j.of.Own == want.Own && slices.Equal(j.of.Addresses, want.Addresses)
 	return j.entries, j.answers, same && !j.at.IsZero() && time.Since(j.at) < fresh
 }
 
@@ -280,7 +284,7 @@ var emailKeyless = coord.MailTest{Answer: coord.MailCantTell,
 
 // emailNowhere is the answer of a test that needs the address of this server.
 var emailNowhere = coord.MailTest{Answer: coord.MailCantTell,
-	Said: "This server doesn't know yet which address its email comes from, so nobody can say what others make of it. The test `address` says why."}
+	Said: "This server doesn't know its own address yet, so nobody can say whether the entries fit it. The test `address` says why."}
 
 // judgeOwnEmail is what the DNS says of each kind of entry for an email from this server. WHAT
 // ANOTHER SERVER LACKS IS NO FAULT OF ITS, and must not hold back what is sent from here. There are

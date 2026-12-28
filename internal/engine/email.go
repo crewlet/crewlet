@@ -23,12 +23,12 @@ type emailPart struct {
 	checks  emailChecks  // who waits for a checking model, and how each was tried (emailmodels.go)
 	signing emailSigning // its copy of the key emails are signed with (emailkeys.go)
 	judged  emailJudged  // what the DNS said of the company's entries (emailready.go)
-	port    emailPort    // its way out at port 25, and its containers' (emailport.go)
+	port    emailPort    // its way out, at port 25 or by a relay, and its containers' (emailport.go, emailrelay.go)
 	backlog emailBacklog // what waits for its loop, as it was measured last (emailwaits.go)
 
 	// workers, tests, book, road and world stand in for the lists below, for the company's book
-	// ([Engine.EmailBook]), for the way out ([Engine.emailRoad]) and for who is outside, for a
-	// test of the engine.
+	// ([Engine.EmailBook]), for the way straight to a receiver ([Engine.emailRoad]) and for who is
+	// outside, for a test of the engine.
 	workers []emailWorker
 	tests   []emailTest
 	book    allEmails

@@ -212,17 +212,19 @@ func theirWords(ctx context.Context, book allEmails, thread uuid.UUID) (string, 
 	return words.String(), nil
 }
 
-// emailRoad takes an email to the receiver's own mail server, once ([mailout.Road]).
+// emailRoad takes an email out of here once: to the receiver's own mail server ([mailout.Road]), or
+// to the company's relay ([emailWayOut]).
 type emailRoad interface {
 	Try(ctx context.Context, d smtptalk.Delivery, message []byte, ahead func(context.Context) error) (smtptalk.Result, error)
 }
 
 // emailRoad is the way that this node's emails leave by.
 func (e *Engine) emailRoad() emailRoad {
-	if e.email.road != nil {
-		return e.email.road
+	straight := e.email.road
+	if straight == nil {
+		straight = &mailout.Road{Names: e.emailOutside().names, Carrier: e.emailProcesses()}
 	}
-	return &mailout.Road{Names: e.emailOutside().names, Carrier: e.emailProcesses()}
+	return emailWayOut{engine: e, straight: straight}
 }
 
 // errEmailKeyUnread is a node that can't sign an email yet.
@@ -241,7 +243,8 @@ func (e *Engine) emailSendingShut() error {
 	if e.emailKey() == nil {
 		return errEmailKeyUnread
 	}
-	return nil
+	// BEFORE ITS TEST SAYS SO, which is asked once a minute: the next email would hear the same.
+	return e.emailRelayShut()
 }
 
 // emailDeliverable leaves out what can't be delivered beside inHand. ONE EMAIL TO A DOMAIN AT A
@@ -309,6 +312,9 @@ func (e *Engine) tryEmail(ctx, work context.Context, book allEmails, road emailR
 		return e.emailSendingShut()
 	})
 	o, came := triedEmail(said, err)
+	if no, is := errors.AsType[*smtptalk.NoLogin](err); is {
+		o, came, err = email.Outcome{Reason: e.relayFault(c, no)}, string(smtptalk.Later), nil
+	}
 	if try.Err() != nil && errors.Is(err, context.DeadlineExceeded) {
 		o, came, err = email.Outcome{Reason: "it took longer than a try may"}, string(smtptalk.Later), nil
 	}

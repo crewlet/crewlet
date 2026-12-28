@@ -143,12 +143,14 @@ type mailWorld struct {
 	tried      int
 }
 
-// The addresses of two mail servers of the company, of somebody else's, and of the witnesses'.
+// The addresses of two mail servers of the company, of somebody else's, of the witnesses', and of
+// those at which these take the email of their own customers.
 var (
 	mailOne   = netip.MustParseAddr("93.184.215.14")
 	mailTwo   = netip.MustParseAddr("93.184.215.15")
 	elsewhere = netip.MustParseAddr("93.184.220.7")
 	witnessed = []netip.Addr{netip.MustParseAddr("93.184.216.1"), netip.MustParseAddr("93.184.216.2")}
+	customers = []netip.Addr{netip.MustParseAddr("93.184.217.1"), netip.MustParseAddr("93.184.217.2")}
 )
 
 // aWorld is one in which a server at address is ready: port 25 open for it and shut for its
@@ -159,6 +161,7 @@ func aWorld(address netip.Addr) *mailWorld {
 		has: map[string][]string{
 			"MX gmail.com": {"5 mx.example.net.", "10 spare.example.net."}, "A mx.example.net": {witnessed[0].String()},
 			"MX outlook.com": {"10 mx.example.org."}, "A mx.example.org": {witnessed[1].String()},
+			"A smtp.gmail.com": {customers[0].String()}, "A smtp.office365.com": {customers[1].String()},
 		},
 		met: map[netip.Addr][]time.Time{}, boxed: map[netip.Addr][]time.Time{}}
 }
@@ -186,13 +189,13 @@ func (o *mailWorld) asks(e *Engine) *Engine {
 	return e
 }
 
-func (o *mailWorld) greet(ctx context.Context, to netip.Addr, _ string) (bool, smtptalk.Result, error) {
+func (o *mailWorld) greet(ctx context.Context, to netip.AddrPort, _ string) (bool, smtptalk.Result, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if !o.out || ctx.Err() != nil {
+	if !o.out && to.Port() == 25 || ctx.Err() != nil {
 		return false, smtptalk.Result{}, errors.New("nothing took the connection")
 	}
-	o.met[to] = append(o.met[to], time.Now())
+	o.met[to.Addr()] = append(o.met[to.Addr()], time.Now())
 	said := o.greets
 	said.Text = "at your service, [" + o.from.String() + "] SIZE 157286400"
 	return true, said, nil
@@ -296,8 +299,16 @@ func entriesOf(t *testing.T, e *Engine) []EmailEntry {
 //fixedwait:bubble
 func aMailServer(t *testing.T, fleet *coordmem.Fleet, id string) (*Engine, *mailWorld) {
 	t.Helper()
+	return aMailServerOf(t, fleet, id, emailDoc)
+}
+
+// aMailServerOf is [aMailServer] of the company that doc writes.
+//
+//fixedwait:bubble
+func aMailServerOf(t *testing.T, fleet *coordmem.Fleet, id, doc string) (*Engine, *mailWorld) {
+	t.Helper()
 	o := aWorld(mailOne)
-	e := o.asks(readyEmailNode(t, fleet, id, emailCompany(t, emailDoc)))
+	e := o.asks(readyEmailNode(t, fleet, id, emailCompany(t, doc)))
 	e.email.signing.key = testKey()
 	e.email.tests = slices.DeleteFunc(e.emailTests(), func(t emailTest) bool { return strings.HasPrefix(t.name, "check_") })
 	o.enter(entriesOf(t, e)...)
@@ -440,7 +451,8 @@ func TestABoxThatReachesPort25IsFound(t *testing.T) {
 
 // A CONTAINER COUNTS WHERE WHAT IT SENDS PASSES FOR THE COMPANY'S: on a server that the SPF entry
 // lists, on one whose address nobody knows, and on the mail server also before the entry is
-// there. Anywhere else, and where no container runs, there is nothing to say no to.
+// there. Behind a relay that one need not be listed, and then its containers don't count either.
+// Anywhere else, and where no container runs, there is nothing to say no to.
 //
 // Mutation: leave out any of the conditions, or read a DNS that says nothing as "not listed".
 func TestAContainerCountsWhereItCouldSendForTheCompany(t *testing.T) {
@@ -466,10 +478,12 @@ func TestAContainerCountsWhereItCouldSendForTheCompany(t *testing.T) {
 			o.has["A mx.agents.example.com"], o.has[spf] = []string{mailTwo.String()}, []string{"v=spf1 ip4:" + mailTwo.String() + " -all"}
 			o.cards, o.from = nil, netip.Addr{}
 		}, coord.MailNo},
-		"where no DNS server answers": {emailDoc, placement.NodeProfile{}, func(o *mailWorld) { o.silent = true }, coord.MailCantTell},
-		"where none runs":             {emailDoc, none, nil, coord.MailYes},
-		"on the double":               {double, placement.NodeProfile{}, nil, coord.MailYes},
-		"in a pod":                    {pods, placement.NodeProfile{}, nil, coord.MailCantTell},
+		"behind a relay that is listed alone": {relayedDoc, placement.NodeProfile{}, func(o *mailWorld) { o.has[spf] = []string{relaysSPF} }, coord.MailYes},
+		"behind a relay, and listed":          {relayedDoc, placement.NodeProfile{}, nil, coord.MailNo},
+		"where no DNS server answers":         {emailDoc, placement.NodeProfile{}, func(o *mailWorld) { o.silent = true }, coord.MailCantTell},
+		"where none runs":                     {emailDoc, none, nil, coord.MailYes},
+		"on the double":                       {double, placement.NodeProfile{}, nil, coord.MailYes},
+		"in a pod":                            {pods, placement.NodeProfile{}, nil, coord.MailCantTell},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
