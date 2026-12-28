@@ -203,7 +203,7 @@ type Proof struct {
 	Aligned Answer `json:"aligned"`
 }
 
-// Proves is whether p proves the writer: it holds, and its domain speaks for his.
+// Proves is whether p proves the writer: it holds, and its domain speaks for the writer's.
 func (p Proof) Proves() Answer { return p.Verdict.holds().and(p.Aligned) }
 
 // valid is whether p is one that there can be for a writer at that domain. relaxed is
