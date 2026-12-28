@@ -382,6 +382,19 @@ func TestARelayThatIsAway(t *testing.T) {
 	}
 }
 
+// WITHOUT A PASSWORD NOBODY IS VISITED, as while nothing answers for the reference to it.
+func TestNoAccountIsNoVisit(t *testing.T) {
+	r, a := certified(t, nil)
+	through := &mailout.Relay{Carrier: carries{}, Dial: r.dial}
+	for _, without := range []func(*mailout.Account){func(a *mailout.Account) { a.User = "" }, func(a *mailout.Account) { a.Password = "" }} {
+		a := a
+		without(&a)
+		if _, why, _ := goes(t, through, a); why != smtptalk.WhyAccount || len(r.dialled) > 0 {
+			t.Errorf("nothing is sent because of %q, and %q was dialled", why, r.dialled)
+		}
+	}
+}
+
 // WHAT THE RELAY SAYS OF THE RECEIVER AND OF THE EMAIL ENDS THAT EMAIL as another server's word
 // does, and says nothing about the account. A no to the sender is the other way round: it is
 // about what the company may send there, so the email waits and nothing else is sent.

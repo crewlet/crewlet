@@ -185,8 +185,11 @@ func (r *Relay) refused(a Account, why *smtptalk.NoLogin, from mailtext.Address)
 	r.last = refusal{of: a, why: why, at: time.Now(), from: from}
 }
 
-// reach connects to the relay and logs in.
+// reach connects to the relay and logs in. Without a user name or a password it stays where it is.
 func (r *Relay) reach(ctx context.Context, name string, a Account) (net.Conn, error) {
+	if a.User == "" || a.Password == "" {
+		return nil, &smtptalk.NoLogin{Why: smtptalk.WhyAccount}
+	}
 	ctx, done := context.WithTimeout(ctx, loginTime)
 	defer done()
 	dial := r.Dial
