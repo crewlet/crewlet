@@ -799,3 +799,13 @@ _Z=[
 ('z06-asks-so-takes-none','internal/engine/statelog.go','if genErr(name) == nil && passedByAReanchor(running.domain, at, true, generations[name]) {','if genErr(name) == nil && running.runner.LostRead() == nil && passedByAReanchor(running.domain, at, true, generations[name]) {',EE,AQ),
 ]
 BREAKS+=_Z+[(b[0].replace('z0','z1',1),b[1],b[2],b[3],EE,AQ) for b in _Z[1:4]]
+OT='TestOnlyTheLogThatLostRecordsIsAskedAbout|TestAnAnswerEndsTheQuestionOfANodeThatTakesItsRows'
+BREAKS+=[
+('z07-past-peers-that-stand-unit',A,'if in.lostRead() && len(in.ReanchoredPeers) == 0 {','if in.lostRead() {','./internal/statelog','Reanchor|Read|Lost|Replaced'),
+('z20-the-checkpoint-was-read','internal/engine/lostread.go','		stood = coord.StoodIn{}\n','',EE,OT),
+('z21-held-to-the-barrier',ST+'ownsnapshot.go','case err != nil || barriers:','case err != nil:',EE,OT),
+('z22-written-since-fits',ST+'ownsnapshot.go','return newest.Generation == at.Holds.Generation && newest.Seq == at.Holds.Seq &&','return newest.Seq > 0 ||','./internal/statelog','TestAnOwnSnapshotFits'),
+('z23-the-end-is-unread',ST+'ownsnapshot.go','now.At.Seq < log.Last || ','','./internal/statelog','TestAnOwnSnapshotFits'),
+('z24-no-rows-is-the-end',ST+'ownsnapshot.go','if log.Last > 0 && (!held || ','if log.Last > 0 && held && (','./internal/statelog','TestAnOwnSnapshotFits'),
+('z25-the-backup-by-checkpoint','internal/engine/restorecopy.go','read, held := readBySnapshot(domain, at).Stood, m.Domains[at.Stream]','read, held := at, m.Domains[at.Stream]',EE,'TestARestoreOverACompanyIsRefusedUnlessForced'),
+]

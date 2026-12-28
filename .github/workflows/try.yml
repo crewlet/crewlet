@@ -14,7 +14,14 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'say ./internal/engine TestAnAnswerEndsTheQuestion/on_offer 1'
+          - 'say ./internal/engine TestOnlyTheLogThatLostRecordsIsAskedAbout|TestAnAnswerEndsTheQuestionOfANodeThatTakesItsRows 1'
+          - 'race ./internal/engine TestANodeAsks|TestBarriers|TestANodes|TestANodeGoesBack|TestAHealthyNode|TestARefusedSnapshot|TestATrimBefore|TestALogWritten|TestANodeWith|TestABackups|TestARestoreOver 1'
+          - 'race ./internal/engine TestWhatAnother|TestASnapshotFromBefore|TestReplacedUsage|TestTheAnswerNames|TestAdoptSnapshot|TestATrimPast|TestANodeKilled|TestAStoppedNode|TestEveryRegistered|TestAHoldPut 1'
+          - 'race ./internal/statelog TestAnOwnSnapshotFits|TestNoFlagTakes|TestAFleetThatLost|TestWhatANode 1'
+          - 'race ./internal/chatlet TestOneAnswerEndsWhatReplacedDatabasesHadRead 1'
+          - 'lint ./internal/engine ./internal/statelog ./internal/chatlet'
+          - 'brkset z07-past-peers-that-stand-unit z22-written-since-fits z23-the-end-is-unread z24-no-rows-is-the-end'
+          - 'brkset z20-the-checkpoint-was-read z21-held-to-the-barrier z25-the-backup-by-checkpoint'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,7 +30,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 469384749f0b4f1d4be1f6df18c734fb7b1c9f20
+          ref: 6df8e3dc89a24f9bafa95910b19101832dee7f55
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
