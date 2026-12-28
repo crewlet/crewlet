@@ -10,6 +10,7 @@ How to give your agents an email address each, in the order you do it. [Agents' 
 |---|---|
 | A domain for the agents | one below your own that carries no other mail, such as `agents.example.com`, and access to its DNS entries |
 | A server | Linux 5.13 or newer with Landlock switched on, and a public IPv4 address |
+| Disk | room for a year of emails, which may take [a fifth of the file store](../concepts/email.md#how-much-room-the-files-have). On the smallest disk that Crewlet starts on, with 14 GiB free, that is 0.5 GiB: 200 emails a day of 75 KB each fill it in about 5 weeks, and 10 of the largest, 25 MB each, fill the half that new writers have. While it is full, no email comes in |
 | Memory | 5 GiB for a server that does nothing but email, 12 GiB for one where agents work as well, both with models that run in Claude Code ([Memory lines](../reference/memory.md#every-line) says what the least is) |
 | Port 25 | open in both directions. [Many hosts](../concepts/email.md#port-25) open it only once you ask, and some never do |
 | Two models | that check every email, best from two makers |
@@ -44,15 +45,20 @@ email:
 
 ## 2. Try the two models
 
-```bash
-crewlet email eval -paid -company company.yaml
-```
+Do this on the server that will take the email, as the user the engine runs as. The checks run there, with the programs and the sign-ins of that user.
 
-It shows both models some 90 invented emails, and says which good ones they would hold up, which bad ones they would let through, and what asking cost. Take another pair if you don't like what you see.
+1. **Install what runs the two models, and [sign it in](../concepts/llm-backends.md#authentication).** `crewlet llm doctor big` says whether one works there, and what it lacks. Best take an account that your agents don't use: everything on one account [pauses together](../concepts/llm-backends.md#a-limit-is-the-sign-ins), so once your agents have used up its limit, every email waits.
+2. **Show them some 90 invented emails.**
+
+   ```bash
+   crewlet email eval -paid -company company.yaml
+   ```
+
+   It says which good ones they would hold up, which bad ones they would let through, and what asking cost. Take another pair if you don't like what you see.
 
 ## 3. Get a server ready
 
-1. **Upgrade every node of the fleet first.** Then make one a mail server: it needs the role [`mail`](../concepts/email.md#the-role) beside `data`. A node that lists no roles has it already.
+1. **Upgrade every node of the fleet first.** Then make this one a mail server: it needs the role [`mail`](../concepts/email.md#the-role) beside `data`. A node that lists no roles has it already.
 2. **Open port 25 inwards**, in the firewall of your host and in the server's own. No test of Crewlet can see whether it is open: [your first email](#8-write-the-first-email) shows it.
 3. **Have your host open port 25 outwards.** Where it stays shut, send [through a relay](../concepts/email.md#through-a-relay).
 4. **Let Crewlet listen there** without running it as root, by one line in its systemd unit. [Opening port 25](deployment.md#opening-port-25) has another way.
@@ -61,7 +67,6 @@ It shows both models some 90 invented emails, and says which good ones they woul
    [Service]
    AmbientCapabilities=CAP_NET_BIND_SERVICE
    ```
-5. **Install and sign in what runs the two checking models**, since they check on this very server. `crewlet llm doctor big` says whether one works there, and what it lacks.
 
 ## 4. Keep the agents' containers from port 25
 
@@ -100,7 +105,7 @@ crewlet email status
 
 `on` prints what still stands in the way, and turns email on all the same. Each mail server then runs [its tests](../concepts/email.md#a-servers-tests), and opens its door by itself once all of them say yes. `status` shows each test, and with every no what to do. Nothing has to be turned on again after you have mended it.
 
-Only an administrator can do this, never an agent.
+Only an administrator can do this, never an agent. **If you keep the settings in a file, write `enabled: true` below `email` there too:** the next `crewlet config import` takes what the file says, and would turn email off again.
 
 ## 8. Write the first email
 
@@ -128,7 +133,7 @@ Without a figure of yours the company receives 200 emails a day and sends 1000, 
 | | Do | What happens |
 |---|---|---|
 | At once, when something goes wrong | `crewlet email stop` | no server takes, checks or sends an email a moment later, whatever the settings say, until an administrator lifts it with `crewlet email resume` |
-| For a while | `crewlet email off` | the same as soon as the settings have reached every server. Emails for your agents wait at the other mail servers, which give up after some days |
+| For a while | `crewlet email off`, and `enabled: false` in a file that you keep the settings in | the same as soon as the settings have reached every server. Emails for your agents wait at the other mail servers, which give up after some days |
 | For good | the steps below | whoever writes hears at once that nobody takes email there |
 
 A [restore from a backup](backup.md#before-email-goes-on) stops email too, so that nothing goes out twice. Look at what waits, then lift the stop.
