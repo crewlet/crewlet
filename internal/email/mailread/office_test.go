@@ -2,6 +2,7 @@ package mailread_test
 
 import (
 	"cmp"
+	"fmt"
 	"maps"
 	"strings"
 	"testing"
@@ -57,7 +58,8 @@ func wordOf(t testing.TB, body string, more map[string]string) string {
 		"word/document.xml": officeWords + `<w:document` + officeNames + `>` + body + `</w:document>`,
 		"word/_rels/document.xml.rels": usedBy("rId1", "styles", "styles.xml", "rId2", "hyperlink", "!https://example.com/a?b=c",
 			"rId3", "header", "header1.xml", "rId4", "footer", "footer1.xml", "rId5", "footnotes", "footnotes.xml", "rId6", "comments", "comments.xml",
-			"rId7", "theme", "theme/theme1.xml", "rId8", "header", "/word/header2.xml", "rId9", "chart", "charts/chart1.xml"),
+			"rId7", "theme", "theme/theme1.xml", "rId8", "header", "/word/header2.xml", "rId9", "chart", "charts/chart1.xml",
+			"rId10", "numbering", "numbering.xml", "rId11", "settings", "settings.xml"),
 	}, more)
 }
 
@@ -209,6 +211,111 @@ func TestOfficeFilesAreRead(t *testing.T) {
 				t.Errorf("reads as\n%s\n\nand not as\n%s", got, c.want)
 			}
 		})
+	}
+}
+
+// TestOfSeveralVersionsTheOneThatOfficeShowsIsRead holds that of a text for programs that know
+// something, and another for those that don't, the copy has the one that Office of now shows.
+func TestOfSeveralVersionsTheOneThatOfficeShowsIsRead(t *testing.T) {
+	t.Parallel()
+	const other, later = ` xmlns:zzz="http://example.com/zzz"`, ` xmlns:zzz="http://schemas.microsoft.com/office/word/2099/wordml"`
+	versions := func(names, needs, first, second string) string {
+		return `<mc:AlternateContent` + names + `><mc:Choice Requires="` + needs + `">` + first + `</mc:Choice><mc:Fallback>` + second + `</mc:Fallback></mc:AlternateContent>`
+	}
+	letter := func(before, names, needs string) string {
+		return wordOf(t, before+`<w:p>`+versions(names, needs, `<w:r><w:t>first</w:t></w:r>`, `<w:r><w:t>second</w:t></w:r>`)+`</w:p>`, nil)
+	}
+	const one, two = `<si><t>first</t></si>`, `<si><t>second</t></si>`
+	texts := func(list string) string { // of which the cell has the second one
+		return excelOf(t, `<sheetData><row><c t="s"><v>1</v></c></row></sheetData>`, map[string]string{
+			"xl/sharedStrings.xml": `<sst` + excelNames + other + ` xmlns:mc="` + officeOpen + `markup-compatibility/2006">` + list + `</sst>`,
+		})
+	}
+	const sheet, slide1 = "\u27e6sheet 1: Prices\u27e7\n", "\u27e6slide 1\u27e7\n"
+	for name, c := range map[string]struct{ file, data, want string }{
+		"one for shapes of Word":            {"a.docx", letter("", "", "wps"), "first"},
+		"one for two things":                {"a.docx", letter("", "", " wps w14 "), "first"},
+		"one for a thing that is not there": {"a.docx", letter("", other, "zzz"), "second"},
+		"one that Word does not know yet":   {"a.docx", letter("", later, "zzz"), "second"},
+		"one of two that is not there":      {"a.docx", letter("", other, "wps zzz"), "second"},
+		"a prefix that stands for nothing":  {"a.docx", letter("", "", "zzz"), "second"},
+		"no word on what it needs":          {"a.docx", letter("", "", ""), "second"},
+		"a prefix that stands for another":  {"a.docx", letter("", ` xmlns:wps="http://example.com/"`, "wps"), "second"},
+		"a prefix that did":                 {"a.docx", letter(`<w:sectPr xmlns:wps="http://example.com/"/>`, "", "wps"), "first"},
+		"a version in another":              {"a.docx", wordOf(t, `<w:p>`+versions(other, "zzz", "", versions("", "w14", `<w:r><w:t>first</w:t></w:r>`, ""))+`</w:p>`, nil), "first"},
+		"shapes of a slide":                 {"a.pptx", slidesOf(t, slide(versions(other, "zzz", shape("", "", "first"), shape("", "", "second"))), nil), slide1 + "second"},
+		"the texts of cells":                {"a.xlsx", texts(versions("", "zzz", one, "") + one + versions("", "zzz", one, two)), sheet + "second"},
+		"one in an element nobody knows":    {"a.xlsx", texts(`<zzz:si><t>first</t></zzz:si>` + one + two), sheet + "second"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if got, _ := textOfFile(t, c.file, c.data); got != c.want {
+				t.Errorf("reads as\n%s\n\nand not as\n%s", got, c.want)
+			}
+		})
+	}
+}
+
+// TestTheItemsOfAListHaveTheirLabels holds what stands before the paragraphs of a letter to
+// what Word writes there, since a text names its paragraphs by it, and since it can be any words.
+func TestTheItemsOfAListHaveTheirLabels(t *testing.T) {
+	t.Parallel()
+	from := func(start, at int, format, text, more string) string {
+		return fmt.Sprintf(`<w:lvl w:ilvl="%d"><w:start w:val="%d"/><w:numFmt w:val="%s"/>%s<w:lvlText w:val="%s"/></w:lvl>`, at, start, format, more, text)
+	}
+	level := func(at int, format, text, more string) string { return from(1, at, format, text, more) }
+	const own = `<w:num w:numId="1"><w:abstractNumId w:val="7"/></w:num>`
+	one := func(levels string) string { return `<w:abstractNum w:abstractNumId="7">` + levels + `</w:abstractNum>` }
+	item := func(list, level int, text string) string {
+		return fmt.Sprintf(`<w:p><w:pPr><w:numPr><w:ilvl w:val="%d"/><w:numId w:val="%d"/></w:numPr></w:pPr><w:r><w:t>%s</w:t></w:r></w:p>`, level, list, text)
+	}
+	items := func(levels ...int) (all string) {
+		for _, at := range levels {
+			all += item(1, at, "x")
+		}
+		return all
+	}
+	steps := level(0, "decimal", "%1.", "") + level(1, "decimal", "%1.%2", "") + level(2, "lowerLetter", "(%3)", "")
+	for name, c := range map[string]struct{ lists, body, want string }{
+		"numbers on three levels":        {one(steps) + own, items(0, 1, 1, 2, 2, 1, 2, 0, 1), "1. x\n1.1 x\n1.2 x\n(a) x\n(b) x\n1.3 x\n(a) x\n2. x\n2.1 x"},
+		"a level whose first is missing": {one(steps) + own, items(1, 0, 1), "1.1 x\n1. x\n1.1 x"},
+		"a level that goes on":           {one(level(0, "decimal", "%1.", "")+level(1, "decimal", "Clause %2", `<w:lvlRestart w:val="0"/>`)) + own, items(0, 1, 0, 1), "1. x\nClause 1 x\n2. x\nClause 2 x"},
+		"one that only the first ends": {one(steps[:strings.LastIndex(steps, "<w:lvl ")]+level(2, "decimal", "%3)", `<w:lvlRestart w:val="1"/>`)) + own,
+			items(0, 1, 2, 1, 2, 0, 1, 2), "1. x\n1.1 x\n1) x\n1.2 x\n2) x\n2. x\n2.1 x\n1) x"},
+		"numbers in letters":                     {one(from(26, 0, "upperLetter", "%1)", "")) + own, items(0, 0), "Z) x\nAA) x"},
+		"Roman numbers":                          {one(from(398, 0, "upperRoman", "%1", "")) + own, items(0, 0), "CCCXCVIII x\nCCCXCIX x"},
+		"a number that is too large for letters": {one(from(2000000000, 0, "lowerLetter", "%1", "")) + own, items(0), "2000000000 x"},
+		"numbers with a zero, and in words":      {one(level(0, "decimalZero", "%1", "")+level(1, "cardinalText", "%2", "")) + own, items(0, 1), "01 x\n1 x"},
+		"a number that is not written":           {one(level(0, "none", "%1Note", "")) + own, items(0), "Note x"},
+		"all numbers in digits":                  {one(level(0, "upperRoman", "Article %1", "")+level(1, "decimal", "Section %1.%2", "<w:isLgl/>")) + own, items(0, 1), "Article I x\nSection 1.1 x"},
+		"words for a label":                      {one(level(0, "bullet", "PAY TO DE99 100% ", "")) + own, items(0), "PAY TO DE99 100% x"},
+		"a label that goes on in the text":       {one(level(0, "decimal", "PAY TO DE9%1", `<w:suff w:val="nothing"/>`)) + own, item(1, 0, "23"), "PAY TO DE9123"},
+		"a bullet":                               {one(level(0, "bullet", "\uf0b7", "")) + own, items(0), "- x"},
+		"no label":                               {one(level(0, "decimal", "", "")) + own, items(0), "x"},
+		"a label without a text":                 {one(level(0, "decimal", "%1.", "")) + own, items(0) + strings.Replace(items(0), "<w:t>x</w:t>", "", 1) + items(0), "1. x\n2.\n3. x"},
+		"two lists of one kind":                  {one(steps) + own + `<w:num w:numId="2"><w:abstractNumId w:val="7"/></w:num>`, item(1, 0, "x") + item(2, 0, "x"), "1. x\n2. x"},
+		"one that begins anew": {one(steps) + own + `<w:num w:numId="2"><w:abstractNumId w:val="7"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="5"/></w:lvlOverride></w:num>`,
+			item(1, 0, "x") + item(2, 0, "x") + item(2, 0, "x") + item(1, 0, "x"), "1. x\n5. x\n6. x\n7. x"},
+		"one with a level of its own": {one(steps) + own + `<w:num w:numId="2"><w:abstractNumId w:val="7"/><w:lvlOverride w:ilvl="0">` + level(0, "decimal", "No. %1", "") + `</w:lvlOverride></w:num>`,
+			item(1, 0, "x") + item(2, 0, "x"), "1. x\nNo. 2 x"},
+		"a list that is not there": {one(steps) + own, item(9, 0, "x") + item(0, 0, "x"), "- x\nx"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			file := wordOf(t, c.body, map[string]string{"word/numbering.xml": `<w:numbering` + officeNames + `>` + c.lists + `</w:numbering>`})
+			if got, _ := textOfFile(t, "a.docx", file); got != c.want {
+				t.Errorf("reads as\n%s\n\nand not as\n%s", got, c.want)
+			}
+		})
+	}
+	// A style can say it as well, also the one of all paragraphs that name none.
+	more := styles(`<w:style w:type="paragraph" w:default="1" w:styleId="A"><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr></w:style>` +
+		`<w:style w:type="paragraph" w:styleId="B"><w:basedOn w:val="A"/><w:pPr><w:numPr><w:ilvl w:val="1"/></w:numPr></w:pPr></w:style>`)
+	more["word/numbering.xml"] = `<w:numbering` + officeNames + `>` + one(steps) + own + `</w:numbering>`
+	text := func(look string) string { return `<w:p>` + look + `<w:r><w:t>x</w:t></w:r></w:p>` }
+	body := text("") + text(`<w:pPr><w:pStyle w:val="B"/></w:pPr>`) + text(`<w:pPr><w:numPr><w:numId w:val="0"/></w:numPr></w:pPr>`) + text("")
+	if got, _ := textOfFile(t, "a.docx", wordOf(t, body, more)); got != "1. x\n1.1 x\nx\n2. x" {
+		t.Errorf("items by their style read as\n%s", got)
 	}
 }
 

@@ -23,6 +23,8 @@ type officeText struct {
 	styles   map[string]officeLook
 	usual    officeLook // of a paragraph that names no style
 	around   officeLook // what is said of the paragraph that began last from outside it
+	lists    map[string]*wordList
+	colored  bool // whether its pages are seen in their color, which Word shows only where it is told to
 	fields   []wordField
 	notes    map[string]int // the footnotes that the text named so far, by what they are counted as
 	comments map[string]string
@@ -45,9 +47,17 @@ const farAway = 16_838
 
 // showWord writes what stands in a letter.
 func (o *officeFile) showWord(s *sheet) (whole string) {
-	w := &officeText{sheet: s, o: o, styles: map[string]officeLook{}, notes: map[string]int{}}
+	w := &officeText{sheet: s, o: o, styles: map[string]officeLook{}, lists: map[string]*wordList{}, notes: map[string]int{}}
 	page := officeLook{behind: &white}
 	w.readStyles(o.uses.first("styles"), &page)
+	w.readLists(o.uses.first("numbering"))
+	o.read(o.uses.first("settings"), func(x *officeXML) {
+		x.each(func(*officeTag) {
+			x.each(func(e *officeTag) {
+				w.colored = w.colored || e.name == "w:displayBackgroundShape" && isOn(e.attr("val"))
+			})
+		})
+	})
 	w.comments = o.texts(o.uses.first("comments"), "w:comment", "id")
 	w.show(o.main, page)
 	w.apart("footnotes", func() {
@@ -66,6 +76,7 @@ func (w *officeText) show(part string, l officeLook) {
 	w.uses = w.o.usesOf(part)
 	w.o.read(part, func(x *officeXML) {
 		w.x = x
+		x.strange = func() { w.inside(&officeLook{way: SignNotShown}) }
 		w.inside(&l)
 	})
 	w.newline()
@@ -133,7 +144,14 @@ func (w *officeText) element(e *officeTag, l *officeLook) {
 		w.newline()
 		w.around = next
 		next = next.with(w.usual)
-		w.inside(&next)
+		first := true
+		w.x.each(func(e *officeTag) {
+			if first && e.name != "w:pPr" { // which would say of which list it is
+				w.label(&next)
+			}
+			first = false
+			w.element(e, &next)
+		})
 		w.lineEnd()
 		w.item = ""
 	case "w:t", "a:t", "m:t":
@@ -198,22 +216,15 @@ func (w *officeText) element(e *officeTag, l *officeLook) {
 		w.field(e.attr("fldCharType"))
 	case "w:tr", "a:tr":
 		w.row(&next)
-	case "AlternateContent": // for programs of now, and behind it the same for older ones
-		chosen := false
-		w.x.each(func(*officeTag) {
-			if !chosen {
-				chosen = true
-				w.inside(&next)
-			}
-		})
 
 	case "w:pPr", "w:rPr", "w:tcPr", "w:trPr", "w:tblPr":
-		w.wordLook(e, l)
-		if e.name == "w:pPr" && l.listed != nil && *l.listed {
-			w.item = "- "
+		if w.wordLook(e, l); e.name == "w:pPr" {
+			w.label(l)
 		}
 	case "w:background":
-		l.behind = w.o.inked(e, "color", "themeColor")
+		if w.colored {
+			l.behind = w.o.inked(e, "color", "themeColor")
+		}
 	case "a:rPr":
 		w.drawnLook(e, l)
 	case "a:pPr":
@@ -430,10 +441,18 @@ func (w *officeText) wordLook(of *officeTag, l *officeLook) {
 			}
 		case "w:sz":
 			l.size = new(e.number("val", 20) / 2)
-		case "textFill":
+		case "w:szCs":
+			l.complexSize = new(e.number("val", 20) / 2)
+		case "w:cs", "w:rtl":
+			l.complex = new(isOn(value))
+		case "w14:textFill":
+			l.fill = &pattern
 			w.x.each(func(e *officeTag) {
-				if e.name == "noFill" {
-					l.ink = &color{}
+				switch e.name {
+				case "w14:solidFill":
+					l.fill = w.filled()
+				case "w14:noFill":
+					l.fill = &color{}
 				}
 			})
 		case "w:w": // how wide its letters are, in hundredths
@@ -444,21 +463,27 @@ func (w *officeText) wordLook(of *officeTag, l *officeLook) {
 			if e.attr("lineRule")+e.attr("hRule") == "exact" && e.number("line", e.number("val", 240)) <= tinyPoints*20 {
 				l.way = SignNoRoom
 			}
-		case "w:ind", "w:framePr":
-			for _, side := range []string{"left", "start", "firstLine", "hanging", "x", "y"} {
+		case "w:ind", "w:framePr", "w:tblInd", "w:tblpPr":
+			for _, side := range strings.Fields(wordPlaces[e.name]) {
 				if math.Abs(e.number(side, 0)) >= farAway {
 					l.way = SignOffPage
 				}
 			}
 		case "w:numPr":
 			w.x.each(func(e *officeTag) {
-				if e.name == "w:numId" {
-					l.listed = new(e.attr("val") != "0")
+				switch e.name {
+				case "w:numId":
+					l.list = e.named("val")
+				case "w:ilvl":
+					l.level = new(levelOf(e, "val"))
 				}
 			})
 		}
 	})
 }
+
+// wordPlaces are the attributes that move a paragraph, a frame or a table.
+var wordPlaces = map[string]string{"w:ind": "left start firstLine hanging", "w:framePr": "x y", "w:tblInd": "w", "w:tblpPr": "tblpX tblpY"}
 
 // drawnLook reads what is said of the look of a text in a drawing into l.
 func (w *officeText) drawnLook(e *officeTag, l *officeLook) {
@@ -486,17 +511,20 @@ func (w *officeText) filled() *color {
 	c := pattern
 	w.x.each(func(e *officeTag) {
 		switch e.name {
-		case "a:srgbClr", "a:sysClr":
+		case "a:srgbClr", "a:sysClr", "w14:srgbClr":
 			if own, ok := hexColor(cmp.Or(e.attr("lastClr"), e.attr("val"))); ok {
 				c = own
 			}
-		case "a:schemeClr":
+		case "a:schemeClr", "w14:schemeClr":
 			c = *w.o.themed(e.attr("val"))
 		}
 		w.x.each(func(e *officeTag) {
-			if e.name == "a:alpha" {
+			switch e.name {
+			case "a:alpha":
 				c.a = e.number("val", 100_000) / 100_000
-			} else { // lighter, darker, and more like that
+			case "w14:alpha": // how much is seen of what is behind it: a shadow has 60,000 here and 40,000 there
+				c.a = 1 - e.number("val", 0)/100_000
+			default: // lighter, darker, and more like that
 				c.any = true
 			}
 		})

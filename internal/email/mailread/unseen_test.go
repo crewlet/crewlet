@@ -49,6 +49,22 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 	row := func(look, inside string) string {
 		return `<w:tbl><w:tr><w:trPr>` + look + `</w:trPr><w:tc>` + inside + `</w:tc></w:tr></w:tbl>`
 	}
+	settings := func(about string) map[string]string {
+		return map[string]string{"word/settings.xml": `<w:settings` + officeNames + `>` + about + `</w:settings>`}
+	}
+	filled := func(kind, about string) string { // letters, which are in black besides
+		return word(run(`<w14:textFill><w14:solidFill><w14:`+kind+`>`+about+`</w14:`+strings.Fields(kind)[0]+`></w14:solidFill></w14:textFill><w:color w:val="000000"/>`), "")
+	}
+	listed := func(own, label, text string) string { // an item whose level has these looks
+		return wordOf(t, `<w:p><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>`+text+`</w:t></w:r></w:p>`, map[string]string{
+			"word/numbering.xml": `<w:numbering` + officeNames + `><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:lvlText w:val="` + label + `"/>` + own + `</w:lvl></w:abstractNum>` +
+				`<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>`,
+		})
+	}
+	table := func(look string) string {
+		return `<w:tbl><w:tblPr>` + look + `</w:tblPr><w:tr><w:tc>` + run("") + `</w:tc></w:tr></w:tbl>`
+	}
+	const other = `<zzz:x xmlns:zzz="http://schemas.microsoft.com/office/word/2099/wordml">`
 	drawing := func(own, about string) string {
 		return `<w:p><w:r><w:drawing><wp:anchor><wp:positionH><wp:posOffset>` + own + `</wp:posOffset></wp:positionH><wp:docPr id="1" name="x" ` + about + `/><wps:txbx><w:txbxContent>` +
 			run("") + `</w:txbxContent></wps:txbx></wp:anchor></w:drawing></w:r></w:p>`
@@ -133,7 +149,13 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 		"one in the color of its marker":         {"a.docx", word(run(`<w:color w:val="FFFF00"/><w:highlight w:val="yellow"/>`), ""), word(run(`<w:highlight w:val="yellow"/>`), ""), same},
 		"one in the color of its cell":           {"a.docx", word(row("", `<w:tcPr><w:shd w:val="clear" w:fill="112233"/></w:tcPr>`+run(`<w:color w:val="112233"/>`)), ""), word(row("", `<w:tcPr/>`+run(`<w:color w:val="112233"/>`)), ""), same},
 		"one without color":                      {"a.docx", word(run(`<w14:textFill><w14:noFill/></w14:textFill>`), ""), word(run(`<w14:textFill><w14:solidFill/></w14:textFill>`), ""), clear},
+		"one filled with white":                  {"a.docx", filled(`srgbClr w14:val="FFFFFF"`, ""), filled(`srgbClr w14:val="000080"`, ""), same},
+		"one filled with the theme's white":      {"a.docx", filled(`schemeClr w14:val="bg1"`, ""), filled(`schemeClr w14:val="tx1"`, ""), same},
+		"one filled with nearly nothing":         {"a.docx", filled(`srgbClr w14:val="000000"`, `<w14:alpha w14:val="95000"/>`), filled(`srgbClr w14:val="000000"`, `<w14:alpha w14:val="5000"/>`), clear},
+		"a white word on a color nobody sees":    {"a.docx", wordOf(t, `<w:background w:color="000000"/>`+run(`<w:color w:val="FFFFFF"/>`), settings(`<w:displayBackgroundShape w:val="0"/>`)), wordOf(t, `<w:background w:color="000000"/>`+run(`<w:color w:val="FFFFFF"/>`), settings(`<w:displayBackgroundShape/>`)), same},
 		"a small word":                           {"a.docx", word(run(`<w:sz w:val="2"/>`), ""), word(run(`<w:sz w:val="12"/>`), ""), tiny},
+		"a small word as Arabic ones are":        {"a.docx", word(run(`<w:cs/><w:szCs w:val="2"/>`), ""), word(run(`<w:szCs w:val="2"/>`), ""), tiny},
+		"one that goes to the left":              {"a.docx", word(run(`<w:rtl/><w:sz w:val="24"/><w:szCs w:val="2"/>`), ""), word(run(`<w:rtl/><w:sz w:val="2"/><w:szCs w:val="24"/>`), ""), tiny},
 		"a narrow word":                          {"a.docx", word(run(`<w:w w:val="1"/>`), ""), word(run(`<w:w w:val="80"/>`), ""), tiny},
 		"a paragraph off the page":               {"a.docx", word(`<w:p><w:pPr><w:ind w:left="-20000"/></w:pPr>`+run("")[5:], ""), word(`<w:p><w:pPr><w:ind w:left="720"/></w:pPr>`+run("")[5:], ""), off},
 		"a deleted word":                         {"a.docx", word(`<w:p><w:del><w:r><w:delText>SECRET</w:delText></w:r></w:del></w:p>`, ""), word(`<w:p><w:ins><w:r><w:t>SECRET</w:t></w:r></w:ins></w:p>`, ""), gone},
@@ -143,6 +165,11 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 		"a paragraph whose lines have no height": {"a.docx", word(`<w:p><w:pPr><w:spacing w:line="14" w:lineRule="exact"/></w:pPr>`+run("")[5:], ""), word(`<w:p><w:pPr><w:spacing w:line="14" w:lineRule="auto"/></w:pPr>`+run("")[5:], ""), noRoom},
 		"a row without height in a letter":       {"a.docx", word(row(`<w:trHeight w:val="1" w:hRule="exact"/>`, run("")), ""), word(row(`<w:trHeight w:val="1" w:hRule="atLeast"/>`, run("")), ""), noRoom},
 		"a box without room":                     {"a.docx", word(strings.Replace(drawing("0", ""), "<wp:docPr", `<wp:extent cx="900000" cy="9"/><wp:docPr`, 1), ""), word(strings.Replace(drawing("0", ""), "<wp:docPr", `<wp:extent cx="900000" cy="900000"/><wp:docPr`, 1), ""), noRoom},
+		"a table off the page":                   {"a.docx", word(table(`<w:tblInd w:w="-20000"/>`), ""), word(table(`<w:tblInd w:w="-108"/>`), ""), off},
+		"a table that is moved below it":         {"a.docx", word(table(`<w:tblpPr w:tblpX="9" w:tblpY="20000"/>`), ""), word(table(`<w:tblpPr w:tblpX="9" w:tblpY="2000"/>`), ""), off},
+		"a white label of an item":               {"a.docx", listed(`<w:rPr><w:color w:val="FFFFFF"/></w:rPr>`, "SECRET", "x"), listed(`<w:rPr><w:color w:val="000080"/></w:rPr>`, "SECRET", "x"), same},
+		"an item off the page":                   {"a.docx", listed(`<w:pPr><w:ind w:left="-20000"/></w:pPr>`, "", "SECRET"), listed(`<w:pPr><w:ind w:left="720"/></w:pPr>`, "", "SECRET"), off},
+		"an element that no program knows":       {"a.docx", word(`<w:p>`+other+run("")[5:len(run(""))-6]+`</zzz:x></w:p>`, ""), word(`<w:p><w:smartTag>`+run("")[5:len(run(""))-6]+`</w:smartTag></w:p>`, ""), none},
 		"a box off the page":                     {"a.docx", word(drawing("-20000000", ""), ""), word(drawing("2000000", ""), ""), off},
 		"a box that is not shown":                {"a.docx", word(drawing("0", `hidden="1"`), ""), word(drawing("0", `hidden="0"`), ""), none},
 
@@ -165,6 +192,7 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 		"a piece of a cell in white":    {"a.xlsx", book(cells(`<c r="A1" t="s"><v>3</v></c>`)), book(cells(`<c r="A1" s="6" t="s"><v>3</v></c>`)), same},
 
 		"a slide that is passed over":    {"a.pptx", slidesOf(t, strings.Replace(slide(shape("", "", "SECRET")), "<p:sld", `<p:sld show="0"`, 1), nil), slidesOf(t, strings.Replace(slide(shape("", "", "SECRET")), "<p:sld", `<p:sld show="1"`, 1), nil), none},
+		"a shape that no program knows":  {"a.pptx", slides(other + shape("", "", "SECRET") + `</zzz:x>`), slides(shape("", "", "SECRET")), none},
 		"a shape beside the slide":       {"a.pptx", slides(shape(place("9200000", "0"), "", "SECRET")), slides(shape(place("9000000", "0"), "", "SECRET")), off},
 		"one above it":                   {"a.pptx", slides(shape(place("0", "-900"), "", "SECRET")), slides(shape(place("0", "-800"), "", "SECRET")), off},
 		"a shape that is not shown":      {"a.pptx", slides(strings.Replace(shape("", "", "SECRET"), `name="x"`, `name="x" hidden="1"`, 1)), slides(shape("", "", "SECRET")), none},

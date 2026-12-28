@@ -263,6 +263,16 @@ type officeXML struct {
 
 	pass   string // the open element of which nothing more is looked at, by its name without a prefix
 	passed bool   // whether that left out an element
+
+	names   []officeName // the prefixes that the open elements declare, the innermost last
+	strange func()       // looks at an element begun last that no program knows, or nil
+}
+
+// officeName is a prefix that stands for a namespace in an element, and in all that it holds.
+type officeName struct {
+	prefix string
+	known  bool // whether Office knows the namespace
+	depth  int  // of the element
 }
 
 // ReadByte is how the decoder takes a part. Each byte is unpacked in this moment.
@@ -325,22 +335,33 @@ func (x *officeXML) next() xml.Token {
 		return nil
 	}
 	x.token = 0
-	t, err := x.xml.Token()
-	switch t.(type) {
+	token, err := x.xml.Token()
+	names := 0
+	switch t := token.(type) {
 	case xml.StartElement:
 		x.depth++
+		for _, a := range t.Attr {
+			if a.Name.Space == "xmlns" {
+				_, known := officeSpace(a.Value)
+				x.names = append(x.names, officeName{a.Name.Local, known, x.depth})
+				names++
+			}
+		}
 	case xml.EndElement:
 		x.depth--
+		for len(x.names) > 0 && x.names[len(x.names)-1].depth > x.depth {
+			x.names = x.names[:len(x.names)-1]
+		}
 	}
 	switch {
 	case err != nil:
 		x.err = err
 	case x.depth > maxOfficeDepth:
 		x.err = unreadBroken
-	case !x.r.spend(40 + 6*x.token): // the decoder and who asks it take ten times as many nanoseconds
+	case !x.r.spend(40 + 6*x.token + names*workKept): // the decoder and who asks it take ten times as many nanoseconds
 		x.err = unreadLong
 	default:
-		return t
+		return token
 	}
 	return nil
 }
@@ -351,21 +372,9 @@ type officeTag struct {
 	attrs []xml.Attr
 }
 
-// officeSpaces are the usual prefixes of the namespaces, each once as programs write it and
-// once as the strict form of the format has it. An element of any other has none.
-var officeSpaces = map[string]string{
-	"http://schemas.openxmlformats.org/wordprocessingml/2006/main": "w:",
-	"http://purl.oclc.org/ooxml/wordprocessingml/main":             "w:",
-	"http://schemas.openxmlformats.org/spreadsheetml/2006/main":    "s:",
-	"http://purl.oclc.org/ooxml/spreadsheetml/main":                "s:",
-	"http://schemas.openxmlformats.org/drawingml/2006/main":        "a:",
-	"http://purl.oclc.org/ooxml/drawingml/main":                    "a:",
-	"http://schemas.openxmlformats.org/officeDocument/2006/math":   "m:",
-	"http://purl.oclc.org/ooxml/officeDocument/math":               "m:",
-}
-
 // each calls do for each element that stands in the one begun last, and passes over what do
-// leaves of it.
+// leaves of it. As Office does, it leaves out the elements that no program knows, and of what
+// stands there in several versions it has one (ECMA-376, part 3).
 func (x *officeXML) each(do func(e *officeTag)) {
 	level := x.depth
 	for {
@@ -373,11 +382,16 @@ func (x *officeXML) each(do func(e *officeTag)) {
 		case nil:
 			return
 		case xml.StartElement:
-			name := t.Name.Local
-			if space := t.Name.Space; len(space) < 100 { // the longest of them has 65 letters
-				name = officeSpaces[space] + name
+			prefix, known := officeSpace(t.Name.Space)
+			switch e := (&officeTag{prefix + t.Name.Local, t.Attr}); {
+			case !known && x.strange != nil:
+				x.strange()
+			case !known:
+			case e.name == "mc:AlternateContent":
+				x.choose(do)
+			default:
+				do(e)
 			}
-			do(&officeTag{name, t.Attr})
 			for x.depth > level && x.next() != nil {
 			}
 		case xml.EndElement:
@@ -388,7 +402,34 @@ func (x *officeXML) each(do func(e *officeTag)) {
 	}
 }
 
-// text is all text in the element begun last.
+// choose calls do for what stands in the first version that needs nothing Office doesn't know.
+// Behind those that need something stands one for all other programs.
+func (x *officeXML) choose(do func(e *officeTag)) {
+	chosen := false
+	x.each(func(e *officeTag) {
+		if !chosen && (e.name == "mc:Fallback" || e.name == "mc:Choice" && x.knows(e.attr("Requires"))) {
+			chosen = true
+			x.each(do)
+		}
+	})
+}
+
+// knows is whether Office knows every namespace of a list, which names them by their prefixes.
+func (x *officeXML) knows(prefixes string) (all bool) {
+	for prefix := range strings.FieldsSeq(prefixes) {
+		at := len(x.names) - 1
+		for at >= 0 && x.names[at].prefix != prefix {
+			at--
+		}
+		if !x.r.spend(len(x.names)) || at < 0 || !x.names[at].known {
+			return false
+		}
+		all = true
+	}
+	return all
+}
+
+// text is the text in the element begun last, but for that in an element that stands in it.
 func (x *officeXML) text() string {
 	var b strings.Builder
 	for level := x.depth; x.depth >= level; {
@@ -396,7 +437,9 @@ func (x *officeXML) text() string {
 		case nil:
 			return b.String()
 		case xml.CharData:
-			b.Write(t)
+			if x.depth == level {
+				b.Write(t)
+			}
 		}
 	}
 	return b.String()
@@ -470,15 +513,23 @@ func (o *officeFile) inked(e *officeTag, digits, theme string) *color {
 	return &pattern // an automatic one is what can be read on what is behind it
 }
 
-// officeLook is how a text looks, as far as that can hide it, and what it is. What is nil
-// nobody has said.
+// officeLook is how a text looks, as far as that can hide it, and what it is. What is nil, or
+// empty, nobody has said.
 type officeLook struct {
 	way    SignKind // how it is hidden by what stands around it, or nothing
 	hidden *bool
 	ink    *color
+	fill   *color // what Word fills its letters with, whatever their ink is
 	behind *color
 	size   *float64 // in points
-	listed *bool    // whether it is an item of a list
+
+	// A letter says a second size, for the writings that Word calls complex, as Arabic is, and
+	// which of its texts are of one.
+	complex     *bool
+	complexSize *float64
+
+	list  string // the number of the list that it is an item of, or 0 for none
+	level *int   // on which of its levels, counted from 0
 
 	// These are said of one thing alone, and of nothing in it.
 	link *link
@@ -487,39 +538,38 @@ type officeLook struct {
 
 // with is the look l where next says nothing else.
 func (l officeLook) with(next officeLook) officeLook {
-	if next.hidden != nil {
-		l.hidden = next.hidden
+	return officeLook{
+		way:         cmp.Or(next.way, l.way),
+		hidden:      cmp.Or(next.hidden, l.hidden),
+		ink:         cmp.Or(next.ink, l.ink),
+		fill:        cmp.Or(next.fill, l.fill),
+		behind:      cmp.Or(next.behind, l.behind),
+		size:        cmp.Or(next.size, l.size),
+		complex:     cmp.Or(next.complex, l.complex),
+		complexSize: cmp.Or(next.complexSize, l.complexSize),
+		list:        cmp.Or(next.list, l.list),
+		level:       cmp.Or(next.level, l.level),
+		link:        l.link,
+		alt:         l.alt,
 	}
-	if next.ink != nil {
-		l.ink = next.ink
-	}
-	if next.behind != nil {
-		l.behind = next.behind
-	}
-	if next.size != nil {
-		l.size = next.size
-	}
-	if next.listed != nil {
-		l.listed = next.listed
-	}
-	if next.way != "" {
-		l.way = next.way
-	}
-	return l
 }
 
 // hides is how a text with this look is hidden, or nothing.
 func (l *officeLook) hides() SignKind {
+	ink, size := cmp.Or(l.fill, l.ink), l.size
+	if l.complex != nil && *l.complex {
+		size = l.complexSize
+	}
 	switch {
 	case l.way != "":
 		return l.way
 	case l.hidden != nil && *l.hidden:
 		return SignNotShown
-	case l.ink != nil && l.ink.a <= faint:
+	case ink != nil && ink.a <= faint:
 		return SignTransparent
-	case l.size != nil && *l.size <= tinyPoints:
+	case size != nil && *size <= tinyPoints:
 		return SignTiny
-	case l.ink != nil && l.behind != nil && contrast(l.ink.over(*l.behind), *l.behind) < noContrast:
+	case ink != nil && l.behind != nil && contrast(ink.over(*l.behind), *l.behind) < noContrast:
 		return SignSameColor
 	}
 	return ""

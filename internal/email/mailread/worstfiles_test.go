@@ -182,6 +182,23 @@ func worstFiles(t testing.TB, length int) map[string]func() []byte {
 		"styles of a letter": func() []byte {
 			return word(strings.Repeat(`<w:p><w:pPr><w:pStyle w:val="S9"/></w:pPr></w:p>`, 200_000), many(100_000, `<w:style w:styleId="S#"><w:basedOn w:val="S#"/><w:rPr><w:b/></w:rPr></w:style>`))
 		},
+		"prefixes that are declared": func() []byte {
+			return word(strings.Repeat("<w:p "+many(60_000, `xmlns:a#="" `)+">", min(room/200_000, 20)), "")
+		},
+		"versions that need a lot": func() []byte {
+			return word("<a "+many(20_000, `xmlns:a#="" `)+` xmlns:w="`+officeOpen+`wordprocessingml/2006/main">`+
+				strings.Repeat(`<mc:AlternateContent><mc:Choice Requires="w w w w w w w w w w w w w"/></mc:AlternateContent>`, 200_000)+"</a>", "")
+		},
+		"lists of a letter": func() []byte {
+			return withFile("a.docx", []byte(wordOf(t, "", map[string]string{"word/numbering.xml": `<w:numbering` + officeNames + `>` +
+				many(min(room/9, 200_000), `<w:abstractNum w:abstractNumId="#"><w:lvl/></w:abstractNum>`) + many(min(room/9, 300_000), `<w:num w:numId="#"/>`) + `</w:numbering>`})))
+		},
+		"items with a long label": func() []byte {
+			const item = `<w:p><w:pPr><w:numPr><w:ilvl w:val="8"/><w:numId w:val="1"/></w:numPr></w:pPr></w:p>`
+			return withFile("a.docx", []byte(wordOf(t, strings.Repeat(item, 300_000), map[string]string{"word/numbering.xml": `<w:numbering` + officeNames + `>` +
+				`<w:abstractNum w:abstractNumId="1">` + many(9, `<w:lvl w:ilvl="#"><w:start w:val="780"/><w:numFmt w:val="lowerLetter"/><w:lvlText w:val="`+strings.Repeat("%9%8", 60)+`"/><w:rPr><w:vanish/></w:rPr></w:lvl>`) +
+				`</w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num></w:numbering>`})))
+		},
 		"footnotes of a letter": func() []byte { return word("<w:p>"+many(200_000, `<w:footnoteReference w:id="#"/>`)+"</w:p>", "") },
 		"fields of a letter": func() []byte {
 			return word("<w:p>"+strings.Repeat(`<w:fldChar w:fldCharType="begin"/><w:instrText>x</w:instrText>`, 200_000)+"</w:p>", "")
