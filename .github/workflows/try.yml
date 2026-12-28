@@ -14,10 +14,9 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'part ./internal/engine 0 4'
-          - 'part ./internal/engine 1 4'
           - 'part ./internal/engine 2 4'
-          - 'part ./internal/engine 3 4'
+          - 'race ./internal/engine TestNoBeatAnswers 25'
+          - 'race ./internal/engine TestNoBeatAnswers|TestALogWrittenOn|TestANodesSnapshot|TestASnapshot|TestAnOwnSnapshot|TestOnlyTheLog 6'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,7 +25,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 8a5dbabff5d8ae30be280845e2c5854d4f091c3c
+          ref: a2bdb1753577f5faa01bd7a58a88cbb87dd9dd13
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:

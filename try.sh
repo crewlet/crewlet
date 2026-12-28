@@ -137,7 +137,7 @@ part) # PKG I N: the Ith of N parts of a package's tests, under race, with the g
 	/tmp/part.test -test.count=1 -test.timeout 65m -test.v -test.run "^($R)\$" > /tmp/m.log 2>&1; rc=$?
 	echo "rc $rc pass $(grep -acE '^--- PASS' /tmp/m.log) fail $(grep -acE '^--- FAIL' /tmp/m.log) skip $(grep -acE '^--- SKIP' /tmp/m.log) races $(grep -ac 'DATA RACE' /tmp/m.log)"
 	grep -aE '^ *--- (FAIL|SKIP)|^(FAIL|panic)' /tmp/m.log | cut -c1-300 | head -40
-	[ $rc = 0 ] || grep -aB12 -E '^ *--- FAIL' /tmp/m.log | grep -aE '_test.go:[0-9]+:|--- FAIL' | cut -c1-900 | head -40
+	[ $rc = 0 ] || grep -aE '^ +[a-z0-9_]+_test.go:[0-9]+:' /tmp/m.log | cut -c1-900 | head -60
 	exit $rc ;;
 lint) # PKGS…: the linter of the newest release, as ci.yml runs it
 	GOBIN=/tmp/lintbin go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest > /tmp/m.log 2>&1 || { tail -5 /tmp/m.log; exit 4; }
