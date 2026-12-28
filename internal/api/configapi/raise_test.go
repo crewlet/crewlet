@@ -21,7 +21,8 @@ import (
 const raiseDoc = `{
   "name": "Acme",
   "providers": {"sandbox": {"fake": true}, "llm": {"zulu": {"model": "claude-sonnet-5"}}},
-  "integrations": {"google_analytics": {"enabled": true}},
+  "integrations": {"google_analytics": {"enabled": true}, "google_cloud": {"enabled": true, "provisioning": {
+    "identity_project": "acme-crewlet-id", "federation_key": "${CREWLET_GOOGLE_CLOUD_KEY}"}}},
   "roles": [
     {"name": "SRE", "handle": "sre", "llm": "zulu",
      "integrations": {"google_analytics": {"enabled": true, "level": "operate", "properties": ["111"]}}},
