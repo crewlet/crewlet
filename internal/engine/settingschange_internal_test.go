@@ -445,7 +445,9 @@ func TestAChangeIsJudgedAsARestartIs(t *testing.T) {
 		"another's copy lacks messages": {queue: comparedQueue{lacking: lack}, why: `on "node-c" lack`, lacking: []string{"node-c"}},
 		"another is to be restarted first": {queue: comparedQueue{unlisted: []string{"node-b"}},
 			why: "no longer writes its list of streams and has to be restarted first"},
-		"the copies can't be compared": {queue: comparedQueue{fail: errStoreDown}, why: errStoreDown.Error()},
+		"the copies can't be compared":               {queue: comparedQueue{fail: errStoreDown}, why: errStoreDown.Error()},
+		"its own stopped copy is the last whole one": {queue: comparedQueue{stopped: unwrittenOnA, last: lastKnown}, why: "and it is the last whole one"},
+		"its own stopped copy may be that":           {queue: comparedQueue{stopped: unwrittenOnA, last: lastUntold}, why: "and it may be the last whole one"},
 		"another goes, and a copy lacks messages": {queue: comparedQueue{lacking: lack}, says: away(coord.AwayDraining),
 			why: "node-b is restarting", lacking: []string{"node-c"}},
 		"another crashed a moment ago": {queue: comparedQueue{uncompared: map[string][]string{"A": {"node-b"}},
@@ -539,6 +541,36 @@ func TestAChangeIsJudgedAsARestartIs(t *testing.T) {
 		_, err := e.changeSettings(ctx, c, "node-a")
 		if _, fails := errors.AsType[*WouldNotStart](err); !fails {
 			t.Errorf("a forced change that the node wouldn't start with is refused with %v, want for that", err)
+		}
+	})
+}
+
+// ONE THAT WAITS TO RESTART FOR COPIES OF ITS OWN THAT MAY BE THE LAST WHOLE ONES TAKES NO CHANGE ALONG: it stays, and
+// changed settings that nobody tries are worse than none. Forced, it takes the change and goes, and warns of the copies.
+//
+// Mutation: take the change of a node that waits to restart without a look at its copies, or go by force without a word.
+func TestANodeThatStaysForItsLastCopiesChangesNothing(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newToldFleet()
+		e, _ := f.working(t, "node-a")
+		s := goesBy(t, e, "node: {max_concurrent: 2}\n")
+		queue := besideOthers(t, f, e, nil)
+		queue.stopped = nil
+		mustTake(t, e, restart)
+		queue.stopped, queue.last = unwrittenOnA, lastKnown
+		before, c := holdsNow(t, s), changes(`{"node": {"max_concurrent": 3}}`)
+		for _, check := range []bool{true, false} {
+			c.Check = check
+			out, err := e.changeSettings(t.Context(), c, "node-a")
+			if last, is := errors.AsType[*LastCopies](err); !is || !last.Known() || out.entry != nil || holdsNow(t, s) != before {
+				t.Errorf("while it waits for its copies a change (a check: %t) does %+v (%v), and its file holds %q", check, out, err, holdsNow(t, s))
+			}
+		}
+		c.Force = true
+		out, err := e.changeSettings(t.Context(), c, "node-a")
+		if err != nil || out.entry == nil || out.entry.LastCopies != (coord.LastCopies{Streams: 1, Known: true}) || holdsNow(t, s) == before {
+			t.Errorf("forced, the change does %+v (%v), want it made, and what it can cost said", out, err)
 		}
 	})
 }

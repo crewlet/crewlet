@@ -216,6 +216,7 @@ func TestWaitingFollowsANodeUntilItIsDone(t *testing.T) {
 	restart, drain, stop := coord.AwayRestart, coord.AwayDrain, coord.AwayStop
 	apart := fleetStands{failed: http.HandlerFunc(isCutOff)}
 	by := func(a *engine.AwayNode) { a.By = "ada" }
+	warns := func(a *engine.AwayNode) { a.Warning = "its start can lose messages" }
 	standIn := func(node string, down engineparent.Waiting, says *engine.DownNode) fleetStands {
 		t.Helper()
 		boot, err := api.NewStandIn(bootstrapFor(t, 1), node, down, says)
@@ -276,6 +277,9 @@ func TestWaitingFollowsANodeUntilItIsDone(t *testing.T) {
 			"BASE has no word of node-b now. It is asked again until it does.", "  " + cutOff, "node-b is stopped."}},
 		"a stop that its machine finished": {op: engine.NodeStop, stands: []fleetStands{
 			is(stop, coord.AwayStopped, by, overdue)}, says: []string{"node-b is stopped."}},
+		"a stop that leaves what may be the last whole copies": {op: engine.NodeStop, stands: []fleetStands{
+			is(stop, coord.AwayDraining), is(stop, coord.AwayDraining, warns), is(stop, coord.AwayStopped, by, warns)},
+			says: []string{"node-b is stopping.", "Warning: its start can lose messages.", "node-b is stopped."}},
 		"a stopped one that was started": {op: engine.NodeStop, stands: []fleetStands{back}, fails: "takes work again"},
 		"a stop, asked of another that is stopped": {op: engine.NodeStop, stands: []fleetStands{stopped("node-c")},
 			fails: "says that it is stopped"},
