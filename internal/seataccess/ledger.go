@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/integration"
 )
 
@@ -155,8 +156,31 @@ type Record struct {
 	// nothing is sealed.
 	Credential *Credential `json:"credential,omitempty"`
 
+	// Leftovers is what stayed at the vendor as the seat was turned off, each
+	// under a title of its own, and nothing once the seat is on again.
+	Leftovers []Leftover `json:"leftovers,omitempty"`
+
 	// Lanes are the kind's lanes the seat has a record on.
 	Lanes map[Lane]LaneRecord `json:"lanes,omitempty"`
+}
+
+// Leftover is something the engine had at the vendor for a seat, such as a
+// webhook, and could not take away as it turned the seat off.
+//
+// NO LATER PASS CAN LOOK FOR IT, since nothing is left to sign in with, so none
+// can tell that somebody took it away either. The seat's record keeps it, also
+// once the seat has left the document, and every pass tells of it until its
+// time is over ([leftoverFor]).
+type Leftover struct {
+	// Title, Said, Remedy and ActionURL are the finding's ([integration.Finding]).
+	// A record has one of a title.
+	Title     string `json:"title"`
+	Said      string `json:"said" untrusted:"fence"`
+	Remedy    string `json:"remedy" untrusted:"fence"`
+	ActionURL string `json:"action_url,omitempty" untrusted:"name"`
+
+	// Until is when it is told of no more.
+	Until fleettime.Deadline `json:"until"`
 }
 
 // Held reports a record whose account exists and has not been closed.

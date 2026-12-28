@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/seataccess"
 )
@@ -179,15 +180,19 @@ func TestWhatIsInUseIsNotEnded(t *testing.T) {
 	}
 }
 
-// A DISCONNECT WAITS FOR NOBODY, since no pass comes back to it: what the vendor did not
-// end is said, and nothing of it is kept.
+// A DISCONNECT WAITS FOR NO CREDENTIAL'S END, since no pass comes back to it: what the vendor
+// did not end is told, and nothing of it is kept here.
 func TestADisconnectSaysWhatItCouldNotEnd(t *testing.T) {
 	t.Parallel()
 	s := newEnding(t)
-	s.no = answers(http.StatusForbidden, `{}`)
+	s.no = answers(http.StatusForbidden, `an owner has to`)
 	in := s.input(s.company(ada))
 	in.Disconnect = true
-	s.run(in)
+	want := integration.Finding{Kind: integration.FindingRegistrationOrphaned, Subject: "ada", Title: "Credential left behind",
+		Detail: "Acme Desk did not end what it signed in with. It said: an owner has to", Remedy: "Delete it at Acme Desk"}
+	if found := s.run(in); len(found) != 1 || !same(found[0], want) {
+		t.Errorf("it tells %+v, want %+v", found, want)
+	}
 	s.asks("pat-1")
 	rec, _ := s.ledger.Record("desk", "ada")
 	last := rec.Lanes["desk"].Sync

@@ -214,6 +214,8 @@ func (s *session) end(ctx context.Context, in seataccess.ApplyInput) (seataccess
 	case in.Disconnect:
 		done.Revoked = []string{module.RetiredField}
 		done.Did = quoting(s.Module.Title+" did not end what it signed in with, so delete that there", said)
+		done.Leftover = &seataccess.Leftover{Title: credentialLeft,
+			Said: quoting(s.Module.Title+" did not end what it signed in with", said), Remedy: "Delete it at " + s.Module.Title}
 		return done, nil
 	case no == nil || no.Outcome == module.Down || no.Outcome == module.Busy:
 		return seataccess.StepResult{}, fmt.Errorf("ending what it signed in with at %s: %w", s.Module.Title, why)

@@ -36,4 +36,11 @@
 // sync may seal an agent's values, and an agent somebody turns on has its webhook at once,
 // where a round of its own would come with the next pass. A look that changes nothing asks
 // about them all too, or what a pass told of one would be gone after it.
+//
+// AN AGENT'S GOES WHILE SOMETHING CAN STILL SIGN IN FOR IT, where a person made the account:
+// it is the first step of turning the agent off, and at a disconnect every agent is off. Past
+// that step nobody can ask again, so what the vendor would not let go is kept in the agent's
+// record and told from there ([seataccess.Leftover]), and holds nothing up: an agent somebody
+// turned off has to be off. An account that the module's program makes is the program's to end,
+// with all that is in it.
 package connection
