@@ -4,21 +4,27 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/codehost"
 	"github.com/crewlet/crewlet/internal/events/types"
-	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
-const settledPull = "https://github.com/acme/web/pull/12"
+const (
+	settledPull = "https://code.example.com/acme/web/pull/12"
 
-// changeNode is a running node on GitHub at github.com with two tasks held by
+	// theHost is the connection of the company's code host that [stubPulls] stands in for.
+	theHost = "code"
+)
+
+// changeNode is a running node of a company with a code host and two tasks held by
 // ceo, each waiting on settledPull.
 func changeNode(t *testing.T) (*Engine, []string) {
 	t.Helper()
@@ -89,21 +95,16 @@ func TestAMergeTheWebhookDeliversSettlesTheTasksWaitingOnIt(t *testing.T) {
 		t.Fatalf("tasks waiting on an open pull request read unblocked: %v", blocked)
 	}
 	merged := time.Date(2026, 3, 6, 9, 0, 0, 0, time.UTC)
-	body, err := json.Marshal(map[string]any{"action": "closed", "pull_request": map[string]any{
-		"number": 12, "html_url": "https://github.com/Acme/Web/pull/12", "merged": true,
-		"merged_at": merged, "closed_at": merged}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	delivery := types.RawWebhook{BodyRaw: body, Headers: map[string]string{"x-github-event": "pull_request"}}
+	delivery := saysSettled(t, codehost.Settled{Address: "https://code.example.com/Acme/Web/pull/12",
+		State: codehost.Merged, At: merged})
 	for range 2 {
-		e.observeInbound(context.Background(), github.Backend, delivery)
+		e.observeInbound(context.Background(), theHost, delivery)
 	}
 	states, blocked := settledOn(t, e, ids)
 	for i := range ids {
 		if blocked[i] || states[i].State != worklet.ChangeMerged || states[i].Source != worklet.SettledByWebhook ||
-			states[i].Host != github.Backend || !states[i].At.Equal(merged) {
-			t.Errorf("%s after the merge: blocked %v, recorded %+v; want unblocked, merged by the webhook at GitHub",
+			states[i].Host != theHost || !states[i].At.Equal(merged) {
+			t.Errorf("%s after the merge: blocked %v, recorded %+v; want unblocked, merged by the webhook at the host",
 				ids[i], blocked[i], states[i])
 		}
 	}
@@ -132,8 +133,8 @@ func TestThePollSettlesWhatNoDeliveryDid(t *testing.T) {
 	states, blocked := settledOn(t, e, ids)
 	for i := range ids {
 		if blocked[i] || states[i].State != worklet.ChangeClosed || states[i].Source != worklet.SettledByPoll ||
-			states[i].Host != github.Backend {
-			t.Errorf("%s after the poll: blocked %v, recorded %+v; want unblocked, closed by the poll at GitHub",
+			states[i].Host != theHost {
+			t.Errorf("%s after the poll: blocked %v, recorded %+v; want unblocked, closed by the poll at the host",
 				ids[i], blocked[i], states[i])
 		}
 	}
@@ -159,44 +160,77 @@ type pullRead struct {
 	err error
 }
 
-// stubHost is a GitHub of the company's, at connection, whose pull requests answer as
-// reads has them by their page, any other as not found.
+// stubHost is a code host of the company's at web, at connection, whose code is under
+// acme and whose pull requests answer as reads has them by their page, any other as not
+// found. Nothing else of it is asked for here.
 type stubHost struct {
-	*github.CodeHost
-	connection string
-	reads      map[string]pullRead
+	codehost.Service
+	web, connection string
+	reads           map[string]pullRead
 }
 
 // stubAt is a stubHost at web.
 func stubAt(web, connection string, reads map[string]pullRead) *stubHost {
-	return &stubHost{CodeHost: github.NewCodeHost(&github.SeatLookup{Opts: github.SeatAppOptions{WebBase: web}},
-		[]string{"acme"}), connection: connection, reads: reads}
+	return &stubHost{web: web, connection: connection, reads: reads}
 }
 
 func (s *stubHost) Host() codehost.Host {
-	host := s.CodeHost.Host()
-	host.Connection = s.connection
-	return host
+	return codehost.Host{Connection: s.connection, Title: "Code", Noun: "pull request", Tells: true}
+}
+
+func (*stubHost) Owners() []string { return []string{"acme"} }
+
+func (*stubHost) Agent(string) (string, bool) { return "", false }
+
+func (s *stubHost) Repository(string) (codehost.Repository, bool) {
+	return codehost.Repository{}, false
 }
 
 func (s *stubHost) Change(address string) (codehost.Change, bool) {
-	change, ok := s.CodeHost.Change(address)
-	change.Host = s.Host()
-	return change, ok
+	path, here := strings.CutPrefix(address, s.web+"/")
+	parts := strings.Split(path, "/")
+	if !here || len(parts) < 4 || parts[2] != "pull" {
+		return codehost.Change{}, false
+	}
+	number, err := strconv.Atoi(parts[3])
+	return s.ChangeOf(codehost.Repository{Host: s.Host(), Path: parts[0] + "/" + parts[1]}, number), err == nil
+}
+
+func (s *stubHost) ChangeOf(r codehost.Repository, number int) codehost.Change {
+	return codehost.Change{Repository: r, Number: number, Name: fmt.Sprintf("%s#%d", r.Path, number),
+		Address: fmt.Sprintf("%s/%s/pull/%d", s.web, r.Path, number)}
+}
+
+func (*stubHost) Settled(w types.RawWebhook) (codehost.Settled, bool) {
+	var said codehost.Settled
+	return said, json.Unmarshal(w.BodyRaw, &said) == nil
+}
+
+// saysSettled is a delivery of a [stubHost]'s that says so.
+func saysSettled(t *testing.T, said codehost.Settled) types.RawWebhook {
+	t.Helper()
+	body, err := json.Marshal(said)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return types.RawWebhook{BodyRaw: body}
 }
 
 func (s *stubHost) Read(_ context.Context, _ string, change codehost.Change, _ codehost.Want) (codehost.Facts, error) {
 	read, ok := s.reads[change.Ref()]
 	if !ok {
-		return codehost.Facts{}, &github.APIError{Status: 404}
+		return codehost.Facts{}, errNotShown
 	}
 	return read.f, read.err
 }
 
+// errNotShown is a host that does not show what is asked.
+var errNotShown = errors.New("code: 404: not found")
+
 // stubPulls stands each pull request's read in for the host's, with no merge
 // asked.
 func stubPulls(e *Engine, reads map[string]pullRead) {
-	e.codeHosts.Wire(stubAt("https://github.com", github.Backend, reads))
+	e.codeHosts.Wire(stubAt("https://code.example.com", theHost, reads))
 	e.changePoll.mu.Lock()
 	defer e.changePoll.mu.Unlock()
 	if e.changePoll.asked == nil {
@@ -214,12 +248,12 @@ func closedPull(at time.Time) pullRead {
 func TestAPullRequestOutsideTheCompanysOwnersIsNeitherAcceptedNorRead(t *testing.T) {
 	t.Parallel()
 	e, ids := changeNode(t)
-	const foreign = "https://github.com/other/lib/pull/3"
-	if ref, refused := e.CodeHosts().ChangeRef("https://github.com/Acme/Web/pull/12/files"); ref != settledPull || refused != "" {
+	const foreign = "https://code.example.com/other/lib/pull/3"
+	if ref, refused := e.CodeHosts().ChangeRef("https://code.example.com/Acme/Web/pull/12/files"); ref != settledPull || refused != "" {
 		t.Errorf("the company's own pull request reads as (%q, %q), want %s", ref, refused, settledPull)
 	}
 	if ref, refused := e.CodeHosts().ChangeRef(foreign); ref != "" ||
-		!strings.Contains(refused, `a pull request under other, which the company's GitHub does not cover`) {
+		!strings.Contains(refused, `a pull request under other, which the company's Code does not cover`) {
 		t.Errorf("another owner's pull request reads as (%q, %q), want it refused", ref, refused)
 	}
 	waitAlsoOn(t, e, ids[0], foreign)
@@ -228,10 +262,7 @@ func TestAPullRequestOutsideTheCompanysOwnersIsNeitherAcceptedNorRead(t *testing
 	if _, err := e.pollChanges(t.Context(), time.Now(), time.Time{}); err != nil {
 		t.Fatalf("poll: %v", err)
 	}
-	body, _ := json.Marshal(map[string]any{"action": "closed", "pull_request": map[string]any{
-		"html_url": foreign, "merged": false, "closed_at": closed}})
-	e.observeInbound(t.Context(), github.Backend, types.RawWebhook{BodyRaw: body,
-		Headers: map[string]string{"x-github-event": "pull_request"}})
+	e.observeInbound(t.Context(), theHost, saysSettled(t, codehost.Settled{Address: foreign, State: codehost.Closed, At: closed}))
 	got, err := e.native.Load().trackerReader.Task(t.Context(), ids[0], worklet.DetailWants{},
 		statelog.Freshness{Level: statelog.DefaultReadLevel(statelog.SurfaceSeat)})
 	if err != nil {
@@ -247,7 +278,7 @@ func TestAPullRequestOutsideTheCompanysOwnersIsNeitherAcceptedNorRead(t *testing
 func TestARateLimitedPassResumesWhereItStopped(t *testing.T) {
 	t.Parallel()
 	e, ids := changeNode(t)
-	const thirteen, fourteen = "https://github.com/acme/web/pull/13", "https://github.com/acme/web/pull/14"
+	const thirteen, fourteen = "https://code.example.com/acme/web/pull/13", "https://code.example.com/acme/web/pull/14"
 	waitAlsoOn(t, e, ids[0], thirteen)
 	waitAlsoOn(t, e, ids[1], fourteen)
 	e.changePoll.batch = 2
@@ -287,7 +318,7 @@ func TestAHostThatAsksToWaitHoldsUpNoOther(t *testing.T) {
 		first: {err: codehost.ErrWait}, second: done}))
 	e.codeHosts.Wire(stubAt("https://forge.example.net", "idle", map[string]pullRead{elsewhere: done}))
 	n, err := e.pollChanges(t.Context(), time.Now(), time.Time{})
-	if err != nil || n != 1 || e.changePoll.after != "" {
+	if err != nil || n != 1 || e.changePoll.after != settledPull {
 		t.Errorf("the pass settled %d (%v) and resumes after %q, want the other host's one and the first change again",
 			n, err, e.changePoll.after)
 	}
@@ -299,7 +330,7 @@ func TestAnUnreadablePullRequestBacksOff(t *testing.T) {
 	t.Parallel()
 	e, _ := changeNode(t)
 	closed := time.Now().UTC().Add(-time.Hour)
-	stubPulls(e, map[string]pullRead{settledPull: {err: &github.APIError{Status: 404}}})
+	stubPulls(e, map[string]pullRead{settledPull: {err: errNotShown}})
 	now := time.Now()
 	if _, err := e.pollChanges(t.Context(), now, time.Time{}); err != nil {
 		t.Fatalf("poll: %v", err)

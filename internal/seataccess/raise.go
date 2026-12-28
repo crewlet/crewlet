@@ -38,8 +38,7 @@ type Raise struct {
 type Offers func(kind integration.Kind) map[Lane]Options
 
 // RaisesBetween is every agent seat's lane that moving the company document
-// from prior (nil for a first one) to next raises ([AsksStepUp]); managed is
-// whether the operator writes it ([config.Company.SeatCredentialMode]).
+// from prior (nil for a first one) to next raises ([AsksStepUp]).
 //
 // A KIND THE ENGINE STARTS GRANTING IS A TURN-ON FOR EVERY SEAT ON IT: with
 // credentials handed in from outside a seat's setting granted nothing, so judged
@@ -49,7 +48,7 @@ type Offers func(kind integration.Kind) map[Lane]Options
 // even to a level that administers or where the offer could not be read: a
 // unit's lead lowers an agent, and may ask nobody. So the offer is read only
 // for an integration whose access the write raises.
-func RaisesBetween(prior, next *config.Company, managed bool, offers Offers) []Raise {
+func RaisesBetween(prior, next *config.Company, offers Offers) []Raise {
 	held := map[string]*config.Role{}
 	for _, seat := range SeatsOf(prior) {
 		held[seat.Handle] = seat.Role
@@ -61,8 +60,8 @@ func RaisesBetween(prior, next *config.Company, managed bool, offers Offers) []R
 	}
 	for _, kind := range kinds {
 		startsGranting := prior != nil &&
-			prior.SeatCredentialMode(string(kind), managed) != config.SeatCredentialEngine &&
-			next.SeatCredentialMode(string(kind), managed) == config.SeatCredentialEngine
+			prior.SeatCredentialMode(string(kind)) != config.SeatCredentialEngine &&
+			next.SeatCredentialMode(string(kind)) == config.SeatCredentialEngine
 		var offer map[Lane]Options
 		for _, seat := range SeatsOf(next) {
 			for _, lane := range LanesOf(kind) {
@@ -91,7 +90,7 @@ func RaisesBetween(prior, next *config.Company, managed bool, offers Offers) []R
 
 // UnreadOffers is every lane of kind as an offer nobody could read: no levels,
 // so none is vouched for, and the static facts its vendor's catalog holds
-// where c has one (GitHub's permissions, whether a lane is
+// where c has one (the permissions it gives, whether a lane is
 // scoped and requires a scope). What [RaisesBetween]
 // judges by when no vendor is asked, failing closed.
 // external is a company whose credentials for kind are handed in from outside

@@ -7,17 +7,20 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
 )
 
-// boxLinesDoc is a company that provisions GitHub, whose QA agent is on and
-// still writes the GITHUB_TOKEN line Crewlet now sets itself, beside a
-// provider-wide step setting it for every box, and whose SRE agent is off at
-// GitHub and keeps a line of its own.
-const boxLinesDoc = `
-name: Acme
+// boxedDesk is a desk that gives an agent's box what box says.
+func boxedDesk(box string) string {
+	return strings.Replace(moduletest.Desk, "\nauth:\n", "\n  box: {"+box+"}\nauth:\n", 1)
+}
+
+// boxLinesDoc is a company with a desk that sets DESK_TOKEN in the box of each agent
+// on there: its QA agent is on and still writes that line itself, beside a
+// provider-wide step setting it for every box, and its SRE agent is off there and
+// keeps a line of its own.
+const boxLinesDoc = "name: Acme\n" + moduletest.Installed + `
 providers:
   llm:
     zulu:
@@ -25,40 +28,26 @@ providers:
   sandbox:
     fake: true
     setup:
-      - name: shared-gh
+      - name: shared-desk
         env:
-          GITHUB_TOKEN: "${SHARED_GH}"
+          DESK_TOKEN: "${SHARED_DESK}"
 integrations:
-  github:
-    enabled: true
-    webhook_secret: "${GITHUB_WEBHOOK_SECRET}"
-    provisioning:
-      org: acme
+  desk: {settings: {url: "https://desk.example.com", key: k}}
 roles:
   - name: QA
     handle: qa
     llm: zulu
-    integrations:
-      github:
-        enabled: true
-        repos: [acme/backend]
-        app_id: 101
-        app_slug: acme-qa
-        installation_id: 9001
-        private_key: "${GITHUB_APP_KEY_QA}"
-        permissions:
-          contents: write
+    integrations: {desk: {enabled: true}}
     sandbox:
       env:
-        GITHUB_TOKEN: "${GITHUB_APP_TOKEN_QA}"
+        DESK_TOKEN: "${SHARED_DESK}"
   - name: SRE
     handle: sre
     llm: zulu
-    integrations:
-      github: {enabled: false}
+    integrations: {desk: {enabled: false}}
     sandbox:
       env:
-        GITHUB_TOKEN: "${SHARED_GH}"
+        DESK_TOKEN: "${SHARED_DESK}"
 `
 
 // A LINE CREWLET'S OWN CREDENTIAL REPLACES IS SAID WHERE IT IS WRITTEN: the on
@@ -67,7 +56,8 @@ roles:
 // the advisory, or warn the off agent, and this goes red.
 func TestALineAnIntegrationsCredentialReplacesIsSaid(t *testing.T) {
 	t.Parallel()
-	c := specCompany(t, boxLinesDoc)
+	e := &Engine{environ: config.MapSource{"MODULE_DESK__TOKEN__QA": "fake-qa-token", "SHARED_DESK": "fake-shared-token"}}
+	c := companyAt(t, e, boxLinesDoc, boxedDesk(`env: {DESK_TOKEN: "{agent.token}"}`))
 	got := map[string]string{}
 	for _, w := range BoxCredentialWarnings(c.Config) {
 		got[w.Path] = w.Seat + ": " + w.Message
@@ -76,171 +66,85 @@ func TestALineAnIntegrationsCredentialReplacesIsSaid(t *testing.T) {
 			t.Errorf("%s carries no words for a person: %+v", w.Path, w)
 		}
 	}
-	own, ok := got["roles[0].sandbox.env.GITHUB_TOKEN"]
+	own, ok := got["roles[0].sandbox.env.DESK_TOKEN"]
 	if !ok || !strings.HasPrefix(own, "qa: ") || !strings.Contains(own, "ignored") {
 		t.Errorf("the on agent's own line is said as %q, want it ignored for qa (%v)", own, got)
 	}
-	shared, ok := got["providers.sandbox.setup[0].env.GITHUB_TOKEN"]
+	shared, ok := got["providers.sandbox.setup[0].env.DESK_TOKEN"]
 	if !ok || !strings.Contains(shared, "the box of qa") || strings.Contains(shared, "sre") {
 		t.Errorf("the provider-wide line is said as %q, want it ignored for qa alone (%v)", shared, got)
 	}
-	if _, said := got["roles[1].sandbox.env.GITHUB_TOKEN"]; said || len(got) != 2 {
+	if _, said := got["roles[1].sandbox.env.DESK_TOKEN"]; said || len(got) != 2 {
 		t.Errorf("warnings = %v, want the two lines Crewlet replaces and nothing for the off agent", got)
 	}
 
 	// AND THE LAUNCH TAKES THE NAME FROM EVERY LAYER, so the seat's run is
 	// handed its own token alone.
-	e := &Engine{}
-	e.secretsMu.Lock()
-	e.installSecrets(map[string]string{"GITHUB_APP_TOKEN_QA": "fake-qa-token", "SHARED_GH": "fake-shared-token"})
-	e.secretsMu.Unlock()
 	seat := c.Org.AgentSeatByHandle("qa")
 	run := launchEnvironment(t.Context(), e, c, seat, seatSandbox(c, "qa"), nil, e.boxDefaults(c.Config, "qa"))
-	if _, kept := run.env["GITHUB_TOKEN"]; kept || run.credentials["GITHUB_TOKEN"] != "fake-qa-token" {
+	if _, kept := run.env["DESK_TOKEN"]; kept || run.credentials["DESK_TOKEN"] != "fake-qa-token" {
 		t.Errorf("env = %v, credentials = %v: want the agent's own token alone", run.env, run.credentials)
 	}
 }
 
-// withheldDoc is a company whose SRE agent is on at GitHub and whose
-// executor runs GitHub Copilot CLI on the entry's own key under GITHUB_TOKEN,
-// the name gh reads the agent's token by.
-const withheldDoc = `
-name: Acme
-providers:
-  sandbox: {fake: true}
-  llm:
-    cp:
-      harness: copilot
-      model: gpt-5.5
-      auth: {mode: env}
-      env: {GITHUB_TOKEN: "${COPILOT_KEY}"}
-integrations:
-  github:
-    enabled: true
-    webhook_secret: "${GITHUB_WEBHOOK_SECRET}"
-    provisioning:
-      org: acme
-roles:
-  - name: SRE
-    handle: sre
-    llm: cp
-    integrations:
-      github:
-        enabled: true
-        repos: [acme/backend]
-        app_id: 102
-        app_slug: acme-sre
-        installation_id: 9002
-        private_key: "${GITHUB_APP_KEY_SRE}"
-        permissions:
-          contents: write
-`
-
-// AN AGENT'S TOOL TOKEN NEVER SIGNS ITS MODEL IN: under a name its executor
-// signs in by, Crewlet withholds the token from the box, leaving the name to
-// the entry, and says so at the seat. Mutation: lay the credentials over the
-// entry's without the sign-in filter, and the agent's token takes the name.
+// AN AGENT'S TOOL TOKEN NEVER SIGNS ITS MODEL IN: under a name its executor signs in
+// by, Crewlet withholds the token from the box, leaving the name to the entry, and says
+// so at the seat. The token's file stays, for the tools that read it. A name an entry
+// signs in by is one its env sets, and one its harness takes before the login its home
+// keeps: GitHub Copilot CLI takes GITHUB_TOKEN so, an app's token included (measured on
+// 1.0.129).
+//
+// Mutations, each red: lay the credentials over the entry's without the sign-in filter;
+// drop GITHUB_TOKEN from the copilot profile's sign_in_env.
 func TestAToolTokenUnderASignInNameIsWithheldAndSaid(t *testing.T) {
 	t.Parallel()
-	c := specCompany(t, withheldDoc)
-	warnings := BoxCredentialWarnings(c.Config)
-	if len(warnings) != 1 || warnings[0].Path != "roles[0].integrations" ||
-		!strings.Contains(warnings[0].Message, "does not put the agent's own GitHub credential there") {
-		t.Fatalf("warnings = %+v, want the withheld token said at the seat", warnings)
-	}
-	if w := warnings[0]; w.Title != config.BoxSignInAdvice.On(config.Warning{}).Title || w.Item == "" {
-		t.Errorf("the withheld token carries %q / %q, want its rule's words and the variable", w.Title, w.Item)
-	}
-	e := &Engine{}
-	e.secretsMu.Lock()
-	e.installSecrets(map[string]string{"GITHUB_APP_TOKEN_SRE": "fake-agent-token", "COPILOT_KEY": "fake-model-key"})
-	e.secretsMu.Unlock()
-	seat := c.Org.AgentSeatByHandle("sre")
-	run := launchEnvironment(t.Context(), e, c, seat, nil, nil, e.boxDefaults(c.Config, "sre"))
-	member, err := c.Models.Head(seat, phase.Execute)
-	if err != nil {
-		t.Fatalf("executor chain: %v", err)
-	}
-	executor := newExecutorEnv(member.Provider.(*harness.Provider), run)
-	if executor.env["GITHUB_TOKEN"] == "fake-agent-token" ||
-		!slices.Equal(executor.withheld, []string{"GITHUB_TOKEN"}) {
-		t.Errorf("env = %v, withheld = %v: want the agent's token withheld from the model's name",
-			executor.env, executor.withheld)
-	}
-}
-
-// copilotGitHubDoc is a company running GitHub whose builder's executor runs
-// GitHub Copilot CLI on the login its home keeps (auth.mode subscription).
-const copilotGitHubDoc = `
-name: Acme
+	const name, path = "GITHUB_TOKEN", ".crewlet/apps/desk/token"
+	for entry, signsIn := range map[string]string{
+		"its own key":          `, auth: {mode: env}, env: {GITHUB_TOKEN: "${COPILOT_KEY}"}`,
+		"its home's own login": "",
+	} {
+		t.Run(entry, func(t *testing.T) {
+			t.Parallel()
+			e := &Engine{environ: config.MapSource{"MODULE_DESK__TOKEN__SRE": "fake-agent-token", "COPILOT_KEY": "fake-model-key"}}
+			c := companyAt(t, e, "name: Acme\n"+moduletest.Installed+`
 providers:
   sandbox: {fake: true}
   llm:
-    cp:
-      harness: copilot
-      model: gpt-5.5
+    cp: {harness: copilot, model: gpt-5.5`+signsIn+`}
 integrations:
-  github:
-    enabled: true
-    webhook_secret: "${GITHUB_WEBHOOK_SECRET}"
-    provisioning:
-      org: acme
+  desk: {settings: {url: "https://desk.example.com", key: k}}
 roles:
-  - name: Builder
-    handle: builder
-    llm: cp
-    integrations:
-      github:
-        enabled: true
-        repos: [acme/backend]
-        app_id: 101
-        app_slug: acme-builder
-        installation_id: 9001
-        private_key: "${GITHUB_APP_KEY_BUILDER}"
-        permissions:
-          contents: write
-`
-
-// THE GITHUB APP'S TOKEN NEVER SIGNS COPILOT IN: Copilot takes GITHUB_TOKEN
-// (or GH_TOKEN) before the login its home keeps, an installation token
-// included (measured on 1.0.129), so a Copilot executor's box is handed no
-// GITHUB_TOKEN, said at the seat, and keeps the token file git's helper and
-// gh read.
-//
-// Mutation: drop GH_TOKEN and GITHUB_TOKEN from the copilot profile's
-// sign_in_env — the app's token reaches the box as GITHUB_TOKEN.
-func TestAGitHubAppTokenNeverSignsCopilotIn(t *testing.T) {
-	t.Parallel()
-	c := specCompany(t, copilotGitHubDoc)
-	warnings := BoxCredentialWarnings(c.Config)
-	if len(warnings) != 1 || warnings[0].Item != github.BoxTokenEnv ||
-		!strings.Contains(warnings[0].Message, "does not put the agent's own GitHub credential there") {
-		t.Fatalf("warnings = %+v, want the withheld GITHUB_TOKEN said at the seat", warnings)
-	}
-	e := &Engine{}
-	e.secretsMu.Lock()
-	e.installSecrets(map[string]string{"GITHUB_APP_TOKEN_BUILDER": "ghs_fake-installation-token"})
-	e.secretsMu.Unlock()
-	seat := c.Org.AgentSeatByHandle("builder")
-	run := launchEnvironment(t.Context(), e, c, seat, nil, nil, e.boxDefaults(c.Config, "builder"))
-	member, err := c.Models.Head(seat, phase.Execute)
-	if err != nil {
-		t.Fatalf("executor chain: %v", err)
-	}
-	executor := newExecutorEnv(member.Provider.(*harness.Provider), run)
-	if _, handed := executor.env[github.BoxTokenEnv]; handed ||
-		!slices.Equal(executor.withheld, []string{github.BoxTokenEnv}) {
-		t.Errorf("env = %v, withheld = %v: want the app's token withheld from Copilot's sign-in name",
-			executor.env, executor.withheld)
-	}
-	file := ""
-	for _, step := range run.setup {
-		if step.Name == integrationFilesStep {
-			file = step.Files[github.BoxTokenFile]
-		}
-	}
-	if file != "ghs_fake-installation-token" {
-		t.Errorf("the box's %s holds %q, want the app's token for git and gh", github.BoxTokenFile, file)
+  - {name: SRE, handle: sre, llm: cp, integrations: {desk: {enabled: true}}}
+`, boxedDesk(`env: {GITHUB_TOKEN: "{agent.token}", DESK_HOME: "{box.folder}"}, files: {token: "{agent.token}"}`))
+			warnings := BoxCredentialWarnings(c.Config)
+			if len(warnings) != 1 || warnings[0].Path != "roles[0].integrations" || warnings[0].Item != name ||
+				!strings.Contains(warnings[0].Message, "does not put the agent's own Acme Desk credential there") {
+				t.Fatalf("warnings = %+v, want the withheld token said at the seat", warnings)
+			}
+			if w := warnings[0]; w.Title != config.BoxSignInAdvice.On(config.Warning{}).Title {
+				t.Errorf("the withheld token carries %q, want its rule's words", w.Title)
+			}
+			seat := c.Org.AgentSeatByHandle("sre")
+			run := launchEnvironment(t.Context(), e, c, seat, nil, nil, e.boxDefaults(c.Config, "sre"))
+			member, err := c.Models.Head(seat, phase.Execute)
+			if err != nil {
+				t.Fatalf("executor chain: %v", err)
+			}
+			executor := newExecutorEnv(member.Provider.(*harness.Provider), run)
+			if executor.env[name] == "fake-agent-token" || !slices.Equal(executor.withheld, []string{name}) {
+				t.Errorf("env = %v, withheld = %v: want the agent's token withheld from the model's name",
+					executor.env, executor.withheld)
+			}
+			file := ""
+			for _, step := range run.setup {
+				if step.Name == integrationFilesStep {
+					file = step.Files[path]
+				}
+			}
+			if file != "fake-agent-token" {
+				t.Errorf("the box's %s holds %q, want the agent's token for its tools", path, file)
+			}
+		})
 	}
 }
 
@@ -264,8 +168,7 @@ roles:
 		`git: {host: git.example.com, user: x, password: "{agent.token}"}`: {"git.example.com",
 			"both sign git in to git.example.com in the box of qa"},
 	} {
-		boxed := strings.Replace(moduletest.Desk, "\nauth:\n", "\n  box: {"+box+"}\nauth:\n", 1)
-		if err := cfg.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: boxed}); err != nil {
+		if err := cfg.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: boxedDesk(box)}); err != nil {
 			t.Fatal(err)
 		}
 		warnings := BoxCredentialWarnings(cfg)

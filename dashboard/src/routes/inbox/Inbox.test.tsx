@@ -12,6 +12,7 @@
  * promised nothing.
  */
 
+import { githubHost, markIn } from "~/test/codeHost.ts";
 import { asReaders } from "~/test/decisions.ts";
 import {
   act,
@@ -1283,7 +1284,7 @@ describe("the pane", () => {
       answers: {
         decisions: decisionsOf(ask),
         link_hosts: {
-          hosts: [{ kind: "github", url: "https://github.com", owners: ["acme"] }],
+          hosts: [githubHost(["acme"])],
         },
         work_item: {
           task: {
@@ -1300,7 +1301,7 @@ describe("the pane", () => {
     await settle();
     const pane = document.querySelector(".crewlet-reading-pane")!;
     const title = pane.querySelector(".crewlet-reading-pane__title")!;
-    expect(title.querySelector("[data-vendor]")?.getAttribute("data-vendor")).toBe("github");
+    expect(markIn(title)).toBe("logo");
     const hrefs = [...pane.querySelectorAll("a")].map((a) => a.getAttribute("href"));
     expect(hrefs).toContain("https://github.com/acme/backend");
     expect(hrefs).toContain("https://github.com/acme/backend/pull/11");
@@ -1339,7 +1340,7 @@ describe("the pane", () => {
           }),
         ),
         link_hosts: {
-          hosts: [{ kind: "github", url: "https://github.com", owners: ["acme"] }],
+          hosts: [githubHost(["acme"])],
         },
       },
     });
@@ -1353,7 +1354,7 @@ describe("the pane", () => {
     ]);
     // THE DASHBOARD'S LABEL AND THE APP'S MARK, never the asker's words.
     expect(anchors[0]!.textContent).toContain("acme/backend#14");
-    expect(anchors[0]!.querySelector("[data-vendor]")?.getAttribute("data-vendor")).toBe("github");
+    expect(markIn(anchors[0]!)).toBe("logo");
     expect(pane.textContent).not.toContain("Approve here");
     expect(pane.textContent).not.toContain("Sign in to GitHub");
     // THE OTHER IS ITS ADDRESS AS WRITTEN, to read and copy.
@@ -1397,7 +1398,7 @@ describe("the pane", () => {
           }),
         ),
         link_hosts: {
-          hosts: [{ kind: "github", url: "https://github.com", owners: ["acme"] }],
+          hosts: [githubHost(["acme"])],
         },
       },
     });
@@ -1453,9 +1454,8 @@ describe("the pane", () => {
   //
   // Mutation: drop `scoped` at any one of those sites and its case fails.
   describe("an ask's parts read the ask's whole message", () => {
-    const HOSTS = { hosts: [{ kind: "github", url: "https://github.com", owners: ["acme"] }] };
-    const marked = (el: Element | null | undefined) =>
-      el?.querySelectorAll("[data-vendor]").length ?? 0;
+    const HOSTS = { hosts: [githubHost(["acme"])] };
+    const marked = (el: Element | null | undefined) => el?.querySelectorAll("img").length ?? 0;
 
     test("the context, the reasoning, the recommendation and the options", async () => {
       location.hash = "#/inbox/ask/c-12";
@@ -1534,7 +1534,7 @@ describe("the pane", () => {
       answers: {
         decisions: decisionsOf(ask),
         link_hosts: {
-          hosts: [{ kind: "github", url: "https://github.com", owners: ["acme"] }],
+          hosts: [githubHost(["acme"])],
         },
         work_comments: {
           item: "t-12",
@@ -1552,7 +1552,7 @@ describe("the pane", () => {
     expect(hrefs).toEqual(["https://github.com/acme/web", "https://github.com/acme/web/issues/5"]);
     // THE ASK'S OWN TITLE IS STILL PLACED BY ITS CONTEXT.
     const title = document.querySelector(".crewlet-reading-pane__title")!;
-    expect(title.querySelector("[data-vendor]")?.getAttribute("data-vendor")).toBe("github");
+    expect(markIn(title)).toBe("logo");
   });
 
   // AN ANSWER THAT CHOSE IS READ IN ITS OWN WORDS, which the engine opens with
@@ -3668,7 +3668,7 @@ describe("the pane", () => {
         answers: {
           decisions: decisionsOf(run),
           link_hosts: {
-            hosts: [{ kind: "github", url: "https://github.com", owners: ["acme"] }],
+            hosts: [githubHost(["acme"])],
           },
         },
       });
@@ -4774,7 +4774,7 @@ describe("what was answered", () => {
         answers: {
           answered_decisions: { handle: "jane", items: [item] },
           link_hosts: {
-            hosts: [{ kind: "github", url: "https://github.com", owners: ["acme"] }],
+            hosts: [githubHost(["acme"])],
           },
         },
       });

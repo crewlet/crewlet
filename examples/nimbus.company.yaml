@@ -9,13 +9,13 @@
 # examples/nimbus.config.yaml's header has the commands that run it.
 #
 # Every vendor surface is additive and documented on its own page — chat on
-# Slack (docs/integrations/slack.md), a code host on GitHub
-# (docs/integrations/github.md), the tracker
-# and the wiki on Jira and Confluence (docs/integrations/jira.md,
-# docs/integrations/confluence.md).  Chat, the tracker and the wiki are each
-# ONE axis: a vendor there replaces the engine's own (`chat.backend`,
-# `tracker.backend`, `knowledge.backend` below) rather than joining it.  A
-# code host is the exception: Gitlet runs beside GitHub.
+# Slack (docs/integrations/slack.md), the tracker and the wiki on Jira and
+# Confluence (docs/integrations/jira.md, docs/integrations/confluence.md), a
+# code host such as GitHub or GitLab from the integration store
+# (docs/getting-started/configuration.md#modules).  Chat, the tracker and the
+# wiki are each ONE axis: a vendor there replaces the engine's own
+# (`chat.backend`, `tracker.backend`, `knowledge.backend` below) rather than
+# joining it.  A code host is the exception: Gitlet runs beside another.
 name: "Nimbus"
 mission: "Turn any hardware into cloud-native infrastructure — and give AI teams one open framework to build on top of it"
 vision: >
@@ -407,8 +407,8 @@ scheduling:
 # surface below is the engine's own, so there is no vendor account to
 # provision, no per-seat vendor token to seal and no webhook to register.
 # Each integration a company adds goes here — Slack for chat,
-# GitHub for code, Jira and Confluence for the tracker and the
-# wiki — and its page shows the blocks: docs/integrations/.
+# Jira and Confluence for the tracker and the wiki — and its page shows the
+# blocks: docs/integrations/.
 
 # Which chat this company talks on: Chatlet, the engine's own — channels,
 # threads, direct messages, mentions and reactions, held as records on the
@@ -623,7 +623,7 @@ roles:
                                                #   handle and units by their key, so a
                                                #   changed display name moves no reference
     # NO ``contact`` block.  A contact identity is how agents reach a
-    # person on a VENDOR surface — a Slack user id, a GitHub login —
+    # person on a VENDOR surface — a Slack user id, an Atlassian account —
     # and this company runs none: on Chatlet, Worklet, Doclet and Gitlet
     # she acts AS this seat, so a mention of
     # ``@jane-founder`` is how she is reached.

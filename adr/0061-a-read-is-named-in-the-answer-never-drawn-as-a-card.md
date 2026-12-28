@@ -20,14 +20,11 @@
   - for the amendment below, `internal/outside.TestEveryRootAndShortcutIsAClosedAddress`
   - `internal/outside.TestAPagesValuesAreOnlyTheCompanys`
   - `internal/outside.TestAnAddressOffTheVendorsHostsIsRefused`
-  - `internal/outside.TestAnAtlasValueIsReadUnderTheCompanysAccount`
   - `internal/api/setupapi.TestAnIntegrationsVendorPagesAreTheCompanysOwn`
   - `internal/assistant.TestAPlaceIsBuiltOnlyFromTheValuesThePersonMayRead`
   - `internal/assistant.TestAVendorsHomeIsOfferedAndTheModelNeverReadsItsAddress`
   - `internal/assistant.TestAPlaceOutsideTheClosedSetIsRefused`
   - the dashboard's `outsideCard.test.tsx`
-  - `internal/assistant.TestAPlaceWithADefaultReadsTheCompanysValue`
-  - `internal/assistant.TestARepositoryTheAtlasHoldsOpensAsItsEntrySpellsIt`
   - for the second amendment, `internal/outside.TestAPathCannotLeaveTheCompanysRoot`
   - `internal/outside.TestEveryVendorRefusesItsSignInAndDownloadPaths`
   - `internal/outside.TestADocsPageEveryIntegrationLinksIsAShortcut`
@@ -35,8 +32,7 @@
   - `internal/outside.TestAComposedPageIsLabelledFromItsRootAndPath`
   - `internal/outside.TestASelfHostedCodeHostOpensAtItsOwnHost`
   - `internal/outside.TestAPlayConsoleAppIsItsPackageBesideItsNumbers`
-  - `internal/assistant.TestARepositoryPageOpensFromItsRootAndAPath`
-  - `internal/assistant.TestAnInjectedRepositoryOrPathIsRefused`
+  - `internal/assistant.TestAPageOpensFromItsRootAndAPath`
 - **Cost-when-tried:** the drawer drew a folded card for every read a turn made. An answer on the Inbox that read two tasks, a table and an agent, and then both tasks again, stood six cards of about 140px each between the reader and the answer in a 560px drawer, each saying its key twice (in its summary and as its link's label), and the same record twice. An answer on Company › Brand added a blue notice per read and table cards whose CSV, XLSX and link wrapped onto a second line or not depending on the length of the title.
 - **Tag-status:** unreleased
 
@@ -74,9 +70,8 @@ reference, a commit or a repository opens the code host the company
 configured, and only under an owner that host names (`link_hosts`' `owners`),
 so a host that names none links no reference at all; and an address on a host
 the company configured (a code host, Jira, Confluence) opens as it
-is rebuilt from what it names (`<host>/<owner>/<repo>/pull/14`), a rebuilt
-GitHub address only under an owner its host names, as a reference
-is, with no query, fragment or anything else the model wrote, and is labelled
+is rebuilt from what it names (`<host>/<owner>/<repo>/pull/14`), one at a code
+host only under an owner that host names, as a reference is, with no query, fragment or anything else the model wrote, and is labelled
 only from those rebuilt parts. Every other address, an app route the model
 spelled among them, is drawn inert: its words and the host it names, readable
 and copyable, and never a control. A picture is its alt text, never fetched.
@@ -264,18 +259,14 @@ still writes no address, and nothing it wrote is opened.
 
 - **A closed set.** Each integration's places are declared once
   (`internal/outside`): the vendor's home, then the places people work in
-  (Play Console's app list, the Google Cloud console's API library, a GitHub
-  repository's settings), each with its words in the
+  (Play Console's app list, the Google Cloud console's API library), each with its words in the
   vendor's own terms and its address. The integrations' setup steps link
   the same constants. The model names an integration and a place from this
   set (`open_outside`), never an address.
 - **Only the company's values.** A place that takes a value (a developer
   account, a project, a zone, a site) is built from the company's settings,
   read as the person through `GET /setup/integrations/{kind}/places`, an
-  administrator's read that answers values and never an address; a
-  repository the settings do not name only where the person's atlas search
-  answers it under the configured organization, spelled as that entry
-  spells it. The model may say which of those values it means, and that
+  administrator's read that answers values and never an address. The model may say which of those values it means, and that
   word is only matched against them, never written into an address. A
   vendor's default (a site) builds its home alone. Every value is
   held to its vendor's grammar and escaped where it stands.
@@ -302,8 +293,7 @@ own values does.
 The closed set of places becomes a closed set of **roots**: an https host
 the vendor declares and leading segments filled only from the company's
 values (config, or a record the engine wrote from the vendor's API: a
-repository under the configured organization, a seat's GitHub App, a Play
-Console app's id). A model may extend a root with a path held to one grammar
+Play Console app's id). A model may extend a root with a path held to one grammar
 (unreserved characters, never a leading dot, at most 8 segments and 160
 bytes, no credential shape), never a host, a bound segment, a query or a fragment. A
 root's declared query is filled from bound values only (the Google Cloud

@@ -87,7 +87,7 @@ func (l listening) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func (r *relay) dial(_ context.Context, address string) (net.Conn, error) {
+func (r *relay) dial(ctx context.Context, address string) (net.Conn, error) {
 	r.mu.Lock()
 	r.dialled = append(r.dialled, address)
 	r.mu.Unlock()
@@ -98,16 +98,16 @@ func (r *relay) dial(_ context.Context, address string) (net.Conn, error) {
 			_, _ = io.Copy(io.Discard, far)
 			return
 		}
-		r.serve(listening{far, r}, strings.HasSuffix(address, ":465"))
+		r.serve(context.WithoutCancel(ctx), listening{far, r}, strings.HasSuffix(address, ":465"))
 	}()
 	return near, nil
 }
 
-func (r *relay) serve(conn net.Conn, encrypted bool) {
+func (r *relay) serve(ctx context.Context, conn net.Conn, encrypted bool) {
 	secure := func() bool {
 		secured := tls.Server(conn, r.config)
 		conn = secured
-		return secured.HandshakeContext(context.Background()) == nil
+		return secured.HandshakeContext(ctx) == nil
 	}
 	if encrypted && !secure() {
 		return

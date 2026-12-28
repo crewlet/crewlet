@@ -212,8 +212,8 @@ func TestThePlanTheModelReadsCarriesEachVerify(t *testing.T) {
 func TestAHeldChangeStepWaitsForThePersonsPrepare(t *testing.T) {
 	t.Parallel()
 	card := wire.PlanCard{Title: "Cap it", Source: wire.PlanFromGoal, Mode: wire.PlanAuto, Steps: []wire.PlanStep{
-		{ID: "make", Title: "Make it", Where: "GitHub", Kind: wire.PlanOutside, State: wire.PlanDone,
-			Browser: &wire.PlanBrowser{Sites: []string{"github.com"}}},
+		{ID: "make", Title: "Make it", Where: "Google Cloud", Kind: wire.PlanOutside, State: wire.PlanDone,
+			Browser: &wire.PlanBrowser{Sites: []string{"console.cloud.google.com"}}},
 		{ID: "cap", Title: "Cap the release agent", Where: "Crewlet", Kind: wire.PlanChangeStep,
 			State: wire.PlanNext, Change: &wire.PlanChange{Tool: "set_token_budget", Summary: "Cap"}},
 	}}

@@ -103,7 +103,7 @@ func TestTheWidestCodeScanStandingFitsItsBound(t *testing.T) {
 	if len(st.Stamp) != 64 {
 		t.Fatalf("a pass kept a stamp of %d bytes, want its 64-byte digest", len(st.Stamp))
 	}
-	if err := forges.Save(t.Context(), integration.KindGitHub, st); err != nil {
+	if err := forges.Save(t.Context(), "hub", st); err != nil {
 		t.Errorf("the widest forge repository's standing was refused: %v", err)
 	}
 	// A GITLET REPOSITORY'S, by its id under a name at its bound.
@@ -119,7 +119,7 @@ func TestTheWidestCodeScanStandingFitsItsBound(t *testing.T) {
 	}
 	// THE FIGURES encode STATES.
 	for key, want := range map[string]int{
-		coord.AtlasCodeScanKey("github", voice):                             13_763,
+		coord.AtlasCodeScanKey("hub", voice):                                13_763,
 		coord.AtlasCodeScanKey(coord.AtlasCodeGitlet, shopID):               12_763,
 		coord.AtlasCodeScanKey(string(integration.KindGoogleAnalytics), ""): 12_507,
 	} {
