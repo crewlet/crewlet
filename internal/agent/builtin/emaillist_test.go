@@ -65,8 +65,8 @@ func listsOver(t *testing.T, s *shelf) func(from string) tools.Result {
 // left. In its own work and a schedule's it sees them itself. Work that an email started sees that
 // conversation and hears of no other one, an outsider's and a colleague's.
 //
-// Mutation: ask whether the agent may, and not whoever its turn works for; or let an outsider's turn
-// name a conversation.
+// Mutation: ask whether the agent may, and not whoever its turn works for; let an outsider's turn name
+// a conversation; or show them where nobody can tell.
 func TestAColleagueSeesOnlyEmailTheyMaySee(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
@@ -100,6 +100,10 @@ func TestAColleagueSeesOnlyEmailTheyMaySee(t *testing.T) {
 			want: tools.RefusalForbidden, says: "only the people who lead you may read your email"},
 		"somebody nobody can place now": {turn: func(m *mails) *turnctx.Turn { return m.askedBy("unheard-of", "What came in?") },
 			want: tools.RefusalUnavailable, says: "Try again shortly."},
+		"whoever leads the agent, while the chart can't be read": {turn: func(m *mails) *turnctx.Turn {
+			m.failing("Chart", errors.New("no chart here"))
+			return m.askedBy("founder", "What came in?")
+		}, want: tools.RefusalUnavailable, says: "Try again shortly."},
 		"an outsider's email": {turn: func(m *mails) *turnctx.Turn { return m.turnOf(m.comes(email.WhoOutsider, "What came in?")) },
 			want: tools.RefusalForbidden, says: "you see that conversation and no other one"},
 		"an outsider's work, handed on": {turn: func(m *mails) *turnctx.Turn {

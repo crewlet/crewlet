@@ -67,7 +67,11 @@ func emailDepsOver(b builtin.EmailBook) builtin.EmailDeps {
 	house := mailout.House{Company: "Nimbus", Domain: "agents.example.com", Contact: "https://nimbus.example/help"}
 	return builtin.EmailDeps{Book: b, On: func() error { return nil },
 		Finish: func(_ context.Context, m email.Message, text string, given []email.Source) ([]byte, []string, error) {
-			if faults := mailout.Faults(text, given, nil); len(faults) > 0 {
+			written := text
+			if m.Kind != email.KindAnswer { // as the engine does it (internal/engine/emailtools.go)
+				written = m.Subject + "\n" + text
+			}
+			if faults := mailout.Faults(written, given, nil); len(faults) > 0 {
 				return nil, faults, nil
 			}
 			finished, err := mailout.Compose(house, m, text)
@@ -133,6 +137,7 @@ func newMails(t *testing.T) *mails {
 		}
 		return receiverAt(ctx, to)
 	}
+	deps.Email.Chart = mailChart{m, deps.Email.Chart.(artifactChart)}
 	deps.Email.On = func() error {
 		m.mu.Lock()
 		defer m.mu.Unlock()
@@ -167,6 +172,19 @@ func newMails(t *testing.T) *mails {
 	}
 	m.delivers = reg.Deliveries()
 	return m
+}
+
+// mailChart is that company's chart, which can be away.
+type mailChart struct {
+	m *mails
+	artifactChart
+}
+
+func (c mailChart) Leads(ctx context.Context, actor, subject string) (bool, error) {
+	if err := c.m.begin("Chart"); err != nil {
+		return false, err
+	}
+	return c.artifactChart.Leads(ctx, actor, subject)
 }
 
 func (m *mails) set(change func(m *mails)) {

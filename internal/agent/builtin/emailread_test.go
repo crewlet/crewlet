@@ -87,10 +87,10 @@ func readsOver(t *testing.T, s *shelf, woke email.Message) (call func(from strin
 // readAnswer is what read_email shows.
 type readAnswer struct {
 	Emails []struct {
-		ID                                              uuid.UUID
-		From, Address, Name, Colleague, Subject, Stands string
-		Text, Part                                      string
-		AnswerBy                                        *time.Time `json:"answer_by"`
+		ID                                                  uuid.UUID
+		From, To, Address, Name, Colleague, Subject, Stands string
+		Text, Part                                          string
+		AnswerBy                                            *time.Time `json:"answer_by"`
 	}
 	Next, Older string
 	HowToRead   string `json:"how_to_read"`
@@ -173,9 +173,11 @@ func describe(s *shelf, word string) string {
 // EACH EMAIL SAYS WHOSE WORDS IT IS, and how it stands. An outsider's stand in the fence of
 // somebody outside and a colleague's in theirs, a system's and a site's are nobody's of the
 // company, and the whole answer says so once more. Only of somebody who still waits it is said
-// that they do. Of the fixed sentence there is no text.
+// that they do. Of the fixed sentence there is no text. Of one of the agent's own that answers nobody it
+// says to whom it went, and about what.
 //
-// Mutation: fence every email as an outsider's, or a system's by the rule of a colleague's words.
+// Mutation: fence every email as an outsider's, or a system's by the rule of a colleague's words; or
+// leave out whom the agent wrote to.
 func TestEachEmailOfAConversationSaysWhoseItIs(t *testing.T) {
 	t.Parallel()
 	by := time.Date(2026, time.December, 8, 9, 0, 0, 0, time.UTC)
@@ -200,6 +202,10 @@ func TestEachEmailOfAConversationSaysWhoseItIs(t *testing.T) {
 			"they", "they got a fixed sentence of the company's instead of an answer", "source=email trust=external authors=unknown"},
 		"its own": {email.Message{State: email.StateDelivered, Out: true, Kind: email.KindAnswer, Party: outsiders},
 			"you", "delivered", "source=email trust=own authors=agent:agent-cto"},
+		"its own that answers nobody": {email.Message{State: email.StateDelivered, Out: true, Kind: email.KindFirst, Party: outsiders},
+			"you", "delivered", "source=email trust=own authors=agent:agent-cto"},
+		"its own to a colleague": {email.Message{State: email.StateWaiting, Out: true, Kind: email.KindColleague, Party: colleagues},
+			"you", "on its way", "source=email trust=own authors=agent:agent-cto"},
 		"the sentence": {email.Message{State: email.StateDelivered, Out: true, Kind: email.KindSentence, Party: outsiders},
 			"the company", "delivered", ""},
 	} {
@@ -220,8 +226,18 @@ func TestEachEmailOfAConversationSaysWhoseItIs(t *testing.T) {
 				t.Fatalf("%d emails are shown, want one: %s", len(a.Emails), res.Output)
 			}
 			e := a.Emails[0]
+			// Whom one went to, and about what, is said of an email that answers nobody: of any other, the one
+			// that it answers says both.
+			to, subject := "", "Our order"
+			switch begins := c.m.Kind == email.KindFirst || c.m.Kind == email.KindColleague; {
+			case begins:
+				to = c.m.Party.Address.String()
+			case c.m.Out:
+				subject = ""
+			}
 			if e.From != c.from || e.Stands != c.stands || (e.AnswerBy != nil) != !c.m.AnswerBy.IsZero() ||
-				(e.Address != "") == c.m.Out || (e.Colleague == "founder") != (c.m.Party.Who == email.WhoPerson) || (a.HowToRead == "") != c.m.Out {
+				(e.Address != "") == c.m.Out || (e.Colleague == "founder") != (!c.m.Out && c.m.Party.Who == email.WhoPerson) ||
+				(a.HowToRead == "") != c.m.Out || e.To != to || e.Subject != subject {
 				t.Errorf("the email is shown as %+v, read as %q", e, a.HowToRead)
 			}
 			if text == "" {

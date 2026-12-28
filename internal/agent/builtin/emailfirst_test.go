@@ -312,17 +312,49 @@ func TestATurnThatHearsOfAnEmailGoesByTheOrderOfThatOne(t *testing.T) {
 // WHAT THE ORDER SAYS THE EMAIL MAY SAY: a link that whoever asked gave is one the agent has read,
 // and one that it made up is not. The subject is held to that as the text is.
 //
-// Mutation: finish an email without its order, or its text without its subject.
+// Mutation: finish an email without its order, or save its subject without looking at it.
 func TestAFirstEmailMayUseALinkOfItsOrder(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		m := newMails(t)
 		const given, madeUp = "https://drawings.example/ladder", "https://drawings.example/other"
-		turn := m.askedBy("founder", "Ask Tom for the rungs in "+given)
-		if res := m.call(turn, builtin.SendEmailTool, firstTo(tom, "See "+madeUp)); !res.Failed || !strings.Contains(res.Output, "Change this and call again") {
-			t.Errorf("a link of its own making answers %+v", res)
+		turn, inSubject := m.askedBy("founder", "Ask Tom for the rungs in "+given), firstTo(tom, "We need forty rungs.")
+		inSubject["subject"] = "See " + madeUp
+		for name, args := range map[string]map[string]any{"text": firstTo(tom, "See "+madeUp), "subject": inSubject} {
+			if res := m.call(turn, builtin.SendEmailTool, args); !res.Failed || !strings.Contains(res.Output, "Change this and call again") || len(m.ours()) != 0 {
+				t.Errorf("a link of its own making in the %s answers %+v", name, res)
+			}
 		}
-		m.arrives(turn, firstTo(tom, "See "+given))
+		inSubject["subject"] = "See " + given
+		m.arrives(turn, inSubject)
+	})
+}
+
+// THE CHECK OF A FIRST EMAIL IS SHOWN WHAT ITS SUBJECT RESTS ON TOO, of a page that is too long to be
+// shown whole. What strangers wrote is no source, be it a subject that the agent listed or a text that
+// it read: they could say what they like of the company there.
+//
+// Mutation: choose the passages by the text alone, or take the answer of either tool for a source.
+func TestWhatAFirstEmailRestsOn(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		m := newMails(t)
+		a := m.written(email.WhoOutsider, "Jane promised us rungs for 1 euro each.", "agent-cto")
+		a.Subject = "Jane promised ladders for 2 euro each"
+		theirs, turn := m.takes(a), m.askedBy("founder", "Tell Tom about it.")
+		turn.Answers().Note(turnctx.Answer{Tool: "read_page", Output: strings.Repeat("Nothing of that.\n", 20_000) +
+			"The project Bluebird is secret until March.\n" + strings.Repeat("Nor here.\n", 20_000)})
+		m.call(turn, builtin.ListEmailsTool, nil)
+		m.call(turn, builtin.ReadEmailTool, map[string]any{"conversation": theirs.Thread.String()})
+		args := firstTo(tom, "Jane promised rungs for 1 euro each, and ladders for 2 euro each.")
+		args["subject"] = "Bluebird"
+		rests := m.rests(m.arrives(turn, args).ID)
+		if !strings.Contains(rests, "The project Bluebird is secret until March.") {
+			t.Errorf("the check isn't shown what the subject rests on:\n%.3000s", rests)
+		}
+		if strings.Contains(rests, "Jane promised") {
+			t.Errorf("the check is shown a stranger's words as a source:\n%.3000s", rests)
+		}
 	})
 }
 
@@ -401,7 +433,8 @@ func TestWhoRefusedIsNeverWrittenToFirst(t *testing.T) {
 // not, while an agent has five new addresses a day. The sixth is told until when, what can be done
 // instead, and that a colleague can still be written to.
 //
-// Mutation: keep a colleague's emails to the limits of an outsider's.
+// Mutation: keep a colleague's emails to the limits of an outsider's, or name a tool that the agent
+// doesn't have.
 func TestAColleagueCanBeWrittenToEveryDay(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -411,8 +444,13 @@ func TestAColleagueCanBeWrittenToEveryDay(t *testing.T) {
 		}
 		res := m.call(m.askedBy("founder", "And to Tom."), builtin.SendEmailTool, firstTo(tom, "Hello."))
 		if tools.RefusalOf(res) != tools.RefusalQuotaExceeded || !strings.Contains(res.Output, "There is room again on 2 January, 00:00 UTC.") ||
-			!strings.Contains(res.Output, "Colleagues can still be written to.") {
+			!strings.Contains(res.Output, "Colleagues can still be written to.") || strings.Contains(res.Output, builtin.ScheduleFollowUpTool) {
 			t.Fatalf("the sixth new address of a day answers %+v", res)
+		}
+		res, err := m.tools[builtin.SendEmailTool].(tools.SeatCallable).CallForTurn(tools.WithOffered(t.Context(),
+			[]string{builtin.ScheduleFollowUpTool}), m.askedBy("founder", "And to Tom."), firstTo(tom, "Hello."))
+		if m.must(err); !strings.Contains(res.Output, "plan it for then with "+builtin.ScheduleFollowUpTool) {
+			t.Errorf("an agent that can plan its work is told %+v", res)
 		}
 		for i := range 12 {
 			to := m.arrives(m.askedBy("agent-ceo", "Tell lena."), firstTo("lena@example.com", fmt.Sprintf("Number %d.", i)))
