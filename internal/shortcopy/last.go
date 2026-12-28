@@ -74,6 +74,7 @@ func (r *record) lastWhole(stream string, mine streamCopy, now time.Time) (Last,
 			}
 		case whole && r.goesAsFar(stream, member, mine.last, now):
 			return Last{}, false
+		case r.said[member].off: // It shows none until it is started again, however long that takes.
 		case (whole || cut && !doubt.told) && now.Sub(r.said[member].since) < r.settled:
 			fresh = append(fresh, member)
 		}

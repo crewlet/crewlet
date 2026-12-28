@@ -27,7 +27,8 @@ func (r *record) startedAnew(member peerID) {
 // doubts takes member's whole copies for ones that may have been cut down while it wasn't heard: by a crash, or by the leader
 // it came back to. WHOLE IS A WORD ON ONE COPY, AND A CLEAN START CAN CUT THAT DOWN TOO: what was written without it the member
 // takes on from whoever leads by then, and with that the gaps of a short leader's. So for [record.lastWhole] it counts as
-// whole again by a look since. NOT WHERE EVERY OTHER COPY COUNTS AS WHOLE: then there is none to be cut down to.
+// whole again by a look since. NOT WHERE EVERY OTHER COPY COUNTS AS WHOLE: then there is none to be cut down to. That they do
+// is by an earlier look as well, and where one of those was wrong, so is this.
 //
 // It may have come back short itself. So whatever started after it was last heard may have been cut down to that.
 func (r *record) doubts(member peerID, crashed bool) {
