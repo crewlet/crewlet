@@ -577,7 +577,8 @@ func Ahead(v View, l Limits, id uuid.UUID, by string) (Change, error) {
 //
 // A check and a delivery are ended by whoever claimed them, or the error is [email.ErrLost].
 // Only a delivery that the other mail server took is believed of a claim that is over, since
-// a copy more would be the price of not listening.
+// a copy more would be the price of not listening. One of the last line that isn't due is
+// [email.ErrLost] too, since another server was faster to tell its agent.
 func End(v View, l Limits, id uuid.UUID, by string, o email.Outcome) (Change, error) {
 	d, err := decide(v, l, VerbEnd)
 	if err != nil {
