@@ -20,6 +20,8 @@ interface HarnessFacts {
   login?: "command" | "adopt";
   /** The engine can run it with no web tools (`overrides.web_tools: denied`). */
   webDeniable?: boolean;
+  /** The engine turns on its own auto mode in a coding run (`auto_mode`). */
+  autoMode?: boolean;
   /** Ask Crewlet can run on it: web denied, it keeps no tool of its own. */
   assistant?: boolean;
   /** Its reasoning effort levels, lowest first; empty where it has no setting the engine passes. */
@@ -34,6 +36,7 @@ export const HARNESS_FACTS: Readonly<Record<string, HarnessFacts>> = {
   "claude-code": {
     binary: "claude",
     webDeniable: true,
+    autoMode: true,
     assistant: true,
     signIns: ["api-key", "host-login", "token", "cloud"],
     keyEnv: "ANTHROPIC_API_KEY",

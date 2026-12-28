@@ -191,7 +191,7 @@ func (o *mailWorld) enter(entries ...EmailEntry) {
 
 // asks has e ask this world.
 func (o *mailWorld) asks(e *Engine) *Engine {
-	e.email.world = &emailWorld{names: o, greet: o.greet, box: o.box,
+	e.email.world = &emailWorld{names: o, greet: o.greet, box: o.box, listen: noPort, client: clientOf, locks: canLock,
 		cards: func() []netip.Addr { o.mu.Lock(); defer o.mu.Unlock(); return slices.Clone(o.cards) }}
 	return e
 }
@@ -325,10 +325,13 @@ func entriesOf(t *testing.T, e *Engine) []EmailEntry {
 	return state.Entries
 }
 
+// ofTheMachine are the tests that go by what the machine under a mail server has.
+var ofTheMachine = []string{emailPortTest, emailLockTest, "memory", "room"}
+
 // aMailServer is a node called id that is ready to be a mail server but for its door: with the
 // company's key, in a world of its own in which somebody made every entry that it prints, a
-// minute ago, so that no answer from before is about them. It runs no model, so the tests of the
-// two that check are left out.
+// minute ago, so that no answer from before is about them. It runs no model and has no machine of
+// its own, so the tests of these are left out.
 //
 //fixedwait:bubble
 func aMailServer(t *testing.T, fleet *coordmem.Fleet, id string) (*Engine, *mailWorld) {
@@ -336,7 +339,9 @@ func aMailServer(t *testing.T, fleet *coordmem.Fleet, id string) (*Engine, *mail
 	o := aWorld(mailOne)
 	e := o.asks(readyEmailNode(t, fleet, id, emailCompany(t, emailDoc)))
 	e.email.signing.key = testKey()
-	e.email.tests = slices.DeleteFunc(e.emailTests(), func(t emailTest) bool { return strings.HasPrefix(t.name, "check_") })
+	e.email.tests = slices.DeleteFunc(e.emailTests(), func(t emailTest) bool {
+		return strings.HasPrefix(t.name, "check_") || slices.Contains(ofTheMachine, t.name)
+	})
 	o.enter(entriesOf(t, e)...)
 	time.Sleep(emailShownFor)
 	return e, o
@@ -603,7 +608,7 @@ func TestAContainerCountsWhereItCouldSendForTheCompany(t *testing.T) {
 	pods := strings.Replace(emailDoc, "    default_run_in: container\n    local: {image: ghcr.io/example/box:1}\n",
 		"    default_run_in: kubernetes\n    kubernetes: {image: ghcr.io/example/box:1, namespace: boxes}\n", 1)
 	double := strings.Replace(emailDoc, "    default_run_in: container\n    local: {image: ghcr.io/example/box:1}\n", "    fake: true\n", 1)
-	none := placement.NodeProfile{Roles: placement.RoleSet{placement.RoleData: {}}}
+	none := placement.NodeProfile{Roles: placement.RoleSet{placement.RoleData: {}, placement.RoleMail: {}}}
 	checks := placement.NodeProfile{Roles: placement.RoleSet{placement.RoleData: {}, placement.RoleGitlet: {}}}
 	const spf = "TXT agents.example.com"
 	for name, c := range map[string]struct {
@@ -938,7 +943,7 @@ func TestWhatHoldsIsTriedEveryHour(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				e, o := aMailServer(t, coordmem.NewFleet(), "node-a")
 				if !boxes {
-					e.profile = placement.NodeProfile{Roles: placement.RoleSet{placement.RoleData: {}}}
+					e.profile = placement.NodeProfile{Roles: placement.RoleSet{placement.RoleData: {}, placement.RoleMail: {}}}
 				}
 				o.is(func(o *mailWorld) { o.takes = time.Second })
 				began := time.Now()

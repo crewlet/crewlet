@@ -14,8 +14,11 @@ type Process struct{}
 
 // Start starts nothing here: every wall is Linux's, and what needs them does not go on
 // without.
-func Start(context.Context, Command) (*Process, error) {
-	return nil, fmt.Errorf("%w: it needs Linux, and this is %s", ErrNoLock, runtime.GOOS)
+func Start(context.Context, Command) (*Process, error) { return nil, CanLock() }
+
+// CanLock says here why there is no lock for a process that talks.
+func CanLock() error {
+	return fmt.Errorf("%w: it needs Linux, and this is %s", ErrNoLock, runtime.GOOS)
 }
 
 // Open opens nothing here.

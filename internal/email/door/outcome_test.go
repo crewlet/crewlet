@@ -28,9 +28,9 @@ func full(o Outcome) verdict {
 // taken from the lines: a no that became a "later" is brought again for days, and a "later"
 // that became a no is an email that is lost.
 var (
-	yeses  = []Outcome{Open, Accepted, Held, Automatic, Returned, Again}
+	yeses  = []Outcome{Open, Accepted, Held, Automatic, Returned, Again, Dropped}
 	laters = []Outcome{Closed, PrivateClient, Busy, NetworkBusy, Alone, LaterDirectory, LaterChecks, LaterBook, LaterServer,
-		LaterPlace, LaterRoom, LaterDNS, LaterWord, LaterFault, Unfinished}
+		LaterPlace, LaterRoom, LaterDNS, LaterClosed, LaterWord, LaterFault, Unfinished}
 	noes = []Outcome{NoSuchAddress, Broken, TooLong, NoWriter, FromHere, Unproven, OtherDomain, OwnDomain, Program, Script, Macros,
 		LockedArchive, SealedArchive, Bulk, ShutOut, NoRoom, Stopped}
 )
@@ -44,6 +44,13 @@ func TestEveryOutcomeIsAYesALaterOrANo(t *testing.T) {
 			if a := full(o).answer(""); a.Code/100 != class || full(o).isNo() != (class == 5) {
 				t.Errorf("%s is answered with %d, want a %dyz", o, a.Code, class)
 			}
+		}
+	}
+	// Which of them are of a connection, so that nobody counts one as an email.
+	connection := []Outcome{Open, Closed, PrivateClient, Busy, NetworkBusy}
+	for _, o := range Outcomes() {
+		if o.OfConnection() != slices.Contains(connection, o) {
+			t.Errorf("%s is of a connection: %t", o, o.OfConnection())
 		}
 	}
 	all := slices.Sorted(slices.Values(slices.Concat(yeses, laters, noes)))

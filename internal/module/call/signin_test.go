@@ -125,6 +125,28 @@ func TestARequestGoesOutAsWhoeverSignedIn(t *testing.T) {
 	}
 }
 
+// A REQUEST IS SIGNED WITH ONE TOKEN THROUGHOUT, though there is another by the time a second
+// part of it names the sign-in.
+func TestEveryPartOfARequestHasTheSameToken(t *testing.T) {
+	twice := strings.Replace(moduletest.Club, `{Authorization: "Bearer {company.token}"}`,
+		`{Authorization: "Bearer {company.token}", X-Member: "{company.token}"}`, 1)
+	b, n := benchOf(t, twice, map[string]any{"company.client_id": "crewlet"}), 0
+	b.signIn = func(context.Context) (*SignIn, error) {
+		return &SignIn{ID: "ada", Token: func(context.Context) (string, error) {
+			n++
+			return fmt.Sprintf("token-%d", n), nil
+		}}, nil
+	}
+	if _, err := b.tool(t, "members", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range b.vendor.requests() {
+		if one, two := r.header.Get("Authorization"), r.header.Get("X-Member"); two == "" || one != "Bearer "+two {
+			t.Errorf("a request went out with %q and %q", one, two)
+		}
+	}
+}
+
 // WITH A SIGN-IN THAT IS NO GOOD NOTHING IS SENT, and what is told of it says who can help:
 // a person where it is over, and nobody where the vendor may be there the next time.
 func TestWithoutASignInNothingIsSent(t *testing.T) {

@@ -50,7 +50,7 @@ import {
 import type { WizardStep } from "../../parts.tsx";
 import { methodWords } from "./SignInStep.tsx";
 import { Waiting } from "../../Waiting.tsx";
-import { webToolsWords } from "./LimitsStep.tsx";
+import { autoModeWords, hasAutoMode, webToolsWords } from "./LimitsStep.tsx";
 import { seatChangesOf } from "../uses.ts";
 import { memberModels } from "../../fleets/data.ts";
 import { ConfigWarnings } from "~/components/ConfigWarnings.tsx";
@@ -272,6 +272,7 @@ export function Review({
             `${draft.concurrent || DEFAULT_HARNESS_MAX_CONCURRENT} processes at once, ${draft.timeout || DEFAULT_HARNESS_TIMEOUT_SECONDS} s without progress`,
           ] as const,
           ["Web tools", webToolsWords(draft.webDenied)] as const,
+          ...(hasAutoMode(draft) ? [["Auto mode", autoModeWords(draft.autoMode)] as const] : []),
           ["Test call", testRow] as const,
         ]}
       />

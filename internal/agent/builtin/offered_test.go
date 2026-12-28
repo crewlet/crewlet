@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/colleague"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
+	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -381,7 +382,8 @@ func TestScheduleFollowUpSaysAHarnesssOwnSchedulingStartsNoTurn(t *testing.T) {
 // AN ANSWER NAMES ANOTHER TOOL ONLY TO A CALLER OFFERED IT (ADR-0214): a
 // stopped move's restore, a missing page's search, my_work's call that answers
 // a question and its pointer to the inbox, the lookup a refusal of an unknown
-// handle, a message to nobody and a share with no seat point to, and the
+// handle, a message to nobody and a share with no seat point to, the email to
+// read before it is answered or closed, and the
 // warning that call_meet reaches no person each answer a caller offered the tool
 // with it and any other with none, as an operator's assistant holds
 // restore_work_item and work_inbox and never lookup_colleague, and a seat the
@@ -398,6 +400,16 @@ func TestAnAnswerNamesAnotherToolOnlyToACallerOfferedIt(t *testing.T) {
 	for i := range builtin.ToolAnswerBytes / 256 {
 		oversized.Assigned = append(oversized.Assigned, worklet.TaskRow{ID: fmt.Sprintf("t%d", i),
 			Key: fmt.Sprintf("ENG-%d", i), Title: strings.Repeat("a long title ", 24)})
+	}
+	mail := newMails(t)
+	unread := mail.turnOf(mail.comes(email.WhoOutsider, "Where is my order?")) // a turn that goes on with work for its writer
+	unread.ConversationKey, unread.WakeIDs = "worklet:ENG-1", nil
+	onEmail := func(t *testing.T, ctx context.Context, tool string, args map[string]any) tools.Result {
+		got, err := mail.tools[tool].(tools.SeatCallable).CallForTurn(ctx, unread, args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
 	}
 	for name, tc := range map[string]struct {
 		named string
@@ -450,6 +462,12 @@ func TestAnAnswerNamesAnotherToolOnlyToACallerOfferedIt(t *testing.T) {
 				t.Fatal(err)
 			}
 			return got
+		}},
+		"an email to answer that nobody read": {builtin.ReadEmailTool, func(t *testing.T, ctx context.Context) tools.Result {
+			return onEmail(t, ctx, builtin.SendEmailTool, map[string]any{"text": "It is on its way."})
+		}},
+		"an email to close that nobody read": {builtin.ReadEmailTool, func(t *testing.T, ctx context.Context) tools.Result {
+			return onEmail(t, ctx, builtin.CloseEmailTool, map[string]any{"reason": "needs_no_answer"})
 		}},
 		"a person looked up": {builtin.CallMeetTool, func(t *testing.T, ctx context.Context) tools.Result {
 			tool := registered(t, builtin.Deps{}, builtin.LookupColleagueTool)

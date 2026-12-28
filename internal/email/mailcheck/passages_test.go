@@ -255,3 +255,49 @@ func BenchmarkPassages(b *testing.B) {
 		mailcheck.Passages("Plan B costs €49 a month, order 4711 is with Mr Novak: https://example.com/terms", given)
 	}
 }
+
+// WHAT AN EMAIL RESTED ON IS KNOWN AGAIN BY ITS PASSAGES, whatever room they had. So the same words
+// are asked about once more only after their agent has read something new, and who writes others in
+// their place hands on what the first ones rested on, and not what it has read itself.
+//
+// Mutation: compare whole texts, take a short answer for a part of a longer one, or forget those
+// of which nothing had room.
+func TestWhatAnEmailRestedOnIsKnownAgain(t *testing.T) {
+	t.Parallel()
+	const text = "Order 4711 left on 3 December."
+	small := []email.Source{{Tool: "get_order", Text: "Order 4711 left", Seen: true}, {Tool: "Their page", Text: "It left on 3 December."}}
+	large := slices.Clone(small)
+	for i := range 90 {
+		large = append(large, email.Source{Tool: "read_page", Seen: true,
+			Text: fmt.Sprintf("Page %d.\n%sOrder %d left on %d December.\n%s", i, strings.Repeat("Nothing here.\n", 90), 4700+i, i%9+1, strings.Repeat("Nor here.\n", 90))})
+	}
+	for name, read := range map[string][]email.Source{"nothing": nil, "little": small, "more than there is room for": large} {
+		stored := mailcheck.Passages(text, read)
+		if mailcheck.HasMore(read, stored) {
+			t.Errorf("%s: what was read then is new now", name)
+		}
+		if passages, _ := mailcheck.Besides(read, stored); len(passages) > 0 {
+			t.Errorf("%s: the passages of what it has read are handed on beside it: %v", name, passages)
+		}
+		passages, more := mailcheck.Besides(nil, stored)
+		if again := mailcheck.WithMore(passages, more); !slices.Equal(again, stored) {
+			t.Errorf("%s: another run hands on %d texts and %d more of %d", name, len(passages), more, len(stored))
+		}
+		if (more > 0) != (name == "more than there is room for") {
+			t.Fatalf("%s: %d texts had no room, so this shows nothing", name, more)
+		}
+		for what, s := range map[string]email.Source{
+			"another page":                      {Tool: "read_page", Text: "Order 4711 left on 4 December.", Seen: true},
+			"more than it said before":          {Tool: "get_order", Text: "Order 4711 left on 3 December", Seen: true},
+			"the same from another tool":        {Tool: "find_order", Text: "Order 4711 left", Seen: true},
+			"what only the agent says it reads": {Tool: "get_order", Text: "Order 4711 left"},
+		} {
+			if !mailcheck.HasMore(append(slices.Clone(read), s), stored) {
+				t.Errorf("%s: %s is nothing new", name, what)
+			}
+		}
+	}
+	if given := mailcheck.WithMore(small, 0); !slices.Equal(given, small) {
+		t.Errorf("where nothing is lost %v is said", given)
+	}
+}

@@ -490,6 +490,12 @@ func (r *retention) reading(ctx context.Context, now time.Time,
 	if r.issuer != nil {
 		r.issuer(&out)
 	}
+	if r.emailDoor != nil {
+		r.emailDoor(ctx, &out)
+	}
+	if r.email != nil {
+		r.email(&out)
+	}
 	nodes.reading(now, &out)
 	r.observed(&out, window)
 	// HOW FAR THIS NODE'S CLOCK, AND THE BROKER MEMBER'S, STAND FROM THE

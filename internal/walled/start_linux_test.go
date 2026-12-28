@@ -110,7 +110,8 @@ func contained() {
 
 // withoutLandlock is an engine on a machine that has none, which a filter makes of any. It
 // starts a process as it should, one that has to have Landlock although its engine does not
-// ask, and one behind the filter alone. It says what came of each.
+// ask, and one behind the filter alone. It says what came of each, and then what it says
+// where it is only asked.
 func withoutLandlock() {
 	behindOwn(slices.Concat([]unix.SockFilter{bpfLoad(callNumber)}, each(unknown, unix.SYS_LANDLOCK_CREATE_RULESET),
 		[]unix.SockFilter{bpfEnd(allow)})...)
@@ -124,6 +125,7 @@ func withoutLandlock() {
 		_, err = set(context.Background(), p, "count processors", nil)
 	}
 	fmt.Println(err)
+	fmt.Println(CanLock())
 }
 
 // endsThreads is an engine behind a filter that ends the thread of a call: of any by its other
@@ -160,7 +162,7 @@ func TestATryThatEndsItsThread(t *testing.T) {
 	const starting = "starting crewlet many behind its walls: the lock on this process does not hold: "
 	for try, want := range map[string]string{
 		"open a socket by the call's other number": "<nil>",
-		ringTry: starting + "it did not say whether it could " + ringTry,
+		ringTry: starting + "it did not say whether it could " + ringTry + " (Linux " + release() + ")",
 	} {
 		said, err := exec.CommandContext(t.Context(), os.Args[0], "ends threads", try).Output()
 		if err != nil || string(said) != want+"\n" {
@@ -193,10 +195,14 @@ func TestAProcessThatIsNotHeldIsNotStarted(t *testing.T) {
 				on.starting = 100 * time.Millisecond
 			}
 			p, err := on.start(t.Context(), Command{Name: name, Memory: 256 << 20})
+			is := strings.HasPrefix(want, ErrNotHeld.Error())
+			if is {
+				want += " (Linux " + release() + ")"
+			}
 			if p != nil || err == nil || err.Error() != starting+name+" behind its walls: "+want {
 				t.Errorf("it came to %v, want %q", err, want)
 			}
-			if is := strings.HasPrefix(want, ErrNotHeld.Error()); errors.Is(err, ErrNotHeld) != is {
+			if errors.Is(err, ErrNotHeld) != is {
 				t.Errorf("%v is %v: %t, want %t", err, ErrNotHeld, !is, is)
 			}
 			var end *EndError
@@ -256,7 +262,7 @@ func TestAThreadIsSeenToBeHeld(t *testing.T) {
 }
 
 // THERE IS NO PROCESS WITHOUT LANDLOCK, whichever side would let there be one, and the
-// filter holds by itself.
+// filter holds by itself. Whoever only asks is told what a start comes to.
 func TestAMachineWithoutLandlock(t *testing.T) {
 	said, err := exec.CommandContext(t.Context(), os.Args[0], "without Landlock").Output()
 	if err != nil {
@@ -267,9 +273,10 @@ func TestAMachineWithoutLandlock(t *testing.T) {
 		noLandlock(unix.ENOSYS).Error(),
 		"starting crewlet strict behind its walls: " + ErrNoLock.Error(),
 		"<nil>",
+		noLandlock(unix.ENOSYS).Error(),
 	} {
 		if came[i] != want {
-			t.Errorf("start %d came to %q, want %q", i+1, came[i], want)
+			t.Errorf("line %d is %q, want %q", i+1, came[i], want)
 		}
 	}
 }

@@ -51,6 +51,15 @@ const FORGE: LinkHost = {
     ],
   },
 };
+const TRACKER: LinkHost = {
+  kind: "module",
+  url: "https://tracker.example.com/acme/issue",
+  app: {
+    title: "Acme Tracker",
+    logo: "<svg/>",
+    forms: [{ address: "https://tracker.example.com/acme/issue/{key}", shown: "{key}" }],
+  },
+};
 const JIRA: LinkHost = { kind: "jira", url: "https://jira.example.com" };
 const WIKI: LinkHost = { kind: "confluence", url: "https://wiki.example.com/confluence" };
 
@@ -231,6 +240,37 @@ describe("what an address is", () => {
       place: null,
     });
     expect(describeLink("https://forge.example.com/acme/web/changes/41", [])?.app).toBeNull();
+  });
+
+  // AN ITEM OF ANOTHER WORKSPACE IS NOT THE COMPANY'S, and is never drawn as one.
+  test("an item of a module's tracker reads as its key, and opens with nothing else it carried", () => {
+    const app = { name: "Acme Tracker", vendor: null, logo: "<svg/>" };
+    const item = {
+      app,
+      label: "ENG-42",
+      code: true,
+      canonical: "https://tracker.example.com/acme/issue/ENG-42",
+      place: null,
+    };
+    for (const url of [
+      "https://tracker.example.com/acme/issue/ENG-42",
+      "https://tracker.example.com/acme/issue/ENG-42/sign-in-here?next=evil#x",
+    ]) {
+      expect(describeLink(url, [FORGE, TRACKER])).toEqual(item);
+    }
+    for (const url of [
+      "https://tracker.example.com/other/issue/ENG-42",
+      "https://tracker.example.com/acme/issue",
+      "https://tracker.example.com/acme/issue/a%2Fb",
+      "https://tracker.example.com/acme/issue/Sign%20in",
+      `https://tracker.example.com/acme/issue/${"a".repeat(37)}`,
+      "https://tracker.example.com.evil.net/acme/issue/ENG-42",
+    ]) {
+      expect(describeLink(url, [FORGE, TRACKER]), url).toMatchObject({
+        canonical: null,
+        code: false,
+      });
+    }
   });
 
   test("a self-hosted app is the company's only where its own hosts say so, path prefix and all", () => {

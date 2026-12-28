@@ -141,9 +141,10 @@ roles:
 
 // THE MODELS SCREEN KNOWS EVERY HARNESS AS ITS PROFILE READS: the sign-ins, key
 // variable, login, web and Ask Crewlet rules and effort levels HARNESS_FACTS
-// gives each built-in harness are its profile's, so the wizard offers nothing
-// the engine refuses. Which harness runs a seat's executor is not among them:
-// `llm_entries` serves it (`executor_harnesses`).
+// gives each built-in harness are its profile's, and its auto mode is what the
+// engine takes on an entry, so the wizard offers nothing the engine refuses.
+// Which harness runs a seat's executor is not among them: `llm_entries` serves
+// it (`executor_harnesses`).
 func TestTheModelsScreenKnowsEveryHarnessAsItsProfileReads(t *testing.T) {
 	t.Parallel()
 	body, err := clientsource.Literal(clientsource.Tree(t), "HARNESS_FACTS")
@@ -217,9 +218,10 @@ func TestTheModelsScreenKnowsEveryHarnessAsItsProfileReads(t *testing.T) {
 			{"effortNote", one(facts, "effortNote"), p.EffortNote},
 			{"webDeniable", one(facts, "webDeniable"), map[bool]string{true: "true"}[slices.Contains(harnessprofile.WebDeniable(), name)]},
 			{"assistant", one(facts, "assistant"), map[bool]string{true: "true"}[slices.Contains(harnessprofile.HelperEligible(), name)]},
+			{"autoMode", one(facts, "autoMode"), map[bool]string{true: "true"}[takesAutoMode(t, name)]},
 		} {
 			if tc.got != tc.want {
-				t.Errorf("%s: %s %q, want the profile's %q", name, tc.field, tc.got, tc.want)
+				t.Errorf("%s: %s %q, want the engine's %q", name, tc.field, tc.got, tc.want)
 			}
 		}
 		levels := p.EffortLevels()
@@ -303,4 +305,12 @@ func TestEverySignInTheModelsWizardOffersIsOneTheEngineTakes(t *testing.T) {
 			}
 		}
 	}
+}
+
+// takesAutoMode is whether the engine takes an entry that turns harness's auto mode on.
+func takesAutoMode(t *testing.T, harness string) bool {
+	t.Helper()
+	_, err := config.ParseCompany([]byte("name: Acme\nproviders:\n  llm:\n    m: {harness: " + harness +
+		", model: sonnet, auto_mode: true}\n"))
+	return len(problemsAt(err, "providers.llm.m.auto_mode")) == 0
 }

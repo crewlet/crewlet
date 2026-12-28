@@ -67,8 +67,30 @@ const (
 	emailDomainsFor = time.Minute
 )
 
-// Target is whom an address of the company's stands for: an agent, by its handle, or the
-// email that a return address was made for. PEOPLE HAVE NONE HERE.
+// Now is whether an email may come to this server at this moment, and the error why not. All of it is
+// in memory, since every connection asks, and each email once more before it is taken.
+//
+// WHAT IT TAKES HAS TO GET SOMEWHERE, so a server that takes on no work, or doesn't reach the
+// company's streams, takes no email either.
+func (w *emailWho) Now(context.Context) error {
+	e := w.engine
+	switch {
+	case e.ShuttingDown():
+		return errors.New("engine: this server is going down")
+	case !e.emailDoorOpen():
+		return errors.New("engine: a test of this mail server says no")
+	case !e.admits():
+		return errors.New("engine: this server takes on no work now")
+	}
+	if err := e.emailOn(); err != nil {
+		return err
+	}
+	return e.BrokerLink()
+}
+
+// Target is whom an address of the company's stands for: an agent, by its handle, a system or a
+// site that the company listed (emailprivate.go), or the email that a return address was made
+// for. PEOPLE HAVE NONE HERE.
 //
 // [email.ErrNobody] IS A NO FOR GOOD, so only a server says it that runs the settings the
 // whole fleet is to run, while no other one runs a Crewlet that does more with email. Whom
@@ -111,7 +133,11 @@ func (w *emailWho) target(ctx context.Context, c *Company, to mailtext.Address) 
 		}
 		return email.Target{Agent: reads, Postmaster: true}, nil
 	case strings.Contains(handle, "."):
-		// NO HANDLE HAS A DOT, and every return address does, so the book is asked only here.
+		// NO HANDLE HAS A DOT, and every address does that the engine makes itself: first those
+		// that the settings lead to, and only for the others the book.
+		if private, err := w.private(ctx, c, to); err != nil || private.Private() {
+			return private, err
+		}
 		emails, err := w.engine.allEmails()
 		if err != nil {
 			return email.Target{}, err
@@ -144,7 +170,13 @@ func (w *emailWho) carriedMost(ctx context.Context) (int, error) {
 // Writer is who the proven writer of an email is to the company. ONE OF ITS PEOPLE IS
 // SOMEBODY ACTIVE WHO HAS EXACTLY THIS ADDRESS and a seat, and only where both proofs hold,
 // since others can bring one of them about. Everybody else is an outsider, however well known.
-func (w *emailWho) Writer(ctx context.Context, p mailproof.Result) (email.Party, error) {
+//
+// AT A PRIVATE ADDRESS IT IS THE ONE THAT THE ADDRESS WAS GIVEN TO, or an outsider: nobody else
+// has any business there, one of the company's own people neither.
+func (w *emailWho) Writer(ctx context.Context, to email.Target, p mailproof.Result) (email.Party, error) {
+	if to.Private() {
+		return w.listedWriter(ctx, to, p)
+	}
 	party := email.Party{Who: email.WhoOutsider, Address: p.Writer, Name: p.Name, Proof: provenBy(p)}
 	_, seat, err := w.engine.emailPeople().At(ctx, p.Writer)
 	if err != nil {
@@ -244,8 +276,17 @@ func (a emailAccounts) At(ctx context.Context, address mailtext.Address) (accoun
 	if err != nil || row.Kind != iam.KindPerson || row.Stage != iam.StageActive {
 		return "", "", err
 	}
-	// A turn works for a seat, so somebody whose seat the company has given up has none here.
-	if seat := c.Org.SeatByHandle(row.Seat); seat == nil || !seat.IsHuman() {
+	// A turn works for a seat, so somebody whose seat the company has given up has none here. THAT
+	// IS A NO FOR GOOD, so as in [emailWho.Target] only a server says it that runs the settings the
+	// whole fleet is to run: one that is behind may know the account and not yet its seat.
+	isTheirs := func(c *Company) bool { seat := c.Org.SeatByHandle(row.Seat); return seat != nil && seat.IsHuman() }
+	if row.Seat != "" && !isTheirs(c) {
+		if c, err = a.engine.servedFleetRevision(ctx); err != nil {
+			return "", "", fmt.Errorf("this server may not have the newest settings, so it can't say that "+
+				"the company has given up a seat: %w", err)
+		}
+	}
+	if !isTheirs(c) {
 		return "", "", nil
 	}
 	// THE VERY ADDRESS, for the one that was looked up is without its plus tag, and what
@@ -282,7 +323,7 @@ func (a emailAccounts) copy(ctx context.Context) (*iamdomain.Reader, *iamdomain.
 // Own are the company's own domains: the one somebody registered that the agents' mail domain
 // is at or below, and those of its active people's addresses. A mail service is never one,
 // since anybody can have an address there, and of a domain that a service shares out among
-// its customers only the company's name below it is ([book.Owner]).
+// its customers only the company's name below it is ([mailtext.Owner]).
 func (w *emailWho) Own(ctx context.Context) ([]string, error) {
 	c := w.engine.Company()
 	if c == nil || c.Config == nil || c.Config.Email.Domain == "" {
@@ -299,7 +340,7 @@ func (w *emailWho) Own(ctx context.Context) ([]string, error) {
 func ownDomains(domains []string) []string {
 	var own []string
 	for _, domain := range domains {
-		if domain = book.Owner(strings.ToLower(domain)); !book.MailService(domain) {
+		if domain = mailtext.Owner(strings.ToLower(domain)); !book.MailService(domain) {
 			own = append(own, domain)
 		}
 	}

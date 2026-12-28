@@ -1203,6 +1203,13 @@ func TestTheOrgServicesAreTheBackendsClosedSets(t *testing.T) {
 			t.Errorf("a company running tracker %q is projected as %+v", b, got.Services)
 		}
 	}
+	// A CONNECTION IS A VENDOR'S, whatever the company calls it: the name is not every
+	// reader's.
+	if got := projectionOf(t, newApp(t, api.Options{Sources: queries.Sources{FleetTime: fleettime.New(nil, nil),
+		Company: companySource(t, &config.Company{Name: "Acme", Tracker: config.Tracker{Backend: "acme_tracker"}}),
+	}}), overviewReader); got.Services == nil || got.Services.Tracker != api.VendorService {
+		t.Errorf("a company whose tracker is a connection is projected as %+v", got.Services)
+	}
 	for _, b := range config.KnowledgeBackends {
 		got := projectionOf(t, newApp(t, api.Options{Sources: queries.Sources{FleetTime: fleettime.New(nil, nil),
 			Company: companySource(t, &config.Company{Name: "Acme",

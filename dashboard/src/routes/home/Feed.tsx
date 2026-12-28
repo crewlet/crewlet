@@ -38,7 +38,7 @@ import { indexOrg, type OrgIndex } from "~/lib/seats.ts";
 import { fmtDateCompact, parseUTC, plural, readerDay } from "~/lib/format.ts";
 import { dateTimeFormat, type DateShape } from "~/lib/formatters.ts";
 import { zone } from "~/lib/prefs.ts";
-import type { ChatVendor, CompanyFeedAnswer, FeedEntry, FeedWorkRow } from "~/protocol/index.ts";
+import type { ServiceVendor, CompanyFeedAnswer, FeedEntry, FeedWorkRow } from "~/protocol/index.ts";
 import {
   feedFilters,
   FEED_PHRASES,
@@ -261,7 +261,7 @@ function Key({ row }: { row: FeedWorkRow }) {
 
 /** A row in words: its mark, its sentence and the fact at its end. Every verb
  *  is `FEED_PHRASES`' or `scheduleVerb`'s — see `model.ts`. */
-function phrase(row: FeedEntry, index: OrgIndex, now: number, chat: ChatVendor | null) {
+function phrase(row: FeedEntry, index: OrgIndex, now: number, chat: ServiceVendor | null) {
   const w = row.work;
   if (w) {
     // WHOEVER THE RECORD NAMES (`iam.ActorFor`): a person the directory binds

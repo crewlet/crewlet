@@ -576,7 +576,7 @@ func (s *Surface) execute(ctx context.Context, name string, args toolargs.Args,
 		// cites this call reads the value out of this text and nowhere else
 		// ([turnctx.Seen]). A failed call showed nothing to cite.
 		turn.Answers().Note(turnctx.Answer{Tool: name, Origin: e.Origin, Args: args.Map(),
-			Output: recorded.Output})
+			Output: recorded.Output, OnlyReads: mcp.ReadOnlyProven(e.Annotations)})
 	}
 	if s.guard != nil && !res.Failed {
 		// SUCCESS ONLY. A load that named a key nobody has comes back

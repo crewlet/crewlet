@@ -35,15 +35,21 @@ const (
 	WhoPerson Who = "person"
 	// WhoSystem: a system the company listed, at the address it was given.
 	WhoSystem Who = "system"
+	// WhoSite: a site the company listed, at the address an agent signed up there with.
+	WhoSite Who = "site"
 	// WhoOutsider: anybody else.
 	WhoOutsider Who = "outsider"
 )
 
 // Whos is every [Who].
-var Whos = []Who{WhoPerson, WhoSystem, WhoOutsider}
+var Whos = []Who{WhoPerson, WhoSystem, WhoSite, WhoOutsider}
 
 // Valid reports one of [Whos].
 func (w Who) Valid() bool { return slices.Contains(Whos, w) }
+
+// Program reports a system or a site, which the company listed itself. Nobody reads there, so
+// an email of theirs owes no answer, and none may go to them.
+func (w Who) Program() bool { return w == WhoSystem || w == WhoSite }
 
 // Kind is what an email is, which decides what may become of it.
 type Kind string
@@ -184,7 +190,7 @@ type Party struct {
 	Address mailtext.Address
 	// Name is what they call themselves. Nothing is proven by it.
 	Name string `untrusted:"name"`
-	// Seat is a person's seat, or the name the company gave a system.
+	// Seat is a person's seat, the name the company gave a system, or the site's domain.
 	Seat string
 	// Proof says in the engine's words what proves the address.
 	Proof string
@@ -199,7 +205,13 @@ type Target struct {
 	Postmaster bool
 	// Returned is the email of ours whose return address it is. No agent is named then.
 	Returned uuid.UUID
+	// System and Site are the one that may write to a private address, the only one of the
+	// two that is set: a listed system by its name, or a listed site by its domain.
+	System, Site string
 }
+
+// Private reports an address that one listed system or site alone was given.
+func (t Target) Private() bool { return t.System != "" || t.Site != "" }
 
 // Fact is something odd about an email, which its check is told.
 type Fact struct {
@@ -315,7 +327,8 @@ func (m May) Valid() bool { return slices.Contains(Mays, m) }
 // Room is whether one more email fits into every limit.
 type Room struct {
 	May May
-	// Limit names the limit that says otherwise, and Until when it opens again.
+	// Limit names the limit that says otherwise, and Until when it opens again, which is zero
+	// where nobody knows.
 	Limit string
 	Until time.Time
 }
@@ -323,9 +336,9 @@ type Room struct {
 // Standing is how an email stands with the book of all emails (internal/email/book).
 type Standing struct {
 	ID uuid.UUID
-	// State is empty for an email that is not in it.
+	// State is empty for an email that is not in it, and Reason is [Message.Reason].
 	State  State
-	Reason string
+	Reason string `untrusted:"name"`
 	Word   Word
 	// Rest is until when no model is asked about it again, because they gave no word.
 	Rest time.Time
@@ -341,8 +354,10 @@ type Message struct {
 	// email it is an answer to.
 	ID, Thread, Answers uuid.UUID
 	// Agent is the handle of the agent it is to or from.
-	Agent  string
-	Reason string
+	Agent string
+	// Reason is why it stands as it does, one of the book's own words for that. Of an email
+	// that did not arrive it is the answer of the other side's mail server.
+	Reason string `untrusted:"name"`
 	Out    bool
 	Kind   Kind
 	State  State
@@ -367,6 +382,15 @@ type Message struct {
 	// Late is one whose AnswerBy has passed, by the clock of the book. What is to be done
 	// for it is the fixed sentence, and no longer a wake.
 	Late bool
+}
+
+// Answering are the Message-IDs that an answer to m names: those of the thread before it, and
+// m's own last, where it has one.
+func (m Message) Answering() []string {
+	if m.MessageID == "" {
+		return m.Refers
+	}
+	return append(slices.Clone(m.Refers), m.MessageID)
 }
 
 // Source is something an agent read before it wrote an email.
@@ -409,10 +433,12 @@ type Draft struct {
 	// Given are the emails that woke its run. Its agent has them, also where the book has not
 	// heard of that yet.
 	Given []uuid.UUID
-	// Another says that it is meant as one more, though an answer stands there.
-	Another bool
-	Agent   string
-	Subject string
+	// Another says that it is meant as one more, though an answer stands there. Again says that
+	// the same words rest on something that they didn't rest on before: where their check wanted
+	// other ones, it is to be asked about them once more.
+	Another, Again bool
+	Agent          string
+	Subject        string
 	// To is whom it goes to where it answers nobody.
 	To   Party
 	Body Body
@@ -448,6 +474,9 @@ type Ripe struct {
 	Agents, Domains []string
 	// Known leaves out every domain that has not taken an email of ours before.
 	Known bool
+	// Systems is whom the company has set for each listed system by now. An email of one goes by
+	// that agent, and not by the one it came for ([Outcome].Agent).
+	Systems map[string]string
 	// Begun are the emails that whoever asks took a step on already. They hide nothing: each
 	// is left out as long as it stands as it did then, also one that has waited too long.
 	Begun []Begun
@@ -467,9 +496,10 @@ type Begun struct {
 
 // Outcome is how a step of an email ended.
 type Outcome struct {
-	State  State
-	Word   Word
-	Reason string
+	State State
+	Word  Word
+	// Reason is [Message.Reason].
+	Reason string `untrusted:"name"`
 	// Silent is a model that works and gave no word.
 	Silent bool
 	// Unsure is a delivery that ended after its last bytes and before its answer.
@@ -478,6 +508,12 @@ type Outcome struct {
 	Dead bool
 	// Due brings the next step forward. It never puts it off.
 	Due time.Time
+	// Agent is whom the company has set for a listed system since its email came. The email stays
+	// accepted, and is that agent's.
+	Agent string
+	// Again is a wake that was let go before its turn began. The book sends most of them once, and
+	// this one once more.
+	Again bool
 }
 
 // Filter picks emails of the book. What is not set picks nothing out.

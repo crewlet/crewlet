@@ -18,7 +18,9 @@ type Row struct {
 	// Keys are what the row is found by.
 	Keys Keys
 
-	// Word is what the check said, and Asked when it said that, or was last asked in vain.
+	// Word is what the check said, and Asked when it said that. Where it gave no word, Asked is
+	// when it was last asked about an email that came in, and since when it is asked in vain
+	// about one that goes out, without the time in which nobody asked.
 	Word  email.Word
 	Asked time.Time
 	// Silent is how often in a row a model that works was asked and gave no word.

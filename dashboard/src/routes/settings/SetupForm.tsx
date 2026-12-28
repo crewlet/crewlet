@@ -105,7 +105,6 @@ import { NeedsFirst, SetupStepsAside, SetupStepsSheet } from "./SetupSteps.tsx";
 import { RedirectStep } from "./RedirectStep.tsx";
 import { AddIdentity } from "~/components/growth/SetupSteps.tsx";
 import { useNarrowerThan } from "~/lib/useNarrowerThan.ts";
-import { SERVICE_NAMES } from "~/lib/services.ts";
 import { useWaiting } from "~/lib/waiting.ts";
 import type { ConnectionTo } from "./integrations/address.ts";
 
@@ -431,29 +430,40 @@ export const HELD = "••••••••••••••••";
 /** What an empty needed answer says under its field. */
 const NEEDED = "Fill this in to continue.";
 
-/**
- * What holds a surface's place: the Crewlet service the company document
- * declares there (`held_by`), which the engine refuses to run beside it.
- */
-export function heldReason(surface: string, heldBy: string): string {
-  if (heldBy === "doclet") {
-    return (
-      `${SERVICE_NAMES.knowledge} is this company's knowledge base, so ${surface} cannot ` +
-      "run beside it: the two would split its pages between them."
-    );
-  }
-  if (heldBy === "worklet") {
-    return (
-      `${SERVICE_NAMES.tracker} is this company's work tracker, so ${surface} cannot ` +
-      "run beside it: the two would split its work between them."
-    );
-  }
-  return `This company runs its own service in ${surface}'s place.`;
+/** A surface whose place the company document gives to something else (`held_by`). */
+export interface HeldSurface {
+  /** What a person calls the surface. */
+  name: string;
+  as: SetupToolState["held_as"];
+  /** What a person calls the service or the app that has its place. */
+  by: string;
+}
+
+export function heldSurface(section: { name: string; tool: SetupToolState }): HeldSurface {
+  const { held_as, held_by, held_by_title } = section.tool;
+  return { name: section.name, as: held_as, by: held_by_title ?? held_by ?? "Another app" };
+}
+
+/** What each surface that can be held is to the company, and what two of them would split. */
+const HELD_AS: Readonly<Record<NonNullable<SetupToolState["held_as"]>, readonly [string, string]>> =
+  {
+    knowledge: ["knowledge base", "pages"],
+    tracker: ["work tracker", "work"],
+  };
+
+/** What holds a surface's place, which the engine refuses to run beside it. */
+export function heldReason({ name, as, by }: HeldSurface): string {
+  if (!as) return `${by} has ${name}'s place in this company.`;
+  const [what, split] = HELD_AS[as];
+  return (
+    `${by} is this company's ${what}, so ${name} cannot run beside it: ` +
+    `the two would split its ${split} between them.`
+  );
 }
 
 /** Why a surface is not on the form, said above the fields that are. */
-export function heldWords(surface: string, heldBy: string): string {
-  return `${surface} is left out. ${heldReason(surface, heldBy)} Configuration changes this.`;
+export function heldWords(surface: HeldSurface): string {
+  return `${surface.name} is left out. ${heldReason(surface)} Configuration changes this.`;
 }
 
 /**
@@ -1493,7 +1503,7 @@ export function SetupForm({
             ))}
             {held.map((section) => (
               <Callout key={sectionKey(section) + ":held"} variant="neutral">
-                <span>{heldWords(section.name, section.tool.held_by ?? "")}</span>
+                <span>{heldWords(heldSurface(section))}</span>
               </Callout>
             ))}
             {manualSeats && (

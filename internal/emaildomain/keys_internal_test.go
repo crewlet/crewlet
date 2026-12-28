@@ -85,6 +85,36 @@ func TestAHashIsMadeWithTheCompanysKey(t *testing.T) {
 	}
 }
 
+// A PRIVATE ADDRESS IS MADE WITH THE COMPANY'S KEY AS WELL, and is no hash that stands in the
+// book: whoever reads one of those there can tell no address by it.
+//
+// Mutation: make it without the key, or with the label of [Keys.Hash].
+func TestAPrivateAddressIsMadeWithTheCompanysKey(t *testing.T) {
+	t.Parallel()
+	of := func(k *Keys, whom ...string) string {
+		mac := k.Private(whom...)
+		return hex.EncodeToString(mac[:])
+	}
+	one := of(keysOf(t, 1, 2), "site", "maya", "tool.example.com")
+	if one != of(keysOf(t, 9, 2), "site", "maya", "tool.example.com") {
+		t.Error("one key gives two")
+	}
+	if strings.HasPrefix(one, keysOf(t, 1, 2).Hash("site\x00maya\x00tool.example.com")) {
+		t.Error("a hash of the book is the beginning of it")
+	}
+	for name, other := range map[string]string{
+		"another key":   of(keysOf(t, 1, 3), "site", "maya", "tool.example.com"),
+		"another agent": of(keysOf(t, 1, 2), "site", "ben", "tool.example.com"),
+		"another site":  of(keysOf(t, 1, 2), "site", "maya", "shop.example.com"),
+		"a system":      of(keysOf(t, 1, 2), "system", "maya", "tool.example.com"),
+		"other cuts":    of(keysOf(t, 1, 2), "site", "may", "atool.example.com"),
+	} {
+		if other == one {
+			t.Errorf("%s has the same one", name)
+		}
+	}
+}
+
 // A KEY THAT IS NONE IS REFUSED BY ITS NAME, and its value is in no error.
 func TestAKeyThatIsNoneIsRefusedByItsName(t *testing.T) {
 	t.Parallel()
