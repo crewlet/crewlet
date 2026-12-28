@@ -664,7 +664,7 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		t.toldOf(browser.Taint)
 	}
 	offered := suggestedIn(history.Cards)
-	t.desktop, t.held = ts.DesktopBrowser, ts.HeldFiles
+	t.desktop = ts.DesktopBrowser
 	// THE PLAN'S OWN QUESTION IS NEVER THE PERSON'S: it opens no place,
 	// gives no value as theirs and moves no plan (ADR-0186).
 	t.plansOwn = byPlan

@@ -228,15 +228,13 @@ type PlanClaim struct {
 }
 
 // PlanAct is a one-shot act of the dashboard's plan runner on a step: it
-// starts the step's browser run, saves a key the desktop app holds, or asks
-// Ask Crewlet about the step in the engine's words ([PlanAsks]).
+// starts the step's browser run, or asks Ask Crewlet about the step in the
+// engine's words ([PlanAsks]).
 type PlanAct string
 
 const (
 	// PlanActBrowser starts the step's run in the desktop browser.
 	PlanActBrowser PlanAct = "browser"
-	// PlanActSaveKey saves the key the desktop app holds for the step.
-	PlanActSaveKey PlanAct = "save_key"
 	// PlanActPrepare asks Ask Crewlet to prepare a goal step's change.
 	PlanActPrepare PlanAct = "prepare"
 	// PlanActFill asks Ask Crewlet to do a setup step whose form the
@@ -254,7 +252,7 @@ const (
 )
 
 // PlanActs are the seven.
-var PlanActs = []PlanAct{PlanActBrowser, PlanActSaveKey, PlanActPrepare, PlanActFill, PlanActAsk,
+var PlanActs = []PlanAct{PlanActBrowser, PlanActPrepare, PlanActFill, PlanActAsk,
 	PlanActMissing, PlanActUnconfirmed}
 
 // Valid reports whether a is an act this build knows.
