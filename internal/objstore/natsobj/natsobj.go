@@ -688,6 +688,9 @@ func lookupBucket(ctx context.Context, js jetstream.JetStream, timing jsprovisio
 func boundBucket(ctx context.Context, js jetstream.JetStream, timing jsprovision.Timing,
 	held jetstream.StreamConfig, maxBytes int64) (jetstream.Stream, error) {
 
+	// ALSO WHILE A COPY IS TAKEN ANEW (internal/shortcopy), whose mark this may
+	// bring back: nobody repeats this write, and what lifts the mark begins only
+	// later in a start, so one that waited for that would never end.
 	held.MaxBytes = maxBytes
 	var stream jetstream.Stream
 	err := timing.Write(ctx, func(ctx context.Context) error {
@@ -823,6 +826,10 @@ func (b *Backend) Seal(ctx context.Context) error {
 	if info.Config.Sealed {
 		return nil
 	}
+	// NO WAIT FOR A COPY THAT IS TAKEN ANEW (internal/shortcopy), whose mark this
+	// writes back: only nodes that publish lift it, and none does at a move's end,
+	// so the wait could only fail. The stream's leader lifts it once the nodes run
+	// normally again, which a sealed stream allows.
 	cfg := info.Config
 	cfg.Sealed = true
 	if err := b.timing.Write(ctx, func(ctx context.Context) error {

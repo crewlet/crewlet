@@ -708,6 +708,35 @@ func TestARefusedCopyHoldsNoOtherUp(t *testing.T) {
 	w.looks(f, copiesPath, "3 of 3 have 3", "C~3")
 }
 
+// A STREAM WHOSE COPY IS TAKEN ANEW IS LEFT UNTIL IT IS THERE, which is no failure: the look goes on with the others, counts their copies,
+// says of none that it can't be changed, and the next one writes what this one couldn't.
+//
+// Mutations: end the look with it, where copies are asked for or where they count; or take it for a refusal of the broker's.
+func TestAStreamWhoseCopyIsTakenAnewIsLeftForNow(t *testing.T) {
+	t.Parallel()
+	w := streamsOf(t, map[string]uint64{"A": 10, "B": 20})
+	f := w.holder("node-a")
+	anew := func(marked string) func(string) error {
+		return func(stream string) error {
+			if stream == marked {
+				return jetstream.ErrCopyTakenAnew
+			}
+			return nil
+		}
+	}
+	w.wants(`{"stream":{"replicas":3}}`)
+	w.refuses = anew("A")
+	w.looks(f, copiesPath, "0 of 2 have 1", "B=3")
+	w.refuses = nil
+	w.made("B")
+	w.looks(f, copiesPath, "1 of 2 have 1", "B~3", "A=3")
+	w.made("A")
+	w.refuses = anew("A")
+	w.looks(f, copiesPath, "1 of 2 have 1")
+	w.refuses = nil
+	w.looks(f, copiesPath, "2 of 2 have 3", "A~3")
+}
+
 // WHAT CAN'T BE CARRIED OUT FOR WANT OF THE STREAMS IS TAKEN UP ALL THE SAME: a broker that nobody leads doesn't say which there are, and
 // the record says so, with since when, or no alarm would ever go by it. What had been met before stays met.
 //

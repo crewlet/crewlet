@@ -202,12 +202,12 @@ func TestWhatABrokerHasLeftOnceAStreamHasAnotherSize(t *testing.T) {
 	}
 }
 
-// A STREAM THAT KEEPS ONE COPY FEWER FOR A MOMENT KEEPS ITS OWN NUMBER, and nobody else changes it: a member whose copy
-// lacked something is joining its group anew, and another number set meanwhile would leave the mark behind and the
-// stream short.
+// A STREAM THAT KEEPS ONE COPY FEWER FOR A MOMENT KEEPS ITS OWN NUMBER, and nobody else changes anything about it: a member whose
+// copy lacked something is joining its group anew. Another number set meanwhile would leave the mark behind and the stream short, and
+// so would any other field: the whole configuration is written, and the count may be back by then.
 //
-// Mutations: tell the lowered number for the stream's own, of the fleet's streams or of a member's; write the copies over
-// it; drop the mark with another field.
+// Mutations: tell the lowered number for the stream's own, of the fleet's streams or of a member's; refuse the copies alone; or read
+// the count and not the mark.
 func TestACopyThatIsTakenAnewIsLeftToItsMember(t *testing.T) {
 	t.Parallel()
 	q := newQueue(t)
@@ -220,25 +220,38 @@ func TestACopyThatIsTakenAnewIsLeftToItsMember(t *testing.T) {
 	if _, err := q.js.UpdateStream(t.Context(), cfg); err != nil {
 		t.Fatalf("stage a copy taken anew: %v", err)
 	}
-	want := configOf(t, q, name)
 	if s := fleetStream(t, q, name); s.Copies != 3 || !s.Moving {
 		t.Errorf("a stream that goes back to three copies is told as %+v", s)
 	}
 	if held, err := (&Server{embedded: q.embedded}).HeldCopies(); err != nil || held[name] != 3 || held["CREWLET_EVENTS"] != 1 {
 		t.Errorf("the member that has it tells its streams' copies as %v (%v), want 3 of it and 1 of the others", held, err)
 	}
-	if err := q.SetStreamCopies(t.Context(), name, 1); !errors.Is(err, ErrCopyTakenAnew) {
-		t.Errorf("its copies are changed meanwhile: %v", err)
+	for _, mark := range []string{"3", "1"} { // The second is a mark that somebody's own number caught up with.
+		cfg.Metadata[jsprovision.RefillCopies] = mark
+		if _, err := q.js.UpdateStream(t.Context(), cfg); err != nil {
+			t.Fatalf("mark it with %s: %v", mark, err)
+		}
+		want := configOf(t, q, name)
+		for what, change := range map[string]func() error{
+			"copies":            func() error { return q.SetStreamCopies(t.Context(), name, 1) },
+			"copies that count": func() error { return q.SetStreamSure(t.Context(), name, 1) },
+			"age":               func() error { return q.SetStreamAge(t.Context(), name, 2*time.Hour) },
+			"size":              func() error { return q.SetStreamSize(t.Context(), name, 1<<20) },
+		} {
+			if err := change(); !errors.Is(err, ErrCopyTakenAnew) {
+				t.Errorf("marked with %s, its %s is changed meanwhile: %v", mark, what, err)
+			}
+			if got := configOf(t, q, name); !reflect.DeepEqual(got, want) {
+				t.Errorf("marked with %s, the refused change of its %s made it %+v, want %+v", mark, what, got, want)
+			}
+		}
 	}
-	if got := configOf(t, q, name); !reflect.DeepEqual(got, want) {
-		t.Errorf("the refused change made it %+v, want %+v", got, want)
+	delete(cfg.Metadata, jsprovision.RefillCopies)
+	if _, err := q.js.UpdateStream(t.Context(), cfg); err != nil {
+		t.Fatalf("put the count back: %v", err)
 	}
-	if err := q.SetStreamAge(t.Context(), name, 2*time.Hour); err != nil {
-		t.Fatal(err)
-	}
-	want.MaxAge = 2 * time.Hour
-	if got := configOf(t, q, name); !reflect.DeepEqual(got, want) {
-		t.Errorf("another field's change made it %+v, want %+v", got, want)
+	if err := q.SetStreamAge(t.Context(), name, 2*time.Hour); err != nil || configOf(t, q, name).MaxAge != 2*time.Hour {
+		t.Errorf("once the count is back its age stays %s (%v)", configOf(t, q, name).MaxAge, err)
 	}
 }
 
@@ -338,8 +351,8 @@ func TestCopiesAreMarkedUntilTheyAreThere(t *testing.T) {
 		if tc.marked != "" {
 			cfg.Metadata[jsprovision.WholeCopies] = tc.marked
 		}
-		if err := askForCopies(&cfg, tc.joined, tc.asks); err != nil || cfg.Replicas != tc.asks {
-			t.Errorf("%s: it asks for %d copies (%v), want %d", name, cfg.Replicas, err, tc.asks)
+		if askForCopies(&cfg, tc.joined, tc.asks); cfg.Replicas != tc.asks {
+			t.Errorf("%s: it asks for %d copies, want %d", name, cfg.Replicas, tc.asks)
 		}
 		if got, marked := cfg.Metadata[jsprovision.WholeCopies]; got != tc.want || marked != (tc.want != "") || len(cfg.Metadata) != 1+len(tc.want) {
 			t.Errorf("%s: it is marked %v, want %q", name, cfg.Metadata, tc.want)

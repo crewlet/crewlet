@@ -716,7 +716,10 @@ func raiseAge(ctx context.Context, js jetstream.JetStream, clustered bool,
 		return bucket, facts, nil
 	}
 	// ITS COPIES AS THEY STAND, with what the stream says of them, never this
-	// node's: they are the whole fleet's to change (coord.FleetSettings).
+	// node's: they are the whole fleet's to change (coord.FleetSettings). ALSO
+	// WHILE ONE IS TAKEN ANEW (internal/shortcopy), whose lowered count and mark
+	// this may bring back: nobody repeats this write, and what lifts the mark
+	// begins only later in a start, so one that waited for that would never end.
 	want.Replicas, want.Metadata = facts.count, facts.metadata
 	// Its own budget and re-ask: a replicated stream-config write against the
 	// same metadata group as every create on this boot, which nats.go's

@@ -580,7 +580,7 @@ func (f *fleetSettingsDuty) counts(ctx context.Context) error {
 		case err == nil:
 			stream.Sure, stream.nearer, stream.came = full, f.now(), true
 			f.seen[name] = stream
-		case errors.Is(err, jetstream.ErrNotFull) || brokerRefuses(err) != "":
+		case errors.Is(err, jetstream.ErrNotFull) || errors.Is(err, jetstream.ErrCopyTakenAnew) || brokerRefuses(err) != "":
 		default:
 			return err
 		}
