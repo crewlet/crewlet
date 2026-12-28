@@ -180,7 +180,7 @@ The bank says it is this one: ⟦link 1: https://bank.example/t/2231⟧
 Tom`;
 
 /** What Maya answers: her own words, in which no remark stands. */
-export const MAYA_WROTE = `Hello Tom,
+const MAYA_WROTE = `Hello Tom,
 
 thank you. The bank shows both payments, so you get one of them back within five days, on the account it came from.`;
 

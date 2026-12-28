@@ -51,7 +51,7 @@ export const CONVERSATION_ID = "mail-conversation";
  * How many of a conversation's newest emails say what they say at once: a question, its answer and
  * what came after. Each asks two questions of its own, and a page has room for four at a time.
  */
-export const SHOWN_AT_ONCE = 3;
+const SHOWN_AT_ONCE = 3;
 
 /** How much of one text is drawn before "Show all": some sixty lines, more than an email mostly has. */
 const DRAWN_BYTES = 4 << 10;

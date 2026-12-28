@@ -248,7 +248,7 @@ test("what one erase had no time for is offered again", async () => {
 });
 
 test("where nothing is there nothing is offered", async () => {
-  engine({ emails: 0, more: false, agents: [] });
+  engine({ emails: 0, more: false, unanswered: 0, agents: [] });
   await opened();
   fireEvent.click(screen.getByRole("button", { name: /Re: Invoice 2231/ }));
   fireEvent.click(await screen.findByRole("button", { name: "Erase" }));

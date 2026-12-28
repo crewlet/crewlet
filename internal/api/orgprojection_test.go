@@ -1152,10 +1152,11 @@ func TestTheOrgProjectionNamesTheAgentsMailDomain(t *testing.T) {
 				t.Errorf("%s names the mail server, which is an administrator's to read", surface)
 			}
 		}
-		for on, want := range map[bool]string{false: "", true: domain} {
-			if got := api.ServicesOf(company, on, nil).Email; got != want {
-				t.Errorf("with email on: %t readers are told of the domain %q, want %q", on, got, want)
-			}
+	}
+	company := &config.Company{Email: config.Email{Domain: domain}}
+	for on, want := range map[bool]string{false: "", true: domain} {
+		if got := api.ServicesOf(company, on, nil).Email; got != want {
+			t.Errorf("with email on: %t readers are told of the domain %q, want %q", on, got, want)
 		}
 	}
 }
