@@ -25,6 +25,9 @@ func (e *Engine) harnessPrompts(turnID, seat string, job sandbox.OpenedJob,
 		if rt := e.sandbox.Load(); rt != nil && rt.pending != nil {
 			asker.Runs = rt.pending
 		}
+		if asked.Before {
+			return asker.Before(ctx, asked.Args, asked.Closed)
+		}
 		return asker.Answer(ctx, asked.Args, asked.Closed)
 	}
 }

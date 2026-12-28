@@ -41,8 +41,8 @@ export function Products({
     model.managed ??
     (connectionUnfinished(tool) ? `Finish setting up ${tool.entry.name} first.` : undefined);
   const connect = (product: Product) => {
-    // UNDER ITS OWN NAME where nothing has it, so that nobody is asked for one.
-    if (model.byKey.has(product.name)) setNaming(product);
+    // UNDER ITS OWN NAME where no connection has it, so that nobody is asked for one.
+    if (model.byKey.get(product.name)?.configured) setNaming(product);
     else nav.to(pageOf(product.name), { base, product: product.name, edit: "settings" });
   };
   return (
