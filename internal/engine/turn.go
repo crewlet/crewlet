@@ -234,6 +234,10 @@ type Dispatcher struct {
 	// ([Engine.readDelegatedRequests]). Nil reads nothing.
 	DelegatedRequests func(ctx context.Context, handle string, evs []*events.Event) []*events.Event
 
+	// StandingEmails drops the wake of each email whose turn is not to start any more
+	// ([Engine.standingEmails]). Nil drops none.
+	StandingEmails func(ctx context.Context, handle string, evs []*events.Event) []*events.Event
+
 	// StaleWakes drops each wake about work the seat holds whose item was
 	// finished, removed or handed on since, and names of those left the ones that
 	// tell that end: for a run at work on the item, and never for a turn
@@ -701,6 +705,14 @@ func (d *Dispatcher) gates(ctx context.Context, handle string, evs []*events.Eve
 	// starts no turn (ADR-0125).
 	if d.DelegatedRequests != nil {
 		if surviving = d.DelegatedRequests(ctx, handle, surviving); len(surviving) == 0 {
+			return nil, queue.Ack(), true
+		}
+		d.narrow(ctx, handle, held, surviving)
+	}
+	// AN EMAIL IS ASKED FOR IN THE BOOK, since it may have waited here for hours: whoever
+	// wrote it can have got the fixed sentence by now, after which nothing is sent.
+	if d.StandingEmails != nil {
+		if surviving = d.StandingEmails(ctx, handle, surviving); len(surviving) == 0 {
 			return nil, queue.Ack(), true
 		}
 		d.narrow(ctx, handle, held, surviving)

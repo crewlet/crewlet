@@ -52,6 +52,7 @@ notification_rate_limit: 10             # optional — inbound notifications one
                                         #   Fails OPEN: a valve that cannot reach its counter passes
                                         #   the notification rather than swallowing it. A replay's
                                         #   backlog is paced, never dropped, in a count of its own.
+                                        #   Agents' emails have budgets of their own and pass it by.
 notification_coalesce_window_seconds: 0 # optional — inbox linger window (seconds) absorbing bursts
                                         #   before an idle agent's turn starts. 0 (default) adds no
                                         #   latency: backlog that piled up while the agent was BUSY
@@ -364,7 +365,7 @@ is for, and what turning email on asks for.
 | `postmaster` | none | The agent, by handle, who reads what is written to `postmaster` and `abuse`. |
 | `checks.model` | none | The model that reads every email, in and out: a `providers.llm` key or `fleet:<key>`, held to the rule of [Ask Crewlet's model](#ask-crewlet). |
 | `checks.second_model` | none | The model that has to agree before an email is refused, held to the same rule. It shares no entry with `checks.model`, and one model on both, or two from one provider, bring a warning. |
-| `checks.token_budget` | none | What the two checks together may spend, in the shape of [a token budget](#token-budgets), on top of the company's. |
+| `checks.token_budget` | none | What the two checks together may spend, in the shape of [a token budget](#token-budgets), on top of the company's. Writers no agent has answered yet may have [half of it](../concepts/email.md#who-goes-first). |
 | `checks.never_send` | none | What must never leave in an email, in the company's words: at most 4000 characters, and never a credential. |
 | `budget` | 200 received and 1000 sent a day | How many emails the whole company may receive and send. |
 | `seat_budget` | 100 sent a day | The same for each agent, unless its role's `email_budget` says otherwise. |

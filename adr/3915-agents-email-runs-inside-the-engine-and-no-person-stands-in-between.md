@@ -24,6 +24,8 @@
   - `internal/engine.TestLiftingAStopTurnsNothingOn`
   - `internal/email/mailserver.TestNobodyElseOpensAnEmail`
   - `internal/email/mailserver.TestNothingBehindTheWallsHoldsAKey`
+  - `internal/engine.TestASilentModelIsNeverAYes`
+  - `internal/engine.TestTheChecksHaveRunsOfTheirOwn`
 - **Tag-status:** unreleased
 
 ## The decision

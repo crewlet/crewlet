@@ -26,7 +26,8 @@ import (
 // It goes through a running node: the stop is a record in the coordination store, which on
 // the default topology is inside the engine's own process, and how email stands is what the
 // nodes say. `status` is a client of `GET /email/status`, `stop` and `resume` of
-// `/email/stop`. The switch itself is a change of the settings like any other.
+// `/email/stop`. The switch itself is a change of the settings like any other. `eval` alone
+// asks no node (emaileval.go).
 
 const emailUsage = `crewlet email: your agents' email
 
@@ -34,6 +35,8 @@ Usage:
   crewlet email status     Whether there is any, why not, and how each server stands
   crewlet email stop       Stop it on every server at once, whatever the settings say
   crewlet email resume     Lift the stop, which turns nothing on
+  crewlet email eval       Try the two checking models on invented emails, with email on or
+                           off. Asks no node, but paid models
 
 Flags:
   -config PATH   Tier A config of the node to ask (default ./crewlet.yaml)
@@ -41,6 +44,8 @@ Flags:
   -json          status: print the node's answer as JSON, for a script
   -reason TEXT   stop: why, for whoever wants to lift it; asked for where it is left out
   -yes           resume: lift the stop without asking
+  -company PATH  eval: the company whose two models are asked (default ./company.yaml)
+  -paid          eval: confirm that paid models are asked
 
 The switch is email.enabled in the company's settings. The node's token comes from
 ` + apiTokenEnv + `.
@@ -55,6 +60,8 @@ func runEmail(environ config.Source, args []string, stdin io.Reader, stdout, std
 		return emailStop(environ, rest, stdin, stdout, stderr)
 	case "resume":
 		return emailResume(environ, rest, stdin, stdout, stderr)
+	case "eval":
+		return emailEval(environ, rest, stdout, stderr)
 	case "", "help":
 		fmt.Fprint(stderr, emailUsage)
 		return flag.ErrHelp
