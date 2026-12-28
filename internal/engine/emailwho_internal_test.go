@@ -429,7 +429,7 @@ func TestOnlySomebodyActiveWithBothProofsIsYourPerson(t *testing.T) {
 		e.epoch.current.Store(&old)
 		// A SERVER THAT IS BEHIND says no to nobody, since the newest settings may have the seat.
 		changed.ActivatedAt = activate(t, e.backends.Fleet, "rev of a seat that is "+name).At
-		if got, err := who.Writer(t.Context(), from(t, "kim@example.com")); !errors.As(err, new(*errBehindFleet)) {
+		if got, err := who.Writer(t.Context(), email.Target{Agent: "maya"}, from(t, "kim@example.com")); !errors.As(err, new(*errBehindFleet)) {
 			t.Errorf("on a server that is behind kim is %+v (%v), want that their email comes again", got, err)
 		}
 		if account, seat, err := e.emailPeople().At(t.Context(), mailAddress(t, "kim@example.com")); err == nil {

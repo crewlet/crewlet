@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email/mailcheck"
 	"github.com/crewlet/crewlet/internal/email/mailout"
 	"github.com/crewlet/crewlet/internal/email/mailserver"
+	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/email/smtptalk"
 	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
@@ -313,7 +314,7 @@ func (e *Engine) emailDeliverable(_ context.Context, inHand []emailBegun) (r ema
 		domain := m.Party.Address.Domain()
 		r.Domains = append(r.Domains, domain)
 		switch {
-		case slices.Contains(slow, book.Owner(domain)):
+		case slices.Contains(slow, mailtext.Owner(domain)):
 			toSlow++
 		case !m.known:
 			toAnybody++
@@ -342,7 +343,7 @@ func emailTakenBefore(ctx context.Context, emails allEmails, r email.Ripe, m ema
 }
 
 // emailSlow is which receivers' mail servers were slow at the last try from this server, each by
-// the domain of its owner ([book.Owner]), and since when.
+// the domain of its owner ([mailtext.Owner]), and since when.
 type emailSlow struct {
 	mu    sync.Mutex
 	since map[string]time.Time
@@ -385,7 +386,7 @@ func (e *Engine) tryEmail(ctx, work context.Context, emails allEmails, road emai
 	defer cut()
 	stays := context.AfterFunc(ctx, cut)
 	defer stays()
-	receiver, began, soon := book.Owner(m.Party.Address.Domain()), time.Now(), emailSlowTime
+	receiver, began, soon := mailtext.Owner(m.Party.Address.Domain()), time.Now(), emailSlowTime
 	if slices.Contains(e.email.slow.receivers(), receiver) {
 		soon = emailTryTime
 	}
