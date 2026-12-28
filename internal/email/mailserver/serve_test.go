@@ -14,8 +14,8 @@ import (
 	"github.com/crewlet/crewlet/internal/email/smtptalk"
 )
 
-// acted is a talk's process that a case plays itself, over a channel that is none. Each text of
-// it is empty.
+// acted is the channel of a talk whose process a case plays itself. Each text that comes over it
+// is empty.
 type acted struct {
 	says  chan talking   // closed once it leaves
 	hears chan answering // from the engine
@@ -81,9 +81,8 @@ func (s *slow) Rcpt(ctx context.Context, to mailtext.Address) smtptalk.Answer {
 	return s.porter.Rcpt(ctx, to)
 }
 
-// acts has the engine's side of a talk go on with a process that a case plays, from where an
-// email has one recipient. It is what the engine makes of that, and how long it took from when
-// begins has come back.
+// acts has the engine hold a talk with a process that a case plays, from where an email has one
+// recipient. It is how that ended, and how long behind begins, which is called once both wait.
 //
 //fixedwait:bubble
 func acts(ctx context.Context, t *testing.T, door smtptalk.Door, plays func(*acted), begins func()) (error, time.Duration) {

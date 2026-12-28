@@ -119,7 +119,7 @@ func TestWhoCannotBeTalkedWith(t *testing.T) {
 		from  netip.Addr
 		want  error
 		asked int
-		line  string // of the log, and none where nobody is to do anything, or knows it already
+		line  string // what the log has, and nothing where nobody has to do anything or it says so already
 	}{
 		"a server without a name":            {opened(t, Options{}), at, nil, 0, unserved + noName},
 		"one whose name was taken away":      {named(opened(t, Options{}), ""), at, nil, 0, unserved + noName},

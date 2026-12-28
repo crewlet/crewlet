@@ -118,8 +118,8 @@ type delivering struct {
 	Result *smtptalk.Result `json:"result,omitempty"`
 }
 
-// asked is what a talk asks its door ([smtptalk.Door]), one after the other. Whether there is one
-// was asked before.
+// asked is what a talk asks its door ([smtptalk.Door]), one after the other. Who may connect the
+// engine asks before there is one ([Server.Serve]).
 type asked string
 
 const (
