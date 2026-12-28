@@ -256,7 +256,7 @@ func TestAWrongDefinitionIsRefusedWithItsLine(t *testing.T) {
 		"an argument not there":      {[]string{"issues/{args.issue}/comments", "issues/{args.number}/comments"}, "which is none of its arguments"},
 		"a setting nothing uses":     {[]string{"    api_key: {kind", "    note: {kind: text, label: Note}\n    api_key: {kind"}, "company.settings.note is asked for, and nothing uses it"},
 		"a kept value nobody brings": {[]string{"    keeps: {team: team.name}\n", ""}, "is kept, and nothing brings it"},
-		"a kept value brought twice": {[]string{"echo: challenge}", "echo: challenge, unsigned: true, keep: signing_secret}"}, "is made or issued already"},
+		"a kept value brought twice": {[]string{"echo: challenge}", "echo: challenge, unsigned: true, keep: signing_secret}"}, "is made, issued or signed in for already"},
 		"a name the engine fills":    {[]string{"    nickname: {kind", "    handle: {kind: text, label: Handle}\n    nickname: {kind"}, "is a name the engine fills itself"},
 		"asked under a later one":    {[]string{"only: {plan: enterprise}", "only: {triage: x}"}, "which is no setting before it"},
 		"asked under no option":      {[]string{"only: {plan: enterprise}", "only: {plan: free}"}, "none of \"plan\"'s options"},

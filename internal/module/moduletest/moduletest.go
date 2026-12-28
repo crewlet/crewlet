@@ -48,6 +48,12 @@ program:
 `).Replace(Robots)
 }
 
+// Club is a module whose requests go out as whoever of the company signed in at the vendor,
+// with a level for its agents that needs more of that sign-in.
+//
+//go:embed club.yaml
+var Club string
+
 // Forge is a module of a code host nobody runs, whose program reads the company's merge
 // requests there, and whose webhook tells of one that ended.
 //

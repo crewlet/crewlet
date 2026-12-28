@@ -231,6 +231,10 @@ type Keep struct {
 	// Issued is the request that fetches it, nil where none does.
 	Issued *Issued
 
+	// SignIn is how a person of the company signs in for it, nil where nobody does. An
+	// agent's never has one.
+	SignIn *SignIn
+
 	// By is [ByProgram] where a request of the program's brings it.
 	By By
 
@@ -241,6 +245,10 @@ type Keep struct {
 
 // Brought reports whether k is a secret that the program brings.
 func (k Keep) Brought() bool { return k.Secret && k.By == ByProgram }
+
+// comes reports whether the engine sees to k itself: it makes it, has it issued, or has a
+// person sign in for it.
+func (k Keep) comes() bool { return k.Make != "" || k.Issued != nil || k.SignIn != nil }
 
 // Revocable reports whether a revoke deletes k: a secret that the program can bring again
 // once the agent is back on.
@@ -522,12 +530,21 @@ func (a at) keep(name string, half half) Keep {
 	}
 	if half == agentHalf {
 		known["once"] = func(v at) { k.Once = v.flag() }
+		known["sign_in"] = func(v at) {
+			v.fail("is the company's: a person is sent there for an agent by a trip of the program's, under access")
+		}
+	} else {
+		known["sign_in"] = func(v at) { k.SignIn = v.signIn() }
 	}
 	a.object(known)
 	if k.By == ByProgram {
 		a.r.brought = append(a.r.brought, brought{at: by, half: half, secret: k.Secret})
 	}
 	switch {
+	case k.SignIn != nil && (k.Make != "" || k.Issued != nil || k.By != ""):
+		a.fail("is what a person signs in for, so nothing else brings it: leave out make, issued and by")
+	case k.SignIn != nil && (!k.Secret || k.Label == ""):
+		a.fail("is a credential with a button of its own: write secret: true, and a label")
 	case k.By != "" && (k.Make != "" || k.Issued != nil):
 		a.fail("is brought by the program, so nothing makes it and nothing issues it")
 	case k.Make != "" && k.Issued != nil:

@@ -115,13 +115,15 @@ type use struct {
 	spot        spot
 }
 
-// outgoing is one request or tool server, and what it goes out as.
+// outgoing is one request or tool server, and what it goes out as. person says that
+// somebody's browser is sent there instead, which may be where a page is.
 type outgoing struct {
 	at      at
 	half    half
 	as      string
 	host    string
 	request *Request
+	person  bool
 }
 
 // served is what one of the vendor's own servers rests on.
@@ -189,12 +191,13 @@ func (h *held) pair() Make {
 	return h.keep.Make
 }
 
-// mayLack reports a value that may not be there: one a person may leave out, or
-// is asked for under another answer alone, or a part that not every such text has. A
-// toggle that is asked is on or off.
+// mayLack reports a value that may not be there: one a person may leave out or need not
+// sign in for, or is asked for under another answer alone, or a part that not every such
+// text has. A toggle that is asked is on or off.
 func (h *held) mayLack(further string) bool {
 	s := h.setting
-	return s != nil && (s.Only != nil || s.Optional && s.Kind != SettingToggle || s.MayLack(further))
+	return s != nil && (s.Only != nil || s.Optional && s.Kind != SettingToggle || s.MayLack(further)) ||
+		h.keep != nil && h.keep.SignIn != nil && h.keep.SignIn.Optional
 }
 
 // parts are the values of a credential that is several, nil for any other.
@@ -263,6 +266,7 @@ func (r *reader) settle(d *Definition) {
 	r.settleOutgoing(d, perAgent)
 	r.settleLabels(d)
 	r.settleWords()
+	r.settleSignIn(d)
 	r.settleServed(values)
 	r.settleTools(d)
 	r.settleSpend(d)
@@ -302,6 +306,8 @@ func (r *reader) settleIdle(d *Definition) {
 				// The program is told it.
 			case v.setting != nil && !v.used:
 				v.at.fail("is asked for, and nothing uses it")
+			case v.keep != nil && !v.used && v.keep.SignIn != nil:
+				v.at.fail("is signed in for, and nothing goes out with it: name it in an auth, as {%s.%s}", h, v.keep.Name)
 			case v.keep != nil && !v.used && v.keep.Label == "":
 				v.at.fail("is kept, and nothing uses it: give it a label if it is only to be shown")
 			}
@@ -659,8 +665,13 @@ func (r *reader) settleOutgoing(d *Definition, perAgent map[string]bool) {
 	usedAuth, usedHost := map[string]bool{}, map[string]bool{}
 	for _, o := range r.outgoing {
 		usedHost[o.host] = true
-		if o.host != "" && !slices.ContainsFunc(d.Hosts, func(h Host) bool { return h.String() == o.host }) {
+		listed := func(h Host) bool { return h.String() == o.host }
+		switch {
+		case o.host == "" || slices.ContainsFunc(d.Hosts, listed):
+		case !o.person:
 			o.at.fail("goes to %s, which hosts does not list", o.host)
+		case !slices.ContainsFunc(d.PageHosts(), listed):
+			o.at.fail("sends somebody to %s, which hosts does not list and no page is at", o.host)
 		}
 		switch {
 		case o.as == Nobody:
@@ -948,7 +959,7 @@ func (r *reader) settleProof(d *Definition, whose Address, place string, values 
 	switch {
 	case scope != of.String():
 		proof.fail("is proven with {%s}, and an address per %s with a secret of the %s's own", place, of, of)
-	case v != nil && v.keep != nil && v.keep.Issued != nil:
+	case v != nil && v.keep != nil && (v.keep.Issued != nil || v.keep.SignIn != nil):
 		proof.fail("is proven with {%s}, which ends and is fetched again: a webhook's secret is one that stays", place)
 	case v != nil && v.keep != nil && v.keep.Make != "" && whose == AddressAgent && !d.Pasted(whose) && !d.Webhook.Registers(whose):
 		// THE SECRET SAYS WHICH ACCOUNT CAME WITH A WEBHOOK (internal/module/connection),
@@ -968,8 +979,8 @@ func (r *reader) settleFills(d *Definition, values map[half]map[string]*held) {
 			case v == nil || v.keep == nil:
 				f.at.fail("fills %q, which %s.keeps does not have", f.name, of)
 				continue
-			case v.keep.Make != "" || v.keep.Issued != nil:
-				f.at.fail("fills %q, which is made or issued already", f.name)
+			case v.keep.comes():
+				f.at.fail("fills %q, which is made, issued or signed in for already", f.name)
 			case v.secret() != f.secret:
 				f.at.fail("%s", fmt.Sprintf(map[bool]string{
 					true:  "brings %q, a secret: write secret: true where it is kept",
@@ -981,7 +992,7 @@ func (r *reader) settleFills(d *Definition, values map[half]map[string]*held) {
 	}
 	for h, of := range values {
 		for name, v := range of {
-			if v.keep == nil || v.keep.Make != "" || v.keep.Issued != nil || h == baseHalf {
+			if v.keep == nil || v.keep.comes() || h == baseHalf {
 				continue
 			}
 			if v.keep.By == ByProgram {
