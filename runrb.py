@@ -733,14 +733,14 @@ BREAKS+=[
 ('w14-given-up-unsaid','internal/statelog/reanchorrunning.go','in.Passed, in.readGivenUp())','in.Passed)',SL,PF),
 ('w20-barrier-by-row',SI,'	at.Seq, at.StoredAt = newest.Seq, newest.StoredAt\n','	_ = newest\n',SL,SB),
 ('w21-barrier-by-copy','internal/statelog/cursorfile.go','			out[stream] = at\n','			_ = at\n',SL,SB),
-('w22-manifest-names-checkpoint',EL,'if at.Holds.Seq > 0 && at.Holds.Generation == at.Generation {','if false {',EN,A1),
+('w22-manifest-names-checkpoint',EL,'	case !domain.ClaimsIdentity():\n','	case true:\n',EN,A1),
 ('w30-peer-unlooked','internal/engine/reanchor.go','if !runs || row.NodeID == self || evicted[row.NodeID] {\n				continue\n			}\n			lost,','if true {\n				continue\n			}\n			lost,',EN,PE),
 ('w31-peer-unfetched','internal/engine/reanchor.go',' || at.Stood.Seq > 0) {',') {',EN,PE),
 ('w32-status-unsaid','internal/engine/reanchor.go','if read := in.ReadElsewhere(); read != nil {','if read := in.ReadElsewhere(); false {',EN,PE),
 ('w33-permit-goes-on',RE,'if refusal := in.withReadElsewhere(in.surpassed()); refusal != nil {','if refusal := in.surpassed(); refusal != nil {',EN,PE),
 ('w34-follow-goes-on',RE,'if refusal := in.ReadElsewhere(); refusal != nil && !guard.Force {','if refusal := in.ReadElsewhere(); false && refusal != nil {',SL+' '+CT,'Reanchor|Copies|Peer'),
 ('w40-furthest-though-read-more',LL,'out[first].Furthest = out[first].Seq >= read','out[first].Furthest = true',SL,'TestTheReportSaysHowFarEachNodeReaches'),
-('w41-known-under-publishing',EL,'	s.knowing.Lock()\n	own, before :=','	s.publishing.Lock()\n	defer s.publishing.Unlock()\n	s.knowing.Lock()\n	own, before :=',EN,'TestAReanchorAndItsStatusDontWaitForAHeartbeatsWrite'),
+('w41-known-under-publishing',EL,'	s.knowing.Lock()\n	own, before, kept :=','	s.publishing.Lock()\n	defer s.publishing.Unlock()\n	s.knowing.Lock()\n	own, before, kept :=',EN,'TestAReanchorAndItsStatusDontWaitForAHeartbeatsWrite'),
 ('w42-refusal-uncarried','internal/estate/errors.go','	{"statelog.ErrReadBefore", statelog.ErrReadBefore},\n','','./internal/estate','.'),
 ]
 BREAKS+=[
@@ -771,7 +771,7 @@ BREAKS+=[
 ('x19-new-node-unseen',RT,'return i >= 0 && n.Seq >= was[i].Seq &&','return i < 0 || n.Seq >= was[i].Seq &&',EN,'TestAHoldPutWhileATrimDecidesStillPins'),
 ('x20-snapshots-first','internal/engine/restore.go','	if err = v.PlaceStores(ctx, paths[0], paths[1], opts.Progress); err != nil {','	_ = removeSnapshots(b)\n	if err = v.PlaceStores(ctx, paths[0], paths[1], opts.Progress); err != nil {',EN,'TestARestoreOverACompanyIsRefusedUnlessForced'),
 ('x21-reach-unsaid','internal/engine/restorecopy.go','b.Store.SnapshotDirFor()+readsFurther(b, m))','b.Store.SnapshotDirFor())',EN,'TestARestoreOverACompanyIsRefusedUnlessForced'),
-('x22-backup-unnamed',LR,'"nothing. If not, this node\'s own snapshot, its newest backup or another data node may hold more: look there before " +','"nothing. Look before " +',SL,'TestTheRefusalNamesWhatMayHoldMoreBeforeTheReanchor'),
+('x22-backup-unnamed',LR,'"this node\'s own snapshot, its newest backup or another data node may hold more: look there before you give " +','"look before you give " +',SL,'TestTheRefusalNamesWhatMayHoldMoreBeforeTheReanchor'),
 ('x23-older-build-unsaid','cmd/crewlet/adoptsnapshot.go','refusal.Code == string(httpjson.CodeNoRoute)','refusal.Code == string(httpjson.CodeNoRoute)+"-"',"./cmd/crewlet",'TestAdoptSnapshotOnANodeThatDoesNotKnowItSaysSo'),
 ]
 ET='TestEveryRegisteredLogIsHeldToWhatWasRead'
@@ -779,7 +779,7 @@ BREAKS+=[
 ('x24-a-log-unjudged',EL,'	if !domain.ClaimsIdentity() {\n		return nil\n	}\n	name, stream := domain.Name()','	if !domain.ClaimsIdentity() || domain.Name() == "email" {\n		return nil\n	}\n	name, stream := domain.Name()',EN,ET),
 ('x25-usage-judged',EL,'	if !domain.ClaimsIdentity() {\n		return nil\n	}\n	name, stream := domain.Name()','	name, stream := domain.Name()',EN,ET),
 ('x26-a-log-unlisted',OE,'case !follows || one.runner.LostRead() != nil:','case !follows || one.runner.LostRead() != nil && name != "email":',EN,ET),
-('x27-restore-leaves-one-out','internal/engine/restorecopy.go','		held := m.Domains[at.Stream]\n','		if at.Stream == "CREWLET_EMAIL_LOG" {\n			continue\n		}\n		held := m.Domains[at.Stream]\n',EN,'TestARestoreOverACompanyIsRefusedUnlessForced'),
+('x27-restore-leaves-one-out','internal/engine/restorecopy.go','		read, held := readBySnapshot(domain, at).Stood, m.Domains[at.Stream]\n','		if at.Stream == "CREWLET_EMAIL_LOG" {\n			continue\n		}\n		read, held := readBySnapshot(domain, at).Stood, m.Domains[at.Stream]\n',EN,'TestARestoreOverACompanyIsRefusedUnlessForced'),
 ]
 RO='internal/statelog/replaced.go'; SO='TestWhatWasReadThereOpensTheNextGeneration'; GO='TestWhatWasReadInAnOpenGenerationIsGivenUpOnce'
 BREAKS+=[
@@ -811,4 +811,55 @@ BREAKS+=[
 ('z27-placed-in-the-next-generation',ST+'placecopy.go','if place.From == place.At.Generation {','if false {',EE,OT),
 ('z28-not-placed-after-the-hold','internal/engine/ownsnapshot.go','		return s.ownSnapshotFits(ctx, running, taken, logs)\n','		_, err = s.ownSnapshotFits(ctx, running, taken, logs)\n		return nil, err\n',EE,OT),
 ('z25-the-backup-by-checkpoint','internal/engine/restorecopy.go','read, held := readBySnapshot(domain, at).Stood, m.Domains[at.Stream]','read, held := at, m.Domains[at.Stream]',EE,'TestARestoreOverACompanyIsRefusedUnlessForced'),
+]
+
+RE='internal/engine/reanchoremail.go'; RL='internal/statelog/reanchorloss.go'; RT='TestAReanchorThatGivesEmailsUpStopsEmail'; WL='TestWhatALossNeedsIsDoneBeforeTheReanchorIsWritten'; EE='./internal/engine'
+BREAKS+=[
+('e01-every-reanchor-stops',RL,'if d.BeforeLoss == nil || !in.givesUp(plan, guard) {','if d.BeforeLoss == nil {','./internal/statelog',WL),
+('e02-force-uncounted',RL,'if guard.Force || plan.Gone','if plan.Gone','./internal/statelog',WL),
+('e03-evicted-uncounted',RL,' || plan.VoidOfEvicted > 0 || plan.NewestVoid != nil {',' {','./internal/statelog',WL),
+('e04-no-flag-needed',RL,'	return err != nil\n','	return err != nil && false\n','./internal/statelog',WL),
+('e05-not-in-an-open-one','internal/statelog/reanchor.go','		if err = d.beforeLoss(ctx, in, plan, guard); err != nil {\n			return ReanchorPlan{}, err\n		}\n		post, cancel','		post, cancel','./internal/statelog',WL),
+('e06-not-before-a-new-one','internal/statelog/reanchor.go','	}\n	if err = d.beforeLoss(ctx, in, plan, guard); err != nil {\n		return ReanchorPlan{}, err\n	}\n	if keeps {','	}\n	if keeps {','./internal/statelog',WL),
+('e07-every-log-stops','internal/engine/reanchor.go','if name == (emaildomain.Domain{}).Name() {','if name != "" {',EE,RT),
+('e08-an-empty-book-stops',RE,'if err == nil && holds {\n		already','if holds = true; err == nil && holds {\n		already',EE,RT),
+('e09-the-rows-alone',RE,'if err == nil && !holds {','if err == nil && !holds && false {',EE,'TestAnEmailOnlyTheLogHoldsStopsEmailToo'),
+('e10-the-restores-is-replaced',RE,'if stood.ByKind == iam.ActorSystem {','if false {',EE,RT),
+('e11-the-persons-gains',RE,'if stood.ByKind == iam.ActorSystem {','if stood.By != "" {',EE,RT),
+('e12-sentences-pile-up',RE,'reason, _, _ := strings.Cut(stood.Reason, reanchoredToo)','reason := stood.Reason',EE,RT),
+('e13-takes-the-date','internal/engine/restoreemail.go','		if stop.At.IsZero() {\n			stop.At = time.Now().UTC()\n		}\n','		stop.At = time.Now().UTC()\n',EE,RT),
+('e14-unsaid-beside-an-error','internal/engine/reanchor.go','	if err != nil {\n		return done, err\n	}\n	completed','	if err != nil {\n		return Reanchored{}, err\n	}\n	completed',EE,RT),
+('e15-stood-unsaid',RE,'return holds, already, nil','return holds, false, nil',EE,RT),
+('e16-a-twin-forgets-the-version','internal/coord/memory/emailstop.go','stood != nil && version != 0 && stood.Version == version','stood != nil','./internal/coord/memory','.'),
+('e17-api-already-unsaid','internal/api/retention.go','			answer["email_stopped_already"] = true\n','','./internal/api','TestAReanchorSaysThatEmailIsStopped'),
+('e18-api-failure-unsaid','internal/api/retention.go','if plan.EmailStopped {\n			said','if false {\n			said','./internal/api','TestAReanchorSaysThatEmailIsStopped'),
+('e19-cli-already-unsaid','cmd/crewlet/capacity.go','case answer.EmailStoppedAlready:','case false:','./cmd/crewlet','Reanchor'),
+]
+RR='internal/statelog/reanchorrunning.go'; ER='internal/engine/reanchor.go'; HA='internal/statelog/halt.go'
+SV='TestOnlyANodeThatServesTheLogSparesItAGeneration'; GV='TestWhatWasGivenUpAsksNoMore'; TW='TestTheRefusalNamesTheWayOnWhereOthersServeTheLog'
+RW='TestARowIsEvidenceOnlyOfANodeThatRunsAndSaysSo'; M1='TestANodeWhoseRowsWereMovedAsideGoesOnBesideTheOthers'; M2='TestOneNodeChosenForARestoreIsNeverStoppedByTheOther'
+SG='./internal/statelog'; EG='./internal/engine'
+BREAKS+=[
+('v01-counts-one-that-stopped',RR,'p.Live && p.Reads && p.Runs && p.AsksNothing &&','p.Live && p.Reads && p.AsksNothing &&',SG,SV),
+('v02-counts-one-that-asks',RR,'p.Live && p.Reads && p.Runs && p.AsksNothing &&','p.Live && p.Reads && p.Runs &&',SG,SV),
+('v03-counts-another-generation',RR,'p.Seq > 0 && p.Generation == gen','p.Seq > 0',SG,SV),
+('v04-counts-one-with-no-rows',RR,'p.Seq > 0 && p.Generation == gen','p.Generation == gen',SG,SV),
+('v05-counts-rows-past-the-log',RR,'p.Live && p.Reads && p.Runs','p.Live && p.Runs',SG,SV),
+('v06-opens-one-all-the-same',A,'if len(in.servedBy()) > 0 {','if len(in.servedBy()) > 99 {',SG,SV),
+('v07-past-one-that-may-hold-more',A,'if refusal := in.withReadElsewhere(in.surpassed()); refusal != nil && !guard.Force {\n		return ReanchorPlan{}, refusal','if refusal := in.withReadElsewhere(in.surpassed()); refusal != nil && false {\n		return ReanchorPlan{}, refusal',SG,SV),
+('v08-gives-up-unasked',A,'	if !guard.Discard {\n		return ReanchorPlan{}, in.losing(nil)\n	}\n	return ReanchorPlan{Generation: in.Generation, Case: ReanchorServed','	return ReanchorPlan{Generation: in.Generation, Case: ReanchorServed',EG,M1),
+('v09-a-snapshot-asks-again',LR,'			k.By != WitnessNode && ReadGivenUp(gone, k.Stood) {','			false {',SG,GV),
+('v10-own-word-held-to-it',LR,'k.By != WitnessNode && ReadGivenUp','ReadGivenUp',SG,GV),
+('v11-to-the-nanosecond',LR,'return SameRecord(gone.StoredAt, word.StoredAt) || word','return gone.StoredAt.Equal(word.StoredAt) || word',SG,GV),
+('v12-an-earlier-log-asks',LR,'return word.StreamCreatedAt.Before(gone.StreamCreatedAt)','return false',SG,GV),
+('v13-sends-back-to-the-moved-one',LR,'	if len(l.ServedBy) > 0 {\n		return fmt.Errorf(','	if len(l.ServedBy) > 99 {\n		return fmt.Errorf(',SG,TW),
+('v14-alarm-sends-back',HA,'cmp.Or(h.Way, words[1])','cmp.Or(words[1], h.Way)',SG,TW),
+('v15-row-age-alone',ER,'		slices.ContainsFunc(live, func(p statelog.Presence) bool { return p.NodeID == row.NodeID })\n}','		len(live) >= 0\n}',EG,RW),
+('v16-presence-alone',ER,'!row.StoredAt.IsZero() && !row.StoredAt.StoodFor(now, donorRowFresh) &&\n		slices.ContainsFunc','!row.StoredAt.IsZero() &&\n		slices.ContainsFunc',EG,RW),
+('v17-unsaid-is-nothing',ER,'at.Asks != nil && !*at.Asks','at.Asks == nil || !*at.Asks',EG,RW),
+('v18-mark-unwritten',EL,'		own.GivenUp = coord.StoodIn{','		_ = coord.StoodIn{',EG,M1),
+('v19-own-word-kept',EL,'Stood: now, GivenUp: s.ownRead(stream).GivenUp}\n	if gone','Stood: s.ownRead(stream).Stood, GivenUp: s.ownRead(stream).GivenUp}\n	if gone',EG,M1),
+('v20-chosen-one-stopped',A,'if len(in.servedBy()) > 0 {','if len(in.servedBy()) > 99 {',EG,M2),
+('v21-unsaid-in-the-row','internal/engine/statelog.go','pos.Asks = new(running.runner.LostRead() != nil)','pos.Asks = nil',EG,M1),
+('v22-question-unsaid-at-a-move',HA,'then. " + AsksOnce','then. " + ""',SG,'TestEveryTextThatMovesADatabaseNamesItsWAL'),
 ]

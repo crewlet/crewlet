@@ -14,11 +14,13 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'race ./internal/engine TestNoBeatAnswers 5'
-          - 'brkset q47-taken-back-too-soon'
-          - 'suite ./internal/statelog'
-          - 'race ./internal/engine TestALogWrittenOn|TestANodesSnapshot|TestASnapshot|TestAnOwnSnapshot|TestOnlyTheLog|TestANodeOnABroker|TestANodeThatWrote|TestARestore|TestAdoptSnapshot|TestAnAnswerEnds|TestAStoppedNode|TestANodeKilled|TestEveryRegisteredLog 1'
-          - 'lint ./internal/engine ./internal/statelog ./internal/chatlet'
+          - 'lint ./internal/engine ./internal/statelog ./internal/coord/... ./internal/api ./cmd/crewlet'
+          - 'race ./internal/engine TestAReanchorThatGivesEmailsUp|TestARestoresStop|TestAnEmailOnlyTheLog|TestARestoredCompany|TestAReanchorsReason 2'
+          - 'suite ./internal/statelog ./internal/coord/memory ./internal/coord/kv ./cmd/crewlet ./internal/fixedwait'
+          - 'brkset e01-every-reanchor-stops e02-force-uncounted e03-evicted-uncounted e04-no-flag-needed e05-not-in-an-open-one'
+          - 'brkset e06-not-before-a-new-one e07-every-log-stops e08-an-empty-book-stops e09-the-rows-alone e10-the-restores-is-replaced'
+          - 'brkset e11-the-persons-gains e12-sentences-pile-up e13-takes-the-date e14-unsaid-beside-an-error e15-stood-unsaid'
+          - 'brkset e16-a-twin-forgets-the-version e17-api-already-unsaid e18-api-failure-unsaid e19-cli-already-unsaid'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,7 +29,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: c4bbb2944252429c9818e9c919e342b8a2a5c1df
+          ref: afe8384b0cdb1ca48b84b662efcfc00bb1f71d55
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
