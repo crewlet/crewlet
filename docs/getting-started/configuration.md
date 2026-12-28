@@ -434,7 +434,10 @@ providers:
                                         #   else providers.sandbox.default_max_turns). See LLM Backends,
                                         #   "Workflows"
       max_concurrent: 4                 # optional — live harness processes on this host at once
-                                        #   (default 4). Each is a 120-630 MiB runtime that holds
+                                        #   (default 4), for each kind of caller: the seats, Ask
+                                        #   Crewlet with the Advisor, Ask Crewlet's web searches,
+                                        #   the checks of agents' email. Each is a 120-630 MiB
+                                        #   runtime that holds
                                         #   its slot for its whole run, and subscription plans
                                         #   throttle concurrency hard; a model call made inside one
                                         #   of a run's tool calls on the same entry borrows the

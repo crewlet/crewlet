@@ -1429,7 +1429,8 @@ against the engine's memory; a `container` box's count against the machine's. Th
 node starts a run only where it has room for what the runs before it used
 ([How many runs a node takes](#how-many-runs-a-node-takes)). Size it for the rest
 too: its host-run harness calls (each `providers.llm` entry's `max_concurrent` of
-them, at 120–630 MiB a call) and a build larger than its agent's last runs made (see
+them for [each kind of caller](../concepts/llm-backends.md#configuration-reference), at
+120–630 MiB a call) and a build larger than its agent's last runs made (see
 [Replica count](#replica-count)). What those take holds the next run back, and stops
 none already at work. A `container` box can be bounded
 with `run_args: ["--memory", "4g"]`; one that outgrows it is
@@ -1938,8 +1939,10 @@ engine handles many concurrent turns (agent handlers are
 goroutines), so the practical ceiling is your model plans' and keys' rate
 limits and host memory. Every model call is a harness process of 120–630 MiB:
 the reviewer's and the side passes', up to each `providers.llm`
-entry's `max_concurrent` (4) at once, and beside them the executor runs, as many
-as the node [has room for](#how-many-runs-a-node-takes). One node is the
+entry's `max_concurrent` (4) at once, as many again for [each other kind of
+caller](../concepts/llm-backends.md#configuration-reference) that the entry serves (Ask
+Crewlet with the Advisor, its web searches, the checks of agents' email), and
+beside them the executor runs, as many as the node [has room for](#how-many-runs-a-node-takes). One node is the
 design's degenerate case, not a lesser path: it holds every lease, and
 everything a fleet does works the same way.
 

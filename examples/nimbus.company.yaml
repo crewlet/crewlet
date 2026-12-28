@@ -212,10 +212,12 @@ providers:
       # when the engine runs in an ephemeral container.
       state_dir: "./nimbus-data/llm-harness/claude"
       max_concurrent: 4             # harness processes on this host at once (the
-                                    #   reviewer, side passes),
-                                    #   ACROSS the whole company; executor
-                                    #   runs are not counted — each seat
-                                    #   runs one at a time.  Written out rather than
+                                    #   reviewer, side passes), for ALL the
+                                    #   company's seats, and as many again
+                                    #   for Ask Crewlet with the Advisor,
+                                    #   for its web searches, and for the
+                                    #   checks of agents' email.  Executor
+                                    #   runs are not counted.  Written out rather than
                                     #   left to the identical default,
                                     #   because on this backend it is the
                                     #   knob that shapes the deployment:
