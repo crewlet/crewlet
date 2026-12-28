@@ -229,13 +229,16 @@ func (s *stateLog) servedElsewhere(ctx context.Context, domain statelog.Domain, 
 	if err != nil {
 		return nil, err
 	}
-	nodes, err := statelog.ServedBy(ctx, on, stats.FirstSeq, runner.Stance().At.Generation,
-		standingPeers(rows, domain.Name(), s.nodeID, stats.CreatedAt.UTC(), runs, nil))
-	return slices.DeleteFunc(nodes, func(node string) bool {
-		gone, readErr := runner.Evicted(ctx, node)
-		err = errors.Join(err, readErr)
-		return gone
-	}), err
+	peers := slices.DeleteFunc(standingPeers(rows, domain.Name(), s.nodeID, stats.CreatedAt.UTC(), runs, nil),
+		func(peer statelog.PeerStanding) bool {
+			gone, readErr := runner.Evicted(ctx, peer.Node)
+			err = errors.Join(err, readErr)
+			return gone
+		})
+	if err != nil {
+		return nil, err
+	}
+	return statelog.ServedBy(ctx, on, statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}, runner.Stance().At, peers)
 }
 
 // remembersAsking writes what lost says in this node's own database, before the question is open.

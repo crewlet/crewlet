@@ -80,34 +80,39 @@ func (p PeerStanding) readAll(ctx context.Context, log LogReader, first uint64) 
 	return HoldsRecord(ctx, log, p.Stood.Seq, p.Stood.StoredAt)
 }
 
-// ServedBy is which of peers, each with where the register has it, serve log as it is, which begins at first, in
-// generation gen: WHAT NEITHER THEY NOR THE LOG HOLD IS LOST TO THEM ALREADY, and they go on without it.
-func ServedBy(ctx context.Context, log LogReader, first uint64, gen uint32, peers []PeerStanding) ([]string, error) {
-	var nodes []string
-	for _, peer := range peers {
-		if !peer.Live {
+// ServedBy is which of peers, each with where the register has it, serve log as it is, which ends at ends, beside rows
+// that stand at at: WHAT NEITHER THEY NOR THE LOG HOLD IS LOST TO THEM ALREADY, and they go on without it.
+func ServedBy(ctx context.Context, log LogReader, ends LogEnds, at Position, peers []PeerStanding) ([]string, error) {
+	for i := range peers {
+		if !peers[i].Live {
 			continue
 		}
-		if err := peer.reads(ctx, log, first); err != nil {
+		if err := peers[i].reads(ctx, log, ends.First); err != nil {
 			return nil, err
 		}
-		if peer.servesAt(gen) {
-			nodes = append(nodes, peer.Node)
-		}
 	}
-	slices.Sort(nodes)
-	return nodes, nil
+	return serving(peers, ends, at), nil
 }
 
-// servedBy is [ServedBy] of these facts, once they are weighed.
-func (in ReanchorInputs) servedBy() (nodes []string) {
-	for _, peer := range in.Peers {
-		if peer.servesAt(in.Generation) {
+// serving is [ServedBy] of peers that were read.
+//
+// A LOG THAT NEVER HELD A RECORD has none to tell a node's rows by. Whoever holds nothing of it either serves it, but
+// ONLY WHERE NOBODY HOLDS ANY: rows that are left somewhere may be all there is of a log that was built anew.
+func serving(peers []PeerStanding, ends LogEnds, at Position) (nodes []string) {
+	empty := ends.Last == 0 && at.Seq == 0 && at.Generation == 0 &&
+		!slices.ContainsFunc(peers, func(p PeerStanding) bool { return p.Seq > 0 || p.Generation > 0 })
+	for _, peer := range peers {
+		if peer.servesAt(at.Generation) || empty && peer.Runs && peer.AsksNothing && !peer.Diverged && peer.Stood.Seq == 0 {
 			nodes = append(nodes, peer.Node)
 		}
 	}
 	slices.Sort(nodes)
 	return nodes
+}
+
+// servedBy is [ServedBy] of these facts, once they are weighed.
+func (in ReanchorInputs) servedBy() []string {
+	return serving(in.Peers, LogEnds{First: in.FirstSeq, Last: in.LastSeq}, Position{Generation: in.Generation, Seq: in.Position})
 }
 
 // away is, where a reanchor from these facts would open a generation over what this node had read, who counts there and

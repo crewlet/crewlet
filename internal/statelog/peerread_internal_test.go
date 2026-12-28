@@ -2,6 +2,7 @@ package statelog
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -111,7 +112,7 @@ func TestOnlyANodeThatServesTheLogSparesItAGeneration(t *testing.T) {
 		if which, _, err := empty.Case(); err != nil || (which == ReanchorServed) != (c.want == ReanchorServed) {
 			t.Errorf("%s, with rows that hold nothing yet: case %q (%v), want %s where the others serve", name, which, err, ReanchorServed)
 		}
-		nodes, err := ServedBy(t.Context(), log, 1, 0, []PeerStanding{peer})
+		nodes, err := ServedBy(t.Context(), log, LogEnds{First: 1, Last: 5}, Position{Seq: 4}, []PeerStanding{peer})
 		if err != nil || (len(nodes) == 1) != (c.want == ReanchorServed) {
 			t.Errorf("%s: %v serve the log (%v), want what the case says", name, nodes, err)
 		}
@@ -131,6 +132,58 @@ func TestOnlyANodeThatServesTheLogSparesItAGeneration(t *testing.T) {
 		answered.Force = true
 		if plan, err = in.permit(answered); err != nil || plan.Case != ReanchorServed {
 			t.Errorf("forced: %+v (%v), want no new generation either", plan, err)
+		}
+	}
+}
+
+// A LOG THAT NEVER HELD A RECORD IS SERVED BY WHOEVER HOLDS NOTHING OF IT EITHER, where nobody does: its first record came
+// after the copy, and one node alone had read it. Rows that are left somewhere may be all there is of a log that was
+// built anew beside a node that lost its disk, so there it stays what it is without that node.
+//
+// Mutations: drop any of those conditions; count a node that holds nothing on a log that has records.
+func TestAnEmptyLogIsServedOnlyWhereNobodyHoldsAnyOfIt(t *testing.T) {
+	t.Parallel()
+	own := HeldRecord{StreamCreatedAt: atHour(0), Seq: 1, StoredAt: atHour(1)}
+	nothing := PeerStanding{GivenUp: GivenUp{Node: "node-b"}, Created: atHour(0), Runs: true, AsksNothing: true}
+	rows := PeerStanding{GivenUp: GivenUp{Node: "node-c", Seq: 3, StoredAt: atHour(3)}, Created: atHour(0), Runs: true, AsksNothing: true}
+	none := func(*ReanchorInputs, *PeerStanding) {}
+	for name, c := range map[string]struct {
+		stage  func(*ReanchorInputs, *PeerStanding)
+		beside []PeerStanding
+		want   ReanchorCase
+	}{
+		"both hold nothing": {none, nil, ReanchorServed},
+		"both hold nothing, and its row names the log": {func(_ *ReanchorInputs, p *PeerStanding) { p.Live = true }, nil,
+			ReanchorServed},
+		"this node has rows, of the log before": {func(in *ReanchorInputs, _ *PeerStanding) {
+			in.KeyedTo, in.Position = atHour(-1), 7
+		}, nil, ReanchorRecreated},
+		"this node has rows, past the log": {func(in *ReanchorInputs, _ *PeerStanding) {
+			in.KeyedTo, in.Position = atHour(0), 7
+		}, nil, ReanchorRestored},
+		"a third one has rows":     {none, []PeerStanding{rows}, ReanchorRecreated},
+		"the log holds one record": {func(in *ReanchorInputs, _ *PeerStanding) { in.LastSeq = 1 }, nil, ReanchorRecreated},
+		"it had read something": {func(_ *ReanchorInputs, p *PeerStanding) {
+			p.Stood = coord.StoodIn{StreamCreatedAt: atHour(0), Seq: 1, StoredAt: atHour(1)}
+		}, nil, ReanchorRecreated},
+		"it asks itself, or doesn't say": {func(_ *ReanchorInputs, p *PeerStanding) { p.AsksNothing = false }, nil, ReanchorRecreated},
+		"it stopped":                     {func(_ *ReanchorInputs, p *PeerStanding) { p.Runs = false }, nil, ReanchorRecreated},
+		"it says that the log diverged":  {func(_ *ReanchorInputs, p *PeerStanding) { p.Diverged = true }, nil, ReanchorRecreated},
+	} {
+		peer := nothing
+		in := ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: atHour(0),
+			FirstSeq: 1, RegisterReadable: true, ReadBefore: &own}
+		c.stage(&in, &peer)
+		peers, log := append([]PeerStanding{peer}, c.beside...), stoodLog{1: atHour(5)}
+		if err := in.Weigh(t.Context(), log, slices.Clone(peers), nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		if which, _, err := in.Case(); err != nil || which != c.want {
+			t.Errorf("%s: case %q (%v), want %s", name, which, err, c.want)
+		}
+		nodes, err := ServedBy(t.Context(), log, LogEnds{First: in.FirstSeq, Last: in.LastSeq}, Position{Seq: in.Position}, peers)
+		if err != nil || (len(nodes) > 0) != (c.want == ReanchorServed) {
+			t.Errorf("%s: %v serve the log (%v), want what the case says", name, nodes, err)
 		}
 	}
 }

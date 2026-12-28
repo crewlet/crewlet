@@ -638,6 +638,43 @@ func TestAHealthyNodeThatIsStoppedIsStartedFirst(t *testing.T) {
 	}
 }
 
+// A LOG THAT WAS BUILT ANEW, BESIDE A NODE THAT LOST ITS DISK WITH THE BROKER'S: that one starts with nothing on an empty
+// log and refuses none of it. The node that still has the rows is told to give none of them up for it, and goes on with all.
+//
+// Mutation: let a node that holds nothing of an empty log serve it beside rows.
+func TestAnEmptyNodeBesideALogBuiltAnewDropsNobodysRows(t *testing.T) {
+	t.Parallel()
+	stream, tracker := worklet.Domain{}.Stream().Name, worklet.Domain{}.Name()
+	n := readsPastACopy(t)
+	n.node.Stream.StoreDir = brokertest.TempDir(t)
+	if err := os.RemoveAll(filepath.Dir(n.aged.Store.Path)); err != nil {
+		t.Fatal(err)
+	}
+	n.together(t)
+	a, _ := bootPresent(t, &n.aged, n.cfg)
+	quietRetention(t, a)
+	servesEveryLog(t, "the node that starts with nothing", a)
+	b, _ := bootPresent(t, &n.node, n.cfg)
+	quietRetention(t, b)
+	a.core.Load().log.publishPositions(t.Context())
+	b.core.Load().log.publishPositions(t.Context())
+	if stats, err := b.core.Load().log.Domain(tracker).log.Stats(t.Context()); err != nil || stats.LastSeq != 0 {
+		t.Fatalf("the log that was built anew ends at %d (%v), so this stages nothing", stats.LastSeq, err)
+	}
+	view, err := b.ReanchorStatus(t.Context(), stream)
+	if err != nil || view.Case != statelog.ReanchorRecreated {
+		t.Fatalf("the status says %+v (%v), want case %s", view, err, statelog.ReanchorRecreated)
+	}
+	plan, err := b.Reanchor(t.Context(), ReanchorRequest{Stream: stream, By: reanchorOperator, Discard: true,
+		Confirm: statelog.ConfirmationOf(view.CreatedAt)})
+	if err != nil || plan.Case != statelog.ReanchorRecreated || plan.Generation == 0 {
+		t.Fatalf("the answer = %+v (%v), want case %s in a new generation", plan, err, statelog.ReanchorRecreated)
+	}
+	if title := taskState(t, b, "t-1").title; title != n.last {
+		t.Fatalf("the node reads %q, want %q, which its rows alone had", title, n.last)
+	}
+}
+
 // AN ANSWER GIVEN BEFORE THE FIRST RECORD IS APPLIED OPENS NOTHING EITHER: a node whose rows were just moved aside has no
 // checkpoint yet, which alone would read as a log that was deleted and made again.
 //
