@@ -45,7 +45,8 @@ func nowIs(w *world, answers ...error) {
 // steps are the questions in their order.
 var steps = []step{
 	{"open", func(w *world, _ *Door, _ *visit) { nowIs(w, errOff) }, Closed, "now"},
-	{"connections", func(_ *world, d *Door, v *visit) { fill(d.connections, v.client) }, NetworkBusy, "now"},
+	// Of somebody from the internet: whoever isn't hears the next one's answer where there is no room.
+	{"connections", func(_ *world, d *Door, v *visit) { v.client = tom; fill(d.connections, tom) }, NetworkBusy, "now"},
 	{"client", func(_ *world, _ *Door, v *visit) { v.client = netip.MustParseAddr("10.0.0.5") }, PrivateClient, "now"},
 	{"still open", func(w *world, _ *Door, _ *visit) { nowIs(w, nil, errOff) }, LaterClosed, "now"},
 	{"address", func(_ *world, _ *Door, v *visit) { v.to = []string{"nobody@" + domain} }, NoSuchAddress, "target"},

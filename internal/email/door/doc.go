@@ -23,7 +23,8 @@
 //  3. client: is its address on the public internet? Any other is that of a load balancer
 //     which hides who brings the email, so nobody could tell who wrote it. This is not asked at
 //     the greeting, since a load balancer also looks every few seconds whether the server is well,
-//     and says nothing: that is nobody whom an operator has to hear of ([Silent]).
+//     and says nothing: that is nobody whom an operator has to hear of ([Silent]). Only for whom
+//     there is no more room it is the answer there.
 //  4. still open: as before.
 //
 // At each RCPT:

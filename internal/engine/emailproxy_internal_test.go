@@ -6,12 +6,10 @@ import (
 	"io"
 	"net"
 	"net/netip"
-	"os"
 	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
@@ -84,14 +82,13 @@ func (r *proxyRig) brings(said string) (client netip.Addr, stays bool, rest, hea
 	return client, stays, "", strings.TrimSpace(hears)
 }
 
-// ONLY A LOAD BALANCER THAT THE SETTINGS NAME SAYS WHO BRINGS AN EMAIL. From the internet whoever says
-// so is taken at his own address, and what he said is no more than the first words of a talk, which
-// doesn't begin like that. Behind one that is named the address is the one in its line, also where that
-// is inside a network, and nothing behind the line is lost. Where the line names nobody, nobody
-// can tell who writes.
+// ONLY A LOAD BALANCER THAT THE SETTINGS NAME SAYS WHO BRINGS AN EMAIL. Behind one the address is the one in
+// its line, also where that is inside a network, and nothing behind the line is lost. Where the line
+// names nobody, nobody can tell who writes. Everybody else comes at an address of his own, and
+// whatever he said before the greeting is there for the talk.
 //
-// Mutations, each red: believe everybody, whoever is inside a network, or the first of the list
-// alone; read more than the line; take a line that names nobody for the load balancer's own email.
+// Mutations, each red: believe the first of the list alone; read more than the line; take a line that
+// names nobody for the load balancer's own email; take a stranger's words off the connection.
 func TestOnlyATrustedProxyNamesTheClient(t *testing.T) {
 	t.Parallel()
 	const line, hello = "PROXY TCP4 93.184.216.34 198.51.100.7 40000 25\r\n", "EHLO mail.client.example\r\n"
@@ -104,8 +101,7 @@ func TestOnlyATrustedProxyNamesTheClient(t *testing.T) {
 		client  netip.Addr
 		rest    string
 	}{
-		"a stranger who says so":              {mailTwo, nil, line + hello, mailTwo, line + hello},
-		"a stranger beside a load balancer":   {mailTwo, []string{"10.0.0.0/8"}, line + hello, mailTwo, line + hello},
+		"a stranger who speaks first":         {mailTwo, []string{"10.0.0.0/8"}, hello, mailTwo, hello},
 		"the load balancer":                   {balancer, []string{"192.0.2.1", "10.0.0.0/8"}, line + hello, writer, hello},
 		"in the second version":               {balancer, []string{"10.0.0.5"}, binary + hello, writer, hello},
 		"one on the internet":                 {mailTwo, []string{mailTwo.String()}, line, writer, ""},
@@ -113,6 +109,7 @@ func TestOnlyATrustedProxyNamesTheClient(t *testing.T) {
 		"somebody whom it can't name":         {balancer, []string{"10.0.0.5"}, "PROXY UNKNOWN\r\n" + hello, nobody, hello},
 		"its own look at the server":          {balancer, []string{"10.0.0.5"}, "\r\n\r\n\x00\r\nQUIT\n\x20\x00\x00\x00", nobody, ""},
 		"whoever comes from inside a network": {balancer, nil, "", balancer, ""},
+		"and speaks first":                    {balancer, []string{"10.0.0.6"}, hello, balancer, hello},
 	} {
 		r := newProxyRig(t, tc.at, tc.trusted...)
 		client, stays, rest, _ := r.brings(tc.said)
@@ -126,29 +123,34 @@ func TestOnlyATrustedProxyNamesTheClient(t *testing.T) {
 }
 
 // WHERE NOBODY CAN SAY WHO COMES, NO TALK BEGINS and whoever it is hears to come again: where a load
-// balancer of the settings doesn't say whom it brings, and where one says it that nobody named, since all
-// email would stay out for a setting that nobody hears of. A load balancer that only looks whether
-// the port is open leaves nothing behind.
+// balancer of the settings doesn't say whom it brings, and where one says it that nobody listed, wherever
+// that is, since all email would stay out for a setting that nobody hears of. HE IS NOT BELIEVED, or
+// anybody could write in the name of every mail server there is. A load balancer that only looks
+// whether the port is open leaves nothing behind.
 //
-// Mutations, each red: go on with the load balancer's own address, or count its look.
+// Mutations, each red: go on with the load balancer's own address; believe whoever sends a line; look for
+// one from inside a network alone; count its look.
 func TestAProxyThatNamesNobodyBringsNoEmail(t *testing.T) {
 	t.Parallel()
 	balancer := netip.MustParseAddr("10.0.0.5")
 	const line = "PROXY TCP4 93.184.216.34 198.51.100.7 40000 25\r\n"
+	inBytes := "\r\n\r\n\x00\r\nQUIT\n\x21\x11\x00\x0c\x5d\xb8\xd8\x22\xc6\x33\x64\x07\x9c\x40\x00\x19"
 	for name, tc := range map[string]struct {
+		at      netip.Addr
 		trusted []string
 		said    string
 		counted []door.Outcome
 		hears   string
 	}{
-		"it says something else":     {[]string{"10.0.0.5"}, "EHLO mail.client.example\r\n", []door.Outcome{door.NoProxyLine}, "421 4.7.0 This connection doesn't say"},
-		"half of its line":           {[]string{"10.0.0.5"}, line[:30], []door.Outcome{door.NoProxyLine}, "421 4.7.0 This connection doesn't say"},
-		"it only looks":              {[]string{"10.0.0.5"}, "", nil, ""},
-		"nobody named it":            {nil, line, []door.Outcome{door.PrivateClient}, "421 4.7.0 This connection comes from inside a network"},
-		"the settings name another":  {[]string{"10.0.0.6"}, line, []door.Outcome{door.PrivateClient}, "421 4.7.0 This connection comes from inside a network"},
-		"somebody else speaks first": {nil, "EHLO printer\r\n", []door.Outcome{door.PrivateClient}, "421 4.7.0 This connection comes from inside a network"},
+		"it says something else":    {balancer, []string{"10.0.0.5"}, "EHLO mail.client.example\r\n", []door.Outcome{door.NoProxyLine}, "421 4.7.0 This connection doesn't say"},
+		"half of its line":          {balancer, []string{"10.0.0.5"}, line[:30], []door.Outcome{door.NoProxyLine}, "421 4.7.0 This connection doesn't say"},
+		"it only looks":             {balancer, []string{"10.0.0.5"}, "", nil, ""},
+		"nobody listed it":          {balancer, nil, line, []door.Outcome{door.UnlistedProxy}, "421 4.7.0 Nobody has said"},
+		"the settings list another": {balancer, []string{"10.0.0.6"}, inBytes, []door.Outcome{door.UnlistedProxy}, "421 4.7.0 Nobody has said"},
+		"one on the internet":       {mailTwo, []string{"10.0.0.0/8"}, line, []door.Outcome{door.UnlistedProxy}, "421 4.7.0 Nobody has said"},
+		"in the second version":     {mailTwo, nil, inBytes, []door.Outcome{door.UnlistedProxy}, "421 4.7.0 Nobody has said"},
 	} {
-		r := newProxyRig(t, balancer, tc.trusted...)
+		r := newProxyRig(t, tc.at, tc.trusted...)
 		_, stays, _, hears := r.brings(tc.said)
 		if stays || !slices.Equal(r.counted, tc.counted) || !strings.HasPrefix(hears, tc.hears) || tc.hears == "" && hears != "" {
 			t.Errorf("%s: there is somebody to talk to: %v, it is counted as %v, and whoever it is hears %q", name, stays, r.counted, hears)
@@ -259,21 +261,4 @@ func TestAHealthCheckCountsForNothing(t *testing.T) {
 			t.Errorf("of one who wanted to bring an email, and a look behind him, an operator is told of %d", got.EmailHidden)
 		}
 	})
-}
-
-// saysAWord takes what it hears for a word, and silence for none.
-func TestALoadBalancerNobodyNamedIsHeard(t *testing.T) {
-	t.Parallel()
-	for said, want := range map[string]bool{"": false, "P": true} {
-		ours, theirs := net.Pipe()
-		go func() { _, _ = io.WriteString(theirs, said) }()
-		if got := saysAWord(ours); got != want {
-			t.Errorf("one who says %q says something: %v", said, got)
-		}
-		_ = ours.SetReadDeadline(time.Now().Add(-time.Second))
-		if _, err := ours.Read(make([]byte, 1)); err == nil || !os.IsTimeout(err) {
-			t.Errorf("the connection is broken: %v", err)
-		}
-		_, _ = ours.Close(), theirs.Close()
-	}
 }

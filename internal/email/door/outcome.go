@@ -22,10 +22,12 @@ const (
 	// Closed is that no email may come at this moment, or not any more ([Company.Now]).
 	Closed Outcome = "closed"
 	// PrivateClient is one whose address is from inside a network and who wants to bring a message,
-	// so that nobody can tell who wrote it: a load balancer hides the other server's.
+	// or finds no place to say so. Nobody can tell who wrote it: a load balancer hides the other server's.
 	PrivateClient Outcome = "private_client"
 	// NoProxyLine is one that a load balancer brought which has to say whom it brings, and didn't.
-	NoProxyLine Outcome = "no_proxy_line"
+	// UnlistedProxy is one that says it, and that nobody has listed, so that it isn't believed.
+	NoProxyLine   Outcome = "no_proxy_line"
+	UnlistedProxy Outcome = "unlisted_proxy"
 	// Busy is one too many for all, and NetworkBusy one too many from its network.
 	Busy        Outcome = "busy"
 	NetworkBusy Outcome = "network_busy"
@@ -142,6 +144,7 @@ var words = []line{
 	{Closed, 421, "4.3.2", notNow},
 	{PrivateClient, 421, "4.7.0", "This connection comes from inside a network, so nobody can tell who wrote. Try again later."},
 	{NoProxyLine, 421, "4.7.0", "This connection doesn't say which server it comes from, so nobody can tell who wrote. Try again later."},
+	{UnlistedProxy, 421, "4.7.0", "Nobody has said that this connection's word on where it comes from counts, so nobody can tell who wrote. Try again later."},
 	{Busy, 421, "4.3.2", "There are too many connections at the moment. Try again later."},
 	{NetworkBusy, 421, "4.7.0", "There are too many connections from your network. Try again in a few minutes."},
 
@@ -199,7 +202,7 @@ func Outcomes() []Outcome {
 // recipient.
 func (o Outcome) OfConnection() bool {
 	switch o {
-	case Open, Silent, Closed, PrivateClient, NoProxyLine, Busy, NetworkBusy:
+	case Open, Silent, Closed, PrivateClient, NoProxyLine, UnlistedProxy, Busy, NetworkBusy:
 		return true
 	default:
 		return false

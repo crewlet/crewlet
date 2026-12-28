@@ -11,8 +11,8 @@
 // WHOEVER MAY SEND ONE IS WHOEVER HE SAYS HE IS, and every rule against spam and the proof of who
 // wrote rest on the address. So the caller asks first who has connected, and reads a line from
 // its own load balancers alone (`mail.trusted_proxies`). The protocol asks for the same: nobody
-// guesses whether a line is there. To everybody else a line is words before the greeting, which end
-// the talk (internal/email/smtptalk).
+// guesses whether a line is there. Nobody else is believed, and [Begins] is only for saying that a
+// load balancer sends one whom nobody has listed.
 //
 // # Not one byte more
 //
@@ -51,8 +51,17 @@ const (
 	fixed, longestRest = 16, 216
 )
 
-// signature is what a line of bytes begins with.
-var signature = []byte("\r\n\r\n\x00\r\nQUIT\n")
+// signature is what a line of bytes begins with, and inText what one of text does.
+var signature, inText = []byte("\r\n\r\n\x00\r\nQUIT\n"), []byte("PROXY ")
+
+// ToKnow is how many bytes show whether they are a line's ([Begins]).
+const ToKnow = 12
+
+// Begins is whether said is how a line begins, for whoever only wants to know that one stands there. The
+// protocol has it sent in one go, so there is no more to wait for.
+func Begins(said []byte) bool {
+	return bytes.HasPrefix(said, signature) || bytes.HasPrefix(said, inText)
+}
 
 var (
 	// ErrNothing says that whoever connected left without a byte, as a load balancer does that only
@@ -81,7 +90,7 @@ func Read(from io.Reader) (client netip.Addr, err error) {
 	if bytes.HasPrefix(line, signature) {
 		return readBytes(from, line)
 	}
-	if bytes.HasPrefix(line, []byte("PROXY ")) {
+	if bytes.HasPrefix(line, inText) {
 		return readText(from, line)
 	}
 	return netip.Addr{}, fmt.Errorf("%w: something else does", ErrNoLine)
@@ -101,7 +110,7 @@ func readText(from io.Reader, line []byte) (netip.Addr, error) {
 			return netip.Addr{}, fmt.Errorf("%w: it ends in an LF alone", ErrNoLine)
 		}
 	}
-	said := string(line[len("PROXY ") : len(line)-2])
+	said := string(line[len(inText) : len(line)-2])
 	if said == "UNKNOWN" || strings.HasPrefix(said, "UNKNOWN ") && !strings.ContainsAny(said, "\r\n") {
 		return netip.Addr{}, nil
 	}

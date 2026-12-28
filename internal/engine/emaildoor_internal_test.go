@@ -896,63 +896,75 @@ func TestAServerThatTakesOnNoWorkShutsItsDoor(t *testing.T) {
 	r.opened(2)
 }
 
-// A SERVER THAT CAN'T TELL WHO COMES SAYS SO, on its test and to an operator: behind a load balancer
-// that hides them every client has an address inside a network, is turned away, and nothing else
-// looks wrong. So it is where one of the settings doesn't say whom it brings, in words of its own. One
-// who comes from the internet ends it for a day, so somebody of the company's own who tries the port
-// raises nothing beside them, and it ends an hour after the last. A load balancer of the settings has
-// no such day: once it stops saying whom it brings, no email comes in.
+// A SERVER THAT CAN'T TELL WHO COMES SAYS SO, on its test and to an operator: whoever comes is turned away, and
+// nothing else looks wrong. Each way to hide them has words of its own, since each is mended elsewhere.
+//
+// Whoever began to bring an email from the internet ends it for a day, so somebody of the company's own who
+// tries the port raises nothing, and neither does a stranger with a line of his own. One who found no
+// place shows nothing: ten who say nothing are enough for that. A load balancer of the settings ends it
+// only by saying whom it brings, since others may come another way, and it ends an hour after the last.
 //
 // Mutations, each red: count from the last one, or whoever came from outside too; let it stand for
-// good; say it only to one of the two; take the one for the other; give both that day.
+// good; say it only to one of the two; take the one for the other; have one without a place end it, or
+// one who came another way; say it of the first without a line; let a line that is there end nothing.
 func TestAServerThatCantTellWhoComesSaysSo(t *testing.T) {
 	t.Parallel()
+	const inside, unnamed, unlisted = "address inside a network", "turn the PROXY protocol on there", "add its address there"
 	synctest.Test(t, func(t *testing.T) {
 		e := readyEmailNode(t, coordmem.NewFleet(), "node-a", emailCompany(t, emailDoc))
 		e.email.server.state = coord.MailOpen
 		e.email.entrance.at = &emailListener{} // open, so that its test tries no port
-		unnamed := false
-		says := func(what string, clients int, since time.Duration) {
+		says := func(what string, clients int, since time.Duration, why string) {
 			t.Helper()
-			if got := doorReading(t, e); got.EmailHidden != clients || got.EmailHiddenFor != since || got.EmailUnnamed != unnamed || got.EmailShutFor != 0 {
-				t.Errorf("%s: an operator is told of %d for %v (%v), want %d for %v", what, got.EmailHidden, got.EmailHiddenFor, got.EmailUnnamed, clients, since)
+			got, test := doorReading(t, e), e.testEmailPort(t.Context())
+			if got.EmailHidden != clients || got.EmailHiddenFor != since || got.EmailShutFor != 0 {
+				t.Errorf("%s: an operator is told of %d for %v, want %d for %v", what, got.EmailHidden, got.EmailHiddenFor, clients, since)
 			}
-			test := e.testEmailPort(t.Context())
-			if strings.Contains(test.Said, "inside a network") != (clients > 0 && !unnamed) || strings.Contains(test.Said, "PROXY protocol") != unnamed ||
+			for _, words := range []string{inside, unnamed, unlisted} {
+				if strings.Contains(got.EmailHiddenWhy, words) != (words == why) || strings.Contains(test.Said, words) != (words == why) {
+					t.Errorf("%s: an operator is told %q and the test says %q, want %q in each", what, got.EmailHiddenWhy, test.Said, why)
+				}
+			}
+			if at := time.Now().Add(-since).UTC().Format("Since 15:04 on 2 January UTC"); strings.Contains(test.Said, at) != (clients > 0) ||
 				test.Answer != coord.MailYes || len(test.Said) > coord.MaxMailSaidBytes {
-				t.Errorf("%s: the test says %+v", what, test)
+				t.Errorf("%s: the test says %+v, want %q in it", what, test, at)
 			}
 		}
-		comes := e.countEmailAtDoor
-		says("before anybody came", 0, 0)
+		comes := func(who ...door.Outcome) {
+			for _, o := range who {
+				e.countEmailAtDoor(o)
+			}
+		}
+		says("before anybody came", 0, 0, "")
 		comes(door.PrivateClient)
 		time.Sleep(10 * time.Minute)
 		comes(door.PrivateClient)
-		says("two from inside a network", 2, 10*time.Minute)
+		says("two from inside a network", 2, 10*time.Minute, inside)
 		time.Sleep(emailHiddenCounts + time.Second)
-		says("an hour after the last", 0, 0)
-		comes(door.PrivateClient)
-		comes(door.Closed)
-		comes(door.Accepted)
-		says("and one more", 3, 70*time.Minute+time.Second)
+		says("an hour after the last", 0, 0, "")
+		comes(door.PrivateClient, door.Closed, door.Accepted)
+		says("and one more", 3, 70*time.Minute+time.Second, inside)
+		comes(door.NetworkBusy, door.Busy, door.Silent)
+		says("once others found no place", 3, 70*time.Minute+time.Second, inside)
+		comes(door.NoProxyLine, door.NoProxyLine)
+		says("and two came without their line", 3, 70*time.Minute+time.Second, inside)
+		comes(door.Open, door.PrivateClient)
+		says("once somebody came from the internet", 0, 0, "")
 		comes(door.NoProxyLine)
-		unnamed = true
-		says("and one whom a load balancer of the settings didn't name", 1, 0)
-		comes(door.PrivateClient)
-		says("and somebody from inside beside them", 2, 0)
-		unnamed = false
-		comes(door.NetworkBusy)
-		says("once somebody came from the internet", 0, 0)
-		comes(door.NoProxyLine)
-		unnamed = true
-		says("a load balancer that has stopped saying whom it brings", 1, 0)
-		unnamed = false
+		says("a load balancer that has stopped saying whom it brings", 3, 0, unnamed)
 		comes(door.Open)
+		says("and somebody who came another way", 3, 0, unnamed)
+		e.email.told.named()
+		comes(door.NoProxyLine, door.NoProxyLine)
+		says("two behind one that was named", 0, 0, "")
+		comes(door.UnlistedProxy, door.UnlistedProxy, door.UnlistedProxy)
+		says("three lines that nobody asked for, where this server sees who comes", 0, 0, "")
 		comes(door.PrivateClient)
-		says("once it says it again", 0, 0)
 		time.Sleep(emailMetCounts)
 		comes(door.PrivateClient)
-		says("a day later", 2, emailMetCounts)
+		says("a day later", 2, emailMetCounts, inside)
+		comes(door.UnlistedProxy)
+		says("and one more with a line of his own", 4, emailMetCounts, unlisted)
 	})
 }
 

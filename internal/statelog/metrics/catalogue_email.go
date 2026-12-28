@@ -19,10 +19,11 @@ func emailInstruments() []Instrument {
 				"server is well), or turned away with \"try again later\", as `closed` (no email is taken " +
 				"at the moment), `private_client` (it brought one from an address inside a network), " +
 				"`no_proxy_line` (a load balancer of `mail.trusted_proxies` didn't say whose connection " +
-				"it is), `busy` (200 are open already) or `network_busy` (too many from one network). A " +
-				"run of `private_client` or `no_proxy_line` with no `open` is a load balancer or a router " +
+				"it is), `unlisted_proxy` (one that isn't listed there said it), `busy` (200 are open " +
+				"already) or `network_busy` (too many from one network). A run of `private_client`, " +
+				"`no_proxy_line` or `unlisted_proxy` with no `open` is a load balancer or a router " +
 				"that hides who comes, and no email arrives: have it hand connections on with the " +
-				"address they came from, or say it in the PROXY protocol.",
+				"address they came from, or say it in the PROXY protocol and list its address.",
 		},
 		{
 			Name: EmailMessages, Kind: KindCounter, Unit: UnitCount,

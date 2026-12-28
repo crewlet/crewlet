@@ -12,9 +12,9 @@ import (
 // How much there may be at once on this server. Each is a constant, since no company has a
 // reason to want another one. What a company does want to say is in its email budgets.
 const (
-	// maxConnections is how many connections there may be: as many as smtptalk was
+	// MaxConnections is how many connections there may be: as many as smtptalk was
 	// measured with, which hold 70 MB together at most.
-	maxConnections = 200
+	MaxConnections = 200
 	// maxOfNetwork is how many of them one network may have, so that nobody keeps everybody
 	// else out from fewer than twenty, or from ten wide ones.
 	maxOfNetwork = 10
@@ -51,7 +51,7 @@ const (
 const (
 	// answerTime is the longest wait for each answer before the text. What is asked for one
 	// stands in this server's memory and its database, so whatever takes longer hangs, and a
-	// connection that waits for it is one of maxConnections.
+	// connection that waits for it is one of MaxConnections.
 	answerTime = 5 * time.Second
 	// clockTime is the time for a message, from its last byte to its answer. RFC 5321 has the
 	// other server wait ten minutes (section 4.5.3.2.6), but Postal and mox hang up after 30

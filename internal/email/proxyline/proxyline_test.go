@@ -56,6 +56,25 @@ func of(client, server netip.AddrPort, more ...byte) string {
 
 func at(address string) netip.AddrPort { return netip.MustParseAddrPort(address) }
 
+// TestALineIsKnownByHowItBegins: whoever only asks whether a line stands there has it from the first
+// bytes of either way to write one, and takes nothing else for it, least of all a mail server's hello.
+func TestALineIsKnownByHowItBegins(t *testing.T) {
+	t.Parallel()
+	writer, server := at("93.184.216.34:40000"), at("192.0.2.10:25")
+	for said, want := range map[string]bool{
+		text(writer, server): true, of(writer, server): true, "PROXY UNKNOWN\r\n": true, "PROXY ": true,
+		"": false, "PROXY": false, "PROXYING ": false, "proxy tcp4": false, behind: false, "\r\n\r\n\x00\r\nQUIT": false,
+	} {
+		first := said[:min(len(said), proxyline.ToKnow)]
+		if got := proxyline.Begins([]byte(first)); got != want {
+			t.Errorf("of what begins with %q it is said that a line stands there: %v, want %v", first, got, want)
+		}
+		if _, err := proxyline.Read(strings.NewReader(said)); err == nil && !want {
+			t.Errorf("%q is read as a line and not known for one", said)
+		}
+	}
+}
+
 // reads has line stand in front of a talk, in pieces of the size that each reader has, and is what Read
 // makes of it. NOT ONE BYTE OF THE TALK MAY BE GONE behind a line that is good.
 func reads(t *testing.T, line string) (netip.Addr, error) {

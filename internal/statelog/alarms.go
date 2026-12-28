@@ -661,16 +661,15 @@ type Reading struct {
 	// EmailShutFor is for how long none of the company's servers has taken email,
 	// though it is on, and EmailShutWhy what this one's tests say of that, or that no
 	// live node is a mail server, in whole sentences. EmailHiddenFor is for how long
-	// everybody who brought this server an email came from an address inside a network,
-	// whom it turns away, and EmailHidden how many did. EmailUnnamed is whether a load
-	// balancer of `mail.trusted_proxies` brought them and didn't say who they are.
+	// this server has turned away whoever came, since nobody can tell who that is,
+	// EmailHidden how many that were and EmailHiddenWhy what hides them.
 	// EmailShutFor is zero on a node that is no mail server while a live one is, and on
 	// a mail server that nobody meant to be one while a live one was meant.
 	EmailShutFor   time.Duration
 	EmailShutWhy   string
 	EmailHiddenFor time.Duration
 	EmailHidden    int
-	EmailUnnamed   bool
+	EmailHiddenWhy string
 
 	// EmailHeldBack is why this mail server sends none of the agents' emails
 	// though it takes what comes in, in whole sentences, and empty where it
@@ -2059,12 +2058,8 @@ var table = []rule{
 				return fmt.Sprintf("no server has taken an email for the agents for %s, though email is on. %s",
 					spoken(r.EmailShutFor), r.EmailShutWhy), r.EmailLockOpen == ""
 			}
-			why := "came from an address inside a network and was turned away: something in front of it hides who they are"
-			if r.EmailUnnamed {
-				why = "was turned away: a load balancer of `mail.trusted_proxies` brought them and didn't say whose connection it is"
-			}
-			return fmt.Sprintf("everybody who wanted to bring this mail server an email for %s, %d in all, %s",
-				spoken(r.EmailHiddenFor), r.EmailHidden, why), r.EmailHiddenFor > EmailNotTakenAlarm
+			return fmt.Sprintf("this mail server has turned %d connection(s) away for %s, since nobody can tell whose they are. %s",
+				r.EmailHidden, spoken(r.EmailHiddenFor), r.EmailHiddenWhy), r.EmailHiddenFor > EmailNotTakenAlarm
 		},
 		remedy: "Nobody has lost an email yet: other mail servers keep it and come again, for a day or more, " +
 			"before they tell its writer that it didn't arrive. `crewlet email status` says what each test of " +

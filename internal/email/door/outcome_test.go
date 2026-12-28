@@ -29,7 +29,7 @@ func full(o Outcome) verdict {
 // that became a no is an email that is lost.
 var (
 	yeses  = []Outcome{Open, Silent, Accepted, Held, Automatic, Returned, Again, Dropped}
-	laters = []Outcome{Closed, PrivateClient, NoProxyLine, Busy, NetworkBusy, Alone, LaterDirectory, LaterChecks, LaterBook, LaterServer,
+	laters = []Outcome{Closed, PrivateClient, NoProxyLine, UnlistedProxy, Busy, NetworkBusy, Alone, LaterDirectory, LaterChecks, LaterBook, LaterServer,
 		LaterPlace, LaterRoom, LaterDNS, LaterClosed, LaterWord, LaterFault, Unfinished}
 	noes = []Outcome{NoSuchAddress, Broken, TooLong, NoWriter, FromHere, Unproven, OtherDomain, OwnDomain, Program, Script, Macros,
 		LockedArchive, SealedArchive, Bulk, ShutOut, NoRoom, Stopped}
@@ -47,7 +47,7 @@ func TestEveryOutcomeIsAYesALaterOrANo(t *testing.T) {
 		}
 	}
 	// Which of them are of a connection, so that nobody counts one as an email.
-	connection := []Outcome{Open, Silent, Closed, PrivateClient, NoProxyLine, Busy, NetworkBusy}
+	connection := []Outcome{Open, Silent, Closed, PrivateClient, NoProxyLine, UnlistedProxy, Busy, NetworkBusy}
 	for _, o := range Outcomes() {
 		if o.OfConnection() != slices.Contains(connection, o) {
 			t.Errorf("%s is of a connection: %t", o, o.OfConnection())

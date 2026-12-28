@@ -19,8 +19,7 @@ import (
 const (
 	// emailMetCounts is how long one who came from the internet shows that this server sees who
 	// comes. A port that is open to the internet is tried by somebody each day, also where
-	// nobody writes an email. It says nothing for a load balancer of the settings that has stopped
-	// saying whom it brings: each of those may be a mail server, and all of them are turned away.
+	// nobody writes an email.
 	emailMetCounts = 24 * time.Hour
 
 	// emailHiddenCounts is how long those whom nobody could tell apart count after the last of them.
@@ -35,46 +34,88 @@ type emailTold struct {
 	// shut is since when this node has found no server that takes the company's email, though it
 	// is on, zero while one does.
 	shut time.Time
-	// hidden is how many came of whom nobody could tell who they are since the last one who was seen
-	// to come from the internet, and first and last when. met is when that one came. unnamed is
-	// whether the first of them was brought by a load balancer of the settings that didn't say who
-	// it is. Such a one has the count begin anew.
-	hidden           int
-	first, last, met time.Time
-	unnamed          bool
+	// hidden are those of whom nobody could tell who they are, by what became of them, and met is when
+	// the last one came from the internet who began to bring an email.
+	hidden map[door.Outcome]emailHidden
+	met    time.Time
 	// past is what got past the lock of a process that opens emails, "" once a trial has shown
 	// that it holds.
 	past string
 }
 
+// emailHidden is how many came of whom nobody could tell who they are, since the last one of whom somebody
+// could, when the first and the last of them did, and what hides them.
+type emailHidden struct {
+	clients     int
+	first, last time.Time
+	why         string
+}
+
+// hidesEmail is what hides them, by what became of them, and how many it takes to say so. ONE FROM INSIDE A
+// NETWORK IS ENOUGH, since nobody on the internet has such an address. A connection without its line may be
+// a load balancer's look that stays, and a line that nobody asked for a stranger's try, so that is
+// said from the third on.
+var hidesEmail = []struct {
+	what  door.Outcome
+	least int
+	why   string
+}{
+	{door.NoProxyLine, 3, "A load balancer of `mail.trusted_proxies` brought them and didn't say whose connection each is: turn the PROXY " +
+		"protocol on there."},
+	{door.UnlistedProxy, 3, "Each said in a PROXY line whose it is, from an address that isn't in `mail.trusted_proxies`, so that this doesn't " +
+		"count: if they came by a load balancer of yours, add its address there, and nobody else's."},
+	{door.PrivateClient, 1, "They came from an address inside a network: a load balancer or a router in front of this server hides who comes, " +
+		"and keeps every email out."},
+}
+
 // meets notes who has connected to this server's port, by what became of that. ONE THAT SAID NOTHING
-// ([door.Silent]) IS NOBODY: load balancers look every few seconds, from wherever they are.
+// ([door.Silent]) IS NOBODY: load balancers look every few seconds, from wherever they are. Whoever
+// found no place wasn't seen either, since that is said before anybody brings an email.
 func (t *emailTold) meets(o door.Outcome) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	now := time.Now()
 	switch o {
-	case door.PrivateClient, door.NoProxyLine:
-		if unnamed := o == door.NoProxyLine; t.hidden == 0 || unnamed && !t.unnamed {
-			t.hidden, t.first, t.unnamed = 0, now, unnamed
+	case door.PrivateClient, door.UnlistedProxy, door.NoProxyLine:
+		h := t.hidden[o]
+		if h.clients == 0 {
+			h.first = now
 		}
-		t.hidden, t.last = t.hidden+1, now
-	case door.Open, door.Busy, door.NetworkBusy:
-		t.hidden, t.met = 0, now
+		h.clients, h.last = h.clients+1, now
+		if t.hidden == nil {
+			t.hidden = map[door.Outcome]emailHidden{}
+		}
+		t.hidden[o] = h
+	case door.Open:
+		t.met = now
+		delete(t.hidden, door.PrivateClient)
+		delete(t.hidden, door.UnlistedProxy)
 	default: // It wasn't asked who came.
 	}
 }
 
-// hides is how many came whom nobody could tell apart, for how long, and whether by a load balancer
-// that has to say it: nothing where this server sees who comes.
-func (t *emailTold) hides() (clients int, since time.Duration, unnamed bool) {
+// named notes that a load balancer of the settings said whom it brings. NOTHING ELSE SHOWS THAT IT DOES:
+// somebody from the internet may have come another way.
+func (t *emailTold) named() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	seen := !t.unnamed && !t.met.IsZero() && time.Since(t.met) < emailMetCounts
-	if t.hidden == 0 || time.Since(t.last) > emailHiddenCounts || seen {
-		return 0, 0, false
+	delete(t.hidden, door.NoProxyLine)
+}
+
+// hides are those whom nobody could tell apart, the most of one kind: none where this server sees who comes.
+func (t *emailTold) hides() (most emailHidden) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	seen := !t.met.IsZero() && time.Since(t.met) < emailMetCounts
+	for _, by := range hidesEmail {
+		h := t.hidden[by.what]
+		if h.clients < by.least || h.clients <= most.clients || time.Since(h.last) > emailHiddenCounts || seen && by.what != door.NoProxyLine {
+			continue
+		}
+		most = h
+		most.why = by.why
 	}
-	return t.hidden, time.Since(t.first), t.unnamed
+	return most
 }
 
 // gotPast keeps what got past the lock, "" for nothing.
@@ -109,7 +150,9 @@ func (e *Engine) emailDoorReading(ctx context.Context, out *statelog.Reading) {
 	own := e.mailStatus()
 	if own.State == coord.MailOpen {
 		told.notTaken(true)
-		out.EmailHidden, out.EmailHiddenFor, out.EmailUnnamed = told.hides()
+		if hidden := told.hides(); hidden.clients > 0 {
+			out.EmailHidden, out.EmailHiddenFor, out.EmailHiddenWhy = hidden.clients, time.Since(hidden.first), hidden.why
+		}
 		return
 	}
 	// A SERVER THAT THE NAME DOESN'T LEAD TO opens no email and is asked nothing of its lock, so no trial

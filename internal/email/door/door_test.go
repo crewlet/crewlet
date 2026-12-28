@@ -661,8 +661,23 @@ func TestEachMessageHasTheSettingsOfItsTime(t *testing.T) {
 
 // TestAPrivateClientHearsLater: a load balancer that hides who brings an email is a mistake
 // of ours, so nobody's email is lost for it, and it is counted apart. Nothing more is asked about it.
+// All who come through it share its few places, so whoever finds none there is counted the same, or
+// ten who say nothing would hide the mistake.
 func TestAPrivateClientHearsLater(t *testing.T) {
 	t.Parallel()
+	for name, taken := range map[string]func(*crowd){
+		"its network's places are taken": func(c *crowd) { fill(c, netip.MustParseAddr("10.0.0.77")) },
+		"all places are":                 func(c *crowd) { fillBut(c, tom, 0) },
+	} {
+		w := newWorld(t)
+		d := w.door()
+		taken(d.connections)
+		talk := d.Talk()
+		w.hears(talk.Connect(t.Context(), netip.MustParseAddr("10.0.0.5")), PrivateClient)
+		if talk.End(); len(w.counted) != 1 {
+			t.Errorf("%s: one who finds none is counted as %v", name, w.counted)
+		}
+	}
 	for _, client := range []string{
 		"10.0.0.5", "172.16.0.1", "192.168.1.1", "100.64.0.1", "127.0.0.1", "169.254.1.1", "::ffff:10.0.0.5", "::1", "fe80::1", "fd00::1",
 	} {
@@ -723,7 +738,7 @@ func TestAHealthCheckCountsForNothing(t *testing.T) {
 // is lost, and nothing is asked.
 func TestOneWhoIsNotNamedHearsLater(t *testing.T) {
 	t.Parallel()
-	for want, say := range map[Outcome]func(*Talk) smtptalk.Answer{NoProxyLine: (*Talk).Nameless, PrivateClient: (*Talk).Hidden} {
+	for want, say := range map[Outcome]func(*Talk) smtptalk.Answer{NoProxyLine: (*Talk).Nameless, UnlistedProxy: (*Talk).Unlisted} {
 		w := newWorld(t)
 		talk := w.door().Talk()
 		said := say(talk)
@@ -912,7 +927,7 @@ func TestNoWordOfAnEmailReachesTheLog(t *testing.T) {
 }
 
 // TestWhatIsCountedIsAClosedSet: whatever a client does, it is counted once and under a name
-// that is known beforehand.
+// that is known beforehand. A connection is one, however many messages come over it.
 func TestWhatIsCountedIsAClosedSet(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -920,9 +935,13 @@ func TestWhatIsCountedIsAClosedSet(t *testing.T) {
 	brings(d, letterTo("maya"))
 	brings(d, letterTo("nobody", "nobody", "maya"))
 	brings(d, letterTo("r1", "maya"))
-	want := []Outcome{Open, Accepted, Open, NoSuchAddress, NoSuchAddress, Again, Open, Alone, Automatic}
+	talk := d.Talk()
+	bring(t.Context(), talk, letterTo("nobody"))
+	bringNext(t.Context(), talk, letterTo("nobody"))
+	talk.End()
+	want := []Outcome{Open, Accepted, Open, NoSuchAddress, NoSuchAddress, Again, Open, Alone, Automatic, Open, NoSuchAddress, NoSuchAddress}
 	if !slices.Equal(w.counted, want) {
-		t.Errorf("three visits are counted as %v, want %v", w.counted, want)
+		t.Errorf("four visits are counted as %v, want %v", w.counted, want)
 	}
 	for _, o := range w.counted {
 		if !o.Valid() {

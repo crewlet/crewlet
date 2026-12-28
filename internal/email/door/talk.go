@@ -125,8 +125,8 @@ func (t *Talk) Connect(ctx context.Context, client netip.Addr) (said smtptalk.An
 // say who it is, and didn't. Nobody can tell who writes, so nothing is asked.
 func (t *Talk) Nameless() smtptalk.Answer { return t.unknown(NoProxyLine) }
 
-// Hidden is the same for whomever one brings that says who it is, and that nobody has to believe.
-func (t *Talk) Hidden() smtptalk.Answer { return t.unknown(PrivateClient) }
+// Unlisted is the same for whomever one brings that says who it is, and that nobody has listed.
+func (t *Talk) Unlisted() smtptalk.Answer { return t.unknown(UnlistedProxy) }
 
 func (t *Talk) unknown(o Outcome) (said smtptalk.Answer) {
 	defer t.contain(&said)
@@ -147,12 +147,14 @@ func (t *Talk) connect(ctx context.Context, client netip.Addr) verdict {
 	}
 	var full bool
 	switch t.place, full = d.connections.enter(t.network); {
+	case t.place != nil:
+		return verdict{}
+	case t.hidden: // All who come through one load balancer share its places, so it isn't this one who has too many.
+		return verdict{Outcome: PrivateClient}
 	case full:
 		return verdict{Outcome: Busy}
-	case t.place == nil:
-		return verdict{Outcome: NetworkBusy}
 	}
-	return verdict{}
+	return verdict{Outcome: NetworkBusy}
 }
 
 // Mail is asked at MAIL FROM, which begins a message. THE FIRST ONE SAYS THAT A MAIL SERVER HAS COME,
