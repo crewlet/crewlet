@@ -28,7 +28,7 @@ const (
 // ([email.Filter.BeforeID]).
 func (l *Log) List(ctx context.Context, f email.Filter) (shown []email.Message, more bool, err error) {
 	if f.UpToDate {
-		if err := l.catchUp(ctx); err != nil {
+		if err = l.catchUp(ctx); err != nil {
 			return nil, false, err
 		}
 	}
