@@ -1,12 +1,14 @@
 package engine
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/module/ask/asktest"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/queue/memory"
@@ -201,5 +203,35 @@ func TestTheWebhookRouteIsAnsweredByTheRunningCompany(t *testing.T) {
 	runs(t, e, "", moduletest.Desk)
 	if _, ok := m.Definition("desk"); ok {
 		t.Error("a connection that is gone still takes deliveries")
+	}
+}
+
+// WHAT AN EVENT LEAVES OUT IS LOOKED UP BY THE PROGRAM OF THE RUNNING COMPANY, and never for
+// a parser that reads another file than it, whose events stand in another order.
+func TestAnEventsWordsAreFetchedByTheRunningModule(t *testing.T) {
+	const event, says = "    - when: {type: message}\n", "      text: text\n      chat: {channel: channel, message: message, thread: thread}\n\njobs"
+	fetches := strings.NewReplacer(event, event+"      fetch: {by: program}\n", says, strings.Replace(says, "text: text", "text: fetched.text", 1)).Replace(moduletest.Lounge)
+	answer := map[string]any{"fetched": map[string]any{"text": "Look at this."}}
+	e, _ := loungeEngine(t, asktest.Program{"fetch": func(context.Context, asktest.Question) (any, error) { return answer, nil }})
+	runs := func(definition string) {
+		e.epoch.current.Store(loungeCompany(t, e, onLounge, definition))
+		e.refreshParties(t.Context(), e.Company())
+	}
+	runs(fetches)
+	parser := parserOf(t, e)
+	parse := func() ([]notify.Routed, error) {
+		return parser.Parse(t.Context(), types.RawWebhook{
+			BodyRaw: []byte(`{"id":"1","type":"message","from":"u-x","channel":"C-1","message":"2.5","named":["u-ada"]}`)}, e.Registry())
+	}
+	if routed, err := parse(); err != nil || len(routed) != 1 || routed[0].To.Handle != "ada" || routed[0].Body != "Look at this." {
+		t.Errorf("the event is routed to %+v, %v", routed, err)
+	}
+	answer = map[string]any{"refused": map[string]any{"said": "The channel is closed."}}
+	if routed, err := parse(); err != nil || len(routed) != 1 || routed[0].Body != "" {
+		t.Errorf("one the app won't tell of is routed to %+v, %v", routed, err)
+	}
+	runs(strings.Replace(fetches, "Somebody wrote in a channel", "Somebody spoke", 1))
+	if routed, err := parse(); err == nil || !strings.Contains(err.Error(), "its module was changed just now") {
+		t.Errorf("with another file running it is routed to %+v, %v", routed, err)
 	}
 }

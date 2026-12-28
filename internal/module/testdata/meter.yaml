@@ -60,6 +60,17 @@ webhook:
       for: {mention: tags, as: "agent:{handle}", because: The limit is tagged with you}
       by: nobody
       about: month
+    - when: {type: note.added}
+      fetch: {by: program}
+      did: Somebody left a note
+      for:
+        - {mention: fetched.note.text, as: "agent:{handle}", because: The note names you, waits: true}
+        - {mention: tags, as: "agent:{handle}", because: The note is tagged with you}
+      by: nobody
+      about: note.id
+      title: [fetched.note.title, note.id]
+      text: fetched.note.text
+      facts: {From: header.X-Meter-Region, Lines: "fetched.note.lines[0].count"}
 
 tools:
   usage:

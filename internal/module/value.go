@@ -101,7 +101,29 @@ func (a at) pathInto() Path {
 		a.fail("is no path into the message: it %s", err)
 		return Path{}
 	}
+	a.reads(p)
 	return p
+}
+
+// reads notes what the file reads at a that is not in the message's body: a header, and
+// what the program fetched, which only an event has ([at.event]).
+func (a at) reads(p Path) {
+	switch p.root {
+	case inHeader:
+		a.r.headers = append(a.r.headers, p.steps[0].key)
+	case inFetched:
+		a.r.fetched = append(a.r.fetched, a)
+	}
+}
+
+// unfetched reads a part in which nothing fetched may stand, for the reason why gives.
+func (a at) unfetched(why string, read func()) {
+	n := len(a.r.fetched)
+	read()
+	for _, f := range a.r.fetched[n:] {
+		f.fail("reads what the program fetched, %s", why)
+	}
+	a.r.fetched = a.r.fetched[:n]
 }
 
 const maxWays = 6
@@ -142,6 +164,7 @@ func (a at) way() (way, bool) {
 			a.fail("has {%s}, which is no path into the message: it %s", place, err)
 			return way{}, false
 		}
+		a.reads(p)
 		w.places = append(w.places, p)
 	}
 	return w, true
