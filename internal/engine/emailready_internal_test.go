@@ -125,11 +125,13 @@ func TestOnlyTheServerThatTheNameLeadsToIsAsked(t *testing.T) {
 // on the node's goroutines while the case changes it, so it has a lock.
 type mailWorld struct {
 	mu sync.Mutex
-	// has is what the DNS has, by type and name. silent is that no DNS server answers, and drops
-	// the type of a question that it says nothing to until nobody waits any more.
-	has    map[string][]string
-	silent bool
-	drops  string
+	// has is what the DNS has, by type and name, and answers how long it takes to say so. silent
+	// is that no DNS server answers, and drops the type of a question that it says nothing to
+	// until nobody waits any more.
+	has     map[string][]string
+	answers time.Duration
+	silent  bool
+	drops   string
 	// cards is what the machine's network cards have, and from the address that others see.
 	cards []netip.Addr
 	from  netip.Addr
@@ -241,9 +243,15 @@ func (o *mailWorld) box(_ context.Context, _ *Company, to netip.AddrPort) (sandb
 }
 
 func (o *mailWorld) ask(ctx context.Context, kind, name string) ([]string, error) {
-	var drops string
-	if o.is(func(o *mailWorld) { drops = o.drops }); drops == kind {
-		<-ctx.Done()
+	var comes <-chan time.Time
+	o.is(func(o *mailWorld) {
+		if o.drops != kind {
+			comes = time.After(o.answers)
+		}
+	})
+	select {
+	case <-ctx.Done():
+	case <-comes:
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -922,29 +930,39 @@ func TestAVisitThatIsCutShortCounts(t *testing.T) {
 	})
 }
 
-// THE WAY OUT IS TRIED EVERY HOUR while the door is open, also where no container is, whose test asks
-// the same mail servers.
+// WHAT HOLDS IS TRIED EVERY HOUR while the door is open: the way out of the server, also where no
+// container is, whose test asks the same mail servers, and that of its containers.
 //
-// Mutation: ask the test `out_25` every hour only, which then finds what is just not old enough.
-func TestTheWayOutIsTriedEveryHour(t *testing.T) {
+// Mutation: ask `out_25` or `boxes_25` every hour only, which then finds what is just not old enough.
+func TestWhatHoldsIsTriedEveryHour(t *testing.T) {
 	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		e, o := aMailServer(t, coordmem.NewFleet(), "node-a")
-		e.profile = placement.NodeProfile{Roles: placement.RoleSet{placement.RoleData: {}}}
-		o.is(func(o *mailWorld) { o.takes = time.Second })
-		e.startEmail(t.Context())
-		defer e.stopEmail()
-		time.Sleep(5 * time.Hour)
-		synctest.Wait()
-		o.is(func(o *mailWorld) {
-			visitedHourly(t, "the server", o.met)
-			for _, address := range witnessed {
-				if n := len(o.met[address]); n < 5 {
-					t.Errorf("in five hours %s was visited %d times, want about once an hour", address, n)
+	for name, boxes := range map[string]bool{"with containers": true, "without": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				e, o := aMailServer(t, coordmem.NewFleet(), "node-a")
+				if !boxes {
+					e.profile = placement.NodeProfile{Roles: placement.RoleSet{placement.RoleData: {}}}
 				}
-			}
+				o.is(func(o *mailWorld) { o.takes = time.Second })
+				e.startEmail(t.Context())
+				defer e.stopEmail()
+				time.Sleep(5 * time.Hour)
+				synctest.Wait()
+				o.is(func(o *mailWorld) {
+					visitedHourly(t, "the server", o.met)
+					for _, address := range witnessed {
+						if n := len(o.met[address]); n < 5 {
+							t.Errorf("in five hours %s was visited %d times, want about once an hour", address, n)
+						}
+					}
+					if enough := o.tried >= 5*len(witnessed); enough != boxes {
+						t.Errorf("in five hours %d containers were made, want one for each mail server every hour", o.tried)
+					}
+				})
+			})
 		})
-	})
+	}
 }
 
 // A SERVER BEHIND A ROUTER LEARNS ITS ADDRESS FROM OTHERS, says it on its record, and has it in the
@@ -1120,7 +1138,7 @@ func TestADroppedQuestionIsWaitedForOnce(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e, o := aMailServer(t, coordmem.NewFleet(), "node-a")
-		o.is(func(o *mailWorld) { o.drops = "TXT" })
+		o.is(func(o *mailWorld) { o.drops, o.answers = "TXT", 10*time.Millisecond })
 		ctx, leave := context.WithCancel(t.Context())
 		time.AfterFunc(time.Second, leave)
 		if _, err := e.EmailState(ctx); err != nil {
