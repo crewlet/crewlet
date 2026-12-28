@@ -50,12 +50,13 @@ const (
 	// [rule.seatOnly].
 	ActionFollowUpSchedule Action = "schedule_followup"
 	ActionFollowUpsList    Action = "list_followups"
-	// AN AGENT SEAT'S OWN EMAIL: its answer to whoever wrote to it, the conversation that
-	// is in, its word that no answer is needed, and its address for a site that the company
+	// AN AGENT SEAT'S OWN EMAIL: what it writes, a conversation of its own and the list of
+	// them, its word that no answer is needed, and its address for a site that the company
 	// lets it sign up at. An agent's alone (see [rule.seatOnly]): a person has a mail program
 	// of their own.
 	ActionEmailSend   Action = toolname.SendEmail
 	ActionEmailThread Action = toolname.ReadEmail
+	ActionEmailList   Action = toolname.ListEmails
 	ActionEmailClose  Action = toolname.CloseEmail
 	ActionEmailSignUp Action = toolname.SignUpEmail
 	// A PERSON'S OWN FOLLOW-UPS: those agent seats keep working for them, every
@@ -1586,10 +1587,12 @@ var rules = map[Action]rule{
 	ActionFollowUpSchedule: {class: ClassSelf, seatOnly: true, recency: iam.RecencyAny,
 		assist: AssistApprove},
 	ActionFollowUpsList: {class: ClassSelf, seatOnly: true, recency: iam.RecencyAny, assist: AssistRead},
-	// A SEAT'S OWN EMAIL: the seat is whose address was written to, and whom an answer goes to
-	// is no question here, since the call names nobody (internal/email/book decides it).
+	// A SEAT'S OWN EMAIL: the seat is whose address was written to. Whom an email may go to, and
+	// what of them whoever woke the turn may see, is no question of this row: the tools ask it
+	// (internal/agent/builtin), and internal/email/book has the limits.
 	ActionEmailSend:   {class: ClassSelf, seatOnly: true, recency: iam.RecencyAny, assist: AssistApprove},
 	ActionEmailThread: {class: ClassSelf, seatOnly: true, recency: iam.RecencyAny, assist: AssistRead},
+	ActionEmailList:   {class: ClassSelf, seatOnly: true, recency: iam.RecencyAny, assist: AssistRead},
 	ActionEmailClose:  {class: ClassSelf, seatOnly: true, recency: iam.RecencyAny, assist: AssistApprove},
 	ActionEmailSignUp: {class: ClassSelf, seatOnly: true, recency: iam.RecencyAny, assist: AssistApprove},
 	// THE FOLLOW-UPS WORKING FOR A PERSON, answered for their own seat alone: a
@@ -2363,6 +2366,8 @@ var assistantNever = sync.OnceValue(func() map[Action]neverEntry {
 			"domain, and a person writes with a mail program of their own", tellSeat},
 		ActionEmailThread: {"an agent seat's own verb: it reads the conversation that the agent's turn is " +
 			"about, which no conversation with the assistant is", tellSeat},
+		ActionEmailList: {"an agent seat's own verb: the conversations are that agent's, and a person reads them " +
+			"where the company's email is shown", tellSeat},
 		ActionEmailClose: {"an agent seat's own verb: whether an email to an agent needs an answer is said by " +
 			"the agent that got it", tellSeat},
 		ActionEmailSignUp: {"an agent seat's own verb: the address is that agent's for one site, and what comes " +
