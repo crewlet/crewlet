@@ -25,6 +25,12 @@ var Desk string
 //go:embed robots.yaml
 var Robots string
 
+// Hub is a module of a code hub whose program gives each agent an app: permissions one by
+// one, a scope, and a token the engine fetches with both.
+//
+//go:embed hub.yaml
+var Hub string
+
 // Visits is the robots' service where a person makes each robot and approves it: two trips,
 // the first of which brings the token, to pages at a host of their own.
 func Visits() string {

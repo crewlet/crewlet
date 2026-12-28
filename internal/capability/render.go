@@ -132,7 +132,7 @@ func integrationLine(in Integration, name string, how asking) string {
 		parts = append(parts, level)
 	}
 	if len(in.PermissionNames) > 0 || len(in.Permissions) > 0 {
-		parts = append(parts, permissionWords(in)...)
+		parts = append(parts, permissionWords(in, name)...)
 	}
 	if len(parts) == 0 {
 		whose := "your own account."
@@ -205,10 +205,10 @@ func commandsSentence(hc HostCommands) string {
 	return out + "."
 }
 
-// permissionWords is GitHub's grants in effect, what is requested and not in
+// permissionWords is the permissions in effect, what is requested and not in
 // effect yet, and what the grant leaves out (noting what the app already
-// holds), each in GitHub's names.
-func permissionWords(in Integration) []string {
+// holds), each in the names of the vendor, which is called vendor.
+func permissionWords(in Integration, vendor string) []string {
 	keys := slices.Sorted(maps.Keys(in.PermissionNames))
 	for key := range in.Permissions {
 		if !slices.Contains(keys, key) {
@@ -216,7 +216,7 @@ func permissionWords(in Integration) []string {
 		}
 	}
 	slices.Sort(keys)
-	pending := map[string]config.GitHubAccess{}
+	pending := map[string]config.PermissionLevel{}
 	for _, entry := range pendingOf(in.Pending) {
 		key, access := pendingEntry(entry)
 		pending[key] = access
@@ -224,14 +224,14 @@ func permissionWords(in Integration) []string {
 	var held, requested, none []string
 	for _, key := range keys {
 		name := nameOr(in.PermissionNames[key], key)
-		access := config.GitHubAccess(in.Permissions[key])
+		access := config.PermissionLevel(in.Permissions[key])
 		if access != "" {
 			held = append(held, name+" "+access.Label())
 		}
 		if want, ok := pending[key]; ok {
 			requested = append(requested, name+" "+want.Label())
 		} else if access == "" {
-			none = append(none, name+appHoldsWords(in, key))
+			none = append(none, name+appHoldsWords(in, key, vendor))
 		}
 	}
 	var out []string
@@ -242,7 +242,7 @@ func permissionWords(in Integration) []string {
 	}
 	if len(requested) > 0 {
 		out = append(out, "Requested in your Crewlet grant and not in effect yet, until an "+
-			"organization owner accepts the app's new permissions at GitHub: "+
+			"owner accepts the app's new permissions at "+vendor+": "+
 			strings.Join(requested, ", ")+".")
 	}
 	if len(none) > 0 {
@@ -251,16 +251,16 @@ func permissionWords(in Integration) []string {
 	return out
 }
 
-// appHoldsWords is what a permission the grant leaves out waits on at GitHub,
-// where the seat's app already holds it: nothing up to the level the app
-// holds, and an organization owner past it. Empty where the app holds none.
-func appHoldsWords(in Integration, key string) string {
-	switch held := config.GitHubAccess(in.AppHolds[key]); held {
-	case config.GitHubWrite:
-		return " (the app already holds it at " + held.Label() + ", so nothing at GitHub waits)"
-	case config.GitHubRead:
+// appHoldsWords is what a permission the grant leaves out waits on at the
+// vendor, where the seat's app already holds it: nothing up to the level the app
+// holds, and an owner there past it. Empty where the app holds none.
+func appHoldsWords(in Integration, key, vendor string) string {
+	switch held := config.PermissionLevel(in.AppHolds[key]); held {
+	case config.PermissionWrite:
+		return " (the app already holds it at " + held.Label() + ", so nothing at " + vendor + " waits)"
+	case config.PermissionRead:
 		return " (the app already holds it at " + held.Label() + ", so that waits on nothing at " +
-			"GitHub; " + config.GitHubWrite.Label() + " waits on an organization owner accepting it there)"
+			vendor + "; " + config.PermissionWrite.Label() + " waits on an owner accepting it there)"
 	}
 	return ""
 }

@@ -55,7 +55,7 @@ func (v vendor) Catalog() seataccess.Catalog {
 		Kind: v.Kind(), Credentials: fields, Space: v.space(), SignedIn: !makes, Looks: makes,
 		Lanes: []seataccess.LaneSpec{{
 			Lane: seataccess.Lane(v.Name), CreatedBy: by, EnabledBy: by, EngineHeld: len(fields) == 0,
-			Levels: v.hasLevels(), LiveLevels: v.Module.ListsLevels(),
+			Levels: v.hasLevels(), LiveLevels: v.Module.ListsLevels(), Permissions: seataccess.ModulePermissions(v.Module),
 			Scoped: reach != nil, ScopeRequired: reach != nil && reach.Required, ScopeWords: said,
 			Rotatable: makes && v.changes(seataccess.OpRotate),
 			Grants:    v.Module.Grantable() != nil, GrantTerms: v.grantTerms(),
@@ -323,7 +323,7 @@ type session struct {
 // Options is the module's levels, or on and off alone, which no vendor has to be
 // asked for, and what its program says beside that.
 func (s *session) Options(ctx context.Context, lane seataccess.Lane) (seataccess.Options, error) {
-	out := seataccess.Options{Lane: lane, Levels: s.FixedLevels(lane)}
+	out := seataccess.Options{Lane: lane, Levels: s.FixedLevels(lane), Permissions: seataccess.ModulePermissions(s.Module)}
 	if !s.Module.Offers() {
 		return out, nil
 	}

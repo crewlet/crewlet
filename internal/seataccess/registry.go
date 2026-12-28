@@ -158,6 +158,16 @@ func ModuleLevels(d *module.Definition) []Level {
 	return out
 }
 
+// ModulePermissions are the permissions the file of an installed module gives its agents
+// one by one, in its order.
+func ModulePermissions(d *module.Definition) []PermissionSpec {
+	var out []PermissionSpec
+	for _, p := range d.Permissions() {
+		out = append(out, PermissionSpec{Key: p.Key, Name: p.Label, WriteOnly: p.WriteOnly, AdministersOnWrite: p.Administers})
+	}
+	return out
+}
+
 // KnownLevels is lane's levels as c's vendor of kind fixes them, least access
 // first, and false for a vendor that lists every level live, or for none.
 func KnownLevels(c *config.Company, kind integration.Kind, lane Lane) ([]Level, bool) {

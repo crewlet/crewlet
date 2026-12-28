@@ -372,3 +372,42 @@ func TestAPassKeepsTimeForItsChanges(t *testing.T) {
 		cancel()
 	}
 }
+
+// TestPermissionsAreJudgedByTheDefinition holds what an account has, and what can't be
+// given, to the permissions the file has. What its vendor registered the app with beside
+// those is none of the engine's business.
+func TestPermissionsAreJudgedByTheDefinition(t *testing.T) {
+	for said, want := range map[string]string{
+		`"permissions":{"contents":"read"},"ceiling":{"contents":"write","pages":"write"}`: "",
+		`"permissions":{"pages":"read"}`:     "has a permission that is none of the definition's",
+		`"permissions":{"contents":"admin"}`: "has a permission that is none of the definition's",
+		`"permissions":{"workflows":"read"}`: "at a level it does not have",
+		`"ceiling":{"contents":"all"}`:       `is registered with "contents" at "all"`,
+	} {
+		b := benchOf(t, []byte(moduletest.Hub))
+		b.program[string(DoAccounts)] = says(`{"agents":{"bob":{"there":true,"on":true,"id":"a",`+said+`}}}`, nil)
+		got, err := b.Accounts(t.Context(), []Member{bob()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch s := got["bob"]; {
+		case want != "" && (s.There || !strings.Contains(s.Failed, want)):
+			t.Errorf("an account with %s comes to %+v, want %q", said, s, want)
+		case want == "" && (!s.There || len(s.Permissions) != 1 || len(s.Ceiling) != 1):
+			t.Errorf("an account with %s comes to %+v", said, s)
+		}
+	}
+	const closed = `"closed":{"why":"Your plan has none","fix":"Upgrade it"}`
+	for said, good := range map[string]bool{
+		`{"value":"workflows",` + closed + `}`:                                true,
+		`{"value":"pages",` + closed + `}`:                                    false,
+		`{"value":"workflows"}`:                                               false,
+		`{"value":"issues",` + closed + `},{"value":"issues",` + closed + `}`: false,
+	} {
+		b := benchOf(t, []byte(moduletest.Hub))
+		b.program[string(DoOptions)] = says(`{"permissions":[`+said+`]}`, nil)
+		if _, err := b.Offer(t.Context()); (err == nil) != good {
+			t.Errorf("an offer of %s: %v", said, err)
+		}
+	}
+}

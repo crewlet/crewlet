@@ -101,6 +101,12 @@ interface ModuleAtlasPart {
   as: string;
 }
 
+/** One of the app's permissions an agent can be given. */
+interface ModulePermission {
+  name: string;
+  label: string;
+}
+
 /** One way a person is sent to the app and back, by what its button says. */
 interface ModuleTrip {
   name: string;
@@ -129,6 +135,8 @@ export interface ModuleAsks {
   program: boolean;
   /** The program makes each agent an account of its own there, changes it and takes it away. */
   accounts: boolean;
+  /** What each agent can be given there, one by one. */
+  permissions: ModulePermission[];
   /** What an agent signs in with is ended there once it is turned off or gets another. */
   ends: boolean;
   /** What a person is sent there for, to approve what an agent then works with. */
