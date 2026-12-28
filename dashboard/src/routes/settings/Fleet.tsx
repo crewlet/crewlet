@@ -369,9 +369,8 @@ function FleetScreen() {
                   // HOW ITS BROKER TAKES PART, which the roles no longer say: a
                   // node's broker is what its stream block makes it. `unknown`
                   // is a value — a node advertising a kind this build does not
-                  // know (a newer build's), which a capacity seal counts as a
-                  // member — and it is marked, because it is the one reading
-                  // here that is a guess.
+                  // know (a newer build's) — and it is marked, because it is the
+                  // one reading here that is a guess.
                   cell: (n) => <BrokerCell broker={n.broker} />,
                 },
                 {
