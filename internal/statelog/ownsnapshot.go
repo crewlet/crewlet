@@ -39,34 +39,40 @@ type OwnLog struct {
 
 // OwnSnapshotFits refuses to go back to the snapshot of m where that would lose something on another log. IT IS TAKEN
 // WHOLE: every log goes back to where the snapshot has it, and reads on from there, so each has to hold all that lies
-// between that and db's rows. The refusal names every log that doesn't.
-func OwnSnapshotFits(ctx context.Context, db ReadEstate, m Manifest, logs map[string]OwnLog) error {
+// between that and db's rows. The refusal names every log that doesn't. What it answers is each log on which the rows
+// go on from another place than the snapshot's checkpoint ([lastHeld]).
+func OwnSnapshotFits(ctx context.Context, db ReadEstate, m Manifest, logs map[string]OwnLog) (map[string]Placement, error) {
 	var unfit []string
+	places := map[string]Placement{}
 	for _, name := range slices.Sorted(maps.Keys(logs)) {
 		at, named := m.Domains[name]
 		if !named {
 			unfit = append(unfit, fmt.Sprintf("it has no rows of %s", name))
 			continue
 		}
-		why, err := ownFits(ctx, db, at, logs[name])
+		place, why, err := ownFits(ctx, db, at, logs[name])
 		if err != nil {
-			return fmt.Errorf("statelog: weigh this node's snapshot against %s: %w", at.Stream, err)
+			return nil, fmt.Errorf("statelog: weigh this node's snapshot against %s: %w", at.Stream, err)
+		}
+		if place != nil {
+			places[name] = *place
 		}
 		if why != "" {
 			unfit = append(unfit, fmt.Sprintf("on %s %s", at.Stream, why))
 		}
 	}
 	if len(unfit) == 0 {
-		return nil
+		return places, nil
 	}
-	return refuseReanchor("this node's snapshot of %s is taken back whole, and it can't be: %s", m.TakenAt.UTC().Format(time.RFC3339), strings.Join(unfit, "; "))
+	return nil, refuseReanchor("this node's snapshot of %s is taken back whole, and it can't be: %s", m.TakenAt.UTC().Format(time.RFC3339), strings.Join(unfit, "; "))
 }
 
-// ownFits is why the snapshot, which stands at at on log, can't stand in for db's rows there, empty where it can.
-func ownFits(ctx context.Context, db ReadEstate, at DomainPosition, log OwnLog) (string, error) {
+// ownFits is why the snapshot, which stands at at on log, can't stand in for db's rows there, empty where it can, and
+// where it goes on from, nil for its own checkpoint.
+func ownFits(ctx context.Context, db ReadEstate, at DomainPosition, log OwnLog) (place *Placement, why string, err error) {
 	now, held, err := CheckpointOf(ctx, db, at.Stream)
 	if err != nil {
-		return "", err
+		return nil, "", err
 	}
 	held = held && now.At.Seq > 0
 	rebuilt := at.Seq > 0 && !SameRecord(at.StreamCreatedAt, log.Created)
@@ -77,38 +83,71 @@ func ownFits(ctx context.Context, db ReadEstate, at DomainPosition, log OwnLog) 
 	switch {
 	case newest > at.Generation:
 		// A REANCHOR FROM ROWS THIS OLD would void all that was written since the last one.
-		return fmt.Sprintf("the log was re-anchored to generation %d since, and the snapshot is of generation %d, so it "+
+		return nil, fmt.Sprintf("the log was re-anchored to generation %d since, and the snapshot is of generation %d, so it "+
 			"holds nothing written after that", newest, at.Generation), nil
 	case log.EachOwn && Replayable(at.Seq, log.First):
-		return "", nil // what its rows lack is this node's own to derive again
-	case rebuilt && !log.Asks:
-		return "the snapshot is of the log that this one was built in place of", nil
-	case !rebuilt && !Replayable(at.Seq, log.First):
-		return fmt.Sprintf("the log begins at %d, and the snapshot ends at %d", log.First, at.Seq), nil
+		return nil, "", nil // what its rows lack is this node's own to derive again
 	}
-	var onLog bool
-	if !rebuilt && !log.Asks && at.Seq > 0 && at.Seq >= log.First {
-		if onLog, err = HoldsRecord(ctx, log.Log, at.Seq, at.CheckpointStoredAt); err != nil {
-			return "", err
+	if !log.Asks && at.Seq > 0 && (rebuilt || at.Seq >= log.First) {
+		onLog := false
+		if !rebuilt {
+			if onLog, err = HoldsRecord(ctx, log.Log, at.Seq, at.CheckpointStoredAt); err != nil {
+				return nil, "", err
+			}
 		}
 		if !onLog {
-			return fmt.Sprintf("the snapshot ends at record %d, which the log doesn't hold", at.Seq), nil
+			if place, err = lastHeld(ctx, at, log, rebuilt); err != nil {
+				return nil, "", err
+			}
+			switch {
+			case place != nil:
+				at, rebuilt = place.Of(at), false
+			case rebuilt:
+				return nil, "the snapshot is of the log that this one was built in place of", nil
+			default:
+				return nil, fmt.Sprintf("the snapshot ends at record %d, which the log doesn't hold", at.Seq), nil
+			}
 		}
+	}
+	if !rebuilt && !Replayable(at.Seq, log.First) {
+		return nil, fmt.Sprintf("the log begins at %d, and the snapshot ends at %d", log.First, at.Seq), nil
 	}
 	// WHAT THE ROWS HOLD PAST THE SNAPSHOT is read again from the log, so that has to hold it.
 	if !held || !rebuilt && now.At.Seq <= at.Seq && !now.StoredAt.After(at.CheckpointStoredAt) {
-		return "", nil
+		return place, "", nil
 	}
-	if onLog, err = HoldsRecord(ctx, log.Log, now.At.Seq, now.StoredAt); err != nil || onLog {
-		return "", err
+	if onLog, readErr := HoldsRecord(ctx, log.Log, now.At.Seq, now.StoredAt); readErr != nil || onLog {
+		return place, "", readErr
 	}
-	return fmt.Sprintf("the rows hold record %d, which neither the snapshot nor the log does", now.At.Seq), nil
+	return nil, fmt.Sprintf("the rows hold record %d, which neither the snapshot nor the log does", now.At.Seq), nil
+}
+
+// lastHeld is where the rows of the snapshot, which states at, stand on log once the reads' barriers that moved its
+// checkpoint on are left out: at the newest record they hold, which log holds too, or before log's first where they hold
+// none, as on a log built again (rebuilt). The log is read again from there, so nothing is lost, and nothing written since
+// is passed over. Nil where log doesn't go back that far.
+func lastHeld(ctx context.Context, at DomainPosition, log OwnLog, rebuilt bool) (*Placement, error) {
+	held := at.Holds
+	switch {
+	case held.Seq == 0:
+		if at.Generation > 0 || !Replayable(0, log.First) {
+			return nil, nil
+		}
+	case rebuilt || held.Generation != at.Generation:
+		return nil, nil
+	default:
+		if on, err := HoldsRecord(ctx, log.Log, held.Seq, held.StoredAt); err != nil || !on {
+			return nil, err
+		}
+	}
+	return &Placement{At: Position{Stream: at.Stream, Generation: at.Generation, Seq: held.Seq}, KeyedTo: log.Created,
+		Names: held.StoredAt, From: at.Generation}, nil
 }
 
 // AdoptOwn installs this node's own snapshot of m, whose bytes are at artefact, by the steps of [Adopter.Join] but for
-// the transfer: the file is copied, so the snapshot stays. The caller weighed it ([OwnSnapshotFits]) and halted every
-// applier. What it answers is as [Adopter.Join]'s.
-func (a *Adopter) AdoptOwn(ctx context.Context, m Manifest, artefact string) (Adoption, error) {
+// the transfer: the file is copied, so the snapshot stays. The caller weighed it, which said places ([OwnSnapshotFits]),
+// and halted every applier. What it answers is as [Adopter.Join]'s.
+func (a *Adopter) AdoptOwn(ctx context.Context, m Manifest, places map[string]Placement, artefact string) (Adoption, error) {
 	known, err := store.KnownMigrations(store.EstateReplicated)
 	if err != nil {
 		return Adoption{}, fmt.Errorf("statelog: read this binary's schema: %w", err)
@@ -117,7 +156,7 @@ func (a *Adopter) AdoptOwn(ctx context.Context, m Manifest, artefact string) (Ad
 	if err = offer.Usable(OfferRequest{}, a.deps.Domains, known); err != nil {
 		return Adoption{}, fmt.Errorf("statelog: this node's own snapshot can't be used: %w", err)
 	}
-	keep, err := a.adopt(ctx, offer, OfferRequest{}, nil, a.now(),
+	keep, err := a.adopt(ctx, offer, OfferRequest{}, places, a.now(),
 		func(ctx context.Context, dest string) (Fetched, error) { return copyArtefact(ctx, artefact, dest) })
 	if keep == nil {
 		return Adoption{}, err

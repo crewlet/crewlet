@@ -85,7 +85,7 @@ func (e *Engine) AdoptOwnSnapshot(ctx context.Context, req OwnSnapshotRequest) (
 	if err = statelog.ConfirmsStream(req.Confirm, req.Stream, own.created[running.domain.Name()]); err != nil {
 		return OwnSnapshot{}, err
 	}
-	taken := own.taken
+	taken, places := own.taken, own.places
 	deps := e.adoptDeps(s, conn.Conn(), statelog.OfferRequest{})
 	deps.Hold = func(ctx context.Context, at map[string]statelog.DomainPosition) (func(), error) {
 		return s.pinTail(ctx, at, "this node is going back to its own snapshot")
@@ -95,7 +95,7 @@ func (e *Engine) AdoptOwnSnapshot(ctx context.Context, req OwnSnapshotRequest) (
 	if err != nil {
 		return OwnSnapshot{}, err
 	}
-	adoption, err := adopter.AdoptOwn(ctx, taken, filepath.Join(s.snapshotDir, taken.Artifact))
+	adoption, err := adopter.AdoptOwn(ctx, taken, places, filepath.Join(s.snapshotDir, taken.Artifact))
 	if adoption.Release != nil {
 		s.holdUntilCounted(adoption.Release)
 	}
@@ -125,22 +125,22 @@ func (s *stateLog) ownStillFits(running *runningLog, taken statelog.Manifest) fu
 
 	return func(ctx context.Context, _ statelog.Manifest) (map[string]statelog.Placement, error) {
 		logs, _, err := s.ownLogs(ctx)
-		if err == nil {
-			err = s.ownSnapshotFits(ctx, running, taken, logs)
+		if err != nil {
+			return nil, err
 		}
-		return nil, err
+		return s.ownSnapshotFits(ctx, running, taken, logs)
 	}
 }
 
 // ownSnapshotFits is [statelog.OwnSnapshotFits], its refusal with the way on: a peer whose rows reach as far as the
 // snapshot does, else the log as it is.
 func (s *stateLog) ownSnapshotFits(ctx context.Context, running *runningLog, taken statelog.Manifest,
-	logs map[string]statelog.OwnLog) error {
+	logs map[string]statelog.OwnLog) (map[string]statelog.Placement, error) {
 
-	err := statelog.OwnSnapshotFits(ctx, s.estate().Reader(), taken, logs)
+	places, err := statelog.OwnSnapshotFits(ctx, s.estate().Reader(), taken, logs)
 	why, told := statelog.Tell(err)
 	if !told {
-		return err
+		return places, err
 	}
 	stream, name := running.spec.Name, running.domain.Name()
 	on := fmt.Sprintf("Go on from the log: `crewlet retention reanchor -stream %s` names what is lost by that and gives it up "+
@@ -163,7 +163,7 @@ func (s *stateLog) ownSnapshotFits(ctx context.Context, running *runningLog, tak
 		on = fmt.Sprintf("Another data node has read %s as far: %s. Re-anchor the log there (`crewlet retention reanchor "+
 			"-stream %s`), and this node takes that node's next snapshot. If that isn't possible: %s", stream, words.And(further), stream, on)
 	}
-	return &statelog.Telling{Say: why + ". " + on, Err: err}
+	return nil, &statelog.Telling{Say: why + ". " + on, Err: err}
 }
 
 // OwnSnapshotStatus is what [Engine.AdoptOwnSnapshot] would go back to for stream, and when that log was created, which
@@ -185,6 +185,7 @@ type weighedSnapshot struct {
 	taken   statelog.Manifest
 	said    OwnSnapshot
 	created map[string]time.Time
+	places  map[string]statelog.Placement // where its rows go on from another place than its checkpoint
 }
 
 // weighOwnSnapshot is it, refused where the node isn't asked about running's log, the snapshot holds no more than what
@@ -208,14 +209,18 @@ func (s *stateLog) weighOwnSnapshot(ctx context.Context, running *runningLog) (w
 	if err != nil {
 		return weighedSnapshot{}, err
 	}
-	if err = s.ownSnapshotFits(ctx, running, taken, logs); err != nil {
+	places, err := s.ownSnapshotFits(ctx, running, taken, logs)
+	if err != nil {
 		return weighedSnapshot{}, err
 	}
-	out := weighedSnapshot{taken: taken, created: created,
+	out := weighedSnapshot{taken: taken, created: created, places: places,
 		said: OwnSnapshot{TakenAt: taken.TakenAt, Read: *more}}
 	for _, one := range s.running() {
 		name := one.domain.Name()
 		to, now, on := taken.Domains[name], one.runner.Committed(), logs[name]
+		if place, moved := places[name]; moved {
+			to = place.Of(to)
+		}
 		// BY THE RECORD, never by the number: a log written on since the restore reaches past the snapshot with others.
 		follows := to.Seq == 0 || statelog.SameRecord(to.StreamCreatedAt, on.Created) && to.Seq <= on.Last
 		if follows && to.Seq >= on.First && to.Seq > 0 {

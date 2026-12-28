@@ -5,13 +5,17 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/advisordomain"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
@@ -67,6 +71,9 @@ func (n *lostRead) readsOn(t *testing.T, beside ...string) {
 		writesIdentity(t, e, op)
 	}
 	s := e.core.Load().log
+	for _, running := range s.running() {
+		endsInABarrier(t, running)
+	}
 	s.publishPositions(t.Context())
 	domains := make([]statelog.Registered, 0)
 	for _, r := range s.registered() {
@@ -96,6 +103,20 @@ func (n *lostRead) readsOn(t *testing.T, beside ...string) {
 	stopNode(e, back)
 }
 
+// endsInABarrier is one linearizable read of a log, whose barrier is then the last record there: so ends every log that
+// somebody read and nobody wrote to.
+func endsInABarrier(t *testing.T, running *runningLog) {
+	t.Helper()
+	if !running.domain.ClaimsIdentity() {
+		return
+	}
+	if _, err := running.reader.Read(t.Context(), statelog.Query{Level: statelog.ReadLinearizable},
+		func(*sql.Tx) error { return nil }); err != nil {
+		t.Fatalf("a linearizable read of %s: %v", running.spec.Name, err)
+	}
+	waitApplied(t, running)
+}
+
 // writesIdentity writes one record to the identity log, a second one beside the tracker's.
 func writesIdentity(t *testing.T, e *Engine, op string) {
 	t.Helper()
@@ -108,8 +129,43 @@ func writesIdentity(t *testing.T, e *Engine, op string) {
 	}
 }
 
-// brokerBack puts the whole broker back from the older copy.
-func (n *lostRead) brokerBack(t *testing.T) { restoreBroker(t, n.copied, &n.node) }
+// identityWrites is how often e's rows say that each of [writesIdentity]'s was applied.
+func identityWrites(t *testing.T, e *Engine) map[string]int {
+	t.Helper()
+	out := map[string]int{}
+	if err := e.backends.Store.Replicated().Read(t.Context(), func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(t.Context(), `SELECT reason, COUNT(*) FROM iam_history WHERE op = ? GROUP BY reason`,
+			string(iamdomain.OpInvalidate))
+		if err != nil {
+			return err
+		}
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var reason string
+			var n int
+			if err := rows.Scan(&reason, &n); err != nil {
+				return err
+			}
+			out[reason] = n
+		}
+		return rows.Err()
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// brokerBack puts the whole broker back from the older copy, and the advisor's log as it stood: a node that is slow writes
+// an alarm there by itself, and whether the copy lacks one, which a node rightly asks about, may not be up to the machine.
+func (n *lostRead) brokerBack(t *testing.T) {
+	t.Helper()
+	advisor, left := advisordomain.Domain{}.Stream().Name, n.node.Stream.StoreDir
+	restoreBroker(t, n.copied, &n.node)
+	kept, restored := streamDir(t, left, advisor), streamDir(t, n.node.Stream.StoreDir, advisor)
+	if err := errors.Join(os.RemoveAll(restored), os.CopyFS(restored, os.DirFS(kept))); err != nil {
+		t.Fatalf("keep the advisor's log: %v", err)
+	}
+}
 
 // trackerBack puts the tracker's log alone back from it, as `nats stream restore` does.
 func (n *lostRead) trackerBack(t *testing.T) {
@@ -451,20 +507,12 @@ func TestBarriersAtTheEndOfALogAreNothingLost(t *testing.T) {
 				}
 				return at.Seq
 			}
-			barrier := func() {
-				t.Helper()
-				if _, err := running.reader.Read(ctx, statelog.Query{Level: statelog.ReadLinearizable},
-					func(*sql.Tx) error { return nil }); err != nil {
-					t.Fatalf("a linearizable read: %v", err)
-				}
-			}
 			before := stands()
-			barrier()
+			endsInABarrier(t, running)
 			if c.writes {
 				retitle(t, e, "op-behind", "t-1", "behind the barriers")
 			}
-			barrier()
-			waitApplied(t, running)
+			endsInABarrier(t, running)
 			at := running.runner.Committed()
 			if now := stands(); now >= at.Seq || now > before != c.writes {
 				t.Fatalf("the rows hold %d, after %d, with the checkpoint at %d, which isn't this case", now, before, at.Seq)
@@ -488,6 +536,110 @@ func TestBarriersAtTheEndOfALogAreNothingLost(t *testing.T) {
 				t.Errorf("it asks about %+v, want a question: %v", lost, c.writes)
 			}
 		})
+	}
+}
+
+// OF TWO NODES THAT LOST THEIR DATABASES, each asks about the one log that lost records with them: neither about one
+// whose records the copy holds, nor about those that nobody wrote to, where the restore took reads' barriers alone.
+// Its snapshot can be gone back to, though these logs don't hold the barrier that it ends at, and then each is read on
+// from the last record it holds: the tracker's alone waits for a reanchor. A record that another node wrote since, right
+// where such a barrier was, is applied like those after it.
+//
+// Mutations: name a snapshot's checkpoint as what its rows had read; hold a log to the barrier that a snapshot ends at.
+func TestOnlyTheLogThatLostRecordsIsAskedAbout(t *testing.T) {
+	t.Parallel()
+	n := beforeACopy(t)
+	e, back := bootNode(t, &n.node, n.cfg)
+	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
+	writesIdentity(t, e, "in-the-copy")
+	stopNode(e, back)
+	n.copied = filepath.Join(brokertest.TempDir(t), "with an identity")
+	copyStoppedBroker(t, n.copied, n.node.Stream.StoreDir)
+	n.readsOn(t)
+	n.aged.Stream = n.node.Stream
+	p, back := bootNode(t, &n.aged, n.cfg)
+	waitUntil(t, 20*time.Second, "the other node to admit seats", hydrated(t, p))
+	for _, running := range p.core.Load().log.running() {
+		endsInABarrier(t, running)
+	}
+	p.core.Load().log.publishPositions(t.Context())
+	stopNode(p, back)
+
+	// THE STAGING: the snapshot has records of two logs, and barriers alone of others.
+	taken, _ := newestSnapshot(n.node.Store.SnapshotDirFor())
+	tracker, identity, quiet := worklet.Domain{}.Name(), iamdomain.Domain{}.Name(), 0
+	for name, at := range taken.Domains {
+		if at.Seq > 0 && at.Holds.Seq == 0 {
+			quiet++
+		} else if (name == tracker || name == identity) && at.Holds.Seq == 0 {
+			t.Fatalf("the snapshot has no record of %s", name)
+		}
+	}
+	if quiet < 2 {
+		t.Fatalf("the snapshot has %d logs that end in barriers alone, want several", quiet)
+	}
+
+	const since = 3
+	n.brokerBack(t)
+	n.aged.Stream = n.node.Stream
+	n.drops(t, false)
+	n.removes(t, store.ReplicatedPath(n.aged.Store.Path, n.aged.Store.ReplicatedPath))
+	for _, node := range []*config.Bootstrap{&n.aged, &n.node} {
+		e, back := bootNode(t, node, n.cfg)
+		s := e.core.Load().log
+		for _, running := range s.running() {
+			waitUntil(t, 20*time.Second, "the loop to read "+running.spec.Name+" to its end", running.runner.Drained)
+			if lost := running.runner.LostRead(); (lost != nil) != (running.domain.Name() == tracker) {
+				t.Errorf("%s asks about %+v on %s, want a question on the tracker's log alone", node.Node.ID, lost, running.spec.Name)
+			}
+		}
+		if node == &n.aged {
+			// WRITTEN SINCE, the first where the snapshot's barrier was.
+			for i := range since {
+				writesIdentity(t, e, fmt.Sprintf("since-%d", i))
+			}
+			log, at := s.Domain(identity), taken.Domains[identity]
+			if _, payload, stored, held, err := (statelog.VerifiedLog{Log: log.log, Verifier: log.verifier}).At(t.Context(), at.Seq); err != nil || !held {
+				t.Fatalf("the identity log holds nothing at %d (%v)", at.Seq, err)
+			} else if env, err := log.domain.Envelope(payload); err != nil || env.Kind == statelog.BarrierKind ||
+				at.Holds.Seq >= at.Seq || statelog.SameRecord(stored, at.CheckpointStoredAt) {
+				t.Fatalf("the snapshot ends at %d and holds %d, and the log has a %s there (%v), want a record written since",
+					at.Seq, at.Holds.Seq, env.Kind, err)
+			}
+		}
+		if node == &n.node {
+			stream := worklet.Domain{}.Stream().Name
+			_, created, err := e.OwnSnapshotStatus(t.Context(), stream)
+			if err != nil {
+				t.Fatalf("it can't go back to its snapshot, which costs no log anything: %v", err)
+			}
+			got, err := e.AdoptOwnSnapshot(t.Context(), OwnSnapshotRequest{Stream: stream, By: reanchorOperator,
+				Confirm: statelog.ConfirmationOf(created)})
+			if err != nil || !slices.Equal(got.Decide, []string{stream}) {
+				t.Fatalf("it goes back to %+v (%v), want the tracker's log alone to wait", got, err)
+			}
+			var opened int
+			if err := e.backends.Store.Replicated().Read(t.Context(), func(tx *sql.Tx) error {
+				return tx.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM statelog_reanchored`).Scan(&opened)
+			}); err != nil || opened != 0 {
+				t.Errorf("its rows say that they stand after %d reanchors (%v), and nobody ran one", opened, err)
+			}
+			writesIdentity(t, e, "after-the-snapshot")
+			wrote := map[string]int{"in-the-copy": 1, "after-the-snapshot": 1}
+			for i := range since {
+				wrote[fmt.Sprintf("since-%d", i)] = 1
+			}
+			if applied := identityWrites(t, e); !maps.Equal(applied, wrote) {
+				t.Errorf("its rows say that these were applied: %v, want each once: %v", applied, wrote)
+			}
+			stopNode(e, back)
+			e, back = bootNode(t, node, n.cfg)
+			if again := reanchorWhatItIsAheadOn(t, e); !slices.Equal(again, []string{tracker}) {
+				t.Errorf("started again, it is refused %v, want the tracker alone", again)
+			}
+			waitUntil(t, 20*time.Second, "the node to admit seats again", hydrated(t, e))
+		}
+		stopNode(e, back)
 	}
 }
 
