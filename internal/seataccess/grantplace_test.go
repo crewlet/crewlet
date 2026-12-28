@@ -16,7 +16,6 @@ func TestEveryLanesGrantIsPlacedOnItsIntegrationsCard(t *testing.T) {
 		seataccess.LaneJira:  "Atlassian", seataccess.LaneConfluence: "Atlassian",
 		seataccess.LaneGoogleCloud: "Google Cloud", seataccess.LaneSSH: "SSH",
 		seataccess.LaneMetaAds:    "Meta Ads Manager",
-		seataccess.LaneAppleAds:   "Apple Ads",
 		seataccess.LaneAdMob:      "AdMob",
 		seataccess.LaneAdSense:    "AdSense",
 		seataccess.LaneGooglePlay: "Google Play",

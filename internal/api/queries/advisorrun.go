@@ -393,13 +393,12 @@ func (s Sources) redirectNotices(ctx context.Context) ([]notice.Notice, bool) {
 // meet: every live node's growth signals off its status record; false where
 // those records cannot be read.
 //
-// NONE OF A PRODUCT THAT IS OFF: a node keeps a refused clock until a later
-// call is accepted, which a product turned off never makes.
+// NONE OF A PRODUCT THAT IS OFF: a node keeps what a vendor called deprecated for
+// a day after it last heard it.
 func (s Sources) growthNotices(ctx context.Context, now time.Time) ([]notice.Notice, bool) {
 	met := func(nodes []notice.NodeGrowth) []notice.Notice {
-		all := slices.Concat(notice.FromDeprecations(growth.Catalogs(), nodes, now), notice.FromClockSkews(nodes))
-		return slices.DeleteFunc(all, func(n notice.Notice) bool {
-			// NAMED BY THE PRODUCT'S KIND, a retirement's version after it.
+		return slices.DeleteFunc(notice.FromDeprecations(growth.Catalogs(), nodes, now), func(n notice.Notice) bool {
+			// NAMED BY THE PRODUCT'S KIND, the version after it.
 			kind, _, _ := strings.Cut(n.Subject.Name, "/")
 			return !s.growthOn(kind)
 		})

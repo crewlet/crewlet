@@ -108,9 +108,12 @@ export function GrowthProductSection({
   const held = [...new Set(connections.flatMap((c) => c.roles_held))];
   return (
     <div className="growth-product">
-      <Section spacing="tight" title="Connections">
-        <GrowthConnections product={product} connections={connections} roles={roles} />
-      </Section>
+      {/* A ROW THAT NAMES NONE says nothing of them: a connected product may not list them. */}
+      {connections.length === 0 ? null : (
+        <Section spacing="tight" title="Connections">
+          <GrowthConnections product={product} connections={connections} roles={roles} />
+        </Section>
+      )}
       {roles.length === 0 ? null : (
         <Section
           spacing="tight"

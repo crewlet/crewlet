@@ -41,7 +41,6 @@ func (e *Engine) setupPasses() []setup.Pass {
 		&googleCloudPass{engine: e},
 		&sshPass{engine: e},
 		&metaAdsPass{engine: e},
-		&appleAdsPass{engine: e},
 		&adMobPass{engine: e},
 		&adSensePass{engine: e},
 		&googleGrowthPass{engine: e, kind: integration.KindGooglePlay, name: "Google Play"},

@@ -472,7 +472,6 @@ type RoleIntegrations struct {
 	GoogleCloud *RoleGoogleCloud `yaml:"google_cloud,omitempty" json:"google_cloud,omitempty" desc:"This seat's own Google Cloud service account: whether it is on, its level and its projects."`
 	SSH         *RoleSSH         `yaml:"ssh,omitempty" json:"ssh,omitempty" desc:"This seat's SSH access: whether it is on, its level and its servers."`
 	MetaAds     *RoleMetaAds     `yaml:"meta_ads,omitempty" json:"meta_ads,omitempty" desc:"This seat's Meta Ads access: whether it is on, its level, its ad accounts and whether it reaches what no ad account owns."`
-	AppleAds    *RoleAppleAds    `yaml:"apple_ads,omitempty" json:"apple_ads,omitempty" desc:"This seat's Apple Ads access: whether it is on, its level and its ad accounts."`
 	AdMob       *RoleAdMob       `yaml:"admob,omitempty" json:"admob,omitempty" desc:"This seat's AdMob access: whether it is on, its level and its publisher accounts."`
 	AdSense     *RoleAdSense     `yaml:"adsense,omitempty" json:"adsense,omitempty" desc:"This seat's AdSense access: whether it is on, its level and its publisher accounts."`
 	GooglePlay  *RoleGooglePlay  `yaml:"google_play,omitempty" json:"google_play,omitempty" desc:"This seat's Google Play access: whether it is on, its level and its apps."`

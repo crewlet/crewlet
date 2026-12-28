@@ -228,7 +228,6 @@ var humanSeatKeys = []humanSeatKey{
 	{"integrations.meta_ads", "{enabled: false}", seatAccessOnHumanSeat},
 	{"integrations.admob", "{enabled: false}", seatAccessOnHumanSeat},
 	{"integrations.adsense", "{enabled: false}", seatAccessOnHumanSeat},
-	{"integrations.apple_ads", "{enabled: false}", seatAccessOnHumanSeat},
 	{"integrations.google_play", "{enabled: false}", seatAccessOnHumanSeat},
 	{"integrations." + anyModule, "{enabled: false}", seatAccessOnHumanSeat},
 	{"avatar", "{character: hexlet, color: cyan}", avatarOnHuman},

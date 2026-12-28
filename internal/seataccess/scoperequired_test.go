@@ -11,7 +11,6 @@ import (
 
 	_ "github.com/crewlet/crewlet/internal/admob"
 	_ "github.com/crewlet/crewlet/internal/adsense"
-	_ "github.com/crewlet/crewlet/internal/appleads"
 	_ "github.com/crewlet/crewlet/internal/atlassian/agentaccess"
 	_ "github.com/crewlet/crewlet/internal/googlecloud"
 	_ "github.com/crewlet/crewlet/internal/googleplay"

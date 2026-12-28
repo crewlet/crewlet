@@ -30,8 +30,6 @@ const (
 
 	MetaSystemUsersURL = "https://business.facebook.com/settings/system-users"
 	MetaAppsURL        = "https://developers.facebook.com/apps"
-
-	AppleAdsURL = "https://ads.apple.com"
 )
 
 // grammars are the parameter grammars, each a vendor's own rule for the
@@ -194,10 +192,6 @@ var vendors = sync.OnceValue(func() Set {
 				}
 				return Values{"app_id": one(deref, c.Integrations.MetaAds.AppID)}
 			},
-		},
-		{
-			Kind: "apple_ads", Hosts: []string{"ads.apple.com"}, Values: none,
-			Roots: []Root{{ID: "home", Label: []string{"Apple Ads"}, URL: AppleAdsURL}},
 		},
 		{
 			Kind: "google_play", Hosts: []string{"play.google.com"},

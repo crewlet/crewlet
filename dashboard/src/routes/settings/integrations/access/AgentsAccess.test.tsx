@@ -43,7 +43,6 @@ import {
   ago,
   metaAdsIdentityAnswer,
   storefrontAnswer,
-  appleAdsAnswer,
   hubAnswer,
   robotsAnswer,
   robotsGrantsAnswer,
@@ -55,6 +54,7 @@ import {
   harborAnswer,
   googleCloudAnswer,
   jiraAnswer,
+  kioskAnswer,
   neutralAnswer,
   offLane,
   onLane,
@@ -2210,9 +2210,9 @@ test("an own-only lane's credential is the agent's own or none, never the compan
 // A VENDOR WITH NO IDENTITY PER AGENT reads the company's as finished: In sync,
 // the company's chip, and nothing to set up.
 test("a company-only lane reads In sync on the company's identity with nothing to set up", () => {
-  draw(appleAdsAnswer());
+  draw(kioskAnswer());
   expect(cellWith("In sync")).toBeTruthy();
-  details("Growth", "Apple Ads");
+  details("Growth", "Kiosk");
   expect(screen.getByText("Company's")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /Set up identity/ })).toBeNull();
 });

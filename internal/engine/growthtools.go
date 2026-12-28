@@ -12,7 +12,6 @@ import (
 	"github.com/crewlet/crewlet/internal/adsense"
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/agent/builtin"
-	"github.com/crewlet/crewlet/internal/appleads"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/googleplay"
@@ -77,8 +76,6 @@ func (e *Engine) growthProducts() []builtin.GrowthProduct {
 			metaads.New(metaads.Deps{Company: e.runningConfig, Resolve: e.Resolve, Audit: e.GrowthAudit(),
 				Leases: growthLeases{engine: e}, Renewals: metaAdsRenewals{engine: e}, Signals: e.GrowthSignals(),
 				Identity: e.seatIdentity(seataccess.LaneMetaAds)}),
-			appleads.New(appleads.Deps{Company: e.runningConfig, Resolve: e.Resolve,
-				Audit: e.GrowthAudit(), Leases: growthLeases{engine: e}, Signals: e.GrowthSignals()}),
 			e.adMob(),
 			e.adSense(),
 			googleplay.New(googleplay.Deps{Company: e.runningConfig, Env: e.resolver, Tokens: e, Audit: e.GrowthAudit(),

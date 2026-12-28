@@ -2534,7 +2534,6 @@ func TestEveryIntegrationKindCanBeReported(t *testing.T) {
 	cfg.Integrations.GooglePlay = &config.GooglePlay{Enabled: true}
 	cfg.Integrations.SSH = &config.SSH{Enabled: true}
 	cfg.Integrations.MetaAds = &config.MetaAds{Enabled: true}
-	cfg.Integrations.AppleAds = &config.AppleAds{Enabled: true}
 
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
@@ -2551,53 +2550,6 @@ func TestEveryIntegrationKindCanBeReported(t *testing.T) {
 		if !seen[string(kind)] {
 			t.Errorf("%s is a surface the reconcile loop reports on, and the "+
 				"integrations answer has no row for it", kind)
-		}
-	}
-}
-
-// APPLE ADS' CONNECTIONS SAY WHAT THEY REACH: a lone one the ad accounts the
-// company narrows agents to, and one the list cannot be told apart for, or
-// with no list, that it is open, never that it reaches no account.
-//
-// Mutation: answer a connection with neither its accounts nor open, and the
-// page says it reaches no account yet.
-func TestAppleAdsConnectionsSayWhatTheyReach(t *testing.T) {
-	t.Parallel()
-	one := map[string]config.AppleAdsConnection{"main": {ClientID: "SEARCHADS.one"}}
-	two := map[string]config.AppleAdsConnection{"main": {ClientID: "SEARCHADS.one"}, "other": {ClientID: "SEARCHADS.two"}}
-	for name, tc := range map[string]struct {
-		block    config.AppleAds
-		accounts []string
-		open     bool
-	}{
-		"a lone one, narrowed": {config.AppleAds{Connections: one, AdAccounts: []string{"123", "456"}}, []string{"123", "456"}, false},
-		"a lone one, open":     {config.AppleAds{Connections: one}, nil, true},
-		"one of two, narrowed": {config.AppleAds{Connections: two, AdAccounts: []string{"123"}}, nil, true},
-	} {
-		cfg := company(t)
-		cfg.Integrations.AppleAds = &tc.block
-		body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
-			Company: companySource(t, cfg)}, "integrations", nil))
-		rows, _ := body["integrations"].([]any)
-		var connections []any
-		for _, row := range rows {
-			if entry, _ := row.(map[string]any); entry["key"] == "apple_ads" {
-				connections, _ = entry["connections"].([]any)
-			}
-		}
-		if len(connections) != len(tc.block.Connections) {
-			t.Fatalf("%s: connections = %v", name, connections)
-		}
-		got := connections[0].(map[string]any)
-		var accounts []string
-		for _, a := range got["accounts"].([]any) {
-			accounts = append(accounts, a.(map[string]any)["account"].(string))
-		}
-		if got["identity"] != "SEARCHADS.one" || got["open"] != tc.open || !slices.Equal(accounts, tc.accounts) {
-			t.Errorf("%s: %v, want accounts %v and open %v", name, got, tc.accounts, tc.open)
-		}
-		if held, ok := got["roles_held"].([]any); !ok || len(held) != 0 {
-			t.Errorf("%s: roles held = %v, want none", name, got["roles_held"])
 		}
 	}
 }

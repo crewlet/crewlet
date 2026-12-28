@@ -109,7 +109,7 @@ function currencyOf(
 
 /**
  * An account by the name the vendor gives it, its ID after it, or its ID
- * alone where the page knows no name: an Apple ID tells a reader nothing.
+ * alone where the page knows no name: an ID tells a reader nothing.
  */
 export function accountWords(id: string, accounts: ReadonlyMap<string, CapAccount>): string {
   const name = accounts.get(id)?.name.trim() ?? "";

@@ -32,7 +32,6 @@ const SERVICES: BuiltInService[] = (["chat", "worklet", "doclet", "gitlet"] as c
 const GROWTH: [key: string, name: string, vendor: Vendor][] = [
   ["google_play", "Google Play", "google-play"],
   ["meta_ads", "Meta Ads Manager", "meta-ads"],
-  ["apple_ads", "Apple Ads", "apple-ads"],
   ["adsense", "AdSense", "google-adsense"],
   ["admob", "AdMob", "google-admob"],
 ];
@@ -111,7 +110,7 @@ describe.each(["light", "dark"] as const)("on a %s document", (theme) => {
       await mount(width, theme, EVERY, ATTENTION);
       expect(drawn().slice(-3)).toEqual([
         ["Mobile apps", ["Google Play"]],
-        ["Advertising", ["Meta Ads Manager", "Apple Ads"]],
+        ["Advertising", ["Meta Ads Manager"]],
         ["Ad revenue", ["AdSense", "AdMob"]],
       ]);
       expect(overflowing(host!)).toEqual([]);
@@ -143,7 +142,7 @@ describe.each(["light", "dark"] as const)("on a %s document", (theme) => {
       await mount(width, theme, CATALOG);
       expect(drawn().slice(-3)).toEqual([
         ["Mobile apps", ["Google Play"]],
-        ["Advertising", ["Meta Ads Manager", "Apple Ads"]],
+        ["Advertising", ["Meta Ads Manager"]],
         ["Ad revenue", ["AdSense", "AdMob"]],
       ]);
       expect(overflowing(host!)).toEqual([]);

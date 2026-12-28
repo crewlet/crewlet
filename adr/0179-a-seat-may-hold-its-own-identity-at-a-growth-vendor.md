@@ -16,7 +16,7 @@
 
 **Checked before it is kept, and on every pass.** An identity a person hands in, adds at the product, or asks Crewlet to make is checked first (alive, the company's team, the role its level needs, the reach its scope needs) and kept only when ready; one that fails is kept nowhere and the agent's box says why. Every pass reads each kept identity back; a refusal there stops the seat's calls until a person gives it a working one or sets it back to the company's. A seat turned off or back to the company's gives its identity up: the vendor undoes what Crewlet can undo, the sealed credential is cleared, and what only a person can revoke is asked of them until the vendor refuses it.
 
-**The row needs a person until the seat's own works.** On a lane whose vendor offers a seat its own identity, the company's identity is never In sync: the row reads Needs you until the seat's own is verified, and Refused where the vendor refused it. Only a vendor that offers none (Apple Ads, AdSense, AdMob) reads In sync on the company's.
+**The row needs a person until the seat's own works.** On a lane whose vendor offers a seat its own identity, the company's identity is never In sync: the row reads Needs you until the seat's own is verified, and Refused where the vendor refused it. Only a vendor that offers none (AdSense, AdMob) reads In sync on the company's.
 
 **One name.** Every name Crewlet suggests or creates for a seat's identity comes from `seatname.For`: `crewlet-<handle>`, lowercase letters, digits and hyphens (underscores only where a vendor refuses hyphens), held to each vendor's characters and length, hashed where the vendor's names are shared beyond one company.
 

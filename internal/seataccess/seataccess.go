@@ -107,9 +107,6 @@ const (
 	// LaneMetaAds is a seat's level and ad accounts at Meta Ads, which the
 	// engine reaches for it with the company's system user.
 	LaneMetaAds Lane = "meta_ads"
-	// LaneAppleAds is a seat's level and ad accounts at Apple Ads, which the
-	// engine reaches for it with the company's API users.
-	LaneAppleAds Lane = "apple_ads"
 	// LaneAdMob is a seat's level and publisher accounts at AdMob, which the
 	// engine reaches for it as the company's consent grant.
 	LaneAdMob Lane = "admob"
@@ -131,7 +128,7 @@ func Lanes() []Lane {
 	return []Lane{
 		LaneSlack, LaneJira, LaneConfluence,
 		LaneGoogleCloud,
-		LaneSSH, LaneMetaAds, LaneAppleAds, LaneAdMob, LaneAdSense, LaneGooglePlay,
+		LaneSSH, LaneMetaAds, LaneAdMob, LaneAdSense, LaneGooglePlay,
 	}
 }
 

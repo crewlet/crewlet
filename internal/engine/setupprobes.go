@@ -3,7 +3,6 @@ package engine
 import (
 	"github.com/crewlet/crewlet/internal/admob"
 	"github.com/crewlet/crewlet/internal/adsense"
-	"github.com/crewlet/crewlet/internal/appleads"
 	"github.com/crewlet/crewlet/internal/atlassian"
 	"github.com/crewlet/crewlet/internal/confluence"
 	"github.com/crewlet/crewlet/internal/googlecloud"
@@ -29,7 +28,6 @@ func SetupProbes() map[integration.Kind]setup.Probe {
 	return map[integration.Kind]setup.Probe{
 		integration.KindAtlassian:   atlassian.Probe(atlassian.ClientOptions{}),
 		integration.KindMetaAds:     metaads.Probe(),
-		integration.KindAppleAds:    appleads.Probe(),
 		integration.KindConfluence:  confluence.Probe(nil),
 		integration.KindGoogleCloud: googlecloud.Probe(nil),
 		integration.KindGooglePlay:  googleplay.Probe(nil),
