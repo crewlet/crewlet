@@ -67,6 +67,7 @@ import {
   seatWithHandle,
   siblingsAt,
   subtreeKeys,
+  unitByRef,
   unitIdOf,
   updateSeatData,
   updateUnitData,
@@ -79,12 +80,15 @@ import {
 import { COMPANY_FIELDS } from "./document.ts";
 import { handleProblem, unitKeyProblem } from "./identity.ts";
 import {
-  seatSettingValue,
+  lossesOf,
+  namesOfUnit,
+  seatSettingNames,
   settingsNaming,
   settingStands,
   settingSubject,
   withSeatSetting,
   type SeatSettingChange,
+  type SettingPath,
 } from "./seatSettings.ts";
 
 // ---------------------------------------------------------------------------
@@ -104,9 +108,11 @@ import {
  * unreadable kept draft gets rather than replayed without it. Version 4 is the
  * one with no GitLab access level, a setting the engine refuses. Version 5 is
  * the one whose removal says what every setting that named the seat answers
- * instead, where version 4 knew one setting.
+ * instead, where version 4 knew one setting. Version 6 is the one whose removal
+ * says which NAME of a setting each answer takes the place of, since a list can
+ * lose two, and takes the rest of them away.
  */
-export const OPERATIONS_VERSION = 5;
+export const OPERATIONS_VERSION = 6;
 
 /** Who holds a seat. An absent or unrecognised `kind` is an agent seat, as the engine reads it. */
 export type SeatKind = "agent" | "human";
@@ -165,7 +171,10 @@ export interface Remove {
   readonly placedSeats: "remove" | "keep";
   /** The root seats placed in the removed subtree by reference, as they stood. */
   readonly placed: readonly NodeSnapshot[];
-  /** What each setting that named a removed seat answers instead. */
+  /**
+   * Who takes over a removed seat's or unit's name in a setting that can't do
+   * without it. A name with no entry here goes from its list.
+   */
   readonly reassigned?: readonly SeatSettingChange[];
 }
 
@@ -393,12 +402,14 @@ type SingleIntent =
       readonly target: NodeKey;
       readonly placedSeats?: "remove" | "keep";
       /**
-       * What each setting that names a removed seat answers instead: another
-       * seat's handle, [NO_SEAT] where it takes that, or no answer at all.
+       * Who takes over the name `from` in each setting that can't do without it:
+       * another seat's handle or unit's key, [NO_SEAT] where it takes that, or
+       * nobody at all.
        */
       readonly reassign?: readonly {
         readonly holder: NodeKey;
-        readonly path: readonly string[];
+        readonly path: Readonly<SettingPath>;
+        readonly from: string;
         readonly handle?: string;
       }[];
     }
@@ -503,7 +514,9 @@ export interface Conflict {
 
 /** A reference an operation cleared or followed, for the announcement and the review. */
 export interface ReferenceEffect {
-  readonly kind: "lead" | "manages" | "unit";
+  readonly kind: "lead" | "manages" | "unit" | "setting";
+  /** Which setting it is, for `setting` alone. */
+  readonly subject?: string;
   /** The node holding the reference; [COMPANY_KEY] for an integration entry. */
   readonly holder: NodeKey;
   readonly from: string;
@@ -830,17 +843,16 @@ export function record(
       const placed = found.kind === "unit" ? placedByReference(draft, found.node) : [];
       const placedSeats = intent.placedSeats ?? "keep";
       const reassigned: SeatSettingChange[] = [];
-      for (const { holder, path, handle } of intent.reassign ?? []) {
+      for (const { holder, path, from, handle } of intent.reassign ?? []) {
         const setting = draft.seatSettings.find((s) => jsonEqual(s.path, path));
-        if (!setting || !settingStands(draft, holder, path)) {
-          return refuse("no_setting", "The setting that named the seat is no longer there.");
+        if (!setting || !seatSettingNames(draft, holder, path).includes(from)) {
+          return refuse("no_setting", "The setting no longer names what is deleted.");
         }
-        const before = seatSettingValue(draft, holder, path);
         reassigned.push({
           holder,
           path,
           subject: settingSubject(setting),
-          ...(before !== undefined ? { before } : {}),
+          before: from,
           ...(handle !== undefined ? { after: handle } : {}),
         });
       }
@@ -1162,9 +1174,10 @@ export function intentOf(op: Operation): Intent {
         placedSeats: op.placedSeats,
         ...(op.reassigned
           ? {
-              reassign: op.reassigned.map(({ holder, path, after }) => ({
+              reassign: op.reassigned.map(({ holder, path, before, after }) => ({
                 holder,
                 path,
+                from: before,
                 ...(after !== undefined ? { handle: after } : {}),
               })),
             }
@@ -1263,10 +1276,12 @@ export function evaluate(draft: Draft, op: Operation): Outcome {
     if (!settingStands(draft, change.holder, change.path)) {
       goneReason = `${change.subject} is no longer there.`;
     }
+    const names = seatSettingNames(draft, change.holder, change.path);
+    const theirs = names.length === 0 ? undefined : names.join(", ");
     expect(
       change.subject,
       change.before,
-      seatSettingValue(draft, change.holder, change.path),
+      names.includes(change.before) ? change.before : theirs,
       change.after,
     );
   };
@@ -1518,6 +1533,9 @@ export function apply(draft: Draft, op: Operation): { draft: Draft; report: Appl
 
     case "remove": {
       const found = locate(draft, op.target)!;
+      const removed = new Set(
+        found.kind === "unit" ? subtreeKeys(found.node) : [op.target as NodeKey],
+      );
       const removedHandles = new Set<string>();
       const removedUnits = new Set<string>();
       if (found.kind === "seat") {
@@ -1534,6 +1552,7 @@ export function apply(draft: Draft, op: Operation): { draft: Draft; report: Appl
         for (const placed of op.placed) {
           const seat = locate(next, placed.key);
           if (seat?.kind === "seat") {
+            removed.add(placed.key);
             removedHandles.add(handleOf(seat.node));
             next = detach(next, placed.key)!.draft;
           }
@@ -1541,9 +1560,22 @@ export function apply(draft: Draft, op: Operation): { draft: Draft; report: Appl
       }
       const cleared: ReferenceEffect[] = [];
       next = clearReferences(next, removedHandles, removedUnits, cleared);
-      for (const { holder, path, after } of op.reassigned ?? []) {
-        next = withSeatSetting(next, holder, path, after);
+      const reassigned = op.reassigned ?? [];
+      for (const { setting, holder, going, asks } of lossesOf(draft, removed)) {
+        const { path } = setting;
+        const taken = reassigned
+          .filter((change) => change.holder === holder && jsonEqual(change.path, path))
+          .map((change) => change.before);
+        // A NAME SOMEBODY HAD TO TAKE OVER AND NOBODY DID STAYS, so the check
+        // refuses the setting by name instead of it quietly holding fewer than
+        // it needs.
+        const open = going.filter((name) => !taken.includes(name));
+        for (const name of open.slice(Math.max(0, asks - taken.length))) {
+          next = withSeatSetting(next, { holder, path, before: name });
+          cleared.push({ kind: "setting", subject: settingSubject(setting), holder, from: name });
+        }
       }
+      for (const change of reassigned) next = withSeatSetting(next, change);
       return { draft: next, report: { cleared, followed: [] } };
     }
 
@@ -1566,11 +1598,10 @@ export function apply(draft: Draft, op: Operation): { draft: Draft; report: Appl
         report: NO_EFFECTS,
       };
 
-    case "renameUnit":
-      return {
-        draft: updateUnitData(draft, op.target, (data) => ({ ...data, name: op.after })),
-        report: NO_EFFECTS,
-      };
+    case "renameUnit": {
+      const next = updateUnitData(draft, op.target, (data) => ({ ...data, name: op.after }));
+      return { draft: followUnitInSettings(draft, next, op.target), report: NO_EFFECTS };
+    }
 
     case "move":
     case "reorder": {
@@ -1621,6 +1652,7 @@ export function apply(draft: Draft, op: Operation): { draft: Draft; report: Appl
         const from = unitIdOf(was.node);
         const to = unitIdOf(now.node);
         if (from !== to) next = followUnitKey(next, from, to, followed);
+        next = followUnitInSettings(draft, next, op.target);
       }
       return { draft: next, report: { cleared: [], followed } };
     }
@@ -1776,7 +1808,7 @@ function followHandle(draft: Draft, from: string, to: string, followed: Referenc
     return { ...data, manages: data.manages.map((m) => (m === from ? to : m)) };
   });
   for (const { setting, holder } of settingsNaming(next, from)) {
-    next = withSeatSetting(next, holder, setting.path, to);
+    next = withSeatSetting(next, { holder, path: setting.path, before: from, after: to });
   }
   return next;
 }
@@ -1802,6 +1834,24 @@ function followUnitKey(draft: Draft, from: string, to: string, followed: Referen
     }
     return out;
   });
+}
+
+/**
+ * Keeps every setting that named a unit before an edit of its key or its name
+ * naming it after. One that still does stays as it is written: a setting may
+ * hold a unit's NAME, so a rename leaves some of them naming nothing.
+ */
+function followUnitInSettings(before: Draft, after: Draft, unit: NodeKey): Draft {
+  const found = locate(after, unit);
+  if (found?.kind !== "unit") return after;
+  const to = unitIdOf(found.node);
+  return namesOfUnit(before, unit)
+    .filter(({ name }) => unitByRef(after, name)?.key !== unit)
+    .reduce(
+      (next, { named: { holder, setting }, name }) =>
+        withSeatSetting(next, { holder, path: setting.path, before: name, after: to }),
+      after,
+    );
 }
 
 // ---------------------------------------------------------------------------

@@ -79,7 +79,7 @@ func kimiFired(t *testing.T, dir string) []string {
 func TestAKimiRunHandsACheckoutAtTheMainLoopsToolCalls(t *testing.T) {
 	probe, dir := kimiHands(t, []string{kimiSpawned("agent_sub"), kimiToolEnded("agent_sub", "call_s"),
 		kimiToolEnded("main", "call_1"), kimiToolEnded("main", "call_2")}, "for `late` with root /w/late\n\nLATE", "")
-	probe.webDenied = true
+	probe.denied = []string{"ToolOne", "ToolTwo"}
 	cmd, stdout := kimiDriverRun(t, probe, "")
 	if code := kimiDriverEnds(t, cmd); code != 0 {
 		t.Fatalf("the driver exited %d, want 0:\n%s%s", code, stdout, &probe.stderr)
@@ -94,8 +94,8 @@ func TestAKimiRunHandsACheckoutAtTheMainLoopsToolCalls(t *testing.T) {
 		!strings.HasSuffix(probe.steers[0], " for `late` with root /w/late\n\nLATE") {
 		t.Errorf("steers = %q, want the one hand under its own prompt_id", probe.steers)
 	}
-	if !slices.Equal(probe.handDisabled, []string{"AgentSwarm,FetchURL,WebSearch,CreateGoal,GetGoal,SetGoalBudget,UpdateGoal"}) {
-		t.Errorf("the hand's disabled_tools = %q, want the web-denied uncapped run's", probe.handDisabled)
+	if !slices.Equal(probe.handDisabled, []string{"ToolOne,ToolTwo"}) {
+		t.Errorf("the hand's disabled_tools = %q, want the run's", probe.handDisabled)
 	}
 	for _, n := range []string{"1", "2"} {
 		if !strings.Contains(probe.stderr.String(), "notehelper: trouble "+n+"\n") {

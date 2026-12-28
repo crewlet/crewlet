@@ -208,9 +208,9 @@ func TestACappedHeldKimiRunSaysWhatItsCapLeaves(t *testing.T) {
 // naming its agent, never the main agent's turn, kills the shell's group and
 // names it, and ends once the turn Kimi opens to tell of the stop is over.
 //
-// Mutations: steer the note; tell it delivered off the post; cancel the session's
-// turn, or the sub-agent by its task id; leave the shell running; end the run
-// before Kimi's own turn is read over.
+// Mutations: steer the note; post it without what the run is refused; tell it
+// delivered off the post; cancel the session's turn, or the sub-agent by its task
+// id; leave the shell running; end the run before Kimi's own turn is read over.
 func TestAHeldKimiRunAsksTheEngineAndEndsOnItsWord(t *testing.T) {
 	t.Parallel()
 	shell, ended := kimiShell(t)
@@ -219,7 +219,7 @@ func TestAHeldKimiRunAsksTheEngineAndEndsOnItsWord(t *testing.T) {
 	tries := filepath.Join(t.TempDir(), "hold-tries")
 	const route = "https://engine.example.com/mcp/the-token/hold"
 	probe := &kimiProbe{t: t, idle: make(chan struct{}, 64), grows: []map[string]string{kimiHeldRecords(shell.Process.Pid)},
-		hold: map[string]any{"url": route, "helper": helper, "tries": tries}}
+		denied: []string{"ToolOne", "ToolTwo"}, hold: map[string]any{"url": route, "helper": helper, "tries": tries}}
 	probe.onPrompt = func(id string) {
 		if strings.HasPrefix(id, "crewlet-hold-") {
 			probe.grow(kimiNoteTurn(id))
@@ -238,6 +238,9 @@ func TestAHeldKimiRunAsksTheEngineAndEndsOnItsWord(t *testing.T) {
 		!strings.HasPrefix(probe.holds[0], "crewlet-hold-") || !strings.HasSuffix(probe.holds[0], "-00000001 HOLDNOTE 1: what becomes of it?") {
 		t.Errorf("calls:\n%s\nholds %q; want the note posted once to /prompts under the run's hold id, nothing steered",
 			strings.Join(probe.calls, "\n"), probe.holds)
+	}
+	if !slices.Equal(probe.handDisabled, []string{"ToolOne,ToolTwo"}) {
+		t.Errorf("the note's disabled_tools = %q, want the run's", probe.handDisabled)
 	}
 	if !slices.Equal(probe.cancels, []string{`{"agent_id":"agent-0","include_background":true}`}) {
 		t.Errorf("cancels %q; want the sub-agent's alone, by its agent, its background with it", probe.cancels)

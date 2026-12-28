@@ -110,7 +110,7 @@ function everyOperation(): Operation[] {
     {
       type: "remove",
       target: "seat:sre",
-      reassign: [{ holder: "company", path: TRIAGE, handle: "dev" }],
+      reassign: [{ holder: "company", path: TRIAGE, from: "sre", handle: "dev" }],
     },
     { type: "remove", target: "unit:sales" },
     { type: "replaceSeat", target: "seat:dev", key: "new:s2", handle: "developer" },

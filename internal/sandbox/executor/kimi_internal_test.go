@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -560,70 +562,77 @@ func TestAKimiRunIsPinnedToItsHomeAndItsEntrysRoute(t *testing.T) {
 	}
 }
 
-// A KIMI RUN IS OFFERED THE GOAL TOOLS ONLY UNDER A TURN CAP: Kimi continues a
-// goal with no bound of its own, so an uncapped run's profile lists none of
-// them, and its settings name no cap; a capped run's lists them all and hands
-// the driver its cap, which holds the goal's turns to it.
+// A KIMI RUN IS OFFERED EVERY TOOL KIMI HAS BUT THOSE THIS BUILD NAMES: its profile
+// lists none of its own, which is every one and every MCP server's, and names those it is
+// refused, which the driver posts for every agent of the session (its settings). The two
+// that ask the person at a terminal and the swarm always; the web tools where the run's web
+// is denied; and, where it has no turn cap, the goal tools, a goal having no bound of its
+// own, while a capped run hands the driver its cap, which holds a goal's turns to it.
 //
-// Mutation: list a goal tool on an uncapped run, leave one off a capped run, or
-// drop the settings' turnCap — the case fails.
-func TestAKimiRunIsOfferedTheGoalToolsOnlyUnderATurnCap(t *testing.T) {
-	for _, turnCap := range []int{0, 7} {
+// Mutation: list the profile's tools, drop a name or a condition, name one in only one of
+// the two places, or drop the settings' turnCap: red.
+func TestAKimiRunIsOfferedEveryToolButThoseRefusedByName(t *testing.T) {
+	always, web := []string{"AskUserQuestion", "ExitPlanMode", "AgentSwarm"}, []string{"FetchURL", "WebSearch"}
+	goals := []string{"CreateGoal", "GetGoal", "SetGoalBudget", "UpdateGoal"}
+	for _, c := range []struct {
+		webDenied bool
+		turnCap   int
+		want      []string
+	}{
+		{false, 7, always},
+		{true, 7, slices.Concat(always, web)},
+		{false, 0, slices.Concat(always, goals)},
+		{true, 0, slices.Concat(always, web, goals)},
+	} {
 		box := sandbox.NewFakeSandbox("b")
 		paths := PathsFor(box)
-		req := sandbox.RunRequest{System: "S", Limits: sandbox.Limits{MaxTurns: turnCap}}
+		req := sandbox.RunRequest{System: "S", WebDenied: c.webDenied, Limits: sandbox.Limits{MaxTurns: c.turnCap}}
 		if _, err := (Kimi{}).WriteConfig(t.Context(), box, req, Session{}, paths); err != nil {
 			t.Fatal(err)
 		}
 		var settings kimiSettings
 		readJSON(t, box, paths.KimiSettings(), &settings)
-		if settings.TurnCap != turnCap {
-			t.Errorf("cap %d: settings' turnCap = %d", turnCap, settings.TurnCap)
+		if settings.TurnCap != c.turnCap || !slices.Equal(settings.DisabledTools, c.want) {
+			t.Errorf("web denied %v, cap %d: the driver is handed the cap %d and refuses %q, want %q",
+				c.webDenied, c.turnCap, settings.TurnCap, settings.DisabledTools, c.want)
 		}
-		profile, err := box.ReadFile(t.Context(), paths.KimiAgents()+"/"+kimiProfileDir+"/"+settings.Profile+".md")
-		if err != nil {
-			t.Fatal(err)
+		said := kimiFrontmatter(t, box, paths, settings.Profile)
+		if _, listed := said["tools"]; listed {
+			t.Errorf("web denied %v, cap %d: the profile lists the run's tools: %v", c.webDenied, c.turnCap, said)
 		}
-		for _, tool := range kimiGoalTools {
-			if listed := strings.Contains(string(profile), "  - "+tool+"\n"); listed != (turnCap > 0) {
-				t.Errorf("cap %d: the profile lists %s %v:\n%s", turnCap, tool, listed, profile)
-			}
+		var denied []string
+		for _, name := range said["disallowedTools"].([]any) {
+			denied = append(denied, name.(string))
+		}
+		if !slices.Equal(denied, c.want) {
+			t.Errorf("web denied %v, cap %d: the profile refuses %q, want %q", c.webDenied, c.turnCap, denied, c.want)
 		}
 	}
 }
 
-// A WEB-DENIED KIMI RUN HAS NO WEB TOOL AND NO WEB SERVICE: its profile's
-// allowlist leaves out FetchURL and WebSearch, its settings have the driver
-// disable both for the session (every agent of it, a subagent included), and
-// the web services' variables are unset even where the entry set them. A run
-// that keeps the web has both tools, no such setting, and the entry's services.
+// kimiFrontmatter is what the run's profile says before its body.
+func kimiFrontmatter(t *testing.T, box sandbox.Sandbox, paths Paths, profile string) map[string]any {
+	t.Helper()
+	raw, err := box.ReadFile(t.Context(), paths.KimiAgents()+"/"+kimiProfileDir+"/"+profile+".md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	head, _, _ := strings.Cut(strings.TrimPrefix(string(raw), "---\n"), "\n---\n")
+	var said map[string]any
+	if err = yaml.Unmarshal([]byte(head), &said); err != nil {
+		t.Fatalf("the profile's frontmatter: %v\n%s", err, raw)
+	}
+	return said
+}
+
+// A WEB-DENIED KIMI RUN HAS NO WEB SERVICE: the web services' variables are unset even
+// where the entry set them, and stay a run's that keeps the web.
 //
-// Mutation: list a web tool under denial, drop the settings' webDenied, or keep
-// an entry's web service under denial — the case fails.
-func TestAWebDeniedKimiRunHasNoWebToolOrService(t *testing.T) {
+// Mutation: keep an entry's web service under denial: red.
+func TestAWebDeniedKimiRunHasNoWebService(t *testing.T) {
 	for _, denied := range []bool{true, false} {
-		box := sandbox.NewFakeSandbox("b")
-		paths := PathsFor(box)
-		req := sandbox.RunRequest{System: "S", WebDenied: denied,
-			Env: map[string]string{"KIMI_WEB_SEARCH_BASE_URL": "https://search.example.com", "KIMI_WEB_SEARCH_API_KEY": "k"}}
-		if _, err := (Kimi{}).WriteConfig(t.Context(), box, req, Session{}, paths); err != nil {
-			t.Fatal(err)
-		}
-		var settings kimiSettings
-		readJSON(t, box, paths.KimiSettings(), &settings)
-		if settings.WebDenied != denied {
-			t.Errorf("denied %v: settings' webDenied = %v", denied, settings.WebDenied)
-		}
-		profile, err := box.ReadFile(t.Context(), paths.KimiAgents()+"/"+kimiProfileDir+"/"+settings.Profile+".md")
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, tool := range kimiWebTools {
-			if listed := strings.Contains(string(profile), "  - "+tool+"\n"); listed == denied {
-				t.Errorf("denied %v: the profile lists %s %v:\n%s", denied, tool, listed, profile)
-			}
-		}
-		off := kimiRoutingOff(req)
+		off := kimiRoutingOff(sandbox.RunRequest{WebDenied: denied,
+			Env: map[string]string{"KIMI_WEB_SEARCH_BASE_URL": "https://search.example.com", "KIMI_WEB_SEARCH_API_KEY": "k"}})
 		for _, name := range []string{"KIMI_WEB_SEARCH_BASE_URL", "KIMI_WEB_SEARCH_API_KEY"} {
 			if unset := slices.Contains(off, name); unset != denied {
 				t.Errorf("denied %v: the entry's %s unset %v", denied, name, unset)
@@ -632,18 +641,16 @@ func TestAWebDeniedKimiRunHasNoWebToolOrService(t *testing.T) {
 	}
 }
 
-// KIMI'S CONFIG IS ITS RUN'S OWN: a profile of a name no other run has, its
-// allowlist every default tool but the two that ask a person and AgentSwarm,
-// and every MCP server's tools; Kimi's prompt first and the run's text after
-// it, told of notes only where it reads them; the run's MCP servers in the
-// home's file with their bearer, the engine's wait, their own start bound
-// (which a home's `[mcp] startup_timeout_ms` would cut) and no deferral; the
-// driver and what it imports, where it resolves; settings naming the profile,
-// model, notes route, report and servers.
+// KIMI'S CONFIG IS ITS RUN'S OWN: a profile of a name no other run has; Kimi's
+// prompt first and the run's text after it, told of notes only where it reads
+// them; the run's MCP servers in the home's file with their bearer, the engine's
+// wait, their own start bound (which a home's `[mcp] startup_timeout_ms` would
+// cut) and no deferral; the driver and what it imports, where it resolves;
+// settings naming the profile, model, notes route, report and servers.
 //
-// Mutation: put the text before ${base_prompt}, list AskUserQuestion or
-// AgentSwarm, defer the bridge, drop its start bound, name a key-signed run's
-// model in the session, drop the guard's servers or the hold client: red.
+// Mutation: put the text before ${base_prompt}, defer the bridge, drop its
+// start bound, name a key-signed run's model in the session, drop the guard's
+// servers or the hold client: red.
 func TestKimiWriteConfigWritesTheRunsOwnProfileServersAndDriver(t *testing.T) {
 	box := sandbox.NewFakeSandbox("b")
 	paths := PathsFor(box)
@@ -670,10 +677,7 @@ func TestKimiWriteConfigWritesTheRunsOwnProfileServersAndDriver(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(profile)
-	if !strings.Contains(text, "name: "+settings.Profile+"\n") || !strings.Contains(text, `  - "mcp__*"`) ||
-		strings.Contains(text, "AskUserQuestion") || strings.Contains(text, "ExitPlanMode") ||
-		strings.Contains(text, "AgentSwarm") ||
-		!strings.Contains(text, "  - Bash\n") {
+	if !strings.Contains(text, "name: "+settings.Profile+"\n") {
 		t.Errorf("profile:\n%s", text)
 	}
 	body := text[strings.Index(text, "\n---\n")+5:]
