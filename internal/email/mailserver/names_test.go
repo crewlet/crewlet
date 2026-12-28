@@ -159,7 +159,7 @@ func oneAfterTheOther(all ...server) names {
 	for i := range all {
 		at = append(at, fmt.Sprintf("192.0.2.%d:53", i+1))
 	}
-	return talking(at, func(_, address string, text []byte) [][]byte {
+	return dnsServerThat(at, func(_, address string, text []byte) [][]byte {
 		if reply := all[slices.Index(at, address)].reply(text); reply != nil {
 			return [][]byte{reply}
 		}
@@ -167,9 +167,9 @@ func oneAfterTheOther(all ...server) names {
 	})
 }
 
-// talking is who [Names] asks, over the DNS servers at these addresses and what they say to each
+// dnsServerThat is who [Names] asks, over the DNS servers at these addresses and what they say to each
 // message. It is asked over pipes, so that a silence costs a case no time.
-func talking(at []string, say func(network, address string, text []byte) [][]byte) names {
+func dnsServerThat(at []string, say func(network, address string, text []byte) [][]byte) names {
 	return names{&asker{servers: func() []string { return at }, dial: func(_ context.Context, network, address string) (net.Conn, error) {
 		near, far := net.Pipe()
 		go func() {

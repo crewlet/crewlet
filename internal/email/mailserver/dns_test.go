@@ -108,7 +108,7 @@ func TestAForgedReplyIsPassedOver(t *testing.T) {
 		"about another type":  func(m *dnsmessage.Message) { m.Questions[0].Type = dnsmessage.TypeSOA },
 	} {
 		synctest.Test(t, func(t *testing.T) {
-			n := talking([]string{"192.0.2.1:53"}, func(_, _ string, text []byte) [][]byte {
+			n := dnsServerThat([]string{"192.0.2.1:53"}, func(_, _ string, text []byte) [][]byte {
 				forged := altered(answers.reply(text), func(m *dnsmessage.Message) {
 					m.Answers = append(m.Answers, m.Answers...)
 					change(m)
@@ -129,7 +129,7 @@ func TestAForgedReplyIsPassedOver(t *testing.T) {
 func TestACutAnswerIsAskedForAgain(t *testing.T) {
 	for whole, over := range map[bool]string{true: "udp", false: "udp and tcp"} {
 		synctest.Test(t, func(t *testing.T) {
-			n := talking([]string{"192.0.2.1:53"}, func(network, _ string, text []byte) [][]byte {
+			n := dnsServerThat([]string{"192.0.2.1:53"}, func(network, _ string, text []byte) [][]byte {
 				return [][]byte{altered(answers.reply(text), func(m *dnsmessage.Message) {
 					if strings.Contains(over, network) {
 						m.Truncated = true
