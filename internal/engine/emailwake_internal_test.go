@@ -708,15 +708,26 @@ func TestTheWakeOfAnAnswerBringsWhatTheAgentWroteFirst(t *testing.T) {
 		first = s.beginsOne("ann@parts.example", order, email.WordSend)
 		s.delivers(first)
 		want := emailwake.Begun{At: s.message(first).At.Round(0), Subject: "Parts", Text: "We need forty rungs.", Order: order}
-		one, two := s.answersThat(first), s.answersThat(first)
+		theirs := s.takes(email.WhoOutsider, "maya") // in a conversation of their own
+		s.answersThat(theirs)
+		one := s.answersThat(first)
 		woken, _ := s.since()
-		if len(woken) != 2 {
-			t.Fatalf("two answers are handed over as %+v", woken)
+		if len(woken) != 3 {
+			t.Fatalf("three emails are handed over as %+v", woken)
 		}
 		for _, r := range woken {
-			if r.Email != one && r.Email != two || r.Thread != first || r.Begun != want {
-				t.Errorf("an answer brings %+v, want what maya wrote first", r)
+			thread, brings := theirs, emailwake.Begun{}
+			if r.Email == one {
+				thread, brings = first, want
 			}
+			if r.Thread != thread || r.Begun != brings {
+				t.Errorf("an email is handed over as %+v, want it in the conversation %s with %+v", r, thread, brings)
+			}
+		}
+		s.sends(theirs, email.StateDelivered)
+		s.answersThat(first)
+		if woken, _ := s.since(); len(woken) != 1 || woken[0].Begun != want {
+			t.Errorf("one more answer is handed over as %+v, want what maya wrote first", woken)
 		}
 		s.book.before(func() { s.book.loses(errors.New("the file is damaged")) }) // which reads that text still, and none after it
 		s.answersThat(first)
@@ -727,9 +738,8 @@ func TestTheWakeOfAnAnswerBringsWhatTheAgentWroteFirst(t *testing.T) {
 		s.book.loses(nil)
 		s.sends(one, email.StateDelivered)
 		s.answersThat(first)
-		s.takes(email.WhoOutsider, "maya") // somebody else's first word
-		if woken, _ := s.since(); len(woken) != 2 || woken[0].Begun != (emailwake.Begun{}) || woken[1].Begun != (emailwake.Begun{}) {
-			t.Errorf("their next email once maya has answered, and somebody else's, are handed over as %+v, want no word of the first one", woken)
+		if woken, _ := s.since(); len(woken) != 1 || woken[0].Begun != (emailwake.Begun{}) {
+			t.Errorf("once maya has answered, their next email brings %+v", woken)
 		}
 	})
 	logs.mu.Lock()
