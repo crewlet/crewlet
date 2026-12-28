@@ -31,6 +31,8 @@ func TestAnOwnSnapshotFitsOnlyWhereNoLogLoses(t *testing.T) {
 		open    uint32 // the generation that the log is known to be in
 		of      uint32 // the generation of the snapshot
 		holds   uint64 // the newest record it holds, with barriers alone after it; 0 for its last
+		below   uint64 // the trim's row is of one up to there; 0 for the one the log begins at
+		left    int    // when the first record that the trim left was stored; 0 for that of the log's
 		none    bool   // it holds none
 		from    uint64 // where its rows go on from, where that isn't its last
 		moved   bool   // that is so
@@ -45,6 +47,8 @@ func TestAnOwnSnapshotFitsOnlyWhereNoLogLoses(t *testing.T) {
 		"trimmed past it":                      {rows: 6, stored: 6, at: 1, taken: 1, refused: true},
 		"trimmed up to it":                     {rows: 6, stored: 6, at: 2, taken: 2},
 		"trimmed up to another record there":   {rows: 6, stored: 6, at: 2, taken: 2, edge: 9, refused: true},
+		"up to it, by a row of another trim":   {rows: 6, stored: 6, at: 2, taken: 2, below: 4, refused: true},
+		"up to it, and begins otherwise since": {rows: 6, stored: 6, at: 2, taken: 2, left: 9, refused: true},
 		"trimmed up to it, and nobody says so": {rows: 6, stored: 6, at: 2, taken: 2, silent: true, refused: true},
 		"trimmed up to the record it holds":    {rows: 6, stored: 6, at: 4, taken: 9, holds: 2, moved: true, from: 2},
 		"up to another one than it holds":      {rows: 6, stored: 6, at: 4, taken: 9, holds: 2, edge: 9, refused: true},
@@ -89,7 +93,13 @@ func TestAnOwnSnapshotFitsOnlyWhereNoLogLoses(t *testing.T) {
 		if c.edge == 0 {
 			c.edge = 2
 		}
-		if own.Trim = (Removed{Below: 3, LastAt: atHour(c.edge), LeftAt: atHour(3)}); c.silent {
+		if c.below == 0 {
+			c.below = 3
+		}
+		if c.left == 0 {
+			c.left = int(c.below)
+		}
+		if own.Trim = (Removed{Below: c.below, LastAt: atHour(c.edge), LeftAt: atHour(c.left)}); c.silent {
 			own.Trim = Removed{Unstated: true}
 		}
 		if c.whole {

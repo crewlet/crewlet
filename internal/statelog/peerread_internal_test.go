@@ -136,6 +136,55 @@ func TestOnlyANodeThatServesTheLogSparesItAGeneration(t *testing.T) {
 	}
 }
 
+// AN ANSWER THAT STOPPED HALFWAY IS FINISHED OVER ITS OWN ROWS ALONE. A record of this node's own that was opened over others,
+// and that these rows don't go on into either, names another database: the refusal says how to put that one back.
+//
+// Mutation: finish an answer over whatever rows there are.
+func TestAnAnswerIsFinishedOnlyOverItsOwnRows(t *testing.T) {
+	t.Parallel()
+	in := ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: atHour(0), KeyedTo: atHour(0),
+		FirstSeq: 1, LastSeq: 5, Position: 4, RegisterReadable: true, OwnOpened: 1, OwnHere: true,
+		ReadBefore: &HeldRecord{StreamCreatedAt: atHour(0), Seq: 12, StoredAt: atHour(12)}}
+	if which, _, err := in.Case(); err != nil || which != ReanchorLost {
+		t.Errorf("over its own rows: case %q (%v), want %s", which, err, ReanchorLost)
+	}
+	in.OwnHere, in.OwnElsewhere = false, true
+	which, _, err := in.Case()
+	if said, _ := Tell(err); !errors.Is(err, ErrReanchorRefused) || !strings.Contains(said, "put the replaced database back") {
+		t.Errorf("over other rows: case %q, %q (%v), want the replaced database asked for", which, said, err)
+	}
+}
+
+// ON A LOG IN A LATER GENERATION ROWS THAT HOLD NOTHING WAIT FOR ITS ROWS: they say generation 0, so whoever serves it counts
+// as one that re-anchored past them. No flag opens anything there, and the refusal names that node and its snapshot. With
+// rows of that generation the answer is that the node serves it.
+//
+// Mutation: count a node as serving the log in generation 0 alone.
+func TestRowsThatHoldNothingWaitForThoseOfALaterGeneration(t *testing.T) {
+	t.Parallel()
+	in := ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: atHour(0), FirstSeq: 1, LastSeq: 5,
+		RegisterReadable: true, ReanchoredPeers: []string{"node-b"}, PassedAt: 1,
+		ReadBefore: &HeldRecord{StreamCreatedAt: atHour(0), Generation: 1, Seq: 12, StoredAt: atHour(12)}}
+	peer := PeerStanding{GivenUp: GivenUp{Node: "node-b", Generation: 1, Seq: 5, StoredAt: atHour(5)}, Live: true, Created: atHour(0),
+		Runs: true, AsksNothing: true, Serves: true}
+	log := stoodLog{1: atHour(1), 2: atHour(2), 3: atHour(3), 4: atHour(4), 5: atHour(5)}
+	if err := in.Weigh(t.Context(), log, []PeerStanding{peer}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	guard := ReanchorGuard{Confirm: ConfirmationOf(in.StreamCreatedAt), Discard: true}
+	for _, guard.Force = range []bool{false, true} {
+		plan, err := in.permit(guard)
+		if said, _ := Tell(err); !errors.Is(err, ErrReanchorRefused) || !strings.Contains(said, "node-b") || !strings.Contains(said, "snapshot") {
+			t.Errorf("over empty rows, forced %v: %+v, %q (%v), want node-b's snapshot first", guard.Force, plan, said, err)
+		}
+	}
+	in.KeyedTo, in.Generation, in.Position, in.ReanchoredPeers, in.PassedAt = atHour(0), 1, 4, nil, 0
+	guard.Force = false
+	if plan, err := in.permit(guard); err != nil || plan.Case != ReanchorServed || plan.Generation != 1 || plan.Opens {
+		t.Errorf("once the rows are in: %+v (%v), want the log served in generation 1", plan, err)
+	}
+}
+
 // A LOG THAT NEVER HELD A RECORD IS SERVED BY WHOEVER HOLDS NOTHING OF IT EITHER, where nobody does: its first record came
 // after the copy, and one node alone had read it. Rows that are left somewhere may be all there is of a log that was
 // built anew beside a node that lost its disk, so there it stays what it is without that node.
@@ -323,8 +372,8 @@ func TestAPeerWithAnotherHistoryComesBeforeTheAnswer(t *testing.T) {
 	}
 	answered := ReanchorGuard{Confirm: ConfirmationOf(in.StreamCreatedAt), Discard: true}
 	_, err := in.permit(answered)
-	if said, _ := Tell(err); !errors.Is(err, ErrReanchorRefused) || !strings.Contains(said, "node-c reached 11") ||
-		!strings.Contains(said, "evict it on a node this log takes an eviction from") {
+	if said, _ := Tell(err); !errors.Is(err, ErrReanchorRefused) || !strings.Contains(said, `"node-c" reached 11`) ||
+		!strings.Contains(said, `evict "node-c" on a node this log takes an eviction from`) || !strings.Contains(said, "or stop it, "+MoveAside) {
 		t.Fatalf("beside a node that serves the log it says %q (%v), want node-c named with both ways", said, err)
 	}
 	answered.Force = true

@@ -204,7 +204,7 @@ func TestRowsPastTheEndAreAskedAboutFirst(t *testing.T) {
 // can take that too, though an older clock had stored it before the record that was given up.
 //
 // Mutations: let a snapshot's word count again; hold the node's own word to what was given up; compare the instants to
-// the nanosecond, which its own database doesn't keep.
+// the nanosecond, which its own database doesn't keep; let one of an earlier log ask, or keep one of a later log from it.
 func TestWhatWasGivenUpAsksNoMore(t *testing.T) {
 	t.Parallel()
 	at := func(created, hour int, gen uint32) coord.StoodIn {
@@ -218,12 +218,19 @@ func TestWhatWasGivenUpAsksNoMore(t *testing.T) {
 		asks bool
 	}{
 		"the record itself": {fine, false}, "one before it": {at(0, 7, 1), false}, "one of an earlier log": {at(-9, 20, 3), false},
-		"one after it": {at(0, 10, 1), true}, "one of a later generation": {at(0, 7, 2), true},
+		"one after it": {at(0, 10, 1), true}, "one of a later generation": {at(0, 7, 2), true}, "one of a later log": {at(5, 2, 1), true},
 	} {
-		for _, by := range []ReadWitness{WitnessSnapshot, WitnessRegister} {
-			said, found := Furthest(atHour(0), own, KnownRead{By: by, Stood: c.word})
-			if !found || (said.By == by) != c.asks {
-				t.Errorf("%s, by the %s: the furthest is %+v (%v), want its word to count: %v", name, by, said, found, c.asks)
+		live := atHour(0)
+		if c.word.StreamCreatedAt.After(live) {
+			live = c.word.StreamCreatedAt
+		}
+		// AN OWN WORD THAT NAMES NO RECORD hides none of these, as one further on does.
+		for _, node := range []KnownRead{own, {By: WitnessNode, GivenUp: own.GivenUp}} {
+			for _, by := range []ReadWitness{WitnessSnapshot, WitnessRegister} {
+				said, found := Furthest(live, node, KnownRead{By: by, Stood: c.word})
+				if counts := found && said.By == by; counts != c.asks || !found && node.Stood.Seq > 0 {
+					t.Errorf("%s, by the %s beside %+v: the furthest is %+v (%v), want its word to count: %v", name, by, node, said, found, c.asks)
+				}
 			}
 		}
 	}

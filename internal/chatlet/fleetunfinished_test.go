@@ -553,10 +553,9 @@ func TestAnAnswerThatStoppedHalfwayIsFinished(t *testing.T) {
 	}
 }
 
-// OTHER ROWS THAN THE RECORD NAMES are still another database's: where an older copy came in between, the way back is told.
-//
-// Mutation: finish an answer over whatever rows there are.
-func TestAnAnswerIsFinishedOnlyOverItsOwnRows(t *testing.T) {
+// OTHER ROWS THAN THE RECORD NAMES are another database's: where an older copy came in between, they go on into the generation
+// the record opened, as those of any replaced database do, and nothing is finished as the answer it was.
+func TestAnOlderCopyGoesOnIntoWhatTheAnswerOpened(t *testing.T) {
 	t.Parallel()
 	w := newFleetWorld(t, "a")
 	a := w.nodes[0]
@@ -574,7 +573,7 @@ func TestAnAnswerIsFinishedOnlyOverItsOwnRows(t *testing.T) {
 		w.fails("a's answer ends in %v, want it stopped after its record", err)
 	}
 	a.replaced(older)
-	if plan, err := a.reanchorsAs(false, false, true); err == nil && plan.Case == statelog.ReanchorLost {
-		w.fails("over older rows a finishes %+v", plan)
+	if plan, err := a.reanchorsAs(false, false, true); err != nil || plan.Case != statelog.ReanchorReplaced || plan.Generation != 1 || plan.Opens {
+		w.fails("over older rows a goes on as %+v (%v), want case %s in generation 1", plan, err, statelog.ReanchorReplaced)
 	}
 }

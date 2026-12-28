@@ -1551,7 +1551,7 @@ func (in ReanchorInputs) surpassed() error {
 func (in ReanchorInputs) beside(nodes []string, ahead []AheadPeer, own string) error {
 	holds := make([]string, 0, len(ahead)+1)
 	for _, peer := range ahead {
-		holds = append(holds, fmt.Sprintf("%s reached %d, holding history the log doesn't", peer.Node, peer.Seq))
+		holds = append(holds, fmt.Sprintf("%q reached %d, holding history the log doesn't", peer.Node, peer.Seq))
 	}
 	if own != "" {
 		holds = append(holds, own)

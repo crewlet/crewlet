@@ -31,7 +31,7 @@ func PeerReadBefore(ctx context.Context, d Domain, spec StreamSpec, db ReadEstat
 	node string, at coord.DomainPosition) (*PeerRead, error) {
 
 	stood, live := at.Stood, in.StreamCreatedAt
-	if !in.ClaimsIdentity || stood.Seq == 0 {
+	if !in.ClaimsIdentity {
 		return nil, nil
 	}
 	// AS THAT PEER JUDGES IT OF ITSELF ([JudgeRead]), by its row: it reads on while it asks, so its rows can stand later.
@@ -53,6 +53,7 @@ func PeerReadBefore(ctx context.Context, d Domain, spec StreamSpec, db ReadEstat
 			return nil, err
 		}
 	}
+	// A ROW THAT SAYS NOTHING of what its node had read, an older build's, counts as held there.
 	held, err := RowsHold(ctx, d, spec, db, GivenUp{Node: node, Generation: stood.Generation, Seq: stood.Seq, StoredAt: stood.StoredAt})
 	if err != nil || held == HeldThere {
 		return nil, err

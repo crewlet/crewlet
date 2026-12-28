@@ -126,9 +126,10 @@ func (in ReanchorInputs) servedBy() []string {
 func (in ReanchorInputs) ends() LogEnds { return LogEnds{First: in.FirstSeq, Last: in.LastSeq} }
 func (in ReanchorInputs) at() Position  { return Position{Generation: in.Generation, Seq: in.Position} }
 
-// goingPast is in as the force flag has it judged. ON A LOG THAT NEVER HELD A RECORD somebody's rows that hold some of it
-// keep whoever read nothing from counting as serving it ([unheld]). The flag gives those up, as the eviction of their nodes
-// does, so what serves it then is asked without them.
+// goingPast is in as the force flag has it judged, without the peers whose rows of generation 0 it gives up, where somebody
+// serves the log once they don't count. IT ASKS NOTHING OF THE LOG ITSELF: only on one that never held a record can that
+// change who serves it, where anybody's rows keep whoever read nothing from counting ([unheld]). Elsewhere each peer counts
+// or doesn't by its own row. The eviction of those nodes has the same answer.
 func (in ReanchorInputs) goingPast() ReanchorInputs {
 	past := in
 	past.Peers = slices.DeleteFunc(slices.Clone(in.Peers), func(p PeerStanding) bool { return p.Seq > 0 && p.Generation == 0 })

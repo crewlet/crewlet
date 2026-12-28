@@ -41,8 +41,9 @@ func TestAPeersLostReadingIsAskedAboutWhereNothingHoldsIt(t *testing.T) {
 		return statelog.ReanchorInputs{Node: "node-a", Stream: spec.Name, ClaimsIdentity: true, StreamCreatedAt: live,
 			KeyedTo: live, FirstSeq: 3, LastSeq: 6, Generation: own + gen, Position: 7}
 	}
-	usage, over := on(0), on(0)
+	usage, over, unplaced := on(0), on(0), on(0)
 	usage.ClaimsIdentity = false
+	unplaced.Generation = 0
 	over.Followed = &statelog.Followed{Generation: own + 1}
 	for name, c := range map[string]struct {
 		in   statelog.ReanchorInputs
@@ -50,11 +51,12 @@ func TestAPeersLostReadingIsAskedAboutWhereNothingHoldsIt(t *testing.T) {
 		asks bool
 	}{
 		"a build that doesn't say":             {on(0), row(at(0, 4, 4), coord.StoodIn{}), false},
+		"such a build, before any reanchor":    {unplaced, row(stood(live, 0, 4, hour(4)), coord.StoodIn{}), false},
 		"its rows hold it":                     {on(0), row(at(0, 12, 12), at(0, 12, 12)), false},
 		"they do, and a barrier past it":       {on(0), row(at(0, 14, 14), at(0, 12, 12)), false},
 		"it reads on, and the log holds it":    {on(0), row(at(0, 4, 4), at(0, 6, 6)), false},
 		"a trim took it":                       {on(0), row(at(0, 1, 1), at(0, 2, 2)), false},
-		"these rows went through it":           {on(0), row(at(0, 1, 1), stood(live, own, 3, probeStoredAt(3))), false},
+		"these rows went through it":           {on(0), row(stood(live, own, 1, probeStoredAt(1)), stood(live, own, 3, probeStoredAt(3))), false},
 		"past the log's end":                   {on(0), row(at(0, 4, 4), at(0, 12, 12)), true},
 		"it read on past that by the log":      {on(0), row(at(0, 6, 6), at(0, 5, 4)), true},
 		"another record is there":              {on(0), row(at(0, 6, 6), at(0, 5, 9)), true},
@@ -64,6 +66,7 @@ func TestAPeersLostReadingIsAskedAboutWhereNothingHoldsIt(t *testing.T) {
 		"the one that these rows go on in did": {over, row(at(0, 4, 4), at(0, 12, 12)), false},
 		"of a log each node keeps for itself":  {usage, row(at(0, 4, 4), at(0, 12, 12)), false},
 		"of a log that a reanchor followed":    {on(1), row(at(0, 4, 4), stood(gone, own, 12, hour(12))), false},
+		"such a one, over rows of the old log": {on(1), row(stood(gone, own, 4, hour(4)), stood(gone, own, 12, hour(12))), false},
 	} {
 		lost, err := statelog.PeerReadBefore(t.Context(), probeDomain{}, spec, h.estate, log, c.in, "node-b", c.at)
 		if err != nil || (lost != nil) != c.asks {
@@ -76,10 +79,8 @@ func TestAPeersLostReadingIsAskedAboutWhereNothingHoldsIt(t *testing.T) {
 	}
 
 	// ONE OF A LOG THAT WAS DELETED, by rows of the one built since that no reanchor placed.
-	fresh := on(0)
-	fresh.Generation = 0
 	peer := row(stood(live, 0, 4, hour(4)), stood(gone, 0, 12, hour(12)))
-	if lost, err := statelog.PeerReadBefore(t.Context(), probeDomain{}, spec, h.estate, log, fresh, "node-b", peer); err != nil || lost == nil {
+	if lost, err := statelog.PeerReadBefore(t.Context(), probeDomain{}, spec, h.estate, log, unplaced, "node-b", peer); err != nil || lost == nil {
 		t.Errorf("of a log that was deleted, before any reanchor: %+v (%v), want a question", lost, err)
 	}
 }

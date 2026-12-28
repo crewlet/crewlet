@@ -40,7 +40,8 @@ func (h Held) Valid() bool { return h == HeldUntold || h == HeldThere || h == He
 // so rows that went through that very record hold none of its generation that is no higher and later, nor one
 // no lower and earlier. The ledger names what wrote rows, [NewestConsumed]'s table what a gate dropped too, and the
 // checkpoint the record they stand at: a read's barrier below that leaves no trace. A peer at 0 of generation 0 has read
-// nothing yet, so there is no record to ask about.
+// nothing yet, and a row that says nothing of what its node had read names that place too ([PeerReadBefore]): THAT COUNTS
+// AS HELD, since there is no record to ask about.
 func RowsHold(ctx context.Context, d Domain, spec StreamSpec, db ReadEstate, at GivenUp) (Held, error) {
 	if at.Generation == 0 && at.Seq == 0 {
 		return HeldThere, nil
