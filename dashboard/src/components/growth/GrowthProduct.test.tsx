@@ -40,7 +40,7 @@ vi.mock("./SpendCaps.tsx", () => ({
 afterEach(cleanup);
 
 const ROW = {
-  key: "admob",
+  key: "google_play",
   configured: true,
   connections: [
     {
@@ -51,14 +51,14 @@ const ROW = {
       roles_held: ["viewer"],
       accounts: [
         {
-          product: "admob",
+          product: "google_play",
           account: "123",
           account_name: "Web",
           currency: "EUR",
           time_zone: "Europe/Berlin",
           state: "serving",
         },
-        { product: "admob", account: "456", account_name: "App", state: "paused" },
+        { product: "google_play", account: "456", account_name: "App", state: "paused" },
         "not an account",
       ],
     },
@@ -70,7 +70,7 @@ const ROW = {
       roles_held: [],
       accounts: [
         {
-          product: "admob",
+          product: "google_play",
           account: "123",
           account_name: "Web again",
           state: "serving",
@@ -117,9 +117,9 @@ test("a spending product's caps are said of it by its name", () => {
 });
 
 test("a measuring product shows its connections and roles, the held one marked, and no caps", () => {
-  render(<GrowthProductSection kind="admob" product="AdMob" row={ROW} />);
+  render(<GrowthProductSection kind="google_play" product="Google Play" row={ROW} />);
   expect(screen.getByRole("region", { name: "Connections" })).toBeTruthy();
-  expect(screen.getByRole("region", { name: "AdMob roles" })).toBeTruthy();
+  expect(screen.getByRole("region", { name: "Google Play roles" })).toBeTruthy();
   expect(screen.getByText("Held")).toBeTruthy();
   expect(screen.queryByText(/^Spending caps/)).toBeNull();
   expect(screen.getByRole("region", { name: "Sole connection" })).toBeTruthy();
@@ -145,12 +145,14 @@ test("a row that names no connection has no Connections section", () => {
 
 test("an administrator reads the product's recent agent changes there; nobody else is shown them", () => {
   viewer.admin = false;
-  const { unmount } = render(<GrowthProductSection kind="admob" product="AdMob" row={ROW} />);
+  const { unmount } = render(
+    <GrowthProductSection kind="google_play" product="Google Play" row={ROW} />,
+  );
   expect(screen.queryByRole("region", { name: "Recent agent changes" })).toBeNull();
   unmount();
   viewer.admin = true;
-  render(<GrowthProductSection kind="admob" product="AdMob" row={ROW} />);
+  render(<GrowthProductSection kind="google_play" product="Google Play" row={ROW} />);
   const changes = screen.getByRole("region", { name: "Recent agent changes" });
   // For this product, with each reported account's currency.
-  expect(changes.textContent).toContain("changes of admob in EUR,");
+  expect(changes.textContent).toContain("changes of google_play in EUR,");
 });

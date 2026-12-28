@@ -47,7 +47,7 @@ import {
   type GoogleForm,
 } from "./address.ts";
 import { EntryMark } from "./EntryMark.tsx";
-import { googlePlace, needsSignIn, type GooglePlace, type GoogleProductRow } from "./google.ts";
+import { googlePlace, type GooglePlace, type GoogleProductRow } from "./google.ts";
 import type { Model } from "./model.ts";
 import { IssueRow, SettingsSummary } from "./parts.tsx";
 import { engineWords, refusalText } from "~/lib/refusal.ts";
@@ -275,10 +275,8 @@ export function GooglePane({ model, onDisconnect }: { model: Model; onDisconnect
                     <ProductRow
                       key={row.kind}
                       row={row}
-                      place={place}
                       model={model}
                       focused={focusedRow?.kind === row.kind}
-                      onClient={() => openForm("client")}
                     />
                   ))}
                 </ul>
@@ -398,16 +396,12 @@ function SharedIssues({
 
 function ProductRow({
   row,
-  place,
   model,
   focused,
-  onClient,
 }: {
   row: GoogleProductRow;
-  place: GooglePlace;
   model: Model;
   focused: boolean;
-  onClient: () => void;
 }) {
   const ref = useRef<HTMLLIElement>(null);
   const [busy, setBusy] = useState(false);
@@ -418,12 +412,7 @@ function ProductRow({
   }, [focused]);
   const words = ROW_WORDS[row.state];
   const name = row.tool.entry.name;
-  // A SIGN-IN PRODUCT HAS NOTHING TO TURN ON without the client it signs in as.
-  const noClient = needsSignIn(row) && !row.enabled && !place.clientSet;
-  const held =
-    model.managed ??
-    row.tool.blocked ??
-    (noClient ? "Add the Google sign-in client first, on the Settings tab." : undefined);
+  const held = model.managed ?? row.tool.blocked;
   const flip = async (next: boolean) => {
     if (!next) {
       setConfirm(true);
@@ -463,7 +452,7 @@ function ProductRow({
               : undefined
           }
         />
-        <NextStep row={row} place={place} onClient={onClient} />
+        <NextStep row={row} />
         {refused && (
           <p className="t-caption" role="alert">
             {refused}
@@ -504,46 +493,12 @@ function ProductRow({
 }
 
 /** What one product needs from a person next, with the control that does it. */
-function NextStep({
-  row,
-  place,
-  onClient,
-}: {
-  row: GoogleProductRow;
-  place: GooglePlace;
-  onClient: () => void;
-}) {
+function NextStep({ row }: { row: GoogleProductRow }) {
   const name = row.tool.entry.name;
   const next = row.next;
   let step: ReactNode = null;
   if (row.state === "needs_you" && next) {
     switch (next.kind) {
-      case "client":
-        step = (
-          <>
-            <p className="t-body">
-              {name} is reached through a Google sign-in, made as your own OAuth client. Add it
-              once; every Google sign-in uses it.
-            </p>
-            <div className="int-google-actions">
-              <Button size="small" variant="secondary" onClick={onClient}>
-                Add the sign-in client
-              </Button>
-            </div>
-          </>
-        );
-        break;
-      case "sign_in":
-        step = (
-          <ConsentSignIn
-            kind={row.kind}
-            label="Sign in with Google"
-            optional={false}
-            signedIn={false}
-            help={next.req.hint ? <VendorWords text={next.req.hint} /> : undefined}
-          />
-        );
-        break;
       case "reader":
         step = next.req.identity && (
           <AddIdentity
@@ -574,16 +529,6 @@ function NextStep({
         );
         break;
     }
-  } else if (row.state === "off" && needsSignIn(row) && !place.clientSet) {
-    step = (
-      <p className="t-caption">
-        Reached through a Google sign-in:{" "}
-        <button type="button" className="t-link int-google-inline" onClick={onClient}>
-          add the sign-in client
-        </button>{" "}
-        first.
-      </p>
-    );
   }
   return step && <div className="int-google-next">{step}</div>;
 }
@@ -736,9 +681,7 @@ function SignInSection({
         )
       }
     >
-      <p className="t-caption int-google-lead">
-        AdMob and AdSense are reached through a sign-in. Google Play uses one to add agents for you.
-      </p>
+      <p className="t-caption int-google-lead">Google Play uses one to add agents for you.</p>
       {editing && section ? (
         <SetupForm
           sections={[{ name: "Google sign-in", tool: section }]}
@@ -778,19 +721,15 @@ function SignInSection({
   );
 }
 
-/** One product's sign-in: whether it is needed, and the control that makes it. */
+/** One product's sign-in, which it does without: the control that makes it. */
 function SignInState({ row, clientSet }: { row: GoogleProductRow; clientSet: boolean }) {
-  const needed = needsSignIn(row);
-  if (!row.enabled)
-    return <StatusLine label="Off" notes={[needed ? "needed to reach it" : "optional"]} />;
+  if (!row.enabled) return <StatusLine label="Off" notes={["optional"]} />;
   if (!clientSet) return <StatusLine label="Waits for the sign-in client" tone="neutral" />;
-  // SIGNED IN is said only where the product's own pass reads clean through it.
-  if (needed && row.state === "on") return <StatusLine label="Signed in" tone="success" />;
   return (
     <ConsentSignIn
       kind={row.kind}
-      label={needed ? "Sign in with Google" : "Admin sign-in"}
-      optional={!needed}
+      label="Admin sign-in"
+      optional
       signedIn={false}
       help={row.signIn?.hint ? <VendorWords text={row.signIn.hint} /> : undefined}
     />

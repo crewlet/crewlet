@@ -82,14 +82,6 @@ export const DIRECTORY: Group[] = [
     label: "Advertising",
     lines: [{ kind: "app", key: "meta_ads" }],
   },
-  {
-    key: "ad_revenue",
-    label: "Ad revenue",
-    lines: [
-      { kind: "app", key: "adsense" },
-      { kind: "app", key: "admob" },
-    ],
-  },
 ];
 
 /** The lines of the entries that are connections to installed modules, which no table here names. */

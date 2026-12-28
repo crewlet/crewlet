@@ -8,8 +8,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/admob"
-	"github.com/crewlet/crewlet/internal/adsense"
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/config"
@@ -53,11 +51,7 @@ const (
 	growthActWait = 30 * time.Second
 )
 
-var (
-	_ builtin.GrowthProduct = (*admob.Product)(nil)
-	_ builtin.GrowthProduct = (*adsense.Product)(nil)
-	_ builtin.GrowthProduct = (*googleplay.Product)(nil)
-)
+var _ builtin.GrowthProduct = (*googleplay.Product)(nil)
 
 // GrowthToolDeps are the growth tools' dependencies on this node, or the zero
 // value (which registers none) without an engine.
@@ -76,8 +70,6 @@ func (e *Engine) growthProducts() []builtin.GrowthProduct {
 			metaads.New(metaads.Deps{Company: e.runningConfig, Resolve: e.Resolve, Audit: e.GrowthAudit(),
 				Leases: growthLeases{engine: e}, Renewals: metaAdsRenewals{engine: e}, Signals: e.GrowthSignals(),
 				Identity: e.seatIdentity(seataccess.LaneMetaAds)}),
-			e.adMob(),
-			e.adSense(),
 			googleplay.New(googleplay.Deps{Company: e.runningConfig, Env: e.resolver, Tokens: e, Audit: e.GrowthAudit(),
 				Leases: growthLeases{engine: e}, Reader: e, Media: growthMedia{engine: e}}),
 		}

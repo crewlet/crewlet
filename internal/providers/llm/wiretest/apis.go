@@ -233,6 +233,7 @@ func readMessages(body []byte) (Request, error) {
 			Type    string `json:"type"`
 			Text    string `json:"text"`
 			Content words  `json:"content"`
+			IsError bool   `json:"is_error"`
 		}
 		if err := json.Unmarshal(m.Content, &blocks); err != nil {
 			return Request{}, err
@@ -240,6 +241,9 @@ func readMessages(body []byte) (Request, error) {
 		for _, b := range blocks {
 			if b.Type == "tool_result" {
 				req.say("tool", string(b.Content))
+				if b.IsError {
+					req.Failed++
+				}
 				continue
 			}
 			req.say(m.Role, b.Text)

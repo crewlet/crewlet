@@ -131,8 +131,8 @@ type Config struct {
 	// Workflows is the entry's `workflows`: its executor runs may start the
 	// harness's own multi-agent workflows ([Provider.Workflows]).
 	Workflows bool
-	// AutoMode is the entry's `auto_mode`: its executor runs work in the harness's
-	// own auto mode ([Provider.AutoMode]).
+	// AutoMode is whether the entry has auto mode on (config.LLMProvider.AutoModeOn): its
+	// executor runs work in the harness's own ([Provider.AutoMode]).
 	AutoMode bool
 	// Harness names the built-in profile.
 	Harness string

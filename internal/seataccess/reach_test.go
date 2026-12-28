@@ -38,8 +38,6 @@ func listingCompany() *config.Company {
 				Provisioning: &config.SSHProvisioning{CertificateAuthority: "${SSH_CA}"}},
 			GoogleCloud: &config.GoogleCloud{Enabled: true, Provisioning: &config.GoogleCloudProvisioning{IdentityProject: "acme-identity"}},
 			MetaAds:     &config.MetaAds{Enabled: true, AdAccounts: []string{"act_1234"}},
-			AdSense:     &config.AdSense{Enabled: true, Accounts: []string{"pub-1234567890123456"}},
-			AdMob:       &config.AdMob{Enabled: true, Accounts: []string{"pub-6543210987654321"}},
 			GooglePlay:  &config.GooglePlay{Enabled: true, Apps: []string{"com.example.app"}},
 		},
 		Roles: []config.Role{{Name: "SRE", Handle: "sre", Project: "ENG", Space: "OPS"}},
@@ -51,7 +49,7 @@ func listingCompany() *config.Company {
 func openCompany() *config.Company {
 	c := listingCompany()
 	i := &c.Integrations
-	i.MetaAds.AdAccounts, i.AdSense.Accounts, i.AdMob.Accounts, i.GooglePlay.Apps = nil, nil, nil, nil
+	i.MetaAds.AdAccounts, i.GooglePlay.Apps = nil, nil
 	c.Roles = []config.Role{{Name: "SRE", Handle: "sre"}}
 	return c
 }

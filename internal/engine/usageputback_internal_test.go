@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"testing"
 	"time"
@@ -70,7 +69,6 @@ func TestTheDaysOneNodeStillHeldOutliveItsAdoption(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			was := estateInstance(t, a)
 			stop(a, back)
 			stands := stoppedCheckpoint(t, &d.a, streamNamed(t, usageName)).Seq
 
@@ -100,10 +98,7 @@ func TestTheDaysOneNodeStillHeldOutliveItsAdoption(t *testing.T) {
 			}
 			stop(b, back)
 
-			a, back = bootNodeWith(t, &d.a, d.cfg, offered)
-			if estateInstance(t, a) == was {
-				t.Fatal("the premise: node A kept its own rows")
-			}
+			a, back = adoptsAtBoot(t, &d.a, d.cfg, offered)
 			waitUntil(t, 60*time.Second, "node A to put the days back", func() bool {
 				if p := a.core.Load().log.usagePublisher.Load(); p != nil {
 					p.Nudge()
@@ -199,11 +194,10 @@ func TestAPeersDaysOutliveTheAdoptionAnotherLogAskedFor(t *testing.T) {
 	for i := range lost {
 		putDay(t, b, fmt.Sprintf("only-%d", i), turnsOfTail)
 	}
-	was := estateInstance(t, b)
 	stop(b, back)
 
 	a, back := bootNode(t, &d.a, d.cfg)
-	reanchored := reanchorWhatItIsAheadOn(t, a)
+	reanchorWhatItIsAheadOn(t, a)
 	a.core.Load().log.publishPositions(t.Context())
 	if n := held(a); n != 0 {
 		t.Fatalf("the premise: node A holds %d of the days", n)
@@ -211,10 +205,7 @@ func TestAPeersDaysOutliveTheAdoptionAnotherLogAskedFor(t *testing.T) {
 	offered := snapshotOf(t, a, d.a.Node.ID)
 	stop(a, back)
 
-	b, back = bootNodeWith(t, &d.b, d.cfg, offered)
-	if estateInstance(t, b) == was {
-		t.Fatalf("the premise: node B kept its own rows, with node A re-anchored on %v", reanchored)
-	}
+	b, back = adoptsAtBoot(t, &d.b, d.cfg, offered)
 	waitUntil(t, 60*time.Second, "node B to put the days back", func() bool {
 		if p := b.core.Load().log.usagePublisher.Load(); p != nil {
 			p.Nudge()
@@ -233,16 +224,4 @@ func TestAPeersDaysOutliveTheAdoptionAnotherLogAskedFor(t *testing.T) {
 	if n := held(a); n != lost {
 		t.Errorf("node A holds %d of the %d days", n, lost)
 	}
-}
-
-// estateInstance names the copy of the replicated rows e holds.
-func estateInstance(t *testing.T, e *Engine) string {
-	t.Helper()
-	var name string
-	if err := e.backends.Store.Replicated().Read(t.Context(), func(tx *sql.Tx) error {
-		return tx.QueryRowContext(t.Context(), `SELECT instance FROM statelog_estate WHERE id = 1`).Scan(&name)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	return name
 }

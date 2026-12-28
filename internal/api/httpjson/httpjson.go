@@ -1343,6 +1343,13 @@ const (
 	// installed: its registry has none or didn't answer, or the package is no
 	// module this engine reads. The detail says which. 422.
 	CodeModuleUnusable Code = "module_unusable"
+	// CodeKnowledgeClosed is a page for a knowledge base that takes none from a folder: there
+	// is none, it is Doclet, or its connection isn't finished. The detail says which. 409.
+	CodeKnowledgeClosed Code = "knowledge_closed"
+	// CodeKnowledgeFailed is a step of an import that the app of the knowledge base, or its
+	// module, did not do. The detail has its words. 502, and 409 where the page itself stands
+	// in the way.
+	CodeKnowledgeFailed Code = "knowledge_failed"
 	// CodeNoHostLogin is a host login check of a model that signs in with no
 	// harness login. 422.
 	CodeNoHostLogin Code = "no_host_login"
@@ -1989,6 +1996,8 @@ var codes = map[Code]string{
 	CodeNoDeviceSignIn:          "This model can't sign in with a device code.",
 	CodeDeviceSignInUnavailable: "The harness didn't print a sign-in code in time. Try again.",
 	CodeModuleUnusable:          "This module can't be installed. The detail says why.",
+	CodeKnowledgeClosed:         "Nothing can be published to this company's knowledge base. The detail says why.",
+	CodeKnowledgeFailed:         "The company's knowledge base didn't do this. The detail says why.",
 	CodeNoHostLogin:             "This model signs in without a harness login, so there is none to check.",
 	CodeUnknownProvider:         "The model catalogue lists no provider by that name.",
 }

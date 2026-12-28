@@ -53,7 +53,7 @@ const STEP: SetupRequirement = {
   redirect: { url: URI, key: "api.public.external_url" },
 };
 
-/** The engine's redirect notice, naming AdSense's and AdMob's shared client. */
+/** The engine's redirect notice, naming Google Play's client. */
 const MOVED = {
   notices: [
     {
@@ -66,10 +66,7 @@ const MOVED = {
             vendor: "google",
             id: "123456789012-abcdefghij.apps.googleusercontent.com",
             label: "123456789012-abcdefgh…",
-            uses: [
-              { name: "adsense", title: "AdSense" },
-              { name: "admob", title: "AdMob" },
-            ],
+            uses: [{ name: "google_play", title: "Google Play" }],
             redirect: BEFORE,
             at: "2026-01-01T09:00:00Z",
           },
@@ -104,7 +101,7 @@ function mount(integration: string, notices: unknown = MOVED, viewer: unknown = 
 }
 
 test("a product whose client last signed in elsewhere says so under the address", async () => {
-  mount("admob");
+  mount("google_play");
   await afterMicrotasks();
   expect(screen.getByRole("button", { name: "Copy Authorized redirect URI" })).toBeTruthy();
   expect(screen.getByText("Redirect URI out of date")).toBeTruthy();
@@ -115,11 +112,11 @@ test("a product whose client last signed in elsewhere says so under the address"
 });
 
 test("a product whose client lists the address now, or a reader not told notices, reads none", async () => {
-  mount("google_play");
+  mount("google_cloud");
   await afterMicrotasks();
   expect(screen.queryByText("Redirect URI out of date")).toBeNull();
   cleanup();
-  mount("admob", MOVED, { ...ADMIN, grants: ["worklet"] });
+  mount("google_play", MOVED, { ...ADMIN, grants: ["worklet"] });
   await afterMicrotasks();
   expect(screen.queryByText("Redirect URI out of date")).toBeNull();
 });

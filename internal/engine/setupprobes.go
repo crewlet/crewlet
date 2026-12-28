@@ -1,8 +1,6 @@
 package engine
 
 import (
-	"github.com/crewlet/crewlet/internal/admob"
-	"github.com/crewlet/crewlet/internal/adsense"
 	"github.com/crewlet/crewlet/internal/atlassian"
 	"github.com/crewlet/crewlet/internal/confluence"
 	"github.com/crewlet/crewlet/internal/googlecloud"
@@ -34,8 +32,6 @@ func SetupProbes() map[integration.Kind]setup.Probe {
 		integration.KindJira:        jira.Probe(nil),
 		integration.KindSlack:       slack.Probe(nil),
 		integration.KindSSH:         sshint.Probe(nil),
-		integration.KindAdMob:       admob.Probe(nil),
-		integration.KindAdSense:     adsense.Probe(nil),
 	}
 }
 

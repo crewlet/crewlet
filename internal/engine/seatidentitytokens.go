@@ -73,7 +73,7 @@ func (t seatTokens) AdminToken(ctx context.Context, kind integration.Kind) (stri
 	if _, ok := googleauth.ConsentOf(kind); !ok {
 		return "", fmt.Errorf("engine: %s takes no admin sign-in: %w", kind, seataccess.ErrNotIssued)
 	}
-	token, err := consentGrant{engine: t.engine, kind: kind}.Token(ctx)
+	token, err := t.engine.integrationToken(ctx, kind)
 	if errors.Is(err, ErrIntegrationSignInNeeded) {
 		return "", fmt.Errorf("%w: %w", seataccess.ErrNotIssued, err)
 	}

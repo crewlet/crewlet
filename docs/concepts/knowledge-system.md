@@ -336,7 +336,7 @@ Shared knowledge **is** the backend; there is no separate engine-managed store t
 | Writer | Read by | Reach |
 |---|---|---|
 | Humans + agents via the backend's MCP tools (`confluence_create_page` / `confluence_update_page` / `confluence_add_comment`) | `knowledge.Searcher` (live query) | Whoever the page's backend permissions allow |
-| `crewlet confluence import` ([below](#publishing-knowledge-docs)) | `knowledge.Searcher` (live query) | Same |
+| `crewlet knowledge import` ([below](#publishing-knowledge-docs)) | `knowledge.Searcher` (live query) | Same |
 
 **The company's chat is not in this corpus, by design.** Chat has its own index and tool (`search_messages`); a knowledge query never reaches it. A work item's comment thread is not indexed either: a thread is a conversation *about* something, and one busy conversation would outrank every page written on purpose for any word said in passing. See [Chatlet § Search](chatlet.md#search) and [ADR-0071](../../adr/0071-chat-is-a-keyword-corpus-and-takes-no-vectors.md).
 
@@ -346,34 +346,35 @@ Static org configuration (mission, vision, policies, role profile, team roster, 
 
 ## Publishing knowledge docs
 
-Most shared knowledge is authored directly: a seat calls `write_page` (Doclet) or the vendor's MCP tools (Confluence). For docs kept in **version control** (onboarding pages, runbooks, playbooks) there are two paths, one per backend.
+Most shared knowledge is authored directly: a seat calls `write_page` (Doclet) or the vendor's MCP tools (Confluence). For docs kept in **version control** (onboarding pages, runbooks, playbooks) there are two paths: your own assistant on Doclet, and a command for every other app.
 
 ### On Doclet: your own assistant
 
-There is no import CLI. Point any MCP client
+The import command is for every other app. Point any MCP client
 at [`/operator/mcp`](../reference/api-endpoints.md#operatormcp--your-own-assistant)
 with your API token and tell it what to publish:
 
 > Publish everything under `examples/nimbus-docs/` — one container per
 > directory, the page title from each file's first `# H1`.
 
-It calls `write_page` per file, and each page names its author as every write through that surface does, with the credential beside it: the seat you hold (every person holds one) through a token you minted for yourself (`crewlet iam token -login`), or the deployment token's own login (`token:<id>`) through a Tier A token bound to no seat. It handles what a flag-driven CLI handles badly: the parent chain, a title that already exists (`save_page` with the version it read), and a file that turns out to be a [tool skill](tool-skills.md) rather than prose.
+It calls `write_page` per file, and each page names its author as every write through that surface does, with the credential beside it: the seat you hold (every person holds one) through a token you minted for yourself (`crewlet iam token -login`), or the deployment token's own login (`token:<id>`) through a Tier A token bound to no seat. It sees to the parent chain, a title that already exists (`save_page` with the version it read), and a file that turns out to be a [tool skill](tool-skills.md) rather than prose.
 
 The [reserved containers](#who-may-write-where) are **not** refused to it, unlike a seat: publishing the tool skills and the company's root pages on purpose is what a person does there. The root takes the token's ordinary `doclet`; the tool skills take **`admin`**, because each is injected into every seat's turn. It is also how [tool skills](tool-skills.md) are seeded on Doclet: a file with a `trigger:` in its frontmatter belongs in the skills container, where it is injected into a phase as an instruction, and every other file belongs anywhere else. Which containers those are is read from the running company at each write, so a revision that moves `knowledge.skills_container` or `knowledge.root_space` moves the rule with no restart.
-### On Confluence: the import CLI
+
+### In Confluence or a module's app: the import command
 
 ```
-crewlet confluence import <company.yaml> <directory>
+crewlet knowledge import <folder>
 ```
 
-The first argument is the **Tier B company YAML** (the importer reads credentials from its `integrations.confluence` block); the second is the directory to publish, walked recursively, dot-directories skipped. Each `.md` file is routed by frontmatter: a `trigger:` makes it a [Tool Skill](tool-skills.md) (published to the Tool Skills container); **every other file is a knowledge doc.**
+A running node publishes each `.md` file under the folder with the company's own account: one whose head has a `trigger:` as a [tool skill](tool-skills.md) into the skills container, **every other file as a knowledge doc.** What the command refuses, reports and deletes is in the [CLI reference](../reference/cli.md#crewlet-knowledge-import).
 
 Knowledge docs follow a **directory-based convention**; files are pure prose, no frontmatter required:
 
-- **Container = the file's immediate parent directory name.** `<root>/ENG/onboarding.md` publishes to container `ENG`: a Doclet container, or a Confluence space of that key.
+- **Container = the file's immediate parent directory name.** `<root>/ENG/onboarding.md` publishes to the space `ENG`.
 - **Title = the file's first `# H1` heading.** That line is stripped from the body, since the backend shows the title separately.
 
-`examples/nimbus-docs/` holds the Nimbus company's pages. The bundled example runs **Doclet**, so it is no argument to this CLI; its pages publish through the assistant path above. A company moving to Confluence adds the `confluence:` block per [Confluence](../integrations/confluence.md); its company YAML is then the argument.
+`examples/nimbus-docs/` holds the Nimbus company's pages. The bundled example runs **Doclet**, so its pages are published through the assistant path above; at a company in Confluence the same folder is the command's argument.
 
 ```
 examples/nimbus-docs/
@@ -405,16 +406,12 @@ Optional frontmatter is for **overrides only**:
 |---|---|---|
 | `title` | no | Overrides the H1 as page title. |
 | `space` | no | Overrides the container for a doc the tree cannot place. |
-| `parent` | no | Title of a page in the same space to nest under. Parents publish first, so one published by the **same run** resolves; a `parent:` cycle stops the walk naming the files. A parent nobody publishes is a note and a page at the space root. An *existing* page is **never re-parented**: people move pages deliberately. |
-| `labels` | no | The author's page labels, lower-cased and de-duplicated (as Confluence stores them). Attached on every run, not only create; a label that will not attach is a note, not a page failure. |
+| `parent` | no | Title of a page in the same space to nest under. Parents publish first, so one published by the **same run** resolves; a `parent:` cycle stops the walk naming the files. Where no page of the space has the title, that is a note and the page stands at the space's top. An *existing* page is **never moved**: people move pages deliberately. |
+| `labels` | no | The author's page labels, at most 20, lower-cased and de-duplicated. Added on every run, not only to a new page; one that the app does not take is a note. |
 
 A doc with neither a frontmatter `title:` nor an `# H1` **stops the walk** naming the fix; so do two files that would publish as the same page. Skipping them would report success with a doc unpublished.
 
-Key properties:
-
-- **Clean prose.** The markdown body renders straight to the backend's page format (Confluence storage XHTML), with no YAML metadata box (skill pages carry a binding-metadata code block the engine parses back).
-- **Idempotent, and always a write.** An existing page is updated in place, so an edited file always reaches the backend. `-dry-run` previews without page writes. The match key is `(space, title)`. The importer never creates its container: a missing space fails before any page is written, naming the space to create.
-- **Searched live, not registered.** Docs are read on demand through the query-time search (`search_knowledge`), not loaded into an in-memory registry, so nothing needs resyncing (`crewlet confluence resync` is skills-only).
+Docs are **searched live, not registered**: they are read through the query-time search (`search_knowledge`) and never loaded into a registry, so `crewlet knowledge resync` is about tool skills alone.
 
 ---
 

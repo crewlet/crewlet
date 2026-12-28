@@ -64,14 +64,14 @@ func TestAClientIsShortenedToItsProjectAndItsFirstCharacters(t *testing.T) {
 // missing one, or read silence as granted, and a case goes red.
 func TestAGrantIsKeptOnlyAsExactlyTheScopesAsked(t *testing.T) {
 	t.Parallel()
-	const read, write = "https://www.googleapis.com/auth/admob.readonly",
-		"https://www.googleapis.com/auth/admob.monetization"
+	const read, write = "https://www.googleapis.com/auth/x.readonly",
+		"https://www.googleapis.com/auth/x.manage"
 	asked := []string{read, write}
 	if err := googleauth.CheckConsentScope(asked, []string{write, read}); err != nil {
 		t.Fatalf("the scopes asked, in another order, were refused: %v", err)
 	}
 	for _, granted := range [][]string{nil, {}, {read}, {write}, {read, write, "openid"},
-		{"admob.readonly", "admob.monetization"}} {
+		{"x.readonly", "x.manage"}} {
 		if err := googleauth.CheckConsentScope(asked, granted); !errors.Is(err, googleauth.ErrScopeNotGranted) {
 			t.Errorf("granted %q was kept (%v)", granted, err)
 		}
