@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"sync"
@@ -99,7 +100,7 @@ func (e *Engine) emailTestDue(t emailTest) bool {
 // askEmailTest asks t and has the door follow its answer.
 func (e *Engine) askEmailTest(ctx context.Context, t emailTest) {
 	c, now := e.Company(), time.Now()
-	asking, done := context.WithTimeout(ctx, emailTestTime)
+	asking, done := context.WithTimeout(ctx, cmp.Or(t.within, emailTestTime))
 	defer done()
 	got := coord.MailTest{Said: "The test itself broke off; the server's log says where."}
 	_ = e.emailStep(asking, "test "+t.name, func(ctx context.Context) error { got = t.run(ctx); return nil })

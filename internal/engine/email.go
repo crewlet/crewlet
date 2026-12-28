@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
@@ -91,6 +92,8 @@ type emailTest struct {
 	// shut. A server whose address outwards has changed goes on taking email, and sends again once
 	// the entries fit.
 	sends, out bool
+	// within ends one that hangs, [emailTestTime] where zero.
+	within time.Duration
 	// run asks. It answers no only where it knows, heeds ctx, and leaves the name out.
 	run func(ctx context.Context) coord.MailTest
 }
@@ -144,7 +147,7 @@ func (e *Engine) emailTests() []emailTest {
 		// ASKED EVERY MINUTE, and each keeps what it found for an hour by itself: so it is renewed
 		// in time, and whoever changes the containers hears of it at once.
 		{name: emailOutTest, always: true, sends: true, out: true, run: e.testEmailOut},
-		{name: emailBoxesTest, where: emailWhereNode, always: true, shuts: true, run: e.testEmailBoxes},
+		{name: emailBoxesTest, where: emailWhereNode, always: true, shuts: true, within: podsTestTime, run: e.testEmailBoxes},
 		{name: emailOthersTest, always: true, shuts: true, run: e.testEmailOthers},
 		{name: emailPortTest, always: true, shuts: true, run: e.testEmailPort},
 		{name: emailLockTest, shuts: true, run: e.testEmailLock},

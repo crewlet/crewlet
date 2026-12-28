@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -35,16 +36,19 @@ const (
 	failureSandboxSettings failureKind = "sandbox_configuration"
 	failureSignInAddress   failureKind = "sign_in_address"
 	failureModelsRefused   failureKind = "models_refused"
+	failurePodGetsOut      failureKind = "pod_reaches_port_25"
 )
 
 // failureRules is the closed table of failures that pause their seat, each with
-// what the pause says.
+// what the pause says; a pod's says it of the machine it was on.
 var failureRules = map[failureKind]string{
 	failureSandboxSettings: "its sandbox could not start as configured, twice in a row",
 	failureSignInAddress: "a settings file in its sandbox may name another address for its model's sign-in, " +
 		"twice in a row",
 	failureModelsRefused: "every model it can use refused its credential, twice in a row; " +
 		"resume it once the credential is fixed",
+	failurePodGetsOut: "its pod on %q reaches other mail servers at port 25, twice in a row; " +
+		"it resumes by itself once your cluster keeps pods from that port",
 }
 
 // whyFailures classifies every [sandbox.Why]: an empty kind is a failure that
@@ -58,6 +62,9 @@ var whyFailures = map[sandbox.Why]failureKind{
 
 // repeatingFailure is the failure err is when a retry cannot cure it.
 func repeatingFailure(err error) (failureKind, bool) {
+	if _, out := errors.AsType[*podGetsOut](err); out {
+		return failurePodGetsOut, true
+	}
 	if why, ok := sandbox.WhyOf(err); ok {
 		kind := whyFailures[why]
 		return kind, kind != ""
@@ -109,6 +116,10 @@ func failureBasis(c *Company, handle string, kind failureKind) (string, bool) {
 			// WHAT A REQUEST IS BUILT FROM: the models it is sent to and the
 			// tool servers whose definitions it carries.
 			settings = []any{role.LLM, c.Config.Providers.LLM, c.Config.MCPServers}
+		case failurePodGetsOut:
+			// WHAT MENDS IT IS IN NO SETTINGS ([Engine.liftPodPauses]), but without email, or
+			// with boxes elsewhere, no pod is asked.
+			settings = []any{role.Sandbox, c.Config.Providers.Sandbox, c.Config.EmailOn()}
 		default:
 			return "", false
 		}
@@ -181,13 +192,17 @@ func (e *Engine) failureHold(ctx context.Context, handle string, failed error) (
 	if !e.failures.repeat(seat, failure) {
 		return "", false, nil
 	}
-	return e.pauseForFailure(ctx, seat, handle, failure)
+	says := failureRules[kind]
+	if pod, out := errors.AsType[*podGetsOut](failed); out {
+		says = fmt.Sprintf(says, pod.on)
+	}
+	return e.pauseForFailure(ctx, seat, handle, failure, says)
 }
 
-// pauseForFailure pauses seat for failure, as a person's pause holds it: the
-// record is the fleet's, so a restart or another node holding the seat keeps it.
+// pauseForFailure pauses seat for failure, which says is, as a person's pause holds
+// it: the record is the fleet's, so a restart or another node holding the seat keeps it.
 func (e *Engine) pauseForFailure(ctx context.Context, seat uuid.UUID, handle string,
-	failure coord.SeatFailure) (string, bool, error) {
+	failure coord.SeatFailure, says string) (string, bool, error) {
 
 	if e.backends == nil || e.backends.Fleet == nil {
 		return "", false, nil
@@ -195,7 +210,6 @@ func (e *Engine) pauseForFailure(ctx context.Context, seat uuid.UUID, handle str
 	// THE CAUSE ALONE, as a sentence: who paused the seat is the record's own
 	// `by` and `by_kind`, which every screen names beside the reason ("Paused
 	// by the engine"), so the reason must not say it again.
-	says := failureRules[failureKind(failure.Kind)]
 	reason := strings.ToUpper(says[:1]) + says[1:] + "."
 	answers := e.pauseAnswers()
 	p, created, err := e.backends.Fleet.CreateSeatPause(ctx, coord.SeatPause{
@@ -247,19 +261,39 @@ func (e *Engine) liftChangedFailurePauses(ctx context.Context, next *Company) {
 		}
 	}
 	e.pauses.mu.Unlock()
-	for _, p := range changed {
+	e.liftFailurePauses(ctx, next, changed, "the settings the failure depended on changed")
+}
+
+// liftPodPauses lifts the pause of every seat whose pod reached port 25, now that this
+// node has seen one kept in ([Engine.testEmailPods]). ONLY OF THE SEATS IT HOLDS, since it
+// makes their pods: nodes in two clusters would lift and pause one in turn.
+func (e *Engine) liftPodPauses(ctx context.Context) {
+	var over []coord.SeatPause
+	e.pauses.mu.Lock()
+	for _, p := range e.pauses.pauses {
+		if p.Failure != nil && failureKind(p.Failure.Kind) == failurePodGetsOut {
+			over = append(over, p)
+		}
+	}
+	e.pauses.mu.Unlock()
+	over = slices.DeleteFunc(over, func(p coord.SeatPause) bool { return !e.holdsSeat(p.Seat) })
+	e.liftFailurePauses(ctx, e.Company(), over, "the cluster keeps pods from port 25 again")
+}
+
+// liftFailurePauses lifts pauses of seats that c has, since detail.
+func (e *Engine) liftFailurePauses(ctx context.Context, c *Company, pauses []coord.SeatPause, detail string) {
+	for _, p := range pauses {
 		lifted, err := e.backends.Fleet.DeleteSeatPause(ctx, p.Seat, p.Version)
 		if err != nil {
 			log.WarnContext(ctx, "seat_failure_pause_not_lifted", "agent_id", p.Seat.String(),
-				"error", err.Error(), "detail", "the seat stays paused until the next apply or a person resumes it")
+				"error", err.Error(), "detail", "the seat stays paused until this works another time, or a person resumes it")
 			continue
 		}
 		if !lifted {
 			continue
 		}
-		handle := next.Org.AgentSeatByID(p.Seat).Handle()
-		log.InfoContext(ctx, "seat_failure_pause_lifted", "seat", handle, "failure", p.Failure.Kind,
-			"detail", "the settings the failure depended on changed")
+		handle := c.Org.AgentSeatByID(p.Seat).Handle()
+		log.InfoContext(ctx, "seat_failure_pause_lifted", "seat", handle, "failure", p.Failure.Kind, "detail", detail)
 		e.announceSeatPause(ctx, events.New(types.SeatResumed{Agent: p.Seat.String(), AgentHandle: handle,
 			RoleName: e.roleName(p.Seat, handle), ResumedBy: engineActor,
 			ResumedByKind: string(iam.ActorSystem), PausedBy: p.By, PausedByKind: string(p.ByKind),

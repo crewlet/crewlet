@@ -62,10 +62,11 @@ type emailWorld struct {
 	// box is how far a container comes with an address that is made as one of c's agents has it.
 	box func(ctx context.Context, c *Company, to netip.AddrPort) (sandbox.Reach, error)
 	// pod has look see how far a pod comes that is made as one of c's agents has it, on the machine of
-	// the cluster called on, or on any where that is "" ([sandbox.KubeBoxes.TryFromPod]). web is whether this
-	// server itself gets a connection there.
-	pod func(ctx context.Context, c *Company, on string, look sandbox.Admit) error
-	web func(ctx context.Context, to netip.AddrPort) bool
+	// the cluster called on, or on any where that is "" ([sandbox.KubeBoxes.TryFromPod]). pods are those of
+	// this node that agents are in, and connects whether this server itself gets a connection there.
+	pod      func(ctx context.Context, c *Company, on string, look sandbox.Admit) error
+	pods     func(ctx context.Context, c *Company) ([]sandbox.Inside, error)
+	connects func(ctx context.Context, to netip.AddrPort) bool
 	// listen opens this server's own port for email, and client is who has connected to it.
 	listen func(ctx context.Context, address string) (*net.TCPListener, error)
 	client func(conn *net.TCPConn) netip.Addr
@@ -90,7 +91,7 @@ func (e *Engine) emailOutside() emailWorld {
 			listen: noPort, client: clientOf, locks: canLock}
 	}
 	return emailWorld{names: mailserver.Names(), cards: publicCards, greet: e.greetAt, box: tryFromBox, pod: tryFromPod,
-		web: reachesWeb, listen: listenAt, client: clientOf, locks: walled.CanLock, machine: os.Getenv(kubernetesNodeVar)}
+		pods: openPods, connects: connectsTo, listen: listenAt, client: clientOf, locks: walled.CanLock, machine: os.Getenv(kubernetesNodeVar)}
 }
 
 // noPort is [emailWorld.listen] in a test binary, which opens no port for email but one that a case

@@ -485,8 +485,6 @@ Mail servers hand each other email at port 25. Your firewall has to let others i
 | Azure | shut, [but for an enterprise agreement](https://learn.microsoft.com/en-us/troubleshoot/azure/virtual-network/troubleshoot-outbound-smtp-connectivity) |
 | DigitalOcean | [shut](https://docs.digitalocean.com/support/why-is-smtp-blocked/), as are 465 and 587 |
 
-**Nothing in front of it may hide who connects**, such as a load balancer with an address of its own. SPF, the limits of a network and who goes first at the checks all go by that address. Whoever comes with one from inside a network is told to try again later, since nobody can tell who that is.
-
 Where it stays shut outwards, your agents' email leaves through a relay.
 
 **Whatever stands in front of it has to say who connects.** SPF, the limits of a network and who goes first at the checks all go by that address. A router or a load balancer that passes connections on with it needs nothing. One that connects under an address of its own has to put a PROXY line in front of each connection, [and you name it](../guides/deployment.md#a-load-balancer-in-front-of-it). Whoever comes with an address from inside a network is told to try again later, since nobody can tell who that is, and the alarm `email_not_taken` says so once that goes on. A load balancer that only looks whether the port is open says nothing, and counts for nothing.
@@ -570,7 +568,7 @@ WantedBy=multi-user.target
 [crewlet-operator](https://github.com/crewlet/crewlet-operator) sets a cluster up for email, and says [what your cloud needs](https://github.com/crewlet/crewlet-operator/blob/main/docs/guides/offering-email.md). Whoever does it by hand needs the same:
 
 - **A load balancer for each company**, a `Service` of type `LoadBalancer` that leads port 25 to `mail.port: 2525` of the engine's pod. With `externalTrafficPolicy: Local` the writer's address comes along, unless the load balancer is a proxy: then it has to [send its PROXY line](../guides/deployment.md#a-load-balancer-in-front-of-it). It costs money with email off too: `server_name` leads to its address, so it stays.
-- **A name for the way out.** A pod's connections leave from the address of its node or of a gateway, which isn't the load balancer's. Give that address a name of its own, an `A` entry that leads to it and that reverse name, and write the name as `email.outgoing_name`. Best is an address that stays: once it changes, your agents still get email, and theirs waits until the entries fit again.
+- **A name for the way out.** A pod's connections leave from the address of its node or of a gateway, which isn't the load balancer's. Give that address a name of its own, an `A` entry that leads to it and that reverse name, and write the name as `email.outgoing_name`. With a relay write it too, though it needs no entry then: it tells Crewlet that `server_name` leads to the load balancer and not to this server. Best is an address that stays: once it changes, your agents still get email, and theirs waits until the entries fit again.
 - **Port 25 outwards.** Google Cloud and DigitalOcean keep it shut, Azure does but for some contracts, and Amazon and Hetzner until you ask ([Port 25](#port-25)). There your agents' email leaves [through a relay](#through-a-relay). What comes in needs none.
 - **Nodes whose Linux can lock a process in** ([Landlock](#what-opens-an-email)). Google's own system for nodes has it on only since December 2026, so upgrade yours first. The test `lock` says what is missing, and on which node where [`CREWLET_KUBERNETES_NODE`](../reference/environment-variables.md#core) is set.
 - **Memory** for a mail server whose agents work in pods: [Memory lines](../reference/memory.md#every-line) has the figure.
@@ -598,12 +596,14 @@ spec:
 
 The cluster's network plugin has to carry it out, and not all do. Amazon's does only once you switch that on, and lets a new pod do everything for a moment unless it is in its [strict mode](https://docs.aws.amazon.com/eks/latest/userguide/cni-network-policy-configure.html). Agents' email isn't offered on Amazon's IPv6 clusters.
 
-So **Crewlet tries each pod itself**, from inside and before the agent's run is in it: whether it reaches port 25 of a mail server that the engine has just reached, over IPv4 and IPv6.
+So **Crewlet tries each pod itself**, from inside and before the agent's run is in it: whether it reaches port 25 of the mail servers that the engine has just reached, over IPv4 and IPv6. That goes on while email is stopped or on hold, since a pod may outlast that.
 
-- **A pod that gets there runs no agent.** It is asked three times more within some four seconds, since some plugins are late with a new pod's rule, and then taken away. The run fails with the reason, `boxes_25` says no, and the door shuts. A minute after you mend the rule it opens again.
-- **A pod that doesn't starts its agent**, about two and a half seconds later than it would, or up to five where its network isn't up at once: on a test cluster made with kind, IPv6 came up to two seconds after the pod. That is once for each pod, and not for each run in it.
-- **Where the engine itself reaches no mail server** a pod that doesn't either shows nothing, so the agent starts and the door stays as it is. With a relay, the SPF entry decides then: it doesn't list you.
-- **Port 443 is tried first**, over both as well, since nothing gets out of a pod whose network isn't up yet. One that doesn't reach it is asked once more. A plugin that doesn't know `endPort` lets a pod out at port 1 alone, so your agents have no web. `boxes_25` and the log (`email_pod_without_web`) say so.
+- **A pod that gets there runs no agent.** Some plugins are late with a new pod's rule, so it is asked three times more within some four seconds, and then taken away. `boxes_25` says no with the name of its machine, and the door shuts. The run comes again, and [a second refusal in a row pauses the agent](agent-runtime.md#pausing-a-seat). Some ten minutes after you mend the rule at most, the door opens and the agents go on by themselves.
+- **A pod that doesn't starts its agent**, once it has been asked. [That takes some seconds](code-sandbox.md#kubernetes-boxes) for each pod, and not for each run in it.
+- **Port 443 is tried first**, over both as well, since nothing gets out of a pod whose network isn't up yet. A pod that hears nothing there for two seconds starts its agent all the same, and is asked again within the minute, as is every pod that was there before email went on. If it gets out then, the door shuts, while its run goes on.
+- **A plugin that doesn't know `endPort`** lets a pod out at port 1 alone, so your agents have no web. `boxes_25` and the log (`email_pod_without_web`) say so.
+- **Where the try itself fails** no agent starts, and its run comes again. From an image without `git` nobody can try anything, so `boxes_25` says no: the door shuts, and agents start as they would without email.
+- **Where the engine itself reaches no mail server** the silence of a pod shows nothing, so the agent starts and the door stays as it is. Behind [a relay](#through-a-relay) the silence is enough.
 
 ## Turning it on
 
@@ -634,7 +634,7 @@ Each server with [the role](#the-role) can be a mail server. It opens its door, 
 | `settings` | no other server runs newer settings that this one [couldn't take on](control-plane.md#posture-what-a-lagging-node-does) | every minute | shuts the door |
 | `check_model` | the first checking model has answered a question as it stands now, and can be asked: it is signed in on this server, below its limits, and its budgets have room | every minute, and every hour once the door is open | has emails wait, one by one, as they find no word |
 | `check_second_model` | the same of the second | the same | the same |
-| `address` | `server_name` points to this server | every minute, and every hour once the door is open | holds back sending |
+| `address` | `server_name` points to this server. With an `outgoing_name`, that it points to an address on the internet, since only you know which one is the load balancer's | every minute, and every hour once the door is open | holds back sending |
 | `dns` | the `MX`, `A`, SPF, DKIM and DMARC [entries](#the-dns-entries) stand, so that an email from this server, signed with the company's key, is proven. With a relay the SPF entry has to list others than your servers, unless the relay may send from an address of theirs | the same | holds back sending |
 | `reverse_name` | the address that this server sends from leads back to its name, or to `outgoing_name`, or you have a relay | the same | holds back sending |
 | `out_25` | the mail server of Gmail or of Outlook.com says hello to this one at [port 25](#port-25), or [your relay](#through-a-relay) takes the login and email from your domain | the same | holds back sending |
@@ -651,11 +651,11 @@ A checking model is asked **one real question**, about an invented email, after 
 
 **Two of them don't wait until they are asked.** A port that can't be opened after all shuts the door in that moment, and so does a process that gets past its lock while it works on an email. On a machine that has no such lock, macOS among them, `lock` says so, and beside it only `address` and `boxes_25` are asked.
 
-A test whose no holds back sending is asked every minute again, so sending goes on soon after somebody has mended it, and after a DNS entry as soon as [it can be seen](#the-dns-entries). What a second mail server lacks holds back nothing of the first. A server that `server_name` doesn't point to takes no email, and is asked for no more than `address` and `boxes_25`.
+A test whose no holds back sending is asked every minute again, so sending goes on soon after somebody has mended it, and after a DNS entry as soon as [it can be seen](#the-dns-entries). What a second mail server lacks holds back nothing of the first. A server that `server_name` doesn't point to takes no email, and is asked for no more than `address` and `boxes_25`. With an `outgoing_name` Crewlet can't tell which ones these are, so each server with the role opens its door.
 
-Two alarms tell an operator when no email comes in. [`email_not_taken`](../reference/alarms.md) says that for five minutes no server could take one, that none that runs has the role, or that everybody who connected had an address from inside a network. [`email_lock_open`](../reference/alarms.md) says that an email can't be opened safely on a server, and what a process got past there.
+Two alarms tell an operator when no email comes in. [`email_not_taken`](../reference/alarms.md) says that for five minutes no server could take one, that none that runs has the role, or that a server turns others away since [nobody can tell who they are](#port-25). [`email_lock_open`](../reference/alarms.md) says that an email can't be opened safely on a server, and what a process got past there.
 
-Neither of the two mail servers outside is greeted more than once an hour, however often email goes off and on, nor reached from a container more often. So a line in the firewall is noticed within a minute if it refuses, as those above do, and within the hour if it drops or was missing for IPv6 alone. A server that gets no connection at port 25 asks the two at port 587, where they take the email of their own customers, which address they see it at.
+Neither of the two mail servers outside is greeted more than once an hour, however often email goes off and on, nor reached from a container more often. A pod that is kept in reaches neither. Once one got out, none on its machine is tried for ten minutes, and then at one address. So a line in the firewall is noticed within a minute if it refuses, as those above do, and within the hour if it drops or was missing for IPv6 alone. A server that gets no connection at port 25 asks the two at port 587, where they take the email of their own customers, which address they see it at.
 
 ### When the door shuts
 

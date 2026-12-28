@@ -20,6 +20,7 @@ export const ACCESS_OPTION_PREFIX = "grant-";
 export const PAUSED_SEAT_CLASSES = [
   "models.credential_refused",
   "sandbox.image_unstartable",
+  "sandbox.reaches_port_25",
   "sandbox.sign_in_address",
 ] as const;
 

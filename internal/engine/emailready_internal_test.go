@@ -152,9 +152,12 @@ type mailWorld struct {
 	// tried when a container was made to try one.
 	met, boxed map[netip.Addr][]time.Time
 	tried      []time.Time
-	// cluster is where agents' pods are, where they have any. noSix is that this server has no IPv6.
-	cluster aCluster
-	noSix   bool
+	// cluster is where agents' pods are, where they have any. noSix is that this server has no IPv6,
+	// noSixMail that no mail server takes a connection of its over it, shut that none does at any port,
+	// and heard the name that each heard it say.
+	cluster                aCluster
+	noSix, noSixMail, shut bool
+	heard                  []string
 }
 
 // The addresses of two mail servers of the company, of somebody else's, of the witnesses', and of
@@ -200,23 +203,19 @@ func (o *mailWorld) enter(entries ...EmailEntry) {
 
 // asks has e ask this world.
 func (o *mailWorld) asks(e *Engine) *Engine {
-	e.email.world = &emailWorld{names: o, greet: o.greet, box: o.box, pod: o.pod, web: o.web, listen: noPort, client: clientOf, locks: canLock,
+	e.email.world = &emailWorld{names: o, greet: o.greet, box: o.box, pod: o.pod, pods: o.pods, connects: o.connects, listen: noPort, client: clientOf, locks: canLock,
 		cards: func() []netip.Addr { o.mu.Lock(); defer o.mu.Unlock(); return slices.Clone(o.cards) }}
 	return e
 }
 
-func (o *mailWorld) web(_ context.Context, to netip.AddrPort) (there bool) {
-	o.is(func(o *mailWorld) { there = to.Addr().Is4() || !o.noSix })
-	return there
-}
-
-func (o *mailWorld) greet(ctx context.Context, to netip.AddrPort, _ string) (met bool, said smtptalk.Result, err error) {
+func (o *mailWorld) greet(ctx context.Context, to netip.AddrPort, name string) (met bool, said smtptalk.Result, err error) {
 	var takes time.Duration
 	o.is(func(o *mailWorld) {
-		if met = (o.out || to.Port() != 25) && ctx.Err() == nil; !met {
+		if met = (o.out || to.Port() != 25) && !o.shut && ctx.Err() == nil; !met {
 			err = errors.New("nothing took the connection")
 			return
 		}
+		o.heard = append(o.heard, name)
 		o.met[to.Addr()] = append(o.met[to.Addr()], time.Now())
 		if takes, said, err = o.takes, o.greets, o.unable; err != nil {
 			said = smtptalk.Result{}
@@ -1371,7 +1370,7 @@ func TestWhatAnotherMailServerSaysOfUs(t *testing.T) {
 	six := netip.MustParseAddr("2606:2800:21f::25")
 	o.has["AAAA a.example"] = []string{six.String()}
 	for domain, want := range map[string][2]netip.Addr{"spread.example": {mailOne, six}, "gmail.com": {witnessed[0]}, "lost.example": {}, "nowhere.example": {}} {
-		if got, err := mailServerOf(t.Context(), o, domain); got != want || (err == nil) != want[0].IsValid() {
+		if got, unsaid, err := mailServerOf(t.Context(), o, domain); got != want || unsaid || (err == nil) != want[0].IsValid() {
 			t.Errorf("the mail server of %s is at %s, %v, want %s", domain, got, err, want)
 		}
 	}
