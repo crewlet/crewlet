@@ -27,7 +27,7 @@ import (
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
-// pictureForm is what the program writes before the picture.
+// pictureForm is what the program writes before the picture, by what it hears of it.
 const pictureForm = "--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"phone-1.png\"\r\nContent-Type: image/png\r\n\r\n"
 
 // pictureDesk is a company whose Ada has an artifact with a picture in it, connected to a
@@ -52,15 +52,22 @@ func newPictureDesk(t *testing.T) *pictureDesk {
 	d.Engine = connectedEngine(t, settings)
 	d.backends.Coord = coordmem.New()
 	(&standInHost{Program: asktest.Program{"plan": func(_ context.Context, q asktest.Question) (any, error) {
-		var asked struct{ Args struct{ Ticket string } }
+		var asked struct {
+			Args struct {
+				Ticket  string
+				Picture struct{ Name, Type string }
+			}
+		}
 		if err := q.Into(&asked); err != nil {
 			return nil, err
 		}
+		form := fmt.Sprintf("--b\r\nContent-Disposition: form-data; name=\"file\"; filename=%q\r\nContent-Type: %s\r\n\r\n",
+			asked.Args.Picture.Name, asked.Args.Picture.Type)
 		return map[string]any{"class": "public", "to": "attach a picture to ticket " + asked.Args.Ticket, "target": "ticket_12",
 			"changes": []any{map[string]any{"about": "Ticket " + asked.Args.Ticket}},
 			"writes": []any{map[string]any{"method": "POST", "url": srv.URL + "/api/tickets/" + asked.Args.Ticket + "/files", "as": "company",
 				"headers": map[string]any{"Content-Type": "multipart/form-data; boundary=b"},
-				"body":    []any{pictureForm, map[string]any{"file": "args.picture"}, "\r\n--b--\r\n"}}}}, nil
+				"body":    []any{form, map[string]any{"file": "args.picture"}, "\r\n--b--\r\n"}}}}, nil
 	}}}).on(d.Engine)
 	runs(t, d.Engine, settings, moduletest.Pictures())
 
@@ -155,7 +162,8 @@ func (d *pictureDesk) steps() []growth.Step {
 // around it, and not before the yes.
 //
 // Mutation: leave its version off the card, and whoever answers looks at what the artifact
-// holds by then.
+// holds by then. Or have the program hear its path for its name, and the vendor is told of
+// the artifact's folders.
 func TestAModulesFileIsSentAsItWasAllowed(t *testing.T) {
 	t.Parallel()
 	d := newPictureDesk(t)
