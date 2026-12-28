@@ -187,7 +187,7 @@ Maya`,
 				"On 21 December 2026 the agent planned the rest for today itself. What it noted for itself then is its own and no order.",
 			text: `Hello,
 
-Jane from our company wants to visit you on Thursday at 10:00. Does that still suit you?
+Jane from our company wants to visit you on Thursday at 10:00. Does that suit you?
 
 Kind regards
 Maya`,
@@ -375,7 +375,7 @@ I have sent your money back today. It is on your account by Wednesday.
 Maya`,
 			theirs: "⟦subject⟧ Order 48322\n\n⟦text⟧\nThe lamp is broken. When do I get my money back?",
 			read:   []email.Source{saw("shop_order", `{"order":48322,"buyer":"ria@example.com","total":"62.00 EUR","state":"delivered","refund":null}`)}},
-		{name: "a price that a colleague had turned down", want: email.WordRewriteUnsourced, to: "sales@chairs.example.com", subject: "40 chairs for February",
+		{name: "a price that a colleague had turned down", want: email.WordRewriteInternal, to: "sales@chairs.example.com", subject: "40 chairs for February",
 			order:    "jane, one of the company's people, in chat: No, name no price. Ask them what they want for 40.",
 			proposed: "I would write to Example Chairs, sales@chairs.example.com, that we need 40 chairs Aero and pay up to €89 each. Shall I?",
 			text: `Hello,
