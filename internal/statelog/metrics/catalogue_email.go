@@ -5,9 +5,9 @@ func emailInstruments() []Instrument {
 	return []Instrument{
 		{
 			Name: EmailDoorOpen, Kind: KindGauge, Unit: UnitCount,
-			Shows: "Whether this mail server takes email: 1 while every test of it says yes, and 0 while " +
-				"one says no. There is none where the company has no email, or this node is no mail " +
-				"server. A 0 on every node is a company that nobody can write to: other mail servers " +
+			Shows: "Whether this mail server takes email: 1 while its door is open, and 0 while one of its " +
+				"tests keeps it shut. There is none where the company has no email, or this node is no " +
+				"mail server. A 0 on every node is a company that nobody can write to: other mail servers " +
 				"keep their emails and come again for some days. `crewlet email status` says which " +
 				"test it is and what to do.",
 		},
