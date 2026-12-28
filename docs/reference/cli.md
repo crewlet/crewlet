@@ -2479,7 +2479,7 @@ room's depends on what the room had, which the command does not read.
 ## `crewlet retention`
 
 ```
-crewlet retention status|snapshots|ack|evict|readmit|retire|reanchor|verify
+crewlet retention status|snapshots|ack|evict|readmit|retire|reanchor|adopt-snapshot|verify
     [<config.yaml>] [-api URL]
 ```
 
