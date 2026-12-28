@@ -2168,7 +2168,7 @@ Your agents' [email](../concepts/email.md): how it stands, the stop beside the s
 
 Between the two stand [the DNS entries](../concepts/email.md#the-dns-entries) that email needs, with email off too: type, name and value, the value alone on its line to copy, and whether the entry stands. A long value comes in pieces as well. The reverse name comes last, since you set it where you rent the server. There are none before the settings name a mail `domain`.
 
-Below them stands the address of each [system](../concepts/email.md#systems-and-sign-ups) that you listed, to enter there. Give it to nobody else: it is what lets an email start the system's job.
+Below them stands the address of each [system](../concepts/email.md#systems-and-sign-ups) that you listed, to enter there, once the settings name a mail `domain`. Give it to nobody else: it is what lets an email start the system's job.
 
 **`stop`** stops email on every server a moment later: none takes, checks or sends any. It needs a reason of at most 500 characters, for whoever comes to lift it, and asks for one where `-reason` is left out. Where email is stopped already it changes nothing and prints that stop.
 
