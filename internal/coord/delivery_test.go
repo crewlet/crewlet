@@ -59,3 +59,15 @@ func TestALongerAbsenceOutlivesAShorterOneAfterIt(t *testing.T) {
 		t.Errorf("a retention after the others ended the record keeps %v, and they say nothing of who is quiet since", lasted())
 	}
 }
+
+// READING A RECORD CHANGES NONE THAT SOMEBODY HOLDS: a memory hands out what it keeps, and
+// two readers of one revision would otherwise write into each other's absence.
+func TestResolvingARecordLeavesTheOneItWasGiven(t *testing.T) {
+	t.Parallel()
+	start := time.Date(2026, 3, 14, 0, 0, 0, 0, time.UTC)
+	written := coord.EdgeRecord{Absences: []coord.EdgeAbsence{{From: coord.StoredOn[coord.InDeliveries](start)}}}
+	read := written.Resolved(coord.StoredOn[coord.InDeliveries](start.Add(time.Hour)))
+	if read.Absences[0].Lasted() != time.Hour || !written.Absences[0].Until.IsZero() {
+		t.Errorf("read, the absence lasted %v, and the record as written now ends at %v", read.Absences[0].Lasted(), written.Absences[0].Until)
+	}
+}

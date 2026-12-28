@@ -3,6 +3,7 @@ package webhooks_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -116,6 +117,52 @@ func TestASlackAppsDeliveryIsRemembered(t *testing.T) {
 	if err != nil || !ok || !at.Equal(coord.StoredOn[coord.InDeliveries](pinned)) {
 		t.Fatalf("the app's delivery read (%v, %v, %v), want remembered at %v", at, ok, err, pinned)
 	}
+}
+
+// AN ADDRESS THAT TAKES MANY IS WRITTEN DOWN ONCE IN TEN MINUTES, since each write is the
+// fleet's. A write that failed is none: until the next one the address would pass for quiet,
+// and its app for one that gave up.
+func TestAnAddressIsWrittenDownNowAndThen(t *testing.T) {
+	t.Parallel()
+	clock, memory := pinned, &refusingMemory{Fleet: coordmemory.NewFleet()}
+	e := newEdge(t, func(o *webhooks.Options) {
+		o.Deliveries = memory
+		o.Now = func() time.Time { return clock }
+	})
+	for i, step := range []struct {
+		after  time.Duration
+		refuse bool
+		writes int // by now
+	}{
+		{0, true, 1},
+		{time.Minute, false, 2},
+		{10 * time.Minute, false, 2},
+		{11 * time.Minute, false, 3},
+	} {
+		clock, memory.refuse = pinned.Add(step.after), step.refuse
+		body := fmt.Appendf(nil, `{"type":"event_callback","event_id":"Ev%d","event":{"type":"message"}}`, i)
+		if got := e.post(t, "/webhooks/slack/ceo", body, slackDelivery(body, "slack-secret", clock)).Code; got != http.StatusOK {
+			t.Fatalf("the delivery after %v answered %d", step.after, got)
+		}
+		if memory.writes != step.writes {
+			t.Errorf("after %v the address was written down %d times, want %d", step.after, memory.writes, step.writes)
+		}
+	}
+}
+
+// refusingMemory is a delivery memory that counts its writes, and takes none while it refuses.
+type refusingMemory struct {
+	*coordmemory.Fleet
+	refuse bool
+	writes int
+}
+
+func (m *refusingMemory) RememberDelivery(ctx context.Context, key string) error {
+	m.writes++
+	if m.refuse {
+		return errors.New("broker unreachable")
+	}
+	return m.Fleet.RememberDelivery(ctx, key)
 }
 
 // THAT A MODULE'S ADDRESS TOOK A DELIVERY IS REMEMBERED WHERE ITS APP GIVES UP, as the file
