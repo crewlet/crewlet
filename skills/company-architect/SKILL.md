@@ -505,7 +505,7 @@ turn on both, and see
 
 **The engine ships no tool-skill prose.** If they want agents to know
 *how* to use a tool, that is a knowledge-base page published with
-`crewlet confluence import`, not prompt text in
+`crewlet knowledge import`, not prompt text in
 the config. See [Tool skills](https://docs.crewlet.com/engine/latest/concepts/tool-skills/).
 
 ## Writing style for the fields that become prompts

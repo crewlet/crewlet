@@ -297,6 +297,23 @@ func TestTheSkillsSpaceIsReadWholeAndOnce(t *testing.T) {
 	}
 }
 
+// A PAGE THAT WENT, OR WAS MOVED AWAY, since the label was looked for is none of them: what is
+// listed there may be deleted.
+func TestThePagesWithALabelAreReadAsTheyAreNow(t *testing.T) {
+	at := &space{pages: []ask.WikiPage{
+		{ID: "1", Space: "ts", Title: "Deploy", Text: "one"}, {ID: "2", Space: "OLD", Title: "Moved", Text: "two"}, {ID: "3", Title: "Went", Gone: true},
+	}}
+	s := shelfAt(t, "", at.program(), adaOn)
+	pages, err := s.Labelled(t.Context(), "TS", "crewlet-skill")
+	if err != nil || len(pages) != 1 || pages[0].ID != "1" || pages[0].Text != "one" {
+		t.Errorf("they are %+v, %v", pages, err)
+	}
+	at.fails = true
+	if pages, err := s.Labelled(t.Context(), "TS", "crewlet-skill"); err == nil {
+		t.Errorf("pages that were not read are %+v", pages)
+	}
+}
+
 // TestASiteIsToldFromAnotherByWhatIsNoSecret holds the pages of one site to being taken for
 // no other's, and a new key to being the same site.
 func TestASiteIsToldFromAnotherByWhatIsNoSecret(t *testing.T) {

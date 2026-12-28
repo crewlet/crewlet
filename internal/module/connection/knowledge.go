@@ -188,6 +188,43 @@ func (w *Wiki) SkillPage(ctx context.Context, id string) (ask.WikiPage, error) {
 	return read[0], nil
 }
 
+// Writes is nil where an administrator's pages can be written there with the company's own
+// account, and [ask.ErrAgentsAlone] at a module that has none.
+func (w *Wiki) Writes() error { return w.with.Asker.Writes() }
+
+// Lacking are those of these spaces that the app doesn't have.
+func (w *Wiki) Lacking(ctx context.Context, spaces []string) ([]string, error) {
+	return w.with.Asker.LackingSpaces(ctx, spaces)
+}
+
+// Titled are the pages of a space with one of these titles, in any case.
+func (w *Wiki) Titled(ctx context.Context, space string, titles ...string) ([]ask.ListedPage, error) {
+	return w.with.Asker.PagesTitled(ctx, space, titles...)
+}
+
+// Labelled reads the pages of a space that carry a label. One that went, or was moved away,
+// since they were listed is none of them.
+func (w *Wiki) Labelled(ctx context.Context, space, label string) ([]ask.WikiPage, error) {
+	listed, err := w.with.Asker.PagesLabelled(ctx, space, label)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, len(listed))
+	for i, p := range listed {
+		ids[i] = p.ID
+	}
+	pages, err := w.with.Asker.ReadPages(ctx, ids)
+	return slices.DeleteFunc(pages, func(p ask.WikiPage) bool { return p.Gone || !strings.EqualFold(p.Space, space) }), err
+}
+
+// Write makes or changes a page.
+func (w *Wiki) Write(ctx context.Context, page ask.PageDraft) (ask.WrittenPage, error) {
+	return w.with.Asker.WritePage(ctx, page)
+}
+
+// Delete takes a page away.
+func (w *Wiki) Delete(ctx context.Context, id string) error { return w.with.Asker.DeletePage(ctx, id) }
+
 // Written is the page that a delivery to the connection says is another than it was, and
 // false for one that says so of none.
 func (w *Wiki) Written(delivery types.RawWebhook) (id, space string, ok bool) {
