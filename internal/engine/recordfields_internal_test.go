@@ -163,6 +163,7 @@ var fieldsRead = map[string][]string{
 		"End.Served: (end) mutation.served",
 		"End.WorkItem: (end) mutation.work_item",
 		"End.WorkedFor: (end) mutation.worked_for",
+		"FollowUpSet.Asked: (followup_set) mutation.asked",
 		"FollowUpSet.WorkItem: (followup_set) mutation.work_item",
 		"Generation.Gates: (generation) mutation.gates gate",
 		"Generation.Rows: (generation) mutation.rows gate",
