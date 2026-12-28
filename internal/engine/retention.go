@@ -1134,7 +1134,7 @@ func (r *retention) apply(ctx context.Context, stream *jetstream.DomainLog, doma
 	if !removes(decision, ends) {
 		return ends.First, nil
 	}
-	held, err := r.heldSince(ctx, domain, generation, ends, shared)
+	held, err := r.heldSince(ctx, domain, generation, ends, created, shared)
 	if err != nil {
 		return 0, err
 	}
@@ -1150,15 +1150,21 @@ func (r *retention) apply(ctx context.Context, stream *jetstream.DomainLog, doma
 	return held.To, nil
 }
 
-// heldSince is what the holds alone permit once the floor is published. A HOLDER PUTS ITS HOLD AND THEN READS THE FLOOR,
-// so of the two one always sees the other: a hold put after this tick listed them is found here, and one put later than
-// that finds the floor ([stateLog.stillUsable], [stateLog.ownStillFits]).
+// heldSince is what the holds, and the nodes that went back since, permit once the floor is published. A HOLDER PUTS ITS
+// HOLD AND THEN READS THE FLOOR, so of the two one always sees the other: a hold put after this tick listed them is found
+// here, and one put later than that finds the floor ([stateLog.stillUsable], [stateLog.ownStillFits]). THE POSITIONS ARE
+// LISTED AFTER THE HOLDS: a holder releases its own once its row says where it stands now, so whichever hold is gone by
+// then left that row.
 func (r *retention) heldSince(ctx context.Context, domain statelog.Domain, generation uint32, ends statelog.LogEnds,
-	shared fleetInputs) (statelog.TrimDecision, error) {
+	created time.Time, shared fleetInputs) (statelog.TrimDecision, error) {
 
 	holds, err := r.fleet.Holds(ctx)
 	if err != nil {
 		return statelog.TrimDecision{}, fmt.Errorf("read the trim holds again before the purge: %w", err)
+	}
+	rows, err := r.fleet.Positions(ctx)
+	if err != nil {
+		return statelog.TrimDecision{}, fmt.Errorf("read where the nodes stand again before the purge: %w", err)
 	}
 	silent := map[string]time.Duration{}
 	for _, was := range shared.holds {
@@ -1169,8 +1175,18 @@ func (r *retention) heldSince(ctx context.Context, domain statelog.Domain, gener
 		}
 	}
 	return statelog.TrimInputs{Generation: generation, HoldsReadable: true, HoldStale: statelog.TrimHoldStale,
-		EachOwn: !domain.ClaimsIdentity(), LogEnd: ends.Last,
-		Holds: holdsFor(holds, silent, domain.Stream().Name)}.Held(), nil
+		EachOwn: !domain.ClaimsIdentity(), LogEnd: ends.Last, StreamCreatedAt: created, CountedReadable: true,
+		Counted: wentBack(reportedPositions(shared.positions, domain.Name()), reportedPositions(rows, domain.Name())),
+		Holds:   holdsFor(holds, silent, domain.Stream().Name)}.Held(), nil
+}
+
+// wentBack is every node of now that was doesn't have as low: its rows are others since, or it has some for the first
+// time. The rest are the tick's own to count.
+func wentBack(was, now []statelog.NodePosition) []statelog.NodePosition {
+	return slices.DeleteFunc(slices.Clone(now), func(n statelog.NodePosition) bool {
+		i := slices.IndexFunc(was, func(w statelog.NodePosition) bool { return w.NodeID == n.NodeID })
+		return i >= 0 && n.Seq >= was[i].Seq && n.Generation == was[i].Generation && sameStream(n.StreamCreatedAt, was[i].StreamCreatedAt)
+	})
 }
 
 // nextFloor is the [coord.TrimFloor.Floor] a tick publishes, and the generation it

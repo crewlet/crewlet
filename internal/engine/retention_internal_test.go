@@ -1713,12 +1713,18 @@ func TestAHoldPutWhileATrimDecidesStillPins(t *testing.T) {
 		holdAt uint64 // zero for none
 		listed bool   // the tick's own listing had it, past the bound
 		first  uint64 // where the log begins afterwards
+
+		was, now uint64 // where that node's row stood as the tick listed them and stands now, zero for no row
 	}{
 		"none":                {first: 4},
 		"put since":           {holdAt: 1, first: 1},
 		"put since, midway":   {holdAt: 2, first: 2},
 		"a crashed holder's":  {holdAt: 1, listed: true, first: 4},
 		"one past the trim's": {holdAt: 9, first: 4},
+		// THE HOLD IS GONE AGAIN, and the rows that its holder went back to need what it held.
+		"put and released, and its node went back": {was: 5, now: 2, first: 2},
+		"put and released, and its node is new":    {now: 1, first: 1},
+		"its node read on":                         {was: 1, now: 5, first: 4},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -1735,6 +1741,21 @@ func TestAHoldPutWhileATrimDecidesStillPins(t *testing.T) {
 			}
 			stream, generation := running.spec.Name, running.runner.Committed().Generation
 			var shared fleetInputs
+			stands := func(at uint64) {
+				if at == 0 {
+					return
+				}
+				if err := r.fleet.PutPositions(ctx, coord.NodePositions{NodeID: "node-holder", At: time.Now().UTC(),
+					Domains: map[string]coord.DomainPosition{running.domain.Name(): {Seq: at, Generation: generation,
+						StreamCreatedAt: stats.CreatedAt}}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			stands(c.was)
+			if shared.positions, err = r.fleet.Positions(ctx); err != nil {
+				t.Fatal(err)
+			}
+			stands(c.now)
 			if c.holdAt > 0 {
 				if err = r.fleet.PutHold(ctx, coord.TrimHold{Owner: "node-holder/join", Reason: "a join",
 					Streams: map[string]coord.Position{stream: {Stream: stream, Generation: generation, Seq: c.holdAt}}}); err != nil {
