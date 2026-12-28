@@ -2917,7 +2917,7 @@ A connection to a [module](../getting-started/configuration.md#modules) the comp
 
 [`verify`](#checking-a-credential-before-it-is-stored) with a `seat` signs in as that agent, and its fact `Signs in as` names the account.
 
-**A second account at the same app is a second connection, under a name you choose.** Until it's made, ask for it with the module it is to: `?module=stripe` on `GET /setup/integrations/stripe_eu` answers the module's empty form, and the same on its `verify`, `settings` and `inputs` tests and saves it under that name. A name that is taken or can't be one is `400 validation_error` at `integrations.<name>`. Leave `module` out once the connection is there.
+**A second account at the same app is a second connection, under a name you choose.** Until it's made, ask for it with the module it is to: `?module=stripe` on `GET /setup/integrations/stripe_eu` answers the module's empty form, and the same on its `verify`, `settings`, `draw` and `inputs` tests, draws and saves it under that name. A name that is taken or can't be one is `400 validation_error` at `integrations.<name>`. Leave `module` out once the connection is there.
 
 A module whose package this node hasn't read yet is `503 unavailable`, naming it. A name that is neither an integration's nor a module's is `404 unknown_kind`.
 
