@@ -1136,7 +1136,7 @@ crewlet knowledge resync [-config PATH] [-api URL]
 Has a node read the space of the tool skills now, by the rules it loads them by, and prints what it found, in Doclet too:
 
 ```
-TS has 12 pages: 9 tool skills, and 3 pages that are no skills.
+TS has 12 pages: 9 tool skills, and 3 pages without one.
   deploy                       Cutting a release
   incident-review              Running a post-incident review
 ```
