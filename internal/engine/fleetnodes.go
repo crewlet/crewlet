@@ -166,12 +166,14 @@ type nodeReply struct {
 	Needs  *BrokerNeedsNode `json:"needs,omitempty"`
 	Roles  *RolesNeedNode   `json:"roles,omitempty"`
 	Fails  *WouldNotStart   `json:"fails,omitempty"`
-	// HoldsMore is whether the refusal is a [HoldsMore], and Lacking, Likely and FirstStart what that says. Unwritten is a [ListUnwritten], of this node.
-	HoldsMore  bool     `json:"holds_more,omitempty"`
-	Lacking    []string `json:"lacking,omitempty"`
-	Likely     bool     `json:"likely,omitempty"`
-	FirstStart []string `json:"first_start,omitempty"`
-	Unwritten  bool     `json:"unwritten,omitempty"`
+	// HoldsMore is whether the refusal is a [HoldsMore], and Lacking, Likely and FirstStart what that says. Unwritten is
+	// a [ListUnwritten], of this node. Last is the last copies of any of those, or the refusal itself.
+	HoldsMore  bool        `json:"holds_more,omitempty"`
+	Lacking    []string    `json:"lacking,omitempty"`
+	Likely     bool        `json:"likely,omitempty"`
+	FirstStart []string    `json:"first_start,omitempty"`
+	Unwritten  bool        `json:"unwritten,omitempty"`
+	Last       *LastCopies `json:"last,omitempty"`
 
 	// Unchanged, Moves and Problems are what a refusal of a change of its settings names.
 	Unchanged *SettingsRefusal     `json:"unchanged,omitempty"`
@@ -196,6 +198,7 @@ const (
 	nodeCodeKeptRunning   nodeOrderCode = "kept_running"
 	nodeCodeOthersAway    nodeOrderCode = "others_away"
 	nodeCodeNeeded        nodeOrderCode = "needed"
+	nodeCodeLastCopies    nodeOrderCode = "last_copies"
 	nodeCodeWouldNotStart nodeOrderCode = "would_not_start"
 	nodeCodeUndecided     nodeOrderCode = "undecided"
 	nodeCodeFailed        nodeOrderCode = "failed"
@@ -263,20 +266,24 @@ var (
 func nodeReplyFor(err error) nodeReply {
 	reply := nodeReply{Code: nodeCodeFailed, Detail: err.Error()}
 	if more, is := errors.AsType[*HoldsMore](err); is {
-		reply.HoldsMore, reply.Lacking, reply.Likely, reply.FirstStart = true, more.Lacking, more.Likely, more.FirstStart
+		reply.HoldsMore, reply.Lacking, reply.Likely = true, more.Lacking, more.Likely
+		reply.FirstStart, reply.Last = more.FirstStart, more.Last
 	}
 	var away *OthersAway
 	var needs *BrokerNeedsNode
 	var roles *RolesNeedNode
 	var fails *WouldNotStart
 	var unwritten *ListUnwritten
+	var last *LastCopies
 	var kept *SettingsRefusal
 	var steps *config.ProcedureError
 	var persons *PersonOnly
 	var invalid *SettingsInvalid
 	switch {
+	case errors.As(err, &last):
+		reply.Code, reply.Last = nodeCodeLastCopies, last
 	case errors.As(err, &unwritten):
-		reply.Code, reply.Unwritten = nodeCodeNeeded, true
+		reply.Code, reply.Unwritten, reply.Last = nodeCodeNeeded, true, unwritten.Last
 	case errors.As(err, &kept):
 		reply.Code, reply.Unchanged = nodeCodeSettingsKept, kept
 	case errors.As(err, &steps):
@@ -315,10 +322,14 @@ func (r nodeReply) result() (coord.NodeAway, error) {
 // node judged the order.
 func (r nodeReply) refusal() error {
 	refused := r.refused()
-	if r.HoldsMore {
-		return &HoldsMore{Refusal: refused, Lacking: r.Lacking, Likely: r.Likely, FirstStart: r.FirstStart}
+	if !r.HoldsMore {
+		return refused
 	}
-	return refused
+	more := &HoldsMore{Refusal: refused, Lacking: r.Lacking, Likely: r.Likely, FirstStart: r.FirstStart, Last: r.Last}
+	if r.Unwritten {
+		more.Last = nil // They are the refusal's own.
+	}
+	return more
 }
 
 // refused is [nodeReply.refusal] without what the node's copies hold.
@@ -327,8 +338,10 @@ func (r nodeReply) refused() error {
 	switch {
 	case r.Code == nodeCodeOthersAway && len(r.Others) > 0:
 		return &OthersAway{Nodes: r.Others}
+	case r.Code == nodeCodeLastCopies && r.Last != nil:
+		return r.Last
 	case r.Code == nodeCodeNeeded && r.Unwritten:
-		return &ListUnwritten{Node: r.Node}
+		return &ListUnwritten{Node: r.Node, Last: r.Last}
 	case r.Code == nodeCodeNeeded && r.Needs != nil:
 		return r.Needs
 	case r.Code == nodeCodeNeeded && r.Roles != nil:
@@ -514,6 +527,10 @@ type AwayNode struct {
 	// Overdue is a node that was to be back by now, which holds nobody up any longer, or a
 	// stopped one that nobody answers for: starting it is up to its machine.
 	Overdue bool `json:"overdue"`
+
+	// Warning is what its next start can cost, in a sentence's words, for whoever stops it or starts it
+	// ([coord.LastCopies]), and empty where nothing is known to.
+	Warning string `json:"warning,omitempty"`
 }
 
 // AwayFailure is an engine that couldn't start, or go on ([coord.NodeFailure]).
@@ -534,7 +551,7 @@ type AwayFailure struct {
 func awayNode(n coord.NodeAway, now fleettime.Clock) AwayNode {
 	out := AwayNode{Node: n.Node, Peer: raftpeer.IDOf(n.Node), Reason: n.Reason, State: n.State, Mode: n.Mode,
 		By: n.By, ByKind: n.ByKind, OperatorID: n.OperatorID, Since: n.Since, InFlight: n.InFlight, Waits: n.Waits,
-		Overdue: !n.Standing(now)}
+		Overdue: !n.Standing(now), Warning: lastCopiesWarning(n)}
 	if f := n.Failed; f != nil {
 		out.Failed = &AwayFailure{Error: f.Error, Version: f.Version, Tries: f.Tries, Since: f.Since, NextTry: f.NextTry}
 	}

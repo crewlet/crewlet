@@ -150,19 +150,20 @@ func asStopped(n *coord.NodeAway) *coord.NodeAway {
 // stopped, and whoStopped that by again, with the process that says so.
 func stoppedEntry(node, process string, by engineparent.Stopped) coord.NodeAway {
 	return coord.NodeAway{Node: node, Boot: process, Reason: coord.AwayStop, State: coord.AwayStopped,
-		By: by.By, ByKind: by.ByKind, OperatorID: by.OperatorID, Since: by.Since.UTC()}
+		By: by.By, ByKind: by.ByKind, OperatorID: by.OperatorID, Since: by.Since.UTC(),
+		LastCopies: coord.LastCopies{Streams: by.LastCopies, Known: by.LastKnown}}
 }
 
 func whoStopped(entry coord.NodeAway) *engineparent.Stopped {
 	return &engineparent.Stopped{By: entry.By, ByKind: entry.ByKind, OperatorID: entry.OperatorID, Since: entry.Since,
-		Process: entry.Boot}
+		Process: entry.Boot, LastCopies: entry.LastCopies.Streams, LastKnown: entry.LastCopies.Known}
 }
 
 // isDown is entry, a node's that somebody stopped, once its engine has ended: nobody answers for
 // it until what stands in for the engine says so in its place, as it does by until.
 func isDown(entry coord.NodeAway, until fleettime.Deadline) coord.NodeAway {
 	return coord.NodeAway{Node: entry.Node, Reason: coord.AwayStop, State: coord.AwayStopped, By: entry.By,
-		ByKind: entry.ByKind, OperatorID: entry.OperatorID, Since: entry.Since, Until: until, Extra: entry.Extra}
+		ByKind: entry.ByKind, OperatorID: entry.OperatorID, Since: entry.Since, Until: until, LastCopies: entry.LastCopies, Extra: entry.Extra}
 }
 
 // put has the record say entry of this node.
@@ -198,6 +199,21 @@ func (a *awayKept) at(state coord.AwayState, waits string) {
 		}
 		return says
 	})
+}
+
+// leaves has the record say what whoever starts the node after its stop has to know, and reports whether
+// that is news.
+func (a *awayKept) leaves(copies coord.LastCopies) (changed bool) {
+	if says, on := a.current(); !on || says.Reason != coord.AwayStop || says.LastCopies == copies {
+		return false
+	}
+	a.set(func(says *coord.NodeAway) *coord.NodeAway {
+		if changed = says != nil && says.Reason == coord.AwayStop; changed {
+			says.LastCopies = copies
+		}
+		return says
+	})
+	return changed
 }
 
 // waitsNoMore has the record say of a node that waited to go that it goes, before anything of it ends:

@@ -549,18 +549,19 @@ func copiedOn(t *testing.T, q *Queue, body []byte) *copyRead {
 	return q.copiesOf(copiedStream, leader)
 }
 
-// A COPY READ WHOSE FIRST PULL THE CLUSTER DROPS MAKES ITS CONSUMER AGAIN.
+// A COPY READ WHOSE FIRST PULL REACHES NOBODY MAKES ITS CONSUMER AGAIN.
 //
-// A cluster routinely drops a new consumer's first pull, and a read that waits
-// out its pull (minutes, raw at the floor) waits for a delivery never asked
-// for. So a pull quiet for a second asks its consumer, and one holding no pull
-// and having delivered nothing is made again at once. Here a probe's and a raw
-// read's first pulls are dropped, on a link so slow the raw read's message
-// takes hours: each answers within a minute.
+// A cluster routinely drops a new consumer's first pull, or refuses it for want of
+// anybody serving it. A read that waits out its pull (minutes, raw at the floor)
+// waits for a delivery never asked for. So a pull quiet for a second, or refused,
+// asks its consumer, and one holding no pull and having delivered nothing is made
+// again at once. Here a probe's and a raw read's first pulls are lost each way, on a
+// link so slow the raw read's message takes hours: each answers within a minute.
 //
 // Mutation: wait out a quiet pull on the consumer it was asked of, rather
-// than ask the consumer and make it again, and the raw read waits for hours.
-func TestACopyReadWhoseFirstPullTheClusterDropsMakesItsConsumerAgain(t *testing.T) {
+// than ask the consumer and make it again, and the raw read waits for hours; fail a
+// read on a pull nobody received, and each refused one does.
+func TestACopyReadWhoseFirstPullReachesNobodyMakesItsConsumerAgain(t *testing.T) {
 	t.Parallel()
 	ns, q := leafLinkedQueue(t, probeDomain())
 	q.link.pace = time.Hour
@@ -590,23 +591,27 @@ func TestACopyReadWhoseFirstPullTheClusterDropsMakesItsConsumerAgain(t *testing.
 			return err
 		}},
 	} {
-		dropped := jsapitest.DropFirst(t, ns, jsapitest.ConsumerNext(copiedStream), 1,
-			nats.Token(leaderReadsToken))
-		done := make(chan error, 1)
-		go func() { done <- read.read(t.Context()) }()
-		liveness := time.NewTimer(time.Minute) //fixedwait:liveness
-		select {
-		case err := <-done:
-			liveness.Stop()
-			if err != nil {
-				t.Errorf("%s whose first pull was dropped: %v", read.name, err)
+		for _, way := range []struct {
+			name string
+			lose func(testing.TB, *server.Server, string, int, ...nats.Option) *jsapitest.Held
+		}{{"dropped", jsapitest.DropFirst}, {"refused", jsapitest.UnservedFirst}} {
+			lost := way.lose(t, ns, jsapitest.ConsumerNext(copiedStream), 1, nats.Token(leaderReadsToken))
+			done := make(chan error, 1)
+			go func() { done <- read.read(t.Context()) }()
+			liveness := time.NewTimer(time.Minute) //fixedwait:liveness
+			select {
+			case err := <-done:
+				liveness.Stop()
+				if err != nil {
+					t.Errorf("%s whose first pull was %s: %v", read.name, way.name, err)
+				}
+			case <-liveness.C:
+				t.Fatalf("%s whose first pull was %s answered nothing in a minute: it waited "+
+					"on a consumer that never got the pull", read.name, way.name)
 			}
-		case <-liveness.C:
-			t.Fatalf("%s whose first pull was dropped answered nothing in a minute: it waited "+
-				"on a consumer that never got the pull", read.name)
-		}
-		if n := dropped.Count(); n != 1 {
-			t.Errorf("%s: %d pulls were dropped, want the first", read.name, n)
+			if n := lost.Count(); n != 1 {
+				t.Errorf("%s: %d pulls were %s, want the first", read.name, n, way.name)
+			}
 		}
 	}
 }

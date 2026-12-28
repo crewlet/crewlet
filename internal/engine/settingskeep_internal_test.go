@@ -465,7 +465,7 @@ func TestANodeThatGoesBackKeepsWhatItsCopiesAloneHold(t *testing.T) {
 							if tc.inTurn {
 								is = shortcopy.Settling{Member: []string{"node-c", "node-b"}[i%2], Starts: i/2 + 1}
 							}
-							if up < shortcopy.SettlesWithin() {
+							if is.Until = began.Add(at + shortcopy.SettlesWithin()); up < shortcopy.SettlesWithin() {
 								queue.settling = []shortcopy.Settling{is}
 							}
 						}
@@ -493,7 +493,7 @@ func TestANodeThatGoesBackKeepsWhatItsCopiesAloneHold(t *testing.T) {
 					}
 				}
 				var said []string
-				waitsForCopy := false
+				waitsForCopy, last := false, ""
 				for _, line := range logs.records(t) {
 					detail, _ := line["detail"].(string)
 					switch line["msg"] {
@@ -501,10 +501,11 @@ func TestANodeThatGoesBackKeepsWhatItsCopiesAloneHold(t *testing.T) {
 						said = append(said, detail)
 					case "settings_change_not_taken_back":
 						waitsForCopy = waitsForCopy || strings.Contains(detail, `"node-c"`)
-						if len(tc.crashed) > 0 && strings.Contains(detail, `"node-c"`) && !strings.Contains(detail, "or 2 minutes after the last start there, 14 minutes in all at most") {
-							t.Errorf("it says %q, and not until when it waits at most", detail)
-						}
+						last = detail
 					}
+				}
+				if by := began.Add(tc.goes).UTC().Format(time.TimeOnly); len(tc.crashed) > 0 && tc.loses && !strings.Contains(last, "It goes back at "+by+" UTC at the latest, "+MayLose) {
+					t.Errorf("it says %q before it goes, want that it does at %s", last, by)
 				}
 				short := len(tc.queue.lacking) > 0 || tc.then != nil && len(tc.then.lacking) > 0 || len(tc.crashed) > 0
 				if waitsForCopy != short {
