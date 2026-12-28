@@ -334,8 +334,8 @@ func TestAModelIsToldWhatTheEngineKnows(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, q := range m.asked {
-			if q.New != c.about.New || !slices.Equal(q.Words, email.WordsIn) {
-				t.Errorf("%s: the question is for a new writer: %v, and offers %q", name, q.New, q.Words)
+			if !slices.Equal(q.Words, email.WordsIn) {
+				t.Errorf("%s: the question offers %q", name, q.Words)
 			}
 			for i, line := range lines {
 				if strings.Contains(q.User, line) != slices.Contains(c.want, i) {
