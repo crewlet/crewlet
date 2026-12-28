@@ -318,7 +318,9 @@ describe("a lead's draft of one unit", () => {
   // engine refuses a lead the replacement and the editor offers none.
   test("an agent with access at an integration is not replaced by its lead", () => {
     const company = fixtureCompany();
-    company.units![0]!.roles![1]!.integrations = { google_cloud: { enabled: true, level: "viewer" } };
+    company.units![0]!.roles![1]!.integrations = {
+      google_cloud: { enabled: true, level: "viewer" },
+    };
     const button = () => screen.getByRole("button", { name: "Replace this seat…" });
     edit(scopedState(company, "engineering"), "seat:dev");
     expect(disabled(button())).toBe(true);

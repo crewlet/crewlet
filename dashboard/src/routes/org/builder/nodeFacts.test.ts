@@ -208,7 +208,11 @@ describe("credentials", () => {
     doc.integrations = {
       ...doc.integrations,
       atlassian: { org_id: "acme" },
-      google_cloud: { provisioning: { provisioner: "crewlet-provisioner@acme-crewlet-id.iam.gserviceaccount.com" } },
+      google_cloud: {
+        provisioning: {
+          provisioner: "crewlet-provisioner@acme-crewlet-id.iam.gserviceaccount.com",
+        },
+      },
     };
     doc.units![0]!.roles![1]!.integrations = {
       confluence: { enabled: true },
@@ -224,7 +228,9 @@ describe("credentials", () => {
       return found.node;
     };
     expect(vendorIdentities(state, seat("seat:dev"))).toEqual(["its Atlassian account"]);
-    expect(vendorIdentities(state, seat("seat:account-executive"))).toEqual(["its Google Cloud service account"]);
+    expect(vendorIdentities(state, seat("seat:account-executive"))).toEqual([
+      "its Google Cloud service account",
+    ]);
     // Connected tools, a block that is off and a stale credential: no enrolment.
     expect(vendorIdentities(state, seat("seat:sre"))).toEqual([]);
 

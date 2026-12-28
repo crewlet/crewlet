@@ -195,7 +195,11 @@ describe("outside the chart", () => {
     doc.integrations = {
       ...doc.integrations,
       atlassian: { org_id: "acme" },
-      google_cloud: { provisioning: { provisioner: "crewlet-provisioner@acme-crewlet-id.iam.gserviceaccount.com" } },
+      google_cloud: {
+        provisioning: {
+          provisioner: "crewlet-provisioner@acme-crewlet-id.iam.gserviceaccount.com",
+        },
+      },
       slack: { enabled: true },
     };
     doc.units![0]!.roles![1] = {
@@ -236,7 +240,11 @@ describe("outside the chart", () => {
     doc.integrations = {
       ...doc.integrations,
       atlassian: { org_id: "acme" },
-      google_cloud: { provisioning: { provisioner: "crewlet-provisioner@acme-crewlet-id.iam.gserviceaccount.com" } },
+      google_cloud: {
+        provisioning: {
+          provisioner: "crewlet-provisioner@acme-crewlet-id.iam.gserviceaccount.com",
+        },
+      },
     };
     // Dev holds only the unit's tracker credential; Google Cloud and Atlassian are
     // connected in this company all the same.
@@ -247,14 +255,20 @@ describe("outside the chart", () => {
     const unitDoc = fixtureCompany();
     unitDoc.integrations = {
       ...unitDoc.integrations,
-      google_cloud: { provisioning: { provisioner: "crewlet-provisioner@acme-crewlet-id.iam.gserviceaccount.com" } },
+      google_cloud: {
+        provisioning: {
+          provisioner: "crewlet-provisioner@acme-crewlet-id.iam.gserviceaccount.com",
+        },
+      },
     };
     unitDoc.units![1]!.mcp_env = { google_cloud: { CLOUDSDK_CORE_PROJECT: "${SALES_PROJECT}" } };
     open(keyedState(unitDoc), "seat:account-executive");
     expect(screen.queryByText(/its Google Cloud service account/)).toBeNull();
     cleanup();
 
-    unitDoc.units![1]!.roles![0]!.integrations = { google_cloud: { enabled: true, level: "operator" } };
+    unitDoc.units![1]!.roles![0]!.integrations = {
+      google_cloud: { enabled: true, level: "operator" },
+    };
     open(keyedState(unitDoc), "seat:account-executive");
     expect(screen.getByText(/its Google Cloud service account/)).toBeDefined();
     cleanup();
