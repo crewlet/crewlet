@@ -48,7 +48,7 @@ func TestWhoseDoingItIsThatATalkIsCut(t *testing.T) {
 	}{
 		"it says nothing for too long":      {t.Context(), answered, errLate, nil},
 		"nor does it say goodbye":           {over, answered, errLate, errHasGone},
-		"the door says nothing":             {t.Context(), asking, errDoorIs, errDoorIs},
+		"the door says nothing":             {t.Context(), asking, errDoorLate, errDoorLate},
 		"it leaves without its answer":      {t.Context(), asking, io.EOF, nil},
 		"it goes silent":                    {t.Context(), answered, io.ErrUnexpectedEOF, nil},
 		"it crashes":                        {t.Context(), answered, walled.ErrStopped, walled.ErrStopped},
@@ -63,7 +63,7 @@ func TestWhoseDoingItIsThatATalkIsCut(t *testing.T) {
 	if err := new(conversation).cameTo(t.Context(), io.EOF); err != nil {
 		t.Errorf("one that is over is %v", err)
 	}
-	for c, want := range map[*course]error{asking: errDoorIs, answered: errLate} {
+	for c, want := range map[*course]error{asking: errDoorLate, answered: errLate} {
 		if err := c.late(); !errors.Is(err, want) {
 			t.Errorf("a talk that is late is %v, want %v", err, want)
 		}

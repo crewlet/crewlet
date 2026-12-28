@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/email/smtptalk"
@@ -66,6 +67,7 @@ func (p *porter) Mail(_ context.Context, e smtptalk.Envelope) smtptalk.Answer {
 func (p *porter) Rcpt(_ context.Context, to mailtext.Address) smtptalk.Answer {
 	return p.ask("rcpt", to.String())
 }
+
 func (p *porter) Unheard(context.Context) { p.ask("unheard", "") }
 
 func (p *porter) Message(ctx context.Context, e smtptalk.Envelope, message io.Reader) smtptalk.Answer {
@@ -143,11 +145,14 @@ func anyKey() *tls.Config { return &tls.Config{InsecureSkipVerify: true} }
 func (d *dialog) leaves() { _ = d.conn.Close() }
 
 // speaks has a server talk with a mail server, by the name that a stand-in takes for its script.
+// That one's address is written as a listener has it that hears both kinds.
 func speaks(ctx context.Context, t testing.TB, s *Server, name string, door smtptalk.Door) (*dialog, <-chan error) {
 	t.Helper()
 	its, mine := connected(t)
 	over := make(chan error, 1)
-	go func() { over <- s.serve(ctx, its, caller{Client: netip.MustParseAddr(client), Name: name}, door) }()
+	go func() {
+		over <- s.serve(ctx, its, caller{Client: netip.MustParseAddr("::ffff:" + client), Name: name}, door)
+	}()
 	return newDialog(mine), over
 }
 
@@ -323,6 +328,37 @@ func TestADoorHearsThatItsClientHasLeft(t *testing.T) {
 	}
 	if was := door.was(); was[len(was)-1] != "unheard" {
 		t.Errorf("the door is asked %q", was)
+	}
+}
+
+// A TALK THAT THE ENGINE GIVES UP IS OVER IN ITS PROCESS TOO. The door has given its place back by
+// then, so one that went on would be one more than it lets in, and nobody would hear of it. Here
+// the answer is longer than any message between the two may be, which is a fault of this side
+// alone: nobody else's talk ends for it, and the log says so.
+func TestATalkThatIsGivenUpIsOver(t *testing.T) {
+	said := logged(t)
+	s := opened(t, Options{Folder: t.TempDir()})
+	s.texts.free = 0
+	d, over := speaks(t.Context(), t, s, here, &porter{answers: map[string]smtptalk.Answer{"mail": {Code: 250, Text: strings.Repeat("x", walled.MaxMessage)}}})
+	if err := d.conn.SetReadDeadline(time.Now().Add(time.Minute)); err != nil { // else this would hang where a talk goes on
+		t.Fatal(err)
+	}
+	d.hears()
+	d.says("EHLO out.example.com")
+	if heard := d.says("MAIL FROM:<ada@example.com>"); heard != "451 4.3.0 No answer just now, try again later" {
+		t.Errorf("the mail server hears %q", heard)
+	}
+	if err := <-over; err == nil || !strings.Contains(err.Error(), "cannot be sent") {
+		t.Errorf("the talk is %v", err)
+	}
+	if heard := d.hears(); heard != "421 4.3.2 This server is stopping, try again later" {
+		t.Errorf("behind that it hears %q", heard)
+	}
+	if left := processes(); len(left) != 1 {
+		t.Errorf("there are the processes %v, want the one that is not to blame", left)
+	}
+	if lines := said.String(); strings.Count(lines, "level=ERROR msg=email_not_served") != 1 || strings.Count(lines, "\n") != 1 {
+		t.Errorf("the log says %q", lines)
 	}
 }
 

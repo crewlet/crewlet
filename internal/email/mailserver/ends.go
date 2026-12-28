@@ -79,9 +79,9 @@ const (
 	outcomeFailed     outcome = "failed"      // on the engine's side, as where the email cannot be read
 	outcomeUnfit      outcome = "unfit"       // an email of our own that can't be sent as it is written
 
-	// outcomeNoRoom is no end, and nothing counts it: an email was put off for want of a place
-	// on the disk, which has a line like the ends have.
-	outcomeNoRoom outcome = "no_room"
+	// These two are no ends, and nothing counts them. They have a line like the ends have.
+	outcomeNoRoom    outcome = "no_room"    // an email was put off for want of a place on the disk
+	outcomeNotServed outcome = "not_served" // a connection came to nothing, for no end of a process
 )
 
 // judged is how a process ended whose work came to err, and what more there is to say to
@@ -161,6 +161,8 @@ func (e event) tell(why string, untold int) {
 		log.Error("email_lock_open", "job", e.job, "why", why, "untold", untold)
 	case outcomeNoRoom:
 		log.Warn("email_no_room", "why", why, "untold", untold)
+	case outcomeNotServed:
+		log.Error("email_not_served", "why", why, "untold", untold)
 	}
 }
 

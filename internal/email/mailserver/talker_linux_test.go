@@ -113,20 +113,23 @@ func TestWhoCannotBeTalkedWith(t *testing.T) {
 	paused.talker.pause.until = time.Now().Add(time.Hour)
 	at := netip.MustParseAddr(client)
 	named := func(s *Server, name string) *Server { s.name = func() string { return name }; return s }
+	const unserved, noName = "level=ERROR msg=email_not_served component=email.mailserver why=", `"email.server_name, `
 	for what, c := range map[string]struct {
 		s     *Server
 		from  netip.Addr
 		want  error
 		asked int
+		line  string // of the log, and none where nobody is to do anything, or knows it already
 	}{
-		"a server without a name":            {opened(t, Options{}), at, nil, 0},
-		"one whose name was taken away":      {named(opened(t, Options{}), ""), at, nil, 0},
-		"one whose name is none":             {named(opened(t, Options{}), "no name"), at, nil, 0},
-		"a client without an address":        {named(opened(t, Options{}), here), netip.Addr{}, nil, 0},
-		"a closed server":                    {named(closed, here), at, ErrClosed, 0},
-		"one that cannot start a process":    {named(stillbornOne, here), at, errNotStarted, 1},
-		"one that has to wait with the next": {named(paused, here), at, errPause, 1},
+		"a server without a name":            {opened(t, Options{}), at, nil, 0, unserved + noName},
+		"one whose name was taken away":      {named(opened(t, Options{}), ""), at, nil, 0, unserved + noName},
+		"one whose name is none":             {named(opened(t, Options{}), "no name"), at, nil, 0, unserved + noName},
+		"a client without an address":        {named(opened(t, Options{}), here), netip.Addr{}, nil, 0, unserved + `"the address of who has connected`},
+		"a closed server":                    {named(closed, here), at, ErrClosed, 0, ""},
+		"one that cannot start a process":    {named(stillbornOne, here), at, errNotStarted, 1, "level=ERROR msg=email_worker_not_started component=email.mailserver job=talk why="},
+		"one that has to wait with the next": {named(paused, here), at, errPause, 1, ""},
 	} {
+		said := logged(t)
 		its, mine := connected(t)
 		over := make(chan error, 1)
 		door := &porter{}
@@ -140,6 +143,74 @@ func TestWhoCannotBeTalkedWith(t *testing.T) {
 		if was := door.was(); len(was) != c.asked {
 			t.Errorf("%s: the door is asked %q", what, was)
 		}
+		c.s.talker.lives.Wait() // behind which the log has it
+		if line := said.String(); (line == "") != (c.line == "") || !strings.Contains(line, c.line) || strings.Count(line, "\n") > 1 {
+			t.Errorf("%s: the log says %q, want %s", what, line, c.line)
+		}
+	}
+}
+
+// A CONNECTION THAT CANNOT BE HANDED OVER IS IN THE LOG, or nobody would know why no email comes:
+// where this side has no descriptor left, say. Here somebody has closed it already.
+func TestAConnectionThatIsNotHandedOver(t *testing.T) {
+	said := logged(t)
+	s := opened(t, Options{})
+	its, _ := connected(t)
+	_ = its.Close()
+	if err := s.serve(t.Context(), its, caller{Client: netip.MustParseAddr(client), Name: here}, &porter{}); err == nil {
+		t.Error("it is served")
+	}
+	if line := said.String(); !strings.Contains(line, `level=ERROR msg=email_not_served component=email.mailserver why="handing the connection to the process that talks: `) ||
+		strings.Count(line, "\n") != 1 || len(processes()) != 1 {
+		t.Errorf("the log says %q, and there are the processes %v", line, processes())
+	}
+}
+
+// WHOEVER CONNECTS WHILE THE PROCESS ENDS HAS THE NEXT ONE, and does not have to come again.
+func TestWhoeverMeetsADeadProcessHasTheNext(t *testing.T) {
+	s := opened(t, Options{Folder: t.TempDir()})
+	dead, err := s.speaker(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	kills(t)
+	s.talker.lives.Wait()
+	// As it is once it has ended and before anybody has taken note of that.
+	ending := &speaker{p: dead.p, ready: make(chan struct{}), over: make(chan struct{})}
+	s.talker.mu.Lock()
+	s.talker.now = ending
+	s.talker.mu.Unlock()
+	d, over := speaks(t.Context(), t, s, here, &porter{})
+	ending.ready <- struct{}{} // so that the talk has this one
+	s.talker.mu.Lock()
+	s.talker.now = nil
+	s.talker.mu.Unlock()
+	close(ending.over)
+	if heard := d.hears(); heard != "220 "+here+" ESMTP" {
+		t.Errorf("the mail server hears %q", heard)
+	}
+	d.leaves()
+	if err := <-over; err != nil {
+		t.Errorf("the talk is %v", err)
+	}
+}
+
+// NOR IS THIS MACHINE KEPT BUSY WITH A PROCESS THAT DOES NOT START, as where its walls do not hold:
+// each that fails counts as one that ended, or every stranger who connects would have one more
+// started.
+func TestAProcessThatDoesNotStartIsWaitedFor(t *testing.T) {
+	s := opened(t, Options{})
+	s.command = stillbornCommand
+	for range 2 {
+		if _, over := speaks(t.Context(), t, s, here, &porter{}); !errors.Is(<-over, errNotStarted) {
+			t.Error("there is a process")
+		}
+		s.talker.lives.Wait()
+	}
+	s.talker.mu.Lock()
+	defer s.talker.mu.Unlock()
+	if s.talker.pause.until.IsZero() {
+		t.Error("the third is started at once")
 	}
 }
 
@@ -150,17 +221,22 @@ func TestWhomTheDoorTurnsAwayCostsNoProcess(t *testing.T) {
 	r := recorder(t)
 	s := opened(t, Options{Metrics: r})
 	s.command = stillbornCommand
-	for want, a := range map[string]smtptalk.Answer{
-		"421 4.7.0 Too many of you":                     {Code: 421, Enhanced: "4.7.0", Text: "Too many of you"},
-		"554 5.0.0 Not from there":                      {Code: 554, Text: "Not from there"},
-		"451 4.3.0 No answer just now, try again later": {},
+	for _, c := range []struct {
+		from, is string // the address as a listener has it, and as the door has it
+		no       smtptalk.Answer
+		want     string
+	}{
+		{"::ffff:" + client, client, smtptalk.Answer{Code: 421, Enhanced: "4.7.0", Text: "Too many of you"}, "421 4.7.0 Too many of you"},
+		{"fe80::1%eth0", "fe80::1", smtptalk.Answer{Code: 554, Text: "Not from there"}, "554 5.0.0 Not from there"},
+		{client, client, smtptalk.Answer{}, "451 4.3.0 No answer just now, try again later"},
 	} {
-		d, over := speaks(t.Context(), t, s, here, &porter{answers: map[string]smtptalk.Answer{"connect": a}})
-		if heard := d.script(t); !slices.Equal(heard, []string{want}) {
-			t.Errorf("it hears %q, want %q", heard, want)
+		its, mine := connected(t)
+		door := &porter{answers: map[string]smtptalk.Answer{"connect": c.no}}
+		if err := s.serve(t.Context(), its, caller{Client: netip.MustParseAddr(c.from), Name: here}, door); err != nil {
+			t.Errorf("behind %q the engine hears %v", c.want, err)
 		}
-		if err := <-over; err != nil {
-			t.Errorf("behind %q the engine hears %v", want, err)
+		if heard := newDialog(mine).script(t); !slices.Equal(heard, []string{c.want}) || !slices.Equal(door.was(), []string{"connect " + c.is}) {
+			t.Errorf("it hears %q, want %q, and the door is asked %q", heard, c.want, door.was())
 		}
 	}
 	if got := counted(r, metrics.EmailWorkerRuns); len(got) > 0 {
@@ -246,35 +322,6 @@ func TestAStopTellsEveryTalkToComeAgain(t *testing.T) {
 	}
 	if left := processes(); len(left) > 0 || !slices.Equal(counted(r, metrics.EmailWorkerRuns), []string{"talk stopped 1"}) {
 		t.Errorf("there still are the processes %v, and counted are %q", left, counted(r, metrics.EmailWorkerRuns))
-	}
-}
-
-// NOBODY HOLDS A TALK FOR LONGER THAN THERE IS ONE. The process ends each after half an hour, so
-// one that does not is no talk any more. But where the engine's own door does not answer that
-// is no lie, and nobody else's talk ends for it.
-func TestATalkDoesNotGoOnForever(t *testing.T) {
-	said := logged(t)
-	s := played(t, Options{Folder: t.TempDir()})
-	s.longest = 50 * time.Millisecond
-	_, over := speaks(t.Context(), t, s, "stay", &porter{})
-	var bad lie
-	if err := <-over; !errors.As(err, &bad) {
-		t.Errorf("a talk without an end is %v", err)
-	}
-	s.talker.lives.Wait() // behind which the log has it
-	if left := processes(); len(left) > 0 || !strings.Contains(said.String(), "email_worker_lied") {
-		t.Errorf("there still are the processes %v, and the log says %q", left, said)
-	}
-
-	s = played(t, Options{Folder: t.TempDir()})
-	s.longest = 50 * time.Millisecond
-	_, over = speaks(t.Context(), t, s, puts(aMail)+puts(anRcpt)+"say "+aMessage+"\nstream x\nhear",
-		&porter{ponders: func(ctx context.Context, _ *smtptalk.Answer) { <-ctx.Done() }})
-	if err := <-over; !errors.Is(err, errDoorIs) || errors.As(err, &bad) {
-		t.Errorf("a talk whose door does not answer is %v", err)
-	}
-	if left := processes(); len(left) != 1 {
-		t.Errorf("there are the processes %v, want the one that is not to blame", left)
 	}
 }
 

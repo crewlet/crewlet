@@ -93,13 +93,16 @@ func (s *Server) connect(ctx context.Context, c *net.TCPConn) (*speaker, *walled
 			return nil, nil, err
 		}
 		ch, err := one.p.Open(ctx, c)
-		if err == nil {
+		switch {
+		case err == nil:
 			return one, ch, nil
+		case one.p.Err() != nil:
+			<-one.over // it has just ended, and the next one has this talk
+		case ctx.Err() != nil:
+			return nil, nil, context.Cause(ctx)
+		default:
+			return nil, nil, s.unserved(fmt.Errorf("handing the connection to the process that talks: %w", err))
 		}
-		if one.p.Err() == nil {
-			return nil, nil, fmt.Errorf("mailserver: handing a connection to the process that talks: %w", err)
-		}
-		<-one.over // it has just ended, and the next one has this talk
 	}
 }
 

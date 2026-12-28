@@ -104,12 +104,13 @@ func (c *course) ends() error {
 	return nil
 }
 
-// late is whose doing it is that the talk goes on for longer than there is one.
+// late says who is to blame for a talk that goes on for too long: the door where a question waits
+// for its answer, and else the process.
 func (c *course) late() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.waits {
-		return errDoorIs
+		return errDoorLate
 	}
 	return errLate
 }

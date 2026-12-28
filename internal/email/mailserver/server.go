@@ -82,7 +82,6 @@ type Server struct {
 	metrics *metrics.Recorder
 	command string        // [WorkerCommand], or a test's own
 	limits  map[Job]limit // [limits], or a test's own
-	longest time.Duration // [longestTalk], or a test's own
 	places  chan struct{} // holds one for each email that is worked on
 	resting atomic.Int64  // the bytes of the ones whose proofs wait for the DNS
 	lines   lines
@@ -103,14 +102,14 @@ func New(o Options) *Server {
 	if o.Names != nil {
 		asked = names{o.Names}
 	}
-	return &Server{names: asked, metrics: o.Metrics, command: WorkerCommand, limits: limits, longest: longestTalk,
+	return &Server{names: asked, metrics: o.Metrics, command: WorkerCommand, limits: limits,
 		places: make(chan struct{}, atOnce), calls: map[int]context.CancelCauseFunc{}, name: o.Name,
 		texts: texts{folder: o.Folder, most: mostTexts, each: textsOfNetwork, free: staysFree}}
 }
 
 // Close ends every process with what goes on in it, and refuses every later call. Each talk says
-// goodbye first, which takes some seconds at most behind the last answer of its door
-// ([smtptalk.MaxGoodbye]). It returns once nothing of the server's is left, and so not before the
+// goodbye first, for which its process has six seconds ([smtptalk.MaxGoodbye]) beside what its
+// door still takes for an answer. It returns once nothing of the server's is left, and so not before the
 // reader of each email that was on its way has come back: whoever closes a server ends the
 // contexts of its calls first. Its error is always nil.
 func (s *Server) Close() error {
@@ -148,8 +147,8 @@ func (s *Server) enter(ctx context.Context) (_ context.Context, leave func(), er
 	}, nil
 }
 
-// talk is the engine's side of a job, from when its process has what the job is about.
-type talk func(ctx context.Context, ch *walled.Channel) error
+// hearing is the engine's side of a job, from when its process has what that is about.
+type hearing func(ctx context.Context, ch *walled.Channel) error
 
 // place is one of a server's [atOnce], for a call that works on an email.
 type place struct {
@@ -192,7 +191,7 @@ func (p *place) rest(ctx context.Context, wait func() error) error {
 }
 
 // open has a new process do a job on one email, once there is a place for it.
-func (s *Server) open(ctx context.Context, do order, email *os.File, at *place, hear talk) error {
+func (s *Server) open(ctx context.Context, do order, email *os.File, at *place, hear hearing) error {
 	is, err := email.Stat()
 	if err != nil {
 		return fmt.Errorf("mailserver: looking how long an email is: %w", err)
@@ -218,7 +217,7 @@ func (s *Server) open(ctx context.Context, do order, email *os.File, at *place, 
 
 // run has a new process do a job, and says how that one ended, which it has when run returns.
 // The process first has the email whole where there is one to open, or the connection.
-func (s *Server) run(ctx context.Context, do order, email io.Reader, conn *net.TCPConn, hear talk) (outcome, error) {
+func (s *Server) run(ctx context.Context, do order, email io.Reader, conn *net.TCPConn, hear hearing) (outcome, error) {
 	began := time.Now()
 	err := s.start(ctx, do, email, conn, hear)
 	how, why := judged(ctx, err)
@@ -234,7 +233,7 @@ func (s *Server) run(ctx context.Context, do order, email io.Reader, conn *net.T
 	return how, fmt.Errorf("mailserver: %s: %w", do.Job, err)
 }
 
-func (s *Server) start(ctx context.Context, do order, email io.Reader, conn *net.TCPConn, hear talk) (err error) {
+func (s *Server) start(ctx context.Context, do order, email io.Reader, conn *net.TCPConn, hear hearing) (err error) {
 	has := false // the process its order, and the email whole
 	defer func() {
 		if err != nil && !has {

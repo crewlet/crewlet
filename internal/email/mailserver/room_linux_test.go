@@ -131,7 +131,7 @@ type taken struct {
 
 // measured has a process do a job, as [Server.start] does, and looks at it from outside
 // before it ends.
-func measured(t testing.TB, do order, conn *net.TCPConn, hear talk) taken {
+func measured(t testing.TB, do order, conn *net.TCPConn, hear hearing) taken {
 	t.Helper()
 	with := limits[do.Job]
 	p, err := walled.Start(t.Context(), walled.Command{Name: WorkerCommand, Memory: with.memory, CPU: with.cpu})
@@ -190,7 +190,7 @@ func BenchmarkRoom(b *testing.B) {
 			email, records := h.email(b)
 			report(b, func() taken {
 				do := order{Job: h.job, Size: int64(len(email))}
-				var hear talk = new(reading).hear
+				var hear hearing = new(reading).hear
 				if h.job == JobProof {
 					do.Envelope = mailproof.Envelope{Client: netip.MustParseAddr(client), Helo: "mail.example.com", From: address(b, "ada@example.com")}
 					hear = (&proof{dns: asking(dns(records)), at: place{s: New(Options{})}}).hear

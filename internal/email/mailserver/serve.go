@@ -42,8 +42,8 @@ const longestTalk = smtptalk.MaxTalk + time.Minute
 //
 // THE TALK HAPPENS IN A PROCESS THAT EVERY TALK IS IN, so all of them end where that one does,
 // and whoever was to bring an email brings it again. The next talk has a new one. An error is
-// why there was no talk, or why it was cut: what is to be said of that to whoever runs this
-// machine is in the log already.
+// why there was no talk, or why it was cut. What whoever runs this machine has to know of that
+// is in the log already.
 //
 // Once ctx is over, or the server closes, the talk says goodbye: 421, or first the door's last
 // answer, which has to come soon then ([smtptalk.Door]).
@@ -54,15 +54,21 @@ func (s *Server) Serve(ctx context.Context, c *net.TCPConn, client netip.Addr, d
 	}
 	if _, err := mailtext.ParseDomain(name); err != nil {
 		smtptalk.Refuse(c, notServed)
-		return fmt.Errorf("mailserver: Options.Name, by which this server answers: %w", err)
+		return s.unserved(errors.New("email.server_name, by which this server answers, is missing or no host name"))
 	}
 	return s.serve(ctx, c, caller{Client: client, Name: name}, door)
+}
+
+// unserved has the log say why a connection came to nothing, where no process ended that says it.
+func (s *Server) unserved(why error) error {
+	s.tell(event{JobTalk, outcomeNotServed}, why.Error())
+	return fmt.Errorf("mailserver: %s: %w", JobTalk, why)
 }
 
 func (s *Server) serve(ctx context.Context, c *net.TCPConn, with caller, door smtptalk.Door) error {
 	if with.Client = with.Client.Unmap().WithZone(""); !with.Client.IsValid() {
 		smtptalk.Refuse(c, notServed)
-		return errors.New("mailserver: the address of who has connected is missing")
+		return s.unserved(errors.New("the address of who has connected is missing"))
 	}
 	ctx, leave, err := s.enter(ctx)
 	if err != nil {
@@ -83,32 +89,39 @@ func (s *Server) serve(ctx context.Context, c *net.TCPConn, with caller, door sm
 	t := &conversation{s: s, door: door, ch: ch, course: course{envelope: smtptalk.Envelope{Client: with.Client}}}
 	err = t.run(ctx, order{Job: JobTalk, Caller: with})
 	var said lie
-	if errors.As(err, &said) {
+	switch {
+	case err == nil:
+		return nil
+	case errors.As(err, &said):
 		one.lied(said)
+	case one.p.Err() == nil && ctx.Err() == nil:
+		return s.unserved(err) // so it was cut by this side, and nobody was told to stop
 	}
-	if ended := one.why(); err != nil && ended != nil {
-		err = ended
-	}
-	if err != nil {
-		return fmt.Errorf("mailserver: %s: %w", JobTalk, err)
-	}
-	return nil
+	return fmt.Errorf("mailserver: %s: %w", JobTalk, err)
 }
 
 // conversation is the engine's side of one talk.
 type conversation struct {
 	s      *Server
 	door   smtptalk.Door
-	ch     *walled.Channel
+	ch     channel
 	course course
 	stop   context.CancelFunc // of the last question, for whoever listens
 	told   bool               // the door knows that nobody heard its last word on an email
 }
 
-// What a talk is that is not over by the time that each is, by whom it waits for.
+// channel is the one to the talk's process, a [walled.Channel].
+type channel interface {
+	Send(ctx context.Context, v any) error
+	Receive(ctx context.Context, v any) error
+	ReceiveStream(ctx context.Context, w io.Writer, most int64) (int64, error)
+}
+
+// Why a talk was cut that went on for too long: its process did not end it, or the engine's door
+// did not answer.
 var (
-	errLate   = errors.New("the talk did not end in its time")
-	errDoorIs = errors.New("the door did not answer in the time of the talk")
+	errLate     = errors.New("the talk did not end in its time")
+	errDoorLate = errors.New("the door did not answer in the time of the talk")
 )
 
 // run answers a talk until that is over. The door is asked here, and somebody else listens
@@ -116,7 +129,7 @@ var (
 func (t *conversation) run(ctx context.Context, begin order) error {
 	// The channel has a context of its own, or the end of ctx would leave no way to say so.
 	talk, end := context.WithCancelCause(context.WithoutCancel(ctx))
-	late := time.AfterFunc(t.s.longest, func() { end(t.course.late()) })
+	late := time.AfterFunc(longestTalk, func() { end(t.course.late()) })
 	defer late.Stop()
 	questions := make(chan func() smtptalk.Answer)
 	var heard error
@@ -129,6 +142,9 @@ func (t *conversation) run(ctx context.Context, begin order) error {
 		defer close(questions)
 		heard = t.listen(ctx, talk, questions)
 	})
+	// What the process has left once it was told to end, and since when it runs. ONLY THE DOOR'S
+	// OWN TIME DOES NOT COUNT: whoever got in could else ask on and on, and hold up [Server.Close].
+	goodbye, since := smtptalk.MaxGoodbye, time.Time{}
 	for told := ctx.Done(); ; {
 		var say answering
 		select {
@@ -139,14 +155,16 @@ func (t *conversation) run(ctx context.Context, begin order) error {
 				return t.cameTo(ctx, heard)
 			}
 			if told == nil {
-				late.Stop() // the goodbye begins behind the door's last answer
+				late.Stop()
+				goodbye -= time.Since(since)
 			}
 			a := ask()
 			t.course.hears(a)
 			say.Answer = &a
 		}
 		if told == nil {
-			late.Reset(smtptalk.MaxGoodbye)
+			since = time.Now()
+			late.Reset(goodbye)
 		}
 		// Of a process that is gone the listener hears how it ended.
 		if err := t.ch.Send(talk, say); err != nil && !isGone(err) {
@@ -155,7 +173,7 @@ func (t *conversation) run(ctx context.Context, begin order) error {
 	}
 }
 
-// cameTo is what a talk came to, by why nothing more is heard of it.
+// cameTo is how a talk ended, from the error that its listener stopped with.
 func (t *conversation) cameTo(ctx context.Context, heard error) error {
 	switch {
 	case errors.Is(heard, io.EOF):
@@ -165,7 +183,7 @@ func (t *conversation) cameTo(ctx context.Context, heard error) error {
 	case errors.Is(heard, errLate) && ctx.Err() != nil:
 		return context.Cause(ctx) // its goodbye was given up
 	case errors.Is(heard, errLate):
-		return lie("it held a talk for longer than there is one")
+		return lie("it did not end a talk that had gone on for longer than any may")
 	}
 	return heard
 }
