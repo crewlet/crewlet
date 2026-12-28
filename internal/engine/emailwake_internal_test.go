@@ -122,11 +122,14 @@ func (b *sharedBook) End(ctx context.Context, id uuid.UUID, by string, o email.O
 func (b *sharedBook) Due(ctx context.Context, r email.Ripe) ([]email.Message, error) {
 	due, err := b.Book.Due(ctx, r)
 	b.mu.Lock()
-	after := b.atDue
+	after, unread := b.atDue, b.unread
 	b.atDue = nil
 	b.mu.Unlock()
 	if after != nil {
 		after()
+	}
+	if unread {
+		return nil, errors.New("nobody answers")
 	}
 	return due, err
 }
@@ -154,6 +157,13 @@ func (b *sharedBook) List(ctx context.Context, f email.Filter) ([]email.Message,
 		return nil, false, nil
 	}
 	return b.Book.List(ctx, f)
+}
+
+// answers has nothing be read out of it from now on, or everything again.
+func (b *sharedBook) answers(does bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.unread = !does
 }
 
 // before has run run before a text is read.

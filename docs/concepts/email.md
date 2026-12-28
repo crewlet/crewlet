@@ -143,7 +143,7 @@ Then follows exactly the text that the checks read, [in a fence](agent-runtime.m
 
 **A burst holds up nobody else.** An agent is given the emails of outsiders whom no agent has answered yet three at a time, and one it was given an hour ago counts no longer. [`notification_rate_limit`](event-system.md#inbox-batching--coalescing) neither counts nor drops an email. While an agent is [paused](agent-runtime.md#pausing-a-seat) its emails wait where they are, and the 24 hours go on.
 
-**An agent hears of its own emails too**: of one that needs other words, one that will not leave, and one that didn't arrive or may not have. It is told why in Crewlet's own words, never in those of a model or of the other mail server, and the turn works for whoever is on the other side of the thread. If what it wrote can't be read for an hour, it is told without it.
+**An agent hears of its own emails too**: of one that needs other words, one that will not leave, and one that didn't arrive or may not have. It is told why in Crewlet's own words, never in those of a model or of the other mail server, and the turn works for whoever is on the other side of the thread. So of an email to a colleague who has no active account under that address any more it hears nothing. If what it wrote can't be read for an hour, it is told without it.
 
 ## What every email says
 
@@ -166,9 +166,10 @@ Then it goes straight to the mail server that the receiver's domain names, over 
 What an agent wrote waits until [the check](#the-checks) says that it may leave. That word holds for a day, and an email whose first try comes later is checked again. An email never leaves once
 
 - a check says so, or wants other words for the third time;
-- three checks had [no word](#without-a-word) for it from a model that works;
+- three checks had [no word](#without-a-word) for it from a model that works, or none came to a word for a day. A time in which no model could be asked is no part of that day;
 - it has ended the server that was checking it, four times in a row;
-- it is for one of your people who has left the company since it was written, or has another address.
+- it is for one of your people, and nobody active in the company has that address any more;
+- for a day no server could read it, or an email in its thread that the check needs, because a file is gone. Until then it waits, and goes on once the file is back.
 
 **Whoever waits for an answer then gets one fixed sentence**, and so does whoever has none after 24 hours: `I can't help with this by email.` Behind it stands your `contact`, or for one of your people that they can ask in chat. No agent wrote it and nobody can change it, so no model checks it.
 
@@ -180,12 +181,12 @@ Each mail server takes on whatever is due. What one had in hand as it broke down
 |---|---|
 | takes the email | it has arrived |
 | says no for good | the agent is told. If the address doesn't exist, nobody writes to it again |
-| says later, or can't be reached | it is tried again after 5, 15 and 30 minutes, 1 and 2 hours, and then every 3 hours. After 44 tries, or five days, the agent is told |
+| says later, or can't be reached | it is tried again after 5, 15 and 30 minutes, 1 and 2 hours, and then every 3 hours. After 44 tries, which take five days if nothing holds them up, the agent is told |
 | breaks off before it answers the last bytes | it may have the email. That is sent once more, and never a third time. After the second time the agent is told that nobody knows |
 
-**A second copy arrives only in the last case**, or where a server of yours breaks down at that very moment. Every other delivery is written down before its last bytes leave, so no two servers send the same email.
+**A second copy arrives only where nobody hears the answer to the last bytes**: in the last case, where a server of yours breaks down at that moment, and where it is stopped or email goes off then and no answer comes within a minute. Every delivery is written down before its last bytes leave, so no two servers send the same email at once.
 
-One server has eight deliveries under way at once, at most four of them to domains that never took an email of your agents'. One try takes 15 minutes at most. So a slow mail server holds up nobody else's email.
+One server has eight deliveries under way at once, at most four of them to domains that never took an email of your agents'. A try has two minutes until the email itself leaves. Where the other mail server takes longer, the next one has 15 minutes, but from then on such receivers have only two of the eight places between them. So all that a slow mail server takes from everybody else is one place for two minutes.
 
 ### What holds email up
 
@@ -193,7 +194,7 @@ One server has eight deliveries under way at once, at most four of them to domai
 
 **When email goes off** ([why it can](#whether-there-is-email)), a check or a delivery under way breaks off at once, and is made anew as soon as email is on. Only a delivery whose last bytes are out has a minute left for the answer. Agents can still save emails. Once email is on again, everything goes on, and whoever has waited for more than a day gets the fixed sentence.
 
-The alarm [`email_not_sent`](../reference/alarms.md) says what is in the way: at once where a server sends nothing, and after half an hour where a step waits that this server could take, as while a checking model is at its usage limit. What waits for a paused agent or for its next try is not late. The metrics `crewlet.email.waiting` and `crewlet.email.tries` ([all metrics](../reference/metrics.md)) count what waits for each step and what the tries come to.
+The alarm [`email_not_sent`](../reference/alarms.md) says what is in the way: at once where a server sends nothing, and after half an hour where a step waits that this server could take, as while a checking model is at its usage limit, or fails here each time. What waits for a paused agent, for its next try or for a slow receiver is not late. The metrics `crewlet.email.waiting` and `crewlet.email.tries` ([all metrics](../reference/metrics.md)) count what waits for each step and what the tries come to.
 
 ## Email budgets
 
