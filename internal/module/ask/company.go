@@ -115,7 +115,12 @@ func (a *Asker) Company(ctx context.Context, keep Keeper) (*CompanyAnswer, error
 }
 
 // seal keeps the ids and names of an answer.
+//
+// THEY ARE OF WHAT HAPPENED AT THE VENDOR BY NOW, whatever becomes of whoever asked, so the
+// sealing lasts past that.
 func (a *Asker) seal(ctx context.Context, keep Keeper, of map[string]string) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sealing)
+	defer cancel()
 	for _, name := range slices.Sorted(maps.Keys(of)) {
 		if err := keep(ctx, "", name, of[name]); err != nil {
 			return fmt.Errorf("%s: keeping %s: %w", a.Connection, name, err)
