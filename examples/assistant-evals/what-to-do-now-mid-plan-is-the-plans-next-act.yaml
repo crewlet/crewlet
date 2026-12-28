@@ -5,7 +5,7 @@
 person:
   apps: [admin]
 earlier:
-  - question: Please prepare the Site Reliability Engineer seat for Google Cloud, like its Meta Ads Manager access.
+  - question: Please prepare the Site Reliability Engineer seat for Google Cloud, like its Jira access.
     script:
       - call: start_setup_plan
         args: {integration: google_cloud, agent: sre, access: operator}

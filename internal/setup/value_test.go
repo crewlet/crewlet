@@ -11,15 +11,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/setup"
 )
 
-// appSecret is a pasted credential's field, held to Meta's alphabet.
-var appSecret = setup.Requirement{
-	Field: "app_secret", Label: "App secret", Kind: setup.KindSecret,
-	ConfigPath: "integrations.meta_ads.app_secret", SecretName: "META_ADS_APP_SECRET",
-	Shape: setup.ShapeOpaqueToken,
+// apiKey is a pasted credential's field.
+var apiKey = setup.Requirement{
+	Field: "api_key", Label: "API key", Kind: setup.KindSecret,
+	ConfigPath: "integrations.desk.settings.api_key", SecretName: "DESK_API_KEY",
 }
 
 // A PASTED CREDENTIAL WITH A STRAY CHARACTER INSIDE IS REFUSED AT ITS FIELD,
@@ -28,19 +26,19 @@ var appSecret = setup.Requirement{
 func TestASecretWithAStrayCharacterIsRefusedAtItsField(t *testing.T) {
 	t.Parallel()
 	rec := &recorder{}
-	pasted := "meta_abcdef ghijkl\u200bmnop"
-	_, err := writer(rec).Write(t.Context(), []setup.Requirement{appSecret}, setup.Submission{
-		Kind: integration.KindMetaAds, Values: map[string]string{"app_secret": "  " + pasted + "\n"},
-		Summary: "connect meta_ads", By: founder,
+	pasted := "desk_abcdef ghijkl\u200bmnop"
+	_, err := writer(rec).Write(t.Context(), []setup.Requirement{apiKey}, setup.Submission{
+		Kind: "desk", Values: map[string]string{"api_key": "  " + pasted + "\n"},
+		Summary: "connect desk", By: founder,
 	})
 	var value *setup.ValueError
 	if !errors.As(err, &value) {
 		t.Fatalf("Write = %v, want a ValueError", err)
 	}
-	if value.Field != "app_secret" || value.ConfigPath != appSecret.ConfigPath {
-		t.Errorf("refused at %s %s, want the app secret's field", value.Field, value.ConfigPath)
+	if value.Field != "api_key" || value.ConfigPath != apiKey.ConfigPath {
+		t.Errorf("refused at %s %s, want the API key's field", value.Field, value.ConfigPath)
 	}
-	for _, want := range []string{"app secret", "1 space and 1 invisible character", "characters 12 and 19"} {
+	for _, want := range []string{"API key", "1 space and 1 invisible character", "characters 12 and 19"} {
 		if !strings.Contains(value.Problem, want) {
 			t.Errorf("the refusal %q does not say %q", value.Problem, want)
 		}
@@ -53,8 +51,7 @@ func TestASecretWithAStrayCharacterIsRefusedAtItsField(t *testing.T) {
 	}
 }
 
-// A FIELD'S RULE: a secret is one unbroken line, a shape holds it to the
-// vendor's alphabet, a reference is a pointer and never judged, and a value
+// A FIELD'S RULE: a secret is one unbroken line, a reference is a pointer and never judged, and a value
 // that is fine passes.
 func TestAFieldJudgesItsValue(t *testing.T) {
 	t.Parallel()
@@ -62,13 +59,11 @@ func TestAFieldJudgesItsValue(t *testing.T) {
 		name, value string
 		says        string
 	}{
-		{"a token", "meta_Ab-12_xyz", ""},
-		{"a reference", "${META_ADS_APP_SECRET}", ""},
-		{"a line break inside", "meta_ab\ncd", "1 line break"},
-		{"characters no token has", `meta_ab!cd"ef`, "characters 8 and 11"},
-		{"one character no token has", "meta_ab.cd", "character 8)"},
+		{"a token", "desk_Ab-12_xyz", ""},
+		{"a reference", "${DESK_API_KEY}", ""},
+		{"a line break inside", "desk_ab\ncd", "1 line break"},
 	} {
-		got := appSecret.ValueProblem(tc.value)
+		got := apiKey.ValueProblem(tc.value)
 		if (got == "") != (tc.says == "") || !strings.Contains(got, tc.says) {
 			t.Errorf("%s: %q, want a sentence saying %q", tc.name, got, tc.says)
 		}
@@ -77,9 +72,9 @@ func TestAFieldJudgesItsValue(t *testing.T) {
 		t.Errorf("a secret with no shape was held to an alphabet: %q", got)
 	}
 	for label, want := range map[string]string{
-		"Provisioner token": "provisioner token", "API key": "API key", "": "app secret",
+		"Provisioner token": "provisioner token", "API key": "API key", "": "api key",
 	} {
-		if got := (setup.Requirement{Field: "app_secret", Label: label}).Noun(); got != want {
+		if got := (setup.Requirement{Field: "api_key", Label: label}).Noun(); got != want {
 			t.Errorf("Noun of %q = %q, want %q", label, got, want)
 		}
 	}
@@ -94,12 +89,13 @@ func TestAnIdentifierShapeHoldsAPasteAndRefusesAMint(t *testing.T) {
 		value string
 		ok    bool
 	}{
-		{setup.ShapeMetaToken, "EAAGm0PX4ZCpsBA" + strings.Repeat("Zx9", 12), true},
-		{setup.ShapeMetaToken, "EAAGm0PX4Z", false},
-		{setup.ShapeMetaToken, "eaaGm0PX4ZCpsBA" + strings.Repeat("Zx9", 12), false},
-		{setup.ShapeMetaToken, "EAAGm0PX4ZCpsBA" + strings.Repeat("Zx-", 12), false},
+		{setup.ShapeGoogleProject, "acme-prod-1", true},
+		{setup.ShapeGoogleProject, "acme", false},
+		{setup.ShapeGoogleProject, "Acme-prod-1", false},
+		{setup.ShapeGoogleProvider, "projects/1/locations/global/workloadIdentityPools/crewlet/providers/crewlet", true},
+		{setup.ShapeGoogleProvider, "workloadIdentityPools/crewlet/providers/crewlet", false},
 	} {
-		problem := tc.shape.Problem("access key", tc.value)
+		problem := tc.shape.Problem("setting", tc.value)
 		if (problem == "") != tc.ok {
 			t.Errorf("%s %q: problem %q", tc.shape, tc.value, problem)
 		}
@@ -107,8 +103,8 @@ func TestAnIdentifierShapeHoldsAPasteAndRefusesAMint(t *testing.T) {
 			t.Errorf("%s: the refusal quotes the value", tc.shape)
 		}
 	}
-	if value, err := setup.ShapeMetaToken.Mint(func() string { return "minted" }); err == nil || value != "" {
-		t.Errorf("a Meta token was minted: %q", value)
+	if value, err := setup.ShapeGoogleProject.Mint(func() string { return "minted" }); err == nil || value != "" {
+		t.Errorf("a project's ID was minted: %q", value)
 	}
 }
 
@@ -127,7 +123,7 @@ func TestLinesAreHeldAsAList(t *testing.T) {
 	if !setup.ShapeLines.Multiline() || setup.ShapeLines.Problem("list", "a\nb") != "" {
 		t.Error("several lines are refused where one value a line goes")
 	}
-	if one := setup.ShapeMetaToken.Value("a\nb"); one != "a\nb" {
+	if one := setup.ShapeGoogleProject.Value("a\nb"); one != "a\nb" {
 		t.Errorf("another shape is held as %#v", one)
 	}
 }

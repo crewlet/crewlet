@@ -63,12 +63,6 @@ type fakeAccess struct {
 	answerErr       error
 	syncs           []setupapi.AccessSync
 	plans           []seataccess.Draft
-	// identityOffered is the lanes whose vendor offers a seat its own
-	// identity; identities every identity ask, and identityErr what each
-	// answers.
-	identityOffered map[seataccess.Lane]bool
-	identities      []seataccess.IdentityAsk
-	identityErr     error
 	// requests are the agents' stored grant requests, by id, and grants
 	// every grant change a save recorded.
 	requests map[string]seataccess.GrantRequest
@@ -134,11 +128,6 @@ func (f *fakeAccess) Answer(_ context.Context, q setupapi.AccessQuery) (seatacce
 				if trip, ok := f.trip[seat.Handle]; ok {
 					la.Sync.Error.Trip = &trip
 				}
-			}
-			if f.identityOffered[lane] {
-				mode := modeOf(q.Kind, lane, la.Desired)
-				la.Identity = &seataccess.IdentityAnswer{Offered: true, Mode: mode,
-					Status: seataccess.IdentityCompanys}
 			}
 			seat.Lanes[lane] = la
 		}
@@ -453,9 +442,9 @@ func TestADraftNamesOnlyWhatTheTabOffers(t *testing.T) {
 	}
 }
 
-// WHO AN AGENT WORKS AS IS SAVED WITH THE REST where the lane's own changes make its account, by
-// an administrator, and written only where somebody said it. Elsewhere it has a route of its own.
-func TestWhoAnAgentWorksAsIsSavedWhereNothingIsHandedIn(t *testing.T) {
+// WHO AN AGENT WORKS AS IS SAVED WITH THE REST, by an administrator, and written only where
+// somebody said it. A lane that offers no choice refuses one.
+func TestWhoAnAgentWorksAsIsSavedWithTheRest(t *testing.T) {
 	t.Parallel()
 	s := newAccessSurface(t)
 	put := func(who iam.Principal, body string) *httptest.ResponseRecorder {
@@ -470,8 +459,8 @@ func TestWhoAnAgentWorksAsIsSavedWhereNothingIsHandedIn(t *testing.T) {
 	as := func(identity string) string {
 		return `{"seats": {"sre-lead": {"robots": {"enabled": true, "level": "view", "identity": "` + identity + `"}}}}`
 	}
-	if res := put(jane, as("company")); res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), "is not set by a save") {
-		t.Errorf("where a person hands an identity in, a save of one = %d %s", res.Code, res.Body)
+	if res := put(jane, as("company")); res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), "is not chosen here") {
+		t.Errorf("a save of one where none is chosen = %d %s", res.Code, res.Body)
 	}
 	s.seedDocument(t, strings.Replace(robotsCompany, robotsDigest, sharedDigest, 1))
 	s.access.options = slices.Clone(robotsOptions)
@@ -740,39 +729,4 @@ func TestAnExternalCredentialIsNotRotated(t *testing.T) {
 	if len(s.access.syncs) != 0 {
 		t.Error("a refused rotation reached the sync")
 	}
-}
-
-// modeOf is who signs d on lane, as the engine reads it: the lane's own rule,
-// so an own-only lane is always the seat's own.
-func modeOf(kind integration.Kind, lane seataccess.Lane, d seataccess.Desired) seataccess.IdentityMode {
-	if v, ok := seataccess.Lookup(kind); ok {
-		if spec, ok := v.Catalog().Lane(lane); ok && spec.Identity.Offered() {
-			return spec.Identity.ModeOf(d)
-		}
-	}
-	if d.Identity != "" {
-		return d.Identity
-	}
-	return seataccess.IdentityCompany
-}
-
-func (f *fakeAccess) Identity(_ context.Context, q setupapi.AccessQuery, handle string, lane seataccess.Lane,
-	ask seataccess.IdentityAsk, _ iam.Actor) (seataccess.IdentityCheck, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.identities = append(f.identities, ask)
-	if f.identityErr != nil {
-		return seataccess.IdentityCheck{}, f.identityErr
-	}
-	for r := range q.Company.EachRole() {
-		if r.Seat().Handle() == handle && modeOf(q.Kind, lane, desiredOf(r, lane)) != map[bool]seataccess.IdentityMode{
-			true: seataccess.IdentityOwn, false: seataccess.IdentityCompany}[ask.Keep] {
-			return seataccess.IdentityCheck{}, errors.New("the engine was asked before the document said so")
-		}
-	}
-	if ask.Drop {
-		return seataccess.IdentityCheck{Status: seataccess.IdentityCompanys, Said: "Calls go as the company's."}, nil
-	}
-	return seataccess.IdentityCheck{Status: seataccess.IdentityReady, ID: "TESTKEY001", Role: "Marketing",
-		Team: "main", Said: "Key TESTKEY001 works.", Reads: []seataccess.IdentityRead{{Label: "Sign in", OK: true}}}, nil
 }

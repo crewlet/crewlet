@@ -71,8 +71,8 @@ const (
 	MaxGrowthChanges = 32
 
 	// GrowthValueMaxBytes bounds a changed field's value: an id, a status, an
-	// amount or a name as its vendor caps it (Meta's 400-character names, with
-	// room). Longer words are published text, kept as their digest.
+	// amount or a name as its vendor caps it (400 characters at the longest met,
+	// with room). Longer words are published text, kept as their digest.
 	GrowthValueMaxBytes = 512
 
 	// GrowthLabelMaxBytes bounds a changed field's label, a product's few

@@ -36,7 +36,7 @@ func TestARetriedRunReadsThePageAfreshNotAnEarlierRunsWords(t *testing.T) {
 		evals.Call("a1", catalog.BrowserActTool, map[string]any{"snapshot_id": uuid.NewString(),
 			"action": "click", "ref": 7}),
 		end("e1", wire.PlanRunDone, "New key made and downloaded."), evals.Say("The new key is made."))
-	page := &wire.BrowserReport{URL: metaUsersURL, Title: "Integrations",
+	page := &wire.BrowserReport{URL: cloudKeysURL, Title: "Credentials",
 		Outline: "- main\n  - row \"Key made today Revoked\"\n  - button \"Generate\" [ref=7]"}
 	runStep(t, f, card, "first", "make-key", page, &wire.BrowserReport{})
 	if s := stepOf(planNow(t, f, card, "r0"), "make-key"); s.Run == nil || s.Run.Outcome != wire.PlanRunNotDone {
@@ -45,7 +45,7 @@ func TestARetriedRunReadsThePageAfreshNotAnEarlierRunsWords(t *testing.T) {
 
 	asked := len(f.Model.Requests())
 	runStep(t, f, card, "retry", "make-key", page,
-		&wire.BrowserReport{URL: metaUsersURL, Title: "Integrations", Ready: []string{"AuthKey_NEW1234567.p8"}},
+		&wire.BrowserReport{URL: cloudKeysURL, Title: "Credentials", Ready: []string{"AuthKey_NEW1234567.p8"}},
 		&wire.BrowserReport{})
 	requests := f.Model.Requests()
 	if len(requests) <= asked {
@@ -78,7 +78,7 @@ func TestAFirstRunIsToldNoEarlierRun(t *testing.T) {
 		end("e1", wire.PlanRunAlready, "Nothing to revoke."), evals.Say("Nothing to do."))
 	asked := len(f.Model.Requests())
 	runStep(t, f, card, "revoke", "revoke-old",
-		&wire.BrowserReport{URL: metaUsersURL, Title: "Integrations", Outline: "- main"}, &wire.BrowserReport{})
+		&wire.BrowserReport{URL: cloudKeysURL, Title: "Credentials", Outline: "- main"}, &wire.BrowserReport{})
 	question := requestsText(f.Model.Requests()[asked])
 	switch {
 	case strings.Contains(question, "ran in the browser"):
@@ -90,21 +90,21 @@ func TestAFirstRunIsToldNoEarlierRun(t *testing.T) {
 
 // A RETRIED RUN'S ADDED STEP STILL WAITS FOR CONTINUE (ADR-0186): a retry is
 // a fresh look, never a looser one. The second run of a revoke step reads the
-// page, finds a second team's key to revoke and adds a step for it; the step
+// page, finds a second project's key to revoke and adds a step for it; the step
 // is held for the person's press, and no run binds to it before. Mutation:
 // skip the hold on a run that is not its step's first, and this fails.
 func TestARetriedRunsAddedStepStillWaitsForContinue(t *testing.T) {
 	t.Parallel()
-	second := map[string]any{"id": "revoke-second", "title": "Revoke the old key in the second team",
-		"kind": "outside", "open": map[string]any{"integration": "meta_ads", "place": "system_users"},
-		"verify": "Only the new key is active in the second team."}
+	second := map[string]any{"id": "revoke-second", "title": "Revoke the old key in the second project",
+		"kind": "outside", "open": map[string]any{"integration": "google_cloud", "place": "credentials"},
+		"verify": "Only the new key is active in the second project."}
 	f, card := goalBrowserRig(t, revokePlan,
 		evals.Call("r0", catalog.BrowserReadTool, map[string]any{}),
 		end("e0", wire.PlanRunNotDone, "The page did not load."), evals.Say("Not yet."),
 		evals.Call("r1", catalog.BrowserReadTool, map[string]any{}),
-		adjust("j1", map[string]any{"add": []any{second}, "reason": "finding the old key in a second team"}),
-		end("e1", wire.PlanRunDone, "Old key revoked in the first team."), evals.Say("Revoked."))
-	page := &wire.BrowserReport{URL: metaUsersURL, Title: "Integrations", Outline: "- main"}
+		adjust("j1", map[string]any{"add": []any{second}, "reason": "finding the old key in a second project"}),
+		end("e1", wire.PlanRunDone, "Old key revoked in the first project."), evals.Say("Revoked."))
+	page := &wire.BrowserReport{URL: cloudKeysURL, Title: "Credentials", Outline: "- main"}
 	runStep(t, f, card, "first", "revoke-old", page, &wire.BrowserReport{})
 	runStep(t, f, card, "retry", "revoke-old", page, &wire.BrowserReport{})
 	if answer, _ := lastToolAnswer(f, "j1"); answer.Failed {

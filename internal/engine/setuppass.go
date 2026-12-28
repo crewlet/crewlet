@@ -38,7 +38,6 @@ func (e *Engine) setupPasses() []setup.Pass {
 		&confluencePass{engine: e},
 		&googleCloudPass{engine: e},
 		&sshPass{engine: e},
-		&metaAdsPass{engine: e},
 		&atlassianPass{engine: e},
 	}
 }

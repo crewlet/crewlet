@@ -659,10 +659,10 @@ func TestAReorderThatRepointsAKeyIsAChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	if b := next.Steps[0].Browser; b == nil || b.Seat != "docs" {
-		t.Fatalf("after the swap the first key goes to %+v, want docs's identity", b)
+		t.Fatalf("after the swap the first key goes to %+v, want docs's form", b)
 	}
 	if got := plan.ChangedSince(first, next); !slices.Equal(got, []string{"make-a", "make-b"}) {
-		t.Errorf("a swap of two identity steps changed %v, want both browser steps", got)
+		t.Errorf("a swap of two hand-in steps changed %v, want both browser steps", got)
 	}
 	if edited := next.Revised.Edited; !slices.Equal(edited, []string{"make-a", "make-b"}) {
 		t.Errorf("the revision marks %v edited, want both browser steps", edited)
@@ -710,7 +710,7 @@ func TestADroppedStepsIDIsNeverNamedAgain(t *testing.T) {
 
 // A STEP IS WATCHED ONLY WHERE THE PLAN CAN SEE IT DONE BY ITSELF: a step
 // with a check is watched by that check, a crewlet step whose outcome is read
-// in place (an agent's identity) by a read, and every other step (a change to
+// in place (an agent's own form at a module) by a read, and every other step (a change to
 // approve, a step only the person's word finishes) is not watched, so a
 // running plan never says done for the person: the check move answers "You
 // said this is done." for a step it has no check for. A setup plan watches a
@@ -725,7 +725,7 @@ func TestAStepIsWatchedOnlyWhereThePlanCanSeeItDone(t *testing.T) {
 			Open: map[string]any{"integration": "google_cloud"}, Check: read},
 		{ID: "by-hand", Title: "Tell the team", Kind: wire.PlanOutside,
 			Open: map[string]any{"integration": "google_cloud"}, Verify: "The team says so in the channel."},
-		{ID: "identity", Title: "Set up its identity", Kind: wire.PlanCrewlet,
+		{ID: "hand-in", Title: "Hand in its key", Kind: wire.PlanCrewlet,
 			Open: map[string]any{"screen": "budgets"}},
 		{ID: "budgets", Title: "Look at budgets", Kind: wire.PlanCrewlet, Open: map[string]any{"screen": "budgets"}},
 		{ID: "resumed", Title: "The release agent runs", Kind: wire.PlanCheckStep, Check: read},
@@ -736,19 +736,19 @@ func TestAStepIsWatchedOnlyWhereThePlanCanSeeItDone(t *testing.T) {
 	}
 	got := map[string]wire.PlanWatch{}
 	for _, s := range plan.Evaluate(card, assistantdomain.PlanState{},
-		plan.Facts{Ready: map[string]bool{"identity": false}}).Steps {
+		plan.Facts{Ready: map[string]bool{"hand-in": false}}).Steps {
 		got[s.ID] = s.Watch
 		if s.Watch == wire.PlanWatchCheck && s.CheckSpec == nil && s.Field == "" {
 			t.Errorf("%s is watched by a check it does not have", s.ID)
 		}
 	}
 	want := map[string]wire.PlanWatch{"add-variable": wire.PlanWatchCheck, "by-hand": "",
-		"identity": wire.PlanWatchRead, "budgets": "", "resumed": wire.PlanWatchCheck}
+		"hand-in": wire.PlanWatchRead, "budgets": "", "resumed": wire.PlanWatchCheck}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("watches = %v, want %v", got, want)
 	}
 	setupWatch := map[string]wire.PlanWatch{}
-	for _, s := range plan.Build(ads(false)).Steps {
+	for _, s := range plan.Build(cloudSetup(false)).Steps {
 		setupWatch[s.ID] = s.Watch
 	}
 	for id, watch := range setupWatch {

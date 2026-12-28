@@ -20,18 +20,18 @@ import (
 // ScreenOf match by the path alone, and this fails.
 func TestAnAgentOnTheAgentsTabIsAddressable(t *testing.T) {
 	t.Parallel()
-	row := map[string]string{"kind": "meta_ads", "handle": "sre"}
-	sheet := map[string]string{"kind": "meta_ads", "handle": "sre", "action": "identity"}
+	row := map[string]string{"kind": "google_cloud", "handle": "sre"}
+	sheet := map[string]string{"kind": "google_cloud", "handle": "sre", "action": "scope"}
 	for _, tc := range []struct {
 		screen, href, unnamed, named string
 		params                       map[string]string
 	}{
-		{"integration-agent", "#/company/integrations/meta_ads?seat=sre&tab=agents",
-			"the agent on Meta Ads Manager", "Site Reliability Engineer on Meta Ads Manager", row},
+		{"integration-agent", "#/company/integrations/google_cloud?seat=sre&tab=agents",
+			"the agent on Google Cloud", "Site Reliability Engineer on Google Cloud", row},
 		{"integration-agent-action",
-			"#/company/integrations/meta_ads?do=identity&seat=sre&tab=agents",
-			"the agent's Meta Ads Manager identity",
-			"Site Reliability Engineer's Meta Ads Manager identity", sheet},
+			"#/company/integrations/google_cloud?do=scope&seat=sre&tab=agents",
+			"the agent's Google Cloud scope",
+			"Site Reliability Engineer's Google Cloud scope", sheet},
 	} {
 		link, err := cards.Link(tc.screen, tc.params, "")
 		if err != nil {
@@ -50,22 +50,22 @@ func TestAnAgentOnTheAgentsTabIsAddressable(t *testing.T) {
 		}
 	}
 	for name, params := range map[string]map[string]string{
-		"a handle with capitals": {"kind": "meta_ads", "handle": "SRE", "action": "identity"},
-		"no seat's handle":       {"kind": "meta_ads", "handle": "site_reliability", "action": "identity"},
-		"a path as a handle":     {"kind": "meta_ads", "handle": "../org", "action": "identity"},
-		"no handle":              {"kind": "meta_ads", "handle": "", "action": "identity"},
-		"an unknown action":      {"kind": "meta_ads", "handle": "sre", "action": "delete"},
-		"a removal":              {"kind": "meta_ads", "handle": "sre", "action": "remove"},
-		"no integration's name":  {"kind": "Git Hub", "handle": "sre", "action": "identity"},
-		"another page's name":    {"kind": "store", "handle": "sre", "action": "identity"},
+		"a handle with capitals": {"kind": "google_cloud", "handle": "SRE", "action": "scope"},
+		"no seat's handle":       {"kind": "google_cloud", "handle": "site_reliability", "action": "scope"},
+		"a path as a handle":     {"kind": "google_cloud", "handle": "../org", "action": "scope"},
+		"no handle":              {"kind": "google_cloud", "handle": "", "action": "scope"},
+		"an unknown action":      {"kind": "google_cloud", "handle": "sre", "action": "delete"},
+		"a removal":              {"kind": "google_cloud", "handle": "sre", "action": "remove"},
+		"no integration's name":  {"kind": "Git Hub", "handle": "sre", "action": "scope"},
+		"another page's name":    {"kind": "store", "handle": "sre", "action": "scope"},
 	} {
 		if _, err := cards.Link("integration-agent-action", params, ""); !errors.Is(err, cards.ErrNoLink) {
 			t.Errorf("%s: Link = %v, want ErrNoLink", name, err)
 		}
 	}
 	for _, address := range []string{
-		"#/company/integrations/meta_ads?do=remove&seat=sre&tab=agents",
-		"#/company/integrations/meta_ads?do=identity&seat=SRE&tab=agents",
+		"#/company/integrations/google_cloud?do=remove&seat=sre&tab=agents",
+		"#/company/integrations/google_cloud?do=scope&seat=SRE&tab=agents",
 	} {
 		if screen, _, ok := cards.ScreenOf(address); ok && strings.HasPrefix(screen, "integration-agent") {
 			t.Errorf("%s reads back as %s, an address the table never writes", address, screen)
@@ -146,7 +146,7 @@ func TestAnIntegrationsPagesGoByItsOwnName(t *testing.T) {
 // A LINK'S TEXT NAMES THE PLACE AND SAYS NO VERB, for every screen of the
 // table, unnamed and named by its record: whoever draws a link says its own
 // verb ("Open", "Open in"), so a label that opened with one read "Open Open
-// Meta Ads Manager's agents" on a plan's step. Mutation: put "Open " back on
+// Google Cloud's agents" on a plan's step. Mutation: put "Open " back on
 // an integration's title or a record's noun, and this fails.
 func TestALinkNamesItsPlaceAndSaysNoVerb(t *testing.T) {
 	t.Parallel()

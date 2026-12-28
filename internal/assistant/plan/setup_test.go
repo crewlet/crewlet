@@ -18,34 +18,34 @@ import (
 	"github.com/crewlet/crewlet/internal/vendortext"
 )
 
-// ads is a setup at Meta Ads Manager, made up to hold one of each kind of step:
+// cloudSetup is a setup at Google Cloud, made up to hold one of each kind of step:
 // the connection it rests on, a switch, a sign-in the engine could not read, the
 // agents, a step at the vendor and a second sign-in it works without.
-func ads(on bool) plan.Input {
+func cloudSetup(on bool) plan.Input {
 	connected := true
-	return plan.Input{Vendors: outside.BuiltIn(), ID: uuid.New(), Values: outside.Values{},
-		Setup: plan.Setup{Kind: "meta_ads", Requirements: []setup.Requirement{
-			{Field: "enabled", Label: "Let agents reach Meta Ads Manager", Kind: setup.KindToggle, Required: true,
+	return plan.Input{Vendors: outside.BuiltIn(), ID: uuid.New(), Values: outside.Values{"project": {"acme-prod"}},
+		Setup: plan.Setup{Kind: "google_cloud", Requirements: []setup.Requirement{
+			{Field: "enabled", Label: "Let agents reach Google Cloud", Kind: setup.KindToggle, Required: true,
 				Connect: true, Present: on},
 			{Field: "sign_in", Label: "Sign in for the company", Kind: setup.KindConsent, Required: true},
 			{Field: "admin_sign_in", Label: "An admin's sign-in", Kind: setup.KindConsent},
 		}, Prepare: []setup.Step{
-			{ID: "connect-google-cloud-first", Title: "Connect Google Cloud first", Where: setup.Here,
-				Needs: "google_cloud", Connected: &connected, Text: vendortext.Plain("Connect Google Cloud first.")},
-			{ID: "turn-it-on", Title: "Turn Meta Ads Manager on", Where: setup.Here, Asks: []string{"enabled"}},
+			{ID: "connect-atlassian-first", Title: "Connect Atlassian first", Where: setup.Here,
+				Needs: "atlassian", Connected: &connected, Text: vendortext.Plain("Connect Atlassian first.")},
+			{ID: "turn-it-on", Title: "Turn Google Cloud on", Where: setup.Here, Asks: []string{"enabled"}},
 			{ID: "sign-in", Asks: []string{"sign_in"}},
 			{ID: plan.AgentsOnStep, Title: "Turn agents on", Where: setup.Here,
 				Text: vendortext.Plain("On the Agents tab, turn on each agent.")},
-			{ID: "invite-each-agents-account", Title: "Invite each agent's account", Where: "Business settings", Optional: true,
-				Text: vendortext.Of(vendortext.W("Invite it on "), vendortext.UI("System users").At(usersURL))},
+			{ID: "invite-each-agents-account", Title: "Invite each agent's account", Where: "Google Cloud", Optional: true,
+				Text: vendortext.Of(vendortext.W("Invite it on "), vendortext.UI("IAM").At(usersURL))},
 		}},
-		Open: wire.Link{Label: "Meta Ads Manager setup", Screen: "integration-setup",
-			Href: "#/company/integrations/meta_ads?edit=settings"},
+		Open: wire.Link{Label: "Google Cloud setup", Screen: "integration-setup",
+			Href: "#/company/integrations/google_cloud?edit=settings"},
 	}
 }
 
-// usersURL is Meta's page of a company's system users.
-const usersURL = "https://business.facebook.com/settings/system-users"
+// usersURL is Google Cloud's page of who has access to the company's project.
+const usersURL = "https://console.cloud.google.com/iam-admin/iam?project=acme-prod"
 
 // states is each step's id and state.
 func states(card wire.PlanCard) string {
@@ -74,16 +74,16 @@ func states(card wire.PlanCard) string {
 // answer, or lose the guide's order, and this fails.
 func TestAPlanIsTheIntegrationsOwnSetupInOrder(t *testing.T) {
 	t.Parallel()
-	card := plan.Build(ads(false))
+	card := plan.Build(cloudSetup(false))
 	if err := (wire.Card{Type: wire.CardPlan, Plan: &card}).Validate(); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := states(card), "guide-connect-google-cloud-first=done enabled=next sign_in=waiting guide-turn-agents-on=waiting "+
+	if got, want := states(card), "guide-connect-atlassian-first=done enabled=next sign_in=waiting guide-turn-agents-on=waiting "+
 		"guide-invite-each-agents-account=optional admin_sign_in=optional"; got != want {
 		t.Fatalf("steps = %s, want %s", got, want)
 	}
 	on, _ := plan.Step(card, "enabled")
-	if on.Kind != wire.PlanChangeStep || on.Value != "true" || on.ValueSaid != "On" || on.Title != "Turn Meta Ads Manager on" {
+	if on.Kind != wire.PlanChangeStep || on.Value != "true" || on.ValueSaid != "On" || on.Title != "Turn Google Cloud on" {
 		t.Errorf("the switch step = %+v, want a form step proposing On", on)
 	}
 	if in, _ := plan.Step(card, "sign_in"); in.Kind != wire.PlanCrewlet || in.Outside != nil {
@@ -102,12 +102,12 @@ func TestAPlanIsTheIntegrationsOwnSetupInOrder(t *testing.T) {
 // check failed after the setup moved, and this fails.
 func TestAStepMovesOnlyWithTheSetupOrThePerson(t *testing.T) {
 	t.Parallel()
-	in := ads(true)
+	in := cloudSetup(true)
 	in.State = assistantdomain.PlanState{Skipped: []string{"guide-invite-each-agents-account", "enabled"},
 		Checks: map[string]wire.PlanCheck{"sign_in": {Outcome: wire.PlanCheckMissing,
 			Said: "Nobody has signed in yet."}}}
 	card := plan.Build(in)
-	if got, want := states(card), "guide-connect-google-cloud-first=done enabled=done sign_in=failed guide-turn-agents-on=waiting "+
+	if got, want := states(card), "guide-connect-atlassian-first=done enabled=done sign_in=failed guide-turn-agents-on=waiting "+
 		"guide-invite-each-agents-account=skipped admin_sign_in=optional"; got != want {
 		t.Fatalf("steps = %s, want %s", got, want)
 	}
@@ -115,7 +115,7 @@ func TestAStepMovesOnlyWithTheSetupOrThePerson(t *testing.T) {
 	in.State.Checks["guide-turn-agents-on"] = wire.PlanCheck{Outcome: wire.PlanCheckAttested}
 	in.State.Stopped = true
 	card = plan.Build(in)
-	if got, want := states(card), "guide-connect-google-cloud-first=done enabled=done sign_in=done guide-turn-agents-on=done "+
+	if got, want := states(card), "guide-connect-atlassian-first=done enabled=done sign_in=done guide-turn-agents-on=done "+
 		"guide-invite-each-agents-account=skipped admin_sign_in=optional"; got != want || !card.Stopped {
 		t.Fatalf("steps = %s stopped %v, want %s and stopped", got, card.Stopped, want)
 	}
@@ -159,13 +159,13 @@ func TestACredentialIsAHandOffAndCarriesNoValue(t *testing.T) {
 // first step, and this fails.
 func TestTheLiveSetupOutranksAStoredCheck(t *testing.T) {
 	t.Parallel()
-	in := ads(true)
+	in := cloudSetup(true)
 	in.Setup.Prepare[0].Connected = new(bool)
 	in.Setup.Requirements[1].Resolved = new(bool)
 	in.State = assistantdomain.PlanState{Checks: map[string]wire.PlanCheck{
 		"sign_in": {Outcome: wire.PlanCheckDone}, "guide-turn-agents-on": {Outcome: wire.PlanCheckAttested}}}
 	card := plan.Build(in)
-	if got, want := states(card), "guide-connect-google-cloud-first=next enabled=done sign_in=waiting "+
+	if got, want := states(card), "guide-connect-atlassian-first=next enabled=done sign_in=waiting "+
 		"guide-turn-agents-on=done guide-invite-each-agents-account=optional admin_sign_in=optional"; got != want {
 		t.Fatalf("steps = %s, want %s", got, want)
 	}
@@ -183,7 +183,7 @@ func TestTheLiveSetupOutranksAStoredCheck(t *testing.T) {
 // steps by position, or class a placeless step as outside, and this fails.
 func TestAGuideStepKeepsItsIDAndAPlacelessStepIsCrewlets(t *testing.T) {
 	t.Parallel()
-	in := ads(false)
+	in := cloudSetup(false)
 	in.State = assistantdomain.PlanState{Skipped: []string{"guide-invite-each-agents-account"}}
 	in.Setup.Prepare = slices.Insert(in.Setup.Prepare, 0, setup.Step{ID: "read-this-first", Title: "Read this first", Where: setup.Here,
 		Text: vendortext.Plain("Read this first.")}, setup.Step{ID: "paste-the-client", Text: vendortext.Plain("Paste the client's ID and secret below, press Connect.")})
@@ -201,7 +201,7 @@ func TestAGuideStepKeepsItsIDAndAPlacelessStepIsCrewlets(t *testing.T) {
 // Mutation: class a placeless step by its links alone, and this fails.
 func TestAStepThatMakesAValueAtTheVendorIsOutside(t *testing.T) {
 	t.Parallel()
-	in := ads(false)
+	in := cloudSetup(false)
 	in.Setup.Prepare = append(in.Setup.Prepare, setup.Step{ID: "create-a-user-api-token",
 		Text: vendortext.Plain("Create a user API token for the account the sites are reached as."), Yields: "token"})
 	s, _ := plan.Step(plan.Build(in), "guide-create-a-user-api-token")

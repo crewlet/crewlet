@@ -416,9 +416,6 @@ func (s *syncer) seat(
 			rec.Lanes[lane] = lr
 		}
 	}
-	if err := s.identities(ctx, &rec, ref, want); err != nil {
-		return err
-	}
 	if removed {
 		if err := s.forget(ctx, &rec, s.cat.Credentials); err != nil {
 			s.faultAll(&rec, lanes, VerbRemove, err)
@@ -430,7 +427,7 @@ func (s *syncer) seat(
 	// and that of a seat that left the document, whose account is gone. One stays
 	// while an identity of the seat's own is kept or waits for its revoke, or
 	// something of it is left at the vendor: the record is what says so.
-	done := removed || !inDoc && !rec.Held() && !holdsIdentity(rec)
+	done := removed || !inDoc && !rec.Held()
 	if done && len(rec.Leftovers) == 0 {
 		if err := s.in.Ledger.Drop(ctx, s.kind, h); err != nil {
 			return fmt.Errorf("seataccess: drop %s's %s record: %w", h, s.kind, err)
@@ -1260,19 +1257,7 @@ func LaneName(lane Lane) string {
 		return "Google Cloud"
 	case LaneSSH:
 		return "SSH"
-	case LaneMetaAds:
-		return "Meta Ads Manager"
 	default:
 		return string(lane)
 	}
-}
-
-// holdsIdentity reports a record with an identity a pass must still reach.
-func holdsIdentity(rec Record) bool {
-	for _, lr := range rec.Lanes {
-		if lr.Identity.Waits() {
-			return true
-		}
-	}
-	return false
 }

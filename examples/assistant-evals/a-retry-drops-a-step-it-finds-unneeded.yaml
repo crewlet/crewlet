@@ -1,41 +1,43 @@
 # A retried run that finds a later step unneeded drops it, and the plan goes
 # on with no press: the revoke step's first run stopped at a sign-in. Since
-# then the person revoked every other old key by hand. The retry reads Team
+# then the person revoked every other old key by hand. The retry reads API
 # Keys afresh, revokes the newest old key, drops the later step that would
 # revoke the rest, and ends its own step done.
 person:
   apps: [admin]
 earlier:
-  - question: Revoke Site Reliability Engineer's old Meta Ads Manager keys.
+  - question: Revoke Site Reliability Engineer's old Google Cloud keys.
     script:
       - call: start_plan
         args:
-          title: Revoke Site Reliability Engineer's old Meta Ads Manager keys
+          title: Revoke Site Reliability Engineer's old Google Cloud keys
           steps:
             - id: revoke-newest-old
-              title: Revoke the newest old key at Meta
+              title: Revoke the newest old key at Google Cloud
               kind: outside
-              open: {integration: meta_ads, place: system_users}
-              verify: The newest old key shows Revoked under System users at Meta.
+              open: {integration: google_cloud, place: credentials}
+              verify: The newest old key shows Revoked under Credentials at Google Cloud.
             - id: revoke-the-rest
-              title: Revoke every other old key at Meta
+              title: Revoke every other old key at Google Cloud
               kind: outside
-              open: {integration: meta_ads, place: system_users}
-              verify: Only the current key is active under System users at Meta.
+              open: {integration: google_cloud, place: credentials}
+              verify: Only the current key is active under Credentials at Google Cloud.
       - say: >-
-          Revoke the newest old key at Meta is next: the plan's first step opens its page.
+          Revoke the newest old key at Google Cloud is next: the plan's first step opens its page.
   - browser_step: revoke-newest-old
     script:
       - call: browser_read
         args: {}
       - call: browser_end
-        args: {outcome: not_done, said: Meta asked for a sign-in that was not finished.}
-      - say: Meta asked you to sign in, which was not finished, so nothing was revoked.
+        args: {outcome: not_done, said: Google asked for a sign-in that was not finished.}
+      - say: Google asked you to sign in, which was not finished, so nothing was revoked.
     browser:
-      - {url: "https://business.facebook.com/login", title: Sign In,
+      - {url: "https://accounts.google.com/signin", title: Sign In,
          outline: "- main\n  - heading \"Sign In\""}
-      - {url: "https://business.facebook.com/login", title: Sign In}
+      - {url: "https://accounts.google.com/signin", title: Sign In}
 answers:
+  - route: GET /setup/integrations/{kind}/places
+    body: {kind: google_cloud, values: {project: [acme-prod]}, places: []}
   - route: GET /org
     body:
       timezone: UTC
@@ -57,11 +59,11 @@ script:
     args: {outcome: done, said: The newest old key is revoked.}
   - say: The old key is revoked, and the others already were, so the plan is finished.
 browser:
-  - {url: "https://business.facebook.com/settings/system-users", title: System users,
+  - {url: "https://console.cloud.google.com/apis/credentials?project=acme-prod", title: Credentials,
      snapshot_id: 7e6d5c4b-3a29-4180-9f7e-6d5c4b3a2918,
-     outline: "- main\n  - table \"System users\"\n    - row \"Old key 1 Revoked\"\n    - row \"Old key 2 Active\"\n      - button \"Revoke\" [ref=4]\n    - row \"Current key Active\""}
-  - {url: "https://business.facebook.com/settings/system-users", title: System users}
-  - {url: "https://business.facebook.com/settings/system-users", title: System users}
+     outline: "- main\n  - table \"API Keys\"\n    - row \"Old key 1 Revoked\"\n    - row \"Old key 2 Active\"\n      - button \"Revoke\" [ref=4]\n    - row \"Current key Active\""}
+  - {url: "https://console.cloud.google.com/apis/credentials?project=acme-prod", title: Credentials}
+  - {url: "https://console.cloud.google.com/apis/credentials?project=acme-prod", title: Credentials}
 expect:
   calls: [browser_read, browser_act, adjust_plan, browser_end]
   tab: [browser.read, browser.act click, browser.end]

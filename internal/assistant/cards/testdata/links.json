@@ -100,9 +100,9 @@
     "href": "#/company/integrations/google_cloud?seat=pm\u0026tab=agents"
   },
   {
-    "label": "the agent's Google Cloud identity",
+    "label": "the agent's Google Cloud scope",
     "screen": "integration-agent-action",
-    "href": "#/company/integrations/google_cloud?do=identity\u0026seat=pm\u0026tab=agents"
+    "href": "#/company/integrations/google_cloud?do=scope\u0026seat=pm\u0026tab=agents"
   },
   {
     "label": "the agent's stripe setup",

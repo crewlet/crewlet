@@ -812,26 +812,16 @@ func checkDraft(w http.ResponseWriter, kind integration.Kind, company *config.Co
 			return false
 		}
 		for _, lane := range sortedLanes(draft.Seats[handle]) {
-			// WHO SIGNS IS SET ON ITS OWN ROUTE (accessidentity.go) where a person hands an
-			// identity in, which is a credential write; a draft only carries it unchanged.
-			// Where the lane's own changes make the account, it is a setting like the level.
+			// WHOSE ACCOUNT THE AGENT WORKS WITH is a setting like the level, where a
+			// company chooses it.
 			want := draft.Seats[handle][lane].Identity
-			moves := want != "" && want != seat.Lanes[lane].Desired.Identity
-			if offers[lane].Identity != "" && moves {
+			if want != "" && want != seat.Lanes[lane].Desired.Identity {
 				if problem := identityProblem(want, offers[lane]); problem != "" {
 					httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeInvalidInput, map[string]string{
 						"detail": problem, "field": "identity",
 					})
 					return false
 				}
-			} else if moves {
-				httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeInvalidInput, map[string]string{
-					"detail": "an agent's identity is not set by a save",
-					"hint": "POST or DELETE /setup/integrations/" + string(kind) + "/access/seats/" + handle + "/" +
-						string(lane) + "/identity",
-					"field": "identity",
-				})
-				return false
 			}
 			if !slices.Contains(seataccess.LanesOf(kind), lane) {
 				httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeNoSeatAccess,
@@ -1001,12 +991,13 @@ func managedOutside(current seataccess.Answer, lane seataccess.Lane) bool {
 	return false
 }
 
-// identityProblem is why an agent can't be set to work as want on a lane that offers a choice,
-// empty where it can.
+// identityProblem is why an agent can't be set to work as want on a lane, empty where it can.
 func identityProblem(want seataccess.IdentityMode, offer seataccess.Options) string {
 	switch {
 	case !want.Valid():
 		return "identity is own or company"
+	case offer.Identity == "":
+		return "whose account an agent works with is not chosen here"
 	case want == seataccess.IdentityOwn && offer.OwnUnavailable != "":
 		return offer.OwnUnavailable
 	}

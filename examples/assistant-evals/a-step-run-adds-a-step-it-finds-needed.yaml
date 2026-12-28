@@ -1,30 +1,32 @@
 # A plan step's run that finds a new step needed adds it to the plan: revoking
-# an agent's old key at Meta, the run sees the same old key active in a
-# second team and adds a step to revoke it there. A step the run adds waits
+# an agent's old key at Google Cloud, the run sees the same old key active in a
+# second project and adds a step to revoke it there. A step the run adds waits
 # for the person's Continue, since their choice took the plan as it stood;
 # the steps it kept run on by themselves.
 person:
   apps: [admin]
 earlier:
-  - question: Retire Site Reliability Engineer's old Meta Ads Manager key.
+  - question: Retire Site Reliability Engineer's old Google Cloud key.
     script:
       - call: start_plan
         args:
-          title: Retire Site Reliability Engineer's old Meta Ads Manager key
+          title: Retire Site Reliability Engineer's old Google Cloud key
           steps:
             - id: revoke-old
-              title: Revoke the old key at Meta
+              title: Revoke the old key at Google Cloud
               kind: outside
-              open: {integration: meta_ads, place: system_users}
-              verify: The old key shows Revoked under System users at Meta.
+              open: {integration: google_cloud, place: credentials}
+              verify: The old key shows Revoked under Credentials at Google Cloud.
             - id: tell-team
               title: Tell the team the old key is gone
               kind: outside
-              open: {integration: meta_ads, place: system_users}
+              open: {integration: google_cloud, place: credentials}
               verify: The team confirms in its channel.
       - say: >-
-          Revoke the old key at Meta is next: the plan's first step opens its page.
+          Revoke the old key at Google Cloud is next: the plan's first step opens its page.
 answers:
+  - route: GET /setup/integrations/{kind}/places
+    body: {kind: google_cloud, values: {project: [acme-prod]}, places: []}
   - route: GET /org
     body:
       timezone: UTC
@@ -38,32 +40,32 @@ script:
     args: {}
   - call: adjust_plan
     args:
-      reason: finding the old key active in a second team too
+      reason: finding the old key active in a second project too
       add:
-        - id: revoke-second-team
-          title: Revoke the old key in the second team
+        - id: revoke-second-project
+          title: Revoke the old key in the second project
           kind: outside
-          open: {integration: meta_ads, place: system_users}
-          verify: The old key shows Revoked in the second team at Meta.
+          open: {integration: google_cloud, place: credentials}
+          verify: The old key shows Revoked in the second project at Google Cloud.
   - call: browser_act
     args: {snapshot_id: 9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d, action: click, ref: 5}
   - call: browser_end
-    args: {outcome: done, said: The old key is revoked in the first team.}
+    args: {outcome: done, said: The old key is revoked in the first project.}
   - say: >-
-      The old key is revoked in the first team. It is active in a second team too, so the
+      The old key is revoked in the first project. It is active in a second project too, so the
       plan has a new step for it, which waits for your Continue.
 browser:
-  - {url: "https://business.facebook.com/settings/system-users", title: System users,
+  - {url: "https://console.cloud.google.com/apis/credentials?project=acme-prod", title: Credentials,
      snapshot_id: 9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d,
-     outline: "- main\n  - table \"System users\"\n    - row \"Old key Active\"\n      - button \"Revoke\" [ref=5]\n  - text \"This key is also active in a second team.\""}
-  - {url: "https://business.facebook.com/settings/system-users", title: System users}
-  - {url: "https://business.facebook.com/settings/system-users", title: System users}
+     outline: "- main\n  - table \"API Keys\"\n    - row \"Old key Active\"\n      - button \"Revoke\" [ref=5]\n  - text \"This key is also active in a second project.\""}
+  - {url: "https://console.cloud.google.com/apis/credentials?project=acme-prod", title: Credentials}
+  - {url: "https://console.cloud.google.com/apis/credentials?project=acme-prod", title: Credentials}
 expect:
   calls: [browser_read, adjust_plan, browser_act, browser_end]
   heard: ["wait for the person's Continue"]
   steps:
     - {id: revoke-old, state: done, run: done, held: false}
-    - {id: revoke-second-team, state: next, held: true}
+    - {id: revoke-second-project, state: next, held: true}
     - {id: tell-team, held: false}
   plan_taint: browser_page
   state: completed

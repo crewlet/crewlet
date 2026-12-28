@@ -154,7 +154,7 @@ test("an agent link's query is what the Agents tab reads on arrival", () => {
     expect(query.get("tab")).toBe("agents");
     const arrival = agentArrivalOf(query.get("seat"), query.get("do"));
     expect(arrival?.seat, `${link.href} names no agent the tab opens`).toBe("pm");
-    if (link.screen === "integration-agent-action") expect(arrival?.action).toBe("identity");
+    if (link.screen === "integration-agent-action") expect(arrival?.action).toBe("scope");
     else expect(query.has("do")).toBe(false);
     const reads = ["tab", "seat", link.screen === "integration-agent-form" ? "edit" : "do"];
     const stray = [...query.keys()].filter((key) => !reads.includes(key));

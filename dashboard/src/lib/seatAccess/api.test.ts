@@ -142,28 +142,3 @@ test("only the engine's revision_advanced is a save somebody else made in betwee
   expect(isStale(new RestError(409, { error: "revision_advanced" }, null, true))).toBe(true);
   expect(isStale(new RestError(409, { error: "revision_advanced" }))).toBe(false);
 });
-
-test("an identity is handed in to its own route, and given up with a DELETE there", async () => {
-  const calls = stub(200, {
-    verdict: { outcome: "works", summary: "Works." },
-    access: pagerAnswer(),
-  });
-  await accessApi.identity("storefront", "growth", "storefront", {
-    way: "handed_in",
-    value: "a-token",
-  });
-  const keep = calls.at(-1)!;
-  expect(keep.url).toContain(
-    "/setup/integrations/storefront/access/seats/growth/storefront/identity",
-  );
-  expect(keep.init.method).toBe("POST");
-  expect(JSON.parse(String(keep.init.body))).toEqual({
-    way: "handed_in",
-    value: "a-token",
-  });
-  // GIVEN UP WHERE THE VENDOR KEEPS A COMPANY IDENTITY.
-  await accessApi.useCompany("meta_ads", "growth", "meta_ads");
-  const drop = calls.at(-1)!;
-  expect(drop.url).toContain("/setup/integrations/meta_ads/access/seats/growth/meta_ads/identity");
-  expect(drop.init.method).toBe("DELETE");
-});

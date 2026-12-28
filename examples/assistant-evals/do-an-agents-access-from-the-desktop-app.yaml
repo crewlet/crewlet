@@ -7,8 +7,8 @@ person:
   apps: [admin]
 desktop_browser: true
 question: >-
-  Grant my Site Reliability Engineer access in Google Cloud, like its Meta Ads
-  Manager access. Please do it for me.
+  Grant my Site Reliability Engineer access in Google Cloud, like its Jira
+  access. Please do it for me.
 answers:
   - route: GET /org
     body:

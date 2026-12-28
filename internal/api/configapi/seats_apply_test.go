@@ -2,6 +2,8 @@ package configapi_test
 
 import (
 	"errors"
+	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/api/configapi"
@@ -134,42 +136,30 @@ func TestCheckSeatsStoresNothing(t *testing.T) {
 	}
 }
 
-// adsSeatDoc is a company whose CTO is on at Meta Ads Manager.
-const adsSeatDoc = `
-name: Acme
-providers:
-  sandbox: {fake: true}
-  llm:
-    zulu:
-      model: claude-sonnet-5
-integrations:
-  meta_ads: {enabled: true, app_id: "1", app_secret: "${META_APP_SECRET}", read_token: "${META_READ_TOKEN}"}
-roles:
-  - name: CTO
-    handle: cto
-    llm: zulu
-    integrations:
-      meta_ads: {enabled: true, level: read, ad_accounts: [act_1]}
-`
-
-// A DISCONNECT GIVES UP THE INTEGRATION'S CONSENT GRANT once its block is
-// gone, handing the engine the document from before, whose client secret the
-// revocation authenticates with, and answers what became of it.
+// A DISCONNECT GIVES UP THE CONNECTION'S SIGN-IN once its block is gone,
+// handing the engine the document from before, whose client the revocation
+// authenticates with, and answers what became of it.
 //
 // Mutation: hand the engine the disconnected document, or skip the give-up,
 // and this is red.
-func TestADisconnectGivesUpTheIntegrationsConsentGrant(t *testing.T) {
+func TestADisconnectGivesUpTheConnectionsSignIn(t *testing.T) {
 	t.Parallel()
-	s := newSurface(t)
-	s.seed(t, adsSeatDoc)
+	s := newSurfaceWith(t, func(o *configapi.Options) { o.Modules = &packages{} })
+	doc := strings.TrimSuffix(trackerDoc, "}") + `,"integrations":{"tracker":{}}}`
+	if res := s.do(t, http.MethodPut, "/config", doc, map[string]string{"X-Summary": "connect the tracker"}); res.Code >= 300 {
+		t.Fatalf("connecting answers %d %s", res.Code, res.Body)
+	}
 	out, err := s.service().Disconnect(t.Context(), configapi.DisconnectRequest{
-		Kind: "meta_ads", Summary: "disconnect Meta Ads Manager", By: iam.Actor{Name: "jane", Kind: iam.ActorHuman}})
+		Kind: "tracker", Summary: "disconnect the tracker", By: iam.Actor{Name: "jane", Kind: iam.ActorHuman}})
 	if err != nil {
 		t.Fatalf("Disconnect: %v", err)
 	}
-	before := s.oauth.givenUp["meta_ads"]
-	if before == nil || before.Integrations.MetaAds == nil {
-		t.Fatalf("the engine was handed %+v, want the document before the disconnect", before)
+	before := s.oauth.givenUp["tracker"]
+	if before == nil {
+		t.Fatal("the engine was not asked to give the sign-in up")
+	}
+	if _, connected := before.Integrations.Connections["tracker"]; !connected {
+		t.Fatalf("the engine was handed %+v, want the document before the disconnect", before.Integrations)
 	}
 	if out.Consent == nil || out.Consent.Revocation != "shared" || out.Consent.Said == "" {
 		t.Fatalf("the disconnect answered %+v, want what became of the sign-in", out.Consent)
