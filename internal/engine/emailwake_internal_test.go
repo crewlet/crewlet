@@ -156,8 +156,9 @@ type mailLoop struct {
 	taken  int
 }
 
-// loopOf starts the server called node of a fleet, over a book that it shares. lanes stand in
-// for its own, nil for none.
+// loopOf starts the server called node of a fleet, over a book that it shares. It walks lanes,
+// or where that is nil only the one that wakes agents, so that a test of it can say for itself
+// what became of an answer.
 func loopOf(t *testing.T, fleet *coordmem.Fleet, b *sharedBook, node string, lanes func(allEmails) []emailLane) *mailLoop {
 	t.Helper()
 	s := &mailLoop{T: t, fleet: fleet, book: b, handed: &handedOver{},
@@ -171,7 +172,7 @@ func loopOf(t *testing.T, fleet *coordmem.Fleet, b *sharedBook, node string, lan
 	s.e.backends.Queue, s.e.email.book, s.e.externalBase = s.handed, b, "https://crewlet.example.com"
 	s.e.pauses.known, s.e.pauses.pauses = true, map[uuid.UUID]coord.SeatPause{}
 	if lanes == nil {
-		lanes = s.e.emailLanes
+		lanes = func(b allEmails) []emailLane { return s.e.emailLanes(b)[:1] }
 	}
 	s.e.email.tests = []emailTest{(&scriptedTest{answer: coord.MailYes}).test("lock", true, true)}
 	s.e.email.workers = []emailWorker{s.e.emailAsker(s.e.email.tests[0]), s.e.emailLoopWorker(lanes)}
@@ -548,7 +549,7 @@ type script struct {
 // lane is the lane over emails in state, of which atOnce are worked at once.
 func (c *script) lane(name string, atOnce int, state email.State, step func(ctx context.Context, m email.Message) error) emailLane {
 	return emailLane{name: name, states: []email.State{state}, most: func() int { return atOnce },
-		step: func(ctx context.Context, m email.Message) error {
+		step: func(_, work context.Context, m email.Message) error {
 			count := func(by int) {
 				c.mu.Lock()
 				defer c.mu.Unlock()
@@ -560,7 +561,7 @@ func (c *script) lane(name string, atOnce int, state email.State, step func(ctx 
 			c.mu.Lock()
 			c.begun = append(c.begun, m.ID)
 			c.mu.Unlock()
-			return step(ctx, m)
+			return step(work, m)
 		}}
 }
 
@@ -667,7 +668,7 @@ func TestALaneIsToldWhatIsInHand(t *testing.T) {
 				}
 				return b.End(ctx, m.ID, "", email.Outcome{State: email.StateHanded})
 			})
-			l.ripe = func(_ context.Context, inHand []email.Message) (r email.Ripe, err error) {
+			l.ripe = func(_ context.Context, inHand []emailBegun) (r email.Ripe, err error) {
 				for _, m := range inHand {
 					r.Agents = append(r.Agents, m.Agent)
 				}

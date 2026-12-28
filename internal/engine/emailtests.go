@@ -154,6 +154,20 @@ func (e *Engine) emailDoorOpen() bool {
 	return e.email.server.state == coord.MailOpen
 }
 
+// emailSendingHeld is the first test whose no holds back what agents send from this node, as it
+// was last asked, nil while none does. "Can't tell" holds nothing back.
+func (e *Engine) emailSendingHeld() *coord.MailTest {
+	s := &e.email.server
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, t := range e.emailTests() {
+		if last := s.found[t.name]; t.sends && last.Answer == coord.MailNo {
+			return &last.MailTest
+		}
+	}
+	return nil
+}
+
 // mailStatus is this node's part in email as its status record carries it, which every
 // node says, also of a company without email ([coord.MailStatus]).
 func (e *Engine) mailStatus() *coord.MailStatus {

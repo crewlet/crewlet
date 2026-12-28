@@ -22,6 +22,7 @@ type emailPart struct {
 	server  emailServer  // what its tests found, and so how its door stands (emailtests.go)
 	checks  emailChecks  // who waits for a checking model, and how each was tried (emailmodels.go)
 	signing emailSigning // its copy of the key emails are signed with (emailkeys.go)
+	port    emailPort    // its way out to other mail servers (emailport.go)
 
 	// workers, tests and book stand in for the lists below and for the company's book
 	// ([Engine.EmailBook]), for a test of the engine.
@@ -70,6 +71,9 @@ type emailTest struct {
 	always bool
 	// shuts is one whose no shuts an open door. The no of any other keeps a shut one shut.
 	shuts bool
+	// sends is one whose no holds back sending, also where it shuts nothing
+	// ([Engine.emailSendingHeld]).
+	sends bool
 	// run asks. It answers no only where it knows, heeds ctx, and leaves the name out.
 	run func(ctx context.Context) coord.MailTest
 }
