@@ -149,6 +149,9 @@ type reader struct {
 	program, looksAs at
 	asked            []asked
 	brought          []brought
+
+	// successors are where a request says what it uses up.
+	successors []successor
 }
 
 // at is one value of the file: its node, and the path a problem names it by.
