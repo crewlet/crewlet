@@ -23,6 +23,7 @@ import { useAgents, useOrg } from "~/lib/store-hooks.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 import { useViewer } from "~/lib/viewer.ts";
 import { usesOf, type Uses } from "~/lib/modelUses.ts";
+import { autoModeOf } from "./autoMode.ts";
 import { nameKey, useModelNames } from "./modelNames.ts";
 import { MODELS_POLL_MS } from "./poll.ts";
 import type { AgentRow, CompanyDocument, LogRefusal, QueryRefusal } from "~/protocol/types.ts";
@@ -180,7 +181,7 @@ export function modelViews(
       maxConcurrent: typeof raw?.max_concurrent === "number" ? raw.max_concurrent : null,
       effort: typeof raw?.effort === "string" ? raw.effort : null,
       webDenied: overrides.web_tools === "denied",
-      autoMode: raw?.auto_mode === true,
+      autoMode: autoModeOf(entry.harness, raw?.auto_mode),
       raw,
     };
   });
