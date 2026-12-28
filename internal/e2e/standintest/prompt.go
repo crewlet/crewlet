@@ -14,10 +14,10 @@ import (
 	"github.com/crewlet/crewlet/internal/toolname"
 )
 
-// THE STAND-IN WHOSE HARNESS ASKS ABOUT A STEP: [ModePrompt], whose one step is a
-// shell command its harness asks about before it is run, as Claude Code asks about
-// one under a setting's `permissions.ask`: of the tool `--permission-prompt-tool`
-// names, over the run's bridge.
+// THE STAND-IN WHOSE HARNESS ASKS A PERSON, as Claude Code does at its terminal: of the
+// tool `--permission-prompt-tool` names, over the run's bridge. A [ModePrompt] run is
+// asked about its one step, a shell command, as under a setting's `permissions.ask`; a
+// [ModeQuestions] run asks two questions of its own with Claude Code's question tool.
 
 // PromptedStep is the command a [ModePrompt] run's harness asks about.
 const PromptedStep = "npm publish --tag next"
@@ -26,23 +26,53 @@ const PromptedStep = "npm publish --tag next"
 // [ModePrompt] run writes each step to as it takes it, one a line.
 func StepsTaken(argv string) string { return argv + ".steps" }
 
-// codingAskStep is a [ModePrompt] run's first go at its step: its harness is told no, the
-// submission it tries after it is refused as a parked run's, and it ends its turn, its
-// Stop hook played.
-func codingAskStep(ctx context.Context, args codingArgs, hooks codingHooks, thread *codingSessionThread,
-	stream codingStream) error {
+// promptedCall is a call of a tool of the harness's own that it asks a person about, and
+// what its agent is told once it is put to one.
+type promptedCall struct {
+	id, tool string
+	input    map[string]any
+	put      string
+}
+
+// promptedBy is the call a run of mode has its harness ask about.
+func promptedBy(mode string) promptedCall {
+	call := promptedCall{id: ClaudeID("toolu_"), tool: "Bash", put: "a person has to allow it first",
+		input: map[string]any{"command": PromptedStep, "description": "Publish the package"}}
+	if mode == ModeQuestions {
+		option := func(label, description string) map[string]any {
+			return map[string]any{"label": label, "description": description}
+		}
+		call.tool, call.put = "AskUserQuestion", "is put to a person as this run ends"
+		call.input = map[string]any{"questions": []map[string]any{
+			{"question": "Which database should the service use?", "header": "Database", "multiSelect": false,
+				"options": []map[string]any{option("Postgres (Recommended)", "What the other services use"),
+					option("SQLite", "No server to run")}},
+			{"question": "Which checks should run on each push?", "header": "Checks", "multiSelect": true,
+				"options": []map[string]any{option("Lint", "Seconds"), option("Tests", "Two minutes"),
+					option("Scan", "Four minutes")}},
+		}}
+	}
+	return call
+}
+
+// codingAskPerson is the first go of a run whose harness asks a person about call: it is told
+// no, the submission it tries after is refused as a parked run's, and it ends its turn,
+// its Stop hook played.
+func codingAskPerson(ctx context.Context, args codingArgs, call promptedCall, hooks codingHooks,
+	thread *codingSessionThread, stream codingStream) error {
 	session, err := promptSession(ctx, args)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = session.Close() }()
-	stream.init([]string{"Bash", toolname.SubmitWork})
-	took, said, err := codingStep(ctx, args, session, stream)
+	stream.init([]string{call.tool, toolname.SubmitWork})
+	let, said, err := codingPrompted(ctx, args, call, session, stream)
 	if err != nil {
 		return err
 	}
-	if took || !strings.Contains(said, "a person has to allow it first") {
-		return fmt.Errorf("a step nobody was asked about was answered %q (taken %v), want it put to a person", said, took)
+	if let != nil || !strings.Contains(said, call.put) {
+		return fmt.Errorf("a call of %s nobody was asked about was answered %q (let through: %v), want it put to "+
+			"a person", call.tool, said, let != nil)
 	}
 	id := ClaudeID("toolu_")
 	submission := map[string]any{"outcome": "delivered", "summary": "Published before the answer."}
@@ -53,8 +83,8 @@ func codingAskStep(ctx context.Context, args codingArgs, hooks codingHooks, thre
 	}
 	stream.toolResult(id, out, failed)
 	if !failed || !strings.Contains(out, "parked on their answer") {
-		return fmt.Errorf("a submission after the step was put to a person answered %q (failed %v), "+
-			"want it refused as parked", out, failed)
+		return fmt.Errorf("a submission after a person was asked answered %q (failed %v), want it refused as "+
+			"parked", out, failed)
 	}
 	_, err = hooks.play(ctx, session, codingEventFinish, thread, stream)
 	return err
@@ -68,11 +98,29 @@ func codingTakeStep(ctx context.Context, args codingArgs, stream codingStream) e
 		return err
 	}
 	defer func() { _ = session.Close() }()
-	took, said, err := codingStep(ctx, args, session, stream)
-	if err == nil && !took {
-		err = fmt.Errorf("the step a person answered was not let through: %q", said)
+	call := promptedBy(ModePrompt)
+	let, said, err := codingPrompted(ctx, args, call, session, stream)
+	switch {
+	case err != nil:
+		return err
+	case let == nil:
+		return fmt.Errorf("the step a person answered was not let through: %q", said)
+	case let["command"] != PromptedStep:
+		return fmt.Errorf("the step was let through as %v, which is not the one asked about", let)
 	}
-	return err
+	steps, err := os.OpenFile(StepsTaken(os.Getenv(ArgvEnv)), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return fmt.Errorf("recording the step: %w", err)
+	}
+	_, err = steps.WriteString(PromptedStep + "\n")
+	if closeErr := steps.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return fmt.Errorf("recording the step: %w", err)
+	}
+	stream.toolResult(call.id, "+ web@1.2.0", false)
+	return nil
 }
 
 // promptSession is a session on the bridge, its tools listed.
@@ -84,39 +132,37 @@ func promptSession(ctx context.Context, args codingArgs) (*mcp.ClientSession, er
 	session, err := mcp.NewClient(&mcp.Implementation{Name: "claude", Version: "e2e"}, nil).
 		Connect(ctx, &mcp.StreamableClientTransport{Endpoint: bridge, HTTPClient: httpx.Client(0)}, nil)
 	if err != nil {
-		return nil, fmt.Errorf("connecting to the bridge at %s to ask about a step: %w", bridge, err)
+		return nil, fmt.Errorf("connecting to the bridge at %s to ask a person: %w", bridge, err)
 	}
 	return session, nil
 }
 
-// codingStep is one call of [PromptedStep] as Claude Code makes it: the tool it hands its
-// prompts is asked, the command run only where that says so, and its words handed the
-// model as the call's own result where it does not. took is whether it ran.
-func codingStep(ctx context.Context, args codingArgs, session *mcp.ClientSession,
-	stream codingStream) (took bool, said string, err error) {
+// codingPrompted is call as Claude Code makes it: the tool it hands its prompts is asked,
+// and its words are handed the model as the call's own result where it says no. let is
+// the input the call goes through with, nil where it does not.
+func codingPrompted(ctx context.Context, args codingArgs, call promptedCall, session *mcp.ClientSession,
+	stream codingStream) (let map[string]any, said string, err error) {
 	name, ok := strings.CutPrefix(args.prompter, "mcp__"+toolServerName+"__")
 	if !ok {
-		return false, "", fmt.Errorf("the run was started with --permission-prompt-tool %q, no tool of the %s server's",
+		return nil, "", fmt.Errorf("the run was started with --permission-prompt-tool %q, no tool of the %s server's",
 			args.prompter, toolServerName)
 	}
 	listed, err := session.ListTools(ctx, nil)
 	if err != nil {
-		return false, "", fmt.Errorf("listing the bridge's tools: %w", err)
+		return nil, "", fmt.Errorf("listing the bridge's tools: %w", err)
 	}
-	// AS CLAUDE CODE ENDS SUCH A RUN, at its first step of any tool.
+	// AS CLAUDE CODE ENDS SUCH A RUN, at its first call of any tool.
 	if !slices.ContainsFunc(listed.Tools, func(t *mcp.Tool) bool { return t.Name == name }) {
-		return false, "", fmt.Errorf("MCP tool %s (passed via --permission-prompt-tool) not found", args.prompter)
+		return nil, "", fmt.Errorf("MCP tool %s (passed via --permission-prompt-tool) not found", args.prompter)
 	}
-	id := ClaudeID("toolu_")
-	input := map[string]any{"command": PromptedStep, "description": "Publish the package"}
 	stream.line(map[string]any{"type": "assistant", "session_id": stream.session,
 		"message": map[string]any{"content": []map[string]any{{
-			"type": "tool_use", "id": id, "name": "Bash", "input": input,
+			"type": "tool_use", "id": call.id, "name": call.tool, "input": call.input,
 		}}}})
 	res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name,
-		Arguments: map[string]any{"tool_name": "Bash", "input": input, "tool_use_id": id}})
+		Arguments: map[string]any{"tool_name": call.tool, "input": call.input, "tool_use_id": call.id}})
 	if err != nil {
-		return false, "", fmt.Errorf("asking about a step: %w", err)
+		return nil, "", fmt.Errorf("asking a person about a call of %s: %w", call.tool, err)
 	}
 	var answer struct {
 		Behavior string         `json:"behavior"`
@@ -124,26 +170,15 @@ func codingStep(ctx context.Context, args codingArgs, session *mcp.ClientSession
 		Input    map[string]any `json:"updatedInput"`
 	}
 	if err = json.Unmarshal([]byte(CallText(res)), &answer); err != nil {
-		return false, "", fmt.Errorf("the answer about a step is no answer Claude Code reads: %w: %q", err, CallText(res))
+		return nil, "", fmt.Errorf("the answer about a call of %s is no answer Claude Code reads: %w: %q",
+			call.tool, err, CallText(res))
 	}
 	if answer.Behavior != "allow" {
-		stream.toolResult(id, answer.Message, true)
-		return false, answer.Message, nil
+		stream.toolResult(call.id, answer.Message, true)
+		return nil, answer.Message, nil
 	}
-	if answer.Input["command"] != PromptedStep {
-		return false, "", fmt.Errorf("the step was let through as %v, which is not the one asked about", answer.Input)
+	if answer.Input == nil {
+		return nil, "", fmt.Errorf("a call of %s was let through with no input, which Claude Code refuses", call.tool)
 	}
-	steps, err := os.OpenFile(StepsTaken(os.Getenv(ArgvEnv)), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-	if err != nil {
-		return false, "", fmt.Errorf("recording the step: %w", err)
-	}
-	_, err = steps.WriteString(PromptedStep + "\n")
-	if closeErr := steps.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return false, "", fmt.Errorf("recording the step: %w", err)
-	}
-	stream.toolResult(id, "+ web@1.2.0", false)
-	return true, "", nil
+	return answer.Input, "", nil
 }
