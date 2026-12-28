@@ -56,7 +56,7 @@ func Read(message []byte) Message {
 	if r.broken != "" {
 		return Message{Broken: r.broken}
 	}
-	return Message{Text: r.copy(subjects), Header: head, Files: r.files, Signs: r.found()}
+	return Message{Text: r.copy(subjects), Header: head, Files: r.files, Notice: r.notice(p), Signs: r.found()}
 }
 
 // fail makes the message one that can't be read. The first reason stands.

@@ -134,6 +134,17 @@
 // that it was not read. A message that came as a file is read like the one it came with, and
 // its header lines are called its own claim.
 //
+// # Notices of mail servers
+//
+// A mail server that took a message and could not deliver it says so in a report that programs
+// can read (RFC 3464). [Message.Notice] is the little that is taken from it: the reason, one of
+// a closed list that goes by the server's codes ([mailtext.FailureOf]), and the address it is
+// about. NONE OF ITS WORDS DECIDE ANYTHING, though some servers write the reason in words alone.
+// It is [mailtext.Unsaid] then, and so it is where the report can't be read.
+//
+// A report that says of every address that the message is still tried, or arrived, is no such
+// notice, and neither is one without the part for programs, as qmail writes it.
+//
 // # What is forgiven and what is not
 //
 // Many programs write mail, and most write some of it wrongly. What every reader makes the

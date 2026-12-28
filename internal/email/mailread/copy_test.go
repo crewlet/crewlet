@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/email/mailread"
+	"github.com/crewlet/crewlet/internal/email/mailtext"
 )
 
 // TestWhatIsQuotedStandsBehindWhatIsNew holds that the new words of a message come first,
@@ -335,6 +336,7 @@ func TestWhatPassesIsShortEnough(t *testing.T) {
 		Files: slices.Repeat([]mailread.File{{
 			Name: name, Stated: name, Shown: name, Holds: name, Size: mailread.MaxMessage, Kind: mailread.KindLockedDocument, Closed: true, Sealed: true,
 		}}, mailread.MaxFiles),
+		Notice: &mailread.Notice{Why: mailtext.RefusedAsSpam, To: person.Address},
 	}
 	m.Files[0].Kind = mailread.KindMessage
 	for i := range m.Files[1:] {
@@ -422,6 +424,7 @@ func TestValidateRefusesWhatReadNeverGives(t *testing.T) {
 		"a broken message with a text":    {Broken: mailread.BrokenHeader, Text: good},
 		"a broken message with a file":    {Broken: mailread.BrokenHeader, Files: []mailread.File{file}},
 		"a broken message with a sign":    {Broken: mailread.BrokenHeader, Signs: []mailread.Sign{{Kind: mailread.SignTiny, Count: 1}}},
+		"a broken notice":                 {Broken: mailread.BrokenHeader, Notice: &mailread.Notice{Why: mailtext.Unsaid}},
 		"a broken message with an ID":     broken(mailread.Header{MessageID: "a"}),
 		"one that answers another":        broken(mailread.Header{InReplyTo: []string{"a"}}),
 		"one that names another":          broken(mailread.Header{References: []string{"a"}}),
@@ -434,6 +437,8 @@ func TestValidateRefusesWhatReadNeverGives(t *testing.T) {
 		"a broken message of a list":      broken(mailread.Header{ListID: "x"}),
 		"a broken message one can leave":  broken(mailread.Header{ListUnsubscribe: "x"}),
 
+		"a server's words why one came back": {Text: good, Notice: &mailread.Notice{Why: "550 no such user"}},
+		"a notice that says nothing":         {Text: good, Notice: &mailread.Notice{}},
 		"a text without a subject":           {Text: "\u27e6text\u27e7\nhello"},
 		"a text without a mark":              {Text: "hello"},
 		"a text that is too long":            {Text: good + strings.Repeat("a", mailread.MaxText+1-len(good))},

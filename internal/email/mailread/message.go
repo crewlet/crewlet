@@ -75,6 +75,9 @@ type Message struct {
 	Files []File `json:"files,omitempty"`
 	// Signs are what is odd about it, each kind once.
 	Signs []Sign `json:"signs,omitempty"`
+	// Notice is what it says of another message that came back, where it is a mail server's
+	// notice of that.
+	Notice *Notice `json:"notice,omitempty"`
 }
 
 // Header is what the engine needs of a message's header lines. Who wrote it is not among
@@ -281,7 +284,7 @@ func (m Message) Validate() error {
 		if !m.Broken.Valid() {
 			return fmt.Errorf("%w: the reason is none", errMessage)
 		}
-		if m.Text != "" || len(m.Files) > 0 || len(m.Signs) > 0 || !m.Header.isZero() {
+		if m.Text != "" || len(m.Files) > 0 || len(m.Signs) > 0 || m.Notice != nil || !m.Header.isZero() {
 			return fmt.Errorf("%w: a broken message has more than a reason", errMessage)
 		}
 		return nil
@@ -316,6 +319,9 @@ func (m Message) Validate() error {
 			return fmt.Errorf("%w: sign %d", errMessage, i+1)
 		}
 		last = at
+	}
+	if m.Notice != nil && !m.Notice.Why.Valid() {
+		return fmt.Errorf("%w: why another message came back", errMessage)
 	}
 	return nil
 }
