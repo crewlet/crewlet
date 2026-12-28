@@ -9,7 +9,12 @@
  * can't for a moment after every change.
  */
 
-import { ArrowUpRightGlyph, RotateCcwGlyph, SearchGlyph } from "@crewlethq/icons/glyphs";
+import {
+  ArrowRightGlyph,
+  ArrowUpRightGlyph,
+  RotateCcwGlyph,
+  SearchGlyph,
+} from "@crewlethq/icons/glyphs";
 import {
   Button,
   ButtonLink,
@@ -33,7 +38,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { useAssistantDraft, useDraftState, writeTo } from "~/app/assistant/draft.ts";
 import { FactLine } from "~/app/frame/ObjectHeader.tsx";
 import { PageToolbar } from "~/app/frame/PageToolbar.tsx";
-import { useLeaveGuard, useNavigator, useParam } from "~/app/router.tsx";
+import { href, useLeaveGuard, useNavigator, useParam } from "~/app/router.tsx";
 import { usePublishFleet } from "~/app/Shell.tsx";
 import { QueryState } from "~/components/common.tsx";
 import { ConfirmModal } from "~/components/Modal.tsx";
@@ -46,15 +51,19 @@ import {
   type NodeSettings,
   type NodeSettingsChange,
   type NodeSettingsRefusal,
+  type SETTING_CLASSES,
+  type SETTING_SOURCES,
   type SETTINGS_CHANGE_STATES,
 } from "~/contract/nodeSettings.ts";
 import { authorLabel, calledAuthor } from "~/lib/attribution.ts";
 import { useNow } from "~/lib/clock.ts";
 import { docsHref } from "~/lib/docsSite.ts";
+import { fleetSettingsLink } from "~/lib/fleetSettingsLink.ts";
 import { fmtSetting, fmtTime, plural, REDACTED, relTime } from "~/lib/format.ts";
 import { notNow, underWay } from "~/lib/nodeAway.ts";
 import {
   heldBy,
+  holds,
   settingKind,
   stage,
   type AddressAfter,
@@ -63,9 +72,7 @@ import {
 import {
   fileGives,
   NODE_SETTING_SEARCH,
-  OTHER_SETTINGS,
-  SETTING_GROUPS,
-  settingCard,
+  settingCards,
   settingLabel,
   settingWords,
   sourceWords,
@@ -82,6 +89,9 @@ import { NodeSettingsReview } from "./NodeSettingsReview.tsx";
 import { FLEET_POLL_MS, UNDER_WAY_POLL_MS, useFleet } from "./useFleet.ts";
 
 type ChangeState = (typeof SETTINGS_CHANGE_STATES)[number];
+
+/** One that the whole fleet has one value of, and what gives a node that. */
+const FLEET = "fleet" satisfies (typeof SETTING_CLASSES)[number] & (typeof SETTING_SOURCES)[number];
 
 /** What became of the last change, or is to. */
 const BECAME: Record<ChangeState, string> = {
@@ -202,7 +212,10 @@ function Settings({
   };
   // A SEARCH IS OVER EVERY SETTING: whoever looks for one doesn't know yet whether it is set.
   const shown: Shown = words.length > 0 || show === "all" ? "all" : "here";
-  const cards = useMemo(() => cardsOf(settings, inForce), [settings, inForce]);
+  const cards = useMemo(
+    () => settingCards([...settings.keys(), ...inForce.keys()]),
+    [settings, inForce],
+  );
   const paths = cards.flatMap((card) => card.paths);
   const drawn = cards
     .map((card) => ({
@@ -354,27 +367,6 @@ function Settings({
       {leaving}
     </>
   );
-}
-
-/** The cards of the page with every setting on each: those of [SETTING_GROUPS], and what this build has no words for. */
-function cardsOf(
-  settings: ReadonlyMap<string, NodeSetting>,
-  inForce: ReadonlyMap<string, NodeSettingInForce>,
-) {
-  const known = (path: string) => settings.has(path) || inForce.has(path);
-  const others = [...new Set([...settings.keys(), ...inForce.keys()])];
-  return [
-    ...SETTING_GROUPS.map(({ key, title, labels }) => ({
-      key,
-      title,
-      paths: Object.keys(labels).filter(known),
-    })),
-    {
-      key: "other",
-      title: OTHER_SETTINGS,
-      paths: others.filter((path) => settingCard(path) === OTHER_SETTINGS),
-    },
-  ];
 }
 
 /** The file, and what became of the last change that Crewlet made in it. */
@@ -577,9 +569,19 @@ function SettingRow({
   }
 
   let actions: ReactNode = null;
-  // NO FILE IS CHANGED FOR ONE THAT SAYS HOW: it takes more than a restart, or the whole fleet has
-  // one value of it.
-  if (setting?.how) {
+  if (setting?.class === FLEET) {
+    const to = fleetSettingsLink(path);
+    actions = (
+      <IconButtonLink
+        size="sm"
+        variant="ghost"
+        icon={<ArrowRightGlyph />}
+        label={`Change ${label} for all nodes`}
+        href={href(to.path, to.query)}
+      />
+    );
+  } else if (setting?.how) {
+    // NO FILE IS CHANGED FOR IT: it takes more than a restart.
     actions = (
       <IconButtonLink
         size="sm"
@@ -673,10 +675,15 @@ function InForce({
   );
   // A CREDENTIAL IS SHOWN BY ITS VARIABLE ALONE: what that holds is never sent.
   if (names && inForce?.value === REDACTED) return names;
+  // WHAT THE FILE ASKS FOR COUNTS FOR NOTHING where the whole fleet has another value set.
+  const unmet = inForce?.from === FLEET && file !== undefined && !holds(file, inForce.value);
   return (
     <span className="setting-value">
       <span>{settingWords(path, inForce?.value)}</span>
       {names && <span className="t-caption">{names}</span>}
+      {unmet && !names && (
+        <span className="t-caption">this node’s file asks for {settingWords(path, file)}</span>
+      )}
     </span>
   );
 }

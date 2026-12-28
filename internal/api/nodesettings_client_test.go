@@ -11,9 +11,9 @@ import (
 	"github.com/crewlet/crewlet/internal/settingsfile"
 )
 
-// THE PAGE OF A NODE'S SETTINGS READS EXACTLY WHAT THE ENGINE SENDS OF THEM: each interface member for member, and each
-// closed set value for value, both ways. A class the page doesn't know is a setting it offers to change that the engine
-// refuses.
+// THE PAGES OF A NODE'S SETTINGS AND OF THE WHOLE FLEET'S READ EXACTLY WHAT THE ENGINE SENDS OF THEM: each interface member
+// for member, and each closed set value for value, both ways. A class the page doesn't know is a setting it offers to change
+// that the engine refuses.
 //
 // Mutations, each red: rename a field on one side alone; declare one that the engine leaves out as always there; add a
 // class, a type, a source, a state or what tries a change to the engine alone; give the node longer to come back.
@@ -27,6 +27,11 @@ func TestTheDashboardReadsExactlyANodesSettings(t *testing.T) {
 	heldBothWays(t, "NodeSettingsChanged", reflect.TypeFor[api.NodeSettingsChanged](), 7)
 	heldBothWays(t, "NodeSettingMove", reflect.TypeFor[config.SettingMove](), 5)
 	heldBothWays(t, "NodeSettingsByHand", reflect.TypeFor[config.HandChange](), 2)
+	heldBothWays(t, "FleetSettings", reflect.TypeFor[api.FleetSettings](), 3)
+	heldBothWays(t, "FleetSetting", reflect.TypeFor[api.FleetSetting](), 12)
+	heldBothWays(t, "FleetSettingSaid", reflect.TypeFor[engine.FleetSettingSaid](), 9)
+	heldBothWays(t, "FleetSettingsSet", reflect.TypeFor[api.FleetSettingsSet](), 3)
+	heldBothWays(t, "FleetSettingsChanged", reflect.TypeFor[api.FleetSettingsChanged](), 5)
 
 	tree := clientsource.Tree(t)
 	holdStrings(t, tree, "SETTING_CLASSES", backendNames(config.SettingClasses()), "class of a setting")
