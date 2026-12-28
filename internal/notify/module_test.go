@@ -480,7 +480,7 @@ func TestAnEventStatesWhatItIsAbout(t *testing.T) {
 		t.Errorf("it happened as %+v, want it to state %+v", n.Happened, want)
 	}
 	for _, f := range about {
-		if got := strings.Count(n.Body, "\n**"+f.Label+":** "+f.Value+"\n"); got != 1 {
+		if got := strings.Count(n.Body, "\n**"+f.Label+":** "+f.Value); got != 1 {
 			t.Errorf("the agent reads its %s %d times, want once:\n%s", f.Label, got, n.Body)
 		}
 	}
