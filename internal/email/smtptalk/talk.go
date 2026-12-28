@@ -124,6 +124,8 @@ func (t *talk) broke(ctx context.Context, err error) error {
 		return t.bye("4.5.2", "This line is too long")
 	case errors.Is(err, errBareLF):
 		return t.bye("4.5.2", "A line ends in CR and LF")
+	case errors.Is(err, errWordless):
+		return t.bye("4.5.2", "Too much of TLS came without a word of SMTP")
 	}
 	return errGone
 }
@@ -240,12 +242,13 @@ func (t *talk) startTLS(ctx context.Context) error {
 	if err := t.say(220, "2.0.0", "Go ahead"); err != nil {
 		return err
 	}
-	conn := tls.Server(timed{t.wire.raw}, t.server.TLS)
+	under := &scant{timed: timed{t.wire.raw}, left: maxWordless}
+	conn := tls.Server(under, t.server.TLS)
 	t.wire.readUntil(time.Now().Add(commandTime)) // the answer gave the writes theirs
 	if err := conn.HandshakeContext(ctx); err != nil {
 		return errNoTLS
 	}
-	t.wire.encrypt(conn)
+	t.wire.encrypt(worded{Conn: conn, under: under})
 	state := conn.ConnectionState()
 	t.reset()
 	t.envelope.Helo = ""

@@ -52,6 +52,10 @@ const (
 	// maxUseless is how many commands that are wrong, or bring no message nearer, are
 	// answered: Postfix ends a talk at as many errors (smtpd_hard_error_limit).
 	maxUseless = 20
+	// maxWordless is how many bytes of TLS may come before one of the talk is in them: the
+	// longest record there is, of 18,437 with its header, and a little. The handshake of an
+	// honest client has some 4,000 at most, where it says hello twice.
+	maxWordless = 20 << 10
 )
 
 // How long one connection may take.
