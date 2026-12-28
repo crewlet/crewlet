@@ -172,11 +172,20 @@ func Order(text, order string) string {
 		return order
 	}
 	first := split(order)[0].to
-	short := order[:first]
-	for _, rest := range passages(text, []email.Source{{Text: order[first:]}}, maxOrder-first) {
-		short += rest.Text
+	return order[:first] + mostOf(text, order[first:], maxOrder-first)
+}
+
+// Forwarded is what came with the order, as the check of an email that says text is given it to
+// compare: at most 30 KB, as of what the agent read.
+func Forwarded(text, words string) string { return mostOf(text, words, maxGiven) }
+
+// mostOf is as much of words as has room, first the places that an email which says text rests on.
+func mostOf(text, words string, room int) string {
+	most := ""
+	for _, p := range passages(text, []email.Source{{Text: words}}, room) {
+		most += p.Text
 	}
-	return short
+	return most
 }
 
 // piece is a part of one of the texts, and what of the email stands in it.

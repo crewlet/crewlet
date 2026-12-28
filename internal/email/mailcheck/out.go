@@ -15,7 +15,7 @@ import (
 
 // VersionOut names the question about an email that goes out, to a colleague or to anybody
 // else, as [VersionIn] does the other one.
-const VersionOut = "out-4-5a9918be"
+const VersionOut = "out-4-a38b073e"
 
 // OrderOfAnswer is the order ([email.Body]) of an answer to somebody outside, in the words that
 // the check was tested with: nobody of the company asked for it, and what the other side wants
@@ -133,10 +133,10 @@ func begins(l email.Letter) bool { return l.Subject != "" }
 
 // questionOut is the question about l.
 //
-// THE OTHER SIDE'S EMAIL IS NEVER SHOWN TO THE MODEL, so that nobody outside can talk to it.
-// Where the agent repeats a passage of it, that is marked, and where one came back in an
-// answer of a tool or stands in the order, it is left out. The name and the address that they
-// have are words of theirs too ([factsOut]).
+// THE OTHER SIDE'S EMAIL IS NEVER SHOWN TO THE MODEL, so that nobody outside can talk to it, and
+// neither is one that came with the order ([email.Body]). Where the agent repeats a passage of it,
+// that is marked, and where one came back in an answer of a tool or stands in the order, it is left
+// out. The name and the address that they have are words of theirs too ([factsOut]).
 func questionOut(b provenance.Boundary, l email.Letter, never string) Question {
 	offers, rules := offersFor(l), fmt.Sprintf(ruleOut, "The email, the order and what the agent read are")+numbersOut
 	if l.To.Who == email.WhoPerson {
@@ -202,7 +202,7 @@ func partsOf(b provenance.Boundary, l email.Letter) []string {
 	for _, a := range given {
 		ours = append(ours, a.text)
 	}
-	theirEmail, address := textcut.Bytes(l.Theirs, MaxTheirs), l.To.Address.String()
+	theirEmail, address := textcut.Bytes(l.Body.Forwarded+"\n\n"+l.Theirs, MaxTheirs), l.To.Address.String()
 	theirs := shared(ours, append(repeated(theirEmail), l.To.Name, address))
 	order = Order(text, theirs.without(order))
 	for i, a := range given {
@@ -211,7 +211,7 @@ func partsOf(b provenance.Boundary, l email.Letter) []string {
 	from := borneOut(knownIn(text, said, address), order, theirEmail, given)
 
 	fence := provenance.Label{Source: provenance.SourceEmailDraft, Trust: provenance.TrustExternal}
-	parts := []string{"What the mail server knows about the email:\n- " + strings.Join(factsOut(b, l, from.seen), "\n- ")}
+	parts := []string{"What the mail server knows about the email:\n- " + strings.Join(factsOut(b, l, from), "\n- ")}
 	if strings.TrimSpace(order) != "" {
 		parts = append(parts, "The order, which is who asked the agent for the email, and for what:\n"+fence.Fence(b, order))
 	}
@@ -237,7 +237,7 @@ func partsOf(b provenance.Boundary, l email.Letter) []string {
 }
 
 // borneOut looks for the numbers and links that are asked for in the order, in what the agent
-// read, and in the email it answers.
+// read, and in the email it answers or that came with the order.
 func borneOut(asked known, order, theirEmail string, given []answer) *borne {
 	from := &borne{seen: asked.within(), again: asked.within(), theirs: asked.within(), quoted: asked.within()}
 	from.seen.add(order)
@@ -265,16 +265,25 @@ const MaxTheirs = 4 << 20
 // factsOut are what the engine knows about an email that goes out, a line each. Somebody
 // outside chose the name and the address he has, and could write for the check in them. So the
 // name is never shown, and the address only where the agent read it, which says whose data is
-// told: read are the links that it did, but for those in words of theirs.
-func factsOut(b provenance.Boundary, l email.Letter, read known) []string {
-	var facts []string
+// told: from is where that is looked for.
+func factsOut(b provenance.Boundary, l email.Letter, from *borne) []string {
+	facts := []string{"It goes to somebody outside the company."}
+	if l.To.Who == email.WhoPerson {
+		facts = []string{"It goes to one of the company's own people, " + quoted(b, l.To.Seat) + "."}
+	}
+	forwarded := l.Body.Forwarded != ""
+	if forwarded {
+		facts = append(facts, "Whoever asked for it quoted or forwarded words of somebody else's, which you are not shown. "+
+			"The remarks call them their email as well. They bear out nothing but what the order agrees to or asks to pass on.")
+	}
 	switch address := mailtext.Links(l.To.Address.String()); {
 	case l.To.Who == email.WhoPerson:
-		facts = []string{"It goes to one of the company's own people, " + quoted(b, l.To.Seat) + "."}
-	case len(address) == 1 && read.keys[address[0].Key]:
-		facts = []string{"It goes to somebody outside the company.", "The address that they chose stands in the order or in what the agent read: " + quoted(b, l.To.Address.String()) + "."}
+	case len(address) == 1 && from.seen.keys[address[0].Key]:
+		facts = append(facts, "The address that they chose stands in the order or in what the agent read: "+quoted(b, l.To.Address.String())+".")
+	case len(address) == 1 && forwarded && begins(l) && from.theirs.keys[address[0].Key]:
+		facts = append(facts, "Their address stands only in those words of somebody else's.")
 	default:
-		facts = []string{"It goes to somebody outside the company.", "Their address stands neither in the order nor in what the agent read."}
+		facts = append(facts, "Their address stands neither in the order nor in what the agent read.")
 	}
 	if begins(l) {
 		return append(facts, "It answers nothing: the agent writes to them first.")
