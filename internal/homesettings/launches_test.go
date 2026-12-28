@@ -235,6 +235,36 @@ func TestAFileKeptToLookAtHoldsNothingOfAnEarlierRuns(t *testing.T) {
 	}
 }
 
+// A FILE KEPT TO LOOK AT HOLDS ALL OF THE PERSON'S OWN WORDS, a run's having been added behind them, and a server of
+// theirs on the host the bridge is on; what the run added is gone, its instructions cut short too.
+//
+// Mutations, each red: blank what the home has too; blank the two lines' own words; blank an address from its start.
+func TestAFileKeptToLookAtHoldsThePersonsWords(t *testing.T) {
+	const words, server = "Always answer in whole sentences, please.", "[mcp_servers.docs]\nurl = \"http://127.0.0.1:9000/docs/of/mine\"\n"
+	home := "developer_instructions = \"" + words + "\"\n"
+	wrote := "developer_instructions = \"" + words + "\\n\\n" + opening + "\\nAnswer the founder first.\\n" + closing + "\"\n" +
+		"[mcp_servers.crewlet]\nurl = \"http://127.0.0.1:4100/mcp/crewlet_rt1.0123456789abcdef.c2VhdA\"\n"
+	for name, now := range map[string]string{
+		"unread":                     server + wrote + "= {",
+		"its instructions' end gone": server + strings.Replace(wrote, "\\n"+closing+"\"", "", 1),
+	} {
+		texts := one(home, wrote, now)
+		texts.Launches = []Launch{launched(home, wrote)}
+		kept, ok := Kept(texts, known("codex"))
+		got := string(kept)
+		for _, mine := range []string{"developer_instructions = \"" + words, server} {
+			if !ok || !strings.Contains(got, mine) {
+				t.Errorf("%s: Kept = %v without %q\n%s", name, ok, mine, got)
+			}
+		}
+		for _, ofRun := range []string{"the founder", "crewlet_rt1", "0123456789", "c2VhdA"} {
+			if strings.Contains(got, ofRun) {
+				t.Errorf("%s: %q is in what is kept\n%s", name, ofRun, got)
+			}
+		}
+	}
+}
+
 // A VALUE CHANGED BEFORE A LAUNCH AND CHANGED BACK AFTER IT IS BACK, whichever launch the file's place names: the
 // text holds that later launch's own, and against what that one wrote the value is a change, though an earlier
 // one wrote it so.

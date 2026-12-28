@@ -16,7 +16,7 @@ const blanked = 12
 // somebody to look at: every text of a launch's ([Texts.Launches], and Launched) that home doesn't
 // have is blanked, any twelve bytes in a row of it, so that a token a save cut short goes too; one
 // the home had as an earlier launch wrote is nobody's but the person's. What has the form of a run's goes
-// recorded or not. False where that
+// recorded or not. What the home has word for word stays ([nobodys]). False where that
 // can't be done for sure: a launch's text doesn't read, or a secret of the run's servers is
 // shorter than that or is written with an escape.
 func Kept(t Texts, run Run) ([]byte, bool) {
@@ -35,7 +35,7 @@ func Kept(t Texts, run Run) ([]byte, bool) {
 		return nil, false
 	}
 	all, err := run.launches(Texts{Home: t.Home, From: t.Home, Launched: t.Home, Launches: t.Launches})
-	if err != nil || !blankOwn(out, t.Now.Bytes, texts(l), had, run) {
+	if err != nil || !blankOwn(out, t.Now.Bytes, texts(l), had, nobodys(had), run) {
 		return nil, false
 	}
 	for _, one := range all {
@@ -43,7 +43,7 @@ func Kept(t Texts, run Run) ([]byte, bool) {
 		for _, text := range texts(one.f) {
 			theirs[text] = true
 		}
-		if !blankOwn(out, t.Now.Bytes, texts(one.l), theirs, run) {
+		if !blankOwn(out, t.Now.Bytes, texts(one.l), theirs, nobodys(theirs), run) {
 			return nil, false
 		}
 	}
@@ -65,9 +65,28 @@ func blankFormed(out []byte) {
 	}
 }
 
+// nobodys is every piece, [blanked] long, that a launch's text holds and that is not the run's own for it:
+// what had, the texts the home had, holds as well, as where a launch wrote behind the person's words, and
+// what the two lines around instructions are made of, one of them a setting's name.
+func nobodys(had map[string]bool) map[string]bool {
+	pieces := map[string]bool{}
+	add := func(text string) {
+		for i := 0; i+blanked <= len(text); i++ {
+			pieces[text[i:i+blanked]] = true
+		}
+	}
+	add(opening)
+	add(closing)
+	for text := range had {
+		add(text)
+	}
+	return pieces
+}
+
 // blankOwn overwrites in out each of wrote, a launch's texts by their paths, that stands in now and
-// is not among had. False where one is a secret too short or too oddly written to be found.
-func blankOwn(out, now []byte, wrote map[string]string, had map[string]bool, run Run) bool {
+// is not among had, but for the pieces that are known, and of a bridge's address what comes before
+// its route, which a server of the person's on the same host has too. False where one is a secret too short or too oddly written to be found.
+func blankOwn(out, now []byte, wrote map[string]string, had, known map[string]bool, run Run) bool {
 	for key, text := range wrote {
 		if had[text] || text == "" {
 			continue
@@ -78,14 +97,20 @@ func blankOwn(out, now []byte, wrote map[string]string, had map[string]bool, run
 		if secret := run.Servers != "" && path[0] == run.Servers && len(path) > 3 && path[2] != "args" && path[2] != "omit_tools_from"; secret && (len(text) < blanked || escaped(text)) {
 			return false
 		}
-		blank(out, now, text)
+		if route := bridged.FindStringIndex(text); route != nil {
+			text = text[route[0]:]
+		}
+		blank(out, now, text, known)
 	}
 	return true
 }
 
-// blank overwrites in out every piece of text that stands in now.
-func blank(out, now []byte, text string) {
+// blank overwrites in out every piece of text that stands in now and is not among known.
+func blank(out, now []byte, text string, known map[string]bool) {
 	for i := 0; i+blanked <= len(text); i++ {
+		if known[text[i:i+blanked]] {
+			continue
+		}
 		piece := []byte(text[i : i+blanked])
 		for from := 0; ; {
 			at := bytes.Index(now[from:], piece)
