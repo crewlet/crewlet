@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -413,6 +414,78 @@ func TestANodeAsksNothingWhereNothingIsLost(t *testing.T) {
 			waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
 			if got := taskState(t, e, "t-1").title; got != n.last {
 				t.Fatalf("the task reads %q, want %q", got, n.last)
+			}
+		})
+	}
+}
+
+// NOR WHERE ITS LOG ENDS IN READS' BARRIERS, which move its checkpoint past the newest record its rows hold: over the
+// whole log, once a trim took everything up to that checkpoint, and where a restore took the barriers alone. A restore
+// that took a record behind such barriers is still asked about.
+//
+// Mutation: name the checkpoint as what was read, and the barriers alone are asked about.
+func TestBarriersAtTheEndOfALogAreNothingLost(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct{ trims, restores, drops, writes bool }{
+		"whole":                                   {},
+		"whole, and its rows are gone":            {drops: true},
+		"trimmed up to its checkpoint":            {trims: true},
+		"trimmed, and its rows are gone":          {trims: true, drops: true},
+		"the barriers alone are lost":             {restores: true, drops: true},
+		"a record behind the barriers is as well": {restores: true, drops: true, writes: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			n := readsPastACopy(t)
+			n.copied = filepath.Join(brokertest.TempDir(t), "before the barriers")
+			copyStoppedBroker(t, n.copied, n.node.Stream.StoreDir)
+			e, back := bootNode(t, &n.node, n.cfg)
+			waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
+			ctx, s := t.Context(), e.core.Load().log
+			running := s.Domain(worklet.Domain{}.Name())
+			stands := func() uint64 {
+				t.Helper()
+				at, err := statelog.StoodIn(ctx, s.estate().Reader(), running.domain)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return at.Seq
+			}
+			barrier := func() {
+				t.Helper()
+				if _, err := running.reader.Read(ctx, statelog.Query{Level: statelog.ReadLinearizable},
+					func(*sql.Tx) error { return nil }); err != nil {
+					t.Fatalf("a linearizable read: %v", err)
+				}
+			}
+			before := stands()
+			barrier()
+			if c.writes {
+				retitle(t, e, "op-behind", "t-1", "behind the barriers")
+			}
+			barrier()
+			waitApplied(t, running)
+			at := running.runner.Committed()
+			if now := stands(); now >= at.Seq || now > before != c.writes {
+				t.Fatalf("the rows hold %d, after %d, with the checkpoint at %d, which isn't this case", now, before, at.Seq)
+			}
+			s.publishPositions(ctx)
+			if c.trims {
+				if err := running.log.Purge(ctx, at.Seq+1); err != nil {
+					t.Fatal(err)
+				}
+			}
+			stopNode(e, back)
+			if c.restores {
+				n.brokerBack(t)
+			}
+			if c.drops {
+				n.drops(t, false)
+			}
+			e, _ = bootNode(t, &n.node, n.cfg)
+			lost := e.core.Load().log.Domain(worklet.Domain{}.Name()).runner.LostRead()
+			if (lost != nil) != c.writes {
+				t.Errorf("it asks about %+v, want a question: %v", lost, c.writes)
 			}
 		})
 	}
