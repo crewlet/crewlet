@@ -746,7 +746,7 @@ func (c Channel) WritesFile() bool {
 
 // clone deep-copies the channel, because overrides replace its list in place.
 func (c Channel) clone() Channel {
-	out := Channel{Args: append([]string(nil), c.Args...), Env: c.Env}
+	out := Channel{Args: slices.Clone(c.Args), Env: c.Env}
 	if c.File != nil {
 		spec := *c.File
 		out.File = &spec
