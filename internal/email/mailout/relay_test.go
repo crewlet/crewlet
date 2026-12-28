@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math/big"
 	"net"
 	"slices"
@@ -27,13 +28,15 @@ import (
 	"github.com/crewlet/crewlet/internal/email/smtptalk"
 )
 
+// quiet is the answer of a server that says nothing more, and stays.
+const quiet = "(nothing)"
+
 // relay is a mail server that takes email from its customers. Its answers are a [peer]'s, and what
 // it says to EHLO depends on whether the talk is encrypted. It keeps what it heard.
 type relay struct {
 	peer
 	clear, encrypted string // what it offers
 	config           *tls.Config
-	silent           bool // it takes connections, and says nothing
 
 	mu      sync.Mutex
 	dialled []string
@@ -94,10 +97,6 @@ func (r *relay) dial(ctx context.Context, address string) (net.Conn, error) {
 	near, far := net.Pipe()
 	go func() {
 		defer func() { _ = far.Close() }()
-		if r.silent {
-			_, _ = io.Copy(io.Discard, far)
-			return
-		}
 		r.serve(context.WithoutCancel(ctx), listening{far, r}, strings.HasSuffix(address, ":465"))
 	}()
 	return near, nil
@@ -114,6 +113,10 @@ func (r *relay) serve(ctx context.Context, conn net.Conn, encrypted bool) {
 	}
 	in := bufio.NewReader(conn)
 	say := func(answer string) bool {
+		if answer == quiet {
+			_, _ = io.Copy(io.Discard, conn)
+			return false
+		}
 		_, err := io.WriteString(conn, answer+"\r\n")
 		return err == nil && answer != "-"
 	}
@@ -345,7 +348,7 @@ func TestARelayThatIsAway(t *testing.T) {
 		"nobody listens":         {func(context.Context, string) (net.Conn, error) { return nil, errRefused }, 0, smtptalk.WhyAway},
 		"there is no such name":  {func(context.Context, string) (net.Conn, error) { return nil, &net.DNSError{IsNotFound: true} }, 0, smtptalk.WhyNoHost},
 		"nobody knows the name":  {func(context.Context, string) (net.Conn, error) { return nil, &net.DNSError{IsTimeout: true} }, 0, smtptalk.WhyAway},
-		"it says nothing":        {(&relay{silent: true}).dial, time.Minute, smtptalk.WhyAway},
+		"it says nothing":        {(&relay{peer: peer{"greeting": quiet}}).dial, time.Minute, smtptalk.WhyAway},
 		"no connection comes up": {func(ctx context.Context, _ string) (net.Conn, error) { <-ctx.Done(); return nil, ctx.Err() }, time.Minute, smtptalk.WhyAway},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -398,19 +401,22 @@ func TestNoAccountIsNoVisit(t *testing.T) {
 // WHAT THE RELAY SAYS OF THE RECEIVER AND OF THE EMAIL ENDS THAT EMAIL as another server's word
 // does, and says nothing about the account. A no to the sender is the other way round: it is
 // about what the company may send there, so the email waits and nothing else is sent. Many say it
-// only when they hear the receiver, and then the company's own postmaster hears it as well.
+// only when they hear the receiver, and then the company's own postmaster hears it as well, unless
+// nobody has that address there. A no to DATA, before a byte of the email, is about the account too.
 //
-// Mutation: end the email at a no to its sender, at either place, or where nobody can say whom the
-// no was about, shut the relay for one to a receiver, or for an email without a sender.
+// Mutation: end the email at a no to its sender, at either place, at one to DATA, or where nobody can
+// say whom the no was about, shut the relay for one to a receiver, or for an email without a sender.
 func TestWhatARelaySaysOfAnEmail(t *testing.T) {
 	const postmaster = "RCPT TO:<postmaster@agents.example.com>"
 	atRcpt := smtptalk.Result{Outcome: smtptalk.Refused, Step: smtptalk.StepRcpt, Code: 553, Enhanced: "5.7.1"}
+	sender := smtptalk.NoLogin{Why: smtptalk.WhySender, Code: 553, Enhanced: "5.7.1"}
+	noMore := smtptalk.NoLogin{Why: smtptalk.WhyNoEmail, Code: 550, Enhanced: "5.4.5"}
 	for name, c := range map[string]struct {
 		says   peer
 		nobody bool            // whether the email has no return address
 		want   smtptalk.Result // without its text
 		dead   bool
-		shut   smtptalk.Why
+		shut   smtptalk.NoLogin
 		logins int
 	}{
 		"no such address": {says: peer{"RCPT": "550 5.1.1 no"}, dead: true, logins: 1,
@@ -419,10 +425,15 @@ func TestWhatARelaySaysOfAnEmail(t *testing.T) {
 			want: smtptalk.Result{Outcome: smtptalk.Refused, Step: smtptalk.StepMessage, Code: 554, Enhanced: "5.7.1"}},
 		"later":                     {says: peer{"RCPT": "451 4.7.1 no"}, logins: 1, want: smtptalk.Result{Outcome: smtptalk.Later, Step: smtptalk.StepRcpt, Code: 451, Enhanced: "4.7.1"}},
 		"no word at its end":        {says: peer{"text": "-"}, logins: 1, want: smtptalk.Result{Outcome: smtptalk.Unsure, Step: smtptalk.StepMessage}},
-		"not from there":            {says: peer{"MAIL": "553 5.7.1 not yours"}, logins: 1, shut: smtptalk.WhySender},
-		"not from there, said late": {says: peer{"RCPT": "553 5.7.1 not yours"}, logins: 2, shut: smtptalk.WhySender},
-		"not to them":               {says: peer{"RCPT": "553 5.7.1 no", postmaster: "250 ok"}, logins: 2, want: atRcpt},
-		"nobody can say from whom":  {says: peer{"RCPT": "553 5.7.1 no", postmaster: "-"}, logins: 2, shut: smtptalk.WhyAway},
+		"not from there":            {says: peer{"MAIL": "553 5.7.1 not yours"}, logins: 1, shut: sender},
+		"not from there, said late": {says: peer{"RCPT": "553 5.7.1 not yours"}, logins: 2, shut: sender},
+		"no more for now":           {says: peer{"DATA": "550 5.4.5 no more today"}, logins: 1, shut: noMore},
+		"no more, from nobody":      {says: peer{"DATA": "550 5.4.5 no more today"}, nobody: true, logins: 1, shut: noMore},
+		"no such address, said late": {says: peer{"DATA": "550 5.1.1 no"}, dead: true, logins: 1,
+			want: smtptalk.Result{Outcome: smtptalk.Refused, Step: smtptalk.StepData, Code: 550, Enhanced: "5.1.1"}},
+		"not to them":                    {says: peer{"RCPT": "553 5.7.1 no", postmaster: "250 ok"}, logins: 2, want: atRcpt},
+		"not to them, and no postmaster": {says: peer{"RCPT": "553 5.7.1 no", postmaster: "550 5.1.1 who"}, logins: 2, want: atRcpt},
+		"nobody can say from whom":       {says: peer{"RCPT": "553 5.7.1 no", postmaster: "-"}, logins: 2, shut: smtptalk.NoLogin{Why: smtptalk.WhyAway}},
 		"not from nobody": {says: peer{"MAIL": "553 5.7.1 from whom"}, nobody: true, logins: 1,
 			want: smtptalk.Result{Outcome: smtptalk.Refused, Step: smtptalk.StepMail, Code: 553, Enhanced: "5.7.1"}},
 		"not from nobody, said late": {says: peer{"RCPT": "553 5.7.1 from whom"}, nobody: true, logins: 1, want: atRcpt},
@@ -438,11 +449,12 @@ func TestWhatARelaySaysOfAnEmail(t *testing.T) {
 					d.From = mailtext.Address{}
 				}
 				result, err := through.Try(t.Context(), a, d, []byte(signedText), func(context.Context) error { return nil })
-				if result.Text = ""; result != c.want || result.NoSuchAddress() != c.dead || (err != nil) != (c.shut != "") {
+				shut := c.shut != (smtptalk.NoLogin{})
+				if result.Text = ""; result != c.want || result.NoSuchAddress() != c.dead || (err != nil) != shut {
 					t.Errorf("it comes to %+v, %v, want %+v", result, err, c.want)
 				}
-				if no := through.Shut(a); (no != nil) != (c.shut != "") || no != nil && (no.Why != c.shut || no.Why == smtptalk.WhySender && (no.Code != 553 || no.Enhanced != "5.7.1")) {
-					t.Errorf("nothing is sent because of %v, want %q", no, c.shut)
+				if no := through.Shut(a); (no != nil) != shut || shut && *no != c.shut {
+					t.Errorf("nothing is sent because of %v, want %+v", no, c.shut)
 				}
 				if n := r.said(login); n != c.logins {
 					t.Errorf("there were %d logins, want %d", n, c.logins)
@@ -492,6 +504,60 @@ func TestARefusedSenderIsAskedAboutAgain(t *testing.T) {
 	})
 }
 
+// WHAT A RELAY HAS AGAINST A MAIL DOMAIN IS NO WORD ABOUT THE NEXT ONE. Somebody who gives the agents
+// another domain, since the relay takes none of the first, has sending go on with the next check.
+//
+// Mutation: ask about the last refused sender whatever its domain is.
+func TestAnotherMailDomainIsAskedAboutAnew(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r, a := certified(t, nil)
+		through := &mailout.Relay{Carrier: carries{}, Dial: r.dial}
+		r.peer["MAIL FROM:<"+envelope("tom@customer.example").From.String()+">"] = "550 5.7.1 not yours"
+		if _, why, _ := goes(t, through, a); why != smtptalk.WhySender {
+			t.Fatalf("premise: nothing is sent because of %q", why)
+		}
+		time.Sleep(time.Minute)
+		synctest.Wait() // for the talk to be over
+		if err := through.Check(t.Context(), a, "mx.agents.example.com", address("postmaster@other.example")); err != nil || through.Shut(a) != nil {
+			t.Errorf("a check with another domain says %v, and shut is %v", err, through.Shut(a))
+		}
+	})
+}
+
+// AN ACCOUNT THAT HAS SENT ALL IT MAY LOSES NO EMAIL, AND SOMEBODY HEARS OF IT. A relay says so at DATA,
+// where no check ever comes. So that no stands for ten minutes whoever asks, and then the next
+// email finds out whether it is over.
+//
+// Mutation: have a check take it back before that, or never.
+func TestAnAccountThatHasSentAllItMay(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r, a := certified(t, nil)
+		through := &mailout.Relay{Carrier: carries{}, Dial: r.dial}
+		r.peer["DATA"] = "550 5.4.5 no more today"
+		check := func(want smtptalk.Why) {
+			t.Helper()
+			err := through.Check(t.Context(), a, "mx.agents.example.com", address("postmaster@agents.example.com"))
+			if no, is := errors.AsType[*smtptalk.NoLogin](err); is != (want != "") || is && no.Why != want || (through.Shut(a) != nil) != is {
+				t.Errorf("a check says %v, and shut is %v, want %q", err, through.Shut(a), want)
+			}
+			synctest.Wait() // for the talk to be over
+		}
+		for day := range 3 {
+			if _, why, _ := goes(t, through, a); why != smtptalk.WhyNoEmail || r.said("DATA") != day+1 {
+				t.Errorf("nothing is sent because of %q, and the relay heard of %d emails, want %d", why, r.said("DATA"), day+1)
+			}
+			time.Sleep(10*time.Minute - time.Millisecond)
+			check(smtptalk.WhyNoEmail)
+			time.Sleep(time.Millisecond)
+			check("")
+		}
+		delete(r.peer, "DATA")
+		if result, _, _ := goes(t, through, a); result.Outcome != smtptalk.Delivered {
+			t.Errorf("once it takes emails again one comes to %+v", result)
+		}
+	})
+}
+
 // A CHECK SENDS NOTHING, and a relay is one that emails go to again once a check went well.
 func TestACheckOfTheRelaySendsNothing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -515,18 +581,55 @@ func TestACheckOfTheRelaySendsNothing(t *testing.T) {
 	})
 }
 
-// WHO GIVES UP WAITING HAS LEARNED NOTHING OF THE RELAY, so nothing is held against it.
+// WHO GIVES UP WAITING HAS LEARNED NOTHING OF THE RELAY, so nothing is held against it: neither
+// before the login nor behind it, where an email's receiver was refused and the relay is asked about
+// its sender.
+//
+// Mutation: keep a no that was there because ctx was over.
 func TestATryThatIsCutOffIsNoWordAboutTheRelay(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		_, a := certified(t, nil)
-		through := &mailout.Relay{Carrier: carries{}, Dial: (&relay{silent: true}).dial}
-		ctx, stop := context.WithTimeout(t.Context(), time.Second)
-		defer stop()
-		result, err := through.Try(ctx, a, envelope("tom@customer.example"), []byte(signedText), nil)
-		if !errors.Is(err, context.DeadlineExceeded) || result != (smtptalk.Result{}) || through.Shut(a) != nil {
-			t.Errorf("it comes to %+v, %v, and shut is %v", result, err, through.Shut(a))
-		}
-	})
+	const postmaster = "RCPT TO:<postmaster@agents.example.com>"
+	for name, says := range map[string]peer{
+		"before the login": {"greeting": quiet},
+		"behind it":        {"RCPT": "553 5.7.1 no", postmaster: quiet},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				r, a := certified(t, nil)
+				maps.Copy(r.peer, says)
+				through := &mailout.Relay{Carrier: carries{}, Dial: r.dial}
+				ctx, stop := context.WithTimeout(t.Context(), 30*time.Second) // less than the minute that the relay has
+				defer stop()
+				result, err := through.Try(ctx, a, envelope("tom@customer.example"), []byte(signedText), nil)
+				if !errors.Is(err, context.DeadlineExceeded) || result != (smtptalk.Result{}) || through.Shut(a) != nil {
+					t.Errorf("it comes to %+v, %v, and shut is %v", result, err, through.Shut(a))
+				}
+				if _, late := says[postmaster]; late && r.said(postmaster) != 1 {
+					t.Errorf("premise: the relay heard %q", r.lines)
+				}
+			})
+		})
+	}
+}
+
+// A RELAY THAT FALLS SILENT BEHIND THE LOGIN IS AWAY AFTER A MINUTE, as one that says nothing at all.
+// An answer has five by itself, and the email whose receiver was refused is claimed meanwhile.
+//
+// Mutation: ask without a time of its own.
+func TestARelayThatFallsSilentBehindTheLogin(t *testing.T) {
+	for _, word := range []string{"MAIL", "RCPT"} {
+		synctest.Test(t, func(t *testing.T) {
+			r, a := certified(t, nil)
+			r.peer[word] = quiet
+			through, began := &mailout.Relay{Carrier: carries{}, Dial: r.dial}, time.Now()
+			err := through.Check(t.Context(), a, "mx.agents.example.com", address("postmaster@agents.example.com"))
+			if no, is := errors.AsType[*smtptalk.NoLogin](err); !is || no.Why != smtptalk.WhyAway || through.Shut(a) == nil {
+				t.Errorf("at %s a check says %v, and shut is %v", word, err, through.Shut(a))
+			}
+			if took := time.Since(began); took < time.Minute || took > time.Minute+5*time.Second {
+				t.Errorf("at %s it took %v, want a minute", word, took)
+			}
+		})
+	}
 }
 
 // THE LAST BYTES WAIT FOR A YES HERE TOO, by the same gate as on the road ([mailout.Road.Try]).

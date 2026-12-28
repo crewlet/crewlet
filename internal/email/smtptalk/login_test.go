@@ -218,6 +218,33 @@ func TestALoginAndTheEmailBehindIt(t *testing.T) {
 	}
 }
 
+// THE TIME THAT A LOGIN HAS IS OVER WITH IT, since whoever carries the email over the connection sets
+// no other: what is left of it would cut the email off, and nobody knew then whether it arrived.
+//
+// Mutation: leave the last deadline on the connection.
+func TestALoginLeavesNoDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		config, roots := certified(t, nil)
+		e := enter(t, Account{Host: "smtp.example.net", User: theUser, Password: thePassword, Roots: roots})
+		e.play(config, script(atHello, "S: 250 AUTH PLAIN", "C: "+plainly, "S: 235 OK")...)
+		if <-e.done; e.err != nil {
+			t.Fatalf("LogIn: %v", e.err)
+		}
+		time.Sleep(commandTime + time.Second)
+		over := make(chan error, 1)
+		go func() {
+			defer func() { _ = e.conn.Close() }()
+			_, said := io.WriteString(e.conn, "NOOP\r\n")
+			_, heard := io.ReadFull(e.conn, make([]byte, len("250 OK\r\n")))
+			over <- errors.Join(said, heard)
+		}()
+		e.play(nil, "C: NOOP", "S: 250 OK")
+		if err := <-over; err != nil {
+			t.Errorf("once the login's time is over: %v", err)
+		}
+	})
+}
+
 // NOTHING OF THE LOGIN IS SAID BEFORE A CERTIFICATE THAT IS FOR THE RELAY'S OWN NAME, whatever
 // stands in the way of one, and the reason names it. What the relay hears is a hello and no more.
 //
@@ -334,9 +361,10 @@ func TestWhyARelayTakesNoLogin(t *testing.T) {
 
 // WHETHER A RELAY TAKES THE COMPANY'S OWN ADDRESSES SHOWS WITHOUT AN EMAIL: it is asked for one, from
 // one of them for another, and none comes. Many have their no to the sender ready only once they
-// hear a receiver. What one has against the receiver for the moment is no no.
+// hear a receiver. What one has against the receiver for the moment is no no, and neither is that
+// nobody has that address there: it takes the company's emails all the same.
 //
-// Mutation: leave out the receiver, or take a later to the receiver for one to the company.
+// Mutation: leave out the receiver, or take a later to it, or that there is none, for one to the company.
 func TestWhetherARelayWantsTheSender(t *testing.T) {
 	const mail, rcpt = "C: MAIL FROM:<r1@crewlet.example>", "C: RCPT TO:<postmaster@crewlet.example>"
 	const quit, notYours = "C: QUIT", "S: 553 5.7.1 Not yours"
@@ -350,6 +378,8 @@ func TestWhetherARelayWantsTheSender(t *testing.T) {
 		"a no at the receiver": {[]string{mail, "S: 250 OK", rcpt, notYours, quit}, sender},
 		"a later":              {[]string{mail, "S: 451 4.7.1 Later", quit}, &NoLogin{Why: WhyLater, Code: 451, Enhanced: "4.7.1"}},
 		"a receiver for later": {[]string{mail, "S: 250 OK", rcpt, "S: 450 4.1.2 No such domain", quit}, nil},
+		"no such receiver":     {[]string{mail, "S: 250 OK", rcpt, "S: 550 5.1.1 User unknown", quit}, nil},
+		"no such sender":       {[]string{mail, "S: 550 5.1.1 User unknown", quit}, &NoLogin{Why: WhySender, Code: 550, Enhanced: "5.1.1"}},
 		"no word":              {[]string{mail, "END"}, &NoLogin{Why: WhyAway}},
 		"no word at the end":   {[]string{mail, "S: 250 OK", rcpt, "END"}, &NoLogin{Why: WhyAway}},
 	} {
