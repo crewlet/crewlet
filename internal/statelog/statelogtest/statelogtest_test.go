@@ -1060,9 +1060,9 @@ func TestTheSuiteCatchesADomainThatStatesTheWrongFields(t *testing.T) {
 		})
 	}
 
-	crowd := make(statelog.RecordFields, coord.MaxReadFields+1)
+	crowd := make(statelog.RecordFields, coord.MaxReadFieldsBytes/coord.MaxReadFieldBytes)
 	for i := range crowd {
-		crowd[i] = statelog.VersionedField{Name: fmt.Sprintf("widget.F%d", i), Path: []string{"f"}}
+		crowd[i] = statelog.VersionedField{Name: fmt.Sprintf("F%0*d", coord.MaxReadFieldBytes-1, i), Path: []string{"f"}}
 	}
 	for name, tc := range map[string]struct {
 		fields   statelog.RecordFields
@@ -1074,7 +1074,7 @@ func TestTheSuiteCatchesADomainThatStatesTheWrongFields(t *testing.T) {
 			carrying: true, names: "is listed twice",
 		},
 		"a field table past what a node's record of its reads holds": {
-			fields: crowd, carrying: true, names: "raise coord.MaxReadFields",
+			fields: crowd, carrying: true, names: "raise coord.MaxReadFieldsBytes",
 		},
 		"a field name past what a node's record of its reads holds": {
 			fields: statelog.RecordFields{{
