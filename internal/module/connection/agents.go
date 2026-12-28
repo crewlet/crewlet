@@ -128,9 +128,13 @@ func (v vendor) provedBy() []*module.Setting {
 // signsIn reports whether read has what agent signs in with: all that a person fills in for
 // it, and one of the secrets that the program brings. The one that proves its webhook doesn't
 // count: the engine may make that before there is an account, and an account made without a
-// webhook has none.
+// webhook has none. Of an agent that left the company nobody has the answers any more that
+// were no secrets, so those don't count either.
 func (v vendor) signsIn(agent string, read Lookup) bool {
-	if len(v.forAgents().Unanswered(v.answered(read, agent))) > 0 {
+	left := !v.HasAgent(agent)
+	if slices.ContainsFunc(v.forAgents().Unanswered(v.answered(read, agent)), func(s *module.Setting) bool {
+		return !left || s.Kind == module.SettingSecret
+	}) {
 		return false
 	}
 	needs := false
@@ -344,8 +348,10 @@ type session struct {
 
 	ending []integration.Finding
 
-	// unhooked is what stands in the way of the agents' own webhooks.
-	unhooked []integration.Finding
+	// unhooked is what stands in the way of the agents' own webhooks, and fruitless the time
+	// that went by on those that were to go and did not ([session.unhook]).
+	unhooked  []integration.Finding
+	fruitless time.Duration
 }
 
 // On reports whether the agent is on there. As the connection goes nobody is, whatever the
