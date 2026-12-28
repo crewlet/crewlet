@@ -60,7 +60,8 @@
  * a verb that changes no tracker or wiki record at all — a backup — left
  * nothing anywhere. The runtime audit is that record (`operator_acted`, and
  * `own_record_marked` for a call that kept the caller's own bookkeeping,
- * `backup_requested`, `code_repair_requested`, `node_ordered`, `model_acted`, `mcp_server_acted`,
+ * `backup_requested`, `code_repair_requested`, `node_ordered`, `fleet_settings_changed`,
+ * `model_acted`, `mcp_server_acted`,
  * the Dashboard Assistant's `assistant_turn_completed` and
  * `assistant_conversation_read`, `executor_browser_watched` for a watch of an agent's browser, and
  * `executor_browser_controlled` for a take of one and its end, a hand-back among them, and
@@ -278,6 +279,7 @@ export function runtimeWhere(row: Pick<FeedRow, "type" | "tags">): Where {
     case "code_repair_requested":
       return "gitlet";
     case "node_ordered":
+    case "fleet_settings_changed":
       return "nodes";
     case "model_acted":
       return "models";
@@ -378,6 +380,14 @@ const RUNTIME_ROW: Record<
       ? ["settings", "nodes", row.tags.ordered_node]
       : ["settings", "nodes"],
     noSubject: "No node recorded",
+  }),
+  // A CHANGE OF WHAT THE WHOLE FLEET HAS ONE VALUE OF NAMES NO NODE: the row's own is the one
+  // that took the request, and which settings moved is the detail.
+  fleet_settings_changed: () => ({
+    kind: "fleet settings",
+    subject: "",
+    path: ["settings", "nodes"],
+    noSubject: "Every node",
   }),
   // A MODEL GESTURE NAMES ITS ENTRY AND WHAT WAS DONE TO IT (a check, a
   // retry, a credential, a sign-in), and the secret NAMES a credential call

@@ -264,7 +264,7 @@ func TestAWrongDefinitionIsRefusedWithItsLine(t *testing.T) {
 		"an argument not there":      {[]string{"issues/{args.issue}/comments", "issues/{args.number}/comments"}, "which is none of its arguments"},
 		"a setting nothing uses":     {[]string{"    api_key: {kind", "    note: {kind: text, label: Note}\n    api_key: {kind"}, "company.settings.note is asked for, and nothing uses it"},
 		"a kept value nobody brings": {[]string{"    keeps: {team: team.name}\n", ""}, "is kept, and nothing brings it"},
-		"a kept value brought twice": {[]string{"echo: challenge}", "echo: challenge, unsigned: true, keep: signing_secret}"}, "is made or issued already"},
+		"a kept value brought twice": {[]string{"echo: challenge}", "echo: challenge, unsigned: true, keep: signing_secret}"}, "is made, issued or signed in for already"},
 		"a name the engine fills":    {[]string{"    nickname: {kind", "    handle: {kind: text, label: Handle}\n    nickname: {kind"}, "is a name the engine fills itself"},
 		"asked under a later one":    {[]string{"only: {plan: enterprise}", "only: {triage: x}"}, "which is no setting before it"},
 		"asked under no option":      {[]string{"only: {plan: enterprise}", "only: {plan: free}"}, "none of \"plan\"'s options"},
@@ -339,6 +339,25 @@ func TestAWayToSignIsNotRefused(t *testing.T) {
 		if _, err := Parse(tracker(t, replace...)); err != nil {
 			t.Errorf("%s was refused:\n%v", name, err)
 		}
+	}
+}
+
+// TestAVendorMayRunAServerForEachService holds that an agent can have all of Google Cloud's
+// tool servers through one module, and that a file can't add them without end.
+func TestAVendorMayRunAServerForEachService(t *testing.T) {
+	const first = "    tracker: {url: https://mcp.tracker.example.com/v1}\n"
+	with := func(n int) []byte {
+		var more strings.Builder
+		for i := range n - 2 { // the file has two
+			fmt.Fprintf(&more, "    service_%d: {url: \"https://mcp.tracker.example.com/service-%d\"}\n", i, i)
+		}
+		return tracker(t, first, first+more.String())
+	}
+	if d := mustParse(t, with(maxServers)); len(d.Agent.Servers) != maxServers {
+		t.Errorf("a file with %d servers gives an agent %d", maxServers, len(d.Agent.Servers))
+	}
+	if _, err := Parse(with(maxServers + 1)); err == nil || !strings.Contains(err.Error(), "agent.servers has 13 entries, and 12 is the most") {
+		t.Errorf("a file with one more is refused with %v", err)
 	}
 }
 

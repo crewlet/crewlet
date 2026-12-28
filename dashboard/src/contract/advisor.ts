@@ -35,6 +35,7 @@ export const ADVISOR_PAGES = ["backups", "item", "seat", "node_settings"] as con
  */
 export const OAUTH_REDIRECT_MOVED = "oauth_redirect_moved";
 
-/** Where such a client is registered: `google` (Google Cloud) or `mcp` (an MCP
- *  server's vendor). Held both ways to the engine's `notice.Vendors`. */
-export const OAUTH_CLIENT_VENDORS = ["google", "mcp"] as const;
+/** Where such a client is registered: `google` (Google Cloud), `mcp` (an MCP server's
+ *  vendor) or `module` (an installed module's app). Held both ways to the engine's
+ *  `notice.Vendors`. */
+export const OAUTH_CLIENT_VENDORS = ["google", "mcp", "module"] as const;

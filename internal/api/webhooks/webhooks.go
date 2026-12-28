@@ -188,11 +188,11 @@ type Receiver struct {
 	slackInstalls SlackInstaller
 	oauthSignIns  OAuthSignIns
 
-	// memory is [Options.Deliveries]; appNoted is when this process last
-	// remembered each per-seat app's delivery ([Receiver.noteApp]).
-	memory     DeliveryMemory
-	appNotedMu sync.Mutex
-	appNoted   map[string]time.Time
+	// memory is [Options.Deliveries]; noted is when this process last
+	// remembered that each address took one ([Receiver.noteAddress]).
+	memory  DeliveryMemory
+	notedMu sync.Mutex
+	noted   map[string]time.Time
 }
 
 // New assembles the receiver, or refuses a missing required dependency by
@@ -230,7 +230,7 @@ func New(opts Options) (*Receiver, error) {
 		oauthSignIns:  opts.OAuthSignIns,
 		claims:        opts.Claims,
 		memory:        opts.Deliveries,
-		appNoted:      map[string]time.Time{},
+		noted:         map[string]time.Time{},
 		configured:    opts.Configured,
 		settingsAt:    opts.SettingsAt,
 		now:           opts.Now,
@@ -409,6 +409,11 @@ type delivery struct {
 	// delivery is remembered past its claim ([Options.Deliveries]).
 	remember bool
 
+	// givesUp is an app that stops sending once its deliveries fail for long
+	// enough, so when this address last took one is remembered
+	// ([Receiver.noteAddress]).
+	givesUp bool
+
 	// headers are the request's, credential-bearing ones redacted.
 	headers map[string]string
 
@@ -516,7 +521,7 @@ func (r *Receiver) accept(w http.ResponseWriter, req *http.Request, v verified, 
 	}
 
 	r.remember(ctx, d)
-	r.noteApp(ctx, d)
+	r.noteAddress(ctx, d)
 	log.InfoContext(req.Context(), "webhook_received", "source", d.source, "route", v.source,
 		"event", d.label, "handle", d.handle)
 	r.record(ctx, v, d)

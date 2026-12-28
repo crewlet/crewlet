@@ -29,6 +29,9 @@ func TestATextToRunIsWrittenFromWhatTheFileNames(t *testing.T) {
 	if r := runs[0].Run; r.Key != "authority" || !slices.Equal(r.From, []string{"slug", "region"}) || r.Language != module.LanguageShell || r.Label != "Setup script" {
 		t.Errorf("the text is %+v", r)
 	}
+	if d, err = cloud(t, "language: sh", "language: text"); err != nil || d.Runs()[0].Run.Language != module.LanguageText {
+		t.Errorf("a text in no language, such as a public key, is refused: %v", err)
+	}
 	for name, c := range map[string]struct {
 		replace []string
 		want    string

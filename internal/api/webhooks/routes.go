@@ -178,6 +178,7 @@ func (r *Receiver) slack(w http.ResponseWriter, req *http.Request) {
 		// the same message cannot wake the seat twice.
 		key:     str(body, "event_id"),
 		headers: safeHeaders(req.Header),
+		givesUp: true,
 	}, slackOK)
 }
 

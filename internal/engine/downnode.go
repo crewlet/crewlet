@@ -97,6 +97,8 @@ type fleetReached struct {
 	}
 	// live is every node that a process holds the presence of, with the lease it does that by.
 	live func(context.Context) (map[string]coord.Lease, error)
+	// settings is what somebody set for the whole fleet.
+	settings func(context.Context) (coord.FleetSettings, error)
 	// orders is where the fleet passes this node its orders, wire what they are signed in,
 	// and withdraw ends their being taken, nil while none are.
 	orders   nodeOrderServer
@@ -177,7 +179,11 @@ func reachFleet(ctx context.Context, b *config.Bootstrap) (*fleetReached, error)
 	live := func(ctx context.Context) (map[string]coord.Lease, error) {
 		return kv.LivePresences(ctx, guest.JetStream(), fleet.BucketPrefix, fleet.Clustered)
 	}
-	return &fleetReached{records: records, live: live, orders: guest, wire: wire, close: guest.Close}, nil
+	settings := func(ctx context.Context) (coord.FleetSettings, error) {
+		held, _, err := kv.FindFleetSettings(ctx, guest.JetStream(), fleet)
+		return held, err
+	}
+	return &fleetReached{records: records, live: live, settings: settings, orders: guest, wire: wire, close: guest.Close}, nil
 }
 
 // errAnswered is a node that another process answers for.

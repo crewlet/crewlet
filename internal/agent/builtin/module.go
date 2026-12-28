@@ -417,6 +417,10 @@ func (t *ModuleTool) no(turn *turnctx.Turn, err *call.Error) (class tools.Refusa
 	case module.Refused:
 		class, why, again = tools.RefusalConflict, "doesn't take the key it was sent", until
 		helps = "A person has to replace it under Settings, Integrations, " + on + ". Tell them."
+		if err.SignIn {
+			why = "doesn't take the company's sign-in any more"
+			helps = "A person has to sign in again under Settings, Integrations, " + on + ". Tell them."
+		}
 	case module.Forbidden:
 		class, why, again = tools.RefusalForbidden, "doesn't let this account do it", until
 		helps = "Who runs " + app + " can change that."
@@ -480,6 +484,11 @@ func (t *ModuleTool) missing(no *module.Missing, err error) tools.Result {
 		whose = "your own "
 	}
 	app, on := t.at(no.OfBase())
+	if _, kept := t.of.Find(no.Place); kept != nil && kept.SignIn != nil {
+		return refusedBy(tools.RefusalConflict, err, fmt.Sprintf("%s didn't run: nobody has signed in to %s for the company yet. A "+
+			"person does under Settings, Integrations, %s. Tell them. Nothing was sent, and trying again changes nothing until then.",
+			t.Name(), app, on))
+	}
 	return refusedBy(tools.RefusalConflict, err, fmt.Sprintf("%s didn't run: %s at %s is not there yet. A person fills it in "+
 		"under Settings, Integrations, %s. Tell them. Nothing was sent, and trying again changes nothing until then.",
 		t.Name(), whose+label, app, on))

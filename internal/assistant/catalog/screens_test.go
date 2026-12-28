@@ -30,6 +30,7 @@ func TestEveryWriteToolNamesItsScreen(t *testing.T) {
 		"PUT /config/mcp-servers/{name}": "#/settings/mcp-tools",
 		"PATCH /config":                  "#/settings/config/revisions",
 
+		"PATCH /fleet/settings":            "#/settings/nodes",
 		"PATCH /fleet/settings/{node}":     "#/settings/nodes/node-b/settings",
 		"POST /fleet/settings/{node}/keep": "#/settings/nodes/node-b/settings",
 		"POST /fleet/restart/{node}":       "#/settings/nodes/node-b",

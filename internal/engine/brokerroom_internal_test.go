@@ -1,0 +1,412 @@
+package engine
+
+import (
+	"cmp"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/queue/jetstream"
+	"github.com/crewlet/crewlet/internal/raftpeer"
+	"github.com/crewlet/crewlet/internal/seat/placement"
+	"github.com/crewlet/crewlet/internal/shortcopy"
+)
+
+// fleetServers is the servers of a fleet that a case has nothing more to say of.
+var fleetServers = []string{"node-a", "node-b", "node-c"}
+
+// peersOf is the raft peer ids of servers.
+func peersOf(servers ...string) (ids []string) {
+	for _, server := range servers {
+		ids = append(ids, raftpeer.IDOf(server))
+	}
+	return ids
+}
+
+// A SERVER KEEPS A TENTH OF WHAT IT MAY STORE FREE when it is given a copy, whichever of them the broker gives it to: one that is full
+// writes nothing any more, whatever else it holds. A ceiling that a server hasn't got is no more than the broker passing it over, unless too few
+// are left; and one that doesn't run is taken last, once enough others hold the stream.
+//
+// Mutations: go by the servers that have the stream already; let one through that hasn't said; go by the ceilings that a server has promised in
+// place of what it holds, or by what it holds in place of both where the stream has a ceiling; leave a server that is passed over
+// among those that may be given one; hold a server to a limit that it hasn't; give one a copy that it refuses.
+func TestAServerKeepsATenthOfWhatItMayStoreFree(t *testing.T) {
+	t.Parallel()
+	const (
+		more = ": give it a larger volume, or more `stream.store_max_bytes` where that is set, and restart it"
+		full = "node-b may store 10.0 GiB, and one more copy would leave less than a tenth of that free" + more
+	)
+	stream := func(bytes, most int64) jetstream.FleetStream {
+		return jetstream.FleetStream{Name: "A", Copies: 1, Sure: 1, Bytes: uint64(bytes << 30), MaxBytes: uint64(most << 30), On: peersOf("node-a")}
+	}
+	holds := func(node string, limit, stored, reserved int64) shortcopy.Member {
+		if limit > 0 {
+			limit <<= 30
+		}
+		return shortcopy.Member{Node: node, Limit: limit, Stored: stored << 30, Reserved: reserved << 30}
+	}
+	free := holds("node-c", -1, 500, 500)
+	for name, tc := range map[string]struct {
+		stream  jetstream.FleetStream
+		copies  int
+		stores  []shortcopy.Member
+		offline []string
+		want    string
+	}{
+		"room for it":                         {stream: stream(3, 0), copies: 3, stores: []shortcopy.Member{holds("node-b", 10, 5, 9), free}},
+		"as many copies as it has":            {stream: stream(5, 0), copies: 1, stores: []shortcopy.Member{holds("node-b", 10, 5, 5), free}},
+		"a copy that leaves less":             {stream: stream(5, 0), copies: 2, stores: []shortcopy.Member{holds("node-b", 10, 5, 5), free}, want: full},
+		"the one that has it, which is full":  {stream: stream(5, 0), copies: 3, stores: []shortcopy.Member{holds("node-a", 5, 5, 5), holds("node-b", -1, 0, 0), free}},
+		"streams switched off there":          {stream: stream(5, 0), copies: 3, stores: []shortcopy.Member{{Node: "node-b", Off: true}, free}},
+		"one that doesn't run":                {stream: stream(5, 0), copies: 3, stores: []shortcopy.Member{free}, offline: []string{"node-b"}},
+		"one that runs, and hasn't said":      {stream: stream(5, 0), copies: 2, stores: []shortcopy.Member{free}, want: "node-b hasn't said how much room it has"},
+		"a ceiling that another has room for": {stream: stream(1, 6), copies: 2, stores: []shortcopy.Member{holds("node-b", 10, 1, 5), free}},
+		"a ceiling that one of both has no room for": {stream: stream(1, 6), copies: 3, stores: []shortcopy.Member{holds("node-b", 10, 1, 5), free},
+			want: "node-b has too little room for the 6.0 GiB that it may come to hold"},
+		"a ceiling that neither has room for": {stream: stream(1, 6), copies: 2,
+			stores: []shortcopy.Member{holds("node-b", 10, 5, 1), holds("node-c", 10, 1, 5)},
+			want:   "node-b and node-c have too little room for the 6.0 GiB that it may come to hold"},
+		"fewer servers than copies": {stream: stream(1, 0), copies: 5, stores: []shortcopy.Member{holds("node-b", 10, 1, 1), free}},
+		"one that has promised too much": {stream: stream(1, 0), copies: 2, stores: []shortcopy.Member{holds("node-b", 10, 1, 11), free},
+			want: "node-b may store 10.0 GiB, less than the 11.0 GiB that its streams may take together" + more},
+		"a ceiling, and one that has promised too much": {stream: stream(1, 6), copies: 2, stores: []shortcopy.Member{holds("node-b", 10, 1, 11), free}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			group := groupOf("node-a", "node-b", "node-c")
+			for i := range group.Peers {
+				group.Peers[i].Offline = slices.Contains(tc.offline, group.Peers[i].Name)
+			}
+			// The one that has it says so too, where a case gives it nothing else to say.
+			if got := membersOf(group.Peers, append(tc.stores, holds("node-a", -1, 0, 0)), nil).hinders(tc.stream, tc.copies); got != tc.want {
+				t.Errorf("for %d copies it lacks %q, want %q", tc.copies, got, tc.want)
+			}
+		})
+	}
+	var nobody *brokerMembers
+	if got := nobody.hinders(stream(5, 5), 3); got != "" {
+		t.Errorf("where there is nobody to ask it lacks %q", got)
+	}
+}
+
+// NO COPY IS GIVEN UP THAT MAY BE THE LAST WHOLE ONE: the broker keeps its leader's, compares none and deletes the others for good. So each
+// that may lead has to be known to hold all that any other does. One that is away, written no more or still being filled can't,
+// and holds nothing more than one that is known to be whole. What is given up of the copies that were only asked for is nobody's loss.
+//
+// Mutations: go by the leader's copy alone, or by any that is whole; wait for one that can't lead though another is whole; let it go where none
+// is; pass over who doesn't say, or who hasn't opened its copy; ask it of a stream that keeps all it surely has.
+func TestNoCopyIsGivenUpThatMayBeTheLastWholeOne(t *testing.T) {
+	t.Parallel()
+	const (
+		unknown = "'s copy isn't known to hold all that the others do, and could be the one that stays"
+		away    = " is away, and may hold what the others lack: start it, or take it out of the broker for good with `crewlet fleet broker remove`"
+		stopped = " no longer writes its copy, which may hold what the others lack: restart it with `crewlet fleet restart "
+	)
+	type has = shortcopy.Copy
+	whole, unsure, filled := has{Last: 100, Whole: true}, has{Last: 100}, has{Last: 10}
+	for name, tc := range map[string]struct {
+		copies  map[string]has // by each server that says
+		off     string
+		closed  *shortcopy.Member // one that runs without having opened its copy
+		offline []string
+		gone    string // from the broker's group, though the stream still counts it
+		most    uint64 // the stream's own ceiling
+		to      int    // 1 where it is 0
+		want    string
+	}{
+		"each of them whole":                                  {copies: map[string]has{"node-a": whole, "node-b": whole, "node-c": whole}},
+		"the leader's not known to be":                        {copies: map[string]has{"node-a": unsure, "node-b": whole, "node-c": whole}, want: "node-a" + unknown},
+		"another's not known to be":                           {copies: map[string]has{"node-a": whole, "node-b": whole, "node-c": unsure}, to: 2, want: "node-c" + unknown},
+		"none known to be":                                    {copies: map[string]has{"node-a": unsure, "node-b": unsure, "node-c": filled}, want: "node-a" + unknown},
+		"one still being filled":                              {copies: map[string]has{"node-a": whole, "node-b": filled, "node-c": whole}},
+		"one away, and the others whole":                      {copies: map[string]has{"node-a": whole, "node-b": whole}, offline: []string{"node-c"}},
+		"one away, and none known to be whole":                {copies: map[string]has{"node-a": unsure, "node-b": unsure}, offline: []string{"node-c"}, want: "node-c" + away},
+		"two away":                                            {copies: map[string]has{"node-a": unsure}, offline: []string{"node-c", "node-b"}, want: "node-b" + away},
+		"one that is out of the broker, and the others whole": {copies: map[string]has{"node-a": whole, "node-b": whole}, gone: "node-c"},
+		"one that is out of the broker, and none known to be": {copies: map[string]has{"node-a": unsure, "node-b": unsure}, gone: "node-c",
+			want: "the server " + raftpeer.IDOf("node-c") + away},
+		"the one that led away":                      {copies: map[string]has{"node-b": whole, "node-c": whole}, offline: []string{"node-a"}, want: "node-a" + away},
+		"one written no more, and the others whole":  {copies: map[string]has{"node-a": whole, "node-b": {Last: 90, Stopped: true}, "node-c": whole}},
+		"one written no more, and none known to be":  {copies: map[string]has{"node-a": unsure, "node-b": {Last: 100, Stopped: true}, "node-c": unsure}, want: "node-b" + stopped + "node-b`"},
+		"one with its streams off, none known to be": {copies: map[string]has{"node-a": unsure, "node-b": unsure}, off: "node-c", want: "node-c" + stopped + "node-c`"},
+		"one that doesn't say":                       {copies: map[string]has{"node-a": whole, "node-b": whole}, want: "node-c hasn't said how much room it has"},
+		"one not opened, and the others whole":       {copies: map[string]has{"node-a": whole, "node-b": whole}, closed: &shortcopy.Member{Node: "node-c", Limit: -1}},
+		"one not opened, and none known to be": {copies: map[string]has{"node-a": unsure, "node-b": unsure}, closed: &shortcopy.Member{Node: "node-c", Limit: -1},
+			want: "node-c hasn't opened its copy, which may hold what the others lack: restart it with `crewlet fleet restart node-c`"},
+		"one not opened for want of room": {copies: map[string]has{"node-a": unsure, "node-b": unsure},
+			closed: &shortcopy.Member{Node: "node-c", Limit: 1 << 30, Reserved: 2 << 30},
+			want: "node-c hasn't opened its copy, which may hold what the others lack: it may store 1.0 GiB, less than the 2.0 GiB that its streams may " +
+				"take together: give it a larger volume, or more `stream.store_max_bytes` where that is set, and restart it"},
+		"one not opened, whose ceiling it has no room for": {copies: map[string]has{"node-a": unsure, "node-b": unsure}, most: 3 << 30,
+			closed: &shortcopy.Member{Node: "node-c", Limit: 4 << 30, Reserved: 2 << 30},
+			want: "node-c hasn't opened its copy, which may hold what the others lack: it may store 4.0 GiB, less than the 5.0 GiB that its streams may " +
+				"take together: give it a larger volume, or more `stream.store_max_bytes` where that is set, and restart it"},
+		"none known to be, and as many as it surely has": {copies: map[string]has{"node-a": unsure, "node-b": unsure, "node-c": filled}, to: 3},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			group := groupOf("node-a", "node-b", "node-c")
+			for i := range group.Peers {
+				group.Peers[i].Offline = slices.Contains(tc.offline, group.Peers[i].Name)
+			}
+			group.Peers = slices.DeleteFunc(group.Peers, func(p jetstream.MetaPeer) bool { return p.Name == tc.gone })
+			var stores []shortcopy.Member
+			for node, copied := range tc.copies {
+				stores = append(stores, shortcopy.Member{Node: node, Limit: -1, Copies: map[string]has{"A": copied}})
+			}
+			if tc.off != "" {
+				stores = append(stores, shortcopy.Member{Node: tc.off, Off: true})
+			}
+			if tc.closed != nil {
+				stores = append(stores, *tc.closed)
+			}
+			s := jetstream.FleetStream{Name: "A", Copies: 5, Sure: 3, Last: 100, MaxBytes: tc.most, On: peersOf("node-a", "node-b", "node-c")}
+			if got := membersOf(group.Peers, stores, []jetstream.FleetStream{s}).hinders(s, max(tc.to, 1)); got != tc.want {
+				t.Errorf("it can't give one up as %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// WHAT IS STILL TO COME TO A SERVER COUNTS AS IF IT WERE THERE: the copies that it is being given, and those that it was given while it
+// was away, of which it has nothing yet. Each would be filled up else while the room that they take still looks free.
+//
+// Mutations: go by what a server holds now; count what it has of a copy twice; leave the ceiling of one that isn't there yet out; count a
+// stream for a server that has no part in it.
+func TestWhatIsStillToComeToAServerCounts(t *testing.T) {
+	t.Parallel()
+	group := groupOf("node-a", "node-b", "node-c")
+	stores := []shortcopy.Member{
+		{Node: "node-a", Limit: 100, Stored: 60, Copies: map[string]shortcopy.Copy{"A": {Bytes: 30}, "B": {Bytes: 30}}},
+		{Node: "node-b", Limit: 100, Stored: 10, Reserved: 7, Copies: map[string]shortcopy.Copy{"A": {Bytes: 10}}},
+		{Node: "node-c", Limit: 100, Stored: 5},
+	}
+	streams := []jetstream.FleetStream{
+		{Name: "A", Bytes: 30, MaxBytes: 40, On: peersOf("node-a", "node-b")},
+		{Name: "B", Bytes: 30, MaxBytes: 50, On: peersOf("node-a", "node-b")},
+		{Name: "C", Bytes: 3, On: peersOf("node-c", "node-z")},
+	}
+	b := membersOf(group.Peers, stores, streams)
+	said := func() string {
+		var out []string
+		for _, server := range fleetServers {
+			m := b.says[raftpeer.IDOf(server)]
+			out = append(out, fmt.Sprintf("%s %d %d", server, m.stored(), m.reserved()))
+		}
+		return strings.Join(out, ", ")
+	}
+	if got, want := said(), "node-a 60 0, node-b 60 57, node-c 8 0"; got != want {
+		t.Errorf("with what is still to come they hold %q, want %q", got, want)
+	}
+	b.gives(jetstream.FleetStream{Name: "D", Bytes: 20, MaxBytes: 25, On: peersOf("node-a")}, 2)
+	b.gives(jetstream.FleetStream{Name: "E", Bytes: 1, On: peersOf("node-c")}, 5)
+	if got, want := said(), "node-a 61 0, node-b 61 57, node-c 28 25"; got != want {
+		t.Errorf("given two more, the first to the one with the most room, they hold %q, want %q", got, want)
+	}
+}
+
+// EACH SERVER TAKES A CHANGE FOR ITSELF, and one that may store less than its streams may take takes none, whatever it is: its copy would
+// stay as it was, and closed once it restarts. So nothing is changed about a stream that such a one has a copy of, nor about any while
+// it leads the broker's metadata, nor before every server that has one said. Only what somebody takes back goes all the same: a
+// copy that is still being made is the first to go.
+//
+// Mutations: go by what is still to come to a server; go by what it holds; pass over the one that leads, or who hasn't said; have a server
+// that has no part in the stream keep it as it is; let a copy that is there go with those that are taken back, or wait for one
+// that is being made.
+func TestNothingIsChangedThatAServerWouldRefuse(t *testing.T) {
+	t.Parallel()
+	const more = ": give it a larger volume, or more `stream.store_max_bytes` where that is set, and restart it"
+	short := func(node string) string {
+		return node + " may store 1.0 GiB, less than the 2.0 GiB that its streams may take together" + more
+	}
+	says := func(node string, limit, stored, reserved int64, last uint64) shortcopy.Member {
+		m := shortcopy.Member{Node: node, Limit: limit << 30, Stored: stored << 30, Reserved: reserved << 30, Copies: map[string]shortcopy.Copy{}}
+		if last > 0 {
+			m.Copies["A"] = shortcopy.Copy{Last: last, Whole: last == 100}
+		}
+		return m
+	}
+	whole, room := uint64(100), []shortcopy.Member{says("node-a", 9, 1, 2, 100), says("node-b", 9, 1, 2, 100), says("node-c", 9, 1, 2, 100)}
+	with := func(m shortcopy.Member) []shortcopy.Member {
+		out := slices.Clone(room)
+		out[slices.IndexFunc(out, func(is shortcopy.Member) bool { return is.Node == m.Node })] = m
+		return out
+	}
+	taken := jetstream.FleetStream{Name: "A", Copies: 3, Sure: 1, Last: whole, On: peersOf("node-a", "node-b", "node-c")}
+	for name, tc := range map[string]struct {
+		stream  jetstream.FleetStream // three whole copies where it has no name
+		stores  []shortcopy.Member
+		leads   string // node-a where it is empty
+		offline string
+		other   string // why anything else can't be changed about it
+		three   string // why it can't have three copies, or keep them
+		one     string // why it can't have one
+	}{
+		"room at each":                     {stores: room},
+		"one has promised too much":        {stores: with(says("node-b", 1, 0, 2, 100)), other: short("node-b"), three: short("node-b"), one: short("node-b")},
+		"as much as it may":                {stores: with(says("node-b", 2, 0, 2, 100))},
+		"one holds more than it may":       {stores: with(says("node-b", 1, 2, 1, 100))},
+		"one of those that has none of it": {stores: with(says("node-b", 1, 0, 2, 0))},
+		"the one that leads them has none": {stores: with(says("node-b", 1, 0, 2, 0)), leads: "node-b", other: short("node-b"), three: short("node-b"), one: short("node-b")},
+		"one hasn't said":                  {stores: room[:2], other: "node-c hasn't said how much room it has", three: "node-c hasn't said how much room it has", one: "node-c hasn't said how much room it has"},
+		"one is away":                      {stores: room[:2], offline: "node-c"},
+		"one that has no part in it hasn't said": {stream: jetstream.FleetStream{Name: "A", Copies: 1, Sure: 1, Last: whole, On: peersOf("node-a")}, stores: room[:2],
+			three: "node-c hasn't said how much room it has"},
+		"one is still to have its copy":    {stream: taken, stores: with(says("node-b", 1, 0, 2, 0))},
+		"its copy is still being made":     {stream: taken, stores: with(says("node-b", 1, 0, 2, 40)), other: short("node-b"), three: short("node-b")},
+		"its copy is there by now":         {stream: taken, stores: with(says("node-b", 1, 0, 2, 100)), other: short("node-b"), three: short("node-b"), one: short("node-b")},
+		"one hasn't said, and is to go":    {stream: taken, stores: room[:2], other: "node-c hasn't said how much room it has", three: "node-c hasn't said how much room it has"},
+		"a stream that none of them is on": {stream: jetstream.FleetStream{Name: "B", Copies: 1, Sure: 1}, stores: with(says("node-b", 1, 0, 2, 100)), three: short("node-b")},
+		"a ceiling that is to come to it":  {stream: jetstream.FleetStream{Name: "A", Copies: 3, Sure: 3, Last: whole, MaxBytes: 20 << 30, On: peersOf("node-a", "node-b", "node-c")}, stores: with(says("node-b", 9, 1, 2, 0)), leads: "node-b"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			group := groupOf("node-a", "node-b", "node-c")
+			for i := range group.Peers {
+				group.Peers[i].Offline = group.Peers[i].Name == tc.offline
+				group.Peers[i].Leader = group.Peers[i].Name == cmp.Or(tc.leads, "node-a")
+			}
+			s := tc.stream
+			if s.Name == "" {
+				s = jetstream.FleetStream{Name: "A", Copies: 3, Sure: 3, Last: whole, On: peersOf("node-a", "node-b", "node-c")}
+			}
+			b := membersOf(group.Peers, tc.stores, []jetstream.FleetStream{s})
+			for what, got := range map[string][2]string{"anything": {b.refuses(s, false), tc.other}, "three copies": {b.hinders(s, 3), tc.three},
+				"one": {b.hinders(s, 1), tc.one}} {
+				if got[0] != got[1] {
+					t.Errorf("it can't have %s as %q, want %q", what, got[0], got[1])
+				}
+			}
+		})
+	}
+	var nobody *brokerMembers
+	if got := nobody.refuses(taken, false); got != "" {
+		t.Errorf("where there is nobody to ask it can't be changed as %q", got)
+	}
+}
+
+// WHAT A SERVER'S OWN COPY HAS IS ITS OWN TO SAY, and is as it was where it says nothing: one that refused a change hasn't taken it by
+// missing a look. One that is away has no say in what the stream has.
+//
+// Mutations: forget one that doesn't say; take one whose streams are off for one that has nothing; count one that is away; take a copy that
+// isn't opened for one that is.
+func TestAServersOwnCopyIsAsItSays(t *testing.T) {
+	t.Parallel()
+	group := groupOf("node-a", "node-b", "node-c")
+	s := jetstream.FleetStream{Name: "A", Last: 100, On: peersOf("node-a", "node-b", "node-c")}
+	has := func(age time.Duration) shortcopy.Copy { return shortcopy.Copy{Last: 100, MaxAge: age} }
+	store := func(node string, age time.Duration) shortcopy.Member {
+		return shortcopy.Member{Node: node, Limit: -1, Copies: map[string]shortcopy.Copy{"A": has(age)}}
+	}
+	own := membersOf(group.Peers, []shortcopy.Member{store("node-a", 1), store("node-b", 2), {Node: "node-c", Limit: -1}}, nil).own(s, nil)
+	want := map[string]ownCopy{"node-a": {Copy: has(1), open: true}, "node-b": {Copy: has(2), open: true}, "node-c": {}}
+	if !maps.Equal(own, want) {
+		t.Fatalf("they have %+v, want %+v", own, want)
+	}
+	if later := membersOf(group.Peers, []shortcopy.Member{store("node-a", 3), {Node: "node-b", Off: true}}, nil).own(s, own); !maps.Equal(later,
+		map[string]ownCopy{"node-a": {Copy: has(3), open: true}, "node-b": want["node-b"], "node-c": want["node-c"]}) {
+		t.Errorf("with one that says nothing, and one whose streams are off, they have %+v", later)
+	}
+	group.Peers[1].Offline, group.Peers[2].Offline = true, true
+	if away := membersOf(group.Peers, []shortcopy.Member{store("node-a", 3)}, nil).own(s, own); len(away) != 1 {
+		t.Errorf("with two away they have %+v, want what node-a has", away)
+	}
+	var nobody *brokerMembers
+	if got := nobody.own(s, own); len(got) != 0 {
+		t.Errorf("where there is nobody to ask they have %+v", got)
+	}
+}
+
+// A NODE ASKS WHOEVER IS IN THE BROKER, and one that is hears it from the others itself: each answer names who is in it and what each of them
+// stores. A server alone has nobody to give a copy to, and somebody else's broker is theirs to look after: neither is an error, and nothing
+// is held against a room that nobody told.
+//
+// Mutations: ask nobody on a node that has no part in it; take a server alone, or somebody else's broker, for one that doesn't answer; take one
+// that answers with nothing for one that has room.
+func TestTheServersAreAskedOfAMember(t *testing.T) {
+	t.Parallel()
+	fleet := newBrokerFleet(t)
+	stores := []shortcopy.Member{{Node: "node-a", Limit: 10 << 30, Copies: map[string]shortcopy.Copy{"A": {Last: 7, Bytes: 9, Stopped: true}}},
+		{Node: "node-b", Off: true}}
+	a := &fakeMember{group: groupOf("node-a", "node-b"), stores: stores}
+	own := fleet.node(t, member("node-a", placement.RoleData), a)
+	leaf := fleet.node(t, placement.NodeProfile{ID: "leaf-1", Roles: placement.Roles(placement.RoleWorkers), Broker: placement.BrokerLeaf}, nil)
+	for name, e := range map[string]*Engine{"the member": own, "another node": leaf} {
+		b, err := e.FleetBroker().members(t.Context(), nil, 0)
+		if err != nil || b == nil || len(b.peers) != 2 || len(b.says) != 2 {
+			t.Fatalf("%s hears (%+v, %v)", name, b, err)
+		}
+		if is := b.says[raftpeer.IDOf("node-a")]; is.Limit != 10<<30 || is.Copies["A"] != stores[0].Copies["A"] || !b.says[raftpeer.IDOf("node-b")].Off {
+			t.Errorf("%s hears %+v, want %+v", name, b.says, stores)
+		}
+	}
+	a.stores, a.storesOK = nil, errStoreDown
+	for name, e := range map[string]*Engine{"the member": own, "another node": leaf} {
+		if b, err := e.FleetBroker().members(t.Context(), nil, 0); b != nil || err == nil || !strings.Contains(err.Error(), errStoreDown.Error()) {
+			t.Errorf("where it can't be read %s hears (%+v, %v)", name, b, err)
+		}
+	}
+
+	alone := newBrokerFleet(t).node(t, member("node-a", placement.RoleData), &fakeMember{groupOK: jetstream.ErrNoMetaGroup})
+	client := newBrokerFleet(t).node(t, placement.NodeProfile{ID: "node-a", Roles: placement.Roles(placement.RoleData),
+		Broker: placement.BrokerClient}, nil)
+	for name, e := range map[string]*Engine{"a server alone": alone, "somebody else's broker": client} {
+		if b, err := e.FleetBroker().members(t.Context(), nil, 0); b != nil || err != nil {
+			t.Errorf("of %s it hears (%+v, %v)", name, b, err)
+		}
+	}
+	nobody := newBrokerFleet(t).node(t, placement.NodeProfile{ID: "leaf-1", Roles: placement.Roles(placement.RoleWorkers),
+		Broker: placement.BrokerLeaf}, nil)
+	if b, err := nobody.FleetBroker().members(t.Context(), nil, 0); b != nil || err == nil {
+		t.Errorf("with no member that runs it hears (%+v, %v)", b, err)
+	}
+}
+
+// WHICH COPIES ARE WHOLE ONLY A SERVER TELLS THAT HAS ONE ITSELF, so the others are asked as well where one is to be given up, until one of them
+// can tell. Where none can, or the rest say nothing, what the first said stands.
+//
+// Mutations: go by the first that answers, or where it hasn't heard one of them; ask the others whatever is wanted; go by the last; take what
+// one of them can't tell for an error.
+func TestTheOthersAreAskedWhichCopiesAreWhole(t *testing.T) {
+	t.Parallel()
+	says := func(limit int64, whole bool) *fakeMember {
+		copied := map[string]shortcopy.Copy{"A": {Last: 100, Whole: whole}}
+		return &fakeMember{group: groupOf("node-a", "node-b", "node-c"), stores: []shortcopy.Member{{Node: "node-a", Limit: limit},
+			{Node: "node-b", Limit: limit, Copies: copied}, {Node: "node-c", Limit: limit, Copies: maps.Clone(copied)}}}
+	}
+	streams := []jetstream.FleetStream{{Name: "A", Copies: 2, Sure: 2, Last: 100, On: peersOf("node-b", "node-c")}}
+	deaf := says(1, true)
+	deaf.stores = deaf.stores[:2]
+	for name, tc := range map[string]struct {
+		first  *fakeMember // one that can tell of no copy where it is nil
+		other  *fakeMember
+		copies int
+		want   bool
+	}{
+		"one of the others can tell": {other: says(2, true), copies: 1, want: true},
+		"the first hasn't heard one": {first: deaf, other: says(1, true), copies: 1, want: true},
+		"none can":                   {other: says(2, false), copies: 1},
+		"the other can't be read":    {other: &fakeMember{groupOK: errStoreDown}, copies: 1},
+		"no copy is to be given up":  {other: says(2, true), copies: 2},
+		"nobody set how many":        {other: says(2, true)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fleet := newBrokerFleet(t)
+			asks := fleet.node(t, member("node-a", placement.RoleData), cmp.Or(tc.first, says(1, false)))
+			fleet.node(t, member("node-b", placement.RoleData), tc.other)
+			b, err := asks.FleetBroker().members(t.Context(), streams, tc.copies)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, node := range fleetServers[1:] {
+				if is := b.says[raftpeer.IDOf(node)]; is.Copies["A"].Whole != tc.want || is.Limit != 1 {
+					t.Errorf("%s is said to have %+v, want whole %v, and the rest as the first said", node, is, tc.want)
+				}
+			}
+		})
+	}
+}

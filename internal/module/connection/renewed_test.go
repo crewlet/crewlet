@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/setup"
 )
@@ -61,7 +62,7 @@ func TestNoFormUsesUpWhatNobodySaved(t *testing.T) {
 				if r.Checkable != (r.Field == tc.test) {
 					t.Errorf("%s has a Test: %t", r.Field, r.Checkable)
 				}
-				_, err := c.Probe(tc.agent, variables{}.read, nil)(t.Context(), setup.Check{Field: r.Field, Value: func(string) string { return "" }})
+				_, err := c.Probe(tc.agent, variables{}.read, connection.Means{})(t.Context(), setup.Check{Field: r.Field, Value: func(string) string { return "" }})
 				if errors.Is(err, setup.ErrNotCheckable) == r.Checkable {
 					t.Errorf("a test of %s ends with %v", r.Field, err)
 				}
@@ -76,7 +77,7 @@ func TestAnAgentsValueIsNotVettedAtTheCompanysCost(t *testing.T) {
 	t.Parallel()
 	l := lookAt(t, moduletest.Depot, atDepot, forDepot, func(http.ResponseWriter, *http.Request) {})
 	typed := func(string) string { return "badge-1" }
-	field, verdict, err := l.Vet(t.Context(), "ada", map[string]string{"badge": "badge-1"}, typed, l.kept.read, nil)
+	field, verdict, err := l.Vet(t.Context(), "ada", map[string]string{"badge": "badge-1"}, typed, l.kept.read, connection.Means{})
 	if err != nil || field != "" || verdict.Outcome != "" || l.asked != 0 {
 		t.Errorf("it is about %q after %d requests: %+v, %v", field, l.asked, verdict, err)
 	}

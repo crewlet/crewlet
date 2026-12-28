@@ -155,6 +155,10 @@ type reader struct {
 	// services are the labels that name the service a request is signed for.
 	services []service
 
+	// signings are where a person signs in, and levelScopes where a level needs more of it.
+	signings    []signing
+	levelScopes []at
+
 	// program is where the file has one, looksAs where it says whose accounts that sees
 	// with, asked each place that asks it something, and brought each value it brings.
 	program, looksAs at

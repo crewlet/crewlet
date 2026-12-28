@@ -134,10 +134,8 @@ test("a value that its panel would refuse is refused, by the setting's name", ()
 test("nothing is set that Ask Crewlet may not propose", () => {
   for (const [path, why] of [
     ["api.external_url", /Only a person changes it\.$/],
-    [
-      "node.id",
-      /It takes the steps of docs\/guides\/node-settings\.md#giving-a-node-another-id\.$/,
-    ],
+    ["node.id", /isn't changed in this file: docs\/.*#giving-a-node-another-id says how\.$/],
+    ["stream.replicas", /isn't changed in this file: docs\/.*#settings-of-the-whole-fleet says/],
     ["platform_mail.key", /^Now set\. Only a person/],
     ["logging.level", /^Now debug, given by -log-level\. .*wins over the file\.$/],
   ] as const) {

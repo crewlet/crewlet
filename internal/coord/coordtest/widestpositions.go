@@ -785,6 +785,45 @@ func WidestPositionsRecords() []PositionsWidest {
 		})
 	}
 
+	// THE FLEET'S SETTINGS AT THEIR MOST, and how far each of as many as a state names has come.
+	set := coord.FleetSettings{Settings: storedJSON(coord.MaxFleetSettingsBytes), By: actor,
+		ByKind: iam.ActorOperator, OperatorID: credential, At: widestAt}
+	add(PositionsWidest{Class: coord.FleetSettingsClass, Key: coord.FleetSettingsKey(),
+		Bound: coord.SmallValueBytes, Record: set,
+		Write: func(ctx context.Context, f coord.Fleet) error {
+			_, _, err := f.SetFleetSettings(ctx, set)
+			return err
+		},
+		Past: func(ctx context.Context, f coord.Fleet) error {
+			past := set
+			past.Settings = storedJSON(coord.MaxFleetSettingsBytes + 1)
+			_, _, err := f.SetFleetSettings(ctx, past)
+			return err
+		},
+	})
+	come := coord.FleetSettingsState{Of: math.MaxUint64, Settings: map[string]coord.FleetSettingState{},
+		Node: plain(coord.MaxNodeIDBytes), At: widestAt}
+	widestSetting := coord.FleetSettingState{Is: json.RawMessage(`"` + plain(coord.MaxFleetSettingIsBytes-2) + `"`),
+		Streams: math.MaxInt64, Done: math.MaxInt64, Since: widestAt,
+		Waits: escaped(coord.MaxFleetSettingWaitsBytes/6) + plain(coord.MaxFleetSettingWaitsBytes%6)}
+	for i := range coord.MaxFleetSettingStates {
+		come.Settings[numbered(i, coord.MaxFleetSettingPathBytes)] = widestSetting
+	}
+	add(PositionsWidest{Class: coord.FleetSettingsStateClass, Key: coord.FleetSettingsStateKey(),
+		Bound: coord.SmallValueBytes, Record: come,
+		Write: func(ctx context.Context, f coord.Fleet) error {
+			_, _, err := f.SetFleetSettingsState(ctx, come)
+			return err
+		},
+		Past: func(ctx context.Context, f coord.Fleet) error {
+			past := come
+			past.Settings = maps.Clone(come.Settings)
+			past.Settings[numbered(coord.MaxFleetSettingStates, coord.MaxFleetSettingPathBytes)] = widestSetting
+			_, _, err := f.SetFleetSettingsState(ctx, past)
+			return err
+		},
+	})
+
 	series := coord.UsageTotalsSeries{
 		Source: coord.UsageTotalsMark{Value: escaped(coord.MaxUsageTotalsSource), MintedAt: widestAt},
 		Epoch:  coord.UsageTotalsMark{Value: plain(coord.MaxUsageTotalsEpoch), MintedAt: widestAt},
@@ -908,7 +947,7 @@ func widestGrant() coord.OAuthGrant {
 		Resource: escaped(coord.MaxGrantAddressBytes), Redirect: escaped(coord.MaxGrantAddressBytes),
 		By:     plain(coord.MaxActorBytes),
 		ByKind: iam.ActorOperator, OperatorID: plain(coord.MaxActorBytes), At: widestAt,
-		Expiry: &widestAt, Failure: escaped(coord.MaxGrantWords), FailedAt: &widestAt}
+		Expiry: &widestAt, Rolls: true, Fixed: true, Failure: escaped(coord.MaxGrantWords), FailedAt: &widestAt}
 	for range coord.MaxGrantScopes {
 		g.Scopes = append(g.Scopes, escaped(coord.MaxGrantScopeBytes))
 	}

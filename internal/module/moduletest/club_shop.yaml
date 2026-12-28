@@ -1,0 +1,23 @@
+# A product of the made-up club's that somebody signs in to for itself, as the club's app.
+title: Acme Club Shop
+summary: What the shop of a club nobody runs sold.
+category: sales
+hosts: ["{base.url}"]
+company:
+  keeps:
+    session:
+      label: Sign in to the shop
+      secret: true
+      sign_in:
+        authorize: "{base.url}/oauth/authorize"
+        token: "{base.url}/oauth/token"
+        client: {id: "{base.client_id}", secret: "{base.client_secret}", in: form}
+        scopes: [orders.read, stock.read]
+        separator: ","
+auth:
+  company: {headers: {Authorization: "Bearer {company.session}"}}
+tools:
+  orders:
+    about: What was ordered.
+    as: company
+    get: "{base.url}/api/shop/orders"
