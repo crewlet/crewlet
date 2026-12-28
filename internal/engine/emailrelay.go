@@ -100,8 +100,8 @@ type emailRelayTook struct {
 // again in an hour, or as soon as it takes no email.
 func (e *Engine) testEmailRelay(ctx context.Context, c *Company, a mailout.Account) coord.MailTest {
 	if len(e.emailOutside().cards()) == 0 {
-		// OR NOBODY KNOWS THIS SERVER'S ADDRESS, which the entries need all the same. One that makes no
-		// containers would ask for it once in two hours, and lose it in between.
+		// OR NOBODY KNOWS THIS SERVER'S ADDRESS, which the entries need all the same. Where it makes no
+		// containers nothing else would ask for it before it is forgotten.
 		e.greetWitnesses(ctx, c)
 	}
 	relay, p, domain := e.emailRelay(), &e.email.port, c.Config.Email.Domain
