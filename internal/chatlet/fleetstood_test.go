@@ -1,6 +1,7 @@
 package chatlet_test
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -263,10 +264,9 @@ func TestWhatWasReadInAnOpenGenerationIsGivenUpOnce(t *testing.T) {
 	w := newFleetWorld(t, "a")
 	a := w.nodes[0]
 	a.opensRoom(1)
-	a.sync()
-	kept := a.copied()
 	a.opensRoom(2)
 	a.sync()
+	kept := a.copied() // the very rows that generation 1 is opened over, so nothing else is lost
 	w.again(1)
 	a.goesOn(false)
 	for z := 3; z <= 5; z++ {
@@ -281,12 +281,85 @@ func TestWhatWasReadInAnOpenGenerationIsGivenUpOnce(t *testing.T) {
 		w.fails("a goes on with %+v (%v), want generation 2 opened over 1, and record 5 of that named as given up", plan, err)
 	}
 	a.sync()
-	a.hasRooms("room-1", "room-3")
+	a.hasRooms("room-1", "room-2", "room-3")
 	if stood := w.register["a"].stood; !a.up() || stood.Generation != 2 {
 		w.fails("a is up %v and its row says that it stood in %d, want 2, or it asks again", a.up(), stood.Generation)
 	}
 	if a.opensAgain() {
 		w.fails("the same command opens another generation")
+	}
+}
+
+// ONE ANSWER ENDS IT FOR THE FLEET, however many nodes lost their databases. The others come into the generation it
+// opens by themselves, keep every room they held and are asked nothing. Where one stands in the open generation, nobody
+// opens another past it: this node takes its rows first, and then says what only it had read.
+//
+// Mutations: go on in the open generation without what was given up; ask a node again that took the answered rows.
+func TestOneAnswerEndsWhatReplacedDatabasesHadRead(t *testing.T) {
+	t.Parallel()
+	for lost := 1; lost <= 3; lost++ {
+		t.Run(fmt.Sprintf("%d of 3 lost theirs", lost), func(t *testing.T) {
+			t.Parallel()
+			w := newFleetWorld(t, "a", "b", "c")
+			a, up := w.nodes[0], map[string]bool{"a": true, "b": true, "c": true}
+			w.runs = up
+			beats := func() {
+				for range 2 {
+					for _, m := range w.nodes {
+						m.beat(true, up)
+					}
+				}
+			}
+			a.opensRoom(1)
+			beats()
+			a.opensRoom(2)
+			a.sync()
+			kept := a.copied()
+			w.again(1)
+			a.goesOn(false) // which opens generation 1, and keeps room-2
+			a.opensRoom(3)
+			beats()
+			a.opensRoom(4)
+			a.opensRoom(5)
+			for _, m := range w.nodes[:lost] {
+				m.sync()
+			}
+			w.restored(3)
+			for i, m := range w.nodes {
+				if m.build(); i < lost {
+					m.replaced(kept)
+				}
+				m.sync()
+			}
+			held := map[string][]string{}
+			if lost < 3 {
+				if _, err := a.reanchorsAs(false, false, true); !errors.Is(err, statelog.ErrReanchorRefused) {
+					w.fails("a goes past nodes that stand in the open generation (%v), want its rows taken from them", err)
+				}
+				beats()
+			}
+			for _, m := range w.nodes {
+				if held[m.id] = m.rooms(); lost < 3 && (!m.up() || m.stands().gen != 1 || len(held[m.id]) != 3) {
+					w.fails("%s is up %v at %+v with %v, want it in generation 1 with rooms 1 to 3", m.id, m.up(), m.stands(), held[m.id])
+				}
+			}
+			a.staysOutUnasked("this node's database was replaced", "up to record 5 of generation 1", "discard flag")
+			plan, err := a.reanchorsAs(false, false, true)
+			if err != nil || plan.Generation != 2 || plan.ReadBefore == nil || plan.ReadBefore.Seq != 5 {
+				w.fails("a goes on with %+v (%v), want generation 2 opened without record 5", plan, err)
+			}
+			beats()
+			for _, m := range w.nodes {
+				if !m.up() || m.stands().gen != 2 || w.register[m.id].stood.Generation != 2 {
+					w.fails("%s is up %v at %+v, want it in generation 2 by itself", m.id, m.up(), m.stands())
+				}
+				m.hasRooms(held[m.id]...)
+				m.staysOutUnasked("nothing to re-anchor")
+				if m.opensAgain() {
+					w.fails("%s is asked again, and opens another generation", m.id)
+				}
+			}
+		})
 	}
 }
 
