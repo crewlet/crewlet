@@ -494,12 +494,12 @@ func TestASubscriptionListingAMemberDropsIsAskedAgain(t *testing.T) {
 	})
 }
 
-// answeringJS is a JetStream client that ANSWERS the requests a listing puts
-// on it ([jsapi.Meta]'s seam) with answer, and has no connection, so a request
-// put anywhere else fails. A case can then be the metadata leader inside a
-// synctest bubble, which no broker's reply can enter: the connection's reader
-// hands it in from outside. It embeds the interface because a listing asks
-// only Options and Conn of the client it is built over.
+// answeringJS is a JetStream client that ANSWERS the requests a listing or a
+// stream's leader's reader puts on it ([jsapi.Meta]'s seam) with answer, and has
+// no connection, so a request put anywhere else fails. A case can then be the
+// leader inside a synctest bubble, which no broker's reply can enter: the
+// connection's reader hands it in from outside. It embeds the interface because
+// either asks only Options and Conn of the client it is built over.
 type answeringJS struct {
 	jetstream.JetStream
 	opts   jetstream.JetStreamOptions
