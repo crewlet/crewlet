@@ -448,7 +448,7 @@ One email is shown as plain text, in the very words that the agent got or wrote.
 
 ## Erasing
 
-An administrator erases emails for good, with a recent proof, as with messages of the [chat](chatlet.md). The first three are on the **Mail** tab of any agent, and all of them go with [`crewlet email erase`](../reference/cli.md#crewlet-email) and [`POST /email/erase`](../reference/api-endpoints.md#agents-email):
+An administrator erases emails for good, with a recent proof, as with messages of the [chat](chatlet.md). The **Mail** tab of any agent has the first three, one email by itself only where it was refused. [`crewlet email erase`](../reference/cli.md#crewlet-email) and [`POST /email/erase`](../reference/api-endpoints.md#agents-email) have them all:
 
 | What | When |
 |---|---|
