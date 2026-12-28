@@ -285,7 +285,6 @@
 | `email/book/booktest` | TEST-ONLY: the book of all emails in memory, and the suite that it and every other store of the book pass. |
 | `email/door` | Says what becomes of an email that comes in: which questions it has to pass and in which order, what its sender hears, and how many there may be at once. |
 | `email/mailread` | Says what is in an email and its PDF and office files: one plain text with marks around what nobody would see, its files by what they are, and what is odd. It opens nothing and decides nothing. |
-| `email/mailread` | Says what is in an email: one plain text with what a person would see and marks around what one would not, its files by what they are, and what is odd about it. It opens nothing and decides nothing. |
 | `email/mailready` | Says which DNS entries a company's email needs, ready to paste, and whether each stands: yes, no, or nobody can tell. It asks the DNS through whoever calls it. |
 | `email/mailserver` | Takes emails in, opens them, and carries them to other mail servers, in walled-off processes of the engine's own binary: starts these, answers what they ask, and believes nothing they say. |
 | `email/mailtext` | Reads a message's header lines, addresses, character sets and links one way for all of the engine's email. |
