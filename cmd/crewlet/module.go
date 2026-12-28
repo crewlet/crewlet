@@ -225,8 +225,12 @@ func describe(w io.Writer, offer modulesapi.Offer, name string) {
 		}
 	}
 	section("Sends requests to", now.Hosts)
-	section("Links people to pages at", now.Links)
-	var secrets, writes, reads, checks, parts, events, reworded []string
+	links := slices.Clone(now.Links)
+	if len(links) > 0 {
+		links = append(links, "Ask Crewlet may work on these sites in a person's browser, once they start it.")
+	}
+	section("Links people to pages at", links)
+	var secrets, trips, writes, reads, checks, parts, events, reworded []string
 	for _, s := range now.Secrets {
 		whose := "the company's"
 		if s.Agents {
@@ -257,6 +261,7 @@ func describe(w io.Writer, offer modulesapi.Offer, name string) {
 		section("Asks each of your people for", people)
 	}
 	section("Puts in each agent's box", now.Box)
+	section("Signs git in, in each agent's box and as that agent, to", now.Git)
 	section("Connects agents to its own tool servers", now.Servers)
 	if now.Program {
 		section("Runs a program of its own on your nodes", []string{"It sees no files and none of your secrets there, " +
@@ -266,9 +271,22 @@ func describe(w io.Writer, offer modulesapi.Offer, name string) {
 		section("Makes an account for each agent", []string{"It changes what the account may do as you choose for " +
 			"the agent, and turns it off or deletes it with the agent."})
 	}
+	var permissions []string
+	for _, p := range now.Permissions {
+		permissions = append(permissions, p.Label)
+	}
+	section("Gives each agent the ones you choose of", permissions)
 	if now.Ends {
 		section("Ends what an agent signs in with", []string{"When you turn the agent off or paste another, it stops " +
 			"working everywhere. Give each agent one of its own."})
+	}
+	for _, t := range now.Trips {
+		trips = append(trips, t.Label)
+	}
+	section("Sends you there to approve", trips)
+	if now.Spend != nil {
+		section("Lets agents ask to spend money", []string{"An administrator allows each call that does, within the two caps " +
+			"you set for each account: for one change, and for a day. An account without them spends nothing."})
 	}
 	if slices.Contains(now.Jobs, moduleasks.JobCodeHost) {
 		section("Answers for the company's code", []string{"The engine reads repositories, changes and checks through it, " +
@@ -346,10 +364,21 @@ func changeModules(ctx context.Context, client *nodeClient, name string, entry a
 			agents[a.Agent] = append(agents[a.Agent], a)
 			continue
 		}
-		if connections[a.Connection] == nil {
-			connections[a.Connection] = map[string]any{"settings": map[string]any{}}
+		connection, _ := connections[a.Connection].(map[string]any)
+		if connection == nil {
+			connection = map[string]any{}
+			connections[a.Connection] = connection
 		}
-		connections[a.Connection].(map[string]any)["settings"].(map[string]any)[a.Setting] = nil
+		if a.Setting == "" { // Its spending caps, which no setting asks for.
+			connection["spend"] = nil
+			continue
+		}
+		settings, _ := connection["settings"].(map[string]any)
+		if settings == nil {
+			settings = map[string]any{}
+			connection["settings"] = settings
+		}
+		settings[a.Setting] = nil
 	}
 	if len(connections) > 0 {
 		change["integrations"] = connections

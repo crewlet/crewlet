@@ -72,20 +72,15 @@ export const DIRECTORY: Group[] = [
     label: "Cloud and Infrastructure",
     lines: [
       { kind: "app", key: "aws" },
-      { kind: "app", key: "digitalocean" },
       { kind: "google", key: "google" },
       { kind: "app", key: "google_cloud" },
-      { kind: "app", key: "scaleway" },
       { kind: "app", key: "ssh" },
     ],
   },
   {
     key: "mobile",
     label: "Mobile apps",
-    lines: [
-      { kind: "app", key: "app_store_connect" },
-      { kind: "app", key: "google_play" },
-    ],
+    lines: [{ kind: "app", key: "google_play" }],
   },
   {
     key: "advertising",

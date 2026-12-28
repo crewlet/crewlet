@@ -200,8 +200,8 @@ func fillField(t *testing.T, lane string, v reflect.Value, field reflect.StructF
 		*v = []string{"x"}
 	case *[]SeatGrant:
 		*v = []SeatGrant{{ID: "g1", Permission: "x"}}
-	case *map[string]GitHubAccess:
-		*v = map[string]GitHubAccess{GitHubPermIssues: GitHubRead}
+	case *map[string]PermissionLevel:
+		*v = map[string]PermissionLevel{GitHubPermIssues: PermissionRead}
 	default:
 		t.Fatalf("%s.%s is a %s this sweep cannot fill: teach it, and raisedField what the field gives",
 			lane, jsonName(field), field.Type)
@@ -215,7 +215,7 @@ func TestAnAgentsAccessIsRaisedWhereItGivesMore(t *testing.T) {
 	gitlab := func(on *bool, level int, projects ...string) RoleIntegrations {
 		return RoleIntegrations{GitLab: &RoleGitLab{Enabled: on, AccessLevel: level, Projects: projects}}
 	}
-	github := func(permissions map[string]GitHubAccess, repos ...string) RoleIntegrations {
+	github := func(permissions map[string]PermissionLevel, repos ...string) RoleIntegrations {
 		return RoleIntegrations{GitHub: &RoleGitHub{Enabled: yes(), Permissions: permissions, Repos: repos}}
 	}
 	jira := func(role string, projects ...string) RoleIntegrations {
@@ -224,8 +224,8 @@ func TestAnAgentsAccessIsRaisedWhereItGivesMore(t *testing.T) {
 	confluence := func(role string, ops []string, spaces ...string) RoleIntegrations {
 		return RoleIntegrations{Confluence: &RoleConfluence{Enabled: yes(), SpaceRole: role, Operations: ops, Spaces: spaces}}
 	}
-	scaleway := func(level string, grants ...SeatGrant) RoleIntegrations {
-		return RoleIntegrations{Scaleway: &RoleScaleway{Enabled: yes(), Level: level, Grants: grants}}
+	googleCloud := func(level string, grants ...SeatGrant) RoleIntegrations {
+		return RoleIntegrations{GoogleCloud: &RoleGoogleCloud{Enabled: yes(), Level: level, Grants: grants}}
 	}
 	ssh := func(level string, hosts ...string) RoleIntegrations {
 		return RoleIntegrations{SSH: &RoleSSH{Enabled: yes(), Level: level, Hosts: hosts}}
@@ -242,7 +242,7 @@ func TestAnAgentsAccessIsRaisedWhereItGivesMore(t *testing.T) {
 	}
 	dns := SeatGrant{ID: "g1", Permission: "DNS Write", Scope: []string{"a.example.com"}}
 	wider := SeatGrant{ID: "g1", Permission: "DNS Write"}
-	read, write := map[string]GitHubAccess{"contents": GitHubRead}, map[string]GitHubAccess{"contents": GitHubWrite}
+	read, write := map[string]PermissionLevel{"contents": PermissionRead}, map[string]PermissionLevel{"contents": PermissionWrite}
 
 	for _, tc := range []struct {
 		name          string
@@ -287,13 +287,13 @@ func TestAnAgentsAccessIsRaisedWhereItGivesMore(t *testing.T) {
 		{"confluence neither", confluence("role", nil, "ENG"), confluence("", nil), ""},
 		{"confluence another role", confluence("role", nil), confluence("other", nil), "confluence.space_role level"},
 
-		{"scaleway raised", scaleway("operate"), scaleway("administer"), "scaleway.level level"},
-		{"scaleway its default written out", scaleway(""), scaleway("read"), ""},
-		{"scaleway lowered to its default", scaleway("operate"), scaleway(""), ""},
-		{"scaleway an unknown level", scaleway("read"), scaleway("root"), "scaleway.level level"},
-		{"scaleway a grant", scaleway("read"), scaleway("read", dns), "scaleway.grants grant"},
-		{"scaleway a grant taken out", scaleway("read", dns), scaleway("read"), ""},
-		{"scaleway a grant widened", scaleway("read", dns), scaleway("read", wider), "scaleway.grants grant"},
+		{"google_cloud raised", googleCloud("operator"), googleCloud("administer"), "google_cloud.level level"},
+		{"google_cloud its default written out", googleCloud(""), googleCloud("viewer"), ""},
+		{"google_cloud lowered to its default", googleCloud("operator"), googleCloud(""), ""},
+		{"google_cloud an unknown level", googleCloud("viewer"), googleCloud("root"), "google_cloud.level level"},
+		{"google_cloud a grant", googleCloud("viewer"), googleCloud("viewer", dns), "google_cloud.grants grant"},
+		{"google_cloud a grant taken out", googleCloud("viewer", dns), googleCloud("viewer"), ""},
+		{"google_cloud a grant widened", googleCloud("viewer", dns), googleCloud("viewer", wider), "google_cloud.grants grant"},
 
 		{"ssh a server added", ssh("read", "a"), ssh("read", "a", "b"), "ssh.hosts scope"},
 		{"ssh a server taken out", ssh("operate", "a", "b"), ssh("read", "a"), ""},

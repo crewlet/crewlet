@@ -25,6 +25,14 @@ type Access struct {
 	// own: nobody here knows which of two is more.
 	Listed bool
 
+	// Permissions are what an agent is given one by one, in place of levels. One that is
+	// given none holds none.
+	Permissions []Permission
+
+	// Always is what the vendor puts into every credential beside those, which nobody
+	// chooses and a request for one has to say all the same.
+	Always map[string]PermissionLevel
+
 	// Scope is nil for a module whose agents all reach the same.
 	Scope *Scope
 
@@ -44,6 +52,9 @@ type Access struct {
 	// with is refused with, whatever its level. A person who makes it reads them beside
 	// those of its level ([Level.Permissions]).
 	Never []string
+
+	// Trips are what a person is sent to the vendor for, in the file's order.
+	Trips []Trip
 }
 
 // Scope is what an agent may be narrowed to: zones, projects, repositories.
@@ -58,6 +69,55 @@ type Scope struct {
 
 	// Required says that an agent which names none reaches nothing.
 	Required bool
+}
+
+// hasPart reports a part of an entry that the scope's pattern has a name for.
+func (s *Scope) hasPart(name string) bool {
+	return s.Shape != nil && slices.Contains(s.Shape.Pattern.SubexpNames(), name)
+}
+
+// Part is the part of an entry that the pattern names so, or all of the entry where it
+// has none: the vendor refuses that, and an entry left out of a list would be no limit.
+func (s *Scope) Part(entry, name string) string {
+	if name == "" || !s.hasPart(name) {
+		return entry
+	}
+	if found := s.Shape.Pattern.FindStringSubmatch(entry); found != nil {
+		if part := found[s.Shape.Pattern.SubexpIndex(name)]; part != "" {
+			return part
+		}
+	}
+	return entry
+}
+
+// Given is what a request's place names of what an agent was given, and false for a
+// place that names none of it. A scope that names nothing is left out of what is sent,
+// where that reaches what the file says it does.
+func (d *Definition) Given(place string, held map[string]PermissionLevel, scope []string) (any, bool) {
+	if !d.IsGiven(place) {
+		return nil, false
+	}
+	name, part, _ := strings.Cut(strings.TrimPrefix(place, agentHalf.String()+"."), ".")
+	if name == givenPermissions {
+		out := map[string]any{}
+		for key, level := range d.Carries(held) {
+			out[key] = string(level)
+		}
+		return out, true
+	}
+	reach, out := d.Reach(), make([]any, 0, len(scope))
+	for _, entry := range scope {
+		out = append(out, reach.Part(entry, part))
+	}
+	return out, len(out) > 0 || reach.Required
+}
+
+// IsGiven reports a place that names what an agent was given.
+func (d *Definition) IsGiven(place string) bool {
+	half, name, _ := strings.Cut(place, ".")
+	name, _, _ = strings.Cut(name, ".")
+	return half == agentHalf.String() &&
+		(name == givenPermissions && len(d.Permissions()) > 0 || name == givenScope && d.Reach() != nil)
 }
 
 // Grants are the words around a permission given beside a level. The program
@@ -77,7 +137,8 @@ type Grants struct {
 
 // ChangeStep is one step of a change, as a person reads it before it is taken.
 type ChangeStep struct {
-	// Say may name {level}, {scope}, {account} and {agent}.
+	// Say may name {level}, {scope}, {account} and {agent}. Where permissions are given
+	// one by one, {level} is each one that changes and what it becomes.
 	Say  Template
 	Note string
 
@@ -124,6 +185,11 @@ func (d *Definition) Reach() *Scope {
 		return nil
 	}
 	return d.Agent.Access.Scope
+}
+
+// Offers reports whether what an agent can be given is the program's to say.
+func (d *Definition) Offers() bool {
+	return d.ListsLevels() || d.Reach() != nil || d.Grantable() != nil || d.Makes() && len(d.Levels())+len(d.Permissions()) > 0
 }
 
 // ListsLevels reports whether the levels are the program's to list.
@@ -342,6 +408,9 @@ func (a at) access() *Access {
 				acc.Levels = append(acc.Levels, l)
 			})
 		},
+		"permissions": func(v at) { acc.Permissions = v.appPermissions() },
+		"always":      func(v at) { acc.Always = v.always() },
+
 		"scope": func(v at) { acc.Scope = v.scope() },
 		"grants": func(v at) {
 			g := &Grants{}
@@ -358,8 +427,11 @@ func (a at) access() *Access {
 		"never":   func(v at) { acc.Never = v.permissions() },
 		"rotates": func(v at) { acc.Rotates = v.flag() },
 		"changes": func(v at) { acc.Changes = v.changes() },
+		"trips": func(v at) {
+			v.named(maxTrips, func(name string, v at) { acc.Trips = append(acc.Trips, v.trip(name)) })
+		},
 	})
-	if acc.By == "" && acc.Levels == nil && !acc.Listed && acc.Scope == nil && acc.Grants == nil && a.node.Kind == yaml.MappingNode {
+	if acc.By == "" && acc.Levels == nil && !acc.Listed && acc.Permissions == nil && acc.Scope == nil && acc.Grants == nil && a.node.Kind == yaml.MappingNode {
 		a.fail("says nothing an agent may do there: give it levels, a scope or grants, or by: %s", ByProgram)
 	}
 	return &acc
@@ -520,6 +592,10 @@ func (r *reader) settleAccess(agent *Agent) {
 		if acc.Rotates {
 			r.access.fail("rotates a credential that a person makes: write by: %s if the program does", ByProgram)
 		}
+		if acc.Trips != nil {
+			r.access.fail("sends a person there for an account that a person makes, and no step of it waits for them: "+
+				"write by: %s if the program does", ByProgram)
+		}
 		for _, change := range slices.Sorted(maps.Keys(acc.Changes)) {
 			// A PERSON'S STEP IS ONE, and it is there for as long as they have not taken it.
 			if steps := acc.Changes[change]; !slices.Contains(personsChanges, change) || len(steps) != 1 || steps[0].Verb != "" {
@@ -530,9 +606,10 @@ func (r *reader) settleAccess(agent *Agent) {
 		}
 	}
 	r.settlePermissions(acc)
+	r.settleAppPermissions(acc)
 	for change, there := range map[string]bool{
-		"level": len(acc.Levels) > 0 || acc.Listed, "scope": acc.Scope != nil, "grants": acc.Grants != nil, "rotate": acc.Rotates && agent.Brings(),
-		"mint": agent.Brings(), "revoke": agent.Brings(), "retire": agent.Brings(),
+		"level": len(acc.Levels) > 0 || acc.Listed || acc.Permissions != nil, "scope": acc.Scope != nil, "grants": acc.Grants != nil, "rotate": acc.Rotates && agent.Brings(),
+		"mint": agent.Brings(), "revoke": agent.Revocable(), "retire": agent.Brings(),
 	} {
 		if _, said := acc.Changes[change]; said && !there {
 			r.access.fail("has a sentence for the change %q, which an agent of this module never has", change)
@@ -541,6 +618,7 @@ func (r *reader) settleAccess(agent *Agent) {
 }
 
 // Brings reports whether the program brings an agent a secret of its own.
-func (g *Agent) Brings() bool {
-	return slices.ContainsFunc(g.Keeps, func(k Keep) bool { return k.Secret && k.By == ByProgram })
-}
+func (g *Agent) Brings() bool { return slices.ContainsFunc(g.Keeps, Keep.Brought) }
+
+// Revocable reports whether an agent that is turned off has one to lose.
+func (g *Agent) Revocable() bool { return slices.ContainsFunc(g.Keeps, Keep.Revocable) }

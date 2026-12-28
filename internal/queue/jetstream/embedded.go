@@ -861,13 +861,14 @@ func routeURLs(peers []string, username, password string) ([]*url.URL, error) {
 }
 
 // prepareCopies has a cluster member's short copies emptied before its server starts
-// (internal/shortcopy), where the others hold all that they lack. A node that runs alone
-// has nobody to ask.
+// (internal/shortcopy), where the others hold all that they lack, and that server tell them
+// whether the last run on its store ended cleanly. A node that runs alone has nobody to ask.
 func prepareCopies(ctx context.Context, cfg Config, opts *server.Options, clustered bool) {
 	if clustered {
-		shortcopy.BeforeStart(ctx, opts.StoreDir, opts.ServerName, func(ctx context.Context) (*nats.Conn, func(), error) {
+		clean := shortcopy.BeforeStart(ctx, opts.StoreDir, opts.ServerName, func(ctx context.Context) (*nats.Conn, func(), error) {
 			return JoinToAsk(ctx, cfg)
 		})
+		shortcopy.Begun(opts.Metadata, clean, time.Now())
 		return
 	}
 	if err := shortcopy.Forget(opts.StoreDir); err != nil {
@@ -949,6 +950,8 @@ func startEmbedded(ctx context.Context, cfg Config) (*embeddedServer, error) {
 			return nil, err
 		}
 		prepareCopies(ctx, cfg, opts, metaGroup && auth.system.declared())
+	} else if scratch != "" {
+		shortcopy.Begun(opts.Metadata, true, time.Now()) // Its store is new.
 	}
 
 	// The death is made before what can declare it: the logger and a leaf's

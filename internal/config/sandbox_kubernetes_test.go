@@ -160,7 +160,7 @@ func TestAKubernetesEntryMaySignInOnlyWithAKeyAndItsBlockMustBeReached(t *testin
 	}
 	local := "    local:\n      state_dir: /var/lib/crewlet\n"
 	err = rejects(t, seatCompany(local+kubeBlock, "{model: sonnet, run_in: direct}"), "providers.sandbox.kubernetes")
-	if !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), "no executor runs in the kubernetes cell") {
+	if !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), "no executor or answer of Ask Crewlet's runs in the kubernetes cell") {
 		t.Errorf("a kubernetes block nothing reaches = %v, want a conflict saying so", err)
 	}
 }

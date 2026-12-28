@@ -706,7 +706,9 @@ outlives the node and the turn that set it
   the task as its own earlier words, fenced. A follow-up always names whom it
   works for: whom the scheduling turn worked for, as the company holds them now
   and never with more apps than that turn held for them, or nobody but the seat
-  where that turn worked for nobody. Nothing the task says widens it.
+  where that turn worked for nobody. Nothing the task says widens it. One set in
+  work for an outsider who wrote an [email](email.md) stays theirs, and [asks
+  nobody](agent-runtime.md#a-turn-that-asks-nobody).
 - **It continues its turn's conversation.** A fire continues the conversation of
   the turn that set it, so it picks up where that turn left off; one set from a
   turn of no conversation keys one of its own, `followup/<seat>/<id>`

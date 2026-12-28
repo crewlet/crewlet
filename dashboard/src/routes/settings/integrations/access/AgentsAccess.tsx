@@ -18,7 +18,7 @@
  * agent's Seat object, so the tab says so in one line and draws nothing that
  * writes a revision (no switch, picker, scope, Keep or save). Actions at the
  * vendor write none and still run: rotate, remove, restore, retry, check
- * again and install.
+ * again, install, and a trip there and back.
  *
  * THE DRAFT IS ASK CREWLET'S TO READ AND PROPOSE TO (`assistantDraft.ts`):
  * every control is a field, set through the same update path the control
@@ -70,7 +70,6 @@ import { Clocked } from "../Clocked.tsx";
 import "~/styles/access.css";
 import {
   accessApi,
-  refusalParts,
   refusalWords,
   type AccessDraft,
   type PlacedRefusal,
@@ -88,7 +87,6 @@ import {
   RotateDialog,
   ScopeDialog,
 } from "./Dialogs.tsx";
-import { HandoffSheet } from "./HandoffSheet.tsx";
 import { saveIdentity, settleHanded } from "~/lib/seatAccess/identitySave.ts";
 import {
   fileFilled,
@@ -109,7 +107,6 @@ import {
   credentialNote,
   emptyScopeHint,
   FORGETS,
-  handoffOf,
   joinLevels,
   lanesOf,
   levelIds,
@@ -127,7 +124,6 @@ import {
   providedExternally,
   refusedLevel,
   refusedScope,
-  rotateHandoffOf,
   sameDesired,
   scopeApplies,
   scopeLabel,
@@ -144,12 +140,11 @@ import {
   withScope,
   withGrant,
   withoutGrant,
-  type Handoff,
   type Lane,
   type SeatAction,
   type Status,
 } from "./logic.ts";
-import { laneWords, RETIRED_GENERIC } from "./words.ts";
+import { laneWords, RETIRED } from "./words.ts";
 import { AddGrantDialog, GrantsCell } from "./Grants.tsx";
 import { ago } from "~/lib/ago.ts";
 
@@ -174,8 +169,6 @@ export interface AgentsAccessProps {
   stepFor?: ((handle: string) => ReactNode) | undefined;
   /** An agent's own setup at the integration, where it has a form of its own (an installed module's). */
   setupFor?: ((handle: string) => AgentSetup | null) | undefined;
-  /** Why the vendor's list of scope entries could not be read (names may be missing), and the fix; said once. */
-  scopeNote?: string | undefined;
   /** The agent the address names (`seat=`), and the sheet of its row it asks for (`do=`). */
   arrive?: AgentArrival | undefined;
   /**
@@ -280,7 +273,6 @@ export const AgentsAccess = memo(function AgentsAccess({
   only,
   stepFor,
   setupFor,
-  scopeNote,
   arrive,
   settle,
 }: AgentsAccessProps) {
@@ -293,13 +285,6 @@ export const AgentsAccess = memo(function AgentsAccess({
   const [scoping, setScoping] = useState<{ seat: AccessSeat; lane: Lane } | null>(null);
   const [rotating, setRotating] = useState<{ seat: AccessSeat; lane: Lane } | null>(null);
   const [granting, setGranting] = useState<{ seat: AccessSeat; lane: Lane } | null>(null);
-  // THE HANDOFF IS HELD AS IT WAS OPENED, so the sheet keeps its name and
-  // level while the answer behind it moves on to In sync.
-  const [handing, setHanding] = useState<{
-    seat: AccessSeat;
-    lane: Lane;
-    handoff: Handoff;
-  } | null>(null);
   // THE IDENTITY SHEET IS HELD AS IT WAS OPENED, so its steps stay put while
   // the answer behind it moves on; `checking` is the rows whose check runs.
   const [identifying, setIdentifying] = useState<{
@@ -350,8 +335,13 @@ export const AgentsAccess = memo(function AgentsAccess({
   // WHAT EACH SEAT'S LANE HAS IN FLIGHT, so its own buttons say so and the
   // rest of the table stays usable.
   const [pending, setPending] = useState<Record<string, Pending>>({});
-  // INSTALL LINKS THE BROWSER WOULD NOT OPEN in a new tab, drawn as links.
-  const [links, setLinks] = useState<Record<string, string>>({});
+  // LINKS THE BROWSER WOULD NOT OPEN in a new tab, drawn as links.
+  const [links, setLinks] = useState<Record<string, KeptLink>>({});
+  const dropLink = (key: string) =>
+    setLinks((l) => {
+      const { [key]: _, ...rest } = l;
+      return rest;
+    });
   const keyOf = (seat: AccessSeat, lane: Lane) => `${seat.handle}:${lane.key}`;
   const begin = (seat: AccessSeat, lane: Lane, what: Pending) =>
     setPending((p) => ({ ...p, [keyOf(seat, lane)]: what }));
@@ -427,17 +417,22 @@ export const AgentsAccess = memo(function AgentsAccess({
   // THE TAB OPENS IN THE CLICK, so a popup blocker lets it through, and goes
   // to the link once the engine has minted it: single-use, so never stored.
   // A BLOCKED TAB is said, and the link drawn where the button was.
-  const install = async (seat: AccessSeat, lane: Lane) => {
+  const leave = async (seat: AccessSeat, lane: Lane, trip: string | undefined) => {
     const tab = window.open("", "_blank");
-    begin(seat, lane, "install");
+    begin(seat, lane, "leave");
     try {
-      const { url } = await accessApi.install(kind, seat.handle, lane.key);
-      if (new URL(url).protocol !== "https:") throw new Error("The install link was not secure.");
+      const { url } =
+        trip === undefined
+          ? await accessApi.install(kind, seat.handle, lane.key)
+          : await accessApi.trip(kind, seat.handle, lane.key, trip);
+      // A TRIP LEAVES FROM A PAGE OF THE ENGINE'S, at the address that its operator gave it.
+      const safe = trip === undefined ? ["https:"] : ["https:", "http:"];
+      if (!safe.includes(new URL(url).protocol)) throw new Error("The link was not secure.");
       if (tab) {
         tab.opener = null;
         tab.location.href = url;
       } else {
-        setLinks((l) => ({ ...l, [keyOf(seat, lane)]: url }));
+        setLinks((l) => ({ ...l, [keyOf(seat, lane)]: { url, trip } }));
       }
       setSaid("");
     } catch (err) {
@@ -461,10 +456,7 @@ export const AgentsAccess = memo(function AgentsAccess({
         action === "keep" ? data.revision : undefined,
       );
       setSaid("");
-      setLinks((l) => {
-        const { [keyOf(seat, lane)]: _, ...rest } = l;
-        return rest;
-      });
+      dropLink(keyOf(seat, lane));
       adopt(answer);
     } catch (err) {
       setSaid(refusalWords(err));
@@ -598,11 +590,7 @@ export const AgentsAccess = memo(function AgentsAccess({
     return `${row.seat.name}'s ${SHEET_WORDS[action]} could not be opened. ${asSentence(reason)}`;
   };
   const onAction = (row: AccessRow, a: SeatAction) => {
-    // A NEW TOKEN A PERSON MAKES AT THE VENDOR opens its sheet at the paste;
-    // every other lane rotates by itself.
-    const handoff = a === "rotate" ? rotateHandoffOf(row.lane, row.saved) : undefined;
-    if (handoff) setHanding({ seat: row.seat, lane: row.lane, handoff });
-    else if (a === "rotate") setRotating({ seat: row.seat, lane: row.lane });
+    if (a === "rotate") setRotating({ seat: row.seat, lane: row.lane });
     else setRemoving({ seat: row.seat, lane: row.lane });
   };
   /** Open the sheet of one of the row's own actions; `linked` is a link's arrival (a plan step's). */
@@ -684,9 +672,7 @@ export const AgentsAccess = memo(function AgentsAccess({
     }
   });
   // A SHEET A LINK OPENED takes its `do=` off the address once it closes.
-  const sheetOpen = Boolean(
-    identifying || granting || editing || scoping || rotating || handing || removing,
-  );
+  const sheetOpen = Boolean(identifying || granting || editing || scoping || rotating || removing);
   useEffect(() => {
     if (sheetOpen || !linkedSheet.current) return;
     linkedSheet.current = false;
@@ -989,10 +975,6 @@ export const AgentsAccess = memo(function AgentsAccess({
         </Callout>
       )}
 
-      {scoped && scopeNote && (
-        <p className="t-caption agent-access-quiet">{asSentence(scopeNote)}</p>
-      )}
-
       {/* ONE KEY PER INTEGRATION: an agent's Access tab draws a grid for each
           integration it reaches, and one shared `access` key re-sorted them all. */}
       <DataGrid<AccessRow>
@@ -1059,10 +1041,10 @@ export const AgentsAccess = memo(function AgentsAccess({
                 step: stepFor?.(row.seat.handle),
                 setup: setupFor?.(row.seat.handle)?.open ?? null,
                 pending: pending[row.key],
-                link: links[row.key],
+                kept: links[row.key],
                 onAct: (a) => void act(row.seat, row.lane, a),
-                onInstall: () => void install(row.seat, row.lane),
-                onHandoff: (handoff) => setHanding({ seat: row.seat, lane: row.lane, handoff }),
+                onLeave: (trip) => void leave(row.seat, row.lane, trip),
+                onFollow: () => dropLink(row.key),
                 onRemove: () => setRemoving({ seat: row.seat, lane: row.lane }),
               });
           const hint = emptyScopeHint(row.lane, row.want) ?? productOnlyNote(row.lane, row.want);
@@ -1177,7 +1159,6 @@ export const AgentsAccess = memo(function AgentsAccess({
           lane={scoping.lane}
           want={desiredOf(scoping.seat, scoping.lane.key)}
           refused={refusalAt(scoping.seat, scoping.lane, "scope")?.words}
-          note={scopeNote && asSentence(scopeNote)}
           onChange={(scope) =>
             change(scoping.seat, scoping.lane, (d) =>
               withScope(d, scoping.seat, scoping.lane, scope),
@@ -1196,25 +1177,6 @@ export const AgentsAccess = memo(function AgentsAccess({
             await act(removing.seat, removing.lane, "remove");
             setRemoving(null);
           }}
-        />
-      )}
-      {handing && (
-        <HandoffSheet
-          seat={handing.seat}
-          lane={handing.lane}
-          handoff={handing.handoff}
-          onClose={() => setHanding(null)}
-          onPaste={async (token) => {
-            const { verdict, access } = await accessApi.credential(
-              kind,
-              handing.seat.handle,
-              handing.lane.key,
-              token,
-            );
-            adopt(access);
-            return verdict;
-          }}
-          refusal={refusalParts}
         />
       )}
       {identifying && identifying.identity.guide && (
@@ -1252,7 +1214,13 @@ export const AgentsAccess = memo(function AgentsAccess({
 });
 
 /** The action a seat's lane has in flight, if any, for its buttons' pending state. */
-type Pending = AccessSeatAction | "install" | undefined;
+type Pending = AccessSeatAction | "leave" | undefined;
+
+/** A link to the vendor that the browser would not open in a new tab, and the trip it is of. */
+interface KeptLink {
+  url: string;
+  trip: string | undefined;
+}
 
 /**
  * What a lane is waiting on, under its row: a seat that left, a refusal, an
@@ -1270,11 +1238,11 @@ function laneMessage({
   step,
   setup,
   pending,
-  link,
+  kept,
   onAct,
-  onInstall,
+  onLeave,
+  onFollow,
   onRemove,
-  onHandoff,
 }: {
   lane: Lane;
   seat: AccessSeat;
@@ -1287,13 +1255,13 @@ function laneMessage({
   /** Opens the agent's own form ([AgentSetup.open]). */
   setup: ReactNode;
   pending: Pending;
-  /** An install link the browser would not open in a new tab, drawn as a link instead. */
-  link: string | undefined;
+  kept: KeptLink | undefined;
   onAct: (action: "retry" | "keep" | "restore" | "done") => void;
-  onInstall: () => void;
+  /** Goes to the vendor: on the trip named, or for its install. */
+  onLeave: (trip: string | undefined) => void;
+  /** `kept` was followed, and is good only once: the button is what makes another. */
+  onFollow: () => void;
   onRemove: () => void;
-  /** Opens the Set up sheet, where only a person can make the seat's token at the vendor. */
-  onHandoff: (handoff: Handoff) => void;
 }): ReactNode {
   if (syncing && saved.plan.length > 0) return null;
   const busy = held !== undefined;
@@ -1442,7 +1410,7 @@ function laneMessage({
     // in place of the wait that repeats it every pass, and cleared on its own
     // once the vendor shows it gone.
     const retired = o.retired!;
-    const words = laneWords(lane).retired ?? RETIRED_GENERIC;
+    const words = RETIRED;
     const one = retired.length === 1;
     body = (
       <Callout
@@ -1482,15 +1450,13 @@ function laneMessage({
       : saved.plan.find((s) => s.by === "you");
     const todo = error?.said || waiting?.text;
     if (!todo) return null;
-    const install = laneWords(lane).install;
-    // A HANDOFF IS ONE BUTTON THAT OPENS ITS SHEET, which holds the vendor's
-    // page, the token to make and the paste; nothing to check again here.
-    const handoff = busy ? undefined : handoffOf(lane, saved);
-    const control = handoff ? (
-      <HandoffButton handoff={handoff} onOpen={() => onHandoff(handoff)} />
-    ) : (
-      (setup ?? step)
-    );
+    const trip = error?.trip;
+    const leaves = trip?.label ?? laneWords(lane).install;
+    // ONE OF ANOTHER TRIP is of one that somebody has been on since.
+    const link = kept?.trip === trip?.name ? kept : undefined;
+    const page = trip ? "page" : "install page";
+    // A WAIT FOR A TRIP has the one button that begins it.
+    const control = trip ? null : (setup ?? step);
     const where = at(error?.action_url ?? waiting?.action_url);
     body = (
       <Callout
@@ -1501,18 +1467,24 @@ function laneMessage({
             {control ??
               where ??
               (link ? (
-                <ButtonLink size="small" variant="secondary" href={link} external>
-                  Open the install page
+                <ButtonLink
+                  size="small"
+                  variant="secondary"
+                  href={link.url}
+                  external
+                  onClick={onFollow}
+                >
+                  Open the {page}
                 </ButtonLink>
-              ) : !busy && install ? (
+              ) : !busy && leaves ? (
                 <Button
                   size="small"
                   variant="secondary"
-                  loading={pending === "install"}
-                  disabled={pending !== undefined && pending !== "install"}
-                  onClick={onInstall}
+                  loading={pending === "leave"}
+                  disabled={pending !== undefined && pending !== "leave"}
+                  onClick={() => onLeave(trip?.name)}
                 >
-                  {install}
+                  {leaves}
                 </Button>
               ) : null)}
             {!busy && !control && press("done", "Done, check again", true)}
@@ -1520,25 +1492,11 @@ function laneMessage({
         }
       >
         <p>{asSentence(todo)}</p>
-        {link && <p>Your browser kept the install page from opening in a new tab.</p>}
+        {link && <p>{`Your browser kept the ${page} from opening in a new tab.`}</p>}
       </Callout>
     );
   }
   return body;
-}
-
-/** What the Set up sheet opens on, as the button that opens it. */
-function handoffLabel(handoff: Handoff): string {
-  if (handoff.step === "create") return "Set up";
-  return handoff.renew ? "Paste a new token" : "Paste its token";
-}
-
-function HandoffButton({ handoff, onOpen }: { handoff: Handoff; onOpen: () => void }) {
-  return (
-    <Button size="small" variant="primary" onClick={onOpen}>
-      {handoffLabel(handoff)}
-    </Button>
-  );
 }
 
 const ACTION_WORDS: Record<SeatAction, string> = {

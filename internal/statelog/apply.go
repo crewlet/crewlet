@@ -1226,7 +1226,7 @@ func compareRecord(ctx context.Context, log CheckpointLog, cp Checkpoint, ends L
 	case at.Seq < ends.First:
 		// NOTHING LEFT TO COMPARE WITH, so by what the trim removed ([Removed]). Where the
 		// log still holds a record down here it is newer than any removed below it.
-		since, unseen, err := removedUnseen(ctx, trim, cp, ends)
+		since, unseen, err := removedUnseen(ctx, log, trim, cp, ends)
 		switch {
 		case err != nil:
 			return checkpointSettled, time.Time{}, err
@@ -1247,7 +1247,7 @@ func compareRecord(ctx context.Context, log CheckpointLog, cp Checkpoint, ends L
 		if err == nil && !another {
 			// REMOVED SINCE THE ENDS WERE READ, or replaced: the trim's row, read after
 			// the record was found gone, tells which.
-			since, another, err = removedUnseen(ctx, trim, cp, LogEnds{First: at.Seq + 1, Last: ends.Last})
+			since, another, err = removedUnseen(ctx, log, trim, cp, LogEnds{First: at.Seq + 1, Last: ends.Last})
 		}
 		if err != nil || !another {
 			return checkpointSettled, time.Time{}, err

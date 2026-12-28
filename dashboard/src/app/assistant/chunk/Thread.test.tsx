@@ -453,7 +453,7 @@ function drawTurns(turns: TurnView[]) {
   );
 }
 
-const keysPage = "https://appstoreconnect.apple.com/access/integrations/api";
+const keysPage = "https://console.storefront.example/access/keys";
 
 /** A goal plan whose one step at the vendor links the key page. */
 const keyPlan = {
@@ -472,18 +472,18 @@ const keyPlan = {
         {
           id: "make-key",
           title: "Generate a team key at Apple",
-          where: "App Store Connect",
+          where: "Acme Storefront",
           kind: "outside",
           state: "next",
           outside: {
-            integration: "app_store_connect",
+            integration: "storefront",
             place: "api_keys",
             root: "console",
             path: "access/integrations/api",
             declared: true,
-            label: ["App Store Connect", "Integrations"],
+            label: ["Acme Storefront", "Integrations"],
             url: keysPage,
-            host: "appstoreconnect.apple.com",
+            host: "console.storefront.example",
           },
         },
       ],
@@ -499,14 +499,14 @@ const linkTo = (id: string, message: string, url: string) =>
     card: {
       type: "open_outside",
       open_outside: {
-        integration: "app_store_connect",
+        integration: "storefront",
         place: "api_keys",
         root: "console",
         path: "access/integrations/api",
         declared: true,
-        label: ["App Store Connect", "Integrations"],
+        label: ["Acme Storefront", "Integrations"],
         url,
-        host: "appstoreconnect.apple.com",
+        host: "console.storefront.example",
       },
     },
   }) as AssistantCardEvent;
@@ -527,7 +527,7 @@ const answered = (key: string, message: string, cards: AssistantCardEvent[]): Tu
 // is shown is never hidden here. Mutation: hide a repeated link, or one the
 // plan's step carries, and the count goes down.
 test("every link card the engine drew is drawn, repeats included", () => {
-  const other = "https://appstoreconnect.apple.com/access/users";
+  const other = "https://console.storefront.example/access/users";
   drawTurns([
     answered("t1", "m0", [linkTo("l0", "m0", other)]),
     answered("t2", "m1", [keyPlan]),

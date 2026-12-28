@@ -115,7 +115,7 @@ func (s *surface) composePlan(ctx context.Context, tool catalog.Tool, args map[s
 	}
 	card = s.drawPlan(ctx, step, "Plan ready", card, revising, changed)
 	return toolloop.ToolResult{Output: "A plan card is shown to the person; the plan's id is " +
-		card.PlanID.String() + ". " + plan.Said(card) + "\n" + plan.Next(card, s.t.asked(card)) +
+		card.PlanID.String() + ". " + plan.Said(card, s.t.boundary) + "\n" + plan.Next(card, s.t.asked(card)) +
 		"\n" + ran + "\nSay in a sentence where it stands and its " +
 		"next step by its title; never list the steps. When the next step is a change, prepare it " +
 		"with do_plan_step, unless the plan says it waits for the person's press."}, nil
@@ -249,7 +249,7 @@ func (s *surface) adjustWith(ctx context.Context, tool catalog.Tool, args map[st
 		applies = "The steps it added or changed (" + words.And(changed) + ") wait for the " +
 			"person's Continue before the plan works them."
 	}
-	return toolloop.ToolResult{Output: "The plan on the card is adjusted: " + plan.Said(card) + "\n" +
+	return toolloop.ToolResult{Output: "The plan on the card is adjusted: " + plan.Said(card, s.t.boundary) + "\n" +
 		applies + " Go on with this step and end it with browser_end."}, nil
 }
 
@@ -534,7 +534,7 @@ func (s *surface) reopenPlanStep(ctx context.Context, tool catalog.Tool, args ma
 	s.t.onPlan(&built)
 	return toolloop.ToolResult{Output: "“" + oneLine(title) + "” is no longer done: the plan " +
 		"cleared what it recorded of it and of every later step, and nothing outside Crewlet " +
-		"was undone. The plan on the card now: " + plan.Said(built) + "\n" +
+		"was undone. The plan on the card now: " + plan.Said(built, s.t.boundary) + "\n" +
 		plan.Next(built, s.t.asked(built)) + "\nWhere the step is a change, prepare it with " +
 		"do_plan_step, unless the plan says it waits for the person's press."}, nil
 }
@@ -645,7 +645,7 @@ func (s *surface) movePlanForPerson(ctx context.Context, tool catalog.Tool,
 	s.t.stepEnd(ctx, clock, wire.StepDone, chatMoveDone[move], nil, 0, 0)
 	s.t.onPlan(&built)
 	return toolloop.ToolResult{Output: chatMoveSaid(move, mode, built, step) + " The plan on the card " +
-		"now: " + plan.Said(built) + "\n" + plan.Next(built, s.t.asked(built))}, nil
+		"now: " + plan.Said(built, s.t.boundary) + "\n" + plan.Next(built, s.t.asked(built))}, nil
 }
 
 // samePlanInstead is what the person can do where plan_move refuses for what
@@ -681,8 +681,11 @@ func chatMoveSaid(move PlanMove, mode wire.PlanMode, built wire.PlanCard, step s
 			"the plan goes on with it once this answer ends."
 	case PlanCheckStep:
 		if st, ok := plan.Step(built, step); ok && st.Check != nil {
-			return "Checked “" + oneLine(title) + "” as the person: " + string(st.Check.Outcome) + ", " +
-				oneLine(st.Check.Said)
+			said := "Checked “" + oneLine(title) + "” as the person: " + string(st.Check.Outcome)
+			if st.Check.Authored {
+				return said + "." // the plan below holds what it read, as its author's words
+			}
+			return said + ", " + oneLine(st.Check.Said)
 		}
 		return "Checked “" + oneLine(title) + "” as the person."
 	case PlanChooseMode:
@@ -1033,8 +1036,7 @@ func (b *binder) Bound(ctx context.Context, kind, value string) bool {
 
 // Upload implements [plan.Binder]: where step's page takes a file kind's
 // vendor gives, as the person reads that page's setup.
-func (b *binder) Upload(ctx context.Context, kind string, step wire.PlanStep) (string,
-	*wire.PlanBrowserIdentity, bool) {
+func (b *binder) Upload(ctx context.Context, kind string, step wire.PlanStep) (plan.FileTarget, bool) {
 	return b.s.t.svc.uploadOf(ctx, b.s.t.read, kind, step)
 }
 

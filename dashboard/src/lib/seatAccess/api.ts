@@ -16,7 +16,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useStableValue } from "~/lib/useStableValue.ts";
 import type {
   AccessAnswer,
-  AccessCredentialAnswer,
+  AccessIdentitySaved,
   AccessDraftRequest,
   AccessGrantRequest,
   AccessInstallLink,
@@ -87,19 +87,6 @@ export const accessApi = {
       )
     ).body as AccessAnswer,
   /**
-   * A credential a person made at the vendor for a seat (a DigitalOcean
-   * token), for the engine to check and seal. A refusal says why beside the
-   * field; the value is never echoed.
-   */
-  credential: async (kind: string, handle: string, lane: string, value: string) =>
-    (
-      await rest.request(
-        "POST",
-        `/setup/integrations/${pathSegment(kind)}/access/seats/${pathSegment(handle)}/${pathSegment(lane)}/credential`,
-        { body: { value } },
-      )
-    ).body as AccessCredentialAnswer,
-  /**
    * An agent's own identity at the vendor, checked before Crewlet keeps it: a
    * key or token a person made there, or one Crewlet makes (`made`). The
    * engine writes the agent's identity setting as it goes; what was handed in
@@ -118,17 +105,23 @@ export const accessApi = {
         `/setup/integrations/${pathSegment(kind)}/access/seats/${pathSegment(handle)}/${pathSegment(lane)}/identity`,
         { body, ...options },
       )
-    ).body as AccessCredentialAnswer,
+    ).body as AccessIdentitySaved,
   /** The agent back on the company's identity, its own given up. */
   useCompany: async (kind: string, handle: string, lane: string) =>
     (await rest.del(
       `/setup/integrations/${pathSegment(kind)}/access/seats/${pathSegment(handle)}/${pathSegment(lane)}/identity`,
-    )) as AccessCredentialAnswer,
+    )) as AccessIdentitySaved,
   /** A fresh, single-use link to install a seat's app at the vendor (Slack's approval). */
   install: async (kind: string, handle: string, lane: string) =>
     (await rest.post(
       `/setup/integrations/${pathSegment(kind)}/access/seats/${pathSegment(handle)}/${pathSegment(lane)}/install`,
       {},
+    )) as AccessInstallLink,
+  /** The page of the engine's own that a person leaves from on `trip`, for them alone and once. */
+  trip: async (kind: string, handle: string, lane: string, trip: string) =>
+    (await rest.post(
+      `/setup/integrations/${pathSegment(kind)}/access/seats/${pathSegment(handle)}/${pathSegment(lane)}/trip`,
+      { trip },
     )) as AccessInstallLink,
 };
 
@@ -157,7 +150,7 @@ export interface IdentityRequest {
   value?: string;
   file_name?: string;
   id?: string;
-  /** The optional value the guide asks for beside a file (Apple's vendor number). */
+  /** The optional value the guide asks for beside a file (a report's vendor number). */
   detail?: string;
 }
 
@@ -182,13 +175,13 @@ export function isStale(err: unknown): boolean {
 }
 
 /** A refusal in the reader's words: what was wrong, and what to do where the engine says. */
-export interface RefusalParts {
+interface RefusalParts {
   said: string;
   action?: string;
 }
 
 /** The two parts of a refusal, whatever shape it came in. */
-export function refusalParts(err: unknown): RefusalParts {
+function refusalParts(err: unknown): RefusalParts {
   if (err instanceof RestError) {
     // WHO ANSWERED, where the engine did not ([RestError.unanswered]): a
     // gateway's code, words and hint are none of the engine's.

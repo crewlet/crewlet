@@ -26,9 +26,9 @@ Handing an agent the vendor's token, as ADR-0102 hands a seat its own cloud
 credential, would make every rule above advisory: a token in a box spends,
 publishes and changes users without the engine seeing the call, and a vendor
 role spans every account it was added to, so even a read token reads accounts
-outside the seat's scope, and earnings are financial. The vendors cannot give
-one identity per agent either (one App Store Connect team key reaches every
-app; Meta allows one regular system user per business on its first tier).
+outside the seat's scope, and earnings are financial. Not every vendor can
+give one identity per agent either (Meta allows one regular system user per
+business on its first tier).
 
 ## What this does not decide
 

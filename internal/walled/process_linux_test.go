@@ -370,7 +370,7 @@ func TestAProcessBehindItsWalls(t *testing.T) {
 			left := int64(n) - has.Mapped
 			return left > memory/2 && (left < memory*3/2 || raceBuild)
 		},
-		"Max cpu time":       func(n uint64) bool { return n == 3601 },
+		"Max cpu time":       func(n uint64) bool { return n == 3602 },
 		"Max stack size":     func(n uint64) bool { return n == threadStack },
 		"Max open files":     func(n uint64) bool { return n <= descriptors && n > 2*channels },
 		"Max core file size": func(n uint64) bool { return n == 0 },
@@ -378,6 +378,10 @@ func TestAProcessBehindItsWalls(t *testing.T) {
 		_, rest, _ := strings.Cut(string(limits), name)
 		soft, _ := strconv.ParseUint(strings.Fields(rest)[0], 10, 64)
 		hard, err := strconv.ParseUint(strings.Fields(rest)[1], 10, 64)
+		// Its time ends with a word it could pass over, and a second later without one.
+		if name == "Max cpu time" {
+			soft++
+		}
 		if err != nil || soft != hard || !want(hard) {
 			t.Errorf("%s is %d now and %d at the most (%v)", name, soft, hard, err)
 		}

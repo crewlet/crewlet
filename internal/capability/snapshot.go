@@ -180,15 +180,15 @@ type Integration struct {
 	LevelName string `json:"level_name,omitempty"`
 	LevelNote string `json:"level_note,omitempty"`
 
-	// Permissions is GitHub's grants in effect, by key; PermissionNames
+	// Permissions is the permissions in effect, by key; PermissionNames
 	// every permission the vendor offers, by key, so a renderer can say
 	// what is not granted.
 	Permissions     map[string]string `json:"permissions,omitempty"`
 	PermissionNames map[string]string `json:"permission_names,omitempty"`
 
-	// AppHolds is the offered GitHub permissions the seat's app holds and its
+	// AppHolds is the offered permissions the seat's app holds and its
 	// grant leaves out, by key, each at the level the app holds it: a grant up
-	// to that level waits on no organization owner, and one past it does. The
+	// to that level waits on no owner at the vendor, and one past it does. The
 	// app's registration is not the seat's access, so it is never a change.
 	AppHolds map[string]string `json:"app_holds,omitempty"`
 
@@ -302,7 +302,7 @@ func Take(in Input) Snapshot {
 			words = WordsOf(c, kind, lane)
 		}
 		s.Integrations = append(s.Integrations,
-			integrationOf(c, in.Handle, lane, want, in.Observed[lane], words))
+			integrationOf(c, lane, want, in.Observed[lane], words))
 	}
 	s.MCP = in.Tools
 	s.Policies = policiesOf(c.Policies)
@@ -338,13 +338,13 @@ func laneConnected(c *config.Company, lane seataccess.Lane) bool {
 }
 
 // integrationOf is one granted lane.
-func integrationOf(c *config.Company, handle string, lane seataccess.Lane, want seataccess.Desired,
+func integrationOf(c *config.Company, lane seataccess.Lane, want seataccess.Desired,
 	have seataccess.Observed, words Words) Integration {
 
 	out := Integration{
 		Kind: string(lane.Kind()), Lane: string(lane), On: have.Exists && have.Enabled,
 		Level: want.Level, Scope: want.Scope,
-		Tool: string(seataccess.ToolStateOf(c, handle, lane, want, have)),
+		Tool: string(seataccess.ToolStateOf(c, lane, want, have)),
 	}
 	if v, ok := seataccess.VendorOf(c, lane.Kind()); ok {
 		spec, _ := v.Catalog().Lane(lane)

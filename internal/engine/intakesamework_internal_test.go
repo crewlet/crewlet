@@ -316,10 +316,11 @@ func TestARunIsOfferedOnlyWorkItWouldTake(t *testing.T) {
 			r := newRouterRig(t)
 			tc.meets(t, r)
 			runs := []sandbox.PendingRun{mustRow(t, r.store, "run-1")}
-			if got := r.e.takersOf("swe", runs, []string{"chat:C2"}); !slices.Equal(got, []intakeTaker{tc.want}) {
+			evs := []*events.Event{messageIn("ceo", "chat:C2", "and the logo", 7, true)}
+			if got := r.e.takersOf("swe", runs, []string{"chat:C2"}, evs); !slices.Equal(got, []intakeTaker{tc.want}) {
 				t.Errorf("of chat:C2 run-1 is offered as %+v, want %+v", got, tc.want)
 			}
-			if got := r.e.takersOf("swe", runs, nil); !slices.Equal(got, []intakeTaker{{}}) {
+			if got := r.e.takersOf("swe", runs, nil, evs); !slices.Equal(got, []intakeTaker{{}}) {
 				t.Errorf("of work no run can be handed run-1 is offered as %+v, want not at all", got)
 			}
 		})

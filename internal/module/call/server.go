@@ -11,7 +11,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"slices"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/httpx"
@@ -35,12 +34,21 @@ type Server struct {
 	from    [sha256.Size]byte
 }
 
+// ErrNotServed says that agents have a server only under another answer than the
+// connection's, so none of theirs reaches it.
+var ErrNotServed = errors.New("the module has this server for other connections")
+
 // Server is agent's way to s. It fails with a [module.Missing] where the agent
 // or the company has not filled in what s needs, or where the address is one
-// that an answer of theirs has none of.
+// that an answer of theirs has none of, and with [ErrNotServed].
 func (c *Caller) Server(ctx context.Context, s *module.Server, agent string) (Server, error) {
 	out := Server{caller: c, of: s, agent: agent}
 	values := module.Values(func(place string) (any, bool, error) { return c.value(ctx, nil, For{Agent: agent}, place) })
+	if served, err := c.def.Served(s, values); err != nil {
+		return Server{}, fmt.Errorf("%s: whether it has %s: %w", c.connection, s.Name, err)
+	} else if !served {
+		return Server{}, ErrNotServed
+	}
 	address, err := s.URL.Address(values)
 	if err != nil {
 		return Server{}, fmt.Errorf("%s: the address of %s: %w", c.connection, s.Name, err)
@@ -103,26 +111,23 @@ func (s Server) RoundTrip(req *http.Request) (*http.Response, error) {
 
 // signed is req with what the server's auth adds.
 func (s Server) signed(ctx context.Context, req *http.Request, body []byte) (*http.Request, *prepared, error) {
-	c, to := s.caller, For{Agent: s.agent}
-	p := &prepared{header: http.Header{}, given: !strings.HasPrefix(s.of.URL.String(), "https://")}
-	out := req.Clone(ctx)
+	c, out := s.caller, req.Clone(ctx)
+	p := &prepared{method: out.Method, to: out.URL, header: out.Header, body: body, given: !strings.HasPrefix(s.of.URL.String(), "https://")}
 	if a := c.auths[s.of.As]; a != nil {
-		values := module.Values(func(place string) (any, bool, error) { return c.value(ctx, p, to, place) })
-		query := url.Values{}
-		if _, err := c.sign(a, p, values, query, url.Values{}, nil); err != nil {
+		values, query := c.values(ctx, p, For{Agent: s.agent}), url.Values{}
+		if len(a.Query) > 0 {
+			// Among the client's own, whatever that says under the same name.
+			query, out.URL.RawQuery = out.URL.Query(), ""
+		}
+		_, err := c.sign(a, p, values, query, url.Values{}, nil)
+		if err == nil && a.SigV4 != nil {
+			err = c.signWhole(a.SigV4, p, values)
+		}
+		if err != nil {
 			return nil, nil, fmt.Errorf("signing it as %s: %w", a.Name, err)
 		}
-		if len(query) > 0 {
-			all := out.URL.Query()
-			for name, of := range query {
-				all[name] = of
-			}
-			out.URL.RawQuery = all.Encode()
-		}
 	}
-	for name, all := range p.header {
-		out.Header[name] = slices.Clone(all)
-	}
+	out.Host = out.URL.Host // as it is signed
 	out.Body, out.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
 	out.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(body)), nil }
 	if len(body) == 0 {

@@ -60,63 +60,10 @@ export interface LaneWords {
   boxNote?: string;
   /** Where a person approves a seat's install at the vendor through a fresh link, its button label. */
   install?: string;
-  /**
-   * Where only a person can make the agent's credential at the vendor, and
-   * pastes it here (DigitalOcean's tokens): the vendor's nouns the Set up
-   * sheet uses.
-   */
-  handoff?: HandoffWords;
-  /**
-   * What the vendor calls a credential the account still holds besides the
-   * sealed one, one of them and several: "An old token", "old tokens".
-   */
-  retired?: { one: string; many: string };
 }
 
-/** The vendor's own words for what a person makes for an agent there, and the controls they press. */
-export interface HandoffWords {
-  /** Why the agent needs one of its own, under the sheet's title. */
-  why: string;
-  /** What never to pick at the vendor, said under what to pick. */
-  never: string;
-  /** The token the person makes there and pastes here. */
-  token: HandoffTokenWords;
-}
-
-/** The vendor's words for the token a person makes for an agent. */
-export interface HandoffTokenWords {
-  /** The vendor's verb for making one, in the sheet's step: "Generate". */
-  verb: string;
-  /** The control on the vendor's tokens page that makes it: "Generate New Token". */
-  mint: string;
-  /** Where the vendor renews a token in place, keeping its name and scopes, the control in its row's menu: "Regenerate Token". */
-  regenerate?: string;
-  /** That the vendor shows its value once, and when to copy it. */
-  once: string;
-  /** The words of the vendor's form it is made on. */
-  form: HandoffFormWords;
-}
-
-/** The fields of a vendor's token form, and the controls of its scope picker. */
-export interface HandoffFormWords {
-  /** Where to switch to what the company connected (`vendor_account`) before making the token. */
-  switchTo: (account: string | undefined) => string;
-  /** The field the token's name goes in: "Token name". */
-  name: string;
-  /** The expiry field, and what to choose in it. */
-  expiry: { label: string; advice: string };
-  /** The scopes field, and the choice that lets a person tick them: "Custom Scopes". */
-  scopes: { label: string; custom: string };
-  /** The picker's bulk control, its every-read choice, and the other choices never to use. */
-  bulk: { control: string; reads: string; others: string };
-  /** The picker's search, which finds a section by its resource. */
-  search: string;
-  /** A dialog the vendor may raise when the token is made, and the right answer to it. */
-  confirm?: string;
-}
-
-/** What an old credential is called on a lane whose words name none. */
-export const RETIRED_GENERIC = { one: "An old credential", many: "old credentials" };
+/** What a credential the account still holds besides the sealed one is called: one of them, and several. */
+export const RETIRED = { one: "An old credential", many: "old credentials" };
 
 const GENERIC: LaneWords = {
   name: "",
@@ -193,66 +140,6 @@ export const LANE_WORDS: Record<string, LaneWords> = {
       "Crewlet revokes the app's bot token. The agent stays off Slack until a person approves the install again.",
     tool: "Slack MCP server, one per agent",
     install: "Install in Slack",
-  },
-  scaleway: {
-    name: "Scaleway",
-    access: "Permission sets",
-    turnOn:
-      "Turning it on creates a Scaleway IAM application for the agent, with a policy holding the chosen permission sets on its projects and its own API key.",
-    off: "Crewlet deletes the agent's API key, so it stops working at once, then its policy and IAM application. Turning it back on creates new ones.",
-    remove:
-      "The agent's application is already deleted at Scaleway, so removing only stops Crewlet tracking it.",
-    rotate:
-      "Crewlet creates a new API key for the application, seals it, then deletes the old one. Anything still using the old key stops working.",
-    scope: {
-      noun: "Projects",
-      singular: "project",
-      empty: "No project",
-      none: "No projects in the organization",
-    },
-    tool: "the Scaleway MCP server, or scw in its box",
-  },
-  digitalocean: {
-    name: "DigitalOcean",
-    access: "Token scopes",
-    turnOn:
-      "Turning it on asks you to create a DigitalOcean token for the agent with the chosen level's scopes and paste it here. Crewlet checks the token and keeps it.",
-    off: "Crewlet revokes the agent's token at DigitalOcean, so it stops working at once, and clears its sealed copy. Turning it back on asks you for a new token.",
-    remove:
-      "Crewlet has already revoked the agent's token at DigitalOcean, so removing only stops Crewlet tracking it.",
-    rotate:
-      "You regenerate the agent's token at DigitalOcean, or create a new one, and paste it here. Crewlet checks it, seals it and revokes the old one if it still works.",
-    tool: "the DigitalOcean MCP server, or doctl in its box",
-    handoff: {
-      why: "Each agent gets its own token, so you can cut off one agent without touching the others. DigitalOcean records its actions under the person who created the token; Crewlet records which agent took each one.",
-      never: "Never choose Full Access or Read Only: Crewlet refuses both.",
-      token: {
-        verb: "Generate",
-        mint: "Generate New Token",
-        regenerate: "Regenerate Token",
-        once: "DigitalOcean shows the token once, so copy it before you leave the page.",
-        form: {
-          switchTo: (team) =>
-            `In the team menu at the top of the control panel, switch to ${team ?? "the team Crewlet is connected to"}.`,
-          name: "Token name",
-          expiry: {
-            label: "Expiration",
-            advice:
-              "The longest your policy allows. When it runs out, this agent shows Needs you here and you paste a new token.",
-          },
-          scopes: { label: "Scopes", custom: "Custom Scopes" },
-          bulk: {
-            control: "Quick bulk scope select",
-            reads: "Select all Reads",
-            others: "Select all Creates, Updates or Deletes",
-          },
-          search: "Search by resource type",
-          confirm:
-            "If DigitalOcean shows Required scopes when you generate the token, choose Add scopes and continue.",
-        },
-      },
-    },
-    retired: { one: "An old token", many: "old tokens" },
   },
   aws: {
     name: "AWS",
@@ -333,27 +220,6 @@ export const LANE_WORDS: Record<string, LaneWords> = {
       },
     },
     tool: "meta_ads tools, built in",
-    issued: "never: Crewlet makes every call",
-  },
-  app_store_connect: {
-    name: "App Store Connect",
-    access: "Level on its apps",
-    turnOn:
-      "Turning it on lets the agent use the chosen apps at the chosen level through Crewlet's own tools, each call signed with its own team key once you set it up.",
-    off: "The agent's next App Store Connect call is refused.",
-    remove: "Crewlet deletes the agent's sealed team key. Revoke the key in App Store Connect too.",
-    rotate:
-      "Make a new team key for the agent in App Store Connect and hand it in with Replace identity, then revoke the old one there.",
-    scope: {
-      noun: "Apps",
-      singular: "app",
-      empty: "No app",
-      // A TEAM'S APPS ARE LISTED WITH AN AGENT'S OWN KEY, and an agent is
-      // turned on with at least one: the first is added by its Apple ID.
-      none: "No app is listed yet: add one by its Apple ID",
-      typedHint: "An Apple ID is the app's digits, under App Information in App Store Connect",
-    },
-    tool: "app_store_connect tools, built in",
     issued: "never: Crewlet makes every call",
   },
   apple_ads: {
@@ -565,8 +431,8 @@ export function laneWords(
   };
 }
 
-/** GitHub's own words for each access a permission can hold. */
-export const GITHUB_ACCESS_NAMES = {
+/** What each level of a permission is called. */
+export const PERMISSION_LEVEL_NAMES = {
   none: "No access",
   read: "Read-only",
   write: "Read and write",

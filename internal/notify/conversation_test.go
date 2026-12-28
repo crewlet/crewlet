@@ -5,6 +5,8 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executordomain"
@@ -439,7 +441,9 @@ func TestEveryWhomAnAgentWroteForIsAPartitionOfItsOwn(t *testing.T) {
 		"for a token using Worklet": by(iam.ActorAgent, token(iam.GrantWorklet)),
 		"for the token using Worklet and Doclet": by(iam.ActorAgent,
 			token(iam.GrantWorklet, iam.GrantDoclet)),
-		"for a stranger": by(iam.ActorAgent, &types.WorkingFor{Kind: types.WorkingForStranger}),
+		"for a stranger":       by(iam.ActorAgent, &types.WorkingFor{Kind: types.WorkingForStranger}),
+		"for an outsider":      by(iam.ActorAgent, types.OutsiderOf(uuid.New())),
+		"for another outsider": by(iam.ActorAgent, types.OutsiderOf(uuid.New())),
 	}
 	seen := map[string]string{}
 	for name, ev := range whoms {
@@ -479,8 +483,8 @@ func TestEveryWhomAnAgentWroteForIsAPartitionOfItsOwn(t *testing.T) {
 // partition keys on exactly this key.
 //
 // Mutation: key apps or grants in arrival order, keep one this build does not
-// know, key a seat without its pin or an empty pin as none, or key a carrier of
-// an empty kind as "", and a row goes red.
+// know, key a seat without its pin or an empty pin as none, key an outsider by the
+// kind alone, or key a carrier of an empty kind as "", and a row goes red.
 func TestWorkingForKeyKeysACarrierAsThePartitionSplitsIt(t *testing.T) {
 	t.Parallel()
 	seat := func(handle string) *types.WorkingFor {
@@ -528,6 +532,9 @@ func TestWorkingForKeyKeysACarrierAsThePartitionSplitsIt(t *testing.T) {
 			token(iam.GrantWorklet, iam.GrantDoclet)},
 		{"a seat, and a credential whose login is its handle", seat("ada"),
 			&types.WorkingFor{Kind: types.WorkingForCredential, Login: "ada"}},
+		{"two outsiders", types.OutsiderOf(uuid.New()), types.OutsiderOf(uuid.New())},
+		{"an outsider, and a credential of the same login", types.OutsiderOf(uuid.Max),
+			&types.WorkingFor{Kind: types.WorkingForCredential, Login: types.EmailConversation(uuid.Max)}},
 	}
 	if got := notify.WorkingForKey(nil); got != "" {
 		t.Errorf("nobody keys as %q, want \"\": a write made for nobody else keys the partition by "+

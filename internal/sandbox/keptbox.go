@@ -1984,7 +1984,7 @@ func setUpTakenAnew(ctx context.Context, box Sandbox, spec Spec, credentials, re
 		env = renewed
 		credentials, rest = splitCredentials(setup)
 	}
-	return setUpTaken(ctx, box, slices.Concat(credentials, rest[prefix:]), env)
+	return setUpTaken(ctx, box, slices.Concat(credentials, rest[prefix:]), spec.gitHosts.over(env, box.Home()))
 }
 
 // takenStepRest is how long a failed setup step of a taken box rests before its second

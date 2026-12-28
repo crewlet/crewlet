@@ -148,12 +148,14 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 	}
 	use := auxspend.Use{Stage: types.AuxStageOperator, Purpose: types.AuxAssistantTurn,
 		TurnID: r.Turn.String()}
-	provider, key, err := s.models.Model(ctx, person, use)
+	box := newTurnBox(&s.boxFiles)
+	provider, key, err := s.models.Model(ctx, person, use, box.offered())
 	if err != nil {
 		return wire.TurnAccepted{}, &Unavailable{Cause: err}
 	}
 	page, fresh := s.resumedPage(ctx, keep, r)
 	t := s.newTurn(person, r.Conversation, r.Turn, "", r.Read, page, acts)
+	t.in(box)
 	t.decidedBy(provider)
 	// THE PLAN'S OWN QUESTION IS NEVER THE PERSON'S (ADR-0186), from the
 	// turn's row alone, whether or not its history reads.
@@ -184,6 +186,7 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 		t.anchor, t.anchored = anchor, provenance.Source(keep.Anchored)
 	}
 	t.used(keep.Apps)
+	t.ownTools = keep.OwnTools
 	// THE TAINT RIDES THE PARK, and what the decision hands the model taints
 	// the turn as a read does: a proposal this segment makes after it names
 	// the outside source its model holds, whichever segment read it (D25),

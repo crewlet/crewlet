@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // noAudience resolves every question to nobody: the coordinators built with
@@ -116,6 +117,29 @@ func TestAQuestionFromASeatTheChartLostIsPutToNobody(t *testing.T) {
 		sandbox.PendingRun{TurnID: "t1", AgentHandle: "left-the-company"}, "manager")
 	if len(got.Handles) != 0 || !got.Fallback {
 		t.Fatalf("resolved to %v (fallback %v), want nobody as a fallback", got.Handles, got.Fallback)
+	}
+}
+
+// EVERY RUN IS TOLD WHEN TO ASK BEFORE IT IS TOLD HOW: before a change its work doesn't
+// ask for, which its harness, holding no permission back, never stops it at. And when
+// not to, or it asks about every step: one the work itself takes, or one it was told it
+// may.
+//
+// Mutations, each red: drop when to ask, or when not to; say either after how.
+func TestARunIsToldWhenToAskBeforeHow(t *testing.T) {
+	t.Parallel()
+	o := audienceChart(t)
+	told := askBrief(o, o.SeatByHandle("swe"))
+	for _, tools := range [][]string{
+		{builtin.AskAndWaitTool, runner.SubmitWorkTool},
+		{builtin.AskAndWaitTool, runner.SubmitWorkTool, builtin.CommentOnWorkTool},
+	} {
+		text := told.Text(tools)
+		when, how := strings.Index(text, "Ask before you change something this work doesn't ask for."),
+			strings.Index(text, "Nobody is at the terminal")
+		if when < 0 || how < when || !strings.Contains(text[when:how], "need no question") {
+			t.Errorf("a run listed %s is not told when to ask, and when not to, before how:\n%s", words.And(tools), text)
+		}
 	}
 }
 

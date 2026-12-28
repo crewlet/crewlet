@@ -10,7 +10,8 @@ import (
 // what it hands it on with (a meet's start, a follow-up, a written record) so
 // the turn each wakes works for them too (ADR-0109): a seat requester (a
 // person's seat, or a colleague seat's), a credential acting as no seat with
-// the apps the handing turn was held to, or somebody the company does not know.
+// the apps the handing turn was held to, an outsider who wrote an agent an
+// email (outsider.go), or somebody the company does not know.
 //
 // THE ENGINE'S, NEVER THE MODEL'S: composed once, from the handing turn's own
 // bound ceiling, where the engine builds the carrier. Nothing a
@@ -21,7 +22,8 @@ type WorkingFor struct {
 	// Seat is the requester's seat handle, for kind seat.
 	Seat string `json:"seat,omitempty"`
 	// Login is the credential's login, and Apps the apps the handing turn
-	// was held to for it, for kind credential.
+	// was held to for it, for kind credential. For kind outsider, Login names
+	// the email thread they wrote in ([OutsiderOf]).
 	Login string      `json:"login,omitempty"`
 	Apps  []iam.Grant `json:"apps,omitempty"`
 	// Grants, for kind seat, is every grant the handing turn held for the
@@ -45,11 +47,13 @@ func (w *WorkingFor) said() string {
 	case w.Kind == WorkingForCredential && w.Login != "":
 		return "That turn worked for the credential " + w.Login + ", and this one works for it within " +
 			"the apps that turn was held to."
+	case w.IsOutsiders():
+		return "That turn worked for " + OutsiderSaid + ", and this one works for them too."
 	}
 	return "That turn worked for somebody the company does not know, so this one is held as a stranger's."
 }
 
-// WorkingForKind is which of the four a [WorkingFor] is.
+// WorkingForKind is which of the five a [WorkingFor] is.
 type WorkingForKind string
 
 const (
@@ -58,6 +62,9 @@ const (
 	WorkingForSeat WorkingForKind = "seat"
 	// WorkingForCredential is a credential acting as no seat.
 	WorkingForCredential WorkingForKind = "credential"
+	// WorkingForOutsider is somebody outside the company who wrote an agent an
+	// email (outsider.go).
+	WorkingForOutsider WorkingForKind = "outsider"
 	// WorkingForStranger is somebody the company does not know.
 	WorkingForStranger WorkingForKind = "stranger"
 	// WorkingForNobody is a follow-up whose scheduling turn worked for
@@ -69,7 +76,8 @@ const (
 
 // WorkingForKinds is every [WorkingForKind] this build knows, the set a
 // client that words one is held to.
-var WorkingForKinds = []WorkingForKind{WorkingForSeat, WorkingForCredential, WorkingForStranger, WorkingForNobody}
+var WorkingForKinds = []WorkingForKind{WorkingForSeat, WorkingForCredential, WorkingForOutsider, WorkingForStranger,
+	WorkingForNobody}
 
 // Valid reports a kind this build knows. A kind it does not is read as a
 // stranger's by whoever composes a ceiling from it, the closed end.

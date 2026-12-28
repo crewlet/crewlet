@@ -28,12 +28,12 @@ func runBoxRun(ctx context.Context, _ flags, stdin io.Reader, stdout, stderr io.
 
 // runMCPRelay relays between the harness and -socket, the engine's tool session as
 // the box has it.
-func runMCPRelay(_ context.Context, f flags, stdin io.Reader, stdout, stderr io.Writer, _ func(string) string) int {
+func runMCPRelay(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writer, _ func(string) string) int {
 	if !filepath.IsAbs(f.socket) {
 		fmt.Fprintln(stderr, "notehelper: mcp-relay takes -socket, the absolute path of the engine's tool socket")
 		return exitUsage
 	}
-	if mcprelay.Run([]string{f.socket}, stdin, stdout, stderr) != nil {
+	if mcprelay.Run(ctx, []string{f.socket}, stdin, stdout, stderr) != nil {
 		return exitError // which it said on stderr
 	}
 	return exitDone

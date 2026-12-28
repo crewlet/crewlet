@@ -526,6 +526,9 @@ func (t *commentOnArtifact) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	}
 	mentions := t.deps.Routing.Mention(body)
 	if persons := t.deps.personsAsked(turn, tg.c, asks, mentions); len(persons) > 0 {
+		if refusal = nobodyAskedInWords(t.Name(), "asks", turn); refusal != nil {
+			return *refusal, nil
+		}
 		return failed(fmt.Sprintf("%s: `asks` is true and this names a person (%s). %s If you "+
 			"only mention them here, set `asks` to false. Nothing was posted.", t.Name(),
 			words.And(persons), personAsked(tools.Offered(ctx), ""))), nil
@@ -535,6 +538,16 @@ func (t *commentOnArtifact) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		SlideOrder: t.deps.slideOrder(ctx, tg.h), WorkingFor: workingForOf(tg.c.ceiling)}
 	if strings.TrimSpace(argString(args, "thread")) != "" {
 		return t.reply(ctx, turn, tg, call, write, body, args)
+	}
+	if asks {
+		// NAMING NOBODY, a new thread is the owner's to answer ([artifactAsks]).
+		asked := mentions
+		if len(asked) == 0 {
+			asked = []string{tg.h.Owner}
+		}
+		if refusal = wordsAskAPerson(t.Name(), turn, asked...); refusal != nil {
+			return *refusal, nil
+		}
 	}
 	anchor, refusal := commentAnchorArg(t.Name(), args)
 	if refusal != nil {
@@ -572,6 +585,12 @@ func (t *commentOnArtifact) reply(ctx context.Context, turn *turnctx.Turn, tg co
 	if err != nil {
 		return publishFailure(ctx, t.Name(), tg.c, err), nil
 	}
+	if write.Asks {
+		if refusal = wordsAskAPerson(t.Name(), turn, append(slices.Clone(write.Mentions),
+			answeredWriter(th, replyTo))...); refusal != nil {
+			return *refusal, nil
+		}
+	}
 	write.Op, write.Thread = artifactsdomain.OpCommentReply, &th
 	notify, refusal := t.deps.routed(ctx, t.Name(), write)
 	if refusal != nil {
@@ -583,6 +602,20 @@ func (t *commentOnArtifact) reply(ctx context.Context, turn *turnctx.Turn, tg co
 	})
 	return tg.posting(body)(t.deps.commentAnswer(ctx, turn, t.Name(), tg, out.Result, err, map[string]any{
 		"thread": thread.String(), "remark": out.Remark.String(), "mentioned": write.Mentions}))
+}
+
+// answeredWriter is who wrote what a reply in th answers: the remark replyTo names, else
+// the one that opened th; "" for a remark th does not hold.
+func answeredWriter(th artifactsdomain.CommentThread, replyTo uuid.UUID) string {
+	if replyTo == uuid.Nil {
+		return th.CreatedBy.Name
+	}
+	for _, remark := range th.Remarks {
+		if remark.ID == replyTo {
+			return remark.Author.Name
+		}
+	}
+	return ""
 }
 
 // personsAsked is the people an agent's asking remark names: a person is asked

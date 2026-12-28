@@ -36,21 +36,6 @@ const metaIdentityCompany = `{
 
 const identityPath = "/setup/integrations/meta_ads/access/seats/growth/meta_ads/identity"
 
-// ascIdentityCompany is a company with App Store Connect connected by its
-// issuer alone and its growth agent on at it.
-const ascIdentityCompany = `{
-  "name": "Acme",
-  "providers": {"sandbox": {"fake": true}, "llm": {"zulu": {"model": "claude-sonnet-5"}}},
-  "integrations": {"app_store_connect": {"enabled": true, "connections": {"main": {
-    "issuer_id": "57246542-96fe-1a63-e053-0824d011072a"}}}},
-  "roles": [
-    {"name": "Growth", "handle": "growth", "llm": "zulu",
-     "integrations": {"app_store_connect": {"enabled": true, "level": "read", "apps": ["111"]}}}
-  ]
-}`
-
-const ascIdentityPath = "/setup/integrations/app_store_connect/access/seats/growth/app_store_connect/identity"
-
 // A SEAT'S IDENTITY IS WRITTEN BEFORE ITS SYNC IS ASKED, and answered as a
 // verdict and the tab: keeping one writes `identity: own` and hands the key to
 // the engine, never echoing it; giving it up writes `company`. A lane whose
@@ -155,7 +140,7 @@ func TestAnAgentsIdentityAnswersTheEnginesRefusals(t *testing.T) {
 	}{
 		{&setupapi.AccessRefusal{Status: http.StatusBadRequest, Reason: "not a key", Remedy: "choose the file"},
 			http.StatusBadRequest, "not a key"},
-		{setupapi.ErrNotAwaitingHandIn, http.StatusConflict, ""},
+		{setupapi.ErrAgentOff, http.StatusConflict, ""},
 		{setupapi.ErrAccessSyncInFlight, http.StatusConflict, ""},
 		{setupapi.ErrNoIdentity, http.StatusNotFound, ""},
 		{fmt.Errorf("seataccess: identity for growth: %w", context.DeadlineExceeded), http.StatusBadGateway, vendor},
@@ -176,26 +161,19 @@ func TestAnAgentsIdentityAnswersTheEnginesRefusals(t *testing.T) {
 	}
 }
 
-// AN APP STORE CONNECT KEY CARRIES ITS DETAIL, AND HAS NO COMPANY'S TO GO BACK
-// TO: the vendor number handed in beside the file reaches the engine with it,
-// and a drop is refused before the engine is asked.
+// A FILE HANDED IN CARRIES ITS DETAIL: the value typed beside it reaches the
+// engine with it, trimmed.
 //
-// Mutation: drop the detail from the request, and a Sales key is never kept.
-func TestAnAppStoreConnectKeyCarriesItsDetail(t *testing.T) {
+// Mutation: drop the detail from the request, and the engine never hears it.
+func TestAHandedInFileCarriesItsDetail(t *testing.T) {
 	t.Parallel()
 	s := newSurface(t)
-	s.access.identityOffered = map[seataccess.Lane]bool{seataccess.LaneAppStoreConnect: true}
-	s.seedDocument(t, ascIdentityCompany)
-	res := s.do(t, http.MethodPost, ascIdentityPath, `{"way": "handed_in", "value": "-----BEGIN PRIVATE KEY-----fake",
-		"file_name": "AuthKey_TESTKEY001.p8", "detail": " 85012345 "}`, nil)
+	s.access.identityOffered = map[seataccess.Lane]bool{seataccess.LaneMetaAds: true}
+	s.seedDocument(t, metaIdentityCompany)
+	res := s.do(t, http.MethodPost, identityPath, `{"way": "handed_in", "value": "-----BEGIN PRIVATE KEY-----fake",
+		"file_name": "key_TESTKEY001.p8", "detail": " 85012345 "}`, nil)
 	if res.Code != http.StatusOK || len(s.access.identities) != 1 || s.access.identities[0].Detail != "85012345" {
 		t.Fatalf("keep = %d %s, asked %+v", res.Code, res.Body, s.access.identities)
-	}
-	if res := s.do(t, http.MethodDelete, ascIdentityPath, "", nil); res.Code != http.StatusConflict {
-		t.Fatalf("drop = %d %s, want 409", res.Code, res.Body)
-	}
-	if len(s.access.identities) != 1 {
-		t.Errorf("the engine was asked to drop: %+v", s.access.identities)
 	}
 }
 
@@ -277,10 +255,10 @@ func TestARefusedCheckNamesTheStepItStoppedAt(t *testing.T) {
 // AN AGENT'S KEY IS SAVED ONLY FROM THE PERSON'S OWN SESSION (ADR-0186). The
 // dashboard's plan saves a downloaded key through the identity route as the
 // person, after their choice and their confirmation; Ask Crewlet, even
-// carrying a request the person approved, is refused it and the credential
-// route alike, so no model's call ever reaches a key. Mutation: take the
-// connect verb and the secret write (the key in the body) off the
-// assistant's never list, and the assistant's save goes through.
+// carrying a request the person approved, is refused it and a trip to an app
+// alike, so no model's call ever reaches a key. Mutation: take the connect verb
+// and the secret write (the key in the body) off the assistant's never list,
+// and the assistant's save goes through.
 func TestAnAgentsKeyIsSavedOnlyFromThePersonsOwnSession(t *testing.T) {
 	t.Parallel()
 	s := newSurface(t)
@@ -293,7 +271,7 @@ func TestAnAgentsKeyIsSavedOnlyFromThePersonsOwnSession(t *testing.T) {
 	key := `{"way": "handed_in", "value": "-----BEGIN PRIVATE KEY-----fake", "file_name": "AuthKey_TESTKEY001.p8"}`
 	for path, body := range map[string]string{
 		identityPath: key,
-		strings.TrimSuffix(identityPath, "/identity") + "/credential": `{"value": "-----BEGIN PRIVATE KEY-----fake"}`,
+		strings.TrimSuffix(identityPath, "/identity") + "/trip": `{"trip": "create"}`,
 	} {
 		res := s.doAs(t, assisted, http.MethodPost, path, body, nil)
 		if got := decode(t, res); res.Code != http.StatusForbidden ||

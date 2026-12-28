@@ -59,6 +59,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/outside"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/setup"
 )
 
@@ -236,9 +237,13 @@ func Build(in Input) wire.PlanCard {
 			}
 			continue
 		}
+		// BY WHERE THE STEP CAME FROM, never by the place it names: that is the
+		// module's title, which its author chose too.
+		words := in.Setup.words(g.ID)
 		s := step{PlanStep: wire.PlanStep{ID: guideID(g), Title: titleOf(g), Where: g.Where,
-			Text: textOf(g)}, required: !g.Optional && !unneeded(g, reqs, in.Setup.Requirements),
-			guided: !in.Setup.announced(g.ID), done: g.Done}
+			Says: sentences(words), Text: textOf(g)},
+			required: !g.Optional && !unneeded(g, reqs, in.Setup.Requirements),
+			guided:   !in.Setup.announced(g.ID), done: g.Done}
 		if g.PerAgent && agents && acting {
 			s.done, s.live = true, true
 		}
@@ -250,7 +255,7 @@ func Build(in Input) wire.PlanCard {
 				first := in.First(string(g.Needs))
 				s.Open = &first
 			}
-		case g.Where == setup.Here || (g.Where == "" && !atVendor(g)):
+		case len(words) == 0 && (g.Where == setup.Here || (g.Where == "" && !atVendor(g))):
 			s.Kind, s.Where = wire.PlanCrewlet, setup.Here
 			if in.Page.Href != "" {
 				page := in.Page
@@ -258,12 +263,13 @@ func Build(in Input) wire.PlanCard {
 			}
 		default:
 			s.Kind = wire.PlanOutside
-			s.Outside = pageOf(in, kind, g.Text.URLs())
+			links := append(g.Text.URLs(), linksOf(words)...)
+			s.Outside = pageOf(in, kind, links)
 			s.Browser = BrowserOf(in.Vendors, s.Outside, uploadOf(g, reqs))
 			if s.Browser != nil {
 				s.Browser.Field = s.Browser.Upload
 			}
-			if s.Outside == nil {
+			if s.Outside == nil || len(links) > 1 || in.Setup.announced(g.ID) {
 				s.Open, s.Copy = in.shownAt(g.ID)
 			}
 			// The company's identity this step adds at the vendor, found by
@@ -309,8 +315,8 @@ func Build(in Input) wire.PlanCard {
 	return card
 }
 
-// shownAt is where Crewlet shows a guide step whose vendor page the plan has no
-// link to, with every link the step holds, and what a person copies from there:
+// shownAt is where Crewlet shows a guide step the vendor page on the card is not
+// enough for, with every link the step holds, and what a person copies from there:
 // the setup form, or the settings for what a module's vendor needs of Crewlet.
 func (in Input) shownAt(step string) (*wire.Link, []wire.PlanCopy) {
 	at, copied := in.Open, []wire.PlanCopy(nil)
@@ -507,7 +513,7 @@ func BrowserOf(vendors outside.Set, page *wire.OpenOutsideCard, upload string) *
 }
 
 // uploadOf is the field g makes the value of where that field takes a file
-// the person hands over (App Store Connect's .p8 key): the step the file a
+// the person hands over (a vendor's .p8 key): the step the file a
 // browser download brings goes to. "" for none.
 func uploadOf(g setup.Step, reqs map[string]setup.Requirement) string {
 	r, ok := reqs[g.Yields]
@@ -663,49 +669,55 @@ func Step(plan wire.PlanCard, id string) (wire.PlanStep, bool) {
 // a change's proposal, how the step is verified and its last check, never a
 // value to copy. A goal plan's titles, its steps' where and verify are its
 // author's words, so a plan written after outside text labels the turn it is
-// told to.
-func Said(plan wire.PlanCard) string {
-	var b strings.Builder
-	b.WriteString(plan.Title)
+// told to; what a module's file words is fenced under b ([Authored]).
+func Said(plan wire.PlanCard, b provenance.Boundary) string {
+	var out strings.Builder
+	out.WriteString(plan.Title)
 	if plan.Revision > 1 {
-		b.WriteString(", revision " + strconv.Itoa(plan.Revision))
+		out.WriteString(", revision " + strconv.Itoa(plan.Revision))
 	}
-	b.WriteString(":")
+	out.WriteString(":")
 	for i, s := range plan.Steps {
-		b.WriteString("\n" + strconv.Itoa(i+1) + ". [" + s.ID + "] " + s.Title + " (" + s.Where + ", " +
+		out.WriteString("\n" + strconv.Itoa(i+1) + ". [" + s.ID + "] " + s.Title + " (" + s.Where + ", " +
 			string(s.Kind) + "): " + string(s.State))
 		if s.Change != nil && s.Change.ProposalState != "" {
-			b.WriteString("; its proposal is " + string(s.Change.ProposalState))
+			out.WriteString("; its proposal is " + string(s.Change.ProposalState))
 		}
 		if s.State == wire.PlanDone && s.Run != nil && s.Run.Outcome == wire.PlanRunAlready {
-			b.WriteString("; its browser run found it already so")
+			out.WriteString("; its browser run found it already so")
 		}
 		if s.Verify != "" {
-			b.WriteString("; verified when: " + s.Verify)
+			out.WriteString("; verified when: " + s.Verify)
 		}
-		if s.Check != nil && s.Check.Said != "" {
-			b.WriteString("; last check: " + s.Check.Said)
+		if s.Check != nil && s.Check.Said != "" && !s.Check.Authored {
+			out.WriteString("; last check: " + s.Check.Said)
+		}
+		if len(s.Says) > 0 {
+			out.WriteString("\nWhat it asks, in the words of whoever wrote the integration:\n" + Listed(b, s.Says))
+		}
+		if s.Check != nil && s.Check.Said != "" && s.Check.Authored {
+			out.WriteString("\nIts last check, in words the integration's author wrote:\n" + Authored(b, s.Check.Said))
 		}
 	}
 	if g := plan.Goal; g != nil {
-		b.WriteString("\nIts goal, as the engine reads it now: " + g.Said)
+		out.WriteString("\nIts goal, as the engine reads it now: " + g.Said)
 		switch {
 		case g.Met:
-			b.WriteString(", which holds.")
+			out.WriteString(", which holds.")
 		case g.Blocks != "":
-			b.WriteString(", which does not hold yet: " + g.Blocks)
+			out.WriteString(", which does not hold yet: " + g.Blocks)
 		default:
-			b.WriteString(", which does not hold yet.")
+			out.WriteString(", which does not hold yet.")
 		}
 	}
 	if plan.Seat != nil {
-		b.WriteString("\nThe company reader (Crewlet's read-only account) and " + plan.Seat.Name + "'s own " +
+		out.WriteString("\nThe company reader (Crewlet's read-only account) and " + plan.Seat.Name + "'s own " +
 			"account are two identities, each invited on its own: say which one you mean.")
 	}
 	if plan.Stopped {
-		b.WriteString("\nThe person stopped this plan.")
+		out.WriteString("\nThe person stopped this plan.")
 	}
-	return b.String()
+	return out.String()
 }
 
 // Current is the step of plan the person is on: the first next, failed or

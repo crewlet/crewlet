@@ -463,11 +463,11 @@ func TestAScheduleWhoseFiresRarelyMoveWorkIsTheOwnersCost(t *testing.T) {
 	// An agent that writes code, work or pages at a vendor does work the
 	// engine keeps no per-turn record of, so its schedules are not judged; one
 	// that only reads there is.
-	for access, judged := range map[config.GitHubAccess]bool{config.GitHubWrite: false, config.GitHubRead: true} {
+	for access, judged := range map[config.PermissionLevel]bool{config.PermissionWrite: false, config.PermissionRead: true} {
 		vendor := liveShape(t)
 		for role := range vendor.EachRole() {
 			if role.Seat().Handle() == "sre" {
-				role.Integrations.GitHub = &config.RoleGitHub{Permissions: map[string]config.GitHubAccess{"contents": access}}
+				role.Integrations.GitHub = &config.RoleGitHub{Permissions: map[string]config.PermissionLevel{"contents": access}}
 			}
 		}
 		answer = advisor.ReadWithEvidence(advisor.Inputs{Company: vendor, Revision: "r1"}, ev)

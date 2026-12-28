@@ -27,7 +27,7 @@ A pass produces **findings**, each one observation that is not "fine". An app sa
 | `grant_excess` | A seat holds **more** access than its role asks for. |
 | `level_unavailable` | An access level no seat that is on holds, which the company's connection cannot grant yet: the granting credential lacks what the level grants, or the app offers the account none of it. An advisory, owed by an **admin** at the app. The level is offered disabled with the same reason; a seat that is on at it makes the gap the vendor's blocking finding (`grant_short` or `unknown_tier`) instead, so a company that never wants the level never sees it as needing attention. |
 | `registration_orphaned` | Something this engine registered at the app that it no longer manages, because its name changed. A webhook the app's own settings name is one case: those naming the previous one keep delivering through it, so it is reported rather than removed, because removal would silence them. An account or token of an agent that is gone is the other: a seat whose handle changed is a removed seat whose account stays behind. Only a **working** one is reported; a disabled one already reached the state the advisory asks for. An advisory names what somebody might still act on, never what they already did. |
-| `coverage_partial` | An integration working as asked over less than all it could reach, reported so nobody infers a decision from silence. GitHub is the case: agents that each carry their own App hear about the repositories those Apps are installed on and nothing else in the organization, the arrangement the setup form recommends. The mildest advisory, ranked last: the other two are loose ends, this is a decision taken. Actor: the **operator**, since widening it is a value in the company's configuration. Reported as `ingress_blocked` it read as Action required over agents receiving events fine; as a note it reached nobody, because a pass discards its notes. |
+| `coverage_partial` | An integration working as asked over less than all it could reach, reported so nobody infers a decision from silence. GitHub is the case: agents that each carry their own App hear about the repositories those Apps are installed on and nothing else in the organization, the arrangement the setup form recommends. The mildest advisory, ranked last: the other two are loose ends, this is a decision taken. Actor: the **operator**, since widening it is a value in the company's configuration. Reported as `ingress_blocked` it read as Action required over agents receiving events fine; as a note it reached nobody, because a pass discards its notes. A module whose agents got their accounts without a webhook, because the app couldn't reach this deployment then, is another: what the app sends to one agent alone never arrives there. |
 
 Findings fold into one **report**, which is what an operator reads:
 
@@ -96,6 +96,8 @@ GitHub is the exception: a webhook has **no name**, only its delivery URL, so a 
 
 Where nothing registers the hook, nothing heals. Slack's request URL lives in each agent's app at Slack and can only be read back with an app-configuration token an operator may not have, so the engine cannot see it is stale or fix it, and the app goes on delivering to an address that no longer answers. Nothing reconciles Slack, so the surface reports **no phase**, and never will: the [tool roll-up](#one-state-per-tool) judges it *Connected* from what the engine can see (whether the route takes deliveries, its secret resolved and its address is the current one), and the first symptom is an agent that stopped replying.
 
+A module's webhook heals where its program registers the company's. One that a person pasted doesn't, and neither does an agent's own, also where it came with the account that the program made: no pass moves it.
+
 So the address is **recorded and compared**. Every pass stamps the base it ran against onto the surface's status row, and a surface no pass converges is stamped when its setup form is saved. A row whose recorded address is not the one in force is an **ingress fault**: the card reads *Action needed*, the surface carries an `address moved` badge, and the note names both addresses, because the fix is to replace one with the other at the app.
 
 It clears itself: a surface with a pass is re-stamped on the next tick. A surface with no recorded address reports `null` rather than `false` ("nothing here can say" is not "the address moved"), so a fresh company does not open with a warning on every card.
@@ -131,7 +133,7 @@ Three separate things stop a node running it; debugging *"why is nothing being r
 
 The status lives on the **coordination store**, not the node's own database, because the reader is usually not the writer: `-roles data,ingress` puts the API and the seats on separate hosts on purpose.
 
-**Reading a vendor's inventory is not this loop's.** A converged pass writes nothing, by contract, and its cadence is tuned to catching revoked access. The `atlas-collect` duty reads what the company runs on at each vendor, hourly, and records on the [atlas](atlas.md#what-integrations-read) only what changed; where the two read one listing (Scaleway's projects), the atlas repeats one cheap call an hour rather than reading inside a pass that may not write.
+**Reading a vendor's inventory is not this loop's.** A converged pass writes nothing, by contract, and its cadence is tuned to catching revoked access. The `atlas-collect` duty reads what the company runs on at each vendor, hourly, and records on the [atlas](atlas.md#what-integrations-read) only what changed; where the two read one listing (Google Cloud's projects), the atlas repeats one cheap call an hour rather than reading inside a pass that may not write.
 
 ```mermaid
 flowchart LR
@@ -161,9 +163,7 @@ Every `crewlet-<handle>` below is one rule, `internal/seatname`: lowercase lette
 | App | The account's name | What follows the document instead |
 |---|---|---|
 | GitLab | `{username_prefix}-{handle}`, token name `crewlet-<handle>` | — |
-| Scaleway | the IAM application's name, `crewlet-<handle>` (its policy shares it), beside the application ID recorded at creation | Nothing |
 | Google Cloud | the service account's ID, `crewlet-<handle, at most 17 characters>-<4 characters>`, display name `Crewlet <company> <handle>`, beside the unique ID recorded at creation | Nothing |
-| DigitalOcean | the personal access token's name, `crewlet-<handle>-<level>`, which a person gives the token in the control panel, beside a keyed fingerprint of the token and its team's ID, recorded from the token pasted for the seat | Nothing |
 | AWS | the IAM role's name, `crewlet-<short name>-<seat>` under the path `/crewlet/<short name>/seat/`, beside the role ID recorded at creation; a role of that name the engine has no record of is refused, never adopted | Nothing |
 | Atlassian | the marker inside the display name, `{role} (crewlet:<handle>)` | the `{role}` label in front of the marker |
 

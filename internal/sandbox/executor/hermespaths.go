@@ -60,6 +60,16 @@ func (p Paths) HermesManagedEnv() string { return p.HermesManaged() + "/.env" }
 // script's last_word): KEPT BETWEEN RUNS, outside that file, which is a person's.
 func (p Paths) HermesLastWord() string { return p.WorkDir() + "/hermes-last-word.json" }
 
+// HermesStated names the settings the run's overlay states and the home's config.yaml
+// held none of at the launch: what the run's end, or the clear after a run that was
+// killed, may take out of that file again ([hermesTidy]).
+func (p Paths) HermesStated() string { return p.WorkDir() + "/hermes-stated.json" }
+
+// HermesProviderSaid holds the provider the run's launch names for its own model
+// (`--provider`), empty where it names none: said by the box, whose settings decide it
+// (the carry script's Calls), as the overlay is written.
+func (p Paths) HermesProviderSaid() string { return p.WorkDir() + "/hermes-provider-said" }
+
 // HermesOverlayStaged is the overlay WriteConfig writes for the session the run
 // was asked to work in, and HermesOverlayFresh the same wired to a session of
 // the run's own ([sandbox.RunRequest.FreshWiring]).
@@ -81,6 +91,13 @@ func (p Paths) HermesPluginConfig() string { return p.WorkDir() + "/hermes-plugi
 // Hermes's model gives ([hermesRequestEvent]): its usage, model, stop and
 // window.
 func (p Paths) HermesRecord() string { return p.WorkDir() + "/hermes-requests.jsonl" }
+
+// HermesWaits is the file the run's plugin writes a line to as Hermes begins to wait for
+// an address on the way to a model, and one as it goes on ([hermesWaits]).
+func (p Paths) HermesWaits() string { return p.WorkDir() + "/hermes-waits.jsonl" }
+
+// HermesWaitsAdded is how many lines of [Paths.HermesWaits] are in the stream.
+func (p Paths) HermesWaitsAdded() string { return p.HermesWaits() + ".added" }
 
 // HermesOpenRequests is the file the run's plugin holds [unansweredMark] in while
 // a model request of the run's has no answer, [noneSentMark] until its first turn or

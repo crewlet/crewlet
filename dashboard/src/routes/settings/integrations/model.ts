@@ -111,22 +111,6 @@ export const STORIES: Record<string, ToolStory> = {
       },
     ],
   },
-  app_store_connect: {
-    does: [
-      "Read your apps, listings, reviews, TestFlight builds and sales",
-      "Edit drafts and internal testing at once, where you allow operate",
-      "Ask you before any reply, submission, price or account change customers or testers see",
-    ],
-    identity:
-      "Each agent's calls are signed with its own team key, which Crewlet keeps sealed. The company holds no key.",
-    byHand: [
-      { text: "In App Store Connect, " },
-      { ui: ["Users and Access", "Integrations"] },
-      {
-        text: ", the Account Holder requests API access once; then make a team key for each agent there. Apple has no API that creates them.",
-      },
-    ],
-  },
   slack: {
     does: [
       "Answer mentions and direct messages",
@@ -160,40 +144,6 @@ export const STORIES: Record<string, ToolStory> = {
       "Hear about changes as they happen",
     ],
     identity: "Crewlet makes an Atlassian account for each agent.",
-  },
-  scaleway: {
-    does: [
-      "Read servers, storage, networks, DNS and databases in the projects you choose",
-      "Restart servers and change firewalls, IPs, load balancers and private networks, where you allow it",
-      "Use the Scaleway CLI or MCP server as themselves, with their own API key",
-    ],
-    identity:
-      "Crewlet makes a Scaleway IAM application for each agent, with its own policy and API key.",
-    byHand: [
-      { text: "Create an IAM application for Crewlet with an API key, and a policy giving it " },
-      { ui: ["IAMApplicationManager"] },
-      { text: ", " },
-      { ui: ["IAMPolicyManager"] },
-      { text: " and " },
-      { ui: ["ProjectReadOnly"] },
-      {
-        text: " on your Organization. That key is equivalent to an Organization administrator for IAM applications and policies, so give it a short expiry and rotate it.",
-      },
-    ],
-  },
-  digitalocean: {
-    does: [
-      "Read Droplets, Kubernetes clusters, databases and DNS",
-      "Create, resize and remove infrastructure, where you allow it",
-      "Use doctl or the DigitalOcean MCP server as themselves",
-    ],
-    identity:
-      "Each agent gets its own DigitalOcean token, so you can cut off one agent without touching the others.",
-    byHand: [
-      {
-        text: "Create a personal access token for each agent in DigitalOcean's control panel, with the scopes Crewlet lists, and paste it here. DigitalOcean has no API to create one.",
-      },
-    ],
   },
   aws: {
     does: [

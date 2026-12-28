@@ -157,12 +157,16 @@ roles:
 }
 
 // seatSignInDoc is a company whose agent SRE runs its executor on chain, over
-// the entries in llm, with its DigitalOcean lane on and box.
+// the entries in llm, with its GitLab lane on and box.
 func seatSignInDoc(llm, chain, box string) string {
 	return `
 name: Acme
 integrations:
-  digitalocean: {enabled: true, provisioning: {team: Example Team}}
+  gitlab:
+    enabled: true
+    url: https://gitlab.acme.example
+    signing_secret: "whsec_Y3Jld2xldC10ZXN0LXNpZ25pbmcta2V5LTMyYnl0ZXM="
+    provisioning: {admin_token: "${GITLAB_ADMIN}", group: acme}
 providers:
   sandbox: {local: {}, default_run_in: direct}
   llm:
@@ -171,56 +175,47 @@ roles:
   - name: SRE
     handle: sre
     llm: ` + chain + `
-    integrations: {digitalocean: {enabled: true, level: operate}}
+    integrations: {gitlab: {enabled: true, access_level: 30}}
     sandbox:
 ` + box
 }
 
-// opencodeOnDigitalOcean is an OpenCode entry on DigitalOcean's own models,
-// which OpenCode signs in to by DIGITALOCEAN_ACCESS_TOKEN.
-const opencodeOnDigitalOcean = `    oc:
+// opencodeOnGitLab is an OpenCode entry on GitLab's own models, which OpenCode
+// signs in to by GITLAB_TOKEN.
+const opencodeOnGitLab = `    oc:
       harness: opencode
-      model: digitalocean/llama3.3-70b-instruct
+      model: gitlab/duo-chat-sonnet-4-5
       auth: {mode: env}
-      env: {DIGITALOCEAN_ACCESS_TOKEN: "${DO_MODEL_ACCESS_KEY}"}
+      env: {GITLAB_TOKEN: "${GITLAB_DUO_TOKEN}"}
 `
 
-// A SEAT'S OWN VENDOR CREDENTIAL NEVER SIGNS ITS EXECUTOR IN: doctl's
-// DIGITALOCEAN_ACCESS_TOKEN set to the seat's sealed token is refused, in its
-// env or a setup step's, where a member of its executor chain is OpenCode on
-// DigitalOcean's models, which reads that name as its model key, and so is
-// GitLab's token under GITLAB_TOKEN. The same line beside an entry signed in
-// by another name, and the seat's own model key under the same name, pass.
+// A SEAT'S OWN VENDOR CREDENTIAL NEVER SIGNS ITS EXECUTOR IN: glab's
+// GITLAB_TOKEN set to the seat's sealed token is refused, in its env or a setup
+// step's, where a member of its executor chain is OpenCode on GitLab's models,
+// which reads that name as its model key. The same line beside an entry signed
+// in by another name, and the seat's own model key under the same name, pass.
 // Mutation: drop validateSeatSignIns from validateSeatAccess, and every
 // refusal here is accepted.
 func TestASeatsToolCredentialNeverSignsItsExecutorIn(t *testing.T) {
 	t.Parallel()
-	const line = `DIGITALOCEAN_ACCESS_TOKEN: "${DIGITALOCEAN_TOKEN_SRE}"`
+	const line = `GITLAB_TOKEN: "${GITLAB_TOKEN_SRE}"`
 	claude := `    cc:
       harness: claude-code
       model: sonnet
       auth: {mode: api-key, api_key: "${ANTHROPIC_KEY}"}
 `
-	const doServer = "Give this agent the digitalocean MCP server instead"
+	const glServer = "Give this agent the gitlab MCP server instead"
 	for _, tc := range []struct {
 		name, llm, chain, box, path, server string
 	}{
-		{name: "in its env", llm: opencodeOnDigitalOcean, chain: "oc", server: doServer,
-			box: "      env: {" + line + "}\n", path: "roles[0].sandbox.env.DIGITALOCEAN_ACCESS_TOKEN"},
-		{name: "in a setup step's env", llm: opencodeOnDigitalOcean, chain: "oc", server: doServer,
-			box:  "      setup: [{name: doctl, env: {" + line + "}}]\n",
-			path: "roles[0].sandbox.setup[0].env.DIGITALOCEAN_ACCESS_TOKEN"},
-		{name: "beside a fallback member", llm: claude + opencodeOnDigitalOcean, chain: "[cc, oc]",
-			server: doServer, box: "      env: {" + line + "}\n",
-			path: "roles[0].sandbox.env.DIGITALOCEAN_ACCESS_TOKEN"},
-		{name: "GitLab's token", path: "roles[0].sandbox.env.GITLAB_TOKEN", chain: "oc",
-			server: "Give this agent the gitlab MCP server instead",
-			llm: `    oc:
-      harness: opencode
-      model: gitlab/duo-chat-sonnet-4-5
-      auth: {mode: env}
-      env: {GITLAB_TOKEN: "${GITLAB_DUO_TOKEN}"}
-`, box: `      env: {GITLAB_TOKEN: "${GITLAB_TOKEN_SRE}"}` + "\n"},
+		{name: "in its env", llm: opencodeOnGitLab, chain: "oc", server: glServer,
+			box: "      env: {" + line + "}\n", path: "roles[0].sandbox.env.GITLAB_TOKEN"},
+		{name: "in a setup step's env", llm: opencodeOnGitLab, chain: "oc", server: glServer,
+			box:  "      setup: [{name: glab, env: {" + line + "}}]\n",
+			path: "roles[0].sandbox.setup[0].env.GITLAB_TOKEN"},
+		{name: "beside a fallback member", llm: claude + opencodeOnGitLab, chain: "[cc, oc]",
+			server: glServer, box: "      env: {" + line + "}\n",
+			path: "roles[0].sandbox.env.GITLAB_TOKEN"},
 	} {
 		err := rejects(t, seatSignInDoc(tc.llm, tc.chain, tc.box), tc.path)
 		if !errors.Is(err, ErrConflict) ||
@@ -237,8 +232,8 @@ func TestASeatsToolCredentialNeverSignsItsExecutorIn(t *testing.T) {
       auth: {mode: env}
       env: {OPENROUTER_API_KEY: "${OPENROUTER_API_KEY}"}
 `, box: "      env: {" + line + "}\n"},
-		{name: "the seat's own model key", llm: opencodeOnDigitalOcean,
-			box: `      env: {DIGITALOCEAN_ACCESS_TOKEN: "${SRE_DO_MODEL_ACCESS_KEY}"}` + "\n"},
+		{name: "the seat's own model key", llm: opencodeOnGitLab,
+			box: `      env: {GITLAB_TOKEN: "${SRE_GITLAB_DUO_TOKEN}"}` + "\n"},
 	} {
 		if _, err := ParseCompany([]byte(seatSignInDoc(tc.llm, "oc", tc.box))); err != nil {
 			t.Errorf("%s was refused: %v", tc.name, err)

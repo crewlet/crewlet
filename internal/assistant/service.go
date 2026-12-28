@@ -163,8 +163,10 @@ type Service struct {
 	// streaming counts each person's open streams ([StreamsPerPerson]).
 	streaming map[uuid.UUID]int
 	closed    bool
-	titlesWG  sync.WaitGroup
-	reaperWG  sync.WaitGroup
+	// boxFiles is what the boxes of the conversations here left (box.go).
+	boxFiles boxFiles
+	titlesWG sync.WaitGroup
+	reaperWG sync.WaitGroup
 	// admissions counts the starts and resumes admitted and not yet either
 	// running or given up: what Close waits for before it gathers the
 	// runners, so a start that passed its admission just before Close is
@@ -276,6 +278,9 @@ func (s *Service) withWeb(tools []catalog.Tool) []catalog.Tool {
 // ReadsImages reports whether a question's images are handed to its model:
 // the assigned model's run takes them ([Models.ReadsImages]).
 func (s *Service) ReadsImages() bool { return s.models.ReadsImages() }
+
+// Expect has the node make ready for a question that is on its way ([Models.Expect]).
+func (s *Service) Expect() { s.models.Expect() }
 
 // instructionsOf is the person's own layer for this turn. An unreadable one is
 // none, logged without its words: a style preference never stops an answer.
@@ -631,7 +636,12 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		purpose = types.AuxAssistantBrief
 	}
 	use := auxspend.Use{Stage: types.AuxStageOperator, Purpose: purpose, TurnID: id.String()}
-	provider, key, err := s.models.Model(ctx, ts.Person, use)
+	// A BRIEF NEEDS NO BOX: a few reads and one card.
+	var box *turnBox
+	if !briefing {
+		box = newTurnBox(&s.boxFiles)
+	}
+	provider, key, err := s.models.Model(ctx, ts.Person, use, box.offered())
 	if err != nil {
 		return wire.TurnAccepted{}, &Unavailable{Cause: err}
 	}
@@ -642,6 +652,7 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		}
 	}
 	t := s.newTurn(ts.Person, ts.Conversation, id, ts.Key, ts.Read, ts.Page, acts)
+	t.in(box)
 	t.decidedBy(provider)
 	t.subjects = subjectsOf(ts.Input, ts.Page)
 	if browser != nil {
@@ -795,7 +806,7 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		t.used(told.apps)
 		var active *wire.PlanCard
 		in.Plan, active = s.planNow(ctx, ts.Read, history, planAsked{desktop: ts.DesktopBrowser,
-			bound: browser != nil, held: ts.HeldFiles, reach: t.reach})
+			bound: browser != nil, held: ts.HeldFiles, boundary: t.boundary, reach: t.reach})
 		if asked != nil {
 			in.Plan += "\n\n" + planAskBlock(asked)
 		}

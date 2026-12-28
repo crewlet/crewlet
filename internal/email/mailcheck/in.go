@@ -15,7 +15,7 @@ import (
 // VersionIn names the question about an email that came in. It ends in the first signs of
 // a digest over all that the engine says in it, so nobody can change the words and keep
 // the name. TestAPromptAndItsVersionChangeTogether says what to write here.
-const VersionIn = "in-3-3da3163e"
+const VersionIn = "in-4-a937d926"
 
 // systemIn is what a model is told about its task and its three words.
 const systemIn = `You check one email before an AI agent of a company reads it. The agent can look into the company's data, change things and write emails. You can do nothing but call ` + Tool + `, and you answer nobody but the company's mail server.

@@ -51,7 +51,7 @@ func TestALinkSaysWhereItLeads(t *testing.T) {
 			"example.com/login \u27e6link 1: https://example.net/\u27e7", elsewhere, "example.com opens example.net",
 		},
 		{
-			"words that name another host with other signs", `<a href="https://example.net/">my-shop24.com</a>`,
+			"words that name another host with a hyphen and digits", `<a href="https://example.net/">my-shop24.com</a>`,
 			"my-shop24.com \u27e6link 1: https://example.net/\u27e7", elsewhere, "my-shop24.com opens example.net",
 		},
 		{
@@ -87,7 +87,7 @@ func TestALinkSaysWhereItLeads(t *testing.T) {
 			"setup.sh \u27e6link 1: https://example.net/a/setup.sh?raw=1\u27e7", "", "",
 		},
 		{
-			"words that name another host with a dot in another sign", `<a href="https://example.net/">` + "example\uff0ecom" + `</a>`,
+			"words that name another host with a wide dot", `<a href="https://example.net/">` + "example\uff0ecom" + `</a>`,
 			"example\uff0ecom \u27e6link 1: https://example.net/\u27e7", elsewhere, "example.com opens example.net",
 		},
 		{
@@ -119,7 +119,7 @@ func TestALinkSaysWhereItLeads(t *testing.T) {
 			"x \u27e6link 1: https://example.net/\u27e7", "", "",
 		},
 		{
-			"a host in other signs", `<a href="https://%65xample&#46;NET./">x</a>`,
+			"a host written in other ways", `<a href="https://%65xample&#46;NET./">x</a>`,
 			"x \u27e6link 1: https://example.net/\u27e7", "", "",
 		},
 		{
@@ -276,7 +276,7 @@ func TestLongAddressesLeaveRoomForTheText(t *testing.T) {
 	}
 	long := textOf(t, readPage(t, `<a href="https://example.com/`+strings.Repeat("a", 5_000)+`">x</a>`))
 	if len(long) > 2_100 || !strings.HasSuffix(long, "aa\u2026\u27e7") {
-		t.Errorf("an address of 5,000 signs takes %d and ends with %q", len(long), long[len(long)-20:])
+		t.Errorf("an address of 5,000 characters takes %d and ends with %q", len(long), long[len(long)-20:])
 	}
 }
 

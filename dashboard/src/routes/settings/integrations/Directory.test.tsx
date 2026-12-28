@@ -83,7 +83,7 @@ const answer: IntegrationsAnswer = {
       label: "Connected",
       reason: "",
     },
-    ...["slack", "github", "digitalocean", "scaleway", "google_cloud", "ssh"].map((key) => ({
+    ...["slack", "github", "google_cloud", "ssh"].map((key) => ({
       key,
       surfaces: [key],
       state: "not_in_use" as const,
@@ -122,16 +122,7 @@ const listing = {
     { ...tool("gitlab", true), can_provision: true },
     tool("aws", true),
     tool("confluence", true),
-    ...[
-      "slack",
-      "atlassian",
-      "jira",
-      "github",
-      "digitalocean",
-      "scaleway",
-      "google_cloud",
-      "ssh",
-    ].map((k) => tool(k)),
+    ...["slack", "atlassian", "jira", "github", "google_cloud", "ssh"].map((k) => tool(k)),
   ],
   external_url: { value: "https://engine.example.com", config_path: "api.external_url" },
 } as unknown as SetupListing;
@@ -310,11 +301,8 @@ test("the directory groups by need, with Crewlet's own service first in each", a
     ["Work tracking", ["Worklet (Crewlet)", "Jira (Atlassian)"]],
     ["Docs and knowledge", ["Doclet (Crewlet)", "Confluence (Atlassian)"]],
     ["Code", ["Gitlet (Crewlet)", "GitHub", "GitLab"]],
-    [
-      "Cloud and Infrastructure",
-      ["AWS", "DigitalOcean", "Google", "Google Cloud", "Scaleway", "SSH"],
-    ],
-    ["Mobile apps", ["App Store Connect", "Google Play"]],
+    ["Cloud and Infrastructure", ["AWS", "Google", "Google Cloud", "SSH"]],
+    ["Mobile apps", ["Google Play"]],
     ["Advertising", ["Google Ads", "Meta Ads Manager", "Apple Ads"]],
     ["Analytics", ["Google Analytics", "Search Console"]],
     ["Ad revenue", ["AdSense", "AdMob"]],
@@ -1154,70 +1142,6 @@ test("Doclet's settings are the engine's rows, each beside its default, and chan
   for (const label of ["Company pages", "Tool skills", "Search reaches"]) {
     expect(screen.getByRole("button", { name: `Change ${label}` })).toBeTruthy();
   }
-});
-
-/** App Store Connect connected as the setup listing sends it: the hidden toggle and the team's Issuer ID. */
-function appStoreConnected(): SetupToolState {
-  const requirements = [
-    {
-      field: "enabled",
-      label: "Connect App Store Connect",
-      kind: "toggle",
-      hidden: true,
-      present: true,
-      default: "true",
-      config_path: "integrations.app_store_connect.enabled",
-    },
-    {
-      field: "main_issuer_id",
-      label: "Issuer ID",
-      kind: "id",
-      connect: true,
-      present: true,
-      value: "57246542-96fe-1a63-e053-0824d011072a",
-      config_path: "integrations.app_store_connect.connections.main.issuer_id",
-    },
-  ].map((r) => ({ required: true, ...r }));
-  return {
-    key: "app_store_connect",
-    configured: true,
-    enabled: true,
-    satisfied: true,
-    form_complete: true,
-    agents_waiting: [],
-    requirements,
-  } as unknown as SetupToolState;
-}
-
-// APP STORE CONNECT KEEPS NO COMPANY KEY: every call is signed by the agent's
-// own, so its Settings tab is the team's Issuer ID and Edit settings under it,
-// with no key row and no card asking for a key. Mutation: draw a key list or an
-// Admin key card back on the tab, and a case fails.
-test("App Store Connect's Settings tab holds the Issuer ID and asks for no key", async () => {
-  mount(
-    ADMIN,
-    "app_store_connect",
-    BUILT_IN,
-    { status: 200, body: { ...listing, tools: [...listing.tools, appStoreConnected()] } },
-    undefined,
-    {
-      integrations: {
-        ...answer,
-        integrations: [
-          ...answer.integrations,
-          { key: "app_store_connect", configured: true, inbound: 0, reconcile: { phase: "ready" } },
-        ],
-      },
-    },
-  );
-  fireEvent.click(await screen.findByRole("tab", { name: "Settings" }));
-  const term = await screen.findByText("Issuer ID", { selector: "dt" });
-  const summary = term.closest("dl") as HTMLElement;
-  expect([...summary.querySelectorAll("dt")].map((dt) => dt.textContent)).toEqual(["Issuer ID"]);
-  const edit = screen.getByRole("button", { name: "Edit settings" });
-  expect(term.compareDocumentPosition(edit) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(screen.queryByText(/API keys|Admin key|App Store analytics/)).toBeNull();
-  expect(screen.queryByRole("button", { name: /Remove|Turn on App Store analytics/ })).toBeNull();
 });
 
 test("a reader without Admin is told Doclet's settings are an admin's, and asked nothing of them", async () => {

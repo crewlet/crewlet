@@ -68,13 +68,13 @@ const (
 	copyStopped fullness = "stopped"
 )
 
-// fullness is how full c is, held against the fullest copy there is, was being what the last
-// look said.
-func (c streamCopy) fullness(against streamCopy, was fullness) fullness {
+// fullness is how full c is by v, which held it against the fullest copy there is, was being what
+// the last look said.
+func (c streamCopy) fullness(v verdict, was fullness) fullness {
 	if c.writes == writingStopped {
 		return copyStopped
 	}
-	return fullnessOf(judge(c, against), was)
+	return fullnessOf(v, was)
 }
 
 // fullnessOf reads the verdict on a copy that is written, held against the fullest one, was being
@@ -82,7 +82,7 @@ func (c streamCopy) fullness(against streamCopy, was fullness) fullness {
 // TOLD WHETHER BOTH ARE WRITTEN, NEITHER IS SHOWN TO BE WHOLE.
 func fullnessOf(v verdict, was fullness) fullness {
 	switch {
-	case !v.compared || v.open || v.unsure && v.missing == 0:
+	case v.missing == 0 && !v.whole():
 		if was == copyStopped {
 			return copyUnseen // Its server started again since.
 		}

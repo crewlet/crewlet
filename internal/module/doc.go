@@ -22,6 +22,14 @@
 // or a template whose places are paths ([Value]); a sentence of the module's
 // own ([Event.Did], [Event.Do]) takes no place at all.
 //
+// # How a request is signed
+//
+// An [Auth] says what a request is sent with, and the engine makes it. A key or a
+// [JWT] is good for any request while it lasts. Two are good for one alone, made
+// anew for each try: a token that says which request it is for ([RequestClaim]),
+// and a signature over all that is sent ([SigV4]). An [HMAC] beside a credential
+// shows that its sender has a second secret, which never goes out itself.
+//
 // # What a definition cannot do
 //
 // [Parse] refuses a definition that does any of these, so whoever installs a
@@ -31,19 +39,23 @@
 //     webhook's [Proof] or a [Box]. In a request's own parts, a form's words or
 //     an event it is refused.
 //   - HAND AN AGENT THE COMPANY'S. A box holds only that agent's own secrets
-//     (ADR-0102).
+//     (ADR-0102), and its git signs in with one of them, to one host ([Git]).
 //   - SEND ANYTHING ELSEWHERE. Every request names a host that [Definition.Hosts]
 //     lists, compared as the file wrote it. A setting may be part of a host as
 //     a closed choice, as one label of a name the definition finishes itself,
 //     or as a whole address a person gave ([reader.settleHost]), and what fills
-//     a place in an address never adds to it ([Template.Address]). A [Page] is
-//     sent nothing, so its host need not be listed, and is held to the same.
+//     a place in an address never adds to it ([Template.Address]). The engine sends
+//     a [Page] nothing, so its host need not be listed, and is held to the same. A
+//     person on a [Trip] is led to a host of either.
 //   - ASK FOR WHAT IT DOES NOT USE. A setting, a host, an auth or a person's
 //     account that nothing uses is refused, because the page that asks a person
 //     to agree lists them.
 //   - LEAN ON A VALUE THAT MAY BE ABSENT. An optional setting or argument
 //     stands alone, and what it stands in is left out where it is empty, so a
 //     definition does not work for one company and fail for the next.
+//   - LEAVE WHAT AN AGENT MAY DO TO THE VENDOR. Its permissions stand alone in a
+//     body, never among other words or in an address, and a request that would
+//     name none of them is not sent: many vendors read that as all there are.
 //   - LOOK AT SOMEBODY ELSE'S. A check asks about at least one thing the company
 //     named in a setting, and its request uses it. It only reads.
 //   - TURN A VENDOR'S WORDS INTO AN INSTRUCTION. What an agent is told to do is
@@ -58,9 +70,10 @@
 // No rule here can know what a vendor does with a request: whether it only looks
 // ([Request.Writes], for a program's tool), and whether it spends money, is read by
 // customers or manages the account, so that an administrator has to allow it
-// ([Tool.Asks]). A program says that of each call, up to what its tool's asks names.
-// Whoever installs a module is told both of every tool
-// (internal/module/asks), and again where an update changes either.
+// ([Tool.Asks]). A program says that of each call, up to what its tool's asks names, and
+// what one that spends adds to a day: the engine holds that figure to the company's limits
+// ([Spend]) and has no other. Whoever installs a module is told what every tool may do
+// (internal/module/asks), and again where an update changes it.
 //
 // # Who is who is the company's to say
 //

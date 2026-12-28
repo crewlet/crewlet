@@ -29,7 +29,7 @@ type sheet struct {
 	now    []byte    // the line that is being written
 	blank  bool      // whether a blank is due before what comes next on it
 	gap    bool      // whether an empty line is due before the next line
-	item   string    // the sign of a list, due at the beginning of the next line
+	item   string    // the bullet or the number of an item, due at the beginning of the next line
 	quote  int       // how deep the lines are quoted that come next
 	old    bool      // whether they are of an earlier message
 	hidden []passage // what nobody sees of it, due behind the line

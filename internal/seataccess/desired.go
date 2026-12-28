@@ -98,18 +98,6 @@ func DesiredOf(c *config.Company, role *config.Role, lane Lane) (Desired, bool) 
 			return Desired{}, false
 		}
 		d = Desired{Enabled: config.SeatAccessOn(b.Enabled)}
-	case LaneDigitalOcean:
-		b := in.DigitalOcean
-		if b == nil {
-			return Desired{}, false
-		}
-		d = Desired{Enabled: config.SeatAccessOn(b.Enabled), Level: b.LevelOrDefault()}
-	case LaneScaleway:
-		b := in.Scaleway
-		if b == nil {
-			return Desired{}, false
-		}
-		d = Desired{Enabled: config.SeatAccessOn(b.Enabled), Level: b.LevelOrDefault(), Grants: b.Grants}
 	case LaneAWS:
 		b := in.AWS
 		if b == nil {
@@ -140,6 +128,9 @@ func DesiredOf(c *config.Company, role *config.Role, lane Lane) (Desired, bool) 
 	default:
 		if part, ok := in.Connections[string(lane)]; ok {
 			d = Desired{Enabled: config.SeatAccessOn(part.Enabled), Level: strings.TrimSpace(part.Level), Scope: part.Scope, Grants: part.Grants}
+			if len(part.Permissions) > 0 {
+				d.Permissions = Permissions(part.Permissions)
+			}
 			if of, read := c.Connected(string(lane)); read && d.Level == "" && len(of.Levels()) > 0 {
 				d.Level = of.Levels()[0].Value
 			}
@@ -199,17 +190,6 @@ func SetDesired(role *config.Role, lane Lane, d Desired) error {
 			in.Slack = &config.RoleSlack{}
 		}
 		in.Slack.Enabled = &on
-	case LaneDigitalOcean:
-		if in.DigitalOcean == nil {
-			in.DigitalOcean = &config.RoleDigitalOcean{}
-		}
-		in.DigitalOcean.Enabled, in.DigitalOcean.Level = &on, d.Level
-	case LaneScaleway:
-		if in.Scaleway == nil {
-			in.Scaleway = &config.RoleScaleway{}
-		}
-		in.Scaleway.Enabled, in.Scaleway.Level, in.Scaleway.Projects = &on, d.Level, d.Scope
-		in.Scaleway.Grants = d.Grants
 	case LaneAWS:
 		if in.AWS == nil {
 			in.AWS = &config.RoleAWS{}
@@ -233,7 +213,7 @@ func SetDesired(role *config.Role, lane Lane, d Desired) error {
 		in.GitHub.Enabled, in.GitHub.Repos = &on, d.Scope
 		in.GitHub.Permissions = nil
 		if len(d.Permissions) > 0 {
-			in.GitHub.Permissions = map[string]config.GitHubAccess(d.Permissions)
+			in.GitHub.Permissions = map[string]config.PermissionLevel(d.Permissions)
 		}
 	default:
 		if !lane.Valid() {
@@ -244,6 +224,10 @@ func SetDesired(role *config.Role, lane Lane, d Desired) error {
 			}
 			part := parts[string(lane)]
 			part.Enabled, part.Level, part.Scope, part.Grants = &on, d.Level, d.Scope, d.Grants
+			part.Permissions = nil
+			if len(d.Permissions) > 0 {
+				part.Permissions = map[string]config.PermissionLevel(d.Permissions)
+			}
 			parts[string(lane)], in.Connections = part, parts
 			return nil
 		}

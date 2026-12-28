@@ -389,7 +389,7 @@ func TestTheFloorOfALogAPeerReanchoredIsLogStoppedsToJudge(t *testing.T) {
 		t.Fatalf("read the floor back: %v", err)
 	}
 	if err := r.publish(ctx, running.domain, at.Generation, statelog.TrimDecision{}, statelog.LogEnds{},
-		running.runner.StreamCreatedAt(), time.Time{},
+		running.runner.StreamCreatedAt(), trimEdge{},
 		fleetInputs{at: now, previous: map[string]coord.TrimFloor{name: ahead}}); err == nil {
 		t.Error("the trim published over the floor of a generation this node has not reached")
 	}

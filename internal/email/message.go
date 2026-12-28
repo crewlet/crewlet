@@ -230,7 +230,8 @@ type Arrival struct {
 	// With names the prompt and the models that are asked. A word given under another
 	// name is no word about this email.
 	With string
-	// SPF is whether the sending domain lists the client's address.
+	// SPF is whether the writer's own domain lists the client's address. Where it doesn't, a
+	// signature alone proves the writer, and that holds on every copy that anybody sends on.
 	SPF bool
 	// To is whom it was written to. The first of them answers.
 	To   []Target
@@ -239,6 +240,9 @@ type Arrival struct {
 	Subject, MessageID string   `untrusted:"name"`
 	Refers             []string `untrusted:"name"`
 	Date               time.Time
+	// Digest is the SHA-256 of the whole email where nobody can read what it says, and so
+	// all that tells it from the next such one.
+	Digest [32]byte
 	// Original is the email as it came, Size bytes of it.
 	Original io.Reader
 	Size     int64
@@ -333,7 +337,7 @@ type Message struct {
 	Return             mailtext.Address
 	Subject, MessageID string   `untrusted:"name"`
 	Refers             []string `untrusted:"name"`
-	// SPF is whether the domain it came from lists the address that brought it. Whoever
+	// SPF is whether the writer's own domain lists the address that brought it. Whoever
 	// brought it then reached the company from outside, at the address the world is given.
 	SPF bool
 	// Tries is how often it was tried to deliver it, and Rewrites how often its agent

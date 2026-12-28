@@ -1171,10 +1171,10 @@ func followUpCarrier(w *types.WorkingFor) *types.WorkingFor {
 // writtenForIn is whom the agent's write a notification announces was made
 // for ([types.NotificationWriter.WorkingFor]): its FIRST constituent's, since
 // the partition splits on it (notify.KeyOf), or the notification's own where
-// nothing was coalesced. The engine's writer counts too, carrying an agent's
-// earlier act's carrier (ADR-0109's amendment, notify.FirstPartyWriter). Nil
-// for a vendor's notification and for a person's or credential's writer, who
-// write for nobody but themselves.
+// nothing was coalesced. The engine's writer counts too, carrying whom what it
+// tells of is for (ADR-0109's amendments, notify.FirstPartyWriter). Nil for a
+// vendor's notification and for a person's or credential's writer, who write
+// for nobody but themselves.
 //
 // THE ONE READING for the turn it wakes, a parked run's reply
 // ([replyWorkingFor]) and a chat edit's worked-through key, so none drifts

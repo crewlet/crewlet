@@ -99,8 +99,6 @@ func (c *Company) validateSeatBlocks() error {
 		c.checkJira(&p, at(base, "jira"), in.Jira, projects)
 		c.checkConfluence(&p, at(base, "confluence"), in.Confluence, spaces)
 		c.checkGitHubAccess(&p, at(base, "github"), in.GitHub)
-		c.checkScaleway(&p, at(base, "scaleway"), in.Scaleway)
-		c.checkDigitalOcean(&p, at(base, "digitalocean"), in.DigitalOcean)
 		c.checkAWS(&p, at(base, "aws"), in.AWS)
 		c.checkGoogleCloud(&p, at(base, "google_cloud"), in.GoogleCloud)
 		c.checkSSH(&p, at(base, "ssh"), in.SSH)
@@ -284,7 +282,7 @@ func (c *Company) checkGitHubAccess(p *problems, path Path, b *RoleGitHub) {
 			p.add(here, ErrUnknownValue,
 				"%q is not a GitHub grant; give read or write, or leave the "+
 					"permission out for No access", access)
-		case key == GitHubPermWorkflows && access != GitHubWrite:
+		case key == GitHubPermWorkflows && access != PermissionWrite:
 			p.add(here, ErrUnknownValue,
 				"GitHub grants Workflows as write or not at all; give write, or "+
 					"leave it out")

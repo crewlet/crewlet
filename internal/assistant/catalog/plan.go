@@ -249,7 +249,7 @@ func AgentLink(kind, name, handle, agent string) wire.Link {
 // AgentFormLink is the form of what kind, a connection to a module, asks of an
 // agent, or its page likewise.
 func AgentFormLink(kind, name, handle, agent string) wire.Link {
-	return agentLink("integration-agent-form", kind, name, handle, agent)
+	return agentLink(cards.ScreenAgentForm, kind, name, handle, agent)
 }
 
 func agentLink(screen, kind, name, handle, agent string) wire.Link {

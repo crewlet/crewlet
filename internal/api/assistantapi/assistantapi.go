@@ -100,6 +100,7 @@ type Service interface {
 	ModelNotice(ctx context.Context, p iam.Principal) *wire.ModelNotice
 	ReadsImages() bool
 	AssignedModel() *wire.ViewerModel
+	Expect()
 	Conversations(ctx context.Context, p iam.Principal, cursor string, limit int, q string) (wire.ConversationList, error)
 	Rename(ctx context.Context, p iam.Principal, id uuid.UUID, title, key string) (wire.ConversationSummary, error)
 	Create(ctx context.Context, p iam.Principal, key string) (wire.ConversationSummary, error)
@@ -204,6 +205,7 @@ func (s *Surface) Routes(mux authz.Mux) error {
 		}
 	}
 	read, converse := authz.ActionAssistantConversationRead, authz.ActionAssistantConverse
+	mount("POST /assistant/opened", converse, s.opened)
 	mount("GET /assistant/conversations", read, s.list)
 	mount("POST /assistant/conversations", converse, s.create)
 	mount("GET /assistant/conversations/{id}", read, s.transcript)

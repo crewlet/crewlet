@@ -8,7 +8,7 @@ person:
 desktop_browser: true
 question: >-
   Grant my Site Reliability Engineer access in Google Play Console, like its
-  App Store Connect access. Please do it for me.
+  Meta Ads Manager access. Please do it for me.
 answers:
   - route: GET /org
     body:

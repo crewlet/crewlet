@@ -39,8 +39,7 @@ import (
 // ([gitlab.AdminCredential]) and the pass never deletes: decommissioning is
 // the command line's, since a company mid-edit looks exactly like one that
 // removed a seat. The per-agent identities of Slack (app
-// manifest, D11; the install stays a person's click), Scaleway,
-// Google Cloud and SSH are the access sync's alone.
+// manifest, D11; the install stays a person's click), Google Cloud and SSH are the access sync's alone.
 func (e *Engine) setupPasses() []setup.Pass {
 	return []setup.Pass{
 		&slackPass{engine: e},
@@ -48,13 +47,10 @@ func (e *Engine) setupPasses() []setup.Pass {
 		&jiraPass{engine: e},
 		&confluencePass{engine: e},
 		&gitlabPass{engine: e},
-		&scalewayPass{engine: e},
-		&digitaloceanPass{engine: e},
 		&awsPass{engine: e},
 		&googleCloudPass{engine: e},
 		&sshPass{engine: e},
 		&metaAdsPass{engine: e},
-		&appStoreConnectPass{engine: e},
 		&appleAdsPass{engine: e},
 		&googleGrowthPass{engine: e, kind: integration.KindGoogleAnalytics, name: "Google Analytics"},
 		&googleGrowthPass{engine: e, kind: integration.KindGoogleAds, name: "Google Ads"},
@@ -881,7 +877,6 @@ var (
 	_ setup.Teardowner = (*confluencePass)(nil)
 	_ setup.Teardowner = (*githubPass)(nil)
 	_ setup.Teardowner = (*gitlabPass)(nil)
-	_ setup.Teardowner = (*scalewayPass)(nil)
 )
 
 // gitlabAdminToken resolves the group Owner credential: the per-run override

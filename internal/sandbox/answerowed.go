@@ -184,10 +184,10 @@ type Reply struct {
 	Says bool
 
 	// WorkingFor is whom the delivery's writer wrote it for: the carrier an
-	// agent's write states (ADR-0109), and the one the engine's record about
-	// an agent's earlier act carries, read off the newest event by the rule a
-	// wake is read by; nil for a person's or a credential's writer, for a
-	// vendor's delivery and for an agent's write made for nobody else. A reply
+	// agent's write states (ADR-0109), and the one the engine's record on what
+	// is somebody's carries, read off the newest event by the rule a wake is
+	// read by; nil for a person's or a credential's writer, for a vendor's
+	// delivery and for an agent's write made for nobody else. A reply
 	// answers a run only when it was written for whom the run works for
 	// ([Reply.putTo]), and the engine's answers none, its writer holding no
 	// seat (Writer).
@@ -328,8 +328,9 @@ func (r Reply) writtenForTheRun(run PendingRun) bool {
 }
 
 // principal is whom a run works for, or whom a reply was written for, as the
-// answer rule compares them: a kind, and the seat's handle or the credential's
-// login. The run's own work and a stranger are kinds of their own.
+// answer rule compares them: a kind, and the seat's handle, the credential's
+// login or the email thread an outsider wrote in. The run's own work and a
+// stranger are kinds of their own.
 type principal struct {
 	kind string
 	id   string
@@ -340,7 +341,17 @@ const (
 	principalStranger   = "stranger"
 	principalSeat       = "seat"
 	principalCredential = "credential"
+	principalOutsider   = "outsider"
 )
+
+// name is p as a line names them, "" for one a name says nothing of: a run's own
+// work, a stranger, and an outsider, whose thread's id is nobody's name.
+func (p principal) name() string {
+	if p.kind == principalOutsider {
+		return ""
+	}
+	return p.id
+}
 
 // runPrincipal is whom run works for, read in the order the ceiling composes
 // it: its WorkingFor where set, else its Requester where set and not its own
@@ -359,8 +370,8 @@ func runPrincipal(run PendingRun) principal {
 
 // carriedPrincipal is a carrier as the ceiling reads it before it asks the
 // directory: a seat naming the run's own seat is its own work, a seat with an
-// empty handle and a kind this build does not know are a stranger, and a
-// credential is read by [credentialPrincipal].
+// empty handle, an outsider of no email thread and a kind this build does not know
+// are a stranger, and a credential is read by [credentialPrincipal].
 func carriedPrincipal(w *types.WorkingFor, own string) principal {
 	switch w.Kind {
 	case types.WorkingForSeat:
@@ -374,6 +385,10 @@ func carriedPrincipal(w *types.WorkingFor, own string) principal {
 		}
 	case types.WorkingForCredential:
 		return credentialPrincipal(w.Login, len(w.Apps))
+	case types.WorkingForOutsider:
+		if w.IsOutsiders() {
+			return principal{kind: principalOutsider, id: w.Login}
+		}
 	}
 	return principal{kind: principalStranger}
 }
@@ -942,6 +957,7 @@ func (c *Coordinator) record(ctx context.Context, run PendingRun, words AnswerWo
 	if err != nil {
 		return PendingRun{}, false, err
 	}
+	answer.Leave = leaveOf(run, words)
 	// OUT OF THE QUESTION SET, once, as the record's answer is taken: nobody is
 	// waited on, and the screening offers this seat's mail to no question that
 	// already has its answer. Recorded before the write, so a recount meanwhile

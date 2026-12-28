@@ -45,10 +45,6 @@ type addressPlace struct {
 	// more is each setting that names one more key of its provider's ([AddressPart.ProviderKey]).
 	more []moreKey
 
-	// needs is each provider p's own key is used for beside an address alone
-	// ([AddressPart.KeyNeedsAddress]).
-	needs []string
-
 	// keySigns is [AddressPart.KeySigns], and since [AddressPart.KeySignsSince].
 	keySigns bool
 	since    map[string]string
@@ -77,14 +73,7 @@ func (p *addressPlace) usesOwnKey(by Launched, between *AddressNames) bool {
 	if p.entries == EntriesVendor { // Which is sent it as it is, a short one too.
 		return p.keySigns && p.signsItself(HoldsText, by, between)
 	}
-	needs := func(name string) bool {
-		if id, known := between.id(name); known {
-			name = id
-		}
-		return slices.Contains(p.needs, name)
-	}
-	return p.signsItself(HoldsKey, by, between) && (p.keySigns && p.signsHere(between) ||
-		len(p.providers) > 0 && every(p.providers, needs))
+	return p.keySigns && p.signsItself(HoldsKey, by, between) && p.signsHere(between)
 }
 
 // signsHere reports whether [AddressPart.KeySigns] holds for each provider p names on the
@@ -111,12 +100,19 @@ func (p *addressPlace) sinceOf(between *AddressNames) []string {
 	return since
 }
 
-// AsksRelease reports whether a file names an address beside a key of a person's own whose
-// calls that key signs from a release on ([AddressPart.KeySignsSince]).
-func (n *AddressNames) AsksRelease() bool {
-	return slices.ContainsFunc(n.files, func(file addressDoc) bool {
+// AsksRelease reports whether a file has a key of a person's own whose calls that key signs
+// from a release on ([AddressPart.KeySignsSince]), beside an address, or beside none where by
+// brings another key of such a provider's with one ([AddressPart.KeyNeedsAddress]).
+func (r AddressRule) AsksRelease(by Launched, between *AddressNames) bool {
+	needs := func(p *addressPlace) bool {
+		return slices.ContainsFunc(slices.Collect(maps.Keys(p.since)), func(id string) bool {
+			return r.Routes[id].takes(by.Keys) && by.places(r.Routes[id])
+		})
+	}
+	return slices.ContainsFunc(between.files, func(file addressDoc) bool {
 		return slices.ContainsFunc(file.places, func(p *addressPlace) bool {
-			return len(p.own) > 0 && len(p.at()) > 0 && slices.ContainsFunc(p.sinceOf(n), func(since string) bool { return since != "" && since != SignsNever })
+			return len(p.own) > 0 && (len(p.at()) > 0 || needs(p)) &&
+				slices.ContainsFunc(p.sinceOf(between), func(since string) bool { return since != "" && since != SignsNever })
 		})
 	})
 }
@@ -168,10 +164,11 @@ type AddressNames struct {
 	IDs map[string]string
 
 	// Homes is where the installed harness calls each provider of [AddressRule.AsksHomes]
-	// and [AddressRule.AsksUsual] that nothing gives an address, by the route's id.
+	// and [AddressRule.AsksUsual] that nothing gives an address, by the route's id: "" for one
+	// it answers it has none for, and none for a question that wasn't answered.
 	Homes map[string]string
 
-	// Release is the installed harness's, where [AddressNames.AsksRelease], "" for one not known.
+	// Release is the installed harness's, where [AddressRule.AsksRelease], "" for one not known.
 	Release string
 
 	// Own is each variable the box's login shell was asked for ([AddressRule.AsksOwn],
@@ -864,9 +861,6 @@ func (w *addressWalk) value(value any, path []any, in *addressPlace) {
 			in.keySigns, in.since = w.part.KeySigns, w.part.KeySignsSince
 			w.places = append(w.places, in)
 			w.named(in, value, entry)
-			if len(path) == w.depth {
-				in.needs = w.part.KeyNeedsAddress
-			}
 		}
 		for _, name := range slices.Sorted(maps.Keys(value)) {
 			at := below(path, name)
@@ -1044,6 +1038,11 @@ func (r AddressRule) placing(content []byte) func(path []any) string {
 	known, nodes := map[string]bool{r.Provider: true}, nodesOf{}
 	for _, name := range slices.Concat(r.addressNames(), r.keyNames(), r.KeyVariable, slices.Concat(r.partSteps()...), slices.Collect(maps.Keys(r.Routes))) {
 		known[name] = true
+	}
+	for _, part := range r.Parts {
+		for _, name := range part.WithAddress {
+			known[name] = true
+		}
 	}
 	for _, route := range r.Routes {
 		for _, key := range route.Signs { // A vendor's entry is called by its name.

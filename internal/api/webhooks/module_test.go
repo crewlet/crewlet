@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 )
 
 const trackerSecret = "the-trackers-own-signing-secret"
@@ -269,6 +270,50 @@ func TestAnAgentsAddressTellsNobodyWhoIsConnected(t *testing.T) {
 		if w, ok := events.DataAs[*types.RawWebhook](ev); ok && w.Handle != "ana" {
 			t.Errorf("the queue says the delivery came to %q", w.Handle)
 		}
+	}
+}
+
+// EACH APP IS SENT A COPY OF AN EVENT, and the company's webhook one more, all under one id:
+// each is proven with its own address's secret, and taken once.
+func TestEveryAddressTakesItsOwnCopy(t *testing.T) {
+	t.Parallel()
+	d, err := module.Parse([]byte(moduletest.Apps()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	secrets := map[string]string{"": "the-companys-own-secret", "ana": "the-secret-of-anas-app", "ben": "the-secret-of-bens-app"}
+	company := &connections{made: map[string]*module.Definition{"robots": d}, places: map[string]string{"/company.hook": secrets[""],
+		"ana/agent.hook": secrets["ana"], "ben/agent.hook": secrets["ben"]}}
+	e := newEdge(t, company.option)
+	body := []byte(`{"type": "comment", "text": "@ana look", "by": "u-x", "on": "7"}`)
+	send := func(agent, signer string) int {
+		path := "/webhooks/robots"
+		if agent != "" {
+			path += "/" + agent
+		}
+		return e.post(t, path, body, map[string]string{"X-Robots-Delivery": "d-1",
+			"X-Robots-Signature": "sha256=" + hexMAC(secrets[signer], body)}).Code
+	}
+	for _, c := range [][2]string{{"ana", ""}, {"ana", "ben"}, {"", "ana"}} {
+		if code := send(c[0], c[1]); code != http.StatusUnauthorized {
+			t.Errorf("the address of %q takes what is signed with the secret of %q: %d", c[0], c[1], code)
+		}
+	}
+	for range 2 { // the second time each is a repeat
+		for _, agent := range []string{"ana", "ben", ""} {
+			if code := send(agent, agent); code != http.StatusOK {
+				t.Errorf("the copy to %q is answered %d", agent, code)
+			}
+		}
+	}
+	var came []string
+	for _, ev := range e.published.wakes() {
+		if w, ok := events.DataAs[*types.RawWebhook](ev); ok {
+			came = append(came, w.Handle)
+		}
+	}
+	if !slices.Equal(came, []string{"ana", "ben", ""}) {
+		t.Errorf("the queue has a copy for each of %q", came)
 	}
 }
 

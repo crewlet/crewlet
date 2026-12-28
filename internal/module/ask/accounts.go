@@ -40,7 +40,14 @@ type Seen struct {
 	Name string   `json:"name,omitempty"`
 	Also []string `json:"also,omitempty"`
 
+	// What its credential does carry. Of each permission that is the lower of what is
+	// wanted and what the vendor gave.
 	Access
+
+	// Ceiling is what the vendor has its app registered with, past which only a person
+	// there raises it, and nil where there is no such thing. A permission the definition
+	// has not is passed over: somebody may have given it one there.
+	Ceiling map[string]module.PermissionLevel `json:"ceiling,omitempty"`
 
 	// Credential is one of [Good] and [Gone], and empty where the vendor can't tell.
 	Credential string `json:"credential,omitempty"`
@@ -75,7 +82,7 @@ const (
 // Accounts has the program read what each member has at the vendor. Each of them is
 // in the answer. A vendor that refuses all of it is a [*Refused].
 func (a *Asker) Accounts(ctx context.Context, members []Member) (map[string]*Seen, error) {
-	may := allowed{within: shareOf(ctx, accountsWithin)}
+	may := allowed{records: true, within: shareOf(ctx, accountsWithin)}
 	asked, err := a.question(ctx, DoAccounts, may.within)
 	if err != nil {
 		return nil, err
@@ -144,6 +151,13 @@ func (s *Seen) judge(d *module.Definition) error {
 		return fmt.Errorf("has more than %d credentials it no longer uses", maxFound)
 	}
 	s.Name = said(s.Name, maxFact)
+	for key, level := range s.Ceiling {
+		if _, there := d.Permission(key); !there {
+			delete(s.Ceiling, key)
+		} else if !level.Valid() {
+			return fmt.Errorf("is registered with %q at %q, which is no level", key, said(string(level), maxTitle))
+		}
+	}
 	for i := range s.Retired {
 		if s.Retired[i].Label = said(s.Retired[i].Label, maxFact); s.Retired[i].Label == "" {
 			return errors.New("has a credential it no longer uses without a label")

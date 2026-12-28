@@ -3,6 +3,8 @@ package config
 import (
 	"maps"
 	"slices"
+
+	"github.com/crewlet/crewlet/internal/module"
 )
 
 // PER-SEAT ACCESS, IN THE VENDOR'S OWN TERMS.
@@ -29,7 +31,7 @@ func SeatAccessOn(enabled *bool) bool { return enabled != nil && *enabled }
 // SeatAccessLanes is every per-seat block, by its key under
 // `roles[].integrations`.
 func SeatAccessLanes() []string {
-	return append([]string{"slack", "jira", "confluence", "github", "gitlab", "digitalocean", "scaleway", "aws", "google_cloud", "ssh"}, growthSeatKeys()...)
+	return append([]string{"slack", "jira", "confluence", "github", "gitlab", "aws", "google_cloud", "ssh"}, growthSeatKeys()...)
 }
 
 // SeatScope is the key and the entries of r's scope at lane: the containers
@@ -53,10 +55,6 @@ func (r *Role) SeatScope(lane string) (string, []string) {
 	case "github":
 		if in.GitHub != nil {
 			return "repos", in.GitHub.Repos
-		}
-	case "scaleway":
-		if in.Scaleway != nil {
-			return "projects", in.Scaleway.Projects
 		}
 	case "google_cloud":
 		if in.GoogleCloud != nil {
@@ -85,11 +83,10 @@ func SeatScopeRequired(lane string) bool {
 }
 
 // scopeRequiredLanes is every lane whose agents must name a scope entry:
-// Scaleway's, whose policy names its projects and grants nothing without one,
 // Google Cloud's, whose roles are granted per project and so on none without
 // one, and SSH's, whose certificates name one principal per host. Every growth
 // product's is required too: its engine refuses a call outside the seat's scope.
-var scopeRequiredLanes = []string{"scaleway", "google_cloud", "ssh"}
+var scopeRequiredLanes = []string{"google_cloud", "ssh"}
 
 // checkScopeChosen refuses an agent turned on at lane with no scope entry
 // where required says the lane needs one.
@@ -164,14 +161,6 @@ func (r *Role) seatEnabledField(lane string) **bool {
 		if in.Slack != nil {
 			return &in.Slack.Enabled
 		}
-	case "digitalocean":
-		if in.DigitalOcean != nil {
-			return &in.DigitalOcean.Enabled
-		}
-	case "scaleway":
-		if in.Scaleway != nil {
-			return &in.Scaleway.Enabled
-		}
 	case "aws":
 		if in.AWS != nil {
 			return &in.AWS.Enabled
@@ -216,43 +205,15 @@ func (c *Company) TurnOffDisconnected(prior *Company) []string {
 	return off
 }
 
-// GitHubAccess is GitHub's grant on one App permission: read or write. Absent
-// is GitHub's "No access".
-type GitHubAccess string
+// PermissionLevel is how much of one of an app's permissions an agent holds. Absent
+// is no access.
+type PermissionLevel = module.PermissionLevel
 
-// GitHub's two grants.
+// The two there are.
 const (
-	GitHubRead  GitHubAccess = "read"
-	GitHubWrite GitHubAccess = "write"
+	PermissionRead  = module.PermissionRead
+	PermissionWrite = module.PermissionWrite
 )
-
-// Valid reports whether a is a grant GitHub knows.
-func (a GitHubAccess) Valid() bool { return a == GitHubRead || a == GitHubWrite }
-
-// Label is a grant as GitHub's settings page names it: "Read-only", "Read and
-// write", or "No access" for an absent grant.
-func (a GitHubAccess) Label() string {
-	switch a {
-	case GitHubRead:
-		return "Read-only"
-	case GitHubWrite:
-		return "Read and write"
-	default:
-		return "No access"
-	}
-}
-
-// Rank is a grant's place in GitHub's order: no access, read, write.
-func (a GitHubAccess) Rank() int {
-	switch a {
-	case GitHubRead:
-		return 1
-	case GitHubWrite:
-		return 2
-	default:
-		return 0
-	}
-}
 
 // The repository permissions a seat's GitHub App can hold, by GitHub's own
 // keys. Metadata is not here: GitHub grants every App read on it.
