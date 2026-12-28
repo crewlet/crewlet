@@ -11,12 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nats-io/nats-server/v2/server"
-
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/kv"
 	"github.com/crewlet/crewlet/internal/coord/kv/kvtest"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/jsapi/jsapitest"
 	"github.com/crewlet/crewlet/internal/objstore"
 )
 
@@ -50,18 +49,16 @@ func widest[T any](t *testing.T, most, bound int, build func(n int) T, size func
 }
 
 // leaderReads counts the leader reads of stream asked from here on, as the
-// member's broker hears them: on the account's own API, which the fleet's
-// domain maps the leaf's requests onto. Never on the leaf, where a
-// subscription on the domain's API is taken for a responder to it.
+// member's broker hears them ([jsapitest.Asked]). Never on the leaf, where a
+// subscription is taken for a responder to them.
 func leaderReads(t *testing.T, across kvtest.Across, stream string) func() int {
 	t.Helper()
-	subject := fmt.Sprintf(server.JSApiMsgGetT, stream)
 	nc, err := across.MemberBroker.Conn()
 	if err != nil {
 		t.Fatalf("connect to the member: %v", err)
 	}
 	t.Cleanup(nc.Close)
-	sub, err := nc.SubscribeSync(subject)
+	sub, err := nc.SubscribeSync(jsapitest.Asked(t, nc, jsapitest.MsgGet(stream)))
 	if err != nil {
 		t.Fatal(err)
 	}

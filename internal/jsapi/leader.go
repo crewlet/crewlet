@@ -94,10 +94,9 @@ type Leader struct {
 	// answer them on the bubble's clock.
 	conn   requester
 	stream string
-	// msgGet and info are the stream's MSG.GET and STREAM.INFO subjects in
-	// the API the client speaks.
-	msgGet string
-	info   string
+	// msgGet, info, remove and purge are the subjects of the stream's MSG.GET,
+	// INFO, MSG.DELETE and PURGE in the API the client speaks.
+	msgGet, info, remove, purge string
 	// handling and crossing are how long the reply to one of this reader's message reads
 	// takes to reach it whole once the leader takes the request, where the
 	// stream's messages may be large ([Leader.Carrying], [Arrival]) — or,
@@ -107,6 +106,9 @@ type Leader struct {
 	// lost, and the read beyond the lookup ceiling
 	// ([jsprovision.Timing.Crossing]).
 	handling, crossing time.Duration
+	// easing is what the third request and each later one is given beyond the
+	// read term ([Leader.Easing]).
+	easing time.Duration
 	// timeout bounds a read whose context has no deadline — the client's
 	// OWN default, taken from the client, the bound the read had while it
 	// was one request ([jsprovision.ReadBoundedWith]): a page's and the
@@ -137,7 +139,17 @@ func NewLeader(js jetstream.JetStream, stream string) (*Leader, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Leader{conn: js.Conn(), stream: stream, msgGet: msgGet, info: info,
+	//metaterm:bound a removal's own ([Leader.Delete])
+	remove, err := api.Subject(fmt.Sprintf(server.JSApiMsgDeleteT, stream))
+	if err != nil {
+		return nil, err
+	}
+	//metaterm:bound a metadata write's ([Leader.Purge])
+	purge, err := api.Subject(fmt.Sprintf(server.JSApiStreamPurgeT, stream))
+	if err != nil {
+		return nil, err
+	}
+	return &Leader{conn: requesterOf(js), stream: stream, msgGet: msgGet, info: info, remove: remove, purge: purge,
 		timeout: js.Options().DefaultTimeout, paged: new(atomic.Int64)}, nil
 }
 
@@ -190,6 +202,16 @@ func (l *Leader) Within(bound time.Duration) *Leader {
 func (l *Leader) Deciding(messageBytes int, pace time.Duration) *Leader {
 	c := *l
 	c.handling, c.crossing = 0, Crossing(messageBytes, pace)
+	return &c
+}
+
+// Easing is l for a reader that learns only where a message is, which its writer waits
+// for, though the reply brings the whole of one as large as messageBytes: asked again at the
+// read term, and from the third request on given that reply's [Handling] beside it
+// ([jsprovision.Timing.Easing]).
+func (l *Leader) Easing(messageBytes int) *Leader {
+	c := *l
+	c.easing = Handling(messageBytes)
 	return &c
 }
 
@@ -661,7 +683,7 @@ func (l *Leader) get(ctx context.Context, q server.JSApiMsgGetRequest) (Message,
 		return Message{}, fmt.Errorf("jsapi: encode the read: %w", err)
 	}
 	reply, err := ask(ctx, l.conn, l.msgGet, req,
-		l.timed(jsprovision.Clustered(false).Timing(), l.handling, l.crossing), l.timeout+l.arrival())
+		l.timed(jsprovision.Clustered(false).Timing(), l.handling, l.crossing).Easing(l.easing), l.timeout+l.arrival(), whole)
 	if err != nil {
 		return Message{}, fmt.Errorf("jsapi: read %s from its leader: %w", l.stream, err)
 	}
@@ -673,7 +695,7 @@ func (l *Leader) get(ctx context.Context, q server.JSApiMsgGetRequest) (Message,
 	case resp.Error != nil && server.IsNatsErr(resp.Error, server.JSNoMessageFoundErr):
 		return Message{}, ErrNoMessage
 	case resp.Error != nil:
-		return Message{}, resp.Error
+		return Message{}, ClientError(resp.Error)
 	case msg == nil:
 		return Message{}, fmt.Errorf("jsapi: the leader of %s answered with neither a "+
 			"message nor an error", l.stream)

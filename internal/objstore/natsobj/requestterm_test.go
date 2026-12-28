@@ -16,6 +16,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord/kv/kvtest"
 	"github.com/crewlet/crewlet/internal/jsapi"
+	"github.com/crewlet/crewlet/internal/jsapi/jsapitest"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/natsobj"
@@ -290,15 +291,13 @@ type readArrival struct {
 // across the link while the case runs), in the order the link delivered them:
 // every subscription feeds one channel, which nats.go fills from the
 // connection's one read loop in the order the server sent, so the count at
-// the read's arrival is the link's order and never when a goroutine ran. A
-// leaf's read names the fleet's domain, which the member maps to its own API,
-// so both spellings are watched.
+// the read's arrival is the link's order and never when a goroutine ran. The
+// member hears a leaf's read on a subject of its own ([jsapitest.Asked]).
 func watchReadArrival(t *testing.T, nc *nats.Conn) *readArrival {
 	t.Helper()
 	w := &readArrival{atRead: make(chan int64, 1)}
 	msgs := make(chan *nats.Msg, 1<<12)
-	for _, subject := range []string{"$O." + natsobj.Bucket + ".C.>",
-		"$JS.API.STREAM.MSG.GET.>", "$JS.*.API.STREAM.MSG.GET.>"} {
+	for _, subject := range []string{"$O." + natsobj.Bucket + ".C.>", jsapitest.Asked(t, nc, jsapitest.MsgGet(">"))} {
 		sub, err := nc.ChanSubscribe(subject, msgs)
 		if err != nil {
 			t.Fatal(err)

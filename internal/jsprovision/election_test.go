@@ -67,6 +67,63 @@ func TestALeaderlessAnswerIsWaitedOutByEveryLoop(t *testing.T) {
 	}
 }
 
+// A REFUSED REQUEST THAT IS STILL OUT IS LISTENED TO ([StillAsked]), since a member can refuse in
+// error before the leader answers. Its answer is taken as it comes, and nobody is asked again
+// before the pause after a refusal is over, nor later than after any other one.
+//
+// Mutation: take the refusal as the request's end, and "after the refusal" is asked twice; wait for
+// the refused request's end before asking again, and "never" is asked once in the whole time.
+func TestARefusedRequestThatIsStillOutIsListenedTo(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		answers time.Duration // after the refusal, 0 for never
+		asks    int
+		took    time.Duration
+	}{
+		"after the refusal":          {answers: fast.ReAsk / 2, asks: 1, took: fast.ReAsk / 2},
+		"once it was asked again":    {answers: fast.ReAsk * 3 / 2, asks: 2, took: fast.ReAsk * 3 / 2},
+		"never, and then the leader": {asks: 3, took: 2 * fast.ReAsk},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				asks, began := 0, time.Now()
+				got, err := ReadWith(t.Context(), fast, func(ctx context.Context) (int, error) {
+					asks++
+					if ask := asks; ask < 3 {
+						refusals := 0
+						var next func() (int, error)
+						next = func() (int, error) {
+							// REFUSED BY TWO MEMBERS, as each may that wrongly knows no leader.
+							if refusals++; refusals <= 2 {
+								return 0, &StillAsked[int]{Err: noLeader(), Next: next}
+							}
+							var answered <-chan time.Time
+							if ask == 1 && c.answers > 0 {
+								answered = time.After(c.answers)
+							}
+							select {
+							case <-answered:
+								return 7, nil
+							case <-ctx.Done():
+								return 0, ctx.Err()
+							}
+						}
+						return next()
+					}
+					return 7, nil
+				}, nil)
+				if err != nil || got != 7 || asks != c.asks {
+					t.Errorf("read %d, %v after %d asks, want the leader's answer after %d", got, err, asks, c.asks)
+				}
+				if took := time.Since(began); took != c.took {
+					t.Errorf("it took %v, want %v", took, c.took)
+				}
+			})
+		})
+	}
+}
+
 // A DEADLINE THAT ENDS MID-ELECTION REPORTS THE ELECTION, the last leaderless
 // answer, never a bare deadline: a caller classifies it ([Leaderless]; the
 // state log's barrier tells no_quorum from broker_stalled by it). Mutation:

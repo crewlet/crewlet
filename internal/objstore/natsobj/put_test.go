@@ -895,6 +895,9 @@ func tcpMember(t *testing.T) *server.Server {
 		ns.Shutdown()
 		ns.WaitForShutdown()
 	})
+	if err := jsapi.ServeEveryAnswer(ns); err != nil {
+		t.Fatal(err)
+	}
 	return ns
 }
 

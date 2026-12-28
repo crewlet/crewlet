@@ -14,6 +14,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/jsapi/jsapitest"
 )
 
 // floorDomains are five of the domains a node registers, each with a floor row:
@@ -137,35 +138,37 @@ func floorReadOf(fleet *FleetStore, shape string) func(context.Context) error {
 
 // apiTap counts every JetStream API request nc sends from now on, and the
 // consumer creates and deletes among them (metadata-group proposals on a
-// clustered broker). A connection receives what it publishes, so a `$JS.>`
-// subscription sees each request, and a flush queues every one already sent
-// before the count is read.
+// clustered broker). A connection receives what it publishes, so a subscription
+// on `$JS.>`, and one on a member's own subjects ([jsapitest.Asked]), see each
+// request, and a flush queues every one already sent before the count is read.
 func apiTap(b *testing.B, nc *nats.Conn) func() (requests, consumers int) {
 	b.Helper()
-	sub, err := nc.SubscribeSync("$JS.>")
-	if err != nil {
-		b.Fatalf("subscribe the tap: %v", err)
+	subjects := []string{"$JS.>"}
+	if own := jsapitest.Asked(b, nc, "$JS.API.>"); own != "$JS.API.>" {
+		subjects = append(subjects, own)
 	}
-	if err := sub.SetPendingLimits(-1, -1); err != nil {
-		b.Fatalf("lift the tap's limits: %v", err)
+	seen := make(chan *nats.Msg, 1<<20)
+	taps := make([]*nats.Subscription, len(subjects))
+	for i, subject := range subjects {
+		var err error
+		if taps[i], err = nc.ChanSubscribe(subject, seen); err != nil {
+			b.Fatalf("subscribe the tap: %v", err)
+		}
 	}
 	if err := nc.Flush(); err != nil {
 		b.Fatalf("flush the tap's subscription: %v", err)
 	}
 	return func() (requests, consumers int) {
-		defer func() { _ = sub.Unsubscribe() }()
 		if err := nc.Flush(); err != nil {
 			b.Fatalf("flush the tap: %v", err)
 		}
-		for {
-			msg, err := sub.NextMsg(100 * time.Millisecond)
-			if errors.Is(err, nats.ErrTimeout) {
-				return requests, consumers
+		for _, tap := range taps {
+			if err := tap.Unsubscribe(); err != nil {
+				b.Fatalf("end the tap: %v", err)
 			}
-			if err != nil {
-				b.Fatalf("read the tap: %v", err)
-			}
-			verb, ok := apiRequest(msg.Subject)
+		}
+		for len(seen) > 0 {
+			verb, ok := apiRequest((<-seen).Subject)
 			if !ok {
 				continue
 			}
@@ -176,17 +179,18 @@ func apiTap(b *testing.B, nc *nats.Conn) func() (requests, consumers int) {
 				consumers++
 			}
 		}
+		return requests, consumers
 	}
 }
 
 // apiRequest is the verb of a JetStream API request subject — what follows
-// `$JS.API.` on the account's own API, or `$JS.<domain>.API.` on a domain's —
-// and false for anything else under the prefix, an acknowledgement or an
+// `$JS.API.` on the account's own API, `$JS.<domain>.API.` on a domain's or
+// `$CREWLET.API.` on a member's — and false for anything else under the prefix, an acknowledgement or an
 // advisory.
 func apiRequest(subject string) (string, bool) {
 	tokens := strings.Split(subject, ".")
 	switch {
-	case len(tokens) > 2 && tokens[0] == "$JS" && tokens[1] == "API":
+	case len(tokens) > 2 && (tokens[0] == "$JS" || tokens[0] == "$CREWLET") && tokens[1] == "API":
 		return strings.Join(tokens[2:], "."), true
 	case len(tokens) > 3 && tokens[0] == "$JS" && tokens[2] == "API" && tokens[1] != "EVENT":
 		return strings.Join(tokens[3:], "."), true

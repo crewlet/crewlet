@@ -415,6 +415,14 @@ type Question interface {
 // Crossing is [Timing.Arriving] for a reply that handling builds and decodes and a
 // link then carries for crossing, a term of minutes at the slowest: a request
 // dropped across an election would be waited for that long, past most callers' ends.
+// Repeatable is t for a metadata write asked as a read is ([ReadBoundedWith]), every request
+// still out as the next goes: each given a write's term, and all of them a write's budget. Only
+// for one whose repeat is no second fact, as a purge's is.
+func (t Timing) Repeatable() Timing {
+	t.ReadTerm, t.Lookup = t.AskTerm, t.Budget
+	return t
+}
+
 // So behind asks the leader something small on the same connection once the reply
 // could have been built. A server sends its answers in the order they are ready, so
 // one still crossing is heard first; behind's answer alone presumes the request lost.

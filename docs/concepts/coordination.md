@@ -427,6 +427,16 @@ needed. So:
   for again the same way: the third value once the election outlasts the bound,
   never a short list.
 - **A create's step over a removal reads the marker from the leader.**
+- **A member's refusal never stands for the leader's word.** A member whose
+  [copy stopped](../guides/deployment.md#a-stream-that-is-no-longer-written)
+  while it led the stream refuses these reads until its node restarts, though
+  another member leads and answers. Its refusal mostly comes first, and
+  `$JS.API` hands an asker the first answer alone. So every node's embedded
+  broker also takes these requests under `$CREWLET.API`, where every answer
+  comes back, and the asker listens past a refusal. Whoever can publish there
+  can publish to `$JS.API`: it is open to nobody else. A leaf node uses it
+  across its link. An external cluster doesn't have it, so there the first
+  answer counts.
 
 No answer a caller gets is a replica's alone, even where a stale one looked
 harmless. A listing's pass is still served by whichever member hosts it, but

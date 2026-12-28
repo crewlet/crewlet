@@ -144,6 +144,18 @@ func MakeOwn[T any](ctx context.Context, t Timing, one func(ctx context.Context,
 	return first.made, nil
 }
 
+// StillAsked is a request refused for want of a leader ([Leaderless]) that is still out: Err is
+// the refusal, and Next waits for what answers the same request after it, until the context it
+// was asked on ends. A member can refuse in error, before the leader answers (internal/jsapi's
+// ServeEveryAnswer), so [hedge] asks again as after any refusal and listens to this one too.
+type StillAsked[T any] struct {
+	Err  error
+	Next func() (T, error)
+}
+
+func (s *StillAsked[T]) Error() string { return s.Err.Error() }
+func (s *StillAsked[T]) Unwrap() error { return s.Err }
+
 // hedge asks one metadata read ([ReadWith]) until something answers it,
 // keeping every request sent OUTSTANDING while it sends the next. A request is
 // never abandoned: an unanswered request is either dropped or answered LATE, and this side
@@ -226,8 +238,15 @@ func hedge[T any](ctx context.Context, t Timing, asking time.Duration,
 		asks++
 		ask := asks
 		running.Go(func() {
-			v, err := one(requests)
-			replies <- reply{ask: ask, v: v, err: err}
+			for next := one; next != nil; {
+				v, err := next(requests)
+				next = nil
+				var out *StillAsked[T]
+				if errors.As(err, &out) {
+					err, next = out.Err, func(context.Context) (T, error) { return out.Next() }
+				}
+				replies <- reply{ask: ask, v: v, err: err}
+			}
 		})
 		if t.Behind != nil {
 			endBehind()
