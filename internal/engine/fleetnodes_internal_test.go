@@ -286,6 +286,19 @@ func TestEveryRefusalCrossesAsItWasMade(t *testing.T) {
 	if got, is := errors.AsType[*ListUnwritten](crossed(unwritten)); !is || *got != *unwritten {
 		t.Errorf("a node whose list of streams stopped crossed as %+v", got)
 	}
+	last := &LastCopies{Node: "node-a", Streams: 2, Lacking: []string{"node-b"}, Untold: []string{"node-c"}, Down: []string{"node-c"},
+		New: []string{"node-d"}, StoreDir: "/var/lib/crewlet/stream"}
+	if got, is := errors.AsType[*LastCopies](crossed(last)); !is || !reflect.DeepEqual(got, last) {
+		t.Errorf("a node that may hold the last whole copies crossed as %+v, want %+v", got, last)
+	}
+	unwritten.Last = last
+	if got, is := errors.AsType[*ListUnwritten](crossed(unwritten)); !is || !reflect.DeepEqual(got, unwritten) {
+		t.Errorf("one whose list of streams stopped too crossed as %+v", got)
+	}
+	if more, is = errors.AsType[*HoldsMore](crossed(&HoldsMore{Refusal: &OthersAway{Nodes: []coord.NodeAway{away}}, Last: last})); !is ||
+		!reflect.DeepEqual(more.Last, last) || !heldFor(more, "node-b") {
+		t.Errorf("a refusal of a node whose copies may be the last crossed as %+v", more)
+	}
 	if got, is := errors.AsType[*OthersAway](crossed(&OthersAway{Nodes: []coord.NodeAway{away}})); !is ||
 		got.Nodes[0].Node != "node-b" || got.Why() != "node-b is restarting" {
 		t.Errorf("the nodes away crossed as %v", got)

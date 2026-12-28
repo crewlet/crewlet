@@ -36,9 +36,9 @@ subcommand below is served by it.
 | `crewlet gitlet import <source-url> <name> -local [config] [-git PATH] [-dry-run]` | Push another host's repository (GitHub, GitLab, any URL your git clones) into an existing one, as you, in steps each within `code.limits.max_push_bytes`; your git clones and pushes, the engine dials nothing. Refuses up front what it sees in the source (a blob past the blob limit, a history already past the repository limit as one pack), stops before a step that would pass that limit, skips a forge's pull refs, and **resumes** a failed run when rerun |
 | `crewlet gitlet purge-unreachable <name> [config] [-op-id ID]` | Ask a repository's maintainer to drop every object no branch or tag reaches (a force-pushed secret, a deleted branch's leftovers), with no grace. **A person's alone**, through your token; answered once the request is recorded, with the serving node and what still holds the objects |
 | `crewlet gitlet credential [-token-env NAME] get` | git's credential helper for Gitlet: answers with the API token in `$CREWLET_API_TOKEN` as password, over HTTPS (or plain http to this machine) only, storing nothing |
-| `crewlet fleet restart <node> [config] [-mode MODE] [-now] [-force] [-wait]` | Have a node finish its work, go down and be started again, through any running node. Refused while another node is away, the broker needs this one or it wouldn't start again, unless `-force`. Token takes `admin` |
+| `crewlet fleet restart <node> [config] [-mode MODE] [-now] [-force] [-wait]` | Have a node finish its work, go down and be started again, through any running node. Refused while another node is away, the broker needs this one, its copies of some streams may be the last whole ones, or it wouldn't start again, unless `-force`. Token takes `admin` |
 | `crewlet fleet drain <node> [config] [-now] [-force] [-wait]` | Have a node finish its work, take no more and go on serving, until it is restarted. Token takes `admin` |
-| `crewlet fleet stop <node> [config] [-now] [-force] [-wait]` | Have a node finish its work, go down and stay down until it is started. Refused while another node is away, or the company or the broker needs this one, unless `-force`. Token takes `admin` |
+| `crewlet fleet stop <node> [config] [-now] [-force] [-wait]` | Have a node finish its work, go down and stay down until it is started. Refused while another node is away, or the company or the broker needs this one, unless `-force`. Warns where only that node may hold some messages. Token takes `admin` |
 | `crewlet fleet start <node> [config] [-mode MODE] [-wait]` | Start a node that was stopped, or that can't run its engine now, rather than at its next try, through any running node or at its own address. An engine that runs is left as it is. Token takes `admin` |
 | `crewlet fleet settings <node> [config] [-all] [-json]` | What a node runs with, what gives each value (its file, its command line, its environment or a default), and what would keep Crewlet from changing its file, through any running node or at its own address while its engine is down. Token takes `admin` |
 | `crewlet fleet set <node> <setting>=<value> … [config] [-check] [-now] [-force] [-wait]` | Change settings in a node's file and have the node restart with it, through any running node, or at its own address while its engine is down. It goes back to the file it had where it isn't at work with the new one within 10 minutes. Token takes `admin` |
@@ -1982,7 +1982,7 @@ crewlet fleet drain <node> [-now] [-force] [-wait] [<config.yaml>] [-api URL]
 |---|---|
 | `-mode MODE` | What the node's next start runs as, for that start alone: `normal`, `maintenance` or `seal` ([the three modes](../guides/retention.md#the-three-modes)). Without it, what its command line says, or what it was last asked for where [its engine can't run](../guides/fleet.md#a-node-whose-engine-cant-run) |
 | `-now` | Don't wait for the work it runs: each turn is ended, and run again by the next holder of its seat |
-| `-force` | Go although another node is away, the broker needs this one, or it wouldn't start again |
+| `-force` | Go although another node is away, the broker needs this one, its copies of some streams [may be the last whole ones](../guides/deployment.md#where-the-stopped-copies-may-be-the-last-whole-ones), or it wouldn't start again. A forced restart starts such copies again at once, and what only they hold can be lost, so copy the node's `stream.store_dir` first. It counts for the copies that had stopped by then, and prints a warning |
 | `-wait` | Go on until the node is back (`restart`) or drained (`drain`), printing what it does whenever that changes |
 
 With `-wait` the command fails where the node's engine can't run, saying why, where the node isn't back ten minutes after it went down, where its own machine stopped it, and where no word of the node has come for ten minutes because the node asked doesn't answer or can't reach the rest of the fleet. A shorter silence is said and waited out, since the node asked may be the one that restarts.
@@ -1993,7 +1993,7 @@ With `-wait` the command fails where the node's engine can't run, saying why, wh
 crewlet fleet stop <node> [-now] [-force] [-wait] [<config.yaml>] [-api URL]
 ```
 
-[Stop a node](../guides/fleet.md#stopping-a-node-and-starting-it-again): it goes down as one that restarts does, and stays down until somebody starts it. The flags are [`crewlet fleet restart`](#crewlet-fleet-restart-and-crewlet-fleet-drain)'s, with this beside:
+[Stop a node](../guides/fleet.md#stopping-a-node-and-starting-it-again): it goes down as one that restarts does, and stays down until somebody starts it. **Where it may hold the last whole copy of a stream it goes all the same**, and prints a warning: what only it holds can be lost as soon as it starts, so [copy its `stream.store_dir`](../guides/deployment.md#where-the-stopped-copies-may-be-the-last-whole-ones) first. The flags are [`crewlet fleet restart`](#crewlet-fleet-restart-and-crewlet-fleet-drain)'s, with this beside:
 
 | Flag | |
 |---|---|
@@ -2041,7 +2041,7 @@ It prints what each setting was and is, then whatever the change makes worth kno
 |---|---|
 | `-check` | Prints that, or why the change is refused, and changes nothing |
 | `-now` | Doesn't wait for the work the node runs, as for [`crewlet fleet restart`](#crewlet-fleet-restart-and-crewlet-fleet-drain) |
-| `-force` | Goes although another node is away, or the company or the broker needs this one. It doesn't get past a file the node wouldn't start with |
+| `-force` | Goes although another node is away, the company or the broker needs this one, or its copies of some streams may be the last whole ones, as for [`crewlet fleet restart`](#crewlet-fleet-restart-and-crewlet-fleet-drain). It doesn't get past a file the node wouldn't start with |
 | `-wait` | Goes on until the node has kept the change or gone back to the file it had, and fails where it went back, saying why. It has the node keep [a change that takes somebody who gets in](../guides/node-settings.md#changing-a-setting), and follows the node to a new `api.port`. It fails at once for a node that was stopped, which tries nothing until it is started |
 | `-keep` | Has the node keep such a change, made without `-wait`. It stands alone, with no setting and none of the other flags |
 

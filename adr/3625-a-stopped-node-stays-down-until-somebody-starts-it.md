@@ -28,6 +28,7 @@
   - `internal/api.TestWhoStoppedANodeIsToldToItsOwnAdminsAlone`
   - `cmd/crewlet.TestAStoppedNodeStaysDownUntilItIsStarted`
   - `internal/engine.TestAStoppedNodeTriesItsChangesOnceItIsStarted`
+  - `internal/engine.TestWhoeverStartsTheLastCopiesIsToldOnceMore`
 - **Measured:** three servers of a release build on linux/amd64, with twelve agents. Each of nine stops was done 2.1 s after the order, and each start after 4.1 s. An agent that changed hands at a stop was without a server for 0.7 s at the median and 4.8 s at most. After twelve minutes what stands in for a stopped engine held 21 MiB of anonymous memory, where the engine had held 168.
 - **Tag-status:** unreleased
 
@@ -59,6 +60,11 @@ none of this, since it leaves its agents' jobs at work for the engine that follo
 - Until then it keeps the seat of an agent whose job works there and which no other node
   would start, since a job's tools are served by the holder of its agent's seat. A drained
   node does too, for as long as it stays up.
+
+**A stop goes where a restart would cost the last whole copy** of a stream that the node's
+broker no longer writes ([ADR-3395](3395-a-node-restarts-when-the-fleet-can-spare-it.md)):
+nothing starts that copy again before somebody starts the node. What the start can cost is on the node's entry, in the answer to whoever stops it, and
+once more in the answer to whoever starts it. They have decided, so the start isn't refused.
 
 **A stopped node is gone for whatever the company decides, but for the alarms.** It holds no
 other node up, and can be evicted, or removed from the broker, at once. Nobody is told that

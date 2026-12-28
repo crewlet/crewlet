@@ -1,8 +1,9 @@
 // Package mailready says what has to stand in the DNS, and at the host of a mail server,
 // before a company's agents have email, and whether it stands there. [Entries] is what an
 // administrator enters, ready to paste, and [Judge] asks the DNS about each of them. [Here]
-// is whether the mail server's name leads to the server that asks, and [Named] and [Lists]
-// say which servers the entries mean. The package changes nothing and keeps nothing.
+// is whether the mail server's name leads to the server that asks, [Named] which servers the
+// entries mean, and [Passes] whether somebody on another one could pass for an agent. The
+// package changes nothing and keeps nothing.
 //
 // # What each entry is for
 //
@@ -26,6 +27,11 @@
 // server (`a:`), which is as good. All else is refused (`-all`), since nobody but the
 // company's mail servers writes as an agent. For the same reason DMARC asks for `p=reject`.
 //
+// DMARC COUNTS NO OTHER DOMAIN'S SPF ENTRY (`aspf=s`). Without that a server which another
+// domain of the owner's lists, as the web server of most companies is listed, could write as any
+// agent. Ours loses nothing by it: its return address is of the very domain, or the signature
+// proves it.
+//
 // There is no SPF entry for the server's own name, by which an email without a return address
 // is judged (RFC 7208 section 2.4): its signature proves that one.
 //
@@ -33,9 +39,12 @@
 //
 // BY WHAT OTHERS WILL SEE, never by comparing texts: a sample is signed with the company's key
 // and proven over the entries as they stand, by the same code that proves everybody else's
-// email. An entry that is written another way and does the same is right.
+// email. An entry that is written another way and does the same is right, and one that passes a
+// stranger's sample too is wrong.
 //
 // NOBODY SAID IS NOT NO, as everywhere here: a DNS server that is away makes no entry wrong.
+// Each kind of entry is judged by questions of its own, so one that nobody answers leaves the
+// others their answers.
 //
 // WHAT SOMEBODY ALREADY HAS IS NAMED and never called missing: an entry that sends the domain's
 // email elsewhere, or that says that it takes none, may be there on purpose. Nothing of it
