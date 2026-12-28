@@ -484,9 +484,10 @@ func (refusesTx) Tx(context.Context, func(*sql.Tx) error) error { return errDied
 
 // AN ANSWER ABOUT LOST RECORDS THAT STOPPED HALFWAY IS FINISHED BY THE SAME ANSWER, under the number its record has. Its
 // rows are the very ones that the record names and the log goes on from them, so nothing about them says that a database
-// was replaced. ONE THAT WENT ON IN AN OPEN GENERATION and opened the next over it is finished the same way.
+// was replaced. ONE THAT WENT ON IN AN OPEN GENERATION and opened the next over it is finished the same way. What the loss
+// needs is done each time, since nobody knows here whether it still stands.
 //
-// Mutations: refuse rows below this node's own record before asking what they had read; finish it over any rows; finish it
+// Mutations: finish it and leave out what the loss needs; refuse rows below this node's own record before asking what they had read; finish it over any rows; finish it
 // with no flag.
 func TestAnAnswerThatStoppedHalfwayIsFinished(t *testing.T) {
 	t.Parallel()
@@ -523,11 +524,15 @@ func TestAnAnswerThatStoppedHalfwayIsFinished(t *testing.T) {
 				a.replaced(kept)
 				a.staysOutUnasked("discard flag")
 
-				a.faulty = faulty
+				losses := 0
+				needs := func(d *statelog.ReanchorDeps) {
+					d.BeforeLoss = func(context.Context) error { losses++; return nil }
+				}
+				a.faulty = func(d *statelog.ReanchorDeps) { needs(d); faulty(d) }
 				if _, err := a.reanchorsAs(false, false, true); !errors.Is(err, errDied) {
 					w.fails("a's answer ends in %v, want it stopped after its record", err)
 				}
-				a.faulty = nil
+				a.faulty = needs
 				opened := len(w.opened)
 				a.build()
 				a.sync()
@@ -536,6 +541,9 @@ func TestAnAnswerThatStoppedHalfwayIsFinished(t *testing.T) {
 				if err != nil || plan.Case != want || plan.Generation != gen || len(w.opened) != opened || plan.ReadBefore == nil {
 					w.fails("given again it is %+v (%v) and opens %d generations more, want case %s in %d", plan, err,
 						len(w.opened)-opened, want, gen)
+				}
+				if losses != 2 {
+					w.fails("what the loss needs was done %d times, want it at each of the two", losses)
 				}
 				if a.sync(); !a.up() || a.stands().gen != gen || a.opensAgain() {
 					w.fails("a is up %v at %+v, want it in generation %d for good", a.up(), a.stands(), gen)

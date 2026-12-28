@@ -17,6 +17,8 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
@@ -124,8 +126,8 @@ func answersBeside(t *testing.T, e *Engine, other, stream string) {
 }
 
 // failsToAnswer gives e's answer about stream while its own database can't take it: nothing changed then, so the node asks
-// on, and the same answer is given again.
-func failsToAnswer(t *testing.T, e *Engine, stream string) {
+// on, and the same answer is given again. It answers what the failed one said was done.
+func failsToAnswer(t *testing.T, e *Engine, stream string) Reanchored {
 	t.Helper()
 	s := e.core.Load().log
 	do := func(statement string) {
@@ -143,7 +145,7 @@ func failsToAnswer(t *testing.T, e *Engine, stream string) {
 	}
 	stood := generations(e)
 	do("ALTER TABLE statelog_read_to RENAME TO statelog_read_to_away")
-	_, err = e.Reanchor(t.Context(), ReanchorRequest{Stream: stream, By: reanchorOperator, Discard: true,
+	done, err := e.Reanchor(t.Context(), ReanchorRequest{Stream: stream, By: reanchorOperator, Discard: true,
 		Confirm: statelog.ConfirmationOf(view.CreatedAt)})
 	do("ALTER TABLE statelog_read_to_away RENAME TO statelog_read_to")
 	if err == nil || !strings.Contains(err.Error(), "Nothing changed; re-run the reanchor") {
@@ -152,6 +154,7 @@ func failsToAnswer(t *testing.T, e *Engine, stream string) {
 	if now := generations(e); !maps.Equal(now, stood) {
 		t.Fatalf("it stands at %v, want %v as before", now, stood)
 	}
+	return done
 }
 
 // A NODE TOLD TO MOVE ITS ROWS ASIDE GOES ON WITH ONE ANSWER, and the node that serves the log never stops: no
@@ -241,6 +244,105 @@ func TestOneNodeChosenForARestoreIsNeverStoppedByTheOther(t *testing.T) {
 	if now := generations(a); !maps.Equal(now, chosen) {
 		t.Fatalf("the chosen node stands at %v, want %v as before", now, chosen)
 	}
+}
+
+// AN ANSWER THAT GIVES EMAILS UP STOPS EMAIL FIRST, though nothing is re-anchored: this node had read that an answer went
+// out, and neither its rows nor the log say so any more. The stop is there where the answer then fails, and the same answer
+// given again finds it. An answer about another log stops nothing.
+//
+// Mutations: take the node's word back with no stop, or before it; leave EmailStopped out beside the error.
+func TestAnAnswerBesideTheOthersStopsEmail(t *testing.T) {
+	t.Parallel()
+	stream := emaildomain.Domain{}.Stream().Name
+	n := beforeACopy(t)
+	cfg, err := config.ParseCompany([]byte(nativeCleanupCompany + `
+email:
+  domain: agents.example.com
+  budget: {received: {day: 9}}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.cfg = cfg
+	takes := func(e *Engine, i int) {
+		t.Helper()
+		mail := emailToSWE(t, i)
+		mail.To = []email.Target{{Agent: "ceo"}}
+		var last error
+		defer func() {
+			if t.Failed() {
+				t.Logf("email %d: %v", i, last)
+			}
+		}()
+		waitUntil(t, 20*time.Second, "an email to be accepted", func() bool {
+			var s email.Standing
+			s, last = emailBook(t, e).Take(t.Context(), mail)
+			return last == nil && s.State == email.StateAccepted
+		})
+		waitApplied(t, e.core.Load().log.Domain(emaildomain.Domain{}.Name()))
+	}
+
+	// BOTH READ THE FIRST EMAIL, and the copy holds it. Only the node reads the second.
+	e, back := bootNode(t, &n.node, n.cfg)
+	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
+	takes(e, 1)
+	stopNode(e, back)
+	n.aged.Stream = n.node.Stream
+	a, back := bootNode(t, &n.aged, n.cfg)
+	waitUntil(t, 20*time.Second, "the other node to admit seats", hydrated(t, a))
+	for _, running := range a.core.Load().log.running() {
+		waitApplied(t, running)
+	}
+	stopNode(a, back)
+	n.copied = filepath.Join(brokertest.TempDir(t), "with-an-email")
+	copyStoppedBroker(t, n.copied, n.node.Stream.StoreDir)
+	e, back = bootNode(t, &n.node, n.cfg)
+	waitUntil(t, 20*time.Second, "the node to admit seats again", hydrated(t, e))
+	takes(e, 2)
+	stopNode(e, back)
+	n.brokerBack(t)
+	n.together(t)
+
+	a, _ = bootNode(t, &n.aged, n.cfg)
+	quietRetention(t, a)
+	servesEveryLog(t, "the other node", a)
+	n.drops(t, false)
+	b, _ := bootNode(t, &n.node, n.cfg)
+	quietRetention(t, b)
+	stands := func() coord.EmailStop {
+		t.Helper()
+		stop, _, err := a.backends.Fleet.EmailStop(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return stop
+	}
+	for _, running := range b.core.Load().log.running() {
+		if running.spec.Name != stream && running.runner.LostRead() != nil {
+			answersBeside(t, b, n.aged.Node.ID, running.spec.Name)
+		}
+	}
+	if stop := stands(); stop.By != "" {
+		t.Fatalf("an answer about another log stops email: %+v", stop)
+	}
+	if done := failsToAnswer(t, b, stream); !done.EmailStopped || done.EmailStoppedAlready || stands().By != reanchorStopsAs {
+		t.Fatalf("an answer that failed says %+v, with the stop %+v; want email stopped before it", done, stands())
+	}
+	first := stands()
+	view, err := b.ReanchorStatus(t.Context(), stream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done, err := b.Reanchor(t.Context(), ReanchorRequest{Stream: stream, By: reanchorOperator, Discard: true,
+		Confirm: statelog.ConfirmationOf(view.CreatedAt)})
+	if err != nil || done.Case != statelog.ReanchorServed || !done.EmailStopped || !done.EmailStoppedAlready {
+		t.Fatalf("the answer = %+v (%v), want case %s and that email was stopped already", done, err, statelog.ReanchorServed)
+	}
+	if stop := stands(); !strings.HasPrefix(stop.Reason, first.Reason) || !stop.At.Equal(first.At) {
+		t.Errorf("the stop stands as %+v, want it as the first answer left it, %+v", stop, first)
+	}
+	servesEveryLog(t, "the node", b)
+	servesEveryLog(t, "the other node, afterwards,", a)
 }
 
 // AN EVICTION GAVE THE NODE'S ROWS UP, so what they had read is given up with them: it takes the chosen node's snapshot

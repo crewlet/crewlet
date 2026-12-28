@@ -1979,7 +1979,8 @@ type ReanchorDeps struct {
 	Readers func(ctx context.Context) (LogReaders, error)
 
 	// BeforeLoss, nil for nothing to do, is called once a reanchor that gives records up is permitted
-	// ([ReanchorInputs.givesUp]), and before anything of it is written. Its error stops the reanchor.
+	// ([ReanchorInputs.givesUp]), and before anything of it is written, by the caller either
+	// ([ReanchorServed]). Its error stops the reanchor.
 	BeforeLoss func(ctx context.Context) error
 
 	// DB is the replicated estate, which holds the checkpoint.
@@ -2091,8 +2092,15 @@ func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
 		return ReanchorPlan{}, d.asksForAll(ctx, spec, in, guard, err)
 	}
 	if plan.Case == ReanchorServed {
-		// NOTHING OF THE LOG OR ITS ROWS CHANGES. The caller takes back what this node's own database says.
-		return plan, stillConfirmed(ctx, d.Stream, in)
+		// NOTHING OF THE LOG OR ITS ROWS CHANGES. The caller takes back what this node's own database says, so what that
+		// loss needs is done by then.
+		if err = stillConfirmed(ctx, d.Stream, in); err == nil {
+			err = d.beforeLoss(ctx, in, plan, guard)
+		}
+		if err != nil {
+			return ReanchorPlan{}, err
+		}
+		return plan, nil
 	}
 	if plan.Case == ReanchorRestored && !in.ClaimsIdentity && in.Start == 0 {
 		return ReanchorPlan{}, fmt.Errorf("statelog: a reanchor of %s was handed no first "+
