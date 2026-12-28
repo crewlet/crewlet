@@ -271,7 +271,7 @@ func buildSandboxProvider(spec *config.SandboxProvider, env *config.Resolver, pl
 			return nil, fmt.Errorf("providers.sandbox.kubernetes: %w", err)
 		}
 		opts := kubeOptions(spec.Kubernetes, owner.fleet, spec.HostGrace())
-		opts.API, opts.Uses, opts.Activated = api, uses, activated
+		opts.API, opts.Uses, opts.Activated, opts.Admit = api, uses, activated, owner.admit
 		boxes, err := sandbox.NewKubeBoxes(opts)
 		switch {
 		case err != nil:

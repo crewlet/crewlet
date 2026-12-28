@@ -17,10 +17,12 @@ import (
 // (docs/concepts/code-sandbox.md, "A sandbox provider").
 
 // boxOwners is whose boxes this node makes: fleet where every node reaches them
-// ([fleetBoxOwner]), host on its own disk, nil for an engine alone on it.
+// ([fleetBoxOwner]), host on its own disk, nil for an engine alone on it. admit is
+// asked of each one in the cluster ([sandbox.KubeBoxesOptions.Admit]).
 type boxOwners struct {
 	fleet string
 	host  *hostEngine
+	admit sandbox.Admit
 }
 
 // hostEngine is this engine among those that may share its host's box root, by the

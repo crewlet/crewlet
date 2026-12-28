@@ -75,6 +75,7 @@ type emailPort struct {
 	mu        sync.Mutex
 	witnesses [len(emailWitnesses)]emailWitness
 	boxes     emailBoxes
+	pods      emailPods
 	processes *mailserver.Server // made at the first use, as is relay
 	closed    bool
 	relay     emailRelay
@@ -386,9 +387,6 @@ func (e *Engine) testEmailBoxes(ctx context.Context) coord.MailTest {
 	switch {
 	case !e.startsContainers() || !containers && !pods || c.Config.Providers.Sandbox.Fake:
 		return coord.MailTest{Answer: coord.MailYes, Said: "This server starts no container for an agent."}
-	case pods:
-		return coord.MailTest{Answer: coord.MailCantTell, Said: "Agents' commands can run in pods on Kubernetes here, and this version of " +
-			"Crewlet can't try whether a pod reaches port 25. So no mail server opens its door."}
 	}
 	domain, names := c.Config.Email.Domain, e.emailOutside().names
 	witnesses := e.greetWitnesses(ctx, c)
@@ -399,11 +397,18 @@ func (e *Engine) testEmailBoxes(ctx context.Context) coord.MailTest {
 	// server outside has to have said which one that is, since it needn't be a network card's.
 	// The mail server's own counts also before its entry is there: a door must not open in the
 	// moment between. Behind a relay there is no such moment, and it is a server like the others.
-	if e.email.port.sees().IsValid() && !here && mailready.Passes(ctx, domain, own, names) == mailproof.No {
-		return coord.MailTest{Answer: coord.MailYes, Said: "The SPF entry of " + domain + " doesn't list this server, so nobody takes " +
-			"what its containers send for your agents' email."}
+	said := coord.MailTest{Answer: coord.MailYes, Said: "The SPF entry of " + domain + " doesn't list this server, so nobody takes " +
+		"what its containers send for your agents' email."}
+	unlisted := e.email.port.sees().IsValid() && !here && mailready.Passes(ctx, domain, own, names) == mailproof.No
+	if containers && !unlisted {
+		said = e.tryWitnesses(ctx, c, witnesses, here)
 	}
-	return e.tryWitnesses(ctx, c, witnesses, here)
+	// A POD IS TRIED WHATEVER THE ENTRY SAYS, as each is before its agent starts, or the two would open and
+	// shut the door in turn. The entry decides where this server has nobody to try a pod on.
+	if pods && said.Answer == coord.MailYes && (!unlisted || slices.ContainsFunc(witnesses[:], emailWitness.here)) {
+		return e.testEmailPods(ctx, c, witnesses)
+	}
+	return said
 }
 
 // tryWitnesses tries the witnesses from a container, and keeps for an hour that none got out. One

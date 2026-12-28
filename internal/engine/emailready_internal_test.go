@@ -152,6 +152,8 @@ type mailWorld struct {
 	// tried when a container was made to try one.
 	met, boxed map[netip.Addr][]time.Time
 	tried      []time.Time
+	// cluster is where agents' pods are, where they have any.
+	cluster aCluster
 }
 
 // The addresses of two mail servers of the company, of somebody else's, of the witnesses', and of
@@ -197,7 +199,8 @@ func (o *mailWorld) enter(entries ...EmailEntry) {
 
 // asks has e ask this world.
 func (o *mailWorld) asks(e *Engine) *Engine {
-	e.email.world = &emailWorld{names: o, greet: o.greet, box: o.box, listen: noPort, client: clientOf, locks: canLock,
+	e.email.world = &emailWorld{names: o, greet: o.greet, box: o.box, pod: o.pod, listen: noPort, client: clientOf, locks: canLock,
+		web:   func(context.Context, netip.AddrPort) bool { return true },
 		cards: func() []netip.Addr { o.mu.Lock(); defer o.mu.Unlock(); return slices.Clone(o.cards) }}
 	return e
 }
@@ -725,8 +728,6 @@ func TestWhatWasNotTriedIsNoAnswer(t *testing.T) {
 // Mutation: leave out any of the conditions, or read a DNS that says nothing as "not listed".
 func TestAContainerCountsWhereItCouldSendForTheCompany(t *testing.T) {
 	t.Parallel()
-	pods := strings.Replace(emailDoc, "    default_run_in: container\n    local: {image: ghcr.io/example/box:1}\n",
-		"    default_run_in: kubernetes\n    kubernetes: {image: ghcr.io/example/box:1, namespace: boxes}\n", 1)
 	double := strings.Replace(emailDoc, "    default_run_in: container\n    local: {image: ghcr.io/example/box:1}\n", "    fake: true\n", 1)
 	none := placement.NodeProfile{Roles: placement.RoleSet{placement.RoleData: {}, placement.RoleMail: {}}}
 	checks := placement.NodeProfile{Roles: placement.RoleSet{placement.RoleData: {}, placement.RoleGitlet: {}}}
@@ -764,7 +765,7 @@ func TestAContainerCountsWhereItCouldSendForTheCompany(t *testing.T) {
 		"where no DNS server answers": {emailDoc, placement.NodeProfile{}, func(o *mailWorld) { o.silent = true }, coord.MailCantTell},
 		"where none runs":             {emailDoc, none, nil, coord.MailYes},
 		"on the double":               {double, placement.NodeProfile{}, nil, coord.MailYes},
-		"in a pod":                    {pods, placement.NodeProfile{}, nil, coord.MailCantTell},
+		"in a pod":                    {podDoc, placement.NodeProfile{}, nil, coord.MailNo},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
