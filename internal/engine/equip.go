@@ -110,6 +110,8 @@ func (e *Engine) equip(ctx context.Context, c *Company) error {
 	deps.Sessions = e.sessionDeps(c)
 	// AND ITS OWN FOLLOW-UPS, on the company's clock (ADR-0212).
 	deps.FollowUps = FollowUpToolDeps(e)
+	// AND ITS OWN EMAIL, where this epoch has email on: see [Engine.emailToolDeps].
+	deps.Email = e.emailToolDeps(c)
 	if _, err := builtin.Register(c.Tools, deps); err != nil {
 		return err
 	}
