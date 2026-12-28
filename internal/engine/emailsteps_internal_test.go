@@ -865,6 +865,7 @@ func deathCases() map[string]deathCase {
 		w.servers[0].takes(email.WhoOutsider, "maya")
 	}
 	canAsk := func(w *wayOut) { w.judge.goes(nil) }
+	fits := func(w *wayOut) { w.address.says(coord.MailYes) }
 	all := map[string]deathCase{
 		"it is let through and taken": {ends: email.StateDelivered, ours: 1},
 		"the check has no word at first": {ends: email.StateDelivered, ours: 1, says: func(_ string, n int) string {
@@ -890,7 +891,7 @@ func deathCases() map[string]deathCase {
 			begins: func(w *wayOut) { w.toDana("client-1.example") },
 			each: once(stands(false, email.StateWaiting), func(w *wayOut) {
 				aDayLater(w)
-				w.address.says(coord.MailYes)
+				fits(w)
 			})},
 		"its agent goes, and then the check stops it": {sentence: 1, says: func(string, int) string { return "stop" }, begins: unasked,
 			each: once(stands(false, email.StateChecking), func(w *wayOut) {
@@ -898,13 +899,15 @@ func deathCases() map[string]deathCase {
 				canAsk(w)
 			})},
 	}
+	// ONE STEP AFTER THE OTHER, or the two lanes would race for it, and each run would be another.
+	all["the sentence is faster than its delivery"] = deathCase{ends: email.StateDropped, sentence: 1, held: true,
+		each: bothOf(once(stands(false, email.StateWaiting), aDayLater), once(stands(true, email.StateWaiting), fits))}
 	for name, c := range map[string]struct {
 		deathCase
 		then func(w *wayOut)
 	}{
-		"the sentence is faster than its delivery": {deathCase{ends: email.StateDropped, sentence: 1}, aDayLater},
-		"the domain changes":                       {deathCase{ends: email.StateDropped, sentence: 1}, changesDomain},
-		"its agent goes":                           {deathCase{ours: 1}, agentGoes},
+		"the domain changes": {deathCase{ends: email.StateDropped, sentence: 1}, changesDomain},
+		"its agent goes":     {deathCase{ours: 1}, agentGoes},
 		"its agent goes, and the domain changes": {deathCase{sentence: 1}, func(w *wayOut) {
 			agentGoes(w)
 			changesDomain(w)
@@ -912,7 +915,7 @@ func deathCases() map[string]deathCase {
 	} {
 		c.held, c.each = true, once(stands(false, email.StateWaiting), func(w *wayOut) {
 			c.then(w)
-			w.address.says(coord.MailYes)
+			fits(w)
 		})
 		all[name] = c.deathCase
 	}
@@ -1472,7 +1475,8 @@ func TestNobodyWaitsLongerThanADay(t *testing.T) {
 // arrived, so it goes once more. What agents write meanwhile is kept.
 //
 // Mutation: end a delivery behind its last bytes at once, let one before them go on, begin a
-// step while email is off, or count what was broken off against the email.
+// step while email is off, count what was broken off against the email, or write down nothing
+// once the minute is over.
 func TestOnAgainWhatWaitedMovesOn(t *testing.T) {
 	t.Parallel()
 	for name, turn := range map[string]func(w *wayOut) (on func()){
@@ -1524,7 +1528,9 @@ func TestOnAgainWhatWaitedMovesOn(t *testing.T) {
 					t.Errorf("a delivery whose answer came half a minute after email went off is %q", m.State)
 				}
 				w.sleeps(emailStopTime)
-				w.changes.since()
+				if got := endsOf(w.changes.since()); got != "waiting waiting" {
+					t.Errorf("after the minute steps had ended on emails that were %q, want on the two whose last bytes were out", got)
+				}
 				noBytes()
 				silence()
 				w.sleeps(2 * emailEvery)
