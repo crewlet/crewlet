@@ -23,6 +23,7 @@ import {
 } from "~/contract/email.ts";
 import { PERIOD_WORDS } from "~/lib/budget.ts";
 import { humanize, plural } from "~/lib/format.ts";
+import { loginWords } from "~/lib/login.ts";
 
 /** What each test is about, over the sentence that its server gives. */
 const TEST_TITLES: Record<EmailTestName, string> = {
@@ -239,7 +240,7 @@ export function sentenceOf({ state, open }: Pick<Standing, "state" | "open">): s
 /** Who stopped email. A stop that a later Crewlet wrote in another shape comes without. */
 export function stoppedBy(stop: EmailStop): string {
   if (stop.by_kind === "system") return "Crewlet itself";
-  return stop.by || "Somebody";
+  return stop.by ? loginWords(stop.by) : "Somebody";
 }
 
 /** The entries by where each is made: in the DNS of the domain, or where the server is rented. */

@@ -12,7 +12,7 @@
  * email stands can't be read.
  */
 
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import {
   Button,
   Callout,
@@ -60,7 +60,7 @@ type Asking =
   | null;
 
 export function EmailPane({ reading }: { reading: EmailReading }) {
-  const { status, standing, reload, tell } = reading;
+  const { status, standing, stop, reload, tell } = reading;
   const config = useQuery("config", undefined, { refetchOnFocus: true });
   const { refetch: rereadConfig } = config;
   const reread = useCallback(() => {
@@ -79,6 +79,13 @@ export function EmailPane({ reading }: { reading: EmailReading }) {
   useEffect(() => {
     if (saved) setAsking((now) => (now?.kind === "on" ? now : null));
   }, [saved]);
+  // THE BUTTON THAT TURNS EMAIL OFF GOES WITH IT, so the focus moves to the one that stays.
+  const button = useRef<HTMLButtonElement>(null);
+  const turnedOff = saved && asking?.kind === "off";
+  useEffect(() => {
+    if (turnedOff) return () => button.current?.focus();
+    return undefined;
+  }, [turnedOff]);
 
   const email = config.data ? emailOf(config.data) : null;
   const access = useConfigWriteAccess();
@@ -142,27 +149,19 @@ export function EmailPane({ reading }: { reading: EmailReading }) {
               onTurnOn={turnOn}
               onStop={() => begin({ kind: "stop" })}
               onLift={(stop) => begin({ kind: "lift", stop })}
+              button={button}
             />
           ) : (
             <>
               <QueryState error={reading.error} refusal={reading.refusal} loading={false} />
-              {on && (
-                <Callout
-                  variant="neutral"
-                  title="Email is on in the settings"
-                  action={
-                    <Button
-                      size="small"
-                      variant="danger"
-                      disabledReason={stopHeld}
-                      onClick={() => begin({ kind: "stop" })}
-                    >
-                      Stop email
-                    </Button>
-                  }
-                >
-                  It can be stopped while how it stands can’t be read.
-                </Callout>
+              {(on || stop) && (
+                <Unread
+                  stop={stop}
+                  held={stopHeld}
+                  onStop={() => begin({ kind: "stop" })}
+                  onLift={(stop) => begin({ kind: "lift", stop })}
+                  button={button}
+                />
               )}
             </>
           )}
@@ -273,6 +272,20 @@ interface Act {
   busy?: boolean;
 }
 
+const stopAct = (held: string | undefined, onPress: () => void): Act => ({
+  label: "Stop email",
+  variant: "danger",
+  held,
+  onPress,
+});
+
+const liftAct = (held: string | undefined, onPress: () => void): Act => ({
+  label: "Let email go on",
+  variant: "primary",
+  held,
+  onPress,
+});
+
 /**
  * One sentence that says how email stands, what follows from it, and the one button to press.
  *
@@ -291,6 +304,7 @@ function Stand({
   onTurnOn,
   onStop,
   onLift,
+  button,
 }: {
   status: EmailStatusAnswer;
   standing: Standing;
@@ -304,9 +318,10 @@ function Stand({
   onTurnOn: () => void;
   onStop: () => void;
   onLift: (stop: EmailStop) => void;
+  button: RefObject<HTMLButtonElement | null>;
 }) {
   const setUp = (label: string): Act => ({ label, variant: "primary", held, onPress: onSetUp });
-  const stop: Act = { label: "Stop email", variant: "danger", held: stopHeld, onPress: onStop };
+  const stop = stopAct(stopHeld, onStop);
   const elsewhere = !editable && <p>It is set up and turned on where the company is described.</p>;
 
   let tone: CalloutVariant = "neutral";
@@ -317,12 +332,7 @@ function Stand({
     case "stopped": {
       const standingStop = status.stop!;
       tone = "danger";
-      act = {
-        label: "Let email go on",
-        variant: "primary",
-        held: stopHeld,
-        onPress: () => onLift(standingStop),
-      };
+      act = liftAct(stopHeld, () => onLift(standingStop));
       more = (
         <>
           <p>
@@ -397,6 +407,63 @@ function Stand({
       );
   }
   return (
+    <State tone={tone} title={title} act={act} button={button}>
+      {more}
+    </State>
+  );
+}
+
+/** What is left to say and to do while how email stands can't be read. */
+function Unread({
+  stop,
+  held,
+  onStop,
+  onLift,
+  button,
+}: {
+  stop: EmailStop | null;
+  held: string | undefined;
+  onStop: () => void;
+  onLift: (stop: EmailStop) => void;
+  button: RefObject<HTMLButtonElement | null>;
+}) {
+  return stop ? (
+    <State
+      tone="danger"
+      title={sentenceOf({ state: "stopped", open: [] })}
+      act={liftAct(held, () => onLift(stop))}
+      button={button}
+    >
+      <p>
+        <StopWords stop={stop} />
+      </p>
+    </State>
+  ) : (
+    <State
+      tone="neutral"
+      title="Email is on in the settings"
+      act={stopAct(held, onStop)}
+      button={button}
+    >
+      <p>It can be stopped while how it stands can’t be read.</p>
+    </State>
+  );
+}
+
+function State({
+  tone,
+  title,
+  act,
+  button,
+  children,
+}: {
+  tone: CalloutVariant;
+  title: string;
+  act: Act | null;
+  button: RefObject<HTMLButtonElement | null>;
+  children: ReactNode;
+}) {
+  return (
     <Callout
       variant={tone}
       appearance="quiet"
@@ -405,6 +472,7 @@ function Stand({
       action={
         act && (
           <Button
+            ref={button}
             size="small"
             variant={act.variant}
             loading={act.busy}
@@ -416,7 +484,7 @@ function Stand({
         )
       }
     >
-      <div className="int-email-stand">{more}</div>
+      <div className="int-email-stand">{children}</div>
     </Callout>
   );
 }

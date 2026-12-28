@@ -117,14 +117,14 @@ export const ENTRIES: EmailEntry[] = [
     test: "spf",
     type: "TXT",
     name: DOMAIN,
-    value: "v=spf1 mx -all",
+    value: `v=spf1 ip4:${ADDRESS} -all`,
     answer: "yes",
     said: "It lists this server.",
   },
   {
     test: "dkim",
     type: "TXT",
-    name: `crewlet1._domainkey.${DOMAIN}`,
+    name: `crewlet-1a2b3c4d._domainkey.${DOMAIN}`,
     value: KEY,
     split: [KEY.slice(0, 255), KEY.slice(255)],
     answer: "yes",
@@ -134,17 +134,17 @@ export const ENTRIES: EmailEntry[] = [
     test: "dmarc",
     type: "TXT",
     name: `_dmarc.${DOMAIN}`,
-    value: "v=DMARC1; p=reject; adkim=s; aspf=s",
+    value: "v=DMARC1; p=reject; aspf=s",
     answer: "yes",
     said: "It is there.",
   },
   {
     test: "caa",
     type: "CAA",
-    name: SERVER,
-    value: '0 issue "letsencrypt.org"',
+    name: DOMAIN,
+    value: '0 issue ";"',
     answer: "no",
-    said: "Nothing says who may issue a certificate for this name. Email works without it.",
+    said: "This is advice, and nothing waits for it. An agent reads postmaster@agents.example.com, where a certificate authority may send the code that proves whose the domain is.",
   },
   {
     test: "reverse_name",
@@ -156,11 +156,19 @@ export const ENTRIES: EmailEntry[] = [
   },
 ];
 
+/** What the engine says of an entry that nobody has made. */
+const LACKS: Record<string, string> = {
+  mx: `${DOMAIN} has no MX entry, so nobody's email finds your agents. Enter: \`MX ${DOMAIN} 10 ${SERVER}.\``,
+  a: `${SERVER} has no A entry, so nobody finds your mail server. Enter: \`A ${SERVER} ${ADDRESS}\``,
+  spf: `${DOMAIN} has no SPF entry, so others can't tell your agents' email from a forgery. Enter: \`TXT ${DOMAIN} v=spf1 ip4:${ADDRESS} -all\``,
+  dkim: `crewlet-1a2b3c4d._domainkey.${DOMAIN} has no entry, so nobody can check the signature of your agents' email. Enter the TXT entry for that name: \`crewlet email status\` prints its value, whole and in two pieces.`,
+  dmarc: `${DOMAIN} has no DMARC entry, so other mail servers may let through what only claims to be from your agents. Enter: \`TXT _dmarc.${DOMAIN} v=DMARC1; p=reject; aspf=s\``,
+  reverse_name: `${ADDRESS} has no reverse name, and large mail servers take no email from such an address. Set it to ${SERVER} where you rent the server: its console calls it reverse DNS, rDNS or PTR.`,
+};
+
 /** The entries, with those of the kinds in `kinds` not made yet. */
 export const entriesWithout = (...kinds: string[]): EmailEntry[] =>
-  ENTRIES.map((e) =>
-    kinds.includes(e.test) ? { ...e, answer: "no", said: "There is no such entry yet." } : e,
-  );
+  ENTRIES.map((e) => (kinds.includes(e.test) ? { ...e, answer: "no", said: LACKS[e.test]! } : e));
 
 const room = (used: number, held: number, limit: number): EmailRoom => {
   const left = Math.max(0, limit - used - held);
@@ -251,7 +259,7 @@ export const WAITING: EmailStatusAnswer = {
   nodes: [
     server("node-a", {
       tests: tests({
-        dns: { answer: "no", said: "The DKIM entry isn't there. Make it as it stands below." },
+        dns: { answer: "no", said: LACKS.dkim! },
         out_25: {
           answer: "cant_tell",
           said: "Neither Gmail's nor Outlook.com's mail server answered. It is asked again.",

@@ -294,6 +294,21 @@ describe("turning it on", () => {
   });
 });
 
+test("turning it off asks once, and leaves the focus on the button that stays", async () => {
+  const on = { ...EMAIL_SETTINGS, enabled: true };
+  const calls = engine(on);
+  await open(OPEN, on);
+  const off = await button("Turn off email");
+  off.focus();
+  fireEvent.click(off);
+  const dialog = await screen.findByRole("alertdialog", { name: "Turn off email?" });
+  expect(saves(calls)).toEqual([]);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Turn off email" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(written(saves(calls)[0]!)).toEqual({ email: { enabled: false } });
+  expect(document.activeElement).toBe(await button("Stop email"));
+});
+
 describe("the stop", () => {
   const stopped = (call: EngineCall) =>
     call.path === "/email/stop" && call.method === "PUT"
@@ -390,7 +405,13 @@ describe("the stop", () => {
       enabled: true,
     });
     expect(await screen.findByText("Email is on in the settings")).toBeTruthy();
-    expect(await button("Stop email")).toBeTruthy();
+    fireEvent.click(await button("Stop email"));
+    const dialog = await screen.findByRole("alertdialog");
+    type(within(dialog).getByRole("textbox", { name: "Why" }), "a trial");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Stop email" }));
+    // WHAT THE PRESS DID IS ALL THAT IS KNOWN, and the way back is offered with it.
+    expect(await screen.findByText(/^Email is stopped: nothing comes in/)).toBeTruthy();
+    expect(await button("Let email go on")).toBeTruthy();
   });
 });
 
@@ -403,7 +424,7 @@ describe("what is missing", () => {
       .getAllByRole("listitem")
       .map((li) => li.textContent!);
     expect(rows).toHaveLength(2);
-    expect(rows[0]).toMatch(/^The DNS entries.*The DKIM entry isn't there.*Looked at .*No$/);
+    expect(rows[0]).toMatch(/^The DNS entries.* has no entry, so nobody can.*Looked at .*No$/);
     expect(rows[1]).toMatch(/^The way out.*Can’t tell$/);
     // ONE SERVER IS NOT NAMED, since there is no other.
     expect(rows.join()).not.toContain("node-a");

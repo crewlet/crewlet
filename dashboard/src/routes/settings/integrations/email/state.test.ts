@@ -21,6 +21,7 @@ import {
   entriesText,
   entryValue,
   standingOf,
+  stoppedBy,
   testTitle,
 } from "./state.ts";
 
@@ -44,6 +45,17 @@ describe("the one state", () => {
     const standing = standingOf(status);
     expect(standing.state).toBe("waiting");
     expect(standing.open).toEqual([]);
+  });
+});
+
+describe("who stopped it", () => {
+  it.each([
+    [{ by: "ana.ito", by_kind: "human" }, "ana.ito"],
+    [{ by: "token:founder", by_kind: "operator" }, "founder (API token)"],
+    [{ by: "outbox", by_kind: "system" }, "Crewlet itself"],
+    [{ by: "", by_kind: "" }, "Somebody"],
+  ])("%o", (by, said) => {
+    expect(stoppedBy({ ...STOPPED.stop!, ...by })).toBe(said);
   });
 });
 
