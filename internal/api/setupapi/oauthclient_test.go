@@ -111,8 +111,8 @@ func TestTheOneSignInClientIsAskedOnceWithTheEnginesRedirectURI(t *testing.T) {
 			t.Errorf("%s does not ask its sign-in", kind)
 		}
 	}
-	if products < 3 {
-		t.Fatalf("%d consent products, and AdMob, AdSense and Google Play are three", products)
+	if products == 0 {
+		t.Fatal("no consent product, and Google Play is one")
 	}
 
 	none := consentSurface(t, "")

@@ -1202,7 +1202,7 @@ test("a newer report that differs from what the reader set is theirs to decide, 
   expect(attentionQueue(input()).some((a) => a.subject === "atlas")).toBe(false);
 });
 
-/** The engine's redirect notice, naming a shared Google client and an MCP server's own. */
+/** The engine's redirect notice, naming Google's client and an MCP server's own. */
 const REDIRECT_NOTICE: Notice = {
   class: "oauth_redirect_moved",
   subject: { kind: "company" },
@@ -1216,10 +1216,7 @@ const REDIRECT_NOTICE: Notice = {
         vendor: "google",
         id: "123456789012-abcdefghij.apps.googleusercontent.com",
         label: "123456789012-abcdefgh…",
-        uses: [
-          { name: "adsense", title: "AdSense" },
-          { name: "admob", title: "AdMob" },
-        ],
+        uses: [{ name: "google_play", title: "Google Play" }],
         redirect: "https://old-tunnel.example.com/webhooks/mcp-oauth",
         at: "2026-01-01T09:00:00Z",
       },

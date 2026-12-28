@@ -156,21 +156,12 @@ func TestADocumentStoredBeforeGooglePlayValidatesUnchanged(t *testing.T) {
 	}
 }
 
-// THE ADMIN SIGN-IN IS OPTIONAL AND ITS CLIENT SHARED: a Play block with no
-// oauth validates, and one naming the client AdMob names, by the same secret,
-// validates too.
+// THE ADMIN SIGN-IN IS OPTIONAL: a Play block with no oauth validates.
 //
-// Mutation: make oauth required when enabled, as a consent product's, and the
-// first document is refused.
-func TestGooglePlaysAdminSignInIsOptionalAndItsClientShared(t *testing.T) {
+// Mutation: make oauth required when enabled, and the document is refused.
+func TestGooglePlaysAdminSignInIsOptional(t *testing.T) {
 	t.Parallel()
 	if _, err := config.ParseCompany([]byte(googlePlayDoc("    enabled: true", ""))); err != nil {
 		t.Fatalf("a Play block with no admin sign-in was refused: %v", err)
-	}
-	client := "    oauth: {client_id: \"123456789012-abc123.apps.googleusercontent.com\", " +
-		"client_secret: \"${GOOGLE_OAUTH_CLIENT_SECRET}\"}"
-	doc := googlePlayDoc("    enabled: true\n"+client+"\n  admob:\n    enabled: true\n"+client, "")
-	if _, err := config.ParseCompany([]byte(doc)); err != nil {
-		t.Errorf("Play and AdMob sharing one client were refused: %v", err)
 	}
 }

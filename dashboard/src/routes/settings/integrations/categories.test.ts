@@ -26,10 +26,9 @@ const keysOf = (groups: ReturnType<typeof shownDirectory>) =>
 
 test("with every growth product served, each sits in the group of what it does", () => {
   const shown = keysOf(shownDirectory(serving(...GROWTH_PRODUCTS)));
-  expect(shown.slice(-3)).toEqual([
+  expect(shown.slice(-2)).toEqual([
     ["Mobile apps", ["google_play"]],
     ["Advertising", ["meta_ads"]],
-    ["Ad revenue", ["adsense", "admob"]],
   ]);
 });
 
@@ -37,10 +36,7 @@ test("a line whose app is not served is drawn nowhere, and a group left empty is
   const unserved = ["google_play"];
   const shown = keysOf(shownDirectory(CATALOG.filter((e) => !unserved.includes(e.key))));
   expect(shown.map(([label]) => label)).not.toContain("Mobile apps");
-  expect(shown.slice(-2)).toEqual([
-    ["Advertising", ["meta_ads"]],
-    ["Ad revenue", ["adsense", "admob"]],
-  ]);
+  expect(shown.at(-1)).toEqual(["Advertising", ["meta_ads"]]);
 });
 
 test("this build draws the table over its own catalogue, every drawn app line served", () => {

@@ -5459,10 +5459,7 @@ describe("the OAuth clients a moved address left behind", () => {
               vendor: "google",
               id: "123456789012-abcdefghij.apps.googleusercontent.com",
               label: "123456789012-abcdefgh…",
-              uses: [
-                { name: "adsense", title: "AdSense" },
-                { name: "admob", title: "AdMob" },
-              ],
+              uses: [{ name: "google_play", title: "Google Play" }],
               redirect: "https://old-tunnel.example.com/webhooks/mcp-oauth",
               at: "2026-01-01T09:00:00Z",
             },
@@ -5494,11 +5491,11 @@ describe("the OAuth clients a moved address left behind", () => {
       name: "OAuth clients to add the new redirect URI to",
     });
     expect(clients.textContent).toContain("123456789012-abcdefgh…");
-    expect(clients.textContent).toContain("Google client of AdSense and AdMob");
+    expect(clients.textContent).toContain("Google client of Google Play");
     expect(clients.textContent).toContain("last signed in through old-tunnel.example.com");
     expect(
       within(clients).getByRole("link", { name: "Open Google sign-in" }).getAttribute("href"),
-    ).toBe("#/company/integrations/google?tab=settings&product=adsense");
+    ).toBe("#/company/integrations/google?tab=settings&product=google_play");
     expect(within(clients).getByRole("link", { name: "Open search" }).getAttribute("href")).toBe(
       "#/settings/mcp-tools/servers/search?tab=connection",
     );

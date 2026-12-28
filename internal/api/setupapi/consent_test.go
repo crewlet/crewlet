@@ -19,7 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/integration"
 )
 
-// fakeConsents signs in the kind "adsense" alone, recording who asked, and
+// fakeConsents signs in the kind "google_play" alone, recording who asked, and
 // comes back to callback.
 type fakeConsents struct {
 	mu       sync.Mutex
@@ -47,10 +47,10 @@ func (f *fakeConsents) StartConsent(_ context.Context, kind integration.Kind, by
 	defer f.mu.Unlock()
 	f.by = append(f.by, by)
 	switch kind {
-	case "adsense":
+	case "google_play":
 		return setupapi.ConsentSignIn{ID: f.id, Kind: string(kind), Status: "pending", StartedAt: pinned,
 			ExpiresAt: pinned.Add(15 * time.Minute), AuthorizeURL: "https://accounts.example.com/auth?state=s"}, nil
-	case "admob":
+	case "no_address":
 		return setupapi.ConsentSignIn{}, fmt.Errorf("%w: set api.external_url", setupapi.ErrNoConsentAddress)
 	case "turned_off":
 		return setupapi.ConsentSignIn{}, &setupapi.ConsentRefusal{Status: http.StatusConflict,
@@ -63,12 +63,12 @@ func (f *fakeConsents) ConsentSignIn(_ context.Context, id uuid.UUID) (setupapi.
 	if id != f.id {
 		return setupapi.ConsentSignIn{}, setupapi.ErrNoConsentSignIn
 	}
-	return setupapi.ConsentSignIn{ID: id, Kind: "adsense", Status: "approved", StartedAt: pinned,
+	return setupapi.ConsentSignIn{ID: id, Kind: "google_play", Status: "approved", StartedAt: pinned,
 		ExpiresAt: pinned.Add(15 * time.Minute)}, nil
 }
 
 func (f *fakeConsents) SignOutConsent(_ context.Context, kind integration.Kind, _ iam.Actor) (setupapi.ConsentSignOut, error) {
-	if kind != "adsense" {
+	if kind != "google_play" {
 		return setupapi.ConsentSignOut{}, setupapi.ErrConsentNotSignedIn
 	}
 	return setupapi.ConsentSignOut{Kind: string(kind), Revocation: "shared", Said: "Crewlet deleted its copy."}, nil
@@ -91,7 +91,7 @@ func TestAConsentSignInIsStartedReadAndGivenUpThroughSetup(t *testing.T) {
 	s.mux = http.NewServeMux()
 	mount(t, s.mux, s.setup, s.config)
 
-	res := s.do(t, http.MethodPost, "/setup/integrations/adsense/consent", "{}", nil)
+	res := s.do(t, http.MethodPost, "/setup/integrations/google_play/consent", "{}", nil)
 	body := decode(t, res)
 	if res.Code != http.StatusCreated || body["authorize_url"] != "https://accounts.example.com/auth?state=s" ||
 		body["status"] != "pending" {
@@ -104,7 +104,7 @@ func TestAConsentSignInIsStartedReadAndGivenUpThroughSetup(t *testing.T) {
 		kind, code string
 		status     int
 	}{
-		{"admob", "no_external_url", http.StatusConflict},
+		{"no_address", "no_external_url", http.StatusConflict},
 		{"turned_off", "vendor_refused", http.StatusConflict},
 		{"jira", "unknown_kind", http.StatusNotFound},
 	} {
@@ -120,16 +120,16 @@ func TestAConsentSignInIsStartedReadAndGivenUpThroughSetup(t *testing.T) {
 	if res := s.do(t, http.MethodGet, "/setup/consent-sign-ins/"+uuid.NewString(), "", nil); res.Code != http.StatusNotFound {
 		t.Errorf("a poll of an unknown sign-in = %d", res.Code)
 	}
-	res = s.do(t, http.MethodDelete, "/setup/integrations/adsense/consent", "", nil)
+	res = s.do(t, http.MethodDelete, "/setup/integrations/google_play/consent", "", nil)
 	if got := decode(t, res); res.Code != http.StatusOK || got["revocation"] != "shared" {
 		t.Errorf("a sign-out = %d %v", res.Code, got)
 	}
-	if res := s.do(t, http.MethodDelete, "/setup/integrations/admob/consent", "", nil); res.Code != http.StatusNotFound {
+	if res := s.do(t, http.MethodDelete, "/setup/integrations/jira/consent", "", nil); res.Code != http.StatusNotFound {
 		t.Errorf("a sign-out nobody signed in to = %d", res.Code)
 	}
 
 	unwired := newSurface(t)
-	if res := unwired.do(t, http.MethodPost, "/setup/integrations/adsense/consent", "{}", nil); res.Code != http.StatusNotImplemented ||
+	if res := unwired.do(t, http.MethodPost, "/setup/integrations/google_play/consent", "{}", nil); res.Code != http.StatusNotImplemented ||
 		!strings.Contains(res.Body.String(), "consent") {
 		t.Errorf("an unwired start = %d %s", res.Code, res.Body)
 	}
@@ -138,7 +138,7 @@ func TestAConsentSignInIsStartedReadAndGivenUpThroughSetup(t *testing.T) {
 // A CONSENT SIGN-IN READS AS THE GRANT THE ENGINE HOLDS: the requirement is
 // present once the grant is held, and its check answers done, so a plan whose
 // required sign-in is held moves on. Mutation: leave Present unset for a
-// consent requirement, and AdSense's sign-in reads missing for ever.
+// consent requirement, and Google Play's sign-in reads missing for ever.
 func TestAConsentSignInReadsAsTheGrantTheEngineHolds(t *testing.T) {
 	t.Parallel()
 	fake := &fakeConsents{id: uuid.New(), held: map[integration.Kind]bool{}}
@@ -149,16 +149,16 @@ func TestAConsentSignInReadsAsTheGrantTheEngineHolds(t *testing.T) {
 	s.mux = http.NewServeMux()
 	mount(t, s.mux, s.setup, s.config)
 	s.seed(t)
-	if r := requirementOf(t, s, "adsense", "google_sign_in"); r["present"] != false {
+	if r := requirementOf(t, s, "google_play", "google_sign_in"); r["present"] != false {
 		t.Fatalf("an unheld grant reads %v, want not present", r)
 	}
 	fake.mu.Lock()
-	fake.held[integration.KindAdSense] = true
+	fake.held[integration.KindGooglePlay] = true
 	fake.mu.Unlock()
-	if r := requirementOf(t, s, "adsense", "google_sign_in"); r["present"] != true {
+	if r := requirementOf(t, s, "google_play", "google_sign_in"); r["present"] != true {
 		t.Fatalf("a held grant reads %v, want present", r)
 	}
-	res := s.do(t, http.MethodGet, "/setup/integrations/adsense/requirements/google_sign_in/check", "", nil)
+	res := s.do(t, http.MethodGet, "/setup/integrations/google_play/requirements/google_sign_in/check", "", nil)
 	if body := decode(t, res); res.Code != http.StatusOK || body["outcome"] != "done" {
 		t.Errorf("the sign-in's check = %d %v, want done", res.Code, body)
 	}
@@ -178,7 +178,7 @@ func TestASignInThatCannotBeReadIsUnread(t *testing.T) {
 	s.mux = http.NewServeMux()
 	mount(t, s.mux, s.setup, s.config)
 	s.seed(t)
-	res := s.do(t, http.MethodGet, "/setup/integrations/adsense/requirements/google_sign_in/check", "", nil)
+	res := s.do(t, http.MethodGet, "/setup/integrations/google_play/requirements/google_sign_in/check", "", nil)
 	if body := decode(t, res); res.Code != http.StatusOK || body["outcome"] != "unread" {
 		t.Errorf("an unread sign-in's check = %d %v, want unread", res.Code, body)
 	}

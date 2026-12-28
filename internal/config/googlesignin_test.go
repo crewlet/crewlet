@@ -4,77 +4,62 @@ import (
 	"strings"
 	"testing"
 
-	_ "github.com/crewlet/crewlet/internal/admob"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/googleauth"
 )
 
-// signInDoc is a company whose google_cloud block names the one sign-in
-// client, and whose AdMob block is written as admob.
-func signInDoc(shared, admob string) string {
-	return `
-name: Acme
-providers:
-  sandbox: {fake: true}
-  llm:
-    fast:
-      model: claude-golden
-integrations:
-  google_cloud:
-` + shared + `
-  admob:
-` + admob + `
-roles:
-  - name: Finance
-    handle: finance
-    llm: fast
-`
+// signInDoc is a company with Google Play as play, whose google_cloud block
+// names shared as its sign-in client.
+func signInDoc(shared, play string) string {
+	return strings.Replace(googlePlayDoc(play, ""), "  google_play:\n",
+		"    sign_in_client: "+shared+"\n  google_play:\n", 1)
 }
 
-const sharedClient = `    sign_in_client:
-      client_id: "123456789012-shared.apps.googleusercontent.com"
-      client_secret: ${GOOGLE_SIGN_IN_CLIENT_SECRET}`
+const sharedClient = `{client_id: "123456789012-shared.apps.googleusercontent.com", client_secret: "${GOOGLE_SIGN_IN_CLIENT_SECRET}"}`
 
-// ONE SIGN-IN CLIENT SERVES EVERY CONSENT PRODUCT: AdMob with no oauth of its
-// own validates where google_cloud names sign_in_client and signs in as it,
-// and its own oauth, where written, overrides it.
+// THE ADMIN SIGN-IN IS MADE AS THE SHARED CLIENT UNLESS GOOGLE PLAY NAMES ITS
+// OWN: with no oauth of its own it signs in as google_cloud's sign_in_client,
+// and its own oauth, where written, overrides that.
 //
-// Mutation: require AdMob's own oauth again, or read the shared client before
-// the product's own, and a case goes red.
-func TestAConsentProductSignsInAsTheSharedClientUnlessItNamesItsOwn(t *testing.T) {
+// Mutation: read the shared client before the product's own, and a case goes
+// red.
+func TestAProductSignsInAsTheSharedClientUnlessItNamesItsOwn(t *testing.T) {
 	t.Parallel()
-	c, err := config.ParseCompany([]byte(signInDoc(sharedClient, "    enabled: true")))
-	if err != nil {
-		t.Fatalf("AdMob on the shared client was refused: %v", err)
-	}
-	if got := googleauth.SignInClient(c, c.Integrations.AdMob.OAuth).ID; got !=
-		"123456789012-shared.apps.googleusercontent.com" {
-		t.Errorf("AdMob signs in as %q, want the shared client", got)
-	}
-	own, err := config.ParseCompany([]byte(signInDoc(sharedClient, "    enabled: true\n"+adMobClient)))
-	if err != nil {
-		t.Fatalf("AdMob with its own client was refused: %v", err)
-	}
-	if got := googleauth.SignInClient(own, own.Integrations.AdMob.OAuth).ID; got !=
-		"123456789012-abc123def456.apps.googleusercontent.com" {
-		t.Errorf("AdMob with its own client signs in as %q, want its own", got)
+	for own, want := range map[string]string{
+		"": "123456789012-shared.apps.googleusercontent.com",
+		"\n    oauth: {client_id: \"123456789012-own.apps.googleusercontent.com\", client_secret: \"${OWN}\"}": "123456789012-own.apps.googleusercontent.com",
+	} {
+		c, err := config.ParseCompany([]byte(signInDoc(sharedClient, "    enabled: true"+own)))
+		if err != nil {
+			t.Fatalf("Google Play with its own client %q was refused: %v", own, err)
+		}
+		if got := googleauth.SignInClient(c, c.Integrations.GooglePlay.OAuth).ID; got != want {
+			t.Errorf("Google Play signs in as %q, want %q", got, want)
+		}
 	}
 }
 
-// THE SHARED CLIENT IS HELD TO GOOGLE'S SHAPES whether or not Google Cloud is
-// on, and AdMob with neither client is refused naming its own field.
-func TestTheSharedSignInClientIsHeldToItsShapes(t *testing.T) {
+// A SIGN-IN CLIENT IS HELD TO GOOGLE'S SHAPES wherever a block names one, and
+// each refusal names its field.
+//
+// Mutation: drop any of the client's checks, and its case is accepted.
+func TestASignInClientIsHeldToItsShapes(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct{ name, shared, admob, path string }{
-		{"a client ID of another shape", "    sign_in_client:\n      client_id: \"abc\"\n      client_secret: ${S}",
-			"    enabled: false", "integrations.google_cloud.sign_in_client.client_id"},
-		{"no client secret", "    sign_in_client:\n      client_id: \"1-a.apps.googleusercontent.com\"",
-			"    enabled: false", "integrations.google_cloud.sign_in_client.client_secret"},
-		{"AdMob with no client at all", "    enabled: false", "    enabled: true", "integrations.admob.oauth"},
+	const id = `client_id: "1-a.apps.googleusercontent.com"`
+	for _, tc := range []struct{ name, client, field string }{
+		{"a client ID of another shape", `{client_id: abc, client_secret: "${S}"}`, "client_id"},
+		{"no client ID", `{client_secret: "${S}"}`, "client_id"},
+		{"a client ID longer than a grant names", `{client_id: "` + strings.Repeat("1", 2100) + `", client_secret: "${S}"}`, "client_id"},
+		{"no client secret", "{" + id + "}", "client_secret"},
+		{"a project that is no ID", "{" + id + `, client_secret: "${S}", project: "Acme Sign-in"}`, "project"},
 	} {
-		_, err := config.ParseCompany([]byte(signInDoc(tc.shared, tc.admob)))
-		if err == nil || !strings.Contains(err.Error(), tc.path) {
-			t.Errorf("%s: refused with %v, want the field %s named", tc.name, err, tc.path)
+		for where, doc := range map[string]string{
+			"integrations.google_cloud.sign_in_client.": signInDoc(tc.client, "    enabled: true"),
+			"integrations.google_play.oauth.":           googlePlayDoc("    enabled: true\n    oauth: "+tc.client, ""),
+		} {
+			if _, err := config.ParseCompany([]byte(doc)); err == nil || !strings.Contains(err.Error(), where+tc.field) {
+				t.Errorf("%s: refused with %v, want the field %s named", tc.name, err, where+tc.field)
+			}
 		}
 	}
 }

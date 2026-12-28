@@ -5,8 +5,8 @@
  * # Grouped by need, Crewlet's own service first
  *
  * Chat, Work tracking, Docs and knowledge, Code, Cloud and
- * Infrastructure, then the apps a company grows with: Mobile apps,
- * Advertising and Ad revenue (`categories.ts`). Each of
+ * Infrastructure, then the apps a company grows with: Mobile apps
+ * and Advertising (`categories.ts`). Each of
  * Crewlet's own services opens its group (Chatlet, Worklet, Doclet, Gitlet), so
  * the built-in answer to a need sits beside the apps that answer it in its
  * place, with In use or Not in use on its line. Each names Crewlet beside

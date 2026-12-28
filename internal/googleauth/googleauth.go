@@ -31,10 +31,11 @@
 // ([GrowthAccountID], [ReaderAccountID]) and their tokens never leave the
 // engine (ADR-0172).
 //
-// # A product that refuses service accounts takes a person's consent
+// # What a person has to consent to
 //
-// AdSense and AdMob accept no service account. Such a product registers a
-// [Consent]: its one scope and the company's own OAuth client. This package
+// A product that needs a person's own sign-in (an admin's, to add each seat's
+// identity there) registers a [Consent]: its scopes and the company's own
+// OAuth client. This package
 // holds Google's consent facts (the fixed endpoints, [ConsentParams], the
 // exact-scope check, a client's Cloud project and the Testing-mode reading);
 // the grant itself is the engine's, one implementation with the MCP servers'
