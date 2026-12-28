@@ -89,9 +89,9 @@ func (l *Log) Write(ctx context.Context, d email.Draft, file *objstore.Object) (
 // that is not in the book, or no longer, is an [email.ErrLost].
 func (l *Log) Said(ctx context.Context, id uuid.UUID) (standing email.Standing, said bool, err error) {
 	err = l.certain(ctx, wholeLog, func(v *view) error {
-		row, err := v.email(id)
-		if err != nil {
-			return err // no row, and so no word: an empty one would have said its own
+		row, lost := v.email(id)
+		if lost != nil {
+			return lost // no row, and so no word: an empty one would have said its own
 		}
 		standing, said = book.Said(row)
 		return nil
