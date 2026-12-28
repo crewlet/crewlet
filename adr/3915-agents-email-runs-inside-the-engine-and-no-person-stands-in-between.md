@@ -29,6 +29,8 @@
   - `internal/agent/builtin.TestAnAnswerGoesOnlyToWhoWrote`
   - `internal/agent/builtin.TestTheBytesThatAreCheckedAreTheBytesThatLeave`
   - `internal/agent/builtin.TestAnAgentReadsOnlyWhatTheCheckLetThrough`
+  - `internal/agent/builtin.TestAnOutsidersWorkWritesFirstToNobodyOutside`
+  - `internal/agent/builtin.TestAColleagueSeesOnlyEmailTheyMaySee`
   - `internal/engine.TestNoSecretOfTheCompanyLeavesInAnEmail`
   - `internal/email/mailready.TestThePrintedEntriesProveOurOwnEmail`
   - `internal/engine.TestCantTellNeitherOpensNorShuts`
@@ -74,6 +76,12 @@ the company's, takes there only what is proven to come from that one writer, and
 nobody answers. The address is a credential: an administrator or its agent sees
 it, and nobody else.
 
+An agent writes to somebody who has not written only in work of the company's
+own: for one of its people, an agent or a schedule, or by itself. Work for
+somebody outside says so through every hand it is passed on to, and writes to
+nobody but them. The check reads who asked for such an email and for what as the
+engine has it, and never as the agent says it.
+
 What no agent reads or wrote needs no model: a fixed sentence of the engine's
 own, such as the one for whoever waited in vain, and an automatic reply or a
 notice of failed delivery. Of a notice an agent learns why its email came back, as
@@ -90,9 +98,10 @@ be made or doesn't arrive. A node that hasn't read the switch, the stop or the
 company's hold has no email.
 
 What this forbids: a way to an agent for a stranger's words, or out for an
-agent's, that skips the rules or the checks, a setting that turns off one of them
-alone, code of the engine's own process that opens a message, and a check that has
-a tool or whose silence counts as a yes.
+agent's, that skips the rules or the checks, an email to somebody new by the work
+of somebody outside, a setting that turns off one of them alone, code of the
+engine's own process that opens a message, and a check that has a tool or whose
+silence counts as a yes.
 
 ## Why the obvious alternative is wrong
 

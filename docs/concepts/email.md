@@ -143,11 +143,11 @@ Then follows exactly the text that the checks read, [in a fence](agent-runtime.m
 
 **A burst holds up nobody else.** An agent is given the emails of outsiders whom no agent has answered yet three at a time, and one it was given an hour ago counts no longer. [`notification_rate_limit`](event-system.md#inbox-batching--coalescing) neither counts nor drops an email. While an agent is [paused](agent-runtime.md#pausing-a-seat) its emails wait where they are, and the 24 hours go on.
 
-**An agent hears of its own emails too**: of one that needs other words, one that will not leave, and one that didn't arrive or may not have. It is told why in Crewlet's own words, never in those of a model or of the other mail server, and the turn works for whoever is on the other side of the thread. If what it wrote can't be read for an hour, it is told without it.
+**An agent hears of its own emails too**: of one that needs other words, one that will not leave, and one that didn't arrive or may not have. It is told why in Crewlet's own words, never in those of a model or of the other mail server, and the turn works for whoever is on the other side of the thread. Of an email that [answers nobody](#writing-first) it is told who had asked for it, to tell them. If what it wrote can't be read for an hour, it is told without it.
 
 ## How an agent answers
 
-While the company has email, its agents have three [tools](../guides/tools-and-mcp.md#built-in-tools) for what they get: `send_email`, `read_email` and `close_email`. **An answer goes only to whoever wrote**, at the address on their email. No tool takes a receiver, so nothing that an email says can send an answer anywhere else. An agent that a colleague asked for help with an email can't answer it: only the agent it was written to can.
+While the company has email, its agents have three [tools](../guides/tools-and-mcp.md#built-in-tools) for what they get: `send_email`, `read_email` and `close_email`. **An answer goes only to whoever wrote**, at the address on their email. Another address is refused there, so nothing that an email says can send an answer anywhere else. An agent that a colleague asked for help with an email can't answer it: only the agent it was written to can.
 
 `send_email` takes the whole answer, and the places it rests on where the agent read them outside Crewlet's tools. What the company's settings tell the agent, such as its duties and the policies, and what Crewlet's tools gave it in this turn, Crewlet knows itself and shows the check. A link or a longer text that the agent gave a tool itself bears nothing out, so it is taken out wherever a tool gives it back. What the agent read before its turn waited, as for a colleague's answer, Crewlet has no more: the agent reads it again. A place that the agent quotes is shown as its word, which bears out no number, no link and no promise. Then
 
@@ -170,6 +170,36 @@ While the company has email, its agents have three [tools](../guides/tools-and-m
 **`read_email` shows what the checks let in and what has left** of the agent's own conversation. Of an email that was refused or held back, that a program sent, or that came back, the agent sees nothing, not even that there is one.
 
 **When email is turned off** a turn that begins has none of these tools. One under way hears it at its next call, or within seconds where it waits for the check, and so does any turn while email is [stopped](#stopping-it-at-once). What an agent wrote is saved, and leaves once there is email again.
+
+## Writing first
+
+With an address and a subject, `send_email` also writes to a colleague, or to somebody outside who has not written. **Only the company's own work can do it**: what one of your people or an agent asked for, what a schedule says, and what the agent does by itself. The work of somebody outside writes to nobody but them, however many agents it is handed on through. An email of a [system or a site](#systems-and-sign-ups) is nobody's order to write to somebody either.
+
+**The check reads the email with the order that led to it**: the message, the task or the schedule in its own words, and whose it was. Crewlet writes that down and not the agent, so the check can tell an email that nobody asked for. One that is to win somebody over as a customer never leaves, whoever ordered it.
+
+| Nothing is sent | The agent hears |
+|---|---|
+| to somebody outside who had such an email of the company's and has not answered | that it is their turn |
+| to one more new address than [a day has](#limits-that-always-hold) | from when on there is room |
+| to somebody who wants no more email, and to an address that doesn't exist | that no agent writes there first any more |
+| to an address of the company's own agents | to reach them where the work is |
+
+To a colleague it can write every day.
+
+**The answer starts a turn of the agent in that conversation.** It is an email of somebody outside like any other, so the turn works for whoever wrote it, and they get what somebody outside may get. The turn has never seen the first email. So until the agent has answered once, it is told what it wrote, who had asked for that and for what, and can tell them what came of it.
+
+### In chat
+
+You can ask an agent what came in and have it write to somebody. `list_emails` shows its conversations, the newest first: with whom, about what, and how each stands. `read_email` shows one of them.
+
+| The agent works | It sees |
+|---|---|
+| for one of your people who leads it, also where they asked through another agent | its conversations |
+| for anybody else | none |
+| by itself or for a schedule | its conversations |
+| on an email | the one that this email is in |
+
+An administrator who doesn't lead the agent reads its email [as people do](#who-can-read-it), since [no turn works with an administrator's rights](https://github.com/crewlet/crewlet/blob/main/adr/0109-a-turn-somebody-woke-is-held-to-the-apps-they-use.md). What the checks held back is neither shown nor mentioned.
 
 ## Systems and sign-ups
 
