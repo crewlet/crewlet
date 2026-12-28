@@ -426,7 +426,7 @@ func (n *DownNode) does(ctx context.Context, order NodeOrder) (coord.NodeAway, e
 		if err != nil {
 			return coord.NodeAway{}, err
 		}
-		told.Mode = string(mode)
+		told.Mode, told.LastCopies = string(mode), n.told.LastCopies // Said once more, to whoever starts it.
 		n.refuses = ErrNodeStarting
 	}
 	n.told = told

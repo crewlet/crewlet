@@ -736,8 +736,10 @@ members a restart is refused:
   many go as the others can spare. A node that waits says for whom.
 
 A copy that the node's own broker [no longer
-writes](deployment.md#a-stream-that-is-no-longer-written) never holds its restart up, since
-only that mends it. Nor does such a node wait for
+writes](deployment.md#a-stream-that-is-no-longer-written) holds its restart up only where it [may
+be the last whole one](deployment.md#where-the-stopped-copies-may-be-the-last-whole-ones): the
+refusal then says to copy the node's `store_dir` first, and a stop goes. Any other is mended by
+nothing but that restart. Nor does such a node wait for
 another one's, or for another node that was told to restart and only waits: two of
 them would wait for each other. A node that somebody drained doesn't hold it either,
 since that one stays up until it is restarted itself. And one that no longer writes the broker's list of
@@ -790,8 +792,11 @@ Two kinds of pair do wait for each other, both while a node no longer writes the
 `-force` has the node you name go all the same. A refusal says what to do first, and
 offers forcing except where another member's copy is known to lack messages that this
 node's holds, since no other node may have them, or where a member has just crashed for the
-first time in ten minutes: whatever the refusal is for, a minute tells whether its copies do. Where not
-every copy could be compared, or [only a mailbox's seem to lack
+first time in ten minutes: whatever the refusal is for, a minute tells whether its copies do.
+Where the node no longer writes copies that [may be the last whole
+ones](deployment.md#where-the-stopped-copies-may-be-the-last-whole-ones), a restart with `-force`
+starts them again at once, and what only they hold can be lost. So a refusal names it only behind
+copying the node's `store_dir`, and it counts for the copies that had stopped by then. Where not every copy could be compared, or [only a mailbox's seem to lack
 some](deployment.md#a-member-whose-copy-is-short), it says that forcing may lose messages
 that only this node's copies hold. A stop by the machine itself (`SIGTERM`) is never held up ([ADR-3395](https://github.com/crewlet/crewlet/blob/main/adr/3395-a-node-restarts-when-the-fleet-can-spare-it.md)).
 
@@ -799,7 +804,9 @@ that only this node's copies hold. A stop by the machine itself (`SIGTERM`) is n
 where they are, and whichever node takes each seat runs its turn again, so what a
 turn had done outside Crewlet may be done twice. Asked again with `-now`, a node that
 waits for anything stops waiting, for another member's copy that lacks messages too:
-messages that only this node's copies hold may be lost then.
+messages that only this node's copies hold may be lost then. It doesn't pass by copies of
+its own that [may be the last whole ones](deployment.md#where-the-stopped-copies-may-be-the-last-whole-ones):
+that takes `-force`.
 
 **A node never hangs halfway down.** Once nothing is left to wait for, one that isn't
 down within [150 s](../concepts/agent-runtime.md#graceful-shutdown) ends itself.
@@ -823,7 +830,9 @@ crewlet fleet start node-b -wait
 
 It drains and goes down when the fleet can spare it, as for a
 [restart](#restarting-or-draining-a-node), and goes past nobody for a copy that some
-broker no longer writes, since only a restart mends that. Since it isn't back in seconds,
+broker no longer writes, since only a restart mends that. Where the node's own copies [may be the last
+whole ones](deployment.md#where-the-stopped-copies-may-be-the-last-whole-ones) it goes too, and its
+answer says what to copy before you start it. Since it isn't back in seconds,
 it leaves nothing that only it can do or mend:
 
 - **Another node has to have its roles.** A stop is refused while the company needs a role

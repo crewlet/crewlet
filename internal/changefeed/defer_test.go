@@ -1092,17 +1092,127 @@ func TestAnEntryANewerBuildKeptIsLeft(t *testing.T) {
 	}
 }
 
-// A REPLAY WHOSE LISTING FAILS SAYS SO, so the feed lists again at its next
-// open rather than taking an unread store for an empty one.
-//
-// Mutation: report a failed listing as a replay done, and a feed whose broker
-// blinked at its start never replays what it kept.
-func TestAReplayWhoseListingFailsSaysSo(t *testing.T) {
-	t.Parallel()
-	f := newFleet(t)
-	n := f.join(t, true)
-	f.letters.Broker().Fail()
-	if changefeed.Replay(t.Context(), n.feed, n.docs) {
-		t.Error("a replay whose listing failed reported itself done")
+// outLetters is a dead-letter store that lists nothing while it is out, counts its
+// listings, and reads no frame, for as long as its caller waits, while it is stuck.
+type outLetters struct {
+	changefeed.DeadLetters
+	out, stuck atomic.Bool
+	listed     atomic.Int64
+}
+
+func (o *outLetters) DeadLettersOn(ctx context.Context, subject string) ([]queue.Kept, error) {
+	o.listed.Add(1)
+	if o.out.Load() {
+		return nil, fmt.Errorf("list the dead letters on %s: %w", subject, queue.ErrUnavailable)
 	}
+	return o.DeadLetters.DeadLettersOn(ctx, subject)
+}
+
+func (o *outLetters) DeadLetterFrame(ctx context.Context, subject string, seq uint64) ([]byte, bool, error) {
+	if o.stuck.Load() {
+		<-ctx.Done()
+		return nil, false, ctx.Err()
+	}
+	return o.DeadLetters.DeadLetterFrame(ctx, subject, seq)
+}
+
+// A REPLAY WHOSE LISTING FAILED LISTS AGAIN WHILE ITS FEED RUNS, beside the records
+// the feed goes on waking for, and once it has listed never again.
+//
+// A feed opens once and reads for days, so a replay asked again only at the next open
+// leaves what the feed kept to its retention for one failed read of the broker. In a
+// bubble, so the schedule passes on its clock.
+//
+// Mutation: ask again only at the next open, and the kept record wakes nobody; list
+// before the first delivery until a listing answers, and the live record waits for it.
+func TestAReplayWhoseListingFailedListsAgainWhileItsFeedRuns(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newFleet(t)
+		deadLetterOf(t, f, keptRecord(newClock()))
+		letters := &outLetters{DeadLetters: f.letters}
+		letters.out.Store(true)
+		n := f.joinWith(t, letters, f.claims)
+		runFeed(t, n.feed)
+
+		live := aRecord(n.clock.now(), 1)
+		live.Key, live.Position = "item/live", 9
+		n.docs.deliver(live)
+		time.Sleep(changefeed.Ceiling(n.feed))
+		synctest.Wait()
+		if got := n.pub.count(); got != 1 {
+			t.Fatalf("a feed whose dead letters cannot be listed published %d wake(s), want the live record's", got)
+		}
+
+		letters.out.Store(false)
+		time.Sleep(2 * changefeed.Ceiling(n.feed))
+		synctest.Wait()
+		if wakes, left := n.pub.count(), len(n.kept(t)); wakes != 2 || left != 0 {
+			t.Fatalf("once its dead letters list again the feed has published %d wake(s) and keeps %d "+
+				"entries, want the kept record's wake beside the live one's, and its entry dropped", wakes, left)
+		}
+		listed := letters.listed.Load()
+		time.Sleep(4 * changefeed.Ceiling(n.feed))
+		synctest.Wait()
+		if again := letters.listed.Load() - listed; again != 0 {
+			t.Errorf("a feed that has replayed listed its dead letters %d time(s) more, want none", again)
+		}
+	})
+}
+
+// A REPLAY ITS CONSUMER'S END CUT SHORT IS NOT DONE: the feed's next open begins it
+// again, or every entry it had not reached would wait for the next start of a node.
+//
+// Mutation: report a replay done though its context ended, and neither record wakes
+// anybody.
+func TestAReplayCutShortByItsConsumersEndIsBegunAgain(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newFleet(t)
+		first := keptRecord(newClock())
+		second := first
+		second.Key, second.Position = "item/second", first.Position+1
+		deadLetterOf(t, f, first)
+		deadLetterOf(t, f, second)
+		letters := &outLetters{DeadLetters: f.letters}
+		letters.out.Store(true)
+		n := f.joinWith(t, letters, f.claims)
+		runFeed(t, n.feed)
+		synctest.Wait()
+
+		letters.stuck.Store(true)
+		letters.out.Store(false)
+		time.Sleep(changefeed.Ceiling(n.feed))
+		synctest.Wait()
+		if listed, wakes := letters.listed.Load(), n.pub.count(); listed != 2 || wakes != 0 {
+			t.Fatalf("the replay listed %d times and published %d wake(s), want it held at the first frame "+
+				"of its second listing", listed, wakes)
+		}
+
+		letters.stuck.Store(false)
+		n.docs.mu.Lock()
+		n.docs.closeNext = true
+		n.docs.mu.Unlock()
+		time.Sleep(changefeed.Ceiling(n.feed))
+		synctest.Wait()
+		if wakes, left := n.pub.count(), len(n.kept(t)); wakes != 2 || left != 0 {
+			t.Errorf("after its consumer was opened again the feed published %d wake(s) and keeps %d "+
+				"entries, want both records' wakes and none kept", wakes, left)
+		}
+	})
+}
+
+// runFeed runs feed until the case ends, which waits for it to return.
+func runFeed(t *testing.T, feed *changefeed.Feed) {
+	t.Helper()
+	ctx, stop := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		feed.Run(ctx)
+	}()
+	t.Cleanup(func() {
+		stop()
+		<-done
+	})
 }

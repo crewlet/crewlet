@@ -252,7 +252,15 @@ func (e *NotFound) Unwrap() error { return ErrNotFound }
 // socket frame carries a JSON object, and a REST call carries a query string.
 // Without it each question would need two readers, which is where a filter
 // honoured on one path and ignored on the other comes from.
-type Params struct{ values map[string]any }
+type Params struct {
+	values map[string]any
+	// inURL is that they came in a request's address ([FromQuery]).
+	inURL bool
+}
+
+// InURL is whether the parameters came in a request's address, which every proxy on the way
+// writes down, and not in a body: for a question that takes something no address may hold.
+func (p Params) InURL() bool { return p.inURL }
 
 // FromMap reads a socket frame's params, or a tool call's: those decode their
 // numbers as [json.Number] (internal/tools/toolargs), which every accessor
@@ -294,7 +302,7 @@ func FromQuery(q url.Values) Params {
 			values[key] = list[0]
 		}
 	}
-	return Params{values: values}
+	return Params{values: values, inURL: true}
 }
 
 // With returns a copy carrying one more parameter.
@@ -310,7 +318,7 @@ func (p Params) With(key, value string) Params {
 	values := make(map[string]any, len(p.values)+1)
 	maps.Copy(values, p.values)
 	values[key] = value
-	return Params{values: values}
+	return Params{values: values, inURL: p.inURL}
 }
 
 // String reads a string parameter, or "".

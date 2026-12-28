@@ -23,6 +23,8 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/email/book"
+	"github.com/crewlet/crewlet/internal/email/book/booktest"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/eventfan"
@@ -211,6 +213,7 @@ func everySeam(t *testing.T) queries.Sources {
 
 		IssueReports: issuereport.New(issuereport.Config{Store: coordmemory.NewFleet()}),
 		Email:        emailOf{},
+		EmailBook:    booktest.New(func() book.Limits { return book.Limits{} }),
 		AgentAccess:  func(context.Context) ([]queries.AgentAccessRow, error) { return nil, nil },
 		// WHAT DELEGATES DECIDED, read off an access log holding nothing.
 		Delegated: emptyVerdicts{},
@@ -578,6 +581,8 @@ var readOutsideTheDashboard = map[string]string{
 	"code_repo_readers": "an admin's script: GET /gitlet/repos/{name}/readers, as docs/guides/gitlet.md prints it",
 	"advisor_capacity":  "the Advisor's deep run and an admin's script: GET /advisor/capacity (docs/guides/advisor.md)",
 	"email_status":      "`crewlet email status`: GET /email/status (docs/concepts/email.md)",
+	"email_messages":    "`crewlet email list`: POST /email/messages/search (docs/concepts/email.md)",
+	"email_message":     "`crewlet email show`: GET /email/messages/{id} (docs/concepts/email.md)",
 }
 
 // AND THE SWEEP ITSELF CANNOT GO QUIET.

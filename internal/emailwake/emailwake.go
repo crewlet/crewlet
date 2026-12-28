@@ -15,12 +15,16 @@
 // will not leave or did not arrive. The reason is one of a closed list and said in the
 // engine's words, never in those of a model or of the other mail server.
 //
-// # One email is one turn
+// # An email starts one turn at most
 //
 // The wake of an email that came has the email's own id, so every copy of it is that one
 // wake, whichever server sent it and however often. One email of the agent's can have
 // several things to tell, so the id of such a wake is made of the email, its state and how
 // often other words were asked for ([WakeID]).
+//
+// SEVERAL OF ONE THREAD THAT WAIT TOGETHER ARE ONE TURN, since one answer is for all of them.
+// The last is told in full, and beside each earlier one stands what holds for it alone: what
+// proves its writer, until when they wait and where the original is ([Prompt.DigestNote]).
 //
 // # Whom the turn works for
 //
@@ -43,6 +47,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/notify"
 )
 
 // Source is the inbound source an email's wake is delivered under.
@@ -80,6 +85,9 @@ type Request struct {
 	Name    string    `json:"name,omitempty" untrusted:"name"`
 	Seat    string    `json:"seat,omitempty"`
 	Proof   string    `json:"proof,omitempty"`
+	// Account is whose the seat of a person was as the wake was asked for. By the time its
+	// turn starts they can have left, and the seat can be somebody else's.
+	Account string `json:"account,omitempty"`
 
 	// Text is what the email says: the reading copy of one that came, and the agent's own
 	// words of one it wrote.
@@ -90,6 +98,7 @@ type Request struct {
 }
 
 // Of is the wake for m, whose Text is text. original is where people open it, if anywhere.
+// Whoever asks for the wake adds the Account of a person, which the book does not keep.
 func Of(m email.Message, text, original string) Request {
 	r := Request{
 		Agent: m.Agent, Email: m.ID, Thread: m.Thread, State: m.State, At: m.At, AnswerBy: m.AnswerBy,
@@ -98,7 +107,8 @@ func Of(m email.Message, text, original string) Request {
 	}
 	if m.Out {
 		r.Rewrites, r.Why, r.Answer = m.Rewrites, whyOf(m), m.Kind == email.KindAnswer
-		// Its party is whom it went to. Nothing they said is in it, and nothing was proven.
+		// Its party is whom it went to. Nothing they said is in it, nothing was proven, and
+		// nobody sent an original.
 		r.Name, r.Proof, r.Original = "", "", ""
 	} else {
 		r.State = email.StateAccepted
@@ -112,6 +122,9 @@ func (r Request) told() bool { return slices.Contains(Told, r.State) }
 // ErrNotARequest is a delivery under [Source] that carries no wake this build can read.
 var ErrNotARequest = errors.New("emailwake: the delivery is no wake of an email")
 
+// errNoWord is a request with a state or a kind of writer that this build has no word for.
+var errNoWord = fmt.Errorf("%w that this version knows", ErrNotARequest)
+
 // check refuses a request that no turn could be made of.
 func (r Request) check() error {
 	switch {
@@ -119,16 +132,18 @@ func (r Request) check() error {
 		return fmt.Errorf("%w: it names no agent", ErrNotARequest)
 	case r.Email == uuid.Nil || r.Thread == uuid.Nil:
 		return fmt.Errorf("%w: it names no email or no thread", ErrNotARequest)
-	case r.State != email.StateAccepted && !r.told():
-		return fmt.Errorf("%w: nobody is woken with email %s where it stands", ErrNotARequest, r.Email)
-	case !r.Who.Valid():
-		return fmt.Errorf("%w: it does not say who is on the other side of email %s", ErrNotARequest, r.Email)
-	case r.Who == email.WhoPerson && r.Seat == "":
-		return fmt.Errorf("%w: it names no seat for the person of email %s", ErrNotARequest, r.Email)
+	case r.State == "" || r.Who == "":
+		return fmt.Errorf("%w: it does not say where email %s stands or who is on the other side", ErrNotARequest, r.Email)
+	case r.Who == email.WhoPerson && (r.Seat == "" || r.Account == ""):
+		return fmt.Errorf("%w: it names no seat or no account for the person of email %s", ErrNotARequest, r.Email)
 	case r.At.IsZero():
 		return fmt.Errorf("%w: it does not say when email %s came", ErrNotARequest, r.Email)
 	case r.Why != "" && !r.Why.Valid():
 		return fmt.Errorf("%w: it gives a reason for email %s that is none of the list", ErrNotARequest, r.Email)
+	case r.State != email.StateAccepted && !r.told():
+		return fmt.Errorf("%w: nobody is woken with email %s where it stands", errNoWord, r.Email)
+	case !r.Who.Valid():
+		return fmt.Errorf("%w: the other side of email %s is none of those it can be", errNoWord, r.Email)
 	}
 	return nil
 }
@@ -150,12 +165,24 @@ func Encode(r Request) (types.RawWebhook, error) {
 
 // Decode is the wake that a delivery carries. Its error quotes nothing of it, which is a
 // stranger's text.
+//
+// A WORD THAT THIS BUILD DOESN'T KNOW IS A NEWER ONE'S. Without a reason all the rest is still
+// told. Any other word decides what the agent is told, so the wake waits for a server that
+// knows it ([notify.Deferral]): thrown away here it would be lost to all of them, and one about
+// the agent's own email is sent once.
 func Decode(w types.RawWebhook) (Request, error) {
 	var r Request
 	if err := json.Unmarshal(w.BodyRaw, &r); err != nil {
 		return Request{}, fmt.Errorf("%w: it does not read as one", ErrNotARequest)
 	}
-	return r, r.check()
+	if !r.Why.Valid() {
+		r.Why = ""
+	}
+	err := r.check()
+	if errors.Is(err, errNoWord) {
+		err = notify.Defer(notify.DeferNewerRecord, err)
+	}
+	return r, err
 }
 
 // WakeID is the id of the wake that r is, the same on every copy of it: the email's own for

@@ -33,6 +33,7 @@ const (
 	addressField  = "email_address"
 	nameField     = "email_name"
 	seatField     = "email_seat"
+	accountField  = "email_account"
 	proofField    = "email_proof"
 	originalField = "email_original"
 )
@@ -141,8 +142,8 @@ func (r Request) metadata() map[string]string {
 		atField: r.At.UTC().Format(time.RFC3339), whoField: string(r.Who),
 	}
 	for key, value := range map[string]string{
-		whyField: string(r.Why), addressField: r.Address, nameField: r.Name, seatField: r.Seat, proofField: r.Proof,
-		originalField: r.Original,
+		whyField: string(r.Why), addressField: r.Address, nameField: r.Name, seatField: r.Seat,
+		accountField: r.Account, proofField: r.Proof, originalField: r.Original,
 	} {
 		if value != "" {
 			out[key] = value
@@ -160,12 +161,15 @@ func (r Request) metadata() map[string]string {
 	return out
 }
 
-// About is which email a delivered wake is about, and how that stood when it was asked for.
+// About is which email a delivered wake is about, how that stood when it was asked for, and
+// who was on the other side of it then.
 type About struct {
 	Email    uuid.UUID
-	Thread   uuid.UUID
 	State    email.State
 	Rewrites int
+
+	Who           email.Who
+	Seat, Account string // of a person
 }
 
 // AboutOf is what n is about, false where it is no email's wake.
@@ -174,17 +178,18 @@ func AboutOf(n *types.ExternalNotification) (About, bool) {
 		return About{}, false
 	}
 	id, err := uuid.Parse(n.Metadata[emailField])
-	thread, threadErr := uuid.Parse(n.Metadata[threadField])
-	if err != nil || threadErr != nil {
+	if err != nil {
 		return About{}, false
 	}
 	rewrites, _ := strconv.Atoi(n.Metadata[rewritesField]) // Absent for none.
-	return About{Email: id, Thread: thread, State: email.State(n.Metadata[stateField]), Rewrites: rewrites}, true
+	return About{Email: id, State: email.State(n.Metadata[stateField]), Rewrites: rewrites,
+		Who: email.Who(n.Metadata[whoField]), Seat: n.Metadata[seatField], Account: n.Metadata[accountField]}, true
 }
 
 // Stands is whether a turn is still to start for the wake, m being the email as the book has
 // it now. There is none for an email whose writer has got the fixed sentence, which nothing
-// goes after, and for one whose other words were written meanwhile or are wanted no longer.
+// goes after, or has waited so long that it is what they get next. And there is none for one
+// whose other words were written meanwhile or are wanted no longer.
 //
 // The rows that m was read from can be a moment behind the wake. They count fewer rewrites
 // then, and the turn starts: one that was thrown away here would be told nobody again.
@@ -192,5 +197,5 @@ func (a About) Stands(m email.Message) bool {
 	if a.State == email.StateRewrite {
 		return m.Rewrites < a.Rewrites || m.Rewrites == a.Rewrites && m.State == a.State
 	}
-	return m.Out || m.Reason != book.ReasonSentence
+	return !m.Late && m.Reason != book.ReasonSentence
 }

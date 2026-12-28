@@ -305,6 +305,8 @@ func TestAnEntryIsJudgedAsItsNodePutsItOnTheRecord(t *testing.T) {
 		"a stop that still waits":   stopped(func(n *coord.NodeAway) { n.Waits = "for node-b" }),
 		"a stop that failed":        stopped(func(n *coord.NodeAway) { n.Failed = failure() }),
 		"a stop that starts":        stopped(func(n *coord.NodeAway) { n.Trying = time.Second }),
+		"less than no last copies":  stopped(func(n *coord.NodeAway) { n.LastCopies.Streams = -1 }),
+		"no last copies, known":     stopped(func(n *coord.NodeAway) { n.LastCopies.Known = true }),
 		"a failure without words":   failing(func(f *coord.NodeFailure) { f.Error = "" }),
 		"a failure told at length":  failing(func(f *coord.NodeFailure) { f.Error = strings.Repeat("e", coord.MaxAwayErrorBytes+1) }),
 		"a long version":            failing(func(f *coord.NodeFailure) { f.Version = strings.Repeat("v", 65) }),

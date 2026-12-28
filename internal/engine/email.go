@@ -25,11 +25,13 @@ type emailPart struct {
 	judged  emailJudged  // what the DNS said of the company's entries (emailready.go)
 	port    emailPort    // its way out at port 25, and its containers' (emailport.go)
 
-	// workers, tests, book and world stand in for the lists below, for the company's book
-	// ([Engine.EmailBook]) and for who is outside, for a test of the engine.
+	// workers, tests, book, people and world stand in for the lists below, for the company's
+	// book ([Engine.EmailBook]) and its accounts ([Engine.emailPeople]), and for who is
+	// outside, for a test of the engine.
 	workers []emailWorker
 	tests   []emailTest
 	book    allEmails
+	people  emailPeople
 	world   *emailWorld
 }
 
@@ -106,6 +108,7 @@ func (e *Engine) emailWorkers() []emailWorker {
 	workers := []emailWorker{
 		e.emailKeeper(),
 		e.emailLoopWorker(e.emailLanes),
+		e.emailWaiter(),
 	}
 	for _, t := range e.emailTests() {
 		workers = append(workers, e.emailAsker(t))
@@ -259,6 +262,32 @@ func (e *Engine) EmailState(ctx context.Context) (EmailState, error) {
 		return EmailState{}, fmt.Errorf("engine: read which servers the company has: %w", err)
 	}
 	return state, nil
+}
+
+// EmailIsOff is whether no node of the company has email at this moment, for whoever is about
+// to do what is right only then and can't be taken back. An error is that nobody can tell.
+//
+// NOT WHAT THIS NODE GOES BY ([Engine.emailOn]), which is a no as soon as anything is unread or
+// broken here: its copy of the stop can be a moment behind, the settings it runs can be old
+// ones, and another build may have email where this one can't. So a yes is a stop or a hold read
+// off the store now, or the switch of the revision the fleet is on.
+func (e *Engine) EmailIsOff(ctx context.Context) (bool, error) {
+	_, stopped, err := e.backends.Fleet.EmailStop(ctx)
+	if err != nil {
+		return false, fmt.Errorf("engine: read whether somebody stopped email: %w", err)
+	}
+	limits, _, err := e.backends.Fleet.OperatorLimits(ctx)
+	if err != nil {
+		return false, fmt.Errorf("engine: read whether the company is on hold: %w", err)
+	}
+	if stopped || limits.Held() {
+		return true, nil
+	}
+	company, err := e.servedFleetRevision(ctx)
+	if err != nil {
+		return false, err
+	}
+	return !company.Config.Email.Enabled, nil
 }
 
 // mailServer reports whether this node can be one of the company's mail servers, which

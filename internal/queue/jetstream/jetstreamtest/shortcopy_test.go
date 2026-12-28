@@ -323,7 +323,8 @@ func askToLead(t *testing.T, conn *nats.Conn, stream, name string) {
 	}
 }
 
-// memberAPI is a connection to member i and its JetStream API.
+// memberAPI is a connection to member i and its JetStream API, which asks again for a stream or a bucket
+// that the cluster can't place yet.
 func memberAPI(t *testing.T, c *Cluster, i int) (*nats.Conn, jetstream.JetStream) {
 	t.Helper()
 	conn, err := c.Servers[i].Conn()
@@ -335,5 +336,26 @@ func memberAPI(t *testing.T, c *Cluster, i int) (*nats.Conn, jetstream.JetStream
 	if err != nil {
 		t.Fatalf("member %d's JetStream: %v", i, err)
 	}
-	return conn, api
+	return conn, placingAPI{api}
+}
+
+// placingAPI makes a stream and a bucket as the engine does ([jsprovision.Place]): the leader of a cluster
+// that has just formed may still count a member as offline, and refuses with "no suitable peers for
+// placement" until it doesn't. Only the test's own time limit ends the asking.
+type placingAPI struct{ jetstream.JetStream }
+
+func (a placingAPI) CreateStream(ctx context.Context, cfg jetstream.StreamConfig) (made jetstream.Stream, err error) {
+	err = jsprovision.Place(ctx, jsprovision.AskTerm(true), func(asking context.Context) (refused error) {
+		made, refused = a.JetStream.CreateStream(asking, cfg)
+		return refused
+	}, nil)
+	return made, err
+}
+
+func (a placingAPI) CreateKeyValue(ctx context.Context, cfg jetstream.KeyValueConfig) (made jetstream.KeyValue, err error) {
+	err = jsprovision.Place(ctx, jsprovision.AskTerm(true), func(asking context.Context) (refused error) {
+		made, refused = a.JetStream.CreateKeyValue(asking, cfg)
+		return refused
+	}, nil)
+	return made, err
 }
