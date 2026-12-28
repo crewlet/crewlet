@@ -251,7 +251,7 @@ const (
 	PlanActUnconfirmed PlanAct = "unconfirmed"
 )
 
-// PlanActs are the seven.
+// PlanActs is every act.
 var PlanActs = []PlanAct{PlanActBrowser, PlanActPrepare, PlanActFill, PlanActAsk,
 	PlanActMissing, PlanActUnconfirmed}
 
