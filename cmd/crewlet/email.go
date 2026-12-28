@@ -321,14 +321,15 @@ func renderServers(w io.Writer, s emailStanding) {
 	}
 }
 
-// noServer is what to do where no node can be a mail server, and empty where one can.
+// noServer is what to do where no node that runs can be a mail server, and empty where one can.
 func (s emailStanding) noServer() string {
 	for _, n := range s.Nodes {
 		if n.Server {
 			return ""
 		}
 	}
-	return "no node of yours has the role `mail`. Add it beside `data` to the `node.roles` of one that is to take email, and restart it."
+	return "no server that runs now has the role `mail`. Start one that has it, or add `mail` to `node.roles` in the own settings " +
+		"of one that has `data`, and restart it."
 }
 
 // renderFromOutside prints whether other mail servers were seen to get in, which is asked only while

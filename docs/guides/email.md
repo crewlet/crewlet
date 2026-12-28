@@ -13,7 +13,7 @@ How to give your agents an email address each, in the order you do it. [Agents' 
 | Disk | room for a year of emails, which may take [a fifth of the file store](../concepts/email.md#how-much-room-the-files-have). On the smallest disk that Crewlet starts on, with 14 GiB free, that is 0.5 GiB: 200 emails a day of 75 KB each fill it in about 5 weeks, and 10 of the largest, 25 MB each, fill the half that new writers have. While it is full, no email comes in |
 | Memory | 5 GiB for a server that does nothing but email, 12 GiB for one where agents work as well, both with models that run in Claude Code ([Memory lines](../reference/memory.md#every-line) says what the least is) |
 | Port 25 | open in both directions. [Many hosts](../concepts/email.md#port-25) open it only once you ask, and some never do |
-| Two models | that check every email, best from two makers |
+| Two models | one that reads every email, and one that has to agree before an email is refused, best from two makers |
 | Agents in containers | email is refused while an agent's commands can run on the engine's own machine (`direct`) |
 
 ## In the dashboard or on the command line
@@ -121,7 +121,7 @@ crewlet email on
 crewlet email status
 ```
 
-`on` prints what still stands in the way, and turns email on all the same. Each mail server then runs [its tests](../concepts/email.md#a-servers-tests), and opens its door by itself once all of them say yes. `status` shows each test, and with every no what to do. Nothing has to be turned on again after you have mended it.
+`on` prints what still stands in the way, and turns email on all the same. Each mail server then runs [its tests](../concepts/email.md#a-servers-tests), and opens its door by itself once these say yes. Only `dns`, `reverse_name` and `out_25` have no say in that: they hold back what your agents send. `status` shows each test, and with every no what to do. Nothing has to be turned on again after you have mended it.
 
 Only an administrator can do this, never an agent. **If you keep the settings in a file, write `enabled: true` below `email` there too:** the next `crewlet config import` takes what the file says, and would turn email off again.
 
