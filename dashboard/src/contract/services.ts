@@ -57,6 +57,12 @@ export interface OrgServices {
   chat: ChatBackend;
   code: CodeBackend;
   /**
+   * The mail domain at which every agent has an address, its handle in front
+   * of it (`maya@agents.example.com`). Absent while the settings have the
+   * agents' email off, and then no agent has one.
+   */
+  email?: string;
+  /**
    * Which of the four THE NODE THAT ANSWERED serves only once it restarts,
    * each by its key here: the engine's own services the company turned on
    * while that node was already running without them. Until it restarts every

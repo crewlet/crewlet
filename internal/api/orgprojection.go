@@ -64,8 +64,8 @@ type OrgProjection struct {
 	TokenBudget *OrgTokenBudget `json:"token_budget,omitempty"`
 
 	// Services is which tracker, knowledge base and chat the company runs,
-	// and whether the engine hosts its code, as the engine resolves them:
-	// see [OrgServices].
+	// whether the engine hosts its code, and where its agents have email, as
+	// the engine resolves them: see [OrgServices].
 	Services *OrgServices `json:"services,omitempty"`
 
 	Roles []OrgSeat `json:"roles,omitempty"`
@@ -106,6 +106,10 @@ type OrgServices struct {
 	Chat string `json:"chat"`
 	// Code is `gitlet` or `none`.
 	Code string `json:"code"`
+	// Email is the mail domain at which every agent has its address, the agent's handle in
+	// front of it, and absent while the settings have the agents' email off. It is all that
+	// this audience is told of the `email:` block: an address is there to be written to.
+	Email string `json:"email,omitempty"`
 
 	// Restart is which of the four THIS NODE serves only once it restarts,
 	// each by its key here (`tracker`, `knowledge`, `chat`, `code`): the
@@ -143,6 +147,9 @@ func servicesOf(c *config.Company, awaiting func(*config.Company) []string) *Org
 		Knowledge: wiki,
 		Chat:      string(c.ChatBackendFor()),
 		Code:      string(c.CodeBackendFor()),
+	}
+	if c.EmailOn() {
+		services.Email = c.Email.Domain
 	}
 	if awaiting != nil {
 		services.Restart = slices.Clone(awaiting(c))

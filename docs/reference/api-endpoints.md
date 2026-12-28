@@ -4680,7 +4680,7 @@ Every reference in it is an **identity, not a display name**: a seat's `manages`
   "policies": ["..."],
   "timezone": "Europe/Berlin",
   "token_budget": {"month": 40000000},
-  "services": {"tracker": "worklet", "knowledge": "confluence", "code": "native"},
+  "services": {"tracker": "worklet", "knowledge": "confluence", "chat": "chatlet", "code": "gitlet", "email": "agents.example.com"},
   "roles": [
     {"name": "Founder", "kind": "human", "manages": ["cto"], "availability": "CET business hours"}
   ],
@@ -4762,14 +4762,15 @@ The fields outside `derived` stay as WRITTEN, so a reader can tell a declared le
 
 **`timezone` is the one value the engine resolves**: the company's [one clock](../getting-started/configuration.md#the-companys-clock). An unwritten clock IS UTC, so a running company always carries a zone name here (`UTC` where the document writes none), never an empty string a client would default to its browser's zone. Every day the engine cuts ("today", a due band, an overdue mark, a person's own day) is cut on it, so a screen deciding which day something falls on cuts on this.
 
-**`services` is which tracker, knowledge base and chat the company runs, and whether the engine hosts its code**, as the engine resolves them, on every answer for a company and to every reader. All four are closed sets:
+**`services` is which tracker, knowledge base and chat the company runs, whether the engine hosts its code, and where its agents have email**, as the engine resolves them, on every answer for a company and to every reader. The first four are closed sets:
 
 - `tracker`: `worklet`, `jira`, `none`, or `vendor` for an app that an installed [module](../getting-started/configuration.md#tracker) connects. Which app a `vendor` is, a holder of `worklet` is told as the [`viewer`](#queries) answer's `tracker_vendor`.
 - `knowledge`: `doclet`, `confluence`, `none`, or `vendor` for an app that an installed [module](../getting-started/configuration.md#knowledge) connects, told to a holder of `doclet` as `knowledge_vendor`.
 - `chat`: `chatlet` (Crewlet's own chat), `vendor` or `none`. It names a posture, not a product; which vendor's a `vendor` company talks on is told to a holder of `chatlet` as the [`viewer`](#queries) answer's `chat_vendor`.
 - `code`: `gitlet` where the document sets [`code.backend: gitlet`](../getting-started/configuration.md#code), else `none`, whatever vendor the company connects beside it (a repository at a module's code host is an integration its seats call, not a host the dashboard draws).
+- `email`: the mail domain at which every agent has its [address](../concepts/email.md), the agent's handle in front of it (`maya@agents.example.com`). Absent while the settings have email off, and then no agent has one. [A stop](#agents-email) leaves it there: the address stays the agent's.
 
-A `backend` the document leaves empty resolves as the engine resolves it: the vendor whose `integrations` block is connected, else `worklet`, `doclet` and `chatlet` respectively. `services` decides which dashboard surfaces exist: a company not running Worklet has no Worklet section and no My work, one not running Chatlet has no Chatlet, and every question about such a service is refused there; one hosting no code has no Gitlet workspace. It names the backend and nothing else of the `tracker:`, `knowledge:`, `chat:` and `code:` blocks, which stay guarded: no project or space key, site, URL, room policy, credential, repository or limit. Absent only from `{}`, so "no company yet" is never mistaken for `none`.
+A `backend` the document leaves empty resolves as the engine resolves it: the vendor whose `integrations` block is connected, else `worklet`, `doclet` and `chatlet` respectively. `services` decides which dashboard surfaces exist: a company not running Worklet has no Worklet section and no My work, one not running Chatlet has no Chatlet, and every question about such a service is refused there; one hosting no code has no Gitlet workspace. It names the backend and nothing else of the `tracker:`, `knowledge:`, `chat:` and `code:` blocks, and of `email:` the domain alone; the rest stays guarded: no project or space key, site, URL, room policy, credential, repository, budget, listed system or limit. Absent only from `{}`, so "no company yet" is never mistaken for `none`.
 
 **`services.restart` is which of the four THE ANSWERING NODE serves only once it restarts**, each by its key (`tracker`, `knowledge`, `chat`, `code`): one of Crewlet's own services the company turned on while this node's runtime was already running without it ([A native backend changes at a restart](../concepts/control-plane.md#a-native-backend-changes-at-a-restart)). Until the restart, every question about it is refused there `unavailable` under `native_backend_needs_restart` with no `Retry-After`, so a client treats it as a service it cannot reach on this node, not one the company does not run. Absent where the node serves everything the company runs.
 

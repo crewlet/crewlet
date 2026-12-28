@@ -105,7 +105,7 @@ var companyFields = map[string]classified{
 	"NotificationCoalesceMaxBatch":      {exposure: exposureGuarded, why: "an operational setting"},
 	"Assistant":                         {exposure: exposureGuarded, why: "the Dashboard Assistant's model chain and limits, an operational setting"},
 	"Advisor":                           {exposure: exposureGuarded, why: "the Advisor's model, an operational setting"},
-	"Email":                             {exposure: exposureGuarded, why: "how the agents' mail server is set up and what must never leave by email: an administrator's setting, read through the config query"},
+	"Email":                             {exposure: exposureGuarded, why: "how the agents' mail server is set up and what must never leave by email: an administrator's setting, read through the config query. Only the domain of the agents' addresses reaches a reader, as `services`, and only while email is on"},
 	"Roles":                             {exposure: exposurePublic, why: "the tree itself"},
 	"Units":                             {exposure: exposurePublic, why: "the tree itself"},
 }
@@ -116,8 +116,8 @@ var projectionOnly = map[string]string{
 	"derived": "the hierarchy the fields above resolve to, with no document paths",
 	"services": "the tracker, knowledge, chat and git host backends RESOLVED from the guarded " +
 		"`tracker:`, `knowledge:`, `chat:` and `code:` blocks and their vendor blocks, each as a " +
-		"closed set: which of the dashboard's own surfaces exist, and nothing those blocks were " +
-		"guarded for",
+		"closed set, and the domain of the agents' addresses: which of the dashboard's own surfaces " +
+		"exist, and nothing those blocks were guarded for",
 }
 
 // A tracker project and a knowledge space are the decision here that is not
@@ -1116,6 +1116,42 @@ func TestTheOrgProjectionNamesTheServicesTheCompanyRuns(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// EVERY READER IS TOLD WHERE THE AGENTS HAVE EMAIL, AND ONLY WHILE THEY HAVE: whoever leads an agent
+// may not ask how the mail server stands, and has to know the agent's address and that there is one.
+// A domain that is only written down, for the day email is turned on, gives nobody an address.
+//
+// Mutation: name the domain whether or not email is on, or drop it from the overview variant.
+func TestTheOrgProjectionNamesTheAgentsMailDomain(t *testing.T) {
+	t.Parallel()
+	const domain = "agents.example.com"
+	for _, enabled := range []bool{false, true} {
+		company := &config.Company{Name: "Acme", Email: config.Email{Enabled: enabled, Domain: domain, ServerName: "mx." + domain}}
+		var want any
+		if company.EmailOn() {
+			want = domain
+		}
+		a := orgReaders(t, company)
+		snapshot, err := json.Marshal(a.Stream().Snapshot(overviewReader)["org"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		for surface, body := range map[string][]byte{"snapshot": snapshot, "GET /org": orgBody(t, a, orgReaderToken)} {
+			var got struct {
+				Services map[string]any `json:"services"`
+			}
+			if err := json.Unmarshal(body, &got); err != nil {
+				t.Fatalf("%s is not JSON: %v", surface, err)
+			}
+			if len(got.Services) == 0 || got.Services["email"] != want {
+				t.Errorf("with `enabled: %t` %s says that agents have email at %v, want %v", enabled, surface, got.Services["email"], want)
+			}
+			if strings.Contains(string(body), "mx."+domain) {
+				t.Errorf("%s names the mail server, which is an administrator's to read", surface)
+			}
+		}
 	}
 }
 
