@@ -22,6 +22,8 @@ export const REREAD = "Reload to see how email is set up now.";
 
 /** Where the guide that goes with this page tells what a company needs for email. */
 export const NEEDS_HREF = docsHref("docs/guides/email.md#what-you-need");
+/** Where it tells how the two checking models are tried on invented emails. */
+export const TRY_HREF = docsHref("docs/guides/email.md#2-try-the-two-models");
 
 export function EmailMark({ size }: { size: number | "sm" | "md" }) {
   return <AtSignGlyph size={size} aria-hidden />;

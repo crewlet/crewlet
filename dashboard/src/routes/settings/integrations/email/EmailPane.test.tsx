@@ -538,6 +538,17 @@ describe("what came and went", () => {
   });
 });
 
+test("the checks say how their two models are tried, once both are chosen", async () => {
+  await open(OPEN);
+  const how = await screen.findByRole("link", { name: /^How to try them/ });
+  expect(how.getAttribute("href")).toMatch(/\/guides\/email\/?#2-try-the-two-models$/);
+  expect(how.closest("p")!.textContent).toContain("run crewlet email eval on the server");
+  cleanup();
+  await open(OFF, { domain: "agents.example.com", checks: { model: "big" } });
+  expect(await button("Edit checks")).toBeTruthy();
+  expect(screen.queryByRole("link", { name: /^How to try them/ })).toBeNull();
+});
+
 test("a system's private address is shown on a press alone", async () => {
   engine(EMAIL_SETTINGS);
   const address = "maya+sample-private-part@agents.example.com";
