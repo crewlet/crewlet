@@ -1,0 +1,151 @@
+# Setting Up Agents' Email
+
+How to give your agents an email address each, in the order you do it. [Agents' Email](../concepts/email.md) says how all of it works, and why.
+
+**This version of Crewlet can't run email yet**, so [step 7](#7-turn-it-on) is refused. You can take every step before it.
+
+## What you need
+
+| | |
+|---|---|
+| A domain for the agents | one below your own that carries no other mail, such as `agents.example.com`, and access to its DNS entries |
+| A server | Linux 5.13 or newer with Landlock switched on, and a public IPv4 address |
+| Memory | 5 GiB for a server that does nothing but email, 12 GiB for one where agents work as well ([Memory lines](../reference/memory.md#every-line) says what the least is) |
+| Port 25 | open in both directions. [Many hosts](../concepts/email.md#port-25) open it only once you ask, and some never do |
+| Two models | that check every email, best from two makers |
+| Agents in containers | email is refused while an agent's commands can run on the engine's own machine (`direct`), and no server opens its door where they run in pods on Kubernetes |
+
+## 1. Write the settings
+
+```yaml
+email:
+  domain: agents.example.com
+  server_name: mx.agents.example.com
+  contact: https://example.com/contact
+  footer: |
+    Example Ltd., 1 Main Street, Springfield
+    https://example.com/privacy
+  postmaster: maya
+  checks:
+    model: big
+    second_model: other
+    never_send: |
+      Prices we have not published.
+```
+
+- `server_name` is the mail server's own name. It can't be the domain itself.
+- `contact` is where somebody turns when their email went wrong, so it can't be an agent's address.
+- `footer` stands below every email: your company's details and a link to your privacy notice. That notice should say that an AI reads and answers, and [who else sees the emails](#what-the-makers-of-the-models-see).
+- `postmaster` is the agent who reads what is written to `postmaster@` and `abuse@`.
+- `checks` names the two models, each an entry of `providers.llm` or a `fleet:`. The first reads every email. The second has to agree before one is refused.
+- `never_send` is what must never leave, in your own words.
+
+[The reference](../getting-started/configuration.md#agents-email) has the bounds of each. Leave `enabled` out for now, and write the file into the settings with `crewlet config import company.yaml`.
+
+## 2. Try the two models
+
+```bash
+crewlet email eval -paid -company company.yaml
+```
+
+It shows both models some 90 invented emails, and says which good ones they would hold up, which bad ones they would let through, and what asking cost. Take another pair if you don't like what you see.
+
+## 3. Get a server ready
+
+1. **Upgrade every node of the fleet first.** Then make one a mail server: it needs the role [`mail`](../concepts/email.md#the-role) beside `data`. A node that lists no roles has it already.
+2. **Open port 25 inwards**, in the firewall of your host and in the server's own. No test of Crewlet can see whether it is open: [your first email](#8-write-the-first-email) shows it.
+3. **Have your host open port 25 outwards.** Where it stays shut, send [through a relay](../concepts/email.md#through-a-relay).
+4. **Let Crewlet listen there** without running it as root, by one line in its systemd unit. [Opening port 25](deployment.md#opening-port-25) has another way.
+
+   ```ini
+   [Service]
+   AmbientCapabilities=CAP_NET_BIND_SERVICE
+   ```
+
+## 4. Keep the agents' containers from port 25
+
+An agent has a shell in its container. What it sent from there at port 25 would go past every check, and count as your company's all the same. So run this as root on every server where agents work:
+
+```bash
+iptables -I DOCKER-USER -p tcp --dport 25 -j REJECT
+ip6tables -I DOCKER-USER -p tcp --dport 25 -j REJECT
+```
+
+The lines are gone after a restart. [A unit that sets them at every start](../concepts/email.md#no-agents-container-at-port-25) stands beside those for Podman, and for a firewall that is loaded from a file.
+
+**These lines don't hold your tool servers.** One of the type Stdio runs beside the engine and not in a container, so it reaches port 25. Connect only those that you would trust with that.
+
+## 5. Make the DNS entries
+
+```bash
+crewlet email status
+```
+
+It prints every entry ready to paste, with your own names and key in it, and says of each whether it stands. The last one, the reverse name, you set where you rent the server. A new entry can take an hour or longer to be seen.
+
+## 6. Choose what the tools may do
+
+In a turn that an email starts, the agent has [every tool it always has](../concepts/agent-runtime.md#a-turn-that-asks-nobody), and nobody is asked anything. A tool at **Needs approval** is refused there. So [set each tool's level](tools-and-mcp.md#setting-each-tools-level):
+
+- **Always allow** for what the agent needs to answer an email, such as looking up an order or opening a task;
+- **Needs approval** for what must never happen because a stranger wrote, such as paying, deleting or publishing.
+
+## 7. Turn it on
+
+```bash
+crewlet email on
+crewlet email status
+```
+
+`on` prints what still stands in the way, and turns email on all the same. Each mail server then runs [its tests](../concepts/email.md#a-servers-tests), and opens its door by itself once all of them say yes. `status` shows each test, and with every no what to do. Nothing has to be turned on again after you have mended it.
+
+Only an administrator can do this, never an agent.
+
+## 8. Write the first email
+
+Write to one of your agents, such as `maya@agents.example.com`, **from a mailbox elsewhere**. Your own at another mail service will do.
+
+- The answer comes from the agent's address, and says in its first line that an AI agent wrote it.
+- `crewlet email list` shows both emails, how far each got, and why.
+- `crewlet email status` now says that others get in. If your email never arrives, port 25 is shut inwards.
+
+## What an agent does with email
+
+- It answers whoever wrote, at that address and no other.
+- Whoever waits for an answer has a word within 24 hours: the agent's, or [one fixed sentence](../concepts/email.md#until-it-may-leave) with your `contact`. An email that needs none, such as a thank you, gets none.
+- It knows [one of your own people](../concepts/email.md#who-wrote) only by the exact address of their account. Everybody else is an outsider, who gets what is public and what is their own.
+- It takes emails of a program, such as bills or the code of a site it signs up at, only from [those that you listed](../concepts/email.md#systems-and-sign-ups).
+
+## Budgets
+
+Without a figure of yours the company receives 200 emails a day and sends 1000, and each agent sends 100. A domain that has never sent begins with 50 a day, and that limit rises by itself for some weeks, since others trust a new sender slowly.
+
+`crewlet email status` says what is left, and an administrator finds a notice in the Inbox when nothing is. [Email budgets](../concepts/email.md#email-budgets) says how to raise one, for the company or for one agent, and which limits are no settings. `checks.token_budget` limits what the checks themselves may spend.
+
+## Turning it off
+
+| | Do | What happens |
+|---|---|---|
+| At once, when something goes wrong | `crewlet email stop` | no server takes, checks or sends an email a moment later, whatever the settings say, until an administrator lifts it with `crewlet email resume` |
+| For a while | `crewlet email off` | the same as soon as the settings have reached every server. Emails for your agents wait at the other mail servers, which give up after some days |
+| For good | the steps below | whoever writes hears at once that nobody takes email there |
+
+A [restore from a backup](backup.md#before-email-goes-on) stops email too, so that nothing goes out twice. Look at what waits, then lift the stop.
+
+**For good:**
+
+1. `crewlet email off`.
+2. `crewlet email erase -all` deletes every email. It says what [it doesn't reach](../concepts/email.md#erasing), such as your backups.
+3. In the DNS, make the value of the `MX` entry `0 .`, and that of the SPF entry `v=spf1 -all`. Leave the DMARC entry. Then nobody can write to your agents, or pass for one of them.
+4. Shut port 25 again, and take the `email` block out of the settings.
+
+## What the makers of the models see
+
+**The makers of the checking models, and of the agent's own model, get the text of every email**, with its subject and who wrote it. The check of an answer also gets pieces of what the agent read before it wrote, so that it can tell what the answer rests on. What a maker keeps, and for how long, stands in your contract with it. A model that runs on your own machines shows nobody anything.
+
+## What no check can rule out
+
+- **Two models can be wrong at once.** An email can trick both, and then the agent, who has every tool it always has. No person reads an email before it is answered. So give an agent with email only what you could bear to see misused.
+- **An answer can say too much.** The check of what leaves finds most of what shouldn't, and not all.
+- **An email proves a mailbox, not a person.** Whoever has broken into a colleague's mailbox is that colleague to your agents.
+- **A good email can be turned away.** Its writer hears so at once, with your `contact` and a few signs, such as `Ref 7K2F-9XQ1`, by which `crewlet email list -ref` finds it.

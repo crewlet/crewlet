@@ -2624,7 +2624,7 @@ gitlet:
 
 ## A mail server
 
-A node with the `mail` [role](fleet.md#node-roles), as every node has that lists no roles, takes the [agents' email](../concepts/email.md) from other mail servers and sends what agents write, while the company has email on. The DNS entries, the memory and what your host has to let through are in [What a mail server needs](../concepts/email.md#what-a-mail-server-needs). [`crewlet email status`](../reference/cli.md#crewlet-email) says of each server whether it takes email, and what keeps it from it.
+A node with the `mail` [role](fleet.md#node-roles), as every node has that lists no roles, takes the [agents' email](../concepts/email.md) from other mail servers and sends what agents write, while the company has email on. The DNS entries, the memory and what your host has to let through are in [What a mail server needs](../concepts/email.md#what-a-mail-server-needs). [`crewlet email status`](../reference/cli.md#crewlet-email) says of each server whether it takes email, and what keeps it from it. [Setting Up Agents' Email](email.md) is the whole way, in its order.
 
 A mail server takes [longer to stop](../concepts/agent-runtime.md#graceful-shutdown), up to a minute for what it has in hand: a systemd unit's `TimeoutStopSec` of 210 s covers it where turns finish in seconds, and 120 s where it runs no seats.
 
