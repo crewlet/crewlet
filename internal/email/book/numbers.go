@@ -55,8 +55,10 @@ const (
 	LimitDomain = "domain_day"
 	LimitThread = "thread_day"
 	LimitFirst  = "first_day"
-	// LimitUnanswered is a first email to somebody who has not answered the last one.
+	// LimitUnanswered is a first email to somebody who has not answered the last one, and
+	// LimitUnsent one to somebody to whom the last one has not left: its check wants other words.
 	LimitUnanswered = "first_unanswered"
+	LimitUnsent     = "first_unsent"
 	// LimitShutOut is a writer whose emails the check stopped too often.
 	LimitShutOut = "shut_out"
 	LimitSpace   = "space"

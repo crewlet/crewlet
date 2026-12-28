@@ -514,7 +514,7 @@ func anEmailGoesToWhomItWasWritten(w *world) {
 	german, french := outsider("sales+de@far.example"), outsider("sales+fr@far.example")
 	first := w.written(to(german, "Prices"))
 	w.check(first, email.WordRewriteUnsourced)
-	if s := w.write(to(french, "Prices")); s.State != "" || s.Room.Limit != book.LimitUnanswered {
+	if s := w.write(to(french, "Prices")); s.State != "" || s.Room.Limit != book.LimitUnsent {
 		w.Errorf("a first email to another address of whom one waits for: %s", words(s))
 	}
 	if m := w.message(first); m.State != email.StateRewrite || m.Party.Address != german.Address {

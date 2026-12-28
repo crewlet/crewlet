@@ -243,8 +243,8 @@ func (w *writing) unasked() (email.Standing, error) {
 	if r.Kind == email.KindColleague {
 		return w.save(r)
 	}
-	if unanswered(rows) {
-		return email.Standing{Room: email.Room{May: email.MayNo, Limit: LimitUnanswered}}, nil
+	if limit := unanswered(rows); limit != "" {
+		return email.Standing{Room: email.Room{May: email.MayNo, Limit: limit}}, nil
 	}
 	return w.first(r)
 }
@@ -257,19 +257,22 @@ func replaces(r, o Row) bool {
 	return o.Kind == r.Kind && o.Keys.Address == r.Keys.Address && (r.Kind == email.KindFirst || o.Subject == r.Subject)
 }
 
-// unanswered is whether the last first email to somebody still waits for an answer, or for
-// other words of its agent. rows are all emails to and from him, the newest first. What the
-// check stopped is no answer.
-func unanswered(rows []Row) bool {
+// unanswered is the limit that the last first email to somebody holds another one to, while it
+// waits for their answer or for other words of its agent, and empty where neither is so. rows are
+// all emails to and from him, the newest first. What the check stopped is no answer.
+func unanswered(rows []Row) string {
 	for _, r := range rows {
-		if !r.Out && r.Kind == email.KindMail && r.Word == email.WordFine && r.State != email.StateChecked {
-			return false
-		}
-		if r.Kind == email.KindFirst && (standsThere(r) || r.State == email.StateRewrite) {
-			return true
+		switch {
+		case !r.Out && r.Kind == email.KindMail && r.Word == email.WordFine && r.State != email.StateChecked:
+			return ""
+		case r.Kind != email.KindFirst:
+		case r.State == email.StateRewrite:
+			return LimitUnsent
+		case standsThere(r):
+			return LimitUnanswered
 		}
 	}
-	return false
+	return ""
 }
 
 // first saves a first email, of which an agent and the company have a few a day. One is
