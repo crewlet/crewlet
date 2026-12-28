@@ -96,6 +96,9 @@ type fakeStateLog struct {
 	// reanchored is the last reanchor asked for, and plan what it answers.
 	reanchored engine.ReanchorRequest
 	plan       statelog.ReanchorPlan
+	// emailStopped is what the reanchor says of the agents' email, also where it fails.
+	emailStopped bool
+	emailStood   bool
 
 	// gestureErr, where set, is what every capacity gesture, the reanchor and
 	// the maintenance status answer instead of their defaults.
@@ -140,18 +143,18 @@ func (f *fakeStateLog) generationOf(stream string) (uint32, error) {
 }
 
 func (f *fakeStateLog) Reanchor(_ context.Context, req engine.ReanchorRequest) (
-	statelog.ReanchorPlan, error) {
+	engine.Reanchored, error) {
 
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.reanchored = req
 	if f.gestureErr != nil {
-		return statelog.ReanchorPlan{}, f.gestureErr
+		return engine.Reanchored{EmailStopped: f.emailStopped, EmailStoppedAlready: f.emailStood}, f.gestureErr
 	}
 	if f.plan.Generation == 0 {
-		return statelog.ReanchorPlan{}, errors.New("not exercised here")
+		return engine.Reanchored{}, errors.New("not exercised here")
 	}
-	return f.plan, nil
+	return engine.Reanchored{ReanchorPlan: f.plan, EmailStopped: f.emailStopped, EmailStoppedAlready: f.emailStood}, nil
 }
 
 func (f *fakeStateLog) SetCapacity(_ context.Context, req engine.CapacityRequest) (
@@ -1591,6 +1594,42 @@ func TestARestoredReanchorThatWouldDiscardSaysSoAndDiscardsOnlyOnTheWord(t *test
 	}
 	if body["opener_gone"] != float64(2) {
 		t.Errorf("a reanchor that gave up a generation whose opening record is trimmed answers %v, want its number", body)
+	}
+}
+
+// A STOPPED EMAIL IS SAID WHETHER THE REANCHOR CAME THROUGH OR NOT: the stop comes before it and outlives its failure, so
+// an answer without it leaves an administrator wondering later why no agent answers.
+//
+// Mutation: leave it out of the answer, of what a refusal tells, or of a fault's words; or say it of every reanchor; or
+// leave out that a stop stood before.
+func TestAReanchorSaysThatEmailIsStopped(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		err  error
+		code int
+	}{
+		"done":    {code: http.StatusOK},
+		"told":    {&statelog.Telling{Say: "Re-run it.", Err: statelog.ErrReanchorRefused}, http.StatusConflict},
+		"a fault": {errors.New("the disk is gone"), http.StatusInternalServerError},
+	} {
+		for _, stood := range []struct{ stopped, already bool }{{}, {stopped: true}, {stopped: true, already: true}} {
+			node := &fakeStateLog{generations: map[string]uint32{"CREWLET_EMAIL_LOG": 1}, gestureErr: tc.err,
+				plan: statelog.ReanchorPlan{Generation: 2, Case: statelog.ReanchorRestored}, emailStopped: stood.stopped,
+				emailStood: stood.already}
+			req := httptest.NewRequest(http.MethodPost, "/worklet/retention/reanchor?stream=CREWLET_EMAIL_LOG"+
+				"&confirm=2023-11-14T22:13:20Z&discard=true", nil)
+			req.Header.Set("Authorization", "Bearer secret")
+			rec := httptest.NewRecorder()
+			ackApp(t, &fakeBackupRegister{}, node).ServeHTTP(rec, req)
+			body := rec.Body.String()
+			already := strings.Contains(body, `"email_stopped_already":true`) ||
+				strings.Contains(body, ". The agents' email was stopped already, and has to be looked at anew")
+			says := strings.Contains(body, `"email_stopped":true`) || already ||
+				strings.Contains(body, ". The agents' email is stopped since")
+			if rec.Code != tc.code || says != stood.stopped || already != stood.already || strings.Contains(body, "..") {
+				t.Errorf("%s, with email stopped as %+v, answers %d: %s", name, stood, rec.Code, body)
+			}
+		}
 	}
 }
 
