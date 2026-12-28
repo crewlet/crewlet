@@ -72,7 +72,7 @@ One mail server takes 200 connections at once. A network (256 addresses of IPv4,
 
 The server checks 12 emails at once, two of one network. A writer no agent has answered yet never gets the last free place. Until it is proven who wrote, the network stands for the writer:
 
-- Four places are kept for networks from which one of your people or systems, or a writer an agent has answered, has written since the server started.
+- Four places are kept for networks from which one of your people, a system or a site that you listed, or a writer an agent has answered has written since the server started.
 - A network whose emails hold a place and get no further, as where their DNS server is silent, has one for ten seconds in a minute.
 
 What is only odd turns nobody away. The checks are told of it: hidden text, a link that opens another site than it names, a domain that looks like yours, a mail server without a proper name, signs that somebody has sent on an old email or one to somebody else.
@@ -101,7 +101,7 @@ The checks make it rare that words in an email trick an agent. They can't rule i
 
 ### Who goes first
 
-An entry runs as many checks at once as its [`max_concurrent`](llm-backends.md#configuration-reference) says. Where more come, what wants to leave and what the company's own people wrote goes first, then what the company's systems and writers an agent has answered before wrote, then the rest.
+An entry runs as many checks at once as its [`max_concurrent`](llm-backends.md#configuration-reference) says. Where more come, what wants to leave and what the company's own people wrote goes first, then what the systems and sites that you listed and the writers an agent has answered before wrote, then the rest.
 
 `checks.token_budget` is a [token budget](../getting-started/configuration.md#token-budgets) for the two checks together. The company's own budget holds as well. Both are asked before a model is.
 
@@ -139,7 +139,7 @@ Then follows exactly the text that the checks read, [in a fence](agent-runtime.m
 
 **One email is one turn**, also where two mail servers hand it over at once. If no turn has worked it, it is handed over again after 1, 4 and 12 hours. After 24 hours whoever wrote gets the fixed sentence.
 
-**Crewlet looks once more right before the turn**, since an email can have waited for hours behind other work. No turn starts for one whose writer has got the fixed sentence, for one that somebody erased, or for one of a colleague who has left the company or their seat since. While email is off the turn waits, and so does a colleague's while nobody can tell whether they still are one. The agent's other work goes on meanwhile.
+**Crewlet looks once more right before the turn**, since an email can have waited for hours behind other work. No turn starts for one whose writer has got the fixed sentence, for one that somebody erased, for one of a [system or a site](#systems-and-sign-ups) that you list no more, or for one of a colleague who has left the company or their seat since. While email is off the turn waits, and so does a colleague's while nobody can tell whether they still are one. The agent's other work goes on meanwhile.
 
 **A burst holds up nobody else.** An agent is given the emails of outsiders whom no agent has answered yet three at a time, and one it was given an hour ago counts no longer. [`notification_rate_limit`](event-system.md#inbox-batching--coalescing) neither counts nor drops an email. While an agent is [paused](agent-runtime.md#pausing-a-seat) its emails wait where they are, and the 24 hours go on.
 
@@ -167,7 +167,7 @@ While the company has email, its agents have three [tools](../guides/tools-and-m
 
 **An answer is one to what the agent has read**: the email that started its turn, or a newer one that `read_email` showed it. One that came meanwhile and that it doesn't know stays open, and starts a turn of its own. A turn that something else started, as a colleague who hands work back, reads the conversation before it answers or closes. A turn that starts over, as after a server has stopped, answers once.
 
-**`read_email` shows what the checks let in and what has left** of the agent's own conversation. Of an email that was refused or held back, that a program sent, or that came back, the agent sees nothing, not even that there is one.
+**`read_email` shows what the checks let in and what has left** of the agent's own conversation. Of an email that was refused or held back, that is an automatic reply, or that came back, the agent sees nothing, not even that there is one.
 
 **When email is turned off** a turn that begins has none of these tools. One under way hears it at its next call, or within seconds where it waits for the check, and so does any turn while email is [stopped](#stopping-it-at-once). What an agent wrote is saved, and leaves once there is email again.
 
@@ -193,21 +193,23 @@ email:
 
 Only what SPF or DKIM proves to come from that very domain, or from a name below it, counts there. It may be an automatic notice. A mail service such as `gmail.com` can't be listed, since anybody can write from there. Where a service gives each customer a name below its own domain, list that one's, such as `acme.zendesk.com`: no other customer's proof counts for it.
 
-**A system's email starts its job.** The agent gets `task` in your words, and below it the email [in its fence](agent-runtime.md#text-somebody-else-wrote), as a stranger's words are. It works for itself in that turn, not for the system, and a change of `task` holds from the next email on.
+**A system's email starts its job.** The agent gets `task` in your words, and below it the email [in its fence](agent-runtime.md#text-somebody-else-wrote), as a stranger's words are. It works for itself in that turn, not for the system. A change of `agent` or `task` holds for every email that no agent has been told of yet, also for one that came before it. If what an email says can't be read for an hour, as where its file is damaged, the agent is told that it came and has it sent once more.
 
-**An agent signs up by itself** at the sites in `signups`. `sign_up_email` answers with the address at once, for the agent to enter at the site. Called again, it waits up to four minutes for the site's email and hands it over. An email that nobody took within five minutes starts a turn, which says from which site it is. With a code or a link the agent does what its work needs. It has no password and no money, so a site that asks for either doesn't work, and the tool says so.
+**An agent signs up by itself** at the sites in `signups`. `sign_up_email` answers with the address at once, for the agent to enter at the site. Called again, it waits up to four minutes for the site's email and hands it over. If the checks stop that email, the agent hears so at once and waits for nothing. An email that nobody took within five minutes starts a turn, which says from which site it is. With a code or a link the agent does what its work needs. It has no password and no money, so a site that asks for either doesn't work, and the tool says so.
+
+A turn that starts over, as after a server has stopped, is shown once more what the site sent within the last hour. The code may be used up by then, and the site can send another one.
 
 **Nobody answers either of them.** No answer is owed, and Crewlet's fixed sentence never goes there.
 
-**Nobody there reads a refusal either**, and some mailing services never write to an address again that refused them once. So a system or a site hears a no only for an email that the [mail server itself](#what-is-turned-away) can't take. Where a limit is reached it hears "later", however long that lasts. What a rule or the checks stop is held: its agent never sees it, and for a day the alarm [`email_system_stopped`](../reference/alarms.md) says whose it was. `crewlet email list -state held` shows why, and `crewlet email show` opens it as it came, with its files. If it is real, do its job yourself, since nobody sends it again.
+**Nobody there reads a refusal either**, and some mailing services never write to an address again that refused them once. So a system or a site hears a no only where the [mail server](#what-is-turned-away) stops reading by itself: at an email over 25 MB, one that begins with a space or a tab, and one with a NUL or a line end that email doesn't allow. The log says `email_cut_short` then, and whose it was. Where a limit is reached it hears "later", however long that lasts. What a rule or the checks stop is held: its agent never sees it, and for a day the alarm [`email_system_stopped`](../reference/alarms.md) says whose it was. `crewlet email list -state held` shows why, and `crewlet email show` opens it as it came, with its files. If it is real, do its job yourself, since nobody sends it again.
 
 ### A private address
 
-Nobody can guess such an address: Crewlet makes it of the system's name, or of the agent and the site, with a key of the company's. So every server knows it, and no list holds it. **It is a credential.** Crewlet shows it to an administrator, or to the agent it is for, and writes it into no log. An agent's own [session transcript](code-sandbox.md#a-seat-reads-its-own) has what `sign_up_email` told it, as it has everything the agent worked with.
+Nobody can guess such an address: Crewlet makes it of the system's name, or of the agent and the site, with a key of the company's. So every server knows it, and no list holds it. **It is a credential.** Crewlet shows it to an administrator, or to the agent it is for, and writes it into no log. An agent's own [session transcript](code-sandbox.md#a-seat-reads-its-own) has what `sign_up_email` told it, as it has everything the agent worked with. And each email that came there names it, so whoever [may read that agent's emails](#who-can-read-it) can find it in the original.
 
 - What anybody else writes there hears yes and is thrown away, and so is what nothing proves. Nothing is kept of it but a count.
-- An entry that you take out ends its address at once. Whoever writes there then hears that it doesn't exist, and an email that still waited starts nothing.
-- Another `name` gives a system another address, which is how you change one that somebody else knows. With another `from`, `agent` or `task` it stays the same.
+- An entry that you take out ends its address at once. Whoever writes there then hears that it doesn't exist, and an email that still waited starts nothing. One that no agent had been told of is held.
+- Another `name` gives a system another address, which is how you change one that somebody knows who shouldn't, or shouldn't any more. With another `from`, `agent` or `task` it stays the same.
 
 ## What every email says
 
