@@ -764,8 +764,8 @@ for name in sys.argv[3:]:
         db.execute('insert into "%s" default values' % name)
 db.commit()`
 	if out, err := exec.Command(python, "-I", "-c", add, p.HermesStateDB(), "empty_one", "empty_one", "turn_moods",
-		"tool_attempts", "message_rare_rows", "sessions_change_journal", "delivery_obligations",
-		"telegram_dm_topic_bindings", "hosted_room_seats", "odd $(id)").CombinedOutput(); err != nil {
+		"tool_attempts", "message_rare_rows", "message_reply_holds", "sessions_change_journal",
+		"delivery_obligations", "telegram_dm_topic_bindings", "hosted_room_seats", "odd $(id)").CombinedOutput(); err != nil {
 		t.Fatalf("adding tables: %v: %s", err, out)
 	}
 	want := "crewlet: Hermes Agent keeps rows in tables this runner does not know (turn_moods odd???id?), which a session " +
