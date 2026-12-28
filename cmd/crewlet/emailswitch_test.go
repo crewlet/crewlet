@@ -18,7 +18,8 @@ import (
 // companySettings is the settings of a company as a node serves them at `/config`, with the
 // conditions of a change that the command has to meet.
 type companySettings struct {
-	enabled  bool
+	enabled bool
+	// revision is the one that stands, "" for a node without a company.
 	revision string
 	// refuse answers a change in the node's place.
 	refuse func(w http.ResponseWriter)
@@ -28,6 +29,10 @@ type companySettings struct {
 
 // serve answers `GET` and `PATCH /config` in the shape that internal/api/configapi gives them.
 func (c *companySettings) serve(w http.ResponseWriter, r *http.Request) {
+	if c.revision == "" {
+		httpjson.Fail(w, http.StatusNotFound, httpjson.CodeNoActiveRevision)
+		return
+	}
 	if r.Method == http.MethodGet {
 		w.Header().Set("ETag", `"`+c.revision+`"`)
 		httpjson.Write(w, http.StatusOK, map[string]any{"name": "Acme", "email": map[string]any{"enabled": c.enabled}})
@@ -105,7 +110,8 @@ func TestEmailIsTurnedOnAndOffInTheSettings(t *testing.T) {
 }
 
 // WHAT THE SETTINGS REFUSE IS PRINTED WHOLE, each rule on its line, and nothing was changed then. A
-// change that somebody else's came before is to be made again, and one without an answer may stand.
+// change that somebody else's came before is to be made again, and one without an answer may stand. A
+// node without a company has no settings to change.
 //
 // Mutation: print the first rule alone, or call a lost answer a refusal.
 func TestASwitchThatTheSettingsRefuseSaysWhy(t *testing.T) {
@@ -142,5 +148,9 @@ func TestASwitchThatTheSettingsRefuseSaysWhy(t *testing.T) {
 		if strings.Contains(out, "Email is on in") {
 			t.Errorf("a refused change printed %q", out)
 		}
+	}
+	n.settings = &companySettings{}
+	if _, err := n.run(t, "", "on"); err == nil || !strings.Contains(err.Error(), "crewlet config import") {
+		t.Errorf("without a company turning email on ends with %v, want how to load one", err)
 	}
 }

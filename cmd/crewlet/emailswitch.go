@@ -41,7 +41,12 @@ func emailSwitch(environ config.Source, args []string, on bool, stdout, stderr i
 		} `json:"email"`
 	}
 	read, err := reading.exchange(ctx, http.MethodGet, "/config", nil, nil, &settings)
-	if err != nil {
+	var refused *nodeRefusal
+	switch {
+	case errors.As(err, &refused) && refused.Code == string(httpjson.CodeNoActiveRevision):
+		return errors.New("this node has no company yet, and so no settings to change: load one first, with " +
+			"`crewlet config import company.yaml`")
+	case err != nil:
 		return err
 	}
 	if settings.Email.Enabled == on {
