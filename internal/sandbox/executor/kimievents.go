@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/activityline"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -41,6 +42,8 @@ type kimiFrame struct {
 	// By is a `crewlet.note_kept` line's: the hook that kept a person's note
 	// from the model, and what it said.
 	By string `json:"by"`
+	// At is a [kimiEngineEnd] line's: when the engine ended the run.
+	At json.RawMessage `json:"at"`
 
 	// A wire line's, after the script's mark: whose it is, a usage record's
 	// figures and scope, and how a turn ended, with its error.
@@ -86,6 +89,7 @@ type kimiTurn struct {
 	Steps     []kimiStep `json:"steps"`
 	Outcome   string     `json:"outcome"`
 	EndReason string     `json:"end_reason"`
+	StartedAt string     `json:"started_at"`
 	Error     *kimiError `json:"error"`
 }
 
@@ -211,6 +215,14 @@ type kimiEvents struct {
 	notesKept []string
 	keptTurn  string
 
+	// engineEnd is when the engine ended the run, in the box's milliseconds, 0 before
+	// ([kimiEngineEnd]), and endTurn the newest turn begun since with no prompt of the
+	// run's in it ([kimiEvents.afterEnd]), which answers only a run that had not
+	// (unsaid).
+	engineEnd int64
+	endTurn   string
+	unsaid    bool
+
 	// steps is the most steps each turn was seen to make, a model request
 	// each, by turn.
 	steps map[string]int
@@ -320,6 +332,9 @@ func (d *kimiEvents) Line(line []byte) {
 	case "turn.updated":
 		d.stepped(f.TurnID, f.Step)
 	case "turn.started":
+		if at, err := time.Parse(time.RFC3339, f.Turn.StartedAt); d.engineEnd > 0 && err == nil && at.UnixMilli() >= d.engineEnd {
+			d.endTurn, d.unsaid = f.Turn.TurnID, strings.TrimSpace(d.answer) == ""
+		}
 		if kimiHookKept(f.Turn) {
 			d.keptTurn = f.Turn.TurnID
 		}
@@ -360,6 +375,8 @@ func (d *kimiEvents) Line(line []byte) {
 		d.ended, d.asked, d.code = true, f.Asked, int(looseInt(f.Code))
 	case "crewlet.refused":
 		d.refused = firstNonBlank(d.refused, f.Why)
+	case kimiEngineEnd:
+		d.engineEnd = looseInt(f.At)
 	case kimiNoteKept:
 		d.notesKept = append(d.notesKept, f.By)
 	case kimiShellStopped:
@@ -449,6 +466,22 @@ const kimiShellStopped = "crewlet.shell_stopped"
 // model: the note was not delivered, and the run went on (kimi_driver.js,
 // blocked).
 const kimiNoteKept = "crewlet.note_kept"
+
+// kimiEngineEnd is the driver's line once the engine ended a held run, before it
+// stops the sub-agents the run left at work (kimi_driver.js, stopHeld).
+const kimiEngineEnd = "crewlet.engine_end"
+
+// kimiAskedPrefix opens the prompt_id of everything a run asks Kimi, and so its item's
+// id: the brief, each note, each checkout's hand (kimi_driver.js). What opens a turn
+// of Kimi's own, a task's end, a cron job's fire or a goal, has another id (measured
+// on 2.7.2 and 2.11.1).
+const kimiAskedPrefix = "crewlet-"
+
+// afterEnd reports whether turn is one Kimi opened itself once the engine had ended
+// the run, as it does to tell of a sub-agent that end stopped. NONE OF THE RUN'S WORK:
+// its agent had answered and the run was over, so neither the turn's words nor how it
+// ends is the run's. The driver judges the run's end so too (kimi_driver.js, afterEnd).
+func (d *kimiEvents) afterEnd(turn string) bool { return d.endTurn != "" && turn == d.endTurn }
 
 // kimiHookKept reports whether t is a turn a hook's block opened and ended:
 // `blocked` before any step, its items the prompt and the hook's word (KAP's
@@ -636,14 +669,16 @@ func (d *kimiEvents) requests() int {
 	return n
 }
 
-// turnEnded notes a turn's end: the last one read is how the run ended. A turn
-// ended again (KAP corrects an ended turn by sending it once more) replaces
-// itself.
+// turnEnded notes a turn's end: the last one read is how the run ended, but for one
+// that is none of its work ([kimiEvents.afterEnd]). A turn ended again (KAP corrects
+// an ended turn by sending it once more) replaces itself.
 func (d *kimiEvents) turnEnded(t kimiTurn, line []byte) {
-	if t.TurnID != d.last.TurnID {
-		d.turns++
+	if !d.afterEnd(t.TurnID) {
+		if t.TurnID != d.last.TurnID {
+			d.turns++
+		}
+		d.last, d.lastLine = t, boundedEvent(line)
 	}
-	d.last, d.lastLine = t, boundedEvent(line)
 	if t.Error != nil && t.Outcome == "failed" {
 		d.transcript.add(activityline.Words(activityline.TagError, firstNonBlank(t.Error.Message, t.Error.Code)))
 	}
@@ -671,7 +706,7 @@ func (d *kimiEvents) item(turn string, it kimiItem) {
 		if text == "" {
 			return
 		}
-		if !d.following && turn != d.keptTurn {
+		if !d.following && turn != d.keptTurn && (d.unsaid || !d.afterEnd(turn)) {
 			step := fmt.Sprintf("%s:%d", turn, it.StepIndex)
 			if step != d.step || d.answer == "" {
 				d.answer, d.step = it.Text, step
@@ -681,6 +716,9 @@ func (d *kimiEvents) item(turn string, it kimiItem) {
 		}
 		d.transcript.said(text)
 	case "user_message":
+		if d.afterEnd(turn) && strings.HasPrefix(it.ItemID, kimiAskedPrefix) {
+			d.endTurn = "" // a prompt of the run's opened or joined it: it answers that
+		}
 		if strings.HasPrefix(it.ItemID, kimiNotePrefix) {
 			d.transcript.handed(it.Text)
 		}
@@ -897,10 +935,10 @@ func (d *kimiEvents) Result() sandbox.Result {
 		res.Error = fmt.Sprintf("the run was ended on request, and exited with status %d", d.code)
 	case d.turns == 0:
 		res.Error = "the harness ended its run before any turn of it ended"
-	case d.capped && (last.Outcome != "completed" || d.subagentGap() == types.SubagentCut):
+	case d.capped && (last.Outcome != "completed" || d.engineEnd == 0 && d.subagentGap() == types.SubagentCut):
 		// A TURN THAT ENDED AT THE CAP BY ITSELF is still the cap's end where
-		// that cut a sub-agent, or its answer, off. NO CANCEL IS NAMED, since
-		// such a run had none to send.
+		// that cut a sub-agent, or its answer, off, and not where the engine's
+		// end did. NO CANCEL IS NAMED, since such a run had none to send.
 		res.Error = "the run reached its turn cap, every turn's requests counted together, a goal's included, and was " +
 			"ended there with any sub-agent still at work"
 		res.StoppedAtCap = true

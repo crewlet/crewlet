@@ -106,6 +106,9 @@ type kimiProbe struct {
 	// the driver's.
 	events  []string
 	briefed chan struct{}
+	// tell sends the socket one frame more, once its events are out: what a
+	// callback has the session do later.
+	tell func(event string)
 	// refusals is how many of the driver's first dials of that socket are
 	// refused, dials those it made; with unanswered, the socket is served and
 	// answers none, each dial sent on dialled.
@@ -124,6 +127,8 @@ type kimiProbe struct {
 	// blocked to the record, and the session's last outcome is `failed`.
 	checkouts map[string]any
 	keepHands bool
+	// lastFailed has the session's last turn end `failed`, whichever it is.
+	lastFailed bool
 	// onIdle runs once, after the first `:wait` answered idle.
 	onIdle func()
 	// grows, where set, has every `:wait` answer at once that something runs
@@ -466,7 +471,7 @@ func (p *kimiProbe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			p.idled++
 			p.live, p.rested = "", activity == "idle"
 			last := "completed"
-			if p.keepHands {
+			if p.keepHands || p.lastFailed {
 				last = "failed"
 			}
 			p.mu.Unlock()
@@ -1052,17 +1057,23 @@ func kimiEventSocket(t *testing.T, probe *kimiProbe) string {
 		_ = buf.Flush()
 		go probe.hear(buf.Reader)
 		<-probe.briefed
-		for _, event := range probe.events {
-			// As Kimi does, an agent's events go to a client that subscribed to it.
-			if !probe.subscribed(t.Context().Done(), event) {
-				return
-			}
+		send := func(event string) {
 			frame := []byte{0x81, byte(len(event))}
 			if len(event) >= 126 {
 				frame = []byte{0x81, 126, byte(len(event) >> 8), byte(len(event))}
 			}
 			_, _ = conn.Write(append(frame, event...))
 		}
+		for _, event := range probe.events {
+			// As Kimi does, an agent's events go to a client that subscribed to it.
+			if !probe.subscribed(t.Context().Done(), event) {
+				return
+			}
+			send(event)
+		}
+		probe.mu.Lock()
+		probe.tell = send
+		probe.mu.Unlock()
 		probe.sentOnce.Do(func() { close(probe.sent) })
 		if probe.idleWhenSent {
 			probe.idle <- struct{}{}
