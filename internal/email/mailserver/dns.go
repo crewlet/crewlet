@@ -13,6 +13,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
@@ -25,7 +26,13 @@ import (
 type asker struct {
 	servers func() []string
 	dial    func(ctx context.Context, network, address string) (net.Conn, error)
+	// last is the server that answered last. It is asked first, so that one that is gone takes
+	// its time of one question and not of each.
+	last atomic.Pointer[string]
 }
+
+// machine asks the DNS servers of this machine, for all who ask [Names].
+var machine = &asker{servers: dnsServers, dial: new(net.Dialer).DialContext}
 
 // Where a machine names its DNS servers (resolv.conf(5)), and where systemd-resolved names the
 // ones that it asks itself (systemd-resolved.service(8)).
@@ -75,13 +82,13 @@ func named(conf string) (servers []string) {
 	return servers
 }
 
-func (a asker) LookupTXT(ctx context.Context, name string) ([]string, error) {
+func (a *asker) LookupTXT(ctx context.Context, name string) ([]string, error) {
 	return lookup(ctx, a, name, dnsmessage.TypeTXT, func(r *dnsmessage.TXTResource) (string, bool) { return strings.Join(r.TXT, ""), true })
 }
 
 // LookupMX has the records in the order to try them: the ones that are equal are shuffled, so
 // that each of a domain's servers has its share (RFC 5321 section 5.1).
-func (a asker) LookupMX(ctx context.Context, name string) ([]*net.MX, error) {
+func (a *asker) LookupMX(ctx context.Context, name string) ([]*net.MX, error) {
 	records, err := lookup(ctx, a, name, dnsmessage.TypeMX, func(r *dnsmessage.MXResource) (*net.MX, bool) {
 		host := r.MX.String()
 		return &net.MX{Host: host, Pref: r.Pref}, host == "." || isName(host) // the dot alone is that it takes no email (RFC 7505)
@@ -91,14 +98,14 @@ func (a asker) LookupMX(ctx context.Context, name string) ([]*net.MX, error) {
 	return records, err
 }
 
-func (a asker) LookupNetIP(ctx context.Context, network, name string) ([]netip.Addr, error) {
+func (a *asker) LookupNetIP(ctx context.Context, network, name string) ([]netip.Addr, error) {
 	if network == "ip4" {
 		return lookup(ctx, a, name, dnsmessage.TypeA, func(r *dnsmessage.AResource) (netip.Addr, bool) { return netip.AddrFrom4(r.A), true })
 	}
 	return lookup(ctx, a, name, dnsmessage.TypeAAAA, func(r *dnsmessage.AAAAResource) (netip.Addr, bool) { return netip.AddrFrom16(r.AAAA), true })
 }
 
-func (a asker) LookupAddr(ctx context.Context, addr string) ([]string, error) {
+func (a *asker) LookupAddr(ctx context.Context, addr string) ([]string, error) {
 	ip, err := netip.ParseAddr(addr)
 	if err != nil {
 		return nil, errNone
@@ -132,7 +139,7 @@ const caa = dnsmessage.Type(257)
 // HasCAA is whether name itself has a CAA record that says who may issue a certificate for it.
 // That is one with the tag issue. One with another tag alone, as with iodef, forbids nobody
 // anything.
-func (a asker) HasCAA(ctx context.Context, name string) (bool, error) {
+func (a *asker) HasCAA(ctx context.Context, name string) (bool, error) {
 	_, err := lookup(ctx, a, name, caa, func(r *dnsmessage.UnknownResource) (struct{}, bool) {
 		// Its flags, the length of the tag, the tag, and what it says.
 		return struct{}{}, len(r.Data) > 6 && r.Data[1] == 5 && strings.EqualFold(string(r.Data[2:7]), "issue")
@@ -145,7 +152,7 @@ func (a asker) HasCAA(ctx context.Context, name string) (bool, error) {
 
 // lookup has what show makes of each record of a type, without those that it leaves out.
 // Nothing is [errNone], and every other error is a silence, as [Names] says of both.
-func lookup[Body dnsmessage.ResourceBody, T any](ctx context.Context, a asker, name string, kind dnsmessage.Type, show func(Body) (T, bool)) ([]T, error) {
+func lookup[Body dnsmessage.ResourceBody, T any](ctx context.Context, a *asker, name string, kind dnsmessage.Type, show func(Body) (T, bool)) ([]T, error) {
 	all, err := a.ask(ctx, name, kind)
 	if err != nil {
 		return nil, err
@@ -180,17 +187,22 @@ const (
 
 // ask has the records of one type that name has. The servers are asked one after the other
 // until one has said something, and all of them once more, since a packet may get lost. An error
-// says what came of the last one.
-func (a asker) ask(ctx context.Context, name string, kind dnsmessage.Type) ([]dnsmessage.ResourceBody, error) {
+// says what came of the last.
+func (a *asker) ask(ctx context.Context, name string, kind dnsmessage.Type) ([]dnsmessage.ResourceBody, error) {
 	q, err := newQuery(name, kind)
 	if err != nil {
 		return nil, errNone // the DNS has no such names
 	}
 	servers, silence := a.servers(), &net.DNSError{IsTemporary: true}
+	if last := a.last.Load(); last != nil {
+		at := max(slices.Index(servers, *last), 0)
+		servers = slices.Concat(servers[at:], servers[:at])
+	}
 	for range 2 {
 		for _, server := range servers {
 			records, err := a.askOne(ctx, server, q)
 			if err == nil {
+				a.last.Store(&server)
 				return records, nil
 			}
 			silence.Server, silence.Err = server, err.Error()
@@ -219,7 +231,7 @@ func newQuery(name string, kind dnsmessage.Type) (query, error) {
 
 // askOne has what one server says, over UDP, and over TCP where that is too long for a
 // datagram.
-func (a asker) askOne(ctx context.Context, server string, q query) ([]dnsmessage.ResourceBody, error) {
+func (a *asker) askOne(ctx context.Context, server string, q query) ([]dnsmessage.ResourceBody, error) {
 	for _, network := range []string{"udp", "tcp"} {
 		head, rest, err := a.exchange(ctx, network, server, q)
 		if err != nil {
@@ -234,7 +246,7 @@ func (a asker) askOne(ctx context.Context, server string, q query) ([]dnsmessage
 
 // exchange sends q and has the reply to it, read up to the answers. Whatever else comes in is
 // passed over, since anybody can send a datagram that looks like a reply (RFC 5452).
-func (a asker) exchange(ctx context.Context, network, server string, q query) (head dnsmessage.Header, rest dnsmessage.Parser, err error) {
+func (a *asker) exchange(ctx context.Context, network, server string, q query) (head dnsmessage.Header, rest dnsmessage.Parser, err error) {
 	ctx, cancel := context.WithTimeout(ctx, aServer)
 	defer cancel()
 	c, err := a.dial(ctx, network, server)

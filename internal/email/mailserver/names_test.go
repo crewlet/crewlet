@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -93,8 +94,7 @@ func TestEveryNameEndsWithADot(t *testing.T) {
 	}
 	// And a server asks through these names where nobody says otherwise, which ask the DNS alone.
 	for _, r := range []mailproof.Resolver{Names(), New(Options{}).names} {
-		of, is := r.(names)
-		if _, own := of.dns.(asker); !is || !own {
+		if of, is := r.(names); !is || of.dns != mailproof.Resolver(machine) {
 			t.Errorf("the names are %T over %T", r, of.dns)
 		}
 	}
@@ -170,7 +170,7 @@ func oneAfterTheOther(all ...server) names {
 // talking is who [Names] asks, over the DNS servers at these addresses and what they say to each
 // message. It is asked over pipes, so that a silence costs a case no time.
 func talking(at []string, say func(network, address string, text []byte) [][]byte) names {
-	return names{asker{servers: func() []string { return at }, dial: func(_ context.Context, network, address string) (net.Conn, error) {
+	return names{&asker{servers: func() []string { return at }, dial: func(_ context.Context, network, address string) (net.Conn, error) {
 		near, far := net.Pipe()
 		go func() {
 			defer func() { _ = far.Close() }()
@@ -360,7 +360,7 @@ func TestTheSameOverUDP(t *testing.T) {
 				_, _ = l.WriteTo(c.server.reply(text[:n]), from)
 			}
 		}()
-		over := names{asker{servers: func() []string { return []string{l.LocalAddr().String()} }, dial: new(net.Dialer).DialContext}}
+		over := names{&asker{servers: func() []string { return []string{l.LocalAddr().String()} }, dial: new(net.Dialer).DialContext}}
 		for kind, ask := range ways {
 			if many, err := ask(t.Context(), over); many != c.many || !c.right(err) {
 				t.Errorf("%v, %s: %d records and %v", kind, name, many, err)
@@ -371,15 +371,26 @@ func TestTheSameOverUDP(t *testing.T) {
 
 // A DNS SERVER THAT IS GONE FAILS NOTHING, IT SAYS NOTHING. So the next one is asked while
 // somebody still waits, or all email would be put off until the first is back.
+//
+// AND IT TAKES ITS TIME OF ONE QUESTION ALONE. With that of each, a proof would have asked five when
+// all its time is over.
 func TestASilentServerLeavesTimeForTheNext(t *testing.T) {
-	silent := server(func(dnsmessage.Question) (dnsmessage.RCode, records, bool) { return 0, nil, false })
 	for kind, name := range map[kind]string{kindTXT: "example.com.", kindMX: "example.com.", kindIP4: "example.com.", kindIP6: "example.com.", kindPTR: client} {
 		synctest.Test(t, func(t *testing.T) {
-			began := time.Now()
-			q := New(Options{Names: oneAfterTheOther(silent, answers)}).questions(netip.MustParseAddr(client))
-			a, err := q.answer(t.Context(), asks1(kind, name))
-			if took := time.Since(began); err != nil || len(a.Text)+len(a.Hosts)+len(a.IPs) != 1 || took > 2*time.Second {
-				t.Errorf("%s: behind a server that is gone it is %+v, %v, after %v", kind, a, err, took)
+			var gone atomic.Int32 // which of the two servers is
+			one := func(i int32) server {
+				return func(dnsmessage.Question) (dnsmessage.RCode, records, bool) { return 0, full, gone.Load() != i }
+			}
+			q := New(Options{Names: oneAfterTheOther(one(0), one(1))}).questions(netip.MustParseAddr(client))
+			for asked, want := range []time.Duration{2 * time.Second, 0, 0, 2 * time.Second, 0} {
+				if asked == 3 {
+					gone.Store(1)
+				}
+				began := time.Now()
+				a, err := q.answer(t.Context(), asks1(kind, name))
+				if took := time.Since(began); err != nil || len(a.Text)+len(a.Hosts)+len(a.IPs) != 1 || took != want {
+					t.Errorf("%s: behind a server that is gone the answer to question %d is %+v, %v, after %v; want it after %v", kind, asked+1, a, err, took, want)
+				}
 			}
 		})
 	}
@@ -543,7 +554,7 @@ func TestAProofThroughTheNames(t *testing.T) {
 
 // AN ERROR HOLDS NOTHING A STRANGER CHOSE, and says of the DNS server what there is to say.
 func TestAnErrorOfTheDNSNamesNobody(t *testing.T) {
-	refused := names{asker{servers: dnsServers, dial: func(context.Context, string, string) (net.Conn, error) { return nil, errors.New("connection refused") }}}
+	refused := names{&asker{servers: dnsServers, dial: func(context.Context, string, string) (net.Conn, error) { return nil, errors.New("connection refused") }}}
 	for _, err := range all(t.Context(), refused, "a-stranger-chose-this.example.com") {
 		if err == nil || strings.Contains(err.Error(), "stranger") || !strings.Contains(err.Error(), "connection refused") {
 			t.Errorf("it is %v", err)

@@ -22,9 +22,7 @@ import (
 //   - Only names on the internet are asked for ([inside]). Any other is not found.
 //
 // No error holds the name that was asked for, since a stranger may have chosen it.
-func Names() mailproof.Resolver {
-	return names{asker{servers: dnsServers, dial: new(net.Dialer).DialContext}}
-}
+func Names() mailproof.Resolver { return names{machine} }
 
 // names is [Names] over whoever does the asking.
 type names struct{ dns mailproof.Resolver }
