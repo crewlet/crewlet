@@ -75,6 +75,9 @@ type refusal struct {
 // company's domain. The error is a [*smtptalk.NoLogin] then. What the relay says of the receiver
 // and of the email itself counts as another server's word, and so does a no to an email without a
 // return address, which some take from nobody.
+//
+// A NO TO THE RECEIVER CAN BE ONE TO THE SENDER, which many say only there. So the relay is asked
+// at once whether it would take that sender's email for the company's own postmaster.
 func (r *Relay) Try(ctx context.Context, a Account, d smtptalk.Delivery, message []byte, ahead func(context.Context) error) (smtptalk.Result, error) {
 	conn, err := r.logIn(ctx, d.Name, a)
 	if err != nil {
@@ -84,40 +87,61 @@ func (r *Relay) Try(ctx context.Context, a Account, d smtptalk.Delivery, message
 		d.Message, d.Ready = email, true
 		return r.Carrier.Carry(ctx, conn, d)
 	})
-	if err == nil && result.Outcome == smtptalk.Refused && result.Step == smtptalk.StepMail && d.From != (mailtext.Address{}) {
+	if err != nil || result.Outcome != smtptalk.Refused || d.From.IsZero() {
+		return result, err
+	}
+	switch {
+	case result.Step == smtptalk.StepMail:
 		no := &smtptalk.NoLogin{Why: smtptalk.WhySender, Code: result.Code, Enhanced: result.Enhanced}
 		r.refused(a, no, d.From)
 		return smtptalk.Result{}, no
+	case result.Step == smtptalk.StepRcpt && !result.NoSuchAddress():
+		own, err := mailtext.ParseAddress("postmaster@" + d.From.Domain())
+		if err == nil {
+			err = r.ask(ctx, a, d.Name, d.From, own)
+		}
+		if err != nil {
+			return smtptalk.Result{}, err // also where nobody can say whom it was about
+		}
 	}
-	return result, err
+	return result, nil
 }
 
-// Check logs in at the relay, asks whether it takes email from that address, and sends none. The
-// error is a [*smtptalk.NoLogin] where nothing can be sent, or ctx's own. WHERE AN EMAIL WAS
-// REFUSED FOR ITS SENDER THAT ONE IS ASKED ABOUT: a relay that takes one address of a domain and
-// not another would else say yes here and no to each email.
-func (r *Relay) Check(ctx context.Context, a Account, name string, from mailtext.Address) error {
+// Check logs in at the relay, asks whether it takes email from own, an address of the company's,
+// for that same one, and sends none. The error is a [*smtptalk.NoLogin] where nothing can be sent,
+// or ctx's own. WHERE AN EMAIL WAS REFUSED FOR ITS SENDER THAT ONE IS ASKED ABOUT: a relay that
+// takes one address of a domain and not another would else say yes here and no to each email.
+func (r *Relay) Check(ctx context.Context, a Account, name string, own mailtext.Address) error {
+	from := own
 	r.mu.Lock()
-	if r.last.of == a && r.last.from != (mailtext.Address{}) {
+	if r.last.of == a && !r.last.from.IsZero() {
 		from = r.last.from
 	}
 	r.mu.Unlock()
+	err := r.ask(ctx, a, name, from, own)
+	if err == nil {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.last = refusal{}
+	}
+	return err
+}
+
+// ask logs in at the relay and asks whether it takes an email from one address for another. It
+// keeps a no.
+func (r *Relay) ask(ctx context.Context, a Account, name string, from, to mailtext.Address) error {
 	conn, err := r.logIn(ctx, name, a)
 	if err != nil {
 		return err
 	}
 	asking, done := context.WithTimeout(ctx, loginTime)
 	defer done()
-	err = smtptalk.Offer(asking, conn, name, from)
-	switch no, is := errors.AsType[*smtptalk.NoLogin](err); {
-	case ctx.Err() != nil:
+	err = smtptalk.Offer(asking, conn, name, from, to)
+	if ctx.Err() != nil {
 		return ctx.Err()
-	case is:
+	}
+	if no, is := errors.AsType[*smtptalk.NoLogin](err); is {
 		r.refused(a, no, from)
-	default:
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		r.last = refusal{}
 	}
 	return err
 }
@@ -179,7 +203,7 @@ func (r *Relay) rests(a Account, came time.Time) *smtptalk.NoLogin {
 func (r *Relay) refused(a Account, why *smtptalk.NoLogin, from mailtext.Address) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if from == (mailtext.Address{}) && r.last.of == a {
+	if from.IsZero() && r.last.of == a {
 		from = r.last.from // a relay that is away for a moment has not taken that no back
 	}
 	r.last = refusal{of: a, why: why, at: time.Now(), from: from}

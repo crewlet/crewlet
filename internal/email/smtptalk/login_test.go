@@ -333,29 +333,42 @@ func TestWhyARelayTakesNoLogin(t *testing.T) {
 	}
 }
 
-// WHETHER A RELAY TAKES THE COMPANY'S OWN ADDRESSES SHOWS WITHOUT AN EMAIL: it is asked for one and
-// told of no receiver.
+// WHETHER A RELAY TAKES THE COMPANY'S OWN ADDRESSES SHOWS WITHOUT AN EMAIL: it is asked for one, from
+// one of them for another, and none comes. Many have their no to the sender ready only once they
+// hear a receiver. What one has against the receiver for the moment is no no.
+//
+// Mutation: leave out the receiver, or take a later to the receiver for one to the company.
 func TestWhetherARelayWantsTheSender(t *testing.T) {
-	for said, want := range map[string]*NoLogin{
-		"S: 250 OK": nil, "S: 553 5.7.1 Not yours": {Why: WhySender, Code: 553, Enhanced: "5.7.1"},
-		"S: 451 4.7.1 Later": {Why: WhyLater, Code: 451, Enhanced: "4.7.1"}, "END": {Why: WhyAway},
+	const mail, rcpt = "C: MAIL FROM:<r1@crewlet.example>", "C: RCPT TO:<postmaster@crewlet.example>"
+	const quit, notYours = "C: QUIT", "S: 553 5.7.1 Not yours"
+	sender := &NoLogin{Why: WhySender, Code: 553, Enhanced: "5.7.1"}
+	for name, c := range map[string]struct {
+		talk []string
+		want *NoLogin
+	}{
+		"a yes":                {[]string{mail, "S: 250 OK", rcpt, "S: 250 OK", quit}, nil},
+		"a no at once":         {[]string{mail, notYours, quit}, sender},
+		"a no at the receiver": {[]string{mail, "S: 250 OK", rcpt, notYours, quit}, sender},
+		"a later":              {[]string{mail, "S: 451 4.7.1 Later", quit}, &NoLogin{Why: WhyLater, Code: 451, Enhanced: "4.7.1"}},
+		"a receiver for later": {[]string{mail, "S: 250 OK", rcpt, "S: 450 4.1.2 No such domain", quit}, nil},
+		"no word":              {[]string{mail, "END"}, &NoLogin{Why: WhyAway}},
+		"no word at the end":   {[]string{mail, "S: 250 OK", rcpt, "END"}, &NoLogin{Why: WhyAway}},
 	} {
-		t.Run(said, func(t *testing.T) {
+		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				near, conn := net.Pipe()
 				done := make(chan error, 1)
-				go func() { done <- Offer(t.Context(), near, "crewlet.example", address(t, "postmaster@crewlet.example")) }()
+				go func() {
+					done <- Offer(t.Context(), near, "crewlet.example", address(t, "r1@crewlet.example"), address(t, "postmaster@crewlet.example"))
+				}()
 				e := &entering{dialog: newDialog(t, conn)}
-				e.play(nil, "C: MAIL FROM:<postmaster@crewlet.example>", said)
-				if said != "END" {
-					e.play(nil, "C: QUIT")
-				}
+				e.play(nil, c.talk...)
 				if rest, _ := io.ReadAll(e.in); len(rest) > 0 {
 					t.Errorf("it says %q as well", rest)
 				}
 				err := <-done
-				if got, is := errors.AsType[*NoLogin](err); is != (want != nil) || (err != nil) != is || is && *got != *want {
-					t.Errorf("it is %v, want %+v", err, want)
+				if got, is := errors.AsType[*NoLogin](err); is != (c.want != nil) || (err != nil) != is || is && *got != *c.want {
+					t.Errorf("it is %v, want %+v", err, c.want)
 				}
 			})
 		})

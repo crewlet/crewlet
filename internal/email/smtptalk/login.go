@@ -252,10 +252,16 @@ func (c *client) authenticate(account Account) Why {
 }
 
 // Offer asks the relay at the other end of conn, which [LogIn] gave, whether it would take an email
-// from that address, and leaves. It sends none. The error is a [*NoLogin] where it wouldn't.
-func Offer(ctx context.Context, conn net.Conn, called string, from mailtext.Address) error {
+// from one address of the company's for another, and leaves. It sends none. The error is a
+// [*NoLogin] where it wouldn't.
+//
+// THE RECEIVER IS NAMED TOO, since many say only there what they have against the sender or the
+// login, as Postfix does. What such a server has against its own customer's address for the
+// moment is no word about that.
+func Offer(ctx context.Context, conn net.Conn, called string, from, to mailtext.Address) error {
 	said, err := visit(ctx, conn, called, func(c *client) error {
-		if c.ask(StepMail, "MAIL FROM:<"+from.String()+">", 2, commandTime) {
+		if c.ask(StepMail, "MAIL FROM:<"+from.String()+">", 2, commandTime) &&
+			(c.ask(StepRcpt, "RCPT TO:<"+to.String()+">", 2, commandTime) || c.result.Code/100 == 4) {
 			c.result.Outcome = Greeted
 		}
 		return nil

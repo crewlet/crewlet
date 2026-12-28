@@ -3,6 +3,7 @@ package mailout_test
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -130,7 +131,7 @@ func (r *relay) serve(conn net.Conn, encrypted bool) {
 		r.lines = append(r.lines, line)
 		r.mu.Unlock()
 		word, _, _ := strings.Cut(line, " ")
-		answer := r.says(word)
+		answer := cmp.Or(r.peer[line], r.says(word)) // or one of its own for whoever is named there
 		if word == "EHLO" && encrypted {
 			answer = r.encrypted
 		} else if word == "EHLO" {
@@ -397,24 +398,35 @@ func TestNoAccountIsNoVisit(t *testing.T) {
 
 // WHAT THE RELAY SAYS OF THE RECEIVER AND OF THE EMAIL ENDS THAT EMAIL as another server's word
 // does, and says nothing about the account. A no to the sender is the other way round: it is
-// about what the company may send there, so the email waits and nothing else is sent.
+// about what the company may send there, so the email waits and nothing else is sent. Many say it
+// only when they hear the receiver, and then the company's own postmaster hears it as well.
 //
-// Mutation: end the email at a no to its sender, or shut the relay for an email without one.
+// Mutation: end the email at a no to its sender, at either place, or where nobody can say whom the
+// no was about, shut the relay for one to a receiver, or for an email without a sender.
 func TestWhatARelaySaysOfAnEmail(t *testing.T) {
+	const postmaster = "RCPT TO:<postmaster@agents.example.com>"
+	atRcpt := smtptalk.Result{Outcome: smtptalk.Refused, Step: smtptalk.StepRcpt, Code: 553, Enhanced: "5.7.1"}
 	for name, c := range map[string]struct {
 		says   peer
 		nobody bool            // whether the email has no return address
 		want   smtptalk.Result // without its text
 		dead   bool
 		shut   smtptalk.Why
+		logins int
 	}{
-		"no such address":    {says: peer{"RCPT": "550 5.1.1 no"}, dead: true, want: smtptalk.Result{Outcome: smtptalk.Refused, Step: smtptalk.StepRcpt, Code: 550, Enhanced: "5.1.1"}},
-		"not this email":     {says: peer{"text": "554 5.7.1 no"}, want: smtptalk.Result{Outcome: smtptalk.Refused, Step: smtptalk.StepMessage, Code: 554, Enhanced: "5.7.1"}},
-		"later":              {says: peer{"RCPT": "451 4.7.1 no"}, want: smtptalk.Result{Outcome: smtptalk.Later, Step: smtptalk.StepRcpt, Code: 451, Enhanced: "4.7.1"}},
-		"no word at its end": {says: peer{"text": "-"}, want: smtptalk.Result{Outcome: smtptalk.Unsure, Step: smtptalk.StepMessage}},
-		"not from there":     {says: peer{"MAIL": "553 5.7.1 not yours"}, shut: smtptalk.WhySender},
-		"not from nobody": {says: peer{"MAIL": "553 5.7.1 from whom"}, nobody: true,
+		"no such address": {says: peer{"RCPT": "550 5.1.1 no"}, dead: true, logins: 1,
+			want: smtptalk.Result{Outcome: smtptalk.Refused, Step: smtptalk.StepRcpt, Code: 550, Enhanced: "5.1.1"}},
+		"not this email": {says: peer{"text": "554 5.7.1 no"}, logins: 1,
+			want: smtptalk.Result{Outcome: smtptalk.Refused, Step: smtptalk.StepMessage, Code: 554, Enhanced: "5.7.1"}},
+		"later":                     {says: peer{"RCPT": "451 4.7.1 no"}, logins: 1, want: smtptalk.Result{Outcome: smtptalk.Later, Step: smtptalk.StepRcpt, Code: 451, Enhanced: "4.7.1"}},
+		"no word at its end":        {says: peer{"text": "-"}, logins: 1, want: smtptalk.Result{Outcome: smtptalk.Unsure, Step: smtptalk.StepMessage}},
+		"not from there":            {says: peer{"MAIL": "553 5.7.1 not yours"}, logins: 1, shut: smtptalk.WhySender},
+		"not from there, said late": {says: peer{"RCPT": "553 5.7.1 not yours"}, logins: 2, shut: smtptalk.WhySender},
+		"not to them":               {says: peer{"RCPT": "553 5.7.1 no", postmaster: "250 ok"}, logins: 2, want: atRcpt},
+		"nobody can say from whom":  {says: peer{"RCPT": "553 5.7.1 no", postmaster: "-"}, logins: 2, shut: smtptalk.WhyAway},
+		"not from nobody": {says: peer{"MAIL": "553 5.7.1 from whom"}, nobody: true, logins: 1,
 			want: smtptalk.Result{Outcome: smtptalk.Refused, Step: smtptalk.StepMail, Code: 553, Enhanced: "5.7.1"}},
+		"not from nobody, said late": {says: peer{"RCPT": "553 5.7.1 from whom"}, nobody: true, logins: 1, want: atRcpt},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -430,8 +442,11 @@ func TestWhatARelaySaysOfAnEmail(t *testing.T) {
 				if result.Text = ""; result != c.want || result.NoSuchAddress() != c.dead || (err != nil) != (c.shut != "") {
 					t.Errorf("it comes to %+v, %v, want %+v", result, err, c.want)
 				}
-				if no := through.Shut(a); (no != nil) != (c.shut != "") || no != nil && (no.Why != c.shut || no.Code != 553 || no.Enhanced != "5.7.1") {
+				if no := through.Shut(a); (no != nil) != (c.shut != "") || no != nil && (no.Why != c.shut || no.Why == smtptalk.WhySender && (no.Code != 553 || no.Enhanced != "5.7.1")) {
 					t.Errorf("nothing is sent because of %v, want %q", no, c.shut)
+				}
+				if n := r.said(login); n != c.logins {
+					t.Errorf("there were %d logins, want %d", n, c.logins)
 				}
 			})
 		})
@@ -495,7 +510,7 @@ func TestACheckOfTheRelaySendsNothing(t *testing.T) {
 			t.Errorf("a check says %v, and shut is %v", err, through.Shut(a))
 		}
 		synctest.Wait()
-		if r.said("MAIL FROM:<a@agents.example.com>") != 1 || r.said("RCPT")+r.said("DATA") != 0 || len(r.arrived) > 0 {
+		if r.said("MAIL FROM:<a@agents.example.com>") != 1 || r.said("RCPT TO:<a@agents.example.com>") != 1 || r.said("DATA") != 0 || len(r.arrived) > 0 {
 			t.Errorf("the relay heard %q", r.lines)
 		}
 	})
