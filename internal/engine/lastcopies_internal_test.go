@@ -252,9 +252,12 @@ func TestANodeThatGoesBackStaysForItsLastWholeCopies(t *testing.T) {
 					if up := time.Since(began) - tc.crashed; tc.crashed > 0 && up >= 0 && up < shortcopy.SettlesWithin() {
 						queue.settling = []shortcopy.Settling{{Member: "node-c", Up: up, Until: began.Add(tc.crashed + shortcopy.SettlesWithin()), Starts: 1}}
 					}
+				}
+				queue.lastNow = func() []shortcopy.Last {
 					if tc.until > 0 && time.Since(began) >= tc.until {
-						queue.last = nil
+						return nil
 					}
+					return tc.last
 				}
 				go e.GoBack(ctx)
 				at := func(after time.Duration) {

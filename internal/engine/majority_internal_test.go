@@ -396,8 +396,10 @@ type comparedQueue struct {
 	likely     []string
 	uncompared map[string][]string
 	settling   []shortcopy.Settling
-	// last is which of this node's own copies, no longer written, may be the last whole ones.
+	// last is which of this node's own copies, no longer written, may be the last whole ones, and lastNow says it in its
+	// place where that changes beside a node at work.
 	last    []shortcopy.Last
+	lastNow func() []shortcopy.Last
 	fail    error
 	stopped []stoppedwrites.Stop
 	// during runs while the copies are compared.
@@ -426,10 +428,15 @@ func (q *comparedQueue) OthersLack(context.Context) (shortcopy.Others, error) {
 	}
 	return shortcopy.Others{Lacking: q.lacking, Stopped: q.still, Unlisted: q.unlisted, Fuller: q.fuller, CopyFirst: q.first,
 		Heard: q.heard, Untold: q.untold, Aside: q.aside, Elsewhere: q.elsewhere, Uncompared: q.uncompared,
-		Settling: q.settling, Likely: q.likely, Last: q.last}, q.fail
+		Settling: q.settling, Likely: q.likely, Last: q.LastCopies()}, q.fail
 }
 
-func (q *comparedQueue) LastCopies() []shortcopy.Last { return q.last }
+func (q *comparedQueue) LastCopies() []shortcopy.Last {
+	if q.lastNow != nil {
+		return q.lastNow()
+	}
+	return q.last
+}
 
 func (q *comparedQueue) StoppedWrites() []stoppedwrites.Stop { return q.stopped }
 
