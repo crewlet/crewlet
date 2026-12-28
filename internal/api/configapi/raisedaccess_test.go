@@ -11,20 +11,20 @@ import (
 	"github.com/crewlet/crewlet/internal/api/configapi"
 )
 
-// accessDoc is leadDoc with GitLab connected and the Platform team on it: the
-// SRE at Developer, the Staff Engineer at Reporter, the Toolsmith off.
+// accessDoc is leadDoc with GitHub connected and the Platform team on it: the
+// SRE writing code, the Staff Engineer reading it, the Toolsmith off.
 func accessDoc() string {
 	doc := strings.Replace(leadDoc, "mcp_servers:\n", `integrations:
-  gitlab: {enabled: true, url: "https://gitlab.example.com", signing_secret: "${GITLAB_SIGNING_SECRET}", provisioning: {group: acme}}
+  github: {enabled: true, webhook_secret: "${GITHUB_WEBHOOK_SECRET}", provisioning: {org: acme}}
 mcp_servers:
 `, 1)
 	on := func(doc, handle, indent, block string) string {
 		return strings.Replace(doc, "handle: "+handle+"\n",
-			"handle: "+handle+"\n"+indent+"integrations: {gitlab: "+block+"}\n", 1)
+			"handle: "+handle+"\n"+indent+"integrations: {github: "+block+"}\n", 1)
 	}
-	doc = on(doc, "sre", "            ", "{enabled: true, access_level: 30}")
-	doc = on(doc, "staff-eng", "            ", "{enabled: true, access_level: 20}")
-	return on(doc, "toolsmith", "                ", "{enabled: false, access_level: 20}")
+	doc = on(doc, "sre", "            ", "{enabled: true, permissions: {contents: write}}")
+	doc = on(doc, "staff-eng", "            ", "{enabled: true, permissions: {contents: read}}")
+	return on(doc, "toolsmith", "                ", "{enabled: false, permissions: {contents: read}}")
 }
 
 func accessSurface(t *testing.T) *surface {
@@ -34,10 +34,11 @@ func accessSurface(t *testing.T) *surface {
 	return s
 }
 
-// gitlabAt sets a seat entity's GitLab block.
-func gitlabAt(on bool, level int) func(map[string]any) {
+// githubAt sets a seat entity's GitHub block.
+func githubAt(on bool, contents string) func(map[string]any) {
 	return func(seat map[string]any) {
-		seat["integrations"] = map[string]any{"gitlab": map[string]any{"enabled": on, "access_level": level}}
+		seat["integrations"] = map[string]any{"github": map[string]any{"enabled": on,
+			"permissions": map[string]any{"contents": contents}}}
 	}
 }
 
@@ -79,12 +80,12 @@ func raisedParts(t *testing.T, res *httptest.ResponseRecorder) []string {
 func TestALeadRaisesNoAgentsAccessOnAnyRoute(t *testing.T) {
 	t.Parallel()
 	const (
-		on    = " integrations.gitlab.enabled: GitLab would be turned on"
-		added = " integrations.gitlab.enabled: GitLab would be on for a new agent, which an agent under another handle also is"
-		up    = "staff-eng integrations.gitlab.access_level: its GitLab level would be 30, was 20"
+		on    = " integrations.github.enabled: GitHub would be turned on"
+		added = " integrations.github.enabled: GitHub would be on for a new agent, which an agent under another handle also is"
+		up    = "staff-eng integrations.github.permissions: its GitHub permissions would be raised (contents: Read and write, was Read-only)"
 	)
-	raisedDoc := strings.Replace(accessDoc(), "access_level: 20}}\n            llm: zulu\n            mcp_env",
-		"access_level: 30}}\n            llm: zulu\n            mcp_env", 1)
+	raisedDoc := strings.Replace(accessDoc(), "permissions: {contents: read}}}\n            llm: zulu\n            mcp_env",
+		"permissions: {contents: write}}}\n            llm: zulu\n            mcp_env", 1)
 	if raisedDoc == accessDoc() {
 		t.Fatal("the raised document is the seeded one, so its case holds nothing")
 	}
@@ -114,12 +115,12 @@ func TestALeadRaisesNoAgentsAccessOnAnyRoute(t *testing.T) {
 		write func(*testing.T, *surface, string) *httptest.ResponseRecorder
 		want  string
 	}{
-		{"the seat, turned on", entity(configapi.EntityRoles, "toolsmith", gitlabAt(true, 20)), "toolsmith" + on},
-		{"the seat, raised", entity(configapi.EntityRoles, "staff-eng", gitlabAt(true, 30)), up},
-		{"the unit", entity(configapi.EntityUnits, "platform", inTeam(t, "staff-eng", gitlabAt(true, 30))), up},
+		{"the seat, turned on", entity(configapi.EntityRoles, "toolsmith", githubAt(true, "read")), "toolsmith" + on},
+		{"the seat, raised", entity(configapi.EntityRoles, "staff-eng", githubAt(true, "write")), up},
+		{"the unit", entity(configapi.EntityUnits, "platform", inTeam(t, "staff-eng", githubAt(true, "write"))), up},
 		{"a seat added", entity(configapi.EntityUnits, "platform", func(unit map[string]any) {
 			seat := map[string]any{"name": "New", "handle": "new-eng", "llm": "zulu"}
-			gitlabAt(true, 20)(seat)
+			githubAt(true, "read")(seat)
 			unit["roles"] = append(rolesOf(unit), seat)
 		}), "new-eng" + added},
 		{"another handle", entity(configapi.EntityUnits, "platform", inTeam(t, "sre", func(seat map[string]any) {
@@ -150,12 +151,12 @@ func TestALeadsRevertPutsNoIntegrationBackOn(t *testing.T) {
 	t.Parallel()
 	s := accessSurface(t)
 	on := activeRevision(t, s)
-	if res := putEntityAs(t, s, adminPerson(), configapi.EntityRoles, "sre", gitlabAt(false, 30),
+	if res := putEntityAs(t, s, adminPerson(), configapi.EntityRoles, "sre", githubAt(false, "write"),
 		""); res.Code != http.StatusCreated {
 		t.Fatalf("an administrator turning it off = %d: %s", res.Code, res.Body)
 	}
 	got := raisedParts(t, doAs(t, s, platformLead(), http.MethodPost, "/config/revisions/"+on+"/revert", "", nil))
-	if want := []string{"sre integrations.gitlab.enabled: GitLab would be turned on"}; !slices.Equal(got, want) {
+	if want := []string{"sre integrations.github.enabled: GitHub would be turned on"}; !slices.Equal(got, want) {
 		t.Errorf("refused %v, want %v", got, want)
 	}
 }
@@ -177,8 +178,8 @@ func TestALeadStillEditsAndLowersAnAgentsAccess(t *testing.T) {
 		{"the agent's goal", configapi.EntityRoles, "sre", func(e map[string]any) { e["goal"] = "keep it up" }},
 		{"one agent of the unit", configapi.EntityUnits, "platform",
 			inTeam(t, "sre", func(e map[string]any) { e["goal"] = "keep it up" })},
-		{"off", configapi.EntityRoles, "sre", gitlabAt(false, 30)},
-		{"lowered", configapi.EntityRoles, "sre", gitlabAt(true, 20)},
+		{"off", configapi.EntityRoles, "sre", githubAt(false, "write")},
+		{"lowered", configapi.EntityRoles, "sre", githubAt(true, "read")},
 		{"the block removed", configapi.EntityRoles, "sre", func(e map[string]any) { delete(e, "integrations") }},
 		{"moved to the team below", configapi.EntityUnits, "platform", func(unit map[string]any) {
 			roles, sre := takeSeat(t, rolesOf(unit), "sre")
@@ -199,7 +200,7 @@ func TestALeadStillEditsAndLowersAnAgentsAccess(t *testing.T) {
 		})
 	}
 	s := accessSurface(t)
-	if res := putEntityAs(t, s, adminPerson(), configapi.EntityRoles, "toolsmith", gitlabAt(true, 30),
+	if res := putEntityAs(t, s, adminPerson(), configapi.EntityRoles, "toolsmith", githubAt(true, "write"),
 		""); res.Code != http.StatusCreated {
 		t.Errorf("an administrator turning it on = %d: %s", res.Code, res.Body)
 	}

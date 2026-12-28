@@ -1,6 +1,7 @@
 package whsec_test
 
 import (
+	"bytes"
 	"encoding/base64"
 	"strings"
 	"testing"
@@ -53,60 +54,30 @@ func TestTwoMintsDiffer(t *testing.T) {
 	}
 }
 
-// WHAT THE VENDOR COULD NOT HAVE PRODUCED IS REFUSED.
-//
-// The short-key case is the one that drifted while this rule lived in two
-// places: the config validator required 32 bytes and the webhook verifier
-// took a payload of any length, so a ${VAR} holding a 16-byte key was
-// refused as a literal and silently accepted as a reference — verifying
-// every delivery against a weaker key than the operator believed they had.
-func TestASecretTheVendorCouldNotHaveProducedIsRefused(t *testing.T) {
+// A SECRET NO SENDER CAN SIGN WITH IS REFUSED, whatever is wrong with it: its
+// prefix, its encoding or the length of its key. One read anyway would verify
+// nothing, or verify against a weaker key than whoever set it believes.
+func TestASecretOutsideTheSpecificationIsRefused(t *testing.T) {
 	t.Parallel()
-	std := func(n int) string {
-		return whsec.Prefix + base64.StdEncoding.EncodeToString(make([]byte, n))
-	}
-	for _, tc := range []struct{ name, secret string }{
-		{"empty", ""},
-		{"no prefix", base64.StdEncoding.EncodeToString(make([]byte, 32))},
-		{"a hyphen for the underscore", "whsec-" + base64.StdEncoding.EncodeToString(make([]byte, 32))},
-		{"not base64 at all", whsec.Prefix + "not base64!!"},
-		{"url-safe base64", whsec.Prefix + base64.URLEncoding.EncodeToString([]byte{0xfb, 0xff, 0xfe, 0xfd})},
-		{"a 16-byte key", std(16)},
-		{"a 64-byte key", std(64)},
-		{"the prefix alone", whsec.Prefix},
+	key := make([]byte, whsec.KeyBytes)
+	urlSafe := base64.URLEncoding.EncodeToString(bytes.Repeat([]byte{0xfb, 0xff, 0xfe}, 8))
+	for name, secret := range map[string]string{
+		"empty":                       "",
+		"no prefix":                   base64.StdEncoding.EncodeToString(key),
+		"a hyphen for the underscore": "whsec-" + base64.StdEncoding.EncodeToString(key),
+		"not base64 at all":           whsec.Prefix + "not base64!!",
+		"url-safe base64":             whsec.Prefix + urlSafe,
+		"the prefix alone":            whsec.Prefix,
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			if key, ok := whsec.Key(tc.secret); ok {
-				t.Fatalf("accepted %q as a %d-byte signing key", tc.secret, len(key))
-			}
-			if whsec.Valid(tc.secret) {
-				t.Error("Valid disagrees with Key, so two callers get two answers")
-			}
-		})
+		if key, ok := whsec.Key(secret); ok {
+			t.Errorf("%s: %q is read as a key of %d bytes", name, secret, len(key))
+		}
 	}
-}
-
-// ANOTHER VENDOR'S KEY MAY BE ANY LENGTH THE SPECIFICATION ALLOWS, and GitLab's
-// stays exactly its own. Read by one rule, either a good vendor's every
-// delivery is refused or GitLab's malformed key passes for a set one.
-func TestAVendorsKeyIsHeldToTheSpecificationAndGitLabsToItsOwn(t *testing.T) {
-	t.Parallel()
-	for size, want := range map[int]struct{ vendor, gitlab bool }{
-		16: {}, 23: {}, 24: {vendor: true}, 32: {vendor: true, gitlab: true}, 64: {vendor: true}, 65: {},
-	} {
+	for size, want := range map[int]bool{16: false, 23: false, 24: true, 32: true, 64: true, 65: false} {
 		secret := whsec.Prefix + base64.StdEncoding.EncodeToString(make([]byte, size))
-		key, ok := whsec.VendorKey(secret)
-		if ok != want.vendor || ok && len(key) != size {
-			t.Errorf("a vendor's key of %d bytes: read %v as %d bytes, want %v", size, ok, len(key), want.vendor)
-		}
-		if _, ok := whsec.Key(secret); ok != want.gitlab {
-			t.Errorf("GitLab's key of %d bytes: read %v, want %v", size, ok, want.gitlab)
-		}
-	}
-	for _, none := range []string{"", whsec.Prefix, "MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw", whsec.Prefix + "not base64"} {
-		if _, ok := whsec.VendorKey(none); ok {
-			t.Errorf("%q is read as a key", none)
+		key, ok := whsec.Key(secret)
+		if ok != want || ok && len(key) != size {
+			t.Errorf("a key of %d bytes: read %v as %d bytes, want %v", size, ok, len(key), want)
 		}
 	}
 }

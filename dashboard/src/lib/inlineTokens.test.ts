@@ -30,7 +30,6 @@ function said(text: string, owners: readonly string[] = []): string[] {
 }
 
 const GHE: LinkHost = { kind: "github", url: "https://github.example.com" };
-const GITLAB: LinkHost = { kind: "gitlab", url: "https://code.example.com/scm", owners: ["g"] };
 const FORGE: LinkHost = {
   kind: "module",
   url: "https://forge.example.com",
@@ -202,12 +201,6 @@ describe("what an address is", () => {
     expect(describeLink("https://github.com/acme/backend/commit/b5362d22aa", [])?.label).toBe(
       "acme/backend@b5362d2",
     );
-    expect(describeLink("https://gitlab.com/g/sub/app/-/merge_requests/7", [])).toMatchObject({
-      app: { name: "GitLab", vendor: "gitlab" },
-      label: "g/sub/app!7",
-      // `!7` is no `#7`: a bare number in the same message is not this one.
-      place: { path: "g/sub/app", number: null },
-    });
     expect(describeLink("https://github.com/acme/backend", [])?.label).toBe("acme/backend");
   });
 
@@ -222,6 +215,7 @@ describe("what an address is", () => {
       label: "acme/web!41",
       code: true,
       canonical: "https://forge.example.com/acme/web/changes/41",
+      // `!41` is no `#41`: a bare number in the same message is not this one.
       place: { path: "acme/web", number: null },
     });
     expect(describeLink("https://forge.example.com/acme/web/issues/7", [FORGE])).toMatchObject({
@@ -241,11 +235,6 @@ describe("what an address is", () => {
   test("a self-hosted app is the company's only where its own hosts say so, path prefix and all", () => {
     expect(describeLink("https://github.example.com/a/b/pull/2", [])?.app).toBeNull();
     expect(describeLink("https://github.example.com/a/b/pull/2", [GHE])?.label).toBe("a/b#2");
-    expect(describeLink("https://code.example.com/scm/g/app/-/issues/3", [GITLAB])).toMatchObject({
-      app: { name: "GitLab", vendor: "gitlab" },
-      label: "g/app#3",
-    });
-    expect(describeLink("https://code.example.com/other/g/app", [GITLAB])?.app).toBeNull();
     expect(describeLink("https://jira.example.com/browse/MOB-12", [JIRA])).toMatchObject({
       app: { name: "Jira", vendor: "atlassian" },
       label: "MOB-12",
@@ -253,6 +242,9 @@ describe("what an address is", () => {
     expect(
       describeLink("https://wiki.example.com/confluence/spaces/DES/pages/1/Brand+tokens", [WIKI]),
     ).toMatchObject({ app: { name: "Confluence", vendor: "atlassian" }, label: "DES page 1" });
+    expect(
+      describeLink("https://wiki.example.com/other/spaces/DES/pages/1/T", [WIKI])?.app,
+    ).toBeNull();
   });
 
   test("Slack and Atlassian Cloud are theirs on their own domains", () => {
@@ -345,7 +337,7 @@ describe("what an address is", () => {
     expect(describeLink("https://github.com/a/b/commit/not-a-sha", [])?.label).toBe(
       "github.com/a/b/commit/not-a-sha",
     );
-    expect(describeLink("https://gitlab.com/g%2Fx/app/-/issues/3", [])?.code).toBe(false);
+    expect(describeLink("https://forge.example.com/g%2Fx/app/issues/3", [FORGE])?.code).toBe(false);
   });
 
   test("a look-alike host, a credential before the host and a host by another port are nobody's", () => {

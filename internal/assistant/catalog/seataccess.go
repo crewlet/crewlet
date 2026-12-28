@@ -332,7 +332,7 @@ func permissionOffered(offer seataccess.Options, key, grant, title string) error
 
 // accessLevel is the level a call names on offer: by the vendor's id, which
 // names one level and wins, or by its exact name where exactly one level
-// carries it (a custom GitLab role may share a built-in one's name).
+// carries it (a vendor's custom role may share a built-in one's name).
 func accessLevel(offer seataccess.Options, named, title string) (string, error) {
 	switch {
 	case len(offer.Permissions) > 0:

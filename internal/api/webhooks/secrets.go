@@ -6,7 +6,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/org"
-	"github.com/crewlet/crewlet/internal/whsec"
 )
 
 // Secrets is the verification material one configuration epoch supplies.
@@ -21,7 +20,6 @@ import (
 // against is not a verifier: it would accept anyone's POST as the provider's.
 type Secrets struct {
 	GitHub     string
-	GitLab     string
 	Jira       string
 	Confluence string
 
@@ -70,17 +68,11 @@ type Secrets struct {
 // without sending one. NOT "is a secret configured": a ${VAR} that did not
 // resolve renders as present while the route answers 503.
 //
-// The rule is the ROUTE's own: GitLab needs a key it could have signed with,
-// not merely a non-empty string.
-//
 // SLACK IS PER SEAT, verifiable when AT LEAST ONE seat's signing secret
 // resolved; leaving it out would read as refusal, since the company row
 // carries a secret_present for Slack.
 func (s Secrets) Verifiable() []string {
 	var out []string
-	if whsec.Valid(s.GitLab) {
-		out = append(out, "gitlab")
-	}
 	// Confluence has TWO routes with two credentials, and either one makes
 	// the surface verifiable: the signed Data Center route, or the
 	// token-bearing Cloud route. Counted once, because the question is
@@ -156,7 +148,7 @@ func (s Secrets) IngressHolds() map[string]string {
 //
 // A DISABLED BLOCK CONTRIBUTES NOTHING, so its route answers 503 rather than
 // ingesting what the routing half then drops (`enabled: false` is set after a
-// credential leak; agrees with RoutedSources). Only GitHub and GitLab have
+// credential leak; agrees with RoutedSources). Only GitHub has
 // that switch; for Jira and Confluence the block being PRESENT enables it.
 //
 // A nil resolve leaves every route's secret empty: 503, never accepting.
@@ -174,9 +166,6 @@ func SecretsOf(c *config.Company, o *org.Organization, resolve func(string) stri
 		s.ForgeAppID = resolve(in.ForgeAppID)
 		if in.GitHub != nil && in.GitHub.Enabled {
 			s.GitHub = resolve(in.GitHub.WebhookSecret)
-		}
-		if in.GitLab != nil && in.GitLab.Enabled {
-			s.GitLab = resolve(in.GitLab.SigningSecret)
 		}
 		relay := in.ForgeRelay(resolve)
 		s.ForgeSites, s.ForgeLookups, s.ForgeHeld = relay.Sites, relay.Lookups, relay.Held

@@ -142,46 +142,6 @@ func TestACheckOnTheOperatorsDocumentIsRefused(t *testing.T) {
 	}
 }
 
-// gitlabCompany is a company with GitLab provisioned in the acme group, no
-// project list, and the backend engineer on it.
-const gitlabCompany = `{
-  "name": "Acme",
-  "providers": {"sandbox": {"fake": true}, "llm": {"zulu": {"model": "claude-sonnet-5"}}},
-  "integrations": {"gitlab": {"enabled": true, "url": "https://gitlab.example.invalid",
-    "signing_secret": "${GITLAB_SIGNING_SECRET}",
-    "provisioning": {"group": "acme", "admin_token": "${GITLAB_ADMIN_TOKEN}"}}},
-  "roles": [
-    {"name": "Backend", "handle": "backend", "llm": "zulu",
-     "integrations": {"gitlab": {"enabled": true, "access_level": 30}}}
-  ]
-}`
-
-// A GITLAB PROJECT OUTSIDE THE COMPANY'S GROUP IS NOT OFFERED.
-//
-// The connection lists no projects, so any project the vendor accepts was
-// taken; but the engine grants an agent its projects as a member of the
-// company's group, so a project elsewhere is refused by name. Mutation: take
-// an open scope as any path at all, and the outside project is planned.
-func TestAGitLabProjectOutsideTheGroupIsNotOffered(t *testing.T) {
-	t.Parallel()
-	s := newSurface(t)
-	s.access.options = []seataccess.Options{{Lane: seataccess.LaneGitLab, ScopeOpen: true,
-		Levels: []seataccess.Level{{ID: "30", Name: "Developer"}}}}
-	s.seedDocument(t, gitlabCompany)
-	plan := func(project string) *http.Response {
-		res := s.do(t, http.MethodPost, "/setup/integrations/gitlab/access/plan",
-			`{"seats": {"backend": {"gitlab": {"enabled": true, "level": "30", "scope": ["`+
-				project+`"]}}}}`, nil)
-		return res.Result()
-	}
-	if res := plan("elsewhere/api"); res.StatusCode != http.StatusBadRequest {
-		t.Errorf("a project outside the group = %d, want 400", res.StatusCode)
-	}
-	if res := plan("acme/api"); res.StatusCode != http.StatusOK {
-		t.Errorf("a project in the group = %d, want 200", res.StatusCode)
-	}
-}
-
 // A KEEP UNDER A STALE IF-MATCH IS A FAILED PRECONDITION, as a save's is: the
 // revision the header named is gone, so the vendor's setting is not written
 // over whatever replaced it. Mutation: drop Stated from keep's write, and the

@@ -617,7 +617,7 @@ func accessSavePolicy() authz.Policy {
 // route refuses such a kind with, and what it declares ([authz.Absent]).
 const accessElsewhere = "an agent's access is set on an integration that manages one " +
 	"account per agent (slack, atlassian for Jira and Confluence, github, " +
-	"gitlab, aws, google_cloud, ssh, google_analytics, admob, " +
+	"aws, google_cloud, ssh, google_analytics, admob, " +
 	"adsense, google_ads, search_console, google_play, and every connected module); connect one with POST " +
 	"/setup/integrations/{kind}/inputs first"
 
@@ -1034,15 +1034,6 @@ func notOffered(company *config.Company, lane seataccess.Lane, name string, o se
 			}
 		}
 	}
-	if under := within(company, lane); o.ScopeOpen && under != "" {
-		prefix := strings.ToLower(strings.Trim(under, "/")) + "/"
-		for _, entry := range want.Scope {
-			if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(entry)), prefix) {
-				return refuse(seataccess.FieldScope, fmt.Sprintf("%q is outside %s, the group "+
-					"the company's connection reaches", entry, under))
-			}
-		}
-	}
 	return nil
 }
 
@@ -1057,18 +1048,6 @@ func refusalFields(r seataccess.OfferRefusal) httpjson.Detail {
 		out["required"] = r.Required
 	}
 	return out
-}
-
-// within is the path a lane's scope entries must sit under where its
-// connection does not list its reach: a GitLab project inside the group the
-// company's connection joins agents to, since the engine grants a seat its
-// projects as a member of that group. Empty for every other lane.
-func within(company *config.Company, lane seataccess.Lane) string {
-	if lane != seataccess.LaneGitLab || company == nil || company.Integrations.GitLab == nil ||
-		company.Integrations.GitLab.Provisioning == nil {
-		return ""
-	}
-	return strings.TrimSpace(company.Integrations.GitLab.Provisioning.Group)
 }
 
 // laneSpec is what company's lane can hold, as its vendor says; empty for one that

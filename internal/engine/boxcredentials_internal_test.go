@@ -12,10 +12,10 @@ import (
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
 )
 
-// boxLinesDoc is a company that provisions GitLab, whose QA agent is on and
-// still writes the GITLAB_TOKEN line Crewlet now sets itself, beside a
+// boxLinesDoc is a company that provisions GitHub, whose QA agent is on and
+// still writes the GITHUB_TOKEN line Crewlet now sets itself, beside a
 // provider-wide step setting it for every box, and whose SRE agent is off at
-// GitLab and keeps a line of its own.
+// GitHub and keeps a line of its own.
 const boxLinesDoc = `
 name: Acme
 providers:
@@ -25,34 +25,40 @@ providers:
   sandbox:
     fake: true
     setup:
-      - name: shared-glab
+      - name: shared-gh
         env:
-          GITLAB_TOKEN: "${SHARED_GL}"
+          GITHUB_TOKEN: "${SHARED_GH}"
 integrations:
-  gitlab:
+  github:
     enabled: true
-    url: https://gitlab.acme.example
-    signing_secret: "whsec_Y3Jld2xldC10ZXN0LXNpZ25pbmcta2V5LTMyYnl0ZXM="
+    webhook_secret: "${GITHUB_WEBHOOK_SECRET}"
     provisioning:
-      admin_token: "${GITLAB_ADMIN}"
-      group: acme
+      org: acme
 roles:
   - name: QA
     handle: qa
     llm: zulu
     integrations:
-      gitlab: {enabled: true, access_level: 30}
+      github:
+        enabled: true
+        repos: [acme/backend]
+        app_id: 101
+        app_slug: acme-qa
+        installation_id: 9001
+        private_key: "${GITHUB_APP_KEY_QA}"
+        permissions:
+          contents: write
     sandbox:
       env:
-        GITLAB_TOKEN: "${GITLAB_TOKEN_QA}"
+        GITHUB_TOKEN: "${GITHUB_APP_TOKEN_QA}"
   - name: SRE
     handle: sre
     llm: zulu
     integrations:
-      gitlab: {enabled: false}
+      github: {enabled: false}
     sandbox:
       env:
-        GITLAB_TOKEN: "${SHARED_GL}"
+        GITHUB_TOKEN: "${SHARED_GH}"
 `
 
 // A LINE CREWLET'S OWN CREDENTIAL REPLACES IS SAID WHERE IT IS WRITTEN: the on
@@ -70,15 +76,15 @@ func TestALineAnIntegrationsCredentialReplacesIsSaid(t *testing.T) {
 			t.Errorf("%s carries no words for a person: %+v", w.Path, w)
 		}
 	}
-	own, ok := got["roles[0].sandbox.env.GITLAB_TOKEN"]
+	own, ok := got["roles[0].sandbox.env.GITHUB_TOKEN"]
 	if !ok || !strings.HasPrefix(own, "qa: ") || !strings.Contains(own, "ignored") {
 		t.Errorf("the on agent's own line is said as %q, want it ignored for qa (%v)", own, got)
 	}
-	shared, ok := got["providers.sandbox.setup[0].env.GITLAB_TOKEN"]
+	shared, ok := got["providers.sandbox.setup[0].env.GITHUB_TOKEN"]
 	if !ok || !strings.Contains(shared, "the box of qa") || strings.Contains(shared, "sre") {
 		t.Errorf("the provider-wide line is said as %q, want it ignored for qa alone (%v)", shared, got)
 	}
-	if _, said := got["roles[1].sandbox.env.GITLAB_TOKEN"]; said || len(got) != 2 {
+	if _, said := got["roles[1].sandbox.env.GITHUB_TOKEN"]; said || len(got) != 2 {
 		t.Errorf("warnings = %v, want the two lines Crewlet replaces and nothing for the off agent", got)
 	}
 
@@ -86,42 +92,48 @@ func TestALineAnIntegrationsCredentialReplacesIsSaid(t *testing.T) {
 	// handed its own token alone.
 	e := &Engine{}
 	e.secretsMu.Lock()
-	e.installSecrets(map[string]string{"GITLAB_TOKEN_QA": "fake-qa-token", "SHARED_GL": "fake-shared-token"})
+	e.installSecrets(map[string]string{"GITHUB_APP_TOKEN_QA": "fake-qa-token", "SHARED_GH": "fake-shared-token"})
 	e.secretsMu.Unlock()
 	seat := c.Org.AgentSeatByHandle("qa")
 	run := launchEnvironment(t.Context(), e, c, seat, seatSandbox(c, "qa"), nil, e.boxDefaults(c.Config, "qa"))
-	if _, kept := run.env["GITLAB_TOKEN"]; kept || run.credentials["GITLAB_TOKEN"] != "fake-qa-token" {
+	if _, kept := run.env["GITHUB_TOKEN"]; kept || run.credentials["GITHUB_TOKEN"] != "fake-qa-token" {
 		t.Errorf("env = %v, credentials = %v: want the agent's own token alone", run.env, run.credentials)
 	}
 }
 
-// withheldDoc is a company whose SRE agent is on at GitLab and whose
-// executor runs OpenCode on GitLab's own models, which OpenCode signs in
-// to by GITLAB_TOKEN, the name glab reads the agent's token by.
+// withheldDoc is a company whose SRE agent is on at GitHub and whose
+// executor runs GitHub Copilot CLI on the entry's own key under GITHUB_TOKEN,
+// the name gh reads the agent's token by.
 const withheldDoc = `
 name: Acme
 providers:
   sandbox: {fake: true}
   llm:
-    oc:
-      harness: opencode
-      model: gitlab/duo-chat-sonnet-4-5
+    cp:
+      harness: copilot
+      model: gpt-5.5
       auth: {mode: env}
-      env: {GITLAB_TOKEN: "${GITLAB_DUO_TOKEN}"}
+      env: {GITHUB_TOKEN: "${COPILOT_KEY}"}
 integrations:
-  gitlab:
+  github:
     enabled: true
-    url: https://gitlab.acme.example
-    signing_secret: "whsec_Y3Jld2xldC10ZXN0LXNpZ25pbmcta2V5LTMyYnl0ZXM="
+    webhook_secret: "${GITHUB_WEBHOOK_SECRET}"
     provisioning:
-      admin_token: "${GITLAB_ADMIN}"
-      group: acme
+      org: acme
 roles:
   - name: SRE
     handle: sre
-    llm: oc
+    llm: cp
     integrations:
-      gitlab: {enabled: true, access_level: 30}
+      github:
+        enabled: true
+        repos: [acme/backend]
+        app_id: 102
+        app_slug: acme-sre
+        installation_id: 9002
+        private_key: "${GITHUB_APP_KEY_SRE}"
+        permissions:
+          contents: write
 `
 
 // AN AGENT'S TOOL TOKEN NEVER SIGNS ITS MODEL IN: under a name its executor
@@ -133,7 +145,7 @@ func TestAToolTokenUnderASignInNameIsWithheldAndSaid(t *testing.T) {
 	c := specCompany(t, withheldDoc)
 	warnings := BoxCredentialWarnings(c.Config)
 	if len(warnings) != 1 || warnings[0].Path != "roles[0].integrations" ||
-		!strings.Contains(warnings[0].Message, "does not put the agent's own GitLab credential there") {
+		!strings.Contains(warnings[0].Message, "does not put the agent's own GitHub credential there") {
 		t.Fatalf("warnings = %+v, want the withheld token said at the seat", warnings)
 	}
 	if w := warnings[0]; w.Title != config.BoxSignInAdvice.On(config.Warning{}).Title || w.Item == "" {
@@ -141,7 +153,7 @@ func TestAToolTokenUnderASignInNameIsWithheldAndSaid(t *testing.T) {
 	}
 	e := &Engine{}
 	e.secretsMu.Lock()
-	e.installSecrets(map[string]string{"GITLAB_TOKEN_SRE": "fake-agent-token", "GITLAB_DUO_TOKEN": "fake-model-key"})
+	e.installSecrets(map[string]string{"GITHUB_APP_TOKEN_SRE": "fake-agent-token", "COPILOT_KEY": "fake-model-key"})
 	e.secretsMu.Unlock()
 	seat := c.Org.AgentSeatByHandle("sre")
 	run := launchEnvironment(t.Context(), e, c, seat, nil, nil, e.boxDefaults(c.Config, "sre"))
@@ -150,8 +162,8 @@ func TestAToolTokenUnderASignInNameIsWithheldAndSaid(t *testing.T) {
 		t.Fatalf("executor chain: %v", err)
 	}
 	executor := newExecutorEnv(member.Provider.(*harness.Provider), run)
-	if executor.env["GITLAB_TOKEN"] == "fake-agent-token" ||
-		!slices.Equal(executor.withheld, []string{"GITLAB_TOKEN"}) {
+	if executor.env["GITHUB_TOKEN"] == "fake-agent-token" ||
+		!slices.Equal(executor.withheld, []string{"GITHUB_TOKEN"}) {
 		t.Errorf("env = %v, withheld = %v: want the agent's token withheld from the model's name",
 			executor.env, executor.withheld)
 	}

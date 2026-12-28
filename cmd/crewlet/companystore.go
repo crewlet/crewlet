@@ -343,7 +343,7 @@ func (s *companyStore) holding(ctx context.Context, names []string, notes io.Wri
 // The command's scope is read BEFORE it runs. A [config.Source] lookup has no
 // error to return, so a failed read (a reveal the node refuses a machine
 // token, a row sealed under a retired key) could only come back "unset", which
-// tells a provisioning run to MINT: a GitLab provision would replace the key a
+// tells a provisioning run to MINT: a GitHub provision would replace the key a
 // working hook signs with. Read up front, the failure stops the command before
 // it acts. A read outside the scope is answered from the store one name per
 // request, said on notes, and a failed one PANICS rather than act on a value

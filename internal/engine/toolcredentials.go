@@ -49,11 +49,6 @@ func (p *atlassianPass) seatPlan(c *Company) (*provision.Plan, error) {
 	return p.engine.seatAccessPlan(c, integration.KindAtlassian)
 }
 
-// seatPlan is every agent that is on at GitLab.
-func (p *gitlabPass) seatPlan(c *Company) (*provision.Plan, error) {
-	return p.engine.seatAccessPlan(c, integration.KindGitLab)
-}
-
 // seatPlan is every agent that is on at Slack, whose bot token the access sync
 // seals once a person approves its app's install.
 func (p *slackPass) seatPlan(c *Company) (*provision.Plan, error) {

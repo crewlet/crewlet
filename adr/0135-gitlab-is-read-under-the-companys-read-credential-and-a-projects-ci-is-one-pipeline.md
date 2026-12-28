@@ -1,24 +1,16 @@
 # ADR-0135: GitLab is read under the company's read credential, and a project's CI is one pipeline
 
 - **Status:** accepted
-- **Authority:** `internal/gitlab`
+- **Authority:** `internal/atlas`
 - **Enforced-by:**
-  - `internal/gitlab.TestTheAtlasReadsProjectsPipelinesAndEnvironments`
-  - `internal/gitlab.TestTheReadCredentialIsUsedBeforeTheProvisioningToken`
-  - `internal/gitlab.TestAFailingGitLabDeploymentIsTheHealthOfWhatItDeploys`
-  - `internal/gitlab.TestAProjectGitletMirrorsIsOneEntry`
-  - `internal/gitlab.TestAPartGitLabRefusesIsAFindingAndRetiresNothing`
-  - `internal/gitlab.TestAGroupOrANamedProjectTheCredentialCannotSeeCarriesWhatWasRead`
-  - `internal/gitlab.TestAnEnvironmentThatIsStoppedRetiresNothingItServed`
-  - `internal/gitlab.TestNoCredentialShapeReachesTheAtlasFromGitLab`
-  - `internal/gitlab.TestAListingThatFailsOrIsRateLimitedFailsTheGitLabRead`
-  - `internal/gitlab.TestTheGitLabListingsAreWalkedToTheirBounds`
   - `internal/atlas/derive.TestANamedRepositoryIsKeyedByItsForgesAddress`
   - `internal/atlas.TestARepositoryIsKnownByOneKeyWhereverItIsNamed`
 - **Cost-when-tried:** not tried. GitHub (ADR-0131) is read through an app per agent because the engine holds no company credential there that can read. GitLab is the first forge where it holds two, one made for reading and one that owns the group, so "which credential" has an answer to choose.
 - **Tag-status:** unreleased
 
 ## The decision
+
+GitLab is an installed module, and its program reads it for the atlas. What the engine still decides here is a repository's key; the rest is the rule the module's read follows.
 
 **GitLab is read under the read credential, and under the provisioning token only where the company gave no read credential.** `integrations.gitlab.token` exists to read: it is the credential the engine already looks up a thread's participants with. Where it resolves, the atlas reads with it and with nothing else. Where it does not, the read is made under `integrations.gitlab.provisioning.admin_token`, which the reconcile loop already reads the group with on every pass. Every call is a `GET` under either. One read uses one credential: a part the read credential is refused is never retried under the wider one.
 

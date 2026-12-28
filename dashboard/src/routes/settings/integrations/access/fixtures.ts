@@ -2,8 +2,8 @@
  * Per-seat access answers as the engine sends them, for the Agents tab's
  * suites: a made-up module's Pager (SRE an Admin, its tool live, the rest
  * off), Acme's GitHub (every agent on, with the app permissions its
- * old tier registered), its GitLab (Dev a Developer in a group that lists no
- * projects), its robots module (SRE able to build, the rest off), its
+ * old tier registered), its code host's module (Dev a Developer, its
+ * projects unlisted), its robots module (SRE able to build, the rest off), its
  * cloud module (SRE operating the production project, PM off), its AWS (SRE's role on Operate,
  * the rest off) and its Google Cloud (SRE an Operator on production, the rest
  * off), built from the fields a case names.
@@ -69,10 +69,9 @@ const GITHUB_OPTIONS: AccessOptions = {
   scope: ["acme/backend", "acme/frontend", "acme/mobile-app"],
 };
 
-/** A GitLab group whose connection lists no projects, so any project in it may be typed. */
-const GITLAB_OPTIONS: AccessOptions = {
-  lane: "gitlab",
-  tool_server: "gitlab",
+const DEPOT_OPTIONS: AccessOptions = {
+  lane: "depot",
+  tool_server: "depot",
   live: true,
   rotatable: true,
   levels: [
@@ -80,7 +79,9 @@ const GITLAB_OPTIONS: AccessOptions = {
     { id: "30", name: "Developer" },
     { id: "40", name: "Maintainer", administers: true },
   ],
+  levelled: true,
   scoped: true,
+  scope_words: { label: "Projects", one: "project", empty: "Every project" },
   scope_live: true,
   scope_open: true,
 };
@@ -290,7 +291,7 @@ export const PAGER_LANE = laneOf(PAGER_OPTIONS, "Pager");
 export const JIRA_LANE = laneOf(JIRA_OPTIONS);
 export const CONFLUENCE_LANE = laneOf(CONFLUENCE_OPTIONS);
 export const GITHUB_LANE = laneOf(GITHUB_OPTIONS);
-export const GITLAB_LANE = laneOf(GITLAB_OPTIONS);
+export const DEPOT_LANE = laneOf(DEPOT_OPTIONS);
 export const CLOUD_LANE = laneOf(CLOUD_OPTIONS);
 export const GOOGLE_CLOUD_LANE = laneOf(GOOGLE_CLOUD_OPTIONS);
 
@@ -398,18 +399,18 @@ export function githubAnswer(): AccessAnswer {
   };
 }
 
-/** GitLab with Dev a Developer on one project, in a group that lists none. */
-export function gitlabAnswer(): AccessAnswer {
+/** The code host with Dev a Developer on one project, on a connection that lists none. */
+export function depotAnswer(): AccessAnswer {
   return {
-    kind: "gitlab",
-    name: "GitLab",
+    kind: "depot",
+    name: "Depot",
     revision: "rev-7",
     syncing: false,
-    options: [GITLAB_OPTIONS],
+    options: [DEPOT_OPTIONS],
     seats: [
       seat("dev", "Dev", {
-        gitlab: onLane({
-          variable: "GITLAB_TOKEN_DEV",
+        depot: onLane({
+          variable: "DEPOT_TOKEN_DEV",
           desired: { enabled: true, level: "30", scope: ["acme/backend"] },
           observed: {
             exists: true,
@@ -417,7 +418,7 @@ export function gitlabAnswer(): AccessAnswer {
             account: "crewlet-acme-dev",
             level: "30",
             scope: ["acme/backend"],
-            credential: { variable: "GITLAB_TOKEN_DEV", minted_at: ago(DAY) },
+            credential: { variable: "DEPOT_TOKEN_DEV", minted_at: ago(DAY) },
           },
         }),
       }),
