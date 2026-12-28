@@ -152,6 +152,7 @@ function Rows({
       )}
       {asks.runs.length > 0 && (
         <Row
+          within={within}
           glyph={<SquareTerminalGlyph size="sm" aria-hidden />}
           title={title("Gives you something to run there")}
         >
