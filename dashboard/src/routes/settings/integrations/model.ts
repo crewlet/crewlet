@@ -136,34 +136,6 @@ export const STORIES: Record<string, ToolStory> = {
       },
     ],
   },
-  admob: {
-    does: [
-      "Read network, mediation and campaign reports for the publisher accounts you choose",
-      "Create apps, ad units and mappings, and tune mediation groups and A/B experiments where you allow operate",
-      "Ask you before linking an app to its store or removing a mediation line, every time",
-    ],
-    identity:
-      "A person who manages your AdMob account signs in with Google once, as your own OAuth client; every agent reaches AdMob through that sign-in, which never leaves Crewlet.",
-    byHand: [
-      {
-        text: "Set the company's Google sign-in client once on the Google page, turn on the AdMob API in its project, then turn it on and sign in with Google there.",
-      },
-    ],
-  },
-  adsense: {
-    does: [
-      "Read earnings reports, sites, alerts, policy issues and payments for the publisher accounts you choose",
-      "Create and rename ad units and custom channels where you allow operate",
-      "Ask you before a live ad unit's size changes, a channel is deleted or a platform's sub-account changes, every time",
-    ],
-    identity:
-      "A person who manages your AdSense account signs in with Google once, as your own OAuth client; every agent reaches AdSense through that sign-in, which never leaves Crewlet.",
-    byHand: [
-      {
-        text: "Set the company's Google sign-in client once on the Google page, turn on the AdSense Management API in its project, then turn it on and sign in with Google there.",
-      },
-    ],
-  },
   google_play: {
     does: [
       "Read reviews, listings, releases, products, vitals and the monthly reports for the apps you choose",

@@ -23,7 +23,8 @@ stream it creates, minted once per ensure so a retried create asks for the same
 stream.
 
 `statelog.StreamCreatedAt` is the ONE reading: every reader of a stream's
-identity goes through it, and no other non-test file selects the `Created`
+identity goes through it, and no other non-test file but the one named below
+selects the `Created`
 field of a stream's information — the client's `jetstream.StreamInfo` or
 `nats.StreamInfo`, the server's `StreamInfo`, `StreamDetail` or
 `FileStreamInfo`, or any type that embeds one. A stream carrying no stamp — one
@@ -31,6 +32,12 @@ an operator made by hand, a coordination bucket, the object store's — answers
 the broker's own instant, which is what it always answered; a stamp that does
 not parse is an error, never the broker's instant instead, because unknown is
 not same.
+
+One function asks another question and reads the broker's instant for it:
+`internal/shortcopy`'s `copiesIn`, whether a stream's COPIES are still the ones
+a member compared. The stamp is wrong there: a stream restored in place of
+itself keeps it, on new copies. That instant decides only together with the raft
+group, and never leaves the package.
 
 So a snapshot restore, which hands the broker the configuration the snapshot
 recorded, is the SAME stream, judged by where it ends and what it holds at the
@@ -71,5 +78,6 @@ How a recreated, restored or diverged log is re-anchored
 (`statelog.Reanchor`, `crewlet retention reanchor`), or what a node does while
 its log is not its own — `statelog`'s identity findings. Whether streams no
 identity check reads — the coordination buckets, the object store's, the
-mailboxes — carry a stamp: none of them is keyed to its instant, and a stream
+mailboxes — carry a stamp: none of them is keyed to its instant as a history
+(`internal/shortcopy` compares it for their copies alone), and a stream
 that ever is must be stamped by its creator first.

@@ -4,7 +4,7 @@ package statelog_test
 // TestTheStreamInstantWalkJudgesAKnownTree: paths relative to the tree's root,
 // read as this module's own packages, against the real NATS packages.
 var streamInstantFixture = map[string]string{
-	// THE ONE READER, recognised and allowed.
+	// THE TWO READERS, recognised and allowed by their functions: another one of the same file isn't.
 	"internal/statelog/identity.go": `package statelog
 
 import (
@@ -19,6 +19,21 @@ func StreamCreatedAt(info *jetstream.StreamInfo) time.Time {
 	}
 	return info.Created
 }
+
+func besideTheReader(info *jetstream.StreamInfo) time.Time { return info.Created }
+`,
+
+	"internal/shortcopy/shortcopy.go": `package shortcopy
+
+import (
+	"time"
+
+	"github.com/nats-io/nats-server/v2/server"
+)
+
+func copiesIn(s server.StreamDetail) time.Time { return s.Created }
+
+func besideTheCopies(s server.StreamDetail) time.Time { return s.Created }
 `,
 
 	// EVERY SHAPE A READER TAKES, the three this rule was written after first,
@@ -257,8 +272,10 @@ func inTestdata(info *jetstream.StreamInfo) { _ = info.Created }
 }
 
 // streamInstantFixtureHits is every read of a stream's instant the fixture
-// holds outside the one reader, as "package.declaration: owner".
+// holds outside the two readers, as "package.declaration: owner".
 var streamInstantFixtureHits = []string{
+	"internal/statelog.besideTheReader: jetstream.StreamInfo",
+	"internal/shortcopy.besideTheCopies: server.StreamDetail",
 	"internal/readers.domainLog.stats: jetstream.StreamInfo",
 	"internal/readers.syncer.checkIdentity: jetstream.StreamInfo",
 	"internal/readers.readLog: jetstream.StreamInfo",

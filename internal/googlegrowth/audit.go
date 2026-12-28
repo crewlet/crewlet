@@ -20,7 +20,7 @@ import (
 // request that could not be built is named by its call's arguments.
 func (c *Client) Record(call growth.Call, req Request, class growth.Class) growth.Record {
 	r := growth.Record{
-		Product: c.Kind, Connection: c.connection(), Account: req.AccountOrTarget(), Target: req.Target(),
+		Product: c.Kind, Connection: Connection, Account: req.AccountOrTarget(), Target: req.Target(),
 		Tool: call.Tool, Class: class, Handle: call.Handle, Turn: call.Turn, Call: call.ID,
 		HeldCall: call.HeldCall, Operation: req.Digest(nil),
 	}
@@ -44,31 +44,6 @@ const unknownAccount = "unknown"
 func argsDigest(call growth.Call) string {
 	data, _ := json.Marshal(map[string]any{"tool": call.Tool, "args": call.Args})
 	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:])
-}
-
-// record is h's act as the access log holds it: c's record of its request,
-// its target's before-state's digest and what it changes there.
-func (h Held) record(c *Client, call growth.Call, class growth.Class) growth.Record {
-	r := c.Record(call, h.Req, class)
-	r.Before = digest(h.Before)
-	changes := make([]growth.RecordChange, 0, len(h.changes()))
-	for _, ch := range h.changes() {
-		rc := RecordChange(ch)
-		field := ch.Field[strings.LastIndex(ch.Field, ".")+1:]
-		rc.Text = rc.Text || (slices.Contains(c.Texts, field) && rc.Before+rc.After != "")
-		changes = append(changes, rc)
-	}
-	r.Changes = accessdomain.RecordableGrowthChanges(changes)
-	return r
-}
-
-// digest is a before-state's SHA-256, "" where the target held none.
-func digest(before []byte) string {
-	if len(before) == 0 {
-		return ""
-	}
-	sum := sha256.Sum256(before)
 	return hex.EncodeToString(sum[:])
 }
 
@@ -163,25 +138,6 @@ func (c *Client) note(ctx context.Context, step growth.Step, r growth.Record) {
 	}
 }
 
-// allow records an administrator's allow of a held act before it runs: the
-// act runs only once the record landed as the act's one answer, since an
-// earlier answer (the engine's lapse, another allow) stands.
-func (c *Client) allow(ctx context.Context, r growth.Record, answerer string) error {
-	r.Answerer = answerer
-	first, err := c.Audit.Verdict(ctx, growth.StepAllowed, r)
-	switch {
-	case err != nil:
-		slog.WarnContext(ctx, "growth_record_failed", "kind", c.Kind, "step", string(growth.StepAllowed),
-			"tool", r.Tool, "seat", r.Handle, "err", err)
-		return growth.Refuse(growth.RefusedUnavailable, "the access log did not record the administrator's "+
-			"answer, so nothing was sent. Call again.")
-	case !first:
-		return growth.Refuse(growth.RefusedForbidden, "the call already holds an answer (it lapsed, or another "+
-			"answer came first), which stands. Nothing was sent.")
-	}
-	return nil
-}
-
 // MadeOrFailed records a call made at once once it reached for Google: made,
 // or failed with its reason. A call refused before Google is no act, and a
 // read records no change.
@@ -195,37 +151,4 @@ func (c *Client) MadeOrFailed(ctx context.Context, call growth.Call, req Request
 		r.Failure = ce.Failure
 		c.note(ctx, growth.StepFailed, r)
 	}
-}
-
-// Denied records a held call's one answer when it is not allowed: an
-// administrator's deny, or the engine's lapse ([growth.Call.Denial]).
-func (c *Client) Denied(ctx context.Context, call growth.Call, req Request, class growth.Class) {
-	step, answerer := call.Denial()
-	r := c.Record(call, req, class)
-	r.Answerer = answerer
-	c.note(ctx, step, r)
-}
-
-// failureOfStep is why a write ended without its result: Google's reason (its
-// read's, or its write's), the seat's access lowered, or the engine's own.
-func failureOfStep(err error) growth.Failure {
-	if ce, ok := errors.AsType[*CallError](err); ok {
-		if ce.Failure == growth.FailureUnknownOutcome && errors.Is(err, growth.ErrNotSent) {
-			// AN ANSWER LOST BEFORE THE CHANGE LEFT (a read again, an edit's
-			// opening, a step staged before its commit) changed nothing: the
-			// engine's deadline cut it, or the vendor failed to answer.
-			if timedOut(err) {
-				return growth.FailureTimedOut
-			}
-			return growth.FailureVendorUnavailable
-		}
-		return ce.Failure
-	}
-	if r, ok := errors.AsType[*growth.Refusal](err); ok && r.Kind == growth.RefusedForbidden {
-		return growth.FailureAccessLowered
-	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		return growth.FailureTimedOut
-	}
-	return growth.FailureEngineError
 }

@@ -142,34 +142,6 @@ func TestTheSettingsDeclareWhatTheCompanyRunsOn(t *testing.T) {
 	find(t, v, atlas.KindToolServer, "mcp/tickets")
 }
 
-// AN ADMOB PUBLISHER ACCOUNT IS AN ACCOUNT, keyed by its ID, with the
-// monetization capability; a company that names none holds the vendor alone.
-func TestAnAdMobPublisherAccountIsAnAccount(t *testing.T) {
-	t.Parallel()
-	c := derive.AcmeCompany()
-	c.Integrations.AdMob = &config.AdMob{Enabled: true, Accounts: []string{"pub-1234567890123456"}}
-	account := find(t, read(c), atlas.KindAccount, "google/admob/pub-1234567890123456")
-	if account.Name != "AdMob" || !slices.Contains(factOf(account, atlas.FactCapability), "monetization") {
-		t.Errorf("the publisher account is %+v", account)
-	}
-	c.Integrations.AdMob.Accounts = nil
-	find(t, read(c), atlas.KindAccount, "google/admob")
-}
-
-// AN ADSENSE PUBLISHER ACCOUNT IS AN ACCOUNT, keyed by its ID, with the
-// monetization capability; a company that names none holds the vendor alone.
-func TestAnAdSensePublisherAccountIsAnAccount(t *testing.T) {
-	t.Parallel()
-	c := derive.AcmeCompany()
-	c.Integrations.AdSense = &config.AdSense{Enabled: true, Accounts: []string{"pub-1234567890123456"}}
-	account := find(t, read(c), atlas.KindAccount, "google/adsense/pub-1234567890123456")
-	if account.Name != "AdSense" || !slices.Contains(factOf(account, atlas.FactCapability), "monetization") {
-		t.Errorf("the publisher account is %+v", account)
-	}
-	c.Integrations.AdSense.Accounts = nil
-	find(t, read(c), atlas.KindAccount, "google/adsense")
-}
-
 // A GOOGLE PLAY APP IS AN ACCOUNT, keyed by its package name, with the
 // app_delivery capability; a company that names none holds the vendor alone.
 func TestAGooglePlayAppIsAnAccount(t *testing.T) {

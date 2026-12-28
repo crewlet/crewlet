@@ -155,8 +155,6 @@ var integrationRows = map[integration.Kind]func(b *builder, c *config.Company){
 	integration.KindGoogleCloud: googleCloud,
 	integration.KindSSH:         sshHosts,
 	integration.KindMetaAds:     metaAds,
-	integration.KindAdMob:       adMob,
-	integration.KindAdSense:     adSense,
 	integration.KindGooglePlay:  googlePlay,
 	integration.KindAtlassian:   atlassian,
 }
@@ -276,42 +274,6 @@ func metaAds(b *builder, c *config.Company) {
 		where, key = "integrations.meta_ads.app_id", strings.TrimSpace(m.AppID)
 	}
 	b.account(where, atlas.VendorMeta, key, key, "Meta Ads Manager", m.Enabled)
-}
-
-// adMob records each AdMob publisher account the company narrows agents to,
-// keyed by its ID, or the vendor alone where it names none.
-func adMob(b *builder, c *config.Company) {
-	a := c.Integrations.AdMob
-	if a == nil {
-		return
-	}
-	if len(a.Accounts) == 0 {
-		b.account("integrations.admob", atlas.VendorGoogle, "admob", "", "AdMob", a.Enabled,
-			atlas.CapabilityMonetization)
-		return
-	}
-	for i, id := range a.Accounts {
-		b.account("integrations.admob.accounts["+strconv.Itoa(i)+"]", atlas.VendorGoogle, "admob/"+id, id,
-			"AdMob", a.Enabled, atlas.CapabilityMonetization)
-	}
-}
-
-// adSense records each AdSense publisher account the company narrows agents
-// to, keyed by its ID, or the vendor alone where it names none.
-func adSense(b *builder, c *config.Company) {
-	a := c.Integrations.AdSense
-	if a == nil {
-		return
-	}
-	if len(a.Accounts) == 0 {
-		b.account("integrations.adsense", atlas.VendorGoogle, "adsense", "", "AdSense", a.Enabled,
-			atlas.CapabilityMonetization)
-		return
-	}
-	for i, id := range a.Accounts {
-		b.account("integrations.adsense.accounts["+strconv.Itoa(i)+"]", atlas.VendorGoogle, "adsense/"+id, id,
-			"AdSense", a.Enabled, atlas.CapabilityMonetization)
-	}
 }
 
 // googlePlay records each Google Play app the company narrows agents to,

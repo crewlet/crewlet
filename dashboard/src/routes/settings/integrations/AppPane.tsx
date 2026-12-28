@@ -451,9 +451,7 @@ export function AppPane({
   // AN AGENT'S OWN WAIT IS SAID ON ITS ROW, with the step's own control, so the
   // list above the agents holds what is wrong with the integration itself.
   // AND A GOOGLE STEP IS SAID ONCE, by the callout that links to Google.
-  const issues = tool.issues.filter(
-    (i) => !i.seat && !(googleRow && sharedGoogleIssue(i, googleRow)),
-  );
+  const issues = tool.issues.filter((i) => !i.seat && !(googleRow && sharedGoogleIssue(i)));
   const wrong = issues.length > 0 && (
     <div className="int-issues">
       {issues.map((issue, at) => (

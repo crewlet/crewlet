@@ -16,9 +16,12 @@ import (
 // enough for the walk the engine runs: the space listing, and the one page.
 func wikiWithOneSkill(t *testing.T, key string) *httptest.Server {
 	t.Helper()
-	body, err := json.Marshal(confluence.EncodeSkillPage(
-		"key: "+key+"\ntitle: Deploying\nsummary: how this company deploys\n"+
-			"phases: [execute]\ntrigger:\n  tool: deploy", "Tag the release."))
+	storage, err := confluence.StorageOf("---\nkey: " + key + "\ntitle: Deploying\nsummary: how this company deploys\n" +
+		"phases: [execute]\ntrigger:\n  tool: deploy\n---\nTag the release.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := json.Marshal(storage)
 	if err != nil {
 		t.Fatalf("encode the page body: %v", err)
 	}

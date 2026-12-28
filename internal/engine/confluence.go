@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/confluence"
 	"github.com/crewlet/crewlet/internal/knowledge"
+	"github.com/crewlet/crewlet/internal/knowledge/publish"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/org"
 )
@@ -224,4 +225,21 @@ func (e *Engine) Knowledge() knowledge.Searcher {
 		return nil
 	}
 	return e.notify.confluence.searcher
+}
+
+// builtInWiki fills in where an administrator's pages go at a knowledge base that the engine
+// connects itself, and reports whether this company's is one ([Engine.KnowledgeBase]).
+func (e *Engine) builtInWiki(backend config.KnowledgeBackend, out *publish.Base) bool {
+	if backend != config.KnowledgeConfluence {
+		return false
+	}
+	e.notify.mu.Lock()
+	parts := e.notify.confluence
+	e.notify.mu.Unlock()
+	if parts.pages == nil {
+		out.Closed = "Confluence isn't ready on this node: finish connecting it, with the token of the company's own account."
+		return true
+	}
+	out.Skills, out.Wiki = parts.skillsSpace, confluence.Publisher{Client: parts.pages}
+	return true
 }

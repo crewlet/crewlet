@@ -586,7 +586,7 @@ func TestARunningEngineRevealsOnlyWhatTheCommandReads(t *testing.T) {
 			[]string{"JIRA_ORG_TOKEN", "JIRA_TOKEN_ENG", "JIRA_TOKEN_SWE", "JIRA_WEBHOOK_SECRET"},
 		},
 		{
-			"crewlet confluence import", confluenceReads(integrations.Confluence),
+			"crewlet confluence provision", confluenceProvisionReads(integrations.Confluence),
 			[]string{"CONFLUENCE_EMAIL", "CONFLUENCE_TOKEN", "CONFLUENCE_URL"},
 		},
 	} {
@@ -688,7 +688,7 @@ func TestAReadBeyondTheScopeIsStillTheFleetsValue(t *testing.T) {
 	node := scopeNode(t)
 	company, _ := scopeCompany(t)
 	values, _, err := storedThroughNode(t, node, tokenEnviron("ops-token"),
-		confluenceReads(company.Integrations.Confluence))
+		confluenceProvisionReads(company.Integrations.Confluence))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -740,7 +740,7 @@ func TestARefusedReadBeyondTheScopeStopsTheRun(t *testing.T) {
 			node := scopeNode(t)
 			company, _ := scopeCompany(t)
 			values, _, err := storedThroughNode(t, node, tokenEnviron("ops-token"),
-				confluenceReads(company.Integrations.Confluence))
+				confluenceProvisionReads(company.Integrations.Confluence))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1061,7 +1061,7 @@ func TestASeatsNodeReadsAndStoresThroughTheDataNodeItNames(t *testing.T) {
 func TestEveryCommandThatReadsTheCompanyTakesAPI(t *testing.T) {
 	t.Parallel()
 	for _, command := range [][]string{
-		{"confluence", "import"}, {"confluence", "resync"}, {"confluence", "provision"},
+		{"confluence", "provision"},
 		{"jira", "provision"},
 		{"llm", "list"},
 	} {

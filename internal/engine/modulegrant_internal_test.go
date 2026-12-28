@@ -525,6 +525,10 @@ func TestAModulesSignOutLeavesTheOthersAtTheApp(t *testing.T) {
 	}
 }
 
+// grantFleet is the fleet store unlistedGrants wraps: embedded as itself, the
+// field would hide the store's own Fleet.
+type grantFleet interface{ coord.Fleet }
+
 // unlistedGrants is a fleet that can't say which sign-ins there are.
 type unlistedGrants struct{ grantFleet }
 

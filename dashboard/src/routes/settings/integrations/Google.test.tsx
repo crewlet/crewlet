@@ -102,7 +102,7 @@ function cloud(connection: Connection, client: boolean): SetupToolState {
 function product(
   key: string,
   on: boolean,
-  parts: { reader?: "present" | "missing" | "unknown"; signIn?: "required" | "optional" },
+  parts: { reader?: "present" | "missing" | "unknown"; signIn?: boolean },
 ): SetupToolState {
   const reqs: SetupRequirement[] = [
     {
@@ -135,10 +135,10 @@ function product(
   if (parts.signIn)
     reqs.push({
       field: "google_sign_in",
-      label: parts.signIn === "required" ? "Sign in with Google" : "Admin sign-in",
+      label: "Admin sign-in",
       kind: "consent",
       config_path: "",
-      required: parts.signIn === "required",
+      required: false,
       present: false,
     });
   return {
@@ -165,12 +165,7 @@ function listingOf(c: Case): SetupListing {
   return {
     tools: [
       cloud(c.connection, c.client ?? false),
-      product("admob", on("admob"), { signIn: "required" }),
-      product("adsense", on("adsense"), { signIn: "required" }),
-      product("google_play", on("google_play"), {
-        reader: c.reader ?? "unknown",
-        signIn: "optional",
-      }),
+      product("google_play", on("google_play"), { reader: c.reader ?? "unknown", signIn: true }),
     ],
     external_url: { value: "https://engine.example.com", config_path: "api.external_url" },
   } as unknown as SetupListing;
@@ -268,16 +263,11 @@ async function row(name: string): Promise<HTMLElement> {
   return label.closest("li") as HTMLElement;
 }
 
-const NO_CLIENT: ReconcileFinding = {
-  kind: "credential_missing",
-  subject: "integrations.google_cloud.sign_in_client",
-  detail: "No Google sign-in client is set, so nobody can sign in yet.",
-  phase: "unconfigured",
-};
-const NOT_SIGNED_IN: ReconcileFinding = {
-  kind: "credential_missing",
-  detail: "Waiting for a person to sign in with Google and allow access.",
-  phase: "unconfigured",
+const REFUSED: ReconcileFinding = {
+  kind: "identity_failed",
+  subject: "com.example.app",
+  detail: "Google refused to list the app's testers.",
+  phase: "degraded",
 };
 
 beforeEach(() => {
@@ -318,21 +308,24 @@ test("a half-set connection opens on its form, and Products leads with finishing
   expect(await screen.findByText("Finish connecting Google")).toBeTruthy();
 });
 
-test("a product turns on with its switch and off only after asking", async () => {
-  const { writes } = mount("#/company/integrations/google", {
-    connection: "connected",
-    client: true,
-    on: { google_play: [] },
-    reader: "present",
-  });
-  const admob = await row("AdMob");
-  fireEvent.click(within(admob).getByRole("switch", { name: "AdMob" }));
+test("a product turns on with its switch", async () => {
+  const { writes } = mount("#/company/integrations/google", { connection: "connected" });
+  const play = await row("Google Play");
+  fireEvent.click(within(play).getByRole("switch", { name: "Google Play" }));
   await waitFor(() =>
     expect(writes).toContainEqual({
-      path: "POST /setup/integrations/admob/inputs",
+      path: "POST /setup/integrations/google_play/inputs",
       body: { values: { enabled: "true" } },
     }),
   );
+});
+
+test("a product turns off only after asking", async () => {
+  const { writes } = mount("#/company/integrations/google", {
+    connection: "connected",
+    on: { google_play: [] },
+    reader: "present",
+  });
   const play = await row("Google Play");
   fireEvent.click(within(play).getByRole("switch", { name: "Google Play" }));
   const dialog = await screen.findByRole("alertdialog", { name: "Turn off Google Play?" });
@@ -346,26 +339,18 @@ test("a product turns on with its switch and off only after asking", async () =>
   );
 });
 
-test("a sign-in product's switch waits for the sign-in client", async () => {
-  mount("#/company/integrations/google", { connection: "connected" });
-  const admob = await row("AdMob");
-  const sw = within(admob).getByRole("switch", { name: "AdMob" });
-  expect(sw.getAttribute("aria-describedby")).toBeTruthy();
-  expect(within(admob).getByRole("button", { name: "add the sign-in client" })).toBeTruthy();
-});
-
-test("each product says its one next step: the client, the sign-in, the reader", async () => {
+// THE READER COMES FIRST: nothing at the product reads until it is added. Mutation:
+// answer the first finding before it, and the first case is red.
+test.each([
+  ["the reader a person has to add", "missing", READER],
+  ["what its pass found, once the reader is there", "present", REFUSED.detail!],
+] as const)("a product says its one next step: %s", async (_step, reader, said) => {
   mount("#/company/integrations/google", {
     connection: "connected",
-    client: false,
-    reader: "missing",
-    on: { admob: [NO_CLIENT], adsense: [NOT_SIGNED_IN], google_play: [] },
+    reader,
+    on: { google_play: [REFUSED] },
   });
-  expect(
-    within(await row("AdMob")).getByRole("button", { name: "Add the sign-in client" }),
-  ).toBeTruthy();
-  expect(within(await row("AdSense")).getByRole("button", { name: "Sign in" })).toBeTruthy();
-  expect(within(await row("Google Play")).getByText(READER)).toBeTruthy();
+  expect(within(await row("Google Play")).getByText(said)).toBeTruthy();
 });
 
 test("a product turning on says so, and the address's product is marked", async () => {
@@ -392,6 +377,26 @@ test("Settings says the reader once and opens the sign-in client's own form", as
   await waitFor(() => expect(location.hash).toBe("#/company/integrations/google?edit=client"));
   expect(await screen.findByLabelText(/OAuth client ID/)).toBeTruthy();
   expect(screen.queryByLabelText(/Provisioner service account/)).toBeNull();
+});
+
+// THE ADMIN SIGN-IN IS OFFERED ONCE A CLIENT IS SET, and is never needed. Mutation: offer it
+// without the client, and the engine would refuse the sign-in it starts.
+test("Settings offers the admin sign-in once the client is set, as an optional step", async () => {
+  mount("#/company/integrations/google?tab=settings", {
+    connection: "connected",
+    client: true,
+    on: { google_play: [] },
+  });
+  const step = await screen.findByRole("group", { name: /Admin sign-in/ });
+  expect(step.textContent).toContain("optional");
+  expect(within(step).getByRole("button", { name: "Sign in" })).toBeTruthy();
+  cleanup();
+  mount("#/company/integrations/google?tab=settings", {
+    connection: "connected",
+    on: { google_play: [] },
+  });
+  expect(await screen.findByText("Waits for the sign-in client")).toBeTruthy();
+  expect(screen.queryByRole("group", { name: /Admin sign-in/ })).toBeNull();
 });
 
 test("an off product turns on in place once Google is connected", async () => {
@@ -436,13 +441,14 @@ test("a product's own settings form address goes to Google", async () => {
 
 test("a written link keeps the Google page's tab and product, and nothing else", () => {
   expect(
-    appRoute("#/company/integrations/google?tab=settings&product=admob&edit=client")?.canonical,
-  ).toBe("#/company/integrations/google?tab=settings&product=admob");
+    appRoute("#/company/integrations/google?tab=settings&product=google_play&edit=client")
+      ?.canonical,
+  ).toBe("#/company/integrations/google?tab=settings&product=google_play");
   expect(appRoute("#/company/integrations/google?product=nope")?.canonical).toBe(
     "#/company/integrations/google",
   );
-  expect(appRoute("#/company/integrations/admob?product=admob")?.canonical).toBe(
-    "#/company/integrations/admob",
+  expect(appRoute("#/company/integrations/google_play?product=google_play")?.canonical).toBe(
+    "#/company/integrations/google_play",
   );
 });
 

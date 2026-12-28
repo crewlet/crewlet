@@ -324,7 +324,6 @@ test("the directory groups by need, with Crewlet's own service first in each", a
     ["Cloud and Infrastructure", ["Google", "Google Cloud", "SSH"]],
     ["Mobile apps", ["Google Play"]],
     ["Advertising", ["Meta Ads Manager"]],
-    ["Ad revenue", ["AdSense", "AdMob"]],
   ]);
 });
 

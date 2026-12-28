@@ -521,7 +521,7 @@ writer keeps it within and read in the time that bound takes to cross:
 | Ask Crewlet instructions | the instructions' 8 KiB and 256 bytes | its crossing: 0.3 s |
 | atlas wakes, device sign-ins | 16 KiB, a sign-in's detail cut to fit | the read term |
 | model checks | 68 KiB, an answer's lines cut to fit | its crossing: 2.7 s |
-| OAuth grants | 208 KiB, a scope at most 256 bytes and an address 2,048 | its crossing: 8.2 s |
+| OAuth grants | 132 KiB, a scope at most 256 bytes and an address 2,048 | its crossing: 5.2 s |
 | OAuth sign-ins | 56 KiB, one whose authorization server outgrows it refused as it starts | its crossing: 2.2 s |
 | the nodes away | 64 KiB: 16 on their way down or back and 48 stopped | its crossing: 2.5 s |
 | every other record of the positions register: a node's positions, a trim hold, floor and backup point, a node's admission to publish, a retired node id, a node's capture stamp version, the fields a node reads on a log, a feed mark, a seat's pause, a box reading, a seat's box use, a conversation hold, a grant request, a model retry, an MCP tool's acceptance and restart, a seat's repository config trust, an SSH test, an issue report, an insight record, a Google identity, a platform mail (its sealed body at most 8 KiB), a company export (at most 64 parts, its sealed recipient at most 1 KiB), a device a person is told on (its sealed address at most 8 KiB) | 16 KiB, every field bounded | the read term |

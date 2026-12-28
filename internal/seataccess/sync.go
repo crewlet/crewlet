@@ -1261,10 +1261,6 @@ func LaneName(lane Lane) string {
 		return "SSH"
 	case LaneMetaAds:
 		return "Meta Ads Manager"
-	case LaneAdMob:
-		return "AdMob"
-	case LaneAdSense:
-		return "AdSense"
 	case LaneGooglePlay:
 		return "Google Play"
 	default:

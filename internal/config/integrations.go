@@ -27,8 +27,6 @@ type Integrations struct {
 	Atlassian   *Atlassian   `yaml:"atlassian,omitempty" json:"atlassian,omitempty" desc:"Atlassian organization and its unscoped API key, used to create one service account per agent. Absent = accounts are made by hand."`
 	GooglePlay  *GooglePlay  `yaml:"google_play,omitempty" json:"google_play,omitempty" desc:"Google Play: agents read and manage apps as their own Google growth identity, through the Google Cloud connection's identity, publishing held for an administrator. Absent = disabled."`
 	SSH         *SSH         `yaml:"ssh,omitempty" json:"ssh,omitempty" desc:"The engine's SSH certificate authority and the servers agents may reach with short-lived certificates it signs. Absent = disabled."`
-	AdMob       *AdMob       `yaml:"admob,omitempty" json:"admob,omitempty" desc:"AdMob: agents read and change app monetization through one Google sign-in by a person who manages the account, made as the company's own OAuth client. Absent = disabled."`
-	AdSense     *AdSense     `yaml:"adsense,omitempty" json:"adsense,omitempty" desc:"AdSense: agents read and change website monetization through one Google sign-in by a person who manages the account, made as the company's own OAuth client. Absent = disabled."`
 
 	MetaAds *MetaAds `yaml:"meta_ads,omitempty" json:"meta_ads,omitempty" desc:"The company's Meta app and one system user's tokens, through which the engine makes every Marketing API call for the agents. Absent = disabled."`
 
@@ -134,12 +132,6 @@ func (i *Integrations) validate(path Path) error {
 	}
 	if i.MetaAds != nil {
 		p.wrap(i.MetaAds.validate(at(path, "meta_ads")))
-	}
-	if i.AdMob != nil {
-		p.wrap(i.AdMob.validate(i, at(path, "admob")))
-	}
-	if i.AdSense != nil {
-		p.wrap(i.AdSense.validate(i, at(path, "adsense")))
 	}
 	if i.Confluence != nil {
 		p.wrap(i.Confluence.validate(at(path, "confluence"), i.DiscoversAtlassianSite(), i.Atlassian.Declared()))

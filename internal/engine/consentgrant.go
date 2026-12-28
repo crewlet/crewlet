@@ -25,10 +25,10 @@ import (
 
 // AN INTEGRATION'S GRANT (ADR-0178): the integration family of the company's
 // grants (oauthgrant.go), one for each integration that a person signs in to. It
-// is a module's (modulegrant.go), or a consent product's: a Google product that
-// refuses service accounts (googleauth.Consent). That one signs in at Google's
-// fixed endpoints as the company's own OAuth client, asks for the scopes its
-// seats' levels need and keeps the grant only if Google granted exactly those.
+// is a module's (modulegrant.go), or a consent product's: a Google product with
+// an admin's sign-in (googleauth.Consent). That one signs in at Google's
+// fixed endpoints as the company's own OAuth client, asks for its product's
+// scopes and keeps the grant only if Google granted exactly those.
 // Signing in again never revokes the grant it replaces, and giving one up
 // revokes it only where that ends no other live grant of the company's.
 
@@ -273,8 +273,8 @@ func (e *Engine) consentEndpoints() *mcp.OAuthEndpoints {
 }
 
 // StartIntegrationSignIn begins kind's sign-in as by. A consent product's is as
-// the company's own client at Google's endpoints, for exactly the scopes the
-// product's seats need now, and a module's as its file says
+// the company's own client at Google's endpoints, for exactly its product's
+// scopes, and a module's as its file says
 // ([Engine.startModuleSignIn]).
 func (e *Engine) StartIntegrationSignIn(ctx context.Context, kind integration.Kind, by iam.Actor) (SignInStarted, error) {
 	p, client, needed := e.consentConfigured(string(kind))
@@ -329,91 +329,15 @@ func (e *Engine) IntegrationSignedIn(ctx context.Context, kind integration.Kind)
 	return found && !g.Failed(), err
 }
 
-// SignInClientSubject is the subject of a consent product's finding that no
-// Google sign-in client is set.
-const SignInClientSubject = "integrations.google_cloud.sign_in_client"
-
-// IntegrationGrantFinding is what kind's pass reports of its grant: nil while
-// it renews, `credential_missing` while no sign-in client is set or nobody has
-// signed in, and `credential_rejected` once its vendor refused it for good, in
-// the vendor's redacted words. It raises where the store could not be read.
-func (e *Engine) IntegrationGrantFinding(ctx context.Context, kind integration.Kind) (*integration.Finding, error) {
-	if _, client, _ := e.consentConfigured(string(kind)); client.ID == "" {
-		return &integration.Finding{Kind: integration.FindingCredentialMissing, Subject: SignInClientSubject,
-			Detail: "No Google sign-in client is set, so nobody can sign in yet.",
-			Remedy: "Add the sign-in client on the Google page's Settings tab, then sign in."}, nil
-	}
-	g, found, err := e.IntegrationGrant(ctx, kind)
-	switch {
-	case err != nil:
-		return nil, err
-	case !found:
-		return &integration.Finding{Kind: integration.FindingCredentialMissing,
-			Detail: "Waiting for a person to sign in with Google and allow access."}, nil
-	case g.Failed():
-		return &integration.Finding{Kind: integration.FindingCredentialRejected,
-			Detail: "Google no longer accepts the sign-in: " + g.Failure}, nil
-	}
-	return nil, nil
-}
-
-// IntegrationCredential is an integration's consent grant as its product sends
-// with it: the token, renewed ahead of expiry, and one renewal on a 401.
-type IntegrationCredential struct{ source *oauthSource }
-
-// IntegrationCredential is kind's grant to send with, or why there is none
-// (an error wrapping [ErrIntegrationSignInNeeded]).
-func (e *Engine) IntegrationCredential(ctx context.Context, kind integration.Kind) (IntegrationCredential, error) {
+// integrationToken is kind's consent grant's access token now, renewed first
+// where it is about to run out, or why there is none (an error wrapping
+// [ErrIntegrationSignInNeeded]).
+func (e *Engine) integrationToken(ctx context.Context, kind integration.Kind) (string, error) {
 	s, needed := e.grantSource(ctx, consentGrants{}, string(kind))
 	if needed != nil {
-		return IntegrationCredential{}, needed
+		return "", needed
 	}
-	return IntegrationCredential{source: s}, nil
-}
-
-// Do sends one request with the grant's token: send is called with the token,
-// and once more with a renewed one where the vendor answered 401 (ADR-0075).
-func (c IntegrationCredential) Do(ctx context.Context,
-	send func(ctx context.Context, token string) (*http.Response, error)) (*http.Response, error) {
-
-	token, err := c.source.Token(ctx)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := send(ctx, token)
-	if err != nil || resp.StatusCode != http.StatusUnauthorized {
-		return resp, err
-	}
-	_ = resp.Body.Close()
-	renewed, err := c.source.Rejected(ctx, token)
-	if err != nil {
-		return nil, err
-	}
-	return send(ctx, renewed)
-}
-
-// RecordIntegrationAccounts records the vendor accounts kind's grant reached
-// when its product last looked, at the version read.
-func (e *Engine) RecordIntegrationAccounts(ctx context.Context, kind integration.Kind, accounts []string) error {
-	accounts = slices.Sorted(slices.Values(accounts))
-	for range maxRetryRounds {
-		g, found, err := e.IntegrationGrant(ctx, kind)
-		switch {
-		case err != nil:
-			return err
-		case !found:
-			return ErrIntegrationNotSignedIn
-		}
-		if slices.Equal(g.Accounts, accounts) {
-			return nil
-		}
-		g.Accounts = accounts
-		_, wrote, err := e.backends.Fleet.UpdateOAuthGrant(ctx, coord.IntegrationGrantFamily, g)
-		if err != nil || wrote {
-			return err
-		}
-	}
-	return errors.New("engine: the integration's grant kept changing")
+	return s.Token(ctx)
 }
 
 // SignOutIntegration gives up kind's grant ([Engine.RevokeIntegrationGrant])

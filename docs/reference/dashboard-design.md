@@ -4752,7 +4752,6 @@ The directory is **every integration by category**, Crewlet's own services first
 | Cloud and Infrastructure | Google Cloud, SSH |
 | Mobile apps | Google Play |
 | Advertising | Meta Ads |
-| Ad revenue | AdSense, AdMob |
 
 **The growth products are filed by what they do**, ahead of their catalogue entries: a line whose app this build does not serve yet is drawn nowhere, and a category left with no line is not drawn at all, so the product that lands needs no change to the table (`categories.ts`, `shownDirectory`). Where one name covers them all (the growth tools' group and the levels an agent holds on any of them) it is **Growth**, with the levels **View**, **Manage** and **Administer**, by what each lets an agent do.
 

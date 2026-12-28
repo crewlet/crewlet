@@ -791,13 +791,6 @@ a.int-product-name:hover {
   align-items: center;
   gap: var(--spacing-3);
 }
-.int-google-inline {
-  padding: 0;
-  border: 0;
-  background: none;
-  font: inherit;
-  cursor: pointer;
-}
 .int-google-lead {
   margin: 0 0 var(--spacing-3);
 }

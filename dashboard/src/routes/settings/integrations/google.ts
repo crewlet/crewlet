@@ -17,11 +17,7 @@ export type ConnectionState = "not_set" | "unfinished" | "connected" | "failing"
 export type ProductState = "off" | "waits" | "turning_on" | "needs_you" | "on";
 
 /** The one thing a product needs from a person next. */
-export type NextStep =
-  | { kind: "client" }
-  | { kind: "sign_in"; req: SetupRequirement }
-  | { kind: "reader"; req: SetupRequirement }
-  | { kind: "issue"; issue: Issue };
+export type NextStep = { kind: "reader"; req: SetupRequirement } | { kind: "issue"; issue: Issue };
 
 export interface GoogleProductRow {
   kind: GoogleProduct;
@@ -33,7 +29,7 @@ export interface GoogleProductRow {
   next?: NextStep | undefined;
   /** The company reader's step at this product, for one that reads with it. */
   reader?: SetupRequirement | undefined;
-  /** Its Google sign-in, for one reached through one or offering one. */
+  /** Its Google sign-in, for one that offers one. */
   signIn?: SetupRequirement | undefined;
 }
 
@@ -56,12 +52,12 @@ export interface GooglePlace {
 /** The requirement group the sign-in client's fields are asked in. */
 export const SIGN_IN_GROUP = "sign_in";
 
-/** The subjects of the findings a product raises about the shared pieces. */
+/** The subject of a finding a product raises about the shared connection. */
 const CONNECTION_SUBJECT = "integrations.google_cloud.provisioning";
-const CLIENT_SUBJECT = "integrations.google_cloud.sign_in_client";
 
-/** Whether `issue` names a finding about `subject` (its key ends with it). */
-const about = (issue: Issue, subject: string) => issue.key.endsWith(`:${subject}`);
+/** Whether `issue` is about the connection every product shares (its key ends with
+ * the subject), which the Google page says once. */
+export const sharedGoogleIssue = (issue: Issue) => issue.key.endsWith(`:${CONNECTION_SUBJECT}`);
 
 /** The company section of a tool: its own block. */
 function companySection(tool: Tool): SetupToolState | undefined {
@@ -136,7 +132,7 @@ function productRow(
   if (!switchable && (connection === "unfinished" || connection === "failing"))
     return { ...row, state: "waits" };
   const issues = tool.issues.filter((i) => !i.seat);
-  const next = nextStep(issues, signIn, reader);
+  const next = nextStep(issues, reader);
   switch (tool.bucket) {
     case "attention":
       return { ...row, state: "needs_you", next };
@@ -154,34 +150,9 @@ function productRow(
 }
 
 /** The first thing a product waiting on a person needs, in the order it is done. */
-function nextStep(
-  issues: Issue[],
-  signIn: SetupRequirement | undefined,
-  reader: SetupRequirement | undefined,
-): NextStep | undefined {
-  if (issues.some((i) => about(i, CLIENT_SUBJECT))) return { kind: "client" };
-  if (issues.some((i) => about(i, CONNECTION_SUBJECT))) return undefined;
-  // A CONSENT PRODUCT WAITING ON ITS SIGN-IN: its pass's credential finding,
-  // which names no subject.
-  const signInWait = issues.some(
-    (i) =>
-      i.owner === "you" &&
-      (i.kind === "credential_missing" || i.kind === "credential_rejected") &&
-      i.key.endsWith(`:${i.kind}:`),
-  );
-  if (signIn && signInWait) return { kind: "sign_in", req: signIn };
+function nextStep(issues: Issue[], reader: SetupRequirement | undefined): NextStep | undefined {
+  if (issues.some(sharedGoogleIssue)) return undefined;
   if (reader?.identity?.state === "missing") return { kind: "reader", req: reader };
   const first = issues.find((i) => i.owner === "you") ?? issues[0];
   return first ? { kind: "issue", issue: first } : undefined;
-}
-
-/** Whether a product's issue is one its Google step already says, with the way to it. */
-export function sharedGoogleIssue(issue: Issue, row: GoogleProductRow): boolean {
-  if (about(issue, CONNECTION_SUBJECT) || about(issue, CLIENT_SUBJECT)) return true;
-  return row.next?.kind === "sign_in" && issue.key.endsWith(`:${issue.kind ?? ""}:`);
-}
-
-/** Whether `kind` is reached only through a Google sign-in (AdMob, AdSense). */
-export function needsSignIn(row: GoogleProductRow): boolean {
-  return row.signIn?.required === true;
 }

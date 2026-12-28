@@ -755,7 +755,7 @@ each), then wire them in:
   tracker of the code host you already run
 - Connect a knowledge backend, [Confluence](../integrations/confluence.md),
   so seats find shared procedures with `search_knowledge`; publish
-  version-controlled docs with `crewlet confluence import`
+  version-controlled docs with `crewlet knowledge import`
 - Connect a code host from the integration store, such as
   [GitHub](https://github.com/crewlet/integrations/tree/main/modules/github), and turn
   each seat that pushes on there: git signs in as the seat in its box

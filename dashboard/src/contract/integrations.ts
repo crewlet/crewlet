@@ -241,8 +241,6 @@ export const INTEGRATION_TOOLS = {
   google_cloud: ["google_cloud"],
   ssh: ["ssh"],
   meta_ads: ["meta_ads"],
-  admob: ["admob"],
-  adsense: ["adsense"],
   google_play: ["google_play"],
 } as const;
 
@@ -256,8 +254,6 @@ export const INTEGRATION_TOOL_NAMES: Record<keyof typeof INTEGRATION_TOOLS, stri
   google_cloud: "Google Cloud",
   ssh: "SSH",
   meta_ads: "Meta Ads Manager",
-  admob: "AdMob",
-  adsense: "AdSense",
   google_play: "Google Play",
 };
 

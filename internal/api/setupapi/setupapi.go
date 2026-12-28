@@ -117,8 +117,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/admob"
-	"github.com/crewlet/crewlet/internal/adsense"
 	"github.com/crewlet/crewlet/internal/metaads"
 	"github.com/crewlet/crewlet/internal/module/connection"
 
@@ -928,22 +926,6 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 		reqs = sshint.Requirements(block, s.resolve)
 		configured = block != nil
 		enabled = block != nil && block.Enabled
-	case integration.KindAdMob:
-		// No roster: every agent reaches AdMob through the company's consent
-		// grant, and no seat holds a token (ADR-0170).
-		block := company.Integrations.AdMob
-		guide = admob.Guide()
-		reqs = admob.Requirements(company)
-		configured = block != nil
-		enabled = block.GrowthEnabled()
-	case integration.KindAdSense:
-		// AdMob's shape: every agent reaches AdSense through the company's
-		// consent grant, and no seat holds a token (ADR-0170).
-		block := company.Integrations.AdSense
-		guide = adsense.Guide()
-		reqs = adsense.Requirements(company)
-		configured = block != nil
-		enabled = block.GrowthEnabled()
 	case integration.KindGooglePlay:
 		// No roster and no credential: agents sign in as their growth
 		// identities, which the Google identity pass makes, and publishing is

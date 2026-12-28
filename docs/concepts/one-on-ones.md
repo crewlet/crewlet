@@ -98,7 +98,7 @@ A ready-to-publish playbook ships at
 [`examples/nimbus-docs/LEAD/Manager 1-1.md`](https://github.com/crewlet/crewlet/blob/main/examples/nimbus-docs/LEAD/Manager%201-1.md): its `LEAD/` parent directory routes it to the org-wide `LEAD` space every agent can read, and its `# Manager 1:1` H1 becomes the page title. The example runs Doclet, so publish it through your own assistant on
 [`/operator/mcp`](../reference/api-endpoints.md#operatormcp--your-own-assistant)
 (see [publishing knowledge docs](knowledge-system.md#publishing-knowledge-docs)). On a company that moved its wiki to Confluence,
-`crewlet confluence import <company.yaml> examples/nimbus-docs/` does the same (no `trigger:`, so it imports as a knowledge doc). Edit it in the page editor thereafter, no redeploy.
+`crewlet knowledge import examples/nimbus-docs/` does the same (no `trigger:`, so it imports as a knowledge doc). Edit it in the page editor thereafter, no redeploy.
 
 **A 1:1 does not need the page.** The schedule and `call_meet` are the whole mechanism. A company with no knowledge backend runs the same `weekly-1on1` schedule, with the task text carrying the shape of the conversation.
 

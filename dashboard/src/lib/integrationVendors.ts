@@ -12,6 +12,4 @@ export const INTEGRATION_VENDORS: Record<keyof typeof INTEGRATION_TOOLS, Vendor>
   google_play: "google-play",
   google_cloud: "google-cloud",
   ssh: "ssh",
-  admob: "google-admob",
-  adsense: "google-adsense",
 };
