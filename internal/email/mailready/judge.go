@@ -36,7 +36,8 @@ type authorities interface {
 
 // Judge asks the DNS how each kind of [Entries] stands, and answers by its name in their
 // order: yes, no, or that nobody can tell now. It asks one question after another, and once ctx
-// has ended the rest is that nobody can tell.
+// has ended the rest is that nobody can tell. The advice comes last, since a DNS server may drop
+// a question for a CAA entry and answer every other.
 //
 // dns is one that keeps to mailproof.Resolver, and asks for a CAA entry where it has a HasCAA.
 func Judge(ctx context.Context, w Want, dns mailproof.Resolver) []coord.MailTest {
@@ -44,9 +45,9 @@ func Judge(ctx context.Context, w Want, dns mailproof.Resolver) []coord.MailTest
 	if j.entries = Entries(w); len(j.entries) == 0 {
 		return nil
 	}
-	out := []coord.MailTest{j.mx(ctx), j.a(ctx)}
-	proof := j.prove(ctx)
-	return append(out, proof.spf(), proof.dkim(ctx), proof.dmarc(ctx), j.caa(ctx), j.reverse(ctx))
+	out := []coord.MailTest{j.mx(ctx), j.a(ctx), j.spf(ctx), j.dkim(ctx), j.dmarc(ctx)}
+	reverse := j.reverse(ctx)
+	return append(out, j.caa(ctx), reverse)
 }
 
 type judge struct {
@@ -189,9 +190,9 @@ func (j judge) lead(ctx context.Context, test string) (at []netip.Addr, settled 
 	case err != nil:
 		said = silent(test, "the address of "+j.Server)
 	case inside >= 0:
-		said = cantTell(test, "This server reads %s as %s, an address inside a network: from its own /etc/hosts, or a "+
-			"DNS server of that network. So Crewlet can't see what the world is told. Take the name out there.",
-			j.Server, at[inside])
+		said = cantTell(test, "The DNS servers that this server asks say that %s points to %s, an address inside a network, where "+
+			"nobody outside finds it. If the entry says so, enter the public address in its place. If only a DNS server of "+
+			"your own does, have it say what the world is told.", j.Server, at[inside])
 	default:
 		return at, nil
 	}
@@ -205,7 +206,9 @@ const behindAProxy = "If it is there already, a proxy hides it, such as Cloudfla
 // a is whether the mail server's name leads to where the company's email is sent from.
 func (j judge) a(ctx context.Context) coord.MailTest {
 	at, settled := j.lead(ctx, TestA)
-	switch ours := both(j.Addresses, at); {
+	ours := both(j.Addresses, at)
+	others := slices.DeleteFunc(slices.Clone(at), func(a netip.Addr) bool { return slices.Contains(ours, a) })
+	switch {
 	case settled != nil:
 		return *settled
 	case len(at) == 0 && len(j.Addresses) == 0:
@@ -219,9 +222,12 @@ func (j judge) a(ctx context.Context) coord.MailTest {
 	case len(ours) == 0:
 		return no(TestA, "%s points to %s, and your agents' email is sent from %s. Large mail servers want the two to be "+
 			"one. Put this in its place: %s. %s", j.Server, said(at), said(j.Addresses), j.enter(TestA), behindAProxy)
-	default:
-		return yes(TestA, "%s points to %s.", j.Server, said(ours))
+	case len(others) > 0:
+		// NO FAULT FOR CERTAIN: another mail server of the company's may be down.
+		return yes(TestA, "%s points to %s. It points to %s too, where a share of the email to your agents goes. Delete that "+
+			"entry unless a mail server of yours is there.", j.Server, said(ours), said(others))
 	}
+	return yes(TestA, "%s points to %s.", j.Server, said(ours))
 }
 
 // Here is whether Server points to the server that asks, which is at the Addresses of w. Of

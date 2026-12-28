@@ -276,7 +276,8 @@ func renderEntries(w io.Writer, entries []emailEntry) {
 		case isReverse && (i == 0 || entries[i-1].Type != "PTR"):
 			fmt.Fprintln(w, "\nWHERE YOU RENT THE SERVER, as the reverse name of its address (reverse DNS, rDNS or PTR)")
 		case i == 0:
-			fmt.Fprintln(w, "\nIN THE DNS OF YOUR DOMAIN. Some providers put the domain behind each name by themselves.")
+			fmt.Fprintln(w, "\nIN THE DNS OF YOUR DOMAIN. Some providers put the domain behind each name by themselves.\n"+
+				"A new entry can take an hour or longer to be seen.")
 		}
 		if e.Type == "PTR" {
 			value = strings.TrimSuffix(value, ".")
