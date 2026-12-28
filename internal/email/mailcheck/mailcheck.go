@@ -24,9 +24,6 @@ type Question struct {
 	Words []email.Word
 	// Second is whether the company's second model is asked, and not its first.
 	Second bool
-	// New is whether it is about a writer no agent has answered yet, whose question never
-	// takes the last free slot.
-	New bool
 }
 
 // Answer is what a model said to a [Question].

@@ -91,7 +91,7 @@ func questionIn(b provenance.Boundary, c email.Case, second bool, quote string) 
 			"judge the whole email yourself.\n" + fence.Fence(b, found) + "\n")
 	}
 	// The words are a copy, since an [Ask] may put them in an order of its own.
-	return Question{System: systemIn, User: user.String(), Words: slices.Clone(email.WordsIn), Second: second, New: c.New}
+	return Question{System: systemIn, User: user.String(), Words: slices.Clone(email.WordsIn), Second: second}
 }
 
 // maxShown is how many characters of a name, an address or an example stand in a line of
