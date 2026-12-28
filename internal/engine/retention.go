@@ -132,6 +132,10 @@ type retention struct {
 	// ([Engine.issuerReading]); nil (a test's retention) reads none.
 	issuer func(out *statelog.Reading)
 
+	// email reads which emails wait for this mail server, and why
+	// ([Engine.emailReading]); nil (a test's retention) reads none.
+	email func(out *statelog.Reading)
+
 	// volumes identifies the volume a directory is on and measures what it
 	// has free ([measureVolume], nil); a parameter for the tests.
 	volumes func(dir string) (volume string, free int64, err error)
@@ -334,6 +338,7 @@ func (e *Engine) startRetention(ctx context.Context, boot *config.Bootstrap, s *
 		boxes:         e.boxReading,
 		settings:      e.fleetSettingsReading,
 		issuer:        e.issuerReading,
+		email:         e.emailReading,
 		claim:         e.workerDuty(retentionDutyName, retentionDutyTTL),
 		giveBack:      e.workerGiveBack(retentionDutyName),
 		holder:        e.dutyHolder(retentionDutyName),

@@ -519,7 +519,17 @@ func (h *history) work(server int, m email.Message) *job {
 		return &job{id: m.ID, run: func(int) *job {
 			h.call(book.VerbEnd, m.ID)
 			h.tell("a %s ends as %q: %v", kindOf(m), o.State, h.mine(h.book.End(h.Context(), m.ID, "", o), "end"))
+			h.isOver(m)
 			return nil
+		}}
+	}
+	// Now and then a server can't read an email of ours, or whoever it is for has left.
+	orGiveUp := func(step *job) *job {
+		return &job{id: m.ID, to: step.to, run: func(choice int) *job {
+			if choice%16 == 15 && m.Kind != email.KindSentence {
+				return end(email.Outcome{State: email.StateStopped, Reason: book.ReasonUnread})
+			}
+			return step.run(choice)
 		}}
 	}
 	switch {
@@ -531,9 +541,9 @@ func (h *history) work(server int, m email.Message) *job {
 			return end(email.Outcome{State: email.StateHanded})
 		}}
 	case m.State == email.StateChecking:
-		return h.check(server, m)
+		return orGiveUp(h.check(server, m))
 	case m.State == email.StateWaiting:
-		return h.deliver(server, m)
+		return orGiveUp(h.deliver(server, m))
 	}
 	return &job{id: m.ID, run: func(int) *job {
 		h.send(wake{agent: m.Agent, about: fmt.Sprintf("%s %s %d", m.ID, m.State, m.Rewrites), thread: m.Thread})
@@ -607,9 +617,12 @@ func (h *history) check(server int, m email.Message) *job {
 // an answer, whoever wrote what its run had is answered.
 func (h *history) claim(server int, m email.Message, by string) bool {
 	h.call(book.VerbClaim, m.ID)
-	claimed, err := h.book.Claim(h.Context(), m.ID, by)
+	claimed, err := h.book.Claim(h.Context(), m, by)
 	h.tell("server %d claims a %s that is %s: %v", server+1, kindOf(m), m.State, err == nil)
 	h.isOver(m)
+	if err == nil && (claimed.State != m.State || claimed.Rewrites != m.Rewrites) {
+		h.breaks("a server that saw a %s %s for the words of %d claims it as %s for those of %d", kindOf(m), m.State, m.Rewrites, claimed.State, claimed.Rewrites)
+	}
 	if claimed.Tries == 1 {
 		if m.Kind != email.KindSentence { // which counts where it is written
 			h.went[h.today()]++
@@ -627,7 +640,7 @@ func (h *history) claim(server int, m email.Message, by string) bool {
 // whoever waits for it can't be reached.
 func (h *history) isOver(m email.Message) {
 	after, there := h.find(m.ID)
-	if m.State == email.StateWaiting && (!there || slices.Contains([]email.State{email.StateUndelivered, email.StateUnsure, email.StateDropped}, after.State)) {
+	if m.State == email.StateWaiting && (!there || slices.Contains([]email.State{email.StateStopped, email.StateUndelivered, email.StateUnsure, email.StateDropped}, after.State)) {
 		h.sentRow(m.ID).over = true
 	}
 }

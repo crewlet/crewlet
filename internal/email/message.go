@@ -323,9 +323,9 @@ type Room struct {
 // Standing is how an email stands with the book of all emails (internal/email/book).
 type Standing struct {
 	ID uuid.UUID
-	// State is empty for an email that is not in it.
+	// State is empty for an email that is not in it, and Reason is [Message.Reason].
 	State  State
-	Reason string
+	Reason string `untrusted:"name"`
 	Word   Word
 	// Rest is until when no model is asked about it again, because they gave no word.
 	Rest time.Time
@@ -341,8 +341,10 @@ type Message struct {
 	// email it is an answer to.
 	ID, Thread, Answers uuid.UUID
 	// Agent is the handle of the agent it is to or from.
-	Agent  string
-	Reason string
+	Agent string
+	// Reason is why it stands as it does, one of the book's own words for that. Of an email
+	// that did not arrive it is the answer of the other side's mail server.
+	Reason string `untrusted:"name"`
 	Out    bool
 	Kind   Kind
 	State  State
@@ -467,9 +469,10 @@ type Begun struct {
 
 // Outcome is how a step of an email ended.
 type Outcome struct {
-	State  State
-	Word   Word
-	Reason string
+	State State
+	Word  Word
+	// Reason is [Message.Reason].
+	Reason string `untrusted:"name"`
 	// Silent is a model that works and gave no word.
 	Silent bool
 	// Unsure is a delivery that ended after its last bytes and before its answer.

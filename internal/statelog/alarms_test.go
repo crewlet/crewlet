@@ -382,6 +382,18 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			"take 2.2 GiB of the 2.5 GiB they may, and those of new writers 256.0 MiB of their half; " +
 				"the largest takes 24.0 MiB and is an email of swe",
 		},
+		"a mail server whose address changed": {
+			statelog.KindEmailNotSent,
+			statelog.Reading{EmailHeldBack: "The SPF entry doesn't list 203.0.113.7."},
+			"sends none of the agents' emails. The SPF entry doesn't list 203.0.113.7.",
+		},
+		"emails that wait for a model": {
+			statelog.KindEmailNotSent,
+			statelog.Reading{EmailLateStep: "checks", EmailLateCount: 3, EmailLateFor: 45 * time.Minute,
+				EmailLateWhy: "The model is at its usage limit."},
+			"3 email(s) of the company wait for the check that lets them leave, the first of them for 45m. " +
+				"The model is at its usage limit.",
+		},
 		"harness memory that waits near its bound": {
 			statelog.KindHarnessMemoryHeldUp,
 			statelog.Reading{HarnessMemoryWaits: 27, HarnessMemoryBytes: 2 << 20, HarnessMemoryMaxBytes: 64 << 20,
@@ -1920,6 +1932,36 @@ func TestTheEmailSpaceAlarmFiresBeforeEitherRoomIsFull(t *testing.T) {
 		if fired != c.fires {
 			t.Errorf("%d MiB, %d of new writers, of %d MiB: fired %v, want %v", c.all, c.ofNew, c.may, fired, c.fires)
 		}
+	}
+}
+
+// AN EMAIL THAT WAITS TELLS AN OPERATOR AFTER HALF AN HOUR, for whichever step it waits, and a
+// server that holds back all it should send tells at once. The step is named in words, and
+// where nothing failed the alarm says that, not nothing.
+//
+// Mutation: fire at any wait, wait before a held server says so, or leave out a step's words.
+func TestAnEmailThatWaitsTellsAnOperator(t *testing.T) {
+	t.Parallel()
+	for step, words := range map[string]string{
+		"agents":     " wait to be handed to their agents, ",
+		"checks":     " wait for the check that lets them leave, ",
+		"deliveries": " wait to be sent, ",
+	} {
+		r := statelog.Reading{EmailLateStep: step, EmailLateCount: 1, EmailLateFor: statelog.EmailLateAlarm}
+		if a, fired := find(statelog.Evaluate(r), statelog.KindEmailNotSent); fired {
+			t.Errorf("%s: half an hour is late already: %s", step, a.Detail)
+		}
+		r.EmailLateFor += time.Second
+		a, fired := find(statelog.Evaluate(r), statelog.KindEmailNotSent)
+		if !fired || !strings.Contains(a.Detail, words) || !strings.Contains(a.Detail, "more to do than this server gets done") {
+			t.Errorf("%s: past half an hour the alarm fires %t and says %q", step, fired, a.Detail)
+		}
+	}
+	if _, fired := find(statelog.Evaluate(statelog.Reading{EmailHeldBack: "It changed."}), statelog.KindEmailNotSent); !fired {
+		t.Error("a server that sends nothing tells nobody")
+	}
+	if _, fired := find(statelog.Evaluate(statelog.Reading{}), statelog.KindEmailNotSent); fired {
+		t.Error("a node with no email at all raises the alarm")
 	}
 }
 
