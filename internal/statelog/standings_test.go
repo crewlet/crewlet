@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 )
@@ -171,6 +172,29 @@ func TestAnEvictionLetsNobodyPastAPeerThatWentOn(t *testing.T) {
 				t.Errorf("node-b is gone: %v (%v), want %v", gone, err, tc.gone)
 			}
 		})
+	}
+	// A ROW THAT CAN'T BE READ takes no eviction back, and only what the log says since does. A reanchor has the error.
+	for name, tc := range map[string]struct {
+		lines []gateLine
+		gone  bool
+	}{
+		"nothing since":                 {[]gateLine{theirs, names(&stood)}, true},
+		"evicted beside that row":       {[]gateLine{theirs, names(nil)}, true},
+		"it wrote since":                {[]gateLine{theirs, names(&stood), evictsNode("node-b", "node-c")}, false},
+		"it was readmitted by one gone": {[]gateLine{theirs, evictsNode("node-a", "node-c"), names(&stood), readmitsNode("node-c", "node-b")}, false},
+		"nobody evicted it":             {[]gateLine{theirs}, false},
+	} {
+		s := standingsOn(t, listingProbe{}, gateLog(tc.lines...), rowsAt(t, 0, reanchorCreated, 0).Reader())
+		register := statelog.Register{Walks: &statelog.GoneWalks{}, Stands: func(context.Context, string) (statelog.PeerStands, error) {
+			return statelog.PeerStands{}, fmt.Errorf("node-b's row: %w", coord.ErrPositionsUnreadable)
+		}}
+		if gone, err := s.Gone(t.Context(), "node-b", register, 0); err != nil || gone != tc.gone {
+			t.Errorf("beside a row that can't be read, %s: node-b is gone: %v (%v), want %v", name, gone, err, tc.gone)
+		}
+		register.Passing = true
+		if gone, err := s.Gone(t.Context(), "node-b", register, 0); tc.gone && (gone || !errors.Is(err, coord.ErrPositionsUnreadable)) {
+			t.Errorf("to a reanchor beside that row, %s: node-b is gone: %v (%v), want the error", name, gone, err)
+		}
 	}
 	unread := errors.New("the register can't be read")
 	s := standingsOn(t, listingProbe{}, gateLog(names(&stood)), rowsAt(t, 0, reanchorCreated, 0).Reader())

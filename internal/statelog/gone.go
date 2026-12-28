@@ -2,10 +2,13 @@ package statelog
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"sync"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/coord"
 )
 
 // PeerStands is where a node's row on the position register stands on one log: what an
@@ -77,9 +80,9 @@ type NodeGate struct {
 // NOT WHETHER THE EVICTION HOLDS, which every applier decides by the log's order alone
 // ([Standings.Evicted]). A peer that stands past this node may never have applied it, and go on
 // answering writes `applied`. So there it counts only while BOTH hold: by the log, nothing above
-// the eviction was written by the peer or readmits it; by the register, the peer's row is exactly
-// the one the eviction names, which shows what a restore took off the log. ANYTHING ELSE SAYS NO:
-// evicting it again is the way on, one eviction too many at worst, never a write given up unasked.
+// the eviction was written by the peer or readmits it; by the register, [unchanged].
+// ANYTHING ELSE SAYS NO: evicting it again is the way on, one eviction too many at worst, never a
+// write given up unasked.
 func (s *Standings) Gone(ctx context.Context, node string, reg Register, below uint64) (bool, error) {
 	if !s.gated {
 		return false, nil
@@ -97,7 +100,9 @@ func (s *Standings) Gone(ctx context.Context, node string, reg Register, below u
 		return false, nil
 	}
 	row, err := reg.Stands(ctx, node)
-	if err != nil {
+	// NOT FOR A REANCHOR, which would go past what that row may hold.
+	unread := errors.Is(err, coord.ErrPositionsUnreadable) && !reg.Passing
+	if err != nil && !unread {
 		return false, fmt.Errorf("statelog: read where %s stands on %s: %w", node, s.gates.stream, err)
 	}
 	stood := word.names
@@ -121,7 +126,7 @@ func (s *Standings) Gone(ctx context.Context, node string, reg Register, below u
 		word = gates.standing[s.gates.subject(node)]
 	}
 	// THE CHEAP HALF FIRST: the row differs in nearly every case that is refused.
-	if !word.evicts || word.names == nil || !word.names.Same(row) {
+	if !word.evicts || !unread && !unchanged(word.names, row) {
 		return false, nil
 	}
 	gates, err := s.ordered(ctx)
@@ -140,6 +145,12 @@ func (s *Standings) Gone(ctx context.Context, node string, reg Register, below u
 	wrote, err := s.gates.wroteAfter(ctx, node, word, below, reg.Walks)
 	return !wrote && err == nil, err
 }
+
+// unchanged is whether row is exactly the one an eviction names, which shows what a restore took
+// off the log. A ROW THAT IS GONE ISN'T, and one that is there and can't be read is taken for it:
+// the missing one shows that the register itself came from a copy, the other shows nothing, and
+// then a person's eviction stands while nothing on the log speaks against it.
+func unchanged(names *PeerStands, row PeerStands) bool { return names != nil && names.Same(row) }
 
 // past is whether node stands past these rows: by its row, by where its eviction had it, since
 // a register that lost the row can't take that back, or by a generation record of its that
