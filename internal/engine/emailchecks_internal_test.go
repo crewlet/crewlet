@@ -946,7 +946,7 @@ type slowModel struct {
 
 func (m *slowModel) Complete(ctx context.Context, req llm.Request) (*llm.Completion, error) {
 	select {
-	case <-time.After(m.takes):
+	case <-time.After(m.takes): //fixedwait:simulated a model that takes its time
 		return m.promptModel.Complete(ctx, req)
 	case <-ctx.Done():
 		return nil, ctx.Err()
