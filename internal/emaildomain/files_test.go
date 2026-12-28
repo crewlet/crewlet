@@ -1,13 +1,17 @@
 package emaildomain_test
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
 	"io"
 	"maps"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/book"
@@ -133,6 +137,92 @@ func TestAnEmailToSeveralAgentsHasOneFile(t *testing.T) {
 	if body, err := n.Body(t.Context(), left[0].ID); err != nil || body.Text != a.Copy {
 		t.Errorf("the last one's text is %+v, %v", body, err)
 	}
+}
+
+// alone is the rows of a company that gets one email after another: a decision that keeps one and
+// has no file asks for it, and each that comes later finds the email there.
+type alone struct {
+	emaildomain.Rows
+	mu    sync.Mutex
+	taken map[string]bool
+}
+
+func (a *alone) Take(_ context.Context, in email.Arrival, file *objstore.Object) (emaildomain.Decided, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !a.taken[in.MessageID] && file == nil {
+		return emaildomain.Decided{NeedsFile: true}, nil
+	}
+	a.taken[in.MessageID] = true
+	return emaildomain.Decided{Standing: email.Standing{State: email.StateAccepted}}, nil
+}
+
+// slowFiles store nothing before a case lets them, and count what they were given.
+type slowFiles struct {
+	emaildomain.Files
+	given atomic.Int64
+	next  chan error // what the next one comes to
+}
+
+func (f *slowFiles) Keep(context.Context, emaildomain.File) (objstore.Object, error) {
+	f.given.Add(1)
+	return objstore.Object{}, <-f.next
+}
+
+// AN EMAIL IS STORED ONCE, HOWEVER MANY CONNECTIONS BRING IT AT THE SAME TIME. All of them wait for
+// one check, whose end lets them go together, and one stranger's servers may hold eight. Each more
+// file of 25 MB is one that no row names and no limit counts. Another email waits for none of that,
+// one whose sender has left waits no longer, and where the first could not be stored the next one is.
+//
+// Mutation: ask for no turn in Book.Take, or for the same one for every email, or keep the turn of
+// one that could not be stored.
+func TestAnEmailBroughtByManyAtOnceIsStoredOnce(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		files := &slowFiles{next: make(chan error)}
+		defer close(files.next)
+		b, err := emaildomain.NewBook(&alone{taken: map[string]bool{}}, files, &emaildomain.Moves{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var taken, failed atomic.Int64
+		var talks sync.WaitGroup
+		bring := func(ctx context.Context, i int) {
+			talks.Go(func() {
+				switch s, err := b.Take(ctx, arrival(t, i)); {
+				case err != nil:
+					failed.Add(1)
+				case s.State == email.StateAccepted:
+					taken.Add(1)
+				}
+			})
+		}
+		stands := func(when string, given, went, broke int64) {
+			t.Helper()
+			synctest.Wait()
+			if files.given.Load() != given || taken.Load() != went || failed.Load() != broke {
+				t.Fatalf("%s %d files were given to the store, %d emails were taken and %d not; want %d, %d and %d", when,
+					files.given.Load(), taken.Load(), failed.Load(), given, went, broke)
+			}
+		}
+		left, leave := context.WithCancel(t.Context())
+		for range 11 {
+			bring(t.Context(), 1)
+		}
+		stands("while the first is stored", 1, 0, 0)
+		bring(left, 1)
+		synctest.Wait()
+		leave()
+		stands("once a sender has left", 1, 0, 1)
+		files.next <- errors.New("the store is away")
+		stands("after the first could not be stored", 2, 0, 2)
+		bring(t.Context(), 2)
+		stands("with another email beside it", 3, 0, 2)
+		files.next <- nil
+		files.next <- nil
+		stands("in the end", 3, 11, 2)
+		talks.Wait()
+	})
 }
 
 // AN ORIGINAL IS KEPT WHOLE OR ITS EMAIL IS NOT TAKEN: what an admin gets back has to be
