@@ -171,32 +171,50 @@ func TestANodeStaysForACopyThatStopsWhileItDrains(t *testing.T) {
 	}
 }
 
-// A NODE THAT GOES BACK TO ITS SETTINGS FROM BEFORE, HAVING WAITED FOR ALL IT WAITS FOR, ISN'T HELD ANY MORE by a copy that
-// stops as it goes: nobody may get in to say a word on that, and it would stand drained for good.
+// A NODE THAT GOES BACK TO ITS SETTINGS FROM BEFORE ISN'T HELD ANY MORE by a copy that stops as it goes, whether it waited for
+// that or went when it first asked: nobody may get in to say a word on that, and it would stand drained for good.
 //
-// Mutation: hold it for that copy as one that somebody forced.
+// Mutation: hold it for that copy as one that somebody forced, in either case or in the one that never waited.
 func TestANodeThatGoesBackIsNotHeldOnItsWayDown(t *testing.T) {
 	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		_, e := besideItsLast(t, lastUntold)
-		queue := e.backends.Queue.(*comparedQueue)
-		onTrial(t, e, "api.port")
-		e.GoBack(t.Context())
-		synctest.Wait()
-		if !e.orders.down.is() {
-			t.Fatal("it doesn't go")
-		}
-		queue.last = slices.Concat(lastUntold, []shortcopy.Last{{Stream: "B", Untold: []string{"node-c"}}})
-		gone := newSaid()
-		go func() {
-			e.Drain(t.Context())
-			e.AwaitSpared(t.Context())
-			gone.say()
-		}()
-		if time.Sleep(time.Hour); !gone.is() {
-			t.Error("it waits for a copy that stopped as it went")
-		}
-	})
+	another := []shortcopy.Last{{Stream: "B", Untold: []string{"node-c"}}}
+	for name, tc := range map[string]struct {
+		// before is what its copies are as it asks, nil where it writes them all, and then what they are as it goes.
+		before, then []shortcopy.Last
+	}{
+		"having waited, by one more that may be the last":      {before: lastUntold, then: slices.Concat(lastUntold, another)},
+		"having waited, by one that turns out to be the last":  {before: lastUntold, then: lastKnown},
+		"at the first asking, by one that may be the last":     {then: lastUntold},
+		"at the first asking, by one that is known to be that": {then: lastKnown},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				_, e := besideItsLast(t, tc.before)
+				queue := e.backends.Queue.(*comparedQueue)
+				if tc.before == nil {
+					queue.stopped = nil
+				}
+				onTrial(t, e, "api.port")
+				began := time.Now()
+				e.GoBack(t.Context())
+				synctest.Wait()
+				if waited := time.Since(began) >= returnWithin; !e.orders.down.is() || waited != (tc.before != nil) {
+					t.Fatalf("it goes: %v, after %v", e.orders.down.is(), time.Since(began))
+				}
+				queue.stopped, queue.last = unwrittenOnA, tc.then
+				gone := newSaid()
+				go func() {
+					e.Drain(t.Context())
+					e.AwaitSpared(t.Context())
+					gone.say()
+				}()
+				if time.Sleep(time.Hour); !gone.is() {
+					t.Error("it waits for a copy that stopped as it went")
+				}
+			})
+		})
+	}
 }
 
 // WHAT THE START AFTER A STOP CAN COST IS JUDGED ONCE MORE AS THE NODE GOES: the whole copy elsewhere may go down while it

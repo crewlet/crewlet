@@ -245,7 +245,7 @@ func (e *Engine) goesBack(ctx context.Context, waited time.Duration) error {
 	if err != nil {
 		return err
 	}
-	t.past.all = overdue // Nobody may be there to be told of a copy that stops until it goes.
+	t.past.all = true // Of a copy that stops until it goes, however long it waited: nobody may be there to be told.
 	held := e.mayGo(ctx, &t, e.startsAgain)
 	if held != nil {
 		held = e.unchanged(ctx, held)

@@ -64,8 +64,8 @@ and would hold this one for good.
 ones**, which the restart would start again ([ADR-3395](3395-a-node-restarts-when-the-fleet-can-spare-it.md)).
 No other copy will ever make up for them, so the node stays on the changed settings until somebody
 comes, and its alarm says so on every node. Where they only may be the last ones it goes after the
-ten minutes, and one more that stops while it goes down doesn't hold it: nobody may get in to force
-a node that stands drained.
+ten minutes. A copy that stops once the node is on its way down holds it in neither case, however
+soon it went: nobody may get in to force a node that stands drained.
 
 ## Why the obvious alternatives are wrong
 
