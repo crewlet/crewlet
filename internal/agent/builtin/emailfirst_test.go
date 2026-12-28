@@ -303,35 +303,27 @@ func TestAFollowUpGoesByTheOrderOfTheTurnThatPlannedIt(t *testing.T) {
 func TestAYesOrdersWhatTheAgentHadProposed(t *testing.T) {
 	t.Parallel()
 	const asks, proposes, yes = "Order 40 rungs from Tom, at tom@parts.example.com.", "I would write that we pay 12 EUR each. Shall I?", "Yes, send it to him."
-	for name, begin := range map[string]struct {
-		turn func(m *mails) *turnctx.Turn
-		by   string
-	}{
-		"in a thread": {func(m *mails) *turnctx.Turn {
-			turn := m.askedBy("founder", yes)
-			turn.Asked = builtin.AskedOf(turn, prefetch.Heard{Asker: asks, Own: proposes, Others: "Lena (lena): 5 cm each."}, nil)
-			return turn
-		}, "founder, one of the company's people, in chat: " + asks + "\n\n" + yes},
-		"by email": {func(m *mails) *turnctx.Turn {
-			first := m.comes(email.WhoPerson, asks)
-			if res := m.checkedAs(email.WordSend, m.turnOf(first), map[string]any{"text": proposes}); statusOf(t, res) != "on_its_way" {
-				t.Fatalf("premise: %+v", res)
-			}
-			m.leaves(m.ours()[0].ID, email.Outcome{State: email.StateDelivered})
-			turn := m.turnOf(m.comes(email.WhoPerson, yes, m.ours()[0]))
-			turn.Answers().Note(turnctx.Answer{Tool: "read_page", Output: "Rungs have 5 cm each."})
-			return turn
-		}, "founder, one of the company's people, by email: \u27e6subject\u27e7 Subject 1\n\n\u27e6text\u27e7\n" + asks + "\n\n" + yes},
-	} {
+	for name, byEmail := range map[string]bool{"in a thread": false, "by email": true} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				m := newMails(t)
-				first := m.arrives(begin.turn(m), firstTo("tom@parts.example.com", "We need 40 rungs of 5 cm and pay 12 EUR each."))
+				turn, order := m.askedBy("founder", yes), "in chat: "+asks
+				turn.Asked = builtin.AskedOf(turn, prefetch.Heard{Asker: asks, Own: proposes, Others: "Lena (lena): 5 cm each."}, nil)
+				if byEmail {
+					first := m.comes(email.WhoPerson, asks)
+					if res := m.checkedAs(email.WordSend, m.turnOf(first), map[string]any{"text": proposes}); statusOf(t, res) != "on_its_way" {
+						t.Fatalf("premise: %+v", res)
+					}
+					m.leaves(m.ours()[0].ID, email.Outcome{State: email.StateDelivered})
+					turn, order = m.turnOf(m.comes(email.WhoPerson, yes, m.ours()[0])), "by email: \u27e6subject\u27e7 Subject 1\n\n\u27e6text\u27e7\n"+asks
+					turn.Answers().Note(turnctx.Answer{Tool: "read_page", Output: "Rungs have 5 cm each."})
+				}
+				first := m.arrives(turn, firstTo("tom@parts.example.com", "We need 40 rungs of 5 cm and pay 12 EUR each."))
 				body, err := m.Body(t.Context(), first.ID)
 				m.must(err)
-				if body.Order != begin.by || body.Proposed != proposes {
-					t.Errorf("its check is told\n%s\nwant\n%s\nand of what the agent had said\n%s", body.Order, begin.by, body.Proposed)
+				if order = "founder, one of the company's people, " + order + "\n\n" + yes; body.Order != order || body.Proposed != proposes {
+					t.Errorf("its check is told\n%s\nwant\n%s\nand of what the agent had said\n%s", body.Order, order, body.Proposed)
 				}
 				if asked := m.asked(first.ID); !strings.Contains(asked, "We need 40 rungs of 5 cm and pay 12\u27e6only in what the agent says it read\u27e7 EUR each.") {
 					t.Errorf("its check is asked\n%s", asked)
