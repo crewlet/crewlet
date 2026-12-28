@@ -116,10 +116,11 @@ func (s *shelf) called(t *testing.T, title string) *sheet {
 // put is what a node does with each page of a run.
 func (s *shelf) put(ctx context.Context, p publish.Page) (publish.Outcome, string, error) {
 	out, err := publish.Put(ctx, s, p)
+	why := ""
 	if err != nil {
-		return out, err.Error(), nil
+		why = err.Error()
 	}
-	return out, "", nil
+	return out, why, nil
 }
 
 func run(t *testing.T, s *shelf, files []publish.File) publish.Report {
