@@ -29,8 +29,8 @@ const asksOnce = `say {"ask":{"kind":"txt","name":"example.com."}}` + "\nhear\n"
 type holding struct {
 	mailproof.Resolver
 	asked, answers chan struct{}
-	// patient has it hold an answer for longer than a question may take, and until it is let alone.
-	patient bool
+	// holdsOn has it hold an answer for longer than a question may take, and until it is let alone.
+	holdsOn bool
 }
 
 func held() holding {
@@ -38,7 +38,7 @@ func held() holding {
 }
 
 func (h holding) LookupTXT(ctx context.Context, name string) ([]string, error) {
-	if h.patient {
+	if h.holdsOn {
 		ctx = context.WithoutCancel(ctx)
 	}
 	h.asked <- struct{}{}
@@ -393,7 +393,7 @@ func TestTwoEmailsAreWorkedOnAtOnce(t *testing.T) {
 // asks, so one that waits for them is worked on no more, and has no place.
 func TestAProofThatWaitsForTheDNSHoldsUpNobody(t *testing.T) {
 	h := held()
-	h.patient = true // on a busy machine the first one's time is over before the fifth has begun
+	h.holdsOn = true // on a busy machine the first one's time is over before the fifth has begun
 	answer := sync.OnceFunc(func() { close(h.answers) })
 	defer answer()
 	s := played(t, Options{Names: h})
