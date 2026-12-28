@@ -491,7 +491,7 @@ func (s *CoordStore) reset(existing *PendingRun, r *launchReset) bool {
 	existing.ExecuteState = nil
 	// Its question is answered or never asked; a reply now is the new job's.
 	existing.Question, existing.Audience = "", ""
-	existing.QuestionContext, existing.Decision = "", nil
+	existing.QuestionContext, existing.Decision, existing.Questions = "", nil, nil
 	// The held call and its audience are the old job's.
 	existing.HeldCall, existing.WaitsFor, existing.ParkedCalls, existing.WaitOver = nil, nil, nil, nil
 	existing.HarnessPrompt, existing.MeetWait = nil, nil // the steps a person allowed are the turn's, and stay
@@ -3427,7 +3427,7 @@ func (s *CoordStore) RecordAsk(ctx context.Context, turnID, launch string, ask A
 		}
 		run.askAgain() // a question in the turn a held answer gave spends that answer
 		run.Question, run.QuestionContext = ask.Question, ask.Context
-		run.Decision, run.Audience = ask.Decision, ask.To
+		run.Decision, run.Questions, run.Audience = ask.Decision, ask.Questions, ask.To
 		run.WaitsFor, run.HarnessPrompt = ask.Wait, nil
 		if ask.Prompt != nil {
 			// THE ASKING JOB'S, whatever the ask carried ([HarnessPrompt.Job]).

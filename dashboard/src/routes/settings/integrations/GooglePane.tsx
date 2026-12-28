@@ -279,7 +279,7 @@ export function GooglePane({ model, onDisconnect }: { model: Model; onDisconnect
             <div className="int-tab">
               <SharedIssues place={place} onFinish={() => openForm("settings")} held={held} />
               <Section title="Products" description="Turn on what your agents use.">
-                <ul className="int-google-products">
+                <ul className="int-products">
                   {place.products.map((row) => (
                     <ProductRow
                       key={row.kind}
@@ -443,17 +443,17 @@ function ProductRow({
     setBusy(false);
   };
   return (
-    <li ref={ref} className="int-google-product" data-focused={focused || undefined}>
-      <EntryMark entry={row.tool.entry} size={24} className="int-google-mark" />
-      <div className="int-google-main">
+    <li ref={ref} className="int-product" data-focused={focused || undefined}>
+      <EntryMark entry={row.tool.entry} size={24} className="int-product-mark" />
+      <div className="int-product-main">
         {row.enabled ? (
-          <a className="int-google-name" href={href(["company", "integrations", row.kind])}>
+          <a className="int-product-name" href={href(["company", "integrations", row.kind])}>
             {name}
           </a>
         ) : (
-          <span className="int-google-name">{name}</span>
+          <span className="int-product-name">{name}</span>
         )}
-        <p className="t-caption int-google-does">{row.tool.entry.description}</p>
+        <p className="t-caption int-product-does">{row.tool.entry.description}</p>
         <StatusLine
           label={words.label}
           tone={words.tone}
@@ -479,7 +479,7 @@ function ProductRow({
           </p>
         )}
       </div>
-      <div className="int-google-end">
+      <div className="int-product-end">
         {row.switchable ? (
           <Switch
             label={name}
@@ -642,13 +642,13 @@ function Landing({ place, focus }: { place: GooglePlace; focus: GoogleProduct | 
         </section>
         <section aria-label="Products on this connection">
           <h3 className="t-label">Products on this connection</h3>
-          <ul className="int-google-products">
+          <ul className="int-products">
             {place.products.map((p) => (
-              <li key={p.kind} className="int-google-product int-google-product--preview">
-                <EntryMark entry={p.tool.entry} size={24} className="int-google-mark" />
-                <div className="int-google-main">
-                  <span className="int-google-name">{p.tool.entry.name}</span>
-                  <p className="t-caption int-google-does">{p.tool.entry.description}</p>
+              <li key={p.kind} className="int-product int-product--preview">
+                <EntryMark entry={p.tool.entry} size={24} className="int-product-mark" />
+                <div className="int-product-main">
+                  <span className="int-product-name">{p.tool.entry.name}</span>
+                  <p className="t-caption int-product-does">{p.tool.entry.description}</p>
                 </div>
               </li>
             ))}

@@ -236,7 +236,7 @@ func TestSignX509RSAAndECDSA(t *testing.T) {
 			r := Request{Method: "POST", Host: "rolesanywhere.us-east-1.amazonaws.com", Path: "/sessions",
 				Header:      http.Header{"Content-Type": {"application/json"}, "X-Amz-Date": {at.Format(DateFormat)}, HeaderX509: {X509Header(cert)}},
 				PayloadHash: PayloadHash([]byte(`{"durationSeconds":3600}`))}
-			auth, err := SignX509(r, cert, tc.key, "us-east-1", at)
+			auth, err := SignX509(r, cert, tc.key, "us-east-1", "rolesanywhere", at)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -268,15 +268,15 @@ func TestSignX509Refusals(t *testing.T) {
 	other, _ := rsa.GenerateKey(rand.Reader, 2048)
 	cert := selfSigned(t, ecKey, big.NewInt(7))
 	r := Request{Method: "POST", Host: "h", Path: "/sessions", Header: http.Header{"X-Amz-Date": {"20211103T120000Z"}}}
-	if _, err := SignX509(r, cert, ecKey, "us-east-1", time.Now()); err == nil {
+	if _, err := SignX509(r, cert, ecKey, "us-east-1", "rolesanywhere", time.Now()); err == nil {
 		t.Error("signed without X-Amz-X509")
 	}
 	r.Header.Set(HeaderX509, X509Header(cert))
-	if _, err := SignX509(r, cert, other, "us-east-1", time.Now()); err == nil {
+	if _, err := SignX509(r, cert, other, "us-east-1", "rolesanywhere", time.Now()); err == nil {
 		t.Error("signed with a key of another type than the certificate's")
 	}
 	_, edKey, _ := ed25519.GenerateKey(rand.Reader)
-	if _, err := SignX509(r, cert, edKey, "us-east-1", time.Now()); err == nil {
+	if _, err := SignX509(r, cert, edKey, "us-east-1", "rolesanywhere", time.Now()); err == nil {
 		t.Error("signed with an Ed25519 key")
 	}
 }

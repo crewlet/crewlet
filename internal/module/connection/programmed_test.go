@@ -731,6 +731,31 @@ func TestWhatBecameOfAStep(t *testing.T) {
 	}
 }
 
+// WHAT A CHANGE FINDS OF THE COMPANY'S is sealed as the company's, and stands for nothing
+// that the agent was to be given, whatever it is called.
+func TestAChangeKeepsTheCompanysApartFromTheAgents(t *testing.T) {
+	t.Parallel()
+	w := newWorks(t)
+	from := strings.Index(w.definition, "    changes:\n")
+	w.definition = w.definition[:from] + w.definition[strings.Index(w.definition, "\nauth:\n"):] // a create of one step
+	w.definition = strings.Replace(w.definition, "  check: {by: program}\n",
+		"  check: {by: program}\n  keeps:\n    token: {label: Owner's token, secret: true, by: program}\n", 1)
+	w.program["change"] = func(ctx context.Context, q asktest.Question) (any, error) {
+		_, err := q.Post(ctx, "https://api.robots.example.com/v1/robots", "company", map[string]any{"for": "ada"}, map[string]string{"company.token": "id"})
+		return ask.ChangeAnswer{Before: ask.Before{ID: "rob-1"}}, err
+	}
+	w.sync("Ada, integrations: {desk: {enabled: true}}")
+	if got := w.went("ada"); got != "failed: Acme Robots's program says that it is done, and brought nothing that the agent signs in with" {
+		t.Errorf("its sync went %q", got)
+	}
+	if got, _ := w.sealed.Held("MODULE_DESK__TOKEN"); got != "rob-1" {
+		t.Errorf("the company's is sealed as %q", got)
+	}
+	if got, there := w.sealed.Held(robotToken); there {
+		t.Errorf("the agent's is sealed as %q", got)
+	}
+}
+
 // WHAT IS REFUSED TO EVERYBODY IS SAID WITH ITS REMEDY. Where nobody can be read that is
 // one finding and nothing changes, and where nobody can be given anything an agent that is
 // off is turned off all the same.

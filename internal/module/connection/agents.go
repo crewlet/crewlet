@@ -52,7 +52,7 @@ func (v vendor) Catalog() seataccess.Catalog {
 		said = &seataccess.ScopeWords{Label: reach.Label, One: reach.One, Empty: reach.Empty}
 	}
 	return seataccess.Catalog{
-		Kind: v.Kind(), Credentials: fields, Space: v.space(), SignedIn: !makes, Looks: makes,
+		Kind: v.Kind(), Credentials: fields, Space: v.Space(v.Name), SignedIn: !makes, Looks: makes,
 		Lanes: []seataccess.LaneSpec{{
 			Lane: seataccess.Lane(v.Name), CreatedBy: by, EnabledBy: by, EngineHeld: len(fields) == 0,
 			Levels: v.hasLevels(), LiveLevels: v.Module.ListsLevels(), Permissions: seataccess.ModulePermissions(v.Module),
@@ -267,6 +267,10 @@ type Reads struct {
 	Sender     *call.Caller
 	Asker      *ask.Asker // nil for a module without a program
 	Read       Lookup
+
+	// Records are the accounts the ledger has at another connection, which rests on the
+	// same one as this or is that ([ask.Beside]).
+	Records func(ctx context.Context, connection string) (map[string]seataccess.Record, error)
 }
 
 // ReadFor implements [seataccess.PassReads].
@@ -289,10 +293,10 @@ func (v vendor) Open(_ context.Context, in seataccess.OpenInput) (seataccess.Ses
 	}
 	s.base = in.WebhookBase
 	if reads, ok := in.Reads.(Reads); ok {
-		s.sender, s.asker, s.read = reads.Sender, reads.Asker, reads.Read
+		s.sender, s.asker, s.read, s.records = reads.Sender, reads.Asker, reads.Read, reads.Records
 		return s.opened(), nil
 	}
-	sender, err := call.New(call.Options{Definition: v.Module, Connection: v.Name, Stored: v.Stored(s.read)})
+	sender, err := v.caller(s.read, v.Stored(s.read))
 	if err != nil {
 		return nil, fmt.Errorf("connection: %s: %w", v.Name, err)
 	}
@@ -313,11 +317,12 @@ func (s *session) opened() seataccess.Session {
 type session struct {
 	vendor
 
-	read   Lookup
-	sender *call.Caller
-	asker  *ask.Asker
-	seal   Sealer // nil for a pass that only looks
-	now    time.Time
+	read    Lookup
+	sender  *call.Caller
+	asker   *ask.Asker
+	seal    Sealer // nil for a pass that only looks
+	now     time.Time
+	records func(ctx context.Context, connection string) (map[string]seataccess.Record, error)
 
 	// base is where vendors can reach this deployment, and empty where they can't.
 	base string
@@ -333,8 +338,10 @@ type session struct {
 	left map[string][]*module.Setting
 	said map[string]string
 
-	// looked is what the program said of each account there is, for a change to it.
+	// looked is what the program said of each account there is, for a change to it, and
+	// beside what it was told of where else the agent is, which nobody changes meanwhile.
 	looked map[string]*ask.Seen
+	beside map[string][]ask.Beside
 
 	// silent counts the agents in a row that the vendor gave no answer for.
 	silent int
@@ -641,15 +648,18 @@ func (s *session) refusedFor(handle string, out seataccess.Observed, err error) 
 	}
 	s.silent = 0
 	refusal := &seataccess.Refusal{Actor: seataccess.ByYou}
-	switch no.Outcome {
-	case module.Refused:
+	switch {
+	case no.OfBase:
+		refusal.Said = s.Base.Module.Title + " does not take what Crewlet signs in with"
+		refusal.Remedy = "Repair the company's own setup of " + s.Base.Module.Title + " first"
+	case no.Outcome == module.Refused:
 		if len(s.provedBy()) > 0 {
 			out.CredentialGone, s.said[handle] = true, no.Says
 			return out, nil
 		}
 		refusal.Said = app + " does not take what Crewlet signs in with for it"
 		refusal.Remedy = "Repair the company's own setup first"
-	case module.Forbidden:
+	case no.Outcome == module.Forbidden:
 		refusal.Said = app + " knows its account, and does not let it do what is needed"
 		refusal.Remedy = "Give the account the access its steps name"
 	default:

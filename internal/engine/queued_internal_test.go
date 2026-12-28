@@ -60,7 +60,7 @@ func TestAMessageBehindALeavingSeatsTurnShowsAsQueued(t *testing.T) {
 			t.Fatal(err)
 		}
 		e.heardWaiting(ctx, topics.SeatWaiting(seat.ID), notice)
-		return len(e.notify.chatletStatus.Live())
+		return len(e.notify.chatStatus.Live())
 	}
 	if shown := heard(qa); shown != 0 {
 		t.Errorf("a seat this node does not run shows %d queued lines here", shown)

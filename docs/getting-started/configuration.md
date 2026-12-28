@@ -1987,6 +1987,7 @@ What a module's file can't say, a program in its package can do, such as a tool 
 - **It can set up the app's webhooks**, the company's and each agent's own, so that nobody pastes an address or a secret there. They are kept in line with your public address. The company's is taken away when you disconnect. An agent's lasts as long as the agent's account at the app.
 - **It can send a person to the app and back**, such as to create an app there or approve one, at an address of the module's hosts or of its vendor's pages. You are told of each before you install it, and it happens [when somebody presses the button](#connecting-an-installed-module).
 - **It can say what is at its vendor**: what goes on the [atlas](../concepts/atlas.md#what-a-modules-program-reads), and what a plan or a watch [checks](../concepts/checks.md#an-installed-modules-checks). For these it can only read, with the company's credentials or, where its file says so, with the accounts of the agents that are on there.
+- **It can read a thread** of [the company's chat](#a-chat-from-a-module), as the agent that was woken in it.
 - **One that can't run refuses the install** at `modules.<name>`, saying why, and nothing changes.
 - **One that fails is said where it was asked**: on the connection's row in **Settings → Integrations**, in the form's **Test**, or to the agent whose tool it answers. The node's log says it too (`module_program_failed`), and at debug what the program wrote.
 - **A node keeps memory for them** from its next start on ([Modules' programs](../reference/memory.md#every-line)). Until then, and on a node too small for that, they run in what its boxes leave (`node_program_memory_unreserved`).
@@ -2045,6 +2046,36 @@ roles:
 - **Its events arrive at `/webhooks/<connection>`**, at `/webhooks/<connection>/<agent>` for a module whose agents have addresses of their own, or at both, and wake [whom the module's file says](../concepts/event-system.md#a-modules-event-wakes-agents). A connection taken out of the settings takes none from then on: its address answers `404` until you remove it at the app.
 - **Its tools are the agents' that are on**, each named `<connection>_<tool>`: see [A connected module's tools](../guides/tools-and-mcp.md#a-connected-modules-tools). So are those of [the app's own MCP servers](../guides/tools-and-mcp.md#an-apps-own-mcp-servers), where the module names some.
 - **A name under `integrations`** that is neither an integration of the engine's own nor an installed module's is refused. A second connection to one module takes a name of its own and says which `module` it is. No connection is called `google` or `store`, which are pages of the dashboard already, nor `access_review`, `alarms`, `artifact`, `atlas_drift`, `chat`, `code`, `email`, `native`, `page` or `work`, which the engine calls things of its own.
+
+### Connecting a module's products
+
+Some vendors have several products behind one sign-in. One module then holds them all, and you connect each product you use by itself. First connect the module: that connection is the **base**, and holds what its products share. A product then asks only for what is its own. In the dashboard, press **Connect** beside a product on the base's **Products** tab. The company's settings hold the same:
+
+```yaml
+modules:
+  acme: {version: 1.4.0, digest: "sha256:…"}
+
+integrations:
+  acme:                                    # the base: a connection to the module itself
+    settings: {project: acme-main, key: "${ACME_KEY}"}
+  acme_ads:                                # its product of that name
+    base: acme
+    settings: {customer: "123-456"}
+  acme_eu:                                 # a second account, with the same product
+    module: acme
+    settings: {project: acme-eu, key: "${ACME_EU_KEY}"}
+  ads_eu:
+    base: acme_eu
+    product: acme_ads
+    settings: {customer: "987-654"}
+```
+
+- **A product is a connection like any other**, with a page, a form, agents, tools and an address for its events under its own name. An agent is turned on at each by itself, with its own level there.
+- **`base` is the connection it rests on**, which is always one to the module itself. `product` says which of the module's products it is, where the connection isn't called that. A base has one connection to each product.
+- **It uses the base's answers and the company's credential there**, as the module's file says, and nothing that an agent has there. No secret of the base's is put in an agent's box. Until the base is set up, the product's row says so and nothing is asked of its app.
+- **What a base's products rest on stays.** You can't disconnect the base while one of them is connected, nor update the module to a version that no longer has it. Disconnect the product first.
+- **Installing a module connects none of its products.** Before you install it you are told what each would ask for once you connect it.
+- **What the engine keeps for a product** is sealed under a name of its own too, such as `PRODUCT_ADS_EU__ACME__ACME_ADS__TOKEN__ADA`.
 
 ## Knowledge
 
@@ -2171,9 +2202,9 @@ chat:
     review:  ["is re-nimbusing...", "is double-checking..."]
 ```
 
-Which **chat surface** this company talks on, the third axis, same shape as the two above. Unset derives `vendor` when the company declares a vendor chat surface and `chatlet` otherwise; "declares" means `integrations.slack` **or any seat's own `integrations.slack` app** (Slack's credentials are per seat, so a company may never have written the org-level block). Naming `chatlet` beside any of them is refused (conversations would live in two places). Naming `vendor` with none declared is refused (no surface to talk on). `none` means seats are woken by the tracker, the code host and schedules only.
+Which **chat surface** this company talks on, the third axis, same shape as the two above. Unset derives `vendor` when the company declares a vendor chat surface and `chatlet` otherwise; "declares" means `integrations.slack`, **any seat's own `integrations.slack` app** (Slack's credentials are per seat, so a company may never have written the org-level block), or a connection to [a module that is a chat](#a-chat-from-a-module). Naming `chatlet` beside any of them is refused, and so are two of them (conversations would live in two places). Naming `vendor` with none declared is refused (no surface to talk on). `none` means seats are woken by the tracker, the code host and schedules only.
 
-The value is `vendor` rather than a product name: it names a posture, a vendor's chat, which is Slack.
+The value is `vendor` rather than a product name: it names a posture, a vendor's chat, whichever it is.
 
 The resolved backend is published to every signed-in reader beside the other two, as `chat` in [`services` on the org answer](../reference/api-endpoints.md#get-org): no Chatlet in the dashboard unless the company runs it. Which vendor's it is on is told only to a reader holding Chatlet.
 
@@ -2197,6 +2228,16 @@ There is no `off`: agents that think in silence for minutes look dead. Where one
 - A phase left out, or whose list is empty or blank, keeps the built-in phrases.
 
 Both take effect with the revision that changes them, with no restart. The indicators standing at that moment are taken down: a turn at work finishes without one, and the next shows the new setting.
+
+### A chat from a module
+
+An installed [module](#modules) can be the chat your people and your agents talk on. The question before its install says so, and connecting it puts the company there: `chat.backend` then derives `vendor`. What Crewlet does on Slack it does there, as far as the app has it:
+
+- **A message wakes** whom the module's file says, such as the agent it is written to or names, and those in its thread. See [a module's event](../concepts/event-system.md#a-modules-event-wakes-agents).
+- **The working indicator** shows in the conversation, if the app has one. An app that shows it without words leaves `status_phrases` unused.
+- **What was said before in a thread** is put in front of the agent woken in it, if the module's program reads threads ([the thread a turn was woken in](../concepts/agent-runtime.md#the-thread-a-turn-was-woken-in)).
+- **A unit's `channel`** is one of that app's, and a decision can promise to `inform` it.
+- **People are named there** by the account on their seat, `contact.accounts.<connection>`.
 
 ### Chatlet's own policy
 

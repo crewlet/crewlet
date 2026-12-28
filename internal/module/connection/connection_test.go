@@ -87,7 +87,7 @@ func TestAModuleIsConnectedAgainUnderAnotherName(t *testing.T) {
 	c := company(t, moduletest.Desk, `integrations:
   desk: {settings: {url: "https://desk.example.com", key: "${MODULE_DESK__KEY}"}}
 `)
-	got, err := connection.New(c, "desk_eu", "desk")
+	got, err := connection.New(c, "desk_eu", config.Connection{Module: "desk"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,10 +105,10 @@ func TestAModuleIsConnectedAgainUnderAnotherName(t *testing.T) {
 		t.Errorf("it is made=%v, with its events at %q", got.Made, got.Inbound(""))
 	}
 
-	if _, err := connection.New(c, "desk", "desk"); err == nil {
+	if _, err := connection.New(c, "desk", config.Connection{Module: "desk"}); err == nil {
 		t.Error("the name of a connection there is was given twice")
 	}
-	if _, err := connection.New(company(t, "", ""), "desk_eu", "desk"); !errors.Is(err, config.ErrModuleUnavailable) {
+	if _, err := connection.New(company(t, "", ""), "desk_eu", config.Connection{Module: "desk"}); !errors.Is(err, config.ErrModuleUnavailable) {
 		t.Errorf("a module this node has not read answered %v", err)
 	}
 }

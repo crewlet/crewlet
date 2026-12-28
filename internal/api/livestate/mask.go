@@ -319,7 +319,7 @@ func (e ExecutorEntry) For(r Reach) ExecutorEntry {
 	out.Task = ""
 	out.BodyWithheld = true
 	if r.Record == "" || !slices.Contains(e.AudienceHandles, r.Record) {
-		out.Question, out.QuestionContext, out.Decision, out.HeldCall = "", "", nil, nil
+		out.Question, out.QuestionContext, out.Decision, out.Questions, out.HeldCall = "", "", nil, nil, nil
 	}
 	return out
 }

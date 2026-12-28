@@ -114,7 +114,7 @@ func TestADefinitionSaysWhatItsFileSays(t *testing.T) {
 	if h := scoped.HMAC; h.Hash != SHA512 || h.Value.String() != "v2={base64}" || h.Signs.String() != "{company.workspace}:{agent.token}" || h.Secret.String() != "{company.api_key}" {
 		t.Errorf("the hash beside it is %+v", h)
 	}
-	if s := files.SigV4; s.Service != "s3" || !s.S3() || s.Region.String() != "{company.region.files}" || s.KeyID.String() != "{agent.token}@{company.workspace}" ||
+	if s := files.SigV4; s.Service.String() != "s3" || !s.S3() || s.Region.String() != "{company.region.files}" || s.KeyID.String() != "{agent.token}@{company.workspace}" ||
 		s.Secret.String() != "{company.api_key}" || s.Token.String() != "{company.audit_key}" {
 		t.Errorf("the files are signed for as %+v", s)
 	}

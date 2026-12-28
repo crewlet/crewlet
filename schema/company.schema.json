@@ -569,7 +569,7 @@
       "additionalProperties": false,
       "properties": {
         "backend": {
-          "description": "Which chat surface: chatlet, vendor, or none. Empty derives from integrations.slack and the seats' Slack apps.",
+          "description": "Which chat surface: chatlet, vendor, or none. Empty derives from integrations.slack, the seats' Slack apps and any connection to a module that is a chat.",
           "enum": [
             "chatlet",
             "vendor",
@@ -1473,8 +1473,28 @@
             "null"
           ]
         },
+        "base": {
+          "description": "For a product of a module that has several: the connection to that module it rests on, by its name here. The module is then that one's.",
+          "maxLength": 40,
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
         "module": {
           "description": "The installed module this connects, by its name under modules. Absent: the one of the connection's own name. A second account at the same app is a second connection with a name of its own.",
+          "maxLength": 40,
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "product": {
+          "description": "With base: which of the module's products this connects. Absent: the one of the connection's own name.",
           "maxLength": 40,
           "type": [
             "string",

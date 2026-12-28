@@ -61,7 +61,7 @@ func (h *CodeHost) settings() module.Values { return h.of.values(h.with.Read, ""
 // Host is what the company calls it.
 func (h *CodeHost) Host() codehost.Host {
 	return codehost.Host{Connection: h.of.Name, Noun: h.job().Called,
-		Title: module.ConnectionName(h.of.Module.Title, h.of.Installed, h.of.Name),
+		Title: module.ConnectionName(h.of.Module.Title, h.of.Ref, h.of.Name),
 		Tells: h.of.Module.Webhook != nil && slices.ContainsFunc(h.of.Module.Webhook.Events,
 			func(e module.Event) bool { return e.Tells.Change != nil })}
 }

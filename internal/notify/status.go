@@ -140,7 +140,7 @@ func addressOf(metadata map[string]string, rule AddressRule) address {
 		return addressMention
 	case rule.addressing(FollowReason(metadata[FollowingField])):
 		return addressThread
-	case rule.addressing(reason):
+	case rule.addressing(reason), rule.waits(metadata):
 		return addressRouted
 	}
 	return addressNone

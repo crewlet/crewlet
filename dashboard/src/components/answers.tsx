@@ -33,6 +33,7 @@ import { isAccessOption, requestOption } from "~/lib/grants.ts";
 import { RequestGrantDialog } from "./requestGrant.tsx";
 import { AccessGrantDialog } from "~/components/advisorFix.tsx";
 import { AnswerChoices } from "./AnswerChoices.tsx";
+import { AnswerQuestions, useQuestionsDraft } from "./AnswerQuestions.tsx";
 import { NotYet, type Later } from "./AskLater.tsx";
 import { Recommendation } from "./Recommendation.tsx";
 import { useAnswerHold } from "~/lib/useWriteAccess.ts";
@@ -46,8 +47,8 @@ import { RunQuestion } from "./RunQuestion.tsx";
 import { HeldCallButtons } from "./HeldCallButtons.tsx";
 import { TokenScope } from "./InlineToken.tsx";
 import { ChoiceFace } from "~/ui/SeatAvatar.tsx";
-import type { ExecutorRow } from "~/protocol/index.ts";
-import { useDictation } from "~/lib/dictation/source.ts";
+import type { ExecutorRow, RunAskedQuestion, RunQuestionAnswer } from "~/protocol/index.ts";
+import { DICTATION_OPEN, useDictation, useDictationBox } from "~/lib/dictation/source.ts";
 
 /**
  * Hand a task to somebody — or to nobody — with a line saying why.
@@ -247,6 +248,18 @@ export type AskAnswer =
   | { kind: "choice"; id: string; label: string; recommended: boolean }
   | { kind: "reply"; text: string }
   | { kind: "later"; until: string; reason: string };
+
+/**
+ * How an executor's question was answered: as an ask is, or, where it asked
+ * several at once, with what each of them was given.
+ */
+export type RunAnswer =
+  | AskAnswer
+  | {
+      kind: "answers";
+      questions: readonly RunAskedQuestion[];
+      answers: readonly RunQuestionAnswer[];
+    };
 
 /** The value the "Something else" choice carries in the list of options. */
 const OTHER = "\u0000other";
@@ -736,6 +749,7 @@ type AnsweredRun = Pick<
   | "question"
   | "question_context"
   | "decision"
+  | "questions"
   | "held_call"
 >;
 
@@ -744,7 +758,8 @@ type AnsweredRun = Pick<
  * its context as Markdown, the executor's recommendation, and, for a question
  * that asked to choose, its options as the buttons an ask's are
  * (`AnswerChoices`), each answering with one press. "Something else", and an
- * open question from the start, answers in words.
+ * open question from the start, answers in words. Several questions at once are
+ * fields of one form (`AnswerQuestions`), sent together.
  *
  * READ OFF THE EXECUTOR'S DURABLE ROW where the dialog has it, because THE
  * ANSWER NAMES THE QUESTION DRAWN (`launch_id`), and the live projection a
@@ -765,7 +780,7 @@ function AnswerRunDialog({
 }) {
   // ITS OWN WRITE: a presented dialog is drawn away from the button that opened it.
   const write = useAct("answer_executor");
-  const dictation = useDictation();
+  const { dictation, refusal: dictating } = useDictationBox();
   const onClose = () => {
     write.dismiss();
     close();
@@ -780,12 +795,21 @@ function AnswerRunDialog({
   // "SOMETHING ELSE" OPENED THE FIELD in the options' place; a question with
   // no options is answered in it from the start.
   const [open, setOpen] = useState(false);
-  const inWords = options.length === 0 || open;
+  const questions = shown.questions ?? [];
+  const several = useQuestionsDraft(questions);
+  const asForm = questions.length > 0;
+  const inWords = !asForm && (options.length === 0 || open);
   const [chosen, setChosen] = useState<string | null>(null);
   const [answer, setAnswer] = useState("");
   const notYet = unanswerable(shown);
-  const blocked = notYet ?? (answer.trim() ? undefined : "Write the answer first.");
-  const send = async (args: { choice: string } | { answer: string }) => {
+  const unwritten = answer.trim() ? undefined : "Write the answer first.";
+  // THE SEND IS IN THE FOOTER, apart from the field, so it waits for words the
+  // field is still taking down.
+  const blocked =
+    notYet ?? (asForm ? several.held : dictating === null ? unwritten : DICTATION_OPEN);
+  const send = async (
+    args: { choice: string } | { answer: string } | { answers: RunQuestionAnswer[] },
+  ) => {
     const result = await write.run(
       { turn_id: run.turn_id, launch_id: shown.launch_id, ...args },
       { done: `Sent your answer to ${possessive(seat)} executor` },
@@ -795,7 +819,7 @@ function AnswerRunDialog({
   const submit = () => {
     // THE BUTTON'S OWN GATE, for the dialog's submit.
     if (!pressable(write, blocked)) return;
-    void send({ answer: answer.trim() });
+    void send(asForm ? { answers: several.answers } : { answer: answer.trim() });
   };
   return (
     <Modal
@@ -804,13 +828,15 @@ function AnswerRunDialog({
       title={`Answer ${possessive(seat)} executor`}
       icon={<CornerDownLeftGlyph />}
       onClose={onClose}
+      // SEVERAL ANSWERS GO BY THEIR BUTTON ALONE: Enter on one choice would send
+      // a form filled in halfway.
       onSubmit={inWords ? submit : undefined}
       footer={
         <>
           <Button variant="secondary" onClick={onClose} disabled={write.busy}>
             Cancel
           </Button>
-          {inWords && (
+          {(inWords || asForm) && (
             <WriteButton
               write={write}
               variant="primary"
@@ -818,7 +844,7 @@ function AnswerRunDialog({
               onPress={submit}
               blocked={blocked}
             >
-              Send answer
+              {questions.length > 1 ? "Send answers" : "Send answer"}
             </WriteButton>
           )}
         </>
@@ -844,7 +870,16 @@ function AnswerRunDialog({
               <p>{renderTokens(decision.rationale, "reasoning", "checked", true)}</p>
             </ReadingPaneReasoning>
           )}
-          {inWords ? (
+          {asForm ? (
+            <>
+              <AnswerQuestions
+                questions={questions}
+                draft={several}
+                disabled={!write.access.can || write.busy}
+              />
+              <RefusalNote write={write} />
+            </>
+          ) : inWords ? (
             <>
               <FormField
                 label="Your answer"

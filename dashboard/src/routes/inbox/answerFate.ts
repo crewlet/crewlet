@@ -7,17 +7,18 @@
  * what the first screen draws.
  */
 
-import type { AskAnswer } from "~/components/answers.tsx";
+import type { RunAnswer } from "~/components/answers.tsx";
 import type { ExecutorRow } from "~/protocol/types.ts";
 import { moment } from "./model.ts";
 
 /**
  * An answer a person gave a parked executor by its turn (`answer_executor`): the option
- * they chose or what they wrote, the question it answers (`launch_id`) and the
- * answer's own id (`answer_id`), as the engine answered them.
+ * they chose, what they wrote or what they gave each of its several questions, the
+ * question it answers (`launch_id`) and the answer's own id (`answer_id`), as the
+ * engine answered them.
  */
 export interface GivenAnswer {
-  answer: AskAnswer;
+  answer: RunAnswer;
   launchId: string;
   answerId: string;
 }

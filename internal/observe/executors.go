@@ -122,7 +122,7 @@ func SandboxRecords(runs []sandbox.PendingRun) []livestate.ExecutorRecord {
 			Status:    status,
 			StartedAt: isoOrEmpty(started),
 			Question:  run.Question, QuestionContext: run.QuestionContext,
-			Decision: run.Decision, Audience: run.Audience,
+			Decision: run.Decision, Questions: run.Questions, Audience: run.Audience,
 			// WHO THE QUESTION IS PUT TO, which only the record knows: a
 			// reader whose own record is among them is shown the
 			// question whatever their reach to the seat that asked —
@@ -139,7 +139,7 @@ func SandboxRecords(runs []sandbox.PendingRun) []livestate.ExecutorRecord {
 		entry.QuestionWaits = run.QuestionWaits()
 		if status == livestate.ExecutorRunning && !run.AwaitsHeldAnswer(run.LaunchID) {
 			entry.Question, entry.QuestionContext, entry.Decision, entry.Audience = "", "", nil, ""
-			entry.AudienceHandles = nil
+			entry.Questions, entry.AudienceHandles = nil, nil
 		}
 		// HELD, NOT STAMPED — the reading the pause reaper acts on and the
 		// `executors` board draws, so a parked run whose pause instant

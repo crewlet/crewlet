@@ -201,6 +201,8 @@ func TestAWrongProgramIsRefusedWithItsLine(t *testing.T) {
 		"a webhook of no program":  {[]string{program, ""}, "webhook.register is done by the module's program, and the file has none"},
 		"a webhook of nobody's":    {[]string{hook, "  register: {}\n"}, `webhook.register needs "by"`},
 		"a webhook with steps":     {[]string{hook, hook + "  steps: [Add the address.]\n"}, "webhook.register is the program's to do, so nobody has steps to follow"},
+		"a mention's lost name":    {[]string{`as: "agent:{handle}"`, `as: "@{account}"`}, "webhook.events[0].for names an account, and nothing says which one is an agent's"},
+		"a mention's lost id":      {[]string{`as: "agent:{handle}"`, `as: "<@{id}>"`}, "webhook.events[0].for names an account, and nothing says which one is an agent's"},
 		"a log of no program":      {[]string{program, ""}, "webhook.missed is done by the module's program, and the file has none"},
 		"a log of nobody's":        {[]string{missed, "  missed: {horizon: 72h}\n"}, `webhook.missed needs "by"`},
 		"a log of any length":      {[]string{missed, "  missed: {by: program}\n"}, `webhook.missed needs "horizon"`},
@@ -461,6 +463,9 @@ func TestAModuleTellsOfItsOwnAlone(t *testing.T) {
 	}{
 		{atlas.KindMonitor, "meter/alert/17", true, "17"},
 		{atlas.KindBucket, "meter/logs", true, "logs"},
+		{atlas.KindBucket, "s3/logs", true, "s3/logs"},
+		{atlas.KindBucket, "crewlet/objects", false, ""},
+		{atlas.KindQueue, "s3/logs", false, ""},
 		{atlas.KindAccount, "meter/acme", true, "acme"},
 		{atlas.KindDatastore, "meter/db/eu/main", true, "eu/main"},
 		{atlas.KindMonitor, "datadog/monitor/17", false, ""},

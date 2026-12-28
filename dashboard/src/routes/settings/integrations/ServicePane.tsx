@@ -328,13 +328,14 @@ function verb(kind: string): string {
   return VERBS[kind] ?? kind.replace(/_/g, " ");
 }
 
-type Tab = IntegrationTab;
+type Tab = Exclude<IntegrationTab, "products">;
 
 /** The tab the address names (`tab=`, `address.ts`), Agents where it names none. */
 function useTab(): [Tab, (t: string) => void] {
   const route = useRoute();
   const nav = useNavigator();
-  return [tabOf(route.query.get("tab")) ?? "agents", (t) => nav.to(route.path, { tab: t })];
+  const asked = tabOf(route.query.get("tab"));
+  return [asked && asked !== "products" ? asked : "agents", (t) => nav.to(route.path, { tab: t })];
 }
 
 function ServiceTabs({
