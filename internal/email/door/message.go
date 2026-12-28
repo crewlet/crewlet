@@ -83,7 +83,7 @@ func ofItsDay(a *email.Arrival) {
 
 // refuse is v, and keeps a line of the email where v is a no. The no is the rule's, and
 // stands whether or not that line could be kept. A listed system or site hears none, since
-// nobody reads it there: the book holds its email instead, and the company is told.
+// nobody reads it there: the book holds its email instead, all of it, and the company is told.
 func (d *Door) refuse(ctx context.Context, a email.Arrival, v verdict) verdict {
 	if !v.isNo() {
 		return v
@@ -223,6 +223,10 @@ func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict 
 	if to.Private() && !isProgram {
 		return verdict{Outcome: Dropped}
 	}
+	// Before the rules are asked, since the book keeps what they stop of a program too.
+	if a.Original, a.Size, err = whole(file); err != nil {
+		return d.failed(ctx, LaterServer, err)
+	}
 
 	// Is it one that somebody wrote to be read?
 	if unread.stands() {
@@ -232,7 +236,8 @@ func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict 
 		return d.refuse(ctx, a, verdict{Outcome: o})
 	}
 	if !isProgram && isAutomatic(m.Header, t.from) {
-		a.Kind, a.Subject, a.Writer.Name = email.KindAutomatic, "", "" // no check reads its words
+		// No check reads its words, so nobody else does.
+		a.Kind, a.Subject, a.Writer.Name, a.Original, a.Size = email.KindAutomatic, "", "", nil, 0
 		return d.take(ctx, a, Automatic)
 	}
 	a.Facts = facts(proof, t.helo, m, own, isProgram)
@@ -246,9 +251,6 @@ func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict 
 		a.Date = time.Time{}
 	}
 	ofItsDay(&a)
-	if a.Original, a.Size, err = whole(file); err != nil {
-		return d.failed(ctx, LaterServer, err)
-	}
 
 	// What does the book say of it?
 	if a.With, err = d.asks.Checks.Ready(ctx); err != nil {

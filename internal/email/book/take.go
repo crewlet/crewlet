@@ -379,7 +379,7 @@ func (t *arriving) take() (email.Standing, error) {
 	case !open:
 		return t.stands(), nil
 	case t.a.Rule != "" && t.a.Writer.Who.Program():
-		return t.line(email.StateHeld, t.a.Rule) // nobody reads a no there, so the company is told
+		return t.hold(t.of(agent))
 	case t.a.Rule != "":
 		return t.line(email.StateRefused, t.a.Rule)
 	case t.a.Kind != email.KindMail:
@@ -633,6 +633,30 @@ func (t *arriving) keep(r *Row, part int64, to email.State, copied bool) error {
 	return t.step(r, to)
 }
 
+// hold keeps an email of a listed system or site that a rule stopped. IT IS KEPT WHOLE, as what
+// the check stops is: nobody there reads a no and sends it again, so the company has to be able to
+// open it. No model was asked and nobody waits for an answer, so it needs its space and its part
+// of the writer's day, and no budget counts it.
+func (t *arriving) hold(r Row) (email.Standing, error) {
+	r.Reason, r.Keys.Word = t.a.Rule, ""
+	store, err := t.toStore(t.size(), t.isNew)
+	if err != nil {
+		return email.Standing{}, err
+	}
+	day, err := t.perDay()
+	if err != nil {
+		return email.Standing{}, err
+	}
+	if room := worst(store, day); room.May != email.MayYes || t.a.Gone {
+		return t.leave(r, room)
+	}
+	if err := t.keep(&r, t.size(), email.StateHeld, false); err != nil {
+		return email.Standing{}, err
+	}
+	t.known[r.Agent] = r
+	return t.stands(), nil
+}
+
 // thread is what is kept of the ids of a thread: the first one, which began it, and the
 // last ones, as many as go on one line of an answer.
 func thread(ids []string) []string {
@@ -651,8 +675,7 @@ func thread(ids []string) []string {
 // or a notice that an email of ours did not arrive. The last two are kept without a word of
 // theirs, so nobody can be shown one. A LINE IS A ROW OF ITS OWN, beside what a model has said
 // about the same email before, which nobody makes the book forget by bringing it another way.
-// After too many in a day nothing is kept: whoever brought it hears the same. Only one that is
-// held comes again another day, or it would be lost and nobody told.
+// After too many in a day nothing is kept: whoever brought it hears the same.
 func (t *arriving) line(to email.State, reason string) (email.Standing, error) {
 	for _, agent := range t.agents {
 		if _, known := t.known[agent]; known {
@@ -668,13 +691,10 @@ func (t *arriving) line(to email.State, reason string) (email.Standing, error) {
 		if err != nil {
 			return email.Standing{}, err
 		}
-		switch {
-		case kept:
+		if kept {
 			if err := t.step(&r, to); err != nil {
 				return email.Standing{}, err
 			}
-		case to == email.StateHeld:
-			return t.leave(r, later(LimitLines, t.l.Windows[0].End))
 		}
 		r.State = to
 		t.known[agent] = r

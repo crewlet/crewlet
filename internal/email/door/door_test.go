@@ -1,6 +1,7 @@
 package door
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -1067,8 +1068,9 @@ func TestAPrivateAddressIsOneWritersAlone(t *testing.T) {
 }
 
 // TestNobodyHearsANoAtAPrivateAddress: what a rule stops of the listed one is held under the
-// rule's name, and a limit that is shut for weeks is a "later". Nobody reads a refusal there,
-// and some mailing services never write again after one.
+// rule's name, AND KEPT WHOLE, as what the check stops is: its sender never sends it again, so the
+// company has to be able to open it. A limit that is shut for weeks is a "later". Nobody reads a
+// refusal there, and some mailing services never write again after one.
 func TestNobodyHearsANoAtAPrivateAddress(t *testing.T) {
 	t.Parallel()
 	for _, to := range []string{bills, signup} {
@@ -1080,6 +1082,14 @@ func TestNobodyHearsANoAtAPrivateAddress(t *testing.T) {
 			w := newWorld(t)
 			w.isFrom(listed)
 			r.wrong(w)
+			var file []byte
+			w.take = func(ctx context.Context, a email.Arrival) (email.Standing, error) {
+				if a.Original != nil {
+					file, _ = io.ReadAll(a.Original)
+					a.Original = bytes.NewReader(file)
+				}
+				return w.book.Take(ctx, a)
+			}
 			d := w.door()
 			w.hears(brings(d, letterTo(to)), Held)
 			got := w.taken()
@@ -1088,8 +1098,17 @@ func TestNobodyHearsANoAtAPrivateAddress(t *testing.T) {
 				continue
 			}
 			w.hears(brings(d, letterTo(to)), Held) // and the same once more, which is the same line
-			if held, _, err := w.book.List(t.Context(), email.Filter{}); err != nil || len(held) != 1 || held[0].State != email.StateHeld {
-				t.Errorf("%s: the book has %+v, %v", r.what, held, err)
+			held := w.has()
+			if len(held) != 1 || held[0].State != email.StateHeld || held[0].Size < int64(len(question)) {
+				t.Errorf("%s: the book has %+v", r.what, held)
+				continue
+			}
+			if string(file) != question || got[0].Size != int64(len(question)) {
+				t.Errorf("%s: the book got the file %q of %d bytes", r.what, file, got[0].Size)
+			}
+			isRead := r.want != Broken && r.want != TooLong
+			if says, err := w.book.Body(t.Context(), held[0].ID); err != nil || isRead && !strings.HasSuffix(says.Text, question) {
+				t.Errorf("%s: the book has the text %q, %v", r.what, says.Text, err)
 			}
 			w.take = func(context.Context, email.Arrival) (email.Standing, error) { return email.Standing{}, errSilent }
 			w.hears(brings(d, letterTo(to)), LaterBook) // a yes that nobody hears of would lose it

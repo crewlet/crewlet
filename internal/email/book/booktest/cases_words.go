@@ -3,6 +3,7 @@ package booktest
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/email"
@@ -532,16 +533,21 @@ func aStoppedSystemIsHeld(w *world) {
 	}
 }
 
-// Nor does anybody read there what a fixed rule says. The email is held as a line that names
-// the rule. It wakes nobody, brought again it is the same one, and once a day has no room for
-// more lines the next one comes again: a yes that nobody hears of would lose it.
+// Nor does anybody read there what a fixed rule says. THE EMAIL IS KEPT WHOLE, as one that the
+// check stops is, since nobody sends it again. It wakes nobody, and brought again it is the same
+// one. Where the space has no room for it, it comes again: a yes that nobody hears of would lose
+// it. No budget counts it, since no model was asked.
 func whatARuleStopsOfASystemIsHeld(w *world) {
 	for _, from := range []email.Party{system("bills"), site("shop.example")} {
 		a := ruled(w.private(from, "maya"), "macros")
+		a.Size, a.Original = 30_000, strings.NewReader(strings.Repeat("x", 30_000))
 		s := w.take(a)
 		m := w.message(s.ID)
 		if s.State != email.StateHeld || s.Reason != "macros" || m.Party != from || m.Subject != a.Subject || !m.Due.IsZero() {
 			w.Errorf("it is %s: %+v", words(s), m)
+		}
+		if b, err := w.book.Body(w.Context(), s.ID); err != nil || b.Text != a.Copy || m.Size < a.Size {
+			w.Errorf("nobody can look at it: %d bytes, the text %q, %v", m.Size, b.Text, err)
 		}
 		if len(w.sentences(s.ID)) != 0 || len(w.due(email.Ripe{})) != 0 {
 			w.Error("somebody is told or woken")
@@ -549,6 +555,19 @@ func whatARuleStopsOfASystemIsHeld(w *world) {
 		if s := w.take(ruled(again(a), "macros")); s.ID != m.ID || s.State != email.StateHeld {
 			w.Errorf("brought again it is %s", words(s))
 		}
+	}
+	full := int64(w.used("", book.CounterBytes, "").Used)
+	w.set(func(l *book.Limits) { l.Space = full })
+	next := ruled(w.private(system("bills"), "maya"), "macros")
+	if s := w.take(next); s.State != "" || s.Room.May != email.MayLater || s.Room.Limit != book.LimitSpace {
+		w.Errorf("without room for it, it is %s", words(s))
+	}
+	w.set(func(l *book.Limits) { l.Space = space })
+	if s := w.take(ruled(again(next), "macros")); s.State != email.StateHeld {
+		w.Errorf("with room for it again, it is %s", words(s))
+	}
+	if u := w.used("", book.CounterReceived, "day"); u.Used != 0 {
+		w.Errorf("no model was asked, and %d emails count as received", u.Used)
 	}
 }
 
