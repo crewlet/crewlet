@@ -178,13 +178,13 @@ func TestAWikiThatIsNotWiredHasNoSkillsToTakeAway(t *testing.T) {
 func TestTheSpacesOfTheCompanyAreThoseItNames(t *testing.T) {
 	t.Parallel()
 	e := connectedEngine(t, "")
-	const chart = "units: [{name: Engineering, space: eng}]\n"
+	const chart = "units: [{name: Engineering, space: ENG}]\n"
 	for name, c := range map[string]struct {
 		document string
 		want     []org.Declared
 	}{
 		"the chart's": {itsWiki + chart, []org.Declared{{Scope: "ENG", By: []string{"Engineering"}}}},
-		"the settings' too": {onShelf + "knowledge: {backend: desk, root_space: Home, skills_container: ts, scope: [eng, WIKI]}\n" + chart, []org.Declared{
+		"the settings' too": {onShelf + "knowledge: {backend: desk, root_space: HOME, skills_container: TS, scope: [ENG, WIKI]}\n" + chart, []org.Declared{
 			{Scope: "ENG", By: []string{"Engineering", "knowledge.scope"}}, {Scope: "HOME", By: []string{"knowledge.root_space"}},
 			{Scope: "TS", By: []string{"knowledge.skills_container"}}, {Scope: "WIKI", By: []string{"knowledge.scope"}}}},
 		"with its skills off": {onShelf + "knowledge: {backend: desk, skills_container: \"\"}\n", nil},
