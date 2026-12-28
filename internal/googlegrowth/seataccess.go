@@ -251,7 +251,7 @@ func (s *seatSession) add(ctx context.Context, in seataccess.IdentityInput) erro
 		return &seataccess.Refusal{Said: why, Remedy: "Or add it by hand with the steps shown",
 			Actor: seataccess.ByYou}
 	}
-	if manual := s.access.Identity().need(in.Want).Manual; manual != "" {
+	if manual := s.access.Identity().Needs(levelOf(in.Want)).Manual; manual != "" {
 		return &seataccess.Refusal{Said: manual, Remedy: "Add it by hand with the steps shown", Actor: seataccess.ByYou}
 	}
 	call, err := s.adminCall(ctx, in, true)
@@ -289,7 +289,7 @@ func (s *seatSession) adminCall(ctx context.Context, in seataccess.IdentityInput
 	case err != nil:
 		return AdminCall{}, fmt.Errorf("googlegrowth: %s's admin sign-in: %w", s.access.Name, err)
 	}
-	call := AdminCall{Company: s.company, Scope: in.Want.Scope, Need: id.need(in.Want), Token: token,
+	call := AdminCall{Company: s.company, Scope: in.Want.Scope, Need: id.Needs(levelOf(in.Want)), Token: token,
 		Send: s.send}
 	seat, err := s.tokens.SeatToken(ctx, s.access.Product, in.Seat.Handle, id.Scopes)
 	email := seat.Account

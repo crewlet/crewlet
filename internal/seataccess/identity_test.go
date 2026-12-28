@@ -348,8 +348,8 @@ func TestACompanyOnlyLaneIsInSyncOnTheCompanys(t *testing.T) {
 	t.Parallel()
 	seat := seataccess.SeatRef{Handle: "growth"}
 	on := seataccess.Desired{Enabled: true, Identity: seataccess.IdentityOwn}
-	v := companyOnlyVendor{seataccesstest.NewVendor(integration.KindAdSense)}
-	id := seataccess.IdentityOf(v, nil, seat, seataccess.LaneAdSense, on, seataccess.Observed{}, nil, time.Now())
+	v := companyOnlyVendor{seataccesstest.NewVendor(integration.KindGooglePlay)}
+	id := seataccess.IdentityOf(v, nil, seat, seataccess.LaneGooglePlay, on, seataccess.Observed{}, nil, time.Now())
 	if id == nil || id.Offered || id.Status != seataccess.IdentityCompanys || id.SetUp || id.Replace || id.UseCompany {
 		t.Fatalf("company-only: %+v", id)
 	}
@@ -357,8 +357,8 @@ func TestACompanyOnlyLaneIsInSyncOnTheCompanys(t *testing.T) {
 	if got := seataccess.StatusOf(la, false, false); got != seataccess.StatusInSync {
 		t.Fatalf("company-only row reads %s, want in_sync", got)
 	}
-	plain := seataccesstest.NewVendor(integration.KindAdSense)
-	if got := seataccess.IdentityOf(plain, nil, seat, seataccess.LaneAdSense, on, seataccess.Observed{}, nil, time.Now()); got != nil {
+	plain := seataccesstest.NewVendor(integration.KindGooglePlay)
+	if got := seataccess.IdentityOf(plain, nil, seat, seataccess.LaneGooglePlay, on, seataccess.Observed{}, nil, time.Now()); got != nil {
 		t.Fatalf("a lane that declares nothing answers %+v", got)
 	}
 }

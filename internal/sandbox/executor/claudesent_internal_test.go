@@ -137,6 +137,22 @@ func TestANameOutsideTheFormMakesTheThreadCannotTell(t *testing.T) {
 	}
 }
 
+// A THREAD AUTO MODE WROTE IS ANSWERED AS ANY OTHER: the keys it writes on a
+// reviewed reply and on a result are of the form, since a resume sends the same
+// request with them and without (measured on 2.1.358).
+//
+// Mutation: take either key out of formKeys, and the thread is cannot tell.
+func TestAThreadAutoModeWroteIsAnsweredAsAnyOther(t *testing.T) {
+	t.Parallel()
+	with := func(line, key string) string {
+		return ctReplace(t, line, `"isSidechain":false,`, `"isSidechain":false,`+key+`,`)
+	}
+	sentExpect(t, "a reviewed call and its result", []string{rcPrompt(0, 1, 0),
+		with(rcReply(1, 2, "msg_a", 100, rcCalls("toolu_a")), `"serverClassifierRequest":"`+rcUUID(9)+`"`),
+		with(rcResults(2, 3, 200, "toolu_a"), `"classifierBoundary":true`),
+		rcReply(3, 4, "msg_b", 300, rcSaid("done"))}, rcAll(yes(whySent), 1, 2, 3, 4))
+}
+
 // AN UNKNOWN NAME IS REPEATED ONLY WHERE IT READS AS ONE: a box writes the file,
 // so words, a line break or a long text are not quoted into a log.
 //

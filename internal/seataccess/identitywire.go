@@ -46,13 +46,8 @@ type IdentityGuide struct {
 	Steps []GuideStep `json:"steps"`
 
 	// Entries are the seat's scope entries to add the identity to, each with
-	// the vendor's page that adds it there and, once checked, where it stands;
-	// nil where the vendor has no entries.
+	// where it stands once checked; nil where the vendor has no entries.
 	Entries []IdentityEntry `json:"entries,omitempty"`
-
-	// Wider is adding the identity once to what holds the entries (an
-	// Analytics account) instead; nil where the vendor has no such place.
-	Wider *GuideWider `json:"wider,omitempty"`
 
 	// ReadyAt is when the vendor can find the identity, while it is
 	// [IdentityPreparing]; zero once it can.
@@ -74,15 +69,6 @@ type IdentityGuide struct {
 
 	// Checks are the reads the check makes, in order.
 	Checks []GuideCheck `json:"checks"`
-}
-
-// GuideWider is the alternative to adding an identity entry by entry: once
-// on what holds them, which reaches every current and future entry there.
-type GuideWider struct {
-	Label string          `json:"label"`
-	Does  vendortext.Text `json:"does"`
-	// Links are the vendor's page for each holder of the seat's entries.
-	Links []GuideLink `json:"links,omitempty"`
 }
 
 // GuideStep is one numbered step at the vendor; Copy the value it asks for,
@@ -431,9 +417,6 @@ func standingGuide(g *IdentityGuide, rec *IdentityRecord) {
 	if last.Status == IdentityPreparing {
 		g.ReadyAt = last.ReadyAt
 	}
-	if g.Wider != nil {
-		g.Wider.Links = widerLinks(g.Entries)
-	}
 }
 
 // lastCheck is the check the record's status reads ([IdentityRecord.Status]).
@@ -457,28 +440,10 @@ func overlaid(entries, checked []IdentityEntry) []IdentityEntry {
 	}
 	out := make([]IdentityEntry, len(entries))
 	for i, e := range entries {
-		c, ok := read[e.ID]
-		if !ok {
-			out[i] = e
-			continue
+		if c, ok := read[e.ID]; ok {
+			e = c
 		}
-		c.AddURL = firstNonEmpty(c.AddURL, e.AddURL)
-		out[i] = c
-	}
-	return out
-}
-
-// widerLinks are the vendor's page for each holder of an entry the identity
-// is not added to yet, once each, in the entries' order.
-func widerLinks(entries []IdentityEntry) []GuideLink {
-	var out []GuideLink
-	seen := map[string]bool{}
-	for _, e := range entries {
-		if e.GroupURL == "" || seen[e.GroupURL] || e.State == EntryAdded || e.State == EntryUnchecked {
-			continue
-		}
-		seen[e.GroupURL] = true
-		out = append(out, GuideLink{Label: firstNonEmpty(e.Group, e.GroupURL), URL: e.GroupURL})
+		out[i] = e
 	}
 	return out
 }

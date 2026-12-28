@@ -63,11 +63,10 @@ func TestAPersonSteersALiveExecutor(t *testing.T) {
 	// THE HARNESS IS WHAT WORKS, started on a release that reads its notes: with
 	// its hooks, and its standing instructions told of them. The version
 	// probe the run's script makes first is answered and gone. Its hooks are in
-	// the notes' settings' guarded copy, which a run with a bridge is handed in
-	// the file's place on every release: the pinned copy's settings, with the
-	// bridge's guard beside the notes' hooks.
+	// auto mode's settings, the one file a run in that mode is handed: the
+	// notes' hooks and the bridge's guard beside the mode's own.
 	args := n.agentArgv(t)
-	if filepath.Base(valueOf(args, "--settings")) != "claude-settings-notes-guarded.json" ||
+	if filepath.Base(valueOf(args, "--settings")) != "claude-settings-auto.json" ||
 		filepath.Base(valueOf(args, "--append-system-prompt-file")) != "system-notes.md" {
 		t.Fatalf("the held run is not the harness started with its hooks and told of notes: %q", args)
 	}

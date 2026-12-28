@@ -99,9 +99,6 @@ func (r RoleIntegrations) holdsGrowthSeat() bool {
 type GrowthSeatAccess struct {
 	On    *bool
 	Level string
-	// Role is the product role the level runs at where the product offers
-	// a choice (Google Analytics' operate as Marketer); "" for the level's own.
-	Role  string
 	Scope []string
 
 	// Identity is who signs the seat's calls ([SeatIdentityOwn] or
@@ -419,27 +416,19 @@ func (c *Company) validateGrowth() error {
 	return p.err()
 }
 
-// growthSecret is one ${VAR} a growth block's credential field names.
-type growthSecret struct {
-	path  Path
-	share string
-}
-
 // collectGrowthSecrets gathers every variable a growth block's secret field
-// names, with the fields that name it. A field tagged `growthshare:"<group>"`
-// may name the same variable as another field of the same group: one OAuth
-// client's secret, shared by the consent products that sign in with it.
-func collectGrowthSecrets(v reflect.Value, here Path, secret bool, share string, out map[string][]growthSecret) {
+// names, with the fields that name it.
+func collectGrowthSecrets(v reflect.Value, here Path, secret bool, out map[string][]Path) {
 	switch v.Kind() {
 	case reflect.String:
 		if secret {
 			for _, name := range envref.Names(v.String()) {
-				out[name] = append(out[name], growthSecret{path: here, share: share})
+				out[name] = append(out[name], here)
 			}
 		}
 	case reflect.Pointer, reflect.Interface:
 		if !v.IsNil() {
-			collectGrowthSecrets(v.Elem(), here, secret, share, out)
+			collectGrowthSecrets(v.Elem(), here, secret, out)
 		}
 	case reflect.Struct:
 		for i := range v.NumField() {
@@ -447,25 +436,17 @@ func collectGrowthSecrets(v reflect.Value, here Path, secret bool, share string,
 			if !f.IsExported() {
 				continue
 			}
-			collectGrowthSecrets(v.Field(i), at(here, jsonName(f)), secret || secrets.Field(f),
-				cmpOr(f.Tag.Get("growthshare"), share), out)
+			collectGrowthSecrets(v.Field(i), at(here, jsonName(f)), secret || secrets.Field(f), out)
 		}
 	case reflect.Slice, reflect.Array:
 		for i := range v.Len() {
-			collectGrowthSecrets(v.Index(i), idx(here, i), secret, share, out)
+			collectGrowthSecrets(v.Index(i), idx(here, i), secret, out)
 		}
 	case reflect.Map:
 		for _, k := range v.MapKeys() {
-			collectGrowthSecrets(v.MapIndex(k), entry(here, k.String()), secret, share, out)
+			collectGrowthSecrets(v.MapIndex(k), entry(here, k.String()), secret, out)
 		}
 	}
-}
-
-func cmpOr(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
 }
 
 // checkGrowthCredentials refuses a growth credential's variable named
@@ -480,9 +461,9 @@ func (c *Company) checkGrowthCredentials(p *problems) {
 // checkGrowthSecrets is [Company.checkGrowthCredentials] over blocks, found in
 // the document root.
 func checkGrowthSecrets(p *problems, blocks []growthAt, root any) {
-	owned := map[string][]growthSecret{}
+	owned := map[string][]Path{}
 	for _, b := range blocks {
-		collectGrowthSecrets(reflect.ValueOf(b.block), b.path, false, "", owned)
+		collectGrowthSecrets(reflect.ValueOf(b.block), b.path, false, owned)
 	}
 	if len(owned) == 0 {
 		return
@@ -491,20 +472,17 @@ func checkGrowthSecrets(p *problems, blocks []growthAt, root any) {
 	for _, name := range names {
 		at := owned[name]
 		for _, other := range at[1:] {
-			if other.share == "" || other.share != at[0].share {
-				p.add(other.path, ErrConflict, "${%s} is the growth credential of %s, which no other "+
-					"field may name", name, at[0].path)
-			}
+			p.add(other, ErrConflict, "${%s} is the growth credential of %s, which no other field may name", name, at[0])
 		}
 	}
 	walkStrings(reflect.ValueOf(root), nil, func(here Path, s string) {
 		for _, name := range envref.Names(s) {
 			at, ok := owned[name]
-			if !ok || slices.ContainsFunc(at, func(g growthSecret) bool { return g.path.String() == here.String() }) {
+			if !ok || slices.ContainsFunc(at, func(p Path) bool { return p.String() == here.String() }) {
 				continue
 			}
 			p.add(here, ErrConflict, "${%s} is the growth credential of %s, which only that field may "+
-				"name: agents reach the vendor through the engine's tools alone", name, at[0].path)
+				"name: agents reach the vendor through the engine's tools alone", name, at[0])
 		}
 	})
 }

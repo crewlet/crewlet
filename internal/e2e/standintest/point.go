@@ -21,8 +21,9 @@ const compactsAt = 967_000
 // controlAnswers is what the stand-in answers each control request the launch
 // makes, by its subtype.
 var controlAnswers = map[string]map[string]any{
-	"get_context_usage": {"autoCompactThreshold": compactsAt, "isAutoCompactEnabled": true},
-	"get_settings":      {"effective": map[string]any{"env": map[string]any{}}},
+	"get_context_usage":   {"autoCompactThreshold": compactsAt, "isAutoCompactEnabled": true},
+	"get_settings":        {"effective": map[string]any{"env": map[string]any{}}},
+	"set_permission_mode": {"mode": "auto"},
 }
 
 // controlAsked reports whether args start the harness for control requests: a

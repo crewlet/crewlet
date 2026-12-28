@@ -214,7 +214,6 @@ export function entriesOf(guide: AccessIdentityGuide): AgentIdentityEntry[] | un
     id: e.id,
     name: e.name || e.id,
     ...(e.group ? { group: e.group } : {}),
-    ...(e.add_url ? { href: e.add_url } : {}),
     state: e.state || "unknown",
     ...(e.state === "wrong_role" && e.role ? { note: `Holds ${e.role}` } : {}),
   }));
@@ -223,7 +222,6 @@ export function entriesOf(guide: AccessIdentityGuide): AgentIdentityEntry[] | un
 /** The three-step sheet, driven by the engine's guide alone. */
 export function IdentitySheet({ seat, identity, guide, onClose, onCheck }: IdentitySheetProps) {
   const settling = useSettling(guide.ready_at);
-  const widerLinks = guide.wider?.links ?? [];
   return (
     <AgentIdentitySheet
       open
@@ -237,16 +235,6 @@ export function IdentitySheet({ seat, identity, guide, onClose, onCheck }: Ident
         ...(s.copy ? { copy: s.copy } : {}),
       }))}
       entries={entriesOf(guide)}
-      entryAction={`Open in ${guide.vendor}`}
-      wider={
-        guide.wider && widerLinks.length > 0
-          ? {
-              title: guide.wider.label,
-              body: <VendorWords text={guide.wider.does} />,
-              links: widerLinks.map((l) => ({ label: l.label, href: l.url })),
-            }
-          : undefined
-      }
       notReady={
         settling
           ? `Ready to add in about a minute: Google is still taking in ${seat.name}'s new identity, and ${guide.vendor} refuses it until then.`

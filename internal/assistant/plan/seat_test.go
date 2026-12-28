@@ -9,19 +9,14 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/crewlet/crewlet/internal/admob"
-	"github.com/crewlet/crewlet/internal/adsense"
 	"github.com/crewlet/crewlet/internal/assistant/plan"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/googleads"
-	"github.com/crewlet/crewlet/internal/googleanalytics"
 	"github.com/crewlet/crewlet/internal/googlecloud"
 	"github.com/crewlet/crewlet/internal/googleplay"
 	"github.com/crewlet/crewlet/internal/metaads"
 	"github.com/crewlet/crewlet/internal/outside"
-	"github.com/crewlet/crewlet/internal/searchconsole"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/ssh"
@@ -166,13 +161,8 @@ func guides() []plan.Input {
 	seat := seated(plan.SeatRead{Identity: invited("none", "")})
 	seat.Seat.Level, seat.Seat.LevelName = "", ""
 	return []plan.Input{
-		play(), seated(plan.SeatRead{Identity: invited("none", "")}), seat, analyticsSeat(plan.SeatRead{}),
+		play(), seated(plan.SeatRead{Identity: invited("none", "")}), seat, playSeat(plan.SeatRead{}),
 		loungeSeat(plan.SeatRead{}),
-		in("google_analytics", googleanalytics.Guide(), googleanalytics.Requirements(nil)),
-		in("google_ads", googleads.Guide(), googleads.Requirements(nil)),
-		in("search_console", searchconsole.Guide(), searchconsole.Requirements(nil)),
-		in("admob", admob.Guide(), admob.Requirements(nil)),
-		in("adsense", adsense.Guide(), adsense.Requirements(nil)),
 		in("ssh", ssh.Guide(), ssh.Requirements(nil, nothing)),
 		in("shop", setup.Guide{Prepare: shopGuide()}, shopForm("", "")),
 		in("meta_ads", metaads.Guide(), metaads.Requirements(nil, nothing)),
@@ -244,14 +234,14 @@ func TestNoStepTheEngineSeesIsThePersonsWord(t *testing.T) {
 	}
 }
 
-// analyticsSeat is Google Analytics' setup with SRE's goal at Operate: a lane
-// granted by a level that narrows nobody, read as read.
-func analyticsSeat(read plan.SeatRead) plan.Input {
-	read.Levelled, read.Integration = true, "Google Analytics"
-	return plan.Input{Vendors: outside.BuiltIn(), Setup: plan.Setup{Kind: "google_analytics",
-		Requirements: googleanalytics.Requirements(nil), Prepare: googleanalytics.Guide().Prepare},
+// playSeat is Google Play's setup with SRE's goal at Operate, its lane read as
+// one that a level alone grants and that narrows nobody.
+func playSeat(read plan.SeatRead) plan.Input {
+	read.Levelled, read.Integration = true, "Google Play"
+	return plan.Input{Vendors: outside.BuiltIn(), Setup: plan.Setup{Kind: "google_play",
+		Requirements: googleplay.Requirements(nil), Prepare: googleplay.Guide().Prepare},
 		Values: outside.Values{},
-		Seat: &wire.PlanSeat{Handle: "sre", Name: "SRE", Lane: "google_analytics", LaneName: "Google Analytics",
+		Seat: &wire.PlanSeat{Handle: "sre", Name: "SRE", Lane: "google_play", LaneName: "Google Play",
 			Level: "operate", LevelName: "Operate"},
 		SeatRead: read}
 }
@@ -281,8 +271,8 @@ func TestASeatGoalFollowsItsLanesShapeAndCanFinish(t *testing.T) {
 		title string
 		args  map[string]any
 	}{
-		{"a levelled lane", analyticsSeat, "Turn SRE on at Operate",
-			map[string]any{"handle": "sre", "integration": "google_analytics", "enabled": true, "access": "operate"}},
+		{"a levelled lane", playSeat, "Turn SRE on at Operate",
+			map[string]any{"handle": "sre", "integration": "google_play", "enabled": true, "access": "operate"}},
 		{"an on-or-off lane", loungeSeat, "Turn SRE on",
 			map[string]any{"handle": "sre", "integration": "lounge", "enabled": true}},
 	} {
