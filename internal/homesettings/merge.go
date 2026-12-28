@@ -42,6 +42,10 @@ type merging struct {
 	// adds has the text take nothing out, and spared is what it lacks.
 	adds   bool
 	spared []string
+	// overtaken is each server the text changed that the home has changed since the launch it was made from. Where it
+	// was made from what a look took up (looked), there is none.
+	overtaken []string
+	looked    bool
 	// want is what the home is to hold.
 	want map[string]any
 	// servers is every launch's own servers, as launched and as the home then had them.
@@ -58,8 +62,8 @@ type server struct {
 // merged is the home's settings h with what changed to n since the launch it was made
 // from, all's first, but for what is a run's; and the entries whose change is not kept. Where it adds, what n lacks
 // is nobody's removal.
-func (r Run) merged(h map[string]any, all []laid, n map[string]any, adds bool) *merging {
-	m := &merging{Run: r, all: all, adds: adds}
+func (r Run) merged(h map[string]any, all []laid, n map[string]any, looked, adds bool) *merging {
+	m := &merging{Run: r, all: all, looked: looked, adds: adds}
 	f, l := all[0].f, all[0].l
 	h, spelled := r.asLaid(h, l)
 	for _, one := range all {
@@ -113,14 +117,19 @@ func (r *merging) merge(path []string, h, f, l, n entry) entry {
 		return h
 	case r.Servers != "" && len(path) == 2 && path[0] == r.Servers && n.set && (r.leads(n.value, h.value) || r.runs(path[1], n.value)):
 		return r.home(path, h)
-	case r.Servers != "" && len(path) == 2 && path[0] == r.Servers && ours:
-		if !n.set {
-			return r.back(path, h)
-		}
-		return n
+	case r.Servers != "" && len(path) == 2 && path[0] == r.Servers && ours && !n.set:
+		return r.back(path, h)
 	case r.Servers != "" && len(path) > 1 && path[len(path)-2] == r.Servers && n.set && r.leads(n.value, h.value):
 		// ONE OF THE RUN'S UNDER ANOTHER NAME, or in a profile, leads into the run all the same.
 		return r.home(path, h)
+	case n.set && r.server(path):
+		// A SERVER IS ONE ENTRY: with what this one lacks of the home's, or has unchanged, it would be one that
+		// nobody wrote. What the launch wrote into it goes.
+		n = unlaid(f, l, n)
+		if !r.looked && !h.equal(f) && !h.equal(n) {
+			r.overtaken = append(r.overtaken, strings.Join(path, "."))
+		}
+		return n
 	case r.named(r.Appended, path):
 		if e, ok := r.withoutTexts(path, h, n); ok {
 			return e
@@ -207,6 +216,48 @@ func (r *merging) runs(name string, n any) bool {
 	})
 }
 
+// server reports whether path is a server's, a profile's among them.
+func (r Run) server(path []string) bool {
+	return r.Servers != "" && len(path) > 1 && path[len(path)-2] == r.Servers
+}
+
+// unlaid is n, a server somebody changed, without what the launch wrote into the one the home had, f, which still reads so
+// in n. ONE THE LAUNCH PUT IN ITS PLACE, l with nothing of f's, was no server of theirs: n is what they made of it, whole.
+func unlaid(f, l, n entry) entry {
+	ft, _ := f.table()
+	lt, _ := l.table()
+	for key := range ft {
+		if at(lt, key).equal(at(ft, key)) {
+			return unwritten(f, l, n)
+		}
+	}
+	return n
+}
+
+// unwritten is n with f's own wherever n has what l has, field by field.
+func unwritten(f, l, n entry) entry {
+	switch {
+	case n.equal(l):
+		return f
+	case l.equal(f):
+		return n
+	}
+	ft, fok := f.table()
+	lt, lok := l.table()
+	nt, nok := n.table()
+	if !fok || !lok || !nok || !n.set {
+		return n
+	}
+	out := map[string]any{}
+	keys := slices.AppendSeq(slices.AppendSeq(slices.Collect(maps.Keys(ft)), maps.Keys(lt)), maps.Keys(nt))
+	for _, key := range slices.Compact(slices.Sorted(slices.Values(keys))) {
+		if e := unwritten(at(ft, key), at(lt, key), at(nt, key)); e.set {
+			out[key] = e.value
+		}
+	}
+	return entry{out, true}
+}
+
 // both is the entry at path as two texts have it, a and b, each a change of the home's own h
 // or h itself: b's where both changed it, named. A server is one entry here too.
 func (r *merging) both(path []string, h, a, b entry) entry {
@@ -219,7 +270,7 @@ func (r *merging) both(path []string, h, a, b entry) entry {
 	ht, hok := h.table()
 	at1, aok := a.value.(map[string]any)
 	bt, bok := b.value.(map[string]any)
-	if !hok || !aok || !bok || r.Servers != "" && len(path) == 2 && path[0] == r.Servers {
+	if !hok || !aok || !bok || r.server(path) {
 		r.outdone = append(r.outdone, strings.Join(path, "."))
 		return b
 	}

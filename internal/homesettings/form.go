@@ -126,7 +126,7 @@ func (r Run) Leave(now, home Text, launches []Launch) (Left, error) {
 		}
 		all = r.wrote(all, now, n, true)
 		if r.held(nil, entry{all[0].f, true}, entry{all[0].l, true}, entry{n, true}) > 0 {
-			m := r.merged(all[0].f, all, n, false)
+			m := r.merged(all[0].f, all, n, false, false)
 			want, left.Dropped = m.want, m.dropped
 		}
 	}

@@ -107,12 +107,14 @@ type Texts struct {
 // comments of the text it was made from are lost, whether one written since is
 // (RemarksLost: only values are taken up), the entries somebody changed
 // whose change is not kept, by path, and those changed in two texts, where the
-// later one's counts ([Run.Apply]).
+// later one's counts ([Run.Apply]). Overtaken is each server changed twice, the later time in a text from before
+// the first change: that text's counts, whole.
 type Result struct {
 	Text
 	CommentsLost     bool
 	RemarksLost      bool
 	Dropped, Outdone []string
+	Overtaken        []string
 }
 
 // What a text says nothing by, for the caller to give home back whole.
@@ -151,6 +153,8 @@ type Change struct {
 	now     Text
 	dropped []string
 	remarks []string // the comments written since
+	// overtaken is the text's [Result.Overtaken].
+	overtaken []string
 	// Spared is each entry, by path, that the text lacks and the home keeps, since nothing shows that it was
 	// taken out ([Texts].Over).
 	Spared []string
@@ -177,8 +181,9 @@ func (r Run) Changed(t Texts) (Change, error) {
 		return Change{}, lerr
 	}
 	n, err := r.Form.values(t.Now.Bytes)
+	looked := t.Seen
 	if made := r.wrote(all, t.Now, n, err == nil); !t.Seen || !r.wrote(all, t.Launched, all[0].l, true)[0].same(made[0].Launch) {
-		all = made
+		all, looked = made, false
 	}
 	t.From, t.Launched = all[0].From, all[0].Launched
 	cut := !t.Now.blank() && bytes.HasPrefix(t.Launched.Bytes, t.Now.Bytes)
@@ -205,11 +210,11 @@ func (r Run) Changed(t Texts) (Change, error) {
 		return Change{}, fmt.Errorf("the home's own %w: %w", ErrUnread, err)
 	}
 	says := func(adds bool) Change {
-		m := r.merged(h, all, n, adds)
+		m := r.merged(h, all, n, looked, adds)
 		if same(m.want, h) {
 			m.want = nil
 		}
-		return Change{want: m.want, now: t.Now, dropped: m.dropped, remarks: remarks, Spared: m.spared}
+		return Change{want: m.want, now: t.Now, dropped: m.dropped, overtaken: m.overtaken, remarks: remarks, Spared: m.spared}
 	}
 	change := says(false)
 	if t.Over && !r.addressed(all[0], n) {
@@ -244,6 +249,7 @@ func (r Run) apply(home Text, changes []Change) (Result, error) {
 	h, err := r.Form.values(home.Bytes)
 	for _, c := range changes {
 		back.Dropped = append(back.Dropped, c.dropped...)
+		back.Overtaken = append(back.Overtaken, c.overtaken...)
 		deleted = deleted && c.deleted
 		switch {
 		case c.want == nil:

@@ -321,7 +321,8 @@ func TestAChangeTakenBackOnceItWasTakenUpIsGone(t *testing.T) {
 // and what it lacks is named and stays. A file saved in its own place is what somebody made of it, whatever it shows.
 //
 // Mutations, each red: hold every one to the launch; take what each launch writes for a sign, or what the harness
-// saves; ask for the address alone, or for none; ask it of a file in its own place.
+// saves; ask for the address alone, or for none; ask it of a file in its own place; go through a server's own entries,
+// or a profile's.
 func TestAFileMadeAnewOverALinkTakesNothingOut(t *testing.T) {
 	const (
 		server = "[mcp_servers.home]\ncommand = \"home-mcp\"\n"
@@ -342,20 +343,27 @@ func TestAFileMadeAnewOverALinkTakesNothingOut(t *testing.T) {
 		want, spared                 string
 		left                         string // with nothing taken out, "" where it is sure
 	}{
-		"a file of one line":                    {now: "k2 = 2\n", want: "k2 = 2\n" + home, spared: "mcp_servers model spare"},
-		"another run's, a line added":           {now: "k2 = 2\n" + others, want: "k2 = 2\n" + home, spared: "mcp_servers.home model spare"},
-		"that run's launch on record too":       {now: "k2 = 2\n" + others, launches: another, want: "k2 = 2\n" + home},
-		"one entry taken out":                   {now: strings.Replace(ran, "spare = \"s\"\n", "", 1), want: "model = \"own\"\n" + server},
-		"every one taken out, the run's left":   {now: "approval_policy = \"never\"\n" + own, want: "[mcp_servers]\n"},
-		"by an editor open since before it":     {now: strings.Replace(home, "spare = \"s\"\n", "", 1), want: "model = \"own\"\n" + server, left: home},
-		"all but a server":                      {now: server, want: server, left: home},
-		"the only entry changed":                {home: only, launched: only + own, now: "model = \"new\"\n", want: "model = \"new\"\n"},
-		"the only entry gone, nothing to show":  {home: only, launched: only + own, now: "k2 = 2\n", want: "k2 = 2\n" + only, spared: "model"},
-		"their words left, with more":           {home: words + only, launched: "developer_instructions = \"Mine.\\n\\nWhat the run is told.\"\n" + only, now: "developer_instructions = \"Mine. More.\"\n", want: "developer_instructions = \"Mine. More.\"\n", left: "developer_instructions = \"Mine. More.\"\n" + only},
-		"since what was taken up there":         {launched: taken, seen: true, launches: another[:1], now: strings.Replace(taken, "spare = \"s\"\n", "", 1), want: "k1 = 1\nmodel = \"own\"\n" + server},
-		"another run's, since that":             {launched: taken, seen: true, launches: another[:1], now: "k2 = 2\n" + others, want: "k1 = 1\nk2 = 2\n" + home, spared: "k1 mcp_servers.home model spare"},
-		"made anew with one of theirs":          {now: "k2 = 2\n" + only, want: "k2 = 2\n" + only, left: "k2 = 2\n" + home},
-		"that one added to another run's":       {now: "k2 = 2\n" + only + others, want: "k2 = 2\n" + only + "[mcp_servers]\n", left: "k2 = 2\n" + home},
+		"a file of one line":                   {now: "k2 = 2\n", want: "k2 = 2\n" + home, spared: "mcp_servers model spare"},
+		"another run's, a line added":          {now: "k2 = 2\n" + others, want: "k2 = 2\n" + home, spared: "mcp_servers.home model spare"},
+		"that run's launch on record too":      {now: "k2 = 2\n" + others, launches: another, want: "k2 = 2\n" + home},
+		"one entry taken out":                  {now: strings.Replace(ran, "spare = \"s\"\n", "", 1), want: "model = \"own\"\n" + server},
+		"every one taken out, the run's left":  {now: "approval_policy = \"never\"\n" + own, want: "[mcp_servers]\n"},
+		"by an editor open since before it":    {now: strings.Replace(home, "spare = \"s\"\n", "", 1), want: "model = \"own\"\n" + server, left: home},
+		"all but a server":                     {now: server, want: server, left: home},
+		"the only entry changed":               {home: only, launched: only + own, now: "model = \"new\"\n", want: "model = \"new\"\n"},
+		"the only entry gone, nothing to show": {home: only, launched: only + own, now: "k2 = 2\n", want: "k2 = 2\n" + only, spared: "model"},
+		"their words left, with more":          {home: words + only, launched: "developer_instructions = \"Mine.\\n\\nWhat the run is told.\"\n" + only, now: "developer_instructions = \"Mine. More.\"\n", want: "developer_instructions = \"Mine. More.\"\n", left: "developer_instructions = \"Mine. More.\"\n" + only},
+		"since what was taken up there":        {launched: taken, seen: true, launches: another[:1], now: strings.Replace(taken, "spare = \"s\"\n", "", 1), want: "k1 = 1\nmodel = \"own\"\n" + server},
+		"another run's, since that":            {launched: taken, seen: true, launches: another[:1], now: "k2 = 2\n" + others, want: "k1 = 1\nk2 = 2\n" + home, spared: "k1 mcp_servers.home model spare"},
+		"made anew with one of theirs":         {now: "k2 = 2\n" + only, want: "k2 = 2\n" + only, left: "k2 = 2\n" + home},
+		"that one added to another run's":      {now: "k2 = 2\n" + only + others, want: "k2 = 2\n" + only + "[mcp_servers]\n", left: "k2 = 2\n" + home},
+		"a server of theirs written anew": {now: "k2 = 2\n[mcp_servers.home]\nurl = \"http://127.0.0.1:5100/mcp/mine\"\n",
+			want: "k2 = 2\nmodel = \"own\"\nspare = \"s\"\n[mcp_servers.home]\nurl = \"http://127.0.0.1:5100/mcp/mine\"\n", spared: "model spare"},
+		"that, with one of theirs": {now: only + "[mcp_servers.home]\ncommand = \"new-mcp\"\n", want: only + "[mcp_servers.home]\ncommand = \"new-mcp\"\n",
+			home: only + "spare = \"s\"\n[mcp_servers.home]\ncommand = \"home-mcp\"\nargs = [\"-v\"]\n", launched: only + "spare = \"s\"\n[mcp_servers.home]\ncommand = \"home-mcp\"\nargs = [\"-v\"]\n" + own,
+			left: only + "spare = \"s\"\n[mcp_servers.home]\ncommand = \"new-mcp\"\n"},
+		"a server of a profile": {home: only + "[profiles.p.mcp_servers.home]\ncommand = \"home-mcp\"\n", launched: only + own + "[profiles.p.mcp_servers.home]\ncommand = \"home-mcp\"\n",
+			now: "[profiles.p.mcp_servers.home]\nurl = \"http://127.0.0.1:5100/mcp/mine\"\n", want: only + "[profiles.p.mcp_servers.home]\nurl = \"http://127.0.0.1:5100/mcp/mine\"\n", spared: "model"},
 		"with one of theirs changed":            {now: "model = \"new\"\nspare = \"s\"\n", want: "model = \"new\"\nspare = \"s\"\n", left: "model = \"new\"\nspare = \"s\"\n" + server},
 		"in its own place":                      {now: "k2 = 2\n", place: true, want: "k2 = 2\n"},
 		"what Copilot saves of itself":          {harness: "copilot", home: `{"experimental": true, "theme": "x"}`, launched: `{"experimental": true, "theme": "x"}`, now: `{"experimental": true, "k": 1}`, want: `{"experimental": true, "theme": "x", "k": 1}`, spared: "theme"},
@@ -399,5 +407,102 @@ func TestAFileMadeAnewOverALinkTakesNothingOut(t *testing.T) {
 		if spared := strings.Join(change.Spared, " "); spared != c.spared {
 			t.Errorf("%s: it names %q as left there, want %q", name, spared, c.spared)
 		}
+	}
+}
+
+// A SERVER CHANGED IN THE FILE AND OVER THE LINK IS THE ONE SAVED OVER IT, whole, a profile's too: of both it would be one
+// that nobody wrote.
+//
+// Mutation, red: take the servers of the file's own table alone for one entry.
+func TestAServerChangedInTwoTextsIsOneOfThem(t *testing.T) {
+	const address = "url = \"http://127.0.0.1:5100/mcp/mine\"\n"
+	for _, table := range []string{"[mcp_servers.home]\n", "[profiles.p.mcp_servers.home]\n"} {
+		home, run := table+"command = \"home-mcp\"\n", known("codex")
+		file, fileErr := run.Changed(one(home, home, home+"args = [\"-v\"]\n"))
+		over, overErr := run.Changed(one(home, home, table+address))
+		got, err := run.Apply(text(home), file, over)
+		if fileErr != nil || overErr != nil || err != nil || shown(got.Text) != table+address || len(got.Outdone) != 1 {
+			t.Errorf("%s: it is %q, %q changed twice (%v, %v, %v), want %q", table, shown(got.Text), got.Outdone, fileErr, overErr, err, table+address)
+		}
+	}
+}
+
+// A SERVER CHANGED IN AN OLDER TEXT COMES WHOLE, though the home has another there by now: the fields that text has as
+// its launch wrote them go with it. The change that is gone is named.
+//
+// Mutations, each red: take a server for one entry only where nothing is taken out; name nothing.
+func TestAServerChangedInAnOlderTextIsNotMixedWithTheHomes(t *testing.T) {
+	const command, address = "command = \"home-mcp\"\n", "url = \"http://127.0.0.1:5100/mcp/mine\"\n"
+	for _, table := range []string{"[tui]\n[mcp_servers.home]\n", "[tui]\n[profiles.p.mcp_servers.home]\n"} {
+		home, later := "developer_instructions = \"Mine.\"\n\n"+table+command, "developer_instructions = \"Mine.\"\n\n"+table+address
+		first, second := laidOver("codex", home, 1), laidOver("codex", later, 2)
+		now := strings.Replace(first, command, command+"args = [\"-v\"]\n", 1)
+		got, err := Back(Texts{Home: text(later), From: text(later), Launched: text(second), Now: text(now),
+			Launches: []Launch{launched(home, first), launched(later, second)}}, known("codex"))
+		if want := strings.Replace(home, command, "args = [\"-v\"]\n"+command, 1); err != nil || shown(got.Text) != want || len(got.Overtaken) != 1 {
+			t.Errorf("%s: it gives back\n%s\n%v, naming %q, want\n%s", table, shown(got.Text), err, got.Overtaken, want)
+		}
+	}
+}
+
+// WHAT A LAUNCH WROTE INTO A SERVER OF THE PERSON'S GOES, and what they changed in it meanwhile stays, whether that is
+// beside it or in the same table. A server the launch put in the place of theirs is, once changed, what they made of it.
+//
+// Mutations, each red: keep a changed server as it stands; take out by field where the launch put another in its place.
+func TestWhatALaunchWroteIntoAServerGoesAndAChangeInItStays(t *testing.T) {
+	const theirs = "command = \"home-mcp\"\nenabled = false\nrequired = true\n"
+	const laid = "command = \"home-mcp\"\nenabled = true\ntrust = \"run\"\n" // `required` dropped, as by encoding it anew
+	for name, c := range map[string]struct{ home, launched, now, want string }{
+		"a field added":            {theirs, laid, laid + "args = [\"-v\"]\n", "args = [\"-v\"]\n" + theirs},
+		"a field removed":          {"cwd = \"/srv\"\n" + theirs, "cwd = \"/srv\"\n" + laid, laid, theirs},
+		"the launch's own changed": {theirs, laid, strings.Replace(laid, "\"run\"", "\"mine\"", 1), theirs + "trust = \"mine\"\n"},
+		"another put in its place": {"command = \"home-mcp\"\n", "url = \"https://run.example.com/mcp\"\nenabled = true\n",
+			"url = \"https://mine.example.com/mcp\"\nenabled = true\n", "enabled = true\nurl = \"https://mine.example.com/mcp\"\n"},
+	} {
+		for _, table := range []string{"[mcp_servers.home]\n", "[profiles.p.mcp_servers.home]\n"} {
+			got, err := Back(one(table+c.home, table+c.launched, table+c.now), known("codex"))
+			if err != nil || !sameTOML(t, shown(got.Text), table+c.want) || len(got.Overtaken) != 0 {
+				t.Errorf("%s, %s: it gives back\n%s\n%v, naming %q, want\n%s", name, table, shown(got.Text), err, got.Overtaken, table+c.want)
+			}
+		}
+	}
+}
+
+// sameTOML reports whether two texts hold the same settings.
+func sameTOML(t *testing.T, a, b string) bool {
+	t.Helper()
+	av, aerr := TOML.values([]byte(a))
+	bv, berr := TOML.values([]byte(b))
+	if aerr != nil || berr != nil {
+		t.Fatal(aerr, berr)
+	}
+	return same(av, bv)
+}
+
+// TWO SAVES THAT CHANGED DIFFERENT FIELDS OF ONE SERVER, neither knowing of the other, are said, by the server's name.
+//
+// Mutation, red: go through a server's own fields.
+func TestTwoSavesOfDifferentFieldsOfAServerAreSaid(t *testing.T) {
+	const home = "[mcp_servers.home]\ncommand = \"home-mcp\"\n"
+	run := known("codex")
+	file, fileErr := run.Changed(one(home, home, home+"args = [\"-v\"]\n"))
+	over, overErr := run.Changed(one(home, home, home+"cwd = \"/srv\"\n"))
+	got, err := run.Apply(text(home), file, over)
+	if fileErr != nil || overErr != nil || err != nil || shown(got.Text) != home+"cwd = \"/srv\"\n" || !slices.Equal(got.Outdone, []string{"mcp_servers.home"}) {
+		t.Errorf("it is\n%s\nsaying %q (%v, %v, %v)", shown(got.Text), got.Outdone, fileErr, overErr, err)
+	}
+}
+
+// A SERVER CHANGED AGAIN WHERE A LOOK HAD TAKEN IT UP is changed on from there: nothing of anybody's is gone, or said.
+//
+// Mutation, red: take what a look took up for a launch.
+func TestAServerChangedOnFromALookIsNotSaid(t *testing.T) {
+	const command = "command = \"home-mcp\"\n"
+	home := "developer_instructions = \"Mine.\"\n\n[tui]\n[mcp_servers.home]\n" + command
+	first := laidOver("codex", home, 1)
+	seen, now := strings.Replace(first, command, command+"cwd = \"/a\"\n", 1), strings.Replace(first, command, command+"cwd = \"/b\"\n", 1)
+	got, err := Back(Texts{Home: text(home), From: text(seen), Launched: text(seen), Now: text(now), Launches: []Launch{launched(home, first)}, Seen: true}, known("codex"))
+	if want := strings.Replace(home, command, command+"cwd = \"/b\"\n", 1); err != nil || shown(got.Text) != want || len(got.Overtaken) != 0 {
+		t.Errorf("it gives back\n%s\n%v, naming %q, want\n%s", shown(got.Text), err, got.Overtaken, want)
 	}
 }

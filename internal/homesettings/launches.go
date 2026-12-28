@@ -134,7 +134,7 @@ func (r Run) keeps(all []laid, path []string, f, l, n entry) bool {
 	if !f.set || !l.set || !n.set || len(path) > 0 && r.Harness != nil && r.Harness(path, n.value) {
 		return false
 	}
-	if lt, ok := l.value.(map[string]any); ok && !(r.Servers != "" && len(path) == 2 && path[0] == r.Servers) {
+	if lt, ok := l.value.(map[string]any); ok && !r.server(path) {
 		ft, _ := f.table()
 		nt, _ := n.table()
 		return slices.ContainsFunc(slices.Collect(maps.Keys(lt)), func(key string) bool {

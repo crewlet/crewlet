@@ -353,6 +353,10 @@ func settingsBack(f flags) (code int, said []string, err error) {
 		said = append(said, fmt.Sprintf("%s was changed during the run both where the link at %s leads and in a file saved over that link, whose own counts: %s",
 			f.say, overs[len(overs)-1].path, entriesNamed(back.Outdone)))
 	}
+	if len(back.Overtaken) > 0 {
+		said = append(said, fmt.Sprintf("%s was changed during the run, and then saved from a text older than that change, whose own counts: %s",
+			f.say, entriesNamed(back.Overtaken)))
+	}
 	if back.RemarksLost {
 		said = append(said, f.say+settingsRemark)
 	}
