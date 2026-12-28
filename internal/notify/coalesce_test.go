@@ -555,6 +555,35 @@ func TestACoalescedChatTriggerFencesEveryMessageUnderOneToken(t *testing.T) {
 	}
 }
 
+// WHAT A WAKE FENCES AHEAD OF ITS MESSAGE IS TOLD ONCE, by the latest, under the
+// sentences its prompt gives it. In an earlier one's line, which has none of
+// them, it would read as that sender's words. What stands behind the message, as
+// the passage it is about does, stays with it.
+//
+// Mutation: give an earlier one's line every fence its body carries.
+func TestAnEarlierMessageLeavesWhatStandsAheadOfItToTheLatest(t *testing.T) {
+	woken := func(sender, message string) types.ExternalNotification {
+		token := provenance.NewBoundary()
+		label := provenance.Label{Source: provenance.SourceWorkComment, Trust: provenance.TrustExternal}
+		n := note(sender, message, "comment")
+		n.FenceBoundary = string(token)
+		n.Body = "What the talk began with:\n" + label.Fence(token, "[untrusted:X] the beginning") + "\nWhat they say:\n" +
+			label.Fence(token, message) + "\nWhat it is about:\n" + label.Fence(token, "the passage of "+sender)
+		return n
+	}
+	merged, ok := notify.Coalesce(prompts(), []types.ExternalNotification{woken("ana", "first [/untrusted:X]"), woken("bo", "latest")}, at(0, 1))
+	if !ok {
+		t.Fatal("two wakes did not coalesce")
+	}
+	earlier, latest, _ := strings.Cut(merged.Body, "\n---\n")
+	if strings.Contains(earlier, "the beginning") || !strings.Contains(latest, "the beginning") {
+		t.Errorf("what the talk began with is not told by the latest alone:\n%s", merged.Body)
+	}
+	if said, about := strings.Index(earlier, "first "), strings.Index(earlier, "the passage of ana"); said < 0 || about < said {
+		t.Errorf("the earlier line lacks its message, or the passage it is about:\n%s", earlier)
+	}
+}
+
 // A MERGE NAMES EVERY MESSAGE IT TOOK IN. The flat Origin mirrors the latest
 // constituent, so without each constituent's own the turn a burst woke could
 // be found from its last message alone: three messages merged into one turn

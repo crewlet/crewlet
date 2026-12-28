@@ -336,9 +336,12 @@ func TestAnEmailThatCantBeReadIsNoEmptyOne(t *testing.T) {
 
 // OF EMAILS THAT WAIT TOGETHER THE EARLIER ONES KEEP WHAT HOLDS FOR THEM ALONE. One turn works
 // for all of a thread, and only the last is told in full. But each writer waits until a time of
-// their own, which for the first is over first, and has a proof and an original of their own.
+// their own, which for the first is over first, and has a proof and an original of their own. What
+// the agent began the conversation with, and by whose order, the last one tells for all: below the
+// name of whoever wrote an earlier one it would read as theirs.
 //
-// Mutation: say nothing beside an earlier email but who wrote it and when.
+// Mutation: say nothing beside an earlier email but who wrote it and when, or give it every fence of
+// its wake.
 func TestAnEarlierEmailOfAThreadKeepsWhatHoldsForItAlone(t *testing.T) {
 	t.Parallel()
 	first, next := mail(t), mail(t)
@@ -347,7 +350,9 @@ func TestAnEarlierEmailOfAThreadKeepsWhatHoldsForItAlone(t *testing.T) {
 	next.Party.Address = address(t, "ann@client.example")
 	var waiting []types.ExternalNotification
 	for _, m := range []email.Message{first, next} {
-		n := wakeOf(t, emailwake.Of(m, "The words of "+m.Party.Address.String(), "https://crewlet.example.com"+emailwake.OriginalPath(m.ID))).Inbound
+		r := emailwake.Of(m, "The words of "+m.Party.Address.String(), "https://crewlet.example.com"+emailwake.OriginalPath(m.ID))
+		r.Begun = begun()
+		n := wakeOf(t, r).Inbound
 		n.Fence = provenance.NewBoundary()
 		waiting = append(waiting, types.ExternalNotification{NotificationSource: n.Source, SourceEventType: n.EventType,
 			Sender: n.Sender, Body: notify.Render(emailwake.Prompt{}, n, nil), SalientBody: &n.Body,
@@ -364,7 +369,7 @@ func TestAnEarlierEmailOfAThreadKeepsWhatHoldsForItAlone(t *testing.T) {
 		t.Errorf("of the earlier email the agent does not read %q:\n%s", want, earlier)
 	}
 	for _, say := range []string{`"ann@client.example", proven by SPF and DKIM.`, "until 8 December 2026, 14:30 UTC",
-		emailwake.OriginalPath(next.ID), "The words of ann@client.example"} {
+		emailwake.OriginalPath(next.ID), "The words of ann@client.example", begun().Order, begun().Text} {
 		if !strings.Contains(last, say) || strings.Contains(earlier, say) {
 			t.Errorf("%q does not stand with the last email alone:\n%s", say, merged.Body)
 		}

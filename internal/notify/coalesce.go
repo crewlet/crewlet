@@ -146,7 +146,8 @@ func digest(prompt Prompt, ordered []constituent, superseded map[int]bool) strin
 // what somebody said ([ChatPrompt]) put it in its own body under the
 // constituent's own token; the line carries those fences re-keyed onto fence,
 // the digest's token, since the raw message would hand the seat an earlier
-// speaker's words unlabelled beside a later one's fenced.
+// speaker's words unlabelled beside a later one's fenced. It begins at the
+// message itself ([fromTheMessage]).
 func digestLine(prompt Prompt, c constituent, duplicate bool, fence provenance.Boundary) string {
 	sender := c.event.Sender
 	if sender == "" {
@@ -173,13 +174,27 @@ func digestLine(prompt Prompt, c constituent, duplicate bool, fence provenance.B
 		return label + ": (no message body)"
 	}
 	own := provenance.Boundary(c.event.FenceBoundary)
-	if fenced := provenance.Fences(c.event.Body, own); len(fenced) > 0 {
+	if fenced := fromTheMessage(provenance.Fences(c.event.Body, own), own, rawBody(c.event)); len(fenced) > 0 {
 		for i, f := range fenced {
 			fenced[i] = provenance.Rekey(f, own, fence)
 		}
 		return label + ":\n  " + strings.ReplaceAll(strings.Join(fenced, "\n"), "\n", "\n  ")
 	}
 	return label + ": " + strings.ReplaceAll(body, "\n", "\n  ")
+}
+
+// fromTheMessage is fenced from the fence of the message itself on, and all of it
+// where none holds that. WHAT A PROMPT FENCES AHEAD OF THE MESSAGE is what the
+// conversation began with: the latest one tells it in full, under the sentences
+// that say what it is, and in an earlier line it would read as the sender's words.
+func fromTheMessage(fenced []string, own provenance.Boundary, message string) []string {
+	carried := provenance.Unfence(own, provenance.Label{}.Fence(own, message))
+	for i, f := range slices.Backward(fenced) {
+		if provenance.Unfence(own, f) == carried {
+			return fenced[i:]
+		}
+	}
+	return fenced
 }
 
 // effectiveBody is the body a constituent contributes, per the source's
