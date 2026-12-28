@@ -839,6 +839,7 @@ func (s *stateLog) Stop() {
 	// have counted it stops; left, its renewal would pin the trim.
 	s.releaseTail()
 	s.haltAppliers()
+	s.remembersLast(context.WithoutCancel(s.run))
 	// Consumers close last, once no loop can fetch through them: an open
 	// handle leaves its last pull request standing on the broker, served
 	// before the next engine's into a buffer nobody reads.
@@ -4207,9 +4208,11 @@ func (s *stateLog) readStood(ctx context.Context) error {
 	return nil
 }
 
-// standsIn is what this node's next row says of running's log, created at live. What can't be read this
-// beat leaves it as it was: the next reads it again.
-func (s *stateLog) standsIn(ctx context.Context, running *runningLog, live time.Time, unread error) coord.StoodIn {
+// standsIn is what this node's next row says of running's log, created at live, and puts into read what its own
+// database is to say of it. What can't be read this beat leaves it as it was: the next reads it again.
+func (s *stateLog) standsIn(ctx context.Context, running *runningLog, live time.Time, unread error,
+	read map[string]coord.StoodIn) coord.StoodIn {
+
 	name := running.domain.Name()
 	if s.stood == nil || unread != nil || running.runner.LostRead() != nil {
 		return s.stood[name] // what it had read is asked about by this alone
@@ -4218,7 +4221,7 @@ func (s *stateLog) standsIn(ctx context.Context, running *runningLog, live time.
 	switch {
 	case err == nil:
 		s.stood[name] = statelog.StoodSince(s.stood[name], now, live)
-		s.remembersRead(ctx, running.spec.Name, s.stood[name])
+		read[running.spec.Name] = s.stood[name]
 	case ctx.Err() == nil && !errors.Is(err, store.ErrNoEstate):
 		log.WarnContext(ctx, "statelog_stood_in_unread", "node", s.nodeID, "domain", name, "error", err.Error(),
 			"detail", "which generation this node's rows stand in couldn't be read, so its row in the positions "+
@@ -4256,7 +4259,7 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 		EngineVersion: version.String(),
 		Domains:       make(map[string]coord.DomainPosition, len(held)),
 	}
-	below := false
+	below, read := false, make(map[string]coord.StoodIn, len(held))
 	// The fleet's generations, for the one way a node falls out of step that
 	// its own log cannot show: a peer re-anchored past it. Unread, this beat
 	// judges nothing by them. An evicted peer's generation is not the fleet's
@@ -4471,7 +4474,7 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 		// by any other node would contradict this node's history
 		// ([coord.DomainPosition.LogDiverged]).
 		pos.LogDiverged = running.runner.Diverged()
-		pos.Stood = s.standsIn(ctx, running, stats.CreatedAt, statsErr)
+		pos.Stood = s.standsIn(ctx, running, stats.CreatedAt, statsErr, read)
 		row.Domains[name] = pos
 	}
 	// AND WHILE NO DATABASE IS OPEN, whatever the logs say: a join that lost it may have
@@ -4510,7 +4513,14 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 				"so it may delete records this node still needs; the next "+
 				"heartbeat retries")
 	}
-	// Behind the row, so a store slow to answer never holds the position back,
+	// BEHIND THE ROW, so a file that something else holds never makes it late. A node killed between the two has a
+	// row that says more than its database, and the furthest word counts ([stateLog.knownReads]).
+	if err := s.remembersReads(ctx, read); err != nil && ctx.Err() == nil {
+		log.WarnContext(ctx, "statelog_read_to_unwritten", "node", s.nodeID, "error", err.Error(),
+			"detail", "how far this node has read its logs isn't in its own database, so a start on an older broker "+
+				"and an empty replicated database compares with less; the next beat writes it again")
+	}
+	// Behind the row too, so a store slow to answer never holds the position back,
 	// and whether or not the row landed: a row refused beat after beat leaves
 	// no lost record of these unwritten.
 	if err := s.recordReads(ctx, s.repairReads); err != nil && ctx.Err() == nil {

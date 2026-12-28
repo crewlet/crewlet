@@ -1,13 +1,16 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
@@ -103,5 +106,100 @@ func trimsTo(t *testing.T, fleet fleetRegister, running *runningLog, to uint64) 
 	}
 	if err = running.log.Purge(t.Context(), to); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// rowFirst is a register that looks, as a node's row is written, how far the node's own database says it read stream.
+type rowFirst struct {
+	wrappedFleet
+	db     *store.DB
+	stream string
+	domain string
+
+	moved, early atomic.Int64 // rows that say more than that database, and rows it already matched as they moved
+	furthest     atomic.Uint64
+}
+
+func (r *rowFirst) PutPositions(ctx context.Context, row coord.NodePositions) error {
+	if at := row.Domains[r.domain].Stood; at.Seq > r.furthest.Load() {
+		r.furthest.Store(at.Seq)
+		if known, err := statelog.ReadTo(ctx, r.db); err == nil && statelog.SameStood(known[r.stream].Stood, at) {
+			r.early.Add(1)
+		} else {
+			r.moved.Add(1)
+		}
+	}
+	return r.wrappedFleet.PutPositions(ctx, row)
+}
+
+// THE ROW IN THE REGISTER COMES BEFORE THE NODE'S OWN DATABASE, whose file something else can hold for seconds: a late row
+// makes a healthy node look gone. Killed between the two, the node asks by the row, which says more.
+func TestANodeKilledBetweenItsRowAndItsDatabaseAsksByTheRow(t *testing.T) {
+	t.Parallel()
+	ctx, n := t.Context(), readsPastACopy(t)
+	tracker, stream := worklet.Domain{}.Name(), worklet.Domain{}.Stream().Name
+	register := &rowFirst{stream: stream, domain: tracker}
+	e, back := bootNodeWith(t, &n.node, n.cfg, func(b *Backends) {
+		register.wrappedFleet, register.db = b.Fleet, b.Store
+		b.Fleet = register
+	})
+	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
+	s := e.core.Load().log
+	s.publishPositions(ctx)
+	before := register.moved.Load()
+	older := s.ownRead(stream)
+	retitle(t, e, "op-row", "t-1", "said by the row alone")
+	s.publishPositions(ctx)
+	if register.moved.Load() == before || register.early.Load() > 1 {
+		t.Fatalf("of the rows that moved, %d came before its own database and %d after it", register.moved.Load()-before, register.early.Load())
+	}
+	latest := s.ownRead(stream)
+	if known, err := statelog.ReadTo(ctx, s.db); err != nil || !statelog.SameStood(known[stream].Stood, latest.Stood) || latest.Stood.Seq <= older.Stood.Seq {
+		t.Fatalf("a beat later its own database says %+v (%v), want %+v", known[stream], err, latest)
+	}
+
+	// WHAT A KILL BETWEEN THE TWO LEAVES: the row as it is, and the database one beat behind. The stop writes nothing
+	// over it, as the node takes that database to hold it already.
+	if err := statelog.WriteReadTo(ctx, s.db, map[string]statelog.KnownRead{stream: older}); err != nil {
+		t.Fatal(err)
+	}
+	stopNode(e, back)
+	n.trackerBack(t)
+	n.drops(t, false)
+	n.forgetsSnapshots(t)
+	e, _ = bootNode(t, &n.node, n.cfg)
+	s = e.core.Load().log
+	lost := s.Domain(tracker).runner.LostRead()
+	if lost == nil || lost.By != statelog.WitnessRegister || lost.Read.Seq != latest.Stood.Seq {
+		t.Fatalf("the node asks %+v, want by its row about record %d", lost, latest.Stood.Seq)
+	}
+	if known, err := statelog.ReadTo(ctx, s.db); err != nil || !known[stream].Asked || !statelog.SameStood(known[stream].Stood, latest.Stood) {
+		t.Fatalf("asking, its own database says %+v (%v), want the row's record", known[stream], err)
+	}
+}
+
+// A NODE THAT IS STOPPED REMEMBERS ALL IT READ, what came after its last heartbeat too. Otherwise a planned stop would
+// lose as much as a crash does.
+func TestAStoppedNodeRemembersWhatCameAfterItsLastBeat(t *testing.T) {
+	t.Parallel()
+	ctx, n := t.Context(), readsPastACopy(t)
+	tracker := worklet.Domain{}.Name()
+	e, back := bootNode(t, &n.node, n.cfg)
+	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
+	s := e.core.Load().log
+	s.publishPositions(ctx)
+	retitle(t, e, "op-last", "t-1", "after the last beat")
+	stood, err := statelog.StoodIn(ctx, s.estate().Reader(), worklet.Domain{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopNode(e, back)
+	n.trackerBack(t)
+	n.drops(t, false)
+	n.forgetsSnapshots(t)
+	e, _ = bootNode(t, &n.node, n.cfg)
+	lost := e.core.Load().log.Domain(tracker).runner.LostRead()
+	if lost == nil || lost.Read.Seq != stood.Seq || lost.By != statelog.WitnessNode {
+		t.Fatalf("the node asks %+v, want by its own database about record %d", lost, stood.Seq)
 	}
 }

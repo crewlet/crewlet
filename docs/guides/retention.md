@@ -1363,7 +1363,7 @@ If one of those records can't be read, the verb refuses with `-discard` as well:
 
 A node's replicated database can be lost while the broker comes back from an older copy. Then neither its rows nor the log hold the newest records that it had read, and nothing on either shows it. So each data node remembers beside them how far it had read every log. On its start it compares that with its rows and the log, by the record and not by the number. A linearizable read's barrier carries nothing, so it is never the record that counts. Three places say it, and the one that reaches furthest counts:
 
-- its own database (`store.path`), written with each heartbeat;
+- its own database (`store.path`), written after each heartbeat and as the node stops;
 - its row in the positions register, which lies in the broker;
 - the manifest of its newest own [snapshot](#snapshots).
 
@@ -1381,7 +1381,7 @@ The ways on, the one that keeps most first:
 
 **A reanchor on another node asks about this one first.** Where this node had read a record that neither the log nor the other node's rows are shown to hold, the verb there names this node, the record and how far this node's newest snapshot reads, and refuses. Look on this node, and put back what it can. To give it up, evict this node on a node the log takes an eviction from, or pass `-force`. Where the other node had lost the same record itself, its question names this node too, and `-discard` answers for both. A node that only just started, or that still reads the log from a snapshot, stops no reanchor.
 
-**Where nothing that is left knows more, nobody is told**: a node with no peer that lost both its databases and has no snapshot, whose broker came back from an older copy too, or one that was put back as a whole to one point in time. `crewlet restore` does the latter on purpose, so it asks nothing. Nor is a node asked that was away for so long that a trim passed the record before it started again.
+**Where nothing that is left knows more, nobody is told**: a node with no peer that lost both its databases and has no snapshot, whose broker came back from an older copy too, or one that was put back as a whole to one point in time. `crewlet restore` does the latter on purpose, so it asks nothing. Nor is a node asked that was away for so long that a trim passed the record before it started again, or about what it read after its last heartbeat if it crashed.
 
 #### Putting a node's own snapshot back
 

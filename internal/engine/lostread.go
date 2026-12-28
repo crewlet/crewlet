@@ -228,20 +228,53 @@ func (s *stateLog) judgesReadAgain(ctx context.Context, running *runningLog) {
 	}
 }
 
-// remembersRead writes in this node's own database that it read stream up to at, where that moved or the node asked
-// about it until now. A failed write is tried again by the next beat.
-func (s *stateLog) remembersRead(ctx context.Context, stream string, at coord.StoodIn) {
-	if own := s.ownRead(stream); at.Seq == 0 || !own.Asked && statelog.SameStood(at, own.Stood) {
-		return
-	}
-	known := statelog.KnownRead{By: statelog.WitnessNode, Stood: at}
-	if err := statelog.WriteReadTo(ctx, s.db, map[string]statelog.KnownRead{stream: known}); err != nil {
-		if ctx.Err() == nil {
-			log.WarnContext(ctx, "statelog_read_to_unwritten", "node", s.nodeID, "stream", stream, "error", err.Error(),
-				"detail", "how far this node has read this log isn't in its own database, so a start on an older broker "+
-					"and an empty replicated database compares with less; the next beat writes it again")
+// remembersReads writes in this node's own database that it read each stream up to read's word, where that moved or the
+// node asked about it until now. ONE TRANSACTION, since a beat may have to wait for the file as long as each takes.
+func (s *stateLog) remembersReads(ctx context.Context, read map[string]coord.StoodIn) error {
+	moved := map[string]statelog.KnownRead{}
+	for stream, at := range read {
+		if own := s.ownRead(stream); at.Seq > 0 && (own.Asked || !statelog.SameStood(at, own.Stood)) {
+			moved[stream] = statelog.KnownRead{By: statelog.WitnessNode, Stood: at}
 		}
+	}
+	if len(moved) == 0 {
+		return nil
+	}
+	if err := statelog.WriteReadTo(ctx, s.db, moved); err != nil {
+		return err
+	}
+	for stream, known := range moved {
+		s.setOwnRead(stream, known)
+	}
+	return nil
+}
+
+// stopReadBudget is how long a stop may take to write what its last beat hadn't. A free file takes it in milliseconds,
+// and one that is held is worth no more of the grace a stop has: what is lost then is what a crash loses.
+const stopReadBudget = 2 * time.Second
+
+// remembersLast writes how far this node read each log since its last beat, once its appliers have ended.
+func (s *stateLog) remembersLast(ctx context.Context) {
+	if s.db == nil {
 		return
 	}
-	s.setOwnRead(stream, known)
+	ctx, cancel := context.WithTimeout(ctx, stopReadBudget)
+	defer cancel()
+	read := map[string]coord.StoodIn{}
+	for _, running := range s.running() {
+		if running.runner.LostRead() != nil {
+			continue // what it had read is asked about by what is written already
+		}
+		now, err := statelog.StoodIn(ctx, s.estate().Reader(), running.domain)
+		if err != nil {
+			continue // its last beat's word stands
+		}
+		stream := running.spec.Name
+		read[stream] = statelog.StoodSince(s.ownRead(stream).Stood, now, now.StreamCreatedAt)
+	}
+	if err := s.remembersReads(ctx, read); err != nil {
+		log.WarnContext(ctx, "statelog_read_to_unwritten", "node", s.nodeID, "error", err.Error(),
+			"detail", "what this node read of its logs since its last heartbeat isn't in its own database, so a start on an "+
+				"older broker and an empty replicated database compares with that heartbeat")
+	}
 }
