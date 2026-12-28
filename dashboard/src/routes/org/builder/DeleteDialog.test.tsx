@@ -236,7 +236,8 @@ describe("outside the chart", () => {
       ...doc.integrations,
       atlassian: { org_id: "acme" },
     };
-    // Dev holds only the unit's tracker credential; AWS and Atlassian are connected in this company all the same.
+    // Dev holds only the unit's tracker credential; AWS and Atlassian are
+    // connected in this company all the same.
     open(keyedState(doc), "seat:dev");
     expect(screen.queryByText(/IAM role|Atlassian account/)).toBeNull();
     cleanup();

@@ -396,9 +396,8 @@ export function toolServersOf(seat: ConfigRole, home: DraftUnit | undefined): Se
 
 /**
  * The seat blocks each provisioning vendor keeps an account for, by their key
- * under `roles[].integrations` (`config.SeatAccessLanes`):
- * AWS's and Google Cloud's own, and Atlassian's two products over its one
- * account. A seat is enrolled with a vendor by having one of them on. Its
+ * under `roles[].integrations` (`config.SeatAccessLanes`): AWS's and Google
+ * Cloud's own, and Atlassian's two products over its one account. A seat is enrolled with a vendor by having one of them on. Its
  * `mcp_env` says nothing about it: the engine seals each account's credential
  * under a name of its own and refuses one written there for a managed
  * integration.
@@ -411,9 +410,9 @@ const VENDOR_LANES = {
 
 /**
  * What exists at the vendors for a seat, by name, never by value: its own
- * GitHub App and Slack app, and the Atlassian, AWS and Google
- * Cloud accounts it is enrolled for. Each stays when the seat is
- * deleted or stops being an agent, until somebody decommissions it.
+ * GitHub App and Slack app, and the Atlassian, AWS and Google Cloud accounts it
+ * is enrolled for. Each stays when the seat is deleted or stops being an agent,
+ * until somebody decommissions it.
  *
  * NOTHING FOR A SEAT THIS DRAFT CREATED: it was never saved, so no engine
  * made anything for it anywhere. And an account is named only where the seat

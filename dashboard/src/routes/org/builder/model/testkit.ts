@@ -185,7 +185,7 @@ export function fixtureCompany(): CompanyDocument {
     future_setting: { kept: true },
     integrations: {
       desk: { settings: { triage: "sre" } },
-      forge: { settings: { group: "acme" } },
+      aws: { provisioning: { slug: "acme" } },
     },
     roles: [
       { name: "CEO", handle: "ceo", goal: "Lead", manages: ["engineering", "designer"] },
