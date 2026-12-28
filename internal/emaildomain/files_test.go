@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/book"
@@ -318,5 +319,41 @@ func TestTheLargestRecordFitsWhatTheLogAdmits(t *testing.T) {
 	}
 	if largest < emaildomain.MaxRecordBytes/2 {
 		t.Errorf("the largest record is %d bytes, and the log is declared for %d", largest, emaildomain.MaxRecordBytes)
+	}
+}
+
+// NO RECORD NAMES A FILE THAT THE COLLECTOR MAY HAVE DELETED. It takes a file no row names a day
+// after its key was made, and asks nobody: it counts on every row being written within half a day of
+// that. A machine that slept between the two would tell the other side that its email was taken, and
+// nobody could ever read it. The email is brought again, or its agent asked once more, with a new
+// file.
+//
+// Mutation: leave the age of the key out of Log.decide, or take the clock of the log for it.
+func TestNoRecordNamesAFileThatMayBeGone(t *testing.T) {
+	t.Parallel()
+	n, _ := open(t)
+	in := n.accepted(t, 1)
+	stored := func(ago time.Duration) *objstore.Object {
+		return &objstore.Object{Key: objstore.KeyAt(time.Now().Add(-ago)), Hash: objstore.HashOf(nil), Size: 1}
+	}
+	fresh, stale := objstore.RecordWithin-time.Minute, objstore.RecordWithin+time.Minute
+	if d, err := n.rows.Take(t.Context(), arrival(t, 2), stored(stale)); !errors.Is(err, emaildomain.ErrUploadStale) || d.Standing.State != "" {
+		t.Errorf("an email whose file is older than that: %+v, %v", d, err)
+	}
+	if d, err := n.rows.Write(t.Context(), answer(in), stored(stale)); !errors.Is(err, emaildomain.ErrUploadStale) || d.Standing.State != "" {
+		t.Errorf("an answer whose file is older than that: %+v, %v", d, err)
+	}
+	if left := n.named(t); len(left) != 1 {
+		t.Errorf("the rows name %v, want the first email's file alone", left)
+	}
+	if d, err := n.rows.Take(t.Context(), arrival(t, 2), stored(fresh)); err != nil || d.Standing.State != email.StateAccepted {
+		t.Errorf("an email whose file is younger: %+v, %v", d, err)
+	}
+	if d, err := n.rows.Write(t.Context(), answer(in), stored(fresh)); err != nil || d.Standing.State != email.StateChecking {
+		t.Errorf("an answer whose file is younger: %+v, %v", d, err)
+	}
+	// ONE THAT KEEPS NOTHING NAMES NO FILE, however old the one is that came with it.
+	if d, err := n.rows.Take(t.Context(), arrival(t, 2), stored(stale)); err != nil || d.Standing.State != email.StateAccepted {
+		t.Errorf("an email that was taken before: %+v, %v", d, err)
 	}
 }

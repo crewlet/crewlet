@@ -362,6 +362,7 @@ var sentinels = []sentinel{
 	{"emaildomain.ErrInvalid", emaildomain.ErrInvalid},
 	{"emaildomain.ErrUnreadable", emaildomain.ErrUnreadable},
 	{"emaildomain.ErrUnsure", emaildomain.ErrUnsure},
+	{"emaildomain.ErrUploadStale", emaildomain.ErrUploadStale},
 
 	// The session bounds the executor log refuses a capture past live in
 	// executorkeep, since the sandbox that takes a session stops at them too;

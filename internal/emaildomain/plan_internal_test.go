@@ -186,6 +186,7 @@ func emailStatements(t *testing.T) []planStatement {
 		{name: "a deletion", sql: dropRow, args: make([]any, 1), index: key + "email_messages_1", seeks: true},
 		{name: "what is over", sql: overOfAll, args: make([]any, 2), index: "email_messages_at_idx", seeks: true},
 		{name: "what is over in a state", sql: overInState, args: make([]any, 3), index: "email_messages_state_idx", seeks: true},
+		{name: "the notices that are over", sql: overNotices, args: make([]any, 2), index: "email_messages_notice_idx", seeks: true},
 		// ONCE FOR AN AGENT THAT HAS GONE, a day after it has.
 		{name: "the agents that have emails", sql: agentsOfRows, index: "email_messages_agent_idx"},
 		{name: "the numbers of agents", sql: countedOf, whole: true},
