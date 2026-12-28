@@ -123,7 +123,7 @@ const LEADS: Record<WizardStep, string> = {
   model: "The model the harness runs, in its own naming.",
   runs: "Where a seat's executor runs when it launches on this model.",
   limits:
-    "How many harness processes run at once, how long one may go without progress, and its web tools.",
+    "How many harness processes run at once, how long one may go without progress, and what its runs may do.",
   review: "Everything this saves. The engine checks it first.",
 };
 
