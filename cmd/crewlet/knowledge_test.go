@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"net/http"
@@ -279,7 +280,7 @@ func TestKnowledgeSaysWhatItNeeds(t *testing.T) {
 	if _, err := knowledgeCmd(t, n, "publish"); err == nil || !strings.Contains(err.Error(), `"publish"`) {
 		t.Errorf("err = %v", err)
 	}
-	if err := runKnowledge(config.MapSource{}, nil, &bytes.Buffer{}, &bytes.Buffer{}); err != flag.ErrHelp {
+	if err := runKnowledge(config.MapSource{}, nil, &bytes.Buffer{}, &bytes.Buffer{}); !errors.Is(err, flag.ErrHelp) {
 		t.Errorf("err = %v, want the help", err)
 	}
 	if len(n.asked) != 0 {

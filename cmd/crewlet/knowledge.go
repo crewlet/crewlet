@@ -80,7 +80,7 @@ func knowledgeImport(environ config.Source, args []string, stdout, stderr io.Wri
 	ctx := context.Background()
 	client = client.patiently(knowledgeWait)
 	var base knowledgeapi.Base
-	if err := client.get(ctx, "/knowledge/base", &base); err != nil {
+	if err = client.get(ctx, "/knowledge/base", &base); err != nil {
 		return err
 	}
 	if base.Closed != "" {
@@ -95,7 +95,7 @@ func knowledgeImport(environ config.Source, args []string, stdout, stderr io.Wri
 		fmt.Fprintf(stdout, "There is no Markdown file under %s, so nothing was changed.\n", folder)
 		return nil
 	}
-	if err := allSpacesThere(ctx, client, base, publish.Spaces(files)); err != nil {
+	if err = allSpacesThere(ctx, client, base, publish.Spaces(files)); err != nil {
 		return err
 	}
 	fmt.Fprintf(stdout, "%s for %s:\n", words.Count(len(files), "page", "pages"), base.Title)
