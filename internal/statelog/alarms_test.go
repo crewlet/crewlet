@@ -67,8 +67,8 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 		},
 		"a log near its ceiling": {
 			statelog.KindLogHeadroom,
-			statelog.Reading{HeadroomFraction: statelog.Frac(0.05)},
-			"5% of the log",
+			statelog.Reading{HeadroomFraction: statelog.Frac(0.05), LogCeilingField: "stream.chat_log_max_bytes"},
+			"5% of the log's byte ceiling for ordinary writes is left; its ceiling is `stream.chat_log_max_bytes`",
 		},
 		"a backup past the policy": {
 			statelog.KindBackupAge,
@@ -151,12 +151,6 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			"the chat change feed has held no consumer for 3m, after 7 failed " +
 				"attempt(s), the latest: changefeed: read the chat feed: nats: no " +
 				"heartbeat received",
-		},
-		"maintenance nobody finished": {
-			statelog.KindMaintenanceOpen,
-			statelog.Reading{MaintenanceOpenFor: 2 * time.Hour,
-				MaintenanceStream: "CREWLET_TRACKER_LOG", MaintenancePhase: "observe"},
-			"window on CREWLET_TRACKER_LOG has been open for 2h in phase \"observe\"",
 		},
 		"a volume with no room for a second copy": {
 			statelog.KindVolumeLow,
@@ -405,27 +399,25 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			statelog.Reading{HarnessMemoryUnread: 2, HarnessMemoryUnreadSeat: "swe"},
 			"2 record(s) of harness memory waiting to be applied cannot be read, the first of seat swe",
 		},
-		"an object bucket raise a boot did not make": {
-			statelog.KindObjectsBucketRaiseRefused,
-			statelog.Reading{ObjectsBucketWanted: 10 << 30, ObjectsBucketKept: 1 << 30,
-				ObjectsBucketWhy: "the broker states no limit this node can read"},
-			"asks for 10.0 GiB and the nats object bucket keeps its 1.0 GiB reservation: " +
-				"the broker states no limit this node can read",
-		},
-		"an object bucket raise a node has not been able to ask for": {
-			statelog.KindObjectsBucketRaiseRefused,
-			statelog.Reading{ObjectsBucketWanted: 10 << 30, ObjectsBucketWhy: "the broker's room could not be read",
-				ObjectsBucketUnasked: true, ObjectsBucketUnaskedFor: 12 * time.Minute},
-			"asks for 10.0 GiB, and for 12m this node has not been able to ask the broker for it, so the nats " +
-				"object bucket keeps the reservation it has: the broker's room could not be read. The node goes " +
-				"on asking by itself",
-		},
 		"a setting of the whole fleet that some streams don't come to have": {
 			statelog.KindFleetSettingWaits,
 			statelog.Reading{FleetSettingsWaiting: []statelog.FleetSettingWaits{
 				{Path: "stream.event_retention_hours", Want: "48 hours of events", Streams: 4, Done: 3, For: time.Minute},
 				{Path: "stream.replicas", Want: "3 copies", Streams: 48, Done: 12, For: 40 * time.Minute, Waits: "node-c is away"}}},
 			"12 of 48 streams have the 3 copies that stream.replicas asks for, and no more of them for 40m: node-c is away",
+		},
+		"a setting of the whole fleet that its one stream doesn't come to": {
+			statelog.KindFleetSettingWaits,
+			statelog.Reading{FleetSettingsWaiting: []statelog.FleetSettingWaits{{Path: "stream.chat_log_max_bytes", Want: "8 GiB",
+				Streams: 1, For: 40 * time.Minute, Waits: "the broker has no room"}}},
+			"stream.chat_log_max_bytes asks for 8 GiB, and for 40m its stream hasn't come to it: the broker has no room",
+		},
+		"a file that asks for what the one stream doesn't have": {
+			statelog.KindFleetSettingNotSet,
+			statelog.Reading{FleetSettingsNotSet: []statelog.FleetSettingNotSet{{Path: "stream.chat_log_max_bytes", File: "8 GiB",
+				Has: "4 GiB", With: 1, Streams: 1, Set: "stream.chat_log_max_bytes=8589934592"}}},
+			"asks for 8 GiB with stream.chat_log_max_bytes, and its stream has 4 GiB: `crewlet fleet set " +
+				"stream.chat_log_max_bytes=8589934592` sets it for the whole fleet",
 		},
 		"a file that asks for what nobody has set for the fleet": {
 			statelog.KindFleetSettingNotSet,
@@ -515,10 +507,11 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			// 1 GiB ceiling: the log fills in under four days with
 			// every trim term satisfied.
 			statelog.Reading{
-				LogBytesPerDay: statelog.PerDay(300 << 20),
-				LogMaxBytes:    1 << 30, ReplayWindow: 7 * 24 * time.Hour,
+				LogBytesPerDay: statelog.PerDay(300 << 20), LogCeilingField: "stream.chat_log_max_bytes",
+				LogMaxBytes: 1 << 30, ReplayWindow: 7 * 24 * time.Hour,
 			},
-			"holds 81h 55m",
+			"a ceiling of 1.0 GiB holds 81h 55m of records, and the trim keeps 168h; its ceiling is " +
+				"`stream.chat_log_max_bytes`",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -556,60 +549,6 @@ func TestALaunchShortOfOneCoreSaysSo(t *testing.T) {
 		BoxRoomHeldFor: time.Hour, BoxRoomLacksCPU: 1000}), statelog.KindBoxRoomHeld)
 	if !strings.HasSuffix(alarm.Detail, "past 10m: the first in line is short of 1 core") {
 		t.Errorf("detail = %q, want it to end with the one core the launch is short of", alarm.Detail)
-	}
-}
-
-// A WINDOW THE ALARM HOLDS FROM AN EARLIER READ SAYS SO.
-//
-// A capacity window this node can't read now is judged on what it last read
-// there, as old as it was then, so a coordination blip neither clears the
-// alarm nor raises one. The figure is then the last read's, and the detail has
-// to say so, with when that read was where that is known, and that the window
-// can't be finished or abandoned through this node until it reads again: an
-// operator who reads "open for 2h" and finds it closed would otherwise read the
-// alarm as wrong.
-//
-// Mutation: drop the clause and the held reading reads as a fresh one.
-func TestTheMaintenanceAlarmSaysWhenItsFigureIsAnEarlierRead(t *testing.T) {
-	t.Parallel()
-	base := statelog.Reading{MaintenanceOpenFor: 2 * time.Hour,
-		MaintenanceStream: "CREWLET_TRACKER_LOG", MaintenancePhase: "sealing"}
-	for name, tc := range map[string]struct {
-		unreadable bool
-		readAgo    time.Duration
-		says       []string
-	}{
-		"read now": {false, 0, nil},
-		"held, read 3m ago": {true, 3 * time.Minute, []string{"had been open for 2h",
-			"when this node last read it, 3m ago",
-			"can't be finished or abandoned through this node until it can"}},
-		"held, read at no known time": {true, 0, []string{"when this node last read it. ",
-			"can't read the window now"}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			r := base
-			r.MaintenanceUnreadable, r.MaintenanceReadAgo = tc.unreadable, tc.readAgo
-			var detail string
-			for _, a := range statelog.Evaluate(r) {
-				if a.Kind == statelog.KindMaintenanceOpen {
-					detail = a.Detail
-				}
-			}
-			if detail == "" {
-				t.Fatal("a window open two hours raised nothing")
-			}
-			if tc.says == nil {
-				if strings.Contains(detail, "last read") {
-					t.Errorf("a window read now says %q", detail)
-				}
-				return
-			}
-			for _, says := range tc.says {
-				if !strings.Contains(detail, says) {
-					t.Errorf("the alarm says %q, want it to say %q", detail, says)
-				}
-			}
-		})
 	}
 }
 
@@ -2012,29 +1951,17 @@ func TestTheWaitingMemoryAlarmFiresWhereItIsHeldUp(t *testing.T) {
 	}
 }
 
-// THE BUCKET'S ALARMS SEND EVERY NODE TO THE SETTING FIRST: a data node raises
-// the bucket to a larger store.objects.nats_max_bytes at boot, a solo embedded
-// one included, and a raise it did not make names the room to give the broker.
-func TestTheBucketAlarmsLeadWithTheSetting(t *testing.T) {
+// THE BUCKET'S ALARM LEADS WITH THE COMMAND THAT GIVES IT MORE ROOM, which needs no restart.
+//
+// Mutation: lead with the move to another store.
+func TestTheBucketAlarmLeadsWithTheSetting(t *testing.T) {
 	t.Parallel()
 	near, _ := find(statelog.Evaluate(statelog.Reading{
 		ObjectsBucketBytes: 9 << 30, ObjectsBucketMaxBytes: 10 << 30,
 	}), statelog.KindObjectsBucketNearCeiling)
-	if !strings.HasPrefix(near.Remedy, "Once the bucket is full every upload is refused. Raise "+
-		"`store.objects.nats_max_bytes` and restart a data node") {
-		t.Errorf("the near-ceiling remedy does not lead with the setting: %q", near.Remedy)
-	}
-	if strings.Contains(near.Remedy, "keeps the reservation its bucket was created with") {
-		t.Errorf("the near-ceiling remedy still tells a solo node it cannot raise its bucket: %q", near.Remedy)
-	}
-	refused, _ := find(statelog.Evaluate(statelog.Reading{
-		ObjectsBucketWanted: 10 << 30, ObjectsBucketKept: 1 << 30, ObjectsBucketWhy: "no raise fits",
-	}), statelog.KindObjectsBucketRaiseRefused)
-	for _, want := range []string{"`stream.store_max_bytes`", "`store.objects.nats_max_bytes`",
-		"nats stream update OBJ_crewlet_files"} {
-		if !strings.Contains(refused.Remedy, want) {
-			t.Errorf("the raise-refused remedy does not name %s: %q", want, refused.Remedy)
-		}
+	if !strings.HasPrefix(near.Remedy, "Once the bucket is full every upload is refused. Give it more room with "+
+		"`crewlet fleet set store.objects.nats_max_bytes=") {
+		t.Errorf("the near-ceiling remedy does not lead with the command: %q", near.Remedy)
 	}
 }
 

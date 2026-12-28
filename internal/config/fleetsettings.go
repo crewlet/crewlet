@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/crewlet/crewlet/internal/mergepatch"
+	"github.com/crewlet/crewlet/internal/objstore"
 )
 
 // FleetSettings is what the whole fleet has one value of ([SettingFleet]), as people set it: an object in
@@ -196,14 +197,18 @@ func judgeFleetValue(p place, value any) error {
 		}
 		number = value
 	default:
-		return fault(p.path, ErrShape, "must be a number")
+		of := ""
+		if CountsBytes(s.Path) {
+			of = " of bytes"
+		}
+		return fault(p.path, ErrShape, "must be a number%s", of)
 	}
 	switch {
 	case number <= 0:
 		return fault(p.path, ErrOutOfRange, "must be more than 0, got %v. To have each stream stay as it is, "+
 			"give null", value)
 	case s.Minimum != nil && number < *s.Minimum, s.Maximum != nil && number > *s.Maximum:
-		return fault(p.path, ErrOutOfRange, "must be %s, got %v", s.bounds(), value)
+		return fault(p.path, ErrOutOfRange, "must be %s, got %s", s.bounds(), s.said(number))
 	case p.setting == eventRetentionPath:
 		if why := eventRetentionProblem(number); why != "" {
 			return fault(p.path, ErrOutOfRange, "must be %s", why)
@@ -215,14 +220,24 @@ func judgeFleetValue(p place, value any) error {
 // eventRetentionPath is the path of [Stream.EventRetentionHours].
 const eventRetentionPath = "stream.event_retention_hours"
 
-// bounds is what a number for the setting may be, as a sentence says it.
+// CountsBytes reports whether the setting at path is a number of bytes, by the name that each such one has.
+func CountsBytes(path string) bool { return strings.HasSuffix(path, "_bytes") }
+
+// said is number, a value of the setting, as a sentence says it: 16 GiB for a number of bytes.
+func (s Setting) said(number float64) string {
+	if CountsBytes(s.Path) {
+		return objstore.SizeWords(int64(number))
+	}
+	return strconv.FormatFloat(number, 'f', -1, 64)
+}
+
+// bounds is what a number for the setting may be, in the same words.
 func (s Setting) bounds() string {
-	said := func(n float64) string { return strconv.FormatFloat(n, 'f', -1, 64) }
 	switch {
 	case s.Maximum == nil:
-		return "at least " + said(*s.Minimum)
+		return "at least " + s.said(*s.Minimum)
 	case s.Minimum == nil || *s.Minimum <= 0:
-		return "at most " + said(*s.Maximum)
+		return "at most " + s.said(*s.Maximum)
 	}
-	return said(*s.Minimum) + " to " + said(*s.Maximum)
+	return s.said(*s.Minimum) + " to " + s.said(*s.Maximum)
 }

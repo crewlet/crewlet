@@ -81,7 +81,6 @@ func (e Entry) Total() int { return e.Waits() + e.Readings() }
 // marked, in the package doc.
 var allowed = []Entry{
 	{File: "cmd/crewlet/bootpublish_test.go", Func: "TestReactivatingTheBootRevisionOfflineMintsAnEpoch", ExemptElapsed: 1, Piece: 14},
-	{File: "cmd/crewlet/capacity_test.go", Func: "newFakeCapacityNode", ExemptWait: 1, Piece: 14},
 	{File: "cmd/crewlet/chatletnode_test.go", Func: "TestEveryChatletVerbWorksAgainstARealNodeAsAPerson", ExemptWait: 1, ExemptElapsed: 1, Piece: 14},
 	{File: "cmd/crewlet/chatwiring_test.go", Func: "TestTheChatHubsIndicatorsOutliveItsContextAndEndWithItsStop", NegativeWindow: 1, ElapsedBound: 1, Piece: 14},
 	{File: "cmd/crewlet/chatwiring_test.go", Func: "workingIn", ExemptWait: 1, ElapsedBound: 1, Piece: 14},

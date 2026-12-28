@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"math"
 	"slices"
@@ -19,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/jsprovision"
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/schedule"
 	"github.com/crewlet/crewlet/internal/shortcopy"
@@ -70,16 +72,17 @@ type streamSettings interface {
 	SetStreamCopies(ctx context.Context, name string, copies int) error
 	SetStreamSure(ctx context.Context, name string, copies int) error
 	SetStreamAge(ctx context.Context, name string, age time.Duration) error
+	SetStreamSize(ctx context.Context, name string, bytes uint64) error
 }
 
-// The settings of the kind, by the path that a node's file gives each at.
+// The settings of every stream, by the path that a node's file gives each at. Those of one alone are [fleetSizes].
 const (
 	fleetCopies   = "stream.replicas"
 	fleetEventAge = "stream.event_retention_hours"
 )
 
-// fleetSetting is one of the settings as the streams carry it, its values counted in whole units: copies, or
-// nanoseconds.
+// fleetSetting is one of the settings as the streams carry it, its values counted in whole units: copies, nanoseconds or
+// bytes.
 type fleetSetting struct {
 	path string
 	// gives is what a node's file, or the fleet's settings laid over an empty one, has of it: 0 where it says nothing.
@@ -91,14 +94,17 @@ type fleetSetting struct {
 	// own is what a server's own copy has of it, nil where the stream's has says it all.
 	own func(c shortcopy.Copy) int64
 	set func(ctx context.Context, b streamSettings, stream string, to int64) error
-	// spells is a value as a node's file gives it. By that, says is what a stream keeps, in a sentence's words, and
-	// lacks whether one that has has doesn't do what a node's own file asks for.
-	spells func(int64) float64
-	says   func(float64) string
-	lacks  func(file, has float64) bool
+	// spells is a value as a node's file gives it. By that, says is what a stream keeps, in a sentence's words, types how
+	// somebody gives it to `crewlet fleet set`, and lacks whether one that has has doesn't do what a node's own file asks for.
+	spells      func(int64) float64
+	says, types func(float64) string
+	lacks       func(file, has float64) bool
 	// byCopy marks one whose change has the members make whole copies. One stream then changes at a time, the smallest
 	// first, and the next once every member that runs has all of the one before.
 	byCopy bool
+	// most marks a size: how much a stream may hold to be given to where that is less than it has. One that holds more stays as
+	// it is until it holds less, and one is given more only where each of its servers has the room.
+	most func(to int64) uint64
 	// judge is what whoever asks for to of it should know beforehand, by how the fleet is now, or an error where that would take
 	// something from a node that goes by it (fleetsettingschange.go).
 	judge func(s *FleetSettings, ctx context.Context, now streamsNow, of fleetSetting, to int64) (foreseen, error)
@@ -106,14 +112,21 @@ type fleetSetting struct {
 
 // hinders is why stream can't have to of s yet by what the broker's servers say of themselves, "" where nothing keeps it from that.
 func (s fleetSetting) hinders(servers *brokerMembers, stream jetstream.FleetStream, to int64) string {
-	if s.byCopy {
+	switch {
+	case s.byCopy:
 		return servers.hinders(stream, int(to))
+	case s.most != nil:
+		return cmp.Or(servers.refuses(stream, false), servers.tight(stream, to))
 	}
 	return servers.refuses(stream, false)
 }
 
-// fleetSettingTable is every setting of the kind, those config.RuleOf calls [config.SettingFleet].
-var fleetSettingTable = []fleetSetting{
+// fleetSettingTable is every setting of the kind, those config.RuleOf calls [config.SettingFleet]. A function, as the sizes
+// come of the register, whose entries reach what reads this.
+func fleetSettingTable() []fleetSetting { return slices.Concat(streamwideSettings, fleetSizes()) }
+
+// streamwideSettings are those that every stream has, or every one that keeps the company's events.
+var streamwideSettings = []fleetSetting{
 	{
 		path:  fleetCopies,
 		gives: func(b *config.Bootstrap) int64 { return int64(b.Stream.Replicas) },
@@ -125,6 +138,7 @@ var fleetSettingTable = []fleetSetting{
 		},
 		spells: func(copies int64) float64 { return float64(copies) },
 		says:   func(copies float64) string { return words.Count(int(copies), "copy", "copies") },
+		types:  spelled,
 		// More of them than a file asks for harms nobody, and what a node that joined late says is no reason for fewer.
 		lacks:  func(file, has float64) bool { return has < file },
 		byCopy: true,
@@ -143,12 +157,13 @@ var fleetSettingTable = []fleetSetting{
 		// To the billionth of an hour: 0.7 of one is no whole number of nanoseconds.
 		spells: func(age int64) float64 { return math.Round(time.Duration(age).Hours()*1e9) / 1e9 },
 		says:   func(hours float64) string { return hoursSaid(hours) + " of events" },
+		types:  spelled,
 		lacks:  func(file, has float64) bool { return has != file },
 		judge:  (*FleetSettings).judgeEventAge,
 	},
 }
 
-// spelled is a value as a node's file and `crewlet fleet set` take it.
+// spelled is a value as a node's file has it.
 func spelled(value float64) string { return strconv.FormatFloat(value, 'f', -1, 64) }
 
 func hoursSaid(hours float64) string {
@@ -285,10 +300,10 @@ func (r *fleetSettingsRaises) read(own *config.Bootstrap, now time.Time, out *st
 	if r.want == nil {
 		return
 	}
-	for _, s := range fleetSettingTable {
+	for _, s := range fleetSettingTable() {
 		at := r.is.Settings[s.path]
 		if to := s.gives(r.want); to > 0 {
-			if r.held && at.Done < at.Streams {
+			if r.held && at.Done < at.Streams && !at.HoldsMore {
 				out.FleetSettingsWaiting = append(out.FleetSettingsWaiting, statelog.FleetSettingWaits{Path: s.path, Want: s.said(to),
 					Streams: at.Streams, Done: at.Done, For: max(now.Sub(at.Since), 0), Waits: at.Waits})
 			}
@@ -300,7 +315,7 @@ func (r *fleetSettingsRaises) read(own *config.Bootstrap, now time.Time, out *st
 			continue
 		}
 		out.FleetSettingsNotSet = append(out.FleetSettingsNotSet, statelog.FleetSettingNotSet{Path: s.path, File: s.says(file),
-			Has: s.says(*has), With: at.Done, Streams: at.Streams, Set: s.path + "=" + spelled(file)})
+			Has: s.says(*has), With: at.Done, Streams: at.Streams, Set: s.path + "=" + s.types(file)})
 	}
 }
 
@@ -456,7 +471,7 @@ func (f *fleetSettingsDuty) bring(ctx context.Context, want fleetWanted, was coo
 	f.take(streams)
 	uncounted := f.counts(asks)
 	var failed error
-	for _, s := range fleetSettingTable {
+	for _, s := range fleetSettingTable() {
 		to := s.gives(want.over)
 		at := f.stands(s, to)
 		before, moves, waits, unanswered := was.Settings[s.path], false, "", uncounted
@@ -466,8 +481,8 @@ func (f *fleetSettingsDuty) bring(ctx context.Context, want fleetWanted, was coo
 		switch failed = errors.Join(failed, unanswered); {
 		case unanswered != nil:
 			waits = "the broker gives no answer: " + unanswered.Error()
-		case !moves:
-			waits = cmp.Or(waits, f.waitsFor(s, to))
+		case !moves && waits == "":
+			waits, at.HoldsMore = f.waitsFor(s, to)
 		}
 		if to > 0 && at.Done < at.Streams {
 			at.Waits = coord.FitText(waits, coord.MaxFleetSettingWaitsBytes)
@@ -503,7 +518,7 @@ func (f *fleetSettingsDuty) keep(ctx context.Context, was, is coord.FleetSetting
 // that came since nobody knows any stream to have it.
 func unlistedSettings(want fleetWanted, was coord.FleetSettingsState, now time.Time, why error) map[string]coord.FleetSettingState {
 	out := map[string]coord.FleetSettingState{}
-	for _, s := range fleetSettingTable {
+	for _, s := range fleetSettingTable() {
 		at := was.Settings[s.path]
 		switch asked := s.gives(want.over) > 0; {
 		case !asked:
@@ -523,7 +538,7 @@ func unlistedSettings(want fleetWanted, was coord.FleetSettingsState, now time.T
 // MAY REFUSE A CHANGE THAT THE STREAM'S LEADER HAS, and one that was away when it came may do so once it is back.
 func (f *fleetSettingsDuty) hearStores(ctx context.Context, streams []jetstream.FleetStream, want *config.Bootstrap) {
 	f.said, f.unsaid = nil, nil
-	if slices.ContainsFunc(fleetSettingTable, func(s fleetSetting) bool { return s.gives(want) > 0 }) ||
+	if slices.ContainsFunc(fleetSettingTable(), func(s fleetSetting) bool { return s.gives(want) > 0 }) ||
 		slices.ContainsFunc(streams, func(s jetstream.FleetStream) bool { return s.Moving || s.Filling() }) {
 		f.said, f.unsaid = f.ask(ctx, streams, want.Stream.Replicas)
 	}
@@ -652,8 +667,11 @@ func (f *fleetSettingsDuty) carry(ctx context.Context, s fleetSetting, to int64)
 			log.InfoContext(ctx, "fleet_setting_written", "setting", s.path, "stream", stream.Name,
 				"was", s.said(s.asks(stream)), "is", s.said(to))
 			busy, stream.wrote = true, f.now()
-			if s.byCopy {
+			switch {
+			case s.byCopy:
 				stream.Moving, stream.nearer, stream.came = true, stream.wrote, true
+			case s.most != nil && uint64(to) > stream.MaxBytes: // What a smaller one leaves free is there once each server says so.
+				f.said.grown(stream.FleetStream, to)
 			}
 			if f.seen[stream.Name] = stream; s.byCopy {
 				return true, "", nil
@@ -722,7 +740,7 @@ func (f *fleetSettingsDuty) due(s fleetSetting, to int64) (due []seenStream, bus
 		if s.byCopy {
 			busy = busy || stream.onItsWay(f.now())
 		}
-		if stream.Unread == nil && (s.asks(stream) != to || f.again(s, stream, to)) {
+		if stream.Unread == nil && (s.asks(stream) != to || f.again(s, stream, to)) && !s.overfull(stream, to) {
 			due = append(due, stream)
 		}
 	}
@@ -744,12 +762,12 @@ func (f *fleetSettingsDuty) again(s fleetSetting, stream seenStream, to int64) b
 }
 
 // waitsFor is what a stream that isn't there yet waits for, "" for none: the broker refused nothing, and nothing is on its
-// way.
-func (f *fleetSettingsDuty) waitsFor(s fleetSetting, to int64) string {
+// way. holdsMore is whether all it waits for is to hold less.
+func (f *fleetSettingsDuty) waitsFor(s fleetSetting, to int64) (waits string, holdsMore bool) {
 	if to == 0 {
-		return ""
+		return "", false
 	}
-	var silent, short []string
+	var silent, short, full []string
 	owed, refused := map[string]int{}, map[string]string{}
 	type lackingOn struct {
 		streams []string
@@ -771,6 +789,10 @@ func (f *fleetSettingsDuty) waitsFor(s fleetSetting, to int64) string {
 			silent = append(silent, name)
 			continue
 		}
+		overfull := s.overfull(stream, to)
+		if overfull {
+			full = append(full, name)
+		}
 		if why := s.hinders(f.said, stream.FleetStream, to); why != "" {
 			refused[name] = why
 		}
@@ -779,14 +801,15 @@ func (f *fleetSettingsDuty) waitsFor(s fleetSetting, to int64) string {
 				lacks(on, name)
 			}
 		}
-		if s.byCopy {
+		switch {
+		case s.byCopy:
 			for _, member := range stream.Away {
 				owed[member]++
 			}
 			if stream.Placed < stream.Copies {
 				short = append(short, name)
 			}
-		} else {
+		case !overfull:
 			for server, own := range stream.own {
 				if own.open && s.own(own.Copy) != to {
 					lacks(lackingCopy{node: server, why: copyApart}, name)
@@ -795,7 +818,7 @@ func (f *fleetSettingsDuty) waitsFor(s fleetSetting, to int64) string {
 		}
 	}
 	if len(silent) > 0 {
-		return words.AndMore(silent, 1) + " can't be read: " + oneOr(silent, "its", "their") + " servers may be away"
+		return words.AndMore(silent, 1) + " can't be read: " + oneOr(silent, "its", "their") + " servers may be away", false
 	}
 	first := func(why string) string {
 		of := slices.Sorted(maps.Keys(lacking[why]))
@@ -810,23 +833,32 @@ func (f *fleetSettingsDuty) waitsFor(s fleetSetting, to int64) string {
 		return says
 	}
 	if gone := cmp.Or(first(copyStopped), first(copyClosed)); gone != "" {
-		return gone
+		return gone, false
 	}
 	if away := slices.Sorted(maps.Keys(owed)); len(away) > 0 {
-		return fmt.Sprintf("%s is away, and gets its %s once it is back", away[0], words.Count(owed[away[0]], "copy", "copies"))
+		return fmt.Sprintf("%s is away, and gets its %s once it is back", away[0], words.Count(owed[away[0]], "copy", "copies")), false
 	}
 	unplaced := ""
 	if len(short) > 0 {
 		unplaced = "the broker has found no server for every copy of " + words.AndMore(short, 1)
 	}
-	return cmp.Or(first(copyBehind), unplaced, first(copyUnsaid), cantKeep(refused, s.said(to)), unheard(f.unsaid), first(copyApart))
+	waits = cmp.Or(first(copyBehind), unplaced, first(copyUnsaid), cantKeep(refused, s.said(to)), unheard(f.unsaid), first(copyApart))
+	if waits != "" || len(full) == 0 {
+		return waits, false
+	}
+	return fmt.Sprintf("%s holds too much, and comes down to that once it holds less than %s", words.AndMore(full, 1),
+		objstore.SizeAbout(int64(s.most(to)))), true
 }
 
 // say logs what changed between two looks: what the setting waits for, and that every stream has it.
 func (f *fleetSettingsDuty) say(ctx context.Context, s fleetSetting, to int64, was, is coord.FleetSettingState) {
 	switch met := func(at coord.FleetSettingState) bool { return at.Done == at.Streams }; {
 	case is.Waits != "" && is.Waits != was.Waits:
-		log.WarnContext(ctx, "fleet_setting_waits", "setting", s.path, "wanted", s.said(to), "streams", is.Streams,
+		level := slog.LevelWarn
+		if is.HoldsMore {
+			level = slog.LevelInfo
+		}
+		log.Log(ctx, level, "fleet_setting_waits", "setting", s.path, "wanted", s.said(to), "streams", is.Streams,
 			"have_it", is.Done, "waits", is.Waits)
 	case to > 0 && met(is) && !was.Since.IsZero():
 		log.InfoContext(ctx, "fleet_setting_met", "setting", s.path, "is", s.said(to), "streams", is.Streams)
@@ -842,7 +874,7 @@ func brokerRefuses(err error) string {
 	case jsprovision.Unplaceable(err):
 		return "too few of the broker's servers run or have the room (" + said.Description + ")"
 	case errors.Is(err, jetstream.ErrInsufficientStorage):
-		return "the broker may store less than its streams may take together: " + moreRoom
+		return "the broker may store less than its streams could then take together: " + moreRoom
 	case jsprovision.NoApplicableLimit(err):
 		return "the broker's account has no limit for so many copies (" + said.Description + ")"
 	}

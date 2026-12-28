@@ -12,6 +12,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/jsprovision"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/raftpeer"
 )
 
@@ -107,6 +108,97 @@ func TestAStreamsAgeChangesAlone(t *testing.T) {
 	}
 	if s := fleetStream(t, q, name); s.Age != 3*time.Hour || !s.Events {
 		t.Errorf("the stream is told as %+v", s)
+	}
+}
+
+// A STREAM'S SIZE CHANGES ALONE, and nothing that it holds goes with it: made smaller than that it keeps it all and takes
+// nothing more, and made larger it goes on. A size that the broker has no room for is refused, in a way the caller can tell,
+// and changes nothing.
+//
+// Mutations: have a stream whose size changes give up its oldest; write another field with it; take a refusal for a success,
+// or tell it as any other failure.
+func TestAStreamsSizeChangesAlone(t *testing.T) {
+	t.Parallel()
+	q := sizedFileQueue(t)
+	const name = "CREWLET_PROBE_LOG"
+	spec := budgetLog(name, 1<<20)
+	if err := q.EnsureDomainStream(t.Context(), spec); err != nil {
+		t.Fatal(err)
+	}
+	log, err := q.DomainLog(t.Context(), name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record, body := strings.TrimSuffix(spec.Subjects[0], ">")+"a", make([]byte, 64<<10)
+	for range 4 {
+		if _, _, err := log.Append(t.Context(), record, "", nil, body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := configOf(t, q, name)
+	for _, to := range []struct {
+		bytes uint64
+		// takes is whether it takes one record more, and holds how many it has then.
+		takes bool
+		holds uint64
+	}{{128 << 10, false, 4}, {2 << 20, true, 5}} {
+		if err := q.SetStreamSize(t.Context(), name, to.bytes); err != nil {
+			t.Fatal(err)
+		}
+		want.MaxBytes = int64(to.bytes)
+		if got := configOf(t, q, name); !reflect.DeepEqual(got, want) {
+			t.Errorf("the stream came to have %+v, want %+v", got, want)
+		}
+		if _, _, err := log.Append(t.Context(), record, "", nil, body); (err == nil) != to.takes || jsprovision.StreamFull(err) == to.takes {
+			t.Errorf("with %d bytes one record more ends with %v, want it taken: %t", to.bytes, err, to.takes)
+		}
+		s, err := q.FleetStream(t.Context(), name)
+		if err != nil || s.MaxBytes != to.bytes || s.Last != to.holds || s.Bytes < to.holds*uint64(len(body)) || s.Sealed {
+			t.Errorf("the stream is told as %+v (%v), want all %d records in at most %d bytes", s, err, to.holds, to.bytes)
+		}
+	}
+	if err := q.SetStreamSize(t.Context(), name, 2*uint64(brokertest.StoreMaxBytes)); !errors.Is(err, ErrInsufficientStorage) {
+		t.Errorf("twice what the broker may store: %v, want %v", err, ErrInsufficientStorage)
+	}
+	if got := configOf(t, q, name); !reflect.DeepEqual(got, want) {
+		t.Errorf("the refused size made it %+v, want %+v", got, want)
+	}
+	if _, err := q.FleetStream(t.Context(), "CREWLET_NOT_THERE"); !errors.Is(err, jetstream.ErrStreamNotFound) {
+		t.Errorf("a stream that isn't there: %v, want %v", err, jetstream.ErrStreamNotFound)
+	}
+}
+
+// WHAT THE BROKER HAS LEFT ONCE A STREAM HAS ANOTHER SIZE is less by what that adds, and no more than what the stream holds
+// can come back by a smaller one. Of a stream that this node's broker has no copy of nothing is said.
+//
+// Mutations: leave the stream as it is; count what it may hold and not what it does; answer for one that isn't here.
+func TestWhatABrokerHasLeftOnceAStreamHasAnotherSize(t *testing.T) {
+	t.Parallel()
+	q := sizedFileQueue(t)
+	const name, has = "CREWLET_PROBE_LOG", int64(1 << 20)
+	spec := budgetLog(name, has)
+	if err := q.EnsureDomainStream(t.Context(), spec); err != nil {
+		t.Fatal(err)
+	}
+	log, err := q.DomainLog(t.Context(), name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := log.Append(t.Context(), strings.TrimSuffix(spec.Subjects[0], ">")+"a", "", nil, make([]byte, 256<<10)); err != nil {
+		t.Fatal(err)
+	}
+	room, ok, err := q.CoordinationRoom()
+	if err != nil || !ok {
+		t.Fatalf("the broker's room: %d, %t, %v", room, ok, err)
+	}
+	for size, want := range map[int64]int64{has: room, 3 * has: room - 2*has, has / 2: room + has/2,
+		has / 8: room + has - int64(fleetStream(t, q, name).Bytes)} {
+		if got, ok, err := q.RoomOnce(name, size); err != nil || !ok || got != want {
+			t.Errorf("with %d bytes it has %d left (%t, %v), want %d", size, got, ok, err, want)
+		}
+	}
+	if left, ok, err := q.RoomOnce("CREWLET_NOT_THERE", has); ok || err != nil {
+		t.Errorf("of a stream that isn't there it says %d (%t, %v), want nothing", left, ok, err)
 	}
 }
 

@@ -427,8 +427,9 @@ func (clocklessCoord) Now(context.Context, coord.Class) (time.Time, error) {
 // EACH NODE ROW SAYS WHAT ITS BROKER IS, off the node's own presence: a member,
 // a leaf or a client — and `unknown` for a presence that does not say or names
 // a kind this build does not know. Never an empty cell, and never a guess
-// from the roles, which no longer imply it: a capacity seal counts an unknown
-// as a member, and the Nodes screen marks it for that reason.
+// from the roles, which no longer imply it: whoever takes a member out of the
+// broker's group counts an unknown as one, and the Nodes screen marks it for
+// that reason.
 func TestFleetSaysWhatEachNodesBrokerIs(t *testing.T) {
 	t.Parallel()
 	backend := queries.StillLeases()
@@ -3292,7 +3293,7 @@ func TestTheFleetSaysWhichNodesAreAway(t *testing.T) {
 	}
 
 	restarting := engine.AwayNode{Node: "node-b", Peer: "NrtCLpuY", Reason: coord.AwayRestart, State: coord.AwayWaiting,
-		Mode: "seal", By: "ada", ByKind: iam.ActorHuman, OperatorID: "session:0f3c", Since: pinned,
+		Mode: "maintenance", By: "ada", ByKind: iam.ActorHuman, OperatorID: "session:0f3c", Since: pinned,
 		Waits: "node-c isn't running"}
 	stopped := engine.AwayNode{Node: "node-c", Peer: "9iReXzcw", Reason: coord.AwayStop, State: coord.AwayDraining,
 		Since: pinned, InFlight: 3, Warning: "its copy of LETTERS may be the last whole one"}

@@ -497,8 +497,7 @@ func TestEveryDerivableReplyReachesTheLoop(t *testing.T) {
 }
 
 // ONE PROCESS HOLDS EVERY LEASE UNDER ONE OWNER: the incarnation the engine
-// minted, which the capacity barrier and the admission handshake are written
-// in terms of.
+// minted, which the admission handshake is written in terms of.
 //
 // Two owners for one process look in the coordination store exactly like a
 // second process under the same node id, which no peer can tell apart. So this

@@ -60,6 +60,8 @@ type FleetStream struct {
 	// Last is the newest message it has held, Bytes what one copy takes, and MaxBytes the most that one may, 0 for
 	// no such limit.
 	Last, Bytes, MaxBytes uint64
+	// Sealed is whether it is closed for good: it takes nothing more, and gives nothing up.
+	Sealed bool
 }
 
 // Filling reports whether some of its copies are still being made.
@@ -115,13 +117,22 @@ func (q *Queue) FleetStreams(ctx context.Context) ([]FleetStream, error) {
 	return out, nil
 }
 
+// FleetStream is the one called name, or [jetstream.ErrStreamNotFound].
+func (q *Queue) FleetStream(ctx context.Context, name string) (FleetStream, error) {
+	info, err := jsprovision.LookupStream(ctx, q.js, name)
+	if err != nil {
+		return FleetStream{}, fmt.Errorf("jetstream: read %s: %w", name, err)
+	}
+	return fleetStreamOf(info), nil
+}
+
 // fleetStreamOf is a stream as its leader's info has it.
 func fleetStreamOf(info *jetstream.StreamInfo) FleetStream {
 	cfg := info.Config
 	s := FleetStream{Name: cfg.Name, Copies: jsprovision.Copies(cfg.Replicas, cfg.Metadata),
 		Sure: jsprovision.Whole(cfg.Replicas, cfg.Metadata), Placed: 1, Has: votingCopies(info.Cluster), Full: 1,
 		Age: cfg.MaxAge, Events: agesWithEvents(cfg.Name), Last: info.State.LastSeq, Bytes: info.State.Bytes,
-		MaxBytes: uint64(max(cfg.MaxBytes, 0))}
+		MaxBytes: uint64(max(cfg.MaxBytes, 0)), Sealed: cfg.Sealed}
 	s.Moving = s.Copies != cfg.Replicas
 	if info.Cluster == nil {
 		return s
@@ -234,6 +245,20 @@ func (q *Queue) SetStreamAge(ctx context.Context, name string, age time.Duration
 	})
 	if err != nil {
 		return fmt.Errorf("jetstream: keep what %s holds for %s: %w", name, age, err)
+	}
+	return nil
+}
+
+// SetStreamSize has the stream called name hold at most so many bytes a copy. One that holds more keeps it
+// all and takes nothing more, as the engine's streams refuse what is new and never drop what is old. The
+// broker refuses more than it has room for ([ErrInsufficientStorage]).
+func (q *Queue) SetStreamSize(ctx context.Context, name string, bytes uint64) error {
+	err := q.setStream(ctx, name, func(cfg *jetstream.StreamConfig, _ *jetstream.StreamInfo) error {
+		cfg.MaxBytes = int64(bytes)
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("jetstream: have %s hold at most %d bytes: %w", name, bytes, err)
 	}
 	return nil
 }

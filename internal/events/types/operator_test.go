@@ -72,10 +72,10 @@ func TestARuntimeAuditRecordIsItsAuthors(t *testing.T) {
 	}, {
 		name: "a node told to restart at once in a mode, whatever the fleet does",
 		payload: NewNodeOrdered(NodeOrdered{ActorName: "jane-founder", ActorKind: "human",
-			OperatorID: "session:0f3c", Ordered: "node-b", Action: "restart", Mode: "seal", Now: true, Force: true,
+			OperatorID: "session:0f3c", Ordered: "node-b", Action: "restart", Mode: "maintenance", Now: true, Force: true,
 			Outcome: AuditUnknown}),
 		actor:   "jane-founder",
-		summary: "jane-founder told node-b to restart in seal mode without waiting for its work, forced: unknown",
+		summary: "jane-founder told node-b to restart in maintenance mode without waiting for its work, forced: unknown",
 	}, {
 		name: "a drain that was refused",
 		payload: NewNodeOrdered(NodeOrdered{ActorName: "token:ops", ActorKind: "operator",

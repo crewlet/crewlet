@@ -13,15 +13,16 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/objstore/natsobj"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 )
 
 // WHAT THE WHOLE FLEET HAS SET GOES BEFORE A NODE'S FILE in what a starting node makes, a later build's new stream above all.
 // A stream that is there stays as it is, whichever of the two it has: to change it is the duty's. More copies than the broker
-// has servers for keep no node from starting.
+// has servers for, or a size that it has no room for, keep no node from starting.
 //
 // Mutations: make streams with the file's own; write what the fleet has into the streams that are there; make them with every
-// copy that the fleet is to have.
+// copy, or of the size, that the fleet is to have.
 func TestANodeMakesItsStreamsWithWhatTheFleetHasSet(t *testing.T) {
 	t.Parallel()
 	dir := filepath.Join(brokertest.TempDir(t), "stream")
@@ -51,23 +52,40 @@ func TestANodeMakesItsStreamsWithWhatTheFleetHasSet(t *testing.T) {
 		}
 		return of("CREWLET_EVENTS"), of("CREWLET_DLQ")
 	}
+	files := func(js natsjs.JetStream) int64 {
+		t.Helper()
+		s, err := js.Stream(t.Context(), natsobj.Stream)
+		if err != nil {
+			t.Fatalf("read the files' bucket: %v", err)
+		}
+		return s.CachedInfo().Config.MaxBytes
+	}
 	first, js := start()
+	size := files(js)
 	if events, letters := ages(js); events != 24*time.Hour || letters != 24*time.Hour {
 		t.Fatalf("control: with nothing set for the fleet the streams keep %v and %v, want the file's day", events, letters)
 	}
-	set := coord.FleetSettings{Settings: json.RawMessage(`{"stream":{"event_retention_hours":48,"replicas":3}}`), By: "alice",
-		ByKind: iam.ActorHuman, At: time.Now()}
+	set := coord.FleetSettings{Settings: json.RawMessage(`{"stream":{"event_retention_hours":48,"replicas":3},` +
+		`"store":{"objects":{"nats_max_bytes":70368744177664}}}`), By: "alice", ByKind: iam.ActorHuman, At: time.Now()}
+	if fleet, err := config.ReadFleetSettings(set.Settings); err != nil || len(fleet.Values()) != 3 {
+		t.Fatalf("control: of what the fleet has set a node goes by %v (%v), want all three", fleet.Values(), err)
+	}
 	if _, ok, err := first.Fleet.SetFleetSettings(t.Context(), set); err != nil || !ok {
 		t.Fatalf("SetFleetSettings = (%v, %v)", ok, err)
 	}
-	if err := js.DeleteStream(t.Context(), "CREWLET_EVENTS"); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"CREWLET_EVENTS", natsobj.Stream} {
+		if err := js.DeleteStream(t.Context(), name); err != nil {
+			t.Fatal(err)
+		}
 	}
 	first.Close(t.Context())
 	second, js := start()
 	defer second.Close(t.Context())
 	if events, letters := ages(js); events != 48*time.Hour || letters != 24*time.Hour {
 		t.Errorf("the stream it makes keeps %v and the one that was there %v, want the fleet's 48h and what it had", events, letters)
+	}
+	if again := files(js); again != size || size <= 0 {
+		t.Errorf("the bucket it makes is given %d bytes, want the %d that its own file comes to", again, size)
 	}
 }
 

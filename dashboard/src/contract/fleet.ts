@@ -51,7 +51,7 @@ export const NODE_OPS = ["restart", "drain", "stop", "start"] as const;
  * What a node can run as, `statelog.MaintenanceModes`: a restart or a start may name the
  * one that the next start runs as, for that start alone.
  */
-export const NODE_MODES = ["normal", "maintenance", "seal"] as const;
+export const NODE_MODES = ["normal", "maintenance"] as const;
 
 /**
  * How long an order to a node may take before the dialog gives up on it: past

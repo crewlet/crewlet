@@ -66,11 +66,7 @@ const MODE_WORDS: Record<(typeof NODE_MODES)[number], { label: string; descripti
   normal: { label: "Normal", description: "Out of a mode its command line names." },
   maintenance: {
     label: "Maintenance",
-    description: "Runs no agent and writes nothing, so a log’s limits can change.",
-  },
-  seal: {
-    label: "Seal",
-    description: "Maintenance that can’t change a limit either: the second restart of a window.",
+    description: "Runs no agent and writes nothing, for moving the company’s files.",
   },
 };
 

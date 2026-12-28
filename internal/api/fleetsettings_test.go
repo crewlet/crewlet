@@ -59,7 +59,8 @@ func TestWhatTheWholeFleetHasIsSaidWithTheSettingsThereAre(t *testing.T) {
 	since := clock.Add(-time.Minute)
 	seam := &fakeFleetSettings{said: engine.FleetSettingsSaid{Tag: "7", By: "ada", At: clock,
 		Settings: map[string]engine.FleetSettingSaid{
-			"stream.replicas":              {Value: 3, Is: json.RawMessage("1"), Streams: 50, Done: 12, Since: &since, Waits: "node-c is away"},
+			"stream.replicas": {Value: 3, Looked: true, Is: json.RawMessage("1"), Streams: 50, Done: 12, Since: &since,
+				Waits: "node-c is away", HoldsMore: true},
 			"stream.event_retention_hours": {Is: json.RawMessage("168"), Streams: 1, Done: 1, Met: true}}}}
 	a, _ := changesTheFleet(t, seam)
 	read := func(tag string) (map[string]any, map[string]any) {
@@ -91,15 +92,21 @@ func TestWhatTheWholeFleetHasIsSaidWithTheSettingsThereAre(t *testing.T) {
 		t.Errorf("a store that was read is said to be unread: %v", body["fleet_error"])
 	}
 	if want := map[string]any{
-		"stream.replicas": map[string]any{"value": 3.0, "is": 1.0, "streams": 50.0, "done": 12.0, "met": false,
-			"since": "2026-06-14T11:59:00Z", "waits": "node-c is away"},
-		"stream.event_retention_hours": map[string]any{"value": nil, "is": 168.0, "streams": 1.0, "done": 1.0, "met": true,
-			"since": nil, "waits": ""},
+		"stream.replicas": map[string]any{"value": 3.0, "looked": true, "is": 1.0, "streams": 50.0, "done": 12.0, "met": false,
+			"since": "2026-06-14T11:59:00Z", "waits": "node-c is away", "holds_more": true},
+		"stream.event_retention_hours": map[string]any{"value": nil, "looked": false, "is": 168.0, "streams": 1.0, "done": 1.0, "met": true,
+			"since": nil, "waits": "", "holds_more": false},
 	}; !reflect.DeepEqual(fleets, want) {
 		t.Errorf("the fleet's settings are answered as %v, want %v", fleets, want)
 	}
 
-	for query, want := range map[string]int{"?class=fleet": 2, "?class=fleet&q=replicas": 1, "?class=fleet&q=max_concurrent": 0} {
+	all := 0
+	for _, s := range config.Settings() {
+		if s.Class == config.SettingFleet {
+			all++
+		}
+	}
+	for query, want := range map[string]int{"?class=fleet": all, "?class=fleet&q=replicas": 1, "?class=fleet&q=max_concurrent": 0} {
 		var answer struct{ Settings []struct{ Class string } }
 		if rec := send(t, a, http.MethodGet, "/fleet/settings"+query); json.Unmarshal(rec.Body.Bytes(), &answer) != nil ||
 			len(answer.Settings) != want || slices.ContainsFunc(answer.Settings, func(s struct{ Class string }) bool { return s.Class != "fleet" }) {
