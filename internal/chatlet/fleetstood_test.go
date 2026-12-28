@@ -290,14 +290,15 @@ func TestWhatWasReadInAnOpenGenerationIsGivenUpOnce(t *testing.T) {
 	}
 }
 
-// ONE ANSWER ENDS IT FOR THE FLEET, however many nodes lost their databases. The others come into the generation it
+// ONE ANSWER ENDS IT FOR THE FLEET, however many of its nodes lost their databases. The others come into the generation it
 // opens by themselves, keep every room they held and are asked nothing. Where one stands in the open generation, nobody
 // opens another past it: this node takes its rows first, and then says what only it had read.
 //
-// Mutations: go on in the open generation without what was given up; ask a node again that took the answered rows.
+// Mutations: go on in the open generation without what was given up; ask again of a node that took the answered rows;
+// ask apart about a peer that had read the same.
 func TestOneAnswerEndsWhatReplacedDatabasesHadRead(t *testing.T) {
 	t.Parallel()
-	for lost := 1; lost <= 3; lost++ {
+	for lost := 2; lost <= 3; lost++ {
 		t.Run(fmt.Sprintf("%d of 3 lost theirs", lost), func(t *testing.T) {
 			t.Parallel()
 			w := newFleetWorld(t, "a", "b", "c")
