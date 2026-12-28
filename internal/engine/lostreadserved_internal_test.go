@@ -230,7 +230,8 @@ func failsToAnswer(t *testing.T, e *Engine, stream string) Reanchored {
 		Confirm: statelog.ConfirmationOf(view.CreatedAt)})
 	do("ALTER TABLE statelog_read_to_away RENAME TO statelog_read_to")
 	if err == nil || !strings.Contains(err.Error(), "Nothing changed; re-run the reanchor") {
-		t.Fatalf("an answer that its own database didn't take = %v, want it to say that nothing changed", err)
+		t.Fatalf("an answer that its own database didn't take = case %s in generation %d (%v), want it to say that nothing changed",
+			done.Case, done.Generation, err)
 	}
 	if now := generations(e); !maps.Equal(now, stood) {
 		t.Fatalf("it stands at %v, want %v as before", now, stood)
@@ -310,7 +311,14 @@ func TestOneNodeChosenForARestoreIsNeverStoppedByTheOther(t *testing.T) {
 	t.Parallel()
 	identity := iamdomain.Domain{}.Stream().Name
 	n, a, chosen := oneChosen(t)
+	offersItsRows(t, a)
 	s := a.core.Load().log
+	defer func() {
+		if t.Failed() {
+			t.Logf("the chosen node refuses %v and stands at %v, on the identity log at %d", answersNothing(t, a), generations(a),
+				s.Domain(iamdomain.Domain{}.Name()).runner.Committed().Seq)
+		}
+	}()
 
 	n.drops(t, false)
 	b, _ := bootPresent(t, &n.node, n.cfg)
@@ -437,6 +445,7 @@ func TestANodeThatWasEvictedComesBackAndAsksNothing(t *testing.T) {
 	identity := iamdomain.Domain{}.Stream().Name
 	n, a, chosen := oneChosen(t)
 	n.readEarlier(t, a, iamdomain.Domain{}, time.Minute)
+	offersItsRows(t, a)
 	res, err := a.core.Load().gate.Evict(t.Context(), GateRequest{Node: n.node.Node.ID, Force: true,
 		OpID: statelog.NewOpID(time.Now(), "evict"), By: gateOperator})
 	if err != nil || !res.Complete() {
@@ -681,6 +690,8 @@ func TestAnAnswerBeforeTheFirstRecordOpensNothing(t *testing.T) {
 			"the other node stands at %v, before it at %v, and refuses %v, want case %s and nothing changed there", view.Case, plan.Case,
 			plan.Generation, answered, after.LastSeq, before.LastSeq, generations(a), stood, why, statelog.ReanchorServed)
 	}
+	retitle(t, a, "op-goes-on", "t-1", "written on by the other node")
+	servesEveryLog(t, "the node that answered", b)
 }
 
 // A DATA NODE THAT WAS AWAY SINCE BEFORE THE RESTORE comes back once the others went on in the generation that was open. It
@@ -758,6 +769,21 @@ func TestANodeFromBeforeTheRestoreStopsTheWritesUntilItsRowsAreMovedAside(t *tes
 	if now := generations(a)[stream]; now != 0 {
 		t.Fatalf("the tracker's log stands at generation %d, want the one it was in", now)
 	}
+}
+
+// offersItsRows waits until e has a snapshot of the rows it stands on now, so that a node that starts takes them then,
+// before it says anything of its own.
+func offersItsRows(t *testing.T, e *Engine) {
+	t.Helper()
+	s, want := e.core.Load().log, generations(e)
+	waitUntil(t, 30*time.Second, "a snapshot of the rows the node stands on", func() bool {
+		m, ok := newestSnapshot(s.snapshotDir)
+		for _, running := range s.running() {
+			name := running.spec.Name
+			ok = ok && (!running.domain.ClaimsIdentity() || m.Domains[name].Generation == want[name])
+		}
+		return ok
+	})
 }
 
 // takesTheRowsOf waits until b stands where a does, by the snapshot that a itself takes and offers.

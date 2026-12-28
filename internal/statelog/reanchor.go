@@ -2086,11 +2086,12 @@ func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
 	// caller filling it wrongly would waive the fleet guards.
 	in.ClaimsIdentity, in.Node = d.Domain.ClaimsIdentity(), d.NodeID
 	// WHAT A REPLACED DATABASE HAD READ IS ASKED ABOUT LAST ([ReanchorInputs.ReadBefore]): one flag accepts that and
-	// what the log holds, which isn't counted whole until it's known which generation this opens.
+	// what the log holds, which isn't counted whole until it's known which generation this opens. SERVED opens none, and
+	// rows that hold nothing yet are another case without that question.
 	first := in
 	first.ReadBefore, first.ReadUnread = nil, ""
 	plan, err := PermitReanchor(first, guard)
-	if err != nil || plan.Case == ReanchorReplaced && !plan.Opens {
+	if err != nil || plan.Case == ReanchorReplaced && !plan.Opens || in.served() {
 		plan, err = PermitReanchor(in, guard)
 	}
 	if err != nil {
