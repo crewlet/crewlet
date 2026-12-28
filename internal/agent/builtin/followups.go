@@ -193,7 +193,7 @@ func (t *scheduleFollowUp) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	}
 	asked := turn.Asked
 	if asked.Order != "" { // of a turn in an email conversation the book of emails has the order
-		if err := t.said.goOn(ctx, turn, &asked); err != nil {
+		if err = t.said.goOn(ctx, turn, &asked); err != nil {
 			return nodeFailure(ctx, tool, err, "Could not read who asked for this", "Nothing was scheduled."), nil
 		}
 	}
