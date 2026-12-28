@@ -86,6 +86,7 @@ func (a at) condition() Condition {
 			p.name.fail("is no path into the message: it %s", err)
 			continue
 		}
+		p.name.reads(path)
 		t := Test{Path: path}
 		words := func(into *[]string) func(at) {
 			return func(v at) {

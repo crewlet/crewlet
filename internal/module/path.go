@@ -20,6 +20,10 @@ type Doc struct {
 	// not there. Nil where the message has none.
 	Header func(name string) (string, bool)
 	Query  func(name string) (string, bool)
+
+	// Fetched is what the module's program looked up for a delivery ([Event.Fetch]), an
+	// object decoded as Body is, and nil where nothing was.
+	Fetched any
 }
 
 // Decode is text as a message's JSON, and nil where it is none. A number keeps its
@@ -43,6 +47,7 @@ func Decode(text string) any {
 //   - `a[0]` is an item of a list, and `a[]` every one of them.
 //   - `header.X-Event` and `query.token` read the request that carried the
 //     message, and `body.header` an object the message itself calls that.
+//   - `fetched.text` reads what the module's program looked up for the delivery.
 type Path struct {
 	text  string
 	root  root
@@ -53,9 +58,10 @@ type Path struct {
 type root string
 
 const (
-	inBody   root = ""
-	inHeader root = "header"
-	inQuery  root = "query"
+	inBody    root = ""
+	inHeader  root = "header"
+	inQuery   root = "query"
+	inFetched root = "fetched"
 )
 
 // step is one move: into a key, to an item, or over every item.
@@ -90,7 +96,7 @@ func (p Path) Values(d Doc) []string {
 		return lookUp(d.Query, p.steps[0].key)
 	}
 	var out []string
-	for _, v := range p.in(d.Body) {
+	for _, v := range p.in(p.document(d)) {
 		if s, ok := scalarText(v); ok {
 			out = append(out, s)
 		}
@@ -98,13 +104,21 @@ func (p Path) Values(d Doc) []string {
 	return out
 }
 
+// document is what p's steps go into, for one that is of neither a header nor the query.
+func (p Path) document(d Doc) any {
+	if p.root == inFetched {
+		return d.Fetched
+	}
+	return d.Body
+}
+
 // There reports whether anything stands at the path. An object or a list with something
 // in it does, though it has no text: a vendor that lists what went wrong lists objects.
 func (p Path) There(d Doc) bool {
-	if p.root != inBody {
+	if p.root == inHeader || p.root == inQuery {
 		return len(p.Values(d)) > 0
 	}
-	return slices.ContainsFunc(p.in(d.Body), func(v any) bool {
+	return slices.ContainsFunc(p.in(p.document(d)), func(v any) bool {
 		switch v := v.(type) {
 		case nil:
 			return false
@@ -117,7 +131,7 @@ func (p Path) There(d Doc) bool {
 	})
 }
 
-// in is all that stands at the path in a message's body, in order.
+// in is all that stands at the path in a document, in order.
 func (p Path) in(body any) []any {
 	x, isXML := body.(xmlBody)
 	if isXML {
@@ -195,8 +209,7 @@ const maxSteps = 16
 // ParsePath takes a path apart. Its error says what is wrong with s after the words
 // "it is no path: it".
 func ParsePath(s string) (Path, error) {
-	p := Path{text: s}
-	rest := s
+	p, rest := Path{text: s}, s
 	for _, r := range []root{inHeader, inQuery} {
 		if name, ok := strings.CutPrefix(s, string(r)+"."); ok {
 			if name == "" || strings.ContainsAny(name, " []\"") {
@@ -206,8 +219,15 @@ func ParsePath(s string) (Path, error) {
 			return p, nil
 		}
 	}
-	rest, inside := strings.CutPrefix(rest, "body")
+	inside := false
+	if inner, ok := strings.CutPrefix(s, string(inFetched)+"."); ok {
+		p.root, rest = inFetched, inner
+	} else {
+		rest, inside = strings.CutPrefix(s, "body")
+	}
 	switch {
+	case p.root == inFetched && rest == "":
+		return Path{}, errors.New("names nothing that was fetched: write fetched.<name>")
 	case inside && rest == "":
 		return Path{}, errors.New("is the whole message, which is not one value")
 	case inside && rest[0] == '.':
