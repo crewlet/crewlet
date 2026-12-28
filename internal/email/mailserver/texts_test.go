@@ -9,6 +9,7 @@ import (
 	"math"
 	"net/netip"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -31,6 +32,11 @@ func keeping(t testing.TB) *Server {
 type nothing struct{}
 
 func (nothing) Read(p []byte) (int, error) { clear(p); return len(p), nil }
+
+// pieces is one of which others come between each thousand bytes.
+type pieces struct{ nothing }
+
+func (p pieces) Read(b []byte) (int, error) { return p.nothing.Read(b[:min(len(b), 1000)]) }
 
 // keeps has a server keep a text of size bytes from client.
 func keeps(t testing.TB, s *Server, client string, size int64) (*os.File, error) {
@@ -132,6 +138,142 @@ func TestASlowTextTakesWhatHasCome(t *testing.T) {
 	_ = into.Close()
 	if err := <-over; err != nil {
 		t.Error(err)
+	}
+}
+
+// SLOW SENDERS KEEP NOBODY'S EMAIL OUT. A text that is not whole yet takes room, and has no place
+// at the check, so nothing else would keep the owner of six networks from holding all there is.
+func TestSlowSendersKeepNobodyOut(t *testing.T) {
+	s := keeping(t)
+	s.texts.most, s.texts.each = 600, 200
+	type coming struct {
+		into *io.PipeWriter
+		over chan error
+	}
+	var slow []coming
+	for n := range 6 {
+		from, into := io.Pipe()
+		one := coming{into, make(chan error, 1)}
+		slow = append(slow, one)
+		go func() {
+			f, err := s.Keep(t.Context(), netip.AddrFrom4([4]byte{93, 184, byte(n), 1}), from)
+			_, _ = f.Close(), from.Close()
+			one.over <- err
+		}()
+		for _, piece := range [][]byte{make([]byte, 100), nil} { // the second is read once the first is written
+			if _, err := into.Write(piece); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	s.texts.mu.Lock()
+	first := s.texts.kept[0].file
+	s.texts.mu.Unlock()
+	if _, err := keeps(t, s, client, 100); !errors.Is(err, ErrNoRoom) {
+		t.Errorf("whoever would take as much as each of them hears %v", err)
+	}
+	if _, err := first.Stat(); err != nil {
+		t.Errorf("one gave way for nothing: %v", err)
+	}
+	if _, err := keeps(t, s, client, 99); err != nil {
+		t.Errorf("whoever takes less hears %v", err)
+	}
+	if _, err := first.Stat(); !errors.Is(err, os.ErrClosed) { // though its sender says nothing more
+		t.Errorf("the one that gave way still has its room: %v", err)
+	}
+	if _, err := keeps(t, s, "93.184.216.1", 1); err != nil { // the last byte that is free by now
+		t.Errorf("whoever comes behind hears %v", err)
+	}
+	_, _ = slow[0].into.Write([]byte("more")) // for which nobody else gives way
+	for n, one := range slow {
+		_ = one.into.Close()
+		if err := <-one.over; errors.Is(err, ErrNoRoom) != (n == 0) || n > 0 && err != nil {
+			t.Errorf("%d comes to %v, and the first alone was to give way", n, err)
+		}
+	}
+}
+
+// WHOEVER TAKES THE MOST GIVES WAY TO WHO TAKES LESS, and nobody for nothing. Here there are 100
+// bytes for all, and 60 for each network.
+func TestWhoGivesWay(t *testing.T) {
+	const a, b, c, wide, wider = "93.184.1.1", "93.184.2.1", "93.184.3.1", "2606:4700:0:1::1", "2606:4700:0:2::1"
+	type one struct {
+		client string
+		size   int64
+	}
+	for name, is := range map[string]struct {
+		texts      []one
+		whole      []int // of them
+		from       string
+		more, disk int64
+		give       []int // nil and no for where there is no room
+		no         bool
+	}{
+		"there is room":                     {texts: []one{{a, 50}, {b, 40}}, from: c, more: 10, disk: 10},
+		"the network that takes the most":   {texts: []one{{a, 30}, {b, 40}, {c, 30}}, from: client, more: 1, disk: 99, give: []int{1}},
+		"its oldest text":                   {texts: []one{{b, 45}, {a, 20}, {a, 35}}, from: c, more: 10, disk: 99, give: []int{1}},
+		"as many as it takes":               {texts: []one{{b, 40}, {a, 10}, {a, 50}}, from: c, more: 15, disk: 99, give: []int{1, 2}},
+		"one after the other":               {texts: []one{{a, 30}, {b, 40}, {c, 30}}, from: client, more: 15, disk: -20, give: []int{1}},
+		"the next one too":                  {texts: []one{{a, 30}, {b, 40}, {c, 30}}, from: client, more: 15, disk: -40, give: []int{1, 0}},
+		"none for as much":                  {texts: []one{{a, 50}, {b, 50}}, from: c, more: 50, disk: 99, no: true},
+		"none for one of its own":           {texts: []one{{a, 55}, {b, 45}}, from: a, more: 5, disk: 99, no: true},
+		"none that is whole":                {texts: []one{{a, 50}, {b, 50}}, whole: []int{0}, from: c, more: 1, disk: 99, give: []int{1}},
+		"nor where all are":                 {texts: []one{{a, 50}, {b, 50}}, whole: []int{0, 1}, from: c, more: 1, disk: 99, no: true},
+		"none of which nothing has come":    {texts: []one{{a, 0}, {a, 60}, {b, 40}}, from: c, more: 1, disk: 99, give: []int{1}},
+		"a wide network may have twice":     {texts: []one{{wide, 30}, {wider, 30}, {a, 40}}, from: c, more: 1, disk: 99, give: []int{2}},
+		"on a disk that is full before":     {texts: []one{{a, 20}, {b, 10}}, from: c, more: 5, disk: 0, give: []int{0}},
+		"on one where it would not be much": {texts: []one{{a, 20}, {b, 10}}, from: c, more: 5, disk: -26, no: true},
+	} {
+		all := &texts{folder: t.TempDir(), most: 100, each: 60}
+		for n, one := range is.texts {
+			text, err := all.begin(email.NetworkOf(netip.MustParseAddr(one.client)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = text.file.Close() }()
+			text.size, text.done = one.size, slices.Contains(is.whole, n)
+		}
+		kept := slices.Clone(all.kept)
+		give, err := all.fits(&text{from: email.NetworkOf(netip.MustParseAddr(is.from))}, is.more, is.disk)
+		var which []int
+		for _, one := range give {
+			which = append(which, slices.Index(kept, one))
+		}
+		if !slices.Equal(which, is.give) || errors.Is(err, ErrNoRoom) != is.no || !is.no && err != nil {
+			t.Errorf("%s: %v give way (%v), want %v", name, which, err, is.give)
+		}
+	}
+}
+
+// ALSO WHERE MANY COME AT ONCE a text is there whole, or whoever sent it hears that there was no
+// room: never half of one, because somebody else had the rest.
+func TestManyAtOnceAreWholeOrNotThere(t *testing.T) {
+	s := keeping(t)
+	s.texts.most = 100_000
+	var whole atomic.Int64
+	var all sync.WaitGroup
+	for n := range 60 {
+		all.Go(func() {
+			size := int64(1000 * (n + 1))
+			f, err := s.Keep(t.Context(), netip.AddrFrom4([4]byte{93, 184, byte(n), 1}), io.LimitReader(pieces{}, size))
+			if err != nil {
+				if !errors.Is(err, ErrNoRoom) {
+					t.Errorf("%d comes to %v", n, err)
+				}
+				return
+			}
+			if is, err := f.Stat(); err != nil || is.Size() != size {
+				t.Errorf("%d is %v, %v", n, is, err)
+			}
+			_ = f.Close()
+			whole.Add(1)
+		})
+	}
+	if all.Wait(); whole.Load() == 0 {
+		t.Error("nobody has any room")
+	}
+	if s.texts.most = 1; s.texts.room(email.NetworkOf(netip.MustParseAddr(client))) != nil {
+		t.Error("they are over, and still take some")
 	}
 }
 

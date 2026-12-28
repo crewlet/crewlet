@@ -188,6 +188,8 @@ In a file without a name, beside the engine's store. It is gone once the email i
 | Emails of one [network](#what-is-turned-away) | 50 MiB |
 | All of them | 300 MiB |
 
+Where that is all taken, an email that is still coming in from the network with the most gives way to one from a network with less, and its sender is told to come again. So nobody keeps everybody else's email out by sending slowly.
+
 A server whose disk has less than 1 GiB free takes no email: the other mail server is told to come again before it sends one, and the log says `email_no_room`.
 
 ## What is kept
