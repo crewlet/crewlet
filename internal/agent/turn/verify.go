@@ -777,7 +777,7 @@ func Check(w Work, earlier []ledger.Iteration, reply Reply, s Surface) Verdict {
 			// that answers silence to a direct request looks to the
 			// requester exactly like a message that was lost.
 			return Verdict{Correction: "You reported no_action, but somebody asked and is waiting for an " +
-				"answer. To decline, say so where they asked: a brief reply is a delivery."}
+				"answer. To decline, say so where they asked: a brief reply is a delivery. " + Remedy(s, reply)}
 		case acted:
 			// Something already reached the outside world, or may have
 			// through a call the engine cannot tell from a write. Ending the

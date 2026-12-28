@@ -388,7 +388,8 @@ func TestANothingDeliveredRefusalSaysWhatTheTurnCalled(t *testing.T) {
 // relaunches; a read, a failed call or no call leave it open. Only no_action is
 // refused: delivered and blocked both stay open after an act. LIVE ONLY: the
 // collection's readWork accepts it (turn.Check corrects a made one), and on a
-// turn somebody waits on, the decline rule speaks first.
+// turn somebody waits on, the decline rule speaks first and names the tools
+// that answer there.
 //
 // Mutation: drop the check, and every refusal is accepted; move it into
 // readWork, and the collection refuses what the run had made; refuse any outcome
@@ -443,8 +444,12 @@ func TestANoActionIsRefusedAtSubmissionOnceTheTurnActed(t *testing.T) {
 	if _, err := readWork(args(t, quiet)); err != nil {
 		t.Errorf("the collection refused a no_action the run had made: %v", err)
 	}
-	if err := mustErr(t, making(turn.ToolReply(""), asked), quiet); !strings.Contains(err.Error(), "even to decline") {
-		t.Errorf("on an awaited turn: refusal = %v, want the decline rule's", err)
+	for on, answers := range map[string]string{"": "Reply with the tool for where the request came from.",
+		"test": "Deliver on `test` with \"slack_post\"."} {
+		err := mustErr(t, making(turn.ToolReply(on), asked), quiet)
+		if !strings.Contains(err.Error(), "even to decline") || !strings.Contains(err.Error(), answers) {
+			t.Errorf("on a turn awaited on %q: refusal = %v, want the decline rule's, with %q", on, err, answers)
+		}
 	}
 }
 
