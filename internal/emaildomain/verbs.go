@@ -196,8 +196,8 @@ func (l *Log) Used(ctx context.Context) (used []email.Used, err error) {
 	return used, err
 }
 
-// wayInRow is the last email that SPF proves, which none of ours is. It walks back over all that a
-// signature alone does, and is read when a person asks how email stands.
+// wayInRow is the last email that SPF proves, which none of ours is. It reads back from the newest until it
+// meets one, however many that takes, so it is asked only as a person looks at how email stands.
 const wayInRow = `SELECT at FROM email_messages ` + newestOfAll + ` AND spf != 0 ORDER BY at DESC, id DESC LIMIT 1`
 
 // WayIn is when the last email came that a mail server outside is seen to have brought

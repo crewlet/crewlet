@@ -11,8 +11,10 @@ import (
 )
 
 // ClassEmailBudgetSpent is an email budget with nothing left in a window that is open now. Its
-// subject is the company or the agent's seat, and Name that window, so that the budget used up again
-// in the next one is another notice.
+// subject is the company or the agent's seat. Its Name is `maya-new-sent-day-2026-12-29`: the agent,
+// `new` for the half of new writers, the direction, the period and the day the window ends, so that
+// the budget used up again in the next one is another notice. THE AGENT STANDS IN IT TOO, since the
+// Inbox tells two rows of one class apart by the name alone.
 const ClassEmailBudgetSpent = "email_budget_spent"
 
 // SpentEmail is an email budget with nothing left in a window that is open now.
