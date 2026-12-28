@@ -205,7 +205,7 @@ func TestWhatFailsEachTimeIsHeard(t *testing.T) {
 		if _, detail := s.reads(); detail != "" {
 			t.Errorf("after less than half an hour: %s", detail)
 		}
-		w.sleeps(4 * time.Minute)
+		w.sleeps(3 * time.Minute)
 		_, first := s.reads()
 		if !strings.HasPrefix(first, "1 email(s) of the company wait for the check that lets them leave, the first of them for 31m") ||
 			!strings.Contains(first, "The last one that failed here ended so: ") {

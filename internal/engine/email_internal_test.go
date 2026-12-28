@@ -627,15 +627,16 @@ func TestAnAppliedRevisionTurnsEmailOnAtOnce(t *testing.T) {
 		if runs, _, _ := r.since(); runs != 1 {
 			t.Errorf("an applied revision that turns email on ran the lane %d times at once, want once", runs)
 		}
-		for _, model := range []string{"big", "other", "big"} {
-			next, err := NewCompany(parseCompany(t, strings.Replace(emailDoc, "    model: big\n", "    model: "+model+"\n", 1)))
+		changed := strings.NewReplacer("    model: big\n", "    model: other\n", "second_model: other", "second_model: big").Replace(emailDoc)
+		for _, named := range []struct{ model, doc string }{{"big", emailDoc}, {"other", changed}, {"big", emailDoc}} {
+			next, err := NewCompany(parseCompany(t, named.doc))
 			if err != nil {
 				t.Fatal(err)
 			}
 			e.installEpoch(t.Context(), next)
 			for range 2 {
-				if asks, err := e.Company().emailModels[config.JobEmailCheck](); err != nil || asks != model {
-					t.Errorf("under settings that name %s email is checked by %q: %v", model, asks, err)
+				if asks, err := e.Company().emailModels[config.JobEmailCheck](); err != nil || asks != named.model {
+					t.Errorf("under settings that name %s email is checked by %q: %v", named.model, asks, err)
 				}
 			}
 		}

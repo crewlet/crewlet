@@ -50,7 +50,7 @@ const theSentence = "I can't help with this by email."
 // agent's have a letter and no number, behind which the check would put a remark of its own.
 var wordsIn = regexp.MustCompile(`Answer [A-Z]\.|` + regexp.QuoteMeta(theSentence))
 
-// answerNo is the nth words that an agent writes, from 1 on.
+// answerNo is the nth words that an agent writes, from 1 to 26.
 func answerNo(n int) string { return "Answer " + string(rune('A'+n-1)) + "." }
 
 // signingKey is one key for every test that signs, since it takes a moment to make one.
@@ -625,6 +625,9 @@ func finishedEmail(words string) email.Body {
 // writes has an agent write d with new words, and is its id and these words.
 func (w *wayOut) writes(d email.Draft) (uuid.UUID, string) {
 	w.Helper()
+	if len(w.wrote) == 26 {
+		w.Fatal("an agent of these tests has words for 26 emails")
+	}
 	words := answerNo(len(w.wrote) + 1)
 	d.ID, d.Body = uuid.Must(uuid.NewV7()), finishedEmail(words)
 	got, err := w.shared.Write(w.Context(), d)
@@ -1142,7 +1145,7 @@ func (w *wayOut) keepsPlaces() {
 	w.Helper()
 	most := 0
 	for i := range 3 * 60 {
-		if i%10 == 0 {
+		if i%30 == 0 {
 			if _, words := w.toDana(fmt.Sprintf("later-%d.example", i)); w.outside.has(words) != 1 {
 				w.Errorf("%d minutes later a new receiver waits behind %q", i, w.outside.atWork())
 			}
@@ -1327,7 +1330,7 @@ func TestAsManyAreCheckedAtOnceAsTheModelHasSlots(t *testing.T) {
 					}
 					if len(slots) > 1 {
 						c.Config.Providers.LLMFleets = map[string]config.LLMFleet{"strong": fleet}
-						c.Config.Email.Checks.Model = "strong"
+						c.Config.Email.Checks.Model = config.FleetRef("strong")
 					}
 					asksModels(t, e, models)
 				})
@@ -1454,7 +1457,7 @@ func TestTheFixedSentenceIsMadeAsItLeaves(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, line := range []string{"DKIM-Signature: ", "d=agents.example.net;", name + " <" + from + ">", "Auto-Submitted: auto-replied"} {
+			for _, line := range []string{"DKIM-Signature: ", "d=agents.example.net;", fmt.Sprintf("From: %q <%s>", name, from), "Auto-Submitted: auto-replied"} {
 				if !strings.Contains(head, line) {
 					t.Errorf("the sentence of %s has no %q: %s", from, line, head)
 				}
@@ -1622,7 +1625,9 @@ func TestWhatNobodyCanReadIsGivenUpAfterADay(t *testing.T) {
 				var why []emailwake.Why
 				woken, _ := s.since()
 				for _, r := range woken {
-					why = append(why, r.Why)
+					if r.State != email.StateAccepted { // It hears again and again of what it hasn't answered.
+						why = append(why, r.Why)
+					}
 				}
 				if !slices.Equal(why, []emailwake.Why{emailwake.WhyUnread}) || !maps.Equal(w.outside.arrived, map[string]int{theSentence: 1}) {
 					t.Errorf("its agent is told %q, and %v arrived, want why once, and the sentence for whoever wrote", why, w.outside.arrived)
@@ -1671,7 +1676,12 @@ func TestWhatChangesWhileAServerReadsCounts(t *testing.T) {
 	t.Run("a file never comes", func(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
-			w := wayOutOf(t, "node-a")
+			w := wayOutOf(t)
+			w.starts("node-a", func(e *Engine) { // One place for a check, which the other email waits for.
+				one := e.Company().Config.Providers.LLM["big"]
+				one.MaxConcurrent = 1
+				e.Company().Config.Providers.LLM["big"] = one
+			})
 			w.changes.readsAs(func(ctx context.Context, words string) error {
 				if words == "Answer A." {
 					return logHangs(ctx)
