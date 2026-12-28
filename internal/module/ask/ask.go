@@ -36,6 +36,10 @@ const (
 	// ([Asker.KeepWebhook], [Asker.RemoveWebhook]).
 	DoWebhook Do = "webhook"
 
+	// DoDraw is the text a person runs at the vendor, from what the form holds
+	// ([Asker.Draw]).
+	DoDraw Do = "draw"
+
 	// DoTool is an agent's call of a tool ([Asker.Tool]), and DoPlan what a call would
 	// change of one that asks an administrator ([Asker.Plan]).
 	DoTool Do = "tool"
@@ -88,7 +92,7 @@ const (
 )
 
 // Dos is every question.
-var Dos = []Do{DoCompany, DoWebhook, DoTool, DoPlan, DoCheck, DoHolds, DoAtlas, DoOptions, DoAccounts, DoChange, DoTrip, DoTripBack,
+var Dos = []Do{DoCompany, DoWebhook, DoDraw, DoTool, DoPlan, DoCheck, DoHolds, DoAtlas, DoOptions, DoAccounts, DoChange, DoTrip, DoTripBack,
 	DoCodeChange, DoCodeChecks, DoCodeContains, DoCodeMerge, DoCodeRepositories, DoCodeBranches,
 	DoCodeCommit, DoCodeFiles, DoCodeFile, DoMissed, DoResend}
 
@@ -180,6 +184,9 @@ type allowed struct {
 	// ([call.Early]) is no answer then, or an account that is still being set up would be
 	// taken for one that is gone.
 	records bool
+
+	// silent says that it may send nothing.
+	silent bool
 
 	// keep seals what a request brings, nil where the question keeps nothing.
 	keep Keeper
@@ -347,6 +354,9 @@ type Agent struct {
 	Handle string `json:"handle"`
 	Name   string `json:"name"`
 
+	// Short is the handle cut short ([module.Short]), as the definition's `{agent.short}`.
+	Short string `json:"short"`
+
 	// Settings are what this agent answered, and what is kept for it.
 	Settings Values `json:"settings"`
 }
@@ -354,7 +364,8 @@ type Agent struct {
 // Values are a form's answers and the values kept beside them, by name and each in
 // its own type: a text, true or false, or a list of texts. What has no value is left
 // out. A SECRET IS true WHERE THERE IS ONE. A choice's further values stand beside it
-// under its name and their own (`region.site`).
+// under its name and their own (`region.site`), and so do a text's parts and what a key
+// that the engine made shows of itself (`key.jwks`).
 type Values map[string]any
 
 // question is do's, before what it asks is added. within is how long it may take.
@@ -384,7 +395,7 @@ func (a *Asker) agent(ctx context.Context, handle string) (Agent, error) {
 		return Agent{}, err
 	}
 	called, _ := name.(string)
-	out := Agent{Handle: handle, Name: called, Settings: Values{}}
+	out := Agent{Handle: handle, Name: called, Short: module.Short(handle), Settings: Values{}}
 	if of := a.Definition.Agent; of != nil {
 		out.Settings, err = a.values(ctx, "agent.", &of.Party, handle, io.Discard)
 	}
@@ -456,6 +467,11 @@ func (a *Asker) values(ctx context.Context, half string, party *module.Party, ag
 		}
 		if err := put(k.Name, k.Secret); err != nil {
 			return nil, fmt.Errorf("%s: %s: %w", a.Connection, half+k.Name, err)
+		}
+		for _, public := range k.Make.Publics() {
+			if err := put(k.Name+"."+public, false); err != nil {
+				return nil, fmt.Errorf("%s: %s: %w", a.Connection, half+k.Name, err)
+			}
 		}
 	}
 	return out, nil

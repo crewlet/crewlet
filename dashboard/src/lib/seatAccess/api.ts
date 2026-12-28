@@ -88,22 +88,16 @@ export const accessApi = {
     ).body as AccessAnswer,
   /**
    * An agent's own identity at the vendor, checked before Crewlet keeps it: a
-   * key or token a person made there, or one Crewlet makes (`made`). The
+   * token a person made there, or one Crewlet makes (`made`). The
    * engine writes the agent's identity setting as it goes; what was handed in
    * is never echoed.
    */
-  identity: async (
-    kind: string,
-    handle: string,
-    lane: string,
-    body: IdentityRequest,
-    options: { stepUpRequestedBy?: string } = {},
-  ) =>
+  identity: async (kind: string, handle: string, lane: string, body: IdentityRequest) =>
     (
       await rest.request(
         "POST",
         `/setup/integrations/${pathSegment(kind)}/access/seats/${pathSegment(handle)}/${pathSegment(lane)}/identity`,
-        { body, ...options },
+        { body },
       )
     ).body as AccessIdentitySaved,
   /** The agent back on the company's identity, its own given up. */
@@ -148,10 +142,6 @@ export function withoutIdentity(seats: AccessDraft): AccessDraft {
 export interface IdentityRequest {
   way: "handed_in" | "invited" | "made";
   value?: string;
-  file_name?: string;
-  id?: string;
-  /** The optional value the guide asks for beside a file (a report's vendor number). */
-  detail?: string;
 }
 
 /** The access routes' refusals, in the reader's words. */

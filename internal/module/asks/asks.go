@@ -8,6 +8,7 @@
 package asks
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -23,7 +24,8 @@ import (
 
 // Asks is what one version of a module asks for.
 type Asks struct {
-	// Hosts are the hosts its requests go to. One a choice completes is
+	// Hosts are the hosts its requests go to, with <region> where a program chooses a part
+	// of the name by a pattern ([module.Host]). One a choice completes is
 	// listed once for each answer, and what somebody types stands there by
 	// its label (`<Workspace>.example.com`).
 	Hosts []string `json:"hosts"`
@@ -80,6 +82,10 @@ type Asks struct {
 	// turned off or gets another: it then works nowhere, also where a person uses it too.
 	Ends bool `json:"ends"`
 
+	// Runs are the texts of the program's that a person runs at the vendor, with all the
+	// rights they have there ([module.Run]).
+	Runs []Run `json:"runs"`
+
 	// Trips are what a person is sent to the vendor for, to one of Hosts or Links, so
 	// that they approve there what an agent then works with.
 	Trips []Trip `json:"trips"`
@@ -133,6 +139,13 @@ type Secret struct {
 	Label string `json:"label"`
 	// Agents is one for each agent, and false for one of the company's.
 	Agents bool `json:"agents"`
+}
+
+// Run is a text that the program writes and a person runs at the vendor, by the setting it
+// answers.
+type Run struct {
+	Name  string `json:"name"`
+	Label string `json:"label"`
 }
 
 // Trip is one way a person is sent to the vendor and back, by what its button says.
@@ -284,7 +297,7 @@ func Of(d *module.Definition) Asks {
 			a.Box = append(a.Box, f.Path)
 		}
 		if git := d.Agent.Box.Git; git != nil {
-			a.Git = hosts(d, []module.Template{git.Host})
+			a.Git = hosts(d, []module.Host{{Template: git.Host}})
 		}
 		for _, s := range d.Agent.Servers {
 			a.Servers = append(a.Servers, s.Name)
@@ -294,6 +307,9 @@ func Of(d *module.Definition) Asks {
 	}
 	for _, p := range d.Permissions() {
 		a.Permissions = append(a.Permissions, Permission{Name: p.Key, Label: p.Label})
+	}
+	for _, s := range d.Runs() {
+		a.Runs = append(a.Runs, Run{Name: s.Name, Label: s.Run.Label})
 	}
 	for _, t := range d.Trips() {
 		a.Trips = append(a.Trips, Trip{Name: t.Name, Label: t.Label})
@@ -399,6 +415,7 @@ func (a Asks) Beyond(before Asks) Asks {
 		Ends:     a.Ends && !before.Ends,
 
 		Permissions: without(a.Permissions, before.Permissions, func(p Permission) string { return p.Name }),
+		Runs:        without(a.Runs, before.Runs, func(r Run) string { return r.Name }),
 		Trips:       without(a.Trips, before.Trips, func(t Trip) string { return t.Name }),
 		Jobs:        without(a.Jobs, before.Jobs, func(j Job) string { return string(j) }),
 		Products:    newProducts(a.Products, before.Products),
@@ -408,7 +425,7 @@ func (a Asks) Beyond(before Asks) Asks {
 // None reports that nothing is asked for.
 func (a Asks) None() bool {
 	return !a.Program && !a.Accounts && !a.Ends && a.People == nil && a.Spend == nil && len(a.Hosts)+len(a.Links)+len(a.Secrets)+len(a.Box)+len(a.Git)+len(a.Events)+len(a.Tools)+len(a.Checks)+len(a.Atlas)+len(a.Owns)+
-		len(a.Servers)+len(a.Permissions)+len(a.Trips)+len(a.Jobs)+len(a.Products) == 0
+		len(a.Servers)+len(a.Jobs)+len(a.Permissions)+len(a.Runs)+len(a.Trips)+len(a.Products) == 0
 }
 
 func itself(s string) string { return s }
@@ -532,15 +549,24 @@ func secrets(p module.Party, agents bool) []Secret {
 }
 
 // hosts writes out every host that list, one of d's, can come to.
-func hosts(d *module.Definition, list []module.Template) []string {
+func hosts(d *module.Definition, list []module.Host) []string {
 	var out []string
 	for _, h := range list {
 		answers := []map[string]string{{}}
 		for _, place := range h.Places() {
+			if l := h.Label(place); l != nil && len(l.OneOf) > 0 {
+				answers = each(answers, place, l.OneOf)
+				continue
+			}
 			answers = answer(d, place, answers)
 		}
 		for _, given := range answers {
-			host, err := h.Fill(func(place string) (string, error) { return stands(d, place, given) })
+			host, err := h.Fill(func(place string) (string, error) {
+				if l := h.Label(place); l != nil {
+					return cmp.Or(given[place], "<"+l.Name+">"), nil
+				}
+				return stands(d, place, given)
+			})
 			if err == nil && !slices.Contains(out, host) {
 				out = append(out, host)
 			}
@@ -576,6 +602,11 @@ func answer(d *module.Definition, place string, answers []map[string]string) []m
 	if _, answered := answers[0][name]; answered {
 		return answers
 	}
+	return each(answers, name, options)
+}
+
+// each is every one of answers with each of options as name.
+func each(answers []map[string]string, name string, options []string) []map[string]string {
 	var next []map[string]string
 	for _, given := range answers {
 		for _, o := range options {

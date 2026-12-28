@@ -73,7 +73,7 @@ func TestEverythingAModuleAsksForIsNamed(t *testing.T) {
 			{Name: "attach", About: "Attach a text file to an issue.", Writes: true}},
 		Checks: []asks.Check{{Name: "issue_state", About: "The state of an issue.", Said: "Issue {args.issue} is {state}."}},
 		Atlas:  []asks.AtlasPart{}, Owns: []string{}, Permissions: []asks.Permission{},
-		Servers: []string{"tracker", "regional"}, Trips: []asks.Trip{}, Jobs: []asks.Job{}, Products: []asks.Product{},
+		Servers: []string{"tracker", "regional"}, Runs: []asks.Run{}, Trips: []asks.Trip{}, Jobs: []asks.Job{}, Products: []asks.Product{},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("asks for\n %+v\nwant\n %+v", got, want)
@@ -323,6 +323,28 @@ func TestAModuleIsAgreedToForItsTrips(t *testing.T) {
 	}
 }
 
+// WHAT A PERSON IS GIVEN TO RUN IS AGREED TO, since it runs with all the rights they have at
+// the vendor.
+func TestAModuleIsAgreedToForWhatAPersonRuns(t *testing.T) {
+	t.Parallel()
+	d, err := module.Parse([]byte(moduletest.Cloud))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := asks.Of(d)
+	if want := []asks.Run{{Name: "anchor", Label: "Setup script"}}; !slices.Equal(now.Runs, want) {
+		t.Errorf("asks for %+v, want %+v", now.Runs, want)
+	}
+	before := now
+	before.Runs = nil
+	if got := now.Beyond(before); !slices.Equal(got.Runs, now.Runs) || got.None() {
+		t.Errorf("an update that begins to asks for %+v", got)
+	}
+	if got := now.Beyond(now); !got.None() {
+		t.Errorf("an update without one more asks for %+v", got)
+	}
+}
+
 // A MODULE WHOSE AGENTS MAY ASK TO SPEND IS AGREED TO FOR IT, once: by the first version with
 // a tool that does. Whoever sets the caps reads what account is meant.
 func TestAModuleThatSpendsIsAgreedToForIt(t *testing.T) {
@@ -501,5 +523,21 @@ func TestThePermissionsAnAgentCanBeGivenAreAgreedTo(t *testing.T) {
 	}
 	if got := version(issues, "      issues: {label: Tickets}\n").Beyond(now); !got.None() {
 		t.Errorf("an update with another word for one asks for %+v", got)
+	}
+}
+
+// A HOST WHOSE NAME A PROGRAM CHOOSES A PART OF is shown with each word it may choose, and
+// with the part's name where a pattern says what may stand there.
+func TestAHostAProgramCompletesIsShownInFull(t *testing.T) {
+	t.Parallel()
+	d, err := module.Parse([]byte(moduletest.Cloud))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"signin.eu-1.cloud.example", "signin.us-1.cloud.example", "api.eu-1.cloud.example", "api.us-1.cloud.example",
+		"tokens.cloud.example", "tools.eu-1.cloud.example",
+		"compute.<region>.cloud.example", "compute.<region>.cloud.example.us", "queues.<region>.cloud.example", "queues.<region>.cloud.example.us"}
+	if got := asks.Of(d).Hosts; !slices.Equal(got, want) {
+		t.Errorf("the hosts are\n%q, want\n%q", got, want)
 	}
 }

@@ -155,6 +155,8 @@ export function NewConnection({
         sections={[{ name: entry!.name, tool: state }]}
         title={entry!.name}
         to={to}
+        // A KEY MADE FOR THE FORM MAKES NO CONNECTION, so it is not done yet.
+        onKeyMade={() => asked.reload({ quiet: true })}
         onClose={() => {
           if (made.current) return;
           if ("module" in to) nav.replace(pageOf(to.module));

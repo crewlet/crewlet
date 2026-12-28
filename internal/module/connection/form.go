@@ -51,6 +51,9 @@ func (c *Connection) Requirements(agent string, read Lookup) []setup.Requirement
 	checked := c.checked(agent)
 	for i := range party.Settings {
 		s := &party.Settings[i]
+		if s.Run != nil {
+			out = append(out, c.toRun(s.Run, wording, read))
+		}
 		r := setup.Requirement{
 			Field: s.Name, Label: s.Label, Kind: kinds[s.Kind], ConfigPath: c.path("settings", s.Name),
 			Connect: !s.Optional || s.None != "", Required: !s.Optional && s.Default == "" && s.Kind != module.SettingToggle,
@@ -68,11 +71,17 @@ func (c *Connection) Requirements(agent string, read Lookup) []setup.Requirement
 		if s.Shape != nil {
 			r.Format = s.Shape.Says
 		}
+		if s.Run != nil {
+			r.PrintedBy = s.Run.Key
+		}
 		if s.Only != nil {
 			r.AskedWhen = &setup.Gate{Field: s.Only.Setting, In: s.Only.Is}
 		}
 		if r.Required {
 			r.Blocks = integration.FindingCredentialMissing
+			if s.Run != nil {
+				r.Blocks = integration.FindingApprovalRequired
+			}
 		}
 		for _, o := range s.Options {
 			choice := setup.Choice{Value: o.Value, Label: o.Label, Hint: o.Note, With: map[string]string{}}
@@ -109,6 +118,33 @@ func (c *Connection) Requirements(agent string, read Lookup) []setup.Requirement
 		out = append(out, r)
 	}
 	return out
+}
+
+// keyShapes is how the form's key of a text is made, for each key that may be in one.
+var keyShapes = map[module.Make]setup.Shape{
+	module.MakeES256: setup.ShapeES256Key, module.MakeAuthority: setup.ShapeCertificateAuthority,
+}
+
+// toRun is the row of a text that a person runs: that of the key it carries. THE KEY IS
+// MADE AS THE FORM OPENS, before anything is saved, since the text can't be written
+// without. It is sealed under the name a pass keeps it by ([Connection.make]), which then
+// makes no other. The form has the text drawn ([Connection.Draw]), so none is here.
+func (c *Connection) toRun(run *module.Run, wording func(vendortext.Text) vendortext.Text, read Lookup) setup.Requirement {
+	_, keep := c.Module.Find("company." + run.Key)
+	r := setup.Requirement{
+		Field: run.Key, Label: run.Label, Kind: setup.KindSecret, ConfigPath: c.path("settings", run.Key),
+		SecretName: c.SecretName(run.Key, ""), SealedOnly: true, Mintable: true, MintFirst: true, Shape: keyShapes[keep.Make],
+		Connect: true, Required: true, Hint: wording(run.Hint), More: wording(run.More),
+		CheckNote: "It is tested with what the text prints.", Blocks: integration.FindingCredentialMissing,
+	}
+	if read == nil {
+		return r
+	}
+	if _, there := c.stored(read, "", "company."+run.Key); there {
+		r.Present, r.Resolved, r.Stored = setup.Held("${"+r.SecretName+"}", read)
+		r.Public = &setup.PublicView{Language: string(run.Language), DrawnFrom: run.From, Live: true}
+	}
+	return r
 }
 
 // hidden is what a save of the form writes without asking: what the connection is to,

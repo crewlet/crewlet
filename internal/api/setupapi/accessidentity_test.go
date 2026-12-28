@@ -50,7 +50,7 @@ func TestAnAgentsIdentityIsWrittenThenChecked(t *testing.T) {
 	s.access.identityOffered = map[seataccess.Lane]bool{seataccess.LaneMetaAds: true}
 	s.seedDocument(t, metaIdentityCompany)
 	res := s.do(t, http.MethodPost, identityPath,
-		`{"way": "handed_in", "value": "-----BEGIN PRIVATE KEY-----fake", "file_name": "AuthKey_TESTKEY001.p8"}`, nil)
+		`{"way": "handed_in", "value": "-----BEGIN PRIVATE KEY-----fake"}`, nil)
 	body := decode(t, res)
 	verdict, _ := body["verdict"].(map[string]any)
 	if res.Code != http.StatusOK || verdict["outcome"] != "works" || body["access"] == nil {
@@ -63,7 +63,7 @@ func TestAnAgentsIdentityIsWrittenThenChecked(t *testing.T) {
 		t.Fatalf("the document's identity is %q after a keep, want own", got)
 	}
 	if len(s.access.identities) != 1 || !s.access.identities[0].Keep ||
-		s.access.identities[0].FileName != "AuthKey_TESTKEY001.p8" {
+		s.access.identities[0].Value != "-----BEGIN PRIVATE KEY-----fake" {
 		t.Fatalf("the engine was asked %+v", s.access.identities)
 	}
 
@@ -161,22 +161,6 @@ func TestAnAgentsIdentityAnswersTheEnginesRefusals(t *testing.T) {
 	}
 }
 
-// A FILE HANDED IN CARRIES ITS DETAIL: the value typed beside it reaches the
-// engine with it, trimmed.
-//
-// Mutation: drop the detail from the request, and the engine never hears it.
-func TestAHandedInFileCarriesItsDetail(t *testing.T) {
-	t.Parallel()
-	s := newSurface(t)
-	s.access.identityOffered = map[seataccess.Lane]bool{seataccess.LaneMetaAds: true}
-	s.seedDocument(t, metaIdentityCompany)
-	res := s.do(t, http.MethodPost, identityPath, `{"way": "handed_in", "value": "-----BEGIN PRIVATE KEY-----fake",
-		"file_name": "key_TESTKEY001.p8", "detail": " 85012345 "}`, nil)
-	if res.Code != http.StatusOK || len(s.access.identities) != 1 || s.access.identities[0].Detail != "85012345" {
-		t.Fatalf("keep = %d %s, asked %+v", res.Code, res.Body, s.access.identities)
-	}
-}
-
 // playIdentityCompany is a company with Google Play connected through Google
 // Cloud's identity and its mobile agent on at it.
 const playIdentityCompany = `{
@@ -268,7 +252,7 @@ func TestAnAgentsKeyIsSavedOnlyFromThePersonsOwnSession(t *testing.T) {
 	assisted := iam.Principal{ID: uuid.New(), Login: "jane.doe", Kind: iam.KindPerson,
 		Stage: iam.StageActive, Grants: iam.AllGrants, ReauthAt: fresh,
 		Via: iam.AssistName(uuid.Must(uuid.NewV7())), AssistScope: iam.AssistScopeExec}
-	key := `{"way": "handed_in", "value": "-----BEGIN PRIVATE KEY-----fake", "file_name": "AuthKey_TESTKEY001.p8"}`
+	key := `{"way": "handed_in", "value": "-----BEGIN PRIVATE KEY-----fake"}`
 	for path, body := range map[string]string{
 		identityPath: key,
 		strings.TrimSuffix(identityPath, "/identity") + "/trip": `{"trip": "create"}`,

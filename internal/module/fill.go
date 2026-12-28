@@ -226,7 +226,8 @@ func (d *Definition) Find(place string) (*Setting, *Keep) {
 const addressHost = "host"
 
 // valuePlace is a place without what may follow the value's own name: a part of
-// a credential, the host of an address, or what a choice's answer also stands for.
+// a credential, a key's public half, the host of an address, a part of a text, or what a
+// choice's answer also stands for.
 func valuePlace(place string) string {
 	of, name, _ := strings.Cut(place, ".")
 	name, _, _ = strings.Cut(name, ".")
@@ -260,18 +261,41 @@ func (d *Definition) party(of string) *Party {
 // Secret reports whether what a place names is a secret.
 func (d *Definition) Secret(place string) bool {
 	s, k := d.Find(place)
-	return s != nil && s.Kind == SettingSecret || k != nil && k.Secret
+	return s != nil && s.Kind == SettingSecret || k != nil && k.Secret && !k.Make.shows(place)
+}
+
+// shows reports a place that is a public half of what this form makes.
+func (m Make) shows(place string) bool {
+	return m.Pair() && slices.Contains(m.Publics(), strings.TrimPrefix(place[len(valuePlace(place)):], "."))
 }
 
 // Value is what stands in a place, worked out from what a person filled in and
 // what the engine keeps, which stored gives by its own name (`company.region`).
 // It gives a setting its default and its kind's own type, a choice's further value
-// (`company.region.files`) what the answer stands for, and [addressHost] an address's.
+// (`company.region.files`) what the answer stands for, [addressHost] an address's, a named
+// group of a text's pattern that part of it, a public half of a made key that half, and an
+// agent's short name its handle's.
 //
 // A SETTING THAT IS NOT ASKED HAS NO VALUE, whatever is still stored for it: an
 // earlier answer's key would else go on signing requests.
 func (d *Definition) Value(place string, stored Values) (any, bool, error) {
-	if s, _ := d.Find(place); s == nil {
+	s, k := d.Find(place)
+	if k != nil && k.Make.shows(place) {
+		whole := valuePlace(place)
+		v, ok, err := stored(whole)
+		if text, _ := v.(string); ok && err == nil {
+			if v, err = k.Make.Public(text, place[len(whole)+1:]); err != nil {
+				err = fmt.Errorf("{%s}: %w", place, err)
+			}
+		}
+		return v, ok && err == nil, err
+	}
+	if place == agentHalf.String()+".short" {
+		handle, ok, err := stored(agentHalf.String() + ".handle")
+		text, _ := handle.(string)
+		return Short(text), ok && err == nil, err
+	}
+	if s == nil {
 		return stored(place)
 	}
 	of, name, _ := strings.Cut(place, ".")
@@ -317,6 +341,12 @@ func (p *Party) value(name string, stored Values) (any, bool, error) {
 			}
 			_, rest, _ := strings.Cut(address, "://")
 			return hostIn(rest), true, nil
+		}
+	case SettingText:
+		if isFurther {
+			text, _ := scalarText(v)
+			part, ok := s.Shape.part(text, further)
+			return part, ok, nil
 		}
 	case SettingChoice:
 		i := slices.IndexFunc(s.Options, func(o Option) bool { return o.Value == v })

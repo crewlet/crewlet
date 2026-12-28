@@ -53,7 +53,7 @@ func TestAProgramIsAskedWhatWasNotTaken(t *testing.T) {
 		t.Errorf("of the company's address it is asked %s", asked)
 	}
 
-	const ada = `"agent":{"handle":"ada","name":"Ada","settings":{"token":true}},`
+	const ada = `"agent":{"handle":"ada","name":"Ada","short":"ada-fdee43","settings":{"token":true}},`
 	for do, asks := range map[Do]string{DoMissed: `,"since":"2026-12-24T06:00:00Z"}`, DoResend: `,"id":"12","hook":"projects/7"}`} {
 		b.answering(do, `{"tries":[]}`, hears)
 		if do == DoResend {

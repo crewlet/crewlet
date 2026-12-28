@@ -156,7 +156,11 @@ func (c *Connection) make(ctx context.Context, seal Sealer, agent string) error 
 		} else if held {
 			continue
 		}
-		if _, err := seal.Create(ctx, name, keep.Make.New()); err != nil {
+		secret, err := keep.Make.New(time.Now())
+		if err != nil {
+			return fmt.Errorf("making %s: %w", name, err)
+		}
+		if _, err := seal.Create(ctx, name, secret); err != nil {
 			return fmt.Errorf("keeping %s: %w", name, err)
 		}
 		made = true

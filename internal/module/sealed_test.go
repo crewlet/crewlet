@@ -3,6 +3,7 @@ package module_test
 import (
 	"regexp"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/module"
 )
@@ -64,6 +65,9 @@ func TestAMadeSecretHasItsForm(t *testing.T) {
 		module.MakeToken: `^[A-Za-z0-9_-]{43}$`,
 		module.MakeHex:   `^[0-9a-f]{64}$`,
 		module.MakeWhsec: `^whsec_[A-Za-z0-9+/]{43}=$`,
+		// A key of 256 bits, and whom it is of.
+		module.MakeES256:     `^-----BEGIN PRIVATE KEY-----\n[A-Za-z0-9+/=\n]+-----END PRIVATE KEY-----\n$`,
+		module.MakeAuthority: `^-----BEGIN EC PRIVATE KEY-----\n[A-Za-z0-9+/=\n]+-----END EC PRIVATE KEY-----\n-----BEGIN CERTIFICATE-----\n[A-Za-z0-9+/=\n]+-----END CERTIFICATE-----\n$`,
 	}
 	for _, m := range module.Makes {
 		form, ok := forms[m]
@@ -71,7 +75,14 @@ func TestAMadeSecretHasItsForm(t *testing.T) {
 			t.Errorf("no form is held for %s", m)
 			continue
 		}
-		one, other := m.New(), m.New()
+		one, err := m.New(time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		other, err := m.New(time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
 		if !regexp.MustCompile(form).MatchString(one) || one == other {
 			t.Errorf("%s makes a secret of %d characters, and the next is another: %t", m, len(one), one != other)
 		}

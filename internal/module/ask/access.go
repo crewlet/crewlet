@@ -92,7 +92,11 @@ const (
 	maxID     = 256
 	maxOf     = 500 // the entries of a scope, and what may be chosen
 	maxGrants = 100
-	maxAlso   = 8
+
+	// maxOffered is how many grants may be offered. AWS writes some 1,060 policies that an
+	// agent may be given (December 2026), and more with each service, so this is twice that.
+	maxOffered = 2000
+	maxAlso    = 8
 )
 
 // judge holds a to what the definition has.

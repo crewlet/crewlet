@@ -424,7 +424,8 @@ func (c *Caller) sign(a *module.Auth, p *prepared, values module.Values, query, 
 }
 
 // absent is nil where the definition says that t's value may be missing: a
-// person may leave it out, or no answer asks for it. Any other stops the
+// person may leave it out, no answer asks for it, or it is a part that the
+// text they gave has none of. Any other stops the
 // request: one sent unsigned is not the one that was asked for.
 func (c *Caller) absent(t module.Template, values module.Values) error {
 	place, _ := t.Only()
@@ -433,13 +434,28 @@ func (c *Caller) absent(t module.Template, values module.Values) error {
 
 // absentAt is [Caller.absent] for one place.
 func (c *Caller) absentAt(place string, values module.Values) error {
-	if s, _ := c.def.Find(place); s != nil && s.Optional {
+	s, _ := c.def.Find(place)
+	if s != nil && s.Optional {
 		return nil
 	}
 	if asked, err := c.def.Asked(place, values); err != nil || !asked {
 		return err
 	}
+	if of, part := cutPart(place); s != nil && s.MayLack(part) {
+		// The text itself may not be missing, or a request goes out as if it had said so.
+		if _, there, err := values(of); err != nil || there {
+			return err
+		}
+	}
 	return &module.Missing{Place: place}
+}
+
+// cutPart is a place's value and what follows it: `company.anchor` and `profile`.
+func cutPart(place string) (value, part string) {
+	if i := strings.LastIndexByte(place, '.'); strings.Count(place, ".") > 1 {
+		return place[:i], place[i+1:]
+	}
+	return place, ""
 }
 
 // needed is t filled, for what nothing can be signed without.

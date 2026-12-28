@@ -123,16 +123,9 @@ func (c *Connection) signsInAs(agent string, value func(string) string, read Loo
 	return ""
 }
 
-// try makes the check of agent's form, or of the company's, with what value has.
-func (c *Connection) try(ctx context.Context, agent string, value func(string) string, read Lookup, asks Asks) (setup.Verdict, error) {
-	party, half := c.party(agent)
-	if agent != "" {
-		if who := c.signsInAs(agent, value, read); who != "" {
-			return setup.Refused("This is what "+who+" signs in to "+c.Module.Title+" with.",
-				setup.Warning{Action: "Paste what an account of its own signs in with."}), nil
-		}
-	}
-	typedIn := func(_ context.Context, agent, place string) (any, bool, error) {
+// typedOver is what stands in each place, with half's settings as value has them.
+func (c *Connection) typedOver(half string, value func(string) string, read Lookup) Stored {
+	return func(_ context.Context, agent, place string) (any, bool, error) {
 		setting, _ := c.Module.Find(place)
 		if setting == nil || !strings.HasPrefix(place, half) {
 			v, ok := c.stored(read, agent, place)
@@ -145,6 +138,18 @@ func (c *Connection) try(ctx context.Context, agent string, value func(string) s
 		answer, ok := resolved(typed(setting, v), read)
 		return answer, ok, nil
 	}
+}
+
+// try makes the check of agent's form, or of the company's, with what value has.
+func (c *Connection) try(ctx context.Context, agent string, value func(string) string, read Lookup, asks Asks) (setup.Verdict, error) {
+	party, half := c.party(agent)
+	if agent != "" {
+		if who := c.signsInAs(agent, value, read); who != "" {
+			return setup.Refused("This is what "+who+" signs in to "+c.Module.Title+" with.",
+				setup.Warning{Action: "Paste what an account of its own signs in with."}), nil
+		}
+	}
+	typedIn := c.typedOver(half, value, read)
 	sender, err := c.caller(read, typedIn)
 	if err != nil {
 		return setup.Verdict{}, err

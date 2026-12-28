@@ -129,6 +129,12 @@ type reader struct {
 	// password is what an agent's git signs in with.
 	password at
 
+	// labels are the parts of a host's name that a program chooses ([Host]).
+	labels map[string]bool
+
+	// services are the labels that name the service a request is signed for.
+	services []service
+
 	// program is where the file has one, looksAs where it says whose accounts that sees
 	// with, asked each place that asks it something, and brought each value it brings.
 	program, looksAs at
