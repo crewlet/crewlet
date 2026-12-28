@@ -717,10 +717,12 @@ type record struct {
 	moved map[consumer]time.Time
 	kept  map[consumer]int
 	// said is each other member's latest report, for what takes the whole group or
-	// asks who is there, and healths which copies its server writes; held why a short
+	// asks who is there, stores what each stores by its latest answer, and healths which
+	// copies its server writes; held why a short
 	// copy is not taken anew, and filling the ones that were and haven't been seen whole
 	// since.
 	said    map[peerID]report
+	stores  map[peerID]store
 	healths map[peerID]health
 	held    map[string]string
 	filling map[string]Short
@@ -887,7 +889,7 @@ type consumer struct{ stream, name string }
 func newRecord(self string) *record {
 	return &record{self: idOf(self), names: names{idOf(self): self}, runs: map[peerID]run{}, proofs: map[versus]proof{}, closer: map[versus]closeLook{}, rest: map[versus]time.Time{}, closerAsked: map[peerID]question{}, differs: map[pair]difference{}, handed: map[pair]handed{}, asks: map[string]int{}, lagged: map[string]bool{},
 		groups: map[string][]peerID{}, heard: map[pair]bool{}, fresh: map[string]time.Time{},
-		judged: map[pair]bool{}, full: map[string]map[peerID]fullness{}, lacked: map[pair]lack{}, cut: map[pair]cut{}, still: map[string]time.Time{}, glimpsed: map[pair]bool{}, moved: map[consumer]time.Time{}, kept: map[consumer]int{}, said: map[peerID]report{}, healths: map[peerID]health{}, held: map[string]string{},
+		judged: map[pair]bool{}, full: map[string]map[peerID]fullness{}, lacked: map[pair]lack{}, cut: map[pair]cut{}, still: map[string]time.Time{}, glimpsed: map[pair]bool{}, moved: map[consumer]time.Time{}, kept: map[consumer]int{}, said: map[peerID]report{}, stores: map[peerID]store{}, healths: map[peerID]health{}, held: map[string]string{},
 		filling: map[string]Short{}, halted: map[string]lacks{}, unled: map[string]time.Time{},
 		known: map[string]known{}, mending: map[pair]time.Time{}, settled: settledFor}
 }
