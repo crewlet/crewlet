@@ -68,8 +68,12 @@ func TestATrimPastTheRecordKeepsTheQuestionOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	ask := ReanchorRequest{Stream: stream, Confirm: statelog.ConfirmationOf(view.CreatedAt), By: reanchorOperator}
+	if _, err = e.Reanchor(ctx, ask); err == nil || !strings.Contains(err.Error(), "start it FIRST") {
+		t.Fatalf("with no flag it says %v, want the other node started first, which serves the log", err)
+	}
+	ask.Force = true // the other one stays stopped, so this node decides alone
 	if _, err = e.Reanchor(ctx, ask); err == nil || !strings.Contains(err.Error(), asked.Read.String()) {
-		t.Fatalf("with no flag it says %v, want it to name %v", err, asked.Read)
+		t.Fatalf("with the force flag alone it says %v, want it to name %v", err, asked.Read)
 	}
 	ask.Discard = true
 	if _, err = e.Reanchor(ctx, ask); err != nil {

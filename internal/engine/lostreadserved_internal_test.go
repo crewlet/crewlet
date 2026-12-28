@@ -623,7 +623,7 @@ func TestAHealthyNodeThatIsStoppedIsStartedFirst(t *testing.T) {
 	quietRetention(t, b)
 	tracker := b.core.Load().log.Domain(worklet.Domain{}.Name())
 	waitApplied(t, tracker)
-	named := func(running *runningLog, which statelog.ReanchorCase, holds bool) {
+	named := func(running *runningLog, which statelog.ReanchorCase, holds bool, stopped string) {
 		t.Helper()
 		stream := running.spec.Name
 		ends, err := running.log.Stats(t.Context())
@@ -636,18 +636,21 @@ func TestAHealthyNodeThatIsStoppedIsStartedFirst(t *testing.T) {
 		}
 		_, err = b.Reanchor(t.Context(), ReanchorRequest{Stream: stream, By: reanchorOperator, Discard: true,
 			Confirm: statelog.ConfirmationOf(view.CreatedAt)})
-		if said, _ := statelog.Tell(err); !errors.Is(err, statelog.ErrReanchorRefused) || !strings.Contains(said, other+"\" isn't running") {
-			t.Fatalf("with the flag it says %q (%v) in case %s, want %s started first", said, err, which, other)
+		if said, _ := statelog.Tell(err); !errors.Is(err, statelog.ErrReanchorRefused) || !strings.HasPrefix(said, stopped+" running, ") {
+			t.Fatalf("with the flag it says %q (%v) in case %s, want %s running first", said, err, which, stopped)
 		}
 		if now, err := running.log.Stats(t.Context()); err != nil || now.LastSeq != ends.LastSeq {
 			t.Fatalf("a refused answer left %s ending at %d (%v), and before it at %d", stream, now.LastSeq, err, ends.LastSeq)
 		}
 	}
-	named(tracker, statelog.ReanchorLost, true)
+	alone := `"` + other + `" isn't`
+	named(tracker, statelog.ReanchorLost, true, alone)
 	goesOn := beforeItsFirstRecord(t, b, tracker)
-	named(tracker, statelog.ReanchorRecreated, true)
+	named(tracker, statelog.ReanchorRecreated, true, alone)
 	goesOn()
-	named(b.core.Load().log.Domain(iamdomain.Domain{}.Name()), statelog.ReanchorRecreated, false)
+	// On a log without a record so does the first node of all, which never came back from the restore: its row reads nothing.
+	named(b.core.Load().log.Domain(iamdomain.Domain{}.Name()), statelog.ReanchorRecreated, false,
+		`"node-a" and "`+other+`" aren't`)
 
 	a, _ = bootPresent(t, &n.aged, n.cfg)
 	quietRetention(t, a)
@@ -716,6 +719,12 @@ func TestForcedPastAThirdNodeAnEmptyLogGoesOn(t *testing.T) {
 	if ends, err := asks.log.Stats(t.Context()); err != nil || ends.LastSeq != 0 {
 		t.Fatalf("the answer left the empty log ending at %d (%v)", ends.LastSeq, err)
 	}
+	// The rows it went past still hold up every write there: they hold a record that the log doesn't.
+	if res, err := a.core.Load().gate.Evict(t.Context(), GateRequest{Node: away, Force: true,
+		OpID: statelog.NewOpID(time.Now(), "evict-away"), By: gateOperator}); err != nil || !res.Complete() {
+		t.Fatalf("the eviction of %s = %+v (%v), want every log to hold it", away, res, err)
+	}
+	a.core.Load().log.publishPositions(t.Context())
 	writesIdentity(t, a, "written-on")
 	servesEveryLog(t, "the other node, afterwards,", a)
 	if now := generations(a); !maps.Equal(now, stood) {

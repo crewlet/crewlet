@@ -431,8 +431,13 @@ func TestANodeAsksWhereItsLogWasBuiltAgain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan, err := e.Reanchor(t.Context(), ReanchorRequest{Stream: tracker.Stream().Name, By: reanchorOperator, Discard: true,
-		Confirm: statelog.ConfirmationOf(view.CreatedAt)})
+	ask := ReanchorRequest{Stream: tracker.Stream().Name, By: reanchorOperator, Discard: true,
+		Confirm: statelog.ConfirmationOf(view.CreatedAt)}
+	if _, err := e.Reanchor(t.Context(), ask); err == nil || !strings.Contains(err.Error(), "\"node-a\" isn't running") {
+		t.Fatalf("with the discard flag it says %v, want the first node of all started, which read nothing by its row", err)
+	}
+	ask.Force = true // that one never comes back
+	plan, err := e.Reanchor(t.Context(), ask)
 	if err != nil || plan.ReadBefore == nil || plan.ReadBefore.Seq != was.Seq {
 		t.Fatalf("it goes on as %+v (%v), want what it had read named as given up", plan, err)
 	}
