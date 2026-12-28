@@ -97,6 +97,16 @@ func TestAnOperatorHearsWhatHoldsEmailUp(t *testing.T) {
 		w.sleeps(2 * emailEvery)
 		nothing("once the model can be asked again")
 
+		w.changes.goes(true)
+		w.toDana("client-1.example")
+		w.sleeps(32 * time.Minute)
+		if _, detail := s.reads(); !strings.Contains(detail, "ended so: the log is away.") {
+			t.Errorf("after half an hour in which every step failed: %q", detail)
+		}
+		w.changes.goes(false)
+		w.sleeps(2 * emailEvery)
+		nothing("once a step can be written down again")
+
 		goesOn := w.outside.hangs(w.outside.before, "client-1.example")
 		w.toDana("client-1.example")
 		w.toDana("client-1.example")
@@ -131,6 +141,9 @@ func TestAnOperatorHearsWhatHoldsEmailUp(t *testing.T) {
 		w.sleeps(emailAgain)
 		if _, detail := s.reads(); detail != "this mail server sends none of the agents' emails. as told" {
 			t.Errorf("with a changed address: %q", detail)
+		}
+		if _, detail := w.starts("node-b").reads(); detail != "" {
+			t.Errorf("a server whose door has never been open says of its emails: %q", detail)
 		}
 		stopEmailOf(t, w.fleet)
 		nothing("on a server whose address changed, while email is off")
@@ -215,7 +228,7 @@ func TestTheCheckIsToldWhatAnEmailAnswers(t *testing.T) {
 	for i := range 8 {
 		id, text := fmt.Sprintf("%d@client.example", i), fmt.Sprintf("Question %d.", i)
 		got, err := b.Take(t.Context(), email.Arrival{Case: email.Case{Writer: dana, Copy: text},
-			With: "prompt 1", SPF: true, Kind: email.KindMail, MessageID: id, Refers: slices.Clone(ids),
+			With: "prompt 1", SPF: true, Kind: email.KindMail, Subject: "Plan A", MessageID: id, Refers: slices.Clone(ids),
 			To: []email.Target{{Agent: "maya"}}, Original: strings.NewReader(text), Size: int64(len(text)),
 			Word: email.WordFine, Looks: []email.Look{{Entry: "a", Word: email.WordFine}}})
 		if err != nil || got.State != email.StateAccepted {
@@ -224,6 +237,9 @@ func TestTheCheckIsToldWhatAnEmailAnswers(t *testing.T) {
 		in := message(got.ID)
 		ids, want = append(ids, id), text+"\n\n"+want
 		answer = write(email.Draft{Thread: in.Thread, Answers: in.ID, Another: true, Body: finishedEmail(answerNo(i + 1))})
+	}
+	if answer.Subject != "Plan A" {
+		t.Fatalf("premise: the subject of an answer is %q, want the other side's", answer.Subject)
 	}
 	l, err := new(Engine).letterOf(t.Context(), b, answer)
 	if err != nil {
@@ -325,7 +341,7 @@ func TestWhatArrivesIsWhatWasChecked(t *testing.T) {
 	dial, talks := receiver(t)
 	b := newSharedBook()
 	road := &mailout.Road{Names: oneServer{}, Carrier: speaks{}, Dial: dial}
-	r.e.email.signing.key = signingKey()
+	r.e.email.signing.key, r.e.email.people = signingKey(), danaSits()
 	to, err := mailtext.ParseAddress("dana@client.example")
 	if err != nil {
 		t.Fatal(err)
@@ -350,8 +366,9 @@ func TestWhatArrivesIsWhatWasChecked(t *testing.T) {
 			continue
 		}
 		head, text, _ := strings.Cut(<-talks, "DATA\r\n")
-		signature, message, _ := strings.Cut(text, "From: ")
-		if message = "From: " + strings.TrimSuffix(message, ".\r\n"); message != string(d.Body.Bytes) {
+		text, _, _ = strings.Cut(text, "\r\n.\r\n")
+		signature, message, _ := strings.Cut(text, "\r\nFrom: ") // The signature names that line too.
+		if message = "From: " + message + "\r\n"; message != string(d.Body.Bytes) {
 			t.Errorf("what arrived is not what was checked:\n%q\n%q", message, d.Body.Bytes)
 		}
 		if !strings.HasPrefix(signature, "DKIM-Signature: ") || !strings.Contains(signature, "d=agents.example.com;") {

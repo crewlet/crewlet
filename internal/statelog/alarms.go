@@ -122,8 +122,8 @@ const (
 
 	// EmailLateAlarm is for how long an email may wait for a step that a mail
 	// server could take before an operator is told: [DeferralGrace], which a
-	// restart or a model's short limit is over within. Whoever wrote has a whole
-	// day left of the one in which they are promised a word, less that.
+	// restart or a model's short limit is over within. Whoever wrote is promised
+	// a word within a day, and most of that is left then.
 	EmailLateAlarm = DeferralGrace
 
 	// HarnessMemoryAlarmFraction is how much of either bound on the harness
