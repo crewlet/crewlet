@@ -344,6 +344,12 @@ Usage:
                               it is started (-now not to wait, -wait to follow it)
   crewlet fleet start <node>  Start the engine of a node that was stopped, or of one
                               that can't run it now, rather than at its next try
+  crewlet fleet remove <node>  Have the fleet do without a node for good: what only
+                              it has goes to others, it goes down, and nothing counts
+                              it any more. Says what that comes to, and does it once
+                              -confirm repeats the node (-wait to follow it)
+  crewlet fleet readmit <node>  Have a node back that was removed, or is being
+  crewlet fleet removals      Which nodes were removed, and how far each has come
   crewlet fleet settings <node>  What a node runs with, what gives each value, and
                               whether something keeps its file from being changed;
                               without a node, what the whole fleet has one value of
@@ -363,7 +369,7 @@ Usage:
                               for, by places in the code, watched for five seconds
   crewlet fleet broker <cmd>  The fleet broker's members, as the nodes advertise them
                               and as its metadata group counts them: list, and
-                              remove a member that is gone for good
+                              remove a voter that no node can be named for
   crewlet feeds <cmd>         The wake feeds' dead letters, records no node could
                               read: dead-letters lists them, and discard gives
                               one's wake up for good

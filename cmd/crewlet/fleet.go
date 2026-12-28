@@ -18,7 +18,7 @@ import (
 )
 
 // `crewlet fleet broker`: the fleet broker's membership, and the removal of a member that is
-// gone for good. What is asked of one node is in fleetnodes.go, fleetsettings.go, fleetset.go and fleetlog.go.
+// gone for good. What is asked of one node is in fleetnodes.go, fleetremove.go, fleetsettings.go, fleetset.go and fleetlog.go.
 //
 // It goes through a running node: the metadata group is read and changed from
 // inside a MEMBER, and a removal only through its system account, which nothing
@@ -31,9 +31,8 @@ import (
 // lines under it say what disagrees and what to do.
 
 // fleetBrokerUsage is the group's usage line.
-const fleetBrokerUsage = "usage: crewlet fleet broker list|remove [<config.yaml>] [-api URL]\n" +
-	"       crewlet fleet broker remove <node-id> -confirm <node-id> [-force]\n" +
-	"       crewlet fleet broker remove -peer <peer-id> -confirm <peer-id> [-force]\n" +
+const fleetBrokerUsage = "usage: crewlet fleet broker list [<config.yaml>] [-json] [-api URL]\n" +
+	"       crewlet fleet broker remove [<config.yaml>] -peer <peer-id> -confirm <peer-id> [-force] [-api URL]\n" +
 	"       crewlet fleet broker credential [<config.yaml>] -o FILE [-api URL]"
 
 // runFleet dispatches `crewlet fleet`.
@@ -43,6 +42,12 @@ func runFleet(environ config.Source, args []string, stdout, stderr io.Writer) er
 		return fleetOrder(environ, op, rest, stdout, stderr)
 	}
 	switch sub {
+	case "remove":
+		return fleetRemove(environ, rest, stdout, stderr)
+	case "readmit":
+		return fleetReadmit(environ, rest, stdout, stderr)
+	case "removals":
+		return fleetRemovals(environ, rest, stdout, stderr)
 	case "settings":
 		return fleetSettings(environ, rest, stdout, stderr)
 	case "set":
@@ -57,6 +62,7 @@ func runFleet(environ config.Source, args []string, stdout, stderr io.Writer) er
 		return runFleetBroker(environ, rest, stdout, stderr)
 	case "", "help":
 		fmt.Fprintln(stderr, fleetNodesUsage)
+		fmt.Fprintln(stderr, fleetRemovalsUsage)
 		fmt.Fprintln(stderr, fleetSettingsUsage)
 		fmt.Fprintln(stderr, fleetSetUsage)
 		fmt.Fprintln(stderr, fleetLogUsage)
@@ -233,7 +239,7 @@ func renderBroker(w io.Writer, v brokerView) error {
 		switch f.Kind {
 		case string(engine.BrokerDeadMember):
 			fmt.Fprintf(w, "DEAD MEMBER %s: %s. Once it is not coming back, "+
-				"`%s` stops the group counting it.\n", findingSubject(f.Node, f.Peer),
+				"`%s` has the fleet do without it.\n", findingSubject(f.Node, f.Peer),
 				f.Detail, removeCommand(f.Node, f.Peer))
 		case string(engine.BrokerNotInGroup):
 			fmt.Fprintf(w, "NOT COUNTED %s: %s.\n", f.Node, f.Detail)
@@ -288,12 +294,13 @@ func findingSubject(node, peer string) string {
 	return "(peer " + peer + ")"
 }
 
-// removeCommand is the exact removal a dead member's line prints: by node id
-// where the answer names one, and by peer id where only that is known — the
-// command must work as printed, and a peer id is not a node id.
+// removeCommand is the exact removal a dead member's line prints: the node's,
+// which ends its vote with all else that counts it, where the answer names one,
+// and the vote's alone where only the peer id is known. The command must work as
+// printed.
 func removeCommand(node, peer string) string {
 	if node != "" {
-		return fmt.Sprintf("crewlet fleet broker remove %s -confirm %s", node, node)
+		return fmt.Sprintf("crewlet fleet remove %s -confirm %s", node, node)
 	}
 	return fmt.Sprintf("crewlet fleet broker remove -peer %s -confirm %s", peer, peer)
 }
@@ -337,46 +344,32 @@ type brokerRemovedView struct {
 // while the group went on to commit it.
 func fleetBrokerRemoveWait() time.Duration { return engine.BrokerRemoveWait() + time.Minute }
 
-// fleetBrokerRemove is `crewlet fleet broker remove`: a voter named by node id,
-// or by `-peer` for one the listing shows with no name.
+// fleetBrokerRemove is `crewlet fleet broker remove`: one voter and nothing else, for one that no member can name, or whose node is stuck.
+// A node that goes for good is `crewlet fleet remove`'s, which ends its vote too.
 func fleetBrokerRemove(environ config.Source, args []string, stdout, stderr io.Writer) error {
-	node, rest := splitSubject(args)
-	var confirm, peer *string
-	var force *bool
-	client, err := nodeClientFor(environ, rest, "fleet broker remove", stderr, func(fs *flag.FlagSet) {
-		confirm = fs.String("confirm", "",
-			"repeat the node id (or the peer id): a removed member no longer counts "+
-				"in any election")
-		peer = fs.String("peer", "",
-			"name the voter by the peer id the listing shows, for one no member can name")
-		force = fs.Bool("force", false,
-			"remove it although its node holds a live presence lease as a member: "+
-				"only for a member wedged in a way that still renews it, since a "+
-				"running member removed from the group rejoins it at its next restart")
+	var peer, confirm string
+	var force bool
+	client, err := nodeClientFor(environ, args, "fleet broker remove", stderr, func(fs *flag.FlagSet) {
+		fs.StringVar(&peer, "peer", "", "the voter, by the peer id that the listing shows")
+		fs.StringVar(&confirm, "confirm", "", "repeat the peer id: a voter that is taken out counts in no election any more")
+		fs.BoolVar(&force, "force", false, "take it out although its node says that it runs: only for a node that is stuck and "+
+			"says so still, since one that runs counts again some minutes after its next start")
 	})
 	if err != nil {
 		return err
 	}
-	route, id := "/fleet/broker/remove/", node
-	switch {
-	case node != "" && *peer != "":
+	if peer == "" || confirm != peer {
 		fmt.Fprintln(stderr, fleetBrokerUsage)
-		return errors.New("name the voter by its node id or by -peer, not both")
-	case *peer != "":
-		route, id = "/fleet/broker/remove-peer/", *peer
+		return errors.New("taking a voter out changes the quorum that every election and every create of the fleet's broker runs on. " +
+			"Name it with -peer, and repeat that in -confirm. `crewlet fleet remove` removes a node, its vote included")
 	}
-	if id == "" || *confirm != id {
-		fmt.Fprintln(stderr, fleetBrokerUsage)
-		return errors.New("removing a member changes the quorum every election and every " +
-			"create of the fleet's broker runs on. Repeat the id in -confirm")
-	}
-	query := url.Values{"confirm": {id}}
-	if *force {
+	query := url.Values{"confirm": {peer}}
+	if force {
 		query.Set("force", "true")
 	}
 	var answer brokerRemovedView
 	err = client.patiently(fleetBrokerRemoveWait()).post(context.Background(),
-		route+url.PathEscape(id)+"?"+query.Encode(), &answer)
+		"/fleet/broker/remove-peer/"+url.PathEscape(peer)+"?"+query.Encode(), &answer)
 	if err != nil {
 		var lost noAnswer
 		if errors.As(err, &lost) {
@@ -395,7 +388,7 @@ func fleetBrokerRemove(environ config.Source, args []string, stdout, stderr io.W
 		}
 		fmt.Fprintf(stdout, " It counts %d: %s.", len(names), strings.Join(names, ", "))
 	}
-	fmt.Fprintln(stdout, "\n  A member that restarts under that name joins the group again as a new voter.")
+	fmt.Fprintln(stdout, "\n  A member that starts again under that name counts again some minutes later.")
 	return nil
 }
 
