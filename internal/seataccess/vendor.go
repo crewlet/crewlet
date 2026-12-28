@@ -279,6 +279,11 @@ type StepResult struct {
 	// on.
 	Gone bool
 
+	// Leftover is what the step was to take away and is still there. Nil says
+	// nothing of any; one that has its title alone, that there is none of those,
+	// whatever an earlier try at the step left. The sync dates it.
+	Leftover *Leftover
+
 	// Did is the vendor's sentence for what the step actually did, where
 	// the drawn step covered more than one case ("Removed its memberships,
 	// since this token cannot block accounts"). The sync records it

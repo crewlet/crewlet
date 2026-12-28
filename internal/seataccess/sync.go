@@ -423,22 +423,49 @@ func (s *syncer) seat(
 			s.faultAll(&rec, lanes, VerbRemove, err)
 			return s.put(ctx, rec)
 		}
-		if err := s.in.Ledger.Drop(ctx, s.kind, h); err != nil {
-			return fmt.Errorf("seataccess: drop %s's %s record: %w", h, s.kind, err)
-		}
-		return nil
 	}
-	// A SEAT THAT LEFT KEEPS ITS RECORD while an identity of its own is kept or
-	// waits for its revoke: the record is what clears it and says so.
-	if !inDoc && !rec.Held() && !holdsIdentity(rec) {
-		// A SEAT THAT LEFT THE DOCUMENT whose account is gone has nothing
-		// left to report or reach.
+	s.leftover(&rec, ref, inDoc, want)
+	// A RECORD WITH NOTHING LEFT TO REPORT OR REACH GOES: a removed account's,
+	// and that of a seat that left the document, whose account is gone. One stays
+	// while an identity of the seat's own is kept or waits for its revoke, or
+	// something of it is left at the vendor: the record is what says so.
+	done := removed || !inDoc && !rec.Held() && !holdsIdentity(rec)
+	if done && len(rec.Leftovers) == 0 {
 		if err := s.in.Ledger.Drop(ctx, s.kind, h); err != nil {
 			return fmt.Errorf("seataccess: drop %s's %s record: %w", h, s.kind, err)
 		}
 		return nil
 	}
 	return s.put(ctx, rec)
+}
+
+// leftoverFor is how long a person is told of a [Leftover]. A week has a day in it
+// on which somebody looks at the integrations, and what they took away meanwhile
+// is not told of for much longer.
+const leftoverFor = 7 * 24 * time.Hour
+
+// leftover tells of what the seat's record says is left at the vendor, and forgets
+// each once its time is over, and all once the seat is on again, whose sync sees to
+// them anew.
+func (s *syncer) leftover(rec *Record, ref SeatRef, inDoc bool, want map[Lane]Desired) {
+	for _, d := range want {
+		if d.Enabled {
+			rec.Leftovers = nil
+			return
+		}
+	}
+	clock := SettleClock(s.fleet)
+	rec.Leftovers = slices.DeleteFunc(slices.Clone(rec.Leftovers), func(l Leftover) bool { return l.Until.Passed(clock) })
+	for _, left := range rec.Leftovers {
+		said := left.Said
+		if !inDoc {
+			said = ref.Label() + " has left the company. " + said // no other word on the page names them
+		}
+		s.report.Findings = append(s.report.Findings, integration.Finding{
+			Kind: integration.FindingRegistrationOrphaned, Subject: ref.Handle, Title: left.Title,
+			Detail: said, Remedy: left.Remedy, ActionURL: left.ActionURL,
+		})
+	}
 }
 
 // unread records a seat the vendor could not read: a fault on each of its
@@ -795,8 +822,8 @@ func (s *syncer) made(ctx context.Context, rec *Record, res StepResult, eff *lan
 }
 
 // absorb records what one step did: the account it created, the credentials
-// it minted (sealed here, and revoked if they cannot be), the values it made
-// dead, and the account's state.
+// it minted (sealed here, and revoked if they cannot be), what it left at the
+// vendor, the values it made dead, and the account's state.
 func (s *syncer) absorb(ctx context.Context, rec *Record, step Step, res StepResult, eff *laneEffect) error {
 	if res.AccountID != "" {
 		rec.Account = &Account{
@@ -819,6 +846,14 @@ func (s *syncer) absorb(ctx context.Context, rec *Record, step Step, res StepRes
 		cred := s.minted(rec.Handle)
 		cred.ID = res.CredentialID
 		rec.Credential, eff.credential = cred, cred
+	}
+	if left := res.Leftover; left != nil {
+		rec.Leftovers = slices.DeleteFunc(slices.Clone(rec.Leftovers), func(l Leftover) bool { return l.Title == left.Title })
+		if left.Said != "" {
+			dated := *left
+			dated.Until = SettleClock(s.fleet).DeadlineIn(leftoverFor)
+			rec.Leftovers = append(rec.Leftovers, dated)
+		}
 	}
 	if len(res.Revoked) > 0 {
 		if err := s.forget(ctx, rec, res.Revoked); err != nil {
@@ -1225,8 +1260,6 @@ func LaneName(lane Lane) string {
 		return "Confluence"
 	case LaneSlack:
 		return "Slack"
-	case LaneAWS:
-		return "AWS"
 	case LaneGoogleCloud:
 		return "Google Cloud"
 	case LaneSSH:

@@ -225,7 +225,6 @@ var humanSeatKeys = []humanSeatKey{
 	{"health_tools", "true", healthOnHuman},
 	{"integrations.jira", "{enabled: false}", seatAccessOnHumanSeat},
 	{"integrations.confluence", "{enabled: false}", seatAccessOnHumanSeat},
-	{"integrations.aws", "{enabled: false}", seatAccessOnHumanSeat},
 	{"integrations.google_cloud", "{enabled: false}", seatAccessOnHumanSeat},
 	{"integrations.ssh", "{enabled: false}", seatAccessOnHumanSeat},
 	{"integrations.meta_ads", "{enabled: false}", seatAccessOnHumanSeat},
