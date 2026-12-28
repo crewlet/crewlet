@@ -253,7 +253,7 @@ var (
 
 	// positionsHolding is the positions register's: a class for every key
 	// family it holds, each record's widest within its bound. Every class a
-	// boot waits on (a node's row, a floor, a capacity window, an admission) is
+	// boot waits on (a node's row, a floor, an admission) is
 	// small, read at the term, so no boot window moves; its read of the nodes
 	// away has a window of its own. No key the store writes falls to the rest.
 	positionsHolding = holding{classes: []keyClass{
@@ -277,9 +277,7 @@ var (
 		{keys: coord.DocumentFilter(coord.HoldClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.FloorClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.BackupPointClass), class: smallValue},
-		{keys: coord.DocumentFilter(coord.MaintenanceClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.AdmissionClass), class: smallValue},
-		{keys: coord.DocumentFilter(coord.MaintenanceAckClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.RetirementClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.CaptureStampClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.RecordReadsClass), class: smallValue},

@@ -2499,8 +2499,7 @@ func settledGeneration(ctx context.Context, d ReanchorDeps, spec StreamSpec, sub
 	case faultFull:
 		return 0, stoppedReanchor(errors.New(detail), "%s is at its ceiling, so the "+
 			"broker refused the generation record and nothing landed. Raise the "+
-			"ceiling with `crewlet retention set-capacity %s <bytes> -confirm <bytes>`, "+
-			"then re-run the reanchor", spec.Name, spec.Name)
+			"ceiling (%s), then re-run the reanchor", spec.Name, raiseCeiling)
 	case faultTooLarge:
 		return 0, stoppedReanchor(errors.New(detail), "the broker refused the "+
 			"generation record as larger than %s takes, so nothing landed, and "+

@@ -219,7 +219,7 @@ func TestAnUpdateAsksOnlyForWhatIsNew(t *testing.T) {
 		"somebody it wakes":  {[]string{"      for: build.started_by.id\n", "      for: [build.started_by.id, build.owner.id]\n"}, []string{"A build you started failed"}, nil},
 		"another project":    {[]string{"{project: project.key, because", "{project: issue.team.key, because"}, []string{"An issue was opened or changed"}, nil},
 		"another space":      {[]string{"{space: page.space.key", "{space: page.home.key"}, []string{"A page changed"}, nil},
-		"nobody more":        {[]string{"        - {followers: true}\n", ""}, nil, nil},
+		"nobody more":        {[]string{"        - {followers: true}\n", "", "      follows: 168h\n", ""}, nil, nil},
 		"a tool's words":     {[]string{"Comment on an issue.", "Say something on an issue."}, nil, []string{"comment"}},
 		"a check":            {[]string{"  issue_state:", "  issue_status:"}, []string{"issue_status"}, nil},
 		"a check's words":    {[]string{"The state of an issue.", "What an issue has come to."}, nil, []string{"issue_state"}},
@@ -327,6 +327,38 @@ func TestAModuleIsAgreedToForItsTrips(t *testing.T) {
 	}
 	if got := now.Beyond(read("Approve the robot at Acme", "Approve it")); !got.None() {
 		t.Errorf("another word for a trip asks for %+v", got)
+	}
+}
+
+// WHAT SOMEBODY SIGNS IN FOR IS AGREED TO, with all that an agent's level may need later:
+// what goes out with it is done as them. An update asks for the scopes it adds alone, and not
+// for another word.
+func TestAModuleIsAgreedToForItsSignIn(t *testing.T) {
+	t.Parallel()
+	read := func(edits ...string) asks.Asks {
+		t.Helper()
+		d, err := module.Parse([]byte(strings.NewReplacer(edits...).Replace(moduletest.Club)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return asks.Of(d)
+	}
+	now := read()
+	if s := now.SignIn; s == nil || s.Label != "Sign in to the club" || s.Hint.String() != "As somebody who may invite members." ||
+		!slices.Equal(s.Scopes, []string{"members.read", "invitations.write"}) {
+		t.Fatalf("asks for %+v", s)
+	}
+	before := read(", scopes: [invitations.write]", "")
+	if got := now.Beyond(before); got.SignIn == nil || !slices.Equal(got.SignIn.Scopes, []string{"invitations.write"}) || got.None() {
+		t.Errorf("a level that needs more asks for %+v", got.SignIn)
+	}
+	for name, was := range map[string]asks.Asks{"the same": now, "another word": read("Sign in to the club", "Sign in there")} {
+		if got := now.Beyond(was); got.SignIn != nil || !got.None() {
+			t.Errorf("after %s it asks for %+v", name, got)
+		}
+	}
+	if got := before.Beyond(now); !got.None() {
+		t.Errorf("one scope less asks for %+v", got)
 	}
 }
 

@@ -450,12 +450,12 @@ func (d DomainGate) Remedy() statelog.GateRemedy {
 			// PAST THE GATE RESERVE: a gate record is admitted into room
 			// kept above the ordinary writes' ceiling, so `log_full` here
 			// means even that is spent, which no retry refills.
-			return only(statelog.GateSetCapacity, fmt.Sprintf("%s is full to its "+
+			return only(statelog.GateMoreRoom, fmt.Sprintf("%s is full to its "+
 				"broker ceiling, past even the reserve kept there for gate records: "+
-				"raise its ceiling, which is the only thing that makes room for it. "+
-				"Then the same gesture under the same operation id finishes it, where "+
-				"a fresh one would write every log that already holds the record "+
-				"again", d.Stream))
+				"raise its ceiling, the whole fleet's `%s`, which is the only thing that "+
+				"makes room for it. Then the same gesture under the same operation id "+
+				"finishes it, where a fresh one would write every log that already holds "+
+				"the record again", d.Stream, ceilingSetting(d.Stream)))
 		case statelog.ReasonSuperseded:
 			return only(statelog.GateNewGesture, "a later gate record has undone "+
 				"this operation's since: start a new gesture, under a fresh operation "+

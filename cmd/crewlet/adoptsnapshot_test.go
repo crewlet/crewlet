@@ -77,7 +77,7 @@ func TestAdoptSnapshotOnANodeThatDoesNotKnowItSaysSo(t *testing.T) {
 // run first, the reanchor gives out again the numbers of what the snapshot holds.
 func TestAReanchorNamesTheSnapshotThatHoldsMore(t *testing.T) {
 	t.Parallel()
-	node := newFakeCapacityNode(t)
+	node := newFakeReanchorNode(t)
 	node.reanchorCase, node.reanchorCursor = string(statelog.ReanchorLost), 40
 	base := bootstrapForURL(t, node.server.URL)
 	const way = "crewlet retention adopt-snapshot -stream CREWLET_TRACKER_LOG"

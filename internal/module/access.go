@@ -236,6 +236,11 @@ type Level struct {
 	// a person makes the account there. The file has what a level adds to the one before
 	// it, and here is all of it.
 	Permissions []string
+
+	// Scopes are what the company's sign-in has to be allowed for it, beside what every
+	// one is ([SignIn.Scopes]): all of it, for one that writes often takes the place of
+	// one that reads.
+	Scopes []string
 }
 
 // maxPermissions is more than any vendor's page of them has (DigitalOcean's has some 200),
@@ -510,6 +515,7 @@ func (a at) level() Level {
 		"note":        func(v at) { l.Note = v.phrase(maxHint) },
 		"administers": func(v at) { l.Administers = v.flag() },
 		"permissions": func(v at) { l.Permissions = v.permissions() },
+		"scopes":      func(v at) { l.Scopes = v.scopes(); a.r.levelScopes = append(a.r.levelScopes, v) },
 		"is": func(v at) {
 			a.r.levelWords = append(a.r.levelWords, v)
 			v.oneOrMore(maxOptions, func(v at) {

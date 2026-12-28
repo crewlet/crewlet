@@ -26,3 +26,27 @@ func TestASizeIsSaidInThePersonsUnit(t *testing.T) {
 		}
 	}
 }
+
+// A SIZE THAT NOBODY CHOSE IS SAID TO A TENTH, AND NO LARGER THAN IT IS, since what it says is what somebody asks for next.
+//
+// Mutations: round to the nearest tenth; leave the half byte out; say a whole number of MiB to a tenth, or one of bytes at all.
+func TestASizeNobodyChoseIsSaidToATenth(t *testing.T) {
+	t.Parallel()
+	const twelveEight = 13743895347 // 12.8 GiB, as whole bytes.
+	for n, want := range map[int64]string{
+		twelveEight:           "12.8 GiB",
+		twelveEight - 1:       "12.7 GiB",
+		twelveEight + 100<<20: "12.8 GiB",
+		1<<30 + 1:             "1.0 GiB",
+		1<<30 - 1:             "1023.9 MiB",
+		1<<40 + 1<<39 + 1:     "1.5 TiB",
+		16 << 30:              "16 GiB",
+		1536 << 20:            "1536 MiB",
+		1<<20 - 1:             "1048575 bytes",
+		0:                     "0 bytes",
+	} {
+		if got := objstore.SizeAbout(n); got != want {
+			t.Errorf("SizeAbout(%d) = %q, want %q", n, got, want)
+		}
+	}
+}

@@ -476,9 +476,8 @@ func (l *localEstate) refresh(ctx context.Context, c *core, done chan struct{}) 
 // native halves where the company keeps them (n is nil before one). USAGE
 // ROWS ARE THE CORE'S ([HoldsEstate]), never the native runtime's: a company on
 // vendors hosting no code has none, so usage screens would get endless 503s.
-// WRITES ONLY WHILE THIS NODE PUBLISHES: a maintenance mode is the evidence a
-// capacity operation is established from, so every writer, the core's
-// included, is absent ([Engine.writeSide]) and a write answers "not here".
+// WRITES ONLY WHILE THIS NODE PUBLISHES: in maintenance mode every writer, the
+// core's included, is absent ([Engine.writeSide]) and a write answers "not here".
 // [estate.Backend.Current] is [Engine.admits], read per operation since a
 // backend outlives its posture: a node behind the company's configuration is
 // asked last, so its epoch's chart, units, scope and code limits answer only

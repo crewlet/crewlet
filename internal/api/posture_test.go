@@ -196,9 +196,6 @@ func TestThePostureMatrix(t *testing.T) {
 		forbd  = http.StatusForbidden
 		bad    = http.StatusBadRequest
 		absent = http.StatusNotFound
-		// unread is a 503 a wait clears: the route admitted the caller and
-		// the fixture's coordination read didn't answer.
-		unread = http.StatusServiceUnavailable
 		// stepUp is a 403 that says `step_up_required`: the caller may
 		// take the verb and has not proved who they are recently enough.
 		// Its own cell, because a 403 for a permission the caller lacks
@@ -285,18 +282,8 @@ func TestThePostureMatrix(t *testing.T) {
 			[len(shapes)]int{unath, unath, forbd, forbd, forbd, ok, forbd, ok, unath, forbd, forbd, ok, unath, forbd, stepUp}},
 		{"readmitting a node", "POST", "/worklet/retention/readmit/n1?confirm=n1", "",
 			[len(shapes)]int{unath, unath, forbd, forbd, forbd, ok, forbd, ok, unath, forbd, forbd, ok, unath, forbd, stepUp}},
-		// ADMITTED AS A 400: no target named.
-		{"resizing a stream", "POST", "/worklet/retention/capacity", "",
-			[len(shapes)]int{unath, unath, forbd, forbd, forbd, bad, forbd, bad, unath, forbd, forbd, bad, unath, forbd, stepUp}},
-		// ADMITTED AS A 503: this fixture's capacity window cannot be read.
-		{"the maintenance window's state", "GET",
-			"/worklet/retention/maintenance?stream=CREWLET_TRACKER_LOG", "",
-			[len(shapes)]int{unath, unath, forbd, forbd, forbd, unread, forbd, unread, unath, forbd, forbd, unread, unath, forbd, unread}},
-		{"abandoning a resize", "POST", "/worklet/retention/maintenance/abandon", "",
-			[len(shapes)]int{unath, unath, forbd, forbd, forbd, bad, forbd, bad, unath, forbd, forbd, bad, unath, forbd, stepUp}},
-		{"excluding a participant", "POST", "/worklet/retention/maintenance/exclude", "",
-			[len(shapes)]int{unath, unath, forbd, forbd, forbd, bad, forbd, bad, unath, forbd, forbd, bad, unath, forbd, stepUp}},
-		{"retiring a node", "POST", "/worklet/retention/maintenance/retire", "",
+		// ADMITTED AS A 400: no node named.
+		{"retiring a node", "POST", "/worklet/retention/retire", "",
 			[len(shapes)]int{unath, unath, forbd, forbd, forbd, bad, forbd, bad, unath, forbd, forbd, bad, unath, forbd, stepUp}},
 		{"the value a reanchor must echo", "GET",
 			"/worklet/retention/reanchor?stream=CREWLET_TRACKER_LOG", "",

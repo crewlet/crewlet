@@ -87,8 +87,8 @@ var ErrUnknownGrantFamily = errors.New("coord: an OAuth grant names a family thi
 // MaxGrantWords bounds each sentence a grant record carries: the vendor's
 // words for a renewal it refused, which a person reads beside the grant.
 // REASONED: an authorization server's error code and description, both cut
-// to 512 bytes where they are read (internal/mcp/oauth), and the sentence
-// around them.
+// to 512 bytes where they are read (internal/mcp/oauth), and what the engine
+// says of the likeliest reason.
 const MaxGrantWords = 1 << 10
 
 // MaxGrantScopes bounds the scopes a grant record names, as a sign-in asks
@@ -153,9 +153,18 @@ type OAuthGrant struct {
 	// as it is used, until somebody revokes it.
 	Expiry *time.Time `json:"expiry,omitempty"`
 
+	// Rolls is that a renewal moved Expiry on, as a server does that ends a grant only
+	// once nobody has used it for so long.
+	Rolls bool `json:"rolls,omitempty"`
+
+	// Fixed is that nothing renews it: its server issued no refresh token, so what it did
+	// issue is good until Expiry, or for as long as the server takes it.
+	Fixed bool `json:"fixed,omitempty"`
+
 	// Failure is the authorization server's words for the renewal it last
 	// refused for good, bounded and redacted, and FailedAt when: "" while
 	// the grant renews. A failed grant is one a person signs in to again.
+	// THE WORDS ALONE: whoever shows them says that it is a refusal.
 	Failure  string     `json:"failure,omitempty"`
 	FailedAt *time.Time `json:"failed_at,omitempty"`
 
@@ -235,6 +244,22 @@ const MaxOAuthGrantBytes = 208 << 10
 
 // Failed reports whether the grant's last renewal was refused for good.
 func (g OAuthGrant) Failed() bool { return g.Failure != "" }
+
+// Ends is when the grant runs out, whatever the engine does, as it reads at now. False is
+// that it does not as far as anybody knows: its server named no such time, or moves it on
+// with each renewal. One of those that nobody renewed in time has ended like any other.
+func (g OAuthGrant) Ends(now time.Time) (time.Time, bool) {
+	if g.Expiry == nil || g.Rolls && now.Before(*g.Expiry) {
+		return time.Time{}, false
+	}
+	return *g.Expiry, true
+}
+
+// Ended reports whether the grant has run out by now.
+func (g OAuthGrant) Ended(now time.Time) bool {
+	end, ends := g.Ends(now)
+	return ends && !now.Before(end)
+}
 
 // serverOf recovers the entry from a key of class, reporting false for a key
 // of another class or one this grammar did not write.

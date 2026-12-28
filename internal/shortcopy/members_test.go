@@ -27,23 +27,25 @@ func (s sizedServer) Jsz(opts *server.JSzOptions) (*server.JSInfo, error) {
 }
 
 // EACH MEMBER TELLS WHAT IT STORES ITSELF, this one's read here and the others' as they answer: what it may, does and has promised to, and of
-// each copy how far it has come, how long its server keeps what it holds, whether it is still written, and whether it is known to be whole.
+// each copy how far it has come, how long its server keeps what it holds, the most that it lets it take, whether it is still written, and
+// whether it is known to be whole.
 // One whose streams are off says no more than that, and one that gives no answer now is left out, whatever it said an hour ago.
 //
 // Mutations: tell what a member said before; leave out one whose streams are off, this member among them; tell what it stores by another's
-// answer; tell of the others where the asker has gone; vouch for no copy; leave out how long one is kept.
+// answer; tell of the others where the asker has gone; vouch for no copy; leave out how long one is kept, or how much it may take; say
+// of one without a limit what the broker does, -1.
 func TestEachMemberTellsWhatItStores(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		sized := func(member string, bytes uint64, keepsFor time.Duration, has store) (sizedServer, *streamCopy) {
-			c := with(held(member, 266, 1, 266), func(c *streamCopy) { c.bytes, c.keepsFor = bytes, keepsFor })
+		sized := func(member string, bytes uint64, ceiling int64, keepsFor time.Duration, has store) (sizedServer, *streamCopy) {
+			c := with(held(member, 266, 1, 266), func(c *streamCopy) { c.bytes, c.ceiling, c.keepsFor = bytes, ceiling, keepsFor })
 			return sizedServer{ownCopy{&c}, has}, &c
 		}
-		own, mine := sized("a", 30, 24*time.Hour, store{limit: 100, stored: 40, reserved: 35})
+		own, mine := sized("a", 30, 35, 24*time.Hour, store{limit: 100, stored: 40, reserved: 35})
 		w := &Watch{ns: own, stopped: writesAll, storeDir: t.TempDir(), wake: make(chan struct{}, 1), record: newRecord("a")}
 		w.record.said[idOf("d")] = report{at: time.Now().Add(-time.Hour), copies: copies(held("d", 9, 1, 9), false)}
 		w.record.stores[idOf("d")] = store{limit: 9}
-		b, _ := sized("b", 20, 48*time.Hour, store{limit: -1, stored: 70})
+		b, _ := sized("b", 20, -1, 48*time.Hour, store{limit: -1, stored: 70})
 		go func() {
 			for {
 				select {
@@ -69,7 +71,7 @@ func TestEachMemberTellsWhatItStores(t *testing.T) {
 			{Node: "b", Limit: -1, Stored: 70, Copies: map[string]Copy{"S": {Last: 266, Bytes: 20, MaxAge: 48 * time.Hour, Stopped: true}}},
 			{Node: "c", Off: true},
 		}
-		want := append([]Member{{Node: "a", Limit: 100, Stored: 40, Reserved: 35, Copies: map[string]Copy{"S": {Last: 266, Bytes: 30, MaxAge: 24 * time.Hour}}}}, others...)
+		want := append([]Member{{Node: "a", Limit: 100, Stored: 40, Reserved: 35, Copies: map[string]Copy{"S": {Last: 266, Bytes: 30, MaxAge: 24 * time.Hour, MaxBytes: 35}}}}, others...)
 		if got, err := w.Members(t.Context()); err != nil || !reflect.DeepEqual(got, want) {
 			t.Errorf("the members store %+v (%v), want %+v", got, err, want)
 		}
@@ -77,7 +79,7 @@ func TestEachMemberTellsWhatItStores(t *testing.T) {
 		w.mu.Lock()
 		w.record.judged[pair{"S", idOf("b")}], w.record.judged[pair{"S", idOf("c")}] = true, true // While both wrote theirs.
 		w.mu.Unlock()
-		want[0].Copies["S"] = Copy{Last: 270, Bytes: 30, MaxAge: 24 * time.Hour, Whole: true}
+		want[0].Copies["S"] = Copy{Last: 270, Bytes: 30, MaxAge: 24 * time.Hour, MaxBytes: 35, Whole: true}
 		if got, err := w.Members(t.Context()); err != nil || !reflect.DeepEqual(got, want) {
 			t.Errorf("asked again they store %+v (%v), want %+v", got, err, want)
 		}

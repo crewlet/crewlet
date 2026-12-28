@@ -32,6 +32,10 @@ type Webhook struct {
 	// it again by itself, or never.
 	Missed *Missed
 
+	// GivesUp is how long the vendor bears deliveries that fail before it stops sending any,
+	// nil for one that never stops or whose program sees it and switches the webhook on again.
+	GivesUp *GivesUp
+
 	// ID is what makes two deliveries the same one: the vendor's id of the event, the same
 	// in every try of it and at every address it is sent to. One that differs by address
 	// would wake an agent of both twice.
@@ -49,6 +53,14 @@ type Webhook struct {
 
 // Has reports whether w has such an address. A module without a webhook has none.
 func (w *Webhook) Has(a Address) bool { return w != nil && slices.Contains(w.Addresses, a) }
+
+// WakesFollowers reports whether any of the events wakes those who are in a conversation
+// already ([Audience.Followers]), without which nobody has to be remembered.
+func (w *Webhook) WakesFollowers() bool {
+	return slices.ContainsFunc(w.Events, func(e Event) bool {
+		return slices.ContainsFunc(e.For, func(a Audience) bool { return a.Followers })
+	})
+}
 
 // Fetches reports whether the program looks up more about any of w's events.
 func (w *Webhook) Fetches() bool {
@@ -175,7 +187,27 @@ type Missed struct {
 	Pace time.Duration
 }
 
+// GivesUp is a vendor that stops sending events once its deliveries fail for long enough,
+// tells nobody, and starts again only where a person has it do so. The engine knows when no
+// node of its own took any for so long, and says which addresses heard nothing since
+// (internal/redeliver).
+type GivesUp struct {
+	// After is how long it bears that.
+	After time.Duration
+
+	// Remedy is what a person does at the vendor then, in the words of its own pages.
+	Remedy string
+}
+
 const (
+	// MinGivesUp is the least that a module may name: the fleet keeps no shorter absence of
+	// its own (EdgeAwayThreshold in internal/coord).
+	MinGivesUp = time.Hour
+
+	// MaxGivesUp is the most: a longer absence leaves no record that it could be measured by
+	// (DeliveryRetention in internal/coord).
+	MaxGivesUp = 7 * 24 * time.Hour
+
 	// MaxHorizon is the longest a module may name. The fleet remembers what it took for
 	// longer (DeliveryRetention in internal/coord), or one that comes again would be taken
 	// for a new one.
@@ -233,6 +265,7 @@ func (a at) webhook() *Webhook {
 		},
 		"proof":      func(v at) { proof = &v },
 		"missed":     func(v at) { missed = &v },
+		"gives_up":   func(v at) { w.GivesUp = v.givesUp() },
 		"handshakes": func(v at) { v.oneOrMore(4, func(v at) { w.Handshakes = append(w.Handshakes, v.handshake()) }) },
 		"id":         func(v at) { w.ID = v.value() },
 		"at":         func(v at) { w.At = v.value() },
@@ -291,6 +324,15 @@ func (a at) missed(addresses []Address) *Missed {
 	}
 	a.r.asked = append(a.r.asked, asks)
 	return m
+}
+
+func (a at) givesUp() *GivesUp {
+	g := &GivesUp{}
+	a.object(keys{
+		"after":  func(v at) { g.After = v.span(MinGivesUp, MaxGivesUp) },
+		"remedy": func(v at) { g.Remedy = v.phrase(maxSentence) },
+	}, "after", "remedy")
+	return g
 }
 
 // byAddress reads what a webhook that has these addresses says of each: the value itself

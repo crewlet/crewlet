@@ -228,12 +228,9 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 				d.LinearizableReads, d.LinearizableReadsExpected = c.reads, expected
 			}
 		}
-		// THE FIELD THIS LOG'S CEILING IS SET BY, from the register's own
-		// declaration ([capacityBounds]), which `census_drift` names on
-		// the log's line: each log is sized by its own field.
-		if _, ceiling, known := capacityBounds(running.spec.Name); known {
-			d.CeilingField = ceiling.Field
-		}
+		// THE SETTING OF THIS LOG'S CEILING, which its alarms name with the
+		// command that changes it: each log is sized by its own.
+		d.CeilingField = ceilingField(running.domain)
 		// THE POINT THIS LOG'S TRIM COUNTS, under the operator's own
 		// policy and for this log alone — not the newest of every owner,
 		// and not the newest point whatever it covers. Under
@@ -259,16 +256,7 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 	}
 	in.Tombstones = fleetTombstones(perLog)
 
-	// THE CAPACITY WINDOWS, READ ONCE and handed to both the banner and the
-	// alarm, for the lag's reason: two reads a round trip apart could
-	// disagree about whether a window is open, and the report would show one
-	// answer under an alarm evaluated on the other. A log whose window
-	// couldn't be read is named as such ([readWindows]), never read as one
-	// with no window.
-	windows := readWindows(ctx, r.fleet)
-	in.Reading = r.reading(ctx, now, applyLag, r.windows.observe(ctx, now, windows), nodes)
-	in.Maintenance = r.openMaintenance(ctx, windows)
-	in.MaintenanceUnread = windows.unread
+	in.Reading = r.reading(ctx, now, applyLag, nodes)
 	return statelog.NewReport(in)
 }
 
@@ -390,114 +378,6 @@ func fleetTombstones(perLog [][]statelog.Tombstone) []statelog.Tombstone {
 	return out
 }
 
-// openMaintenance is every capacity operation one read found holding the fleet,
-// the oldest first, as the report shows it.
-//
-// EVERY ONE, oldest first: a window is per log and two can be open at once, each
-// waiting on its own nodes, so one reported alone hid what the other awaited.
-// The alarm still takes the oldest ([oldestWindow]). Read from the register, not
-// this node's coordinator, because whichever node ran the verb opened the
-// operation and every other is merely a PARTICIPANT, so a per-node memory is
-// useless. A log whose window could not be read is the report's
-// `maintenance_unread`, not here.
-func (r *retention) openMaintenance(ctx context.Context, read windowsRead) []statelog.MaintenanceReport {
-	var open []statelog.MaintenanceReport
-	for _, op := range read.open {
-		if r.judge != nil {
-			// UNJUDGED, NOBODY IS WAIVED: each retired participant is then
-			// reported as owing what any participant owes, the block's
-			// sentence says it couldn't judge, and the log says why.
-			var err error
-			op, err = r.judge(ctx, op)
-			r.windows.part(ctx, op.Stream, partRetired, err)
-		}
-		row := statelog.MaintenanceReport{
-			Stream: op.Stream, OperationID: op.OperationID,
-			Phase: string(op.Phase), Attempt: op.Attempt,
-			TargetMaxBytes: op.TargetMaxBytes, OriginalMaxBytes: op.OriginalMaxBytes,
-			Since: op.EnteredAt.UTC(), By: op.By, OperatorID: op.OperatorID,
-			Blocked:     op.Blocked,
-			AbandonedBy: op.AbandonedBy,
-		}
-		// WHAT COULDN'T BE READ IS SAID AS THAT, never as a list: a list
-		// formed from nothing named every participant as owing a restart,
-		// or no admission as holding the window, and both surfaces print
-		// either as a fact. ONE READ OF THE ACKNOWLEDGEMENTS serves the
-		// list and the block's sentence, which an abandoned window's seal
-		// decides ([statelog.BlockedDetail]).
-		acks, err := windowAcks(ctx, r.fleet, op)
-		r.windows.part(ctx, op.Stream, partAcks, err)
-		row.AcksUnread = err != nil
-		if err == nil {
-			row.ParticipantsMissing = outstanding(op, acks)
-		}
-		row.BlockedDetail = statelog.BlockedDetail(op, acks, err)
-		held, err := holdingAdmissions(ctx, r.fleet, op)
-		r.windows.part(ctx, op.Stream, partAdmissions, err)
-		row.AdmissionsBlocking, row.AdmissionsUnread = held, err != nil
-		open = append(open, row)
-	}
-	return open
-}
-
-// outstanding names the participants the window's next step is still waiting
-// for: at `opened`, those with no restart into a maintenance mode recorded
-// ([statelog.BaselineMissing], what the baseline reads); from the baseline to
-// the seal, those whose acknowledgement the seal does not take yet
-// ([statelog.SealOutstanding], the seal's own rule); and once sealed, nobody,
-// since the verify and the release wait on no node. The seal's rule alone is
-// wrong elsewhere: at `opened` it names every node though the next step is the
-// operator's, and at `sealed` or `confirmed` it would name a node restarted
-// after the seal. FORMED ONLY FROM ACKNOWLEDGEMENTS THAT WERE READ: an
-// unreadable register answered as everyone or as "nobody" misdirects an
-// operator, so the report says it couldn't read them ([windowAcks]).
-func outstanding(op coord.MaintenanceOperation, acks []coord.MaintenanceAck) []string {
-	switch op.Phase {
-	case coord.PhaseSealed, coord.PhaseConfirmed:
-		return nil
-	case coord.PhaseOpened:
-		return statelog.BaselineMissing(op, acks)
-	}
-	return statelog.SealOutstanding(op, acks)
-}
-
-// windowAcks reads a window's acknowledgements where anything about it reads
-// them: every phase before the seal holds, which is what [outstanding] and an
-// abandoned window's sentence judge. Once it has sealed nothing does, and none
-// is read.
-func windowAcks(ctx context.Context, fleet coord.Fleet,
-	op coord.MaintenanceOperation) ([]coord.MaintenanceAck, error) {
-
-	switch op.Phase {
-	case coord.PhaseSealed, coord.PhaseConfirmed:
-		return nil, nil
-	}
-	if fleet == nil {
-		return nil, errNoFleet
-	}
-	return fleet.MaintenanceAcks(ctx, op.Stream)
-}
-
-// holdingAdmissions names the nodes whose admission keeps a window at `opened`
-// from sending anything ([statelog.AdmissionBlocks]), and none past it, where
-// no step reads one. An unreadable register is an error rather than nobody: an
-// empty list reads as nothing holding the window.
-func holdingAdmissions(ctx context.Context, fleet coord.Fleet,
-	op coord.MaintenanceOperation) ([]string, error) {
-
-	if op.Phase != coord.PhaseOpened {
-		return nil, nil
-	}
-	if fleet == nil {
-		return nil, errNoFleet
-	}
-	admissions, err := fleet.Admissions(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return statelog.AdmissionBlocks(admissions, op.Waived()), nil
-}
-
 // decisionOf turns a published floor back into the decision that wrote it.
 //
 // THE PUBLISHED ROW IS THE AUTHORITY, not a fresh evaluation: which term came
@@ -561,11 +441,10 @@ func (r *retention) replica() statelog.ReplicaReport {
 //
 // A FIELD THIS NODE CANNOT MEASURE IS LEFT AT ITS ZERO VALUE, which every
 // condition reads as "nothing to report" rather than as "at the floor" — see
-// [statelog.Reading]. That is what lets a node with no recorder, no search
-// backend and no maintenance in flight evaluate the same table as one with all
-// three.
+// [statelog.Reading]. That is what lets a node with no recorder and no search
+// backend evaluate the same table as one with both.
 func (r *retention) reading(ctx context.Context, now time.Time,
-	applyLag time.Duration, windows []judgedWindow, nodes nodesRead) statelog.Reading {
+	applyLag time.Duration, nodes nodesRead) statelog.Reading {
 
 	out := statelog.Reading{ApplyLag: applyLag}
 	// WHAT IS UP NOW, so an alarm that clears past its raise is judged against
@@ -611,7 +490,6 @@ func (r *retention) reading(ctx context.Context, now time.Time,
 	if r.issuer != nil {
 		r.issuer(&out)
 	}
-	oldestWindow(now, windows, &out)
 	nodes.reading(now, &out)
 	r.observed(&out, window)
 	// HOW FAR THIS NODE'S CLOCK, AND THE BROKER MEMBER'S, STAND FROM THE
@@ -626,33 +504,6 @@ func (r *retention) reading(ctx context.Context, now time.Time,
 func (r *retention) measures() nodeMeasures {
 	return nodeMeasures{db: r.db, metrics: r.metrics, objectives: r.objectives, boxes: r.boxes,
 		settings: r.settings, volumes: r.volumes}
-}
-
-// oldestWindow is the oldest capacity window the alarm judges open.
-//
-// THE OLDEST, because the alarm is about how long publishing has been stopped
-// and two open operations do not stop it twice. JUDGED, not merely read
-// ([windowWatch.observe]): a window this node last read open and can't read
-// now is still the window it knows of, AS OLD AS IT WAS WHEN THAT READ
-// ANSWERED, never aged on this node's clock since. Aged, a window last read
-// open at 59 minutes crossed the hour during a two-minute blip and raised the
-// alarm about a window that might have closed meanwhile. So a blip neither
-// clears a firing alarm nor raises one, and the detail says when the figure
-// was read.
-func oldestWindow(now time.Time, windows []judgedWindow, out *statelog.Reading) {
-	for _, w := range windows {
-		if w.op.EnteredAt.IsZero() {
-			continue
-		}
-		if since := w.readAt.Sub(w.op.EnteredAt); since > out.MaintenanceOpenFor {
-			out.MaintenanceOpenFor, out.MaintenancePhase = since, string(w.op.Phase)
-			out.MaintenanceStream = w.op.Stream
-			out.MaintenanceUnreadable, out.MaintenanceReadAgo = w.unreadable, 0
-			if w.unreadable {
-				out.MaintenanceReadAgo = now.Sub(w.readAt)
-			}
-		}
-	}
 }
 
 // applyLagOf is how far behind one log is for the alarm table: by the request
@@ -767,8 +618,8 @@ type logCensus struct {
 // enforces, never the Tier A figure this node would CREATE the stream with
 // ([stateLog.specOf]), which an existing stream ignores: a raised
 // `stream.code_log_max_bytes` would grow the census and silence the alarm, a
-// `crewlet retention set-capacity` resize would leave it stale, and unset it is
-// each node's own disk-derived figure, so two nodes would judge one log apart.
+// change for the whole fleet would leave it stale, and unset it is each node's
+// own disk-derived figure, so two nodes would judge one log apart.
 func (c logCensus) expectedAt(holds uint64, read bool, minAge time.Duration) (int, bool) {
 	census := c.census
 	if c.clients != nil {

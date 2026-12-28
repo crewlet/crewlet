@@ -254,12 +254,6 @@ the key it presented. Keyring rotation moves the broker with no step of its
 own. Nothing is encrypted: keep the ports on a private network
 ([The fleet's broker admits only its own nodes](deployment.md#the-fleets-broker-admits-only-its-own-nodes)).
 
-**A capacity seal counts every broker.** Changing a log's byte ceiling restarts
-the fleet into maintenance mode, and the seal proving no queued request
-survived needs every data node and every broker member to acknowledge, whatever
-its roles
-([who has to acknowledge](retention.md#who-has-to-acknowledge)).
-
 ### A member that is gone for good
 
 Two records say who the members are and can disagree: the presence leases, and
@@ -286,11 +280,10 @@ crewlet fleet broker remove node-c -confirm node-c
 
 The group counts a voter by its raft **peer id**, derived from its node id, and
 a member hears another's *name* only from that server itself. So once the
-survivors have restarted since the member died (a rolling upgrade does it, and
-so do the restarts a capacity seal takes), none can name it: `list` shows it as
-`(name unknown)` with its peer id. Removing by the node id you know still
-works, since the removal goes by the id the node id hashes to; if you no longer
-know which node it was, remove it by the peer id `list` shows:
+survivors have restarted since the member died (a rolling upgrade does it),
+none can name it: `list` shows it as `(name unknown)` with its peer id. Removing
+by the node id you know still works, since the removal goes by the id the node
+id hashes to; if you no longer know which node it was, remove it by the peer id `list` shows:
 
 ```
 crewlet fleet broker remove -peer 9iReXzcw -confirm 9iReXzcw
@@ -430,10 +423,7 @@ the broker:
   the stateless node.
 - **It is never counted as a copy.** The trim waits on data nodes' positions
   only, and the search fan-out divides its buckets between data nodes only (a
-  stateless node publishes to no state log). A capacity operation asks the data
-  nodes and every broker **member** to acknowledge, whatever their roles; a
-  leaf's broker queues nothing, so a stateless leaf is not asked
-  ([who has to acknowledge](retention.md#who-has-to-acknowledge)).
+  stateless node publishes to no state log).
 
 Seat admission on a stateless node asks a data node whether its copies of the
 tracker, the knowledge base and chat are level with their logs, so it claims no
@@ -692,9 +682,9 @@ crewlet fleet drain node-b
 - **`restart`**: the node drains, goes down and is started again, by
   [`crewlet run`](../reference/cli.md#crewlet-run) or by what always starts
   [`crewlet engine`](../reference/cli.md#crewlet-engine) again (Kubernetes,
-  systemd). `-mode` has it come back in a
-  [maintenance mode](retention.md#the-three-modes), or out of one, for that start
-  alone.
+  systemd). `-mode` has it come back in
+  [maintenance mode](../concepts/object-store.md#maintenance-mode), or out of it, for that
+  start alone.
 - **`drain`**: the node drains and stays up, taking no work and serving its
   dashboard, until somebody restarts it. What its agents had running in boxes
   there goes on until it is done, and the node keeps the seat of each of them that
@@ -941,9 +931,9 @@ nothing.
 when the first is back: a node is gone only beside another that was heard all that time. An
 alarm that stood before goes on standing.
 
-**Neither is raised** for a node somebody drained or stopped, for one in a
-[maintenance mode](retention.md#the-three-modes), for one that starts for the first time, or
-for one evicted from every log.
+**Neither is raised** for a node somebody drained or stopped, for one in
+[maintenance mode](../concepts/object-store.md#maintenance-mode), for one that starts for the
+first time, or for one evicted from every log.
 
 ### Removing a data node for good
 

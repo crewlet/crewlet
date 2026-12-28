@@ -101,7 +101,7 @@ func TestAnMCPServersConditionIsTheFleetsStatusRecords(t *testing.T) {
 		"node-c": {},
 	}
 
-	got := mcpConditions(c, statuses, nil)
+	got := mcpConditions(c, statuses, nil, now)
 	if len(got) != 2 || got[0].Server != "docs" || got[1].Server != "github" {
 		t.Fatalf("conditions = %+v, want docs and github: archive is turned off", got)
 	}

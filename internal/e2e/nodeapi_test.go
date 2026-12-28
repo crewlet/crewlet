@@ -280,7 +280,7 @@ func wireAPI(
 		Secrets:   secretSurface,
 		Setup:     setupSurface,
 		Retention: backends.Fleet,
-		Capacity:  e,
+		StateLogs: e,
 		// THE FLEET BROKER'S MEMBERSHIP, through the engine's own surface,
 		// as `crewlet run` wires it.
 		FleetBroker:   e.FleetBroker(),

@@ -48,8 +48,7 @@ func (c consentSignIns) SignOutConsent(ctx context.Context, kind integration.Kin
 func (c consentSignIns) SignInCallback() string { return c.e.CallbackURL() }
 
 func (c consentSignIns) ConsentHeld(ctx context.Context, kind integration.Kind) (bool, error) {
-	g, found, err := c.e.IntegrationGrant(ctx, kind)
-	return found && !g.Failed(), err
+	return c.e.IntegrationSignedIn(ctx, kind)
 }
 
 // consentAnswer is a sign-in's record as the routes answer it: never its
@@ -66,8 +65,8 @@ func consentErr(err error) error {
 		return &setupapi.ConsentRefusal{Status: refused.Status, Detail: refused.Reason + ". " + refused.Remedy}
 	}
 	for engineErr, routeErr := range map[error]error{
-		engine.ErrNoConsentProduct:       setupapi.ErrNoConsent,
-		engine.ErrNoConsentCallback:      setupapi.ErrNoConsentAddress,
+		engine.ErrNoIntegrationSignIn:    setupapi.ErrNoConsent,
+		engine.ErrNoCallbackAddress:      setupapi.ErrNoConsentAddress,
 		engine.ErrIntegrationNotSignedIn: setupapi.ErrConsentNotSignedIn,
 		engine.ErrNoSignIn:               setupapi.ErrNoConsentSignIn,
 	} {

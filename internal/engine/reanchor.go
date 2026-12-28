@@ -997,7 +997,7 @@ func (e *Engine) runningStream(stream string) (*runningLog, error) {
 	}
 	running := s.logOf(stream)
 	if running == nil {
-		return nil, &UnknownStreamError{Stream: stream, Streams: maintenanceStreams()}
+		return nil, &UnknownStreamError{Stream: stream, Streams: registeredStreams()}
 	}
 	return running, nil
 }

@@ -68,12 +68,6 @@ type domainHost interface {
 	// so one derived from free space alone is refused on roomy machines.
 	StreamBudget(ctx context.Context) (jetstream.StorageBudget, error)
 
-	// GrowthBudget is how far a running log's ceiling may be raised: an
-	// update is checked by the metadata group's leader, not weighed against
-	// a member's own room as a create is. A capacity operation resizes an
-	// existing stream, so it is held to this one.
-	GrowthBudget(ctx context.Context) (jetstream.StorageBudget, error)
-
 	// DomainStreamCeiling is the ceiling a domain's stream already holds,
 	// and whether it exists. An existing log reserves what it holds, not
 	// what it would ask for now, so a restart sizes as the first boot did.

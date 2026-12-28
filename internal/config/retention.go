@@ -354,9 +354,9 @@ const (
 	// mutation log beside it is 16.2 GiB, and the mutation log is created at 8.1 GiB
 	// (docs/guides/replication.md).
 	// Once the streams exist, its own ratio is the two logs' crewlet.statelog.log.bytes_per_day,
-	// domain code against domain tracker, and `crewlet retention set-capacity` moves the code
-	// log to that share of the mutation log's ceiling, since a log keeps the ceiling it was
-	// created with.
+	// domain code against domain tracker, and `crewlet fleet set stream.code_log_max_bytes=…` moves
+	// the code log to that share of the mutation log's ceiling, since a log keeps the ceiling it was
+	// created with until the fleet is set to another.
 
 	// A HALF SUFFICES WHILE THE CODE LOG TAKES AT MOST HALF OF WHAT THE MUTATION LOG TAKES A DAY, so
 	// half the mutation log's ceiling fills no sooner under a blocked trim. That is only a company

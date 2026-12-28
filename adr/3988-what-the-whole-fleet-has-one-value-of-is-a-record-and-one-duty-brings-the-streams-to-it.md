@@ -10,6 +10,7 @@
   - `internal/queue/jetstream.TestWhatTheFleetHasOneValueOfRefusesNoNode`
   - `internal/queue/jetstream.TestFewerCopiesAreGoneByAtOnce`
   - `internal/queue/jetstream.TestCopiesAreMarkedUntilTheyAreThere`
+  - `internal/queue/jetstream.TestAStreamsSizeChangesAlone`
   - `internal/queue/jetstream.TestAStartNeedsEveryMemberOnlyToPlaceAStream`
   - `internal/queue/jetstream/jetstreamtest.TestAStreamsCopiesChangeWhileItIsWritten`
   - `internal/queue/jetstream/jetstreamtest.TestAMemberThatIsAwayHoldsNoStreamUp`
@@ -25,6 +26,7 @@
   - `internal/engine.TestNoStreamWaitsForOneThatCannotGoOn`
   - `internal/engine.TestAnotherHolderGoesOnFromWhatTheStreamsSay`
   - `internal/engine.TestEverySettingOfTheFleetIsBroughtAbout`
+  - `internal/engine.TestAStreamIsMadeSmallerOnlyWhileItHoldsLittle`
   - `internal/engine.TestANodeMakesItsStreamsWithWhatTheFleetHasSet`
   - `internal/engine.TestASyncWindowNeedsTheFleetToKeepThreeCopies`
   - `internal/engine.TestNoNodeLosesTheCopiesItGoesBy`
@@ -35,10 +37,12 @@
 
 ## The decision
 
-How many copies the fleet's streams have, and how long the company's events are kept, stood in
-every node's file, though a fleet has one broker and each stream one configuration. So the
-files had to agree, a node whose file didn't was refused at its start, and a change took a
-restart of every node.
+How many copies the fleet's streams have, how long the company's events are kept, and how large
+each log and the bucket of the company's files may get stood in every node's file, though a
+fleet has one broker and each stream one configuration. So the files had to agree: a node whose
+file gave another number of copies, or another age, was refused at its start, and another size
+of a log did nothing. A change took a restart of every node, and for a log's size a stop of the
+company's writes.
 
 Now it is one record in the coordination store, written by compare-and-set, with who changed it
 and when. One node at a time, which holds the duty `fleet-settings`, compares what each stream
@@ -79,10 +83,14 @@ keeps its copies until each that may lead is known to hold all that any other do
 server that has held them against its own.
 
 **No stream changes while one of its servers would refuse it.** Each server holds a change against its
-own store, and what one refuses the others have all the same. One that may store less than its streams
-may take refuses even a shorter age, runs its copy on as it was, and doesn't open it at its next start.
-So the change waits and names that server. A setting is there once each server that runs says that its
-own copy has it.
+own store, and what one refuses the others have all the same. One that lacks the room for a larger log
+refuses that, and one that may store less than its streams may take refuses even a shorter age. It runs
+its copy on as it was, and doesn't open it at its next start. So the change waits and names that server.
+A setting is there once each server that runs says that its own copy has it.
+
+**No stream is made smaller than leaves it room to write.** A full one refuses what is new, so
+one that holds too much stays as it is until its trim, or the files' deletion, has brought it
+down. Nobody has to do anything for that, and no alarm says it.
 
 ## Why the obvious alternatives are wrong
 
@@ -97,6 +105,10 @@ it is the streams say themselves.
 **A write that only the duty's holder can make.** The broker takes no condition on a change of
 a stream's configuration. What a late one takes back is found at the next look, as far as the
 record has a value for it.
+
+**Stopping the company's writes while a log gets another size.** It kept a late write of the old
+size from landing after the new one. But such a write is put right at the next look, and nothing
+is lost meanwhile: a log refuses what it has no room for, and never drops what it holds.
 
 **Checking better that the files agree.** What costs is the restart of every node, not the
 check.

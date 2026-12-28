@@ -93,6 +93,14 @@ func TestADefinitionSaysWhatItsFileSays(t *testing.T) {
 	if !slices.Equal(w.Addresses, []Address{AddressCompany}) || w.Proof.Kind != ProofHMAC || w.Proof.Part != "v1" || w.Proof.Time.Within != 5*time.Minute {
 		t.Errorf("the webhook is %+v", w)
 	}
+	for i, want := range []time.Duration{MostFollows, MostFollows, MostFollows, MostFollows, 168 * time.Hour} {
+		if got := w.Events[i].Follows; got != want {
+			t.Errorf("whoever acted in %q follows for %v, want %v", w.Events[i].Did, got, want)
+		}
+	}
+	if e := mustParse(t, tracker(t, "follows: 168h", "follows: false")).Webhook.Events[4]; e.Follows != 0 {
+		t.Errorf("a file whose page events nobody follows by has them follow for %v", e.Follows)
+	}
 	if len(w.Events) != 5 || !w.Events[1].Whole || !w.Events[2].TellAuthor || !w.Events[3].By.IsZero() {
 		t.Errorf("the events are %+v", w.Events)
 	}
@@ -256,7 +264,7 @@ func TestAWrongDefinitionIsRefusedWithItsLine(t *testing.T) {
 		"an argument not there":      {[]string{"issues/{args.issue}/comments", "issues/{args.number}/comments"}, "which is none of its arguments"},
 		"a setting nothing uses":     {[]string{"    api_key: {kind", "    note: {kind: text, label: Note}\n    api_key: {kind"}, "company.settings.note is asked for, and nothing uses it"},
 		"a kept value nobody brings": {[]string{"    keeps: {team: team.name}\n", ""}, "is kept, and nothing brings it"},
-		"a kept value brought twice": {[]string{"echo: challenge}", "echo: challenge, unsigned: true, keep: signing_secret}"}, "is made or issued already"},
+		"a kept value brought twice": {[]string{"echo: challenge}", "echo: challenge, unsigned: true, keep: signing_secret}"}, "is made, issued or signed in for already"},
 		"a name the engine fills":    {[]string{"    nickname: {kind", "    handle: {kind: text, label: Handle}\n    nickname: {kind"}, "is a name the engine fills itself"},
 		"asked under a later one":    {[]string{"only: {plan: enterprise}", "only: {triage: x}"}, "which is no setting before it"},
 		"asked under no option":      {[]string{"only: {plan: enterprise}", "only: {plan: free}"}, "none of \"plan\"'s options"},

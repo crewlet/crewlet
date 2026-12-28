@@ -121,7 +121,7 @@ func (s *Service) vetted(w http.ResponseWriter, r *http.Request, state ToolState
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), setup.VerifyBudget)
 	defer cancel()
-	field, verdict, err := state.Module.of.Vet(ctx, seat, typed, s.formValues(typed, against), s.resolve, s.asks)
+	field, verdict, err := state.Module.of.Vet(ctx, seat, typed, s.formValues(typed, against), s.resolve, s.means)
 	status := http.StatusBadRequest
 	switch {
 	case errors.Is(err, setup.ErrUnusableInput):

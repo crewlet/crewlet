@@ -848,9 +848,11 @@ stream:
                                     #   naming the field, the bytes it needed
                                     #   and the bytes the broker had. Every one
                                     #   of them is the value a stream is
-                                    #   CREATED with: editing it later changes
-                                    #   nothing until `crewlet retention
-                                    #   set-capacity` does.
+                                    #   CREATED with. A log that exists takes
+                                    #   another from the whole fleet, with no
+                                    #   restart (guides/node-settings.md,
+                                    #   "Settings of the whole fleet"):
+                                    #   crewlet fleet set stream.tracker_log_max_bytes=16GiB
                                     #   WHAT THE BROKER CAN GRANT is
                                     #   `store_max_bytes` wherever you set one,
                                     #   and Tier A refuses a limit smaller than
@@ -1089,8 +1091,8 @@ stream:
                                     #   8.1 GiB). Once the streams exist, the
                                     #   ratio the two logs' bytes_per_day
                                     #   show in `crewlet retention status` is
-                                    #   its own, and `crewlet retention
-                                    #   set-capacity` moves this log to it
+                                    #   its own, and `crewlet fleet set` moves
+                                    #   this log to it
                                     #   (guides/replication.md, "What the code
                                     #   log's reservation costs"). A push
                                     #   record names its pack and never
@@ -1107,10 +1109,8 @@ stream:
                                     #   that hosts no code
                                     #   and is short of broker room sets the
                                     #   1 GiB floor (1073741824) BEFORE the
-                                    #   first boot; a stream that exists keeps
-                                    #   its ceiling, so after it `crewlet
-                                    #   retention set-capacity` is what lowers
-                                    #   this one and raises another
+                                    #   first boot; after it `crewlet fleet set`
+                                    #   lowers this one and raises another
   # tracker_retention:              # when the log may be trimmed. Every term
                                     #   here is a statement about the OPERATOR's
                                     #   estate rather than the company's policy,
@@ -1295,10 +1295,10 @@ store:
                                     #   broker's limit and what its state logs'
                                     #   five eighths and a 1 GiB coordination
                                     #   floor leave. A full bucket refuses
-                                    #   uploads, never the fleet's leases. A
-                                    #   data node raises an existing bucket to
-                                    #   a larger figure at boot where the
-                                    #   broker has room, and never lowers it.
+                                    #   uploads, never the fleet's leases. The
+                                    #   figure a bucket is CREATED with: one that
+                                    #   exists takes another by `crewlet fleet
+                                    #   set store.objects.nats_max_bytes=…`.
                                     #   REFUSED with backend s3
   #   s3:                           #   REFUSED unless backend is s3
   #     endpoint: ""                #   the S3 API's base URL; empty is Amazon
@@ -2025,6 +2025,11 @@ roles:
 - **An agent's own secret is never in the settings.** You paste it on the agent's own form, where no program makes it. The engine signs in with it, shows which account that is, and tells you when the app stops taking it. Every agent needs an account of its own, and turning an agent off deletes the secret you pasted.
 - **A credential the app gives for a while**, such as a token that lives an hour, is fetched when the agent needs it and renewed while it works, as the module's file says. Nobody pastes it, and the settings never name it.
 - **Some apps renew it only for a token that works once**, and give the next one with each answer. You paste the first on the connection's form, and the company goes on from there: one node renews for all of them, and seals the next token before anything goes out. The form has no **Test** for it, since a test would use it up, so the connection is tried when you save. Where its row says that the token was refused, paste a new one: what you paste last is what counts.
+- **At some apps somebody of the company signs in** ([ADR-4038](https://github.com/crewlet/crewlet/blob/main/adr/4038-a-module-declares-a-persons-sign-in-and-the-engine-makes-it.md)). First register an app of your own there: the connection's form shows the redirect URI it needs, and takes its client ID and secret. Save, then press **Sign in** beside the row. You sign in and agree at the app, and are sent back. From then on what the module does there as the company is done as you, so sign in as somebody who may do all of it. It takes an administrator who signed in to Crewlet recently, and [`api.external_url`](../concepts/configuration.md#what-tier-a-must-state-once-the-api-is-served).
+    - **The engine keeps the sign-in** sealed among [its own keys](../concepts/secret-store.md#the-engines-own-keys-share-the-bucket-and-never-the-namespace), renews it, and sends it only with the module's requests. An app that lets nobody renew one has you sign in again when it ends, and the connection's row says so two weeks ahead.
+    - **It asks for what the module and your agents' levels need now.** After you gave an agent a level that needs more, or left something out at the app, the row says what is missing. Sign in again to allow it.
+    - **Another client ID or address holds it back** until somebody signs in again.
+    - **Disconnecting ends it** at the app, where the app offers that, and deletes it here. So does [signing out alone](../reference/api-endpoints.md#secrets--the-companys-credentials-auth-gated). Where another connection signs in at the same app, ending one could end both, so it is only deleted here, and you are told where to end it yourself.
 - **Texts go in quotes** where YAML would read something else: an account number is a text.
 - **What an agent's own tools in its box need**, such as a token in a variable, a settings file or [git's sign-in at the app's host](../concepts/code-sandbox.md#git-at-an-installed-modules-host), the module's file names and the launch puts there ([An agent's own integration credentials](../concepts/code-sandbox.md#an-agents-own-integration-credentials)).
 - **A secret is masked wherever the settings are shown.** On a node that couldn't read the module's package every answer is, because only the package says which of them is a secret.
@@ -2327,7 +2332,7 @@ code:
       import: { url: "https://forge.example.com/acme/api.git", credential: "${LEGACY_API_TOKEN}" }   # read at its create
 ```
 
-`code.backend` is `gitlet` or `none`; unset is `none` (no vendor block names a host the engine runs in Gitlet's place). Any other value is refused. `gitlet` turns on **Gitlet**, the engine's own git host. Only that setting is published to every signed-in reader, as [`services.code` on the org answer](../reference/api-endpoints.md#get-org), because it decides whether the dashboard draws its Gitlet workspace. Access is the Gitlet permission (`gitlet`), given to a person, a token or a service account like every [app](../concepts/identity-and-access.md#access-admin-and-one-permission-per-app), and held by every agent seat. Refs and packs are records on the code log; every data node runs a **committer** that decides the pushes asked of it. A push goes to its repository's committer, the first data node in a rendezvous order of the repository's id; if it stops or answers nothing, the runner-up takes over with the same push id. A node in a [maintenance mode](../guides/retention.md#the-three-modes) decides none and refuses a push as a node that ran nothing; while the whole fleet is in one, no push is committed. Like `tracker.backend`, it is part of a node's **native runtime**, built once per process from the first company the node runs: a node that has run no company yet starts Gitlet at the activation, no restart; on every other node a revision turning it on or off takes effect at each node's restart, said by a `native_backend_needs_restart` warning naming `code.backend` (see [A native backend changes at a restart](../concepts/control-plane.md#a-native-backend-changes-at-a-restart)). Its log, like every state log, runs on every data node from boot whether or not the company hosts code, on the stream that survives a restart (above).
+`code.backend` is `gitlet` or `none`; unset is `none` (no vendor block names a host the engine runs in Gitlet's place). Any other value is refused. `gitlet` turns on **Gitlet**, the engine's own git host. Only that setting is published to every signed-in reader, as [`services.code` on the org answer](../reference/api-endpoints.md#get-org), because it decides whether the dashboard draws its Gitlet workspace. Access is the Gitlet permission (`gitlet`), given to a person, a token or a service account like every [app](../concepts/identity-and-access.md#access-admin-and-one-permission-per-app), and held by every agent seat. Refs and packs are records on the code log; every data node runs a **committer** that decides the pushes asked of it. A push goes to its repository's committer, the first data node in a rendezvous order of the repository's id; if it stops or answers nothing, the runner-up takes over with the same push id. A node in [maintenance mode](../concepts/object-store.md#maintenance-mode) decides none and refuses a push as a node that ran nothing; while the whole fleet is in one, no push is committed. Like `tracker.backend`, it is part of a node's **native runtime**, built once per process from the first company the node runs: a node that has run no company yet starts Gitlet at the activation, no restart; on every other node a revision turning it on or off takes effect at each node's restart, said by a `native_backend_needs_restart` warning naming `code.backend` (see [A native backend changes at a restart](../concepts/control-plane.md#a-native-backend-changes-at-a-restart)). Its log, like every state log, runs on every data node from boot whether or not the company hosts code, on the stream that survives a restart (above).
 
 **Where git is served is Tier A's.** A node with the `gitlet` [role](../concepts/configuration.md#noderoles) (every node declaring no roles) builds Gitlet when its runtime is built for a company setting `code.backend: gitlet`: a disposable cache of the repositories on its own disk, sized and placed by the node's [`gitlet` block](#tier-a), and git 2.55 or newer on its `PATH` (a client needs 2.40), checked at boot; an older git refuses to start, naming version and path. The role needs `ingress`, since git is served on the API listener.
 
