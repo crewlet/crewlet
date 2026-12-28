@@ -133,6 +133,7 @@ func TestASnapshotFromBeforeAReanchorIsNotPutBack(t *testing.T) {
 	n.drops(t, false)
 	e, back := bootNode(t, &later, n.cfg)
 	waitUntil(t, 20*time.Second, "the loop to read the log to its end", e.core.Load().log.Domain(tracker).runner.Drained)
+	goesOnWithoutTheFirst(t, e)
 	reanchorWhatItIsAheadOn(t, e)
 	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
 	retitle(t, e, "op-since", "t-1", "written since the reanchor")

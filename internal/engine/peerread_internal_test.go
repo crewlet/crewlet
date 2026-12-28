@@ -174,6 +174,7 @@ func TestAnAnswerEndsTheQuestionOfANodeThatTakesItsRows(t *testing.T) {
 			stopNode(p, back)
 
 			e, back := bootNode(t, &n.node, n.cfg)
+			goesOnWithoutTheFirst(t, e)
 			view, err := e.ReanchorStatus(ctx, stream)
 			if err != nil {
 				t.Fatal(err)

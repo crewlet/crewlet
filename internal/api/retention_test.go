@@ -145,7 +145,7 @@ func (f *fakeStateLog) Reanchor(_ context.Context, req engine.ReanchorRequest) (
 	if f.gestureErr != nil {
 		return engine.Reanchored{EmailStopped: f.emailStopped, EmailStoppedAlready: f.emailStood}, f.gestureErr
 	}
-	if f.plan.Generation == 0 {
+	if f.plan.Case == "" { // one beside a node that serves the log opens no generation
 		return engine.Reanchored{}, errors.New("not exercised here")
 	}
 	return engine.Reanchored{ReanchorPlan: f.plan, EmailStopped: f.emailStopped, EmailStoppedAlready: f.emailStood}, nil

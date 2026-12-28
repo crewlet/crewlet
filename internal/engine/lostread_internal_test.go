@@ -58,6 +58,17 @@ func beforeACopy(t *testing.T) *lostRead {
 	return n
 }
 
+// goesOnWithoutTheFirst evicts the node that wrote what the copy holds: it isn't coming back, and by its last row it may
+// still serve each log as it is, so a reanchor would wait for it. WHERE THE CASE IS ABOUT e ALONE.
+func goesOnWithoutTheFirst(t *testing.T, e *Engine) {
+	t.Helper()
+	res, err := e.NodeGate().Evict(t.Context(), GateRequest{Node: "node-a", OpID: statelog.NewOpID(time.Now(), "gone-for-good"),
+		By: gateOperator, Force: true})
+	if err != nil || !res.Complete() {
+		t.Fatalf("the eviction of who is gone = %+v (%v), want every log to hold it", res, err)
+	}
+}
+
 // readsOn is the node reading on from there, up to its last writes.
 func (n *lostRead) readsOn(t *testing.T, beside ...string) {
 	t.Helper()
@@ -367,6 +378,7 @@ func TestANodeAsksWhereItHadReadMoreThanIsLeft(t *testing.T) {
 				names = "can't be read"
 			}
 
+			goesOnWithoutTheFirst(t, e)
 			stream := worklet.Domain{}.Stream().Name
 			view, err := e.ReanchorStatus(t.Context(), stream)
 			if err != nil || view.Case != statelog.ReanchorLost {
