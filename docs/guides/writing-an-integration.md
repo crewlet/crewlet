@@ -245,4 +245,4 @@ A package holds `module.yaml`, `README.md`, `LICENSE`, `logo.svg`, and `module.w
 2. **Push it** to a public container registry with [`crewlet module push`](../reference/cli.md#crewlet-module-push). A published version keeps its bytes, so any change is a new `version`.
 3. **List it in the store**, if you want others to find it, with [a pull request](https://github.com/crewlet/integrations/blob/main/store/README.md).
 
-A company that has it installed is asked again when a new version can do or reach something more. An app that retires the API you call needs a new version of the module, never of Crewlet.
+A company that has it installed is asked again when a new version can do or reach something more. An app that retires the API you call needs a new version of the module, never of Crewlet: name the day under [`retires`](../reference/module-format.md#retirements), and every company that has the module is told in time.

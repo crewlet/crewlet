@@ -72,6 +72,73 @@ func TestAVendorsDeprecationOpensANotice(t *testing.T) {
 	}
 }
 
+// WHAT AN INSTALLED MODULE CALLS IS A NOTICE FROM THE SAME NINETY DAYS BEFORE ITS VENDOR
+// TAKES IT AWAY, on the connection's page and for an update of the module, never of
+// Crewlet: no build of the engine changes what a module calls.
+//
+// Mutation: word it as the build's own, and an administrator updates the wrong thing.
+func TestWhatAModuleCallsIsANoticeFromNinetyDaysBeforeItRetires(t *testing.T) {
+	t.Parallel()
+	soon, past := growthNow.Add(notice.RetiringWithin), growthNow
+	got := notice.FromModules([]notice.ModuleRetirement{
+		{Connection: "acme_ads", Module: "Acme Suite", What: "Acme Ads API v26", Day: soon},
+		{Connection: "acme_mail", Module: "Acme Suite", What: "Acme Mail API v1", Day: soon.Add(time.Second)},
+		{Connection: "desk", Module: "Acme Desk", What: "Acme Desk API v3", Day: past},
+	}, growthNow)
+	want := []notice.Notice{
+		{Class: notice.ClassAPIVersionRetiring, Since: past.Add(-notice.RetiringWithin),
+			Subject: advisor.Subject{Kind: advisor.SubjectIntegration, Name: "desk"},
+			Title:   "Acme Desk API v3 has retired",
+			Person: "The module Acme Desk calls Acme Desk API v3, which ended on " + past.Format("2 January 2006") +
+				". Update the module now."},
+		{Class: notice.ClassAPIVersionRetiring, Since: growthNow,
+			Subject: advisor.Subject{Kind: advisor.SubjectIntegration, Name: "acme_ads"},
+			Title:   "Acme Ads API v26 is retiring",
+			Person: "The module Acme Suite calls Acme Ads API v26, which ends on " + soon.Format("2 January 2006") +
+				". Update the module before then."},
+	}
+	if !slices.EqualFunc(got, want, equalNotice) {
+		t.Errorf("the notices are\n%+v\nwant\n%+v", got, want)
+	}
+}
+
+// A CLOCK THAT AN APP REFUSES IS ONE NOTICE FOR THE CONNECTION, naming every node it stands on,
+// in the words of the one furthest off and with which way that is.
+//
+// Mutation: word it for the first node, or drop the sign, and an administrator sets the wrong
+// clock, or sets it the wrong way.
+func TestAClockThatAnAppRefusesIsOneNotice(t *testing.T) {
+	t.Parallel()
+	since := growthNow.Add(-10 * time.Minute)
+	on := func(node, connection string, ahead time.Duration, since time.Time) notice.RefusedClock {
+		return notice.RefusedClock{Node: node, App: "Acme Stores", RefusedClock: coord.RefusedClock{Connection: connection, Ahead: ahead, Since: since}}
+	}
+	got := notice.FromClocks([]notice.RefusedClock{
+		on("n1", "stores", 2*time.Minute, since.Add(time.Minute)),
+		on("n2", "stores", -7*time.Minute, since),
+		on("n3", "stores", 3*time.Minute, since.Add(time.Hour)),
+		on("n1", "stores_eu", 2*time.Minute, since.Add(time.Second)),
+	})
+	want := []notice.Notice{
+		{Class: notice.ClassClockSkew, Since: since, Nodes: []string{"n1", "n2", "n3"},
+			Subject: advisor.Subject{Kind: advisor.SubjectIntegration, Name: "stores"},
+			Title:   "Acme Stores refuses what Crewlet signs",
+			Person: "The clocks of 3 servers are up to 7m behind Acme Stores's, so it refuses what Crewlet signs there. " +
+				"Have their clocks set by a time server (NTP)."},
+		{Class: notice.ClassClockSkew, Since: since.Add(time.Second), Nodes: []string{"n1"},
+			Subject: advisor.Subject{Kind: advisor.SubjectIntegration, Name: "stores_eu"},
+			Title:   "Acme Stores refuses what Crewlet signs",
+			Person: "The clock of the server n1 is about 2m ahead of Acme Stores's, so it refuses what Crewlet signs there. " +
+				"Have it set by a time server (NTP)."},
+	}
+	if !slices.EqualFunc(got, want, equalNotice) {
+		t.Errorf("the notices are\n%+v\nwant\n%+v", got, want)
+	}
+	if none := notice.FromClocks(nil); len(none) != 0 {
+		t.Errorf("no node's clock is refused, and it says %+v", none)
+	}
+}
+
 // THE GROWTH NOTICES ARE READ WITH EVERY OTHER: notice.Read lists what the
 // growth products meet beside the findings, the alarms and the holds.
 //
