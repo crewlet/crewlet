@@ -108,6 +108,7 @@ import {
 import {
   acknowledgementChoice,
   EditorSection,
+  settingPlace,
   NodeProblems,
   ReadOnlyFact,
   Refusal,
@@ -2399,7 +2400,7 @@ function DocumentFacts({ data, handle }: { data: ConfigRole; handle: string }) {
       key: `${holder} ${setting.path.join(".")}`,
       label: settingSubject(setting),
       value: owner?.kind === "seat" ? `This seat, for ${owner.node.data.name}` : "This seat",
-      reason: "Set it in Integrations.",
+      reason: `Set it in ${settingPlace(setting.path).name}.`,
     });
   }
   if (facts.length === 0) return null;

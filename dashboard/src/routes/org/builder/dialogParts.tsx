@@ -21,6 +21,7 @@ import { href } from "~/app/router.tsx";
 import { ConfigField } from "~/components/ConfigField.tsx";
 
 import { plural } from "~/lib/format.ts";
+import type { SeatSetting } from "~/protocol/index.ts";
 import type { Acknowledgement } from "./model/changes.ts";
 import type { Segment } from "./model/document.ts";
 import { CONTACT_IDENTITIES } from "./model/templates.ts";
@@ -127,6 +128,9 @@ export const SCREENS = {
   models: ["settings", "models"],
   /** Who holds which human seat, and the invitations that name one. */
   people: ["settings", "people"],
+  /** The tool servers, each with whom it is for. */
+  tools: ["settings", "mcp-tools"],
+  delegated: ["settings", "delegated-decisions"],
 } as const satisfies Record<string, readonly [string, ...string[]]>;
 
 /** A screen the builder can send a reader to. */
@@ -173,6 +177,20 @@ export function ScreenLink({
       {children}
     </a>
   );
+}
+
+/** Where a setting outside the chart is edited, and that screen's own name for itself. */
+export function settingPlace(path: SeatSetting["path"]): { name: string; to: ScreenName } {
+  switch (path[0]) {
+    case "integrations":
+      return { name: "Integrations", to: "integrations" };
+    case "mcp_servers":
+      return { name: "MCP & tools", to: "tools" };
+    case "delegated_decisions":
+      return { name: "Delegated decisions", to: "delegated" };
+    default:
+      return { name: "Configuration", to: "config" };
+  }
 }
 
 /**

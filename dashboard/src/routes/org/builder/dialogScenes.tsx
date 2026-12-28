@@ -83,7 +83,9 @@ export function reviewChanges(): ChangeSet {
     credentialServers: [{ ref: sre, gained: [], lost: ["tracker"] }],
     uncarriedCredentials: [],
     clearedReferences: [],
-    seatSettings: [{ subject: "Desk: Who gets a ticket nobody owns", before: "sre", after: "dev" }],
+    seatSettings: [
+      { subject: "Desk: Who gets a ticket nobody owns", before: "@sre", after: "@dev" },
+    ],
     massRemoval: null,
     acknowledgements: ["company_rename", "credential_servers"],
     summary: "Rename the company and move the SRE to Sales",

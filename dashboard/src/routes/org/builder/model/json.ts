@@ -94,14 +94,35 @@ function ownValue(record: JsonRecord, key: string): unknown {
   return Object.hasOwn(record, key) ? record[key] : undefined;
 }
 
-/** The value at a key path inside nested objects, or `undefined` when any step is absent. */
-export function getPath(value: unknown, path: readonly string[]): unknown {
-  let at: unknown = value;
-  for (const key of path) {
-    if (!isRecord(at)) return undefined;
-    at = ownValue(at, key);
-  }
-  return at;
+/** One step into a value: an object's key, or a list's index. */
+type Step = string | number;
+
+const stepInto = (value: unknown, step: Step): unknown =>
+  typeof step === "number"
+    ? Array.isArray(value)
+      ? value[step]
+      : undefined
+    : isRecord(value)
+      ? ownValue(value, step)
+      : undefined;
+
+/** The value at a path inside nested objects and lists, or `undefined` when any step is absent. */
+export function getPath(value: unknown, path: readonly Step[]): unknown {
+  return path.reduce(stepInto, value);
+}
+
+/** A copy of `value` with what stands at `path` replaced; `value` itself where nothing does. */
+export function replacePath<T>(value: T, path: readonly Step[], to: unknown): T {
+  const [head, ...rest] = path;
+  if (head === undefined) return to as T;
+  const child = stepInto(value, head);
+  if (child === undefined) return value;
+  const next = replacePath(child, rest, to);
+  if (next === child) return value;
+  if (Array.isArray(value)) return value.with(head as number, next) as T;
+  const out = { ...value };
+  defineOwn(out as JsonRecord, String(head), next);
+  return out;
 }
 
 /**

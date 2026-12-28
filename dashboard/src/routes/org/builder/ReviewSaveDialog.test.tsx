@@ -717,7 +717,7 @@ describe("the review", () => {
       uncarriedCredentials: [],
       clearedReferences: [],
       seatSettings: [
-        { subject: "Desk: Who gets a ticket nobody owns", before: "dev", after: "sre" },
+        { subject: "Desk: Who gets a ticket nobody owns", before: "@dev", after: "@sre" },
       ],
       massRemoval: null,
       acknowledgements: ["credential_servers"],
