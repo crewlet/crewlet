@@ -205,7 +205,7 @@ func WidestPositionsRecords() []PositionsWidest {
 
 	reads := coord.RecordReads{Log: plain(coord.MaxDomainNameBytes), NodeID: plain(coord.MaxNodeIDBytes),
 		At: widestAt}
-	for i := range coord.MaxReadFields {
+	for i := 0; coord.ReadFieldsBytes(reads.Fields) < coord.MaxReadFieldsBytes; i++ {
 		reads.Fields = append(reads.Fields, numbered(i, coord.MaxReadFieldBytes))
 	}
 	slices.Sort(reads.Fields)
