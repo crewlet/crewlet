@@ -774,3 +774,10 @@ BREAKS+=[
 ('x22-backup-unnamed',LR,'"nothing. If not, this node\'s own snapshot, its newest backup or another data node may hold more: look there before " +','"nothing. Look before " +',SL,'TestTheRefusalNamesWhatMayHoldMoreBeforeTheReanchor'),
 ('x23-older-build-unsaid','cmd/crewlet/adoptsnapshot.go','refusal.Code == string(httpjson.CodeNoRoute)','refusal.Code == string(httpjson.CodeNoRoute)+"-"',"./cmd/crewlet",'TestAdoptSnapshotOnANodeThatDoesNotKnowItSaysSo'),
 ]
+ET='TestEveryRegisteredLogIsHeldToWhatWasRead'
+BREAKS+=[
+('x24-a-log-unjudged',EL,'	if !domain.ClaimsIdentity() {\n		return nil\n	}\n	name, stream := domain.Name()','	if !domain.ClaimsIdentity() || domain.Name() == "email" {\n		return nil\n	}\n	name, stream := domain.Name()',EN,ET),
+('x25-usage-judged',EL,'	if !domain.ClaimsIdentity() {\n		return nil\n	}\n	name, stream := domain.Name()','	name, stream := domain.Name()',EN,ET),
+('x26-a-log-unlisted',OE,'case !follows || one.runner.LostRead() != nil:','case !follows || one.runner.LostRead() != nil && name != "email":',EN,ET),
+('x27-restore-leaves-one-out','internal/engine/restorecopy.go','		held := m.Domains[at.Stream]\n','		if at.Stream == "CREWLET_EMAIL_LOG" {\n			continue\n		}\n		held := m.Domains[at.Stream]\n',EN,'TestARestoreOverACompanyIsRefusedUnlessForced'),
+]

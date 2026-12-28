@@ -14,12 +14,9 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'seeds 14000196 14000141 14000548 14000441 14000532 14000512 14000096 14000263 14000101 11000338 11000218 11000161 11000443 11000073 11000013 12000208 12000413'
-          - 'say ./internal/chatlet TestAnEvictedPeersGeneration|TestANodeThatWroteNothing|Twice|Stood|TrimmedOpener|Copies 1'
-          - 'seeds 11000000-11000500'
-          - 'seeds 12000000-12000500'
-          - 'seeds 13000000-13000500'
-          - 'seeds 14000000-14000600'
+          - 'hist 11000013 14000101'
+          - 'hist 12000413 13000147'
+          - 'on 62d8530211571f249b83d9bf1b597fe0f1098e00 hist 11000443 14000512'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,7 +25,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 959ff7dd2dfc1fd1ac14f789a54845effd40b98e
+          ref: 20d9c9004faf186cf4e927fd2a29168f386d6783
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
