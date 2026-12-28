@@ -436,9 +436,19 @@ needed. So:
   doesn't have it, so there the first answer counts. A removal that was refused
   may have been made all the same, by the leader; asked for again, it is
   answered as done, and counts nothing.
+- **What a stream is set to, a member may say too.** A node that starts asks it
+  of every stream and bucket it opens. The leader's word goes first. But where
+  two of the three members that keep a stream are down, it has no leader, and
+  the one left answers. Each has the settings from the cluster's metadata, not
+  from its copy of the stream. So the node starts, though nothing can be
+  written to that stream until one of the two is back. Only a start that has to
+  change a setting (raise how long the `duties` bucket keeps its records, or
+  bound a file bucket that has no ceiling) asks the leader alone, since a
+  change writes all the settings back. It ends without one, and its error names
+  the bucket.
 
-No answer a caller gets is a replica's alone, even where a stale one looked
-harmless.
+No other answer a caller gets is a replica's alone, even where a stale one
+looked harmless.
 
 **The buckets' own `allow_direct` setting is left as it is.** Turning it off
 is an outage on a running fleet: a bucket keeps the configuration it was

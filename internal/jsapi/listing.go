@@ -536,30 +536,10 @@ func LookupStream(ctx context.Context, js jetstream.JetStream, name string) (*je
 // LookupStreamWith is [Leader.Info] of the stream named name, for a caller with no reader of it: at
 // t's cadences, and held to its lookup ceiling where ctx has no deadline, never to one request's
 // bound. [jetstream.ErrStreamNotFound] is a stream that isn't there. EVERY LOOKUP OF A STREAM GOES
-// THROUGH HERE OR [SettledStream], never the client's own Stream, whose handle holds the first
-// answer: a member whose copy stopped while it led gives one that names no leader, or a refusal.
+// THROUGH HERE, or through [SettingsOf] where its settings are all that is asked, and never the
+// client's own Stream, whose handle holds the first answer: a member whose copy stopped while it led
+// gives one that names no leader, or a refusal.
 func LookupStreamWith(ctx context.Context, t jsprovision.Timing, js jetstream.JetStream, name string) (*jetstream.StreamInfo, error) {
-	return lookedUp(js, name, t, func(t jsprovision.Timing, one infoAsk) (*jetstream.StreamInfo, error) {
-		return jsprovision.ReadWith(ctx, t, one, nil)
-	})
-}
-
-// SettledStream is [LookupStreamWith] of a stream that was just made, by this node or a peer, and may
-// not be visible here yet: asked again for t's read-back window ([jsprovision.SettleWith]).
-func SettledStream(ctx context.Context, t jsprovision.Timing, js jetstream.JetStream, name string) (*jetstream.StreamInfo, error) {
-	return lookedUp(js, name, t, func(t jsprovision.Timing, one infoAsk) (*jetstream.StreamInfo, error) {
-		return jsprovision.SettleWith(ctx, t, one)
-	})
-}
-
-// infoAsk is one question for a stream's info.
-type infoAsk = func(context.Context) (*jetstream.StreamInfo, error)
-
-// lookedUp is what asked makes of the question for name's info, put to its leader through js at t's
-// cadences.
-func lookedUp(js jetstream.JetStream, name string, t jsprovision.Timing,
-	asked func(jsprovision.Timing, infoAsk) (*jetstream.StreamInfo, error)) (*jetstream.StreamInfo, error) {
-
 	leader, err := NewLeader(js, name)
 	if err != nil {
 		return nil, err
@@ -567,9 +547,9 @@ func lookedUp(js jetstream.JetStream, name string, t jsprovision.Timing,
 	if nc, ok := leader.conn.(*nats.Conn); ok {
 		t = t.On(Renewing(nc))
 	}
-	info, err := asked(t, func(ctx context.Context) (*jetstream.StreamInfo, error) {
+	info, err := jsprovision.ReadWith(ctx, t, func(ctx context.Context) (*jetstream.StreamInfo, error) {
 		return heard(ctx, leader.conn, leader.info, nil, clientsInfo)
-	})
+	}, nil)
 	if err != nil {
 		return nil, fmt.Errorf("jsapi: read %s's info from its leader: %w", name, err)
 	}

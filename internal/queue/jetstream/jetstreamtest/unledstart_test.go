@@ -1,0 +1,107 @@
+package jetstreamtest
+
+import (
+	"context"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/objstore/natsobj"
+	js "github.com/crewlet/crewlet/internal/queue/jetstream"
+	"github.com/crewlet/crewlet/internal/queue/topics"
+	"github.com/crewlet/crewlet/internal/worklet"
+)
+
+// A NODE STARTS WHERE STREAMS HAVE NO LEADER: two members of five are down, and with them two of the
+// three copies of every stream it opens. None of them takes a write until one is back, but what each
+// is set to the member left can say, and a start asks no more. Waited for a leader, the first of them
+// ended the start.
+//
+// Mutation: in jsapi's settings take a leader's word alone.
+func TestANodeStartsWhereStreamsHaveNoLeader(t *testing.T) {
+	const prefix = "unled"
+	c := StartCluster(t, 5, js.Config{SyncAlways: true, Replicas: 3})
+	// THE METADATA GROUP'S LEADER STAYS UP throughout, so that no step waits for an election of it.
+	left, others := metaLeader(t, c)
+	keepers, away := others[:2], others[2:]
+	// MADE WHILE THREE ARE UP, so those three keep every copy. A leader that doesn't know yet that
+	// the others are gone places copies on them too.
+	for _, i := range away {
+		c.StopMember(i)
+	}
+	until(t, "the leader knows the other two to be gone", func() bool {
+		seen, err := c.Servers[left].MetaGroup()
+		gone := 0
+		for _, peer := range seen.Peers {
+			if peer.Offline {
+				gone++
+			}
+		}
+		return err == nil && gone == len(away)
+	})
+	start(t, "a member", c.Servers[left], c.Configs[left], prefix)
+	for _, i := range away {
+		c.restartServer(t, i)
+	}
+	until(t, "the two that are back have caught up with the metadata group", func() bool {
+		seen, err := c.Servers[left].MetaGroup()
+		return err == nil && !slices.ContainsFunc(seen.Peers, func(peer js.MetaPeer) bool { return !peer.Current || peer.Offline })
+	})
+	for _, i := range keepers {
+		c.StopMember(i)
+	}
+	opened := []string{"CREWLET_EVENTS", worklet.Domain{}.Stream().Name, "KV_" + prefix + "_leases",
+		"KV_" + prefix + "_duties", "KV_" + prefix + "_claims", natsobj.Stream}
+	until(t, "nothing a start opens has a leader", func() bool {
+		_, unled, err := c.Servers[left].Held()
+		return err == nil && !slices.ContainsFunc(opened, func(name string) bool { return !slices.Contains(unled, name) })
+	})
+
+	for who, member := range map[string]int{"the member that is left": left, "one that keeps none of them": away[0]} {
+		began := time.Now()
+		q := start(t, who, c.Servers[member], c.Configs[member], prefix)
+		t.Logf("%s started in %v", who, time.Since(began)) //fixedwait:measure what a start costs then
+		stop, err := q.SubscribeStream(t.Context(), topics.EventsPrefix+">",
+			func(context.Context, string, *events.Event) {})
+		if err != nil {
+			t.Fatalf("%s: a feed of the events: %v", who, err)
+		}
+		if err := stop(t.Context()); err != nil {
+			t.Errorf("%s: end the feed: %v", who, err)
+		}
+	}
+}
+
+// metaLeader is the member that leads the metadata group, and the others.
+func metaLeader(t *testing.T, c *Cluster) (leader int, others []int) {
+	t.Helper()
+	group, err := c.Servers[0].MetaGroup()
+	if err != nil {
+		t.Fatal(err)
+	}
+	leader = -1
+	for i, cfg := range c.Configs {
+		if cfg.ServerName == group.Leader {
+			leader = i
+			continue
+		}
+		others = append(others, i)
+	}
+	if leader < 0 {
+		t.Fatalf("premise: the metadata group's leader is %q, none of the %d", group.Leader, len(c.Configs))
+	}
+	return leader, others
+}
+
+// until waits for a premise of a case, which premise says.
+func until(t *testing.T, premise string, holds func() bool) {
+	t.Helper()
+	for range 600 {
+		if holds() {
+			return
+		}
+		time.Sleep(100 * time.Millisecond) //fixedwait:liveness
+	}
+	t.Fatalf("premise: not true in 600 looks, a tenth of a second apart, that %s", premise)
+}

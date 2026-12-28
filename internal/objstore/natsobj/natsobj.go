@@ -571,7 +571,7 @@ func open(ctx context.Context, js jetstream.JetStream, cfg Config, timing jsprov
 	})
 	defer stop()
 
-	_, err := jsapi.LookupStreamWith(ctx, timing, js, Stream)
+	_, err := jsapi.SettingsOf(ctx, timing, js, Stream)
 	switch {
 	case err == nil:
 	case errors.Is(err, jetstream.ErrStreamNotFound), jsprovision.Unanswered(ctx, err):
@@ -598,13 +598,13 @@ func open(ctx context.Context, js jetstream.JetStream, cfg Config, timing jsprov
 	// WHAT IS IN FORCE ON THE STREAM BEHIND IT — read back rather than read
 	// once, because a bucket a peer has just made can still be not there on
 	// the member that answers.
-	info, err := jsapi.SettledStream(ctx, timing, js, Stream)
+	set, err := jsapi.SettledSettings(ctx, timing, js, Stream)
 	if err != nil {
 		return nil, fmt.Errorf("natsobj: read what the %s stream holds to: %w", Stream, err)
 	}
-	ceiling := info.Config.MaxBytes
+	ceiling := set.Config.MaxBytes
 	if ceiling <= 0 && cfg.Explicit {
-		if ceiling, err = boundBucket(ctx, js, timing, info.Config, cfg.MaxBytes); err != nil {
+		if ceiling, err = boundBucket(ctx, js, timing, cfg.MaxBytes); err != nil {
 			return nil, err
 		}
 	}
@@ -692,20 +692,31 @@ func (s ofStream) CreateConsumer(ctx context.Context, cfg jetstream.ConsumerConf
 // in store.objects.nats_max_bytes: a node doesn't start beside one that has
 // none, so nobody could carry out what the whole fleet is set to. It answers the
 // ceiling in force then. Only that changes: everything else the bucket's
-// stream holds is written back as it was read. The broker grants the
-// reservation in full or refuses it, and a refusal stops the boot with the
-// broker's reason, as a create the broker cannot grant does.
-func boundBucket(ctx context.Context, js jetstream.JetStream, timing jsprovision.Timing,
-	held jetstream.StreamConfig, maxBytes int64) (int64, error) {
-
+// stream holds is written back as it was read, FROM THE LEADER ALONE: a member's
+// word ([jsapi.SettingsOf]) may be older than what others have set. The broker
+// grants the reservation in full or refuses it, and a refusal stops the boot with
+// the broker's reason, as a create the broker cannot grant does.
+func boundBucket(ctx context.Context, js jetstream.JetStream, timing jsprovision.Timing, maxBytes int64) (int64, error) {
+	info, err := jsapi.LookupStreamWith(ctx, timing, js, Stream)
+	if jsprovision.Leaderless(err) {
+		return 0, fmt.Errorf("natsobj: bound the %s bucket at %d bytes (store.objects.nats_max_bytes): the stream "+
+			"%s has no leader at the moment to say what else it is set to, so start this node again once more of "+
+			"its members are up: %w", Bucket, maxBytes, Stream, err)
+	}
+	if err != nil {
+		return 0, fmt.Errorf("natsobj: bound the %s bucket at %d bytes "+
+			"(store.objects.nats_max_bytes): %w", Bucket, maxBytes, err)
+	}
+	held := info.Config
+	if held.MaxBytes > 0 {
+		return held.MaxBytes, nil // a peer's start bounded it since
+	}
 	held.MaxBytes = maxBytes
 	var stream jetstream.Stream
-	err := timing.Write(ctx, func(ctx context.Context) error {
-		var err error
-		stream, err = js.UpdateStream(ctx, held)
-		return err
-	}, nil)
-	if err != nil {
+	if err = timing.Write(ctx, func(ctx context.Context) (failed error) {
+		stream, failed = js.UpdateStream(ctx, held)
+		return failed
+	}, nil); err != nil {
 		return 0, fmt.Errorf("natsobj: bound the %s bucket at %d bytes "+
 			"(store.objects.nats_max_bytes): %w", Bucket, maxBytes, err)
 	}
@@ -778,7 +789,7 @@ func createBucket(ctx context.Context, js jetstream.JetStream, timing jsprovisio
 	}
 	// THE NAME WAS TAKEN — a peer won the race — or nobody said whether the
 	// create landed: read back what is there, ON ctx, NOT createCtx.
-	if _, readErr := jsapi.SettledStream(ctx, timing, js, Stream); readErr != nil {
+	if _, readErr := jsapi.SettledSettings(ctx, timing, js, Stream); readErr != nil {
 		// BOTH WRAPPED, as at every other create site: the create's error
 		// says what went wrong and the read-back's whether the bucket is
 		// really absent, and a caller asks either with [errors.Is].

@@ -82,7 +82,7 @@ type DomainLog struct {
 // It resolves the stream once, at open: a lookup on every rejection would add
 // a round trip to the write authority's slowest path.
 func (q *Queue) DomainLog(ctx context.Context, stream string) (*DomainLog, error) {
-	info, err := q.openProvisioned(ctx, stream)
+	set, err := q.openProvisioned(ctx, stream)
 	if err != nil {
 		return nil, fmt.Errorf("jetstream: open the log %q: %w", stream, err)
 	}
@@ -90,13 +90,13 @@ func (q *Queue) DomainLog(ctx context.Context, stream string) (*DomainLog, error
 	if err != nil {
 		return nil, fmt.Errorf("jetstream: open the log %q: %w", stream, err)
 	}
-	largest := q.largestMessage(info)
-	l := &DomainLog{js: q.js, name: stream, q: q, largest: largest, subjects: info.Config.Subjects,
+	largest := q.largestMessage(set.Config)
+	l := &DomainLog{js: q.js, name: stream, q: q, largest: largest, subjects: set.Config.Subjects,
 		leader: leader.Carrying(largest, q.link.pace)}
 	if !q.leaderCarries(largest) {
 		l.copies = q.copiesOf(stream, leader)
 	}
-	l.noteMembers(info)
+	l.noteMembers(set.Config)
 	return l, nil
 }
 
@@ -109,21 +109,21 @@ func (q *Queue) DomainLog(ctx context.Context, stream string) (*DomainLog, error
 // running stream needn't have.
 func (l *DomainLog) Members() int { return int(max(l.members.Load(), 1)) }
 
-// noteMembers records the replication factor info states, where it states
+// noteMembers records the replication factor cfg states, where it states
 // one.
-func (l *DomainLog) noteMembers(info *jetstream.StreamInfo) {
-	if info != nil && info.Config.Replicas > 0 {
-		l.members.Store(int32(jsprovision.Copies(info.Config.Replicas, info.Config.Metadata)))
+func (l *DomainLog) noteMembers(cfg jetstream.StreamConfig) {
+	if cfg.Replicas > 0 {
+		l.members.Store(int32(jsprovision.Copies(cfg.Replicas, cfg.Metadata)))
 	}
 }
 
-// largestMessage is the largest message the stream info is of may store, its
+// largestMessage is the largest message a stream set to cfg may store, its
 // header block and its payload: the largest it states, where it states one,
 // and never more than the transport carries.
-func (q *Queue) largestMessage(info *jetstream.StreamInfo) int {
+func (q *Queue) largestMessage(cfg jetstream.StreamConfig) int {
 	largest := q.nc.MaxPayload()
-	if info != nil && info.Config.MaxMsgSize > 0 {
-		largest = min(largest, int64(info.Config.MaxMsgSize))
+	if cfg.MaxMsgSize > 0 {
+		largest = min(largest, int64(cfg.MaxMsgSize))
 	}
 	return int(largest)
 }
@@ -144,13 +144,13 @@ func (l *DomainLog) stateInfo(ctx context.Context) (*jetstream.StreamInfo, error
 	defer cancel()
 	info, err := l.leader.Info(ctx)
 	if err == nil {
-		l.noteMembers(info)
+		l.noteMembers(info.Config)
 	}
 	return info, err
 }
 
-// openProvisioned is the info of a stream THIS NODE HAS JUST PROVISIONED, as its
-// leader states it, waiting out the window in which its own create has committed
+// openProvisioned is what a stream THIS NODE HAS JUST PROVISIONED is set to
+// ([jsapi.SettingsOf]), waiting out the window in which its own create has committed
 // but is not yet visible to it.
 //
 // Every caller reaches it right after [Queue.EnsureDomainStream] returned nil.
@@ -160,11 +160,11 @@ func (l *DomainLog) stateInfo(ctx context.Context) (*jetstream.StreamInfo, error
 // [jsprovision.ReadBack], not the provisioning budget: what is waited out is
 // propagation, a round trip, so a longer not-found is a stream really gone;
 // and a placement failure is not waited out, since nothing is being placed.
-func (q *Queue) openProvisioned(ctx context.Context, stream string) (*jetstream.StreamInfo, error) {
+func (q *Queue) openProvisioned(ctx context.Context, stream string) (jsapi.Settings, error) {
 	// [jsprovision.SettleWith] hands each attempt a context carrying the
 	// window, so a blocked lookup cannot outlive it; ctx goes in
 	// undiminished, so a cancelled boot is answered at once.
-	return jsapi.SettledStream(ctx, q.provisioning(), q.js, stream)
+	return jsapi.SettledSettings(ctx, q.provisioning(), q.js, stream)
 }
 
 // Append publishes one record.

@@ -146,7 +146,7 @@ func TestASafetyFieldMismatchRefusesToRun(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			q := domainQueue(t, probeDomain())
-			live, err := jsapi.LookupStream(t.Context(), q.js, probeDomain().Name)
+			live, err := jsapi.SettingsOf(t.Context(), q.provisioning(), q.js, probeDomain().Name)
 			if err != nil {
 				t.Fatalf("read the created stream: %v", err)
 			}
@@ -174,13 +174,13 @@ func TestASafetyFieldMismatchRefusesToRun(t *testing.T) {
 func TestWhatTheFleetHasOneValueOfRefusesNoNode(t *testing.T) {
 	t.Parallel()
 	q := domainQueue(t, probeDomain())
-	live := func(name string) *jetstream.StreamInfo {
+	live := func(name string) jsapi.Settings {
 		t.Helper()
-		info, err := jsapi.LookupStream(t.Context(), q.js, name)
+		set, err := jsapi.SettingsOf(t.Context(), q.provisioning(), q.js, name)
 		if err != nil {
 			t.Fatalf("read %s: %v", name, err)
 		}
-		return info
+		return set
 	}
 	log := live(probeDomain().Name)
 	want := log.Config
@@ -206,7 +206,7 @@ func TestWhatTheFleetHasOneValueOfRefusesNoNode(t *testing.T) {
 func TestACapacityFieldMismatchIsReportedNotApplied(t *testing.T) {
 	t.Parallel()
 	q := domainQueue(t, probeDomain())
-	live, err := jsapi.LookupStream(t.Context(), q.js, probeDomain().Name)
+	live, err := jsapi.SettingsOf(t.Context(), q.provisioning(), q.js, probeDomain().Name)
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}

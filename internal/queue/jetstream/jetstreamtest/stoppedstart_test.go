@@ -70,8 +70,9 @@ func TestANodeStartsAndABackupRunsWhereACopyStoppedAsItLed(t *testing.T) {
 	backUpPastTheCopy(t, at, tracker.Name)
 }
 
-// start opens what a node opens at the broker srv as it starts, each to be found made.
-func start(t *testing.T, who string, srv *js.Server, cfg js.Config, prefix string) {
+// start opens what a node opens at the broker srv as it starts, each to be found made, and answers
+// the queue it opened them through, which stops with the case.
+func start(t *testing.T, who string, srv *js.Server, cfg js.Config, prefix string) *js.Queue {
 	t.Helper()
 	leaf, reach := len(cfg.LeafURLs) > 0, coordkv.InProcess
 	if leaf {
@@ -114,6 +115,7 @@ func start(t *testing.T, who string, srv *js.Server, cfg js.Config, prefix strin
 	if _, err := natsobj.Open(t.Context(), q.JetStream(), files); err != nil {
 		t.Fatalf("%s: the files: %v", who, err)
 	}
+	return q
 }
 
 // backUpPastTheCopy takes a backup over nc of an estate whose own copy of log ends three records

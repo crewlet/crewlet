@@ -398,7 +398,7 @@ var ErrInsufficientStorage = errors.New("jetstream: the broker cannot reserve th
 // unanswered read costs the whole lookup ceiling, so [internal/engine] asks
 // every log's at once.
 func (q *Queue) DomainStreamCeiling(ctx context.Context, stream string) (int64, bool, error) {
-	info, err := jsapi.LookupStreamWith(ctx, q.provisioning(), q.js, stream)
+	set, err := jsapi.SettingsOf(ctx, q.provisioning(), q.js, stream)
 	switch {
 	case errors.Is(err, jetstream.ErrStreamNotFound):
 		return 0, false, nil
@@ -406,5 +406,5 @@ func (q *Queue) DomainStreamCeiling(ctx context.Context, stream string) (int64, 
 		return 0, false, fmt.Errorf("jetstream: read %q's ceiling: %w", stream, err)
 	}
 	// A STREAM WITH NO CEILING (-1) RESERVES NOTHING.
-	return max(info.Config.MaxBytes, 0), true, nil
+	return max(set.Config.MaxBytes, 0), true, nil
 }

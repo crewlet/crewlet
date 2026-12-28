@@ -977,7 +977,7 @@ func (q *Queue) firstHeld(ctx context.Context, stream string, past uint64) (uint
 		return past + 1, nil
 	}
 	var next uint64
-	if largest := q.largestMessage(info); q.leaderCarries(largest) {
+	if largest := q.largestMessage(info.Config); q.leaderCarries(largest) {
 		var record jsapi.Message
 		record, err = leader.Carrying(largest, q.link.pace).Next(ctx, ">", past+1)
 		next = record.Sequence

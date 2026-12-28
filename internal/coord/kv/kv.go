@@ -701,6 +701,10 @@ func openDuties(ctx context.Context, js jetstream.JetStream, cfg Config) (jetstr
 // lowers it ([openDuties] says why). facts are what [openBucket] read back as
 // in force, and the facts returned are in force once this returns; holds names
 // what the bucket keeps, for the error and the log.
+//
+// WHAT IT WRITES BACK IT READS OF THE LEADER ALONE: an update replaces the whole
+// configuration, and facts may be a member's word ([jsapi.SettingsOf]), older than what
+// others have set since.
 func raiseAge(ctx context.Context, js jetstream.JetStream, clustered bool,
 	bucket jetstream.KeyValue, facts bucketFacts, want jetstream.KeyValueConfig,
 	holds string) (jetstream.KeyValue, bucketFacts, error) {
@@ -708,6 +712,19 @@ func raiseAge(ctx context.Context, js jetstream.JetStream, clustered bool,
 	// An age of zero is no age at all, which already outlives every record:
 	// raising it would SHORTEN it.
 	if facts.age == 0 || facts.age >= want.TTL {
+		return bucket, facts, nil
+	}
+	raise := fmt.Sprintf("raise the age of %s from %v to %v so it can hold a %s for its full TTL",
+		want.Bucket, facts.age, want.TTL, holds)
+	info, err := jsapi.LookupStreamWith(ctx, jsprovision.Clustered(clustered).Timing(), js, facts.stream)
+	if jsprovision.Leaderless(err) {
+		return nil, bucketFacts{}, fmt.Errorf("coord/kv: %s: the stream %s has no leader at the moment to say "+
+			"what else it is set to, so start this node again once more of its members are up: %w", raise, facts.stream, err)
+	}
+	if err != nil {
+		return nil, bucketFacts{}, fmt.Errorf("coord/kv: %s: %w", raise, err)
+	}
+	if facts = factsOf(info.Config); facts.age == 0 || facts.age >= want.TTL {
 		return bucket, facts, nil
 	}
 	// ITS COPIES AS THEY STAND, with what the stream says of them, never this
@@ -720,15 +737,14 @@ func raiseAge(ctx context.Context, js jetstream.JetStream, clustered bool,
 		jsprovision.Clustered(clustered).Budget())
 	defer cancelWrite()
 	var updated jetstream.KeyValue
-	err := jsprovision.Place(writeCtx, jsprovision.Clustered(clustered).AskTerm(),
+	err = jsprovision.Place(writeCtx, jsprovision.Clustered(clustered).AskTerm(),
 		func(ctx context.Context) error {
 			var e error
 			updated, e = js.UpdateKeyValue(ctx, want)
 			return e
 		}, nil)
 	if err != nil {
-		return nil, bucketFacts{}, fmt.Errorf("coord/kv: raise the age of %s from %v to %v so "+
-			"it can hold a %s for its full TTL: %w", want.Bucket, facts.age, want.TTL, holds, err)
+		return nil, bucketFacts{}, fmt.Errorf("coord/kv: %s: %w", raise, err)
 	}
 	log.InfoContext(ctx, "coord_kv_bucket_age_raised", "bucket", want.Bucket,
 		"holds", holds, "from", facts.age, "to", want.TTL)
@@ -751,23 +767,22 @@ type bucketFacts struct {
 	metadata map[string]string
 }
 
-// readBucket reads them of the stream's leader, re-asked while it isn't there
-// ([jsapi.SettledStream]): a bucket handle can come back before its metadata
+// readBucket reads them of what the stream is set to, re-asked while it isn't there
+// ([jsapi.SettledSettings]): a bucket handle can come back before its metadata
 // update is visible here, and one failed lookup in that window fails a
-// clustered boot. NEVER THE BUCKET'S STATUS, which takes a member's word for
-// the leader's, and writes what it reads into the shared handle unlocked.
+// clustered boot. NEVER THE BUCKET'S STATUS, which takes the first member's word
+// though a leader has its own, and writes what it reads into the shared handle unlocked.
 func readBucket(ctx context.Context, js jetstream.JetStream, bucket jetstream.KeyValue) (bucketFacts, error) {
-	info, err := jsapi.SettledStream(ctx, jsprovision.Clustered(false).Timing(), js, bucketStream(bucket))
+	set, err := jsapi.SettledSettings(ctx, jsprovision.Clustered(false).Timing(), js, bucketStream(bucket))
 	if err != nil {
 		return bucketFacts{}, fmt.Errorf("coord/kv: read %s status: %w", bucket.Bucket(), err)
 	}
-	return bucketFacts{
-		stream:   info.Config.Name,
-		age:      info.Config.MaxAge,
-		replicas: jsprovision.Copies(info.Config.Replicas, info.Config.Metadata),
-		count:    info.Config.Replicas,
-		metadata: info.Config.Metadata,
-	}, nil
+	return factsOf(set.Config), nil
+}
+
+func factsOf(cfg jetstream.StreamConfig) bucketFacts {
+	return bucketFacts{stream: cfg.Name, age: cfg.MaxAge, replicas: jsprovision.Copies(cfg.Replicas, cfg.Metadata),
+		count: cfg.Replicas, metadata: cfg.Metadata}
 }
 
 // TTL reports the seat lease TTL IN FORCE: the seat lease bucket's own age,
