@@ -198,7 +198,7 @@ func (a *audienceSpy) MayAnswer(_ context.Context, run PendingRun, seat string) 
 	if a.unreadable != nil {
 		return false, a.unreadable
 	}
-	return !a.barred[seat] && !(a.agents[seat] && run.AsksApproval()), nil
+	return !a.barred[seat] && (!a.agents[seat] || !run.AsksApproval()), nil
 }
 
 // agentNow says an agent holds seat now.
