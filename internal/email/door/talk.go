@@ -114,10 +114,15 @@ func (t *Talk) Connect(ctx context.Context, client netip.Addr) (said smtptalk.An
 
 // Nameless is what is said in place of [Talk.Connect] to whomever a load balancer brings that has to
 // say who it is, and didn't. Nobody can tell who writes, so nothing is asked.
-func (t *Talk) Nameless() (said smtptalk.Answer) {
+func (t *Talk) Nameless() smtptalk.Answer { return t.unknown(NoProxyLine) }
+
+// Hidden is the same for whomever one brings that says who it is, and that nobody has to believe.
+func (t *Talk) Hidden() smtptalk.Answer { return t.unknown(PrivateClient) }
+
+func (t *Talk) unknown(o Outcome) (said smtptalk.Answer) {
 	defer t.contain(&said)
 	t.begin()
-	return t.say(verdict{Outcome: NoProxyLine})
+	return t.say(verdict{Outcome: o})
 }
 
 func (t *Talk) connect(ctx context.Context, client netip.Addr) verdict {

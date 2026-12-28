@@ -717,18 +717,20 @@ func TestAHealthCheckCountsForNothing(t *testing.T) {
 	})
 }
 
-// TestOneWhoIsNotNamedHearsLater: a load balancer of the settings has to say whom it brings. Where it
-// doesn't, the settings of one of the two are wrong, so nobody's email is lost, and nothing is asked.
+// TestOneWhoIsNotNamedHearsLater: a load balancer of the settings has to say whom it brings, and one
+// that nobody named isn't believed. Either way a setting is wrong and not the writer, so nobody's email
+// is lost, and nothing is asked.
 func TestOneWhoIsNotNamedHearsLater(t *testing.T) {
 	t.Parallel()
-	w := newWorld(t)
-	d := w.door()
-	talk := d.Talk()
-	said := talk.Nameless()
-	talk.End()
-	w.hears(said, NoProxyLine)
-	if !slices.Equal(w.counted, []Outcome{NoProxyLine}) || len(w.asked) != 0 || !strings.HasSuffix(said.Text, " Contact: "+contact) {
-		t.Errorf("it is counted as %v, %v was asked, and it hears %s", w.counted, w.asked, said.Text)
+	for want, say := range map[Outcome]func(*Talk) smtptalk.Answer{NoProxyLine: (*Talk).Nameless, PrivateClient: (*Talk).Hidden} {
+		w := newWorld(t)
+		talk := w.door().Talk()
+		said := say(talk)
+		talk.End()
+		w.hears(said, want)
+		if !slices.Equal(w.counted, []Outcome{want}) || len(w.asked) != 0 || !strings.HasSuffix(said.Text, " Contact: "+contact) {
+			t.Errorf("it is counted as %v, %v was asked, and it hears %s", w.counted, w.asked, said.Text)
+		}
 	}
 }
 
