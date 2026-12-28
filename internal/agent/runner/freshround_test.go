@@ -235,6 +235,10 @@ func TestEveryAskedFreshRunIsToldWhatTheRunBeforeItDidHappened(t *testing.T) {
 			MaxBytes: 512 << 10}},
 		"held":           {Answer: "not now", By: "sre", Held: held(sandbox.HeldDeny)},
 		"held withdrawn": {Answer: "my access is read only now", Withdrawn: true, Held: held(sandbox.HeldDeny)},
+		"prompted": {Question: "May swe run `npm publish`?", Answer: "Allow once", By: "founder",
+			Prompt: &sandbox.AnsweredPrompt{Kind: sandbox.PromptStep, Choice: sandbox.PromptOnce}},
+		"prompted refused": {Question: "May swe run `npm publish`?", Prompt: &sandbox.AnsweredPrompt{Kind: sandbox.PromptStep},
+			Refused: &runner.RefusedReply{Messages: 2, Bytes: 900 << 10, MaxBytes: 512 << 10}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

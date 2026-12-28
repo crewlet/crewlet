@@ -12,7 +12,8 @@ import (
 
 var log = logging.Get("redeliver")
 
-// Target is one hook whose vendor holds deliveries for this engine.
+// Target is one hook whose vendor holds deliveries for this engine, or several
+// that bring them to one address, each named by its failures ([Failure.Hook]).
 type Target interface {
 	// Name names the hook in logs.
 	Name() string
@@ -225,12 +226,12 @@ func report(credential string, out Outcome) {
 	}
 }
 
-// Drain is one credential's round over hooks without its claim. Each hook in
+// Drain is one credential's round over hooks without its claim. Each target in
 // turn is woken, listed, then asked for each failure the fleet did not take,
-// at one pace and within [MaxAsksPerRound]. A failed ask stops its hook; a
-// rate limit, the round's last ask or the end of ctx stops the round. A
-// failure whose newest attempt came before since is left: the memory cannot
-// say whether it was taken.
+// at one pace and within [MaxAsksPerRound]. A failed ask stops its hook, and no
+// other of the target's; a rate limit, the round's last ask or the end of ctx
+// stops the round. A failure whose newest attempt came before since is left:
+// the memory cannot say whether it was taken.
 func (c *CatchUp) Drain(ctx context.Context, since time.Time, hooks ...Target) []Outcome {
 	r := &session{c: c, since: since, pace: newPacer(slowest(hooks))}
 	defer r.pace.stop()
@@ -279,8 +280,11 @@ func (r *session) drain(ctx context.Context, t Target) Outcome {
 		return out
 	}
 	out.Failed = len(failures)
+	failing := map[string]bool{} // the hooks whose ask failed
 	for _, f := range failures {
 		switch {
+		case failing[f.Hook]:
+			continue
 		case f.At.Before(r.since):
 			out.Older++
 			continue
@@ -289,31 +293,37 @@ func (r *session) drain(ctx context.Context, t Target) Outcome {
 			continue
 		}
 		if r.asked >= MaxAsksPerRound {
-			out.Stopped = ErrRoundFull
+			out.Stopped = errors.Join(out.Stopped, ErrRoundFull)
 			return out
 		}
 		if err := r.pace.wait(ctx); err != nil {
-			out.Stopped = err
+			out.Stopped = errors.Join(out.Stopped, err)
 			return out
 		}
 		err := t.Redeliver(ctx, f)
 		r.pace.asked()
 		r.asked++
-		if err != nil {
-			out.Stopped = fmt.Errorf("ask for %s again: %w", f.Key, err)
-			return out
+		switch {
+		case err != nil:
+			err = fmt.Errorf("ask for %s again: %w", f.Key, err)
+		case t.Synchronous() && !r.c.taken(ctx, f.Key):
+			out.Asked++
+			err = fmt.Errorf("%s was sent again and not taken: %w", f.Key, ErrStillFailing)
+		default:
+			out.Asked++
+			continue
 		}
-		out.Asked++
-		if t.Synchronous() && !r.c.taken(ctx, f.Key) {
-			out.Stopped = fmt.Errorf("%s was sent again and not taken: %w", f.Key, ErrStillFailing)
+		failing[f.Hook], out.Stopped = true, errors.Join(out.Stopped, err)
+		if _, limited := errors.AsType[*RateLimited](err); limited {
 			return out
 		}
 	}
 	return out
 }
 
-// ErrStillFailing is a synchronous redelivery the fleet did not take: the
-// hook still fails, and asking on would count toward switching it off.
+// ErrStillFailing is a redelivery that its vendor says the fleet did not take, or
+// one of a synchronous vendor's that the memory doesn't have: the hook still
+// fails, and asking on would count toward switching it off.
 var ErrStillFailing = errors.New("the hook still fails")
 
 // ErrRoundFull is a credential's round that asked [MaxAsksPerRound] times.
@@ -356,10 +366,10 @@ func (p *pacer) asked() {
 	p.timer = time.NewTimer(p.every)
 }
 
-// wait returns once the interval since the last ask has passed.
+// wait returns once the interval since the last ask has passed, or ctx has ended.
 func (p *pacer) wait(ctx context.Context) error {
 	if p.timer == nil {
-		return nil
+		return ctx.Err()
 	}
 	select {
 	case <-ctx.Done():

@@ -320,8 +320,8 @@ test("a public act without text is drawn as the fields it changes, and a live de
   const live: GrowthCard = {
     ...spend(),
     act: "public_post",
-    product: "app_store_connect",
-    app: "App Store Connect",
+    product: "google_play",
+    app: "Google Play",
     money: null,
     acts: [
       {
@@ -353,7 +353,7 @@ test("a public act without text is drawn as the fields it changes, and a live de
   draw(live);
   expect(screen.getByText("Notes that sync")).toBeTruthy();
   expect(screen.getByText("Notes for teams")).toBeTruthy();
-  expect(screen.getByText(/Customers see all 2 on App Store Connect/)).toBeTruthy();
+  expect(screen.getByText(/Customers see all 2 on Google Play/)).toBeTruthy();
   expect(screen.queryByText(/where anyone can read/)).toBeNull();
   expect(screen.getByText("What will change (2)")).toBeTruthy();
   expect(screen.getByRole("checkbox", { name: /cannot be undone/ })).toBeTruthy();

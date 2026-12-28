@@ -141,8 +141,8 @@ func TestAMoveIsRefusedOnTheOriginTheTurnsRowRecords(t *testing.T) {
 func TestTheChatsChoiceNeverSavesAKey(t *testing.T) {
 	t.Parallel()
 	download := wire.PlanStep{ID: "download", State: wire.PlanDone, Kind: wire.PlanOutside,
-		Browser: &wire.PlanBrowser{Sites: []string{"appstoreconnect.apple.com"}, Upload: "key",
-			Identity: &wire.PlanBrowserIdentity{Agent: "SRE", LaneName: "App Store Connect"}}}
+		Browser: &wire.PlanBrowser{Sites: []string{"business.facebook.com"}, Upload: "key",
+			Identity: &wire.PlanBrowserIdentity{Agent: "SRE", LaneName: "Meta Ads Manager"}}}
 	for name, c := range map[string]struct {
 		current wire.PlanStep
 		want    string

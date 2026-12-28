@@ -24,6 +24,7 @@ import (
 func TestNobodyElseOpensAnEmail(t *testing.T) {
 	opens := map[string][]string{"internal/email/mailproof": {"Check"}, "internal/email/mailread": {"Read"}, "internal/email/mailtext": {"ReadHeader", "SplitHeader"}}
 	want := []string{
+		"internal/email/mailout/sign.go calls mailtext.SplitHeader", // of an email that Crewlet has composed
 		"internal/email/mailproof/mailproof.go calls mailtext.ReadHeader", "internal/email/mailproof/mailproof.go calls mailtext.SplitHeader",
 		"internal/email/mailread/mime.go calls mailtext.ReadHeader",
 		"internal/email/mailserver/proof.go calls mailproof.Check", "internal/email/mailserver/proof.go calls mailtext.ReadHeader",

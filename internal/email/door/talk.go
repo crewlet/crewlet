@@ -1,0 +1,226 @@
+package door
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/netip"
+	"strings"
+
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/mailtext"
+	"github.com/crewlet/crewlet/internal/email/smtptalk"
+	"github.com/crewlet/crewlet/internal/httpx"
+	"github.com/crewlet/crewlet/internal/panics"
+)
+
+// Talk is what answers for one connection. It is a [smtptalk.Door], so it is asked one
+// question at a time, and in their order.
+type Talk struct {
+	door    *Door
+	client  netip.Addr
+	network network
+	place   *place // among the connections, and nil outside of the talk
+	wrong   int    // how many addresses that aren't there it named
+
+	// The company's settings as they were when the message under way began, so that all
+	// its questions are asked of the same ones.
+	domain, contact string
+
+	helo string
+	from mailtext.Address
+	to   []recipient
+}
+
+// End gives back what the talk holds. No question of a [smtptalk.Door] says that a talk is
+// over, and one whose process died asks none any more.
+func (t *Talk) End() {
+	if t.place != nil {
+		t.place.leave()
+		t.place = nil
+	}
+}
+
+// contain ends a talk that a fault happened in, and nothing beside it. Each question has it
+// in a defer of its own.
+func (t *Talk) contain(said *smtptalk.Answer) {
+	p := panics.RecoveredBeforeAuthentication(panics.ScopeEmail, recover())
+	if p == nil {
+		return
+	}
+	t.door.reportPanic(p)
+	*said = verdict{Outcome: LaterFault}.answer(t.contact)
+	defer func() { _ = recover() }() // for the count may be what has the fault
+	t.door.asks.Count(LaterFault)
+}
+
+// reportPanic logs a panic, if there was one, by where it happened. Its value stays out of
+// the line, since it can hold what a stranger wrote, and he may also bring it about as often as
+// he likes, so there is one line a minute for each function.
+func (d *Door) reportPanic(p *panics.Panic) {
+	if p == nil || d.lines.Take("panic "+p.Function(), "", 1) != nil {
+		return
+	}
+	log.Error("email_door_panicked", "kind", string(p.Kind), "function", p.Function(), "stack", p.Stack)
+}
+
+// say counts what the door came to, and is what the client hears of it.
+func (t *Talk) say(v verdict) smtptalk.Answer {
+	t.door.asks.Count(v.Outcome)
+	return v.answer(t.contact)
+}
+
+// begin reads the settings anew.
+func (t *Talk) begin() { t.domain, t.contact = t.door.asks.Domain(), t.door.asks.Contact() }
+
+// soon is a context for one answer before the text.
+func soon(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeoutCause(ctx, answerTime, errClock)
+}
+
+// open is whether an email may come at this moment.
+func (d *Door) open(ctx context.Context) verdict {
+	if d.checks.areOver() {
+		return verdict{Outcome: Closed}
+	}
+	if err := d.asks.Company.Now(ctx); err != nil {
+		return d.failed(ctx, Closed, err)
+	}
+	return verdict{}
+}
+
+// Connect is asked before the greeting.
+func (t *Talk) Connect(ctx context.Context, client netip.Addr) (said smtptalk.Answer) {
+	defer t.contain(&said)
+	ctx, stop := soon(ctx)
+	defer stop()
+	t.begin()
+	return t.say(t.connect(ctx, client))
+}
+
+func (t *Talk) connect(ctx context.Context, client netip.Addr) verdict {
+	d := t.door
+	if v := d.open(ctx); v.stands() {
+		return v
+	}
+	if !httpx.Public(client) {
+		return verdict{Outcome: PrivateClient}
+	}
+	t.client, t.network = client.Unmap(), networkOf(client)
+	if d.pace.Take(t.network.wide.String(), t.network.near.String(), 1) != nil {
+		return verdict{Outcome: NetworkBusy}
+	}
+	var full bool
+	switch t.place, full = d.connections.enter(t.network); {
+	case full:
+		return verdict{Outcome: Busy}
+	case t.place == nil:
+		return verdict{Outcome: NetworkBusy}
+	}
+	return verdict{Outcome: Open}
+}
+
+// Mail is asked at MAIL FROM, which begins a message.
+func (t *Talk) Mail(ctx context.Context, envelope smtptalk.Envelope) (said smtptalk.Answer) {
+	defer t.contain(&said)
+	ctx, stop := soon(ctx)
+	defer stop()
+	t.begin()
+	t.helo, t.from, t.to = envelope.Helo, envelope.From, nil
+	if v := t.door.open(ctx); v.stands() {
+		return t.say(v)
+	}
+	return goodSender
+}
+
+// Rcpt is asked at each RCPT TO, and is the last question before the text.
+func (t *Talk) Rcpt(ctx context.Context, to mailtext.Address) (said smtptalk.Answer) {
+	defer t.contain(&said)
+	ctx, stop := soon(ctx)
+	defer stop()
+	target, v := t.recipient(ctx, to)
+	if !v.stands() {
+		t.to = append(t.to, recipient{address: to, target: target})
+		return goodRecipient
+	}
+	said = t.say(v)
+	if v.Outcome == NoSuchAddress {
+		t.wrong++
+		said.End = t.wrong >= maxWrong
+	}
+	return said
+}
+
+// recipient is whom an address stands for, or why its message is not to be sent.
+func (t *Talk) recipient(ctx context.Context, to mailtext.Address) (email.Target, verdict) {
+	d, none := t.door, email.Target{}
+	if to.IsZero() { // <postmaster>, which every server has to know
+		var err error
+		if to, err = email.Address("postmaster", t.domain); err != nil {
+			return none, d.failed(ctx, LaterDirectory, err)
+		}
+	}
+	target, err := d.asks.Company.Target(ctx, to)
+	switch {
+	case errors.Is(err, email.ErrNobody):
+		return none, verdict{Outcome: NoSuchAddress}
+	case err == nil && (target == none || !strings.EqualFold(to.Domain(), t.domain)):
+		// NOTHING IS PASSED ON FOR OTHERS, whatever is said of their address. It is no no for
+		// good, since the domain may have been changed a moment ago.
+		err = errors.New("an address that is none of the company's is said to be one, or stands for nobody")
+	}
+	if err != nil {
+		return none, d.failed(ctx, LaterDirectory, err)
+	}
+	if len(t.to) > 0 && !areHeldAlike(t.to[0].target, target) {
+		return none, verdict{Outcome: Alone}
+	}
+	if !d.places.room(t.network) {
+		return none, verdict{Outcome: LaterPlace}
+	}
+	return target, d.rooms.of(target, func() verdict { return d.roomOf(ctx, to, target) })
+}
+
+// roomOf asks whether an email to somebody could be answered now: whether the models can be asked
+// about it, and the book has room for it. It asks for all who name that one in the next seconds,
+// so it goes on where the one that asked has left.
+func (d *Door) roomOf(ctx context.Context, to mailtext.Address, target email.Target) verdict {
+	ctx, stop := soon(context.WithoutCancel(ctx))
+	defer stop()
+	probe := email.Arrival{To: []email.Target{target}, Kind: email.KindReturned}
+	if target.Returned == uuid.Nil { // of what comes to a return address no model reads a word
+		var err error
+		if probe.With, err = d.asks.Checks.Ready(ctx); err != nil {
+			return d.failed(ctx, LaterChecks, err)
+		}
+		// Nobody knows who writes yet. So this asks for somebody of the company's own, whom the
+		// fewest limits hold of all who are owed an answer: where they have no room, nobody has.
+		probe.Kind, probe.Writer = email.KindMail, email.Party{Who: email.WhoPerson, Address: to}
+	}
+	standing, err := d.asks.Book.Look(ctx, probe)
+	if err != nil {
+		return d.failed(ctx, LaterBook, err)
+	}
+	return roomFor(standing)
+}
+
+// areHeldAlike is whether the same rules hold for what is written to both. A return address
+// stands for one email of the company's, so it is held like no other address.
+func areHeldAlike(a, b email.Target) bool {
+	return a.Returned == uuid.Nil && b.Returned == uuid.Nil && a.Postmaster == b.Postmaster
+}
+
+// isNotice is whether the message under way goes to a return address.
+func (t *Talk) isNotice() bool { return len(t.to) > 0 && t.to[0].target.Returned != uuid.Nil }
+
+// Message is handed the text.
+func (t *Talk) Message(ctx context.Context, _ smtptalk.Envelope, message io.Reader) (said smtptalk.Answer) {
+	defer t.contain(&said)
+	return t.say(t.message(ctx, message))
+}
+
+// Unheard says that the client did not hear the last answer. There is nothing to take
+// back: what is in the book stays there, and whoever brings the message again hears it.
+func (t *Talk) Unheard(context.Context) {}

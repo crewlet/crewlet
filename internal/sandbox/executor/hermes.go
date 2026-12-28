@@ -205,7 +205,10 @@ func hermesScript(req sandbox.RunRequest, session Session, paths Paths, times he
 	// AFTER THE PACK where the run is ended: its waits are the session's, and what a kill
 	// cuts off here the next clear does ([Hermes.homeRestore]); a deleted box has no such file.
 	line("htidy() { %s; }", hermesTidy(paths))
-	line(`quit() { trap '' USR1; trap - EXIT TERM INT HUP; %sendgw; end "$harness"; harness=; hput; finish; htidy; exit "$1"; }`, ending)
+	defineWaits, watchWaits, waitsShown := hermesWaits(paths)
+	b.WriteString(defineWaits)
+	line(`quit() { trap '' USR1; trap - EXIT TERM INT HUP; %sendgw; end "$harness"; harness=
+%shput; finish; htidy; exit "$1"; }`, ending, waitsShown)
 	line(`trap 'endgw; hput; htidy' EXIT`)
 	line(`trap 'quit 143' TERM; trap 'quit 130' INT; trap 'quit 129' HUP`)
 	// NO GATEWAY WHILE THE STORE IS RESTORED OR RENEWED, nor one an earlier run
@@ -228,7 +231,7 @@ func hermesScript(req sandbox.RunRequest, session Session, paths Paths, times he
 	// THE BRIEF KEPT, so the relaunch after a discard hands the same words.
 	line(`cat > %s || { echo 'crewlet: the brief could not be kept for Hermes, so the run does not start' >&2; exit 1; }`,
 		q(paths.HermesBrief()))
-	line(`rm -f %s %s %s`, q(paths.HermesRecord()), q(paths.HermesOpenRequests()), q(paths.HermesStderr()))
+	line(`rm -f %s %s %s %s %s`, q(paths.HermesRecord()), q(paths.HermesOpenRequests()), q(paths.HermesStderr()), q(paths.HermesWaits()), q(paths.HermesWaitsAdded()))
 	line(`sp=; [ ! -s %s ] || sp=$(cat %s)`, q(paths.HermesSystem()), q(paths.HermesSystem()))
 	// WHERE THIS LAUNCH'S ROWS BEGIN in the store, for its notes' confirm
 	// ([Hermes.notesHeld]); none written where it cannot be read.
@@ -239,8 +242,8 @@ func hermesScript(req sandbox.RunRequest, session Session, paths Paths, times he
 	define, launch := hermesClient(req, paths)
 	b.WriteString(define)
 	b.WriteString(recordsDue())
-	b.WriteString(launchHarness(launch, paths))
-	b.WriteString(hermesDiscard(paths, launch))
+	launched := launchWatched(launch, strings.TrimSpace(watchWaits), paths) + waitsShown
+	b.WriteString(launched + hermesDiscard(paths, launched))
 	line(`endgw; hput`)
 	line(`st=$(sed -n 's/^Session: *\([A-Za-z0-9_-]*\)$/\1/p' %s 2> /dev/null | head -n 1)`, q(paths.HermesStderr()))
 	b.WriteString(hermesIndex(paths))
@@ -383,13 +386,13 @@ esac
 // exit 3, its answer naming `hermes sessions discard` (measured on 0.23.3 after
 // a SIGKILL). The brief was not sent, so it is sent again once the lost turn
 // is discarded.
-func hermesDiscard(paths Paths, launch string) string {
+func hermesDiscard(paths Paths, launched string) string {
 	q := shellword.Quote
 	return fmt.Sprintf(`if [ "$code" = 3 ] && [ "$k" = yes ] && [ -z "$endasked" ] && grep -qF 'hermes sessions discard' %[1]s; then
 st=$(sed -n "s/^$sid //p" %[2]s 2> /dev/null | head -n 1)
 if [ -n "$st" ] && hermes sessions discard "$st" --yes < /dev/null > /dev/null 2>&1; then
 endgw
-`, q(paths.Result()), q(paths.HermesSessions())) + hermesSpentBefore(paths) + launchHarness(launch, paths) + "fi\nfi\n"
+`, q(paths.Result()), q(paths.HermesSessions())) + hermesSpentBefore(paths) + launched + "fi\nfi\n"
 }
 
 // hermesIndex records the session the box now holds: its stored id against
@@ -477,7 +480,7 @@ func (Hermes) Parse(stdout []byte) sandbox.Result { return decodeAll(&hermesEven
 // ([hermesHeldRun]).
 func (Hermes) artifactFiles(p Paths) []string {
 	return []string{p.HermesOverlay(), p.HermesManagedEnv(), p.HermesOverlayStaged(), p.HermesOverlayFresh(), p.HermesPluginConfig(),
-		p.HermesRecord(), p.HermesOpenRequests(), p.HermesNotesURL(), p.HermesNotesURLFresh(), p.HermesSkillsURL(),
+		p.HermesRecord(), p.HermesOpenRequests(), p.HermesWaits(), p.HermesWaitsAdded(), p.HermesNotesURL(), p.HermesNotesURLFresh(), p.HermesSkillsURL(),
 		p.HermesSkillsURLFresh(), p.HermesBrief(), p.HermesStderr(), p.HermesCarry(), p.HermesCarryErrors(),
 		p.HermesRecordRead(), p.HermesRunStart(), p.HermesNoteHelper(), p.HermesCheckoutLaunch(),
 		p.HermesCheckoutSections(), p.HermesSystem(), p.HermesSearched(),

@@ -24,7 +24,6 @@ import {
   type IntegrationRow,
   type IntegrationTool,
 } from "~/contract/integrations.ts";
-import { growthProductName } from "~/components/growth/words.ts";
 import { INTEGRATION_VENDORS } from "~/lib/integrationVendors.ts";
 import { TOOL_TONE } from "~/lib/toolState.ts";
 
@@ -99,7 +98,6 @@ const SURFACE_NAMES: Record<string, string> = {
   google_cloud: "Google Cloud",
   ssh: "SSH",
   meta_ads: "Meta Ads Manager",
-  app_store_connect: "App Store Connect",
   apple_ads: "Apple Ads",
   google_analytics: "Google Analytics",
   admob: "AdMob",
@@ -165,14 +163,6 @@ export const CATALOG: Entry[] = [
     vendor: INTEGRATION_VENDORS.meta_ads,
     surfaces: surfacesOf("meta_ads"),
     doc: "meta-ads",
-  },
-  {
-    key: "app_store_connect",
-    name: growthProductName("app_store_connect"),
-    description: "Apps, listings, reviews and replies, TestFlight, prices, sales and analytics.",
-    vendor: INTEGRATION_VENDORS.app_store_connect,
-    surfaces: surfacesOf("app_store_connect"),
-    doc: "app-store-connect",
   },
   {
     key: "apple_ads",
