@@ -183,7 +183,7 @@ func TestAQuestionFromASeatTheChartLostIsPutToNobody(t *testing.T) {
 func TestARunIsToldWhenToAskBeforeHow(t *testing.T) {
 	t.Parallel()
 	o := audienceChart(t)
-	told := askBrief(o, o.SeatByHandle("swe"))
+	told := askBrief(o, o.SeatByHandle("swe"), nil)
 	for _, tools := range [][]string{
 		{builtin.AskAndWaitTool, runner.SubmitWorkTool},
 		{builtin.AskAndWaitTool, runner.SubmitWorkTool, builtin.CommentOnWorkTool},
@@ -210,7 +210,7 @@ func TestTheAskBriefNamesWhomTheParkCanResolve(t *testing.T) {
 	t.Parallel()
 	o := audienceChart(t)
 	seat := o.SeatByHandle("swe")
-	told := askBrief(o, seat)
+	told := askBrief(o, seat, nil)
 	listed := []string{builtin.AskAndWaitTool, runner.SubmitWorkTool}
 	brief := told.Text(append(slices.Clone(listed), builtin.CommentOnWorkTool))
 	if !strings.Contains(brief, "`"+builtin.AskAndWaitTool+"`") {

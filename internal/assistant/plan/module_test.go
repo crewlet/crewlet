@@ -418,6 +418,32 @@ func TestAModulesSentencesAreWorkedInOneRun(t *testing.T) {
 	}
 }
 
+// A PRODUCT'S PLAN BEGINS WITH WHAT IT RESTS ON, a step of its own that opens that one's page
+// by its name and is done once it is set up. The words of the module's file stay one step.
+//
+// Mutation: read it as one more sentence of what is done at the vendor.
+func TestAProductsPlanBeginsWithItsModule(t *testing.T) {
+	t.Parallel()
+	of := setup.Requirement{Field: "connection.base", Label: "Base", Kind: setup.KindText, Hidden: true, Connect: true, Default: "suite"}
+	for _, ready := range []bool{false, true} {
+		in := shop("Open an account.", of)
+		in.Setup.Prepare = append([]setup.Step{{ID: "base", Title: "Set up Acme Suite first", Where: setup.Here, Needs: "suite",
+			NeedsName: "Acme Suite", Connected: &ready, Text: vendortext.Plain("Acme Shop works with it.")}}, in.Setup.Prepare...)
+		in.First = func(kind, name string) wire.Link {
+			return wire.Link{Label: name, Href: "#/company/integrations/" + kind}
+		}
+		card := plan.Build(in)
+		first, ok := plan.Step(card, "guide-base")
+		if !ok || card.Steps[0].ID != first.ID || first.Kind != wire.PlanFirst || (first.State == wire.PlanDone) != ready ||
+			first.Open == nil || first.Open.Label != "Acme Suite" || first.Open.Href != "#/company/integrations/suite" {
+			t.Errorf("with its module set up (%v) it begins with %+v: %s", ready, first, states(card))
+		}
+		if at, _ := plan.Step(card, "guide-setup"); !slices.Equal(at.Says, []string{"Open an account."}) {
+			t.Errorf("at the vendor it says %q", at.Says)
+		}
+	}
+}
+
 // A DOWNLOAD GOES NOWHERE WHERE NOTHING SAYS WHICH BOX IS ITS: with two keys to fill,
 // or none that is a file, the person puts it there.
 func TestAFileIsBoundOnlyToTheOneBoxThatTakesIt(t *testing.T) {

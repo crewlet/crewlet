@@ -334,6 +334,13 @@ type claudeEvents struct {
 	// unsaid is whether the main thread made a request whose loss no `api_retry`
 	// is known to say ([claudeEvents.statesLost]).
 	unsaid bool
+	// refused is each step auto mode's review refused the run and unjudged each
+	// refused with no verdict on it, once, at most [maxPendingCalls] of either,
+	// unjudgedCalls the calls of the second, and unreviewed why the run took
+	// steps with no review ([claudeEvents.reviewed]).
+	refused, unjudged []string
+	unjudgedCalls     []string
+	unreviewed        string
 	// models is the models the assistant lines named, by version
 	// ([claudeVersionOf]), at most [claudeResultModelsMax]: one the result names
 	// and none did made a request the stream never showed ([claudeEvents.state]).
@@ -531,6 +538,10 @@ func (d *claudeEvents) Line(line []byte) {
 		d.totals(line)
 	case claudeMemoryEvent:
 		d.selected = true
+	case claudeRefusedEvent:
+		d.refusal(line)
+	case claudeUnreviewedEvent:
+		d.unreviewed = claudeUnreviewedWhy(line)
 	case "system":
 		d.began = d.began || looseString(ev.Subtype) == "init"
 		if looseString(ev.Subtype) == subtypeCompactBoundary {
@@ -636,6 +647,7 @@ func (d *claudeEvents) Line(line []byte) {
 		case stated:
 			d.state(models)
 		}
+		d.unjudge(wire.Denials)
 	}
 }
 
@@ -967,6 +979,73 @@ type claudeCall struct {
 	// why how it failed ([claudeEvents.commandEnds]).
 	over bool
 	why  string
+}
+
+// claudeDenied is a step the harness refused, as its hook was told of it
+// ([claudeRefusedEvent]) and as a result lists it (`permission_denials`).
+type claudeDenied struct {
+	Tool   json.RawMessage `json:"tool_name"`
+	Input  json.RawMessage `json:"tool_input"`
+	Call   json.RawMessage `json:"tool_use_id"`
+	Reason json.RawMessage `json:"reason"`
+	// Unchecked is a result's alone, on a step auto mode refused without judging
+	// it or a later try of it.
+	Unchecked json.RawMessage `json:"auto_mode_unchecked"`
+}
+
+// noteIn adds the step to steps, once and at most [maxPendingCalls]: what a shell was to run,
+// else the tool and what it was to work on.
+func (c claudeDenied) noteIn(steps []string) []string {
+	block := claudeBlock{Name: looseString(c.Tool), Input: c.Input}
+	step := firstNonBlank(claudeShellCommand(block), strings.TrimSpace(block.Name+" "+claudeToolSubject(block)))
+	if step == "" || len(steps) >= maxPendingCalls || slices.Contains(steps, step) {
+		return steps
+	}
+	return append(steps, step)
+}
+
+// unjudge notes the steps a result lists as refused unjudged: the whole run's so far, whichever
+// result it is (measured on 2.1.358), so the newest list stands alone.
+func (d *claudeEvents) unjudge(denials json.RawMessage) {
+	d.unjudged, d.unjudgedCalls = nil, nil
+	var denied claudeDenied
+	_ = eachElement(denials, func(raw json.RawMessage, _ int) error {
+		denied = claudeDenied{}
+		if len(d.unjudgedCalls) < maxPendingCalls && wireObject(raw) && wireAlias(raw, &denied) == nil &&
+			looseString(denied.Unchecked) != "" {
+			d.unjudged = denied.noteIn(d.unjudged)
+			d.unjudgedCalls = append(d.unjudgedCalls, looseString(denied.Call))
+		}
+		return nil
+	})
+}
+
+// refusal notes the step auto mode's review refused, of its script's line
+// ([claudeRefusedEvent]), written after the last result. ONE IT GAVE NO VERDICT ON IS NO
+// REFUSAL OF ITS OWN: the result says so of it, or, where a later try was judged, its reason.
+func (d *claudeEvents) refusal(line []byte) {
+	var (
+		ev struct {
+			Step json.RawMessage `json:"step"`
+		}
+		denied claudeDenied
+	)
+	if wireAlias(line, &ev) != nil || !wireObject(ev.Step) || wireAlias(ev.Step, &denied) != nil ||
+		slices.Contains(d.unjudgedCalls, looseString(denied.Call)) || !claudeJudged(looseString(denied.Reason)) {
+		return
+	}
+	d.refused = denied.noteIn(d.refused)
+}
+
+// reviewed implements [reviewTeller]. A RUN THAT WENT ON UNREVIEWED NAMES NO UNJUDGED STEP: it
+// may have taken each since, and the result lists it as refused all the same (measured on 2.1.358).
+func (d *claudeEvents) reviewed() sandbox.Review {
+	review := sandbox.Review{Unreviewed: d.unreviewed}
+	review.Refused, review.RefusedMore = sandbox.BoundShells(d.refused)
+	if d.unreviewed == "" {
+		review.Unjudged, review.UnjudgedMore = sandbox.BoundShells(d.unjudged)
+	}
+	return review
 }
 
 // claudeLeft is the task a shell call's result says its command was left running

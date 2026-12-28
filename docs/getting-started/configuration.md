@@ -450,6 +450,10 @@ providers:
                                         #   launch on the entry has no turn cap (sandbox.max_turns,
                                         #   else providers.sandbox.default_max_turns). See LLM Backends,
                                         #   "Workflows"
+      auto_mode: false                  # optional: the harness's own auto mode in its executor runs,
+                                        #   which refuses a step nobody asked for or allowed (default
+                                        #   off: every step is taken unasked). claude-code only; refused
+                                        #   on every other harness. See LLM Backends, "Auto mode"
       max_concurrent: 4                 # optional — live harness processes on this host at once
                                         #   (default 4), for each kind of caller: the seats, Ask
                                         #   Crewlet with the Advisor, Ask Crewlet's web searches,

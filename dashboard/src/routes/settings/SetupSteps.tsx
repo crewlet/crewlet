@@ -29,15 +29,20 @@ export interface StepsProps {
   resolveUrl: (url: string) => string;
 }
 
-/** The integration a step connects first, by name and page. */
-function needed(kind: string): { name: string; page: string } {
+/** The integration a step connects first, by name and page: one of ours, or a connection to a module. */
+function needed(step: SetupStep): { name: string; page: string } {
+  const kind = step.needs!;
   const entry = entryOfSurface(kind);
-  return { name: entry?.name ?? kind, page: href(["company", "integrations", entry?.key ?? kind]) };
+  return {
+    name: entry?.name ?? step.needs_name ?? kind,
+    page: href(["company", "integrations", entry?.key ?? kind]),
+  };
 }
 
 /** Whether the integration a step needs is connected, and a link to it while it is not. */
-function NeedsState({ kind, connected }: { kind: string; connected: boolean }) {
-  const { name, page } = needed(kind);
+function NeedsState({ step }: { step: SetupStep }) {
+  const { name, page } = needed(step);
+  const connected = step.connected === true;
   return (
     <span className="int-step-needs">
       <Tag size="sm" variant={connected ? "success" : "warning"}>
@@ -56,7 +61,7 @@ export function NeedsFirst({ steps }: { steps: SetupStep[] }) {
   return steps
     .filter((step) => step.needs && step.connected === false)
     .map((step) => {
-      const { name, page } = needed(step.needs!);
+      const { name, page } = needed(step);
       return (
         <Callout
           key={step.needs}
@@ -99,7 +104,7 @@ function stepWords(step: SetupStep, { fill, resolveUrl }: Omit<StepsProps, "step
           ))}
         </span>
       )}
-      {step.needs && <NeedsState kind={step.needs} connected={step.connected === true} />}
+      {step.needs && <NeedsState step={step} />}
       {step.result && step.result.length > 0 && (
         <span className="int-step-result">
           <span className="int-step-result-mark">

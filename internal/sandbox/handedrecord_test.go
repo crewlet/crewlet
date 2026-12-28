@@ -828,7 +828,7 @@ func TestEveryFieldALaunchHandsItsBoxIsAccountedFor(t *testing.T) {
 			"AddressFiles": paths, "Naming": ids, "Secrets": inSet, "Issued": ids, "Repos": ids}},
 		{LaunchRequest{}, map[string]string{"Turn": ids, "System": prose, "Brief": prose, "Handover": prose,
 			"Task": prose, "Label": prose, "Ask": prose, "Spec": inSet, "Skills": prose, "Model": ids, "Effort": ids,
-			"MemoryAuthors": ids, "GitHubMirrors": paths, "Browser": ids, "ProviderKey": ids, "Fleet": ids, "Entry": ids,
+			"MemoryAuthors": ids, "GitHubMirrors": paths, "Browser": ids, "AutoMode": prose, "ProviderKey": ids, "Fleet": ids, "Entry": ids,
 			"Continue": scrubed, "BriefRead": ids, "Session": scrubed, "NotContinued": ids, "FreshOwn": prose, "Base": scrubed,
 			"SteerSeat": inner, "BriefNotes": prose, "BriefWakes": prose, "RetoldNotes": prose, "ToldAgain": ids,
 			"HandedNotes": prose, "CodeHolds": ids, "CodeFloor": ids, "CodeCeiling": ids, "CodeWorkingFor": ids}},
