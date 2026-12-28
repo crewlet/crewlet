@@ -274,6 +274,10 @@ type ReanchorInputs struct {
 	// Peers is where the register has every peer that counts ([ReanchorInputs.Weigh]).
 	Peers []PeerStanding
 
+	// waitsOn is those of Peers whose rows hold a record that the log lost, by what each node refuses its writes for
+	// ([RowsPast]). THE FORCE FLAG DOESN'T CHANGE THAT where nothing is opened: they count until they are evicted.
+	waitsOn []string
+
 	// Running is each of [ReanchorInputs.Passes] that the fleet still sees, and RunningUnread why nobody
 	// could tell. ANY REFUSES, force or no force ([ReanchorInputs.pastRunning]).
 	Running       []SeenPeer
@@ -1072,7 +1076,7 @@ type ReanchorPlan struct {
 	ReadBefore *HeldRecord
 
 	// ServedBy is, for the SERVED case, who serves the log as it is, so that Generation is no new one.
-	// WritesWaitOn is whose rows the force flag went past there: no node writes to the log until each is evicted.
+	// WritesWaitOn is whose rows hold what the log lost: no node writes to it until each is evicted.
 	ServedBy, WritesWaitOn []string
 
 	// Gone is what the operator accepted going on without ([ReanchorInputs.Gone], and in the
@@ -1568,14 +1572,18 @@ func (in ReanchorInputs) surpassed() error {
 // there: so it sends nobody to one, nor to the force flag, past which no node could write to it. ahead are those of nodes
 // that stand past these rows, and own what the others hold.
 func (in ReanchorInputs) beside(nodes []string, ahead []AheadPeer, own string) error {
-	serves, waits := in.servedBy(), ""
-	if len(in.writesWaitOn()) > 0 {
-		waits = ", but no node can write to it until those rows are given up"
+	serves, waits, serve, them := in.servedBy(), "", "serves", "it"
+	if len(serves) > 1 {
+		serve, them = "serve", "them"
 	}
-	return refuseReanchor("%s. %s serves %s without that%s. To go on beside it, evict %s on %s (`crewlet retention evict "+
+	if len(in.waitsOn) > 0 {
+		waits = fmt.Sprintf(", but no node can write to it until the rows of %s are given up", words.And(in.waitsOn))
+		nodes = slices.Compact(slices.Sorted(slices.Values(slices.Concat(nodes, in.waitsOn))))
+	}
+	return refuseReanchor("%s. %s %s %s without that%s. To go on beside %s, evict %s on %s (`crewlet retention evict "+
 		"<node> -confirm <node>`), or stop it, "+MoveAside+" and start it again, and re-run. Either gives up what only "+
-		"that peer's rows hold", strings.Join(held(ahead, own), ". Besides, "), words.And(serves), in.Stream, waits, words.And(nodes),
-		serves[0])
+		"that peer's rows hold", strings.Join(held(ahead, own), ". Besides, "), words.And(serves), serve, in.Stream, waits, them,
+		words.And(nodes), serves[0])
 }
 
 // held is what the rows of ahead, and own of the others past these rows, hold that the log lost.
@@ -1588,18 +1596,6 @@ func held(ahead []AheadPeer, own string) []string {
 		holds = append(holds, own)
 	}
 	return holds
-}
-
-// writesWaitOn is the peers whose rows of this generation hold a record that the log lost, by what each node refuses its
-// writes for ([Truncation]). THE FORCE FLAG DOESN'T CHANGE THAT where nothing is opened: they count until they are evicted.
-func (in ReanchorInputs) writesWaitOn() (nodes []string) {
-	for _, p := range in.further() {
-		if p.Generation == in.Generation && (in.beyond(p.GivenUp) || p.Held == HeldAnother) {
-			nodes = append(nodes, p.Node)
-		}
-	}
-	slices.Sort(nodes)
-	return nodes
 }
 
 // PermitReanchor decides whether the transition may run, to which generation,
@@ -1747,7 +1743,7 @@ func (in ReanchorInputs) permitServed(guard ReanchorGuard) (ReanchorPlan, error)
 		return ReanchorPlan{}, in.losing(nil)
 	}
 	return ReanchorPlan{Generation: in.Generation, Case: ReanchorServed, Cursor: in.Position, From: in.Generation,
-		ReadBefore: in.ReadBefore, ServedBy: in.servedBy(), WritesWaitOn: in.writesWaitOn()}, nil
+		ReadBefore: in.ReadBefore, ServedBy: in.servedBy(), WritesWaitOn: in.waitsOn}, nil
 }
 
 // through is the generations the rows of plan's went through: those of the one it opens another over, and 0,

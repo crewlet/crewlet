@@ -538,6 +538,62 @@ func TestANodeThatIsAwayIsStartedBeforeAGenerationIsOpened(t *testing.T) {
 	}
 }
 
+// WHOM NO NODE CAN WRITE PAST is told by the log and the row alone, however far this node's own rows reach: the peer whose
+// rows end past the log or at another record than it holds, and one that says itself that the log diverged. Not one of
+// another log or generation, one that lags, or one whose record a trim took.
+//
+// Mutations: go by these rows; pass over what the row says of itself; count one that a trim passed, or of another log or
+// generation; leave whom the writes wait on out of the refusal.
+func TestTheWritesWaitOnWhoseRowsTheLogLost(t *testing.T) {
+	t.Parallel()
+	own := HeldRecord{StreamCreatedAt: atHour(0), Seq: 12, StoredAt: atHour(12)}
+	log := stoodLog{3: atHour(3), 4: atHour(4), 5: atHour(5)}
+	beside := PeerStanding{GivenUp: GivenUp{Node: "node-b", Seq: 5, StoredAt: atHour(5)}, Live: true, Created: atHour(0),
+		Runs: true, AsksNothing: true}
+	second := beside
+	second.Node = "node-d"
+	for name, c := range map[string]struct {
+		peer  func(*PeerStanding)
+		waits bool
+	}{
+		"behind, on the log":                  {func(*PeerStanding) {}, false},
+		"past its end":                        {func(p *PeerStanding) { p.Seq = 9 }, true},
+		"at another record":                   {func(p *PeerStanding) { p.StoredAt = atHour(9) }, true},
+		"on the log, diverged by its word":    {func(p *PeerStanding) { p.Diverged = true }, true},
+		"with no instant":                     {func(p *PeerStanding) { p.StoredAt = time.Time{} }, false},
+		"below the first record":              {func(p *PeerStanding) { p.Seq, p.StoredAt = 1, atHour(9) }, false},
+		"below it, diverged by its word":      {func(p *PeerStanding) { p.Seq, p.Diverged = 1, true }, true},
+		"at 0, and had read past the end":     {func(p *PeerStanding) { p.Seq, p.Stood.Seq = 0, 9 }, false},
+		"past its end, of a log before it":    {func(p *PeerStanding) { p.Seq, p.Live = 9, false }, false},
+		"past its end, in another generation": {func(p *PeerStanding) { p.Seq, p.Generation = 9, 1 }, false},
+	} {
+		peer := PeerStanding{GivenUp: GivenUp{Node: "node-c", Seq: 4, StoredAt: atHour(4)}, Live: true, Created: atHour(0)}
+		c.peer(&peer)
+		for rows, at := range map[string]uint64{"read to its end": 5, "still behind": 3, "empty yet": 0} {
+			in := ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: atHour(0), FirstSeq: 3,
+				LastSeq: 5, Position: at, RegisterReadable: true, ReadBefore: &own, Ahead: []AheadPeer{{GivenUp: peer.GivenUp}}}
+			if at > 0 {
+				in.KeyedTo = atHour(0)
+			}
+			if err := in.Weigh(t.Context(), log, []PeerStanding{beside, second, peer}, nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			guard := ReanchorGuard{Confirm: ConfirmationOf(in.StreamCreatedAt), Discard: true}
+			_, err := in.permit(guard)
+			said, _ := Tell(err)
+			if err != nil && !strings.Contains(said, `"node-b" and "node-d" serve PROBE without that`) ||
+				strings.Contains(said, `no node can write to it until the rows of "node-c" are given up`) != (c.waits && err != nil) {
+				t.Errorf("%s, its own rows %s: it says %q (%v), want the writes waiting on it said: %v", name, rows, said, err, c.waits)
+			}
+			guard.Force = true
+			plan, err := in.permit(guard)
+			if err != nil || plan.Case != ReanchorServed || slices.Contains(plan.WritesWaitOn, "node-c") != c.waits || len(plan.WritesWaitOn) > 1 {
+				t.Errorf("%s, its own rows %s: %+v (%v), want the writes waiting on it: %v", name, rows, plan, err, c.waits)
+			}
+		}
+	}
+}
+
 // WHERE THE GENERATION THAT IS OPEN IS PASSED, for what this node had read in it, a peer that had read further there is
 // looked at first, as before any other reanchor that opens one: whoever goes past it ends its question. The force flag
 // accepts that, and the discard flag doesn't. Where the rows go on in the open one, nobody's question ends.

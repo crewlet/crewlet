@@ -259,10 +259,20 @@ func (in *ReanchorInputs) Weigh(ctx context.Context, log LogReader, peers []Peer
 		if err := peer.reads(ctx, log, in.ends()); err != nil {
 			return err
 		}
+		if in.ClaimsIdentity && peer.Generation == in.Generation {
+			past, _, err := RowsPast(ctx, log, in.LastSeq, peer.GivenUp, peer.Diverged)
+			if err != nil {
+				return err
+			}
+			if past != nil {
+				in.waitsOn = append(in.waitsOn, peer.Node)
+			}
+		}
 		peer.Evicts = peer.Reads && in.Trim.Evicts(peer.Generation, peer.Seq, in.FirstSeq)
 		peer.Serves = peer.Reads && peer.Generation >= newest && !peer.Asks
 	}
 	in.Peers = peers
+	slices.Sort(in.waitsOn)
 	return nil
 }
 

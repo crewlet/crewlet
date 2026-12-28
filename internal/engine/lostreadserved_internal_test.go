@@ -857,6 +857,99 @@ func TestPastANodeThatOnlyReadTheLogIsWrittenAtOnce(t *testing.T) {
 	}
 }
 
+// WHOM THE ANSWER NAMES IS WHOM THE WRITES ARE REFUSED FOR, on the node that serves the log: by the third node's row and
+// the log alone, whether the one that asks has read the log to its end or holds nothing of it yet.
+//
+// Mutations: decide it on the asking node by its own rows; on the serving one by another rule.
+func TestTheAnswerNamesWhomTheWritesWaitOn(t *testing.T) {
+	t.Parallel()
+	for name, rowless := range map[string]bool{"its rows are read to the end": false, "it has none yet, and the log was trimmed": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tracker, ctx := worklet.Domain{}, t.Context()
+			n := readsPastACopy(t)
+			n.brokerBack(t)
+			n.together(t)
+			a, _ := bootPresent(t, &n.aged, n.cfg)
+			quietRetention(t, a)
+			servesEveryLog(t, "the other node", a)
+			for i := range 6 {
+				retitle(t, a, fmt.Sprintf("op-since-%d", i), "t-1", fmt.Sprintf("since %d", i))
+			}
+			n.drops(t, false)
+			b, _ := bootPresent(t, &n.node, n.cfg)
+			quietRetention(t, b)
+			s, asks := a.core.Load().log, b.core.Load().log.Domain(tracker.Name())
+			serves := s.Domain(tracker.Name())
+			waitUntil(t, 20*time.Second, "the node to ask beside the one that serves", func() bool {
+				publishAll(t, []*Engine{a, b})
+				return asks.runner.LostRead() != nil && len(asks.runner.LostRead().ServedBy) > 0
+			})
+			stats, err := serves.log.Stats(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			end, at := stats.LastSeq, stats.LastSeq-4
+			record := func(seq uint64) time.Time {
+				_, _, stored, held, err := serves.log.At(ctx, seq)
+				if err != nil || !held {
+					t.Fatalf("the log at %d: %v (%v)", seq, held, err)
+				}
+				return stored
+			}
+			stored, last := record(at), record(end)
+			if rowless {
+				beforeItsFirstRecord(t, b, asks)
+				trimsTo(t, s.fleet, serves, at+2)
+			}
+			own, found, err := s.fleet.PositionsOf(ctx, s.nodeID)
+			if err != nil || !found {
+				t.Fatalf("the serving node's row: %v (%v)", found, err)
+			}
+			for what, change := range map[string]func(p *coord.DomainPosition){
+				"on the log":                       func(*coord.DomainPosition) {},
+				"past its end":                     func(p *coord.DomainPosition) { p.Seq = end + 50 },
+				"at another record":                func(p *coord.DomainPosition) { p.CheckpointStoredAt = stored.Add(-time.Hour) },
+				"on the log, diverged by its word": func(p *coord.DomainPosition) { p.LogDiverged = true },
+				"with no instant":                  func(p *coord.DomainPosition) { p.CheckpointStoredAt = time.Time{} },
+				"past its end, on another log": func(p *coord.DomainPosition) {
+					p.Seq, p.StreamCreatedAt = end+50, p.StreamCreatedAt.Add(-time.Hour)
+				},
+			} {
+				// FIRST AT THE LOG'S END, which takes back what the row before was found to be.
+				for _, stage := range []func(p *coord.DomainPosition){
+					func(p *coord.DomainPosition) { p.Seq, p.CheckpointStoredAt = end, last }, change} {
+					row := own
+					row.NodeID, row.At, row.Domains = "node-gone", time.Now().UTC(), maps.Clone(own.Domains)
+					p := row.Domains[tracker.Name()]
+					p.Seq, p.CheckpointStoredAt, p.LogDiverged = at, stored, false
+					stage(&p)
+					p.AppliedThrough = p.Seq
+					row.Domains[tracker.Name()] = p
+					if err := s.fleet.PutPositions(ctx, row); err != nil {
+						t.Fatal(err)
+					}
+					publishAll(t, []*Engine{a, a}) // a row that moved is asked about once it stood for a beat ([peerLooks])
+				}
+				in, err := b.reanchorInputs(ctx, asks)
+				if err != nil {
+					t.Fatal(err)
+				}
+				plan, err := statelog.PermitReanchor(in, statelog.ReanchorGuard{Discard: true, Force: true,
+					Confirm: statelog.ConfirmationOf(in.StreamCreatedAt)})
+				var waits []string
+				if past := serves.runner.Truncation(); past != nil {
+					waits = []string{past.Peer}
+				}
+				if err != nil || plan.Case != statelog.ReanchorServed || !slices.Equal(plan.WritesWaitOn, waits) {
+					t.Errorf("a row %s: the answer is %s and names %v (%v), want whom the serving node refuses its writes for, %v", what,
+						plan.Case, plan.WritesWaitOn, err, waits)
+				}
+			}
+		})
+	}
+}
+
 // pastAThird is how the third node's rows are given up, and what became of the node that serves the log.
 type pastAThird struct{ forced, aside, stopped, gone bool }
 
@@ -948,7 +1041,7 @@ func (c pastAThird) goesOn(t *testing.T) {
 		said, _ = statelog.Tell(err)
 		return strings.Contains(said, n.aged.Node.ID+"\" serves "+stream)
 	})
-	for _, want := range []string{"evict \"" + third.Node.ID + "\" on " + n.aged.Node.ID, statelog.MoveAside, "no node can write to it until"} {
+	for _, want := range []string{"evict \"" + third.Node.ID + "\" on " + n.aged.Node.ID, statelog.MoveAside, "no node can write to it until the rows of \"" + third.Node.ID} {
 		if !strings.Contains(said, want) {
 			t.Errorf("the refusal leaves out %q: %s", want, said)
 		}
