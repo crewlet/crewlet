@@ -114,9 +114,9 @@ func TestAnEvictedPeersGenerationIsPassedUnaskedWhereNothingSaysTheNodeStoodTher
 }
 
 // A REGISTER THAT CAN'T BE READ is not one that says b never stood there: nothing is dropped, and nothing
-// claims that the database was replaced.
+// claims that the database was replaced. A node that did stand there knows it by itself, and says so.
 //
-// Mutation: take an unread row for one that says nothing.
+// Mutations: take an unread row for one that says nothing; forget with the register what the node knows itself.
 func TestAnEvictedPeersGenerationIsNotPassedOnAnUnreadRegister(t *testing.T) {
 	t.Parallel()
 	for _, stood := range []bool{true, false} {
@@ -126,9 +126,9 @@ func TestAnEvictedPeersGenerationIsNotPassedOnAnUnreadRegister(t *testing.T) {
 			w := b.w
 			w.unread = true
 			_, err := b.reanchorsAs(false, false, false)
-			if err == nil || !strings.Contains(err.Error(), "couldn't be read") ||
-				strings.Contains(err.Error(), "this node's database was replaced since") {
-				w.fails("b is told %v, want that the register couldn't be read", err)
+			replaced := err != nil && strings.Contains(err.Error(), "this node's database was replaced since")
+			if err == nil || replaced != stood || !stood && !strings.Contains(err.Error(), "couldn't be read") {
+				w.fails("b is told %v, want its database replaced %v, or else that the register couldn't be read", err, stood)
 			}
 			if _, err = b.reanchorsAs(true, false, false); err != nil {
 				w.fails("b with the force flag: %v", err)
