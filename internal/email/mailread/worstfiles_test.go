@@ -305,6 +305,11 @@ func worstFiles(t testing.TB, length int) map[string]func() []byte {
 			const own = `<a:xfrm><a:off x="9" y="9"/><a:ext cx="9" cy="9"/></a:xfrm><a:prstGeom prst="rect"/><a:pattFill/>`
 			return withFile("a.pptx", []byte(slidesOf(t, slide(`<p:sp><p:spPr>`+strings.ReplaceAll(own, "9", "99")+`</p:spPr></p:sp>`+strings.Repeat(`<p:sp><p:spPr>`+own+`</p:spPr></p:sp>`, 60_000)), nil)))
 		},
+		"pictures with a long name": func() []byte {
+			return withFile("a.pptx", []byte(slidesOf(t, slide(strings.Repeat(`<p:pic><p:blipFill><a:blip r:embed="a"/></p:blipFill></p:pic>`, 3_000)), map[string]string{
+				"ppt/slides/_rels/slide1.xml.rels": usedBy("a", "image", long),
+			})))
+		},
 		"boxes that say nothing": func() []byte {
 			return withFile("a.pptx", []byte(slidesOf(t, slide(strings.Repeat(`<p:sp/>`, 2_000_000)), nil)))
 		},

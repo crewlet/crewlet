@@ -73,8 +73,8 @@ type officeUse struct {
 }
 
 // The bounds of a part. WHAT ONE ELEMENT SAYS IS PAID FOR ONCE, by its length ([officeXML.next]),
-// and many others can name it in a few bytes each. So it is cut to a length that costs nothing,
-// or what comes of it is kept.
+// and many others can lead to it in a few bytes each. So it is cut to a length that costs
+// nothing, or what comes of it is kept, or each use is paid for as well ([reader.seek]).
 const (
 	// maxOfficeToken is how long one tag or one text may be. Excel takes 32,767 letters in a
 	// cell, and an element of a megabyte would be nothing but attributes.

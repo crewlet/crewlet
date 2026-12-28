@@ -24,7 +24,7 @@ func (w *officeText) thing(e *officeTag, in matrix) drawnThing {
 		switch e.name {
 		case "nvSpPr", "nvPicPr":
 			w.x.each(func(e *officeTag) { hidden = hidden || e.has("hidden") })
-		case "txBody", "a:graphic": // its words, and a table with its own
+		case "txBody": // its words
 			w.x.leave(e)
 		case "xfrm": // of a table
 			t.place, _ = w.placed()
@@ -119,8 +119,11 @@ func (w *officeText) fillOf(e *officeTag) *color {
 // dots have a color and nothing more, which its type says (section 11.2.2 of that format). The
 // seal or the signature that somebody lays over a text is none of these.
 func (o *officeFile) isOpaque(part string) bool {
+	if !o.r.spend(1_000 + len(part)) { // as for a part that is read
+		return false
+	}
 	f := o.parts[part]
-	if f == nil || !o.r.spend(1_000) { // as for a part that is read
+	if f == nil {
 		return false
 	}
 	in, err := f.Open()

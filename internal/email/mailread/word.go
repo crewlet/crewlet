@@ -406,11 +406,11 @@ func (w *officeText) wordLook(of *officeTag, l *officeLook) {
 		value := e.attr("val")
 		switch e.name {
 		case "w:pStyle":
-			*l = w.around.with(w.styles[e.attr("val")])
+			*l = w.around.with(w.styles[value])
 		case "w:rStyle":
-			*l = l.with(w.styles[e.attr("val")])
+			*l = l.with(w.styles[value])
 		case "w:tblStyle":
-			*l = l.with(officeLook{behind: w.styles[e.attr("val")].behind})
+			*l = l.with(officeLook{behind: w.styles[value].behind})
 		case "w:vanish":
 			l.hidden = new(isOn(value))
 		case "w:hidden": // a row
@@ -543,18 +543,19 @@ func (w *officeText) named(e *officeTag, l *officeLook) {
 }
 
 // shape reads what is behind the text of a shape. One that does not say what fills it has that
-// from elsewhere.
+// from elsewhere, and through one that fills it with glass shows what is behind all of it.
 func (w *officeText) shape(l *officeLook) {
-	was := l.behind
+	was := cmp.Or(l.behind, &pattern)
 	l.behind = &pattern
 	w.x.each(func(e *officeTag) {
-		switch fill := w.fillOf(e); {
-		case e.name == "a:noFill":
-			l.behind = was
-		case fill != nil:
-			l.behind = fill
-		case e.name == "a:custGeom":
+		if e.name == "a:custGeom" {
 			w.x.leave(e)
+			return
+		}
+		if fill := w.fillOf(e); fill != nil {
+			if l.behind = fill; fill.a <= 1-faint {
+				l.behind = new(fill.over(*was))
+			}
 		}
 	})
 }

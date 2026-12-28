@@ -90,6 +90,12 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 		return `<a:xfrm><a:off x="` + x + `" y="` + y + `"/><a:ext cx="900" cy="900"/></a:xfrm>`
 	}
 	const white, blue = `<a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill>`, `<a:solidFill><a:srgbClr val="000080"/></a:solidFill>`
+	glass := func(color, alpha string) string {
+		return `<a:solidFill><a:srgbClr val="` + color + `"><a:alpha val="` + alpha + `"/></a:srgbClr></a:solidFill>`
+	}
+	boxed := func(fill string) string { // with white letters, on a white page
+		return `<w:p><w:r><w:drawing><wp:inline><wps:wsp><wps:spPr>` + fill + `</wps:spPr><wps:txbx><w:txbxContent>` + run(`<w:color w:val="FFFFFF"/>`) + `</w:txbxContent></wps:txbx></wps:wsp></wp:inline></w:drawing></w:r></w:p>`
+	}
 	const theme = `<a:theme` + officeNames + `><a:themeElements><a:clrScheme><a:dk1><a:sysClr val="windowText" lastClr="000000"/></a:dk1><a:lt1><a:sysClr val="window" lastClr="FFFFFF"/></a:lt1><a:accent1><a:srgbClr val="FFFFFE"/></a:accent1></a:clrScheme></a:themeElements></a:theme>`
 	themed := func(color string) string {
 		return wordOf(t, run(`<w:color w:val="112233" w:themeColor="`+color+`"/>`), map[string]string{"word/theme/theme1.xml": theme})
@@ -147,6 +153,7 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 		"one by what all of the letter has":      {"a.docx", word(run(""), `<w:docDefaults><w:rPrDefault><w:rPr><w:color w:val="FEFEFE"/></w:rPr></w:rPrDefault></w:docDefaults>`), word(run(""), `<w:docDefaults><w:rPrDefault><w:rPr><w:color w:val="auto"/></w:rPr></w:rPrDefault></w:docDefaults>`), same},
 		"a white word":                           {"a.docx", word(run(`<w:color w:val="FFFFFF"/>`), ""), word(run(`<w:color w:val="FFFFFF"/><w:shd w:val="clear" w:fill="000080"/>`), ""), same},
 		"one in a color of the theme":            {"a.docx", themed("accent1"), themed("text1"), same},
+		"one in a shape that nobody sees":        {"a.docx", word(boxed(glass("000000", "0")), ""), word(boxed(glass("000000", "100000")), ""), same},
 		"one on a pattern":                       {"a.docx", word(run(`<w:color w:val="FFFFFF"/><w:shd w:val="clear" w:color="000000" w:fill="FFFFFF"/>`), ""), word(run(`<w:color w:val="FFFFFF"/><w:shd w:val="pct50" w:color="000000" w:fill="FFFFFF"/>`), ""), same},
 		"one in a table with a look":             {"a.docx", word(table(`<w:tblStyle w:val="X"/>`, `<w:color w:val="FFFFFF"/>`), `<w:style w:type="table" w:styleId="X"><w:tblPr/></w:style>`), word(table(`<w:tblStyle w:val="X"/>`, `<w:color w:val="FFFFFF"/>`), `<w:style w:type="table" w:styleId="X"><w:tblStylePr><w:tcPr><w:shd w:fill="000080"/></w:tcPr></w:tblStylePr></w:style>`), same},
 		"one in the color of its marker":         {"a.docx", word(run(`<w:color w:val="FFFF00"/><w:highlight w:val="yellow"/>`), ""), word(run(`<w:highlight w:val="yellow"/>`), ""), same},
@@ -205,6 +212,7 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 		"a shape that is not shown":      {"a.pptx", slides(strings.Replace(shape("", "", "SECRET"), `name="x"`, `name="x" hidden="1"`, 1)), slides(shape("", "", "SECRET")), none},
 		"small letters on a slide":       {"a.pptx", slides(shape("", `sz="100">`, "SECRET")), slides(shape("", `sz="1000">`, "SECRET")), tiny},
 		"letters in the shape's color":   {"a.pptx", slides(shape(white, ">"+white, "SECRET")), slides(shape(blue, ">"+white, "SECRET")), same},
+		"letters on a box of glass":      {"a.pptx", slides(shape(glass("FFFFFF", "95000"), ">"+white, "SECRET")), slides(shape(glass("FFFFFF", "10000"), ">"+white, "SECRET")), same},
 		"letters in a shade of white":    {"a.pptx", slides(shape(white, ">"+white, "SECRET")), slides(shape(white, ">"+strings.Replace(white, `"/>`, `"><a:lumMod val="50000"/></a:srgbClr>`, 1), "SECRET")), same},
 		"letters without ink on a slide": {"a.pptx", slides(shape("", `><a:noFill/>`, "SECRET")), slides(shape("", ">"+blue, "SECRET")), clear},
 		"letters that let all through":   {"a.pptx", slides(shape("", `><a:solidFill><a:srgbClr val="000000"><a:alpha val="0"/></a:srgbClr></a:solidFill>`, "SECRET")), slides(shape("", `><a:solidFill><a:srgbClr val="000000"><a:alpha val="90000"/></a:srgbClr></a:solidFill>`, "SECRET")), clear},

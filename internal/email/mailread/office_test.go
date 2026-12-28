@@ -213,6 +213,8 @@ func TestOfficeFilesAreRead(t *testing.T) {
 			"ppt/charts/chart1.xml":           `<c:chartSpace` + officeNames + `><c:title><a:p><a:r><a:t>Sales</a:t></a:r></a:p></c:title></c:chartSpace>`,
 			"ppt/diagrams/data1.xml":          `<d:dataModel xmlns:d="` + officeOpen + `drawingml/2006/diagram"` + officeNames + `><d:pt><d:t><a:p><a:r><a:t>step</a:t></a:r></a:p></d:t></d:pt></d:dataModel>`,
 		}), "\u27e6slide 1\u27e7\nOur offer \u27e6link 1: https://example.com/more\u27e7\n- one\ntwo\na | b\n\u27e6picture: a lamp\u27e7\nSales\nstep\n\u27e6comment: say hello\u27e7"},
+		"a drawing in a drawing": {"a.pptx", slidesOf(t, slide(`<p:graphicFrame><a:graphic><a:graphicFrame><a:graphic><a:sp><a:txBody><a:p><a:r><a:t>in both</a:t></a:r></a:p></a:txBody></a:sp></a:graphic></a:graphicFrame></a:graphic></p:graphicFrame>`), nil),
+			"\u27e6slide 1\u27e7\nin both"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
