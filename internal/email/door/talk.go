@@ -80,6 +80,15 @@ func soon(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeoutCause(ctx, answerTime, errClock)
 }
 
+// stillOpen is [Door.open] for an email, which is counted apart from the connection it came by.
+func (d *Door) stillOpen(ctx context.Context) verdict {
+	v := d.open(ctx)
+	if v.Outcome == Closed {
+		v.Outcome = LaterClosed
+	}
+	return v
+}
+
 // open is whether an email may come at this moment.
 func (d *Door) open(ctx context.Context) verdict {
 	if d.checks.areOver() {
@@ -89,15 +98,6 @@ func (d *Door) open(ctx context.Context) verdict {
 		return d.failed(ctx, Closed, err)
 	}
 	return verdict{}
-}
-
-// stillOpen is [Door.open] for an email, which is counted apart from the connection it came by.
-func (d *Door) stillOpen(ctx context.Context) verdict {
-	v := d.open(ctx)
-	if v.Outcome == Closed {
-		v.Outcome = LaterClosed
-	}
-	return v
 }
 
 // Connect is asked before the greeting.

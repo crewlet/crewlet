@@ -16,8 +16,7 @@ type Outcome string
 // What becomes of a connection. All but the first end it.
 const (
 	Open Outcome = "open"
-	// Closed is that no email may come at this moment ([Company.Now]). One at hand by then is
-	// [LaterClosed].
+	// Closed is that no email may come at this moment, or not any more ([Company.Now]).
 	Closed Outcome = "closed"
 	// PrivateClient is one whose address is from inside a network, so that nobody can
 	// tell who brings it: a load balancer that hides the other server's.
@@ -57,7 +56,7 @@ const (
 	LaterPlace Outcome = "later_place"
 	LaterRoom  Outcome = "later_room"
 	LaterDNS   Outcome = "later_dns"
-	// LaterClosed is that no email may come any more, for one that was to begin, or to be taken.
+	// LaterClosed is [Closed] for an email that was to begin, or to be taken.
 	LaterClosed Outcome = "later_closed"
 	// LaterWord is that the check gave no word, or none in time.
 	LaterWord Outcome = "later_word"
