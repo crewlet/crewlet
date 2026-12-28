@@ -774,7 +774,7 @@ func (s *mailLoop) beginsOne(to, order string, word email.Word) uuid.UUID {
 	if err != nil || got.State != email.StateChecking {
 		s.Fatalf("the first email is %q for %q: %v", got.State, got.Reason, err)
 	}
-	if _, err := s.book.Claim(s.Context(), got.ID, "its check"); err != nil {
+	if _, err := s.book.Claim(s.Context(), s.message(got.ID), "its check"); err != nil {
 		s.Fatalf("claim its check: %v", err)
 	}
 	if err := s.book.End(s.Context(), got.ID, "its check", email.Outcome{Word: word}); err != nil {
@@ -786,7 +786,7 @@ func (s *mailLoop) beginsOne(to, order string, word email.Word) uuid.UUID {
 // delivers has one that may leave arrive.
 func (s *mailLoop) delivers(id uuid.UUID) {
 	s.Helper()
-	if _, err := s.book.Claim(s.Context(), id, "delivery"); err != nil {
+	if _, err := s.book.Claim(s.Context(), s.message(id), "delivery"); err != nil {
 		s.Fatalf("claim its delivery: %v", err)
 	}
 	if err := s.book.Ahead(s.Context(), id, "delivery"); err != nil {
