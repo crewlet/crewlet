@@ -132,7 +132,6 @@ func TestEmailIsTurnedOnAndOffInTheSettings(t *testing.T) {
 // Mutation: print the first rule alone, or call a lost answer a refusal.
 func TestASwitchThatTheSettingsRefuseSaysWhy(t *testing.T) {
 	t.Parallel()
-	n := newEmailNode(t)
 	for _, tc := range []struct {
 		refuse func(w http.ResponseWriter)
 		want   []string
@@ -150,6 +149,7 @@ func TestASwitchThatTheSettingsRefuseSaysWhy(t *testing.T) {
 		}, []string{"Another system writes the settings."}},
 		{func(http.ResponseWriter) { panic(http.ErrAbortHandler) }, []string{"may be turned or not"}},
 	} {
+		n := newEmailNode(t) // One for each, since a connection that breaks off orders nothing after it.
 		n.settings = &companySettings{revision: "rev-1", refuse: tc.refuse}
 		out, err := n.run(t, "", "on")
 		if err == nil {
@@ -165,6 +165,7 @@ func TestASwitchThatTheSettingsRefuseSaysWhy(t *testing.T) {
 			t.Errorf("a refused change printed %q", out)
 		}
 	}
+	n := newEmailNode(t)
 	n.settings = &companySettings{}
 	if _, err := n.run(t, "", "on"); err == nil || !strings.Contains(err.Error(), "crewlet config import") {
 		t.Errorf("without a company turning email on ends with %v, want how to load one", err)
