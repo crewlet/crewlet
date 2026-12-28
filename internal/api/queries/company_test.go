@@ -2529,11 +2529,8 @@ func TestEveryIntegrationKindCanBeReported(t *testing.T) {
 	cfg.Integrations.Confluence = &config.Confluence{}
 	cfg.Integrations.Atlassian = &config.Atlassian{OrgID: "acme"}
 	cfg.Integrations.GoogleCloud = &config.GoogleCloud{Enabled: true}
-	cfg.Integrations.GoogleAnalytics = &config.GoogleAnalytics{Enabled: true}
 	cfg.Integrations.AdMob = &config.AdMob{Enabled: true}
 	cfg.Integrations.AdSense = &config.AdSense{Enabled: true}
-	cfg.Integrations.GoogleAds = &config.GoogleAds{Enabled: true}
-	cfg.Integrations.SearchConsole = &config.SearchConsole{Enabled: true}
 	cfg.Integrations.GooglePlay = &config.GooglePlay{Enabled: true}
 	cfg.Integrations.SSH = &config.SSH{Enabled: true}
 	cfg.Integrations.MetaAds = &config.MetaAds{Enabled: true}

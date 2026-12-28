@@ -91,6 +91,7 @@ Where a table says *words*, the text may name what is on the vendor's screen as 
 | `category` | *needed* | One of `chat`, `work`, `docs`, `code`, `alerts`, `cloud`, `mobile`, `design`, `support`, `sales`, `payments`, `advertising`, `analytics`, `ad_revenue`, `other` |
 | `products` | | Names of the [products](#products) in the package, at most 12 |
 | `hosts` | | Where requests go: [Hosts](#hosts) |
+| `replaces` | | The vendor's own MCP servers that the module takes the place of: [Replaced servers](#replaced-servers) |
 | `company`, `agent` | | What is asked, made and kept: [The two halves](#the-two-halves), [The agent](#the-agent) |
 | `people` | | How the vendor knows a person: [People](#people) |
 | `auth` | | How requests are signed: [Auth](#auth) |
@@ -119,6 +120,18 @@ Where a table says *words*, the text may name what is on the vendor's screen as 
 | `where` | *needed* | For each place, a list of at most 24 words or a pattern. At most 3 places, each all that stands between two dots |
 
 An entry comes to at most 64 hosts by what is chosen in it.
+
+### Replaced servers
+
+`replaces` is a list of at most 8 MCP servers of the vendor's own that reach the same accounts. An agent with one of them gets around what the module asks an administrator for, and around its own level and scope. So a change that leaves both the connection and such a server in the company's `mcp_servers` is refused, with the server's title.
+
+| Key | | What it holds |
+|---|---|---|
+| `title` | *needed* | What the refusal calls the server, at most 60: `Acme's Tracker MCP server` |
+| `package` | | For a server that is launched: the name of its package alone, `tracker-mcp`, without its scope or version |
+| `url` | | For a remote server: its host and the start of its path, `mcp.example.com/tracker`, without a scheme |
+
+Each has one of `package` and `url`.
 
 ### Products
 

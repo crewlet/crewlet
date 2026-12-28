@@ -17,9 +17,9 @@ import (
 // testCallback is the engine's sign-in callback a case's fake answers.
 const testCallback = "https://hooks.example.com/webhooks/mcp-oauth"
 
-// analyticsCloud is a company with Google Cloud on through its provisioning
+// cloudCompany is a company with Google Cloud on through its provisioning
 // block, its federation key named; a case resolves it or not.
-const analyticsCloud = `{
+const cloudCompany = `{
   "name": "Acme",
   "providers": {"sandbox": {"fake": true}, "llm": {"zulu": {"model": "claude-sonnet-5"}}},
   "integrations": {
@@ -111,8 +111,8 @@ func TestTheOneSignInClientIsAskedOnceWithTheEnginesRedirectURI(t *testing.T) {
 			t.Errorf("%s does not ask its sign-in", kind)
 		}
 	}
-	if products < 4 {
-		t.Fatalf("%d consent products, and AdMob, AdSense, Google Analytics and Google Play are four", products)
+	if products < 3 {
+		t.Fatalf("%d consent products, and AdMob, AdSense and Google Play are three", products)
 	}
 
 	none := consentSurface(t, "")
@@ -133,8 +133,8 @@ func indexOf(state setupapi.ToolState, field string) int {
 }
 
 // A STEP THAT CONNECTS ANOTHER INTEGRATION FIRST SAYS WHETHER IT IS: Google
-// Analytics' first step answers Google Cloud not connected until Google Cloud
-// is on with nothing it requires outstanding.
+// Play's first step answers Google Cloud not connected until Google Cloud is
+// on with nothing it requires outstanding.
 //
 // Mutation: answer Connected from the block's presence alone, and the
 // unresolved key reads connected.
@@ -146,8 +146,8 @@ func TestAStepNeedingGoogleCloudSaysWhetherItIsConnected(t *testing.T) {
 		want      bool
 	}{
 		{"no Google Cloud", companyDoc, false, false},
-		{"its key unresolved", analyticsCloud, false, false},
-		{"connected", analyticsCloud, true, true},
+		{"its key unresolved", cloudCompany, false, false},
+		{"connected", cloudCompany, true, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -156,7 +156,7 @@ func TestAStepNeedingGoogleCloudSaysWhetherItIsConnected(t *testing.T) {
 				s.vault.put(t, "GOOGLE_CLOUD_FEDERATION_KEY", "-----BEGIN PRIVATE KEY-----")
 			}
 			s.seedDocument(t, c.doc)
-			steps := toolState(t, s, integration.KindGoogleAnalytics).Prepare
+			steps := toolState(t, s, integration.KindGooglePlay).Prepare
 			if len(steps) == 0 || steps[0].Needs != integration.KindGoogleCloud {
 				t.Fatalf("the first step = %+v, want one needing Google Cloud", steps)
 			}

@@ -4,7 +4,8 @@
 - **Authority:** `internal/growth`
 - **Enforced-by:**
   - `internal/config.TestAGrowthCredentialIsNamedAtItsOwnFieldAlone`
-  - `internal/config.TestAVendorsOwnServerIsRefusedBesideItsProduct`
+  - `internal/config.TestAVendorsOwnServerIsKnownHoweverItIsRun`
+  - `internal/config.TestAVendorsOwnServerIsRefusedBesideAModule`
   - `internal/agent/builtin.TestAGrowthCallIsMadeOnlyAtTheLevelItsClassNeeds`
 - **Tag-status:** unreleased
 
@@ -18,7 +19,9 @@ call to the seat's lane level and scope, the class of the operation and, for
 spend, the company's caps. The company document refuses the variable a growth
 block's credential field names at any other position, found by walking the
 whole document, and refuses a vendor's own MCP server for a product while its
-block is on. This departs from ADR-0102 for these lanes alone.
+block is on. An installed module names such a server in its file (`replaces`),
+which is refused while the module is connected. This departs from ADR-0102 for
+these lanes alone.
 
 ## Why the obvious alternative is wrong
 

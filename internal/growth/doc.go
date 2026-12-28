@@ -80,7 +80,7 @@
 // administrator must act on: a vendor refusing a freshly signed token for the
 // node's clock, and a vendor calling a version this build calls deprecated. The
 // node publishes it on its status record, and internal/notice raises its
-// notices, beside a catalog's own Retires date.
+// notices.
 //
 // # Credentials stay in the engine
 //

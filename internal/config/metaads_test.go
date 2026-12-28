@@ -137,7 +137,8 @@ func TestMetaAdsCredentialsAndMetasServerStayOutOfEveryOtherPlace(t *testing.T) 
 		"    url: https://mcp.facebook.com/ads\n    transport: http\n"+
 		"    headers: {Authorization: \"Bearer ${META_ADS_OPERATE_TOKEN}\"}\nintegrations:\n", 1)
 	_, err := config.ParseCompany([]byte(server))
-	if err == nil || !strings.Contains(err.Error(), "mcp_servers[0]") || !strings.Contains(err.Error(), "META_ADS_OPERATE_TOKEN") {
+	if err == nil || !strings.Contains(err.Error(), "the server meta is Meta's Ads MCP server") ||
+		!strings.Contains(err.Error(), "META_ADS_OPERATE_TOKEN") {
 		t.Errorf("Meta's server with the operate token answered %v", err)
 	}
 	off := strings.Replace(server, "  meta_ads:\n    enabled: true\n", "  meta_ads:\n    enabled: false\n", 1)
