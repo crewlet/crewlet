@@ -39,7 +39,7 @@ export const joinSession = async (config) => {
 // copilotHoldStandIn is a `copilot`, run under node, that runs the run's
 // extension and plays Copilot's events as 1.0.129 and 1.0.130-6 do (measured):
 // its first request starts the shells $HOME/plan.json names, each turn's last
-// answers and calls nothing. It waits at rest for its background shells and for
+// answers and calls nothing but, in the first it is woken to, `later`'s. It waits at rest for its background shells and for
 // a client task, never for a detached shell; tells its agent of a shell's end by
 // a turn, but nobody of a sub-agent's (`sub`); opens a turn for each message
 // sent at rest, unless the run's extension refuses it; and puts what its agent
@@ -59,12 +59,16 @@ mkdirSync(sdk, { recursive: true })
 writeFileSync(join(sdk, "package.json"), '{"name":"@microsoft/copilot-sdk","type":"module","exports":{"./extension":"./extension.mjs"}}')
 writeFileSync(join(sdk, "extension.mjs"), plan.sdk)
 const tasks = new Map(), queue = [], ended = [], hooked = new Map()
-let wake = () => {}, asked = 0, joined, requests = 0
+let wake = () => {}, asked = 0, joined, requests = 0, later = plan.later ?? []
 const ready = new Promise((done) => (joined = done))
 const ext = fork(join(process.env.COPILOT_HOME, "extensions", process.env.CREWLET_COPILOT_EXTENSION, "extension.mjs"), { stdio: ["ignore", "ignore", "inherit", "ipc"],
   env: { ...process.env, SESSION_ID: args[args.indexOf("--session-id") + 1] } })
 const tell = (m) => ext.connected && ext.send(m, () => {})
-const out = (type, data = {}) => { process.stdout.write(JSON.stringify({ type, data }) + "\n"); tell({ event: { type, data } }) }
+const out = (type, data = {}) => {
+  const event = { type, data, timestamp: new Date().toISOString() }
+  process.stdout.write(JSON.stringify(event) + "\n")
+  tell({ event })
+}
 const aborted = () => { out("abort", { reason: "user_initiated" }); out("assistant.idle", { aborted: true }) }
 const hook = (name, input = {}) => new Promise((done) => { hooked.set(++asked, done); tell({ id: asked, hook: name, input }) })
 const running = (type) => [...tasks.values()].some((t) => t.type === type && t.status === "running" && t.executionMode !== "detached")
@@ -119,7 +123,7 @@ for (let woken = false; ; woken = true) {
     request([], "")
     await hook("onPostToolUse", { toolName: "bash" })
   }
-  request([], "done")
+  request(woken ? later.splice(0) : [], "done")
   out("assistant.turn_end")
   await hook("onAgentStop", { stopReason: "end_turn" })
   let delivery = "queued"
@@ -172,6 +176,7 @@ func TestACopilotRunAsksWhatBecomesOfTheWorkItsAgentLeft(t *testing.T) {
 	const asked = "crewlet-hold asked: unchosen"
 	for name, c := range map[string]struct {
 		calls  []call
+		later  []call // started in the turn the engine's first question opens
 		choose func(sandbox.RunHold, coord.StoreNow[coord.InRuns]) sandbox.RunHold
 		silent bool // the engine never answers
 		note   bool // a person's note comes once the run is held on
@@ -203,6 +208,15 @@ func TestACopilotRunAsksWhatBecomesOfTheWorkItsAgentLeft(t *testing.T) {
 		// stream; a report, which leaves the box, has the variable.
 		"a command with a variable's value in it": {calls: []call{{Command: "sleep 304; : planted-306-word", Detach: true}},
 			handed: []string{asked, asked}, stopped: []string{"sleep 304; : planted-306-word"}, why: sandbox.WhyDefault},
+		// A CHOICE IS FOR THE WORK OF ITS OWN TURN AND BEFORE: the engine has the
+		// choice here before the turn it asks in opens.
+		"work of a turn after the choice": {calls: []call{{Command: "sleep 307", Detach: true}}, later: []call{{Command: "sleep 308", Detach: true}},
+			choose: func(h sandbox.RunHold, now coord.StoreNow[coord.InRuns]) sandbox.RunHold {
+				if h.Choice == "" {
+					return h.Choose(sandbox.HoldKeepOpen, nil, 0, now)
+				}
+				return h.Choose(sandbox.HoldEnd, nil, 0, now)
+			}, handed: []string{asked, asked}, stopped: []string{"sleep 307", "sleep 308"}, why: sandbox.WhyChosen},
 		"nothing left running": {calls: []call{}},
 		"asked to end, the engine answering not": {calls: []call{{Command: "sleep 305", Detach: true}}, silent: true, end: true,
 			stopped: []string{"sleep 305"}},
@@ -217,7 +231,7 @@ func TestACopilotRunAsksWhatBecomesOfTheWorkItsAgentLeft(t *testing.T) {
 			writeBoxStandIn(t, box, p.BinDir()+"/copilot-standin.mjs", copilotHoldStandIn)
 			writeBoxStandIn(t, box, p.BinDir()+"/copilot", "#!/bin/sh\nexec "+shellword.Quote(node)+" "+
 				shellword.Quote(p.BinDir()+"/copilot-standin.mjs")+" \"$@\"\n")
-			plan, _ := json.Marshal(map[string]any{"calls": c.calls, "busy": c.busy, "sdk": copilotHoldSDK})
+			plan, _ := json.Marshal(map[string]any{"calls": c.calls, "later": c.later, "busy": c.busy, "sdk": copilotHoldSDK})
 			if err := box.WriteFile(t.Context(), box.Home()+"/plan.json", plan); err != nil {
 				t.Fatal(err)
 			}
