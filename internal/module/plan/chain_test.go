@@ -191,6 +191,19 @@ func TestAnIDIsTakenFromTheAnswer(t *testing.T) {
 			t.Errorf("%.60s: it is recorded as %+v", said, r)
 		}
 	}
+
+	// OF SEVERAL IT IS NOT THE FIRST: nobody said which of them is meant.
+	each, err := module.ParsePath("items[].id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for said, sent := range map[string]int{`{"items": [{"id": "a"}]}`: 4, `{"items": [{"id": "a"}, {"id": "b"}]}`: 1, `{"items": []}`: 1} {
+		p, v := edit(t, false, map[string]func(context.Context) (*call.Answer, error){"open": body(said)})
+		p.Sends[0].Reads[0].From = each
+		if p.Make(t.Context()); len(v.sent) != sent {
+			t.Errorf("%s: it was sent %q, and %d were to be", said, v.sent, sent)
+		}
+	}
 }
 
 // WHOEVER ALLOWS A CALL ALLOWS WHAT WOULD UNDO IT TOO, and where each id goes: with another of
