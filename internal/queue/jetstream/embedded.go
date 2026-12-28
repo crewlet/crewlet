@@ -918,21 +918,28 @@ func routeURLs(peers []string, username, password string) ([]*url.URL, error) {
 	return routes, nil
 }
 
-// prepareCopies has a cluster member's short copies emptied before its server starts
-// (internal/shortcopy), where the others hold all that they lack, and that server tell them
-// whether the last run on its store ended cleanly. A node that runs alone has nobody to ask.
-func prepareCopies(ctx context.Context, cfg Config, opts *server.Options, clustered bool) {
-	if clustered {
-		clean := shortcopy.BeforeStart(ctx, opts.StoreDir, opts.ServerName, func(ctx context.Context) (*nats.Conn, func(), error) {
-			return JoinToAsk(ctx, cfg)
-		})
-		shortcopy.Begun(opts.Metadata, clean, time.Now())
-		return
+// beforeJoining is what a cluster member has to know of the others before its server starts: whether it may join
+// them ([askToJoin]), and which of its copies are short of what they hold, so that these are emptied
+// (internal/shortcopy). That server then tells them whether the last run on its store ended cleanly. A node that
+// runs alone has nobody to ask.
+func beforeJoining(ctx context.Context, cfg Config, opts *server.Options, clustered bool) error {
+	if !clustered {
+		if err := shortcopy.Forget(opts.StoreDir); err != nil {
+			logging.Get("queue.jetstream").Warn("short_copies_unread", "error", err,
+				"detail", "what this node's last run left about its copies can't be removed")
+		}
+		return nil
 	}
-	if err := shortcopy.Forget(opts.StoreDir); err != nil {
-		logging.Get("queue.jetstream").Warn("short_copies_unread", "error", err,
-			"detail", "what this node's last run left about its copies can't be removed")
+	guest, err := askToJoin(ctx, cfg)
+	if err != nil {
+		return err
 	}
+	defer guest.Close()
+	clean := shortcopy.BeforeStart(ctx, opts.StoreDir, opts.ServerName, func(ctx context.Context) (*nats.Conn, func(), error) {
+		return joinToAsk(ctx, cfg, guest)
+	})
+	shortcopy.Begun(opts.Metadata, clean, time.Now())
+	return nil
 }
 
 func startEmbedded(ctx context.Context, cfg Config) (*embeddedServer, error) {
@@ -1003,11 +1010,14 @@ func startEmbedded(ctx context.Context, cfg Config) (*embeddedServer, error) {
 	// A scratch store is this process's own, and a leaf has none.
 	var dirLock *flock.Lock
 	if scratch == "" && opts.StoreDir != "" {
-		// Before anything joins the fleet: prepareCopies already does, as a guest.
+		// Before anything joins the fleet: beforeJoining already does, as a guest.
 		if dirLock, err = takeStore(storeOf(cfg, opts.StoreDir, metaGroup)); err != nil {
 			return nil, err
 		}
-		prepareCopies(ctx, cfg, opts, metaGroup && auth.system.declared())
+		if err = beforeJoining(ctx, cfg, opts, metaGroup && auth.system.declared()); err != nil {
+			dirLock.Release()
+			return nil, err
+		}
 	} else if scratch != "" {
 		shortcopy.Begun(opts.Metadata, true, time.Now()) // Its store is new.
 	}

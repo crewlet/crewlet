@@ -32,7 +32,8 @@ const (
 // Join starts an embedded broker and its first client: [StartServer], then [Server.Client], the server handed to begun in between.
 //
 // A MEMBER THAT HEARS OF ITS OWN REMOVAL ON THE WAY IS STARTED OVER ([ErrTakenOut]), each server handed to begun: it reads the others' log of
-// their group from where that begins, and nats-server goes by a removal in it whatever came after (processRemovePeer, v2.15.4).
+// their group from where that begins, and nats-server goes by a removal in it whatever came after (processRemovePeer, v2.15.4). Whether it
+// may join is asked anew each time ([Config.MayJoin]).
 func Join(ctx context.Context, cfg Config, begun func(*Server), opts ...queue.Option) (server *Server, client *Queue, err error) {
 	err = startsOver(ctx, cfg.ServerName, func() (over bool, err error) {
 		if server, err = StartServer(ctx, cfg); err != nil {

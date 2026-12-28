@@ -97,3 +97,116 @@ func TestAMemberIsReadyOnceItKnowsWhatChangedWhileItWasAway(t *testing.T) {
 		}
 	}
 }
+
+// A SERVER ASKS THE OTHERS WHETHER IT MAY JOIN BEFORE IT DOES. One that may not never becomes a voter again: it reads what they keep as a
+// guest, ends, and leaves its store to whoever starts it next. Where none of the others answers nobody is asked, and it starts.
+//
+// Mutation: ask once the server runs, and the group counts it as it asks; or fail the start where nobody answers.
+func TestAServerAsksWhetherItMayJoin(t *testing.T) {
+	const goes = 2
+	c := StartCluster(t, 3, js.Config{Replicas: 3})
+	_, api := memberAPI(t, c, 0)
+	// Read from its leader, as the engine reads its records ([kv.FindNodeRemoval]): another copy may lack for a second what was just kept.
+	const records, out = "RECORDS", "records.out"
+	if _, err := api.CreateStream(t.Context(), jetstream.StreamConfig{Name: records, Subjects: []string{out}, Replicas: 3, MaxMsgsPerSubject: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := api.Publish(t.Context(), out, []byte(c.Configs[goes].ServerName)); err != nil {
+		t.Fatal(err)
+	}
+	peer := raftpeer.IDOf(c.Configs[goes].ServerName)
+	c.StopMember(goes)
+	remove, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	if err := c.Servers[0].RemovePeer(remove, peer); err != nil {
+		t.Fatal(err)
+	}
+	two := func(g js.MetaGroup) bool { return len(g.Peers) == 2 && !g.Counts(peer) }
+	awaitGroup(t, c.Servers[0], two)
+
+	errOut := errors.New("it was taken out")
+	asked, stays := 0, js.MetaGroup{}
+	mayJoin := func(ctx context.Context, others jetstream.JetStream) error {
+		asked++
+		if g, err := c.Servers[0].MetaGroup(); err != nil || !two(g) {
+			t.Errorf("as it asks the group counts %+v (%v), want the other two", g.Peers, err)
+		}
+		seen, err := others.Stream(ctx, records)
+		if err != nil {
+			return err
+		}
+		said, err := seen.GetLastMsgForSubject(ctx, out)
+		if err == nil && string(said.Data) == c.Configs[goes].ServerName {
+			return errOut
+		}
+		return err
+	}
+	cfg := c.Configs[goes]
+	cfg.MayJoin = mayJoin
+	at := time.Now()
+	if srv, err := js.StartServer(t.Context(), cfg); !errors.Is(err, errOut) {
+		if err == nil {
+			srv.Shutdown()
+		}
+		t.Fatalf("a server that was taken out starts with %v", err)
+	}
+	t.Logf("refused after %s", took(at))
+	if g, err := c.Servers[0].MetaGroup(); err != nil || !two(g) {
+		t.Errorf("afterwards the group counts %+v (%v), want the other two", g.Peers, err)
+	}
+
+	if _, err := api.Publish(t.Context(), out, []byte("somebody else")); err != nil {
+		t.Fatal(err)
+	}
+	at = time.Now()
+	c.Configs[goes].MayJoin = mayJoin
+	c.Configs[goes].MayStay = func(ctx context.Context, _ jetstream.JetStream, group js.MetaGroup) error {
+		if _, ends := ctx.Deadline(); !ends {
+			t.Error("it asks for as long as it takes, want it held to what its client has to make its streams")
+		}
+		stays = group
+		return errOut
+	}
+	c.restartServer(t, goes)
+	t.Logf("started after %s", took(at))
+	// It follows the others at once. They count it as one of them five minutes after they took it out, and no sooner
+	// (raft.go's peerRemoveTimeout).
+	awaitGroup(t, c.Servers[goes], func(g js.MetaGroup) bool { return g.Leader != "" })
+	if asked != 2 {
+		t.Errorf("it asked %d times, want once at each start", asked)
+	}
+
+	for i := range c.Servers {
+		c.StopMember(i)
+	}
+	at = time.Now()
+	c.restartServer(t, goes) // Nobody listens.
+	t.Logf("started alone after %s", took(at))
+	c.StopMember(goes)
+	c.restartServer(t, 0)
+	at = time.Now()
+	c.restartServer(t, goes) // One listens, and can't answer.
+	t.Logf("started beside one that has no quorum after %s", took(at))
+	if asked != 2 {
+		t.Errorf("it asked %d times, want no more where nobody answers", asked)
+	}
+	c.restartServer(t, 1)
+	awaitGroup(t, c.Servers[goes], func(g js.MetaGroup) bool { return g.Leader != "" })
+
+	// Having joined with nobody to ask, it asks once it can, before its client makes anything.
+	if q, err := c.Servers[goes].Client(t.Context()); !errors.Is(err, errOut) {
+		if err == nil {
+			_ = q.Stop(t.Context())
+		}
+		t.Errorf("a server that may not stay gets its client with %v", err)
+	}
+	if !stays.Counts(peer) || len(stays.Peers) != 3 {
+		t.Errorf("as it asks the group is %+v, want all three", stays.Peers)
+	}
+	_, api = memberAPI(t, c, 1)
+	for name := range api.StreamNames(t.Context()).Name() {
+		if name != records {
+			t.Errorf("it made %s before it asked", name)
+		}
+	}
+}
