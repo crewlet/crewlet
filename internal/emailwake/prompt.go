@@ -23,8 +23,7 @@ func (Prompt) Source() string { return Source }
 func (Prompt) SubjectIsLabel(notify.Inbound) bool { return true }
 
 // Addressed implements [notify.Prompt]: whoever wrote waits for an answer, but for a system or
-// a site.
-// Of the agent's own emails only an answer is owed that is to be written in other words.
+// a site. Of the agent's own emails only an answer is owed that is to be written in other words.
 func (Prompt) Addressed(n notify.Inbound) bool {
 	switch m := n.Metadata; email.State(m[stateField]) {
 	case email.StateAccepted:
