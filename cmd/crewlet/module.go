@@ -337,6 +337,10 @@ func printAsks(w io.Writer, now moduleasks.Asks) {
 			"as your agents there. What it says decides whether a merge or a deployment they ask for can go ahead, " +
 			"and the merge is made through it."})
 	}
+	if slices.Contains(now.Jobs, moduleasks.JobTracker) {
+		section(w, "Can keep the company's work", []string{"You choose it as the work tracker with tracker.backend, in place of " +
+			"Worklet. Until you do, your agents have its tools and nothing else changes."})
+	}
 	section(w, "Lets agents change things with", writes)
 	section(w, "Lets agents read with", reads)
 	for _, c := range now.Checks {

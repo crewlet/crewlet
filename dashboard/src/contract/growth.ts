@@ -1,7 +1,7 @@
 /**
  * The marketing and growth integrations (Google Analytics, Search Console,
- * Google Ads, AdSense, AdMob, Google Play, Apple Ads and Meta Ads): the classes their tools are filed in, the vendor accounts and
- * connections a product reaches, the roles a vendor offers, a spending
+ * Google Ads, AdSense, AdMob, Google Play and Meta Ads): the classes their
+ * tools are filed in, the vendor accounts and connections a product reaches, the roles a vendor offers, a spending
  * product's caps, and the card a held spend, public or admin call carries
  * for the person who answers it (`internal/growth`, `internal/config`).
  *

@@ -40,33 +40,39 @@ import (
 	"github.com/crewlet/crewlet/internal/walled"
 )
 
-// realMailServer is a whole node that is a mail server and nothing else, with its own stores, a real
-// port and real processes behind their walls. What stands in for the world is what a test can't have:
-// the DNS, the other mail servers and the machine's memory. All of it is as email needs it.
+// realMailServer is a whole node that is a mail server, with its own stores, a real port and real
+// processes behind their walls. What stands in for the world is what a test can't have: the DNS, the
+// other mail servers and the machine's memory. All of it is as email needs it.
 type realMailServer struct {
 	*Engine
-	at atomic.Pointer[net.TCPListener] // its port, as it was opened last
+	world *mailWorld
+	at    atomic.Pointer[net.TCPListener] // its port, as it was opened last
 }
 
-// aRealMailServer is one whose emails model checks, in both looks, and whose door is open. Whoever
-// connects is the server at mailTwo, unless one of change names a load balancer that has to say so.
+// aRealMailServer is one that does nothing else, whose emails model checks, in both looks, and whose door
+// is open. Whoever connects is the server at mailTwo, unless one of change names a load balancer that has
+// to say so.
 func aRealMailServer(t *testing.T, model llm.Provider, change ...func(*Options)) *realMailServer {
 	t.Helper()
+	return aRealMailServerOf(t, emailDoc, model, change...)
+}
+
+// aRealMailServerOf is one of the company doc writes, booted with what change makes of its options.
+func aRealMailServerOf(t *testing.T, doc string, model llm.Provider, change ...func(*Options)) *realMailServer {
+	t.Helper()
 	config.RunEmailInTests()
-	s, o := &realMailServer{}, aWorld(mailOne)
+	o := aWorld(mailOne)
+	s := &realMailServer{world: o}
 	o.has["TXT client.example"] = []string{"v=spf1 ip4:" + mailTwo.String() + " -all"}
 	seen, err := metrics.New()
 	if err != nil {
 		t.Fatal(err)
 	}
-	company := parseCompany(t, emailDoc)
+	company := parseCompany(t, doc)
 	company.Providers.Sandbox = &config.SandboxProvider{Fake: true} // A machine without docker can run this, too.
 	s.Engine = newSandboxNodeWith(t, company, func(opts *Options) {
 		opts.Bootstrap.Node.Roles = []string{string(placement.RoleData), string(placement.RoleMail)}
 		opts.Metrics = seen
-		for _, of := range change {
-			of(opts)
-		}
 		opts.email = func(e *Engine) {
 			e.Company().Checkers = map[string]llm.Provider{"big": model, "other": model}
 			world := o.asks(e).email.world
@@ -92,6 +98,9 @@ func aRealMailServer(t *testing.T, model llm.Provider, change ...func(*Options))
 			for _, entry := range mailready.Entries(want) {
 				o.enter(EmailEntry{Entry: entry})
 			}
+		}
+		for _, of := range change {
+			of(opts)
 		}
 	})
 	waitFor(t, "every test of the mail server to say yes", func() bool {

@@ -158,7 +158,6 @@ var integrationRows = map[integration.Kind]func(b *builder, c *config.Company){
 	integration.KindGoogleCloud:     googleCloud,
 	integration.KindSSH:             sshHosts,
 	integration.KindMetaAds:         metaAds,
-	integration.KindAppleAds:        appleAds,
 	integration.KindGoogleAnalytics: googleAnalytics,
 	integration.KindAdMob:           adMob,
 	integration.KindAdSense:         adSense,
@@ -290,24 +289,6 @@ func metaAds(b *builder, c *config.Company) {
 		where, key = "integrations.meta_ads.app_id", strings.TrimSpace(m.AppID)
 	}
 	b.account(where, atlas.VendorMeta, key, key, "Meta Ads Manager", m.Enabled)
-}
-
-// appleAds records each connected Apple Ads organization, keyed by its ID
-// where the document names it, else by its API user's client ID; neither is a
-// secret.
-func appleAds(b *builder, c *config.Company) {
-	a := c.Integrations.AppleAds
-	if a == nil {
-		return
-	}
-	for _, id := range a.ConnectionIDs() {
-		conn := a.Connections[id]
-		where, key := "integrations.apple_ads.connections."+id+".org_id", strings.TrimSpace(conn.OrgID)
-		if key == "" {
-			where, key = "integrations.apple_ads.connections."+id+".client_id", strings.ToLower(conn.ClientID)
-		}
-		b.account(where, atlas.VendorApple, key, key, "Apple Ads", a.Enabled)
-	}
 }
 
 // googleAnalytics records each Google Analytics property the company narrows

@@ -20,12 +20,15 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/engine"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	_ "github.com/crewlet/crewlet/internal/googleads" // its catalog, which gives a retirement date
 	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/issuereport"
 	"github.com/crewlet/crewlet/internal/notice"
 	"github.com/crewlet/crewlet/internal/org"
+	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/usage"
@@ -183,7 +186,7 @@ func TestTheAdvisorNoticesTheFleetsAlarms(t *testing.T) {
 	if known {
 		t.Error("node-c has not evaluated its alarms, and the fleet's read as known")
 	}
-	got := notice.Read(nil, fleet, nil, nil, nil, since.Add(notice.AlarmAfter))
+	got := notice.Read(nil, fleet, nil, nil, nil, nil, since.Add(notice.AlarmAfter))
 	title, person, _ := statelog.PersonWords(statelog.KindApplyLag)
 	want := []notice.Notice{{Class: string(advisor.ClassEngineAlarm), Alarm: "apply_lag",
 		Subject: advisor.Subject{Kind: advisor.SubjectAlarm, Name: "apply_lag"},
@@ -506,13 +509,13 @@ func TestTheFindingCountsAreWhatWaitsOnAPerson(t *testing.T) {
 }
 
 // A LIVE NODE'S GROWTH SIGNALS REACH THE ADVISOR'S NOTICES: its status record's
-// growth row, read with the node's own row, names the product whose vendor
-// refuses its clock. The growth row is read only where a reader asks for it,
+// growth row, read with the node's own row, names the version whose vendor
+// called it deprecated. The growth row is read only where a reader asks for it,
 // so a read that left it out would drop every node's notices with the source
 // still reported as read.
 //
-// Mutation: read the records without their growth rows, and no clock-skew
-// notice is raised.
+// Mutation: read the records without their growth rows, and no notice names
+// the node.
 func TestTheAdvisorsNoticesReadEachLiveNodesGrowthRow(t *testing.T) {
 	t.Parallel()
 	leases, fleet := StillLeases(), coordmemory.NewFleet()
@@ -524,22 +527,22 @@ func TestTheAdvisorsNoticesReadEachLiveNodesGrowthRow(t *testing.T) {
 	}
 	since := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
 	if err := coordtest.PutNodeStatus(t.Context(), fleet, coord.NodeStatusRecord{Node: "node-a",
-		Epoch: presence.Epoch, Growth: &coord.GrowthSignals{ClockSkews: []coord.GrowthClockSkew{
-			{Product: "apple_ads", Vendor: "Apple", OffsetSeconds: 300, Since: since}}},
+		Epoch: presence.Epoch, Growth: &coord.GrowthSignals{Deprecations: []coord.GrowthDeprecation{
+			{Product: "meta_ads", Version: "v0.0", Since: since}}},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	sources := Sources{FleetTime: fleettime.New(nil, nil), Coord: leases, NodeStatuses: fleet,
-		Company: companyOn(config.Integrations{AppleAds: &config.AppleAds{Enabled: true}})}
+		Company: companyOn(config.Integrations{MetaAds: &config.MetaAds{Enabled: true}})}
 	got, read := sources.growthNotices(t.Context(), since.Add(time.Hour))
 	if !read {
 		t.Fatal("the status records read as unread")
 	}
 	if !slices.ContainsFunc(got, func(n notice.Notice) bool {
-		return n.Class == notice.ClassClockSkew && n.Subject.Name == "apple_ads" &&
+		return n.Class == notice.ClassAPIVersionRetiring && n.Subject.Name == "meta_ads/v0.0" &&
 			slices.Equal(n.Nodes, []string{"node-a"})
 	}) {
-		t.Errorf("the notices are %+v, want node-a's clock skew at apple_ads", got)
+		t.Errorf("the notices are %+v, want the deprecation node-a heard at meta_ads", got)
 	}
 }
 
@@ -550,8 +553,8 @@ func companyOn(on config.Integrations) func() (*config.Company, *org.Organizatio
 
 // A GROWTH NOTICE IS OF A PRODUCT THE COMPANY HAS ON. Every build carries every
 // product's catalog, so a retirement would reach companies that never connected
-// the product; and a node keeps a refused clock until a later call is accepted,
-// which a product turned off since never makes, so its notice would never close.
+// the product; and a node keeps what a vendor called deprecated for a day after it
+// last heard it, though the product was turned off since.
 //
 // Mutation: leave the notices of a product that is off in, and the first two
 // companies are told of both.
@@ -570,8 +573,8 @@ func TestAGrowthNoticeIsOfAProductTheCompanyHasOn(t *testing.T) {
 		t.Fatalf("claim node-a's presence: %v, %v", presence, err)
 	}
 	if err := coordtest.PutNodeStatus(t.Context(), fleet, coord.NodeStatusRecord{Node: "node-a",
-		Epoch: presence.Epoch, Growth: &coord.GrowthSignals{ClockSkews: []coord.GrowthClockSkew{
-			{Product: "apple_ads", Vendor: "Apple", OffsetSeconds: 300, Since: now}}},
+		Epoch: presence.Epoch, Growth: &coord.GrowthSignals{Deprecations: []coord.GrowthDeprecation{
+			{Product: "meta_ads", Version: "v0.0", Since: now}}},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -582,10 +585,10 @@ func TestAGrowthNoticeIsOfAProductTheCompanyHasOn(t *testing.T) {
 		want []string
 	}{
 		{"no product connected", config.Integrations{}, nil},
-		{"both turned off", config.Integrations{GoogleAds: &config.GoogleAds{}, AppleAds: &config.AppleAds{}}, nil},
+		{"both turned off", config.Integrations{GoogleAds: &config.GoogleAds{}, MetaAds: &config.MetaAds{}}, nil},
 		{"Google Ads on", config.Integrations{GoogleAds: &config.GoogleAds{Enabled: true}}, []string{retiring}},
-		{"Apple Ads on", config.Integrations{AppleAds: &config.AppleAds{Enabled: true}},
-			[]string{notice.ClassClockSkew + " apple_ads"}},
+		{"Meta Ads on", config.Integrations{MetaAds: &config.MetaAds{Enabled: true}},
+			[]string{notice.ClassAPIVersionRetiring + " meta_ads/v0.0"}},
 	} {
 		notices, read := Sources{FleetTime: fleettime.New(nil, nil), Coord: leases, NodeStatuses: fleet,
 			Company: companyOn(c.on)}.growthNotices(t.Context(), now)
@@ -960,5 +963,54 @@ func TestTheAdvisorNoticesNameTheClientsAMovedAddressLeftBehind(t *testing.T) {
 	if m := moved(got); len(m) != 0 || !slices.Contains(got.Unread, UnreadOAuthGrants) {
 		t.Errorf("with the grants unread the notices are %+v (unread %v), want none and %q named",
 			m, got.Unread, UnreadOAuthGrants)
+	}
+}
+
+// emailBudgets is the budgets of a company's emails, or the failure to read them.
+type emailBudgets struct {
+	budgets []engine.EmailBudget
+	err     error
+}
+
+func (emailBudgets) EmailState(context.Context) (engine.EmailState, error) {
+	return engine.EmailState{}, nil
+}
+func (b emailBudgets) EmailBudgets(context.Context) ([]engine.EmailBudget, error) {
+	return b.budgets, b.err
+}
+
+// A SPENT EMAIL BUDGET TELLS THE ADMINISTRATORS while its window lasts, whichever half of it is used
+// up, and one that has room left says nothing. Emails that cannot be read are named `emails`, never
+// answered as nothing spent.
+//
+// Mutation: tell one that is nearly used up, leave out the half of new writers, or swallow the error.
+func TestASpentEmailBudgetTellsTheAdmins(t *testing.T) {
+	t.Parallel()
+	answer := func(b emailBudgets) (spent []notice.Notice, unread bool) {
+		t.Helper()
+		got, _ := Sources{FleetTime: fleettime.New(nil, nil), Advisor: noticeLog{}, Email: b}.platformNotices(t.Context())
+		return slices.DeleteFunc(got.Notices, func(n notice.Notice) bool { return n.Class != notice.ClassEmailBudgetSpent }),
+			slices.Contains(got.Unread, UnreadEmails)
+	}
+	room := func(left int, state types.BudgetState) engine.EmailRoom {
+		return engine.EmailRoom{Used: 10 - left, Limit: 10, Left: left, State: state}
+	}
+	ends := time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC)
+	of := func(agent, counts string, all, half engine.EmailRoom) engine.EmailBudget {
+		return engine.EmailBudget{Agent: agent, Counts: counts, Period: period.Day, ResetsAt: ends, EmailRoom: all, New: half, Setting: "x"}
+	}
+	ok, near, none := room(9, types.BudgetOK), room(1, types.BudgetNear), room(0, types.BudgetRefusing)
+	spent, unread := answer(emailBudgets{budgets: []engine.EmailBudget{of("", "received", none, none), of("", "sent", near, ok),
+		of("maya", "sent", near, none), of("ben", "received", ok, ok)}})
+	var said []string
+	for _, n := range spent {
+		said = append(said, n.Subject.Seat+"/"+n.Subject.Name+": "+n.Title)
+	}
+	if want := []string{"/received-day-2026-12-29: No more emails come in today",
+		"maya/maya-new-sent-day-2026-12-29: No more emails from new writers come in for maya today"}; !slices.Equal(said, want) || unread {
+		t.Errorf("the notices are %q (the emails unread: %t), want %q", said, unread, want)
+	}
+	if spent, unread := answer(emailBudgets{err: errors.New("the store blinked")}); len(spent) != 0 || !unread {
+		t.Errorf("with the emails unread the notices are %+v and %q is named: %t, want none and named", spent, UnreadEmails, unread)
 	}
 }

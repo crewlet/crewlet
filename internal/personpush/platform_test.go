@@ -58,9 +58,6 @@ var platformCases = map[string]struct {
 		Person: "Move on.", Subject: advisor.Subject{Kind: advisor.SubjectIntegration, Name: "jira/3"}},
 		"api_version_retiring/jira/3", "Jira retires version 3", "Move on.",
 		"#/inbox/condition/notice-api_version_retiring-jira/3"},
-	"a clock a vendor refuses": {notice.Notice{Class: notice.ClassClockSkew, Title: "A clock is wrong",
-		Person: "Set it.", Subject: advisor.Subject{Kind: advisor.SubjectIntegration, Name: "slack"}},
-		"clock_skew/slack", "A clock is wrong", "Set it.", "#/inbox/condition/notice-clock_skew-slack"},
 }
 
 // AN ADMINISTRATOR IS TOLD A PLATFORM NOTICE IN THE WORDS IT HAS, a finding's
@@ -82,6 +79,8 @@ func TestHowAPlatformNoticeIsSaid(t *testing.T) {
 	for name, n := range map[string]notice.Notice{
 		"a conversation the engine holds": {Class: notice.ClassConversationHeld, Title: "Held", Person: "Write on it.",
 			Subject: advisor.Subject{Kind: advisor.SubjectSeat, Seat: "dev"}},
+		"an email budget that is used up": {Class: notice.ClassEmailBudgetSpent, Title: "No more emails come in today",
+			Person: "The limit is reached.", Subject: advisor.Subject{Kind: advisor.SubjectCompany, Name: "received-day-2026-12-28"}},
 		"an alarm this build has no words for": {Class: string(advisor.ClassEngineAlarm), Alarm: "newer_alarm",
 			Subject: advisor.Subject{Kind: advisor.SubjectAlarm, Name: "newer_alarm"}},
 	} {

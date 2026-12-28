@@ -73,7 +73,6 @@ type EmptyReason string
 // The reasons a report is empty; a vendor's own reason is passed as written.
 const (
 	EmptyNoData      EmptyReason = "no_data_in_range"
-	EmptyNotReady    EmptyReason = "not_ready_yet"
 	EmptyThresholded EmptyReason = "thresholded"
 )
 

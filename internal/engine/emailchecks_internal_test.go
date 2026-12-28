@@ -9,6 +9,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -27,6 +28,7 @@ import (
 	"github.com/crewlet/crewlet/internal/providers/llm/fleet"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
 	"github.com/crewlet/crewlet/internal/providers/llm/llmtest"
+	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/toolsession"
 )
@@ -1056,6 +1058,159 @@ func TestAModelIsTriedOnceAndAgainAsItChanges(t *testing.T) {
 	}
 }
 
+// THE EMAILS THAT COME ARE TRIALS AS WELL. A model that broke off at one is asked itself at the next test,
+// so an operator hears within minutes that nobody checks what comes, and that model then waits for its
+// hour like any that gave no answer, however many emails it fails meanwhile. One that has answered an email
+// since needs no question, and an email that nobody could ask it about shows nothing. What an email shows of
+// one of the two says nothing of the other.
+//
+// Mutation: keep the yes over a failure, ask at every test after one or after every email that fails, wait
+// for the hour or ask though an email was answered, count a model at its limit as one that broke off, or
+// tell it of the other model.
+func TestAnEmailShowsWhetherAModelAnswers(t *testing.T) {
+	t.Parallel()
+	for _, second := range []bool{false, true} {
+		t.Run(fmt.Sprintf("second %t", second), func(t *testing.T) {
+			t.Parallel()
+			broken, limit := &llm.Error{Kind: llm.KindServer, Err: errUnsaid}, &llm.Error{Kind: llm.KindRateLimit, Err: errUnsaid}
+			model := plays(submits("fine"), fails(limit), fails(broken), fails(broken), fails(broken), submits("fine"))
+			models := map[string]llm.Provider{"big": model, "other": plays()}
+			if second { // The first has to object before anybody asks the second.
+				models = map[string]llm.Provider{"big": plays(slices.Repeat([]llmtest.Run{submits("attack")}, 4)...), "other": model}
+			}
+			r := newCheckRig(t, emailDoc, models)
+			tested := func(when string, answer coord.MailAnswer, asked int) {
+				t.Helper()
+				if got := r.e.testCheckModel(t.Context(), second); got.Answer != answer || len(model.Seen()) != asked {
+					t.Errorf("%s the test says %+v and the model was asked %d times, want %s and %d", when, got, len(model.Seen()), answer, asked)
+				}
+			}
+			comes := func(fails bool) {
+				t.Helper()
+				if _, _, err := r.In(t.Context(), letter(email.WhoOutsider, false)); (err != nil) != fails {
+					t.Fatalf("premise: the check of an email ends with %v", err)
+				}
+			}
+			tested("after a start", coord.MailYes, 1)
+			comes(true)
+			tested("after an email that met its limit", coord.MailYes, 2)
+			comes(true)
+			tested("after an email that it failed", coord.MailNo, 4)
+			tested("a minute later", coord.MailNo, 4)
+			comes(true)
+			tested("after a second one", coord.MailNo, 5)
+			comes(false)
+			tested("after an email that it answered", coord.MailYes, 6)
+			tested("a minute after that", coord.MailYes, 6)
+		})
+	}
+}
+
+// AN ANSWER IS THAT OF THE MODEL WHICH GAVE IT. Where the settings name another one while the one before
+// still reads an email, what comes of that says nothing of the new one: its answer opens no door for a
+// model that has never answered, and its failure has nobody ask one again that has.
+//
+// Mutation: go by whatever was heard last.
+func TestAModelIsNotJudgedByTheOneBeforeIt(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		before error // what the check of the one before ends with
+		down   bool  // whether the new one is
+		want   coord.MailAnswer
+	}{
+		"the one before answers":   {nil, true, coord.MailNo},
+		"the one before broke off": {&llm.Error{Kind: llm.KindServer, Err: errUnsaid}, false, coord.MailYes},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				before, now := keepsWaiting(), &moodyModel{promptModel: promptModel{word: "fine"}}
+				now.down.Store(tc.down)
+				r := newCheckRig(t, emailDoc, map[string]llm.Provider{"big": before, "other": plays()})
+				var ends sync.WaitGroup
+				ends.Go(func() { _, _, _ = r.In(t.Context(), letter(email.WhoOutsider, false)) })
+				if before.had() == "" {
+					t.Fatal("premise: the one before isn't asked")
+				}
+				r.runs(t, strings.Replace(emailDoc, "{model: sonnet}", "{model: sonnet, effort: high}", 1),
+					map[string]llm.Provider{"big": now, "other": plays()})
+				tested := func(when string) {
+					t.Helper()
+					if got := r.e.testCheckModel(t.Context(), false); got.Answer != tc.want || now.asked.Load() != 1 {
+						t.Errorf("%s the test says %+v and the new model was asked %d times, want %s and once", when, got, now.asked.Load(), tc.want)
+					}
+				}
+				tested("after the change")
+				before.goesOn(tc.before)
+				ends.Wait()
+				tested("once the check of the one before has ended")
+			})
+		})
+	}
+}
+
+// moodyModel is a [promptModel] that breaks off while it is down.
+type moodyModel struct {
+	promptModel
+	down atomic.Bool
+}
+
+func (m *moodyModel) Complete(ctx context.Context, req llm.Request) (*llm.Completion, error) {
+	if m.down.Load() {
+		m.asked.Add(1)
+		return nil, &llm.Error{Kind: llm.KindServer, Err: errUnsaid}
+	}
+	return m.promptModel.Complete(ctx, req)
+}
+
+// A MODEL THAT IS WELL AGAIN RAISES NO ALARM. Behind an open door the next email that comes is checked whatever
+// the last trial found, so a no that is over would tell an operator that no email comes in while it does.
+// A model that is down is asked again every few minutes there, and not at every test.
+//
+// Mutation: ask again after an hour, as behind a shut door, or each minute.
+func TestAModelThatIsWellAgainRaisesNoAlarm(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		big := &moodyModel{promptModel: promptModel{word: "fine"}}
+		r := newCheckRig(t, emailDoc, map[string]llm.Provider{"big": big, "other": &promptModel{word: "attack"}})
+		r.e.clock = nil
+		r.e.email.tests = testsCalled(t, r.e, emailModelTest, emailSecondModelTest)
+		r.e.startEmail(t.Context())
+		defer r.e.stopEmail()
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if !r.e.emailDoorOpen() {
+			t.Fatalf("premise: the server says %+v", r.e.mailStatus())
+		}
+		big.down.Store(true)
+		if _, _, err := r.In(t.Context(), letter(email.WhoOutsider, false)); err == nil {
+			t.Fatal("premise: a model that is down checks an email")
+		}
+		time.Sleep(emailEvery + time.Second)
+		synctest.Wait()
+		if got := emailSays(r.e, emailModelTest); got.Answer != coord.MailNo || big.asked.Load() != 3 {
+			t.Fatalf("premise: a minute later the test says %+v, and the model was asked %d times", got, big.asked.Load())
+		}
+		big.down.Store(false)
+		for range 20 {
+			if got := doorReading(t, r.e); got.EmailShutFor > statelog.EmailNotTakenAlarm {
+				t.Fatalf("for %v an operator is told of a model that is well: %q", got.EmailShutFor, got.EmailShutWhy)
+			}
+			time.Sleep(emailEvery / 2)
+		}
+		big.down.Store(true)
+		if _, _, err := r.In(t.Context(), letter(email.WhoOutsider, false)); err == nil {
+			t.Fatal("premise: a model that is down checks an email")
+		}
+		before := big.asked.Load()
+		time.Sleep(time.Hour + time.Second)
+		synctest.Wait()
+		if asked := big.asked.Load() - before; asked < 12 || asked > 20 {
+			t.Errorf("a model that is down for an hour was asked %d times, want it every few minutes", asked)
+		}
+	})
+}
+
 // A TRIAL THAT ASKED NOBODY IS NO ANSWER OF THE MODEL'S, and is made again at the next test: no
 // slot came free for it, the coordination store didn't say what was left, the last tokens went
 // meanwhile, or email went off while the model thought. Kept for an hour, it would hold a door
@@ -1264,9 +1419,9 @@ func TestEveryProcessAsksInAHomeOfItsOwn(t *testing.T) {
 	a, b := newCheckRig(t, emailDoc, models), newCheckRig(t, emailDoc, models)
 	b.e.testNode = "node-b"
 	m := letter(email.WhoPerson, false)
+	tested := a.e.testCheckModel(t.Context(), false) // before an email answers for the model
 	_, _, first := a.In(t.Context(), m)
 	_, _, second := b.In(t.Context(), m)
-	tested := a.e.testCheckModel(t.Context(), false)
 	run := EmailCheckRun{Entry: "big", Provider: model}
 	_, _, tried := mailcheck.In(t.Context(), EmailCheckAsk(a.e.sessions, run, run), m)
 	if err := errors.Join(first, second, tried); err != nil || tested.Answer != coord.MailYes || len(model.homes) != 4 {
@@ -1276,8 +1431,8 @@ func TestEveryProcessAsksInAHomeOfItsOwn(t *testing.T) {
 	for _, home := range model.homes {
 		homes[home] = true
 	}
-	if len(homes) != 4 || model.homes[0] != model.homes[2] {
-		t.Errorf("node-a, node-b, node-a's test and a try beside them ask in the homes %q, want one for node-a and three in all",
+	if len(homes) != 4 || model.homes[0] != model.homes[1] {
+		t.Errorf("node-a's test, node-a, node-b and a try beside them ask in the homes %q, want one for node-a and three in all",
 			model.homes)
 	}
 }

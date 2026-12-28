@@ -56,9 +56,9 @@ type emailWorld struct {
 	// greet says hello as name to the mail server at an address and a port, and leaves. met is
 	// whether anything there took the connection; an error after that is about this machine.
 	greet func(ctx context.Context, to netip.AddrPort, name string) (met bool, said smtptalk.Result, err error)
-	// relay connects to the company's relay, by its name and port ([mailout.Relay.Dial]). Nil is
-	// this machine's own way.
-	relay func(ctx context.Context, address string) (net.Conn, error)
+	// dial connects to another mail server ([mailout.Road.Dial]), and relay to the company's relay, by
+	// its name and port ([mailout.Relay.Dial]). Nil is this machine's own way.
+	dial, relay func(ctx context.Context, address string) (net.Conn, error)
 	// box is how far a container comes with an address that is made as one of c's agents has it.
 	box func(ctx context.Context, c *Company, to netip.AddrPort) (sandbox.Reach, error)
 	// pod has look see how far a pod comes that is made as one of c's agents has it, on the machine of
@@ -92,6 +92,28 @@ func (e *Engine) emailOutside() emailWorld {
 	}
 	return emailWorld{names: mailserver.Names(), cards: publicCards, greet: e.greetAt, box: tryFromBox, pod: tryFromPod,
 		pods: openPods, connects: connectsTo, listen: listenAt, client: clientOf, locks: walled.CanLock, machine: os.Getenv(kubernetesNodeVar)}
+}
+
+// MailWorld is an internet for the email of a test's node ([Options.Mail]). Whatever the node does there
+// it does as with the real one: its tests of a mail server, its rules, and processes behind their walls.
+type MailWorld struct {
+	// Names is the DNS.
+	Names mailproof.Resolver
+	// Dial connects to a mail server: another one at its address, the company's relay by its name.
+	// Listen opens this node's own port, each time that the node opens it.
+	Dial   func(ctx context.Context, address string) (net.Conn, error)
+	Listen func(ctx context.Context) (*net.TCPListener, error)
+	// Address is this node's, as the mail servers outside see it, and Client that of whoever
+	// connects to its port.
+	Address, Client netip.Addr
+}
+
+// asked is w as e asks it.
+func (w *MailWorld) asked(e *Engine) *emailWorld {
+	return &emailWorld{names: w.Names, dial: w.Dial, relay: w.Dial, greet: e.greetAt, box: tryFromBox, locks: walled.CanLock,
+		cards:  func() []netip.Addr { return []netip.Addr{w.Address} },
+		listen: func(ctx context.Context, _ string) (*net.TCPListener, error) { return w.Listen(ctx) },
+		client: func(*net.TCPConn) netip.Addr { return w.Client }}
 }
 
 // noPort is [emailWorld.listen] in a test binary, which opens no port for email but one that a case

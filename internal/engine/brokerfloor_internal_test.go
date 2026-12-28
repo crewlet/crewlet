@@ -2,12 +2,14 @@ package engine
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/email/smtptalk"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
@@ -95,7 +97,8 @@ func TestTheFloorFollowsTheSettingsThatMoveIt(t *testing.T) {
 
 // THE GUIDES QUOTE THE FLOOR THIS BUILD COMPUTES: an operator sizes a host by
 // those figures, so they are read from [BrokerFloorFor] and asserted here,
-// never restated by hand.
+// never restated by hand. One who sets up email reads how soon the emails have
+// filled their share of such a host.
 func TestTheGuidesQuoteTheFloor(t *testing.T) {
 	t.Parallel()
 	read := func(name string) string {
@@ -112,6 +115,7 @@ func TestTheGuidesQuoteTheFloor(t *testing.T) {
 	small := config.DefaultBootstrap()
 	small.Store.Objects.NatsMaxBytes = config.NatsObjectsMaxBytesFloor
 	smallest := BrokerFloorFor(&small)
+	emails := floor.Bucket / emailShare
 	for _, c := range []struct{ guide, what, figure string }{
 		{"deployment.md", "the logs at their floors", gibs(floor.Logs)},
 		{"deployment.md", "the derived bucket at the minimum", gibs(floor.Bucket)},
@@ -119,6 +123,12 @@ func TestTheGuidesQuoteTheFloor(t *testing.T) {
 		{"deployment.md", "the free space at the default", gibs(floor.FreeAtDefault())},
 		{"deployment.md", "the limit with the bucket at its floor", gibs(smallest.Limit)},
 		{"deployment.md", "the free space with the bucket at its floor", gibs(smallest.FreeAtDefault())},
+		{"email.md", "the room for emails", fmt.Sprintf("with %.0f GiB free, that is %s: ",
+			float64(floor.FreeAtDefault())/float64(gib), inGiB(emails, math.Floor))},
+		{"email.md", "how soon it is full", fmt.Sprintf(" 200 emails a day of 75 KB each fill it in about %d weeks, ",
+			emails/(200*75_000)/7)},
+		{"email.md", "how soon new writers' half is", fmt.Sprintf(" %d of the largest, 25 MB each, fill the half ",
+			emails/2/smtptalk.MaxMessage)},
 		{"replication.md", "the refusal's floor", itoa(floor.Limit)},
 		{"replication.md", "the refusal's logs", itoa(floor.Logs)},
 		{"replication.md", "the refusal's bucket", itoa(floor.Bucket)},

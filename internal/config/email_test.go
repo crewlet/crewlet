@@ -292,8 +292,8 @@ func TestThisVersionRefusesToTurnEmailOn(t *testing.T) {
 		"the refusal's words for a person": said, "the setting's description": field.Tag.Get("desc"),
 	}
 	for _, page := range []string{
-		"docs/concepts/email.md", "docs/getting-started/configuration.md", "docs/reference/api-endpoints.md", "docs/index.md",
-		"internal/email/email.go",
+		"docs/concepts/email.md", "docs/getting-started/configuration.md", "docs/guides/email.md",
+		"docs/reference/api-endpoints.md", "docs/index.md", "internal/email/email.go",
 	} {
 		raw, err := os.ReadFile(filepath.Join(sourcetree.Root(t), filepath.FromSlash(page)))
 		if err != nil {

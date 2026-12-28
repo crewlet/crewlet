@@ -5,11 +5,13 @@ func emailInstruments() []Instrument {
 	return []Instrument{
 		{
 			Name: EmailDoorOpen, Kind: KindGauge, Unit: UnitCount,
-			Shows: "Whether this mail server takes email: 1 while its door is open, and 0 while one of its " +
+			Shows: "Whether this mail server's door is open: 1 while it is, and 0 while one of its " +
 				"tests keeps it shut. There is none where the company has no email, or this node is no " +
 				"mail server. A 0 on every node is a company that nobody can write to: other mail servers " +
-				"keep their emails and come again for some days. `crewlet email status` says which " +
-				"test it is and what to do.",
+				"keep their emails and come again for some days. A 1 is not yet a server that takes " +
+				"email: while a checking model can't be asked, or there is no room for an email, an open " +
+				"door tells everybody to come again. The alarm `email_not_taken` counts both, and " +
+				"`crewlet email status` says which test it is and what to do.",
 		},
 		{
 			Name: EmailConnections, Kind: KindCounter, Unit: UnitCount,

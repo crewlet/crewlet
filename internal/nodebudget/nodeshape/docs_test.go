@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -180,6 +181,56 @@ func TestAPageThatSizesANodeLinksTheReference(t *testing.T) {
 			t.Errorf("docs/%s says a node needs memory and does not link docs/reference/memory.md: %s", s.page, text)
 		}
 	}
+}
+
+// THE EMAIL GUIDE NAMES A SERVER LARGE ENOUGH, AND NOT MUCH LARGER. Its reader
+// rents the server before there is a node to ask, so it is the one page that
+// states a size, and the size is held to what a mail server boots from: at the
+// checks two models have where nothing is set, alone and with agents beside it.
+//
+// Mutations, each red: say 4 GiB of the one, or 10 or 16 of the other.
+func TestTheEmailGuideNamesAServerThatIsLargeEnough(t *testing.T) {
+	t.Parallel()
+	guide := stated{"guides/email.md", "| Memory |", "| Port 25 |", nil}.text(t)
+	_, table, _ := strings.Cut(nodeshape.MemoryReference(), "### The least memory of a mail server")
+	var least []string
+	for _, row := range strings.Split(table, "\n") {
+		if cells := strings.Split(row, "|"); strings.HasPrefix(row, "| `data`") {
+			least = append(least, strings.TrimSpace(cells[len(cells)-2]))
+		}
+		if len(least) == 2 {
+			break
+		}
+	}
+	says := binaryBytes.FindAllString(guide, -1)
+	if len(says) != 2 || len(least) != 2 {
+		t.Fatalf("the guide names the servers %q and the reference the least %q, want two of each", says, least)
+	}
+	for i := range least {
+		if has, needs := mebibytes(t, says[i]), mebibytes(t, least[i]); has < needs || has > needs*5/4 {
+			t.Errorf("docs/guides/email.md says %s where a mail server boots from %s: name the next size up",
+				says[i], least[i])
+		}
+	}
+}
+
+// mebibytes is a figure as the pages write one, in MiB; one without a unit is
+// of a table whose cells are.
+func mebibytes(t *testing.T, figure string) float64 {
+	t.Helper()
+	words := strings.Fields(figure)
+	unit := 1.0
+	switch words[len(words)-1] {
+	case "GiB":
+		unit, words = 1024, words[:len(words)-1]
+	case "MiB":
+		words = words[:len(words)-1]
+	}
+	n, err := strconv.ParseFloat(strings.Join(words, ""), 64)
+	if err != nil {
+		t.Fatalf("%q is no figure: %v", figure, err)
+	}
+	return n * unit
 }
 
 // binaryBytes is a figure in MiB or GiB as the pages write one, its thousands

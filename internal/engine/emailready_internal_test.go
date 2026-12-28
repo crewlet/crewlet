@@ -1371,17 +1371,18 @@ func (s *slowNames) LookupNetIP(ctx context.Context, _, _ string) ([]netip.Addr,
 }
 
 // NOBODY WHO ASKS HOW EMAIL STANDS WAITS FOR A DNS SERVER THAT SAYS NOTHING, not for one that a test
-// is waiting for either: they are given the entries, and that nobody can tell. Who asks again
-// within a minute costs the DNS nothing.
+// is waiting for either: they are given the entries, and that nobody can tell. Nor do they wait first
+// for a book that says nothing and then for the DNS: `crewlet email status` gives a node ten seconds in
+// all. Who asks again within a minute costs the DNS nothing.
 //
-// Mutation: ask without a time, wait for the test that asks, or keep what somebody got who never
-// had the turn.
+// Mutation: ask without a time, wait for the test that asks, ask the two one after the other, or keep
+// what somebody got who never had the turn.
 func TestNobodyWaitsLongForTheStatus(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e, o := aMailServer(t, coordmem.NewFleet(), "node-a")
 		slow := &slowNames{}
-		e.email.world.names = slow
+		e.email.world.names, e.email.book = slow, silentBook{}
 		time.Sleep(time.Hour)
 		go e.testEmailEntries(t.Context())
 		synctest.Wait()

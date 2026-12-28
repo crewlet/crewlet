@@ -556,6 +556,9 @@ type Used struct {
 	// Held is the room kept for answers that are still to come.
 	Used, Held, Ceiling int
 	Until               time.Time
+	// Slow is a ceiling that no setting raises: that of a mail domain that has only begun to
+	// send, which rises by itself.
+	Slow bool
 }
 
 // MessageID is the Message-ID of an email of ours, without its brackets. id is that of the

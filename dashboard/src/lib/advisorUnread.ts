@@ -51,9 +51,11 @@ const UNREAD_WORDS: Readonly<Record<string, string>> = {
   fleet_alarms:
     "Which alarms the nodes have couldn't be read, so one that has stood for a while may be missing.",
   growth_signals:
-    "What the nodes met at the growth vendors couldn't be read, so a clock off from a vendor's, or a vendor API a node was told is retiring, may be missing.",
+    "What the nodes met at the growth vendors couldn't be read, so a vendor API a node was told is retiring may be missing.",
   oauth_grants:
     "The company's OAuth sign-ins couldn't be read, so a client that still lists an earlier address of this engine may be missing.",
+  emails:
+    "The company's emails couldn't be read, so an email budget that is used up may be missing.",
 };
 
 /** What each unread source is called in a sentence that names it. */
@@ -86,6 +88,7 @@ const UNREAD_NAMES: Readonly<Record<string, string>> = {
   fleet_alarms: "the nodes' alarms",
   growth_signals: "what the nodes met at the growth vendors",
   oauth_grants: "the company's OAuth sign-ins",
+  emails: "the company's emails",
 };
 
 /**

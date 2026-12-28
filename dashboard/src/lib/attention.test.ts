@@ -1054,6 +1054,8 @@ test("an alarm that has stood is a condition a person decides", () => {
         alarmNotice("wal_large"),
         found("volume_low"),
         found("objects_bucket_near_ceiling"),
+        found("fleet_setting_not_set"),
+        alarmNotice("fleet_setting_waits"),
       ],
     }),
   );
@@ -1064,6 +1066,11 @@ test("an alarm that has stood is a condition a person decides", () => {
   expect(opens("wal_large")).toEqual(["settings/backups", "Open Backups & retention"]);
   expect(opens("volume_low")).toEqual(["advisor/findings/f-volume_low", "Open the finding"]);
   expect(opens("objects_bucket_near_ceiling")).toEqual(["settings/storage", "Open File storage"]);
+  expect(opens("fleet_setting_not_set")).toEqual(["settings/nodes", "Open the settings"]);
+  expect(opens("fleet_setting_waits")).toEqual(["settings/nodes", "Open Nodes"]);
+  for (const kind of ["fleet_setting_not_set", "fleet_setting_waits"]) {
+    expect(queue.find((a) => a.id === `alarm-${kind}`)?.query, kind).toEqual({ view: "settings" });
+  }
   const backup = queue.find((a) => a.id === "alarm-backup_age");
   expect(backup?.title).toBe("No recent backup");
   expect(backup?.detail).toBe("Take a backup, then schedule them.");
@@ -1256,12 +1263,12 @@ const VENDOR_NOTICES: Notice[] = [
     finding: null,
   },
   {
-    class: "clock_skew",
-    subject: { kind: "integration", name: "apple_ads" },
+    class: "api_version_retiring",
+    subject: { kind: "integration", name: "meta_ads/v23.0" },
     nodes: ["node-a", "node-b"],
-    title: "Apple refuses the tokens Crewlet signs",
+    title: "Meta Marketing API v23.0 is retiring",
     person:
-      "The clocks of 2 nodes are up to 5m ahead of Apple's, so Apple refuses the tokens Crewlet signs. Fix their time synchronisation.",
+      "This Crewlet build calls Meta Marketing API v23.0, which the vendor has deprecated. Update Crewlet before the vendor retires it.",
     finding: null,
   },
 ];
@@ -1274,11 +1281,11 @@ test("a notice no finding or alarm stands behind is a row in the engine's own wo
   expect(retiring?.at).toBe("2026-08-03T00:00:00Z");
   // ITS PRODUCT'S PAGE, the version left off its address.
   expect(retiring?.path).toEqual(["company", "integrations", "google_ads"]);
-  const clocks = rows.find((a) => a.id === "notice-clock_skew-apple_ads");
-  expect(clocks?.title).toBe("Apple refuses the tokens Crewlet signs");
-  expect(clocks?.technical).toBe("Standing on node-a, node-b.");
+  const heard = rows.find((a) => a.id === "notice-api_version_retiring-meta_ads/v23.0");
+  expect(heard?.title).toBe("Meta Marketing API v23.0 is retiring");
+  expect(heard?.technical).toBe("Standing on node-a, node-b.");
   // ONE MORE SERVER BRINGS A PUT-OFF ROW BACK.
-  expect(clocks?.spread).toBe(2);
+  expect(heard?.spread).toBe(2);
   // A CLASS THIS BUILD HAS NEVER HEARD OF is said all the same.
   const later: Notice = {
     class: "something_new",

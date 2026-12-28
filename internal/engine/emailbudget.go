@@ -1,0 +1,132 @@
+package engine
+
+import (
+	"context"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/book"
+	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/period"
+)
+
+// WHAT THE BOOK OF ALL EMAILS SAYS TO WHOEVER RUNS THE COMPANY, beside the emails: how much of each
+// budget is used up, and whether other mail servers get in. It is asked only while the settings
+// have email on, since the first question makes the company's keys.
+
+// emailBookWait is how long somebody who asks what the book says of it waits for an answer. A data node
+// answers in milliseconds. But what is used up is judged by the clock of the email log's leader, and while
+// the log has none a question lasts for as long as it may. The dashboard waits ten seconds for all the
+// notices of an administrator, the alarms among them, so half of that is left for the others.
+const emailBookWait = 5 * time.Second
+
+// emailInBook is what the book says of the way in and of the budgets. WHAT IT DOESN'T SAY takes nothing
+// from the other one, nor from the rest of how email stands. THE WAY IN FIRST, which needs no leader.
+func (e *Engine) emailInBook(ctx context.Context) (*EmailWayIn, []EmailBudget) {
+	ctx, over := context.WithTimeout(ctx, emailBookWait)
+	defer over()
+	heard := func(of string, err error) {
+		if err != nil {
+			log.WarnContext(ctx, "email_book_unread", "of", of, "error", err.Error(),
+				"detail", "how the company's email stands is told without it")
+		}
+	}
+	last, err := e.lastEmailFromOutside(ctx)
+	heard("whether other mail servers get in", err)
+	way := emailWayIn(last, err)
+	budgets, err := e.EmailBudgets(ctx)
+	heard("how much of each budget is used up", err)
+	return &way, budgets
+}
+
+// EmailBudget is what the whole company or one agent may receive or send in one window that is
+// open now, and how much of that is used up.
+type EmailBudget struct {
+	// Agent is empty for the whole company's.
+	Agent string `json:"agent,omitempty"`
+	// Counts is `received` or `sent`, and ResetsAt when the window ends.
+	Counts   string        `json:"counts"`
+	Period   period.Period `json:"period"`
+	ResetsAt time.Time     `json:"resets_at"`
+	EmailRoom
+	// New is the half that writers no agent has answered yet have together.
+	New EmailRoom `json:"new"`
+	// Setting is where the limit stands: below `email` in the settings, or `email_budget` in the
+	// agent's own role. It is empty for a mail domain that has only begun to send, whose limit
+	// rises by itself and is no setting.
+	Setting string `json:"setting,omitempty"`
+}
+
+// EmailRoom is how much of one limit on emails is used up.
+type EmailRoom struct {
+	Used int `json:"used"`
+	// Held is the places that are kept for answers still to come, and Left what is there for every
+	// other email.
+	Held  int `json:"held"`
+	Limit int `json:"limit"`
+	Left  int `json:"left"`
+	// State is `refusing` where nothing is left, so that email is turned away.
+	State types.BudgetState `json:"state"`
+}
+
+// newEmailRoom is u as others are shown it.
+func newEmailRoom(u email.Used) EmailRoom {
+	r := EmailRoom{Used: u.Used, Held: u.Held, Limit: u.Ceiling, Left: max(0, u.Ceiling-u.Used-u.Held), State: types.BudgetOK}
+	switch {
+	case r.Left == 0:
+		r.State = types.BudgetRefusing
+	case float64(u.Used+u.Held) >= BudgetNearFraction*float64(u.Ceiling):
+		r.State = types.BudgetNear
+	}
+	return r
+}
+
+// EmailBudgets is every budget of emails that whoever runs the company looks at: the company's
+// own, those that an agent's role has for itself, and of all the others the ones that are nearly
+// used up. None while the settings have email off. It answers or fails within [emailBookWait].
+func (e *Engine) EmailBudgets(ctx context.Context) ([]EmailBudget, error) {
+	c := e.Company()
+	if c == nil || c.Config == nil || !c.Config.EmailOn() {
+		return nil, nil
+	}
+	book, err := e.allEmails()
+	if err != nil {
+		return nil, err
+	}
+	ctx, over := context.WithTimeout(ctx, emailBookWait)
+	defer over()
+	used, err := book.Used(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return emailBudgets(c.Config, used), nil
+}
+
+// emailBudgets are those of used that [Engine.EmailBudgets] shows, in the same order.
+func emailBudgets(c *config.Company, used []email.Used) []EmailBudget {
+	type window struct{ agent, counter, period string }
+	of := map[window]email.Used{}
+	for _, u := range used {
+		of[window{u.Agent, u.Counter, u.Period}] = u
+	}
+	halves := map[string]string{book.CounterReceived: book.CounterReceivedNew, book.CounterSent: book.CounterSentNew}
+	var out []EmailBudget
+	for _, u := range used {
+		half, budget := halves[u.Counter]
+		if !budget {
+			continue
+		}
+		key, own := c.EmailBudgetKey(u.Agent, u.Counter)
+		b := EmailBudget{Agent: u.Agent, Counts: u.Counter, Period: period.Period(u.Period), ResetsAt: u.Until,
+			EmailRoom: newEmailRoom(u), New: newEmailRoom(of[window{u.Agent, half, u.Period}]), Setting: key + "." + u.Period}
+		if !own && b.State == types.BudgetOK && b.New.State == types.BudgetOK {
+			continue
+		}
+		if u.Slow {
+			b.Setting = ""
+		}
+		out = append(out, b)
+	}
+	return out
+}

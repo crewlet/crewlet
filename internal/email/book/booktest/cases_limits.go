@@ -612,11 +612,26 @@ func aChangedBudgetCountsAtOnce(w *world) {
 func aNewDomainStartsWithFifty(w *world) {
 	w.set(func(l *book.Limits) { l.Sent, l.Received = coord.Caps{period.Day: 2000, period.Month: 9000}, nil })
 	ceiling := func() int { return w.used("", book.CounterSent, "day").Ceiling }
+	// WHOSE CEILING IT IS has to be known: no setting raises the domain's.
+	isSlow := func(want bool) {
+		w.Helper()
+		for _, u := range []email.Used{w.used("", book.CounterSent, "day"), w.used("", book.CounterSentNew, "day")} {
+			if u.Slow != want {
+				w.Errorf("a ceiling of %d is the domain's: %t, want %t", u.Ceiling, u.Slow, want)
+			}
+		}
+		if w.used("maya", book.CounterSent, "day").Slow || w.used("ben", book.CounterReceived, "day").Slow {
+			w.Error("the ceiling of one agent is the domain's")
+		}
+	}
+	w.seat("maya", caps{sent: day(100)})
+	w.seat("ben", caps{received: day(100)})
 	want := []int{50, 75, 112, 168, 252, 378, 567, 850, 2000}
 	for sent := range 25 {
 		if got := ceiling(); got != want[sent/3] {
 			w.Fatalf("after %d days on which it sent, it may send %d, want %d", sent, got, want[sent/3])
 		}
+		isSlow(sent < 24)
 		w.answered(w.taken(person("ada"), "maya"))
 		if got := ceiling(); got != want[sent/3] {
 			w.Fatalf("on day %d the ceiling rises at noon to %d", sent, got)
@@ -630,10 +645,16 @@ func aNewDomainStartsWithFifty(w *world) {
 	if got := ceiling(); got != 50 {
 		w.Errorf("another domain begins with %d", got)
 	}
+	if w.used("", book.CounterSent, "month").Slow {
+		w.Error("the ceiling of a month is the domain's")
+	}
 	w.set(func(l *book.Limits) { l.Sent = day(30) })
 	if got := ceiling(); got != 30 {
 		w.Errorf("a smaller budget is raised to %d", got)
 	}
+	isSlow(false)
+	w.set(func(l *book.Limits) { l.Sent = day(50) })
+	isSlow(true) // of two alike, since whoever raises the setting alone changes nothing
 	w.set(func(l *book.Limits) { l.Sent = nil })
 	for i := range 50 {
 		w.taken(person(fmt.Sprintf("p%d", i)), "maya")

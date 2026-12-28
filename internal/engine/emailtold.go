@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -149,10 +150,12 @@ func (e *Engine) emailDoorReading(ctx context.Context, out *statelog.Reading) {
 	}
 	own := e.mailStatus()
 	if own.State == coord.MailOpen {
-		told.notTaken(true)
 		if hidden := told.hides(); hidden.clients > 0 {
 			out.EmailHidden, out.EmailHiddenFor, out.EmailHiddenWhy = hidden.clients, time.Since(hidden.first), hidden.why
 		}
+	}
+	if TakesEmail(own) {
+		told.notTaken(true)
 		return
 	}
 	// A SERVER THAT THE NAME DOESN'T LEAD TO opens no email and is asked nothing of its lock, so no trial
@@ -181,12 +184,13 @@ func (e *Engine) emailDoorReading(ctx context.Context, out *statelog.Reading) {
 			"to `node.roles` in the own settings of one that has `data`, and restart it."
 	case elsewhere && others.meant: // It says it itself, and nobody meant this one to take email.
 	default:
-		out.EmailShutFor, out.EmailShutWhy = since, emailShutWhy(own.Tests)
+		out.EmailShutFor, out.EmailShutWhy = since, emailShutWhy(emailKeptOutBy(own))
 	}
 }
 
 // mailPeers is how the company's email stands on the other live nodes: whether one of them can be a mail
-// server, whether one takes email, and whether one that the name leads to doesn't.
+// server, whether one takes email, and whether one is there that the name leads to, which says itself
+// what keeps it from it.
 type mailPeers struct{ there, take, meant bool }
 
 func (e *Engine) mailPeers(ctx context.Context) (is mailPeers, err error) {
@@ -202,13 +206,32 @@ func (e *Engine) mailPeers(ctx context.Context) (is mailPeers, err error) {
 		if r.Mail == nil || node == e.selfNode() {
 			continue
 		}
-		is.take = is.take || r.Mail.State == coord.MailOpen
-		is.meant = is.meant || r.Mail.State == coord.MailShut && emailAnswer(r.Mail.Tests, emailAddressTest).Answer == coord.MailYes
+		is.take = is.take || TakesEmail(r.Mail)
+		is.meant = is.meant || r.Mail.State != coord.MailOff && emailAnswer(r.Mail.Tests, emailAddressTest).Answer == coord.MailYes
 	}
 	return is, nil
 }
 
-// emailShutWhy is what keeps a server's door shut by its tests: what the first that says no found, or
+// TakesEmail reports whether a mail server that stands so takes email at this moment, and doesn't tell
+// everybody to come again.
+func TakesEmail(m *coord.MailStatus) bool {
+	return m.State == coord.MailOpen &&
+		!slices.ContainsFunc(emailKeptOutBy(m), func(t coord.MailTest) bool { return t.Answer == coord.MailNo })
+}
+
+// emailKeptOutBy is the tests of m whose no keeps email from coming in: every one while the door is shut.
+// BEHIND AN OPEN DOOR THOSE OF THE TWO MODELS AND OF THE ROOM: it stays open for what was checked already,
+// and without both models ([emailChecker.Ready]) or without a place no email that comes gets a yes.
+func emailKeptOutBy(m *coord.MailStatus) []coord.MailTest {
+	if m.State != coord.MailOpen {
+		return m.Tests
+	}
+	return slices.DeleteFunc(slices.Clone(m.Tests), func(t coord.MailTest) bool {
+		return t.Name != emailModelTest && t.Name != emailSecondModelTest && t.Name != emailRoomTest
+	})
+}
+
+// emailShutWhy is what keeps a server from taking email by its tests: what the first that says no found, or
 // where none does the first that can't tell, and how many more there are like it.
 func emailShutWhy(tests []coord.MailTest) string {
 	for _, answer := range []coord.MailAnswer{coord.MailNo, coord.MailCantTell} {

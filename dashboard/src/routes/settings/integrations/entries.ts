@@ -99,7 +99,6 @@ const SURFACE_NAMES: Record<string, string> = {
   google_cloud: "Google Cloud",
   ssh: "SSH",
   meta_ads: "Meta Ads Manager",
-  apple_ads: "Apple Ads",
   google_analytics: "Google Analytics",
   admob: "AdMob",
   adsense: "AdSense",
@@ -148,15 +147,6 @@ export const CATALOG: Entry[] = [
     vendor: INTEGRATION_VENDORS.meta_ads,
     surfaces: surfacesOf("meta_ads"),
     doc: "meta-ads",
-  },
-  {
-    key: "apple_ads",
-    name: "Apple Ads",
-    description:
-      "Campaigns, ad groups, keywords, budgets and reports for App Store and Apple Maps ads.",
-    vendor: INTEGRATION_VENDORS.apple_ads,
-    surfaces: surfacesOf("apple_ads"),
-    doc: "apple-ads",
   },
   {
     key: "google_play",

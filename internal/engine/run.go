@@ -1604,6 +1604,11 @@ type Options struct {
 	// (gitlettest.HookCommand).
 	GitHook []string
 
+	// Mail is an internet for the agents' email, in place of the one that this machine is on: the DNS,
+	// the other mail servers, and the way to this node. Nil (production) is the real one, and in a test
+	// binary nobody, so a suite whose fleet takes and sends email names one.
+	Mail *MailWorld
+
 	// Environment is what a company's `${VAR}` references fall back to behind
 	// the secret store, and what the per-run endpoints' settings are read from
 	// ([ReadBoxURLs], whose refusals refuse the boot even when a receiver or
@@ -2750,6 +2755,9 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// record tells the Models page.
 	e.startRunnerProbe(ctx)
 	// What this node does of the company's email, which is nothing while it has none.
+	if opts.Mail != nil {
+		e.email.world = opts.Mail.asked(e)
+	}
 	if opts.email != nil {
 		opts.email(e)
 	}

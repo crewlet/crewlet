@@ -59,6 +59,8 @@ type cluster struct {
 	// boots is what each member was started with, and stops what takes it down.
 	boots []config.Bootstrap
 	stops []teardown
+	// outside is who its agents' email meets.
+	outside *outside
 }
 
 // startCluster stands up n nodes, each an engine and its API, on one clustered
@@ -187,7 +189,7 @@ func startMeshOnce(ctx context.Context, t *testing.T, relays *jetstreamtest.Rela
 
 	t.Helper()
 	boots, stops := make([]config.Bootstrap, n), make([]teardown, n)
-	c := &cluster{relays: relays, nodes: make([]*node, n), boots: boots, stops: stops}
+	c := &cluster{relays: relays, nodes: make([]*node, n), boots: boots, stops: stops, outside: newOutside(n)}
 	// ONE KEYRING FOR THE MESH, minted once and handed to every member.
 	// Every record on every state log is signed under it, so members that
 	// did not share one would refuse each other's records — which is a
@@ -225,7 +227,7 @@ func startMeshOnce(ctx context.Context, t *testing.T, relays *jetstreamtest.Rela
 			// failure is carried back rather than raised here — a
 			// FailNow from another goroutine ends that goroutine and
 			// leaves the test running with a nil member.
-			c.nodes[i], stops[i], errs[i] = buildMember(ctx, t, &boots[i], i, hook)
+			c.nodes[i], stops[i], errs[i] = buildMember(ctx, t, &boots[i], i, hook, c.outside.of(i))
 		}()
 	}
 	wg.Wait()
@@ -403,7 +405,7 @@ func memberBootstrap(t *testing.T, relays *jetstreamtest.Relays, i, n int,
 
 // buildMember brings up member i of the fleet on the bootstrap
 // [memberBootstrap] assembled for it, its code cache execing hook as its
-// proc-receive hook.
+// proc-receive hook, and its agents' email on the internet of mail.
 //
 // ctx is the ATTEMPT's, so the retry loop's wall-clock ceiling can interrupt a
 // bring-up rather than only refuse the next one — see [startMesh].
@@ -411,8 +413,8 @@ func memberBootstrap(t *testing.T, relays *jetstreamtest.Relays, i, n int,
 // It runs on a member's own goroutine ([startMeshOnce]), so nothing in it may
 // fail the test: whatever could is done before, on the test's goroutine, and
 // handed in.
-func buildMember(ctx context.Context, t *testing.T, boot *config.Bootstrap, i int, hook []string) (
-	*node, teardown, error) {
+func buildMember(ctx context.Context, t *testing.T, boot *config.Bootstrap, i int, hook []string,
+	mail *engine.MailWorld) (*node, teardown, error) {
 
 	// THE TEARDOWN IS RETURNED, NOT REGISTERED WITH t.Cleanup, because an
 	// attempt that fails has to stop what it started BEFORE the next one
@@ -519,6 +521,7 @@ func buildMember(ctx context.Context, t *testing.T, boot *config.Bootstrap, i in
 		// binary, for [startNode]'s reason — computed once, on the test's
 		// own goroutine ([startMesh]), never here.
 		GitHook: hook,
+		Mail:    mail,
 	})
 	stops.engine = append(stops.engine, engineStops...)
 	if err != nil {
@@ -696,8 +699,8 @@ func (c *cluster) whole(t *testing.T, n *node) func() bool {
 //   - agreement before it: it compares every replicated row of every member
 //     ([cluster.digestsAtOneEnd]), so all that earlier claims wrote, part of it while the
 //     fleet's settings changed, and on a member that was restarted since;
-//   - code before those of the settings: it WRITES THE COMPANY'S CONFIGURATION (PUT /config),
-//     so every claim it could disturb has run, and those after it run no turn;
+//   - code and email before those of the settings: they WRITE THE COMPANY'S CONFIGURATION
+//     (PUT /config), so every claim they could disturb has run, and those after them run no turn;
 //   - the rest read only what they wrote, under their own ids and paths.
 var fleetClaims = []struct {
 	name string
@@ -712,6 +715,7 @@ var fleetClaims = []struct {
 	{"AMessageOnOneNodeWakesASeatOnAnotherAndTheFleetAgrees",
 		claimAMessageOnOneNodeWakesASeatOnAnotherAndTheFleetAgrees},
 	{"PersonsPushAndFetchAcrossTheFleet", claimPersonsPushAndFetchAcrossTheFleet},
+	{"AnEmailToAFleetIsAnsweredOnce", claimAnEmailToAFleetIsAnsweredOnce},
 	{"TheFleetTakesOtherSettingsWhileItWorks", claimTheFleetTakesOtherSettingsWhileItWorks},
 	{"ANodeWhoseFileSaysOtherwiseComesBack", claimANodeWhoseFileSaysOtherwiseComesBack},
 	{"AFleetAgreesAboutOneCompany", claimAFleetAgreesAboutOneCompany},

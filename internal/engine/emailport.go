@@ -283,7 +283,13 @@ func seenInHello(said string) netip.Addr {
 
 // greetAt is [emailWorld.greet] from this machine.
 func (e *Engine) greetAt(ctx context.Context, to netip.AddrPort, name string) (met bool, said smtptalk.Result, err error) {
-	conn, err := httpx.DialOffHost(ctx, "tcp4", to.String())
+	dial := e.emailOutside().dial
+	if dial == nil {
+		dial = func(ctx context.Context, address string) (net.Conn, error) {
+			return httpx.DialOffHost(ctx, "tcp4", address)
+		}
+	}
+	conn, err := dial(ctx, to.String())
 	if err != nil {
 		return false, smtptalk.Result{}, err
 	}

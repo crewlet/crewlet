@@ -33,6 +33,7 @@ type Rows interface {
 	File(ctx context.Context, id uuid.UUID) (objstore.Object, error)
 	List(ctx context.Context, f email.Filter) (shown []email.Message, more bool, err error)
 	Used(ctx context.Context) ([]email.Used, error)
+	WayIn(ctx context.Context) (last time.Time, err error)
 	Delete(ctx context.Context, f email.Filter, goesOn bool) (Decided, error)
 }
 
@@ -269,6 +270,10 @@ func (b *Book) List(ctx context.Context, f email.Filter) (shown []email.Message,
 
 // Used is how much of each limit is used up.
 func (b *Book) Used(ctx context.Context) ([]email.Used, error) { return b.rows.Used(ctx) }
+
+// WayIn is when the last email came that a mail server outside is seen to have brought
+// ([email.Message.SPF]), and zero where the book has none.
+func (b *Book) WayIn(ctx context.Context) (time.Time, error) { return b.rows.WayIn(ctx) }
 
 // Delete deletes the emails that f names and says how many went, a record for each
 // [deleteMost] of them. One that fails leaves those before it deleted, and what is left is

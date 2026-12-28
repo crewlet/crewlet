@@ -240,28 +240,28 @@ func (n *numbers) days() (days int64, today bool, err error) {
 	return counts[0].Used, last >= n.l.Windows[0].Label && !n.l.unopened(0, last), nil
 }
 
-// sentCaps is the ceilings of what the whole company may send, those of a young domain
-// among them.
-func (n *numbers) sentCaps() (coord.Caps, error) {
+// sentCaps is the ceilings of what the whole company may send, and whether that of a day is a
+// young domain's in place of the company's own.
+func (n *numbers) sentCaps() (caps coord.Caps, slow bool, err error) {
 	days, today, err := n.days()
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if today { // which is none on which it had sent when it began: the ceiling must not rise at noon
 		days--
 	}
-	slow, over := slowly(days)
+	ceiling, over := slowly(days)
 	if over {
-		return n.l.Sent, nil
+		return n.l.Sent, false, nil
 	}
-	caps := maps.Clone(n.l.Sent)
-	if caps == nil {
+	if own, capped := n.l.Sent[period.Day]; capped && own < ceiling {
+		return n.l.Sent, false, nil
+	}
+	if caps = maps.Clone(n.l.Sent); caps == nil {
 		caps = coord.Caps{}
 	}
-	if own, capped := caps[period.Day]; !capped || slow < own {
-		caps[period.Day] = slow
-	}
-	return caps, nil
+	caps[period.Day] = ceiling
+	return caps, true, nil
 }
 
 // slowly is what a domain that has sent on so many days may send in one, and whether its
@@ -378,7 +378,7 @@ func (n *numbers) toSend(agent string, isNew bool) (email.Room, error) {
 	if err != nil {
 		return email.Room{}, err
 	}
-	caps, err := n.sentCaps()
+	caps, _, err := n.sentCaps()
 	if err != nil {
 		return email.Room{}, err
 	}

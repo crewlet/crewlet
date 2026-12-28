@@ -40,6 +40,7 @@ import {
   type NameOf,
 } from "./seats.ts";
 import { QUESTION_WITHHELD, questionWithheld } from "./access.ts";
+import { fleetSettingsLink } from "./fleetSettingsLink.ts";
 import { fmtAt, possessive } from "./format.ts";
 import { callsOf, turnById } from "./seatturn.ts";
 import type { Remedy } from "~/protocol/remedy.ts";
@@ -318,8 +319,9 @@ function driftRow(item: AtlasReviewItem): Attention {
  * WHERE A NOTICE IS FIXED, by the condition it is about, where that is one
  * gesture on one screen rather than the section that lists the alarm: the
  * backup a missing one asks for is taken from Backups & retention's own
- * dialog (`take=backup` opens it), and a bucket near its ceiling is freed or
- * moved on File storage, which shows its usage and its collector.
+ * dialog (`take=backup` opens it), a bucket near its ceiling is given more
+ * room, freed or moved on File storage, which shows its usage and its
+ * collector, and what a node's file asks for is set for all of them.
  */
 const NOTICE_FIXES: Readonly<
   Record<string, { path: string[]; query?: Record<string, string>; action: string; clears: string }>
@@ -335,7 +337,12 @@ const NOTICE_FIXES: Readonly<
     path: ["settings", "storage"],
     action: "Open File storage",
     clears:
-      "Clears on its own once the bucket has a fifth of its room free: when the collector removes files nothing names, or the files move to a larger store.",
+      "Clears on its own once the bucket has a fifth of its room free: when it is given more room, the collector removes files nothing names, or the files move to a larger store.",
+  },
+  fleet_setting_not_set: {
+    ...fleetSettingsLink(),
+    action: "Open the settings",
+    clears: "Clears once it is set for all nodes, or taken out of the file that asks for it.",
   },
 };
 
@@ -377,7 +384,11 @@ function alarmRow(kind: string, n: AdvisorNoticesAnswer["notices"][number]): Att
           ? { path: [...entry.path, name], action: entry.action }
           : drawnOnBackups(kind)
             ? { ...alarmsLink(), action: `Open ${home.label}` }
-            : { path: home.path, action: `Open ${home.label}` }),
+            : {
+                path: home.path,
+                ...(home.query ? { query: home.query } : {}),
+                action: `Open ${home.label}`,
+              }),
     clears: fix?.clears ?? "Clears when the alarm clears.",
     spread: n.nodes?.length ?? 0,
     alarm: kind,
@@ -387,9 +398,8 @@ function alarmRow(kind: string, n: AdvisorNoticesAnswer["notices"][number]): Att
 
 /**
  * A notice no finding or alarm stands behind, in the words the engine gave it: an API version
- * a connected product's vendor is retiring, or a server's clock that vendor refuses. NO CLASS IS
- * NAMED HERE, so one a later engine words is said rather than dropped, which is how these two
- * reached nobody.
+ * a connected product's vendor is retiring. NO CLASS IS NAMED HERE, so one a later engine words
+ * is said rather than dropped.
  */
 function wordedRow(title: string, n: AdvisorNoticesAnswer["notices"][number]): Attention {
   const name = n.subject.name ?? "";
