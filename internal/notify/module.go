@@ -625,7 +625,7 @@ func (p *moduleParser) inbound(r deliver.Reading, wake deliver.Wake) Inbound {
 		in.Comment = Commented(meta, r.Text, "")
 	}
 	if in.Comment == nil {
-		in.Happened = Happening(r.Event.Did, facts...)
+		in.Happened = HappeningAt(r.Commit, r.Event.Did, facts...)
 	}
 	return in
 }

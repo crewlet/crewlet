@@ -495,6 +495,37 @@ func TestAnEventStatesWhatItIsAbout(t *testing.T) {
 	}
 }
 
+// THE COMMIT A CHECK FAILED ON FINDS THE RUN THAT MADE IT, so it goes with the event whole,
+// and is shown short, second, after what the check is of. An id that is no whole one could
+// be another commit's too: it is left out, and the event reaches its agent all the same.
+//
+// Mutations: state the event without its commit; take an id as it comes.
+func TestAFailedCheckNamesItsCommit(t *testing.T) {
+	const whole = "4a6357db00000000000000000000000000000000"
+	m := newModuleRig(t)
+	for name, c := range map[string]struct{ sent, want string }{
+		"a whole id":  {`"` + whole + `"`, whole},
+		"a short one": {`"4a6357db0000"`, ""},
+		"no id":       {`"main"`, ""},
+		"none":        {`null`, ""},
+	} {
+		woke, _ := m.send(t, `{"type":"build","project":{"key":"WEB"},"build":{"result":"failed","branch":"main","commit":`+c.sent+
+			`,"started_by":{"id":"u-ana"}}}`)
+		wantWoken(t, name, woke, "backend-engineer")
+		n := woke["backend-engineer"]
+		facts := []types.NotificationFact{{Label: "Project", Value: "WEB"}, {Label: "Branch", Value: "main"}}
+		if c.want != "" {
+			facts = slices.Insert(facts, 1, types.NotificationFact{Label: "Commit", Value: whole[:12]})
+		}
+		if h := n.Happened; h == nil || h.Commit != c.want || !slices.Equal(h.Facts, facts) {
+			t.Errorf("%s: it happened as %+v, want the commit %q and %+v", name, h, c.want, facts)
+		}
+		if got := strings.Contains(n.Body, "\n**Commit:** "+whole[:12]+"\n"); got != (c.want != "") {
+			t.Errorf("%s: that the agent reads the commit is %v:\n%s", name, got, n.Body)
+		}
+	}
+}
+
 func audit(id string) string { return fmt.Sprintf(`{"type":"audit","audit":{"id":%q}}`, id) }
 
 // TestAnEventByNobodyCannotWakeForEver is the cap: by what the event is about,
