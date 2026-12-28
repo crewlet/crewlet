@@ -28,7 +28,7 @@ type Stored = func(ctx context.Context, agent, place string) (any, bool, error)
 // that its program makes.
 func (c *Connection) Probe(agent string, read Lookup, asks Asks) setup.Probe {
 	return func(ctx context.Context, check setup.Check) (setup.Verdict, error) {
-		if !slices.ContainsFunc(tested(c.checked(agent)), func(s *module.Setting) bool { return s.Name == check.Field }) {
+		if !slices.ContainsFunc(c.tested(agent, c.checked(agent)), func(s *module.Setting) bool { return s.Name == check.Field }) {
 			return setup.Verdict{}, setup.NotCheckable(c.Name, check.Field)
 		}
 		return c.try(ctx, agent, check.Value, read, asks)
@@ -42,7 +42,8 @@ func (c *Connection) Probe(agent string, read Lookup, asks Asks) setup.Probe {
 // WHAT IS REFUSED IS NOT KEPT, since what is kept goes into the agent's box, whatever
 // the next sync finds out about it. It is "" where there is nothing to ask: nothing
 // pasted signs the agent in, or it still lacks a part, and has nothing of the
-// connection's in its box until that is there.
+// connection's in its box until that is there. Nor is anything asked that a value which
+// works once would be used up for: that is for the sync, which keeps the next one.
 func (c *Connection) Vet(
 	ctx context.Context, agent string, pasted map[string]string, value func(string) string, read Lookup, asks Asks,
 ) (string, setup.Verdict, error) {
@@ -53,7 +54,7 @@ func (c *Connection) Vet(
 			field = s.Name
 		}
 	}
-	if field == "" || len(of.forAgents().Unanswered(c.typedIn(value, read))) > 0 {
+	if field == "" || len(of.forAgents().Unanswered(c.typedIn(value, read))) > 0 || c.Module.UsesUp(of.forAgents().Check) {
 		return "", setup.Verdict{}, nil
 	}
 	verdict, err := c.try(ctx, agent, value, read, asks)

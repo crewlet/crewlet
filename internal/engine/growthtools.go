@@ -4,10 +4,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"time"
-
-	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/admob"
 	"github.com/crewlet/crewlet/internal/adsense"
@@ -56,8 +55,6 @@ const (
 	// growthActWait is how long an apply waits for another on the same
 	// target before the agent is told to call again.
 	growthActWait = 30 * time.Second
-	// growthActPoll is how often a waiting apply asks for the lease.
-	growthActPoll = 200 * time.Millisecond
 )
 
 var (
@@ -164,33 +161,13 @@ type growthLeases struct{ engine *Engine }
 // Hold takes resource's lease, waiting up to [growthActWait] for another
 // node's apply, and answers its release.
 func (l growthLeases) Hold(ctx context.Context, resource string) (func(), error) {
-	e := l.engine
-	full := growthActResource(resource)
-	owner := e.selfNode() + "/" + uuid.NewString()
-	deadline := e.now().Add(growthActWait)
-	for {
-		lease, _, err := e.backends.Coord.TryAcquire(ctx, full, coord.AcquireOptions{Owner: owner,
-			TTL: growthActLeaseTTL, Ungated: true})
-		if err != nil {
-			return nil, fmt.Errorf("engine: take %s's lease: %w", resource, err)
-		}
-		if lease != nil {
-			return func() {
-				releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), growthActWait)
-				defer cancel()
-				if _, err := e.backends.Coord.Release(releaseCtx, full, owner, lease.Epoch); err != nil {
-					log.WarnContext(ctx, "growth_act_lease_kept", "resource", resource, "error", err,
-						"detail", "it lapses on its own")
-				}
-			}, nil
-		}
-		if !e.now().Before(deadline) {
-			return nil, fmt.Errorf("%w: engine: another act on %s is being applied", growth.ErrActHeld, resource)
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(growthActPoll):
-		}
+	release, err := l.engine.holdShortLease(ctx, shortLease{resource: growthActResource(resource), on: resource,
+		ttl: growthActLeaseTTL, wait: growthActWait})
+	switch {
+	case errors.Is(err, errLeaseHeld):
+		return nil, fmt.Errorf("%w: engine: another act on %s is being applied", growth.ErrActHeld, resource)
+	case err != nil:
+		return nil, fmt.Errorf("engine: take %s's lease: %w", resource, err)
 	}
+	return release, nil
 }

@@ -735,7 +735,7 @@ func TestWhatAnAnswerSaysIsKeptForSomebodyWhoIsGone(t *testing.T) {
 	for do, ask := range map[Do]func(ctx context.Context, b *bench, keep Keeper) error{
 		DoCompany: func(ctx context.Context, b *bench, keep Keeper) error { return second(b.Company(ctx, keep)) },
 		DoWebhook: func(ctx context.Context, b *bench, keep Keeper) error {
-			return second(b.KeepWebhook(ctx, address, keep))
+			return second(b.KeepWebhook(ctx, "", address, keep))
 		},
 	} {
 		b, sealed := newBench(t), &vault{}

@@ -388,9 +388,9 @@ function SharedIssues({
   if (place.issues.length === 0) return null;
   return (
     <div className="int-issues">
-      {place.issues.map((issue) => (
+      {place.issues.map((issue, at) => (
         <IssueRow
-          key={issue.key}
+          key={`${issue.key}:${at}`}
           tool={place.cloud}
           // THE KEY IS CREWLET'S OWN: a refused connection is mended in its form.
           issue={

@@ -26,12 +26,13 @@ type emailPart struct {
 	port    emailPort    // its way out at port 25, and its containers' (emailport.go)
 	backlog emailBacklog // what waits for its loop, as it was measured last (emailwaits.go)
 
-	// workers, tests, book, road and world stand in for the lists below, for the company's book
-	// ([Engine.EmailBook]), for the way out ([Engine.emailRoad]) and for who is outside, for a
-	// test of the engine.
+	// workers, tests, book, people, road and world stand in for the lists below, for the company's
+	// book ([Engine.EmailBook]) and its accounts ([Engine.emailPeople]), for the way out
+	// ([Engine.emailRoad]) and for who is outside, for a test of the engine.
 	workers []emailWorker
 	tests   []emailTest
 	book    allEmails
+	people  emailPeople
 	road    emailRoad
 	world   *emailWorld
 }
@@ -109,6 +110,7 @@ func (e *Engine) emailWorkers() []emailWorker {
 	workers := []emailWorker{
 		e.emailKeeper(),
 		e.emailLoopWorker(e.emailLanes),
+		e.emailWaiter(),
 	}
 	for _, t := range e.emailTests() {
 		workers = append(workers, e.emailAsker(t))
@@ -129,9 +131,10 @@ func (e *Engine) emailTests() []emailTest {
 		{name: "dns", sends: true, run: e.testEmailEntries},
 		{name: "reverse_name", sends: true, run: e.testEmailReverse},
 		// ASKED EVERY MINUTE, and each keeps what it found for an hour by itself: so it is renewed
-		// in time, and what another node says of its containers is read at once.
+		// in time, and whoever changes the containers hears of it at once.
 		{name: "out_25", always: true, sends: true, run: e.testEmailOut},
 		{name: emailBoxesTest, where: emailWhereNode, always: true, shuts: true, run: e.testEmailBoxes},
+		{name: emailOthersTest, always: true, shuts: true, run: e.testEmailOthers},
 	}
 }
 

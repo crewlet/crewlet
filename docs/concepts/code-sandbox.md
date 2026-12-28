@@ -2924,7 +2924,7 @@ A `direct` box is never cached: its home is a new directory each time, and a cop
 
 ### The git-auth recipe
 
-**Write this for GitHub or GitLab as the engine's own integrations, and for a host that nothing signs git in to.** An installed module may sign git in at [its app's host](#git-at-an-installed-modules-host), and a repository on Gitlet is [given to a run by the engine](#repositories-on-gitlet): neither needs a step of yours.
+**Write this for GitHub, the engine's own integration, and for a host that nothing signs git in to.** An installed module may sign git in at [its app's host](#git-at-an-installed-modules-host), and a repository on Gitlet is [given to a run by the engine](#repositories-on-gitlet): neither needs a step of yours.
 
 A headless `git clone https://github.com/...` cannot *supply* an injected token and dies with `could not read Username`. The recommended wiring is a credential helper plus rewrites, shipped as an ordinary engine-wide step:
 
@@ -2996,7 +2996,7 @@ Each piece is load-bearing:
 
 So the one step works in every cell.
 
-The GitLab form (same shape, `gitlab.com` scoping, `oauth2` username, MRs opened via `git push -o merge_request.create` push options) is in [GitLab Integration](../integrations/gitlab.md#how-code-authoring-works); the block above is the GitHub form, and [GitHub Integration](../integrations/github.md#how-code-authoring-works) covers the rest of a GitHub seat's code authoring. The repo to work in is task context, not role config: the turn's ask names it, and the run clones it in the box with the seat's injected token.
+The block above is the GitHub form; [GitHub Integration](../integrations/github.md#how-code-authoring-works) covers the rest of a GitHub seat's code authoring. The repo to work in is task context, not role config: the turn's ask names it, and the run clones it in the box with the seat's injected token.
 
 ### Git at an installed module's host
 
@@ -3331,7 +3331,7 @@ roles:
   - name: Backend
     sandbox:
       env:
-        GITLAB_TOKEN: "${SWE_GITLAB_TOKEN}"            # expected: a run started without it has no code-host
+        GITHUB_TOKEN: "${SWE_GITHUB_TOKEN}"            # expected: a run started without it has no code-host
                                                        #   identity, and sandbox_env_unresolved names it
         DATABASE_URL: "postgres://${TEST_DB_HOST}/app"
       optional_keys: [DATABASE_URL]                    # left out when TEST_DB_HOST resolves to nothing
@@ -3346,7 +3346,6 @@ An integration that gives an agent a credential puts it in that agent's box itse
 | Integration | In the box | Read by |
 |---|---|---|
 | GitHub | `GITHUB_TOKEN`, the app's installation token, and the same token in `~/.config/crewlet/github-token`, which the completion poll keeps current; a box whose executor runs Copilot gets the file alone ([Copilot](#github-copilot-cli)) | git's credential helper and gh |
-| GitLab | `GITLAB_TOKEN`, the service account's sealed token | git's credential helper and glab |
 | Google Cloud | `~/.config/crewlet/gcloud-token`, named by `CLOUDSDK_AUTH_ACCESS_TOKEN_FILE` and kept current | gcloud |
 | AWS | `~/.aws/crewlet-credentials.json`, read by the `crewlet` profile in `~/.aws/config` and kept current | the AWS CLI |
 | [An installed module](../getting-started/configuration.md#modules) | the variables and files its file names under `agent.box`, the files in `~/.crewlet/apps/<connection>/`, and git's [sign-in at its app's host](#git-at-an-installed-modules-host) | what the module says |

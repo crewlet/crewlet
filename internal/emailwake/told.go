@@ -49,14 +49,19 @@ var fates = map[email.State]fate{
 				return "the address does not exist."
 			case WhyTried:
 				return "it was tried for days, and their mail server never took it."
+			case WhyLeft:
+				return "it was for a colleague who has left the company since, or has another address."
 			case WhyUnfit:
 				return "Crewlet could not send it as it was written. That is no fault of theirs or yours."
 			}
 			return "their mail server did not take it."
 		},
 		next: func(why Why, _ bool) string {
-			if why == WhyAddress {
+			switch why {
+			case WhyAddress:
 				return "nobody writes to this address again. If the work needs the email, look for the right address."
+			case WhyLeft:
+				return "it is not sent again. If the work needs it, look for the colleague who needs it now, and write to them."
 			}
 			return "it is not sent again. If the work needs it, write a new one later, or find another way."
 		},

@@ -125,7 +125,7 @@ func (s Sources) emailMessages(ctx context.Context, p Params) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := s.mayReadEmailOf(ctx, "email_messages", f.Agent); err != nil {
+	if err = s.mayReadEmailOf(ctx, "email_messages", f.Agent); err != nil {
 		return nil, err
 	}
 	shown, more, err := s.EmailBook.List(ctx, f)
@@ -300,7 +300,7 @@ func emailFilter(p Params) (f email.Filter, limit int, err error) {
 		}
 	}
 	if raw := text("ref"); raw != "" {
-		ok := false
+		var ok bool
 		if f.Ref, ok = email.ParseRef(raw); !ok {
 			return refused("ref")
 		}

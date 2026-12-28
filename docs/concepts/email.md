@@ -43,7 +43,7 @@ Some names have a meaning of their own at a mail domain, so while email is on no
 
 An email is from the address that SPF or DKIM proves. The name beside it proves nothing.
 
-**One of the company's people** is somebody [active](identity-and-access.md#stages-whether-a-principal-may-act-at-all) here who writes from the very address of their account, and whom both prove: one of the two alone others can bring about. An address with a tag is another one (`dana+news@example.com`), since a whole list can stand behind it. **Everybody else is an outsider**, however well known.
+**One of the company's people** is somebody [active](identity-and-access.md#stages-whether-a-principal-may-act-at-all) here who writes from the very address of their account, proven by both SPF and DKIM, since others can bring about one of them alone. They need a [seat](humans-in-the-org.md) in the company too, because a turn works for a seat: an administrator without one is an outsider here. An address with a tag is another one (`dana+news@example.com`), since a whole list can stand behind it. **Everybody else is an outsider**, however well known.
 
 **The company's own domains** are the one you registered that `domain` is at or below, and those of its active people's addresses. A mail service that gives anybody an address, such as Gmail, is never one. Of a domain that a service shares out among its customers, such as `onmicrosoft.com`, only your own name below it is.
 
@@ -137,11 +137,13 @@ An email that the checks let in starts a turn of its agent, who has [every tool 
 
 Then follows exactly the text that the checks read, [in a fence](agent-runtime.md#text-somebody-else-wrote). A thread is one [conversation](conversation-sessions.md), so of an email that goes on in one the agent gets only what is new.
 
-**One email is one turn**, also where two mail servers hand it over at once. If no turn has worked it, it is handed over again after 1, 4 and 12 hours. After 24 hours whoever wrote gets the fixed sentence, and no turn starts for it any more, nor for an email that somebody erased.
+**One email is one turn**, also where two mail servers hand it over at once. If no turn has worked it, it is handed over again after 1, 4 and 12 hours. After 24 hours whoever wrote gets the fixed sentence.
+
+**Crewlet looks once more right before the turn**, since an email can have waited for hours behind other work. No turn starts for one whose writer has got the fixed sentence, for one that somebody erased, or for one of a colleague who has left the company or their seat since. While email is off the turn waits, and so does a colleague's while nobody can tell whether they still are one. The agent's other work goes on meanwhile.
 
 **A burst holds up nobody else.** An agent is given the emails of outsiders whom no agent has answered yet three at a time, and one it was given an hour ago counts no longer. [`notification_rate_limit`](event-system.md#inbox-batching--coalescing) neither counts nor drops an email. While an agent is [paused](agent-runtime.md#pausing-a-seat) its emails wait where they are, and the 24 hours go on.
 
-**An agent hears of its own emails too**: of one that needs other words, one that will not leave, and one that didn't arrive or may not have. It is told why in Crewlet's own words, never in those of a model or of the other mail server, and the turn works for whoever is on the other side of the thread.
+**An agent hears of its own emails too**: of one that needs other words, one that will not leave, and one that didn't arrive or may not have. It is told why in Crewlet's own words, never in those of a model or of the other mail server, and the turn works for whoever is on the other side of the thread. If what it wrote can't be read for an hour, it is told without it.
 
 ## How an agent answers
 
@@ -191,13 +193,14 @@ What an agent wrote waits until [the check](#the-checks) says that it may leave.
 
 - a check says so, or wants other words for the third time;
 - three checks had [no word](#without-a-word) for it from a model that works;
-- it has ended the server that was checking it, four times in a row.
+- it has ended the server that was checking it, four times in a row;
+- it is for one of your people who has left the company since it was written, or has another address.
 
 **Whoever waits for an answer then gets one fixed sentence**, and so does whoever has none after 24 hours: `I can't help with this by email.` Behind it stands your `contact`, or for one of your people that they can ask in chat. No agent wrote it and nobody can change it, so no model checks it.
 
 ### Until it has arrived
 
-Each mail server takes on whatever is due. What one had in hand as it broke down another one takes up, a check after five minutes and a delivery after twenty.
+Each mail server takes on whatever is due. What one had in hand as it broke down another one takes up, a check after five minutes and a delivery after twenty at the earliest.
 
 | The other mail server | What happens |
 |---|---|
@@ -214,7 +217,7 @@ One server has eight deliveries under way at once, at most four of them to domai
 
 **A server sends only while its address, its DNS entries and its way out are in order** ([its tests](#a-servers-tests)), since others take an email from any other address for a forgery. If its address changes it sends nothing, but still takes email, wakes agents and has emails checked. The company's other mail servers send meanwhile, and so does this one a few minutes after it is mended.
 
-**When email goes off** ([why it can](#whether-there-is-email)), a check or a delivery under way breaks off at once and counts for nothing. Only a delivery whose last bytes are out has a minute left for the answer. Agents can still save emails. Once email is on again, everything goes on, and whoever has waited for more than a day gets the fixed sentence.
+**When email goes off** ([why it can](#whether-there-is-email)), a check or a delivery under way breaks off at once, and is made anew as soon as email is on. Only a delivery whose last bytes are out has a minute left for the answer. Agents can still save emails. Once email is on again, everything goes on, and whoever has waited for more than a day gets the fixed sentence.
 
 The alarm [`email_not_sent`](../reference/alarms.md) says what is in the way: at once where a server sends nothing, and after half an hour where a step waits that this server could take, as while a checking model is at its usage limit. What waits for a paused agent or for its next try is not late. The metrics `crewlet.email.waiting` and `crewlet.email.tries` ([all metrics](../reference/metrics.md)) count what waits for each step and what the tries come to.
 
@@ -303,11 +306,13 @@ Where the room is all taken, an email that is still coming in from the network w
 
 ## What is kept
 
-Every email is a row on every data node, written through [a log of its own](architecture.md#5-where-state-lives), so any server can take its next step. The other side's address and name, the subject and the ids of messages are sealed under a key that the engine makes for the company and [nobody can read back](secret-store.md#the-engines-own-keys-share-the-bucket-and-never-the-namespace), and an email is found by keyed hashes of them. In the clear stand the agent's handle, times, sizes and how far an email got; what the checks said of it, and whether it shut its writer out; whether the other side is one of your people, a system or an outsider, and new; which emails belong together; and the signs that a refusal ended in.
+Every email is a row on every data node, written through [a log of its own](architecture.md#5-where-state-lives), so any server can take its next step. In the row the other side's address and name, the subject and the ids of messages are sealed under a key that the engine makes for the company and [nobody can read back](secret-store.md#the-engines-own-keys-share-the-bucket-and-never-the-namespace), and an email is found by keyed hashes of them. In the clear stand the agent's handle, times, sizes and how far an email got; what the checks said of it, and whether it shut its writer out; whether the other side is one of your people, a system or an outsider, and new; which emails belong together; and the signs that a refusal ended in.
 
-**What an email says is in a file**, one for each email, in the [object store](object-store.md): of one that came in, the text its agent reads and the original as it arrived; of an answer, the finished email, what its agent was asked to do and what it had read. It is sealed under the same key before it leaves the server that writes it, and stored before the other side hears that the email was taken. Each part of a file is checked before anybody reads it. An original that is damaged or cut off never passes for a whole one, and the text in front of it can still be read.
+**What an email says is in a file**, one for each email, in the [object store](object-store.md): of one that came in, the text its agent reads and the original as it arrived; of an answer, the finished email, what its agent was asked to do and what it had read. The file is sealed under the same key before it leaves the server that writes it, and stored before the other side hears that the email was taken. Each part of a file is checked before anybody reads it. An original that is damaged or cut off never passes for a whole one, and the text in front of it can still be read.
 
-A server [without the company's data](../guides/satellite-nodes.md) works with emails like any other. It asks a data node about the rows and reads and writes the files itself. Such a question holds who wrote to whom and the subject, signed and [not encrypted](../guides/deployment.md#the-fleets-broker-admits-only-its-own-nodes), and never what the email says. The wake of its agent does hold that, as every message to an agent.
+A server [without the company's data](../guides/satellite-nodes.md) works with emails like any other. It asks a data node about the rows and reads and writes the files itself. Such a question holds who wrote to whom and the subject, signed and [not encrypted](../guides/deployment.md#the-fleets-broker-admits-only-its-own-nodes), and never what the email says.
+
+**The wake takes the text to the agent unsealed**, with the address and the name of whoever wrote, and a colleague's seat and the id of their account. [It crosses the event stream](event-system.md#email-wakes) and lies there until its turn is over. One that failed every time it was tried stays with the [dead letters](event-system.md#dead-letters) for `stream.event_retention_hours`, 30 days unless you set it. The [event log](../guides/deployment.md#the-event-store) keeps the wake, and what the agent read and did in the turn, for 30 days, and the thread's [session](conversation-sessions.md#where-a-session-lives) holds it as long as sessions are kept. **Erasing an email reaches none of these**, nor what the agent has written down elsewhere.
 
 The log is there with email off too, and holds next to nothing then. It takes at least 64 MiB of [the room the stream's volume needs](../guides/deployment.md#the-room-the-streams-volume-needs).
 
@@ -365,7 +370,7 @@ You are told first how many emails that is, whose, and from when to when, and no
 **What an erase doesn't reach:**
 
 - [backups made before it](../guides/backup.md#a-purge-and-the-backups-before-it), until each is deleted;
-- the records of the runs that read or wrote an email, which go at [their own time](../guides/retention.md);
+- the records of the runs that read or wrote an email and the events that started those runs, which go at [their own time](../guides/retention.md);
 - what an agent took from an email into its memory, a page, a task, a chat or a file. You delete it there;
 - emails to and from others that quote it or name the same person. Each goes by its own address or date;
 - the sealed file and the sealed records of an email, which go as those of [any email that is deleted](#for-how-long);
@@ -387,12 +392,14 @@ A mail server is a server of yours with a public IPv4 address that can [open an 
 | `A` | `mx.agents.example.com` | `203.0.113.7` | says where that server is |
 | `TXT` | `agents.example.com` | `v=spf1 ip4:203.0.113.7 -all` | SPF: lists where your agents' email comes from |
 | `TXT` | `crewlet-1a2b3c4d._domainkey.agents.example.com` | `v=DKIM1; k=rsa; p=…` | DKIM: holds the key an email's signature is checked with |
-| `TXT` | `_dmarc.agents.example.com` | `v=DMARC1; p=reject` | DMARC: asks others to refuse what neither SPF nor DKIM proves |
+| `TXT` | `_dmarc.agents.example.com` | `v=DMARC1; p=reject; aspf=s` | DMARC: asks others to refuse what neither SPF nor DKIM proves, and to go by no SPF entry of another domain of yours |
 | `CAA` | `agents.example.com` | `0 issue ";"` | advice: forbids everybody to issue a certificate for the domain |
 
 Some providers put the domain behind each name by themselves, and then you enter only what stands before it. Some put a proxy for web pages before each address as well, such as Cloudflare's, which takes no email: turn it off for the `A` entry. The DKIM value comes in two pieces as well, for a form that takes no more than 255 characters. Where several of your servers can take email, the entries list all of them until `server_name` points to some, and then those alone.
 
-What somebody has entered already is named and never called missing, since it may be there on purpose: an `MX` entry that leads the domain's email elsewhere, or one that says that it takes none.
+What somebody has entered already is named and never called missing, since it may be there on purpose: an `MX` entry that leads the domain's email elsewhere, or one that says that it takes none. An SPF entry that lets everybody send, such as one with `+all`, counts as wrong.
+
+**A new entry can take an hour or longer to be seen.** DNS servers keep what they have heard, that there is no such entry too. Asked are the ones your server is set up with, and never its own `/etc/hosts`. If your network has a DNS server of its own that gives the mail server's name an address inside, it has to say what the world is told.
 
 **The reverse name** of the server's address has to be `mx.agents.example.com` too. You set that where you rent the server, which calls it reverse DNS, rDNS or PTR. Large mail servers take nothing from an address without one.
 
@@ -414,22 +421,24 @@ Mail servers hand each other email at port 25. Your firewall has to let others i
 
 ### No agent's container at port 25
 
-An agent has a shell in its container. If that gets out at port 25, it can send email in your company's name, from the very address that the SPF entry lists and past every check. So no door opens before a line in the firewall keeps containers from it, on each server that runs them. It needs root. Either of these does, the first where Docker keeps its chain for lines of yours, the second with Docker and with Podman:
+An agent has a shell in its container. If that gets out at port 25, it can send email in your company's name, from the very address that the SPF entry lists and past every check. So no door opens before a line in the firewall keeps containers from it, on each server that runs them. It needs root. Either of these does, the first where Docker keeps its chains for lines of yours, one for IPv4 and one for IPv6, the second with Docker and with Podman, for both protocols at once:
 
 ```bash
 iptables -I DOCKER-USER -p tcp --dport 25 -j REJECT
+ip6tables -I DOCKER-USER -p tcp --dport 25 -j REJECT
 ```
 
 ```bash
 nft 'add table inet crewlet; add chain inet crewlet forward { type filter hook forward priority -1; }; add rule inet crewlet forward tcp dport 25 reject'
 ```
 
-Both are gone once the server restarts. To have the line at every start, write `/etc/systemd/system/no-mail-from-containers.service` and switch it on with `systemctl enable --now no-mail-from-containers`:
+They are gone once the server restarts. To have the second at every start, write `/etc/systemd/system/no-mail-from-containers.service` and switch it on with `systemctl enable --now no-mail-from-containers`:
 
 ```ini
 [Unit]
 Description=Keep containers from port 25
 After=nftables.service
+PartOf=nftables.service
 
 [Service]
 Type=oneshot
@@ -439,6 +448,17 @@ ExecStart=/usr/sbin/nft 'add table inet crewlet; add chain inet crewlet forward 
 [Install]
 WantedBy=multi-user.target
 ```
+
+- **A firewall of yours in `/etc/nftables.conf`** empties everything else each time it is loaded. Write this into that file instead:
+
+  ```text
+  table inet crewlet {
+    chain forward {
+      type filter hook forward priority -1;
+      tcp dport 25 reject
+    }
+  }
+  ```
 
 - **Docker or Podman without root** sends what a container sends as if the server itself did, so no such line tells the two apart. A mail server's containers need the one that root runs.
 - **An engine that runs in a container itself** is held by the same line. Give the agents' containers a network of their own, `docker network create -o com.docker.network.bridge.name=agents0 agents` with `providers.sandbox.local.network: agents`, and have the line name it: `-i agents0` for `iptables`, `iifname agents0` before `tcp` for `nft`.
@@ -474,15 +494,16 @@ Each server that holds the company's data can be a mail server, and opens its do
 | `dns` | the `MX`, `A`, SPF, DKIM and DMARC [entries](#the-dns-entries) stand, so that an email from this server, signed with the company's key, is proven | the same | holds back sending |
 | `reverse_name` | this server's address leads back to its name | the same | holds back sending |
 | `out_25` | the mail server of Gmail or of Outlook.com says hello to this one at [port 25](#port-25) | the same | holds back sending |
-| `boxes_25` | [no agent's container](#no-agents-container-at-port-25) reaches port 25, on this server or any other whose address the SPF entry lists | the same | shuts the door |
+| `boxes_25` | [no agent's container](#no-agents-container-at-port-25) on this server reaches port 25, or nobody takes what it sends from there for your agents' email | the same | shuts the door |
+| `other_boxes_25` | every other server says the same of its own | every minute | shuts the door |
 
 So an older Crewlet that joins the fleet shuts email everywhere until it is upgraded: it doesn't know whom such work is for, and would let it join somebody else's. A node that has only just started and said nothing yet shuts nothing.
 
 A checking model is asked **one real question**, about an invented email, after a start and after a change of the model or of what signs it in. One that gave no answer is asked again every hour, or as soon as what kept it from answering is over. Any other time these two tests cost nothing, however long a door waits for something else.
 
-A test whose no holds back sending is asked every minute again, so sending goes on as soon as somebody has mended it. What a second mail server lacks holds back nothing of the first. A server that `server_name` doesn't point to takes no email, and is asked for no more than `address` and `boxes_25`.
+A test whose no holds back sending is asked every minute again, so sending goes on soon after somebody has mended it, and after a DNS entry as soon as [it can be seen](#the-dns-entries). What a second mail server lacks holds back nothing of the first. A server that `server_name` doesn't point to takes no email, and is asked for no more than `address` and `boxes_25`.
 
-Neither of the two mail servers outside is greeted more than once an hour, nor reached from a container, however often email goes off and on. A line in the firewall that refuses, as both above do, is noticed within a minute.
+Neither of the two mail servers outside is greeted more than once an hour, however often email goes off and on, nor reached from a container more often. So a line in the firewall is noticed within a minute if it refuses, as those above do, and within the hour if it drops or was missing for IPv6 alone.
 
 ## Stopping it at once
 
@@ -494,6 +515,6 @@ An administrator stops email with [`crewlet email stop`](../reference/cli.md#cre
 
 The right is that of every change of the settings: an administrator's, with a recent proof, or a machine token's. No agent has it, and [Ask Crewlet](assistant.md) can't take it with anybody's approval, since the stop holds back what Crewlet's own AI does.
 
-An agent's run under way goes on when email is stopped. `crewlet seats pause <handle> -stop` ends that: a [pause](agent-runtime.md#pausing-a-seat) alone lets the run finish.
+While email is stopped no turn of an email starts. Those that wait start once it is on again, unless their 24 hours are over by then. An agent's run under way goes on. `crewlet seats pause <handle> -stop` ends that: a [pause](agent-runtime.md#pausing-a-seat) alone lets the run finish.
 
 A server that is [draining](agent-runtime.md#graceful-shutdown) takes the stop too, since a company of one server has no other to ask. It takes no lift.

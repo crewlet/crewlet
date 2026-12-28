@@ -13,6 +13,9 @@
   - `internal/engine.TestANodeStaysWhileAnothersCopyLacksMessages`
   - `internal/engine.TestANodeWhoseCopyStoppedGoesPastOneThatWaitsForIt`
   - `internal/engine.TestNoTwoNodesWaitForEachOtherForGood`
+  - `internal/engine.TestNothingStartsTheLastWholeCopiesAgainByItself`
+  - `internal/engine.TestANodeStaysForACopyThatStopsWhileItDrains`
+  - `internal/shortcopy.TestAStoppedCopyIsTheLastWholeOneUntilAnotherHoldsAsMuch`
   - `internal/engine.TestNoWalkTakesTheLastOfAnything`
   - `internal/engine.TestTwoThatWaitedForWhatIsOverGoOneAfterTheOther`
   - `internal/engine.TestOfTwoThatWaitOneClaimsItsTurn`
@@ -73,6 +76,26 @@ or two stops without any one of them, whenever it goes. A node that is to stay d
 doesn't go then ([ADR-3625](3625-a-stopped-node-stays-down-until-somebody-starts-it.md)).
 And a copy that the node's own broker no longer writes counts for neither rule, since
 only its next start mends that.
+
+**That start can cut such a copy down to what the others hold.** So where it may be the
+last whole one, nothing starts the node again by itself: a restart and a change of its
+settings are refused, and a node that was told to restart before its copy stopped stays.
+The node knows of the others' copies what it found while it still wrote its own. They are
+known to lack messages where the last look found that, and whole where it did and their
+node is up and has gone as far since. **Whole is a word on one copy, and any start can put
+another in its place**, a short leader's: so one whose node was away since is whole only by
+what it shows after that, unless no other copy was short or unknown. Of any other it can't
+be told. A whole copy elsewhere lets the restart go. Without one the refusal says which of
+the two it is, and a stop goes: after that nobody starts the node who wasn't told
+([ADR-3625](3625-a-stopped-node-stays-down-until-somebody-starts-it.md)).
+
+**Every such refusal names a way that works**, since it can stand until somebody acts. A
+node that is down comes first, where its start can tell and can't cut its own copy down.
+Then comes copying the node's store while it runs, which can be done because nothing writes
+these copies any more, and forcing the restart after that. Force is named behind the copying
+and never alone, so nothing offers it as a switch of its own. **It is a word on the copies
+that had stopped when it was given**: for one that stops later the node stays, and is forced
+anew. A forced restart leaves the same warning as a stop.
 
 A copy that another node's broker no longer writes is none of the majority, though
 the stream's leader calls it level: that node goes first. A node that has such a

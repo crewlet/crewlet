@@ -13,34 +13,9 @@ import (
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 )
 
-// standIn is an address on the public internet, for a proof that is asked for while nobody
-// knows our own. Whose it is decides SPF alone, which nobody is told of then.
+// standIn is an address on the public internet that is none of the company's: for a proof that needs
+// one, whosever it is, and for what a stranger may do.
 var standIn = netip.MustParseAddr("1.1.1.1")
-
-// proven is what a sample of the company's email comes to, from each address it may be sent
-// from. A result of the zero value is one that nobody had time for.
-type proven struct {
-	judge
-	from    []netip.Addr
-	results []mailproof.Result
-}
-
-// prove proves a sample from each address.
-func (j judge) prove(ctx context.Context) proven {
-	p := proven{judge: j, from: j.sends()}
-	if len(p.from) == 0 {
-		p.from = []netip.Addr{standIn}
-	}
-	signed, err := mailout.Sign(sample(j.Domain), j.Domain, j.Key, time.Now())
-	for _, address := range p.from {
-		var r mailproof.Result
-		if err == nil {
-			r = check(ctx, j.dns, j.Domain, j.Outgoing, address, signed)
-		}
-		p.results = append(p.results, r)
-	}
-	return p
-}
 
 // sample is an email that nobody gets.
 func sample(domain string) []byte {
@@ -49,78 +24,113 @@ func sample(domain string) []byte {
 
 // check is what mailproof says of a message from address in the domain's name. The zero
 // result is that nobody said in time.
-func check(ctx context.Context, dns mailproof.Resolver, domain, helo string, address netip.Addr, message []byte) mailproof.Result {
+func check(ctx context.Context, dns mailproof.Resolver, domain string, address netip.Addr, message []byte) mailproof.Result {
 	from, err := mailtext.ParseAddress("postmaster@" + domain)
 	if err != nil {
 		return mailproof.Result{}
 	}
 	ctx, cancel := context.WithTimeout(ctx, aProof)
 	defer cancel()
-	r, err := mailproof.Check(ctx, dns, mailproof.Envelope{Client: address, Helo: helo, From: from}, message)
+	r, err := mailproof.Check(ctx, dns, mailproof.Envelope{Client: address, Helo: domain, From: from}, message)
 	if err != nil {
 		return mailproof.Result{}
 	}
 	return r
 }
 
-// Lists is whether the SPF entry of domain lists address, so that others take an email from
-// there for the domain's own.
-func Lists(ctx context.Context, domain string, address netip.Addr, dns mailproof.Resolver) mailproof.Answer {
-	switch check(ctx, dns, domain, domain, address, sample(domain)).SPF.Verdict {
-	case mailproof.VerdictPass:
-		return mailproof.Yes
-	case "", mailproof.VerdictTempError:
-		return mailproof.Unknown
-	}
-	return mailproof.No
+// listed is what the SPF entry of domain says of address, empty where nobody said in time.
+func listed(ctx context.Context, dns mailproof.Resolver, domain string, address netip.Addr) mailproof.Verdict {
+	return check(ctx, dns, domain, address, sample(domain)).SPF.Verdict
 }
 
-// spf is whether the domain's SPF entry lists each address.
-func (p proven) spf() coord.MailTest {
-	unsaid := false
-	for i, r := range p.results {
-		switch r.SPF.Verdict {
-		case "", mailproof.VerdictTempError:
-			unsaid = true
-		case mailproof.VerdictNone:
-			return no(TestSPF, "%s has no SPF entry, so others can't tell your agents' email from a forgery. Enter: %s",
-				p.Domain, p.enter(TestSPF))
-		case mailproof.VerdictPermError:
-			return no(TestSPF, "The SPF entry of %s can't be used: it is broken, asks too much, or there are two, and only one "+
-				"counts. Leave one alone there: %s", p.Domain, p.enter(TestSPF))
+// policy is the DMARC entry that others go by for domain.
+func policy(ctx context.Context, dns mailproof.Resolver, domain string) (mailproof.DMARC, error) {
+	ctx, cancel := context.WithTimeout(ctx, aProof)
+	defer cancel()
+	return mailproof.Published(ctx, dns, domain)
+}
+
+// Passes is whether an email that nobody signed passes for one of domain's where it comes from one
+// of these addresses. IT IS NO ONLY WHERE NOTHING LETS IT: the SPF entry lists none of them, and
+// the DMARC entry takes no other domain's word (`aspf=s`), since one of the same owner may list
+// them, and nobody here knows which there are.
+func Passes(ctx context.Context, domain string, from []netip.Addr, dns mailproof.Resolver) mailproof.Answer {
+	passes := mailproof.No
+	if dmarc, err := policy(ctx, dns, domain); err != nil || !dmarc.StrictSPF {
+		passes = mailproof.Unknown
+	}
+	for _, address := range from {
+		switch listed(ctx, dns, domain, address) {
 		case mailproof.VerdictPass:
-		default:
-			if len(p.sends()) > 0 {
-				return no(TestSPF, "%s has an SPF entry, and it doesn't list %s, which your agents' email comes from. Write "+
-					"`ip4:%s` into it, before its last word, and make no second one.", p.Domain, p.from[i], p.from[i])
-			}
+			return mailproof.Yes
+		case "", mailproof.VerdictTempError:
+			passes = mailproof.Unknown
 		}
 	}
-	switch {
-	case unsaid:
-		return silent(TestSPF, "the SPF entry of "+p.Domain)
-	case len(p.sends()) == 0:
-		return cantTell(TestSPF, "%s has an SPF entry. Whether it lists this server can be said once Crewlet knows the "+
-			"address it sends from.", p.Domain)
-	}
-	return yes(TestSPF, "The SPF entry of %s lists %s.", p.Domain, said(p.from))
+	return passes
 }
 
-// dkim is whether the domain publishes the key that signed the sample.
-func (p proven) dkim(ctx context.Context) coord.MailTest {
-	at, silence := p.at(TestDKIM), silent(TestDKIM, "the DKIM entry of "+p.Domain)
-	i := slices.IndexFunc(p.results, func(r mailproof.Result) bool {
-		return len(r.Signatures) > 0 && r.Signatures[0].Verdict != mailproof.VerdictTempError
-	})
+// spf is whether the domain's SPF entry lists each address, and not everybody's.
+func (j judge) spf(ctx context.Context) coord.MailTest {
+	ours := j.sends()
+	for _, address := range slices.Concat(ours, []netip.Addr{standIn}) {
+		verdict, stranger := listed(ctx, j.dns, j.Domain, address), address == standIn
+		switch {
+		case verdict == "" || verdict == mailproof.VerdictTempError:
+			return silent(TestSPF, "the SPF entry of "+j.Domain)
+		case verdict == mailproof.VerdictNone || verdict == mailproof.VerdictPermError:
+			switch there, err := j.meant(ctx, TestSPF, "v=spf1"); {
+			case err != nil:
+				return silent(TestSPF, "the SPF entry of "+j.Domain)
+			case there:
+				return no(TestSPF, "The SPF entry of %s can't be used: it is broken, asks too much, has quotation marks around it, or "+
+					"there are two, and only one counts. Leave one alone there: %s", j.Domain, j.enter(TestSPF))
+			}
+			return no(TestSPF, "%s has no SPF entry, so others can't tell your agents' email from a forgery. Enter: %s",
+				j.Domain, j.enter(TestSPF))
+		case !stranger && verdict != mailproof.VerdictPass:
+			return no(TestSPF, "%s has an SPF entry, and it doesn't list %s, which your agents' email comes from. Write "+
+				"`ip4:%s` into it, before its last word, and make no second one.", j.Domain, address, address)
+		case stranger && verdict == mailproof.VerdictPass:
+			return no(TestSPF, "The SPF entry of %s lets everybody send as your agents. Put this in its place: %s", j.Domain, j.enter(TestSPF))
+		}
+	}
+	if len(ours) == 0 {
+		return cantTell(TestSPF, "%s has an SPF entry. Whether it lists this server can be said once Crewlet knows the "+
+			"address it sends from.", j.Domain)
+	}
+	return yes(TestSPF, "The SPF entry of %s lists %s.", j.Domain, said(ours))
+}
+
+// meant is whether a text at the name of a test's entry was to be that entry, though nobody takes
+// it for one: whoever entered it sees it there, and must not hear that it is missing. begins is
+// what such an entry begins with, in lower case.
+func (j judge) meant(ctx context.Context, test, begins string) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, aQuestion)
+	defer cancel()
+	texts, err := j.dns.LookupTXT(ctx, j.at(test)+".")
+	if err != nil && !isNone(err) {
+		return false, err
+	}
+	return slices.ContainsFunc(texts, func(s string) bool { return strings.Contains(strings.ToLower(s), begins) }), nil
+}
+
+// dkim is whether the domain publishes the key that signs its email, by a sample that is signed.
+func (j judge) dkim(ctx context.Context) coord.MailTest {
+	at, silence := j.at(TestDKIM), silent(TestDKIM, "the DKIM entry of "+j.Domain)
+	var r mailproof.Result
+	if signed, err := mailout.Sign(sample(j.Domain), j.Domain, j.Key, time.Now()); err == nil {
+		r = check(ctx, j.dns, j.Domain, standIn, signed)
+	}
 	switch {
-	case i < 0:
+	case len(r.Signatures) == 0, r.Signatures[0].Verdict == mailproof.VerdictTempError:
 		return silence
-	case p.results[i].Signatures[0].Verdict == mailproof.VerdictPass:
+	case r.Signatures[0].Verdict == mailproof.VerdictPass:
 		return yes(TestDKIM, "The DKIM entry holds the key that your agents' email is signed with.")
 	}
 	ctx, cancel := context.WithTimeout(ctx, aQuestion)
 	defer cancel()
-	switch _, err := p.dns.LookupTXT(ctx, at+"."); {
+	switch _, err := j.dns.LookupTXT(ctx, at+"."); {
 	case isNone(err):
 		return no(TestDKIM, "%s has no entry, so nobody can check the signature of your agents' email. Enter the TXT entry for "+
 			"that name: `crewlet email status` prints its value, whole and in two pieces.", at)
@@ -133,29 +143,24 @@ func (p proven) dkim(ctx context.Context) coord.MailTest {
 
 // dmarc is whether an entry says what others do with a forgery. One of the domain above counts,
 // as it does for them, and so does one that asks for nothing.
-func (p proven) dmarc(ctx context.Context) coord.MailTest {
-	for _, r := range p.results {
-		switch r.DMARC.Policy {
-		case "":
-		case mailproof.PolicyNone:
-			return yes(TestDMARC, "The DMARC entry of %s asks for nothing (p=none). With p=reject other mail servers refuse what "+
-				"only claims to be from your agents.", r.DMARC.Domain)
-		default:
-			return yes(TestDMARC, "The DMARC entry of %s has other mail servers hold back what only claims to be from your agents.",
-				r.DMARC.Domain)
-		}
+func (j judge) dmarc(ctx context.Context) coord.MailTest {
+	found, err := policy(ctx, j.dns, j.Domain)
+	there := false
+	if err == nil && found.Policy == "" {
+		there, err = j.meant(ctx, TestDMARC, "v=dmarc1")
 	}
-	at := p.at(TestDMARC)
-	ctx, cancel := context.WithTimeout(ctx, aQuestion)
-	defer cancel()
-	found, err := p.dns.LookupTXT(ctx, at+".")
 	switch {
-	case err != nil && !isNone(err):
-		return silent(TestDMARC, "the DMARC entry of "+p.Domain)
-	case slices.ContainsFunc(found, func(s string) bool { return strings.HasPrefix(s, "v=DMARC1") }):
-		return no(TestDMARC, "The DMARC entry of %s can't be used: it is broken, or there are two. Leave one alone there: %s",
-			p.Domain, p.enter(TestDMARC))
+	case err != nil:
+		return silent(TestDMARC, "the DMARC entry of "+j.Domain)
+	case there:
+		return no(TestDMARC, "The DMARC entry of %s can't be used: it is broken, has quotation marks around it, or there are two. Leave "+
+			"one alone there: %s", j.Domain, j.enter(TestDMARC))
+	case found.Policy == "":
+		return no(TestDMARC, "%s has no DMARC entry, so other mail servers may let through what only claims to be from your agents, and "+
+			"some refuse your own. Enter: %s", j.Domain, j.enter(TestDMARC))
+	case found.Policy == mailproof.PolicyNone:
+		return yes(TestDMARC, "The DMARC entry of %s asks for nothing (p=none). With p=reject other mail servers refuse what "+
+			"only claims to be from your agents.", found.Domain)
 	}
-	return no(TestDMARC, "%s has no DMARC entry, so other mail servers may let through what only claims to be from your agents, and "+
-		"some refuse your own. Enter: %s", p.Domain, p.enter(TestDMARC))
+	return yes(TestDMARC, "The DMARC entry of %s has other mail servers hold back what only claims to be from your agents.", found.Domain)
 }

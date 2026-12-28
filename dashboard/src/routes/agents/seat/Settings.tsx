@@ -72,7 +72,6 @@ const CONTACT_LABELS: Readonly<Record<string, string>> = {
   slack_user_id: "Slack member id",
   atlassian_account_id: "Atlassian account id",
   github_login: "GitHub login",
-  gitlab_username: "GitLab username",
 };
 
 /** A contact key's label: the table's, or the key in sentence case for one a newer engine added. */

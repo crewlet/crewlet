@@ -97,7 +97,6 @@ const SURFACE_NAMES: Record<string, string> = {
   jira: "Jira",
   forge: "Forge relay",
   github: "GitHub",
-  gitlab: "GitLab",
   aws: "AWS",
   google_cloud: "Google Cloud",
   ssh: "SSH",
@@ -150,14 +149,6 @@ export const CATALOG: Entry[] = [
     vendor: INTEGRATION_VENDORS.github,
     surfaces: surfacesOf("github"),
     doc: "github",
-  },
-  {
-    key: "gitlab",
-    name: "GitLab",
-    description: "Merge requests, pipelines and code.",
-    vendor: INTEGRATION_VENDORS.gitlab,
-    surfaces: surfacesOf("gitlab"),
-    doc: "gitlab",
   },
   {
     key: "meta_ads",

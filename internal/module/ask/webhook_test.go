@@ -3,6 +3,7 @@ package ask
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -13,7 +14,9 @@ import (
 
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module/ask/asktest"
+	"github.com/crewlet/crewlet/internal/module/host"
 	"github.com/crewlet/crewlet/internal/module/host/protocol"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 )
 
 // address is where the bench's deployment takes the meter's events.
@@ -24,7 +27,7 @@ const address = "https://crewlet.example.com/webhooks/meter_eu"
 func (b *bench) hook(t *testing.T, keep Keeper, do func(context.Context, asktest.Question) (any, error)) (*WebhookAnswer, error) {
 	t.Helper()
 	b.program["webhook"] = do
-	return b.KeepWebhook(t.Context(), address, keep)
+	return b.KeepWebhook(t.Context(), "", address, keep)
 }
 
 // telling is a request that has a secret written into its body.
@@ -263,6 +266,176 @@ func TestAWebhooksAnswerSpeaksOfTheWebhook(t *testing.T) {
 	} {
 		if err := second(newBench(t).hook(t, nil, func(context.Context, asktest.Question) (any, error) { return said, nil })); err == nil {
 			t.Errorf("%s is taken for an answer", name)
+		}
+	}
+}
+
+// robotsHooks is where the robots' service has its webhooks.
+const robotsHooks = robots + "/v1/hooks"
+
+// newApps is a bench of the robots' service, where the company has a webhook and each robot
+// one of its own. The engine makes the secret of each, and the program keeps its number.
+func newApps(t *testing.T) *bench {
+	t.Helper()
+	const (
+		number   = "    number: {label: Webhook, by: program}\n"
+		companys = "    hook: {secret: true, make: token}\n"
+		agents   = "    hook: {label: Webhook secret, secret: true, by: program}\n"
+	)
+	b := benchOf(t, []byte(strings.NewReplacer(companys, number+companys, agents, number+companys).Replace(moduletest.Apps())))
+	maps.Copy(b.stored, map[string]any{
+		"company.key": "the-key-of-the-company", "company.hook": "the-secret-of-the-company",
+		"agent.hook of ada": "the-secret-of-ada", "agent.hook of bob": "the-secret-of-bob", "agent.token of bob": "the-token-of-bob",
+	})
+	return b
+}
+
+// TestAnAgentsWebhookIsAskedForAsTheAgents holds that a program sets up the webhook of one
+// agent's address with that agent's credentials, the company's beside them and no other
+// agent's, and that it hears of the secret that proves this address alone.
+func TestAnAgentsWebhookIsAskedForAsTheAgents(t *testing.T) {
+	b, sealed := newApps(t), &vault{}
+	var asked struct {
+		WebhookQuestion
+		raw json.RawMessage
+	}
+	ask := func(agent string, keep Keeper, does func(context.Context, asktest.Question) error) {
+		t.Helper()
+		asked.WebhookQuestion = WebhookQuestion{}
+		b.program["webhook"] = func(ctx context.Context, q asktest.Question) (any, error) {
+			asked.raw = q.Raw
+			return WebhookAnswer{Keep: map[string]string{"number": "7"}}, errors.Join(q.Into(&asked.WebhookQuestion), does(ctx, q))
+		}
+		if _, err := b.KeepWebhook(t.Context(), agent, address, keep); err != nil {
+			t.Fatal(err)
+		}
+	}
+	nothing := func(context.Context, asktest.Question) error { return nil }
+
+	ask("", new(vault).keep, nothing)
+	companys := asked.Fingerprint
+	if asked.Agent != nil || len(companys) != 12 {
+		t.Errorf("of the company's address it is asked %s", asked.raw)
+	}
+	ask("bob", new(vault).keep, nothing)
+	bobs := asked.Fingerprint
+	ask("ada", sealed.keep, func(ctx context.Context, q asktest.Question) error {
+		for _, as := range []string{"agent", "company"} {
+			if _, err := q.Send(ctx, protocol.Request{Method: "PATCH", URL: robotsHooks, As: as}); err != nil {
+				return err
+			}
+		}
+		_, err := q.Send(ctx, protocol.Request{Method: "GET", URL: robotsHooks, As: "agent", Agent: "bob"})
+		if err == nil || !strings.Contains(err.Error(), `the question is not about an agent "bob"`) {
+			t.Errorf("signing as bob says %v", err)
+		}
+		return nil
+	})
+	if asked.Agent == nil || asked.Agent.Handle != "ada" || asked.Agent.Name != "Ada" || asked.Agent.Settings["hook"] != true ||
+		asked.Want != WantKept || asked.Address != address || asked.Test {
+		t.Errorf("of ada's address it is asked %s", asked.raw)
+	}
+	if len(asked.Fingerprint) != 12 || asked.Fingerprint == companys || asked.Fingerprint == bobs {
+		t.Errorf("ada's secret has the fingerprint %q, bob's %q and the company's %q", asked.Fingerprint, bobs, companys)
+	}
+	if got, want := b.requests(), "PATCH "+robotsHooks+" Bearer the-token-of-ada\nPATCH "+robotsHooks+" the-key-of-the-company"; got != want {
+		t.Errorf("the vendor got\n%s\nwant\n%s", got, want)
+	}
+	if want := map[string]string{"ada/number": "7"}; !maps.Equal(sealed.what, want) {
+		t.Errorf("the engine kept %v, want %v", sealed.what, want)
+	}
+
+	// A LOOK IS TOLD ALL OF IT, and changes nothing.
+	fingerprint := asked.Fingerprint
+	ask("ada", nil, func(ctx context.Context, q asktest.Question) error {
+		if _, err := q.Send(ctx, protocol.Request{Method: "PATCH", URL: robotsHooks, As: "agent"}); err == nil {
+			t.Error("a look changed the webhook")
+		}
+		return nil
+	})
+	if !asked.Test || asked.Agent == nil || asked.Fingerprint != fingerprint {
+		t.Errorf("a look is asked %s", asked.raw)
+	}
+}
+
+// TestAnAgentsVendorIsToldThatAgentsSecret holds that a program can have the vendor told the
+// secret of the address it is asked about, and of no other one.
+func TestAnAgentsVendorIsToldThatAgentsSecret(t *testing.T) {
+	for _, c := range []struct{ agent, place, told, want string }{
+		{"ada", "agent.hook", "the-secret-of-ada", ""},
+		{"bob", "agent.hook", "the-secret-of-bob", ""},
+		{"", "company.hook", "the-secret-of-the-company", ""},
+		{"ada", "company.hook", "", `"company.hook" is written into no body: only agent.hook is`},
+		{"", "agent.hook", "", `"agent.hook" is written into no body: only company.hook is`},
+		{"ada", "agent.token", "", `"agent.token" is written into no body: only agent.hook is`},
+	} {
+		b, told := newApps(t), ""
+		b.answer = func(_ http.ResponseWriter, r *http.Request) {
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				t.Error(err)
+			}
+			told = string(body)
+		}
+		b.program["webhook"] = func(ctx context.Context, q asktest.Question) (any, error) {
+			_, err := q.Send(ctx, protocol.Request{Method: "POST", URL: robotsHooks, As: "company",
+				Body: []protocol.Piece{{Secret: &protocol.Secret{Place: c.place, In: protocol.InJSON}}}})
+			return WebhookAnswer{}, err
+		}
+		_, err := b.KeepWebhook(t.Context(), c.agent, address, new(vault).keep)
+		if c.want == "" && err != nil || c.want != "" && !strings.HasPrefix(failed(t, err).Why, c.want) || told != c.told {
+			t.Errorf("at the address of %q, %s: the vendor was told %q, and it came to %v", c.agent, c.place, told, err)
+		}
+	}
+}
+
+// TestASecretTheEngineDidNotMakeForAnAgentIsNotTold holds each address to its own rule: that
+// the engine made the company's secret says nothing of the one that came with an account.
+func TestASecretTheEngineDidNotMakeForAnAgentIsNotTold(t *testing.T) {
+	b := benchOf(t, []byte(moduletest.Apps()))
+	maps.Copy(b.stored, map[string]any{"company.key": "k", "company.hook": "the-secret-of-the-company", "agent.hook of ada": "the-vendors-own"})
+	var asked WebhookQuestion
+	b.program["webhook"] = func(ctx context.Context, q asktest.Question) (any, error) {
+		_, err := q.Send(ctx, protocol.Request{Method: "POST", URL: robotsHooks, As: "agent",
+			Body: []protocol.Piece{{Secret: &protocol.Secret{Place: "agent.hook", In: protocol.InJSON}}}})
+		return WebhookAnswer{}, errors.Join(q.Into(&asked), err)
+	}
+	_, err := b.KeepWebhook(t.Context(), "ada", address, new(vault).keep)
+	if why := failed(t, err).Why; why != `the question "webhook" has no secret to write into a body` || asked.Agent == nil || asked.Fingerprint != "" {
+		t.Errorf("it says %q, and tells the fingerprint %q", why, asked.Fingerprint)
+	}
+}
+
+// TestAnAgentsWebhookSpeaksOfThatAgent holds an answer about one agent's address to that
+// agent: what it keeps is the agent's, and what it finds is about the agent.
+func TestAnAgentsWebhookSpeaksOfThatAgent(t *testing.T) {
+	found := func(about string) []Found {
+		return []Found{{Kind: integration.FindingDeliveriesMissed, Title: "Events were lost", Said: "It was off.", About: about}}
+	}
+	for name, c := range map[string]struct {
+		file, agent string
+		said        WebhookAnswer
+		why         string
+	}{
+		"what it found":            {"", "ada", WebhookAnswer{Found: found("")}, ""},
+		"a setting of the company": {"", "ada", WebhookAnswer{Found: found("key")}, "finds something about a setting of the company's, and was asked about an agent's address"},
+		"the company's own":        {"", "", WebhookAnswer{Found: found("key")}, ""},
+		"a value of the company's": {"    number: {label: Webhook, by: program}\n", "ada", WebhookAnswer{Keep: map[string]string{"number": "7"}},
+			"which is no value of an agent's the program brings"},
+		"a secret": {"", "ada", WebhookAnswer{Keep: map[string]string{"token": "t-2"}}, "a secret: the request that brings it says so"},
+	} {
+		const companys = "    hook: {secret: true, make: token}\n"
+		b, sealed := benchOf(t, []byte(strings.Replace(moduletest.Apps(), companys, companys+c.file, 1))), &vault{}
+		b.program["webhook"] = func(context.Context, asktest.Question) (any, error) { return c.said, nil }
+		_, err := b.KeepWebhook(t.Context(), c.agent, address, sealed.keep)
+		if c.why == "" {
+			if err != nil {
+				t.Errorf("%s: %v", name, err)
+			}
+			continue
+		}
+		if no := failed(t, err); no.Reason != host.Broke || !strings.Contains(no.Why, c.why) || sealed.what != nil {
+			t.Errorf("%s: the engine kept %v, and it is %s: %s", name, sealed.what, no.Reason, no.Why)
 		}
 	}
 }

@@ -246,8 +246,8 @@ func (k Keep) Brought() bool { return k.Secret && k.By == ByProgram }
 // once the agent is back on.
 func (k Keep) Revocable() bool { return k.Brought() && !k.Once }
 
-// Issued is a credential fetched while an agent works. It is held in memory,
-// never sealed, and asked for again before it ends.
+// Issued is a credential fetched while an agent works, and asked for again before
+// it ends. It is held in memory and never sealed, but for one with a Next.
 type Issued struct {
 	Request Request
 
@@ -261,7 +261,15 @@ type Issued struct {
 	// Lasts how long it lives where the answer never says. One of the two.
 	Expires Path
 	Lasts   time.Duration
+
+	// Next is for a request that uses up what it asks with, such as a refresh token that
+	// works once: the company's setting that holds it, and where the answer has the one to
+	// ask with the next time. Zero for any other.
+	Next Kept
 }
+
+// Spends reports whether the request uses up the setting it asks with ([Issued.Next]).
+func (i *Issued) Spends() bool { return i != nil && i.Next.Name != "" }
 
 // Read is the credential an answer brings, as the one text it is held as, or
 // the path the answer has nothing at.
@@ -532,15 +540,31 @@ func (a at) keep(name string, half half) Keep {
 	return k
 }
 
+// Spent reports whether a request uses the setting of that name up ([Issued.Next]).
+func (p *Party) Spent(setting string) bool {
+	return slices.ContainsFunc(p.Keeps, func(k Keep) bool { return k.Issued.Spends() && k.Issued.Next.Name == setting })
+}
+
 func (a at) issued(half half) *Issued {
 	var i Issued
-	known := a.requestKeys(&i.Request, spot{half: half})
+	known := a.requestKeys(&i.Request, spot{half: half, spends: &i})
 	known["value"] = func(v at) { i.Value = v.pathInto() }
 	known["parts"] = func(v at) {
 		v.named(maxParts, func(name string, v at) { i.Parts = append(i.Parts, Kept{Name: name, From: v.pathInto()}) })
 	}
 	known["expires"] = func(v at) { i.Expires = v.pathInto() }
 	known["lasts"] = func(v at) { i.Lasts = v.span(time.Minute, 24*time.Hour) }
+	known["next"] = func(v at) {
+		if half != companyHalf {
+			v.fail("is for the company's half alone: what an agent signs in with has to work as often as its box asks")
+			return
+		}
+		v.named(1, func(name string, v at) { i.Next = Kept{Name: name, From: v.pathInto()} })
+		if v.node.Kind == yaml.MappingNode && len(v.node.Content) == 0 {
+			v.fail("names nothing: write the setting the request uses up, and where the answer has the next one")
+		}
+		v.r.successors = append(v.r.successors, successor{at: v, issued: &i})
+	}
 	a.object(known)
 	a.request(&i.Request, half)
 	if i.Value.IsZero() == (len(i.Parts) == 0) {

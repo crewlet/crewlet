@@ -3,6 +3,7 @@ package connection_test
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -113,7 +114,8 @@ func TestAModulesAddressIsCaughtUpOnAlike(t *testing.T) {
 
 // EACH ADDRESS IS ASKED FOR ON ITS OWN, as whoever it is of, and is limited apart from the
 // others where it is an agent's. One that nothing could prove a delivery at is not asked
-// for, and neither is that of an agent who is off, which would be turned away.
+// for, nor that of an agent who is off, which would be turned away, nor that of one who can't
+// sign in: a secret that the engine makes is there before the account.
 func TestWhichAddressesAreCaughtUpOn(t *testing.T) {
 	t.Parallel()
 	var asked []string
@@ -134,8 +136,8 @@ func TestWhichAddressesAreCaughtUpOn(t *testing.T) {
 			if _, err := target.Failed(t.Context()); err != nil {
 				t.Error(err)
 			}
-			if _, err := target.Wake(t.Context()); err != nil || target.Synchronous() || target.Pace() != time.Second {
-				t.Errorf("%s has a pace of %s, waits for an answer: %t, %v", target.Name(), target.Pace(), target.Synchronous(), err)
+			if target.Pace() != time.Second {
+				t.Errorf("%s has a pace of %s", target.Name(), target.Pace())
 			}
 			credentials = append(credentials, target.Credential())
 		}
@@ -149,10 +151,24 @@ func TestWhichAddressesAreCaughtUpOn(t *testing.T) {
 		"bob at https://crewlet.example.com/webhooks/desk/bob"}; !slices.Equal(asked, want) {
 		t.Errorf("the program is asked about %q", asked)
 	}
-	unproven := variables{"MODULE_DESK__KEY": "k", "MODULE_DESK__HOOK__ADA": "s-1", "MODULE_DESK__HOOK__BOB": "s-2"}
+	unproven := maps.Clone(everyHook)
+	delete(unproven, "MODULE_DESK__HOOK")
 	off := strings.Replace(adaAndBob, "{name: Bob, integrations: {desk: {enabled: true}}}", "{name: Bob, integrations: {desk: {enabled: false}}}", 1)
 	if got := addresses(moduletest.Apps(), off, unproven); !slices.Equal(got, []string{adas}) {
 		t.Errorf("with bob off and no secret of the company's they are %q", got)
+	}
+	accountless := maps.Clone(everyHook)
+	delete(accountless, "MODULE_DESK__TOKEN__ADA")
+	if got := addresses(moduletest.Apps(), adaAndBob, accountless); !slices.Equal(got, []string{company, bobs}) {
+		t.Errorf("with a secret for ada and no account they are %q", got)
+	}
+	const steps = "  steps: [Add the address with this secret.]\n"
+	byHand := strings.Replace(pastedWithWebhooks(), steps, steps+"  missed: {by: program, horizon: 72h}\n", 1)
+	for _, whose := range []string{"ADA", "BOB"} { // a token that proves by itself is a long one
+		accountless["MODULE_DESK__HOOK__"+whose] = strings.Repeat(whose, 16)
+	}
+	if got := addresses(byHand, adaAndBob, accountless); !slices.Equal(got, []string{bobs}) {
+		t.Errorf("with a secret for ada and nothing filled in they are %q", got)
 	}
 	if got := addresses(strings.Replace(moduletest.Apps(), "  missed: {by: program, horizon: 72h}\n", "", 1), adaAndBob, everyHook); got != nil {
 		t.Errorf("of an app that keeps none they are %q", got)

@@ -926,6 +926,7 @@ type Engine struct {
 	// envelopes such orders cross the fleet in, and stopNodeOrders withdraws the
 	// subject it takes them on.
 	orders         *nodeOrders
+	goingBack      atomic.Pointer[goesBackLater] // nil while nothing holds it ([Engine.GoBack])
 	nodeWire       *nodeOrderWire
 	stopNodeOrders queue.Unsubscribe
 
@@ -3223,7 +3224,7 @@ func (e *Engine) Drain(ctx context.Context) {
 			e.watchdog.Stop()
 		}
 		// Before the edge answers draining: a redelivery asked into a draining
-		// edge fails, and GitLab counts it toward switching the hook off.
+		// edge fails, and a vendor may count it toward switching the hook off.
 		e.stopWebhookEdge()
 		// NO NEW EMAIL AND NO NEW STEP OF ONE, from the drain's first moment too: another
 		// node takes them. A step in hand has its time beside the wait for turns below,

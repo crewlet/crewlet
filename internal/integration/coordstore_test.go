@@ -20,7 +20,7 @@ func TestCoordStoreRoundTrip(t *testing.T) {
 	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
 
 	want := State{
-		Kind: KindGitLab,
+		Kind: KindConfluence,
 		Report: Report{
 			Phase: PhaseDegraded, Actor: ActorAdmin,
 			Detail: "ceo needs maintainer on api-gateway", ActionURL: "https://example.com/x",
@@ -28,7 +28,7 @@ func TestCoordStoreRoundTrip(t *testing.T) {
 		Findings:      []Finding{{Kind: FindingGrantShort, Subject: "ceo", Detail: "needs maintainer"}},
 		Outcome:       OutcomeBlocked,
 		Attempts:      3,
-		LastError:     "gitlab: 502 from the instance",
+		LastError:     "confluence: 502 from the instance",
 		LastAttemptAt: now,
 		SettledAt:     now.Add(-time.Hour),
 		NextAttemptAt: now.Add(time.Minute),
@@ -80,7 +80,7 @@ func TestCoordStoreRoundTrip(t *testing.T) {
 func TestCoordStoreSkipsAnUndecodableStatus(t *testing.T) {
 	fleet := memory.NewFleet()
 	ctx := context.Background()
-	if err := fleet.PutIntegrationStatus(ctx, "gitlab", []byte("{not json")); err != nil {
+	if err := fleet.PutIntegrationStatus(ctx, "confluence", []byte("{not json")); err != nil {
 		t.Fatalf("PutIntegrationStatus: %v", err)
 	}
 	store := newCoordStore(t, fleet)
@@ -103,7 +103,7 @@ func TestCoordStoreSkipsAnUndecodableStatus(t *testing.T) {
 func TestCoordStoreTrustsTheKeyOverTheDocument(t *testing.T) {
 	fleet := memory.NewFleet()
 	ctx := context.Background()
-	if err := fleet.PutIntegrationStatus(ctx, "slack", []byte(`{"kind":"gitlab"}`)); err != nil {
+	if err := fleet.PutIntegrationStatus(ctx, "slack", []byte(`{"kind":"confluence"}`)); err != nil {
 		t.Fatalf("PutIntegrationStatus: %v", err)
 	}
 

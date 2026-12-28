@@ -1,9 +1,13 @@
 package seataccess_test
 
 import (
+	"context"
 	"slices"
 	"testing"
+	"time"
 
+	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/seataccess/seataccesstest"
 )
@@ -70,6 +74,52 @@ func TestACredentialGoneAtTheVendorIsReMinted(t *testing.T) {
 				t.Errorf("ops = %q, want %q", got, tc.ops)
 			}
 		})
+	}
+}
+
+// shownGone is what a vendor shows that has no credential at handle's account any more.
+func shownGone(obs seataccess.Observation, handle string) seataccess.Observation {
+	for lane, one := range obs[handle] {
+		one.CredentialGone = true
+		obs[handle][lane] = one
+	}
+	return obs
+}
+
+// forgetful is a vendor that lost the credential of sre's account.
+type forgetful struct{ *seataccesstest.Vendor }
+
+func (v forgetful) Open(ctx context.Context, in seataccess.OpenInput) (seataccess.Session, error) {
+	s, err := v.Vendor.Open(ctx, in)
+	return forgetfulSession{s}, err
+}
+
+type forgetfulSession struct{ seataccess.Session }
+
+func (s forgetfulSession) Observe(ctx context.Context, in seataccess.ObserveInput) (seataccess.Observation, error) {
+	obs, err := s.Session.Observe(ctx, in)
+	return shownGone(obs, "sre"), err
+}
+
+// AND THE RECORD HAS THE NEW ONE, not that there is none: the vendor was read before the mint,
+// and until the next sync reads it again the record is what says how the account stands.
+func TestAReplacedCredentialIsNotRecordedAsGone(t *testing.T) {
+	t.Parallel()
+	h, doc := newHarness(), company(&config.RoleConnection{Enabled: yes(), Level: "a"})
+	h.sync(t, doc, nil)
+	first := slices.Clone(h.v.Account("sre").Keys)
+	if _, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
+		Fleet:  fleettime.New(func() time.Time { return at }, nil),
+		Vendor: forgetful{h.v}, Open: seataccess.OpenInput{Config: doc}, Ledger: h.ledger, Sink: h.sink,
+		Pass: "pass-2", By: "reconcile loop", Now: func() time.Time { return at },
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if now := h.v.Account("sre").Keys; len(now) != 1 || slices.Equal(now, first) {
+		t.Fatalf("its account has %q, and had %q: nothing was minted", now, first)
+	}
+	if got := h.record(t).Lanes[robots].Observed; !got.Exists || !got.Enabled || got.CredentialGone {
+		t.Errorf("after the mint the record says %+v", got)
 	}
 }
 

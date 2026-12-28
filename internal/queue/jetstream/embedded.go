@@ -442,6 +442,16 @@ func (q *Queue) OthersLack(ctx context.Context) (shortcopy.Others, error) {
 	return q.embedded.copies.OthersLack(ctx)
 }
 
+// LastCopies is this node's embedded broker's own copies that it no longer writes and that may be the
+// last whole ones, by what it heard of the others so far ([shortcopy.Watch.Last]). Nothing where
+// [Queue.ShortCopies] has none.
+func (q *Queue) LastCopies() []shortcopy.Last {
+	if q.embedded == nil {
+		return nil
+	}
+	return q.embedded.copies.Last()
+}
+
 // StreamCopies is how the copies of every stream stand that this node's embedded broker writes
 // one of ([shortcopy.Watch.Streams]). Nothing where [Queue.ShortCopies] has none.
 func (q *Queue) StreamCopies(ctx context.Context) ([]shortcopy.Stream, error) {

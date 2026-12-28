@@ -128,6 +128,8 @@ export interface AwayNode {
    * nothing answers for it any more, so that only its machine can start it.
    */
   overdue: boolean;
+  /** What its next start can cost, for whoever stops or starts it: a sentence's words with no end. */
+  warning?: string;
 }
 
 /**

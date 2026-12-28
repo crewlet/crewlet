@@ -211,9 +211,10 @@ func serviceInstruments() []Instrument {
 				"`intake_spent` for work left waiting unasked past sixteen " +
 				"decisions beside the same runs; `room` for a wake waiting for " +
 				"room on the node, `quota` for one waiting for room in the " +
-				"quota of its box's namespace and `sealed` for one whose " +
-				"conversation's sealed box could not be restored yet, where the " +
-				"seat may have no run at all; or `none`. `wakes_spent` climbing " +
+				"quota of its box's namespace, `sealed` for one whose " +
+				"conversation's sealed box could not be restored yet and " +
+				"`email` for an email's while email is off or whoever wrote can't be " +
+				"told, where the seat may have no run at all; or `none`. `wakes_spent` climbing " +
 				"is a seat whose runs are written to faster than they read, and " +
 				"`intake_failed` climbing one whose `intake` chain is failing. The " +
 				"`seat_wake_left_queued`, `seat_wake_aside` and `seat_intake_decided` " +

@@ -301,7 +301,7 @@ describe("what a lead's draft refuses", () => {
       "Turning an integration on for an agent, or raising what it may do there, takes Admin access, on the integration's Agents tab.";
     const HANDLE =
       "Under another handle this is a new agent, and giving a new agent access at an integration takes Admin access.";
-    const gitlab = { gitlab: { enabled: true, access_level: 20 } };
+    const aws = { aws: { enabled: true, level: "operate" } };
     const withAccess = builderReducer(INITIAL_BUILDER, {
       type: "load",
       mode: "edit",
@@ -309,9 +309,9 @@ describe("what a lead's draft refuses", () => {
         ...ENGINEERING,
         roles: [
           ...ENGINEERING.roles!,
-          { name: "Ops", handle: "ops", integrations: gitlab },
-          { name: "Off", handle: "off", integrations: { gitlab: { enabled: false } } },
-          { name: "Kept", handle: "kept", integrations: { gitlab: { access_level: 20 } } },
+          { name: "Ops", handle: "ops", integrations: aws },
+          { name: "Off", handle: "off", integrations: { aws: { enabled: false } } },
+          { name: "Kept", handle: "kept", integrations: { aws: { level: "operate" } } },
         ],
       } as unknown as Record<string, unknown>),
       revision: "r1",
@@ -322,7 +322,7 @@ describe("what a lead's draft refuses", () => {
       const answer = recordIntent(withAccess, intent);
       return answer.ok ? null : [answer.refusal, answer.message];
     };
-    const enabled = ["integrations", "gitlab", "enabled"];
+    const enabled = ["integrations", "aws", "enabled"];
     for (const [intent, message] of [
       [
         { type: "updateSeat", target: seatKey("off"), set: [{ path: enabled, value: true }] },
@@ -332,7 +332,7 @@ describe("what a lead's draft refuses", () => {
         {
           type: "updateSeat",
           target: seatKey("qa"),
-          set: [{ path: ["integrations"], value: gitlab }],
+          set: [{ path: ["integrations"], value: aws }],
         },
         ACCESS,
       ],
@@ -341,7 +341,7 @@ describe("what a lead's draft refuses", () => {
           type: "addSeat",
           key: "new:p",
           placement,
-          data: { name: "Pat", handle: "pat", integrations: gitlab },
+          data: { name: "Pat", handle: "pat", integrations: aws },
         },
         ACCESS,
       ],
@@ -357,7 +357,7 @@ describe("what a lead's draft refuses", () => {
       {
         type: "updateSeat",
         target: seatKey("ops"),
-        set: [{ path: ["integrations", "gitlab", "access_level"], value: 10 }],
+        set: [{ path: ["integrations", "aws", "level"], value: "read" }],
       },
       { type: "replaceSeat", target: seatKey("off"), key: "new:f", handle: "idle" },
     ] as const) {

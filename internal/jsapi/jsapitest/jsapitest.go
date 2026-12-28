@@ -389,15 +389,43 @@ func (h *Held) Fence(ctx context.Context, nc *nats.Conn) (int, error) {
 // after them through to the stream's leader. signIn is [Hold]'s.
 func DropFirst(t testing.TB, srv *server.Server, subject string, n int, signIn ...nats.Option) *Held {
 	t.Helper()
+	return first(t, srv, subject, n, func(*Read) error { return nil }, signIn...)
+}
+
+// UnservedFirst is [DropFirst] for pulls, a [ConsumerNext], each answered with the bare
+// status `503` the reader's own server gives while it knows of nobody serving the
+// consumer.
+func UnservedFirst(t testing.TB, srv *server.Server, subject string, n int, signIn ...nats.Option) *Held {
+	t.Helper()
+	return first(t, srv, subject, n, func(r *Read) error {
+		return r.h.nc.PublishMsg(&nats.Msg{Subject: r.msg.Reply, Header: nats.Header{"Status": {"503"}}})
+	}, signIn...)
+}
+
+// first has the broker do with the next n reads asked on subject what each says, and
+// lets every read after them through to the stream's leader.
+func first(t testing.TB, srv *server.Server, subject string, n int, each func(*Read) error,
+	signIn ...nats.Option) *Held {
+
+	t.Helper()
+	// WAITED FOR ONCE THE INTERCEPTION HAS ENDED, as in [OwnCopyFirst].
+	var taking sync.WaitGroup
+	t.Cleanup(taking.Wait)
 	h := Hold(t, srv, subject, signIn...)
-	go func() {
-		for range n {
-			if _, err := h.Next(h.done); err != nil {
+	taking.Go(func() {
+		for left := n; left > 0; left-- {
+			r, err := h.Next(h.done)
+			if err != nil {
 				return
 			}
+			if left == 1 {
+				h.Release() // before its answer, which the reader may ask again on at once
+			}
+			if err = each(r); err != nil && h.done.Err() == nil {
+				t.Errorf("jsapitest: answer a read on %s: %v", subject, err)
+			}
 		}
-		h.Release()
-	}()
+	})
 	return h
 }
 

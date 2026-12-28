@@ -964,6 +964,10 @@ const (
 	// no other node has a role the company needs. 409: put right what the detail names, or
 	// force the node to go where the body's `actions` offer that.
 	CodeNodeNeeded Code = "node_needed"
+	// CodeNodeLastCopies is a restart, or a change of a node's settings, refused because its broker no longer
+	// writes some of its copies and those may be the last whole ones: a start can cut them down to what the
+	// others hold. 409: do what the hint says, which names force behind the copying of the node's store.
+	CodeNodeLastCopies Code = "node_last_copies"
 	// CodeNodeWouldNotStart is a restart refused because the node wouldn't come back: the
 	// release its next start is from says what it would fail at. 409: put that right, or
 	// force it.
@@ -1076,7 +1080,7 @@ const (
 	CodeNoWebhookSecret Code = "no_webhook_secret"
 	// CodeUnusableWebhookSecret is a route whose configured secret cannot do its
 	// check: a shared token too short to be a signing-less provider's whole
-	// authentication, or a GitLab signing key in a form GitLab never signs with. The
+	// authentication, or a signing key in a form its vendor never signs with. The
 	// same 503 as an absent secret, under its own code because an operator told no
 	// secret is set hunts for one they can see.
 	CodeUnusableWebhookSecret Code = "unusable_webhook_secret"
@@ -1677,6 +1681,8 @@ var codes = map[Code]string{
 		"The detail says which, and the hint what ends that.",
 	CodeNodeNeeded: "The rest of the fleet can't do without that node now, so nothing " +
 		"was done. The detail says what for.",
+	CodeNodeLastCopies: "That node may hold the last whole copies of some streams, and its " +
+		"next start can cut them, so it was not restarted. The hint says what to do first.",
 	CodeNodeWouldNotStart: "That node wouldn't start again, so it was not restarted. " +
 		"The detail says what to put right.",
 	CodeNodeUndecided: "Couldn't read whether that node can go now, so nothing " +

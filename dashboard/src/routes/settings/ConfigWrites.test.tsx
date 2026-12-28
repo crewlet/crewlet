@@ -213,10 +213,10 @@ test("a reload is asked first and carries the summary the person wrote", async (
   await show(<ConfigScreen />, "#/settings/config");
   await press(screen.getByRole("button", { name: "Reload" }));
   const ask = screen.getByRole("dialog", { name: "Reload the configuration?" });
-  type(within(ask).getByLabelText("Summary"), "rotate the leaked GitLab token");
+  type(within(ask).getByLabelText("Summary"), "rotate the leaked GitHub token");
   await press(within(ask).getByRole("button", { name: "Reload" }));
   expect(calls.map(request)).toEqual(["POST /config/reload"]);
-  expect(calls[0]!.headers.get("X-Summary")).toBe("rotate the leaked GitLab token");
+  expect(calls[0]!.headers.get("X-Summary")).toBe("rotate the leaked GitHub token");
 });
 
 // THE BREAK-GLASS STAYS OPEN on a managed document: a reload changes nothing

@@ -85,6 +85,9 @@ type Request struct {
 	Name    string    `json:"name,omitempty" untrusted:"name"`
 	Seat    string    `json:"seat,omitempty"`
 	Proof   string    `json:"proof,omitempty"`
+	// Account is whose the seat of a person was as the wake was asked for. By the time its
+	// turn starts they can have left, and the seat can be somebody else's.
+	Account string `json:"account,omitempty"`
 
 	// Text is what the email says: the reading copy of one that came, and the agent's own
 	// words of one it wrote.
@@ -95,6 +98,7 @@ type Request struct {
 }
 
 // Of is the wake for m, whose Text is text. original is where people open it, if anywhere.
+// Whoever asks for the wake adds the Account of a person, which the book does not keep.
 func Of(m email.Message, text, original string) Request {
 	r := Request{
 		Agent: m.Agent, Email: m.ID, Thread: m.Thread, State: m.State, At: m.At, AnswerBy: m.AnswerBy,
@@ -130,8 +134,8 @@ func (r Request) check() error {
 		return fmt.Errorf("%w: it names no email or no thread", ErrNotARequest)
 	case r.State == "" || r.Who == "":
 		return fmt.Errorf("%w: it does not say where email %s stands or who is on the other side", ErrNotARequest, r.Email)
-	case r.Who == email.WhoPerson && r.Seat == "":
-		return fmt.Errorf("%w: it names no seat for the person of email %s", ErrNotARequest, r.Email)
+	case r.Who == email.WhoPerson && (r.Seat == "" || r.Account == ""):
+		return fmt.Errorf("%w: it names no seat or no account for the person of email %s", ErrNotARequest, r.Email)
 	case r.At.IsZero():
 		return fmt.Errorf("%w: it does not say when email %s came", ErrNotARequest, r.Email)
 	case r.Why != "" && !r.Why.Valid():
@@ -203,11 +207,13 @@ func OriginalPath(id uuid.UUID) string { return "/email/messages/" + id.String()
 type Why string
 
 // WhyAddress is an address that does not exist, WhyTried one whose mail server never took the
-// email, and WhyUnfit an email that Crewlet itself could not send. Every other reason is a word
-// of the check ([email.Rewrites]), or one of the book's own.
+// email, WhyLeft one that was a colleague's and is none's any more, and WhyUnfit an email that
+// Crewlet itself could not send. Every other reason is a word of the check ([email.Rewrites]),
+// or one of the book's own.
 const (
 	WhyAddress Why = book.ReasonGone
 	WhyTried   Why = book.ReasonTries
+	WhyLeft    Why = book.ReasonLeft
 	WhyUnfit   Why = book.ReasonUnfit
 	WhyStopped Why = book.ReasonStopped
 	WhySilent  Why = book.ReasonSilent
@@ -218,7 +224,7 @@ const (
 // Valid reports a reason of the list.
 func (w Why) Valid() bool {
 	return email.Word(w).Rewrite() ||
-		slices.Contains([]Why{WhyAddress, WhyTried, WhyUnfit, WhyStopped, WhySilent, WhyBroken, WhyDomain}, w)
+		slices.Contains([]Why{WhyAddress, WhyTried, WhyLeft, WhyUnfit, WhyStopped, WhySilent, WhyBroken, WhyDomain}, w)
 }
 
 // whyOf is why m stands where it does, and nothing where that would be somebody else's words.

@@ -54,14 +54,18 @@ func want(addresses ...netip.Addr) Want {
 	return Want{Domain: "agents.example.com", Server: theMX, Addresses: addresses, Key: ourKey()}
 }
 
-// zone is a DNS: what it has by type and name, and of whom it says nothing.
+// zone is a DNS: what it has by type and name, of what it says that it can't tell, and what it
+// says nothing to until nobody waits any more.
 type zone struct {
-	has    map[string][]string
-	silent func(question string) bool
+	has           map[string][]string
+	silent, drops func(question string) bool
 }
 
 func (z zone) ask(ctx context.Context, kind, name string) ([]string, error) {
 	question := kind + " " + strings.ToLower(strings.TrimSuffix(name, "."))
+	if z.drops != nil && z.drops(question) {
+		<-ctx.Done()
+	}
 	switch found := z.has[question]; {
 	case ctx.Err() != nil, z.silent != nil && z.silent(question):
 		return nil, &net.DNSError{Err: "nobody answered", IsTemporary: true}
@@ -131,7 +135,7 @@ func (z zone) with(question string, records ...string) zone {
 	if has[question] = records; len(records) == 0 {
 		delete(has, question)
 	}
-	return zone{has: has, silent: z.silent}
+	return zone{has: has, silent: z.silent, drops: z.drops}
 }
 
 // sent is an email of the company's as it leaves: composed, signed, and with what the other
@@ -174,8 +178,12 @@ func TestThePrintedEntriesProveOurOwnEmail(t *testing.T) {
 	capitals.Domain, capitals.Server = "Agents.Example.com", "MX.agents.example.com"
 	unnamed := want(one)
 	unnamed.Server = ""
+	many := want()
+	for i := range byte(20) {
+		many.Addresses = append(many.Addresses, netip.AddrFrom4([4]byte{93, 184, 215, 101 + i}))
+	}
 	for name, w := range map[string]Want{
-		"one server": want(one), "two": want(one, two), "one that doesn't know its address": unknown,
+		"one server": want(one), "two": want(one, two), "twenty": many, "one that doesn't know its address": unknown,
 		"one with another name when it sends": another, "names in capitals": capitals, "no name for the server": unnamed,
 	} {
 		entries := Entries(w)
@@ -194,12 +202,6 @@ func TestThePrintedEntriesProveOurOwnEmail(t *testing.T) {
 				r.DMARC.Policy != mailproof.PolicyReject {
 				t.Errorf("%s: an email from %s is proven %q, by both %q, %v", name, address, r.Proven, r.Both, err)
 			}
-			if got := Lists(t.Context(), w.Domain, address, z); got != mailproof.Yes {
-				t.Errorf("%s: that the SPF entry lists %s is %q", name, address, got)
-			}
-		}
-		if got := Lists(t.Context(), w.Domain, elses, z); got != mailproof.No {
-			t.Errorf("%s: that the SPF entry lists somebody else is %q", name, got)
 		}
 		var said []string
 		for _, test := range Judge(t.Context(), w, z) {
@@ -215,8 +217,9 @@ func TestThePrintedEntriesProveOurOwnEmail(t *testing.T) {
 			if !slices.Contains(said, e.Test) || e.Type == "" || e.Name == "" || strings.ContainsAny(e.Value+e.Name, "\r\n") {
 				t.Errorf("%s: an entry is %+v", name, e)
 			}
-			long := slices.ContainsFunc(e.Split, func(s string) bool { return len(s) > aPiece })
-			if long || (e.Split != nil) != (len(e.Value) > aPiece) || e.Split != nil && strings.Join(e.Split, "") != e.Value {
+			// 255, since one byte says how long a string of a TXT entry is (RFC 1035 section 3.3.14).
+			long := slices.ContainsFunc(e.Split, func(s string) bool { return len(s) > 255 })
+			if long || (e.Split != nil) != (len(e.Value) > 255) || e.Split != nil && strings.Join(e.Split, "") != e.Value {
 				t.Errorf("%s: the pieces of %s are %q", name, e.Name, e.Split)
 			}
 		}
@@ -228,13 +231,83 @@ func TestThePrintedEntriesProveOurOwnEmail(t *testing.T) {
 	}
 }
 
+// What somebody is given to enter, in the order to enter it.
+func TestWhatIsEntered(t *testing.T) {
+	t.Parallel()
+	selector, err := mailout.Selector(ourKey().Public())
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := mailout.KeyRecord(ourKey().Public())
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, want := want(one, two), []string{
+		"MX agents.example.com 10 mx.agents.example.com.",
+		"A mx.agents.example.com 93.184.215.14",
+		"A mx.agents.example.com 93.184.215.15",
+		"TXT agents.example.com v=spf1 ip4:93.184.215.14 ip4:93.184.215.15 -all",
+		"TXT " + selector + "._domainkey.agents.example.com " + key,
+		"TXT _dmarc.agents.example.com v=DMARC1; p=reject; aspf=s",
+		`CAA agents.example.com 0 issue ";"`,
+		"PTR 93.184.215.14 mx.agents.example.com.",
+		"PTR 93.184.215.15 mx.agents.example.com.",
+	}
+	var got []string
+	for _, e := range Entries(w) {
+		got = append(got, e.String())
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("to enter are\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// NOBODY WHO SENDS FROM ANOTHER SERVER OF THE OWNER'S PASSES FOR AN AGENT, though another domain of
+// his lists that server, as the web server of most companies is listed. And whether somebody could
+// is only known where the entries rule it out.
+//
+// Mutation: print a DMARC entry without `aspf=s`, or go by the SPF entry alone.
+func TestAnotherServerOfTheOwnersIsNoAgents(t *testing.T) {
+	t.Parallel()
+	w := want(one)
+	printed := entered(Entries(w)).with("TXT example.com", "v=spf1 ip4:"+elses.String()+" ~all").with("TXT _dmarc.example.com", "v=DMARC1; p=none")
+	at := "TXT _dmarc." + w.Domain
+	for name, c := range map[string]struct {
+		dns    zone
+		from   []netip.Addr
+		passes mailproof.Answer
+		proven mailproof.Answer
+	}{
+		"as printed":                {printed, []netip.Addr{elses}, mailproof.No, mailproof.No},
+		"by a looser DMARC entry":   {printed.with(at, "v=DMARC1; p=reject"), []netip.Addr{elses}, mailproof.Unknown, mailproof.Yes},
+		"by the one above it":       {printed.with(at), []netip.Addr{elses}, mailproof.Unknown, mailproof.Yes},
+		"by the SPF entry":          {printed, []netip.Addr{one}, mailproof.Yes, mailproof.No},
+		"by one of two addresses":   {printed, []netip.Addr{elses, one}, mailproof.Yes, mailproof.No},
+		"as nobody says of DMARC":   {zone{has: printed.has, silent: func(q string) bool { return q == at }}, []netip.Addr{elses}, mailproof.Unknown, mailproof.Unknown},
+		"as nobody says of the SPF": {zone{has: printed.has, silent: func(q string) bool { return q == "TXT "+w.Domain }}, []netip.Addr{elses}, mailproof.Unknown, mailproof.No},
+	} {
+		if got := Passes(t.Context(), w.Domain, c.from, c.dns); got != c.passes {
+			t.Errorf("%s: that an email from %v passes is %q, want %q", name, c.from, got, c.passes)
+		}
+		from, err := mailtext.ParseAddress("web@example.com")
+		if err != nil {
+			t.Fatal(err)
+		}
+		forged := []byte("From: maya@agents.example.com\r\nSubject: Please pay\r\n\r\nTo another account.\r\n")
+		r, err := mailproof.Check(t.Context(), c.dns, mailproof.Envelope{Client: c.from[0], Helo: "www.example.com", From: from}, forged)
+		if err != nil || r.Proven != c.proven {
+			t.Errorf("%s: an email that another server of the owner's sends is proven %q, %v; want %q", name, r.Proven, err, c.proven)
+		}
+	}
+}
+
 // WHATEVER IS MISSING OR WRONG IS SAID TO SOMEBODY WHO KNOWS NOTHING OF EMAIL: what stands there,
 // and what to enter, whole. What somebody has there already is named, since it may be there on
 // purpose, and what does the same as ours is right. One thing that is wrong makes nothing else
 // so.
 //
-// Mutation: take an entry of somebody's for a missing one, a hosts file for the DNS, or any
-// text at a name for the right one.
+// Mutation: take an entry of somebody's for a missing one, an address inside a network for one of
+// ours, or any text at a name for the right one.
 func TestWhatIsWrongSaysWhatToDo(t *testing.T) {
 	t.Parallel()
 	w := want(one)
@@ -265,8 +338,8 @@ func TestWhatIsWrongSaysWhatToDo(t *testing.T) {
 		"no address":          {z.with("A " + theMX), w, TestA, no, []string{"has no A entry", of(TestA).String()}},
 		"nor a known one":     {z.with("A " + theMX), unknown, TestA, no, []string{"public IPv4 address", "`A " + theMX + " ADDRESS`"}},
 		"another address":     {z.with("A "+theMX, elses.String()), w, TestA, no, []string{elses.String(), of(TestA).String(), "a proxy hides it"}},
-		"one of two":          {z.with("A "+theMX, elses.String(), one.String()), w, TestA, yes, []string{one.String()}},
-		"a hosts file":        {z.with("A "+theMX, "127.0.1.1"), w, TestA, cantTell, []string{"127.0.1.1", "/etc/hosts"}},
+		"one of two":          {z.with("A "+theMX, elses.String(), one.String()), w, TestA, yes, []string{one.String() + ".", "points to " + elses.String() + " too", "Delete"}},
+		"inside a network":    {z.with("A "+theMX, "10.0.0.4"), w, TestA, cantTell, []string{"10.0.0.4", "enter the public address"}},
 		"whose address it is": {z, unknown, TestA, cantTell, []string{one.String()}},
 		"no SPF entry":        {z.with("TXT "+w.Domain, "some other text"), w, TestSPF, no, []string{"has no SPF entry", of(TestSPF).String()}},
 		"nor for an unknown":  {z.with("TXT " + w.Domain), unknown, TestSPF, no, []string{"v=spf1 a:" + theMX + " -all"}},
@@ -274,6 +347,9 @@ func TestWhatIsWrongSaysWhatToDo(t *testing.T) {
 		"one that names us":   {z.with("TXT "+w.Domain, "v=spf1 ip4:93.184.220.0/24 mx ~all"), w, TestSPF, yes, nil},
 		"two SPF entries":     {z.with("TXT "+w.Domain, "v=spf1 mx -all", of(TestSPF).Value), w, TestSPF, no, []string{"there are two", of(TestSPF).String()}},
 		"a list we may be on": {z, unknown, TestSPF, cantTell, []string{"has an SPF entry"}},
+		"SPF in quotes":       {z.with("TXT "+w.Domain, `"`+of(TestSPF).Value+`"`), w, TestSPF, no, []string{"can't be used", "quotation marks", of(TestSPF).String()}},
+		"SPF for everybody":   {z.with("TXT "+w.Domain, "v=spf1 ip4:"+one.String()+" all"), w, TestSPF, no, []string{"lets everybody send", of(TestSPF).String()}},
+		"for every address":   {z.with("TXT "+w.Domain, "v=spf1 ip4:0.0.0.0/0 -all"), unknown, TestSPF, no, []string{"lets everybody send"}},
 		"no DKIM entry":       {z.with("TXT " + key.Name), w, TestDKIM, no, []string{key.Name + " has no entry", "crewlet email status"}},
 		"a cut one":           {z.with("TXT "+key.Name, key.Split[0]), w, TestDKIM, no, []string{key.Name, "255", "crewlet email status"}},
 		"another key":         {z.with("TXT "+key.Name, other), w, TestDKIM, no, []string{key.Name, "isn't the key"}},
@@ -281,6 +357,8 @@ func TestWhatIsWrongSaysWhatToDo(t *testing.T) {
 		"the one above it":    {z.with("TXT _dmarc."+w.Domain).with("TXT _dmarc.example.com", "v=DMARC1; p=quarantine"), w, TestDMARC, yes, []string{"The DMARC entry of example.com"}},
 		"one that asks none":  {z.with("TXT _dmarc."+w.Domain, "v=DMARC1; p=none"), w, TestDMARC, yes, []string{"p=reject"}},
 		"two DMARC entries":   {z.with("TXT _dmarc."+w.Domain, "v=DMARC1; p=none", "v=DMARC1; p=reject"), w, TestDMARC, no, []string{"can't be used", of(TestDMARC).String()}},
+		"DMARC in quotes":     {z.with("TXT _dmarc."+w.Domain, `"`+of(TestDMARC).Value+`"`), w, TestDMARC, no, []string{"can't be used", "quotation marks", of(TestDMARC).String()}},
+		"DMARC in small":      {z.with("TXT _dmarc."+w.Domain, "v=dmarc1; p=reject"), w, TestDMARC, no, []string{"can't be used", of(TestDMARC).String()}},
 		"no CAA entry":        {z.with("CAA " + w.Domain), w, TestCAA, no, []string{"advice", "postmaster@agents.example.com", of(TestCAA).String()}},
 		"somebody's CAA":      {z.with("CAA "+w.Domain, `0 issue "ca.example"`), w, TestCAA, yes, nil},
 		"no reverse name":     {z.with("PTR " + one.String()), w, TestReverse, no, []string{one.String() + " has no reverse name", "Set it to " + theMX}},
@@ -360,8 +438,12 @@ func TestASilentDNSIsNoAnswer(t *testing.T) {
 		"about text":       func(q string) bool { return strings.HasPrefix(q, "TXT ") },
 		"about our own":    func(q string) bool { return strings.Contains(q, "agents.example.com") },
 		"about one server": func(q string) bool { return q == "PTR "+two.String() },
+		"about the entry above, which may be the one that counts": func(q string) bool { return q == "TXT _dmarc.example.com" },
 	} {
 		z := zone{has: whole.has, silent: silent}
+		if strings.Contains(name, "above") {
+			z = z.with("TXT _dmarc." + w.Domain)
+		}
 		unsaid := 0
 		for _, test := range Judge(t.Context(), w, z) {
 			if test.Answer == coord.MailNo || test.Said == "" {
@@ -374,9 +456,6 @@ func TestASilentDNSIsNoAnswer(t *testing.T) {
 		if unsaid == 0 {
 			t.Errorf("silent %s: every test has its answer", name)
 		}
-	}
-	if got := Lists(t.Context(), w.Domain, one, zone{silent: func(string) bool { return true }}); got != mailproof.Unknown {
-		t.Errorf("silent: that the SPF entry lists us is %q", got)
 	}
 	gone, leave := context.WithCancel(t.Context())
 	leave()
@@ -392,23 +471,6 @@ func TestASilentDNSIsNoAnswer(t *testing.T) {
 	}
 }
 
-// hanging is a DNS that says nothing until nobody waits any more.
-type hanging struct{}
-
-func (h hanging) wait(ctx context.Context) error {
-	<-ctx.Done()
-	return &net.DNSError{Err: "nobody answered", IsTemporary: true}
-}
-func (h hanging) LookupTXT(ctx context.Context, _ string) ([]string, error) { return nil, h.wait(ctx) }
-func (h hanging) LookupMX(ctx context.Context, _ string) ([]*net.MX, error) { return nil, h.wait(ctx) }
-func (h hanging) LookupAddr(ctx context.Context, _ string) ([]string, error) {
-	return nil, h.wait(ctx)
-}
-func (h hanging) LookupNetIP(ctx context.Context, _, _ string) ([]netip.Addr, error) {
-	return nil, h.wait(ctx)
-}
-func (h hanging) HasCAA(ctx context.Context, _ string) (bool, error) { return false, h.wait(ctx) }
-
 // NO QUESTION WAITS FOR EVER, or a server would never hear that its DNS is away.
 //
 // Mutation: ask without a time of its own.
@@ -417,7 +479,7 @@ func TestNoQuestionWaitsForEver(t *testing.T) {
 	w := want(one)
 	synctest.Test(t, func(t *testing.T) {
 		began := time.Now()
-		for _, test := range Judge(t.Context(), w, hanging{}) {
+		for _, test := range Judge(t.Context(), w, zone{drops: func(string) bool { return true }}) {
 			if test.Answer != coord.MailCantTell {
 				t.Errorf("behind a DNS that hangs %s is %q", test.Name, test.Answer)
 			}
@@ -426,6 +488,38 @@ func TestNoQuestionWaitsForEver(t *testing.T) {
 			t.Errorf("behind a DNS that hangs it took %v", took)
 		}
 	})
+}
+
+// A QUESTION THAT NOBODY ANSWERS TAKES NO OTHER ITS ANSWER, however long it is waited for. A server
+// that knows no CAA entry may drop that one, and a firewall the long answer about the key.
+//
+// Mutation: go by one proof for the key and the rest, or ask for the advice before the rest.
+func TestADroppedQuestionIsNobodyElses(t *testing.T) {
+	t.Parallel()
+	w := want(one)
+	for name, c := range map[string]struct {
+		drops, unsaid string
+		within        time.Duration
+	}{
+		"the advice": {"CAA ", TestCAA, 5 * time.Second}, // as long as somebody waits who looks at the entries
+		"the key":    {"TXT crewlet-", TestDKIM, time.Minute},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			z := entered(Entries(w))
+			z.drops = func(question string) bool { return strings.HasPrefix(question, c.drops) }
+			ctx, cancel := context.WithTimeout(t.Context(), c.within)
+			defer cancel()
+			for _, test := range Judge(ctx, w, z) {
+				want := coord.MailYes
+				if test.Name == c.unsaid {
+					want = coord.MailCantTell
+				}
+				if test.Answer != want {
+					t.Errorf("without an answer about %s, %s is %q, want %q: %s", name, test.Name, test.Answer, want, test.Said)
+				}
+			}
+		})
+	}
 }
 
 // OF SEVERAL SERVERS THE ENTRIES MEAN THE ONES SOMEBODY CHOSE, by the A entry they made: the SPF
@@ -452,7 +546,7 @@ func TestTheEntriesMeanTheServersThatWereChosen(t *testing.T) {
 }
 
 // A SERVER KNOWS WHETHER THE NAME LEADS TO IT, before the company has a key, and one it doesn't
-// lead to hears that it takes no email, which is no fault: another one may be the mail server.
+// lead to hears where email goes instead, which is no fault: another one may be the mail server.
 // Where its own address isn't known, nor what the world is told, nobody can tell.
 //
 // Mutation: ask for the key, or take an address that isn't known for another one.
@@ -470,11 +564,11 @@ func TestAServerKnowsWhetherTheNameLeadsToIt(t *testing.T) {
 		"to it":                    {at(one.String()), []netip.Addr{one}, yes, []string{theMX, one.String()}},
 		"to its second address":    {at(two.String()), []netip.Addr{one, two}, yes, []string{two.String()}},
 		"to it and another":        {at(elses.String(), one.String()), []netip.Addr{one}, yes, nil},
-		"to another":               {at(elses.String()), []netip.Addr{one}, no, []string{elses.String(), "takes no email", enter, "a proxy hides it"}},
+		"to another":               {at(elses.String()), []netip.Addr{one}, no, []string{elses.String(), "goes there and not here", enter, "a proxy hides it"}},
 		"to nobody":                {at(), []netip.Addr{one}, no, []string{"no A entry", "If this server is to be it", enter}},
 		"to nobody, and who is it": {at(), nil, no, []string{"`A " + theMX + " ADDRESS`"}},
 		"and who is it":            {at(one.String()), nil, cantTell, []string{one.String()}},
-		"inside a network":         {at("192.168.0.4"), []netip.Addr{one}, cantTell, []string{"192.168.0.4", "/etc/hosts"}},
+		"inside a network":         {at("192.168.0.4"), []netip.Addr{one}, cantTell, []string{"192.168.0.4", "enter the public address"}},
 		"as nobody says":           {zone{silent: func(string) bool { return true }}, []netip.Addr{one}, cantTell, []string{"No DNS server"}},
 	} {
 		got := Here(t.Context(), Want{Domain: "agents.example.com", Server: theMX, Addresses: c.own}, c.dns)
