@@ -134,6 +134,9 @@ func (t *searchKnowledge) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	if result.VendorStatus != 0 {
 		return t.vendorRefused(ctx, turn, result), nil
 	}
+	if result.Refused != nil {
+		return wikiRefused(turn, result.Refused), nil
+	}
 	hits := result.Hits
 	if len(hits) == 0 && !result.Coverage.Searched() {
 		// Nothing ran, which is not "nothing matched": a seat told nothing
@@ -223,6 +226,26 @@ func (t *searchKnowledge) vendorRefused(ctx context.Context, turn *turnctx.Turn,
 	}
 	return refusal(tools.RefusalForbidden, nil, "refused this agent's credential, and whether its grant "+
 		"is in place could not be read.")
+}
+
+// wikiRefused is a module's wiki that the searching account may not search: whose account it
+// was is the engine's to say, and why it may not is the module's program's.
+func wikiRefused(turn *turnctx.Turn, no *knowledge.Refusal) tools.Result {
+	whose, quote := "the company's connection", func(said string) string {
+		return provenance.Quoted(turn.FenceBoundary(), said, maxModuleSays)
+	}
+	if no.Own {
+		whose = "this agent's own account"
+	}
+	says := ""
+	if said := quote(no.Said); said != "" {
+		says = " The integration says: " + said + "."
+	}
+	if helps := quote(no.Remedy); helps != "" {
+		says += " What helps, it says: " + helps + "."
+	}
+	return refusedBy(tools.RefusalForbidden, nil, SearchKnowledgeTool+": "+no.App+" refused "+whose+"."+says+
+		" Nothing was searched, so this says nothing about whether a page exists.")
 }
 
 // seatOf is the turn's seat, nil outside a turn.

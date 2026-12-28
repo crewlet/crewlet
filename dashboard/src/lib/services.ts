@@ -6,7 +6,7 @@
  * A company runs Worklet (the engine's own tracker: projects, tasks, the
  * Inbox's updates and My work) or another tracker in its place, Jira or an app
  * a module connects, or none at all; Doclet (the engine's own knowledge base: spaces and pages) or
- * Confluence, or none; Chatlet (the engine's own rooms) or the Slack it
+ * Confluence or such an app, or none; Chatlet (the engine's own rooms) or the Slack it
  * declares, or none; and it hosts its git repositories in Gitlet
  * (the engine's own git host, `code.backend: gitlet`) or does not. The engine resolves which
  * from the company document and hands it to every reader on the org
@@ -237,5 +237,10 @@ export function chatVendorName(vendor: ServiceVendor | null): string {
 
 /** The app a company keeps its work in, as a sentence names it: one nobody named is still an app. */
 export function trackerVendorName(vendor: ServiceVendor | null): string {
+  return vendor?.title ?? "another app";
+}
+
+/** The app a company keeps its pages in, by the same rule. */
+export function knowledgeVendorName(vendor: ServiceVendor | null): string {
   return vendor?.title ?? "another app";
 }

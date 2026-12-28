@@ -786,8 +786,8 @@ func TestTheSkillWalkCarriesEachPageVersion(t *testing.T) {
 	if len(pages) != 1 {
 		t.Fatalf("walked %d pages, want 1", len(pages))
 	}
-	if pages[0].ID != id || pages[0].Version != 7 {
-		t.Errorf("page = id %q version %d, want id %q version 7", pages[0].ID, pages[0].Version, id)
+	if pages[0].ID != id || pages[0].Version != "7" {
+		t.Errorf("page = id %q version %q, want id %q version 7", pages[0].ID, pages[0].Version, id)
 	}
 }
 
@@ -807,8 +807,8 @@ func TestASinglePageReadsAsTheWalkReadsIt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SkillPage: %v", err)
 	}
-	if space != "HANDBOOK" || page.ID != id || page.Version != 1 {
-		t.Errorf("read page %q version %d in %q, want %q version 1 in HANDBOOK",
+	if space != "HANDBOOK" || page.ID != id || page.Version != "1" {
+		t.Errorf("read page %q version %q in %q, want %q version 1 in HANDBOOK",
 			page.ID, page.Version, space, id)
 	}
 	if !strings.Contains(page.Text, "key: deploy") || strings.Contains(page.Text, "<") {

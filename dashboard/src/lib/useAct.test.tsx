@@ -61,6 +61,7 @@ const BOUND: ViewerState = {
   assistantCanAssign: false,
   chatVendor: null,
   trackerVendor: null,
+  knowledgeVendor: null,
 };
 
 interface Sent {

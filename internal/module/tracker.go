@@ -27,7 +27,7 @@ func (a at) tracker() *Tracker {
 			t.Projects = oneOf(v, Bys) != ""
 			v.asks()
 		},
-		"items": func(v at) { t.Items = v.itemAddress() },
+		"items": func(v at) { t.Items = v.companyPage("item", placeKey) },
 	})
 	if !t.Projects && t.Items.IsZero() {
 		a.fail("says nothing of the work there: write by: program, items, or both")
@@ -36,20 +36,33 @@ func (a at) tracker() *Tracker {
 	return t
 }
 
-// itemAddress reads the address of an item's page. IT NAMES SOMETHING OF THE COMPANY'S: a
-// link that anybody's item at the vendor fits would be drawn as one of the company's own.
-func (a at) itemAddress() Template {
-	t := a.pageAddress(spot{half: companyHalf, own: []string{placeKey}})
-	const place = "{" + placeKey + "}"
-	switch {
-	case t.IsZero():
-	case strings.Contains(t.String(), "?"):
+// companyPage reads the address of the page of one thing at the app, by the place that says
+// which, and by those that may stand in it too. IT NAMES SOMETHING OF THE COMPANY'S: a link
+// that anybody's at the vendor fits would be drawn as one of the company's own.
+func (a at) companyPage(thing, which string, may ...string) Template {
+	t := a.pageAddress(spot{half: companyHalf, own: append([]string{which}, may...)})
+	if t.IsZero() {
+		return t
+	}
+	if strings.Contains(t.String(), "?") {
 		a.fail("has a query, and only a path is read off an address")
-	case strings.Count(t.String(), place) != 1 || !slices.Contains(strings.Split(t.String(), "/"), place):
-		a.fail("needs %s once, alone between two slashes", place)
-	case len(t.Places()) == 1:
-		a.fail("is the same for every customer of the app's, so anybody's item would look like one of the company's: " +
-			"write the address with its site or workspace in it, or leave items out")
+		return t
+	}
+	road, others := strings.Split(t.String(), "/"), len(t.Places())
+	for _, own := range append([]string{which}, may...) {
+		place := "{" + own + "}"
+		stands := strings.Count(t.String(), place)
+		if others -= stands; stands == 0 && own != which {
+			continue
+		}
+		if stands != 1 || !slices.Contains(road, place) {
+			a.fail("needs %s once, alone between two slashes", place)
+			return t
+		}
+	}
+	if others == 0 {
+		a.fail("is the same for every customer of the app's, so anybody's %s would look like one of the company's: "+
+			"write the address with its site or workspace in it, or leave %[1]ss out", thing)
 	}
 	return t
 }
@@ -58,15 +71,19 @@ func (a at) itemAddress() Template {
 // begin with. None for a file without their address, or before the settings that it names
 // have their answers.
 func (t *Tracker) Forms(values Values) (base string, forms []Form) {
-	if t.Items.IsZero() {
+	return pageForms(t.Items, values, "{"+placeKey+"}")
+}
+
+func pageForms(address Template, values Values, shown string) (base string, forms []Form) {
+	if address.IsZero() {
 		return "", nil
 	}
-	address, err := t.Items.open(values)
+	open, err := address.open(values)
 	if err != nil {
 		return "", nil
 	}
-	base, _, _ = strings.Cut(address, "{")
-	return strings.TrimRight(base, "/"), []Form{{Address: address, Shown: "{" + placeKey + "}"}}
+	base, _, _ = strings.Cut(open, "{")
+	return strings.TrimRight(base, "/"), []Form{{Address: open, Shown: shown}}
 }
 
 // settleTracker holds that work there reaches somebody: the engine asks for none of it.

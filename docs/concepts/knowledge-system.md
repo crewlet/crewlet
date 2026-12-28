@@ -10,6 +10,7 @@ The knowledge system (`internal/knowledge`) is the read path agents use to find 
 knowledge:
   backend: doclet      # the default: Doclet, the engine's own pages
 # backend: confluence  # a live search against Confluence at query time
+# backend: acme_wiki   # the same, for an app that an installed module connects
 # backend: none        # no knowledge base, and no search_knowledge
 ```
 
@@ -118,7 +119,7 @@ Contract semantics every backend honors:
 - **`CanSearch` is a cheap, no-I/O pre-gate** ("could a search hit anything?"). It lets `search_knowledge` tell a seat that could hit nothing so without a round trip.
 - **Best-effort, never silent**: `Search` never reports an error; a failure returns no hits, and a search that did not run covers no node, so `search_knowledge` says the knowledge base "could not be searched just now" instead of "no team documents match". The `Result` carries a `Coverage{nodes, complete, buckets_missing}`, so a caller can also tell "nothing matched" from "part of the corpus was not scanned", which `search_knowledge` says to the seat in words.
 
-**Selection is by `knowledge.backend`, and single-homed.** Engine start constructs exactly one searcher: Doclet's over this node's own page index, the Confluence one, or none. One home keeps every reader agreeing about what the company knows. With `backend: none` no searcher is wired and `search_knowledge` is not offered. A live config change re-points the running turn engine at the new searcher (or none).
+**Selection is by `knowledge.backend`, and single-homed.** Engine start constructs exactly one searcher: Doclet's over this node's own page index, the Confluence one, the one of the module's connection it names, or none. One home keeps every reader agreeing about what the company knows. With `backend: none` no searcher is wired and `search_knowledge` is not offered. A live config change re-points the running turn engine at the new searcher (or none).
 
 An empty `backend` **derives**: a company that declares `integrations.confluence` gets `confluence`, one that declares nothing gets `doclet`.
 
@@ -294,6 +295,12 @@ The trash on Confluence is Confluence's own: this duty empties Doclet's trash on
 ### Confluence backend — the Confluence searcher
 
 `internal/confluence` (`confluence.Searcher`). The query text is wrapped into a CQL `text ~ "..."` clause (`confluence.BuildCQL`), optionally narrowed by `space IN (...)` from the [read scope](#accessible-containers), and run against the Confluence REST API (`/rest/api/content/search`), so Confluence does the matching and ranking. Authentication is **as the agent's own Atlassian user**, using the seat's Confluence credential from its `mcp_env` (the `atlassian` or `confluence` server entry, read by `atlassian.CredentialOf`, which accepts `CONFLUENCE_API_TOKEN`, `CONFLUENCE_PERSONAL_TOKEN`, `CONFLUENCE_TOKEN` or `ATLASSIAN_API_TOKEN`, and a `JIRA_API_TOKEN` on the shared `atlassian` entry). Confluence enforces page permissions natively: a restricted page the agent's user cannot see does not come back, with no engine-side handling. Seats without their own credential fall back to the **org token** (`integrations.confluence.token`) and see whatever that account sees, subject to the empty-scope rule below.
+
+---
+
+### A module's wiki
+
+`internal/module/connection` (`connection.Wiki`), for an app that an installed [module](../getting-started/configuration.md#knowledge) connects. The module's program searches the app with the words of the query and answers what it found; the engine keeps no copy. It is told as whom to search: the agent, whose own credential then signs every request, or the company, whose search is held to the [read scope](#accessible-containers). What it finds outside the scope, or in the skills' space, is left out. Where the app refuses the account, the agent is told whose account that was and what the program says of it.
 
 ---
 

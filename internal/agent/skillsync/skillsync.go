@@ -845,14 +845,14 @@ func (s *Syncer) walkInstead(generation uint64) {
 // enough to tell a later read of the page apart, and nothing a model reads.
 //
 // The VERSION alone is not enough, because the [Source] contract lets a
-// backend with no version concept stamp zero on every page; the title and text
+// backend with no version concept leave it out on every page; the title and text
 // are hashed rather than kept, because the container's text is already held
 // once, parsed, by the registry. SHA-256 rather than a cheaper checksum so that
 // no page can be written to collide with the one it replaces: a collision
 // would read as nothing new, and the registry would keep the old skill until
 // the page changed again.
 type pageMark struct {
-	version int
+	version string
 	digest  [sha256.Size]byte
 }
 

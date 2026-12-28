@@ -153,10 +153,10 @@ func wakeSurfaces() map[string]wakeSurface {
 			reg *notify.Registry, said string) *events.Event {
 			return deliveredTo(t, o, reg, "swe", chatMessageSaying(t, "ada", said))
 		}, provenance.SourceChatThread},
-		slack.Backend: {slack.Prompt(), func(t *testing.T, o *org.Organization,
-			reg *notify.Registry, said string) *events.Event {
-			return vendorChatWake(t, o, reg, said)
-		}, provenance.SourceChatThread},
+		slack.Backend: {slack.Prompt(), routedWake(slack.Backend, slack.Prompt(), "message", map[string]string{
+			notify.TransportField: slack.Backend, notify.ChannelField: "C0ENG", notify.MessageIDField: "1700000000.000100",
+			notify.UserField: "U0ANA", notify.ActorField: "U0ANA", notify.ChannelTypeField: "channel",
+		}), provenance.SourceChatThread},
 		jira.Backend: {jiraPrompt(), routedWake(jira.Backend, jiraPrompt(),
 			"comment_created", map[string]string{
 				jira.RoutedViaField: jira.ViaMention, "event_type": "comment_created",
@@ -210,6 +210,8 @@ func wakeSurfaces() map[string]wakeSurface {
 		// knows nothing of, so its words are a stranger's until one is.
 		moduleSource: {modulePrompt(), routedWake(moduleSource, modulePrompt(), "Somebody commented",
 			map[string]string{notify.BodyAuthorField: "mallory"}), provenance.SourceNotification},
+		// ONE THAT IS A CHAT says of a message that it was said in one.
+		lounge: {loungePrompt(), vendorChatWake, provenance.SourceChatThread},
 		promptlessSource: {notify.Generic{}, routedWake(promptlessSource, notify.Generic{},
 			"something_happened", nil), provenance.SourceNotification},
 	}
@@ -235,7 +237,7 @@ func TestEveryWakeSurfaceFencesWhatSomebodyWrote(t *testing.T) {
 	// a node's alarm transition names no sender (internal/alarmwake), so it
 	// is no namespace of handles, and is listed here by itself. So is an
 	// email's, whose senders are addresses out in the world.
-	want := map[string]bool{promptlessSource: true, moduleSource: true, alarmwake.Source: true,
+	want := map[string]bool{promptlessSource: true, moduleSource: true, lounge: true, alarmwake.Source: true,
 		accessreview.Source: true, atlaswake.Source: true, emailwake.Source: true}
 	for _, source := range firstPartySources {
 		want[source] = true

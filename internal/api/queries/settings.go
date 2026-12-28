@@ -154,19 +154,19 @@ var settings = []setting{
 		read: func(c *config.Company) (any, bool) {
 			return string(c.TrackerBackendFor()), c.Tracker.Backend != ""
 		},
-		unset: func(c *config.Company) { c.Tracker.Backend = "" },
-		choices: func(c *config.Company) []ChoiceOption {
-			var out []ChoiceOption
-			for _, choice := range c.TrackerChoices() {
-				out = append(out, ChoiceOption{Value: choice.Name, Title: choice.Title})
-			}
-			return out
-		}},
+		unset:   func(c *config.Company) { c.Tracker.Backend = "" },
+		choices: func(c *config.Company) []ChoiceOption { return choicesOf(c.TrackerChoices()) }},
 	{key: "code.identity_domain", group: SettingCode, kind: SettingText, applies: hostsCode,
 		read: func(c *config.Company) (any, bool) {
 			return c.Code.IdentityDomainResolved(), c.Code.IdentityDomain != ""
 		},
 		unset: func(c *config.Company) { c.Code.IdentityDomain = "" }},
+	{key: "knowledge.backend", group: SettingKnowledge, kind: SettingChoice, applies: always,
+		read: func(c *config.Company) (any, bool) {
+			return string(c.KnowledgeBackendFor()), c.Knowledge.Backend != ""
+		},
+		unset:   func(c *config.Company) { c.Knowledge.Backend = "" },
+		choices: func(c *config.Company) []ChoiceOption { return choicesOf(c.KnowledgeChoices()) }},
 	{key: "knowledge.root_space", group: SettingKnowledge, kind: SettingContainer,
 		hasOff: true, applies: hasKnowledge,
 		read: func(c *config.Company) (any, bool) {
@@ -186,6 +186,14 @@ var settings = []setting{
 			return scope, len(scope) > 0
 		},
 		unset: func(c *config.Company) { c.Knowledge.KnowledgeScope = nil }},
+}
+
+func choicesOf(apps []config.VendorApp) []ChoiceOption {
+	out := make([]ChoiceOption, len(apps))
+	for i, app := range apps {
+		out[i] = ChoiceOption{Value: app.Name, Title: app.Title}
+	}
+	return out
 }
 
 // settingsAnswer is every row that applies to c, beside its defaults.

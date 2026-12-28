@@ -188,6 +188,21 @@ type Result struct {
 	// VendorSelf says the refused credential was the seat's own, not the
 	// company's connection the search falls back on.
 	VendorSelf bool `json:"-"`
+
+	// Refused is the same of a wiki that a module connects, whose program says why. Nil
+	// otherwise.
+	Refused *Refusal `json:"-"`
+}
+
+// Refusal is why the account that searched a module's wiki may not.
+type Refusal struct {
+	// Own says that it was the seat's own, not the company's.
+	Own bool
+
+	// App is what the app is called, and Said and Remedy are its module's program's words.
+	App    string
+	Said   string `untrusted:"fence"`
+	Remedy string `untrusted:"fence"`
 }
 
 // Searcher is query-time search over a seat's accessible scope.
