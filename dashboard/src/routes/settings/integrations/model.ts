@@ -134,14 +134,6 @@ export const STORIES: Record<string, ToolStory> = {
     identity: "Each agent acts through its own GitHub App.",
     byHand: [{ text: "Create and install one app per agent. GitHub has no API for it." }],
   },
-  gitlab: {
-    does: [
-      "Open and review merge requests",
-      "Follow pipelines on their own work",
-      "Work in every project of your group",
-    ],
-    identity: "Crewlet makes a service account for each agent in your group.",
-  },
   atlassian: {
     does: [
       "Work Jira issues they are assigned",
@@ -319,8 +311,20 @@ export type Intent = "connect" | "continue" | "rotate" | "settings" | "agents";
 /** Who the next move belongs to. */
 export type Owner = "you" | "crewlet" | "vendor";
 
+/** What a finding is about, as the page names it: an issue's and a note's alike. */
+export interface About {
+  /** As the engine names each: an agent's handle, an address, a project. */
+  subjects: string[];
+  /** The agents among [subjects] the chart has, each by its name. */
+  agents: IssueAgent[];
+}
+
+/** An advisory on a working tool, with what it is about. */
+export type Note = Omit<ReconcileFinding, keyof About> & About;
+
 /** One thing wrong with a tool, and the one control that answers it. */
-export interface Issue {
+export interface Issue extends About {
+  /** Its surface, kind and subject, which an app's module may find two things under. */
   key: string;
   /** The engine's finding kind, where the issue is one of the loop's findings. */
   kind?: string;
@@ -334,10 +338,6 @@ export interface Issue {
   fix?: { label: string; intent: Intent };
   /** Where it is fixed at the vendor, when nothing here can. */
   external?: { label: string; href: string };
-  /** What it is about, as the engine names each: an agent's handle, an address, a project. */
-  subjects: string[];
-  /** The agents among [subjects] the chart has, each by its name. */
-  agents: IssueAgent[];
   surface: string;
   /**
    * An agent's own wait or refusal, which its row on the Agents tab draws
@@ -358,12 +358,21 @@ export interface IssueAgent {
 /** A seat on the chart, by its handle: its name and kind, or nothing for a handle it does not have. */
 export type SeatOf = (handle: string) => Omit<IssueAgent, "handle"> | undefined;
 
-/** The agents the chart has among what an issue is about. */
-function agentsOf(subjects: readonly string[], seatOf: SeatOf): IssueAgent[] {
-  return subjects.flatMap((handle) => {
+/**
+ * What a finding is about.
+ *
+ * ITS SUBJECT IS AN AGENT ONLY WHEN THE CHART HAS IT. The engine puts a seat's
+ * handle there, and also a config path or a phrase ("agents without an app"),
+ * so what a finding names is its `subjects` where it lists them, and its
+ * subject where that is a seat on the chart.
+ */
+function aboutOf(f: ReconcileFinding, seatOf: SeatOf): About {
+  const subjects = f.subjects ?? (f.subject && seatOf(f.subject) ? [f.subject] : []);
+  const agents = subjects.flatMap((handle) => {
     const seat = seatOf(handle);
     return seat ? [{ handle, ...seat }] : [];
   });
+  return { subjects, agents };
 }
 
 /**
@@ -417,7 +426,7 @@ export interface Tool {
   seats: SeatRow[];
   issues: Issue[];
   /** Advisory notes on a working tool (permissions wider than asked, and the like). */
-  notes: ReconcileFinding[];
+  notes: Note[];
   /** Why the connect flow cannot open, or undefined. */
   blocked?: string | undefined;
   /** Deliveries that reached a seat, counted only where the node read its event log. */
@@ -542,11 +551,6 @@ const KIND_WORDS: Record<string, string> = {
  * findings in the engine's own words, never an advisory, each paired with the
  * one control that answers it.
  *
- * A FINDING'S SUBJECT IS AN AGENT ONLY WHEN THE CHART HAS IT. The engine puts
- * a seat's handle there, and also a config path or a phrase ("agents without
- * an app"), so the agents an issue names are its `subjects` where it lists
- * them and its subject where that is a seat on the chart.
- *
  * A FIX IS OFFERED ONLY WHERE ONE CONTROL HERE ANSWERS THE KIND: a key to
  * replace or add. A wait on a person has its control on the agent's own row
  * (the engine marks it `seat`), and one at the vendor its link; "Create app"
@@ -565,7 +569,6 @@ function issuesOf(
     for (const f of p.row.reconcile?.findings ?? []) {
       if (advisory(f)) continue;
       const owner = ownerOf(f.actor ?? p.row.reconcile?.actor);
-      const subjects = f.subjects ?? (f.subject && seatOf(f.subject) ? [f.subject] : []);
       let fix: Issue["fix"];
       if (ROTATE_FINDINGS.has(f.kind)) fix = { label: "Replace key", intent: "rotate" };
       else if (f.kind === "credential_missing" && !f.subject)
@@ -590,8 +593,7 @@ function issuesOf(
         // THE BUTTON SAYS THE FIX: the address is where the person the
         // finding names goes to make it, so it is the fix, at the vendor.
         external: f.action_url ? { label: `Fix on ${entry.name}`, href: f.action_url } : undefined,
-        subjects,
-        agents: agentsOf(subjects, seatOf),
+        ...aboutOf(f, seatOf),
         surface: p.surface.name,
         ...(f.seat ? { seat: true } : {}),
       });
@@ -873,7 +875,11 @@ export function deriveTool(entry: Entry, what: ToolInputs): Tool {
     roster,
     seats: seatRowsOf(roster, findings, what.avatarOf),
     issues,
-    notes: present.flatMap((p) => (p.row.reconcile?.findings ?? []).filter(advisory)),
+    notes: present.flatMap((p) =>
+      (p.row.reconcile?.findings ?? [])
+        .filter(advisory)
+        .map((f) => ({ ...f, ...aboutOf(f, what.seatOf) })),
+    ),
     blocked:
       formBlocked(sections, what.guarded) ??
       (held.length > 0

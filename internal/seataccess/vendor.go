@@ -72,8 +72,9 @@ type OpenInput struct {
 
 	// WebhookBase is the public address vendors reach this deployment at
 	// ([setup.PassInput.WebhookBase]), which Slack builds each app's
-	// request and redirect URLs from. Empty on a preview, where the
-	// session creates and restores nothing.
+	// request and redirect URLs from, and a connected module each agent's
+	// own webhook. Empty on a preview, where the session creates and
+	// restores nothing.
 	WebhookBase string
 
 	// Derive is a 32-byte key for one purpose, derived from the fleet's
@@ -107,7 +108,7 @@ type PassReads interface {
 type Session interface {
 	// Options is what the vendor offers on lane now: its levels in its own
 	// order, read live where the vendor lists them (Jira
-	// project roles, Confluence space roles, GitLab custom roles) and from
+	// project roles, Confluence space roles) and from
 	// its fixed set otherwise, and the scope it lists now. A [DocumentReach]
 	// vendor's reach is the document's, which [ReadOptions] applies over
 	// this answer, so its session never restates it.
@@ -137,6 +138,17 @@ type Session interface {
 // Reporter is a [Session] that found something no seat's record holds, such as a
 // credential that ends soon. The sync says it beside its own findings.
 type Reporter interface{ Findings() []integration.Finding }
+
+// Finisher is a [Session] with something left to do at the vendor for each account that
+// works, once every seat's is as the document has it: a webhook of the account's own. The
+// sync has it done before it asks the [Reporter], and not as it disconnects the integration.
+type Finisher interface {
+	// Finish does it for the seats with these records, by handle: those whose account is on
+	// and takes what it signs in with, with no change to it that the vendor is still applying
+	// ([Settling]). A session without a sink only looks. WHAT CAN'T BE DONE FOR ONE SEAT IS A
+	// FINDING of that one's: an error ends the sync, as one whose context is done does.
+	Finish(ctx context.Context, works map[string]Record) error
+}
 
 // ObserveInput is the seats a session reads back.
 type ObserveInput struct {
@@ -265,7 +277,7 @@ type StepResult struct {
 
 	// Did is the vendor's sentence for what the step actually did, where
 	// the drawn step covered more than one case ("Removed its memberships,
-	// since this GitLab token cannot block accounts"). The sync records it
+	// since this token cannot block accounts"). The sync records it
 	// as the step outcome's text; empty keeps the drawn text.
 	Did string
 
@@ -368,7 +380,7 @@ type Catalog struct {
 	Kind integration.Kind
 
 	// Credentials are the fields the engine seals per seat for this kind, the
-	// credential itself first: `TOKEN` for GitLab; `TOKEN` and `EMAIL`
+	// credential itself first: `TOKEN` and `EMAIL`
 	// for Atlassian; `BOT_TOKEN` and `SIGNING_SECRET` for Slack; `APP_KEY`
 	// and `APP_WEBHOOK_SECRET` for GitHub. Each is sealed under
 	// [Catalog.SinkName]. Empty only where every lane's credential is issued
@@ -701,8 +713,7 @@ type Options struct {
 
 	// Scope is every entry the company's connection reaches, which a seat's
 	// scope must be within. ScopeOpen is a connection that does not list its
-	// reach (a GitHub installation on every repository, a GitLab group with
-	// no project list), where any entry the vendor accepts is within it.
+	// reach (a GitHub installation on every repository), where any entry the vendor accepts is within it.
 	Scope     []string `json:"scope,omitempty"`
 	ScopeOpen bool     `json:"scope_open,omitempty"`
 
@@ -874,7 +885,7 @@ type StepsInput struct {
 
 // NamedSteps is a vendor whose steps name its levels by the vendor's own
 // names, which only the lane's Options can tell it (a Jira project role, a
-// Confluence space role, a GitLab custom role). [Plan] prefers it to
+// Confluence space role). [Plan] prefers it to
 // [Vendor.Steps]. It draws the same steps in the same order as Steps does:
 // only the words differ, so an Apply that redraws without Options takes the
 // same step at the same index.
@@ -910,7 +921,7 @@ type Level struct {
 	Custom bool `json:"custom,omitempty"`
 
 	// Administers marks an administration role (D10):
-	// GitLab Maintainer and Owner, Jira Administrators, Confluence Admin.
+	// Jira Administrators, Confluence Admin.
 	// DERIVED by the vendor from its own facts, never stored in the
 	// document.
 	Administers bool `json:"administers,omitempty"`

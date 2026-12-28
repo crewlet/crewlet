@@ -191,9 +191,9 @@
 | Package | What it is for |
 |---|---|
 | `api` | REST, the sockets and the dashboard, served inside the engine's process over its own store, broker and coordination plane; every request is guarded, and each surface states its authority where it mounts. |
-| `api/webhooks` | Inbound vendor webhooks (GitHub, GitLab, Jira, Confluence, Slack, Forge) and the OAuth landings, each verified before the delivery is recorded |
+| `api/webhooks` | Inbound vendor webhooks (GitHub, Jira, Confluence, Slack, Forge) and the OAuth landings, each verified before the delivery is recorded |
 | `redeliver` | Webhook catch-up: has each vendor that can redeliver what failed while the edge was away, and the edge serving record behind the Slack advisory (ADR-0193) |
-| `redeliver/redelivertest` | TEST-ONLY: what every vendor that keeps missed deliveries is held to, a hook of GitHub's or GitLab's and a module's address alike, at a made-up vendor each stands up its own way. |
+| `redeliver/redelivertest` | TEST-ONLY: what every vendor that keeps missed deliveries is held to, a hook of GitHub's and a module's address alike, at a made-up vendor each stands up its own way. |
 | `runtoken` | The signed, self-describing per-run credential (OTLP receiver, tool bridge, Gitlet box git, artifact view ticket) that any node of a fleet can mint and verify; its key derivation also feeds the broker credentials. |
 | `recordseal` | A record's seal under the fleet's keyring (ADR-0031): the frame, `Signer`, `Verifier` and three verdicts (`Verified`, `KeyUnknown`, `Tampered`). A leaf that imports nothing of the engine, so every sealing channel can use it. |
 | `signedask` | The one rule for a request one node asks another to carry out over the queue's ephemeral verbs, and its reply: sealed with the fleet's record seal, bound to an id and deadline, never replayable (ADR-0031) |
@@ -212,7 +212,7 @@
 | `mcpreview` | Decides from the fleet's MCP listings and the accepted tool definitions which tools a server changed since their levels were decided and which ask a person first (ADR-0078); one pure reading shared by every caller |
 | `toolsession` | One phase's tools served to one harness run over MCP, on a unix socket per run: the engine's end of `crewlet mcp-relay`. Transport only; the tool loop decides every call. |
 | `toolsession/toolsessiontest` | The one contract suite every `toolsession.Dispatcher` (the tool loop's, the bridge's) runs, through a real MCP session, so the gates both hold are written once |
-| `whsec` | The Standard Webhooks signing-secret format, decided in one place for config, the webhook edge and integration startup. |
+| `whsec` | The Standard Webhooks signing-secret format, decided in one place for minting and verifying. |
 | `atlassianhost` | Decides once whether a Jira or Confluence address is Atlassian Cloud or Data Center (`Of`), and which API gateway a cloud id is read through (`Gateway`), for config validation and both clients |
 | `api/authapi` | `/auth`: how a person becomes a principal (sign-in, second factor, step-up, invitation and reset links, password change, token exchange, sign-out); owns the HTTP shape and the refusals. |
 | `api/iamapi` | `/iam`: the company's identity directory over HTTP: people, service accounts, seats, invitations, tokens and password links, always guarded. |
@@ -262,7 +262,7 @@
 | `maintenance` | The retention sweep for short-horizon tables, state-log operation ledgers, coordination removal markers, removed seats' chat read state and Home boards, and mailbox retirement; a fleet singleton, never a replicated row |
 | `codehost` | A company's code host in words no host owns: its repositories and changes, the one rule for how a required check stands, and the company's hosts as the engine reads and merges through them. |
 | `codehost/codehosttest` | TEST-ONLY: what every code host is held to, GitHub's and a module's alike, at a made-up host each stands up its own way. |
-| `slack`, `gitlab`, `github`, `jira`, `confluence`, `googlecloud`, `atlassian`, `aws`, `ssh` | The vendor integrations: each vendor's client, inbound parsing, prompt, seat access and atlas read. |
+| `slack`, `github`, `jira`, `confluence`, `googlecloud`, `atlassian`, `aws`, `ssh` | The vendor integrations: each vendor's client, inbound parsing, prompt, seat access and atlas read. |
 | `issued` | The credentials an issuer gave out, held while each is good and dropped for every reader on its vendor's clear no. |
 | `googleauth` | Every way the engine gets a Google token: the company's Google identity by federation, impersonation by scope, the token caches and the one call path to Google. |
 | `googlegrowth` | What every Google growth product shares: a request held to its operation's resource, sent as the seat's growth identity, bound to its live target and recorded on the access log. |

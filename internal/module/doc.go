@@ -46,8 +46,9 @@
 // module relies on the check and not on having read the file:
 //
 //   - PUT A SECRET WHERE IT IS READ BACK. A secret stands in an [Auth], a
-//     webhook's [Proof] or a [Box]. In a request's own parts, a form's words or
-//     an event it is refused.
+//     webhook's [Proof] or a [Box], and one that works once in the one request
+//     that uses it up ([Issued.Next]). In any other request's own parts, an
+//     address, a form's words or an event it is refused.
 //   - HAND AN AGENT THE COMPANY'S. A box holds only that agent's own secrets
 //     (ADR-0102), and its git signs in with one of them, to one host ([Git]).
 //   - SIGN IN AS SOMEBODY ELSE. A certificate's name is who signs in, so it is made of

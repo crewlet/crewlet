@@ -126,29 +126,29 @@ func TestEventReadsGoThroughTheFleet(t *testing.T) {
 // it became on the node that routed it — here node-a and node-b — so a row
 // read from one store said a delivery arrived and nothing became of it.
 //
-// Mutation: count the outcomes from the asker's store alone, and gitlab's drop
+// Mutation: count the outcomes from the asker's store alone, and github's drop
 // is missing.
 func TestIntegrationCountsAreTheFleets(t *testing.T) {
 	t.Parallel()
 	fleet, a, b := twoNodes(t)
 	at := time.Now().UTC().Add(-time.Hour)
 	if err := a.Append(t.Context(), store.EventRecord{ID: "delivered", Type: "webhook:push",
-		Source: "gitlab", Category: "webhook", Tags: map[string]string{"route": "gitlab"}, Summary: "push", Time: at}); err != nil {
+		Source: "github", Category: "webhook", Tags: map[string]string{"route": "github"}, Summary: "push", Time: at}); err != nil {
 		t.Fatal(err)
 	}
 	if err := b.Append(t.Context(), store.EventRecord{ID: "dropped", Type: "notification_skipped",
 		Source: "engine", Category: "notification", Summary: "skipped", Time: at.Add(time.Second),
-		Tags: map[string]string{"notification_source": "gitlab"}}); err != nil {
+		Tags: map[string]string{"notification_source": "github"}}); err != nil {
 		t.Fatal(err)
 	}
 	cfg := company(t)
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg), Events: fleet,
 	}, "integrations", nil))
-	gitlab := surfacesOf(t, body)["gitlab"]
-	if gitlab["inbound"] != float64(1) || gitlab["skipped"] != float64(1) {
-		t.Errorf("gitlab inbound %v, skipped %v — want node-a's delivery and node-b's drop",
-			gitlab["inbound"], gitlab["skipped"])
+	github := surfacesOf(t, body)["github"]
+	if github["inbound"] != float64(1) || github["skipped"] != float64(1) {
+		t.Errorf("github inbound %v, skipped %v — want node-a's delivery and node-b's drop",
+			github["inbound"], github["skipped"])
 	}
 	raw, err := json.Marshal(body["coverage"])
 	if err != nil {
@@ -185,7 +185,7 @@ func TestAFullPageFromTwoNodesIsTheWholeHistory(t *testing.T) {
 	for i := range queries.MaxEventPage {
 		oldest = at.Add(-time.Duration(i+1) * time.Minute)
 		rec := store.EventRecord{ID: fmt.Sprintf("w%03d", i),
-			Type: "webhook:push", Source: "gitlab", Category: "webhook", Tags: map[string]string{"route": "gitlab"}, Summary: "push",
+			Type: "webhook:push", Source: "github", Category: "webhook", Tags: map[string]string{"route": "github"}, Summary: "push",
 			Time: oldest}
 		if i%2 == 1 {
 			onB = append(onB, rec)
@@ -197,7 +197,7 @@ func TestAFullPageFromTwoNodesIsTheWholeHistory(t *testing.T) {
 	storetest.WriteEvents(t, b, onB)
 	if err := b.Append(t.Context(), store.EventRecord{ID: "dropped-early", Type: "notification_skipped",
 		Source: "engine", Category: "notification", Summary: "skipped", Time: oldest.Add(-time.Hour),
-		Tags: map[string]string{"notification_source": "gitlab"}}); err != nil {
+		Tags: map[string]string{"notification_source": "github"}}); err != nil {
 		t.Fatal(err)
 	}
 	cfg := company(t)
@@ -207,10 +207,10 @@ func TestAFullPageFromTwoNodesIsTheWholeHistory(t *testing.T) {
 	if got, want := body["traffic_since"], at.Add(-store.EventHistory).Format(time.RFC3339Nano); got != want {
 		t.Errorf("traffic_since = %v, want the history floor, %s — the page held every delivery", got, want)
 	}
-	gitlab := surfacesOf(t, body)["gitlab"]
-	if gitlab["inbound"] != float64(queries.MaxEventPage) || gitlab["skipped"] != float64(1) {
-		t.Errorf("gitlab inbound %v, skipped %v — want all %d deliveries and the drop before "+
-			"the oldest of them", gitlab["inbound"], gitlab["skipped"], queries.MaxEventPage)
+	github := surfacesOf(t, body)["github"]
+	if github["inbound"] != float64(queries.MaxEventPage) || github["skipped"] != float64(1) {
+		t.Errorf("github inbound %v, skipped %v — want all %d deliveries and the drop before "+
+			"the oldest of them", github["inbound"], github["skipped"], queries.MaxEventPage)
 	}
 }
 

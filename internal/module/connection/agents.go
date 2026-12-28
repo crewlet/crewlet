@@ -125,6 +125,28 @@ func (v vendor) provedBy() []*module.Setting {
 	return out
 }
 
+// signsIn reports whether read has what agent signs in with: all that a person fills in for
+// it, and one of the secrets that the program brings. The one that proves its webhook doesn't
+// count: the engine may make that before there is an account, and an account made without a
+// webhook has none.
+func (v vendor) signsIn(agent string, read Lookup) bool {
+	if len(v.forAgents().Unanswered(v.answered(read, agent))) > 0 {
+		return false
+	}
+	needs := false
+	for _, keep := range v.forAgents().Keeps {
+		place := "agent." + keep.Name
+		if !keep.Brought() || v.proves(place) {
+			continue
+		}
+		if _, there := v.stored(read, agent, place); there {
+			return true
+		}
+		needs = true
+	}
+	return !needs
+}
+
 // Steps is [vendor.StepsFor] without what the vendor offers.
 func (v vendor) Steps(
 	seat seataccess.SeatRef, lane seataccess.Lane, op seataccess.Op, want seataccess.Desired, have seataccess.Observed,
@@ -269,7 +291,7 @@ func (v vendor) Open(_ context.Context, in seataccess.OpenInput) (seataccess.Ses
 		}
 		s.seal = seal
 	}
-	s.public = in.WebhookBase != ""
+	s.base = in.WebhookBase
 	if reads, ok := in.Reads.(Reads); ok {
 		s.sender, s.asker, s.read, s.records = reads.Sender, reads.Asker, reads.Read, reads.Records
 		return s.opened(), nil
@@ -302,8 +324,8 @@ type session struct {
 	now     time.Time
 	records func(ctx context.Context, connection string) (map[string]seataccess.Record, error)
 
-	// public says that vendors can reach this deployment at an address of its own.
-	public bool
+	// base is where vendors can reach this deployment, and empty where they can't.
+	base string
 
 	// offered is what the program said can be given, nil until it was asked, and
 	// unoffered why it won't say. nobody is that it looks as the agents, and none is on.
@@ -325,6 +347,9 @@ type session struct {
 	silent int
 
 	ending []integration.Finding
+
+	// unhooked is what stands in the way of the agents' own webhooks.
+	unhooked []integration.Finding
 }
 
 // Options is the module's levels, or on and off alone, which no vendor has to be
@@ -352,16 +377,18 @@ func (v vendor) levelNamed(value string) string {
 	return value
 }
 
-// Findings is each agent's credential that ends soon, and the agents without a webhook
-// ([seataccess.Reporter]).
-func (s *session) Findings() []integration.Finding { return slices.Concat(s.ending, s.unheard()) }
+// Findings is each agent's credential that ends soon, and what is wrong with the webhooks
+// of their own ([seataccess.Reporter]).
+func (s *session) Findings() []integration.Finding {
+	return slices.Concat(s.ending, s.unhooked, s.unheard())
+}
 
-// unheard tells of the agents whose accounts have no webhook. One comes with the account
-// ([module.Definition.Pasted]), so an account made before the vendor could reach this
-// deployment has none, and no later pass adds it.
+// unheard tells of the agents whose accounts have no webhook, where one comes with the
+// account and nobody registers it since: an account made before the vendor could reach
+// this deployment has none, and no later pass adds it.
 func (s *session) unheard() []integration.Finding {
 	hook := s.Module.Webhook
-	if !s.public || !hook.Has(module.AddressAgent) || s.Module.Pasted(module.AddressAgent) {
+	if s.base == "" || !hook.Has(module.AddressAgent) || hook.Registers(module.AddressAgent) || s.Module.Pasted(module.AddressAgent) {
 		return nil // The company's own finding asks for an address, or the agent's form for the rest.
 	}
 	var without []string

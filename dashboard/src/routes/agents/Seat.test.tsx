@@ -102,7 +102,7 @@ const ORG: OrgProjection = {
               goal: GOAL,
               responsibilities: ["Owns provisioner/ end to end"],
               llm: { execute: ["anthropic-main", "openai-fallback"] },
-              tool_sources: ["builtin", "mcp:gitlab"],
+              tool_sources: ["builtin", "mcp:tracker"],
             },
           ],
         },
@@ -164,7 +164,7 @@ const DOCUMENT: CompanyDocument = {
           id: "core",
           name: "Core",
           // INHERITED BY THE UNIT'S DIRECT AGENT MEMBERS, SWE among them.
-          mcp_env: { gitlab: { GITLAB_HOST: "${ENGINEERING_GITLAB_HOST}" } },
+          mcp_env: { tracker: { TRACKER_HOST: "${ENGINEERING_TRACKER_HOST}" } },
           roles: [
             {
               name: "SWE",
@@ -1692,7 +1692,7 @@ test("the setup card reads the chart's model and tools, and the document's own r
   const setup = screen.getByText("Setup").closest(".crewlet-card") as HTMLElement;
   expect(setup.textContent).toContain("anthropic-main");
   expect(setup.textContent).toContain("openai-fallback");
-  expect(setup.textContent).toContain("gitlab");
+  expect(setup.textContent).toContain("tracker");
   expect(setup.textContent).toContain("Nodes labelled pool=build");
   expect(within(setup).getByRole("link", { name: "Edit" }).getAttribute("href")).toBe(
     "#/company/org?seat=swe&editor=open",
@@ -3211,11 +3211,11 @@ test("the settings tab names a seat's credentials and prints none of their value
   });
   await waitFor(() => expect(screen.getByText("API_TOKEN")).toBeTruthy());
   expect(screen.getByText("AUTH_HEADER")).toBeTruthy();
-  expect(screen.getByText("GITLAB_HOST")).toBeTruthy();
+  expect(screen.getByText("TRACKER_HOST")).toBeTruthy();
   const page = document.body.textContent ?? "";
   expect(page).not.toContain("sk-live");
   expect(page).not.toContain("__redacted__");
-  expect(page).not.toContain("ENGINEERING_GITLAB_HOST");
+  expect(page).not.toContain("ENGINEERING_TRACKER_HOST");
   expect(page).toContain("from the secret store");
   expect(screen.getByText("swe@example.com")).toBeTruthy();
   expect(screen.getByRole("link", { name: "Edit in org" }).getAttribute("href")).toBe(

@@ -20,11 +20,16 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/gitlab"
 	"github.com/crewlet/crewlet/internal/provision"
 )
 
-const gitlabCompanyDoc = `
+// storedOrgToken is GitHub's organization token as the fleet's store holds it
+// in these cases.
+const storedOrgToken = "ghp-stored-org-token"
+
+// githubCompanyDoc is a company with a hook to register on an organization, a
+// seat whose token is a whole ${VAR} and one whose token is written out.
+const githubCompanyDoc = `
 name: Nimbus
 providers:
   sandbox: {fake: true}
@@ -32,75 +37,110 @@ providers:
     main:
       model: claude-sonnet-5
 integrations:
-  gitlab:
+  github:
     enabled: true
-    url: https://gitlab.example.com
-    signing_secret: "${GITLAB_SIGNING_SECRET}"
+    url: VENDOR
+    token: "${GITHUB_ORG_TOKEN}"
+    webhook_secret: "${GITHUB_WEBHOOK_SECRET}"
     provisioning:
-      group: nimbus
+      org: nimbus
 roles:
   - name: SWE
     handle: swe
     llm: main
-    mcp_env:
-      gitlab:
-        GITLAB_TOKEN: "${GITLAB_TOKEN_SWE}"
   - name: PM
     handle: pm
     llm: main
     mcp_env:
-      gitlab:
-        GITLAB_TOKEN: "glpat-managed-by-hand"
+      github:
+        GITHUB_TOKEN: "ghp-managed-by-hand"
 `
 
-func gitlabCompanyFile(t *testing.T) string {
+// githubCompanyFile writes githubCompanyDoc with its instance at vendor.
+func githubCompanyFile(t *testing.T, vendor string) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "company.yaml")
-	if err := os.WriteFile(path, []byte(gitlabCompanyDoc), 0o600); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	return path
+	return companyAt(t, githubCompanyDoc, vendor)
+}
+
+// githubStub is a GitHub that says whose account each token is and holds no
+// webhook, and records what it was asked.
+type githubStub struct {
+	*httptest.Server
+	mu      sync.Mutex
+	orgs    []string
+	changed []string
+}
+
+// newGitHubStub serves the reads a dry run makes. The seat's own token is told
+// apart from the organization's, which is the only one bearers lists.
+func newGitHubStub(t *testing.T) *githubStub {
+	t.Helper()
+	stub := &githubStub{}
+	stub.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		stub.mu.Lock()
+		if token != "ghp-managed-by-hand" && !slices.Contains(stub.orgs, token) {
+			stub.orgs = append(stub.orgs, token)
+		}
+		if r.Method != http.MethodGet {
+			stub.changed = append(stub.changed, r.Method+" "+r.URL.Path)
+		}
+		stub.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/user") {
+			_, _ = io.WriteString(w, `{"login":"nimbus-bot","id":9}`)
+			return
+		}
+		_, _ = io.WriteString(w, `[]`)
+	}))
+	t.Cleanup(stub.Close)
+	return stub
+}
+
+// bearers is each organization credential the stub was asked with, once.
+func (s *githubStub) bearers() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.orgs)
+}
+
+// writes is every request that would have changed something at GitHub.
+func (s *githubStub) writes() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.changed)
 }
 
 func provisionCmd(t *testing.T, args ...string) (string, string, error) {
 	t.Helper()
 	var out, errs bytes.Buffer
-	err := run(append([]string{"gitlab", "provision"}, args...), &out, &errs)
+	err := run(append([]string{"github", "provision"}, args...), &out, &errs)
 	return out.String(), errs.String(), err
 }
 
-// A DRY RUN PRINTS THE PLAN AND TOUCHES NOTHING — and it is the SAME plan
-// the real run uses, so it cannot disagree with what would happen.
-func TestADryRunReportsWithoutReachingTheVendor(t *testing.T) {
-	t.Parallel()
-	company := gitlabCompanyFile(t)
-	out, errs, err := provisionCmd(t, company, "-dry-run")
+// A DRY RUN READS THE VENDOR AND CHANGES NOTHING THERE, and says so. It needs
+// no sink, because it mints nothing: requiring one would make the safe command
+// harder to run than the dangerous one.
+func TestADryRunReportsAndChangesNothing(t *testing.T) {
+	t.Setenv("GITHUB_ORG_TOKEN", storedOrgToken)
+	vendor := newGitHubStub(t)
+	out, errs, err := provisionCmd(t, githubCompanyFile(t, vendor.URL), "-dry-run",
+		"-public-url", "https://crewlet.example.com")
 	if err != nil {
 		t.Fatalf("dry run: %v (%s)", err, errs)
 	}
-	if !strings.Contains(out, "webhook signing secret:") {
-		t.Errorf("the plan does not say what it would do to the signing secret:\n%s", out)
+	if got := vendor.writes(); len(got) != 0 {
+		t.Errorf("a dry run changed GitHub: %v", got)
 	}
-	if !strings.Contains(out, "nothing was created") {
-		t.Errorf("the dry run does not say it did nothing:\n%s", out)
+	if !strings.Contains(out, "no webhook will be registered") {
+		t.Errorf("the dry run does not say it registers nothing:\n%s", out)
 	}
-	// AN AGENT'S ACCOUNT IS NOT THIS COMMAND'S, and the run says where it is
-	// set rather than listing seats it will not touch.
-	if !strings.Contains(out, "per-seat access") || strings.Contains(out, "GITLAB_TOKEN_SWE") {
-		t.Errorf("the dry run does not point at per-seat access:\n%s", out)
+	if !strings.Contains(out, "Authenticated as nimbus-bot") {
+		t.Errorf("the dry run does not report what it read:\n%s", out)
 	}
 	// AND NO CREDENTIAL APPEARS. This output is pasted into tickets.
-	if strings.Contains(out, "glpat-managed-by-hand") {
+	if strings.Contains(out, "ghp-") {
 		t.Errorf("the report leaked a credential:\n%s", out)
-	}
-}
-
-// A DRY RUN NEEDS NO SINK, because it mints nothing — requiring one would
-// make the safe command harder to run than the dangerous one.
-func TestADryRunNeedsNoSink(t *testing.T) {
-	t.Parallel()
-	if _, _, err := provisionCmd(t, gitlabCompanyFile(t), "-dry-run"); err != nil {
-		t.Fatalf("a dry run was refused for having no sink: %v", err)
 	}
 }
 
@@ -109,7 +149,7 @@ func TestADryRunNeedsNoSink(t *testing.T) {
 // prints none of them, and every one has to be found and revoked by hand.
 func TestARealRunWithoutASinkIsRefused(t *testing.T) {
 	t.Parallel()
-	_, _, err := provisionCmd(t, gitlabCompanyFile(t), "-admin-token", "t")
+	_, _, err := provisionCmd(t, githubCompanyFile(t, untouchedVendor(t)))
 	if err == nil {
 		t.Fatal("a run with no sink was accepted")
 	}
@@ -125,146 +165,13 @@ func TestARealRunWithoutASinkIsRefused(t *testing.T) {
 // the operator did not ask for.
 func TestTwoSinksAreRefused(t *testing.T) {
 	t.Parallel()
-	_, _, err := provisionCmd(t, gitlabCompanyFile(t),
-		"-print", "-env-file", filepath.Join(t.TempDir(), ".env"),
-		"-admin-token", "t")
+	_, _, err := provisionCmd(t, githubCompanyFile(t, untouchedVendor(t)),
+		"-print", "-env-file", filepath.Join(t.TempDir(), ".env"))
 	if err == nil {
 		t.Fatal("two sinks at once were accepted")
 	}
 	if !strings.Contains(err.Error(), "exactly one") {
 		t.Errorf("the refusal is unclear: %v", err)
-	}
-}
-
-// A RUN THAT RECORDED SOMETHING SAYS WHAT IS LEFT TO DO.
-//
-// "Recorded in the encrypted secret store" reads as finished, and it is not:
-// the engine resolves through a snapshot rebuilt on apply, so a value written
-// there reaches a running process at the next apply and not before. The
-// answer differs per sink and only one of the three is "source a file", so
-// the sink is asked rather than the report guessing.
-//
-// A run that changed nothing says nothing. An operator who is told to restart
-// after every no-op run learns to skip the line, and then misses the run that
-// meant it.
-func TestARunReportsWhatIsLeftToDoOnlyWhenItRecordedSomething(t *testing.T) {
-	t.Parallel()
-	sink, err := provision.NewPrintSink(io.Discard)
-	if err != nil {
-		t.Fatalf("NewPrintSink: %v", err)
-	}
-
-	var recorded bytes.Buffer
-	printResult(&recorded, &gitlab.Result{Recorded: 1}, sink)
-	if !printsANextStep(recorded.String()) {
-		t.Errorf("a run that minted a credential did not say what is left to "+
-			"do:\n%s", recorded.String())
-	}
-	if !strings.Contains(recorded.String(), sink.NextStep()) {
-		t.Errorf("the report did not ask the sink:\n%s", recorded.String())
-	}
-
-	var unchanged bytes.Buffer
-	printResult(&unchanged, &gitlab.Result{}, sink)
-	if printsANextStep(unchanged.String()) {
-		t.Errorf("a run that changed nothing told the operator to act:\n%s",
-			unchanged.String())
-	}
-}
-
-// printsANextStep is whether a report has a Next: LINE — the step the run
-// asks for, which [printNextStep] prints at the start of its own line. A
-// line that only mentions one, as the kept line does for a run with the
-// command's minting flag, asks for nothing.
-func printsANextStep(report string) bool {
-	for line := range strings.Lines(report) {
-		if strings.HasPrefix(line, "Next: ") {
-			return true
-		}
-	}
-	return false
-}
-
-// A DRY RUN SAYS WHAT IT WOULD DO TO THE SIGNING SECRET.
-//
-// The most consequential thing a provisioning run can do is replace the key
-// a working hook signs with — every delivery in flight then fails
-// verification until the new value reaches the engine. A dry run that
-// reported the seat plan and said nothing about that was silent about the
-// one outcome an operator most needs warning of.
-func TestADryRunSaysWhatItWouldDoToTheSigningSecret(t *testing.T) {
-	company := gitlabCompanyFile(t)
-	for _, tc := range []struct {
-		name  string
-		args  []string
-		setup func(t *testing.T)
-		want  string
-	}{
-		{
-			name: "no public url leaves it alone",
-			args: []string{"-dry-run"},
-			want: "untouched",
-		},
-		{
-			name: "an unset reference will be minted",
-			args: []string{"-dry-run", "-public-url", "https://crewlet.example.com"},
-			want: "WILL BE MINTED into GITLAB_SIGNING_SECRET",
-		},
-		{
-			name: "a resolved one is reused",
-			args: []string{"-dry-run", "-public-url", "https://crewlet.example.com"},
-			setup: func(t *testing.T) {
-				t.Setenv("GITLAB_SIGNING_SECRET",
-					"whsec_ZTJlLXRlc3Qtc2lnbmluZy1rZXktMzItYnl0ZXMhISE=")
-			},
-			want: "reused",
-		},
-		{
-			// The warning that has to be loud: -rotate re-points the hook
-			// at a key the running engine does not hold yet.
-			name: "rotate replaces a working one",
-			args: []string{"-dry-run", "-public-url", "https://crewlet.example.com", "-rotate"},
-			setup: func(t *testing.T) {
-				t.Setenv("GITLAB_SIGNING_SECRET",
-					"whsec_ZTJlLXRlc3Qtc2lnbmluZy1rZXktMzItYnl0ZXMhISE=")
-			},
-			want: "WILL BE ROTATED into GITLAB_SIGNING_SECRET",
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if tc.setup != nil {
-				tc.setup(t)
-			}
-			out, errs, err := provisionCmd(t, append([]string{company}, tc.args...)...)
-			if err != nil {
-				t.Fatalf("dry run: %v (%s)", err, errs)
-			}
-			if !strings.Contains(out, tc.want) {
-				t.Fatalf("the plan does not say %q:\n%s", tc.want, out)
-			}
-			if !strings.Contains(out, "nothing was created") {
-				t.Errorf("the dry run does not say it did nothing:\n%s", out)
-			}
-		})
-	}
-}
-
-// -rotate SAYS EVERYTHING IT REPLACES. The dry run above plans the signing
-// secret ROTATED under it, and the flag's own help named only the seats'
-// tokens — so an operator rotating tokens on a schedule learned from the plan,
-// or from the hook that stopped verifying, that the key went too.
-func TestTheRotateFlagNamesTheSigningSecretItReplaces(t *testing.T) {
-	t.Parallel()
-	_, errs, err := cliIn(t, noEnviron, "gitlab", "provision", "-h")
-	if !errors.Is(err, flag.ErrHelp) {
-		t.Fatalf("gitlab provision -h = %v, want the help", err)
-	}
-	_, help, found := strings.Cut(errs, "  -rotate\n")
-	help, _, _ = strings.Cut(help, "\n")
-	// THE SIGNING SECRET ALONE: a seat's token is per-seat access, rotated
-	// from the integration's Agents tab, never by this command.
-	if !found || !strings.Contains(help, "signing secret") || strings.Contains(help, "every seat") {
-		t.Errorf("-rotate's help does not name exactly what it replaces: %q\n%s", help, errs)
 	}
 }
 
@@ -288,7 +195,7 @@ func TestEachRunPrintsToTheWriterItWasGiven(t *testing.T) {
 			t.Fatalf("parse: %v", err)
 		}
 		companySecrets, err := openCompanyStore(noEnviron, sinks.store,
-			"crewlet gitlab provision")
+			"crewlet github provision")
 		if err != nil {
 			t.Fatalf("open the run's store: %v", err)
 		}
@@ -306,11 +213,11 @@ func TestEachRunPrintsToTheWriterItWasGiven(t *testing.T) {
 		sink provision.TokenSink
 		name string
 	}{
-		{out: &first, sink: openPrintSink(t, &first), name: "CREWLET_GITLAB_TOKEN_CEO"},
-		{out: &second, sink: openPrintSink(t, &second), name: "CREWLET_GITLAB_TOKEN_CTO"},
+		{out: &first, sink: openPrintSink(t, &first), name: "CREWLET_GITHUB_TOKEN_CEO"},
+		{out: &second, sink: openPrintSink(t, &second), name: "CREWLET_GITHUB_TOKEN_CTO"},
 	}
 	for _, run := range runs {
-		if err := run.sink.Record(t.Context(), run.name, "glpat-"+run.name); err != nil {
+		if err := run.sink.Record(t.Context(), run.name, "ghp-"+run.name); err != nil {
 			t.Fatalf("record: %v", err)
 		}
 	}
@@ -328,23 +235,25 @@ func TestEachRunPrintsToTheWriterItWasGiven(t *testing.T) {
 	}
 }
 
-// THE PROVISIONING TOKEN IS THE ONE THING THIS RUN CANNOT DERIVE, so a run
-// without it is refused naming the variable, rather than failing at GitLab's
-// first 401.
-func TestARunWithoutAnAdministratorTokenSaysWhy(t *testing.T) {
-	t.Parallel()
-	_, _, err := provisionCmd(t, gitlabCompanyFile(t), "-print")
+// THE ORGANIZATION'S TOKEN IS WHAT THE RUN REGISTERS HOOKS WITH, so a run
+// where it resolves to nothing is refused naming the field and its variable,
+// before GitHub's first 401.
+func TestARunWithoutTheOrganizationsTokenSaysWhy(t *testing.T) {
+	t.Setenv("GITHUB_ORG_TOKEN", "")
+	_, _, err := provisionCmd(t, githubCompanyFile(t, untouchedVendor(t)), "-print")
 	if err == nil {
-		t.Fatal("a run with no administrator token was accepted")
+		t.Fatal("a run with no organization token was accepted")
 	}
-	if !strings.Contains(err.Error(), "GITLAB_ADMIN_TOKEN") {
-		t.Errorf("the refusal does not name the variable: %v", err)
+	for _, want := range []string{"integrations.github.token", "GITHUB_ORG_TOKEN"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the refusal does not name %s: %v", want, err)
+		}
 	}
 }
 
 func TestProvisionNeedsExactlyOneCompanyDocument(t *testing.T) {
 	t.Parallel()
-	company := gitlabCompanyFile(t)
+	company := githubCompanyFile(t, untouchedVendor(t))
 	for _, args := range [][]string{
 		{},
 		{company, company},
@@ -359,8 +268,8 @@ func TestProvisionNeedsExactlyOneCompanyDocument(t *testing.T) {
 func TestAnUnknownIntegrationCommandIsRefused(t *testing.T) {
 	t.Parallel()
 	var out, errs bytes.Buffer
-	if err := run([]string{"gitlab", "nonesuch"}, &out, &errs); err == nil {
-		t.Fatal("an unknown gitlab command was accepted")
+	if err := run([]string{"github", "nonesuch"}, &out, &errs); err == nil {
+		t.Fatal("an unknown github command was accepted")
 	}
 }
 
@@ -681,9 +590,6 @@ func TestASinkTheStoreOutranksIsRefusedBeforeTheVendor(t *testing.T) {
 		held   map[string]string
 		vendor string
 	}{
-		{"gitlab provision -rotate, the signing secret",
-			[]string{"gitlab", "provision", "-admin-token=glpat-admin", public, "-rotate"},
-			map[string]string{"GITLAB_SIGNING_SECRET": storedSigningSecret}, "GitLab"},
 		{"github provision -recreate-webhooks",
 			[]string{"github", "provision", public, "-recreate-webhooks"},
 			map[string]string{"GITHUB_WEBHOOK_SECRET": "a-stored-secret"}, "GitHub"},
@@ -787,7 +693,6 @@ func reachedVendor(t *testing.T) (string, func() int) {
 func TestARunTheStoreDoesNotOutrankGoesOnToTheVendor(t *testing.T) {
 	t.Parallel()
 	const public = "-public-url=https://crewlet.example.com"
-	signing := map[string]string{"GITLAB_SIGNING_SECRET": storedSigningSecret}
 	const githubProvisioning = "    provisioning:\n      org: nimbus\n"
 	unprovisioned := strings.Replace(readerCompanyDoc,
 		"\"${GITHUB_WEBHOOK_SECRET}\"\n"+githubProvisioning, "\"${GITHUB_WEBHOOK_SECRET}\"\n", 1)
@@ -812,17 +717,14 @@ func TestARunTheStoreDoesNotOutrankGoesOnToTheVendor(t *testing.T) {
 			args: []string{"github", "provision", "-print", public, "-recreate-webhooks"},
 			held: map[string]string{"GITHUB_WEBHOOK_SECRET": "a-stored-secret"}, route: true,
 			doc: unprovisioned},
-		{name: "gitlab provision, a stored signing secret it reuses",
-			args: []string{"gitlab", "provision", "-print", "-admin-token=glpat-admin", public},
-			held: signing, route: true},
-		{name: "gitlab provision, a store holding none of its names",
-			args: []string{"gitlab", "provision", "-env-file", "ENVFILE", "-admin-token=glpat-admin",
-				public}, held: map[string]string{"UNRELATED": "x"}, route: true},
-		{name: "gitlab provision -secret-store, its seat's token held",
-			args: []string{"gitlab", "provision", "-secret-store", "-admin-token=glpat-admin", public},
-			held: map[string]string{"GITLAB_TOKEN_CEO": "glpat-ceo"}, route: true},
-		{name: "gitlab provision with no store",
-			args: []string{"gitlab", "provision", "-print", "-admin-token=glpat-admin", public}},
+		{name: "github provision -recreate-webhooks, a store holding none of its names",
+			args: []string{"github", "provision", "-env-file", "ENVFILE", public, "-recreate-webhooks"},
+			held: map[string]string{"UNRELATED": "x"}, route: true},
+		{name: "github provision -secret-store -recreate-webhooks, its webhook secret held",
+			args: []string{"github", "provision", "-secret-store", public, "-recreate-webhooks"},
+			held: map[string]string{"GITHUB_WEBHOOK_SECRET": "a-stored-secret"}, route: true},
+		{name: "github provision -recreate-webhooks with no store",
+			args: []string{"github", "provision", "-print", public, "-recreate-webhooks"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

@@ -7,7 +7,7 @@ repositories in Gitlet, beside Worklet, Doclet and Chatlet. What a repository *i
 Using it is a permission: a person, token or service account reaches a repository only while it holds `gitlet`, through every door (dashboard, git, code tools; [Who may read and push](#who-may-read-and-push)).
 
 Gitlet is not exclusive: the [GitHub](../integrations/github.md) and
-[GitLab](../integrations/gitlab.md) integrations keep working beside it, and a company may host some repositories in Gitlet and others on a vendor.
+GitLab connections keep working beside it, and a company may host some repositories in Gitlet and others on a vendor.
 
 ---
 

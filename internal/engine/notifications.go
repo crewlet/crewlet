@@ -113,14 +113,10 @@ type notifications struct {
 	confluence confluenceParts
 
 	// jira remembers which account each seat credential authenticates as,
-	// outside mu and outliving an epoch, as gitlab's does below.
-	jira jiraIdentities
-
-	// gitlab remembers which account each seat credential authenticates as.
 	// Outside mu (it has its own lock), and it OUTLIVES an epoch: identity is a
 	// function of the credential, so an unrelated revision must not re-spend a
 	// request per seat to re-learn it.
-	gitlab gitlabIdentities
+	jira jiraIdentities
 
 	// github is the hosted code host's, on identical terms; a company may run
 	// both code hosts.
@@ -406,12 +402,9 @@ func (e *Engine) rebuildPartiesLocked(c *Company, standing notify.Standing) {
 	reg := partyRegistry(c.Org, lookup)
 	rec := reg.ReconcileHumanContacts(c.Org, lookup, standing)
 
-	// The code hosts' seat identities are config-derived, so they are rebuilt
+	// The code host's seat identities are config-derived, so they are rebuilt
 	// here, before the publish, leaving no window where a webhook resolves to
 	// nobody.
-	if gl := c.Config.Integrations.GitLab; gl != nil && gl.Enabled {
-		e.notify.gitlab.register(reg, c, e.resolver())
-	}
 	if gh := c.Config.Integrations.GitHub; gh != nil && gh.Enabled {
 		e.notify.github.register(reg, c, e.resolver())
 	}
@@ -500,18 +493,6 @@ func (e *Engine) startNotifications(ctx context.Context, c *Company) error {
 		if transport != nil {
 			parsers = append(parsers, transport.Parser())
 			prompts = append(prompts, transport.Prompt())
-		}
-	}
-	if gl := c.Config.Integrations.GitLab; gl != nil && gl.Enabled {
-		parser, err := e.startGitLab(ctx, c, gl)
-		if err != nil {
-			// Same posture: the company runs without its code host.
-			log.ErrorContext(ctx, "gitlab_unavailable", "error", err.Error(),
-				"detail", "the company is running without its code host")
-		}
-		if parser != nil {
-			parsers = append(parsers, parser)
-			prompts = append(prompts, gitlabPrompt())
 		}
 	}
 	if gh := c.Config.Integrations.GitHub; gh != nil && gh.Enabled {
@@ -703,7 +684,7 @@ func (e *Engine) RouteInbound(_ context.Context, parsers []notify.Parser, prompt
 // delivery against, resolved through this node's own chain. Resolving it
 // here, not at the call site, keeps the security property in the engine:
 // passing the config through unresolved verifies against the literal
-// "${GITLAB_SIGNING_SECRET}".
+// "${GITHUB_WEBHOOK_SECRET}".
 //
 // Built once per published company, keyed on its identity as [Engine.indexes]
 // is: it walks every seat and resolves each `${VAR}`, on every webhook's path,

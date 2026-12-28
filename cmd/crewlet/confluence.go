@@ -305,7 +305,7 @@ func runConfluenceProvision(inv invocation, args []string, stdout, stderr io.Wri
 	// RESOLVED BEFORE ANYTHING IS PRINTED, a -dry-run's included, for the
 	// reason GitHub's command gives; the hooks' whole ${VAR}s, which a real
 	// run's sink reads back before it mints, are in the reads already. A real
-	// run's sink is chosen before that, for the reason GitLab's command gives.
+	// run's sink is chosen before that, for the same reason.
 	if !*dryRun {
 		if err = sinks.check(); err != nil {
 			return err

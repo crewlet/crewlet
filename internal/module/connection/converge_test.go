@@ -69,6 +69,7 @@ func (k *kept) Flush(context.Context) error {
 type look struct {
 	*connection.Connection
 	kept  *kept
+	fleet moduletest.Keeper
 	pass  connection.Pass
 	asked int
 }
@@ -89,7 +90,7 @@ func lookAt(t *testing.T, definition, settings string, sealed variables, h http.
 	l.kept.values["DESK"] = "https://desk.example.com"
 	l.Connection = connected(t, definition, "integrations:\n  desk: {settings: {"+settings+"}}\nroles:\n  - {name: Ada}\n")
 	sender, err := call.New(call.Options{
-		Definition: l.Module, Connection: l.Name, Stored: l.Stored(l.kept.read), HTTP: vendor,
+		Definition: l.Module, Connection: l.Name, Stored: l.Stored(l.kept.read), Keeper: &l.fleet, HTTP: vendor,
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -245,6 +245,36 @@ func (d *Definition) Issued(place string) (i *Issued, all, part string) {
 	return kept.Issued, all, strings.TrimPrefix(place[len(all):], ".")
 }
 
+// UsesUp reports whether making check may use up a value that works once ([Issued.Next]):
+// where it goes out with a credential that is fetched with one. A program may sign as any
+// auth.
+func (d *Definition) UsesUp(check *Check) bool {
+	switch {
+	case check == nil:
+		return false
+	case !check.Asks():
+		return d.usesUp(&check.Request)
+	}
+	return slices.ContainsFunc(d.Auths, func(a Auth) bool { return d.usesUp(&Request{As: a.Name}) })
+}
+
+func (d *Definition) usesUp(r *Request) bool {
+	places := r.Places()
+	for i := range d.Auths {
+		if d.Auths[i].Name == r.As {
+			places = append(places, d.Auths[i].Places()...)
+		}
+	}
+	return slices.ContainsFunc(places, func(place string) bool {
+		i, all, _ := d.Issued(place)
+		of := d
+		if strings.HasPrefix(all, baseHalf.String()+".") {
+			of = d.Base
+		}
+		return i != nil && (i.Spends() || of.usesUp(&i.Request))
+	})
+}
+
 // party is the half a place begins with, nil for a place in neither.
 func (d *Definition) party(of string) *Party {
 	switch {

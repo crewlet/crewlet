@@ -405,18 +405,18 @@ func TestTheRemedyOffersEachVariableWhatCanSupplyItOrLeaveItOut(t *testing.T) {
 }
 
 // A KEY A PASS MINTS FOR THE SEAT IS WAITED FOR, WHATEVER ITS DECLARATION:
-// `optional_keys` is for a value nothing will supply, and a token the GitLab
+// `optional_keys` is for a value nothing will supply, and a token the Atlassian
 // pass is about to mint, left out, starts the child acting as nobody until the
 // seal. A value nothing mints under the same declared key is still left out.
 func TestAKeyAPassMintsIsWaitedForWhateverItsDeclaration(t *testing.T) {
 	t.Parallel()
 	c := specCompany(t, provisioningDoc(true)+`
 mcp_servers:
-  - name: gitlab
+  - name: atlassian
     tools: {default: allow}
     shared: false
-    command: "/nonexistent/definitely-not-glab"
-    optional_keys: [GITLAB_TOKEN]
+    command: "/nonexistent/definitely-not-a-tracker"
+    optional_keys: [JIRA_USERNAME, JIRA_API_TOKEN]
 `)
 	e := &Engine{}
 	seat := c.Org.AgentSeatByHandle("swe")
@@ -430,10 +430,13 @@ mcp_servers:
 	}
 
 	specs, held = seatSpecs(c, seat, nothing, nil)
+	for _, h := range held {
+		t.Errorf("held back by %v: a declared key nothing mints holds nothing back", h.err)
+	}
 	if len(specs) != 1 || len(held) != 0 {
 		t.Fatalf("specs %+v, held %+v: a declared key nothing mints holds nothing back", specs, held)
 	}
-	if value, present := specs[0].Env["GITLAB_TOKEN"]; present {
+	if value, present := specs[0].Env["JIRA_API_TOKEN"]; present {
 		t.Errorf("the declared key reached the child as %q, want it left out", value)
 	}
 }
@@ -567,7 +570,7 @@ func TestAMintIsStoppedOnlyWhereTheIntegrationsLastPassSaysAPersonMustAct(t *tes
 		"a credential for something else is missing while this seat's account is being made": {
 			state: statedAs(kind,
 				integration.Finding{Kind: integration.FindingCredentialMissing,
-					Subject: "integrations.gitlab.signing_secret", Detail: "no signing secret"},
+					Subject: "integrations.jira.webhook_secret", Detail: "no signing secret"},
 				integration.Finding{Kind: integration.FindingIdentityMissing, Subject: "ceo"}),
 		},
 		"one finding about this seat is the engine's and another a person's": {
@@ -1056,20 +1059,20 @@ func TestTheAtlassianSealingClockCoversOnlySeatsThisEngineProvisions(t *testing.
 // A SERVER WITHHELD FROM A CODING BOX SAYS WHETHER A PASS IS MINTING ITS
 // CREDENTIAL, by the rule a seat's own child is judged by: the run goes ahead
 // without the server, so the line is all that says why, and a warning to store
-// a token the GitLab pass is about to mint sends the operator to do the pass's
+// a token the Atlassian pass is about to mint sends the operator to do the pass's
 // work. The run's own environment is judged alike
 // (TestARunWaitingForAMintedCredentialIsRefusedSayingWhenItCanRun).
 func TestABoxServerWithheldForAMintedCredentialIsSaidAtInfo(t *testing.T) {
 	logs := captureEngineLogs(t)
-	// The seat's code-host server, which the box is scoped to below: a name
+	// The seat's tracker server, which the box is scoped to below: a name
 	// the company declares no server under is not withheld but unknown.
 	c := specCompany(t, strings.Replace(provisioningDoc(true), "\nroles:\n",
-		"\nmcp_servers:\n  - name: gitlab\n    shared: false\n    tools: {default: allow}\n"+
-			"    command: \"/nonexistent/definitely-not-glab\"\nroles:\n", 1))
+		"\nmcp_servers:\n  - name: atlassian\n    shared: false\n    tools: {default: allow}\n"+
+			"    command: \"/nonexistent/definitely-not-mcp-atlassian\"\nroles:\n", 1))
 	seat := c.Org.AgentSeatByHandle("swe")
 	e := &Engine{}
 
-	scoped := &org.RoleSandbox{MCP: org.RoleSandboxMCP{Servers: []string{"gitlab"}}}
+	scoped := &org.RoleSandbox{MCP: org.RoleSandboxMCP{Servers: []string{"atlassian"}}}
 	_, held := e.boxServers(t.Context(), c, seat, scoped, e.launchValues(t.Context(), c, e.Company(), seat, scoped, nil, nil, declaredEnv(seat, scoped, nil, nil)))
 	e.sayServersWithheld(t.Context(), seat, held)
 	withheld := logs.records("sandbox_mcp_server_withheld", "swe")
