@@ -277,7 +277,7 @@ func TestACheckHasAnEndOfItsOwn(t *testing.T) {
 
 // TestAModelThatSaidNothingIsCounted: the book learns that the models were asked in vain,
 // once for a check however many waited for it, and lets the email rest after the third. So
-// it is where that came as an error, but not where no model could be asked.
+// it is where that came as an error, but not where one broke off or none could be asked.
 func TestAModelThatSaidNothingIsCounted(t *testing.T) {
 	for _, c := range []struct {
 		what  string
@@ -287,6 +287,7 @@ func TestAModelThatSaidNothingIsCounted(t *testing.T) {
 	}{
 		{"no word", []email.Look{{Entry: "strong"}}, nil, true},
 		{"no word, and an error", []email.Look{{Entry: "strong"}}, errSilent, true},
+		{"it broke off", []email.Look{{Entry: "strong", Broke: true}}, errSilent, false},
 		{"nobody could be asked", nil, errSilent, false},
 	} {
 		t.Run(c.what, func(t *testing.T) {
@@ -305,6 +306,7 @@ func TestAModelThatSaidNothingIsCounted(t *testing.T) {
 					if n := w.times("in"); n != try+1 {
 						t.Fatalf("after %d checks the models were asked %d times", try+1, n)
 					}
+					time.Sleep(time.Minute << try) // as a server does that waits twice as long each time
 				}
 				w.hears((<-comes(d, letterTo("maya"))).Answer, LaterWord)
 				if n := w.times("in"); (n == 3) != c.rests {
