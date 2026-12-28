@@ -139,9 +139,10 @@ bound, the listing is **unavailable** — the third answer — never short.
 **The record of the nodes away** has a second way to be read, because no node is told to
 restart without it. A member that [no longer writes its list of
 streams](../guides/deployment.md#a-stream-that-is-no-longer-written) refuses the reads of
-every leader until it restarts. The reader then asks for a write at a revision that can't
-exist: the leader refuses it and names the newest one, which any member's copy answers. Only
-a value counts, since a leader that names no revision may hold a record it can't read.
+the streams it leads until it restarts, and nobody else can answer them. The reader then
+asks for a write at a revision that can't exist: the leader refuses it and names the newest
+one, which any member's copy answers. Only a value counts, since a leader that names no
+revision may hold a record it can't read.
 
 A server that **can't open its files for a moment** (no file handles left, a
 disk or a mount that fails it) runs on and answers "no message" for a record it
