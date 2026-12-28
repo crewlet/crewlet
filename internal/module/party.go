@@ -467,6 +467,8 @@ func (a at) setting(name string, half half) Setting {
 		a.fail("has a default, so it is never without a value: leave out optional")
 	case s.Kind == SettingChoice && s.Default != "" && !s.has(s.Default):
 		a.fail("has the default %q, which is none of its options", s.Default)
+	case s.Kind == SettingURL && s.Default != "" && ownAddress(s.Default) == "":
+		a.fail("has the default %q, which must be an address such as https://api.example.com", s.Default)
 	case s.Shape != nil && s.Kind != SettingText && s.Kind != SettingSecret && s.Kind != SettingList:
 		a.fail("has a shape, which a %s has already", s.Kind)
 	case s.Shape != nil && s.Default != "" && !s.Shape.Pattern.MatchString(s.Default):

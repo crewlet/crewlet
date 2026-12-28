@@ -166,16 +166,50 @@ func Steps(path string) bool {
 
 // Base is the address that a host, as [Definition.Hosts] has them, comes to: its
 // scheme and name, and the path of a url setting that has one, with no slash at its
-// end. given says that a person of the company gave all of it.
+// end.
 //
 // FILLED AS A REQUEST'S ADDRESS IS, so an answer in a host is part of a name and
 // can't end one: "evil.example/x" would.
-func (t Template) Base(values Values) (address string, given bool, err error) {
-	if _, given = t.Only(); !given {
+func (t Template) Base(values Values) (string, error) {
+	if _, whole := t.Only(); !whole {
 		t = Template{parts: slices.Concat([]part{{words: "https://"}}, t.parts)}
 	}
-	address, err = t.Address(values)
-	return address, given, err
+	return t.Address(values)
+}
+
+// Theirs reports whether a person of the company gave the address that t begins with, which
+// may then lie in a network of their own.
+//
+// A DEFAULT IS NOT GIVEN BY ANYBODY THERE, and neither is an answer that only repeats it:
+// the module's author chose it, as they chose a host that is written out.
+func (d *Definition) Theirs(t Template, values Values) (bool, error) {
+	if len(t.parts) == 0 || t.parts[0].place == "" {
+		return false, nil
+	}
+	place := t.parts[0].place
+	s, _ := d.Find(place)
+	if s == nil || s.Kind != SettingURL {
+		return false, nil
+	}
+	answer, err := values.text(place)
+	if err == nil {
+		answer, err = base(answer)
+	}
+	if err != nil {
+		return false, fmt.Errorf("{%s}: %w", place, err)
+	}
+	return s.Default == "" || answer != ownAddress(s.Default), nil
+}
+
+// ownAddress is a default as [base] has an address, and "" where a setting can't have it:
+// what an author writes is reached over TLS, wherever it stands.
+func ownAddress(s string) string {
+	address, err := base(s)
+	host, secure := strings.CutPrefix(address, "https://")
+	if err != nil || !secure || !isHostName(hostIn(host)) {
+		return ""
+	}
+	return address
 }
 
 // base is an address a person gave, as what an address begins with.
