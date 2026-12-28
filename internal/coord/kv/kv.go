@@ -261,10 +261,11 @@
 // replaced without its knowing. Cut off from its peers it steps down on lost quorum
 // (ten to twenty seconds, nats-server's lostQuorumInterval at a check every
 // lostQuorumCheck); while its disk hangs it doesn't. Through it a record changed since
-// reads as it was, and one made since as unavailable: an absence is held to the index.
-// Nothing written through it lands and a tenure is fenced by its epoch; what such a
-// read cannot be trusted with is a decision that writes nothing. Closing the window
-// takes a barrier append per read, which would make every heartbeat's read a write.
+// reads as it was, and one removed before and written again as absent, by its old marker.
+// A key it holds nothing of is unavailable: that absence is held to the index. Nothing
+// written through it lands and a tenure is fenced by its epoch; what such a read cannot
+// be trusted with is a decision that writes nothing. Closing the window takes a barrier
+// append per read, which would make every heartbeat's read a write.
 //
 // # A fleet record's writes are coalesced per key
 //

@@ -168,16 +168,20 @@ stream goes on answering that stream's leader reads from its own copy until it
 notices it has lost them — **ten to twenty seconds**, the broker's lost-quorum
 interval and its check — while the majority elects a leader of its own and moves on. So
 through a node on the minority side of a partition, a bucket its member led
-reads up to that far behind: a record the majority changed reads as it was. One they made
-is **unavailable** there, never absent: an absence is held to the key index, and a member cut
-off from the rest is not believed about that. **A leader whose disk hangs** notices nothing
-until its write returns: replaced by the others, it answers reads by key as it stood for as
-long as that lasts, and the nodes on other members can be answered by it too.
+reads up to that far behind: a record the majority changed reads as it was, and one that had
+been removed before reads as absent though they wrote it again. A key this copy holds nothing
+of is **unavailable** there, since that absence is held to the key index, and a member cut
+off from the rest is not believed about that.
 Nothing written through that node lands, since a write needs its quorum, and a
 lease is fenced by its epoch, so what the window can mislead is a decision that
 writes nothing. Closing it would take a read that proves a quorum — a barrier
 append per read, as the state log's linearizable read is — which would turn
 every lease heartbeat's read into a write.
+
+That bound is a leader's that was cut off. **One whose disk hangs**, so that a write neither
+succeeds nor fails, notices nothing until the disk answers again. Replaced by the others, it
+goes on answering reads by key from its old copy until then, and through nodes whose own
+broker works, too. A listing is held to more, as above, and is not affected.
 
 A leader read **nobody answers is asked again**, never waited out. Only the
 leader answers one — a key's last message, the key index, a lease bucket's
