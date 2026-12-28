@@ -332,6 +332,16 @@ var trustDoors = map[string]trustDoor{
 		"internal/assistant.TestARecalledAnswerIsFencedAsWhatItsTurnReadAcrossARecall",
 		"internal/assistant.TestRecalledWordsAreReadAsOutsideText",
 	}},
+	// An agent's list of its conversations by email: with whom, and about what.
+	"internal/agent/builtin/emaillist.go:CallForTurn": {vendor, []string{
+		"internal/agent/builtin.TestTheListOfConversationsSaysWhoseWordsItHolds",
+	}},
+	// What an agent wrote first and by whose order, in the wake of what came of it. Either can hold a
+	// stranger's words.
+	"internal/emailwake/prompt.go:fenced": {vendor, []string{
+		"internal/emailwake.TestAnAnswerToAFirstEmailBringsWhatTheAgentWrote",
+		"internal/emailwake.TestWhatBecameOfAFirstEmailGoesToWhoeverAskedForIt",
+	}},
 	// AN EMAIL, as the model that checks it reads it (ADR-3915): one that came in, whose writer is
 	// outside the engine whoever he is, and one an agent wrote, with the order and what it read,
 	// any of which may hold a stranger's words.
@@ -342,22 +352,12 @@ var trustDoors = map[string]trustDoor{
 		"internal/email/mailcheck.TestNobodyElseWritesARemark",
 		"internal/email/mailcheck.TestTheWritersWordsNeverReachTheOutgoingCheck",
 	}},
-	// The same email, as its agent reads the conversation back: an outsider's or a system's. A
-	// colleague's words and the agent's own go by the hosted rule there (fence.go:label).
+	// The same email, as its agent reads the conversation back: an outsider's, a system's or a
+	// site's. A colleague's words and the agent's own go by the hosted rule there (fence.go:label).
 	"internal/agent/builtin/emailread.go:emailsRead": {vendor, []string{
 		"internal/agent/builtin.TestEachEmailOfAConversationSaysWhoseItIs",
 	}},
-	// And as it lists its conversations: with whom, and about what.
-	"internal/agent/builtin/emaillist.go:CallForTurn": {vendor, []string{
-		"internal/agent/builtin.TestTheListOfConversationsSaysWhoseWordsItHolds",
-	}},
-	// What an agent wrote first and by whose order, in the wake of what came of it. Either can hold a
-	// stranger's words.
-	"internal/emailwake/prompt.go:fenced": {vendor, []string{
-		"internal/emailwake.TestAnAnswerToAFirstEmailBringsWhatTheAgentWrote",
-		"internal/emailwake.TestWhatBecameOfAFirstEmailGoesToWhoeverAskedForIt",
-	}},
-	// What a site sent to the address that an agent signed up with.
+	// What a site sent to whoever signs up there.
 	"internal/agent/builtin/emailsignup.go:came": {vendor, []string{
 		"internal/agent/builtin.TestWhatASiteSentIsNobodysOrder",
 	}},
