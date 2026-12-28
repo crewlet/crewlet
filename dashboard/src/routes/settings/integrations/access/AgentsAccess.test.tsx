@@ -2265,7 +2265,7 @@ test("setting up an identity walks the engine's guide and posts the key to the i
       id: "TESTKEY001",
     },
   });
-  expect(await within(sheet).findByText(/works in the main team/)).toBeTruthy();
+  expect(await within(sheet).findByText(/^crewlet-growth works at/)).toBeTruthy();
   expect(onAnswer).toHaveBeenCalledWith(expect.objectContaining({ revision: "rev-8" }));
 });
 
