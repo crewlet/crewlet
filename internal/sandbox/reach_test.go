@@ -17,10 +17,10 @@ var elsewhere = netip.MustParseAddrPort("93.184.215.14:25")
 
 // AN ADDRESS IS TRIED FROM WHERE AN AGENT WOULD: in its image, on its network, with the
 // operator's run_args, any of which may open or shut the way. Nothing of an agent's is in the
-// box, and it is gone afterwards, whatever it said.
+// box, and it is gone afterwards, whatever it said, also where nobody is left to remove it.
 //
-// Mutation: leave out the network or the run_args, mount a home, or remove a box only that was
-// not stopped.
+// Mutation: leave out the network or the run_args, mount a home, or let the operator's --restart
+// hold.
 func TestAnAddressIsTriedFromWhereAnAgentWould(t *testing.T) {
 	t.Parallel()
 	l, _, calls := closedRuntime(t, map[string]string{"run": "echo 'fatal: unable to connect to 93.184.215.14: errno=Connection refused' >&2; exit 128"})
@@ -34,10 +34,13 @@ func TestAnAddressIsTriedFromWhereAnAgentWould(t *testing.T) {
 		t.Fatalf("a try took %q", got)
 	}
 	argv := all[2]
-	for flag, want := range map[string][]string{"--network": {"agents"}, "--dns": {"192.0.2.53"}, "--pull": {"never"}, "--entrypoint": {"sh"}, "-v": nil, "--rm": nil} {
+	for flag, want := range map[string][]string{"--network": {"agents"}, "--dns": {"192.0.2.53"}, "--pull": {"never"}, "--entrypoint": {"sh"}, "-v": nil, "--restart": {"always", "no"}} {
 		if got := valuesOf(argv, flag); !slices.Equal(got, want) {
 			t.Errorf("%s is %q, want %q", flag, got, want)
 		}
+	}
+	if !slices.Contains(argv, "--rm") {
+		t.Errorf("a box that nobody removes stays: %q", argv)
 	}
 	if users := valuesOf(argv, "--user"); len(users) != 2 || users[1] != "0:0" {
 		t.Errorf("the box runs as %q, want the operator's word last", users)

@@ -64,7 +64,7 @@ func (l *Local) TryAddress(ctx context.Context, to netip.AddrPort, within time.D
 	var id [8]byte
 	_, _ = rand.Read(id[:]) // never fails on the platforms this builds for
 	name := tryPrefix + hex.EncodeToString(id[:])
-	// BY NAME, AND NOT BY --rm, which a runtime refuses beside a --restart of the operator's.
+	// It goes by itself, but not at the moment its caller leaves.
 	defer l.endClosed(context.WithoutCancel(ctx), name)
 	res, err := runHost(ctx, l.cli.command(within+tryStarts, l.tryArgv(ctx, name, to, within)...))
 	if err != nil {
@@ -86,6 +86,9 @@ func (l *Local) tryArgv(ctx context.Context, name string, to netip.AddrPort, wit
 		argv = append(argv, "--oom-score-adj", strconv.Itoa(score))
 	}
 	argv = append(argv, l.opts.RunArgs...)
+	// THE LAST WORD ON ITS END: no --restart of the operator's has it try for ever where a crash of
+	// the engine left it, and a runtime takes --rm beside no other one.
+	argv = append(argv, "--restart", "no", "--rm")
 	for _, v := range tryEnv {
 		argv = append(argv, "-e", v)
 	}
