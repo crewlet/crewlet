@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/mailcheck"
@@ -50,6 +51,27 @@ type emailModel struct {
 	tried emailTrial
 	// broke is that it hung or broke off over an email since it was tried.
 	broke atomic.Bool
+	// named is what the company's settings say it runs on ([emailModel.ref]).
+	named atomic.Pointer[emailModelNamed]
+}
+
+// emailModelNamed is the entry or fleet that an epoch names for a check, or why none.
+type emailModelNamed struct {
+	by  *Company
+	ref string
+	err error
+}
+
+// ref is what company runs the check of job on ([config.Company.HelperModel]). JUDGED ONCE FOR
+// EACH EPOCH: the loop of a mail server asks before every step, and the answer has the whole
+// profile of a harness read, which takes milliseconds.
+func (m *emailModel) ref(company *Company, job config.ProviderJob) (string, error) {
+	if was := m.named.Load(); was != nil && was.by == company {
+		return was.ref, was.err
+	}
+	ref, err := company.Config.HelperModel(job)
+	m.named.Store(&emailModelNamed{by: company, ref: ref, err: err})
+	return ref, err
 }
 
 // emailTrial is the last real question to one of the two models: what it was asked of, when,
