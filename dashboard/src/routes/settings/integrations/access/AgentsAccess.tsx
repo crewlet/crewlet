@@ -1589,13 +1589,11 @@ function Details({
                       "Provided externally"
                     ) : saved?.identity ? (
                       // AN ENGINE-HELD LANE seals nothing per agent but its own identity's
-                      // credential, and an own-only lane with none kept has nothing at all.
+                      // credential.
                       saved.identity.holds === "company" ? (
                         "The company's, held by Crewlet"
-                      ) : saved.identity.name || saved.identity.id ? (
-                        `${saved.identity.name ?? saved.identity.id}, held by Crewlet`
                       ) : (
-                        "Not set up yet"
+                        `${saved.identity.name ?? saved.identity.id}, held by Crewlet`
                       )
                     ) : (
                       "Not minted yet"

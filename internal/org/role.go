@@ -105,6 +105,11 @@ type PeopleApp struct {
 	// Mention is the text around the account where an agent names a person there:
 	// joined by it, that is what the agent writes. Nil for an app with no way to.
 	Mention []string
+
+	// AccountAt is the connection whose account a person has here too: the one to its
+	// module, for a product that says nothing of people itself. Empty for an app that
+	// has accounts of its own, and an account under such a product's name is nobody's.
+	AccountAt string
 }
 
 // Fold is the one spelling of an account at this app.
@@ -248,9 +253,14 @@ func (c *HumanContact) all() []contactAccount {
 		}
 		a := contactAccount{key: AccountKey(name), path: []any{"contact", "accounts", name},
 			value: c.Accounts[name], set: func(v string) { c.Accounts[name] = v }}
-		if app, known := c.apps[name]; known {
+		if app, known := c.apps[name]; known && app.AccountAt == "" {
 			a.lowercase, a.mention = app.IgnoreCase, app.Mention
 			a.as = []Identity{{Transport: Transport(name), Title: app.Title}}
+			for _, other := range slices.Sorted(maps.Keys(c.apps)) {
+				if c.apps[other].AccountAt == name {
+					a.as = append(a.as, Identity{Transport: Transport(other), Title: c.apps[other].Title})
+				}
+			}
 		}
 		out = append(out, a)
 	}

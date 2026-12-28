@@ -87,7 +87,7 @@ type row struct {
 
 // init registers the catalog to build at first use: the binary's init runs on
 // every push's hook.
-func init() { growth.RegisterFunc(Kind, Catalog) }
+func init() { growth.Register(Kind, Catalog) }
 
 // operations are the table's operations.
 var operations = sync.OnceValue(func() []growth.Operation {

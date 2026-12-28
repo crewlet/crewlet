@@ -1,190 +1,110 @@
 /**
- * A standing identity (a Google growth identity Crewlet made, which a person
- * adds at the product) on the one pattern: its box sets it up, never
- * replaces it, and its sheet is the engine's guide with nothing to bring back.
+ * An agent's identity at the vendor, on the one pattern: its box acts as the
+ * engine says it may, and its sheet is the engine's guide.
  */
 
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { LayerHost } from "@crewlethq/ui";
-import type { AccessIdentity, AccessIdentityGuide, AccessSeat } from "~/contract/access.ts";
+import type { AccessIdentity, AccessSeat } from "~/contract/access.ts";
 import { IdentityBox, IdentitySheet, verdictOf } from "./Identity.tsx";
 import { identityRequest } from "~/lib/seatAccess/identitySave.ts";
+import { metaAdsIdentityAnswer } from "./fixtures.ts";
 
 afterEach(cleanup);
 
-const EMAIL = "crewlet-mobile-lead-0a1b2c@acme-crewlet-id.iam.gserviceaccount.com";
+const SEAT: AccessSeat = metaAdsIdentityAnswer("company").seats[0]!;
 
-const SEAT: AccessSeat = { handle: "mobile-lead", name: "Mobile lead", lanes: {} };
+/** Growth's identity at Meta in a state, as the engine words it. */
+const atMeta = (state: Parameters<typeof metaAdsIdentityAnswer>[0]): AccessIdentity =>
+  metaAdsIdentityAnswer(state).seats[0]!.lanes.meta_ads!.identity!;
 
-/** Play Console's sheet for Mobile lead's identity at View, as the engine words it. */
-const USERS = "https://play.google.com/console/developers/users-and-permissions";
+/** Growth on the company's system user, its own not set up. */
+const COMPANYS = atMeta("company");
 
-const PLAY_GUIDE: AccessIdentityGuide = {
-  vendor: "Google Play",
-  noun: "Google identity",
-  records: "its changes under its own email in the activity log",
-  why: "Google Play lets Mobile lead in as its own Google identity and records its changes under its own email in the activity log.",
-  name: EMAIL,
-  name_rule: "Crewlet made it; it cannot be renamed.",
-  name_what: "Google identity",
-  role: "View app information (read-only)",
-  steps: [
-    {
-      text: [
-        { text: "Open " },
-        { ui: ["Play Console", "Users and permissions"], url: USERS },
-        { text: "." },
-      ],
-    },
-    { text: [{ text: "Press " }, { ui: ["Invite new users"] }, { text: "." }] },
-    { text: [{ text: "Email address:" }], copy: { label: "identity's email", value: EMAIL } },
-    { text: [{ text: "Under " }, { ui: ["App permissions"] }, { text: ", add com.acme.app." }] },
-    { text: [{ text: "Tick " }, { ui: ["View app information (read-only)"] }, { text: "." }] },
-    {
-      text: [
-        { text: "Leave " },
-        { ui: ["Account permissions"] },
-        { text: " empty, then press " },
-        { ui: ["Invite user"] },
-        { text: "." },
-      ],
-    },
-  ],
-  back: {
-    kind: "nothing",
-    text: [{ text: "Nothing to bring back: Crewlet checks Google Play as the identity." }],
-  },
-  make: {
-    label: "Add it for me",
-    does: [
-      { text: `With a Play Console admin's sign-in, Crewlet adds ${EMAIL} to com.acme.app with ` },
-      { ui: ["View app information (read-only)"] },
-      { text: "." },
-    ],
-  },
-  checks: [
-    { id: "token", label: `Sign in as ${EMAIL}` },
-    { id: "reach", label: "Find each of the agent's apps" },
-    { id: "role", label: "Read its role on each app" },
-  ],
-};
+function sheetOf(identity: AccessIdentity, onCheck = vi.fn()) {
+  render(
+    <LayerHost>
+      <IdentitySheet
+        seat={SEAT}
+        identity={identity}
+        guide={identity.guide!}
+        onClose={vi.fn()}
+        onCheck={onCheck}
+      />
+    </LayerHost>,
+  );
+  return screen.getByRole("dialog");
+}
 
-/** Mobile lead's identity not added yet: its own, which Play refuses until it is. */
-const NOT_ADDED: AccessIdentity = {
-  offered: true,
-  mode: "own",
-  holds: "own",
-  status: "none",
-  status_label: "Not set up",
-  name: EMAIL,
-  needs: "View app information (read-only)",
-  said: "Needs you: add Mobile lead's own Google identity in Google Play. Until then Google Play refuses its calls.",
-  problem: {
-    title: "Not set up",
-    body: `${EMAIL} is not added to com.acme.app in Google Play yet.`,
-  },
-  set_up: true,
-  replace: false,
-  use_company: false,
-  guide: PLAY_GUIDE,
-};
-
-// A STANDING IDENTITY IS SET UP, NEVER REPLACED: it holds its own identity
-// before anybody added it, and the sheet still says Set up identity, with the
-// email to copy, Add it for me, and nothing to bring back.
-//
-// Mutation: title the sheet by `holds` alone, and it reads Replace identity.
-test("a Google identity nobody added is set up, not replaced, from the engine's guide", () => {
-  const onSetUp = vi.fn();
+function boxOf(identity: AccessIdentity, onSetUp = vi.fn()) {
   render(
     <LayerHost>
       <IdentityBox
         seat={SEAT}
-        vendor="Google Play"
-        identity={NOT_ADDED}
+        vendor="Meta"
+        identity={identity}
         checking={false}
         held={undefined}
         onSetUp={onSetUp}
         onUseCompany={vi.fn()}
       />
-      <IdentitySheet
-        seat={SEAT}
-        identity={NOT_ADDED}
-        guide={PLAY_GUIDE}
-        onClose={vi.fn()}
-        onCheck={vi.fn()}
-      />
     </LayerHost>,
   );
-  fireEvent.click(screen.getByRole("button", { name: "Set up identity: Mobile lead" }));
+}
+
+// AN IDENTITY IS REPLACED ONLY WHERE THE AGENT HAS ONE OF ITS OWN: before that
+// its box and its sheet say Set up, with the name to copy.
+//
+// Mutation: title every sheet Replace identity, and the first case fails.
+test("an identity is set up until the agent has its own, then replaced", () => {
+  const onSetUp = vi.fn();
+  boxOf(COMPANYS, onSetUp);
+  fireEvent.click(screen.getByRole("button", { name: "Set up identity: Growth" }));
   expect(onSetUp).toHaveBeenCalledOnce();
-  expect(screen.getByText(NOT_ADDED.said)).toBeTruthy();
-  const sheet = screen.getByRole("dialog");
-  expect(within(sheet).getByText(/Set up identity: Mobile lead/)).toBeTruthy();
-  expect(within(sheet).queryByText(/Replace identity/)).toBeNull();
-  expect(within(sheet).getAllByText(EMAIL).length).toBeGreaterThan(0);
+  expect(screen.getByText(COMPANYS.said)).toBeTruthy();
+  cleanup();
+
+  const setUp = sheetOf(COMPANYS);
+  expect(within(setUp).getByText(/Set up identity: Growth/)).toBeTruthy();
+  expect(within(setUp).queryByText(/Replace identity/)).toBeNull();
+  expect(within(setUp).getAllByText("crewlet-growth").length).toBeGreaterThan(0);
   // The steps by hand are folded under Make it for me, so read the list as written.
-  const items = [...sheet.querySelectorAll("li")].map((li) => li.textContent);
-  expect(items).toContain("Press Invite new users.");
-  expect(within(sheet).getByText(/Add it for me/)).toBeTruthy();
+  const items = [...setUp.querySelectorAll("li")].map((li) => li.textContent);
+  expect(items).toContain("Press Add.");
+  cleanup();
+
+  expect(within(sheetOf(atMeta("ready"))).getByText(/Replace identity: Growth/)).toBeTruthy();
 });
 
 // THE PAGE IS LINKED WHERE A PERSON FIRST READS ITS NAME: the first step names
-// Users and permissions, so it carries the link and no button repeats it below.
+// System users, so it carries the link and no button repeats it below.
 test("the sheet links the vendor page on the step that names it, with no separate button", () => {
-  render(
-    <LayerHost>
-      <IdentitySheet
-        seat={SEAT}
-        identity={NOT_ADDED}
-        guide={PLAY_GUIDE}
-        onClose={vi.fn()}
-        onCheck={vi.fn()}
-      />
-    </LayerHost>,
-  );
-  const sheet = screen.getByRole("dialog");
+  const sheet = sheetOf(COMPANYS);
   fireEvent.click(within(sheet).getByRole("button", { name: /make it by hand/i }));
-  const link = within(sheet).getByRole("link", { name: /Play Console then Users and permissions/ });
-  expect(link.getAttribute("href")).toBe(USERS);
-  expect(link.closest("li")?.textContent).toMatch(/^Open Play Console/);
-  expect(within(sheet).queryByRole("link", { name: /^Open Users and permissions/ })).toBeNull();
+  const link = within(sheet).getByRole("link", {
+    name: /Business settings then Users then System users/,
+  });
+  expect(link.closest("li")?.textContent).toMatch(/^Open Business settings/);
+  expect(within(sheet).queryByRole("link", { name: /^Open System users/ })).toBeNull();
   expect(sheet.querySelectorAll(".crewlet-vendor-ui").length).toBeGreaterThan(5);
 });
 
-// A READY STANDING IDENTITY OFFERS NOTHING TO DO: the engine sends neither
-// Set up nor Replace, so the box draws no action.
-test("a ready Google identity's box offers no action", () => {
-  const ready: AccessIdentity = {
-    ...NOT_ADDED,
-    status: "ready",
-    status_label: "Ready",
-    said: `Google Play sees Mobile lead's own Google identity, ${EMAIL}.`,
-    set_up: false,
-    problem: undefined,
-  };
-  render(
-    <LayerHost>
-      <IdentityBox
-        seat={SEAT}
-        vendor="Google Play"
-        identity={ready}
-        checking={false}
-        held={undefined}
-        onSetUp={vi.fn()}
-        onUseCompany={vi.fn()}
-      />
-    </LayerHost>,
-  );
+// THE BOX OFFERS WHAT THE ENGINE SAYS IT MAY: an identity it neither sets up nor
+// replaces now draws no action. Mutation: draw one for every offered identity,
+// and this fails.
+test("an identity the engine offers no act on draws none", () => {
+  boxOf({ ...atMeta("ready"), replace: false });
   expect(screen.queryByRole("button", { name: /Set up identity|Replace identity/ })).toBeNull();
 });
 
-// WHAT THE SHEET SENDS: Add it for me is a way of its own, and a check with
-// nothing brought back asks the engine to read the identity a person added.
-test("Add it for me asks the engine to make it, a bare check to read what was added", async () => {
+// WHAT THE SHEET SENDS: made by Crewlet, or the token a person brought.
+test("a check asks the engine to make the identity, or hands it the person's token", () => {
   expect(identityRequest({ made: true })).toEqual({ way: "made" });
-  expect(identityRequest({ made: false })).toEqual({ way: "invited" });
+  expect(identityRequest({ made: false, token: "fake-meta-token" })).toEqual({
+    way: "handed_in",
+    value: "fake-meta-token",
+  });
 });
 
 // A REFUSED CHECK MARKS THE READ IT STOPPED AT, with the vendor's reason under
@@ -194,37 +114,25 @@ test("Add it for me asks the engine to make it, a bare check to read what was ad
 // Mutation: drop failed_at from verdictOf, and the sheet draws the last read
 // failed and the refused first read done.
 test("a refused check marks the read it stopped at, says why, and runs nothing after it", async () => {
-  const reason =
-    "Apple refuses every API call for this team until its Account Holder accepts the latest agreement.";
+  const reason = "Meta refuses every call as this system user until the business is verified.";
   const onCheck = vi.fn(async () =>
     verdictOf({
       outcome: "refused",
       summary: reason,
       failed_at: "token",
       steps: [{ id: "token", said: reason }],
-      warnings: [{ action: "Sign in to Google Play as an admin, then check again." }],
+      warnings: [{ action: "Verify the business in Business settings, then check again." }],
     }),
   );
-  render(
-    <LayerHost>
-      <IdentitySheet
-        seat={SEAT}
-        identity={NOT_ADDED}
-        guide={PLAY_GUIDE}
-        onClose={vi.fn()}
-        onCheck={onCheck}
-      />
-    </LayerHost>,
-  );
-  const sheet = screen.getByRole("dialog");
+  const sheet = sheetOf(COMPANYS, onCheck);
   await act(async () => {
     fireEvent.click(within(sheet).getByRole("button", { name: "Make it for me" }));
   });
-  const reads = within(sheet).getByRole("list", { name: /Checking Mobile lead's identity/ });
+  const reads = within(sheet).getByRole("list", { name: /Checking Growth's identity/ });
   const states = [...reads.querySelectorAll(":scope > li")].map(
     (li) => /crewlet-step-list__step--(\w+)/.exec(li.className)?.[1],
   );
-  expect(states).toEqual(["failed", "pending", "pending"]);
+  expect(states).toEqual(["done", "done", "done", "failed", "pending", "pending"]);
   expect(within(reads).getByText(reason)).toBeTruthy();
   expect(within(sheet).queryByText("The check did not finish")).toBeNull();
 });
@@ -234,19 +142,19 @@ test("a refused check marks the read it stopped at, says why, and runs nothing a
 test("verdictOf carries each read's reason and the vendor's answers to the sheet", () => {
   const v = verdictOf({
     outcome: "refused",
-    summary: "Apple's answers fit no role.",
-    failed_at: "role",
+    summary: "Meta's answers fit no level.",
+    failed_at: "accounts",
     steps: [
       {
-        id: "role",
-        said: "Apple's answers fit no role.",
-        detail: "financeReports_getCollection 200",
+        id: "accounts",
+        said: "Meta's answers fit no level.",
+        detail: "assigned_ad_accounts 200",
       },
     ],
   });
-  expect(v.failedAt).toBe("role");
+  expect(v.failedAt).toBe("accounts");
   expect(v.steps).toEqual({
-    role: { note: "Apple's answers fit no role.", detail: "financeReports_getCollection 200" },
+    accounts: { note: "Meta's answers fit no level.", detail: "assigned_ad_accounts 200" },
   });
   expect(verdictOf({ outcome: "works", summary: "Works." })).not.toHaveProperty("failedAt");
 });
@@ -254,58 +162,24 @@ test("verdictOf carries each read's reason and the vendor's answers to the sheet
 // THE VERDICT SAYS WHAT HAPPENED, THE IDENTITY'S FACTS AND WHAT TO DO NEXT,
 // and no read twice: each is said on its own step. An ID is in the mono face.
 //
-// Mutation: draw the facts as plain text, and the key's ID reads as prose.
+// Mutation: draw the facts as plain text, and the system user's ID reads as prose.
 test("the verdict is the headline, the identity's facts and the next step", () => {
   const v = verdictOf({
     outcome: "refused",
-    summary: "Apple's answers fit no role.",
+    summary: "Meta's answers fit no level.",
     facts: [
-      { label: "Identity", value: "QD2KH2G8B3", identifier: true },
-      { label: "Role needed", value: "App Manager" },
-      { label: "Team", value: "main", identifier: true },
+      { label: "Identity", value: "100200300", identifier: true },
+      { label: "Role needed", value: "Manage campaigns" },
+      { label: "Business", value: "5550001", identifier: true },
     ],
-    warnings: [{ action: "Check the key's Access in Team Keys." }],
+    warnings: [{ action: "Check its ad accounts in Business settings." }],
   });
   render(<LayerHost>{v.view}</LayerHost>);
-  expect(screen.getByText("Apple's answers fit no role.")).toBeTruthy();
+  expect(screen.getByText("Meta's answers fit no level.")).toBeTruthy();
   const facts = screen.getByText("Identity").closest("dl")!;
   expect(within(facts).getByText("Role needed")).toBeTruthy();
-  expect(within(facts).getByText("QD2KH2G8B3").className).toMatch(/mono/);
-  expect(within(facts).getByText("App Manager").className).not.toMatch(/mono/);
+  expect(within(facts).getByText("100200300").className).toMatch(/mono/);
+  expect(within(facts).getByText("Manage campaigns").className).not.toMatch(/mono/);
   expect(screen.getByText("Next step")).toBeTruthy();
-  expect(screen.getByText("Check the key's Access in Team Keys.")).toBeTruthy();
-});
-
-// A SHEET OPEN WHILE GOOGLE CANNOT FIND THE IDENTITY YET SAYS SO, and stops the
-// moment ready_at passes.
-//
-// Mutation: drop notReady, and a person adds an identity Google still refuses.
-test("the sheet says to wait until Google can find the identity", () => {
-  vi.useFakeTimers({ now: Date.parse("2026-11-25T08:00:00Z") });
-  try {
-    const guide: AccessIdentityGuide = {
-      ...PLAY_GUIDE,
-      ready_at: "2026-11-25T08:01:00Z",
-      entries: [{ id: "com.acme.app", name: "Acme", state: "missing" }],
-    };
-    render(
-      <LayerHost>
-        <IdentitySheet
-          seat={SEAT}
-          identity={NOT_ADDED}
-          guide={guide}
-          onClose={vi.fn()}
-          onCheck={vi.fn()}
-        />
-      </LayerHost>,
-    );
-    const sheet = screen.getByRole("dialog");
-    expect(sheet.textContent).toContain("Ready to add in about a minute");
-    act(() => {
-      vi.advanceTimersByTime(61_000);
-    });
-    expect(sheet.textContent).not.toContain("Ready to add in about a minute");
-  } finally {
-    vi.useRealTimers();
-  }
+  expect(screen.getByText("Check its ad accounts in Business settings.")).toBeTruthy();
 });

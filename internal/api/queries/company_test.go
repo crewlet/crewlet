@@ -1447,7 +1447,7 @@ func TestTheIntegrationsAnswerRollsEveryToolUp(t *testing.T) {
 		// Configured, a pass converges it, and it has not reported yet.
 		"ssh": "not_connected",
 		// Nothing configured.
-		"google_play": "not_in_use",
+		"meta_ads": "not_in_use",
 	} {
 		if got := tools[key]["state"]; got != state {
 			t.Errorf("%s rolled up as %v, want %s (%v)", key, got, state, tools[key])
@@ -2526,7 +2526,6 @@ func TestEveryIntegrationKindCanBeReported(t *testing.T) {
 	cfg.Integrations.Confluence = &config.Confluence{}
 	cfg.Integrations.Atlassian = &config.Atlassian{OrgID: "acme"}
 	cfg.Integrations.GoogleCloud = &config.GoogleCloud{Enabled: true}
-	cfg.Integrations.GooglePlay = &config.GooglePlay{Enabled: true}
 	cfg.Integrations.SSH = &config.SSH{Enabled: true}
 	cfg.Integrations.MetaAds = &config.MetaAds{Enabled: true}
 

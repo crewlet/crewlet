@@ -40,9 +40,7 @@
 // A product's [Catalog] lists every operation of its vendor's API with its
 // class, the vendor roles that may call it and the OAuth scopes or
 // permissions it needs, and every role the vendor gives an identity: the
-// coverage matrix its docs page publishes. The engine reads the role each
-// connection actually holds and refuses an operation that role cannot make
-// ([Permits]), naming the roles that can. A product offers curated tools for
+// coverage matrix its docs page publishes. A product offers curated tools for
 // its high-value acts and one generic tool per class over the rest of its
 // catalog, so every method ships without hundreds of tools.
 //
@@ -104,11 +102,4 @@
 // host's: a vendor reports, budgets and caps by it ([Range.Resolve]). A
 // report answer is paged to at most [ReportMaxRows] and says when it is
 // truncated, its zone, the last complete day and why it is empty.
-//
-// # Metrics
-//
-// [Metric] is the closed, append-only list of figures the growth domain keeps
-// per account and day, one name per meaning: an advertiser's spend is never a
-// publisher's earnings. Each declares its [Scale] and how it aggregates
-// ([Aggregate]): ratios are never stored, but computed from their parts.
 package growth

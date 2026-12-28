@@ -112,7 +112,7 @@
 | `meet` | A meet between agent seats: its record (who is in it and in which run, its budget, how it closed; no words but its title), the transitions that return each change with its row, and the store over the fleet's. |
 | `decision` | The shape of a structured ask (question, two to four options, recommendation, evidence, role) and its validation, shared by the tracker and executor asks that put a choice to a person. |
 | `delegated` | Delegated decisions (ADR-0125): the typed act of a request that waits on a person, how a panel's verdicts combine, and the engine's limits, escalating paths and required checks that bound a delegate; values only. |
-| `growth` | The marketing and growth integrations' vocabulary: the six classes, seat levels, each product's catalog of every vendor operation, money in micros, account-local days, report answers and the metrics (ADR-0170, ADR-0171). |
+| `growth` | The marketing and growth integrations' vocabulary: the six classes, seat levels, each product's catalog of every vendor operation, money in micros, account-local days and report answers (ADR-0170, ADR-0171). |
 | `spendguard` | Holds an ad product's spend to the company's per-account caps at the ask and again at the apply, under one lease per account; micros only, and `spendguardtest` is the one contract every capacity runs. |
 | `metaads` | Meta Ads as a growth product: every Marketing API operation an ads integration reaches, classed in its catalog, called as one system user of the company's own app through the least privileged token, scoped to the seat's ad accounts, spend held to the caps (ADR-0170, ADR-0171). |
 | `es256` | Signs a typed JWT with ES256 (ECDSA P-256) on the standard library alone, and publishes its key set. |
@@ -266,8 +266,6 @@
 | `jira`, `confluence`, `googlecloud`, `atlassian`, `ssh` | The vendor integrations: each vendor's client, inbound parsing, prompt, seat access and atlas read. |
 | `issued` | The credentials an issuer gave out, held while each is good and dropped for every reader on its vendor's clear no. |
 | `googleauth` | Every way the engine gets a Google token: the company's Google identity by federation, impersonation by scope, the token caches and the one call path to Google. |
-| `googlegrowth` | What every Google growth product shares: a request held to its operation's resource, sent as the seat's growth identity, bound to its live target and recorded on the access log. |
-| `googleplay` | Google Play: every Android Developer, Reporting and reports bucket method in one catalog, edits opened and committed by the engine, writes classed by their target, as the seat's Google growth identity. |
 | `origin` | records where a failure left the engine's own code: a deferred stamp names the function a failure passed through. |
 | `issuereport` | The defects the engine finds in itself, as typed records; a relay files them as GitHub issues for a company that opts in. |
 | `errorcount` | Counts the lines this node logs at error, by name, over the last hour, for the Advisor to find what keeps coming back. |

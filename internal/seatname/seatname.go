@@ -1,20 +1,16 @@
 // Package seatname is the one name Crewlet suggests or creates for an agent
 // seat's identity at any vendor: a key, a user, a system user, a robot, a
-// service account, a token. Every vendor package names a seat's identity with
-// [For], so a person finds every agent's identity under one pattern at every
-// vendor, and no vendor package invents a second.
+// token. Every vendor package names a seat's identity with [For], so a person
+// finds every agent's identity under one pattern at every vendor, and no
+// vendor package invents a second.
 //
 // # The name
 //
-// `crewlet-<handle>`: lowercase letters and digits joined by hyphens, or by
-// underscores where the vendor refuses hyphens ([Rule.Underscores]); no
-// spaces, capitals, dots or other characters; cut to the vendor's length.
-// Where the vendor's names are shared beyond one company (a Google identity
-// project two companies may share, GitHub's app names), a short hash of the
-// company and the handle keeps it unique ([Rule.Hashed]). The company is never
-// spelled into the name: a name labels the identity for a person at the
-// vendor, where the company is already the account they are in, and the
-// vendor's own ID identifies it.
+// `crewlet-<handle>`: lowercase letters and digits joined by hyphens; no
+// spaces, capitals, dots or other characters; cut to the vendor's length. The
+// company is never spelled into the name: a name labels the identity for a
+// person at the vendor, where the company is already the account they are in,
+// and the vendor's own ID identifies it.
 //
 // # Each vendor's rule
 //
@@ -25,11 +21,10 @@
 package seatname
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 )
 
 // Prefix is what every seat's name begins with.
@@ -46,15 +41,6 @@ type Rule struct {
 	// Min and Max bound the name's length in bytes.
 	Min, Max int
 
-	// Underscores joins words with underscores, for a vendor that refuses
-	// hyphens; hyphens otherwise.
-	Underscores bool
-
-	// Hashed adds HashChars hex characters of a hash of the company and the
-	// handle, for a vendor whose names are shared beyond one company.
-	Hashed    bool
-	HashChars int
-
 	// LetterFirst is a vendor whose names must begin with a letter, which
 	// `crewlet` always does; kept so [Rule.Check] says so of any name.
 	LetterFirst bool
@@ -69,19 +55,8 @@ type Rule struct {
 var Crewlet = Rule{What: "Name", Min: 3, Max: 30, LetterFirst: true,
 	Words: "Lowercase letters, digits and hyphens, at most 30."}
 
-// The vendors' rules, each the vendor's published one where it has one.
-var (
-	// MetaAds is a system user's name: Meta publishes no rule.
-	MetaAds = with(Crewlet, "System user name")
-
-	// Google is a service account's ID: 6 to 30 lowercase letters, digits and
-	// hyphens, a letter first and no hyphen last, unique in an identity
-	// project that companies may share, so hashed
-	// (cloud.google.com/iam/docs/reference/rest/v1/projects.serviceAccounts/create).
-	Google = Rule{What: "Google identity (service account ID)", Min: 6, Max: 30, LetterFirst: true,
-		Hashed: true, HashChars: 6,
-		Words: "Google's rule: lowercase letters, digits and hyphens, 6 to 30."}
-)
+// MetaAds is a system user's name: Meta publishes no rule.
+var MetaAds = with(Crewlet, "System user name")
 
 // with is r naming what.
 func with(r Rule, what string) Rule {
@@ -89,19 +64,9 @@ func with(r Rule, what string) Rule {
 	return r
 }
 
-// sep is the rule's separator.
-func (r Rule) sep() string {
-	if r.Underscores {
-		return "_"
-	}
-	return "-"
-}
-
-// pattern is the whole-name shape the rule allows.
-func (r Rule) pattern() *regexp.Regexp {
-	s := regexp.QuoteMeta(r.sep())
-	return regexp.MustCompile(`^[a-z0-9]+(?:` + s + `[a-z0-9]+)*$`)
-}
+// shape is what a whole name may be, compiled at first use: Gitlet's push hook
+// is this binary and pays every package's init (cmd/crewlet's hookinit_test.go).
+var shape = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`) })
 
 // Check is what the rule refuses in name, nil where it allows it.
 func (r Rule) Check(name string) error {
@@ -112,7 +77,7 @@ func (r Rule) Check(name string) error {
 	if len(name) > r.Max {
 		problems = append(problems, fmt.Sprintf("longer than %d", r.Max))
 	}
-	if !r.pattern().MatchString(name) {
+	if !shape().MatchString(name) {
 		problems = append(problems, "holds a character "+r.What+" refuses, or a separator at either end")
 	}
 	if r.LetterFirst && (name == "" || name[0] < 'a' || name[0] > 'z') {
@@ -124,15 +89,15 @@ func (r Rule) Check(name string) error {
 	return fmt.Errorf("seatname: %q: %s", name, strings.Join(problems, ", "))
 }
 
-// Slug is s as lowercase letters and digits joined by sep: every other run of
-// characters is one separator, and none is left at either end.
-func Slug(s, sep string) string {
+// slug is s as lowercase letters and digits joined by hyphens: every other run of
+// characters is one hyphen, and none is left at either end.
+func slug(s string) string {
 	var b strings.Builder
 	pending := false
 	for _, c := range strings.ToLower(s) {
 		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
 			if pending && b.Len() > 0 {
-				b.WriteString(sep)
+				b.WriteByte('-')
 			}
 			pending = false
 			b.WriteRune(c)
@@ -143,42 +108,16 @@ func Slug(s, sep string) string {
 	return b.String()
 }
 
-// For is the name of company's seat handle under rule r: `crewlet-<handle>`,
-// cut to fit, with the hash where r is hashed. It panics where the name breaks
-// r, which only a rule too narrow for `crewlet` itself can cause: a programming
-// error in a [Rule], never an input's.
-func For(r Rule, company, handle string) string { return ForWith(r, company, handle) }
-
-// ForWith is [For] with words after the handle, for a vendor where one seat
-// holds several identities a person tells apart by name (a token per level):
-// `crewlet-<handle>-<word>...`. The handle is cut first, so the words survive
-// the vendor's length; only words too long to sit beside `crewlet` are cut.
-func ForWith(r Rule, company, handle string, words ...string) string {
-	sep := r.sep()
-	slug := Slug(handle, sep)
-	if slug == "" {
-		slug = fallback
+// For is the name of seat handle under rule r: `crewlet-<handle>`, cut to fit. It
+// panics where the name breaks r, which only a rule too narrow for `crewlet`
+// itself can cause: a programming error in a [Rule], never an input's.
+func For(r Rule, handle string) string {
+	words := slug(handle)
+	if words == "" {
+		words = fallback
 	}
-	var tail string
-	for _, w := range words {
-		if w = Slug(w, sep); w != "" {
-			tail += sep + w
-		}
-	}
-	var hash string
-	if r.Hashed {
-		sum := sha256.Sum256([]byte(strings.TrimSpace(company) + "/" + strings.TrimSpace(handle)))
-		hash = sep + hex.EncodeToString(sum[:])[:r.HashChars]
-	}
-	head := Prefix + sep + slug
-	if room := r.Max - len(tail) - len(hash); len(head) > room {
-		if room < len(Prefix) {
-			head, room = head+tail, r.Max-len(hash)
-			tail = ""
-		}
-		head = strings.TrimRight(head[:min(room, len(head))], sep)
-	}
-	name := head + tail + hash
+	name := Prefix + "-" + words
+	name = strings.TrimRight(name[:min(r.Max, len(name))], "-")
 	if err := r.Check(name); err != nil {
 		panic(err)
 	}

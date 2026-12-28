@@ -12,7 +12,7 @@ import (
 )
 
 func init() {
-	growth.RegisterFunc("seatads", func() growth.Catalog {
+	growth.Register("seatads", func() growth.Catalog {
 		return growth.Catalog{Kind: "seatads", API: "Seat Ads API", Version: "v1"}
 	})
 }

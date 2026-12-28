@@ -108,10 +108,9 @@ func TestLoweringAnAgentIsNoRaiseWhateverTheOffer(t *testing.T) {
 	at := func(level string) *config.Company {
 		on := true
 		return &config.Company{
-			Integrations: config.Integrations{GooglePlay: &config.GooglePlay{Enabled: true}},
+			Integrations: config.Integrations{MetaAds: &config.MetaAds{Enabled: true}},
 			Roles: []config.Role{{Name: "SRE", Handle: "sre", Integrations: config.RoleIntegrations{
-				GooglePlay: &config.RoleGooglePlay{Enabled: &on, Level: level,
-					Apps: []string{"com.example.app"}}}}},
+				MetaAds: &config.RoleMetaAds{Enabled: &on, Level: level, AdAccounts: []string{"act_1234"}}}}},
 		}
 	}
 	unread := func(kind integration.Kind) map[seataccess.Lane]seataccess.Options {

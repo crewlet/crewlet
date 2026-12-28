@@ -124,14 +124,18 @@
 //                     the prompt's answer), a request of agent's started or
 //                     ended (phase) under its id, as a session/update's
 //                     executionLifecycle, as 0.28.4 sends its dream's and skill
-//                     review's, its end's outcome `success` unless given; each
+//                     review's, its end's outcome `success` unless given, its
+//                     model as below, none for "unnamed", and its promptId
+//                     prompt; each
 //                     logged as {memory, phase} when sent; a step naming a file
 //                     under the memory's directory writes content there
 //                     instead, as a rewrite of a note does, which Qwen Code
 //                     announces nothing of, or removes it, given none; one with
 //                     ended or failed adds that many to the requests
 //                     session/stats counts, 1 before any, as 0.32.0 counts an
-//                     extraction it announces nothing of; and one with a record
+//                     extraction it announces nothing of, under model ("stub-model"
+//                     unless given), each failed one with its status ("500" unless
+//                     given) and the agent it was of (source); and one with a record
 //                     writes extract-cursor.json as an extraction that ended well
 //                     leaves it: "this" turn's of the session, "equal" one begun
 //                     in the millisecond its last request did, "old" one in
@@ -341,7 +345,7 @@ function dated(m) {
   if (life.phase === "started") begun.set(life.executionId, Date.now())
   const startedAt = begun.get(life.executionId)
   if (life.phase === "started" && life.subagentId === undefined) lastAsked = startedAt
-  const told = { ...life, startedAt, ...(life.phase === "ended" ? { endedAt: startedAt + life.durationMs } : {}) }
+  const told = { ...life, startedAt, ...(life.phase === "ended" ? { endedAt: Date.now() } : {}) }
   const { update } = m.params
   return { ...m, params: { ...m.params, update: { ...update, _meta: { ...update._meta, executionLifecycle: told } } } }
 }
@@ -478,13 +482,18 @@ function seed(from) {
 // session/stats says of the session's; briefAsked is lastAsked as the brief's turn ended.
 let lastAsked = 0
 let briefAsked = 0
-const counted = { totalRequests: 1, totalErrors: 0 }
+const counted = { "stub-model": { api: { totalRequests: 1, totalErrors: 0 } } }
+// countTold resolves once the helper has been told the count.
+let toldCount = null
+const countTold = new Promise((resolve) => (toldCount = resolve))
 
 // memory sends the lifecycle of memory's own agents past the turn
-// (QWEN_FAKE_MEMORY).
+// (QWEN_FAKE_MEMORY), a plain request's end once the helper has the count it asks
+// for at the prompt's answer, which then never holds it, however slow the box.
 async function memory() {
   briefAsked = lastAsked
   for (const step of memorySteps()) {
+    if ((step.failed || step.ended) && !step.source && !step.record) await countTold
     await new Promise((resolve) => setTimeout(resolve, step.ms))
     memoryStep(step)
   }
@@ -522,8 +531,13 @@ function extracted(which) {
 // memoryStep takes one step.
 function memoryStep(step) {
   if (step.record || step.ended || step.failed) {
-    counted.totalRequests += (step.ended ?? 0) + (step.failed ?? 0)
-    counted.totalErrors += step.failed ?? 0
+    const model = (counted[step.model ?? "stub-model"] ??= { api: { totalRequests: 0, totalErrors: 0 } })
+    model.api.totalRequests += (step.ended ?? 0) + (step.failed ?? 0)
+    model.api.totalErrors += step.failed ?? 0
+    for (let n = 0; n < (step.failed ?? 0); n++) {
+      model.failures ??= { byKind: {}, recent: [] }
+      model.failures.recent.push({ at: Date.now(), kind: step.status ?? "500", ...(step.source ? { source: step.source } : {}) })
+    }
     if (step.record) extracted(step.record)
     log({ memory: step.record ?? "counted" })
     return
@@ -537,8 +551,8 @@ function memoryStep(step) {
   }
   log({ memory: step.id, phase: step.phase })
   update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "" }, _meta: { executionLifecycle: {
-    v: 1, kind: "request", executionId: step.id, subagentId: step.agent, phase: step.phase,
-    ...(step.phase === "ended" ? { outcome: step.outcome ?? "success" } : {}) } } })
+    v: 1, kind: "request", executionId: step.id, promptId: step.prompt, subagentId: step.agent || undefined,
+    model: step.model === "unnamed" ? undefined : step.model ?? "stub-model", phase: step.phase, ...(step.phase === "ended" ? { endedAt: Date.now(), outcome: step.outcome ?? "success" } : {}) } } })
 }
 
 // update sends one session/update of the main agent's.
@@ -833,7 +847,8 @@ process.stdin.on("data", (chunk) => {
         break
       }
       case "qwen/status/session/stats":
-        send({ jsonrpc: "2.0", id: m.id, result: { v: 1, sessionId: session, models: { "stand-in": { api: counted } } } })
+        send({ jsonrpc: "2.0", id: m.id, result: { v: 1, sessionId: session, models: counted } })
+        toldCount()
         break
       case "qwen/status/session/tasks":
         tasks(m.id)

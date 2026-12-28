@@ -48,7 +48,7 @@ export function longCompany(): CompanyDocument {
 const ref = (key: string, kind: EntityRef["kind"], name: string): EntityRef =>
   ({ key, kind, name }) as EntityRef;
 
-/** The long company's unit as its lead drafts it, its first agent on at many integrations. */
+/** The long company's unit as its lead drafts it, its first agent on at several integrations. */
 function ledState(): BuilderState {
   const doc = longCompany();
   const on = { enabled: true };
@@ -56,7 +56,6 @@ function ledState(): BuilderState {
     jira: on,
     google_cloud: on,
     ssh: on,
-    google_play: on,
   };
   return scopedState(doc, "engineering");
 }

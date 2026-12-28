@@ -3,7 +3,6 @@ package engine
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/googleauth"
@@ -15,9 +14,8 @@ import (
 
 // googleCloudPass adapts googlecloud.Reconcile to the pass contract: the
 // provisioner the engine reaches by federation, the levels Google's roles
-// leave grantable and the identity project's accounts, each agent's growth
-// identity (googlegrowth.go), the growth products' APIs and the company
-// reader, then each agent's own Google Cloud account.
+// leave grantable and the identity project's accounts, then each agent's own
+// Google Cloud account.
 //
 // NO TEARDOWN: the engine puts nothing company-wide at Google. Every agent's
 // account is disabled or deleted by the disconnect's access sync
@@ -86,29 +84,12 @@ func (p *googleCloudPass) run(ctx context.Context, _ setup.PassInput) ([]integra
 	if err != nil {
 		return nil, fmt.Errorf("engine: google cloud pass: %w", err)
 	}
-	growthHeld, err := p.engine.backends.Fleet.ListGoogleIdentities(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("engine: google cloud pass: read the growth identities: %w", err)
-	}
 	res, err := googlecloud.Reconcile(ctx, googlecloud.Options{
-		Client: client, Company: company.Config.Name, Seats: held, Growth: growthHeld,
+		Client: client, Company: company.Config.Name, Seats: held,
 		InUse: seataccess.LevelsInUse(company.Config, seataccess.LaneGoogleCloud),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("engine: google cloud pass: %w", err)
 	}
-	// THE GOOGLE IDENTITY PASS, before any Google growth lane's pass, which
-	// follows Google Cloud's in [integration.ConvergeOrder].
-	growth, err := p.engine.convergeGrowthIdentities(ctx, company.Config, client, growthHeld)
-	if err != nil {
-		return nil, fmt.Errorf("engine: google identity pass: %w", err)
-	}
-	// THE PRODUCTS' CHORES, so turning a Google product on needs no block:
-	// its APIs on and the company reader made.
-	chores, err := googlecloud.ConvergeGrowthProducts(ctx, client, company.Config.Name,
-		googleauth.EnabledProducts(company.Config))
-	if err != nil {
-		return nil, fmt.Errorf("engine: google growth products: %w", err)
-	}
-	return slices.Concat(res.Findings(), growth, chores), nil
+	return res.Findings(), nil
 }

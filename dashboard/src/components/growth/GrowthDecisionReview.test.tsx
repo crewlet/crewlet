@@ -39,7 +39,6 @@ const CARD: GrowthCard = {
     account_name: "Nimbus Ads",
     currency: "EUR",
     time_zone: "Europe/Berlin",
-    state: "serving",
   },
   acts: [
     {

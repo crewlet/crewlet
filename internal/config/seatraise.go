@@ -95,7 +95,6 @@ var seatListAbsence = map[string]absence{
 	// empty one reaches nothing. The COMPANY's list of the same name is the one
 	// whose absence is everything, and no lead writes it.
 	"meta_ads.ad_accounts": reachesNothing,
-	"google_play.apps":     reachesNothing,
 }
 
 // raised is every raise turning before into after makes, by seat, then in the

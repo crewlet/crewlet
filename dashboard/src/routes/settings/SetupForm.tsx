@@ -102,7 +102,6 @@ import { fillTemplate, placesIn, settledBy, vendorLink } from "./places.ts";
 import { LiveBlock, useMintFirst } from "./LiveBlock.tsx";
 import { NeedsFirst, SetupStepsAside, SetupStepsSheet } from "./SetupSteps.tsx";
 import { RedirectStep } from "./RedirectStep.tsx";
-import { AddIdentity } from "~/components/growth/SetupSteps.tsx";
 import { useNarrowerThan } from "~/lib/useNarrowerThan.ts";
 import { useWaiting } from "~/lib/waiting.ts";
 import type { ConnectionTo } from "./integrations/address.ts";
@@ -227,7 +226,6 @@ export function FieldHelp({
 export function valueKind(
   kind: Exclude<SetupRequirementKind, "consent" | "redirect">,
 ): ValueFieldKind {
-  if (kind === "add_identity") return "text";
   return kind === "toggle" ? "choice" : kind;
 }
 
@@ -314,7 +312,7 @@ export function gateOpen(r: SetupRequirement, answered: Answered): boolean {
 
 /** Whether a kind is a step at the vendor, holding no value (`setup.Kind.AtVendor`). */
 export function atVendor(kind: SetupRequirementKind): boolean {
-  return kind === "add_identity" || kind === "consent" || kind === "redirect";
+  return kind === "consent" || kind === "redirect";
 }
 
 /** Whether a requirement must be answered, given what the form now holds. */
@@ -1639,9 +1637,7 @@ export function SetupForm({
         className="col gap-1"
         {...(shown ? { id: `${blockIds}${key}`, tabIndex: -1 } : {})}
       >
-        {r.kind === "add_identity" && r.identity ? (
-          <AddIdentity step={r.identity} product={section.name} why={r.hint} />
-        ) : r.kind === "consent" ? (
+        {r.kind === "consent" ? (
           <ConsentSignIn
             kind={section.tool.key}
             label={r.label}

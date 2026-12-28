@@ -118,10 +118,9 @@ type Engine struct {
 	backends *Backends
 	node     *node.Node
 
-	// googleIssuer holds the access tokens issued to agents' Google
-	// accounts, the cloud identity's and the growth identity's, one per
-	// account and scope set, in memory only. See googlecloudtoken.go and
-	// googlegrowth.go.
+	// googleIssuer holds the access tokens issued to agents' Google Cloud
+	// accounts, one per account and scope set, in memory only. See
+	// googlecloudtoken.go.
 	googleIssuer googleauth.SeatIssuer
 	// issuers replaces the integrations that issue seat credentials, for a
 	// test of their shared contract; nil is the build's ([Engine.seatIssuers]).

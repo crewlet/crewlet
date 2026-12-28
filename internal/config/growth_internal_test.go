@@ -8,13 +8,12 @@ import (
 	"testing"
 )
 
-// fakeGrowth is a growth block as a product's would be: a connection's secret,
-// an OAuth client's secret, and caps.
+// fakeGrowth is a growth block as a product's would be: a connection's secret and
+// caps.
 type fakeGrowth struct {
 	Enabled     bool               `json:"enabled"`
 	Approvers   []string           `json:"approvers"`
 	Connections []fakeConnection   `json:"connections"`
-	OAuth       *fakeOAuth         `json:"oauth"`
 	Spend       *GrowthSpend       `json:"spend"`
 	Notes       map[string]string  `json:"notes"`
 	Other       []fakeGrowthHeader `json:"other"`
@@ -23,10 +22,6 @@ type fakeGrowth struct {
 type fakeConnection struct {
 	ID    string `json:"id"`
 	Token string `json:"token" secret:"true"`
-}
-
-type fakeOAuth struct {
-	ClientSecret string `json:"client_secret" secret:"true"`
 }
 
 type fakeGrowthHeader struct {
@@ -85,11 +80,8 @@ func TestAGrowthCredentialIsNamedAtItsOwnFieldAlone(t *testing.T) {
 	t.Parallel()
 	var root docRoot
 	root.Integrations.Ads = &fakeGrowth{Enabled: true,
-		Connections: []fakeConnection{{ID: "eu", Token: "${ADS_TOKEN}"}},
-		OAuth:       &fakeOAuth{ClientSecret: "${GOOGLE_CLIENT_SECRET}"}}
-	root.Integrations.Sense = &fakeGrowth{OAuth: &fakeOAuth{ClientSecret: "${GOOGLE_CLIENT_SECRET}"},
-		Connections: []fakeConnection{{ID: "x", Token: "${SENSE_TOKEN}"}},
-		Other:       []fakeGrowthHeader{{Value: "Bearer ${ADS_TOKEN}"}}}
+		Connections: []fakeConnection{{ID: "eu", Token: "${ADS_TOKEN}"}}}
+	root.Integrations.Sense = &fakeGrowth{Other: []fakeGrowthHeader{{Value: "Bearer ${ADS_TOKEN}"}}}
 	root.Servers = append(root.Servers, struct {
 		Headers map[string]string `json:"headers"`
 	}{Headers: map[string]string{"Authorization": "Bearer ${ADS_TOKEN}"}})
@@ -99,17 +91,21 @@ func TestAGrowthCredentialIsNamedAtItsOwnFieldAlone(t *testing.T) {
 	var p problems
 	checkGrowthSecrets(&p, blocks, &root)
 	got := strings.Join(problemPaths(p.err()), " ")
-	for _, want := range []string{"mcp_servers[0].headers.Authorization", "env.LEAK", "integrations.sense.other[0].value",
-		"integrations.sense.oauth.client_secret"} {
+	for _, want := range []string{"mcp_servers[0].headers.Authorization", "env.LEAK", "integrations.sense.other[0].value"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("%s naming the growth credential was not refused: %s", want, got)
 		}
 	}
-	for _, kept := range []string{"integrations.ads.connections[0].token", "integrations.ads.oauth.client_secret",
-		"integrations.sense.connections[0].token", "env.SAFE"} {
+	for _, kept := range []string{"integrations.ads.connections[0].token", "env.SAFE"} {
 		if strings.Contains(got, kept) {
 			t.Errorf("%s was refused: %s", kept, got)
 		}
+	}
+	root.Integrations.Sense.Connections = []fakeConnection{{ID: "x", Token: "${ADS_TOKEN}"}}
+	var again problems
+	checkGrowthSecrets(&again, blocks, &root)
+	if !strings.Contains(strings.Join(problemPaths(again.err()), " "), "integrations.sense.connections[0].token") {
+		t.Errorf("two blocks share a credential: %v", again.err())
 	}
 }
 

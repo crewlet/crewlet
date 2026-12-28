@@ -106,9 +106,6 @@ const (
 	// LaneMetaAds is a seat's level and ad accounts at Meta Ads, which the
 	// engine reaches for it with the company's system user.
 	LaneMetaAds Lane = "meta_ads"
-	// LaneGooglePlay is a seat's level and apps at Google Play, which the
-	// engine reaches as the seat's growth identity.
-	LaneGooglePlay Lane = "google_play"
 )
 
 // Lanes is every lane of the engine's own integrations, in the order an operator
@@ -119,7 +116,7 @@ func Lanes() []Lane {
 	return []Lane{
 		LaneJira, LaneConfluence,
 		LaneGoogleCloud,
-		LaneSSH, LaneMetaAds, LaneGooglePlay,
+		LaneSSH, LaneMetaAds,
 	}
 }
 

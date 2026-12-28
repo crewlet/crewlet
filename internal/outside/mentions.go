@@ -12,7 +12,6 @@ import (
 var consoleNames = map[string][]string{
 	"google_cloud": {"Google Cloud", "Cloud Console", "Cloud console"},
 	"meta_ads":     {"Meta Ads Manager", "Meta Business Suite", "Meta for Developers", "Business Manager"},
-	"google_play":  {"Play Console", "Google Play"},
 	"atlassian":    {"Atlassian Administration", "Atlassian admin"},
 	"jira":         {"Jira"},
 	"confluence":   {"Confluence"},

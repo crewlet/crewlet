@@ -367,9 +367,8 @@ func TestTheBrowserStepSendBackEndsOnTheSecondAnswer(t *testing.T) {
 }
 
 // A HAND-IN STEP IS DONE ONCE ITS IDENTITY WORKS, whichever way it works:
-// ready, replacing an older key a person still revokes at the vendor, or
-// working at a role the vendor shows nobody. A status that does not work
-// leaves the step current. Mutation: read only ready as done, and a replaced
+// ready, or replacing an older key a person still revokes at the vendor. A
+// status that does not work leaves the step current. Mutation: read only ready as done, and a replaced
 // key's step is never done.
 func TestAHandInStepIsDoneOnceItsIdentityWorks(t *testing.T) {
 	t.Parallel()
@@ -393,8 +392,8 @@ func TestAHandInStepIsDoneOnceItsIdentityWorks(t *testing.T) {
 		status string
 		done   bool
 	}{
-		{"ready", true}, {"replacing", true}, {"unchecked", true}, {"none", false},
-		{"preparing", false}, {"wrong_role", false}, {"wrong_team", false}, {"refused", false},
+		{"ready", true}, {"replacing", true}, {"none", false},
+		{"wrong_role", false}, {"wrong_team", false}, {"refused", false},
 	} {
 		status = c.status
 		s := stepOf(planNow(t, f, card, fmt.Sprintf("r%d", i)), "hand-in-key")

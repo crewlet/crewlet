@@ -240,9 +240,6 @@ type Fleet struct {
 	// the grant's name.
 	oauth map[coord.GrantFamily]*grantFamilyRecords
 
-	// googleIdentities are each seat's Google growth identity, by handle.
-	googleIdentities entryRecords[coord.GoogleIdentity, coord.GoogleIdentity]
-
 	// operatorLimits is the company's operator limits, nil until written.
 	operatorLimits *coord.OperatorLimits
 	// limitWatchers are the open watches of the limits record.
@@ -408,7 +405,6 @@ func NewFleet() *Fleet {
 		pushTold:          newPushTold(),
 		companyExports:    newCompanyExports(),
 		oauth:             newGrantFamilies(),
-		googleIdentities:  newGoogleIdentityRecords(),
 		accepted:          newAcceptedRecords(),
 		repoConfigTrusts:  newRepoConfigTrustRecords(),
 		bodies:            map[string]storedBody{},

@@ -1,7 +1,6 @@
 /**
- * A consent product's redirect step: the address to copy, and, while the
- * product's client last signed in through an earlier engine address, a line
- * saying so.
+ * A sign-in's redirect step: the address to copy, and, while the integration's
+ * client last signed in through an earlier engine address, a line saying so.
  */
 
 import { cleanup, render, screen } from "@testing-library/react";
@@ -44,16 +43,16 @@ const BEFORE = "https://old-tunnel.example.com/webhooks/mcp-oauth";
 
 const STEP: SetupRequirement = {
   field: "redirect_uri",
-  label: "Authorized redirect URI",
+  label: "Redirect URI",
   kind: "redirect",
   config_path: "",
   required: false,
   present: false,
-  hint: [{ text: "Add it to the client's Authorized redirect URIs." }],
+  hint: [{ text: "Add it to the app's redirect URIs." }],
   redirect: { url: URI, key: "api.public.external_url" },
 };
 
-/** The engine's redirect notice, naming Google Play's client. */
+/** The engine's redirect notice, naming a module's client. */
 const MOVED = {
   notices: [
     {
@@ -63,10 +62,10 @@ const MOVED = {
         uri: URI,
         clients: [
           {
-            vendor: "google",
-            id: "123456789012-abcdefghij.apps.googleusercontent.com",
-            label: "123456789012-abcdefgh…",
-            uses: [{ name: "google_play", title: "Google Play" }],
+            vendor: "module",
+            id: "acme-app",
+            label: "acme-app",
+            uses: [{ name: "acme_club", title: "Acme Club" }],
             redirect: BEFORE,
             at: "2026-01-01T09:00:00Z",
           },
@@ -100,23 +99,23 @@ function mount(integration: string, notices: unknown = MOVED, viewer: unknown = 
   );
 }
 
-test("a product whose client last signed in elsewhere says so under the address", async () => {
-  mount("google_play");
+test("an integration whose client last signed in elsewhere says so under the address", async () => {
+  mount("acme_club");
   await afterMicrotasks();
-  expect(screen.getByRole("button", { name: "Copy Authorized redirect URI" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Copy Redirect URI" })).toBeTruthy();
   expect(screen.getByText("Redirect URI out of date")).toBeTruthy();
   expect(screen.getByText(BEFORE)).toBeTruthy();
   expect(document.body.textContent).toContain(
-    "Add the current redirect URI to its Authorized redirect URIs in Google Cloud",
+    "Add the current redirect URI to its redirect URIs at the vendor",
   );
 });
 
-test("a product whose client lists the address now, or a reader not told notices, reads none", async () => {
+test("an integration whose client lists the address now, or a reader not told notices, reads none", async () => {
   mount("google_cloud");
   await afterMicrotasks();
   expect(screen.queryByText("Redirect URI out of date")).toBeNull();
   cleanup();
-  mount("google_play", MOVED, { ...ADMIN, grants: ["worklet"] });
+  mount("acme_club", MOVED, { ...ADMIN, grants: ["worklet"] });
   await afterMicrotasks();
   expect(screen.queryByText("Redirect URI out of date")).toBeNull();
 });

@@ -20,7 +20,7 @@ const (
 // MaxAtlasSourceStandingBytes bounds a source's standing as stored. Its widest
 // plain form, 200 scopes (one per server internal/config admits) of a 40-byte
 // id, 16 refused parts of three 512-byte texts, a 2,000-byte error and every
-// count at 19 digits, is 53,038 bytes (TestTheWidestAtlasStandingFitsItsBound);
+// count at 19 digits, is 53,035 bytes (TestTheWidestAtlasStandingFitsItsBound);
 // its writer cuts text a vendor makes wider by escaping until it fits. Its
 // read decides a person's ask for a read, so it waits its reply's crossing:
 // 2.5 s at the floor, a typical standing of 2 KB inside the term.

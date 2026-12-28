@@ -131,11 +131,8 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/confluence"
 	"github.com/crewlet/crewlet/internal/coord"
-	"github.com/crewlet/crewlet/internal/costlimit"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/googlecloud"
-	"github.com/crewlet/crewlet/internal/googlegrowth"
-	"github.com/crewlet/crewlet/internal/googleplay"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/jira"
@@ -337,8 +334,6 @@ type Service struct {
 	clock func() time.Time
 	fleet fleettime.Clock
 	trips *trips.Pages
-	// stepChecks is the node's budget for one requirement's check.
-	stepChecks *costlimit.Limiter
 
 	// guard decides every route and the credential write one adds. No chart: no
 	// verb here asks a relation.
@@ -410,7 +405,6 @@ func New(opts Options) (*Service, error) {
 		consents:       opts.Consents,
 		clock:          now,
 		fleet:          opts.FleetTime,
-		stepChecks:     newStepCheckLimiter(now),
 		guard:          authz.ContextGuard(authz.NoChart{}, opts.FleetTime),
 		writer: setup.Writer{
 			Secrets: opts.Secrets,
@@ -911,8 +905,7 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 		// in the document.
 		block := company.Integrations.GoogleCloud
 		guide = googlecloud.Guide()
-		reqs = append(googlecloud.Requirements(company.Name, block, s.resolve),
-			googlegrowth.SignInClient(block, s.resolve)...)
+		reqs = googlecloud.Requirements(company.Name, block, s.resolve)
 		// THE KEY ALONE IS NOT A CONNECTION ANYBODY STARTED: the form makes it
 		// when it opens (MintFirst), and a form opened and closed is nothing
 		// to pause or finish.
@@ -924,15 +917,6 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 		block := company.Integrations.SSH
 		guide = sshint.Guide()
 		reqs = sshint.Requirements(block, s.resolve)
-		configured = block != nil
-		enabled = block != nil && block.Enabled
-	case integration.KindGooglePlay:
-		// No roster and no credential: agents sign in as their growth
-		// identities, which the Google identity pass makes, and publishing is
-		// held for an administrator.
-		block := company.Integrations.GooglePlay
-		guide = googleplay.Guide()
-		reqs = googleplay.Requirements(company)
 		configured = block != nil
 		enabled = block != nil && block.Enabled
 	default:

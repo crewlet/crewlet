@@ -15,7 +15,6 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/exec"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/check"
-	"github.com/crewlet/crewlet/internal/googleplay"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -138,20 +137,20 @@ func TestARunIsToldWhatCrewletsCheckReadBeforeIt(t *testing.T) {
 }
 
 // A STEP ITS CHECK READS ON ITS WAY BINDS NO BROWSER RUN: the release the step
-// waits on is still rolling out at Google Play, so the check made before the run reads
+// waits on is still rolling out at the shop, so the check made before the run reads
 // it in progress; the run is refused, and the step reads checking, which the
 // plan watches. Mutation: bind a run on a check that reads it pending, and
 // this fails.
 func TestAStepItsCheckReadsOnItsWayBindsNoBrowserRun(t *testing.T) {
 	t.Parallel()
 	reads := func(context.Context, bool) (check.Bounds, map[string]check.Prober, error) {
-		return check.Bounds{Probes: googleplay.Probes(),
-			Values: map[string]map[string][]string{"google_play": {"app": {"com.acme.mobile"}}},
-		}, map[string]check.Prober{"google_play": runningProber{}}, nil
+		return check.Bounds{Probes: releaseProbes(),
+			Values: map[string]map[string][]string{"shop": {"app": {"com.acme.mobile"}}},
+		}, map[string]check.Prober{"shop": runningProber{}}, nil
 	}
 	handler := func(r exec.Request) exec.Response {
-		if r.Method+" "+r.Path == "GET /setup/integrations/google_play" {
-			return evals.JSON(map[string]any{"key": "google_play", "requirements": []any{}})
+		if r.Method+" "+r.Path == "GET /setup/integrations/shop" {
+			return evals.JSON(map[string]any{"key": "shop", "requirements": []any{}})
 		}
 		return assistanttest.Routes(nil)(r)
 	}
@@ -162,7 +161,7 @@ func TestAStepItsCheckReadsOnItsWayBindsNoBrowserRun(t *testing.T) {
 			evals.Call("p1", catalog.StartPlanTool, map[string]any{"title": "Ship the release", "steps": []any{
 				map[string]any{"id": "announce", "title": "Announce the build once it is out", "kind": "outside",
 					"open": map[string]any{"integration": "meta_ads", "place": "system_users"},
-					"check": map[string]any{"kind": "vendor_probe", "integration": "google_play", "probe": "track",
+					"check": map[string]any{"kind": "vendor_probe", "integration": "shop", "probe": "track",
 						"target": map[string]any{"app": "com.acme.mobile", "track": "production"},
 						"cond":   map[string]any{"op": "equals", "value": "completed"}}}}}),
 			evals.Say("Planned.")}})
@@ -204,11 +203,11 @@ func TestARequirementCheckTheRouteCouldNotReadIsUnread(t *testing.T) {
 		t.Fatal(err)
 	}
 	handler := assistanttest.Routes(map[string]exec.Response{
-		"GET /setup/integrations/google_play": evals.JSON(map[string]any{"key": "google_play",
-			"requirements": []any{map[string]any{"field": "developer_accounts", "label": "Developer account",
+		"GET /setup/integrations/shop": evals.JSON(map[string]any{"key": "shop",
+			"requirements": []any{map[string]any{"field": "account", "label": "Developer account",
 				"kind": "id", "required": true, "present": false}}}),
-		"GET /setup/integrations/google_play/requirements/developer_accounts/check": evals.JSON(
-			map[string]any{"kind": "google_play", "field": "developer_accounts", "outcome": "unread",
+		"GET /setup/integrations/shop/requirements/account/check": evals.JSON(
+			map[string]any{"kind": "shop", "field": "account", "outcome": "unread",
 				"said": said, "at": "2026-12-04T10:00:00Z"}),
 	})
 	admin := evals.Person("ada", "ada", iam.GrantAdmin)
@@ -218,10 +217,10 @@ func TestARequirementCheckTheRouteCouldNotReadIsUnread(t *testing.T) {
 			evals.Call("p1", catalog.StartPlanTool, map[string]any{"title": "List the app", "steps": []any{
 				map[string]any{"id": "account", "title": "Register the developer account", "kind": "outside",
 					"open": map[string]any{"integration": "meta_ads", "place": "system_users"},
-					"check": map[string]any{"kind": "requirement", "integration": "google_play",
-						"requirement": "developer_accounts"}}}}),
+					"check": map[string]any{"kind": "requirement", "integration": "shop",
+						"requirement": "account"}}}}),
 			evals.Say("Planned.")}})
-	accepted, err := f.Ask("plan", "List the app on Google Play", nil)
+	accepted, err := f.Ask("plan", "List the app at the shop", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

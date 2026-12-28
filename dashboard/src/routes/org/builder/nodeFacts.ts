@@ -204,7 +204,7 @@ export function unitsLedBy(draft: Draft, handle: string): DraftUnit[] {
 // ---------------------------------------------------------------------------
 
 /** The tools a seat or unit field depends on, as the company document names their blocks. */
-export type Tool = "jira" | "confluence" | "atlassian" | "google_cloud" | "ssh" | "google_play";
+export type Tool = "jira" | "confluence" | "atlassian" | "google_cloud" | "ssh";
 
 /** How each tool is named on screen. */
 export const TOOL_NAMES: Readonly<Record<Tool, string>> = {
@@ -213,7 +213,6 @@ export const TOOL_NAMES: Readonly<Record<Tool, string>> = {
   atlassian: "Atlassian",
   google_cloud: "Google Cloud",
   ssh: "SSH",
-  google_play: "Google Play",
 };
 
 /**

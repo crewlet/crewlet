@@ -10,8 +10,7 @@
  *
  * IN THE VENDOR'S OWN TERMS. A level is the identifier the vendor's API takes
  * (a Jira project role id; a Confluence space role id, or
- * sorted "<op>:<target>" permissions; Google Play's `read`, `operate` or
- * `administer`, Crewlet's own; Google Cloud's `viewer`, `operator` or
+ * sorted "<op>:<target>" permissions; Google Cloud's `viewer`, `operator` or
  * `administer`, Crewlet's own sets of Google's predefined roles) and is drawn
  * under the vendor's exact name, which `options` carries. Jira's and
  * Confluence's lists are read live from the vendor, so no list of them lives
@@ -189,8 +188,6 @@ export interface AccessOptions {
   scope_listed?: string[];
   /** Why the entries could not be listed, in a person's words; absent where they were. */
   scope_unlisted?: string;
-  /** Whether the vendor did not answer the listing (Crewlet asks again shortly), apart from a refusal. */
-  scope_unanswered?: boolean;
   /** Whether `scope` was read just now, so an empty one means the vendor has none to offer. */
   scope_live?: boolean;
   /** Whether a scope entry outside `scope` may be typed. */
@@ -414,9 +411,7 @@ export type AccessLaneStatus =
   | "refused"
   | "changed_at_vendor"
   | "needs_you"
-  | "preparing"
   | "next_sync"
-  | "role_unchecked"
   | "in_sync"
   | "off_account_kept"
   | "off"
@@ -479,18 +474,10 @@ export type AccessIdentityMode = "own" | "company";
 
 /** Where a seat's identity at a vendor stands: one chip set for every vendor. */
 export type AccessIdentityStatus =
-  | "company"
-  | "none"
-  | "preparing"
-  | "ready"
-  | "unchecked"
-  | "wrong_role"
-  | "wrong_team"
-  | "refused"
-  | "replacing";
+  "company" | "none" | "ready" | "wrong_role" | "wrong_team" | "refused" | "replacing";
 
 /** Whose identity signs the seat's calls now; `none` is a seat whose calls are refused. */
-export type AccessIdentityHolds = "own" | "company" | "none";
+type AccessIdentityHolds = "own" | "company" | "none";
 
 /** A seat's identity at a vendor, worded by the engine. */
 export interface AccessIdentity {
@@ -551,29 +538,12 @@ export interface AccessIdentityGuide {
   role: string;
   never?: string;
   steps: AccessGuideStep[];
-  /** The seat's entries to add it to, each with where it stands once checked. */
-  entries?: AccessIdentityEntry[];
-  /** When the vendor can find a new identity, while it is getting ready. */
-  ready_at?: string;
   /** The vendor's page as a button, only where no step links it. */
   link?: AccessGuideLink;
   note?: VendorTextPart[];
   back: AccessGuideBack;
   make?: AccessGuideMake;
   checks: AccessGuideCheck[];
-}
-
-/** Where a seat's identity stands on one scope entry. */
-type AccessEntryState = "missing" | "applying" | "added" | "wrong_role" | "unchecked" | "";
-
-/** One of a seat's scope entries as a check found its identity there. */
-export interface AccessIdentityEntry {
-  id: string;
-  name?: string;
-  group?: string;
-  /** Empty before any check read it. */
-  state: AccessEntryState;
-  role?: string;
 }
 
 interface AccessGuideStep {
@@ -592,12 +562,10 @@ interface AccessGuideLink {
   url: string;
 }
 
-/** What a person brings back from the vendor: a token, or nothing. */
-export interface AccessGuideBack {
-  kind: "token" | "nothing";
+/** The token a person brings back from the vendor: the field it is pasted in, and what Crewlet does with it. */
+interface AccessGuideBack {
+  label: string;
   hint?: VendorTextPart[];
-  label?: string;
-  text?: VendorTextPart[];
 }
 
 /** Crewlet making the identity itself, or why it cannot now. */

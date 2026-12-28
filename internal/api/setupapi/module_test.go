@@ -503,6 +503,7 @@ var (
 	backlogDigest      = strings.ReplaceAll(moduletest.Digest, "11", "12")
 	shelfDigest        = strings.ReplaceAll(moduletest.Digest, "11", "13")
 	sharedDigest       = strings.ReplaceAll(moduletest.Digest, "11", "14")
+	clubDigest         = strings.ReplaceAll(moduletest.Digest, "11", "15")
 )
 
 // A CHAT FROM A MODULE ASKS WHEN AN AGENT SHOWS THAT IT WORKS, beside what the module asks

@@ -12,11 +12,10 @@ import (
 	"github.com/crewlet/crewlet/internal/growth"
 )
 
-// THE DASHBOARD READS THE GROWTH WIRE AS THE ENGINE WRITES IT: the classes,
-// acts, levels and account states it draws, and every object it reads (an
-// account, a connection, a vendor role, a held call's card and a spending
-// product's caps), held both ways: every field the dashboard declares is sent,
-// and every field the engine sends is declared. Each value is written with
+// THE DASHBOARD READS THE GROWTH WIRE AS THE ENGINE WRITES IT: the classes and
+// acts it draws, and every object it reads (an account, a held call's card and
+// a spending product's caps), held both ways: every field the dashboard
+// declares is sent, and every field the engine sends is declared. Each value is written with
 // every field set, so an optional field is in the answer and in the check.
 //
 // Mutation: drop `moved` from GrowthCard, add a field to growth.Account that
@@ -32,17 +31,10 @@ func TestTheDashboardReadsTheGrowthWire(t *testing.T) {
 		}
 	}
 	holdUnion(t, "GrowthAct", acts)
-	holdUnion(t, "GrowthLevel", growth.Levels())
-	holdUnion(t, "GrowthAccountState", growth.AccountStates())
 
 	account := growth.Account{Kind: "meta_ads", Connection: "main", ID: "1234567890", Name: "Nimbus",
-		Currency: "EUR", TimeZone: "Europe/Berlin", Detail: "com.example.nimbus", State: growth.AccountServing,
-		Roles: []string{"standard"}}
+		Currency: "EUR", TimeZone: "Europe/Berlin"}
 	holdObject(t, "GrowthAccount", account)
-	holdObject(t, "GrowthConnection", growth.Connection{ID: "main", Name: "Nimbus", Identity: "reader@example.com",
-		State: "connected", RolesHeld: []string{"standard"}, Accounts: []growth.Account{account}, Open: true})
-	holdObject(t, "GrowthRoleOffer", growth.RoleOffer{ID: "standard", Name: "Standard", Note: "Changes campaigns.",
-		Classes: []growth.Class{growth.ClassRead}, Levels: []growth.Level{growth.LevelRead}})
 	change := growth.CardChange{Field: "amount_micros", Label: "Daily budget", Before: "1", After: "2", Money: true}
 	act := growth.CardAct{Target: "Spring sale", Summary: "Raise the daily budget", Changes: []growth.CardChange{change},
 		Danger: true, Text: "Thanks", TextLimit: 350, TargetExcerpt: "Great", TargetRating: 5, TargetAuthor: "A reader"}

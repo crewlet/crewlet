@@ -9,14 +9,6 @@ import { expect, test } from "vitest";
 import type { AdvisorNotice, AdvisorRegisteredClient } from "~/protocol/advisor.ts";
 import { hostOf, signInPlace, staleClientOf } from "./redirectMoved.ts";
 
-const google: AdvisorRegisteredClient = {
-  vendor: "google",
-  id: "123456789012-abcdefghij.apps.googleusercontent.com",
-  label: "123456789012-abcdefgh…",
-  uses: [{ name: "google_play", title: "Google Play" }],
-  redirect: "https://old-tunnel.example.com/webhooks/mcp-oauth",
-  at: "2026-01-01T09:00:00Z",
-};
 const server: AdvisorRegisteredClient = {
   vendor: "mcp",
   id: "search-client",
@@ -43,17 +35,12 @@ const notices: AdvisorNotice[] = [
     subject: { kind: "company" },
     redirect: {
       uri: "https://crewlet.example.com/webhooks/mcp-oauth",
-      clients: [google, server, app],
+      clients: [server, app],
     },
   },
 ];
 
-test("a client is signed in again where a person signs in: Google's page, a server's or a module's", () => {
-  expect(signInPlace(google)).toEqual({
-    path: ["company", "integrations", "google"],
-    query: { tab: "settings", product: "google_play" },
-    label: "Open Google sign-in",
-  });
+test("a client is signed in again where a person signs in: a server's page or a module's", () => {
   expect(signInPlace(server)).toEqual({
     path: ["settings", "mcp-tools", "servers", "search"],
     query: { tab: "connection" },
@@ -67,14 +54,12 @@ test("a client is signed in again where a person signs in: Google's page, a serv
 });
 
 test("a page finds its client by any connection sharing it, and nothing while none is stale", () => {
-  expect(staleClientOf(notices, ["google_play"])).toBe(google);
-  expect(staleClientOf(notices, ["google_cloud", "google_play"])).toBe(google);
   expect(staleClientOf(notices, ["acme_club"])).toBe(app);
   expect(staleClientOf(notices, ["acme_shop"])).toBe(app);
   expect(staleClientOf(notices, ["google_cloud"])).toBeUndefined();
   expect(staleClientOf(notices, ["search"])).toBeUndefined();
-  expect(staleClientOf(notices.slice(0, 1), ["google_play"])).toBeUndefined();
-  expect(staleClientOf(undefined, ["google_play"])).toBeUndefined();
+  expect(staleClientOf(notices.slice(0, 1), ["acme_club"])).toBeUndefined();
+  expect(staleClientOf(undefined, ["acme_club"])).toBeUndefined();
 });
 
 test("an address is said by its host", () => {

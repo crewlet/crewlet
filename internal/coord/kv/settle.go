@@ -300,7 +300,6 @@ var (
 		{keys: coord.DocumentFilter(coord.PushDeviceClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.PushToldClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.CompanyExportClass), class: smallValue},
-		{keys: coord.DocumentFilter(coord.GoogleIdentityClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.OperatorLimitsClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.EmailStopClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.NodesAwayClass), class: nodesAwayValue},

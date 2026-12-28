@@ -5,8 +5,7 @@
  * # Grouped by need, Crewlet's own service first
  *
  * Chat, Work tracking, Docs and knowledge, Code, Cloud and
- * Infrastructure, then the apps a company grows with: Mobile apps
- * and Advertising (`categories.ts`). Each of
+ * Infrastructure, and Advertising (`categories.ts`). Each of
  * Crewlet's own services opens its group (Chatlet, Worklet, Doclet, Gitlet), so
  * the built-in answer to a need sits beside the apps that answer it in its
  * place, with In use or Not in use on its line. Each names Crewlet beside
@@ -20,9 +19,8 @@
  *
  * `#/company/integrations/{kind}` selects a line: an app's key, a surface
  * (`jira`, `confluence`, the `forge` relay and `atlassian` select Jira's
- * line, on the Atlassian page), a service (`worklet`, `doclet`, `chat`,
- * `gitlet`), or `google`, the connection every Google product shares; an
- * app's tab and form are its query (`address.ts`).
+ * line, on the Atlassian page) or a service (`worklet`, `doclet`, `chat`,
+ * `gitlet`); an app's tab and form are its query (`address.ts`).
  * The bare address shows what the company has active, and `store` everything
  * it can add (`store/Store.tsx`).
  *
@@ -62,7 +60,6 @@ import {
   type DirectoryGroup,
 } from "@crewlethq/ui";
 import { ObjectHeader } from "~/app/frame/ObjectHeader.tsx";
-import { VendorMark } from "@crewlethq/icons";
 import { ChevronLeftGlyph, KeyGlyph, PlusGlyph } from "@crewlethq/icons/glyphs";
 import { href, useRoute } from "~/app/router.tsx";
 import { useFillScreen } from "~/app/fill.tsx";
@@ -87,13 +84,11 @@ import {
 } from "./model.ts";
 import { NewConnection } from "./Another.tsx";
 import { AppPane } from "./AppPane.tsx";
-import { SHOWN, entryOf, type Group, type Line } from "./categories.ts";
+import { DIRECTORY, entryOf, type Group, type Line } from "./categories.ts";
 import { active, Landing } from "./Landing.tsx";
 import { ServicePane } from "./ServicePane.tsx";
 import { ServiceDot, ServiceMark, useDisconnect } from "./parts.tsx";
-import { GOOGLE, connectionTo } from "./address.ts";
-import { googlePlace } from "./google.ts";
-import { GooglePane, googleWords } from "./GooglePane.tsx";
+import { connectionTo } from "./address.ts";
 import { MODULE_CATEGORIES } from "./store/categories.ts";
 import { STORE, storeHref } from "./store/modules.ts";
 import { EntryMark } from "./EntryMark.tsx";
@@ -117,12 +112,10 @@ export function directoryGroups(
     kind,
     model,
     services,
-    catalog = CATALOG,
   }: {
     kind?: string | undefined;
     model: Model | null;
     services: BuiltInService[];
-    catalog?: readonly Entry[];
   },
 ): DirectoryGroup[] {
   return shown.map((group) => ({
@@ -143,18 +136,7 @@ export function directoryGroups(
           status: <ServiceDot service={s} />,
         };
       }
-      if (line.kind === "google") {
-        const words = model ? googleWords(googlePlace(model)) : null;
-        return {
-          key: line.key,
-          href: itemHref,
-          selected,
-          mark: <VendorMark vendor="google" size="md" />,
-          label: "Google",
-          ...(words ? { status: <StatusDot tone={words.tone}>{words.label}</StatusDot> } : {}),
-        };
-      }
-      const app = entryOf(line, catalog)!;
+      const app = entryOf(line)!;
       const appTool = model?.byKey.get(app.key);
       // A PRODUCT'S STATE IS ITS OWN: Jira says nothing while only
       // Confluence is connected.
@@ -186,11 +168,7 @@ export function groupsInUse(
   return shown
     .map((group) => ({
       ...group,
-      lines: group.lines.filter((line) =>
-        line.kind === "google"
-          ? googleWords(googlePlace(model)) !== null
-          : active(line, model, services),
-      ),
+      lines: group.lines.filter((line) => active(line, model, services)),
     }))
     .filter((group) => group.lines.length > 0);
 }
@@ -309,16 +287,13 @@ function Directory({
   const service = services.find((s) => s.key === kind);
   const tool = model ? toolFor(model, kind) : undefined;
   const entry = CATALOG.find((e) => e.key === kind || e.surfaces.some((s) => s.key === kind));
-  const product = SHOWN.flatMap((g) => g.lines).find(
+  const product = DIRECTORY.flatMap((g) => g.lines).find(
     (l): l is Extract<Line, { kind: "product" }> => l.kind === "product" && l.key === kind,
   );
   // THE CRUMB NAMES WHAT THE PAGE IS ABOUT, not the segment.
-  const google = kind === GOOGLE;
-  const crumb = google
-    ? "Google"
-    : store
-      ? "Store"
-      : (service?.name ?? product?.name ?? entry?.name ?? tool?.entry.name);
+  const crumb = store
+    ? "Store"
+    : (service?.name ?? product?.name ?? entry?.name ?? tool?.entry.name);
   const title = installed?.find((m) => m.name === module)?.title;
   usePageLabels(
     useMemo(
@@ -334,13 +309,16 @@ function Directory({
   // THE SCREEN'S WIDTH, the question the kit's one-pane rule answers.
   const onePane = useScreenBelow(PHONE_BREAKPOINT);
   const groups = useMemo(() => {
-    if (!model) return directoryGroups(SHOWN, { kind, model, services });
-    const inUse = directoryGroups(groupsInUse(SHOWN, model, services), { kind, model, services });
+    if (!model) return directoryGroups(DIRECTORY, { kind, model, services });
+    const inUse = directoryGroups(groupsInUse(DIRECTORY, model, services), {
+      kind,
+      model,
+      services,
+    });
     return withModules(inUse, installed ?? [], model.tools, { kind, module });
   }, [kind, model, services, installed, module]);
 
   let pane: ReactNode;
-  const cloud = model?.byKey.get("google_cloud");
   if (store) {
     pane = model ? (
       <Store name={module} model={model} services={services} modules={model.modules} />
@@ -349,10 +327,6 @@ function Directory({
     );
   } else if (service) {
     pane = <ServicePane key={service.key} service={service} model={model} />;
-  } else if (google && model && cloud) {
-    pane = <GooglePane model={model} onDisconnect={() => disconnect(cloud)} />;
-  } else if (google && !model) {
-    pane = <GoogleHeld />;
   } else if (tool && model) {
     pane = (
       <AppPane
@@ -453,22 +427,6 @@ function HeldPane({ entry }: { entry: Entry }) {
   return (
     <>
       <ObjectHeader {...appHeading(entry, 36)} description={entry.description} />
-      <AdminNote />
-    </>
-  );
-}
-
-/** The Google page for a reader without Admin. */
-function GoogleHeld() {
-  return (
-    <>
-      <ObjectHeader
-        kind="Integration"
-        icon="plug"
-        mark={<VendorMark vendor="google" size={36} />}
-        title="Google"
-        description="One connection for every Google product your agents use."
-      />
       <AdminNote />
     </>
   );

@@ -96,7 +96,6 @@ const SURFACE_NAMES: Record<string, string> = {
   google_cloud: "Google Cloud",
   ssh: "SSH",
   meta_ads: "Meta Ads Manager",
-  google_play: "Google Play",
 };
 
 /** The tool an engine surface belongs to (`google_cloud` is Google Cloud's). */
@@ -131,14 +130,6 @@ export const CATALOG: Entry[] = [
     vendor: INTEGRATION_VENDORS.meta_ads,
     surfaces: surfacesOf("meta_ads"),
     doc: "meta-ads",
-  },
-  {
-    key: "google_play",
-    name: "Google Play",
-    description: "Store listings, reviews and replies, releases, products, prices and vitals.",
-    vendor: INTEGRATION_VENDORS.google_play,
-    surfaces: surfacesOf("google_play"),
-    doc: "google-play",
   },
   {
     key: "google_cloud",

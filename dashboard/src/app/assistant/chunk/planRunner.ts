@@ -29,9 +29,7 @@
  * and another tab included ([rearm]); each action is first claimed on the
  * plan (`planLease.ts`), so of every view that would run it, one does, once.
  * What ran lives in this page view's memory: the drawer closing and opening
- * keeps it. Each agent's identity this tab read again at the vendor is the one
- * fact a reload keeps (session storage), so a card drawn again never asks the
- * vendor, or the person's step-up, a second time without a press.
+ * keeps it.
  *
  * CHECKED BEFORE ITS RUN: a vendor step its own check reads is checked first,
  * unless a check read it within [ASSISTANT_PLAN_CHECK_GAP_MS] or let its run
@@ -86,7 +84,6 @@ import {
   type AssistantPlanStepState,
 } from "~/contract/assistant.ts";
 import type { HandedFile } from "~/lib/desktop/handoff.ts";
-import { STORAGE_KEYS } from "~/lib/storage.ts";
 
 /**
  * The one quiet way out a step that waits on the person offers: its page's
@@ -114,10 +111,6 @@ export type RunnerAct =
   // it (`unconfirmed`); the step is still watched `by` its check or a read,
   // and the question is asked once `after` the run or change it follows.
   | { kind: "ask"; about?: AskAbout; after?: string; by?: "check" | "read" }
-  // A STEP ITS BROWSER RUN DID THAT CREWLET READS (an agent's own account
-  // invited): watched, its first look reading the agent's identity at the
-  // vendor again, as its sheet's own re-read does.
-  | { kind: "confirm" }
   // A CHANGE PREPARED, waiting on the person's approval on its own card.
   | { kind: "approve" }
   | { kind: "watch"; by: "check" | "read" }
@@ -132,16 +125,14 @@ export type AskAbout = "missing" | "unconfirmed";
 
 /**
  * Whether `act`'s watch reads the plan in place, never by the check move,
- * which would record the person's word for it: an
- * agent's own account read again, a step the plan reads (asked about or
+ * which would record the person's word for it: a
+ * step the plan reads (asked about or
  * not), and one that waits on the person somewhere else or on a change being
  * applied. Such a watch is held while the engine refuses its read with no
  * wait ([readRefused]).
  */
 export function readsInPlace(act: RunnerAct): boolean {
   switch (act.kind) {
-    case "confirm":
-      return true;
     case "watch":
     case "ask":
       return act.by === "read";
@@ -221,8 +212,8 @@ export function ranItsStep(run: AssistantPlanRun | undefined): boolean {
 
 /**
  * Whether a check since a step's finished browser run reads the step missing,
- * as the engine judges it (plan.Refuted): only then may it run again, so an
- * identity present or on its way is never invited twice.
+ * as the engine judges it (plan.Refuted): only then may it run again, so
+ * what is there or on its way is never made twice.
  */
 export function refuted(step: AssistantPlanStep): boolean {
   const run = step.run;
@@ -277,19 +268,17 @@ function followed(step: AssistantPlanStep): string {
 function watched(
   step: AssistantPlanStep,
   at: StepFacts,
-  act: Extract<RunnerAct, { kind: "watch" | "confirm" }>,
+  act: Extract<RunnerAct, { kind: "watch" }>,
 ): RunnerAct {
   if (!at.watchedOut) return act;
-  const by = act.kind === "confirm" ? "read" : act.by;
-  return { kind: "ask", about: "unconfirmed", after: followed(step), by };
+  return { kind: "ask", about: "unconfirmed", after: followed(step), by: act.by };
 }
 
 /**
  * What the runner does on `step` (ADR-0186): its check, then its browser run
- * until one did it, then its check again, or for a step Crewlet reads, its
- * identity read again; a change prepared (or a
- * setup form's filled), then approved by the person; a step in Crewlet that needs choices asked of Ask
- * Crewlet; a step the plan sees done watched. Only a step that truly needs
+ * until one did it, then its check again; a change prepared (or a setup form's
+ * filled), then approved by the person; a step in Crewlet that needs choices
+ * asked of Ask Crewlet; a step the plan sees done watched. Only a step that truly needs
  * the person waits, saying why: a value only they hold, a sign-in, another
  * integration's own setup, a step at a vendor no browser here reaches.
  */
@@ -319,15 +308,9 @@ export function runnerAct(step: AssistantPlanStep, at: StepFacts): RunnerAct {
         }
         return { kind: "ask", about: "missing", after: step.run!.turn_id, by };
       }
-      if (ranItsStep(step.run)) {
-        return watched(
-          step,
-          at,
-          step.watch === "read" ? { kind: "confirm" } : { kind: "watch", by },
-        );
-      }
-      // A REQUIREMENT AT THE VENDOR is its own check's, as a watch is.
-      if (step.watch || step.field) return watched(step, at, { kind: "watch", by });
+      if (step.watch) return watched(step, at, { kind: "watch", by });
+      // ITS RUN DID IT, which the plan's next read shows.
+      if (ranItsStep(step.run)) return watched(step, at, { kind: "watch", by: "read" });
       // DONE BY HAND, AND NOTHING CREWLET RUNS SEES IT: the one step whose
       // way out is the person's word.
       return {
@@ -408,14 +391,14 @@ export function runnerAct(step: AssistantPlanStep, at: StepFacts): RunnerAct {
 
 /**
  * What the dashboard does on `step` while the person walks through the plan
- * themselves: a step its browser run did that Crewlet checks or reads is
- * confirmed by that check, never by their word, so it is watched; null
- * otherwise, the step offering the person's own buttons.
+ * themselves: a step its browser run did that Crewlet checks is confirmed by
+ * that check, never by their word, so it is watched; null otherwise, the step
+ * offering the person's own buttons.
  */
 export function guideAct(step: AssistantPlanStep): RunnerAct | null {
   // A RUN A CHECK SINCE REFUTED is the person's to do again, with their buttons.
   if (step.kind !== "outside" || !ranItsStep(step.run) || !step.watch || refuted(step)) return null;
-  return { kind: "watch", by: step.watch === "read" ? "read" : "check" };
+  return { kind: "watch", by: "check" };
 }
 
 /**
@@ -525,8 +508,6 @@ interface Runs {
   act: { drawn: string | null; moved: number; before: number };
   /** Why the engine refused the check that ended a watch, by [watchKey] ([noteStopped]). */
   stops: Map<string, string>;
-  /** Why the vendor re-read of a step's agent did not finish, by step ([noteReread]). */
-  reread: Map<string, string>;
   /** The engine's newest refusal of a read of the plan, by step, while it stands ([ReadRefusal]). */
   refusals: Map<string, ReadRefusal>;
   /** The latest place in the send order ([nextSend]) of a request of the plan's the engine answered. */
@@ -618,7 +599,6 @@ function runsOf(plan: string): Runs {
       failed: new Map(),
       act: { drawn: null, moved: 0, before: 0 },
       stops: new Map(),
-      reread: new Map(),
       refusals: new Map(),
       answered: 0,
       busy: new Map(),
@@ -686,7 +666,6 @@ function ask(
     for (const step of steps) {
       for (const key of r.ran.keys()) if (key.startsWith(ranKey(step, ""))) r.ran.delete(key);
       forgetFailed(r, step, from);
-      r.reread.delete(step);
       r.held.delete(step);
       r.checked.delete(step);
       r.askedFrom.set(step, from);
@@ -933,7 +912,6 @@ export function claim(
   r.ran.set(ranKey(step, round), took);
   if (round !== CHECK_ROUND) r.asked.delete(step);
   forgetFailed(r, step, from);
-  r.reread.delete(step);
   changed();
   return true;
 }
@@ -1137,8 +1115,7 @@ export function noteFailed(
  * Why `step`'s act of `round` did not finish, or undefined: the one refusal
  * a press on the step tries again while the step's act is that one
  * ([sawAct]), never a check that ended its watch ([stoppedOf]), a hold on
- * its watch's reads ([holdOf]) nor its agent's re-read at the vendor
- * ([rereadFailedOf]).
+ * its watch's reads ([holdOf]).
  */
 export function failedOf(plan: string, step: string, round: string): string | undefined {
   return plans.get(plan)?.failed.get(ranKey(step, round))?.said;
@@ -1245,22 +1222,6 @@ export function answeredAfter(plan: string, at: number): boolean {
   return (plans.get(plan)?.answered ?? 0) > at;
 }
 
-/**
- * Say why the vendor re-read of `step`'s agent did not finish ([claimReread]);
- * null, its answer, clears it. Neither touches a hold on the step's reads.
- */
-export function noteReread(plan: string, step: string, said: string | null): void {
-  const r = runsOf(plan);
-  if (said !== null) r.reread.set(step, said);
-  else if (!r.reread.delete(step)) return;
-  changed();
-}
-
-/** Why the vendor re-read of `step`'s agent did not finish, or undefined ([noteReread]). */
-export function rereadFailedOf(plan: string, step: string): string | undefined {
-  return plans.get(plan)?.reread.get(step);
-}
-
 /** Whether `step`'s watch reads nothing on its own: the engine refused its read with no wait ([ReadRefusal]). */
 export function readHeldOn(plan: string, step: string): boolean {
   return holdOf(plan, step) !== undefined;
@@ -1322,86 +1283,6 @@ export function watchedOut(plan: string, key: string, now: number): boolean {
   return due !== undefined && now >= due;
 }
 
-/**
- * How many entries a tab remembers of each fact below: far more than one
- * plan's steps, so a step is never forgotten while its plan runs.
- */
-const TAB_MAX = 32;
-
-/**
- * A fact this tab keeps across a reload (session storage, which another tab
- * never reads), as plan and step ids only: read from storage once, kept to
- * its newest [TAB_MAX] entries.
- */
-function tabSet(key: string) {
-  let held: Set<string> | null = null;
-  // STORAGE IS UNTRUSTED INPUT: anything but a list of strings is none.
-  const read = (): Set<string> => {
-    if (held) return held;
-    let raw: unknown = [];
-    try {
-      raw = JSON.parse(sessionStorage.getItem(key) ?? "[]");
-    } catch {
-      raw = [];
-    }
-    held = new Set(Array.isArray(raw) ? raw.filter((v): v is string => typeof v === "string") : []);
-    return held;
-  };
-  const keep = (entries: Set<string>) => {
-    held = new Set([...entries].slice(-TAB_MAX));
-    try {
-      sessionStorage.setItem(key, JSON.stringify([...held]));
-    } catch {
-      // A blocked store: the fact lives for this page view only.
-    }
-  };
-  return {
-    has: (entry: string) => read().has(entry),
-    /** Remember `entry` as the newest. */
-    add(entry: string) {
-      const entries = read();
-      entries.delete(entry);
-      entries.add(entry);
-      keep(entries);
-    },
-    /** Forget `entry`; true where it was remembered. */
-    delete(entry: string): boolean {
-      const entries = read();
-      if (!entries.delete(entry)) return false;
-      keep(entries);
-      return true;
-    },
-    /** Read storage again on next use, as a reload does. */
-    reread() {
-      held = null;
-    },
-    clear() {
-      held = null;
-      try {
-        sessionStorage.removeItem(key);
-      } catch {
-        // A blocked store holds nothing to clear.
-      }
-    },
-  };
-}
-
-/** The agents' identities this tab read again at the vendor, by the run that did each step. */
-const rereadSeats = tabSet(STORAGE_KEYS.planSeatsReread);
-
-/**
- * Take the one read of `step`'s agent's identity at the vendor that follows
- * its browser run `run` by itself: true once per run in this tab, across a
- * card drawn again and a reload, so the vendor, and the person's step-up,
- * are asked again only at their own Check now.
- */
-export function claimReread(plan: string, step: string, run: string): boolean {
-  const entry = `${plan}\u0000${step}\u0000${run}`;
-  if (rereadSeats.has(entry)) return false;
-  rereadSeats.add(entry);
-  return true;
-}
-
 /** Hear the runner change; returns the function that stops listening. */
 export function onRunner(listener: () => void): () => void {
   listeners.add(listener);
@@ -1413,16 +1294,9 @@ export function runnerVersion(): number {
   return version;
 }
 
-/** Test seam: a page view no press armed, in a tab that read no identity again. */
+/** Test seam: a page view no press armed. */
 export function resetRunnerForTest(): void {
   plans.clear();
-  rereadSeats.clear();
   listeners.clear();
   version = 0;
-}
-
-/** Test seam: a reload of this tab, which keeps what it read and forgets every press. */
-export function reloadRunnerForTest(): void {
-  plans.clear();
-  rereadSeats.reread();
 }
