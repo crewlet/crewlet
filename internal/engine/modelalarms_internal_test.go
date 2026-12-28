@@ -113,14 +113,15 @@ func TestAModelsConditionIsTheFleetsStatusRecords(t *testing.T) {
 
 // A MODEL NOTHING SIGNS IN IS JUDGED ON EVERY NODE THAT WOULD RUN IT, so every
 // data node says the same of it, one that runs no model included: where an agent
-// on it may be placed, and for each helper that is on where the API is served: a
-// check of email runs nowhere while no agent has email. What each node is outlives
-// a listing that fails, as its rows do.
+// on it may be placed, on the mail servers for each check of an email, nowhere
+// while no agent has email, and where the API is served for every other helper that
+// is on. What each node is outlives a listing that fails, as its rows do.
 //
 // Mutations, each red: judge the judging node alone; read every node as one with
 // every role; leave the seat's placement out, or a node that is draining its
 // seats; leave a helper out, count one that is off, or look for one where the
-// duties run; forget what the nodes are once a listing fails.
+// duties run; look for the checks where the API is served, or for the others on a
+// mail server; forget what the nodes are once a listing fails.
 func TestAMissingSignInIsJudgedOnEveryNodeThatWouldRunTheModel(t *testing.T) {
 	t.Parallel()
 	c, seat := chainCompany(t,
@@ -133,11 +134,8 @@ func TestAMissingSignInIsJudgedOnEveryNodeThatWouldRunTheModel(t *testing.T) {
 	seat.LLM = org.ProviderKeys{"works"}
 	seat.Placement = placement.SeatPlacement{Labels: map[string]string{"gpu": "yes"}}
 	c.Config.Assistant.Model, c.Config.Advisor.Model = "asked", "advises"
+	config.RunEmailInTests()
 	c.Config.Email = config.Email{Enabled: true, Checks: config.EmailChecks{Model: "checks", SecondModel: "agrees"}}
-	var checked []string
-	if c.Config.EmailOn() {
-		checked = []string{"serves"}
-	}
 	now := time.Date(2026, 11, 17, 9, 0, 0, 0, time.UTC)
 	node := func(id string, labels map[string]string, roles ...string) placement.NodeProfile {
 		set, err := placement.ParseRoles(roles)
@@ -152,7 +150,7 @@ func TestAMissingSignInIsJudgedOnEveryNodeThatWouldRunTheModel(t *testing.T) {
 	leaving.Withdrawn = true
 	leases, fleet := &flakyLeases{Backend: coordmemory.New()}, coordmemory.NewFleet()
 	for _, n := range []placement.NodeProfile{judge, leaving, node("other", nil, "seats"),
-		node("serves", gpu, "data", "ingress")} {
+		node("serves", gpu, "data", "ingress"), node("mails", gpu, "data", "mail")} {
 		lease, _, err := leases.TryAcquire(t.Context(), coord.NodeResource(n.ID), coord.AcquireOptions{
 			Owner: n.ID + ":1", TTL: time.Minute, Meta: n.Meta()})
 		if err != nil || lease == nil {
@@ -166,16 +164,25 @@ func TestAMissingSignInIsJudgedOnEveryNodeThatWouldRunTheModel(t *testing.T) {
 	}
 	e := epochEngine(c)
 	e.backends, e.testNode, e.profile = &Backends{Coord: leases, Fleet: fleet}, "judge", judge
-	for _, step := range []string{"read", "not read again"} {
+	for _, step := range []struct {
+		what         string
+		fails, email bool
+		checks       []string
+	}{
+		{"the fleet read", false, true, []string{"mails"}},
+		{"the fleet not read again", true, true, []string{"mails"}},
+		{"email off", true, false, nil},
+	} {
+		leases.fail.Store(step.fails)
+		c.Config.Email.Enabled = step.email
 		var got statelog.Reading
 		e.entriesReading(t.Context(), now, &got)
 		for key, want := range map[string][]string{"works": {"leaving"}, "asked": {"serves"},
-			"advises": {"serves"}, "checks": checked, "agrees": checked, "idle": nil} {
+			"advises": {"serves"}, "checks": step.checks, "agrees": step.checks, "idle": nil} {
 			if on := conditionOf(t, got.Models, key).NoSignInOn; !slices.Equal(on, want) {
-				t.Errorf("with the fleet %s, nothing signs %s in on %v, want %v", step, key, on, want)
+				t.Errorf("with %s, nothing signs %s in on %v, want %v", step.what, key, on, want)
 			}
 		}
-		leases.fail.Store(true)
 	}
 }
 

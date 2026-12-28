@@ -385,7 +385,7 @@ type NodeStatusReader interface {
 // counted against them, by node ([coord.LiveNodeStatuses]), each with the
 // parts read names: the one read of every node's rows. Either one unreadable is
 // an error rather than a fleet with
-// no nodes, or one whose nodes all say nothing: "no node started github" drawn
+// no nodes, or one whose nodes all say nothing: "no node started tavily" drawn
 // over a store blip is the wrong thing to act on.
 func (s Sources) liveStatuses(ctx context.Context, read coord.NodeStatusRead) ([]coord.Lease,
 	map[string]coord.NodeStatusRecord, error) {

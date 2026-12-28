@@ -757,6 +757,9 @@ func (e *eventReading) decodedOf(whole bool) decodedStream {
 	if shells, ok := events.(shellsStopper); ok {
 		out.shells, out.shellsMore = sandbox.BoundShells(shells.shellsStopped())
 	}
+	if teller, ok := events.(reviewTeller); ok {
+		out.review = teller.reviewed()
+	}
 	if unread, why := e.records.short(); unread != "" {
 		if agents, ok := events.(subagentsOnRecord); ok && agents.subagentsOnRecord() && out.subagents == "" {
 			out.subagents = types.SubagentUnknown

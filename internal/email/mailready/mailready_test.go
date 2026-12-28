@@ -546,7 +546,7 @@ func TestTheEntriesMeanTheServersThatWereChosen(t *testing.T) {
 }
 
 // A SERVER KNOWS WHETHER THE NAME LEADS TO IT, before the company has a key, and one it doesn't
-// lead to hears that it takes no email, which is no fault: another one may be the mail server.
+// lead to hears where email goes instead, which is no fault: another one may be the mail server.
 // Where its own address isn't known, nor what the world is told, nobody can tell.
 //
 // Mutation: ask for the key, or take an address that isn't known for another one.
@@ -564,7 +564,7 @@ func TestAServerKnowsWhetherTheNameLeadsToIt(t *testing.T) {
 		"to it":                    {at(one.String()), []netip.Addr{one}, yes, []string{theMX, one.String()}},
 		"to its second address":    {at(two.String()), []netip.Addr{one, two}, yes, []string{two.String()}},
 		"to it and another":        {at(elses.String(), one.String()), []netip.Addr{one}, yes, nil},
-		"to another":               {at(elses.String()), []netip.Addr{one}, no, []string{elses.String(), "takes no email", enter, "a proxy hides it"}},
+		"to another":               {at(elses.String()), []netip.Addr{one}, no, []string{elses.String(), "goes there and not here", enter, "a proxy hides it"}},
 		"to nobody":                {at(), []netip.Addr{one}, no, []string{"no A entry", "If this server is to be it", enter}},
 		"to nobody, and who is it": {at(), nil, no, []string{"`A " + theMX + " ADDRESS`"}},
 		"and who is it":            {at(one.String()), nil, cantTell, []string{one.String()}},

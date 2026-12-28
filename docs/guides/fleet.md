@@ -241,7 +241,7 @@ roles: in memory it loses all of them at its next restart.
 embedded fleet as a leaf; a node with `data` is a member (or a client of an
 external cluster). Three pairings are **refused**, each refusal naming both
 ways out: a data node on a leaf, a broker member that holds no data, and
-`ingress` or `workers` on a node without `data`. Every data node holds the
+`ingress`, `mail` or `workers` on a node without `data`. Every data node holds the
 whole estate as a broker member; a node without data reaches it through one.
 
 **The broker admits only the fleet's own nodes.** A member's route port and
@@ -253,12 +253,6 @@ A node on another keyring is refused, counted in
 the key it presented. Keyring rotation moves the broker with no step of its
 own. Nothing is encrypted: keep the ports on a private network
 ([The fleet's broker admits only its own nodes](deployment.md#the-fleets-broker-admits-only-its-own-nodes)).
-
-**A capacity seal counts every broker.** Changing a log's byte ceiling restarts
-the fleet into maintenance mode, and the seal proving no queued request
-survived needs every data node and every broker member to acknowledge, whatever
-its roles
-([who has to acknowledge](retention.md#who-has-to-acknowledge)).
 
 ### A member that is gone for good
 
@@ -286,11 +280,10 @@ crewlet fleet broker remove node-c -confirm node-c
 
 The group counts a voter by its raft **peer id**, derived from its node id, and
 a member hears another's *name* only from that server itself. So once the
-survivors have restarted since the member died (a rolling upgrade does it, and
-so do the restarts a capacity seal takes), none can name it: `list` shows it as
-`(name unknown)` with its peer id. Removing by the node id you know still
-works, since the removal goes by the id the node id hashes to; if you no longer
-know which node it was, remove it by the peer id `list` shows:
+survivors have restarted since the member died (a rolling upgrade does it),
+none can name it: `list` shows it as `(name unknown)` with its peer id. Removing
+by the node id you know still works, since the removal goes by the id the node
+id hashes to; if you no longer know which node it was, remove it by the peer id `list` shows:
 
 ```
 crewlet fleet broker remove -peer 9iReXzcw -confirm 9iReXzcw
@@ -318,14 +311,14 @@ by node id or peer id.
 
 ## Node roles
 
-Every process declares what it is willing to do. The default is all five, the
+Every process declares what it is willing to do. The default is all six, the
 single-node deployment.
 
 ```yaml
 # Tier A, per node
 node:
   id: "${CREWLET_NODE_ID}"
-  roles: [data, gitlet, ingress, seats, workers]   # the default; omit the key
+  roles: [data, gitlet, ingress, mail, seats, workers]   # the default; omit the key
 ```
 
 | Role | What it does |
@@ -333,8 +326,9 @@ node:
 | `data` | Keeps the company's durable state on this node's disk: a full copy of the replicated estate (the tracker, the knowledge base, chat, the identity directory, the usage days, the artifacts, their datastores, Ask Crewlet's conversations, the seats' executor sessions and access history, Gitlet's repositories, the atlas, the Advisor's findings and the agents' emails) and the event log. The company's files are not under it: they are in the [object store](../concepts/object-store.md), which on the default `nats` backend is a stream the broker's members keep. The one role that is a promise about the **disk** rather than about work — see [Nodes that hold no data](#nodes-that-hold-no-data). It says nothing about the broker, which is the node's [broker kind](#the-broker-members-and-leaves) |
 | `gitlet` | Serves the company's git repositories, where the company sets [`code.backend: gitlet`](../concepts/gitlet.md): a disposable [cache](../concepts/gitlet.md#the-cache-on-a-gitlet-node) of them on this node's disk, sized by its Tier A [`gitlet` block](../concepts/configuration.md#gitlet), and git itself run for their clones, fetches and pushes. Needs `ingress`, whose listener its routes are served on — and so, in this release, `data` too. Does nothing for a company that hosts no code |
 | `ingress` | Serves the HTTP API: webhooks from every integration, the dashboard, the REST endpoints, and the tool bridge (`/mcp/{token}`) every seat's executor reaches its tools through from its box, which relays each call to the node holding the run's seat — served where the node is given `CREWLET_MCP_BRIDGE_URL`, or, for its own `direct` boxes alone, where it runs `seats` too (see [What a fleet needs](#what-a-fleet-needs)). A node without it serves the network only its [probes](../reference/api-endpoints.md#probes-on-a-node-without-ingress) on `api.port` |
+| `mail` | Makes the node a [mail server](deployment.md#a-mail-server): it takes the [agents' email](../concepts/email.md) from other mail servers, on a port of its own, and sends what agents write. Needs `data`, since it says that it has taken an email only once its own copy holds it. Does nothing for a company without email |
 | `seats` | Claims seat leases, spawns the agents, consumes their inboxes, runs turns. Answers its own seats' executor runs' tool calls — relayed to it over the broker by whichever `ingress` node a box's call reached, or, for a `direct` box, taken on its own listener on loopback, which a node without `ingress` serves on `api.port` to its own host alone — because a bridged session lives in the process holding the seat |
-| `workers` | The company-wide [singleton duties](../concepts/seat-ownership.md#singleton-duties): the scheduler tick, the maintenance sweep (retention, removed-seat mailbox retirement, and forgetting the chat read state and Home board of a human seat the company no longer has), the state-log trim, the object store's collector, the storage count, the identity sweep, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter, the machine history, the delegated decisions sweep, the launch-node watch, the integration reconcile loop, the atlas collect duty, and the atlas wake duty on one lease |
+| `workers` | The company-wide [singleton duties](../concepts/seat-ownership.md#singleton-duties): the scheduler tick, the maintenance sweep (retention, removed-seat mailbox retirement, and forgetting the chat read state and Home board of a human seat the company no longer has), the state-log trim, the object store's collector, the storage count, the fleet settings duty, the identity sweep, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter, the machine history, the delegated decisions sweep, the launch-node watch, the integration reconcile loop, the atlas collect duty, and the atlas wake duty on one lease |
 
 Roles decide what a node serves and which duties it holds. Only `data` decides
 **which state logs it applies**: a data node applies all fourteen (the
@@ -356,11 +350,10 @@ node that left for good has its runs judged gone. Nothing raises. So the engine 
 node presence and logs `fleet_role_unmanned` when a role has nobody doing it,
 and `fleet_role_manned` when it comes back.
 
-`gitlet` is the one role a company may not need: a company that does not set
-`code.backend: gitlet` hosts nothing to serve, so the role is reported unmanned
-only where the company hosts code. A role that stops being needed while nobody
-held it (code turned off) is logged once as `fleet_role_unneeded`, never as a
-Gitlet node coming back.
+`gitlet` and `mail` are the two roles a company may not need: `gitlet` is reported
+unmanned only where the company sets `code.backend: gitlet`, and `mail` only where
+it has [email](../concepts/email.md) on. A role that stops being needed while nobody
+held it is logged once as `fleet_role_unneeded`, never as a node coming back.
 
 **Which nodes to give `gitlet`.** Every ingress node a load balancer sends `/git/`
 to. A node that **lists** its roles serves git only if the list names it (a
@@ -387,10 +380,10 @@ members': no JetStream, no replica, no vote in any quorum. It suits a small,
 disposable agent host; [Running One Agent Somewhere Else](satellite-nodes.md)
 walks through one.
 
-It can run `seats` alone. `ingress` and `workers` read and write a node's own
-copy of the estate directly (the API's retention report, capacity, reanchor,
-eviction and backup surfaces, the scheduler, the trim), so Tier A refuses
-either without `data`, naming the field and why. The API's tracker,
+It can run `seats` alone. `ingress`, `mail` and `workers` read and write a node's
+own copy of the estate directly (the API's retention report, capacity, reanchor,
+eviction and backup surfaces, the emails a mail server takes, the scheduler, the
+trim), so Tier A refuses each without `data`, naming the field and why. The API's tracker,
 knowledge-base and chat routes and the operator's MCP do not need a local copy:
 they go through the router a seat's tools use, so a data node whose copy of
 those is out of service answers its operator from a peer's copy. A stateless
@@ -430,10 +423,7 @@ the broker:
   the stateless node.
 - **It is never counted as a copy.** The trim waits on data nodes' positions
   only, and the search fan-out divides its buckets between data nodes only (a
-  stateless node publishes to no state log). A capacity operation asks the data
-  nodes and every broker **member** to acknowledge, whatever their roles; a
-  leaf's broker queues nothing, so a stateless leaf is not asked
-  ([who has to acknowledge](retention.md#who-has-to-acknowledge)).
+  stateless node publishes to no state log).
 
 Seat admission on a stateless node asks a data node whether its copies of the
 tracker, the knowledge base and chat are level with their logs, so it claims no
@@ -692,9 +682,9 @@ crewlet fleet drain node-b
 - **`restart`**: the node drains, goes down and is started again, by
   [`crewlet run`](../reference/cli.md#crewlet-run) or by what always starts
   [`crewlet engine`](../reference/cli.md#crewlet-engine) again (Kubernetes,
-  systemd). `-mode` has it come back in a
-  [maintenance mode](retention.md#the-three-modes), or out of one, for that start
-  alone.
+  systemd). `-mode` has it come back in
+  [maintenance mode](../concepts/object-store.md#maintenance-mode), or out of it, for that
+  start alone.
 - **`drain`**: the node drains and stays up, taking no work and serving its
   dashboard, until somebody restarts it. What its agents had running in boxes
   there goes on until it is done, and the node keeps the seat of each of them that
@@ -941,9 +931,9 @@ nothing.
 when the first is back: a node is gone only beside another that was heard all that time. An
 alarm that stood before goes on standing.
 
-**Neither is raised** for a node somebody drained or stopped, for one in a
-[maintenance mode](retention.md#the-three-modes), for one that starts for the first time, or
-for one evicted from every log.
+**Neither is raised** for a node somebody drained or stopped, for one in
+[maintenance mode](../concepts/object-store.md#maintenance-mode), for one that starts for the
+first time, or for one evicted from every log.
 
 ### Removing a data node for good
 
@@ -1121,8 +1111,9 @@ nodes.
 ## Watching a fleet
 
 - **`fleet_role_unmanned`**: a job nobody is doing. Fix the roles. For
-  `gitlet`, said only where the company sets `code.backend: gitlet`;
-  `fleet_role_unneeded` is the role no longer being needed.
+  `gitlet`, said only where the company sets `code.backend: gitlet`, and for
+  `mail` only where it has email on; `fleet_role_unneeded` is the role no longer
+  being needed.
 - **`seats_unplaceable`**: a seat nobody may run. Fix the selector, start a node
   that matches, or clear what made the only matching node withdraw
   (`seats_shed_unserviceable` on that node).

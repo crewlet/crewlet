@@ -449,7 +449,7 @@ func TestANodeWithoutTheIngressRoleServesOnlyItsProbes(t *testing.T) {
 		{http.MethodGet, "/org"}, {http.MethodGet, "/events"},
 		{http.MethodGet, "/stream/snapshot"}, {http.MethodGet, "/query/agents"},
 		{http.MethodGet, "/ws/stream"}, {http.MethodGet, "/config"},
-		{http.MethodPost, "/webhooks/github"}, {http.MethodPost, "/config"},
+		{http.MethodPost, "/webhooks/jira"}, {http.MethodPost, "/config"},
 		{http.MethodPost, "/backup"}, {http.MethodPost, "/operator/mcp"},
 	} {
 		if got := statusOf(t, route[0], base+route[1]); got != http.StatusNotFound &&

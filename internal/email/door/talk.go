@@ -80,6 +80,15 @@ func soon(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeoutCause(ctx, answerTime, errClock)
 }
 
+// stillOpen is [Door.open] for an email, which is counted apart from the connection it came by.
+func (d *Door) stillOpen(ctx context.Context) verdict {
+	v := d.open(ctx)
+	if v.Outcome == Closed {
+		v.Outcome = LaterClosed
+	}
+	return v
+}
+
 // open is whether an email may come at this moment.
 func (d *Door) open(ctx context.Context) verdict {
 	if d.checks.areOver() {
@@ -129,7 +138,7 @@ func (t *Talk) Mail(ctx context.Context, envelope smtptalk.Envelope) (said smtpt
 	defer stop()
 	t.begin()
 	t.helo, t.from, t.to = envelope.Helo, envelope.From, nil
-	if v := t.door.open(ctx); v.stands() {
+	if v := t.door.stillOpen(ctx); v.stands() {
 		return t.say(v)
 	}
 	return goodSender
@@ -197,19 +206,25 @@ func (d *Door) roomOf(ctx context.Context, to mailtext.Address, target email.Tar
 		}
 		// Nobody knows who writes yet. So this asks for somebody of the company's own, whom the
 		// fewest limits hold of all who are owed an answer: where they have no room, nobody has.
+		// Only at a private address it is known, and nobody is owed one there.
 		probe.Kind, probe.Writer = email.KindMail, email.Party{Who: email.WhoPerson, Address: to}
+		if target.Private() {
+			probe.Writer.Who = email.WhoSystem
+		}
 	}
 	standing, err := d.asks.Book.Look(ctx, probe)
 	if err != nil {
 		return d.failed(ctx, LaterBook, err)
 	}
-	return roomFor(standing)
+	return roomFor(standing, target.Private())
 }
 
 // areHeldAlike is whether the same rules hold for what is written to both. A return address
-// stands for one email of the company's, so it is held like no other address.
+// stands for one email of the company's, and a private one is one writer's, so either is held
+// like no other address.
 func areHeldAlike(a, b email.Target) bool {
-	return a.Returned == uuid.Nil && b.Returned == uuid.Nil && a.Postmaster == b.Postmaster
+	isAlone := func(t email.Target) bool { return t.Returned != uuid.Nil || t.Private() }
+	return !isAlone(a) && !isAlone(b) && a.Postmaster == b.Postmaster
 }
 
 // isNotice is whether the message under way goes to a return address.

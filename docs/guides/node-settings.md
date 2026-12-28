@@ -3,7 +3,7 @@
 A node reads its settings from a file when its engine starts, `crewlet.yaml` or what `-config`
 names, and holds to them until the next start. The [Configuration
 Reference](../getting-started/configuration.md#tier-a) lists every one. This page is for whoever
-changes one: how, and which take more than a restart.
+changes one: how, which the whole fleet has one value of, and which take more than a restart.
 
 What the company is made of (its agents, models and integrations) isn't in this file. It is
 [the company's configuration](../concepts/configuration.md), and changing that restarts nothing.
@@ -155,6 +155,56 @@ change in it is a change for all of them, so Crewlet makes none. They find each 
 file each keeps beside it, `.crewlet.yaml@node-b.lock`. It stays when the node is gone: leave it
 there, and out of git.
 
+## Settings of the whole fleet
+
+Some settings have one value for all nodes, since they are about the streams the nodes keep together.
+Changing one restarts nothing. In the dashboard they are under **Settings › Nodes**, on **Settings for
+all nodes**. Or by command:
+
+```sh
+crewlet fleet set stream.replicas=3 -wait
+```
+
+| Setting | What it is |
+|---|---|
+| `stream.replicas` | In how many copies the broker keeps each stream, 1 to 5, at most one on each of its servers |
+| `stream.event_retention_hours` | How long events are kept, 0.25 to 87,600 hours (ten years). Each node's [event log](../concepts/event-system.md) keeps its own 30 days whatever this says |
+| `stream.tracker_log_max_bytes` and every other `stream.*_log_max_bytes` | How large [each log](retention.md#changing-a-logs-ceiling) may get |
+| `store.objects.nats_max_bytes` | How large [the files' bucket](../concepts/object-store.md#its-byte-reservation) may get, for a company whose files are in the fleet's own store |
+
+The fleet keeps the value, and a node with [`workers`](fleet.md#node-roles) brings the streams to it
+while the company works: the copies of one stream after another, the smallest first. A stream that
+something else changed is brought back. `crewlet fleet settings` says what each setting is to be, what
+the streams have, and what they wait for, such as a node that is away. `null` takes the fleet's value
+back, and the streams stay as they are.
+
+- **More copies than the broker has servers** are made once there are that many. A stream gets all of
+  its copies or none. A node that is away gets its own once it is back, and holds up nobody else's.
+- **A copy waits for room.** Each server that could get it has to keep a tenth of [what its broker may
+  store](deployment.md#the-room-the-streams-volume-needs) free with it.
+- **No copy is given up that may be the last whole one.** The broker keeps some without comparing
+  them. So a stream keeps all of its copies until each one that could stay is known to hold
+  everything. A node that is away holds this up only where nobody had compared its copy before.
+- **No stream changes while one of its servers may store less than its streams may take**, as one may
+  that started on a fuller volume. It would refuse the change for its own copy, and not open that copy
+  at its next start. `crewlet fleet settings` names it: give it a larger volume, or more
+  `stream.store_max_bytes` where you set that, and restart it.
+- **Fewer copies than a node needs are refused.** One whose [`stream.sync`](deployment.md#what-an-acknowledged-publish-has-reached)
+  is a time needs three, since a write may not be on its own disk yet.
+- **A shorter time for events deletes the older ones at once**, dead letters among them, and nothing
+  brings them back.
+- **A size never deletes anything.** It is written with its unit, as `16GiB`. A larger one waits until
+  each server with a copy has that much more room, and a smaller one until the log or bucket holds
+  less than its alarm would be raised at.
+
+`-check` says what a change would do, and changes nothing.
+
+A node's own file says only what streams are made with while nobody has set the value for the fleet, as
+at a company's first start. A log or bucket is always made with the size in the file, and gets the
+fleet's right after. A node whose file asks for more copies than the streams have, or for another time
+or size, raises [`fleet_setting_not_set`](../reference/alarms.md#every-alarm) with the command that sets
+it for the fleet.
+
 ## Settings that take more than a restart
 
 Files have to move with them, every node has to change at once, or they were settled when a
@@ -167,9 +217,6 @@ or goes on as before.
 | `node.id` | [Giving a node another id](#giving-a-node-another-id) |
 | `node.roles`, where it gives the node `data` or takes it; `store.scratch` | [Nodes that hold no data](fleet.md#nodes-that-hold-no-data) |
 | `store.objects.backend`, and the endpoint, bucket and prefix under `store.objects.s3` | [Moving the files to a bucket](../concepts/object-store.md#moving-the-files-to-a-bucket) |
-| `stream.event_retention_hours` | [How long events are kept](#how-long-events-are-kept) |
-| `stream.tracker_log_max_bytes` and every other `stream.*_log_max_bytes` | [Changing a log's ceiling](retention.md#changing-a-logs-ceiling) |
-| `stream.replicas` | [Replica count](deployment.md#replica-count) |
 | `stream.type`, `stream.url` | [An external NATS server](deployment.md#an-external-nats-server) |
 | `stream.cluster` | [Every node embeds a member of one cluster](deployment.md#every-node-embeds-a-member-of-one-cluster) |
 | `stream.leaf` | [The broker: members and leaves](fleet.md#the-broker-members-and-leaves) |
@@ -204,24 +251,3 @@ What it takes depends on the broker, whose copies are placed by their members' i
 - **Any other node** keeps its files. End its `crewlet run`, change `node.id` and start it. Then,
   if it holds data, [evict](retention.md#eviction) the old id, which the logs would otherwise wait
   for. A seat [pinned to the node](fleet.md#placement) by its old id has to name the new one.
-
-## How long events are kept
-
-Set `stream.event_retention_hours` before the first start: four streams take their age from it
-when they are made, and a node whose file gives another age than they have refuses to start,
-naming `max_age`. To change it later, change the streams first, then the nodes:
-
-1. With [the `nats` tool](deployment.md#reaching-an-embedded-fleets-broker-with-the-nats-tool),
-   on an external NATS server or an embedded cluster:
-
-   ```sh
-   for stream in CREWLET_EVENTS CREWLET_CUSTODY CREWLET_DLQ CREWLET_FAILED; do
-     nats stream update "$stream" --max-age=336h
-   done
-   ```
-2. On each node, one after another, `stream.event_retention_hours: 336` and a
-   [restart](fleet.md#restarting-or-draining-a-node). A node that is started in between with the
-   old age in its file doesn't start.
-
-A shorter age drops the older events at once. A node that is its own broker has no address the
-`nats` tool could reach, so it keeps the age it was first started with.

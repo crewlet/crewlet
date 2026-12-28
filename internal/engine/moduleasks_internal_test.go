@@ -252,6 +252,91 @@ func TestAProgramsPlanIsSentAsItWasAllowed(t *testing.T) {
 	}
 }
 
+// AN ID THAT ONE REQUEST BRINGS GOES INTO THE NEXT, in its address and its body, and where the
+// last is refused what the first began is thrown away. Whoever allows it reads its name where
+// it will stand, since nobody knows it before.
+func TestARequestUsesWhatAnEarlierOneBrought(t *testing.T) {
+	t.Parallel()
+	refuses := false
+	desk := &deskVendor{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if refuses && strings.HasSuffix(r.URL.Path, "/publish") {
+			r.URL.Path = "/locked/publish"
+		}
+		desk.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	settings := refundSettings(srv.URL)
+	e := connectedEngine(t, settings)
+	e.backends.Coord = coordmem.New()
+	drafts := srv.URL + "/api/drafts"
+	in := func(behind string) []any { return []any{drafts + "/", map[string]any{"from": "draft.id"}, behind} }
+	(&standInHost{Program: asktest.Program{"plan": func(context.Context, asktest.Question) (any, error) {
+		return map[string]any{
+			"class": "public", "to": "publish a notice", "staged": true,
+			"changes": []any{map[string]any{"about": "The notice", "text": "We moved to Bonn."}},
+			"writes": []any{
+				map[string]any{"name": "draft", "to": "open a draft", "method": "POST", "url": drafts, "as": "company", "answer": map[string]any{"id": "id"}},
+				map[string]any{"to": "write it", "method": "PUT", "url": in(""), "as": "company",
+					"body": []any{`{"draft":`, map[string]any{"from": "draft.id"}, `,"says":"We moved to Bonn."}`}},
+				map[string]any{"to": "publish it", "method": "POST", "url": in("/publish"), "as": "company"},
+			},
+			"undo": map[string]any{"to": "throw the draft away", "method": "DELETE", "url": in(""), "as": "company"},
+		}, nil
+	}}}).on(e)
+	runs(t, e, settings, moduletest.Moves())
+	c, err := e.connection("desk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	filed := builtin.ModuleTools(moduleTools{e}, routedGrowthAudit(t, &receivedAccess{}), nil, "desk", "", c.Module)
+	move := filed[slices.IndexFunc(filed, func(t *builtin.ModuleTool) bool { return t.RawName() == "move" })]
+	turn := &turnctx.Turn{RunID: "run-1", Seat: e.Company().Org.AgentSeatByHandle("ada"), Org: e.Company().Org}
+	args := map[string]any{"tickets": "12", "reason": "Bonn has them."}
+
+	for _, c := range []struct {
+		refuses bool
+		says    string
+		sent    []string
+	}{
+		{false, "did 3 of 3", []string{"POST /api/drafts ", `PUT /api/drafts/7 {"draft":7,"says":"We moved to Bonn."}`, "POST /api/drafts/7/publish "}},
+		{true, "Nothing was changed", []string{"POST /api/drafts ", `PUT /api/drafts/7 {"draft":7,"says":"We moved to Bonn."}`, "POST /locked/publish ", "DELETE /api/drafts/7 "}},
+	} {
+		desk.sent, refuses = nil, c.refuses
+		asked, refusal := move.PrepareHold(t.Context(), turn, args)
+		if refusal != nil {
+			t.Fatalf("nobody is asked: %s", refusal.Output)
+		}
+		if desk.count() != 0 {
+			t.Fatalf("before the yes the desk was sent %+v", desk.sent)
+		}
+		held := uuid.NewString()
+		run := sandbox.PendingRun{AgentHandle: "ada", TurnID: "t1", HeldCall: &sandbox.HeldCall{ID: held, Server: "desk",
+			Raw: "move", Tool: move.Name(), Binding: asked.Binding, LapsesAt: sandbox.HeldLapseIn(e.FleetTime())}}
+		card, err := e.GrowthCards().Card(t.Context(), run, args)
+		if err != nil || card == nil || len(card.Sends) != 4 {
+			t.Fatalf("the card is %+v, %v", card, err)
+		}
+		if w, u := card.Sends[1], card.Sends[3]; w.Address != drafts+"/{draft.id}" || w.Body != `{"draft":{draft.id},"says":"We moved to Bonn."}` ||
+			w.Undo || u.Address != drafts+"/{draft.id}" || u.Method != http.MethodDelete || !u.Undo {
+			t.Errorf("an administrator reads %+v, and of the undo %+v", w, u)
+		}
+
+		yes := tools.WithApproval(t.Context(), tools.Approval{By: "founder", HeldID: held, Binding: asked.Binding})
+		res, err := move.CallForTurn(yes, turn, args)
+		if err != nil || res.Failed != c.refuses || !strings.Contains(res.Output, c.says) {
+			t.Errorf("the agent reads %+v, %v", res, err)
+		}
+		var sent []string
+		for _, r := range desk.sent {
+			sent = append(sent, r.Request+" "+r.Body)
+		}
+		if !slices.Equal(sent, c.sent) {
+			t.Errorf("the desk was sent %q, want %q", sent, c.sent)
+		}
+	}
+}
+
 // budgetSettings is a company that caps what its agents may ask to spend at the desk, with
 // these for account act_7.
 func budgetSettings(url, caps string) string {
@@ -356,7 +441,7 @@ func TestTheAccountsToCapComeWithTheOffer(t *testing.T) {
 	runs(t, e, settings, moduletest.Budgets())
 	offer := func(revision string) seataccess.Options {
 		t.Helper()
-		offers := e.seatOffers(t.Context(), "desk", e.Company().Config, e.Company().Org, revision, false)
+		offers := e.seatOffers(t.Context(), "desk", e.Company().Config, e.Company().Org, revision)
 		if len(offers) != 1 || offers[0].ReadAt.IsZero() {
 			t.Fatalf("the desk offers %+v", offers)
 		}

@@ -52,13 +52,13 @@ describe("placeProblems", () => {
     const index = placeProblems(sent, {
       problems: [
         problem(["units", 0, "roles", 1, "goal"]),
-        problem(["units", 0, "children", 0, "roles", 0, "integrations", "github", "repos"]),
+        problem(["units", 0, "children", 0, "roles", 0, "integrations", "jira", "scope"]),
         problem(["units", 1]),
       ],
     });
     expect(index.byNode.get("seat:dev")?.map((p) => p.field)).toEqual([["goal"]]);
     expect(index.byNode.get("seat:sre")?.[0]).toMatchObject({
-      field: ["integrations", "github", "repos"],
+      field: ["integrations", "jira", "scope"],
       link: null,
       severity: "problem",
     });

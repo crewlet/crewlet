@@ -68,7 +68,10 @@ func TestWhereTheProcessorsWereIsSaid(t *testing.T) {
 	block := make([]byte, 1<<20)
 	p := whileWatched(t, time.Second, func() { hashes(block); allocates() })
 	hashed, is := placeAt(p.Busy, func(b Busy) Path { return b.Path }, "selfprofile.hashes")
-	if !is || hashed.In != "crypto/sha256.Sum256" || hashed.Of != "" || hashed.Cores <= 0.05 {
+	// A place that is listed was seen once at least, and Go counts a hundredth of a second for each time. How often
+	// this one is seen is the machine's load to say.
+	once := 0.01 / p.Seconds
+	if !is || hashed.In != "crypto/sha256.Sum256" || hashed.Of != "" || hashed.Cores < once/2 {
 		t.Errorf("a process that hashes is busy with %+v", p.Busy)
 	}
 	listed := p.Elsewhere + p.Collecting

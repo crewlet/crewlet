@@ -17,9 +17,17 @@ type suite struct {
 	products map[string]*Caller
 }
 
-func newSuite(t *testing.T) *suite {
+// newSuite is the module as its files stand, but for each old text that replace says is new.
+func newSuite(t *testing.T, replace ...string) *suite {
 	t.Helper()
-	d, err := module.ParseAll(moduletest.Unbundled(moduletest.Suite()))
+	bundle := moduletest.Suite()
+	for i := 0; i < len(replace); i += 2 {
+		if strings.Count(bundle, replace[i]) != 1 {
+			t.Fatalf("%q stands %d times in the suite", replace[i], strings.Count(bundle, replace[i]))
+		}
+		bundle = strings.Replace(bundle, replace[i], replace[i+1], 1)
+	}
+	d, err := module.ParseAll(moduletest.Unbundled(bundle))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,6 +95,36 @@ func TestAProductSignsInAsItsModuleDoes(t *testing.T) {
 	}
 }
 
+// WHAT A PRODUCT FETCHES WITH ITS MODULE'S KEY is another credential once the key is another,
+// though nothing of the product's own changed.
+func TestAProductFetchesAgainWithAnotherKeyOfItsModules(t *testing.T) {
+	const hosts, agents, costs = "hosts: [ads.suite.example.com]\n",
+		"    headers: {X-Account: \"{base.account}\", Authorization: \"Bearer {agent.token}\"}\n",
+		"    get: https://ads.suite.example.com/v1/costs/{args.month}\n"
+	s, given := newSuite(t, hosts, hosts+"\ncompany:\n  keeps:\n    ticket: {secret: true, issued: {post: https://ads.suite.example.com/v1/tickets, "+
+		"as: signed, value: token, lasts: 1h}}\n",
+		agents, agents+"  signed: {headers: {X-Key: \"{base.key}\"}}\n  company: {headers: {Authorization: \"Bearer {company.ticket}\"}}\n",
+		costs, costs+"    as: company\n"), 0
+	s.vendor.answer = func(w http.ResponseWriter, r seen, _ int) {
+		if strings.HasSuffix(r.url, "/v1/tickets") {
+			given++
+			fmt.Fprintf(w, `{"token": "ticket-%d"}`, given)
+			return
+		}
+		fmt.Fprint(w, `{}`)
+	}
+	ads := s.products["suite_ads"]
+	for i, key := range []string{"key-of-the-company", "key-of-the-company", "key-replaced"} {
+		s.stored.set("company.key", key)
+		if _, err := ads.Send(t.Context(), &ads.def.Tools[0].Request, For{Agent: "ada", Args: map[string]any{"month": "2026-11"}}); err != nil {
+			t.Fatal(err)
+		}
+		if want := 1 + i/2; given != want {
+			t.Errorf("after request %d with %s a ticket was fetched %d times, want %d", i+1, key, given, want)
+		}
+	}
+}
+
 // WHAT IS MISSING OR REFUSED THERE IS THE MODULE'S OWN, and said so: nothing on the
 // product's form puts it right.
 func TestWhatAProductLacksOfItsModuleIsTheModules(t *testing.T) {
@@ -102,6 +140,12 @@ func TestWhatAProductLacksOfItsModuleIsTheModules(t *testing.T) {
 	if !no.OfBase || no.Outcome != module.Forbidden || !strings.HasSuffix(no.Address, "/v1/sessions") {
 		t.Errorf("a refused session is told as %+v", no)
 	}
+	// THE MODULE HEARS THE SAME NO, held for whoever asks next, as one of its own.
+	issued, place, _ := s.def.Issued("company.session")
+	_, _, err := s.fetch(t.Context(), For{}, place, issued, use{needs: aRequest})
+	if no := failure(t, err); no.OfBase || no.Outcome != module.Forbidden {
+		t.Errorf("the module itself is told of its refused session as %+v", no)
+	}
 	s.stored.set("company.key", nil)
 	missing, ok := errors.AsType[*module.Missing](s.search(t))
 	if !ok || missing.Place != "base.key" || !missing.OfBase() {
@@ -110,12 +154,43 @@ func TestWhatAProductLacksOfItsModuleIsTheModules(t *testing.T) {
 	// ITS OWN ARE ITS OWN.
 	s.vendor.answer = func(w http.ResponseWriter, r seen, _ int) { w.WriteHeader(http.StatusForbidden) }
 	ads := s.products["suite_ads"]
-	_, err := ads.Send(t.Context(), &ads.def.Tools[0].Request, For{Agent: "ada", Args: map[string]any{"month": "2026-11"}})
+	_, err = ads.Send(t.Context(), &ads.def.Tools[0].Request, For{Agent: "ada", Args: map[string]any{"month": "2026-11"}})
 	if no := failure(t, err); no.OfBase || no.Outcome != module.Forbidden {
 		t.Errorf("a no of the product's own vendor is told as %+v", no)
 	}
 	if got := s.vendor.requests(); got[len(got)-1].header.Get("X-Account") != "acme" {
 		t.Errorf("the company's account stands in no header: %v", got[len(got)-1].header)
+	}
+}
+
+// A KEY OF ITS MODULE'S THAT THE PRODUCT'S OWN VENDOR DOESN'T TAKE is put right where it was
+// typed. What the key may not do there, and a key of the product's own, are the product's.
+func TestARefusedKeyIsWhoseItIs(t *testing.T) {
+	s, status := newSuite(t), http.StatusUnauthorized
+	s.vendor.answer = func(w http.ResponseWriter, r seen, _ int) {
+		if strings.HasSuffix(r.url, "/v1/sessions") {
+			fmt.Fprint(w, `{"token": "session"}`)
+			return
+		}
+		w.WriteHeader(status)
+	}
+	mail := s.products["suite_mail"]
+	sent := func(as string) *Error {
+		t.Helper()
+		r := mail.def.Tools[0].Request
+		r.As = as
+		_, err := mail.Send(t.Context(), &r, For{Agent: "ada", Args: map[string]any{"to": "bob", "text": "Hello"}})
+		return failure(t, err)
+	}
+	if no := sent("company"); !no.OfBase || no.Outcome != module.Refused {
+		t.Errorf("a session that the product's vendor refuses is told as %+v", no)
+	}
+	if no := sent("agent"); no.OfBase || no.Outcome != module.Refused {
+		t.Errorf("an agent's own token that it refuses is told as %+v", no)
+	}
+	status = http.StatusForbidden
+	if no := sent("company"); no.OfBase || no.Outcome != module.Forbidden {
+		t.Errorf("a session that may not send is told as %+v", no)
 	}
 }
 

@@ -1,16 +1,19 @@
 package jetstream
 
 import (
+	"cmp"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/nats-io/nats-server/v2/server"
 
 	"github.com/crewlet/crewlet/internal/flock"
-	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/shortcopy"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -104,14 +107,12 @@ func tryDir(dir string) error {
 // storeSaid is what is said of a store directory that can't be written.
 type storeSaid struct {
 	dir, self string
-	// fleet is whether other members go on without this one, and copies how many each
-	// stream has.
-	fleet  bool
-	copies int
+	// fleet is whether other members go on without this one.
+	fleet bool
 }
 
 func storeOf(cfg Config, dir string, fleet bool) storeSaid {
-	return storeSaid{dir: dir, self: cfg.ServerName, fleet: fleet, copies: cfg.Replicas}
+	return storeSaid{dir: dir, self: cfg.ServerName, fleet: fleet}
 }
 
 // storeUnwritable is [ErrStoreUnwritable] for cause: what to do, and who goes on meanwhile.
@@ -126,17 +127,68 @@ func (s storeSaid) meanwhile() string {
 	if !s.fleet {
 		return "No other node holds its streams, so nothing runs until then: keep the directory, which has the only copy"
 	}
-	if s.copies == 1 {
-		return "Each stream has one copy (stream.replicas), so those this node holds wait for it: keep the directory"
-	}
-	alone, err := shortcopy.HeldAlone(s.dir, s.self)
-	if err != nil {
-		logging.Get("queue.jetstream").Warn("short_copies_unread", "error", err,
-			"detail", "whether this node holds the only whole copy of a stream can't be read, so keep its store directory")
-	}
-	if len(alone) > 0 {
+	once, err := heldOnce(s.dir)
+	alone, unread := shortcopy.HeldAlone(s.dir, s.self)
+	switch err = cmp.Or(err, unread); {
+	case err != nil:
+		return fmt.Sprintf("Keep the directory: whether the fleet has another copy of what is in it can't be read (%v)", err)
+	case len(once) > 0:
+		return fmt.Sprintf("No other node has a copy of %s, so what needs that waits for this one: keep the directory",
+			words.AndMore(once, 3))
+	case len(alone) > 0:
 		return fmt.Sprintf("This node may hold the only whole copy of %s, whose newest messages the others lack until "+
 			"it is back: keep the directory", words.And(alone))
 	}
 	return "The fleet goes on without this node while most of its members are up"
+}
+
+// heldOnce is the streams, by name, that have one copy, the one in the store directory dir: AS ITS OWN
+// FILES HAVE EACH, since a node's settings say nothing of a stream that is there. One whose other copies were
+// still being made is among them.
+func heldOnce(dir string) ([]string, error) {
+	accounts, err := dirsIn(filepath.Join(dir, server.JetStreamStoreDir))
+	if err != nil {
+		return nil, err
+	}
+	var streams, once []string
+	for _, account := range accounts {
+		in, err := dirsIn(filepath.Join(account, "streams"))
+		if err != nil {
+			return nil, err
+		}
+		streams = append(streams, in...)
+	}
+	for _, stream := range streams {
+		raw, err := os.ReadFile(filepath.Join(stream, server.JetStreamMetaFile)) //nolint:gosec // the node's own store directory
+		if errors.Is(err, fs.ErrNotExist) {
+			continue // One that was never finished, or is half removed.
+		}
+		var is struct {
+			Copies int               `json:"num_replicas"`
+			Marks  map[string]string `json:"metadata"`
+		}
+		if err = cmp.Or(err, json.Unmarshal(raw, &is)); err != nil {
+			return nil, err
+		}
+		if jsprovision.Whole(is.Copies, is.Marks) <= 1 {
+			once = append(once, filepath.Base(stream))
+		}
+	}
+	slices.Sort(once)
+	return once, nil
+}
+
+// dirsIn is the directories in the one at path, none where that isn't there.
+func dirsIn(path string) ([]string, error) {
+	entries, err := os.ReadDir(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	var dirs []string
+	for _, entry := range entries {
+		if entry.IsDir() {
+			dirs = append(dirs, filepath.Join(path, entry.Name()))
+		}
+	}
+	return dirs, err
 }

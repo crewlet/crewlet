@@ -159,7 +159,7 @@ function Measured({ kind }: { kind: string }) {
       What was measured is on{" "}
       <a
         className="prose-link"
-        href={drawnOnBackups(kind) ? href(to.path, to.query) : href(home.path)}
+        href={drawnOnBackups(kind) ? href(to.path, to.query) : href(home.path, home.query)}
       >
         {home.label}
       </a>

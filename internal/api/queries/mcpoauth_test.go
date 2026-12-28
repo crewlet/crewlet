@@ -96,7 +96,7 @@ func oauthSources(t *testing.T) queries.Sources {
 	}
 	linear, notion, stripe, moved := grant("linear"), grant("notion"), grant("stripe"), grant("moved")
 	linear.Expiry = &week
-	notion.Failure, notion.FailedAt = "the vendor refused to renew the sign-in: invalid_grant", &failedAt
+	notion.Failure, notion.FailedAt = "invalid_grant", &failedAt
 	stripe.Expiry = &past
 	return queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Coord: backend, NodeStatuses: recordsOf(backend), Company: companySource(t, cfg),

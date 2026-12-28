@@ -130,7 +130,7 @@ export interface QueryOptions {
    * the answer may have moved, stronger than any interval. Without it the
    * screen holds whatever it read before they left until its poll comes
    * round: at a minute's cadence an operator who finished installing a
-   * GitHub App in eight seconds returned to a card still asking them to
+   * Slack app in eight seconds returned to a card still asking them to
    * install it, and reloaded the page to find out why.
    *
    * Default off, because most answers are not changed from outside this

@@ -8,16 +8,14 @@ import (
 	"github.com/crewlet/crewlet/internal/secrets"
 )
 
-// A company whose one agent is provisioned into every app that grades it by
-// an account rather than by an app of its own.
+// A company whose one agent is provisioned an account at Atlassian.
 const identityDoc = `{
   "name": "Acme",
   "providers": {"sandbox": {"fake": true}, "llm": {"zulu": {"model": "claude-sonnet-5"}}},
   "integrations": {
     "atlassian": {"org_id": "${ORG_ID}", "api_key": "${ORG_KEY}"},
     "jira": {"cloud_id": "c1", "site_url": "https://acme.atlassian.net",
-             "email": "${OPS_EMAIL}", "token": "${OPS_TOKEN}"},
-    "github": {"enabled": true, "webhook_secret": "${GH_SIGN}", "provisioning": {"org": "acme"}}
+             "email": "${OPS_EMAIL}", "token": "${OPS_TOKEN}"}
   },
   "roles": [
     {"name": "SRE Lead", "handle": "sre-lead", "llm": "zulu",
@@ -83,16 +81,10 @@ func TestASeatWithNothingSealedNamesNoAccount(t *testing.T) {
 	s := newSurface(t)
 	s.seedDocument(t, identityDoc)
 
-	for _, kind := range []string{"github", "jira"} {
-		got := detailOf(t, s, kind)
-		// THE SENTENCE SAYING WHAT IS WRONG, rather than an account name.
-		// A derived name printed here would name an account nothing has
-		// created, over a badge reading "not set up".
-		if !strings.Contains(got, "yet") && !strings.Contains(got, "did not resolve") {
-			t.Errorf("%s detail = %q, which reads as an account rather than a next step", kind, got)
-		}
-		if got == "" {
-			t.Errorf("%s detail is empty, so the row says nothing at all", kind)
-		}
+	// THE SENTENCE SAYING WHAT IS WRONG, rather than an account name. A derived
+	// name printed here would name an account nothing has created, over a badge
+	// reading "not set up".
+	if got := detailOf(t, s, "jira"); !strings.Contains(got, "did not resolve") {
+		t.Errorf("jira detail = %q, which reads as an account rather than a next step", got)
 	}
 }

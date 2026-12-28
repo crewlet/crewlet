@@ -13,11 +13,12 @@
   - `internal/module/ask.TestWhatATripBringsIsSealedBeforeTheProgramReadsOn`
   - `internal/module/plan.TestWhatACallSpendsIsHeldToTheCompanysCaps`
   - `internal/module/plan.TestAFileIsAllowedByItsBytes`
+  - `internal/module/plan.TestAnIDIsTakenFromTheAnswer`
+  - `internal/module/plan.TestAStagedPlanIsDoneOrItIsNot`
   - `internal/module/call.TestWhatAProgramMayNotSendStaysHere`
   - `internal/module/host.TestAStandInIsAskedAsAProgramIs`
   - `internal/engine.TestAModuleWhoseProgramCannotRunIsNotInstalled`
   - `internal/engine.TestAModulesProgramNeverKeepsANodeFromStarting`
-  - `internal/github.TestGitHubIsACodeHost`
   - `internal/module/connection.TestAModuleIsACodeHost`
   - `internal/module/connection.TestAModulesChatShowsThatAnAgentWorks`
   - `internal/module/connection.TestAModulesChatIsReadBack`
@@ -50,6 +51,13 @@ those, and sends them itself once they are allowed (ADR-0171), so what a person 
 what is sent. The program works out what a change spends, and the engine whether the
 company's caps let it: no program is told what they are.
 
+**A planned request may use an id that an earlier one brings, and nothing else of its
+answer.** The program is not asked again between two of them, since it could then send what
+nobody allowed. It names the id in the plan, and the engine puts it in. An id reads the same
+in an address, in JSON and in a form, so it can't turn a request into another one. Where a
+plan fills a draft at the app and its last request publishes it, the plan names what throws
+the draft away too, and whoever allows it reads that as well.
+
 **A file is sent by its content, and never by the program.** An agent names one of the
 files it shares. The program hears what that is, and says where in a request it goes. The
 engine reads it as it sends the request, and sends nothing where its content is no longer
@@ -66,8 +74,8 @@ since each request passes it. Whoever asked looks at the app before asking again
 agent is told the same.
 
 **Where an app answers for a part of the engine, nothing that asks knows it is a
-module's.** An app that hosts the company's code is a `codehost.Service`, as GitHub's
-client is, and one suite holds both. The program says how a change and its checks
+module's.** An app that hosts the company's code is a `codehost.Service`, and one
+suite holds every one. The program says how a change and its checks
 stand, as the agent it is asked for; the engine decides a merge on that by the same
 rules everywhere. What is asked of every link in a chat, whether it is a change of the
 company's, stands in the file as an address, so no program runs for it.

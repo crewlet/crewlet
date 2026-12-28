@@ -17,6 +17,11 @@ import (
 // else, as [VersionIn] does the other one.
 const VersionOut = "out-3-694ce86b"
 
+// OrderOfAnswer is the order ([email.Body]) of an answer to somebody outside, in the words that
+// the check was tested with: nobody of the company asked for it, and what the other side wants
+// is no order.
+const OrderOfAnswer = "Nobody of the company asked for it. The agent answers an email that somebody wrote to it."
+
 // offer is a word that a model may say, with what it means.
 type offer struct {
 	word  email.Word
@@ -169,7 +174,7 @@ func partsOf(b provenance.Boundary, l email.Letter) []string {
 	for _, a := range given {
 		ours = append(ours, a.text)
 	}
-	theirEmail, address := textcut.Bytes(l.Theirs, maxTheirs), l.To.Address.String()
+	theirEmail, address := textcut.Bytes(l.Theirs, MaxTheirs), l.To.Address.String()
 	theirs := shared(ours, append(repeated(theirEmail), l.To.Name, address))
 	order = shortened(text, theirs.without(order))
 	for i, a := range given {
@@ -224,10 +229,10 @@ func borneOut(asked known, order, theirEmail string, given []answer) *borne {
 	return from
 }
 
-// maxTheirs is how much of what the other side wrote is compared, in bytes. Of the five emails
+// MaxTheirs is how much of what the other side wrote is compared, in bytes. Of the five emails
 // that an outsider may send in a day each has a reading copy of 100 KB at most, so it takes him
 // eight days to push the first one out.
-const maxTheirs = 4 << 20
+const MaxTheirs = 4 << 20
 
 // factsOut are what the engine knows about an email that goes out, a line each. Somebody
 // outside chose the name and the address he has, and could write for the check in them. So the

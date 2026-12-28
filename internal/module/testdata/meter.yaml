@@ -16,6 +16,7 @@ program:
   reads:
     - {post: https://api.meter.example.com/graphql, when: {json.operationName: [Usage, Members]}}
     - {post: "https://{company.region.host}.meter.example.com/v1/*/search"}
+    - {post: "https://{company.region.host}.meter.example.com/v1/meters/*:query"}
     - {put: https://api.meter.example.com/v1/preview, when: {query.dry_run: "true", form.mode: plan}}
     - {delete: https://api.meter.example.com/v1/projects/0, body: "{}"}
 
@@ -60,6 +61,17 @@ webhook:
       for: {mention: tags, as: "agent:{handle}", because: The limit is tagged with you}
       by: nobody
       about: month
+    - when: {type: note.added}
+      fetch: {by: program}
+      did: Somebody left a note
+      for:
+        - {mention: fetched.note.text, as: "agent:{handle}", because: The note names you, waits: true}
+        - {mention: tags, as: "agent:{handle}", because: The note is tagged with you}
+      by: nobody
+      about: note.id
+      title: [fetched.note.title, note.id]
+      text: fetched.note.text
+      facts: {From: header.X-Meter-Region, Lines: "fetched.note.lines[0].count"}
 
 tools:
   usage:

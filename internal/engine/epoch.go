@@ -10,7 +10,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/configplane"
-	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/providers/llm/fleet"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -39,19 +38,6 @@ type epoch struct {
 // company that never existed — a hazard removable only at the call site.
 func (e *Engine) Company() *Company { return e.epoch.current.Load() }
 
-// RecheckGitHub asks the reconcile loop to look at GitHub now rather than
-// waiting out its cadence, for the moment a person finishes something there.
-//
-// Installing an agent's App is a click at GitHub that sends no webhook here
-// (the App is private), and the admin-owed card asking for it backs off to ten
-// minutes ([integration.Schedule]), so the wait is longest just after the
-// install. The redirect supplies only the timing: nothing about it is believed
-// and no installation id travels with it ([integration.Worker.Refresh]), so
-// the pass that follows is the ordinary verified one.
-func (e *Engine) RecheckGitHub() {
-	e.integrations.Refresh(integration.KindGitHub)
-}
-
 // installEpoch publishes an epoch and tells the store what derives from it:
 // ONE function for boot and apply, as state set on one path and forgotten on
 // the other fails silently.
@@ -71,9 +57,10 @@ func (e *Engine) installEpoch(ctx context.Context, c *Company) {
 		// Its chart as Gitlet judges a seat by, built at the first agent
 		// read that asks rather than at every apply.
 		c.roster = rosterOf(c)
-		// And which rules of email it breaks, asked at the first question.
+		// And which rules of email it breaks and what checks its email, asked at the first
+		// question.
 		if c.Config != nil {
-			c.emailRules = e.emailRulesOf(ctx, c.Config.ValidateEmail)
+			c.emailRules, c.emailModels = e.emailRulesOf(ctx, c.Config.ValidateEmail), emailModels(c.Config)
 		}
 	}
 	if c != nil && !e.indexes(c) {
@@ -263,7 +250,6 @@ func (e *Engine) Apply(ctx context.Context, cfg *config.Company,
 		// (TestEveryVendorReconcilerRunsOnApply).
 		e.reconcileConfluence(next)
 		e.reconcileJira(ctx, next)
-		e.reconcileGitHub(ctx, next)
 		e.reconcileModules(ctx, next)
 		// The chat surface too, or one connected after boot routes every
 		// delivery to nobody until a restart ([Engine.reconcileSlack]).

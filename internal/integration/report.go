@@ -26,7 +26,7 @@ const (
 
 	// PhaseAwaitingAdmin means a person must install or approve something
 	// at the third-party app before the engine can act: a Slack app a workspace
-	// administrator has to approve, a GitHub App installation, the
+	// administrator has to approve, an app's installation, the
 	// Atlassian Forge app. The engine cannot do it and retrying does not
 	// help, but it resumes on its own the moment they finish.
 	PhaseAwaitingAdmin Phase = "awaiting_admin"

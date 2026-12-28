@@ -69,8 +69,7 @@ func (a Access) String() string {
 }
 
 // Tier is a seat's role.code.access: the constants are configuration's, and
-// config.TestRoleCodeAccessIsTheOneVocabulary holds the lists equal because
-// internal/github spells its own.
+// config.TestRoleCodeAccessIsTheOneVocabulary holds the lists equal.
 type Tier string
 
 // The tiers, least first.

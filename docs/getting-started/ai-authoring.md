@@ -387,15 +387,14 @@ repo checkout, fetch it from
 ### What it can't do
 
 It writes config; it doesn't provision. Setting up the Slack workspace, the
-Atlassian site, the GitHub organization, the API keys, and the
+Atlassian site, the API keys, and the
 harness your model runs through
 ([installed on the engine host](installation.md#a-harness)) is your job;
 [Choosing your stack](choosing-your-stack.md) lists what to create by hand for
 each. Once those exist, each integration's Agents tab turns each agent on
 there, and the engine creates the per-seat accounts and seals their tokens
-itself. Atlassian and GitHub issue no credential on a provisioner's behalf, so
-their commands report which account each hand-created credential turned out to
-be.
+itself. Atlassian issues no credential on a provisioner's behalf, so its
+commands report which account each hand-created credential turned out to be.
 
 ---
 

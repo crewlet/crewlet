@@ -438,7 +438,7 @@ type runEnv struct {
 
 	// tools is the names of env that hand a tool in the box one of the
 	// seat's own vendor credentials ([config.Company.SeatCredentialVariables]),
-	// gh's GITHUB_TOKEN set to the seat's sealed token: in the box like the
+	// a command line's token variable set to the seat's sealed token: in the box like the
 	// rest of env, and never judged as a sign-in ([newExecutorEnv]).
 	tools []string
 
@@ -3492,10 +3492,12 @@ func (e *Engine) startsBeside(handle string) bool {
 
 // holdAside is the dispatcher's [Dispatcher.HoldAside], through the
 // coordinator current when the delivery arrives; with none no run holds the
-// seat, and the deferral alone stands.
+// seat, and the deferral alone stands. So it does for the wake of an email: that
+// one waits for the book to hear of it ([Engine.standingEmails]), and a hold would
+// outlast that, until a run leaves or email is on.
 func (e *Engine) holdAside(ctx context.Context, handle, key string, full func() bool) bool {
 	rt := e.sandbox.Load()
-	return rt == nil || rt.coordinator.HoldForAside(ctx, handle, key, full)
+	return rt == nil || key == sandbox.EmailKey || rt.coordinator.HoldForAside(ctx, handle, key, full)
 }
 
 // answerParkedRun offers a delivery to a parked executor, through the
@@ -4526,6 +4528,8 @@ type executorRun struct {
 	webDenied bool
 	// workflows is the entry's `workflows` ([sandbox.RunRequest.Workflows]).
 	workflows bool
+	// autoMode is the entry's `auto_mode` ([sandbox.RunRequest.AutoMode]).
+	autoMode bool
 
 	// logins is, by its path under the box's home, each login file the box is
 	// seeded with: its engine-host source and the rule it is seeded and written
@@ -4562,6 +4566,7 @@ func newExecutorRun(agent *harness.Provider) executorRun {
 		effort:    agent.Effort(),
 		webDenied: profile.EffectiveWebTools() == harnessprofile.WebToolsDenied,
 		workflows: agent.Workflows(),
+		autoMode:  agent.AutoMode(),
 	}
 	run.addressFiles = profile.AddressRules()
 	run.naming = profile.Naming()

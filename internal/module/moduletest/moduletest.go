@@ -48,6 +48,12 @@ program:
 `).Replace(Robots)
 }
 
+// Club is a module whose requests go out as whoever of the company signed in at the vendor,
+// with a level for its agents that needs more of that sign-in.
+//
+//go:embed club.yaml
+var Club string
+
 // Forge is a module of a code host nobody runs, whose program reads the company's merge
 // requests there, and whose webhook tells of one that ended.
 //
@@ -59,6 +65,17 @@ var Forge string
 //
 //go:embed lounge.yaml
 var Lounge string
+
+// Backlog is the desk as an app that keeps work: each ticket is an item, with a page of
+// its own.
+func Backlog() string {
+	return strings.Replace(Desk, "      about: ticket.id\ntools:\n", `      about: ticket.id
+      work: {id: ticket.id}
+jobs:
+  tracker: {items: "{company.url}/tickets/{key}"}
+tools:
+`, 1)
+}
 
 // Apps is the robots' service where each robot is an app, with a webhook of its own whose
 // secret comes with the robot. Beside those the company has one. The program registers them all.
@@ -141,6 +158,20 @@ var (
 	Mail string
 	//go:embed suite_ads.yaml
 	Ads string
+)
+
+// Clubs is the [Club] with two products: its bar, which goes out with whoever signed in to
+// the club, and its shop, which somebody signs in to for itself, as the club's app.
+func Clubs() string {
+	return Bundle(strings.Replace(Club, "\nhosts:", "\nproducts: [club_bar, club_shop]\nhosts:", 1),
+		map[string]string{"club_bar": bar, "club_shop": shop})
+}
+
+var (
+	//go:embed club_bar.yaml
+	bar string
+	//go:embed club_shop.yaml
+	shop string
 )
 
 // bundled begins the file of a product in a [Bundle], and its name follows. It is a line of

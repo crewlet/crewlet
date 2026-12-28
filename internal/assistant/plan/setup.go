@@ -46,6 +46,7 @@
 package plan
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -89,7 +90,6 @@ type Seat struct {
 	Name         string              `json:"name"`
 	Enrolled     bool                `json:"enrolled"`
 	Satisfied    bool                `json:"satisfied"`
-	Step         string              `json:"step"`
 	Detail       string              `json:"detail"`
 	Requirements []setup.Requirement `json:"requirements"`
 	// Module is the agent's own setup at a module, nil at any other
@@ -123,8 +123,8 @@ type Input struct {
 	// Settings the page's settings, which show what a module's vendor needs of
 	// Crewlet.
 	Open, Page, Settings wire.Link
-	// First is the page of an integration a step connects first.
-	First func(kind string) wire.Link
+	// First is the page of an integration a step connects first, called name.
+	First func(kind, name string) wire.Link
 	// Agent is one agent's row on the integration's Agents tab, named name;
 	// nil where the plan has none, and then an agent's step opens Page.
 	Agent func(handle, name string) wire.Link
@@ -252,8 +252,8 @@ func Build(in Input) wire.PlanCard {
 			s.Kind, s.Where, s.guided = wire.PlanFirst, setup.Here, false
 			s.done, s.live = g.Connected != nil && *g.Connected, g.Connected != nil
 			if in.First != nil {
-				first := in.First(string(g.Needs))
-				s.Open = &first
+				page := in.First(string(g.Needs), cmp.Or(g.NeedsName, Name(string(g.Needs))))
+				s.Open = &page
 			}
 		case len(words) == 0 && (g.Where == setup.Here || (g.Where == "" && !atVendor(g))):
 			s.Kind, s.Where = wire.PlanCrewlet, setup.Here
@@ -351,13 +351,6 @@ func agentSteps(in Input, name string) []step {
 		if who == "" {
 			who = handle
 		}
-		title := "Finish " + who + "'s setup on " + name
-		switch seat.Step {
-		case "create_app":
-			title = "Create " + who + "'s app on " + name
-		case "install_app":
-			title = "Install " + who + "'s app on " + name
-		}
 		open := in.Page
 		if in.Agent != nil {
 			open = in.Agent(handle, seat.Name)
@@ -370,7 +363,7 @@ func agentSteps(in Input, name string) []step {
 				open = in.AgentForm(handle, seat.Name) // the company's form has no box of an agent's
 			}
 		}
-		s := step{PlanStep: wire.PlanStep{ID: "seat-" + handle, Title: title, Where: setup.Here,
+		s := step{PlanStep: wire.PlanStep{ID: "seat-" + handle, Title: "Finish " + who + "'s setup on " + name, Where: setup.Here,
 			Kind: wire.PlanCrewlet, Text: seat.Detail}, required: true, live: true}
 		if open.Href != "" {
 			s.Open = &open
@@ -413,6 +406,9 @@ func fieldStep(in Input, r setup.Requirement, name string) step {
 	case r.Kind == setup.KindRedirect:
 		// NOTHING THE ENGINE CAN SEE: an address registered at the vendor.
 		s.Kind, s.live = wire.PlanCrewlet, false
+		if r.Redirect != nil && r.Redirect.URL != "" {
+			s.Copy = []wire.PlanCopy{{Label: r.Label, Value: r.Redirect.URL}}
+		}
 	case r.Kind != setup.KindSecret && !r.Mintable && valueOf(r) != "":
 		s.Kind, s.Value, s.ValueSaid = wire.PlanChangeStep, valueOf(r), said(r, valueOf(r))
 		s.Change = &wire.PlanChange{Tool: SetupStepTool, Summary: r.Label + ": " + s.ValueSaid}

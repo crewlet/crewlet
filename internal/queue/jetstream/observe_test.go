@@ -1,21 +1,15 @@
 package jetstream
 
 import (
-	"context"
 	"errors"
 	"math"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
 
-	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/queue"
-	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
-	"github.com/crewlet/crewlet/internal/sourcetree"
 )
 
 // domainQueue opens an embedded broker and returns it with a domain stream
@@ -170,41 +164,37 @@ func TestASafetyFieldMismatchRefusesToRun(t *testing.T) {
 	}
 }
 
-// AN R3-CONFIGURED NODE AGAINST AN R1 STREAM REFUSES: an acknowledged publish
-// there proves fewer copies than stream.replicas promises. The other direction
-// (more durability than asked) starts normally, and so does one lowered for as long
-// as a short copy is refilled: this node may start in that very second.
-func TestR3ConfiguredAgainstAnR1StreamRefusesDurably(t *testing.T) {
+// WHAT THE WHOLE FLEET HAS ONE VALUE OF REFUSES NO NODE that starts, whatever its own file says: in how many copies a
+// stream is kept, and how long the company's events are. The fleet changes both while its nodes run, so one may start in the
+// middle, or be the one whose copy is still missing. Any other age is a stream's own, and stays a reason to refuse.
+//
+// Mutations: refuse a stream kept in fewer copies than this node would make it with; hold the events' age to this node's;
+// let another stream's age go too.
+func TestWhatTheFleetHasOneValueOfRefusesNoNode(t *testing.T) {
 	t.Parallel()
 	q := domainQueue(t, probeDomain())
-	live, err := q.js.Stream(t.Context(), probeDomain().Name)
-	if err != nil {
-		t.Fatalf("read: %v", err)
+	live := func(name string) jetstream.Stream {
+		t.Helper()
+		s, err := q.js.Stream(t.Context(), name)
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		return s
 	}
-
-	wantThree := live.CachedInfo().Config
-	wantThree.Replicas = 3
-	err = q.observeStream(probeDomain().spec(), wantThree, live)
-	if err == nil {
-		t.Fatal("a node configured for 3 replicas accepted a 1-replica stream")
+	log := live(probeDomain().Name)
+	want := log.CachedInfo().Config
+	want.Replicas = 3
+	if err := q.observeStream(probeDomain().spec(), want, log); err != nil {
+		t.Errorf("a node whose file says three copies refuses a stream of one: %v", err)
 	}
-	if !strings.Contains(err.Error(), "replicated") {
-		t.Errorf("refusal = %q, want it to say what is replicated how far", err)
-	}
-
-	wantOne := live.CachedInfo().Config
-	wantOne.Replicas = 1
-	if err := q.observeStream(probeDomain().spec(), wantOne, live); err != nil {
-		t.Errorf("a node configured for 1 replica refused a 1-replica stream: %v", err)
-	}
-
-	lowered := live.CachedInfo().Config
-	lowered.Metadata = map[string]string{jsprovision.RefillCopies: "3"}
-	if live, err = q.js.UpdateStream(t.Context(), lowered); err != nil {
-		t.Fatalf("mark the stream: %v", err)
-	}
-	if err := q.observeStream(probeDomain().spec(), wantThree, live); err != nil {
-		t.Errorf("a stream that goes back to 3 replicas was refused: %v", err)
+	for _, spec := range engineStreams(48 * time.Hour) {
+		s := live(spec.name)
+		want := s.CachedInfo().Config
+		want.MaxAge = 48 * time.Hour
+		if err := q.observeStream(spec, want, s); (err == nil) != agesWithEvents(spec.name) {
+			t.Errorf("a node whose file says another age for %s: %v, want it refused but where the company's "+
+				"events are kept", spec.name, err)
+		}
 	}
 }
 
@@ -410,66 +400,5 @@ func TestALostCreationRaceNeverRewritesTheStream(t *testing.T) {
 		t.Errorf("max_bytes = %d after a lost creation race that wanted %d, "+
 			"want the running stream's %d — the node that lost the race "+
 			"rewrote the stream it lost to", got, lost.MaxBytes, want)
-	}
-}
-
-// HOW LONG EVENTS ARE KEPT IS CHANGED ON THE STREAMS FIRST, then in each node's file, as the guide says: a node
-// whose file asks for another age than they have doesn't start, and one whose file follows them does. The guide names
-// every stream that takes its age from the setting, or a node that follows it would still refuse to start.
-func TestTheEventsAgeIsChangedOnTheStreamsFirst(t *testing.T) {
-	t.Parallel()
-	const was, is = 30 * 24 * time.Hour, 14 * 24 * time.Hour
-	dir := brokertest.TempDir(t)
-	open := func(age time.Duration) (*Queue, error) {
-		return Open(t.Context(), Config{StoreDir: dir, StoreMaxBytes: brokertest.StoreMaxBytes, EventRetention: age})
-	}
-	q, err := open(was)
-	if err != nil {
-		t.Fatal(err)
-	}
-	root, err := sourcetree.ModuleRoot()
-	if err != nil {
-		t.Fatal(err)
-	}
-	guide, err := os.ReadFile(filepath.Join(root, "docs", "guides", "node-settings.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	aged := 0
-	for _, spec := range engineStreams(was) {
-		if spec.maxAge != was {
-			continue
-		}
-		aged++
-		if !strings.Contains(string(guide), spec.name) {
-			t.Errorf("%s takes its age from the setting, and docs/guides/node-settings.md doesn't name it", spec.name)
-		}
-		live, err := q.js.Stream(t.Context(), spec.name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		config := live.CachedInfo().Config
-		config.MaxAge = is
-		if _, err := q.js.UpdateStream(t.Context(), config); err != nil {
-			t.Fatalf("change the age of %s: %v", spec.name, err)
-		}
-	}
-	if aged == 0 {
-		t.Fatal("control: no stream takes its age from the setting")
-	}
-	if err := q.Stop(context.WithoutCancel(t.Context())); err != nil {
-		t.Fatal(err)
-	}
-	if q, err := open(was); err == nil {
-		_ = q.Stop(context.WithoutCancel(t.Context()))
-		t.Error("a node whose file still gives the old age started")
-	} else if !strings.Contains(err.Error(), "max_age") {
-		t.Errorf("a node whose file still gives the old age is refused with %v, want it to name max_age", err)
-	}
-	if q, err = open(is); err != nil {
-		t.Fatalf("a node whose file follows the streams doesn't start: %v", err)
-	}
-	if err := q.Stop(context.WithoutCancel(t.Context())); err != nil {
-		t.Error(err)
 	}
 }

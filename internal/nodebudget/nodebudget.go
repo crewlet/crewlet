@@ -170,6 +170,21 @@
 // answered without a box. It is kept as the programs' is, by a node whose first company
 // answers in a box there, and given up where the node is too small for it.
 //
+// # Its agents' email
+//
+// A mail server opens each email in a process of its own beside the engine, speaks with
+// other mail servers in such processes (internal/email/mailserver), and has two models check
+// what comes and one what leaves, each check in a program of its model's harness. A STRANGER
+// CHOOSES WHAT THE FIRST ARE AT, so their part of the line is what they may take and not what
+// was measured of them (mailserver.Memory). The other is one program at its one-turn peak for
+// each check that the two models' entries have a slot for (providers.llm's max_concurrent,
+// which nothing else holds them to).
+//
+// It is kept by a node that can be a mail server and whose first company has email on, and
+// given up where the node is too small for it. SUCH A NODE TAKES NO EMAIL (the test `memory`,
+// internal/engine's testEmailMemory), while programs and questions do without their lines, so
+// this one is kept before those two.
+//
 // # The answers in flight
 //
 // Every payload answer the node builds for a peer, and every collection of a
@@ -182,7 +197,10 @@
 package nodebudget
 
 import (
+	"slices"
+
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/email/mailserver"
 	"github.com/crewlet/crewlet/internal/engineparent"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/gitlet/cache"
@@ -198,6 +216,38 @@ import (
 // harness, some 150 MiB at one turn, the files that its model works on, which are the box's
 // memory too, and what the commands of its model take.
 const AssistantBox int64 = 512 << 20
+
+// EmailLine is what a mail server of c keeps for its agents' email: what the processes may
+// take that emails are opened in and carried by, and [EmailChecks]' programs.
+func EmailLine(c *config.Company) int64 {
+	_, programs := EmailChecks(c)
+	return mailserver.Memory() + programs
+}
+
+// EmailChecks is how many checks of c's emails may run at once on one node, a slot for each
+// that an entry of the two checking models has, and what their programs hold together.
+func EmailChecks(c *config.Company) (atOnce int, bytes int64) {
+	checks := c.Email.Checks
+	for _, key := range slices.Concat(c.FleetMembers(checks.Model), c.FleetMembers(checks.SecondModel)) {
+		if entry, ok := c.Providers.LLM[key]; ok { // and in one of the two alone (config's rules)
+			atOnce += entry.Concurrency()
+			bytes += int64(entry.Concurrency()) * checkPeak(entry.HarnessName())
+		}
+	}
+	return atOnce, bytes
+}
+
+// checkPeak is what the program of one check holds on the harness called name: as much as the
+// heaviest there is, where that is an administrator's own, which nobody has measured.
+func checkPeak(name string) (bytes int64) {
+	if peak, ok := executor.ResidentPeakOf(name); ok {
+		return peak.Base()
+	}
+	for _, h := range executor.Registered() {
+		bytes = max(bytes, h.ResidentPeak().Base())
+	}
+	return bytes
+}
 
 // Lines is what a node keeps of its memory beside Gitlet's transfers, serving
 // share and background budget, each line in bytes.
@@ -242,6 +292,9 @@ type Lines struct {
 	// Assistant is the box that Ask Crewlet answers a question from ([AssistantBox]),
 	// outside the runtime. Zero on a node that makes none.
 	Assistant int64
+	// Email is the processes of its agents' email ([EmailLine]), outside the runtime. Zero
+	// on a node that is no mail server of a company with email.
+	Email int64
 	// ReadingBudget is the most bytes the readings of its runs hold at once,
 	// inside Runtime: the readings' floor and a typical reading for each of
 	// Readings past its one, of what is past the floors ([Node.WithSets]);
@@ -327,6 +380,9 @@ type Node struct {
 	// Assistant is whether it answers its company's questions from a box of its own
 	// making (config.Company.AssistantBoxes).
 	Assistant bool
+	// Email is what its company's email may take of it ([EmailLine]), 0 where it is no mail
+	// server of a company with email.
+	Email int64
 	// LiveAdvancesAtMost is the most reads of its live readings may redact at
 	// once, and LiveAdvancesAtMostBy what bounds it
 	// (executor.LiveAdvancesAtMost); [Node.WithSets] keeps as many as its
@@ -407,6 +463,35 @@ func (n Node) Of(memory int64, readSlots int) Lines {
 	l := n.at(memory, readSlots, 1, 1)
 	l.Readings = 1
 	return l
+}
+
+// Holds reports whether a node of memory bytes that serves no Gitlet holds n's lines at their
+// floors and the engine's own share beside them, for which one hosting none of its company's
+// boxes keeps no line ([Lines.Serving]).
+func (n Node) Holds(memory int64) bool {
+	l := n.Of(memory, 0)
+	if l.Serving == 0 {
+		l.Serving = cache.ServingMemoryPerCore
+	}
+	return l.Kept() <= memory
+}
+
+// LeastMemory is the least memory, to the mebibyte, that is enough, where all above it is enough
+// too. It asks about 4 TiB at most: what doesn't fit there wants something else than memory.
+func LeastMemory(enough func(memory int64) bool) int64 {
+	const mebi, most = 1 << 20, 4 << 20
+	below, at := int64(0), int64(1)
+	for at < most && !enough(at*mebi) {
+		below, at = at, 2*at
+	}
+	for at-below > 1 {
+		if mid := below + (at-below)/2; enough(mid * mebi) {
+			at = mid
+		} else {
+			below = mid
+		}
+	}
+	return at * mebi
 }
 
 // WithSets is n's lines on a node of memory bytes once Gitlet's lanes are
@@ -600,6 +685,7 @@ func (n Node) at(memory int64, readSlots, advances, restores int) Lines {
 		Answers:       AnswersLine,
 		PageCache:     store.PageCacheShare(sizedBy, n.Conns),
 		ReadLane:      int64(readSlots) * gitproc.ReadMemory,
+		Email:         n.Email,
 		ReadingBudget: n.Work.ReadingBudget,
 		LiveAdvances:  advances,
 		Restores:      restores,
@@ -638,10 +724,10 @@ func (l Lines) Kept() int64 {
 
 // Outside is what of the lines the node holds outside the Go runtime: the
 // page cache, the read lane, the stores' rebuilds, the engine's parent process,
-// its modules' programs, Ask Crewlet's box and the boxes' harness runs, which the
-// limit takes out beside git's transfers and background budget.
+// its modules' programs, Ask Crewlet's box, its agents' email and the boxes' harness
+// runs, which the limit takes out beside git's transfers and background budget.
 func (l Lines) Outside() int64 {
-	return l.PageCache + l.ReadLane + l.Rebuild + l.Parent + l.Programs + l.Assistant + l.Boxes
+	return l.PageCache + l.ReadLane + l.Rebuild + l.Parent + l.Programs + l.Assistant + l.Email + l.Boxes
 }
 
 // Limit is the Go runtime's memory limit on a node of memory bytes of which

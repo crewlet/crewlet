@@ -89,7 +89,7 @@ const answer: IntegrationsAnswer = {
       label: "Connected",
       reason: "",
     },
-    ...["slack", "github", "google_cloud", "ssh"].map((key) => ({
+    ...["slack", "google_cloud", "ssh"].map((key) => ({
       key,
       surfaces: [key],
       state: "not_in_use" as const,
@@ -128,7 +128,7 @@ const listing = {
     { ...tool("meta_ads", true), can_provision: true },
     tool("google_cloud", true),
     tool("confluence", true),
-    ...["slack", "atlassian", "jira", "github", "google_cloud", "ssh"].map((k) => tool(k)),
+    ...["slack", "atlassian", "jira", "google_cloud", "ssh"].map((k) => tool(k)),
   ],
   external_url: { value: "https://engine.example.com", config_path: "api.external_url" },
 } as unknown as SetupListing;
@@ -321,7 +321,7 @@ test("the directory groups by need, with Crewlet's own service first in each", a
     ["Chat", ["Chatlet (Crewlet)", "Slack"]],
     ["Work tracking", ["Worklet (Crewlet)", "Jira (Atlassian)"]],
     ["Docs and knowledge", ["Doclet (Crewlet)", "Confluence (Atlassian)"]],
-    ["Code", ["Gitlet (Crewlet)", "GitHub"]],
+    ["Code", ["Gitlet (Crewlet)"]],
     ["Cloud and Infrastructure", ["Google", "Google Cloud", "SSH"]],
     ["Mobile apps", ["Google Play"]],
     ["Advertising", ["Google Ads", "Meta Ads Manager", "Apple Ads"]],
@@ -426,9 +426,15 @@ test("an integration whose every product a Crewlet service holds says so and off
     ...listing,
     tools: listing.tools.map((t) =>
       t.key === "jira"
-        ? { ...t, held_by: "worklet" }
+        ? { ...t, held_by: "acme_tracker", held_by_title: "Acme Tracker", held_as: "tracker" }
         : t.key === "confluence"
-          ? { ...t, configured: false, held_by: "doclet" }
+          ? {
+              ...t,
+              configured: false,
+              held_by: "doclet",
+              held_by_title: "Doclet",
+              held_as: "knowledge",
+            }
           : t,
     ),
   } as unknown as SetupListing;
@@ -440,7 +446,8 @@ test("an integration whose every product a Crewlet service holds says so and off
     },
   });
   expect(await screen.findByText(/Doclet is this company.s knowledge base/)).toBeTruthy();
-  expect(screen.getByText(/Worklet is this company.s work tracker/)).toBeTruthy();
+  expect(screen.getByText(/Acme Tracker is this company.s work tracker/)).toBeTruthy();
+  expect(screen.getByText(/^(Doclet and Acme Tracker|Acme Tracker and Doclet) have /)).toBeTruthy();
   expect(screen.queryByRole("button", { name: /Connect/ })).toBeNull();
   expect(
     screen.getAllByRole("link").some((a) => a.getAttribute("href") === "#/settings/config"),
@@ -683,7 +690,6 @@ const waitingAgent = {
               requirements: [],
               enrolled: true,
               satisfied: false,
-              step: "create_app",
               detail: "no app of its own yet",
             },
           ],
@@ -998,14 +1004,14 @@ test("a loopback address apps are given is said to be unreachable from outside",
 // seals a value the document already names.
 test("a managed document holds Connect and keeps Replace key", async () => {
   const managed = { ...ADMIN, config_writer: false, config_managed_by: ["gitops"] };
-  mount(managed, "github");
+  mount(managed, "slack");
   // THE PAGE SAYS IT ONCE, and each held control carries the same sentence.
   expect(
     (await screen.findAllByText(/Managed by gitops\. Change it there\./)).some(
       (el) => el.closest(".crewlet-callout") !== null,
     ),
   ).toBe(true);
-  const connect = await screen.findByRole("button", { name: "Connect GitHub" });
+  const connect = await screen.findByRole("button", { name: "Connect Slack" });
   await waitFor(() => expect(connect.getAttribute("aria-disabled")).toBe("true"));
   fireEvent.click(connect);
   expect(screen.queryByRole("form")).toBeNull();
@@ -1021,12 +1027,12 @@ test("a managed document holds Connect and keeps Replace key", async () => {
 // AN ADMIN THE ENGINE REFUSES `/setup` is told what it takes, and every form
 // action is held with that reason rather than removed.
 test("a refused setup listing names the access it takes and holds every form action", async () => {
-  mount(ADMIN, "github", BUILT_IN, {
+  mount(ADMIN, "slack", BUILT_IN, {
     status: 403,
     body: { error: "unauthorized", reason: "no_grant", grants: ["admin"] },
   });
   expect(await screen.findByText(/Reading the integrations' setup state needs Admin/)).toBeTruthy();
-  const connect = await screen.findByRole("button", { name: "Connect GitHub" });
+  const connect = await screen.findByRole("button", { name: "Connect Slack" });
   expect(connect.getAttribute("aria-disabled")).toBe("true");
 });
 
@@ -1050,8 +1056,8 @@ test("a reader without Admin is shown the services and asked nothing an Admin's"
 });
 
 test("a reader without Admin is told on an app's page who manages it, and offered nothing", async () => {
-  mount(MEMBER, "github");
-  expect(await screen.findByRole("heading", { level: 2, name: "GitHub" })).toBeTruthy();
+  mount(MEMBER, "slack");
+  expect(await screen.findByRole("heading", { level: 2, name: "Slack" })).toBeTruthy();
   expect(screen.getByText("Admins connect and manage apps")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /Connect/ })).toBeNull();
   expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
@@ -1356,6 +1362,19 @@ test("a company talking on a vendor's chat is told which, with the way to it", a
   );
   expect(screen.getByText("Slack is not connected.")).toBeTruthy();
   expect(screen.queryByRole("link", { name: "Open Chatlet" })).toBeNull();
+});
+
+// THE SAME FOR AN APP THAT KEEPS THE WORK, named to a holder of Worklet.
+test("a company that keeps its work in a connected app is told which, with the way to it", async () => {
+  mount({ ...ADMIN, tracker_vendor: { name: "acme_tracker", title: "Acme Tracker" } }, "worklet", {
+    ...BUILT_IN,
+    tracker: "vendor",
+  });
+  expect(await screen.findByText("Acme Tracker does this for your company")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Open Acme Tracker" }).getAttribute("href")).toBe(
+    "#/company/integrations/acme_tracker",
+  );
+  expect(screen.queryByRole("link", { name: "Open Worklet" })).toBeNull();
 });
 
 // A VENDOR NOBODY NAMED is still a vendor's chat, never a blank and never

@@ -81,7 +81,6 @@ func (e Entry) Total() int { return e.Waits() + e.Readings() }
 // marked, in the package doc.
 var allowed = []Entry{
 	{File: "cmd/crewlet/bootpublish_test.go", Func: "TestReactivatingTheBootRevisionOfflineMintsAnEpoch", ExemptElapsed: 1, Piece: 14},
-	{File: "cmd/crewlet/capacity_test.go", Func: "newFakeCapacityNode", ExemptWait: 1, Piece: 14},
 	{File: "cmd/crewlet/chatletnode_test.go", Func: "TestEveryChatletVerbWorksAgainstARealNodeAsAPerson", ExemptWait: 1, ExemptElapsed: 1, Piece: 14},
 	{File: "cmd/crewlet/chatwiring_test.go", Func: "TestTheChatHubsIndicatorsOutliveItsContextAndEndWithItsStop", NegativeWindow: 1, ElapsedBound: 1, Piece: 14},
 	{File: "cmd/crewlet/chatwiring_test.go", Func: "workingIn", ExemptWait: 1, ElapsedBound: 1, Piece: 14},
@@ -636,7 +635,6 @@ var allowed = []Entry{
 	{File: "internal/executordomain/sessions_test.go", Func: "TestAPutEndsWithItsContextWhileTheArchiveIsBlocked", ExemptWait: 1, Piece: 14},
 	{File: "internal/executordomain/writer_test.go", Func: "nodeWaiter.WaitReached", ExemptWait: 1, Piece: 14},
 	{File: "internal/flock/flock_test.go", Func: "tryWithin", ExemptWait: 1, Piece: 14},
-	{File: "internal/github/app_test.go", Func: "TestTheAppAssertionIsBackdatedAndShortLived", ExemptElapsed: 2, Piece: 14},
 	{File: "internal/googlecloud/client_test.go", Func: "TestEveryReadBackWaitsOutAStaleAnswer", ExemptElapsed: 2, Piece: 14},
 	{File: "internal/googlecloud/fake_test.go", Func: "fakeGoogle.caller", ExemptElapsed: 1, Piece: 14},
 	{File: "internal/googlecloud/settling_test.go", Func: "TestANewAccountIsGoogleStillCreatingIt", ExemptElapsed: 2, Piece: 14},

@@ -10,11 +10,11 @@ It is optional and inert until used. With nothing stored, `${VAR}` resolution is
 
 ## The problem
 
-`${VAR}` substitution has one choke point, and only `os.Getenv` answered it (the stored config keeps the *reference*, `"${GITHUB_TOKEN_SWE}"`). So provisioning CLIs write `.env` files, leaving a manual seam:
+`${VAR}` substitution has one choke point, and only `os.Getenv` answered it (the stored config keeps the *reference*, `"${GITLAB_TOKEN_SWE}"`). So provisioning CLIs write `.env` files, leaving a manual seam:
 
 ```
-crewlet github provision company.yaml    # mints the webhook secret → .env.github
-source .env.github                       # ← a human, in the right shell
+crewlet jira provision company.yaml    # mints the webhook secret → .env.jira
+source .env.jira                       # ← a human, in the right shell
 crewlet run                              # ← restarted, in that same shell
 ```
 
@@ -26,7 +26,7 @@ One record per environment-variable name, each value sealed with the Tier A keyr
 
 ```
 _secrets (a coordination KV bucket, no TTL)
-  name        the key            -- "GITHUB_TOKEN_SWE"
+  name        the key            -- "GITLAB_TOKEN_SWE"
   value       "enc:v1:<key_id>:<base64>"
   key_id      which keyring entry sealed it
   updated_at
@@ -65,7 +65,7 @@ The listing shows `api`, `setup`, `provision`, `cli` and `llm-login`. A rekey wr
 
 **Why the request cannot choose it:** `?source=` and `-source` no longer exist; a caller-chosen word would let any writer make a row claim any path. Author and credential come from the authenticating credential; each path stamps its own word and the stores refuse any other.
 
-**The name is the reference grammar's, at most 255 bytes, and a write that is not one is refused.** A record is keyed by the name a `${VAR}` resolves through: letters, digits and underscores, starting with a letter or an underscore. A store accepting `github-token` would seal, list and report it done, yet resolve it from nowhere. The name is also the key its record is stored under and a field of the record, so it is bounded as the value is, and the record has a widest form its coordination class holds it to (`secrets.MaxNameBytes`, the engine's own names included; [Coordination § What one key holds](coordination.md#what-one-key-holds)). `PUT /secrets/{name}` answers `400 invalid_name`, and `crewlet secrets set` refuses against a running and a stopped node alike. Reading and removing take the name as given, so nothing becomes unremovable; a name past 255 bytes names no row, so a read of one answers that nothing holds it.
+**The name is the reference grammar's, at most 255 bytes, and a write that is not one is refused.** A record is keyed by the name a `${VAR}` resolves through: letters, digits and underscores, starting with a letter or an underscore. A store accepting `gitlab-token` would seal, list and report it done, yet resolve it from nowhere. The name is also the key its record is stored under and a field of the record, so it is bounded as the value is, and the record has a widest form its coordination class holds it to (`secrets.MaxNameBytes`, the engine's own names included; [Coordination § What one key holds](coordination.md#what-one-key-holds)). `PUT /secrets/{name}` answers `400 invalid_name`, and `crewlet secrets set` refuses against a running and a stopped node alike. Reading and removing take the name as given, so nothing becomes unremovable; a name past 255 bytes names no row, so a read of one answers that nothing holds it.
 
 **A value is at most 64 KiB, on every write path and in every store.** Real credentials are a few kilobytes, so the limit refuses mistakes (`crewlet secrets set X < backup.tar`). One limit covers the API and direct writes with the engine stopped, because every read back through a node is sized from it; a larger value could be stored yet unreadable.
 - `PUT /secrets/{name}` answers a longer body `413 body_too_large`.
@@ -78,7 +78,7 @@ At boot the engine loads every record into a process-local snapshot and installs
 
 ```mermaid
 flowchart LR
-    REF["<b>${GITHUB_TOKEN_SWE}</b><br/>Tier B ${VAR} resolution"]
+    REF["<b>${GITLAB_TOKEN_SWE}</b><br/>Tier B ${VAR} resolution"]
     STORE{"secret store<br/>(boot snapshot)"}
     ENV{"process env"}
     VAL["the value"]
@@ -98,7 +98,7 @@ The boot takes the snapshot **before it builds its company, and waits for it**. 
 
 Deliberately, and not negotiable: env-first would let a stale `.env` shadow a freshly rotated secret, so a rotation would seem to succeed yet not take effect.
 
-When a name exists in both with **different** values, its first read logs `secret_shadowed_env` at WARNING with the names (never the values): the variable, the source that answered (`answered_by`) and the one it hid (`shadowed`). It is said once per resolution chain (rebuilt on every apply), and is a cue to delete the stale value. An agent's own GitHub App token, which the engine issues for its seat and lays in front of both, is one more source: a stale value stored or exported under its `GITHUB_APP_TOKEN_<HANDLE>` is hidden by it, and the warning names the issued token as the answerer and the stored or exported value as the one to remove.
+When a name exists in both with **different** values, its first read logs `secret_shadowed_env` at WARNING with the names (never the values): the variable, the source that answered (`answered_by`) and the one it hid (`shadowed`). It is said once per resolution chain (rebuilt on every apply), and is a cue to delete the stale value. A credential the engine issues for an agent's seat at use (a Google Cloud access token, an installed module's) is laid in front of both and is one more source: a stale value stored or exported under its variable is hidden by it, and the warning names the issued token as the answerer and the stored or exported value as the one to remove.
 
 ### A keyring is required
 
@@ -164,7 +164,7 @@ The bucket also holds key material the **engine** keeps for itself, since every 
 
 A person's own values (name, address, a password's digest, a second factor's seed) are not keyed here: they are sealed under the keyring in the identity estate's rows (see [Identity and Access](identity-and-access.md#what-is-in-the-clear-and-what-is-not)).
 
-Each name's first segment is its owner's, reserved before the first key under it is written: the identity directory (`iam/`), push notifications (`push/`), the OAuth grants of MCP servers (`mcp/`) and of integrations (`integration/`), the growth products' renewed tokens (`growth/`), what [installed modules](../getting-started/configuration.md#connecting-an-installed-module) renew with a token that works once (`module/`), and [agents' email](email.md) (`email/`). A name with a `/` is one no `${VAR}` can spell, so no document can resolve one into a provider, an `mcp_env` or a child process. Every operator surface refuses them by name, whatever the caller holds: `GET`, `PUT` and `DELETE /secrets/{name}` (a reveal included) answer `403 reserved_name`, and `crewlet secrets get`, `set` and `unset` refuse before opening anything.
+Each name's first segment is its owner's, reserved before the first key under it is written: the identity directory (`iam/`), push notifications (`push/`), the OAuth grants of MCP servers (`mcp/`) and of integrations, installed ones included (`integration/`), the growth products' renewed tokens (`growth/`), what [installed modules](../getting-started/configuration.md#connecting-an-installed-module) renew with a token that works once (`module/`), and [agents' email](email.md) (`email/`). A name with a `/` is one no `${VAR}` can spell, so no document can resolve one into a provider, an `mcp_env` or a child process. Every operator surface refuses them by name, whatever the caller holds: `GET`, `PUT` and `DELETE /secrets/{name}` (a reveal included) answer `403 reserved_name`, and `crewlet secrets get`, `set` and `unset` refuse before opening anything.
 
 The listing does not name them; it **counts** them per keyring key as `engine_keys`, because a rotation has to move them too. A **rekey** reports them as a count (`engine_keys_moved`) beside the names of yours. Counts by surface:
 
@@ -188,7 +188,7 @@ The identity directory's key and the two that agents' emails are sealed and foun
 
 ```bash
 crewlet secrets keygen                           # a fresh key for the keyring
-echo "$TOKEN" | crewlet secrets set GITHUB_TOKEN_SWE
+echo "$TOKEN" | crewlet secrets set GITLAB_TOKEN_SWE
 crewlet secrets set SLACK_BOT_TOKEN_CEO          # reads stdin
 crewlet secrets list                             # names + metadata, never values
 crewlet secrets unset STALE_TOKEN
@@ -268,7 +268,7 @@ The value is read from **stdin** by default rather than from `-value`, because a
 
 Reading a value back is **break-glass on both sides**. `crewlet secrets get` refuses without `-reveal`, and the route behind it (`GET /secrets/{name}`) serves only metadata unless the request carries an explicit `?reveal=true`, a spelling a crawl or link cannot reach by accident. Both log the access by name (the command as `secret_revealed` in its own log, the node against the operator its API guard authenticated), and the answer is marked `Cache-Control: no-store` so no shared proxy keeps it. The refusal points at `list`, since the common need, "is X set and when did it last change", is answered without putting a credential into a terminal, scrollback and screen-share.
 
-`get -reveal` is that route's only CLI caller. The other value route, `POST /secrets/reveal`, is a POST no link or crawl can make; its one CLI caller prints nothing it reads: a command that resolves the company beside a running engine (`crewlet llm`, the provisioning commands), because the rows are inside the engine's process. Such a run lists the node's names first (revealing nothing), then asks only for the variables its command reads, at most 64 to a request: one entry's sign-in for `crewlet llm login`, a GitHub provision's token and webhook secret, none of the rest. A provisioning run's `-secret-store` sink also reads back each planned seat's token to decide whether to mint (for Slack, each seat whose app the ledger records installed), in the same batch. The node logs every name asked as it logs a `get -reveal`, and both routes take `admin` with a person present, so the token such a run carries is one of Tier A's ([CLI reference](../reference/cli.md#where-a-command-reads-the-companys-values)).
+`get -reveal` is that route's only CLI caller. The other value route, `POST /secrets/reveal`, is a POST no link or crawl can make; its one CLI caller prints nothing it reads: a command that resolves the company beside a running engine (`crewlet llm`, the provisioning commands), because the rows are inside the engine's process. Such a run lists the node's names first (revealing nothing), then asks only for the variables its command reads, at most 64 to a request: one entry's sign-in for `crewlet llm login`, a Jira provision's token and webhook secret, none of the rest. A provisioning run's `-secret-store` sink also reads back each planned seat's token to decide whether to mint (for Slack, each seat whose app the ledger records installed), in the same batch. The node logs every name asked as it logs a `get -reveal`, and both routes take `admin` with a person present, so the token such a run carries is one of Tier A's ([CLI reference](../reference/cli.md#where-a-command-reads-the-companys-values)).
 
 With this node's engine **stopped**, the same commands read the same values from the fleet's store itself ([below](#which-store-the-cli-writes)), and **no node logs those reads**; `crewlet secrets get -reveal` is logged as `secret_revealed` on the command's own log alone. That is deliberate: whoever reaches the store directly holds the node's Tier A, which opens every value without any API, so an audit line would record nothing they could not have done unrecorded. What is guarded is who holds Tier A.
 
@@ -293,7 +293,7 @@ One invocation starts **one** broker, deciding its route once for everything it 
 The CLI says which way it went after every write, and who reads the value when, with the engine stopped:
 
 ```
-stored GITHUB_TOKEN_SWE (51 bytes) as alice
+stored GITLAB_TOKEN_SWE (51 bytes) as alice
 written to the fleet's store, reached through this node's broker on /var/lib/crewlet/stream (this node's engine is stopped)
 This node's engine reads it when it starts; a node already running on the same store reads it at its next configuration apply, and POST /config/reload to it re-activates the current revision now.
 ```
@@ -332,7 +332,7 @@ The mark belongs to the row: storing the same name again, from the page or throu
 Every provisioning CLI takes `-secret-store` in place of `-env-file`:
 
 ```bash
-crewlet github provision company.yaml \
+crewlet jira provision company.yaml \
   -public-url https://engine.example.com \
   -secret-store
 ```
@@ -435,7 +435,7 @@ So a node with an empty store resolves everything from the environment and runs 
 
 The **environment stays the bootstrap path** and is a fine place to keep credentials if your platform already does: a Kubernetes `Secret` projected as env, systemd's `EnvironmentFile=`, Compose's `env_file:`. What is no longer true is that a fleet *has* to work that way.
 
-> **Provisioner-minted credentials work fleet-wide too.** `crewlet github provision` and the rest MINT credentials, and `-secret-store` records them where every node reads them: through a running node's API, or, with the node **stopped**, in the fleet's store itself through the node's own broker or the external one. So a first provisioning run before the first `crewlet run` works on a solo node. A stopped cluster member cannot reach the store alone, so the run goes through a running member with `-api`, or waits for this node's engine. `-env-file
+> **Provisioner-minted credentials work fleet-wide too.** `crewlet jira provision` and the rest MINT credentials, and `-secret-store` records them where every node reads them: through a running node's API, or, with the node **stopped**, in the fleet's store itself through the node's own broker or the external one. So a first provisioning run before the first `crewlet run` works on a solo node. A stopped cluster member cannot reach the store alone, so the run goes through a running member with `-api`, or waits for this node's engine. `-env-file
 > PATH` and `-print` remain for feeding a secret manager, for names the store does not hold, since the store outranks them (below).
 
 ---
@@ -458,7 +458,7 @@ Nothing writes a minted value back into the process environment. **The sink is t
 
 A `-print` run that ROLLS BACK emits `unset VAR` for every value it printed, then a comment saying why. The stream is meant to be sourced (it emits `export` lines) and a comment is a no-op to a shell, so without the `unset` lines an operator who sourced it would keep a revoked token exported. Sourcing the stream to its end leaves the environment as it started.
 
-**No sink feeds the engine directly.** `-env-file` writes a file to `source` before the engine starts; the engine reads `${VAR}` from this store, then the process environment, and nowhere else. `-secret-store` needs no file and no restart: the values land in the fleet's store, and a run through a running node ends by re-activating the revision that reads them once. Recorded with this node's engine stopped, [`POST /config/reload`](../reference/api-endpoints.md#post-configreload-after-a-secret-changes) to a node that is up makes a running fleet re-read them, as a run that recorded something says: on its `Next:` line for Slack, and in the note naming the minted secret for GitHub, Jira and Confluence. They are also in the store this node's engine reads when it starts ([where a command reads the company's values](../reference/cli.md#where-a-command-reads-the-companys-values)). [`crewlet config activate`](../reference/cli.md#crewlet-config-activate) opens the node's own store, so it runs only while that engine is stopped and is never what a running fleet needs.
+**No sink feeds the engine directly.** `-env-file` writes a file to `source` before the engine starts; the engine reads `${VAR}` from this store, then the process environment, and nowhere else. `-secret-store` needs no file and no restart: the values land in the fleet's store, and a run through a running node ends by re-activating the revision that reads them once. Recorded with this node's engine stopped, [`POST /config/reload`](../reference/api-endpoints.md#post-configreload-after-a-secret-changes) to a node that is up makes a running fleet re-read them, as a run that recorded something says: on its `Next:` line for Slack, and in the note naming the minted secret for Jira and Confluence. They are also in the store this node's engine reads when it starts ([where a command reads the company's values](../reference/cli.md#where-a-command-reads-the-companys-values)). [`crewlet config activate`](../reference/cli.md#crewlet-config-activate) opens the node's own store, so it runs only while that engine is stopped and is never what a running fleet needs.
 
 **And the store outranks the other two.** A value an `-env-file` or `-print` run mints for a name this store already holds is never read: the third-party app holds the new value, the engine goes on with the stored one, and a seat's earlier token or a hook's earlier key is retired under it. So such a run is refused before it reaches the third-party app, naming the names, wherever its store (through a running node, or directly with this node's engine stopped) holds a name it can mint into: record with `-secret-store`, or remove the stored value first ([a sink the store outranks](../reference/cli.md#a-sink-the-store-outranks)).
 
@@ -479,4 +479,4 @@ A `-print` run that ROLLS BACK emits `unset VAR` for every value it printed, the
 - [Configuration](configuration.md) — the two-tier split and whole-config encryption
 - [CLI reference](../reference/cli.md#crewlet-secrets) — every `crewlet secrets` subcommand
 - [Environment variables](../reference/environment-variables.md) — what still has to be in the environment
-- [CLI reference](../reference/cli.md#crewlet-github-provision) — a provisioning command and its sinks
+- [CLI reference](../reference/cli.md#crewlet-jira-provision) — a provisioning command and its sinks

@@ -48,12 +48,16 @@ type Error struct {
 	Wait time.Duration
 
 	// OfBase is a no to the credential of the connection that this one rests on, which a
-	// product's request was to be signed with and which is put right there.
+	// product's request was signed with, or was to be, and which is put right there.
 	OfBase bool
 
 	// Spent is the company's setting that the request uses up ([module.Issued.Next]), empty
 	// for any other: what a person pastes anew where the no is clear.
 	Spent string
+
+	// SignIn says that the request went out with a person's sign-in, or was to: a no to
+	// that is put right by signing in again.
+	SignIn bool
 
 	// Unsure is a write that may have been done all the same: it went out,
 	// and no answer or only a gateway's came back.
@@ -112,6 +116,8 @@ func (e *Error) Error() string {
 		fmt.Fprintf(&b, "%d, %s", e.Status, meaning[e.Outcome])
 	case e.Outcome == module.Busy:
 		b.WriteString("not sent, " + meaning[module.Busy])
+	case e.Outcome == module.Refused:
+		b.WriteString("not sent, " + meaning[module.Refused])
 	default:
 		b.WriteString("no answer")
 	}

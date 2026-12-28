@@ -11,6 +11,8 @@
   - `internal/sandbox/executor.TestWhatClaudeCodeAsksIsReadAsMeasured`
   - `internal/sandbox/executor.TestAClaudeStepIsWhatItDoes`
   - `internal/engine.TestOnlyAHarnessThatHandsItsPromptsOverIsWiredTo`
+  - `internal/engine.TestWhatAPersonHasToAllowIsPutToPeopleAlone`
+  - `internal/sandbox.TestNoAgentAllowsAStepInTheConversation`
   - `internal/e2e.TestAStepAHarnessAsksAboutIsTakenOnceAPersonAllowsIt`
 - **Measured:** Claude Code 2.1.163, 2.1.207, 2.1.250, 2.1.310 and 2.1.358 under `-p` with `--permission-mode bypassPermissions` hand the tool `--permission-prompt-tool` names each step under a `permissions.ask` rule, a deletion of the home directory and a plan. A refusal with a message reaches the agent whole and the run ends as a success; resumed with the answer, the same call is handed over again and runs once allowed (`internal/sandbox/executor/testdata/claude/2.1.358/prompts`).
 - **Cost-when-tried:** without the tool, each was refused as a step nobody is there to approve, and Claude Code offered its agent no plan mode: in a repository whose settings ask before a publish, an agent could neither publish nor have anybody asked.
@@ -27,7 +29,8 @@ harness hands its prompt to a tool of the bridge's (`permission_prompt`) and
 announced, shown and answered like any other, and the answer records what it
 leaves the run on its row (`PendingRun.AllowedSteps`): a step once, or each time
 until the turn ends. The agent makes its call again, its harness asks again, and
-this time is told yes.
+this time is told yes. **A step and a plan are put to people alone, and no agent's
+answer allows one**, the agent that asked for the work included.
 
 **The harness takes the step, never the engine, and only the step a person
 read**: its tool and its whole input (`sandbox.StepID`). A call the engine
@@ -61,6 +64,8 @@ on a person's yes.
 
 Which steps ask: that is the harness's and the settings it reads, a home's or a
 repository's the seat trusts. A run stays fully permissioned
-([ADR-0066](0066-every-executor-is-its-coding-clis-own-run.md)). How an agent's
-own questions, asked with its harness's tool, reach a person is
+([ADR-0066](0066-every-executor-is-its-coding-clis-own-run.md)) unless its entry
+has its steps reviewed first
+([ADR-4048](4048-a-harness-that-reviews-its-agents-steps-is-told-whose-words-count.md)).
+How an agent's own questions, asked with its harness's tool, reach a person is
 [ADR-3986](3986-several-questions-at-once-are-one-ask-beside-a-decision.md)'s.

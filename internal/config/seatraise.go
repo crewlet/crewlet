@@ -82,8 +82,6 @@ const (
 // what its absence reaches. A list missing here is a raise whatever changes in
 // it, and TestEveryListOfASeatBlockSaysWhatItsAbsenceReaches fails.
 var seatListAbsence = map[string]absence{
-	"github.permissions": reachesNothing,
-	"github.repos":       reachesEverything,
 	// Every project or space the company names, once a role is held there.
 	"jira.projects":     reachesEverything,
 	"confluence.spaces": reachesEverything,

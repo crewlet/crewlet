@@ -31,11 +31,11 @@ import (
 	"github.com/crewlet/crewlet/internal/secrets"
 )
 
-// noApps completes no GitHub App and knows no Atlassian site: the edge asks
-// for both, and no delivery here reaches either.
-type noApps struct{ webhooks.AppCompleter }
+// noSites knows no Atlassian site: the edge asks which one a delivery is of, and
+// no delivery here is one of those.
+type noSites struct{}
 
-func (noApps) Resolve(context.Context, string) (string, error) { return "", nil }
+func (noSites) Resolve(context.Context, string) (string, error) { return "", nil }
 
 // theTracker is the made-up tracker at an address the company gives, where an
 // agent signs in with its token itself.
@@ -105,7 +105,7 @@ roles:
 	}
 	agents := n.engine.SeatAccessAPI(func(context.Context) (*config.Company, string, error) {
 		return n.engine.Company().Config, "", nil
-	}, func() bool { return false })
+	})
 	if err := agents.Sync(t.Context(), setupapi.AccessSync{
 		Kind: connection, Handles: []string{"ceo"}, AfterSave: true, By: by,
 	}); err != nil {
@@ -118,7 +118,7 @@ roles:
 	edge, err := webhooks.New(webhooks.Options{
 		Secrets:   func() webhooks.Secrets { return webhooks.Secrets{} },
 		Publisher: n.engine.Backends().Queue, Claims: n.engine.Backends().Fleet,
-		Configured: func() bool { return true }, SettingsAt: n.engine.SettingsAt, AppFlow: noApps{}, CloudIDs: noApps{},
+		Configured: func() bool { return true }, SettingsAt: n.engine.SettingsAt, CloudIDs: noSites{},
 		Modules: n.engine.WebhookModules(),
 	})
 	if err != nil {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -21,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email/smtptalk"
 	"github.com/crewlet/crewlet/internal/httpx"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/walled"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -136,6 +138,9 @@ func (p *emailPort) sees() netip.Addr {
 	return netip.Addr{}
 }
 
+// EACH WITNESS IS GREETED FROM A PROCESS OF ITS OWN, and the line for email's memory counts so many.
+var _ [mailserver.Greetings - len(emailWitnesses)]struct{}
+
 // greetWitnesses says hello to each witness that is due, both at once, and is what is known of
 // them then.
 func (e *Engine) greetWitnesses(ctx context.Context, c *Company) [len(emailWitnesses)]emailWitness {
@@ -242,7 +247,9 @@ func (e *Engine) greetAt(ctx context.Context, to netip.Addr, name string) (met b
 	ctx, cancel := context.WithTimeout(ctx, emailGreetTime)
 	defer cancel()
 	said, err = e.emailProcesses().Greet(ctx, tcp, name)
-	if err != nil && ctx.Err() == nil {
+	// WHERE NO PROCESS CAN BE LOCKED IN nobody speaks with anybody, which is nothing new each hour:
+	// the test `lock` says it, where it matters.
+	if err != nil && ctx.Err() == nil && !errors.Is(err, walled.ErrNoLock) {
 		log.WarnContext(ctx, "email_greeting_failed", "error", err, "detail",
 			"another mail server took the connection, and this machine couldn't speak with it; it tries again in an hour")
 	}
@@ -257,12 +264,19 @@ func (e *Engine) emailProcesses() *mailserver.Server {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.processes == nil {
-		p.processes = mailserver.New(mailserver.Options{Metrics: e.metrics})
+		p.processes = mailserver.New(e.emailProcessOptions())
 		if p.closed {
 			_ = p.processes.Close()
 		}
 	}
 	return p.processes
+}
+
+// emailProcessOptions is what they are made of. The emails lie on the disk of this node's own data, which
+// has one: a mail server holds that.
+func (e *Engine) emailProcessOptions() mailserver.Options {
+	return mailserver.Options{Metrics: e.metrics, Names: e.emailOutside().names, Folder: filepath.Dir(e.boot.Store.Path),
+		Name: func() string { return e.emailSettings().ServerName }, NotHeld: e.emailNotHeld}
 }
 
 // closeEmailProcesses ends them, and has whoever asks later find none.

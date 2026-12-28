@@ -16,6 +16,10 @@ Registered into each epoch's tool registry with origin `builtin`. A tool whose d
 | `schedule_followup` | Schedule a later turn of the agent's own: `task`, and `at` (an instant, a date or a relative word on the company's clock) or `after` (`45m`, `2h`, `3d`) for one turn, or a five-field `cron` (on the company's clock unless `timezone` names one) until `until`. It continues the conversation this turn is on and works for whoever this turn works for, never an argument; every fault is told at once, and nothing is written for a refused call. The way to come back to work later: a harness's own scheduling tools start no turn of the agent's ([A seat's follow-ups](../concepts/scheduling.md#a-seats-follow-ups)). Registered on a node with the executor log |
 | `list_followups` | List the agent's own pending follow-ups, soonest first: each one's task (fenced as the model's words it is), next fire, recurrence, end and the conversation it continues. Registered beside `schedule_followup` |
 | `cancel_followup` | Take off one of the agent's own follow-ups by its id: the same tool a person cancels one with, and an agent's call is about its own seat alone. Registered beside `schedule_followup` |
+| `send_email` | Answer the [email](../concepts/email.md#how-an-agent-answers) this turn is about: `text`, the `sources` that the agent read outside Crewlet's tools, and `another` for one more answer. It takes no receiver, since an answer goes to whoever wrote. The call waits up to four minutes for the check and says whether the answer is on its way, needs other words, was stopped, or is saved and leaves by itself. Registered while the company has email |
+| `read_email` | Read the email conversation this turn is about, the newest email first, each one's words fenced as its writer's; `from` reads on where an answer ended. Nothing is shown of an email that the checks stopped. Registered beside `send_email` |
+| `close_email` | Say that the email this turn is about gets no answer: `reason` is `needs_no_answer`, or `wants_no_email` where its writer asks the company to write no more. Registered beside `send_email` |
+| `sign_up_email` | Get the agent's own address to [sign up at a site](../concepts/email.md#systems-and-sign-ups) with, and then what the site sends there: `site` is one that the company's settings list. The first call answers with the address, and a later one waits up to four minutes for the site's email. Its answer is kept in no record of the run's calls. Registered beside `send_email` where `email.signups` lists a site |
 | `search_knowledge` | Search the company knowledge base by the words of a query the agent writes; no turn starts with pages searched for it (see [Search](search.md#how-words-match)). Registered wherever the company has a knowledge backend |
 | `load_tool_skill` | Load the full body of a [Tool Skill](../concepts/tool-skills.md) by key. An unpublished key is answered with near keys ("did you mean") and the keys that exist, at most 30 |
 
@@ -38,7 +42,7 @@ twenty in full.
 | `create_work_item` | File one. `project` defaults to the seat's own unit's, and is required when the unit owns none. `status` says where it starts (default `todo`). With no `assignee` it goes to the project's default assignee, else to triage for the lead, and the answer's `assignee` says which. Work filed for yourself wakes nobody, the lead included. `ask` (with an optional `decision`) files it as a question to that person, in one record: the way to reach the lead when the work waits on their decision |
 | `update_work_item` | Move it — status, assignee (with an optional `reason` the new assignee reads), priority, labels, links, one checklist change — with an optional `if_match` that refuses on a concurrent edit. `verified` is the assignee's typed answer to a check the item asks it to make: an outcome (`passed`, `failed` or `unknown`) and one line of evidence |
 | `comment_on_work_item` | Post to the thread. Mentions wake the seats they name; the turn's own key makes a re-run turn post once. `ask` puts a question to somebody and `decision` structures it as options; `answers` with `choice` answers one |
-| `request_access` | Ask a person for one more kind of access from a closed list, or for one permission at an integration: read or write of one that gives its agents permissions one by one (GitHub, some modules), or one beside the agent's level (a Google Cloud role, or one that an installed module gives, for some hours or for good), as a decision on the work item that needs it; the person previews the exact change and applies it, or declines. |
+| `request_access` | Ask a person for one more kind of access from a closed list, or for one permission at an integration: read or write of one that gives its agents permissions one by one (some modules, GitHub's among them), or one beside the agent's level (a Google Cloud role, or one that an installed module gives, for some hours or for good), as a decision on the work item that needs it; the person previews the exact change and applies it, or declines. |
 | `merge_work_item` | Fold a duplicate into the item that survives — linked, its subtasks re-parented, and closed as `cancelled` |
 | `move_work_item` | Move a top-level item and its subtasks to another project, re-keyed there with the old keys still resolving — the project lead's, as a re-route is |
 | `watch_work_item` | Set an item you hold in progress aside while the engine reads an outside check for it (a vendor probe, or a page on one of the company's own hosts) every few minutes with no turn of yours, and be handed it back once when the result changes, passes or fails, or at `until`. `stop` ends a watch: the item's assignee, its project's lead or an administrator |
@@ -948,6 +952,7 @@ and has a **gate**, which its authority row decides:
 | Projects | `projects` | Each project's settings and files |
 | Knowledge | `knowledge` | The company's Doclet pages, and search over its knowledge |
 | Chat | `chat` | Chatlet rooms and direct messages |
+| Email | `email` | The agent's own email: answering it, reading a conversation, closing one ([How an agent answers](../concepts/email.md#how-an-agent-answers)) |
 | Artifacts | `artifacts` | Documents, slides, sheets and dashboards agents make and share, and their data |
 | Code | `code` | The company's Gitlet repositories: files, history, branches, changes, reviews, checks ([The company's code](#the-companys-code)); and `ask_to_merge` and `ask_to_deploy`, which hold a merge or deploy for approval ([Delegated Decisions](delegated-decisions.md#asking-to-merge-and-to-deploy)) |
 | Health | `health` | `fleet_health` and `code_status` ([The deployment's health](#the-deployments-health)) |
@@ -960,7 +965,7 @@ and has a **gate**, which its authority row decides:
 | `gate` | Who may call it |
 |---|---|
 | `everybody` | Any agent: `ask_to_merge` and `ask_to_deploy` among them, each call waiting for the company's delegate or a person who may approve it |
-| `self` | The calling agent, about its own sessions, follow-ups and skills only |
+| `self` | The calling agent, about its own sessions, follow-ups, email and skills only |
 | `worklet` | An agent that uses Worklet. `my_work` is here too: it reads the caller's own day only |
 | `worklet_asked` | An agent that uses Worklet, or one an open ask on the item names |
 | `project_lead` | The lead of the project the work item or file is in |
@@ -1005,10 +1010,6 @@ empty on an MCP server's tool, whose calls no authority row decides), and
 `GET /mcp-servers` lists the built-ins group by group (see the
 [API reference](../reference/api-endpoints.md#get-mcp-servers)).
 
-### Per-Role MCP Servers (GitHub)
-
-Agent seats on at the GitHub integration get a per-role instance of the [remote GitHub MCP server](https://github.com/github/github-mcp-server) (declared as a `shared: false` `http` entry in `mcp_servers`), giving them the full GitHub toolset for reading/reviewing/tracking code (issues, PRs, repos, code search, actions); code authoring is the seat's executor run's, with its own shell and git in its [box](../concepts/code-sandbox.md). See [GitHub Integration](../integrations/github.md).
-
 ### Where a tool comes from
 
 Every registered tool records **who registered it**, because a tool an MCP
@@ -1046,6 +1047,8 @@ A [module](../getting-started/configuration.md#connecting-an-installed-module) c
 - **Its name is `<connection>_<tool>`**: `find` of the connection `stripe` is `stripe_find`, and a second connection to the same app has `stripe_eu_find`. A connection whose name leaves a tool no room, or gives it the name another connection's tool has, is refused as it is made. A tool that would take a built-in's name is left out, and the connection's row in **Settings → Integrations** names it.
 - **An agent has them where it is turned on** at the connection, but for those the module gives only from a [level](../getting-started/configuration.md#connecting-an-installed-module) on. [`mcp_limits`](#setting-each-tools-level) takes the connection's name as it takes a server's, and the module's own name for a tool.
 - **Some ask an administrator before each call**: one that spends money, that customers read, or that manages the account ([ADR-0171](../../adr/0171-spend-public-and-admin-acts-are-held-for-an-administrator-never-a-delegate.md)). The agent says why, and the run [waits](#asking-a-person-before-a-tool-runs). The administrator reads every request as it would go out, without what signs it, and, where the module's program planned the call, what it changes: each value before and after, and any text whole. They answer **Allow once** or **Deny** within a day, after signing in again. What they allowed is sent once. If a setting, the module, the agent's level or anything the program says of the call but its notes and its amounts is different by then, nothing is, and the agent has to ask again. No limit takes the question away, and no [delegate](delegated-decisions.md) answers it. The connection's **Settings** tab lists what was asked and what came of it, to an administrator.
+- **A request can use an id that an earlier one brings**, such as the campaign that a new ad set goes into. The app gives it only as the call is made, so the administrator reads its name where it will stand: `{campaign.id}`. Nothing but an id goes there, at most 128 letters, digits and `_.:/-`, the first a letter or a digit. Where the app's answer has none, the rest is not sent.
+- **A call can be done whole or not at all**, at an app that has drafts: its requests fill a draft, and the last one publishes it. When one of them fails, nothing was changed, and the engine throws the draft away with a request that the administrator read too. When the app gives no answer to the last one, nobody knows whether it was done: the agent is told to look, and the draft is left alone.
 - **One that spends money stays within your caps**, which the connection's **Settings** tab sets for each ad account: the most one change may add to what the account can spend in a day, and the most it may spend in a day at all. The module's program says, in the account's own currency, what a call adds and what the account can spend already. A call past a cap, or for an account without both caps, is refused before anybody is asked, and the agent told why, with the figures. The administrator reads them beside the caps. Once they allowed it the engine holds it to the caps as they are by then, and it may add less than what they allowed, never more.
 - **A tool can send files**: an app icon, the screenshots of a store listing. The agent names each as `artifact:<artifact id>/<path in it>`, for an asset of an [artifact](../concepts/artifacts.md) or a file of its live version. The agent has to be able to open the artifact, and so does [whoever it works for](../concepts/identity-and-access.md#an-agent-uses-only-the-apps-of-the-person-it-works-for). An administrator who is asked about such a call reads each file's name, size and type beside a link to it. They allow its content: once a newer version has another, nothing is sent. The module's program learns the same of a file, and never has its content. A call takes up to 20 files, and each request up to 64 MiB of them. A file goes out whole, in one request: an app that takes one in parts and asks for its MD5, as App Store Connect does for screenshots, gets none.
 - **A program may ask about some calls only.** It says of each what it comes to. One that needs nobody's yes, such as pausing what it may not start, is made at once, and the connection's **Settings** tab lists it as well. One that comes to more than the module's file names for the tool is refused, and the agent told which of its tools asks for that much.
@@ -1378,7 +1381,7 @@ mcp_servers:
   agents, and an executor box's `sandbox.mcp.servers` entry for a server the
   seat is not granted. A server turned off is held to the same rule, since it
   keeps its grant for when it is turned back on. The blocks the engine reads by
-  their own name (`github`, `atlassian`, `jira`,
+  their own name (`atlassian`, `jira`,
   `confluence`) are the engine's as well as a server's, and are not held to it.
 - **A grant names only what the company holds**: a unit key that is no unit's,
   a handle that is no seat's or is a person's (a person runs no tools), a name
@@ -1942,7 +1945,7 @@ revision.
 `?dry_run=true` check) it is refused with the list of every field that names
 the server, each located where it is written; sent with `"clear": true` it
 removes the server and clears all of them. An `mcp_env` block the engine reads
-for an integration under the same name (`github`, `atlassian`, `jira`, `confluence`) stays, since the integration still reads it.
+for an integration under the same name (`atlassian`, `jira`, `confluence`) stays, since the integration still reads it.
 
 The values a server and its blocks read are `${VAR}` references into the
 credential store. Once it is gone some are read by nothing, and the dry run
@@ -2044,7 +2047,7 @@ Adding a server starts from the **curated catalogue**: the MCP servers this buil
 
 | Entry | Server | Sign-in |
 |---|---|---|
-| `github` | GitHub's remote server | the GitHub integration (each agent's own app token), or a token header |
+| `github` | GitHub's remote server | a token header. With the [GitHub module](https://github.com/crewlet/integrations/tree/main/modules/github) connected, each agent has its tools as its own app |
 | `datadog` | Datadog's remote server, at your site's address | OAuth, or the `DD_API_KEY` and `DD_APPLICATION_KEY` headers. With the [Datadog module](https://github.com/crewlet/integrations/tree/main/modules/datadog) connected, each agent reads it as its own service account |
 | `rovo` | Atlassian's Rovo remote server | OAuth, or an API token an organization admin has allowed |
 | `linear` | Linear's remote server | OAuth, or an API key header |
@@ -2168,11 +2171,11 @@ An argument that merely *names* something missing (a `parent`, a `waiting_on` it
 Crewlet ships as one binary, and nothing under `internal/` is importable from outside its Go module, so an extension is never a library the engine loads. There are two other ways in, and neither changes the engine:
 
 - **A tool server** brings tools, over MCP. It is a separate process (or a remote URL), carries its own credentials, can be written in any language, and a server that crashes takes down a tool group rather than the engine. Everything above about `mcp_servers` is that surface.
-- **[A module](../getting-started/configuration.md#modules)** brings an integration: its settings, each agent's access, the webhook it receives and whom an event wakes, its tools, its checks and what the atlas reads. It is a file, with a WebAssembly program for what a file can't say, and an administrator installs it. Crewlet's own are in [crewlet/integrations](https://github.com/crewlet/integrations).
+- **[A module](../getting-started/configuration.md#modules)** brings an integration: its settings, each agent's access, the webhook it receives and whom an event wakes, its tools, its checks and what the atlas reads. It is a file, with a WebAssembly program for what a file can't say, and an administrator installs it. [Writing an Integration](writing-an-integration.md) shows how to make one.
 
 Two things they do not cover, and what to do instead:
 
-- **A new tracker or knowledge backend.** What a company keeps its work and pages in is an in-tree Go interface, so another one is a pull request, not a config entry. (A chat can come [from a module](../getting-started/configuration.md#a-chat-from-a-module).) The integrations below are the engine's own, in its code. Those whose events it routes are [Slack](../integrations/slack.md), [Jira](../integrations/jira.md), [Confluence](../integrations/confluence.md) and [GitHub](../integrations/github.md), plus Atlassian's own Forge relay, and every one routes end to end. [Google Cloud](../integrations/google-cloud.md) and [SSH](../integrations/ssh.md) receive nothing yet: they provision each agent's credential and its tool only. A config block the engine cannot honour is refused rather than ignored, because a silently dropped integration block looks like a working one until somebody notices the messages never arrived.
+- **A new knowledge backend.** What a company keeps its pages in is an in-tree Go interface, so another one is a pull request, not a config entry. (A [chat](../getting-started/configuration.md#a-chat-from-a-module) and a [work tracker](../getting-started/configuration.md#tracker) can come from a module.) The integrations below are the engine's own, in its code. Those whose events it routes are [Slack](../integrations/slack.md), [Jira](../integrations/jira.md) and [Confluence](../integrations/confluence.md), plus Atlassian's own Forge relay, and every one routes end to end. [Google Cloud](../integrations/google-cloud.md) and [SSH](../integrations/ssh.md) receive nothing yet: they provision each agent's credential and its tool only. A config block the engine cannot honour is refused rather than ignored, because a silently dropped integration block looks like a working one until somebody notices the messages never arrived.
 - **Company-wide periodic work.** An MCP server is called by an agent; it gets no tick of its own. Schedule it as [cron work](../concepts/scheduling.md) against a seat, which gives it an agent, a turn, and the engine's at-most-once delivery across a fleet, rather than a loop that would run once per node.
 
 ---
@@ -2333,7 +2336,7 @@ A server's **Connection** tab lists every header (remote) or variable (local) it
 2. **Write-only.** The value is sealed in the [secret store](../concepts/secret-store.md) on a row no reveal answers: the engine reads it for the `${VAR}` naming it, and neither `crewlet secrets get -reveal` nor the API's reveals hand it back, to anybody. To change it, store a new one.
 3. **One gesture.** The key is pointed at the variable in the configuration (`Authorization: "${MCP_LINEAR_AUTHORIZATION}"`) as one revision, or, where it already read a variable of its own, that revision is re-activated, so the running server restarts with the new value either way.
 
-The variable is the key's own where it already reads one nothing else reads; otherwise `MCP_<SERVER>_<KEY>`. For a per-agent server, a value can be one agent's (`MCP_<SERVER>_<KEY>_<AGENT>`, written into that seat's `mcp_env` block and tested as that agent), only for an agent the server is already granted to. A key an integration fills per agent (GitHub's token, for one) is never stored here.
+The variable is the key's own where it already reads one nothing else reads; otherwise `MCP_<SERVER>_<KEY>`. For a per-agent server, a value can be one agent's (`MCP_<SERVER>_<KEY>_<AGENT>`, written into that seat's `mcp_env` block and tested as that agent), only for an agent the server is already granted to. A key an integration fills per agent (Slack's token, for one) is never stored here.
 
 The secret of the OAuth client a server signs in with is stored the same way, under the key `oauth.client_secret` (its own variable, else `MCP_<SERVER>_OAUTH_CLIENT_SECRET`), and listed on the Connection tab's **Sign-in** card rather than among the headers (`as: oauth` in the detail's `values`), with **Set** or **Replace**. It goes to the server's authorization server, never the server. A [service identity's](#signing-in-as-a-service-identity) is tested by signing in with it. The company's client of a person's [sign-in](#signing-in-with-oauth) is first sent at the grant's next renewal, which a test does not do, so store it with `test=false`. A server whose sign-in has no secret (`client: cimd` or `dcr`) refuses the key.
 
@@ -2360,7 +2363,7 @@ mcp_servers:
 | `dcr` | The engine registers a client at the vendor when the sign-in starts (dynamic registration) and keeps what it is issued with the grant |
 | `own` | A client you registered at the vendor beforehand: its `client_id`, and its `client_secret` (a `${VAR}`) where it has one. Its redirect URI is the Servers answer's `callback_url`; when the engine's public address moves, add the new one to the client, which the [redirect notice](advisor.md#platform-notices) asks for |
 
-`scopes` lists what to ask for, at most 50, each at most 256 bytes; absent, the engine asks for the ones the server lists. A `client_id` is at most 2,048 bytes, and so is the engine's callback. Those are what the grant the sign-in makes can keep, so a sign-in whose authorization server gives a longer client id, issuer, resource or scope to ask for, or whose callback is longer, is refused before anybody is sent to consent, naming the server and the field; a scope the vendor grants unasked past 256 bytes is left out of the grant and logged as `oauth_scope_not_recorded`. `oauth` is refused on a per-agent server (`shared: false`), a local server, beside an `Authorization` header (the sign-in sends it), and in a seat's `sandbox.mcp.servers`: a box is handed a server's values once, at launch, and an access token runs out within the hour, so a box uses the bridge instead.
+`scopes` lists what to ask for, at most 50, each at most 256 bytes; absent, the engine asks for the ones the server lists. A `client_id` is at most 2,048 bytes, and so is the engine's callback. Those are what the grant the sign-in makes can keep, so a sign-in whose authorization server gives a longer client id, issuer, resource or scope to ask for, or whose callback is longer, is refused before anybody is sent to consent, naming the server and the field; a scope the vendor grants unasked past 256 bytes, or past the 50th, is left out of the grant and logged as `oauth_scope_not_recorded`. `oauth` is refused on a per-agent server (`shared: false`), a local server, beside an `Authorization` header (the sign-in sends it), and in a seat's `sandbox.mcp.servers`: a box is handed a server's values once, at launch, and an access token runs out within the hour, so a box uses the bridge instead.
 
 **Signing in.** Until somebody signs in, the server is not started and its state is `needs_sign_in`. **Sign in** on the Connection tab's **Sign-in** card, or on the `mcp_oauth_needs_sign_in` alarm (Settings › MCP & tools and the Inbox) ([`POST /mcp-servers/{name}/oauth`](../reference/api-endpoints.md#post-mcp-serversnameoauth)) takes an administrator who stepped up recently, never Ask Crewlet. It opens the vendor's consent page in a new tab (a blocked tab is offered as a link) and waits until the engine says the sign-in is approved or why it failed. The engine refuses an authorization server that does not offer PKCE with S256. On approval the vendor redirects the browser to `/webhooks/mcp-oauth` on your engine's public address, the engine exchanges the code, keeps the grant, and every node starts the server. A vendor that only redirects to allowlisted addresses (Atlassian, for one) is given the two addresses the Servers answer names: `callback_url` and `client_metadata_url`.
 
@@ -2415,10 +2418,8 @@ roles:
         SLACK_MCP_XOXB_TOKEN: "${ALICE_SLACK_BOT}"   # same token, the Slack MCP subprocess
         SLACK_MCP_CHANNELS_CACHE: "/var/cache/crewlet/slack/alice-channels.json"   # this seat's own
       github:
-        Authorization: "Bearer ${GITHUB_APP_TOKEN_SENIOR_ENGINEER}"   # its own GitHub App
+        Authorization: "Bearer ${ALICE_GH_TOKEN}"
 ```
-
-`${GITHUB_APP_TOKEN_<HANDLE>}` is a token the engine issues, not one an operator stores: the installation token of the seat's own GitHub App, answered for that seat's servers alone and renewed before it expires by restarting the servers carrying it. See [Acting as the app](../integrations/github.md#acting-as-the-app-the-seats-token).
 
 A Slack-enabled agent names its bot token in **both** `role.integrations.slack.bot_token` (notification transport) and `role.mcp_env.slack.SLACK_MCP_XOXB_TOKEN` (Slack MCP subprocess), both referencing the same `${VAR}`. Each Slack seat also names a channel cache no other seat uses: the Slack server keeps the channels its bot sees in a file named after the workspace alone, so seats naming none share one and each sees the private channels and DMs of whichever bot wrote it last ([Slack](../integrations/slack.md#configure-in-yaml)). The Atlassian token (`JIRA_API_TOKEN` / `CONFLUENCE_API_TOKEN`) and a GitHub credential (`Authorization: Bearer …`) live wherever the consuming MCP server reads them. `mcp-atlassian` takes an API token only beside its account (`JIRA_USERNAME` / `CONFLUENCE_USERNAME`): given a token alone it starts with none of that product's tools, and says why only on its stderr. A Data Center personal access token goes under `JIRA_PERSONAL_TOKEN` / `CONFLUENCE_PERSONAL_TOKEN` instead, on its own.
 
@@ -2426,7 +2427,7 @@ A per-role instance is launched with the base server config merged with the role
 
 ### Seat credentials the engine binds
 
-For an integration the engine manages an account or credential on (Atlassian, GitHub, Google Cloud, Slack), a seat's own credential is never named in `mcp_env`. The engine seals it under a name derived from the handle and binds it to every per-seat server (`shared: false`) that reads that integration's credential, whatever the server is called, for each seat on at that integration. The binding wins over any value a unit or seat wrote for the same key.
+For an integration the engine manages an account or credential on (Atlassian, Google Cloud, Slack), a seat's own credential is never named in `mcp_env`. The engine seals it under a name derived from the handle and binds it to every per-seat server (`shared: false`) that reads that integration's credential, whatever the server is called, for each seat on at that integration. The binding wins over any value a unit or seat wrote for the same key.
 
 The `mcp_servers` entry says which variable or header a server reads, under `seat_credentials`:
 
@@ -2437,7 +2438,7 @@ mcp_servers:
     shared: false
     url: "https://mcp.example.com/"
     seat_credentials:
-      - kind: atlassian          # atlassian | github | google_cloud | slack
+      - kind: atlassian          # atlassian | google_cloud | slack
         field: EMAIL             # optional: Atlassian's TOKEN or EMAIL; empty is the credential itself
         key: X-Atlassian-User    # the variable (stdio) or header (http) the server reads
       - kind: atlassian
@@ -2451,8 +2452,6 @@ An entry that declares nothing is bound by what the engine recognises it as, by 
 | Server | Recognised by | Reads |
 |---|---|---|
 | Google's managed Google Cloud servers | the host of each: `monitoring`, `logging`, `compute`, `container`, `run`, `sqladmin`, `storage` and `cloudresourcemanager`, each `.googleapis.com` | `Authorization: Bearer <the agent's issued access token>` |
-| GitHub's remote server | `api.githubcopilot.com` | `Authorization: Bearer <installation token>` |
-| GitHub's local server | a `github-mcp-server` command or image | `GITHUB_PERSONAL_ACCESS_TOKEN` |
 | `slack-mcp-server` | the package name | `SLACK_MCP_XOXB_TOKEN` |
 | `mcp-atlassian` | the package or image name | `JIRA_API_TOKEN`, `JIRA_USERNAME`, `CONFLUENCE_API_TOKEN`, `CONFLUENCE_USERNAME` |
 | `scw mcp server serve` | the `scw` command with `mcp` | `SCW_SECRET_KEY`, `SCW_ACCESS_KEY` |
@@ -2535,7 +2534,7 @@ None of these is retried on the restart schedule below: nothing about a held-bac
 
 ## YAML Configuration
 
-**All** tool servers go in `mcp_servers`, including `atlassian` (Jira/Confluence), Slack and GitHub. The `integrations.jira` / `.confluence` / `.slack` / `.github` sections carry only non-tool config (admin credentials, webhook secrets). Per-agent identity comes from `role.mcp_env[name]`: env vars for `stdio` servers, HTTP headers for `http` servers:
+**All** tool servers go in `mcp_servers`, including `atlassian` (Jira/Confluence), Slack and GitHub. The `integrations.jira` / `.confluence` / `.slack` sections carry only non-tool config (admin credentials, webhook secrets). Per-agent identity comes from `role.mcp_env[name]`: env vars for `stdio` servers, HTTP headers for `http` servers:
 
 ```yaml
 mcp_servers:

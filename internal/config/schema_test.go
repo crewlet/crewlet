@@ -165,7 +165,6 @@ func TestSchemaEnumsMatchTheValidators(t *testing.T) {
 		{"MCPServer", "transport", strs(MCPTransports)},
 		{"Chat", "backend", strs(ChatBackends)},
 		{"Chat", "typing_status", strs(WorkingStatuses)},
-		{"GitHubProvisioning", "org_webhook", strs(ContainerWebhookModes)},
 		{"CodeProtection", "direct_push", strs(CodeDirectPushes)},
 		{"CodeRepo", "visibility", strs(CodeVisibilities)},
 		{"CodeRepo", "search", strs(CodeSearchModes)},
@@ -182,11 +181,11 @@ func TestSchemaEnumsMatchTheValidators(t *testing.T) {
 		// exactly these, so an editor underlines exactly what the engine
 		// refuses.
 		{"RoleCode", "access", strs(CodeAccessTiers)},
-		// The two service backends, which the org projection also hands
-		// every reader as `services`: a value the schema offered and the
+		// The knowledge base, which the org projection also hands every
+		// reader as `services`: a value the schema offered and the
 		// validator refused would be a company an editor passed and no
-		// node would run.
-		{"Tracker", "backend", strs(TrackerBackends)},
+		// node would run. The tracker is no closed set: a connection's
+		// name is one too.
 		{"Knowledge", "backend", strs(KnowledgeBackends)},
 		// AN MCP TOOL'S LEVEL, the default's here and one tool's below,
 		// whose values a map holds: a level the schema offered and the
@@ -706,10 +705,7 @@ chat:
   status_phrases: {execute: ["is working on it"]}
 integrations:
   slack: {app_config_token: "${SLACK_APP_CONFIG_TOKEN}"}
-  github:
-    enabled: true
-    webhook_secret: "${GITHUB_WEBHOOK_SECRET}"
-    provisioning: {org: acme, org_webhook: auto}
+  jira: {url: "https://jira.example.com", token: "${JIRA_TOKEN}", webhook_secret: "${JIRA_WEBHOOK_SECRET}"}
 mcp_servers:
   - name: tracker
     shared: false
@@ -720,6 +716,7 @@ mcp_servers:
     transport: http
     shared: false
     url: https://api.githubcopilot.com/mcp/
+    headers: {Authorization: "Bearer ${GH_TOKEN}"}
     tool_annotations:
       gh_read: {read_only: true}
       gh_write: {readOnlyHint: false, openWorldHint: true}
@@ -743,7 +740,7 @@ units:
       - name: CTO
         handle: cto
         llm: [oc, default]
-        integrations: {slack: {enabled: false, bot_token: "${SLACK_BOT_TOKEN_CTO}", signing_secret: "${SLACK_SIGNING_SECRET_CTO}"}, github: {enabled: true, permissions: {contents: read}}}
+        integrations: {slack: {enabled: false, bot_token: "${SLACK_BOT_TOKEN_CTO}", signing_secret: "${SLACK_SIGNING_SECRET_CTO}"}, jira: {enabled: true, project_role: "10101"}}
         sandbox:
           max_turns: 0
           pause_ttl_seconds: 600
@@ -917,11 +914,10 @@ units:
 
 		// TEXT IS TEXT, whatever YAML resolved it as: the decoder hands a
 		// string field the characters, so each of these is a string to the
-		// engine and a boolean or a number to an editor. The first is the
-		// spelling the GitHub guide itself uses.
+		// engine and a boolean or a number to an editor.
 		{
-			name: "the documented org_webhook spelling", tier: TierCompany,
-			yaml: "name: Acme\nintegrations:\n  github: {enabled: true, webhook_secret: s, provisioning: {org: acme, org_webhook: false}}\n",
+			name: "a mission YAML reads as a boolean", tier: TierCompany,
+			yaml: "name: Acme\nmission: true\n",
 		},
 		{name: "a company name YAML reads as a number", tier: TierCompany, yaml: "name: 2024\n"},
 		{
@@ -1139,18 +1135,6 @@ units:
 		{
 			name: "a slack workspace and its working indicator", tier: TierCompany,
 			yaml: "name: Acme\nintegrations:\n  slack: {}\nchat: {typing_status: addressed}\n",
-		},
-		// The hosted code host, which IS served — with an Enterprise
-		// Server address, since github.com is the shape that carries no
-		// url at all and would prove nothing about the field.
-		{
-			name: "a github enterprise deployment", tier: TierCompany,
-			yaml: "name: Acme\nintegrations:\n  github: {enabled: true, url: \"https://github.example.com\", webhook_secret: s, provisioning: {org: acme, repos: [acme/engine], org_webhook: auto}}\n",
-		},
-		{
-			name: "a github repo that is not owner/repo", tier: TierCompany,
-			validatorOnly: true,
-			yaml:          "name: Acme\nintegrations:\n  github: {enabled: true, webhook_secret: s, provisioning: {repos: [engine]}}\n",
 		},
 		// GITLET, a branch rule gating its merges with
 		// every field of its gate: neither layer may refuse it.

@@ -189,13 +189,6 @@ func TestCompanyValidatorRejections(t *testing.T) {
 			"mcp_servers[1].name", ErrConflict,
 		},
 
-		// integrations
-		{
-			"github enabled with no webhook secret",
-			"name: Acme\nintegrations:\n  github:\n    enabled: true\n",
-			"integrations.github.webhook_secret", ErrMissing,
-		},
-
 		// seats
 		{
 			"a seat called what a setting means by nobody",
@@ -206,33 +199,6 @@ func TestCompanyValidatorRejections(t *testing.T) {
 			"a seat with no name",
 			"name: Acme\nroles:\n  - goal: ship\n",
 			"roles[0].name", org.ErrMissingName,
-		},
-		// The hosted code host's own rules, which run now that it is
-		// served.
-		{
-			"a github block with nothing to verify a delivery with",
-			"name: Acme\nintegrations:\n  github: {enabled: true}\n",
-			"integrations.github.webhook_secret", ErrMissing,
-		},
-		{
-			"an enterprise server address with no scheme",
-			"name: Acme\nintegrations:\n  github: {enabled: true, url: github.example.com, webhook_secret: s}\n",
-			"integrations.github.url", ErrUnknownValue,
-		},
-		{
-			"a github repo that is not owner/repo",
-			"name: Acme\nintegrations:\n  github: {enabled: true, webhook_secret: s, provisioning: {repos: [engine]}}\n",
-			"integrations.github.provisioning.repos[0]", ErrShape,
-		},
-		{
-			"a demanded org hook with no org to put it on",
-			"name: Acme\nintegrations:\n  github: {enabled: true, webhook_secret: s, provisioning: {org_webhook: \"true\"}}\n",
-			"integrations.github.provisioning.org", ErrMissing,
-		},
-		{
-			"an unknown github org-webhook mode",
-			"name: Acme\nintegrations:\n  github: {enabled: true, webhook_secret: s, provisioning: {org: acme, org_webhook: maybe}}\n",
-			"integrations.github.provisioning.org_webhook", ErrUnknownValue,
 		},
 		// The knowledge base's own rules, which DO run now that it is
 		// served.
@@ -520,14 +486,14 @@ func TestAHumanSeatWithNoContactIsAValidCompany(t *testing.T) {
 // A HUMAN SEAT NOBODY CAN MENTION IS SAID SO ONLY WHERE THAT IS TRUE: on a
 // vendor chat surface this company talks on, and only when the seat names no
 // account there. On the engine's own chat the person reads the rooms as their
-// seat, and the contact block as a whole is the wrong question: a GitHub login
+// seat, and the contact block as a whole is the wrong question: an Atlassian account
 // silenced it on a Slack company where no mention reaches the person.
 //
 // Each vendor's rows are built from [chatVendors], so another surface is
 // covered by being added there.
 //
 // Mutations: fire on every backend and the chatlet and `none` rows warn; judge
-// the contact block as a whole and the code-host row goes quiet.
+// the contact block as a whole and the row with another app's account goes quiet.
 func TestAHumanSeatNobodyCanMentionIsAdvisedOnlyOnAVendorSurface(t *testing.T) {
 	t.Parallel()
 	const person = "roles:\n  - name: Founder\n    kind: human\n"
@@ -561,8 +527,8 @@ func TestAHumanSeatNobodyCanMentionIsAdvisedOnlyOnAVendorSurface(t *testing.T) {
 			doc: "name: Acme\n" + block + person +
 				"    contact: {" + vendor.contactKey + ": \"${FOUNDER_ID}\"}\n",
 		}
-		rows[vendor.name+": only a code host's login"] = row{
-			doc:  "name: Acme\n" + block + person + "    contact: {github_login: founder}\n",
+		rows[vendor.name+": only an account that is no chat's"] = row{
+			doc:  "name: Acme\n" + block + person + "    contact: {atlassian_account_id: founder}\n",
 			says: []string{vendor.title},
 		}
 		for _, other := range chatVendors {
@@ -642,14 +608,14 @@ func TestEntriesOnOneStateDirMayDriveDifferentHarnesses(t *testing.T) {
 
 // A DISABLED BLOCK SKIPS ITS OWN REQUIRED FIELDS.
 //
-// `github: {enabled: false}` is an operator who turned the integration off
+// `google_cloud: {enabled: false}` is an operator who turned the integration off
 // and left the block behind — which is how a block gets turned off, since
-// deleting it would lose the settings. Its webhook_secret rule is a
-// requirement of RUNNING it, so applying it to a block that is not running
+// deleting it would lose the settings. Its rule that provisioning is
+// complete is a requirement of RUNNING it, so applying it to a block that is not running
 // would fail a config whose author already agreed with us.
 func TestADisabledIntegrationSkipsItsOwnRules(t *testing.T) {
 	t.Parallel()
-	mustCompany(t, "name: Acme\nintegrations:\n  github: {enabled: false}\n")
+	mustCompany(t, "name: Acme\nintegrations:\n  google_cloud: {enabled: false, provisioning: {}}\n")
 }
 
 // FORGE IS A JIRA CLOUD CONFIG, NOT A REFUSAL. forge_app_id is the Atlassian

@@ -9,7 +9,9 @@
 //     comes first only for a definition with an unsigned handshake.
 //  2. [Handshake] answers a delivery that tries the address.
 //  3. [Verify] proves the raw bytes. Nothing is stored, queued or shown before.
-//  4. [Read] says which event it is, and [Reading.Wakes] whom it wakes.
+//  4. [Find] says which event it is. For one whose file has the program look something up,
+//     that goes into the message now ([module.Doc].Fetched), and the event is the same.
+//  5. [Read] says what it tells, and [Reading.Wakes] whom it wakes.
 //
 // # One event, a copy at each address
 //

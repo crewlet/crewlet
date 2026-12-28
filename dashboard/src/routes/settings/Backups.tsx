@@ -45,13 +45,15 @@ import {
   TableStatusCell,
   TableTextCell,
 } from "@crewlethq/ui";
-import { DatabaseGlyph, PlusGlyph } from "@crewlethq/icons/glyphs";
+import { DatabaseGlyph, PlusGlyph, ServerGlyph } from "@crewlethq/icons/glyphs";
 import { QueryState } from "~/components/common.tsx";
 import { CoverageNote } from "~/components/CoverageNote.tsx";
 import { missingFrom } from "~/lib/coverage.ts";
 import { PageActions } from "~/app/frame/PageActions.tsx";
+import { RelatedRow } from "~/app/frame/RelatedRow.tsx";
 import { DataGrid } from "~/app/frame/DataGrid.tsx";
 
+import { fleetSettingsLink } from "~/lib/fleetSettingsLink.ts";
 import { useEngineHealth } from "~/lib/store-hooks.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 import { useNow } from "~/lib/clock.ts";
@@ -163,6 +165,14 @@ export function Backups({ domain }: { domain?: string }) {
         )}
       </QueryState>
       <RetentionPanels thisNode={node} retention={retention} />
+      {retention.data && (
+        <RelatedRow
+          {...fleetSettingsLink()}
+          icon={<ServerGlyph size="sm" />}
+          title="Log sizes"
+          description="How much each log may hold, set for all nodes at once."
+        />
+      )}
       {taking && !refused && (
         <TakeBackupDialog
           node={node}

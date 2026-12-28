@@ -37,7 +37,7 @@ func TestTheNextStartRunsAsItWasLastAsked(t *testing.T) {
 	}
 	asked("")
 	forget()
-	for _, mode := range []statelog.MaintenanceMode{statelog.ModeMaintenance, statelog.ModeSeal, statelog.ModeNormal} {
+	for _, mode := range []statelog.MaintenanceMode{statelog.ModeMaintenance, statelog.ModeNormal} {
 		if err := node.AskMode(mode); err != nil {
 			t.Fatal(err)
 		}
@@ -61,7 +61,7 @@ func TestAModeThisBuildDoesNotKnowIsAnError(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	node := nodestart.Beside(filepath.Join(dir, "crewlet.db"))
-	if err := node.AskMode(statelog.ModeSeal); err != nil {
+	if err := node.AskMode(statelog.ModeMaintenance); err != nil {
 		t.Fatal(err)
 	}
 	kept := beside(t, dir)
@@ -184,7 +184,7 @@ func TestANodeInMemoryLeavesNothing(t *testing.T) {
 		if ran, err := node.HasRun(); err != nil || ran {
 			t.Errorf("%s: has run = %t (%v), want false", db, ran, err)
 		}
-		if err := node.AskMode(statelog.ModeSeal); err == nil {
+		if err := node.AskMode(statelog.ModeMaintenance); err == nil {
 			t.Errorf("%s: a mode was kept for a start that will know nothing of it", db)
 		}
 		if mode, err := node.AskedMode(); err != nil || mode != "" {

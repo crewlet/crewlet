@@ -23,13 +23,14 @@ import {
   NO_SCOPE,
   type RoomSet,
 } from "./inlineTokens.ts";
+import { githubHost } from "~/test/codeHost.ts";
 
 /** What a run's tokens are, as `kind:text`, read under `owners`. */
 function said(text: string, owners: readonly string[] = []): string[] {
   return inlineTokens(text, new Set(owners)).map((t) => `${t.kind}:${t.text}`);
 }
 
-const GHE: LinkHost = { kind: "github", url: "https://github.example.com" };
+const GHE = githubHost(undefined, "https://github.example.com");
 const FORGE: LinkHost = {
   kind: "module",
   url: "https://forge.example.com",
@@ -48,6 +49,15 @@ const FORGE: LinkHost = {
       },
       { address: "https://forge.example.com/{repository}", shown: "{repository}" },
     ],
+  },
+};
+const TRACKER: LinkHost = {
+  kind: "module",
+  url: "https://tracker.example.com/acme/issue",
+  app: {
+    title: "Acme Tracker",
+    logo: "<svg/>",
+    forms: [{ address: "https://tracker.example.com/acme/issue/{key}", shown: "{key}" }],
   },
 };
 const JIRA: LinkHost = { kind: "jira", url: "https://jira.example.com" };
@@ -232,6 +242,37 @@ describe("what an address is", () => {
     expect(describeLink("https://forge.example.com/acme/web/changes/41", [])?.app).toBeNull();
   });
 
+  // AN ITEM OF ANOTHER WORKSPACE IS NOT THE COMPANY'S, and is never drawn as one.
+  test("an item of a module's tracker reads as its key, and opens with nothing else it carried", () => {
+    const app = { name: "Acme Tracker", vendor: null, logo: "<svg/>" };
+    const item = {
+      app,
+      label: "ENG-42",
+      code: true,
+      canonical: "https://tracker.example.com/acme/issue/ENG-42",
+      place: null,
+    };
+    for (const url of [
+      "https://tracker.example.com/acme/issue/ENG-42",
+      "https://tracker.example.com/acme/issue/ENG-42/sign-in-here?next=evil#x",
+    ]) {
+      expect(describeLink(url, [FORGE, TRACKER])).toEqual(item);
+    }
+    for (const url of [
+      "https://tracker.example.com/other/issue/ENG-42",
+      "https://tracker.example.com/acme/issue",
+      "https://tracker.example.com/acme/issue/a%2Fb",
+      "https://tracker.example.com/acme/issue/Sign%20in",
+      `https://tracker.example.com/acme/issue/${"a".repeat(37)}`,
+      "https://tracker.example.com.evil.net/acme/issue/ENG-42",
+    ]) {
+      expect(describeLink(url, [FORGE, TRACKER]), url).toMatchObject({
+        canonical: null,
+        code: false,
+      });
+    }
+  });
+
   test("a self-hosted app is the company's only where its own hosts say so, path prefix and all", () => {
     expect(describeLink("https://github.example.com/a/b/pull/2", [])?.app).toBeNull();
     expect(describeLink("https://github.example.com/a/b/pull/2", [GHE])?.label).toBe("a/b#2");
@@ -402,7 +443,7 @@ describe("repositories", () => {
 });
 
 describe("bare numbers", () => {
-  const GH: LinkHost[] = [{ kind: "github", url: "https://github.com", owners: ["acme"] }];
+  const GH = [githubHost(["acme"])];
   /** A run's references as `path#id` for its text, read in a message of `texts`. */
   const placed = (text: string, texts: readonly string[] = [text]) =>
     inlineTokens(text, new Set(["acme"]), messageScope(texts, GH)).flatMap((t) =>
@@ -470,7 +511,7 @@ describe("rooms", () => {
   // THE COMPANY'S ROOMS, as the frame reads them: every one a name prose may
   // spell as a colour or an issue's number.
   const ROOMS = new Set(["e2e", "2fa", "b2b", "2026", "launch", "e2e-tests"]);
-  const GH: LinkHost[] = [{ kind: "github", url: "https://github.com", owners: ["acme"] }];
+  const GH = [githubHost(["acme"])];
   /** A run's tokens as `kind:text`, read against `rooms` in a message of `texts`. */
   const read = (text: string, rooms: RoomSet = ROOMS, texts: readonly string[] = [text]) =>
     inlineTokens(text, new Set(["acme"]), messageScope(texts, GH), rooms).map(

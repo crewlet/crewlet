@@ -61,7 +61,7 @@ func (e *Engine) programOf(name string, m config.Module, d *module.Definition) h
 
 // ModuleAsker makes what asks the program of c's module. sender sends its requests, and
 // stored is what it is told of the settings: what is typed, for the form's Test
-// ([connection.Asks]).
+// ([connection.Means]).
 func (e *Engine) ModuleAsker(c *connection.Connection, sender *call.Caller, stored connection.Stored) (*ask.Asker, error) {
 	return ask.New(ask.Options{Definition: c.Module, Connection: c.Name, Program: e.programOf(c.Installed, c.Package, c.Module),
 		Runner: e.programs(), Sender: sender, Stored: stored, Addresses: e.agentAddresses(c),
@@ -147,13 +147,21 @@ func (e *Engine) prepareModules(c *config.Company) {
 	}
 }
 
-// unreserved is what the programs of its company's modules may take now of a node that
-// keeps no line for them.
-func (e *Engine) unreserved(kept *boxMemory) int64 {
-	if c := e.Company(); kept.programs > 0 || e.programs == nil || c == nil || !c.Config.RunsPrograms() {
+// unreserved is what this node's company may take now past the lines that were kept for it:
+// the programs of its modules what they hold, and its agents' email all that it may take, for
+// as long as the node takes any, since whoever writes to an agent chooses the moment.
+func (e *Engine) unreserved(kept *boxMemory) (bytes int64) {
+	c := e.Company()
+	if c == nil {
 		return 0
 	}
-	return e.programs().Holds()
+	if kept.programs == 0 && e.programs != nil && c.Config.RunsPrograms() {
+		bytes = e.programs().Holds()
+	}
+	if e.emailDoorOpen() {
+		bytes += max(0, e.emailLine(c.Config)-kept.email)
+	}
+	return bytes
 }
 
 // stopPrograms ends every program, once nothing of this node asks one any more.

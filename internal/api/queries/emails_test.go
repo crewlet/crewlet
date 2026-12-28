@@ -400,20 +400,20 @@ func TestEveryReasonIsSaidInASentence(t *testing.T) {
 	if len(noes) < 15 {
 		t.Fatalf("the door says no for %v, so its list has moved", noes)
 	}
-	in := []string{"spam", "attack", book.ReasonCopy, book.ReasonSystem, book.ReasonNoAnswer, book.ReasonSentence}
+	in := append([]string{"spam", "attack"}, book.Reasons(false)...)
 	for _, no := range noes {
 		if no != door.Stopped { // whose reason is the word
 			in = append(in, string(no))
 		}
 	}
-	out := []string{book.ReasonStopped, book.ReasonSilent, book.ReasonBroken, book.ReasonNotRewritten, book.ReasonTries, book.ReasonDomain,
-		book.ReasonGone, book.ReasonSentence, book.ReasonNoAnswer}
+	out := book.Reasons(true)
 	for _, w := range email.Rewrites {
 		out = append(out, string(w))
 	}
 	said := func(m email.Message) string { return queries.NewEmailRow(m).Said }
 	for _, reason := range in {
-		if s := said(email.Message{State: email.StateRefused, Kind: email.KindMail, Reason: reason}); !strings.HasSuffix(s, ".") {
+		if s := said(email.Message{State: email.StateRefused, Kind: email.KindMail, Reason: reason}); !strings.HasSuffix(s, ".") ||
+			strings.Contains(s, "a system") && !strings.Contains(s, "or a site") { // which have the same ones
 			t.Errorf("an email that came in and has the reason %q is told as %q", reason, s)
 		}
 	}

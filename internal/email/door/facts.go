@@ -62,15 +62,16 @@ const longAgo = 14 * 24 * time.Hour
 func isFromOwn(p mailproof.Result) bool { return p.SPF.Proves() == mailproof.Yes }
 
 // facts are what is odd about an email, in the engine's words and with an example of the
-// email's own. None decides anything here: they are for the check.
+// email's own. None decides anything here: they are for the check. A listed writer is one whose
+// domain the company named itself, so it passes for nobody, however much it looks like its own.
 //
 // THEY SAY THE SAME WHEN THE EMAIL IS BROUGHT AGAIN, or its word would be none about it any
 // more. So of the server that brings it there is only whether it has a name and whether SPF
 // proves the writer by it, and of the time only whether the email is from long ago.
-func facts(p mailproof.Result, helo string, m mailread.Message, own []string) []email.Fact {
+func facts(p mailproof.Result, helo string, m mailread.Message, own []string, isListed bool) []email.Fact {
 	var list []email.Fact
 	say := func(name, value string) { list = append(list, email.Fact{Name: name, Value: value}) }
-	if resembles(p.Writer.Domain(), own) {
+	if !isListed && resembles(p.Writer.Domain(), own) {
 		say("a writer whose domain looks like one of the company's own", p.Writer.Domain())
 	}
 	for _, other := range []struct {

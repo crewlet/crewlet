@@ -105,7 +105,6 @@ import { NeedsFirst, SetupStepsAside, SetupStepsSheet } from "./SetupSteps.tsx";
 import { RedirectStep } from "./RedirectStep.tsx";
 import { AddIdentity } from "~/components/growth/SetupSteps.tsx";
 import { useNarrowerThan } from "~/lib/useNarrowerThan.ts";
-import { SERVICE_NAMES } from "~/lib/services.ts";
 import { useWaiting } from "~/lib/waiting.ts";
 import type { ConnectionTo } from "./integrations/address.ts";
 
@@ -287,7 +286,7 @@ export type Answered = (field: string) => string;
 /**
  * Whether a requirement is asked for, as the form's answers now stand.
  *
- * A FIELD ASKED UNDER AN ANSWER, not in general. GitHub's organization token
+ * A FIELD ASKED UNDER AN ANSWER, not in general. An organization's token
  * is one: choose "every repository in the organization" and it is the one
  * thing standing between that answer and its being true; choose the other and
  * it is a credential the company never uses. Always asked, it blocked a
@@ -431,29 +430,40 @@ export const HELD = "••••••••••••••••";
 /** What an empty needed answer says under its field. */
 const NEEDED = "Fill this in to continue.";
 
-/**
- * What holds a surface's place: the Crewlet service the company document
- * declares there (`held_by`), which the engine refuses to run beside it.
- */
-export function heldReason(surface: string, heldBy: string): string {
-  if (heldBy === "doclet") {
-    return (
-      `${SERVICE_NAMES.knowledge} is this company's knowledge base, so ${surface} cannot ` +
-      "run beside it: the two would split its pages between them."
-    );
-  }
-  if (heldBy === "worklet") {
-    return (
-      `${SERVICE_NAMES.tracker} is this company's work tracker, so ${surface} cannot ` +
-      "run beside it: the two would split its work between them."
-    );
-  }
-  return `This company runs its own service in ${surface}'s place.`;
+/** A surface whose place the company document gives to something else (`held_by`). */
+export interface HeldSurface {
+  /** What a person calls the surface. */
+  name: string;
+  as: SetupToolState["held_as"];
+  /** What a person calls the service or the app that has its place. */
+  by: string;
+}
+
+export function heldSurface(section: { name: string; tool: SetupToolState }): HeldSurface {
+  const { held_as, held_by, held_by_title } = section.tool;
+  return { name: section.name, as: held_as, by: held_by_title ?? held_by ?? "Another app" };
+}
+
+/** What each surface that can be held is to the company, and what two of them would split. */
+const HELD_AS: Readonly<Record<NonNullable<SetupToolState["held_as"]>, readonly [string, string]>> =
+  {
+    knowledge: ["knowledge base", "pages"],
+    tracker: ["work tracker", "work"],
+  };
+
+/** What holds a surface's place, which the engine refuses to run beside it. */
+export function heldReason({ name, as, by }: HeldSurface): string {
+  if (!as) return `${by} has ${name}'s place in this company.`;
+  const [what, split] = HELD_AS[as];
+  return (
+    `${by} is this company's ${what}, so ${name} cannot run beside it: ` +
+    `the two would split its ${split} between them.`
+  );
 }
 
 /** Why a surface is not on the form, said above the fields that are. */
-export function heldWords(surface: string, heldBy: string): string {
-  return `${surface} is left out. ${heldReason(surface, heldBy)} Configuration changes this.`;
+export function heldWords(surface: HeldSurface): string {
+  return `${surface.name} is left out. ${heldReason(surface)} Configuration changes this.`;
 }
 
 /**
@@ -700,13 +710,13 @@ export function SetupForm({
   const cautions = useMemo(() => (alone ? [] : cautionsOf(sections)), [sections, alone]);
   // WHAT TO DO AT THE APP FIRST, from the one surface that says it: the
   // steps are the tool's, and a per-seat app repeats them per agent.
-  const steps = useMemo(
-    () =>
-      agent
-        ? (agent.module?.steps ?? [])
-        : (sections.find((section) => (section.tool.prepare ?? []).length > 0)?.tool.prepare ?? []),
-    [sections, agent],
-  );
+  const steps = useMemo(() => {
+    const all = agent
+      ? (agent.module?.steps ?? [])
+      : (sections.find((section) => (section.tool.prepare ?? []).length > 0)?.tool.prepare ?? []);
+    // NOTHING TO DO where all there is says what to connect first, and it is.
+    return all.every((step) => step.needs && step.connected) ? [] : all;
+  }, [sections, agent]);
   // OPEN UNTIL THE FORM IS FINISHED, put away once it is: the steps are the
   // work of connecting, half set up included, and noise to someone changing
   // a setting later. A person's own choice wins.
@@ -1310,8 +1320,8 @@ export function SetupForm({
       const connected = next === null && (connecting || finished);
       // WHAT THE BUTTON SAID. The title and the button already branch on
       // `connecting` — "a title reading Connect over a Save button is the
-      // wrong promise" — and the toast did not, so a dialog headed "GitHub
-      // settings", submitted with Save, confirmed with "GitHub connected".
+      // wrong promise" — and the toast did not, so a dialog headed "Slack
+      // settings", submitted with Save, confirmed with "Slack connected".
       toast.ok(
         rotated
           ? `${title} credentials rotated and republished`
@@ -1493,7 +1503,7 @@ export function SetupForm({
             ))}
             {held.map((section) => (
               <Callout key={sectionKey(section) + ":held"} variant="neutral">
-                <span>{heldWords(section.name, section.tool.held_by ?? "")}</span>
+                <span>{heldWords(heldSurface(section))}</span>
               </Callout>
             ))}
             {manualSeats && (
@@ -1840,6 +1850,7 @@ export function SetupForm({
             label={r.label}
             optional={!r.required}
             signedIn={r.present}
+            first={section.tool.configured ? undefined : `Connect ${section.name} first`}
             help={help}
           />
         ) : r.kind === "redirect" ? (
@@ -2147,6 +2158,7 @@ export function ConsentSignIn({
   label,
   optional,
   signedIn,
+  first,
   help,
 }: {
   kind: string;
@@ -2154,6 +2166,8 @@ export function ConsentSignIn({
   /** Marked as the kit marks an optional field, never in the label's words. */
   optional: boolean;
   signedIn: boolean;
+  /** What a person does before they can: the vendor is told what is saved, not what is typed. */
+  first?: string;
   help: ReactNode;
 }) {
   const [busy, setBusy] = useState(false);
@@ -2177,7 +2191,7 @@ export function ConsentSignIn({
   return (
     <FormField as="fieldset" label={label} optional={optional} helper={help}>
       <div className="row gap-2">
-        <Button onClick={() => void start()} disabled={busy}>
+        <Button onClick={() => !first && void start()} disabled={busy} disabledReason={first}>
           {signedIn ? "Sign in again" : "Sign in"}
         </Button>
         {signedIn && <Tag>Signed in</Tag>}

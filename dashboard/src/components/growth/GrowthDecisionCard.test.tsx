@@ -434,6 +434,7 @@ function refund(extra: Partial<GrowthCard> = {}): GrowthCard {
         where: {},
         header: { "X-Region": "eu" },
         body: '{"note":"Sorry"}',
+        undo: false,
       },
     ],
     ...extra,
@@ -608,4 +609,26 @@ test("a module's call says in whose name each of its requests goes", () => {
       "Sent in the agent's own name, with a credential that isn't shown. Signed for project abc-0001, mode plain.",
     ),
   ).toBeTruthy();
+});
+
+test("a request that would undo the others says so, and each keeps the name of the id it waits for", () => {
+  const [one] = refund().sends;
+  draw(
+    refund({
+      sends: [
+        { ...one!, method: "PUT", address: "https://desk.example.com/api/drafts/{draft.id}" },
+        {
+          ...one!,
+          method: "DELETE",
+          address: "https://desk.example.com/api/drafts/{draft.id}",
+          undo: true,
+        },
+      ],
+    }),
+  );
+  fireEvent.click(screen.getByText("All 2 requests"));
+  expect(screen.getByText(/^PUT https:/).textContent).toContain("/drafts/{draft.id}");
+  const undoes = screen.getAllByText(/Not part of the change: it throws away what was begun/);
+  expect(undoes).toHaveLength(1);
+  expect(undoes[0]!.textContent).toContain("Sent in the agent's own name");
 });

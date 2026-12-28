@@ -21,7 +21,7 @@ import (
 // record, and an answer short of one node, or of all of one class, would let a
 // writer past a node that can't read it.
 //
-// Mutation: skip a record of any of the three classes that does not decode.
+// Mutation: skip a record of any of the classes that does not decode.
 func TestOneUnreadableRecordFailsTheListingOfTheNodesAndIsNamed(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -31,7 +31,7 @@ func TestOneUnreadableRecordFailsTheListingOfTheNodesAndIsNamed(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, key := range []string{coord.PositionKey("node-2"), coord.CaptureStampKey("node-2"),
-		coord.RetirementKey("node-2")} {
+		coord.AdmissionKey("node-2"), coord.RetirementKey("node-2")} {
 		if _, err := store.positions.Put(ctx, key, []byte("{")); err != nil {
 			t.Fatal(err)
 		}
@@ -274,15 +274,15 @@ func TestAPositionClassWalkSeesOnlyItsOwnClass(t *testing.T) {
 	store := openFleetForTest(t, nc, prefix)
 	ctx := context.Background()
 
-	// One key per class, all in the one register. All TEN of them, and
-	// `maintenance` beside `maintenance-ack` is the adversarial pair: one
-	// class name is a STRING PREFIX of the other, so a filter built by
-	// concatenation rather than by the grammar would hand every
-	// acknowledgement to the capacity walk. A subject wildcard matches per
-	// TOKEN, so it does not — and that is the property this pair pins.
+	// One key per class, all in the one register, and `fleet_settings` beside
+	// `fleet_settings_state` is the adversarial pair: one class name is a
+	// STRING PREFIX of the other, so a filter built by concatenation rather
+	// than by the grammar would hand the state to a walk of the settings. A
+	// subject wildcard matches per TOKEN, so it does not — and that is the
+	// property this pair pins.
 	classes := []string{
 		coord.PositionClass, coord.FloorClass, coord.HoldClass, coord.BackupPointClass,
-		coord.MaintenanceClass, coord.AdmissionClass, coord.MaintenanceAckClass, coord.SeatPauseClass,
+		coord.FleetSettingsClass, coord.AdmissionClass, coord.FleetSettingsStateClass, coord.SeatPauseClass,
 		coord.ConversationHoldClass, coord.AtlasWakeClass,
 	}
 	for _, class := range classes {
@@ -327,9 +327,8 @@ func TestAPositionClassWalkSeesOnlyItsOwnClass(t *testing.T) {
 //
 // Most key classes in this register are two segments deep, and a class
 // filtered with `*` would match those and silently return nothing for the
-// classes that compose a third segment: the operator's backup
-// acknowledgements, filed under their log, and a log's maintenance
-// acknowledgements.
+// one that composes a third segment: the operator's backup
+// acknowledgements, filed under their log.
 // A walk that finds no rows and a class that has no rows are the same answer
 // at every caller, so the day that happens there is no symptom to notice.
 func TestAClassFilterMatchesAKeyOfAnyDepth(t *testing.T) {
@@ -367,51 +366,6 @@ func TestAClassFilterMatchesAKeyOfAnyDepth(t *testing.T) {
 			t.Errorf("the class filter did not match %q; a filter that matches only "+
 				"one depth stops selecting a class the day it grows a segment, and "+
 				"an empty listing is indistinguishable from an empty class", key)
-		}
-	}
-}
-
-// ONE LOG'S MAINTENANCE ACKNOWLEDGEMENTS ARE NARROWED BY THE BROKER, on the
-// log's own segment of the key ([coord.MaintenanceAckKey]).
-//
-// Two logs' windows can be open at once, and the broker must pick out one
-// log's acknowledgements: a listing handed all and dropping the rest still
-// answers right, so the count comes from the filter MaintenanceAcks itself
-// asks the broker to watch. A log named as a prefix of another is the
-// adversarial neighbour for a filter built by concatenation.
-//
-// Mutation: have the walk filter on the class alone and every log's records
-// are handed back to each log's listing, while its rows stay right.
-func TestALogsAcknowledgementsAreNarrowedByTheBroker(t *testing.T) {
-	t.Parallel()
-	nc := embeddedNATS(t)
-	prefix := fmt.Sprintf("p%d", bucketSeq.Add(1))
-	store := openFleetForTest(t, nc, prefix)
-	ctx := context.Background()
-
-	logs := []string{"CREWLET_TRACKER_LOG", "CREWLET_TRACKER_LOG_2", "CREWLET_PAGES_LOG"}
-	for _, stream := range logs {
-		for _, node := range []string{"node-1", "node-2"} {
-			if err := store.PutMaintenanceAck(ctx, coord.MaintenanceAck{
-				Stream: stream, NodeID: node, Incarnation: node + ":1", Mode: "seal",
-			}); err != nil {
-				t.Fatalf("PutMaintenanceAck(%s, %s): %v", stream, node, err)
-			}
-		}
-	}
-	spy := &watchSpy{KeyValue: store.positions}
-	store.positions = spy
-	for _, stream := range logs {
-		acks, err := store.MaintenanceAcks(ctx, stream)
-		if err != nil {
-			t.Fatalf("MaintenanceAcks(%s): %v", stream, err)
-		}
-		if len(acks) != 2 || acks[0].Stream != stream || acks[1].Stream != stream {
-			t.Errorf("MaintenanceAcks(%s) = %+v, want its own two", stream, acks)
-		}
-		if reached := spy.handedBack(ctx, t, store); reached != 2 {
-			t.Errorf("MaintenanceAcks(%s) asks the broker for %d records, want "+
-				"its own 2: the broker is not narrowing on the log", stream, reached)
 		}
 	}
 }

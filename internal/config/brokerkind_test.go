@@ -28,9 +28,9 @@ var brokerStreams = map[placement.BrokerKind]string{
 // on its presence.
 //
 // Derived rather than declared, because a setting could say `member` over a
-// stream block that starts a leaf — and the capacity seal, which counts every
-// member, would then wait on a node whose broker holds nothing, or pass
-// without one that does.
+// stream block that starts a leaf, and the removal of a member from the
+// broker's group, which is refused while its node runs, would then refuse a
+// node that isn't in it, or take out one that runs.
 func TestBrokerMembershipComesFromTheStreamBlock(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -78,7 +78,7 @@ func TestBrokerMembershipComesFromTheStreamBlock(t *testing.T) {
 //
 // The table is the rule set [Bootstrap.checkRolesAndBroker] states, written as
 // outcomes. Three pairings are refused — a data node on a leaf, a member
-// without data, and ingress or workers without data — because every data node
+// without data, and ingress, mail or workers without data — because every data node
 // holds the whole estate as a member of the broker and a node without data
 // holds none; and a fourth on every broker alike, git without the ingress
 // whose listener it is served on. Each refusal has to NAME the role it turns
@@ -93,6 +93,7 @@ func TestEveryBrokerKindAndRoleCombination(t *testing.T) {
 		leafDataNode     = refusal{"stream.leaf.urls", "conflict", `"data"`}
 		datalessMember   = refusal{"stream.leaf.urls", "missing", `"data"`}
 		statelessIngress = refusal{"node.roles", "conflict", `needs "data"`}
+		statelessMail    = refusal{"node.roles", "conflict", `"mail" needs "data"`}
 		gitWithout       = refusal{"node.roles", "conflict", `"gitlet" needs "ingress"`}
 	)
 	for _, kind := range placement.BrokerKinds() {
@@ -146,6 +147,14 @@ func TestEveryBrokerKindAndRoleCombination(t *testing.T) {
 				placement.BrokerMember: {datalessMember, statelessIngress},
 				placement.BrokerLeaf:   {statelessIngress},
 				placement.BrokerClient: {statelessIngress},
+			}},
+			{"[data, mail]", map[placement.BrokerKind][]refusal{
+				placement.BrokerLeaf: {leafDataNode},
+			}},
+			{"[mail, seats]", map[placement.BrokerKind][]refusal{
+				placement.BrokerMember: {datalessMember, statelessMail},
+				placement.BrokerLeaf:   {statelessMail},
+				placement.BrokerClient: {statelessMail},
 			}},
 		} {
 			doc := brokerStreams[kind]

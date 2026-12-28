@@ -1448,7 +1448,7 @@ const keepReadRoom = sessionRecordBudget
 // row, its clock row, its capture stamp record and its retirement, one listing), each counted
 // node's record of what it reads on the executor log, by key, and that log's
 // evictions, this node's own rows. COMPUTED, 28.8 s for a fleet at its widest
-// (coord.MaxMaintenanceParticipants nodes, each record at its widest, each reply
+// (coord.WidestFleet nodes, each record at its widest, each reply
 // at the floor pace, a read term a round trip; internal/engine's
 // TestTheMediaGatesReadsFitItsRoomAtTheFloor, which keeps a second spare), so a
 // record's budget ([sessionRecordBudget]) holds them. Past it the take keeps its media inline,

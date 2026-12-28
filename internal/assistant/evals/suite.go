@@ -231,7 +231,7 @@ type Expect struct {
 	// plan written after outside text from its twin on one that was not.
 	PlanTaint string `yaml:"plan_taint"`
 	// Links are vendor pages the turn links, each `kind:root[/path prefix]`
-	// ("github:repo/settings/variables/actions/new"): an open outside card or
+	// ("google_cloud:console/iam-admin/iam"): an open outside card or
 	// a plan's outside step under that root whose path starts so.
 	Links []string `yaml:"links"`
 	// Plan is the plan card the turn draws.

@@ -280,11 +280,12 @@ func wireAPI(
 		Secrets:   secretSurface,
 		Setup:     setupSurface,
 		Retention: backends.Fleet,
-		Capacity:  e,
+		StateLogs: e,
 		// THE FLEET BROKER'S MEMBERSHIP, through the engine's own surface,
 		// as `crewlet run` wires it.
-		FleetBroker: e.FleetBroker(),
-		FleetNodes:  e.FleetNodes(),
+		FleetBroker:   e.FleetBroker(),
+		FleetNodes:    e.FleetNodes(),
+		FleetSettings: e.FleetSettings(),
 		// THE WAKE FEEDS' DEAD LETTERS, through the engine's one ledger, as
 		// cmd/crewlet hands them: api.New requires them.
 		DeadLetters: feedDeadLetters(e),
@@ -317,8 +318,6 @@ func wireAPI(
 			Publisher:  backends.Queue,
 			Claims:     backends.Fleet,
 			SettingsAt: e.SettingsAt,
-			AppFlow:    setupSurface.AppFlow(),
-			Recheck:    e,
 			CloudIDs:   e.AtlassianCloudIDs(),
 		},
 		// The shared tick, sped up. It owns the spend rollup (deliberately,

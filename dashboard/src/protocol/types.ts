@@ -1756,8 +1756,8 @@ export interface ConfigRole {
   placement?: Record<string, unknown>;
   /**
    * The seat's code access, `role.code.access`: how much of a repository the
-   * seat may do on Gitlet, whose chart grants it caps. GitHub never reads it:
-   * a seat's app holds its own permissions (`integrations.github.permissions`).
+   * seat may do on Gitlet, whose chart grants it caps. No other code host reads
+   * it: there a seat has what its integration's Agents tab grants.
    */
   code?: { access?: string; [key: string]: unknown };
   integrations?: ConfigRoleIntegrations;
@@ -1778,9 +1778,9 @@ export interface ConfigRole {
 
 /**
  * The accounts a human seat's `contact` has a field for, as `org.HumanContact`
- * names them: a Slack member ID, an Atlassian account ID and a GitHub login.
+ * names them: a Slack member ID and an Atlassian account ID.
  */
-export type HumanContactKey = "slack_user_id" | "atlassian_account_id" | "github_login";
+export type HumanContactKey = "slack_user_id" | "atlassian_account_id";
 
 /** A human seat's accounts elsewhere. A person with none is reached through the dashboard alone. */
 export type HumanContact = { [K in HumanContactKey]?: string } & {
@@ -1790,19 +1790,10 @@ export type HumanContact = { [K in HumanContactKey]?: string } & {
 
 /**
  * A seat's own integration blocks, as `config.RoleIntegrations` writes them:
- * the chat apps it speaks as and the GitHub App it acts as. Its project and
+ * the chat app it speaks as and the accounts it acts as. Its project and
  * space are not here — they are [ConfigRole]'s own `project` and `space`.
  */
 export interface ConfigRoleIntegrations {
-  github?: {
-    repos?: string[];
-    app_id?: number;
-    app_slug?: string;
-    installation_id?: number;
-    private_key?: string;
-    webhook_secret?: string;
-    [key: string]: unknown;
-  };
   slack?: { bot_token?: string; signing_secret?: string; [key: string]: unknown };
   [key: string]: unknown;
 }
@@ -2790,68 +2781,6 @@ export interface RetentionReport {
   snapshots: RetentionSnapshot[];
   replica: RetentionReplica;
   alarms: RetentionAlarm[];
-  /**
-   * Every capacity operation currently holding the fleet, the oldest first,
-   * ABSENT when there is none. Maintenance stops every publisher on every
-   * node — no seats, no duties, no scheduler, no write routes — and it was
-   * visible on no screen at all: an operator watching a company go quiet had
-   * nothing to look at that said why. EVERY ONE, because a window is per log
-   * and two can be open at once, each waiting on its own nodes.
-   */
-  maintenance?: RetentionMaintenance[];
-  /**
-   * Every log whose capacity window this node couldn't read, ABSENT when it
-   * read every one. Not a log with no window: the read that fails is the
-   * coordination read, and that outage is when somebody opens this screen to
-   * ask why the company has gone quiet.
-   */
-  maintenance_unread?: string[];
-}
-
-/** One open capacity operation. */
-export interface RetentionMaintenance {
-  stream: string;
-  operation_id: string;
-  /** Where it stands, and which write-then-seal cycle it is on. */
-  phase: string;
-  attempt: number;
-  target_max_bytes: number;
-  original_max_bytes: number;
-  since: string;
-  /** Who opened it, and the credential they opened it through. */
-  by?: string;
-  operator_id?: string;
-  /**
-   * The nodes the window's next step is still waiting for: at `opened`, those
-   * with no restart into a maintenance mode recorded; from the baseline to the
-   * seal, those whose acknowledgement the seal is still waiting for; and once
-   * it has sealed, none, since nothing after it waits on a node. EMPTY IS NOT
-   * UNKNOWN: an
-   * operation with nobody outstanding is one waiting on its operator, which is
-   * the state somebody finding this most needs to see.
-   */
-  participants_missing?: string[];
-  /**
-   * The nodes whose admission keeps a window at `opened` from sending
-   * anything. Empty past `opened`, where nothing reads one.
-   */
-  admissions_blocking?: string[];
-  /**
-   * The registers `participants_missing` and `admissions_blocking` are read
-   * from couldn't be read. Either list is then absent, and NEITHER IS EMPTY:
-   * drawn as an empty list, an unread register read as nobody owing anything.
-   */
-  acks_unread?: boolean;
-  admissions_unread?: boolean;
-  /**
-   * Why it cannot proceed without a person, empty while it can: a CODE for
-   * scripts, never drawn. `blocked_detail` is the same in the node's words,
-   * who blocked it and what clears it, and it is what the banner shows.
-   */
-  blocked?: string;
-  blocked_detail?: string;
-  /** Who abandoned it, and the credential they used, once somebody has. */
-  abandoned_by?: { by: string; operator_id?: string };
 }
 
 /** One registered domain's row. */
@@ -6524,7 +6453,7 @@ export interface SetupListing {
   tools: SetupToolState[];
   /**
    * Where a THIRD-PARTY APP reaches this deployment: the address every
-   * webhook, Slack request URL and GitHub App manifest on this screen is
+   * webhook, Slack request URL and app manifest on this screen is
    * built on. The public listener's `api.public.external_url` where
    * `api.public` is configured, and `api.external_url` otherwise —
    * `config_path` names which key it was read from, since there are two once
@@ -7466,7 +7395,7 @@ export interface TurnOrigin {
  *  spelling every stored record keeps, and no screen shows it
  *  (`lib/work.ts`'s `WORKLET_ITEM_BACKEND`). */
 export interface TurnWorkItem {
-  backend: "native" | "jira" | "github" | (string & {});
+  backend: "native" | "jira" | (string & {});
   id: string;
   key: string;
   project: string;
@@ -7537,7 +7466,11 @@ export interface Viewer {
   /** On a company whose chat is a vendor's (`services.chat` is `vendor` on
    *  the org projection), that chat: told to a caller holding the Chatlet
    *  app, and null for anybody else and everywhere else. */
-  chat_vendor: ChatVendor | null;
+  chat_vendor: ServiceVendor | null;
+  /** On a company that keeps its work in an app a module connects
+   *  (`services.tracker` is `vendor`), that app: told to a caller holding the
+   *  Worklet app, and null for anybody else and everywhere else. */
+  tracker_vendor: ServiceVendor | null;
   /** Whether this deployment names an artifact origin, so a framed kind's page
    *  can be opened at all (Tier A's `api.artifacts.external_url`). */
   artifact_pages?: boolean;
@@ -7546,8 +7479,8 @@ export interface Viewer {
   dictation?: ViewerDictation;
 }
 
-/** A vendor's chat, as the viewer's `chat_vendor` names it. */
-export interface ChatVendor {
+/** A vendor's app in a Crewlet service's place, as the viewer's `chat_vendor` and `tracker_vendor` name it. */
+export interface ServiceVendor {
   /** Its line on Company › Integrations: `slack`, or a connection's own name. */
   name: string;
   /** What a person calls it (Slack). */
@@ -9570,7 +9503,7 @@ export interface QueryMap {
   /** The rules delegates decide by, and what they decided: an administrator's
    *  and the people a rule escalates to (ADR-0125). */
   delegated_decisions: DelegatedDecisionsAnswer;
-  /** What a rule can name from the company's GitHub: its repositories, one's
+  /** What a rule can name from the company's code host: its repositories, one's
    *  branches and the checks on a branch's newest commit (an administrator's). */
   delegated_repositories: DelegatedRepositoriesAnswer;
   delegated_branches: DelegatedBranchesAnswer;

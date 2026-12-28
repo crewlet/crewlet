@@ -16,7 +16,6 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc"
 	"github.com/crewlet/crewlet/internal/nodebudget"
 	"github.com/crewlet/crewlet/internal/nodebudget/nodeshape"
-	"github.com/crewlet/crewlet/internal/nodememory"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 	"github.com/crewlet/crewlet/internal/store"
@@ -325,27 +324,25 @@ func TestAnUnsetProcessCountBootsAtWhatTheMemoryHolds(t *testing.T) {
 }
 
 // A NODE WITHOUT GITLET LIMITS ITS HEAP TO NINE TENTHS OF ITS MEMORY LESS ITS
-// PAGE CACHE AND ITS STORES' REBUILDS, read as the node's (nodememory), since
-// no git process shares it; a rebuild is a process of its own.
+// PAGE CACHE AND ITS STORES' REBUILDS, since no git process shares it; a rebuild
+// is a process of its own.
 //
 // Mutations, each red: set no limit where no Gitlet runs; leave the page
-// cache or the rebuilds' line in.
+// cache or the rebuilds' line in; size it by the machine running the case, whose
+// memory [Engine.holdCompanyWork] doesn't go by.
 func TestANodeWithoutGitletLimitsItsHeapByItsMemory(t *testing.T) {
 	t.Parallel()
-	m, err := nodememory.Read()
-	if err != nil {
-		t.Fatalf("the premise: the machine's memory reads: %v", err)
-	}
+	const memory = int64(brokertest.GitletMemory)
 	var l limitsSet
 	roles := []string{"data", "ingress", "seats", "workers"}
-	bootSizedCodeNode(t, roles, 4<<30, l.option)
+	bootSizedCodeNode(t, roles, memory, l.option)
 	boot := testBootstrap(t)
 	boot.Node.Roles = roles
 	cached := store.PageCacheShare(0, storeOptions(&boot, 0).NodeConnections(nodeshape.HeldLogs(&boot)))
 	rebuilds := executorkeep.StoreRoomMemoryBytes
-	if got, want := l.seen(), []int64{(m.Bytes - cached - rebuilds) / 10 * 9}; !slices.Equal(got, want) {
+	if got, want := l.seen(), []int64{(memory - cached - rebuilds) / 10 * 9}; !slices.Equal(got, want) {
 		t.Errorf("a node without the gitlet role set limits %v, want %v (nine tenths of %d less its %d of "+
-			"page cache and its %d of rebuilds)", got, want, m.Bytes, cached, rebuilds)
+			"page cache and its %d of rebuilds)", got, want, memory, cached, rebuilds)
 	}
 }
 

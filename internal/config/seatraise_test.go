@@ -132,7 +132,7 @@ func TestTurningAnyIntegrationOnForAnAgentIsARaise(t *testing.T) {
 func TestSayingAnyFieldOfASeatBlockIsARaise(t *testing.T) {
 	t.Parallel()
 	narrows := []string{
-		"github.repos", "jira.projects", "confluence.spaces", // everything until listed
+		"jira.projects", "confluence.spaces", // everything until listed
 		"google_analytics.role", // operate, narrowed
 	}
 	judged := 0
@@ -172,7 +172,7 @@ func TestSayingAnyFieldOfASeatBlockIsARaise(t *testing.T) {
 			t.Errorf("%s.%s: raised %v, want it named once", lane, name, got)
 		}
 	})
-	if judged < 30 {
+	if judged < 20 {
 		t.Fatalf("judged %d fields, so this sweep holds nothing", judged)
 	}
 }
@@ -192,14 +192,10 @@ func fillField(t *testing.T, lane string, v reflect.Value, field reflect.StructF
 		}
 	case *bool:
 		*v = true
-	case *int64:
-		*v = 7
 	case *[]string:
 		*v = []string{"x"}
 	case *[]SeatGrant:
 		*v = []SeatGrant{{ID: "g1", Permission: "x"}}
-	case *map[string]PermissionLevel:
-		*v = map[string]PermissionLevel{GitHubPermIssues: PermissionRead}
 	default:
 		t.Fatalf("%s.%s is a %s this sweep cannot fill: teach it, and raisedField what the field gives",
 			lane, jsonName(field), field.Type)
@@ -210,9 +206,6 @@ func fillField(t *testing.T, lane string, v reflect.Value, field reflect.StructF
 // can be shown to give less is no raise, and any other is.
 func TestAnAgentsAccessIsRaisedWhereItGivesMore(t *testing.T) {
 	t.Parallel()
-	github := func(permissions map[string]PermissionLevel, repos ...string) RoleIntegrations {
-		return RoleIntegrations{GitHub: &RoleGitHub{Enabled: yes(), Permissions: permissions, Repos: repos}}
-	}
 	jiraAt := func(on *bool, role string, projects ...string) RoleIntegrations {
 		return RoleIntegrations{Jira: &RoleJira{Enabled: on, ProjectRole: role, Projects: projects}}
 	}
@@ -239,18 +232,12 @@ func TestAnAgentsAccessIsRaisedWhereItGivesMore(t *testing.T) {
 	}
 	dns := SeatGrant{ID: "g1", Permission: "DNS Write", Scope: []string{"a.example.com"}}
 	wider := SeatGrant{ID: "g1", Permission: "DNS Write"}
-	read, write := map[string]PermissionLevel{"contents": PermissionRead}, map[string]PermissionLevel{"contents": PermissionWrite}
 
 	for _, tc := range []struct {
 		name          string
 		before, after RoleIntegrations
 		want          string
 	}{
-		{"github write", github(read), github(write), "github.permissions permission"},
-		{"github read", github(write), github(read), ""},
-		{"github no permission", github(read), github(nil), ""},
-		{"github the last repository taken out", github(read, "a/b"), github(read), "github.repos scope"},
-
 		{"jira another role", jira("10001"), jira("10002"), "jira.project_role level"},
 		{"jira no role", jira("10001", "OPS"), jira(""), ""},
 		{"jira a role", jira(""), jira("10001"), "jira.project_role level"},

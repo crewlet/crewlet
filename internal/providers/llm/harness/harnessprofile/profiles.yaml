@@ -1454,6 +1454,11 @@ qwen-code:
   local_tools: denied
   host_tools:
     web: [web_fetch, web_search]
+    # Offered from 0.33.1 on, and kept: permissions.deny could take it out, and
+    # nothing asks for that.
+    leftovers:
+      - names: [get_context_remaining]
+        why: "says how full the call's own context window is, and reaches nothing else"
     # Every request goes through the proxy it is told of, a loopback address's
     # too (measured on 0.31.1). Alone it fetches a loopback, private or
     # link-local address.
@@ -2611,11 +2616,9 @@ copilot:
   # reached deliberately through auth.mode api-key or inherit-env.
   api_key_env: "COPILOT_GITHUB_TOKEN"
   # THE GENERIC TWO SIGN COPILOT IN AS SURELY: listed, a code-host
-  # integration's token kept under one (GitHub's GITHUB_TOKEN) is withheld from
-  # a Copilot executor's box rather than signing its model calls in over the
-  # seat's login, and auth.mode env takes a GitHub token under either. The
-  # agent's git and gh still have the token: the GitHub integration's file,
-  # ~/.config/crewlet/github-token, is written whatever its variable is.
+  # integration's token kept under one is withheld from a Copilot executor's
+  # box rather than signing its model calls in over the seat's login, and
+  # auth.mode env takes a GitHub token under either.
   sign_in_env: ["GH_TOKEN", "GITHUB_TOKEN"]
   # Which endpoint a call reaches where an entry's env names a provider of its
   # own, and the GitHub host its sign-in and API requests go to (`copilot help

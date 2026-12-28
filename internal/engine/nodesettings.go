@@ -134,9 +134,18 @@ type settingsRead struct {
 	holds *config.NodeFile
 }
 
-// read is the file as the process of node that goes by it reads it now. runs is whether that is the node's engine,
-// which runs with what the file held as it started, and not what stands in for one that is down.
-func (s *SettingsFile) read(node string, runs bool) (settingsRead, error) {
+// settingsReader is whose process reads a settings file: node's engine, which runs with what the file held as it started,
+// or where that is down what stands in for it.
+type settingsReader struct {
+	node string
+	runs bool
+	// fleet is what somebody set for the whole fleet, as far as that process knows.
+	fleet config.FleetSettings
+}
+
+// read is the file as by, whose process goes by it, reads it now.
+func (s *SettingsFile) read(by settingsReader) (settingsRead, error) {
+	node, runs := by.node, by.runs
 	if s == nil {
 		return settingsRead{}, errNoSettingsFile
 	}
@@ -158,7 +167,9 @@ func (s *SettingsFile) read(node string, runs bool) (settingsRead, error) {
 		if err != nil && runs {
 			return settingsRead{}, fmt.Errorf("engine: say what %s runs with: %w", node, err)
 		}
-		out.Effective = append(out.Effective, held...)
+		if len(held) > 0 {
+			out.Effective = by.fleet.InForce(held)
+		}
 	}
 	change, unknown := s.File.Change(node)
 	out.Change = change
@@ -183,9 +194,9 @@ func (s NodeSettings) tagged() (NodeSettings, error) {
 	return s, nil
 }
 
-// says is what the process of node says of the file it goes by, as [SettingsFile.read] has it.
-func (s *SettingsFile) says(node string, runs bool) (NodeSettings, error) {
-	is, err := s.read(node, runs)
+// says is what by says of the file it goes by.
+func (s *SettingsFile) says(by settingsReader) (NodeSettings, error) {
+	is, err := s.read(by)
 	return is.says, err
 }
 
@@ -235,11 +246,42 @@ func (s *SettingsFile) refuses(node string, now *config.NodeFile, unread error) 
 	return nil
 }
 
+// settingsReader is this node's engine.
+func (e *Engine) settingsReader() settingsReader {
+	return settingsReader{node: e.id, runs: true, fleet: e.fleetSettingsRaised.set()}
+}
+
 // ownSettings is what this node says of its settings file.
-func (e *Engine) ownSettings() (NodeSettings, error) { return e.settingsFile.says(e.id, true) }
+func (e *Engine) ownSettings(context.Context) (NodeSettings, error) {
+	return e.settingsFile.says(e.settingsReader())
+}
+
+// settingsReader is what stands in for the node's engine, which knows what somebody set for the whole fleet only where it
+// reaches that.
+func (n *DownNode) settingsReader(ctx context.Context) settingsReader {
+	out := settingsReader{node: n.id}
+	n.mu.Lock()
+	fleet := n.fleet
+	n.mu.Unlock()
+	if fleet == nil || fleet.settings == nil {
+		return out
+	}
+	ctx, cancel := context.WithTimeout(ctx, placeWait)
+	defer cancel()
+	set, err := fleet.settings(ctx)
+	if err == nil {
+		out.fleet, err = config.ReadFleetSettings(set.Settings)
+	}
+	if err != nil {
+		log.WarnContext(ctx, "down_node_fleet_settings_unread", "node", n.id, "error", err)
+	}
+	return out
+}
 
 // Settings is what the node says of its settings file while its engine is down.
-func (n *DownNode) Settings() (NodeSettings, error) { return n.settings.says(n.id, false) }
+func (n *DownNode) Settings(ctx context.Context) (NodeSettings, error) {
+	return n.settings.says(n.settingsReader(ctx))
+}
 
 // nodeSaysSettings asks a node what its settings file says. It is no order ([NodeOps]): the node does nothing.
 const nodeSaysSettings NodeOp = "settings"
@@ -247,5 +289,5 @@ const nodeSaysSettings NodeOp = "settings"
 // Settings is what node says of its own settings file.
 func (f *FleetNodes) Settings(ctx context.Context, node string) (NodeSettings, error) {
 	return saidBy(ctx, f, node, nodeRequest{Op: nodeSaysSettings}, func(r nodeReply) *NodeSettings { return r.Settings },
-		func(context.Context) (NodeSettings, error) { return f.e.ownSettings() })
+		f.e.ownSettings)
 }

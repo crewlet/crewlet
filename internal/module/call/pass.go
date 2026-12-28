@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/module"
@@ -34,6 +35,10 @@ type Passed struct {
 	// Body is what is sent but for the files in it, each of which has its place there.
 	Body  []byte
 	Files []Placed
+
+	// InURL and InBody are the blanks in both, in their order: ids that nobody knows yet. A
+	// request goes out only once it has none ([Passed.Filled]).
+	InURL, InBody []Blank
 
 	// Writing is asked before a request leaves that may change something at the
 	// vendor, and an error from it keeps the request here. Nil lets each leave.
@@ -76,7 +81,8 @@ func (c *Caller) Pass(ctx context.Context, r Passed) (*Answer, error) {
 }
 
 // Make sends a program's request that somebody allowed. THE ENGINE READS ITS ANSWER, so a
-// no is an [Error], as [Caller.Send] has it.
+// no is an [Error], as [Caller.Send] has it. It is a write whatever program.reads says of its
+// like, so one that got no answer is never sent again.
 func (c *Caller) Make(ctx context.Context, r Passed) (*Answer, error) {
 	answer, err := c.pass(ctx, r, false)
 	if err != nil {
@@ -93,7 +99,7 @@ func (c *Caller) pass(ctx context.Context, r Passed, passed bool) (*Answer, erro
 	}
 	company := c.values(ctx, nil, For{Agent: r.Agent, brought: r.Brought})
 	// A FILE IS GIVEN TO THE VENDOR, whatever the definition says of such a request.
-	writes := len(r.Files) > 0 || c.def.Writes(module.Sent{Method: r.Method, URL: u, Body: r.Body}, company)
+	writes := !passed || len(r.Files) > 0 || c.def.Writes(module.Sent{Method: r.Method, URL: u, Body: r.Body}, company)
 	if writes && r.Writing != nil {
 		if err = r.Writing(); err != nil {
 			return nil, err
@@ -117,17 +123,22 @@ func (c *Caller) pass(ctx context.Context, r Passed, passed bool) (*Answer, erro
 // Show is r as [Caller.Make] would send it, and sends nothing. Its error is a request that
 // never would be.
 func (c *Caller) Show(ctx context.Context, r Passed) (*Drawn, error) {
-	u, _, err := c.judge(ctx, r)
+	marks := r.marks()
+	u, _, err := c.judge(ctx, r.Filled(func(of string) string { return marks[of] }))
 	if err != nil {
 		return nil, err
 	}
 	if a := c.auths[r.As]; a != nil {
-		if _, _, err = bodyFor(a, r.Body); err != nil {
+		if _, _, err = bodyFor(a, r.Filled(some).Body); err != nil {
 			return nil, err
 		}
 	}
-	d := &Drawn{Method: r.Method, Address: u.String(), As: r.As, Where: r.Where, Own: c.SignsForAgent(r.As), Header: map[string]string{},
-		Body: r.drawn(), Files: r.Files}
+	address := u.String()
+	for of, mark := range marks {
+		address = strings.ReplaceAll(address, mark, Blank{Of: of}.words())
+	}
+	d := &Drawn{Method: r.Method, Address: address, As: r.As, Where: r.Where, Own: c.SignsForAgent(r.As), Header: map[string]string{},
+		Body: r.drawn(), Files: r.Files, Blanks: slices.Concat(r.InURL, r.InBody)}
 	for name := range r.Header {
 		d.Header[name] = r.Header.Get(name)
 	}
@@ -147,6 +158,8 @@ func legible(body []byte) string {
 func (c *Caller) judge(ctx context.Context, r Passed) (u *url.URL, given bool, err error) {
 	a := c.auths[r.As]
 	switch {
+	case len(r.InURL)+len(r.InBody) > 0:
+		return nil, false, unsent("the request needs {%s}, which nobody knows", r.Wants()[0])
 	case a == nil && r.As != module.Nobody:
 		return nil, false, unsent("the request goes out as %q, and may go out as %s", r.As,
 			words.Or(append(slices.Sorted(maps.Keys(c.auths)), module.Nobody)))

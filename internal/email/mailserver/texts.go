@@ -58,10 +58,21 @@ func (s *Server) Keep(ctx context.Context, client netip.Addr, message io.Reader)
 	return t.file, nil
 }
 
+// Room is whether the disk that emails lie on has room for one more of any length, [ErrNoRoom] where
+// it has not. What the emails there already take of it comes back by itself, and says nothing here.
+func (s *Server) Room() error {
+	disk, err := s.texts.disk()
+	if err == nil && disk < mailread.MaxMessage {
+		err = s.texts.lacksDisk()
+	}
+	return err
+}
+
 // texts are the files of the emails that are on their way in, or that somebody still works on.
 type texts struct {
 	folder           string
-	most, each, free int64 // [mostTexts] and the two behind it, or a test's own
+	volume           func(folder string) (machine.VolumeStat, error) // [machine.StatVolume], or a test's own
+	most, each, free int64                                           // [mostTexts] and the two behind it, or a test's own
 
 	mu   sync.Mutex
 	kept []*text
@@ -131,22 +142,34 @@ func (all *texts) finish(t *text, err error) error {
 // room is nil where there is some for one more from a network, or would be: nobody gives way to
 // one that has not come yet.
 func (all *texts) room(from email.Network) error {
-	if all.folder == "" {
-		return errors.New("Options.Folder is missing, in which emails lie on their way in")
-	}
-	disk, err := machine.StatVolume(all.folder)
+	disk, err := all.disk()
 	if err != nil {
 		return err
 	}
 	all.mu.Lock()
 	defer all.mu.Unlock()
-	_, err = all.fits(&text{from: from}, 1, disk.Available-all.free)
+	_, err = all.fits(&text{from: from}, 1, disk)
 	return err
+}
+
+// disk is how much of the disk is left for texts, which is less than none where others took what has
+// to stay free.
+func (all *texts) disk() (int64, error) {
+	if all.folder == "" {
+		return 0, errors.New("Options.Folder is missing, in which emails lie on their way in")
+	}
+	disk, err := all.volume(all.folder)
+	return disk.Available - all.free, err
+}
+
+// lacksDisk is that there is no room left on it.
+func (all *texts) lacksDisk() error {
+	return fmt.Errorf("%w: of the disk that %s is on %d MiB have to stay free", ErrNoRoom, all.folder, all.free>>20)
 }
 
 // grow has a text take so many bytes more, before they are written.
 func (all *texts) grow(t *text, more int64) error {
-	disk, err := machine.StatVolume(all.folder)
+	disk, err := all.disk()
 	if err != nil {
 		return err
 	}
@@ -155,7 +178,7 @@ func (all *texts) grow(t *text, more int64) error {
 	if t.gone {
 		return ErrNoRoom // and nobody gives way to it
 	}
-	give, err := all.fits(t, more, disk.Available-all.free)
+	give, err := all.fits(t, more, disk)
 	if err != nil {
 		return err
 	}
@@ -194,7 +217,7 @@ func (all *texts) fits(t *text, more, disk int64) (give []*text, err error) {
 	}
 	full := fmt.Errorf("%w: all of them together may take %d MiB of the disk", ErrNoRoom, all.most>>20)
 	if disk < left {
-		left, full = disk, fmt.Errorf("%w: of the disk that %s is on %d MiB have to stay free", ErrNoRoom, all.folder, all.free>>20)
+		left, full = disk, all.lacksDisk()
 	}
 	takes := func(from email.Network) (most int64) {
 		for part, share := range from.Parts() {

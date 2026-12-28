@@ -38,8 +38,8 @@ func TestTheFleetRoleCheckAsksTheCurrentCompanyForGitlet(t *testing.T) {
 		t.Fatalf("apply the revision hosting code: %v", err)
 	}
 	for _, role := range placement.Vocabulary() {
-		if !host.NeedsRole(role) {
-			t.Errorf("the seat host does not need %s for a company that hosts code", role)
+		if email := role == placement.RoleMail; host.NeedsRole(role) == email {
+			t.Errorf("the seat host needs %s %v for a company that hosts code and has no email", role, email)
 		}
 	}
 }

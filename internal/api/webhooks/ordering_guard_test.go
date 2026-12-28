@@ -22,7 +22,7 @@ import (
 
 // mintSites are the functions allowed to construct a verified.
 //
-//   - authenticate is the shared HMAC gate for five of the routes.
+//   - authenticate is the shared HMAC gate for four of the routes.
 //   - forgeWebhook checks a JWT rather than an HMAC, so it cannot go through
 //     that gate — and it is the one place where a second mint site is
 //     justified rather than convenient.

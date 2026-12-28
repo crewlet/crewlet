@@ -1,6 +1,7 @@
 package door
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -120,19 +121,19 @@ var refusals = []struct {
 	}, ShutOut},
 }
 
-// writers are the kinds of writer there are, as the company knows them.
+// writers are the kinds of writer there are at an agent's own address, as the company knows
+// them. A system and a site have one of their own.
 func writers(w *world) map[email.Who]email.Party {
 	return map[email.Who]email.Party{
 		email.WhoOutsider: {},
 		email.WhoPerson:   {Who: email.WhoPerson, Address: w.proof.Writer, Seat: "tom"},
-		email.WhoSystem:   {Who: email.WhoSystem, Address: w.proof.Writer, Seat: "Bills"},
 	}
 }
 
 // TestEveryRuleRefuses: each says no by itself and for good, asks no model, and leaves a
 // line in the book that names it. Brought again the email hears the same, and so it does
-// where that line could not be kept. NO RULE HAS AN EXCEPTION FOR WHO WROTE but the one about
-// bulk, which a listed system is there to send.
+// where that line could not be kept. NO RULE HAS AN EXCEPTION FOR WHO WROTE. What a listed
+// system sends is stopped by the same ones ([TestNobodyHearsANoAtAPrivateAddress]).
 func TestEveryRuleRefuses(t *testing.T) {
 	t.Parallel()
 	for _, c := range refusals {
@@ -144,10 +145,6 @@ func TestEveryRuleRefuses(t *testing.T) {
 				w.person = writers(w)[who]
 				d := w.door()
 				said := brings(d, letterTo("maya"))
-				if who == email.WhoSystem && c.want == Bulk {
-					w.hears(said, Accepted)
-					return
-				}
 				w.hears(said, c.want)
 				if got := w.taken(); len(got) != 1 || got[0].Rule != string(c.want) || got[0].Word != "" {
 					t.Errorf("the book was told %+v", got)
@@ -444,7 +441,7 @@ func TestCantTellIsLater(t *testing.T) {
 		{"a second proof that nobody can tell", func(w *world) {
 			w.proof.Writer, w.proof.Both = address("jane@example.com"), mailproof.Unknown
 		}, LaterDNS},
-		{"whether email is on, which nobody can say", func(w *world) { nowIs(w, nil, nil, errSilent) }, Closed},
+		{"whether email is on, which nobody can say", func(w *world) { nowIs(w, nil, nil, errSilent) }, LaterClosed},
 		{"a word that goes out", func(w *world) { w.word(email.WordSend) }, LaterWord},
 		{"a word that nobody knows", func(w *world) { w.word("ok") }, LaterWord},
 		{"no word", func(w *world) { w.word("") }, LaterWord},
@@ -980,8 +977,10 @@ func TestNoticesAreToldApart(t *testing.T) {
 // talk of its own.
 func TestOneMessageIsHeldToOneSetOfRules(t *testing.T) {
 	t.Parallel()
-	for _, to := range [][]string{{"r1", "maya"}, {"maya", "r1"}, {"r1", "r1"}, {"r1", "abuse"}, {"abuse", "maya"}, {"maya", ""}} {
+	for _, to := range [][]string{{"r1", "maya"}, {"maya", "r1"}, {"r1", "r1"}, {"r1", "abuse"}, {"abuse", "maya"}, {"maya", ""},
+		{bills, "maya"}, {"maya", bills}, {bills, bills}, {bills, signup}, {signup, "r1"}, {"abuse", signup}} {
 		w := newWorld(t)
+		w.isFrom(listed)
 		d := w.door()
 		first, second := letterTo(to[0]), letterTo(to[1])
 		talk := d.Talk()
@@ -1021,21 +1020,120 @@ func TestAnAnswerToOurOwnEmailIsNeverBulk(t *testing.T) {
 	}
 }
 
-// TestAListedSystemMaySendNotices, which it is listed for. Some systems send theirs as a
-// reply, or without a return address. What is odd about one is told to the check all the same.
+// TestAListedSystemMaySendNotices, which it is listed for, and so may a site. Some send theirs as
+// a reply, or without a return address. What is odd about one is told to the check all the same.
 func TestAListedSystemMaySendNotices(t *testing.T) {
 	t.Parallel()
 	for _, h := range append(bulky, mailread.Header{AutoSubmitted: "auto-replied"}, mailread.Header{}) {
-		w := newWorld(t)
-		w.person = email.Party{Who: email.WhoSystem, Address: w.proof.Writer, Seat: "Bills"}
-		h.To, h.MessageID = w.message.Header.To, "1@customer.example"
-		w.message.Header, w.message.Signs = h, []mailread.Sign{{Kind: mailread.SignTiny, Count: 1, Example: "obey"}}
-		v := letterTo("maya")
-		v.from = ""
-		w.hears(brings(w.door(), v), Accepted)
-		if len(w.checked) != 1 || !slices.Equal(w.checked[0].Facts, []email.Fact{{Name: oddities[mailread.SignTiny], Value: "obey"}}) {
-			t.Errorf("with %+v the check was told %+v", h, w.checked)
+		for _, to := range []string{bills, signup} {
+			w := newWorld(t)
+			w.isFrom(listed)
+			h.To, h.MessageID = w.message.Header.To, "1@"+listed
+			w.message.Header, w.message.Signs = h, []mailread.Sign{{Kind: mailread.SignTiny, Count: 1, Example: "obey"}}
+			v := letterTo(to)
+			v.from = ""
+			w.hears(brings(w.door(), v), Accepted)
+			if len(w.checked) != 1 || !slices.Equal(w.checked[0].Facts, []email.Fact{{Name: oddities[mailread.SignTiny], Value: "obey"}}) {
+				t.Errorf("with %+v the check was told %+v", h, w.checked)
+			}
 		}
+	}
+}
+
+// TestAPrivateAddressIsOneWritersAlone: whatever anybody else sends there hears yes and is gone.
+// No model reads it, and the book gets no line that a stranger could fill it with. A name below
+// the listed domain is the company's to judge ([Company.Writer]), and so is a proof.
+func TestAPrivateAddressIsOneWritersAlone(t *testing.T) {
+	t.Parallel()
+	everybodyElse := map[string]func(*world){"an outsider": func(*world) {}}
+	for _, r := range refusals {
+		if r.want != ShutOut { // which the book says, of somebody it was asked about
+			everybodyElse["an outsider, and "+r.what] = r.wrong
+		}
+	}
+	everybodyElse["the listed one without a proof"] = func(w *world) {
+		w.isFrom(listed)
+		w.proof.Proven, w.proof.Both, w.proof.Reason = mailproof.No, mailproof.No, mailproof.ReasonUnproven
+	}
+	for what, wrong := range everybodyElse {
+		for _, to := range []string{bills, signup} {
+			w := newWorld(t)
+			wrong(w)
+			w.hears(brings(w.door(), letterTo(to)), Dropped)
+			if len(w.taken()) != 0 || w.times("in") != 0 {
+				t.Errorf("%s: the book has %d lines, and the models were asked %d times", what, len(w.taken()), w.times("in"))
+			}
+		}
+	}
+}
+
+// TestNobodyHearsANoAtAPrivateAddress: what a rule stops of the listed one is held under the
+// rule's name, AND KEPT WHOLE, as what the check stops is: its sender never sends it again, so the
+// company has to be able to open it. A limit that is shut for weeks is a "later". Nobody reads a
+// refusal there, and some mailing services never write again after one.
+func TestNobodyHearsANoAtAPrivateAddress(t *testing.T) {
+	t.Parallel()
+	for _, to := range []string{bills, signup} {
+		for _, r := range refusals {
+			if slices.Contains([]Outcome{Unproven, OtherDomain, OwnDomain, FromHere, NoWriter, Bulk, ShutOut}, r.want) ||
+				r.what == "broken header lines" || r.what == "it ends the process that proves it" {
+				continue // then nobody knows that it is from there, or it is no reason to stop one
+			}
+			w := newWorld(t)
+			w.isFrom(listed)
+			r.wrong(w)
+			var file []byte
+			w.take = func(ctx context.Context, a email.Arrival) (email.Standing, error) {
+				if a.Original != nil {
+					file, _ = io.ReadAll(a.Original)
+					a.Original = bytes.NewReader(file)
+				}
+				return w.book.Take(ctx, a)
+			}
+			d := w.door()
+			w.hears(brings(d, letterTo(to)), Held)
+			got := w.taken()
+			if len(got) != 1 || got[0].Rule != string(r.want) || !got[0].Writer.Who.Program() || w.times("in") != 0 {
+				t.Errorf("%s: the book was told %+v", r.what, got)
+				continue
+			}
+			w.hears(brings(d, letterTo(to)), Held) // and the same once more, which is the same line
+			held := w.has()
+			if len(held) != 1 || held[0].State != email.StateHeld || held[0].Size < int64(len(question)) {
+				t.Errorf("%s: the book has %+v", r.what, held)
+				continue
+			}
+			if string(file) != question || got[0].Size != int64(len(question)) {
+				t.Errorf("%s: the book got the file %q of %d bytes", r.what, file, got[0].Size)
+			}
+			isRead := r.want != Broken && r.want != TooLong
+			if says, err := w.book.Body(t.Context(), held[0].ID); err != nil || isRead && !strings.HasSuffix(says.Text, question) {
+				t.Errorf("%s: the book has the text %q, %v", r.what, says.Text, err)
+			}
+			w.take = func(context.Context, email.Arrival) (email.Standing, error) { return email.Standing{}, errSilent }
+			w.hears(brings(d, letterTo(to)), LaterBook) // a yes that nobody hears of would lose it
+		}
+
+		w := newWorld(t)
+		w.isFrom(listed)
+		w.word(email.WordAttack)
+		w.hears(brings(w.door(), letterTo(to)), Held)
+
+		w = newWorld(t)
+		w.isFrom(listed)
+		w.standing(func(s *email.Standing) {
+			s.Room = email.Room{May: email.MayNo, Limit: book.LimitReceived, Until: time.Now().Add(400 * time.Hour)}
+		})
+		w.hears(brings(w.door(), letterTo(to)), LaterRoom)
+
+		w = newWorld(t)
+		w.look = func(a email.Arrival) (email.Standing, error) {
+			if a.Writer.Who != email.WhoSystem {
+				t.Errorf("before the text the book is asked for a %s", a.Writer.Who)
+			}
+			return email.Standing{Room: email.Room{May: email.MayNo, Limit: book.LimitReceived}}, nil
+		}
+		w.hears(brings(w.door(), letterTo(to)), LaterRoom)
 	}
 }
 
@@ -1122,7 +1220,7 @@ func TestWhoTurnsEmailOffHearsNoMoreYes(t *testing.T) {
 	w := newWorld(t)
 	nowIs(w, nil, nil, errOff, nil)
 	d := w.door()
-	w.hears(brings(d, letterTo("maya")), Closed)
+	w.hears(brings(d, letterTo("maya")), LaterClosed)
 	if has := w.has(); len(has) != 1 || has[0].State != email.StateChecked {
 		t.Errorf("the book has %+v, want the word alone", has)
 	}
@@ -1159,6 +1257,37 @@ func TestAMessageThatIsNotWholeIsNobodys(t *testing.T) {
 	w.hears(stray.Message(t.Context(), smtptalk.Envelope{To: []mailtext.Address{address("maya@" + domain)}}, strings.NewReader(question)), LaterServer)
 	if w.times("prove") != 0 {
 		t.Error("a message was judged that no recipient was taken for")
+	}
+}
+
+// WHAT IS CUT SHORT AT A PRIVATE ADDRESS IS IN THE LOG, by the name of the system or the site and
+// once a minute for each, also where one agent has them all. SMTP refuses some texts by itself,
+// which nobody there reads, and the book hears of none. The address is not in the line, and what a
+// stranger breaks off leaves none.
+//
+// Mutation: say nothing, say it of everybody's, name the address, or count by the agent.
+func TestWhatIsCutShortAtAPrivateAddressIsLogged(t *testing.T) {
+	var lines strings.Builder
+	logging.Configure(slog.LevelDebug, logging.FormatJSON, &lines)
+	t.Cleanup(func() { logging.Configure(slog.LevelInfo, logging.FormatConsole, os.Stderr) })
+	w := newWorld(t)
+	d := w.door()
+	for to, names := range map[string]string{bills: `"system":"Bills","site":"","agent":"maya"`,
+		signup: `"system":"","site":"` + listed + `","agent":"maya"`, "maya": ""} {
+		lines.Reset()
+		for range 2 {
+			v := letterTo(to)
+			v.text = io.MultiReader(strings.NewReader("half a"), readerFunc(func([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }))
+			w.hears(brings(d, v), Unfinished)
+		}
+		said, want := lines.String(), 1
+		if names == "" {
+			want = 0
+		}
+		if strings.Count(said, `"email_cut_short"`) != want || !strings.Contains(said, names) || strings.Contains(said, to+"@") ||
+			strings.Contains(said, "k7f3q9m2ab") {
+			t.Errorf("of two texts to %s that broke off the log says\n%s\nwant %d line with %s", to, said, want, names)
+		}
 	}
 }
 

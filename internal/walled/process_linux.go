@@ -94,8 +94,8 @@ func (on terms) start(ctx context.Context, c Command) (*Process, error) {
 	if c.Name == "" || c.Memory <= 0 || c.CPU < 0 {
 		return nil, fmt.Errorf("walled: a process needs a name and memory, and cannot have less than no time: %+v", c)
 	}
-	if _, err := landlockVersion(); on.must && err != nil {
-		return nil, noLandlock(err)
+	if err := CanLock(); on.must && err != nil {
+		return nil, err
 	}
 	at, clear, err := lay(ctx)
 	if err != nil {
@@ -190,12 +190,12 @@ func (p *Process) look() error {
 			return err
 		}
 		if !held(thread, own) {
-			return fmt.Errorf("%w: a thread of it is behind no filter", ErrNotHeld)
+			return notHeld("a thread of it is behind no filter")
 		}
 		seen++
 	}
 	if seen == 0 {
-		return fmt.Errorf("%w: it has no thread to look at", ErrNotHeld)
+		return notHeld("it has no thread to look at")
 	}
 	return nil
 }
@@ -459,6 +459,16 @@ func (p *Process) Err() error {
 	}
 }
 
+// CanLock is nil where this machine can hold a process that talks, and otherwise the
+// [ErrNoLock] that [Start] comes to here.
+func CanLock() error {
+	_, err := landlockVersion()
+	if err != nil {
+		return noLandlock(err)
+	}
+	return nil
+}
+
 // noLandlock is [ErrNoLock] for a kernel that answered err when it was asked for its
 // Landlock, with what there is to do.
 func noLandlock(err error) error {
@@ -471,9 +481,20 @@ func noLandlock(err error) error {
 	case errors.Is(err, unix.EPERM):
 		why = "a system call filter keeps it from this process, as an old container runtime's does"
 	}
+	return fmt.Errorf("%w: Linux %s has no Landlock for it: %s", ErrNoLock, release(), why)
+}
+
+// notHeld is [ErrNotHeld] for what the process did or may have done, with the kernel, since every
+// wall is that one's.
+func notHeld(what string) error {
+	return fmt.Errorf("%w: %s (Linux %s)", ErrNotHeld, what, release())
+}
+
+// release is which Linux this is.
+func release() string {
 	var is unix.Utsname
 	_ = unix.Uname(&is)
-	return fmt.Errorf("%w: Linux %s has no Landlock for it: %s", ErrNoLock, unix.ByteSliceToString(is.Release[:]), why)
+	return unix.ByteSliceToString(is.Release[:])
 }
 
 // beginning keeps the beginning of what is written to it, and takes no more than [mostSaid]

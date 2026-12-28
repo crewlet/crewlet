@@ -5,7 +5,6 @@ import (
 
 	"encoding/json"
 	"net/http"
-	"strconv"
 )
 
 // MaxBodyBytes bounds what an unverified caller can make this process buffer.
@@ -62,33 +61,6 @@ func str(m map[string]any, key string) string {
 func object(m map[string]any, key string) map[string]any {
 	o, _ := m[key].(map[string]any)
 	return o
-}
-
-func list(m map[string]any, key string) []any {
-	l, _ := m[key].([]any)
-	return l
-}
-
-// num renders a scalar identifier — an issue number, a merge-request iid.
-//
-// It accepts a string as well as a number because providers disagree about
-// which one an id is. A value of any other shape yields "", so a renamed field
-// shortens the line rather than printing "<nil>".
-//
-// JSON decodes every number as a float64, so the format matters: 'f' with
-// precision -1 is the SHORTEST representation that round trips, which renders
-// an integral value with no decimal point at all. PR #42 reads "42", where a
-// naive %f reads "42.000000". No int64 branch is needed: it would be
-// byte-identical wherever it applies.
-func num(m map[string]any, key string) string {
-	switch v := m[key].(type) {
-	case string:
-		return v
-	case float64:
-		return strconv.FormatFloat(v, 'f', -1, 64)
-	default:
-		return ""
-	}
 }
 
 // firstOf returns the first key that holds a non-empty string.

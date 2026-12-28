@@ -286,7 +286,7 @@ func runIn(inv invocation, args []string, stdout, stderr io.Writer) (err error) 
 	case "email-worker":
 		// The literal is mailserver.WorkerCommand, held together as mcp-relay's.
 		return mailserver.RunWorker(rest)
-	case "github", "jira", "slack", "confluence":
+	case "jira", "slack", "confluence":
 		return runIntegration(inv, cmd, rest, stdout, stderr)
 	default:
 		usage(stderr)
@@ -299,7 +299,8 @@ func usage(w io.Writer) {
 
 Usage:
   crewlet run [flags]         Run the engine (API, agents and workers by default)
-                              -roles data|ingress|seats|workers narrows what this node does
+                              -roles narrows what this node does, to one or more of
+                              %s
   crewlet engine [flags]      The engine that "crewlet run" starts and stays beside. Run
                               it alone, with run's flags, only where something else
                               starts it again whenever it ends, as Kubernetes does
@@ -342,13 +343,16 @@ Usage:
   crewlet fleet start <node>  Start the engine of a node that was stopped, or of one
                               that can't run it now, rather than at its next try
   crewlet fleet settings <node>  What a node runs with, what gives each value, and
-                              whether something keeps its file from being changed
+                              whether something keeps its file from being changed;
+                              without a node, what the whole fleet has one value of
+                              and how far its streams have come to it
   crewlet fleet set <node> <setting>=<value> …
                               Change a node's settings file and restart it with that,
                               which it keeps once it is at work again (-check says
                               only what would change), or once somebody who got in
                               says so (-keep), where it moves who gets in and no
-                              other node takes requests
+                              other node takes requests; without a node, one that the
+                              whole fleet has one value of, which takes no restart
   crewlet fleet log <node>    What a node logged, the last hour unless -since says
                               otherwise, for whoever has no account on its machine
   crewlet fleet programs <node>  What runs on a node's machine and how much of it each
@@ -401,7 +405,6 @@ Usage:
                               program in
   crewlet email-worker        Not for people: the walled-off process that takes emails in
                               for the engine, opens one, or takes one to another mail server
-  crewlet github <cmd>        Report a GitHub deployment's seat accounts and hook it
   crewlet jira <cmd>          Report a Jira instance's seat accounts and projects
   crewlet slack <cmd>         Retired: each agent's Slack app is the reconcile loop's
   crewlet confluence <cmd>    Register the inbound hooks; publish markdown and tool skills into spaces
@@ -431,7 +434,7 @@ Environment:
             iam token" (whose -login form signs in instead and reads none).
             It's never a flag (flags end up in shell history) and never
             read from the config file.
-`, version.String(), defaultBootstrapPath, defaultCompanyPath, apiTokenEnv)
+`, version.String(), roleNames(", "), defaultBootstrapPath, defaultCompanyPath, apiTokenEnv)
 }
 
 // The tiers are separate files because they answer to separate people: the
@@ -2306,17 +2309,15 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		// later. Git routes mount where this node's roles name gitlet; the
 		// reads on every node, through the estate router.
 		Code: api.EngineCode(e),
-		// The capacity window. The engine refuses the verb when this node is
-		// publishing, so the route exists in every mode and answers "wrong
-		// mode" rather than 404, which would send an operator hunting a
-		// version mismatch.
-		Capacity: e,
+		// A log's reanchor and a node id's retirement.
+		StateLogs: e,
 		// The fleet broker's membership: what nodes advertise against what
 		// the metadata group counts, through a member, and removing one gone
 		// for good through a member's system account, reachable only from
 		// inside a member.
-		FleetBroker: e.FleetBroker(),
-		FleetNodes:  e.FleetNodes(),
+		FleetBroker:   e.FleetBroker(),
+		FleetNodes:    e.FleetNodes(),
+		FleetSettings: e.FleetSettings(),
 		// The wake feeds' dead letters, listed and discarded through the
 		// engine's one ledger over its queue, so a discard takes the claim
 		// every node's expiry count reads, kept in the broker's dead-letter
@@ -2371,8 +2372,6 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			Claims:     e.Backends().Fleet,
 			SettingsAt: e.SettingsAt,
 			Deliveries: e.Backends().Fleet,
-			AppFlow:    setupSurface.AppFlow(),
-			Recheck:    e,
 			CloudIDs:   e.AtlassianCloudIDs(),
 			// Each agent's Slack install, finished here when Slack returns the
 			// browser; the object the setup surface mints links with.
@@ -3139,7 +3138,7 @@ func (w engineConfigWriter) Apply(ctx context.Context, patch []byte, summary str
 	by iam.Actor) error {
 
 	_, err := w.surface.Apply(ctx, configapi.ApplyRequest{
-		Patch: patch, Summary: summary, By: by, Engine: true,
+		Patch: patch, Summary: summary, By: by,
 	})
 	return err
 }
@@ -3150,7 +3149,7 @@ func (w engineConfigWriter) Disconnect(ctx context.Context, kind integration.Kin
 	by iam.Actor) ([]string, error) {
 
 	done, err := w.surface.Disconnect(ctx, configapi.DisconnectRequest{
-		Kind: string(kind), Summary: summary, By: by, Engine: true,
+		Kind: string(kind), Summary: summary, By: by,
 	})
 	return done.SeatsOff, err
 }
@@ -3181,7 +3180,7 @@ func (w engineConfigWriter) SetSeat(
 	ctx context.Context, handle string, body []byte, summary string, by iam.Actor,
 ) error {
 	_, err := w.surface.ApplyEntity(ctx, configapi.ApplyEntityRequest{
-		Kind: "roles", ID: handle, Body: body, Summary: summary, By: by, Engine: true,
+		Kind: "roles", ID: handle, Body: body, Summary: summary, By: by,
 	})
 	return err
 }

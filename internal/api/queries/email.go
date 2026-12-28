@@ -6,6 +6,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engine"
+	"github.com/crewlet/crewlet/internal/iam"
 )
 
 // EmailReader is how the company's email stands, as the answering node has it
@@ -27,10 +28,16 @@ type EmailStatus struct {
 	// Stop is the stop that stands, null for none. OFF THE STORE, where the rest is what the
 	// answering node goes by: a node that hasn't heard of a stop yet still answers it.
 	Stop *EmailStop `json:"stop"`
+	// Domain is the mail domain in the settings, absent while they name none.
+	Domain string `json:"domain,omitempty"`
 	// Entries is what the company's email needs in the DNS, each ready to paste, and whether it
 	// stands, with email off too. Always a list: empty while the settings name no mail domain,
 	// or the answering node hasn't read the key.
 	Entries []engine.EmailEntry `json:"entries"`
+	// Systems are the systems that the settings list, each with the address to enter there.
+	// Always a list. THE ADDRESS IS A CREDENTIAL: an administrator reads it in person or with a
+	// token, and Crewlet's own AI is answered the rest without it.
+	Systems []engine.EmailSystem `json:"systems"`
 	// Nodes is every live node, by its id. Always a list.
 	Nodes []EmailNode `json:"nodes"`
 }
@@ -63,9 +70,27 @@ type EmailNode struct {
 	Tests []coord.MailTest `json:"tests"`
 }
 
+// systemsFor is what p is answered of the listed systems: their addresses only where a person or a
+// token asks for itself. What the assistant reads stands in its conversation, and what the Advisor
+// reads in its reports, both longer and for more readers than a credential may.
+func systemsFor(p iam.Principal, systems []engine.EmailSystem) []engine.EmailSystem {
+	out := append([]engine.EmailSystem{}, systems...)
+	if _, assisted := p.Assisted(); !assisted && (p.Kind == iam.KindPerson || p.Kind == iam.KindMachine) {
+		return out
+	}
+	for i := range out {
+		out[i].Address = ""
+	}
+	return out
+}
+
 // emailStatus answers `email_status`. What can't be read is no answer, never a company
 // without a server or a stop.
 func (s Sources) emailStatus(ctx context.Context, _ Params) (any, error) {
+	principal, err := caller(ctx, "email_status")
+	if err != nil {
+		return nil, err
+	}
 	leases, records, err := s.liveStatuses(ctx, coord.NodeStatusRead{Mail: true})
 	if err != nil {
 		return nil, err
@@ -74,8 +99,8 @@ func (s Sources) emailStatus(ctx context.Context, _ Params) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := EmailStatus{Enabled: state.Enabled, On: len(state.Off) == 0, Off: state.Off, Entries: state.Entries,
-		Nodes: make([]EmailNode, 0, len(leases))}
+	out := EmailStatus{Enabled: state.Enabled, On: len(state.Off) == 0, Off: state.Off, Domain: state.Domain,
+		Entries: state.Entries, Systems: systemsFor(principal, state.Systems), Nodes: make([]EmailNode, 0, len(leases))}
 	if out.Off == nil {
 		out.Off = []engine.EmailOff{}
 	}

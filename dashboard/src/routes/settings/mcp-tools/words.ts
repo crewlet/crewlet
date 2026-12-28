@@ -297,29 +297,9 @@ const UNCLASSED: FailureWords = {
   remedy: "The engine could not tell why. What the server or its process said is below.",
 };
 
-/**
- * GitHub's 422 for an agent's installation token: the agent's own GitHub App
- * asked for more permissions than its installation has accepted. Only an
- * owner of the GitHub organization can approve them, at GitHub.
- */
-const GITHUB_PERMISSIONS: FailureWords = {
-  title: "GitHub has not approved this agent's new permissions",
-  short: "Permissions pending",
-  remedy:
-    "The agent's GitHub App asks for permissions its installation has not accepted, so GitHub refuses its token. An owner of the GitHub organization approves them in the app's installation settings; the agent starts on the next try.",
-};
-
-/**
- * The words for a failure, with GitHub's installation refusal told apart from
- * any other missing permission by what the server said, which only an
- * administrator's reading carries.
- */
-export function failureWords(cls: McpFailureClass | "", said = ""): FailureWords {
-  if (cls === "") return UNCLASSED;
-  if (cls === "missing_permission" && /installations\/\d+\/access_tokens: 422/.test(said)) {
-    return GITHUB_PERMISSIONS;
-  }
-  return FAILURE[cls];
+/** The words for a failure. */
+export function failureWords(cls: McpFailureClass | ""): FailureWords {
+  return cls === "" ? UNCLASSED : FAILURE[cls];
 }
 
 /**

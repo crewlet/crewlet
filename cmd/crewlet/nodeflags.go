@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/engineparent"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/nodelog"
+	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/settingsfile"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/words"
@@ -34,6 +35,15 @@ type nodeFlags struct {
 	importCompany, devPrincipal  *string
 }
 
+// roleNames is every role a node can have, as the usage and the flag's help list them.
+func roleNames(between string) string {
+	var out []string
+	for _, role := range placement.Vocabulary() {
+		out = append(out, string(role))
+	}
+	return strings.Join(out, between)
+}
+
 // parseNodeFlags reads args, and names command in what it prints of them.
 func parseNodeFlags(command string, args []string, stderr io.Writer) (*nodeFlags, error) {
 	file, args := splitSubject(args)
@@ -48,12 +58,12 @@ func parseNodeFlags(command string, args []string, stderr io.Writer) (*nodeFlags
 		"also write the log to this file, overriding logging.file.path; "+
 			"an empty value writes no file")
 	f.roles = fs.String("roles", "",
-		"what this node runs, overriding node.roles: ingress, seats, workers")
+		"what this node runs, overriding node.roles: "+roleNames(", "))
 	f.mode = fs.String("mode", string(statelog.ModeNormal),
-		"normal (default), maintenance or seal. The two maintenance modes start "+
-			"this node's broker and NO publisher, for a stream capacity change; "+
-			"every node of the fleet has to be in the same one. See "+
-			"`crewlet retention set-capacity`")
+		"normal (default) or maintenance, which starts this node's broker and "+
+			"nothing that writes, so that the company's files can be moved to "+
+			"another store with `crewlet objects migrate`: every node has to be "+
+			"in it for that")
 	f.apiHost = fs.String("api-host", "", "bind address, overriding api.host")
 	f.apiPort = fs.Int("api-port", -1,
 		"bind port, overriding api.port; 0 serves no HTTP at all")
@@ -192,12 +202,12 @@ func (f *nodeFlags) plan(boot *config.Bootstrap) (startPlan, error) {
 		return startPlan{}, err
 	}
 	// The mode is a flag, never a config field: it is a property of this run (every node
-	// restarts into and out of it over one capacity change), and a file carrying it would
+	// restarts into and out of it for one move of the files), and a file carrying it would
 	// leave a node refusing to publish after an unrelated restart.
 	mode := statelog.MaintenanceMode(strings.TrimSpace(*f.mode))
 	if !mode.Valid() {
-		return startPlan{}, fmt.Errorf("-mode %q is not one of %s: the two maintenance modes "+
-			"start no publisher, so a typo here would be a node that boots, "+
+		return startPlan{}, fmt.Errorf("-mode %q is not one of %s: maintenance mode "+
+			"starts no publisher, so a typo here would be a node that boots, "+
 			"reports healthy and runs nothing", *f.mode, words.Or(statelog.MaintenanceModes))
 	}
 	nodeID, err := config.ResolveNodeID(boot, nil)

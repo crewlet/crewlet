@@ -12,10 +12,9 @@ import (
 	"time"
 )
 
-// The provider signature schemes. TWO schemes in three functions, over the
-// five routes that verify a shared secret: GitHub's prefixed hex, Atlassian's
-// identically-shaped X-Hub-Signature (verifyAtlassian delegates; Jira and
-// Confluence share it) and Slack's v0 basestring. The Forge relay verifies an invocation JWT instead (forge.go).
+// The provider signature schemes: Atlassian's prefixed hex, which Jira and
+// Confluence share, and Slack's v0 basestring. The Forge relay verifies an
+// invocation JWT instead (forge.go), and a module's program names its own.
 //
 // Every one decodes the presented signature and compares BYTES with
 // hmac.Equal. Comparing the hex TEXT would be case- and
@@ -31,23 +30,18 @@ import (
 // provider tolerates.
 const replayWindow = 5 * time.Minute
 
-// verifyGitHub checks X-Hub-Signature-256: "sha256=" + hex(HMAC-SHA256(body)).
-func verifyGitHub(body []byte, secret, signature string) bool {
-	digest, ok := strings.CutPrefix(signature, "sha256=")
-	if !ok {
-		return false
-	}
-	return equalHex(digest, mac(secret, body))
-}
-
 // verifyAtlassian checks X-Hub-Signature, which Jira and Confluence Data
-// Center both send in GitHub's shape.
+// Center both send: "sha256=" + hex(HMAC-SHA256(body)).
 //
 // ONE function for the two, because it is one scheme. Two copies of a
 // signature check is how they come to disagree — and the disagreement is
 // silent, because each half stays self-consistent.
 func verifyAtlassian(body []byte, secret, signature string) bool {
-	return verifyGitHub(body, secret, signature)
+	digest, ok := strings.CutPrefix(signature, "sha256=")
+	if !ok {
+		return false
+	}
+	return equalHex(digest, mac(secret, body))
 }
 
 // verifySlack checks Slack's v0 scheme over "v0:{timestamp}:{body}".

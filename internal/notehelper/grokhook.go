@@ -110,6 +110,7 @@ func grokHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.W
 	case finish:
 		boundary = boundaryFinish
 		defer ask.rest(f)()
+		defer ask.leaves(ctx, f, func() hookLook { return grokLook(in.Tasks, in.Transcript) })
 	default:
 		return exitDone
 	}

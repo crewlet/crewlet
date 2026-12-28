@@ -1537,7 +1537,7 @@
           ]
         },
         "checks": {
-          "description": "The checks' names exactly as the code host shows them (on GitHub, a workflow job's name). At least one, at most 32, each at most 128 bytes.",
+          "description": "The checks' names exactly as the code host shows them (at GitHub, a workflow job's name). At least one, at most 32, each at most 128 bytes.",
           "items": {
             "type": [
               "string",
@@ -1751,6 +1751,31 @@
             "boolean",
             "null"
           ]
+        },
+        "signups": {
+          "description": "The sites an agent may sign up at with an email address: each by the domain its emails come from, such as tool.example.com. The agent has a tool that gives it an address for each, and only emails proven to come from that domain, or a name below it, reach the agent there. At most 100. One that is taken out ends its addresses at once.",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "systems": {
+          "description": "The systems whose emails start a job: each writes to an address of its own that nobody can guess, which crewlet email status shows an administrator. At most 100. One that is taken out ends its address at once.",
+          "items": {
+            "$ref": "#/$defs/EmailSystem"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         }
       },
       "type": [
@@ -1816,6 +1841,60 @@
         "null"
       ]
     },
+    "EmailSystem": {
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "description": "The agent, by handle, that each of its emails wakes.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "from": {
+          "description": "The domain the system writes from, such as billing.example.net: what stands behind the @ of its emails' From line. An email counts only where SPF or DKIM proves that domain, or a name below it. A mail service such as gmail.com is refused, since anybody can write from there, and so is a domain that a service shares out, such as zendesk.com: name the one customer's part of it, such as acme.zendesk.com.",
+          "maxLength": 253,
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "What the system is called, such as Bills: the agent and an alarm read it. One line of at most 64 characters, and no other system's name. Its address is made of the name, so another name is another address.",
+          "maxLength": 64,
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "task": {
+          "description": "The job that each of its emails starts, in your own words, such as: File this bill and tell Jane. The agent reads it above the email. At most 4000 characters. A credential is refused, and so is a ${VAR}, since nothing looks one up here.",
+          "maxLength": 4000,
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "from",
+        "agent",
+        "task"
+      ],
+      "type": [
+        "object",
+        "null"
+      ]
+    },
     "EmailsReceived": {
       "additionalProperties": false,
       "properties": {
@@ -1873,102 +1952,6 @@
           "minimum": 1,
           "type": [
             "integer",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "GitHub": {
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "description": "Turn the integration on.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "provisioning": {
-          "$ref": "#/$defs/GitHubProvisioning",
-          "description": "Inputs the reconcile loop and the provisioning CLI both read."
-        },
-        "token": {
-          "description": "Organization token with admin:org_hook, for one organization-wide hook. Empty means each agent's own app carries its own.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        },
-        "url": {
-          "description": "Enterprise Server base URL, e.g. https://github.example.com. Empty = github.com.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "webhook_secret": {
-          "description": "HMAC secret for inbound deliveries; required when enabled.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "GitHubProvisioning": {
-      "additionalProperties": false,
-      "properties": {
-        "org": {
-          "description": "GitHub organization holding the repositories.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "org_webhook": {
-          "description": "auto (one org hook where the credential may), true, or false.",
-          "enum": [
-            "auto",
-            "true",
-            "false",
-            true,
-            false,
-            "",
-            null
-          ]
-        },
-        "repos": {
-          "description": "owner/repo entries to hook individually.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
             "null"
           ]
         }
@@ -2450,14 +2433,6 @@
             "null"
           ]
         },
-        "github_login": {
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
         "slack_user_id": {
           "type": [
             "string",
@@ -2571,10 +2546,6 @@
             "boolean",
             "null"
           ]
-        },
-        "github": {
-          "$ref": "#/$defs/GitHub",
-          "description": "GitHub.com or Enterprise Server, webhook secret and provisioning. Absent = disabled."
         },
         "google_ads": {
           "$ref": "#/$defs/GoogleAds",
@@ -2975,6 +2946,15 @@
       "properties": {
         "auth": {
           "$ref": "#/$defs/HarnessAuth"
+        },
+        "auto_mode": {
+          "description": "Run executor runs on this entry in the harness's own auto mode: a step that nobody asked for or allowed is held back, and the agent asks a person (default off: every step is taken unasked). claude-code only: refused on every other harness. A run that nothing can review takes every step, and its report says so.",
+          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
+          "type": [
+            "boolean",
+            "string",
+            "null"
+          ]
         },
         "effort": {
           "description": "Reasoning effort, in the harness's own levels (claude-code: low, medium, high, xhigh, max). Refused on a harness with no such setting, or a level it does not take. Absent: the harness's default.",
@@ -4620,97 +4600,6 @@
         "null"
       ]
     },
-    "RoleGitHub": {
-      "additionalProperties": false,
-      "properties": {
-        "app_id": {
-          "description": "Numeric id of this seat's GitHub App. Written by the engine.",
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "app_slug": {
-          "description": "Slug of this seat's GitHub App; the bot login derives from it.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "enabled": {
-          "description": "Whether this agent has its own GitHub App. Off suspends the installation and keeps the app.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "installation_id": {
-          "description": "Installation of this seat's app on the organization. Written by the engine.",
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "permissions": {
-          "additionalProperties": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "description": "GitHub App permissions (contents, issues, pull_requests, checks, actions, deployments, workflows), each read or write; absent is No access.",
-          "type": [
-            "object",
-            "null"
-          ]
-        },
-        "private_key": {
-          "description": "Reference to this seat's sealed GitHub App key. Returned by GitHub once.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        },
-        "repos": {
-          "description": "Repositories this seat works in, as owner/name. Empty means all the installation covers.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "webhook_secret": {
-          "description": "Reference to this seat's sealed GitHub App webhook secret. Returned by GitHub once.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "RoleGoogleAds": {
       "additionalProperties": false,
       "properties": {
@@ -4921,10 +4810,6 @@
         "confluence": {
           "$ref": "#/$defs/RoleConfluence",
           "description": "This seat's Confluence access: whether it is on, its space role and its spaces."
-        },
-        "github": {
-          "$ref": "#/$defs/RoleGitHub",
-          "description": "This seat's own GitHub App: whether it is on, its permissions, and where."
         },
         "google_ads": {
           "$ref": "#/$defs/RoleGoogleAds",
@@ -6031,7 +5916,6 @@
           "description": "Integration whose per-seat credential this server reads.",
           "enum": [
             "atlassian",
-            "github",
             "google_cloud",
             "slack",
             "",
@@ -6355,13 +6239,12 @@
       "additionalProperties": false,
       "properties": {
         "backend": {
-          "description": "Which work tracker: worklet, jira, or none. Empty derives from integrations.jira.",
-          "enum": [
-            "worklet",
-            "jira",
-            "none",
-            "",
-            null
+          "description": "Which work tracker: worklet, jira, none, or the name of a connection to an app that keeps work. Empty derives from integrations.jira.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
           ]
         }
       },

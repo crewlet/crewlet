@@ -56,23 +56,26 @@ func nodeSettingsNote(s subject) wire.Phrase {
 	return wire.Plain(note)
 }
 
-// nodeSettingsRows are the settings that move, each by the path that the file, the docs and the command have for it.
-func nodeSettingsRows(s subject) changes {
-	var out changes
-	for _, move := range asList(cards.Lookup(s.checked, "moves")) {
-		path := value(move, "path")
-		from, fromEntries := settingWords(path, cards.Lookup(move, "before"))
-		to, toEntries := settingWords(path, cards.Lookup(move, "after"))
-		row := proposal.Changed(path, path, from, to)
-		row.FromItems, row.Items = fromEntries, toEntries
-		out = append(out, row)
+// settingRows are the settings that a check says would move, each by the path that the file, the docs and the command have
+// for it. none is what one is that nobody gives, or gives as nothing: a node goes by its default then, not by none.
+func settingRows(none string) func(s subject) changes {
+	return func(s subject) changes {
+		var out changes
+		for _, move := range asList(cards.Lookup(s.checked, "moves")) {
+			path := value(move, "path")
+			from, fromEntries := settingWords(path, cards.Lookup(move, "before"), none)
+			to, toEntries := settingWords(path, cards.Lookup(move, "after"), none)
+			row := proposal.Changed(path, path, from, to)
+			row.FromItems, row.Items = fromEntries, toEntries
+			out = append(out, row)
+		}
+		return out
 	}
-	return out
 }
 
 // settingWords is what the setting at path holds as a person reads it, in a line, and beside that each entry of one that
-// holds several. ONE THAT THE FILE DOESN'T GIVE, OR GIVES AS NOTHING, IS AT ITS DEFAULT: the node goes by that, not by none.
-func settingWords(path string, v any) (line wire.Phrase, entries []wire.Phrase) {
+// holds several. One that holds nothing is none.
+func settingWords(path string, v any, none string) (line wire.Phrase, entries []wire.Phrase) {
 	switch held := v.(type) {
 	case []any:
 		for _, entry := range held {
@@ -88,12 +91,12 @@ func settingWords(path string, v any) (line wire.Phrase, entries []wire.Phrase) 
 		line = wire.Plain(scalar(v))
 		if n, ok := v.(json.Number); ok && strings.HasSuffix(path, "_bytes") {
 			if size, err := n.Int64(); err == nil {
-				line = wire.Plain(objstore.SizeWords(size))
+				line = wire.Plain(objstore.SizeAbout(size))
 			}
 		}
 	}
 	if len(line) == 0 {
-		line = wire.Plain("its default")
+		line = wire.Plain(none)
 	}
 	return line, entries
 }

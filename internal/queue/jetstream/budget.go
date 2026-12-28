@@ -170,6 +170,25 @@ func (q *Queue) VolumeClaim() (VolumeClaim, bool, error) {
 // is. Unlike [VolumeClaim.Unclaimed] it counts room a state log has reserved and
 // not filled yet as taken, since the log will fill it.
 func (q *Queue) CoordinationRoom() (int64, bool, error) {
+	return q.roomBeside(func(_ string, maxBytes int64) int64 { return maxBytes })
+}
+
+// RoomOnce is [Queue.CoordinationRoom] once the stream called name may hold maxBytes, false as well where this
+// node's broker keeps no copy of it.
+func (q *Queue) RoomOnce(name string, maxBytes int64) (int64, bool, error) {
+	keeps := false
+	room, ok, err := q.roomBeside(func(stream string, has int64) int64 {
+		if stream != name {
+			return has
+		}
+		keeps = true
+		return maxBytes
+	})
+	return room, ok && keeps, err
+}
+
+// roomBeside is what it has beside what every stream may hold by ceiling, given the one that each has.
+func (q *Queue) roomBeside(ceiling func(name string, maxBytes int64) int64) (int64, bool, error) {
 	claim, ok, err := q.VolumeClaim()
 	if err != nil || !ok || claim.Limit < 0 {
 		return 0, false, err
@@ -182,8 +201,8 @@ func (q *Queue) CoordinationRoom() (int64, bool, error) {
 	for _, account := range info.AccountDetails {
 		for _, stream := range account.Streams {
 			held := int64(stream.State.Bytes)
-			if stream.Config != nil && stream.Config.MaxBytes > 0 {
-				held = max(held, stream.Config.MaxBytes)
+			if stream.Config != nil {
+				held = max(held, ceiling(stream.Name, stream.Config.MaxBytes))
 			}
 			room -= held
 		}
@@ -196,7 +215,7 @@ func (q *Queue) CoordinationRoom() (int64, bool, error) {
 // tighter of the account's limit and, on an embedded broker (whose account
 // usually states none), the server's own cap.
 func (q *Queue) StreamBudget(ctx context.Context) (StorageBudget, error) {
-	return q.budget(ctx, q.embedded.holdsStreams())
+	return q.budget(ctx, q.cfg.Replicas, q.embedded.holdsStreams())
 }
 
 // GrowthBudget is how far a running stream's ceiling may be raised before the
@@ -209,8 +228,9 @@ func (q *Queue) StreamBudget(ctx context.Context) (StorageBudget, error) {
 // only on a lone embedded server (the leader is this process); elsewhere only
 // the account's limit, shared by every server, is held against a raise — a
 // number this node cannot read exactly would refuse raises the broker grants.
-func (q *Queue) GrowthBudget(ctx context.Context) (StorageBudget, error) {
-	return q.budget(ctx, q.embedded.holdsStreams() && !q.embedded.clustered)
+// copies is how many the stream has: an account may have a limit for each number.
+func (q *Queue) GrowthBudget(ctx context.Context, copies int) (StorageBudget, error) {
+	return q.budget(ctx, copies, q.embedded.holdsStreams() && !q.embedded.clustered)
 }
 
 // budget is the account's stated limit and, when withServer holds the request
@@ -224,7 +244,7 @@ func (q *Queue) GrowthBudget(ctx context.Context) (StorageBudget, error) {
 // cap replaces. So the account half degrades to nothing and the SOURCE names
 // the limit bounding the answer. With no server half (an external broker) an
 // account failure is a failure: nothing is left to hold a ceiling to.
-func (q *Queue) budget(ctx context.Context, withServer bool) (StorageBudget, error) {
+func (q *Queue) budget(ctx context.Context, copies int, withServer bool) (StorageBudget, error) {
 	memory := q.storage() == jetstream.MemoryStorage
 	var server StorageBudget
 	if withServer {
@@ -253,9 +273,9 @@ func (q *Queue) budget(ctx context.Context, withServer bool) (StorageBudget, err
 				"not held against them")
 		return server, nil
 	case !withServer:
-		return accountBudget(info, max(q.cfg.Replicas, 1), memory), nil
+		return accountBudget(info, max(copies, 1), memory), nil
 	}
-	return tighter(accountBudget(info, max(q.cfg.Replicas, 1), memory), server), nil
+	return tighter(accountBudget(info, max(copies, 1), memory), server), nil
 }
 
 // tighter is whichever of two budgets a reservation meets first: the one with

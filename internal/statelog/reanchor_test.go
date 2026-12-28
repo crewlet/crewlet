@@ -1662,16 +1662,16 @@ func TestARefusedGenerationRecordIsToldWithItsRemedy(t *testing.T) {
 	}{
 		{"a full log", &natsjs.APIError{ErrorCode: 10077, Code: 503,
 			Description: "maximum bytes exceeded"},
-			[]string{"at its ceiling", "`crewlet retention set-capacity ", "re-run the reanchor"},
+			[]string{"at its ceiling", "`crewlet fleet set`", "re-run the reanchor"},
 			"won't change"},
 		{"a record too large", &natsjs.APIError{ErrorCode: 10054, Code: 400,
 			Description: "message size exceeds maximum allowed"},
 			[]string{"larger than", "re-running the reanchor won't change that"},
-			"set-capacity"},
+			"fleet set"},
 		{"any other refusal", &natsjs.APIError{ErrorCode: 10999, Code: 400,
 			Description: "something the server named"},
 			[]string{"refused to store", "re-running the reanchor won't change that"},
-			"set-capacity"},
+			"fleet set"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
