@@ -269,11 +269,6 @@ func FromConversationHolds(holds []coord.ConversationHold, handleOf func(uuid.UU
 // the integration, Name its kind and the version ("meta_ads/v23.0").
 const ClassAPIVersionRetiring = "api_version_retiring"
 
-// ClassClockSkew is a vendor refusing the tokens a node signs because the
-// node's clock is more than [growth.ClockSkewTolerance] from the vendor's; its
-// subject is the integration, Name its kind, and Nodes the nodes it stands on.
-const ClassClockSkew = "clock_skew"
-
 // RetiringWithin is how far ahead of a vendor's retirement of an API version
 // its notice opens: 90 days, the span vendors announce a retirement over
 // (Meta's version deprecations, Apple's API versions) and room for an upgrade.
@@ -330,66 +325,10 @@ func retiring(kind, api, version string, retires, since time.Time, node string, 
 	return n
 }
 
-// FromClockSkews is one notice per product whose vendor refuses the tokens a
-// node signs for the node's clock, naming every such node and worded for the
-// one furthest off.
-func FromClockSkews(nodes []NodeGrowth) []Notice {
-	type worst struct {
-		notice Notice
-		skew   coord.GrowthClockSkew
-	}
-	by := map[string]*worst{}
-	var order []string
-	for _, n := range nodes {
-		for _, c := range n.Signals.ClockSkews {
-			w, seen := by[c.Product]
-			if !seen {
-				w = &worst{notice: Notice{Class: ClassClockSkew, Since: c.Since,
-					Subject: advisor.Subject{Kind: advisor.SubjectIntegration, Name: c.Product}}, skew: c}
-				by[c.Product] = w
-				order = append(order, c.Product)
-			}
-			w.notice.Nodes = append(w.notice.Nodes, n.Node)
-			if abs(c.OffsetSeconds) > abs(w.skew.OffsetSeconds) {
-				w.skew = c
-			}
-			if !c.Since.IsZero() && (w.notice.Since.IsZero() || c.Since.Before(w.notice.Since)) {
-				w.notice.Since = c.Since
-			}
-		}
-	}
-	out := make([]Notice, 0, len(order))
-	for _, product := range order {
-		w := by[product]
-		vendor := cmp.Or(w.skew.Vendor, product)
-		way := "ahead of"
-		if w.skew.OffsetSeconds < 0 {
-			way = "behind"
-		}
-		who, fix := "This node's clock is", "Fix the node's time synchronisation."
-		if len(w.notice.Nodes) > 1 {
-			who = fmt.Sprintf("The clocks of %d nodes are up to", len(w.notice.Nodes))
-			fix = "Fix their time synchronisation."
-		}
-		w.notice.Title = fmt.Sprintf("%s refuses the tokens Crewlet signs", vendor)
-		w.notice.Person = fmt.Sprintf("%s %s %s %s's, so %s refuses the tokens Crewlet signs. %s",
-			who, statelog.Spoken(time.Duration(abs(w.skew.OffsetSeconds))*time.Second), way, vendor, vendor, fix)
-		out = append(out, w.notice)
-	}
-	return Merge(out)
-}
-
-func abs(n int) int {
-	if n < 0 {
-		return -n
-	}
-	return n
-}
-
 // Read is every notice the advisor's findings, the alarms that stand, the
-// engine's held conversations, what the growth products meet ([FromCatalogs],
-// [FromClockSkews]) and the OAuth clients a moved address left behind
-// ([FromRedirects]) raise at now.
+// engine's held conversations, what the growth products meet ([FromCatalogs])
+// and the OAuth clients a moved address left behind ([FromRedirects]) raise at
+// now.
 func Read(findings []advisor.Finding, alarms Alarms, held, vendors, redirects []Notice, now time.Time) []Notice {
 	return Merge(FromFindings(findings), FromAlarms(alarms, now), held, vendors, redirects)
 }
