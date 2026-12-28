@@ -7,6 +7,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // kimiHandHelper is a stand-in note helper for the driver's hands: each run
@@ -202,6 +203,41 @@ func TestAKimiFiringInFlightAtIdleIsHandedOverBeforeTheRunEnds(t *testing.T) {
 	handed := slices.IndexFunc(probe.calls, func(c string) bool { return strings.HasPrefix(c, "prompt crewlet-checkouts-") })
 	if settled := slices.Index(probe.calls[handed+1:], "prompts"); handed < 0 || settled < 0 {
 		t.Errorf("calls = %q, want the hand posted before the run's prompts are asked once more", probe.calls)
+	}
+}
+
+// A KIMI RUN THE ENGINE ENDED IS HANDED NO CHECKOUT: one cloned after that, in the
+// turn Kimi opens to tell of the sub-agent the end stopped, would open a turn more for
+// a run that is over.
+//
+// Mutation: hand it all the same: red.
+func TestAKimiRunTheEngineEndedIsHandedNoCheckout(t *testing.T) {
+	t.Parallel()
+	shell, _ := kimiShell(t)
+	holds, _ := holdHelper(t, `{"do":"end","why":"chosen"}`)
+	probe, dir := kimiHands(t, kimiTurnEvents("t_1", time.Now(), kimiOpenedByBrief, "LEAVE IT", "completed"), "for `late` with root /w/late")
+	probe.grows = []map[string]string{kimiHeldRecords(shell.Process.Pid)}
+	probe.hold = map[string]any{"url": "https://engine.example.com/mcp/t/hold", "helper": holds, "tries": filepath.Join(t.TempDir(), "tries")}
+	probe.onCancel = func(string) {
+		<-probe.sent
+		probe.mu.Lock()
+		tell := probe.tell
+		probe.mu.Unlock()
+		tell(kimiToolEnded("main", "call_1"))
+		probe.grow(kimiStoppedRecords())
+	}
+	probe.idle <- struct{}{}
+	cmd, stdout := kimiDriverRun(t, probe, "")
+	if code := kimiDriverEnds(t, cmd); code != 0 {
+		t.Fatalf("the driver exited %d, want 0:\n%s%s", code, stdout, &probe.stderr)
+	}
+	if fired := kimiFired(t, dir); len(fired) != 1 {
+		t.Fatalf("the clone's call ran the helper %q, want once", fired)
+	}
+	probe.mu.Lock()
+	defer probe.mu.Unlock()
+	if len(probe.steers) != 0 || len(probe.posted) != 1 {
+		t.Errorf("steers %q, posted %q; want the brief alone", probe.steers, probe.posted)
 	}
 }
 

@@ -77,7 +77,7 @@ func TestTheMintJudgementReadsNoFindingsOnItsCallersPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	at := time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)
-	state, _ := integration.Observe(integration.State{}, integration.KindJira, []integration.Finding{
+	state, _ := integration.Observe(integration.State{}, "desk", []integration.Finding{
 		{Kind: integration.FindingIdentityFailed, Subject: "pm", Detail: "its app could not be created"},
 	}, nil, at)
 	if err := store.RecordPass(t.Context(), state); err != nil {
@@ -86,7 +86,7 @@ func TestTheMintJudgementReadsNoFindingsOnItsCallersPath(t *testing.T) {
 	pm := uuid.MustParse("00000000-0000-7000-8000-000000000002")
 	e := &Engine{backends: &Backends{Fleet: fleet}, mcpSeats: map[string][]mcpOutcome{
 		"pm": {{server: "tracker", seat: pm, err: &credentialMissing{seat: "pm", server: "tracker",
-			minting: map[string]integration.Kind{"TRACKER_TOKEN": integration.KindJira}}}},
+			minting: map[string]integration.Kind{"TRACKER_TOKEN": "desk"}}}},
 	}}
 	fetched := make(chan integration.Kind, 1)
 	e.mintFindings.fetched = func(kind integration.Kind) { fetched <- kind }
@@ -101,12 +101,12 @@ func TestTheMintJudgementReadsNoFindingsOnItsCallersPath(t *testing.T) {
 		t.Fatalf("the judgement read a findings record %d times on its caller's path, want never", n)
 	}
 	close(fleet.release)
-	if kind := <-fetched; kind != integration.KindJira {
-		t.Fatalf("the holder read %s's findings, want jira's", kind)
+	if kind := <-fetched; kind != "desk" {
+		t.Fatalf("the holder read %s's findings, want the desk's", kind)
 	}
 	rows = e.mcpStatus(beat)
 	if len(rows) != 1 || rows[0].Waiting != 0 || rows[0].Failed != 1 {
-		t.Errorf("the next reading's rows = %+v, want the child failed: a person owes jira a finding about pm",
+		t.Errorf("the next reading's rows = %+v, want the child failed: a person owes the desk a finding about pm",
 			rows)
 	}
 	if n := fleet.onPath.Load(); n != 0 {
@@ -130,7 +130,7 @@ func (f *unreadFleet) IntegrationFindingsOf(context.Context, string) ([]byte, bo
 }
 
 // A MINT AN INTEGRATION CANNOT SAY OF IS WARNED, UNLESS ITS FINDINGS ARE STILL
-// BEING READ. Jira's last pass owes a person a finding naming something:
+// BEING READ. The desk's last pass owes a person a finding naming something:
 // while this node's first read of it is in flight the child is held at info,
 // saying the findings are not read yet; once that read failed, at warn, saying
 // they could not be read. A record that cut findings that may name the seat
@@ -153,14 +153,14 @@ func TestAMintAnIntegrationCannotSayOfIsWarnedUnlessStillBeingRead(t *testing.T)
 		if err != nil {
 			t.Fatal(err)
 		}
-		state, _ := integration.Observe(integration.State{}, integration.KindJira, findings, nil, at)
+		state, _ := integration.Observe(integration.State{}, "desk", findings, nil, at)
 		if err := store.RecordPass(t.Context(), state); err != nil {
 			t.Fatalf("record a pass: %v", err)
 		}
 		e.backends = &Backends{Fleet: fleet}
 		e.withheldForCredentials(t.Context(), []mcpOutcome{{server: "tracker",
 			err: &credentialMissing{seat: seat, server: "tracker",
-				minting: map[string]integration.Kind{"TRACKER_TOKEN": integration.KindJira}}}})
+				minting: map[string]integration.Kind{"TRACKER_TOKEN": "desk"}}}})
 	}
 	level := func(seat string) any {
 		t.Helper()
@@ -224,7 +224,7 @@ func TestTheAtlasReadsTheIntegrationsStatusesAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	state, _ := integration.Observe(integration.State{}, integration.KindJira, []integration.Finding{
+	state, _ := integration.Observe(integration.State{}, "desk", []integration.Finding{
 		{Kind: integration.FindingIdentityFailed, Subject: "pm"},
 	}, nil, time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC))
 	if err := store.RecordPass(t.Context(), state); err != nil {
@@ -232,8 +232,8 @@ func TestTheAtlasReadsTheIntegrationsStatusesAlone(t *testing.T) {
 	}
 	src := (&Engine{backends: &Backends{Fleet: fleet}}).atlasRecords(t.Context())
 	states, err := src.Integrations.LoadIntegrations(t.Context())
-	if err != nil || len(states) != 1 || states[0].Kind != integration.KindJira {
-		t.Fatalf("the atlas reads %+v (%v), want jira's status", states, err)
+	if err != nil || len(states) != 1 || states[0].Kind != "desk" {
+		t.Fatalf("the atlas reads %+v (%v), want the desk's status", states, err)
 	}
 	if n := fleet.findingsReads.Load(); n != 0 {
 		t.Errorf("the atlas read a findings record %d times, want none", n)

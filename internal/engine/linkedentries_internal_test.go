@@ -48,7 +48,7 @@ func TestATurnReadsItsWorkItemsEntriesOnlyWhereItMayReadTheAtlas(t *testing.T) {
 	}{
 		"may not read the atlas": {item, false},
 		"is on no item":          {nil, true},
-		"is on a vendor's item":  {&types.WorkItem{Backend: types.WorkJira, ID: "10001"}, true},
+		"is on a vendor's item":  {&types.WorkItem{Backend: "desk", ID: "10001"}, true},
 	} {
 		work := &oneTask{task: task}
 		if got := linkedEntriesOf(t.Context(), work, "sre", tc.item, tc.reads); got != nil || work.reads != 0 {
