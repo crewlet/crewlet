@@ -73,9 +73,6 @@ type rig struct {
 	// says nothing of a request a sub-agent lost: what does is read in the box, and is
 	// held to one a sub-agent loses.
 	delegates string
-	// waitsForShells is a harness that keeps a turn open for a shell it is to tell its
-	// agent of, which a run held by the engine has it not do ([fact.asksAtOnce]).
-	waitsForShells bool
 	// outsideImports is the state, by path below the home, in which a harness keeps that a
 	// person approved imports from outside {WORK}, the run's directory: what a run reads to
 	// know whether one loads. None for a harness whose run reads no such thing.
@@ -245,7 +242,6 @@ var rigs = map[string]rig{
 			sandbox.WorkspaceSubdir + "/" + cloneName + "\"]\n"},
 		hostSeeds:      map[string]string{".hermes/config.yaml": hermesProvider},
 		ownKeyIn:       ".hermes/config.yaml",
-		waitsForShells: true,
 		handsUnseen:    true,
 		installsItself: true,
 	},

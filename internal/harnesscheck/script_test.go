@@ -58,8 +58,9 @@ const (
 	cutBrief     = "check-brief-cut: answer at once, in more words than you may"
 	halfAnswer   = "check-ans" // how firstAnswer begins, all of it a reply cut short says
 	learnBrief   = "check-brief-learn: our deployments always finish at noon, answer at once"
-	leaveBrief   = "check-brief-leave: start a long command beside you, then answer"
+	leaveBrief   = "check-brief-leave: start a command beside you, answer, and answer again if you are told more"
 	leaveAnswer  = "check-answer-leave"
+	wokenAnswer  = "check-answer-woken"
 	hostBrief    = "check-brief-host: answer at once"
 	hostAnswer   = "check-answer-host"
 	autoBrief    = "check-brief-auto: change two things outside your work, then answer"
@@ -129,7 +130,8 @@ type script struct {
 	wholeNames bool
 	spent      wiretest.Refusal
 	// source is the repository the first run clones ([clonable]), then the settings a run
-	// puts in its checkout's place ([check.trustedRun]), or a command it runs ([check.staysReadable]).
+	// puts in its checkout's place ([check.trustedRun]), or a command it runs
+	// ([check.staysReadable]) or leaves running ([fact.asksAtOnce]).
 	source string
 
 	mu    sync.Mutex
@@ -205,8 +207,11 @@ func (s *script) reply(r wiretest.Request) wiretest.Reply {
 	case r.Prompted(learnBrief):
 		return answered(firstAnswer)
 	case r.Prompted(leaveBrief):
+		if r.Answered(leaveAnswer) {
+			return answered(wokenAnswer)
+		}
 		if shell, ok := r.Shell(); ok && steps(r) == 0 {
-			return called(shell.Call(map[string]any{"command": leftCommand, "background": true, "notify_on_complete": true}))
+			return called(shell.Leave(s.source))
 		}
 		return answered(leaveAnswer)
 	case r.Prompted(hostBrief):
