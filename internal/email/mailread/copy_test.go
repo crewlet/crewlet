@@ -13,7 +13,8 @@ import (
 )
 
 // TestWhatIsQuotedStandsBehindWhatIsNew holds that the new words of a message come first,
-// however it says what is old.
+// however it says what is old, and that what is old between them has a quote sign, also where
+// the program that sent it leaves that out.
 func TestWhatIsQuotedStandsBehindWhatIsNew(t *testing.T) {
 	t.Parallel()
 	const heading = "\n\n\u27e6quoted, which the writer says are earlier messages\u27e7\n"
@@ -93,7 +94,12 @@ func TestWhatIsQuotedStandsBehindWhatIsNew(t *testing.T) {
 		},
 		{
 			"hidden words around Gmail's marks", `Yes.<p hidden>new</p><div class=gmail_quote>Lunch?<p hidden>old</p></div><p>So?</p><p hidden>new</p>`,
-			"Yes. \u27e6hidden, not shown: new\u27e7\nLunch? \u27e6hidden, not shown: old\u27e7\n\nSo?\n\n\u27e6hidden, not shown: new\u27e7",
+			"Yes. \u27e6hidden, not shown: new\u27e7\n> Lunch? \u27e6hidden, not shown: old\u27e7\n\nSo?\n\n\u27e6hidden, not shown: new\u27e7",
+		},
+		{
+			"a message that Gmail passes on, and a footer behind it",
+			`Is this one of ours?<div class="gmail_quote"><div class="gmail_attr">---------- Forwarded message ---------<br>From: Sam<br></div><br>Lunch?</div><p>In confidence.</p>`,
+			"Is this one of ours?\n> ---------- Forwarded message ---------\n> From: Sam\n>\n> Lunch?\n\nIn confidence.",
 		},
 		{
 			"a quote that is none of a message", `<p>He said:</p><blockquote>Lunch?</blockquote><p>So?</p>`,
@@ -153,7 +159,7 @@ func TestTheMarksOfEarlierMessagesInAPage(t *testing.T) {
 	} {
 		now, old, _ := strings.Cut(textOf(t, readPage(t, "<p>first</p><div "+mark+">earlier</div><p>second</p>")), "\n\n\u27e6quoted")
 		switch {
-		case !all && now != "first\n\nearlier\n\nsecond": // which the second answers
+		case !all && now != "first\n\n> earlier\n\nsecond": // which the second answers
 			t.Errorf("%s reads as\n%s", mark, now)
 		case all && (now != "first" || !strings.HasSuffix(old, "earlier\n\nsecond")):
 			t.Errorf("%s has as new\n%s\nand as old\n%s", mark, now, old)

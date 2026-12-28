@@ -53,7 +53,9 @@ type section struct {
 }
 
 // split parts the lines of a message in the new ones and those of earlier messages before
-// and behind them. What is quoted between new lines stays there: it is what they answer.
+// and behind them. What is quoted between new lines stays there: it is what they answer. It
+// gets a quote sign there where its program left that out, as Gmail does in what it passes on,
+// or it would read as new.
 func split(lines []line) (now, earlier []line) {
 	from, to := 0, len(lines)
 	for from < to && lines[from].old {
@@ -62,7 +64,13 @@ func split(lines []line) (now, earlier []line) {
 	for to > from && lines[to-1].old {
 		to--
 	}
-	return lines[from:to], slices.Concat(lines[:from], lines[to:])
+	now = lines[from:to]
+	for i := range now {
+		if now[i].old {
+			now[i].quote = max(1, now[i].quote)
+		}
+	}
+	return now, slices.Concat(lines[:from], lines[to:])
 }
 
 // writer writes the copy, as much as it holds. What does not fit is counted.
