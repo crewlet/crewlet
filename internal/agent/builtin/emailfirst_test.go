@@ -361,10 +361,12 @@ func TestWhatAFirstEmailRestsOn(t *testing.T) {
 // ---- the limits ---- //
 
 // ONE FIRST EMAIL UNTIL THEY ANSWER, whichever agent wrote it and in whatever work, and the agent
-// hears that it is their turn. Other words for one that has not left are that same email: they use up
-// no other one, and go in its place. Once they have answered, the agent may write to them again.
+// hears that it is their turn, or that the first one has not left. Other words for that one are that
+// same email: they use up no other one, and go in its place. Once they have answered, the agent may
+// write to them again.
 //
-// Mutation: count per agent, count other words as another email, or answer a second one as saved.
+// Mutation: count per agent, count other words as another email, answer a second one as saved, or say
+// of one that never left that its answer is to come.
 func TestOneFirstEmailUntilTheyAnswer(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -374,6 +376,19 @@ func TestOneFirstEmailUntilTheyAnswer(t *testing.T) {
 		if !res.Failed || !strings.Contains(res.Output, "your email has not left") ||
 			!strings.Contains(res.Output, "with the same `to` and `subject`") {
 			t.Fatalf("an email whose check wants other words answers %+v", res)
+		}
+		// Until then nobody is told to wait for an answer: Tom has got nothing.
+		theirs := m.askedBy("founder", "Ask Tom.")
+		theirs.Seat = turnFor(t, "agent-ceo").Seat
+		for name, c := range map[string]struct {
+			turn *turnctx.Turn
+			to   string
+		}{"another agent": {theirs, tom}, "the agent, to another spelling": {turn, "tom+rungs@parts.example"}} {
+			res := m.call(c.turn, builtin.SendEmailTool, firstTo(c.to, "We need a rope."))
+			if tools.RefusalOf(res) != tools.RefusalQuotaExceeded || !strings.Contains(res.Output, "has not left yet") ||
+				strings.Contains(res.Output, "answer") || !strings.Contains(res.Output, "Tell whoever asked you for it.") || len(m.ours()) != 1 {
+				t.Errorf("beside an email that has not left, %s is told %+v", name, res)
+			}
 		}
 		// The other words are another piece of work's, and still the same email.
 		first := m.arrives(m.askedBy("agent-ceo", "Tell Tom."), firstTo(tom, "We need forty rungs."))

@@ -382,6 +382,10 @@ func notBegun(ctx context.Context, s email.Standing) tools.Result {
 		return refused(tools.RefusalQuotaExceeded, nothing+"The company has written to this address already and has no answer yet. "+
 			"Nobody gets a second email like that before they have answered, and their answer starts a turn of whoever wrote to "+
 			"them."+tellWhoAsked)
+	case book.LimitUnsent:
+		return refused(tools.RefusalQuotaExceeded, nothing+"An email of the company to this address has not left yet: its check "+
+			"wants other words, and nobody gets a second one beside it. If it is yours, write it again to the very same address. "+
+			"If nobody does, there is room again in about a day."+tellWhoAsked)
 	case book.LimitFirst:
 		return refused(tools.RefusalQuotaExceeded, sentence(nothing+"You, or the whole company, have written to as many new "+
 			"addresses as one may in a day. There is room again on "+spokenTime(s.Room.Until)+". Colleagues can still be written to.",

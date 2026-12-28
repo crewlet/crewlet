@@ -180,6 +180,7 @@ With an address and a subject, `send_email` also writes to a colleague, or to so
 | Nothing is sent | The agent hears |
 |---|---|
 | to somebody outside who had such an email of the company's and has not answered | that it is their turn |
+| to somebody outside while another such email to them needs other words | that it has not left, and that there is room again in about a day if nobody rewrites it |
 | to one more new address than [a day has](#limits-that-always-hold) | from when on there is room |
 | to somebody who wants no more email, and to an address that doesn't exist | that no agent writes there first any more |
 | to an address of the company's own agents | to reach them where the work is |
