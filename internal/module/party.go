@@ -31,13 +31,16 @@ type Party struct {
 
 // Setting is one question of a form, and a key of the module's block.
 type Setting struct {
-	Name     string
-	Kind     SettingKind
-	Label    string
-	Hint     vendortext.Text
-	More     vendortext.Text
-	Example  string
-	Default  string
+	Name    string
+	Kind    SettingKind
+	Label   string
+	Hint    vendortext.Text
+	More    vendortext.Text
+	Example string
+	Default string
+
+	// Optional says that nobody has to answer. A form folds such a setting away, which is
+	// all that it says of a switch: one is on or off whoever answers, by its Default.
 	Optional bool
 
 	// None is the answer [NoAgent] in words, for an agent somebody should choose and
@@ -57,7 +60,24 @@ type Setting struct {
 
 	// Run is the text a person runs at the vendor to have the answer, nil for most.
 	Run *Run
+
+	// Units is what a list of the company's holds while nobody fills it in: each project, or
+	// each page space, that its units and seats name ([Party.WithUnits]). It is unanswered
+	// where they name none.
+	Units Units
 }
+
+// Units is what a unit or a seat of the company's can name as its own.
+type Units string
+
+// What a unit names: its project at the tracker, and its space at the wiki.
+const (
+	UnitsProject Units = "project"
+	UnitsSpace   Units = "space"
+)
+
+// Valid reports whether u is one that this build knows.
+func (u Units) Valid() bool { return u == UnitsProject || u == UnitsSpace }
 
 // Further are the names of what else an answer says, each a place of its own: a choice's
 // further values ([Option.With]), of any of its options, and a text's parts.
@@ -231,6 +251,10 @@ type Keep struct {
 	// Issued is the request that fetches it, nil where none does.
 	Issued *Issued
 
+	// SignIn is how a person of the company signs in for it, nil where nobody does. An
+	// agent's never has one.
+	SignIn *SignIn
+
 	// By is [ByProgram] where a request of the program's brings it.
 	By By
 
@@ -241,6 +265,14 @@ type Keep struct {
 
 // Brought reports whether k is a secret that the program brings.
 func (k Keep) Brought() bool { return k.Secret && k.By == ByProgram }
+
+// comes reports whether the engine sees to k itself: it makes it, has it issued, or has a
+// person sign in for it.
+func (k Keep) comes() bool { return k.Make != "" || k.Issued != nil || k.SignIn != nil }
+
+// Stored reports whether k is sealed under the connection's own name for it. What is issued
+// is held in memory alone, and a person's sign-in is kept among the company's others.
+func (k Keep) Stored() bool { return k.Issued == nil && k.SignIn == nil }
 
 // Revocable reports whether a revoke deletes k: a secret that the program can bring again
 // once the agent is back on.
@@ -413,6 +445,7 @@ func (a at) setting(name string, half half) Setting {
 		"shape":    func(v at) { s.Shape = v.shape() },
 		"options":  func(v at) { v.list(maxOptions, func(v at) { s.Options = append(s.Options, v.option()) }) },
 		"run":      func(v at) { s.Run = v.run() },
+		"units":    func(v at) { s.Units = oneOf(v, []Units{UnitsProject, UnitsSpace}) },
 	}, "kind", "label")
 
 	switch {
@@ -422,11 +455,15 @@ func (a at) setting(name string, half half) Setting {
 		a.fail("has options, which only a choice has")
 	case s.Kind == SettingSecret && (s.Default != "" || s.Example != ""):
 		a.fail("is a secret, which has no default and no example")
+	case s.Units != "" && (s.Kind != SettingList || half != companyHalf):
+		a.fail("has units, which only a list of the company's has")
+	case s.Units != "" && (s.Default != "" || s.Hint != nil):
+		a.fail("has units, which say what it is while it is empty: leave out default and hint")
 	case s.None != "" && s.Kind != SettingAgent:
 		a.fail("has none, which only an agent has")
 	case s.None != "" && (s.Optional || s.Default != ""):
 		a.fail("has none, which is an answer and the one offered first: leave out optional and default")
-	case s.Default != "" && s.Optional:
+	case s.Default != "" && s.Optional && s.Kind != SettingToggle:
 		a.fail("has a default, so it is never without a value: leave out optional")
 	case s.Kind == SettingChoice && s.Default != "" && !s.has(s.Default):
 		a.fail("has the default %q, which is none of its options", s.Default)
@@ -522,12 +559,21 @@ func (a at) keep(name string, half half) Keep {
 	}
 	if half == agentHalf {
 		known["once"] = func(v at) { k.Once = v.flag() }
+		known["sign_in"] = func(v at) {
+			v.fail("is the company's: a person is sent there for an agent by a trip of the program's, under access")
+		}
+	} else {
+		known["sign_in"] = func(v at) { k.SignIn = v.signIn() }
 	}
 	a.object(known)
 	if k.By == ByProgram {
 		a.r.brought = append(a.r.brought, brought{at: by, half: half, secret: k.Secret})
 	}
 	switch {
+	case k.SignIn != nil && (k.Make != "" || k.Issued != nil || k.By != ""):
+		a.fail("is what a person signs in for, so nothing else brings it: leave out make, issued and by")
+	case k.SignIn != nil && (!k.Secret || k.Label == ""):
+		a.fail("is a credential with a button of its own: write secret: true, and a label")
 	case k.By != "" && (k.Make != "" || k.Issued != nil):
 		a.fail("is brought by the program, so nothing makes it and nothing issues it")
 	case k.Make != "" && k.Issued != nil:

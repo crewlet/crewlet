@@ -36,9 +36,8 @@ func (e *Engine) emailKey() crypto.Signer {
 	return e.email.signing.key
 }
 
-// emailKeeper is the worker that has this node hold the key, and the company have one. So it does
-// with the keys that a listed system's address is made with, once there is one: it is entered at
-// the system before email is on, and nothing else asks for them until then.
+// emailKeeper is the worker that has this node hold the key, and the company have one. It has the
+// company have the two keys as well that private addresses are made with.
 func (e *Engine) emailKeeper() emailWorker {
 	return emailWorker{name: "keys", need: emailNeedsNothing, run: func(ctx, _ context.Context) error {
 		return errors.Join(e.keepEmailKey(ctx), e.keepEmailKeys(ctx))
@@ -46,11 +45,11 @@ func (e *Engine) emailKeeper() emailWorker {
 }
 
 // keepEmailKeys makes the company's two keys for email ([Engine.emailKeys]) where the settings
-// list a system or a site. A node without the emails themselves can't tell whether there were
-// some before, and leaves it to one that has them.
+// list a system or a site. ANY NODE GIVES OUT THEIR ADDRESSES, a system's before email is on, and
+// only one with the emails can make the keys: no other can tell whether there were some before.
 func (e *Engine) keepEmailKeys(ctx context.Context) error {
 	c := e.Company()
-	if c == nil || c.Config == nil || c.Config.Email.Domain == "" || !e.mailServer() ||
+	if c == nil || c.Config == nil || c.Config.Email.Domain == "" || !e.profile.HoldsData() ||
 		len(c.Config.Email.Systems)+len(c.Config.Email.Signups) == 0 {
 		return nil
 	}

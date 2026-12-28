@@ -18,9 +18,11 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/mailcheck"
 	"github.com/crewlet/crewlet/internal/email/mailout"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/email/smtptalk"
+	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
@@ -97,13 +99,29 @@ func TestAnOperatorHearsWhatHoldsEmailUp(t *testing.T) {
 		w.sleeps(2 * emailEvery)
 		nothing("once the model can be asked again")
 
-		w.changes.goes(true)
+		// THE STEP THAT HAS WAITED LONGEST IS THE ONE THAT IS NAMED, whichever began to wait last.
+		s.handed.refuse(true)
+		s.takes(email.WhoPerson, "ben")
+		w.sleeps(10 * time.Minute)
+		w.judge.goes(errors.New("signed out"))
+		w.toDana("client-1.example")
+		w.sleeps(35 * time.Minute)
+		if _, detail := s.reads(); !strings.HasPrefix(detail, "1 email(s) of the company wait to be handed to their agents, the first of them for 45m") ||
+			!strings.Contains(detail, "the broker is away") {
+			t.Errorf("where an agent's email waits longer than one that is to be checked: %q", detail)
+		}
+		s.handed.refuse(false)
+		w.judge.goes(nil)
+		w.sleeps(2 * emailEvery)
+		nothing("once the broker is back")
+
+		w.changes.goes(logAway)
 		w.toDana("client-1.example")
 		w.sleeps(32 * time.Minute)
 		if _, detail := s.reads(); !strings.Contains(detail, "ended so: the log is away.") {
 			t.Errorf("after half an hour in which every step failed: %q", detail)
 		}
-		w.changes.goes(false)
+		w.changes.goes(nil)
 		w.sleeps(2 * emailEvery)
 		nothing("once a step can be written down again")
 
@@ -150,6 +168,86 @@ func TestAnOperatorHearsWhatHoldsEmailUp(t *testing.T) {
 	})
 }
 
+// failing is what the loop of s said last in the log that it failed with, "" where it goes well.
+func (s *mailLoop) failing() string {
+	synctest.Wait()
+	for _, r := range s.e.email.loop.runners {
+		if r.name == "loop" {
+			return r.failing
+		}
+	}
+	s.Fatal("no loop is at work")
+	return ""
+}
+
+// WHAT FAILS EACH TIME IS HEARD, though the claim of every step puts the next one off. An email that
+// breaks the model off each time counts from its first failure, over a minute in which nobody could
+// say what waits, and what failed is said until a step on the email goes well, in the alarm and in
+// the log alike. "Later" from the other side is no failure, however often it says so.
+//
+// Mutation: count what is due alone, forget a failure once it was told, begin anew where the book
+// can't be read, or take a try that the other side put off for a failure.
+func TestWhatFailsEachTimeIsHeard(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		w := wayOutOf(t, "node-a")
+		s := w.servers[0]
+		w.judge.looksAs(func(ctx context.Context, _ string, _ *life) error {
+			takesAMoment(ctx)
+			return errors.New("its program broke off")
+		})
+		_, words := w.toDana("client-1.example")
+		w.sleeps(10 * time.Minute)
+		w.shared.answers(false)
+		w.sleeps(emailEvery)
+		w.shared.answers(true)
+		w.sleeps(17 * time.Minute)
+		if _, detail := s.reads(); detail != "" {
+			t.Errorf("after less than half an hour: %s", detail)
+		}
+		w.sleeps(3 * time.Minute)
+		_, first := s.reads()
+		if !strings.HasPrefix(first, "1 email(s) of the company wait for the check that lets them leave, the first of them for 31m") ||
+			!strings.Contains(first, "The last one that failed here ended so: ") {
+			t.Errorf("after half an hour in which every check broke off: %q", first)
+		}
+		if got := s.waiting(); got["checks"] != 1 {
+			t.Errorf("while it waits for its next check the gauge says %v", got)
+		}
+		_, why, _ := strings.Cut(first, ". ")
+		logged := s.failing()
+		for range 30 {
+			w.sleeps(emailEvery)
+			if _, detail := s.reads(); !strings.HasSuffix(detail, why) || s.failing() != logged || logged == "" {
+				t.Fatalf("a minute later the alarm says %q and the log %q, want what they said, %q and %q", detail, s.failing(), first, logged)
+			}
+		}
+		w.judge.looksAs(nil)
+		w.sleeps(time.Hour)
+		if _, detail := s.reads(); w.outside.has(words) != 1 || detail != "" || s.failing() != "" {
+			t.Errorf("once the check goes well it arrived %d times, the alarm says %q and the log %q", w.outside.has(words), detail, s.failing())
+		}
+
+		w.outside.answers(always(saidLater))
+		w.toDana("client-2.example")
+		w.sleeps(5 * time.Hour)
+		if _, detail := s.reads(); detail != "" || s.failing() != "" {
+			t.Errorf("where the other side says later each time the alarm says %q and the log %q", detail, s.failing())
+		}
+	})
+}
+
+// takesAMoment lasts as long as a step on a real server does at least, so that what failed in it is
+// not told in the minute in which it began.
+//
+//fixedwait:bubble
+func takesAMoment(ctx context.Context) {
+	select {
+	case <-ctx.Done():
+	case <-time.After(5 * time.Second):
+	}
+}
+
 // EACH TRY IS COUNTED BY WHAT CAME OF IT, so that a company sees at once whether its emails
 // arrive.
 //
@@ -182,24 +280,40 @@ func TestEachTryIsCountedByWhatCameOfIt(t *testing.T) {
 	})
 }
 
-// threeAtATime is a book that shows three emails at a time.
-type threeAtATime struct{ *sharedBook }
+// threeAtATime is a book that shows three emails at a time. Where it is set, reads says what
+// becomes of reading an email's text.
+type threeAtATime struct {
+	*sharedBook
+	reads func(text string) (string, error)
+}
 
-func (b threeAtATime) List(ctx context.Context, f email.Filter) ([]email.Message, bool, error) {
+func (b *threeAtATime) List(ctx context.Context, f email.Filter) ([]email.Message, bool, error) {
 	shown, _, err := b.sharedBook.List(ctx, f)
 	return shown[:min(len(shown), 3)], len(shown) > 3, err
+}
+
+func (b *threeAtATime) Body(ctx context.Context, id uuid.UUID) (email.Body, error) {
+	body, err := b.sharedBook.Body(ctx, id)
+	if err == nil && b.reads != nil {
+		if body.Text, err = b.reads(body.Text); err != nil {
+			return email.Body{}, err
+		}
+	}
+	return body, err
 }
 
 // THE CHECK IS TOLD WHAT AN EMAIL ANSWERS: every word that the other side wrote in the thread,
 // the newest first, and none of the agent's own, or a number that the agent made up would be
 // borne out by its earlier email. The subject of an answer is theirs, and not said to be the
-// agent's.
+// agent's. One that somebody erased meanwhile is passed over, and one that can't be read is not,
+// since it could be the source that the check looks for. Of a long thread no more is read than the
+// check compares.
 //
-// Mutation: read one page of a long thread, take our own emails for theirs, or hand on the
-// subject of an answer.
+// Mutation: read one page of a long thread, or all of one however long, take our own emails for
+// theirs, hand on the subject of an answer, or pass over what can't be read.
 func TestTheCheckIsToldWhatAnEmailAnswers(t *testing.T) {
 	t.Parallel()
-	b := threeAtATime{newSharedBook()}
+	b := &threeAtATime{sharedBook: newSharedBook()}
 	from, err := mailtext.ParseAddress("dana@client.example")
 	if err != nil {
 		t.Fatal(err)
@@ -249,6 +363,37 @@ func TestTheCheckIsToldWhatAnEmailAnswers(t *testing.T) {
 		t.Errorf("the check of an answer is told of %q, with the subject %q, to %s, and of theirs %q, want %q",
 			l.Body.Text, l.Subject, l.To.Address, l.Theirs, want)
 	}
+	one := "Question 5."
+	b.reads = func(text string) (string, error) {
+		if text == one {
+			return "", email.ErrLost
+		}
+		return text, nil
+	}
+	if l, err = new(Engine).letterOf(t.Context(), b, answer); err != nil || l.Theirs != strings.Replace(want, one+"\n\n", "", 1) {
+		t.Errorf("with one of theirs erased meanwhile the check is told %q: %v", l.Theirs, err)
+	}
+	b.reads = func(text string) (string, error) {
+		if text == one {
+			return "", emaildomain.ErrUnreadable
+		}
+		return text, nil
+	}
+	if _, err = new(Engine).letterOf(t.Context(), b, answer); !errors.Is(err, emaildomain.ErrUnreadable) {
+		t.Errorf("with one of theirs that can't be read: %v", err)
+	}
+	reads := 0
+	b.reads = func(text string) (string, error) {
+		if strings.HasPrefix(text, "Question") {
+			reads++
+			text += strings.Repeat("a", mailcheck.MaxTheirs/2)
+		}
+		return text, nil
+	}
+	if l, err = new(Engine).letterOf(t.Context(), b, answer); err != nil || reads != 2 || len(l.Theirs) < mailcheck.MaxTheirs {
+		t.Errorf("of a long thread %d emails and %d bytes are read, want the two that fill what is compared: %v", reads, len(l.Theirs), err)
+	}
+	b.reads = nil
 	l, err = new(Engine).letterOf(t.Context(), b, write(email.Draft{Subject: "Plan B", To: dana, Body: finishedEmail(answerNo(9))}))
 	if err != nil || l.Subject != "Plan B" || l.Theirs != "" {
 		t.Errorf("the check of an email that answers nobody has the subject %q and %q of theirs: %v", l.Subject, l.Theirs, err)
@@ -332,15 +477,22 @@ func takesOneEmail(c net.Conn) string {
 
 // WHAT ARRIVES IS WHAT WAS CHECKED, to the byte, with a signature of the company's domain on top.
 // The real way there is walked here, with a real mail server at its end: the check, the claim,
-// the last question before the last bytes, and the answer.
+// the road that a node takes with the names that it asks for, the last question before the last
+// bytes, and the answer.
 //
-// Mutation: compose the email anew, leave out the signature, or send without asking the book.
+// Mutation: compose the email anew, leave out the signature, send without asking the book, or have
+// a node no road, or one of other names or with another process at its end.
 func TestWhatArrivesIsWhatWasChecked(t *testing.T) {
 	t.Parallel()
 	r := newCheckRig(t, twoAgentsDoc, map[string]llm.Provider{"big": plays(submits("send")), "other": plays()})
 	dial, talks := receiver(t)
 	b := newSharedBook()
-	road := &mailout.Road{Names: oneServer{}, Carrier: speaks{}, Dial: dial}
+	r.e.email.world = &emailWorld{names: oneServer{}}
+	road, real := r.e.emailRoad().(*mailout.Road)
+	if !real || road.Carrier != mailout.Carrier(r.e.emailProcesses()) || road.Dial != nil {
+		t.Fatalf("a node's emails leave by %+v, want its own mail server's processes and port 25", road)
+	}
+	road.Carrier, road.Dial = speaks{}, dial // As it is, but for where they lead.
 	r.e.email.signing.key, r.e.email.people = signingKey(), danaSits()
 	r.e.email.server.proven = true // or nothing leaves
 	to, err := mailtext.ParseAddress("dana@client.example")
@@ -357,7 +509,7 @@ func TestWhatArrivesIsWhatWasChecked(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := r.e.takeEmail(t.Context(), t.Context(), b, road, m[0]); err != nil {
+		if err := steps(t.Context(), t.Context(), r.e, b, road, m[0]); err != nil {
 			t.Fatalf("a step of an email that is %q: %v", m[0].State, err)
 		}
 		if m, _, _ = b.List(t.Context(), email.Filter{ID: d.ID}); m[0].State != want {

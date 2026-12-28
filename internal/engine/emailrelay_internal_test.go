@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"net"
 	"slices"
 	"strings"
 	"sync"
@@ -19,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/email/smtptalk"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
+	"github.com/crewlet/crewlet/internal/seat/placement"
 )
 
 // theRelay is the one of a company that has one.
@@ -40,10 +42,15 @@ type aRelay struct {
 	of   mailout.Account
 	// checks is what each check came with, and sent the account of each email that it took on,
 	// which goes on from it by road.
-	checks []mailout.Account
-	from   []string
+	checks []relayCheck
 	sent   []mailout.Account
 	road   emailRoad
+}
+
+// relayCheck is one check: with which account, by which server, and for which sender.
+type relayCheck struct {
+	of         mailout.Account
+	name, from string
 }
 
 // answers has it say so from now on.
@@ -76,10 +83,10 @@ func (r *aRelay) Try(ctx context.Context, a mailout.Account, d smtptalk.Delivery
 	return r.road.Try(ctx, d, message, ahead)
 }
 
-func (r *aRelay) Check(ctx context.Context, a mailout.Account, _ string, from mailtext.Address) error {
+func (r *aRelay) Check(ctx context.Context, a mailout.Account, name string, from mailtext.Address) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.checks, r.from = append(r.checks, a), append(r.from, from.String())
+	r.checks = append(r.checks, relayCheck{a, name, from.String()})
 	if err := r.asked(a); err != nil {
 		return err
 	}
@@ -105,6 +112,24 @@ func knowsPassword(e *Engine, value string) {
 	e.installSnapshot(fleetsecrets.Snapshot{Values: values})
 }
 
+// hasEmail gives e's company its email as change leaves it, from now on.
+func hasEmail(e *Engine, change func(*config.Email)) {
+	next, cfg := *e.Company(), *e.Company().Config
+	change(&cfg.Email)
+	next.Config = &cfg
+	e.epoch.current.Store(&next)
+}
+
+// throughARelay has the emails of e's company leave through a relay, which hands them on by the road
+// that they had until now.
+func throughARelay(e *Engine) *aRelay {
+	r := &aRelay{road: e.email.road}
+	e.email.port.relay = r
+	hasEmail(e, func(m *config.Email) { m.Relay = theRelay })
+	knowsPassword(e, "correct horse")
+	return r
+}
+
 // relayedServer is a mail server of a company with a relay, ready but for its door: its host keeps
 // port 25 shut, for its containers too, and only another mail server can tell it its address.
 //
@@ -125,49 +150,90 @@ func relayedServer(t *testing.T) (*Engine, *mailWorld, *aRelay) {
 // WITH A RELAY A MAIL SERVER NEEDS NOTHING OF PORT 25, nor a reverse name: one whose host keeps
 // that port shut opens its door and sends, though nothing on the machine knows its address. It
 // learns that where the other mail servers take the email of their own customers, an hour apart,
-// and never loses it again. The entries that it prints say what is not known here.
+// and never loses it again, also one without containers, whose test asks there too. The entries
+// that it prints say what is not known here.
 //
 // Mutation: hold out_25 to port 25, look at the reverse name, count the containers' way out, or let
 // the address run out before it is asked for again.
 func TestAServerWithARelayNeedsNoPort25(t *testing.T) {
 	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		e, o, r := relayedServer(t)
-		e.startEmail(t.Context())
-		defer e.stopEmail()
-		time.Sleep(2 * time.Second)
-		for minute := range 4 * 60 {
-			synctest.Wait()
-			if got := e.mailStatus(); got.State != coord.MailOpen || got.Address != mailOne.String() || e.emailSendingShut() != nil {
-				t.Fatalf("in minute %d the server says %+v, and sending is held back by %v", minute, got, e.emailSendingShut())
-			}
-			for _, test := range e.mailStatus().Tests {
-				if test.Answer != coord.MailYes {
-					t.Fatalf("in minute %d %s is %s: %s", minute, test.Name, test.Answer, test.Said)
+	for name, boxes := range map[string]bool{"with containers": true, "without": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				e, o, _ := relayedServer(t)
+				if !boxes {
+					e.profile = placement.NodeProfile{Roles: placement.RoleSet{placement.RoleData: {}, placement.RoleMail: {}}}
 				}
-			}
-			time.Sleep(time.Minute)
-		}
-		if said := emailSays(e, "out_25").Said + emailSays(e, "reverse_name").Said; strings.Count(said, theRelay.Host) != 2 {
-			t.Errorf("the tests say %q", said)
-		}
-		o.is(func(o *mailWorld) {
-			visitedHourly(t, "the server", o.met)
-			for _, address := range customers {
-				if n := len(o.met[address]); n < 4 || n > 5 {
-					t.Errorf("in four hours %s was asked for the address %d times, want about once an hour", address, n)
+				e.startEmail(t.Context())
+				defer e.stopEmail()
+				time.Sleep(2 * time.Second)
+				for minute := range 4 * 60 {
+					synctest.Wait()
+					if got := e.mailStatus(); got.State != coord.MailOpen || got.Address != mailOne.String() || e.emailSendingShut() != nil {
+						t.Fatalf("in minute %d the server says %+v, and sending is held back by %v", minute, got, e.emailSendingShut())
+					}
+					for _, test := range e.mailStatus().Tests {
+						if test.Answer != coord.MailYes {
+							t.Fatalf("in minute %d %s is %s: %s", minute, test.Name, test.Answer, test.Said)
+						}
+					}
+					time.Sleep(time.Minute)
 				}
-			}
-			if n := len(o.tried); n > 0 {
-				t.Errorf("%d containers were made to try a port that doesn't matter", n)
-			}
+				if said := emailSays(e, emailOutTest).Said + emailSays(e, "reverse_name").Said; strings.Count(said, theRelay.Host) != 2 {
+					t.Errorf("the tests say %q", said)
+				}
+				o.is(func(o *mailWorld) {
+					visitedHourly(t, "the server", o.met)
+					for _, address := range customers {
+						if n := len(o.met[address]); n < 4 || n > 5 {
+							t.Errorf("in four hours %s was asked for the address %d times, want about once an hour", address, n)
+						}
+					}
+					if n := len(o.tried); n > 0 {
+						t.Errorf("%d containers were made to try a port that doesn't matter", n)
+					}
+				})
+				for _, entry := range entriesOf(t, e) {
+					if entry.Answer != coord.MailYes || entry.Type == "PTR" || (entry.Value == "") != (entry.Test == mailready.TestSPF) {
+						t.Errorf("an entry is %+v", entry)
+					}
+				}
+			})
 		})
-		if n := len(r.checks); n < 4 || n > 5 || r.from[0] != "postmaster@agents.example.com" {
-			t.Errorf("in four hours the relay was asked %d times, for %q, want about once an hour", n, r.from)
-		}
-		for _, entry := range entriesOf(t, e) {
-			if entry.Answer != coord.MailYes || entry.Type == "PTR" || (entry.Value == "") != (entry.Test == mailready.TestSPF) {
-				t.Errorf("an entry is %+v", entry)
+	}
+}
+
+// A YES OF THE RELAY'S HOLDS FOR AN HOUR, FOR ONE ACCOUNT AND ONE MAIL DOMAIN. Whoever changes either is
+// told within a minute what the relay says to it. It is asked under this server's own name.
+//
+// Mutation: ask it every minute, or let a yes stand for another password or another domain.
+func TestTheRelayIsAskedOnceAnHourAndAtEachChange(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		e, _, r := relayedServer(t)
+		defer e.stopEmail()
+		a := mailout.Account{Port: 587, Account: smtptalk.Account{Host: "smtp.example.net", User: "crewlet", Password: "correct horse"}}
+		want := relayCheck{a, "mx.agents.example.com", "postmaster@agents.example.com"}
+		for _, change := range []func(){
+			func() { e.startEmail(t.Context()) },
+			func() { knowsPassword(e, "battery staple"); want.of.Password = "battery staple" },
+			func() {
+				hasEmail(e, func(m *config.Email) { m.Domain = "other.example" })
+				want.from = "postmaster@other.example"
+			},
+		} {
+			before := len(r.checks)
+			change()
+			time.Sleep(emailEvery)
+			synctest.Wait()
+			if asked := r.checks[before:]; !slices.Equal(asked, []relayCheck{want}) {
+				t.Errorf("within a minute the relay was asked %+v, want once %+v", asked, want)
+			}
+			time.Sleep(4*time.Hour + time.Second)
+			synctest.Wait()
+			if n := len(r.checks) - before; n < 4 || n > 5 {
+				t.Errorf("in four hours it was asked %d times, want about once an hour", n)
 			}
 		}
 	})
@@ -206,7 +272,7 @@ func TestEveryFaultOfARelaySaysWhatToDo(t *testing.T) {
 			}
 			time.Sleep(time.Minute)
 			synctest.Wait()
-			if held := e.emailSendingHeld(); !e.emailDoorOpen() || held == nil || held.Name != "out_25" || held.Said != shut.Error() {
+			if held := e.emailSendingHeld(); !e.emailDoorOpen() || held == nil || held.Name != emailOutTest || held.Said != shut.Error() {
 				t.Errorf("%s: the door is %s, and sending is held back by %+v, want %q", why, e.mailStatus().State, held, shut)
 			}
 			said := shut.Error()
@@ -236,18 +302,12 @@ func TestAnEmailLeavesByTheWayOfThatMoment(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := wayOutOf(t, "node-a")
 		e := w.servers[0].e
-		r := &aRelay{road: e.email.road}
-		e.email.port.relay = r
-		runs := func(relay config.EmailRelay) {
-			next, cfg := *e.Company(), *e.Company().Config
-			cfg.Email.Relay, next.Config = relay, &cfg
-			e.epoch.current.Store(&next)
-		}
+		r := throughARelay(e)
 		for i, c := range []struct {
 			relay    config.EmailRelay
 			password string
 		}{{}, {theRelay, "correct horse"}, {theRelay, "battery staple"}, {}, {theRelay, "battery staple"}} {
-			runs(c.relay)
+			hasEmail(e, func(m *config.Email) { m.Relay = c.relay })
 			knowsPassword(e, c.password)
 			before := len(r.sent)
 			if _, words := w.toDana(fmt.Sprintf("client-%d.example", i)); w.outside.has(words) != 1 {
@@ -275,11 +335,7 @@ func TestARelayThatTakesNoLoginEndsNoEmail(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := wayOutOf(t, "node-a")
 		e := w.servers[0].e
-		r := &aRelay{road: e.email.road}
-		e.email.port.relay = r
-		next, cfg := *e.Company(), *e.Company().Config
-		cfg.Email.Relay, next.Config = theRelay, &cfg
-		e.epoch.current.Store(&next)
+		r := throughARelay(e)
 		knowsPassword(e, "a wrong one")
 		r.answers(func(a mailout.Account) *smtptalk.NoLogin {
 			if a.Password != "correct horse" {
@@ -322,16 +378,110 @@ func TestARelayThatTakesNoLoginEndsNoEmail(t *testing.T) {
 	})
 }
 
-// A PASSWORD THAT NOBODY STORED IS CALLED BY ITS NAME, and nobody logs in without one.
-func TestAMissingPasswordIsNamed(t *testing.T) {
+// WHAT A RELAY SAYS TO ONE LOGIN CUTS NO OTHER EMAIL. Some take so many at once and no more, and turn
+// the one too many away while they have all of another email but its end. That one arrives, also
+// once `out_25` says the no, and the other goes when the relay takes it.
+//
+// Mutation: ask before an email's last bytes what `out_25` says, or what the relay said last.
+func TestANoToOneLoginCutsNoOtherEmail(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		e, _, _ := relayedServer(t)
-		e.email.port.relay = &mailout.Relay{} // the real one, which would have nobody to dial
-		knowsPassword(e, "")
-		got := e.testEmailOut(t.Context())
-		if got.Answer != coord.MailNo || !strings.Contains(got.Said, "Nothing answers for `RELAY_PASSWORD`") || !strings.Contains(got.Said, "crewlet secrets set") {
-			t.Errorf("without a password it is %+v", got)
+		w := wayOutOf(t)
+		var r *aRelay
+		s := w.starts("node-a", func(e *Engine) {
+			out := emailTest{name: emailOutTest, always: true, sends: true, run: e.testEmailOut}
+			e.email.tests, e.email.workers = append(e.email.tests, out), append(e.email.workers, e.emailAsker(out))
+			r = throughARelay(e)
+		})
+		goesOn := w.outside.hangs(w.outside.before, "client-1.example")
+		_, first := w.toDana("client-1.example")
+		if n := w.outside.has(first); n != 0 || len(r.sent) != 1 {
+			t.Fatalf("premise: the relay has taken on %d emails, and the first arrived %d times", len(r.sent), n)
 		}
+		r.answers(func(mailout.Account) *smtptalk.NoLogin { return &smtptalk.NoLogin{Why: smtptalk.WhyAway, Code: 421} })
+		_, second := w.toDana("client-2.example")
+		w.sleeps(emailEvery)
+		if held := s.e.emailSendingHeld(); held == nil || held.Name != emailOutTest || s.e.emailRelayShut() == nil {
+			t.Fatalf("premise: sending is held back by %+v and %v", held, s.e.emailRelayShut())
+		}
+		goesOn()
+		if n := w.outside.has(first); n != 1 {
+			t.Errorf("the email that the relay had but for its end arrived %d times", n)
+		}
+		r.answers(nil)
+		w.bookPasses(time.Hour)
+		if n := w.outside.has(second); n != 1 {
+			t.Errorf("once the relay takes another login the second email arrived %d times", n)
+		}
+		w.holds()
 	})
+}
+
+// A SLOW RELAY KEEPS EVERY PLACE. It has the whole try the next time, as a slow receiver has. But no
+// email gets past it, so two places for whoever is behind it would leave the others to nobody.
+//
+// Mutation: count the receivers behind a slow relay as slow.
+func TestASlowRelayKeepsEveryPlace(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		w := wayOutOf(t, "node-a")
+		throughARelay(w.servers[0].e)
+		var all []string
+		var goesOn []func()
+		for i := range emailToAnybody {
+			domain := fmt.Sprintf("client-%d.example", i)
+			goesOn = append(goesOn, w.outside.hangs(w.outside.before, domain))
+			_, words := w.toDana(domain)
+			all = append(all, words)
+		}
+		w.sleeps(emailSlowTime + time.Second)
+		if busy := w.outside.atWork(); len(busy) != 0 {
+			t.Fatalf("premise: two minutes later the relay still has %q", busy)
+		}
+		for i := 0; len(w.outside.atWork()) < emailToAnybody; i++ {
+			if i == 60 {
+				t.Fatalf("within an hour a slow relay was asked for %q at once, want all %d", w.outside.atWork(), emailToAnybody)
+			}
+			w.sleeps(emailEvery)
+		}
+		w.sleeps(emailSlowTime + time.Second)
+		if busy := w.outside.atWork(); len(busy) != emailToAnybody {
+			t.Errorf("the next time %q have more than two minutes, want all %d", busy, emailToAnybody)
+		}
+		for _, on := range goesOn {
+			on()
+		}
+		synctest.Wait()
+		for _, words := range all {
+			if n := w.outside.has(words); n != 1 {
+				t.Errorf("%q arrived %d times", words, n)
+			}
+		}
+		w.holds()
+	})
+}
+
+// A NAME OR A PASSWORD THAT NOBODY STORED IS CALLED BY ITS NAME, and nobody logs in with half of them.
+//
+// Mutation: log in with what is there.
+func TestAMissingPasswordIsNamed(t *testing.T) {
+	t.Parallel()
+	for missing, test := range map[string]struct{ user, password string }{
+		"RELAY_PASSWORD": {user: "crewlet"},
+		"RELAY_USER":     {user: `corp\${RELAY_USER}`, password: "correct horse"},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			e, _, _ := relayedServer(t)
+			e.email.port.relay = &mailout.Relay{Dial: func(context.Context, string) (net.Conn, error) { // the real one
+				t.Errorf("without %s somebody goes to log in", missing)
+				return nil, errSilentDNS
+			}}
+			hasEmail(e, func(m *config.Email) { m.Relay.Username = test.user })
+			knowsPassword(e, test.password)
+			got := e.testEmailOut(t.Context())
+			if got.Answer != coord.MailNo || !strings.Contains(got.Said, "Nothing answers for `"+missing+"`") || !strings.Contains(got.Said, "crewlet secrets set") {
+				t.Errorf("without %s it is %+v", missing, got)
+			}
+		})
+	}
 }

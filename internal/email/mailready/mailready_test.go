@@ -488,11 +488,13 @@ func TestWhatIsWrongSaysWhatToDo(t *testing.T) {
 
 // BEHIND A RELAY THE ENTRIES ARE ABOUT ITS SERVERS AND NOT ABOUT OURS. Which those are nobody here
 // knows, so no value is printed, and an SPF entry that lists anybody but us is right, though not
-// everybody. One from the time before there was a relay is wrong, since others would refuse every
-// email by it. Our reverse name matters to nobody then.
+// everybody. One from the time before there was a relay is wrong, however it names us, since others
+// would refuse every email by it. It is right where the relay may send from our own address, as
+// one on the company's own network does. Our reverse name matters to nobody then.
 //
-// Mutation: print an entry that lists this server, take the one from before for a good one, or
-// look at our own reverse name.
+// Mutation: print an entry that lists this server, take the one from before for a good one, read on
+// behind "all", count a term with a minus, hold it against a relay beside us, or look at our own
+// reverse name.
 func TestBehindARelayTheEntriesAreAboutItsServers(t *testing.T) {
 	t.Parallel()
 	w, before := want(one, two), want(one, two)
@@ -507,7 +509,10 @@ func TestBehindARelayTheEntriesAreAboutItsServers(t *testing.T) {
 		}
 	}
 	const spf, relays = "TXT agents.example.com", "TXT spf.example.net"
-	z := entered(entries).with(relays, "v=spf1 ip4:93.184.220.0/24 -all").with(spf, "v=spf1 include:spf.example.net -all")
+	z := entered(entries).with(relays, "v=spf1 ip4:93.184.220.0/24 -all").with(spf, "v=spf1 include:spf.example.net -all").
+		with("A smtp.example.net", elses.String())
+	ours, web := z.with(spf, "v=spf1 a mx -all"), "A agents.example.com"
+	entry := func(terms string) zone { return z.with(web, one.String(), two.String()).with(spf, "v=spf1 "+terms) }
 	const no, cantTell, yes = coord.MailNo, coord.MailCantTell, coord.MailYes
 	says := []string{w.Relay, "`TXT agents.example.com v=spf1 include:NAME -all`"}
 	for name, c := range map[string]struct {
@@ -527,7 +532,24 @@ func TestBehindARelayTheEntriesAreAboutItsServers(t *testing.T) {
 		"the one from before":          {z.with(spf, Entries(before)[3].Value), TestSPF, no, append(says, "nobody but this server")},
 		"and by its name":              {z.with(spf, "v=spf1 a:MX.agents.example.com. mx ip4:93.184.215.14/32 ~all"), TestSPF, no, append(says, "nobody but this server")},
 		"nobody at all":                {z.with(spf, "v=spf1 -all"), TestSPF, no, says},
+		"as many forms fill it in":     {ours, TestSPF, no, append(says, "nobody but this server")},
+		"and our address is there":     {ours.with(web, one.String()), TestSPF, no, append(says, "nobody but this server")},
+		"and somebody else's is":       {ours.with(web, one.String(), elses.String()), TestSPF, yes, nil},
+		"another name of ours":         {entry("a:agents.example.com. ~all"), TestSPF, no, says},
+		"somebody behind the end":      {entry("mx -all ip4:93.184.220.7 redirect=spf.example.net exp=why.example.net"), TestSPF, no, says},
+		"somebody else's before it":    {entry("redirect=spf.example.net mx -all"), TestSPF, no, says},
+		"everybody but somebody":       {entry("ip4:93.184.215.14 -ip4:93.184.220.7 -include:spf.example.net ~all"), TestSPF, no, says},
+		"a word for whom it refuses":   {entry("mx exp=why.example.net"), TestSPF, no, says},
+		"our own network":              {entry("ip4:93.184.215.14/31 -all"), TestSPF, yes, nil},
+		"the one around our name":      {entry("mx/24 a/24 -all"), TestSPF, yes, nil},
+		"a name to be worked out":      {entry("a:%{d} -all"), TestSPF, yes, nil},
+		"a relay on our own network":   {entry("mx -all").with("A smtp.example.net", "10.0.0.25"), TestSPF, yes, []string{w.Relay, "the same address"}},
+		"one that only we have a name": {entry("mx -all").with("A smtp.example.net"), TestSPF, yes, []string{w.Relay, "the same address"}},
+		"one on this very server":      {entry("mx -all").with("A smtp.example.net", two.String()), TestSPF, yes, []string{w.Relay, "the same address"}},
 		"as nobody says":               {zone{has: z.has, silent: func(q string) bool { return q == spf }}, TestSPF, cantTell, nil},
+		"nobody says it a second time": {zone{has: z.has, silent: onceMore(spf)}, TestSPF, cantTell, nil},
+		"nor what a name leads to":     {zone{has: ours.has, silent: func(q string) bool { return q == web }}, TestSPF, cantTell, nil},
+		"nor where the relay is":       {zone{has: ours.has, silent: func(q string) bool { return q == "A smtp.example.net" }}, TestSPF, cantTell, nil},
 		"a name that leads elsewhere":  {z.with("A "+theMX, elses.String()), TestA, no, []string{elses.String(), "nobody's email finds your agents", "`A " + theMX + " " + one.String() + "`"}},
 		"a reverse name of the host's": {z.with("PTR "+one.String(), "static.14.example.net."), TestReverse, yes, []string{w.Relay}},
 	} {
@@ -550,6 +572,18 @@ func TestBehindARelayTheEntriesAreAboutItsServers(t *testing.T) {
 				t.Errorf("%s: %s is %q, want %q: %s", name, test.Name, test.Answer, c.answer, test.Said)
 			}
 		}
+	}
+}
+
+// onceMore is a DNS that answers a question once for each address that a proof is asked about, and
+// nobody who comes after.
+func onceMore(question string) func(string) bool {
+	asked := 0
+	return func(q string) bool {
+		if q == question {
+			asked++
+		}
+		return q == question && asked > 1
 	}
 }
 

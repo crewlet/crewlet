@@ -258,8 +258,8 @@ func (s AwayState) Valid() bool { return slices.Contains(AwayStates, s) }
 
 const (
 	// MaxNodesAway is the most entries the record holds of nodes on their way down or back:
-	// as many as one capacity window has participants.
-	MaxNodesAway = MaxMaintenanceParticipants
+	// a whole fleet may be told to restart at once.
+	MaxNodesAway = WidestFleet
 
 	// MaxNodesStopped is the most it holds beside them of nodes that were stopped. A ROOM OF
 	// THEIR OWN, since each may stay so for weeks, and three times as large: with most of a

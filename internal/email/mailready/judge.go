@@ -169,7 +169,7 @@ func both(some, others []netip.Addr) (in []netip.Addr) {
 func (j judge) points(ctx context.Context, name string) ([]netip.Addr, error) {
 	ctx, cancel := context.WithTimeout(ctx, aQuestion)
 	defer cancel()
-	found, err := j.dns.LookupNetIP(ctx, "ip4", name+".")
+	found, err := j.dns.LookupNetIP(ctx, "ip4", strings.TrimSuffix(name, ".")+".")
 	if err != nil && !isNone(err) {
 		return nil, err
 	}

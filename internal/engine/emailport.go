@@ -49,6 +49,10 @@ const (
 	// would be a visitor that never brings an email, which looks like somebody who tries doors.
 	emailGreetAgain = time.Hour
 
+	// emailSeenFor is how long the address holds that one of them said it sees: past one more visit
+	// that came to nothing, and the one behind that.
+	emailSeenFor = 5 * emailGreetAgain / 2
+
 	// emailGreetTime is what a visit may take once there is a connection. A large server says
 	// hello within a second, and one that makes a newcomer wait does so for some 30.
 	emailGreetTime = 45 * time.Second
@@ -57,8 +61,10 @@ const (
 	// and 7 seconds, so an address that answers this server in one has been asked four times.
 	emailBoxTime = 10 * time.Second
 
-	// emailBoxesTest is the test whether this node's containers are kept from port 25, and
-	// emailOthersTest what every other node said of its own.
+	// emailOutTest is the test whether this server has a way out for email, emailBoxesTest whether
+	// this node's containers are kept from port 25, and emailOthersTest what every other node said
+	// of its own.
+	emailOutTest    = "out_25"
 	emailBoxesTest  = "boxes_25"
 	emailOthersTest = "other_boxes_25"
 )
@@ -93,9 +99,11 @@ type emailWitness struct {
 	shut bool
 	// said is what came of that visit, the zero result where this machine couldn't make it.
 	said smtptalk.Result
-	// sees is the address it saw us at, and seen when it was last asked, at either port.
+	// sees is the address it last said that it sees us at, at either port, and seen when.
 	sees netip.Addr
 	seen time.Time
+	// asked is when it was last asked for that where its customers come.
+	asked time.Time
 }
 
 // here reports whether it took a connection the last time, and that not long ago: it is asked
@@ -140,12 +148,15 @@ func (p *emailPort) sees() netip.Addr {
 	witnesses, _ := p.known()
 	for _, w := range witnesses {
 		// ALSO WHERE THE LAST TRY CAME TO NOTHING: the port is shut then, and not another address.
-		if w.sees.IsValid() && time.Since(w.seen) < 2*emailGreetAgain {
+		if w.sees.IsValid() && time.Since(w.seen) < emailSeenFor {
 			return w.sees
 		}
 	}
 	return netip.Addr{}
 }
+
+// EACH WITNESS IS GREETED FROM A PROCESS OF ITS OWN, and the line for email's memory counts so many.
+var _ [mailserver.Greetings - len(emailWitnesses)]struct{}
 
 // greetWitnesses says hello to each witness that is due, both at once, and is what is known of
 // them then.
@@ -187,38 +198,36 @@ func (e *Engine) greetWitness(ctx context.Context, witness emailProvider, name s
 	if !at[1].IsValid() {
 		at[1] = was.at[1]
 	}
-	met, said, err := world.greet(ctx, netip.AddrPortFrom(at[0], 25), name)
-	switch {
-	case ctx.Err() != nil && met:
-		// WAS THERE, though nobody waited for the rest, and so not again within the hour.
-		was.at, was.met, was.shut = at, time.Now(), false
-		return was, true
-	case ctx.Err() != nil:
+	met, said, _ := world.greet(ctx, netip.AddrPortFrom(at[0], 25), name)
+	if !met && ctx.Err() != nil {
 		return emailWitness{}, false
-	case !met:
-		was.at, was.shut = at, true
-		if !lately(was.seen) {
-			if sees, met := e.askOurAddress(ctx, witness, name); met {
-				was.sees, was.seen = sees, time.Now()
+	}
+	now = was
+	now.at, now.shut = at, !met
+	switch {
+	case met && ctx.Err() != nil:
+		// WAS THERE, though nobody waited for the rest, and so not again within the hour.
+		now.met = time.Now()
+	case met:
+		now.met, now.said = time.Now(), said
+		now.hears(said)
+	case !lately(was.asked):
+		if at, err := hostAddress(ctx, world.names, "ip4", witness.customers+"."); err == nil {
+			if met, said, _ = world.greet(ctx, netip.AddrPortFrom(at, 587), name); met {
+				now.asked = time.Now()
+				now.hears(said)
 			}
 		}
-		return was, true
-	case err != nil:
-		return emailWitness{at: at, met: time.Now()}, true
 	}
-	return emailWitness{at: at, met: time.Now(), said: said, sees: seenInHello(said.Text), seen: time.Now()}, true
+	return now, true
 }
 
-// askOurAddress is the address that a witness sees this server at where its customers come, and
-// whether it took the connection.
-func (e *Engine) askOurAddress(ctx context.Context, witness emailProvider, name string) (sees netip.Addr, met bool) {
-	world := e.emailOutside()
-	at, err := hostAddress(ctx, world.names, "ip4", witness.customers+".")
-	if err != nil {
-		return netip.Addr{}, false
+// hears has w know the address that said names. ONE THAT NAMES NONE TAKES NONE AWAY: a server that
+// is busy says less, and so does a visit that this machine couldn't end.
+func (w *emailWitness) hears(said smtptalk.Result) {
+	if sees := seenInHello(said.Text); sees.IsValid() {
+		w.sees, w.seen = sees, time.Now()
 	}
-	met, said, _ := world.greet(ctx, netip.AddrPortFrom(at, 587), name)
-	return seenInHello(said.Text), met
 }
 
 // mailServerOf is where domain's first mail server is. An error is that it has no IPv4 address,
@@ -294,15 +303,19 @@ func (e *Engine) emailProcesses() *mailserver.Server {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.processes == nil {
-		// The emails lie on the disk of this node's own data, which has one: a mail server holds that.
-		p.processes = mailserver.New(mailserver.Options{Metrics: e.metrics, Names: e.emailOutside().names,
-			Folder: filepath.Dir(e.boot.Store.Path), Name: func() string { return e.emailSettings().ServerName },
-			NotHeld: e.emailNotHeld})
+		p.processes = mailserver.New(e.emailProcessOptions())
 		if p.closed {
 			_ = p.processes.Close()
 		}
 	}
 	return p.processes
+}
+
+// emailProcessOptions is what they are made of. The emails lie on the disk of this node's own data, which
+// has one: a mail server holds that.
+func (e *Engine) emailProcessOptions() mailserver.Options {
+	return mailserver.Options{Metrics: e.metrics, Names: e.emailOutside().names, Folder: filepath.Dir(e.boot.Store.Path),
+		Name: func() string { return e.emailSettings().ServerName }, NotHeld: e.emailNotHeld}
 }
 
 // closeEmailProcesses ends them, and has whoever asks later find none.

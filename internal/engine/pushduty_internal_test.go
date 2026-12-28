@@ -52,7 +52,7 @@ func TestTheLeaseOnTellingPeopleIsAFitNodes(t *testing.T) {
 	if held, err := claim(ctx); err != nil || !held {
 		t.Fatalf("the holder's renewal: %t, %v", held, err)
 	}
-	first.mode = statelog.ModeSeal
+	first.mode = statelog.ModeMaintenance
 	if held, err := claim(ctx); err != nil || held {
 		t.Errorf("a holder that writes nothing any more holds it still: %t, %v", held, err)
 	}

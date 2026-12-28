@@ -19,6 +19,9 @@ import (
 var working = map[email.State]time.Duration{email.StateAccepted: 0, email.StateHanded: 12 * time.Hour,
 	email.StateChecking: 5 * time.Minute, email.StateRewrite: 24 * time.Hour, email.StateWaiting: 24 * time.Hour}
 
+// serversSay are the reasons that other mail servers give in a history.
+var serversSay = []string{"limit", "busy", "no"}
+
 // watch holds the book to what is true after every step, and notes what the step did.
 func (h *history) watch() {
 	all, changed := h.list(email.Filter{}), false
@@ -36,8 +39,13 @@ func (h *history) watch() {
 				h.went[h.today()]++
 			}
 			most := working[m.State]
-			if m.State == email.StateAccepted && m.Party.Who == email.WhoSite {
-				most = book.TakenWithin // for the run that signed up there
+			switch m.State {
+			case email.StateStopped, email.StateUndelivered, email.StateUnsure, email.StateDropped:
+				most = book.SentAgainAfter // where the last wake was let go
+			case email.StateAccepted:
+				if m.Party.Who.Program() {
+					most = max(book.TakenWithin, book.SentAgainAfter) // for that, or for the run that signed up
+				}
 			}
 			//fixedwait:stated the clock of the book, which the history sets
 			if m.Due.After(h.time().Add(most)) && h.verb != book.VerbDelete { // of an agent that has gone
@@ -47,6 +55,9 @@ func (h *history) watch() {
 		_, isWorking := working[m.State]
 		waits := m.State == email.StateAccepted || m.State == email.StateHanded
 		switch {
+		case m.Reason != "" && !email.Word(m.Reason).Valid() && !slices.Contains(serversSay, m.Reason) &&
+			!slices.Contains(book.Reasons(m.Out), m.Reason):
+			h.breaks("a %s is %s for %q, which the book doesn't list", kindOf(m), m.State, m.Reason)
 		case isWorking && m.Due.IsZero():
 			h.breaks("a %s that is %s is never due", kindOf(m), m.State)
 		case (waits && !m.Party.Who.Program()) != !m.AnswerBy.IsZero():

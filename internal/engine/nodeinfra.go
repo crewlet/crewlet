@@ -13,7 +13,7 @@ import (
 
 // NodeInfra is what this node publishes of what it runs on, read from its own
 // node file: the atlas draws the fleet from every node's summary (ADR-0142).
-// HOSTS AND NAMES ONLY: each URL is reduced to its host here, before anything
+// HOSTS, NAMES AND A COUNT ONLY: each URL is reduced to its host here, before anything
 // leaves the node, and no credential field of the file is read at all. The
 // zero summary for a node built without a node file.
 func NodeInfra(boot *config.Bootstrap) coord.NodeInfra {
@@ -23,6 +23,7 @@ func NodeInfra(boot *config.Bootstrap) coord.NodeInfra {
 	out := coord.NodeInfra{
 		Address:        nodeAddress(boot),
 		ObjectsBackend: string(boot.Store.Objects.BackendOrDefault()),
+		RestsOnCopies:  boot.Stream.RestsOnCopies(),
 	}
 	if boot.Stream.Type == config.StreamNATS {
 		out.BrokerServers = jetstream.ServerHosts(boot.Stream.URL)

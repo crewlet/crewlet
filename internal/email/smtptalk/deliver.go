@@ -83,7 +83,8 @@ const (
 	// StepRcpt is RCPT TO. A no here is about the recipient, or a late one about us:
 	// [Result.NoSuchAddress] tells the two apart.
 	StepRcpt Step = "rcpt"
-	// StepData is DATA. A no here is mostly a late one to an earlier step.
+	// StepData is DATA. A no here is mostly a late one to an earlier step, or at a relay one to an
+	// account that has sent all that it may.
 	StepData Step = "data"
 	// StepMessage is the message itself. A no here is mostly about its content.
 	StepMessage Step = "message"

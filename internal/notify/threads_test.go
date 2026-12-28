@@ -29,7 +29,7 @@ func key(backend, handle, channel, thread string) string {
 	return backend + "|" + handle + "|" + channel + "|" + thread
 }
 
-func (m *memFollows) Follow(_ context.Context, backend, handle, channel, thread string, at time.Time,
+func (m *memFollows) Follow(_ context.Context, backend, handle, channel, thread string, at, _ time.Time,
 	choose func(string, bool) string) (string, error) {
 	if m.failWrite != nil {
 		return "", m.failWrite
@@ -42,7 +42,7 @@ func (m *memFollows) Follow(_ context.Context, backend, handle, channel, thread 
 	return reason, nil
 }
 
-func (m *memFollows) Following(_ context.Context, backend, handle, channel, thread string) (string, bool, error) {
+func (m *memFollows) Following(_ context.Context, backend, handle, channel, thread string, _ time.Time) (string, bool, error) {
 	if m.failRead != nil {
 		return "", false, m.failRead
 	}

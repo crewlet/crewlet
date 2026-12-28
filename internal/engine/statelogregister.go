@@ -757,6 +757,16 @@ func registeredDomains() []statelog.Domain {
 	return domains
 }
 
+// registeredStreams is the stream of each of them.
+func registeredStreams() []string {
+	domains := registeredDomains()
+	out := make([]string, 0, len(domains))
+	for _, domain := range domains {
+		out = append(out, domain.Stream().Name)
+	}
+	return out
+}
+
 // inboxSources is every domain the register marks [registration.Inbox], by
 // name and in the register's order: the sources whose movements a data node's
 // relay streams and follows, one stream and one follower each.

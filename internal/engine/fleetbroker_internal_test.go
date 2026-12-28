@@ -26,6 +26,7 @@ import (
 	"github.com/crewlet/crewlet/internal/raftpeer"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/seat/placement"
+	"github.com/crewlet/crewlet/internal/shortcopy"
 	"github.com/crewlet/crewlet/internal/signedask"
 	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
@@ -59,6 +60,9 @@ type fakeMember struct {
 	refuse  error
 	// client is the loopback client listener this member names, "" for none.
 	client string
+	// stores is what it says that each member stores, and storesOK why it can't.
+	stores   []shortcopy.Member
+	storesOK error
 }
 
 func (f *fakeMember) ClientListener() string { return f.client }
@@ -68,6 +72,8 @@ func (f *fakeMember) MetaGroup() (jetstream.MetaGroup, error) {
 	defer f.mu.Unlock()
 	return f.group, f.groupOK
 }
+
+func (f *fakeMember) Stores(context.Context) ([]shortcopy.Member, error) { return f.stores, f.storesOK }
 
 func (f *fakeMember) RemovePeer(_ context.Context, peer string) error {
 	f.mu.Lock()
@@ -107,6 +113,11 @@ func (w *wedgedMember) ClientListener() string { return "" }
 func (w *wedgedMember) MetaGroup() (jetstream.MetaGroup, error) {
 	<-w.release
 	return jetstream.MetaGroup{}, jetstream.ErrNoMetaGroup
+}
+
+func (w *wedgedMember) Stores(context.Context) ([]shortcopy.Member, error) {
+	<-w.release
+	return nil, jetstream.ErrNoMetaGroup
 }
 
 func (w *wedgedMember) RemovePeer(context.Context, string) error {

@@ -64,15 +64,17 @@ machine.
 A relay is a mail server of somebody else's that takes the agents' emails, once
 they are checked and signed, and hands them on. It is for a host that lets no
 server out to others' mail servers, and off unless it is named. The engine's own
-process logs in there behind a good certificate and hands the connection to the
-process that carries the email, since nothing that speaks with strangers may hold
-a password. It opens no email for that.
+process logs in there behind a good certificate, since nothing that speaks with
+strangers may hold a password. It keeps that connection, and passes on what the
+relay and the process that carries the email say to each other. It opens no email
+for that.
 
 A program that the company listed, a system or a site that an agent signs up at,
 writes to an address of its own. The engine makes that address with a secret of
 the company's, takes there only what is proven to come from that one writer, and
-nobody answers. The address is a credential: an administrator or its agent sees
-it, and nobody else.
+nobody answers. The address is a credential: Crewlet shows it to an administrator
+and to its agent alone. What came there names it, for whoever may read that
+agent's emails.
 
 What no agent reads or wrote needs no model: a fixed sentence of the engine's
 own, such as the one for whoever waited in vain, and an automatic reply or a

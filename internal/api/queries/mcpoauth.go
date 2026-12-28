@@ -89,7 +89,7 @@ type MCPOAuthView struct {
 	ConnectedBy *string    `json:"connected_by"`
 	ConnectedAt *time.Time `json:"connected_at"`
 	// ExpiresAt is when the grant runs out where its vendor said, null
-	// otherwise.
+	// otherwise and where each renewal moves that on.
 	ExpiresAt *time.Time `json:"expires_at"`
 	// Failure is the vendor's words for the renewal it refused for good,
 	// bounded and redacted, and when; null while the grant renews.
@@ -126,12 +126,15 @@ func oauthView(server *config.MCPServer, grant *coord.OAuthGrant, now time.Time)
 	out.Status, out.ClientID, out.Issuer, out.Resource = MCPOAuthConnected, grant.ClientID, grant.Issuer,
 		grant.Resource
 	out.Scopes = append([]string{}, grant.Scopes...)
-	out.ConnectedBy, out.ConnectedAt, out.ExpiresAt = &by, &at, grant.Expiry
+	out.ConnectedBy, out.ConnectedAt = &by, &at
+	if end, ends := grant.Ends(now); ends {
+		out.ExpiresAt = &end
+	}
 	switch {
 	case grant.Failed():
 		out.Status = MCPOAuthRefreshFailed
 		out.Failure = &MCPOAuthFailure{Said: grant.Failure, At: *grant.FailedAt}
-	case grant.Expiry != nil && !now.Before(*grant.Expiry):
+	case grant.Ended(now):
 		out.Status = MCPOAuthExpired
 	}
 	return out

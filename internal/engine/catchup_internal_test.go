@@ -2,16 +2,21 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/api/webhooks"
+	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/redeliver"
+	"github.com/crewlet/crewlet/internal/setup"
 )
 
 // THE EDGE'S WORK STOPS WHEN TOLD, and a draining node starts none: a
@@ -86,6 +91,63 @@ func TestASlackAppQuietSinceTheEdgeWasAwayIsReported(t *testing.T) {
 	if len(got) != 1 || got[0].Kind != integration.FindingDeliveriesMissed ||
 		!slices.Equal(got[0].Subjects, []string{"ceo"}) {
 		t.Fatalf("reported %+v, want one deliveries_missed naming ceo", got)
+	}
+}
+
+// edgeFleet is embedded under a name of its own, since a fleet has a method Fleet.
+type edgeFleet = coord.Fleet
+
+// edgeless is a fleet whose record of its edge can't be read.
+type edgeless struct{ edgeFleet }
+
+func (edgeless) EdgeServing(context.Context) (coord.EdgeRecord, error) {
+	return coord.EdgeRecord{}, errors.New("broker unreachable")
+}
+
+// A CONNECTION'S PASS SAYS WHICH OF ITS ADDRESSES HEARD NOTHING since no node was there for as
+// long as the module's app bears it, and a memory that can't be read costs the pass nothing
+// else: what it says is advice.
+func TestAModulesQuietAddressIsReported(t *testing.T) {
+	t.Parallel()
+	e := connectedEngine(t, "")
+	fleet, ok := e.backends.Fleet.(*coordmemory.Fleet)
+	if !ok {
+		t.Fatalf("the fleet is a %T", e.backends.Fleet)
+	}
+	away := time.Date(2026, 3, 14, 0, 0, 0, 0, time.UTC)
+	now := away
+	fleet.Clock = func() time.Time { return now }
+	const steps = "    - Under **Webhooks**, add the address with the signing secret.\n"
+	runs(t, e, `integrations: {desk: {settings: {url: "`+deskServer(t)+`", key: "${DESK_KEY}"}}}`+"\n",
+		strings.Replace(moduletest.Desk, steps, steps+"  gives_up: {after: 2h, remedy: Switch the webhook on.}\n", 1))
+	pass, _ := e.connectionPass("desk")
+	sink, err := e.SetupSink(testParty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func() []integration.Finding {
+		t.Helper()
+		findings, err := pass.Run(t.Context(), setup.PassInput{Sink: sink, By: testParty, WebhookBase: "https://crewlet.example.com"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return findings
+	}
+	for _, at := range []time.Time{away, away.Add(3 * time.Hour)} {
+		if now = at; len(run()) > 0 {
+			t.Errorf("before the absence is recorded the row says %+v", run())
+		}
+		if err := redeliver.Beat(t.Context(), fleet); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := run(); len(got) != 1 || got[0].Kind != integration.FindingDeliveriesMissed || got[0].Subject != "integrations.desk" ||
+		got[0].Remedy != "Switch the webhook on" {
+		t.Errorf("with nothing since three hours away the row says %+v", got)
+	}
+	e.backends.Fleet = edgeless{fleet}
+	if got := run(); len(got) > 0 {
+		t.Errorf("with a memory that can't be read the row says %+v", got)
 	}
 }
 

@@ -47,7 +47,7 @@ var steps = []step{
 	{"open", func(w *world, _ *Door, _ *visit) { nowIs(w, errOff) }, Closed, "now"},
 	{"connections", func(_ *world, d *Door, v *visit) { fill(d.connections, v.client) }, NetworkBusy, "now"},
 	{"client", func(_ *world, _ *Door, v *visit) { v.client = netip.MustParseAddr("10.0.0.5") }, PrivateClient, "now"},
-	{"still open", func(w *world, _ *Door, _ *visit) { nowIs(w, nil, errOff) }, Closed, "now"},
+	{"still open", func(w *world, _ *Door, _ *visit) { nowIs(w, nil, errOff) }, LaterClosed, "now"},
 	{"address", func(_ *world, _ *Door, v *visit) { v.to = []string{"nobody@" + domain} }, NoSuchAddress, "target"},
 	{"alone", func(*world, *Door, *visit) {}, Alone, "target"},
 	{"places", func(_ *world, d *Door, v *visit) { fill(d.places, v.client) }, LaterPlace, "target"},
@@ -91,7 +91,7 @@ var steps = []step{
 			return email.WordFine, nil, errSilent
 		}
 	}, LaterWord, "take"},
-	{"open at the end", func(w *world, _ *Door, _ *visit) { nowIs(w, nil, nil, errOff) }, Closed, "take"},
+	{"open at the end", func(w *world, _ *Door, _ *visit) { nowIs(w, nil, nil, errOff) }, LaterClosed, "take"},
 	{"book", func(w *world, _ *Door, _ *visit) {
 		w.take = func(context.Context, email.Arrival) (email.Standing, error) {
 			return email.Standing{State: email.StateAccepted}, errSilent

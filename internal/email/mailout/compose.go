@@ -103,7 +103,7 @@ func Compose(h House, m email.Message, text string) ([]byte, error) {
 }
 
 // Sentence is the text of an [email.KindSentence]: what whoever wrote hears where no
-// answer of an agent's goes out. It is empty for a system, which nobody answers.
+// answer of an agent's goes out. It is empty for a system and a site, which nobody answers.
 func Sentence(h House, to email.Party) string {
 	const no = "I can't help with this by email."
 	switch {

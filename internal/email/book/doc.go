@@ -24,6 +24,18 @@
 // taken, and the claim itself says when another server may try: 5 minutes for a check, at
 // least 20 for a delivery. A wake needs no claim, since the same wake twice is one turn.
 //
+// # Whose word ends a step
+//
+// A check and a delivery are ended by whoever claimed them ([End]). Only a delivery that the other
+// mail server took is believed of a claim that is over, since a copy more would be the price of
+// not listening. That an agent was told what became of its email, or was woken with a system's,
+// is believed once for each time that it is due: the next server to say so was slower.
+//
+// A WAKE CAN BE LET GO BEFORE ITS TURN BEGAN, by an inbox that has no room left for it. An email
+// that somebody waits for an answer to wakes its agent again by itself. A system's or a site's
+// does it once, and so does what became of an email of the agent's. These are sent again, but
+// after a while ([SentAgainAfter]), since the inbox would still be full.
+//
 // # The promise, and the place
 //
 // Whoever wrote was told by their own mail server that the email was taken, and by nobody
@@ -56,7 +68,7 @@
 // one that no model can read would cost a check each time. A model that works and said nothing
 // three times has said something of the email, and rests for hours. One that broke off has not,
 // so an outage costs no email more than half the time it lasted. Where no model could be asked
-// nothing is noted.
+// nothing is noted. One of ours rests in the same way, and goes no further after a day of it.
 //
 // A CHECK IS NEVER FREE. It costs the company money and a stranger nothing, so an email counts
 // as received once for each question that is asked about it, and none is asked where the
@@ -82,8 +94,8 @@
 // AN OUTSIDER WHOM NO AGENT HAS ANSWERED NEVER GETS THE LAST OF ANYTHING. Everybody can
 // write, and with as many addresses as he likes, so what new writers use together has a
 // ceiling of its own: half of what may be received, half of the places for an answer, half of
-// the space, three wakes at a time for an agent. The company's own people, its systems and
-// whoever was answered before have the rest.
+// the space, three wakes at a time for an agent. The company's own people, the systems and sites
+// it listed and whoever was answered before have the rest.
 //
 // # Threads
 //

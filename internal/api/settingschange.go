@@ -176,8 +176,7 @@ func settingsAskedOf(w http.ResponseWriter, r *http.Request) (settingsAsked, boo
 		name, hint string
 		into       *bool
 	}{
-		{authz.DryRunQuery, "dry_run=true judges the change and makes nothing of it; leave it out to make the change",
-			&out.change.Check},
+		{authz.DryRunQuery, dryRunHint, &out.change.Check},
 		{"now", "now=true has the node restart without waiting for its work; leave it out to wait", &out.change.Now},
 		{"force", "force=true has it restart although another node is away or the fleet needs it; leave it out to be " +
 			"told of that", &out.change.Force},
@@ -192,55 +191,66 @@ func settingsAskedOf(w http.ResponseWriter, r *http.Request) (settingsAsked, boo
 	if out.node, ok = nodeConfirmed(w, r); !ok {
 		return out, false
 	}
-	if out.change.Base, ok = settingsBase(w, r); !ok {
+	if out.change.Base, ok = settingsBase(w, r, "ETag that GET answered the settings with"); !ok {
 		return out, false
 	}
-	if !httpjson.SendsMergePatch(w, r, "send {\"settings\": {…}}, in it a JSON Merge Patch (RFC 7396): an object shaped "+
-		"like the `settings` that GET answers, with what is to change and null for what is to go") {
+	if out.change.Patch, out.patch, ok = settingsPatch(w, r, "the `settings` that GET answers"); !ok {
 		return out, false
+	}
+	out.settings = config.SettingsNamed(out.patch)
+	return out, true
+}
+
+// dryRunHint is what a change of settings takes `dry_run` for.
+const dryRunHint = "dry_run=true judges the change and makes nothing of it; leave it out to make the change"
+
+// settingsPatch is the merge patch in r's body, as it was sent and read, with every digit of its numbers. False is a body
+// that holds none, and is answered with what to send, shaped like what like names.
+func settingsPatch(w http.ResponseWriter, r *http.Request, like string) (json.RawMessage, map[string]any, bool) {
+	shape := ", with what is to change and null for what is to go"
+	if !httpjson.SendsMergePatch(w, r, "send {\"settings\": {…}}, in it a JSON Merge Patch (RFC 7396): an object shaped "+
+		"like "+like+shape) {
+		return nil, nil, false
 	}
 	body, err := httpjson.ReadBody(w, r, settingsChangeMax)
 	if err != nil {
 		httpjson.Refuse(w, err)
-		return out, false
+		return nil, nil, false
 	}
 	var sent struct {
 		Settings json.RawMessage `json:"settings"`
 	}
-	err = httpjson.DecodeStrict(body, &sent)
-	if err == nil {
+	var patch map[string]any
+	if err = httpjson.DecodeStrict(body, &sent); err == nil {
 		numbers := json.NewDecoder(bytes.NewReader(sent.Settings))
 		numbers.UseNumber()
-		if err = numbers.Decode(&out.patch); err != nil || out.patch == nil {
+		if err = numbers.Decode(&patch); err != nil || patch == nil {
 			err = errors.New("`settings` is an object of the settings to change")
 		}
 	}
 	if err != nil {
-		httpjson.FailWithFields(w, http.StatusBadRequest, httpjson.CodeInvalidBody, httpjson.Detail{
-			"detail": err.Error(),
-			"hint": "send {\"settings\": {…}}, an object shaped like the `settings` that GET answers, with what is to " +
-				"change and null for what is to go"})
-		return out, false
+		httpjson.FailWithFields(w, http.StatusBadRequest, httpjson.CodeInvalidBody, httpjson.Detail{"detail": err.Error(),
+			"hint": "send {\"settings\": {…}}, an object shaped like " + like + shape})
+		return nil, nil, false
 	}
-	out.change.Patch, out.settings = sent.Settings, config.SettingsNamed(out.patch)
-	return out, true
+	return sent.Settings, patch, true
 }
 
-// settingsBase is the entity tag that If-Match names, as [engine.NodeSettings.Tag] has it, and "" where any will do.
-// False is a header that names none, and is answered.
-func settingsBase(w http.ResponseWriter, r *http.Request) (string, bool) {
+// settingsBase is the tag of the settings that If-Match names, and "" where any will do. False is a header that names
+// none, and is answered: tag is what it takes.
+func settingsBase(w http.ResponseWriter, r *http.Request, tag string) (string, bool) {
 	header := strings.TrimSpace(r.Header.Get("If-Match"))
 	if header == "" || header == "*" {
 		return "", true
 	}
-	tag := strings.TrimSuffix(strings.TrimPrefix(header, `"`), `"`)
-	if tag == "" || strings.ContainsAny(tag, "\", \t") {
+	base := strings.TrimSuffix(strings.TrimPrefix(header, `"`), `"`)
+	if base == "" || strings.ContainsAny(base, "\", \t") {
 		httpjson.FailWithFields(w, http.StatusBadRequest, httpjson.CodeBadIfMatch, httpjson.Detail{
-			"detail": "If-Match takes the one ETag that GET answered the settings with",
-			"hint":   "read the settings again and send the ETag of that, or leave the header out"})
+			"detail": "If-Match takes the one " + tag,
+			"hint":   "read the settings again and send that, or leave the header out"})
 		return "", false
 	}
-	return tag, true
+	return base, true
 }
 
 // renderChangeRefusal renders err, for which the settings of node weren't changed. patch is the change as it was sent, for
@@ -250,6 +260,7 @@ func renderChangeRefusal(node string, err error, patch map[string]any, trusted a
 		return FleetRefusal{Status: http.StatusConflict, Code: code, Fields: fields}
 	}
 	var invalid *engine.SettingsInvalid
+	var fleets *config.FleetSettingError
 	var steps *config.ProcedureError
 	var persons *engine.PersonOnly
 	var kept *engine.SettingsRefusal
@@ -261,6 +272,10 @@ func renderChangeRefusal(node string, err error, patch map[string]any, trusted a
 		return FleetRefusal{Status: http.StatusBadRequest, Code: httpjson.CodeValidationError, Fields: httpjson.Detail{
 			"detail": invalid.Why(), "problems": invalid.Problems,
 			"hint": "the file is as it was. Put that right in the change and send it again"}}
+	case errors.As(err, &fleets):
+		return conflict(httpjson.CodeNodeSettingsFleet, httpjson.Detail{"detail": fleets.Error(),
+			"settings": settingPaths(fleets.Moves),
+			"hint":     "leave that out, or change it for every node at once, by PATCH /fleet/settings without a node"})
 	case errors.As(err, &steps):
 		return conflict(httpjson.CodeNodeSettingsProcedure, httpjson.Detail{"detail": steps.Error(),
 			"settings": settingPaths(steps.Moves),

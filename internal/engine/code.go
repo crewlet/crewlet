@@ -265,8 +265,8 @@ type clientTerm func(holds int64, minAge time.Duration) int
 
 // clientBarriers is the census term of a log's readers that are neither seats
 // nor the engine's own passes: for the code log its git clients,
-// [gitlet.GitReadsPerDay] over the ceiling its stream holds, so a resize
-// (`crewlet retention set-capacity`) moves the census with it; nil otherwise.
+// [gitlet.GitReadsPerDay] over the ceiling its stream holds, so another size
+// moves the census with it; nil otherwise.
 //
 // A TERM OF THE LOG, WHATEVER THIS NODE HOSTS: the code log keeps its ceiling
 // in every register, and the census is held against the barriers EVERY node

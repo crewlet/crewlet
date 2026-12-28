@@ -154,15 +154,20 @@ func TestAChangeReachesTheNodeAsItWasAskedFor(t *testing.T) {
 	}
 }
 
-// A REQUEST THAT DOESN'T SAY WHAT IT WANTS CHANGES NOTHING, and is told what to send: a word for a check that means none is
-// no change of the node either, nor is a key beside the settings that nobody reads.
+// A REQUEST THAT DOESN'T SAY WHAT IT WANTS CHANGES NOTHING, on a node or for the whole fleet, and is told what to send: a word
+// for a check that means none is no change either, nor is a key beside the settings that nobody reads.
 //
 // Mutations: take what isn't `true` for false; ignore another key; take null, or a list, for a change to nothing; read a body
 // of any size; take a list of tags for one.
 func TestARequestThatDoesNotSayWhatItChangesIsRefused(t *testing.T) {
 	t.Parallel()
-	a, asked, audit := changesNodes(t, func() (engine.SettingsChanged, error) { return engine.SettingsChanged{}, nil })
-	const node, fine = "/fleet/settings/node-b?confirm=node-b", `{"settings": {"node": {"max_concurrent": 4}}}`
+	b, audit, asked, fleet := closedPosture(), &operateAudit{}, 0, &fakeFleetSettings{}
+	a := newApp(t, api.Options{Bootstrap: &b, Audit: audit, FleetSettings: fleet, FleetNodes: &fakeFleetNodes{
+		change: func(string, engine.SettingsChange) (engine.SettingsChanged, error) {
+			asked++
+			return engine.SettingsChanged{}, nil
+		}}})
+	const node, whole, fine = "/fleet/settings/node-b?confirm=node-b", "/fleet/settings?", `{"settings": {"node": {"max_concurrent": 4}}}`
 	for name, tc := range map[string]struct {
 		path, body string
 		header     map[string]string
@@ -189,15 +194,22 @@ func TestARequestThatDoesNotSayWhatItChangesIsRefused(t *testing.T) {
 		"two tags":     {node, fine, map[string]string{"If-Match": `"a", "b"`}, http.StatusBadRequest, "bad_if_match"},
 		"an empty tag": {node, fine, map[string]string{"If-Match": `""`}, http.StatusBadRequest, "bad_if_match"},
 	} {
-		rec, body := patchSettings(t, a, tc.path, tc.body, tc.header)
-		// A body past the bound is told so by the sentence of its code.
-		hint, _ := body["hint"].(string)
-		if rec.Code != tc.status || body["error"] != tc.code || hint == "" && tc.status != http.StatusRequestEntityTooLarge {
-			t.Errorf("%s is answered %d %v, want %d %s and what to send", name, rec.Code, body, tc.status, tc.code)
+		paths := []string{tc.path}
+		if rest, both := strings.CutPrefix(tc.path, node); both && !strings.Contains(rest, "now") && !strings.Contains(rest, "force") {
+			paths = append(paths, whole+strings.TrimPrefix(rest, "&"))
+		}
+		for _, path := range paths {
+			rec, body := patchSettings(t, a, path, tc.body, tc.header)
+			// A body past the bound is told so by the sentence of its code.
+			hint, _ := body["hint"].(string)
+			if rec.Code != tc.status || body["error"] != tc.code || hint == "" && tc.status != http.StatusRequestEntityTooLarge {
+				t.Errorf("%s to %s is answered %d %v, want %d %s and what to send", name, path, rec.Code, body, tc.status, tc.code)
+			}
 		}
 	}
-	if len(*asked) > 0 || len(audit.records) > 0 {
-		t.Errorf("the engine was asked %+v, and %d changes are on record", *asked, len(audit.records))
+	if asked > 0 || len(fleet.asked) > 0 || len(audit.records) > 0 {
+		t.Errorf("the engine was asked %d times for a node and %d times for the fleet, and %d changes are on record", asked,
+			len(fleet.asked), len(audit.records))
 	}
 }
 
@@ -230,6 +242,8 @@ func TestEveryRefusalOfAChangeIsAnsweredAsItIs(t *testing.T) {
 			Kind: "out_of_range", Message: "node.max_concurrent: at least 1"}}}, http.StatusBadRequest, "validation_error",
 			"node.max_concurrent: at least 1.", map[string]any{"problems": []any{map[string]any{"path": "node.max_concurrent",
 				"segments": []any{"node", "max_concurrent"}, "kind": "out_of_range", "message": "node.max_concurrent: at least 1"}}}},
+		{&config.FleetSettingError{Moves: moves}, http.StatusConflict, "node_settings_fleet", "store.path",
+			map[string]any{"settings": []any{"store.path", "secrets.keys"}}},
 		{&config.ProcedureError{Moves: moves}, http.StatusConflict, "node_settings_procedure", "store.path",
 			map[string]any{"settings": []any{"store.path", "secrets.keys"}}},
 		{engine.ErrSettingsMoved, http.StatusPreconditionFailed, "version_moved", "since they were read", nil},
@@ -481,6 +495,18 @@ func proposedChange(t *testing.T, patch string, says engine.SettingsChanged) (pr
 			out.Node, out.Moves = node, made.Moves
 			return out, nil
 		}}})
+	var settings map[string]any
+	if err = json.Unmarshal([]byte(patch), &settings); err != nil {
+		t.Fatal(err)
+	}
+	card, err := cardOf(t, a, map[string]any{"route": "PATCH /fleet/settings/{node}", "path": map[string]any{"node": "node-b"},
+		"query": map[string]any{"confirm": "node-b"}, "body": map[string]any{"settings": settings}})
+	return card, asked, err
+}
+
+// cardOf is the card that Ask Crewlet's change by args comes to over a's API, for an administrator.
+func cardOf(t *testing.T, a *api.App, args map[string]any) (proposal.Preview, error) {
+	t.Helper()
 	table, err := catalog.NewRouteTable(a.AssistantRoutes())
 	if err != nil {
 		t.Fatal(err)
@@ -499,14 +525,7 @@ func proposedChange(t *testing.T, patch string, says engine.SettingsChanged) (pr
 		a.ServeHTTP(rec, authed(r))
 		return exec.Response{Status: rec.Code, Header: rec.Header(), Body: rec.Body.Bytes()}, nil
 	}
-	var settings map[string]any
-	if err = json.Unmarshal([]byte(patch), &settings); err != nil {
-		t.Fatal(err)
-	}
-	card, err := tools[at].Preview(t.Context(), send, time.Now(), map[string]any{"route": "PATCH /fleet/settings/{node}",
-		"path": map[string]any{"node": "node-b"}, "query": map[string]any{"confirm": "node-b"},
-		"body": map[string]any{"settings": settings}})
-	return card, asked, err
+	return tools[at].Preview(t.Context(), send, time.Now(), args)
 }
 
 // WHOEVER APPROVES ASK CREWLET'S CHANGE OF A NODE'S SETTINGS READS WHAT THE NODE ANSWERED to being asked of it: every setting

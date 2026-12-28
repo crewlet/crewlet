@@ -158,9 +158,9 @@ type chatPrune struct {
 // startChatRetention arms the duty, or does nothing on a node that cannot run
 // it. The gate is the STORE, decided once when the native half starts; the
 // policy is read per tick ([Engine.chatRetentionPolicy]) so an activation can
-// start or stop pruning without a restart. A node in a maintenance mode has no
-// chat store ([Engine.writeSide]): a prune is a record, and a capacity window
-// may not be written into. A node without `workers` could never claim the duty
+// start or stop pruning without a restart. A node in maintenance mode has no
+// chat store ([Engine.writeSide]): a prune is a record, and it writes none. A
+// node without `workers` could never claim the duty
 // ([Engine.workerDuty]), so arming it would only warn every tick
 // ([Engine.identityDutiesFor] declines the same way).
 func (e *Engine) startChatRetention(ctx context.Context) {

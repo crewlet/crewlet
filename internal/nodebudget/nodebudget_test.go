@@ -313,6 +313,24 @@ func TestANodeHoldsItsLinesBesideTheEngine(t *testing.T) {
 	}
 }
 
+// THE LEAST MEMORY IS ENOUGH, AND A MEBIBYTE LESS IS NOT, for whoever is told how much to give a
+// server. Where nothing is enough the search ends all the same.
+//
+// Mutations, each red: give the last that was too small, or the first that was enough; search on.
+func TestTheLeastMemoryIsEnoughAndAMebibyteLessIsNot(t *testing.T) {
+	t.Parallel()
+	const mebi = int64(1) << 20
+	for _, needs := range []int64{1, mebi, mebi + 1, 3 * mebi, 5<<30 - 1, 5 << 30, 1<<42 - 1} {
+		least := nodebudget.LeastMemory(func(memory int64) bool { return memory >= needs })
+		if least%mebi != 0 || least < needs || least-mebi >= needs {
+			t.Errorf("where %d bytes are enough, the least to the mebibyte is %d", needs, least)
+		}
+	}
+	if got := nodebudget.LeastMemory(func(int64) bool { return false }); got != 1<<42 {
+		t.Errorf("where nothing is enough the search ends at %d", got)
+	}
+}
+
 // A QUESTION'S BOX HOLDS ITS HARNESS AND AS MUCH AGAIN, for the files and the commands of
 // its model, whichever of the harnesses that have a run in one it is.
 //

@@ -1920,7 +1920,7 @@
           ]
         },
         "from": {
-          "description": "The domain the system writes from, such as billing.example.net: what stands behind the @ of its emails' From line. An email counts only where SPF or DKIM proves that domain, or a name below it. A mail service such as gmail.com is refused, since anybody can write from there.",
+          "description": "The domain the system writes from, such as billing.example.net: what stands behind the @ of its emails' From line. An email counts only where SPF or DKIM proves that domain, or a name below it. A mail service such as gmail.com is refused, since anybody can write from there, and so is a domain that a service shares out, such as zendesk.com: name the one customer's part of it, such as acme.zendesk.com.",
           "maxLength": 253,
           "type": [
             "string",

@@ -48,11 +48,16 @@ func TestAThousandLinesADayAreEnough(t *testing.T) {
 			t.Errorf("behind a thousand lines another %q one is kept", want)
 		}
 	}
-	// Of a system's nothing is lost: nobody is told of one that no line is kept of, so it is not
-	// taken, and its sender brings it again.
+	// Strangers can't use up what a listed system has. Of its emails a hundred are taken in a day,
+	// and none is lost: the next one is brought again.
+	for i := range 100 {
+		if s := w.take(ruled(w.private(system("bills"), "maya"), "macros")); s.State != email.StateHeld {
+			t.Fatalf("behind a thousand lines email %d of a system is %s", i+1, words(s))
+		}
+	}
 	if s := w.take(ruled(w.private(system("bills"), "maya"), "macros")); s.State != "" || s.Room.May != email.MayLater ||
-		s.Room.Limit != book.LimitLines || !s.Room.Until.After(w.time()) { //fixedwait:stated the clock of the book, which the test sets
-		t.Errorf("behind a thousand lines one that a system sent is %s", words(s))
+		s.Room.Limit != book.LimitWriter || !s.Room.Until.After(w.time()) { //fixedwait:stated the clock of the book, which the test sets
+		t.Errorf("behind a hundred of its own it is %s", words(s))
 	}
 	// Nor beside one that a model was asked about.
 	if s := w.take(ruled(again(known), "macros")); s.State != email.StateRefused {

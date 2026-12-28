@@ -325,3 +325,14 @@ func (e *Engine) testEmailBuilds(ctx context.Context) coord.MailTest {
 	return coord.MailTest{Answer: coord.MailYes,
 		Said: "Every server runs a Crewlet that can take on the work an email starts."}
 }
+
+// testEmailSettings is the test `settings`: whether this server takes on work ([Engine.admits]). One that
+// couldn't take on the newest settings, while another one runs them, leaves its work to the others, and an
+// email that comes or goes by settings which the company has replaced can't be taken back.
+func (e *Engine) testEmailSettings(context.Context) coord.MailTest {
+	if !e.admits() {
+		return refuses("This server couldn't take on the company's newest settings, which another one runs, so it takes on no work. " +
+			"The dashboard says what kept it from them, under Settings, Nodes. Email goes on here once it runs them.")
+	}
+	return coord.MailTest{Answer: coord.MailYes, Said: "No other server runs newer settings that this one couldn't take on."}
+}

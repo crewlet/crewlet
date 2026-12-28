@@ -28,7 +28,7 @@ const closed = (gone, code) => {
 const settle = async () => {
   for (let i = 0; i < 50; i++) await new Promise((done) => immediate(done))
 }
-mock.timers.enable({ apis: ["setTimeout"] })
+mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 })
 
 const options = JSON.parse(process.argv[2])
 const did = []

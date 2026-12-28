@@ -92,7 +92,9 @@ type OAuthDiscovery struct {
 // engine through [ServerNamedClient] alone.
 type OAuthEndpoints struct {
 	// Server is the server's own address, the one the documents were read
-	// for: every other address here is judged against its origin.
+	// for: every other address here is judged against its origin. Empty for
+	// addresses that no person of the company's gave (ADR-0178), which are
+	// each somebody else's.
 	Server string
 	// Resource is the resource the protected-resource metadata names, which
 	// a token is asked for (RFC 8707).
@@ -127,6 +129,9 @@ type OAuthEndpoints struct {
 	// resource's own.
 	Scopes         []string
 	ResourceScopes bool
+	// ScopeSeparator is what stands between two scopes, "" for the space
+	// that RFC 6749 has.
+	ScopeSeparator string
 	// OfflineAccess is whether the authorization server lists the
 	// offline_access scope (OpenID Connect's ask for a refresh token).
 	OfflineAccess bool
@@ -311,15 +316,15 @@ func ResourceServes(resource, raw string) bool {
 // server or its metadata named, is sent with, and the address parsed: on the
 // server's own origin, the client its address is dialled with (the
 // operator's, ADR-0072); on any other, https alone and through the
-// public-address guard ([httpx.Guarded]). Neither follows a redirect, and
-// each request is bounded by budget.
+// public-address guard ([httpx.Guarded]), and so is every address where server
+// is empty. Neither follows a redirect, and each request is bounded by budget.
 //
 // THE ONE RULE for every address a sign-in reaches, the metadata this check
 // reads and the token, registration and revocation endpoints a sign-in
 // sends to, so no request a remote party named is dialled another way.
 func ServerNamedClient(server, address string, budget time.Duration) (*http.Client, *url.URL, error) {
 	typed, err := url.Parse(server)
-	if err != nil || typed.Host == "" {
+	if err != nil || typed.Host == "" && server != "" {
 		return nil, nil, fmt.Errorf("the server %s is not an address", shownAddress(server))
 	}
 	u, err := url.Parse(address)
@@ -328,7 +333,7 @@ func ServerNamedClient(server, address string, budget time.Duration) (*http.Clie
 			why: "is not an address"}
 	}
 	client := httpx.Client(budget)
-	if !sameOrigin(u, originOfURL(typed)) {
+	if server == "" || !sameOrigin(u, originOfURL(typed)) {
 		// THE SERVER NAMED IT: an address on another origin is reached
 		// through the guard, over TLS or not at all (ADR-0072).
 		if !strings.EqualFold(u.Scheme, "https") {

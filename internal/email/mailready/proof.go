@@ -1,6 +1,7 @@
 package mailready
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/netip"
@@ -12,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email/mailout"
 	"github.com/crewlet/crewlet/internal/email/mailproof"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
+	"github.com/crewlet/crewlet/internal/httpx"
 )
 
 // standIn is an address on the public internet that is none of the company's: for a proof that needs
@@ -127,43 +129,77 @@ func (j judge) spf(ctx context.Context) coord.MailTest {
 }
 
 // relayed is whether the SPF entry, which can be used, can list the relay. WHICH SERVERS A RELAY
-// SENDS FROM ONLY ITS OWNER KNOWS, so an entry that lists anybody but the company's own servers is
-// taken for one that lists it. One that was entered before there was a relay is found: it has
+// SENDS FROM ONLY ITS OWNER KNOWS, so an entry that lists anybody but the company's own mail servers
+// is taken for one that lists it. One that was entered before there was a relay is found: it has
 // others refuse every email, however well it is signed.
 func (j judge) relayed(ctx context.Context, enter string) coord.MailTest {
-	ctx, cancel := context.WithTimeout(ctx, aQuestion)
+	ctx, cancel := context.WithTimeout(ctx, aProof)
 	defer cancel()
-	switch found, err := j.dns.LookupTXT(ctx, j.at(TestSPF)+"."); {
+	others, err := j.listsOthers(ctx)
+	beside := false
+	if err == nil && !others {
+		beside, err = j.relayBeside(ctx)
+	}
+	switch {
 	case err != nil:
 		return silent(TestSPF, "the SPF entry of "+j.Domain)
-	case !slices.ContainsFunc(found, j.listsOthers):
-		return no(TestSPF, "The SPF entry of %s lists nobody but this server, and your agents' email leaves from your relay. "+
-			"Put this in its place: %s", j.Domain, enter)
+	case others:
+		return yes(TestSPF, "%s has an SPF entry that lists others than this server. Whether your relay, %s, is among them its own "+
+			"pages tell you.", j.Domain, j.Relay)
+	case beside:
+		return yes(TestSPF, "The SPF entry of %s lists nobody but this server. That is right while your relay, %s, sends from the "+
+			"same address.", j.Domain, j.Relay)
 	}
-	return yes(TestSPF, "%s has an SPF entry that lists others than this server. Whether your relay, %s, is among them its own "+
-		"pages tell you.", j.Domain, j.Relay)
+	return no(TestSPF, "The SPF entry of %s lists nobody but this server, and your agents' email leaves from your relay. "+
+		"Put this in its place: %s", j.Domain, enter)
 }
 
-// listsOthers is whether text is an SPF entry with anybody in it but the company's own mail
-// servers (RFC 7208 section 5), whom it may name by their addresses, by their name, or as the
-// ones that take the domain's email. Its last word is about nobody by name.
-func (j judge) listsOthers(text string) bool {
-	terms := strings.Fields(strings.ToLower(text))
-	if len(terms) == 0 || terms[0] != "v=spf1" {
-		return false
+// relayBeside is whether the relay may send from an address of the company's mail servers: it has one of
+// them, or none on the internet, as a server on the company's own network.
+func (j judge) relayBeside(ctx context.Context) (bool, error) {
+	at, err := j.points(ctx, j.Relay)
+	return err == nil && !slices.ContainsFunc(at, func(a netip.Addr) bool {
+		return httpx.Public(a) && !slices.Contains(j.Addresses, a)
+	}), err
+}
+
+// listsOthers is whether the SPF entry has anybody in it but the company's own mail servers (RFC
+// 7208 section 5), whom it may name by their addresses, by a name that leads to them, or as the ones
+// that take the domain's email. A term with a minus lists nobody, "all" is about nobody by name, and
+// nothing behind it counts. A NETWORK IS OTHERS', the one around this server too: a relay of the
+// company's own can stand in it, and a no would hold back every email.
+func (j judge) listsOthers(ctx context.Context) (bool, error) {
+	found, err := j.dns.LookupTXT(ctx, j.at(TestSPF)+".")
+	if err != nil {
+		return false, err
 	}
-	return slices.ContainsFunc(terms[1:], func(term string) bool {
-		what, whom, _ := strings.Cut(strings.TrimLeft(term, "+-?~"), ":")
-		switch what {
-		case "all", "mx":
-			return whom != ""
-		case "a":
-			return !j.is(whom, j.Server) && !j.is(whom, j.Outgoing)
-		case "ip4":
-			return !slices.ContainsFunc(j.Addresses, func(a netip.Addr) bool { return strings.TrimSuffix(whom, "/32") == a.String() })
+	var terms []string
+	for _, text := range found {
+		if all := strings.Fields(strings.ToLower(text)); len(all) > 0 && all[0] == "v=spf1" {
+			terms = all[1:] // the only one, or it couldn't be used
 		}
-		return true
-	})
+	}
+	end := slices.IndexFunc(terms, func(term string) bool { return strings.TrimLeft(term, "+-?~") == "all" })
+	if end >= 0 {
+		terms = terms[:end]
+	}
+	for _, term := range terms {
+		what, whom, _ := strings.Cut(strings.TrimLeft(term, "+?~"), ":")
+		modifier, _, modifies := strings.Cut(what, "=")
+		switch {
+		case strings.HasPrefix(what, "-"), modifies && (modifier != "redirect" || end >= 0):
+		case what == "mx" && whom == "", what == "a" && (j.is(whom, j.Server) || j.is(whom, j.Outgoing)):
+		case what == "ip4" && slices.ContainsFunc(j.Addresses, func(a netip.Addr) bool { return strings.TrimSuffix(whom, "/32") == a.String() }):
+		case what == "a" && !strings.ContainsAny(whom, "%/"): // a name, and nothing to be worked out
+			at, err := j.points(ctx, cmp.Or(whom, j.Domain))
+			if err != nil || slices.ContainsFunc(at, func(a netip.Addr) bool { return !slices.Contains(j.Addresses, a) }) {
+				return true, err
+			}
+		default:
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // meant is whether a text at the name of a test's entry was to be that entry, though nobody takes

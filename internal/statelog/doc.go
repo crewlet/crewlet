@@ -290,15 +290,6 @@
 // ([GateReserveFleet] peers' largest appends in flight, plus [GateRoom]) and a sixteenth of the
 // ceiling ([GateReserveDivisor]).
 //
-// # The capacity operation's state machine
-//
-// A resize is unsafe while anything publishes, so the fleet restarts into a mode with every broker
-// and no publisher, and the operation's record IS the exclusion ([coord.MaintenanceOperation]). It
-// records who is running BEFORE issuing anything, and is SEALED once every participant's process
-// has been replaced by one booted into seal mode; only a sealed operation is verified, only a
-// verified one confirmed and deleted. The transitions are stated here only, a restated one being a
-// second state machine ([SealRestarts], [Retire]).
-//
 // # The alarm table borrows every threshold it fires at
 //
 // The rule is ADR-0015: an alarm never invents a number, it fires at one some OTHER

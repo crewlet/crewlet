@@ -147,7 +147,7 @@ func TestWhatIsWrongWithAChangeIsSaidInOneOrder(t *testing.T) {
 		f := newToldFleet()
 		f.started(t, "node-b", nil).DrainAtOnce(t.Context(), ada)
 		e := f.node(t, "node-a", "1", nil)
-		e.askedMode = statelog.ModeSeal
+		e.askedMode = statelog.ModeMaintenance
 		reserved(e, budgetOf{Committed: 9 * gib, Limit: 90 * gib, Source: jetstream.BudgetServerStore})
 		// file has the node go by one that holds more, whose command line wouldn't go with four turns at once, and which it
 		// wouldn't start with.
@@ -185,8 +185,13 @@ func TestWhatIsWrongWithAChangeIsSaidInOneOrder(t *testing.T) {
 			{"settings_kept unreadable", func() { writeSettings(t, e.settingsFile.File.Path(), well) }},
 			{"settings_moved", func() { c.Base = "" }},
 			{"invalid", asks(`{"store": {"path": "/srv/b.db"}, "node": {"max_concurrent": -1, "roles": ["data"]},
-				"logging": {"level": "info"}, "api": {"host": "0.0.0.0"}, "stream": {"store_max_bytes": 8589934592}}`)},
+				"logging": {"level": "info"}, "api": {"host": "${NOBODY}"}, "stream": {"replicas": 3, "store_max_bytes": 8589934592}}`)},
 			{"settings_procedure store.path", asks(`{"node": {"max_concurrent": -1, "roles": ["data"]},
+				"logging": {"level": "info"}, "api": {"host": "${NOBODY}"}, "stream": {"replicas": 3, "store_max_bytes": 8589934592}}`)},
+			{"settings_fleet stream.replicas", asks(`{"node": {"max_concurrent": -1, "roles": ["data"]},
+				"logging": {"level": "info"}, "api": {"host": "${NOBODY}"}, "stream": {"store_max_bytes": 8589934592}}`)},
+			// Which nothing on this node answers for.
+			{"settings_invalid api.host", asks(`{"node": {"max_concurrent": -1, "roles": ["data"]},
 				"logging": {"level": "info"}, "api": {"host": "0.0.0.0"}, "stream": {"store_max_bytes": 8589934592}}`)},
 			{"settings_invalid node.max_concurrent", asks(`{"node": {"max_concurrent": 4, "roles": ["data"]},
 				"logging": {"level": "info"}, "api": {"host": "0.0.0.0"}, "stream": {"store_max_bytes": 8589934592}}`)},
@@ -237,7 +242,7 @@ func TestAChangeOfItsSettingsRestartsTheNode(t *testing.T) {
 		e := f.started(t, "node-a", nil)
 		s := goesBy(t, e, "node: {max_concurrent: 2} # The rack by the door.\n")
 		var checked []string
-		e.askedMode, s.CheckStart = statelog.ModeSeal, func(_ context.Context, file string) error {
+		e.askedMode, s.CheckStart = statelog.ModeMaintenance, func(_ context.Context, file string) error {
 			text, err := os.ReadFile(file)
 			checked = append(checked, string(text))
 			return err
@@ -255,7 +260,7 @@ func TestAChangeOfItsSettingsRestartsTheNode(t *testing.T) {
 		}
 		is := f.trace(t, e)
 		if !is.Stands || is.Says.Reason != coord.AwayRestart || is.Says.By != ada.Name || out.entry == nil ||
-			!is.Says.Since.Equal(out.entry.Since) || is.Mode != statelog.ModeSeal || !is.Told || !e.orders.down.is() {
+			!is.Says.Since.Equal(out.entry.Since) || is.Mode != statelog.ModeMaintenance || !is.Told || !e.orders.down.is() {
 			t.Errorf("the node, which says %+v, is %+v, want it to restart for ada as it was asked to run", out.entry, is)
 		}
 		if stays, _ := f.goes("node-a"); stays != nil {
@@ -296,7 +301,7 @@ func TestAChangeThatIsOnlyCheckedLeavesNoTrace(t *testing.T) {
 		e := f.started(t, "node-a", nil)
 		f.started(t, "node-b", nil)
 		goesBy(t, e, "")
-		e.askedMode = statelog.ModeSeal
+		e.askedMode = statelog.ModeMaintenance
 		c := changes(`{"api": {"external_url": "https://crewlet.example.com"}, "node": {"max_concurrent": 4}}`)
 		c.Check = true
 		before := f.trace(t, e)
@@ -587,7 +592,7 @@ func TestANodeThatRestartsTakesAChangeAlong(t *testing.T) {
 		f := newToldFleet()
 		e, turn := f.working(t, "node-a")
 		s := goesBy(t, e, "node: {max_concurrent: 2, labels: {zone: eu}}\n")
-		e.askedMode = statelog.ModeSeal
+		e.askedMode = statelog.ModeMaintenance
 		take := func(patch string, more func(*SettingsChange)) coord.NodeAway {
 			t.Helper()
 			c := changes(patch)
@@ -685,7 +690,7 @@ func TestAChangeThatCannotBeMadeAfterAllIsNoOrder(t *testing.T) {
 					mustTake(t, e, order)
 				}
 				edited := holdsNow(t, s) + "# Edited as the next start was checked.\n"
-				e.askedMode, s.CheckStart = statelog.ModeSeal, func(context.Context, string) error {
+				e.askedMode, s.CheckStart = statelog.ModeMaintenance, func(context.Context, string) error {
 					writeSettings(t, s.File.Path(), edited)
 					return nil
 				}
@@ -816,7 +821,7 @@ func TestWhatAChangeBringsIsToldFromWhatWasSo(t *testing.T) {
 					e.backends.Coord = unlistedLeases{e.backends.Coord}
 				}
 				goesBy(t, e, "backup: {enabled: false}\n") // Which nobody is named to make up for.
-				judged, err := e.settingsFile.judge("node-c", true, changes(`{"node": {"max_concurrent": 4},
+				judged, err := e.settingsFile.judge(e.settingsReader(), changes(`{"node": {"max_concurrent": 4},
 					"api": {"external_url": "https://crewlet.example.com"}, "artifacts": {"limits": {"artifacts": 500}},
 					"stream": {"store_max_bytes": 8589934592}}`))
 				if err != nil {
@@ -872,7 +877,7 @@ func TestTheTagIsOfAllThatTheNodeSays(t *testing.T) {
 		s := goesBy(t, e, "node: {max_concurrent: 2}\n")
 		tag := func() string {
 			t.Helper()
-			says, err := e.ownSettings()
+			says, err := e.ownSettings(t.Context())
 			if err != nil || says.Tag == "" {
 				t.Fatalf("it says %+v (%v)", says, err)
 			}

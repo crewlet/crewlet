@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -23,13 +24,14 @@ import (
 // plays pi's events as 1.6.0 and 1.11.0 do (measured): its first turn runs the
 // bash calls $HOME/plan.json names, each in a session and group of its own with
 // pi's mark in its environment, and a `service`, a program that a call starts in
-// a session of the program's own; each turn after answers and calls nothing. As
+// a session of the program's own; each turn after answers and calls nothing but,
+// once it has been handed a note, `later`'s. As
 // the agent finishes it waits for agent_before_settle and takes another turn
 // where that says to, putting what it was handed in $HOME/handed; the plan's
 // `settle` has it not wait, or not ask at all. A SIGTERM shuts it down once the
 // handler it waits for has returned, and it exits once nothing holds its event
 // loop: what the extension leaves open keeps it.
-const piHoldStandIn = `import { appendFileSync, readFileSync } from "node:fs"
+const piHoldStandIn = `import { appendFileSync, existsSync, readFileSync } from "node:fs"
 import { spawn } from "node:child_process"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
@@ -63,31 +65,47 @@ const bash = (file, argv) => new Promise((done) => spawn(file, argv, { detached:
 // A COMMAND LEFT BEHIND IS ITSELF BEFORE ITS CALL ENDS: forked and not yet run, it is
 // still listed as the shell that forked it.
 const started = ' while case "$(ps -o args= -p $!)" in "/bin/sh -c "*) :;; *) false;; esac; do sleep 0.01; done'
-const turn = async (calls) => {
+// noted has a person's note come at this point, where the plan says so, and waits until the extension has it.
+const noted = async (at) => {
+  if (plan.noted !== at) return
+  await fetch(plan.reached)
+  while (!existsSync(join(home, "noted"))) await new Promise((done) => setTimeout(done, 20))
+}
+const hand = (entries) => entries.filter((entry) => entry.type === "custom_message").forEach((entry) =>
+  appendFileSync(join(home, "handed"), entry.customType + " " + (entry.content.includes(plan.note) ? plan.note : entry.content) + "\n"))
+const later = plan.later ?? []
+const turn = async (calls, at) => {
   await fire("turn_start", {})
   for (const command of calls) {
+    await fire("tool_execution_start", { toolCallId: "c" })
     if (command.service) await bash(process.execPath, ["-e",
       "require('child_process').spawn(" + JSON.stringify(command.service[0]) + "," + JSON.stringify(command.service.slice(1)) + ",{detached:true,stdio:'ignore'}).unref()"])
     else await bash("/bin/sh", ["-c", command.endsWith("&") ? command + started : command])
+    await fire("tool_execution_end", { toolCallId: "c" })
   }
+  await noted(at)
   out({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "done" }], stopReason: "stop" } })
-  await fire("turn_end", { outcome: "completed", entries: [] })
+  const end = await fire("turn_end", { outcome: "completed", entries: [] })
+  if (!end?.continue) return
+  hand(end.entries)
+  await turn(later.splice(0))
 }
 await import(pathToFileURL(args[args.indexOf("-e") + 1]).href).then((m) => m.default(pi))
 await fire("session_start", {})
 out({ type: "session", version: 3, id, timestamp: new Date().toISOString(), cwd: process.cwd() })
 await fire("before_agent_start", { systemPromptOptions: { sections: {} } })
 await fire("agent_start", {})
-await turn(plan.calls)
+await turn(plan.calls, "working")
+if (plan.noted === "ending") await turn([], "ending")
+await noted("settling")
 for (;;) {
   if (plan.settle === "never asked") break
   settling = fire("agent_before_settle", { entries: [] })
   if (plan.settle === "not waited for") break
   const answer = await settling
   if (!answer?.continue) break
-  for (const entry of answer.entries) appendFileSync(join(home, "handed"), entry.customType + " " +
-    (entry.content.includes(plan.note) ? plan.note : entry.content) + "\n")
-  await turn([])
+  hand(answer.entries)
+  await turn(later.splice(0))
 }
 await fire("agent_settled", {})
 out({ type: "agent_settled", aborted: false })
@@ -103,6 +121,8 @@ type piHoldEngine struct {
 	reports []sandbox.HoldReport
 	asked   chan struct{} // holds one word for the first report
 	kept    chan struct{} // closed once a run is held on after its agent's answer
+	keep    func()        // closes kept, once: a held run's answer does, or a stand-in at its plan's `noted`
+	noted   func()        // called once the run has the person's note, nil for none
 }
 
 // piHoldNote is a person's note, there for a run once it is held on.
@@ -113,6 +133,9 @@ func (e *piHoldEngine) notes(w http.ResponseWriter, r *http.Request) {
 	ready := e.kept
 	if r.URL.Query().Get("after") != "0" {
 		ready = nil // it has the one there is: the poll waits until it is given up
+		if e.noted != nil {
+			e.noted()
+		}
 	}
 	select {
 	case <-ready:
@@ -124,7 +147,7 @@ func (e *piHoldEngine) notes(w http.ResponseWriter, r *http.Request) {
 func newPiHoldEngine(t *testing.T, silent bool, choose func(sandbox.RunHold, coord.StoreNow[coord.InRuns]) sandbox.RunHold) *piHoldEngine {
 	t.Helper()
 	e := &piHoldEngine{asked: make(chan struct{}, 1), kept: make(chan struct{})}
-	keptOnce := sync.OnceFunc(func() { close(e.kept) })
+	e.keep = sync.OnceFunc(func() { close(e.kept) })
 	e.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			Work      []sandbox.HeldWork `json:"work"`
@@ -137,11 +160,19 @@ func newPiHoldEngine(t *testing.T, silent bool, choose func(sandbox.RunHold, coo
 			e.notes(w, r)
 			return
 		}
+		if strings.HasSuffix(r.URL.Path, "/reached") {
+			e.keep()
+			return
+		}
 		raw, _ := io.ReadAll(r.Body)
 		if err := json.Unmarshal(raw, &in); err != nil {
 			t.Errorf("a report reads %s: %v", raw, err)
 		}
-		report := sandbox.HoldReport{Work: in.Work, Said: in.Said, Tells: in.Tells, Working: in.Working, StepsLeft: -1}
+		report := sandbox.HoldReport{Work: in.Work, Said: in.Said, Tells: in.Tells, Working: in.Working, StepsLeft: -1,
+			TurnAges: map[string]time.Duration{}}
+		for id, ms := range turnAges(raw) {
+			report.TurnAges[id] = time.Duration(ms) * time.Millisecond
+		}
 		if in.StepsLeft != nil {
 			report.StepsLeft = *in.StepsLeft
 		}
@@ -150,7 +181,7 @@ func newPiHoldEngine(t *testing.T, silent bool, choose func(sandbox.RunHold, coo
 		defer e.mu.Unlock()
 		e.reports = append(e.reports, report)
 		if report.Said > 0 && !report.Working {
-			keptOnce()
+			e.keep()
 		}
 		select {
 		case e.asked <- struct{}{}:
@@ -198,6 +229,11 @@ func TestAPiRunAsksWhatBecomesOfTheCommandsItsAgentLeft(t *testing.T) {
 		note   bool // a person's note comes once the run is held on
 		cap    int  // the run's turn cap
 		end    bool // ask the job to end once it has asked the engine
+		// noted is when a person's note comes before any rest (the stand-in's
+		// `noted`), the agent having chosen `end` by then, and later what it starts
+		// once it has the note.
+		noted string
+		later []any
 		// handed is what the agent was put, stopped what ended with the run,
 		// and why the engine's word on its end.
 		handed, stopped []string
@@ -210,6 +246,16 @@ func TestAPiRunAsksWhatBecomesOfTheCommandsItsAgentLeft(t *testing.T) {
 			handed: []string{"crewlet-hold asked: unchosen", "crewlet-hold asked: finished"}, why: sandbox.WhyFinished},
 		"a person's note while it is held": {calls: []any{"sleep 6 &"}, choose: keep, note: true,
 			handed: []string{"crewlet-hold asked: unchosen", "crewlet-note " + piHoldNote, "crewlet-hold asked: finished"}, why: sandbox.WhyFinished},
+		// A NOTE TAKEN AS THE AGENT RESTS OPENS A TURN, whose work the choice before it
+		// was not for; one it gets at work is in the turn it has.
+		"a note as its last request ends": {calls: []any{"sleep 307 &"}, noted: "ending", later: []any{"sleep 308 &"},
+			handed:  []string{"crewlet-note " + piHoldNote, "crewlet-hold asked: unchosen", "crewlet-hold asked: unchosen"},
+			stopped: []string{"sleep 307", "sleep 308"}, why: sandbox.WhyChosen},
+		"a note as it settles": {calls: []any{"sleep 309 &"}, noted: "settling", later: []any{"sleep 310 &"},
+			handed:  []string{"crewlet-note " + piHoldNote, "crewlet-hold asked: unchosen", "crewlet-hold asked: unchosen"},
+			stopped: []string{"sleep 309", "sleep 310"}, why: sandbox.WhyChosen},
+		"a note while it works": {calls: []any{"sleep 311 &"}, noted: "working", later: []any{"sleep 312 &"},
+			handed: []string{"crewlet-note " + piHoldNote}, stopped: []string{"sleep 311", "sleep 312"}, why: sandbox.WhyChosen},
 		"a cap that is spent":  {calls: []any{"sleep 305 &"}, cap: 1, stopped: []string{"sleep 305"}},
 		"nothing left running": {calls: []any{"true"}},
 		"a command with a variable in it": {calls: []any{`sh -c 'sleep 306; :' "probe-$SEAT_WORD-end" &`},
@@ -226,13 +272,24 @@ func TestAPiRunAsksWhatBecomesOfTheCommandsItsAgentLeft(t *testing.T) {
 			bin := executor.PathsFor(box).BinDir()
 			writeBoxStandIn(t, box, bin+"/pi-standin.mjs", piHoldStandIn)
 			writeBoxStandIn(t, box, bin+"/pi", "#!/bin/sh\nexec "+shellword.Quote(node)+" "+shellword.Quote(bin+"/pi-standin.mjs")+" \"$@\"\n")
-			plan, _ := json.Marshal(map[string]any{"calls": c.calls, "settle": c.settle, "note": piHoldNote})
+			if c.noted != "" {
+				engine.noted = sync.OnceFunc(func() {
+					engine.mu.Lock()
+					defer engine.mu.Unlock()
+					engine.hold = engine.hold.Choose(sandbox.HoldEnd, nil, 0, coord.StoreNowOn[coord.InRuns](time.Now()))
+					if err := os.WriteFile(box.Home()+"/noted", nil, 0o600); err != nil {
+						t.Error(err)
+					}
+				})
+			}
+			plan, _ := json.Marshal(map[string]any{"calls": c.calls, "settle": c.settle, "note": piHoldNote, "noted": c.noted, "later": c.later,
+				"reached": engine.URL + "/reached"})
 			if err := box.WriteFile(t.Context(), box.Home()+"/plan.json", plan); err != nil {
 				t.Fatal(err)
 			}
 			req := sandbox.RunRequest{Brief: "begin", Hold: engine.URL + "/mcp/t/hold", Limits: sandbox.Limits{MaxTurns: c.cap},
 				Env: map[string]string{"SEAT_WORD": "planted-306-word"}}
-			if c.note {
+			if c.note || c.noted != "" {
 				req.Steer = sandbox.SteerWiring{Server: "crewlet", Tool: "steer_take", URL: engine.URL + "/mcp/t"}
 			}
 			handle, err := runner.Start(t.Context(), box, req)

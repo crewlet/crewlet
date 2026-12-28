@@ -816,7 +816,7 @@ test("a node told to restart is a row about that node", async () => {
           type: "node_ordered",
           actor: "ada",
           failed: false,
-          summary: "ada told node-b to restart in seal mode",
+          summary: "ada told node-b to restart in maintenance mode",
           tags: { node: "node-a", action: "restart", ordered_node: "node-b" },
         }),
       ],
@@ -826,12 +826,44 @@ test("a node told to restart is a row about that node", async () => {
   });
   mount();
   await waitFor(() =>
-    expect(screen.getByText("Told node-b to restart in seal mode.")).toBeTruthy(),
+    expect(screen.getByText("Told node-b to restart in maintenance mode.")).toBeTruthy(),
   );
   const row = screen.getByText("node restart").closest(".crewlet-data-grid__row") as HTMLElement;
   expect(within(row).getByRole("link", { name: "node-b" }).getAttribute("href")).toBe(
     "#/settings/nodes/node-b",
   );
+  expect(within(row).getByText("Nodes")).toBeTruthy();
+});
+
+// A CHANGE OF WHAT THE WHOLE FLEET HAS ONE VALUE OF IS A ROW ABOUT EVERY NODE, and not about the
+// one that took the request, which is the row's own node.
+//
+// Mutation: read the row's node for its subject, or leave the type out of what is read.
+test("a change of the whole fleet's settings is a row about every node", async () => {
+  serving({
+    events: {
+      events: [
+        runtimeEvent({
+          id: "ev-fleet",
+          type: "fleet_settings_changed",
+          actor: "ada",
+          failed: false,
+          summary: "ada changed for the whole fleet: stream.replicas from 1 to 3",
+          tags: { node: "node-a" },
+        }),
+      ],
+      next: null,
+      exhausted: true,
+    },
+  });
+  mount();
+  await waitFor(() =>
+    expect(
+      screen.getByText("Changed for the whole fleet: stream.replicas from 1 to 3."),
+    ).toBeTruthy(),
+  );
+  const row = screen.getByText("fleet settings").closest(".crewlet-data-grid__row") as HTMLElement;
+  expect(within(row).getByText("Every node")).toBeTruthy();
   expect(within(row).getByText("Nodes")).toBeTruthy();
 });
 

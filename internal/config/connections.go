@@ -128,15 +128,15 @@ func (f form) unanswered() []*module.Setting {
 }
 
 // keptReads is every value the engine keeps for f under a name of its own
-// making, at the connection it is kept for. One that is issued is kept nowhere,
-// so nobody has to be told not to clear it out.
+// making, at the connection it is kept for. One that is issued is kept nowhere, and a
+// person's sign-in under no such name, so nobody has to be told not to clear it out.
 func (f form) keptReads() []Reference {
 	var out []Reference
 	add := func(value string) {
 		out = append(out, Reference{Path: f.path.String(), Name: f.space.SecretName(value, f.agent)})
 	}
 	for _, k := range f.Keeps {
-		if k.Issued == nil {
+		if k.Stored() {
 			add(k.Name)
 		}
 	}
@@ -190,7 +190,7 @@ func (c *Company) forms(of func(connection string) (*module.Definition, bool)) i
 	return func(yield func(form) bool) {
 		for _, name := range c.Connections() {
 			if d, ok := of(name); ok && !yield(form{Party: &d.Company, module: d, connection: name, space: c.space(name), on: true,
-				path: entry(field("integrations"), name), values: c.Integrations.Connections[name].Settings}) {
+				path: entry(field("integrations"), name), values: d.Company.WithUnits(c.Integrations.Connections[name].Settings, c.UnitsName)}) {
 				return
 			}
 		}

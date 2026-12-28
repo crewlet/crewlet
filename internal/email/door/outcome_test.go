@@ -30,7 +30,7 @@ func full(o Outcome) verdict {
 var (
 	yeses  = []Outcome{Open, Silent, Accepted, Held, Automatic, Returned, Again, Dropped}
 	laters = []Outcome{Closed, PrivateClient, NoProxyLine, Busy, NetworkBusy, Alone, LaterDirectory, LaterChecks, LaterBook, LaterServer,
-		LaterPlace, LaterRoom, LaterDNS, LaterWord, LaterFault, Unfinished}
+		LaterPlace, LaterRoom, LaterDNS, LaterClosed, LaterWord, LaterFault, Unfinished}
 	noes = []Outcome{NoSuchAddress, Broken, TooLong, NoWriter, FromHere, Unproven, OtherDomain, OwnDomain, Program, Script, Macros,
 		LockedArchive, SealedArchive, Bulk, ShutOut, NoRoom, Stopped}
 )

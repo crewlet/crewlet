@@ -59,7 +59,7 @@ func (e Email) validateRelay(path Path) error {
 		p.add(at(path, "username"), ErrMissing, "a relay needs the user name of your account there, since nothing is sent through "+
 			"one that asks for no login")
 	case strings.ContainsFunc(r.Username, unicode.IsControl):
-		p.add(at(path, "username"), ErrShape, "the user name holds a line break or another sign that nobody sees: write it on one line")
+		p.add(at(path, "username"), ErrShape, "the user name holds a line break or another character that nobody sees: write it on one line")
 	}
 	if r.Password == "" {
 		p.add(at(path, "password"), ErrMissing, "a relay needs the password of your account there: write it as a reference, such "+

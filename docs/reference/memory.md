@@ -12,7 +12,8 @@ boot, naming the shortfall, where the lines it cannot do without are past it. Th
 ones for [modules' programs](../getting-started/configuration.md#a-modules-program),
 for [Ask Crewlet's box](../guides/assistant.md#its-box) and for the
 [agents' email](../concepts/email.md) are not among those: a node too small for one
-keeps none, and one that keeps none for email takes no email.
+keeps none, and one too small for email's takes no email. A node that started before
+the company had email keeps email's line from its next start on.
 What a line is for decides whether it counts against the Go runtime's own limit
 ([The engine's memory limit](../guides/deployment.md#the-engines-memory-limit)):
 the executor's pools, the answers in flight, the serving share and the engine's

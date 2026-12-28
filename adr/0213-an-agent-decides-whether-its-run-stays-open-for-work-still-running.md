@@ -44,6 +44,12 @@ The box asks the engine as its main agent comes to rest, naming what still
 runs; the engine answers from the choice on the run's record: put this note to
 the agent, hold, or end.
 
+**A choice is for the work its agent knew of**: what its turn, from rest to
+rest, and those before it started, or the work it named. A box says how long ago
+the turn that started a piece of work opened, an age and never an instant, since
+its clock is not the engine's. Work of a later turn is asked about, and where a
+box can't tell, the choice covers it.
+
 **Silence loses no more than it did.** An agent that chose nothing is asked
 twice. Then the default policy applies, one rule for every harness: its
 sub-agents are waited for, its shells end with the run. An agent with fewer
