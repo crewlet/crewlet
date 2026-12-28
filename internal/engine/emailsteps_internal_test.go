@@ -2145,6 +2145,13 @@ func signs(e *Engine) {
 	e.email.signing.key = signingKey()
 }
 
+// mayLeave has what e's emails leave by count as found in order, as the tests of its server would.
+func mayLeave(e *Engine) {
+	e.email.server.mu.Lock()
+	defer e.email.server.mu.Unlock()
+	e.email.server.proven = leavesBy(e.Company())
+}
+
 // THE SERVER THAT WAS SLOWER WITH A CHECK TAKES NO DELIVERY FOR IT. Two servers see one email
 // that waits for its check, and by the time that the second one claims it the first has had it
 // checked. What the second would have then is a delivery, which its lane has asked nothing
@@ -2244,6 +2251,7 @@ func TestNoClaimIsLeftBehindAsEmailEnds(t *testing.T) {
 		}
 		e.stopEmail() // So that no lane is faster than the test.
 		signs(e)
+		mayLeave(e)
 		ctx, off := context.WithCancel(t.Context())
 		if err := steps(ctx, t.Context(), e, claimsAsEmailEnds{e.email.book, off}, e.email.road, seen); err != nil {
 			t.Errorf("a step that email's end broke off: %v", err)

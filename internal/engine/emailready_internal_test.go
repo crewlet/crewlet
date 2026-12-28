@@ -181,7 +181,7 @@ func aWorld(address netip.Addr) *mailWorld {
 			"MX outlook.com": {"10 mx.example.org."}, "A mx.example.org": {witnessed[1].String()},
 			"A smtp.gmail.com": {customers[0].String()}, "A smtp.office365.com": {customers[1].String()},
 		},
-		met: map[netip.Addr][]time.Time{}, boxed: map[netip.Addr][]time.Time{}}
+		met: map[netip.Addr][]time.Time{}, boxed: map[netip.Addr][]time.Time{}, cluster: aCluster{visits: map[netip.Addr]int{}}}
 }
 
 // is has the case change the world.

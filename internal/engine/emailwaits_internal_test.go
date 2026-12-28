@@ -500,7 +500,7 @@ func TestWhatArrivesIsWhatWasChecked(t *testing.T) {
 	}
 	road.Carrier, road.Dial = speaks{}, dial // As it is, but for where they lead.
 	r.e.email.signing.key, r.e.email.people = signingKey(), danaSits()
-	r.e.email.server.proven = leavesBy(r.e.Company()) // or nothing leaves
+	mayLeave(r.e)
 	to, err := mailtext.ParseAddress("dana@client.example")
 	if err != nil {
 		t.Fatal(err)

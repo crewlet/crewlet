@@ -135,6 +135,7 @@ func throughARelay(e *Engine) *aRelay {
 	e.email.port.relay = r
 	hasEmail(e, func(m *config.Email) { m.Relay = theRelay })
 	knowsPassword(e, "correct horse")
+	mayLeave(e)
 	return r
 }
 
@@ -318,6 +319,7 @@ func TestAnEmailLeavesByTheWayOfThatMoment(t *testing.T) {
 		}{{}, {theRelay, "correct horse"}, {theRelay, "battery staple"}, {}, {theRelay, "battery staple"}} {
 			hasEmail(e, func(m *config.Email) { m.Relay = c.relay })
 			knowsPassword(e, c.password)
+			mayLeave(e)
 			_, before := r.heard()
 			if _, words := w.toDana(fmt.Sprintf("client-%d.example", i)); w.outside.has(words) != 1 {
 				t.Fatalf("%d: the email arrived %d times", i, w.outside.has(words))

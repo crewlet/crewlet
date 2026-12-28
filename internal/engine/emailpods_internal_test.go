@@ -621,6 +621,7 @@ func TestAnAgentPausedForItsPodGoesOn(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		takeInbox(t, e, q, seat)
 
 		o.is(func(o *mailWorld) { o.cluster.out = map[string]sandbox.Reach{"worker-1": sandbox.Reached} })
 		for n := range 2 {
