@@ -10,9 +10,12 @@ type TrackerBackend = "worklet" | "jira" | "vendor" | "none";
 
 /**
  * The knowledge base a company runs: the engine's own (`doclet`), Confluence,
- * or none. COPIES of `config.KnowledgeBackends`, held by the same gate.
+ * an app that an installed module connects (`vendor`), or none. COPIES of
+ * `config.KnowledgeBackends` and `api.VendorService`, held by the same gate.
+ * Which app a `vendor` is, a reader holding Doclet is told on the `viewer`
+ * answer (`knowledge_vendor`).
  */
-type KnowledgeBackend = "doclet" | "confluence" | "none";
+type KnowledgeBackend = "doclet" | "confluence" | "vendor" | "none";
 
 /**
  * The chat a company runs: Chatlet (`chatlet`), a vendor's (`vendor`,

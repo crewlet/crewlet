@@ -146,11 +146,29 @@ func TestTheCompanysTrackerStays(t *testing.T) {
 		}
 		said := decode(t, res)
 		if res.Code != http.StatusConflict || !strings.Contains(fmt.Sprint(said["detail"]), "is the company's work tracker") ||
-			!strings.Contains(fmt.Sprint(said["hint"]), `"tracker.backend"`) {
+			!strings.Contains(fmt.Sprint(said["hint"]), "tracker.backend") {
 			t.Errorf("a disconnect answered %d: %s", res.Code, res.Body)
 		}
 		if row := s.status.states["backlog"]; row.TearingDown() || s.block(t, "backlog") == nil {
 			t.Errorf("after it the row says %+v, and the document holds %v", row, s.block(t, "backlog"))
 		}
+	}
+}
+
+// THE COMPANY'S WIKI STAYS ON THE SAME TERMS: what it knows is written there.
+func TestTheCompanysWikiStays(t *testing.T) {
+	t.Parallel()
+	s := newSurface(t)
+	s.seedDocument(t, strings.Replace(companyDoc, `"name": "Acme",`, `"name": "Acme", "knowledge": {"backend": "shelf"},
+	"modules": {"shelf": {"source": "ghcr.io/acme/crewlet-shelf", "version": "1.0.0", "digest": "`+shelfDigest+`"}},
+	"integrations": {"shelf": {"settings": {"site": "acme", "key": "${SHELF_KEY}"}}},`, 1))
+	res := s.do(t, http.MethodDelete, "/setup/integrations/shelf", `{"force": true}`, nil)
+	said := decode(t, res)
+	if res.Code != http.StatusConflict || !strings.Contains(fmt.Sprint(said["detail"]), "is the company's knowledge base") ||
+		!strings.Contains(fmt.Sprint(said["hint"]), "knowledge.backend") {
+		t.Errorf("a disconnect answered %d: %s", res.Code, res.Body)
+	}
+	if s.block(t, "shelf") == nil {
+		t.Error("the document has lost its connection")
 	}
 }

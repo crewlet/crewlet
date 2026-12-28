@@ -44,6 +44,7 @@ import {
 import {
   awaitsRestart,
   chatVendorName,
+  knowledgeVendorName,
   trackerVendorName,
   SERVICE_NAMES,
   useBackends,
@@ -96,9 +97,10 @@ export function noticeTitle(
         backends.tracker === "jira" ? "Jira" : trackerVendorName(vendor)
       }`;
     case "knowledge":
-      return backends.knowledge === "confluence"
-        ? "Confluence holds this company's knowledge"
-        : "This company runs no knowledge base";
+      if (backends.knowledge === "none") return "This company runs no knowledge base";
+      return `This company keeps its pages in ${
+        backends.knowledge === "confluence" ? "Confluence" : knowledgeVendorName(vendor)
+      }`;
     case "chat":
       return backends.chat === "vendor"
         ? `This company talks on ${chatVendorName(vendor)}`
@@ -143,7 +145,12 @@ export function ServiceNotice({ service, path }: { service: Service; path: reado
   const backends = useBackends();
   const held = useHeldReading();
   const viewer = useViewer();
-  const vendor = service === "tracker" ? viewer.trackerVendor : viewer.chatVendor;
+  const vendor = {
+    tracker: viewer.trackerVendor,
+    knowledge: viewer.knowledgeVendor,
+    chat: viewer.chatVendor,
+    code: null,
+  }[service];
   // THE ENGINE HAS SAID, or this would not be drawn (`App.tsx` gates on it);
   // a reading still missing draws nothing rather than a guess.
   if (!backends) return null;

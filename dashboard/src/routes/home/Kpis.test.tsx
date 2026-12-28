@@ -54,6 +54,7 @@ const VIEWER: ViewerState = {
   assistantCanAssign: false,
   chatVendor: null,
   trackerVendor: null,
+  knowledgeVendor: null,
 };
 
 function draw(

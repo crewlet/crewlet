@@ -64,6 +64,7 @@ const BOUND: ViewerState = {
   assistantCanAssign: false,
   chatVendor: null,
   trackerVendor: null,
+  knowledgeVendor: null,
 };
 
 /** Signed in, and the directory binds them to no seat. */

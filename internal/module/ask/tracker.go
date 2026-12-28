@@ -12,13 +12,13 @@ import (
 )
 
 const (
-	// projectsWithin bounds a question about the company's projects, which a pass asks
-	// beside its others ([setup.PassDeadline]).
-	projectsWithin = time.Minute
+	// keysWithin bounds a question about the company's projects, or its page spaces, which
+	// a pass asks beside its others ([setup.PassDeadline]).
+	keysWithin = time.Minute
 
-	// maxProjects is how many one question names. A company with more is asked about in
+	// keysAtOnce is how many one question names. A company with more is asked about in
 	// several.
-	maxProjects = 100
+	keysAtOnce = 100
 )
 
 // ProjectsQuestion asks which of these projects the tracker has, each by the key that the
@@ -49,16 +49,8 @@ type ProjectsAnswer struct {
 // NONE IS LACKING where an agent's account could show more than was looked with, which is
 // so before any agent is on there: it may be there for that one.
 func (a *Asker) Lacking(ctx context.Context, projects []string) ([]string, error) {
-	var lacking []string
-	for keys := range slices.Chunk(projects, maxProjects) {
-		may, as, all, err := a.looks(ctx, projectsWithin)
-		if errors.Is(err, ErrNobody) || errors.Is(err, errUnread) || err == nil && !all {
-			return nil, nil
-		}
-		if err != nil {
-			return nil, err
-		}
-		asked, err := a.question(ctx, DoProjects, projectsWithin)
+	return a.lacking(ctx, projects, func(may allowed, as []Agent, keys []string) ([]string, error) {
+		asked, err := a.question(ctx, DoProjects, keysWithin)
 		if err != nil {
 			return nil, err
 		}
@@ -69,8 +61,29 @@ func (a *Asker) Lacking(ctx context.Context, projects []string) ([]string, error
 		if answer.Refused != nil {
 			return nil, answer.Refused
 		}
+		return answer.Projects, nil
+	})
+}
+
+// lacking is which of the company's keys are not among those that there says are.
+func (a *Asker) lacking(ctx context.Context, all []string,
+	there func(may allowed, as []Agent, keys []string) ([]string, error)) ([]string, error) {
+
+	var lacking []string
+	for keys := range slices.Chunk(all, keysAtOnce) {
+		may, as, every, err := a.looks(ctx, keysWithin)
+		if errors.Is(err, ErrNobody) || errors.Is(err, errUnread) || err == nil && !every {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		has, err := there(may, as, keys)
+		if err != nil {
+			return nil, err
+		}
 		for _, key := range keys {
-			if !named(answer.Projects, key) {
+			if !named(has, key) {
 				lacking = append(lacking, key)
 			}
 		}
@@ -79,16 +92,21 @@ func (a *Asker) Lacking(ctx context.Context, projects []string) ([]string, error
 }
 
 func (p *ProjectsAnswer) judge(*module.Definition) error {
-	if p.Refused != nil {
-		return p.Refused.judge()
+	return judgeKeys("project", p.Projects, p.of, p.Refused)
+}
+
+// judgeKeys holds the keys that a program says are there to those it was asked about.
+func judgeKeys(what string, there, of []string, refused *Refused) error {
+	if refused != nil {
+		return refused.judge()
 	}
-	if p.Projects == nil {
-		// A PROGRAM THAT SAYS NOTHING OF THEM would have every project missing.
-		return errors.New("has no projects: name those of the keys that are there, or none in an empty list")
+	if there == nil {
+		// A PROGRAM THAT SAYS NOTHING OF THEM would have every one missing.
+		return fmt.Errorf("has no %ss: name those of the keys that are there, or none in an empty list", what)
 	}
-	for _, key := range p.Projects {
-		if !named(p.of, key) {
-			return fmt.Errorf("names the project %q, which is none that was asked about", Said(key))
+	for _, key := range there {
+		if !named(of, key) {
+			return fmt.Errorf("names the %s %q, which is none that was asked about", what, Said(key))
 		}
 	}
 	return nil
