@@ -477,6 +477,28 @@ func (l *Leader) Next(ctx context.Context, subject string, from uint64) (Message
 	return l.on(msg, subject)
 }
 
+// Past answers the oldest message on subject after the sequence seq, or
+// [ErrNoMessage]; subject may be a filter, as [Leader.Last]'s may.
+//
+// ITS "NONE" IS NOT CONFIRMED, where [Leader.Next]'s is: the newest message on
+// subject confirms that one, whole and of any size, where a listing asks this every
+// time and across links. For a reader that already holds an answer and asks what it
+// lacks: told "none" by a leader that could not open a file ([Leader.Confirm]), it
+// keeps what it has.
+func (l *Leader) Past(ctx context.Context, subject string, seq uint64) (Message, error) {
+	ctx, cancel := l.within(ctx)
+	defer cancel()
+	msg, err := l.get(ctx, server.JSApiMsgGetRequest{Seq: seq + 1, NextFor: subject})
+	if err != nil {
+		return Message{}, err
+	}
+	if msg.Sequence <= seq {
+		return Message{}, fmt.Errorf("jsapi: the leader of %s answered with sequence %d for "+
+			"the next message on %q past %d", l.stream, msg.Sequence, subject, seq)
+	}
+	return l.on(msg, subject)
+}
+
 // on is msg, which the leader answered for subject — refused unless subject
 // names or matches the subject msg is on.
 func (l *Leader) on(msg Message, subject string) (Message, error) {
