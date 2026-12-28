@@ -6,8 +6,9 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"sync"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/email"
@@ -27,33 +28,30 @@ import (
 // keeps the email and comes again. So a server that is behind turns nobody away for good, and
 // nobody is taken for a colleague, or for a stranger, on half an answer.
 
-// emailWho answers from this node's settings and its copy of the accounts.
+// emailWho answers from this node's settings and its copy of the accounts ([newEmailWho]).
 type emailWho struct {
 	engine *Engine
 
-	mu      sync.Mutex
-	carried emailRead[int]      // the most that a live server's build does with email
-	people  emailRead[[]string] // the domains of the people's addresses
+	carried memo[int]      // the most that a live server's build does with email
+	people  memo[[]string] // the domains of the people's addresses
 }
 
-// emailRead is something that was read off the company's records, kept for a while.
-type emailRead[T any] struct {
-	value T
-	at    time.Time // zero for never
+// newEmailWho is who is who on e's node: one for all who ask, since it keeps what it read.
+func newEmailWho(e *Engine) *emailWho {
+	return &emailWho{engine: e,
+		carried: memo[int]{fresh: emailBuildsFor, now: e.now}, people: memo[[]string]{fresh: emailDomainsFor, now: e.now}}
 }
 
-// of is what is kept, or what read says where that is older than age. Under the lock of who
-// asks, so that many who ask at once are one read.
-func (r *emailRead[T]) of(now time.Time, age time.Duration, read func() (T, error)) (T, error) {
-	if !r.at.IsZero() && now.Sub(r.at) < age {
-		return r.value, nil
-	}
-	value, err := read()
-	if err != nil {
-		return value, err
-	}
-	r.value, r.at = value, now
-	return value, nil
+// emailRead is what m holds, or what read says where that is older than m goes by it.
+//
+// ONE READ FOR ALL WHO ASK MEANWHILE, so it doesn't end with the one who asked first: a
+// stranger who hangs up would else fail it for everybody. Each waits no longer than their ctx.
+func emailRead[T any](ctx context.Context, m *memo[T], read func(context.Context) (T, error)) (T, error) {
+	return m.serve(ctx, m.fresh, func(T) bool { return true }, func(context.Context) (T, error) {
+		ctx, done := context.WithTimeout(context.WithoutCancel(ctx), servingRead)
+		defer done()
+		return read(ctx)
+	})
 }
 
 const (
@@ -133,9 +131,7 @@ func (w *emailWho) target(ctx context.Context, c *Company, to mailtext.Address) 
 
 // carriedMost is the most that the build of any live server does with email.
 func (w *emailWho) carriedMost(ctx context.Context) (int, error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.carried.of(w.engine.now(), emailBuildsFor, func() (int, error) {
+	return emailRead(ctx, &w.carried, func(ctx context.Context) (int, error) {
 		leases, records, err := w.engine.statusListings(ctx, coord.NodeStatusRead{Mail: true})
 		if err != nil {
 			return 0, err
@@ -161,7 +157,7 @@ func (w *emailWho) Writer(ctx context.Context, to email.Target, p mailproof.Resu
 		return w.listedWriter(ctx, to, p)
 	}
 	party := email.Party{Who: email.WhoOutsider, Address: p.Writer, Name: p.Name, Proof: provenBy(p)}
-	seat, err := w.seatAt(ctx, p.Writer)
+	_, seat, err := w.engine.emailPeople().At(ctx, p.Writer)
 	if err != nil {
 		return email.Party{}, fmt.Errorf("engine: whether one of the company's people wrote can't be told: %w", err)
 	}
@@ -194,50 +190,85 @@ func provenBy(p mailproof.Result) string {
 	return words.And(by)
 }
 
-// seatAt is the seat of the active person who has exactly this address, and empty for nobody.
-func (w *emailWho) seatAt(ctx context.Context, address mailtext.Address) (string, error) {
-	reader, sealer, err := w.accounts(ctx)
-	if err != nil {
+// emailPeople is what email asks of the company's accounts of one of its people: who has an
+// address as an email comes and as its wake is asked for, and who is in a seat as the turn starts.
+type emailPeople interface {
+	// At is the account and the seat of the active person who has exactly this address, empty
+	// for nobody.
+	At(ctx context.Context, address mailtext.Address) (account, seat string, err error)
+	// In is the account of the active person in seat, and empty for nobody.
+	In(ctx context.Context, seat string) (account string, err error)
+}
+
+// emailPeople is the company's accounts.
+func (e *Engine) emailPeople() emailPeople {
+	if e.email.people != nil {
+		return e.email.people
+	}
+	return emailAccounts{e}
+}
+
+// emailAccounts is [emailPeople] of a node.
+type emailAccounts struct{ engine *Engine }
+
+// In implements [emailPeople] through the router, since a turn also starts on a node that has
+// no accounts of its own.
+func (a emailAccounts) In(ctx context.Context, seat string) (string, error) {
+	person, err := turnRequesters{engine: a.engine}.Requester(ctx, seat)
+	switch {
+	case errors.Is(err, errNoSuchSeat):
+		return "", nil
+	case err != nil || person.ID == uuid.Nil || !person.Stage.MayAct():
 		return "", err
 	}
-	c := w.engine.Company()
-	if c == nil || c.Org == nil {
-		return "", errors.New("this server runs no company yet")
+	return person.ID.String(), nil
+}
+
+// At implements [emailPeople] from this server's own copy of the accounts, held to the end of
+// their log: a mail server has one, and one that is wrong rather than behind is an error.
+func (a emailAccounts) At(ctx context.Context, address mailtext.Address) (account, seat string, err error) {
+	reader, sealer, err := a.copy(ctx)
+	if err != nil {
+		return "", "", err
 	}
-	blinds := w.engine.PersonBlinder()
+	c := a.engine.Company()
+	if c == nil || c.Org == nil {
+		return "", "", errors.New("this server runs no company yet")
+	}
+	blinds := a.engine.PersonBlinder()
 	if blinds == nil {
-		return "", errors.New("this server has no key to look an address up with")
+		return "", "", errors.New("this server has no key to look an address up with")
 	}
 	blinder, err := blinds.Blinder(ctx)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	blind, err := blinder.Email(address.String())
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	end, err := w.engine.IdentityLogEnd(ctx) // BEFORE the rows, which are held to it.
+	end, err := a.engine.IdentityLogEnd(ctx) // BEFORE the rows, which are held to it.
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	row, err := reader.PersonAtAddress(ctx, blind, end)
 	if err != nil || row.Kind != iam.KindPerson || row.Stage != iam.StageActive {
-		return "", err
+		return "", "", err
 	}
 	// A turn works for a seat, so somebody whose seat the company has given up has none here.
 	if seat := c.Org.SeatByHandle(row.Seat); seat == nil || !seat.IsHuman() {
-		return "", nil
+		return "", "", nil
 	}
 	// THE VERY ADDRESS, for the one that was looked up is without its plus tag, and what
 	// stands behind the tag can be somebody else's, as at a list.
 	opened, err := sealer.Open(row.ID, iamdomain.FieldEmail, string(row.EmailSealed))
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if theirs, ok := parsedAddress(opened); !ok || theirs.Key() != address.Key() {
-		return "", nil
+		return "", "", nil
 	}
-	return row.Seat, nil
+	return row.ID, row.Seat, nil
 }
 
 // parsedAddress is the address somebody's account has, and false for none.
@@ -246,17 +277,16 @@ func parsedAddress(text string) (mailtext.Address, bool) {
 	return address, err == nil
 }
 
-// accounts is this server's copy of the accounts, with what opens an address in it. One that
-// is wrong rather than behind is an error.
-func (w *emailWho) accounts(ctx context.Context) (*iamdomain.Reader, *iamdomain.Sealer, error) {
-	reader := w.engine.IAM()
+// copy is this server's copy of the accounts, with what opens an address in it.
+func (a emailAccounts) copy(ctx context.Context) (*iamdomain.Reader, *iamdomain.Sealer, error) {
+	reader := a.engine.IAM()
 	if reader == nil {
 		return nil, nil, errNoCoreRuntime
 	}
-	if _, out := w.engine.copyOutOfService(ctx, iamdomain.Domain{}.Name()); out {
+	if _, out := a.engine.copyOutOfService(ctx, iamdomain.Domain{}.Name()); out {
 		return nil, nil, errors.New("this server's copy of the accounts is out of service")
 	}
-	sealer, err := iamdomain.NewSealer(w.engine.cipher)
+	sealer, err := iamdomain.NewSealer(a.engine.cipher)
 	return reader, sealer, err
 }
 
@@ -269,9 +299,7 @@ func (w *emailWho) Own(ctx context.Context) ([]string, error) {
 	if c == nil || c.Config == nil || c.Config.Email.Domain == "" {
 		return nil, errors.New("engine: this server's settings have no mail domain")
 	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	people, err := w.people.of(w.engine.now(), emailDomainsFor, func() ([]string, error) { return w.peoplesDomains(ctx) })
+	people, err := emailRead(ctx, &w.people, emailAccounts{w.engine}.domains)
 	if err != nil {
 		return nil, fmt.Errorf("engine: which domains the company's people write from can't be read: %w", err)
 	}
@@ -290,13 +318,13 @@ func ownDomains(domains []string) []string {
 	return slices.Compact(own)
 }
 
-// peoplesDomains is the domain of every active person's address.
-func (w *emailWho) peoplesDomains(ctx context.Context) ([]string, error) {
-	reader, sealer, err := w.accounts(ctx)
+// domains is the domain of every active person's address. ONE THAT CAN'T BE OPENED IS LEFT
+// OUT, since a key that was dropped would else keep out every email, whoever wrote it.
+func (a emailAccounts) domains(ctx context.Context) (domains []string, err error) {
+	reader, sealer, err := a.copy(ctx)
 	if err != nil {
 		return nil, err
 	}
-	domains := map[string]bool{}
 	for after, more := "", true; more; {
 		page, err := reader.People(ctx, iamdomain.PeopleQuery{Stage: iam.StageActive, After: after})
 		if err != nil {
@@ -308,17 +336,15 @@ func (w *emailWho) peoplesDomains(ctx context.Context) ([]string, error) {
 			}
 			address, err := sealer.Open(row.ID, iamdomain.FieldEmail, string(row.EmailSealed))
 			if err != nil {
-				return nil, err
+				log.WarnContext(ctx, "email_address_unreadable", "person", row.ID, "error", err.Error(),
+					"detail", "the domain of this person's address doesn't count as one of the company's own")
+				continue
 			}
 			if theirs, ok := parsedAddress(address); ok {
-				domains[theirs.Domain()] = true
+				domains = append(domains, theirs.Domain())
 			}
 		}
 		after, more = page.Next, page.Next != ""
 	}
-	out := make([]string, 0, len(domains))
-	for domain := range domains {
-		out = append(out, domain)
-	}
-	return out, nil
+	return domains, nil
 }

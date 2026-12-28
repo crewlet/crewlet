@@ -1,11 +1,15 @@
 package engine
 
 import (
+	"cmp"
 	"context"
+	"database/sql"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
@@ -54,7 +58,7 @@ func newestServer(t *testing.T, doc string) (*Engine, *emailWho) {
 	e := emailNode(coordmem.NewFleet(), "node-a", seatedEmailCompany(t, doc))
 	e.email.book = newSharedBook()
 	e.Company().ActivatedAt = activate(t, e.backends.Fleet, "rev-1").At
-	return e, &emailWho{engine: e}
+	return e, newEmailWho(e)
 }
 
 // ONLY AGENTS HAVE AN ADDRESS at the company's mail domain, each the one its handle makes,
@@ -158,22 +162,113 @@ func TestAnOldServerNeverSaysNoSuchAddress(t *testing.T) {
 	}
 }
 
-// companyOfPeople is a whole node whose company has two agents, with an account for each of
-// people, their address by their seat.
+// THE OTHER SERVERS ARE ASKED ONCE IN A WHILE, however many addresses a stranger tries, and not
+// once for good: a newer Crewlet that joins is seen.
+//
+// Mutation: ask them for every address, or never again.
+func TestTheOtherServersAreAskedOnceInAWhile(t *testing.T) {
+	t.Parallel()
+	e, who := newestServer(t, twoAgentsDoc)
+	now := time.Now()
+	who.carried.now = func() time.Time { return now }
+	saysNobody := func() bool {
+		_, err := who.Target(t.Context(), mailAddress(t, "carl@agents.example.com"))
+		return errors.Is(err, email.ErrNobody)
+	}
+	first := saysNobody()
+	fleetOf(t, e, map[string]*coord.NodeStatusRecord{"node-b": {Mail: &coord.MailStatus{Carries: emailCarries() + 1, State: coord.MailOpen}}})
+	now = now.Add(emailBuildsFor - time.Second)
+	if again, asked := saysNobody(), who.carried.reads.Load(); !first || !again || asked != 1 {
+		t.Errorf("two questions within %s are answered with nobody: %t and %t, and the servers were asked %d times, want once",
+			emailBuildsFor, first, again, asked)
+	}
+	now = now.Add(2 * time.Second)
+	if saysNobody() {
+		t.Error("a server says that an address is nobody's though a newer Crewlet has joined")
+	}
+}
+
+// gatedLeases can't be listed before its test says so.
+type gatedLeases struct {
+	coord.Backend
+	listed chan struct{}
+}
+
+func (l gatedLeases) ListLive(ctx context.Context, class coord.Class) ([]coord.Lease, error) {
+	select {
+	case <-l.listed:
+		return l.Backend.ListLive(ctx, class)
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// NO QUESTION HANGS ON ANOTHER ONE'S. While the other servers can't be listed, which domains are
+// the company's own is answered all the same, and a stranger who hangs up ends the listing for
+// nobody else who waits for it.
+//
+// Mutation: hold one lock for both, or list with the context of whoever asked first.
+func TestAStrangerWhoHangsUpFailsNobodyElse(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		e, who := newestServer(t, twoAgentsDoc)
+		slow := gatedLeases{e.backends.Coord, make(chan struct{})}
+		e.backends.Coord = slow
+		asks := func(ctx context.Context) chan error {
+			told := make(chan error, 1)
+			go func() {
+				_, err := who.Target(ctx, mailAddress(t, "carl@agents.example.com"))
+				told <- err
+			}()
+			synctest.Wait()
+			return told
+		}
+		ctx, hangUp := context.WithCancel(t.Context())
+		stranger, other := asks(ctx), asks(t.Context())
+		hangUp()
+		if err := <-stranger; !errors.Is(err, context.Canceled) {
+			t.Errorf("whoever hung up is told %v, want that they did", err)
+		}
+		if _, err := who.Own(t.Context()); !errors.Is(err, errNoCoreRuntime) {
+			t.Errorf("the company's own domains are asked with %v, want this node's own answer, that it has no accounts", err)
+		}
+		close(slow.listed)
+		if err := <-other; !errors.Is(err, email.ErrNobody) {
+			t.Errorf("whoever waited on is told %v, want that nobody has the address", err)
+		}
+	})
+}
+
+// companyOfPeople is a whole node whose company has two agents, with a seat for each of people,
+// and an account in it where they have an address.
 func companyOfPeople(t *testing.T, people map[string]string) (*Engine, map[string]string) {
 	t.Helper()
-	doc := strings.Replace(peopleAndAgentsDoc, "enabled: true", "enabled: false", 1)
+	doc := strings.Replace(twoAgentsDoc, "enabled: true", "enabled: false", 1)
+	for seat := range people {
+		doc += "  - {name: " + seat + ", handle: " + seat + ", kind: human}\n"
+	}
 	e := newSandboxNodeWith(t, parseCompany(t, doc), func(*Options) {})
 	ids := map[string]string{}
 	for seat, address := range people {
-		ids[seat] = uuid.Must(uuid.NewV7()).String()
-		if _, err := e.IAMWriter().Create(t.Context(), iamdomain.Creation{PersonID: ids[seat], Kind: iam.KindPerson,
-			Stage: iam.StageActive, Name: "Somebody", Email: address, Login: "login." + seat, Seat: seat,
-			LinkExpiresAt: e.FleetTime().DeadlineIn(time.Hour), OpID: statelog.NewOpID(time.Now(), "case"), Reason: "a case"}); err != nil {
-			t.Fatalf("add %s: %v", address, err)
+		if address != "" {
+			ids[seat] = join(t, e, iamdomain.Creation{Kind: iam.KindPerson, Email: address, Login: "login." + seat, Seat: seat})
 		}
 	}
 	return e, ids
+}
+
+// join adds an account to e's company, which is active, and answers its id.
+func join(t *testing.T, e *Engine, c iamdomain.Creation) string {
+	t.Helper()
+	c.PersonID, c.Stage, c.Name = uuid.Must(uuid.NewV7()).String(), iam.StageActive, "Somebody"
+	if c.Kind == iam.KindPerson {
+		c.LinkExpiresAt = e.FleetTime().DeadlineIn(time.Hour)
+	}
+	c.OpID, c.Reason = statelog.NewOpID(time.Now(), "case"), "a case"
+	if _, err := e.IAMWriter().Create(t.Context(), c); err != nil {
+		t.Fatalf("add %s: %v", c.Email, err)
+	}
+	return c.PersonID
 }
 
 // from is an email whose writer both proofs prove, unless the case says otherwise.
@@ -227,7 +322,7 @@ func TestAnAgentIsToldOnlyWhatProvesTheWriter(t *testing.T) {
 func TestAPersonIsKnownOnlyByTheExactAddress(t *testing.T) {
 	t.Parallel()
 	e, _ := companyOfPeople(t, map[string]string{"dana": "dana.founder@example.com", "omar": "omar+work@example.com"})
-	who := &emailWho{engine: e}
+	who := newEmailWho(e)
 	const both = "SPF and DKIM"
 	for address, seat := range map[string]string{
 		"dana.founder@example.com":              "dana",
@@ -247,21 +342,41 @@ func TestAPersonIsKnownOnlyByTheExactAddress(t *testing.T) {
 	}
 }
 
+// sits wants the account in seat to be who, as the turn of an email asks for it.
+func sits(t *testing.T, e *Engine, seat, who string) {
+	t.Helper()
+	waitFor(t, "the seat "+seat+" to be that of "+cmp.Or(who, "nobody"), func() bool {
+		account, err := e.emailPeople().In(t.Context(), seat)
+		return err == nil && account == who
+	})
+}
+
 // ONLY SOMEBODY ACTIVE WITH BOTH PROOFS IS ONE OF YOUR PEOPLE. One proof alone can be brought
 // about by others, so with one a person is an outsider, as is somebody who was suspended, or
-// whose seat the company has given up. Where the second proof can't be told now, nobody is
-// taken for either: the email comes again.
+// whose seat the company has given up or to an agent, and a machine that has an address. The
+// same people are in their seats as a turn starts. Where the second proof can't be told now,
+// or this node's copy of the accounts is wrong, nobody is taken for either: the email comes
+// again.
 //
-// Mutation: ask for one proof, take a person for one whatever stands of them, or read "can't
-// tell" as a no.
+// Mutation: ask for one proof, take an account for a person whatever it is and stands for, or
+// read "can't tell" as a no.
 func TestOnlySomebodyActiveWithBothProofsIsYourPerson(t *testing.T) {
 	t.Parallel()
-	e, ids := companyOfPeople(t, map[string]string{"dana": "dana@example.com", "omar": "omar@example.com", "kim": "kim@example.com"})
-	who := &emailWho{engine: e}
+	people := map[string]string{"dana": "dana@example.com", "omar": "omar@example.com", "kim": "kim@example.com", "lee": ""}
+	e, ids := companyOfPeople(t, people)
+	who := newEmailWho(e)
 	outsider := func(proof string) email.Party { return email.Party{Who: email.WhoOutsider, Proof: proof} }
-	for _, seat := range []string{"dana", "omar", "kim"} {
-		who.is(t, from(t, seat+"@example.com"), email.Party{Who: email.WhoPerson, Seat: seat, Proof: "SPF and DKIM"})
+	for seat, id := range ids {
+		who.is(t, from(t, people[seat]), email.Party{Who: email.WhoPerson, Seat: seat, Proof: "SPF and DKIM"})
+		if account, at, err := e.emailPeople().At(t.Context(), mailAddress(t, people[seat])); err != nil || account != id || at != seat {
+			t.Errorf("%s belongs to %q in the seat %q (%v), want %s in %s", people[seat], account, at, err, id, seat)
+		}
+		sits(t, e, seat, id)
 	}
+	sits(t, e, "maya", "") // An agent.
+	sits(t, e, "lee", "")
+	join(t, e, iamdomain.Creation{Kind: iam.KindMachine, Email: "robot@example.com", Login: "ci:robot", Seat: "lee"})
+	who.is(t, from(t, "robot@example.com"), outsider("SPF and DKIM"))
 
 	signed := from(t, "dana@example.com")
 	signed.Both, signed.SPF.Verdict = mailproof.No, mailproof.VerdictNone
@@ -282,12 +397,18 @@ func TestOnlySomebodyActiveWithBothProofsIsYourPerson(t *testing.T) {
 		t.Fatalf("suspend omar: %v", err)
 	}
 	who.is(t, from(t, "omar@example.com"), outsider("SPF and DKIM"))
+	sits(t, e, "omar", "")
 
-	without := *e.Company()
-	without.Org = seatedEmailCompany(t, twoAgentsDoc).Org
-	e.epoch.current.Store(&without)
-	who.is(t, from(t, "kim@example.com"), outsider("SPF and DKIM"))
-	e.epoch.current.Store(seatedEmailCompany(t, peopleAndAgentsDoc))
+	runs := e.Company()
+	for name, doc := range map[string]string{"gone": twoAgentsDoc, "an agent's": twoAgentsDoc + "  - {name: Kim, llm: big}\n"} {
+		changed := *runs
+		changed.Org = seatedEmailCompany(t, doc).Org
+		e.epoch.current.Store(&changed)
+		t.Logf("kim's seat is %s", name)
+		who.is(t, from(t, "kim@example.com"), outsider("SPF and DKIM"))
+		sits(t, e, "kim", "")
+	}
+	e.epoch.current.Store(runs)
 
 	// WHAT CAN'T BE READ IS NO STRANGER.
 	ctx, cancel := context.WithCancel(t.Context())
@@ -295,6 +416,13 @@ func TestOnlySomebodyActiveWithBothProofsIsYourPerson(t *testing.T) {
 	if got, err := who.Writer(ctx, email.Target{Agent: "maya"}, from(t, "dana@example.com")); err == nil {
 		t.Errorf("where the accounts can't be read dana's email is from %+v, want that it comes again", got)
 	}
+	waitFor(t, "a wrong copy of the accounts to be asked nothing", func() bool {
+		e.local.mu.Lock()
+		e.local.slot.held = heldVerdict{at: e.local.now(), copyVerdict: wrongOn(iamdomain.Domain{}.Name())}
+		e.local.mu.Unlock()
+		_, err := who.Writer(t.Context(), email.Target{Agent: "maya"}, from(t, "dana@example.com"))
+		return err != nil
+	})
 }
 
 // A MAIL SERVICE IS NEVER YOUR OWN DOMAIN, though half of the company has an address there:
@@ -311,19 +439,75 @@ func TestAMailServiceIsNeverYourOwnDomain(t *testing.T) {
 		t.Errorf("the company's own domains are %v, want the one its people registered and its name at the service", own)
 	}
 	e, ids := companyOfPeople(t, map[string]string{"dana": "dana@gmail.com", "omar": "omar@mail.acme.co.uk", "kim": "kim@client.example"})
-	owns := func(who *emailWho, want ...string) func() bool {
-		return func() bool {
-			own, err := who.Own(t.Context())
-			return err == nil && slices.Equal(own, want)
-		}
+	owns := func(who *emailWho, want ...string) bool {
+		own, err := who.Own(t.Context())
+		return err == nil && slices.Equal(own, want)
 	}
 	waitFor(t, "the domains of the people and the agents", func() bool {
-		return owns(&emailWho{engine: e}, "acme.co.uk", "client.example", "example.com")()
+		return owns(newEmailWho(e), "acme.co.uk", "client.example", "example.com")
 	})
+	who, now := newEmailWho(e), time.Now()
+	who.people.now = func() time.Time { return now }
+	first := owns(who, "acme.co.uk", "client.example", "example.com")
 	if _, err := e.IAMWriter().SetStage(t.Context(), ids["kim"], iam.StageSuspended, statelog.NewOpID(time.Now(), "case"), "left"); err != nil {
 		t.Fatalf("suspend kim: %v", err)
 	}
 	waitFor(t, "the domain of somebody who left to go", func() bool {
-		return owns(&emailWho{engine: e}, "acme.co.uk", "example.com")()
+		return owns(newEmailWho(e), "acme.co.uk", "example.com")
 	})
+	// A SERVER GOES BY WHAT IT READ FOR A WHILE, and not for good.
+	now = now.Add(emailDomainsFor - time.Second)
+	if again, read := owns(who, "acme.co.uk", "client.example", "example.com"), who.people.reads.Load(); !first || !again || read != 1 {
+		t.Errorf("two questions within %s are answered with the same domains: %t and %t, and the people were read %d times, want once",
+			emailDomainsFor, first, again, read)
+	}
+	now = now.Add(2 * time.Second)
+	if !owns(who, "acme.co.uk", "example.com") {
+		t.Error("the domain of somebody who left is still one of the company's own later")
+	}
+}
+
+// THE DOMAIN OF EVERY ACTIVE PERSON IS YOUR OWN, however many they are, and a machine's is not. An
+// address that can't be opened is left out, since its key may be gone for good and every email
+// would be kept out for it, whoever wrote. Rows that can't be read are an error all the same.
+//
+// Mutation: read the first page alone, count a machine's, give up at an address that can't be
+// opened, or leave out what the store didn't answer.
+func TestEveryPersonsDomainIsYourOwn(t *testing.T) {
+	t.Parallel()
+	people, want := map[string]string{}, []string{"example.com"}
+	for n := range iamdomain.DefaultPageSize + 1 {
+		seat := fmt.Sprintf("p%02d", n)
+		people[seat] = "somebody@" + seat + ".example"
+		want = append(want, seat+".example")
+	}
+	e, ids := companyOfPeople(t, people)
+	join(t, e, iamdomain.Creation{Kind: iam.KindMachine, Email: "robot@machine.example", Login: "ci:robot"})
+	owns := func(want []string) {
+		t.Helper()
+		var own []string
+		var err error
+		defer func() {
+			if t.Failed() {
+				t.Errorf("the company's own domains are %v (%v), want %v", own, err, want)
+			}
+		}()
+		waitFor(t, "the domains of everybody", func() bool {
+			own, err = newEmailWho(e).Own(t.Context())
+			return err == nil && slices.Equal(own, want)
+		})
+	}
+	owns(want)
+	if err := e.core.Load().log.estate().Tx(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `UPDATE iam_people SET email_sealed = 'damaged' WHERE id = ?`, ids["p07"])
+		return err
+	}); err != nil {
+		t.Fatalf("damage the address of one of them: %v", err)
+	}
+	owns(slices.DeleteFunc(want, func(domain string) bool { return domain == "p07.example" }))
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if got, err := (emailAccounts{e}).domains(ctx); err == nil {
+		t.Errorf("where the people can't be read their domains are %v, want an error", got)
+	}
 }

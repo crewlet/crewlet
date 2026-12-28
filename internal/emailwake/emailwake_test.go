@@ -60,6 +60,16 @@ func draft(t *testing.T) email.Message {
 	return m
 }
 
+// asked is the wake for m as a mail server asks for it: with the account of one of the
+// company's people.
+func asked(m email.Message, text, original string) emailwake.Request {
+	r := emailwake.Of(m, text, original)
+	if r.Who == email.WhoPerson {
+		r.Account = "account of the " + r.Seat
+	}
+	return r
+}
+
 // wakeOf is the one wake that a request becomes on its way to its agent.
 func wakeOf(t *testing.T, r emailwake.Request) notify.Routed {
 	t.Helper()
@@ -111,7 +121,8 @@ func TestARequestReadsBackAsItWasSent(t *testing.T) {
 		"no thread":                func(r *emailwake.Request) { r.Thread = uuid.Nil },
 		"a state nobody is told":   func(r *emailwake.Request) { r.State = email.StateHeld },
 		"nobody on the other side": func(r *emailwake.Request) { r.Who = "" },
-		"a person without a seat":  func(r *emailwake.Request) { r.Who = email.WhoPerson },
+		"a person without a seat":  func(r *emailwake.Request) { r.Who, r.Account = email.WhoPerson, "x" },
+		"or without an account":    func(r *emailwake.Request) { r.Who, r.Seat = email.WhoPerson, "ceo" },
 		"no time":                  func(r *emailwake.Request) { r.At = time.Time{} },
 		"a reason off the list":    func(r *emailwake.Request) { r.Why = "550 go away" },
 	} {
@@ -245,7 +256,7 @@ func TestTheAgentIsToldWhoWroteAndWhatTheyMayGet(t *testing.T) {
 				toolname.ReadEmail + "` shows them.",
 		}, nil},
 	} {
-		got := told(t, emailwake.Of(c.m, "Where is it?", original))
+		got := told(t, asked(c.m, "Where is it?", original))
 		before, theirs, fenced := strings.Cut(got, opening)
 		if !fenced || !strings.Contains(theirs, "Where is it?") || strings.Contains(before, "Where is it?") {
 			t.Errorf("%s: what they wrote does not stand in the fence alone:\n%s", name, got)
@@ -400,7 +411,7 @@ func TestALateRewriteStillAnswersOnlyTheWriter(t *testing.T) {
 			if m.State, m.Party.Who = state, who; who != email.WhoOutsider {
 				m.Party.Seat = "ceo"
 			}
-			r := wakeOf(t, emailwake.Of(m, "Our margin is 40 per cent.", ""))
+			r := wakeOf(t, asked(m, "Our margin is 40 per cent.", ""))
 			if got := r.Writer; got == nil || got.Kind != iam.ActorSystem || !sameWhom(got.WorkingFor, want) {
 				t.Errorf("%s, %s: the turn is stated by %+v, want the engine for %+v", state, who, got, want)
 			}
@@ -456,7 +467,7 @@ func TestAnEmailIsStatedForWhoWroteIt(t *testing.T) {
 		"a system":    {system, iam.ActorSystem, "", nil, false},
 		"a site":      {site, iam.ActorSystem, "", nil, false},
 	} {
-		r := wakeOf(t, emailwake.Of(c.m, "Where is it?", ""))
+		r := wakeOf(t, asked(c.m, "Where is it?", ""))
 		if r.Writer == nil || r.Writer.Kind != c.kind || r.Sender != c.sender || !sameWhom(r.Writer.WorkingFor, c.whom) {
 			t.Errorf("%s: stated by %+v with the sender %q, want %s, %q, for %+v", name, r.Writer, r.Sender, c.kind, c.sender, c.whom)
 		}
@@ -518,7 +529,7 @@ func TestAnAgentIsToldWhatBecameOfItsOwnEmail(t *testing.T) {
 	t.Parallel()
 	reasons := map[email.State][]string{
 		email.StateStopped:     {book.ReasonStopped, book.ReasonSilent, book.ReasonBroken},
-		email.StateUndelivered: {book.ReasonGone, book.ReasonTries, book.ReasonUnfit, "450 later"},
+		email.StateUndelivered: {book.ReasonGone, book.ReasonTries, book.ReasonLeft, book.ReasonUnfit, "450 later"},
 		email.StateUnsure:      {""},
 		email.StateDropped:     {book.ReasonDomain},
 	}
@@ -569,7 +580,7 @@ func TestAnAgentIsToldWhatBecameOfItsOwnEmail(t *testing.T) {
 	}
 	m := draft(t)
 	m.Kind, m.Party.Who, m.Party.Seat = email.KindColleague, email.WhoPerson, "ceo"
-	if got := told(t, emailwake.Of(m, "x", "")); !strings.Contains(got, "An email of yours has not left.") ||
+	if got := told(t, asked(m, "x", "")); !strings.Contains(got, "An email of yours has not left.") ||
 		!strings.Contains(got, `"ben@client.example", ceo.`) || strings.Contains(got, "still wait") ||
 		!strings.Contains(got, "whom you wrote to. They may get what they may see in the Crewlet apps.") ||
 		strings.Contains(got, "had written it in chat") {
@@ -616,10 +627,11 @@ func TestAnEmailWakesOnlyAnAgent(t *testing.T) {
 func TestAnEmailThatGotItsSentenceStartsNoTurn(t *testing.T) {
 	t.Parallel()
 	about := func(m email.Message) emailwake.About {
-		in := wakeOf(t, emailwake.Of(m, "x", "")).Inbound
+		r := asked(m, "x", "")
+		in := wakeOf(t, r).Inbound
 		a, ok := emailwake.AboutOf(&types.ExternalNotification{NotificationSource: in.Source, Metadata: in.Metadata})
-		if !ok || a.Email != m.ID || a.Who != m.Party.Who || a.Address != m.Party.Address.String() || a.Seat != m.Party.Seat {
-			t.Fatalf("the wake is about %+v (%v), want email %s and %+v", a, ok, m.ID, m.Party)
+		if !ok || a.Email != m.ID || a.Who != m.Party.Who || a.Seat != m.Party.Seat || a.Account != r.Account {
+			t.Fatalf("the wake is about %+v (%v), want email %s, %+v and %q", a, ok, m.ID, m.Party, r.Account)
 		}
 		return a
 	}
