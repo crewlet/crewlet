@@ -24,7 +24,7 @@ func (a at) trip(name string) Trip {
 	a.object(keys{
 		"by": func(v at) {
 			if oneOf(v, Bys) == ByProgram {
-				v.asks(agentHalf)
+				v.asks(companyHalf, agentHalf)
 			}
 		},
 		"label": func(v at) { t.Label = v.phrase(maxLabel) },

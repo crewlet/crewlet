@@ -638,6 +638,9 @@ func (s *session) change(ctx context.Context, in seataccess.ApplyInput) (seatacc
 		if err := s.seal.Flush(ctx); err != nil {
 			return err
 		}
+		if agent == "" {
+			return nil // the company's, whose names say nothing of what the agent has
+		}
 		if !slices.Contains(res.Kept, name) {
 			res.Kept = append(res.Kept, name)
 		}
