@@ -253,6 +253,7 @@ export const SETTING_GROUPS: readonly NodeSettingGroup[] = [
     labels: {
       "mail.host": "Address email is taken at",
       "mail.port": "Email port",
+      "mail.trusted_proxies": "Load balancers that name the writer",
     },
   },
   {

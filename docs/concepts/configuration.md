@@ -181,10 +181,12 @@ Where a node with the `mail` role takes the [agents' email](email.md) from other
 mail:
   host: 203.0.113.7   # default: every address of this machine
   port: 25            # the default
+  trusted_proxies: [192.0.2.0/28]   # default: none
 ```
 
 - **`host`**: one IP address of this machine. Name it where another mail program of the machine has port 25 at another address, as the one that many Linux systems come with has at `127.0.0.1`. A name is refused, since what it leads to can change.
 - **`port`**: other mail servers come to port 25 and no other. Set another one only where a firewall [leads port 25 to it](../guides/deployment.md#a-mail-server), on a machine where Crewlet may not open 25 itself.
+- **`trusted_proxies`**: where a load balancer in front of this node connects from, when it connects under an address of its own and says with a [PROXY line](../guides/deployment.md#a-load-balancer-in-front-of-it), of version 1 or 2, whom it brings. Each is an IP address or a network. The writer's address is then the one in the line, for the proof of who wrote and for every limit. Nobody else's line is believed, so whoever is named here can write from any address: name your load balancer's own and nothing wider. One that is named and sends no line brings no email, and [an alarm](../reference/alarms.md) says so.
 
 The port is open only while the company has email on and [every test of the server](email.md#a-servers-tests) says yes. One that is taken, or that Crewlet may not open, keeps no node from starting: the server's test `port` says so. A `mail` block on a node whose roles name no `mail` is read by nothing, and `crewlet validate` warns about it.
 

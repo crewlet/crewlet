@@ -79,7 +79,7 @@ var openSettings = []string{
 // personSettings are a person's, for what [SettingPerson] says.
 var personSettings = []string{
 	// Who gets in, and at what address.
-	"api.auth", "operate", "api.trusted_proxies",
+	"api.auth", "operate", "api.trusted_proxies", "mail.trusted_proxies",
 	"api.host", "api.public.host", "api.artifacts.host", "mail.host",
 	"api.external_url", "api.public.external_url", "api.artifacts.external_url",
 	// Where a credential or the company's data goes on another machine.

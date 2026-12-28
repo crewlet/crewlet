@@ -1729,6 +1729,16 @@
             "null"
           ]
         },
+        "outgoing_name": {
+          "description": "The name the mail server says when it sends, such as out.agents.example.com, where its connections leave from another address than email comes in at. That is so in most clusters: a pod leaves by the address of its node or of a gateway. The reverse entry of that address names it, and it leads back there. Absent: server_name, for a server that sends from the address it takes email at.",
+          "maxLength": 253,
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
         "postmaster": {
           "description": "The agent, by handle, who reads what is written to postmaster and to abuse at the domain.",
           "type": [
