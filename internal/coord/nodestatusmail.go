@@ -28,8 +28,8 @@ type MailStatus struct {
 	// Address is what it sends from, empty where that isn't known.
 	Address string `json:"address,omitempty"`
 
-	// Tests is what each of its tests found, in the order they are run. None on a node
-	// that is no mail server, or while email is off.
+	// Tests is what each of its tests found, in the order they are run, none while email is
+	// off. A node that is no mail server has only those that every node is asked.
 	Tests []MailTest `json:"tests,omitempty"`
 }
 

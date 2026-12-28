@@ -258,13 +258,16 @@ func (c *Company) validateEmailComplete(path Path) error {
 }
 
 // validateEmailPlacement refuses email where an agent's commands may run on the
-// engine's own machine.
+// engine's own machine, or on its network.
 //
 // SINCE A STRANGER'S WORDS REACH THE AGENT. A `direct` box runs as the engine's own user,
 // so one of them that the checks let through could have it read the engine's keys and
 // every other agent's. Judged on every cell a run can be placed in, one problem each:
 // the default, whoever takes it today, and each entry an agent's run can be launched on,
 // a fallback's among them. The double (`fake: true`) runs nothing.
+//
+// A container on the machine's network ([hostNetwork]) sends from the mail server's address,
+// and no firewall there can tell the two apart, so what it sends passes for the company's.
 func (c *Company) validateEmailPlacement() error {
 	catalogue := c.Providers.Sandbox
 	if !catalogue.Enabled() || catalogue.Fake {
@@ -282,6 +285,15 @@ func (c *Company) validateEmailPlacement() error {
 		if c.Providers.LLM[key].RunIn == PlacementDirect {
 			p.add(at(entryPath(key), "run_in"), ErrConflict,
 				"email can't be on while an agent may run on this entry: %s", why)
+		}
+	}
+	if local := catalogue.localBlock(); local != nil {
+		if joins := hostNetwork(local.Network, local.RunArgs); joins != nil {
+			p.add(field("providers.sandbox.local"), ErrConflict,
+				"email can't be on while `%s` can put an agent's container on this server's own network: "+
+					"it could send email from the mail server's address, past every check, and no "+
+					"firewall could tell the two apart. Take it out, so that the containers have a "+
+					"network of their own", joins)
 		}
 	}
 	return p.err()
