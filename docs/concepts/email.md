@@ -265,12 +265,14 @@ A mail server is a server of yours with a public IPv4 address that can [open an 
 | `A` | `mx.agents.example.com` | `203.0.113.7` | says where that server is |
 | `TXT` | `agents.example.com` | `v=spf1 ip4:203.0.113.7 -all` | SPF: lists where your agents' email comes from |
 | `TXT` | `crewlet-1a2b3c4d._domainkey.agents.example.com` | `v=DKIM1; k=rsa; p=…` | DKIM: holds the key an email's signature is checked with |
-| `TXT` | `_dmarc.agents.example.com` | `v=DMARC1; p=reject` | DMARC: asks others to refuse what neither SPF nor DKIM proves |
+| `TXT` | `_dmarc.agents.example.com` | `v=DMARC1; p=reject; aspf=s` | DMARC: asks others to refuse what neither SPF nor DKIM proves, and to go by no SPF entry of another domain of yours |
 | `CAA` | `agents.example.com` | `0 issue ";"` | advice: forbids everybody to issue a certificate for the domain |
 
 Some providers put the domain behind each name by themselves, and then you enter only what stands before it. Some put a proxy for web pages before each address as well, such as Cloudflare's, which takes no email: turn it off for the `A` entry. The DKIM value comes in two pieces as well, for a form that takes no more than 255 characters. Where several of your servers can take email, the entries list all of them until `server_name` points to some, and then those alone.
 
-What somebody has entered already is named and never called missing, since it may be there on purpose: an `MX` entry that leads the domain's email elsewhere, or one that says that it takes none.
+What somebody has entered already is named and never called missing, since it may be there on purpose: an `MX` entry that leads the domain's email elsewhere, or one that says that it takes none. An SPF entry that lets everybody send, such as one with `+all`, counts as wrong.
+
+**A new entry can take an hour or longer to be seen.** DNS servers keep what they have heard, that there is no such entry too. Asked are the ones your server is set up with, and never its own `/etc/hosts`. If your network has a DNS server of its own that gives the mail server's name an address inside, it has to say what the world is told.
 
 **The reverse name** of the server's address has to be `mx.agents.example.com` too. You set that where you rent the server, which calls it reverse DNS, rDNS or PTR. Large mail servers take nothing from an address without one.
 

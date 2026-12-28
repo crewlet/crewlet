@@ -373,7 +373,7 @@ func (e *Engine) tryEmailBoxes(ctx context.Context) coord.MailTest {
 	// that nobody knows counts as the company's, and so does a mail server's own, also before
 	// its entry is there: a door must not open in the moment between.
 	here := mailready.Here(ctx, mailready.Want{Domain: domain, Server: c.Config.Email.ServerName, Addresses: own}, names).Answer == coord.MailYes
-	if len(own) > 0 && !here && mailready.Lists(ctx, domain, own[0], names) == mailproof.No {
+	if len(own) > 0 && !here && mailready.Passes(ctx, domain, own, names) == mailproof.No {
 		return coord.MailTest{Answer: coord.MailYes, Said: "The SPF entry of " + domain + " doesn't list this server, so nobody takes " +
 			"what its containers send for your agents' email."}
 	}
