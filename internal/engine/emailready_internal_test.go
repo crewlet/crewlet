@@ -181,7 +181,7 @@ func (o *mailWorld) enter(entries ...EmailEntry) {
 
 // asks has e ask this world.
 func (o *mailWorld) asks(e *Engine) *Engine {
-	e.email.world = &emailWorld{names: o, greet: o.greet, box: o.box,
+	e.email.world = &emailWorld{names: o, greet: o.greet, box: o.box, listen: noPort, client: clientOf, locks: canLock,
 		cards: func() []netip.Addr { o.mu.Lock(); defer o.mu.Unlock(); return slices.Clone(o.cards) }}
 	return e
 }
@@ -289,7 +289,7 @@ func entriesOf(t *testing.T, e *Engine) []EmailEntry {
 }
 
 // ofTheMachine are the tests that go by what the machine under a mail server has.
-var ofTheMachine = []string{"memory"}
+var ofTheMachine = []string{emailPortTest, emailLockTest, "memory", "room"}
 
 // aMailServer is a node called id that is ready to be a mail server but for its door: with the
 // company's key, in a world of its own in which somebody made every entry that it prints, a

@@ -1663,6 +1663,10 @@ type Options struct {
 	// and ask for the next.
 	collectorWait func(context.Context, time.Duration)
 
+	// email has a case put stand-ins into the node's part in the company's email
+	// ([emailPart]), right before the first of it runs. Nil puts none there.
+	email func(*Engine)
+
 	// cacheDisk is what sizing the code cache reads of this node's disk in
 	// place of the disk itself ([Engine.cacheVolume]), nil for the disk, so a
 	// case about the budget a disk derives is not decided by the machine's
@@ -2766,6 +2770,9 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// record tells the Models page.
 	e.startRunnerProbe(ctx)
 	// What this node does of the company's email, which is nothing while it has none.
+	if opts.email != nil {
+		opts.email(e)
+	}
 	e.startEmail(ctx)
 	e.tryKeptLogins(ctx)
 	e.startHostLogins(ctx)

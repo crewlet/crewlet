@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -75,7 +76,8 @@ func (e *Engine) emailTestDue(t emailTest) bool {
 	s := &e.email.server
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if t.where == emailWhereChosen && !s.chosen(e.emailTests(), e.Company()) {
+	// WHERE NO PROCESS CAN BE LOCKED IN there is no email, whatever else is so: only that is said there.
+	if t.where == emailWhereChosen && (!s.chosen(e.emailTests(), e.Company()) || t.name != emailLockTest && e.emailOutside().locks() != nil) {
 		return false
 	}
 	last, every := s.found[t.name], emailEvery
@@ -103,25 +105,48 @@ func (e *Engine) askEmailTest(ctx context.Context, t emailTest) {
 	}
 	var was emailFound
 	e.judgeEmailDoor(ctx, func(s *emailServer) coord.MailState {
-		if was = s.found[t.name]; was.Answer != got.Answer {
-			log.InfoContext(ctx, "email_test_answered", "test", t.name, "answer", string(got.Answer), "was", string(was.Answer))
-		}
-		s.found[t.name] = emailFound{MailTest: got, of: c, asked: now}
-		s.leaveOut(e.emailTests(), e.Company())
-		switch {
-		case !e.mailServer():
-			return coord.MailOff
-		// UNDER THE SETTINGS THE NODE RUNS NOW, which can be others than t was asked under.
-		case s.allYes(e.emailTests(), e.Company()):
-			return coord.MailOpen
-		case s.state == coord.MailOpen && (!t.shuts || got.Answer != coord.MailNo):
-			return coord.MailOpen
-		}
-		return coord.MailShut
+		was = s.found[t.name]
+		return e.noteEmailTest(ctx, s, t, emailFound{MailTest: got, of: c, asked: now})
 	})
 	if t.name == emailAddressTest && (was.of != c || was.Answer != got.Answer) {
 		e.kickEmail() // for the tests that waited for it
 	}
+}
+
+// foundEmailTest puts what came up at work in the place of the last answer of the test called name,
+// and has the door follow it at once. The test is asked again in its time. ONE THAT HAS NO ANSWER GETS
+// NONE: nobody asks it here any more, or it is just being asked.
+func (e *Engine) foundEmailTest(ctx context.Context, name string, got coord.MailTest) {
+	got.Name = name
+	tests := e.emailTests()
+	at := slices.IndexFunc(tests, func(t emailTest) bool { return t.name == name })
+	e.judgeEmailDoor(ctx, func(s *emailServer) coord.MailState {
+		last, answered := s.found[name]
+		if at < 0 || !answered {
+			return s.state
+		}
+		last.MailTest = got
+		return e.noteEmailTest(ctx, s, tests[at], last)
+	})
+}
+
+// noteEmailTest keeps what t found, and is how the door stands with it.
+func (e *Engine) noteEmailTest(ctx context.Context, s *emailServer, t emailTest, got emailFound) coord.MailState {
+	if was := s.found[t.name].Answer; was != got.Answer {
+		log.InfoContext(ctx, "email_test_answered", "test", t.name, "answer", string(got.Answer), "was", string(was))
+	}
+	s.found[t.name] = got
+	s.leaveOut(e.emailTests(), e.Company())
+	switch {
+	case !e.mailServer():
+		return coord.MailOff
+	// UNDER THE SETTINGS THE NODE RUNS NOW, which can be others than t was asked under.
+	case s.allYes(e.emailTests(), e.Company()):
+		return coord.MailOpen
+	case s.state == coord.MailOpen && (!t.shuts || got.Answer != coord.MailNo):
+		return coord.MailOpen
+	}
+	return coord.MailShut
 }
 
 // chosen reports whether the tests of [emailWhereChosen] are asked here under the settings of
@@ -178,6 +203,7 @@ func (e *Engine) judgeEmailDoor(ctx context.Context, judge func(s *emailServer) 
 	moved := was != state && (was != "" || state != coord.MailOff)
 	if moved {
 		s.state, s.since = state, e.now().UTC()
+		e.gaugeEmailDoor(state)
 	}
 	s.mu.Unlock()
 	if !moved {
@@ -187,6 +213,18 @@ func (e *Engine) judgeEmailDoor(ctx context.Context, judge func(s *emailServer) 
 	e.statusRowsMoved()
 	if was == coord.MailOpen || state == coord.MailOpen {
 		e.kickEmail()
+	}
+}
+
+// gaugeEmailDoor has the metrics say how the door stands, and nothing of a node that has none.
+func (e *Engine) gaugeEmailDoor(state coord.MailState) {
+	switch state {
+	case coord.MailOpen:
+		e.metrics.Set(metrics.EmailDoorOpen, 1, nil)
+	case coord.MailShut:
+		e.metrics.Set(metrics.EmailDoorOpen, 0, nil)
+	case coord.MailOff:
+		e.metrics.Unset(metrics.EmailDoorOpen, nil)
 	}
 }
 

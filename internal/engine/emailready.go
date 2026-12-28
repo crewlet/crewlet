@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"net"
 	"net/netip"
@@ -18,13 +19,14 @@ import (
 	"github.com/crewlet/crewlet/internal/httpx"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/testbinary"
+	"github.com/crewlet/crewlet/internal/walled"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
 // WHAT A MAIL SERVER NEEDS IN THE DNS, which somebody enters by hand (internal/email/mailready
 // says what and why). The entries are there to read as soon as the settings name a mail domain,
 // with email off too, and three tests of a mail server ask whether they stand. What it needs of
-// port 25 is in emailport.go.
+// port 25 at others is in emailport.go, and what of its own machine in emailmachine.go.
 
 const (
 	// emailJudgedFor is how old an answer about the entries may be for a test. Two of them ask
@@ -44,7 +46,7 @@ const (
 	emailNameTime = 5 * time.Second
 )
 
-// emailWorld is what the tests of a mail server ask outside this process.
+// emailWorld is what a mail server and its tests meet outside this process.
 type emailWorld struct {
 	// names answers questions to the DNS, about a CAA entry too ([mailserver.Names]).
 	names mailproof.Resolver
@@ -55,6 +57,11 @@ type emailWorld struct {
 	greet func(ctx context.Context, to netip.Addr, name string) (met bool, said smtptalk.Result, err error)
 	// box is how far a container comes with an address that is made as one of c's agents has it.
 	box func(ctx context.Context, c *Company, to netip.AddrPort) (sandbox.Reach, error)
+	// listen opens this server's own port for email, and client is who has connected to it.
+	listen func(ctx context.Context, address string) (*net.TCPListener, error)
+	client func(conn *net.TCPConn) netip.Addr
+	// locks is nil where this machine can lock in a process that opens emails ([walled.CanLock]).
+	locks func() error
 }
 
 // emailOutside is the world as this node asks it. IN A TEST BINARY NOBODY ANSWERS unless a case
@@ -64,10 +71,20 @@ func (e *Engine) emailOutside() emailWorld {
 	case e.email.world != nil:
 		return *e.email.world
 	case testbinary.Running():
-		return emailWorld{names: silentDNS{}, cards: func() []netip.Addr { return nil }}
+		return emailWorld{names: silentDNS{}, cards: func() []netip.Addr { return nil }, listen: noPort, client: clientOf, locks: canLock}
 	}
-	return emailWorld{names: mailserver.Names(), cards: publicCards, greet: e.greetAt, box: tryFromBox}
+	return emailWorld{names: mailserver.Names(), cards: publicCards, greet: e.greetAt, box: tryFromBox,
+		listen: listenAt, client: clientOf, locks: walled.CanLock}
 }
+
+// noPort is [emailWorld.listen] in a test binary, which opens no port for email but one that a case
+// gave it.
+func noPort(context.Context, string) (*net.TCPListener, error) {
+	return nil, errors.New("a test has no port")
+}
+
+// canLock is [emailWorld.locks] in a test binary, whatever machine that is on.
+func canLock() error { return nil }
 
 // silentDNS is a DNS in which nobody answers.
 type silentDNS struct{}

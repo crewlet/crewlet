@@ -13,6 +13,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/door"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/emailwake"
 	"github.com/crewlet/crewlet/internal/estate"
@@ -49,8 +50,9 @@ type emailLane struct {
 	step func(ctx context.Context, m email.Message) error
 }
 
-// allEmails is what this node asks of the book of all emails to wake an agent.
+// allEmails is what this node asks of the book of all emails, to take one in and to wake an agent.
 type allEmails interface {
+	door.Book
 	Due(ctx context.Context, r email.Ripe) ([]email.Message, error)
 	End(ctx context.Context, id uuid.UUID, by string, o email.Outcome) error
 	Body(ctx context.Context, id uuid.UUID) (email.Body, error)

@@ -2,18 +2,154 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"math"
 	"sort"
+	"strings"
+	"syscall"
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/email/mailserver"
 	"github.com/crewlet/crewlet/internal/nodebudget"
 	"github.com/crewlet/crewlet/internal/nodememory"
+	"github.com/crewlet/crewlet/internal/walled"
 )
 
-// WHAT A MAIL SERVER NEEDS OF THE MACHINE IT RUNS ON.
+// WHAT A MAIL SERVER NEEDS OF THE MACHINE IT RUNS ON, a test for each: that it may listen at its port
+// (`port`), that the processes which open emails are locked in there and get their work done
+// (`lock`), and that there is memory for them (`memory`) and a place for the emails (`room`).
 //
+// Two of them can stop being so in the middle of the work, and don't wait to be asked then: a port
+// that can't be opened, and a lock that a process got past ([Engine.foundEmailTest]).
+
+const (
+	emailPortTest = "port"
+	emailLockTest = "lock"
+)
+
+// testEmailPort is the test `port`: whether this server listens for other mail servers, or could.
+func (e *Engine) testEmailPort(ctx context.Context) coord.MailTest {
+	p := &e.email.entrance
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.at == nil {
+		socket, err := e.listenForEmail(ctx)
+		if err != nil {
+			return e.portShut(err)
+		}
+		_ = socket.Close()
+	}
+	port := e.boot.Mail.ListensOn()
+	said := fmt.Sprintf("Crewlet can listen for other mail servers at port %d of this server.", port)
+	if port != config.DefaultMailPort {
+		said += fmt.Sprintf(" They come to port %d and no other, so its firewall has to lead them on from there.", config.DefaultMailPort)
+	}
+	if hidden, _ := e.email.told.hides(); hidden > 0 {
+		said += " So far everybody who connected came from an address inside a network, and was turned away: a load balancer " +
+			"or a router in front of this server that hides who comes keeps every email out."
+	}
+	return coord.MailTest{Answer: coord.MailYes, Said: said}
+}
+
+// portShut is the no of the test `port`, for what kept the port from being opened.
+func (e *Engine) portShut(err error) coord.MailTest {
+	port := e.boot.Mail.ListensOn()
+	switch {
+	case errors.Is(err, fs.ErrPermission) && port < firstFreePort:
+		return refuses("Crewlet may not open port %d: Linux lets only root open one below %d. Give it that right in its systemd unit, with "+
+			"`AmbientCapabilities=CAP_NET_BIND_SERVICE`, or set `mail.port: 2525` in this server's own settings and have its firewall lead "+
+			"port 25 there. docs/guides/deployment.md shows both.", port, firstFreePort)
+	case errors.Is(err, syscall.EADDRINUSE):
+		return refuses("Another program has port %d on this server, often the mail program that came with the system. Stop it, or, where it "+
+			"listens at 127.0.0.1 alone, name this server's public address as `mail.host` in this server's own settings.", port)
+	case errors.Is(err, syscall.EADDRNOTAVAIL):
+		return refuses("`mail.host` in this server's own settings is %s, and this server has no such address.", e.boot.Mail.Host)
+	}
+	return refuses("Port %d of this server can't be opened: %v.", port, err)
+}
+
+// firstFreePort is the lowest port that a program may open without a right of its own, where nobody
+// changed that (net.ipv4.ip_unprivileged_port_start).
+const firstFreePort = 1024
+
+// testEmailLock is the test `lock`: whether an email of Crewlet's own is taken, proven and read here, in
+// processes that can reach nothing.
+func (e *Engine) testEmailLock(ctx context.Context) coord.MailTest {
+	return e.emailLockSays(e.emailProcesses().Try(ctx))
+}
+
+// emailNotHeld is told of a process that got past the lock as it was to work on an email, or to talk.
+func (e *Engine) emailNotHeld(err error) {
+	e.foundEmailTest(context.Background(), emailLockTest, e.emailLockSays(err))
+}
+
+// emailLockSays is what the test `lock` says of err.
+func (e *Engine) emailLockSays(err error) coord.MailTest {
+	past := ""
+	defer func() { e.email.told.gotPast(past) }()
+	switch {
+	case err == nil:
+		return coord.MailTest{Answer: coord.MailYes, Said: "An email of Crewlet's own was taken, proven and read here, in processes that " +
+			"reach no file, no other program and nobody on the network."}
+	case errors.Is(err, walled.ErrNotHeld):
+		past = behind(err, walled.ErrNotHeld)
+		return refuses("A process that opens emails got past its lock on this server: %s. None is opened here until the lock holds: upgrade "+
+			"this server's Linux, or have another server take the email.", past)
+	case errors.Is(err, walled.ErrNoLock):
+		return refuses("The processes that open emails can't be locked in here: %s. Agents' email runs on a Linux server, and on Kubernetes.",
+			behind(err, walled.ErrNoLock))
+	case errors.Is(err, mailserver.ErrNoRoom):
+		return coord.MailTest{Answer: coord.MailCantTell, Said: "Whether emails are opened safely here can't be tried while the disk has no " +
+			"room for one, which the test `room` is about."}
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+		return coord.MailTest{Answer: coord.MailCantTell, Said: "A trial with an email of Crewlet's own didn't end within a minute. This server " +
+			"is most likely busy with something else, and tries again."}
+	}
+	return refuses("This server can't take and open an email, as a trial with one of Crewlet's own showed: %v.", err)
+}
+
+// behind is what err says behind the words of what it is.
+func behind(err, is error) string {
+	_, why, _ := strings.Cut(err.Error(), is.Error()+": ")
+	return why
+}
+
+// testEmailRoom is the test `room`: whether an email has a place, on this server's disk while it comes
+// in, and among the company's files for as long as it is kept. NO ROOM SHUTS NO OPEN DOOR, since each
+// email that doesn't fit hears "later" by itself.
+func (e *Engine) testEmailRoom(ctx context.Context) coord.MailTest {
+	unread := func(err error) coord.MailTest {
+		return coord.MailTest{Answer: coord.MailCantTell, Said: fmt.Sprintf("How much room there is for emails can't be read: %v.", err)}
+	}
+	switch err := e.emailProcesses().Room(); {
+	case errors.Is(err, mailserver.ErrNoRoom):
+		return refuses("This server's disk has no room for an email: %s. Make room on it.", behind(err, mailserver.ErrNoRoom))
+	case err != nil:
+		return unread(err)
+	}
+	rows, err := e.emailRows()
+	if err != nil {
+		return unread(err)
+	}
+	taken, err := rows.Space(ctx)
+	if err != nil {
+		return unread(err)
+	}
+	may, err := e.roomForEmail(ctx)
+	if err != nil {
+		return unread(err)
+	}
+	if taken.All >= may {
+		return refuses("The files of agents' emails take all of the %s that they may, a part of the company's file storage. Give that more "+
+			"room, or delete emails: docs/concepts/email.md says how.", inGiB(may, math.Floor))
+	}
+	return coord.MailTest{Answer: coord.MailYes, Said: fmt.Sprintf("There is room for emails on this server's disk, and in the company's "+
+		"file storage, where they take %s of the %s that they may.", inGiB(taken.All, math.Ceil), inGiB(may, math.Floor))}
+}
+
 // WHAT EMAIL MAY TAKE OF THE MEMORY is a line of the node's (internal/nodebudget, "Its agents' email"):
 // the processes that open emails run beside the engine, and so do the programs of the models that
 // check them. A server without room for it takes no email, since the next heavy one would end an
