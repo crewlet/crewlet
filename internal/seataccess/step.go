@@ -104,7 +104,6 @@ const (
 	VerbRemove  StepVerb = "remove"
 	VerbRotate  StepVerb = "rotate"
 	VerbRestore StepVerb = "restore"
-	VerbApprove StepVerb = "approve"
 
 	// VerbUngrant takes a grant off the account: removed, or lapsed.
 	VerbUngrant StepVerb = "ungrant"
@@ -120,7 +119,7 @@ const (
 func StepVerbs() []StepVerb {
 	return []StepVerb{
 		VerbCreate, VerbGrant, VerbMint, VerbEnable, VerbRerole, VerbScope,
-		VerbDisable, VerbRevoke, VerbRemove, VerbRotate, VerbRestore, VerbApprove,
+		VerbDisable, VerbRevoke, VerbRemove, VerbRotate, VerbRestore,
 		VerbUngrant, VerbObserve,
 	}
 }

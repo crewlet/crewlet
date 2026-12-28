@@ -214,17 +214,6 @@ func (p Permissions) Equal(other Permissions) bool {
 	return true
 }
 
-// Wider is the keys want grants more on than held, sorted.
-func (p Permissions) Wider(held Permissions) []string {
-	var out []string
-	for _, key := range unionKeys(p, held) {
-		if p[key].Rank() > held[key].Rank() {
-			out = append(out, key)
-		}
-	}
-	return out
-}
-
 func unionKeys(a, b Permissions) []string {
 	keys := slices.Collect(maps.Keys(a))
 	for key := range b {

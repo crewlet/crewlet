@@ -255,9 +255,9 @@ func (r *Registry) ByExternalID(transport, externalID string) (Party, bool) {
 // ExternalID is the id a seat is known by in a namespace: the reverse of
 // [Registry.ByExternalID], which is what a writer reads to withdraw the id it
 // registered for a seat. Empty when the seat has none there. It is the id an
-// event names the sender by, never an address: a Slack person's is a `U…`
-// user id, which no message spells out. On a namespace whose ids are seat
-// handles it is the handle, for a seat the registry holds.
+// event names the sender by, never an address, and no message need spell it
+// out. On a namespace whose ids are seat handles it is the handle, for a seat
+// the registry holds.
 func (r *Registry) ExternalID(namespace, handle string) string {
 	if r.handles[namespace] {
 		if _, ok := r.ByHandle(handle); ok {

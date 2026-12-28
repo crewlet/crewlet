@@ -69,10 +69,10 @@ type streamSettings interface {
 	// turns on how many copies there are.
 	CopiesSet(copies int)
 	FleetStreams(ctx context.Context) ([]jetstream.FleetStream, error)
-	SetStreamCopies(ctx context.Context, name string, copies int) error
-	SetStreamSure(ctx context.Context, name string, copies int) error
-	SetStreamAge(ctx context.Context, name string, age time.Duration) error
-	SetStreamSize(ctx context.Context, name string, bytes uint64) error
+	SetStreamCopies(ctx context.Context, name string, copies int, left bool) error
+	SetStreamSure(ctx context.Context, name string, copies int, left bool) error
+	SetStreamAge(ctx context.Context, name string, age time.Duration, left bool) error
+	SetStreamSize(ctx context.Context, name string, bytes uint64, left bool) error
 }
 
 // The settings of every stream, by the path that a node's file gives each at. Those of one alone are [fleetSizes].
@@ -93,7 +93,8 @@ type fleetSetting struct {
 	asks, has func(s seenStream) int64
 	// own is what a server's own copy has of it, nil where the stream's has says it all.
 	own func(c shortcopy.Copy) int64
-	set func(ctx context.Context, b streamSettings, stream string, to int64) error
+	// set writes it, left being whether the stream has a mark that nobody lifts ([seenStream.left]).
+	set func(ctx context.Context, b streamSettings, stream string, to int64, left bool) error
 	// spells is a value as a node's file gives it. By that, says is what a stream keeps, in a sentence's words, types how
 	// somebody gives it to `crewlet fleet set`, and lacks whether one that has has doesn't do what a node's own file asks for.
 	spells      func(int64) float64
@@ -133,8 +134,8 @@ var streamwideSettings = []fleetSetting{
 		about: func(seenStream) bool { return true },
 		asks:  func(s seenStream) int64 { return int64(s.Copies) },
 		has:   func(s seenStream) int64 { return int64(s.copies()) },
-		set: func(ctx context.Context, b streamSettings, stream string, to int64) error {
-			return b.SetStreamCopies(ctx, stream, int(to))
+		set: func(ctx context.Context, b streamSettings, stream string, to int64, left bool) error {
+			return b.SetStreamCopies(ctx, stream, int(to), left)
 		},
 		spells: func(copies int64) float64 { return float64(copies) },
 		says:   func(copies float64) string { return words.Count(int(copies), "copy", "copies") },
@@ -151,8 +152,8 @@ var streamwideSettings = []fleetSetting{
 		asks:  func(s seenStream) int64 { return int64(s.Age) },
 		has:   func(s seenStream) int64 { return int64(s.Age) },
 		own:   func(c shortcopy.Copy) int64 { return int64(c.MaxAge) },
-		set: func(ctx context.Context, b streamSettings, stream string, to int64) error {
-			return b.SetStreamAge(ctx, stream, time.Duration(to))
+		set: func(ctx context.Context, b streamSettings, stream string, to int64, left bool) error {
+			return b.SetStreamAge(ctx, stream, time.Duration(to), left)
 		},
 		// To the billionth of an hour: 0.7 of one is no whole number of nanoseconds.
 		spells: func(age int64) float64 { return math.Round(time.Duration(age).Hours()*1e9) / 1e9 },
@@ -195,6 +196,14 @@ type seenStream struct {
 	nearer time.Time
 	came   bool
 	least  map[string]uint64
+	// marked is since when each look has seen the mark of a refill on it, zero without one.
+	marked time.Time
+}
+
+// left reports whether the mark on it is one that nobody lifts ([jetstream.ErrCopyTakenAnew]): a refill lowers a stream
+// for seconds, and its leader puts back within half a minute what one left.
+func (s seenStream) left(now time.Time) bool {
+	return !s.marked.IsZero() && now.Sub(s.marked) >= fleetSettingsQuiet
 }
 
 // closed is the servers that are to have a copy of it and haven't opened one, though none is being made.
@@ -561,7 +570,11 @@ func (f *fleetSettingsDuty) take(streams []jetstream.FleetStream) {
 			is.full, is.lacking = f.said.copiesOf(s)
 			is.own = f.said.own(s, last.own)
 		}
-		is.since(last, f.now())
+		if is.since(last, f.now()); s.Refilling {
+			if is.marked = last.marked; is.marked.IsZero() {
+				is.marked = f.now()
+			}
+		}
 		f.seen[s.Name] = is
 	}
 }
@@ -575,12 +588,12 @@ func (f *fleetSettingsDuty) counts(ctx context.Context) error {
 		if stream.Unread != nil || full <= stream.Sure || f.said.refuses(stream.FleetStream, false) != "" {
 			continue
 		}
-		err := f.within(ctx, func(ctx context.Context) error { return f.streams.SetStreamSure(ctx, name, full) })
+		err := f.within(ctx, func(ctx context.Context) error { return f.streams.SetStreamSure(ctx, name, full, stream.left(f.now())) })
 		switch {
 		case err == nil:
 			stream.Sure, stream.nearer, stream.came = full, f.now(), true
 			f.seen[name] = stream
-		case errors.Is(err, jetstream.ErrNotFull) || brokerRefuses(err) != "":
+		case errors.Is(err, jetstream.ErrNotFull) || errors.Is(err, jetstream.ErrCopyTakenAnew) || brokerRefuses(err) != "":
 		default:
 			return err
 		}
@@ -661,7 +674,7 @@ func (f *fleetSettingsDuty) carry(ctx context.Context, s fleetSetting, to int64)
 			why[stream.Name] = hinders
 			continue
 		}
-		err := f.within(ctx, func(ctx context.Context) error { return s.set(ctx, f.streams, stream.Name, to) })
+		err := f.within(ctx, func(ctx context.Context) error { return s.set(ctx, f.streams, stream.Name, to, stream.left(f.now())) })
 		switch {
 		case err == nil:
 			log.InfoContext(ctx, "fleet_setting_written", "setting", s.path, "stream", stream.Name,
