@@ -35,9 +35,8 @@ func TestWhoseDoingItIsThatATalkIsCut(t *testing.T) {
 	leave(errHasGone)
 	why := errors.New("no descriptor is left")
 	asking, answered := newCourse(), newCourse()
-	connect := talking{What: askedConnect}
 	for c, code := range map[*course]int{asking: waits, answered: 250} {
-		if _, err := c.goes(said{connect, code, false}); err != nil {
+		if _, err := c.goes(said{talking{What: askedMail, Helo: "out.example.com"}, code, false}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -61,7 +60,7 @@ func TestWhoseDoingItIsThatATalkIsCut(t *testing.T) {
 			t.Errorf("%s: it is %v, want %v", name, err, c.want)
 		}
 	}
-	if err := (&conversation{course: course{last: askedConnect}}).cameTo(t.Context(), io.EOF); err != nil {
+	if err := new(conversation).cameTo(t.Context(), io.EOF); err != nil {
 		t.Errorf("one that is over is %v", err)
 	}
 	for c, want := range map[*course]error{asking: errDoorIs, answered: errLate} {

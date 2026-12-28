@@ -118,7 +118,7 @@ func TestAMessageIsHeldToItsSize(t *testing.T) {
 	}{
 		"a proof that is too long":     {`{"result":null` + strings.Repeat(" ", maxProving) + `}`, &proving{}},
 		"a delivery that is too long":  {`{"wants":true` + strings.Repeat(" ", maxDelivering) + `}`, &delivering{}},
-		"a talk that is too long":      {`{"what":"connect"` + strings.Repeat(" ", maxAsking) + `}`, &talking{}},
+		"a talk that is too long":      {`{"what":"message"` + strings.Repeat(" ", maxAsking) + `}`, &talking{}},
 		"a reading that is too long":   {`{"text":"x"` + strings.Repeat(" ", mailread.MaxJSON) + `}`, &reading{}},
 		"a reading of too many things": {`{"files":[` + strings.Repeat("{},", maxValues/2) + `{}]}`, &reading{}},
 	} {

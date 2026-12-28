@@ -44,10 +44,8 @@ func (c *course) asks(q talking) (smtptalk.Envelope, error) {
 			c.left = true
 			return smtptalk.Envelope{}, nil
 		}
-	case askedConnect:
-		can = bare && c.last == ""
 	case askedMail:
-		can = c.last != "" && !c.over && c.mails < smtptalk.MaxMails && isHelo(q.Helo) && isEncryption(q.Encryption) &&
+		can = !c.over && c.mails < smtptalk.MaxMails && isHelo(q.Helo) && isEncryption(q.Encryption) &&
 			(c.envelope.Encryption == "" || c.envelope.Encryption == q.Encryption) // which never ends again
 	case askedRcpt:
 		can = q == talking{What: q.What, Address: q.Address} && c.open && !c.over && c.rcpts < smtptalk.MaxRecipients &&
@@ -82,8 +80,6 @@ func (c *course) hears(a smtptalk.Answer) {
 	c.waits = false
 	yes := a.Code == 250
 	switch c.last {
-	case askedConnect:
-		c.over = !yes
 	case askedMail:
 		c.open = yes
 	case askedRcpt:
@@ -98,12 +94,11 @@ func (c *course) hears(a smtptalk.Answer) {
 	c.over = c.over || a.End || a.Code == 421 // as [smtptalk.Answer] has it
 }
 
-// ends is a [lie] where no talk leaves at this point: it asks at least one thing, and waits for
-// the answer to each.
+// ends is a [lie] where no talk leaves at this point: it waits for the answer to each question.
 func (c *course) ends() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.last == "" || c.waits {
+	if c.waits {
 		return lie("it left without its answer")
 	}
 	return nil

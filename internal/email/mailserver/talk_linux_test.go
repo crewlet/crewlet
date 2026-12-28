@@ -331,7 +331,6 @@ func puts(question string) string { return "say " + question + "\nhear\n" }
 
 // The questions of a talk, as its process says them.
 const (
-	aConnect = `{"what":"connect"}`
 	aMail    = `{"what":"mail","helo":"out.example.com","address":"ada@example.com"}`
 	anRcpt   = `{"what":"rcpt","address":"ann@example.org"}`
 	aMessage = `{"what":"message"}`
@@ -340,19 +339,18 @@ const (
 // ONE LIE ENDS THE PROCESS, AND EVERY TALK IN IT: whoever got in has everybody's. Each is told by
 // a closed connection, which has its email come again.
 func TestATalkThatLiesEndsThemAll(t *testing.T) {
-	first := puts(aConnect) + puts(aMail) + puts(anRcpt)
+	first := puts(aMail) + puts(anRcpt)
 	for name, script := range map[string]string{
-		"nothing":                         "leave",
 		"a stream":                        "stream " + theirs,
 		"another shape":                   `say {"` + theirs + `":1}`,
 		"no object":                       `say "` + theirs + `"`,
 		"a kind that there is not":        `say {"what":"` + theirs + `"}`,
-		"an address that is none":         puts(aConnect) + `say {"what":"mail","helo":"a.example","address":"` + theirs + `"}`,
-		"a name that is too long":         puts(aConnect) + `say {"what":"mail","helo":"` + strings.Repeat("a", 3_000) + `"}`,
-		"an email before its connection":  "say " + aMail,
-		"an email to nobody":              puts(aConnect) + puts(aMail) + "say " + aMessage,
-		"a question before its answer":    "say " + aConnect + "\nsay " + aConnect,
-		"whom it is from":                 `say {"what":"connect","client":"10.0.0.5"}`,
+		"an address that is none":         `say {"what":"mail","helo":"a.example","address":"` + theirs + `"}`,
+		"a name that is too long":         `say {"what":"mail","helo":"` + strings.Repeat("a", 3_000) + `"}`,
+		"a recipient before its email":    "say " + anRcpt,
+		"an email to nobody":              puts(aMail) + "say " + aMessage,
+		"a question before its answer":    "say " + aMail + "\nsay " + aMail,
+		"whom it is from":                 `say {"what":"mail","helo":"a.example","client":"10.0.0.5"}`,
 		"for whom it is":                  first + `say {"what":"message","to":["bob@example.org"]}`,
 		"a question in place of the text": first + "say " + aMessage + "\nsay " + aMessage,
 		"a text that is too long":         first + "say " + aMessage + "\nflood 26216000\nhear",
@@ -364,7 +362,7 @@ func TestATalkThatLiesEndsThemAll(t *testing.T) {
 			said := logged(t)
 			there := make(chan struct{})
 			beside := &porter{answers: map[string]smtptalk.Answer{}}
-			other, cut := speaks(t.Context(), t, s, puts(aConnect)+"tell 220 hello\nstay", beside)
+			other, cut := speaks(t.Context(), t, s, "tell 220 hello\nstay", beside)
 			go func() { defer close(there); other.hears() }()
 			<-there
 
@@ -407,7 +405,7 @@ func TestATalkThatLiesEndsThemAll(t *testing.T) {
 func TestTheEngineBelievesItsOwnEnvelope(t *testing.T) {
 	s := played(t, Options{Folder: t.TempDir()})
 	door := &porter{answers: map[string]smtptalk.Answer{"rcpt bob@example.org": {Code: 550}}}
-	d, over := speaks(t.Context(), t, s, puts(aConnect)+puts(aMail)+puts(strings.Replace(anRcpt, "ann", "bob", 1))+puts(anRcpt)+
+	d, over := speaks(t.Context(), t, s, puts(aMail)+puts(strings.Replace(anRcpt, "ann", "bob", 1))+puts(anRcpt)+
 		"say "+aMessage+"\nstream "+theirs+"\nhear", door)
 	if err := <-over; err != nil {
 		t.Errorf("the truth is %v", err)

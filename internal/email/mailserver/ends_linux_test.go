@@ -130,7 +130,7 @@ func TestEachJobIsHeldToItsMemory(t *testing.T) {
 	if got, err := s.Deliver(t.Context(), its, d); err == nil {
 		t.Errorf("a delivery that takes 300 MiB is %+v", got)
 	}
-	if _, over := speaks(t.Context(), t, s, "hold 300\n"+puts(aConnect), &porter{}); <-over == nil {
+	if _, over := speaks(t.Context(), t, s, "hold 300\n"+puts(aMail), &porter{}); <-over == nil {
 		t.Error("a talk whose process takes 300 MiB is one")
 	}
 	s.talker.lives.Wait()

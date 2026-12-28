@@ -52,7 +52,6 @@ func (c *course) goes(steps ...said) (e smtptalk.Envelope, err error) {
 // its process. Each limit of a talk holds here too: nobody else holds the process to it.
 func TestWhatNoTalkAsks(t *testing.T) {
 	at := func(text string) mailtext.Address { return address(t, text) }
-	connects := said{talking{What: askedConnect}, 250, false}
 	mails := said{talking{What: askedMail, Helo: "out.example.com", Address: at("ada@example.com")}, 250, false}
 	secret := said{talking{What: askedMail, Helo: "out.example.com", Encryption: "TLS 1.3 TLS_AES_128_GCM_SHA256"}, 250, false}
 	ann := said{talking{What: askedRcpt, Address: at("ann@example.org")}, 250, false}
@@ -70,21 +69,21 @@ func TestWhatNoTalkAsks(t *testing.T) {
 		}
 		return all
 	}
-	mail := []said{connects, mails, ann, message}
+	mail := []said{mails, ann, message}
 
 	for name, steps := range map[string][]said{
 		"one email": mail, "two": append(slices.Clone(mail), mails, bob, message), "one that nobody heard of": append(slices.Clone(mail), unheard),
-		"one given up before its recipients": {connects, mails, mails, ann, message}, "one given up behind them": {connects, mails, ann, bob, mails, ann, message},
-		"another recipient behind a no":   {connects, mails, with(ann, 550), bob, message},
-		"the same one behind a no":        {connects, mails, with(ann, 451), ann, message},
-		"another return address, by a no": {connects, with(mails, 550), mails},
-		"nobody waits for an answer":      {connects, mails, ann, with(message, waits), gone},
+		"one given up before its recipients": {mails, mails, ann, message}, "one given up behind them": {mails, ann, bob, mails, ann, message},
+		"another recipient behind a no":   {mails, with(ann, 550), bob, message},
+		"the same one behind a no":        {mails, with(ann, 451), ann, message},
+		"another return address, by a no": {with(mails, 550), mails},
+		"nobody waits for an answer":      {mails, ann, with(message, waits), gone},
 		"nor for one that was given":      append(slices.Clone(mail), gone),
-		"to the postmaster":               {connects, secret, {talking{What: askedRcpt}, 250, false}, message},
+		"to the postmaster":               {secret, {talking{What: askedRcpt}, 250, false}, message},
 		"encrypted from the second on":    append(slices.Clone(mail), secret, ann, message, secret),
-		"ten emails":                      append([]said{connects}, many(smtptalk.MaxMails, mails)...),
-		"a hundred recipients":            append([]said{connects, mails}, each(smtptalk.MaxRecipients)...),
-		"the last word, unheard":          {connects, mails, ann, last(message), unheard},
+		"ten emails":                      many(smtptalk.MaxMails, mails),
+		"a hundred recipients":            append([]said{mails}, each(smtptalk.MaxRecipients)...),
+		"the last word, unheard":          {mails, ann, last(message), unheard},
 	} {
 		if _, err := newCourse().goes(steps...); err != nil {
 			t.Errorf("%s: %v", name, err)
@@ -92,50 +91,44 @@ func TestWhatNoTalkAsks(t *testing.T) {
 	}
 
 	for name, steps := range map[string][]said{
-		"an email before the greeting":           {mails},
-		"a greeting twice":                       {connects, connects},
-		"a recipient before the return address":  {connects, ann},
-		"an email behind a no to its connection": {with(connects, 554), mails},
-		"behind the last answer":                 {connects, last(mails), ann},
-		"behind a 421":                           {connects, with(mails, 421), mails},
-		"behind the last word on an email":       {connects, mails, ann, last(message), mails},
-		"behind the end of the connection":       {last(connects), mails},
-		"a recipient behind a no to MAIL":        {connects, with(mails, 451), ann},
-		"a recipient behind an answer of none":   {connects, with(mails, 0), ann},
-		"an email to nobody":                     {connects, mails, message},
-		"an email to one who was refused":        {connects, mails, with(ann, 550), message},
-		"an email to one of the last email":      {connects, mails, ann, message, mails, message},
-		"an email again":                         append(slices.Clone(mail), message),
-		"a recipient behind the email":           append(slices.Clone(mail), bob),
-		"a recipient who was taken":              {connects, mails, ann, ann},
-		"the same in other letters":              {connects, mails, ann, and(ann, func(q *talking) { q.Address = at("Ann@Example.org") })},
-		"the postmaster twice":                   {connects, mails, {talking{What: askedRcpt}, 250, false}, {talking{What: askedRcpt}, 250, false}},
-		"an eleventh email":                      append([]said{connects}, many(smtptalk.MaxMails+1, mails)...),
-		"a hundred and one recipients":           append([]said{connects, mails}, each(smtptalk.MaxRecipients+1)...),
-		"nobody heard of nothing":                {connects, unheard},
-		"nobody heard of it twice":               append(slices.Clone(mail), unheard, unheard),
-		"nobody heard, an email later":           append(slices.Clone(mail), mails, unheard),
-		"two recipients at once":                 {connects, mails, with(ann, waits), bob},
-		"an email before the greeting's answer":  {with(connects, waits), mails},
-		"two emails at once":                     {connects, with(mails, waits), mails},
-		"nobody heard what was not said yet":     {connects, mails, ann, with(message, waits), unheard},
-		"nobody waits, before a question":        {gone},
-		"nobody waits, twice":                    {connects, gone, gone},
-		"no question":                            {{talking{}, 0, false}},
-		"one that there is not":                  {{talking{What: "vrfy"}, 0, false}},
-		"a greeting with a word in it":           {and(connects, func(q *talking) { q.Helo = "out.example.com" })},
-		"an email with a word in it":             {connects, mails, ann, and(message, func(q *talking) { q.Address = at("ann@example.org") })},
-		"a recipient with a name":                {connects, mails, and(ann, func(q *talking) { q.Helo = "out.example.com" })},
-		"a goodbye with a word in it":            {connects, and(gone, func(q *talking) { q.Encryption = "TLS 1.3" })},
-		"no name":                                {connects, and(mails, func(q *talking) { q.Helo = "" })},
-		"a name of two words":                    {connects, and(mails, func(q *talking) { q.Helo = "out example" })},
-		"a name with a line end":                 {connects, and(mails, func(q *talking) { q.Helo = "out\r\nexample" })},
-		"a name that is no ASCII":                {connects, and(mails, func(q *talking) { q.Helo = "\u00f6ut" })},
-		"a name that is too long":                {connects, and(mails, func(q *talking) { q.Helo = strings.Repeat("a", smtptalk.MaxHelo+1) })},
-		"an encryption that there is not":        {connects, and(mails, func(q *talking) { q.Encryption = "TLS 1.3 " + theirs })},
-		"an old version that nobody has":         {connects, and(mails, func(q *talking) { q.Encryption = "SSLv3 TLS_AES_128_GCM_SHA256" })},
-		"in the clear behind an encryption":      {connects, secret, mails},
-		"another encryption":                     {connects, secret, and(secret, func(q *talking) { q.Encryption = "TLS 1.2 TLS_RSA_WITH_AES_128_CBC_SHA" })},
+		"a recipient before the return address": {ann},
+		"behind the last answer":                {last(mails), ann},
+		"behind a 421":                          {with(mails, 421), mails},
+		"behind the last word on an email":      {mails, ann, last(message), mails},
+		"a recipient behind a no to MAIL":       {with(mails, 451), ann},
+		"a recipient behind an answer of none":  {with(mails, 0), ann},
+		"an email to nobody":                    {mails, message},
+		"an email to one who was refused":       {mails, with(ann, 550), message},
+		"an email to one of the last email":     {mails, ann, message, mails, message},
+		"an email again":                        append(slices.Clone(mail), message),
+		"a recipient behind the email":          append(slices.Clone(mail), bob),
+		"a recipient who was taken":             {mails, ann, ann},
+		"the same in other letters":             {mails, ann, and(ann, func(q *talking) { q.Address = at("Ann@Example.org") })},
+		"the postmaster twice":                  {mails, {talking{What: askedRcpt}, 250, false}, {talking{What: askedRcpt}, 250, false}},
+		"an eleventh email":                     many(smtptalk.MaxMails+1, mails),
+		"a hundred and one recipients":          append([]said{mails}, each(smtptalk.MaxRecipients+1)...),
+		"nobody heard of nothing":               {unheard},
+		"nobody heard of it twice":              append(slices.Clone(mail), unheard, unheard),
+		"nobody heard, an email later":          append(slices.Clone(mail), mails, unheard),
+		"two recipients at once":                {mails, with(ann, waits), bob},
+		"two emails at once":                    {with(mails, waits), mails},
+		"nobody heard what was not said yet":    {mails, ann, with(message, waits), unheard},
+		"nobody waits, before a question":       {gone},
+		"nobody waits, twice":                   {mails, gone, gone},
+		"no question":                           {{talking{}, 0, false}},
+		"one that there is not":                 {{talking{What: "vrfy"}, 0, false}},
+		"an email with a word in it":            {mails, ann, and(message, func(q *talking) { q.Address = at("ann@example.org") })},
+		"a recipient with a name":               {mails, and(ann, func(q *talking) { q.Helo = "out.example.com" })},
+		"a goodbye with a word in it":           {mails, and(gone, func(q *talking) { q.Encryption = "TLS 1.3" })},
+		"no name":                               {and(mails, func(q *talking) { q.Helo = "" })},
+		"a name of two words":                   {and(mails, func(q *talking) { q.Helo = "out example" })},
+		"a name with a line end":                {and(mails, func(q *talking) { q.Helo = "out\r\nexample" })},
+		"a name that is no ASCII":               {and(mails, func(q *talking) { q.Helo = "\u00f6ut" })},
+		"a name that is too long":               {and(mails, func(q *talking) { q.Helo = strings.Repeat("a", smtptalk.MaxHelo+1) })},
+		"an encryption that there is not":       {and(mails, func(q *talking) { q.Encryption = "TLS 1.3 " + theirs })},
+		"an old version that nobody has":        {and(mails, func(q *talking) { q.Encryption = "SSLv3 TLS_AES_128_GCM_SHA256" })},
+		"in the clear behind an encryption":     {secret, mails},
+		"another encryption":                    {secret, and(secret, func(q *talking) { q.Encryption = "TLS 1.2 TLS_RSA_WITH_AES_128_CBC_SHA" })},
 	} {
 		var bad lie
 		if _, err := newCourse().goes(steps[:len(steps)-1]...); err != nil {
@@ -144,14 +137,14 @@ func TestWhatNoTalkAsks(t *testing.T) {
 			t.Errorf("%s: it is %v", name, err)
 		}
 	}
-	if _, err := newCourse().goes(connects, and(mails, func(q *talking) { q.Helo = strings.Repeat("a", smtptalk.MaxHelo) })); err != nil {
+	if _, err := newCourse().goes(and(mails, func(q *talking) { q.Helo = strings.Repeat("a", smtptalk.MaxHelo) })); err != nil {
 		t.Errorf("the longest name is %v", err)
 	}
 
 	for name, c := range map[string]struct {
 		steps []said
 		ends  bool
-	}{"before its first question": {nil, false}, "with a question open": {[]said{connects, with(mails, waits)}, false}, "behind an answer": {[]said{connects, mails}, true}} {
+	}{"before its first question": {nil, true}, "with a question open": {[]said{with(mails, waits)}, false}, "behind an answer": {[]said{mails}, true}} {
 		of := newCourse()
 		if _, err := of.goes(c.steps...); err != nil {
 			t.Fatal(err)
@@ -166,7 +159,6 @@ func TestWhatNoTalkAsks(t *testing.T) {
 // an email is for whom its door said yes to, and for nobody else.
 func TestTheEnvelopeIsTheEnginesOwn(t *testing.T) {
 	c := newCourse()
-	connect := said{talking{What: askedConnect}, 250, false}
 	mail := said{talking{What: askedMail, Helo: "out.example.com", Address: address(t, "ada@example.com")}, 250, false}
 	to := func(whom string, code int) said {
 		return said{talking{What: askedRcpt, Address: address(t, whom)}, code, false}
@@ -174,7 +166,7 @@ func TestTheEnvelopeIsTheEnginesOwn(t *testing.T) {
 	message := said{talking{What: askedMessage}, 250, false}
 	want := smtptalk.Envelope{Client: netip.MustParseAddr(client), Helo: "out.example.com", From: address(t, "ada@example.com"),
 		To: []mailtext.Address{address(t, "ann@example.org"), address(t, "cid@example.org")}}
-	first, err := c.goes(connect, mail, to("ann@example.org", 250), to("bob@example.org", 550), to("cid@example.org", 250), to("dan@example.org", 0), message)
+	first, err := c.goes(mail, to("ann@example.org", 250), to("bob@example.org", 550), to("cid@example.org", 250), to("dan@example.org", 0), message)
 	if err != nil || !reflect.DeepEqual(first, want) {
 		t.Errorf("the door has %+v, %v, want %+v", first, err, want)
 	}
@@ -228,11 +220,7 @@ func (h *honest) has(of smtptalk.Envelope) {
 	}
 }
 
-func (h *honest) Connect(context.Context, netip.Addr) smtptalk.Answer {
-	a := h.ask(talking{What: askedConnect}, smtptalk.Envelope{})
-	h.course.hears(a)
-	return a
-}
+func (*honest) Connect(context.Context, netip.Addr) smtptalk.Answer { return takes }
 
 func (h *honest) Mail(_ context.Context, e smtptalk.Envelope) smtptalk.Answer {
 	a := h.ask(talking{What: askedMail, Helo: e.Helo, Encryption: e.Encryption, Address: e.From}, e)
@@ -342,7 +330,7 @@ func TestNoHonestTalkIsALie(t *testing.T) {
 		program := slices.Concat(mail, bytes(5, any), mail[1:], bytes(5, any), mail[1:])
 		talked(t, program, bytes(20, yes), came)
 	}
-	for _, what := range []asked{askedConnect, askedMail, askedRcpt, askedMessage, askedUnheard, notWaiting} {
+	for _, what := range []asked{askedMail, askedRcpt, askedMessage, askedUnheard, notWaiting} {
 		if came[what] < 10 {
 			t.Errorf("of three hundred talks %d come to %q, so this shows nothing of it: %v", came[what], what, came)
 		}

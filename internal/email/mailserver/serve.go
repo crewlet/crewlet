@@ -17,13 +17,11 @@ import (
 	"github.com/crewlet/crewlet/internal/walled"
 )
 
-// notServed is all that a mail server hears for which there is no talk. It is written without
-// a look at what that one says.
-const notServed = "421 4.3.0 This server can take no email at the moment, try again later\r\n"
+// takes is a yes.
+var takes = smtptalk.Answer{Code: 250}
 
-// notServedTime is the time to write that. It fits into what the kernel holds of any new
-// connection, so this is only for one that is broken.
-const notServedTime = time.Second
+// notServed is what a mail server hears for which there can be no talk.
+var notServed = smtptalk.Answer{Code: 421, Enhanced: "4.3.0", Text: "This server can take no email at the moment, try again later"}
 
 // noRoom is what a mail server hears before it sends a text for which the disk has no room, as
 // Postfix has it where its own is full (queue_minfree, RFC 3463 section 3.4).
@@ -38,6 +36,10 @@ const longestTalk = smtptalk.MaxTalk + time.Minute
 // closes c. It asks door what a [smtptalk.Server] asks, in the same order and one question at a
 // time, on this goroutine. It returns once that is over, and then asks nothing any more.
 //
+// WHO MAY CONNECT IS ASKED BEFORE THE PROCESS HAS THE CONNECTION, so nobody who is turned away
+// costs it anything, however many they are. It takes 256 talks at once (internal/walled), so a
+// door lets fewer in.
+//
 // THE TALK HAPPENS IN A PROCESS THAT EVERY TALK IS IN, so all of them end where that one does,
 // and whoever was to bring an email brings it again. The next talk has a new one. An error is
 // why there was no talk, or why it was cut: what is to be said of that to whoever runs this
@@ -51,33 +53,30 @@ func (s *Server) Serve(ctx context.Context, c *net.TCPConn, client netip.Addr, d
 		name = s.name()
 	}
 	if _, err := mailtext.ParseDomain(name); err != nil {
-		notServe(c)
+		smtptalk.Refuse(c, notServed)
 		return fmt.Errorf("mailserver: Options.Name, by which this server answers: %w", err)
 	}
 	return s.serve(ctx, c, caller{Client: client, Name: name}, door)
 }
 
-// notServe says that there is no talk, and closes the connection.
-func notServe(c *net.TCPConn) {
-	_ = c.SetWriteDeadline(time.Now().Add(notServedTime))
-	_, _ = io.WriteString(c, notServed)
-	_ = c.Close()
-}
-
 func (s *Server) serve(ctx context.Context, c *net.TCPConn, with caller, door smtptalk.Door) error {
 	if with.Client = with.Client.Unmap().WithZone(""); !with.Client.IsValid() {
-		notServe(c)
+		smtptalk.Refuse(c, notServed)
 		return errors.New("mailserver: the address of who has connected is missing")
 	}
 	ctx, leave, err := s.enter(ctx)
 	if err != nil {
-		notServe(c)
+		smtptalk.Refuse(c, notServed)
 		return err
 	}
 	defer leave()
+	if a := door.Connect(ctx, with.Client); a.Code != takes.Code || a.End {
+		smtptalk.Refuse(c, a)
+		return nil
+	}
 	one, ch, err := s.connect(ctx, c)
 	if err != nil {
-		notServe(c)
+		smtptalk.Refuse(c, notServed)
 		return err
 	}
 	defer func() { _ = ch.Close() }()
@@ -245,8 +244,6 @@ func (u unwanted) Write(p []byte) (int, error) {
 // ask has the door answer one question.
 func (t *conversation) ask(ctx context.Context, q talking, e smtptalk.Envelope, text *io.PipeReader) smtptalk.Answer {
 	switch q.What {
-	case askedConnect:
-		return t.door.Connect(ctx, e.Client)
 	case askedMail:
 		if err := t.s.texts.room(email.NetworkOf(e.Client)); err != nil {
 			t.s.tell(event{JobTalk, outcomeNoRoom}, err.Error())

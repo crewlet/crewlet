@@ -83,9 +83,8 @@ func (r *remote) ask(ctx context.Context, q talking, text io.Reader) smtptalk.An
 	return smtptalk.Answer{}
 }
 
-func (r *remote) Connect(ctx context.Context, _ netip.Addr) smtptalk.Answer {
-	return r.ask(ctx, talking{What: askedConnect}, nil)
-}
+// Connect is asked before the connection comes here ([Server.Serve]).
+func (*remote) Connect(context.Context, netip.Addr) smtptalk.Answer { return takes }
 
 func (r *remote) Mail(ctx context.Context, e smtptalk.Envelope) smtptalk.Answer {
 	return r.ask(ctx, talking{What: askedMail, Helo: e.Helo, Encryption: e.Encryption, Address: e.From}, nil)

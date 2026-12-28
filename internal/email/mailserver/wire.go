@@ -118,11 +118,11 @@ type delivering struct {
 	Result *smtptalk.Result `json:"result,omitempty"`
 }
 
-// asked is what a talk asks its door ([smtptalk.Door]), one after the other.
+// asked is what a talk asks its door ([smtptalk.Door]), one after the other. Whether there is one
+// was asked before.
 type asked string
 
 const (
-	askedConnect asked = "connect"
 	askedMail    asked = "mail"
 	askedRcpt    asked = "rcpt"
 	askedMessage asked = "message" // the text comes next, as a stream
