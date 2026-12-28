@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/words"
@@ -48,9 +49,22 @@ type emailServer struct {
 	// since since when.
 	state coord.MailState
 	since time.Time
-	// proven is whether every test that can hold back sending has said yes at one time, since
-	// email went on or the name led here again.
-	proven bool
+	// proven is the way out for which every test that can hold back sending has said yes at one time,
+	// since email went on or the name led here again. The zero one is none.
+	proven emailLeavesBy
+}
+
+// emailLeavesBy is what emails leave by: with another of these they need another entry, or reach
+// somebody else, and what was proven says nothing any more.
+type emailLeavesBy struct {
+	domain, server, sendsAs string
+	relay                   config.EmailRelay
+}
+
+// leavesBy is by what the emails of c leave.
+func leavesBy(c *Company) emailLeavesBy {
+	e := c.Config.Email
+	return emailLeavesBy{domain: e.Domain, server: e.ServerName, sendsAs: e.SendsAs(), relay: e.Relay}
 }
 
 // emailFound is what a test answered.
@@ -89,7 +103,7 @@ func (e *Engine) emailTestDue(t emailTest) bool {
 	}
 	last, every := s.found[t.name], emailEvery
 	// SENDING GOES ON within the minute after what held it back is seen to be mended.
-	holds := t.sends && (last.Answer == coord.MailNo || !s.proven && last.Answer != coord.MailYes)
+	holds := t.sends && (last.Answer == coord.MailNo || s.proven != leavesBy(e.Company()) && last.Answer != coord.MailYes)
 	if s.state == coord.MailOpen && !t.always && !holds {
 		every = emailAgain
 	}
@@ -145,7 +159,9 @@ func (e *Engine) noteEmailTest(ctx context.Context, s *emailServer, t emailTest,
 	}
 	s.found[t.name] = got
 	s.leaveOut(e.emailTests(), e.Company())
-	s.proven = s.proven || s.allYes(e.emailTests(), e.Company(), func(t emailTest) bool { return t.sends })
+	if s.allYes(e.emailTests(), e.Company(), func(t emailTest) bool { return t.sends }) {
+		s.proven = leavesBy(e.Company())
+	}
 	switch {
 	case !e.mailServer():
 		return coord.MailOff
@@ -175,7 +191,7 @@ func (s *emailServer) leaveOut(tests []emailTest, c *Company) {
 	if s.found[emailAddressTest].Answer != coord.MailNo || s.chosen(tests, c) {
 		return
 	}
-	s.proven = false
+	s.proven = emailLeavesBy{}
 	for _, t := range tests {
 		if t.where == emailWhereChosen {
 			delete(s.found, t.name)
@@ -196,7 +212,7 @@ func (s *emailServer) allYes(tests []emailTest, c *Company, counts func(emailTes
 func (e *Engine) forgetEmailTest(ctx context.Context, t emailTest) {
 	e.judgeEmailDoor(ctx, func(s *emailServer) coord.MailState {
 		delete(s.found, t.name)
-		s.proven = false
+		s.proven = emailLeavesBy{}
 		return coord.MailOff
 	})
 }
@@ -248,19 +264,24 @@ func (e *Engine) emailDoorOpen() bool {
 
 // emailSendingHeld is the first test that holds back what agents send from this node, as it was last
 // asked, nil while none does: one that says no, and until all of them have once said yes also one
-// that can't tell or hasn't answered. After that "can't tell" holds nothing back.
+// that can't tell or hasn't answered. After that "can't tell" holds nothing back. WHAT WAS SAID OF
+// ANOTHER WAY OUT counts for nothing.
 func (e *Engine) emailSendingHeld() *coord.MailTest {
+	way := leavesBy(e.Company())
 	s := &e.email.server
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var unsaid *coord.MailTest
 	for _, t := range e.emailTests() {
 		last, asked := s.found[t.name]
+		if asked && leavesBy(last.of) != way {
+			last, asked = emailFound{}, false
+		}
 		switch {
 		case !t.sends || last.Answer == coord.MailYes:
 		case last.Answer == coord.MailNo:
 			return &last.MailTest
-		case s.proven || unsaid != nil:
+		case s.proven == way || unsaid != nil:
 		case asked:
 			unsaid = &last.MailTest
 		default:
