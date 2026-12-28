@@ -204,8 +204,8 @@ func (l *emailLaneAtWork) walk(ctx, work context.Context) {
 // The book passes those over, so they hide nothing behind them.
 func (l *emailLaneAtWork) begin(ctx, work context.Context, steps *sync.WaitGroup) (bool, error) {
 	inHand, begun := l.atWork()
-	if len(inHand) >= l.most() || ctx.Err() != nil {
-		return false, nil
+	if err := ctx.Err(); err != nil || len(inHand) >= l.most() {
+		return false, err
 	}
 	r, err := l.ripeNow(ctx, inHand)
 	if err != nil {

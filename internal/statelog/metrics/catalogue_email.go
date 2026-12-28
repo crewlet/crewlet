@@ -66,6 +66,9 @@ func emailInstruments() []Instrument {
 				"where one has waited for 30 minutes.",
 		},
 		{
+				"does, and an agent hears late of what came for it.",
+		},
+		{
 			Name: EmailChecks, Kind: KindCounter, Unit: UnitCount,
 			Attributes: []string{"direction", "word"},
 			Shows: "Checks of an email by a model, by `direction` (`in`, `out`) and by the `word` " +
