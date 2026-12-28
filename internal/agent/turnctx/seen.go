@@ -1,6 +1,7 @@
 package turnctx
 
 import (
+	"iter"
 	"slices"
 	"sync"
 )
@@ -37,6 +38,30 @@ type Answer struct {
 	Origin string
 	Args   map[string]any
 	Output string
+}
+
+// Given is every text among the arguments of the call, however deep it stands: what whoever
+// called wrote there, and a tool may have repeated in its answer.
+func (a Answer) Given() iter.Seq[string] {
+	return func(yield func(string) bool) {
+		var walk func(v any) bool
+		walk = func(v any) bool {
+			switch v := v.(type) {
+			case string:
+				return yield(v)
+			case []any:
+				return !slices.ContainsFunc(v, func(e any) bool { return !walk(e) })
+			case map[string]any:
+				for _, e := range v {
+					if !walk(e) {
+						return false
+					}
+				}
+			}
+			return true
+		}
+		walk(a.Args)
+	}
 }
 
 // NewSeen is an empty record, for a turn that has called nothing yet.

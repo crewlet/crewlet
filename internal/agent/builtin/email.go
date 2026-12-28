@@ -382,7 +382,7 @@ const (
 // begins alike is another one, and stays.
 func withoutItsOwn(a turnctx.Answer) string {
 	text, links := plainJSON.Replace(a.Output), map[string]bool{}
-	for said := range strs(a.Args) {
+	for said := range a.Given() {
 		for _, l := range mailtext.Links(said) {
 			links[l.Key] = true
 		}
@@ -409,29 +409,6 @@ func withoutItsOwn(a turnctx.Answer) string {
 // plainJSON takes back what a text in JSON has for the signs of a link, which not every tool
 // writes alike.
 var plainJSON = strings.NewReplacer(`\u003c`, "<", `\u003e`, ">", `\u0026`, "&", `\u003d`, "=", `\/`, "/")
-
-// strs is every text in a value of JSON.
-func strs(v any) func(yield func(string) bool) {
-	return func(yield func(string) bool) {
-		var walk func(v any) bool
-		walk = func(v any) bool {
-			switch v := v.(type) {
-			case string:
-				return yield(v)
-			case []any:
-				return !slices.ContainsFunc(v, func(e any) bool { return !walk(e) })
-			case map[string]any:
-				for _, e := range v {
-					if !walk(e) {
-						return false
-					}
-				}
-			}
-			return true
-		}
-		walk(v)
-	}
-}
 
 // isOnEvery is how often a waiting call asks whether the company still has email. Whoever turns
 // it off should not wait for it, and the question costs nothing: the answer is in memory.

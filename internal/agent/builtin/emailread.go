@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/tools"
+	"github.com/crewlet/crewlet/internal/tools/argval"
 )
 
 // readEmail shows a conversation of the agent's own ([shownToAgent] says what of it).
@@ -101,10 +102,12 @@ func (t *readEmail) CallForTurn(ctx context.Context, turn *turnctx.Turn, args ma
 	shown := slices.DeleteFunc(slices.Clone(talk.emails), func(m email.Message) bool { return !shownToAgent(m) })
 	begin := 0
 	if from := strings.TrimSpace(argString(args, "from")); from != "" {
-		id, at, _ := strings.Cut(from, "/")
-		i := slices.IndexFunc(shown, func(m email.Message) bool { return m.ID.String() == id })
-		b, err := strconv.Atoi("0" + at)
-		if i < 0 || err != nil {
+		id, at, isInside := strings.Cut(from, "/")
+		i, b, ok := slices.IndexFunc(shown, func(m email.Message) bool { return m.ID.String() == id }), 0, true
+		if isInside {
+			b, ok = argval.Whole(at)
+		}
+		if i < 0 || !ok || b < 0 {
 			return failedArg("from", tool+": `from` is no `next` of this conversation. Leave it out to begin with the newest "+
 				"email."), nil
 		}

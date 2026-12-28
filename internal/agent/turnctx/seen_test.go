@@ -1,6 +1,7 @@
 package turnctx_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -69,5 +70,28 @@ func TestATurnTellsAllItWasShown(t *testing.T) {
 	var none *turnctx.Seen
 	if kept, dropped := none.All(); len(kept) != 0 || dropped != 0 {
 		t.Errorf("a nil record holds %d answers (%d dropped)", len(kept), dropped)
+	}
+}
+
+// EVERY TEXT THAT A CALL GAVE ITS TOOL IS FOUND, however deep it stands in the arguments: the
+// words of whoever called, which a tool may repeat, would else read as something that the tool
+// knows. Names of arguments are none of them.
+//
+// Mutation: look at the arguments themselves alone, or go on after the reader has enough.
+func TestEveryTextACallGaveIsFound(t *testing.T) {
+	t.Parallel()
+	call := turnctx.Answer{Args: map[string]any{"body": "one", "count": 7.0, "asks": true, "none": nil,
+		"options": []any{"two", map[string]any{"label": "three", "more": []any{[]any{"four"}}}}}}
+	got := slices.Sorted(call.Given())
+	if want := []string{"four", "one", "three", "two"}; !slices.Equal(got, want) {
+		t.Errorf("the call gave %q, want %q", got, want)
+	}
+	n := 0
+	for range call.Given() {
+		n++
+		break
+	}
+	if n != 1 || len(slices.Collect(turnctx.Answer{}.Given())) != 0 {
+		t.Errorf("a reader who has enough gets %d texts, and one of a call without arguments some", n)
 	}
 }
