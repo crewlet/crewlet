@@ -165,17 +165,12 @@ func oneAfterTheOther(all ...server) names {
 		go func() {
 			defer func() { _ = far.Close() }()
 			for {
-				// To Go a pipe is a TCP connection, on which each message has its length ahead.
-				var size [2]byte
-				if _, err := io.ReadFull(far, size[:]); err != nil {
-					return
-				}
-				text := make([]byte, binary.BigEndian.Uint16(size[:]))
-				if _, err := io.ReadFull(far, text); err != nil {
+				text, err := readFramed(far)
+				if err != nil {
 					return
 				}
 				if reply := s.reply(text); reply != nil {
-					if _, err := far.Write(append(binary.BigEndian.AppendUint16(nil, uint16(len(reply))), reply...)); err != nil {
+					if _, err := far.Write(framed(reply)); err != nil {
 						return
 					}
 				}
@@ -183,6 +178,22 @@ func oneAfterTheOther(all ...server) names {
 		}()
 		return near, nil
 	})}
+}
+
+// readFramed is the next message on a pipe. To Go that is a TCP connection, on which each
+// message has its length ahead, as framed puts it there.
+func readFramed(c net.Conn) ([]byte, error) {
+	var size [2]byte
+	if _, err := io.ReadFull(c, size[:]); err != nil {
+		return nil, err
+	}
+	text := make([]byte, binary.BigEndian.Uint16(size[:]))
+	_, err := io.ReadFull(c, text)
+	return text, err
+}
+
+func framed(text []byte) []byte {
+	return append(binary.BigEndian.AppendUint16(nil, uint16(len(text))), text...)
 }
 
 // reply is what it says to a question, with an OPT record, as each server of today has one for

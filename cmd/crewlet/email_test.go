@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/email/mailready"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -140,6 +141,63 @@ func TestEmailStatusSaysWhyThereIsNoneAndWhatEachServerFound(t *testing.T) {
 		if out, err := n.run(t, "", "status"); err != nil || !strings.Contains(out, want) {
 			t.Errorf("with a server that is %s the status says %q (%v), want %q", state, out, err, want)
 		}
+	}
+}
+
+// WHAT BELONGS INTO THE DNS IS PRINTED TO BE PASTED, with email off too: its type, its name and its
+// value apart, each value alone on its line, the key in pieces as well, and behind the entries of
+// a kind whether they stand and what to do. The reverse name stands apart, as a name and with the
+// address it belongs to. An address that nobody knows here is said to be the one of the server.
+//
+// Mutation: print a value beside its name, the answer behind each entry of a kind, or the reverse
+// name among the domain's own.
+func TestEmailStatusPrintsWhatBelongsIntoTheDNS(t *testing.T) {
+	t.Parallel()
+	n := newEmailNode(t)
+	entry := func(test, kind, name, value string, answer coord.MailAnswer, split ...string) engine.EmailEntry {
+		return engine.EmailEntry{Entry: mailready.Entry{Test: test, Type: kind, Name: name, Value: value, Split: split},
+			Answer: answer, Said: "What is said of " + test + "."}
+	}
+	n.status = queries.EmailStatus{Off: []engine.EmailOff{{Why: engine.EmailOffSwitch, Said: "Email is off."}}, Entries: []engine.EmailEntry{
+		entry("mx", "MX", "agents.example.com", "10 mx.agents.example.com.", coord.MailNo),
+		entry("a", "A", "mx.agents.example.com", "203.0.113.7", coord.MailYes),
+		entry("a", "A", "mx.agents.example.com", "", coord.MailYes),
+		entry("dkim", "TXT", "k1._domainkey.agents.example.com", "v=DKIM1; p=AAAABBBB", coord.MailCantTell, "v=DKIM1; p=AAAA", "BBBB"),
+		entry("reverse_name", "PTR", "203.0.113.7", "mx.agents.example.com.", coord.MailNo),
+	}}
+	out, err := n.run(t, "", "status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `
+IN THE DNS OF YOUR DOMAIN. Some providers put the domain behind each name by themselves.
+
+  MX    agents.example.com
+        10 mx.agents.example.com.
+        no: What is said of mx.
+
+  A     mx.agents.example.com
+        203.0.113.7
+
+  A     mx.agents.example.com
+        (this server's public IPv4 address: its host shows it)
+        yes: What is said of a.
+
+  TXT   k1._domainkey.agents.example.com
+        v=DKIM1; p=AAAABBBB
+        or in 2 pieces, where the form takes no more than 255 characters:
+        v=DKIM1; p=AAAA
+        BBBB
+        can't tell: What is said of dkim.
+
+WHERE YOU RENT THE SERVER, as the reverse name of its address (reverse DNS, rDNS or PTR)
+
+  PTR   203.0.113.7
+        mx.agents.example.com
+        no: What is said of reverse_name.
+`
+	if !strings.HasSuffix(out, want) {
+		t.Errorf("the entries are printed as\n%s\nwant\n%s", out, want)
 	}
 }
 

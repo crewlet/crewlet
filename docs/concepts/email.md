@@ -286,11 +286,82 @@ A fifth of the file store: of what the fleet's own bucket [reserves](object-stor
 
 **Nothing is deleted to make room.** While there is none, a new email is answered with "try again later", which other mail servers do for days, and an agent can't save another answer. Before it comes to that, at four fifths of the room or of the outsiders' half, the alarm `email_space_near_limit` says so, with the largest email and its agent. Raise [`store.objects.nats_max_bytes`](object-store.md#its-byte-reservation), or have the company's storage limit raised.
 
+## What a mail server needs
+
+A mail server is a server of yours with a public IPv4 address that can [open an email](#what-opens-an-email). Around it four things have to be right, and it tries each of them [by itself](#a-servers-tests).
+
+### The DNS entries
+
+[`crewlet email status`](../reference/cli.md#crewlet-email) prints them ready to paste, with your own names and key in them, and says of each whether it stands and what to do where it doesn't. They are there as soon as `domain` is written, with email off too. For the settings above and a server at `203.0.113.7`:
+
+| Type | Name | Value | What it does |
+|---|---|---|---|
+| `MX` | `agents.example.com` | `10 mx.agents.example.com.` | leads whoever writes to an agent to the mail server |
+| `A` | `mx.agents.example.com` | `203.0.113.7` | says where that server is |
+| `TXT` | `agents.example.com` | `v=spf1 ip4:203.0.113.7 -all` | SPF: lists where your agents' email comes from |
+| `TXT` | `crewlet-1a2b3c4d._domainkey.agents.example.com` | `v=DKIM1; k=rsa; p=…` | DKIM: holds the key an email's signature is checked with |
+| `TXT` | `_dmarc.agents.example.com` | `v=DMARC1; p=reject` | DMARC: asks others to refuse what neither SPF nor DKIM proves |
+| `CAA` | `agents.example.com` | `0 issue ";"` | advice: forbids everybody to issue a certificate for the domain |
+
+Some providers put the domain behind each name by themselves, and then you enter only what stands before it. Some put a proxy for web pages before each address as well, such as Cloudflare's, which takes no email: turn it off for the `A` entry. The DKIM value comes in two pieces as well, for a form that takes no more than 255 characters. Where several of your servers can take email, the entries list all of them until `server_name` points to some, and then those alone.
+
+What somebody has entered already is named and never called missing, since it may be there on purpose: an `MX` entry that leads the domain's email elsewhere, or one that says that it takes none.
+
+**The reverse name** of the server's address has to be `mx.agents.example.com` too. You set that where you rent the server, which calls it reverse DNS, rDNS or PTR. Large mail servers take nothing from an address without one.
+
+**The `CAA` entry** holds nothing back. An agent reads what is written to `postmaster@`, and [until March 2028](#an-address) a certificate authority may send the code there that proves whose a domain is. Whoever talked the agent into passing it on would have a certificate in your name. If you run a web page at the domain, name your own authority in the entry instead.
+
+### Port 25
+
+Mail servers hand each other email at port 25. Your firewall has to let others in there, and your server has to get out to theirs, which many hosts don't allow at first. As of December 2026:
+
+| Host | Port 25 outwards |
+|---|---|
+| OVHcloud, for a VPS or a dedicated server | [open](https://docs.ovhcloud.com/en/guides/bare-metal-cloud/dedicated-servers/mail-sending-optimization) |
+| netcup | shut in both directions by a rule of its firewall [that you can delete](https://www.netcup.com/en/helpcenter/documentation/server/firewall) |
+| Hetzner Cloud | opened [on request](https://docs.hetzner.com/cloud/servers/faq/), after a month and the first paid invoice |
+| AWS | opened [by a form](https://repost.aws/knowledge-center/ec2-port-25-throttle), which takes up to two days and can be refused |
+| Google Cloud | shut until [Google judges the project](https://docs.cloud.google.com/firewall/docs/firewalls) a low risk |
+| Azure | shut, [but for an enterprise agreement](https://learn.microsoft.com/en-us/troubleshoot/azure/virtual-network/troubleshoot-outbound-smtp-connectivity) |
+| DigitalOcean | [shut](https://docs.digitalocean.com/support/why-is-smtp-blocked/) |
+
+### No agent's container at port 25
+
+An agent has a shell in its container. If that gets out at port 25, it can send email in your company's name, from the very address that the SPF entry lists and past every check. So no door opens before a line in the firewall keeps containers from it, on each server that runs them. It needs root. Either of these does, the first where Docker keeps its chain for lines of yours, the second with Docker and with Podman:
+
+```bash
+iptables -I DOCKER-USER -p tcp --dport 25 -j REJECT
+```
+
+```bash
+nft 'add table inet crewlet; add chain inet crewlet forward { type filter hook forward priority -1; }; add rule inet crewlet forward tcp dport 25 reject'
+```
+
+Both are gone once the server restarts. To have the line at every start, write `/etc/systemd/system/no-mail-from-containers.service` and switch it on with `systemctl enable --now no-mail-from-containers`:
+
+```ini
+[Unit]
+Description=Keep containers from port 25
+After=nftables.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft 'add table inet crewlet; add chain inet crewlet forward { type filter hook forward priority -1; }; add rule inet crewlet forward tcp dport 25 reject'
+
+[Install]
+WantedBy=multi-user.target
+```
+
+- **Docker or Podman without root** sends what a container sends as if the server itself did, so no such line tells the two apart. A mail server's containers need the one that root runs.
+- **An engine that runs in a container itself** is held by the same line. Give the agents' containers a network of their own, `docker network create -o com.docker.network.bridge.name=agents0 agents` with `providers.sandbox.local.network: agents`, and have the line name it: `-i agents0` for `iptables`, `iifname agents0` before `tcp` for `nft`.
+- **In a pod on Kubernetes** this version of Crewlet can't try it. Where agents' commands may run in one, no door opens.
+
 ## Turning it on
 
 Only an [administrator](identity-and-access.md#what-admin-runs) changes these settings, a role's `email_budget` included, and no agent can. (An agent that [its lead](identity-and-access.md#a-lead-edits-their-own-team) removes and adds again is a new one, held to `seat_budget`.) [Ask Crewlet](assistant.md) can prepare the change for an administrator to approve.
 
-`enabled: true` asks for `domain`, `server_name`, `contact`, `postmaster` and both models, and a [fleet with no members](llm-fleets.md#a-fleet-with-no-members) is no model. It also asks that no agent's commands can run on the engine's own machine: `run_in: direct` is refused on every model entry an agent may run on, and as the default, since an agent with email reads what strangers write. [`crewlet validate`](../reference/cli.md) and every `/config` write name all that stands in the way at once, each at its own setting.
+`enabled: true` asks for `domain`, `server_name`, `contact`, `postmaster` and both models, and a [fleet with no members](llm-fleets.md#a-fleet-with-no-members) is no model. It also asks that no agent's commands can run on the engine's own machine: `run_in: direct` is refused on every model entry an agent may run on, and as the default, since an agent with email reads what strangers write. Nor may an agent's container share the server's own network, by `local.network` or `local.run_args`: it could send email from the mail server's address, past every check. [`crewlet validate`](../reference/cli.md) and every `/config` write name all that stands in the way at once, each at its own setting.
 
 ## Whether there is email
 
@@ -305,17 +376,26 @@ The switch says what the company wants. Its agents have email only while all of 
 
 ### A server's tests
 
-Each server that holds the company's data can be a mail server, and opens its door only once each of its tests has said yes to the settings it runs. "Can't tell", as where the coordination store doesn't answer, neither opens a door nor shuts one.
+Each server that holds the company's data can be a mail server, and opens its door only once each of its tests has said yes to the settings it runs. "Can't tell", as where a DNS server or the coordination store doesn't answer, neither opens a door nor shuts one. A no says what to do about it.
 
 | Test | Yes when | Asked | A later no |
 |---|---|---|---|
 | `builds` | every live node runs a Crewlet that can take on the work an email starts, since that work may reach any of them | every minute | shuts the door |
 | `check_model` | the first checking model has answered a question as it stands now, and can be asked: it is signed in on this server, below its limits, and its budgets have room | every minute, and every hour once the door is open | has emails wait, one by one, as they find no word |
 | `check_second_model` | the same of the second | the same | the same |
+| `address` | `server_name` points to this server | every minute, and every hour once the door is open | holds back sending |
+| `dns` | the `MX`, `A`, SPF, DKIM and DMARC [entries](#the-dns-entries) stand, so that an email from this server, signed with the company's key, is proven | the same | holds back sending |
+| `reverse_name` | this server's address leads back to its name | the same | holds back sending |
+| `out_25` | the mail server of Gmail or of Outlook.com says hello to this one at [port 25](#port-25) | the same | holds back sending |
+| `boxes_25` | [no agent's container](#no-agents-container-at-port-25) reaches port 25, on this server or any other whose address the SPF entry lists | the same | shuts the door |
+
+So an older Crewlet that joins the fleet shuts email everywhere until it is upgraded: it doesn't know whom such work is for, and would let it join somebody else's. A node that has only just started and said nothing yet shuts nothing.
 
 A checking model is asked **one real question**, about an invented email, after a start and after a change of the model or of what signs it in. One that gave no answer is asked again every hour, or as soon as what kept it from answering is over, and so is one that hung or broke off over a real email since. Any other time these two tests cost nothing, however long a door waits for something else.
 
-So an older Crewlet that joins the fleet shuts email everywhere until it is upgraded: it doesn't know whom such work is for, and would let it join somebody else's. A node that has only just started and said nothing yet shuts nothing.
+A test whose no holds back sending is asked every minute again, so sending goes on as soon as somebody has mended it. What a second mail server lacks holds back nothing of the first. A server that `server_name` doesn't point to takes no email, and is asked for no more than `address` and `boxes_25`.
+
+Neither of the two mail servers outside is greeted more than once an hour, nor reached from a container, however often email goes off and on. A line in the firewall that refuses, as both above do, is noticed within a minute.
 
 ## Stopping it at once
 

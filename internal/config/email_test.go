@@ -332,6 +332,33 @@ func TestEmailIsRefusedWhereAnAgentRunsOnTheEnginesMachine(t *testing.T) {
 	}
 }
 
+// NO AGENT'S CONTAINER SENDS EMAIL FROM THE MAIL SERVER'S OWN ADDRESS: one on the server's
+// network is refused, however that is written, and one on a network of its own isn't.
+//
+// Mutation: read `network` alone, or refuse a network with a name.
+func TestEmailIsRefusedWhereAnAgentSharesTheServersNetwork(t *testing.T) {
+	t.Parallel()
+	for written, refused := range map[string]bool{
+		"network: host":                           true,
+		"run_args: [--network, host]":             true,
+		"run_args: [--cap-drop, ALL, --net=host]": true,
+		"network: agents":                         false,
+		"run_args: [--cap-drop, ALL]":             false,
+	} {
+		doc := strings.Replace(emailCompany, "box:1}", "box:1, "+written+"}", 1)
+		problems := emailProblems(t, doc)
+		if (len(problems) > 0) != refused {
+			t.Fatalf("with %s it is refused for %+v", written, problems)
+		}
+		if refused && (len(problems) != 1 || problems[0].Path != "providers.sandbox.local" || !strings.Contains(problems[0].Message, "host")) {
+			t.Errorf("with %s it is refused for %+v, want the setting that shares the network", written, problems)
+		}
+		if off := strings.Replace(doc, "enabled: true", "enabled: false", 1); len(emailProblems(t, off)) > 0 {
+			t.Errorf("with email off, %s is refused", written)
+		}
+	}
+}
+
 // NO AGENT HAS A NAME THAT SAYS SOMETHING ELSE AT A MAIL DOMAIN while its company has
 // email, whether its handle is written or comes from its name. A person has no address,
 // so one may.
