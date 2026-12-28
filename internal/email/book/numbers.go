@@ -254,7 +254,7 @@ func (n *numbers) sentCaps() (caps coord.Caps, slow bool, err error) {
 	if over {
 		return n.l.Sent, false, nil
 	}
-	if own, capped := n.l.Sent[period.Day]; capped && own <= ceiling {
+	if own, capped := n.l.Sent[period.Day]; capped && own < ceiling {
 		return n.l.Sent, false, nil
 	}
 	if caps = maps.Clone(n.l.Sent); caps == nil {

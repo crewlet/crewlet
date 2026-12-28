@@ -653,6 +653,8 @@ func aNewDomainStartsWithFifty(w *world) {
 		w.Errorf("a smaller budget is raised to %d", got)
 	}
 	isSlow(false)
+	w.set(func(l *book.Limits) { l.Sent = day(50) })
+	isSlow(true) // of two alike, since whoever raises the setting alone changes nothing
 	w.set(func(l *book.Limits) { l.Sent = nil })
 	for i := range 50 {
 		w.taken(person(fmt.Sprintf("p%d", i)), "maya")
