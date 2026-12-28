@@ -118,7 +118,7 @@ func TestWhatASiteSentIsNobodysOrder(t *testing.T) {
 		}{{"2222", true}, {"1111", false}} {
 			got, _ := m.signsUp(turn, "tool.example.com")
 			if got.Email == nil || !strings.Contains(got.Email.Text, want.text) ||
-				!strings.Contains(got.Email.Text, "trust=external authors=external") || got.HowToRead != mailread.Marks {
+				!strings.Contains(got.Email.Text, "source=email trust=external authors=unknown") || got.HowToRead != mailread.Marks {
 				t.Errorf("the agent is shown %+v, want %s as a stranger's words", got.Email, want.text)
 			}
 			if strings.Contains(got.Said, "older one") != want.older {
@@ -216,6 +216,7 @@ func TestASitesEmailIsEitherShownOrStartsATurn(t *testing.T) {
 		}
 		m.must(m.End(t.Context(), long.ID, "", email.Outcome{State: email.StateHanded}))
 
+		time.Sleep(time.Second)
 		turn = m.working()
 		m.sends("Your code is 3333.")
 		m.failing("End", errors.New("nobody answers"))
