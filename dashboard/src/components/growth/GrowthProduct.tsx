@@ -16,7 +16,7 @@ import type {
   GrowthRoleOffer,
 } from "~/contract/growth.ts";
 import type { IntegrationRow } from "~/contract/integrations.ts";
-import { capWords, reachWords, SPEND_PRODUCTS } from "./words.ts";
+import { capWords, SPEND_PRODUCTS } from "./words.ts";
 import { GrowthConnections } from "./GrowthConnections.tsx";
 import { AnalyticsAttribution } from "./AnalyticsAttribution.tsx";
 import { useViewer } from "~/lib/viewer.ts";
@@ -63,7 +63,6 @@ export function growthDetailsOf(row: IntegrationRow | undefined): {
           roles: strings(a.roles),
         })),
       open: c.open === true,
-      ...(text(c.unread) ? { unread: text(c.unread) } : {}),
     }));
   const roles = (Array.isArray(row?.roles) ? row.roles : [])
     .filter(isRecord)
@@ -108,20 +107,10 @@ export function GrowthProductSection({
   const { connections, roles } = growthDetailsOf(row);
   const viewer = useViewer();
   const held = [...new Set(connections.flatMap((c) => c.roles_held))];
-  // ONE CONNECTION WHOSE SETTINGS ALREADY NAME IT (App Store Connect's issuer)
-  // is titled by what it reaches, and draws only that.
-  const reach = reachWords(kind);
-  const bare = connections.length === 1 && reach.settingsSay === true;
   return (
     <div className="growth-product">
-      <Section spacing="tight" title={bare ? reach.noun : "Connections"}>
-        <GrowthConnections
-          kind={kind}
-          product={product}
-          connections={connections}
-          roles={roles}
-          bare={bare}
-        />
+      <Section spacing="tight" title="Connections">
+        <GrowthConnections product={product} connections={connections} roles={roles} />
         {/* THE GOOGLE ANALYTICS LOGO BESIDE ITS DATA, as Google's policy asks, once there is some. */}
         {kind === "google_analytics" && connections.length > 0 ? <AnalyticsAttribution /> : null}
       </Section>
@@ -129,11 +118,7 @@ export function GrowthProductSection({
         <Section
           spacing="tight"
           title={`${product} roles`}
-          description={
-            reach.agentsOwn
-              ? "Give each agent's own key the least role its level needs."
-              : "Give Crewlet the least role that does the job."
-          }
+          description="Give Crewlet the least role that does the job."
         >
           {/* A REFERENCE, read when choosing a key, so it waits closed. */}
           <Disclosure title="What each role allows" size="compact" flush>

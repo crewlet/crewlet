@@ -178,6 +178,7 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 
 	if c.rig.ownKeyIn != "" {
 		c.fact(t, "refused", func(f *fact) { f.startsAnew(t) })
+		c.fact(t, "waits", func(f *fact) { f.waitsForItsModel(t) })
 	}
 
 	var told ran

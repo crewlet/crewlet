@@ -1,60 +1,11 @@
 /**
- * The growth products' shared words: a product's name, and what its vendor
- * does with a daily budget that the spending caps cannot promise. They live
- * outside `routes/` so the decision card and the caps reach them without a
- * screen's module, and the integrations catalogue names each product here.
+ * The growth products' shared words: what a product's vendor does with a daily
+ * budget that the spending caps cannot promise, and which products spend. They
+ * live outside `routes/` so the decision card and the caps reach them without a
+ * screen's module.
  */
 
 import type { VendorTextPart } from "~/contract/vendortext.ts";
-
-/** Each growth product's name, which its catalogue tile shows too. */
-const NAMES: Readonly<Record<string, string>> = {
-  app_store_connect: "App Store Connect",
-};
-
-/** A growth product's name, or its kind as written for one not named here. */
-export function growthProductName(kind: string): string {
-  return NAMES[kind] ?? kind;
-}
-
-/** What a connection reaches, in a product's own words: its accounts, or an app store's apps. */
-export interface ReachWords {
-  /** The list's noun: "Accounts". */
-  noun: string;
-  /** A connection that reaches none of them yet. */
-  none: string;
-  /** A connection the company narrows to none, whose list Crewlet has not read. */
-  every: string;
-  /** The settings above already name a lone connection (App Store Connect's issuer). */
-  settingsSay?: boolean;
-  /**
-   * Every call is signed by the agent's own credential, so a connection holds
-   * no role of its own and none is said for it.
-   */
-  agentsOwn?: boolean;
-}
-
-const REACH: Readonly<Record<string, ReachWords>> = {
-  // A TEAM'S APPS ARE LISTED WITH AN AGENT'S OWN KEY: none shows until one is checked.
-  app_store_connect: {
-    noun: "Apps",
-    none: "No app listed yet.",
-    every: "No app listed yet.",
-    settingsSay: true,
-    agentsOwn: true,
-  },
-};
-
-const ACCOUNTS: ReachWords = {
-  noun: "Accounts",
-  none: "Reaches no account yet.",
-  every: "Reaches every account its sign-in reaches.",
-};
-
-/** A growth product's words for what its connections reach. */
-export function reachWords(kind: string): ReachWords {
-  return REACH[kind] ?? ACCOUNTS;
-}
 
 /**
  * What caps cannot promise about a vendor's spending, said wherever a cap is:
@@ -106,5 +57,4 @@ export const GROWTH_PRODUCTS: ReadonlySet<string> = new Set([
   "adsense",
   "admob",
   "google_play",
-  "app_store_connect",
 ]);
