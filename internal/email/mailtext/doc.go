@@ -18,6 +18,9 @@
 // [MaxHeader] bytes, since checking a signature takes time that grows with them.
 // [SplitHeader] hands out the same lines byte for byte, which is what a signature is over.
 //
+// What the engine writes into a line of its own is [OneLine] of it. The subject of an agent's email
+// has that form from the start, so its check reads the line that leaves.
+//
 // # Addresses
 //
 // An [Address] is a name of letters, digits and the signs RFC 5321 allows without
@@ -48,7 +51,8 @@
 //
 // An agent writes down what it read, and not the JSON or the page that it came in. So whoever
 // looks for its words in what a program answered reads that by [Shown]. [IsUnseen] are the signs
-// that no program shows, and [IsNeeded] the ones among them that stand there for a reason.
+// that no program shows, and [IsNeeded] the ones among them that stand there for a reason. What the
+// engine sends is [WithoutUnseen].
 //
 // # Status codes
 //
