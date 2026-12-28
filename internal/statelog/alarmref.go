@@ -190,10 +190,6 @@ var alarmMeaning = map[Kind]string{
 		"record the group has not acknowledged, so the wakes are late rather " +
 		"than lost; on a single data node nobody in the company is woken until " +
 		"it does. One alarm names every feed that is down, with its cause.",
-	KindMaintenanceOpen: "A capacity window has been open for an hour. While " +
-		"it's open no node starts in service, and every node restarted for it " +
-		"publishes nothing. A window this node last read open and can't read " +
-		"now is judged as old as it was when it was read, and says so.",
 	KindVolumeLow: "A volume holding this node's databases has less free space " +
 		"than the next restore, vacuum or snapshot needs for a second copy and for " +
 		"the write-ahead log a copy holds back there while it runs, or could not " +
@@ -241,12 +237,6 @@ var alarmMeaning = map[Kind]string{
 		"waiting record cannot be read. Raised by the maintenance duty's holder, a data " +
 		"node, which reads it every quarter of an hour: with no data node running, nothing " +
 		"raises it.",
-	KindObjectsBucketRaiseRefused: "This node's `store.objects.nats_max_bytes` is larger " +
-		"than the reservation the fleet's object bucket holds, and the node has not raised " +
-		"the bucket to it, so uploads stay held to the smaller reservation. Either the broker " +
-		"refused at the node's boot, which is decided again at its next one, or the node has " +
-		"not been able to ask for " + spoken(ObjectsRaiseGrace) + ". It goes on asking then, " +
-		"and the alarm clears once it has raised the bucket.",
 	KindObjectiveBurn: "A service objective this node measures (publishing, serving a " +
 		"document, a frame becoming ready in a viewer's browser, a datastore verdict, " +
 		"a committed change reaching the sockets watching it, a wake leaving the " +

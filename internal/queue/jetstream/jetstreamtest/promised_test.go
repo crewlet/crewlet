@@ -113,3 +113,68 @@ func TestAServerThatPromisedTooMuchTakesNoChange(t *testing.T) {
 	change(12 * time.Hour)
 	kept("it taking the same once it has the room", 12*time.Hour, 12*time.Hour)
 }
+
+// A STREAM IS MADE LARGER BY EACH OF ITS SERVERS FOR ITSELF, and one that lacks the room refuses it alone: the others take it, so by its
+// leader the stream has the size, while that one's copy goes on with the one that it had. It takes the same size once more as soon as it has
+// the room. THE FLEET'S SETTINGS go by what each says that its own copy may take (internal/engine).
+//
+// NOT PARALLEL, as TestAMemberWhoseCopyIsShortGivesUpTheLead.
+//
+// Mutation: leave out what a member says that its own copy may take.
+func TestALargerStreamIsTakenByEachServerForItself(t *testing.T) {
+	const grows, beside, gib = "CREWLET_GROWS", "CREWLET_BESIDE", int64(1 << 30)
+	c := StartCluster(t, 3, js.Config{Replicas: 3})
+	asked := leaderOf(t, c) // Which has to have the room itself, or it refuses the size for them all.
+	small := (asked + 1) % len(c.Servers)
+	broker, name := c.Client(t, asked), c.Configs[small].ServerName
+	_, api := memberAPI(t, c, asked)
+	for _, stream := range []string{grows, beside} {
+		if _, err := api.CreateStream(t.Context(), jetstream.StreamConfig{Name: stream, Subjects: []string{stream}, Replicas: 3,
+			MaxBytes: gib}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// each waits until the small server says that its own copy may take own, and every other that its one may take others.
+	each := func(what string, own, others int64) {
+		t.Helper()
+		eventually(t, time.Minute, what, func() bool {
+			stores, err := c.Servers[asked].Stores(t.Context())
+			alike := 0
+			for _, m := range stores {
+				want := others
+				if m.Node == name {
+					want = own
+				}
+				if m.Copies[grows].MaxBytes == want {
+					alike++
+				}
+			}
+			return err == nil && alike == len(c.Servers)
+		})
+	}
+	size := func(bytes int64) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+		defer cancel()
+		if err := broker.SetStreamSize(ctx, grows, uint64(bytes)); err != nil && !errors.Is(err, js.ErrInsufficientStorage) {
+			t.Fatalf("letting it hold %d bytes ends with %v", bytes, err)
+		}
+	}
+
+	each("three copies made alike", gib, gib)
+	c.StopMember(small)
+	c.RestartMemberWith(t, small, func(cfg *js.Config) { cfg.StoreMaxBytes = 3 * gib })
+	each("its copy open again", gib, gib)
+	size(5 * gib / 2)
+	each("the others alone taking the larger size", gib, 5*gib/2)
+	if err := api.DeleteStream(t.Context(), beside); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, time.Minute, "it having the room", func() bool {
+		stores, err := c.Servers[asked].Stores(t.Context())
+		at := slices.IndexFunc(stores, func(m shortcopy.Member) bool { return m.Node == name })
+		return err == nil && at >= 0 && stores[at].Limit == 3*gib && stores[at].Reserved == gib
+	})
+	size(5 * gib / 2)
+	each("it taking the same once it has the room", 5*gib/2, 5*gib/2)
+}

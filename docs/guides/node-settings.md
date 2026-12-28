@@ -157,7 +157,7 @@ there, and out of git.
 
 ## Settings of the whole fleet
 
-Two settings have one value for all nodes, since they are about the streams the nodes keep together.
+Some settings have one value for all nodes, since they are about the streams the nodes keep together.
 Changing one restarts nothing:
 
 ```sh
@@ -168,6 +168,8 @@ crewlet fleet set stream.replicas=3 -wait
 |---|---|
 | `stream.replicas` | In how many copies the broker keeps each stream, 1 to 5, at most one on each of its servers |
 | `stream.event_retention_hours` | How long events are kept, 0.25 to 87,600 hours (ten years). Each node's [event log](../concepts/event-system.md) keeps its own 30 days whatever this says |
+| `stream.tracker_log_max_bytes` and every other `stream.*_log_max_bytes` | How large [each log](retention.md#changing-a-logs-ceiling) may get |
+| `store.objects.nats_max_bytes` | How large [the files' bucket](../concepts/object-store.md#its-byte-reservation) may get, for a company whose files are in the fleet's own store |
 
 The fleet keeps the value, and a node with [`workers`](fleet.md#node-roles) brings the streams to it
 while the company works: the copies of one stream after another, the smallest first. A stream that
@@ -190,13 +192,17 @@ back, and the streams stay as they are.
   is a time needs three, since a write may not be on its own disk yet.
 - **A shorter time for events deletes the older ones at once**, dead letters among them, and nothing
   brings them back.
+- **A size never deletes anything.** It is written with its unit, as `16GiB`. A larger one waits until
+  each server with a copy has that much more room, and a smaller one until the log or bucket holds
+  less than its alarm would be raised at.
 
 `-check` says what a change would do, and changes nothing.
 
 A node's own file says only what streams are made with while nobody has set the value for the fleet, as
-at a company's first start. A node whose file asks for more copies than the streams have, or for events
-to be kept for another time, raises [`fleet_setting_not_set`](../reference/alarms.md#every-alarm) with
-the command that sets it for the fleet.
+at a company's first start. A log or bucket is always made with the size in the file, and gets the
+fleet's right after. A node whose file asks for more copies than the streams have, or for another time
+or size, raises [`fleet_setting_not_set`](../reference/alarms.md#every-alarm) with the command that sets
+it for the fleet.
 
 ## Settings that take more than a restart
 
@@ -210,7 +216,6 @@ or goes on as before.
 | `node.id` | [Giving a node another id](#giving-a-node-another-id) |
 | `node.roles`, where it gives the node `data` or takes it; `store.scratch` | [Nodes that hold no data](fleet.md#nodes-that-hold-no-data) |
 | `store.objects.backend`, and the endpoint, bucket and prefix under `store.objects.s3` | [Moving the files to a bucket](../concepts/object-store.md#moving-the-files-to-a-bucket) |
-| `stream.tracker_log_max_bytes` and every other `stream.*_log_max_bytes` | [Changing a log's ceiling](retention.md#changing-a-logs-ceiling) |
 | `stream.type`, `stream.url` | [An external NATS server](deployment.md#an-external-nats-server) |
 | `stream.cluster` | [Every node embeds a member of one cluster](deployment.md#every-node-embeds-a-member-of-one-cluster) |
 | `stream.leaf` | [The broker: members and leaves](fleet.md#the-broker-members-and-leaves) |

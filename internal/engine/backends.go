@@ -468,12 +468,16 @@ func openNATS(ctx context.Context, b *config.Bootstrap, rec *metrics.Recorder, o
 	return out, nil
 }
 
-// overlaid is b with what the whole fleet has set (coord.FleetSettings) in the place of
-// what this node's file gives.
+// overlaid is b with the copies of each stream and the age of the company's events
+// that the whole fleet has set (coord.FleetSettings) in the place of its own.
 //
 // NEVER MORE COPIES THAN THE RECORD THAT SAYS SO HAS: the fleet may be set to more than
 // the broker has servers for, which would refuse a stream made with them, and this node's
 // start with it. The duty brings it to them with the rest ([fleetSettingsDuty]).
+//
+// HOW MUCH A STREAM MAY HOLD STAYS THE FILE'S, for the same reason: the broker refuses more
+// than it has room for, and only a fleet that runs can be set to less. One made now holds
+// nothing, so the duty can give it any size.
 func overlaid(ctx context.Context, b *config.Bootstrap, js natsjs.JetStream) (*config.Bootstrap, error) {
 	held, copies, err := kv.FindFleetSettings(ctx, js, coordinationStoresOf(b).fleet)
 	if err != nil {
@@ -483,11 +487,18 @@ func overlaid(ctx context.Context, b *config.Bootstrap, js natsjs.JetStream) (*c
 	if err != nil {
 		return nil, err
 	}
-	out, err := fleet.Over(b)
-	if _, set := fleet.Values()[fleetCopies]; set && err == nil {
-		out.Stream.Replicas = min(out.Stream.Replicas, copies)
+	set, err := fleet.Over(&config.Bootstrap{})
+	if err != nil {
+		return nil, err
 	}
-	return out, err
+	out := *b
+	if set.Stream.Replicas > 0 {
+		out.Stream.Replicas = min(set.Stream.Replicas, copies)
+	}
+	if set.Stream.EventRetentionHours > 0 {
+		out.Stream.EventRetentionHours = set.Stream.EventRetentionHours
+	}
+	return &out, nil
 }
 
 // makingOf is what a node configured as b makes its broker's streams with.
@@ -1064,8 +1075,7 @@ type coordinationRoomReader interface {
 // the broker has room for the ceiling: called on a data node once every log has
 // its reservation, since the queue takes what they leave. A company short of
 // room keeps none, which is said and never a failed boot; its next boot asks
-// again. In a maintenance mode it does nothing: a capacity operation counted the
-// room this would reserve.
+// again. In maintenance mode it does nothing, as whatever else writes.
 func (e *Engine) keepHarnessPending(ctx context.Context) error {
 	fleet, ok := e.backends.Fleet.(harnessPendingKeeper)
 	if !ok || !e.Mode().Publishes() {
