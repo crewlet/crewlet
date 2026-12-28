@@ -13,7 +13,7 @@ import { TrashGlyph } from "@crewlethq/icons/glyphs";
 import { PRIVATE_ATTRIBUTE } from "~/app/assistant/fields.ts";
 import { Modal } from "~/components/Modal.tsx";
 import type { EmailEraseAnswer, EmailEraseCheck } from "~/contract/email.ts";
-import { fmtDate, fmtDateTime, fromWall, listed, plural } from "~/lib/format.ts";
+import { fmtDate, fromWall, listed, plural } from "~/lib/format.ts";
 import { refusalText } from "~/lib/refusal.ts";
 import { useWaiting } from "~/lib/waiting.ts";
 import { rest, RestError } from "~/protocol/rest.ts";
@@ -250,10 +250,8 @@ export function goesWords(
   if (found.emails === 0) return `There is no email${those}, so nothing goes.`;
   const one = found.emails === 1 && !found.more;
   const count = `${found.more ? "More than " : ""}${plural(found.emails, "email")}`;
-  const span =
-    found.oldest === found.newest
-      ? `from ${fmtDateTime(found.oldest)}`
-      : `from ${fmtDateTime(found.oldest)} to ${fmtDateTime(found.newest)}`;
+  const [first, last] = [fmtDate(found.oldest), fmtDate(found.newest)];
+  const span = first === last ? `on ${first}` : `from ${first} to ${last}`;
   return (
     `${count}${those} ${one ? "goes" : "go"} for good, with ${one ? "its" : "their"} text and files: ` +
     `of ${listed(found.agents.map(nameOf))}, ${span}. Nothing brings ${one ? "it" : "them"} back.`

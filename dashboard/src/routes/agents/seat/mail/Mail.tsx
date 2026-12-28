@@ -90,6 +90,8 @@ export function Mail({
   const first = mails.answers[0];
   const chosen = open ? mails.items.find((row) => conversationOf(row) === open) : undefined;
   const drawn = chosen !== undefined;
+  // NOTHING TO CHOOSE FROM: what is said of that has the whole width.
+  const bare = !open && rows.length === 0 && !(mails.loading && !first);
   // THE CHOSEN ROW STAYS IN ITS LIST'S VIEW, once for each choice (`Sessions`).
   const keptFor = useRef("");
   useLayoutEffect(() => {
@@ -165,12 +167,17 @@ export function Mail({
         </div>
       </div>
 
-      <div className="split thread-split">
+      <div className={bare ? undefined : "split thread-split"}>
         <Card padding="none">
           {mails.loading && !first && (
             <Skeleton variant="text" rows={4} label={`Loading ${seat.name}'s email`} />
           )}
-          <QueryState error={mails.error} refusal={mails.refusal} loading={mails.loading && !first}>
+          <QueryState
+            error={mails.error}
+            refusal={mails.refusal}
+            loading={mails.loading && !first}
+            held={rows.length > 0}
+          >
             {rows.length > 0 ? (
               <div className="list thread-list" ref={list}>
                 {rows.map((row) => {
@@ -212,27 +219,29 @@ export function Mail({
           </QueryState>
         </Card>
 
-        <Card padding="none" className="thread-detail-card">
-          {open ? (
-            <Conversation
-              // ONE FOR EACH CHOICE: never the last one's emails under this one's subject.
-              key={open}
-              id={open}
-              agent={seat}
-              row={chosen}
-              nameOf={nameOf}
-              now={now}
-              onErase={admin ? setErasing : undefined}
-            />
-          ) : (
-            <EmptyState
-              size="compact"
-              icon={<AtSignGlyph size={32} />}
-              title="Nothing selected"
-              description="Choose a conversation."
-            />
-          )}
-        </Card>
+        {!bare && (
+          <Card padding="none" className="thread-detail-card">
+            {open ? (
+              <Conversation
+                // ONE FOR EACH CHOICE: never the last one's emails under this one's subject.
+                key={open}
+                id={open}
+                agent={seat}
+                row={chosen}
+                nameOf={nameOf}
+                now={now}
+                onErase={admin ? setErasing : undefined}
+              />
+            ) : (
+              <EmptyState
+                size="compact"
+                icon={<AtSignGlyph size={32} />}
+                title="Nothing selected"
+                description="Choose a conversation."
+              />
+            )}
+          </Card>
+        )}
       </div>
 
       {erasing && (

@@ -160,20 +160,26 @@ The bank says it is this one: ⟦link 1: https://bank.example/t/2231⟧
 
 Tom`;
 
+/** What Maya answers: her own words, in which no remark stands. */
+export const MAYA_WROTE = `Hello Tom,
+
+thank you. The bank shows both payments, so you get one of them back within five days, on the account it came from.`;
+
+/** Who asked for an answer to somebody outside: nobody of the company. */
+export const NOBODY_ASKED =
+  "Nobody of the company asked for it. The agent answers an email that somebody wrote to it.";
+
 /** One email with what it says, with `over` laid on top. */
 export const whole = (
   row: EmailRow,
   over: Partial<EmailMessageAnswer> = {},
 ): EmailMessageAnswer => ({
   email: row,
-  text: row.size > 0 ? TOM_WROTE : "",
+  text: row.size === 0 ? "" : row.out ? MAYA_WROTE : TOM_WROTE,
+  ...(row.out ? { order: NOBODY_ASKED } : {}),
   original: row.size > 0,
   ...over,
 });
-
-/** Who asked for an answer to somebody outside: nobody of the company. */
-export const NOBODY_ASKED =
-  "Nobody of the company asked for it. The agent answers an email that somebody wrote to it.";
 
 export const CHECK: EmailEraseCheck = {
   emails: 3,

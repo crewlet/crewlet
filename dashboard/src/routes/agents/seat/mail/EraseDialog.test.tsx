@@ -98,7 +98,7 @@ test("an address goes in the body and in no URL, and half of one isn't asked for
   fireEvent.click(look());
   const said = await within(asks).findByText(/^3 emails to and from tom@customer\.example go/);
   // OF EVERY AGENT, which is said before anything goes.
-  expect(said.textContent).toContain("of Jane Doe and Maya, from");
+  expect(said.textContent).toContain(`of Jane Doe and Maya, on ${fmtDate(CHECK.oldest)}.`);
   expect(calls[0]!.body).toEqual({ address: "tom@customer.example" });
   expect(calls.map((c) => c.path).join() + location.hash).not.toContain("customer");
   // And a slip in it can be mended.
@@ -202,9 +202,11 @@ test("what goes is said for one email as for many", () => {
   const maya = () => "Maya";
   const one = { ...CHECK, emails: 1, newest: CHECK.oldest };
   expect(goesWords({ id: id(1) }, one, maya)).toMatch(
-    /^1 email goes for good, with its text and files: of Maya, from .*\. Nothing brings it back\.$/,
+    /^1 email goes for good, with its text and files: of Maya, on .*\. Nothing brings it back\.$/,
   );
-  expect(goesWords({ address: "a@b.example" }, CHECK, maya)).toMatch(
-    /^3 emails to and from a@b\.example go .* from .* to .*\. Nothing brings them back\.$/,
+  const long = { ...CHECK, oldest: "2026-11-02T10:00:00Z" };
+  expect(goesWords({ address: "a@b.example" }, long, maya)).toContain(
+    `3 emails to and from a@b.example go for good, with their text and files: ` +
+      `of Maya, from ${fmtDate(long.oldest)} to ${fmtDate(long.newest)}. Nothing brings them back.`,
   );
 });

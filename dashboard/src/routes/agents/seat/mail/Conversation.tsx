@@ -12,7 +12,7 @@
  */
 
 import { Button, Card, EmptyState, Skeleton, Tag } from "@crewlethq/ui";
-import { ArrowDownToLineGlyph, AtSignGlyph, TrashGlyph } from "@crewlethq/icons/glyphs";
+import { AtSignGlyph, TrashGlyph } from "@crewlethq/icons/glyphs";
 import { useState } from "react";
 import { peekHref } from "~/app/frame/peekAddress.ts";
 import { PageFailed, QueryState } from "~/components/common.tsx";
@@ -46,9 +46,6 @@ export const SHOWN_AT_ONCE = 3;
 
 /** How much of one text is drawn before "Show all": some sixty lines, more than an email mostly has. */
 const DRAWN_BYTES = 4 << 10;
-
-/** The brackets that stand around a remark of Crewlet's in a text. A stranger's never holds one. */
-const REMARK = "⟦";
 
 export function Conversation({
   id,
@@ -128,6 +125,9 @@ export function Conversation({
       </Card.Header>
       <div className="mail-conversation">
         {side && <OtherSide side={side} />}
+        {rows.some((email) => !email.out && hasWords(email)) && (
+          <p className="t-caption mail-side">What stands in ⟦ ⟧ is a remark of Crewlet's.</p>
+        )}
         {loading && rows.length === 0 && (
           <Skeleton variant="text" rows={5} label="Loading the conversation" />
         )}
@@ -274,7 +274,6 @@ function Said({
                   {side.stranger
                     ? "A stranger's words, as text."
                     : `${side.name}'s words, as text.`}
-                  {text.includes(REMARK) && " What stands in ⟦ ⟧ is a remark of Crewlet's."}
                 </figcaption>
               )}
               <div className="mail-words">{drawn || "It says nothing."}</div>
@@ -292,7 +291,7 @@ function Said({
         {one.data?.original && (
           <span className="row gap-1 wrap">
             <a className="t-link" href={`/email/messages/${row.id}/original`} download>
-              <ArrowDownToLineGlyph size="xs" /> Download the original
+              Download the original
             </a>
             {!row.out && <span className="t-caption">A file that came by email can do harm.</span>}
           </span>

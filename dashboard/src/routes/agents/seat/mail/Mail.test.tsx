@@ -3,7 +3,7 @@
  * what never leaves the screen. The answers are written by hand in the engine's shape.
  */
 
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { buildPageView } from "~/app/assistant/view.ts";
 import { fmtAt } from "~/lib/format.ts";
@@ -20,12 +20,14 @@ import {
   page,
   refused,
   sent,
-  TALK,
   TOM_WROTE,
   whole,
 } from "./fixtures.ts";
 import { MAIL_PAGE } from "./Mail.tsx";
 import { atNoon, MAIL_AT, mailAnswers, mountMaya, reader } from "./rig.tsx";
+
+/** Told once for a conversation, and only where something came in. */
+const REMARKS = "What stands in ⟦ ⟧ is a remark of Crewlet's.";
 
 beforeEach(() => {
   atNoon(NOON);
@@ -165,9 +167,26 @@ describe("the list", () => {
     await opened([]);
     expect(screen.getByText("Nobody has written to Maya yet")).toBeTruthy();
     expect(screen.getByText(`Write to ${MAYA} to try it.`)).toBeTruthy();
+    // There is nothing to choose, so nothing asks for a choice.
+    expect(screen.queryByText("Choose a conversation.")).toBeNull();
     fireEvent.click(screen.getByRole("radio", { name: "Waiting" }));
     expect(await screen.findByText("Nothing waits")).toBeTruthy();
     expect(screen.queryByText("Nobody has written to Maya yet")).toBeNull();
+  });
+
+  // A POLL THAT FAILS TAKES NOTHING FROM THE SCREEN, and the reader is told that it failed.
+  // Mutation: draw the error in the list's place.
+  test("a list that can't be asked again stays, and says so", async () => {
+    let asked = 0;
+    await opened([], {
+      over: {
+        email_messages: () =>
+          asked++ === 0 ? page(LIST) : Promise.reject(new QueryError("unavailable")),
+      },
+    });
+    act(() => void document.dispatchEvent(new Event("visibilitychange")));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Re: Invoice 2231/ })).toBeTruthy();
   });
 
   // A PAGE AT A TIME, by the engine's cursor: 500 conversations are no reason to ask for all.
@@ -225,9 +244,8 @@ describe("one conversation", () => {
     expect(said.children).toHaveLength(0);
     expect(said.closest("figure")!.querySelectorAll("a, img, script")).toHaveLength(0);
     // And they are said to be a stranger's, with Crewlet's own remarks told apart.
-    expect(
-      within(said.closest("figure")!).getByText(/A stranger's words, as text\./).textContent,
-    ).toContain("What stands in ⟦ ⟧ is a remark of Crewlet's.");
+    expect(within(said.closest("figure")!).getByText("A stranger's words, as text.")).toBeTruthy();
+    expect(screen.getByText(REMARKS)).toBeTruthy();
   });
 
   // ⟦ ⟧ IS EXPLAINED ONLY WHERE IT STANDS, and the agent's own words are nobody else's.
@@ -237,6 +255,7 @@ describe("one conversation", () => {
     const said = (await screen.findByText("Hello Tom")).closest("figure")!;
     expect(said.querySelector("figcaption")).toBeNull();
     expect(said.className).toBe("mail-said");
+    expect(screen.queryByText(REMARKS)).toBeNull();
   });
 
   // LETTERS THAT TURN THE ORDER OF THE OTHERS stay within the words they are in, and a subject is
@@ -378,5 +397,4 @@ test("who may only read is offered no erasing", async () => {
   await choose(/Re: Invoice 2231/);
   await waitFor(() => expect(emails()).toHaveLength(3));
   expect(screen.queryByRole("button", { name: /Erase/ })).toBeNull();
-  expect(TALK).toHaveLength(3);
 });
