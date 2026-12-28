@@ -69,6 +69,9 @@ type reader struct {
 	root    at
 	account at
 
+	// given is what an agent may do there, nil where the file does not say.
+	given *Access
+
 	// levelPlaces are what an agent's words may name of its level.
 	levelPlaces []string
 

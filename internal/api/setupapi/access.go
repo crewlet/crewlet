@@ -969,7 +969,7 @@ func notOffered(company *config.Company, lane seataccess.Lane, name string, o se
 			called   string
 		}{
 			{seataccess.FieldLevel, want.Level != "", spec.Levels, "levels"},
-			{seataccess.FieldPermissions, len(want.Permissions) > 0, false, "permissions to set by their name"},
+			{seataccess.FieldPermissions, len(want.Permissions) > 0, len(spec.Permissions) > 0, "permissions to set by their name"},
 			{seataccess.FieldScope, len(want.Scope) > 0, spec.Scoped, "scope to choose"},
 			{seataccess.FieldGrants, len(want.Grants) > 0, spec.Grants, "permissions to give beside a level"},
 		} {
@@ -1013,10 +1013,10 @@ func notOffered(company *config.Company, lane seataccess.Lane, name string, o se
 			return r
 		case !grant.Valid():
 			return refuse(seataccess.FieldPermissions, fmt.Sprintf("permission %q is %q, and "+
-				"GitHub grants read or write", key, grant))
+				"%s grants read or write", key, grant, name))
 		case o.Permissions[i].WriteOnly && grant != seataccess.AccessWrite:
-			return refuse(seataccess.FieldPermissions, fmt.Sprintf("GitHub grants %s as write "+
-				"or not at all", o.Permissions[i].Name))
+			return refuse(seataccess.FieldPermissions, fmt.Sprintf("%s grants %s as write "+
+				"or not at all", name, o.Permissions[i].Name))
 		}
 	}
 	if o.ScopeRequired && want.Enabled && len(want.Scope) == 0 {
