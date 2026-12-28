@@ -484,7 +484,7 @@ A **handshake** is answered and never read as an event:
 | `answer` | | The module's tool that answers here: `with`, its name (*needed*), and `args`, *values* by name |
 | `tell_author` | | `true` where it is news to the agent that acted too |
 | `follows` | | For how long the agent that acted hears what else happens there: `1h` to `2160h`, which is what it is left out, or `false` |
-| `tells` | | What it says to the engine. `change`, for a code host: `address` and `state` (`merged` or `closed`), both *needed*, and `at` |
+| `tells` | | What it says to the engine, at least one of the two. `change`, for a [code host](#jobs): `address` and `state` (`merged` or `closed`), both *needed*, and `at`. `page`, for a [wiki](#jobs) whose page was written, moved or removed: `id` (*needed*) and `space`, its key |
 | `fetch` | | `{by: program}`, which looks up what the delivery leaves out. The event reads it as `fetched.<name>`, but not in `when`, `by` or `tells` |
 
 An entry of **`for`** is a *value* that holds an account, or names agents in one of these ways:
@@ -607,6 +607,7 @@ At least one of:
 | `chat` | The app is the company's [chat](../getting-started/configuration.md#a-chat-from-a-module). `{}` is enough. `status` shows that an agent is at work: `every`, how often it is sent again, `3s` to `5m`, and `set`, a [request](#requests), both *needed*, and `clear`, one that takes it away. They may name `{args.channel}` and `{args.thread}`, and `set` also `{args.text}`. `thread: {by: program}` reads what stands before a message |
 | `code_host` | The app keeps the company's code |
 | `tracker` | The app can be where the company keeps its [work](../getting-started/configuration.md#tracker), if one of its [events](#events) says which item it is about (`work`) |
+| `knowledge` | The app can be where the company keeps its [pages](../getting-started/configuration.md#knowledge) |
 
 **`code_host`**:
 
@@ -626,6 +627,13 @@ At least one of:
 |---|---|---|
 | `by` | | `program`, which says which projects there are |
 | `items` | | The address of an item's page, so that links to it are drawn: `"{company.site}/browse/{key}"`. `{key}` stands alone between two slashes, a setting before it holds the company's own site or workspace, and there is no query |
+
+**`knowledge`**:
+
+| Key | | What it holds |
+|---|---|---|
+| `by` | *needed* | `program`, which searches the pages, reads and lists them |
+| `pages` | | The address of a page, so that links to it are drawn: `"{company.site}/wiki/spaces/{space}/pages/{id}"`. As `items` above, with `{id}` in place of `{key}`, and `{space}` where the address has it |
 
 ## Program
 

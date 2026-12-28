@@ -49,6 +49,7 @@ const READER: ViewerState = {
   assistantCanAssign: false,
   chatVendor: null,
   trackerVendor: null,
+  knowledgeVendor: null,
 };
 
 class InertWebSocket {

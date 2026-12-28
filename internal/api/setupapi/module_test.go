@@ -501,7 +501,8 @@ var (
 	loungeDigest       = strings.ReplaceAll(moduletest.Digest, "1", "f")
 	silentDigest       = strings.ReplaceAll(moduletest.Digest, "1", "0")
 	backlogDigest      = strings.ReplaceAll(moduletest.Digest, "11", "12")
-	sharedDigest       = strings.ReplaceAll(moduletest.Digest, "11", "13")
+	shelfDigest        = strings.ReplaceAll(moduletest.Digest, "11", "13")
+	sharedDigest       = strings.ReplaceAll(moduletest.Digest, "11", "14")
 )
 
 // A CHAT FROM A MODULE ASKS WHEN AN AGENT SHOWS THAT IT WORKS, as Slack's form does, beside

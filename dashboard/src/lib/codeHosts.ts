@@ -60,7 +60,7 @@ const PUBLIC_GITHUB: CodeHost = {
 /** The hosts anybody may read, which a company need not have connected. */
 export const PUBLIC_HOSTS: readonly CodeHost[] = [PUBLIC_GITHUB];
 
-/** Whether a form is a page of a repository's, as a tracker's item is not (`lib/trackerItems.ts`). */
+/** Whether a form is a page of a repository's, as an item or a page of an app's is not (`lib/appRecords.ts`). */
 function ofRepository({ address }: LinkForm): boolean {
   return address.includes("{repository}") || address.includes("{name}");
 }

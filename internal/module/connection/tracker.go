@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module"
@@ -22,31 +23,60 @@ func (c *Connection) Items(read Lookup) (base string, forms []module.Form) {
 	return c.Module.Jobs.Tracker.Forms(c.values(read, ""))
 }
 
-// lacking has the module's program say which projects of the company's chart its tracker
-// does not have. Work in one with a typo in its key reaches nobody, and nothing else says so.
+// scopes are those of one kind that the company names at the app: a tracker's projects, or a
+// wiki's page spaces.
+type scopes struct {
+	what  string // what one is called
+	named []org.Declared
+	lost  string // what comes of one that is not there
+
+	// lacking asks the module's program which of them the app does not have.
+	lacking func(context.Context, []string) ([]string, error)
+}
+
+// lacking has the module's program say which of the company's projects and page spaces the
+// app does not have. Work in a project with a typo in its key reaches nobody, and nothing
+// else says so.
 //
-// A PROGRAM THAT FAILED IS A FINDING OF ITS OWN, and never a missing project, which is
-// somebody's to put right in the chart. Nothing else that a pass does needs the projects.
+// A PROGRAM THAT FAILED IS A FINDING OF ITS OWN, and never something missing, which is
+// somebody's to put right in the company. Nothing else that a pass does needs the answer.
 func (c *Connection) lacking(ctx context.Context, p Pass) ([]integration.Finding, error) {
-	job := c.Module.Jobs.Tracker
-	if job == nil || !job.Projects || len(p.Projects) == 0 {
-		return nil, nil
+	var asked []scopes
+	if job := c.Module.Jobs.Tracker; job != nil && job.Projects && len(p.Projects) > 0 {
+		asked = append(asked, scopes{what: "project", named: p.Projects, lost: "so work there reaches nobody", lacking: p.Asker.Lacking})
 	}
-	keys := make([]string, len(p.Projects))
-	for i, declared := range p.Projects {
-		keys[i] = declared.Scope
+	if c.Module.Jobs.Knowledge != nil && len(p.Spaces) > 0 {
+		asked = append(asked, scopes{what: "space", named: p.Spaces, lost: "so no page there is found, and none wakes anybody",
+			lacking: p.Asker.LackingSpaces})
 	}
-	missing, err := p.Asker.Lacking(ctx, keys)
+	var findings []integration.Finding
+	for _, s := range asked {
+		found, err := c.lackingOf(ctx, s)
+		if err != nil {
+			return findings, err
+		}
+		findings = append(findings, found...)
+	}
+	return findings, nil
+}
+
+func (c *Connection) lackingOf(ctx context.Context, s scopes) ([]integration.Finding, error) {
+	keys := make([]string, len(s.named))
+	for i, named := range s.named {
+		keys[i] = named.Scope
+	}
+	what := strings.ToUpper(s.what[:1]) + s.what[1:] + "s"
+	missing, err := s.lacking(ctx, keys)
 	if run, ok := errors.AsType[*host.RunError](err); ok {
 		return []integration.Finding{{
-			Kind: integration.FindingIngressPending, Subject: c.subject(""), Title: "Projects not checked",
-			Detail: "The " + c.Module.Title + " module could not say which of the company's projects are there: " + unstopped(run.Why),
+			Kind: integration.FindingIngressPending, Subject: c.subject(""), Title: what + " not checked",
+			Detail: "The " + c.Module.Title + " module could not say which of the company's " + s.what + "s are there: " + unstopped(run.Why),
 			Remedy: "Wait for the next try, or check again",
 		}}, nil
 	}
 	if refused, ok := errors.AsType[*ask.Refused](err); ok {
 		return []integration.Finding{{
-			Kind: integration.FindingIngressBlocked, Subject: c.subject(""), Title: "Projects can't be read",
+			Kind: integration.FindingIngressBlocked, Subject: c.subject(""), Title: what + " can't be read",
 			Detail: unstopped(refused.Said), Remedy: c.todo(refused.Remedy), ActionURL: refused.URL,
 		}}, nil
 	}
@@ -54,24 +84,24 @@ func (c *Connection) lacking(ctx context.Context, p Pass) ([]integration.Finding
 		return nil, err
 	}
 	var findings []integration.Finding
-	for _, declared := range p.Projects {
-		if slices.Contains(missing, declared.Scope) {
-			findings = append(findings, c.unknownProject(declared))
+	for _, named := range s.named {
+		if slices.Contains(missing, named.Scope) {
+			findings = append(findings, c.unknown(s, named))
 		}
 	}
 	return findings, nil
 }
 
-// namedOwners is how many of those that have a project a finding names.
+// namedOwners is how many of those that name a missing scope a finding names.
 const namedOwners = 3
 
-// unknownProject says BOTH THINGS IT MAY BE: most trackers answer the same for a project
+// unknown says BOTH THINGS IT MAY BE: most apps answer the same for a project or a space
 // that is not there and for one that they don't show.
-func (c *Connection) unknownProject(d org.Declared) integration.Finding {
+func (c *Connection) unknown(s scopes, d org.Declared) integration.Finding {
 	return integration.Finding{
-		Kind: integration.FindingIngressBlocked, Subject: d.Scope, Title: "No project " + d.Scope,
-		Detail: c.Module.Title + " shows Crewlet no project " + d.Scope + ", which the company has at " +
-			words.AndMore(d.By, namedOwners) + ", so work there reaches nobody",
-		Remedy: "Correct the project's key, or give Crewlet access to it at " + c.Module.Title,
+		Kind: integration.FindingIngressBlocked, Subject: d.Scope, Title: "No " + s.what + " " + d.Scope,
+		Detail: c.Module.Title + " shows Crewlet no " + s.what + " " + d.Scope + ", which the company has at " +
+			words.AndMore(d.By, namedOwners) + ", " + s.lost,
+		Remedy: "Correct the " + s.what + "'s key, or give Crewlet access to it at " + c.Module.Title,
 	}
 }

@@ -727,6 +727,44 @@ func TestAnEventForTheEngineAloneWakesNobody(t *testing.T) {
 	}
 }
 
+// A PAGE OF THE SKILLS' SPACE IS WRITTEN FOR THE ENGINE, so none there wakes anybody, whoever
+// has that space and whatever happened to it. One of another space is a page like any other.
+//
+// Mutations: wake whoever has the space; leave the comments there to wake them.
+func TestAPageOfTheSkillsSpaceWakesNobody(t *testing.T) {
+	d, err := module.Parse([]byte(moduletest.Shelf))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		skills, space, kind string
+		wakes               bool
+	}{
+		{"TS", "ts", "page_changed", false},
+		{"TS", "ts", "comment", false},
+		{"ENG", "eng", "page_changed", false},
+		{"TS", "eng", "page_changed", true},
+		{"", "eng", "comment", true},
+	} {
+		o := company()
+		o.Roles[0].Space = "ENG"
+		o.Normalize()
+		m := &moduleRig{name: "shelf", coord: coordmemory.NewFleet(), now: t0}
+		parser, _, err := notify.NewModule(notify.ModuleOptions{Connection: "shelf", Definition: d, Follows: m, Counter: m, Claims: m,
+			Org: o, Skills: c.skills, Setting: func(context.Context, string) (string, bool, error) { return "", false, nil }})
+		if err != nil {
+			t.Fatal(err)
+		}
+		reg := notify.NewRegistry(o, nil)
+		reg.SetAccounts(notify.Accounts{"shelf": moduleAccounts})
+		routed, err := parser.Parse(t.Context(), types.RawWebhook{BodyRaw: []byte(`{"id": "1", "type": "` + c.kind +
+			`", "by": "u-x", "page": {"id": 7, "title": "Deploy", "space": "` + c.space + `"}}`)}, reg)
+		if err != nil || (len(routed) > 0) != c.wakes {
+			t.Errorf("with the skills in %q, a %s in %q wakes %+v (%v)", c.skills, c.kind, c.space, routed, err)
+		}
+	}
+}
+
 // A MESSAGE IN THE COMPANY'S CHAT IS ONE OF ANY CHAT'S: it is found again where that reads
 // it, for the indicator, for the thread before it and for the run that is at work there,
 // which is handed it as its writer's words. The agent is told its id, by which the app's own

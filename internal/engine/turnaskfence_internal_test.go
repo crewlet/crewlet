@@ -10,7 +10,6 @@ import (
 	"github.com/crewlet/crewlet/internal/jira"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/provenance"
-	"github.com/crewlet/crewlet/internal/slack"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
@@ -52,7 +51,7 @@ func TestTheTurnsAskIsFencedAsItsTriggerIs(t *testing.T) {
 	// from, so a writer resolved through the registry reads as the colleague
 	// it is — in the trigger, and so in the ask.
 	for _, id := range []struct{ namespace, external, handle string }{
-		{slack.Backend, "U0ANA", "ada"},
+		{lounge, "u-ana", "ada"},
 		{jira.Backend, "mallory", "bo"},
 	} {
 		if err := reg.Register(id.namespace, id.external, id.handle); err != nil {

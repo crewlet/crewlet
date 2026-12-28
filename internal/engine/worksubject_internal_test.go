@@ -24,7 +24,6 @@ import (
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/sandbox"
-	"github.com/crewlet/crewlet/internal/slack"
 	"github.com/crewlet/crewlet/internal/tools"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
@@ -935,7 +934,7 @@ func TestTheWakingChatSurfaceReachesTheTurnContext(t *testing.T) {
 		wake *events.Event
 		want string
 	}{
-		{chatTrigger("C0PRODUCT"), slack.Backend},
+		{chatTrigger("C0PRODUCT"), lounge},
 		{trackerWake(), ""},
 	} {
 		tel, err := e.describeTurn(t.Context(), company, Request{
