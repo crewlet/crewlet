@@ -925,6 +925,11 @@
 .alarm-title {
   font-weight: var(--font-weight-semibold);
   color: var(--color-text-primary);
+  overflow-wrap: anywhere;
+}
+/* A name in it may be wider than a phone, and a link is kept on one line. */
+.alarm-title .t-link {
+  white-space: normal;
 }
 
 /* An alarm's measurement, the logs it stands on and its remedy, spaced by the
