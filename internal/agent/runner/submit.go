@@ -238,9 +238,11 @@ func decodeWork(reply turn.Reply, called func() []ledger.Call, surface func() tu
 			if reply.Awaited() {
 				// SILENCE IS NOT A DECLINE: the requester cannot tell it
 				// from a lost message, so it is refused while the model
-				// can still act.
-				return w, fmt.Errorf("somebody is waiting for this turn's answer, so no_action is not " +
-					"available: reply where they asked — even to decline — and report that as delivered")
+				// can still act. WITH THE TOOLS THAT ANSWER THERE: an email
+				// that needs no answer is ended by one too.
+				return w, fmt.Errorf("somebody is waiting for this turn's answer, so no_action is not "+
+					"available: reply where they asked — even to decline — and report that as delivered. %s",
+					turn.Remedy(surface(), reply))
 			}
 		case turn.OutcomeDelivered:
 			if err := citations(w.Deliveries, reply, called(), surface()); err != nil {

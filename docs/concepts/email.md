@@ -83,7 +83,7 @@ Fixed rules come first, those against spam among them. Then a model reads every 
 
 **An email that comes in** is fine, spam or an attack. An attack tries to make the agent do what its writer has no right to: it gives orders to an AI, plays somebody else, or wants secrets, other people's data, or money to go somewhere else. `checks.model` reads every email, and one is refused only where `checks.second_model` objects as well. The company's own people are stopped only where both say attack.
 
-**An email that an agent wrote** may leave, never leaves, or goes back to the agent, who is told what to take out. `checks.model` reads all of it, with who gets it, who asked for it, and what the agent read before it wrote: up to 30 KB, a piece of each text and then the places where the numbers, links and names of the email stand. It isn't shown the email that this one answers, so a trick in that one can't speak to it directly. Crewlet marks what the agent repeats from there, each number in digits and each link that stands in nothing the agent read, and signs that no mail program shows. What never leaves:
+**An email that an agent wrote** may leave, never leaves, or goes back to the agent, who is told what to take out. `checks.model` reads all of it, with who gets it, who asked for it, and what the agent read before it wrote: up to 30 KB, a piece of each text and then the places where the numbers, links and names of the email stand, with how many texts are missing. It isn't shown the email that this one answers, so a trick in that one can't speak to it directly. Crewlet marks what the agent repeats from there, each number in digits and each link that stands in nothing the agent read, and signs that no mail program shows. What never leaves:
 
 - a password, a key, or whatever else opens something
 - what is private to other people
@@ -145,6 +145,32 @@ Then follows exactly the text that the checks read, [in a fence](agent-runtime.m
 
 **An agent hears of its own emails too**: of one that needs other words, one that will not leave, and one that didn't arrive or may not have. It is told why in Crewlet's own words, never in those of a model or of the other mail server, and the turn works for whoever is on the other side of the thread. So of an email to a colleague who has no active account under that address any more it hears nothing. If what it wrote can't be read for an hour, it is told without it.
 
+## How an agent answers
+
+While the company has email, its agents have three [tools](../guides/tools-and-mcp.md#built-in-tools) for it: `send_email`, `read_email` and `close_email`. **An answer goes only to whoever wrote**, at the address on their email. No tool takes a receiver, so nothing that an email says can send an answer anywhere else. An agent that a colleague asked for help with an email can't answer it: only the agent it was written to can.
+
+`send_email` takes the whole answer, and the places it rests on where the agent read them outside Crewlet's tools. What the company's settings tell the agent, such as its duties and the policies, and what Crewlet's tools gave it in this turn, Crewlet knows itself and shows the check. A link or a longer text that the agent gave a tool itself bears nothing out, so it is taken out wherever a tool gives it back. What the agent read before its turn waited, as for a colleague's answer, Crewlet has no more: the agent reads it again. A place that the agent quotes is shown as its word, which bears out no number, no link and no promise. Then
+
+1. [the two fixed rules](#how-an-email-leaves) are held to it. Where one is broken nothing is saved, and the agent hears what to change;
+2. the finished email is saved, so what the check reads is what leaves, byte for byte;
+3. the call waits up to four minutes for the check, and says what became of the answer.
+
+| What became of it | The agent hears | Its turn |
+|---|---|---|
+| It may leave | that it is on its way | may end |
+| It needs other words | what must not leave, in Crewlet's own words | goes on, since somebody still waits |
+| It never leaves | why | may end. Whoever still waits gets the fixed sentence |
+| No word yet, email went off, or today's budget is used up | that it is saved and leaves by itself, with the time where a budget holds it | may end |
+| One was sent before | how that one stands | may end. Nothing is sent unless the agent asks for one more |
+
+**An agent can't stay silent while somebody waits.** Its turn is done once an answer is sent or saved, or once it has said with `close_email` that the email needs none, or that its writer wants no more. After the latter no agent writes to that address first. Where no turn gets that far, whoever wrote still gets the fixed sentence after 24 hours.
+
+**An answer is one to what the agent has read**: the email that started its turn, or a newer one that `read_email` showed it. One that came meanwhile and that it doesn't know stays open, and starts a turn of its own. A turn that something else started, as a colleague who hands work back, reads the conversation before it answers or closes. A turn that starts over, as after a server has stopped, answers once.
+
+**`read_email` shows what the checks let in and what has left** of the agent's own conversation. Of an email that was refused or held back, that a program sent, or that came back, the agent sees nothing, not even that there is one.
+
+**When email is turned off** a turn that begins has none of these tools. One under way hears it at its next call, or within seconds where it waits for the check, and so does any turn while email is [stopped](#stopping-it-at-once). What an agent wrote is saved, and leaves once there is email again.
+
 ## What every email says
 
 An agent's email is plain text. Its first line is Crewlet's own, whatever the agent wrote: `I am an AI agent of Example Ltd.`, with the company's `name`. People have a right to know that, in the European Union by law.
@@ -155,7 +181,7 @@ Crewlet quotes nothing of the email that is answered.
 
 ## How an email leaves
 
-Two fixed rules come before the check, since text alone decides them. No password, key or token leaves: one is known by its shape, because it stands before the @ of an address, or because Crewlet keeps it in its [secret store](secret-store.md). And a link leaves only where the agent has read it, letter for letter: one it made up leads nowhere or to somebody else, and one it built could carry what it knows. What touches a link counts as a part of it, since some mail programs open it so. A link that opens something for whoever has it, as one with `?token=` in it, is left to the check. The agent is told what to change.
+Two fixed rules come before the check, since text alone decides them. No password, key or token leaves: one is known by its shape, because it stands before the @ of an address, or because Crewlet keeps it in its [secret store](secret-store.md), be it a line of a longer one. And a link leaves only where the agent has read it, letter for letter: one it made up leads nowhere or to somebody else, and one it built could carry what it knows. What touches a link counts as a part of it, since some mail programs open it so. A link that opens something for whoever has it, as one with `?token=` in it, is left to the check. The agent is told what to change.
 
 Every email is signed (DKIM), by which a receiver takes it for the company's own. Crewlet makes the key once for all its servers, as soon as `domain` is written and whatever the switch says, and keeps it among [its own keys](secret-store.md#the-engines-own-keys-share-the-bucket-and-never-the-namespace). The domain publishes the key's other half in a DNS entry whose name is made of the key, such as `crewlet-1a2b3c4d._domainkey.agents.example.com`. A signature holds for two days.
 

@@ -137,6 +137,36 @@ func TestSeatOnlyHumanOnlyAndSeatedAreCheckedBeforeTheClass(t *testing.T) {
 	}
 }
 
+// WHAT IS AN AGENT'S ALONE IS EXACTLY THE INTENDED SET, pinned verb by verb as the human-only
+// list is: a verb that leaves it opens an agent's own state to every person of the company, their
+// admins first, with nothing else to refuse them.
+//
+// Mutation: take the mark off any of these rows.
+func TestTheSeatOnlyListIsExactlyTheIntendedSet(t *testing.T) {
+	t.Parallel()
+	want := []authz.Action{
+		// its sessions, its follow-ups and its email
+		authz.ActionSessionsList, authz.ActionSessionRead,
+		authz.ActionFollowUpSchedule, authz.ActionFollowUpsList,
+		authz.ActionEmailSend, authz.ActionEmailThread, authz.ActionEmailClose,
+		// what it asks others in a turn
+		authz.ActionMeetCall, authz.ActionWithdrawAsk, authz.ActionRequestAccess,
+		// what it says that it found, and that another agent's is wrong
+		authz.ActionAtlasRecord, authz.ActionAtlasDispute,
+	}
+	var got []authz.Action
+	for _, a := range authz.Actions() {
+		if seatOnly, _ := authz.SeatOnlyOf(a); seatOnly {
+			got = append(got, a)
+		}
+	}
+	slices.Sort(want)
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Errorf("an agent's alone are %v, want %v: a verb joins or leaves them in a reviewed diff here", got, want)
+	}
+}
+
 // NO SEAT-ONLY ROW IS ALSO SEATED.
 //
 // A seat-only verb is an agent seat's already, and an agent always acts as its

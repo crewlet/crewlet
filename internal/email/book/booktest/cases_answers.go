@@ -24,6 +24,8 @@ var answerCases = []suiteCase{
 	{"ClosingLosesNoAnswerUnderWay", closingLosesNoAnswerUnderWay},
 	{"ARunStartedAgainAnswersOnce", aRunStartedAgainAnswersOnce},
 	{"ARewriteKeepsItsRowAndItsCount", aRewriteKeepsItsRow},
+	{"TheSameWordsAreAskedAboutAgainOnlyWhereTheyRestOnMore", theSameWordsAreAskedAboutAgain},
+	{"WhatStandsThereSaysHowLongItWaits", whatStandsThereSaysHowLongItWaits},
 	{"AnEmailGoesToWhomItWasWritten", anEmailGoesToWhomItWasWritten},
 	{"TheThirdRewriteIsAStop", theThirdRewriteIsAStop},
 	{"ARewriteNobodyTakesUpEnds", aRewriteNobodyTakesUpEnds},
@@ -427,6 +429,77 @@ func aRewriteKeepsItsRow(w *world) {
 	if m := w.accepted(w.take(fine(next))); m.Thread != in.Thread {
 		w.Error("the answer to a rewritten email is in another thread")
 	}
+}
+
+// THE SAME WORDS ARE ASKED ABOUT AGAIN ONLY WHERE THEY REST ON SOMETHING MORE. A call that is
+// made again, as by a run that begins anew, hears the word that there is. One whose agent has
+// looked up since what the check missed is asked about once more, in the same row and as often
+// as any other words are, and what was there before it is not made twice.
+func theSameWordsAreAskedAboutAgain(w *world) {
+	first := w.unasked("ben", outsider("new@far.example"))
+	for name, d := range map[string]email.Draft{"an answer": w.draft(w.taken(tom, "maya")), "a first email": first} {
+		id := w.written(d)
+		again := d
+		again.Again = true
+		if s := w.write(again); s.ID != id || s.State != email.StateChecking || s.Reason != "" {
+			w.Errorf("%s, asked about again while it is asked about: %s", name, words(s))
+		}
+		w.check(id, email.WordRewriteUnsourced)
+		if s := w.write(d); s.ID != id || s.State != email.StateRewrite || s.Word != email.WordRewriteUnsourced {
+			w.Errorf("%s, called again: %s", name, words(s))
+		}
+		again.Body.Sources = []email.Source{{Tool: "read_page", Text: "It left on Monday.", Seen: true}}
+		if got := w.written(again); got != id {
+			w.Fatalf("%s: the same words are another draft", name)
+		}
+		if b, err := w.book.Body(w.Context(), id); err != nil || len(b.Sources) != 1 {
+			w.Errorf("%s: the check would not hear what the words rest on now: %v", name, err)
+		}
+		w.check(id, email.WordRewriteUnsourced)
+		w.written(again)
+		w.check(id, email.WordRewriteUnsourced)
+		if m := w.message(id); m.State != email.StateStopped || m.Rewrites != 2 {
+			w.Errorf("%s: after three times it is %q, with %d rewrites", name, m.State, m.Rewrites)
+		}
+		if s := w.write(again); s.ID != id || s.State != email.StateStopped {
+			w.Errorf("%s: one that is stopped is asked about again: %s", name, words(s))
+		}
+	}
+}
+
+// WHAT STANDS THERE SAYS HOW LONG IT WAITS, to the same call made again and to another one: an
+// agent that is told of an answer on its way ends its turn, and tells others so. One that goes
+// on the place of an email somebody waits for waits for nothing, and neither does one that has
+// been tried.
+func whatStandsThereSaysHowLongItWaits(w *world) {
+	in, waits := w.taken(tom, "maya"), w.taken(eve, "ben")
+	w.answered(in)
+	second, promised := w.draft(in), w.draft(waits)
+	second.Another = true
+	id := w.written(second)
+	w.written(promised)
+	room := func(when string, d email.Draft, reason string, may email.May) {
+		w.Helper()
+		if s := w.write(d); s.State == "" || s.Reason != reason || s.Room.May != may || may == email.MayLater && s.Room.Limit != book.LimitSent {
+			w.Errorf("%s: %s", when, words(s))
+		}
+	}
+	w.set(func(l *book.Limits) { l.Sent = day(1) })
+	for _, word := range []email.Word{"", email.WordSend} {
+		if word != "" {
+			w.check(id, word)
+			w.check(promised.ID, word)
+		}
+		room("one more on a full day, called again", second, "", email.MayLater)
+		room("one more on a full day, for other words", w.draft(in), book.ReasonStands, email.MayLater)
+		room("one that somebody waits for, called again", promised, "", email.MayYes)
+		room("one that somebody waits for, for other words", w.draft(waits), book.ReasonStands, email.MayYes)
+	}
+	w.set(func(l *book.Limits) { l.Sent = day(1000) })
+	room("with room again", second, "", email.MayYes)
+	w.claim(id)
+	w.set(func(l *book.Limits) { l.Sent = day(1) })
+	room("one that is being delivered", second, "", email.MayYes)
 }
 
 // AN EMAIL GOES TO WHOM IT WAS WRITTEN. The new words of a draft take its place, and those to

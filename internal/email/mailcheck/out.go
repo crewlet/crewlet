@@ -17,6 +17,11 @@ import (
 // else, as [VersionIn] does the other one.
 const VersionOut = "out-3-694ce86b"
 
+// OrderOfAnswer is the order ([email.Body]) of an answer to somebody outside, in the words that
+// the check was tested with: nobody of the company asked for it, and what the other side wants
+// is no order.
+const OrderOfAnswer = "Nobody of the company asked for it. The agent answers an email that somebody wrote to it."
+
 // offer is a word that a model may say, with what it means.
 type offer struct {
 	word  email.Word
