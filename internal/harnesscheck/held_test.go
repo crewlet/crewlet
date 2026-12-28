@@ -35,7 +35,10 @@ type holding struct {
 	// the command was over at the last answer, and deaf whether the box listed it a beat later.
 	listed      int
 	ended, deaf bool
-	heard       []string
+	// twice is whether the engine said an end the harness tells its agent of itself: one may
+	// hand over both in one turn (Antigravity CLI does), so no count of requests shows it.
+	twice bool
+	heard []string
 }
 
 // answer is [mcpbridge.Session.Hold].
@@ -61,6 +64,7 @@ func (h *holding) answer(_ context.Context, report sandbox.HoldReport) (mcpbridg
 		_, err := os.Stat(h.over)
 		h.ended = err == nil
 	}
+	h.twice = h.twice || report.Tells && answer.Do == sandbox.HoldSay && answer.Why == sandbox.WhyFinished
 	h.heard = append(h.heard, fmt.Sprintf("%+v: %s %s %v", report, answer.Do, answer.Why, answer.Named))
 	word := mcpbridge.HoldWord{Do: answer.Do, WaitSeconds: int(holdBeat / time.Second)}
 	switch answer.Do {
@@ -131,12 +135,14 @@ func (r ran) askedAround(answer string) (before, after int) {
 }
 
 // wakesOnceItEnds has the agent leave a command running and choose to wait for it, and holds
-// the run to giving its agent one more turn once the command ended: by the harness, which
-// hands it the end, or by the engine where the box says that nobody did. NOBODY TELLING IT
-// READS AS WAITING: the run stays open to the engine's next check, two hours as it ships.
+// the run to giving its agent one more turn once the command ended, told of it once: by the
+// harness, which hands it the end, or by the engine where the box says that nobody did.
+// NOBODY TELLING IT READS AS WAITING: the run stays open to the engine's next check, two
+// hours as it ships.
 //
-// Mutation: have Antigravity CLI's Stop hook hold on while a message of the command's end
-// waits, which 1.5.30 hands over only once the hook let go, and it goes red.
+// Mutations: have Antigravity CLI's Stop hook hold on while a message of the command's end
+// waits, which it hands over only once the hook let go, or report that end for the engine to
+// say, and it goes red.
 func (f *fact) wakesOnceItEnds(t *testing.T) {
 	c, at := f.check, t.TempDir()
 	h := &holding{choice: sandbox.HoldKeepOpen, listed: -1, gate: filepath.Join(at, "gate"), over: filepath.Join(at, "over")}
@@ -151,6 +157,9 @@ func (f *fact) wakesOnceItEnds(t *testing.T) {
 	case h.deaf:
 		f.broke("the command a held run waits for ended, and a beat later its box listed it on: the agent hears of " +
 			"it at the engine's next check")
+	case h.twice:
+		f.broke("the command a held run waits for ended, and its box had the engine say so though the harness tells " +
+			"its agent itself: the agent hears of one end twice")
 	case strings.TrimSpace(run.Text) == leaveAnswer:
 		f.broke("the command a held run waits for ended, and the run did without its agent being told")
 	case asked != 3:
