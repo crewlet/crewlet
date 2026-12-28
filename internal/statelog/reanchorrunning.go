@@ -183,7 +183,7 @@ func (in ReanchorInputs) mayServe() (may mayServe) {
 			}
 		case peer.Runs:
 			may.silent = append(may.silent, peer.Node)
-		default:
+		case !peer.Asks: // one that asked by its last row refuses the log once started, too
 			may.away = append(may.away, peer.Node)
 		}
 	}

@@ -497,7 +497,9 @@ func TestAPeerWithAnotherHistoryComesBeforeTheAnswer(t *testing.T) {
 // nobody knows until it runs. The force flag goes past it, and so does its eviction. ONE THAT RUNS AND DOESN'T SAY whether
 // it asks itself may serve the log just as well, and says it within a minute.
 //
-// Mutations: open the generation past either; name one that says it, that lost the same, or whose rows are of another
+// ONE THAT ASKED as it stopped doesn't: started first, it would refuse the log as well.
+//
+// Mutations: open the generation past either; name one that says it, or asked, that lost the same, or whose rows are of another
 // generation; ask for it once the record that opens the generation is on the log.
 func TestANodeThatIsAwayIsStartedBeforeAGenerationIsOpened(t *testing.T) {
 	t.Parallel()
@@ -511,6 +513,7 @@ func TestANodeThatIsAwayIsStartedBeforeAGenerationIsOpened(t *testing.T) {
 	}{
 		"it stopped at the log's end":    {first: true},
 		"its row is an older one":        {peer: func(p *PeerStanding) { p.Seq, p.StoredAt = 2, atHour(2) }, first: true},
+		"it stopped, and asked":          {peer: func(p *PeerStanding) { p.Asks = true }},
 		"it runs, and asks":              {peer: func(p *PeerStanding) { p.Runs, p.Asks = true, true }},
 		"it runs, and doesn't say":       {peer: func(p *PeerStanding) { p.Runs = true }, again: true},
 		"it does, and holds nothing":     {peer: func(p *PeerStanding) { p.Runs, p.Seq = true, 0 }, again: true},
