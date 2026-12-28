@@ -51,14 +51,16 @@ func (c *Chat) Of() *Connection { return c.of }
 
 func (c *Chat) job() *module.Chat { return c.of.Module.Jobs.Chat }
 
-// Shows reports whether the app shows that an agent works, and Reads whether the program
-// hands over what was said in a thread.
+// Shows reports whether the app shows that an agent works.
 func (c *Chat) Shows() bool { return c.job().Status != nil }
+
+// Reads reports whether the program hands over what was said in a thread.
 func (c *Chat) Reads() bool { return c.job().Thread }
 
-// StatusBackend and ThreadBackend are what the connection's events say they came by
-// ([notify.TransportField]).
+// StatusBackend is what the connection's events say they came by ([notify.TransportField]).
 func (c *Chat) StatusBackend() string { return c.of.Name }
+
+// ThreadBackend is the same.
 func (c *Chat) ThreadBackend() string { return c.of.Name }
 
 // SupportsStatusText implements [notify.StatusPoster].
