@@ -240,9 +240,9 @@ mcp_servers:
     transport: http
     url: http://10.0.0.5:8080/mcp
     tools: {default: allow}
-  - name: github
+  - name: slack
     shared: false
-    command: github-mcp-server
+    command: slack-mcp-server
     args: ["stdio"]
 roles:
   - name: SWE
@@ -313,14 +313,14 @@ roles:
 		t.Errorf("intranet's warnings = %+v, want none: a remote server is started by no box", intranet.Warnings)
 	}
 
-	github := read("github")
-	if github.Auth != queries.MCPAuthIntegration || github.Binding == nil ||
-		github.Binding.Vendor != "github" || github.Binding.By != queries.MCPBindingRecognised ||
-		len(github.Binding.Keys) == 0 || github.Binding.Keys[0].Key == "" {
-		t.Errorf("github = %+v (binding %+v), want github's recognised binding", github, github.Binding)
+	slack := read("slack")
+	if slack.Auth != queries.MCPAuthIntegration || slack.Binding == nil ||
+		slack.Binding.Vendor != "slack" || slack.Binding.By != queries.MCPBindingRecognised ||
+		len(slack.Binding.Keys) == 0 || slack.Binding.Keys[0].Key == "" {
+		t.Errorf("slack = %+v (binding %+v), want slack's recognised binding", slack, slack.Binding)
 	}
-	if len(github.BoxSeats) != 0 || len(github.Warnings) != 0 {
-		t.Errorf("github is given to boxes nobody named: %+v", github)
+	if len(slack.BoxSeats) != 0 || len(slack.Warnings) != 0 {
+		t.Errorf("slack is given to boxes nobody named: %+v", slack)
 	}
 }
 

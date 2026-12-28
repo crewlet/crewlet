@@ -55,7 +55,7 @@ func TestAConnectionIsConvergedWhileItIsThere(t *testing.T) {
 		t.Errorf("%d passes left the row %+v", r.count(), row)
 	}
 	connected = nil
-	w.Refresh("stripe_eu")
+	w.MarkStale()
 	w.Tick(context.Background())
 	if store.has("stripe_eu") || !store.has("newer") {
 		t.Errorf("the rows left are %+v", store.rows)

@@ -18,12 +18,12 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
-// githubPlan is a goal plan of one step at GitHub, worked in the desktop
+// cloudPlan is a goal plan of one step at Google Cloud, worked in the desktop
 // browser, which the person's words asked Ask Crewlet to do.
-func githubPlan(run bool) map[string]any {
-	return map[string]any{"title": "Invite the account at GitHub", "run": run, "steps": []any{
-		map[string]any{"id": "invite", "title": "Invite the account at GitHub", "kind": "outside",
-			"open": home, "verify": "The account shows as invited at GitHub."},
+func cloudPlan(run bool) map[string]any {
+	return map[string]any{"title": "Invite the account at Google Cloud", "run": run, "steps": []any{
+		map[string]any{"id": "invite", "title": "Invite the account at Google Cloud", "kind": "outside",
+			"open": home, "verify": "The account shows as invited at Google Cloud."},
 	}}
 }
 
@@ -98,7 +98,7 @@ func storedMode(t *testing.T, f *assistanttest.Rig, card uuid.UUID) (wire.PlanMo
 func TestAPlanThePersonAskedToBeDoneStartsAtOnce(t *testing.T) {
 	t.Parallel()
 	for name, call := range map[string]evals.Round{
-		"goal plan": evals.Call("p1", catalog.StartPlanTool, githubPlan(true)),
+		"goal plan": evals.Call("p1", catalog.StartPlanTool, cloudPlan(true)),
 		"setup plan": evals.Call("p1", catalog.StartSetupPlanTool,
 			map[string]any{"integration": "meta_ads", "run": true}),
 	} {
@@ -143,10 +143,10 @@ func TestARunNotThePersonsOwnInTheDesktopAppWaitsForTheirChoice(t *testing.T) {
 		why     string
 	}{
 		"web dashboard": {rounds: []evals.Round{evals.Call("p1", catalog.StartPlanTool,
-			githubPlan(true))}, why: "needs the desktop app"},
+			cloudPlan(true))}, why: "needs the desktop app"},
 		"outside text": {rounds: []evals.Round{
 			evals.Call("x1", catalog.ReadAPITool, map[string]any{"route": "GET /executors"}),
-			evals.Call("p1", catalog.StartPlanTool, githubPlan(true))}, desktop: true,
+			evals.Call("p1", catalog.StartPlanTool, cloudPlan(true))}, desktop: true,
 			why: "outside the company"},
 		"nothing in the browser": {rounds: []evals.Round{evals.Call("p1", catalog.StartPlanTool,
 			crewletOnly)}, desktop: true, why: "no step of this plan is worked in the browser"},
@@ -179,7 +179,7 @@ func TestARunNotThePersonsOwnInTheDesktopAppWaitsForTheirChoice(t *testing.T) {
 func TestAPlansOwnQuestionNeverStartsAPlan(t *testing.T) {
 	t.Parallel()
 	f := runRig(t, evals.Call("p1", catalog.StartPlanTool, opsPlan), evals.Say("Planned."),
-		evals.Call("p2", catalog.StartPlanTool, githubPlan(true)), evals.Say("Planned again."))
+		evals.Call("p2", catalog.StartPlanTool, cloudPlan(true)), evals.Say("Planned again."))
 	first, err := askFrom(f, "plan", "Bring the ops account into the company", true)
 	if err != nil {
 		t.Fatal(err)
@@ -214,8 +214,8 @@ func TestAPlansOwnQuestionNeverStartsAPlan(t *testing.T) {
 func TestAResumedSegmentNeverStartsAPlan(t *testing.T) {
 	t.Parallel()
 	f := runRig(t, evals.Call("t1", catalog.CreateTaskTool, map[string]any{"title": "Follow it up"}),
-		evals.Call("p1", catalog.StartPlanTool, githubPlan(true)), evals.Say("Planned."))
-	accepted, err := askFrom(f, "task", "File a follow-up, then invite the account at GitHub for me", true)
+		evals.Call("p1", catalog.StartPlanTool, cloudPlan(true)), evals.Say("Planned."))
+	accepted, err := askFrom(f, "task", "File a follow-up, then invite the account at Google Cloud for me", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,10 +250,10 @@ func TestAResumedSegmentNeverStartsAPlan(t *testing.T) {
 // second plan starts too.
 func TestOneQuestionStartsOnePlan(t *testing.T) {
 	t.Parallel()
-	f := runRig(t, evals.Call("p1", catalog.StartPlanTool, githubPlan(true)),
+	f := runRig(t, evals.Call("p1", catalog.StartPlanTool, cloudPlan(true)),
 		evals.Call("p2", catalog.StartSetupPlanTool,
 			map[string]any{"integration": "meta_ads", "run": true}),
-		evals.Say("Starting with GitHub."))
+		evals.Say("Starting with Google Cloud."))
 	accepted, err := askFrom(f, "do", "Please do both for me in my browser", true)
 	if err != nil {
 		t.Fatal(err)

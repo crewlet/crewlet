@@ -230,10 +230,10 @@ func TestAnAgentIsOnWhereAModuleHasSomethingForIt(t *testing.T) {
 func TestAnIntegrationOfTheEnginesOwnIsNoConnection(t *testing.T) {
 	t.Parallel()
 	var c config.Integrations
-	if err := json.Unmarshal([]byte(`{"github": {}, "Slack": {}, "stripe": {}}`), &c); err != nil {
+	if err := json.Unmarshal([]byte(`{"jira": {}, "Slack": {}, "stripe": {}}`), &c); err != nil {
 		t.Fatal(err)
 	}
-	if len(c.Connections) != 1 || c.GitHub == nil || c.Slack == nil {
+	if len(c.Connections) != 1 || c.Jira == nil || c.Slack == nil {
 		t.Errorf("it reads as %+v", c)
 	}
 	c.Connections["slack"] = config.Connection{}
@@ -1022,8 +1022,8 @@ roles:
 	}
 
 	for _, kind := range []string{"stripe", "stripe_eu"} {
-		if !c.SeatAccessConnected(kind) || c.SeatCredentialMode(kind, true) != config.SeatCredentialEngine {
-			t.Errorf("%s is connected %v and %s", kind, c.SeatAccessConnected(kind), c.SeatCredentialMode(kind, true))
+		if !c.SeatAccessConnected(kind) || c.SeatCredentialMode(kind) != config.SeatCredentialEngine {
+			t.Errorf("%s is connected %v and %s", kind, c.SeatAccessConnected(kind), c.SeatCredentialMode(kind))
 		}
 	}
 	if c.SeatAccessConnected("stripe_us") {

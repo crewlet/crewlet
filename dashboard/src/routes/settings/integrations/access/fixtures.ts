@@ -1,11 +1,11 @@
 /**
  * Per-seat access answers as the engine sends them, for the Agents tab's
  * suites: a made-up module's Pager (SRE an Admin, its tool live, the rest
- * off), Acme's GitHub (every agent on, with the app permissions its
- * old tier registered), its code host's module (Dev a Developer, its
- * projects unlisted), its robots module (SRE able to build, the rest off), its
- * cloud module (SRE operating the production project, PM off) and its Google Cloud (SRE an Operator on production, the rest
- * off), built from the fields a case names.
+ * off), its Harbor module (QA on, with permissions and a scope), its code
+ * host's module (Dev a Developer, its projects unlisted), its robots module
+ * (SRE able to build, the rest off), its cloud module (SRE operating the
+ * production project, PM off) and its Google Cloud (SRE an Operator on
+ * production, the rest off), built from the fields a case names.
  *
  * Times are relative to the moment the fixture is built, so "1d ago" reads
  * the same on every run.
@@ -50,9 +50,9 @@ const PAGER_OPTIONS: AccessOptions = {
   ],
 };
 
-const GITHUB_OPTIONS: AccessOptions = {
-  lane: "github",
-  tool_server: "github",
+const HARBOR_OPTIONS: AccessOptions = {
+  lane: "harbor",
+  tool_server: "harbor",
   live: false,
   permissions: [
     { key: "contents", name: "Contents", administers_on_write: true },
@@ -66,6 +66,7 @@ const GITHUB_OPTIONS: AccessOptions = {
   scoped: true,
   scope_live: true,
   scope: ["acme/backend", "acme/frontend", "acme/mobile-app"],
+  scope_words: { label: "Repositories", one: "repository", empty: "All installed repositories" },
 };
 
 const DEPOT_OPTIONS: AccessOptions = {
@@ -264,7 +265,7 @@ const JIRA_OPTIONS: AccessOptions = {
 export const PAGER_LANE = laneOf(PAGER_OPTIONS, "Pager");
 export const JIRA_LANE = laneOf(JIRA_OPTIONS);
 export const CONFLUENCE_LANE = laneOf(CONFLUENCE_OPTIONS);
-export const GITHUB_LANE = laneOf(GITHUB_OPTIONS);
+export const HARBOR_LANE = laneOf(HARBOR_OPTIONS);
 export const DEPOT_LANE = laneOf(DEPOT_OPTIONS);
 export const CLOUD_LANE = laneOf(CLOUD_OPTIONS);
 export const GOOGLE_CLOUD_LANE = laneOf(GOOGLE_CLOUD_OPTIONS);
@@ -346,17 +347,17 @@ const REVIEW = {
   deployments: "read",
 } as const;
 
-export function githubAnswer(): AccessAnswer {
+export function harborAnswer(): AccessAnswer {
   return {
-    kind: "github",
-    name: "GitHub",
+    kind: "harbor",
+    name: "Harbor",
     revision: "rev-7",
     syncing: false,
-    options: [GITHUB_OPTIONS],
+    options: [HARBOR_OPTIONS],
     seats: [
       seat("qa", "QA", {
-        github: onLane({
-          variable: "GITHUB_APP_KEY_QA",
+        harbor: onLane({
+          variable: "HARBOR_KEY_QA",
           desired: { enabled: true, permissions: { ...REVIEW }, scope: ["acme/backend"] },
           observed: {
             exists: true,
@@ -365,7 +366,7 @@ export function githubAnswer(): AccessAnswer {
             permissions: { ...REVIEW },
             ceiling: { ...REVIEW },
             scope: ["acme/backend"],
-            credential: { variable: "GITHUB_APP_KEY_QA", minted_at: ago(12 * DAY) },
+            credential: { variable: "HARBOR_KEY_QA", minted_at: ago(12 * DAY) },
           },
         }),
       }),

@@ -472,7 +472,7 @@ func TestPromoteLeavesAnOrderedListAlone(t *testing.T) {
 // leave the subject out and two agents' refusals read alike.
 func TestEveryFindingHasALabel(t *testing.T) {
 	t.Parallel()
-	titled := Finding{Kind: FindingIngressBlocked, Title: "GitHub can't reach this engine"}
+	titled := Finding{Kind: FindingIngressBlocked, Title: "Jira can't reach this engine"}
 	if got := titled.Label(); got != titled.Title {
 		t.Errorf("a titled finding is labelled %q, want its title", got)
 	}

@@ -1,6 +1,7 @@
 package capability_test
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"maps"
@@ -12,6 +13,8 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/capability"
 	"github.com/crewlet/crewlet/internal/config"
+	_ "github.com/crewlet/crewlet/internal/module/connection" // answers for a company's connections
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/seataccess"
 )
@@ -25,48 +28,63 @@ var analyticsWords = capability.Words{Levels: []seataccess.Level{
 	{ID: "administer", Name: "Administer", Note: "Everything Operate does, plus creating servers."},
 }}
 
-// githubWords are GitHub's permissions, as its catalog hands them.
-var githubWords = capability.Words{Permissions: []seataccess.PermissionSpec{
-	{Key: "contents", Name: "Contents"}, {Key: "checks", Name: "Checks"},
-	{Key: "statuses", Name: "Commit statuses"}, {Key: "workflows", Name: "Workflows", WriteOnly: true},
-}}
+// hubOffers is a code hub whose module gives each agent an app, with the four
+// permissions these cases move.
+var hubOffers = func() string {
+	from, to := strings.Index(moduletest.Hub, "      issues: "), strings.Index(moduletest.Hub, "    always: ")
+	return moduletest.Hub[:from] + "      checks: {label: Checks}\n      statuses: {label: Commit statuses}\n" +
+		"      workflows: {label: Workflows, only: write}\n" + moduletest.Hub[to:]
+}()
 
-// company is one with GitHub, Google Analytics and Google Cloud connected and an SRE seat
-// on at the first two.
+// company is one with a code hub, Google Analytics and Google Cloud connected and an
+// SRE seat on at the first two.
 func company() *config.Company {
-	return &config.Company{
+	c := &config.Company{
 		Name:     "Example",
 		Mission:  "Ship it.",
 		Policies: []string{"Only the SRE operates production.", "Every change is reviewed."},
+		Modules:  map[string]config.Module{"hub": {Source: "ghcr.io/acme/crewlet-hub", Version: "1.0.0", Digest: moduletest.Digest}},
 		Integrations: config.Integrations{
-			GitHub: &config.GitHub{}, GoogleAnalytics: &config.GoogleAnalytics{}, GoogleCloud: &config.GoogleCloud{},
+			GoogleAnalytics: &config.GoogleAnalytics{}, GoogleCloud: &config.GoogleCloud{},
+			Connections: map[string]config.Connection{"hub": {}},
 		},
 		Roles: []config.Role{{
 			Name: "Site Reliability Engineer", Handle: "sre", Kind: org.KindAgent,
 			Integrations: config.RoleIntegrations{
-				GitHub: &config.RoleGitHub{Enabled: on(), Repos: []string{"acme/web", "acme/api"},
+				GoogleAnalytics: &config.RoleGoogleAnalytics{Enabled: on(), Level: "operate"},
+				Connections: map[string]config.RoleConnection{"hub": {Enabled: on(), Scope: []string{"acme/web", "acme/api"},
 					Permissions: map[string]config.PermissionLevel{
 						"contents": config.PermissionWrite, "checks": config.PermissionRead, "statuses": config.PermissionRead,
-					}},
-				GoogleAnalytics: &config.RoleGoogleAnalytics{Enabled: on(), Level: "operate"},
+					}}},
 			},
 		}},
 	}
+	if err := c.AttachModules(context.Background(), moduletest.Packages{moduletest.Digest: hubOffers}); err != nil {
+		panic(err)
+	}
+	return c
 }
 
-// input is the SRE's input: both accounts made, GitHub's app not yet allowed
+// narrowed has the SRE of c work in repos alone at the hub.
+func narrowed(c *config.Company, repos ...string) {
+	part := c.Roles[0].Integrations.Connections["hub"]
+	part.Scope = repos
+	c.Roles[0].Integrations.Connections["hub"] = part
+}
+
+// input is the SRE's input: both accounts made, the hub's app not yet allowed
 // commit statuses.
 func input(c *config.Company) capability.Input {
 	return capability.Input{
 		Company: c, Handle: "sre",
 		Observed: map[seataccess.Lane]seataccess.Observed{
-			seataccess.LaneGitHub: {Exists: true, Enabled: true,
+			"hub": {Exists: true, Enabled: true,
 				Ceiling: seataccess.Permissions{"contents": config.PermissionWrite, "checks": config.PermissionRead}},
 			seataccess.LaneGoogleAnalytics: {Exists: true, Enabled: true,
 				Credential: &seataccess.Credential{Variable: "ANALYTICS_SEAT_SRE", MintedAt: time.Unix(1, 0)}},
 		},
 		Words: map[seataccess.Lane]capability.Words{
-			seataccess.LaneGitHub: githubWords, seataccess.LaneGoogleAnalytics: analyticsWords,
+			seataccess.LaneGoogleAnalytics: analyticsWords,
 		},
 		Tools: []capability.ToolServer{{Server: "sentry", Allow: []string{"list_issues"},
 			Approve: []string{"resolve_issue"}}},
@@ -76,18 +94,18 @@ func input(c *config.Company) capability.Input {
 func TestASnapshotReadsWhatTheSeatReaches(t *testing.T) {
 	t.Parallel()
 	s := capability.Take(input(company()))
-	if len(s.Integrations) != 2 || s.Integrations[0].Lane != "github" || s.Integrations[1].Lane != "google_analytics" {
-		t.Fatalf("integrations = %+v, want github then analytics", s.Integrations)
+	if len(s.Integrations) != 2 || s.Integrations[0].Lane != "google_analytics" || s.Integrations[1].Lane != "hub" {
+		t.Fatalf("integrations = %+v, want analytics then the hub", s.Integrations)
 	}
-	gh, analytics := s.Integrations[0], s.Integrations[1]
+	analytics, hub := s.Integrations[0], s.Integrations[1]
 	if !analytics.On || analytics.Level != "operate" || analytics.LevelName != "Operate" || analytics.LevelNote == "" {
 		t.Errorf("google analytics = %+v", analytics)
 	}
-	if gh.Pending != "statuses:read" || gh.Permissions["statuses"] != "" || gh.Permissions["contents"] != "write" {
-		t.Errorf("github = %+v, want statuses pending and not in effect", gh)
+	if hub.Pending != "statuses:read" || hub.Permissions["statuses"] != "" || hub.Permissions["contents"] != "write" {
+		t.Errorf("hub = %+v, want statuses pending and not in effect", hub)
 	}
-	if !slices.Equal(gh.Scope, []string{"acme/api", "acme/web"}) {
-		t.Errorf("github scope = %v, want sorted", gh.Scope)
+	if !slices.Equal(hub.Scope, []string{"acme/api", "acme/web"}) {
+		t.Errorf("hub scope = %v, want sorted", hub.Scope)
 	}
 	if !slices.Equal(s.NotGranted, []string{"google_cloud"}) {
 		t.Errorf("not granted = %v", s.NotGranted)
@@ -98,11 +116,11 @@ func TestASnapshotReadsWhatTheSeatReaches(t *testing.T) {
 		"Crewlet holds each to the grant an administrator sets for you, whatever a vendor's own settings say",
 		"- Google Analytics: Operate. Everything Read does, plus creating key events. Your Crewlet grant " +
 			"sets this; an administrator changes it under Settings, Integrations, Google Analytics, Agents.",
-		"- GitHub (acme/api, acme/web): Checks Read-only, Contents Read and write.",
+		"- Acme Hub (acme/api, acme/web): Checks Read-only, Contents Read and write.",
 		"Requested in your Crewlet grant and not in effect yet, until an owner " +
-			"accepts the app's new permissions at GitHub: Commit statuses Read-only.",
+			"accepts the app's new permissions at Acme Hub: Commit statuses Read-only.",
 		"Not in your Crewlet grant: Workflows. Your Crewlet grant sets this; an administrator " +
-			"changes it under Settings, Integrations, GitHub, Agents.",
+			"changes it under Settings, Integrations, Acme Hub, Agents.",
 		"- Not in your Crewlet grant: Google Cloud. An administrator grants an integration under " +
 			"Settings, Integrations, then its Agents tab.",
 	} {
@@ -120,24 +138,24 @@ func TestASnapshotReadsWhatTheSeatReaches(t *testing.T) {
 func TestAPermissionOnlyTheAppHoldsIsTheGrantsToAdd(t *testing.T) {
 	t.Parallel()
 	c := company()
-	delete(c.Roles[0].Integrations.GitHub.Permissions, "checks")
+	delete(c.Roles[0].Integrations.Connections["hub"].Permissions, "checks")
 	in := input(c)
-	gh := in.Observed[seataccess.LaneGitHub]
-	gh.Ceiling = seataccess.Permissions{"contents": config.PermissionWrite, "checks": config.PermissionRead,
+	hub := in.Observed["hub"]
+	hub.Ceiling = seataccess.Permissions{"contents": config.PermissionWrite, "checks": config.PermissionRead,
 		"statuses": config.PermissionRead, "workflows": config.PermissionWrite}
-	in.Observed[seataccess.LaneGitHub] = gh
+	in.Observed["hub"] = hub
 	held := capability.Take(in)
-	if got := held.Integrations[0].AppHolds; !maps.Equal(got, map[string]string{"checks": "read", "workflows": "write"}) {
+	if got := held.Integrations[1].AppHolds; !maps.Equal(got, map[string]string{"checks": "read", "workflows": "write"}) {
 		t.Fatalf("app holds = %v, want checks read-only and workflows", got)
 	}
 	if text := capability.YourAccess(held, nil); !strings.Contains(text,
 		"Not in your Crewlet grant: Checks (the app already holds it at Read-only, so that waits on "+
-			"nothing at GitHub; Read and write waits on an owner accepting it there), "+
-			"Workflows (the app already holds it at Read and write, so nothing at GitHub waits).") {
+			"nothing at Acme Hub; Read and write waits on an owner accepting it there), "+
+			"Workflows (the app already holds it at Read and write, so nothing at Acme Hub waits).") {
 		t.Errorf("Your access does not say what the app holds, at its level:\n%s", text)
 	}
-	gh.Ceiling = seataccess.Permissions{"contents": config.PermissionWrite, "statuses": config.PermissionRead}
-	in.Observed[seataccess.LaneGitHub] = gh
+	hub.Ceiling = seataccess.Permissions{"contents": config.PermissionWrite, "statuses": config.PermissionRead}
+	in.Observed["hub"] = hub
 	notHeld := capability.Take(in)
 	if string(held.JSON()) == string(notHeld.JSON()) {
 		t.Fatal("the app's registration moved and the snapshot did not say so")
@@ -158,10 +176,10 @@ func TestAPermissionOnlyTheAppHoldsIsTheGrantsToAdd(t *testing.T) {
 func TestAnOlderBaselineIsNoChangeFromWhatTheAppHolds(t *testing.T) {
 	t.Parallel()
 	in := input(company())
-	gh := in.Observed[seataccess.LaneGitHub]
-	gh.Ceiling = seataccess.Permissions{"contents": config.PermissionWrite, "checks": config.PermissionRead,
+	hub := in.Observed["hub"]
+	hub.Ceiling = seataccess.Permissions{"contents": config.PermissionWrite, "checks": config.PermissionRead,
 		"workflows": config.PermissionWrite}
-	in.Observed[seataccess.LaneGitHub] = gh
+	in.Observed["hub"] = hub
 	now := capability.Take(in)
 	if now.V != capability.Version || now.V < 3 {
 		t.Fatalf("snapshot version = %d, want this build's (at least 3)", now.V)
@@ -239,7 +257,7 @@ func TestYourAccessIsByteStableWhileAccessIs(t *testing.T) {
 		},
 		func(c *config.Company, _ *capability.Input) {
 			c.Policies = []string{c.Policies[1], c.Policies[0]}
-			c.Roles[0].Integrations.GitHub.Repos = []string{"acme/api", "acme/web", "acme/api"}
+			narrowed(c, "acme/api", "acme/web", "acme/api")
 		},
 		func(_ *config.Company, in *capability.Input) {
 			analytics := in.Observed[seataccess.LaneGoogleAnalytics]
@@ -298,7 +316,7 @@ func TestASnapshotHoldsNoCredential(t *testing.T) {
 		}
 		c := company()
 		c.Integrations.GoogleCloud.Provisioning = &config.GoogleCloudProvisioning{FederationKey: plant()}
-		c.Integrations.GitHub.WebhookSecret = ref()
+		c.Integrations.Jira = &config.Jira{WebhookSecret: ref()}
 		c.SkillVariables = map[string]string{"TOKEN": plant()}
 		c.MCPServers = []config.MCPServer{{Name: "sentry", Env: map[string]string{"KEY": plant()},
 			Headers: map[string]string{"Authorization": ref()}}}
@@ -379,15 +397,15 @@ func TestEveryKindOfChangeIsTold(t *testing.T) {
 		lines = append(lines, ch.Line)
 	}
 	want := []string{
-		"GitHub: your Crewlet grant no longer gives Checks (was Read-only).",
-		"GitHub: your Crewlet grant now gives Contents Read-only (was Read and write).",
-		"GitHub: your Crewlet grant now lets you work in acme/docs.",
-		"GitHub: your Crewlet grant no longer lets you work in acme/web.",
-		"GitHub: Workflows Read and write is in your Crewlet grant and not in effect yet: an " +
-			"owner has to accept the app's new permissions at GitHub.",
-		"GitHub: Commit statuses Read-only is now in effect.",
 		"Google Analytics: no longer in your Crewlet grant.",
 		"Google Cloud: you now have your own account at Viewer.",
+		"Acme Hub: your Crewlet grant no longer gives Checks (was Read-only).",
+		"Acme Hub: your Crewlet grant now gives Contents Read-only (was Read and write).",
+		"Acme Hub: your Crewlet grant now lets you work in acme/docs.",
+		"Acme Hub: your Crewlet grant no longer lets you work in acme/web.",
+		"Acme Hub: Workflows Read and write is in your Crewlet grant and not in effect yet: an " +
+			"owner has to accept the app's new permissions at Acme Hub.",
+		"Acme Hub: Commit statuses Read-only is now in effect.",
 		"New tool server: linear.",
 		"sentry: 1 tool now needs a person's approval before each call (list_issues).",
 		`Policy added: "Deploys need a person's approval."`,
@@ -406,17 +424,17 @@ func everyKind() (before, after capability.Snapshot) {
 	c := company()
 	c.Roles[0].Integrations.GoogleAnalytics.Enabled = nil
 	c.Roles[0].Integrations.GoogleCloud = &config.RoleGoogleCloud{Enabled: on(), Level: "viewer"}
-	c.Roles[0].Integrations.GitHub.Repos = []string{"acme/api", "acme/docs"}
-	c.Roles[0].Integrations.GitHub.Permissions["contents"] = config.PermissionRead
-	delete(c.Roles[0].Integrations.GitHub.Permissions, "checks")
-	c.Roles[0].Integrations.GitHub.Permissions["workflows"] = config.PermissionWrite
+	narrowed(c, "acme/api", "acme/docs")
+	c.Roles[0].Integrations.Connections["hub"].Permissions["contents"] = config.PermissionRead
+	delete(c.Roles[0].Integrations.Connections["hub"].Permissions, "checks")
+	c.Roles[0].Integrations.Connections["hub"].Permissions["workflows"] = config.PermissionWrite
 	c.Policies = []string{"Only the SRE operates production.", "Deploys need a person's approval."}
 	c.Providers.Sandbox = &config.SandboxProvider{Setup: []config.SandboxSetupStep{{Name: "sre-tools"}}}
 	in := input(c)
-	gh := in.Observed[seataccess.LaneGitHub]
-	gh.Ceiling = seataccess.Permissions{"contents": config.PermissionWrite, "checks": config.PermissionRead,
+	hub := in.Observed["hub"]
+	hub.Ceiling = seataccess.Permissions{"contents": config.PermissionWrite, "checks": config.PermissionRead,
 		"statuses": config.PermissionRead}
-	in.Observed[seataccess.LaneGitHub] = gh
+	in.Observed["hub"] = hub
 	in.Observed[seataccess.LaneGoogleCloud] = seataccess.Observed{Exists: true, Enabled: true}
 	in.Tools = []capability.ToolServer{{Server: "sentry", Approve: []string{"list_issues", "resolve_issue"}},
 		{Server: "linear", Allow: []string{"search"}}}

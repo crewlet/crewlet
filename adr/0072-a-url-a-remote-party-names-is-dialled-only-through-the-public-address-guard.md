@@ -19,10 +19,9 @@
   - `internal/httpx.TestTheGuardJudgesANAT64AddressByTheIPv4AddressItCarries`
   - `internal/httpx.TestTheGuardAsksForTheNetworksPrefixesOnlyWhereTheyCanChangeAVerdict`
   - `internal/httpx.TestTheGuardRacesTheAddressFamiliesOfAName`
-  - `internal/github.TestADeliverableAddressIsOneGitHubReaches`
   - `internal/email/mailout.TestOnlyPublicAddressesAreDialled`
   - `internal/email/mailout.TestTheRoadDialsThroughTheGuard`
-- **Cost-when-tried:** the rule of which addresses the public internet routes was written twice, once in the artifact CDN fetch's dialer and once in GitHub's reachability check, and the two had already parted: the second admitted carrier-grade NAT, the documentation ranges and multicast, so it judged a webhook address on a tailnet's `100.x` range reachable by github.com, and an app would have been created pointing at an address no delivery can reach. Neither copy judged an IPv4 address behind the NAT64 prefix as the address it is, so `64:ff9b::a9fe:a9fe`, which a translator forwards to the metadata address, read as public to both, and a network-specific NAT64 prefix inside global unicast, which a DNS64 network's own resolver names, read as public whatever IPv4 address it carried.
+- **Cost-when-tried:** the rule of which addresses the public internet routes was written twice, once in the artifact CDN fetch's dialer and once in a code host's reachability check, and the two had already parted: the second admitted carrier-grade NAT, the documentation ranges and multicast, so it judged a webhook address on a tailnet's `100.x` range reachable from the internet, and an app would have been created pointing at an address no delivery can reach. Neither copy judged an IPv4 address behind the NAT64 prefix as the address it is, so `64:ff9b::a9fe:a9fe`, which a translator forwards to the metadata address, read as public to both, and a network-specific NAT64 prefix inside global unicast, which a DNS64 network's own resolver names, read as public whatever IPv4 address it carried.
 - **Tag-status:** unreleased
 
 ## The decision
@@ -66,7 +65,7 @@ it goes round the firewall in front of the machine; an IPv6 neighbour in the sam
 prefix is reached round the router's. The doors for such an address
 (`httpx.GuardedOffHost`, `httpx.DialOffHost`, `httpx.NewOffHostRule`) refuse both,
 and every other caller keeps the plain rule, since a check of the company's own
-site or whether GitHub can deliver here asks about this very address. A public
+site asks about this very address. A public
 address the machine cannot see on its interfaces, a container's host's among them,
 is not known to be its own.
 

@@ -8,7 +8,6 @@ import (
 	"github.com/crewlet/crewlet/internal/atlassianhost"
 	"github.com/crewlet/crewlet/internal/envref"
 	"github.com/crewlet/crewlet/internal/secrets"
-	"github.com/crewlet/crewlet/internal/words"
 )
 
 // Integrations is the INBOUND half of the external world: how events reach
@@ -25,7 +24,6 @@ type Integrations struct {
 	Jira            *Jira            `yaml:"jira,omitempty" json:"jira,omitempty" desc:"Jira instance or Cloud site, org read account and webhook secret. Absent = disabled."`
 	Confluence      *Confluence      `yaml:"confluence,omitempty" json:"confluence,omitempty" desc:"Confluence instance or Cloud site, org read account and webhook secret. Absent = disabled."`
 	Slack           *Slack           `yaml:"slack,omitempty" json:"slack,omitempty" desc:"Slack, where each seat has its own app under role.integrations.slack. Absent = disabled."`
-	GitHub          *GitHub          `yaml:"github,omitempty" json:"github,omitempty" desc:"GitHub.com or Enterprise Server, webhook secret and provisioning. Absent = disabled."`
 	GoogleCloud     *GoogleCloud     `yaml:"google_cloud,omitempty" json:"google_cloud,omitempty" desc:"Google Cloud provisioner service account and federation key, used to create one service account per agent and grant it on the projects prepared for Crewlet. Absent = disabled."`
 	Atlassian       *Atlassian       `yaml:"atlassian,omitempty" json:"atlassian,omitempty" desc:"Atlassian organization and its unscoped API key, used to create one service account per agent. Absent = accounts are made by hand."`
 	GoogleAnalytics *GoogleAnalytics `yaml:"google_analytics,omitempty" json:"google_analytics,omitempty" desc:"Google Analytics 4: agents read and manage properties as their own Google growth identity, through the Google Cloud connection's identity. Absent = disabled."`
@@ -163,9 +161,6 @@ func (i *Integrations) validate(path Path) error {
 	}
 	if i.Confluence != nil {
 		p.wrap(i.Confluence.validate(at(path, "confluence"), i.DiscoversAtlassianSite(), i.Atlassian.Declared()))
-	}
-	if i.GitHub != nil {
-		p.wrap(i.GitHub.validate(at(path, "github")))
 	}
 	if i.Slack != nil {
 		p.wrap(i.Slack.validate(at(path, "slack")))
@@ -575,197 +570,6 @@ func noSpaces(p *problems, path Path, value string) {
 func hasHTTPScheme(url string) bool {
 	return strings.HasPrefix(url, "http://") || strings.HasPrefix(url, "https://") ||
 		envref.Has(url)
-}
-
-// GitHub is the org-level GitHub block.
-//
-// Two things come from what GitHub is:
-//
-//   - URL IS OPTIONAL. github.com's API is on a different host from its web UI,
-//     so there is no instance address to write; an Enterprise Server deployment
-//     names itself and the API is derived ([GitHub.APIBase]).
-//   - THE PROVISIONER MINTS NOTHING. GitHub issues no account or token on a
-//     provisioner's behalf, so `crewlet github provision` reports what each
-//     seat's credential authenticates as and registers the webhooks.
-type GitHub struct {
-	Enabled bool `yaml:"enabled,omitempty" json:"enabled,omitempty" desc:"Turn the integration on."`
-
-	// URL is an Enterprise Server base, or empty for github.com.
-	URL string `yaml:"url,omitempty" json:"url,omitempty" desc:"Enterprise Server base URL, e.g. https://github.example.com. Empty = github.com."`
-
-	// WebhookSecret verifies inbound deliveries. Required when enabled: a
-	// route with nothing to verify with cannot tell a real delivery from
-	// anyone's POST.
-	WebhookSecret string `secret:"true" yaml:"webhook_secret,omitempty" json:"webhook_secret,omitempty" desc:"HMAC secret for inbound deliveries; required when enabled."`
-
-	// Token is the optional ORGANIZATION credential, with one job.
-	//
-	// IT IS THE WHOLE ORGANIZATION-LEVEL CLIENT. Empty, the reconcile pass
-	// builds none and registers nothing at GitHub (no organization or
-	// repository hook), which is what `org_webhook: true` with no token
-	// reports. An agent's App does not substitute: an organization-wide hook
-	// needs `admin:org_hook`, a user-token scope no App installation carries.
-	//
-	// It is no longer the READ credential for participant fan-out (a payload
-	// lacks who has COMMENTED or REVIEWED): each agent's own App answers that
-	// ([github.SeatLookup]), scoped to what that agent may see.
-	Token string `secret:"true" yaml:"token,omitempty" json:"token,omitempty" desc:"Organization token with admin:org_hook, for one organization-wide hook. Empty means each agent's own app carries its own."`
-
-	// Provisioning is read by the engine's own reconcile loop as well as by
-	// the provisioning CLI, so a value here is acted on.
-	Provisioning *GitHubProvisioning `yaml:"provisioning,omitempty" json:"provisioning,omitempty" desc:"Inputs the reconcile loop and the provisioning CLI both read."`
-}
-
-// githubAPIHost is github.com's API, which is a different host from its web
-// UI rather than a path on it.
-const githubAPIHost = "https://api.github.com"
-
-// githubEnterpriseAPIPath is the REST prefix on an Enterprise Server.
-const githubEnterpriseAPIPath = "/api/v3"
-
-// APIBase is the REST base for this deployment.
-//
-// DERIVED, never configured, because the two forms disagree in a way an
-// operator has no reason to know: github.com serves its API from
-// api.github.com, and an Enterprise Server serves it from /api/v3 on the
-// instance itself. A single `api_url` field would be a second address to
-// keep in step with the first, and the failure of getting it wrong is a 404
-// on every call with nothing naming the cause.
-func (g *GitHub) APIBase() string {
-	base := strings.TrimRight(strings.TrimSpace(g.URL), "/")
-	if base == "" {
-		return githubAPIHost
-	}
-	// An operator writes the instance URL; a copy-paste from GitHub's own
-	// docs writes the API base. Accepting both is the difference between a
-	// working config and a path with /api/v3 in it twice.
-	if strings.HasSuffix(base, githubEnterpriseAPIPath) {
-		return base
-	}
-	return base + githubEnterpriseAPIPath
-}
-
-// Bases is where GitHub is reached: the REST base and the browser base, both
-// derived from a RESOLVED url.
-//
-// RESOLVED FIRST, THEN DERIVED, both load-bearing. [GitHub.APIBase] and
-// [GitHub.WebURL] are computed FROM the url, so the raw block points an
-// Enterprise Server deployment at github.com whenever its host is a `${VAR}`.
-// The REST base is `<url>/api/v3` on Enterprise Server, the browser base the
-// host without it; the raw url is right as either only on github.com, where an
-// empty field makes both fall back.
-//
-// ONE IMPLEMENTATION for three callers in three packages (the reconcile client,
-// the seat-app half, the dashboard's app-creation flow).
-func (g *GitHub) Bases(resolve func(name string) (string, bool)) (apiBase, webBase string) {
-	if g == nil {
-		return "", ""
-	}
-	url, _ := envref.Expand(g.URL, resolve)
-	derived := GitHub{URL: strings.TrimSpace(url)}
-	return derived.APIBase(), derived.WebURL()
-}
-
-// WebURL is the base a shareable link is built on.
-func (g *GitHub) WebURL() string {
-	if base := strings.TrimRight(strings.TrimSpace(g.URL), "/"); base != "" {
-		return strings.TrimSuffix(base, githubEnterpriseAPIPath)
-	}
-	return "https://github.com"
-}
-
-// GitHubProvisioning is the provisioning CLI's inputs.
-//
-// SHORT, and deliberately so: GitHub's provisioner creates no account and mints
-// no token, so a field here describing an account it will never create would be
-// a promise the command does not keep.
-type GitHubProvisioning struct {
-	// Org is the GitHub organization the repositories live under. Setting
-	// it lets one ORG-LEVEL webhook cover every repository in it, which is
-	// the difference between one hook and one per repository on a company
-	// with fifty of them.
-	Org string `yaml:"org,omitempty" json:"org,omitempty" desc:"GitHub organization holding the repositories."`
-
-	// Repos are `owner/repo` entries to register webhooks on, beyond the
-	// organization itself.
-	Repos []string `yaml:"repos,omitempty" json:"repos,omitempty" desc:"owner/repo entries to hook individually."`
-
-	OrgWebhook ContainerWebhookMode `yaml:"org_webhook,omitempty" json:"org_webhook,omitempty" js:"enum=auto|true|false" desc:"auto (one org hook where the credential may), true, or false."`
-}
-
-// ContainerWebhookMode is how a provisioner registers hooks: once on the
-// container that holds the repositories, or once per repository.
-//
-// GitHub can refuse a container hook: a credential without the scope.
-type ContainerWebhookMode string
-
-// The container-webhook modes.
-const (
-	// ContainerWebhookAuto uses one container hook where the host accepts
-	// it and falls back to per-repository hooks where it does not.
-	ContainerWebhookAuto ContainerWebhookMode = "auto"
-	// ContainerWebhookRequire demands a container hook and fails without
-	// one.
-	ContainerWebhookRequire ContainerWebhookMode = "true"
-	// ContainerWebhookNever always registers per-repository hooks.
-	ContainerWebhookNever ContainerWebhookMode = "false"
-)
-
-// ContainerWebhookModes is the closed set.
-var ContainerWebhookModes = []ContainerWebhookMode{
-	ContainerWebhookAuto, ContainerWebhookRequire, ContainerWebhookNever}
-
-func (g *GitHub) validate(path Path) error {
-	var p problems
-	if g.Enabled {
-		// A URL IS OPTIONAL AND ITS SHAPE IS NOT. An Enterprise Server
-		// address without a scheme resolves against nothing and produces
-		// a request to a relative path — which fails as a malformed URL
-		// rather than as "your instance address is missing https://".
-		if url := strings.TrimSpace(g.URL); url != "" && !hasHTTPScheme(url) {
-			p.add(at(path, "url"), ErrUnknownValue,
-				"%q must start with http:// or https://: leave it unset for "+
-					"github.com, which is a different API host rather than a "+
-					"path on the web UI", g.URL)
-		}
-		if strings.TrimSpace(g.WebhookSecret) == "" {
-			p.add(at(path, "webhook_secret"), ErrMissing,
-				"required when github is enabled: every delivery is verified "+
-					"against it, and a route with nothing to verify with "+
-					"answers 503 rather than accepting one")
-		}
-		// NO SHAPE CHECK on the secret. GitHub takes any
-		// string as a webhook secret and signs with it verbatim, so there
-		// is no wrong shape to catch — only a wrong VALUE, which is
-		// indistinguishable from a right one until a delivery arrives.
-	}
-	if g.Provisioning == nil {
-		return p.err()
-	}
-	pv := g.Provisioning
-	pp := at(path, "provisioning")
-	if pv.OrgWebhook != "" && !slices.Contains(ContainerWebhookModes, pv.OrgWebhook) {
-		p.add(at(pp, "org_webhook"), ErrUnknownValue, "%q (want %s)",
-			pv.OrgWebhook, words.Or(ContainerWebhookModes))
-	}
-	if pv.OrgWebhook == ContainerWebhookRequire && strings.TrimSpace(pv.Org) == "" {
-		p.add(at(pp, "org"), ErrMissing,
-			"org_webhook: true demands one organization-level hook, and there "+
-				"is no organization named to register it on")
-	}
-	for i, repo := range pv.Repos {
-		// owner/repo, both halves present. A bare "repo" is the mistake
-		// this catches, and it is otherwise a 404 per repository on a run
-		// whose whole promise is that it says what it found.
-		owner, name, ok := strings.Cut(strings.TrimSpace(repo), "/")
-		if !ok || strings.TrimSpace(owner) == "" || strings.TrimSpace(name) == "" ||
-			strings.Contains(name, "/") {
-			p.add(idx(at(pp, "repos"), i), ErrShape,
-				"%q is not owner/repo: GitHub has no repository-only "+
-					"addressing, so there is nothing for a run to look up", repo)
-		}
-	}
-	return p.err()
 }
 
 // The two Atlassian deployments, as [Atlassian.Deployment] spells them.

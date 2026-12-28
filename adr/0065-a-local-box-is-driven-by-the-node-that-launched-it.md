@@ -32,7 +32,7 @@
   - `internal/sandbox.TestALocalBoxsTailIsReadOnTheNodeThatLaunchedIt`
   - `internal/engine.TestABoxOnAnotherHostIsReadBackByThatHost`
   - `internal/engine.TestABoxReadTheFleetDidNotSignReadsNothing`
-  - `internal/engine.TestTheWaiterKeepsARunsTokenFileCurrent`
+  - `internal/engine.TestTokenFilesAreRefreshedPerVariable`
   - `internal/engine.TestAHostBehindItsAskersClockReadsOnlyItsShareOfTheAskersWait`
   - `internal/engine.TestAHostAheadOfItsAskersClockStillReadsWithinTheAllowance`
   - `internal/engine.TestABoxReadAnotherBuildCannotReadWholeReadsNothing`
@@ -57,8 +57,8 @@
 **A box is touched only on the host of the node that launched it**, which the
 run's row names (`launch_node`). Its poll, keepalive, pause reaper and reclaim
 are that node's own waiter, on every node, under no duty. So is the refresh of
-what the running box holds that expires under it, a seat's GitHub App token file
-([ADR-0058](0058-a-seats-github-app-token-is-issued-at-use-and-read-only-by-that-seat.md)):
+what the running box holds that expires under it, a seat's issued token's file
+([ADR-0058](0058-a-seats-issued-credential-is-issued-at-use-and-read-only-by-that-seat.md)):
 it rides the poll. A seat's holder on another node reads such a box by asking its
 host over the broker, signed under the fleet keyring
 ([ADR-0031](0031-every-state-log-record-is-signed.md)), and leaves an ending's

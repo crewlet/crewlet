@@ -1537,7 +1537,7 @@
           ]
         },
         "checks": {
-          "description": "The checks' names exactly as the code host shows them (on GitHub, a workflow job's name). At least one, at most 32, each at most 128 bytes.",
+          "description": "The checks' names exactly as the code host shows them (at GitHub, a workflow job's name). At least one, at most 32, each at most 128 bytes.",
           "items": {
             "type": [
               "string",
@@ -1873,102 +1873,6 @@
           "minimum": 1,
           "type": [
             "integer",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "GitHub": {
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "description": "Turn the integration on.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "provisioning": {
-          "$ref": "#/$defs/GitHubProvisioning",
-          "description": "Inputs the reconcile loop and the provisioning CLI both read."
-        },
-        "token": {
-          "description": "Organization token with admin:org_hook, for one organization-wide hook. Empty means each agent's own app carries its own.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        },
-        "url": {
-          "description": "Enterprise Server base URL, e.g. https://github.example.com. Empty = github.com.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "webhook_secret": {
-          "description": "HMAC secret for inbound deliveries; required when enabled.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "GitHubProvisioning": {
-      "additionalProperties": false,
-      "properties": {
-        "org": {
-          "description": "GitHub organization holding the repositories.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "org_webhook": {
-          "description": "auto (one org hook where the credential may), true, or false.",
-          "enum": [
-            "auto",
-            "true",
-            "false",
-            true,
-            false,
-            "",
-            null
-          ]
-        },
-        "repos": {
-          "description": "owner/repo entries to hook individually.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
             "null"
           ]
         }
@@ -2450,14 +2354,6 @@
             "null"
           ]
         },
-        "github_login": {
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
         "slack_user_id": {
           "type": [
             "string",
@@ -2571,10 +2467,6 @@
             "boolean",
             "null"
           ]
-        },
-        "github": {
-          "$ref": "#/$defs/GitHub",
-          "description": "GitHub.com or Enterprise Server, webhook secret and provisioning. Absent = disabled."
         },
         "google_ads": {
           "$ref": "#/$defs/GoogleAds",
@@ -4620,97 +4512,6 @@
         "null"
       ]
     },
-    "RoleGitHub": {
-      "additionalProperties": false,
-      "properties": {
-        "app_id": {
-          "description": "Numeric id of this seat's GitHub App. Written by the engine.",
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "app_slug": {
-          "description": "Slug of this seat's GitHub App; the bot login derives from it.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "enabled": {
-          "description": "Whether this agent has its own GitHub App. Off suspends the installation and keeps the app.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "installation_id": {
-          "description": "Installation of this seat's app on the organization. Written by the engine.",
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "permissions": {
-          "additionalProperties": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "description": "GitHub App permissions (contents, issues, pull_requests, checks, actions, deployments, workflows), each read or write; absent is No access.",
-          "type": [
-            "object",
-            "null"
-          ]
-        },
-        "private_key": {
-          "description": "Reference to this seat's sealed GitHub App key. Returned by GitHub once.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        },
-        "repos": {
-          "description": "Repositories this seat works in, as owner/name. Empty means all the installation covers.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "webhook_secret": {
-          "description": "Reference to this seat's sealed GitHub App webhook secret. Returned by GitHub once.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "RoleGoogleAds": {
       "additionalProperties": false,
       "properties": {
@@ -4921,10 +4722,6 @@
         "confluence": {
           "$ref": "#/$defs/RoleConfluence",
           "description": "This seat's Confluence access: whether it is on, its space role and its spaces."
-        },
-        "github": {
-          "$ref": "#/$defs/RoleGitHub",
-          "description": "This seat's own GitHub App: whether it is on, its permissions, and where."
         },
         "google_ads": {
           "$ref": "#/$defs/RoleGoogleAds",
@@ -6031,7 +5828,6 @@
           "description": "Integration whose per-seat credential this server reads.",
           "enum": [
             "atlassian",
-            "github",
             "google_cloud",
             "slack",
             "",

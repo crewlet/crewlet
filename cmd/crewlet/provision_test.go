@@ -23,13 +23,13 @@ import (
 	"github.com/crewlet/crewlet/internal/provision"
 )
 
-// storedOrgToken is GitHub's organization token as the fleet's store holds it
+// storedOrgToken is the Jira org account's token as the fleet's store holds it
 // in these cases.
-const storedOrgToken = "ghp-stored-org-token"
+const storedOrgToken = "jira-stored-org-token"
 
-// githubCompanyDoc is a company with a hook to register on an organization, a
-// seat whose token is a whole ${VAR} and one whose token is written out.
-const githubCompanyDoc = `
+// jiraCompanyDoc is a company with a webhook to register at a Jira of its own, and
+// two seats, one with a token written out.
+const jiraCompanyDoc = `
 name: Nimbus
 providers:
   sandbox: {fake: true}
@@ -37,13 +37,10 @@ providers:
     main:
       model: claude-sonnet-5
 integrations:
-  github:
-    enabled: true
+  jira:
     url: VENDOR
-    token: "${GITHUB_ORG_TOKEN}"
-    webhook_secret: "${GITHUB_WEBHOOK_SECRET}"
-    provisioning:
-      org: nimbus
+    token: "${JIRA_ORG_TOKEN}"
+    webhook_secret: "${JIRA_WEBHOOK_SECRET}"
 roles:
   - name: SWE
     handle: swe
@@ -52,34 +49,34 @@ roles:
     handle: pm
     llm: main
     mcp_env:
-      github:
-        GITHUB_TOKEN: "ghp-managed-by-hand"
+      jira:
+        JIRA_PERSONAL_TOKEN: "jira-managed-by-hand"
 `
 
-// githubCompanyFile writes githubCompanyDoc with its instance at vendor.
-func githubCompanyFile(t *testing.T, vendor string) string {
+// jiraCompanyFile writes jiraCompanyDoc with its instance at vendor.
+func jiraCompanyFile(t *testing.T, vendor string) string {
 	t.Helper()
-	return companyAt(t, githubCompanyDoc, vendor)
+	return companyAt(t, jiraCompanyDoc, vendor)
 }
 
-// githubStub is a GitHub that says whose account each token is and holds no
-// webhook, and records what it was asked.
-type githubStub struct {
+// jiraStub is a Jira that says whose account each token is and holds nothing else,
+// and records what it was asked.
+type jiraStub struct {
 	*httptest.Server
 	mu      sync.Mutex
 	orgs    []string
 	changed []string
 }
 
-// newGitHubStub serves the reads a dry run makes. The seat's own token is told
-// apart from the organization's, which is the only one bearers lists.
-func newGitHubStub(t *testing.T) *githubStub {
+// newJiraStub serves the reads a dry run makes. The seat's own token is told
+// apart from the org account's, which is the only one bearers lists.
+func newJiraStub(t *testing.T) *jiraStub {
 	t.Helper()
-	stub := &githubStub{}
+	stub := &jiraStub{}
 	stub.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 		stub.mu.Lock()
-		if token != "ghp-managed-by-hand" && !slices.Contains(stub.orgs, token) {
+		if token != "jira-managed-by-hand" && !slices.Contains(stub.orgs, token) {
 			stub.orgs = append(stub.orgs, token)
 		}
 		if r.Method != http.MethodGet {
@@ -87,8 +84,8 @@ func newGitHubStub(t *testing.T) *githubStub {
 		}
 		stub.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
-		if strings.HasSuffix(r.URL.Path, "/user") {
-			_, _ = io.WriteString(w, `{"login":"nimbus-bot","id":9}`)
+		if strings.HasSuffix(r.URL.Path, "/myself") {
+			_, _ = io.WriteString(w, `{"name":"nimbus-bot","displayName":"Nimbus"}`)
 			return
 		}
 		_, _ = io.WriteString(w, `[]`)
@@ -97,15 +94,15 @@ func newGitHubStub(t *testing.T) *githubStub {
 	return stub
 }
 
-// bearers is each organization credential the stub was asked with, once.
-func (s *githubStub) bearers() []string {
+// bearers is each org credential the stub was asked with, once.
+func (s *jiraStub) bearers() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.Clone(s.orgs)
 }
 
-// writes is every request that would have changed something at GitHub.
-func (s *githubStub) writes() []string {
+// writes is every request that would have changed something at Jira.
+func (s *jiraStub) writes() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.Clone(s.changed)
@@ -114,7 +111,7 @@ func (s *githubStub) writes() []string {
 func provisionCmd(t *testing.T, args ...string) (string, string, error) {
 	t.Helper()
 	var out, errs bytes.Buffer
-	err := run(append([]string{"github", "provision"}, args...), &out, &errs)
+	err := run(append([]string{"jira", "provision"}, args...), &out, &errs)
 	return out.String(), errs.String(), err
 }
 
@@ -122,24 +119,24 @@ func provisionCmd(t *testing.T, args ...string) (string, string, error) {
 // no sink, because it mints nothing: requiring one would make the safe command
 // harder to run than the dangerous one.
 func TestADryRunReportsAndChangesNothing(t *testing.T) {
-	t.Setenv("GITHUB_ORG_TOKEN", storedOrgToken)
-	vendor := newGitHubStub(t)
-	out, errs, err := provisionCmd(t, githubCompanyFile(t, vendor.URL), "-dry-run",
+	t.Setenv("JIRA_ORG_TOKEN", storedOrgToken)
+	vendor := newJiraStub(t)
+	out, errs, err := provisionCmd(t, jiraCompanyFile(t, vendor.URL), "-dry-run",
 		"-public-url", "https://crewlet.example.com")
 	if err != nil {
 		t.Fatalf("dry run: %v (%s)", err, errs)
 	}
 	if got := vendor.writes(); len(got) != 0 {
-		t.Errorf("a dry run changed GitHub: %v", got)
+		t.Errorf("a dry run changed Jira: %v", got)
 	}
 	if !strings.Contains(out, "no webhook will be registered") {
 		t.Errorf("the dry run does not say it registers nothing:\n%s", out)
 	}
-	if !strings.Contains(out, "Authenticated as nimbus-bot") {
+	if !strings.Contains(out, "org account nimbus-bot") {
 		t.Errorf("the dry run does not report what it read:\n%s", out)
 	}
 	// AND NO CREDENTIAL APPEARS. This output is pasted into tickets.
-	if strings.Contains(out, "ghp-") {
+	if strings.Contains(out, "jira-stored") || strings.Contains(out, "jira-managed") {
 		t.Errorf("the report leaked a credential:\n%s", out)
 	}
 }
@@ -149,7 +146,7 @@ func TestADryRunReportsAndChangesNothing(t *testing.T) {
 // prints none of them, and every one has to be found and revoked by hand.
 func TestARealRunWithoutASinkIsRefused(t *testing.T) {
 	t.Parallel()
-	_, _, err := provisionCmd(t, githubCompanyFile(t, untouchedVendor(t)))
+	_, _, err := provisionCmd(t, jiraCompanyFile(t, untouchedVendor(t)))
 	if err == nil {
 		t.Fatal("a run with no sink was accepted")
 	}
@@ -165,7 +162,7 @@ func TestARealRunWithoutASinkIsRefused(t *testing.T) {
 // the operator did not ask for.
 func TestTwoSinksAreRefused(t *testing.T) {
 	t.Parallel()
-	_, _, err := provisionCmd(t, githubCompanyFile(t, untouchedVendor(t)),
+	_, _, err := provisionCmd(t, jiraCompanyFile(t, untouchedVendor(t)),
 		"-print", "-env-file", filepath.Join(t.TempDir(), ".env"))
 	if err == nil {
 		t.Fatal("two sinks at once were accepted")
@@ -195,7 +192,7 @@ func TestEachRunPrintsToTheWriterItWasGiven(t *testing.T) {
 			t.Fatalf("parse: %v", err)
 		}
 		companySecrets, err := openCompanyStore(noEnviron, sinks.store,
-			"crewlet github provision")
+			"crewlet jira provision")
 		if err != nil {
 			t.Fatalf("open the run's store: %v", err)
 		}
@@ -213,11 +210,11 @@ func TestEachRunPrintsToTheWriterItWasGiven(t *testing.T) {
 		sink provision.TokenSink
 		name string
 	}{
-		{out: &first, sink: openPrintSink(t, &first), name: "CREWLET_GITHUB_TOKEN_CEO"},
-		{out: &second, sink: openPrintSink(t, &second), name: "CREWLET_GITHUB_TOKEN_CTO"},
+		{out: &first, sink: openPrintSink(t, &first), name: "CREWLET_TOKEN_CEO"},
+		{out: &second, sink: openPrintSink(t, &second), name: "CREWLET_TOKEN_CTO"},
 	}
 	for _, run := range runs {
-		if err := run.sink.Record(t.Context(), run.name, "ghp-"+run.name); err != nil {
+		if err := run.sink.Record(t.Context(), run.name, "tok-"+run.name); err != nil {
 			t.Fatalf("record: %v", err)
 		}
 	}
@@ -235,16 +232,16 @@ func TestEachRunPrintsToTheWriterItWasGiven(t *testing.T) {
 	}
 }
 
-// THE ORGANIZATION'S TOKEN IS WHAT THE RUN REGISTERS HOOKS WITH, so a run
+// THE ORG ACCOUNT'S TOKEN IS WHAT THE RUN READS THE INSTANCE WITH, so a run
 // where it resolves to nothing is refused naming the field and its variable,
-// before GitHub's first 401.
-func TestARunWithoutTheOrganizationsTokenSaysWhy(t *testing.T) {
-	t.Setenv("GITHUB_ORG_TOKEN", "")
-	_, _, err := provisionCmd(t, githubCompanyFile(t, untouchedVendor(t)), "-print")
+// before Jira's first 401.
+func TestARunWithoutTheOrgAccountsTokenSaysWhy(t *testing.T) {
+	t.Setenv("JIRA_ORG_TOKEN", "")
+	_, _, err := provisionCmd(t, jiraCompanyFile(t, untouchedVendor(t)), "-print")
 	if err == nil {
-		t.Fatal("a run with no organization token was accepted")
+		t.Fatal("a run with no org token was accepted")
 	}
-	for _, want := range []string{"integrations.github.token", "GITHUB_ORG_TOKEN"} {
+	for _, want := range []string{"integrations.jira.token", "JIRA_ORG_TOKEN"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the refusal does not name %s: %v", want, err)
 		}
@@ -253,7 +250,7 @@ func TestARunWithoutTheOrganizationsTokenSaysWhy(t *testing.T) {
 
 func TestProvisionNeedsExactlyOneCompanyDocument(t *testing.T) {
 	t.Parallel()
-	company := githubCompanyFile(t, untouchedVendor(t))
+	company := jiraCompanyFile(t, untouchedVendor(t))
 	for _, args := range [][]string{
 		{},
 		{company, company},
@@ -268,8 +265,8 @@ func TestProvisionNeedsExactlyOneCompanyDocument(t *testing.T) {
 func TestAnUnknownIntegrationCommandIsRefused(t *testing.T) {
 	t.Parallel()
 	var out, errs bytes.Buffer
-	if err := run([]string{"github", "nonesuch"}, &out, &errs); err == nil {
-		t.Fatal("an unknown github command was accepted")
+	if err := run([]string{"jira", "nonesuch"}, &out, &errs); err == nil {
+		t.Fatal("an unknown jira command was accepted")
 	}
 }
 
@@ -590,9 +587,6 @@ func TestASinkTheStoreOutranksIsRefusedBeforeTheVendor(t *testing.T) {
 		held   map[string]string
 		vendor string
 	}{
-		{"github provision -recreate-webhooks",
-			[]string{"github", "provision", public, "-recreate-webhooks"},
-			map[string]string{"GITHUB_WEBHOOK_SECRET": "a-stored-secret"}, "GitHub"},
 		{"jira provision -recreate-webhook",
 			[]string{"jira", "provision", public, "-recreate-webhook"},
 			map[string]string{"JIRA_WEBHOOK_SECRET": "a-stored-secret"}, "Jira"},
@@ -680,60 +674,43 @@ func reachedVendor(t *testing.T) (string, func() int) {
 
 // A RUN THE STORE DOES NOT OUTRANK GOES ON TO THE VENDOR: one whose store holds
 // nothing it can mint into — a webhook secret that resolves, registered as it
-// is; a secret it would mint with no hook to register, for want of an address
-// or, on GitHub, of a provisioning block naming where; a run whose store holds
-// none of its names — one whose sink is the store itself, which reads each
+// is; a secret it would mint with no hook to register, for want of an address;
+// a run whose store holds none of its names — one whose sink is the store itself, which reads each
 // value back and records over it, and one with no store at all, which nothing
 // outranks.
 //
 // Mutation: count a webhook secret as one the run mints whatever its flag,
-// or wherever it registers no hook — no address, or no GitHub provisioning
-// block — and that GitHub row is refused; ask a -secret-store run, and its row
-// is; refuse on a name the store does not hold, and the empty store's row is.
+// or where it has no address to register a hook at, and that row is refused; ask
+// a -secret-store run, and its row is; refuse on a name the store does not hold,
+// and the empty store's row is.
 func TestARunTheStoreDoesNotOutrankGoesOnToTheVendor(t *testing.T) {
 	t.Parallel()
 	const public = "-public-url=https://crewlet.example.com"
-	const githubProvisioning = "    provisioning:\n      org: nimbus\n"
-	unprovisioned := strings.Replace(readerCompanyDoc,
-		"\"${GITHUB_WEBHOOK_SECRET}\"\n"+githubProvisioning, "\"${GITHUB_WEBHOOK_SECRET}\"\n", 1)
-	if unprovisioned == readerCompanyDoc {
-		t.Fatal("readerCompanyDoc's github block has no provisioning block to leave out")
-	}
 	for _, tc := range []struct {
 		name  string
 		args  []string
 		held  map[string]string
 		route bool
-		// doc is the company the run reads, where it is not readerCompanyDoc.
-		doc string
 	}{
-		{name: "github provision, a stored webhook secret it registers as it is",
-			args: []string{"github", "provision", "-print", public},
-			held: map[string]string{"GITHUB_WEBHOOK_SECRET": "a-stored-secret"}, route: true},
-		{name: "github provision -recreate-webhooks with no address to register a hook at",
-			args: []string{"github", "provision", "-print", "-recreate-webhooks"},
-			held: map[string]string{"GITHUB_WEBHOOK_SECRET": "a-stored-secret"}, route: true},
-		{name: "github provision -recreate-webhooks with no provisioning block to register a hook on",
-			args: []string{"github", "provision", "-print", public, "-recreate-webhooks"},
-			held: map[string]string{"GITHUB_WEBHOOK_SECRET": "a-stored-secret"}, route: true,
-			doc: unprovisioned},
-		{name: "github provision -recreate-webhooks, a store holding none of its names",
-			args: []string{"github", "provision", "-env-file", "ENVFILE", public, "-recreate-webhooks"},
+		{name: "jira provision, a stored webhook secret it registers as it is",
+			args: []string{"jira", "provision", "-print", public},
+			held: map[string]string{"JIRA_WEBHOOK_SECRET": "a-stored-secret"}, route: true},
+		{name: "jira provision -recreate-webhook with no address to register a hook at",
+			args: []string{"jira", "provision", "-print", "-recreate-webhook"},
+			held: map[string]string{"JIRA_WEBHOOK_SECRET": "a-stored-secret"}, route: true},
+		{name: "jira provision -recreate-webhook, a store holding none of its names",
+			args: []string{"jira", "provision", "-env-file", "ENVFILE", public, "-recreate-webhook"},
 			held: map[string]string{"UNRELATED": "x"}, route: true},
-		{name: "github provision -secret-store -recreate-webhooks, its webhook secret held",
-			args: []string{"github", "provision", "-secret-store", public, "-recreate-webhooks"},
-			held: map[string]string{"GITHUB_WEBHOOK_SECRET": "a-stored-secret"}, route: true},
-		{name: "github provision -recreate-webhooks with no store",
-			args: []string{"github", "provision", "-print", public, "-recreate-webhooks"}},
+		{name: "jira provision -secret-store -recreate-webhook, its webhook secret held",
+			args: []string{"jira", "provision", "-secret-store", public, "-recreate-webhook"},
+			held: map[string]string{"JIRA_WEBHOOK_SECRET": "a-stored-secret"}, route: true},
+		{name: "jira provision -recreate-webhook with no store",
+			args: []string{"jira", "provision", "-print", public, "-recreate-webhook"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			vendor, reached := reachedVendor(t)
-			doc := tc.doc
-			if doc == "" {
-				doc = readerCompanyDoc
-			}
-			args := append(slices.Clone(tc.args[:2]), companyAt(t, doc, vendor))
+			args := append(slices.Clone(tc.args[:2]), companyAt(t, readerCompanyDoc, vendor))
 			for _, arg := range tc.args[2:] {
 				if arg == "ENVFILE" {
 					arg = filepath.Join(t.TempDir(), "minted.env")

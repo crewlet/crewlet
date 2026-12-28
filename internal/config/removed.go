@@ -36,14 +36,6 @@ var removedKeys = map[string]string{
 		"session lifetime and step-up window now (`sign_in.session_lifetime_seconds`, " +
 		"`sign_in.step_up_seconds`); to bound them, set " +
 		"`api.auth.limits.max_session_lifetime` and `api.auth.limits.max_step_up`",
-	// PER-SEAT ACCESS moved what an agent may do at a vendor onto the seat
-	// (`roles[].integrations.<lane>`), in the vendor's own terms.
-	"RoleGitHub.tier": "`roles[].integrations.github.tier` was removed. Set the agent's " +
-		"GitHub App permissions in GitHub's own terms instead: " +
-		"`roles[].integrations.github.permissions` (for example contents: write)",
-	"RoleGitHub.workflows": "`roles[].integrations.github.workflows` was removed. Grant " +
-		"workflow writes as a permission instead: " +
-		"`roles[].integrations.github.permissions.workflows: write`",
 	"HumanContact.crewlet_operator_id": "`contact.crewlet_operator_id` was " +
 		"removed. Remove it, and bind the token to the seat with " +
 		"`crewlet iam create -kind machine -login token:<id> -seat <handle> " +
