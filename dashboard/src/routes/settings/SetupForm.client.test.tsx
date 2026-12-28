@@ -189,6 +189,25 @@ test.each([
   expect(screen.queryByText(/Upstream failed|^conflict$/)).toBeNull();
 });
 
+test("a sign-in waits for the connection to be saved, and says so", () => {
+  const sent = vi.fn();
+  vi.stubGlobal("fetch", sent);
+  render(
+    <ConsentSignIn
+      kind="acme_club"
+      label="Sign in to Acme Club"
+      optional={false}
+      signedIn={false}
+      first="Connect Acme Club first"
+      help={null}
+    />,
+  );
+  const button = screen.getByRole("button", { name: "Sign in" });
+  expect(button.getAttribute("aria-disabled") ?? button.hasAttribute("disabled")).toBeTruthy();
+  fireEvent.click(button);
+  expect(sent).not.toHaveBeenCalled();
+});
+
 test("the redirect URI is the engine's, copied whole, and says what it is built on", () => {
   form(analytics());
   expect(screen.getByText(CALLBACK)).toBeTruthy();

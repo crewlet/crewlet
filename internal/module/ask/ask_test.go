@@ -55,6 +55,10 @@ type bench struct {
 
 	// finds is a file that an agent named.
 	finds func(agent, named string) (*File, error)
+
+	// signIn is who of the company signed in at the vendor, and unread why nobody can say.
+	signIn *call.SignIn
+	unread error
 }
 
 // line is the way to the bench's vendor.
@@ -121,6 +125,7 @@ func benchFor(t *testing.T, d *module.Definition) *bench {
 	if d.Base != nil {
 		var err error
 		if under, err = call.New(call.Options{Definition: d.Base, Connection: "under", HTTP: way,
+			SignIn: func(context.Context) (*call.SignIn, error) { return b.signIn, b.unread },
 			Stored: func(ctx context.Context, _, place string) (any, bool, error) {
 				return read(ctx, "", "base."+strings.TrimPrefix(place, "company."))
 			}}); err != nil {
@@ -128,6 +133,7 @@ func benchFor(t *testing.T, d *module.Definition) *bench {
 		}
 	}
 	sender, err := call.New(call.Options{Definition: d, Connection: "meter_eu", Stored: read, Base: under, HTTP: way,
+		SignIn: func(context.Context) (*call.SignIn, error) { return b.signIn, b.unread },
 		NotYet: func(context.Context, string) (bool, error) { return b.settling, nil }})
 	if err != nil {
 		t.Fatal(err)
