@@ -700,8 +700,10 @@ describe("a node that takes no work", () => {
   //
   // Mutations: leave it out of either dialog's answer, of the note, or of what a start is asked with.
   test("says what its next start can cost, as it is stopped and before it is started", async () => {
-    const warning = "it no longer writes its copies of 2 streams, and they may be the last whole ones";
-    const said = "It no longer writes its copies of 2 streams, and they may be the last whole ones.";
+    const warning =
+      "it no longer writes its copies of 2 streams, and they may be the last whole ones";
+    const said =
+      "It no longer writes its copies of 2 streams, and they may be the last whole ones.";
     const stopped = away({ reason: "stop", state: "stopped", in_flight: 0, warning });
     engine([202, stopped]);
     mount(<Fleet node="core-1" />, () => Promise.resolve(fleet([node("core-1")], [])));
