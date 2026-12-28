@@ -668,20 +668,93 @@ func TestReadyAsksNoModelAndNamesWhatWouldBeAsked(t *testing.T) {
 		}
 	}
 
-	unready := func(model llm.Provider, err error) llm.Provider {
-		return knownUnready{model.(*llmtest.Script), err}
-	}
-	r.runs(t, fleetEmailDoc, models(map[string]llm.Provider{"big": unready(big, limited), "b": unready(plays(), limited),
-		"c": unready(plays(), limited)}))
+	r.runs(t, fleetEmailDoc, models(map[string]llm.Provider{"other": knownUnready{other, &llm.Error{Kind: llm.KindAuth, Err: errUnsaid}}}))
 	_, err := r.Ready(t.Context())
-	if no := noWord(t, "a fleet at its limit", err, noWordLimited); no.Of != "fleet:strong" || !no.Until.Equal(limited.RetryAt) {
-		t.Errorf("a fleet at its limit is told as %v", no)
-	}
-	r.runs(t, fleetEmailDoc, models(map[string]llm.Provider{"other": unready(other, &llm.Error{Kind: llm.KindAuth, Err: errUnsaid})}))
-	_, err = r.Ready(t.Context())
 	noWord(t, "with the second model signed out", err, noWordSignedOut)
 	if n := len(big.Seen()) + len(other.Seen()); n != 0 {
 		t.Errorf("the models were asked %d times", n)
+	}
+}
+
+// A FLEET THAT GIVES NO WORD SAYS WHAT IS OVER FIRST, and of which member, whether that was known
+// or came of the question: one that hung or broke off can be asked again at once, whatever limit
+// the last one met; of several limits the earliest reset counts; a sign-in somebody has to mend
+// comes before a program somebody has to install. So nobody waits for hours without need, or
+// signs in an entry that lacks its program.
+//
+// Mutation: tell the last member's failure or its time, or name the fleet's first member.
+func TestAFleetWithoutAWordSaysWhatIsOverFirst(t *testing.T) {
+	t.Parallel()
+	failure := func(kind llm.ErrorKind, hour int) error {
+		out := &llm.Error{Kind: kind, Err: errors.New(strangers)}
+		if hour > 0 {
+			out.RetryAt = time.Date(2026, time.June, 14, hour, 0, 0, 0, time.UTC)
+		}
+		return out
+	}
+	limit := func(hour int) error { return failure(llm.KindRateLimit, hour) }
+	missing := &llm.Error{Kind: llm.KindFatal, Err: fmt.Errorf("%w: %s", llm.ErrNotRunnable, strangers)}
+	hung, broke, out := failure(llm.KindTimeout, 0), failure(llm.KindServer, 0), failure(llm.KindAuth, 0)
+	for name, tc := range map[string]struct {
+		failures [3]error // of big, b and c
+		why      noWordWhy
+		of       string
+		hour     int
+		// asked is a failure that nobody knows without a question.
+		asked bool
+	}{
+		"two hang, the last is at its limit":        {[3]error{hung, hung, limit(15)}, noWordLate, "big", 0, true},
+		"one breaks off between two limits":         {[3]error{limit(14), broke, limit(15)}, noWordFailed, "b", 0, true},
+		"all are at their limits":                   {[3]error{limit(18), limit(14), limit(16)}, noWordLimited, "b", 14, false},
+		"one limit has no end that anybody knows":   {[3]error{limit(0), limit(18), out}, noWordLimited, "b", 18, false},
+		"one lacks its program, two are signed out": {[3]error{missing, out, out}, noWordSignedOut, "b", 0, false},
+		"all lack their programs":                   {[3]error{missing, missing, missing}, noWordMissing, "big", 0, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			told := func(what string, err error) {
+				no := noWord(t, what, err, tc.why)
+				if until := no.Until; no.Of != tc.of || until.IsZero() != (tc.hour == 0) || until.Hour() != tc.hour {
+					t.Errorf("%s: %v, want it of %s and over at %d o'clock", what, no, tc.of, tc.hour)
+				}
+			}
+			known, met := map[string]llm.Provider{"other": plays()}, map[string]llm.Provider{"other": plays()}
+			for i, key := range []string{"big", "b", "c"} {
+				failed := *tc.failures[i].(*llm.Error)
+				failed.Key = key
+				known[key], met[key] = knownUnready{plays(), &failed}, plays(fails(&failed))
+			}
+			r := newCheckRig(t, fleetEmailDoc, met)
+			_, looks, err := r.In(t.Context(), letter(email.WhoPerson, false))
+			told("met by a question", err)
+			if tc.asked && (len(looks) != 1 || looks[0].Entry != tc.of || !looks[0].Broke) || !tc.asked && len(looks) != 0 {
+				t.Errorf("the looks are %+v", looks)
+			}
+			if !tc.asked {
+				_, err = newCheckRig(t, fleetEmailDoc, known).Ready(t.Context())
+				told("known before", err)
+			}
+		})
+	}
+}
+
+// ONE PROGRAM THAT ISN'T THERE STOPS NO FLEET, neither a check nor the test of the model: a server
+// on which the other members answer takes email.
+//
+// Mutation: end the fleet's walk at the member that can't be started.
+func TestAFleetAnswersWithoutOneMembersProgram(t *testing.T) {
+	t.Parallel()
+	missing := &llm.Error{Kind: llm.KindFatal, Key: "big", Err: llm.ErrNotRunnable}
+	big, b := plays(fails(missing), fails(missing)), plays(submits("fine"), submits("spam"))
+	r := newCheckRig(t, fleetEmailDoc, map[string]llm.Provider{"big": big, "b": b, "c": plays(), "other": plays(submits("spam"))})
+	if got := r.e.testCheckModel(t.Context(), false); got.Answer != coord.MailYes || len(b.Seen()) != 1 {
+		t.Errorf("the test says %+v, with the second member asked %d times", got, len(b.Seen()))
+	}
+	if word, looks, err := r.In(t.Context(), letter(email.WhoOutsider, false)); word != email.WordSpam || looks[0].Entry != "b" {
+		t.Errorf("an email comes to %q with %+v (%v)", word, looks, err)
+	}
+	if n := len(big.Seen()); n != 2 {
+		t.Errorf("premise: the first member was asked %d times", n)
 	}
 }
 
@@ -951,7 +1024,8 @@ func TestWaitingForDNSCostsNoModelCall(t *testing.T) {
 // A TEST OF A MODEL SAYS WHAT TO DO about whatever keeps it from answering, naming the setting
 // and the entry, and answers no only for what is known to be so.
 //
-// Mutation: answer no where the coordination store doesn't say what is left.
+// Mutation: answer no where the coordination store doesn't say what is left, or name a fleet's
+// first member whichever it is about.
 func TestATestOfAModelSaysWhatToDo(t *testing.T) {
 	t.Parallel()
 	r := newCheckRig(t, fleetEmailDoc, map[string]llm.Provider{"big": plays(), "b": plays(), "c": plays(), "other": plays()})
@@ -974,6 +1048,16 @@ func TestATestOfAModelSaysWhatToDo(t *testing.T) {
 		if said := m.told(&emailNoWord{Why: why, Of: "b", Until: budgetNow}).Said; !strings.Contains(said, want) {
 			t.Errorf("%s: the test doesn't say %q: %s", why, want, said)
 		}
+	}
+	// Where one member lacks its program and the others are signed out, a sign-in helps, and not that
+	// of the first.
+	unready := func(key string, kind llm.ErrorKind, err error) llm.Provider {
+		return knownUnready{plays(), &llm.Error{Kind: kind, Key: key, Err: err}}
+	}
+	r.runs(t, fleetEmailDoc, map[string]llm.Provider{"big": unready("big", llm.KindFatal, llm.ErrNotRunnable),
+		"b": unready("b", llm.KindAuth, errUnsaid), "c": unready("c", llm.KindAuth, errUnsaid), "other": plays()})
+	if got := r.e.testCheckModel(t.Context(), false); got.Answer != coord.MailNo || !strings.Contains(got.Said, "`crewlet llm login b`") {
+		t.Errorf("of a fleet that nobody signed in the test says %+v", got)
 	}
 }
 

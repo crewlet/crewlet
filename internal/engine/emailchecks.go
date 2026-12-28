@@ -304,7 +304,7 @@ type checkMember struct {
 	llm.Provider
 	key   string
 	place *checkPlace
-	most  time.Duration // 0 for what the check has left
+	most  time.Duration // of one of a fleet's several, 0 for what the check has left
 	trial bool
 }
 
@@ -324,10 +324,15 @@ func (m checkMember) Complete(ctx context.Context, req llm.Request) (*llm.Comple
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		// Its program was ended here, and says only that it was.
 		return nil, &llm.Error{Kind: llm.KindTimeout, Key: m.key, Err: errTooLate}
-	case m.trial:
-		return nil, err
+	case !m.trial:
+		err = wordless(m.key, err)
 	}
-	return nil, wordless(m.key, err)
+	if m.most > 0 && errors.Is(err, llm.ErrNotRunnable) {
+		// It would end the fleet's walk ([llm.KindFatal]), and with it whether this server takes email
+		// at all, until somebody installs a program that the other members don't need.
+		err = &llm.Error{Kind: llm.KindServer, Key: m.key, Err: err}
+	}
+	return nil, err
 }
 
 var (
@@ -378,9 +383,11 @@ const (
 	noWordOff noWordWhy = "off"
 )
 
-// noWordWhys is every [noWordWhy].
-var noWordWhys = []noWordWhy{noWordSilent, noWordLate, noWordCrowded, noWordLimited, noWordSignedOut,
-	noWordMissing, noWordFailed, noWordSpent, noWordUncounted, noWordOff}
+// noWordWhys is every [noWordWhy], and of those that an entry can fail for, the one that is over first
+// stands first: whoever was asked can be asked again at once, a limit ends by itself, and a
+// sign-in or a program is somebody's to mend.
+var noWordWhys = []noWordWhy{noWordSilent, noWordFailed, noWordLate, noWordCrowded, noWordLimited, noWordSignedOut,
+	noWordMissing, noWordSpent, noWordUncounted, noWordOff}
 
 // Valid reports one of [noWordWhys].
 func (w noWordWhy) Valid() bool { return slices.Contains(noWordWhys, w) }
@@ -431,10 +438,26 @@ func noWordIn(err error) *emailNoWord {
 	return &emailNoWord{Why: noWordFailed}
 }
 
-// noWordOf is the [emailNoWord] of a question to the model or entry called of that ended with
-// err.
+// noWordOf is the [emailNoWord] of a question that ended with err: of the entry that failed, or of
+// the model called of where the error names none.
+//
+// WHERE EVERY MEMBER OF A FLEET FAILED IT IS THE FAILURE THAT IS OVER FIRST ([noWordWhys]), and not
+// the last one's: a fleet of which one member hung and another is at its limit for hours can be
+// asked again right away.
 func noWordOf(ctx context.Context, of string, err error) *emailNoWord {
+	var fleet *chain.Error
+	if errors.As(err, &fleet) && len(fleet.Failures) > 0 {
+		each := make([]*emailNoWord, len(fleet.Failures))
+		for i, failure := range fleet.Failures {
+			each[i] = noWordOf(ctx, of, failure)
+		}
+		return slices.MinFunc(each, overBefore)
+	}
 	no := &emailNoWord{Why: noWordFailed, Of: of}
+	var failure *llm.Error
+	if errors.As(err, &failure) && failure.Key != "" {
+		no.Of = failure.Key
+	}
 	var spent *toolloop.BudgetError
 	switch {
 	case errors.Is(err, errUndecided):
@@ -444,27 +467,35 @@ func noWordOf(ctx context.Context, of string, err error) *emailNoWord {
 	case errors.Is(err, llm.ErrNotRunnable):
 		no.Why = noWordMissing
 	case errors.Is(err, errNoSlot):
-		no.Why = whyOver(ctx, noWordCrowded)
+		no.Why = noWordCrowded
 	default:
 		switch llm.KindOf(err) {
 		case llm.KindRateLimit:
 			no.Why = noWordLimited
 			no.Until, _, _ = llm.LimitedUntil(err)
-			if limit, all := chain.Limited(err); all {
-				no.Until = limit.RetryAt
-			}
 		case llm.KindAuth:
 			no.Why = noWordSignedOut
 		case llm.KindTimeout:
-			no.Why = whyOver(ctx, noWordLate)
-		case llm.KindCancelled:
-			no.Why = noWordOff
+			no.Why = noWordLate
 		}
 	}
+	no.Why = whyOver(ctx, no.Why)
 	return no
 }
 
-// whyOver is why a wait of a check's came to nothing: whoever asked has gone, or else why.
+// overBefore orders what kept two entries from a word by which is over first, a limit whose end
+// nobody knows behind every other one.
+func overBefore(a, b *emailNoWord) int {
+	if a.Why != b.Why {
+		return cmp.Compare(slices.Index(noWordWhys, a.Why), slices.Index(noWordWhys, b.Why))
+	}
+	if a.Until.IsZero() || b.Until.IsZero() {
+		return b.Until.Compare(a.Until)
+	}
+	return a.Until.Compare(b.Until)
+}
+
+// whyOver is why a check has no word: whoever asked has gone, or else why.
 func whyOver(ctx context.Context, why noWordWhy) noWordWhy {
 	if errors.Is(ctx.Err(), context.Canceled) {
 		return noWordOff
