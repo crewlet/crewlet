@@ -686,9 +686,8 @@ func (c *Company) validateKnowledgeBackend() error {
 		p.add(field("knowledge.backend"), ErrShape,
 			"knowledge.backend must be doclet, confluence or none")
 	}
-	if b := c.Tracker.Backend; b != "" && !b.Valid() {
-		p.add(field("tracker.backend"), ErrShape,
-			"tracker.backend must be worklet, jira or none")
+	if name, on := c.TrackerConnection(); on {
+		c.judgeNamed(&p, field("tracker.backend"), name, strs(TrackerBackends), "keeps work", keepsWork)
 	}
 
 	// A BACKEND AND ITS VENDOR TOGETHER IS THE MIRROR THE DOCTRINE FORBIDS.
@@ -707,12 +706,14 @@ func (c *Company) validateKnowledgeBackend() error {
 			"knowledge.backend: confluence needs integrations.confluence")
 	}
 	if c.JiraHeldBy() != "" && c.Integrations.Jira != nil {
-		p.add(field("tracker.backend"), ErrConflict,
-			"Worklet and integrations.jira can't both run, because work "+
-				"would be split between them. Remove one")
+		title := c.JiraHeldByTitle()
+		p.addSaying(field("tracker.backend"), ErrConflict,
+			title+" and Jira can't both run, because work would be split between them. Disconnect Jira first.",
+			"%s and integrations.jira can't both run, because work "+
+				"would be split between them. Remove one", title)
 	}
 	if c.Tracker.Backend == TrackerJira && c.Integrations.Jira == nil {
-		p.add(field("tracker.backend"), ErrConflict,
+		p.addSaying(field("tracker.backend"), ErrConflict, "Jira is not connected.",
 			"tracker.backend: jira needs integrations.jira")
 	}
 
@@ -740,12 +741,24 @@ func (c *Company) ConfluenceHeldBy() KnowledgeBackend {
 }
 
 // JiraHeldBy is the tracker the document declares in Jira's place, as
-// [Company.ConfluenceHeldBy] is for Confluence, or "".
+// [Company.ConfluenceHeldBy] is for Confluence, or "". A connection that the document
+// names is one.
 func (c *Company) JiraHeldBy() TrackerBackend {
-	if c.Tracker.Backend == TrackerWorklet {
-		return TrackerWorklet
+	if _, named := c.TrackerConnection(); named || c.Tracker.Backend == TrackerWorklet {
+		return c.Tracker.Backend
 	}
 	return ""
+}
+
+// JiraHeldByTitle is the tracker of [Company.JiraHeldBy] as a sentence names it, or "".
+func (c *Company) JiraHeldByTitle() string {
+	if app, named := c.VendorTracker(); named {
+		return app.Title
+	}
+	if c.JiraHeldBy() == "" {
+		return ""
+	}
+	return "Worklet"
 }
 
 // Knowledge is which knowledge base the company runs and how much of it a
@@ -826,9 +839,11 @@ func (b KnowledgeBackend) Valid() bool { return slices.Contains(KnowledgeBackend
 // a Confluence wiki, or Jira against Doclet, is an ordinary arrangement rather
 // than a mixture to refuse.
 type Tracker struct {
-	// Backend is which tracker this company runs. Empty derives: `jira`
-	// when integrations.jira is declared, `worklet` otherwise.
-	Backend TrackerBackend `yaml:"backend,omitempty" json:"backend,omitempty" js:"enum=worklet|jira|none" desc:"Which work tracker: worklet, jira, or none. Empty derives from integrations.jira."`
+	// Backend is which tracker this company runs: one of [TrackerBackends], or
+	// the name of a connection to an app that keeps work
+	// ([Company.TrackerConnection]). Empty derives: `jira` when
+	// integrations.jira is declared, `worklet` otherwise.
+	Backend TrackerBackend `yaml:"backend,omitempty" json:"backend,omitempty" desc:"Which work tracker: worklet, jira, none, or the name of a connection to an app that keeps work. Empty derives from integrations.jira."`
 }
 
 // Diagnostics is what this engine may say about its own defects outside the
@@ -972,7 +987,8 @@ func (i Inbox) validate(path Path) error {
 	return p.err()
 }
 
-// TrackerBackend is which work tracker a company runs.
+// TrackerBackend is which work tracker a company runs: one of [TrackerBackends], or a
+// connection's name, which is none of those words (takenNames).
 type TrackerBackend string
 
 // The trackers.
@@ -994,12 +1010,12 @@ const (
 	TrackerNone TrackerBackend = "none"
 )
 
-// TrackerBackends is every tracker, in the order the docs name them, read on
-// [KnowledgeBackends]' terms.
+// TrackerBackends is every tracker that is no connection to a module, in the order the
+// docs name them.
 var TrackerBackends = []TrackerBackend{TrackerWorklet, TrackerJira, TrackerNone}
 
-// Valid reports whether b is a tracker this build serves.
-func (b TrackerBackend) Valid() bool { return slices.Contains(TrackerBackends, b) }
+// Own reports one of the engine's own words, and not a connection's name.
+func (b TrackerBackend) Own() bool { return slices.Contains(TrackerBackends, b) }
 
 // DefaultSkillsContainer is the container tool-skill pages live in when the
 // config names none.
@@ -1061,6 +1077,19 @@ func (c *Company) KnowledgeBackendFor() KnowledgeBackend {
 		return KnowledgeConfluence
 	}
 	return KnowledgeDoclet
+}
+
+// TrackerChoices is each value tracker.backend can have here, with what a person calls it.
+// Jira is one only where the company connected it, which the rules want of it.
+func (c *Company) TrackerChoices() []VendorApp {
+	out := []VendorApp{{Name: string(TrackerWorklet), Title: "Worklet"}}
+	if c.Integrations.Jira != nil {
+		out = append(out, VendorApp{Name: string(TrackerJira), Title: "Jira"})
+	}
+	for _, name := range c.ableTo(keepsWork) {
+		out = append(out, c.vendorApp(name))
+	}
+	return append(out, VendorApp{Name: string(TrackerNone), Title: "None"})
 }
 
 // TrackerBackendFor resolves the tracker, deriving an empty one.

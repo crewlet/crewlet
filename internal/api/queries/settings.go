@@ -20,6 +20,8 @@ const (
 	// SettingKnowledge is the knowledge base's: where its pages live and
 	// how it is searched.
 	SettingKnowledge SettingGroup = "knowledge"
+	// SettingTracker is the tracker's: where the company keeps its work.
+	SettingTracker SettingGroup = "tracker"
 	// SettingSignIn is the company's sign-in policy, answered on
 	// `sign_in_policy`.
 	SettingSignIn SettingGroup = "sign_in"
@@ -28,7 +30,7 @@ const (
 )
 
 // SettingGroups are every group.
-var SettingGroups = []SettingGroup{SettingCompany, SettingCode, SettingKnowledge, SettingSignIn, SettingAdvisor}
+var SettingGroups = []SettingGroup{SettingCompany, SettingCode, SettingKnowledge, SettingTracker, SettingSignIn, SettingAdvisor}
 
 // SettingKind is what a setting's value is, and so how a screen types it.
 type SettingKind string
@@ -45,10 +47,12 @@ const (
 	SettingContainers SettingKind = "containers"
 	// SettingSwitch is on or off.
 	SettingSwitch SettingKind = "switch"
+	// SettingChoice is one of the row's Choices.
+	SettingChoice SettingKind = "choice"
 )
 
 // SettingKinds are every kind.
-var SettingKinds = []SettingKind{SettingText, SettingZone, SettingContainer, SettingContainers, SettingSwitch}
+var SettingKinds = []SettingKind{SettingText, SettingZone, SettingContainer, SettingContainers, SettingSwitch, SettingChoice}
 
 // SettingRow is one setting of the company document that is not a number:
 // where the document sets it, the value the engine applies, and the engine's
@@ -82,6 +86,16 @@ type SettingRow struct {
 	// that is a setting distinct from the default (`skills_container: ""`),
 	// so a screen offers it exactly where this is true.
 	HasOff bool `json:"has_off"`
+	// Choices is each value a choice can have in this company, in the order a
+	// screen lists them, and absent for every other kind.
+	Choices []ChoiceOption `json:"choices,omitempty"`
+}
+
+// ChoiceOption is one value of a choice.
+type ChoiceOption struct {
+	Value string `json:"value"`
+	// Title is what a person calls it.
+	Title string `json:"title"`
 }
 
 // SettingsAnswer is what `settings` answers.
@@ -102,6 +116,8 @@ type setting struct {
 	// unset removes the key from a copy of a company, which read then
 	// answers the default of.
 	unset func(*config.Company)
+	// choices is each value there is, for a choice.
+	choices func(*config.Company) []ChoiceOption
 }
 
 // always applies a setting to every company.
@@ -134,6 +150,18 @@ var settings = []setting{
 			return c.Advisor.MayActAlone(), c.Advisor.ActsAlone != nil
 		},
 		unset: func(c *config.Company) { c.Advisor.ActsAlone = nil }},
+	{key: "tracker.backend", group: SettingTracker, kind: SettingChoice, applies: always,
+		read: func(c *config.Company) (any, bool) {
+			return string(c.TrackerBackendFor()), c.Tracker.Backend != ""
+		},
+		unset: func(c *config.Company) { c.Tracker.Backend = "" },
+		choices: func(c *config.Company) []ChoiceOption {
+			var out []ChoiceOption
+			for _, choice := range c.TrackerChoices() {
+				out = append(out, ChoiceOption{Value: choice.Name, Title: choice.Title})
+			}
+			return out
+		}},
 	{key: "code.identity_domain", group: SettingCode, kind: SettingText, applies: hostsCode,
 		read: func(c *config.Company) (any, bool) {
 			return c.Code.IdentityDomainResolved(), c.Code.IdentityDomain != ""
@@ -175,11 +203,15 @@ func settingsAnswer(c *config.Company) SettingsAnswer {
 		d := *c
 		s.unset(&d)
 		def, _ := s.read(&d)
+		var choices []ChoiceOption
+		if s.choices != nil {
+			choices = s.choices(c)
+		}
 		out = append(out, SettingRow{
 			Key: s.key, Group: s.group, Kind: s.kind,
 			Value: value, Default: def, Set: set,
 			Off:    s.hasOff && value == "",
-			HasOff: s.hasOff,
+			HasOff: s.hasOff, Choices: choices,
 		})
 	}
 	return SettingsAnswer{Settings: out}

@@ -36,23 +36,23 @@ func TestAConnectionIsTheChatACompanyIsOn(t *testing.T) {
 	for name, c := range map[string]struct {
 		file, rest string
 		backend    config.ChatBackend
-		on         config.VendorChat
+		on         config.VendorApp
 	}{
 		"connected": {moduletest.Lounge, "integrations: {lounge: {}}\n", config.ChatVendor,
-			config.VendorChat{Name: "lounge", Title: "Acme Lounge"}},
+			config.VendorApp{Name: "lounge", Title: "Acme Lounge"}},
 		"connected by another name": {moduletest.Lounge, "integrations: {team_talk: {module: lounge}}\n", config.ChatVendor,
-			config.VendorChat{Name: "team_talk", Title: "Acme Lounge (team_talk)"}},
+			config.VendorApp{Name: "team_talk", Title: "Acme Lounge (team_talk)"}},
 		"connected, and said": {moduletest.Lounge, "chat: {backend: vendor}\nintegrations: {lounge: {}}\n", config.ChatVendor,
-			config.VendorChat{Name: "lounge", Title: "Acme Lounge"}},
-		"installed alone":    {moduletest.Lounge, "", config.ChatChatlet, config.VendorChat{}},
-		"connected, on none": {moduletest.Lounge, "chat: {backend: none}\nintegrations: {lounge: {}}\n", config.ChatNone, config.VendorChat{}},
+			config.VendorApp{Name: "lounge", Title: "Acme Lounge"}},
+		"installed alone":    {moduletest.Lounge, "", config.ChatChatlet, config.VendorApp{}},
+		"connected, on none": {moduletest.Lounge, "chat: {backend: none}\nintegrations: {lounge: {}}\n", config.ChatNone, config.VendorApp{}},
 		"connected to an app that is no chat": {strings.Replace(moduletest.Desk, "category: ", "category: chat #", 1),
-			"integrations: {lounge: {}}\n", config.ChatChatlet, config.VendorChat{}},
-		"connected, and nobody read what it does": {"", "chat: {backend: vendor}\nintegrations: {lounge: {}}\n", config.ChatVendor, config.VendorChat{}},
+			"integrations: {lounge: {}}\n", config.ChatChatlet, config.VendorApp{}},
+		"connected, and nobody read what it does": {"", "chat: {backend: vendor}\nintegrations: {lounge: {}}\n", config.ChatVendor, config.VendorApp{}},
 	} {
 		company := lounging(t, c.file, c.rest)
 		got, on := company.VendorChat()
-		if company.ChatBackendFor() != c.backend || got != c.on || on != (c.on != config.VendorChat{}) {
+		if company.ChatBackendFor() != c.backend || got != c.on || on != (c.on != config.VendorApp{}) {
 			t.Errorf("%s: the company is on %q, and that is %+v (%v); want %q, %+v", name, company.ChatBackendFor(), got, on, c.backend, c.on)
 		}
 	}

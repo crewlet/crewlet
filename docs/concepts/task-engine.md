@@ -6,6 +6,7 @@ A company's work lives in one of two shapes, chosen with one field:
 tracker:
   backend: worklet   # the default: the engine is the tracker
 # backend: jira      # the tracker is Jira, and the engine mirrors none of it
+# backend: linear    # the same, for an app that an installed module connects
 ```
 
 They are opposite answers to the same question, each coherent on its own.
@@ -65,7 +66,7 @@ Task lifecycle lives entirely in Jira and **the engine mirrors none of it**: no 
 
 That is the design, not a gap: a mirror of somebody else's state is a cache with no invalidation story. Missed webhooks, edits in the PM tool's UI and out-of-order retries leave the engine confidently wrong. Keeping nothing means nothing goes stale.
 
-Jira is the one external tracker the field names. Work in **GitHub issues** needs no tracker setting: the [GitHub](../integrations/github.md) integration routes issue webhooks to seats whatever `tracker.backend` says, and agents act through its MCP tools, beside Worklet or with `tracker.backend: none` (the engine runs no tracker).
+The same holds for an app that an installed module connects, which the field names by its connection ([a tracker from a module](../getting-started/configuration.md#tracker)). Work in **GitHub issues** needs no tracker setting: the [GitHub](../integrations/github.md) integration routes issue webhooks to seats whatever `tracker.backend` says, and agents act through its MCP tools, beside Worklet or with `tracker.backend: none` (the engine runs no tracker).
 
 ## What is identical either way
 

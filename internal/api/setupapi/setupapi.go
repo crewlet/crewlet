@@ -709,10 +709,14 @@ type ToolState struct {
 	ManagePath string `json:"manage_path,omitempty"`
 
 	// HeldBy is the Crewlet service the document declares in this surface's
-	// place ("doclet" for Confluence, "worklet" for Jira), so its block cannot
-	// be written beside it; empty where it can. The connect form leaves such a
-	// surface out and says why, rather than meeting the validator's conflict.
-	HeldBy string `json:"held_by,omitempty"`
+	// place ("doclet" for Confluence, "worklet" for Jira), or the connection it
+	// names there, so its block cannot be written beside it; empty where it can.
+	// The connect form leaves such a surface out and says why, by HeldByTitle and
+	// by what the place is, HeldAs (`tracker`, `knowledge`), rather than meeting
+	// the validator's conflict.
+	HeldBy      string `json:"held_by,omitempty"`
+	HeldByTitle string `json:"held_by_title,omitempty"`
+	HeldAs      string `json:"held_as,omitempty"`
 
 	// NeedsOperator is the transient administrator credential the pass asks for
 	// on every run, or null. Never stored.
@@ -959,7 +963,7 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 	var seats []SeatState
 	var configured, enabled bool
 	var guide setup.Guide
-	var managePath, heldBy string
+	var managePath, heldBy, heldByTitle, heldAs string
 	var of *ModuleState
 	inbound := inboundPath(kind)
 	switch kind {
@@ -982,7 +986,9 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 		// app. The route and config field stay as the fallback if Atlassian
 		// retires the admin API.
 		seats = atlassianSeats(roster, s.resolve, atlassian.ProductJira, "Jira", block != nil, false)
-		heldBy = string(company.JiraHeldBy())
+		if heldBy, heldByTitle = string(company.JiraHeldBy()), company.JiraHeldByTitle(); heldBy != "" {
+			heldAs = "tracker"
+		}
 		// The Atlassian blocks have no `enabled` field: presence is the
 		// switch, so a disconnect removes the block and enabled tracks
 		// configured.
@@ -991,7 +997,9 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 		block := company.Integrations.Confluence
 		reqs = confluence.Requirements(block, company.Integrations.Atlassian.IsCloud(), s.resolve)
 		seats = atlassianSeats(roster, s.resolve, atlassian.ProductConfluence, "Confluence", block != nil, false)
-		heldBy = string(company.ConfluenceHeldBy())
+		if heldBy = string(company.ConfluenceHeldBy()); heldBy != "" {
+			heldByTitle, heldAs = "Doclet", "knowledge"
+		}
 		configured, enabled = block != nil, block != nil
 	case integration.KindAtlassian:
 		block := company.Integrations.Atlassian
@@ -1160,6 +1168,8 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 		SeatsRequired: seatsRequired,
 		ManagePath:    managePath,
 		HeldBy:        heldBy,
+		HeldByTitle:   heldByTitle,
+		HeldAs:        heldAs,
 		NeedsOperator: s.passes.Needs(kind),
 	}
 	if base := s.webhookBase; base != "" && state.InboundPath != "" {
@@ -2094,6 +2104,14 @@ func (s *Service) disconnect(w http.ResponseWriter, r *http.Request) {
 		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeConflict, map[string]string{
 			"detail": seataccess.KindNameIn(company, kind) + " can't be disconnected before what rests on it: " + strings.Join(names, ", "),
 			"hint":   "disconnect " + words.And(resting) + " first",
+		})
+		return
+	}
+	// Nor one that the company named as its tracker.
+	if named := company.NamedBy(string(kind)); len(named) > 0 {
+		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeConflict, map[string]string{
+			"detail": seataccess.KindNameIn(company, kind) + " is the company's work tracker, so it can't be disconnected",
+			"hint":   "choose another tracker first: " + words.And(named),
 		})
 		return
 	}

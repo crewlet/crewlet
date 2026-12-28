@@ -82,3 +82,30 @@ func TestWhatProductsRestOnStays(t *testing.T) {
 		}
 	}
 }
+
+// THE COMPANY'S TRACKER IS NOT DISCONNECTED UNDER IT, forced or not: its work would have
+// nowhere to go. One that is connected beside the tracker goes like any other.
+func TestTheCompanysTrackerStays(t *testing.T) {
+	t.Parallel()
+	for backend, stays := range map[string]bool{"backlog": true, "worklet": false} {
+		s := newSurface(t)
+		s.seedDocument(t, strings.Replace(companyDoc, `"name": "Acme",`, `"name": "Acme", "tracker": {"backend": "`+backend+`"},
+	"modules": {"backlog": {"source": "ghcr.io/acme/crewlet-backlog", "version": "1.0.0", "digest": "`+backlogDigest+`"}},
+	"integrations": {"backlog": {"settings": {"url": "https://desk.example.com"}}},`, 1))
+		res := s.do(t, http.MethodDelete, "/setup/integrations/backlog", `{"force": true}`, nil)
+		if !stays {
+			if res.Code != http.StatusOK {
+				t.Errorf("beside %s it goes with %d: %s", backend, res.Code, res.Body)
+			}
+			continue
+		}
+		said := decode(t, res)
+		if res.Code != http.StatusConflict || !strings.Contains(fmt.Sprint(said["detail"]), "is the company's work tracker") ||
+			!strings.Contains(fmt.Sprint(said["hint"]), `"tracker.backend"`) {
+			t.Errorf("a disconnect answered %d: %s", res.Code, res.Body)
+		}
+		if row := s.status.states["backlog"]; row.TearingDown() || s.block(t, "backlog") == nil {
+			t.Errorf("after it the row says %+v, and the document holds %v", row, s.block(t, "backlog"))
+		}
+	}
+}

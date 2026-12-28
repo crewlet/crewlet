@@ -185,6 +185,9 @@ func (e *Engine) dropBlock(
 	if resting := e.Company().Config.RestOn(string(kind)); len(resting) > 0 {
 		return fmt.Errorf("%w: disconnect what rests on it first: %s", integration.ErrBlockNotRemoved, words.And(resting))
 	}
+	if named := e.Company().Config.NamedBy(string(kind)); len(named) > 0 {
+		return fmt.Errorf("%w: the company uses it for its work: change %s first", integration.ErrBlockNotRemoved, words.And(named))
+	}
 	// NO GUARD IS TAKEN HERE: the loop's worker holds it around the whole
 	// teardown and its status write (the Guard wired in `startIntegrations`),
 	// so ctx is the guard's, bounded by [setup.PassDeadline]. [setup.Runner]'s

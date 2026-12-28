@@ -379,6 +379,10 @@ var takenNames = func() map[string]string {
 		"native", "page", "work"} {
 		names[own] = own + " is what the engine calls something of its own"
 	}
+	// A setting names a connection beside these words ([Company.TrackerConnection]).
+	for _, word := range []string{string(TrackerWorklet), string(KnowledgeDoclet), string(TrackerNone)} {
+		names[word] = word + " is what a company writes for a tracker or a knowledge base that is no connection"
+	}
 	return names
 }()
 

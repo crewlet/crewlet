@@ -182,11 +182,11 @@ func TestSchemaEnumsMatchTheValidators(t *testing.T) {
 		// exactly these, so an editor underlines exactly what the engine
 		// refuses.
 		{"RoleCode", "access", strs(CodeAccessTiers)},
-		// The two service backends, which the org projection also hands
-		// every reader as `services`: a value the schema offered and the
+		// The knowledge base, which the org projection also hands every
+		// reader as `services`: a value the schema offered and the
 		// validator refused would be a company an editor passed and no
-		// node would run.
-		{"Tracker", "backend", strs(TrackerBackends)},
+		// node would run. The tracker is no closed set: a connection's
+		// name is one too.
 		{"Knowledge", "backend", strs(KnowledgeBackends)},
 		// AN MCP TOOL'S LEVEL, the default's here and one tool's below,
 		// whose values a map holds: a level the schema offered and the
