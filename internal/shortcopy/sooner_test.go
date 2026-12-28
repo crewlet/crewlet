@@ -62,7 +62,7 @@ func (g *mailGroup) answers(asks map[peerID]question, after time.Duration) {
 				continue
 			}
 			g.w.record.closerAsked[member] = q
-			maps.Copy(next, g.w.answeredCloser(member, g.of("a", after), g.of(string(g.w.record.names[member]), after), g.began.Add(after)))
+			maps.Copy(next, g.w.answeredCloser(member, g.of("a", after), g.of(g.w.record.names[member], after), g.began.Add(after)))
 		}
 		asks = next
 	}

@@ -1044,13 +1044,12 @@ func (r *record) fullest(stream string) (member peerID, short bool) {
 // before is this member's copies as they were when it was asked.
 func (r *record) weigh(theirs, before map[string]streamCopy, now time.Time) {
 	for stream, c := range theirs {
-		member, short := r.fullest(stream)
 		mine, held := r.own[stream]
-		if !held && !short {
+		if _, short := r.fullest(stream); !held && !short {
 			continue
 		}
 		r.itself(stream, mine, before[stream], c, now)
-		member, short = r.fullest(stream) // Which that may have found.
+		member, short := r.fullest(stream) // By what that may have found.
 		p, fullest := pair{stream, c.member}, r.said[member].copies[stream]
 		if d := r.differs[p]; d.last.Equal(now) && !d.unsure {
 			if _, tell := d.told(); tell || !c.dropsOnAcks {

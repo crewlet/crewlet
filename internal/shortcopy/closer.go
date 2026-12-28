@@ -174,8 +174,7 @@ func (r *record) seemsShort(of versus) bool {
 }
 
 // restsFor is how long after a look that said v, over at now, the next one at the same copy begins. found is whether it is one
-// of a row that found it short. After one that
-// found it whole that is so late that the two prove it ([staysFor]).
+// of a row that found it short. After one that found it whole that is so late that the two prove it ([staysFor]).
 //
 // RIGHT AFTER THE FIRST THAT FOUND IT SHORT as long as a look: two that far apart were measured ([row.stands]).
 //
@@ -429,7 +428,7 @@ func (r *record) nextAsked(wants func(r *record, member peerID, now time.Time) b
 	two, is := r.nextPair(now)
 	for member, said := range r.said {
 		// The two wait for an answer on its way, or whoever is asked for itself would always be busy.
-		if !(is && slices.Contains(two[:], member)) && !r.isAsked(member, now) && !said.off && wants(r, member, now) {
+		if (!is || !slices.Contains(two[:], member)) && !r.isAsked(member, now) && !said.off && wants(r, member, now) {
 			asks[member] = question{at: now}
 		}
 	}
