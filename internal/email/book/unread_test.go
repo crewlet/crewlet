@@ -18,10 +18,10 @@ import (
 
 // AN EMAIL IS DECIDED ABOUT WITHOUT A WORD OF WHAT IT SAYS, and in the same way: one server has
 // the text and another one the book. It is the same email to both, its words cost no second
-// check, and it takes the same room.
+// check, other ones that its reader does not see do, and it takes the same room.
 //
-// Mutation: hash the Copy itself in Prints, count its letters in arriving.size, or the Body's in
-// writing.save.
+// Mutation: hash the Copy or the Facts themselves in Prints, count its letters in arriving.size,
+// or the Body's in writing.save.
 func TestAnEmailIsDecidedAboutWithoutItsText(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC)
@@ -41,7 +41,8 @@ func TestAnEmailIsDecidedAboutWithoutItsText(t *testing.T) {
 		t.Fatal(err)
 	}
 	arrival := func(text string) email.Arrival {
-		return email.Arrival{Case: email.Case{Writer: email.Party{Who: email.WhoOutsider, Address: from}, Copy: text},
+		return email.Arrival{Case: email.Case{Writer: email.Party{Who: email.WhoOutsider, Address: from}, Copy: text,
+			Facts: []email.Fact{{Name: "a link with another name", Value: "bank.example"}}},
 			With: "both", Kind: email.KindMail, MessageID: "1@customer.example", Date: now, To: []email.Target{{Agent: "maya"}},
 			Original: strings.NewReader(text), Size: int64(len(text)), Word: email.WordFine, Looks: []email.Look{{Word: email.WordFine}}}
 	}
@@ -66,6 +67,13 @@ func TestAnEmailIsDecidedAboutWithoutItsText(t *testing.T) {
 		say(again, err)
 		other, err := b.Look(t.Context(), a(arrival("Hallo")))
 		say(other, err)
+		anew := arrival("Hello")
+		anew.MessageID = "2@customer.example"
+		words, err := b.Look(t.Context(), a(anew))
+		say(words.Word, err)
+		anew.Facts = []email.Fact{{Name: "a link with another name", Value: "eve.example"}}
+		words, err = b.Look(t.Context(), a(anew))
+		say(words.Word, err)
 		written, err := b.Write(t.Context(), d(draft(first.ID)))
 		say(written, err)
 		used, err := b.Used(t.Context())
@@ -76,8 +84,8 @@ func TestAnEmailIsDecidedAboutWithoutItsText(t *testing.T) {
 	}
 	want := history(whole, func(a email.Arrival) email.Arrival { return a }, func(d email.Draft) email.Draft { return d })
 	got := history(without, func(a email.Arrival) email.Arrival {
-		if a = a.Unread().Unread(); a.Copy != "" || a.Original != nil {
-			t.Errorf("an arrival goes with %q", a.Copy)
+		if a = a.Unread().Unread(); a.Copy != "" || a.Original != nil || len(a.Facts) > 0 {
+			t.Errorf("an arrival goes with %q and %q", a.Copy, a.Facts)
 		}
 		return a
 	}, func(d email.Draft) email.Draft {
@@ -92,8 +100,9 @@ func TestAnEmailIsDecidedAboutWithoutItsText(t *testing.T) {
 		}
 	}
 	if !strings.Contains(want[1], string(email.StateAccepted)) || strings.Contains(want[2], string(email.StateAccepted)) ||
-		!strings.Contains(want[4], fmt.Sprint(2*len("Hello")+len("Dear Tom"+"answer him"+"To: Tom"+"read_page"+"Prices"))) ||
-		!strings.Contains(want[5], book.LimitSpaceNew) {
+		want[3] != string(email.WordFine) || want[4] != "" ||
+		!strings.Contains(want[6], fmt.Sprint(2*len("Hello")+len("Dear Tom"+"answer him"+"To: Tom"+"read_page"+"Prices"))) ||
+		!strings.Contains(want[7], book.LimitSpaceNew) {
 		t.Errorf("the premise: %s", strings.Join(want, "\n"))
 	}
 }
