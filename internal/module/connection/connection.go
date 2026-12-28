@@ -71,15 +71,16 @@ type part struct {
 	named   []string // its scope as the company wrote it, in that order, which want's is not
 }
 
-// Of is the company's connection of that name, or the one its installed module
-// of that name would get. It fails with [ErrNone] where there is neither, and
-// with [config.ErrModuleUnavailable] where this node has not read the module.
+// Of is the company's connection of that name, or the one that its installed module of
+// that name, or a module's product, would get ([config.Company.Connection]). It fails with
+// [ErrNone] where there is neither, and with [config.ErrModuleUnavailable] where this node
+// has not read the module.
 func Of(c *config.Company, name string) (*Connection, error) {
 	if c == nil {
 		return nil, ErrNone
 	}
-	held, made := c.Integrations.Connections[name]
-	return build(c, name, held, made)
+	conn, made := c.Connection(name)
+	return build(c, name, conn, made)
 }
 
 // New is what makes conn under a name of the caller's choice, which a second account at
@@ -132,10 +133,10 @@ func build(c *config.Company, name string, conn config.Connection, made bool) (*
 	}, nil
 }
 
-// Names is every connection of the company's, and every installed module that
+// Names is every connection of the company's, and every installed module and product that
 // would get one of its own name.
 func Names(c *config.Company) []string {
-	names := slices.Collect(maps.Keys(c.Modules))
+	names := slices.AppendSeq(c.Offered(), maps.Keys(c.Modules))
 	for name := range c.Integrations.Connections {
 		if _, installed := c.Modules[c.ConnectionOf(name).Installed]; installed {
 			names = append(names, name)

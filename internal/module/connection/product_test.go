@@ -117,18 +117,83 @@ func TestAProductsFormWritesWhatItRestsOn(t *testing.T) {
 			t.Errorf("%s was made of %+v", name, conn)
 		}
 	}
-	if _, err := connection.Of(c, "suite_ads"); !errors.Is(err, connection.ErrNone) {
-		t.Errorf("a product nobody connected answers by its name alone: %v", err)
+}
+
+// ITS TEST WAITS FOR NOTHING THAT ITS MODULE'S FORM ASKS, though each has an answer by the
+// same name: what the module signs in with is typed there.
+func TestAProductsTestIsMadeWithItsOwnAnswers(t *testing.T) {
+	t.Parallel()
+	const domain, posts = "    domain: {kind: text, label: Domain}\n  check: {by: program}\n", "    json: {account: \"{base.account}\", from: "
+	definition := strings.NewReplacer(
+		domain, "    domain: {kind: text, label: Domain}\n    account: {kind: text, label: Mailbox}\n"+
+			"  check: {post: \"https://mail-{base.region.host}.suite.example.com/v1/search\", writes: false}\n",
+		posts, "    json: {account: \"{company.account}\", from: ").Replace(moduletest.Suite())
+	form := asked(t, theSuites(t, definition, bothProducts, "suite_mail"), suitesKey.read)
+	if r, there := form["account"]; !there || r.Checkable || len(r.CheckWith) > 0 {
+		t.Errorf("an answer the check isn't made with is tried with it (asked: %v): %+v", there, r)
 	}
-	if got := connection.Names(c); !slices.Equal(got, []string{"suite"}) {
-		t.Errorf("there is %q to connect", got)
+}
+
+// ITS PAGES LEAD INTO THE MODULE'S ACCOUNT, and on the atlas it is an account of its own,
+// called by its connection's name only where that is another.
+func TestAProductsPagesAndItsAccount(t *testing.T) {
+	t.Parallel()
+	const category = "category: advertising\n"
+	definition := strings.Replace(moduletest.Suite(), category, category+"pages:\n  home: {label: Overview, url: \"https://ads.suite.example.com/\"}\n"+
+		"  costs: {label: Costs, url: \"https://ads.suite.example.com/{base.account}/costs\"}\n", 1)
+	if got := theSuites(t, definition, bothProducts, "ads_eu").PageValues(suitesKey.read, nil); !reflect.DeepEqual(got, map[string][]string{"base.account": {"acme"}}) {
+		t.Errorf("its pages are filled from %v", got)
+	}
+	for name, want := range map[string][2]string{"suite_ads": {"Acme Ads", ""}, "ads_eu": {"Acme Ads (ads_eu)", "ads_eu"}} {
+		at := theSuites(t, moduletest.Suite(), strings.ReplaceAll(bothProducts, "ads_eu", name), name).AtlasAccount()
+		if at.Vendor != "suite_ads" || [2]string{at.Title, at.Called} != want {
+			t.Errorf("connected as %s it is %s, called %q, of %s; want %q", name, at.Title, at.Called, at.Vendor, want)
+		}
+	}
+}
+
+// A PRODUCT NOBODY CONNECTED ANSWERS BY ITS NAME, as an installed module does, and says first
+// what it rests on. Mutation: leave out the step that sets the module up.
+func TestAProductNobodyConnectedAnswersByItsName(t *testing.T) {
+	t.Parallel()
+	c := suiteOf(t, moduletest.Suite(), "integrations: {suite: {settings: {account: acme}}}\n")
+	if got, want := connection.Names(c), []string{"suite", "suite_ads", "suite_mail"}; !slices.Equal(got, want) {
+		t.Errorf("there is %q to connect, want %q", got, want)
+	}
+	ads, err := connection.Of(c, "suite_ads")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ads.Made || ads.RestsOn() != "suite" || ads.Product != "suite_ads" {
+		t.Errorf("it is %+v, on %q (made: %v)", ads.Ref, ads.RestsOn(), ads.Made)
+	}
+	first := ads.Guide().Prepare[0]
+	if first.Needs != "suite" || first.Title != "Set up Acme Suite first" || first.Text.String() != "Acme Ads works with what Acme Suite is set up with." {
+		t.Errorf("its guide begins with %+v", first)
+	}
+	if slices.ContainsFunc(ads.Base.Guide().Prepare, func(s setup.Step) bool { return s.Needs != "" }) {
+		t.Errorf("the module's own begins with %+v", ads.Base.Guide().Prepare)
+	}
+	other := suiteOf(t, moduletest.Suite(), "integrations: {suite: {}, sms: {base: suite, product: suite_sms}}\n")
+	if of, err := connection.Of(other, "sms"); !errors.Is(err, connection.ErrNone) {
+		t.Errorf("a product the module doesn't have is %+v (%v)", of, err)
+	}
+	none := suiteOf(t, moduletest.Suite(), "")
+	if _, err := connection.Of(none, "suite_ads"); !errors.Is(err, connection.ErrNone) || !slices.Equal(connection.Names(none), []string{"suite"}) {
+		t.Errorf("without a connection to its module it answers %v, of %q", err, connection.Names(none))
 	}
 }
 
 // oneProduct is a look at mail, whose vendor and program are the test's.
 func oneProduct(t *testing.T, definition, document string, sealed variables, h http.HandlerFunc, p asktest.Program) (*connection.Connection, connection.Pass) {
 	t.Helper()
-	c := theSuites(t, definition, document, "suite_mail")
+	return theProduct(t, "suite_mail", definition, document, sealed, h, p)
+}
+
+// theProduct is a look at the connection of that name, as oneProduct is at mail.
+func theProduct(t *testing.T, name, definition, document string, sealed variables, h http.HandlerFunc, p asktest.Program) (*connection.Connection, connection.Pass) {
+	t.Helper()
+	c := theSuites(t, definition, document, name)
 	vendor := httpxtest.InProcess(t, h)
 	base, err := call.New(call.Options{Definition: c.Base.Module, Connection: "suite", Stored: c.Base.Stored(sealed.read), HTTP: vendor})
 	if err != nil {
@@ -181,6 +246,70 @@ func TestAProductPointsAtItsModule(t *testing.T) {
 	}, nil)
 	if found, err = c.Converge(t.Context(), pass); err != nil || len(found) != 1 || found[0].Subject != "integrations.suite_mail" {
 		t.Errorf("a no of the product's own says %+v (%v)", found, err)
+	}
+}
+
+// WHAT RESTS ON THE COMPANY'S SETUP WAITS FOR THE MODULE'S TOO: a program can't tell half a
+// form from one that doesn't work, wherever the half that is missing is asked.
+func TestAProductIsNotFinishedBeforeItsModule(t *testing.T) {
+	t.Parallel()
+	const tools = "\ntools:\n  send:\n"
+	definition := strings.Replace(moduletest.Suite(), tools, "\nchecks:\n  queue:\n    about: How many mails wait.\n    needs: Read mail\n"+
+		"    args: {of: {from: {setting: domain}}}\n    get: https://mail-{base.region.host}.suite.example.com/v1/queues/{args.of}\n    fields: {waiting: waiting}\n    said: \"{waiting} mails wait.\"\n"+tools, 1)
+	for name, tc := range map[string]struct {
+		sealed variables
+		holds  bool
+	}{
+		"without the module's key": {variables{"ACCOUNT": "acme"}, false}, "with it": {suitesKey, true},
+	} {
+		looked := 0
+		c, pass := oneProduct(t, definition, bothProducts, tc.sealed, func(http.ResponseWriter, *http.Request) { t.Error("the vendor was asked") },
+			asktest.Program{"company": func(context.Context, asktest.Question) (any, error) {
+				looked++
+				return ask.CompanyAnswer{}, nil
+			}})
+		holds, err := c.Checks(pass.Sender, pass.Asker, pass.Read, nil).Prober.Holds(t.Context(), "queue")
+		if err != nil || holds != tc.holds || (looked > 0) != tc.holds {
+			t.Errorf("%s its check may be made: %v (%v), and the program looked %d times", name, holds, err, looked)
+		}
+	}
+}
+
+// WHERE THE MODULE'S KEY IS REFUSED, THE AGENT'S OWN IS GOOD: its sync says whose setup to
+// repair, and what the agent signs in with isn't taken for gone.
+func TestAnAgentsLookSaysThatTheModulesKeyIsRefused(t *testing.T) {
+	t.Parallel()
+	const signs = "Authorization: \"Bearer {agent.token}\"}\n\ntools:\n  spent:"
+	definition := strings.Replace(moduletest.Suite(), signs, "X-Session: \"{base.session}\", "+signs, 1)
+	if definition == moduletest.Suite() {
+		t.Fatal("the suite's ads sign in otherwise")
+	}
+	held := variables{"ACCOUNT": "acme", "MODULE_SUITE__KEY": "sk-1", "PRODUCT_ADS_EU__SUITE__SUITE_ADS__TOKEN__ADA": "adas"}
+	c, pass := theProduct(t, "ads_eu", definition, bothProducts, held, func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/sessions") {
+			t.Errorf("the vendor was asked for %s", r.URL)
+		}
+		answers(http.StatusUnauthorized, "The account is closed.")(w, r)
+	}, nil)
+	sealed, ledger := store{Sink: seataccesstest.NewSink()}, seataccesstest.NewLedger()
+	for name, value := range held {
+		if err := sealed.Record(t.Context(), name, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	company := suiteOf(t, definition, bothProducts)
+	vendor, _ := seataccess.VendorOf(company, "ads_eu")
+	if _, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
+		Vendor: vendor, Ledger: ledger, Sink: sealed, Pass: "test", By: "test", Fleet: fleettime.New(nil, nil),
+		Open: seataccess.OpenInput{Config: company, Sink: sealed, Reads: connection.Reads{Connection: c.Name, Sender: pass.Sender, Read: sealed.Held}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rec, _ := ledger.Record("ads_eu", "ada")
+	last := rec.Lanes["ads_eu"].Sync
+	if last.Error == nil || last.Error.Remedy != "Repair the company's own setup of Acme Suite first" ||
+		!strings.Contains(last.Error.Said, "Acme Suite does not take what Crewlet signs in with") {
+		t.Errorf("the sync says %+v", last.Error)
 	}
 }
 
@@ -298,5 +427,9 @@ roles:
 	}
 	if _, err := c.SetOut(t.Context(), reads, connection.Trip{Name: "approve", Agent: seataccess.SeatRef{Handle: "ada"}, Fleet: fleettime.New(nil, nil)}, tripState); !errors.Is(err, down) {
 		t.Errorf("then a trip begins with %v", err)
+	}
+	reads.Records = nil
+	if err := sync(); err == nil || !strings.Contains(err.Error(), "nothing here reads the accounts at") || told["accounts"] != nil {
+		t.Errorf("where nothing reads a ledger the sync ends with %v, and the program is told %+v", err, told["accounts"])
 	}
 }
