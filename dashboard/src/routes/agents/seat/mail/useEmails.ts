@@ -23,8 +23,8 @@ export interface Emails extends Paged<EmailRow, EmailsAnswer> {
 /**
  * What `email_messages` answers to `asked`, and nothing asked at all while not `enabled`.
  *
- * ROWS STAND UNDER THEIR OWN QUESTION ALONE. Where a new one is refused or finds no engine, the last
- * one's rows are gone: under one person's address they would be everybody's.
+ * ROWS STAND UNDER THEIR OWN QUESTION ALONE. While a new one is on its way, and where it fails, the
+ * last one's rows are gone: under one person's address they would be everybody's.
  */
 export function useEmails(asked: Record<string, unknown>, enabled = true): Emails {
   const { socket } = useClient();
@@ -45,10 +45,6 @@ export function useEmails(asked: Record<string, unknown>, enabled = true): Email
     idOf,
     nextOf,
   );
-  const others = first.error !== null && first.ofLastQuestion;
-  return {
-    ...paged,
-    detail: first.detail,
-    ...(others ? { items: [], answers: [], more: false } : {}),
-  };
+  const none = { items: [], answers: [], more: false, loading: first.error === null };
+  return { ...paged, detail: first.detail, ...(first.ofLastQuestion ? none : {}) };
 }

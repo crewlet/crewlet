@@ -229,7 +229,8 @@ function Talks({
     <div className={bare ? undefined : "split thread-split"}>
       <Card padding="none">
         {mails.loading && !first && (
-          <Skeleton variant="text" rows={4} label={`Loading ${seat.name}'s email`} />
+          // HELD, so that a filter whose answer is there at once draws no grey lines before it.
+          <Skeleton variant="text" rows={4} label={`Loading ${seat.name}'s email`} held />
         )}
         <QueryState
           error={mails.error}

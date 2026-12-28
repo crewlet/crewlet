@@ -225,21 +225,26 @@ describe("the list", () => {
 
   // ROWS STAND UNDER THEIR OWN QUESTION ALONE. The engine refuses an address with a slip in it, so
   // that nobody who looks for one person's emails gets everybody's. Mutation: go on drawing the
-  // rows of the question before, which is what the hook holds.
-  test("under a question that fails stands no email of another one", async () => {
+  // rows of the question before, which is what the hook holds, while the next one is asked or once
+  // it failed.
+  test("under a question that is asked or fails stands no email of another one", async () => {
     const detail = "`address` is one address, such as tom@example.com";
+    let fails = () => {};
     await opened([], {
       over: {
         email_messages: (asked: Record<string, unknown>) =>
           asked.address
             ? Promise.reject(new QueryError("bad_params", null, detail))
             : asked.state
-              ? Promise.reject(new QueryError("query_failed"))
+              ? new Promise((_, reject) => (fails = () => reject(new QueryError("query_failed"))))
               : page(LIST),
       },
     });
     expect(entries()).toHaveLength(6);
     fireEvent.click(screen.getByRole("radio", { name: "Sent" }));
+    expect(entries()).toEqual([]);
+    expect(await screen.findByText("Loading Maya's email")).toBeTruthy();
+    act(() => fails());
     expect(await screen.findByRole("alert")).toBeTruthy();
     expect(entries()).toEqual([]);
     fireEvent.click(screen.getByRole("radio", { name: "All" }));
