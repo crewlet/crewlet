@@ -2,6 +2,7 @@ package executor
 
 import (
 	"bytes"
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -355,7 +356,7 @@ var spendGapRows = map[string]spendGapRow{
 	HermesName: {Cases: append(slices.Clone(usageLines), types.SpendWhySummaryUnstated)},
 	PiName:     {Cases: usageLines},
 	AntigravityCLIName: {Cases: []types.SpendGapWhy{types.SpendWhyStreamMissing, types.SpendWhyUsageLineUnread,
-		types.SpendWhyEndedUnsaid, types.SpendWhyInterrupted}},
+		types.SpendWhyEndedUnsaid, types.SpendWhyInterrupted, types.SpendWhySearchUncounted}},
 }
 
 // EVERY REGISTERED RUNNER DECLARES WHAT ITS SPEND READ CAN MISS: the reasons
@@ -473,21 +474,31 @@ func TestASkippedUsageLineMarksItsRun(t *testing.T) {
 	}
 }
 
-// AN ANTIGRAVITY CLI RUN'S SPEND IS MARKED WHERE ITS STREAM FALLS SHORT: no
-// event at all is unknown; a stream that ended with no result, a run killed
-// inside a checkpoint or a response agy writes only once done, is cut, or
-// unknown where nothing was stated; a skipped checkpoint whose tail shows its
-// usage is charged, never counted as a step; a run interrupted while it worked
-// is cut; and a whole run marks nothing.
+// AN ANTIGRAVITY CLI RUN'S SPEND IS MARKED WHERE ITS STREAM FALLS SHORT: unknown with
+// no event at all; cut, or unknown where nothing was stated, with no result, as a run
+// killed inside a response or a checkpoint, and interrupted at work; and cut by a web
+// search's own request, unless a hook or the API refused it or the agent has no such tool
+// (each error as 1.5.30 and 1.6.4 write it), where nothing else falls short. A skipped
+// checkpoint whose tail shows its usage is charged, never a step.
 //
-// Mutation: drop a case of agyEvents.spendGap, stop charging a skipped
-// checkpoint, or count a skipped checkpoint as a step, and a row here goes
-// red.
+// Mutation: drop a case of agyEvents.spendGap, stop charging a skipped checkpoint, count
+// one as a step, mark a run whose search was refused, take another tool for a search or a
+// search's word before an interruption's, and a row here goes red.
 func TestEveryAntigravitySpendGapIsMarked(t *testing.T) {
 	t.Parallel()
 	response := `{"event":"step_update","step_update":{"step_index":1,"state":"DONE",` +
 		`"step_type":"agent_response","text_delta":"hi","usage":{"input_tokens":10,"output_tokens":2}}}`
 	result := `{"event":"result","result":{"conversation_id":"c1","status":"SUCCESS","response":"hi"}}`
+	interrupted := `{"event":"result","result":{"status":"ERROR","error":"interrupted","finished_reason":"interrupted"}}`
+	search := func(state, words string) string {
+		failed, _ := json.Marshal(map[string]string{"type": "TOOL_ERROR", "message": words})
+		if words == "" {
+			failed = []byte("null")
+		}
+		return `{"event":"step_update","step_update":{"step_index":2,"state":"` + state + `","step_type":"tool",` +
+			`"tool_name":"search_web","tool_info":{"name":"search_web","parameters":{"query":"q"},"error":` +
+			string(failed) + `}}}`
+	}
 	for _, c := range []struct {
 		name  string
 		lines []string
@@ -501,8 +512,20 @@ func TestEveryAntigravitySpendGapIsMarked(t *testing.T) {
 		{"killed after a response", []string{response}, types.SpendCut, types.SpendWhyEndedUnsaid},
 		{"killed before any", []string{`{"event":"init","conversation_id":"c1"}`}, types.SpendUnknown,
 			types.SpendWhyEndedUnsaid},
-		{"interrupted", []string{response, `{"event":"result","result":{"status":"ERROR","error":"interrupted",` +
-			`"finished_reason":"interrupted"}}`}, types.SpendCut, types.SpendWhyInterrupted},
+		{"interrupted", []string{response, interrupted}, types.SpendCut, types.SpendWhyInterrupted},
+		{"a web search", []string{response, search("ACTIVE", ""), search("DONE", ""), result}, types.SpendCut,
+			types.SpendWhySearchUncounted},
+		{"a search that lost its connection", []string{response, search("ERROR",
+			`GenerateContent failed: Post "https://example.com": EOF`), result}, types.SpendCut, types.SpendWhySearchUncounted},
+		{"a search the API refused", []string{response, search("ERROR",
+			"GenerateContent failed: Error 429, Message: slow down, Status: INTERNAL, Details: []"), result}, "", ""},
+		{"a search a hook refused", []string{response, search("ERROR",
+			"tool call denied by pre-tool hook: no"), result}, "", ""},
+		{"a search the agent has no tool for", []string{response, search("ERROR",
+			`unknown tool: "search_web" — check spelling`), result}, "", ""},
+		{"a web search, then interrupted", []string{response, search("DONE", ""), interrupted}, types.SpendCut,
+			types.SpendWhyInterrupted},
+		{"a command", []string{response, strings.ReplaceAll(search("DONE", ""), agyWebSearch, agyRunCommand), result}, "", ""},
 	} {
 		got, why := gapOf(&agyEvents{}, strings.Join(c.lines, "\n"))
 		if got != c.want || why != c.why {
@@ -518,5 +541,29 @@ func TestEveryAntigravitySpendGapIsMarked(t *testing.T) {
 	if got, why := d.spendGap(); got != "" || d.Requests() != 1 || d.spent.InputTokens != 40 {
 		t.Errorf("a skipped checkpoint showing its usage marks %q (%q), counts %d steps and charges %d "+
 			"input, want none, the response's 1 and 40", got, why, d.Requests(), d.spent.InputTokens)
+	}
+}
+
+// A WEB SEARCH IS READ OFF THE STREAM BOTH RELEASES WRITE: its run is cut by the request nothing states,
+// is charged its own two alone, and is seen to have read the web. Recorded from 1.5.30 and 1.6.4.
+//
+// Mutations, each red: name the tool otherwise, or leave the web mark out.
+func TestARecordedAntigravityWebSearchIsCutAndSeen(t *testing.T) {
+	t.Parallel()
+	for _, release := range []string{"1.5.30", "1.6.4"} {
+		raw := fixtureAt(t, "testdata/agy/"+release+"/search.stream.jsonl")
+		res := AntigravityCLI{}.Parse([]byte(raw))
+		if !res.Success || res.Text != "W1" || res.Turns != 2 || res.InputTokens != 142022 {
+			t.Errorf("%s: success %v, answer %q, %d requests, %d input tokens (%s); want W1 of 2 and 142022", release,
+				res.Success, res.Text, res.Turns, res.InputTokens, res.Error)
+		}
+		if gap, why := gapOf(&agyEvents{}, raw); gap != types.SpendCut || why != types.SpendWhySearchUncounted {
+			t.Errorf("%s: the spend is marked %q (%q), want cut by the search", release, gap, why)
+		}
+		if !slices.ContainsFunc(harnessMemory[AntigravityCLIName].WebMarks, func(mark string) bool {
+			return strings.Contains(raw, mark)
+		}) {
+			t.Errorf("%s: nothing in the stream marks a run that searched the web", release)
+		}
 	}
 }
