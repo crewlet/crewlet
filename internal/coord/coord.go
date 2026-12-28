@@ -581,7 +581,7 @@ type AcquireOptions struct {
 	// one that may wait, as a tracker walk's does, stays gated. Node presence:
 	// a newer node unable to register is missing from the roster, with the seats
 	// it holds and all it says of itself. Non-seat work: a fleet duty and a hold on one
-	// (internal/schedule), a server's OAuth renewal lease (internal/engine),
+	// (internal/schedule), a short lease on a piece of work (internal/engine),
 	// the taker and runner leases ([ClassTaker], [ClassAssistantRunner]) and a
 	// person's control of a run's browser.
 	//
