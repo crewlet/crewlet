@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"net/smtp"
 	"net/textproto"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -23,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/door"
 	"github.com/crewlet/crewlet/internal/email/mailready"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
@@ -43,8 +45,13 @@ func aRealMailServer(t *testing.T, model llm.Provider) *realMailServer {
 	config.RunEmailInTests()
 	s, o := &realMailServer{}, aWorld(mailOne)
 	o.has["TXT client.example"] = []string{"v=spf1 ip4:" + mailTwo.String() + " -all"}
+	seen, err := metrics.New()
+	if err != nil {
+		t.Fatal(err)
+	}
 	s.Engine = newSandboxNodeWith(t, parseCompany(t, emailDoc), func(opts *Options) {
 		opts.Bootstrap.Node.Roles = []string{string(placement.RoleData), string(placement.RoleMail)}
+		opts.Metrics = seen
 		opts.email = func(e *Engine) {
 			e.Company().Checkers = map[string]llm.Provider{"big": model, "other": model}
 			world := o.asks(e).email.world
@@ -137,8 +144,13 @@ func (s *realMailServer) brings(ctx context.Context) error {
 func TestAnEmailComesAllTheWayIn(t *testing.T) {
 	t.Parallel()
 	s := aRealMailServer(t, &promptModel{word: "fine"})
-	if got := s.mailStatus(); len(got.Tests) != 12 || got.State != coord.MailOpen {
-		t.Fatalf("the mail server says %+v", got)
+	var asked []string
+	for _, test := range s.mailStatus().Tests {
+		asked = append(asked, test.Name)
+	}
+	if want := []string{"builds", "check_model", "check_second_model", "address", "dns", "reverse_name", "out_25", "boxes_25",
+		"other_boxes_25", "port", "lock", "memory", "room"}; !slices.Equal(asked, want) {
+		t.Fatalf("the door is open, and these said yes: %q, want %q", asked, want)
 	}
 	if err := s.brings(t.Context()); err != nil {
 		t.Fatalf("Ada's server hears %v", err)
@@ -207,8 +219,8 @@ func TestSwitchingOffSaysNoYes(t *testing.T) {
 	heard := make(chan error, 1)
 	go func() { heard <- s.brings(t.Context()) }()
 	<-model.asked
-	if _, stopped, err := s.backends.Fleet.CreateEmailStop(t.Context(), coord.EmailStop{By: "jane-doe", Reason: "a customer complained",
-		At: time.Now()}); err != nil || !stopped {
+	if _, stopped, err := s.backends.Fleet.CreateEmailStop(t.Context(), coord.EmailStop{By: "jane-doe", ByKind: iam.ActorHuman,
+		Reason: "a customer complained", At: time.Now()}); err != nil || !stopped {
 		t.Fatalf("stop email: %t, %v", stopped, err)
 	}
 	waitFor(t, "the stop to be heard of", func() bool { return s.emailOn() != nil })

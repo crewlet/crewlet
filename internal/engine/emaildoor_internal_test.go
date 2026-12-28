@@ -69,6 +69,13 @@ type portRig struct {
 	from    netip.Addr         // where they come from, the zero address for where they do
 }
 
+// meets has e meet a world in which nobody answers, but for what the case changes of it.
+func meets(e *Engine, change func(*emailWorld)) {
+	world := e.emailOutside()
+	change(&world)
+	e.email.world = &world
+}
+
 // newPortRig starts a mail server with the tests called names, of which each said yes, and waits for
 // its port.
 func newPortRig(t *testing.T, names ...string) *portRig {
@@ -82,7 +89,7 @@ func newPortRig(t *testing.T, names ...string) *portRig {
 		t.Fatal(err)
 	}
 	r.e.metrics, r.e.email.book = r.seen, newSharedBook()
-	r.e.email.world = &emailWorld{names: silentDNS{}, cards: func() []netip.Addr { return nil }, listen: r.listen, client: r.client, locks: canLock}
+	meets(r.e, func(w *emailWorld) { w.listen, w.client = r.listen, r.client })
 	for _, name := range names {
 		r.e.email.tests = append(r.e.email.tests, (&scriptedTest{answer: coord.MailYes}).test(name, true, name != "dns"))
 	}
@@ -163,8 +170,11 @@ func (r *portRig) counted() map[door.Outcome]int {
 }
 
 const (
-	comesFromInside = "421 4.7.0 This connection comes from inside a network, so nobody can tell who wrote. Try again later."
-	comesLater      = "421 4.3.2 The message can't be taken at the moment. Try again later."
+	comesFromInside = "421 4.7.0 This connection comes from inside a network, so nobody can tell who wrote. Try again later." + turnTo
+	comesLater      = "421 4.3.2 The message can't be taken at the moment. Try again later." + turnTo
+
+	// turnTo is where a person can turn, which each such line ends with.
+	turnTo = " Contact: https://example.com/contact"
 )
 
 // THE PORT IS OPEN ONLY WHILE ALL OF IT HOLDS: email is on, nobody stopped it, the company isn't on
@@ -293,7 +303,7 @@ func TestNothingElseIsTriedWithoutALock(t *testing.T) {
 	var asked []string
 	due := func(locks func() error) []string {
 		asked = nil
-		e.email.world = &emailWorld{names: silentDNS{}, cards: func() []netip.Addr { return nil }, locks: locks}
+		meets(e, func(w *emailWorld) { w.locks = locks })
 		e.email.server.found = map[string]emailFound{emailAddressTest: {of: e.Company(), MailTest: coord.MailTest{Answer: coord.MailYes}}}
 		for _, test := range e.emailTests() {
 			if e.emailTestDue(test) {
@@ -328,7 +338,7 @@ func TestAPortInUseStopsNoNode(t *testing.T) {
 	e.adoptCompanyHold(t.Context(), nil)
 	e.boot.Mail.Host, e.boot.Mail.Port = "127.0.0.1", other.Addr().(*net.TCPAddr).Port
 	e.email.book = newSharedBook()
-	e.email.world = &emailWorld{names: silentDNS{}, listen: listenAt, client: clientOf, locks: canLock}
+	meets(e, func(w *emailWorld) { w.listen = listenAt })
 	port := emailTest{name: emailPortTest, always: true, shuts: true, run: e.testEmailPort}
 	e.email.tests = []emailTest{port}
 	e.startEmail(t.Context())
@@ -359,10 +369,11 @@ func TestAPortThatIsTakenAfterItsTestShutsTheDoor(t *testing.T) {
 	e.adoptEmailStop(t.Context(), nil)
 	e.adoptCompanyHold(t.Context(), nil)
 	e.email.book = newSharedBook()
-	e.email.world = &emailWorld{names: silentDNS{}, client: clientOf, locks: canLock,
-		listen: func(context.Context, string) (*net.TCPListener, error) {
+	meets(e, func(w *emailWorld) {
+		w.listen = func(context.Context, string) (*net.TCPListener, error) {
 			return nil, &net.OpError{Op: "listen", Err: os.NewSyscallError("bind", syscall.EADDRINUSE)}
-		}}
+		}
+	})
 	e.email.tests = []emailTest{(&scriptedTest{answer: coord.MailYes}).test(emailPortTest, true, true)}
 	e.startEmail(t.Context())
 	defer e.stopEmail()
@@ -567,7 +578,6 @@ func TestAServerThatCantTellWhoComesSaysSo(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		e := readyEmailNode(t, coordmem.NewFleet(), "node-a", emailCompany(t, emailDoc))
 		e.email.server.state = coord.MailOpen
-		e.email.world = &emailWorld{listen: noPort}
 		e.email.entrance.at = &emailListener{} // open, so that its test tries no port
 		says := func(what string, clients int, since time.Duration) {
 			t.Helper()
