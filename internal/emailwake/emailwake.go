@@ -9,7 +9,9 @@
 // in the engine's fence, and before it what the engine knows: who wrote and what proves it,
 // whom the turn works for and what they may get, until when they wait for an answer, and
 // where the company's people open the email as it came. Of an email that goes on in a thread
-// only that one is given, since its conversation goes on as well.
+// only that one is given, since its conversation goes on as well. One from a system that the
+// company listed has the job on top that the company gave the agent for it: that is the
+// company's word, and the email below it is nobody's order.
 //
 // AN EMAIL OF ITS OWN that needs it once more ([Told]): the check wants other words, or it
 // will not leave or did not arrive. The reason is one of a closed list and said in the
@@ -29,8 +31,8 @@
 // # Whom the turn works for
 //
 // Whoever is on the other side of the thread, in both cases: one of the company's people as
-// in chat, an outsider by the thread they wrote in ([types.OutsiderOf]), and for a system
-// that the company listed the agent itself. The conversation is the thread
+// in chat, an outsider by the thread they wrote in ([types.OutsiderOf]), and for a system or a
+// site that the company listed the agent itself. The conversation is the thread
 // ([types.EmailConversation]).
 package emailwake
 
@@ -85,6 +87,10 @@ type Request struct {
 	Name    string    `json:"name,omitempty" untrusted:"name"`
 	Seat    string    `json:"seat,omitempty"`
 	Proof   string    `json:"proof,omitempty"`
+
+	// Task is the agent's job with an email of a system that the company listed, in the words of
+	// the company's settings as they are when the wake is asked for.
+	Task string `json:"task,omitempty"`
 
 	// Text is what the email says: the reading copy of one that came, and the agent's own
 	// words of one it wrote.
