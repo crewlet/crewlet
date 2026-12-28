@@ -51,7 +51,11 @@ type BootHealth struct {
 	Status  string `json:"status"`
 	Node    string `json:"node"`
 	Version string `json:"version"`
-	Phase   string `json:"phase"`
+	// Phase is a starting node's, Failed one's whose engine can't run, and Stopped one's that
+	// somebody stopped.
+	Phase   string         `json:"phase,omitempty"`
+	Failed  *EngineFailed  `json:"failed,omitempty"`
+	Stopped *EngineStopped `json:"stopped,omitempty"`
 }
 
 // Boot answers a node's listeners while the node starts: /ready answers 503
@@ -69,6 +73,9 @@ type Boot struct {
 	node      string
 	recovered atomic.Bool
 	stopping  atomic.Bool
+	// standIn is what it knows of the engine it stands in for, nil on a node that starts one
+	// ([Boot.down]).
+	standIn   *standIn
 	api       http.Handler
 	public    http.Handler
 	artifacts http.Handler
@@ -78,13 +85,17 @@ type Boot struct {
 // nodeID — the name its engine will run under, resolved the way the engine
 // resolves it.
 func NewBoot(bootstrap *config.Bootstrap, nodeID string) (*Boot, error) {
+	return newBoot(bootstrap, nodeID, nil)
+}
+
+func newBoot(bootstrap *config.Bootstrap, nodeID string, in *standIn) (*Boot, error) {
 	switch {
 	case bootstrap == nil:
 		return nil, errors.New("api: the boot surface needs the node's Tier A")
 	case strings.TrimSpace(nodeID) == "":
 		return nil, errors.New("api: the boot surface needs the node id its answers name")
 	}
-	b := &Boot{node: nodeID}
+	b := &Boot{node: nodeID, standIn: in}
 	profile := bootstrap.Profile(nodeID)
 	ingress, public := profile.RunsIngress(), bootstrap.API.Public.Enabled()
 	// THE BROWSER POSTURE the node will answer in: the full surface's CORS
@@ -99,14 +110,20 @@ func NewBoot(bootstrap *config.Bootstrap, nodeID string) (*Boot, error) {
 	// where it runs seats, the two routes its own boxes dial to this host's
 	// loopback alone ([Probes]); every other path is the mux's own 404 or
 	// 405, which says no more than the mux's 404 does once it serves.
+	refusing := func(orders bool) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) { b.refuse(w, r, orders) }
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", b.serveHealth)
 	mux.HandleFunc("GET /ready", b.serveReady)
 	switch {
 	case ingress:
-		mux.HandleFunc("/", b.refuse)
+		mux.HandleFunc("/", refusing(in != nil))
+		if in != nil {
+			b.mountOrders(mux)
+		}
 	case profile.RunsSeats():
-		boxes := thisHostAlone(http.HandlerFunc(b.refuse))
+		boxes := thisHostAlone(refusing(false))
 		mux.Handle(mcpbridge.PathPrefix, boxes)
 		mux.Handle(auth.OTLPPrefix, boxes)
 	}
@@ -125,7 +142,7 @@ func NewBoot(bootstrap *config.Bootstrap, nodeID string) (*Boot, error) {
 	// binds ([PublicListener]): every route outside parties call. Anything
 	// else is the mux's own 404, what [partition] answers there, byte for
 	// byte.
-	refused := posture(http.HandlerFunc(b.refuse))
+	refused := posture(refusing(false))
 	b.public = servedOn(bootstrap, true, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !ingress || !auth.Public(r.URL.Path) {
 			httpjson.NoRoute(w, r)
@@ -158,11 +175,14 @@ func (b *Boot) Public() http.Handler { return b.public }
 // starts, or nil on a node that binds no listener for it ([ArtifactsListener]).
 func (b *Boot) Artifacts() http.Handler { return b.artifacts }
 
-// retryAfter is the Retry-After a refusal carries now: a starting node's, or a
-// drain's once a stop has begun.
+// retryAfter is the Retry-After a refusal carries now: a drain's once a stop has begun, that of
+// an engine that is down ([whyDown]), or a starting node's.
 func (b *Boot) retryAfter() time.Duration {
 	if b.stopping.Load() {
 		return DrainRetryAfter
+	}
+	if down := b.down(); down != nil {
+		return down.retryAfter()
 	}
 	return BootRetryAfter
 }
@@ -176,13 +196,17 @@ func (b *Boot) Recovered() { b.recovered.Store(true) }
 func (b *Boot) Stopping() { b.stopping.Store(true) }
 
 // Health is what /health answers now, and the status it answers it with: 503
-// while the node recovers, 200 once it has.
+// while the node recovers, 200 once it has, and 503 where no engine runs.
 func (b *Boot) Health() (BootHealth, int) {
-	body := BootHealth{Status: StatusStarting, Node: b.node, Version: version.String(),
-		Phase: PhaseRecovering}
+	body := BootHealth{Status: StatusStarting, Node: b.node, Version: version.String()}
 	status := http.StatusServiceUnavailable
-	if b.recovered.Load() {
+	switch down := b.down(); {
+	case down != nil:
+		down.health(&body)
+	case b.recovered.Load():
 		body.Phase, status = PhasePreparing, http.StatusOK
+	default:
+		body.Phase = PhaseRecovering
 	}
 	// SHUTTING DOWN OUTRANKS STARTING, as it outranks every status: a node
 	// that was told to stop is stopping, whatever else is true of it.
@@ -205,8 +229,11 @@ func (b *Boot) serveHealth(w http.ResponseWriter, _ *http.Request) {
 // reconciler's words, since no reconciler exists to have concluded one.
 func (b *Boot) serveReady(w http.ResponseWriter, _ *http.Request) {
 	body := Readiness{Node: b.node, Reason: ReasonStarting}
-	if b.stopping.Load() {
+	switch down := b.down(); {
+	case b.stopping.Load():
 		body.Draining, body.Reason = true, ReasonDraining
+	case down != nil:
+		body.Reason = string(down.code())
 	}
 	writeJSON(w, http.StatusServiceUnavailable, body)
 }
@@ -221,33 +248,46 @@ func (b *Boot) serveReady(w http.ResponseWriter, _ *http.Request) {
 // dial on a node that runs seats, served to this host's loopback alone
 // ([Probes]), so a box whose run outlived the last process calls back while it
 // restarts. No caller waits for a route that will never be there.
-func (b *Boot) refuse(w http.ResponseWriter, r *http.Request) {
+//
+// orders is whether the listener takes an administrator's ([Boot.mountOrders]).
+func (b *Boot) refuse(w http.ResponseWriter, r *http.Request, orders bool) {
 	// DEBUG, not info: a vendor holding a delivery retries it, and a line per
 	// retry for the whole of a long boot is noise. The path only, never the
 	// query, which is where a Confluence Cloud delivery carries its token —
 	// and not all of the path where a credential rides in it ([loggedRoute]).
-	log.DebugContext(r.Context(), "api_refused_while_starting", "method", r.Method, "route", loggedRoute(r.URL.Path))
-	if b.stopping.Load() {
-		httpjson.UnavailableWith(w, httpjson.CodeDraining, httpjson.RetrySeconds(DrainRetryAfter),
-			httpjson.Detail{
-				"detail": "this node was told to stop before it finished starting, " +
-					"and serves nothing",
-				"hint": "retry against another node, or once this one has restarted",
-			})
+	code, detail := b.refusal(r)
+	log.DebugContext(r.Context(), "api_refused_before_serving", "code", code, "method", r.Method,
+		"route", loggedRoute(r.URL.Path))
+	if browses(r) {
+		b.servePage(w, r, orders)
 		return
 	}
+	httpjson.UnavailableWith(w, code, httpjson.RetrySeconds(b.retryAfter()), detail)
+}
+
+// refusal is why the node serves nothing now, and what its answer to r says of it.
+func (b *Boot) refusal(r *http.Request) (httpjson.Code, httpjson.Detail) {
 	detail := "this node is recovering what it holds (its store, its broker and " +
 		"its copy of the estate) and serves nothing until it has started"
-	if b.recovered.Load() {
+	switch down := b.down(); {
+	case b.stopping.Load():
+		return httpjson.CodeDraining, httpjson.Detail{
+			"detail": "this node was told to stop before it finished starting, " +
+				"and serves nothing",
+			"hint": "retry against another node, or once this one has restarted",
+		}
+	case down != nil:
+		_, admin := b.standIn.admins.Caller(r)
+		return down.code(), down.refusal(b.node, admin)
+	case b.recovered.Load():
 		detail = "this node has recovered what it holds and is bringing up what " +
 			"its company configures; it serves nothing until it has started"
 	}
-	httpjson.UnavailableWith(w, httpjson.CodeStarting, httpjson.RetrySeconds(BootRetryAfter),
-		httpjson.Detail{
-			"detail": detail,
-			"hint": "retry after the Retry-After: once the node serves, /health stops " +
-				"answering status \"starting\" and /ready stops naming reason \"starting\"",
-		})
+	return httpjson.CodeStarting, httpjson.Detail{
+		"detail": detail,
+		"hint": "retry after the Retry-After: once the node serves, /health stops " +
+			"answering status \"starting\" and /ready stops naming reason \"starting\"",
+	}
 }
 
 // loggedRoute is the path a refusal's log line names: the request's own, with

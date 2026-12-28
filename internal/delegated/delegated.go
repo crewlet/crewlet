@@ -85,9 +85,10 @@ const (
 	// KindDeploy is deploying one commit that holds a set of merged changes
 	// to an environment.
 	KindDeploy Kind = "deploy"
-	// KindAdSpend is a growth integration's call that starts or raises ad
-	// spend (internal/growth's spend class): never delegated.
-	KindAdSpend Kind = "ad_spend"
+	// KindSpend is an integration's call that spends money or raises what may
+	// be spent, such as an ad campaign's budget or a refund (internal/growth's
+	// spend class): never delegated.
+	KindSpend Kind = "spend"
 	// KindPublicPost is a growth integration's call that publishes to
 	// customers, or retracts what it published: never delegated.
 	KindPublicPost Kind = "public_post"
@@ -102,7 +103,7 @@ const (
 
 // Kinds is every act, the delegable first.
 func Kinds() []Kind {
-	return []Kind{KindSSHOperate, KindPRMerge, KindDeploy, KindAdSpend, KindPublicPost, KindAccountAdmin, KindOther}
+	return []Kind{KindSSHOperate, KindPRMerge, KindDeploy, KindSpend, KindPublicPost, KindAccountAdmin, KindOther}
 }
 
 // Valid reports whether k is an act this build knows.
@@ -110,7 +111,7 @@ func (k Kind) Valid() bool { return slices.Contains(Kinds(), k) }
 
 // NeverDelegated is every act a person alone decides: the growth acts, which
 // an admin answers at a fresh step-up (ADR-0171), and other.
-func NeverDelegated() []Kind { return []Kind{KindAdSpend, KindPublicPost, KindAccountAdmin, KindOther} }
+func NeverDelegated() []Kind { return []Kind{KindSpend, KindPublicPost, KindAccountAdmin, KindOther} }
 
 // Delegable reports whether a rule may delegate k: a known act outside
 // [NeverDelegated], a closed set so an act added later is never delegable by

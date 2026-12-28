@@ -11,8 +11,10 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -21,6 +23,7 @@ import (
 	"github.com/crewlet/crewlet/internal/procgroup/procgrouptest"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/providers/llm/chain"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/childrun"
 )
 
 // fakeStubborn is the fake harness's SIGTERM-survivor mode.
@@ -99,6 +102,7 @@ func TestCancellingACallReapsTheWholeTree(t *testing.T) {
 		"FAKE_STUBBORN": "1", "FAKE_PIDFILE": pidFile,
 	}, nil)
 	p.termGrace = witnessGrace
+	given := gracesGiven(p)
 
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
@@ -113,13 +117,12 @@ func TestCancellingACallReapsTheWholeTree(t *testing.T) {
 	t.Cleanup(func() { reapTree(grandchild) })
 
 	cancel()
-	cancelled := time.Now()
 	select {
 	case <-done:
 	case <-time.After(30 * time.Second):
 		t.Fatal("Complete never returned after the caller cancelled")
 	}
-	assertLetGoAtTheProvidersGrace(t, "a seat's call", time.Since(cancelled))
+	assertGivenTheProvidersGrace(t, "a seat's call", given())
 
 	if !procgrouptest.AwaitGone(t, grandchild, 10*time.Second) {
 		t.Fatalf("grandchild %d survived the cancelled call: the reap runs on "+
@@ -147,6 +150,7 @@ func TestACancelledCredentialCommandIsLetGoAfterTheGrace(t *testing.T) {
 	p.profile.StatusArgs = []string{"-test.run=TestFakeHarness"}
 	p.env = fakeChildEnv(map[string]string{"FAKE_STUBBORN": "1", "FAKE_PIDFILE": pidFile})
 	p.termGrace = witnessGrace
+	given := gracesGiven(p)
 
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
@@ -160,7 +164,6 @@ func TestACancelledCredentialCommandIsLetGoAfterTheGrace(t *testing.T) {
 	t.Cleanup(func() { _ = syscall.Kill(grandchild, syscall.SIGKILL) })
 
 	cancel()
-	cancelled := time.Now()
 	select {
 	case err := <-done:
 		if err == nil {
@@ -170,30 +173,46 @@ func TestACancelledCredentialCommandIsLetGoAfterTheGrace(t *testing.T) {
 		t.Fatal("Status never returned after its context was cancelled: nothing " +
 			"bounds the wait on a pipe a forked helper holds open")
 	}
-	assertLetGoAtTheProvidersGrace(t, "a credential command", time.Since(cancelled))
+	assertGivenTheProvidersGrace(t, "a credential command", given())
 }
 
 // witnessGrace is the termination grace the cases that wait one out run at.
-// Any positive figure would do — each case cancels only once its stubborn tree
-// is up, its grandchild having announced itself after ignoring SIGTERM — and
-// this one is short enough that a kill costs the suite nothing while far
-// enough under [termGrace] to tell the two apart.
+// Any positive figure but [termGrace] would do — each case cancels only once its
+// stubborn tree is up, its grandchild having announced itself after ignoring
+// SIGTERM — and this one is short enough that a kill costs the suite nothing.
 const witnessGrace = 100 * time.Millisecond
 
-// assertLetGoAtTheProvidersGrace fails unless a call that had to wait out a
-// stubborn tree was let go before the PRODUCTION grace could have elapsed.
+// gracesGiven has p note the grace each child it starts is given, and answers
+// those noted so far.
+func gracesGiven(p *Provider) func() []time.Duration {
+	var mu sync.Mutex
+	var given []time.Duration
+	p.hooks = &runHooks{Hooks: childrun.Hooks{Starting: func(cmd *exec.Cmd) {
+		mu.Lock()
+		defer mu.Unlock()
+		given = append(given, cmd.WaitDelay)
+	}}}
+	return func() []time.Duration {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(given)
+	}
+}
+
+// assertGivenTheProvidersGrace fails unless every child of a call that had to
+// wait out a stubborn tree was given its PROVIDER'S grace.
 //
 // A child ignoring SIGTERM, or a helper holding the pipes its parent was
-// killed with, keeps the call open for exactly the grace in force, so a call
-// that took termGrace or longer was not given its provider's — and both sites
-// that exec a child read the provider's, which is the only reason the cases
-// above can run at [witnessGrace] at all.
-func assertLetGoAtTheProvidersGrace(t *testing.T, what string, took time.Duration) {
+// killed with, keeps the call open for the grace its child was given, so the
+// two sites that exec one have to read the provider's: that is the only reason
+// the cases above can run at [witnessGrace] at all. Read off the child and
+// never off how long the call took, which a loaded machine decides.
+func assertGivenTheProvidersGrace(t *testing.T, what string, given []time.Duration) {
 	t.Helper()
-	if took >= termGrace {
-		t.Errorf("%s was let go %v after its cancel, at the production %v rather "+
-			"than the provider's own %v: the exec path is not reading Provider.termGrace",
-			what, took, termGrace, witnessGrace)
+	if other := func(grace time.Duration) bool { return grace != witnessGrace }; len(given) == 0 ||
+		slices.ContainsFunc(given, other) {
+		t.Errorf("%s gave the children it started %v to end in, want the provider's own %v each: the exec path "+
+			"is not reading Provider.termGrace", what, given, witnessGrace)
 	}
 }
 
@@ -225,38 +244,6 @@ func reapTree(grandchild int) {
 		_ = procgroup.Kill(pgid)
 	}
 	_ = syscall.Kill(grandchild, syscall.SIGKILL)
-}
-
-// A CALL WITH NO ENVIRONMENT IS NOT STARTED.
-//
-// os/exec reads a nil Cmd.Env as "inherit the parent's", so a caller that
-// forgot to build one would not run a harness with nothing — it would run it with
-// the engine's keyring, its Tier A tokens and every provider key, which is
-// what the version probe once did. The refusal has to come before the fork,
-// so the proof is that the child never ran at all.
-//
-// WITH A GRACE AND AN OUTPUT DIRECTORY, so the environment is the one thing
-// missing: [run] refuses a call with neither of those too, and a case missing
-// them would pass on that refusal with the environment check deleted.
-func TestACallWithNoEnvironmentIsNotStarted(t *testing.T) {
-	t.Parallel()
-	marker := filepath.Join(t.TempDir(), "ran")
-	_, err := run(t.Context(), invocation{
-		binary:  "/bin/sh",
-		args:    []string{"-c", `: > "$0"`, marker},
-		timeout: 10 * time.Second,
-		grace:   witnessGrace,
-		outDir:  t.TempDir(),
-	})
-	if err == nil {
-		t.Fatal("a call with no environment of its own was run")
-	}
-	if !strings.Contains(err.Error(), "no environment") {
-		t.Errorf("the refusal does not name what is missing: %v", err)
-	}
-	if _, statErr := os.Stat(marker); statErr == nil {
-		t.Fatal("the child ran before the refusal, holding the engine's environment")
-	}
 }
 
 // fakeLeaveHolder is the fake harness's leave-a-helper mode: it starts a

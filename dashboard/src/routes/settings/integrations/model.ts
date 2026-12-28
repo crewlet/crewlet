@@ -27,7 +27,12 @@ import type { AgentAvatar } from "~/lib/avatar.ts";
 import { pathSegment, rest, RestError } from "~/protocol/index.ts";
 import type { IntegrationRow, IntegrationTool, ReconcileFinding } from "~/contract/integrations.ts";
 import type { VendorTextPart } from "~/contract/vendortext.ts";
-import type { SetupRequirement, SetupSeatState, SetupToolState } from "~/protocol/types.ts";
+import type {
+  ChatVendor,
+  SetupRequirement,
+  SetupSeatState,
+  SetupToolState,
+} from "~/protocol/types.ts";
 import {
   IN_FLIGHT,
   ROTATE_FINDINGS,
@@ -46,7 +51,17 @@ import {
   useSetup,
   type TileAction,
 } from "./catalogue.tsx";
-import { CATALOG, entryState, presentSurfaces, type Entry, type EntryState } from "./entries.ts";
+import {
+  CATALOG,
+  entryState,
+  moduleEntries,
+  presentSurfaces,
+  type Entry,
+  type EntryState,
+} from "./entries.ts";
+import { useInstalled } from "./store/modules.ts";
+import type { ModulesAnswer } from "~/contract/modules.ts";
+import type { RestResult } from "~/lib/useRest.ts";
 import { useRecheck } from "~/routes/settings/recheck.ts";
 import { workspaceRow, type Workspace } from "~/app/nav.ts";
 import { splitFields } from "../SetupForm.tsx";
@@ -101,22 +116,6 @@ export const STORIES: Record<string, ToolStory> = {
       },
     ],
   },
-  app_store_connect: {
-    does: [
-      "Read your apps, listings, reviews, TestFlight builds and sales",
-      "Edit drafts and internal testing at once, where you allow operate",
-      "Ask you before any reply, submission, price or account change customers or testers see",
-    ],
-    identity:
-      "Each agent's calls are signed with its own team key, which Crewlet keeps sealed. The company holds no key.",
-    byHand: [
-      { text: "In App Store Connect, " },
-      { ui: ["Users and Access", "Integrations"] },
-      {
-        text: ", the Account Holder requests API access once; then make a team key for each agent there. Apple has no API that creates them.",
-      },
-    ],
-  },
   slack: {
     does: [
       "Answer mentions and direct messages",
@@ -126,23 +125,6 @@ export const STORIES: Record<string, ToolStory> = {
     identity: "Each agent posts as its own Slack app.",
     byHand: [{ text: "Create one Slack app per agent from the manifest Crewlet writes." }],
   },
-  github: {
-    does: [
-      "Review pull requests and answer comments",
-      "Pick up issues they are assigned",
-      "Look into failed checks on their own work",
-    ],
-    identity: "Each agent acts through its own GitHub App.",
-    byHand: [{ text: "Create and install one app per agent. GitHub has no API for it." }],
-  },
-  gitlab: {
-    does: [
-      "Open and review merge requests",
-      "Follow pipelines on their own work",
-      "Work in every project of your group",
-    ],
-    identity: "Crewlet makes a service account for each agent in your group.",
-  },
   atlassian: {
     does: [
       "Work Jira issues they are assigned",
@@ -150,88 +132,6 @@ export const STORIES: Record<string, ToolStory> = {
       "Hear about changes as they happen",
     ],
     identity: "Crewlet makes an Atlassian account for each agent.",
-  },
-  datadog: {
-    does: [
-      "Wake the agent a monitor is tagged for",
-      "Send untagged alerts to a fallback seat",
-      "Give each agent its own Datadog account",
-    ],
-    identity: "Crewlet makes a service account for each agent.",
-  },
-  cloudflare: {
-    does: [
-      "Read zone analytics, cache status and DNS",
-      "Check rules and settings across your zones",
-      "Purge the cache and edit cache rules, where you allow it",
-    ],
-    identity: "Crewlet mints a Cloudflare API token for each agent, limited to your zones.",
-    byHand: [
-      {
-        text: "Create one account API token at Cloudflare for Crewlet to mint the agents' tokens from. It needs every permission an agent can be given.",
-      },
-    ],
-  },
-  scaleway: {
-    does: [
-      "Read servers, storage, networks, DNS and databases in the projects you choose",
-      "Restart servers and change firewalls, IPs, load balancers and private networks, where you allow it",
-      "Use the Scaleway CLI or MCP server as themselves, with their own API key",
-    ],
-    identity:
-      "Crewlet makes a Scaleway IAM application for each agent, with its own policy and API key.",
-    byHand: [
-      { text: "Create an IAM application for Crewlet with an API key, and a policy giving it " },
-      { ui: ["IAMApplicationManager"] },
-      { text: ", " },
-      { ui: ["IAMPolicyManager"] },
-      { text: " and " },
-      { ui: ["ProjectReadOnly"] },
-      {
-        text: " on your Organization. That key is equivalent to an Organization administrator for IAM applications and policies, so give it a short expiry and rotate it.",
-      },
-    ],
-  },
-  expo: {
-    does: [
-      "Read EAS builds, their logs and submissions",
-      "Start builds and publish updates, where you allow it",
-      "Use the EAS CLI as themselves, with no login",
-    ],
-    identity: "Each agent acts at Expo as its own robot, with its own access token.",
-    byHand: [
-      {
-        text: "Add a robot for each agent at Expo with the role chosen here, and paste its token. Expo has no API for it.",
-      },
-    ],
-  },
-  digitalocean: {
-    does: [
-      "Read Droplets, Kubernetes clusters, databases and DNS",
-      "Create, resize and remove infrastructure, where you allow it",
-      "Use doctl or the DigitalOcean MCP server as themselves",
-    ],
-    identity:
-      "Each agent gets its own DigitalOcean token, so you can cut off one agent without touching the others.",
-    byHand: [
-      {
-        text: "Create a personal access token for each agent in DigitalOcean's control panel, with the scopes Crewlet lists, and paste it here. DigitalOcean has no API to create one.",
-      },
-    ],
-  },
-  aws: {
-    does: [
-      "Read EC2, ECS, EKS, Lambda, RDS, S3 and CloudWatch, log contents included, in the Regions you allow",
-      "Restart and scale instances and services, and manage alarms, where you allow it",
-      "Use the AWS MCP Server and the AWS CLI as themselves, with no access key to keep",
-    ],
-    identity:
-      "Crewlet makes an IAM role for each agent, limited by a permissions boundary, so CloudTrail names the agent for every call.",
-    byHand: [
-      {
-        text: "Run the setup block the form gives you in AWS CloudShell. It creates one CloudFormation stack with Crewlet's sign-in, its provisioner role, the boundary and the level policies, and prints the line you paste back.",
-      },
-    ],
   },
   google_cloud: {
     does: [
@@ -341,7 +241,7 @@ export const STORIES: Record<string, ToolStory> = {
     does: [
       "Read reviews, listings, releases, products, vitals and the monthly reports for the apps you choose",
       "Draft releases, halt rollouts and manage testers and draft products where you allow operate",
-      "Ask you before any reply, listing, image, release, price or refund: building and uploading stays with Expo",
+      "Ask you before any reply, listing, image, release, price or refund: building and uploading stay with your own pipeline",
     ],
     identity:
       "Each agent has its own Google identity in your Google identity project; you invite it in Play Console with the app permissions it may act with. Its tokens never leave Crewlet.",
@@ -388,8 +288,20 @@ export type Intent = "connect" | "continue" | "rotate" | "settings" | "agents";
 /** Who the next move belongs to. */
 export type Owner = "you" | "crewlet" | "vendor";
 
+/** What a finding is about, as the page names it: an issue's and a note's alike. */
+export interface About {
+  /** As the engine names each: an agent's handle, an address, a project. */
+  subjects: string[];
+  /** The agents among [subjects] the chart has, each by its name. */
+  agents: IssueAgent[];
+}
+
+/** An advisory on a working tool, with what it is about. */
+export type Note = Omit<ReconcileFinding, keyof About> & About;
+
 /** One thing wrong with a tool, and the one control that answers it. */
-export interface Issue {
+export interface Issue extends About {
+  /** Its surface, kind and subject, which an app's module may find two things under. */
   key: string;
   /** The engine's finding kind, where the issue is one of the loop's findings. */
   kind?: string;
@@ -403,10 +315,6 @@ export interface Issue {
   fix?: { label: string; intent: Intent };
   /** Where it is fixed at the vendor, when nothing here can. */
   external?: { label: string; href: string };
-  /** What it is about, as the engine names each: an agent's handle, an address, a project. */
-  subjects: string[];
-  /** The agents among [subjects] the chart has, each by its name. */
-  agents: IssueAgent[];
   surface: string;
   /**
    * An agent's own wait or refusal, which its row on the Agents tab draws
@@ -427,12 +335,21 @@ export interface IssueAgent {
 /** A seat on the chart, by its handle: its name and kind, or nothing for a handle it does not have. */
 export type SeatOf = (handle: string) => Omit<IssueAgent, "handle"> | undefined;
 
-/** The agents the chart has among what an issue is about. */
-function agentsOf(subjects: readonly string[], seatOf: SeatOf): IssueAgent[] {
-  return subjects.flatMap((handle) => {
+/**
+ * What a finding is about.
+ *
+ * ITS SUBJECT IS AN AGENT ONLY WHEN THE CHART HAS IT. The engine puts a seat's
+ * handle there, and also a config path or a phrase ("agents without an app"),
+ * so what a finding names is its `subjects` where it lists them, and its
+ * subject where that is a seat on the chart.
+ */
+function aboutOf(f: ReconcileFinding, seatOf: SeatOf): About {
+  const subjects = f.subjects ?? (f.subject && seatOf(f.subject) ? [f.subject] : []);
+  const agents = subjects.flatMap((handle) => {
     const seat = seatOf(handle);
     return seat ? [{ handle, ...seat }] : [];
   });
+  return { subjects, agents };
 }
 
 /**
@@ -458,9 +375,10 @@ export function agentsWaiting(tool: Tool): WaitingAgent[] {
   for (const t of toolsOf(tool.sections)) {
     for (const handle of t.agents_waiting) {
       const seat = t.seats?.find((s) => s.handle === handle);
-      const inForm = (seat?.requirements ?? []).some(
-        (r) => r.required && !(r.present && r.resolved !== false),
-      );
+      // AN AGENT'S FORM AT A MODULE IS ITS ROW'S, never the settings form.
+      const inForm =
+        !seat?.module &&
+        (seat?.requirements ?? []).some((r) => r.required && !(r.present && r.resolved !== false));
       const was = out.get(handle);
       out.set(handle, {
         handle,
@@ -485,7 +403,7 @@ export interface Tool {
   seats: SeatRow[];
   issues: Issue[];
   /** Advisory notes on a working tool (permissions wider than asked, and the like). */
-  notes: ReconcileFinding[];
+  notes: Note[];
   /** Why the connect flow cannot open, or undefined. */
   blocked?: string | undefined;
   /** Deliveries that reached a seat, counted only where the node read its event log. */
@@ -496,8 +414,15 @@ export interface Tool {
   held: { name: string; heldBy: string }[];
 }
 
-/** An app that can do a built-in service's work instead, by its directory line's key. */
-export type ReplacingApp = "jira" | "confluence" | "slack";
+/** What does a built-in service's work instead. */
+export interface ReplacedBy {
+  /** How a sentence names it: "Jira", or "a vendor's chat" where nobody named it. */
+  name: string;
+  /** Its line in the directory, by key. Absent where nobody named it. */
+  line?: string;
+  /** The integration it is connected by: Jira and Confluence ride the one Atlassian connection. */
+  connection?: string;
+}
 
 export interface BuiltInService {
   key: "worklet" | "doclet" | "chat" | "gitlet";
@@ -516,12 +441,8 @@ export interface BuiltInService {
    * its place is said once, by the page beneath the header.
    */
   sentence: string;
-  /**
-   * What does this service's work instead, where the company runs something:
-   * the apps it runs in its place (Jira, Confluence, the chat vendors it talks
-   * on), each by its line's key, and their names as one phrase.
-   */
-  replacedBy?: { keys: ReplacingApp[]; name: string };
+  /** The app the company runs in this service's place, where it runs one. */
+  replacedBy?: ReplacedBy;
   open?: { label: string; path: string[] };
 }
 
@@ -532,6 +453,8 @@ export interface Model {
   refusal: ComponentProps<typeof QueryState>["refusal"];
   tools: Tool[];
   byKey: Map<string, Tool>;
+  /** The modules installed, connected or not. */
+  modules: RestResult<ModulesAnswer>;
   /** The `integrations` rows by surface key, for the facts each surface counts. */
   rows: Map<string, IntegrationRow>;
   /** The address vendors deliver to, and whether it is one only this machine reaches. */
@@ -560,6 +483,8 @@ export interface DropPlan {
   stuckOn: "vendor" | "settings" | "";
   apps: { handle: string; name: string; url: string }[];
   appPath?: string | undefined;
+  /** Set for a connection to an installed module (`DisconnectDialog`'s `module`). */
+  module?: { address: boolean; agents: boolean } | undefined;
 }
 
 /** A finding about one agent, read off its subject. */
@@ -596,7 +521,6 @@ const KIND_WORDS: Record<string, string> = {
   identity_failed: "An agent's account could not be made",
   grant_pending: "A permission is waiting on approval",
   grant_short: "An agent has less access than it needs",
-  credential_shared: "Agents share one key",
 };
 
 /**
@@ -604,15 +528,10 @@ const KIND_WORDS: Record<string, string> = {
  * findings in the engine's own words, never an advisory, each paired with the
  * one control that answers it.
  *
- * A FINDING'S SUBJECT IS AN AGENT ONLY WHEN THE CHART HAS IT. The engine puts
- * a seat's handle there, and also a config path or a phrase ("agents without
- * an app"), so the agents an issue names are its `subjects` where it lists
- * them and its subject where that is a seat on the chart.
- *
  * A FIX IS OFFERED ONLY WHERE ONE CONTROL HERE ANSWERS THE KIND: a key to
  * replace or add. A wait on a person has its control on the agent's own row
  * (the engine marks it `seat`), and one at the vendor its link; "Create app"
- * was offered for every GitHub wait, a permission to accept included, and
+ * was offered for every wait at a code host, a permission to accept included, and
  * opened the settings form.
  */
 function issuesOf(
@@ -627,7 +546,6 @@ function issuesOf(
     for (const f of p.row.reconcile?.findings ?? []) {
       if (advisory(f)) continue;
       const owner = ownerOf(f.actor ?? p.row.reconcile?.actor);
-      const subjects = f.subjects ?? (f.subject && seatOf(f.subject) ? [f.subject] : []);
       let fix: Issue["fix"];
       if (ROTATE_FINDINGS.has(f.kind)) fix = { label: "Replace key", intent: "rotate" };
       else if (f.kind === "credential_missing" && !f.subject)
@@ -652,8 +570,7 @@ function issuesOf(
         // THE BUTTON SAYS THE FIX: the address is where the person the
         // finding names goes to make it, so it is the fix, at the vendor.
         external: f.action_url ? { label: `Fix on ${entry.name}`, href: f.action_url } : undefined,
-        subjects,
-        agents: agentsOf(subjects, seatOf),
+        ...aboutOf(f, seatOf),
         surface: p.surface.name,
         ...(f.seat ? { seat: true } : {}),
       });
@@ -764,7 +681,6 @@ function seatRowsOf(
     const finding = findings.get(seat.handle);
     let status: SeatStatus = seat.satisfied ? "ready" : "missing";
     if (finding) status = finding.actor === "engine" ? "pending" : "action";
-    if (seat.step === "create_app" || seat.step === "install_app") status = "action";
     return {
       handle: seat.handle,
       name: seat.name || seat.handle,
@@ -785,13 +701,13 @@ function seatRowsOf(
 
 /**
  * The built-in services, from the engine's projection (everybody's), with the
- * chat vendors named by the `viewer` answer, which tells them to a reader
+ * vendor's chat named by the `viewer` answer, which tells it to a reader
  * holding Chatlet.
  */
 export function useBuiltIns(): BuiltInService[] {
   const backends = useBackends();
-  const vendors = useViewer().chatVendors;
-  return useMemo(() => builtIns(backends, vendors), [backends, vendors]);
+  const vendor = useViewer().chatVendor;
+  return useMemo(() => builtIns(backends, vendor), [backends, vendor]);
 }
 
 /** A node running no company has nothing to say about any service. */
@@ -804,15 +720,12 @@ const NO_COMPANY = "This node runs no company yet.";
  */
 export function builtIns(
   backends: OrgServices | null,
-  chatVendors: readonly string[] = [],
+  chatVendor: ChatVendor | null,
 ): BuiltInService[] {
   const tracker = backends?.tracker;
   const knowledge = backends?.knowledge;
   const chat = backends?.chat;
   const code = backends?.code;
-  // THE LINES A VENDOR CHAT IS LISTED ON: the ones the directory has. A vendor
-  // nobody named is still a vendor's chat, said in words, with no line to open.
-  const vendorLines = chatVendors.filter((v): v is "slack" => v === "slack");
   return [
     {
       key: "worklet",
@@ -821,7 +734,9 @@ export function builtIns(
       known: tracker !== undefined,
       on: tracker === "worklet",
       sentence: tracker === undefined ? NO_COMPANY : "Projects, tasks, your inbox and My work.",
-      ...(tracker === "jira" ? { replacedBy: { keys: ["jira"], name: "Jira" } } : {}),
+      ...(tracker === "jira"
+        ? { replacedBy: { name: "Jira", line: "jira", connection: "atlassian" } }
+        : {}),
       ...(tracker === "worklet" ? { open: openService("worklet", "Open Worklet") } : {}),
     },
     {
@@ -832,7 +747,7 @@ export function builtIns(
       on: knowledge === "doclet",
       sentence: knowledge === undefined ? NO_COMPANY : "Spaces and pages and agent skills.",
       ...(knowledge === "confluence"
-        ? { replacedBy: { keys: ["confluence"], name: "Confluence" } }
+        ? { replacedBy: { name: "Confluence", line: "confluence", connection: "atlassian" } }
         : {}),
       ...(knowledge === "doclet" ? { open: openService("doclet", "Open Doclet") } : {}),
     },
@@ -845,7 +760,13 @@ export function builtIns(
       sentence:
         chat === undefined ? NO_COMPANY : "Rooms, threads and direct messages with your agents.",
       ...(chat === "vendor"
-        ? { replacedBy: { keys: vendorLines, name: chatVendorName(chatVendors) } }
+        ? // A vendor nobody named is still a vendor's chat, with no line to open.
+          {
+            replacedBy: {
+              name: chatVendorName(chatVendor),
+              ...(chatVendor && { line: chatVendor.name, connection: chatVendor.name }),
+            },
+          }
         : {}),
       ...(chat === "chatlet" ? { open: openService("chatlet", "Open Chatlet") } : {}),
     },
@@ -930,7 +851,11 @@ export function deriveTool(entry: Entry, what: ToolInputs): Tool {
     roster,
     seats: seatRowsOf(roster, findings, what.avatarOf),
     issues,
-    notes: present.flatMap((p) => (p.row.reconcile?.findings ?? []).filter(advisory)),
+    notes: present.flatMap((p) =>
+      (p.row.reconcile?.findings ?? [])
+        .filter(advisory)
+        .map((f) => ({ ...f, ...aboutOf(f, what.seatOf) })),
+    ),
     blocked:
       formBlocked(sections, what.guarded) ??
       (held.length > 0
@@ -967,11 +892,15 @@ export function useIntegrations(): Model {
   // AN UNCHANGED RE-READ IS THE SAME READING, so no tool is derived again for it.
   const data = useStableValue(read.data);
   const setup = useSetup();
+  const modules = useInstalled(viewer.admin);
+  const reloadModules = modules.reload;
+  const installed = useStableValue(modules.data);
   const { watching, watch } = useRecheck(
     useCallback(() => {
       refetch();
       setup.reload();
-    }, [refetch, setup]),
+      void reloadModules({ quiet: true });
+    }, [refetch, setup, reloadModules]),
   );
   const rows = useMemo(
     () => new Map((data?.integrations ?? []).map((r) => [r.key, r] as [string, IntegrationRow])),
@@ -983,7 +912,7 @@ export function useIntegrations(): Model {
 
   const tools = useMemo<Tool[]>(
     () =>
-      CATALOG.map((entry) =>
+      [...CATALOG, ...moduleEntries(rows, setup.byKey, installed?.modules)].map((entry) =>
         deriveTool(entry, {
           rows,
           rollups: data?.tools,
@@ -994,7 +923,7 @@ export function useIntegrations(): Model {
           avatarOf,
         }),
       ),
-    [rows, data, setup.byKey, setup.guarded, trafficKnown, avatarOf, seatOf],
+    [rows, data, installed, setup.byKey, setup.guarded, trafficKnown, avatarOf, seatOf],
   );
   const byKey = useMemo(() => new Map(tools.map((t) => [t.entry.key, t])), [tools]);
 
@@ -1035,6 +964,12 @@ export function useIntegrations(): Model {
           url: seat.manage_url as string,
         })),
       appPath: tool.sections.find((s) => s.tool.manage_path)?.tool.manage_path,
+      module: tool.entry.module && {
+        address: tool.sections.some(
+          (s) => !!s.tool.public_url || s.tool.seats?.some((a) => a.enrolled && !!a.public_url),
+        ),
+        agents: tool.sections.some((s) => (s.tool.seats ?? []).length > 0),
+      },
     }),
     [rows],
   );
@@ -1048,6 +983,7 @@ export function useIntegrations(): Model {
     refusal,
     tools,
     byKey,
+    modules,
     rows,
     base: setup.base ? { value: setup.base.value, loopback: setup.base.loopback === true } : null,
     guarded: setup.guarded,

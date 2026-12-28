@@ -156,7 +156,7 @@ Events are delivered via Forge Remote to `POST /webhooks/forge`, each with a For
 
 Or let `crewlet jira provision -public-url https://your-server.com` register it for you; see [Provisioning](#provisioning).
 
-Inbound requests are verified with **HMAC-SHA256** against the `X-Hub-Signature` header, at the route, before the delivery is recorded or published (as the GitHub and GitLab webhooks do). `POST /webhooks/jira` is exempt from the API's bearer token because it authenticates by provider HMAC. Invalid or missing signatures are rejected with `401`.
+Inbound requests are verified with **HMAC-SHA256** against the `X-Hub-Signature` header, at the route, before the delivery is recorded or published. `POST /webhooks/jira` is exempt from the API's bearer token because it authenticates by provider HMAC. Invalid or missing signatures are rejected with `401`.
 
 **The webhook address is what a hook points at**: `api.public.external_url` when the deployment has a [public listener](../guides/deployment.md#exposing-webhooks-without-the-admin-api) (`api.public`), `api.external_url` otherwise. With neither set, the reconcile registers nothing; on Data Center that is reported as **degraded**, naming the key this deployment reads. Cloud is exempt: its events can arrive through the Forge app at an address this engine never registered, so silence there is a working company.
 
@@ -183,15 +183,15 @@ The lead-fallback exists because a ticket filed into a project nobody watches pr
 
 ### Lead-fallback prompt hint
 
-When a lead receives an event via `project_lead_fallback`, the Jira notification prompt adds a `## Why you received this` section that names the project, tells the lead it owns the issue by fallback and that no one else is following it, and lays out three decisions:
+When a lead receives an event via `project_lead_fallback`, the Jira notification prompt adds a `## Why you received this` section that names the project, says that the issue names nobody and that nobody else is following it, and lays out three decisions:
 
-- **Delegate** — look the right teammate up on the team for their Jira account ID, then set the assignee (later updates route to them, not back to the lead).
-- **Take it yourself** — only if the work clearly falls to the lead: assign the issue to yourself.
-- **Escalate** — if the issue is out of scope or the lead can't tell whose it is, hand it to their own manager by mentioning them in a comment on the issue or reassigning it to them.
+- **Delegate:** assign it to the right teammate, by the Jira account id their team lists for them. Later updates route to them, not back to the lead.
+- **Take it yourself**, only if the work clearly falls to the lead: assign it to yourself.
+- **Escalate**, if it is out of scope or the lead can't tell whose it is: reassign it to their own manager, or mention them in a comment on it.
 
-The hint is suppressed for `watcher` / `assignee` / `mention` routings, which carry their own signal of involvement. The block describes the CAPABILITY ("set the assignee") rather than naming a tool, because the engine cannot know the deployed MCP server's tool names; see [Tool capabilities](../concepts/tool-capabilities.md).
+The hint is suppressed for `watcher` / `assignee` / `mention` routings, which carry their own signal of involvement. The block describes the CAPABILITY ("assign it") rather than naming a tool, because the engine cannot know the deployed MCP server's tool names; see [Tool capabilities](../concepts/tool-capabilities.md).
 
-The `## How to handle this` section also follows the routing, by the same two rules as [Worklet's](../guides/worklet.md#what-wakes-a-seat):
+What the prompt says to do follows the routing too, by the same two rules as [Worklet's](../guides/worklet.md#what-wakes-a-seat):
 
 - **Staying out is for a routing nobody is waiting on.** "If its assignee is neither you nor on your team, stay silent" is rendered for a `watcher` (or a routing with no reason), never for `assignee` or `mention`, which the prompt reads as addressed: the turn engine holds those to an answer.
 - **Reassigning is for the issue's holder.** Only an `assignee` routing is told how an issue is declined here: reassigned to the right teammate (looked up for their Jira account id), or to the seat's manager if it cannot tell. A mentioned seat is asked about an issue that is not its to move; a watcher is not asked at all.

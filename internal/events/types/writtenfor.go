@@ -240,9 +240,9 @@ func SpellGrants(grants []iam.Grant) string {
 }
 
 // SamePin reports whether a and b are one pin as [PinKey] spells them. ONE
-// PIN, ONE TURN (ADR-0109): every path that hands one turn's words or answer
-// to another holds both to it, the partition key, a busy seat's run, a parked
-// run's reply and a run's message to another.
+// PIN, ONE TURN (ADR-0109): every path that reads one turn's words or answer
+// as another's requester's holds both to it, the partition key, a busy seat's
+// run, a parked run's reply and a run's wait on another.
 func SamePin(a, b *[]iam.Grant) bool { return PinKey(a) == PinKey(b) }
 
 // Kept is w as a row keeps it: w, or a stranger's carrier where its pin is

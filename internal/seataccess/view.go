@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/words"
@@ -17,7 +18,7 @@ import (
 //
 // THE GRANT AND WHAT THE VENDOR HOLDS, SIDE BY SIDE. A credential is narrowed
 // to the grant in Crewlet, so "In sync" compares the grant's own permissions
-// only; what GitHub's app holds past the grant is Unused, never drift.
+// only; what the seat's app holds past the grant is Unused, never drift.
 type LaneView struct {
 	Kind        integration.Kind `json:"kind"`
 	Lane        Lane             `json:"lane"`
@@ -31,8 +32,8 @@ type LaneView struct {
 	StatusLabel string     `json:"status_label"`
 
 	// Grant is the seat's grant in Crewlet; Holds what its credential holds
-	// at the vendor now (for GitHub, what its tokens carry). AppHolds is the
-	// permissions GitHub's app is registered with, and Unused those of them
+	// at the vendor now (for an app, what its tokens carry). AppHolds is the
+	// permissions the seat's app is registered with, and Unused those of them
 	// the grant leaves out or holds at a lower level.
 	Grant    string `json:"grant"`
 	Holds    string `json:"holds,omitempty"`
@@ -87,6 +88,10 @@ type LaneView struct {
 
 // ViewQuery is what [ViewOf] words beside the answer.
 type ViewQuery struct {
+	// Company is the document the answer is of, whose connections say what they
+	// grant. Without it only the engine's own integrations are known.
+	Company *config.Company
+
 	// Requests are the store's open requests, oldest first
 	// ([CoordRequests.Open]); the view keeps the seat's own, in that order.
 	Requests []GrantRequest
@@ -125,7 +130,7 @@ func rowOf(answer Answer, handle string, lane Lane) (LaneView, Options, LaneAnsw
 			seat = s
 		}
 	}
-	if seat == nil || !lane.Valid() {
+	if seat == nil || !slices.Contains(LanesOf(answer.Kind), lane) {
 		return LaneView{}, Options{}, LaneAnswer{}, false
 	}
 	var offer Options
@@ -135,7 +140,7 @@ func rowOf(answer Answer, handle string, lane Lane) (LaneView, Options, LaneAnsw
 		}
 	}
 	la := seat.Lanes[lane]
-	title := LaneName(lane)
+	title := answer.LaneName(lane)
 	want, have := la.Desired, la.Observed
 	out := LaneView{Kind: answer.Kind, Lane: lane, Integration: title, Handle: seat.Handle,
 		Name:   SeatRef{Handle: seat.Handle, Name: seat.Name}.Label(),
@@ -228,7 +233,7 @@ func reasonOf(la LaneAnswer, offer Options, view LaneView) string {
 	return ""
 }
 
-// permissionWords is GitHub permissions in the catalogue's order and names
+// permissionWords is held in the catalogue's order and names
 // ("Contents Read and write, Issues Read-only").
 func permissionWords(offer Options, held Permissions) string {
 	var parts []string

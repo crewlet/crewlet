@@ -18,6 +18,7 @@
  */
 
 import { useServicesRun } from "~/lib/services.ts";
+import { useViewer } from "~/lib/viewer.ts";
 import { useCallback, useMemo, useState } from "react";
 import { Button, Card, SegmentedControl, useScreenBelow } from "@crewlethq/ui";
 import {
@@ -37,7 +38,7 @@ import { indexOrg, type OrgIndex } from "~/lib/seats.ts";
 import { fmtDateCompact, parseUTC, plural, readerDay } from "~/lib/format.ts";
 import { dateTimeFormat, type DateShape } from "~/lib/formatters.ts";
 import { zone } from "~/lib/prefs.ts";
-import type { CompanyFeedAnswer, FeedEntry, FeedWorkRow } from "~/protocol/index.ts";
+import type { ChatVendor, CompanyFeedAnswer, FeedEntry, FeedWorkRow } from "~/protocol/index.ts";
 import {
   feedFilters,
   FEED_PHRASES,
@@ -212,7 +213,8 @@ export function Feed({ now }: { now: number }) {
 }
 
 function FeedRow({ row, index, now }: { row: FeedEntry; index: OrgIndex; now: number }) {
-  const { icon, text, aside } = phrase(row, index, now);
+  const { chatVendor } = useViewer();
+  const { icon, text, aside } = phrase(row, index, now, chatVendor);
   return (
     <li className="home-feed-row">
       <time className="home-feed-time mono" dateTime={row.at}>
@@ -259,7 +261,7 @@ function Key({ row }: { row: FeedWorkRow }) {
 
 /** A row in words: its mark, its sentence and the fact at its end. Every verb
  *  is `FEED_PHRASES`' or `scheduleVerb`'s — see `model.ts`. */
-function phrase(row: FeedEntry, index: OrgIndex, now: number) {
+function phrase(row: FeedEntry, index: OrgIndex, now: number, chat: ChatVendor | null) {
   const w = row.work;
   if (w) {
     // WHOEVER THE RECORD NAMES (`iam.ActorFor`): a person the directory binds
@@ -294,7 +296,7 @@ function phrase(row: FeedEntry, index: OrgIndex, now: number) {
               {who} {FEED_PHRASES.created} <Key row={w} /> {w.title}
             </>
           ),
-          aside: w.origin ? `from ${surfaceName(w.origin.surface)}` : "",
+          aside: w.origin ? `from ${surfaceName(w.origin.surface, chat)}` : "",
         };
       case "handoff":
         return {

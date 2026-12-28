@@ -167,7 +167,7 @@ var namedRoutes = map[string]map[string]namedRoute{
 		"openai-api":     {address: "OPENAI_BASE_URL", signs: "OPENAI_API_KEY"},
 		"openrouter":     {address: "OPENROUTER_BASE_URL", signs: "OPENROUTER_API_KEY", maySign: "OPENAI_API_KEY"},
 		"custom":         {address: "CUSTOM_BASE_URL", maySign: "OPENAI_API_KEY OPENROUTER_API_KEY OLLAMA_API_KEY"},
-		"anthropic":      {address: "ANTHROPIC_BASE_URL", signs: "ANTHROPIC_API_KEY ANTHROPIC_TOKEN CLAUDE_CODE_OAUTH_TOKEN"},
+		"anthropic":      {address: "ANTHROPIC_BASE_URL", signs: "ANTHROPIC_TOKEN CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY"},
 		"gemini":         {address: "GEMINI_BASE_URL", signs: "GOOGLE_API_KEY GEMINI_API_KEY"},
 		"zai":            {address: "GLM_BASE_URL", signs: "GLM_API_KEY ZAI_API_KEY Z_AI_API_KEY"},
 		"kimi-coding":    {address: "KIMI_BASE_URL", signs: "KIMI_API_KEY KIMI_CODING_API_KEY"},
@@ -295,6 +295,7 @@ var namedRoutes = map[string]map[string]namedRoute{
 		"xiaomi-token-plan-ams":         {signs: "XIAOMI_TOKEN_PLAN_AMS_API_KEY"},
 		"xiaomi-token-plan-sgp":         {signs: "XIAOMI_TOKEN_PLAN_SGP_API_KEY"},
 		"llama.cpp":                     {address: "LLAMA_BASE_URL", signs: "LLAMA_API_KEY"},
+		"openai-codex":                  {}, // a kept sign-in alone
 	},
 	// 1.5.30, measured.
 	"antigravity-cli": {

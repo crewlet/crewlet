@@ -216,7 +216,7 @@ func TestAShadowIsToldOnceAcrossTheChainsLaidOverIt(t *testing.T) {
 	t.Setenv("NPM_TOKEN", "exported")
 	base := WithStore(MapSource{"NPM_TOKEN": "stored"})
 	base.log = testLogger(&buf)
-	seat := MapSource{"GITHUB_APP_TOKEN_ENG": "ghs_issued"}
+	seat := MapSource{"GOOGLE_CLOUD_ACCESS_TOKEN_ENG": "ya29_issued"}
 
 	for range 3 {
 		base.Ahead(seat).Value("${NPM_TOKEN}")
@@ -236,17 +236,17 @@ func TestAShadowIsToldOnceAcrossTheChainsLaidOverIt(t *testing.T) {
 // remove. The two stories under one name are told once each.
 func TestAShadowNamesTheSourceThatAnswered(t *testing.T) {
 	var buf strings.Builder
-	t.Setenv("GITHUB_APP_TOKEN_ENG", "ghs_exported")
-	base := WithStore(MapSource{"GITHUB_APP_TOKEN_ENG": "ghs_stored"})
+	t.Setenv("GOOGLE_CLOUD_ACCESS_TOKEN_ENG", "ya29_exported")
+	base := WithStore(MapSource{"GOOGLE_CLOUD_ACCESS_TOKEN_ENG": "ya29_stored"})
 	base.log = testLogger(&buf)
-	seat := base.Ahead(issuedSource{"GITHUB_APP_TOKEN_ENG": "ghs_issued"})
+	seat := base.Ahead(issuedSource{"GOOGLE_CLOUD_ACCESS_TOKEN_ENG": "ya29_issued"})
 
-	seat.Value("${GITHUB_APP_TOKEN_ENG}")
+	seat.Value("${GOOGLE_CLOUD_ACCESS_TOKEN_ENG}")
 	out := buf.String()
 	for _, want := range []string{
 		`answered_by="the seat's issued token"`,
 		`shadowed="the secret store"`,
-		"crewlet secrets unset GITHUB_APP_TOKEN_ENG",
+		"crewlet secrets unset GOOGLE_CLOUD_ACCESS_TOKEN_ENG",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the warning for an issued token hiding a stored one lacks %s:\n%s", want, out)
@@ -257,14 +257,14 @@ func TestAShadowNamesTheSourceThatAnswered(t *testing.T) {
 	}
 
 	buf.Reset()
-	base.Value("${GITHUB_APP_TOKEN_ENG}")
+	base.Value("${GOOGLE_CLOUD_ACCESS_TOKEN_ENG}")
 	out = buf.String()
 	if !strings.Contains(out, `answered_by="the secret store"`) ||
 		!strings.Contains(out, `shadowed="the environment"`) ||
 		!strings.Contains(out, "Remove the stale export or .env entry") {
 		t.Errorf("the store hiding an export under the same name was not told as its own story:\n%s", out)
 	}
-	for _, value := range []string{"ghs_exported", "ghs_stored", "ghs_issued"} {
+	for _, value := range []string{"ya29_exported", "ya29_stored", "ya29_issued"} {
 		if strings.Contains(out, value) {
 			t.Fatalf("a credential value reached the log:\n%s", out)
 		}

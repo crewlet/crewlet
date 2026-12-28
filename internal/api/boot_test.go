@@ -97,7 +97,7 @@ func TestAStartingNodeIsNotReadyAndServesNothingElse(t *testing.T) {
 		}
 		for _, route := range [][2]string{
 			{http.MethodGet, "/agents"}, {http.MethodGet, "/"}, {http.MethodGet, "/dashboard"},
-			{http.MethodPut, "/config"}, {http.MethodPost, "/webhooks/github"},
+			{http.MethodPut, "/config"}, {http.MethodPost, "/webhooks/hub"},
 			{http.MethodPost, "/operator/act/work_create"}, {http.MethodPost, "/health"},
 		} {
 			rec, body := askBoot(t, boot.Handler(), route[0], route[1])
@@ -152,7 +152,7 @@ func TestAStartingNodeThatIsStoppingAnswersAsADrain(t *testing.T) {
 			t.Errorf("%s: /ready = %d %v, want 503 %q and draining", phase.name, rec.Code, body,
 				api.ReasonDraining)
 		}
-		rec, body := askBoot(t, boot.Handler(), http.MethodPost, "/webhooks/github")
+		rec, body := askBoot(t, boot.Handler(), http.MethodPost, "/webhooks/hub")
 		if rec.Code != http.StatusServiceUnavailable || body["error"] != string(httpjson.CodeDraining) ||
 			rec.Header().Get("Retry-After") != strconv.Itoa(int(api.DrainRetryAfter/time.Second)) {
 			t.Errorf("%s: a delivery = %d %v (Retry-After %q), want the drain gate's 503",
@@ -225,7 +225,7 @@ func TestAStartingNodeAnswersEachRouteOnTheListenerThatWillServeIt(t *testing.T)
 func TestAStartingSeatsNodeServesOnlyItsProbes(t *testing.T) {
 	t.Parallel()
 	paths := []string{mcpbridge.PathPrefix + "a-token", mcpbridge.PathPrefix + "a-token/steer/notes",
-		"/webhooks/github", "/otlp/a-token/v1/traces", "/agents", "/config"}
+		"/webhooks/hub", "/otlp/a-token/v1/traces", "/agents", "/config"}
 	for _, tc := range []struct {
 		name   string
 		public bool
@@ -308,7 +308,7 @@ func TestAStartingSeatsNodeTellsItsOwnBoxesToComeBack(t *testing.T) {
 			}
 		}
 		// NOTHING ELSE COMES BACK, however near the caller.
-		for _, path := range []string{"/webhooks/github", "/agents", "/config"} {
+		for _, path := range []string{"/webhooks/hub", "/agents", "/config"} {
 			if rec := from(h, tc.remote, http.MethodPost, path); !absent(t, rec) {
 				t.Errorf("%s: POST %s = %d, want its 404", tc.name, path, rec.Code)
 			}
@@ -395,7 +395,7 @@ func TestAStartingNodeLogsNoRunTokenItRefuses(t *testing.T) {
 		}
 	}
 	logged := out.String()
-	if !strings.Contains(logged, "api_refused_while_starting") {
+	if !strings.Contains(logged, "api_refused_before_serving") {
 		t.Fatalf("no refusal was logged, so this case asserts nothing: %q", logged)
 	}
 	if strings.Contains(logged, "the-secret-run-token") {

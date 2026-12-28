@@ -818,14 +818,14 @@ func TestAMuseRunsArtifactsAreItsOwnFiles(t *testing.T) {
 	p := Paths{Home: "/h"}
 	files, dirs := (Muse{}).artifactFiles(p), (Muse{}).artifactDirs(p)
 	if !slices.Equal(files, []string{p.LaunchedSettings(), p.LaunchedSettings() + ".none", p.MuseChildLines(), p.MuseChildRecords(), p.MuseChildRecords() + ".next", p.MuseHeldOpen(), p.MuseTakeConfig(), p.MuseTakeConfigFresh(), p.MuseNoteHelper(),
-		p.MuseNotesInstall(), p.MuseCheckoutLaunch(), p.MuseCheckoutSections(), p.MuseForeignRules(),
-		p.MuseHomeRulesOwn(), p.MusePluginOff(), p.MuseWiringError(), p.MuseServersAdded()}) ||
+		p.MuseNotesInstall(), p.MuseCheckoutLaunch(), p.MuseCheckoutSections(), p.MuseStartAsked(),
+		p.MusePluginLeased(), p.MuseOwnHook(), p.MusePluginOff(), p.MuseWiringError(), p.MuseServersAdded()}) ||
 		!slices.Equal(dirs, []string{p.MuseServers(), p.MuseServersFresh(), p.MuseNotesPlugin()}) {
 		t.Fatalf("artifacts = %v %v", files, dirs)
 	}
 	for _, kept := range []string{p.MuseSettings(), p.MuseConfig() + "/auth.json", p.MuseSessions(),
 		p.MuseConfig() + "/AGENTS.md", p.MuseSkills() + "/home", p.MuseConfig() + "/skills/home",
-		p.Home + "/.local/share/muse/plugins/installed.json", p.MuseHeldSettings(), p.MuseHomeRules()} {
+		p.Home + "/.local/share/muse/plugins/installed.json", p.MuseHeldSettings(), p.MuseStartSum()} {
 		if slices.ContainsFunc(append(files, dirs...), func(gone string) bool {
 			return kept == gone || strings.HasPrefix(kept, gone+"/")
 		}) {
@@ -967,7 +967,7 @@ func TestAMuseCopyIsCheckedAgainstTheSkillsMuseListsBesideIt(t *testing.T) {
 	p := Paths{Home: "/h"}
 	for _, foreign := range []bool{true, false} {
 		var got []string
-		for _, d := range museCheckouts(p, foreign).HomeSkills {
+		for _, d := range museCheckouts(p, true, foreign, foreign).HomeSkills {
 			got = append(got, d.Dir)
 			if !d.Recursive || d.checkoutWalk != (checkoutWalk{Every: true, Depth: 1}) {
 				t.Errorf("foreign skills %v: %s is read as %+v, want the skill directories directly in it", foreign, d.Dir, d)
@@ -981,7 +981,7 @@ func TestAMuseCopyIsCheckedAgainstTheSkillsMuseListsBesideIt(t *testing.T) {
 		if !slices.Equal(got, want) {
 			t.Errorf("foreign skills %v: the copies are checked against %q, want %q", foreign, got, want)
 		}
-		launch := Muse{}.checkoutHome(p).launchConfig(p, museCheckouts(p, foreign), nil)
+		launch := Muse{}.checkoutHome(p).launchConfig(p, museCheckouts(p, true, foreign, foreign), nil)
 		if !strings.Contains(string(launch), `"listedAs":"muse"`) {
 			t.Errorf("foreign skills %v: the launch names no Muse listing rule, so no home skill is read: %s", foreign, launch)
 		}

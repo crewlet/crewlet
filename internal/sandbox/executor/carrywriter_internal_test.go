@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -94,7 +95,7 @@ func TestSingleReleaseArchivesAreMeteredAsNoFigure(t *testing.T) {
 	for name, c := range map[string]carrier{"kimi-code": Kimi{}, "muse-code": Muse{}, "hermes": Hermes{},
 		"pi": Pi{}, "grok": Grok{}} {
 		read, err := c.meter(t.Context(), strings.NewReader(archive), "s-1", "1.0.0", nil)
-		if err != nil || read != (meterReading{}) {
+		if err != nil || !reflect.DeepEqual(read, meterReading{}) {
 			t.Errorf("%s: the meter reads %+v (%v), want no figure", name, read, err)
 		}
 	}

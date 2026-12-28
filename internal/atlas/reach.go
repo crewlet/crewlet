@@ -9,7 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/httpx"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/provenance"
 )
@@ -21,13 +21,13 @@ import (
 func (r Ref) Private() bool {
 	switch r.Kind {
 	case KindHostname:
-		return config.MCPPrivateHost(strings.TrimPrefix(r.Key, "*."))
+		return httpx.PrivateHost(strings.TrimPrefix(r.Key, "*."))
 	case KindEndpoint:
 		v, err := parseURL(r.Key)
 		return err == nil && v.Private
 	case KindHost:
 		if address, ok := strings.CutPrefix(r.Key, HostAddrPrefix+"/"); ok {
-			return config.MCPPrivateHost(address)
+			return httpx.PrivateHost(address)
 		}
 	}
 	return false

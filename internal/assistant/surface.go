@@ -22,7 +22,6 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/proposal"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
-	"github.com/crewlet/crewlet/internal/atlas"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/outside"
@@ -67,7 +66,14 @@ type surface struct {
 	// SEGMENT. A model that asks again is handed what it was told, and the
 	// person is not shown the same card a second time. A segment is one run
 	// of the loop, so a turn resumed after an approval reads afresh.
-	reads map[string]string
+	reads map[string]earlierRead
+}
+
+// earlierRead is what a read was answered, and the box that holds the file it names
+// ([turnBox.run]), 0 where it names none.
+type earlierRead struct {
+	model string
+	box   int64
 }
 
 var (
@@ -78,8 +84,10 @@ var (
 
 // newSurface offers tools in the catalogue's order.
 func newSurface(t *turn, tools []catalog.Tool) *surface {
-	s := &surface{t: t, byName: map[string]catalog.Tool{}, reads: map[string]string{},
+	s := &surface{t: t, byName: map[string]catalog.Tool{}, reads: map[string]earlierRead{},
 		names: catalog.NewResolver(func(ctx context.Context, r exec.Request) (exec.Response, error) {
+			// A DIRECTORY is decoded for its names and never handed on.
+			r.ReadLimit = exec.PreviewMaxResponseBytes
 			return t.svc.dispatcher.Do(ctx, t.read, r)
 		})}
 	for _, tool := range tools {
@@ -236,6 +244,10 @@ func (s *surface) read(ctx context.Context, tool catalog.Tool, args map[string]a
 	if tool.Name == catalog.SearchWebToolName {
 		req.Spend = s.t.searchSpend()
 	}
+	o := s.cardOptions(ctx)
+	if o.Whole = s.t.box.taking(ctx); o.Whole != nil {
+		req.ReadLimit = exec.PreviewMaxResponseBytes
+	}
 	resp, err := s.t.svc.dispatcher.Do(ctx, s.t.read, req)
 	if err != nil {
 		return s.unsent(ctx, step, tool, route, err)
@@ -245,7 +257,7 @@ func (s *surface) read(ctx context.Context, tool catalog.Tool, args map[string]a
 		return toolloop.ToolResult{}, errGrantEnded
 	}
 	apps := tool.AppsFor(args)
-	shaped, err := catalog.Shape(tool, args, resp, s.t.boundary, s.t.svc.now(), s.cardOptions(ctx))
+	shaped, err := catalog.Shape(tool, args, resp, s.t.boundary, s.t.svc.now(), o)
 	if err != nil {
 		s.t.stepEnd(ctx, step, wire.StepFailed, "Could not be read", nil, resp.Status, len(resp.Body))
 		s.t.svc.log.ErrorContext(ctx, "assistant_step_unreadable", "turn", s.t.id,
@@ -286,7 +298,7 @@ func (s *surface) read(ctx context.Context, tool catalog.Tool, args map[string]a
 	if briefing {
 		s.t.readForBrief(shaped.Model)
 	}
-	s.remember(key, shaped.Model)
+	s.remember(key, shaped)
 	return toolloop.ToolResult{Output: shaped.Model}, nil
 }
 
@@ -302,20 +314,24 @@ func readKey(tool catalog.Tool, req exec.Request) string {
 }
 
 // answered is what an earlier read with key answered, and whether there was
-// one.
+// one: not one that names a file of a box that is gone.
 func (s *surface) answered(key string) (string, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	model, ok := s.reads[key]
-	return model, ok
+	earlier, ok := s.reads[key]
+	return earlier.model, ok && (earlier.box == 0 || earlier.box == s.t.box.run.Load())
 }
 
 // remember keeps a read's answer for the rest of the segment. Only an
 // answer: a refusal or a failure may be asked again.
-func (s *surface) remember(key, model string) {
+func (s *surface) remember(key string, answer catalog.Result) {
+	of := earlierRead{model: answer.Model}
+	if answer.Whole != "" {
+		of.box = s.t.box.run.Load()
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.reads[key] = model
+	s.reads[key] = of
 }
 
 // cardOptions are what a read's card and a step's label are told beyond the
@@ -415,7 +431,9 @@ func (s *surface) proposeFor(ctx context.Context, tool catalog.Tool, args map[st
 			s.t.stepEnd(ctx, step, wire.StepFailed, "Not proposed", nil, 0, 0)
 			return toolloop.ToolResult{}, terr
 		}
-		ctx = plan.WithState(ctx, plan.Latest(t, catalog.Args(args).String("integration")))
+		// A CALL THAT NAMES NONE is the preview's to refuse.
+		kind, _ := catalog.PlanCall(args)
+		ctx = plan.WithState(ctx, plan.Latest(t, kind))
 	}
 	preview, err := tool.Preview(ctx, read, s.t.svc.now(), args)
 	if errors.Is(err, proposal.ErrNoChange) {
@@ -653,7 +671,7 @@ func (s *surface) navigate(ctx context.Context, tool catalog.Tool, args map[stri
 	permitted, status, size := cards.MayOpen(link.Screen, s.t.person), 0, 0
 	// THE MODEL READS THE TABLE'S OWN WORDS for the link; the card may be
 	// named by the record, which is somebody's words and stays off the model.
-	said := link.Label
+	said, integration := link.Label, ""
 	if probe != nil {
 		resp, err := s.t.svc.dispatcher.Do(ctx, s.t.read, *probe)
 		switch {
@@ -670,8 +688,8 @@ func (s *surface) navigate(ctx context.Context, tool catalog.Tool, args map[stri
 			// naming a seat anybody may read is still an admin's page.
 			permitted = permitted && cards.Permitted(resp.Status)
 			status, size = resp.Status, len(resp.Body)
-			if title := catalog.OpenedTitle(link.Screen, resp.Body); permitted && title != "" {
-				link.Label = cards.RecordLabel(link.Screen, catalog.LinkParams(args), title)
+			if label, of := catalog.Opened(link.Screen, catalog.LinkParams(args), resp.Body); permitted && label != "" {
+				link.Label, integration = label, of
 			}
 		}
 	}
@@ -681,7 +699,7 @@ func (s *surface) navigate(ctx context.Context, tool catalog.Tool, args map[stri
 	}
 	card := cards.OpenInApp(link, permitted)
 	names, setup := cards.Names(link.Screen, catalog.LinkParams(args))
-	if permitted && s.t.openedAsked(append(names, link.Label), setup) {
+	if permitted && s.t.openedAsked(append(names, link.Label, integration), setup) {
 		card.OpenInApp.Asked = true
 	}
 	if next := s.t.planCarries(link.Href); permitted && !card.OpenInApp.Asked && next != "" {
@@ -710,7 +728,7 @@ func (s *surface) navigate(ctx context.Context, tool catalog.Tool, args map[stri
 // closed set and the company's values, read as the person, or the vendor's
 // home where they may not read them. The model reads its words and host only.
 func (s *surface) openOutside(ctx context.Context, tool catalog.Tool, args map[string]any) (toolloop.ToolResult, error) {
-	vendor, place, which, err := catalog.OutsideCall(args)
+	vendor, place, which, err := catalog.OutsideCall(s.t.svc.vendors(), args)
 	if err != nil {
 		return s.refuseBefore(ctx, tool, args, "Not opened", err), nil
 	}
@@ -745,14 +763,11 @@ func (s *surface) openOutside(ctx context.Context, tool catalog.Tool, args map[s
 			if got, decodeErr := catalog.PlacesValues(resp.Body); decodeErr == nil {
 				values = got
 			}
-		default:
+		case readErr == nil && resp.Status == http.StatusForbidden:
 			why = "the person may not read this integration's settings"
+		default:
+			why = "this integration's settings could not be read just now"
 		}
-	}
-	var missed string
-	values, which, missed = s.atlasPick(ctx, vendor, place, values, which)
-	if why == "" {
-		why = missed
 	}
 	link, fallback, err := catalog.BuildOutside(vendor, place, values, which)
 	if err != nil {
@@ -777,32 +792,6 @@ func (s *surface) openOutside(ctx context.Context, tool catalog.Tool, args map[s
 		"tabs, clicks). Say in your reply what to do on that page."}, nil
 }
 
-// atlasPick is values with the atlas's entry for which added where t's root
-// takes a value the atlas holds, as its entry spells it. A pick neither holds
-// is kept and refused where the company holds others, and dropped, with why,
-// where it holds none, so the vendor's home opens.
-func (s *surface) atlasPick(ctx context.Context, vendor outside.Vendor, t outside.Target,
-	values outside.Values, which string) (outside.Values, string, string) {
-
-	param := catalog.AtlasParam(vendor, t)
-	if param == "" || slices.ContainsFunc(values[param], func(v string) bool { return strings.EqualFold(v, which) }) {
-		return values, which, ""
-	}
-	held := ""
-	for _, key := range s.names.AtlasKeys(ctx, which, atlas.Kind(vendor.Params[param].AtlasKind)) {
-		if v, ok := vendor.AtlasValue(param, values, key); ok && which != "" && strings.EqualFold(v, which) {
-			held = v
-		}
-	}
-	switch {
-	case held != "":
-		values[param], which = append(values[param], held), held
-	case len(values[param]) == 0:
-		return values, "", "the atlas holds no entry for that " + param
-	}
-	return values, which, ""
-}
-
 // startPlan answers a start_setup_plan call: the integration's setup and its
 // vendor pages read as the person, built into a plan card the engine draws.
 // The model reads each step's id, title, where and state, nothing to copy.
@@ -817,22 +806,16 @@ func (s *surface) startPlan(ctx context.Context, tool catalog.Tool, args map[str
 	step := s.t.stepStart(tool, args, s.cardOptions(ctx), request, patternOf(route))
 	resp, err := s.t.svc.dispatcher.Do(ctx, s.t.read, req)
 	switch {
-	case err != nil && ctx.Err() != nil:
-		s.t.stepEnd(ctx, step, wire.StepStopped, "Stopped", nil, 0, 0)
-		return toolloop.ToolResult{}, context.Cause(ctx)
-	case err == nil && resp.Status == http.StatusUnauthorized:
+	case err != nil:
+		return s.unsent(ctx, step, tool, route, err)
+	case resp.Status == http.StatusUnauthorized:
 		s.t.stepEnd(ctx, step, wire.StepFailed, "Signed out", nil, resp.Status, 0)
 		return toolloop.ToolResult{}, errGrantEnded
-	case err != nil || !cards.Permitted(resp.Status):
-		refusal := &wire.Refusal{Code: cards.CodeInvalidCall,
-			Message: "This setup could not be read for you."}
-		status := 0
-		if err == nil {
-			status = resp.Status
-		}
-		s.t.stepEnd(ctx, step, wire.StepRefused, "Not started", refusal, status, 0)
-		return failed(mcp.RefusalForbidden, "Refused: the person may not read "+
-			plan.Name(kind)+"'s setup, so no plan is shown; say so."), nil
+	case !cards.Permitted(resp.Status):
+		refusal := exec.RefusalOf(resp)
+		s.t.stepEnd(ctx, step, wire.StepRefused, "Not started", &refusal, resp.Status, 0)
+		return failed(routeClass(resp.Status, refusal.Code), "Refused, so no plan is shown: "+
+			setupUnread(kind, resp)+". Say so."), nil
 	}
 	var setup plan.Setup
 	if err = json.Unmarshal(resp.Body, &setup); err != nil {
@@ -840,9 +823,10 @@ func (s *surface) startPlan(ctx context.Context, tool catalog.Tool, args map[str
 		return failed(mcp.Classify(mcp.RefusalInvalid, err), "Refused: the setup answered "+
 			"nothing a plan reads."), nil
 	}
-	in := catalog.PlanInput(kind)
-	in.ID, in.Setup = uuid.New(), setup
-	if places := catalog.PlacesRead(kind); places != nil {
+	in := catalog.PlanInput(setup)
+	in.ID = uuid.New()
+	in.Vendors = s.t.svc.vendors()
+	if places := catalog.PlacesRead(in.Vendors, kind); places != nil {
 		got, placesErr := s.t.svc.dispatcher.Do(ctx, s.t.read, *places)
 		if placesErr == nil && cards.Permitted(got.Status) {
 			in.Values, _ = catalog.PlacesValues(got.Body)
@@ -850,11 +834,11 @@ func (s *surface) startPlan(ctx context.Context, tool catalog.Tool, args map[str
 	}
 	a := catalog.Args(args)
 	if agent := a.String("agent"); agent != "" {
-		seat, bindErr := s.t.svc.bindSeat(ctx, s.t.read, kind, agent, a.String("access"))
+		seat, bindErr := s.t.svc.bindSeat(ctx, s.t.read, setup, agent, a.String("access"))
 		if bindErr != nil {
 			return s.notPlanned(ctx, step, "Not started", bindErr)
 		}
-		in.Seat, in.SeatRead = &seat, s.t.svc.readSeat(ctx, s.t.read, kind, seat)
+		in.Seat, in.SeatRead = &seat, s.t.svc.readSeat(ctx, s.t.read, setup, seat)
 	}
 	t, err := s.t.svc.transcripts.Transcript(ctx, s.t.person.ID, s.t.conversation)
 	if err != nil {
@@ -869,7 +853,7 @@ func (s *surface) startPlan(ctx context.Context, tool catalog.Tool, args map[str
 	reason := ""
 	if revising {
 		in.ID, in.State, in.Revision = prev.PlanID, t.Plans[prev.PlanID], prev.Revision+1
-		reason = "your goal for " + in.Seat.Name + " on " + plan.Name(kind)
+		reason = "your goal for " + in.Seat.Name + " on " + setup.Name()
 		in.Revised = &wire.PlanRevision{Reason: reason}
 	}
 	built := plan.Build(in)
@@ -912,11 +896,11 @@ func (s *surface) startPlan(ctx context.Context, tool catalog.Tool, args map[str
 		s.t.emitCard(ctx, wire.Card{Type: wire.CardPlan, Plan: &built}, nil)
 		s.t.onPlan(&built)
 	}
-	return toolloop.ToolResult{Output: "A plan card is shown to the person. " + plan.Said(built) +
-		"\n" + plan.Next(built, s.t.asked(built)) + ran + "\nSay in a sentence or two where the setup stands and " +
-		"what the next step is, by its title. Never list the steps again, add one or change one. A " +
-		"form step's setting is proposed with do_setup_step and a seat step's change with " +
-		"do_plan_step, each once it is the plan's current step."}, nil
+	return toolloop.ToolResult{Output: "A plan card is shown to the person. " + plan.Said(built, s.t.boundary) +
+		"\n" + plan.Next(built, s.t.asked(built)) + ran + "\nSay in a sentence or two where the " +
+		"setup stands and its next step by its title; never list, add or change its steps. Propose " +
+		"a form step's setting with do_setup_step and a seat step's change with do_plan_step, each " +
+		"once it is the plan's current step."}, nil
 }
 
 // revisedSetup is the conversation's active plan where it is a setup plan of

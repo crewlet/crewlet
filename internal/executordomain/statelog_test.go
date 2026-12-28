@@ -384,6 +384,13 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		payload = executordomain.End{Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
 			Ending: executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted, Delivered: true,
 				DeliveredTo: "slack", DeliveredAlso: []string{"jira"}}}
+	case "End.Ending.HandedTo":
+		// A TURN WHOSE WORK ANOTHER RUN OF ITS SEAT TOOK: an older build retains
+		// the end rather than tell the next turn it answered nobody.
+		op, scope = executordomain.OpEnd, executordomain.ScopeSet{Subject: true}
+		payload = executordomain.End{Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
+			Ending: executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted, Decision: "handed_over",
+				HandedTo: "0193f0c3-0d5e-7a14-8b2f-61c9e2d0a7f7"}}
 	case "RecordEnvelope.Op box_archive":
 		// A TURN'S BOX SEALED for its conversation's next turn: an older build
 		// retains the record rather than leave the object named by no row.
@@ -402,6 +409,14 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 			ObjectSize: 1 << 20, Base: executorkeep.BoxBaseWhole, Harness: "claude-code", Cell: "container",
 			Setup: "setup-1", BoxSince: suiteStamped, Budget: executorkeep.BoxArchiveMaxBytes,
 			MemoryLaunch: strings.Repeat("ab", 32)}
+	case "BoxArchive.Held":
+		// A SEALED BOX GIVEN BACK BY THE TURN THAT TOOK IT, its restore counted: an older
+		// build retains the act rather than keep a row that is held for good and counts no
+		// try, or, of a take, one another turn's than every other node's.
+		op, scope = executordomain.OpBoxArchive, seatScope(id)
+		payload = executordomain.BoxArchive{Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
+			Act: executordomain.BoxArchiveReturn, Object: objstore.KeyAt(suiteStamped).String(),
+			By: suiteTurn(id + "/next"), Held: &executordomain.BoxHeld{Tries: 1}}
 	case "RecordEnvelope.Op plans_reset":
 		// A PERSON'S RESET OF A CONVERSATION'S PLANS: an older build retains the
 		// record rather than restore the plans the person reset.

@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 )
 
 func company(t *testing.T, doc string) *config.Company {
@@ -41,6 +42,19 @@ func liveShape(t *testing.T) *config.Company {
 		t.Fatal(err)
 	}
 	return company(t, string(doc))
+}
+
+// withForge is c with a code host connected, whose agents hold its permissions one by one.
+func withForge(t *testing.T, c *config.Company) *config.Company {
+	t.Helper()
+	c.Modules = map[string]config.Module{"forge": {Source: "ghcr.io/acme/crewlet-forge", Version: "1.0.0", Digest: moduletest.Digest}}
+	c.Integrations.Connections = map[string]config.Connection{"forge": {}}
+	forge := strings.Replace(moduletest.Forge, "  check: {by: program}\n",
+		"  access: {by: program, permissions: {contents: {label: Contents}}}\n", 1)
+	if err := c.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: forge}); err != nil {
+		t.Fatal(err)
+	}
+	return c
 }
 
 // owned is the findings of the classes a fix is built for, as class:subject.
@@ -302,12 +316,7 @@ func TestFindingsOfOneClassSayTheSameAboutEverySubject(t *testing.T) {
 	t.Parallel()
 	// Two schedules whose eight fires moved nothing (one of them PM's), and
 	// SRE's other two frequent ones left to be said as frequent.
-	var fires []advisor.ScheduleFire
-	for _, s := range []advisor.ScheduleFire{{Seat: "sre", Name: "health-check"}, {Seat: "pm", Name: "standup"}} {
-		for range 8 {
-			fires = append(fires, s)
-		}
-	}
+	fires := []advisor.ScheduleFire{{Seat: "sre", Name: "health-check", Runs: 8}, {Seat: "pm", Name: "standup", Runs: 8}}
 	oom := types.ExecutorErrorOutOfMemory
 	ev := advisor.Evidence{Fires: fires, Runs: []advisor.EndedRun{
 		{Seat: "app", Kind: oom, MemoryBytes: 2 << 30}, {Seat: "app", Kind: oom, MemoryBytes: 2 << 30},
@@ -429,14 +438,10 @@ func TestTheAdvisorImportsNoWritePath(t *testing.T) {
 func TestAScheduleWhoseFiresRarelyMoveWorkIsTheOwnersCost(t *testing.T) {
 	t.Parallel()
 	c := liveShape(t)
-	fires := func(name string, n, moved int) []advisor.ScheduleFire {
-		var out []advisor.ScheduleFire
-		for i := range n {
-			out = append(out, advisor.ScheduleFire{Seat: "sre", Name: name, Moved: i < moved})
-		}
-		return out
+	fires := func(name string, n, moved int) advisor.ScheduleFire {
+		return advisor.ScheduleFire{Seat: "sre", Name: name, Runs: n, Moved: moved}
 	}
-	ev := advisor.Evidence{Fires: append(fires("health-check", 12, 1), fires("post-release", 8, 2)...)}
+	ev := advisor.Evidence{Fires: []advisor.ScheduleFire{fires("health-check", 12, 1), fires("post-release", 8, 2)}}
 	answer := advisor.ReadWithEvidence(advisor.Inputs{Company: c, Revision: "r1"}, ev)
 	of := func(class advisor.Class, schedule string) *advisor.Finding {
 		for i, f := range answer.Findings {
@@ -472,19 +477,20 @@ func TestAScheduleWhoseFiresRarelyMoveWorkIsTheOwnersCost(t *testing.T) {
 	// An agent that writes code, work or pages at a vendor does work the
 	// engine keeps no per-turn record of, so its schedules are not judged; one
 	// that only reads there is.
-	for access, judged := range map[config.GitHubAccess]bool{config.GitHubWrite: false, config.GitHubRead: true} {
-		vendor := liveShape(t)
+	for access, judged := range map[config.PermissionLevel]bool{config.PermissionWrite: false, config.PermissionRead: true} {
+		vendor := withForge(t, liveShape(t))
 		for role := range vendor.EachRole() {
 			if role.Seat().Handle() == "sre" {
-				role.Integrations.GitHub = &config.RoleGitHub{Permissions: map[string]config.GitHubAccess{"contents": access}}
+				role.Integrations.Connections = map[string]config.RoleConnection{"forge": {
+					Permissions: map[string]config.PermissionLevel{"contents": access}}}
 			}
 		}
 		answer = advisor.ReadWithEvidence(advisor.Inputs{Company: vendor, Revision: "r1"}, ev)
 		if got := of(advisor.ClassScheduleUnproductive, "health-check") != nil; got != judged {
-			t.Errorf("with GitHub %s, the health check judged = %v, want %v", access, got, judged)
+			t.Errorf("with the code host at %s, the health check judged = %v, want %v", access, got, judged)
 		}
 		if f := grouped(answer, advisor.ClassScheduleFrequent, "post-release"); f == nil || tally(f) != judged {
-			t.Errorf("with GitHub %s, post-release's frequent note = %+v, want its fires counted only if judged", access, f)
+			t.Errorf("with the code host at %s, post-release's frequent note = %+v, want its fires counted only if judged", access, f)
 		}
 	}
 	ev.FiresUnread = true

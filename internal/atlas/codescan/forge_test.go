@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/atlas"
 	"github.com/crewlet/crewlet/internal/atlas/codescan"
 	"github.com/crewlet/crewlet/internal/atlas/collect"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/deployfiles"
 	"github.com/crewlet/crewlet/internal/integration"
@@ -62,7 +63,7 @@ type fakeForge struct {
 }
 
 func newForge(repos ...*forgeRepo) *fakeForge {
-	return &fakeForge{kind: integration.KindGitHub, repos: repos, whole: true, refuse: map[string]error{},
+	return &fakeForge{kind: "hub", repos: repos, whole: true, refuse: map[string]error{},
 		tooLarge: map[string]bool{}, lie: map[string]string{}}
 }
 
@@ -186,6 +187,7 @@ type forgeRig struct {
 	forges   *codescan.Forges
 	mirrored map[string]bool
 	mirrors  error
+	reading  func() // called as a pass begins to read
 	now      time.Time
 }
 
@@ -199,7 +201,12 @@ func newForgeRig(t *testing.T, repos ...*forgeRepo) *forgeRig {
 	}
 	r.store = store
 	r.forges, err = codescan.NewForges(codescan.ForgeOptions{Log: r.log, Store: store,
-		Mirrored: func(context.Context) (map[string]bool, error) { return r.mirrored, r.mirrors }})
+		Mirrored: func(context.Context) (map[string]bool, error) {
+			if r.reading != nil {
+				r.reading()
+			}
+			return r.mirrored, r.mirrors
+		}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -572,6 +579,79 @@ func TestARepositoryTheListingDoesNotHoldIsReleasedOnlyWhereTheListingIsWhole(t 
 	}
 }
 
+// retain has the reader keep the forges that hosts names.
+func (r *forgeRig) retain(hosts ...integration.Kind) {
+	r.t.Helper()
+	r.forges.Retain(r.t.Context(), func(kind integration.Kind) bool { return slices.Contains(hosts, kind) })
+}
+
+// WHAT A FORGE'S FILES DECLARED GOES WITH THE FORGE, which is found by its standing where
+// nothing else names it any more: a connection's own name goes with the connection. One the
+// company still has keeps every word, and so do Gitlet's repositories.
+//
+// Mutation: record a forge's own standing at the end of a pass alone, and a node that
+// stops in the first one leaves repositories nothing ever releases.
+func TestAForgeTheCompanyNoLongerHasIsReleased(t *testing.T) {
+	t.Parallel()
+	r := newForgeRig(t, apiRepo())
+	r.forge.kind = "forge_eu"
+	r.pass()
+	r.retain("forge_eu")
+	if _, repos := r.standing(); len(repos) != 1 || len(r.log.entries(forgeVoice)) == 0 {
+		t.Fatalf("a forge the company has kept %v and %v", repos, r.log.entries(forgeVoice))
+	}
+	if err := r.scans.PutAtlasCodeScan(t.Context(), coord.AtlasCodeGitlet, shopID, []byte(`{"name":"shop"}`)); err != nil {
+		t.Fatal(err)
+	}
+	r.retain()
+	left, err := r.store.Forges(t.Context())
+	if _, repos := r.standing(); err != nil || len(repos) != 0 || len(r.log.entries(forgeVoice)) != 0 || len(left) != 0 {
+		t.Fatalf("a forge that is gone kept %v, %v and %v (%v)", repos, r.log.entries(forgeVoice), left, err)
+	}
+	if gitlets, err := r.scans.AtlasCodeScans(t.Context(), coord.AtlasCodeGitlet); err != nil || len(gitlets) != 1 {
+		t.Errorf("Gitlet's own standings are %v (%v)", gitlets, err)
+	}
+
+	// A FIRST PASS HAS SAID THAT IT BEGAN before it records any repository, as one that is
+	// owed again soon. A later one leaves the standing of the last until it ends.
+	r = newForgeRig(t, apiRepo())
+	var begun []string
+	r.reading = func() {
+		fs, _ := r.standing()
+		begun = append(begun, fs.LastError)
+	}
+	r.pass()
+	r.now = r.now.Add(time.Hour)
+	r.pass()
+	if len(begun) != 2 || !strings.Contains(begun[0], "did not end") || begun[1] != "" {
+		t.Errorf("while two passes ran the forge's own standing said %q", begun)
+	}
+}
+
+// TWO CONNECTIONS TO ONE FORGE CAN READ ONE REPOSITORY, and share its voice. What its files
+// declared stays with the one that is left, which would say it again only once the branch
+// moved.
+func TestWhatAnotherConnectionReadsTooStays(t *testing.T) {
+	t.Parallel()
+	r := newForgeRig(t, apiRepo())
+	r.forge.kind = "forge"
+	r.pass()
+	said := r.log.entries(forgeVoice)
+	r.forge.kind = "forge_eu"
+	r.pass()
+	r.retain("forge")
+	if got := r.log.entries(forgeVoice); len(said) == 0 || !slices.Equal(got, said) {
+		t.Errorf("with one of the two gone the files say %v, and said %v", got, said)
+	}
+	if _, repos, err := r.store.Load(t.Context(), "forge_eu"); err != nil || len(repos) != 0 {
+		t.Errorf("the one that is gone still reads %v (%v)", repos, err)
+	}
+	r.retain()
+	if got := r.log.entries(forgeVoice); len(got) != 0 {
+		t.Errorf("with both gone the files say %v", got)
+	}
+}
+
 // WHAT A FORGE ANSWERS IS HELD TO WHAT IT LISTED: bytes that are not the
 // object listed are no reading of it, a file past the size bound is counted
 // and not read whichever way the forge says so, and a tree the forge does
@@ -719,10 +799,10 @@ func TestTheTwoScansKeepTheirStandingsApart(t *testing.T) {
 	if got, err := gitletStore.Load(t.Context()); err != nil || len(got) != 1 {
 		t.Errorf("Gitlet's scan reads %d standings, %v, want its own", len(got), err)
 	}
-	if _, repos, err := forgeStore.Load(t.Context(), integration.KindGitHub); err != nil || len(repos) != 1 {
+	if _, repos, err := forgeStore.Load(t.Context(), "hub"); err != nil || len(repos) != 1 {
 		t.Errorf("the forges' reader reads %d standings, %v, want its own", len(repos), err)
 	}
-	if _, repos, _ := forgeStore.Load(t.Context(), integration.KindGitLab); len(repos) != 0 {
+	if _, repos, _ := forgeStore.Load(t.Context(), integration.KindJira); len(repos) != 0 {
 		t.Errorf("one forge reads another's standings: %v", repos)
 	}
 	if len(log.entries(forgeVoice)) == 0 || len(log.entries("shop")) == 0 {

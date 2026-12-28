@@ -70,7 +70,7 @@ func claudePointWithin(ctx context.Context, box sandbox.Sandbox, ask sandbox.Poi
 	if err != nil {
 		return sandbox.BoxPoint{}, err
 	}
-	res, err := box.Exec(ctx, sandbox.BoundedInBox("sh -lc "+shellword.Quote(script), wait),
+	res, err := box.Exec(ctx, sandbox.BoundedInBox(shellword.Login(script), wait),
 		sandbox.ExecOptions{Env: ask.Env, TimeoutSec: claudePointWait.Seconds()})
 	if err != nil {
 		return sandbox.BoxPoint{}, fmt.Errorf("executor: asking the box's Claude Code where it compacts: %w", err)
@@ -79,13 +79,14 @@ func claudePointWithin(ctx context.Context, box sandbox.Sandbox, ask sandbox.Poi
 		return pointMarked(sandbox.PointUnread, fmt.Sprintf("the box's Claude Code did not say where it compacts: "+
 			"it exited %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))), nil
 	}
-	point := claudePointOf(res.Stdout)
+	said, _ := shellword.LoginSaid(res.Stdout)
+	point := claudePointOf(said)
 	point.Release = ask.Release
 	return point, nil
 }
 
 // claudePointScript is the question: the harness started as a launch starts it
-// ([claudeStateLink], [unrequestedSwitches]) on the launch's model, none where
+// ([claudeHome], [unrequestedSwitches]) on the launch's model, none where
 // it names none. Its own flags keep it to the question: no hook, no server, no
 // tool, no session kept, the run's own addresses ([claudeAddresses]), and the
 // retention sweep held off as every run holds it ([claudeRetentionDays]), since it
@@ -109,7 +110,7 @@ for n in %s; do eval "x=\${$n:-}"; [ -z "$x" ] || echo "%s$n"; done
 printf '%%s\n' %s %s | claude -p --input-format stream-json --output-format stream-json --verbose --settings %s"$(claddr '')"%s `+
 		`--strict-mcp-config --no-session-persistence --tools '' --system-prompt crewlet%s
 `,
-		q(paths.BinDir()), claudeStateLink(paths), claudeAddresses(paths.ClaudeConfigDir(), ask.SeededLogin), switches,
+		q(paths.BinDir()), claudeAddresses(paths.ClaudeConfigDir(), ask.SeededLogin), switches, claudeHome(paths, false),
 		strings.Join(claudePointMoves, " "), claudePointMoved,
 		request(claudeUsageAsk, "get_context_usage"), request(claudeSettingsAsk, "get_settings"),
 		q(fmt.Sprintf(`{"cleanupPeriodDays":%d,"disableAllHooks":true,"env":{`, claudeRetentionDays)), q("}}"), named), nil
@@ -136,6 +137,11 @@ type claudeControlLine struct {
 // of [claudePointMoves] is set, or where either request went unanswered or its
 // answer lacks what is read of it; Never where compaction is off; else the
 // threshold. The settings can hold a credential, so nothing of them is quoted.
+//
+// A FLOOR ON TWO OLDER MODELS: where `autocompactSource` is `auto` (2.1.358:
+// Sonnet 4.5 and Haiku 4.5 alone) Claude Code goes by no count and compacts once
+// its provider refuses the prompt, which the box cannot say. A session past the
+// threshold is then told its task again though it goes on whole.
 func claudePointOf(out string) sandbox.BoxPoint {
 	moved := func(name, where string) sandbox.BoxPoint {
 		return pointMarked(sandbox.PointSettings, name+" is set in "+where+", which moves where Claude Code "+

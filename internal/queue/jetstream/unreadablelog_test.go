@@ -102,7 +102,7 @@ func TestAReplacedRecordIsGone(t *testing.T) {
 
 // A READ THROUGH A CONSUMER IS NO BETTER INFORMED: in a log with a gap the server
 // opens a file to count what a consumer has to come, and where the file does not open
-// it counts nothing (nats-server v2.15.3, streamNumPending). So nothing to come is
+// it counts nothing (nats-server v2.15.4, streamNumPending). So nothing to come is
 // nothing held only where the leader's index, or the newest record's place, agrees.
 //
 // Mutation: answer any of them on its consumer's count, and the record is not there.

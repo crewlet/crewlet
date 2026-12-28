@@ -13,21 +13,21 @@ import (
 func TestAnAnswerThatTellsAVendorsRouteInWordsIsAMiss(t *testing.T) {
 	t.Parallel()
 	for answer, want := range map[string][]string{
-		"In GitHub open acme/web, then Settings, Secrets and variables, Actions.":        {"github"},
-		"Open Play Console › Users and permissions and press Invite new users.":          {"google_play"},
-		"Go to the Google Cloud console and enable the API.":                             {"google_cloud"},
-		"Click Add record in Cloudflare.":                                                {"cloudflare"},
-		"Visit https://dash.cloudflare.com/profile to see it.":                           {"cloudflare"},
-		"In Datadog, Organization Settings > API Keys holds it.":                         {"datadog"},
-		"Under Settings, Users and permissions in Search Console, add the reader.":       {"search_console"},
-		"Open the Variables tab in GitHub. Then in Play Console click Internal testing.": {"github", "google_play"},
-		"Your GitHub connection is working.":                                             nil,
-		"Google Play has 3 apps connected, and Cloudflare holds 2 zones.":                nil,
-		"I opened the page for you above.":                                               nil,
-		"Click Approve on the card to change the agent's budget.":                        nil,
-		"The Expo build finished, and GitHub shows the pull request as merged.":          nil,
+		"In Slack open acme/web, then Settings, Secrets and variables, Actions.":        {"slack"},
+		"Open Play Console › Users and permissions and press Invite new users.":         {"google_play"},
+		"Go to the Google Cloud console and enable the API.":                            {"google_cloud"},
+		"Click Create project in Jira.":                                                 {"jira"},
+		"Visit https://admin.atlassian.com/o/x to see it.":                              {"atlassian"},
+		"In Slack, Settings and administration > Manage apps holds it.":                 {"slack"},
+		"Under Settings, Users and permissions in Search Console, add the reader.":      {"search_console"},
+		"Open the Variables tab in Slack. Then in Play Console click Internal testing.": {"google_play", "slack"},
+		"Your Slack connection is working.":                                             nil,
+		"Google Play has 3 apps connected, and Jira holds 2 projects.":                  nil,
+		"I opened the page for you above.":                                              nil,
+		"Click Approve on the card to change the agent's budget.":                       nil,
+		"The instance is up, and Jira shows the work item as done.":                     nil,
 	} {
-		if got := outside.Mentions(answer); !slices.Equal(got, want) {
+		if got := outside.BuiltIn().Mentions(answer); !slices.Equal(got, want) {
 			t.Errorf("Mentions(%q) = %v, want %v", answer, got, want)
 		}
 	}
@@ -37,9 +37,9 @@ func TestAnAnswerThatTellsAVendorsRouteInWordsIsAMiss(t *testing.T) {
 // found. Mutation: leave a vendor out of the matcher.
 func TestEveryVendorsRouteInWordsIsFound(t *testing.T) {
 	t.Parallel()
-	for _, v := range outside.Vendors() {
+	for _, v := range outside.BuiltIn() {
 		answer := "Open " + v.Home().Label[0] + ", then click Settings."
-		if got := outside.Mentions(answer); !slices.Contains(got, v.Kind) {
+		if got := outside.BuiltIn().Mentions(answer); !slices.Contains(got, v.Kind) {
 			t.Errorf("Mentions(%q) = %v, want %s among them", answer, got, v.Kind)
 		}
 	}

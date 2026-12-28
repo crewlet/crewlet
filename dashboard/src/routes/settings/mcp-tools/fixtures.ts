@@ -487,7 +487,7 @@ export const LINEAR_APPROVAL: McpApproval = {
   seat: "backend-engineer",
   turn_id: "turn-1",
   launch_id: "launch-1",
-  item: "ENG-12",
+  work_item: { backend: "native", id: "t-12", key: "ENG-12", project: "ENG" },
   acting: null,
   args: { issue: "ENG-9" },
   status: "waiting",

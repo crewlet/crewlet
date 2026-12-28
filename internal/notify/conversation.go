@@ -42,8 +42,8 @@
 //
 // Writes (the working indicator, a [StatusPost]) and reads ([ThreadReader],
 // [ThreadReaders]) are per-backend seams. The fan-out routes on the trigger's
-// own transport, because a company runs two chat surfaces and a caller holding
-// one backend's reader silently reads none. [ThreadOf] is not [ConversationOf]:
+// own transport, never on the chat the company is on now: a turn of the chat it
+// has just left would silently be read none. [ThreadOf] is not [ConversationOf]:
 // one answers where a reply lands, the other what was already said.
 //
 // # The spine fences every wake's body
@@ -71,12 +71,15 @@
 package notify
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"net/url"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/textcut"
 )
 
 // THE TWO KEYS. THE PARTITION KEY asks "which events is this handled WITH?"
@@ -238,11 +241,52 @@ func Scheduled(key string) bool {
 // a GitLab issue are both plausibly "42"), and an un-namespaced key would
 // merge their events into one trigger. The prompt returns the local half
 // precisely so it never has to know this rule.
+//
+// AT MOST [KeyMaxBytes], since a local key can be somebody's words of any length
+// (an alert's title, where its webhook names no monitor): a longer one keeps its
+// start, its source included, and ends in a digest of the whole ([cutKey]).
 func Namespaced(source, local string) string {
 	if source == "" || local == "" {
 		return ""
 	}
-	return source + ":" + local
+	key := source + ":" + local
+	if len(key) > KeyMaxBytes || cutShaped(key) {
+		return cutKey(key)
+	}
+	return key
+}
+
+// KeyMaxBytes is the longest key a source's event has: the executor log's
+// ConversationKeyMaxBytes, which keeps no session under a longer one.
+// TestALongKeyFitsTheExecutorLog holds the two together.
+const KeyMaxBytes = 512
+
+// cutMark sets a cut key's digest apart from its start, and cutDigestBytes is how
+// much of the SHA-256 it keeps: 128 bits, since the words are a stranger's and
+// two keys that agreed would be one conversation.
+const (
+	cutMark        = "~"
+	cutDigestBytes = 16
+)
+
+// cutKey is key's start, whole characters of it, and the digest of all of it,
+// within [KeyMaxBytes].
+func cutKey(key string) string {
+	sum := sha256.Sum256([]byte(key))
+	digest := cutMark + hex.EncodeToString(sum[:cutDigestBytes])
+	return textcut.Bytes(key, KeyMaxBytes-len(digest)) + digest
+}
+
+// cutShaped reports whether key ends as a cut one does. SUCH A KEY IS CUT TOO, at
+// any length: a short title written to end in another alert's digest would
+// otherwise be that alert's conversation.
+func cutShaped(key string) bool {
+	at := len(key) - len(cutMark) - hex.EncodedLen(cutDigestBytes)
+	if at < 0 || !strings.HasPrefix(key[at:], cutMark) {
+		return false
+	}
+	_, err := hex.DecodeString(key[at+len(cutMark):])
+	return err == nil
 }
 
 // KeyOf is the partition function: the partition key an event carries, split
@@ -317,20 +361,19 @@ func writerOf(ev *events.Event) string {
 }
 
 // ForSeparator joins a writer to whom it wrote for in [KeyOf]'s writer: an
-// agent writer (`seat:lead for seat:ada`), and the engine as the writer of
-// its record about an agent's earlier act made for somebody
-// (`system for seat:ada`). Every part is escaped (url.PathEscape), so none
-// holds a space and the separator is never part of one.
+// agent writer (`seat:lead for seat:ada`), and the engine where what it tells
+// of is somebody's (`system for seat:ada`). Every part is escaped
+// (url.PathEscape), so none holds a space and the separator is never part of one.
 const ForSeparator = " for "
 
 // forOf is whom an agent's write was made for, as the partition splits on it
-// ([types.NotificationWriter.WorkingFor]), and whom the engine's record about
-// an agent's earlier act carries ([FirstPartyWriter]): empty for every other
-// writer, and otherwise [WorkingForKey] of its carrier, so every constituent of
-// one partition carries the same carrier and the turn's requester, read off the
-// first of them, is every one's. The engine's wakes for two requesters are two
-// turns as an agent's are: keyed as one, the second requester's would be worked
-// inside the first's turn, held to the first's apps.
+// ([types.NotificationWriter.WorkingFor]), and whom what the engine tells of is
+// for ([FirstPartyWriter]): empty for every other writer, and otherwise
+// [WorkingForKey] of its carrier, so every constituent of one partition carries
+// the same carrier and the turn's requester, read off the first of them, is every
+// one's. The engine's wakes for two requesters are two turns as an agent's are:
+// keyed as one, the second requester's would be worked inside the first's turn,
+// held to the first's apps.
 func forOf(w *types.NotificationWriter) string {
 	if w.Kind != iam.ActorAgent && w.Kind != iam.ActorSystem {
 		return ""
@@ -341,7 +384,7 @@ func forOf(w *types.NotificationWriter) string {
 // WorkingForKey is whom a write was made for as the partition keys it: empty
 // for nobody, else [ForSeparator] and the WHOLE carrier: its kind, the seat or
 // login, a credential's apps, and a seat's pin (ADR-0109) after a colon, so two
-// writes for one seat under two pins wake two turns, each held to its own.
+// writes for one seat under two pins, or for two outsiders, wake two turns.
 //
 // THE ONE SPELLING: readers that compare carriers (an edit's worked-through
 // mark, the drop of an edit's wake) must agree with the partition, so apps and
@@ -360,6 +403,8 @@ func WorkingForKey(c *types.WorkingFor) string {
 	case types.WorkingForCredential:
 		return ForSeparator + "login:" + url.PathEscape(strings.TrimSpace(c.Login)) + ":" +
 			types.SpellGrants(knownApps(c.Apps))
+	case types.WorkingForOutsider:
+		return ForSeparator + "outsider:" + url.PathEscape(strings.TrimSpace(c.Login))
 	}
 	return ForSeparator + url.PathEscape(string(c.Kind))
 }

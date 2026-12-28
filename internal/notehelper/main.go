@@ -58,19 +58,20 @@
 //
 // # The step cap
 //
-// -step-cap N ends the run at its Nth model response, counted over all its
-// turns, a note's included, which a context compaction's request is not: the
-// adapter counts the responses ([events]), and at N the helper writes
-// -cap-marker, by a rename, and then interrupts the turn ([stepCap]); a turn
-// started after that is interrupted as it starts. The marker says the cap
-// fired, never that a turn was cut short: a turn whose Nth response was its
-// final answer completes, and the run reads its cap only where its record of
-// the turn says the interrupt aborted it. An interrupt that fails is asked
-// again at the turn's next response. -interrupt-once stands in for a helper
-// that ended before its turn did: it joins, interrupts the turn in flight and
-// exits, saying whether it cut one short, and the run's guard stops the harness
-// where it did not, so killing the helper never leaves a turn without its
-// bound.
+// -step-cap N ends a run that goes on past its Nth model response, counted over
+// all its turns, a note's included, and never a context compaction's: the
+// adapter counts the responses ([events]), and once the turn shows it goes on
+// the helper writes -cap-marker, by a rename, and then interrupts the turn
+// ([stepCap]); a turn started after that is interrupted as it starts. An Nth
+// response that called no tool may be the answer, so it fires nothing itself.
+// The marker says the cap fired, never that a turn was cut short: a turn may
+// complete before the interrupt reaches it, and the run reads its cap only
+// where its record of the turn says the interrupt aborted it. An interrupt that
+// fails is asked again at the turn's next item or response. -interrupt-once
+// stands in for a helper that ended before its turn did: it joins, interrupts
+// the turn in flight and exits, saying whether it cut one short, and the run's
+// guard stops the harness where it did not, so killing the helper never leaves
+// a turn without its bound.
 //
 // # Skill loads
 //
@@ -136,14 +137,15 @@
 //     link inside followed, none scoped. `agy` (1.5.30): as `grok`, s
 //     case-exact, no link, a file only if always_on (agyrule.go).
 //     A tree past 8 directories deep, 1,024 entries or 32 MiB is left out
-//     whole, said: Copilot walks 9 levels and Claude Code 10 at least
-//     (measured), so a deeper tree is the gap. Names as {"names": [...],
-//     "inside": true} follow a link only inside the checkout, and "once" on
+//     whole, said, though Copilot walks 9 levels and Claude Code 10 at least
+//     (measured). Names as {"names": [...],
+//     "inside": true} follow a link only inside the checkout, "once" on
 //     either kind hands no file an earlier slot did, by real path (Grok's),
 //     and names' "skipBlank" skips a blank file (Kimi's);
-//     `importInstructions` for a harness that reads them itself (Claude Code),
-//     each file then named as one `@<absolute path>` import in place of its
-//     text, no limit applying (checkoutimport.go);
+//     `importInstructions` for a harness that reads them itself (Claude Code):
+//     each file one `@<path>` import, or its text below `linked` for a
+//     checkout linked from elsewhere, listed in state/add-dirs
+//     (checkoutimport.go);
 //   - `skillDirs`: the checkout's skill directories, an earlier one winning a
 //     name (Codex: [".codex/skills",".agents/skills"]), each skill a
 //     directory directly in one. {"dir": <d>, "recursive": true} walks d as
@@ -191,12 +193,11 @@
 // spec names none). Its `budget` (Hermes's, hermesrepo.go, needing `gated`;
 // Muse's, checkoutmuse.go) bounds the sections with what loads beside them;
 // `skipped` lines go to the skip log; `repoConfig` gates roots
-// (checkoutrepoconfig.go), or sets the folders a harness that starts in a
-// checkout trusts (copilotstart.go; checkout-start prints it where its config
-// loads, and copilot-untrust, at the run's end, takes out the folder its start
-// added to a file that is not the box's own). It
-// keeps what it handed in state/launched.json, for copilot-launch
-// (copilotrepo.go). It writes state/nested.json, the -config of
+// (checkoutrepoconfig.go), or a start in a checkout (copilotstart.go:
+// checkout-start prints it if its config loads, copilot-held judges it mid-run,
+// copilot-untrust ends its trust; claudestart.go: claude-sign-in, claude-change,
+// claude-distrust, claude-plugins). It keeps what it handed in state/launched.json, for
+// copilot-launch (copilotrepo.go). It writes state/nested.json, the -config of
 // the harness's nested adapter, which the run's post-tool hook runs after each
 // of the main loop's tool calls: it claims each checkout that appeared since,
 // once, under state's lock, copies its skills, and writes in its harness's
@@ -291,14 +292,14 @@
 // codex-renew where it renewed none, codex-sign-in, codex-bridge and
 // codex-resume where the run may not start or it cannot tell, codex-settle,
 // codex-end-work and codex-memories where they cannot tell what still runs,
-// copies-retake where it could not look,
-// codex-hold 3 where the harness's server is gone with the work the run held
-// or cannot be dialled or joined, hold-stdio 1 where it cannot tell the plugin
-// the run ends, codex-materialize where a compressed rollout is left, agy-save
-// where it wrote no store, repo-config where it printed no trust. A route that
-// refuses the helper (401 or 404: its token no longer resolves, or no such
-// route) ends only what that route is for, logged: the notes route its polls,
-// the skill route its reports, the rest going on. -interrupt-once exits 0 once
+// copies-retake where it could not look, codex-hold and hermes-hold 3 where the
+// harness's server is gone with the work the run held or cannot be dialled or
+// joined, hold-stdio 1 where it cannot tell the plugin the run ends,
+// codex-materialize where a compressed rollout is left, agy-save where it wrote
+// no store, repo-config where it printed no trust. A route that refuses the
+// helper (401 or 404: its token no longer resolves, or no such route) ends only
+// what that route is for, logged: the notes route its polls, the skill route
+// its reports. -interrupt-once exits 0 once
 // it interrupted the turn in flight, 3 where none was, 1 where it cannot tell;
 // codex-alive 0 where a dial is taken, 3 where it is refused or the socket is
 // gone, 1 where it cannot tell. Errors go to stderr, the run's error stream.
@@ -309,10 +310,10 @@
 // release archives carry the builds beside the binary, the image under
 // /usr/local/share/crewlet, and the engine reads the one for a box's arch at
 // each launch (./helperbuild has the recipe, internal/sandbox/executor where
-// it looks). Beyond the standard library it links three modules, since #1818's
-// ruling forbids hand-rolling what they read: golang.org/x/net/websocket (RFC
-// 6455), github.com/klauspost/compress/zstd (RFC 8878, which std does not
-// decode) and gopkg.in/yaml.v3 (a rule's frontmatter).
+// it looks). Beyond the standard library it links what #1818's ruling forbids
+// hand-rolling: golang.org/x/net/websocket, github.com/klauspost/compress/zstd
+// and gopkg.in/yaml.v3; and what runs a harness for the engine, which a box
+// with no network does here (boxrun.go).
 package main
 
 import (
@@ -336,11 +337,12 @@ const (
 	exitError = 1
 	exitUsage = 2
 	// exitNothing is -interrupt-once finding no turn in flight: nothing was
-	// cut short, so the next turn would start with no helper bounding it.
+	// cut short, so the next turn would start with no helper bounding it; and
+	// claude-init finding a stream past where its init event stands.
 	exitNothing = 3
-	// exitLost is codex-hold or codex-alive finding the harness's server gone:
-	// the work the run held went with it, so nothing the engine says can be
-	// acted on.
+	// exitLost is codex-hold, codex-alive or hermes-hold finding the harness's
+	// server gone: the work the run held went with it, so nothing the engine
+	// says can be acted on.
 	exitLost = 3
 )
 
@@ -411,14 +413,17 @@ type flags struct {
 	once        bool
 	after       int
 	undelivered string
-	// codex-hold's and hold-stdio's: the variable holding the hold route, the
-	// record of its tries, where what the engine says is kept, the last of it
-	// the run's agent was given, the run's cap and the turns it has taken,
-	// whether its agent has a turn, whether its harness tells the agent of each
-	// sub-agent's end, and whether it can give a resting agent no note.
+	// codex-hold's, hermes-hold's and hold-stdio's: the variable holding the
+	// hold route, the record of its tries, where what the engine says is kept,
+	// the last of it the run's agent was given, the run's cap and the turns it
+	// has taken, whether its agent has a turn, whether its harness tells the
+	// agent of each sub-agent's end, and whether it can give a resting agent no
+	// note.
 	holdEnv, tries, say  string
 	said, limit, turns   int
 	working, tells, deaf bool
+	// hermes-hold's: the file the runner's plugin says the run's state in.
+	state string
 	// A Stop hook's ask's and hook-beat's ([stopAsk]): the file holding the hold
 	// route; the hook's limit in its harness, in seconds; the file naming the
 	// turn's beat; the file marked as the engine ends the run, and the
@@ -459,7 +464,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 	set.StringVar(&f.socket, "socket", "", "the harness's unix socket")
 	set.StringVar(&f.threadFile, "thread-file", "", "the file the run's script writes the harness's thread id to")
 	set.StringVar(&f.notesEnv, "notes-env", "", "the environment variable holding the bridge's notes route")
-	set.IntVar(&f.stepCap, "step-cap", 0, "end the run at this many model responses, over all its turns (0: no cap)")
+	set.IntVar(&f.stepCap, "step-cap", 0, "end the run once it goes on past this many model responses, over all its turns (0: no cap)")
 	set.StringVar(&f.capMarker, "cap-marker", "", "the file written, before the interrupt, when the step cap ends a turn")
 	set.StringVar(&f.joined, "joined", "", "the file written once the helper has joined the harness's session")
 	set.BoolVar(&f.interruptOnce, "interrupt-once", false, "interrupt the turn in flight, if any, and exit")
@@ -525,7 +530,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 	var capped *stepCap
 	if f.stepCap > 0 {
 		capped = newStepCap(f.stepCap, f.capMarker)
-		ev.begin, ev.step = capped.begin, capped.step
+		ev.begin, ev.step, ev.item = capped.begin, capped.step, capped.item
 	}
 	if skills != nil {
 		ev.skill = skills.loaded

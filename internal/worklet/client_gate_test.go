@@ -269,29 +269,6 @@ func TestTheDashboardBoundsWorkletTextAtTheEnginesCaps(t *testing.T) {
 	}
 }
 
-// AND THE DASHBOARD NAMES EVERY CHAT SURFACE AN INFORM CAN, AND NO OTHER.
-//
-// A structured ask's `inform` reaches the dashboard whole, and its protocol
-// type copies the engine's closed set ([decision.InformSurfaces]). Held whole
-// and in the engine's order, so a new surface fails here rather than reaching
-// a screen as a value the type says cannot occur.
-func TestTheDashboardNamesEveryInformSurface(t *testing.T) {
-	t.Parallel()
-	client, err := clientsource.Union(clientsource.Tree(t), "InformSurface")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var engine []string
-	for _, surface := range decision.InformSurfaces() {
-		engine = append(engine, string(surface))
-	}
-	if !slices.Equal(client, engine) {
-		t.Errorf("the dashboard names the inform surfaces %v and the engine %v — "+
-			"make InformSurface in contract/work.ts the engine's set, in its order",
-			client, engine)
-	}
-}
-
 // THE DASHBOARD KNOWS AN ITEM'S CONVERSATION BY THE KEY THE ENGINE STAMPS.
 //
 // A hold the engine puts on a conversation names it by its key, and the

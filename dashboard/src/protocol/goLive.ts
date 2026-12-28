@@ -10,6 +10,8 @@ export interface ToldIntegration {
   kind: string;
   lane: string;
   on: boolean;
+  /** Whether it acts there with the company's account, having none of its own. */
+  shared: boolean;
   level?: string;
   level_name?: string;
   /** Each permission the agent's app holds, by its name, and the vendor's words for it. */

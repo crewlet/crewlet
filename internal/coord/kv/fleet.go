@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -80,7 +81,7 @@ func openBucket(ctx context.Context, js jetstream.JetStream,
 		stop()
 		// ON ctx: a slow lookup may have spent its own deadline, and
 		// observeBucket owns its own term.
-		return observeBucket(ctx, js, bucket, cfg)
+		return observeBucket(ctx, js, bucket)
 	case errors.Is(err, jetstream.ErrBucketNotFound):
 		// TOLD it is absent. Create it below.
 	case jsprovision.Unanswered(ctx, err):
@@ -90,7 +91,7 @@ func openBucket(ctx context.Context, js jetstream.JetStream,
 			"bucket", cfg.Bucket, "error", err.Error(),
 			"detail", "the broker did not say whether this bucket exists, so "+
 				"the create below decides it: absent and it is made, present "+
-				"and it comes back as a peer's win and its replicas are read")
+				"and it comes back as a peer's win")
 	default:
 		stop()
 		return nil, bucketFacts{}, err
@@ -109,7 +110,7 @@ func openBucket(ctx context.Context, js jetstream.JetStream,
 		// THIS NODE MADE IT, and it is still READ BACK: the create returns
 		// what was sent, not what is in force (a server clamp, a peer's
 		// resize since the lookup).
-		return observeBucket(ctx, js, bucket, cfg)
+		return observeBucket(ctx, js, bucket)
 	}
 	if jsprovision.NoApplicableLimit(createErr) {
 		// NO LIMIT APPLIES AT ALL: the account's tiered limits carry none
@@ -147,38 +148,21 @@ func openBucket(ctx context.Context, js jetstream.JetStream,
 		// The create's error is the cause; the read-back's only confirms it.
 		return nil, bucketFacts{}, fmt.Errorf("%w (and it is not there: %w)", createErr, err)
 	}
-	// A PEER MADE IT, so its replica count is in force and is checked.
-	return observeBucket(ctx, js, bucket, cfg)
+	// A PEER MADE IT, so what it was made with is in force.
+	return observeBucket(ctx, js, bucket)
 }
 
-// observeBucket reads back what is IN FORCE on a bucket: the replica count,
-// which it REFUSES to run short of, and the age, which the caller reports
-// ([reportRetention]).
-//
-// Refused rather than resized (observeStream's rule in
-// [internal/queue/jetstream]): nothing is applied to a bucket that exists.
-// Replication alone is refused over because a shortfall is invisible until a
-// node is lost — leases, epochs and SECRETS on one disk while every node
-// reports itself configured. Equal or higher passes. It reads at one replica
-// too, where the adopted age still needs checking, through [readBucket] on the
-// boot's ctx ([jsprovision.Settle]): the per-create deadline may be spent.
-func observeBucket(ctx context.Context, js jetstream.JetStream, bucket jetstream.KeyValue,
-	cfg jetstream.KeyValueConfig) (jetstream.KeyValue, bucketFacts, error) {
+// observeBucket reads back what is IN FORCE on a bucket: its age, which the
+// caller reports ([reportRetention]), and in how many copies it is kept. NEITHER
+// REFUSES A BOOT: nothing is applied to a bucket that exists, and its copies are
+// the whole fleet's to say (coord.FleetSettings), which changes them while its
+// nodes run. On the boot's ctx ([readBucket]): the per-create deadline may be spent.
+func observeBucket(ctx context.Context, js jetstream.JetStream, bucket jetstream.KeyValue) (
+	jetstream.KeyValue, bucketFacts, error) {
 
 	facts, err := readBucket(ctx, js, bucket)
 	if err != nil {
 		return nil, bucketFacts{}, err
-	}
-	if want := max(cfg.Replicas, 1); facts.replicas < want {
-		return nil, bucketFacts{}, fmt.Errorf(
-			"coord/kv: the running bucket %q is replicated %dx and this node is "+
-				"configured for %dx: it holds leases, fencing epochs and this "+
-				"company's secrets on fewer copies than stream.replicas promises, "+
-				"and losing one node loses them. Nothing is applied to a bucket "+
-				"that already exists, so this is an operator gesture: align "+
-				"stream.replicas across the fleet, or resize this bucket's stream "+
-				"deliberately (a bucket IS a stream: nats stream update --replicas)",
-			cfg.Bucket, facts.replicas, want)
 	}
 	return bucket, facts, nil
 }
@@ -232,7 +216,7 @@ func createKeyValue(ctx context.Context, js jetstream.JetStream, clustered bool,
 
 // The fleet-shared state on JetStream KV.
 //
-// # Why TWENTY-SEVEN buckets and not one
+// # Why TWENTY-NINE buckets and not one
 //
 // A bucket's TTL is its stream's MaxAge and jetstream.KeyTTL is create-only
 // (package doc, "Per-key TTL cannot be used for this"), so retention belongs
@@ -266,6 +250,11 @@ func createKeyValue(ctx context.Context, js jetstream.JetStream, clustered bool,
 //	           busiest record the fleet writes stays off the trim's raft group
 //	           and leader (coord's chatread.go)
 
+//	notices    past the longest sign-in under way when the issuer's notice came,
+//	           and its follow-up, on any leader's clock (coord)
+//	issuerChecks
+//	           past the longest an issuer's session goes on unanswered, on any
+//	           leader's clock: sooner, one still in its grace is signed out
 //	fires      the catchup ceiling, days: an earlier expiry runs a fire twice
 //	rebases    a month, the operation ledger's: a rebase is inherited only
 //	           within the mint horizon, so it goes when none can inherit it;
@@ -316,6 +305,8 @@ const (
 	windowsSuffix        = "_counter_windows"
 	claimsSuffix         = "_claims"
 	spendsSuffix         = "_spends"
+	noticesSuffix        = "_notices"
+	issuerChecksSuffix   = "_issuer_checks"
 	ledgerSuffix         = "_ledger"
 	statusSuffix         = "_status"
 	configSuffix         = "_config"
@@ -344,7 +335,7 @@ const (
 )
 
 // FleetConfig is what a [FleetStore] needs at construction. Every duration is
-// a BUCKET's retention; see "Why TWENTY-SEVEN buckets" for why each has its own.
+// a BUCKET's retention; see "Why TWENTY-NINE buckets" for why each has its own.
 type FleetConfig struct {
 	// BucketPrefix names every bucket. Empty means "crewlet", matching the
 	// lease store; two companies on one NATS account take different prefixes.
@@ -482,6 +473,8 @@ type FleetStore struct {
 	windows        jetstream.KeyValue
 	claims         jetstream.KeyValue
 	spends         jetstream.KeyValue
+	notices        jetstream.KeyValue
+	issuerChecks   jetstream.KeyValue
 	ledger         jetstream.KeyValue
 	status         jetstream.KeyValue
 	config         jetstream.KeyValue
@@ -506,10 +499,9 @@ type FleetStore struct {
 	deliveries     jetstream.KeyValue
 
 	// positions is the register the ageless key classes share (log
-	// positions, trim holds, backup points, published floors, capacity
-	// operations, admissions, maintenance acks, seat pauses): none may ever
-	// expire, since each decides what somebody ELSE may delete, publish or
-	// run, and every listing over it filters by class. Chat read state stays
+	// positions, trim holds, backup points, published floors, admissions,
+	// seat pauses): none may ever expire, since each decides what somebody
+	// ELSE may delete, publish or run, and every listing over it filters by class. Chat read state stays
 	// out, in chatReads, so the busiest record never shares this register's
 	// raft group and leader with the trim (coord's chatread.go).
 	positions jetstream.KeyValue
@@ -545,6 +537,9 @@ type FleetStore struct {
 	// maxSpend is [FleetStore.maxClaim]'s twin for the spends bucket.
 	maxSpend time.Duration
 
+	// maxNotice is the notices bucket's age in force, read as maxClaim is.
+	maxNotice time.Duration
+
 	// The read-modify-write records, each COALESCED PER KEY ([writeLines]):
 	// one compare-and-swap decides every write this node has in flight on a
 	// key, so its contenders are nodes, not calls (casline.go).
@@ -556,8 +551,8 @@ type FleetStore struct {
 	// Node-wide round-trip estimates ([roundTrip]) of the buckets whose
 	// compare-and-swap loops are not coalesced ([casRetry]); positionTrips is
 	// the positions register's (feed marks, MCP checks and restarts).
-	claimTrips, spendTrips, custodyTrips, objectTrips, followTrips, runTrips, chatReadTrips roundTrip
-	positionTrips, nodeStatusTrips                                                          roundTrip
+	claimTrips, spendTrips, noticeTrips, custodyTrips, objectTrips, followTrips, runTrips, chatReadTrips roundTrip
+	positionTrips, nodeStatusTrips                                                                       roundTrip
 
 	// jumped, set only by this package's tests, is how far every handle on one
 	// store has moved the clock [FleetStore.StoreClock] reads forward
@@ -627,7 +622,7 @@ func OpenFleet(ctx context.Context, js jetstream.JetStream, cfg FleetConfig) (*F
 		decode: decodeMeetRecord, encode: encodeMeet,
 		reading: "read the meet", decoding: "decode the meet",
 	}
-	var claimFacts, spendFacts, rateFacts bucketFacts
+	var claimFacts, spendFacts, noticeFacts, rateFacts bucketFacts
 	for _, bucket := range []struct {
 		into     *jetstream.KeyValue
 		suffix   string
@@ -650,6 +645,13 @@ func OpenFleet(ctx context.Context, js jetstream.JetStream, cfg FleetConfig) (*F
 			"Crewlet one-time setup states issued and spent; each record carries its own TTL, and " +
 				"the bucket age is the longest spend claim's",
 			cfg.MaxSpendClaimTTL, claimHolding},
+		{&store.notices, noticesSuffix,
+			"Crewlet marks of the identity issuer's notices; the bucket TTL outlasts every sign-in one can end",
+			coord.NoticeMarkRetention, claimHolding},
+		{&store.issuerChecks, issuerChecksSuffix,
+			"Crewlet sign-ins through the identity issuer, each with its sealed refresh token; the bucket TTL " +
+				"outlasts the longest grace a session goes on for unanswered",
+			coord.IssuerCheckRetention, issuerCheckHolding},
 		{&store.deliveries, deliveriesSuffix,
 			"Crewlet webhook deliveries taken, by the vendor's delivery id; the bucket TTL outlasts the " +
 				"longest window a vendor redelivers in",
@@ -677,8 +679,8 @@ func OpenFleet(ctx context.Context, js jetstream.JetStream, cfg FleetConfig) (*F
 			"Crewlet per-person chat read state; NO TTL — an expired cursor marks a room unread",
 			0, chatReadsHolding},
 		{&store.fires, firesSuffix,
-			"Crewlet scheduled-fire claims; the bucket TTL outlasts the catchup ceiling",
-			cfg.FireRetention, claimHolding},
+			"Crewlet scheduled-fire claims and how far the schedules are settled; the bucket TTL outlasts the catchup ceiling",
+			cfg.FireRetention, firesHolding},
 		{&store.rebases, rebasesSuffix,
 			"Crewlet operation-id rebases; the bucket TTL outlasts the horizon a rebase is inherited within",
 			cfg.RebaseRetention, claimHolding},
@@ -718,6 +720,8 @@ func OpenFleet(ctx context.Context, js jetstream.JetStream, cfg FleetConfig) (*F
 			claimFacts = facts
 		case &store.spends:
 			spendFacts = facts
+		case &store.notices:
+			noticeFacts = facts
 		case &store.rate:
 			rateFacts = facts
 		}
@@ -731,6 +735,7 @@ func OpenFleet(ctx context.Context, js jetstream.JetStream, cfg FleetConfig) (*F
 	// replayed, so Claim refuses one ([coord.ErrTTLTooLong]).
 	store.maxClaim = claimFacts.age
 	store.maxSpend = spendFacts.age
+	store.maxNotice = noticeFacts.age
 	// So is the rate bucket's: one created with a shorter age keeps it, so a
 	// wider window is refused rather than reaped mid-window.
 	store.maxRateWindow = min(cfg.MaxRateWindow, rateFacts.age/rateBucketFactor)
@@ -800,7 +805,7 @@ func (f *FleetStore) Allow(ctx context.Context, bucket string, limit int, window
 	if limit <= 0 || window <= 0 {
 		return false, nil
 	}
-	// THE BUCKET WHOSE AGE OUTLASTS THE WINDOW (see "Why TWENTY-SEVEN buckets"):
+	// THE BUCKET WHOSE AGE OUTLASTS THE WINDOW (see "Why TWENTY-NINE buckets"):
 	// one reaped before it closed restarts its count mid-window, so a longer
 	// window is refused loudly.
 	kv, lines := f.rate, &f.rates
@@ -2106,13 +2111,18 @@ func (f *FleetStore) OpenMeets(ctx context.Context) ([]coord.Meet, error) {
 	return f.listMeets(ctx, coord.Meet.Open)
 }
 
+// UnsettledMeets returns every meet open or owing somebody a word, by id.
+func (f *FleetStore) UnsettledMeets(ctx context.Context) ([]coord.Meet, error) {
+	return f.listMeets(ctx, coord.Meet.Unsettled)
+}
+
 // AllMeets returns every meet this store still holds, by id.
 func (f *FleetStore) AllMeets(ctx context.Context) ([]coord.Meet, error) {
 	return f.listMeets(ctx, func(coord.Meet) bool { return true })
 }
 
-// listMeets walks the bucket and keeps what matches: ONE WALK FOR BOTH
-// LISTINGS, so the decode, the key check and the ordering cannot drift between
+// listMeets walks the bucket and keeps what matches: ONE WALK FOR EVERY
+// LISTING, so the decode, the key check and the ordering cannot drift between
 // them.
 func (f *FleetStore) listMeets(ctx context.Context, keep func(coord.Meet) bool) ([]coord.Meet, error) {
 	var out []coord.Meet
@@ -2263,15 +2273,15 @@ func (f *FleetStore) WatchMeet(ctx context.Context, id uuid.UUID) (<-chan coord.
 // that has just picked up the scheduler duty, reads false and does not dispatch.
 // A HELD KEY IS READ for whose it is: a create whose answer was lost may have
 // landed, and refusing the caller its own claim would lose the fire for good.
-func (f *FleetStore) ClaimFire(ctx context.Context, minute, runner string, claim uuid.UUID, at time.Time) (bool, error) {
-	if minute == "" || claim == uuid.Nil {
+func (f *FleetStore) ClaimFire(ctx context.Context, minute string, claim coord.FireClaim) (bool, error) {
+	if minute == "" || claim.ID == uuid.Nil {
 		return false, errors.New("coord/kv: a fire claim needs a minute and an id")
 	}
-	raw, err := json.Marshal(fireRecord{Claim: claim, At: at.UTC()})
+	raw, err := json.Marshal(fireRecord{Claim: claim.ID, At: claim.At.UTC(), Open: claim.Open})
 	if err != nil {
 		return false, fmt.Errorf("coord/kv: encode the fire claim: %w", err)
 	}
-	key := fireKey(minute, runner)
+	key := fireKey(minute, claim.Runner)
 	_, err = f.create(ctx, f.fires, key, raw)
 	switch {
 	case err == nil:
@@ -2294,34 +2304,87 @@ func (f *FleetStore) ClaimFire(ctx context.Context, minute, runner string, claim
 	if err := json.Unmarshal(held.Value(), &holder); err != nil {
 		return false, nil //nolint:nilerr // the fire is held, and not by this claim
 	}
-	return holder.Claim == claim, nil
+	if !(coord.FireClaim{ID: holder.Claim, Open: holder.Open}).HeldBy(claim) {
+		return false, nil
+	}
+	if claim.Open == nil || *holder.Open == *claim.Open {
+		return true, nil
+	}
+	// AT THE REVISION READ, and a lost race is unknown: a node that took the claim
+	// over has finished it, or is about to.
+	if _, err := f.fires.Update(ctx, key, raw, held.Revision()); err != nil {
+		return false, writeUnknown("say what the claim of a fire is for", err)
+	}
+	return true, nil
 }
 
-// FireMinuteClaimed reports whether any runner, or none, holds the minute.
+// FinishFire takes Open off the runner's claim, at the revision it was read at.
+//
+// A LOST RACE IS UNKNOWN: another node finished it, or its maker said what else it
+// is for ([FleetStore.ClaimFire]), which leaves it open. Asked again, either is read.
+func (f *FleetStore) FinishFire(ctx context.Context, minute, runner string, claim uuid.UUID) error {
+	if minute == "" || claim == uuid.Nil {
+		return errors.New("coord/kv: finishing a fire needs its minute and its claim's id")
+	}
+	key := fireKey(minute, runner)
+	held, err := f.get(ctx, f.fires, key)
+	switch {
+	case errors.Is(err, jetstream.ErrKeyNotFound):
+		return nil
+	case err != nil:
+		return unavailable("read the claim of a fire to finish", err)
+	}
+	var record fireRecord
+	if err = json.Unmarshal(held.Value(), &record); err != nil || record.Claim != claim || record.Open == nil {
+		return nil //nolint:nilerr // held by no claim of this one's, or finished
+	}
+	record.Open = nil
+	raw, err := json.Marshal(record)
+	if err != nil {
+		return fmt.Errorf("coord/kv: encode the finished fire: %w", err)
+	}
+	if _, err := f.fires.Update(ctx, key, raw, held.Revision()); err != nil {
+		return writeUnknown("finish the fire", err)
+	}
+	return nil
+}
+
+// FireMinuteClaims answers every claim on the minute, one of no runner for a
+// skip. The runner is read from the key: a claim whose record does not decode
+// holds its minute all the same.
 //
 // ONE FILTERED LISTING of the minute's own keys ([fireKey]), so the question
 // costs what that minute holds, never every claim of the week.
-func (f *FleetStore) FireMinuteClaimed(ctx context.Context, minute string) (bool, error) {
+func (f *FleetStore) FireMinuteClaims(ctx context.Context, minute string) ([]coord.FireClaim, error) {
 	if minute == "" {
 		// Refused: an empty minute filters nothing, and "nothing matched"
 		// writes a skip into the schedule's history.
-		return false, errors.New("coord/kv: a fire minute read needs a minute")
+		return nil, errors.New("coord/kv: a fire minute read needs a minute")
 	}
-	held := false
+	var held []coord.FireClaim
 	err := f.eachUnder(ctx, f.fires, coord.DocumentFilter(minute), "the fire claims",
-		func(jetstream.KeyValueEntry) error {
-			held = true
+		func(e jetstream.KeyValueEntry) error {
+			segments, ok := coord.DocumentSegments(e.Key())
+			if !ok || len(segments) != 2 {
+				return fmt.Errorf("coord/kv: the fires bucket holds %q under a minute, which names no runner", e.Key())
+			}
+			claim := coord.FireClaim{Runner: strings.TrimPrefix(segments[1], fireRunnerMark)}
+			var holder fireHolder
+			if err := json.Unmarshal(e.Value(), &holder); err == nil {
+				claim.ID, claim.Open = holder.Claim, holder.Open
+			}
+			held = append(held, claim)
 			return nil
 		})
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	return held, nil
 }
 
 // fireKey is one runner's claim on a minute: the minute, then the runner, each
 // its own key segment. The minute leads so a minute's claims share a
-// filterable prefix ([FleetStore.FireMinuteClaimed]). The runner segment
+// filterable prefix ([FleetStore.FireMinuteClaims]). The runner segment
 // carries a one-byte mark because a catchup skip names no runner and the
 // grammar refuses an empty segment ([coord.DocumentKey]); the skip's segment
 // is the mark alone, so the mapping stays injective.
@@ -2333,18 +2396,23 @@ func fireKey(minute, runner string) string {
 // literal byte of the key grammar, so it reads as itself in the bucket.
 const fireRunnerMark = "_"
 
-// fireRecord is one claim on the wire: its id, which only its maker knows, and
-// an instant that is diagnostic, for an operator reading the bucket, and nothing
-// branches on.
+// fireClaimKeys is every claim's key: a minute and a runner ([fireKey]).
+const fireClaimKeys = "*.*"
+
+// fireRecord is one claim on the wire: its id, what is still to be done under it,
+// and an instant that is diagnostic, for an operator reading the bucket, and
+// nothing branches on. A claim that says nothing of Open is finished.
 type fireRecord struct {
-	Claim uuid.UUID `json:"claim"`
-	At    time.Time `json:"at"`
+	Claim uuid.UUID       `json:"claim"`
+	At    time.Time       `json:"at"`
+	Open  *coord.OpenFire `json:"open,omitempty"`
 }
 
-// fireHolder is what a claim READS of a record: the id alone, for the reason
+// fireHolder is what is READ of a record: never the instant, for the reason
 // [custodyKeeper] gives.
 type fireHolder struct {
-	Claim uuid.UUID `json:"claim"`
+	Claim uuid.UUID       `json:"claim"`
+	Open  *coord.OpenFire `json:"open"`
 }
 
 // ---- the custody claims ----------------------------------------------- //

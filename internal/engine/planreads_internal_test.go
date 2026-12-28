@@ -384,7 +384,7 @@ func TestAHelperOnAFleetHandsOffALimitToTheNextMember(t *testing.T) {
 		t.Fatalf("NewFleetRegistry: %v", err)
 	}
 	c := &Company{Models: reg, Helpers: map[string]llm.Provider{"spent": spent, "ready": ready}}
-	run, err := helperPick(c, "assistant.model", "fleet:opus", "assistant", true)
+	run, err := helperPick(c, c.Helpers, "assistant.model", "fleet:opus", "assistant", true)
 	if err != nil || run.key != "spent" {
 		t.Fatalf("the pick = %q, %v; want the spent member first, its reading not yet in", run.key, err)
 	}

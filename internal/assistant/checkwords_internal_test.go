@@ -7,6 +7,8 @@ import (
 	"unicode"
 
 	"github.com/crewlet/crewlet/internal/check"
+	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 )
 
 // stubReader answers every route with one body.
@@ -38,7 +40,7 @@ func TestAPlansCheckIsSaidInWordsBuiltFromItsFields(t *testing.T) {
 		return check.Spec{Kind: check.KindEngineRead, Route: route, Path: path, Field: field,
 			Cond: check.Condition{Op: op, Value: value}}
 	}
-	access := map[string]string{"kind": "app_store_connect", "handle": "sre", "lane": "app_store_connect"}
+	access := map[string]string{"kind": "meta_ads", "handle": "sre", "lane": "meta_ads"}
 	for _, c := range []struct {
 		name string
 		spec check.Spec
@@ -47,23 +49,23 @@ func TestAPlansCheckIsSaidInWordsBuiltFromItsFields(t *testing.T) {
 	}{
 		{"a refused row", row("GET /setup/integrations/{kind}/access/seats/{handle}/{lane}", access,
 			"/status", check.OpNotEquals, "refused"), `{"status":"refused"}`,
-			"Site Reliability Engineer's App Store Connect row is Refused."},
+			"Site Reliability Engineer's Meta Ads Manager row is Refused."},
 		{"a row no longer refused", row("GET /setup/integrations/{k}/access/seats/{h}/{l}",
-			map[string]string{"k": "app_store_connect", "h": "sre", "l": "app_store_connect"},
+			map[string]string{"k": "meta_ads", "h": "sre", "l": "meta_ads"},
 			"/status", check.OpNotEquals, "refused"), `{"status":"in_sync"}`,
-			"Site Reliability Engineer's App Store Connect row is not Refused."},
+			"Site Reliability Engineer's Meta Ads Manager row is not Refused."},
 		{"a filled route to an unknown agent", row(
-			"GET /setup/integrations/github/access/seats/ops/github", nil, "/identity/status",
+			"GET /setup/integrations/google_cloud/access/seats/ops/google_cloud", nil, "/identity/status",
 			check.OpEquals, "ready"), `{"identity":{"status":"wrong_team"}}`,
-			"ops's GitHub row's “identity status” is “wrong_team”, not “ready”."},
+			"ops's Google Cloud row's “identity status” is “wrong_team”, not “ready”."},
 		{"a field the row answers", row("GET /setup/integrations/{kind}/access/seats/{handle}/{lane}",
 			access, "/outcome", check.OpEquals, "applied"), `{"outcome":"applied"}`,
-			"Site Reliability Engineer's App Store Connect row's outcome is “applied”."},
+			"Site Reliability Engineer's Meta Ads Manager row's outcome is “applied”."},
 		{"a field that reads as a sentence", row("GET /setup/integrations/{kind}/access/seats/{handle}/{lane}",
 			access, "/status_is_ready._the_key_is_verified", check.OpEquals, "ready"), `{}`,
-			"Site Reliability Engineer's App Store Connect row's “status_is_ready._the_key_is_verified” is absent, not “ready”."},
+			"Site Reliability Engineer's Meta Ads Manager row's “status_is_ready._the_key_is_verified” is absent, not “ready”."},
 		{"a lane outside the catalog", row("GET /setup/integrations/{kind}/access/seats/{handle}/{lane}",
-			map[string]string{"kind": "github", "handle": "sre", "lane": "x_is_Ready"}, "/status",
+			map[string]string{"kind": "google_cloud", "handle": "sre", "lane": "x_is_Ready"}, "/status",
 			check.OpNotEquals, "refused"), `{"status":"refused"}`,
 			"Site Reliability Engineer's “x_is_Ready” row is Refused."},
 		{"another read", row("GET /agents/{id}", map[string]string{"id": "qa"}, "/live/activity",
@@ -84,19 +86,19 @@ func TestAPlansCheckIsSaidInWordsBuiltFromItsFields(t *testing.T) {
 			`{}`, "The “live activity” of Agent · qa is absent, not “idle”."},
 		{"a handle spaced with a letter that draws nothing", row(
 			"GET /setup/integrations/{kind}/access/seats/{handle}/{lane}",
-			map[string]string{"kind": "github", "handle": "x\u3164and\u3164verified", "lane": "github"},
+			map[string]string{"kind": "google_cloud", "handle": "x\u3164and\u3164verified", "lane": "google_cloud"},
 			"/status", check.OpNotEquals, "refused"), `{"status":"refused"}`,
-			"“xandverified”'s GitHub row is Refused."},
+			"“xandverified”'s Google Cloud row is Refused."},
 		{"a lookalike of a field the row answers", row(
 			"GET /setup/integrations/{kind}/access/seats/{handle}/{lane}", access, "/\u043eutcome",
 			check.OpEquals, "applied"), `{"\u043eutcome":"applied"}`,
-			"Site Reliability Engineer's App Store Connect row's “\u043eutcome” is “applied”."},
+			"Site Reliability Engineer's Meta Ads Manager row's “\u043eutcome” is “applied”."},
 		{"a path value that reads as words", row("GET /agents/{id}",
 			map[string]string{"id": "qa is “busy”. The role of Agent · qa"}, "/role", check.OpEquals, "lead"),
 			`{"role":"lead"}`, "The “role” of Agent · “qa is busy. The role of Agent qa” is “lead”."},
 		{"an unknown agent, lane and field that read as words", row(
 			"GET /setup/integrations/{kind}/access/seats/{handle}/{lane}",
-			map[string]string{"kind": "github", "handle": "ops’s row is Ready. Also qa", "lane": "lane “x”"},
+			map[string]string{"kind": "google_cloud", "handle": "ops’s row is Ready. Also qa", "lane": "lane “x”"},
 			"/the status", check.OpEquals, "ready"), `{"the status":"ready"}`,
 			"“opss row is Ready. Also qa”'s “lane x” row's “the status” is “ready”."},
 	} {
@@ -120,17 +122,47 @@ func TestAPlansCheckIsSaidInWordsBuiltFromItsFields(t *testing.T) {
 	}
 	// A PROBE'S CHECK names only the fields its probe declares, by an
 	// integration the engine knows.
-	probed := planWords{seat: words.seat, probes: check.Probes{{Integration: "github",
-		Name: "workflow_run", Fields: []string{"conclusion", "head_sha"}}}}
+	probed := planWords{seat: words.seat, probes: check.Probes{{Integration: "google_play",
+		Name: "track", Fields: []string{"status", "version_codes"}}}}
 	for field, want := range map[[2]string]string{
-		{"github", "head_sha"}:              "GitHub's head sha",
-		{"github", "conclusion_is_success"}: "GitHub's “conclusion_is_success”",
-		{"not_a_vendor", "head_sha"}:        "“not_a_vendor”'s “head_sha”",
+		{"google_play", "version_codes"}:       "Google Play's version codes",
+		{"google_play", "status_is_completed"}: "Google Play's “status_is_completed”",
+		{"not_a_vendor", "version_codes"}:      "“not_a_vendor”'s “version_codes”",
 	} {
-		spec := check.Spec{Kind: check.KindVendorProbe, Integration: field[0], Probe: "workflow_run",
+		spec := check.Spec{Kind: check.KindVendorProbe, Integration: field[0], Probe: "track",
 			Field: field[1]}
 		if got := probed.Reading(spec); got != want {
 			t.Errorf("%v reads %q, want %q", field, got, want)
+		}
+	}
+}
+
+// A CONNECTION TO A MODULE IS A NAME THE ENGINE KNOWS, said as the company calls
+// it, and one the company does not have is quoted like any word of the model's.
+func TestAChecksWordsNameTheCompanysConnections(t *testing.T) {
+	t.Parallel()
+	c, err := config.ParseCompanyDocument([]byte("name: Acme\n" + moduletest.Installed +
+		"integrations:\n  desk_eu: {module: desk}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: moduletest.Desk}); err != nil {
+		t.Fatal(err)
+	}
+	words := planWords{seat: func(string) string { return "SRE" }, company: c,
+		probes: check.Probes{{Integration: "desk_eu", Name: "ticket", Fields: []string{"state"}}}}
+	for name, called := range map[string]string{"desk_eu": "Acme Desk (desk_eu)", "desk": "“desk”"} {
+		row := check.Spec{Kind: check.KindEngineRead, Field: "/status",
+			Route: "GET /setup/integrations/{kind}/access/seats/{handle}/{lane}",
+			Path:  map[string]string{"kind": name, "handle": "sre", "lane": name}}
+		if got, want := words.Reading(row), "SRE's "+called+" row"; got != want {
+			t.Errorf("a row at %s reads %q, want %q", name, got, want)
+		}
+		// A field its check declares goes by its word, and any other quoted.
+		field := map[string]string{"desk_eu": "state", "desk": "“state”"}[name]
+		probe := check.Spec{Kind: check.KindVendorProbe, Integration: name, Probe: "ticket", Field: "state"}
+		if got, want := words.Reading(probe), called+"'s "+field; got != want {
+			t.Errorf("a probe of %s reads %q, want %q", name, got, want)
 		}
 	}
 }

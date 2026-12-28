@@ -10,11 +10,13 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactdata"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
+	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objstore/collect"
 	"github.com/crewlet/crewlet/internal/org"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // THE ARTIFACTS DOMAIN'S ENGINE WIRING: its two sides over the running log, the
@@ -84,13 +86,13 @@ func (e *Engine) ArtifactsWriter() *artifactsdomain.Writer {
 }
 
 // objectEstatesFor is every estate the object store's passes read on a node
-// running n: the native half's and the artifacts, assistant and executor logs',
-// which every data node runs. The collector starts with the native half
+// running n: the native half's and the artifacts, assistant, executor and email
+// logs', which every data node runs. The collector starts with the native half
 // ([Engine.startNativeCollector]), and every declared table must have its
 // estate ([collect.Sources]), so a reader missing here makes the collector
 // refuse to build rather than read that domain's objects as nobody's.
-func objectEstatesFor(n *native, artifacts *artifactsdomain.Reader,
-	assistant *assistantdomain.Reader, executor *executordomain.Reader) []collect.Estate {
+func objectEstatesFor(n *native, artifacts *artifactsdomain.Reader, assistant *assistantdomain.Reader,
+	executor *executordomain.Reader, email *statelog.Reader) []collect.Estate {
 	estates := n.objectEstates()
 	if artifacts != nil {
 		estates = append(estates, artifactsdomain.ObjectEstate{Reader: artifacts})
@@ -100,6 +102,9 @@ func objectEstatesFor(n *native, artifacts *artifactsdomain.Reader,
 	}
 	if executor != nil {
 		estates = append(estates, executordomain.ObjectEstate{Reader: executor})
+	}
+	if email != nil {
+		estates = append(estates, emaildomain.ObjectEstate{Log: email})
 	}
 	return estates
 }

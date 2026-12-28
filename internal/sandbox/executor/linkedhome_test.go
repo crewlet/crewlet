@@ -47,18 +47,17 @@ while IFS= read -r e; do cp -RL "$HOME/$e" "$c/seen/$n"; n=$((n+1)); done < "$c/
 // what it laid for the box's later runs. in is the one of `container` and `kubernetes`
 // whose case links it inside the home, the other's out of it ([linkedEntry.inside]);
 // `direct` links it both ways. apart is own as a run leaves it in the home of a box
-// that is no person's, "" where every box leaves it as it is. refusedOut says no run
-// starts with it linked out of the home, so every case links it inside.
+// that is no person's, "" where every box leaves it as it is.
 type linkedEntry struct {
 	entry, file, own, lands string
 	apart                   string
 	in                      string
 	engine, stays           bool
-	unwritten, refusedOut   bool
+	unwritten               bool
 }
 
 // inside reports whether backend's case of e links it inside the home.
-func (e linkedEntry) inside(backend string) bool { return e.refusedOut || e.in == backend }
+func (e linkedEntry) inside(backend string) bool { return e.in == backend }
 
 // linkedRunner is one runner's rows: its harness stood in, filing record (a
 // fixture under testdata) as the session a run of theirs works in, and what
@@ -125,17 +124,18 @@ const linkedStartName = "abacus"
 var linkedRunners = map[string]linkedRunner{
 	executor.ClaudeCodeName: {
 		runner: executor.NewClaudeCode,
+		// It reads each entry of `.claude` through its configuration directory, as
+		// Claude Code does, which need not be the home's.
 		stand: standIns(map[string]string{"claude": `#!/bin/sh
 case "$1" in --version) echo '2.1.322 (Claude Code)'; exit 0;; esac
-` + linkedStart + `s= prev=; for a; do case "$prev" in --session-id) s=$a;; esac; prev=$a; done
+` + strings.Replace(linkedStart, `cp -RL "$HOME/$e"`, `case $e in .claude) e=$CLAUDE_CONFIG_DIR;; .claude/*) e=$CLAUDE_CONFIG_DIR/${e#.claude/};; *) e=$HOME/$e;; esac; cp -RL "$e"`, 1) + `s= prev=; for a; do case "$prev" in --session-id) s=$a;; esac; prev=$a; done
 p=$CLAUDE_CONFIG_DIR/projects/$CLAUDE_CODE_PROJECT_DIR_NAME; mkdir -p "$p" && cp "$c/record" "$p/$s.jsonl"
 printf '{"type":"result","subtype":"success","is_error":false,"result":"done","session_id":"%s"}\n' "$s"
 `}),
 		record: "claude/2.1.322/holdings/s1/projects/crewlet/5e55100a-0000-4000-8000-000000000113.jsonl", summary: "PROBE SU",
 		entries: []linkedEntry{
-			// Linked out: TestAClaudeRunStartsOnlyWhereItsDirectoryLiesInTheHome.
-			{entry: ".claude", file: "CLAUDE.md", own: "Mine.\n", lands: "acme/CLAUDE.md", refusedOut: true},
-			{entry: ".claude/CLAUDE.md", own: "Mine.\n", lands: "acme/CLAUDE.md", in: "container"},
+			{entry: ".claude", file: "CLAUDE.md", own: "Mine.\n", in: "container"},
+			{entry: ".claude/CLAUDE.md", own: "Mine.\n", in: "container"},
 			{entry: ".claude/skills", file: "mine/SKILL.md", own: "Mine.\n", lands: linkedRepoSkill, in: "kubernetes"},
 			{entry: ".claude/projects", file: "mine.txt", own: "Mine.\n", in: "container"},
 			{entry: ".claude/settings.json", own: `{"theme":"dark"}`, in: "kubernetes"},
@@ -164,7 +164,7 @@ printf '{"type":"result","subtype":"success","is_error":false,"result":"done","s
 			{entry: ".codex", file: "config.toml", own: "model = \"mine\"\n", lands: codexBridgeURL, in: "container"},
 			{entry: ".codex/config.toml", own: "model = \"mine\"\n", lands: codexBridgeURL, engine: true, in: "container"},
 			{entry: ".codex/skills", file: "mine/SKILL.md", own: "Mine.\n", lands: linkedSkill, engine: true, in: "kubernetes"},
-			{entry: ".codex/AGENTS.md", own: "Mine.\n", lands: linkedRule, in: "kubernetes"},
+			{entry: ".codex/AGENTS.md", own: "Mine.\n", in: "kubernetes"},
 			{entry: ".codex/sessions", file: "mine.txt", own: "Mine.\n", in: "container"},
 		},
 	},
@@ -184,8 +184,8 @@ echo '{"type":"crewlet_qwen_end","stop_reason":"end_turn"}'
 		},
 		record: "qwen/0.28.4/holdings/compacted.chat.jsonl.gz", summary: "SUMMARY-BY-STUB",
 		entries: []linkedEntry{
-			{entry: ".qwen", file: "QWEN.md", own: "Mine.\n", lands: linkedRule, in: "container"},
-			{entry: ".qwen/QWEN.md", own: "Mine.\n", lands: linkedRule, in: "container"},
+			{entry: ".qwen", file: "QWEN.md", own: "Mine.\n", in: "container"},
+			{entry: ".qwen/QWEN.md", own: "Mine.\n", in: "container"},
 			{entry: ".qwen/skills", file: "mine/SKILL.md", own: "Mine.\n", lands: linkedRepoSkill, in: "kubernetes"},
 			{entry: ".qwen/projects", file: "mine.txt", own: "Mine.\n", in: "container"},
 		},
@@ -234,7 +234,7 @@ p=$COPILOT_HOME/session-state/$s; mkdir -p "$p" && cp "$c/record" "$p/events.jso
 			{entry: ".copilot/config.json", own: `{"trustedFolders":["/srv/theirs"],"theme":"mine"}`,
 				apart: `{"trustedFolders":[],"theme":"mine"}`, in: "kubernetes"},
 			{entry: ".copilot/skills", file: "mine/SKILL.md", own: "Mine.\n", lands: linkedRepoSkill, in: "kubernetes"},
-			{entry: ".copilot/copilot-instructions.md", own: "Mine.\n", lands: linkedRule, in: "container"},
+			{entry: ".copilot/copilot-instructions.md", own: "Mine.\n", in: "container"},
 			{entry: ".copilot/session-state", file: "mine.txt", own: "Mine.\n", in: "container"},
 		},
 	},
@@ -254,7 +254,7 @@ case "$3" in export | snapshot) cp "$4" "$5";; *) exit 3;; esac
 			{entry: ".grok", file: "config.toml", own: "model = \"mine\"\n", lands: codexBridgeURL, in: "container"},
 			{entry: ".grok/config.toml", own: "model = \"mine\"\n", lands: codexBridgeURL, engine: true, in: "container"},
 			{entry: ".grok/skills", file: "mine/SKILL.md", own: "Mine.\n", lands: linkedSkill, engine: true, in: "kubernetes"},
-			{entry: ".grok/AGENTS.md", own: "Mine.\n", lands: linkedRule, in: "kubernetes"},
+			{entry: ".grok/AGENTS.md", own: "Mine.\n", in: "kubernetes"},
 			{entry: ".grok/agent-host", file: "mine.txt", own: "Mine.\n", in: "container"},
 			{entry: ".grok/agent-host/sessions", file: "mine.txt", own: "Mine.\n", in: "kubernetes"},
 			{entry: ".grok/agent-host/daemon-logs", file: "mine.txt", own: "Mine.\n", in: "container"},
@@ -291,7 +291,7 @@ p=$HOME/.local/share/muse/sessions/2026/11/22/$s; mkdir -p "$p" && cp "$c/record
 			{entry: ".config", file: "muse/settings.json", own: `{"theme":"mine"}`, lands: linkedSystem, in: "container"},
 			{entry: ".config/muse", file: "settings.json", own: `{"theme":"mine"}`, lands: linkedSystem, in: "kubernetes"},
 			{entry: ".config/muse/settings.json", own: `{"theme":"mine"}`, lands: linkedSystem, engine: true, in: "container"},
-			{entry: ".config/muse/AGENTS.md", own: "Mine.\n", lands: linkedRule, in: "kubernetes"},
+			{entry: ".config/muse/AGENTS.md", own: "Mine.\n", in: "kubernetes"},
 			{entry: ".agents", file: "skills/mine/SKILL.md", own: "Mine.\n", lands: linkedSkill, in: "container"},
 			{entry: ".agents/skills", file: "mine/SKILL.md", own: "Mine.\n", lands: linkedSkill, engine: true, in: "kubernetes"},
 			{entry: ".local", file: "share/muse/mine.txt", own: "Mine.\n", in: "container"},
@@ -312,7 +312,6 @@ echo "$s" > "$HOME/.crewlet/session-report"
 			{entry: ".kimi-code", file: "mcp.json", own: `{"mcpServers":{"mine":{"command":"m"}}}`, lands: codexBridgeURL, in: "container"},
 			{entry: ".kimi-code/mcp.json", own: `{"mcpServers":{"mine":{"command":"m"}}}`, lands: codexBridgeURL, engine: true, in: "container"},
 			{entry: ".kimi-code/skills", file: "mine/SKILL.md", own: "Mine.\n", lands: linkedRepoSkill, in: "kubernetes"},
-			{entry: ".kimi-code/AGENTS.md", own: "Mine.\n", lands: linkedRule, in: "kubernetes"},
 			{entry: ".kimi-code/sessions", file: "mine.txt", own: "Mine.\n", in: "container"},
 		},
 	},
@@ -348,9 +347,9 @@ tail -n +2 "$c/record" >> "$f"
 `}),
 		record: "pi/1.6.0/compacted.session.jsonl", summary: "STUB SUMMARY",
 		entries: []linkedEntry{
-			{entry: ".pi", file: "agent/AGENTS.md", own: "Mine.\n", lands: linkedRule, in: "container"},
-			{entry: ".pi/agent", file: "AGENTS.md", own: "Mine.\n", lands: linkedRule, in: "kubernetes"},
-			{entry: ".pi/agent/AGENTS.md", own: "Mine.\n", lands: linkedRule, in: "container"},
+			{entry: ".pi", file: "agent/AGENTS.md", own: "Mine.\n", in: "container"},
+			{entry: ".pi/agent", file: "AGENTS.md", own: "Mine.\n", in: "kubernetes"},
+			{entry: ".pi/agent/AGENTS.md", own: "Mine.\n", in: "container"},
 			{entry: ".pi/sessions", file: "mine.txt", own: "Mine.\n", in: "container"},
 		},
 	},
@@ -626,7 +625,7 @@ func TestEveryLinkedEntryLeadsBothWaysInABoxApart(t *testing.T) {
 		kinds := map[bool][]linkedEntry{}
 		for _, e := range r.entries {
 			kinds[e.file == ""] = append(kinds[e.file == ""], e)
-			if !e.refusedOut && e.inside("container") == e.inside("kubernetes") {
+			if e.inside("container") == e.inside("kubernetes") {
 				t.Errorf("%s: %s is linked inside the home on container %v and on kubernetes %v, want one of them", name,
 					e.entry, e.inside("container"), e.inside("kubernetes"))
 			}
@@ -722,7 +721,7 @@ func linkedEntries(t *testing.T, runner string) {
 				for i, e := range group {
 					names[i] = strings.ReplaceAll(e.entry, "/", "_")
 				}
-				in, out := func(linkedEntry) bool { return true }, func(e linkedEntry) bool { return e.refusedOut }
+				in, out := func(linkedEntry) bool { return true }, func(linkedEntry) bool { return false }
 				cases := map[string]func(linkedEntry) bool{" in the home": in, " out of the home": out}
 				if b.name != "direct" { // ONE CASE, half its entries each way: the other backend's has them swapped
 					cases = map[string]func(linkedEntry) bool{" split": func(e linkedEntry) bool { return e.inside(b.name) }}

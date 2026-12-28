@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/check"
+	"github.com/crewlet/crewlet/internal/module/connection"
 )
 
 // fakeProber answers Holds from a table, counting each ask.
@@ -35,17 +36,19 @@ func (f *fakeProber) Run(context.Context, string, map[string]string) (check.Obse
 // integration whose answer failed are left out, the failed one asked once.
 func TestOnlyAProbeItsProberHoldsIsOffered(t *testing.T) {
 	t.Parallel()
-	gh := &fakeProber{holds: map[string]bool{"workflow_run": true, "checks": false, "deployment": true}}
-	cf := &fakeProber{holds: map[string]bool{"dns_record": true}, err: errors.New("cloudflare: 503")}
-	got := held(t.Context(), map[string]check.Prober{"github": gh, "cloudflare": cf}, declared())
+	hub := &fakeProber{holds: map[string]bool{"workflow_run": true, "checks": false, "deployment": true}}
+	gc := &fakeProber{holds: map[string]bool{"api_enabled": true}, err: errors.New("google_cloud: 503")}
+	got := held(t.Context(), map[string]check.Prober{"hub": hub, "google_cloud": gc}, declared(map[string]connection.Checks{"hub": {Probes: check.Probes{
+		{Integration: "hub", Name: "workflow_run"}, {Integration: "hub", Name: "checks"}, {Integration: "hub", Name: "deployment"},
+	}}}))
 	var offered []string
 	for _, p := range got {
 		offered = append(offered, p.Integration+"."+p.Name)
 	}
-	if want := []string{"github.workflow_run", "github.deployment"}; !slices.Equal(offered, want) {
+	if want := []string{"hub.workflow_run", "hub.deployment"}; !slices.Equal(offered, want) {
 		t.Errorf("offered %v, want %v", offered, want)
 	}
-	if cf.asked != 1 {
-		t.Errorf("a prober whose answer failed was asked %d times, want once", cf.asked)
+	if gc.asked != 1 {
+		t.Errorf("a prober whose answer failed was asked %d times, want once", gc.asked)
 	}
 }

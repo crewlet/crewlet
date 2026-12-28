@@ -3,7 +3,6 @@ package config
 import (
 	"fmt"
 	"maps"
-	"net/netip"
 	"net/url"
 	"regexp"
 	"slices"
@@ -177,7 +176,7 @@ func (m *MCPServer) keyProblem(key string) string {
 	}
 	return fmt.Sprintf("%q is not an environment variable name: a stdio server's process "+
 		"is started with this value under the name, so use letters, digits and _, "+
-		"not starting with a digit (as in GITHUB_TOKEN)", key)
+		"not starting with a digit (as in LINEAR_API_KEY)", key)
 }
 
 // MCPAddressProblem says why the engine will not dial an http tool server at
@@ -186,7 +185,7 @@ func (m *MCPServer) keyProblem(key string) string {
 //
 // HTTPS, OR PLAIN HTTP TO A HOST ON NO PUBLIC NETWORK: every request carries
 // credentials, so plain http over the public internet exposes them; a private
-// host ([MCPPrivateHost]) is the operator's to run unencrypted. No user name or
+// host ([httpx.PrivateHost]) is the operator's to run unencrypted. No user name or
 // password in the address: it is published wherever the server is shown (`GET
 // /mcp-servers`, config reads, logs), so a credential belongs in a header.
 //
@@ -202,44 +201,10 @@ func MCPAddressProblem(address string) string {
 		return "carries a user name or password, and an address is shown wherever the " +
 			"server is: send the credential as a header instead (headers: " +
 			"{Authorization: \"Bearer ${TOKEN}\"}), which the engine keeps secret"
-	case u.Scheme == "http" && !MCPPrivateHost(u.Hostname()):
+	case u.Scheme == "http" && !httpx.PrivateHost(u.Hostname()):
 		return "is plain http to a host on a public network, where every request and the " +
 			"credentials in it travel unencrypted: use https. Plain http is for a server " +
 			"on this host or a private network"
 	}
 	return ""
-}
-
-// MCPPrivateHost reports whether host names a machine no public network routes
-// to: an address httpx.Public does not route (loopback, private, link-local or
-// reserved), or a name that resolves nowhere public: a one-label name (a
-// container's or pod's service name), localhost, and the suffixes set aside for
-// private use: `.localhost` (RFC 6761), `.local` (RFC 6762, Kubernetes
-// `svc.cluster.local`), `.home.arpa` (RFC 8375) and `.internal` (ICANN).
-//
-// BY WHAT THE ADDRESS SAYS, not what it resolves to: a public name resolving to
-// a private address today can resolve to anything tomorrow.
-//
-// EXPORTED as the engine's one reading of an address beside the dial, which the
-// atlas reads a reach's and a value's address by (internal/atlas).
-func MCPPrivateHost(host string) bool {
-	if ip, err := netip.ParseAddr(host); err == nil {
-		// httpx.Public is the one rule of which addresses the public internet
-		// routes (ADR-0072), so an address it does not route is one plain http
-		// may reach, judged the way every dial is.
-		return !httpx.Public(ip)
-	}
-	name := strings.TrimSuffix(strings.ToLower(host), ".")
-	if name == "" {
-		return false
-	}
-	if name == "localhost" || !strings.Contains(name, ".") {
-		return true
-	}
-	for _, suffix := range []string{".localhost", ".local", ".home.arpa", ".internal"} {
-		if strings.HasSuffix(name, suffix) {
-			return true
-		}
-	}
-	return false
 }

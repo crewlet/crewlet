@@ -117,16 +117,16 @@ func TestTheValveIsOffWithoutAStore(t *testing.T) {
 func TestEveryIntegrationResolvesItsAddress(t *testing.T) {
 	t.Parallel()
 	env := config.MapSource{
-		"TEST_GL_URL": "http://127.0.0.1:2",
-		"TEST_CF_URL": "http://127.0.0.1:3",
+		"TEST_JIRA_URL": "http://127.0.0.1:2",
+		"TEST_CF_URL":   "http://127.0.0.1:3",
 	}
 
 	doc := companyDoc + `
 integrations:
-  gitlab:
-    enabled: true
-    url: ${TEST_GL_URL}
-    signing_secret: whsec_YS1maXh0dXJlLXNpZ25pbmcta2V5LW9mLTMyYnl0ZXM=
+  jira:
+    url: ${TEST_JIRA_URL}
+    token: jira-token
+    webhook_secret: jira-secret
   confluence:
     url: ${TEST_CF_URL}
     token: cf-token
@@ -153,21 +153,21 @@ func TestTheWebhookEdgeGetsResolvedSecrets(t *testing.T) {
 	t.Parallel()
 	doc := companyDoc + `
 integrations:
-  gitlab:
-    enabled: true
-    url: https://gitlab.example.com
-    signing_secret: ${TEST_GL_SIGNING}
+  jira:
+    url: https://jira.example.com
+    token: t
+    webhook_secret: ${TEST_JIRA_SECRET}
 `
 	e := newEngine(t, engine.Options{Company: parsedCompany(t, doc),
-		Environment: config.MapSource{"TEST_GL_SIGNING": "whsec_resolved-value"}})
+		Environment: config.MapSource{"TEST_JIRA_SECRET": "resolved-value"}})
 
-	got := e.WebhookSecrets().GitLab
+	got := e.WebhookSecrets().Jira
 	if strings.Contains(got, "${") {
 		t.Fatalf("the edge verifies against %q, which is the reference and "+
 			"not a secret at all", got)
 	}
-	if got != "whsec_resolved-value" {
-		t.Errorf("gitlab secret = %q, want the resolved value", got)
+	if got != "resolved-value" {
+		t.Errorf("jira secret = %q, want the resolved value", got)
 	}
 }
 
@@ -178,7 +178,7 @@ func TestAnUnconfiguredNodeHasNoWebhookSecrets(t *testing.T) {
 	e := newEngine(t, engine.Options{})
 	// The fixture company declares no integrations, so every field is
 	// empty — the same answer a node mid-boot gives.
-	if s := e.WebhookSecrets(); s.GitLab != "" || s.GitHub != "" || s.Jira != "" {
+	if s := e.WebhookSecrets(); s.Confluence != "" || s.Jira != "" {
 		t.Errorf("secrets appeared with no integration configured: %+v", s)
 	}
 }
@@ -210,34 +210,6 @@ integrations:
 	}
 }
 
-// AND SO DOES THE ALERTING SURFACE: an alert source with config and a route
-// but no parser has every delivery verified, stored and counted, then skipped
-// by the spine as inbound_source_unparsed.
-func TestAConfiguredAlertingSurfaceActuallyRoutes(t *testing.T) {
-	t.Parallel()
-	doc := companyDoc + `
-integrations:
-  datadog:
-    enabled: true
-    webhook_token: whsec_ZGF0YWRvZy10b2tlbi0zMi1ieXRlcy1sb25nISE=
-    route_to: ceo
-    provisioning:
-      site: datadoghq.com
-      api_key: dd-api
-      app_key: dd-app
-`
-	e := newEngine(t, engine.Options{Company: parsedCompany(t, doc)})
-	if err := e.Start(t.Context()); err != nil {
-		t.Fatalf("Start: %v", err)
-	}
-	if !slices.Contains(e.RoutedSources(), "datadog") {
-		t.Fatalf("a company on Datadog routes %v", e.RoutedSources())
-	}
-	if e.WebhookSecrets().Datadog == "" {
-		t.Error("the datadog route has no token to check a delivery against")
-	}
-}
-
 // THE HOSTED CHAT SURFACE ROUTES TOO, and its per-seat apps are what the
 // inbound edge verifies with — so a company on Slack needs both halves and
 // each is silent without the other.
@@ -250,12 +222,11 @@ func TestAConfiguredHostedChatSurfaceActuallyRoutes(t *testing.T) {
     llm: zulu
     integrations:
       slack:
-        enabled: false
+        enabled: true
         bot_token: ${SLACK_CEO_TOKEN}
         signing_secret: ${SLACK_CEO_SIGNING}`, 1) + `
 integrations:
-  slack:
-    typing_status: addressed
+  slack: {}
 `
 	e := newEngine(t, engine.Options{Company: parsedCompany(t, doc),
 		Environment: config.MapSource{
@@ -397,43 +368,6 @@ integrations:
 	}
 }
 
-// AND `enabled: false` IS THE SAME GESTURE for the two vendors that have the
-// switch — the block stays in the document, which is what an operator
-// actually does when revoking a credential they intend to replace.
-func TestADisabledVendorStopsIngesting(t *testing.T) {
-	t.Parallel()
-	enabled := companyDoc + `
-integrations:
-  github:
-    enabled: true
-    webhook_secret: gh-secret
-`
-	e := newEngine(t, engine.Options{Company: parsedCompany(t, enabled)})
-	if err := e.Start(t.Context()); err != nil {
-		t.Fatalf("Start: %v", err)
-	}
-	if got := e.WebhookSecrets().GitHub; got != "gh-secret" {
-		t.Fatalf("the boot epoch has no github secret: %q", got)
-	}
-
-	disabled := companyDoc + `
-integrations:
-  github:
-    enabled: false
-    webhook_secret: gh-secret
-`
-	if _, _, err := e.Apply(t.Context(), parsedCompany(t, disabled), time.Now()); err != nil {
-		t.Fatalf("Apply: %v", err)
-	}
-	if got := e.WebhookSecrets().GitHub; got != "" {
-		t.Errorf("a disabled vendor still verifies deliveries with %q: the route "+
-			"ingests what the routing half will then drop", got)
-	}
-	if slices.Contains(e.RoutedSources(), "github") {
-		t.Errorf("a disabled vendor still routes: %v", e.RoutedSources())
-	}
-}
-
 // A RECONCILER THAT ONLY RETIRES IS NOT A RECONCILER.
 //
 // The parser set is assembled once, in New, so a reconciler acting only on a
@@ -500,32 +434,6 @@ integrations:
     token: t
     webhook_secret: s
 `},
-	{source: "gitlab", block: `
-integrations:
-  gitlab:
-    enabled: true
-    url: https://gitlab.example.com
-    token: t
-    signing_secret: whsec_Y3Jld2xldC10ZXN0LXNpZ25pbmcta2V5LTMyYnl0ZXM=
-`},
-	{source: "github", block: `
-integrations:
-  github:
-    enabled: true
-    token: t
-    webhook_secret: s
-`},
-	{source: "datadog", block: `
-integrations:
-  datadog:
-    enabled: true
-    webhook_token: EXAMPLEDATADOGTOKEN0000000
-    route_to: ceo
-    provisioning:
-      site: datadoghq.com
-      api_key: dd-api
-      app_key: dd-app
-`},
 }
 
 // EVERY INTEGRATION HAS TO SURVIVE BEING ADDED AFTER BOOT.
@@ -590,45 +498,31 @@ func TestTheFirstCompanyOnAnUnconfiguredNodeRoutesItsIntegrations(t *testing.T) 
 	}
 }
 
-// AND A ROUTING SETTING CHANGES WITHOUT A RESTART: Datadog's parser carries
-// the monitor tag key and the fallback seat, so one built once at boot would
-// go on waking the old fallback after an apply moved it, silently.
-func TestDatadogRoutingFollowsTheAppliedRevision(t *testing.T) {
+// AND A SURFACE STOPS ROUTING WITHOUT A RESTART, and routes again when it is
+// connected again: a parser built once at boot would go on waking seats after an
+// apply removed its integration, which is the gesture after a leaked secret.
+func TestRoutingFollowsTheAppliedRevision(t *testing.T) {
 	t.Parallel()
-	with := func(route string) string {
-		return companyDoc + `
+	const with = companyDoc + `
 integrations:
-  datadog:
-    enabled: true
-    webhook_token: EXAMPLEDATADOGTOKEN0000000
-    route_to: ` + route + `
-    provisioning:
-      site: datadoghq.com
-      api_key: dd-api
-      app_key: dd-app
+  jira:
+    url: https://jira.example.com
+    token: t
+    webhook_secret: s
 `
-	}
-	e := newEngine(t, engine.Options{Company: parsedCompany(t, with("ceo"))})
+	e := newEngine(t, engine.Options{Company: parsedCompany(t, with)})
 	if err := e.Start(t.Context()); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	if !slices.Contains(e.RoutedSources(), "datadog") {
-		t.Fatalf("a company on Datadog routes %v", e.RoutedSources())
-	}
-
-	// Turned off, which is the gesture after a leaked webhook token.
-	if _, _, err := e.Apply(t.Context(), parsedCompany(t, companyDoc), time.Now()); err != nil {
-		t.Fatalf("Apply without datadog: %v", err)
-	}
-	if slices.Contains(e.RoutedSources(), "datadog") {
-		t.Fatalf("a removed alert source still routes %v", e.RoutedSources())
-	}
-
-	// And back, which is what a reconnect is.
-	if _, _, err := e.Apply(t.Context(), parsedCompany(t, with("ceo")), time.Now()); err != nil {
-		t.Fatalf("Apply with datadog: %v", err)
-	}
-	if !slices.Contains(e.RoutedSources(), "datadog") {
-		t.Errorf("a reconnected alert source does not route: %v", e.RoutedSources())
+	for _, step := range []struct {
+		doc    string
+		routes bool
+	}{{companyDoc, false}, {with, true}} {
+		if _, _, err := e.Apply(t.Context(), parsedCompany(t, step.doc), time.Now()); err != nil {
+			t.Fatalf("Apply: %v", err)
+		}
+		if got := e.RoutedSources(); slices.Contains(got, "jira") != step.routes {
+			t.Errorf("with Jira connected = %v, the node routes %v", step.routes, got)
+		}
 	}
 }

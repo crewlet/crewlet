@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/authapi"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
@@ -101,6 +102,7 @@ func tryBuild(t *testing.T, b config.Bootstrap,
 		Clients:   auth.NewClients(&b),
 		Audit:     &recordingAudit{},
 		Devices:   noDevices{},
+		Marks:     memory.NewFleet(),
 		Now:       func() time.Time { return clock },
 	}
 	if replace != nil {
@@ -117,6 +119,26 @@ func tryBuild(t *testing.T, b config.Bootstrap,
 		// who a record names as its author sets one of its own.
 		writer := opts.Writer
 		opts.Behalf = func(iam.Principal) authapi.Writer { return writer }
+	}
+	if opts.Ends == nil {
+		// A SIGN-OUT THROUGH THE SAME WRITER, as on a node whose own copy is
+		// in service, and as whoever the case records its gestures under.
+		opts.Ends = opts.Writer
+	}
+	if opts.EndsFor == nil {
+		behalf := opts.Behalf
+		opts.EndsFor = func(p iam.Principal) authapi.Ender { return behalf(p) }
+	}
+	if opts.Elsewhere == nil {
+		// NO CASE HERE LOOKS UP ELSEWHERE unless it says so, and one that did
+		// by mistake is a panic rather than a write nobody counts.
+		opts.Elsewhere = func(iam.Principal) authapi.Opener { return nil }
+	}
+	if opts.OutOfService == nil {
+		opts.OutOfService = func(context.Context) bool { return false }
+	}
+	if opts.AccountElsewhere == nil {
+		opts.AccountElsewhere = func(iam.Principal) authapi.AccountWriter { return nil }
 	}
 	svc, err := authapi.New(opts)
 	if err != nil {
@@ -143,12 +165,18 @@ func fixtureSigner(t *testing.T) *session.Signer {
 // signerOn is [fixtureSigner] on a clock the case moves.
 func signerOn(t *testing.T, now func() time.Time) *session.Signer {
 	t.Helper()
+	return signerWith(t, fleettime.New(now, nil))
+}
+
+// signerWith is [signerOn] on a fleet clock of the case's own.
+func signerWith(t *testing.T, fleet fleettime.Clock) *session.Signer {
+	t.Helper()
 	signer, err := session.New(session.Options{
 		Material: runtoken.Material{
 			ActiveID: "k1",
 			Keys:     []runtoken.KeyMaterial{{ID: "k1", Material: "a-fixture-signing-key"}},
 		},
-		Clock: fleettime.New(now, nil),
+		Clock: fleet,
 	})
 	if err != nil {
 		t.Fatalf("session.New: %v", err)
@@ -169,12 +197,16 @@ func (stubDirectory) PersonByLogin(context.Context, string) (iamdomain.Sighting,
 	return iamdomain.Sighting{}, nil
 }
 
-func (stubDirectory) PersonByEmailBlind(context.Context, string) (iamdomain.Sighting, error) {
-	return iamdomain.Sighting{}, nil
+func (stubDirectory) SignIn(context.Context, string, string) (iamdomain.SignIn, error) {
+	return iamdomain.SignIn{}, nil
 }
 
-func (stubDirectory) PersonByIssuer(context.Context, string) (iamdomain.Sighting, error) {
-	return iamdomain.Sighting{}, nil
+func (stubDirectory) IssuerHolder(context.Context, string, uint64) (string, bool, error) {
+	return "", true, nil
+}
+
+func (stubDirectory) SignInByIssuer(context.Context, string, iamdomain.Through) (iamdomain.IssuerSignIn, error) {
+	return iamdomain.IssuerSignIn{}, nil
 }
 
 // InvitationByID answers nobody issued it, on rows that vouch for that — as a
@@ -224,8 +256,12 @@ func (stubWriter) Revoke(context.Context, string, string, string) (statelog.Resu
 	return applied(statelog.Position{}), nil
 }
 
-func (stubWriter) Redeem(context.Context, iamdomain.Redemption) (statelog.Result, error) {
-	return applied(statelog.Position{}), nil
+func (stubWriter) Redeem(context.Context, iamdomain.Redemption) (iamdomain.Redeemed, error) {
+	return iamdomain.Redeemed{Result: applied(statelog.Position{})}, nil
+}
+
+func (stubWriter) SpendSecondFactor(context.Context, iamdomain.FactorSpend) (iamdomain.FactorSpent, error) {
+	return iamdomain.FactorSpent{Result: applied(statelog.Position{})}, nil
 }
 
 func (stubWriter) SetCredentials(context.Context, iamdomain.CredentialSet) (statelog.Result, error) {
@@ -234,6 +270,18 @@ func (stubWriter) SetCredentials(context.Context, iamdomain.CredentialSet) (stat
 
 func (stubWriter) SetPassword(context.Context, iamdomain.PasswordSet) (statelog.Result, error) {
 	return applied(statelog.Position{}), nil
+}
+
+func (stubWriter) EnrolAuthenticator(context.Context, iamdomain.AuthenticatorEnrolment) (statelog.Result, error) {
+	return applied(statelog.Position{}), nil
+}
+
+func (stubWriter) ReplaceRecoveryCodes(context.Context, iamdomain.RecoveryCodes) (statelog.Result, error) {
+	return applied(statelog.Position{}), nil
+}
+
+func (stubWriter) ChangeOwnPassword(context.Context, iamdomain.OwnPassword) (iamdomain.Ended, error) {
+	return iamdomain.Ended{Result: applied(statelog.Position{})}, nil
 }
 
 func (stubWriter) SetIssuerLink(context.Context, iamdomain.IssuerLinkEdit) (statelog.Result, error) {
@@ -278,6 +326,8 @@ func (stubSealer) Open(person string, field iamdomain.Field, sealed string) (str
 	return fixtureSealer.Open(person, field, sealed)
 }
 
+func (stubSealer) Holds(keyID string) bool { return fixtureSealer.Holds(keyID) }
+
 // fixtureSealer is the domain's sealer over the one key [stubSealer] seals
 // under.
 var fixtureSealer = func() *iamdomain.Sealer {
@@ -304,6 +354,28 @@ func sealedSeed(t *testing.T, person, credentialID, seed string) string {
 		t.Fatalf("seal a seed: %v", err)
 	}
 	return sealed
+}
+
+// sealedPassword is a password's digest sealed as a person's credential, as
+// every write of one stores it.
+func sealedPassword(person, credentialID, digest string) string {
+	sealed, err := fixtureSealer.SealCredential(person, credentialID,
+		iamdomain.FieldPassword, digest)
+	if err != nil {
+		panic(err)
+	}
+	return sealed
+}
+
+// openedPassword is the digest [sealedPassword] sealed.
+func openedPassword(t *testing.T, person string, held iamdomain.Credential) string {
+	t.Helper()
+	digest, err := fixtureSealer.OpenCredential(person, held.ID,
+		iamdomain.FieldPassword, held.Verifier)
+	if err != nil {
+		t.Fatalf("open the password %s holds: %v", person, err)
+	}
+	return digest
 }
 
 type stubSessions struct{}

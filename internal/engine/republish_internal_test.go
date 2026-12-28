@@ -132,7 +132,7 @@ func TestABurstOfSealsBecomesOneRepublish(t *testing.T) {
 
 		// Six seals inside one window, which is one operator pressing Connect.
 		r.request(as("atlassian"), log.run)
-		for _, who := range []string{"jira", "confluence", "datadog", "gitlab", "founder"} {
+		for _, who := range []string{"jira", "confluence", "github", "founder"} {
 			r.request(as(who), log.run)
 		}
 

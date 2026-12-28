@@ -64,6 +64,7 @@ const ANSWER: FleetAnswer = {
   duties: [],
   unplaceable: [],
   unmanned_roles: [],
+  away: [],
   this_node: "harness-10",
   target_epoch: 3,
 };
@@ -74,6 +75,7 @@ const BROKER: FleetBrokerAnswer = {
   kind: "client",
   external: true,
   nodes: [],
+  away: [],
   findings: [],
 };
 

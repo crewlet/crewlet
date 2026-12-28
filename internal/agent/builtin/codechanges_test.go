@@ -433,11 +433,11 @@ func TestAListingIsReadAsItsArgumentsSay(t *testing.T) {
 // KEY: a Worklet key, bare or `native:`, is resolved by the tracker's read and
 // asked of the reader as the identity a change's row holds (`native:<task
 // id>`), as code_open_change files it. An identity is listed as named with no
-// tracker read: a Worklet id, bare or `native:`, even with no Worklet here or
-// its task purged (a purge leaves its changes), and another tracker's item. A
-// key naming no task, an id in a spelling no row holds (tried as a key), a key
-// with no tracker to resolve it, and `none` (no index holds it) are refused
-// before Gitlet is asked, `none` before the tracker too.
+// tracker read: a Worklet id, even with no Worklet here or its task purged, and
+// another tracker's item, an app's that is disconnected since too. A key naming
+// no task, an id in a spelling no row holds (tried as a key), a key with no
+// tracker to resolve it, and `none` (no index holds it) are refused before
+// Gitlet is asked, `none` before the tracker too.
 //
 // Mutations: `work` passed to the reader unresolved; an id sent through the
 // tracker's read (the read counts, the gone task is refused) → red.
@@ -462,6 +462,7 @@ func TestAListingNamesAWorkItemAsTheChangeWritesDo(t *testing.T) {
 		{name: "a Worklet id with no tracker here", work: "native:" + id, want: "native:" + id},
 		{name: "the id of a task that is gone", work: "native:" + gone, tasks: true, want: "native:" + gone},
 		{name: "another tracker's identity", work: "jira:10042", tasks: true, want: "jira:10042"},
+		{name: "the identity of an app that is gone", work: "desk:i-7", tasks: true, want: "desk:i-7"},
 		{name: "a key no task has", work: "ENG-404", tasks: true, reads: 1},
 		{name: "an id no row spells", work: strings.ToUpper(id), tasks: true, reads: 1},
 		{name: "a key with no tracker to resolve it", work: "ENG-9"},

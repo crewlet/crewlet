@@ -74,3 +74,47 @@ func TestAPreviewReadsALongRecordWhole(t *testing.T) {
 		})
 	}
 }
+
+// A NAME RESOLVES IN A COMPANY OF ANY SIZE: the chart a name is read against is
+// decoded and never handed on, so it too is read past what one step reads, and
+// a task for "QA Engineer" is a task for `qa` however many seats stand beside
+// it. A chart cut short is one nobody can read a name in, and the name would be
+// sent as the model wrote it.
+//
+// Mutation: drop the bound from the resolver's read, and the task names a seat
+// that is not there.
+func TestANameResolvesInACompanyPastWhatAStepReads(t *testing.T) {
+	t.Parallel()
+	seats := []any{map[string]any{"handle": "qa", "name": "QA Engineer", "kind": "agent"}}
+	for i := range 400 {
+		seats = append(seats, map[string]any{"handle": fmt.Sprintf("engineer-%d", i),
+			"name": fmt.Sprintf("Engineer %d", i), "kind": "agent",
+			"goal": strings.Repeat("Settling up takes seconds. ", 8)})
+	}
+	chart := evals.JSON(map[string]any{"timezone": "UTC", "roles": seats})
+	if len(chart.Body) <= exec.MaxResponseBytes {
+		t.Fatalf("the chart is %d bytes, not past a step's %d", len(chart.Body), exec.MaxResponseBytes)
+	}
+	f := assistanttest.NewRig(t, evals.RigOptions{
+		Tools: []catalog.Tool{assistanttest.Tool(t, catalog.CreateTaskTool)},
+		Handler: func(r exec.Request) exec.Response {
+			if r.Path == "/org" {
+				return chart
+			}
+			return assistanttest.Answer(assistanttest.World(), r)
+		},
+		Rounds: []evals.Round{
+			evals.Call("c1", catalog.CreateTaskTool,
+				map[string]any{"title": "Test the release", "assignee": "QA Engineer"}),
+			evals.Say("Done.")}})
+	accepted, err := f.Ask("page", "Ask QA to test the release", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Follow(accepted.TurnID, 0)
+	proposed := f.Store.Proposals()
+	if len(proposed) != 1 || !strings.Contains(string(proposed[0].Body), `"assignee":"qa"`) {
+		res, _ := f.Model.Answer("c1")
+		t.Fatalf("the task proposed is %+v, and the call was answered %q", proposed, res.Output)
+	}
+}

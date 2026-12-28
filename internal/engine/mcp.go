@@ -12,10 +12,8 @@ import (
 
 	"github.com/google/uuid"
 
-	awsint "github.com/crewlet/crewlet/internal/aws"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
-	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/redact"
@@ -186,6 +184,11 @@ func serverDescriptions(cfg *config.Company) map[string]string {
 	for i := range cfg.MCPServers {
 		if d := cfg.MCPServers[i].Description; d != "" {
 			out[cfg.MCPServers[i].Name] = d
+		}
+	}
+	for _, name := range cfg.Connections() {
+		if d, read := cfg.Connected(name); read {
+			out[name] = d.Title + ": " + d.Summary
 		}
 	}
 	return out
@@ -388,7 +391,7 @@ func unfiled(o mcpOutcome, surface *tools.Registry) ([]mcp.RefusedTool, []mcp.Sh
 		switch {
 		case !fromMCP:
 			refused = append(refused, mcp.RefusedTool{Name: t.Name(), Reason: mcp.NameBuiltin})
-		case server != o.server:
+		case server != o.server && !sameServer(entry, o.instance):
 			shadowed = append(shadowed, mcp.ShadowedTool{Name: t.Name(), By: server})
 		}
 	}
@@ -504,6 +507,7 @@ func sharedSurface(c *Company, seat *org.Role) *tools.Registry {
 			reg.UnregisterOrigin(tools.Origin(server.Name))
 		}
 	}
+	takeOffModules(reg, c, seat)
 	return reg
 }
 
@@ -527,7 +531,7 @@ func limitSurface(reg *tools.Registry, seat *org.Role) {
 		if !fromMCP {
 			continue
 		}
-		tool, ok := entry.Tool.(*mcp.Tool)
+		tool, ok := entry.Tool.(interface{ RawName() string })
 		if !ok {
 			continue
 		}
@@ -603,7 +607,7 @@ func file(ctx context.Context, reg *tools.Registry, server string, change mcp.Ch
 	// so the name here is the builtin's, and removing by name would drop it.
 	for _, name := range change.Removed {
 		if entry, ok := reg.Lookup(name); ok {
-			if _, fromMCP := entry.FromMCP(); fromMCP {
+			if served(entry) {
 				reg.Unregister(name)
 			}
 		}
@@ -663,50 +667,9 @@ func seatSpecs(
 			unconfigured = append(unconfigured, mcpOutcome{server: server.Name, err: err})
 			continue
 		}
-		if k, signed := server.SignedBinding(); signed {
-			signer, missing := seatSigner(c, seat, k, env, mint)
-			if missing != nil {
-				missing.server, missing.instance = server.Name, instance
-				unconfigured = append(unconfigured, mcpOutcome{server: server.Name, err: missing})
-				continue
-			}
-			if signer == nil {
-				err := fmt.Errorf("%s signs with the %s integration's credential, which this build cannot sign with",
-					server.Name, k.Kind)
-				log.Error("mcp_server_unconfigured", "server", server.Name, "seat", seat.Handle(),
-					"error", err, "detail", "this seat gets no child for it")
-				unconfigured = append(unconfigured, mcpOutcome{server: server.Name, err: err})
-				continue
-			}
-			spec.Signer = signer
-		}
 		out = append(out, spec)
 	}
 	return out, unconfigured
-}
-
-// seatSigner signs a seat's requests to a server bound by a signed credential
-// ([config.MCPServer.SignedBinding]): the seat's issued value, resolved by the
-// seat's own resolution, as the integration signs with it. A value not issued
-// yet is a missing credential the pass judges like any other; nil, nil is an
-// integration this build signs for none of.
-func seatSigner(
-	c *Company, seat *org.Role, k config.BoundSeatKey, env *config.Resolver, mint *seatMint,
-) (mcp.RequestSigner, *credentialMissing) {
-	if k.Kind != string(integration.KindAWS) || c.Config.Integrations.AWS == nil ||
-		c.Config.Integrations.AWS.Provisioning == nil {
-		return nil, nil
-	}
-	name := awsint.SeatVariable(seat.Handle())
-	session := env.Value("${" + name + "}")
-	if session == "" {
-		return nil, credentialGap(seat.Handle(), []string{name}, env, mint)
-	}
-	signer, err := awsint.NewMCPSigner(session, c.Config.Integrations.AWS.Provisioning.HomeRegion)
-	if err != nil {
-		return nil, credentialGap(seat.Handle(), []string{name}, env, mint)
-	}
-	return signer, nil
 }
 
 // withheldForCredentials judges every server a pass held back for its

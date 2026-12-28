@@ -19,8 +19,10 @@ import (
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
+	"github.com/crewlet/crewlet/internal/raftpeer"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/seat/placement"
+	"github.com/crewlet/crewlet/internal/shortcopy"
 	"github.com/crewlet/crewlet/internal/signedask"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/words"
@@ -35,7 +37,7 @@ import (
 // removal, since only a member reaches the system account nats-server answers
 // one on. Every request and reply is signed ([fleetBrokerChannel]), and each
 // request names its member as it runs now ([brokerRequest.Member]). Voters are
-// held against nodes by raft peer id ([jetstream.PeerIDOf]): a voter's name is
+// held against nodes by raft peer id ([raftpeer.IDOf]): a voter's name is
 // only what the answering member happened to hear. An EXTERNAL cluster's
 // membership is its operator's, and both gestures say so.
 
@@ -114,6 +116,9 @@ func BrokerRemoveWait() time.Duration { return jsprovision.Budget(true) + broker
 // they name no client listener.
 type brokerMembership interface {
 	MetaGroup() (jetstream.MetaGroup, error)
+	// Stores is what each member of the group says of its own store now
+	// ([jetstream.Server.Stores]).
+	Stores(ctx context.Context) ([]shortcopy.Member, error)
 	RemovePeer(ctx context.Context, peer string) error
 	// ClientListener is the member's loopback client listener, where an
 	// operator's nats tool reaches its broker with the operator key
@@ -169,7 +174,7 @@ type BrokerFinding struct {
 type BrokerNode struct {
 	Node string `json:"node"`
 	// Peer is the raft peer id the metadata group counts this node by when
-	// it is a voter ([jetstream.PeerIDOf] of its node id), which a client
+	// it is a voter ([raftpeer.IDOf] of its node id), which a client
 	// matches voters to nodes by. Carried rather than derived by each
 	// client: the derivation is nats-server's, and a browser has no
 	// synchronous hash to repeat it with.
@@ -201,6 +206,11 @@ type BrokerView struct {
 	// Nodes is every live node and the kind it advertises, by id.
 	Nodes []BrokerNode `json:"nodes"`
 
+	// Away is every node that takes no work now ([FleetNodes.Away]): it advertises
+	// nothing, and as a voter it is one that still runs or comes back, unless it was
+	// stopped.
+	Away []AwayNode `json:"away"`
+
 	// Group is the metadata group as the member GroupFrom reports it, and
 	// absent when no member could be asked or none answered — GroupError
 	// then says why. An unread group is never an empty one.
@@ -222,7 +232,7 @@ type BrokerView struct {
 // named by EXACTLY ONE of Node and Peer.
 type BrokerRemoval struct {
 	// Node is the member to remove, by node id — the server name, whose
-	// peer id the group counts it by ([jetstream.PeerIDOf]).
+	// peer id the group counts it by ([raftpeer.IDOf]).
 	Node string
 	// Peer is the voter to remove, by the raft peer id the listing shows —
 	// for a voter whose name no member has heard, which has no node id to
@@ -249,9 +259,9 @@ func (r BrokerRemoval) target() (peer, node string, err error) {
 		if !config.ValidNodeID(r.Node) {
 			return "", "", fmt.Errorf("engine: %q is not a node id", r.Node)
 		}
-		return jetstream.PeerIDOf(r.Node), r.Node, nil
+		return raftpeer.IDOf(r.Node), r.Node, nil
 	case r.Peer != "":
-		if !jetstream.ValidPeerID(r.Peer) {
+		if !raftpeer.Valid(r.Peer) {
 			return "", "", fmt.Errorf("engine: %q is not a raft peer id", r.Peer)
 		}
 		return r.Peer, "", nil
@@ -304,13 +314,20 @@ var ErrRemovalOutcomeUnknown = errors.New("engine: the member carrying the " +
 type BrokerMemberLive struct {
 	Node string
 	Kind placement.BrokerKind
+
+	// Away is what the node is doing where it holds no presence for being away
+	// ([coord.NodesAway]): its broker still runs, or comes back.
+	Away *coord.NodeAway
 }
 
 func (e *BrokerMemberLive) Error() string {
-	return fmt.Sprintf("engine: %s holds a live presence lease and its broker is %s, "+
-		"so it is still a running member: stop it first — or remove it with force, "+
-		"knowing a running member removed from the metadata group rejoins it as a "+
-		"voter at its next restart", e.Node, e.Kind)
+	is := fmt.Sprintf("holds a live presence lease and its broker is %s, so it is still a running member", e.Kind)
+	if e.Away != nil {
+		is = awayAs(*e.Away) + ", so its broker still runs or comes back"
+	}
+	return "engine: " + e.Node + " " + is + ": stop it first — or remove it with force, " +
+		"knowing a running member removed from the metadata group rejoins it as a " +
+		"voter at its next restart"
 }
 
 // FleetBroker is the fleet's broker membership, for the operator surfaces.
@@ -356,6 +373,7 @@ func (r brokerRequest) Binding() (string, time.Time) { return r.ID, r.Deadline }
 
 const (
 	brokerOpGroup  = "group"
+	brokerOpStores = "stores"
 	brokerOpRemove = "remove"
 )
 
@@ -367,8 +385,11 @@ type brokerReply struct {
 	// empty only where the request could not be read at all.
 	Request string               `json:"request,omitempty"`
 	Group   *jetstream.MetaGroup `json:"group,omitempty"`
-	Code    string               `json:"code,omitempty"`
-	Detail  string               `json:"detail,omitempty"`
+	// Stores is what each member that the answering one could ask says of its
+	// own store, beside the group they are counted in.
+	Stores []shortcopy.Member `json:"stores,omitempty"`
+	Code   string             `json:"code,omitempty"`
+	Detail string             `json:"detail,omitempty"`
 	// Boot is, on a [brokerCodeRestarted] reply and only there, the boot that
 	// answered (incarnation.New): the one its asker asks again
 	// ([FleetBroker.ask]).
@@ -602,6 +623,8 @@ func (e *Engine) runBroker(ctx context.Context, req brokerRequest) brokerReply {
 			return replyFor(e.id, err)
 		}
 		return brokerReply{Node: e.id, Group: &group}
+	case brokerOpStores:
+		return e.storesHere(ctx)
 	case brokerOpRemove:
 		return e.removeHere(ctx, req.Peer, req.Node,
 			iam.Actor{Name: req.By, Kind: req.ByKind, OperatorID: req.OperatorID}, req.From)
@@ -647,29 +670,6 @@ type presentNode struct {
 // askedMember is a member a gesture asks, as its presence names it running.
 type askedMember struct{ node, owner string }
 
-// livePresence is every live node, by id: listed from the store now, because
-// both gestures decide something from it: who to ask, as it runs now, and
-// whether the node an operator named is still running.
-func (f *FleetBroker) livePresence(ctx context.Context) (map[string]presentNode, error) {
-	out := map[string]presentNode{}
-	if f.e.backends == nil || f.e.backends.Coord == nil {
-		return out, nil
-	}
-	held, err := f.e.backends.Coord.ListLive(ctx, coord.ClassNode)
-	if err != nil {
-		return nil, fmt.Errorf("engine: list the live nodes: %w", err)
-	}
-	for _, lease := range held {
-		if profile, ok := placement.FromLease(lease); ok {
-			out[profile.ID] = presentNode{profile: profile, owner: lease.Owner}
-		}
-	}
-	// THIS NODE AS IT IS, whether or not its presence has landed and
-	// whatever an earlier incarnation's row says, as [placement.Compute].
-	out[f.e.id] = presentNode{profile: f.e.profile, owner: f.e.incarnation}
-	return out, nil
-}
-
 // askOrder is who a gesture asks, in order: this node first when it is a
 // member it can reach in process, then every other node advertising a member,
 // by id, each as its presence names it running, leaving out the node whose
@@ -677,9 +677,9 @@ func (f *FleetBroker) livePresence(ctx context.Context) (map[string]presentNode,
 // ([jetstream.ErrRemovingSelf]).
 func (f *FleetBroker) askOrder(live map[string]presentNode, skip string) (local bool, remote []askedMember) {
 	local = f.e.profile.Broker == placement.BrokerMember && f.e.backends != nil &&
-		f.e.backends.broker != nil && jetstream.PeerIDOf(f.e.id) != skip
+		f.e.backends.broker != nil && raftpeer.IDOf(f.e.id) != skip
 	for id, n := range live {
-		if id == f.e.id || jetstream.PeerIDOf(id) == skip || n.profile.Broker != placement.BrokerMember {
+		if id == f.e.id || raftpeer.IDOf(id) == skip || n.profile.Broker != placement.BrokerMember {
 			continue
 		}
 		remote = append(remote, askedMember{node: id, owner: n.owner})
@@ -692,8 +692,8 @@ func (f *FleetBroker) askOrder(live map[string]presentNode, skip string) (local 
 type asked int
 
 const (
-	// askNotSent is a request that never left this node: nobody can have
-	// acted on it.
+	// askNotSent is a request that never left this node, or that its broker
+	// had nobody to hand to: nobody can have acted on it.
 	askNotSent asked = iota
 	// askSilent is a request sent that nobody answered before the wait ran
 	// out: the member may have acted on it.
@@ -737,6 +737,9 @@ func (f *FleetBroker) ask(ctx context.Context, member askedMember, req brokerReq
 			return unsentAsk(member, followed, err)
 		}
 		replies, err := f.e.backends.Queue.Ask(ctx, fleetBrokerSubject(member.node), body, 1)
+		if errors.Is(err, queue.ErrNobodyServes) {
+			err = errors.New("nobody there takes requests now") // A person reads it.
+		}
 		if err != nil {
 			return unsentAsk(member, followed, fmt.Errorf("engine: ask %s: %w", member.node, err))
 		}
@@ -842,14 +845,15 @@ func (f *FleetBroker) List(ctx context.Context) (BrokerView, error) {
 	if broker := f.e.backends.broker; broker != nil {
 		view.Client = broker.ClientListener()
 	}
-	live, err := f.livePresence(ctx)
+	live, away, awayPeers, err := f.presentAndAway(ctx)
 	if err != nil {
 		return BrokerView{}, err
 	}
+	view.Away = awayNodes(away, f.e.FleetTime())
 	for _, id := range sortedLiveIDs(live) {
 		profile := live[id].profile
 		view.Nodes = append(view.Nodes, BrokerNode{
-			Node: id, Peer: jetstream.PeerIDOf(id), Kind: profile.Broker.String(),
+			Node: id, Peer: raftpeer.IDOf(id), Kind: profile.Broker.String(),
 			Roles: profile.Roles.Names(),
 		})
 	}
@@ -858,38 +862,98 @@ func (f *FleetBroker) List(ctx context.Context) (BrokerView, error) {
 		return view, nil
 	}
 	view.Group, view.GroupFrom, view.GroupError, view.Solo = f.readGroup(ctx, live)
-	view.Findings = brokerFindings(live, view.Group)
+	view.Findings = brokerFindings(live, awayPeers, view.Group)
 	return view, nil
 }
 
-// readGroup reads the metadata group from this member in process, or else
-// from whichever other member reports it first. EVERY OTHER MEMBER AT ONCE,
-// within one [brokerReadWait]: asked in turn, a member that died with its
-// presence lease still live would spend the whole wait. When none reports it,
-// the others' reasons or silence are what the listing says. The last value is
-// Solo: a lone member configured unclustered ([jetstream.ErrNoMetaGroup]),
-// which is a state; a clustered member whose group is down never is.
+// presentAndAway is every live node by id, the nodes away as last read, and each that
+// stands among them, or is stopped, by its peer id. A voter in neither the first nor the
+// last is a member that is gone.
+func (f *FleetBroker) presentAndAway(ctx context.Context) (map[string]presentNode, coord.NodesAway,
+	map[string]coord.NodeAway, error) {
+
+	all, err := f.e.whereAll(ctx)
+	if err != nil {
+		return nil, coord.NodesAway{}, nil, err
+	}
+	peers := map[string]coord.NodeAway{}
+	for node, at := range all.nodes {
+		if at.away != nil {
+			peers[raftpeer.IDOf(node)] = *at.away
+		}
+	}
+	for node, n := range all.stopped {
+		peers[raftpeer.IDOf(node)] = n
+	}
+	return f.e.presentNodes(all), all.away, peers, nil
+}
+
+// presentNodes is every live node by id, and THIS ONE AS IT IS, whether or not its
+// presence has landed and whatever an earlier incarnation's row says, as
+// [placement.Compute].
+func (e *Engine) presentNodes(all fleetWhere) map[string]presentNode {
+	live := map[string]presentNode{}
+	for node, at := range all.nodes {
+		if at.held == nil {
+			continue
+		}
+		if profile, ok := placement.FromLease(*at.held); ok {
+			live[node] = presentNode{profile: profile, owner: at.held.Owner}
+		}
+	}
+	live[e.id] = presentNode{profile: e.profile, owner: e.incarnation}
+	return live
+}
+
+// readGroup reads the metadata group from the first member to report it. When
+// none does, the others' reasons or silence are what the listing says. The last
+// value is Solo.
 func (f *FleetBroker) readGroup(ctx context.Context, live map[string]presentNode) (
 	*jetstream.MetaGroup, string, string, bool) {
 
+	var first *brokerReply
+	why, solo := f.reports(ctx, live, brokerOpGroup, func(reply brokerReply) bool {
+		first = &reply
+		return true
+	})
+	switch {
+	case solo:
+		return nil, "", "", true
+	case first != nil:
+		return first.Group, first.Node, "", false
+	case len(why) == 0:
+		return nil, "", "no live node advertises a member of the fleet's broker, so " +
+			"there is nobody to read the metadata group from", false
+	default:
+		return nil, "", "no member reported the metadata group: " + joinReasons(why), false
+	}
+}
+
+// reports hands told the answers to op, a read, until it reports that it has
+// enough: this member's in process, and else that of each other member of live
+// as it comes. EVERY OTHER MEMBER AT ONCE, within one [brokerReadWait]: asked in
+// turn, a member that died with its presence lease still live would spend the
+// whole wait. why is the reason or the silence of each that gave none, empty
+// where there was nobody to ask. solo is a lone member configured unclustered
+// ([jetstream.ErrNoMetaGroup]), which is a state; a clustered member whose group
+// is down never is.
+func (f *FleetBroker) reports(ctx context.Context, live map[string]presentNode, op string,
+	told func(brokerReply) (enough bool)) (why []string, solo bool) {
+
 	local, remote := f.askOrder(live, "")
-	var why []string
 	if local {
-		group, err := f.e.backends.broker.MetaGroup()
-		if err == nil {
-			return &group, f.e.id, "", false
+		here := f.e.runBroker(ctx, brokerRequest{Op: op})
+		switch {
+		case here.Group == nil && len(remote) == 0 && here.Code == brokerCodeNoGroup:
+			return nil, true
+		case here.Group == nil:
+			why = append(why, f.e.id+": "+here.Detail)
+		case told(here):
+			return why, false
 		}
-		if len(remote) == 0 && errors.Is(err, jetstream.ErrNoMetaGroup) {
-			return nil, "", "", true
-		}
-		why = append(why, fmt.Sprintf("%s: %v", f.e.id, err))
 	}
 	if len(remote) == 0 {
-		if len(why) == 0 {
-			return nil, "", "no live node advertises a member of the fleet's broker, so " +
-				"there is nobody to read the metadata group from", false
-		}
-		return nil, "", "no member reported the metadata group: " + joinReasons(why), false
+		return why, false
 	}
 	readCtx, cancel := context.WithTimeout(ctx, brokerReadWait)
 	defer cancel()
@@ -902,8 +966,7 @@ func (f *FleetBroker) readGroup(ctx context.Context, live map[string]presentNode
 	answers := make(chan answer, len(remote))
 	for _, member := range remote {
 		go func() {
-			reply, how, err := f.ask(readCtx, member,
-				brokerRequest{Op: brokerOpGroup, From: f.e.id})
+			reply, how, err := f.ask(readCtx, member, brokerRequest{Op: op, From: f.e.id})
 			answers <- answer{member: member, reply: reply, how: how, err: err}
 		}()
 	}
@@ -914,16 +977,16 @@ func (f *FleetBroker) readGroup(ctx context.Context, live map[string]presentNode
 			why = append(why, a.err.Error())
 		case a.how == askSilent:
 			why = append(why, a.member.node+" did not answer")
-		case a.reply.Group != nil:
+		case a.reply.Group == nil:
+			why = append(why, fmt.Sprintf("%s: %v", a.member.node, a.reply.errorOf()))
+		case told(a.reply):
 			// THE REST ARE ABANDONED: the deferred cancel ends their asks,
 			// and the buffered channel keeps any from blocking.
-			return a.reply.Group, a.reply.Node, "", false
-		default:
-			why = append(why, fmt.Sprintf("%s: %v", a.member.node, a.reply.errorOf()))
+			return why, false
 		}
 	}
 	slices.Sort(why)
-	return nil, "", "no member reported the metadata group: " + joinReasons(why), false
+	return why, false
 }
 
 // brokerFindings holds what the nodes advertise against what the metadata
@@ -932,17 +995,27 @@ func (f *FleetBroker) readGroup(ctx context.Context, live map[string]presentNode
 // name (or none) the answering member has for it, so a voter nobody can name
 // is still recognised as the live node it is, and a live member counted under
 // an unknown name is not reported uncounted.
-func brokerFindings(live map[string]presentNode, group *jetstream.MetaGroup) []BrokerFinding {
+func brokerFindings(live map[string]presentNode, away map[string]coord.NodeAway,
+	group *jetstream.MetaGroup) []BrokerFinding {
+
 	out := []BrokerFinding{}
 	nodeOf := map[string]string{}
 	for id := range live {
-		nodeOf[jetstream.PeerIDOf(id)] = id
+		nodeOf[raftpeer.IDOf(id)] = id
 	}
 	if group != nil {
 		for _, peer := range group.Peers {
 			id, running := nodeOf[peer.Peer]
+			at, isAway := away[peer.Peer]
 			profile := live[id].profile
 			switch {
+			case !running && isAway && at.State == coord.AwayStopped:
+				out = append(out, BrokerFinding{Kind: BrokerDeadMember, Node: at.Node,
+					Peer: peer.Peer,
+					Detail: "the metadata group counts it as a voter and its node is stopped: " +
+						"every election and create goes on counting it until the node is " +
+						"started again or the member is removed"})
+			case !running && isAway:
 			case !running && peer.Name == "":
 				out = append(out, BrokerFinding{Kind: BrokerDeadMember, Peer: peer.Peer,
 					Detail: "the metadata group counts it as a voter, no live node is " +
@@ -972,9 +1045,9 @@ func brokerFindings(live map[string]presentNode, group *jetstream.MetaGroup) []B
 			out = append(out, BrokerFinding{Kind: BrokerUnknownKind, Node: id,
 				Detail: "its presence advertises no broker kind this build knows — " +
 					"a kind a newer build added — so it is counted as a member wherever " +
-					"that is the safe reading, a capacity seal included"})
+					"that is the safe reading"})
 		case group != nil && profile.Broker == placement.BrokerMember &&
-			!group.Counts(jetstream.PeerIDOf(id)):
+			!group.Counts(raftpeer.IDOf(id)):
 			out = append(out, BrokerFinding{Kind: BrokerNotInGroup, Node: id,
 				Detail: "it advertises a member and the metadata group does not " +
 					"count it: it is still joining, or it was removed while it ran " +
@@ -985,11 +1058,11 @@ func brokerFindings(live map[string]presentNode, group *jetstream.MetaGroup) []B
 }
 
 // Remove removes a voter from the metadata group through a live member's
-// system account. Unless forced, it is REFUSED while the voter's node holds a
-// live presence lease as a member or an unknown kind: a running member removed
-// rejoins as a voter at its next restart; one alive as a LEAF or a CLIENT
-// never rejoins. The voter never carries its own removal
-// ([jetstream.ErrRemovingSelf]): with no other member, it is refused, saying so.
+// system account. Unless forced, it is REFUSED while the voter's node is away and
+// not stopped ([coord.NodesAway]) or holds a live presence lease as a member or an unknown
+// kind: a running member removed rejoins as a voter at its next restart; one
+// alive as a LEAF or a CLIENT never rejoins. The voter never carries its own
+// removal ([jetstream.ErrRemovingSelf]): with no other member, it is refused.
 //
 // ONE DEADLINE, [BrokerRemoveWait], for the whole gesture, members asked in
 // [FleetBroker.askOrder]: one that cannot carry it answers at once and the
@@ -1006,12 +1079,12 @@ func (f *FleetBroker) Remove(ctx context.Context, req BrokerRemoval) (BrokerRemo
 	}
 	ctx, cancel := context.WithTimeout(ctx, BrokerRemoveWait())
 	defer cancel()
-	live, err := f.livePresence(ctx)
+	live, _, awayPeers, err := f.presentAndAway(ctx)
 	if err != nil {
 		return BrokerRemoved{}, err
 	}
 	for id, n := range live {
-		if jetstream.PeerIDOf(id) != peer {
+		if raftpeer.IDOf(id) != peer {
 			continue
 		}
 		node = id
@@ -1020,6 +1093,12 @@ func (f *FleetBroker) Remove(ctx context.Context, req BrokerRemoval) (BrokerRemo
 			if !req.Force {
 				return BrokerRemoved{}, &BrokerMemberLive{Node: id, Kind: n.profile.Broker}
 			}
+		}
+	}
+	if n, is := awayPeers[peer]; is {
+		node = n.Node
+		if _, running := live[node]; !running && !req.Force && n.State != coord.AwayStopped {
+			return BrokerRemoved{}, &BrokerMemberLive{Node: node, Away: &n}
 		}
 	}
 	done := func(reply brokerReply) BrokerRemoved {

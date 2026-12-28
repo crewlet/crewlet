@@ -539,6 +539,10 @@ func (r *Router) runLocalGit(ctx context.Context, spec *opSpec, x exchange, g Gi
 		w.unreadBy(r.self, unread)
 		return nil, false, true, nil
 	}
+	if !w.answers(err) {
+		w.note("%s: %v", r.self, err)
+		return nil, false, false, nil
+	}
 	return value, true, false, err
 }
 

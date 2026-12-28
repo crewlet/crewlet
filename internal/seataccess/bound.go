@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"maps"
 	"math"
+	"slices"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/textcut"
@@ -59,6 +60,12 @@ func boundedURL(u string) string {
 // it. r's own lanes are left as they were.
 func (r Record) bounded() Record {
 	out := r
+	out.Leftovers = slices.Clone(r.Leftovers)
+	for i := range out.Leftovers {
+		left := &out.Leftovers[i]
+		left.Title, left.Said, left.Remedy = boundedText(left.Title), boundedText(left.Said), boundedText(left.Remedy)
+		left.ActionURL = boundedURL(left.ActionURL)
+	}
 	out.Lanes = make(map[Lane]LaneRecord, len(r.Lanes))
 	for lane, lr := range r.Lanes {
 		if lr.Sync != nil {
@@ -92,6 +99,9 @@ func (r SyncResult) bounded() SyncResult {
 	if r.Error != nil {
 		f := *r.Error
 		f.Said, f.Remedy, f.ActionURL = boundedText(f.Said), boundedText(f.Remedy), boundedURL(f.ActionURL)
+		if f.Trip != nil {
+			f.Trip = &Trip{Name: f.Trip.Name, Label: boundedText(f.Trip.Label)}
+		}
 		out.Error = &f
 	}
 	return out

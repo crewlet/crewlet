@@ -18,9 +18,19 @@ interface Declared {
 
 const DECLARED: Declared[] = [
   {
+    where: "components/AnswerQuestions.tsx",
+    element: "FormField",
+    why: "One question alone is the title of the reading above its options.",
+  },
+  {
     where: "routes/settings/integrations/GooglePane.tsx",
     element: "Switch",
     why: "Each product's switch ends its row, whose first line is the product's name.",
+  },
+  {
+    where: "routes/settings/integrations/store/StorePage.tsx",
+    element: "FilterChipGroup",
+    why: "Each chip names a category of the store it stands over.",
   },
   {
     where: "ui/FacetRail.tsx",
@@ -106,6 +116,11 @@ const DECLARED: Declared[] = [
     where: "routes/settings/FileStorage.tsx",
     element: "Meter",
     why: "The tile's label and figure head the bar.",
+  },
+  {
+    where: "routes/settings/NodeSettingEditor.tsx",
+    element: "KeyValueRows",
+    why: "The panel's title names the setting, right above its names and values.",
   },
   {
     where: "routes/settings/principles/edit/PolicyListField.tsx",

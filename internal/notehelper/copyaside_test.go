@@ -56,14 +56,17 @@ func asideOf(rel, text string, n int) string {
 // nothing, by one rename or, where the filesystem knows none that replaces
 // nothing, entry by entry: SKILL.md lands last, and the next landing finds each
 // changed file at its place or aside, once and whole, and lands the copy whole
-// around them, one that landed meanwhile not taken for changed. Not parallel: it
-// stands in for renameCopy.
+// around them, one that landed meanwhile not taken for changed. The list says many
+// runs held the copy for as long as a changed file is in its place, so neither the
+// killed run nor the one that held it before keeps one. Not parallel: it stands in
+// for renameCopy.
 //
-// Mutations, each red: go by the list alone for what landed; keep an earlier
-// copy's line for a file the new one brings; leave a skill out where no such
-// rename is known; land SKILL.md in its turn.
+// Mutations, each red: go by the list alone for what landed; keep an earlier copy's
+// line for a file; leave a skill out where no such rename is known; land SKILL.md in
+// its turn; name the landing run, or the earlier one, until all are aside.
 func TestALandingKilledAtAnyStepIsFinished(t *testing.T) {
 	t.Cleanup(func() { renameCopy = renameNoReplace })
+	const earlier = "eeeeeeeeeeeeeeeeeeeeeeee" // the run that held the copy before
 	for name, c := range map[string]struct {
 		changed map[string]string
 		einval  bool
@@ -84,65 +87,113 @@ func TestALandingKilledAtAnyStepIsFinished(t *testing.T) {
 			}
 			return renameNoReplace(from, to)
 		}
-		for step := range c.steps {
-			for _, moved := range []bool{false, true} {
-				spec, built, list := changedCopy(t, c.changed)
-				if c.changed == nil {
-					if err := os.RemoveAll(spec.Skills + copyLists); err != nil {
-						t.Fatal(err)
+		// changing is whether a changed file is in its place, which the list says many hold.
+		changing := func(held *heldCopies, when string) (is bool) {
+			now, err := held.readList("repo:s")
+			for rel, text := range c.changed {
+				if raw, _ := os.ReadFile(filepath.Join(held.dir, "repo:s", rel)); string(raw) == text {
+					if is = true; err != nil || now.holder != heldByMany {
+						t.Errorf("%s: %s, the changed %s in its place, the holder reads %q (%v), want %q", name, when, rel, now.holder, err, heldByMany)
 					}
 				}
-				again := filepath.Join(filepath.Dir(built), "again")
-				if err := os.CopyFS(again, os.DirFS(built)); err != nil {
+			}
+			return is
+		}
+		for i := range c.steps * 4 {
+			step, moved, slept := i/4, i%2 == 1, i/2%2 == 1 // slept: the earlier run lands next, not the killed one
+			when := fmt.Sprintf("killed at step %d, moved %v, the earlier run next %v", step, moved, slept)
+			spec, built, list := changedCopy(t, c.changed)
+			if c.changed == nil {
+				if err := os.RemoveAll(spec.Skills + copyLists); err != nil {
 					t.Fatal(err)
 				}
-				held, err := holdCopies(t.Context(), filepath.Dir(built), spec, 0)
+			} else {
+				at := filepath.Join(spec.Skills+copyLists, "repo:s")
+				was, err := readList(at)
 				if err != nil {
 					t.Fatal(err)
 				}
-				at := 0
-				renameCopy = func(from, to string) error {
-					if at++; at-1 != step {
-						return move(from, to)
-					}
-					if moved {
-						if err := renameNoReplace(from, to); err != nil {
-							t.Error(err)
-						}
-					}
-					// Without its lock a landing undoes nothing, as a killed one does not.
-					if err := os.WriteFile(held.at+".lock", []byte("another"), 0o600); err != nil {
+				was.holder = earlier + " " + list.sum
+				writeAt(t, at, was.text())
+			}
+			again := filepath.Join(filepath.Dir(built), "again")
+			if err := os.CopyFS(again, os.DirFS(built)); err != nil {
+				t.Fatal(err)
+			}
+			held, err := holdCopies(t.Context(), filepath.Dir(built), spec, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			at := 0
+			renameCopy = func(from, to string) error {
+				changing(held, when+", as "+filepath.Base(from)+" moves")
+				if at++; at-1 != step {
+					return move(from, to)
+				}
+				if moved {
+					if err := renameNoReplace(from, to); err != nil {
 						t.Error(err)
 					}
-					return syscall.EIO
 				}
-				if err = held.land(t.Context(), built, "repo:s", list); err == nil {
-					t.Fatalf("%s: step %d: the landing went on", name, step)
+				// Without its lock a landing undoes nothing, as a killed one does not.
+				if err := os.WriteFile(held.at+".lock", []byte("another"), 0o600); err != nil {
+					t.Error(err)
 				}
-				held.release()
-				final := filepath.Join(spec.Skills, "repo:s")
-				got := treeOf(t, final)
-				if got["SKILL.md"] == "SKILL" && (got["a"] != "A" || got["sub/b"] != "B") {
-					t.Errorf("%s: killed at step %d, moved %v: SKILL.md stands before all of its skill, %q", name, step, moved, got)
-				}
-				last := ""
-				renameCopy = func(from, to string) error { last = filepath.Base(to); return move(from, to) }
-				if held, err = holdCopies(t.Context(), filepath.Dir(built), spec, 0); err != nil {
+				return syscall.EIO
+			}
+			if err = held.land(t.Context(), built, "repo:s", list); err == nil {
+				t.Fatalf("%s: step %d: the landing went on", name, step)
+			}
+			held.release()
+			whose := held.own(list.sum)
+			if step < len(c.changed) {
+				whose = heldByMany
+			}
+			killed, err := held.readList("repo:s")
+			if err != nil || killed.holder != whose {
+				t.Errorf("%s: %s: the holder reads %q (%v), want %q", name, when, killed.holder, err, whose)
+			}
+			final := filepath.Join(spec.Skills, "repo:s")
+			_, gone := os.Lstat(final)
+			alone := changing(held, when) || gone != nil // whether what the next run lands is its own alone
+			got := treeOf(t, final)
+			if got["SKILL.md"] == "SKILL" && (got["a"] != "A" || got["sub/b"] != "B") {
+				t.Errorf("%s: %s: SKILL.md stands before all of its skill, %q", name, when, got)
+			}
+			last := ""
+			renameCopy = func(from, to string) error {
+				changing(held, when+", as the next moves "+filepath.Base(from))
+				last = filepath.Base(to)
+				return move(from, to)
+			}
+			if held, err = holdCopies(t.Context(), filepath.Dir(built), spec, 0); err != nil {
+				t.Fatal(err)
+			}
+			if slept { // past the killed run's lease
+				if err = os.Remove(held.entryPath()); err != nil {
 					t.Fatal(err)
 				}
-				if err = held.land(t.Context(), again, "repo:s", list); err != nil {
-					t.Errorf("%s: killed at step %d, moved %v: the next landing failed: %v", name, step, moved, err)
-				}
-				held.release()
-				if got = treeOf(t, final); !maps.Equal(got, want) {
-					t.Errorf("%s: killed at step %d, moved %v: the directory holds %q, want %q", name, step, moved, got, want)
-				}
-				if last != "" && last != "SKILL.md" && last != "repo:s" {
-					t.Errorf("%s: killed at step %d, moved %v: the next landing ended with %s, want SKILL.md", name, step, moved, last)
-				}
-				if got, err := held.readList("repo:s"); err != nil || got.text() != list.text() {
-					t.Errorf("%s: killed at step %d, moved %v: the list reads %q (%v), want the copy's own, %q", name, step, moved, got.lines, err, list.lines)
-				}
+				held.names, held.entry = nil, earlier
+			}
+			if err = held.land(t.Context(), again, "repo:s", list); err != nil {
+				t.Errorf("%s: %s: the next landing failed: %v", name, when, err)
+			}
+			held.release()
+			if got = treeOf(t, final); !maps.Equal(got, want) {
+				t.Errorf("%s: %s: the directory holds %q, want %q", name, when, got, want)
+			}
+			if last != "" && last != "SKILL.md" && last != "repo:s" {
+				t.Errorf("%s: %s: the next landing ended with %s, want SKILL.md", name, when, last)
+			}
+			if got, err := held.readList("repo:s"); err != nil || got.sum != list.sum || !slices.Equal(got.lines, list.lines) {
+				t.Errorf("%s: %s: the list reads %q (%v), want the copy's own, %q", name, when, got.lines, err, list.lines)
+			}
+			holder := heldByMany
+			if own := held.own(list.sum); alone || killed.holder == own {
+				holder = own
+			}
+			if got, err := held.readList("repo:s"); err != nil || got.holder != holder {
+				t.Errorf("%s: %s: once the next landed the holder reads %q (%v), want %q", name, when, got.holder, err, holder)
 			}
 		}
 		// The steps are all there are.

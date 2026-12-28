@@ -52,7 +52,10 @@ func (r *meetRig) wakesOn(t *testing.T, turnID string) []string {
 }
 
 // meetWithSwe is lead's meet with swe joined in its run swe-work on lead's
-// conversation, as the call joins a run on the caller's work.
+// conversation, as the call joins a run on the caller's work, ITS FIRST MESSAGE ON
+// THAT RUN: it reaches the run through swe's inbox, and one still on its way finds
+// what a case has done since, a run that ended (rule 5 then starts a turn for it)
+// or a meet that closed.
 func (r *meetRig) meetWithSwe(t *testing.T) meet.Meet {
 	t.Helper()
 	waitHeld(t, r.e, "swe")
@@ -64,6 +67,9 @@ func (r *meetRig) meetWithSwe(t *testing.T) meet.Meet {
 	if p := r.participant(t, got.Meet.ID, "swe"); p.State != meet.StateJoined || p.TurnID != "swe-work" {
 		t.Fatalf("swe is %+v, want joined in swe-work", p)
 	}
+	eventually(t, "the call's first message to reach swe-work", func() bool {
+		return slices.Contains(r.wakesOn(t, "swe-work"), meetWakeID(*got.Meet, 1, "swe"))
+	})
 	return *got.Meet
 }
 
@@ -77,9 +83,6 @@ func TestAMessageACutWaitHasNoRoomForIsToldToItsWriter(t *testing.T) {
 	r := newMeetRig(t)
 	m := r.meetWithSwe(t)
 	row := r.row(t, "swe-work")
-	eventually(t, "the call's own message to reach swe-work", func() bool {
-		return slices.Contains(r.wakesOn(t, "swe-work"), meetWakeID(m, 1, "swe"))
-	})
 	for i := 0; ; i++ {
 		_, err := r.rt.pending.FileWake(t.Context(), "swe-work", sandbox.WakeFiling{Launch: row.LaunchID,
 			Room: sandbox.RoomMeet, Wake: sandbox.SealedWake{ID: "full-" + strconv.Itoa(i),
@@ -112,7 +115,7 @@ func TestAMessageACutWaitHasNoRoomForIsToldToItsWriter(t *testing.T) {
 	r.e.meetListens.mu.Lock()
 	cut()
 	r.e.meetListens.held["swe"][m.ID][0].heard <- meetHeardMsg{
-		msg:  m.Message(2, "lead", "lead-turn", nil, "and the canary?", true, false),
+		msg:  m.Message(2, "lead", "lead-turn", nil, "and the canary?", true, ""),
 		wake: steer.Wake{ID: "mw-2", By: "lead", Meet: m.ID.String(), Text: "and the canary?"}}
 	r.e.meetListens.mu.Unlock()
 	if err := <-ended; err == nil {
@@ -149,9 +152,9 @@ func TestACallsJoinedRunsNameTheMeetOnTheirRows(t *testing.T) {
 			t.Errorf("%s's row is in %v, want the meet", turn, got)
 		}
 	}
-	eventually(t, "the first message to reach swe-work", func() bool {
-		return slices.Contains(r.wakesOn(t, "swe-work"), meetWakeID(m, 1, "swe"))
-	})
+	if got := r.wakesOn(t, "swe-work"); !slices.Contains(got, meetWakeID(m, 1, "swe")) {
+		t.Errorf("swe-work holds %v, want the meet's first message", got)
+	}
 }
 
 // A MEET'S MESSAGE REACHES THE SEAT'S RUN IN THAT MEET AND NO OTHER, as a note
@@ -165,7 +168,7 @@ func TestAMeetMessageReachesOnlyTheRunInThatMeet(t *testing.T) {
 	r := newMeetRig(t)
 	m := r.meetWithSwe(t)
 	r.launchSwe(t, "swe-other", "chatlet:c9")
-	ev := events.New(meetFor("swe", m.Message(2, "lead", "lead-turn", nil, "and the canary?", true, false)),
+	ev := events.New(meetFor("swe", m.Message(2, "lead", "lead-turn", nil, "and the canary?", true, "")),
 		tracing.TraceOf(t.Context()))
 	res, decided := r.dispatch(t, ev, r.e.conditionsFor(nil)("swe"))
 	if !decided || res.Outcome != queue.Ack().Outcome {
@@ -190,13 +193,7 @@ func TestAClosingWordTakesTheMeetOffTheRun(t *testing.T) {
 	t.Parallel()
 	r := newMeetRig(t)
 	m := r.meetWithSwe(t)
-	// The closing word is the meet's last: the call's first message is filed
-	// before it, as the meet sends them. Handed after it on a record this case
-	// leaves open, it would join swe-work again by the meet's work.
-	eventually(t, "the call's first message to reach swe-work", func() bool {
-		return slices.Contains(r.wakesOn(t, "swe-work"), meetWakeID(m, 1, "swe"))
-	})
-	ev := events.New(meetFor("swe", m.Message(2, "", "", nil, "The meet closed.", false, true)),
+	ev := events.New(meetFor("swe", m.Message(2, "", "", nil, "The meet closed.", false, types.MeetKindClosing)),
 		tracing.TraceOf(t.Context()))
 	if _, decided := r.dispatch(t, ev, r.e.conditionsFor(nil)("swe")); !decided {
 		t.Fatal("the closing word was left to the dispatch")
@@ -217,7 +214,7 @@ func TestAMeetMessageToAPausedSeatIsNeverDelivered(t *testing.T) {
 	t.Parallel()
 	r := newMeetRig(t)
 	m := r.meetWithSwe(t)
-	ev := events.New(meetFor("swe", m.Message(2, "lead", "lead-turn", nil, "still there?", true, false)),
+	ev := events.New(meetFor("swe", m.Message(2, "lead", "lead-turn", nil, "still there?", true, "")),
 		tracing.TraceOf(t.Context()))
 	c := r.e.conditionsFor(nil)("swe")
 	c.Paused = true
@@ -247,7 +244,7 @@ func TestAMeetMessageNeverWaitsOnAHeldInbox(t *testing.T) {
 	t.Parallel()
 	r := newMeetRig(t)
 	m := r.meetWithSwe(t)
-	ev := events.New(meetFor("swe", m.Message(2, "lead", "lead-turn", nil, "ping", false, false)),
+	ev := events.New(meetFor("swe", m.Message(2, "lead", "lead-turn", nil, "ping", false, "")),
 		tracing.TraceOf(t.Context()))
 	mail := events.New(types.TaskAssigned{TaskID: "t-1", Agent: "swe"}, tracing.TraceOf(t.Context()))
 	rest := r.e.routeMeets(t.Context(), "swe", nil, []*events.Event{ev, mail})
@@ -278,7 +275,7 @@ func TestAMeetsLastMessageClosesItBehindIt(t *testing.T) {
 			t.Fatalf("sendMeet: %v", err)
 		}
 	}
-	if !sent.Closed || !slices.Equal(sent.To, []string{"swe"}) {
+	if sent.Meet.Open() || !slices.Equal(sent.To, []string{"swe"}) {
 		t.Errorf("the last send was %+v, want a message to swe, the meet closed behind it", sent)
 	}
 	got, err := r.e.meets.Get(t.Context(), m.ID)
@@ -354,7 +351,7 @@ func TestATurnAMeetMessageStartsIsTheSeatsInTheMeet(t *testing.T) {
 	if _, finished, err := r.rt.pending.Finish(t.Context(), "swe-work", ending.Ending.ID); err != nil || !finished {
 		t.Fatalf("finish swe-work: %v, %v", finished, err)
 	}
-	ev := events.New(meetFor("swe", m.Message(2, "lead", "lead-turn", nil, "one more", true, false)),
+	ev := events.New(meetFor("swe", m.Message(2, "lead", "lead-turn", nil, "one more", true, "")),
 		tracing.TraceOf(t.Context()))
 	if res, decided := r.dispatch(t, ev, r.e.conditionsFor(nil)("swe")); decided {
 		t.Fatalf("a joined seat with room and no run in the meet was answered %+v, want a turn; swe is %+v",
@@ -382,10 +379,6 @@ func TestARelaunchedRunTakesAMeetsNoteInItsNewJob(t *testing.T) {
 	t.Parallel()
 	r := newMeetRig(t)
 	m := r.meetWithSwe(t)
-	first := uuid.NewSHA1(meetWakeNamespace, []byte(m.ID.String()+"/1/swe")).String()
-	eventually(t, "the first message to reach swe-work", func() bool {
-		return slices.Contains(r.wakesOn(t, "swe-work"), first)
-	})
 	stale := r.row(t, "swe-work")
 	r.launchSwe(t, "swe-work", "chatlet:c1")
 	if r.row(t, "swe-work").LaunchID == stale.LaunchID {
@@ -395,7 +388,7 @@ func TestARelaunchedRunTakesAMeetsNoteInItsNewJob(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	msg := cur.Message(cur.Seq+1, "lead", "lead-turn", []string{"swe"}, "is the canary green?", false, false)
+	msg := cur.Message(cur.Seq+1, "lead", "lead-turn", []string{"swe"}, "is the canary green?", false, "")
 	ev := events.New(msg, events.TraceContext{})
 	got := r.e.noteMeet(t.Context(), meetSeat{handle: "swe", key: "swe"}, ev, &msg, cur,
 		meetVerdict{act: meetNote, run: stale})

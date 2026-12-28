@@ -16,7 +16,6 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
-	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/mcp"
@@ -75,7 +74,7 @@ func TestTheReadingIsTheConfigurationReadersOrAMembers(t *testing.T) {
 func TestTheServersListAdmitsWhomItsRoutesVerbDoes(t *testing.T) {
 	t.Parallel()
 	r := queries.NewRegistry()
-	queries.Register(r, mcpSources(t, coordmemory.New()))
+	queries.Register(r, mcpSources(t, queries.StillLeases()))
 	if posture := r.PostureOf("mcp_servers_status"); !posture.IsEverybody() {
 		t.Errorf("mcp_servers_status is asked as %s, want everybody", posture)
 	}
@@ -112,9 +111,9 @@ mcp_servers:
     tools: {default: allow}
     headers:
       X-Intranet-Key: "${INTRANET_KEY}"
-  - name: github
+  - name: slack
     shared: false
-    command: github-mcp-server
+    command: slack-mcp-server
     args: ["stdio"]
 roles:
   - name: SWE
@@ -154,39 +153,39 @@ func TestAMembersReadingNamesNoLaunchLineHeaderVariableAccountOrCallDetail(t *te
 		t.Fatal("the fixture has no swe seat")
 	}
 	down := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{MCP: []coord.MCPServerStatus{
-		{Server: "github", Started: 1, Failed: 1, Waiting: 1, Tools: 1, ErrorSeat: swe, WaitSeat: swe,
-			Error:      "exec: github-mcp-server not found under /opt/launch-sentinel",
+		{Server: "slack", Started: 1, Failed: 1, Waiting: 1, Tools: 1, ErrorSeat: swe, WaitSeat: swe,
+			Error:      "exec: slack-mcp-server not found under /opt/launch-sentinel",
 			ErrorClass: string(mcp.FailCommandNotFound), DownSince: down, Restarts: 2,
-			Wait: "waits for GITHUB_TOKEN, which the github integration mints"},
+			Wait: "waits for SLACK_MCP_XOXB_TOKEN, which the Slack integration mints"},
 		{Server: "intranet", Failed: 1, Error: "401 from the server: Bearer rejected",
 			ErrorClass: string(mcp.FailCredentialRejected), DownSince: down},
 	}})
 	surface, _ := configSurface(t, memberCompany)
 	s := queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: backend, NodeStatuses: recordsOf(backend), Company: companySource(t, cfg), Config: surface,
 		Builtins: catalogueOffer,
-		MCPListings: fakeListings{listings: []coord.MCPListing{{Server: "github", Node: "node-a",
+		MCPListings: fakeListings{listings: []coord.MCPListing{{Server: "slack", Node: "node-a",
 			Epoch: epochs(t, backend)["node-a"], At: down, Instances: 1,
-			Info:         &coord.MCPServerInfo{Name: "github-mcp", Version: "1.4.0"},
+			Info:         &coord.MCPServerInfo{Name: "slack-mcp", Version: "1.4.0"},
 			Instructions: "instructions-sentinel: search before you create",
 			Tools:        []coord.MCPListedTool{listed("gh_get_issue", "Read one issue", readOnly, 1)}}}},
 		MCPInstances: &fakeInstances{read: coord.MCPInstanceRead{
 			Instances: []coord.MCPInstance{
-				{Server: "github", Seat: swe, Node: "node-a", State: coord.MCPInstanceFailed, Since: down,
+				{Server: "slack", Seat: swe, Node: "node-a", State: coord.MCPInstanceFailed, Since: down,
 					Restarts: 2, Failure: &coord.MCPInstanceFailure{Class: string(mcp.FailCredentialRejected),
 						Said: "said-sentinel: Bad credentials", At: down},
 					LastFailure: &coord.MCPInstanceFailure{Class: string(mcp.FailCredentialRejected),
 						Said: "said-sentinel: Bad credentials", At: down}},
-				{Server: "github", Seat: swe, Node: "node-a", State: coord.MCPInstanceWaiting, Since: down,
-					Wait: "wait-sentinel: GITHUB_TOKEN"},
+				{Server: "slack", Seat: swe, Node: "node-a", State: coord.MCPInstanceWaiting, Since: down,
+					Wait: "wait-sentinel: SLACK_MCP_XOXB_TOKEN"},
 			},
 			Nodes: []coord.MCPInstanceNode{{Node: "node-a", Answered: true, Count: 2},
 				{Node: "node-b", Reason: "reason-sentinel: no answer within 2s"}},
 		}},
 		// AND ITS LATEST TEST, whose stages and failure quote what the
 		// server said and where it was dialled.
-		MCPChecks: fakeChecks{"github": {Server: "github", Seat: swe, At: down, By: "jane.doe",
+		MCPChecks: fakeChecks{"slack": {Server: "slack", Seat: swe, At: down, By: "jane.doe",
 			ByKind: iam.ActorHuman, Nodes: []coord.MCPCheckNode{{Node: "node-a", Answered: true,
 				Steps: []coord.MCPCheckStep{{Stage: string(mcp.StageLaunch), State: string(mcp.StepFailed),
 					Detail: "check-sentinel: exited"}},
@@ -195,9 +194,9 @@ func TestAMembersReadingNamesNoLaunchLineHeaderVariableAccountOrCallDetail(t *te
 	// AND THE MCP ALARMS STANDING ON THE NODE, whose details quote the
 	// failure and the wait a member's reading leaves out.
 	s.Alarms = func() []statelog.Alarm {
-		return []statelog.Alarm{{Kind: statelog.KindMCPServerPartial, Detail: "alarm-sentinel: github is down",
-			Remedy: "Fix it.", Entries: []statelog.AlarmEntry{{Key: "github", Since: down, Seat: "swe",
-				Detail: "alarm-sentinel: github is down"}}}}
+		return []statelog.Alarm{{Kind: statelog.KindMCPServerPartial, Detail: "alarm-sentinel: slack is down",
+			Remedy: "Fix it.", Entries: []statelog.AlarmEntry{{Key: "slack", Since: down, Seat: "swe",
+				Detail: "alarm-sentinel: slack is down"}}}}
 	}
 	// AND THE HISTORY the detail reads its usage and recent calls from, which
 	// a member's reading leaves out whole.
@@ -214,7 +213,7 @@ func TestAMembersReadingNamesNoLaunchLineHeaderVariableAccountOrCallDetail(t *te
 		}
 		raw, _ := json.Marshal(list)
 		out := map[string]string{"the list": string(raw)}
-		for _, server := range []string{"github", "docs"} {
+		for _, server := range []string{"slack", "docs"} {
 			detail, err := s.MCPServer(ctx, server)
 			if err != nil {
 				t.Fatalf("MCPServer(%s): %v", server, err)
@@ -231,22 +230,22 @@ func TestAMembersReadingNamesNoLaunchLineHeaderVariableAccountOrCallDetail(t *te
 	admin := read(iam.WithPrincipal(t.Context(), person(iam.StageActive, iam.GrantAdmin)))
 	member := read(iam.WithPrincipal(t.Context(), person(iam.StageActive, everyAppButAdmin()...)))
 
-	github, err := s.MCPServer(t.Context(), "github")
+	slack, err := s.MCPServer(t.Context(), "slack")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if github.Resolved == nil || github.Resolved.Binding == nil || len(github.Resolved.Binding.Keys) == 0 {
-		t.Fatalf("github resolves no bound credential (%+v), so this proves nothing about the keys", github.Resolved)
+	if slack.Resolved == nil || slack.Resolved.Binding == nil || len(slack.Resolved.Binding.Keys) == 0 {
+		t.Fatalf("slack resolves no bound credential (%+v), so this proves nothing about the keys", slack.Resolved)
 	}
 	leaks := map[string][]string{
 		"the list": {`"command":`, `"args":`, `"url":`, `"error":`, `"error_seat":`, `"wait":`,
-			`"wait_seat":`, `"unlisted_annotations":`, `"alarms":`, `"approvals":`, "docs-mcp", "--read-only", "github-mcp-server",
-			"10.0.0.5", "launch-sentinel", "Bearer rejected", "GITHUB_TOKEN", "alarm-sentinel"},
-		"github's detail": {`"command":`, `"args":`, `"url":`, `"error":`, `"wait":`, `"said":`, `"reason":`,
+			`"wait_seat":`, `"unlisted_annotations":`, `"alarms":`, `"approvals":`, "docs-mcp", "--read-only", "slack-mcp-server",
+			"10.0.0.5", "launch-sentinel", "Bearer rejected", "SLACK_MCP_XOXB_TOKEN", "alarm-sentinel"},
+		"slack's detail": {`"command":`, `"args":`, `"url":`, `"error":`, `"wait":`, `"said":`, `"reason":`,
 			`"instructions":`, `"dependants":`, `"keys":`, `"last_check":`, `"values":`, `"bound_by":`,
-			"github-mcp-server", "launch-sentinel",
-			"GITHUB_TOKEN", "said-sentinel", "wait-sentinel", "reason-sentinel", "instructions-sentinel",
-			"check-sentinel", github.Resolved.Binding.Keys[0].Key},
+			"slack-mcp-server", "launch-sentinel",
+			"SLACK_MCP_XOXB_TOKEN", "said-sentinel", "wait-sentinel", "reason-sentinel", "instructions-sentinel",
+			"check-sentinel", slack.Resolved.Binding.Keys[0].Key},
 		"docs's detail": {`"command":`, `"args":`, `"box_seats":`, `"warnings":`, `"dependants":`, "docs-mcp",
 			"--read-only", "said-sentinel", "reason-sentinel"},
 	}
@@ -264,12 +263,12 @@ func TestAMembersReadingNamesNoLaunchLineHeaderVariableAccountOrCallDetail(t *te
 		}
 	}
 	for what, facts := range map[string][]string{
-		"the list": {`"name":"github"`, `"state":"partial"`, `"error_class":"command_not_found"`,
+		"the list": {`"name":"slack"`, `"state":"partial"`, `"error_class":"command_not_found"`,
 			`"restarts":2`, `"state":"failing"`, `"error_class":"credential_rejected"`,
 			`"down_since":"2026-11-01T09:00:00Z"`},
-		"github's detail": {`"name":"gh_get_issue"`, `"class":"credential_rejected"`, `"seat":"swe"`,
-			`"state":"waiting"`, `"answered":false`, `"count":2`, `"auth":"integration"`, `"vendor":"github"`,
-			`"name":"github-mcp"`, `"version":"1.4.0"`},
+		"slack's detail": {`"name":"gh_get_issue"`, `"class":"credential_rejected"`, `"seat":"swe"`,
+			`"state":"waiting"`, `"answered":false`, `"count":2`, `"auth":"integration"`, `"vendor":"slack"`,
+			`"name":"slack-mcp"`, `"version":"1.4.0"`},
 		"docs's detail": {`"auth":"headers"`, `"runs_on":"engine_host"`, `"startup_seconds":120`},
 	} {
 		for _, fact := range facts {

@@ -235,9 +235,10 @@ type LLMProvider struct {
 	//
 	// READ WHENEVER AN EXECUTOR LAUNCHES ON THIS ENTRY: a launch takes the
 	// chain's first member that can run and is not sitting out, so a fallback
-	// is placed by its own run_in. REFUSED ON A HARNESS THAT CANNOT LAUNCH ONE
+	// is placed by its own run_in; and whenever Ask Crewlet answers on it
+	// ([Company.AssistantBoxes]). REFUSED ON A HARNESS THAT CANNOT LAUNCH ONE
 	// ([ExecutorHarnesses]): nothing would read the field.
-	RunIn Placement `yaml:"run_in,omitempty" json:"run_in,omitempty" js:"enum=direct|container|kubernetes" desc:"Where a seat's executor run on this entry happens. Empty = providers.sandbox.default_run_in."`
+	RunIn Placement `yaml:"run_in,omitempty" json:"run_in,omitempty" js:"enum=direct|container|kubernetes" desc:"Where a seat's executor run on this entry happens. Where it is container, Ask Crewlet answers on the entry from a container of its own, with a shell and files; anywhere else it has neither. Empty = providers.sandbox.default_run_in."`
 
 	// StateDir is where this provider keeps its credential directory and
 	// per-seat homes, under a subdirectory named for its harness
@@ -265,19 +266,19 @@ type LLMProvider struct {
 	// providers.sandbox.default_max_turns and role.sandbox.max_turns.
 	TimeoutSeconds float64 `yaml:"timeout_seconds,omitempty" json:"timeout_seconds,omitempty" js:"min=0" desc:"Wall-clock cap on one stretch of a harness run on this host with no tool call in flight (default 600). Executor runs are not on this clock."`
 
-	// MaxConcurrent is how many harness processes this provider runs at once on
-	// the engine's own host. A model call made from INSIDE one of its tool calls
-	// on this same entry (an auxiliary pass the tool makes) runs in the
-	// caller's slot, which a run holding the last slot could never free.
+	// MaxConcurrent is how many harness processes this entry runs at once on the engine's own
+	// host FOR EACH KIND OF CALLER, so that none waits for another: the seats, Ask Crewlet with
+	// the Advisor, Ask Crewlet's web searches, the checks of agents' email. A model call made from
+	// INSIDE one of its tool calls on this same entry (an auxiliary pass the tool makes) runs in
+	// the caller's slot, which a run holding the last slot could never free.
 	//
-	// Each is a full Node or Rust runtime at 120 to 630 MiB resident on one
-	// turn (executor.ResidentPeak); 4 keeps peak near 2.5 GB at the heaviest,
-	// fitting the smallest realistic host while overlapping long I/O waits. Subscription plans throttle concurrency below
-	// what an API key allows, so more mostly buys rate-limit errors.
-	//
-	// THE PHASES ON THIS HOST ONLY, like timeout_seconds: an executor run is a
-	// process in its own box, which its node's cores and memory bound.
-	MaxConcurrent int `yaml:"max_concurrent,omitempty" json:"max_concurrent,omitempty" js:"min=0" desc:"Concurrent harness processes on this host; each holds 120 to 630 MiB on one turn. Executor runs are not counted: the node's cores and memory bound those, node.boxes at most."`
+	// Each is a full Node or Rust runtime at 120 to 630 MiB resident on one turn
+	// (executor.ResidentPeak); 4 keeps the seats' peak near 2.5 GB at the heaviest, fitting the
+	// smallest realistic host while overlapping long I/O waits. Subscription plans throttle
+	// concurrency below what an API key allows, so more mostly buys rate-limit errors.
+	// THE PHASES ON THIS HOST ONLY, like timeout_seconds: an executor run is a process in its own
+	// box, which its node's cores and memory bound.
+	MaxConcurrent int `yaml:"max_concurrent,omitempty" json:"max_concurrent,omitempty" js:"min=0" desc:"Concurrent harness processes on this host for each kind of caller (the seats, Ask Crewlet with the Advisor, Ask Crewlet's web searches, the checks of agents' email); each holds 120 to 630 MiB on one turn. Executor runs are not counted: the node's cores and memory bound those, node.boxes at most."`
 
 	// Env is extra environment for every invocation, ${VAR}-resolved. The
 	// child gets an ALLOWLISTED environment, not the engine's, so anything the

@@ -1308,7 +1308,7 @@ func settleChat() { time.Sleep(150 * time.Millisecond) }
 // `typing_status: addressed` RAISES THE INDICATOR ONLY WHERE THE RULE SAYS
 // ADDRESSED.
 //
-// The mode is the company's own `chat.chatlet.typing_status` and the rule is
+// The mode is the company's own `chat.typing_status` and the rule is
 // [chatlet.AddressRule] — the same value the prompt and the delivery gate read.
 // A spinner over a turn that is allowed to end in silence, and a silence after
 // a spinner, are one bug, so this asserts the two halves together: a mention

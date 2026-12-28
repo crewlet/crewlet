@@ -33,8 +33,7 @@ import (
 
 // ledgerHeader leads the block.
 const ledgerHeader = "What the engine recorded in this conversation, newest first, on the " +
-	"company's clock. It is the engine's own record of what happened, which an earlier " +
-	"answer, yours included, never outweighs:"
+	"company's clock. No earlier answer, yours included, outweighs it:"
 
 // ledgerTitle is a title the ledger names, a change's or a plan's: quoted,
 // holding only the check words' characters ([allowedText]) and a title's

@@ -12,8 +12,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/gitref"
-	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/words"
@@ -289,10 +289,9 @@ const (
 	DefaultCodeIdentityDomain = "seats.invalid"
 
 	// CodeMaxIdentityDomainBytes bounds code.identity_domain: 189 bytes, the most
-	// that keeps every `<handle>@<domain>` (a handle at most iam.MaxLogin's 64)
-	// within the 254 bytes RFC 5321 lets an address be. Stricter than DNS's 253,
+	// that keeps every `<handle>@<domain>` an address. Stricter than DNS's 253,
 	// which would put an address no mail system takes into every commit.
-	CodeMaxIdentityDomainBytes = 254 - len("@") - iam.MaxLogin
+	CodeMaxIdentityDomainBytes = email.MaxDomain
 )
 
 // Code is the company's code: which git host it runs (Gitlet or none) and on
@@ -336,7 +335,7 @@ const (
 	CodeGitlet CodeBackend = "gitlet"
 
 	// CodeNone hosts no repositories in the engine: what unset reads as. Seats may
-	// still use a GitHub or GitLab integration, never a host the engine runs in
+	// still use a connected code host, never a host the engine runs in
 	// Gitlet's place, so this axis names no vendor.
 	CodeNone CodeBackend = "none"
 )
@@ -351,7 +350,7 @@ func (b CodeBackend) Valid() bool { return slices.Contains(CodeBackends, b) }
 
 // CodeBackendFor resolves the git host: the backend the document names, else
 // none. Unlike the tracker, knowledge base and chat, no other block's vendor
-// implies Gitlet: a GitHub or GitLab integration is not a host the engine runs.
+// implies Gitlet: a connected code host is not one the engine runs.
 func (c *Company) CodeBackendFor() CodeBackend {
 	if c.Code.Backend != "" {
 		return c.Code.Backend
@@ -2216,9 +2215,9 @@ var unitRepoNoLeadAdvice = says("Team repositories whose team has no lead",
 // tiers may be written before Gitlet is on, but the line reads as a grant. At the
 // seat's code.access.
 //
-// A SEAT'S GITHUB APP DOES NOT READ IT: an App's access is its own
-// (`integrations.github.permissions`), so the warning says so rather than point
-// at GitHub as a second place the tier counts.
+// AN AGENT'S ACCOUNT AT A CONNECTED CODE HOST DOES NOT READ IT: its access is its
+// own block there, so the warning says so rather than point there as a second
+// place the tier counts.
 //
 // EVERY TIER, NOT ONLY full_access: read_only and review read as grants too. NOT A
 // HUMAN SEAT: a tier there is its own admission refusal
@@ -2237,7 +2236,7 @@ func (c *Company) roleCodeWarnings() []Warning {
 		w := accessWithoutHostingAdvice.raise(at(path, "code.access"), fmt.Sprintf(
 			"code.access %s grants nothing: this company hosts no code (code.backend is %s), "+
 				"and Gitlet is the only place a tier caps what a seat may do. "+
-				"A GitHub App's access is its integrations.github.permissions. Set code.backend: gitlet, "+
+				"An agent's access at a connected code host is its own setting there. Set code.backend: gitlet, "+
 				"or remove code",
 			role.Code.Access, backend))
 		w.Seat, w.Item = role.Seat().Handle(), strings.ReplaceAll(role.Code.Access, "_", " ")

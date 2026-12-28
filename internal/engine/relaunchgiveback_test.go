@@ -3,10 +3,12 @@ package engine_test
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 )
 
 // A RELAUNCH THAT CANNOT MAKE ITS BOX KEEPS THE PERSON'S ANSWER on its run, and
@@ -66,7 +68,7 @@ func TestARelaunchWithNoBoxKeepsTheRoundSentBack(t *testing.T) {
 		t.Fatalf("Launch: %v", err)
 	}
 	if _, err := w.store.MarkSuspended(t.Context(), "t1",
-		sandbox.Suspension{State: []byte(`{"messages":[]}`)}); err != nil {
+		sandbox.Suspension{Launch: sandboxtest.JobOf(t, w.store, "t1"), State: []byte(`{"messages":[]}`)}); err != nil {
 		t.Fatalf("MarkSuspended: %v", err)
 	}
 	provider := fakeBoxes(t, w.manager)
@@ -76,8 +78,8 @@ func TestARelaunchWithNoBoxKeepsTheRoundSentBack(t *testing.T) {
 	resumer.before = func() { provider.Vanish(first.SandboxID, true) }
 	done := types.ExecutorFinished{Agent: first.AgentID, AgentHandle: first.AgentHandle, RoleName: first.Role,
 		TurnID: "t1", LaunchID: first.LaunchID, SandboxID: first.SandboxID, Harness: first.Harness}
-	if err := h.coordinator.OnCompleted(t.Context(), done, events.New(done, events.TraceContext{})); err == nil {
-		t.Fatal("a completion whose relaunch got no box was settled, want it handed back")
+	if err := h.coordinator.OnCompleted(t.Context(), done, events.New(done, events.TraceContext{})); err != nil {
+		t.Fatalf("a completion whose relaunch got no box = %v, want its run held for the next attempt", err)
 	}
 	kept := mustRun(t, w.store, "t1")
 	if kept.Status != sandbox.StatusRunning || kept.LaunchID != first.LaunchID || kept.Ending != nil ||
@@ -90,6 +92,7 @@ func TestARelaunchWithNoBoxKeepsTheRoundSentBack(t *testing.T) {
 	}
 
 	provider.CreateErr, resumer.before = nil, nil
+	w.ahead.Store(int64(time.Hour))
 	complete(t, h.coordinator, w.store, "t1")
 	if now := mustRun(t, w.store, "t1"); now.LaunchID == first.LaunchID || now.Status != sandbox.StatusRunning {
 		t.Errorf("once a box can be made the run is %q of job %q, want the next job running", now.Status, now.LaunchID)

@@ -141,7 +141,7 @@ func TestAHomeLeftInACellTheSeatLeftIsToldByItsRecord(t *testing.T) {
 			node.BesideContainers(t)
 			node.Cells = []sandbox.Placement{sandbox.Container}
 			if tc.taken {
-				if lost, err := homes.KeptRecords().Take(t.Context(), read.Box, "t1", "t7"); err != nil || lost != "" {
+				if lost, err := homes.KeptRecords().Take(t.Context(), sandbox.KeptBox{Box: read.Box, Turn: "t1"}, "t7", ""); err != nil || lost != "" {
 					t.Fatalf("Take = %q, %v", lost, err)
 				}
 			}

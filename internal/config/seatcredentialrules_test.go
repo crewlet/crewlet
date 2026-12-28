@@ -24,8 +24,8 @@ func TestASeatBlockWithoutEnabledIsRefused(t *testing.T) {
 	err := rejects(t, `
 name: Acme
 roles:
-  - {name: SRE, handle: sre, integrations: {datadog: {role: r-1}}}
-`, "roles[0].integrations.datadog.enabled")
+  - {name: SRE, handle: sre, integrations: {jira: {project_role: "10101"}}}
+`, "roles[0].integrations.jira.enabled")
 	if !errors.Is(err, ErrMissing) {
 		t.Fatalf("want ErrMissing, got %v", err)
 	}
@@ -110,34 +110,32 @@ func TestASeatReadsOnlyItsOwnSealedNames(t *testing.T) {
 	doc := `
 name: Acme
 integrations:
-  github: {enabled: false, webhook_secret: "${GITHUB_HOOK}"}
+  jira: {url: "https://jira.example.com", token: "${JIRA_TOKEN}", webhook_secret: "${JIRA_HOOK}"}
 roles:
   - {name: CTO, handle: cto}
   - name: SRE
     handle: sre
-    sandbox: {env: {GITLAB_TOKEN: %q}}
+    sandbox: {env: {CHAT_TOKEN: %q}}
 `
-	if _, err := ParseCompany([]byte(strings.Replace(doc, "%q", `"${GITLAB_TOKEN_SRE}"`, 1))); err != nil {
+	if _, err := ParseCompany([]byte(strings.Replace(doc, "%q", `"${SLACK_BOT_TOKEN_SRE}"`, 1))); err != nil {
 		t.Fatalf("a seat's own sealed name was refused in its sandbox: %v", err)
 	}
-	err := rejects(t, strings.Replace(doc, "%q", `"${GITLAB_TOKEN_CTO}"`, 1), "roles[1]")
+	err := rejects(t, strings.Replace(doc, "%q", `"${SLACK_BOT_TOKEN_CTO}"`, 1), "roles[1]")
 	if !strings.Contains(err.Error(), "seat cto's own credential") {
 		t.Fatalf("the refusal must name the seat whose credential it is: %v", err)
 	}
-	err = rejects(t, strings.Replace(doc, "%q", `"${GITHUB_HOOK}"`, 1), "roles[1]")
+	err = rejects(t, strings.Replace(doc, "%q", `"${JIRA_HOOK}"`, 1), "roles[1]")
 	if !strings.Contains(err.Error(), "company integration's credential") {
 		t.Fatalf("the refusal must say it is the company's: %v", err)
 	}
 }
 
 // THE ENGINE BINDS A SEAT'S IDENTITY TO ITS OWN SEALED NAME where it
-// provisions, once the integration is migrated, and a seat that is off holds
-// no identity; before the migration the identity is the document's as written.
+// provisions, and a seat that is off holds no identity.
 func TestTheOrgModelBindsASeatsIdentityByMode(t *testing.T) {
 	t.Parallel()
 	doc := `
 name: Acme
-seat_access_migrated: [slack]
 integrations:
   slack: {app_config_token: "${SLACK_APP_CONFIG_TOKEN}"}
 roles:
@@ -156,30 +154,15 @@ roles:
 	if cto := o.AgentSeatByHandle("cto"); cto.Slack.BotToken != "" {
 		t.Errorf("an agent that is off holds a Slack identity: %+v", cto.Slack)
 	}
-
-	unmigrated := parsedDoc(t, `
-name: Acme
-integrations:
-  slack: {}
-roles:
-  - {name: SRE, handle: sre, integrations: {slack: {enabled: false, bot_token: "${SRE_BOT}", signing_secret: "${SRE_SIGN}"}}}
-`)
-	o, err = unmigrated.Organization()
-	if err != nil {
-		t.Fatalf("Organization: %v", err)
-	}
-	if got := o.AgentSeatByHandle("sre").Slack.BotToken; got != "${SRE_BOT}" {
-		t.Errorf("before the migration the identity = %q, want the document's as written", got)
-	}
 }
 
 // seatSignInDoc is a company whose agent SRE runs its executor on chain, over
-// the entries in llm, with its DigitalOcean lane on and box.
+// the entries in llm, with its Slack lane on and box.
 func seatSignInDoc(llm, chain, box string) string {
 	return `
 name: Acme
 integrations:
-  digitalocean: {enabled: true, provisioning: {team: Example Team}}
+  slack: {app_config_token: "${SLACK_APP_CONFIG_TOKEN}"}
 providers:
   sandbox: {local: {}, default_run_in: direct}
   llm:
@@ -188,76 +171,66 @@ roles:
   - name: SRE
     handle: sre
     llm: ` + chain + `
-    integrations: {digitalocean: {enabled: true, level: operate}}
+    integrations: {slack: {enabled: true}}
     sandbox:
 ` + box
 }
 
-// opencodeOnDigitalOcean is an OpenCode entry on DigitalOcean's own models,
-// which OpenCode signs in to by DIGITALOCEAN_ACCESS_TOKEN.
-const opencodeOnDigitalOcean = `    oc:
-      harness: opencode
-      model: digitalocean/llama3.3-70b-instruct
+// copilotEntry is a GitHub Copilot CLI entry, which signs in by GITHUB_TOKEN.
+const copilotEntry = `    cp:
+      harness: copilot
+      model: gpt-5.5
       auth: {mode: env}
-      env: {DIGITALOCEAN_ACCESS_TOKEN: "${DO_MODEL_ACCESS_KEY}"}
+      env: {GITHUB_TOKEN: "${COPILOT_KEY}"}
 `
 
-// A SEAT'S OWN VENDOR CREDENTIAL NEVER SIGNS ITS EXECUTOR IN: doctl's
-// DIGITALOCEAN_ACCESS_TOKEN set to the seat's sealed token is refused, in its
-// env or a setup step's, where a member of its executor chain is OpenCode on
-// DigitalOcean's models, which reads that name as its model key, and so is
-// GitLab's token under GITLAB_TOKEN. The same line beside an entry signed in
-// by another name, and the seat's own model key under the same name, pass.
+// A SEAT'S OWN VENDOR CREDENTIAL NEVER SIGNS ITS EXECUTOR IN:
+// GITHUB_TOKEN set to the seat's own token is refused, in its env or a setup
+// step's, where a member of its executor chain is Copilot, which signs in by
+// that name. The same line beside an entry signed
+// in by another name, and the seat's own model key under the same name, pass.
 // Mutation: drop validateSeatSignIns from validateSeatAccess, and every
 // refusal here is accepted.
 func TestASeatsToolCredentialNeverSignsItsExecutorIn(t *testing.T) {
 	t.Parallel()
-	const line = `DIGITALOCEAN_ACCESS_TOKEN: "${DIGITALOCEAN_TOKEN_SRE}"`
+	const line = `GITHUB_TOKEN: "${SLACK_BOT_TOKEN_SRE}"`
 	claude := `    cc:
       harness: claude-code
       model: sonnet
       auth: {mode: api-key, api_key: "${ANTHROPIC_KEY}"}
 `
-	const doServer = "Give this agent the digitalocean MCP server instead"
+	const slackServerWords = "Give this agent the slack MCP server instead"
 	for _, tc := range []struct {
 		name, llm, chain, box, path, server string
 	}{
-		{name: "in its env", llm: opencodeOnDigitalOcean, chain: "oc", server: doServer,
-			box: "      env: {" + line + "}\n", path: "roles[0].sandbox.env.DIGITALOCEAN_ACCESS_TOKEN"},
-		{name: "in a setup step's env", llm: opencodeOnDigitalOcean, chain: "oc", server: doServer,
-			box:  "      setup: [{name: doctl, env: {" + line + "}}]\n",
-			path: "roles[0].sandbox.setup[0].env.DIGITALOCEAN_ACCESS_TOKEN"},
-		{name: "beside a fallback member", llm: claude + opencodeOnDigitalOcean, chain: "[cc, oc]",
-			server: doServer, box: "      env: {" + line + "}\n",
-			path: "roles[0].sandbox.env.DIGITALOCEAN_ACCESS_TOKEN"},
-		{name: "GitLab's token", path: "roles[0].sandbox.env.GITLAB_TOKEN", chain: "oc",
-			server: "Give this agent the gitlab MCP server instead",
-			llm: `    oc:
-      harness: opencode
-      model: gitlab/duo-chat-sonnet-4-5
-      auth: {mode: env}
-      env: {GITLAB_TOKEN: "${GITLAB_DUO_TOKEN}"}
-`, box: `      env: {GITLAB_TOKEN: "${GITLAB_TOKEN_SRE}"}` + "\n"},
+		{name: "in its env", llm: copilotEntry, chain: "cp", server: slackServerWords,
+			box: "      env: {" + line + "}\n", path: "roles[0].sandbox.env.GITHUB_TOKEN"},
+		{name: "in a setup step's env", llm: copilotEntry, chain: "cp", server: slackServerWords,
+			box:  "      setup: [{name: gh, env: {" + line + "}}]\n",
+			path: "roles[0].sandbox.setup[0].env.GITHUB_TOKEN"},
+		{name: "beside a fallback member", llm: claude + copilotEntry, chain: "[cc, cp]",
+			server: slackServerWords, box: "      env: {" + line + "}\n",
+			path: "roles[0].sandbox.env.GITHUB_TOKEN"},
 	} {
 		err := rejects(t, seatSignInDoc(tc.llm, tc.chain, tc.box), tc.path)
 		if !errors.Is(err, ErrConflict) ||
-			!strings.Contains(err.Error(), "is also how providers.llm.oc, the opencode harness") ||
+			!strings.Contains(err.Error(), "is also how providers.llm.cp, the copilot harness") ||
 			!strings.Contains(err.Error(), tc.server) {
 			t.Errorf("%s: %v, want a conflict naming the entry and %q", tc.name, err, tc.server)
 		}
 	}
 
 	for _, tc := range []struct{ name, llm, box string }{
-		{name: "an entry signed in by another name", llm: `    oc:
+		{name: "an entry signed in by another name", llm: `    cp:
       harness: opencode
       model: openrouter/qwen
       auth: {mode: env}
       env: {OPENROUTER_API_KEY: "${OPENROUTER_API_KEY}"}
 `, box: "      env: {" + line + "}\n"},
-		{name: "the seat's own model key", llm: opencodeOnDigitalOcean,
-			box: `      env: {DIGITALOCEAN_ACCESS_TOKEN: "${SRE_DO_MODEL_ACCESS_KEY}"}` + "\n"},
+		{name: "the seat's own model key", llm: copilotEntry,
+			box: `      env: {GITHUB_TOKEN: "${SRE_COPILOT_KEY}"}` + "\n"},
 	} {
-		if _, err := ParseCompany([]byte(seatSignInDoc(tc.llm, "oc", tc.box))); err != nil {
+		if _, err := ParseCompany([]byte(seatSignInDoc(tc.llm, "cp", tc.box))); err != nil {
 			t.Errorf("%s was refused: %v", tc.name, err)
 		}
 	}

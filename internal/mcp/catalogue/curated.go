@@ -20,43 +20,22 @@ func Curated() []Entry {
 // the vendors' credential keys, held to each vendor package's CredentialKeys
 // by internal/seataccess's suite.
 var (
-	githubKeys = []SeatKey{{Field: "APP_TOKEN", Env: "GITHUB_PERSONAL_ACCESS_TOKEN",
-		Header: "Authorization", Prefix: "Bearer "}}
-	datadogKeys = []SeatKey{{Field: "APP_KEY", Env: "DD_APPLICATION_KEY", Header: "DD_APPLICATION_KEY"}}
-	// Datadog's server reads the organization's API key beside each agent's
-	// application key, and refuses either alone.
-	datadogOrgKeys = []OrgKey{{Field: "API_KEY", Env: "DD_API_KEY", Header: "DD_API_KEY"}}
-	// Cloudflare's remote server reads an account API token as a bearer
-	// header, and has no local counterpart this build binds.
-	cloudflareKeys = []SeatKey{{Field: "API_TOKEN", Header: "Authorization", Prefix: "Bearer "}}
-	// DigitalOcean's remote servers, its router and each service's own, read
-	// a personal access token as a bearer header.
-	digitaloceanKeys = []SeatKey{{Field: "TOKEN", Header: "Authorization", Prefix: "Bearer "}}
 	// Google's managed servers read a short-lived OAuth access token as a
 	// bearer header: each agent's own, issued at use.
-	googleCloudKeys = []SeatKey{{Field: "ACCESS_TOKEN", Header: "Authorization", Prefix: "Bearer "}}
-	// glab reads GITLAB_TOKEN, the community GitLab servers
-	// GITLAB_PERSONAL_ACCESS_TOKEN: one integration, two spellings.
-	glabKeys         = []SeatKey{{Field: "TOKEN", Env: "GITLAB_TOKEN", Header: "Private-Token"}}
-	gitlabServerKeys = []SeatKey{{Field: "TOKEN", Env: "GITLAB_PERSONAL_ACCESS_TOKEN", Header: "Private-Token"}}
-	slackKeys        = []SeatKey{{Field: "BOT_TOKEN", Env: "SLACK_MCP_XOXB_TOKEN", Header: "Authorization", Prefix: "Bearer "}}
-	// The scw CLI's own server reads the agent's API key as the CLI does:
-	// the secret, and the access key that names it.
-	scalewayKeys      = []SeatKey{{Field: "SECRET_KEY", Env: "SCW_SECRET_KEY"}, {Field: "ACCESS_KEY", Env: "SCW_ACCESS_KEY"}}
+	googleCloudKeys   = []SeatKey{{Field: "ACCESS_TOKEN", Header: "Authorization", Prefix: "Bearer "}}
+	slackKeys         = []SeatKey{{Field: "BOT_TOKEN", Env: "SLACK_MCP_XOXB_TOKEN", Header: "Authorization", Prefix: "Bearer "}}
 	mcpAtlassianKeys  = []SeatKey{{Field: "TOKEN", Env: "JIRA_API_TOKEN"}, {Field: "EMAIL", Env: "JIRA_USERNAME"}, {Field: "TOKEN", Env: "CONFLUENCE_API_TOKEN"}, {Field: "EMAIL", Env: "CONFLUENCE_USERNAME"}}
 	tavilyReads       = []string{"tavily_search", "tavily_extract", "tavily_crawl", "tavily_map", "tavily_research"}
 	readsTheOpenWorld = Hints{ReadOnly: yes(), OpenWorld: yes()}
 )
 
-// scalewayNamespaces are the scw CLI's namespaces for the products a Scaleway
-// agent level grants (internal/scaleway's level table): projects and the audit
-// trail, servers and disks, buckets, networking, DNS, databases, the registry,
+// scalewayNamespaces are the scw CLI's namespaces for what an agent does at
+// Scaleway: projects and the audit trail, servers and disks, buckets, networking, DNS, databases, the registry,
 // Cockpit and Kubernetes.
 const scalewayNamespaces = "account,audit-trail,block,cockpit,dns,instance,ipam,k8s,lb,object,rdb,redis," +
 	"registry,vpc,vpc-gw"
 
-// scalewayCLIRelease is the scw release the entry was read at, the one
-// internal/scaleway pins (TestTheScalewayEntryNamesThePinnedCLI).
+// scalewayCLIRelease is the scw release the entry was read at.
 const scalewayCLIRelease = "2.65.2"
 
 func yes() *bool { v := true; return &v }
@@ -91,47 +70,39 @@ var curated = sync.OnceValue(func() []Entry {
 	}
 	return []Entry{
 		{
+			// NO SEAT BINDING: an agent's own app at GitHub is the module's, which
+			// reads this server itself.
 			ID: "github", Name: "github", Title: "GitHub", Vendor: "github",
 			Description: "Repositories, issues, pull requests and Actions, through GitHub's own remote server.",
 			Transport:   TransportHTTP, URL: "https://api.githubcopilot.com/mcp/",
-			Headers: []Input{{Name: "Authorization", Required: true, Secret: true, FromIntegration: true,
+			Headers: []Input{{Name: "Authorization", Required: true, Secret: true,
 				Format:      "Bearer <token>",
-				Description: "A personal access token, or each agent's own app token where the GitHub integration is on."}},
-			Auth:        []AuthMethod{AuthIntegration, AuthHeaders},
-			Integration: "github",
-			Docs:        "https://github.com/github/github-mcp-server",
-			ReadAt:      "2026-11-01",
-			// One recognition for both of GitHub's servers, so the
-			// integration has one binding whichever one a company runs.
-			recognise: []recognition{
-				{match: either(hostIs("api.githubcopilot.com"), launches("github-mcp-server")), keys: githubKeys},
-			},
+				Description: "A personal access token, one for all agents."}},
+			Auth:      []AuthMethod{AuthHeaders},
+			Docs:      "https://github.com/github/github-mcp-server",
+			ReadAt:    "2026-11-01",
+			recognise: []recognition{{match: either(hostIs("api.githubcopilot.com"), launches("github-mcp-server"))}},
 		},
 		{
+			// NO SEAT BINDING: an agent of its own at Datadog is the module's,
+			// which reads this server itself.
 			ID: "datadog", Name: "datadog", Title: "Datadog", Vendor: "datadog",
 			Description: "Logs, metrics, monitors, incidents and traces.",
 			Transport:   TransportHTTP, URL: "https://mcp.datadoghq.com/v1/mcp",
 			Headers: []Input{
-				{Name: "DD_API_KEY", Required: true, Secret: true, FromIntegration: true, Format: "<API key>",
-					Description: "The organization's API key, the same for every agent: the Datadog " +
-						"integration's own where it is on."},
-				{Name: "DD_APPLICATION_KEY", Required: true, Secret: true, FromIntegration: true,
-					Format:      "<application key>",
-					Description: "An application key: each agent's own where the Datadog integration is on."},
+				{Name: "DD_API_KEY", Required: true, Secret: true, Format: "<API key>",
+					Description: "The organization's API key."},
+				{Name: "DD_APPLICATION_KEY", Required: true, Secret: true, Format: "<application key>",
+					Description: "An application key, whose owner's access every agent reads with."},
 			},
-			Auth:        []AuthMethod{AuthIntegration, AuthOAuth, AuthHeaders},
+			Auth:        []AuthMethod{AuthOAuth, AuthHeaders},
 			OAuthClient: ClientDCR,
-			Integration: "datadog",
 			Prerequisite: "The address is your Datadog site's: mcp. before the site and /v1/mcp after it " +
 				"(https://mcp.us5.datadoghq.com/v1/mcp on US5). Datadog's government sites do not serve it.",
 			Docs:   "https://docs.datadoghq.com/mcp_server/setup/",
 			ReadAt: "2026-11-01",
-			// datadoghq.com covers every commercial site but EU1's; the
-			// suite holds every site datadog.Sites names to this.
-			recognise: []recognition{
-				{match: hostUnder("datadoghq.com", "datadoghq.eu", "ddog-gov.com"), keys: datadogKeys,
-					org: datadogOrgKeys},
-			},
+			// datadoghq.com covers every commercial site but EU1's.
+			recognise: []recognition{{match: hostUnder("datadoghq.com", "datadoghq.eu", "ddog-gov.com")}},
 		},
 		{
 			ID: "rovo", Name: "rovo", Title: "Atlassian Rovo", Vendor: "atlassian",
@@ -202,16 +173,13 @@ var curated = sync.OnceValue(func() []Entry {
 			ID: "cloudflare", Name: "cloudflare", Title: "Cloudflare", Vendor: "cloudflare",
 			Description: "The Cloudflare API across the company's accounts and zones, through Cloudflare's own server.",
 			Transport:   TransportHTTP, URL: "https://mcp.cloudflare.com/mcp",
-			Headers: []Input{{Name: "Authorization", Required: true, Secret: true, FromIntegration: true,
-				Format: "Bearer <API token>",
-				Description: "An account API token: each agent's own where the Cloudflare integration is on. " +
-					"Cloudflare's server refuses a token with an IP address filter."}},
-			Auth:        []AuthMethod{AuthIntegration, AuthOAuth, AuthHeaders},
+			Headers: []Input{{Name: "Authorization", Required: true, Secret: true, Format: "Bearer <API token>",
+				Description: "An API token. Cloudflare's server refuses one with an IP address filter."}},
+			Auth:        []AuthMethod{AuthOAuth, AuthHeaders},
 			OAuthClient: ClientCIMD,
-			Integration: "cloudflare",
 			Docs:        "https://developers.cloudflare.com/agents/model-context-protocol/mcp-servers-for-cloudflare/",
 			ReadAt:      "2026-11-01",
-			recognise:   []recognition{{match: hostIs("mcp.cloudflare.com"), keys: cloudflareKeys}},
+			recognise:   []recognition{{match: hostIs("mcp.cloudflare.com")}},
 		},
 		// THE CONVENTIONAL GOOGLE CLOUD SERVER IS THE FIRST: Monitoring.
 		googleCloud("google-cloud-monitoring", "Cloud Monitoring", "monitoring.googleapis.com", "/mcp",
@@ -235,32 +203,14 @@ var curated = sync.OnceValue(func() []Entry {
 			Description: "Droplets, Kubernetes, databases, networking, volumes, apps and monitoring, through " +
 				"DigitalOcean's own MCP router.",
 			Transport: TransportHTTP, URL: "https://mcp.digitalocean.com/mcp",
-			Headers: []Input{{Name: "Authorization", Required: true, Secret: true, FromIntegration: true,
-				Format: "Bearer <personal access token>",
-				Description: "A personal access token: each agent's own where the DigitalOcean integration is on. " +
-					"Its scopes bound every tool the router runs."}},
-			Auth:        []AuthMethod{AuthIntegration, AuthOAuth, AuthHeaders},
+			Headers: []Input{{Name: "Authorization", Required: true, Secret: true, Format: "Bearer <personal access token>",
+				Description: "A personal access token. Its scopes bound every tool the router runs."}},
+			Auth:        []AuthMethod{AuthOAuth, AuthHeaders},
 			OAuthClient: ClientDCR,
-			Integration: "digitalocean",
 			Docs:        "https://docs.digitalocean.com/reference/mcp/configure-mcp/",
 			ReadAt:      "2026-11-03",
-			// THE ROUTER AND EVERY SERVICE'S OWN SERVER sit under one domain
-			// and read the same bearer token.
-			recognise: []recognition{{match: hostUnder("mcp.digitalocean.com"), keys: digitaloceanKeys}},
-		},
-		{
-			// SIGNED BY THE ENGINE, NEVER A HEADER: AWS's server takes no
-			// bearer token, so each request is signed with the agent's own
-			// session, which never leaves the engine, and a box is never
-			// handed the server.
-			ID: "aws", Name: "aws", Title: "AWS", Vendor: "aws",
-			Description: "The AWS APIs, documentation and Region facts, each call authorized as the agent's own IAM role.",
-			Transport:   TransportHTTP, URL: "https://aws-mcp.us-east-1.api.aws/mcp",
-			Auth:        []AuthMethod{AuthIntegration},
-			Integration: "aws",
-			Docs:        "https://docs.aws.amazon.com/aws-mcp/latest/userguide/what-is-mcp-server.html",
-			ReadAt:      "2026-11-03",
-			recognise:   []recognition{{match: awsMCPHost, keys: []SeatKey{{Field: "CREDENTIALS", Sign: true}}}},
+			// THE ROUTER AND EVERY SERVICE'S OWN SERVER sit under one domain.
+			recognise: []recognition{{match: hostUnder("mcp.digitalocean.com")}},
 		},
 		{
 			// OAUTH ONLY, AND NO SEAT BINDING: the server is its own
@@ -280,60 +230,28 @@ var curated = sync.OnceValue(func() []Entry {
 			recognise: []recognition{{match: hostIs("mcp.expo.dev")}},
 		},
 		{
-			ID: "gitlab", Name: "gitlab", Title: "GitLab", Vendor: "gitlab",
-			Description: "Merge requests, issues, pipelines and the GitLab API, through the glab CLI's own " +
-				"server, one per agent.",
-			Transport: TransportStdio, Command: "glab", Args: []string{"mcp", "serve"},
-			Env: []Input{
-				{Name: "GITLAB_TOKEN", Required: true, Secret: true, FromIntegration: true,
-					Description: "Each agent's own token, which the GitLab integration hands it."},
-				{Name: "GITLAB_HOST", Format: "gitlab.example.com",
-					Description: "The instance's host, for GitLab Self-Managed; leave it out for GitLab.com."},
-				{Name: "GLAB_CHECK_UPDATE", Value: "false",
-					Description: "Keeps glab's update notice out of the agents' tool results."},
-				{Name: "GLAB_SHOW_WHATS_NEW", Value: "false",
-					Description: "Keeps glab's banner after an upgrade out of the agents' tool results."},
-				{Name: "GLAB_SEND_TELEMETRY", Value: "false",
-					Description: "Stops glab sending the instance a usage event on every call."},
-			},
-			Auth:        []AuthMethod{AuthIntegration},
-			Integration: "gitlab",
-			Prerequisite: "glab is installed on every engine host that runs agent seats. GitLab marks " +
-				"glab mcp serve as an experiment.",
-			Docs:   "https://gitlab.com/gitlab-org/cli",
-			ReadAt: "2026-10-19",
-			recognise: []recognition{
-				{match: glabServe, keys: glabKeys},
-				{match: launches("server-gitlab", "gitlab-mcp"), keys: gitlabServerKeys},
-			},
-		},
-		{
-			// THE PRODUCTS THE AGENT LEVELS REACH, and no other: a command
-			// for anything else is refused by the agent's policy anyway, and
-			// unlisted it costs the agent no tool description.
+			// THESE PRODUCTS AND NO OTHER, since each costs an agent its tools'
+			// descriptions.
 			ID: "scaleway", Name: "scaleway", Title: "Scaleway", Vendor: "scaleway",
 			Description: "Servers, storage, networks, DNS, databases, Kubernetes and the registry, through " +
 				"the scw CLI's own server, one per agent.",
 			Transport: TransportStdio, Command: "scw",
 			Args: []string{"mcp", "server", "serve", "namespaces=" + scalewayNamespaces},
 			Env: []Input{
-				{Name: "SCW_SECRET_KEY", Required: true, Secret: true, FromIntegration: true,
-					Description: "Each agent's own API key's secret, which the Scaleway integration hands it."},
-				{Name: "SCW_ACCESS_KEY", Required: true, FromIntegration: true,
-					Description: "The access key naming that API key, which the Scaleway integration hands it."},
+				{Name: "SCW_SECRET_KEY", Required: true, Secret: true, Description: "An API key's secret, each agent's own."},
+				{Name: "SCW_ACCESS_KEY", Required: true, Description: "The access key naming that API key."},
 				{Name: "SCW_DEFAULT_ORGANIZATION_ID", Format: "00000000-0000-0000-0000-000000000000",
-					Description: "The Organization the agents' applications are in, the same for every agent."},
+					Description: "The Organization, the same for every agent."},
 				{Name: "SCW_DISABLE_CHECK_VERSION", Value: "true",
 					Description: "Keeps the CLI's update notice out of the agents' tool results."},
 			},
-			Auth:        []AuthMethod{AuthIntegration},
-			Integration: "scaleway",
+			Auth: []AuthMethod{AuthNone},
 			Prerequisite: "scw " + scalewayCLIRelease + " is installed on every engine host that runs " +
 				"agent seats. Each agent names the project in a command that needs one, since its " +
 				"policy reaches only its own projects.",
 			Docs:      "https://github.com/scaleway/scaleway-cli/blob/v" + scalewayCLIRelease + "/docs/commands/mcp.md",
 			ReadAt:    "2026-11-03",
-			recognise: []recognition{{match: scwServe, keys: scalewayKeys}},
+			recognise: []recognition{{match: scwServe}},
 		},
 		{
 			ID: "slack", Name: "slack", Title: "Slack", Vendor: "slack",

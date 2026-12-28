@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/configplane"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/store"
 )
 
@@ -170,6 +172,11 @@ func (s *Service) activeCompany(ctx context.Context) (*config.Company, store.Rev
 	if err != nil {
 		return nil, store.Revision{}, err
 	}
+	// ITS MODULES WITH IT, for what they alone say: which of a connection's
+	// answers are secrets, and what the engine reads for one without the
+	// document naming it. One this node can't read says neither, so its
+	// answers stay masked.
+	_ = company.AttachModules(ctx, s.modules)
 	return company, cur.revision, nil
 }
 
@@ -260,6 +267,56 @@ func (s *Service) ActiveRevision(ctx context.Context) (string, error) {
 		return "", ErrNoActiveRevision
 	}
 	return cur.revision.ID, nil
+}
+
+// StillStands reports whether a caller that read expect, in either spelling
+// [ApplyRequest.Expect] takes, still holds the company as it is
+// ([Service.stillStands]), with the id of the fleet's revision.
+func (s *Service) StillStands(ctx context.Context, expect string) (string, bool, error) {
+	cur, found, err := s.current(ctx)
+	if err != nil {
+		return "", false, err
+	}
+	if !found {
+		return "", false, ErrNoActiveRevision
+	}
+	stands, err := s.stillStands(ctx, expect, cur)
+	return cur.revision.ID, stands, err
+}
+
+// stillStands reports whether expect names cur, or a revision whose document
+// cur says again.
+//
+// THE DOCUMENT IS WHAT A BASE STANDS FOR, not the id: the engine republishes
+// an unchanged document as a new revision every time a pass seals a
+// credential, moments after the save that led to it, and a form opened in
+// between was refused for a change nobody made.
+//
+// ONE REVISION, by its id in this node's own history, which keeps every
+// revision the node adopted. One it does not hold or cannot open is not known
+// to say the same, so it does not stand.
+func (s *Service) stillStands(ctx context.Context, expect string, cur fleetRevision) (bool, error) {
+	if matchesTag(expect, etagOf(cur.revision)) {
+		return true, nil
+	}
+	id := strings.Trim(strings.TrimPrefix(strings.TrimSpace(expect), "W/"), `"`)
+	read, found, err := s.configs.Get(ctx, id)
+	if err != nil {
+		return false, fmt.Errorf("configapi: read revision %s, which this write was built on: %w", id, err)
+	}
+	if !found {
+		return false, nil
+	}
+	was, err := secrets.Open(s.cipher, read.Payload)
+	if err != nil {
+		return false, nil //nolint:nilerr // Not known to say the same.
+	}
+	is, err := secrets.Open(s.cipher, cur.revision.Payload)
+	if err != nil {
+		return false, nil //nolint:nilerr // Likewise; the write reports it where it reads the document.
+	}
+	same, err := sameDocument(is, was)
+	return same && err == nil, nil
 }
 
 // Revisions is this node's history, newest first, metadata only, each marked

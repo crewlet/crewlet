@@ -70,12 +70,10 @@ func (t *CodeCheckout) Name() string { return CodeCheckoutTool }
 
 // Description is what the run is told the tool is for and when to use it.
 func (t *CodeCheckout) Description() string {
-	return "Check out a repository on Gitlet, this company's own git host, into this run, one per call: it gives " +
-		"this run access to the repository and answers the commands that clone it into your working " +
-		"directory (a blobless clone: file contents arrive as git needs them), and the branch to work on. " +
-		"Run them, then work and push as usual; your pushes are delivered when the run ends. Call it before " +
-		"you touch a repository: nothing you did not check out is reachable. Repositories on another host " +
-		"are cloned with that host's own credentials."
+	return "Get this run access to a repository on Gitlet, this company's own git host. The answer is the commands " +
+		"that clone it into your working directory, and the branch to work on: run them, then work and push as " +
+		"usual. Your pushes are delivered when the run ends. No repository there is reachable without it. One on " +
+		"another host is cloned with that host's own credentials."
 }
 
 // Parameters is a checkout's schema: one repository, and how the run works on
@@ -86,32 +84,29 @@ func (t *CodeCheckout) Parameters() map[string]any {
 		"required":             []any{"repo"},
 		"additionalProperties": false,
 		"properties": map[string]any{
-			"repo": map[string]any{"type": "string",
-				"description": "The repository's name, as " + CodeListReposTool + " lists it."},
+			"repo": codeRepoArg(),
 			"base": map[string]any{"type": "string",
-				"description": "The branch, tag or commit to start from. Default: your branch if it exists, " +
-					"else the default branch."},
+				"description": "The branch, tag or commit to start from: by default your branch if it exists, else " +
+					"the default branch."},
 			"branch": map[string]any{"type": "string",
-				"description": "The branch to work on. Default: seats/<your handle>/<the work item's key>, or " +
-					"seats/<your handle>/run-<id> when the turn is on no work item."},
+				"description": "By default seats/<your handle>/<the work item's key>, or " +
+					"seats/<your handle>/run-<id> with no work item."},
 			"access": map[string]any{"type": "string", "enum": []any{"read", "write"},
-				"description": "write to push. Default: write where your grant lets you push the branch, " +
-					"else read."},
+				"description": "By default write where your grant lets you push the branch, else read."},
 			"paths": map[string]any{"type": "array", "maxItems": sandbox.MaxConePaths,
-				"items": map[string]any{"type": "string"},
-				"description": "Directories to check out (a sparse cone), for a large repository. Default: " +
-					"the whole tree."},
+				"items":       map[string]any{"type": "string"},
+				"description": "Directories to check out, for a large repository; the whole tree by default."},
 			"change": map[string]any{"type": "string",
-				"description": "A change to work on, by its number or reference (web!42): its branch, from " +
-					"its head. Instead of `branch` and `base`."},
+				"description": "A change to work on, by its number or reference (web!42), instead of `branch` " +
+					"and `base`."},
 			"open_change": map[string]any{"type": "object", "additionalProperties": false,
-				"description": "Open a change from the branch once the run succeeds: once, from what it " +
-					"pushed, carrying your work item. Needs write.",
+				"description": "Open a change from the branch once the run succeeds, carrying your work item. " +
+					"Needs write.",
 				"properties": map[string]any{
 					"target": map[string]any{"type": "string",
-						"description": "The branch it proposes into. Default: the default branch."},
+						"description": "The branch it proposes into, if not the default one."},
 					"title": map[string]any{"type": "string",
-						"description": "Default: the subject of the commit the run delivers."},
+						"description": "By default the subject of the commit the run delivers."},
 					"draft": map[string]any{"type": "boolean"},
 				}},
 		},

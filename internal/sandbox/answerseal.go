@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/recordseal"
@@ -84,8 +85,13 @@ type AnswerWords struct {
 
 	// Choice is the option of the run's question the person chose, by id,
 	// or empty for an answer in words (ADR-0068). The resumed run reads the
-	// two together ([AnswerText]), and the answer's record announces both.
+	// two together ([PendingRun.AnswerText]), and the answer's record announces
+	// both.
 	Choice string
+
+	// Answers are the person's answers to a run's several questions, by each
+	// question's id, their words redacted as Text is; nil for an answer to one.
+	Answers []decision.Answer
 
 	// Via is the route it came by; [RecordedAnswer.Via], the store's clear
 	// copy, must agree with it.
@@ -130,7 +136,7 @@ func (w AnswerWords) attribution() string {
 // ([Coordinator.announceAnswered]).
 func (w AnswerWords) answerer() answerer {
 	return answerer{by: w.By, kind: w.ByKind, operatorID: w.OperatorID,
-		choice: w.Choice, said: w.Text}
+		choice: w.Choice, answers: w.Answers, said: w.Text}
 }
 
 // sealedAnswer is the body the seal covers.
@@ -147,6 +153,7 @@ type sealedAnswer struct {
 	OperatorID string            `json:"operator_id"`
 	Text       string            `json:"text"`
 	Choice     string            `json:"choice"`
+	Answers    []decision.Answer `json:"answers"`
 	Label      *provenance.Label `json:"label"`
 	Refusal    *AnswerRefusal    `json:"refusal"`
 }
@@ -160,7 +167,7 @@ func (s *AnswerSeal) Seal(run PendingRun, words AnswerWords, answer RecordedAnsw
 	body, err := json.Marshal(sealedAnswer{
 		TurnID: run.TurnID, LaunchID: run.LaunchID, EventIDs: answer.EventIDs, Via: words.Via,
 		By: words.By, ByKind: words.ByKind, OperatorID: words.OperatorID, Text: words.Text,
-		Choice: words.Choice, Label: words.Label, Refusal: words.Refusal,
+		Choice: words.Choice, Answers: words.Answers, Label: words.Label, Refusal: words.Refusal,
 	})
 	if err != nil {
 		return RecordedAnswer{}, fmt.Errorf("sandbox: encoding the answer to run %s: %w", run.TurnID, err)
@@ -212,8 +219,8 @@ func (s *AnswerSeal) Open(run PendingRun) (AnswerWords, error) {
 		return AnswerWords{}, fmt.Errorf("%w: it was sealed as %s, and the row records %s",
 			ErrAnswerUnopened, refusalWord(sealed.Refusal), refusalWord(run.refusal()))
 	}
-	return AnswerWords{Text: sealed.Text, Choice: sealed.Choice, Via: sealed.Via, By: sealed.By,
-		ByKind: sealed.ByKind, OperatorID: sealed.OperatorID, Label: sealed.Label,
+	return AnswerWords{Text: sealed.Text, Choice: sealed.Choice, Answers: sealed.Answers, Via: sealed.Via,
+		By: sealed.By, ByKind: sealed.ByKind, OperatorID: sealed.OperatorID, Label: sealed.Label,
 		Refusal: sealed.Refusal}, nil
 }
 

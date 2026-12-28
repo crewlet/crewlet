@@ -191,9 +191,6 @@ type Vendor struct {
 	// vendor names them apart from their ids ([seataccess.Options.ScopeNames]).
 	ScopeNames map[seataccess.Lane]map[string]string
 
-	// BoxEnv is each lane's box variables ([seataccess.LaneSpec.BoxEnv]).
-	BoxEnv map[seataccess.Lane][]seataccess.BoxVar
-
 	// ScopeRequired is each lane whose agents must name a scope entry
 	// ([seataccess.LaneSpec.ScopeRequired]).
 	ScopeRequired map[seataccess.Lane]bool
@@ -239,6 +236,10 @@ type Vendor struct {
 	// results it was handed.
 	Priors []int
 
+	// Credentials is, for every step taken, the id of the credential it was told that
+	// its op began with, empty for none.
+	Credentials []string
+
 	// MintOnly, when set, limits what a mint makes to these fields.
 	MintOnly []string
 }
@@ -278,7 +279,7 @@ func (v *Vendor) Catalog() seataccess.Catalog {
 		cat.Lanes = append(cat.Lanes, seataccess.LaneSpec{
 			Lane: lane, Levels: len(v.Levels[lane]) > 0, Scoped: true,
 			CreatedBy: seataccess.ByCrewlet, EnabledBy: seataccess.ByCrewlet, Rotatable: true,
-			BoxEnv: v.BoxEnv[lane], ScopeRequired: v.ScopeRequired[lane],
+			ScopeRequired: v.ScopeRequired[lane],
 		})
 	}
 	return cat
@@ -365,6 +366,11 @@ func (v *Vendor) Apply(_ context.Context, in seataccess.ApplyInput) (seataccess.
 		in.Seat.Handle, string(in.Lane), string(in.Step.Op), string(in.Step.Verb),
 	}, "/"))
 	v.Priors = append(v.Priors, len(in.Prior))
+	began := ""
+	if in.Credential != nil {
+		began = in.Credential.ID
+	}
+	v.Credentials = append(v.Credentials, began)
 	if r := v.Refuse[in.Step.Op]; r != nil {
 		return seataccess.StepResult{Settling: v.Settle[in.Step.Op]}, r
 	}

@@ -17,8 +17,8 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/exec"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/check"
-	"github.com/crewlet/crewlet/internal/datadog"
-	"github.com/crewlet/crewlet/internal/github"
+	"github.com/crewlet/crewlet/internal/googlecloud"
+	"github.com/crewlet/crewlet/internal/googleplay"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -132,13 +132,13 @@ func TestAPlansCheckReadsAsThePersonAndDecidesItsStep(t *testing.T) {
 		return map[string]any{"kind": "engine_read", "route": "GET /agents/{id}", "path": map[string]any{"id": "qa"},
 			"field": "/live/activity", "cond": map[string]any{"op": "equals", "value": value}}
 	}
-	probe := map[string]any{"kind": "vendor_probe", "integration": "github", "probe": "workflow_run",
-		"target": map[string]any{"repo": "acme/web", "workflow": "deploy.yml"}}
+	probe := map[string]any{"kind": "vendor_probe", "integration": "google_play", "probe": "track",
+		"target": map[string]any{"app": "com.acme.mobile", "track": "production"}}
 	f := assistanttest.NewRig(t, evals.RigOptions{
 		Catalogue: api, Handler: rig.handle, Person: &admin,
 		Rounds: []evals.Round{
 			evals.Call("c1", catalog.StartPlanTool, map[string]any{"title": "Check the QA Engineer", "steps": []any{
-				map[string]any{"id": "deploy", "title": "The deploy ran", "kind": "check", "check": probe}}}),
+				map[string]any{"id": "release", "title": "The release is out", "kind": "check", "check": probe}}}),
 			evals.Call("c2", catalog.StartPlanTool, map[string]any{"title": "Check the QA Engineer", "steps": []any{
 				map[string]any{"id": "idle", "title": "It is idle", "kind": "check", "check": read("idle")},
 				map[string]any{"id": "working", "title": "It is working", "kind": "check", "check": read("working")}}}),
@@ -161,7 +161,8 @@ func TestAPlansCheckReadsAsThePersonAndDecidesItsStep(t *testing.T) {
 		t.Errorf("%d plans drawn and %d calls refused, want the probe no credential holds refused", plans, refused)
 	}
 	if planCard == uuid.Nil {
-		t.Fatal("no plan was drawn")
+		answer, _ := lastToolAnswer(f, "c1")
+		t.Fatalf("no plan was drawn: %s", answer.Content)
 	}
 	ctx := t.Context()
 	card, err := f.Svc.PlanCardOf(ctx, admin, planCard)
@@ -189,7 +190,7 @@ func TestAPlansCheckReadsAsThePersonAndDecidesItsStep(t *testing.T) {
 	}
 }
 
-// runProber reads every workflow's latest run as a success, counting its runs.
+// runProber reads every track's newest release as completed, counting its runs.
 type runProber struct {
 	mu   sync.Mutex
 	runs int
@@ -201,17 +202,17 @@ func (p *runProber) Run(context.Context, string, map[string]string) (check.Obser
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.runs++
-	return check.Observation{Values: map[string]string{"conclusion": "success"}}, nil
+	return check.Observation{Values: map[string]string{"status": "completed"}}, nil
 }
 
-// runningProber reads every workflow's latest run as still in progress.
+// runningProber reads every track's newest release as still in progress.
 type runningProber struct{}
 
 func (runningProber) Holds(context.Context, string) (bool, error) { return true, nil }
 
 func (runningProber) Run(context.Context, string, map[string]string) (check.Observation, error) {
-	return check.Observation{Values: map[string]string{"status": "in_progress"}, Pending: true,
-		Said: "The latest run of deploy.yml in acme/web is in progress."}, nil
+	return check.Observation{Values: map[string]string{"status": "inProgress"}, Pending: true,
+		Said: "The newest release of com.acme.mobile on production is in progress."}, nil
 }
 
 // A PLAN'S CHECK STILL IN PROGRESS AT THE VENDOR IS NEITHER DONE NOR FAILED:
@@ -221,13 +222,13 @@ func (runningProber) Run(context.Context, string, map[string]string) (check.Obse
 func TestAPlansCheckStillInProgressIsNeitherDoneNorFailed(t *testing.T) {
 	t.Parallel()
 	reads := func(context.Context, bool) (check.Bounds, map[string]check.Prober, error) {
-		return check.Bounds{Probes: github.Probes(),
-			Values: map[string]map[string][]string{"github": {"repo": {"acme/web"}}},
-		}, map[string]check.Prober{"github": runningProber{}}, nil
+		return check.Bounds{Probes: googleplay.Probes(),
+			Values: map[string]map[string][]string{"google_play": {"app": {"com.acme.mobile"}}},
+		}, map[string]check.Prober{"google_play": runningProber{}}, nil
 	}
 	handler := func(r exec.Request) exec.Response {
-		if r.Method+" "+r.Path == "GET /setup/integrations/github" {
-			return evals.JSON(map[string]any{"key": "github", "requirements": []any{}})
+		if r.Method+" "+r.Path == "GET /setup/integrations/google_play" {
+			return evals.JSON(map[string]any{"key": "google_play", "requirements": []any{}})
 		}
 		return assistanttest.Routes(nil)(r)
 	}
@@ -236,14 +237,13 @@ func TestAPlansCheckStillInProgressIsNeitherDoneNorFailed(t *testing.T) {
 		Catalogue: &catalog.API{}, Handler: handler, Person: &admin, Checks: reads,
 		Rounds: []evals.Round{
 			evals.Call("c1", catalog.StartPlanTool, map[string]any{"title": "Ship the release", "steps": []any{
-				map[string]any{"id": "deploy", "title": "The deploy ran", "kind": "check",
-					"check": map[string]any{"kind": "vendor_probe", "integration": "github", "probe": "workflow_run",
-						"target": map[string]any{"repo": "acme/web", "workflow": "deploy.yml"},
-						"cond":   map[string]any{"op": "equals", "value": "success"}}},
-				map[string]any{"id": "logs", "title": "The deploy log shows the flag", "kind": "check",
-					"check": map[string]any{"kind": "vendor_probe", "integration": "github",
-						"probe": "run_log_contains", "target": map[string]any{"repo": "acme/web",
-							"workflow": "deploy.yml", "text": "EXPERIMENT_FLAG=variant"},
+				map[string]any{"id": "release", "title": "The release is out", "kind": "check",
+					"check": map[string]any{"kind": "vendor_probe", "integration": "google_play", "probe": "track",
+						"target": map[string]any{"app": "com.acme.mobile", "track": "production"},
+						"cond":   map[string]any{"op": "equals", "value": "completed"}}},
+				map[string]any{"id": "answers", "title": "The app answers there", "kind": "check",
+					"check": map[string]any{"kind": "vendor_probe", "integration": "google_play",
+						"probe": "app_reachable", "target": map[string]any{"app": "com.acme.mobile"},
 						"cond": map[string]any{"op": "equals", "value": "true"}}}}}),
 			evals.Say("The plan checks the release.")}})
 	accepted, err := f.Ask("plan", "Check the release", nil)
@@ -257,23 +257,24 @@ func TestAPlansCheckStillInProgressIsNeitherDoneNorFailed(t *testing.T) {
 		}
 	}
 	if planCard == uuid.Nil {
-		t.Fatal("no plan was drawn")
+		answer, _ := lastToolAnswer(f, "c1")
+		t.Fatalf("no plan was drawn: %s", answer.Content)
 	}
 	ctx := t.Context()
 	card, err := f.Svc.PlanCardOf(ctx, admin, planCard)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := f.Svc.Plan(ctx, admin, card, f.Grant("plan"), assistant.PlanCheckStep, "deploy", "", "key-deploy")
+	got, err := f.Svc.Plan(ctx, admin, card, f.Grant("plan"), assistant.PlanCheckStep, "release", "", "key-release")
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := stepOf(got, "deploy")
+	s := stepOf(got, "release")
 	if s.State != wire.PlanChecking || s.Check == nil || s.Check.Outcome != wire.PlanCheckPending ||
-		s.Check.Said != "The latest run of deploy.yml in acme/web is in progress." {
+		s.Check.Said != "The newest release of com.acme.mobile on production is in progress." {
 		t.Errorf("a check still in progress = %+v (%+v), want checking with the probe's sentence", s, s.Check)
 	}
-	if next := stepOf(got, "logs"); next.State != wire.PlanWaiting {
+	if next := stepOf(got, "answers"); next.State != wire.PlanWaiting {
 		t.Errorf("the step behind a check in progress is %s, want waiting", next.State)
 	}
 }
@@ -285,18 +286,18 @@ func TestAPlansCheckIsBoundByTheEnginesCheckReadsAsThePerson(t *testing.T) {
 	t.Parallel()
 	prober := &runProber{}
 	reads := func(context.Context, bool) (check.Bounds, map[string]check.Prober, error) {
-		return check.Bounds{Probes: slices.Concat(github.Probes(), datadog.Probes()),
-			Values: map[string]map[string][]string{"github": {"repo": {"acme/web"}},
-				"datadog": {"monitor": {"4242"}}, "google_play": {"app": {"com.acme.mobile"}}},
+		return check.Bounds{Probes: slices.Concat(googleplay.Probes(), googlecloud.Probes()),
+			Values: map[string]map[string][]string{
+				"google_cloud": {"project": {"acme-prod"}}, "google_play": {"app": {"com.acme.mobile"}}},
 			Hosts: check.PublicHosts{Exact: []string{"status.acme-hosted.example"}},
-		}, map[string]check.Prober{"github": prober}, nil
+		}, map[string]check.Prober{"google_play": prober}, nil
 	}
 	handler := func(r exec.Request) exec.Response {
 		switch r.Method + " " + r.Path {
-		case "GET /setup/integrations/github", "GET /setup/integrations/google_play":
+		case "GET /setup/integrations/google_play":
 			return evals.JSON(map[string]any{"key": strings.TrimPrefix(r.Path, "/setup/integrations/"),
 				"requirements": []any{}})
-		case "GET /setup/integrations/datadog":
+		case "GET /setup/integrations/google_cloud":
 			return exec.Response{Status: http.StatusForbidden, Header: http.Header{}, Body: []byte(`{}`)}
 		}
 		return assistanttest.Routes(nil)(r)
@@ -305,16 +306,16 @@ func TestAPlansCheckIsBoundByTheEnginesCheckReadsAsThePerson(t *testing.T) {
 	f := assistanttest.NewRig(t, evals.RigOptions{
 		Catalogue: &catalog.API{}, Handler: handler, Person: &admin, Checks: reads,
 		Rounds: []evals.Round{
-			evals.Call("c1", catalog.StartPlanTool, map[string]any{"title": "Watch the monitor", "steps": []any{
-				map[string]any{"id": "monitor", "title": "The monitor is OK", "kind": "check",
-					"check": map[string]any{"kind": "vendor_probe", "integration": "datadog", "probe": "monitor",
-						"target": map[string]any{"monitor": "4242"},
-						"cond":   map[string]any{"op": "equals", "value": "OK"}}}}}),
+			evals.Call("c1", catalog.StartPlanTool, map[string]any{"title": "Watch the project", "steps": []any{
+				map[string]any{"id": "api", "title": "The API is on", "kind": "check",
+					"check": map[string]any{"kind": "vendor_probe", "integration": "google_cloud", "probe": "api_enabled",
+						"target": map[string]any{"project": "acme-prod", "service": "run.googleapis.com"},
+						"cond":   map[string]any{"op": "equals", "value": "ENABLED"}}}}}),
 			evals.Call("c2", catalog.StartPlanTool, map[string]any{"title": "Ship the release", "steps": []any{
-				map[string]any{"id": "deploy", "title": "The deploy ran", "kind": "check",
-					"check": map[string]any{"kind": "vendor_probe", "integration": "github", "probe": "workflow_run",
-						"target": map[string]any{"repo": "acme/web", "workflow": "deploy.yml"},
-						"cond":   map[string]any{"op": "equals", "value": "success"}}},
+				map[string]any{"id": "release", "title": "The release is out", "kind": "check",
+					"check": map[string]any{"kind": "vendor_probe", "integration": "google_play", "probe": "track",
+						"target": map[string]any{"app": "com.acme.mobile", "track": "production"},
+						"cond":   map[string]any{"op": "equals", "value": "completed"}}},
 				map[string]any{"id": "status", "title": "The status page is up", "kind": "check",
 					"check": map[string]any{"kind": "public_url", "url": map[string]any{
 						"host": "status.acme-hosted.example"}, "cond": map[string]any{"op": "exists"}}},
@@ -341,19 +342,20 @@ func TestAPlansCheckIsBoundByTheEnginesCheckReadsAsThePerson(t *testing.T) {
 			"refused and the one of the probe, the atlas host and the listing the reads hold drawn", plans, refused)
 	}
 	if planCard == uuid.Nil {
-		t.Fatal("no plan was drawn")
+		answer, _ := lastToolAnswer(f, "c1")
+		t.Fatalf("no plan was drawn: %s", answer.Content)
 	}
 	ctx := t.Context()
 	card, err := f.Svc.PlanCardOf(ctx, admin, planCard)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := f.Svc.Plan(ctx, admin, card, f.Grant("plan"), assistant.PlanCheckStep, "deploy", "", "key-deploy")
+	got, err := f.Svc.Plan(ctx, admin, card, f.Grant("plan"), assistant.PlanCheckStep, "release", "", "key-release")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s := stepOf(got, "deploy"); s.State != wire.PlanDone || prober.runs != 1 {
-		t.Errorf("the deploy check = %+v after %d runs, want done through the reads' prober", s, prober.runs)
+	if s := stepOf(got, "release"); s.State != wire.PlanDone || prober.runs != 1 {
+		t.Errorf("the release check = %+v after %d runs, want done through the reads' prober", s, prober.runs)
 	}
 }
 
@@ -378,12 +380,12 @@ func TestACrewletStepOpensTheAgentItNames(t *testing.T) {
 	}
 	steps := func(handle string) []any {
 		return []any{
-			map[string]any{"id": "identity", "title": "Set up its App Store Connect identity",
-				"kind": "crewlet", "text": "Make its key at Apple and hand it in on its sheet.",
-				"open": map[string]any{"screen": "integration-agent-action", "kind": "app_store_connect",
+			map[string]any{"id": "identity", "title": "Set up its Meta Ads Manager identity",
+				"kind": "crewlet", "text": "Make its key at Meta and hand it in on its sheet.",
+				"open": map[string]any{"screen": "integration-agent-action", "kind": "meta_ads",
 					"handle": handle, "action": "identity"}},
 			map[string]any{"id": "row", "title": "See it on the Agents tab", "kind": "crewlet",
-				"open": map[string]any{"screen": "integration-agent", "kind": "app_store_connect",
+				"open": map[string]any{"screen": "integration-agent", "kind": "meta_ads",
 					"handle": handle}},
 		}
 	}
@@ -393,9 +395,9 @@ func TestACrewletStepOpensTheAgentItNames(t *testing.T) {
 			Person: &person,
 			Rounds: []evals.Round{
 				evals.Call("c1", catalog.StartPlanTool, map[string]any{
-					"title": "Give Site Reliability Engineer its App Store Connect key", "steps": steps(handle)}),
+					"title": "Give Site Reliability Engineer its Meta Ads Manager key", "steps": steps(handle)}),
 				evals.Say("Its identity is next.")}})
-		accepted, err := f.Ask("plan", "Give Site Reliability Engineer its App Store Connect key", nil)
+		accepted, err := f.Ask("plan", "Give Site Reliability Engineer its Meta Ads Manager key", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -413,11 +415,11 @@ func TestACrewletStepOpensTheAgentItNames(t *testing.T) {
 		t.Fatalf("no plan was drawn: %s", said)
 	}
 	for id, want := range map[string]wire.Link{
-		"identity": {Label: "Site Reliability Engineer's App Store Connect identity",
+		"identity": {Label: "Site Reliability Engineer's Meta Ads Manager identity",
 			Screen: "integration-agent-action",
-			Href:   "#/company/integrations/app_store_connect?do=identity&seat=sre&tab=agents"},
-		"row": {Label: "Site Reliability Engineer on App Store Connect", Screen: "integration-agent",
-			Href: "#/company/integrations/app_store_connect?seat=sre&tab=agents"},
+			Href:   "#/company/integrations/meta_ads?do=identity&seat=sre&tab=agents"},
+		"row": {Label: "Site Reliability Engineer on Meta Ads Manager", Screen: "integration-agent",
+			Href: "#/company/integrations/meta_ads?seat=sre&tab=agents"},
 	} {
 		if got := stepOf(*card, id).Open; got == nil || *got != want {
 			t.Errorf("step %s opens %+v, want %+v", id, got, want)
@@ -450,20 +452,20 @@ func TestAPlansCheckIsRecordedInWordsNotItsPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	handler := func(r exec.Request) exec.Response {
-		if r.Method+" "+r.Path == "GET /setup/integrations/app_store_connect/access/seats/ada/app_store_connect" {
+		if r.Method+" "+r.Path == "GET /setup/integrations/meta_ads/access/seats/ada/meta_ads" {
 			return evals.JSON(map[string]any{"status": "refused"})
 		}
 		return assistanttest.Routes(nil)(r)
 	}
 	unrefused := map[string]any{"kind": "engine_read", "route": catalog.AccessSeatRoute,
-		"path":  map[string]any{"kind": "app_store_connect", "handle": "ada", "lane": "app_store_connect"},
+		"path":  map[string]any{"kind": "meta_ads", "handle": "ada", "lane": "meta_ads"},
 		"field": "/status", "cond": map[string]any{"op": "not_equals", "value": "refused"}}
 	f := assistanttest.NewRig(t, evals.RigOptions{Catalogue: api, Handler: handler, Person: &admin,
 		Rounds: []evals.Round{evals.Call("c1", catalog.StartPlanTool, map[string]any{
-			"title": "Fix ada's App Store Connect key", "steps": []any{
+			"title": "Fix ada's Meta Ads Manager key", "steps": []any{
 				map[string]any{"id": "row", "title": "The row is no longer refused", "kind": "check",
 					"check": unrefused}}}), evals.Say("Planned.")}})
-	accepted, err := f.Ask("plan", "Fix my App Store Connect key", nil)
+	accepted, err := f.Ask("plan", "Fix my Meta Ads Manager key", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -485,7 +487,7 @@ func TestAPlansCheckIsRecordedInWordsNotItsPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const want = "ada's App Store Connect row is Refused."
+	const want = "ada's Meta Ads Manager row is Refused."
 	if s := stepOf(got, "row"); s.Check == nil || s.Check.Said != want {
 		t.Errorf("the step's check reads %+v, want %q", s.Check, want)
 	}

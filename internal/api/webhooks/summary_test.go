@@ -5,8 +5,6 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
-
-	"github.com/crewlet/crewlet/internal/api/webhooks"
 )
 
 // The summary is the line the activity feed shows, and it is the only part of
@@ -32,51 +30,6 @@ func TestSummariesNameWhoWhatAndWhere(t *testing.T) {
 		headers func(body []byte) map[string]string
 		want    []string
 	}{
-		{
-			name: "a GitHub pull request",
-			path: "/webhooks/github",
-			body: `{"action":"opened","pull_request":{"number":12,"title":"Add retries"},
-			        "sender":{"login":"octocat"},"repository":{"full_name":"acme/widgets"}}`,
-			headers: func(b []byte) map[string]string {
-				h := githubDelivery(b, "gh-secret")
-				h["X-GitHub-Event"] = "pull_request"
-				return h
-			},
-			want: []string{"GitHub", "octocat", "PR #12", "Add retries", "acme/widgets"},
-		},
-		{
-			name: "a GitHub push counts its commits",
-			path: "/webhooks/github",
-			body: `{"ref":"refs/heads/main","commits":[{"id":"a"},{"id":"b"}],
-			        "sender":{"login":"octocat"}}`,
-			headers: func(b []byte) map[string]string {
-				h := githubDelivery(b, "gh-secret")
-				h["X-GitHub-Event"] = "push"
-				return h
-			},
-			want: []string{"pushed 2 commit(s) to main"},
-		},
-		{
-			name: "a GitLab merge request",
-			path: "/webhooks/gitlab",
-			body: `{"object_kind":"merge_request","user":{"username":"jo"},
-			        "object_attributes":{"iid":7,"action":"open","title":"Ship it"},
-			        "project":{"path_with_namespace":"acme/api"}}`,
-			headers: func(b []byte) map[string]string {
-				return gitlabDelivery(b, gitlabSecret, "msg_s1", pinned)
-			},
-			want: []string{"GitLab", "jo", "open MR !7", "Ship it", "acme/api"},
-		},
-		{
-			name: "a GitLab pipeline",
-			path: "/webhooks/gitlab",
-			body: `{"object_kind":"pipeline","object_attributes":{"status":"failed"},
-			        "project":{"path_with_namespace":"acme/api"}}`,
-			headers: func(b []byte) map[string]string {
-				return gitlabDelivery(b, gitlabSecret, "msg_s2", pinned)
-			},
-			want: []string{"pipeline failed", "acme/api"},
-		},
 		{
 			name: "a Jira issue",
 			path: "/webhooks/jira",
@@ -163,12 +116,12 @@ func TestASummaryOfAnUnfamiliarPayloadIsShortNotBroken(t *testing.T) {
 	e := newEdge(t)
 	for _, body := range []string{
 		`{}`,
-		`{"action":null,"sender":"a string where an object was"}`,
-		`{"issue":{"number":"12"},"pull_request":[]}`,
-		`{"object_attributes":{"iid":3.5}}`,
+		`{"webhookEvent":null,"user":"a string where an object was"}`,
+		`{"issue":{"key":12},"user":[]}`,
+		`{"issue":{"key":"OPS-1","fields":{"summary":3.5}}}`,
 	} {
 		raw := []byte(body)
-		res := e.post(t, "/webhooks/github", raw, githubDelivery(raw, "gh-secret"))
+		res := e.post(t, "/webhooks/jira", raw, jiraDelivery(raw, "jira-secret"))
 		if res.Code != http.StatusOK {
 			t.Errorf("body %s got %d, want 200", body, res.Code)
 		}
@@ -184,39 +137,16 @@ func TestASummaryOfAnUnfamiliarPayloadIsShortNotBroken(t *testing.T) {
 	}
 }
 
-func TestAnIdentifierIsNotPrintedAsAFloat(t *testing.T) {
-	t.Parallel()
-	// JSON decodes every number as a float64, so PR #42 reads "42.000000"
-	// from anything that formats it naively.
-	e := newEdge(t)
-	body := []byte(`{"action":"opened","issue":{"number":42,"title":"x"}}`)
-	if got := e.post(t, "/webhooks/github", body, githubDelivery(body, "gh-secret")).Code; got != http.StatusOK {
-		t.Fatalf("got %d", got)
-	}
-	summary := summaryOf(t, e)
-	// "#42" alone is not the assertion: "#42.000000" contains it, which is
-	// exactly the defect. Mutation testing found that — a six-decimal
-	// format survived this test until the check named the whole number.
-	if !strings.Contains(summary, "issue #42 ") {
-		t.Errorf("summary %q does not carry the issue number as a whole number", summary)
-	}
-	if strings.Contains(summary, "42.") {
-		t.Errorf("summary %q rendered the id as a float", summary)
-	}
-}
-
 func TestASummaryHasNoGapsWhereAFieldWasAbsent(t *testing.T) {
 	t.Parallel()
 	// A webhook body routinely omits half of what a summary would like.
-	// Joining blindly produces "GitHub  opened PR #12" with a doubled
+	// Joining blindly produces "Jira  issue created OPS-4" with a doubled
 	// space, or a line that starts or ends with one — the reader sees it
 	// on every row.
 	e := newEdge(t)
-	// No sender, no repository, no title: three of the five parts absent.
-	body := []byte(`{"action":"opened","pull_request":{"number":3}}`)
-	headers := githubDelivery(body, "gh-secret")
-	headers["X-GitHub-Event"] = "pull_request"
-	if got := e.post(t, "/webhooks/github", body, headers).Code; got != http.StatusOK {
+	// Nobody did it and it has no title: two of the five parts absent.
+	body := []byte(`{"webhookEvent":"jira:issue_created","issue":{"key":"OPS-3"}}`)
+	if got := e.post(t, "/webhooks/jira", body, jiraDelivery(body, "jira-secret")).Code; got != http.StatusOK {
 		t.Fatalf("got %d", got)
 	}
 	summary := summaryOf(t, e)
@@ -225,35 +155,5 @@ func TestASummaryHasNoGapsWhereAFieldWasAbsent(t *testing.T) {
 	}
 	if summary != strings.TrimSpace(summary) {
 		t.Errorf("summary %q is padded at one end", summary)
-	}
-}
-
-// A PRIORITY IS PREFIXED ONCE. The template sends `$PRIORITY`, which Datadog
-// expands to P1..P5, so the summary added a second P and every high-priority
-// alert read "PP1" in the feed. datadog.decode is the only other reader of
-// this field and it strips the prefix; the two agree now.
-func TestADatadogPriorityIsPrefixedOnce(t *testing.T) {
-	t.Parallel()
-	for wire, want := range map[string]string{
-		"P1": "P1", // what the shipped template produces
-		"1":  "P1", // a hand-edited bare digit still reads right
-	} {
-		got := webhooks.DatadogSummaryForTest(map[string]any{
-			"alert_transition": "Triggered", "title": "disk full", "priority": wire,
-		})
-		if !strings.Contains(got, "· "+want) || strings.Contains(got, "PP") {
-			t.Errorf("priority %q rendered as %q, want one %q", wire, got, want)
-		}
-	}
-}
-
-// AND A MONITOR TITLE IS QUOTED WHOLE, like every other summary here: the
-// feed row is the renderer's to fit, and it elides the line and shows all of
-// it on hover.
-func TestADatadogTitleIsQuotedWhole(t *testing.T) {
-	t.Parallel()
-	title := strings.Repeat("x", 500) + " on db-1"
-	if got := webhooks.DatadogSummaryForTest(map[string]any{"title": title}); !strings.Contains(got, `"`+title+`"`) {
-		t.Errorf("the monitor title was not quoted whole: %q", got)
 	}
 }

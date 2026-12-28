@@ -289,47 +289,6 @@
 // standing condition, reads [LiveNodeStatuses] itself, and one with a truer
 // word for a node than its last record, its own memory for the node it runs
 // on, leaves that node out of what it kept.
-//
-// # Maintenance mode
-//
-// A stream's byte ceiling is changed only while no request to it can be
-// outstanding, whichever way the number moves: the broker refuses a reduction
-// below current usage, so usage must be observed while nothing can move it,
-// and a raise is as unsafe, because what makes a configuration write safe is
-// knowing which requests are in flight. Closing a client does not retire one:
-// a request the broker has received and queued lives in a server's receive
-// buffer and connection state, and closing cancels only the client's wait.
-// Both die with the broker PROCESS, so the fleet restarts into a mode that
-// starts every broker and no publisher, and the exclusion is structural
-// rather than observed.
-//
-// The exclusion and the operation are ONE record ([MaintenanceOperation]),
-// because maintenance exists exactly while an operation is unresolved. As two
-// records, an interrupted activation (state written, operation not yet
-// created) is byte-identical to a finished resize whose cleanup was cut short,
-// so any rule reading one releases the exclusion while a coordinator is still
-// preparing; one record has no halves to crash between. Three things are
-// deliberately not this record:
-//
-//   - THE COORDINATOR'S LEASE ([MaintenanceResource]) has a TTL, so another
-//     maintenance-mode node can take the operation over. The record has none:
-//     a key that forgets admits a publisher, and a coordinator that is paused,
-//     GC-stalled or partitioned has not finished its operation.
-//   - AN ADMISSION ([Admission]) is one node's POSITIVE record that it intends
-//     to publish: a handshake, not an absence check. A node writes its
-//     admission, then re-reads the operation; a coordinator writes the
-//     operation, then reads the admissions, deleting the operation again over
-//     one whose process still holds its node's presence and issuing no
-//     request while any other stands. Either order is safe, because a node
-//     that slipped in between leaves a durable key the coordinator's later
-//     read sees, where an absence would have let it proceed.
-//   - AN ACK ([MaintenanceAck]) is one participant's evidence that its
-//     process restarted for the operation's current attempt; the seal is
-//     established from these. Per node, because the barrier is about
-//     processes, not a fleet-wide fact anybody could assert. Per LOG, because
-//     a fleet resizing two logs restarts once for both and each boot
-//     acknowledges each window: one per node, one window's acknowledgement
-//     would replace the other's.
 package coord
 
 import (
@@ -378,7 +337,7 @@ func ProtocolGateCounts(resource string) bool {
 //
 // Callers do not switch on it: an error is unknown unless its method's
 // contract names it a definite answer — a lost compare-and-set
-// ([ErrActivationRaced], [ErrMaintenanceMoved], [ErrObjectBackendMoved]), a
+// ([ErrActivationRaced], [ErrObjectBackendMoved]), a
 // request the store will not honour ([ErrTTLTooLong]), an unreadable custody
 // record ([ErrCustodyUndecidable]). Reading "not ErrUnavailable" as definite
 // would take every failure a backend did not wrap for a fact.
@@ -581,7 +540,7 @@ type AcquireOptions struct {
 	// one that may wait, as a tracker walk's does, stays gated. Node presence:
 	// a newer node unable to register is missing from the roster, with the seats
 	// it holds and all it says of itself. Non-seat work: a fleet duty and a hold on one
-	// (internal/schedule), a server's OAuth renewal lease (internal/engine),
+	// (internal/schedule), a short lease on a piece of work (internal/engine),
 	// the taker and runner leases ([ClassTaker], [ClassAssistantRunner]) and a
 	// person's control of a run's browser.
 	//

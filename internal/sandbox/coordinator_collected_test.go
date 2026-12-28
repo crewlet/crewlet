@@ -76,10 +76,9 @@ func TestACollectedLaunchIsPublishedOnceWithItsTokens(t *testing.T) {
 	rig.resumer.failWith(errors.New("the node lost the seat mid-resume"))
 
 	payload, ev := rig.completion("t1")
-	if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err == nil {
-		t.Fatal("a failed resume was acked")
-	}
+	spentByAFailedResume(t, rig.coordinator.OnCompleted(t.Context(), payload, ev))
 	rig.resumer.failWith(nil)
+	rig.pastItsWait()
 	if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err != nil {
 		t.Fatalf("the retry: %v", err)
 	}
@@ -616,15 +615,14 @@ func TestARefusedLaunchPublishIsNotRecorded(t *testing.T) {
 	rig.resumer.failWith(errors.New("the node lost the seat mid-resume"))
 
 	payload, ev := rig.completion("t1")
-	if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err == nil {
-		t.Fatal("a failed resume was acked")
-	}
+	spentByAFailedResume(t, rig.coordinator.OnCompleted(t.Context(), payload, ev))
 	if got := rig.get("t1").Launch; got.Published {
 		t.Fatal("a publish the queue refused was recorded as published, so no retry would offer it again")
 	}
 
 	rig.failPublishes(nil)
 	rig.resumer.failWith(nil)
+	rig.pastItsWait()
 	if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err != nil {
 		t.Fatalf("the retry: %v", err)
 	}

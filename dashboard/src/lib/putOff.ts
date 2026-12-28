@@ -18,12 +18,13 @@
  *
  * A mark lasts at most [PUT_OFF_CHOICES]' longest choice, a week, and it ends
  * early, by itself, when the condition WORSENS: when it cleared and came back
- * (a new `since`, which is a new condition), or when it stands on more nodes
- * than when it was put off. A put-off notice stays listed in the Inbox, under
- * "Put off", with the way to bring it back now.
+ * ([sameRun]), or when it stands on more nodes than when it was put off. A
+ * put-off notice stays listed in the Inbox, under "Put off", with the way to
+ * bring it back now.
  */
 
 import { useCallback } from "react";
+import { CLOSES_AFTER_MINUTES } from "~/contract/alarms.ts";
 import { readerStore } from "./readerStore.ts";
 import { STORAGE_KEYS } from "./storage.ts";
 
@@ -76,9 +77,21 @@ function valid(raw: unknown): Record<string, PutOffMark> {
 const store = readerStore<Record<string, PutOffMark>>(STORAGE_KEYS.putOff, {}, valid);
 
 /**
+ * Whether a condition that began at `at` is the one put off, which began at `since`.
+ *
+ * NOT THE SAME INSTANT ALONE: every server dates what it finds by its own first look and
+ * the earliest of them is told, so a server that leaves or returns moves it by a moment.
+ * One that ended and came back began at least the engine's relapse window later, since the
+ * engine takes any sooner for the same run.
+ */
+function sameRun(since: string, at: string): boolean {
+  return since === at || Date.parse(at) - Date.parse(since) < CLOSES_AFTER_MINUTES * 60_000;
+}
+
+/**
  * Whether mark still holds for item at now: before its time, past no longer
  * than the longest choice from now (a value written by hand is held to it),
- * the same condition (the same `since`) and on no more nodes than it was.
+ * the same condition ([sameRun]) and on no more nodes than it was.
  */
 export function putOffHolds(mark: PutOffMark | undefined, item: PutOffable, now: number): boolean {
   if (!mark || item.spread === undefined) return false;
@@ -86,7 +99,7 @@ export function putOffHolds(mark: PutOffMark | undefined, item: PutOffable, now:
   return (
     until > now &&
     until - now <= LONGEST_MS &&
-    mark.since === (item.at ?? "") &&
+    sameRun(mark.since, item.at ?? "") &&
     item.spread <= mark.spread
   );
 }

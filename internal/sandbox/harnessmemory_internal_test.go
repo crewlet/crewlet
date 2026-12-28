@@ -1563,6 +1563,7 @@ func TestALostBoxNobodyReadNamesItsMemoryUntaken(t *testing.T) {
 					note: &failureNote{reason: "engine_restarted", detail: "the engine that ran the job restarted"}})
 				rig.fireRetries()
 				rig.awaitKeeps()
+				rig.now = rig.now.Add(DefaultHostGrace) // a silent host is asked again until then
 				rig.fireRetries()
 				got := writes.applied()
 				if len(got) != 1 || got[0].State != executorkeep.TakeUntaken || len(got[0].Changes) != 0 ||

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -308,6 +309,67 @@ func TestAStartThatFailsAfterItsConfigurationPutsTheHomeFileBack(t *testing.T) {
 			if got := hostFile(t, file); got != r.own {
 				t.Errorf("the next run left the home's file as %q, want the person's own %q", got, r.own)
 			}
+		})
+	}
+}
+
+// orderedStart is a box that says when it is asked to start a run, and when anything
+// else is asked of it.
+type orderedStart struct {
+	homeBox
+	steps *[]string
+}
+
+func (b orderedStart) StartBackground(ctx context.Context, cmd string, opts sandbox.ExecOptions) (string, error) {
+	*b.steps = append(*b.steps, "process")
+	return b.homeBox.StartBackground(ctx, cmd, opts)
+}
+
+func (b orderedStart) WriteFile(ctx context.Context, p string, content []byte) error {
+	*b.steps = append(*b.steps, "prepared")
+	return b.homeBox.WriteFile(ctx, p, content)
+}
+
+// A JOB IS BEGUN ONCE, WITH ITS BOX READY AND RIGHT BEFORE ITS PROCESS STARTS, and one
+// that is refused there starts none and leaves the home as the person had it.
+//
+// Mutations, each red: begin the job before its scripts are written, after its process
+// starts or never; start it though its beginning was refused.
+func TestAJobIsBegunRightBeforeItsProcessStarts(t *testing.T) {
+	t.Parallel()
+	refusal := errors.New("the seat moved")
+	for _, r := range sharedHolders {
+		t.Run(r.name, func(t *testing.T) {
+			t.Parallel()
+			runner, box := standInBox(t, r.runner(), r.standIns)
+			file := filepath.Join(box.Home(), r.entry)
+			plantFile(t, file, r.own)
+			var steps []string
+			ordered, answer := orderedStart{homeBox: asHomeBox(box), steps: &steps}, refusal
+			req := sandbox.RunRequest{Brief: "work", MCPServers: loadsBridge, Begin: func(context.Context) error {
+				steps = append(steps, "begun")
+				return answer
+			}}
+			if _, err := runner.Start(t.Context(), ordered, req); !errors.Is(err, refusal) {
+				t.Fatalf("the refused launch answered %v, want %v", err, refusal)
+			}
+			if at := slices.Index(steps, "begun"); at < 1 || slices.Contains(steps, "process") {
+				t.Fatalf("the refused launch went %v, want its box prepared, the job begun and no process", steps)
+			}
+			if got := hostFile(t, file); got != r.own {
+				t.Errorf("the refused launch left the home's file as %q, want the person's own %q", got, r.own)
+			}
+			plantFile(t, filepath.Join(box.Home(), ".go"), "")
+			steps, answer = nil, nil
+			handle, err := runner.Start(t.Context(), ordered, req)
+			if err != nil {
+				t.Fatalf("the next launch: %v", err)
+			}
+			if n := len(steps); steps[n-2] != "begun" || steps[n-1] != "process" ||
+				len(slices.DeleteFunc(slices.Clone(steps), func(s string) bool { return s != "begun" })) != 1 {
+				t.Errorf("the launch went %v, want the job begun once, right before its process", steps)
+			}
+			awaitOver(t, runner, box, handle, time.Minute, "the stand-in exits at once, so the run is stuck")
 		})
 	}
 }

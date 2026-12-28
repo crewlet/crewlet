@@ -31,17 +31,28 @@ func WidestMeet(id uuid.UUID) coord.Meet {
 		WorkItem:     widestJSON(coord.MaxMeetWorkItemBytes), Basis: code,
 		WorkingFor: widestJSON(coord.MaxMeetWorkingForBytes),
 		Caller:     coord.MeetCaller{Seat: escapedText(iam.MaxLogin), TurnID: ident, LaunchID: ident},
-		Depth:      math.MinInt64, Seq: math.MinInt64, Used: math.MinInt64, Budget: math.MinInt64,
+		Depth:      math.MinInt64, Seq: coord.MaxMeetSeq, Used: math.MinInt64, Budget: math.MinInt64,
 		CloseReason: code, ClosedBy: escapedText(coord.MaxMeetKeyBytes), OutcomePosted: &ref,
+		Outcome:  &coord.MeetOutcome{Seq: coord.MaxMeetSeq, By: coord.MaxMeetParticipants - 1, At: at},
 		OpenedAt: at, LastAt: at, ClosedAt: at}
 	for i := range coord.MaxMeetParticipants {
 		seat := widestSeat(i)
 		m.Participants = append(m.Participants, coord.MeetParticipant{Seat: seat, Run: run, Needed: true,
 			State: code, How: code, LaunchID: ident, TurnID: ident,
 			ClaimedBy: &coord.MeetClaim{Node: strings.Repeat("n", coord.MaxNodeIDBytes), Epoch: math.MinInt64},
-			Reason:    code, Since: math.MinInt64, Spoke: math.MinInt64, Asked: math.MinInt64,
-			Waiting: &coord.MeetWaiting{Job: ident, Until: at}, At: at})
-		m.Confirmations = append(m.Confirmations, coord.MeetConfirmation{Seat: seat, Verdict: code, At: at})
+			Reason:    code, Since: coord.MaxMeetSeq, Spoke: coord.MaxMeetSeq, Asked: coord.MaxMeetSeq,
+			Done: coord.MaxMeetSeq, Unread: coord.MaxMeetSeq, Waiting: &coord.MeetWaiting{Job: ident, Until: at},
+			At: at})
+	}
+	for i := range coord.MaxMeetPeople {
+		m.People = append(m.People, coord.MeetPerson{Kind: code, Name: widestSeat(i), Spoke: coord.MaxMeetSeq, At: at,
+			Request: id, Asked: coord.MaxMeetSeq, AskedAt: at})
+	}
+	m.Steered = coord.MaxMeetSeq
+	for range coord.MaxMeetUnsent {
+		m.Unsent = append(m.Unsent, coord.MeetWord{Seq: coord.MaxMeetSeq, Kind: code,
+			About: coord.MaxMeetParticipants - 1, Reason: code, To: 1<<coord.MaxMeetParticipants - 1,
+			Recorded: true, At: at})
 	}
 	return m
 }
@@ -124,6 +135,9 @@ var meetCases = []fleetCase{{
 	fn: func(h *fleetHarness) {
 		at := h.now()
 		want := meetAt(uuid.New(), at)
+		want.Outcome, want.Participants[0].Done = &coord.MeetOutcome{Seq: 4, By: 1, At: at}, 5
+		ada := coord.MeetPerson{Kind: "human", Name: "ada", Spoke: 6, At: at, Request: uuid.New(), Asked: 7, AskedAt: at}
+		want.People, want.Steered = []coord.MeetPerson{ada}, 2
 		h.createMeet(want)
 		got, found, err := h.nodes(2)[1].Meet(h.ctx, want.ID)
 		if err != nil || !found {
@@ -141,6 +155,12 @@ var meetCases = []fleetCase{{
 		}
 		if len(got.Participants) != 3 {
 			h.t.Fatalf("participants read %+v, want the three written", got.Participants)
+		}
+		if o := got.Outcome; o == nil || o.Seq != 4 || o.By != 1 || !o.At.Equal(at) || got.Participants[0].Done != 5 {
+			h.t.Errorf("the outcome reads %+v and lead done at %d, want eng's message 4 and 5", o, got.Participants[0].Done)
+		}
+		if !slices.Equal(got.People, want.People) || got.Steered != 2 {
+			h.t.Errorf("the people read %+v, their messages %d, want %+v and 2", got.People, got.Steered, want.People)
 		}
 		eng := got.Participants[1]
 		if eng.Seat != "eng" || eng.ClaimedBy == nil || *eng.ClaimedBy != (coord.MeetClaim{Node: "node-b", Epoch: 7}) ||
@@ -283,15 +303,34 @@ var meetCases = []fleetCase{{
 		}
 	},
 }, {
-	// The idle close reads only the open ones, and a read surface both.
-	name: "the open listing holds only open meets and the whole listing every meet, in id order",
+	// A seat's hold reads only the open ones, the sweep those owing a word
+	// too, and a read surface every one.
+	name: "each listing holds its meets: the open, the unsettled and every one, in id order",
 	fn: func(h *fleetHarness) {
 		at := h.now()
-		a, b, c := uuid.New(), uuid.New(), uuid.New()
-		for _, id := range []uuid.UUID{a, b, c} {
+		a, b, c, owing := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+		for _, id := range []uuid.UUID{a, b, c, owing} {
 			h.createMeet(meetAt(id, at))
 		}
 		h.closeMeet(c, at.Add(time.Minute))
+		h.closeMeet(owing, at.Add(time.Minute))
+		word := coord.MeetWord{Seq: 1, Kind: "closing", To: 0b11, At: at}
+		if _, _, err := h.f.UpdateMeet(h.ctx, owing, func(m coord.Meet) (coord.Meet, error) {
+			m.Unsent = []coord.MeetWord{word}
+			return m, nil
+		}); err != nil {
+			h.t.Fatalf("UpdateMeet: %v", err)
+		}
+		unsettled, err := h.f.UnsettledMeets(h.ctx)
+		if err != nil {
+			h.t.Fatalf("UnsettledMeets: %v", err)
+		}
+		if got, want := meetIDs(unsettled), sortedIDs(a, b, owing); !slices.Equal(got, want) {
+			h.t.Errorf("unsettled meets = %v, want the open ones and the one owing a word, %v", got, want)
+		}
+		if got, _ := h.meet(owing); len(got.Unsent) != 1 || got.Unsent[0] != word {
+			h.t.Errorf("the word owed reads back %+v, want %+v", got.Unsent, word)
+		}
 		open, err := h.f.OpenMeets(h.ctx)
 		if err != nil {
 			h.t.Fatalf("OpenMeets: %v", err)
@@ -303,7 +342,7 @@ var meetCases = []fleetCase{{
 		if err != nil {
 			h.t.Fatalf("AllMeets: %v", err)
 		}
-		if got, want := meetIDs(all), sortedIDs(a, b, c); !slices.Equal(got, want) {
+		if got, want := meetIDs(all), sortedIDs(a, b, c, owing); !slices.Equal(got, want) {
 			h.t.Errorf("all meets = %v, want %v", got, want)
 		}
 		for _, m := range all {
@@ -342,13 +381,18 @@ var meetCases = []fleetCase{{
 	name: "a caller changing what it read cannot reach the store",
 	fn: func(h *fleetHarness) {
 		m := meetAt(uuid.New(), h.now())
+		m.Outcome = &coord.MeetOutcome{Seq: 2, By: 1, At: h.now()}
+		m.People = []coord.MeetPerson{{Kind: "human", Name: "ada", Spoke: 1, At: h.now(), Request: uuid.New()}}
 		h.createMeet(m)
 		got, _ := h.meet(m.ID)
 		got.Participants[0].State = "left"
 		got.Participants[1].ClaimedBy.Epoch = 99
 		got.WorkItem[0] = '['
+		got.Outcome.Seq = 99
+		got.People[0].Spoke = 99
 		if again, _ := h.meet(m.ID); again.Participants[0].State != "joined" || again.WorkItem[0] != '{' ||
-			again.Participants[1].ClaimedBy.Epoch != 7 {
+			again.Participants[1].ClaimedBy.Epoch != 7 || again.Outcome == nil || again.Outcome.Seq != 2 ||
+			len(again.People) != 1 || again.People[0].Spoke != 1 {
 			h.t.Errorf("the store took a caller's change: %+v", again)
 		}
 		var handed coord.Meet
@@ -474,15 +518,36 @@ var meetRecordCases = []fleetCase{{
 			"a run":            func(m *coord.Meet) { m.Participants[5].Run += "<" },
 			"a node":           func(m *coord.Meet) { m.Participants[2].ClaimedBy.Node += "n" },
 			"a waiting job":    func(m *coord.Meet) { m.Participants[4].Waiting.Job += "<" },
-			"a verdict":        func(m *coord.Meet) { m.Confirmations[0].Verdict += "<" },
 			"the caller":       func(m *coord.Meet) { m.Caller.Seat += "<" },
 			"the closer":       func(m *coord.Meet) { m.ClosedBy += "<" },
 			"the work":         func(m *coord.Meet) { m.Work.ID += "<" },
-			"the outcome":      func(m *coord.Meet) { m.OutcomePosted.Kind += "<" },
+			"the post":         func(m *coord.Meet) { m.OutcomePosted.Kind += "<" },
+			"the outcome":      func(m *coord.Meet) { m.Outcome.Seq++ },
+			"whose outcome":    func(m *coord.Meet) { m.Outcome.By++ },
 			"the summary":      func(m *coord.Meet) { m.Summary += "<" },
 			"the item":         func(m *coord.Meet) { m.WorkItem = widestJSON(coord.MaxMeetWorkItemBytes + 6) },
 			"the requester":    func(m *coord.Meet) { m.WorkingFor = widestJSON(coord.MaxMeetWorkingForBytes + 6) },
 			"the conversation": func(m *coord.Meet) { m.Conversation += "<" },
+			"its words unsent": func(m *coord.Meet) { m.Unsent = append(m.Unsent, m.Unsent[0]) },
+			"whom a word is for": func(m *coord.Meet) {
+				m.Participants, m.Unsent = m.Participants[:coord.MaxMeetParticipants-1], m.Unsent[:1]
+				m.Unsent[0].About = 0
+			},
+			"a word's reason":            func(m *coord.Meet) { m.Unsent[0].Reason += "<" },
+			"its last message":           func(m *coord.Meet) { m.Seq++ },
+			"a word's number":            func(m *coord.Meet) { m.Unsent[1].Seq++ },
+			"the message it joined at":   func(m *coord.Meet) { m.Participants[0].Since++ },
+			"the message it said last":   func(m *coord.Meet) { m.Participants[1].Spoke++ },
+			"the message that asked it":  func(m *coord.Meet) { m.Participants[6].Asked++ },
+			"the message it has unread":  func(m *coord.Meet) { m.Participants[7].Unread++ },
+			"the message it was done at": func(m *coord.Meet) { m.Participants[3].Done++ },
+			"a number below none":        func(m *coord.Meet) { m.Participants[7].Unread = -1 },
+			"a person more":              func(m *coord.Meet) { m.People = append(m.People, m.People[0]) },
+			"a person's name":            func(m *coord.Meet) { m.People[1].Name += "<" },
+			"a person's kind":            func(m *coord.Meet) { m.People[2].Kind += "<" },
+			"the message a person said":  func(m *coord.Meet) { m.People[3].Spoke++ },
+			"the message asking one":     func(m *coord.Meet) { m.People[0].Asked++ },
+			"how many people sent":       func(m *coord.Meet) { m.Steered++ },
 		}
 		for what, pass := range past {
 			m := WidestMeet(uuid.New())

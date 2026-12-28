@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -176,7 +177,7 @@ func (q *Queue) AskEach(ctx context.Context, subject string, request []byte, eac
 	}
 	q.broker.mu.Unlock()
 	if len(servers) == 0 {
-		return nil
+		return fmt.Errorf("memory: ask %s: %w", subject, queue.ErrNobodyServes)
 	}
 
 	// THE REQUEST REACHES EVERY SERVER NOW, and its arrival is stamped
@@ -184,6 +185,10 @@ func (q *Queue) AskEach(ctx context.Context, subject string, request []byte, eac
 	arrived := time.Now()
 	answers := make(chan []byte, len(servers))
 	var wg sync.WaitGroup
+	// silent says a server took the request and answered nothing, which no broker
+	// tells the asker: it waits its deadline out, as for a server that is slow. Only
+	// a subject NOBODY serves ends an ask at once.
+	var silent atomic.Bool
 	for _, s := range servers {
 		wg.Add(1)
 		// HELD FOR A SLOT IN THE GATE, in arrival order, whether or not
@@ -197,6 +202,7 @@ func (q *Queue) AskEach(ctx context.Context, subject string, request []byte, eac
 			answering, replied := queue.Replying(queue.Arriving(s.serving, arrived))
 			reply, err := s.call(answering, request)
 			if err != nil {
+				silent.Store(true)
 				replied()
 				// AN ERROR ANSWERS NOTHING, which is the same
 				// fact as a server that was down — see
@@ -224,6 +230,9 @@ func (q *Queue) AskEach(ctx context.Context, subject string, request []byte, eac
 		select {
 		case reply, open := <-answers:
 			if !open {
+				if silent.Load() {
+					<-ctx.Done()
+				}
 				return nil
 			}
 			if !each(reply) {

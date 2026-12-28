@@ -27,6 +27,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executordomain"
@@ -721,6 +722,10 @@ func TestANodeBelowTheFloorIsNotReadmitted(t *testing.T) {
 	// says so as a condition a node past the re-anchor clears, never a
 	// fault, writing nothing. Mutation: drop the mapping in Readmissible and
 	// this fails.
+	//
+	// NO HEARTBEAT OF THIS NODE'S JUDGES THAT ROW: it counts an evicted node whose
+	// row has moved on since, and would stop applying the log until it rejoined.
+	holdHeartbeat(t, s)
 	reportIn(at.Generation+1, 1)
 	before := end()
 	_, behindErr := gate.Readmit(t.Context(), readmit)
@@ -760,6 +765,18 @@ func TestANodeBelowTheFloorIsNotReadmitted(t *testing.T) {
 		if len(rows) != 1 || rows[0].NodeID != away || !rows[0].Back {
 			t.Fatalf("%s's evictions = %+v, want %s readmitted", r.domain.Name(), rows, away)
 		}
+	}
+
+	// A FLOOR OF A LATER GENERATION THAN ANY ON THE LOG, whose record the trim took, says the same as
+	// the row of a node that stands there. Mutation: take it for a read that failed.
+	if err := back.Fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: running.domain.Name(),
+		Generation: at.Generation + 1, TrimTo: 1, Floor: 1, At: time.Now().UTC(), By: "peer",
+		RemovedFrom: running.runner.StreamCreatedAt()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Readmissible(t.Context(), away); !errors.As(err, &unjudged) || !unjudged.Behind ||
+		!errors.Is(err, statelog.ErrFloorAhead) {
+		t.Fatalf("beside a floor of generation %d a readmission is %v, want it unjudged as behind", at.Generation+1, err)
 	}
 }
 
@@ -1078,6 +1095,16 @@ func TestTheWiredWriteFencesRefuseOnThePublishedFloorAlone(t *testing.T) {
 				By:   iam.Actor{Name: "engine", Kind: iam.ActorSystem},
 				OpID: statelog.NewOpID(time.Now(), "op-"+strings.ToLower(key)),
 			}, advisorOpening("floor.check:"+strings.ToLower(key)), advisordomain.IfNoRecord)
+			return err
+		},
+		// AN EVICTION OF A NODE NOBODY HAS EVICTED: every email is decided on one
+		// subject, which somebody writes once.
+		emaildomain.Domain{}.Name(): func(ctx context.Context, key string) error {
+			w, err := emaildomain.NewGateWriter(s.Domain(emaildomain.Domain{}.Name()).publisher)
+			if err != nil {
+				return err
+			}
+			_, err = w.EvictNode(ctx, iam.ActorFor(gateOperator), statelog.NewOpID(time.Now(), "op-"+key), "node-"+key)
 			return err
 		},
 	}

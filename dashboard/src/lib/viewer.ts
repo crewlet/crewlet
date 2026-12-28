@@ -52,6 +52,7 @@ import { useQuery } from "./useQuery.ts";
 import { useFrameSession } from "./frameSession.ts";
 import { ADMIN, CHATLET, DOCLET, GITLET, WORKLET, holds } from "./access.ts";
 import type {
+  ChatVendor,
   LogRefusal,
   QueryRefusal,
   SessionAnswer,
@@ -184,13 +185,13 @@ export interface ViewerState {
   /** The reader may assign Ask Crewlet's model: they hold the company document's write. */
   assistantCanAssign: boolean;
   /**
-   * On a company talking on a vendor's chat, which vendor surfaces it
-   * declares, named to a reader holding Chatlet only: empty everywhere else.
-   * WHETHER the company runs Chatlet is every reader's, on the org
-   * projection (`lib/services.ts`); this is the one further fact a place
-   * naming the vendor needs (`chatVendorName`).
+   * On a company talking on a vendor's chat, which it is, named to a reader
+   * holding Chatlet only: null everywhere else. WHETHER the company runs
+   * Chatlet is every reader's, on the org projection (`lib/services.ts`);
+   * this is the one further fact a place naming the vendor needs
+   * (`chatVendorName`).
    */
-  chatVendors: readonly string[];
+  chatVendor: ChatVendor | null;
   /**
    * False on a deployment that cannot open a framed kind's page. Absent while
    * nobody has said, which offers the page and leaves it to the frame.
@@ -284,7 +285,7 @@ function viewerState(
     assistantModel: assistantModelNotice(data?.assistant),
     assistantReadsImages: data?.assistant?.reads_images === true,
     assistantCanAssign: data?.assistant?.can_assign === true,
-    chatVendors: data?.chat_vendors ?? [],
+    chatVendor: data?.chat_vendor ?? null,
     artifactPages: data?.artifact_pages,
     dictation: data?.dictation,
   };

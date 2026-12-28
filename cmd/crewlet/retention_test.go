@@ -10,6 +10,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -212,6 +214,7 @@ func blockedReport() *statelog.Report {
 		ReadLevel:        statelog.ReadStale,
 		BackupOwner:      "platform-oncall",
 		RegisterReadable: true,
+		PresenceReadable: true,
 		Domains: []statelog.DomainReport{{
 			Domain: "tracker", Stream: "CREWLET_TRACKER_LOG",
 			Replay:   statelog.ReplayStrict,
@@ -480,6 +483,40 @@ func TestRetentionStatusPrintsTheLogsAnAlarmStandsOn(t *testing.T) {
 	}
 }
 
+// AN ALARM NAMES EACH NODE IT IS ABOUT, and each model or MCP server alike: an operator told of
+// one that is gone doesn't look for the second. One alone is the headline, and is said once.
+//
+// Mutations, each red: print the headline alone; give one alone a line of its own as well.
+func TestRetentionStatusNamesEachThingAnAlarmIsAbout(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+	silent := func(node string) statelog.NodeCondition {
+		return statelog.NodeCondition{Node: node, Silent: time.Hour, Listened: time.Hour, Heard: at.Add(-time.Hour)}
+	}
+	for name, down := range map[string][]statelog.NodeCondition{
+		"one":     {silent("node-b")},
+		"several": {silent("node-b"), silent("node-c")},
+	} {
+		node := newFakeRetentionNode(t)
+		report := blockedReport()
+		report.Alarms = statelog.Evaluate(statelog.Reading{Nodes: down, NodesAt: at})
+		node.report = report
+		_, stderr, err := cli(t, "retention", "status", bootstrapForURL(t, node.server.URL))
+		if err == nil {
+			t.Fatalf("%s: an active alarm exited zero", name)
+		}
+		if want := "node_gone: nothing has come from node-b since 2026-12-25T11:00:00Z\n"; !strings.Contains(stderr, want) {
+			t.Errorf("%s: stderr never says %q:\n%s", name, want, stderr)
+		}
+		for _, n := range down {
+			want := "  " + n.Node + ": nothing has come from " + n.Node + " since 2026-12-25T11:00:00Z\n"
+			if strings.Contains(stderr, want) != (len(down) > 1) {
+				t.Errorf("%s: %q is on a line of its own: %v:\n%s", name, want, len(down) <= 1, stderr)
+			}
+		}
+	}
+}
+
 // A MEASUREMENT TAKEN ALIKE ON EVERY LOG IS PRINTED ONCE, naming them.
 //
 // A fleet that never backed itself up has no backup of any log, and the report
@@ -532,270 +569,6 @@ func TestRetentionStatusPrintsAMissingBackupOnce(t *testing.T) {
 	if n := strings.Count(stderr, missing[0].Detail); n != 1 {
 		t.Errorf("the missing backup is printed %d times, want once naming every "+
 			"log:\n%s", n, stderr)
-	}
-}
-
-// MAINTENANCE IS PRINTED ABOVE EVERYTHING, because while it is open the fleet
-// is held: no node starts in service, and every node restarted for it runs no
-// seats, duties, scheduler or write routes. It was visible on no surface at
-// all: an operator watching a company go quiet had nothing to read that said
-// why, and the alarm that names it only fires after an hour of it. Only a node
-// in service answers this page, so its line says what holds the fleet, never
-// that nothing is publishing.
-func TestRetentionStatusLeadsWithAnOpenMaintenanceWindow(t *testing.T) {
-	t.Parallel()
-	node := newFakeRetentionNode(t)
-	report := blockedReport()
-	report.Maintenance = []statelog.MaintenanceReport{{
-		Stream: "CREWLET_TRACKER_LOG", OperationID: "op-9",
-		Phase: "observe", Attempt: 2,
-		TargetMaxBytes: 2000000000, OriginalMaxBytes: 1000000000,
-		Since: time.Date(2031, 4, 2, 2, 0, 0, 0, time.UTC), By: "sre@example.com",
-		ParticipantsMissing: []string{"node-4", "node-7"},
-	}}
-	node.report = report
-
-	stdout, _, err := cli(t, "retention", "status", bootstrapForURL(t, node.server.URL))
-	if err != nil {
-		t.Fatalf("retention status: %v", err)
-	}
-	first := strings.SplitN(strings.TrimSpace(stdout), "\n", 2)[0]
-	if !strings.Contains(first, "MAINTENANCE IS OPEN") {
-		t.Errorf("the first line is %q — a blocked trim read without knowing "+
-			"nothing is running sends an operator after the wrong thing", first)
-	}
-	if strings.Contains(first, "no publisher") ||
-		!strings.Contains(first, "no node starts in service until it closes") {
-		t.Errorf("the first line is %q, want it to say what holds the fleet and "+
-			"never that nothing is publishing, which is false of the node printing it",
-			first)
-	}
-	for _, want := range []string{"observe", "attempt 2", "sre@example.com",
-		`"node-4" and "node-7"`} {
-		if !strings.Contains(stdout, want) {
-			t.Errorf("the report never mentions %q:\n%s", want, stdout)
-		}
-	}
-}
-
-// EVERY OPEN WINDOW IS PRINTED, each with what it waits on. A window is per
-// log and two can be open at once; printed as the oldest alone, the other's
-// outstanding nodes went unsaid until the first had closed.
-//
-// Mutation: print the first window alone and the pages log's line is missing.
-func TestRetentionStatusPrintsEveryOpenWindow(t *testing.T) {
-	t.Parallel()
-	node := newFakeRetentionNode(t)
-	report := blockedReport()
-	report.Maintenance = []statelog.MaintenanceReport{{
-		Stream: "CREWLET_TRACKER_LOG", OperationID: "op-9", Phase: "sealing", Attempt: 1,
-		Since:               time.Date(2031, 4, 2, 2, 0, 0, 0, time.UTC),
-		ParticipantsMissing: []string{"node-4"},
-	}, {
-		Stream: "CREWLET_PAGES_LOG", OperationID: "op-10", Phase: "sealing", Attempt: 1,
-		Since:               time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC),
-		ParticipantsMissing: []string{"node-7"},
-	}}
-	node.report = report
-
-	stdout, _, err := cli(t, "retention", "status", bootstrapForURL(t, node.server.URL))
-	if err != nil {
-		t.Fatalf("retention status: %v", err)
-	}
-	tracker := strings.Index(stdout, "MAINTENANCE IS OPEN on CREWLET_TRACKER_LOG")
-	pages := strings.Index(stdout, "MAINTENANCE IS OPEN on CREWLET_PAGES_LOG")
-	if tracker < 0 || pages < tracker {
-		t.Fatalf("the report does not lead with both windows, the oldest first:\n%s", stdout)
-	}
-	if !strings.Contains(stdout[tracker:pages], `waiting on "node-4"`) ||
-		!strings.Contains(stdout[pages:], `waiting on "node-7"`) {
-		t.Errorf("each window does not say what it waits on:\n%s", stdout)
-	}
-}
-
-// NOBODY OUTSTANDING IS NOT PROGRESS. It is the operation waiting on whoever
-// ran the verb, and printing nothing there reads as "nearly done" — which is
-// the one reading that stops somebody finishing it.
-func TestAnOperationWithNobodyOutstandingSaysWhoItIsWaitingFor(t *testing.T) {
-	t.Parallel()
-	node := newFakeRetentionNode(t)
-	report := blockedReport()
-	report.Maintenance = []statelog.MaintenanceReport{{
-		Stream: "CREWLET_TRACKER_LOG", OperationID: "op-9",
-		Phase: "sealed", Attempt: 1,
-		Since: time.Date(2031, 4, 2, 2, 0, 0, 0, time.UTC),
-	}}
-	node.report = report
-
-	stdout, _, err := cli(t, "retention", "status", bootstrapForURL(t, node.server.URL))
-	if err != nil {
-		t.Fatalf("retention status: %v", err)
-	}
-	if !strings.Contains(stdout, "waiting on its operator") {
-		t.Errorf("an operation with nobody outstanding printed no reason:\n%s",
-			stdout)
-	}
-}
-
-// A WINDOW HELD BY AN ADMISSION SAYS SO, AHEAD OF WHO IT WAITS ON.
-//
-// At opened every node can have restarted and the window still wait on one
-// node's stale admission, which no participant owes. The banner said only
-// "waiting on" every participant, so a reader went looking for restarts that
-// had happened. And a window held only by an admission is not waiting on its
-// operator. Mutation: drop the admission line, or print the operator line
-// beside it, and this fails.
-func TestAWindowHeldByAnAdmissionSaysSo(t *testing.T) {
-	t.Parallel()
-	node := newFakeRetentionNode(t)
-	report := blockedReport()
-	report.Maintenance = []statelog.MaintenanceReport{{
-		Stream: "CREWLET_TRACKER_LOG", OperationID: "op-9",
-		Phase: "opened", Attempt: 1,
-		Since:              time.Date(2031, 4, 2, 2, 0, 0, 0, time.UTC),
-		AdmissionsBlocking: []string{"node-3"},
-	}}
-	node.report = report
-
-	stdout, _, err := cli(t, "retention", "status", bootstrapForURL(t, node.server.URL))
-	if err != nil {
-		t.Fatalf("retention status: %v", err)
-	}
-	if want := `held by an admission from "node-3": nothing is sent while it stands.`; !strings.Contains(stdout, want) {
-		t.Errorf("the banner never says %q:\n%s", want, stdout)
-	}
-	if strings.Contains(stdout, "waiting on its operator") {
-		t.Errorf("a window held by an admission is said to wait on its operator:\n%s", stdout)
-	}
-}
-
-// AN ABANDONED WINDOW SAYS WHOSE DECISION IT IS STILL CARRYING OUT.
-//
-// Abandoning from anywhere but `opened` keeps the window — and the fleet in it —
-// until the seal restart, and the banner said only that it was blocked, beside
-// the name of whoever OPENED it. Mutation: drop the line and the want goes red.
-func TestAnAbandonedWindowSaysWhoAbandonedIt(t *testing.T) {
-	node := newFakeRetentionNode(t)
-	report := blockedReport()
-	report.Maintenance = []statelog.MaintenanceReport{{
-		Stream: "CREWLET_TRACKER_LOG", OperationID: "op-9",
-		Phase: "sealing", Attempt: 1,
-		Since: time.Date(2031, 4, 2, 2, 0, 0, 0, time.UTC),
-		By:    "sre@example.com", Blocked: coord.BlockAbandoned,
-		BlockedDetail: "This window was abandoned, so it's no longer trying to " +
-			"reach 8.0 GiB.",
-		AbandonedBy: coord.MaintenanceParty{By: "ana.admin",
-			OperatorID: "pat:0192f00d-0000-7000-8000-00000000000a"},
-	}}
-	node.report = report
-
-	stdout, _, err := cli(t, "retention", "status", bootstrapForURL(t, node.server.URL))
-	if err != nil {
-		t.Fatalf("retention status: %v", err)
-	}
-	if want := "abandoned by ana.admin (through pat:0192f00d-0000-7000-8000-00000000000a)"; !strings.Contains(stdout, want) {
-		t.Errorf("the banner never says %q:\n%s", want, stdout)
-	}
-	// AND WHY IT IS BLOCKED IN THE NODE'S SENTENCE, never the block's code,
-	// which told a person nothing. Mutation: print m.Blocked and this fails.
-	if strings.Contains(stdout, string(coord.BlockAbandoned)) {
-		t.Errorf("the banner prints the block's code:\n%s", stdout)
-	}
-	if want := "This window was abandoned, so it's no longer trying"; !strings.Contains(stdout, want) {
-		t.Errorf("the banner never says %q:\n%s", want, stdout)
-	}
-}
-
-// A WINDOW THE NODE COULDN'T READ IS SAID, never left out.
-//
-// The page printed the report's open windows alone, so a log whose window the
-// node couldn't read printed nothing, which reads as a log with no window open
-// during exactly the coordination outage that stops the read. Mutation: drop
-// the line and the want goes red.
-func TestAWindowTheNodeCouldNotReadIsSaid(t *testing.T) {
-	t.Parallel()
-	node := newFakeRetentionNode(t)
-	report := blockedReport()
-	report.MaintenanceUnread = []string{"CREWLET_PAGES_LOG", "CREWLET_TRACKER_LOG"}
-	node.report = report
-
-	stdout, _, err := cli(t, "retention", "status", bootstrapForURL(t, node.server.URL))
-	if err != nil {
-		t.Fatalf("retention status: %v", err)
-	}
-	for _, want := range []string{`This node couldn't read whether a capacity window ` +
-		`is open on "CREWLET_PAGES_LOG" and "CREWLET_TRACKER_LOG". A data node ` +
-		`restarted now won't start in service until it can read it.`,
-		"-stream <log>` asks again for one of them."} {
-		if !strings.Contains(stdout, want) {
-			t.Errorf("the page never says %q:\n%s", want, stdout)
-		}
-	}
-	// THE ANSWERING NODE IS IN SERVICE, so nothing here says publishing may
-	// be paused. Mutation: say it again.
-	if strings.Contains(stdout, "publishing") {
-		t.Errorf("the page says publishing may be paused, which is false of the "+
-			"node answering it:\n%s", stdout)
-	}
-
-	// ONE LOG IS NAMED IN THE COMMAND that asks again.
-	report.MaintenanceUnread = []string{"CREWLET_PAGES_LOG"}
-	node.report = report
-	stdout, _, err = cli(t, "retention", "status", bootstrapForURL(t, node.server.URL))
-	if err != nil {
-		t.Fatalf("retention status: %v", err)
-	}
-	if want := "`crewlet retention maintenance status -stream CREWLET_PAGES_LOG` " +
-		"asks again.\n"; !strings.Contains(stdout, want) {
-		t.Errorf("the page never says %q:\n%s", want, stdout)
-	}
-}
-
-// WHAT A WINDOW'S PAGE COULDN'T READ IS SAID AS THAT, never printed as a list.
-// The acknowledgements and the admissions are read beside each window, and an
-// unreadable register printed as an empty list said the window was waiting on
-// its operator, or on nobody's admission. Mutation: print the lists whatever
-// the flags say.
-func TestAWindowsUnreadPartsAreSaid(t *testing.T) {
-	t.Parallel()
-	node := newFakeRetentionNode(t)
-	report := blockedReport()
-	report.Maintenance = []statelog.MaintenanceReport{{
-		Stream: "CREWLET_TRACKER_LOG", OperationID: "op-9",
-		Phase: "opened", Attempt: 1,
-		Since:      time.Date(2031, 4, 2, 2, 0, 0, 0, time.UTC),
-		AcksUnread: true, AdmissionsUnread: true,
-	}}
-	node.report = report
-
-	stdout, _, err := cli(t, "retention", "status", bootstrapForURL(t, node.server.URL))
-	if err != nil {
-		t.Fatalf("retention status: %v", err)
-	}
-	for _, want := range []string{"couldn't read whether an admission is holding it.",
-		"couldn't read which nodes have restarted for it, so who it's waiting on is unknown."} {
-		if !strings.Contains(stdout, want) {
-			t.Errorf("the page never says %q:\n%s", want, stdout)
-		}
-	}
-	if strings.Contains(stdout, "waiting on its operator") {
-		t.Errorf("a window whose registers couldn't be read is said to wait on its "+
-			"operator:\n%s", stdout)
-	}
-}
-
-// AND A FLEET WITH NO OPERATION SAYS NOTHING ABOUT ONE, or the banner above
-// would be a line every operator learns to skip.
-func TestAHealthyFleetPrintsNoMaintenanceBanner(t *testing.T) {
-	t.Parallel()
-	node := newFakeRetentionNode(t)
-	stdout, _, err := cli(t, "retention", "status", bootstrapForURL(t, node.server.URL))
-	if err != nil {
-		t.Fatalf("retention status: %v", err)
-	}
-	if strings.Contains(stdout, "MAINTENANCE") {
-		t.Errorf("a fleet with no open operation printed a maintenance "+
-			"banner:\n%s", stdout)
 	}
 }
 
@@ -1016,6 +789,25 @@ func TestAGateGestureThatMissedALogSaysHowToFinishIt(t *testing.T) {
 			"had taken effect:\n%s", stdout)
 	}
 
+	// WHAT AN EVICTION GIVES UP IS SAID to whoever evicts. Mutation: leave the
+	// node's sentence out of what the command prints.
+	node.gateResult = &engine.GateResult{Domains: []engine.DomainGate{{
+		Domain: "tracker", Stream: "CREWLET_TRACKER_LOG", OpID: gesture + ".evict.tracker",
+		Outcome: statelog.OutcomeApplied, Position: applied.Position,
+		GivesUp: &statelog.HeldRecord{StreamCreatedAt: time.Now(), Generation: 1, Seq: 4633}}}}
+	for want, known := range map[string]*engine.ReadKnown{
+		"known by its report of 2026-09-21T12:00:00Z": {Report: time.Date(2026, 9, 21, 12, 0, 0, 0, time.UTC)},
+		"node-4 has no report of what it had read":    {},
+		"What node-4 had read couldn't be looked up":  {Unread: true},
+	} {
+		node.gateResult.ReadKnown = known
+		if stdout, _, err = cli(t, "retention", "evict", "node-4", base,
+			"-confirm", "node-4", "-op-id", gesture); err != nil || !strings.Contains(stdout, want) ||
+			!strings.Contains(stdout, "node-4 had read CREWLET_TRACKER_LOG up to record 4633 of generation 1") {
+			t.Errorf("the eviction doesn't say what is given up with it, %q among it (%v):\n%s", want, err, stdout)
+		}
+	}
+
 	// A FULL LOG IS NOT OFFERED THE SAME COMMAND AGAIN, and says what makes
 	// room instead — as this command's own verb, which the node's sentence
 	// no longer spells, because the dashboard renders it too.
@@ -1029,8 +821,8 @@ func TestAGateGestureThatMissedALogSaysHowToFinishIt(t *testing.T) {
 		t.Fatalf("a gesture a full log refused exited zero:\n%s", stdout)
 	}
 	if !strings.Contains(stdout, "pages: not written (log_full)") ||
-		!strings.Contains(stdout, "crewlet retention set-capacity CREWLET_PAGES_LOG") {
-		t.Errorf("a full log's refusal never names the capacity verb:\n%s", stdout)
+		!strings.Contains(stdout, "give CREWLET_PAGES_LOG more room with `crewlet fleet set`") {
+		t.Errorf("a full log's refusal never names what gives it more room:\n%s", stdout)
 	}
 	// NOT THE SAME COMMAND NOW — it is refused the same way until the
 	// ceiling moves — AND NOT A FRESH ONE AFTER: once there is room, this
@@ -1040,7 +832,7 @@ func TestAGateGestureThatMissedALogSaysHowToFinishIt(t *testing.T) {
 		t.Errorf("a full log was advised the retry it refuses until its ceiling "+
 			"moves:\n%s", stdout)
 	}
-	if !strings.Contains(stdout, "-confirm <bytes>, then run this again with -op-id "+gesture) ||
+	if !strings.Contains(stdout, "`crewlet fleet set`, then run this again with -op-id "+gesture) ||
 		!strings.Contains(err.Error(), "then run it again with -op-id "+gesture) {
 		t.Errorf("a full log was not told to finish this gesture once it has "+
 			"room:\n%s\n%v", stdout, err)
@@ -1126,8 +918,9 @@ func TestARefusedEvictionNamesTheFlagThatForcesIt(t *testing.T) {
 	base := bootstrapForURL(t, node.server.URL)
 	for name, refusal := range map[string]error{
 		"a live lease": fmt.Errorf("engine: evict node node-4: %w",
-			statelog.PermitEviction("node-4",
-				[]statelog.Presence{{NodeID: "node-4"}}, false)),
+			statelog.PermitEviction("node-4", statelog.NodeSeen{Live: true}, false)),
+		"a node that is away": fmt.Errorf("engine: evict node node-4: %w",
+			statelog.PermitEviction("node-4", statelog.NodeSeen{Away: "is drained"}, false)),
 		"an unreadable listing": &engine.GateUnjudged{Node: "node-4",
 			Err: fmt.Errorf("list the live nodes: coordination is unreachable")},
 	} {
@@ -1141,10 +934,60 @@ func TestARefusedEvictionNamesTheFlagThatForcesIt(t *testing.T) {
 		}
 	}
 	node.gateErr = fmt.Errorf("engine: evict node node-4: %w",
-		statelog.PermitEviction("node-4", []statelog.Presence{{NodeID: "node-4"}}, false))
+		statelog.PermitEviction("node-4", statelog.NodeSeen{Live: true}, false))
 	_, _, err := cli(t, "retention", "evict", "node-4", base, "-confirm", "node-4")
 	if err == nil || !strings.Contains(err.Error(), "LIVE column") {
-		t.Errorf("a live node's refusal never says how to tell its lease lapsed: %v", err)
+		t.Errorf("a live node's refusal never says how to tell that it is gone: %v", err)
+	}
+}
+
+// THE LIVE COLUMN READS `no` ONLY OF A NODE THAT IS GONE, which is what a refused eviction has
+// somebody wait for: one that is only away says what it does, whatever the lease its killed
+// process left, and one the node asked couldn't look for says neither.
+//
+// Mutation: print the lease alone; print it where nobody could read who is there.
+func TestTheLiveColumnReadsNoOnlyOfANodeThatIsGone(t *testing.T) {
+	t.Parallel()
+	node := newFakeRetentionNode(t)
+	base := bootstrapForURL(t, node.server.URL)
+	report := blockedReport()
+	drained := report.Nodes[0]
+	drained.NodeID, drained.Live = "node-2", false
+	drained.Away = &statelog.NodeAwayReport{Reason: coord.AwayDrain, State: coord.AwayDrained}
+	starting := report.Nodes[2]
+	starting.NodeID = "node-8"
+	starting.Away = &statelog.NodeAwayReport{Reason: coord.AwayStart, State: coord.AwayStarting}
+	failing := report.Nodes[2]
+	failing.NodeID, failing.Live = "node-9", false
+	failing.Away = &statelog.NodeAwayReport{Reason: coord.AwayRestart, State: coord.AwayFailed,
+		Failed: &statelog.NodeFailedReport{Tries: 3, Since: report.At}}
+	report.Nodes = append(report.Nodes, drained, starting, failing)
+	node.report = report
+	const unread = "could not read which nodes are live or away"
+	for _, tc := range []struct {
+		unread bool
+		lives  map[string]string
+	}{
+		{false, map[string]string{"node-1": "yes", "node-4": "no", "node-7": "yes",
+			"node-2": "drained", "node-8": "starting", "node-9": "can't run its engine"}},
+		{true, map[string]string{"node-1": "?", "node-4": "?", "node-7": "?",
+			"node-2": "?", "node-8": "?", "node-9": "?"}},
+	} {
+		report.PresenceReadable = !tc.unread
+		stdout, _, err := cli(t, "retention", "status", base)
+		if err != nil {
+			t.Fatalf("retention status: %v", err)
+		}
+		if strings.Contains(stdout, unread) != tc.unread {
+			t.Errorf("unread %v, the status says:\n%s", tc.unread, stdout)
+		}
+		cells := regexp.MustCompile(` {2,}`)
+		live := slices.Index(cells.Split(lineStarting(stdout, "NODE "), -1), "LIVE")
+		for name, want := range tc.lives {
+			if row := cells.Split(lineStarting(stdout, name+" "), -1); live < 0 || len(row) <= live || row[live] != want {
+				t.Errorf("unread %v, the row of %s is %q, want %q under LIVE", tc.unread, name, row, want)
+			}
+		}
 	}
 }
 
@@ -1153,7 +996,7 @@ func TestARefusedEvictionNamesTheFlagThatForcesIt(t *testing.T) {
 //
 // Three refusals carry `wait`, each for something different; rendered by the
 // verb, `not_publishing` was sent to a lease or position unrelated to the
-// capacity window it was waiting out. Each is rendered here by the route's own
+// mode it was waiting out. Each is rendered here by the route's own
 // renderer from the engine's own error, so the codes this command switches on are
 // the codes a node sends, and a refusal with no `wait` gets none of their lines.
 //
@@ -1169,14 +1012,14 @@ func TestAGateRefusalsWaitNamesWhatItWaitsOn(t *testing.T) {
 	advice := map[string]string{
 		"eviction_refused":    "LIVE column in `crewlet retention status`",
 		"readmission_refused": "says when it has caught up",
-		"not_publishing":      "leads with the capacity window",
+		"not_publishing":      "it is in maintenance mode",
 	}
 	for _, c := range []struct {
 		name, verb, code string
 		err              error
 	}{
 		{"a live lease", "evict", "eviction_refused", fmt.Errorf("engine: evict node node-4: %w",
-			statelog.PermitEviction("node-4", []statelog.Presence{{NodeID: "node-4"}}, false))},
+			statelog.PermitEviction("node-4", statelog.NodeSeen{Live: true}, false))},
 		{"a node below a floor", "readmit", "readmission_refused",
 			fmt.Errorf("engine: readmit node node-4: %w", &statelog.ReadmissionRefusal{
 				NodeID: "node-4", Domain: "tracker", Published: true, Generation: 1, Seq: 1200,
@@ -1189,10 +1032,10 @@ func TestAGateRefusalsWaitNamesWhatItWaitsOn(t *testing.T) {
 		// THE ENGINE'S OWN ERROR, whose told sentence is the detail this
 		// command prints: a hand-built ErrNotPublishing told nothing, so
 		// the line the operator reads was never exercised.
-		{"an eviction in a capacity window", "evict", "not_publishing",
-			engine.NotPublishing("an eviction", statelog.ModeSeal)},
-		{"a readmission in a capacity window", "readmit", "not_publishing",
-			engine.NotPublishing("a readmission", statelog.ModeSeal)},
+		{"an eviction in maintenance mode", "evict", "not_publishing",
+			engine.NotPublishing("an eviction", statelog.ModeMaintenance)},
+		{"a readmission in maintenance mode", "readmit", "not_publishing",
+			engine.NotPublishing("a readmission", statelog.ModeMaintenance)},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			node.mu.Lock()

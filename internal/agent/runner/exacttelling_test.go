@@ -166,10 +166,6 @@ func relaunchDown(t *testing.T, g guarded, carry func(*runner.Resume)) runner.Ag
 	return g.relaunch(t)
 }
 
-// readHeaderWords is what the header of a list a reading thinned says that no
-// other header does (prompts' readHeader).
-const readHeaderWords = "less any it found the session holds or lists below"
-
 // subagentsHeading heads the calls a reading tells under subagents' names
 // (prompts' subagentsHeader).
 const subagentsHeading = "## Calls subagents of this run made"
@@ -177,8 +173,8 @@ const subagentsHeading = "## Calls subagents of this run made"
 // A CUT-OFF KEPT SESSION IS TOLD ONLY THE CALLS ITS READING DOES NOT HOLD. The
 // save point holds the first call and the reading the second, so beside the
 // briefs telling both calls after the point the relaunch hands briefs telling
-// only the third, under a thinned list's header, for the release that wrote
-// the session; on a send-back and a carry-on alike.
+// only the third, for the release that wrote the session; on a send-back and a
+// carry-on alike.
 //
 // Mutation: ignore the reading, or tell a held call, and both paths go red.
 func TestACutOffKeptSessionIsToldOnlyTheCallsItsReadingDoesNotHold(t *testing.T) {
@@ -200,14 +196,13 @@ func TestACutOffKeptSessionIsToldOnlyTheCallsItsReadingDoesNotHold(t *testing.T)
 				name, exact.Resumer)
 		}
 		for brief, box := range map[string]string{exact.Brief: "the session's own box", exact.Replaced: "a new box"} {
-			if !strings.Contains(brief, readHeaderWords) || !strings.Contains(brief, "a told issue") ||
+			if !strings.Contains(brief, cutOffHeader) || !strings.Contains(brief, "a told issue") ||
 				strings.Contains(brief, "the held post") || strings.Contains(brief, "an issue at the point") {
 				t.Errorf("%s: the brief told by the reading for %s does not tell exactly the call the session "+
 					"lacks:\n%s", name, box, brief)
 			}
 		}
-		if !strings.Contains(req.Session.Replaced, "the held post") ||
-			strings.Contains(req.Session.Replaced, readHeaderWords) {
+		if !strings.Contains(req.Session.Replaced, "the held post") {
 			t.Errorf("%s: the brief beside it does not tell every call after the point:\n%s", name,
 				req.Session.Replaced)
 		}
@@ -403,8 +398,8 @@ func TestAnOpenCodeRelaunchWithNoReadingIsToldAsBefore(t *testing.T) {
 			t.Errorf("an OpenCode call is asked as %+v; want it keyed by its place, with its admission place", c)
 		}
 	}
-	if req.Session.Brief != mainKeptOpenCode {
-		t.Errorf("an OpenCode relaunch is told\n%s\nwant main's\n%s", req.Session.Brief, mainKeptOpenCode)
+	if req.Session.Brief != plainKeptOpenCode {
+		t.Errorf("an OpenCode relaunch is told\n%s\nwant\n%s", req.Session.Brief, plainKeptOpenCode)
 	}
 }
 
@@ -554,7 +549,7 @@ func TestACallTheReadingTellsUnderASubagentIsListedUnderThatSubagent(t *testing.
 		late,
 	}}, carriedOn)
 	brief := req.Session.Exact.Replaced
-	since, subs := strings.Index(brief, readHeaderWords), strings.Index(brief, subagentsHeading)
+	since, subs := strings.Index(brief, cutOffHeader), strings.Index(brief, subagentsHeading)
 	heading, lateAt := strings.Index(brief, "### Subagent a1b2c3: survey\n"), strings.Index(brief, lateHeadingLine)
 	if since < 0 || subs < since || heading < subs || lateAt < heading {
 		t.Fatalf("the brief does not tell the calls after the point, then the subagent's under its name, then "+
@@ -581,12 +576,11 @@ func TestASubagentsSubmissionIsSaidNotToStandUnderItsName(t *testing.T) {
 		calledAs(runner.SubmitWorkTool, map[string]any{"outcome": "delivered", "summary": "done"}, 3, "toolu_03"),
 	}}, carriedOn)
 	brief := req.Session.Exact.Replaced
-	if strings.Contains(brief, readHeaderWords) {
+	if strings.Contains(brief, cutOffHeader) {
 		t.Errorf("a main list that tells no call is told:\n%s", brief)
 	}
 	section, ok := sectionOf(brief, subagentsHeading)
-	if !ok || !strings.HasSuffix(strings.TrimSpace(section), "call `"+runner.SubmitWorkTool+"` yourself.") ||
-		!strings.Contains(section, "does NOT stand as this work's submission") {
+	if !ok || !strings.HasSuffix(strings.TrimSpace(section), earlierSubmissionLine) {
 		t.Errorf("the subagent's submission is not said not to stand under its name:\n%s", brief)
 	}
 }
@@ -611,7 +605,7 @@ func TestASubmissionTheReadingHoldsIsSaidNotToStand(t *testing.T) {
 		t.Fatalf("the relaunch hands no brief told by its reading: %+v", req.Session)
 	}
 	brief := req.Session.Exact.Replaced
-	said, listed := strings.Index(brief, heldSubmissionWords), strings.Index(brief, readHeaderWords)
+	said, listed := strings.Index(brief, heldSubmissionWords), strings.Index(brief, cutOffHeader)
 	if said < 0 || listed < said {
 		t.Errorf("the brief told by the reading does not open its calls by saying the held submission does not "+
 			"stand:\n%s", brief)

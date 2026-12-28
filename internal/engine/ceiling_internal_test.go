@@ -357,7 +357,8 @@ func TestARunParkedBeforeItsCeilingCarriesOnUnderItsNewJobsTokenAlone(t *testing
 	if err != nil {
 		t.Fatalf("Encode: %v", err)
 	}
-	if ok, err := run.pending.MarkSuspended(t.Context(), turnID, sandbox.Suspension{State: blob,
+	if ok, err := run.pending.MarkSuspended(t.Context(), turnID, sandbox.Suspension{Launch: sandboxtest.JobOf(t, run.pending, turnID),
+		State:     blob,
 		Iteration: state.Round}); err != nil || !ok {
 		t.Fatalf("MarkSuspended = %v, %v", ok, err)
 	}

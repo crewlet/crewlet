@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats-server/v2/server"
+
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 )
 
@@ -19,9 +21,9 @@ import (
 // REASON — and a clustered member is not told its route port was taken
 // ([ErrRoutePortTaken], which harnesses retry, for a fault no port fixes).
 //
-// The store's `jetstream` directory is a FILE: refused whoever runs the suite,
-// where a read-only directory is writable to root. The store directory itself
-// is a directory, so [StoreDirLock] lets the start reach nats-server.
+// The directory of the engine's account is a FILE: refused whoever runs the
+// suite, where a read-only directory is writable to root. The list of streams
+// is kept elsewhere, so [takeStore] lets the start reach nats-server.
 //
 // The listener budget is AN HOUR ([startTiming]), so a boot that missed the
 // refusal is still waiting when the case's minute ends; no clock is measured.
@@ -33,12 +35,12 @@ func TestABrokerThatCannotUseItsStoreRefusesItsBootAtOnce(t *testing.T) {
 		t.Run("clustered="+strconv.FormatBool(clustered), func(t *testing.T) {
 			t.Parallel()
 			store := filepath.Join(brokertest.TempDir(t), "store")
-			if err := os.MkdirAll(store, 0o700); err != nil {
+			account := filepath.Join(store, server.JetStreamStoreDir, server.DEFAULT_GLOBAL_ACCOUNT)
+			if err := os.MkdirAll(filepath.Dir(account), 0o700); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(filepath.Join(store, "jetstream"),
-				[]byte("not a directory"), 0o600); err != nil {
-				t.Fatalf("plant a file where the store's jetstream directory goes: %v", err)
+			if err := os.WriteFile(account, []byte("not a directory"), 0o600); err != nil {
+				t.Fatalf("plant a file where the account's directory goes: %v", err)
 			}
 			cfg := Config{StoreDir: store, StoreMaxBytes: brokertest.StoreMaxBytes,
 				start: startTiming{listen: time.Hour}}

@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"reflect"
@@ -159,25 +160,26 @@ func TestAnOrgRuleIsLocatedWhereItWasWritten(t *testing.T) {
 
 // The six rules that refuse a key on a human seat, by their messages: the org
 // model's, over every field a running seat alone reads, and the config
-// layer's five admission rules: over its code access tier and its own GitHub
-// App, which nothing running reads off a human seat, over the health grant,
+// layer's five admission rules: over its code access tier, which nothing running
+// reads off a human seat, over the health grant,
 // which the chart answers for an agent only, over its avatar, which the org
-// model carries no field for, and over an integration account the engine
-// manages for a seat, which a human seat does not hold.
+// model carries no field for, over its email budget, since only an agent has an
+// address, and over an integration account the engine manages for a seat, which
+// a human seat does not hold.
 const (
 	agentOnlyOnHuman  = "agent-only field set on a human seat"
 	codeAccessOnHuman = "a human seat has no code access tier"
-	githubAppOnHuman  = "a human seat has no GitHub App"
 	healthOnHuman     = "a human seat carries no health grant"
 	avatarOnHuman     = "a human seat is drawn as the person it is"
+	emailsOnHuman     = "a human seat has no email budget"
 
 	seatAccessOnHumanSeat = "a human seat holds no account the engine manages"
 )
 
 // humanSeatRules is every rule that refuses a key on a human seat: the org
 // model's, then the config layer's five.
-var humanSeatRules = []string{agentOnlyOnHuman, codeAccessOnHuman, githubAppOnHuman,
-	healthOnHuman, avatarOnHuman, seatAccessOnHumanSeat}
+var humanSeatRules = []string{agentOnlyOnHuman, codeAccessOnHuman,
+	healthOnHuman, avatarOnHuman, emailsOnHuman, seatAccessOnHumanSeat}
 
 // humanSeatKey is one key a seat is authored with, as a human seat would
 // carry it.
@@ -218,29 +220,22 @@ var humanSeatKeys = []humanSeatKey{
 	{"mcp_limits", "{atlassian: {enabled: false}}", agentOnlyOnHuman},
 	{"behavioral_guidelines", "[Reply fast]", agentOnlyOnHuman},
 	{"code", "{access: review}", codeAccessOnHuman},
-	{"integrations.github", "{enabled: false}", githubAppOnHuman},
 	{"health_tools", "true", healthOnHuman},
-	{"integrations.datadog", "{enabled: false}", seatAccessOnHumanSeat},
-	{"integrations.gitlab", "{enabled: false}", seatAccessOnHumanSeat},
 	{"integrations.jira", "{enabled: false}", seatAccessOnHumanSeat},
 	{"integrations.confluence", "{enabled: false}", seatAccessOnHumanSeat},
-	{"integrations.cloudflare", "{enabled: false}", seatAccessOnHumanSeat},
-	{"integrations.expo", "{enabled: false}", seatAccessOnHumanSeat},
-	{"integrations.digitalocean", "{enabled: false}", seatAccessOnHumanSeat},
-	{"integrations.scaleway", "{enabled: false}", seatAccessOnHumanSeat},
-	{"integrations.aws", "{enabled: false}", seatAccessOnHumanSeat},
 	{"integrations.google_cloud", "{enabled: false}", seatAccessOnHumanSeat},
 	{"integrations.ssh", "{enabled: false}", seatAccessOnHumanSeat},
 	{"integrations.meta_ads", "{enabled: false}", seatAccessOnHumanSeat},
 	{"integrations.google_analytics", "{enabled: false}", seatAccessOnHumanSeat},
 	{"integrations.admob", "{enabled: false}", seatAccessOnHumanSeat},
 	{"integrations.adsense", "{enabled: false}", seatAccessOnHumanSeat},
-	{"integrations.app_store_connect", "{enabled: false}", seatAccessOnHumanSeat},
 	{"integrations.apple_ads", "{enabled: false}", seatAccessOnHumanSeat},
 	{"integrations.google_ads", "{enabled: false}", seatAccessOnHumanSeat},
 	{"integrations.search_console", "{enabled: false}", seatAccessOnHumanSeat},
 	{"integrations.google_play", "{enabled: false}", seatAccessOnHumanSeat},
+	{"integrations." + anyModule, "{enabled: false}", seatAccessOnHumanSeat},
 	{"avatar", "{character: hexlet, color: cyan}", avatarOnHuman},
+	{"email_budget", "{sent: {day: 5}}", emailsOnHuman},
 }
 
 // humanSeatWith is a company whose first seat is a human one carrying keys,
@@ -349,10 +344,6 @@ func TestEveryAgentOnlyKeyIsRefusedOnAHumanSeatWhereItWasWritten(t *testing.T) {
 		if got := locatedOf(problems, codeAccessOnHuman); !reflect.DeepEqual(got, want) {
 			t.Errorf("code access refusals = %+v, want %+v", got, want)
 		}
-		want = []located{{"roles[0].integrations.github", "conflict", "sarah", ""}}
-		if got := locatedOf(problems, githubAppOnHuman); !reflect.DeepEqual(got, want) {
-			t.Errorf("GitHub App refusals = %+v, want %+v", got, want)
-		}
 		want = []located{{"roles[0].health_tools", "conflict", "sarah", ""}}
 		if got := locatedOf(problems, healthOnHuman); !reflect.DeepEqual(got, want) {
 			t.Errorf("health grant refusals = %+v, want %+v", got, want)
@@ -369,6 +360,9 @@ type seatField struct {
 	key   string
 	field reflect.StructField
 }
+
+// anyModule stands for the name of any module a company connected.
+const anyModule = "stripe"
 
 // authoredSeatFields is every key a seat is authored with, in config.Role's
 // order, a seat's own integrations by their dotted key.
@@ -389,7 +383,7 @@ func authoredSeatFields(t *testing.T) []seatField {
 		for j := range field.Type.NumField() {
 			sub := field.Type.Field(j)
 			name, _, _ := strings.Cut(sub.Tag.Get("yaml"), ",")
-			out = append(out, seatField{key + "." + name, sub})
+			out = append(out, seatField{key + "." + cmp.Or(name, anyModule), sub})
 		}
 	}
 	return out

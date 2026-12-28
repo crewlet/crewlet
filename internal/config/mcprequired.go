@@ -46,11 +46,6 @@ func (c *Company) suppliesKey(server *MCPServer, key string, o *org.Organization
 		return true
 	}
 	for _, k := range server.SeatBindings() {
-		if !k.Sign && server.ValueKey(k.Key) == server.ValueKey(key) {
-			return true
-		}
-	}
-	for _, k := range c.HandedOrgKeys(server) {
 		if server.ValueKey(k.Key) == server.ValueKey(key) {
 			return true
 		}

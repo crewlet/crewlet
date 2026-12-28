@@ -180,9 +180,9 @@ func Expiry(at, now time.Time) []Detail {
 // VerifyBudget bounds one check, end to end.
 //
 // TEN SECONDS, the same order as the vendor clients' own per-request
-// timeouts (Datadog, GitHub, GitLab, Jira and Slack each take ten), because
+// timeouts (Jira and Slack each take ten), because
 // a check is one such request and occasionally two (Slack's auth.test is
-// followed by bots.info, GitLab's /user by the token's own description). A
+// followed by bots.info). A
 // person is waiting on a button, so a vendor slower than this is reported as
 // not answering rather than waited out: nothing is stored either way, and
 // pressing the button again costs nothing.
@@ -210,17 +210,6 @@ type Check struct {
 	// builds for those products is handed the same declaration.
 	Declared atlassianhost.Deployment
 
-	// Zones is the Cloudflare zone list the company declared
-	// (`integrations.cloudflare.provisioning.zones`), carried for the one
-	// probe that reads it: a document field with no form field of its own.
-	Zones []string
-
-	// Regions is the AWS Region list the company declared
-	// (`integrations.aws.provisioning.regions`), carried for the one probe
-	// that renders the stack's boundary from it: a document field with no
-	// form field of its own. Empty is the home Region and us-east-1.
-	Regions []string
-
 	// Company is the company's name, carried for Google Cloud's probe: the
 	// federation token it signs names an issuer and a subject made from it.
 	Company string
@@ -245,7 +234,7 @@ func (c Check) Secret() string {
 type Probe func(ctx context.Context, check Check) (Verdict, error)
 
 // ErrUnusableInput marks a check the request cannot be made from: a
-// companion value is missing (Datadog checks its two keys together), or an
+// companion value is missing (a vendor that checks two keys together), or an
 // address is not one the vendor serves. The caller answers it as the
 // request's fault, with the error's sentence.
 var ErrUnusableInput = errors.New("setup: the check cannot be made from what was given")
@@ -328,7 +317,7 @@ func verdict(outcome VerifyOutcome, summary string, details []Detail) Verdict {
 // Failure is how a vendor call ended without an answer to act on, as the
 // vendor package can describe it.
 type Failure struct {
-	// App is the vendor's name as a person reads it: "Datadog".
+	// App is the vendor's name as a person reads it: "Jira".
 	App string
 	// Err is what the client returned.
 	Err error
@@ -397,8 +386,7 @@ func Judge(f Failure, secret string) Verdict {
 // page's title, or plain text.
 //
 // THE SHAPE IS THE VENDOR'S, so the vendor names the keys its errors carry
-// a person's sentence under ("message" for GitHub, "errorMessages" for
-// Jira), and a key holding a list answers its first entry. A JSON body with
+// a person's sentence under ("errorMessages" for Jira), and a key holding a list answers its first entry. A JSON body with
 // none of them answers "", because a verdict repeating somebody else's
 // error object is a payload under a button rather than a reason. Text that
 // is not JSON is the reason as it stands.

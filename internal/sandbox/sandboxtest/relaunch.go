@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -20,6 +21,7 @@ var relaunchCases = []struct {
 	{"AReservedJobOpensOnItsOwnClaimAlone", testAReservedJobOpensOnItsOwnClaimAlone},
 	{"AnOpeningAskedAgainGoesOnFromTheOneThatLanded", testAnOpeningAskedAgainGoesOnFromTheOneThatLanded},
 	{"AKeptOutcomeIsItsOwnJobs", testAKeptOutcomeIsItsOwnJobs},
+	{"AnEarlierJobsLateOutcomeIsNotKept", testAnEarlierJobsLateOutcomeIsNotKept},
 	{"AClaimReleasedNamesNoReclaimedBox", testAClaimReleasedNamesNoReclaimedBox},
 }
 
@@ -42,7 +44,7 @@ func launchedInABox(t *testing.T, s sandbox.PendingStore, turnID string) {
 	if err := s.AttachSandbox(t.Context(), turnID, sandbox.BoxRef{SandboxID: "box-1"}, sandbox.Fence{}); err != nil {
 		t.Fatalf("AttachSandbox: %v", err)
 	}
-	if ok, err := s.MarkSuspended(t.Context(), turnID, suspension()); err != nil || !ok {
+	if ok, err := s.MarkSuspended(t.Context(), turnID, suspension(t, s, turnID)); err != nil || !ok {
 		t.Fatalf("MarkSuspended = %v, %v", ok, err)
 	}
 }
@@ -142,6 +144,31 @@ func testAReservedJobIsWithdrawnUnderItsSeatsLease(t *testing.T, s sandbox.Pendi
 	}
 	if now := mustGet(t, s, "t1"); now.Relaunch != nil || now.HasBox() {
 		t.Errorf("withdrawn, its box gone, the row relaunches %+v in box %q", now.Relaunch, now.SandboxID)
+	}
+}
+
+// A RESERVED JOB IS DATED ON THE STORE'S CLOCK, as it is reserved in the row the
+// reservation answers, and as it opens in the row the opening writes: a job runs
+// from its launch, not from the wait for its box.
+//
+// Mutations: date either by the machine's clock; keep the reservation's date.
+func testAReservedJobIsDatedAsItIsReservedAndAsItOpens(t *testing.T, b timed) {
+	s, clock := b.store, b.clock
+	mustLaunched(t, s, run("t1"))
+	clock.Advance(time.Second)
+	_, held := reserve(t, s, "t1")
+	if reserved := clock.Now(); !held.Launch.StartedAt.Equal(reserved) {
+		t.Errorf("the reserved job is dated %v, want %v, as it was reserved", held.Launch.StartedAt, reserved)
+	}
+	clock.Advance(time.Second)
+	opened, err := s.BeginLaunch(t.Context(), opening("t1", held, "box-new"), sandbox.Fence{})
+	if err != nil {
+		t.Fatalf("BeginLaunch: %v", err)
+	}
+	now := clock.Now()
+	if row := mustGet(t, s, "t1"); !opened.Launch.StartedAt.Equal(now) || !row.Launch.StartedAt.Equal(now) {
+		t.Errorf("the opened job is dated %v, and %v on its row; want both %v, as it opened",
+			opened.Launch.StartedAt, row.Launch.StartedAt, now)
 	}
 }
 
@@ -262,8 +289,8 @@ func testAKeptOutcomeIsItsOwnJobs(t *testing.T, s sandbox.PendingStore) {
 		t.Error("an outcome was found before any was kept")
 	}
 	kept := sandbox.KeptOutcome{Launch: launch, Ended: true, Result: sandbox.Result{Text: "done", Success: true}}
-	if err := s.KeepOutcome(ctx, mustGet(t, s, "t1"), kept); err != nil {
-		t.Fatalf("KeepOutcome: %v", err)
+	if ok, err := s.KeepOutcome(ctx, mustGet(t, s, "t1"), kept); err != nil || !ok {
+		t.Fatalf("KeepOutcome = %v, %v", ok, err)
 	}
 	if got, found := outcome(ctx, launch); !found || !got.Ended || got.Result.Text != "done" || !got.Result.Success {
 		t.Errorf("the kept outcome reads %+v, %v", got, found)
@@ -276,5 +303,41 @@ func testAKeptOutcomeIsItsOwnJobs(t *testing.T, s sandbox.PendingStore) {
 	}
 	if _, found := outcome(ctx, launch); found {
 		t.Error("the outcome outlived its run")
+	}
+}
+
+// AN EARLIER JOB'S LATE OUTCOME IS NOT KEPT: the host of its box can answer long after the run went on
+// without it, in a job whose own outcome is kept by then. Nor is one of a run that is over.
+//
+// Mutation: keep whatever outcome is given, and what the later job came to is lost with its box.
+func testAnEarlierJobsLateOutcomeIsNotKept(t *testing.T, s sandbox.PendingStore) {
+	ctx := t.Context()
+	keep := func(row sandbox.PendingRun, text string) bool {
+		t.Helper()
+		ok, err := s.KeepOutcome(ctx, row, sandbox.KeptOutcome{Launch: row.LaunchID,
+			Result: sandbox.Result{Text: text}})
+		if err != nil {
+			t.Fatalf("KeepOutcome: %v", err)
+		}
+		return ok
+	}
+	mustLaunched(t, s, run("t1"))
+	earlier := mustGet(t, s, "t1")
+	mustLaunched(t, s, run("t1"))
+	later := mustGet(t, s, "t1")
+	if !keep(later, "the later job's") {
+		t.Fatal("the outcome of the job the row names was not kept")
+	}
+	if keep(earlier, "the earlier job's") {
+		t.Error("an earlier job's outcome was kept once the run had gone on in another")
+	}
+	if got, found, err := s.Outcome(ctx, later); err != nil || !found || got.Result.Text != "the later job's" {
+		t.Errorf("the later job's outcome reads %q, %v, %v, want its own", got.Result.Text, found, err)
+	}
+	if _, ok, err := end(ctx, s, "t1", everyJob(sandbox.Fence{}, sandbox.Active)); err != nil || !ok {
+		t.Fatalf("end = %v, %v", ok, err)
+	}
+	if keep(later, "the later job's, again") {
+		t.Error("an outcome was kept of a run that is over")
 	}
 }

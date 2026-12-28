@@ -216,7 +216,7 @@ func copilotNotesHeldWhole(ctx context.Context, events io.Reader, takes []Served
 			at, timed := copilotTime(ev.Timestamp)
 			// A line whose time cannot be read is one no request can be
 			// shown to have begun after.
-			if ours && timed && (ev.Data.Delivery == "steering" || ev.Data.Delivery == "queued") {
+			if ours && timed && slices.Contains(copilotDeliveries, ev.Data.Delivery) {
 				pending[inbox] = copilotPending{line: n, at: at}
 			}
 		case "session.usage_record":

@@ -255,14 +255,13 @@ func TestStartClearsThePriorRunsArtefacts(t *testing.T) {
 			"every OpenCode call's marker and every killed write's file removed: %s", want, cleared)
 	}
 	// The CHECKOUT is left alone (that disk state is why a box is reused), and
-	// so are the harness's own session store, which a run here continues (the
-	// home's own CLAUDE.md alone is put back there, [executor.Paths.ClaudeHomeInstructions]),
-	// and the digests of what it holds, without which an archive the box packed
+	// so are the harness's own session store, which a run here continues, and
+	// the digests of what it holds, without which an archive the box packed
 	// itself would be restored over the copy that ran on past it.
 	if strings.Contains(cleared, "/"+sandbox.WorkspaceSubdir) {
 		t.Fatalf("the clear reached into the checkout: %s", cleared)
 	}
-	if strings.Contains(strings.ReplaceAll(cleared, p.ClaudeConfigDir()+"/CLAUDE.md'", ""), p.ClaudeConfigDir()) {
+	if strings.Contains(cleared, p.ClaudeConfigDir()) {
 		t.Fatalf("the clear reached into the harness's own sessions: %s", cleared)
 	}
 	if strings.Contains(cleared, p.SessionDigests()) {

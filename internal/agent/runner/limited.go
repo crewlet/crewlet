@@ -17,14 +17,8 @@ type Limited struct {
 
 // Reseed is what the fresh run carrying the round on is told beside its brief.
 func (l Limited) Reseed() string {
-	out := "## A run before you on this task could not start its work\n\n" +
-		"Its model had reached its usage limit, so it did nothing. You run on another model, " +
-		"in a new session: what earlier turns did reaches you through this brief.\n\n"
-	if l.BoxKept {
-		out += "If a working tree is in front of you, read `git status`, `git diff` and `git log` " +
-			"before anything else.\n\n"
-	}
-	return out + "Do the task as it asks."
+	return unstarted("Its model had reached its usage limit, so it did nothing. You run on another model, in a new "+
+		"session", l.BoxKept)
 }
 
 // A limited round continues no session (the next member may be another harness),

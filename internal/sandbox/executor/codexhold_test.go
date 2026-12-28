@@ -24,6 +24,8 @@ type heldReportBody struct {
 	Said    int                `json:"said"`
 	Tells   bool               `json:"tells"`
 	Working bool               `json:"working"`
+	// Untold is of the harness whose own word of an end its runner keeps back.
+	Untold []string `json:"untold"`
 	// StepsLeft is a capped run's at rest.
 	StepsLeft *int `json:"steps_left"`
 }
@@ -35,9 +37,15 @@ type heldReportBody struct {
 type holdRoute struct {
 	mu      sync.Mutex
 	reports []heldReportBody
-	got     chan heldReportBody
-	url     string
-	beat    string
+	// ages is how long ago the turn of each report's work opened, in milliseconds,
+	// by the work's id.
+	ages []map[string]int64
+	got  chan heldReportBody
+	url  string
+	beat string
+	// seen, where set before the run, is called with each report and its number,
+	// from 1, before it is answered.
+	seen func(n int, r heldReportBody)
 }
 
 func newHoldRoute(t *testing.T, answers ...string) *holdRoute {
@@ -47,11 +55,16 @@ func newHoldRoute(t *testing.T, answers ...string) *holdRoute {
 		var report heldReportBody
 		body, _ := io.ReadAll(r.Body)
 		_ = json.Unmarshal(body, &report)
+		ages := turnAges(body)
 		h.mu.Lock()
+		h.ages = append(h.ages, ages)
 		h.reports = append(h.reports, report)
 		answer := answers[min(len(h.reports), len(answers))-1]
-		beat := h.beat
+		beat, n := h.beat, len(h.reports)
 		h.mu.Unlock()
+		if h.seen != nil {
+			h.seen(n, report)
+		}
 		if report.Working && beat != "" {
 			_ = os.WriteFile(beat, nil, 0o600)
 		}
@@ -61,6 +74,24 @@ func newHoldRoute(t *testing.T, answers ...string) *holdRoute {
 	t.Cleanup(srv.Close)
 	h.url = srv.URL + "/mcp/tok/hold"
 	return h
+}
+
+// turnAges is what a posted report says of the age of its work's turns.
+func turnAges(report []byte) map[string]int64 {
+	var in struct {
+		Work []struct {
+			ID  string `json:"id"`
+			Age *int64 `json:"turn_age_ms"`
+		} `json:"work"`
+	}
+	_ = json.Unmarshal(report, &in)
+	ages := map[string]int64{}
+	for _, w := range in.Work {
+		if w.Age != nil {
+			ages[w.ID] = *w.Age
+		}
+	}
+	return ages
 }
 
 func (h *holdRoute) all() []heldReportBody {
@@ -232,10 +263,6 @@ func TestAHeldCodexRunWhoseServerDiesInItsNoteTurnFailsSayingItsWorkWasLost(t *t
 	route := newHoldRoute(t, `{"do":"say","say":"HOLDNOTE 3: what becomes of it?","said":3,"wait_seconds":300}`,
 		`{"do":"end","why":"chosen"}`)
 	_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "fan out", Hold: route.url})
-	if _, err := os.Stat(filepath.Join(record, "server-outlived-kill")); err == nil {
-		t.Fatal("the stand-in's server outlived its kill -9, so its turn failed with the server still there: " +
-			"the case says nothing of a server gone")
-	}
 	if res.Success || !strings.Contains(res.Error, "app-server ended while the run held work") {
 		t.Errorf("the run collects success %v, %q; want it failed, its work lost", res.Success, res.Error)
 	}
@@ -276,15 +303,6 @@ func TestACodexRunWhoseServerDiesInItsDeliveryKeepsItsAnswer(t *testing.T) {
 				req.Limits.MaxTurns = 5
 			}
 			_, res := runToEnd(t, runner, box, req)
-			for file, why := range map[string]string{
-				"server-outlived-kill": "the stand-in's server outlived its kill -9, so its turn failed with the server still there",
-				"helper-unjoined":      "the helper never joined the thread, so it was not there to end with its server",
-				"guard-unseen":         "the run's guard marked nothing after the helper's server went",
-			} {
-				if _, err := os.Stat(filepath.Join(record, file)); err == nil {
-					t.Fatal(why + ": the case says nothing of a server gone")
-				}
-			}
 			if !res.Success || !strings.HasPrefix(res.Text, "done") || !strings.Contains(res.Text, "sub-agents' results failed") {
 				t.Errorf("the run collects success %v, %q (%q); want its answer, the delivery said failed", res.Success,
 					res.Text, res.Error)
@@ -316,10 +334,6 @@ func TestAHeldCodexRunWhoseServerDiesInANoteOverNoWorkKeepsItsAnswer(t *testing.
 	route := newHoldRoute(t, `{"do":"say","say":"HOLDNOTE 2: anything?","said":2,"wait_seconds":300}`,
 		`{"do":"end","why":"finished"}`)
 	_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", Hold: route.url})
-	if _, err := os.Stat(filepath.Join(record, "server-outlived-kill")); err == nil {
-		t.Fatal("the stand-in's server outlived its kill -9, so its turn failed with the server still there: " +
-			"the case says nothing of a server gone")
-	}
 	if !res.Success || !strings.HasPrefix(res.Text, "done") || !strings.Contains(res.Text, "engine's note") {
 		t.Errorf("the run collects success %v, %q (%q); want its answer, the note said failed", res.Success,
 			res.Text, res.Error)

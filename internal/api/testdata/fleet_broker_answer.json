@@ -44,6 +44,20 @@
       ]
     }
   ],
+  "away": [
+    {
+      "node": "node-d",
+      "peer": "X57jblDH",
+      "reason": "restart",
+      "state": "gone",
+      "by": "ada",
+      "by_kind": "human",
+      "operator_id": "session:0f3c",
+      "since": "2026-06-14T12:00:00Z",
+      "in_flight": 0,
+      "overdue": false
+    }
+  ],
   "group": {
     "cluster": "acme",
     "leader": "node-a",
@@ -68,6 +82,13 @@
         "current": false,
         "offline": true,
         "active": 5400000000000
+      },
+      {
+        "name": "node-d",
+        "peer": "X57jblDH",
+        "current": false,
+        "offline": true,
+        "active": 42000000000
       }
     ]
   },

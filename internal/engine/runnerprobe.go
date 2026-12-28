@@ -113,14 +113,14 @@ func (e *Engine) probeRunners(ctx context.Context) *coord.RunnerStatus {
 	if m := e.sandboxManager(); m != nil {
 		kube, _ = m.Provider(sandbox.Kubernetes)
 	}
-	return probeCells(ctx, spec, kube, time.Now().UTC())
+	return probeCells(ctx, spec, kube, e.boxOwner.host.id, time.Now().UTC())
 }
 
 // probeCells probes each cell when spec configures boxes, and says every cell
 // is unconfigured when it does not. kube is the kubernetes cell's backend, nil
-// where none is built.
+// where none is built, and engine this engine's id on its host.
 func probeCells(ctx context.Context, spec *config.SandboxProvider, kube sandbox.Provider,
-	now time.Time) *coord.RunnerStatus {
+	engine sandbox.EngineID, now time.Time) *coord.RunnerStatus {
 	cell := func(p config.Placement, probe func() sandbox.CellProbe) coord.RunnerCell {
 		if !slices.Contains(spec.Cells(), p) {
 			block := "local"
@@ -148,14 +148,14 @@ func probeCells(ctx context.Context, spec *config.SandboxProvider, kube sandbox.
 	}
 	return &coord.RunnerStatus{
 		Direct: cell(config.PlacementDirect, func() sandbox.CellProbe {
-			return sandbox.ProbeDirect(local.StateDir)
+			return sandbox.ProbeDirect(local.StateDir, engine)
 		}),
 		Container: cell(config.PlacementContainer, func() sandbox.CellProbe {
 			if local.Image == "" {
 				return sandbox.CellProbe{Detail: "providers.sandbox.local.image is not set",
 					Fix: "Set providers.sandbox.local.image to an image with the harness installed"}
 			}
-			return sandbox.ProbeContainer(ctx, string(local.Runtime))
+			return sandbox.ProbeContainer(ctx, string(local.Runtime), engine)
 		}),
 		Kubernetes: cell(config.PlacementKubernetes, func() sandbox.CellProbe {
 			return sandbox.ProbeKubernetes(ctx, kube)

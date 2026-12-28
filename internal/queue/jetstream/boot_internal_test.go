@@ -26,33 +26,32 @@ import (
 // linear in the store and cannot be stopped — a store whose recovery outran it
 // could otherwise never boot.
 //
-// The recovery is HELD by a named pipe in place of one stream's metadata file,
-// from the recovery's open of it until the boot's own report says the start ran
-// five listener budgets; then let go, and nats-server skips that stream. Held
-// by the boot's clock, not the test's, so a late-scheduled boot can neither
-// hang on the pipe nor be held for less than the budget.
+// A named pipe in place of a stream's checksum HOLDS the recovery (the metadata
+// is opened twice, and a second open, its writer gone, never returns) until the
+// boot's own report, never the test's clock, says the start ran five listener
+// budgets; then it is let go, and nats-server skips that stream.
 //
 // NOT PARALLEL: the report is a line on the process's logger.
 func TestARecoveryLongerThanTheListenerBudgetStillBoots(t *testing.T) {
 	reports := captureBootReports(t)
 	store := brokertest.TempDir(t)
 	seedAStream(t, store)
-	metas, err := filepath.Glob(filepath.Join(store, "jetstream", "*", "streams", "*", "meta.inf"))
-	if err != nil || len(metas) != 1 {
-		t.Fatalf("the seeded stream's metadata file: %v, %v", metas, err)
+	sums, err := filepath.Glob(filepath.Join(store, "jetstream", "*", "streams", "*", "meta.sum"))
+	if err != nil || len(sums) != 1 {
+		t.Fatalf("the seeded stream's checksum file: %v, %v", sums, err)
 	}
-	if err := os.Remove(metas[0]); err != nil {
-		t.Fatalf("remove the metadata file: %v", err)
+	if err := os.Remove(sums[0]); err != nil {
+		t.Fatalf("remove the checksum file: %v", err)
 	}
-	if err := syscall.Mkfifo(metas[0], 0o600); err != nil {
-		t.Fatalf("plant a pipe where the metadata file was: %v", err)
+	if err := syscall.Mkfifo(sums[0], 0o600); err != nil {
+		t.Fatalf("plant a pipe where the checksum file was: %v", err)
 	}
 	// THE PIPE'S OTHER END: the open returns once the recovery has opened
 	// the pipe, whose read then blocks until this end closes. A nil file is
 	// an open that failed.
 	writer := make(chan *os.File, 1)
 	go func() {
-		f, err := os.OpenFile(metas[0], os.O_WRONLY, 0)
+		f, err := os.OpenFile(sums[0], os.O_WRONLY, 0)
 		if err != nil {
 			writer <- nil
 			return
@@ -66,7 +65,7 @@ func TestARecoveryLongerThanTheListenerBudgetStillBoots(t *testing.T) {
 	opened := false
 	t.Cleanup(func() {
 		if !opened {
-			r, err := os.OpenFile(metas[0], os.O_RDONLY|syscall.O_NONBLOCK, 0)
+			r, err := os.OpenFile(sums[0], os.O_RDONLY|syscall.O_NONBLOCK, 0)
 			if err != nil {
 				return
 			}

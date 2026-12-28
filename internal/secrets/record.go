@@ -75,7 +75,7 @@ const (
 	SourceAPI Source = "api"
 
 	// SourceSetup is a value the dashboard's integration setup stored: a
-	// submitted form, or the GitHub App a person created from it.
+	// submitted form, or what an app handed over for a trip of a person's.
 	SourceSetup Source = "setup"
 
 	// SourceProvision is a credential an integration's provisioning pass
@@ -238,7 +238,7 @@ func CheckValue(value string) error {
 // that record, so it needs a widest form for the record to have one
 // (internal/coord's MaxSecretRecordBytes). 255, as a key id is: the longest
 // name a writer makes is crewlet-operator's, 90 bytes, and the engine's own
-// are under 64.
+// are at most 180, a value that a module's product renews.
 const MaxNameBytes = 255
 
 // checkNameBytes refuses a name past [MaxNameBytes], saying its length and

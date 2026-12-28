@@ -1,106 +1,5 @@
 {
   "$defs": {
-    "AWS": {
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "description": "Turn the integration on.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "provisioning": {
-          "$ref": "#/$defs/AWSProvisioning",
-          "description": "The Crewlet stack in the AWS account and the engine's certificate authority the agents' IAM roles are made with. Required when enabled."
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "AWSProvisioning": {
-      "additionalProperties": false,
-      "properties": {
-        "atlas_read": {
-          "description": "Add a read-only role for the atlas to the stack, so the atlas lists the account's Regions in use, instances, databases, load balancers, DNS zones, queues and bucket names. Off by default. Turning it on or off changes the CloudShell block: run it again, and paste its last line when it is on.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "certificate_authority": {
-          "description": "The engine's certificate authority: its P-256 private key, then its certificate, both PEM. Minted by the connect form and never shown; the stack's trust anchor holds only the certificate. It can sign in as the provisioner, which can create agent roles and attach the Crewlet levels.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        },
-        "connection": {
-          "description": "The stack's CrewletConnection output: five ARNs joined by commas, or seven where the stack holds the atlas's role, as the last line of the CloudShell block prints them. Until it is set, no agent's role can be made.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "home_region": {
-          "description": "Region code the Crewlet stack, its trust anchor and its profiles live in, such as eu-west-1.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "iam_read": {
-          "description": "Let every agent that is on read IAM users, groups, roles and policies. Off by default, since it shows the people in the account.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "regions": {
-          "description": "Region codes agents may work in; the stack refuses them every other Region. Empty is the home Region and us-east-1. Changing the list means updating the stack.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "slug": {
-          "description": "Short name every Crewlet name in the account carries, as crewlet-<slug>: up to 20 lowercase letters, digits and hyphens. Set when the certificate authority is minted, and fixed once the stack exists.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "AccessHistory": {
       "additionalProperties": false,
       "properties": {
@@ -268,67 +167,6 @@
           "description": "The most tokens one investigation may spend, charged to the company and no seat: 100000 to 20000000. Absent: 2000000.",
           "type": [
             "integer",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "AppStoreConnect": {
-      "additionalProperties": false,
-      "properties": {
-        "approvers": {
-          "description": "Optional. Handles of human seats asked first about a reply, a submission, a price or an account change an agent asks for. Only an administrator may answer; without this list every administrator is asked.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "connections": {
-          "additionalProperties": {
-            "$ref": "#/$defs/AppStoreConnectTeam"
-          },
-          "description": "The App Store Connect teams the agents work in, each under its connection id (lowercase letters, digits and hyphens, starting with a letter). Required when enabled.",
-          "type": [
-            "object",
-            "null"
-          ]
-        },
-        "enabled": {
-          "description": "Turn the integration on.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "AppStoreConnectTeam": {
-      "additionalProperties": false,
-      "properties": {
-        "issuer_id": {
-          "description": "The team's issuer ID, a UUID shown on Users and Access, Integrations, App Store Connect API.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
             "null"
           ]
         }
@@ -630,7 +468,7 @@
       "additionalProperties": false,
       "properties": {
         "backend": {
-          "description": "Which chat surface: chatlet, vendor, or none. Empty derives from integrations.slack and the seats' Slack apps.",
+          "description": "Which chat surface: chatlet, vendor, or none. Empty derives from integrations.slack, the seats' Slack apps and any connection to a module that is a chat.",
           "enum": [
             "chatlet",
             "vendor",
@@ -641,6 +479,19 @@
         },
         "chatlet": {
           "$ref": "#/$defs/ChatletConfig"
+        },
+        "status_phrases": {
+          "$ref": "#/$defs/StatusPhrases",
+          "description": "What the working indicator says in each phase, in place of the built-in lines."
+        },
+        "typing_status": {
+          "description": "When an agent shows that it is working on a message, on whichever chat the company runs (default always).",
+          "enum": [
+            "always",
+            "addressed",
+            "",
+            null
+          ]
         }
       },
       "type": [
@@ -666,80 +517,6 @@
           "minimum": 0,
           "type": [
             "integer",
-            "null"
-          ]
-        },
-        "typing_status": {
-          "description": "When to show the working indicator (default always).",
-          "enum": [
-            "always",
-            "addressed",
-            "",
-            null
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "Cloudflare": {
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "description": "Turn the integration on.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "provisioning": {
-          "$ref": "#/$defs/CloudflareProvisioning",
-          "description": "The Cloudflare account and the provisioner token the engine mints each agent's token with. Required when enabled."
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "CloudflareProvisioning": {
-      "additionalProperties": false,
-      "properties": {
-        "account_id": {
-          "description": "Cloudflare account ID (32 hexadecimal characters) the agents' tokens are created in.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "api_token": {
-          "description": "Account API token with Account API Tokens Write, Account Settings Read, Zone Read and every permission an agent level grants.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        },
-        "zones": {
-          "description": "Zone names the agents' tokens are scoped to. Empty means every zone in the account.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
             "null"
           ]
         }
@@ -1316,7 +1093,7 @@
       "additionalProperties": false,
       "properties": {
         "hosts": {
-          "description": "The hosts this variable's value may be sent to, each a host name or an IP address with an optional :port (github.com, gitlab.example.com:8443), matched whole against a mirror's or an import's URL, its port included (443 where none is written): at least one, at most 16, each once.",
+          "description": "The hosts this variable's value may be sent to, each a host name or an IP address with an optional :port (github.com, git.example.com:8443), matched whole against a mirror's or an import's URL, its port included (443 where none is written): at least one, at most 16, each once.",
           "items": {
             "type": [
               "string",
@@ -1577,6 +1354,74 @@
         "null"
       ]
     },
+    "Connection": {
+      "additionalProperties": false,
+      "properties": {
+        "approvers": {
+          "description": "Optional. Handles of human seats asked first about a call of a tool that asks an administrator, where the module has any. Only an administrator may allow or deny one.",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "base": {
+          "description": "For a product of a module that has several: the connection to that module it rests on, by its name here. The module is then that one's.",
+          "maxLength": 40,
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "module": {
+          "description": "The installed module this connects, by its name under modules. Absent: the one of the connection's own name. A second account at the same app is a second connection with a name of its own.",
+          "maxLength": 40,
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "product": {
+          "description": "With base: which of the module's products this connects. Absent: the one of the connection's own name.",
+          "maxLength": 40,
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "settings": {
+          "additionalProperties": {
+            "x-crewlet-secret": true
+          },
+          "description": "The answers to the module's form, each under its setting's name. A secret is written as a ${NAME} the engine keeps the value under.",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "spend": {
+          "$ref": "#/$defs/GrowthSpend",
+          "description": "Optional. The spending caps of each account agents may ask to spend on, in its currency, where the module has a tool that spends. An account without both caps refuses every spend call; reading and pausing go on."
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
     "ConversationSession": {
       "additionalProperties": false,
       "properties": {
@@ -1621,113 +1466,6 @@
           "minimum": 0,
           "type": [
             "integer",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "Datadog": {
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "description": "Turn the integration on.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "handle_tag": {
-          "description": "Monitor tag key naming the seat an alert wakes (default crewlet).",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "provisioning": {
-          "$ref": "#/$defs/DatadogProvisioning",
-          "description": "Inputs for provisioning agent identities at Datadog."
-        },
-        "route_to": {
-          "description": "Handle of the seat an alert naming no owner wakes; required when enabled.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "webhook_name": {
-          "description": "Name of the webhook the engine keeps at Datadog; monitors name it as @webhook-<name> (default crewlet). At most 255 characters.",
-          "maxLength": 255,
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "webhook_token": {
-          "description": "Shared token compared against X-Crewlet-Token; required when enabled.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "DatadogProvisioning": {
-      "additionalProperties": false,
-      "properties": {
-        "api_key": {
-          "description": "Datadog API key; says which organization.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        },
-        "app_key": {
-          "description": "Datadog application key; says which user acts.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        },
-        "email_domain": {
-          "description": "Domain agent service-account addresses are built under.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "site": {
-          "description": "Datadog region hostname, e.g. datadoghq.com.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
             "null"
           ]
         }
@@ -1790,7 +1528,7 @@
       "additionalProperties": false,
       "properties": {
         "branch": {
-          "description": "The branch a merge targets, or a deploy's changes merged into, as GitHub names it.",
+          "description": "The branch a merge targets, or a deploy's changes merged into, as the code host names it.",
           "type": [
             "string",
             "number",
@@ -1799,7 +1537,7 @@
           ]
         },
         "checks": {
-          "description": "The checks' names exactly as GitHub shows their check runs (a workflow job's name). At least one, at most 32, each at most 128 bytes.",
+          "description": "The checks' names exactly as the code host shows them (at GitHub, a workflow job's name). At least one, at most 32, each at most 128 bytes.",
           "items": {
             "type": [
               "string",
@@ -1814,7 +1552,7 @@
           ]
         },
         "repo": {
-          "description": "The repository on the company's GitHub, as owner/name.",
+          "description": "The repository at the company's code host, as owner/name.",
           "type": [
             "string",
             "number",
@@ -1882,7 +1620,7 @@
           ]
         },
         "kinds": {
-          "description": "The kinds of request this rule delegates: ssh_operate (an agent's command on a server as its operate user), pr_merge (merging a change at the head it was asked about, ask_to_merge) and deploy (deploying a commit that holds merged changes, ask_to_deploy). ad_spend, public_post, account_admin and other are never delegated.",
+          "description": "The kinds of request this rule delegates: ssh_operate (an agent's command on a server as its operate user), pr_merge (merging a change at the head it was asked about, ask_to_merge) and deploy (deploying a commit that holds merged changes, ask_to_deploy). spend, public_post, account_admin and other are never delegated.",
           "items": {
             "type": [
               "string",
@@ -1897,7 +1635,7 @@
           ]
         },
         "required_checks": {
-          "description": "Checks a GitHub repository's branch requires before a delegate's merge into it or deploy from it stands, beside any its branch protection or rulesets require: each passes only as a check run that completed with success on exactly the commit decided, reported by an app that is not one of the company's agents. Only for a rule of pr_merge or deploy. At most 64 entries, one per repository and branch.",
+          "description": "Checks a repository's branch requires before a delegate's merge into it or deploy from it stands, beside any its code host requires there: each passes only as one that ran and succeeded on exactly the commit decided, reported by somebody the code host names who is not one of the company's agents. Only for a rule of pr_merge or deploy. At most 64 entries, one per repository and branch.",
           "items": {
             "$ref": "#/$defs/DelegatedRequiredChecks"
           },
@@ -1941,15 +1679,39 @@
         "null"
       ]
     },
-    "DigitalOcean": {
+    "Email": {
       "additionalProperties": false,
       "properties": {
-        "atlas": {
-          "$ref": "#/$defs/DigitalOceanAtlas",
-          "description": "Optional. The read-only token the atlas reads the team's resources with. Without it the atlas shows the DigitalOcean account alone."
+        "budget": {
+          "$ref": "#/$defs/EmailBudget",
+          "description": "How many emails the whole company may receive and send, per calendar window on the company clock. A direction with no figure keeps its default: 200 received and 1000 sent a day. One with a figure replaces its default whole."
+        },
+        "checks": {
+          "$ref": "#/$defs/EmailChecks",
+          "description": "The models that read every email, in and out, before it goes any further: which ones, what they may spend, and what must never leave the company."
+        },
+        "contact": {
+          "description": "Where somebody who wrote to an agent can turn when that went wrong: an https address, such as https://example.com/contact, or an email address outside the agents' domain. Every refusal names it. At most 254 characters.",
+          "maxLength": 254,
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "domain": {
+          "description": "What stands behind the @ of every agent's address, handle@domain: a domain of the company's own, best a subdomain that carries no other mail, such as agents.example.com. At most 189 characters, which leaves room for the longest handle.",
+          "maxLength": 189,
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
         },
         "enabled": {
-          "description": "Turn the integration on.",
+          "description": "The one switch of agents' email. Absent or false: no agent has an address, and nothing takes or sends an email. This version of Crewlet can't run email yet, so true is refused.",
           "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
           "type": [
             "boolean",
@@ -1957,40 +1719,32 @@
             "null"
           ]
         },
-        "provisioning": {
-          "$ref": "#/$defs/DigitalOceanProvisioning",
-          "description": "The DigitalOcean team the agents' tokens act in. Required when enabled."
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "DigitalOceanAtlas": {
-      "additionalProperties": false,
-      "properties": {
-        "token": {
-          "description": "Reference to the sealed personal access token made for the atlas, with these Custom Scopes and no other: account:read, droplet:read, kubernetes:read, database:read, load_balancer:read, domain:read, app:read and project:read. A token that can change anything is refused.",
+        "footer": {
+          "description": "The company's details, which stand below every email an agent sends, over as many lines as you write: what the law asks of a business letter where you are, such as the registered name, the address and the register number, and a link to your privacy notice. At most 1000 characters. A credential is refused, and so is a ${VAR}, since nothing looks one up here.",
+          "maxLength": 1000,
           "type": [
             "string",
             "number",
             "boolean",
             "null"
-          ],
-          "x-crewlet-secret": true
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "DigitalOceanProvisioning": {
-      "additionalProperties": false,
-      "properties": {
-        "team": {
-          "description": "The DigitalOcean team the agents' tokens act in, by its name as the control panel's team menu shows it. The first agent's token proves it.",
+          ]
+        },
+        "postmaster": {
+          "description": "The agent, by handle, who reads what is written to postmaster and to abuse at the domain.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "seat_budget": {
+          "$ref": "#/$defs/EmailBudget",
+          "description": "How many emails each agent may receive and send, per calendar window on the company clock, unless its role's email_budget says otherwise. The company's budget holds as well. A direction with no figure keeps its default: 100 sent a day, and no limit on what an agent receives. One with a figure replaces its default whole."
+        },
+        "server_name": {
+          "description": "The mail server's own name, such as mx.agents.example.com: the one the domain's MX entry names, that it greets other mail servers with, and that its certificate is for. Not the domain itself.",
+          "maxLength": 253,
           "type": [
             "string",
             "number",
@@ -2004,25 +1758,16 @@
         "null"
       ]
     },
-    "Expo": {
+    "EmailBudget": {
       "additionalProperties": false,
       "properties": {
-        "atlas": {
-          "$ref": "#/$defs/ExpoAtlas",
-          "description": "Optional. The view-only robot the atlas reads the account's projects and builds as. Without it the atlas shows the Expo account alone."
+        "received": {
+          "$ref": "#/$defs/EmailsReceived",
+          "description": "The emails that may come in, counted once they have passed the spam rules. With no figure, the default, which for one agent is email.seat_budget's."
         },
-        "enabled": {
-          "description": "Turn the integration on.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "provisioning": {
-          "$ref": "#/$defs/ExpoProvisioning",
-          "description": "The Expo account the agents' robot users act for. Required when enabled."
+        "sent": {
+          "$ref": "#/$defs/EmailsSent",
+          "description": "The emails that may go out, each counted once however often its delivery is tried. With no figure, the default, which for one agent is email.seat_budget's."
         }
       },
       "type": [
@@ -2030,18 +1775,40 @@
         "null"
       ]
     },
-    "ExpoAtlas": {
+    "EmailChecks": {
       "additionalProperties": false,
       "properties": {
-        "token": {
-          "description": "Reference to the sealed access token of a robot user made for the atlas, holding the Viewer role on the account. A robot with any other role is refused.",
+        "model": {
+          "description": "The model that reads every email, in and out, before it goes any further: a providers.llm key or fleet:<key>, on a harness the engine can run with no tool of its own (Claude Code or pi), which turns the harness's own web tools off for the checks whatever the entry says.",
           "type": [
             "string",
             "number",
             "boolean",
             "null"
-          ],
-          "x-crewlet-secret": true
+          ]
+        },
+        "never_send": {
+          "description": "What must never leave the company in an email, in your own words, such as prices you have not published: the check of each email that goes out reads it. At most 4000 characters. A credential is refused: the text reaches every such check's prompt.",
+          "maxLength": 4000,
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "second_model": {
+          "description": "The model that has to agree before an email is refused, held to the same rule. It shares no entry with model, and is best another maker's, since what tricks one model often tricks others from the same maker.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "token_budget": {
+          "$ref": "#/$defs/TokenBudget",
+          "description": "The most tokens the two checks together may spend per calendar window on the company clock: day, week and month, each optional. Absent = no ceiling of their own; the company's own budget still applies. A ceiling at or above the company's on a window that holds it is warned of, since the company's is reached first."
         }
       },
       "type": [
@@ -2049,111 +1816,30 @@
         "null"
       ]
     },
-    "ExpoProvisioning": {
+    "EmailsReceived": {
       "additionalProperties": false,
       "properties": {
-        "account_name": {
-          "description": "Expo account or organization name, as it appears in expo.dev/accounts/<name>, that the agents' robot users act for.",
+        "day": {
+          "description": "Most emails one day may bring, local midnight to midnight on the company clock. Absent beside another window = no daily ceiling; 0 is refused.",
+          "minimum": 1,
           "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "GitHub": {
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "description": "Turn the integration on.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
+            "integer",
             "null"
           ]
         },
-        "provisioning": {
-          "$ref": "#/$defs/GitHubProvisioning",
-          "description": "Inputs the reconcile loop and the provisioning CLI both read."
-        },
-        "token": {
-          "description": "Organization token with admin:org_hook, for one organization-wide hook. Empty means each agent's own app carries its own.",
+        "month": {
+          "description": "Most emails one calendar month (on the company clock) may bring. Absent beside another window = no monthly ceiling; 0 is refused.",
+          "minimum": 1,
           "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        },
-        "url": {
-          "description": "Enterprise Server base URL, e.g. https://github.example.com. Empty = github.com.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
+            "integer",
             "null"
           ]
         },
-        "webhook_secret": {
-          "description": "HMAC secret for inbound deliveries; required when enabled.",
+        "week": {
+          "description": "Most emails one ISO week (from Monday, on the company clock) may bring. Absent beside another window = no weekly ceiling; 0 is refused.",
+          "minimum": 1,
           "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "GitHubProvisioning": {
-      "additionalProperties": false,
-      "properties": {
-        "org": {
-          "description": "GitHub organization holding the repositories.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "org_webhook": {
-          "description": "auto (one org hook where the credential may), true, or false.",
-          "enum": [
-            "auto",
-            "true",
-            "false",
-            true,
-            false,
-            "",
-            null
-          ]
-        },
-        "repos": {
-          "description": "owner/repo entries to hook individually.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
+            "integer",
             "null"
           ]
         }
@@ -2163,130 +1849,30 @@
         "null"
       ]
     },
-    "GitLab": {
+    "EmailsSent": {
       "additionalProperties": false,
       "properties": {
-        "enabled": {
-          "description": "Turn the integration on.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
+        "day": {
+          "description": "Most emails sent in one day, local midnight to midnight on the company clock. Absent beside another window = no daily ceiling; 0 is refused.",
+          "minimum": 1,
           "type": [
-            "boolean",
-            "string",
+            "integer",
             "null"
           ]
         },
-        "provisioning": {
-          "$ref": "#/$defs/GitLabProvisioning",
-          "description": "Inputs the reconcile loop and the provisioning CLI both read."
-        },
-        "signing_secret": {
-          "description": "Standard-Webhooks signing token; required when enabled.",
+        "month": {
+          "description": "Most emails sent in one calendar month (on the company clock). Absent beside another window = no monthly ceiling; 0 is refused.",
+          "minimum": 1,
           "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        },
-        "token": {
-          "description": "Read PAT (read_api) for participants-based routing and the atlas's read of the group; empty degrades routing.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        },
-        "url": {
-          "description": "Instance base URL, e.g. https://gitlab.com.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
+            "integer",
             "null"
           ]
         },
-        "webhook_name": {
-          "description": "Name every hook the engine registers on this instance carries; give two deployments watching one instance two names (default crewlet).",
+        "week": {
+          "description": "Most emails sent in one ISO week (from Monday, on the company clock). Absent beside another window = no weekly ceiling; 0 is refused.",
+          "minimum": 1,
           "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "GitLabProvisioning": {
-      "additionalProperties": false,
-      "properties": {
-        "admin_token": {
-          "description": "Personal access token with the full api scope, belonging to a group owner. Creates and removes the service accounts.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        },
-        "group": {
-          "description": "Top-level group the service accounts join.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "group_webhook": {
-          "description": "auto (one group hook if the plan allows), true, or false.",
-          "enum": [
-            "auto",
-            "true",
-            "false",
-            true,
-            false,
-            "",
-            null
-          ]
-        },
-        "mode": {
-          "description": "Where service accounts are owned: group (default, and all GitLab.com offers) or instance (self-managed only; needs an instance-administrator token).",
-          "enum": [
-            "group",
-            "instance",
-            "",
-            null
-          ]
-        },
-        "projects": {
-          "description": "Extra projects to join and hook.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "username_prefix": {
-          "description": "Prefix on each service-account username.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
+            "integer",
             "null"
           ]
         }
@@ -2745,23 +2331,22 @@
     "HumanContact": {
       "additionalProperties": false,
       "properties": {
+        "accounts": {
+          "additionalProperties": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          },
+          "description": "The person's accounts at connected apps, each under the connection's name in integrations: an app whose module says how it knows a person.",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
         "atlassian_account_id": {
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "github_login": {
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "gitlab_username": {
           "type": [
             "string",
             "number",
@@ -2843,7 +2428,9 @@
       ]
     },
     "Integrations": {
-      "additionalProperties": false,
+      "additionalProperties": {
+        "$ref": "#/$defs/Connection"
+      },
       "properties": {
         "admob": {
           "$ref": "#/$defs/AdMob",
@@ -2853,10 +2440,6 @@
           "$ref": "#/$defs/AdSense",
           "description": "AdSense: agents read and change website monetization through one Google sign-in by a person who manages the account, made as the company's own OAuth client. Absent = disabled."
         },
-        "app_store_connect": {
-          "$ref": "#/$defs/AppStoreConnect",
-          "description": "App Store Connect teams by their issuer IDs; each agent signs every call with its own team key, handed in on the Agents tab. Absent = disabled."
-        },
         "apple_ads": {
           "$ref": "#/$defs/AppleAds",
           "description": "Apple Ads API users, each one organization's client credentials and private key, through which the engine makes every Apple Ads Platform API call for the agents. Absent = disabled."
@@ -2865,10 +2448,6 @@
           "$ref": "#/$defs/Atlassian",
           "description": "Atlassian organization and its unscoped API key, used to create one service account per agent. Absent = accounts are made by hand."
         },
-        "aws": {
-          "$ref": "#/$defs/AWS",
-          "description": "The Crewlet stack in an AWS account and the engine's certificate authority, used to create one IAM role per agent through IAM Roles Anywhere. Absent = disabled."
-        },
         "check_interval_seconds": {
           "description": "How often a converged integration is read back, in seconds. 0 takes the default of 600; the floor is 60.",
           "type": [
@@ -2876,25 +2455,9 @@
             "null"
           ]
         },
-        "cloudflare": {
-          "$ref": "#/$defs/Cloudflare",
-          "description": "Cloudflare account and provisioner token, used to mint one account API token per agent. Absent = disabled."
-        },
         "confluence": {
           "$ref": "#/$defs/Confluence",
           "description": "Confluence instance or Cloud site, org read account and webhook secret. Absent = disabled."
-        },
-        "datadog": {
-          "$ref": "#/$defs/Datadog",
-          "description": "Datadog monitor alerts delivered as inbound events. Absent = disabled."
-        },
-        "digitalocean": {
-          "$ref": "#/$defs/DigitalOcean",
-          "description": "DigitalOcean team the agents' tokens act in: a person creates each agent's personal access token and pastes it. Absent = disabled."
-        },
-        "expo": {
-          "$ref": "#/$defs/Expo",
-          "description": "Expo account the agents' robot users act for: a person creates each agent's robot and pastes its token. Absent = disabled."
         },
         "forge_app_id": {
           "description": "Forge app id, verified against a relayed Cloud event's invocation token. Required for Jira or Confluence Cloud.",
@@ -2904,14 +2467,6 @@
             "boolean",
             "null"
           ]
-        },
-        "github": {
-          "$ref": "#/$defs/GitHub",
-          "description": "GitHub.com or Enterprise Server, webhook secret and provisioning. Absent = disabled."
-        },
-        "gitlab": {
-          "$ref": "#/$defs/GitLab",
-          "description": "GitLab instance, webhook signing and provisioning. Absent = disabled."
         },
         "google_ads": {
           "$ref": "#/$defs/GoogleAds",
@@ -2937,17 +2492,13 @@
           "$ref": "#/$defs/MetaAds",
           "description": "The company's Meta app and one system user's tokens, through which the engine makes every Marketing API call for the agents. Absent = disabled."
         },
-        "scaleway": {
-          "$ref": "#/$defs/Scaleway",
-          "description": "Scaleway Organization and provisioner key, used to make one IAM application, policy and API key per agent. Absent = disabled."
-        },
         "search_console": {
           "$ref": "#/$defs/SearchConsole",
           "description": "Google Search Console, with Site Verification and the Indexing API: agents read and manage properties as their own Google growth identity, through the Google Cloud connection's identity. Absent = disabled."
         },
         "slack": {
           "$ref": "#/$defs/Slack",
-          "description": "Slack working-indicator settings. Each seat carries its own app under role.integrations.slack. Absent = disabled."
+          "description": "Slack, where each seat has its own app under role.integrations.slack. Absent = disabled."
         },
         "ssh": {
           "$ref": "#/$defs/SSH",
@@ -3362,7 +2913,7 @@
           ]
         },
         "max_concurrent": {
-          "description": "Concurrent harness processes on this host; each holds 120 to 630 MiB on one turn. Executor runs are not counted: the node's cores and memory bound those, node.boxes at most.",
+          "description": "Concurrent harness processes on this host for each kind of caller (the seats, Ask Crewlet with the Advisor, Ask Crewlet's web searches, the checks of agents' email); each holds 120 to 630 MiB on one turn. Executor runs are not counted: the node's cores and memory bound those, node.boxes at most.",
           "minimum": 0,
           "type": [
             "integer",
@@ -3387,7 +2938,7 @@
           ]
         },
         "run_in": {
-          "description": "Where a seat's executor run on this entry happens. Empty = providers.sandbox.default_run_in.",
+          "description": "Where a seat's executor run on this entry happens. Where it is container, Ask Crewlet answers on the entry from a container of its own, with a shell and files; anywhere else it has neither. Empty = providers.sandbox.default_run_in.",
           "enum": [
             "direct",
             "container",
@@ -3450,7 +3001,7 @@
           ]
         },
         "kept_boxes_max_bytes": {
-          "description": "Most bytes the boxes each node keeps after their turn, for their conversation's next turn, may hold on state_dir's disk together with the boxes of its runs parked on a question. Unset = 32 GiB, about eight boxes of a cold Go build (4.08 GB) or 38 of a checkout and Claude Code (0.83 GB); 0 keeps no box; otherwise 5 GiB (one Go box) to 16 TiB. The node evicts the longest idle kept box past it, or while the disk has under 5 GiB free; a parked box is never evicted.",
+          "description": "Most bytes the boxes each node keeps after their turn, for their conversation's next turn, may hold on state_dir's disk together with the boxes of its runs parked on a question. Unset = 32 GiB, about eight boxes of a cold Go build (4.08 GB) or 38 of a checkout and Claude Code (0.83 GB); 0 keeps no box; otherwise 5 GiB (one Go box) to 16 TiB. The node evicts the longest idle kept box past it, or while the disk has under 5 GiB free; a parked box is never evicted. Where sealing an evicted box meets an outage (the coordination store, the executor log or the object store does not answer), a value set here is still never passed: the longest idle box is tried again for two minutes after its seal first fails, or for one upload of six minutes, then deleted with its uncommitted work. Unset, boxes are kept past 32 GiB instead, until the disk has under 5 GiB free; so writing the default down is not the same as leaving it unset.",
           "maximum": 17592186044416,
           "minimum": 0,
           "type": [
@@ -4137,6 +3688,48 @@
         "null"
       ]
     },
+    "Module": {
+      "additionalProperties": false,
+      "properties": {
+        "digest": {
+          "description": "The SHA-256 of the module's package, as sha256: and 64 hex digits. Every node runs the package with this digest and no other.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "source": {
+          "description": "The address the module was published to, without a version (ghcr.io/acme/crewlet-stripe). Absent for a module added as a file.",
+          "maxLength": 320,
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "version": {
+          "description": "The module's version, as its author numbers it (2.1.0).",
+          "maxLength": 40,
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "version",
+        "digest"
+      ],
+      "type": [
+        "object",
+        "null"
+      ]
+    },
     "Providers": {
       "additionalProperties": false,
       "properties": {
@@ -4241,6 +3834,10 @@
             "boolean",
             "null"
           ]
+        },
+        "email_budget": {
+          "$ref": "#/$defs/EmailBudget",
+          "description": "Agent seats only. How many emails this agent may receive and send, per calendar window on the company clock, on top of the company's email.budget. A direction with no figure is held to email.seat_budget. One with a figure replaces it whole."
         },
         "goal": {
           "description": "What this seat is for; reaches its prompt.",
@@ -4575,44 +4172,6 @@
         "null"
       ]
     },
-    "RoleAWS": {
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "description": "Whether this agent has its own IAM role. Off attaches AWS's deny-all policy and detaches its levels; the role and its CloudTrail history stay.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "grants": {
-          "description": "AWS managed policies, by ARN, this agent's role holds beside its level, each still held to the seat boundary, added on the Agents tab or by approving the agent's request.",
-          "items": {
-            "$ref": "#/$defs/SeatGrant"
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "level": {
-          "description": "read (the default): describe and list compute, networking, containers, functions, databases, DNS and CDN, read metrics and CloudWatch Logs, and list object names, with no object, parameter or secret contents. operate: read plus starting, stopping, rebooting and scaling, invoking functions, invalidating the CDN, editing alarms and reading and writing S3 objects. administer: operate plus managing those services whole, which can leave access behind such as key pairs, user data and bucket policies.",
-          "enum": [
-            "read",
-            "operate",
-            "administer",
-            "",
-            null
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "RoleAdMob": {
       "additionalProperties": false,
       "properties": {
@@ -4691,58 +4250,6 @@
             "administer",
             "",
             null
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "RoleAppStoreConnect": {
-      "additionalProperties": false,
-      "properties": {
-        "apps": {
-          "description": "Apple IDs of the apps this agent may touch, in the team its own key is in. Required while enabled.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "enabled": {
-          "description": "Whether this agent may use App Store Connect through the engine's tools, each call signed with its own team key, which a person hands in on the Agents tab.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "level": {
-          "description": "read (the default): reads apps, listings, reviews, TestFlight, reports. operate: also edits drafts and internal testing, and asks an administrator for anything customers or external testers see. administer: also asks for account changes (users, certificates, devices, profiles) and deletes.",
-          "enum": [
-            "read",
-            "operate",
-            "administer",
-            "",
-            null
-          ]
-        },
-        "team_resources": {
-          "description": "Optional. Let this agent reach the team's resources no app owns (users, devices, certificates, profiles, sandbox testers, reports across apps), within its level.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
           ]
         }
       },
@@ -4853,45 +4360,6 @@
         "null"
       ]
     },
-    "RoleCloudflare": {
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "description": "Whether this agent has its own Cloudflare token. Off deletes the token.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "grants": {
-          "description": "Cloudflare permission groups this agent's token holds beside its level, each added on the Agents tab or by approving the agent's request.",
-          "items": {
-            "$ref": "#/$defs/SeatGrant"
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "level": {
-          "description": "read (the default): zone, DNS, cache, firewall and WAF rule, IP list, SSL and analytics reads. operate: read plus cache purge and cache rule edits. configure: operate plus compression rule edits and every zone setting, the SSL mode and security level included. secure: configure plus WAF rule and IP list edits.",
-          "enum": [
-            "read",
-            "operate",
-            "configure",
-            "secure",
-            "",
-            null
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "RoleCode": {
       "additionalProperties": false,
       "properties": {
@@ -4968,11 +4436,11 @@
         "null"
       ]
     },
-    "RoleDatadog": {
+    "RoleConnection": {
       "additionalProperties": false,
       "properties": {
         "enabled": {
-          "description": "Whether this agent has a Datadog service account. Off disables the account and keeps it.",
+          "description": "Whether this agent uses the integration.",
           "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
           "type": [
             "boolean",
@@ -4980,110 +4448,23 @@
             "null"
           ]
         },
-        "role": {
-          "description": "Datadog role id (GET /api/v2/roles), managed or custom.",
+        "grants": {
+          "description": "Permissions the agent holds beside its level, where the module has any to give. The integration's Agents tab writes them.",
+          "items": {
+            "$ref": "#/$defs/SeatGrant"
+          },
           "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "RoleDigitalOcean": {
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "description": "Whether this agent has its own DigitalOcean personal access token, which a person creates in the control panel and pastes. Off revokes the token at DigitalOcean and clears its sealed copy.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
+            "array",
             "null"
           ]
         },
         "level": {
-          "description": "The token's DigitalOcean scopes. read (the default): reads Droplets, volumes, networking, DNS, databases, Kubernetes, apps and monitoring. operate: read plus creating, changing and deleting them. administer: operate plus cluster credentials, database passwords and consoles, which can outlive the token.",
-          "enum": [
-            "read",
-            "operate",
-            "administer",
-            "",
-            null
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "RoleExpo": {
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "description": "Whether this agent has its own Expo robot user, which a person creates at Expo and pastes the token of. Off clears its sealed token.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "level": {
-          "description": "The robot's Expo role. viewer (the default): views all projects. runner: views projects and performs low-risk actions on them. developer: creates builds, publishes updates to unprotected channels and manages credentials. release_manager: developer plus protected channels.",
-          "enum": [
-            "viewer",
-            "runner",
-            "developer",
-            "release_manager",
-            "",
-            null
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "RoleGitHub": {
-      "additionalProperties": false,
-      "properties": {
-        "app_id": {
-          "description": "Numeric id of this seat's GitHub App. Written by the engine.",
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "app_slug": {
-          "description": "Slug of this seat's GitHub App; the bot login derives from it.",
+          "description": "What the agent may do there: one of the levels the module has. Absent: the module's first, which is the least.",
+          "maxLength": 200,
           "type": [
             "string",
             "number",
             "boolean",
-            "null"
-          ]
-        },
-        "enabled": {
-          "description": "Whether this agent has its own GitHub App. Off suspends the installation and keeps the app.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "installation_id": {
-          "description": "Installation of this seat's app on the organization. Written by the engine.",
-          "type": [
-            "integer",
             "null"
           ]
         },
@@ -5096,24 +4477,14 @@
               "null"
             ]
           },
-          "description": "GitHub App permissions (contents, issues, pull_requests, checks, actions, deployments, workflows), each read or write; absent is No access.",
+          "description": "What the agent holds of each of the app's permissions, where the module gives them one by one in place of levels: read or write, each under the name the vendor's API has for it. One left out is No access.",
           "type": [
             "object",
             "null"
           ]
         },
-        "private_key": {
-          "description": "Reference to this seat's sealed GitHub App key. Returned by GitHub once.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        },
-        "repos": {
-          "description": "Repositories this seat works in, as owner/name. Empty means all the installation covers.",
+        "scope": {
+          "description": "What the agent is narrowed to, where the module has a scope, such as the zones it may work on. Absent: what the module says an agent without one reaches.",
           "items": {
             "type": [
               "string",
@@ -5127,60 +4498,11 @@
             "null"
           ]
         },
-        "webhook_secret": {
-          "description": "Reference to this seat's sealed GitHub App webhook secret. Returned by GitHub once.",
+        "settings": {
+          "additionalProperties": {},
+          "description": "The answers to what the module asks about each agent, each under its setting's name. Never a secret: an agent's own is kept sealed, apart from the settings.",
           "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "RoleGitLab": {
-      "additionalProperties": false,
-      "properties": {
-        "access_level": {
-          "description": "GitLab role: 10 Guest, 15 Planner, 20 Reporter, 30 Developer, 40 Maintainer, 50 Owner.",
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "enabled": {
-          "description": "Whether this agent has a GitLab service account. Off blocks the account and keeps it.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "member_role_id": {
-          "description": "GitLab custom role id (Ultimate), instead of access_level.",
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "projects": {
-          "description": "Projects this agent is a member of; empty means the whole group.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
+            "object",
             "null"
           ]
         }
@@ -5381,7 +4703,9 @@
       ]
     },
     "RoleIntegrations": {
-      "additionalProperties": false,
+      "additionalProperties": {
+        "$ref": "#/$defs/RoleConnection"
+      },
       "properties": {
         "admob": {
           "$ref": "#/$defs/RoleAdMob",
@@ -5391,45 +4715,13 @@
           "$ref": "#/$defs/RoleAdSense",
           "description": "This seat's AdSense access: whether it is on, its level and its publisher accounts."
         },
-        "app_store_connect": {
-          "$ref": "#/$defs/RoleAppStoreConnect",
-          "description": "This seat's App Store Connect access: whether it is on, its level and its apps."
-        },
         "apple_ads": {
           "$ref": "#/$defs/RoleAppleAds",
           "description": "This seat's Apple Ads access: whether it is on, its level and its ad accounts."
         },
-        "aws": {
-          "$ref": "#/$defs/RoleAWS",
-          "description": "This seat's own IAM role: whether it is on and its level."
-        },
-        "cloudflare": {
-          "$ref": "#/$defs/RoleCloudflare",
-          "description": "This seat's own Cloudflare account API token: whether it is on and its level."
-        },
         "confluence": {
           "$ref": "#/$defs/RoleConfluence",
           "description": "This seat's Confluence access: whether it is on, its space role and its spaces."
-        },
-        "datadog": {
-          "$ref": "#/$defs/RoleDatadog",
-          "description": "This seat's Datadog service account: whether it is on and its role."
-        },
-        "digitalocean": {
-          "$ref": "#/$defs/RoleDigitalOcean",
-          "description": "This seat's own DigitalOcean personal access token: whether it is on and its level."
-        },
-        "expo": {
-          "$ref": "#/$defs/RoleExpo",
-          "description": "This seat's own Expo robot user: whether it is on and its level."
-        },
-        "github": {
-          "$ref": "#/$defs/RoleGitHub",
-          "description": "This seat's own GitHub App: whether it is on, its permissions, and where."
-        },
-        "gitlab": {
-          "$ref": "#/$defs/RoleGitLab",
-          "description": "This seat's GitLab service account: whether it is on, its role and its projects."
         },
         "google_ads": {
           "$ref": "#/$defs/RoleGoogleAds",
@@ -5454,10 +4746,6 @@
         "meta_ads": {
           "$ref": "#/$defs/RoleMetaAds",
           "description": "This seat's Meta Ads access: whether it is on, its level, its ad accounts and whether it reaches what no ad account owns."
-        },
-        "scaleway": {
-          "$ref": "#/$defs/RoleScaleway",
-          "description": "This seat's own Scaleway IAM application: whether it is on, its level and its projects."
         },
         "search_console": {
           "$ref": "#/$defs/RoleSearchConsole",
@@ -5773,59 +5061,6 @@
       "properties": {
         "servers": {
           "description": "MCP servers that run in this seat's executor box; its tool bridge serves every other.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "RoleScaleway": {
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "description": "Whether this agent has its own Scaleway IAM application, policy and API key. Off deletes all three.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "grants": {
-          "description": "Scaleway permission sets this agent's policy holds beside its level, each on some projects (its own projects where it names none) or the Organization, added on the Agents tab or by approving the agent's request.",
-          "items": {
-            "$ref": "#/$defs/SeatGrant"
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "level": {
-          "description": "read (the default): servers, storage, networks, DNS and databases in its projects, plus the audit trail. operate: read plus restarting servers and changing firewalls, IPs, load balancers and private networks. administer: operate plus creating and changing servers, disks, databases, Kubernetes and the registry, which can leave access behind; granting it needs a fresh sign-in.",
-          "enum": [
-            "read",
-            "operate",
-            "administer",
-            "",
-            null
-          ]
-        },
-        "projects": {
-          "description": "Scaleway project IDs this agent's policy grants its level on. Required when enabled: an agent in no project can reach nothing.",
           "items": {
             "type": [
               "string",
@@ -6246,7 +5481,7 @@
           ]
         },
         "host_grace_seconds": {
-          "description": "How long a node that launched boxes may be absent or silent before its runs are recorded lost or released; also the orphan reaper's cutoff on its box root. Not a run cap. Unset = 900s.",
+          "description": "How long a node that launched boxes may be absent or silent before its runs, once another node holds their agents, are recorded lost or released, and how long a conversation waits for its box on a silent one; also the orphan reaper's cutoff on its box root. Not a run cap. Unset = 900s.",
           "minimum": 0,
           "type": [
             "number",
@@ -6386,74 +5621,6 @@
         "null"
       ]
     },
-    "Scaleway": {
-      "additionalProperties": false,
-      "properties": {
-        "atlas": {
-          "description": "See more in Atlas: the engine makes a read-only IAM application named for Atlas, with its own policy and API key, and reads the Organization's servers, clusters, databases, load balancers, bucket names, DNS zones, containers and functions under it. Off deletes the application, its policy and its key.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "enabled": {
-          "description": "Turn the integration on.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "provisioning": {
-          "$ref": "#/$defs/ScalewayProvisioning",
-          "description": "The Scaleway Organization and the provisioner key the engine makes each agent's IAM application, policy and API key with. Required when enabled."
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "ScalewayProvisioning": {
-      "additionalProperties": false,
-      "properties": {
-        "access_key": {
-          "description": "Access key of the provisioner application's API key: SCW followed by 17 capital letters or digits.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "organization_id": {
-          "description": "Scaleway Organization ID (a UUID) the agents' IAM applications are created in.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "secret_key": {
-          "description": "Secret key of the provisioner API key, whose application holds IAMApplicationManager, IAMPolicyManager and ProjectReadOnly on the Organization. It can mint keys for, and grant anything to, any application in the Organization: give it a short expiry and rotate it.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "Schedule": {
       "additionalProperties": false,
       "properties": {
@@ -6529,7 +5696,7 @@
       "additionalProperties": false,
       "properties": {
         "catchup_max_seconds": {
-          "description": "Upper clamp on the missed-tick catchup window, and how late any fire may be sent (never under three ticks or 30 seconds).",
+          "description": "Upper clamp on the missed-tick catchup window, and how late any fire may be sent (never under one tick more than three ticks or 30 seconds, whichever is longer).",
           "minimum": 0,
           "type": [
             "integer",
@@ -6661,14 +5828,7 @@
           "description": "Integration whose per-seat credential this server reads.",
           "enum": [
             "atlassian",
-            "cloudflare",
-            "datadog",
-            "digitalocean",
-            "expo",
-            "github",
-            "gitlab",
             "google_cloud",
-            "scaleway",
             "slack",
             "",
             null
@@ -6744,7 +5904,7 @@
           ]
         },
         "permission": {
-          "description": "The permission granted, as the integration's catalogue names it (a Cloudflare permission group, such as Origin Write).",
+          "description": "The permission granted, as the integration's catalogue names it.",
           "maxLength": 200,
           "type": [
             "string",
@@ -6781,7 +5941,7 @@
           ]
         },
         "scope": {
-          "description": "What the permission applies to, such as Cloudflare zone names. Empty is its whole reach: every zone the company's agents reach for a zone permission, the account for an account one.",
+          "description": "What the permission applies to, such as project ids. Empty is its whole reach on the company's connection.",
           "items": {
             "type": [
               "string",
@@ -6804,7 +5964,7 @@
               "const": ""
             }
           ],
-          "description": "What the change the agent asked the grant for changes, as the integration names it (a Scaleway bucket), which the engine copies from the request; absent for one a person added.",
+          "description": "What the change the agent asked the grant for changes, as the integration names it (a bucket), which the engine copies from the request; absent for one a person added.",
           "type": [
             "string",
             "number",
@@ -6823,6 +5983,13 @@
       "properties": {
         "idle_timeout_seconds": {
           "description": "How long a session lives unused before its person signs in again: 900 to 2592000 seconds (15 minutes to 30 days). Empty is 43200 (12 hours).",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "issuer_grace_seconds": {
+          "description": "How long a session opened through the node's OpenID Connect issuer goes on while the issuer doesn't confirm it, past the hour in which it is asked: 0 to 86400 seconds (none to 1 day). Empty is 14400 (4 hours). At most the node's api.auth.limits.max_issuer_grace.",
           "type": [
             "number",
             "null"
@@ -6886,18 +6053,6 @@
             "null"
           ],
           "x-crewlet-secret": true
-        },
-        "status_phrases": {
-          "$ref": "#/$defs/StatusPhrases"
-        },
-        "typing_status": {
-          "description": "When to show the working indicator (default always).",
-          "enum": [
-            "always",
-            "addressed",
-            "",
-            null
-          ]
         }
       },
       "type": [
@@ -7026,7 +6181,7 @@
           ]
         },
         "executor_min_budget_tokens": {
-          "description": "Fixed part of an executor launch's budget floor, counted beside the launch's brief: below the two, the launch is refused and the seat parked (default 66300; 0 = no floor for a launch whose session context is unknown).",
+          "description": "Fixed part of an executor launch's budget floor, counted beside the launch's brief: below the two, the launch is refused and the seat parked (default 55000; 0 = no floor for a launch whose session context is unknown).",
           "minimum": 0,
           "type": [
             "integer",
@@ -7299,6 +6454,10 @@
     "diagnostics": {
       "$ref": "#/$defs/Diagnostics"
     },
+    "email": {
+      "$ref": "#/$defs/Email",
+      "description": "Agents' email: an address for every agent, at a mail server inside the engine. Absent: off."
+    },
     "inbox": {
       "$ref": "#/$defs/Inbox"
     },
@@ -7328,6 +6487,16 @@
         "string",
         "number",
         "boolean",
+        "null"
+      ]
+    },
+    "modules": {
+      "additionalProperties": {
+        "$ref": "#/$defs/Module"
+      },
+      "description": "Integrations the company installed beside the engine's own, each under the name it is connected by (small letters, digits, single underscores).",
+      "type": [
+        "object",
         "null"
       ]
     },
@@ -7385,7 +6554,7 @@
       "$ref": "#/$defs/Providers"
     },
     "public_hosts": {
-      "description": "The company's own public hosts on no integrated DNS (www.acme.example), which a check may read anonymously over https. Its Cloudflare zones and the atlas's public addresses are read without listing them.",
+      "description": "The company's own public hosts on no integrated DNS (www.acme.example), which a check may read anonymously over https. The zones and the public addresses its atlas holds are read without listing them.",
       "items": {
         "type": [
           "string",
@@ -7411,21 +6580,6 @@
     },
     "scheduling": {
       "$ref": "#/$defs/Scheduling"
-    },
-    "seat_access_migrated": {
-      "description": "Integrations whose agent seats state their access per seat. Written by the engine's migration.",
-      "items": {
-        "type": [
-          "string",
-          "number",
-          "boolean",
-          "null"
-        ]
-      },
-      "type": [
-        "array",
-        "null"
-      ]
     },
     "sign_in": {
       "$ref": "#/$defs/SignIn"

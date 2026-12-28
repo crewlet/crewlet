@@ -187,15 +187,15 @@ func TestSettingASecretSendsTheRawValue(t *testing.T) {
 	node := newFakeSecretsNode(t)
 	value := "-----BEGIN KEY-----\nline two\n\ttabbed \n"
 
-	if _, err := node.client(t).Set(t.Context(), "GL_TOKEN", value,
+	if _, err := node.client(t).Set(t.Context(), "GH_TOKEN", value,
 		secrets.Author{Name: "ignored"}, secrets.SourceCLI, time.Now()); err != nil {
 		t.Fatalf("set: %v", err)
 	}
 	if node.last.body != value {
 		t.Errorf("the node received %q, want the value byte for byte", node.last.body)
 	}
-	if node.last.method != http.MethodPut || node.last.path != "/secrets/GL_TOKEN" {
-		t.Errorf("%s %s, want PUT /secrets/GL_TOKEN", node.last.method, node.last.path)
+	if node.last.method != http.MethodPut || node.last.path != "/secrets/GH_TOKEN" {
+		t.Errorf("%s %s, want PUT /secrets/GH_TOKEN", node.last.method, node.last.path)
 	}
 	if node.last.query != "" {
 		t.Errorf("query = %q, want none: the node's route stamps its own source "+
@@ -215,11 +215,11 @@ func TestSettingASecretSendsTheRawValue(t *testing.T) {
 func TestASecretWriteReportsTheAuthorTheNodeRecorded(t *testing.T) {
 	t.Parallel()
 	node := newFakeSecretsNode(t)
-	node.body = `{"name":"GL_TOKEN","bytes":5,"key_id":"k1",` +
+	node.body = `{"name":"GH_TOKEN","bytes":5,"key_id":"k1",` +
 		`"updated_by":"jane.doe","updated_by_kind":"operator",` +
 		`"operator_id":"pat:0192f00d-0000-7000-8000-00000000000a"}`
 
-	written, err := node.client(t).Set(t.Context(), "GL_TOKEN", "value",
+	written, err := node.client(t).Set(t.Context(), "GH_TOKEN", "value",
 		secrets.Author{Name: "shell-user", Kind: "operator"}, secrets.SourceCLI, time.Now())
 	if err != nil {
 		t.Fatalf("set: %v", err)
@@ -615,20 +615,20 @@ func TestUnsetReportsWhetherARowWent(t *testing.T) {
 func TestAnUnsetThroughANodeSaysWhatItsReactivationDid(t *testing.T) {
 	t.Parallel()
 	node := newFakeSecretsNode(t)
-	node.body = `{"removed":true,"read_by":["integrations.gitlab.token"],` +
+	node.body = `{"removed":true,"read_by":["integrations.jira.token"],` +
 		`"reload":{"revision_id":"r-9","epoch":12}}`
 	cfg := bootstrapWithKeyring(t, "k1")
 
 	var out, errs bytes.Buffer
-	err := runIn(invocation{environ: tokenEnviron("ops-token")}, []string{"secrets", "unset", "GL_TOKEN",
+	err := runIn(invocation{environ: tokenEnviron("ops-token")}, []string{"secrets", "unset", "GH_TOKEN",
 		"-config", cfg, "-api", node.server.URL}, &out, &errs)
 	if err != nil {
 		t.Fatalf("unset: %v\n%s", err, errs.String())
 	}
-	if node.last.method != http.MethodDelete || node.last.path != "/secrets/GL_TOKEN" {
+	if node.last.method != http.MethodDelete || node.last.path != "/secrets/GH_TOKEN" {
 		t.Fatalf("the node saw %s %s", node.last.method, node.last.path)
 	}
-	for _, want := range []string{"removed GL_TOKEN\n", "written to ", node.server.URL,
+	for _, want := range []string{"removed GH_TOKEN\n", "written to ", node.server.URL,
 		removalReloadNote(&configapi.Reloaded{RevisionID: "r-9", Epoch: 12})} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("unset said %q, want it to carry %q", out.String(), want)
@@ -650,19 +650,19 @@ func TestAnUnsetThroughANodeSaysWhatItsReactivationDid(t *testing.T) {
 func TestTheCommandWritesThroughTheNamedNode(t *testing.T) {
 	t.Parallel()
 	node := newFakeSecretsNode(t)
-	node.body = `{"read_by":["integrations.gitlab.token"],"reload":{"revision_id":"r-9","epoch":12}}`
+	node.body = `{"read_by":["integrations.jira.token"],"reload":{"revision_id":"r-9","epoch":12}}`
 	cfg := bootstrapWithKeyring(t, "k1")
 
 	var out, errs bytes.Buffer
-	err := runIn(invocation{environ: tokenEnviron("ops-token")}, []string{"secrets", "set", "GL_TOKEN", "-value", "glpat-x",
+	err := runIn(invocation{environ: tokenEnviron("ops-token")}, []string{"secrets", "set", "GH_TOKEN", "-value", "tok-x",
 		"-config", cfg, "-api", node.server.URL}, &out, &errs)
 	if err != nil {
 		t.Fatalf("set: %v\n%s", err, errs.String())
 	}
-	if node.last.method != http.MethodPut || node.last.path != "/secrets/GL_TOKEN" {
+	if node.last.method != http.MethodPut || node.last.path != "/secrets/GH_TOKEN" {
 		t.Fatalf("the node saw %s %s", node.last.method, node.last.path)
 	}
-	if node.last.body != "glpat-x" {
+	if node.last.body != "tok-x" {
 		t.Errorf("the node received %q", node.last.body)
 	}
 	if !strings.Contains(out.String(), node.server.URL) {
@@ -725,15 +725,15 @@ func TestTheSecretsCommandReachesANamedNodeWithNoTierAHere(t *testing.T) {
 		method, path, query string
 		says                string
 	}{
-		{[]string{"list"}, `{"secrets":[{"name":"GL_TOKEN","key_id":"k1"}]}`,
-			http.MethodGet, "/secrets", "", "GL_TOKEN"},
-		{[]string{"set", "GL_TOKEN", "-value", "glpat-new"},
+		{[]string{"list"}, `{"secrets":[{"name":"GH_TOKEN","key_id":"k1"}]}`,
+			http.MethodGet, "/secrets", "", "GH_TOKEN"},
+		{[]string{"set", "GH_TOKEN", "-value", "tok-new"},
 			`{"updated_by":"token:ops","updated_by_kind":"operator"}`,
-			http.MethodPut, "/secrets/GL_TOKEN", "", "stored GL_TOKEN"},
-		{[]string{"get", "GL_TOKEN", "-reveal"}, `{"name":"GL_TOKEN","value":"glpat-new"}`,
-			http.MethodGet, "/secrets/GL_TOKEN", "reveal=true", "glpat-new"},
-		{[]string{"unset", "GL_TOKEN"}, `{"removed":true}`,
-			http.MethodDelete, "/secrets/GL_TOKEN", "", "removed GL_TOKEN"},
+			http.MethodPut, "/secrets/GH_TOKEN", "", "stored GH_TOKEN"},
+		{[]string{"get", "GH_TOKEN", "-reveal"}, `{"name":"GH_TOKEN","value":"tok-new"}`,
+			http.MethodGet, "/secrets/GH_TOKEN", "reveal=true", "tok-new"},
+		{[]string{"unset", "GH_TOKEN"}, `{"removed":true}`,
+			http.MethodDelete, "/secrets/GH_TOKEN", "", "removed GH_TOKEN"},
 	} {
 		out, err := secretsVia(step.answer, append(step.args, "-api", node.server.URL)...)
 		if err != nil {
@@ -794,7 +794,7 @@ func TestAWriteWithTheEngineStoppedSaysWhereItWentAndWhoReadsIt(t *testing.T) {
 	t.Parallel()
 	cfg := bootstrapWithKeyring(t, "k1")
 	var out, errs bytes.Buffer
-	err := run([]string{"secrets", "set", "GL_TOKEN", "-value", "v", "-config", cfg},
+	err := run([]string{"secrets", "set", "GH_TOKEN", "-value", "v", "-config", cfg},
 		&out, &errs)
 	if err != nil {
 		t.Fatalf("set: %v\n%s", err, errs.String())
@@ -926,7 +926,7 @@ func TestASetOfValuesIsReadInRequestsOfTheNodesSize(t *testing.T) {
 	}
 	node := newRevealNode(t, held)
 	client, err := newSecretsClient(tokenEnviron("ops-token"), bootWithAPI(t, "127.0.0.1", 1, ""),
-		node.server.URL, storeRun{command: "crewlet gitlab provision", reveals: true})
+		node.server.URL, storeRun{command: "crewlet jira provision", reveals: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -968,7 +968,7 @@ func TestARefusedBatchFailsTheWholeRead(t *testing.T) {
 	node := newRevealNode(t, map[string]string{"A": "a"})
 	node.refuse = http.StatusForbidden
 	client, err := newSecretsClient(tokenEnviron("ops-token"), bootWithAPI(t, "127.0.0.1", 1, ""),
-		node.server.URL, storeRun{command: "crewlet gitlab provision", reveals: true})
+		node.server.URL, storeRun{command: "crewlet jira provision", reveals: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1263,14 +1263,14 @@ func TestSettingSeveralSecretsIsOneActivation(t *testing.T) {
 // so a value rotated while the run went on is not written back over.
 func TestAProvisioningRunThroughANodeReactivatesOnce(t *testing.T) {
 	t.Parallel()
-	names := []string{"GITLAB_TOKEN_CEO", "GITLAB_TOKEN_QA", "GITLAB_TOKEN_SWE"}
+	names := []string{"JIRA_TOKEN_CEO", "JIRA_TOKEN_QA", "JIRA_TOKEN_SWE"}
 	company := &nodeCompany{reads: map[string][]string{}}
 	for _, name := range names {
-		company.reads[name] = []string{"roles.integrations.gitlab.token"}
+		company.reads[name] = []string{"roles.integrations.jira.token"}
 	}
 	client, sink := nodeSinkOver(t, company)
 	for _, name := range names {
-		if err := sink.Record(t.Context(), name, "glpat-"+name); err != nil {
+		if err := sink.Record(t.Context(), name, "tok-"+name); err != nil {
 			t.Fatalf("record %s: %v", name, err)
 		}
 	}
@@ -1282,7 +1282,7 @@ func TestAProvisioningRunThroughANodeReactivatesOnce(t *testing.T) {
 		t.Fatalf("the minted values are not durable before the flush: (%v, %v)", held, err)
 	}
 	// SOMEBODY ROTATES ONE meanwhile, and the flush must not undo it.
-	if _, err := client.Set(t.Context(), "GITLAB_TOKEN_QA", "glpat-rotated", secrets.Author{},
+	if _, err := client.Set(t.Context(), "JIRA_TOKEN_QA", "tok-rotated", secrets.Author{},
 		secrets.SourceCLI, time.Now()); err != nil {
 		t.Fatal(err)
 	}
@@ -1293,8 +1293,8 @@ func TestAProvisioningRunThroughANodeReactivatesOnce(t *testing.T) {
 	if got := len(company.reloads) - reloadsBefore; got != 1 {
 		t.Errorf("the flush made %d re-activations, want ONE for the whole run", got)
 	}
-	if held, _ := client.Values(t.Context(), []string{"GITLAB_TOKEN_QA"}); held["GITLAB_TOKEN_QA"] != "glpat-rotated" {
-		t.Errorf("the flush wrote back over a rotation: %q", held["GITLAB_TOKEN_QA"])
+	if held, _ := client.Values(t.Context(), []string{"JIRA_TOKEN_QA"}); held["JIRA_TOKEN_QA"] != "tok-rotated" {
+		t.Errorf("the flush wrote back over a rotation: %q", held["JIRA_TOKEN_QA"])
 	}
 	if step := sink.NextStep(); !strings.Contains(step, "re-activated the company once") {
 		t.Errorf("next step = %q", step)
@@ -1329,17 +1329,17 @@ func nodeSinkOver(t *testing.T, company *nodeCompany) (*secretsClient, *nodeSecr
 func TestARunThatDiesBeforeItsFlushLeavesItsValuesSealedAndInactive(t *testing.T) {
 	t.Parallel()
 	company := &nodeCompany{reads: map[string][]string{
-		"GITLAB_TOKEN_A": {"roles[0].integrations.gitlab.token"},
-		"GITLAB_TOKEN_B": {"roles[1].integrations.gitlab.token"},
+		"JIRA_TOKEN_A": {"roles[0].integrations.jira.token"},
+		"JIRA_TOKEN_B": {"roles[1].integrations.jira.token"},
 	}}
 	client, died := nodeSinkOver(t, company)
-	for _, name := range []string{"GITLAB_TOKEN_A", "GITLAB_TOKEN_B"} {
-		if err := died.Record(t.Context(), name, "glpat-"+name); err != nil {
+	for _, name := range []string{"JIRA_TOKEN_A", "JIRA_TOKEN_B"} {
+		if err := died.Record(t.Context(), name, "tok-"+name); err != nil {
 			t.Fatal(err)
 		}
 	}
 	// THE PROCESS DIES HERE: no flush.
-	held, err := client.Values(t.Context(), []string{"GITLAB_TOKEN_A", "GITLAB_TOKEN_B"})
+	held, err := client.Values(t.Context(), []string{"JIRA_TOKEN_A", "JIRA_TOKEN_B"})
 	if err != nil || len(held) != 2 {
 		t.Fatalf("the values of a run that died = (%v, %v), want both sealed", held, err)
 	}

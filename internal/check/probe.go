@@ -10,7 +10,7 @@ import (
 // Probe is one read at a vendor an integration declares, in its own package
 // beside the typed client it runs on.
 type Probe struct {
-	// Integration is the integration's kind ("github"), Name the probe's
+	// Integration is the integration's kind ("google_play"), Name the probe's
 	// ("workflow_run").
 	Integration, Name string
 	// Params are the target's parameters, in order.
@@ -36,6 +36,8 @@ type ProbeParam struct {
 	Bound bool
 	// Pattern holds an unbound parameter's value.
 	Pattern *regexp.Regexp
+	// Says is the pattern in words, where its declaration has them.
+	Says string
 	// Optional is a parameter a target may leave out.
 	Optional bool
 }

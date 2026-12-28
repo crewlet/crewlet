@@ -3,7 +3,6 @@ package outside
 import (
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 
@@ -22,36 +21,6 @@ const (
 	GoogleCloudCredentialURL = GoogleCloudConsoleURL + "apis/credentials"
 	GoogleCloudAudienceURL   = GoogleCloudConsoleURL + "auth/audience"
 
-	ExpoDashboardURL    = "https://expo.dev/"
-	ExpoAccessTokensURL = "https://expo.dev/accounts/{account_name}/settings/access-tokens"
-
-	// DatadogAppHost is the default site's web app, which a setup step links
-	// before the company has named its site.
-	DatadogAppHost     = "app.datadoghq.com"
-	DatadogAPIKeysURL  = "https://" + DatadogAppHost + "/" + datadogAPIKeysPath
-	DatadogAppKeysURL  = "https://" + DatadogAppHost + "/" + datadogAppKeysPath
-	DatadogWebhooksURL = "https://" + DatadogAppHost + "/" + datadogWebhooksPath
-	datadogAPIKeysPath = "organization-settings/api-keys"
-	datadogAppKeysPath = "organization-settings/application-keys"
-	// datadogWebhooksPath is the Webhooks integration's tile.
-	datadogWebhooksPath = "integrations/webhooks"
-
-	CloudflareDashboardURL = "https://dash.cloudflare.com/"
-	CloudflareAPITokensURL = "https://dash.cloudflare.com/?to=/:account/api-tokens"
-
-	DigitalOceanURL     = "https://cloud.digitalocean.com/"
-	DigitalOceanTeamURL = DigitalOceanURL + "account/team"
-
-	AppStoreConnectURL = "https://appstoreconnect.apple.com/"
-
-	AWSConsoleURL = "https://console.aws.amazon.com/"
-	AWSStacksURL  = AWSConsoleURL + "cloudformation/home"
-
-	GitLabURL         = "https://gitlab.com/"
-	GitLabGroupsURL   = GitLabURL + "dashboard/groups"
-	GitLabTokensURL   = GitLabURL + "-/user_settings/personal_access_tokens"
-	GitLabLegacyToken = GitLabTokensURL + "/legacy/new"
-
 	AtlassianAdminURL     = "https://admin.atlassian.com"
 	AtlassianAPIKeysURL   = AtlassianAdminURL + "/o/{org_id}/api-keys"
 	AtlassianProfileURL   = "https://id.atlassian.com/manage-profile/profile-and-visibility"
@@ -67,23 +36,14 @@ const (
 	GoogleAnalyticsURL    = "https://analytics.google.com/analytics/web/"
 	GoogleAdsAccessURL    = "https://ads.google.com/aw/accountaccess/users"
 	SearchConsoleUsersURL = "https://search.google.com/search-console/users"
-
-	ScalewayConsoleURL      = "https://console.scaleway.com/"
-	ScalewayApplicationsURL = ScalewayConsoleURL + "iam/applications"
-	ScalewayPoliciesURL     = ScalewayConsoleURL + "iam/policies"
-	ScalewayAPIKeysURL      = ScalewayConsoleURL + "iam/api-keys"
-	ScalewayProjectsURL     = ScalewayConsoleURL + "organization/projects"
-	ScalewayOrganizationURL = ScalewayConsoleURL + "organization/settings"
-	ScalewaySecurityURL     = ScalewayConsoleURL + "settings/organization/security"
-	ScalewayQuotasURL       = ScalewayConsoleURL + "organization/quotas"
 )
 
 // grammars are the parameter grammars, each a vendor's own rule for the
 // value, compiled at first use: Gitlet's push hook is this binary and pays
 // every package's init (cmd/crewlet's TestTheHookPaysLittleForTheEnginesInit).
 type grammars struct {
-	digits, packageName, gcpProject, slug, expoProject, hex32, hostname, orgID, ghLogin, glGroup,
-	repo, glProject, consolePath, awsRegion, scSite *regexp.Regexp
+	digits, packageName, gcpProject, slug, hex32, hostname, orgID,
+	consolePath, scSite *regexp.Regexp
 }
 
 func compileGrammars() grammars {
@@ -92,38 +52,12 @@ func compileGrammars() grammars {
 		packageName: regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$`),
 		gcpProject:  regexp.MustCompile(`^[a-z][a-z0-9-]{4,28}[a-z0-9]$`),
 		slug:        regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`),
-		expoProject: regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$`),
 		hex32:       regexp.MustCompile(`^[0-9a-f]{32}$`),
 		hostname:    regexp.MustCompile(`^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`),
 		orgID:       regexp.MustCompile(`^[0-9A-Za-z-]{1,64}$`),
-		ghLogin:     regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$`),
-		glGroup:     regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$`),
-		// repo is owner/name, each held to GitHub's grammar; a name never
-		// starts with a dot, so neither `.` nor `..` can be one.
-		repo:        regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}$`),
-		glProject:   regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,254}$`),
 		consolePath: regexp.MustCompile(`^[0-9]{1,25}/app/[0-9]{1,25}$`),
-		awsRegion:   regexp.MustCompile(`^[a-z]{2}(?:-gov|-iso[a-z]?)?-[a-z]+-[0-9]$`),
 		scSite:      regexp.MustCompile(`^(?:sc-domain:[a-z0-9.-]{1,253}|https?://[a-z0-9.-]{1,253}(?::[0-9]{1,5})?/[^?#\s]*)$`),
 	}
-}
-
-// datadogHosts are the web app of each Datadog site, in config.DatadogSites'
-// order: a regional site is its own host, a bare domain's app is on `app.`.
-func datadogHosts() []string {
-	out := make([]string, 0, len(config.DatadogSites))
-	for _, site := range config.DatadogSites {
-		out = append(out, datadogHost(site))
-	}
-	return out
-}
-
-// datadogHost is site's web app host.
-func datadogHost(site string) string {
-	if strings.Count(site, ".") > 1 {
-		return site
-	}
-	return "app." + site
 }
 
 // one is v alone, nil for an empty value.
@@ -180,294 +114,14 @@ func hostOf(deref func(string) string, base, def string) string {
 	return strings.ToLower(host)
 }
 
-// Vendors are every integration with pages, in the integrations
+// BuiltIn is every integration of this build with pages, in the integrations
 // catalogue's order.
-func Vendors() []Vendor { return vendors() }
+func BuiltIn() Set { return vendors() }
 
 // vendors are built at first use, as the grammars are.
-var vendors = sync.OnceValue(func() []Vendor {
+var vendors = sync.OnceValue(func() Set {
 	g := compileGrammars()
-	ddHosts := datadogHosts()
-	host := Param{Pattern: g.hostname, Host: true}
-	return []Vendor{
-		{
-			Kind: "github", Hosts: []string{"github.com"},
-			Params: map[string]Param{"host": host, "org": {Pattern: g.ghLogin},
-				"repo":         {Pattern: g.repo, Atlas: "{host}/{org}/", AtlasKind: "repository", AtlasOwner: true},
-				"app":          {Pattern: g.slug},
-				"installation": {Pattern: g.digits}},
-			Roots: []Root{
-				{ID: "home", Label: []string{"GitHub"}, URL: "https://{host}/"},
-				{ID: "org", Label: []string{"GitHub", "{org}"}, URL: "https://{host}/{org}", Tail: true},
-				{ID: "org_settings", Label: []string{"GitHub", "{org}", "Settings"},
-					URL: "https://{host}/organizations/{org}/settings", Tail: true},
-				{ID: "orgs", Label: []string{"GitHub", "{org}"}, URL: "https://{host}/orgs/{org}", Tail: true},
-				{ID: "repo", Label: []string{"GitHub", "{repo}"}, URL: "https://{host}/{repo}", Which: "repo",
-					Tail: true},
-				{ID: "app", Label: []string{"GitHub", "{org}", "GitHub Apps", "{app}"}, Which: "app", Tail: true,
-					URL: "https://{host}/organizations/{org}/settings/apps/{app}"},
-				{ID: "installation", Label: []string{"GitHub", "{org}", "Installed GitHub App"}, Which: "installation",
-					Tail: true, URL: "https://{host}/organizations/{org}/settings/installations/{installation}"},
-				{ID: "account", Label: []string{"GitHub", "Your settings"}, URL: "https://{host}/settings", Tail: true},
-			},
-			Places: []Place{
-				{ID: "org", Root: "org", Label: []string{"GitHub", "{org}"}},
-				{ID: "org_settings", Root: "org_settings", Tail: "profile", Label: []string{"GitHub", "{org}", "Settings"}},
-				{ID: "org_apps", Root: "org_settings", Tail: "installations",
-					Label: []string{"GitHub", "{org}", "GitHub Apps"}},
-				{ID: "repo_settings", Root: "repo", Tail: "settings", Label: []string{"GitHub", "{repo}", "Settings"}},
-				{ID: "repo_variables", Root: "repo", Tail: "settings/variables/actions",
-					Label: []string{"GitHub", "{repo}", "Settings", "Secrets and variables", "Actions", "Variables"}},
-				{ID: "repo_new_variable", Root: "repo", Tail: "settings/variables/actions/new",
-					Label: []string{"GitHub", "{repo}", "Settings", "Secrets and variables", "Actions", "New variable"}},
-				{ID: "repo_secrets", Root: "repo", Tail: "settings/secrets/actions",
-					Label: []string{"GitHub", "{repo}", "Settings", "Secrets and variables", "Actions", "Secrets"}},
-				{ID: "repo_environments", Root: "repo", Tail: "settings/environments",
-					Label: []string{"GitHub", "{repo}", "Settings", "Environments"}},
-				{ID: "repo_pages", Root: "repo", Tail: "settings/pages",
-					Label: []string{"GitHub", "{repo}", "Settings", "Pages"}},
-				{ID: "repo_branches", Root: "repo", Tail: "settings/branches",
-					Label: []string{"GitHub", "{repo}", "Settings", "Branches"}},
-				{ID: "repo_actions", Root: "repo", Tail: "actions", Label: []string{"GitHub", "{repo}", "Actions"}},
-				{ID: "app_settings", Root: "app", Label: []string{"GitHub", "{org}", "GitHub Apps", "{app}"}},
-				{ID: "app_permissions", Root: "app", Tail: "permissions",
-					Label: []string{"GitHub", "{org}", "GitHub Apps", "{app}", "Permissions and events"}},
-				{ID: "app_advanced", Root: "app", Tail: "advanced",
-					Label: []string{"GitHub", "{org}", "GitHub Apps", "{app}", "Advanced"}},
-				{ID: "installation", Root: "installation",
-					Label: []string{"GitHub", "{org}", "Installed GitHub App"}},
-				{ID: "tokens", Root: "account", Tail: "tokens",
-					Label: []string{"GitHub", "Settings", "Personal access tokens (classic)"}},
-			},
-			Deny: []string{"login", "logout", "session", "sessions", "signup", "join", "oauth", "authorize",
-				"apps/*/installations", "settings/apps/new", "raw", "archive", "zipball", "tarball",
-				"releases/download", "suites/*/logs", "attachments"},
-			Values: func(c *config.Company, deref func(string) string) Values {
-				if c == nil || c.Integrations.GitHub == nil {
-					return Values{"host": {"github.com"}}
-				}
-				b := c.Integrations.GitHub
-				out := Values{"host": one(nil, hostOf(deref, b.URL, "github.com"))}
-				if b.Provisioning != nil {
-					out["org"] = one(deref, b.Provisioning.Org)
-					out["repo"] = each(deref, b.Provisioning.Repos)
-				}
-				for r := range c.EachRole() {
-					s := r.Integrations.GitHub
-					if s == nil {
-						continue
-					}
-					out["repo"] = append(out["repo"], each(deref, s.Repos)...)
-					if s.AppSlug != "" {
-						out["app"] = append(out["app"], s.AppSlug)
-					}
-					if s.InstallationID != 0 {
-						out["installation"] = append(out["installation"], strconv.FormatInt(s.InstallationID, 10))
-					}
-				}
-				out["repo"] = each(nil, out["repo"])
-				return out
-			},
-		},
-		{
-			Kind: "gitlab", Hosts: []string{"gitlab.com"},
-			Params: map[string]Param{"host": host, "group": {Pattern: g.glGroup},
-				"project": {Pattern: g.glProject, Atlas: "{host}/{group}/", AtlasKind: "repository", AtlasOwner: true}},
-			Roots: []Root{
-				{ID: "home", Label: []string{"GitLab"}, URL: "https://{host}/"},
-				{ID: "group", Label: []string{"GitLab", "{group}"}, URL: "https://{host}/groups/{group}", Tail: true},
-				{ID: "project", Label: []string{"GitLab", "{project}"}, URL: "https://{host}/{project}",
-					Which: "project", Tail: true},
-				{ID: "account", Label: []string{"GitLab", "User settings"}, URL: "https://{host}/-/user_settings",
-					Tail: true},
-			},
-			Places: []Place{
-				{ID: "groups", Root: "home", Tail: "dashboard/groups", Label: []string{"GitLab", "Groups"}},
-				{ID: "identity_verification", Root: "home", Tail: "-/identity_verification",
-					Label: []string{"GitLab", "Identity verification"}},
-				{ID: "group", Root: "group", Label: []string{"GitLab", "{group}"}},
-				{ID: "group_members", Root: "group", Tail: "-/group_members",
-					Label: []string{"GitLab", "{group}", "Members"}},
-				{ID: "access_tokens", Root: "account", Tail: "personal_access_tokens",
-					Label: []string{"GitLab", "Personal access tokens"}},
-				{ID: "legacy_token", Root: "account", Tail: "personal_access_tokens/legacy/new",
-					Label: []string{"GitLab", "Personal access tokens", "Add new token"}},
-			},
-			Deny: []string{"users/sign_in", "users/sign_up", "users/sign_out", "oauth", "-/raw", "-/archive",
-				"-/jobs/*/artifacts", "uploads"},
-			Values: func(c *config.Company, deref func(string) string) Values {
-				if c == nil || c.Integrations.GitLab == nil {
-					return Values{"host": {"gitlab.com"}}
-				}
-				b := c.Integrations.GitLab
-				out := Values{"host": one(nil, hostOf(deref, b.URL, "gitlab.com"))}
-				if b.Provisioning != nil {
-					out["group"] = one(deref, b.Provisioning.Group)
-				}
-				return out
-			},
-		},
-		{
-			Kind: "datadog", Hosts: ddHosts,
-			Params: map[string]Param{"site": {Hosts: ddHosts}},
-			Roots: []Root{
-				{ID: "home", Label: []string{"Datadog"}, URL: "https://{site}/"},
-				{ID: "site", Label: []string{"Datadog"}, URL: "https://{site}/", Tail: true},
-			},
-			Places: []Place{
-				{ID: "monitors", Root: "site", Tail: "monitors/manage", Label: []string{"Datadog", "Monitors"}},
-				{ID: "new_monitor", Root: "site", Tail: "monitors/create",
-					Label: []string{"Datadog", "Monitors", "New Monitor"}},
-				{ID: "api_keys", Root: "site", Tail: datadogAPIKeysPath,
-					Label: []string{"Datadog", "Organization Settings", "API Keys"}},
-				{ID: "application_keys", Root: "site", Tail: datadogAppKeysPath,
-					Label: []string{"Datadog", "Organization Settings", "Application Keys"}},
-				{ID: "users", Root: "site", Tail: "organization-settings/users",
-					Label: []string{"Datadog", "Organization Settings", "Users"}},
-				{ID: "roles", Root: "site", Tail: "organization-settings/roles",
-					Label: []string{"Datadog", "Organization Settings", "Roles"}},
-				{ID: "webhooks", Root: "site", Tail: datadogWebhooksPath,
-					Label: []string{"Datadog", "Integrations", "Webhooks"}},
-			},
-			Deny: []string{"account/login", "oauth2", "logout"},
-			// ONLY THE HOME TAKES THE DEFAULT SITE: a company's pages open at the
-			// site it names, never a guessed one (datadog.DefaultSite).
-			Values: func(c *config.Company, deref func(string) string) Values {
-				if c == nil {
-					return Values{"site": {DatadogAppHost}}
-				}
-				if c.Integrations.Datadog == nil || c.Integrations.Datadog.Provisioning == nil {
-					return Values{}
-				}
-				named := one(deref, c.Integrations.Datadog.Provisioning.Site)
-				if len(named) == 0 {
-					return Values{}
-				}
-				return Values{"site": {datadogHost(strings.ToLower(named[0]))}}
-			},
-		},
-		{
-			Kind: "cloudflare", Hosts: []string{"dash.cloudflare.com"},
-			Params: map[string]Param{"account_id": {Pattern: g.hex32}, "zone": {Pattern: g.hostname}},
-			Roots: []Root{
-				{ID: "home", Label: []string{"Cloudflare dashboard"}, URL: CloudflareDashboardURL},
-				{ID: "account", Label: []string{"Cloudflare", "Account home"},
-					URL: "https://dash.cloudflare.com/{account_id}", Tail: true},
-				{ID: "zone", Label: []string{"Cloudflare", "{zone}"}, Which: "zone", Tail: true,
-					URL: "https://dash.cloudflare.com/{account_id}/{zone}"},
-				{ID: "profile", Label: []string{"Cloudflare", "My Profile"}, URL: "https://dash.cloudflare.com/profile",
-					Tail: true},
-			},
-			Places: []Place{
-				{ID: "account", Root: "account", Label: []string{"Cloudflare", "Account home"}},
-				{ID: "zone", Root: "zone", Label: []string{"Cloudflare", "{zone}"}},
-				{ID: "dns_records", Root: "zone", Tail: "dns/records", Label: []string{"Cloudflare", "{zone}", "DNS", "Records"}},
-				{ID: "api_tokens", Root: "home", Tail: "?to=/:account/api-tokens",
-					Label: []string{"Cloudflare", "Account API tokens"}},
-				{ID: "user_api_tokens", Root: "profile", Tail: "api-tokens",
-					Label: []string{"Cloudflare", "My Profile", "API Tokens"}},
-			},
-			Deny: []string{"sign-up", "login", "oauth"},
-			Values: func(c *config.Company, deref func(string) string) Values {
-				if c == nil || c.Integrations.Cloudflare == nil || c.Integrations.Cloudflare.Provisioning == nil {
-					return Values{}
-				}
-				p := c.Integrations.Cloudflare.Provisioning
-				return Values{"account_id": one(deref, p.AccountID), "zone": each(deref, p.Zones)}
-			},
-		},
-		{
-			Kind: "expo", Hosts: []string{"expo.dev"},
-			Params: map[string]Param{"account_name": {Pattern: g.slug},
-				"project": {Pattern: g.expoProject, Atlas: "expo.dev/{account_name}/", AtlasKind: "pipeline"}},
-			Roots: []Root{
-				{ID: "home", Label: []string{"Expo dashboard"}, URL: ExpoDashboardURL},
-				{ID: "account", Label: []string{"Expo", "{account_name}"},
-					URL: "https://expo.dev/accounts/{account_name}", Tail: true},
-				{ID: "project", Label: []string{"Expo", "{project}"}, Which: "project", Tail: true,
-					URL: "https://expo.dev/accounts/{account_name}/projects/{project}"},
-			},
-			Places: []Place{
-				{ID: "account", Root: "account", Label: []string{"Expo", "{account_name}"}},
-				{ID: "projects", Root: "account", Tail: "projects", Label: []string{"Expo", "{account_name}", "Projects"}},
-				{ID: "builds", Root: "project", Tail: "builds", Label: []string{"Expo", "{project}", "Builds"}},
-				{ID: "channels", Root: "project", Tail: "channels", Label: []string{"Expo", "{project}", "Channels"}},
-				{ID: "access_tokens", Root: "account", Tail: "settings/access-tokens",
-					Label: []string{"Expo", "{account_name}", "Access tokens"}},
-				{ID: "settings", Root: "home", Tail: "settings", Label: []string{"Expo", "Account settings"}},
-			},
-			Deny: []string{"login", "signup", "oauth"},
-			Values: func(c *config.Company, deref func(string) string) Values {
-				if c == nil || c.Integrations.Expo == nil || c.Integrations.Expo.Provisioning == nil {
-					return Values{}
-				}
-				return Values{"account_name": one(deref, c.Integrations.Expo.Provisioning.AccountName)}
-			},
-		},
-		{
-			Kind: "digitalocean", Hosts: []string{"cloud.digitalocean.com"}, Values: none,
-			Roots: []Root{
-				{ID: "home", Label: []string{"DigitalOcean"}, URL: DigitalOceanURL},
-				{ID: "console", Label: []string{"DigitalOcean"}, URL: DigitalOceanURL, Tail: true},
-			},
-			Places: []Place{
-				{ID: "projects", Root: "console", Tail: "projects", Label: []string{"DigitalOcean", "Projects"}},
-				{ID: "team", Root: "console", Tail: "account/team", Label: []string{"DigitalOcean", "Team"}},
-				{ID: "api_tokens", Root: "console", Tail: "account/api/tokens",
-					Label: []string{"DigitalOcean", "API", "Tokens"}},
-				{ID: "new_api_token", Root: "console", Tail: "account/api/tokens/new",
-					Label: []string{"DigitalOcean", "API", "Tokens", "Generate New Token"}},
-				{ID: "security", Root: "console", Tail: "account/security",
-					Label: []string{"DigitalOcean", "Account", "Security"}},
-			},
-			Deny: []string{"login", "logout", "registrations", "sso", "oauth"},
-		},
-		{
-			Kind: "scaleway", Hosts: []string{"console.scaleway.com"}, Values: none,
-			Roots: []Root{
-				{ID: "home", Label: []string{"Scaleway console"}, URL: ScalewayConsoleURL},
-				{ID: "console", Label: []string{"Scaleway console"}, URL: ScalewayConsoleURL, Tail: true},
-			},
-			Places: []Place{
-				{ID: "organization", Root: "console", Tail: "organization/settings",
-					Label: []string{"Scaleway", "Organization", "Settings"}},
-				{ID: "applications", Root: "console", Tail: "iam/applications",
-					Label: []string{"Scaleway", "IAM", "Applications"}},
-				{ID: "policies", Root: "console", Tail: "iam/policies", Label: []string{"Scaleway", "IAM", "Policies"}},
-				{ID: "api_keys", Root: "console", Tail: "iam/api-keys", Label: []string{"Scaleway", "IAM", "API keys"}},
-				{ID: "projects", Root: "console", Tail: "organization/projects",
-					Label: []string{"Scaleway", "Organization", "Projects"}},
-				{ID: "security", Root: "console", Tail: "settings/organization/security",
-					Label: []string{"Scaleway", "Organization", "Security"}},
-				{ID: "quotas", Root: "console", Tail: "organization/quotas",
-					Label: []string{"Scaleway", "Organization", "Quotas"}},
-			},
-			Deny: []string{"login", "register", "logout", "oauth"},
-		},
-		{
-			Kind: "aws", Hosts: []string{"console.aws.amazon.com"},
-			Params: map[string]Param{"region": {Pattern: g.awsRegion, Host: true, HostSuffix: ".console.aws.amazon.com"}},
-			Roots: []Root{
-				{ID: "home", Label: []string{"AWS Management Console"}, URL: AWSConsoleURL},
-				{ID: "console", Label: []string{"AWS"}, URL: AWSConsoleURL, Tail: true},
-				{ID: "regional", Label: []string{"AWS", "{region}"}, URL: "https://{region}.console.aws.amazon.com/",
-					Tail: true},
-			},
-			Places: []Place{
-				{ID: "stacks", Root: "console", Tail: "cloudformation/home", Label: []string{"AWS", "CloudFormation", "Stacks"}},
-				{ID: "iam", Root: "console", Tail: "iam/home", Label: []string{"AWS", "IAM"}},
-				{ID: "roles_anywhere", Root: "console", Tail: "rolesanywhere/home",
-					Label: []string{"AWS", "IAM Roles Anywhere"}},
-				{ID: "cloudshell", Root: "regional", Tail: "cloudshell/home", Label: []string{"AWS", "{region}", "CloudShell"}},
-			},
-			Deny: []string{"oauth", "signin", "logout"},
-			Values: func(c *config.Company, deref func(string) string) Values {
-				if c == nil || c.Integrations.AWS == nil || c.Integrations.AWS.Provisioning == nil {
-					return Values{}
-				}
-				return Values{"region": one(deref, c.Integrations.AWS.Provisioning.HomeRegion)}
-			},
-		},
+	return Set{
 		{
 			Kind: "google_cloud", Hosts: []string{"console.cloud.google.com"},
 			Params: map[string]Param{"project": {Pattern: g.gcpProject}},
@@ -545,22 +199,6 @@ var vendors = sync.OnceValue(func() []Vendor {
 				}
 				return Values{"app_id": one(deref, c.Integrations.MetaAds.AppID)}
 			},
-		},
-		{
-			Kind: "app_store_connect", Hosts: []string{"appstoreconnect.apple.com"}, Values: none,
-			Roots: []Root{
-				{ID: "home", Label: []string{"App Store Connect"}, URL: AppStoreConnectURL},
-				{ID: "console", Label: []string{"App Store Connect"}, URL: AppStoreConnectURL, Tail: true},
-			},
-			Places: []Place{
-				{ID: "apps", Root: "console", Tail: "apps", Label: []string{"App Store Connect", "Apps"}},
-				{ID: "users", Root: "console", Tail: "access/users", Label: []string{"App Store Connect", "Users and Access"}},
-				{ID: "api_keys", Root: "console", Tail: "access/integrations/api",
-					Label: []string{"App Store Connect", "Users and Access", "Integrations"}},
-				{ID: "agreements", Root: "console", Tail: "business",
-					Label: []string{"App Store Connect", "Business"}},
-			},
-			Deny: []string{"login", "logout"},
 		},
 		{
 			Kind: "apple_ads", Hosts: []string{"ads.apple.com"}, Values: none,

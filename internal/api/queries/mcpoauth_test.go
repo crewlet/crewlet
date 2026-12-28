@@ -15,7 +15,6 @@ import (
 	"github.com/crewlet/crewlet/internal/clientsource"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
-	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
@@ -80,7 +79,7 @@ func oauthSources(t *testing.T) queries.Sources {
 	if err != nil {
 		t.Fatal(err)
 	}
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{MCP: []coord.MCPServerStatus{
 		{Server: "linear", Shared: true, Started: 1, Tools: 12},
 		{Server: "notion", Shared: true, Failed: 1, ErrorClass: "needs_sign_in"},
@@ -97,7 +96,7 @@ func oauthSources(t *testing.T) queries.Sources {
 	}
 	linear, notion, stripe, moved := grant("linear"), grant("notion"), grant("stripe"), grant("moved")
 	linear.Expiry = &week
-	notion.Failure, notion.FailedAt = "the vendor refused to renew the sign-in: invalid_grant", &failedAt
+	notion.Failure, notion.FailedAt = "invalid_grant", &failedAt
 	stripe.Expiry = &past
 	return queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Coord: backend, NodeStatuses: recordsOf(backend), Company: companySource(t, cfg),

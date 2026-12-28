@@ -12,38 +12,44 @@
 
 import type {
   AccessAnswer,
-  AccessBoxLine,
   AccessDesired,
   AccessGrant,
-  AccessLaneKey,
   AccessLaneStatus,
   AccessObserved,
   AccessOptions,
   AccessSeat,
   AccessSeatLane,
   AccessStep,
-  GitHubAccess,
+  PermissionLevel,
 } from "~/contract/access.ts";
 import { inTime, plural } from "~/lib/format.ts";
 import { andList } from "~/lib/words.ts";
 import { grantEntry, grantReach } from "~/lib/grants.ts";
 import { integrationDocHref } from "../docs.ts";
 import type { AccessDraft } from "~/lib/seatAccess/api.ts";
-import { GITHUB_ACCESS_NAMES, laneWords, type LaneWords } from "./words.ts";
+import { PERMISSION_LEVEL_NAMES, laneWords, ofModule, type LaneWords } from "./words.ts";
 import { ago } from "~/lib/ago.ts";
 
 type Tone = "success" | "neutral" | "warning" | "danger" | "info";
 
-export type Permissions = Record<string, GitHubAccess>;
+export type Permissions = Record<string, PermissionLevel>;
 
 /**
  * One lane as the tab draws it: what the engine offers on it, keyed and named
  * in the reader's words, with its levels always a list.
  */
 export interface Lane extends AccessOptions {
-  key: AccessLaneKey;
+  key: string;
   name: string;
   levels: NonNullable<AccessOptions["levels"]>;
+}
+
+/** What the next sync does with what an agent that is off was signed in with ([AccessOptions.signed_in]). */
+export const FORGETS = "The next sync forgets what it signed in with.";
+
+/** Whether a seat's access is anything but on or off on this lane. */
+export function choosesAccess(lane: Lane): boolean {
+  return !ofModule(lane.key) || lane.levelled === true || lane.permissions !== undefined;
 }
 
 /** The lanes an answer offers, in the engine's order. */
@@ -51,169 +57,10 @@ export function lanesOf(answer: AccessAnswer): Lane[] {
   return answer.options.map((o) => ({
     ...o,
     key: o.lane,
-    name: laneWords(o.lane).name,
+    // A CONNECTION TO A MODULE IS CALLED WHAT THE ANSWER CALLS IT.
+    name: laneWords({ ...o, key: o.lane }).name || answer.name,
     levels: o.levels ?? [],
   }));
-}
-
-/** What a person does at the vendor where only a person can make a seat's account: the Set up sheet's three openings. */
-export type HandoffStep = "create" | "mint" | "rerole";
-
-/**
- * One seat's handoff, as the Set up sheet draws it, read off the sync's wait
- * and the lane's own levels: nothing here is a guess at the vendor.
- */
-export interface Handoff {
-  step: HandoffStep;
-  /** The vendor's page where the person acts, where the engine names it. */
-  url: string | undefined;
-  /** The engine's sentence for the wait; empty for a rotate, which waits on nothing yet. */
-  said: string;
-  /** The account to make, or the one the seat already has, by name, where the engine names it. */
-  account: string | undefined;
-  /**
-   * The name to give what the person makes at the vendor, at the seat's
-   * level: the engine's `hand_in`, else the account's own name on a lane
-   * where the person makes an account. Never one this screen composes.
-   */
-  name: string | undefined;
-  /** The role to give it, in the vendor's word, with the vendor's own line on what it allows. */
-  role: { name: string; note: string | undefined } | undefined;
-  /** The level chosen here, by its identifier, whose scopes a person ticks where the vendor has them. */
-  level: string | undefined;
-  /** The role the vendor shows now, where it is one of the lane's levels. */
-  current: string | undefined;
-  /** A token was sealed for the seat before (revoked at the vendor, or being rotated), so this is a new one. */
-  renew: boolean;
-  /** Opened to rotate a token the vendor still accepts: the sheet starts at the paste. */
-  rotating: boolean;
-}
-
-const HANDOFF_STEPS: ReadonlySet<string> = new Set<HandoffStep>(["create", "mint", "rerole"]);
-
-/**
- * What the engine says of a seat's account at the vendor: its name, the name
- * to give what the person makes, the role chosen, and the role it holds.
- *
- * THE ACCOUNT NAMES WHAT TO MAKE ONLY WHERE THE PERSON MAKES AN ACCOUNT (an
- * Expo robot). Where the token is the agent's whole identity, the observed
- * account is whose token it is ("Alex on acme"), never a name to type.
- */
-function seatFacts(lane: Lane, saved: AccessSeatLane) {
-  const level = (id: string | undefined) => lane.levels.find((l) => l.id !== "" && l.id === id);
-  const chosen = level(saved.desired.level);
-  const account = saved.observed.account || undefined;
-  const makesAccount = laneWords(lane.key).handoff?.account !== undefined;
-  return {
-    account,
-    name: saved.hand_in?.name || (makesAccount ? account : undefined),
-    role: chosen ? { name: chosen.name, note: chosen.note } : undefined,
-    level: chosen?.id,
-    current: level(saved.observed.level)?.name,
-  };
-}
-
-/**
- * The handoff a seat is waiting on, or undefined: only on a lane whose
- * account a person makes (its words say so), only while the sync waits on a
- * person, and only for a step the sheet opens on. Deleting a robot or an old
- * token at the vendor is a wait of its own, drawn on the row with its page.
- */
-export function handoffOf(lane: Lane, saved: AccessSeatLane): Handoff | undefined {
-  if (!laneWords(lane.key).handoff) return undefined;
-  const wait = saved.sync?.outcome === "waiting" ? saved.sync.error : undefined;
-  const url = wait?.action_url || lane.action_url;
-  if (!wait || wait.actor !== "you" || !url || !HANDOFF_STEPS.has(wait.step)) {
-    return undefined;
-  }
-  return {
-    step: wait.step as HandoffStep,
-    url,
-    said: wait.said,
-    ...seatFacts(lane, saved),
-    renew: saved.observed.credential !== undefined || saved.observed.credential_gone === true,
-    rotating: false,
-  };
-}
-
-/**
- * The handoff a rotate opens on a lane whose tokens a person makes: a new
- * token for the account the seat already has, pasted here. The engine takes a
- * paste for a seat whose token still works as the rotate, so the seat action
- * is never called. The vendor's page is the lane's own, since a rotate waits
- * on nothing yet. Undefined on every other lane, which rotates by itself.
- */
-export function rotateHandoffOf(lane: Lane, saved: AccessSeatLane): Handoff | undefined {
-  if (!laneWords(lane.key).handoff) return undefined;
-  return {
-    step: "mint",
-    url: lane.action_url,
-    said: "",
-    ...seatFacts(lane, saved),
-    renew: true,
-    rotating: true,
-  };
-}
-
-/**
- * How to tick one section of the vendor's scope picker for a level's writes:
- * the whole section, the whole section less the scopes the level does not
- * hold, or only the writes it needs, whichever asks for fewer clicks.
- */
-export interface ScopeSection {
-  /** The resource, as the picker's search finds it: `droplet`. */
-  resource: string;
-  /** The writes to tick one by one; empty where the whole section is ticked. */
-  tick: string[];
-  /** Where the whole section is ticked, what to untick in it again. */
-  untick: string[];
-}
-
-/** What a person ticks in the vendor's scope picker for one level, read off the engine's lists. */
-export interface ScopeGuide {
-  /** Reads the bulk select ticks that a token is refused for holding at this level. */
-  refused: string[];
-  /** Reads the bulk select ticks that agents do not need. */
-  unneeded: string[];
-  /** The sections holding the level's writes, in the picker's alphabetical order. */
-  sections: ScopeSection[];
-}
-
-const resourceOf = (scope: string) => scope.slice(0, scope.indexOf(":"));
-const isRead = (scope: string) => scope.endsWith(":read");
-
-/**
- * The scope picker's steps for a seat at `levelId`, or undefined where the
- * level names no scopes. A person bulk-selects every read, unticks the reads
- * the level must not hold, then ticks the level's writes section by section.
- *
- * DERIVED, NEVER LISTED HERE. The levels' `grants`, the lane's `refused` and
- * its `unneeded` together cover every scope the vendor offers (the engine
- * holds that), so a section's full contents, and so what selecting all of it
- * also ticks, is known without a copy of the vendor's catalogue. A scope a
- * higher level grants is refused at this one, as the engine's paste refuses it.
- */
-export function scopeGuide(lane: Lane, levelId: string | undefined): ScopeGuide | undefined {
-  const at = lane.levels.findIndex((l) => l.id === levelId);
-  const grants = new Set(lane.levels[at]?.grants ?? []);
-  if (grants.size === 0) return undefined;
-  const higher = lane.levels.slice(at + 1).flatMap((l) => l.grants ?? []);
-  const refused = new Set([...(lane.refused ?? []), ...higher].filter((s) => !grants.has(s)));
-  const unneeded = new Set((lane.unneeded ?? []).filter((s) => !grants.has(s)));
-  const offered = new Set([...lane.levels.flatMap((l) => l.grants ?? []), ...refused, ...unneeded]);
-  const writes = [...grants].filter((s) => !isRead(s));
-  const sections = [...new Set(writes.map(resourceOf))].sort().map((resource): ScopeSection => {
-    const tick = writes.filter((s) => resourceOf(s) === resource).sort();
-    const untick = [...offered].filter((s) => resourceOf(s) === resource && !grants.has(s)).sort();
-    return untick.length < tick.length
-      ? { resource, tick: [], untick }
-      : { resource, tick, untick: [] };
-  });
-  return {
-    refused: [...refused].filter(isRead).sort(),
-    unneeded: [...unneeded].filter(isRead).sort(),
-    sections,
-  };
 }
 
 /** Whether the engine leaves a lane's access to the company, outside Crewlet. */
@@ -237,7 +84,16 @@ export function levelsHeading(lane: Lane): string {
 const sameScope = (a: string[] | undefined, b: string[] | undefined) =>
   [...(a ?? [])].sort().join("\n") === [...(b ?? [])].sort().join("\n");
 
-const order = (a: GitHubAccess | undefined) => (a === "write" ? 2 : a === "read" ? 1 : 0);
+const order = (a: PermissionLevel | undefined) => (a === "write" ? 2 : a === "read" ? 1 : 0);
+
+/** Whether a permission can't be raised to `level` yet. What the agent has saved it keeps. */
+export function closedTo(
+  perm: NonNullable<Lane["permissions"]>[number],
+  level: "none" | PermissionLevel,
+  saved: PermissionLevel | undefined,
+): boolean {
+  return Boolean(perm.unavailable) && level !== "none" && order(level) > order(saved);
+}
 
 export function samePermissions(
   lane: Lane,
@@ -339,7 +195,7 @@ export function grantExpiry(g: AccessGrant, now: number): string {
 }
 
 /** What a seat asks for on a lane as the draft stands: its drafted state, else what is saved. */
-export function wantOf(draft: AccessDraft, seat: AccessSeat, lane: AccessLaneKey): AccessDesired {
+export function wantOf(draft: AccessDraft, seat: AccessSeat, lane: string): AccessDesired {
   return draft[seat.handle]?.[lane] ?? seat.lanes[lane]!.desired;
 }
 
@@ -390,13 +246,13 @@ export function withLevel(
   return drafted(draft, seat, lane, productOnly(lane, level) ? { level, scope: [] } : { level });
 }
 
-/** The permissions dialog: one GitHub permission at one access, No access dropping it. */
+/** The permissions dialog: one permission at one level, No access dropping it. */
 export function withPermission(
   draft: AccessDraft,
   seat: AccessSeat,
   lane: Lane,
   key: string,
-  access: "none" | GitHubAccess,
+  access: "none" | PermissionLevel,
 ): AccessDraft {
   const permissions = { ...(wantOf(draft, seat, lane.key).permissions ?? {}) };
   if (access === "none") delete permissions[key];
@@ -434,7 +290,7 @@ export function changeSummary(lane: Lane, from: AccessDesired, to: AccessDesired
     !sameGrants(from.grants, to.grants) && "Grants",
     scopeApplies(lane, to) &&
       !sameScope(from.scope, to.scope) &&
-      (laneWords(lane.key).scope?.noun ?? "Scope"),
+      (laneWords(lane).scope?.noun ?? "Scope"),
   ].filter((part) => part !== false);
   return { label: parts.length === 1 ? `${parts[0]} changed` : "Access changed", tone: "info" };
 }
@@ -520,13 +376,13 @@ export function refusedLevel(lane: Lane, want: AccessDesired): string | null {
   const required = lane.multiple ? lane.required_level : undefined;
   if (required && ids.length > 0 && !ids.includes(required))
     return `${lane.name} grants nothing else without ${levelName(lane, required)}. Add it to the set.`;
-  const noun = laneWords(lane.key).scope?.noun.toLowerCase() ?? "scope";
+  const noun = laneWords(lane).scope?.noun.toLowerCase() ?? "scope";
   if (productOnly(lane, want.level) && (want.scope ?? []).length > 0)
     return `Product access only on ${lane.name} takes no ${noun}. Choose a role, or clear its ${noun}.`;
   if (levelIds(want.level).length === 0 && lane.levels.length > 0 && !emptyLevel(lane))
     return lane.multiple
       ? `Choose at least one ${lane.name} permission for every agent that is on.`
-      : `Choose a ${lane.name} role for every agent that is on.`;
+      : `Choose a role at ${lane.name} for every agent that is on.`;
   return null;
 }
 
@@ -549,7 +405,7 @@ export function onlyScope(lane: Lane, want: AccessDesired): string[] | undefined
 export function refusedScope(lane: Lane, want: AccessDesired, who: string): string | null {
   if (!lane.scope_required || !want.enabled || managedOutside(lane)) return null;
   if ((want.scope ?? []).length > 0) return null;
-  const singular = laneWords(lane.key).scope?.singular ?? "entry";
+  const singular = laneWords(lane).scope?.singular ?? "entry";
   return `Choose at least one ${singular} for ${who}: an agent in no ${singular} can reach nothing.`;
 }
 
@@ -562,11 +418,11 @@ export function productOnlyNote(lane: Lane, want: AccessDesired): string | null 
   return emptyLevel(lane)?.note ?? null;
 }
 
-/** "Contents: Read and write, Issues: Read-only", for the permissions held, in GitHub's words. */
+/** "Contents: Read and write, Issues: Read-only", for the permissions held, by the vendor's names. */
 export function permissionWords(lane: Lane, p: Permissions | undefined): string {
   const held = (lane.permissions ?? []).filter((x) => p?.[x.key]);
   if (held.length === 0) return "No permissions";
-  return held.map((x) => `${x.name}: ${GITHUB_ACCESS_NAMES[p?.[x.key] ?? "none"]}`).join(", ");
+  return held.map((x) => `${x.name}: ${PERMISSION_LEVEL_NAMES[p?.[x.key] ?? "none"]}`).join(", ");
 }
 
 /** "5 permissions", for a table cell. */
@@ -579,7 +435,7 @@ export function permissionCount(lane: Lane, p: Permissions | undefined): string 
 export function accessWords(lane: Lane, o: AccessObserved): string {
   if (managedOutside(lane)) return MANAGED_OUTSIDE;
   if (lane.permissions) return permissionWords(lane, o.permissions);
-  return laneWords(lane.key).fixed ?? levelName(lane, o.level);
+  return laneWords(lane).fixed ?? levelName(lane, o.level);
 }
 
 /** How a person reads one scope entry: the vendor's name for it, else the identifier stored. */
@@ -589,7 +445,7 @@ export function scopeLabel(lane: Lane, id: string): string {
 
 /** A seat's scope as a sentence fragment: "acme/backend and acme/web", or the lane's empty words. */
 export function scopeWords(lane: Lane, scope: string[] | undefined): string {
-  if (!scope || scope.length === 0) return laneWords(lane.key).scope?.empty ?? "None";
+  if (!scope || scope.length === 0) return laneWords(lane).scope?.empty ?? "None";
   return andList(scope.map((id) => scopeLabel(lane, id)));
 }
 
@@ -655,7 +511,7 @@ export interface ScopeUnavailable {
  */
 export function scopeUnavailable(lane: Lane, held: string[] | undefined): ScopeUnavailable | null {
   if (lane.scope_open || scopeChoices(lane, held).length > 0) return null;
-  const words = laneWords(lane.key).scope;
+  const words = laneWords(lane).scope;
   const noun = (words?.noun ?? "Scope").toLowerCase();
   if (!lane.scope_live) return { words: `Crewlet could not read your ${noun}` };
   const none = { words: words?.none ?? `No ${noun} to choose from` };
@@ -708,19 +564,14 @@ export function needsAttention(status: Status): boolean {
   return status.tone === "danger" || status.tone === "warning";
 }
 
-/** The credentials the lane's tool, a CLI in the seat's box, reads there, as the engine sends them. */
-export function boxTool(saved: AccessSeatLane): AccessBoxLine[] {
-  return (saved.box?.env ?? []).filter((line) => line.tool);
-}
-
 /**
- * Everything else Crewlet puts in a seat's box itself, its variables by name
- * and then its files by path, or null where it puts nothing else.
+ * What Crewlet puts in a seat's box itself, its variables by name and then its
+ * files by path, or null where it puts nothing.
  */
 export function boxSettings(saved: AccessSeatLane): string | null {
   const names = [
-    ...(saved.box?.env ?? []).filter((l) => !l.tool).map((l) => l.name),
-    ...(saved.box?.files ?? []).map((f) => f.path),
+    ...(saved.box?.env ?? []).map((l) => l.name),
+    ...(saved.box?.files ?? []).map((f) => (f.git ? `git's sign-in to ${f.git}` : f.path)),
   ];
   return names.length > 0 ? andList(names) : null;
 }
@@ -734,7 +585,7 @@ export function credentialNote(
   lane: Lane,
   o: AccessObserved,
   now: number,
-  words: LaneWords = laneWords(lane.key),
+  words: LaneWords = laneWords(lane),
 ): string {
   if (providedExternally(lane, o)) return ", provided externally";
   if (o.credential?.source === "issued")
@@ -746,7 +597,7 @@ export function credentialNote(
 export function boxSettingsFact(
   lane: Lane,
   saved: AccessSeatLane,
-  words: LaneWords = laneWords(lane.key),
+  words: LaneWords = laneWords(lane),
 ): { settings: string; note?: string } | null {
   const settings = boxSettings(saved);
   if (!settings) return null;
@@ -755,8 +606,7 @@ export function boxSettingsFact(
 
 /** The tool, as one value: whether it works, and what it works through. */
 export function toolWords(lane: Lane, saved: AccessSeatLane): string {
-  const names = andList(boxTool(saved).map((line) => line.name));
-  const through = names ? `${laneWords(lane.key).tool}, as ${names}` : laneWords(lane.key).tool;
+  const through = laneWords(lane).tool;
   const server = lane.tool_server ? `${lane.tool_server} tool server` : "tool server";
   switch (saved.tool) {
     case "live":
@@ -809,14 +659,17 @@ export function clockValue(saved: AccessSeatLane, now: number): string {
 }
 
 /**
- * What a seat's GitHub App holds past the agent's grant, or null: tokens are
+ * What a seat's app holds past the agent's grant, or null: tokens are
  * narrowed to the grant, so a permission the app holds and the grant lacks is
  * one the agent does not use, and widening the grant is the change to make.
  */
 export function ceilingNote(lane: Lane, want: AccessDesired, o: AccessObserved): string | null {
   if (!lane.permissions || !want.enabled || !o.ceiling) return null;
   const unused: string[] = [];
-  const narrower = new Map<string, { held: GitHubAccess; uses: GitHubAccess; names: string[] }>();
+  const narrower = new Map<
+    string,
+    { held: PermissionLevel; uses: PermissionLevel; names: string[] }
+  >();
   for (const p of lane.permissions) {
     const held = o.ceiling[p.key];
     const uses = want.permissions?.[p.key];
@@ -837,7 +690,7 @@ export function ceilingNote(lane: Lane, want: AccessDesired, o: AccessObserved):
   for (const { held, uses, names } of narrower.values()) {
     const them = names.length === 1 ? "" : "them ";
     lines.push(
-      `The app also holds ${andList(names)} ${GITHUB_ACCESS_NAMES[held]}; this agent uses ${them}${GITHUB_ACCESS_NAMES[uses]}.`,
+      `The app also holds ${andList(names)} ${PERMISSION_LEVEL_NAMES[held]}; this agent uses ${them}${PERMISSION_LEVEL_NAMES[uses]}.`,
     );
   }
   return lines.length > 0 ? lines.join(" ") : null;
@@ -856,12 +709,18 @@ export function availableActions(
   const out: SeatAction[] = [];
   const o = saved.observed;
   if (lane.rotatable && o.credential && !providedExternally(lane, o)) out.push("rotate");
-  if (!saved.desired.enabled && o.exists) out.push("remove");
+  // NOTHING OF CREWLET'S IS LEFT THERE where it only signs in: the sync forgets the rest.
+  if (!saved.desired.enabled && o.exists && !lane.signed_in) out.push("remove");
   return out;
 }
 
 /** The one sentence a seat that is off reads as. */
 export function offSentence(lane: Lane, saved: AccessSeatLane, departed = false): string {
+  if (lane.signed_in && (departed || saved.observed.exists))
+    return [
+      departed ? "This agent left the company." : "Off.",
+      ...(saved.observed.exists ? [FORGETS] : []),
+    ].join(" ");
   if (departed)
     return saved.observed.exists
       ? "This agent left the company. Its account is kept, disabled, until you remove it."
@@ -870,7 +729,7 @@ export function offSentence(lane: Lane, saved: AccessSeatLane, departed = false)
     return "Off. Turning it on gives it its tool with the credential provided outside Crewlet.";
   return saved.observed.exists
     ? "Off. Its account is disabled and kept, so turning it on again restores it."
-    : `Off. ${laneWords(lane.key).turnOn}`;
+    : `Off. ${laneWords(lane).turnOn}`;
 }
 
 const STATUS_ORDER: Record<string, number> = {
@@ -886,7 +745,7 @@ export function statusRank(status: Status): number {
   return STATUS_ORDER[status.tone] ?? 5;
 }
 
-/** Whether `to` holds any permission wider than `from`, GitHub's order. */
+/** Whether `to` holds any permission wider than `from`. */
 export function widensPermissions(
   lane: Lane,
   from: Permissions | undefined,
@@ -901,7 +760,7 @@ export function widensPermissions(
  */
 export function emptyScopeHint(lane: Lane, want: AccessDesired): string | null {
   if (managedOutside(lane) || !want.enabled || (want.scope ?? []).length > 0) return null;
-  const words = laneWords(lane.key).scope;
+  const words = laneWords(lane).scope;
   if (!lane.scope_required) return null;
   const noun = (words?.noun ?? "scope").toLowerCase();
   return `Not in any ${words?.singular ?? "entry"} yet, so it can reach nothing. Choose its ${noun}.`;

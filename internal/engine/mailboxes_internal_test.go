@@ -39,7 +39,9 @@ func (f *rosterFleet) Target(ctx context.Context) (coord.Activation, bool, error
 // activate moves the fleet's pointer to a revision, as an operator's write
 // does, and answers the activation it made: the instant a node that applied it
 // carries ([Company.ActivatedAt]).
-func activate(t *testing.T, fleet *rosterFleet, revision string) coord.Activation {
+func activate(t *testing.T, fleet interface {
+	Activate(ctx context.Context, req coord.ActivationRequest) (coord.Activation, error)
+}, revision string) coord.Activation {
 	t.Helper()
 	// EVERY ACTIVATION CARRIES ITS ORIGIN: the store refuses one without.
 	activation, err := fleet.Activate(t.Context(), coord.ActivationRequest{

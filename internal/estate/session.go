@@ -2,9 +2,9 @@ package estate
 
 import (
 	"context"
-	"slices"
 	"sync"
 
+	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -22,6 +22,10 @@ type Session struct {
 	mu sync.Mutex
 	// highWater is the furthest position observed on each stream.
 	highWater map[string]statelog.Position
+	// seen is the furthest identity rows an answer about who may act came from
+	// ([opSpec.decides]). Apart from highWater, which nothing lowers: a write is
+	// this node's own, and an answer only somebody else's reading of the log.
+	seen iamdomain.Through
 }
 
 // NewSession is an empty session: no write observed yet.
@@ -32,7 +36,7 @@ func NewSession() *Session {
 // Observe raises the floor on at's stream to at, where at is further than
 // what the session holds — every write result, local or remote, and every
 // position a caller is told to wait for. A position with no stream or no
-// sequence names nothing to wait for and is ignored.
+// sequence names nothing to wait for and is ignored. Nothing lowers a floor.
 func (s *Session) Observe(at statelog.Position) {
 	if s == nil || at.Stream == "" || at.Seq == 0 {
 		return
@@ -68,34 +72,41 @@ func (s *Session) Floors(streams []string) []statelog.Position {
 	return out
 }
 
-// Forget drops floors no data node will ever reach, positions on a generation
-// their log abandoned as a node reported ([reply.Obsolete]), which would
-// otherwise refuse every read of that log.
-//
-// BY POSITION, NOT BY STREAM, only while the session holds exactly the floor
-// reported: a write observed since the request went out raised the floor onto
-// the new generation, which a node CAN reach, and dropping the stream would
-// lose that write from the next read.
-func (s *Session) Forget(floors ...statelog.Position) {
-	if s == nil {
+// Saw raises what answers about who may act were read from to at, so none that
+// comes later is from before one this node already gave. An answer arriving out of
+// order raises nothing.
+func (s *Session) Saw(at iamdomain.Through) {
+	if s == nil || !at.Known() {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, floor := range floors {
-		if held, ok := s.highWater[floor.Stream]; ok && held == floor {
-			delete(s.highWater, floor.Stream)
-		}
+	if !s.seen.Known() || at.Supersedes(s.seen) {
+		s.seen = at
 	}
 }
 
-// named is the floors among sent whose stream is one of streams.
-func named(sent []statelog.Position, streams []string) []statelog.Position {
-	var out []statelog.Position
-	for _, at := range sent {
-		if slices.Contains(streams, at.Stream) {
-			out = append(out, at)
-		}
+// Seen is the rows the next answer about who may act must come from, or later ones,
+// and unknown before the first.
+func (s *Session) Seen() iamdomain.Through {
+	if s == nil {
+		return iamdomain.Through{}
 	}
-	return out
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.seen
+}
+
+// Lower takes what was seen down from a position past the log's end to that end
+// ([reply.End]), ONLY WHILE IT IS STILL from: an answer heard meanwhile raised it to
+// one the log holds. To the end and no further, which every node comes to hold.
+func (s *Session) Lower(from, end iamdomain.Through) {
+	if s == nil || !end.Known() || end.At.Generation != from.At.Generation || end.At.Seq > from.At.Seq {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.seen.At == from.At && s.seen.KeyedTo.Equal(from.KeyedTo) {
+		s.seen = end
+	}
 }

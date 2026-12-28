@@ -13,7 +13,7 @@ func TestOnlyANodeWideAlarmClearsPastItsRaise(t *testing.T) {
 			continue
 		}
 		stays++
-		if r.perLog || r.perEntry() {
+		if r.perLog || r.each != nil {
 			t.Errorf("%s clears past its raise and is evaluated per log or per entry, where "+
 				"nothing tells it the alarm is up", r.kind)
 		}

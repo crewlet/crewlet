@@ -28,7 +28,7 @@
 // ([ErrCredential]), never masked and kept: a masked value is a value nobody
 // meant to record. An address on a network the public internet does not route
 // is kept, and marked Private by the engine's one reading of a private host
-// ([config.MCPPrivateHost], which also decides whether plain http may reach a
+// ([httpx.PrivateHost], which also decides whether plain http may reach a
 // tool server).
 //
 // # Identity
@@ -40,8 +40,9 @@
 // entry when the atlas is read: computed, so a wrong key rule is fixed in code
 // with nothing to migrate. A key one source carries on two entries is a shared
 // address, never an identity, an agent's claim merges nothing, and a person's
-// "not the same" always wins.
-// Similar names never merge anything.
+// "not the same" always wins. Similar names never merge anything. A repository
+// is one entry however it is named: by the settings, by its forge's own read or
+// as what a mirror pulls from ([RepositoryKeyOf], ADR-0135).
 //
 // # Confidence is derived, never chosen
 //

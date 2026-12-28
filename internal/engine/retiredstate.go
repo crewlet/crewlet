@@ -15,9 +15,9 @@ import (
 )
 
 // A parked run no build will resume is settled, never retried: one parked at a
-// retired state version no live node reads (execstate.ErrRetired), and one whose
-// question is about a work item that ended while it waited. A newer version still
-// waits.
+// retired state version no node of the fleet reads (execstate.ErrRetired), and one
+// whose question is about a work item that ended while it waited. A newer version
+// still waits.
 
 // parkedRunUnresumable is [sandbox.CoordinatorOptions.Unresumable]: the run's
 // parked state judged as a resume would decode it, then the item it asked about.
@@ -76,7 +76,7 @@ func finishedItem(ctx context.Context, tasks taskReader, run sandbox.PendingRun)
 }
 
 // retiredState judges a parked state's decode error: a run to settle where the
-// state is a retired version no live node reads, nil for any other answer.
+// state is a retired version no node reads, nil for any other answer.
 func (e *Engine) retiredState(ctx context.Context, decoded error) (*sandbox.Unresumable, error) {
 	version, ok := errors.AsType[*execstate.VersionError](decoded)
 	if !ok || !version.Retired() {
@@ -94,19 +94,19 @@ func (e *Engine) retiredState(ctx context.Context, decoded error) (*sandbox.Unre
 }
 
 // resumableElsewhere is [sandbox.CoordinatorOptions.ResumableElsewhere]:
-// whether a live node other than this one reads the version of run's parked
+// whether a node other than this one reads the version of run's parked
 // state ([Engine.fleetReadsParkedState]), so a resume this node cannot make
 // for want of the build that wrote the state ([sandbox.ErrResumeElsewhere]) is
 // not counted toward the resume give-up while one can, and is once none can.
 // A run whose parked state names no version is read by no node. A REPLY KIND
-// THIS BUILD DOES NOT READ ([resumeReply]) is bounded by the live nodes' builds
-// instead ([Engine.anotherBuildLive]): the kind is no part of the state's
+// THIS BUILD DOES NOT READ ([resumeReply]) is bounded by the other nodes' builds
+// instead ([Engine.anotherBuild]): the kind is no part of the state's
 // version, and read by it, two nodes of this build after a rollback held the
 // seat for as long as both lived. The package doc's "A resume another node or
 // build can make" says why.
 func (e *Engine) resumableElsewhere(ctx context.Context, run sandbox.PendingRun) (bool, error) {
 	if _, err := resumeReply(run); errors.Is(err, sandbox.ErrResumeElsewhere) {
-		return e.anotherBuildLive(ctx)
+		return e.anotherBuild(ctx)
 	}
 	version, ok := parkedStateVersion(run.ExecuteState)
 	if !ok {
@@ -127,26 +127,11 @@ func parkedStateVersion(blob json.RawMessage) (int, bool) {
 	return version, parked && err == nil
 }
 
-// fleetReadsParkedState reports whether another live node may still read
-// version: one whose build reads it, or one that does not say which version it
-// reads. This node reads [execstate.Version] by construction, said or not.
+// fleetReadsParkedState reports whether another node may still read version: one
+// whose build reads it, or one that does not say which version it reads. This
+// node reads [execstate.Version] by construction, said or not.
 func (e *Engine) fleetReadsParkedState(ctx context.Context, version int) (bool, error) {
-	if e.backends == nil || e.backends.Coord == nil {
-		return false, nil
-	}
-	leases, err := e.backends.Coord.ListLive(ctx, coord.ClassNode)
-	if err != nil {
-		return false, fmt.Errorf("engine: reading the live nodes' builds: %w", err)
-	}
-	self := e.selfNode()
-	for _, lease := range leases {
-		if node, _ := coord.ClassNode.Name(lease.Resource); self != "" && node == self {
-			continue
-		}
-		status, ok := coord.StatusFromMeta(lease.Meta)
-		if !ok || status.ParkedStateVersion == 0 || status.ParkedStateVersion == version {
-			return true, nil
-		}
-	}
-	return false, nil
+	return e.anotherNode(ctx, func(status coord.NodeStatus, said bool) bool {
+		return !said || status.ParkedStateVersion == 0 || status.ParkedStateVersion == version
+	})
 }

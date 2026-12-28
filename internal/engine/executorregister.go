@@ -373,7 +373,7 @@ type executorDeletes interface {
 		cutoff time.Time) (statelog.Result, error)
 	EndLost(ctx context.Context, c executordomain.Call, handle, conversationKey, turn string,
 		before time.Time) (statelog.Result, error)
-	ReleaseBoxArchive(ctx context.Context, c executordomain.Call, handle, conversationKey, turn string,
+	ReleaseBoxArchive(ctx context.Context, c executordomain.Call, handle, conversationKey, turn, holder string,
 		object objstore.Key, reason executorkeep.BoxRelease) (statelog.Result, error)
 }
 
@@ -487,12 +487,12 @@ func (x executorTrash) PurgeTrashed(ctx context.Context, id string, cutoff time.
 		return reapAnswer(res, err, executordomain.ErrNotDue)
 	}
 	if rest, ok := strings.CutPrefix(id, boxItem); ok {
-		handle, turn, object, conversationKey, parsed := parseSealedItem(rest)
+		row, parsed := parseSealedItem(rest)
 		if !parsed {
 			return fmt.Errorf("%w: the reaper listed %q, which names no sealed box", trashreap.ErrNotEligible, id)
 		}
-		res, err := x.writer.ReleaseBoxArchive(ctx, call, handle, conversationKey, turn, object,
-			executorkeep.BoxReleaseAged)
+		res, err := x.writer.ReleaseBoxArchive(ctx, call, row.Handle, row.ConversationKey, row.Turn, row.TakenBy,
+			row.Object.Key, executorkeep.BoxReleaseAged)
 		return reapAnswer(res, err)
 	}
 	if rest, ok := strings.CutPrefix(id, lostItem); ok {
@@ -523,24 +523,26 @@ func expiryItem(e executordomain.Expiry) string {
 }
 
 // sealedItem is the reaper's id for one sealed box: [boxItem], then its seat,
-// its turn, its object and its conversation's key, a slash apart, the key last
-// and taken whole: the release takes the row off only while it names that
-// object.
+// its turn, its object, the turn holding it and its conversation's key, a slash
+// apart, the key last and taken whole: the release takes the row off only while
+// it names that object and is held so.
 func sealedItem(row executorkeep.BoxArchiveRow) string {
-	return boxItem + row.Handle + "/" + row.Turn + "/" + row.Object.Key.String() + "/" + row.ConversationKey
+	return boxItem + row.Handle + "/" + row.Turn + "/" + row.Object.Key.String() + "/" + row.TakenBy + "/" +
+		row.ConversationKey
 }
 
 // parseSealedItem is [sealedItem]'s inverse, past its prefix.
-func parseSealedItem(id string) (handle, turn string, object objstore.Key, conversationKey string, ok bool) {
-	parts := strings.SplitN(id, "/", 4)
-	if len(parts) != 4 || parts[0] == "" || parts[1] == "" {
-		return "", "", objstore.Key{}, "", false
+func parseSealedItem(id string) (row executorkeep.BoxArchiveRow, ok bool) {
+	parts := strings.SplitN(id, "/", 5)
+	if len(parts) != 5 || parts[0] == "" || parts[1] == "" {
+		return executorkeep.BoxArchiveRow{}, false
 	}
 	key, err := objstore.ParseKey(parts[2])
 	if err != nil {
-		return "", "", objstore.Key{}, "", false
+		return executorkeep.BoxArchiveRow{}, false
 	}
-	return parts[0], parts[1], key, parts[3], true
+	return executorkeep.BoxArchiveRow{Handle: parts[0], Turn: parts[1], Object: objstore.Object{Key: key},
+		TakenBy: parts[3], ConversationKey: parts[4]}, true
 }
 
 // parseExpiryItem is [expiryItem]'s inverse.
@@ -738,36 +740,34 @@ func removeSeatSessions(ctx context.Context, lister seatLister, remover seatRemo
 	return nil
 }
 
-// seatHandles is the handles whose rows a retired seat's removal takes: the
-// record's own where it has one, and otherwise every handle holding sessions
-// whose agent id under the running organisation is the seat's — leaving out a
-// handle the running company still gives a seat.
+// seatHandles is the handles whose rows a retired seat's removal takes
+// ([retiredHandles]): of the record's own where it has one, and otherwise of
+// every handle holding sessions.
 func seatHandles(ctx context.Context, lister seatLister, orgName string,
 	seats []placement.Seat, seat uuid.UUID, handle string) ([]string, error) {
 
-	present := make(map[string]bool, len(seats))
-	for _, s := range seats {
-		present[s.Handle] = true
-	}
-	candidates := []string{handle}
+	of := []string{handle}
 	if handle == "" {
-		held, err := lister.Handles(ctx, statelog.Freshness{Level: statelog.ReadLinearizable})
-		if err != nil {
+		var err error
+		if of, err = lister.Handles(ctx, statelog.Freshness{Level: statelog.ReadLinearizable}); err != nil {
 			return nil, fmt.Errorf("engine: list the seats holding executor sessions, "+
 				"to find retired seat %s's: %w", seat, err)
 		}
-		candidates = candidates[:0]
-		for _, h := range held {
-			if id, ok := org.DeriveAgentID(orgName, h); ok && id == seat {
-				candidates = append(candidates, h)
-			}
-		}
 	}
-	out := make([]string, 0, len(candidates))
-	for _, h := range candidates {
-		if !present[h] {
-			out = append(out, h)
+	return retiredHandles(of, orgName, seats, seat, handle), nil
+}
+
+// retiredHandles is which of the handles given a retired seat had: the one its
+// record names, and where it names none every one whose agent id under the
+// running organisation is the seat's. A handle the company still gives an agent
+// is left out: the ids change with the company's name, and its agents have not.
+func retiredHandles(of []string, orgName string, seats []placement.Seat, seat uuid.UUID, handle string) []string {
+	return slices.DeleteFunc(slices.Clone(of), func(h string) bool {
+		its := h == handle
+		if handle == "" {
+			id, ok := org.DeriveAgentID(orgName, h)
+			its = ok && id == seat
 		}
-	}
-	return out, nil
+		return !its || slices.ContainsFunc(seats, func(s placement.Seat) bool { return s.Handle == h })
+	})
 }

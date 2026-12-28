@@ -31,12 +31,8 @@ const RemovesArgument = "removes"
 
 // removesArgument is the generic change's `removes`: the paths the call
 // intends to remove from what the route replaces.
-var removesArgument = names("Only for a route that replaces the whole object (a PUT "+
-	"describe_api marks as replacing): each field the change removes from the object as "+
-	"it is now, as a path of its keys, a list member by its handle, id, key or name: "+
-	"[\"project\", \"roles.qa\"]. A field the body leaves out is removed, so list one here "+
-	"only when the person asked for it to go; otherwise send it in the body as it is. "+
-	"The person sees every removal at the top of the card.", 64)
+var removesArgument = names("On a PUT: each field the person asked to remove, as a path of its "+
+	"keys (\"project\", \"roles.qa\"). One you leave out and do not list here is refused.", 64)
 
 // removalsOf are the fields of before that after removes or empties, as paths
 // ([join]): a key after leaves out, a value it empties, a list member it drops

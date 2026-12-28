@@ -7,10 +7,10 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"slices"
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/childpipe"
 	"github.com/crewlet/crewlet/internal/procgroup"
 )
 
@@ -21,15 +21,8 @@ const (
 	reportFailed  = "failed"
 )
 
-// reportFD is the descriptor a supervisor says how its job started on, once,
-// where whoever started it left a pipe there and named it in reportVar
-// ([Listen]).
-const reportFD = 3
-
-// reportVar names the variable that names the pipe at [reportFD]: the
-// descriptor, then the pipe's device and inode ([reportWord]). SAID, NOT
-// GUESSED, and by identity, not kind: a descriptor a supervisor was handed
-// nothing at is the runtime's next, and on macOS its kqueue reads as a pipe.
+// reportVar names the pipe a supervisor says how its job started on, once, where
+// whoever started it left one ([Listen], [childpipe]).
 const reportVar = "CREWLET_JOB_SUPERVISOR_REPORT"
 
 // reportMost bounds a report: a word and a kernel's error.
@@ -46,20 +39,10 @@ func Listen(cmd *exec.Cmd) (*Report, error) {
 	if err != nil {
 		return nil, fmt.Errorf("job-supervisor: a pipe for its report: %w", err)
 	}
-	word, err := reportWord(int(write.Fd()))
-	if err != nil {
+	if err := childpipe.Give(cmd, reportVar, write); err != nil {
 		_, _ = read.Close(), write.Close()
-		return nil, fmt.Errorf("job-supervisor: naming the pipe for its report: %w", err)
+		return nil, fmt.Errorf("job-supervisor: %w", err)
 	}
-	// The first of these is descriptor 3 in the child, where it looks, told so.
-	cmd.ExtraFiles = []*os.File{write}
-	env := cmd.Env
-	if env == nil {
-		env = cmd.Environ()
-	}
-	// Appended to a set environment, not rebuilt: Environ drops an entry
-	// holding a NUL byte, which Start refuses.
-	cmd.Env = append(slices.Clip(env), reportVar+"="+word)
 	return &Report{read: read, write: write}, nil
 }
 

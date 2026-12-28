@@ -23,8 +23,8 @@ import (
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
-	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/emailwake"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/gitlet/cache"
@@ -42,6 +42,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/search"
 	"github.com/crewlet/crewlet/internal/seat/placement"
+	"github.com/crewlet/crewlet/internal/slack"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -252,9 +253,9 @@ var errNoCore = errors.New("engine: Worklet, Doclet and Chatlet run over the " +
 // A NODE WITHOUT `data` builds none of it ([Engine.startRemote]). The store and
 // the fleet are not nil-checked: [New] refuses a Backends without either.
 func (e *Engine) startNative(ctx context.Context, boot *config.Bootstrap, c *Company) error {
-	// THE HARNESSES ITS BOXES RUN ON THIS HOST, before any line is sized from
-	// them: Gitlet's reserve and the runtime's limit read them.
-	e.holdHostRuns(c.Config)
+	// WHAT IT HAS THIS NODE RUN BESIDE THE ENGINE, before any line is sized from
+	// that: Gitlet's reserve and the runtime's limit read them.
+	e.holdCompanyWork(boot, c.Config)
 	// A NODE WITHOUT `data` answers its seats' tools through a node that does.
 	if !HoldsEstate(boot) {
 		if err := e.limitMemory(boot, nil); err != nil {
@@ -573,7 +574,7 @@ func (e *Engine) startNative(ctx context.Context, boot *config.Bootstrap, c *Com
 	// it without a lock.
 	e.native.Store(n)
 	// THE HALF IS THE ENGINE'S FROM HERE: [Engine.stopNative] ends it. Its object
-	// collector is NOT started here: it appends, which a capacity window forbids
+	// collector is NOT started here: it appends, which maintenance mode forbids
 	// ([Engine.startNativeCollector]).
 	started = true
 	log.InfoContext(ctx, "native_backends_started",
@@ -656,8 +657,8 @@ func (e *Engine) startNativeCollector(ctx context.Context) {
 }
 
 // startCollectorOver starts the collector over n's estates and the core's
-// artifacts, assistant and executor estates ([objectEstatesFor]), and answers
-// why it did not.
+// artifacts, assistant, executor and email estates ([objectEstatesFor]), and
+// answers why it did not.
 //
 // A RUNTIME THAT OFFERS NO ESTATE IS REFUSED, NEVER SKIPPED: every published
 // runtime offers one per declaring domain, so none is a wiring mistake, and
@@ -668,7 +669,7 @@ func (e *Engine) startCollectorOver(ctx context.Context, n *native) error {
 		return nil
 	}
 	refs, err := collect.Sources(references.All, objectEstatesFor(n, e.ArtifactsReader(),
-		e.AssistantReader(), e.ExecutorReader())...)
+		e.AssistantReader(), e.ExecutorReader(), e.EmailLogReader())...)
 	if err != nil {
 		return err
 	}
@@ -976,12 +977,12 @@ func (n *native) feedsReading(now time.Time, out *statelog.Reading) {
 // acknowledges a declared one this company does not run.
 func declaredInboundSources() []string {
 	return []string{alarmwake.Source, accessreview.Source, atlaswake.Source, worklet.Source,
-		doclet.Source, chatlet.Source, gitlet.Source, artifactsdomain.Source}
+		doclet.Source, chatlet.Source, gitlet.Source, artifactsdomain.Source, emailwake.Source}
 }
 
 // nativeParsers is what the engine's own sources contribute to the inbound
-// edge: the native backends' parsers, the alarms', the access reviews' and the
-// atlas's drift wakes'.
+// edge: the native backends' parsers, the alarms', the access reviews', the
+// atlas's drift wakes' and the emails'.
 //
 // PER EPOCH, unlike the rest of this file: a parser's one company-derived input
 // is the org chart, which an apply changes ([Engine.reconcileNative]).
@@ -1006,6 +1007,10 @@ func (e *Engine) nativeParsers(c *Company) ([]notify.Parser, []notify.Prompt) {
 	// routing.
 	parsers = append(parsers, artifactsdomain.NewParser(artifactsdomain.ParserOptions{}))
 	prompts = append(prompts, artifactsdomain.Prompt{})
+	// AN EMAIL, on every node and with email off too: a wake says whose it is, and one
+	// handed over right before a stop is still read.
+	parsers = append(parsers, emailwake.Parser{})
+	prompts = append(prompts, emailwake.Prompt{})
 	// THE HALVES THIS COMPANY RUNS NATIVELY, wherever held: a parser reads a
 	// record's routing snapshot and the chart, never a row.
 	run := e.nativeHalves()
@@ -1367,10 +1372,7 @@ func projectLeads(o *org.Organization) map[string]string {
 	if o == nil {
 		return nil
 	}
-	leads, report := o.LeadsBy(org.Scope{
-		OfUnit: func(u *org.Unit) string { return u.Project },
-		OfRole: func(r *org.Role) string { return r.Project },
-	})
+	leads, report := o.LeadsBy(org.ProjectScope)
 	for _, unled := range report.Unled {
 		// LOUD: an item naming nobody there routes to nobody, which looks like an
 		// item nobody filed.
@@ -1389,10 +1391,7 @@ func containerLeads(o *org.Organization) doclet.Leads {
 	if o == nil {
 		return nil
 	}
-	leads, report := o.LeadsBy(org.Scope{
-		OfUnit: func(u *org.Unit) string { return u.Space },
-		OfRole: func(r *org.Role) string { return r.Space },
-	})
+	leads, report := o.LeadsBy(org.SpaceScope)
 	for _, unled := range report.Unled {
 		log.Warn("pages_container_has_no_lead", "unit", unled.Unit, "container", unled.Scope)
 	}
@@ -1548,15 +1547,15 @@ func (e *Engine) workDeps(c *Company) builtin.WorkDeps {
 		// THE ROSTER and the chart seams below are read PER CALL: a seat's tools
 		// are cloned into its lease and an apply does not rebuild the clone, so a
 		// captured chart would refuse a colleague who joined and admit one who left.
-		FleetSeat: e.FleetSeat,
 		Grants:    e.GrantDesk(),
-		ChangeRef: e.ChangeRef,
+		ChangeRef: e.codeHosts.ChangeRef,
 		Seats:     e.seatCorpus,
 		Units:     liveUnits{engine: e},
 		DefaultProject: func(handle string) string {
 			return ProjectOfSeat(e.Company().Org, handle)
 		},
-		Leads: liveLeads{engine: e},
+		Leads:      liveLeads{engine: e},
+		AskCrewlet: e.RunsAskCrewlet,
 		// Where an asker may promise to report a decision: a captured chart would
 		// admit a channel the company has since dropped.
 		Channels: liveChannels{engine: e},
@@ -1688,39 +1687,48 @@ func (l liveSeats) ResolveSeat(ref string) (string, bool) {
 	return found[0].Seat.Handle, true
 }
 
-// liveChannels is the chart's chat surfaces and unit channels against the
+// liveChannels is the company's chat and the chart's unit channels against the
 // CURRENT epoch: the [builtin.ChannelDirectory] a decision's inform is checked
 // through.
 type liveChannels struct{ engine *Engine }
 
 var _ builtin.ChannelDirectory = liveChannels{}
 
-// ChatSurfaces is the chat surfaces a seat can post on.
+// ChatOf is the company's chat where a seat can post on it.
 //
-// BOTH HALVES, since each alone admits a promise nobody can keep: a company
-// surface the seat has no bot on gives it no tools, and a bot on a surface the
-// company turned off has no transport. Slack is on by being declared
-// ([Engine.startNotifications]'s rule).
+// BOTH HALVES, since each alone admits a promise nobody can keep: a chat the
+// seat has no bot on gives it no tools, and a bot on a chat the company
+// doesn't run has no transport. Slack runs by being declared
+// ([Engine.startNotifications]'s rule); at a connection it is the account that the seat
+// was found to have there.
 //
 // THE ENGINE'S OWN CHAT NEEDS NO BOT: an agent seat of a Chatlet company posts
-// as itself ([decision.InformChat]) into a public unit room.
-func (c liveChannels) ChatSurfaces(handle string) []decision.InformSurface {
+// as itself, under Chatlet's feed source, into a public unit room.
+func (c liveChannels) ChatOf(handle string) string {
 	company := c.engine.Company()
 	if company == nil || company.Org == nil || company.Config == nil {
-		return nil
+		return ""
 	}
 	seat := company.Org.SeatByHandle(handle)
-	if seat == nil {
-		return nil
+	if seat == nil || seat.IsHuman() {
+		return ""
 	}
-	var out []decision.InformSurface
+	if company.Config.ChatBackendFor() == config.ChatChatlet {
+		return chatlet.Source
+	}
 	if company.Config.Integrations.Slack != nil && seat.Slack.BotToken != "" {
-		out = append(out, decision.InformSlack)
+		return slack.Backend
 	}
-	if company.Config.ChatBackendFor() == config.ChatChatlet && !seat.IsHuman() {
-		out = append(out, decision.InformChat)
+	on, _ := company.Config.VendorChat()
+	conn, err := c.engine.connection(on.Name)
+	if err != nil {
+		return ""
 	}
-	return out
+	able, _, err := conn.Able(c.engine.agentsOn(conn.Name), c.engine.LookupSecret)
+	if err != nil || !slices.Contains(able, seat.Handle()) {
+		return ""
+	}
+	return conn.Name
 }
 
 // UnitChannels is every channel a unit DECLARES, once each, in chart order.

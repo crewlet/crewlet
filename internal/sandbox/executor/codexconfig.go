@@ -269,6 +269,11 @@ func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox
 	handed, lost := codexGitHanded(policy, req, paths)
 	system := withCodexGitLost(ctx, req, lost, req.System)
 	logCodexGitReplaced(ctx, req, handed)
+	said, err := writeCodexStart(ctx, box, paths, guarded)
+	if err != nil {
+		return "", err
+	}
+	system = strings.TrimSpace(system + "\n\n" + said)
 	if req.Steer.Set() {
 		system = withNoteInstruction(system, c.NoteInstruction())
 	}

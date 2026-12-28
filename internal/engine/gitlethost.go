@@ -376,8 +376,8 @@ func (e *Engine) buildGitletHost(ctx context.Context, nodeID string, boot *confi
 	// maintains each repository. BUILT here, after the host whose cache it
 	// builds in; STARTED only by [Engine.startNativeDuties], once the runtime is
 	// published and only where the node's mode publishes: a pass reads through
-	// that runtime, and a node a capacity window restarted to write nothing must
-	// store no compactions. Stopped before the host in [native.stopGitletHost],
+	// that runtime, and a node restarted to write nothing must store no
+	// compactions. Stopped before the host in [native.stopGitletHost],
 	// where a stop of one never started ends nothing. The cache's installer of
 	// what is published runs under the host's own Start.
 	var compactions gitletcompact.Estate = seam

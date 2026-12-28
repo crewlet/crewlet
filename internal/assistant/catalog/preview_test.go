@@ -153,8 +153,8 @@ var objectBodies = map[string]map[string]any{
 		"token_budget": map[string]any{"day": float64(1500000)},
 		catalog.SummaryKey: "Raise QA Engineer's daily token budget from 1,000,000 tokens " +
 			"to 1,500,000 tokens"},
-	"set_seat_access": {"seats": map[string]any{"qa": map[string]any{"datadog": map[string]any{
-		"enabled": true, "level": "role-ro"}}}},
+	"set_seat_access": {"seats": map[string]any{"qa": map[string]any{"hub": map[string]any{
+		"enabled": true, "level": "20"}}}},
 	"do_setup_step": {"values": map[string]any{"enabled": "true"}, "summary": "Turn Google Play on",
 		"if_match": "rev-4"},
 	// THE ROOM'S MEMBERSHIP AS THE CARD READ IT rides the call as its
@@ -403,44 +403,82 @@ func TestAPrinciplesChangeIsADiffOfTheStoredPrinciples(t *testing.T) {
 	}
 }
 
-// THE HANDOVER NOTE PROMISES ONLY WHAT THE SEAT'S LIVE STATE SUPPORTS: an agent
-// taking work picks it up, a stopped one is said to wait and for what, one
-// whose last turn failed is flagged, and one whose state cannot be read is
-// only said to be assigned. "Starts on the work once this is approved" was
-// once printed for a seat that could not onboard. Mutation: drop the live read
-// and every agent "picks the work up".
+// THE HANDOVER NOTE PROMISES ONLY WHAT THE SEAT'S LIVE STATE SUPPORTS, for a
+// task, a question and a chat alike: an agent taking work picks it up or
+// answers, a stopped one is said to wait and for what, one whose last turn
+// failed is flagged, and a person, or a seat whose state cannot be read, is only
+// said to be assigned, asked or told. "Starts on the work once this is approved"
+// was once printed for a seat that could not onboard. Mutation: drop the live
+// read and every agent "picks the work up".
 func TestTheHandoverNoteSaysWhatTheSeatsStateSupports(t *testing.T) {
 	t.Parallel()
-	create, _ := catalog.Lookup("create_task")
-	const assigned = "Backend engineer is assigned the new task once this is approved."
+	notes := []struct {
+		tool        string
+		args        func(seat string) map[string]any
+		agent       string
+		does, ready string
+		person      string
+	}{
+		{"create_task", func(seat string) map[string]any {
+			return map[string]any{"title": "File the report", "assignee": seat}
+		}, "Backend engineer is assigned the new task once this is approved.",
+			"start", " It picks the work up on its next turn.",
+			"Ada Lovelace is notified of the new task once this is approved."},
+		{"create_task", func(seat string) map[string]any {
+			return map[string]any{"title": "File the report", "assignee": seat, "ask": seat}
+		}, "Backend engineer is asked the question and owes an answer.",
+			"answer", " It answers on its next turn.",
+			"Ada Lovelace is asked the question and owes an answer."},
+		{catalog.HandOverTool, func(seat string) map[string]any {
+			return map[string]any{"to": seat, "body": "File the report."}
+		}, "Backend engineer is told once this is approved.",
+			"answer", " It answers there on its next turn.",
+			"Ada Lovelace is told once this is approved."},
+	}
+	waits := func(is, until string) func(string, string) string {
+		return func(does, _ string) string {
+			return " Backend engineer" + is + ", so it does not " + does + " until " + until + "."
+		}
+	}
+	stopped := func(reason string) map[string]any {
+		return map[string]any{"activity": "stopped", "stopped_reason": reason}
+	}
 	for name, tc := range map[string]struct {
 		live any
-		want string
+		adds func(does, ready string) string
 	}{
 		"taking work": {map[string]any{"activity": "idle"},
-			assigned + " It picks the work up on its next turn."},
+			func(_, ready string) string { return ready }},
 		"last turn failed": {map[string]any{"activity": "idle",
 			"last_turn": map[string]any{"outcome": "failed"}},
-			assigned + " Its last turn failed, so check it before relying on it to start."},
-		"paused": {map[string]any{"activity": "stopped", "stopped_reason": "paused"},
-			assigned + " Backend engineer is paused, so it does not start until " +
-				"somebody resumes it."},
-		"out of budget": {map[string]any{"activity": "stopped", "stopped_reason": "budget"},
-			assigned + " Backend engineer has used its token budget, so it does " +
-				"not start until the budget resets or is raised."},
-		"stopped for a reason this build does not know": {map[string]any{"activity": "stopped",
-			"stopped_reason": "eclipse"}, assigned + " Backend engineer cannot take " +
-			"work right now, so it does not start until it can."},
-		"unreadable": {nil, assigned},
+			func(does, _ string) string {
+				return " Its last turn failed, so check it before relying on it to " + does + "."
+			}},
+		"paused": {stopped("paused"), waits(" is paused", "somebody resumes it")},
+		"out of budget": {stopped("budget"),
+			waits(" has used its token budget", "the budget resets or is raised")},
+		"stopped for a reason this build does not know": {stopped("eclipse"),
+			waits(" cannot take work right now", "it can")},
+		"unreadable": {nil, func(string, string) string { return "" }},
 	} {
 		world := assistanttest.World()
 		if tc.live != nil {
 			world["/agents/engineer"] = map[string]any{"handle": "engineer", "live": tc.live}
 		}
-		p, err := create.Preview(t.Context(), reader(world), wednesday,
-			map[string]any{"title": "File the report", "assignee": "engineer"})
-		if err != nil || p.Note.Text() != tc.want {
-			t.Errorf("%s: the note reads %q (%v), want %q", name, p.Note.Text(), err, tc.want)
+		for _, note := range notes {
+			write, _ := catalog.Lookup(note.tool)
+			want := note.agent + tc.adds(note.does, note.ready)
+			p, err := write.Preview(t.Context(), reader(world), wednesday, note.args("engineer"))
+			if err != nil || p.Note.Text() != want {
+				t.Errorf("%s: %s's note reads %q (%v), want %q", name, note.tool, p.Note.Text(), err, want)
+			}
+		}
+	}
+	for _, note := range notes {
+		write, _ := catalog.Lookup(note.tool)
+		p, err := write.Preview(t.Context(), reader(assistanttest.World()), wednesday, note.args("ada"))
+		if err != nil || p.Note.Text() != note.person {
+			t.Errorf("a person: %s's note reads %q (%v), want %q", note.tool, p.Note.Text(), err, note.person)
 		}
 	}
 }
@@ -524,6 +562,58 @@ func TestARunsAnswerIsPreviewedAgainstItsQuestion(t *testing.T) {
 		if _, err := tool.Preview(t.Context(), read, wednesday, args); !errors.Is(err, catalog.ErrInvalidArguments) {
 			t.Errorf("%s previewed (%v), want it refused", name, err)
 		}
+	}
+}
+
+// AN ANSWER TO SEVERAL QUESTIONS IS APPROVED QUESTION BY QUESTION: each is shown whole over
+// what answers it, by its options' labels and the person's words, and one left out says so.
+// What a question does not take is refused before anybody approves it.
+//
+// Mutation: show the answers with no question over them, an option by its id, or leave out
+// the question not answered, and this is red.
+func TestSeveralAnswersArePreviewedBesideTheirQuestions(t *testing.T) {
+	t.Parallel()
+	world := assistanttest.World()
+	run := map[string]any{"turn_id": assistanttest.RecordID, "status": "awaiting_input", "launch_id": "launch-1",
+		"agent_handle": "dev", "question": "3 questions: Database, Checks, Name",
+		"questions": []any{
+			map[string]any{"id": "1", "header": "Database", "question": "Which database?", "options": []any{
+				map[string]any{"id": "1", "label": "Postgres"}, map[string]any{"id": "2", "label": "SQLite"}}},
+			map[string]any{"id": "2", "question": "Which checks?", "multiple": true, "options": []any{
+				map[string]any{"id": "1", "label": "Lint"}, map[string]any{"id": "2", "label": "Tests"}}},
+			map[string]any{"id": "3", "question": "Which name?", "options": []any{
+				map[string]any{"id": "1", "label": "api"}, map[string]any{"id": "2", "label": "server"}}}}}
+	world["/executors"] = map[string]any{"runs": []any{run}}
+	tool, _ := catalog.Lookup("answer_executor")
+	preview := func(answers ...any) (map[string]string, error) {
+		p, err := tool.Preview(t.Context(), reader(world), wednesday, map[string]any{
+			"turn_id": assistanttest.RecordID, "launch_id": "launch-1", "answers": answers})
+		rows := map[string]string{}
+		for _, c := range p.Changes {
+			rows[c.Field] = c.To.Text()
+		}
+		return rows, err
+	}
+	rows, err := preview(map[string]any{"question": "2", "options": []any{"1", "2"}, "words": "nightly"},
+		map[string]any{"question": "1", "options": []any{"2"}})
+	if err != nil {
+		t.Fatalf("an answer its questions take: %v", err)
+	}
+	for field, want := range map[string]string{"question_1": "Which database?", "answer_1": "SQLite",
+		"question_2": "Which checks?", "answer_2": "Lint, Tests: nightly",
+		"question_3": "Which name?", "answer_3": "Not answered"} {
+		if rows[field] != want {
+			t.Errorf("the card's %s reads %q, want %q", field, rows[field], want)
+		}
+	}
+	_, err = preview(map[string]any{"question": "1", "options": []any{"9"}})
+	if !errors.Is(err, catalog.ErrInvalidArguments) {
+		t.Errorf("an option not offered was previewed (%v), want it refused", err)
+	}
+	delete(run, "questions")
+	_, err = preview(map[string]any{"question": "1", "options": []any{"1"}})
+	if !errors.Is(err, catalog.ErrInvalidArguments) || !strings.Contains(err.Error(), "one question alone") {
+		t.Errorf("answers to one question were previewed (%v), want them refused", err)
 	}
 }
 

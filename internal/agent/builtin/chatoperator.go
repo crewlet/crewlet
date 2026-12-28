@@ -42,10 +42,8 @@ var _ tools.SeatCallable = (*createChannel)(nil)
 func (t *createChannel) Name() string { return chatlet.CreateChannelTool }
 
 func (t *createChannel) Description() string {
-	return "Make a named room. Its name is its address, so two people cannot " +
-		"make the same one and there is no renaming it afterwards. You are in " +
-		"the room you make. A unit's own room is the org chart's and cannot be " +
-		"made here."
+	return "Make a named room, with you in it. The name is its address: unique, and never changed later. " +
+		"A unit's own room comes from the org chart."
 }
 
 func (t *createChannel) Parameters() map[string]any {
@@ -57,22 +55,18 @@ func (t *createChannel) Parameters() map[string]any {
 			// to see what became of it.
 			"channel": map[string]any{
 				"type": "string",
-				"description": fmt.Sprintf("The new room's name, which is its "+
-					"address: lower-case letters, digits and hyphens, at most "+
-					"%d bytes (\"#launch\" and \"launch\" are the same name).",
-					chatlet.MaxChannelName),
+				"description": fmt.Sprintf("The name: lower-case letters, digits and hyphens, at most "+
+					"%d bytes (\"#launch\" or \"launch\").", chatlet.MaxChannelName),
 			},
 			"kind": map[string]any{
 				"type": "string",
 				"enum": []any{string(chatlet.KindPublic), string(chatlet.KindPrivate)},
-				"description": "Who may read it: public is anybody in the " +
-					"company, private only its members. Omitted takes the " +
-					"company's default.",
+				"description": "public is read by anybody in the company, private by its members alone; " +
+					"the company's default when left out.",
 			},
 			"topic":   map[string]any{"type": "string", "description": "What is being discussed now."},
 			"purpose": map[string]any{"type": "string", "description": "What the room is for."},
-			"members": membersSchema("The founding members beside you — for a " +
-				"private room the only way anybody else gets in."),
+			"members": membersSchema("Who is in it beside you."),
 		},
 		"required": []any{"channel"},
 	}
@@ -140,9 +134,8 @@ var _ tools.SeatCallable = (*openDM)(nil)
 func (t *openDM) Name() string { return chatlet.OpenDMTool }
 
 func (t *openDM) Description() string {
-	return "Open the private conversation between you and the people named, " +
-		"or reach the one already open — without saying anything in it yet. " +
-		"A conversation is its participants: opening it twice is one room."
+	return "Open the private conversation between you and the people named, or reach the one already " +
+		"open, without saying anything in it."
 }
 
 func (t *openDM) Parameters() map[string]any {
@@ -151,8 +144,8 @@ func (t *openDM) Parameters() map[string]any {
 		"properties": map[string]any{
 			"to": map[string]any{
 				"type": "array", "items": map[string]any{"type": "string"},
-				"description": fmt.Sprintf("The handles of the others, up to %d "+
-					"including you. You are added yourself.", chatlet.MaxDMParticipants),
+				"description": fmt.Sprintf("The others' handles, up to %d people including you.",
+					chatlet.MaxDMParticipants),
 			},
 		},
 		"required": []any{"to"},
@@ -201,13 +194,8 @@ var _ tools.SeatCallable = (*updateChannel)(nil)
 func (t *updateChannel) Name() string { return chatlet.UpdateChannelTool }
 
 func (t *updateChannel) Description() string {
-	return "Change a room's settings: its topic, its purpose, whether it is " +
-		"archived, and whether it takes in everybody who joins the company. Only " +
-		"what you name changes, and the room's transcript records a new topic " +
-		"or purpose as a line. An archived room is still read and searched and " +
-		"takes no new messages; archiving it, or opening it again, is its " +
-		"creator's, its unit's lead's or an admin's. Auto-join is an admin's, " +
-		"and a public room's only."
+	return "Change a room's topic, purpose, archived state or auto-join. Only what you name changes, and " +
+		"the room is shown a new topic or purpose."
 }
 
 func (t *updateChannel) Parameters() map[string]any {
@@ -220,29 +208,26 @@ func (t *updateChannel) Parameters() map[string]any {
 			},
 			"topic": map[string]any{
 				"type":        "string",
-				"description": "What is being discussed now. An empty string clears it.",
+				"description": "What is being discussed now; an empty string clears it.",
 			},
 			"purpose": map[string]any{
 				"type":        "string",
-				"description": "What the room is for. An empty string clears it.",
+				"description": "What the room is for; an empty string clears it.",
 			},
 			"archived": map[string]any{
-				"type":        "boolean",
-				"description": "True closes the room to new messages; false reopens it.",
+				"type": "boolean",
+				"description": "True closes the room to new messages, though it is still read and " +
+					"searched; false reopens it.",
 			},
 			"template": map[string]any{
 				"type": "string",
-				"description": fmt.Sprintf("The name of the template the topic "+
-					"and purpose are set from, at most %d characters: the "+
-					"transcript records one line naming it in place of a topic "+
-					"line and a purpose line. Send it with the template's topic "+
-					"or purpose.", chatlet.MaxTemplateName),
+				"description": fmt.Sprintf("With the `topic` or `purpose` of a template: its name, at "+
+					"most %d characters, which the room is shown in their place.", chatlet.MaxTemplateName),
 			},
 			"auto_join": map[string]any{
 				"type": "boolean",
-				"description": "True puts everybody who joins the company from " +
-					"now on in this public room; false stops it. Nobody already " +
-					"in the company is added. An administrator's setting.",
+				"description": "True adds everybody who joins the company from now on; public rooms " +
+					"only, and an admin's to set.",
 			},
 		},
 		"required": []any{"channel"},
@@ -383,12 +368,8 @@ var _ tools.SeatCallable = (*setChannelMembers)(nil)
 func (t *setChannelMembers) Name() string { return chatlet.SetChannelMembersTool }
 
 func (t *setChannelMembers) Description() string {
-	return "State who is in a room — the WHOLE membership, replacing what it " +
-		"was. Whoever you leave out is taken out, and for a private room that " +
-		"is who may read it. Send the membership you read as " +
-		"`expected_members` so a change somebody else made meanwhile is " +
-		"refused rather than written back over. A unit's own room and a " +
-		"direct conversation cannot be changed this way."
+	return "State a room's WHOLE membership: whoever you leave out is taken out, and can no longer read a " +
+		"private room. Not for a unit's own room or a direct conversation."
 }
 
 func (t *setChannelMembers) Parameters() map[string]any {
@@ -399,16 +380,12 @@ func (t *setChannelMembers) Parameters() map[string]any {
 				"type":        "string",
 				"description": "The room: its id, or its name.",
 			},
-			"members": membersSchema("Everybody who is in the room after this " +
-				"call. An empty list empties it."),
+			"members": membersSchema("Everybody in the room after this call; an empty list empties it."),
 			// THE READ THE SET WAS BUILT FROM, compared inside the write's
 			// snapshot ([chatlet.Store.SetMembers]), so restating everybody
 			// cannot write back over a member somebody just took out.
-			"expected_members": membersSchema("The room's membership as you " +
-				"read it, each member with their follow_all, which the change " +
-				"was built from. If the room holds anybody else now, or " +
-				"anybody follows it differently, the change is refused and you " +
-				"read the room again. An empty list expects an empty room."),
+			"expected_members": membersSchema("The membership you read, each with their follow_all: the " +
+				"call is refused if it has changed since. An empty list expects an empty room."),
 		},
 		"required": []any{"channel", "members"},
 	}
@@ -476,10 +453,8 @@ var _ tools.SeatCallable = (*addChannelMembers)(nil)
 func (t *addChannelMembers) Name() string { return chatlet.AddChannelMembersTool }
 
 func (t *addChannelMembers) Description() string {
-	return "Put people and agents in a room, taking nobody out. The room's " +
-		"transcript records who you added. A unit's own room and a direct " +
-		"conversation cannot be changed this way, and a private room only by " +
-		"somebody in it."
+	return "Put people and agents in a room, taking nobody out; the room is shown who you added. Not for a " +
+		"unit's own room or a direct conversation, and a private room only by somebody in it."
 }
 
 func (t *addChannelMembers) Parameters() map[string]any {
@@ -492,8 +467,7 @@ func (t *addChannelMembers) Parameters() map[string]any {
 			},
 			"members": map[string]any{
 				"type": "array", "items": map[string]any{"type": "string"},
-				"description": "The handles of the people and agents to add. " +
-					"Anybody already in the room stays as they are.",
+				"description": "Their handles.",
 			},
 		},
 		"required": []any{"channel", "members"},
@@ -540,9 +514,8 @@ var _ tools.SeatCallable = (*editMessage)(nil)
 func (t *editMessage) Name() string { return chatlet.EditMessageTool }
 
 func (t *editMessage) Description() string {
-	return "Rewrite a message you wrote. Only its author may. Anybody the new " +
-		"words @-mention who was not named before is told; nobody else is " +
-		"woken again."
+	return "Rewrite a message you wrote. Whoever the new words @-mention for the first time is told; " +
+		"nobody else is woken again."
 }
 
 func (t *editMessage) Parameters() map[string]any {
@@ -555,17 +528,16 @@ func (t *editMessage) Parameters() map[string]any {
 			},
 			"message_id": map[string]any{
 				"type":        "string",
-				"description": "The id of the message to rewrite.",
+				"description": "The id of the message.",
 			},
 			"body": map[string]any{
 				"type":        "string",
-				"description": "The new words, in markdown, replacing the old.",
+				"description": "The new words, in markdown.",
 			},
 			"links": map[string]any{
 				"type": "array", "items": map[string]any{"type": "string"},
-				"description": fmt.Sprintf("Up to %d URLs, %s, replacing the "+
-					"message's links; an empty list removes them. Omit it to "+
-					"keep the links the message has.", chatlet.MaxLinks, linkShape),
+				"description": fmt.Sprintf("Up to %d URLs, %s, in place of the message's links; an "+
+					"empty list removes them.", chatlet.MaxLinks, linkShape),
 			},
 		},
 		"required": []any{"channel", "message_id", "body"},
@@ -643,9 +615,8 @@ var _ tools.SeatCallable = (*deleteMessage)(nil)
 func (t *deleteMessage) Name() string { return chatlet.DeleteMessageTool }
 
 func (t *deleteMessage) Description() string {
-	return "Take a message back. Its words go; its place stays, so a thread " +
-		"hung off it keeps its root. Its author may take it back, and an " +
-		"admin may take anybody's down, in any room. Nobody is woken by it."
+	return "Take a message back: its words go and its place stays, so its thread keeps its root. Your own, " +
+		"or anybody's for an admin. Nobody is woken."
 }
 
 func (t *deleteMessage) Parameters() map[string]any {
@@ -658,7 +629,7 @@ func (t *deleteMessage) Parameters() map[string]any {
 			},
 			"message_id": map[string]any{
 				"type":        "string",
-				"description": "The id of the message to take back.",
+				"description": "The id of the message.",
 			},
 		},
 		"required": []any{"channel", "message_id"},
@@ -712,13 +683,8 @@ var _ tools.SeatCallable = (*markChatRead)(nil)
 func (t *markChatRead) Name() string { return chatlet.MarkChatReadTool }
 
 func (t *markChatRead) Description() string {
-	return "Record your own place and marks in chat: how far you have read in " +
-		"your rooms and threads, a room set back to unread, how each room reaches " +
-		"you (every message, mentions or muted), rooms you star, messages you " +
-		"save for later, threads you follow or unfollow, and whether you are in " +
-		"do-not-disturb. Only what you name changes: a place only moves forward " +
-		"unless you rewind it, every room, message or thread you do not name " +
-		"keeps its state, and an empty do-not-disturb ends it."
+	return "Set your own marks in chat: how far you have read, how each room reaches you, stars, saved " +
+		"messages, followed threads and do-not-disturb. Only what you name changes."
 }
 
 // markRefSchema is one entry of a list that names a message or a thread by its
@@ -745,47 +711,39 @@ func (t *markChatRead) Parameters() map[string]any {
 			"cursors": map[string]any{
 				"type":                 "object",
 				"additionalProperties": map[string]any{"type": "integer", "minimum": 0},
-				"description": "Room id → the packed log position read through " +
-					"(a message's `version`). A position at or below the one " +
-					"held is ignored.",
+				"description":          "Room id → the `version` of the last message read in it. Only moves forward.",
 			},
 			"mute": map[string]any{
 				"type": "array", "items": map[string]any{"type": "string"},
-				"description": "Room ids to mute. Every room you do not name " +
-					"keeps the state it has.",
+				"description": "Room ids to mute.",
 			},
 			"unmute": map[string]any{
 				"type": "array", "items": map[string]any{"type": "string"},
-				"description": "Room ids to unmute. Every room you do not name " +
-					"keeps the state it has.",
+				"description": "Room ids to unmute.",
 			},
 			"dnd_until": map[string]any{
-				"type": "string",
-				"description": "When do-not-disturb ends, RFC 3339. An empty " +
-					"string ends it now.",
+				"type":        "string",
+				"description": "When do-not-disturb ends, RFC 3339; an empty string ends it now.",
 			},
 			"thread_cursors": map[string]any{
 				"type":                 "object",
 				"additionalProperties": map[string]any{"type": "integer", "minimum": 0},
-				"description": "Thread root message id → the packed log position " +
-					"read through in that thread. Only moves forward.",
+				"description": "A thread's root message id → the `version` read through in it. Only " +
+					"moves forward.",
 			},
 			"rewind": map[string]any{
 				"type":                 "object",
 				"additionalProperties": map[string]any{"type": "integer", "minimum": 0},
-				"description": "Room id → the packed log position to set its place " +
-					"back to exactly (mark unread from there); 0 marks the whole " +
-					"room unread. A room named here is not named in `cursors`.",
+				"description": "Room id → the `version` to set its place back to, unread from there; 0 " +
+					"for the whole room. Not with the same room in `cursors`.",
 			},
 			"notify": map[string]any{
 				"type": "object",
 				"additionalProperties": map[string]any{
 					"type": "string", "enum": notifyLevelNames(),
 				},
-				"description": "Room id → how the room reaches you: `all` (every " +
-					"message), `mentions` (only what names you, the default) or " +
-					"`muted` (nothing). A room named here is not named in `mute` " +
-					"or `unmute`.",
+				"description": "Room id → `all` (every message), `mentions` (what names you, the " +
+					"default) or `muted`. Not with the same room in `mute` or `unmute`.",
 			},
 			"star": map[string]any{
 				"type": "array", "items": map[string]any{"type": "string"},
@@ -795,15 +753,10 @@ func (t *markChatRead) Parameters() map[string]any {
 				"type": "array", "items": map[string]any{"type": "string"},
 				"description": "Room ids to unstar.",
 			},
-			"save": markRefSchema("message_id", "Messages to save for later, "+
-				"each by its room and its id."),
-			"unsave": markRefSchema("message_id", "Saved messages to let go, "+
-				"each by its room and its id."),
-			"follow": markRefSchema("root_id", "Threads to follow, each by its "+
-				"room and its root message's id."),
-			"unfollow": markRefSchema("root_id", "Threads to stop following, "+
-				"each by its room and its root message's id. A thread you "+
-				"started, replied in or were named in is followed until you do."),
+			"save":     markRefSchema("message_id", "Messages to save for later."),
+			"unsave":   markRefSchema("message_id", "Saved messages to let go."),
+			"follow":   markRefSchema("root_id", "Threads to follow, each by its root message's id."),
+			"unfollow": markRefSchema("root_id", "Threads to stop following."),
 		},
 	}
 }
@@ -1006,15 +959,13 @@ func membersSchema(description string) map[string]any {
 			"properties": map[string]any{
 				"handle": map[string]any{"type": "string"},
 				"follow_all": map[string]any{
-					"type": "boolean",
-					"description": "Every message in the room reaches them, " +
-						"named or not.",
+					"type":        "boolean",
+					"description": "Every message reaches them, named or not.",
 				},
 			},
 			"required": []any{"handle"},
 		},
-		"description": description + " A bare handle is a member who " +
-			"follows only what names them.",
+		"description": description + " A bare handle is reached only by what names them.",
 	}
 }
 

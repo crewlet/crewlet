@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"sync"
 	"time"
 
@@ -384,9 +383,7 @@ func readRecords(ctx context.Context, reads *storeReads, src Sources, s derive.S
 		}
 		for _, g := range grants {
 			p := derive.ToolServerSignIn{Server: g.Name, Issuer: g.Issuer}
-			if g.Expiry != nil {
-				p.Expiry = *g.Expiry
-			}
+			p.Expiry, _ = g.Ends(req.Now)
 			if g.FailedAt != nil {
 				p.FailedAt = *g.FailedAt
 			}
@@ -480,16 +477,14 @@ func readRecords(ctx context.Context, reads *storeReads, src Sources, s derive.S
 // server, by its kind and the entry it names. An alarm's detail is the
 // engine's sentence about it, and is never read: the kind says what it is.
 func standingAlarms(alarms []statelog.Alarm) []derive.Alarm {
-	models, servers := statelog.PerModelKinds(), statelog.PerServerKinds()
+	subjects := map[statelog.About]atlas.Kind{
+		statelog.AboutModel:      atlas.KindModel,
+		statelog.AboutToolServer: atlas.KindToolServer,
+	}
 	out := []derive.Alarm{}
 	for _, a := range alarms {
-		var about atlas.Kind
-		switch {
-		case slices.Contains(models, a.Kind):
-			about = atlas.KindModel
-		case slices.Contains(servers, a.Kind):
-			about = atlas.KindToolServer
-		default:
+		about, known := subjects[statelog.AboutOf(a.Kind)]
+		if !known {
 			continue
 		}
 		for _, e := range a.Entries {

@@ -70,7 +70,7 @@ const CHANGE = {
   version: 5,
   position: POSITION,
   authors: [{ author: "frontend", kind: "agent", first_revision: 1, position: POSITION }],
-  work_item: { backend: "worklet", id: "ENG-415", key: "ENG-415", project: "ENG" },
+  work_item: { backend: "native", id: "ENG-415", key: "ENG-415", project: "ENG" },
 };
 
 const FINDING = {

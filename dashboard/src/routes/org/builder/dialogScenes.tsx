@@ -16,12 +16,12 @@ import type { ChangeSet, EntityRef } from "./model/changes.ts";
 import type { BuilderState } from "./model/reducer.ts";
 import { draftWarnings } from "./model/warnings.ts";
 import { fixtureCompany } from "./model/testkit.ts";
-import { keyedState } from "./testState.ts";
+import { keyedState, scopedState } from "./testState.ts";
 
 export const LONG_SEAT =
   "Senior Site Reliability Engineer, Payments Platform and Regional Failover";
 export const LONG_UNIT = "Platform Reliability and Regional Failover Engineering";
-export const LONG_SECRET = "DEV_GITHUB_APP_PRIVATE_KEY_FOR_THE_PAYMENTS_PLATFORM_REPOSITORIES";
+export const LONG_SECRET = "DEV_SLACK_APP_SIGNING_SECRET_FOR_THE_PAYMENTS_PLATFORM_REPOSITORIES";
 
 /** The fixture company with a long seat, unit and secret name, and vendor identities. */
 export function longCompany(): CompanyDocument {
@@ -36,8 +36,7 @@ export function longCompany(): CompanyDocument {
     handle: "dev",
     goal: "Build",
     integrations: {
-      github: { app_slug: "acme-dev", private_key: `\${${LONG_SECRET}}` },
-      slack: { bot_token: "${DEV_SLACK_TOKEN}" },
+      slack: { bot_token: "${DEV_SLACK_TOKEN}", signing_secret: `\${${LONG_SECRET}}` },
     },
   };
   engineering.children![0]!.name = LONG_UNIT;
@@ -47,6 +46,19 @@ export function longCompany(): CompanyDocument {
 
 const ref = (key: string, kind: EntityRef["kind"], name: string): EntityRef =>
   ({ key, kind, name }) as EntityRef;
+
+/** The long company's unit as its lead drafts it, its first agent on at many integrations. */
+function ledState(): BuilderState {
+  const doc = longCompany();
+  const on = { enabled: true };
+  doc.units![0]!.roles![1]!.integrations = {
+    slack: on,
+    jira: on,
+    google_cloud: on,
+    search_console: on,
+  };
+  return scopedState(doc, "engineering");
+}
 
 /** A save that renames the company, moves and removes seats and changes what they derive. */
 export function reviewChanges(): ChangeSet {
@@ -70,8 +82,7 @@ export function reviewChanges(): ChangeSet {
     credentialServers: [{ ref: sre, gained: [], lost: ["tracker"] }],
     uncarriedCredentials: [],
     clearedReferences: [],
-    datadogFallback: { before: "sre", after: "dev" },
-    gitlabAccessLevels: [{ handle: "sre", before: "maintainer", after: null }],
+    seatSettings: [{ subject: "Desk: Who gets a ticket nobody owns", before: "sre", after: "dev" }],
     massRemoval: null,
     acknowledgements: ["company_rename", "credential_servers"],
     summary: "Rename the company and move the SRE to Sales",
@@ -122,6 +133,12 @@ export function scenes(): Scene[] {
         fireEvent.change(screen.getByLabelText(/^Company name/), {
           target: { value: "Acme Labs" },
         }),
+    },
+    {
+      name: "a lead's agent",
+      state: ledState(),
+      ui: <NodeEditor nodeKey="seat:dev" onClose={noop} />,
+      prepare: () => fireEvent.click(screen.getByRole("tab", { name: /^Integrations/ })),
     },
     {
       name: "review",

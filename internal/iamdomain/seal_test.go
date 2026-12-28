@@ -200,6 +200,7 @@ func TestAnEmptySealedValueOpensAsEmpty(t *testing.T) {
 // credentials they enrolled and the invitations issued to them.
 type owned struct {
 	person      string
+	password    string
 	credentials []string
 	invitations []string
 }
@@ -224,6 +225,11 @@ func openable(t *testing.T, db store.ReplicatedHandle, sealer *iamdomain.Sealer,
 		},
 		func(v string) error {
 			_, err := sealer.Open(owner.person, iamdomain.FieldEmail, v)
+			return err
+		},
+		func(v string) error {
+			_, err := sealer.OpenCredential(owner.person, owner.password,
+				iamdomain.FieldPassword, v)
 			return err
 		},
 	}
@@ -376,7 +382,12 @@ func joinWithSeed(t *testing.T, rig *writeRig, address, name string) owned {
 		t.Fatalf("name them: %v", err)
 	}
 	rig.drain()
-	return owned{person: person, credentials: []string{credential},
+	password := rig.column(`SELECT id FROM iam_credentials
+		WHERE person_id = ? AND method = 'password'`, person)
+	if len(password) != 1 {
+		t.Fatalf("%s redeemed and holds the passwords %v, want one", address, password)
+	}
+	return owned{person: person, password: password[0], credentials: []string{credential},
 		invitations: []string{issued.ID}}
 }
 
@@ -406,6 +417,10 @@ func TestARemovalLeavesNoValueOfTheirsThatOpens(t *testing.T) {
 				"(%v), so this scan cannot see what the removal must erase",
 				table, before)
 		}
+	}
+	if held := openable(t, rig.db, rig.sealer, owned{person: sarah.person,
+		password: sarah.password}); held["iam_credentials"] == 0 {
+		t.Fatalf("before the removal no credential of Sarah's opens as her password (%v)", held)
 	}
 	colleague := openable(t, rig.db, rig.sealer, pat)
 
@@ -543,7 +558,7 @@ func TestNothingPersonalIsOnTheLogInTheClear(t *testing.T) {
 		}
 		record := string(payload)
 		for _, clear := range []string{"Sarah Chen", "A joiner", "example.com",
-			"JBSWY3DPEHPK3PXP"} {
+			"JBSWY3DPEHPK3PXP", "argon"} {
 			if strings.Contains(record, clear) {
 				t.Errorf("record %d carries %q in the clear", seq, clear)
 			}
@@ -560,16 +575,16 @@ func TestNothingPersonalIsOnTheLogInTheClear(t *testing.T) {
 
 // A KEYRING ROTATION MOVES EVERYBODY'S VALUES, AND THE OLD KEY CAN THEN GO.
 //
-// Until the re-seal, a node holding both keys opens everything (zero
-// downtime). The re-seal is RECORDS, one per person, since a node rewriting
-// its own derived rows would disagree with its peers; after it the new key
-// alone opens every name, address and seed, and a second pass publishes
-// nothing.
+// Until the re-seal, a node holding both keys opens everything. The re-seal is
+// RECORDS, one per person, since a node rewriting its own derived rows would
+// disagree with its peers; after it the new key alone opens every name,
+// address, password and seed, and a second pass publishes nothing.
 //
 // The CONTROL is the new key alone before the re-seal, which opens nothing,
 // so what opens after is what the re-seal moved.
 //
-// Mutation: skip the seed in the re-seal and the new key alone cannot open it.
+// Mutation: skip the seed or the password in the re-seal and the new key alone
+// cannot open it.
 func TestAKeyringRotationMovesEverybodysValues(t *testing.T) {
 	t.Parallel()
 	rig := newWriteRig(t)
@@ -592,9 +607,9 @@ func TestAKeyringRotationMovesEverybodysValues(t *testing.T) {
 			"invitation's address is never opened again, so a rotation need "+
 			"not wait for it", lapsed, err)
 	}
-	if counted.People["k1"] != 3 || counted.Invitations["k1"] != 1 {
+	if counted.People["k1"] != 4 || counted.Invitations["k1"] != 1 {
 		t.Fatalf("before the rotation the estate counts %+v, want Sarah's "+
-			"name, address and seed and one outstanding invitation under k1",
+			"name, address, password and seed and one outstanding invitation under k1",
 			counted)
 	}
 
@@ -611,9 +626,9 @@ func TestAKeyringRotationMovesEverybodysValues(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewSealer: %v", err)
 	}
-	if got := valuesOpenedBy(t, rig, rotating, sarah); len(got) != 3 {
+	if got := valuesOpenedBy(t, rig, rotating, sarah); len(got) != 4 {
 		t.Fatalf("a node holding both keys opens %v of Sarah's values, want all "+
-			"three — the rotation would sign her out mid-way", got)
+			"four — the rotation would sign her out mid-way", got)
 	}
 	if got := valuesOpenedBy(t, rig, after, sarah); len(got) != 0 {
 		t.Fatalf("the new key alone opened %v before anything was re-sealed", got)
@@ -634,15 +649,15 @@ func TestAKeyringRotationMovesEverybodysValues(t *testing.T) {
 		t.Fatalf("Reseal: %v", err)
 	}
 	rig.drain()
-	if !slices.Equal(report.People, []string{sarah.person}) || report.Values != 3 ||
+	if !slices.Equal(report.People, []string{sarah.person}) || report.Values != 4 ||
 		len(report.Unknown) != 0 {
-		t.Fatalf("the re-seal reported %+v, want Sarah's three values moved",
+		t.Fatalf("the re-seal reported %+v, want Sarah's four values moved",
 			report)
 	}
 	got := valuesOpenedBy(t, rig, after, sarah)
 	want := map[string]string{
 		"name": "Sarah Chen", "email": "sarah.chen@example.com",
-		"totp": "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
+		"password": "argon", "totp": "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
 	}
 	if len(got) != len(want) {
 		t.Fatalf("after the re-seal the new key alone opens %v, want %v", got, want)
@@ -661,7 +676,7 @@ func TestAKeyringRotationMovesEverybodysValues(t *testing.T) {
 		t.Errorf("after the re-seal the estate counts %+v, want Sam's live "+
 			"invitation still under k1 — it is waited out, not moved", counted)
 	}
-	if counted.Outside("k2") != 0 || counted.People["k2"] != 3 {
+	if counted.Outside("k2") != 0 || counted.People["k2"] != 4 {
 		t.Errorf("after the re-seal the estate counts %+v, want every person's "+
 			"value under k2", counted)
 	}
@@ -703,11 +718,20 @@ func valuesOpenedBy(t *testing.T, rig *writeRig, sealer *iamdomain.Sealer,
 			}
 		}
 	}
-	for _, sealed := range rig.column(`SELECT verifier FROM iam_credentials
-		WHERE person_id = ? AND id = ?`, owner.person, owner.credentials[0]) {
-		if plain, err := sealer.OpenCredential(owner.person, owner.credentials[0],
-			iamdomain.FieldTOTP, sealed); err == nil {
-			out[string(iamdomain.FieldTOTP)] = plain
+	for method, field := range map[iamdomain.CredentialMethod]iamdomain.Field{
+		iamdomain.MethodPassword: iamdomain.FieldPassword,
+		iamdomain.MethodTOTP:     iamdomain.FieldTOTP,
+	} {
+		ids := rig.column(`SELECT id FROM iam_credentials
+			WHERE person_id = ? AND method = ?`, owner.person, string(method))
+		for _, id := range ids {
+			for _, sealed := range rig.column(`SELECT verifier FROM iam_credentials
+				WHERE person_id = ? AND id = ?`, owner.person, id) {
+				if plain, err := sealer.OpenCredential(owner.person, id, field,
+					sealed); err == nil {
+					out[string(field)] = plain
+				}
+			}
 		}
 	}
 	return out

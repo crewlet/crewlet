@@ -178,10 +178,11 @@ const (
 	// text is.
 	SourceCheckLog Source = "check_log"
 
-	// SourceServerOutput is what a command printed on one of the company's
-	// servers (ssh_read, ssh_operate): logs and status a service or a person
-	// anywhere may have put words into, so it is read at [TrustExternal]
-	// naming no writer, as a check's log is.
+	// SourceServerOutput is what was printed on one of the company's servers:
+	// by a command (ssh_read, ssh_operate), logs and status a service or a
+	// person anywhere may have put words into, or by an engine that couldn't
+	// start (fleet_health), quoting whatever it couldn't use. So it is read at
+	// [TrustExternal] naming no writer, as a check's log is.
 	SourceServerOutput Source = "server_output"
 
 	// SourceDelegatedRequest is a request a delegate decides (ADR-0125): an
@@ -220,6 +221,22 @@ const (
 	// to its agent with (internal/browser/control), on a surface the engine
 	// hosts: read by the hosted rule, naming the person by their seat.
 	SourceBrowserHandBack Source = "browser_hand_back"
+
+	// SourceEmail is an email somebody sent an agent, as the one text the engine made
+	// of it (internal/email). Anybody can write one, so it is read at [TrustExternal]
+	// but where its writer is proven to be one of the company's own people.
+	SourceEmail Source = "email"
+
+	// SourceEmailDraft is an email an agent wrote, with what it read for it, as the
+	// model is shown it that decides whether it may leave. An outsider's words may
+	// stand in it, so it is read at [TrustExternal].
+	SourceEmailDraft Source = "email_draft"
+
+	// SourceModuleFile is what an installed module's file says to do or says it
+	// read: a step at the vendor, a check's sentence. Whoever wrote the module
+	// wrote it, and an administrator agreed to install it, so it is read at
+	// [TrustExternal] naming no writer.
+	SourceModuleFile Source = "module_file"
 )
 
 // Sources are every surface.
@@ -232,7 +249,8 @@ var Sources = []Source{
 	SourceRepoFile, SourceRepoPatch, SourceRepoCommit,
 	SourceChangeDescription, SourceChangeReview, SourceChangeComment, SourceCheckLog,
 	SourceTurnEnding, SourceServerOutput, SourceDelegatedRequest, SourceAtlas, SourceWebPage,
-	SourceBrowserPage, SourceBrowserHandBack, SourceAssistantInstructions,
+	SourceBrowserPage, SourceBrowserHandBack, SourceModuleFile, SourceAssistantInstructions,
+	SourceEmail, SourceEmailDraft,
 }
 
 // Valid reports whether s is one of [Sources].
@@ -241,11 +259,11 @@ func (s Source) Valid() bool { return slices.Contains(Sources, s) }
 // saidSources are the surfaces whose words a writer addressed to a conversation.
 var saidSources = []Source{
 	SourceChatThread, SourceWorkComment, SourcePageComment, SourceChangeComment, SourceChangeReview,
-	SourceArtifactComment,
+	SourceArtifactComment, SourceEmail,
 }
 
 // Said reports words a writer addressed to a conversation: a chat message, a
-// comment or a review. A document, a change note or a system's report is not.
+// comment, a review or an email. A document, a change note or a system's report is not.
 func (s Source) Said() bool { return slices.Contains(saidSources, s) }
 
 // Author is one writer of fenced text.
@@ -1008,13 +1026,13 @@ func Repository(src Source) Label {
 	return Label{Source: src, Trust: TrustExternal}
 }
 
-// VendorAnswer is the label of a growth vendor's answer: EXTERNAL, naming
+// VendorAnswer is the label of what an app the engine asked said: EXTERNAL, naming
 // nobody, since a customer's review or a stranger's search query is in it.
 func VendorAnswer() Label {
 	return Label{Source: SourceAPIAnswer, Trust: TrustExternal}
 }
 
-// ServerOutput is the label of what a command printed on one of the company's
+// ServerOutput is the label of what was printed on one of the company's
 // servers: EXTERNAL, naming nobody, for the reason a check's log is.
 func ServerOutput() Label {
 	return Label{Source: SourceServerOutput, Trust: TrustExternal}

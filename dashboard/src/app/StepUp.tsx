@@ -22,6 +22,13 @@
  * — the step-up's own answer among them — have settled, with the new cookie
  * (`protocol/socket.ts`). Nothing here re-dials it.
  *
+ * # A session single sign-on opened is confirmed with a code alone
+ *
+ * The engine takes no password from one (ADR-0185), whether its person holds
+ * one or not, so the dialog asks for the code only. Somebody with no second
+ * factor has nothing to confirm with, and is told so with no field to fill:
+ * the way on is an administrator's sign-in link.
+ *
  * # When confirming cannot work
  *
  * A session the engine no longer accepts is not confirmed here: its `401` is
@@ -32,13 +39,21 @@
  */
 
 import { useEffect, useRef, useState } from "react";
-import { Button, Callout, FormField, Input, Text } from "@crewlethq/ui";
+import { Button, Callout, FormField, Input, Skeleton, Text } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
 import { ShieldUserGlyph } from "@crewlethq/icons/glyphs";
 import { refusalText } from "~/lib/refusal.ts";
+import { openedByIssuer } from "~/lib/session.ts";
 import { STILL_WORKING } from "~/lib/waiting.ts";
 import { useRest } from "~/lib/useRest.ts";
-import { auth, currentSessionNeed, rest, RestError, setStepUpConfirmer } from "~/protocol/index.ts";
+import {
+  auth,
+  currentSessionNeed,
+  rest,
+  RestError,
+  setStepUpConfirmer,
+  type SessionAnswer,
+} from "~/protocol/index.ts";
 
 /**
  * Whether this person holds an authenticator app — the second factor the
@@ -55,8 +70,13 @@ import { auth, currentSessionNeed, rest, RestError, setStepUpConfirmer } from "~
  * `factor` is whether they hold ANY second factor, the app or recovery codes
  * alone: holding neither, the Code field is not drawn at all, since most
  * people hold no factor and a field they can never fill is one too many.
+ *
+ * `reading` is whether the answer, or that there is none, is still to come.
  */
-function useSecondFactor(): { app: boolean; factor: boolean } | null {
+function useSecondFactor(): {
+  held: { app: boolean; factor: boolean } | null;
+  reading: boolean;
+} {
   const read = useRest("/iam/credentials", async (signal) => {
     const answer = (await rest.get("/iam/credentials", signal)) as {
       credentials?: { method?: string; revoked?: boolean }[] | null;
@@ -65,19 +85,19 @@ function useSecondFactor(): { app: boolean; factor: boolean } | null {
     const app = live.some((c) => c.method === "totp");
     return { app, factor: app || live.some((c) => c.method === "recovery") };
   });
-  return read.data;
+  return { held: read.data, reading: read.data === null && read.error === null };
 }
 
 /**
- * The login this browser is signed in as, or "" until it is known: the
- * account a password manager files the confirmation under.
+ * The session this browser holds, or null until it is known: its login is the
+ * account a password manager files the confirmation under, and what opened it
+ * decides what it is confirmed with.
  *
  * READ HERE, not from the frame's viewer, because the host is mounted outside
  * the frame (the enrolment screen asks for a step-up too).
  */
-function useSignedInLogin(): string {
-  const read = useRest("/auth/session", async (signal) => (await auth.session(signal)).login);
-  return read.data ?? "";
+function useSignedInSession(): SessionAnswer | null {
+  return useRest("/auth/session", (signal) => auth.session(signal)).data;
 }
 
 export function StepUpHost() {
@@ -125,6 +145,8 @@ interface Ceremony {
   refusal: string | null;
   needsCode: boolean;
   showCode: boolean;
+  /** What a session single sign-on opened is confirmed with, or null for any other. */
+  issuer: "reading" | "app" | "recovery" | "nothing" | null;
   ready: boolean;
   login: string;
   confirm: () => Promise<void>;
@@ -140,12 +162,28 @@ function useCeremony(onDone: (confirmed: boolean) => void): Ceremony {
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
-  const held = useSecondFactor();
-  const login = useSignedInLogin();
+  const { held, reading } = useSecondFactor();
+  const session = useSignedInSession();
+  const login = session?.login ?? "";
+  const byIssuer = session === null ? openedByIssuer() : session.opened_by_issuer;
+  // ONE THAT MAY ONLY ENROL holds no factor yet, and is refused the list.
+  const enrols = session?.status === "second_factor_enrolment_required";
+  const issuer = !byIssuer
+    ? null
+    : enrols || held?.factor === false
+      ? "nothing"
+      : reading
+        ? "reading"
+        : held !== null && !held.app
+          ? "recovery"
+          : "app";
   const needsCode = held?.app === true;
   // UNKNOWN STAYS DRAWN, optional: the engine's refusal says what it wants.
   const showCode = held === null || held.factor;
-  const ready = password !== "" && (!needsCode || code.trim() !== "");
+  const ready =
+    issuer !== null
+      ? (issuer === "app" || issuer === "recovery") && code.trim() !== ""
+      : password !== "" && (!needsCode || code.trim() !== "");
 
   async function confirm() {
     if (busy || !ready) return;
@@ -153,7 +191,11 @@ function useCeremony(onDone: (confirmed: boolean) => void): Ceremony {
     setBusy(true);
     setRefusal(null);
     try {
-      await auth.stepUp({ password, ...(code.trim() ? { code: code.trim() } : {}) });
+      await auth.stepUp(
+        issuer !== null
+          ? { code: code.trim() }
+          : { password, ...(code.trim() ? { code: code.trim() } : {}) },
+      );
       onDone(true);
     } catch (err) {
       // THE SESSION ITSELF WAS REFUSED, which the transport has noted and
@@ -171,9 +213,11 @@ function useCeremony(onDone: (confirmed: boolean) => void): Ceremony {
       // either, since which of the two was wrong is not the engine's to say.
       setRefusal(
         err instanceof RestError && !err.unanswered && err.code === "sign_in_refused"
-          ? withCode || needsCode
-            ? "Wrong password or code. Try again."
-            : "Wrong password. Try again."
+          ? issuer !== null
+            ? "Wrong code. Try again."
+            : withCode || needsCode
+              ? "Wrong password or code. Try again."
+              : "Wrong password. Try again."
           : refusalText(err),
       );
     } finally {
@@ -189,14 +233,69 @@ function useCeremony(onDone: (confirmed: boolean) => void): Ceremony {
     refusal,
     needsCode,
     showCode,
+    issuer,
     ready,
     login,
     confirm,
   };
 }
 
+/** What a session single sign-on opened is confirmed with: a code, or nothing at all. */
+function IssuerFields({ c }: { c: Ceremony }) {
+  if (c.issuer === "nothing") {
+    return (
+      <Text as="p" variant="body">
+        After single sign-on, only a code from two-step verification confirms it’s you, and you
+        haven’t set it up. Ask an admin for a sign-in link.
+      </Text>
+    );
+  }
+  if (c.issuer === "reading") {
+    return <Skeleton variant="text" rows={2} label="Reading how you confirm it’s you" />;
+  }
+  return (
+    <>
+      <Text as="p" variant="body">
+        Enter {c.issuer === "app" ? "a code from your app" : "a recovery code"} to continue.
+      </Text>
+      <FormField
+        label="Code"
+        helper={
+          c.issuer === "app"
+            ? "The current code from your app, or a recovery code."
+            : "One of the recovery codes you saved."
+        }
+      >
+        {(field) => (
+          <Input
+            id={field.id}
+            aria-describedby={field.describedBy}
+            autoComplete="one-time-code"
+            autoFocus
+            spellCheck={false}
+            width="full"
+            value={c.code}
+            onChange={(e) => c.setCode(e.target.value)}
+          />
+        )}
+      </FormField>
+      <CeremonyRefusal c={c} />
+    </>
+  );
+}
+
+function CeremonyRefusal({ c }: { c: Ceremony }) {
+  if (!c.refusal) return null;
+  return (
+    <Callout variant="danger" role="alert">
+      {c.refusal}
+    </Callout>
+  );
+}
+
 /** The ceremony's fields: the account, the password, the code where one is held, and the refusal. */
 function CeremonyFields({ c }: { c: Ceremony }) {
+  if (c.issuer !== null) return <IssuerFields c={c} />;
   return (
     <>
       {/* THE ACCOUNT THIS PASSWORD BELONGS TO, for a password manager. A
@@ -242,17 +341,14 @@ function CeremonyFields({ c }: { c: Ceremony }) {
           )}
         </FormField>
       )}
-      {c.refusal && (
-        <Callout variant="danger" role="alert">
-          {c.refusal}
-        </Callout>
-      )}
+      <CeremonyRefusal c={c} />
     </>
   );
 }
 
-/** The ceremony's two buttons, Cancel and Confirm. */
+/** The ceremony's two buttons, Cancel and Confirm, or a way out where there is nothing to confirm with. */
 function CeremonyButtons({ c, onCancel }: { c: Ceremony; onCancel: () => void }) {
+  if (c.issuer === "nothing") return <Button onClick={onCancel}>Close</Button>;
   return (
     <>
       <Button variant="ghost" onClick={onCancel} disabled={c.busy}>

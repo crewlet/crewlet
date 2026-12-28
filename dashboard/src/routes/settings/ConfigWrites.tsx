@@ -370,7 +370,7 @@ export function ReloadDialog({
       <SummaryField
         value={summary}
         error={error}
-        placeholder="Rotate the leaked GitLab token"
+        placeholder="Rotate the leaked token"
         disabled={busy}
         onChange={(next) => {
           setSummary(next);

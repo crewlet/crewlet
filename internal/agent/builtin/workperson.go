@@ -65,16 +65,15 @@ var _ tools.Callable = (*getPerson)(nil)
 func (t *getPerson) Name() string { return worklet.GetPersonTool }
 
 func (t *getPerson) Description() string {
-	return "One person's own state: what is in their inbox, what they have " +
-		"read, what is snoozed and which of those snoozes are now due, the " +
-		"order they mean to work in, and their pinned views."
+	return "One person's own state: their inbox, what they read and snoozed, the order they mean " +
+		"to work in, and their pinned views."
 }
 
 func (t *getPerson) Parameters() map[string]any {
 	return map[string]any{
 		"type": "object",
 		"properties": map[string]any{
-			"handle": map[string]any{"type": "string", "description": "Whose state to read."},
+			"handle": map[string]any{"type": "string", "description": "A handle."},
 		},
 		"required": []string{"handle"},
 	}
@@ -108,28 +107,13 @@ func (t *getPerson) Call(ctx context.Context, args map[string]any) (tools.Result
 
 type setPriorities struct{ deps WorkDeps }
 
-var (
-	_ tools.Callable       = (*setPriorities)(nil)
-	_ tools.DescribedAmong = (*setPriorities)(nil)
-)
+var _ tools.Callable = (*setPriorities)(nil)
 
 func (t *setPriorities) Name() string { return worklet.SetPrioritiesTool }
 
-// Description is [setPriorities.DescriptionAmong] for a reader offered nothing
-// beside it.
-func (t *setPriorities) Description() string { return t.DescriptionAmong(nil) }
-
-// DescriptionAmong is the tool for a reader offered the tools named in offered:
-// the read whose version makes the write conditional named where the reader
-// holds it (ADR-0214).
-func (t *setPriorities) DescriptionAmong(offered []string) string {
-	return "Set the order somebody means to work in — your own, or somebody " +
-		"in your line. Setting another person's is recorded as yours on their " +
-		"record, so they can see who chose it; their own next change clears " +
-		"that. An order is a statement about every entry at once, so the " +
-		"list you send is the whole list — pass `if_match` with the version " +
-		"their record was read at" + ifOffered(offered, worklet.GetPersonTool, " ("+worklet.GetPersonTool+")") +
-		" and it is refused if the list changed since."
+func (t *setPriorities) Description() string {
+	return "Set the order somebody means to work in: yours, or somebody's in your line, shown as your " +
+		"choice until they change it. The list you send replaces the whole list."
 }
 
 func (t *setPriorities) Parameters() map[string]any {
@@ -138,20 +122,16 @@ func (t *setPriorities) Parameters() map[string]any {
 		"properties": map[string]any{
 			"handle": map[string]any{
 				"type":        "string",
-				"description": "Whose queue. Omit for your own.",
+				"description": "Whose, by handle; yours by default.",
 			},
 			"items": map[string]any{
 				"type": "array", "items": map[string]any{"type": "string"},
-				"description": "The work items, most important first. " +
-					itemRefs,
+				"description": "The work items, most important first. " + itemRefs,
 			},
 			"if_match": map[string]any{
 				"type": "integer",
-				"description": "The `version` this person's record was read at. " +
-					"Given, the write is REFUSED if their record " +
-					"changed since you read it — a reorder made from an " +
-					"old screen would otherwise put back an order somebody " +
-					"has since replaced. Omitted, the list is written as sent.",
+				"description": "The `version` of their record you read: refused if it changed " +
+					"since.",
 			},
 		},
 		"required": []string{"items"},
@@ -255,11 +235,7 @@ var _ tools.Callable = (*setPins)(nil)
 func (t *setPins) Name() string { return worklet.SetPinsTool }
 
 func (t *setPins) Description() string {
-	return "Change your own pinned views and starred things. A pin puts a " +
-		"view first in its container's strip, for you and nobody else. Each " +
-		"takes a change — `add` and `remove` against what is there now, or " +
-		"`set` for the whole list — so a star from one screen never drops a " +
-		"pin made from another."
+	return "Change your own pinned views and starred things, which only you see."
 }
 
 func (t *setPins) Parameters() map[string]any {
@@ -275,11 +251,9 @@ func (t *setPins) Parameters() map[string]any {
 		"type": "object",
 		"properties": map[string]any{
 			"views": setChangeSchema(map[string]any{"type": "string"},
-				"Saved view ids: `add` pins, `remove` unpins, `set` is the "+
-					"whole strip in order."),
+				"Saved views, by id; `set` is the whole strip in order."),
 			"favorites": setChangeSchema(favorite,
-				"Things to star: `add` stars, `remove` unstars, `set` is "+
-					"the whole list."),
+				"Things to star."),
 		},
 	})
 }
@@ -290,7 +264,7 @@ func setChangeSchema(item map[string]any, description string) map[string]any {
 	list := map[string]any{"type": "array", "items": item}
 	return map[string]any{
 		"type":        "object",
-		"description": description + " State `set` or `add`/`remove`, not both.",
+		"description": description + " Either `set`, or `add` and `remove`.",
 		"properties": map[string]any{
 			"add": list, "remove": list, "set": list,
 		},
@@ -365,45 +339,30 @@ func (t *markInbox) Description() string { return t.DescriptionAmong(nil) }
 // named where the reader holds that tool, which a company that hosts no code
 // does not for the latter (ADR-0214).
 func (t *markInbox) DescriptionAmong(offered []string) string {
-	return "Move your own inbox by one gesture. Name notices by their " +
-		"`record_id`" + ifOffered(offered, worklet.WorkInboxTool, ", as "+worklet.WorkInboxTool+" gives them") +
-		": `read` marks them done, " +
-		"`unread` brings them back, `snooze` puts them off until a time, " +
-		"`unsnooze` brings a snoozed one back now. `read_through` reads " +
-		"everything up to a log position — pass the newest notice you have " +
-		"seen, as `<stream>@<generation>:<sequence>` — and never moves your " +
-		"position backwards. Only what you name changes: every other mark, " +
-		"snooze and your read position stay exactly as they are. Pass `seen`, " +
-		"the newest tracker-log position you read (a notice's own `position`), " +
-		"so the mark waits for the notices you were shown rather than being " +
-		"refused by a node not yet at them." + otherMarks(offered, CodeMarkInboxTool)
+	return "Mark your own work notices, by the `record_id`" + ifOffered(offered, worklet.WorkInboxTool,
+		" "+worklet.WorkInboxTool+" gives") + ": `read` them, bring them back, snooze them, or read " +
+		"everything up to a position. Only what you name changes." + otherMarks(offered, CodeMarkInboxTool)
 }
 
 func (t *markInbox) Parameters() map[string]any {
-	ids := func(description string) map[string]any {
-		return map[string]any{
-			"type": "array", "items": map[string]any{"type": "string"},
-			"description": description,
-		}
+	ids := func() map[string]any {
+		return map[string]any{"type": "array", "items": map[string]any{"type": "string"}}
 	}
 	return t.deps.ops.param(map[string]any{
 		"type": "object",
 		"properties": map[string]any{
-			"read":     ids("Record ids to mark read — done."),
-			"unread":   ids("Record ids to mark unread again."),
-			"unsnooze": ids("Record ids whose snooze to lift now."),
+			"read":     ids(),
+			"unread":   ids(),
+			"unsnooze": ids(),
 			"snooze": map[string]any{
-				"type":        "array",
-				"description": "Notices to put off, each until an instant.",
+				"type": "array",
 				"items": map[string]any{
 					"type": "object",
 					"properties": map[string]any{
 						"record_id": map[string]any{"type": "string"},
 						"until": map[string]any{
-							"type": "string",
-							"description": fmt.Sprintf("RFC3339; when it "+
-								"comes back. In the future, and at most "+
-								"%d days away.", int(inbox.MaxSnoozeAhead.Hours()/24)),
+							"type":        "string",
+							"description": fmt.Sprintf("RFC 3339, at most %d days ahead.", int(inbox.MaxSnoozeAhead.Hours()/24)),
 						},
 					},
 					"required": []string{"record_id", "until"},
@@ -411,31 +370,19 @@ func (t *markInbox) Parameters() map[string]any {
 			},
 			"read_through": map[string]any{
 				"type": "string",
-				"description": "Read everything at or before this log " +
-					"position, `<stream>@<generation>:<sequence>` — a " +
-					"notice's `log_stream`, `log_generation` and `log_seq`. " +
-					"A position at or behind the one you have read to " +
-					"changes nothing.",
+				"description": "`<stream>@<generation>:<sequence>`, a notice's `log_stream`, " +
+					"`log_generation` and `log_seq`.",
 			},
 			"seen": map[string]any{
 				"type": "string",
-				"description": "How far you have read the tracker's log, " +
-					"`<stream>@<generation>:<sequence>` — the `position` " +
-					"of the newest work notice you were shown, or the " +
-					"tracker source's `newest`. The mark is decided once " +
-					"its node has applied it, so a notice you were shown " +
-					"is never refused as unknown because the node asked " +
-					"had not reached it yet. Omit it to wait for nothing.",
+				"description": "The newest `position` you were shown, so a node that has not " +
+					"reached it yet waits rather than refuses.",
 			},
 			"primary_reasons": map[string]any{
 				"type":  "array",
-				"items": map[string]any{"type": "string"},
-				"description": "Which wake reasons land in the PRIMARY half " +
-					"of your work inbox, the rest being context. One of " +
-					words.Or(worklet.Reasons) + ". An empty list takes the shipped " +
-					"default (" + words.And(worklet.DefaultPrimaryReasons) + ") rather than " +
-					"making nothing primary; omit it to leave your choice " +
-					"as it is.",
+				"items": map[string]any{"type": "string", "enum": spelled(worklet.Reasons)},
+				"description": "The wake reasons in the primary half of your inbox. An empty list " +
+					"restores the default.",
 			},
 		},
 	})
@@ -884,14 +831,9 @@ var _ tools.Callable = (*workInbox)(nil)
 func (t *workInbox) Name() string { return worklet.WorkInboxTool }
 
 func (t *workInbox) Description() string {
-	return "What the company has asked of somebody, newest first: every " +
-		"change routed to them, the one reason each reached them under, and " +
-		"whether they have read it. The PRIMARY half is what they have said " +
-		"is theirs to act on — mentions, questions, their own work — and the " +
-		"rest is context. This is the durable record the engine wrote when " +
-		"the change landed, so it is there whether or not anybody was online. " +
-		"Each notice's text arrives fenced as text its change's maker wrote; " +
-		"the two fence lines are a label, not part of the notice."
+	return "What the company has asked of somebody, newest first: each change routed to them, " +
+		"why it reached them, and whether they read it. The primary half is what they said is " +
+		"theirs to act on."
 }
 
 func (t *workInbox) Parameters() map[string]any {
@@ -900,49 +842,37 @@ func (t *workInbox) Parameters() map[string]any {
 		"properties": map[string]any{
 			"handle": map[string]any{
 				"type":        "string",
-				"description": "Whose inbox to read.",
+				"description": "A handle.",
 			},
 			"reasons": map[string]any{
-				"type":  "array",
-				"items": map[string]any{"type": "string"},
-				"description": "Narrow to these wake reasons. One of " +
-					words.Or(worklet.Reasons) + ". Omit for every reason, which is not " +
-					"the same as the primary half — that CLASSIFIES and this " +
-					"FILTERS.",
+				"type":        "array",
+				"items":       map[string]any{"type": "string", "enum": spelled(worklet.Reasons)},
+				"description": "Only what reached them for one of these.",
 			},
 			"primary_only": map[string]any{
-				"type": "boolean",
-				"description": "Drop the context half rather than labelling " +
-					"it, for a caller with room for one list.",
+				"type":        "boolean",
+				"description": "Leave out the other half.",
 			},
 			"unread": map[string]any{
-				"type": "boolean",
-				"description": "Only what they have not read. The page is " +
-					"still full: this narrows the scan, not the page.",
+				"type":        "boolean",
+				"description": "Only what they have not read.",
 			},
 			"snoozed": map[string]any{
-				"type": "string",
-				"enum": snoozeScopeNames(),
-				"description": "What to do with what they snoozed: `exclude` " +
-					"(the default — a snooze means `not now`), `include` to " +
-					"keep them marked, or `only` for just what they put off. " +
-					"One whose time has come is back in the inbox and is not " +
-					"`only`.",
+				"type":        "string",
+				"enum":        snoozeScopeNames(),
+				"description": "What they put off; `exclude` by default.",
 			},
 			"since": map[string]any{
-				"type": "string",
-				"description": "A log position — `stream@generation:seq`. " +
-					"Pass the `seen_through` from a previous read to get " +
-					"only what has arrived since.",
+				"type":        "string",
+				"description": "A log position, such as an earlier read's `seen_through`.",
 			},
 			"cursor": map[string]any{
 				"type":        "string",
-				"description": "The `next_cursor` of the previous page.",
+				"description": "The previous page's `next_cursor`.",
 			},
 			"limit": map[string]any{
-				"type": "integer",
-				"description": fmt.Sprintf("How many notices, at most %d.",
-					inbox.MaxRows),
+				"type":        "integer",
+				"description": fmt.Sprintf("At most %d.", inbox.MaxRows),
 			},
 		},
 		"required": []string{"handle"},

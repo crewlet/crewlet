@@ -427,9 +427,9 @@ func lateCaptureStays(t *testing.T, stamped, read executorkeep.Loss) {
 		t.Fatalf("the end says went on %v and names %+v unkept, want it saying the turn went on, beside the "+
 			"relaunch's refused capture", end.WentOn, end.Unkept)
 	}
-	if end := ends[0].Ending; end.Unkept.Loss != read || end.Validate() != nil {
-		t.Errorf("the end names its unkept capture lost for %q (%v), want %s, in an end the log's writer takes",
-			end.Unkept.Loss, end.Validate(), read)
+	if _, left := ends[0].Ending.Fitted(); ends[0].Ending.Unkept.Loss != read || len(left) != 0 {
+		t.Errorf("the end names its unkept capture lost for %q, want %s, in an end the log's writer takes whole (%v)",
+			ends[0].Ending.Unkept.Loss, read, left)
 	}
 	held, err := applied.log.Session(ctx, run.AgentHandle, turn)
 	if err != nil {

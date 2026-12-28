@@ -2351,6 +2351,22 @@ a.prof-row:hover {
   font-size: var(--font-size-sm);
   font-weight: var(--font-weight-semibold);
 }
+/* The integrations an agent is on at, as a unit's lead reads them: each its
+   mark and its name, wrapping where the editor is narrow. */
+.node-editor-held {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-2) var(--spacing-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--font-size-sm);
+}
+.node-editor-held > li {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-2);
+}
 /* Every tool the company does not use, as one dashed line rather than a box
    each: muted marks, their names and the way to connect them. */
 .node-editor-unused {
@@ -2375,13 +2391,6 @@ a.prof-row:hover {
   align-items: center;
   justify-content: space-between;
   gap: var(--spacing-3);
-}
-
-/* A field label that carries its surface's mark (a contact's Slack or GitHub). */
-.field-mark {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--spacing-1);
 }
 
 /* ---- Feed --------------------------------------------------------------- */
@@ -7214,7 +7223,7 @@ ul.md-tasks > li > input[type="checkbox"] {
   color: var(--color-text-secondary);
   text-decoration: none;
 }
-.decision-key:hover,
+a.decision-key:hover,
 .home-feed-key:hover {
   text-decoration: underline;
 }
@@ -7249,6 +7258,12 @@ ul.md-tasks > li > input[type="checkbox"] {
   margin: 0;
   padding: 0;
   list-style: none;
+}
+/* AN EXECUTOR'S QUESTIONS, asked and read back: a path among an agent's words
+   breaks, where the kit's section title and box label would run it past a
+   phone's edge. */
+.run-questions {
+  overflow-wrap: anywhere;
 }
 /* THE OPEN ANSWER, the answered line and a refusal take the row's whole
    width under its words. At rest the row layout's wrapper draws nothing of
@@ -8978,6 +8993,13 @@ ul.md-tasks > li > input[type="checkbox"] {
   font-weight: var(--font-weight-regular);
   color: var(--color-text-tertiary);
 }
+/* A NODE'S CHANGES NOT MADE YET: their bar stands at the window's foot on a wide
+   screen too, after the last card once that is in view. The list is longer than
+   any window, and a bar over it would move the row that was just changed. */
+.node-settings-changes {
+  --crewlet-selection-bar-top: auto;
+  bottom: var(--spacing-4);
+}
 .ceiling-status:empty {
   display: none;
 }
@@ -9403,7 +9425,7 @@ ul.md-tasks > li > input[type="checkbox"] {
    was otherwise under the bar, out of a thumb's reach. Here rather than in
    the folders' own sheet, because it pads the frame's own content. */
 @media (width < 640px) {
-  .app .crewlet-app-shell__content:has(.artifacts-selection) {
+  .app .crewlet-app-shell__content:has(.artifacts-selection, .node-settings-changes) {
     padding-bottom: calc(var(--size-control-lg) + var(--spacing-8));
   }
 }
@@ -10770,6 +10792,15 @@ ul.md-tasks > li > input[type="checkbox"] {
 .plan-card-head,
 .plan-card-copy-row {
   gap: var(--spacing-1);
+}
+/* WHAT AN INTEGRATION'S FILE HAS DONE AT A STEP, each sentence on its own. */
+.plan-card-says {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+  margin: 0;
+  padding-inline-start: var(--spacing-5);
+  min-width: 0;
 }
 /* A STEP THE PLAN'S CAUTION COVERS: its quiet tag keeps its own width. */
 .plan-card-tainted {

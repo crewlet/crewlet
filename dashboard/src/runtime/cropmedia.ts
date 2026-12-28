@@ -479,7 +479,7 @@ async function inlineUrls(copied: Copied, reader: Reader): Promise<void> {
 
 /** A font face rule, and the URL its files are named against. */
 interface FaceRule {
-  style: CSSStyleDeclaration;
+  style: CSSFontFaceRule["style"];
   base: string;
 }
 

@@ -14,6 +14,19 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
+// dutyMember is a member of backend's fleet as far as a duty's lease goes.
+func dutyMember(t *testing.T, backend coord.Backend, id string, mode statelog.MaintenanceMode) *Engine {
+	t.Helper()
+	n, err := node.New(node.Config{Queue: memory.New(), Coord: backend, NodeID: id, Owner: id + ":1",
+		Seats: func() []placement.Seat { return nil },
+		Turn:  func(context.Context, string, []*events.Event) queue.Result { return queue.Ack() }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &Engine{mode: mode, node: n, backends: &Backends{Coord: backend},
+		profile: placement.NodeProfile{ID: id, Roles: placement.Roles(placement.RoleIngress)}}
+}
+
 // ONE NODE TELLS PEOPLE WHAT IS NEW, and only one fit to: a node in a mode that
 // writes nothing never asks for the lease, whatever its roles, and one that
 // stops being fit gives it back at once.
@@ -22,18 +35,8 @@ import (
 func TestTheLeaseOnTellingPeopleIsAFitNodes(t *testing.T) {
 	t.Parallel()
 	ctx, backend := t.Context(), coordmemory.New()
-	member := func(id string, mode statelog.MaintenanceMode) *Engine {
-		n, err := node.New(node.Config{Queue: memory.New(), Coord: backend, NodeID: id, Owner: id + ":1",
-			Seats: func() []placement.Seat { return nil },
-			Turn:  func(context.Context, string, []*events.Event) queue.Result { return queue.Ack() }})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return &Engine{mode: mode, node: n, backends: &Backends{Coord: backend},
-			profile: placement.NodeProfile{ID: id, Roles: placement.Roles(placement.RoleIngress)}}
-	}
-	first, second := member("a", statelog.ModeNormal), member("b", statelog.ModeNormal)
-	idle := member("c", statelog.ModeMaintenance)
+	first, second := dutyMember(t, backend, "a", statelog.ModeNormal), dutyMember(t, backend, "b", statelog.ModeNormal)
+	idle := dutyMember(t, backend, "c", statelog.ModeMaintenance)
 	for _, c := range []struct {
 		name string
 		node *Engine
@@ -49,7 +52,7 @@ func TestTheLeaseOnTellingPeopleIsAFitNodes(t *testing.T) {
 	if held, err := claim(ctx); err != nil || !held {
 		t.Fatalf("the holder's renewal: %t, %v", held, err)
 	}
-	first.mode = statelog.ModeSeal
+	first.mode = statelog.ModeMaintenance
 	if held, err := claim(ctx); err != nil || held {
 		t.Errorf("a holder that writes nothing any more holds it still: %t, %v", held, err)
 	}

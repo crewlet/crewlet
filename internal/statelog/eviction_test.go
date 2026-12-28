@@ -139,27 +139,34 @@ func TestANodeWithNoPositionYetIsCountedAtZero(t *testing.T) {
 	}
 }
 
-// A LIVE LEASE REFUSES AN EVICTION: a node renewing it is almost always
-// running, and an eviction drops every record it writes and moves its seats.
-// The refusal stops a mistyped node id taking a healthy machine out.
-func TestAnEvictionIsRefusedWhileTheTargetIsStillTalking(t *testing.T) {
+// AN EVICTION IS REFUSED WHILE THE NODE IS STILL THERE, and the refusal says how: one that
+// takes work is almost always running, and one that is only away (it drains, restarts, starts,
+// can't run its engine) runs on or comes back, while an eviction drops every record it writes.
+// The refusal stops a mistyped node id taking a healthy machine out. An operator may override
+// it: they can know what the fleet doesn't see.
+//
+// Mutation: go by the lease alone, or say of one that is away that it holds one.
+func TestAnEvictionIsRefusedWhileTheNodeIsStillThere(t *testing.T) {
 	t.Parallel()
-	live := []statelog.Presence{{NodeID: "b"}}
-
-	err := statelog.PermitEviction("b", live, false)
-	if err == nil {
-		t.Fatal("a node holding a live presence lease was permitted to be evicted")
+	for name, tc := range map[string]struct {
+		seen statelog.NodeSeen
+		says string
+	}{
+		"it takes work":  {statelog.NodeSeen{Live: true}, "it holds a live presence lease"},
+		"it was drained": {statelog.NodeSeen{Away: "is drained"}, "it is drained, and a node that is only away"},
+		"its process was killed and the next one starts": {statelog.NodeSeen{Live: true, Away: "is starting"}, "it is starting, and"},
+	} {
+		err := statelog.PermitEviction("b", tc.seen, false)
+		refusal, refused := errors.AsType[*statelog.EvictionRefusal](err)
+		if !refused || !strings.Contains(refusal.Detail, tc.says) {
+			t.Errorf("%s: its eviction is answered %v, want a refusal that says %q", name, err, tc.says)
+		}
+		if err := statelog.PermitEviction("b", tc.seen, true); err != nil {
+			t.Errorf("%s: its forced eviction was refused: %v", name, err)
+		}
 	}
-	if !strings.Contains(err.Error(), "still reaching coordination") {
-		t.Errorf("the refusal does not say why: %v", err)
-	}
-	if err := statelog.PermitEviction("gone", live, false); err != nil {
-		t.Fatalf("a node that is out of contact was refused: %v", err)
-	}
-	// AND AN OPERATOR MAY OVERRIDE: the refusal is about safety, not
-	// permission, and an operator can know what the lease does not say.
-	if err := statelog.PermitEviction("b", live, true); err != nil {
-		t.Fatalf("a forced eviction was refused: %v", err)
+	if err := statelog.PermitEviction("b", statelog.NodeSeen{}, false); err != nil {
+		t.Fatalf("a node nothing says is there was refused: %v", err)
 	}
 }
 

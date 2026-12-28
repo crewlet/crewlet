@@ -97,7 +97,7 @@ func TestAResumeOpensTheLeadsItsJobsBriefTold(t *testing.T) {
 	}
 	kept := sandbox.KeptAs(call, posted)
 	held := sandbox.Lead{Job: "job-4", Seq: 4, Answer: &sandbox.LeadAnswer{Question: "May swe call vendor_post?",
-		By: "founder", Held: &sandbox.LeadHeld{Tool: "vendor_post", Server: "vendor", HeldID: "held-1",
+		By: "founder", Held: &sandbox.LeadHeld{Tool: "vendor_post", HeldID: "held-1",
 			Choice: sandbox.HeldOnce, Outcome: sandbox.LeadHeldMade, Result: &kept}}}
 	// THE FOUR LEADS AS THE RUN KEEPS THEM, numbered as taken, the first an
 	// earlier job's the record does not mark.
@@ -327,7 +327,7 @@ func TestAChainOfCutOffSessionsOutlivesAReadOfItsLeadsThatFailed(t *testing.T) {
 				SessionID: "sess-ask", BoxKept: true}}, nil, nil, testLeads()))
 	// THE ROW COUNTS THE FIRST JOB'S ANSWER AND ITS FRESH TASK, each said
 	// as not kept.
-	notKept := "(+2 earlier such messages, which are not kept to tell again.)"
+	notKept := "(+2 earlier messages, not kept to tell again.)"
 	if told := strings.Index(second.Continue.Brief, leadsHeading); told < 0 ||
 		!strings.Contains(second.Continue.Brief[told:], notKept) ||
 		strings.Contains(second.Continue.Brief, "use the release branch") {

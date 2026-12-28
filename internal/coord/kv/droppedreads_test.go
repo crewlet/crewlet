@@ -2,7 +2,6 @@ package kv
 
 import (
 	"context"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -85,36 +84,26 @@ func (d *droppingStreamReads) Stream(ctx context.Context, name string) (jetstrea
 	return d.JetStream.Stream(ctx, name)
 }
 
-// A REPLICA-COUNT READ NOBODY ANSWERED IS ASKED AGAIN RATHER THAN FAILING THE
-// BOOT.
+// A STATUS READ NOBODY ANSWERED IS ASKED AGAIN RATHER THAN FAILING THE BOOT.
 //
-// The check refusing a bucket replicated below this node's configuration reads
-// its status, a metadata read dropped like the lookup above. Asked once with
-// the whole [jsprovision.ReadBack] window as deadline, a dropped request fails
-// the boot over a bucket just found, so it goes through the one status read on
-// the path, which re-asks an unanswered request.
-//
-// THE ANSWER IS THE PROOF: the bucket has one replica and the node asks for
-// three, so an answered read is the replication refusal naming both counts, and
-// one never re-asked a status failure naming neither.
-func TestADroppedReplicaReadIsAskedAgainRatherThanFailingTheBoot(t *testing.T) {
+// What is in force on a bucket just found is a metadata read, dropped like the
+// lookup above. Asked once with the whole [jsprovision.ReadBack] window as
+// deadline, a dropped request fails the boot over that bucket, so it goes
+// through the one status read on the path, which re-asks an unanswered request.
+func TestADroppedStatusReadIsAskedAgainRatherThanFailingTheBoot(t *testing.T) {
 	t.Parallel()
 	nc := embeddedNATS(t)
 	cfg := jetstream.KeyValueConfig{Bucket: "t_status", TTL: time.Minute, Replicas: 1}
 	made, err := jsOf(nc).CreateKeyValue(t.Context(), cfg)
 	if err != nil {
-		t.Fatalf("create the bucket whose replicas are read: %v", err)
+		t.Fatalf("create the bucket whose status is read: %v", err)
 	}
 	js := &droppingStreamReads{JetStream: jsOf(nc)}
-	cfg.Replicas = 3
 
-	_, _, err = observeBucket(t.Context(), js, made, cfg)
-	if err == nil {
-		t.Fatal("a bucket replicated 1x was accepted by a node configured for 3x")
-	}
-	if !strings.Contains(err.Error(), "replicated 1x") {
-		t.Fatalf("the replica count was never read — the dropped status read "+
-			"was not asked again, and the boot failed on the silence:\n%v", err)
+	_, facts, err := observeBucket(t.Context(), js, made)
+	if err != nil || facts.replicas != 1 || facts.age != cfg.TTL {
+		t.Fatalf("the bucket reads as %+v (%v), want one copy and an age of %v: the "+
+			"dropped status read was not asked again", facts, err, cfg.TTL)
 	}
 	if got := js.reads.Load(); got != 2 {
 		t.Errorf("the status was read %d times, want 2: the dropped request "+

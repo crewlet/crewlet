@@ -39,14 +39,9 @@
   - `internal/coord/kv.TestEveryPositionsFamilyIsDeclaredAtTheBoundItsWidestRecordFits`
   - `internal/coord/kv.TestFleetContract`
   - `internal/coord/kv.TestEveryPositionsClassPastASmallValueIsReadAcrossALeafsLinkAtItsFirstAsk`
-  - `internal/statelog.TestAJournalDropsItsOldestResolvedRecordsAndNeverAnUnresolvedOne`
-  - `internal/statelog.TestARetirementsEvidenceIsCutToItsRecordCeilingFirst`
-  - `internal/engine.TestAWindowPastWhatItsRecordHoldsIsBlockedForAPersonAndSendsNothing`
   - `internal/engine.TestEveryLogThisBuildRunsFitsWhatAPositionsRecordNames`
   - `internal/seataccess.TestARequestPastWhatItsRecordKeepsIsRefusedNamingWhatToNarrow`
-  - `internal/engine.TestAFleetScaledDownOpensItsWindowOnceItsGoneIDsAreRetired`
   - `internal/coord.TestARetirementStandsOnlyUntilItsNodeWritesAgain`
-  - `internal/statelog.TestTheSealLiftsABlockThatHeldARequestBack`
   - `internal/engine.TestAGrantTheFleetCouldNotKeepIsRefusedBeforeAnybodyConsents`
   - `internal/coord.TestAnEmptyFieldIsRefusedAsMissingNotAsPastItsBound`
   - `internal/engine.TestTheMCPBeatReadsDefinitionsOnTheLoopsContext`
@@ -233,29 +228,23 @@ one deciding none its arrival (the reply at the floor in brackets):
 | `llm_check` | `coord.MaxModelCheckBytes`, its answer and 4 KiB | deciding (2.7 s) |
 | `mcp_oauth`, `integration_grant` | `coord.MaxOAuthGrantBytes`, 208 KiB | deciding (8.2 s) |
 | `mcp_sign_in`, `integration_sign_in` | `coord.MaxOAuthSignInBytes`, its sealed half and 8 KiB | deciding (2.2 s) |
+| `nodes_away` | `coord.MaxNodesAwayBytes`, 32 KiB | deciding (1.3 s) |
 | `atlas_wake`, `llm_device_sign_in`, `grant_request` and every other family | `coord.SmallValueBytes` | the term |
 
-Every other family is a small value: a node's positions (`node`), a trim
-hold, floor and backup point, a capacity window (`maintenance`), its
-admissions and acknowledgements, a retired node id (`retired`), a node's
-capture stamp version (`capture_stamp`), the fields it reads on a log
-(`record_reads`), a feed mark, a seat's pause, a box reading,
-a conversation hold, a model retry, an MCP tool's acceptance and restart, an
-SSH test, an issue report, an insight record and a Google identity. Each
-record's widest is its fields' widest as stored, every byte of free text one
-JSON escapes six-fold: each field is bounded where its record is validated,
-an engine-written sentence cut to what it takes as stored (`coord.FitText`),
-a value a person or the configuration gives refused naming its field, and a
-grant request held whole to its class where it is filed. A capacity window,
-which every data node's boot reads at the term, names at most 16
-participants (`coord.MaxMaintenanceParticipants`), never counting a node id
-an operator retired for good that has not run since, records at most 32
-(`coord.MaxMaintenanceRecorded`), those retired included, and keeps its 8
-newest journal records, dropping the oldest resolved ones and never an
-unresolved one; a fleet past it opens no window, and a window whose fleet
-outgrew either bound, or whose ninth request would be unresolved, is blocked
-for a person and sends nothing. Every key the store writes to the register matches a declared
-class, so its rest holds none.
+Every other family is a small value: a node's positions (`node`), a trim hold,
+floor and backup point, a node's admission to publish, a retired node id
+(`retired`), a node's capture stamp version (`capture_stamp`), the fields it
+reads on a log (`record_reads`), a feed mark, a seat's pause, the stop of
+email, a box reading, a conversation hold, a model retry, an MCP tool's
+acceptance and restart, an SSH test, an issue report, an insight record, a
+Google identity, the settings of the whole fleet and how far it has come to
+them. Each record's widest is its fields' widest as stored, every byte of free
+text one JSON escapes six-fold: each field is bounded where its record is
+validated, an engine-written sentence cut to what it takes as stored
+(`coord.FitText`), a value a person or the configuration gives refused naming
+its field, and a grant request held whole to its class where it is filed.
+Every key the store writes to the register matches a declared class, so its
+rest holds none.
 
 Three writers cut to fit rather than refuse: an MCP check halves its
 sentences, then its server's identity, keeping every node and stage; a device
@@ -264,13 +253,14 @@ access record holds every sentence and name a vendor or a step writes to a
 kilobyte as encoded, and drops a link past two; a lane whose access would
 outgrow the record, in its vendor's names and whichever way its steps end,
 takes no step and is told to narrow it, while a lane going off is never held.
-Every class a boot reads (a node's positions, a floor, a capacity window, an
-admission) is small, read at the term, so no boot window moves. Two readers that cannot wait a crossing read less: the atlas
-lists the MCP listings from the node's watched copy, never the store, and one
-seat's access record (a turn's, a Google Cloud token's, a Slack install
-link's) is read by its key, never its integration's ledger. The MCP beat reads the definitions a moved
-catalogue names on its loop's context, each under its own read's crossing,
-since a few at their bound outlast the beat's 15 s.
+Every class a boot reads (a node's positions, a floor, an admission) is small,
+read at the term, so no boot window moves. Two readers that cannot wait a
+crossing read less: the atlas lists the MCP listings from the node's watched
+copy, never the store, and one seat's access record (a turn's, a Google Cloud
+token's, a Slack install link's) is read by its key, never its integration's
+ledger. The MCP beat reads the definitions a moved catalogue names on its
+loop's context, each under its own read's crossing, since a few at their bound
+outlast the beat's 15 s.
 
 **The uploads bucket declares its classes**, each at the bound its writer
 holds a record to. Every read of each decides a compare-and-set a caller
@@ -482,16 +472,22 @@ is rows now, each a key of its own and each held to
 | one model entry | `model_status.<node>.<entry>` | 16,382 bytes, its work in flight and homes as many as fit, each list counted where cut |
 | the node's growth signals | `growth_status.<node>` | 15,230 bytes |
 | what the node's machine is doing | `machine_status.<node>` | 15,698 bytes |
-| what the boxes on Kubernetes use, on the node that counts them | `box_pods_status.<node>` | 664 bytes |
+| what the boxes on Kubernetes use, on the node that counts them | `box_pods_status.<node>` | 697 bytes |
 | what the node logged at error in the last hour, at most 16 names | `error_status.<node>` | 12,904 bytes |
+| the alarms about the company's models, tool servers and nodes, as the node judges them, at most 64 | `alarm_status.<node>` | 14,220 bytes |
+| the node's part in agents' email: what its build carries of it, its door and what its tests found, at most 16 | `mail_status.<node>` | 11,408 bytes |
 
 Growth is a row of its own: two lists of 32 signals take most of the bound
 alone (35 of each would not fit). So are the machine's, which moves with every
 reading, every 15 seconds, and the errors', which moves with every line logged
 at error: the node's own row hardly ever does. The boxes on Kubernetes are a row
-beside the machine's, which has no room for them. Each width is every text at
-exactly its bound as stored, which plain text past it reaches and escaped text
-never passes. Every text is held to its bound as stored, so a byte JSON writes
+beside the machine's, which has no room for them, and the alarms one of their
+own, which no other row has room for: written where none stands too, so a reader
+tells that from a node that has judged none. The node's part in email has a row for
+the same want of room, written in a company without email too, since a record without
+one is a build that knows nothing of it. Each width is every text at exactly
+its bound as stored, which plain text past it reaches and escaped text never
+passes. Every text is held to its bound as stored, so a byte JSON writes
 as six cannot pass it sixfold, and the harness's words a row names (a route, a
 window, a kind, a state) are held to `coord.MaxModelWordBytes`. An MCP row's
 unlisted tool_annotations keys are kept whole, sorted, as many as the row holds
@@ -504,9 +500,10 @@ of its live presence, so a row an earlier incarnation left, or one whose own
 row is gone, is never read. A reader lists the own rows and the classes it
 needs, never the bucket: the retry, the credential page and the Models page the
 model rows; the MCP pages the MCP rows; the atlas both, and the alarm beat both
-where each is configured; the Advisor's notices the growth rows and its rules
-the error rows; the fleet's page and the health tool the machine rows; the
-runners page and the resume alarm the own rows alone. It reads them in ONE
+where each is configured; the Advisor's notices the growth rows, its rules the
+error rows, and both the alarm rows; the fleet's page and the health tool the
+machine, box and alarm rows; the runners page and the resume alarm the own rows
+alone. It reads them in ONE
 pass, one key index read and one consumer filtered to those classes, never a
 pass per class, and counts a node whole or not at all: one with a row at a
 later epoch than its own is not counted on that read. The writer writes each
@@ -533,7 +530,7 @@ refused naming its field, a report's lists and errors cut to fit.
 | config-apply status | three revisions and a status of `coord.MaxApplyNameBytes` (64 bytes) and an error cut to 2,000, 12,460 bytes |
 | ledger | a completion's detail of `coord.MaxLedgerDetailBytes` (128), or a seen-through mark of `coord.MaxSeenMarkBytes` (128) |
 | rate, counter and token windows | a count, or three slots each a label `period.At` cut, 356 bytes |
-| claims, fires, rebases, custody | one or two instants and a node id (`coord.MaxNodeIDBytes`) |
+| claims, fires, rebases, custody | one or two instants and a node id (`coord.MaxNodeIDBytes`); in fires also the mark, an instant and at most `coord.FireMarkSchedules` (4,096) schedules of 8 bytes, 43,770 bytes |
 | channels, follows, mailboxes | seat handles (`iam.MaxLogin`), a follow reason of `coord.MaxFollowReasonBytes` (64) |
 | objects | the agreed store, `store.objects.s3`'s endpoint, bucket and prefix held to 2,048, 255 and 1,024 characters, 13,292 bytes; the collector's report, naming its store by the identity's SHA-256, each sentence cut to 1 KiB and each file's name to 512 bytes as stored, its unreadable files the longest opening of their list that fits, every count whole; the trash reaper's, at most 16 sources each named in 64 bytes, each source's error cut to 512 |
 

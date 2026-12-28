@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
+	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/signedask"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -155,17 +156,10 @@ var _ tools.SeatCallable = (*steerTurn)(nil)
 func (t *steerTurn) Name() string { return SteerTurnTool }
 
 func (t *steerTurn) Description() string {
-	return "Send a short note to an agent's turn while it is running. The turn " +
-		"reads it at its next step, as a correction or addition to the work it " +
-		"has in hand, and keeps to it for the rest of the turn: a note sent while " +
-		"the turn's executor works in its box reaches it between its steps, and is read by " +
-		"the review that judges its work and by every launch the turn makes after it; one " +
-		"sent while the executor waits on a person's answer is read once the turn resumes. " +
-		"Use it to " +
-		"redirect work you can see going the wrong way; for anything longer than " +
-		"a paragraph, or for work the turn has not started, write on the work " +
-		"item instead. Find running turns and their ids on the live view. Only " +
-		"the seat's lead, or an admin, may steer its turn."
+	return "Send a short note to an agent's running turn: a correction or addition to the work it has in hand. It " +
+		"reads the note at its next step, or once the turn resumes if it waits on a person, and keeps to it for " +
+		"the rest of the turn, its review included. For anything longer, or for work it has not started, write " +
+		"on the work item. Only the seat's lead or an admin may steer it."
 }
 
 func (t *steerTurn) Parameters() map[string]any {
@@ -174,12 +168,11 @@ func (t *steerTurn) Parameters() map[string]any {
 		"properties": map[string]any{
 			"turn_id": map[string]any{
 				"type":        "string",
-				"description": "The running turn's id — its `turn_id` on the live view.",
+				"description": "Its `turn_id` on the live view.",
 			},
 			"note": map[string]any{
-				"type": "string",
-				"description": fmt.Sprintf("What the turn should take into account, "+
-					"as its agent should read it. At most %d characters.", steer.MaxNoteRunes),
+				"type":        "string",
+				"description": fmt.Sprintf("At most %d characters.", steer.MaxNoteRunes),
 			},
 		},
 		"required": []any{"turn_id", "note"},
@@ -444,6 +437,11 @@ func (t *steerTurn) ask(ctx context.Context, req steer.Request) (steer.Reply, bo
 			SteerTurnTool+" could not sign its request: "+faultSaid+". Nothing was sent."))
 	}
 	replies, err := t.deps.Asker.Ask(askCtx, topics.SeatSteer, request, 1)
+	if errors.Is(err, queue.ErrNobodyServes) {
+		return steer.Reply{}, false, refusalOf(refusedBy(tools.RefusalUnavailable, waits(), fmt.Sprintf("No node "+
+			"takes notes for running turns right now, so turn %s wasn't told. Nothing was sent; try again.",
+			clip(req.TurnID))))
+	}
 	if err != nil {
 		// THE ASK COULD NOT BE MADE, so nothing was sent: `unavailable`, not
 		// `unknown`, since no note is in flight.

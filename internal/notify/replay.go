@@ -59,9 +59,9 @@ const replayPoll = 10 * time.Second
 // replayRetry is the most a running replay waits before a pass nothing on its
 // subject asked for: one that tries again a copy kept for a reason that may
 // have cleared — a wake the broker did not take, a node that shed, a frame it
-// could not read, a drop that failed — or that lists the subject because the
-// dead letters' last sequence moved, a keep somewhere, which a keep and a drop
-// of the subject's own inside one poll leave its count unmoved by.
+// could not read, a drop that failed — or that lists the subject because its last
+// listing failed, or because the dead letters' last sequence moved: a keep and a drop
+// of its own inside one poll leave its count unmoved.
 //
 // A MINUTE: each of those copies already waited out its group's ten minutes
 // of deliveries, so a minute more is a fraction of its wait, and a pass that
@@ -78,7 +78,7 @@ const (
 	// reason that may clear.
 	letterKept letterFate = iota
 	// letterHeld is a copy this process's build cannot handle — one it
-	// passed, one that reads as no event, one whose handling panicked —
+	// passed for its build ([DeferReason.clears]), one that reads as no event, one whose handling panicked —
 	// left for a node that can, and never handled again here.
 	letterHeld
 	// letterDropped is a copy the replay handled and dropped.
@@ -96,6 +96,9 @@ type replayMemory struct {
 	// kept is how many copies the last pass kept for a reason that may
 	// clear ([letterKept]), which a later pass tries again.
 	kept int
+	// unlisted is whether the last pass could not list the subject, so it
+	// tried none of its copies.
+	unlisted bool
 }
 
 // newReplayMemory is a memory of no pass.
@@ -130,7 +133,8 @@ func (s *Service) replay(ctx context.Context, first chan<- struct{}) {
 		}
 		held := now.Counts[subject]
 		moved := held != marks.Counts[subject]
-		due := since >= replayRetry && held > 0 && (mem.kept > 0 || now.Last != marks.Last)
+		due := since >= replayRetry && held > 0 &&
+			(mem.unlisted || mem.kept > 0 || now.Last != marks.Last)
 		if !moved && !due {
 			continue
 		}
@@ -143,17 +147,17 @@ func (s *Service) replay(ctx context.Context, first chan<- struct{}) {
 // that mem does not hold back, until ctx ends — leaving every copy it did not
 // reach kept — and records in mem what it made of each.
 //
-// Each copy goes through [Service.Handle]: handled means DROPPED; one this node
-// passes, reads as no event, panics on or fails as itself is KEPT for a node
+// Each copy goes through [Service.Handle]: handled means DROPPED; one this node's
+// build passes, reads as no event, panics on or fails as itself is KEPT for a node
 // that can, never retried here; one failing for the node's own reason (not
-// delivered, shedding, unreadable, drop failed) is KEPT for a later pass.
+// delivered, shedding, unreadable, drop failed, its settings) is KEPT for a later pass.
 // Poison sits on another subject, never read. A copy is contained as a
 // delivery is ([panics.Recovered], [panics.ScopeQueue]): an uncontained panic
 // ended the process at every start of the only build that reaches it.
 func (s *Service) replayPass(ctx context.Context, mem *replayMemory) {
 	subject := UnhandledSubject()
 	kept, err := s.letters.DeadLettersOn(ctx, subject)
-	if err != nil {
+	if mem.unlisted = err != nil; mem.unlisted {
 		log.WarnContext(ctx, "inbound_dead_letters_unread", "subject", subject,
 			"error", err.Error(),
 			"detail", "the inbound group's unhandled deliveries could not be listed, so "+
@@ -244,6 +248,12 @@ func (s *Service) replayOne(ctx context.Context, subject string, entry queue.Kep
 			"seq", entry.Seq, "event", ev.ID, "source", ev.Source)
 		return letterDropped
 	case queue.OutcomePass:
+		if DeferReason(res.Reason).clears() {
+			log.InfoContext(ctx, "inbound_dead_letter_still_deferred", "subject", subject,
+				"seq", entry.Seq, "event", ev.ID, "source", ev.Source, "passed", res.Reason,
+				"detail", "kept, and tried again by a later pass: this node may read it by then")
+			return letterKept
+		}
 		log.InfoContext(ctx, "inbound_dead_letter_still_deferred", "subject", subject,
 			"seq", entry.Seq, "event", ev.ID, "source", ev.Source, "passed", res.Reason,
 			"detail", "this node cannot read it either; kept for a node that can")

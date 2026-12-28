@@ -332,7 +332,7 @@ var coordinatorEntries = map[string][]entryDrive{
 	"FailRun": {{
 		name: "a suspension that never reached the row",
 		call: func(t *testing.T, rig *coordRig) {
-			if err := rig.coordinator.FailRun(t.Context(), "t1",
+			if err := rig.coordinator.FailRun(t.Context(), "swe", "t1", rig.get("t1").LaunchID,
 				types.ExecutorFailureSuspensionUnrecorded,
 				"the suspended conversation could not be written"); err != nil {
 				t.Logf("FailRun: %v", err)
@@ -377,6 +377,18 @@ var coordinatorEntries = map[string][]entryDrive{
 			call:    stopsTheSeat,
 		},
 	},
+	"EndHosted": {
+		// IT ENDS THE JOB, NEVER THE RUN: the row says that its job, or its harness's passes, was
+		// cut, and stays for whoever holds the seat to collect.
+		{
+			name: "the stop of the node the run's job works on",
+			call: endsHosted(HostedJob{AtWork: true}),
+		},
+		{
+			name: "the stop of a node whose job was to end anyway",
+			call: endsHosted(HostedJob{AtWork: true, Ending: true}),
+		},
+	},
 	"RetireSeat": {{
 		name: "the runs of a seat that left the company",
 		call: func(t *testing.T, rig *coordRig) {
@@ -397,6 +409,22 @@ var coordinatorEntries = map[string][]entryDrive{
 				run.SandboxID, BoxReadCollect, false); err != nil {
 				t.Logf("ReadHostedBox: %v", err)
 			}
+		},
+	}},
+	"KeepUnclaimed": {{
+		// IT ENDS NOTHING: it keeps what the job came to beside the run's row and puts its box
+		// to sleep, and leaves the run as running and unclaimed as it was, its completion's to claim.
+		name: "a finished job nobody comes for, kept by the node its box is on",
+		arrange: func(t *testing.T, rig *coordRig) {
+			jobFinished(t, rig)
+			// THE NODE THAT HOLDS THE SEAT, which alone may read a job whose record doesn't
+			// say that its harness connected its bridge ([Coordinator.unclaimed]).
+			rig.coordinator.node = nodeOf(rigLease.Owner)
+		},
+		call: func(t *testing.T, rig *coordRig) {
+			run, _, _ := rig.pending.Get(t.Context(), "t1")
+			rig.coordinator.KeepUnclaimed(run)
+			rig.coordinator.inflight.Wait()
 		},
 	}},
 	"RecordHanded": {{
@@ -437,6 +465,25 @@ var coordinatorEntries = map[string][]entryDrive{
 				Ending: executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted}}); err != nil {
 				t.Logf("EndTurn: %v", err)
 			}
+		},
+	}},
+	"Park": {{
+		name: "a launched turn parking on its job",
+		call: func(t *testing.T, rig *coordRig) {
+			end, cause := rig.coordinator.Park(t.Context(), parkOf(t, rig, &[]parkedLate{}))
+			t.Logf("Park: %s, %v", end, cause)
+			rig.fireRetries()
+		},
+	}},
+	"LastParks": {{
+		name: "a seat let go with a park its store refused",
+		call: func(t *testing.T, rig *coordRig) {
+			park := parkOf(t, rig, &[]parkedLate{})
+			store := rig.coordinator.pending
+			rig.coordinator.pending = &parkAnswers{PendingStore: store, silent: true}
+			rig.coordinator.Park(t.Context(), park)
+			rig.coordinator.pending = store
+			rig.coordinator.LastParks(t.Context(), "swe")
 		},
 	}},
 	"ReleaseSeat": {{
@@ -486,7 +533,7 @@ var coordinatorEntries = map[string][]entryDrive{
 	"HoldForAside": {{
 		name: "a delivery that would wait aside on an inbox holding as many as it keeps",
 		call: func(t *testing.T, rig *coordRig) {
-			rig.coordinator.HoldForAside(t.Context(), "swe", func() bool { return true })
+			rig.coordinator.HoldForAside(t.Context(), "swe", AnyRunKey, func() bool { return true })
 		},
 	}},
 	"HandBack": {{
@@ -597,6 +644,11 @@ var coordinatorEntries = map[string][]entryDrive{
 			}
 		},
 	}},
+	"LeavePeerReads": {{
+		// IT ENDS NOTHING: a read it cuts is one this node could not ask.
+		name: "a draining node waiting for no peer's read",
+		call: func(_ *testing.T, rig *coordRig) { rig.coordinator.LeavePeerReads() },
+	}},
 	"SaveHosted": {{
 		// IT ENDS NOTHING: a drain's save is a save as an offered one is, of a
 		// job the drain leaves running.
@@ -668,6 +720,12 @@ var coordinatorEntries = map[string][]entryDrive{
 		name: "the manager a caller mints a box through",
 		call: func(_ *testing.T, rig *coordRig) { rig.coordinator.Manager() },
 	}},
+	"Retire": {{
+		name: "a cell of an earlier process, back for the boxes it left, whose runs the poll reads",
+		call: func(_ *testing.T, rig *coordRig) {
+			rig.coordinator.Retire(map[Placement]Provider{Direct: NewFakeProvider()})
+		},
+	}},
 	"SetManager": {{
 		name: "a live reload of providers.sandbox",
 		call: func(_ *testing.T, rig *coordRig) { rig.coordinator.SetManager(rig.manager) },
@@ -686,10 +744,27 @@ var coordinatorEntries = map[string][]entryDrive{
 				HostBox{SandboxID: run.SandboxID, TurnID: run.TurnID}, run)
 		},
 	}},
+	// IT KEEPS A SETTLED RUN'S BOX AND ENDS NO RUN: every step of the ending but that is the holder's.
+	"KeepHosted": {{
+		name:    "a host's pass over the runs of seats other nodes hold",
+		arrange: func(_ *testing.T, rig *coordRig) { rig.coordinator.lease = notLeased },
+		call: func(t *testing.T, rig *coordRig) {
+			if runs, err := rig.pending.ListActive(t.Context()); err == nil {
+				rig.coordinator.KeepHosted(t.Context(), runs, true)
+			}
+		},
+	}},
 	"KeptBoxOf": {{
 		name: "a next turn's launch reading the box its last turn left",
 		call: func(t *testing.T, rig *coordRig) {
 			_, _, _ = rig.coordinator.KeptBoxOf(t.Context(), "t1", "", HomeReader{})
+		},
+	}},
+	// THE LAUNCH'S OWN ASK of another node: it reads no run, and ends with its launch.
+	"WhileAsking": {{
+		name: "a next turn's launch asking another node for the box its last turn left",
+		call: func(t *testing.T, rig *coordRig) {
+			_ = rig.coordinator.WhileAsking(t.Context(), HomeReader{}, func(context.Context, *HeldWait) {})
 		},
 	}},
 	// A read of the log moves no run, so neither drive can stop one: the
@@ -705,6 +780,16 @@ var coordinatorEntries = map[string][]entryDrive{
 			rig.coordinator.kept.archives = log
 		},
 		call: func(t *testing.T, rig *coordRig) { _, _, _ = rig.coordinator.SealedBoxOf(t.Context(), "swe", "t1") },
+	}},
+	// AND SO IS THE LOOK AT WHETHER A SEALED BOX CAN BE RESTORED, for a message that waits.
+	"SealedAway": {{
+		name: "a look at a sealed box a message waits for",
+		arrange: func(_ *testing.T, rig *coordRig) {
+			log := newSealedLog()
+			log.rows["t1"] = executorkeep.BoxArchiveRow{Handle: "swe", Turn: "t1"}
+			rig.coordinator.kept.archives = log
+		},
+		call: func(t *testing.T, rig *coordRig) { _ = rig.coordinator.SealedAway(t.Context(), "swe", "t1") },
 	}},
 	// AN ASK TO SEAL A KEPT BOX MOVES NO RUN: it reads the kept boxes' records and the
 	// executor log, and seals only a waiting box, a settled run's, so the run
@@ -734,6 +819,14 @@ var coordinatorEntries = map[string][]entryDrive{
 			cancel()
 			rig.coordinator.RunKeptWatch(ctx)
 		},
+	}},
+	"HostWaits": {{
+		name: "the alarm reading which boxes wait for their hosts",
+		call: func(t *testing.T, rig *coordRig) { t.Logf("HostWaits: %+v", rig.coordinator.HostWaits()) },
+	}},
+	"SealsPutOff": {{
+		name: "the alarm reading which kept boxes wait for their seal",
+		call: func(t *testing.T, rig *coordRig) { t.Logf("SealsPutOff: %+v", rig.coordinator.SealsPutOff()) },
 	}},
 }
 
@@ -1070,6 +1163,18 @@ func stopsTheSeat(t *testing.T, rig *coordRig) {
 	}
 }
 
+// endsHosted is the stop of the node whose host t1's box is on, as job says the node found it.
+func endsHosted(job HostedJob) func(*testing.T, *coordRig) {
+	return func(t *testing.T, rig *coordRig) {
+		t.Helper()
+		run, _, _ := rig.pending.Get(t.Context(), "t1")
+		if unended := rig.coordinator.EndHosted(t.Context(), []HostedJob{
+			{Run: run, AtWork: job.AtWork, Ending: job.Ending}}); len(unended) != 0 {
+			t.Logf("EndHosted: %q work on", unended)
+		}
+	}
+}
+
 // settlesParked is a pickup pass judging the seat's parked runs.
 func settlesParked(t *testing.T, rig *coordRig) {
 	t.Helper()
@@ -1315,6 +1420,13 @@ func (s *refusingStore) ReserveLaunch(ctx context.Context, run PendingRun, fence
 	return s.inner.ReserveLaunch(ctx, run, fence)
 }
 
+func (s *refusingStore) MarkRelaunchBox(ctx context.Context, turnID, launch, box string, fence Fence) error {
+	if s.called("MarkRelaunchBox") {
+		return errRefusedCall
+	}
+	return s.inner.MarkRelaunchBox(ctx, turnID, launch, box, fence)
+}
+
 func (s *refusingStore) WithdrawLaunch(ctx context.Context, turnID string, w Withdrawal) (bool, error) {
 	if s.called("WithdrawLaunch") {
 		return false, errRefusedCall
@@ -1322,9 +1434,9 @@ func (s *refusingStore) WithdrawLaunch(ctx context.Context, turnID string, w Wit
 	return s.inner.WithdrawLaunch(ctx, turnID, w)
 }
 
-func (s *refusingStore) KeepOutcome(ctx context.Context, run PendingRun, kept KeptOutcome) error {
+func (s *refusingStore) KeepOutcome(ctx context.Context, run PendingRun, kept KeptOutcome) (bool, error) {
 	if s.called("KeepOutcome") {
-		return errRefusedCall
+		return false, errRefusedCall
 	}
 	return s.inner.KeepOutcome(ctx, run, kept)
 }
@@ -1453,11 +1565,11 @@ func (s *refusingStore) AttachSandbox(ctx context.Context, turnID string, box Bo
 	return s.inner.AttachSandbox(ctx, turnID, box, fence)
 }
 
-func (s *refusingStore) MarkBoxPaused(ctx context.Context, turnID string, at time.Time) error {
+func (s *refusingStore) MarkBoxPaused(ctx context.Context, turnID, launch string, at time.Time) error {
 	if s.called("MarkBoxPaused") {
 		return errRefusedCall
 	}
-	return s.inner.MarkBoxPaused(ctx, turnID, at)
+	return s.inner.MarkBoxPaused(ctx, turnID, launch, at)
 }
 
 func (s *refusingStore) MarkRoomWait(ctx context.Context, turnID string, at time.Time) error {
@@ -1502,12 +1614,20 @@ func (s *refusingStore) Handed(ctx context.Context, run PendingRun) (string, err
 	return s.inner.Handed(ctx, run)
 }
 
-func (s *refusingStore) AddHanded(ctx context.Context, run PendingRun,
+func (s *refusingStore) JoinHanded(ctx context.Context, turnID, job string, files HandedFiles,
+	add func(sealed string) (next, incomplete string)) error {
+	if s.called("JoinHanded") {
+		return errRefusedCall
+	}
+	return s.inner.JoinHanded(ctx, turnID, job, files, add)
+}
+
+func (s *refusingStore) AddHanded(ctx context.Context, run PendingRun, files HandedFiles,
 	add func(sealed string) (string, string)) (bool, error) {
 	if s.called("AddHanded") {
 		return false, errRefusedCall
 	}
-	return s.inner.AddHanded(ctx, run, add)
+	return s.inner.AddHanded(ctx, run, files, add)
 }
 
 func (s *refusingStore) Leads(ctx context.Context, run PendingRun) (TurnLeads, error) {
@@ -1545,6 +1665,13 @@ func (s *refusingStore) RecordAsk(ctx context.Context, turnID, launch string, as
 		return "", errRefusedCall
 	}
 	return s.inner.RecordAsk(ctx, turnID, launch, ask)
+}
+
+func (s *refusingStore) TakeStep(ctx context.Context, turnID, launch, step, call string) (bool, error) {
+	if s.called("TakeStep") {
+		return false, errRefusedCall
+	}
+	return s.inner.TakeStep(ctx, turnID, launch, step, call)
 }
 
 func (s *refusingStore) ClaimPut(ctx context.Context, turnID, launch string) (HeldPut, error) {
@@ -1809,11 +1936,18 @@ func (s *refusingStore) HandBackWakes(ctx context.Context, turnID, launch string
 	return s.inner.HandBackWakes(ctx, turnID, launch, ids)
 }
 
-func (s *refusingStore) KeepDropped(ctx context.Context, turnID string, c DroppedCopy) (bool, error) {
+func (s *refusingStore) KeepDropped(ctx context.Context, turnID string, copies ...DroppedCopy) (bool, error) {
 	if s.called("KeepDropped") {
 		return false, errRefusedCall
 	}
-	return s.inner.KeepDropped(ctx, turnID, c)
+	return s.inner.KeepDropped(ctx, turnID, copies...)
+}
+
+func (s *refusingStore) HeldDropped(ctx context.Context, turnID string) ([]DroppedCopy, error) {
+	if s.called("HeldDropped") {
+		return nil, errRefusedCall
+	}
+	return s.inner.HeldDropped(ctx, turnID)
 }
 
 func (s *refusingStore) TakeDropped(ctx context.Context, turnID string, wakes []string) ([]DroppedCopy, error) {
@@ -1975,12 +2109,12 @@ func (s *refusingStore) MarkHarnessEnd(ctx context.Context, turnID, launch strin
 }
 
 func (s *refusingStore) MarkResumeBegun(ctx context.Context, turnID, launch string, fence Fence,
-	carry ResumeCarry, steps *RoundSteps) (bool, error) {
+	begun ResumeBegun) (bool, error) {
 
 	if s.called("MarkResumeBegun") {
 		return false, errRefusedCall
 	}
-	return s.inner.MarkResumeBegun(ctx, turnID, launch, fence, carry, steps)
+	return s.inner.MarkResumeBegun(ctx, turnID, launch, fence, begun)
 }
 
 func (s *refusingStore) WatchNotes(ctx context.Context, turnID string) (<-chan NotesView, error) {
@@ -2056,11 +2190,18 @@ func (s *refusingStore) OweEnd(ctx context.Context, turnID string, ending json.R
 	return s.inner.OweEnd(ctx, turnID, ending, facts)
 }
 
-func (s *refusingStore) MarkBoxDone(ctx context.Context, turnID, ending string) (bool, error) {
+func (s *refusingStore) MarkBoxDone(ctx context.Context, turnID, ending, keptOn string) (bool, error) {
 	if s.called("MarkBoxDone") {
 		return false, errRefusedCall
 	}
-	return s.inner.MarkBoxDone(ctx, turnID, ending)
+	return s.inner.MarkBoxDone(ctx, turnID, ending, keptOn)
+}
+
+func (s *refusingStore) MarkBoxKeeper(ctx context.Context, turnID, ending, node, boot string) (bool, error) {
+	if s.called("MarkBoxKeeper") {
+		return false, errRefusedCall
+	}
+	return s.inner.MarkBoxKeeper(ctx, turnID, ending, node, boot)
 }
 
 func (s *refusingStore) MarkFinishing(ctx context.Context, turnID, launch string, passes []HarnessPass,

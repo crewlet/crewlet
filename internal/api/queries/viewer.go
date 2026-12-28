@@ -106,15 +106,15 @@ func (s Sources) viewer(ctx context.Context, _ Params) (any, error) {
 		// LABELS, never values. ALWAYS AN ARRAY; empty is not managed.
 		"config_writer":     s.companyWriters().MayWriteCompany(iam.ActorFor(principal)),
 		"config_managed_by": slices.Clone(s.companyWriters().CompanyWriters),
-		// WHICH VENDOR CHAT SURFACES THIS COMPANY DECLARES, on a company
-		// whose chat is a vendor's. Whether it runs the engine's own chat
-		// at all is every reader's, as the org projection's `services`; the
-		// vendors' names are the one further fact a screen naming where
-		// the company talks needs, and they are ANSWERED TO A HOLDER OF
-		// `chatlet`, the app they describe, as every app's disclosures are
-		// (ADR-0033): an empty list for anybody else, for a company on the
-		// engine's own chat or on none, and for a node with no company yet.
-		"chat_vendors": []string{},
+		// WHICH VENDOR'S CHAT THE COMPANY IS ON. Whether it runs the
+		// engine's own chat at all is every reader's, as the org
+		// projection's `services`; the vendor's name is the one further
+		// fact a screen naming where the company talks needs, and it is
+		// ANSWERED TO A HOLDER OF `chatlet`, the app it describes, as every
+		// app's disclosures are (ADR-0033): null for anybody else, for a
+		// company on the engine's own chat or on none, and for a node with
+		// no company yet.
+		"chat_vendor": nil,
 		// WHETHER A FRAMED KIND'S PAGE CAN BE OPENED HERE, so a create page says
 		// so before it spends a publish, rather than the frame refusing after.
 		"artifact_pages": s.ArtifactPages,
@@ -126,8 +126,8 @@ func (s Sources) viewer(ctx context.Context, _ Params) (any, error) {
 	if s.Dictation != nil {
 		out["dictation"] = s.Dictation()
 	}
-	if principal.Can(iam.GrantChatlet) {
-		out["chat_vendors"] = s.chatVendors()
+	if vendor, on := s.chatVendor(); on && principal.Can(iam.GrantChatlet) {
+		out["chat_vendor"] = vendor
 	}
 	if out["config_managed_by"] == nil {
 		out["config_managed_by"] = []string{}
@@ -279,6 +279,45 @@ func (s Sources) mayLook(principal iam.Principal, action authz.Action) iam.MayLo
 		}
 		return NewRefusal(string(action)+" of somebody else's record", d)
 	}
+}
+
+// companyTrail decides whether the caller may read what every seat did
+// ([authz.ActionAuditRead], an admin's), and says who they are. A refusal is
+// left to the question, which may admit its caller by one seat instead; an
+// error is a caller nobody resolved, or a decision this node cannot make yet.
+func (s Sources) companyTrail(ctx context.Context, what string) (iam.Principal, authz.Decision, error) {
+	principal, how := iam.From(ctx)
+	if how == iam.Unknown {
+		return principal, authz.Decision{}, unresolved(ctx, what)
+	}
+	d := authz.Decide(ctx, principal, authz.ActionAuditRead,
+		authz.Object{Kind: authz.KindCompany}, s.Chart, s.FleetTime)
+	if d.Unknown() {
+		return principal, d, fmt.Errorf("%w: this node cannot decide %s yet: %w",
+			ErrUnavailable, authz.ActionAuditRead, d.Err)
+	}
+	return principal, d, nil
+}
+
+// maySeekTrail decides one seat's trail ([authz.ActionSeatTrailRead]) BEFORE
+// the record that alone names the seat is read: a run's, a meet's. what is the
+// question and id the record's.
+//
+// A caller who leads nobody is refused HERE, so a failing store never sends
+// them to a refusal it cannot change. Nil says only that the record may be
+// read: its reader decides again on the seat it names ([Sources.mayRead]).
+func (s Sources) maySeekTrail(ctx context.Context, principal iam.Principal, what, id string) error {
+	d := authz.Decide(ctx, principal, authz.ActionSeatTrailRead, authz.Object{
+		Kind: authz.KindPerson, ID: id, Owner: authz.UnresolvedOwner, Unresolved: true,
+	}, s.Chart, s.FleetTime)
+	switch {
+	case d.Allowed, errors.Is(d.Err, authz.ErrUnresolved):
+		return nil
+	case d.Unknown():
+		return fmt.Errorf("%w: this node cannot decide %s yet: %w",
+			ErrUnavailable, authz.ActionSeatTrailRead, d.Err)
+	}
+	return NewRefusal(what, d)
 }
 
 // mayRead decides whether principal may take action on the record one seat

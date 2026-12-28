@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/seataccess"
 )
 
@@ -18,11 +17,11 @@ func TestADraftIsJudgedAsTheVendorJudgesIt(t *testing.T) {
 	t.Parallel()
 	jira := seataccess.Options{Lane: seataccess.LaneJira, Live: true, Scope: []string{"ENG"},
 		Scoped: true, ScopeLive: true, Levels: []seataccess.Level{{ID: "10101", Name: "Developers"}}}
-	if refusal := notOffered(integration.KindAtlassian, seataccess.LaneJira, jira, "",
+	if refusal := notOffered(nil, seataccess.LaneJira, seataccess.LaneName(seataccess.LaneJira), jira,
 		seataccess.Desired{Enabled: true, Level: "10101", Scope: []string{"eng"}}); refusal != nil {
 		t.Fatalf("a lower-case key was refused: %v", refusal)
 	}
-	if refusal := notOffered(integration.KindAtlassian, seataccess.LaneJira, jira, "",
+	if refusal := notOffered(nil, seataccess.LaneJira, seataccess.LaneName(seataccess.LaneJira), jira,
 		seataccess.Desired{Enabled: true, Level: "10101", Scope: []string{"web"}}); refusal == nil {
 		t.Fatal("a key outside reach was accepted")
 	}
@@ -31,14 +30,14 @@ func TestADraftIsJudgedAsTheVendorJudgesIt(t *testing.T) {
 			{ID: "", Name: "Product access only"}, {ID: "read:space", Name: "View"},
 			{ID: "create:page", Name: "Add pages"},
 		}}
-	refusal := notOffered(integration.KindAtlassian, seataccess.LaneConfluence, conf, "",
+	refusal := notOffered(nil, seataccess.LaneConfluence, seataccess.LaneName(seataccess.LaneConfluence), conf,
 		seataccess.Desired{Enabled: true, Level: "create:page"})
 	if refusal == nil || refusal.Required != "read:space" || refusal.Field != seataccess.FieldLevel ||
 		!strings.Contains(refusal.Detail, "without View") {
 		t.Fatalf("a set without View = %v, want it refused naming View", refusal)
 	}
 	for _, level := range []string{"create:page read:space", ""} {
-		if refusal := notOffered(integration.KindAtlassian, seataccess.LaneConfluence, conf, "",
+		if refusal := notOffered(nil, seataccess.LaneConfluence, seataccess.LaneName(seataccess.LaneConfluence), conf,
 			seataccess.Desired{Enabled: true, Level: level}); refusal != nil {
 			t.Fatalf("%q was refused: %v", level, refusal)
 		}
@@ -52,13 +51,13 @@ func TestAScopeIsJudgedOnWhatWasRead(t *testing.T) {
 	t.Parallel()
 	unread := seataccess.Options{Lane: seataccess.LaneJira, Scoped: true,
 		Levels: []seataccess.Level{{ID: "10101", Name: "Developers"}}}
-	if refusal := notOffered(integration.KindAtlassian, seataccess.LaneJira, unread, "",
+	if refusal := notOffered(nil, seataccess.LaneJira, seataccess.LaneName(seataccess.LaneJira), unread,
 		seataccess.Desired{Enabled: true, Level: "10101", Scope: []string{"web"}}); refusal != nil {
 		t.Fatalf("an entry was judged against a list nobody read: %v", refusal)
 	}
 	required := unread
 	required.ScopeRequired = true
-	refusal := notOffered(integration.KindAtlassian, seataccess.LaneJira, required, "",
+	refusal := notOffered(nil, seataccess.LaneJira, seataccess.LaneName(seataccess.LaneJira), required,
 		seataccess.Desired{Enabled: true, Level: "10101"})
 	if refusal == nil || refusal.Field != seataccess.FieldScope || !strings.Contains(refusal.Detail, "can reach nothing") {
 		t.Fatalf("an agent on with no scope = %v, want it refused", refusal)
@@ -67,7 +66,7 @@ func TestAScopeIsJudgedOnWhatWasRead(t *testing.T) {
 		"off":           {Level: "10101"},
 		"with an entry": {Enabled: true, Level: "10101", Scope: []string{"ENG"}},
 	} {
-		if refusal := notOffered(integration.KindAtlassian, seataccess.LaneJira, required, "", want); refusal != nil {
+		if refusal := notOffered(nil, seataccess.LaneJira, seataccess.LaneName(seataccess.LaneJira), required, want); refusal != nil {
 			t.Errorf("%s: refused: %v", name, refusal)
 		}
 	}

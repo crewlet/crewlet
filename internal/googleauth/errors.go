@@ -143,13 +143,17 @@ var ErrUnsent = errors.New("the request was not sent to Google")
 // request is the fix.
 var ErrTooLarge = errors.New("the answer from Google is larger than one call reads")
 
-// Passes reports a failure a wait clears: Google not reached, its rate limit,
-// or a 5xx.
+// ErrUnread is an answer cut off on its way, or one that is not Google's: it says
+// nothing of what was asked, though a change asked for may have been made.
+var ErrUnread = errors.New("the answer from Google could not be read")
+
+// Passes reports a failure a wait clears: Google not reached, its answer not
+// readable, its rate limit, or a 5xx.
 func Passes(err error) bool {
 	if api, ok := errors.AsType[*APIError](err); ok {
 		return api.Status == http.StatusTooManyRequests || api.Status >= http.StatusInternalServerError
 	}
-	return errors.Is(err, ErrUnreached)
+	return errors.Is(err, ErrUnreached) || errors.Is(err, ErrUnread)
 }
 
 // refusalOf reads Google's refusal: its RPC status shape, or STS's OAuth one.

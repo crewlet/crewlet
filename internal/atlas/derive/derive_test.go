@@ -86,7 +86,7 @@ func TestNoSecretReachesTheAtlas(t *testing.T) {
 	repos, checks := acmeGitlet()
 	claims, gitlet := s.Claims(now), s.Gitlet(repos, checks, now)
 	all := append(slices.Clone(claims.Claims), gitlet.Claims...)
-	if len(claims.Claims) < 100 {
+	if len(claims.Claims) < 80 {
 		t.Fatalf("the planted settings made %d claims: the test reads too little to prove anything", len(claims.Claims))
 	}
 	for name, v := range map[string]any{"settings": claims, "gitlet": gitlet, "view": atlas.Fold(all, coord.LogAt(now))} {
@@ -101,7 +101,7 @@ func TestNoSecretReachesTheAtlas(t *testing.T) {
 }
 
 // THE SETTINGS DECLARE WHAT THE COMPANY RUNS ON: the account of every
-// integration, the zones and the host names in them, the servers, the tool
+// integration, the host name the deployment answers on, the servers, the tool
 // servers and the models, each confirmed by the settings. The sandbox it
 // declares is no account: its boxes run on the engine's own nodes.
 func TestTheSettingsDeclareWhatTheCompanyRunsOn(t *testing.T) {
@@ -116,21 +116,13 @@ func TestTheSettingsDeclareWhatTheCompanyRunsOn(t *testing.T) {
 			t.Errorf("%s is %s, %s: what the settings declare is confirmed", e.Ref, e.State, e.Word)
 		}
 	}
-	if accounts != 13 {
-		t.Errorf("%d accounts, want one for each of the 12 integrations that name one (Jira and Confluence "+
+	if accounts != 5 {
+		t.Errorf("%d accounts, want one for each of the 4 integrations that name one (Jira and Confluence "+
 			"share a site) and Gitlet's, and none for the sandbox", accounts)
 	}
-	cf := find(t, v, atlas.KindAccount, "cloudflare/0123456789abcdef0123456789abcdef")
-	if got := factOf(cf, atlas.FactCapability); !slices.Equal(got, []string{"cdn", "dns"}) {
-		t.Errorf("Cloudflare's capabilities: %v", got)
-	}
-	zone := find(t, v, atlas.KindDomain, "acme-status.example")
-	if got := related(v, zone, atlas.RelationServedBy); !slices.Equal(got, []string{cf.Ref.Key}) {
-		t.Errorf("acme-status.example is served by %v", got)
-	}
 	host := find(t, v, atlas.KindHostname, "crewlet.acme.example")
-	if got := related(v, host, atlas.RelationInZone); !slices.Equal(got, []string{"acme.example"}) {
-		t.Errorf("the deployment's host name sits in %v", got)
+	if got := factOf(host, atlas.FactURL); len(got) != 1 {
+		t.Errorf("the deployment's address: %v", got)
 	}
 	site := find(t, v, atlas.KindAccount, "atlassian/acme.atlassian.net")
 	if got := factOf(site, atlas.FactCapability); !slices.Equal(got, []string{"knowledge", "tracker"}) {
@@ -150,48 +142,6 @@ func TestTheSettingsDeclareWhatTheCompanyRunsOn(t *testing.T) {
 		}
 	}
 	find(t, v, atlas.KindToolServer, "mcp/tickets")
-	aws := find(t, v, atlas.KindAccount, "aws/123456789012")
-	if got := factOf(aws, atlas.FactRegion); !slices.Equal(got, []string{"eu-west-1", "us-east-2"}) {
-		t.Errorf("the AWS account's regions: %v", got)
-	}
-}
-
-// A REPOSITORY THE SETTINGS NAME HAS THE KEY ITS FORGE'S ADDRESS GIVES IT, on
-// a forge served under a path of its host as well, so the settings, the
-// forge's own read and a mirror's address name one entry.
-//
-// Mutation: key it by the forge's host and the path alone, and an instance
-// under /gitlab shows each named project twice once GitLab is read.
-func TestANamedRepositoryIsKeyedByItsForgesAddress(t *testing.T) {
-	t.Parallel()
-	c := derive.AcmeCompany()
-	c.Integrations.GitLab.URL = "https://git.acme.example/gitlab/"
-	c.Integrations.GitLab.Provisioning.Group = "Acme"
-	c.Integrations.GitLab.Provisioning.Projects = []string{"API", "partners/Shared"}
-	v := read(c)
-	account := find(t, v, atlas.KindAccount, "gitlab/git.acme.example/acme")
-	for _, key := range []string{"git.acme.example/gitlab/acme/api", "git.acme.example/gitlab/partners/shared"} {
-		if got := related(v, find(t, v, atlas.KindRepository, key), atlas.RelationBelongsTo); !slices.Equal(got, []string{account.Ref.Key}) {
-			t.Errorf("%s belongs to %v", key, got)
-		}
-	}
-}
-
-// A DIGITALOCEAN TEAM IS KEYED BY ITS NAME'S SLUG: a team's name may hold a
-// space, which an account's key may not, and the read of the team keys it
-// the same way, so the two name one entry.
-//
-// Mutation: key the account by the name lowercased, and a team named with a
-// space is withheld, so the company's DigitalOcean account is no entry.
-func TestADigitalOceanTeamWithASpaceIsAnAccount(t *testing.T) {
-	t.Parallel()
-	c := derive.AcmeCompany()
-	c.Integrations.DigitalOcean.Provisioning.Team = "Acme Labs"
-	v := read(c)
-	account := find(t, v, atlas.KindAccount, "digitalocean/acme-labs")
-	if account.Name != "DigitalOcean" {
-		t.Errorf("the team's account is named %q", account.Name)
-	}
 }
 
 // A GOOGLE ANALYTICS PROPERTY IS AN ACCOUNT, keyed by its ID, with the
@@ -357,14 +307,14 @@ func TestAValueShapedLikeACredentialIsWithheld(t *testing.T) {
 func TestAReferenceIsNeverResolved(t *testing.T) {
 	t.Parallel()
 	c := derive.AcmeCompany()
-	c.Integrations.GitLab.URL = "${GITLAB_URL}"
+	c.Integrations.Jira.SiteURL = "${JIRA_SITE}"
 	d := derive.FromSettings(c, "r1", derive.AcmeDeployment).Claims(now)
 	if !slices.ContainsFunc(d.Withheld, func(w derive.Withheld) bool {
-		return w.Where == "integrations.gitlab" && strings.Contains(w.Reason, "reference")
+		return w.Where == "integrations.jira" && strings.Contains(w.Reason, "reference")
 	}) {
 		t.Errorf("a reference was not named as one: %+v", d.Withheld)
 	}
-	if out, _ := json.Marshal(d.Claims); strings.Contains(string(out), "GITLAB_URL") {
+	if out, _ := json.Marshal(d.Claims); strings.Contains(string(out), "JIRA_SITE") {
 		t.Error("a reference reached a claim")
 	}
 }
@@ -393,11 +343,19 @@ func TestGitletListsOnlyWhatTheReaderMayRead(t *testing.T) {
 	}
 }
 
-// A GITLET MIRROR IS THE REPOSITORY IT MIRRORS: the settings name api's source
-// on GitHub, which the GitHub settings name too, and the atlas shows one entry.
+// A GITLET MIRROR IS THE REPOSITORY IT MIRRORS: a connection's read names api's source
+// on GitHub too, and the atlas shows one entry.
 func TestAGitletMirrorIsTheRepositoryItMirrors(t *testing.T) {
 	t.Parallel()
-	v := read(derive.AcmeCompany())
+	s := derive.FromSettings(derive.AcmeCompany(), "r1", derive.AcmeDeployment)
+	source, err := atlas.Exists(atlas.MustRef(atlas.KindRepository, "github.com/acme/api"),
+		atlas.Source{Kind: atlas.SourceIntegration, Name: "github"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repos, checks := acmeGitlet()
+	claims := append(s.Claims(now).Claims, s.Gitlet(repos, checks, now).Claims...)
+	v := atlas.Fold(append(claims, source), coord.LogAt(now))
 	api, gh := find(t, v, atlas.KindRepository, "gitlet/api"), find(t, v, atlas.KindRepository, "github.com/acme/api")
 	if api.ID != gh.ID || len(api.Members) != 2 {
 		t.Errorf("the mirror and its source are %s and %s", api.ID, gh.ID)

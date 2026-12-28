@@ -16,7 +16,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -74,20 +73,7 @@ func runToEnd(t *testing.T, runner *executor.Runner, box sandbox.Sandbox,
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	deadline := time.Now().Add(20 * time.Second)
-	for {
-		state, err := runner.Poll(t.Context(), box, handle)
-		if err != nil {
-			t.Fatalf("Poll: %v", err)
-		}
-		if state.Over() {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the run never finished")
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	awaitEnd(t, runner, box, handle)
 	res, err := runner.Collect(t.Context(), box, handle, queue.NewAnswerBudget(nil))
 	if err != nil {
 		t.Fatalf("Collect: %v", err)
@@ -770,7 +756,7 @@ func versionBox(printed string, code int, errText string, asked *[]string) *sand
 	b := sandbox.NewFakeSandbox("box-1")
 	b.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
 		*asked = append(*asked, cmd)
-		return sandbox.ExecResult{ExitCode: code, Stdout: printed, Stderr: errText}, nil
+		return sandbox.ExecResult{ExitCode: code, Stdout: shellword.LoginAnswer(printed), Stderr: errText}, nil
 	}
 	return b
 }
@@ -910,9 +896,9 @@ func TestTheContinuationCheckHoldsTheBoxsReleaseToTheFloors(t *testing.T) {
 }
 
 // THE CONTINUATION CHECK SAYS WHETHER THE BOX'S RESUME WAS READ. Only a Claude
-// Code release whose resume this build read (2.1.310, 2.1.322) rebuilds a
+// Code release whose resume this build read (2.1.310 and later) rebuilds a
 // hook's note as the job's session showed it, so only its box is handed a brief
-// that counts such a read held: any other release, one the box printed that
+// that counts such a read held: an older release, one the box printed that
 // cannot be read, a harness that does not answer, and OpenCode answer not read.
 //
 // Mutation: answer the resume read whatever the release, or for any Claude
@@ -931,7 +917,8 @@ func TestTheContinuationCheckSaysWhetherTheBoxsResumeWasRead(t *testing.T) {
 	}{
 		"claude 2.1.310":                {runner: cc, printed: "2.1.310 (Claude Code)\n", archive: claude, read: true},
 		"claude 2.1.322":                {runner: cc, printed: "2.1.322 (Claude Code)\n", archive: claude, read: true},
-		"claude 2.1.316":                {runner: cc, printed: "2.1.316 (Claude Code)\n", archive: claude},
+		"claude 2.1.358":                {runner: cc, printed: "2.1.358 (Claude Code)\n", archive: claude, read: true},
+		"claude 2.1.309":                {runner: cc, printed: "2.1.309 (Claude Code)\n", archive: claude},
 		"claude, an unreadable release": {runner: cc, printed: "Claude Code nightly\n", archive: claude},
 		"claude that does not answer":   {runner: cc, code: 127, archive: claude},
 		"opencode": {runner: executor.NewOpenCode(), printed: "opencode v2.3.2\n",
@@ -955,13 +942,13 @@ func TestTheContinuationCheckSaysWhetherTheBoxsResumeWasRead(t *testing.T) {
 
 // A TAKE SAYS WHETHER ITS ARCHIVE'S RESUME WAS READ, by the predicate the
 // continuation check reports a box's by: a Claude Code archive of a release
-// whose resume this build read (2.1.310, 2.1.322) and of no other, the only
+// whose resume this build read (2.1.310 and later) and of no other, the only
 // Claude Code archive whose capture is raised (internal/sandbox's placeAtNewest).
 //
 // Mutation: report it whatever the release, or never, and a row goes red.
 func TestATakeSaysWhetherItsArchivesResumeWasRead(t *testing.T) {
 	t.Parallel()
-	for release, want := range map[string]bool{"2.1.310": true, "2.1.322": true, "2.1.316": false} {
+	for release, want := range map[string]bool{"2.1.310": true, "2.1.358": true, "2.1.309": false} {
 		t.Run(release, func(t *testing.T) {
 			t.Parallel()
 			runner, b := sessionBox(t, release)

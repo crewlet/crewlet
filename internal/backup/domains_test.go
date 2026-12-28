@@ -151,7 +151,7 @@ func TestALogTheCopyHasAppliedNothingOnIsAsserted(t *testing.T) {
 	service := func() *backup.Service {
 		return build(t, backup.Options{
 			Store: db, Estate: backup.HoldsReplicated, Conn: nc, API: jsapi.Embedded(), Timing: soloTiming,
-			NodeID: "node-0", Holds: fleet, Backups: fleet, Logs: registerOfThree,
+			NodeID: "node-0", Holds: fleet, Register: fleet, Backups: fleet, Logs: registerOfThree,
 			Now: func() time.Time { return clock },
 		})
 	}
@@ -165,10 +165,7 @@ func TestALogTheCopyHasAppliedNothingOnIsAsserted(t *testing.T) {
 		t.Fatalf("the manifest names the unapplied log as %+v, want its zero position", at)
 	}
 
-	js, err := jetstream.New(nc)
-	if err != nil {
-		t.Fatal(err)
-	}
+	js := backup.SetupClient(t, nc)
 	stream, err := js.Stream(t.Context(), topics.PagesLogStream)
 	if err != nil {
 		t.Fatal(err)

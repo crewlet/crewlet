@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -286,6 +287,40 @@ func TestAnotherProtocolVersionIsRefused(t *testing.T) {
 	}
 	if n := len(s.rig.Model.Requests()); n != 0 {
 		t.Errorf("a refused version reached the model %d times", n)
+	}
+}
+
+// THE NODE IS TOLD OF A QUESTION ON ITS WAY by a person who may ask one, and by nobody else.
+//
+// Mutation: tell it before the caller is known to be one.
+func TestAQuestionOnItsWayIsToldByWhoeverMayAskIt(t *testing.T) {
+	t.Parallel()
+	var told atomic.Int32
+	models := &evals.Models{Key: "assistant", Expected: func() { told.Add(1) }}
+	s, off := newSite(t, evals.RigOptions{Models: models}), newSite(t, evals.RigOptions{Models: models, Off: true})
+	token := s.rig.Person
+	token.Via = "pat:" + uuid.NewSHA1(uuid.NameSpaceOID, []byte("token")).String()
+	for _, c := range []struct {
+		name     string
+		at       *site
+		who      iam.Principal
+		protocol int
+		code     int
+		word     string
+	}{
+		{"a machine token", s, token, wire.ProtocolVersion, http.StatusForbidden, ""},
+		{"another protocol", s, s.rig.Person, wire.ProtocolVersion + 1, http.StatusConflict,
+			`"assistant_protocol_mismatch"`},
+		{"no model", off, off.rig.Person, wire.ProtocolVersion, http.StatusForbidden, `"assistant_not_available"`},
+	} {
+		rec := c.at.do(c.who, http.MethodPost, "/assistant/opened", wire.Versioned{ProtocolVersion: c.protocol}, nil)
+		if rec.Code != c.code || !strings.Contains(rec.Body.String(), c.word) || told.Load() != 0 {
+			t.Errorf("%s = %d %s, and the node was told %d times", c.name, rec.Code, rec.Body, told.Load())
+		}
+	}
+	rec := s.do(s.rig.Person, http.MethodPost, "/assistant/opened", wire.Versioned{ProtocolVersion: wire.ProtocolVersion}, nil)
+	if rec.Code != http.StatusNoContent || rec.Body.Len() != 0 || told.Load() != 1 {
+		t.Errorf("a person = %d %s, and the node was told %d times", rec.Code, rec.Body, told.Load())
 	}
 }
 

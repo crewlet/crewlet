@@ -1,13 +1,18 @@
 package engine
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/config"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/secrets"
 )
@@ -23,15 +28,14 @@ providers:
     zulu:
       model: claude-sonnet-5
 integrations:
-  slack:
-    typing_status: addressed
+  slack: {}
 roles:
   - name: CEO
     handle: ceo
     llm: zulu
     integrations:
       slack:
-        enabled: false
+        enabled: true
         bot_token: "${SLACK_BOT_TOKEN_CEO}"
         signing_secret: "${SLACK_SIGNING_SECRET_CEO}"
 units:
@@ -49,6 +53,67 @@ units:
         handle: swe
         llm: zulu
 `
+
+// seatWriter is a config surface that holds one seat's JSON and records every
+// write, which is the only way to see what a teardown recorded.
+type seatWriter struct {
+	mu    sync.Mutex
+	seats map[string]map[string]any
+	wrote []string
+	fail  error
+
+	// authors is who each seat write was recorded as, and dropped who each
+	// company-document write was: where a disconnect records its requester.
+	authors []iam.Actor
+	dropped []iam.Actor
+}
+
+func (w *seatWriter) Apply(context.Context, []byte, string, iam.Actor) error { return nil }
+
+func (w *seatWriter) Disconnect(_ context.Context, _ integration.Kind, _ string, by iam.Actor) ([]string, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.dropped = append(w.dropped, by)
+	return nil, nil
+}
+
+func (w *seatWriter) Seat(_ context.Context, handle string) ([]byte, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	role, ok := w.seats[handle]
+	if !ok {
+		return nil, fmt.Errorf("no seat %q", handle)
+	}
+	return json.Marshal(role)
+}
+
+func (w *seatWriter) SetSeat(
+	_ context.Context, handle string, body []byte, summary string, by iam.Actor,
+) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.fail != nil {
+		return w.fail
+	}
+	var role map[string]any
+	if err := json.Unmarshal(body, &role); err != nil {
+		return err
+	}
+	w.seats[handle] = role
+	w.wrote = append(w.wrote, summary)
+	w.authors = append(w.authors, by)
+	return nil
+}
+
+// recorded is who the writes so far were recorded as: every seat write, then
+// every company-document write.
+func (w *seatWriter) recorded() (seats, documents []iam.Actor) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return slices.Clone(w.authors), slices.Clone(w.dropped)
+}
+
+func (w *seatWriter) Reload(context.Context, string, iam.Actor) error { return nil }
 
 // slackEngine is a sealing engine running [slackCompany], with every
 // referenced value sealed so a deletion can be observed.
@@ -122,7 +187,8 @@ func (w *seatWriter) block(handle, kind string) (map[string]any, bool) {
 	return got, ok
 }
 
-// A SLACK DISCONNECT THAT REMOVES THE ACCOUNTS CLEARS EVERY SEAT'S BLOCK: one
+// A SLACK DISCONNECT THAT REMOVES THE ACCOUNTS CLEARS EVERY SEAT'S BLOCK, that
+// of a seat that is off (sre-lead) too, whose app was kept until then: one
 // naming a deleted app would have the next connect create one nobody chose.
 // The apps and their sealed values are the access sync's; the credentials
 // these seats name came from outside Crewlet, so the teardown deletes none.

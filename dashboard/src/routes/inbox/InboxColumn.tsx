@@ -40,7 +40,7 @@ import {
 } from "@crewlethq/ui";
 import { CheckGlyph, MessageSquareGlyph } from "@crewlethq/icons/glyphs";
 import { KIND_WORDS } from "~/lib/artifacts/words.ts";
-import type { AskAnswer } from "~/components/answers.tsx";
+import type { RunAnswer } from "~/components/answers.tsx";
 import { accessNote } from "~/lib/decisions.ts";
 import { TokenScope } from "~/components/InlineToken.tsx";
 import { renderQuoted, renderTokens, type RenderOptions } from "~/lib/markdown.ts";
@@ -61,6 +61,7 @@ import {
   moment,
   noticeText,
   noticeTitle,
+  questionsWords,
   rowItem,
   rowKey,
   rowName,
@@ -83,7 +84,7 @@ import { fmtCivilDay } from "~/lib/format.ts";
 /** A row dealt with here: how ("Answered"), and the answer that was given. */
 export interface Settled {
   label: string;
-  answer?: AskAnswer;
+  answer?: RunAnswer;
   /**
    * Settled for good and moved into Answered: on its way out of Needs you,
    * or gone from it. Absent for an answer held where it stands.
@@ -589,7 +590,7 @@ const InboxItem = memo(function InboxItem({
       href={href(inboxItemPath(row.key))}
       onClick={peekClickHandler(() => onOpen(row.key))}
       aside={
-        item ? (
+        item || rowKey(row) ? (
           <TaskLink
             item={item}
             label={rowKey(row)}
@@ -619,7 +620,7 @@ function rowTexts(row: InboxRow): string[] | undefined {
 }
 
 /** The answer this visit gave, in the words an answered row says it with. */
-function givenWords(answer: AskAnswer): AnswerWords {
+function givenWords(answer: RunAnswer): AnswerWords {
   if (answer.kind === "later") {
     return {
       who: "You",
@@ -630,6 +631,7 @@ function givenWords(answer: AskAnswer): AnswerWords {
       recommended: false,
     };
   }
+  if (answer.kind === "answers") return questionsWords("You", answer.questions, answer.answers);
   return answer.kind === "choice"
     ? {
         who: "You",

@@ -78,8 +78,9 @@ const (
 	LossResumeRefused Loss = "resume_refused"
 
 	// LossResumeUnstarted is when two runs in a row ended in the session before
-	// their turn began and nothing said why, and the model of one in a fresh session
-	// then answered ([Unstarted]), so it is retired. Deliberate.
+	// their turn began and nothing said why, or one its harness refused for what a
+	// person can undo, and the model of one in a fresh session then answered
+	// ([Unstarted]), so it is retired. Deliberate.
 	LossResumeUnstarted Loss = "resume_unstarted"
 
 	// LossRootsWithheld is when the run's script refused to resume the session
@@ -195,7 +196,7 @@ func (l Loss) Words() string {
 	case LossResumeRefused:
 		return "its harness refused to resume its session"
 	case LossResumeUnstarted:
-		return "two runs in a row could not start in its session"
+		return "no run could start in its session"
 	case LossRootsWithheld:
 		return "resuming its session could load a repository's config this start does not"
 	case LossHistoryTooLarge:
@@ -267,7 +268,8 @@ func Lost(loss Loss, instead Instead, detail string) *NotContinued {
 
 // Validate refuses a verdict the engine could not mean: a loss or an instead
 // outside its bound, an older place before (1, 1) or beside a fresh session, or
-// a turn id outside its bound. The detail is cut, not refused ([NotContinued.Fit]).
+// a turn id outside its bound. The detail is cut, not refused ([NotContinued.Fit]);
+// an ending holds it to its bound beside this ([Ending.Held]).
 //
 // A LOSS OR AN INSTEAD THIS BUILD DOES NOT NAME IS NOT REFUSED: a newer build
 // sends it, and a node of this build relays one a newer node stamped, so a
@@ -304,15 +306,6 @@ func (n NotContinued) Validate() error {
 func (n NotContinued) Fit() NotContinued {
 	n.Detail = Excerpt(n.Detail, UnkeptReasonMaxBytes)
 	return n
-}
-
-// Within reports whether every field is inside its bound, a loss or an
-// instead a newer build names included: what a reader holds a record to.
-func (n NotContinued) Within() bool {
-	return n.Loss.Within() && n.Instead.Within() &&
-		len(n.LostTurn) <= TurnIDMaxBytes && len(n.OlderTurn) <= TurnIDMaxBytes &&
-		(n.Older == nil || (n.Older.LaunchSeq > 0 && n.Older.CaptureSeq > 0)) &&
-		len(n.Detail) <= UnkeptReasonMaxBytes
 }
 
 // Sentence is the verdict in the engine's words, the one wording every

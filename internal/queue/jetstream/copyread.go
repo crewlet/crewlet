@@ -10,50 +10,53 @@ import (
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
-	"github.com/nats-io/nuid"
 
 	"github.com/crewlet/crewlet/internal/jsapi"
+	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/queue"
 )
 
+// ownConsumer names a consumer this client alone reads ([jsapi.API.OwnConsumer]): what it is
+// for, and the id of the ask that makes it ([jsprovision.MakeOwn]).
+func (q *Queue) ownConsumer(kind, id string) string { return q.API().OwnConsumer(kind, id) }
+
+// whose says what a consumer or a watch made for this client is, by its node's name where it has
+// one: what an operator listing a stream's consumers reads.
+func (q *Queue) whose(what string) string {
+	if node := q.contract.Node; node != "" {
+		return "node " + node + "'s " + what
+	}
+	return "a " + what
+}
+
+// discard has the broker remove the consumer of stream called name, one this client alone reads
+// and is done with, and waits for no answer ([jsapi.API.DiscardNamed]). An empty name is none.
+func (q *Queue) discard(stream, name string) {
+	if name != "" {
+		q.API().DiscardNamed(q.nc, stream, name)
+	}
+}
+
 // throwaway makes a consumer of stream, as cfg says, for its reader to read and
-// delete, and answers it with the delete the reader defers. It acknowledges
+// drop, and answers it with the drop the reader defers. It acknowledges
 // nothing, since a read must never change what the stream retains, and the
 // broker reaps it [peekBackstop] after its reader stops pulling should the
-// reader die first.
-//
-// NAMED HERE, so the create is asked again while unanswered
-// ([jsprovision.Timing.Write]): a second ask of one name is answered with the
-// consumer the first made, where an unnamed one would make a second (#2482).
+// reader die first, or its removal be lost.
 func (q *Queue) throwaway(ctx context.Context, stream string,
 	cfg jetstream.ConsumerConfig) (jetstream.Consumer, func(), error) {
 
 	cfg.AckPolicy = jetstream.AckNonePolicy
 	cfg.InactiveThreshold = peekBackstop
-	if cfg.Name == "" {
-		cfg.Name = "peek_" + nuid.Next()
-	}
-	var cons jetstream.Consumer
-	q.noteConsumerProposal()
-	err := q.provisioning().Write(ctx, func(ctx context.Context) error {
-		var err error
-		cons, err = q.js.CreateConsumer(ctx, stream, cfg)
-		return err
-	}, func(int) { q.noteConsumerProposal() })
+	cons, err := jsprovision.MakeOwn(ctx, q.provisioning(), func(ctx context.Context, id string) (jetstream.Consumer, error) {
+		q.noteConsumerProposal()
+		own := cfg
+		own.Name = q.ownConsumer("peek", id)
+		return q.js.CreateConsumer(ctx, stream, own)
+	}, func(id string, _ jetstream.Consumer) { q.discard(stream, q.ownConsumer("peek", id)) })
 	if err != nil {
 		return nil, nil, err
 	}
-	return cons, func() {
-		// BOUNDED BY THE BACKSTOP, because WithoutCancel drops the deadline
-		// too: past it the broker has reaped the consumer, so waiting longer
-		// buys nothing, and an ask abandoned sooner leaves it holding what
-		// the stream retains until then.
-		cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), peekBackstop)
-		defer stop()
-		_ = q.provisioning().Write(cleanup, func(ctx context.Context) error {
-			return q.js.DeleteConsumer(ctx, stream, cfg.Name)
-		}, nil)
-	}, nil
+	return cons, func() { q.API().Discard(q.nc, stream, cons) }, nil
 }
 
 // pulls opens a reader's pulls of cons, a consumer of stream, on an inbox of
@@ -101,13 +104,34 @@ func pulled(ctx context.Context, p nexter) (jsapi.Event, error) {
 // its quiet did, while the read's own context goes on.
 var errQuiet = errors.New("no delivery yet")
 
+// unservedPause is how long a reader waits before it goes on from a pull that nobody
+// serving its consumer received ([jsapi.ErrPullUnserved]).
+//
+// TEN MILLISECONDS, a floor under the asking and no wait for the answer: the reader asks
+// the consumer about itself before it pulls again, and by the time that is answered its
+// own server has heard who serves the consumer (over 5,400 reads in a fleet of three, 329
+// pulls were refused, never three of one read). Where a server never hears, it is at most
+// a hundred small questions a second until the reader's silence ends it.
+const unservedPause = 10 * time.Millisecond
+
 // within is [pulled], waited for no longer than quiet: [errQuiet] where the
 // quiet ended it and ctx goes on.
+//
+// A PULL NOBODY RECEIVED IS A QUIET ONE, [unservedPause] later: a cluster makes a
+// throwaway on any of its members, and the reader's own refuses the pull while it has
+// yet to hear who serves it. The reader asks the consumer about itself next, which tells
+// one that never had the pull from one that is gone.
 func within(ctx context.Context, p nexter, quiet time.Duration) (jsapi.Event, error) {
 	soon, cancel := context.WithTimeout(ctx, quiet)
 	defer cancel()
 	d, err := pulled(soon, p)
-	if errors.Is(err, context.DeadlineExceeded) && soon.Err() != nil && ctx.Err() == nil {
+	switch {
+	case errors.Is(err, jsapi.ErrPullUnserved):
+		if err = paused(ctx, unservedPause); err != nil {
+			return jsapi.Event{}, err
+		}
+		return jsapi.Event{}, errQuiet
+	case errors.Is(err, context.DeadlineExceeded) && soon.Err() != nil && ctx.Err() == nil:
 		return jsapi.Event{}, errQuiet
 	}
 	return d, err

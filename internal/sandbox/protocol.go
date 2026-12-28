@@ -72,6 +72,10 @@ type Limits struct {
 	MaxTurns int
 }
 
+// Handing is told of a box's login, its values and why one could not be read, before it
+// goes into the box or out of it: see [Spec.Handing].
+type Handing func(ctx context.Context, values []string, unread error) error
+
 // Spec is what it takes to mint and drive one box.
 //
 // AN EXTERNAL HOST'S REPOSITORY IS NOT HERE. Which repository on GitHub or
@@ -169,12 +173,47 @@ type Spec struct {
 	// launch that continues in a box looks at ([Coordinator.settleLogin]).
 	LoginPaths map[string]harnessprofile.FileRule
 
+	// AddressFiles is each file of Harness's own settings under a box's home that may
+	// name a sign-in's address ([Coordinator.settleAddresses]), looked at in order.
+	AddressFiles []harnessprofile.AddressRule
+
+	// Naming is how a launch names Harness's provider where nobody does
+	// ([fitEnvironment]).
+	Naming harnessprofile.ProviderNaming
+
 	// Secrets is every value the launch hands the box from a credential
 	// position ([HandedSecrets.Values]). A container box's home cache
 	// ([Local.CreateProvisioned]) caches no step that writes one into a file,
 	// and keeps no home holding one. Set by [Coordinator.Launch], never by a
 	// caller, and never written into a box.
 	Secrets []string
+
+	// Issued is the names of Env whose value holds a credential issued for a while
+	// ([Given.Issued]), which the box itself is made without ([Spec.boxEnv]). Env
+	// holds them all the same: what judges a kept or cached home reads it whole. Set
+	// by [Coordinator.Launch], never by a caller.
+	Issued []string
+
+	// Renewing answers the box's whole setup and the environment its commands run
+	// with, read anew once the box runs ([Given.Renew]); on an error none of the
+	// setup may run. Set by [Coordinator.Launch]; nil runs what the box was made with.
+	Renewing func(ctx context.Context) ([]SetupStep, map[string]string, error)
+
+	// Handed answers Secrets as they are now, what Renewing and Handing added among
+	// them. Set by [Coordinator.Launch]; nil is Secrets.
+	Handed func() []string
+
+	// Handing is told every value of a login about to be written into the box, off the
+	// very read it is written from, before the box or its records name it, and of one
+	// about to be taken out; unread is why one of those could not be read, which leaves
+	// what the box was handed unknown. On an error the box is left as it is. Set by [Coordinator.Launch] ([launchHanded]); nil for a box no
+	// launch makes.
+	Handing Handing
+
+	// gitHosts are what the git of the box's setup steps and of its job signs in to
+	// ([Given.GitHosts]), joined onto the box's home once it is known. Set by
+	// [Coordinator.Launch].
+	gitHosts gitHosts
 
 	// Repos are the repositories on Gitlet this run is
 	// given, each resolved at launch ([RunRepo]), at most [MaxRunRepos]. Empty
@@ -410,8 +449,8 @@ type RunHandle struct {
 	FreshSessionID string
 
 	// MemoryLaunch is the digest of the box's record of what the job's launch
-	// restored of its harness's memory, or of its setup listing alone where
-	// the seat's memory could not be read ([LaunchRecord.MemoryLaunch]); empty
+	// restored of its harness's memory, or of what its box's setup left there alone
+	// where the seat's memory could not be read ([LaunchRecord.MemoryLaunch]); empty
 	// where it recorded neither.
 	MemoryLaunch string
 
@@ -713,6 +752,18 @@ type Result struct {
 	// the copy's lineage.
 	LastRequest RequestMeasure
 
+	// FirstRequest is what the run's own first request carried, off the same
+	// account: what the session a continued run was handed came to, its message
+	// with it ([PendingRun.shortResume]). Zero where it was not measured, for
+	// every harness but Claude Code, and from a host of an older build.
+	FirstRequest int64 `json:"first_request,omitempty"`
+
+	// ShortResume is how many tokens fewer than the session had last carried that
+	// first request held, zero where it held as many or nothing says
+	// ([PendingRun.shortResume]). Set by the read of the job's box, never by a
+	// runner, and handed to the node that collects the run, which may be another.
+	ShortResume int64 `json:"short_resume,omitempty"`
+
 	// ReportedWindow is the context window the run's harness reported holding
 	// its model to: Claude Code's main thread's model's, any other's least. 0
 	// where it reported none: a run that printed no result, a release that
@@ -832,6 +883,13 @@ type Result struct {
 	// (internal/sandbox/executor's resumeRefuser). Read only on a run that did
 	// not succeed, and the box's word, as ContextExhausted is.
 	ResumeRefused bool
+
+	// ResumeWithheld says the harness refused to resume the session for what a
+	// person can undo, a key put back say: a run that is NotStarted, and never with
+	// ResumeRefused. It alone sets the session aside, as the second in a row that
+	// did not start does (unstarted.go), and a session set aside is still there for
+	// the launch that can go on in it.
+	ResumeWithheld bool
 
 	// NotStarted says the run's harness exited on a failure of its own and is
 	// KNOWN to have ended before its turn began: its stream shows nothing past
@@ -1144,7 +1202,8 @@ type Sandbox interface {
 	Pause(ctx context.Context) error
 
 	// Close ends the box for good, a login its run refreshed written back. An
-	// error is a box still there, left whole for its reclaimer to try again.
+	// error is a box still there, left whole for its reclaimer to try again, or
+	// one that ended with files left ([ErrBoxFilesLeft]).
 	Close(ctx context.Context) error
 }
 
@@ -1366,7 +1425,9 @@ type Provider interface {
 	// processes run, and write, before the teardown reached them. A box
 	// already gone is not an error; one the backend could not reclaim (a
 	// container its runtime kept) is, left whole, so the caller's next
-	// reclaim finds it and tries again.
+	// reclaim finds it and tries again. So is one that ended with files left
+	// ([ErrBoxFilesLeft]), which a caller that settles a record of the box
+	// tells apart by killing it through [EndBox].
 	Kill(ctx context.Context, sandboxID string) error
 }
 
@@ -1450,6 +1511,27 @@ type HoldTries struct {
 	Given int
 }
 
+// ErrUnheard is a question NOTHING IN THE BOX HEARD: it could not be put, or its shell never
+// began it. It is no word of the harness's, so nothing is decided by it.
+var ErrUnheard = errors.New("nothing in the box heard the question")
+
+// ProviderNamer is the optional word of a runner whose harness can be asked whose the
+// names in its settings are, before a job starts. A question nothing heard is [ErrUnheard],
+// told from one the harness could not answer.
+type ProviderNamer interface {
+	// ProviderIDs is the provider's id, in small letters, for each of names that the
+	// harness in box knows, an alias's too; a name it does not know is not in it.
+	ProviderIDs(ctx context.Context, box Sandbox, names []string) (map[string]string, error)
+
+	// HarnessRelease is the release of the harness in box, as [ValidRelease] holds one.
+	HarnessRelease(ctx context.Context, box Sandbox) (string, error)
+
+	// ProviderHomes is where the harness itself calls each provider of ids, by its id,
+	// AS NOTHING OF THE BOX'S SAYS IT: no setting, variable or plugin of a person's has
+	// a word in the answer.
+	ProviderHomes(ctx context.Context, box Sandbox, ids []string) (map[string]string, error)
+}
+
 // HoldAsker is the optional word of a runner whose box asks the engine what to
 // do once its main agent rests with work of its own still running ([RunHold]):
 // its run is offered the tool that chooses. A runner without it ends its run by
@@ -1460,6 +1542,12 @@ type HoldAsker interface {
 	HoldTries(ctx context.Context, box Sandbox, run RunHandle) (HoldTries, error)
 }
 
+// ShellLimiter is the optional word of a runner whose harness ends a background
+// shell on a bound of its own, whoever waits for it: what the run's agent is told
+// of it, where it chooses what becomes of its work ([workLeftRunning]) and where
+// it is asked about a shell; empty for one that ends none.
+type ShellLimiter interface{ ShellLimit() string }
+
 // CallCeilinged is a [Runner] that states how long its harness waits for one
 // call over the bridge whatever its box's settings say: MCPCallCeiling is that
 // wait, which the bridge answers a call still running before
@@ -1469,8 +1557,18 @@ type HoldAsker interface {
 // early. EXPORTED so a runner asserts it implements it.
 type CallCeilinged interface{ MCPCallCeiling() time.Duration }
 
+// ToolNamer is the optional word of a runner whose harness shows its model an MCP
+// server's tool under a name of its own making: NamesTool reports whether name is the
+// one it shows tool under, as server lists it, which the bridge reads a tool the run
+// names in a call by ([OpenedJob.NamesTool]). A runner without it has only the names
+// the bridge lists read. EXPORTED so a runner asserts it implements it.
+type ToolNamer interface {
+	NamesTool(name, server, tool string) bool
+}
+
 // MemorySetup says where a job's listing of what its box's setup left in the
-// harness's shared memory comes from. Taken in the box after its last setup
+// harness's shared memory, and its note of the links the setup left at a memory
+// directory of any kind, come from. Taken in the box after its last setup
 // step and before anything of the seat's runs, it is never taken over a home
 // a job wrote in: a kept or sealed box is brought back to its last setup
 // first ([SetupReverter]), and a box the turn continues in carries the
@@ -1581,6 +1679,14 @@ type RunRequest struct {
 
 	Env map[string]string
 
+	// Held is each variable that the run's wrapper sets to this value once the box's login
+	// shell has read its profile, unset where that is "" ([fitEnvironment]).
+	Held map[string]string
+
+	// Stated is each provider the run's own settings state, its key and its address in one
+	// entry, for a runner whose harness has such an entry.
+	Stated []harnessprofile.StatedSignIn
+
 	// SeededLogin is a run whose launch put its entry's login into the box's
 	// home ([Spec.CredentialFiles]), false where nobody is signed in to it: a
 	// sign-in Env does not show, which a runner holds to its entry's address as it
@@ -1588,11 +1694,15 @@ type RunRequest struct {
 	SeededLogin bool
 
 	// GitOwn is the variables that give the run's git its access to Gitlet
-	// ([BoxGit.Env]) as they are over no operator's configuration. A runner
-	// whose harness keeps variables from its model's commands hands them these,
-	// never Env's, which hold the operator's own entries too, one of which may
-	// be a credential. Nil for a run with no access to Gitlet.
+	// ([BoxGit.Env]) and to GitHosts, as they are over no operator's
+	// configuration. A runner whose harness keeps variables from its model's
+	// commands hands them these, never Env's, which hold the operator's own entries
+	// too, one of which may be a credential. Nil for a run with neither.
 	GitOwn map[string]string
+
+	// GitHosts is every host but Gitlet that the run's git signs in to, as a person
+	// reads one ([GitHost.Said]).
+	GitHosts []string
 
 	Limits Limits
 
@@ -1667,6 +1777,20 @@ type RunRequest struct {
 	// endpoint, and a resumed turn's next launch is handed its own.
 	Steer SteerWiring
 
+	// Begin opens the job on its run's row, and refuses it where it cannot. A
+	// runner calls it ONCE, with everything the job needs in the box, RIGHT BEFORE
+	// it starts the job's process, and starts none where it fails: until it is
+	// called the run is still what it was, and from then on the job may have run.
+	// The launch refuses a job whose runner started it without ([Coordinator.Launch]).
+	// Nil for a run no row records.
+	Begin func(ctx context.Context) error
+
+	// MemoryNext is told the digest of the record of the launch's memory restore
+	// ([RunHandle.MemoryLaunch]) BEFORE that record replaces the last launch's in the box,
+	// and refuses the write where it cannot keep it: a box whose launch then fails is
+	// brought back by whichever of the two it holds. Nil keeps none.
+	MemoryNext func(ctx context.Context, digest string) error
+
 	// Hold is where the run's box asks what to do once its main agent rests
 	// with work of its own still running ([HoldAsker]): the URL of the job's
 	// hold route, which holds the run's token, so a runner writes it to a file
@@ -1718,6 +1842,12 @@ type RunRequest struct {
 	// see [SkillWiring]. NEVER PERSISTED, for the reason Steer is not: it
 	// names the job's own endpoint.
 	SkillLoads SkillWiring
+
+	// Prompts is where the run's harness hands the prompts it would put to the person
+	// at its terminal — see [PromptWiring]. The zero value hands none, and the harness
+	// is then told that nobody is there to ask. It names a tool of MCPServers and no
+	// address, so it is one under either of the job's tokens (FreshWiring).
+	Prompts PromptWiring
 
 	// Browser is where the run's browser relay posts its screen — see
 	// [BrowserWiring]. Set only for a browser ready at or above the floor;

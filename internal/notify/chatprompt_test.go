@@ -79,12 +79,13 @@ func TestTheChatPromptCarriesTheTriageRules(t *testing.T) {
 		"## Triage",
 		"`@agent-swe` or `swe`",
 		"`@all` / `@channel` / `@here`",
-		"silence beats noise",
+		"answer only with a specific contribution of your own",
+		"stay silent unless you hold information that changes the outcome",
 		"**Message:**\n[untrusted:",
 		"]\ncan you look at this\n[/untrusted:",
 		"**From:** ana",
 		"**Channel:** C1",
-		"**Thread:** p1 (top-level message — reply as a thread)",
+		"**Thread:** p1 (top-level: reply as a thread)",
 		"**Message id:** p1",
 		"**Mentions:** write `@username`.",
 	} {
@@ -185,10 +186,10 @@ func TestAThreadReplyGetsTheThreadBlock(t *testing.T) {
 	reply := chatNote(func(m map[string]string) { m["thread_ts"] = "root-1" })
 
 	got := chatPrompt.Build(reply, nil)
-	if !strings.Contains(got, "## Thread context") {
+	if !strings.Contains(got, "This message is a reply in a thread") {
 		t.Fatalf("a thread reply got no thread block:\n%s", got)
 	}
-	if !strings.Contains(got, "Messages from `@agent-swe` in this thread are YOUR previous replies") {
+	if !strings.Contains(got, "messages from `@agent-swe` are YOUR previous replies") {
 		t.Fatalf("the self-check does not name the agent:\n%s", got)
 	}
 	// IT NO LONGER SENDS THE AGENT TO GO AND READ THE THREAD. On a company
@@ -205,7 +206,7 @@ func TestAThreadReplyGetsTheThreadBlock(t *testing.T) {
 
 	// A top-level message carries its own body and needs no such trip.
 	top := chatNote(nil)
-	if strings.Contains(chatPrompt.Build(top, nil), "## Thread context") {
+	if strings.Contains(chatPrompt.Build(top, nil), "This message is a reply in a thread") {
 		t.Fatal("a top-level message got the thread block")
 	}
 }
@@ -221,15 +222,15 @@ func TestAnUnresolvedIdentityStillReads(t *testing.T) {
 
 	got := chatPrompt.Build(bare, nil)
 	// The marker must be the handle ALONE, not an empty reference joined
-	// to it — "names you —  or `swe`" reads as a rendering fault and
+	// to it: "**You** ( or `swe`" reads as a rendering fault and
 	// teaches the agent that something about its identity is missing.
-	if !strings.Contains(got, "names you — `swe`,") {
+	if !strings.Contains(got, "- **You** (`swe`, or your role)") {
 		t.Fatalf("an empty identity left a dangling marker:\n%s", got)
 	}
-	if strings.Contains(got, "Your id is ``") {
+	if strings.Contains(got, "``") {
 		t.Fatalf("an empty id rendered as empty markup:\n%s", got)
 	}
-	if !strings.Contains(got, "Messages from your own account in this thread") {
+	if !strings.Contains(got, "messages from your own account are YOUR previous replies") {
 		t.Fatalf("the self-check has no fallback:\n%s", got)
 	}
 	if !strings.Contains(got, "Your handle is `swe`") {

@@ -347,59 +347,109 @@ func TestAdmissionIsReportedOnTheEdgeNotEveryHeartbeat(t *testing.T) {
 	wantStrings(t, hooks.admissioned(), []string{"ceo:false", "ceo:true"}, "admission edges after it")
 }
 
-// Invariant 10: a deferred delivery must be RECORDED.
-func TestADeferredDeliveryIsResumedByTheNextHealthyRenew(t *testing.T) {
+// Invariant 10: a consumer a deferral stopped reads again behind the next renew,
+// WHENEVER IT STOPPED. The queue stops it once the handler has returned, so a
+// renew can succeed between the refusal and the stop: that renew finds a
+// consumer that still reads, and the one after it has to resume this seat
+// although nothing told the host (#3434).
+//
+// Mutation: call the hook only where ownership was unproven before, and both
+// cases are deaf.
+func TestADeferredConsumerReadsAgainBehindTheNextRenew(t *testing.T) {
 	t.Parallel()
-	// A seat that defers on freshness must not go deaf forever, and this
-	// needs no failure to reach. MayStart refuses once the last renew is
-	// older than one heartbeat interval, and renews are one heartbeat apart
-	// PLUS the pass's duration, so every cycle has a window where a healthy
-	// seat answers false. A batch landing in it defers, and the queue
-	// quiesces the attachment.
-	//
-	// The admission signal is edge-triggered and the deferral never entered
-	// the set, so the next successful renew reported "still admitted",
-	// short-circuited, and never called the hook: the node kept the lease
-	// and read nothing from that inbox until the process restarted.
-	f := newFleet(t)
-	hooks := &hookLog{}
-	h := f.newHost("node-a", Config{Seats: seatsNamed("ceo"), Hooks: hooks})
-	h.renewNodePresence(f.ctx)
-	h.Sweep(f.ctx)
+	for name, renewBeforeTheStop := range map[string]bool{
+		"stopped before the renew": false, "a renew before it stopped": true,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFleet(t)
+			hooks := &hookLog{}
+			h := f.newHost("node-a", Config{Seats: seatsNamed("ceo"), Hooks: hooks})
+			h.renewNodePresence(f.ctx)
+			h.Sweep(f.ctx)
 
-	// The ordinary window: the last renew is older than one heartbeat.
-	f.clock.Advance(2 * HeartbeatInterval)
-	wantAdmits(t, h, "ceo", false) // the premise — a healthy seat refused
-	h.NoteDeliveryDeferred("ceo")
+			// The premise: a healthy seat refused, its renew a little late.
+			f.clock.Advance(2 * HeartbeatInterval)
+			wantAdmits(t, h, "ceo", false)
+			if renewBeforeTheStop {
+				h.Heartbeat(f.ctx)
+			}
+			hooks.deferred("ceo")
 
-	h.Heartbeat(f.ctx) // a perfectly ordinary, SUCCESSFUL heartbeat
-	wantHeld(t, h, "ceo")
-	wantAdmits(t, h, "ceo", true)
-	wantStrings(t, hooks.admissioned(), []string{"ceo:true"},
-		"the deferred consumer was never resumed, so the seat is deaf on a healthy node "+
-			"for the life of the process")
+			h.Heartbeat(f.ctx)
+			wantHeld(t, h, "ceo")
+			wantAdmits(t, h, "ceo", true)
+			if !hooks.reads("ceo") {
+				t.Error("the seat is held and admits turns, and its consumer is still stopped")
+			}
+		})
+	}
 }
 
-// Invariant 10: only the path that STOPS a consumer may record one.
-func TestTheInTurnFenceDoesNotClaimAConsumerStopped(t *testing.T) {
+// Invariant 10: A RENEW OPENS NOTHING THIS NODE CLOSED. A drain stops every
+// consumer without telling the host, and a seat given up under its turn stays
+// closed until it goes; both keep renewing meanwhile.
+//
+// Mutations: drop either condition from [Host.keepsLocked], and its case opens;
+// drop the second look in [Host.admissionProven], and both "while the hook runs"
+// cases stay open.
+func TestARenewOpensNoConsumerThisNodeClosed(t *testing.T) {
 	t.Parallel()
-	// MayStart has two callers with opposite consequences. The delivery
-	// path defers and quiesces; the in-turn fence abandons a turn and stops
-	// no consumer. Marking the second would leave the set claiming a seat
-	// is quiesced while it is still happily consuming — and the next real
-	// store outage would then short-circuit the very call that stops it,
-	// because that transition is edge-triggered too.
-	f := newFleet(t)
-	hooks := &hookLog{}
-	h := f.newHost("node-a", Config{Seats: seatsNamed("ceo"), Hooks: hooks})
-	h.renewNodePresence(f.ctx)
-	h.Sweep(f.ctx)
-
-	f.clock.Advance(2 * HeartbeatInterval)
-	wantAdmits(t, h, "ceo", false) // the fence trips; no deferral is recorded
-	h.Heartbeat(f.ctx)
-	wantStrings(t, hooks.admissioned(), nil, "a fence trip must not fake a consumer stop")
-	wantStrings(t, h.Unproven(), nil, "unproven")
+	drain := func(h *Host, ctx context.Context, stop func()) {
+		h.BeginDrain(ctx)
+		stop() // As [node.Node.Drain] does, itself.
+	}
+	giveUp := func(h *Host, ctx context.Context, _ func()) {
+		if h.Release(ctx, "ceo", ReasonPlacement) {
+			t.Error("a seat was given up under its turn")
+		}
+	}
+	for name, tc := range map[string]struct {
+		closes    func(h *Host, ctx context.Context, stop func())
+		inTheHook bool
+	}{
+		"a drain":                             {drain, false},
+		"a seat given up":                     {giveUp, false},
+		"a drain while the hook runs":         {drain, true},
+		"a seat given up while the hook runs": {giveUp, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFleet(t)
+			var (
+				h      *Host
+				open   = true
+				closed bool
+			)
+			closeIt := func() {
+				closed = true
+				tc.closes(h, f.ctx, func() { open = false })
+			}
+			h = f.newHost("node-a", Config{
+				Seats: seatsNamed("ceo"), AtWork: func(string) bool { return true },
+				Hooks: HookFuncs{Admission: func(_ context.Context, _ placement.Seat, admitted bool) error {
+					if admitted && tc.inTheHook && !closed {
+						closeIt()
+					}
+					open = admitted
+					return nil
+				}},
+			})
+			h.renewNodePresence(f.ctx)
+			h.Sweep(f.ctx)
+			if !tc.inTheHook {
+				closeIt()
+			}
+			for range 3 {
+				f.clock.Advance(HeartbeatInterval)
+				wantStrings(t, h.Heartbeat(f.ctx), nil, "lost")
+			}
+			wantHeld(t, h, "ceo")
+			if !closed || open {
+				t.Errorf("closed = %v, open = %v: a renew opened a consumer this node had closed", closed, open)
+			}
+		})
+	}
 }
 
 func TestASeatThatLeavesForgetsItWasUnproven(t *testing.T) {

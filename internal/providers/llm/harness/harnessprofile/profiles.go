@@ -72,9 +72,9 @@ func BuiltinNames() []string {
 	return names
 }
 
-// HelperEligible lists the built-in profiles a helper (Ask Crewlet, the
-// Advisor) can run on, sorted: those whose web-denied run is left with no tool
-// of its own by construction ([Profile.ToolsOffProblem]). Derived from the
+// HelperEligible lists the built-in profiles a helper (Ask Crewlet, the Advisor,
+// a check of email) can run on, sorted: those whose web-denied run is left with no
+// tool of its own by construction ([Profile.ToolsOffProblem]). Derived from the
 // table, as [WebDeniable] is, of which it is a subset.
 func HelperEligible() []string {
 	var out []string
@@ -124,6 +124,8 @@ func (p Profile) Clone() Profile {
 	out := p
 	out.VersionArgs = append([]string(nil), p.VersionArgs...)
 	out.PrepareArgs = append([]string(nil), p.PrepareArgs...)
+	out.ProviderNamesArgs = append([]string(nil), p.ProviderNamesArgs...)
+	out.ProviderArgs = append([]string(nil), p.ProviderArgs...)
 	out.CompleteArgs = append([]string(nil), p.CompleteArgs...)
 	out.ModelArgs = append([]string(nil), p.ModelArgs...)
 	out.KeyArgs = append([]string(nil), p.KeyArgs...)
@@ -172,6 +174,9 @@ func (p Profile) Clone() Profile {
 		}
 	}
 	out.LimitMarkers = append([]LimitMarker(nil), p.LimitMarkers...)
+	if p.LimitLog != nil {
+		out.LimitLog = &LimitLog{Args: slices.Clone(p.LimitLog.Args), Refusal: p.LimitLog.Refusal}
+	}
 	out.AuthMarkers = append([]AuthMarker(nil), p.AuthMarkers...)
 	out.MarkerEvents = append([]string(nil), p.MarkerEvents...)
 	out.MarkerPath = append(Path(nil), p.MarkerPath...)
@@ -200,6 +205,25 @@ func (p Profile) Clone() Profile {
 		out.TokenKeys = make(map[string][]string, len(p.TokenKeys))
 		for name, keys := range p.TokenKeys {
 			out.TokenKeys[name] = slices.Clone(keys)
+		}
+	}
+	out.AddressFiles = slices.Clone(p.AddressFiles)
+	for i := range out.AddressFiles {
+		f := &out.AddressFiles[i]
+		f.KeyCommand, f.KeyVariable, f.ByHost = slices.Clone(f.KeyCommand), slices.Clone(f.KeyVariable), slices.Clone(f.ByHost)
+		f.Parts = slices.Clone(f.Parts)
+		for k := range f.Parts {
+			f.Parts[k].Address = slices.Clone(f.Parts[k].Address)
+			f.Parts[k].Key = slices.Clone(f.Parts[k].Key)
+			f.Parts[k].WriteAddress = slices.Clone(f.Parts[k].WriteAddress)
+			f.Parts[k].KeyNeedsAddress = slices.Clone(f.Parts[k].KeyNeedsAddress)
+			f.Parts[k].KeyNeverAlone = slices.Clone(f.Parts[k].KeyNeverAlone)
+			f.Parts[k].ChainNeedsAddress = slices.Clone(f.Parts[k].ChainNeedsAddress)
+			f.Parts[k].ChainNeverAlone = slices.Clone(f.Parts[k].ChainNeverAlone)
+			f.Parts[k].KeyUnsure = slices.Clone(f.Parts[k].KeyUnsure)
+			f.Parts[k].WithAddress = slices.Clone(f.Parts[k].WithAddress)
+			f.Parts[k].ProviderKey = slices.Clone(f.Parts[k].ProviderKey)
+			f.Parts[k].KeySignsSince = maps.Clone(f.Parts[k].KeySignsSince)
 		}
 	}
 	if p.IdentityKeys != nil {
@@ -242,6 +266,8 @@ func (p Profile) Clone() Profile {
 		image.Args = slices.Clone(image.Args)
 		out.ImageInput = &image
 	}
+	out.HostTools = p.HostTools.clone()
+	out.HostSettings = p.HostSettings.clone()
 	if p.ToolsOff != nil {
 		args := make([][]string, len(p.ToolsOff.Args))
 		for i, run := range p.ToolsOff.Args {
@@ -250,6 +276,7 @@ func (p Profile) Clone() Profile {
 		out.ToolsOff = &ToolsOff{Args: args, Refuses: append([]string(nil), p.ToolsOff.Refuses...),
 			Note: p.ToolsOff.Note}
 	}
+	out.Boxed = p.Boxed.clone()
 	if p.HomeDaemon != nil {
 		out.HomeDaemon = &HomeDaemon{PIDFile: p.HomeDaemon.PIDFile,
 			StopArgs: slices.Clone(p.HomeDaemon.StopArgs)}

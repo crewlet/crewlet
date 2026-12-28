@@ -14,6 +14,7 @@
 //   {"word": {do…}}     a line the helper writes
 //   {"exit": CODE}      the helper exiting
 //   {"note": BOOL}      whether a person's note waits, saying so where it does
+//   {"noted": true}     a person's note opens the next turn, nothing asked
 //   {"turn": true}      the agent takes a turn
 //   {"term": true}      a SIGTERM
 //   {"stop": true}      pi shutting down
@@ -66,7 +67,7 @@ async function asks() {
   const settle = async () => {
     for (let i = 0; i < 50; i++) await new Promise((done) => immediate(done))
   }
-  mock.timers.enable({ apis: ["setTimeout", "setInterval"] })
+  mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: 1_000_000 })
   let helper
   childProcess.spawn = (_file, args) => {
     const child = new EventEmitter()
@@ -99,6 +100,7 @@ async function asks() {
       waits = step.note
       if (waits) held.person()
     }
+    if (step.noted) held.noted()
     if (step.turn) held.turned()
     if (step.term) process.emit("SIGTERM")
     if (step.stop) held.stop()

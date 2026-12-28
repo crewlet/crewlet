@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -113,6 +114,12 @@ func notRun(name string) string {
 	return name + " was NOT run: the run ended before it could run. Call it again if it is still needed."
 }
 
+// unfinished is the record of a call to a tool of the harness's own that its run
+// ended without an answer to. Whether it had begun is not known.
+func unfinished(name string) string {
+	return name + " did not finish: the run that called it ended first. Whatever it had done by then stands."
+}
+
 // notOffered is the record of a call naming a tool this phase does not offer.
 func notOffered(name string) string {
 	return name + " was NOT run: it is not one of the tools offered here."
@@ -160,7 +167,9 @@ type callRec struct {
 	took    time.Duration
 	result  ToolResult
 	// images is what result's images were; result keeps none of their bytes.
-	images  []mcp.ImageRecord
+	images []mcp.ImageRecord
+	// whole is the size of an answer that result holds only the beginning of.
+	whole   int
 	settled bool
 	// refused marks a call answered without running.
 	refused bool
@@ -202,12 +211,29 @@ type observedTurn struct {
 	// tools, offered when the response was read. A harness refuses any other name
 	// itself — or rewrites it — so nothing waits for it.
 	expect []bool
-	model  string
-	stop   llm.StopReason
-	usage  *llm.Usage
-	at     time.Time
-	start  time.Time
+	// own is each call to a tool of the harness's own, by when its record showed
+	// it and its answer: zero for a call of the host's, and for every call where
+	// the record shows no answers ([llm.ServeOptions.RecordsAnswers]).
+	own   []ownCall
+	model string
+	stop  llm.StopReason
+	usage *llm.Usage
+	at    time.Time
+	start time.Time
 }
+
+// ownCall is when the harness was seen making a call to a tool of its own, and
+// when that was seen answered. One that was cut has its run's end for an answer.
+type ownCall struct {
+	asked, answered time.Time
+	cut             bool
+}
+
+// open reports a call seen and not yet answered.
+func (o ownCall) open() bool { return !o.asked.IsZero() && o.answered.IsZero() }
+
+// working reports a call of the response that the harness is running itself.
+func (t *observedTurn) working() bool { return slices.ContainsFunc(t.own, ownCall.open) }
 
 // awaiting reports a call of the response the harness has yet to make.
 func (t *observedTurn) awaiting(except int, skip func(name string) bool) bool {
@@ -239,6 +265,15 @@ type run struct {
 	ctx context.Context
 }
 
+// own is the backend's tool of that name on this run ([llm.ServeOptions.Own]).
+func (r *run) own(name string) (llm.BackendTool, bool) {
+	i := slices.IndexFunc(r.opts.Own, func(t llm.BackendTool) bool { return t.Def.Name == name })
+	if i < 0 {
+		return llm.BackendTool{}, false
+	}
+	return r.opts.Own[i], true
+}
+
 // over reports whether the run has been released.
 func (r *run) over() bool {
 	select {
@@ -265,7 +300,14 @@ type runCalls struct {
 
 var _ toolsession.Dispatcher = (*runCalls)(nil)
 
-func (v *runCalls) Offered() []toolsession.Tool { return v.d.Offered() }
+// Offered is the phase's tools and the backend's own for this run.
+func (v *runCalls) Offered() []toolsession.Tool {
+	out := v.d.Offered()
+	for _, own := range v.r.opts.Own {
+		out = append(out, toolsession.Tool{Def: own.Def, Annotations: mcp.Annotations{ReadOnly: mcp.Yes}})
+	}
+	return out
+}
 
 // Call decides and runs one call the run's harness made — see [dispatcher.call].
 func (v *runCalls) Call(in toolsession.Call) toolsession.Result { return v.d.call(v.r, in) }
@@ -410,6 +452,18 @@ func (d *dispatcher) Serve(ctx context.Context, opts llm.ServeOptions) (_ llm.Se
 	if title == "" {
 		title = d.cfg.Surface.Phase()
 	}
+	// THE PHASE'S TOOL STANDS where the backend's has its name: a company's own
+	// tool server may offer one, and two under one name are neither's.
+	opts.Own = slices.DeleteFunc(slices.Clone(opts.Own), func(own llm.BackendTool) bool {
+		d.mu.Lock()
+		taken := d.offeredLocked(own.Def.Name)
+		d.mu.Unlock()
+		if taken {
+			log.InfoContext(ctx, "backend_tool_left_out", "phase", d.cfg.Surface.Phase(), "tool", own.Def.Name,
+				"reason", "the phase offers a tool of that name")
+		}
+		return taken
+	})
 	r := &run{opts: opts, start: d.now(), released: make(chan struct{}), ctx: ctx}
 	// THE RUN'S CONTEXT for its connection, which is the run's as much as its
 	// calls are; no call runs under it — see [callContext].
@@ -445,11 +499,8 @@ func (d *dispatcher) Observe(t llm.Turn) {
 	turn := d.turnByID(t.ID)
 	if turn != nil {
 		// The same request read again, further along: take what is new.
-		if len(t.Calls) > len(turn.calls) {
-			grown := &observedTurn{calls: t.Calls}
-			d.expectLocked(grown)
-			copy(grown.joined, turn.joined)
-			turn.calls, turn.joined, turn.expect = t.Calls, grown.joined, grown.expect
+		if len(t.Calls) >= len(turn.calls) {
+			d.callsLocked(turn, t.Calls, now)
 		}
 		if t.Text != "" {
 			turn.text = t.Text
@@ -467,10 +518,10 @@ func (d *dispatcher) Observe(t llm.Turn) {
 		d.rounds++
 		start := d.modelStartLocked(now)
 		turn = &observedTurn{
-			id: t.ID, round: d.rounds, text: t.Text, calls: t.Calls, model: t.Model,
+			id: t.ID, round: d.rounds, text: t.Text, model: t.Model,
 			stop: t.Stop, usage: t.Usage, at: answeredAt(t.Seen, start, now), start: start,
 		}
-		d.expectLocked(turn)
+		d.callsLocked(turn, t.Calls, now)
 		d.turns = append(d.turns, turn)
 		if d.pend != stateOpen && turn.round > d.pendRound {
 			// THE HARNESS ASKED ITS MODEL AGAIN: the response that decided the
@@ -506,12 +557,33 @@ func answeredAt(seen, start, now time.Time) time.Time {
 	return seen
 }
 
-// expectLocked marks which of a response's calls the harness will make to the host.
-func (d *dispatcher) expectLocked(t *observedTurn) {
-	t.joined = make([]bool, len(t.calls))
-	t.expect = make([]bool, len(t.calls))
-	for i, c := range t.calls {
-		t.expect[i] = c.Host && d.offeredLocked(c.Name)
+// callsLocked takes a response's calls as its record shows them now: those it
+// showed before, answered since perhaps, and any after them. It marks which the
+// harness will make to the host, and when it was seen running each other one.
+func (d *dispatcher) callsLocked(t *observedTurn, calls []llm.TurnCall, now time.Time) {
+	r := d.currentRunLocked()
+	answers := r != nil && r.opts.RecordsAnswers
+	if len(calls) > len(t.calls) {
+		for _, c := range calls[len(t.calls):] {
+			var own ownCall
+			if answers && !c.Host {
+				own.asked = now
+			}
+			t.own, t.joined = append(t.own, own), append(t.joined, false)
+		}
+		t.expect = make([]bool, len(calls))
+		for i, c := range calls {
+			t.expect[i] = c.Host && (d.offeredLocked(c.Name) || d.ownLocked(c.Name))
+		}
+	}
+	t.calls = calls
+	for i, c := range calls {
+		if c.Answer != nil && t.own[i].open() {
+			// A HARNESS TOLD TO GO ENDS WHAT IT RUNS, and records that as the call's own
+			// failure.
+			over := d.state != stateOpen || r != nil && r.ctx.Err() != nil
+			t.own[i].answered, t.own[i].cut = now, over && c.Answer.Failed
+		}
 	}
 }
 
@@ -573,6 +645,13 @@ func (d *dispatcher) modelStartLocked(now time.Time) time.Time {
 	for _, c := range d.calls[d.invCalls:] {
 		if c.settled && !c.refused && c.started.Add(c.took).After(start) {
 			start = c.started.Add(c.took)
+		}
+	}
+	for _, t := range d.turns[d.invTurns:] {
+		for _, own := range t.own {
+			if own.answered.After(start) {
+				start = own.answered
+			}
 		}
 	}
 	if start.IsZero() || start.After(now) {
@@ -680,6 +759,18 @@ func (d *dispatcher) offeredLocked(name string) bool {
 	return ok
 }
 
+// ownLocked reports whether the loop's current run was offered name by its
+// backend. A run before it on another backend may have been, and a call that
+// names the tool from the history never arrives.
+func (d *dispatcher) ownLocked(name string) bool {
+	r := d.currentRunLocked()
+	if r == nil {
+		return false
+	}
+	_, own := r.own(name)
+	return own
+}
+
 // call decides and runs one call r's harness made.
 //
 // The MCP request's context is not this call's, and the session does not hand
@@ -774,7 +865,14 @@ func (d *dispatcher) admit(r *run, in toolsession.Call) (*callRec, string) {
 		// order this exists to remove. So a call refused below is in the log
 		// too; that can only raise a later count, and a raised count is a
 		// fresh operation rather than a write collapsed onto another.
-		c.exec = d.cfg.Surface.Admit(c.name, c.args)
+		if own, ok := r.own(c.name); ok {
+			c.exec = func(ctx context.Context, call llm.ToolCall) (ToolResult, error) {
+				out, cause := own.Run(ctx, d.cfg.Boundary, call.Arguments)
+				return ToolResult{Output: out, Failed: cause != nil, Cause: cause}, nil
+			}
+		} else {
+			c.exec = d.cfg.Surface.Admit(c.name, c.args)
+		}
 	}
 	c.id = callIDFromMeta(in.Meta, c.run)
 	d.placeLocked(c)
@@ -846,7 +944,7 @@ func (d *dispatcher) admit(r *run, in toolsession.Call) (*callRec, string) {
 	if c.asked != "" && c.asked != c.name {
 		return refuse(mcp.RefusalNotFound, rewritten(c.asked, c.name))
 	}
-	if !d.offeredLocked(c.name) {
+	if _, own := r.own(c.name); !own && !d.offeredLocked(c.name) {
 		return refuse(mcp.RefusalNotFound, notOffered(c.name))
 	}
 	if c.argsErr != "" {
@@ -1266,8 +1364,9 @@ func (d *dispatcher) decideLocked(st dstate, round int) {
 // host has reached it, every ordinary one admitted is past the gate, where it runs
 // whatever the end, and every exclusive one has its answer, since a finish or a
 // park outranks the end. Taken sooner, it turned away calls the response had paid
-// for. A harness asks its model again only once every call of the response is
-// answered, so every answer given after the end is withheld.
+// for, and stopped the harness's own tools half way ([observedTurn.working]). A
+// harness asks its model again only once every call of the response is answered,
+// so every answer given after the end is withheld.
 func (d *dispatcher) endIfCompleteLocked() {
 	if d.pend == stateOpen || d.state != stateOpen {
 		return
@@ -1278,7 +1377,7 @@ func (d *dispatcher) endIfCompleteLocked() {
 		}
 	}
 	if r := d.currentRunLocked(); r != nil && r.opts.ObservesRequests {
-		if t := d.turnOfRoundLocked(d.pendRound); t != nil && t.awaiting(-1, nil) {
+		if t := d.turnOfRoundLocked(d.pendRound); t != nil && (t.awaiting(-1, nil) || t.working()) {
 			return
 		}
 	}

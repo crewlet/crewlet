@@ -81,7 +81,7 @@ func TestAHermesResponseBeforeADelegationHearsNothing(t *testing.T) {
 // Mutation: name every call, or read dicts alone.
 func TestTheHermesPluginNamesAResponsesDelegations(t *testing.T) {
 	t.Parallel()
-	recorded := hermesRecorded(t, `hooks["post_api_request"](session_id="run", api_request_id="r1", turn_id="t1", model="m", finish_reason="tool_calls", usage={},
+	recorded := hermesRecorded(t, `call("post_api_request", session_id="run", api_request_id="r1", turn_id="t1", model="m", finish_reason="tool_calls", usage={},
   response={"assistant_message": {"tool_calls": [
     {"id": "a", "function": {"name": "delegate_task"}}, {"id": "b", "function": {"name": "terminal"}},
     N(id="c", function=N(name="delegate_task")), N(id="d", function=N(name="terminal")), {"id": "e", "name": "delegate_task"}]}})
@@ -101,8 +101,8 @@ func TestTheHermesPluginNamesAResponsesDelegations(t *testing.T) {
 func TestTheHermesPluginSaysHowALongCommandEnded(t *testing.T) {
 	t.Parallel()
 	recorded := hermesRecorded(t, `import json
-def done(call, output, code, tool="terminal", after=""):
-    hooks["post_tool_call"](session_id="run", tool_name=tool, tool_call_id=call, args={},
+def done(ran, output, code, tool="terminal", after=""):
+    call("post_tool_call", session_id="run", tool_name=tool, tool_call_id=ran, args={},
       result=json.dumps({"output": output, "exit_code": code, "error": None}) + after)
 long = "one\n" + "ok\n" * 3000 + "two tests failed"
 done("failed", long, 2)
@@ -110,7 +110,7 @@ done("again", long, 2, after="\n\n[Tool loop warning: repeated_exact_failure_war
 done("fine", long, 0)
 done("short", "two tests failed", 2)
 done("other", long, 2, tool="execute_code")
-hooks["post_tool_call"](session_id="run", tool_name="terminal", tool_call_id="stub", args={}, result="[" + "x" * 6000 + "]")
+call("post_tool_call", session_id="run", tool_name="terminal", tool_call_id="stub", args={}, result="[" + "x" * 6000 + "]")
 `)
 	var got []string
 	for _, r := range recorded {
@@ -159,11 +159,7 @@ func hermesRecorded(t *testing.T, calls string) []hermesRequest {
 	const probe = `import importlib.util, sys
 from types import SimpleNamespace as N
 spec = importlib.util.spec_from_file_location("p", sys.argv[1]); p = importlib.util.module_from_spec(spec); spec.loader.exec_module(p)
-hooks = {}
-class Ctx:
-    def register_hook(self, name, fn, **kw):
-        hooks[name] = fn
-p.register(Ctx())
+` + HermesHooksStandIn + `p.register(Ctx())
 `
 	cmd := exec.CommandContext(t.Context(), python, "-I", "-c", probe+calls, plugin) //nolint:gosec // the probe under test
 	cmd.Env = append(os.Environ(), "CREWLET_HERMES_PLUGIN="+settings, "PYTHONDONTWRITEBYTECODE=1")

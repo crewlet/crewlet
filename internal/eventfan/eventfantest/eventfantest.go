@@ -240,7 +240,7 @@ func Run(t *testing.T, factory Factory) {
 			for j := range i + 1 {
 				write(t, n, store.EventRecord{ID: fmt.Sprintf("o%d-%d", i, j),
 					Type: "notification_skipped", Category: "notification", Time: at.Add(-time.Minute),
-					Tags: map[string]string{"notification_source": "gitlab"}})
+					Tags: map[string]string{"notification_source": "hub"}})
 			}
 		}
 		write(t, nodes[2], store.EventRecord{ID: "merged", Type: "notifications_coalesced",
@@ -249,7 +249,7 @@ func Run(t *testing.T, factory Factory) {
 		// Past the window's top edge, on a peer: never counted.
 		write(t, nodes[1], store.EventRecord{ID: "late", Type: "notification_skipped",
 			Category: "notification", Time: at,
-			Tags: map[string]string{"notification_source": "gitlab"}})
+			Tags: map[string]string{"notification_source": "hub"}})
 
 		got, coverage, err := asker(nodes).NotificationOutcomes(t.Context(),
 			store.OutcomeQuery{Since: at.Add(-time.Hour), FloorAt: at, At: at})
@@ -257,8 +257,8 @@ func Run(t *testing.T, factory Factory) {
 			t.Fatal(err)
 		}
 		complete(t, coverage)
-		if got.Skipped["gitlab"] != 6 || got.Coalesced["slack"] != 1 {
-			t.Fatalf("the fleet counted %+v, want gitlab skipped 1+2+3 = 6 and slack merged once", got)
+		if got.Skipped["hub"] != 6 || got.Coalesced["slack"] != 1 {
+			t.Fatalf("the fleet counted %+v, want hub skipped 1+2+3 = 6 and slack merged once", got)
 		}
 	})
 
@@ -272,7 +272,7 @@ func Run(t *testing.T, factory Factory) {
 		batch := store.CustodyBatch{ID: "batch-1", Origin: "seats-1", Records: []store.EventRecord{{
 			ID: "x-skip", Type: "notification_skipped", Category: "notification",
 			Time: at.Add(-time.Minute), Payload: json.RawMessage(`{}`),
-			Tags: map[string]string{"notification_source": "gitlab"},
+			Tags: map[string]string{"notification_source": "hub"},
 		}}}
 		for _, n := range nodes[1:] {
 			if err := n.log.WriteCustody(t.Context(), batch, at); err != nil {
@@ -288,7 +288,7 @@ func Run(t *testing.T, factory Factory) {
 			t.Fatal(err)
 		}
 		complete(t, coverage)
-		if got.Skipped["gitlab"] != 1 {
+		if got.Skipped["hub"] != 1 {
 			t.Fatalf("the fleet counted %+v, want the one drop two keepers hold counted once", got)
 		}
 	})

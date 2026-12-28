@@ -25,7 +25,7 @@ import (
 // Resolve answers what a config value's ${VAR} references currently resolve
 // to, through this node's chain: the secret store, then the environment.
 // Exported for the webhook edge, which must verify with the VALUE: a literal
-// "${GITLAB_SIGNING_SECRET}" reaching a verifier refuses every delivery.
+// "${JIRA_WEBHOOK_SECRET}" reaching a verifier refuses every delivery.
 func (e *Engine) Resolve(value string) string { return e.resolver().Value(value) }
 
 // LookupSecret answers what ONE ${VAR} name resolves to on this node, and
@@ -240,8 +240,8 @@ func openCipher(boot *config.Bootstrap) (secrets.Cipher, error) {
 }
 
 // PersonSealer is what this node seals and opens a person's own values with:
-// their name, their address, an invitation's address and a second factor's
-// seed, all under the fleet keyring ([iamdomain.Sealer]). Over the engine's
+// their name, their address, an invitation's address, a password's digest and a
+// second factor's seed, all under the fleet keyring ([iamdomain.Sealer]). Over the engine's
 // own cipher, so one keyring rotation covers it, the secret store and the
 // state log.
 //

@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/jobsupervisor"
 	"github.com/crewlet/crewlet/internal/mcprelay"
 	"github.com/crewlet/crewlet/internal/notehelper/helperbuild"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 )
 
 // A REAL MCP server, run as a REAL child process, for the ENGINE's wiring.
@@ -110,7 +111,7 @@ func TestMain(m *testing.M) {
 	}
 	// A launch of a real runner writes the note helper into its box, which a
 	// test binary finds only where helperbuild names it.
-	os.Exit(helperbuild.WithHelpers(m.Run))
+	os.Exit(helperbuild.WithHelpers(func() int { return sandboxtest.WithBoxRoot(m.Run) }))
 }
 
 // runToolServer speaks newline-delimited JSON-RPC until stdin closes, or

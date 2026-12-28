@@ -5,17 +5,18 @@
 // It exists because AWS ships the X.509 form (Roles Anywhere's CreateSession)
 // in no SDK, and the one client AWS publishes for it needs cgo for its PKCS #11
 // and TPM signers, which a CGO_ENABLED=0 build cannot link. Both forms share
-// one canonical request here, so the two can never drift apart, and the access
-// key form also signs what the SDK does not reach: each request to AWS's MCP
-// Server, which takes no bearer header. The SDK's own signer stays where the
-// SDK sends the request.
+// one canonical request here, so the two can never drift apart. Each signs what a
+// module's file has signed so ([github.com/crewlet/crewlet/internal/module.SigV4]);
+// the SDK's own signer stays where the SDK sends the request.
 //
 // A leaf: the standard library only. Its tests run AWS's published
 // Signature Version 4 test suite (testdata/aws4_testsuite, with AWS's NOTICE
-// and LICENSE beside it) and the Roles Anywhere guide's own example request.
+// and LICENSE beside it), S3's four worked examples and the Roles Anywhere
+// guide's own example request.
 package sigv4
 
 import (
+	"cmp"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/hmac"
@@ -29,6 +30,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -62,9 +64,12 @@ type Request struct {
 	Method string
 	Host   string
 	// Path is unescaped; empty means "/".
-	Path   string
-	Query  url.Values
-	Header http.Header // every header to sign besides Host
+	Path string
+	// RawPath is the path as it is sent ([WirePath]), for one that Path can't say:
+	// with a slash inside a part of it. Empty is Path's own.
+	RawPath string
+	Query   url.Values
+	Header  http.Header // every header to sign besides Host
 	// PayloadHash is the lowercase hex SHA-256 of the body (PayloadHash).
 	PayloadHash string
 	// S3 escapes the path once; every other service escapes it twice.
@@ -103,29 +108,52 @@ func URIPath(path string) string {
 	return EncodeURI(path, true)
 }
 
-// canonicalURI escapes the wire path again for every service but S3, as
-// AWS's own signers do.
-func canonicalURI(path string, s3 bool) string {
+// WirePath is u's path as a signed request sends it. net/http leaves characters as
+// they are that a canonical request escapes, and AWS signs the path it was sent. A
+// slash inside a part of the path stays escaped there, except for S3, which knows
+// one slash only: a key's own stand in its path as they are.
+func WirePath(u *url.URL, s3 bool) string {
 	if s3 {
-		return URIPath(path)
+		return URIPath(u.Path)
 	}
-	return EncodeURI(URIPath(path), true)
+	parts := strings.Split(u.EscapedPath(), "/")
+	for i, part := range parts {
+		if plain, err := url.PathUnescape(part); err == nil {
+			parts[i] = EncodeURI(plain, false)
+		}
+	}
+	return cmp.Or(strings.Join(parts, "/"), "/")
 }
 
-// CanonicalQuery sorts by name, then value, and escapes both.
-func CanonicalQuery(q url.Values) string {
-	keys := make([]string, 0, len(q))
-	for k := range q {
-		keys = append(keys, k)
+// canonicalURI is the wire path as AWS signs it: S3's as it stands, since a key may
+// hold empty parts, and every other service's escaped again, its repeated slashes
+// one. It resolves no part that is only dots, so a caller sends no such path.
+func canonicalURI(r Request) string {
+	sent := cmp.Or(r.RawPath, URIPath(r.Path))
+	if r.S3 {
+		return sent
 	}
-	sort.Strings(keys)
-	var parts []string
-	for _, k := range keys {
-		vals := append([]string(nil), q[k]...)
-		sort.Strings(vals)
+	for strings.Contains(sent, "//") {
+		sent = strings.ReplaceAll(sent, "//", "/")
+	}
+	return EncodeURI(sent, true)
+}
+
+// CanonicalQuery escapes each name and value, and sorts by both as escaped: a
+// character that is escaped sorts as its percent sign.
+func CanonicalQuery(q url.Values) string {
+	var pairs [][2]string
+	for k, vals := range q {
 		for _, v := range vals {
-			parts = append(parts, EncodeURI(k, false)+"="+EncodeURI(v, false))
+			pairs = append(pairs, [2]string{EncodeURI(k, false), EncodeURI(v, false)})
 		}
+	}
+	slices.SortFunc(pairs, func(a, b [2]string) int {
+		return cmp.Or(strings.Compare(a[0], b[0]), strings.Compare(a[1], b[1]))
+	})
+	parts := make([]string, len(pairs))
+	for i, p := range pairs {
+		parts[i] = p[0] + "=" + p[1]
 	}
 	return strings.Join(parts, "&")
 }
@@ -151,13 +179,16 @@ func CanonicalRequest(r Request) (string, string) {
 	for _, k := range names {
 		trimmed := make([]string, len(vals[k]))
 		for i, v := range vals[k] {
-			trimmed[i] = strings.Join(strings.Fields(v), " ")
+			// Spaces alone, as AWS's own signers have it: any other white space inside
+			// a value goes out as it is.
+			words := strings.FieldsFunc(strings.Trim(v, " \t"), func(r rune) bool { return r == ' ' })
+			trimmed[i] = strings.Join(words, " ")
 		}
 		hdrs.WriteString(k + ":" + strings.Join(trimmed, ",") + "\n")
 	}
 	signed := strings.Join(names, ";")
 	return strings.Join([]string{
-		r.Method, canonicalURI(r.Path, r.S3), CanonicalQuery(r.Query), hdrs.String(), signed, r.PayloadHash,
+		r.Method, canonicalURI(r), CanonicalQuery(r.Query), hdrs.String(), signed, r.PayloadHash,
 	}, "\n"), signed
 }
 
@@ -201,11 +232,12 @@ func X509Algorithm(pub crypto.PublicKey) (string, error) {
 	return "", fmt.Errorf("sigv4: Roles Anywhere signs with an RSA or ECDSA key, not %T", pub)
 }
 
-// SignX509 returns the Authorization header for a Roles Anywhere request,
-// signed with the certificate's key over SHA-256 (PKCS #1 v1.5 for RSA, ASN.1
-// for ECDSA). The credential is the certificate's serial number in decimal.
+// SignX509 returns the Authorization header for a request to a service that takes a
+// certificate's signature, as Roles Anywhere (`rolesanywhere`) does, signed with the
+// certificate's key over SHA-256 (PKCS #1 v1.5 for RSA, ASN.1 for ECDSA). The credential
+// is the certificate's serial number in decimal.
 // The caller has already put X-Amz-Date and X-Amz-X509 in r.Header.
-func SignX509(r Request, cert *x509.Certificate, key crypto.Signer, region string, t time.Time) (string, error) {
+func SignX509(r Request, cert *x509.Certificate, key crypto.Signer, region, service string, t time.Time) (string, error) {
 	if cert == nil || key == nil {
 		return "", errors.New("sigv4: no certificate or key")
 	}
@@ -219,7 +251,7 @@ func SignX509(r Request, cert *x509.Certificate, key crypto.Signer, region strin
 	if certAlg, _ := X509Algorithm(cert.PublicKey); certAlg != alg {
 		return "", errors.New("sigv4: the key is not the certificate's")
 	}
-	scope := Scope(t, region, "rolesanywhere")
+	scope := Scope(t, region, service)
 	canonical, signed := CanonicalRequest(r)
 	digest := sha256.Sum256([]byte(StringToSign(alg, t, scope, canonical)))
 	sig, err := key.Sign(rand.Reader, digest[:], crypto.SHA256)

@@ -90,7 +90,7 @@ export function idFor(name: string): string {
 export function summary(
   kind: AtlasKind,
   name: string,
-  over: Partial<AtlasSummary> & { vendor?: AtlasVendor } = {},
+  over: Partial<AtlasSummary> = {},
 ): AtlasSummary {
   return {
     // AN ID IS ITS KIND AND KEY, as the engine derives it: two accounts both
@@ -122,6 +122,8 @@ export function read(over: Partial<AtlasRead> = {}): AtlasRead {
       { source: "integrations", complete: true },
     ],
     withheld: 0,
+    vendor_titles: {},
+    source_titles: {},
     ...over,
   };
 }
@@ -840,14 +842,14 @@ export function sourceStanding(
 }
 
 /**
- * The sources of a company that connects four: Cloudflare read whole with two
+ * The sources of a company that connects four: Scaleway read whole with two
  * values withheld, Datadog refused one listing, GitHub's last read failed,
  * and two servers, one of them unreachable.
  */
 export function sourcesAnswer(over: Partial<AtlasSourcesAnswer> = {}): AtlasSourcesAnswer {
   return {
     sources: [
-      sourceStanding("cloudflare", { entries: 48, calls: 9, withheld: 2, recorded: 3, retired: 1 }),
+      sourceStanding("scaleway", { entries: 48, calls: 9, withheld: 2, recorded: 3, retired: 1 }),
       sourceStanding("datadog", {
         state: "partial",
         entries: 14,

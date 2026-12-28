@@ -52,10 +52,13 @@ const (
 	// ScopeSessionTake is the scrub of a run's session as it is taken out of
 	// its box.
 	ScopeSessionTake Scope = "session_take"
+	// ScopeEmail is one step of an agent's email, in or out, or of what a mail server
+	// does by itself.
+	ScopeEmail Scope = "email"
 )
 
 var scopes = []Scope{ScopeTurn, ScopeToolCall, ScopePrefetch, ScopeSeat, ScopeQueue,
-	ScopeCoordination, ScopeCodeHook, ScopeRelay, ScopeAPI, ScopeSessionTake}
+	ScopeCoordination, ScopeCodeHook, ScopeRelay, ScopeAPI, ScopeSessionTake, ScopeEmail}
 
 // Scopes is every scope, in a fixed order.
 func Scopes() []Scope { return slices.Clone(scopes) }
@@ -260,8 +263,8 @@ func read(value any) *Panic {
 	return &Panic{Kind: KindOf(value), Value: value, Stack: string(debug.Stack()), Frames: moduleFrames()}
 }
 
-// modulePrefix is how the runtime spells a function of this module.
-const modulePrefix = "github.com/crewlet/crewlet/"
+// ModulePrefix is how the runtime spells a function of this module.
+const ModulePrefix = "github.com/crewlet/crewlet/"
 
 // maxCallers bounds the walk: the original panic sits a few frames under the
 // recovery, re-raises included, and a stack deeper than this past it adds callers
@@ -285,7 +288,7 @@ func moduleFrames() []Frame {
 		switch {
 		case frame.Function == "runtime.gopanic":
 			under, panicking = under[:0], true
-		case panicking && strings.HasPrefix(frame.Function, modulePrefix):
+		case panicking && strings.HasPrefix(frame.Function, ModulePrefix):
 			under = append(under, Frame{Function: frame.Function, File: frame.File, Line: frame.Line})
 		}
 		if !more {

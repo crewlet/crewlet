@@ -316,6 +316,8 @@ func TestAJoinWithNoSnapshotSaysWhetherOneIsComing(t *testing.T) {
 			[]coord.NodePositions{holder(statelog.SkipAheadOfLog)}, statelog.StopNoDonor},
 		"another of its logs diverged": {unready("holder"),
 			[]coord.NodePositions{holder(statelog.SkipLogDiverged)}, statelog.StopNoDonor},
+		"another of its logs ends before what it had read": {unready("holder"),
+			[]coord.NodePositions{holder(statelog.SkipReadBefore)}, statelog.StopNoDonor},
 		"another of its logs was built again": {unready("holder"),
 			[]coord.NodePositions{holder(statelog.SkipRecreated)}, statelog.StopNoDonor},
 		"its copies fail": {unready("holder"), []coord.NodePositions{holder(statelog.SkipFailed)}, statelog.StopNoDonor},
@@ -333,14 +335,34 @@ func TestAJoinWithNoSnapshotSaysWhetherOneIsComing(t *testing.T) {
 		}
 	}
 	// EVERY REASON IS JUDGED ABOVE, so a new one is decided rather than defaulted.
-	if got := len(statelog.SkipReasons); got != 11 {
-		t.Errorf("%d reasons a node takes no snapshot, want the 11 judged here", got)
+	if got := len(statelog.SkipReasons); got != 12 {
+		t.Errorf("%d reasons a node takes no snapshot, want the 12 judged here", got)
 	}
 	if got := joinUnable.waits(); got != statelog.StopNotInstalled {
 		t.Errorf("a fault of this node's own waits over %q, want %q", got, statelog.StopNotInstalled)
 	}
-	below := joinNeed{behind: []string{domain}, rows: []coord.NodePositions{holder("")}}
-	if got := below.unanswered(unready("holder")); got != joinNoDonor {
-		t.Errorf("a node no peer re-anchored past ended %q, want %q", got, joinNoDonor)
+	at40 := func(skip statelog.SkipReason) coord.NodePositions {
+		row := holder(skip)
+		at := row.Domains[domain]
+		at.Seq = 40
+		row.Domains[domain] = at
+		return row
+	}
+	// A NODE BEHIND waits only for a peer whose rows cover all it lacks, and that takes
+	// snapshots: what such a peer copies next is one to adopt.
+	for name, tc := range map[string]struct {
+		needs uint64
+		row   coord.NodePositions
+		want  joinOutcome
+	}{
+		"its rows cover it":              {needs: 40, row: at40(""), want: joinDonorUnready},
+		"its rows stop short":            {needs: 41, row: at40(""), want: joinNoDonor},
+		"they cover it, its copies fail": {needs: 40, row: at40(statelog.SkipFailed), want: joinNoDonor},
+	} {
+		below := joinNeed{behind: []string{domain}, rows: []coord.NodePositions{tc.row}, want: statelog.OfferRequest{
+			Need: map[string]uint64{domain: tc.needs}, Generations: needed, StreamCreatedAt: map[string]time.Time{domain: live}}}
+		if got := below.unanswered(unready("holder")); got != tc.want {
+			t.Errorf("a node behind, %s: ended %q, want %q", name, got, tc.want)
+		}
 	}
 }

@@ -46,6 +46,9 @@ type besideAnswer struct {
 	// TurnOver says Run's turn is over too: else they hold up its relaunch.
 	Finishing string
 	TurnOver  bool
+	// BoxWaits says that it waits on a run whose turn is over and whose box is still to be
+	// kept ([sandbox.PendingRun.KeepingBox]).
+	BoxWaits bool
 }
 
 // waitBeside is the dispatcher's step past the answer offer: what [Dispatcher.Beside]
@@ -89,9 +92,6 @@ func (d *Dispatcher) askBeside(ctx context.Context, handle string,
 	}
 	log.WarnContext(ctx, "seat_wake_aside_unread", "seat", handle, "error", err.Error(),
 		"detail", "the delivery is deferred rather than run beside a run that may be doing its work")
-	if d.NoteDeferred != nil {
-		d.NoteDeferred(handle)
-	}
 	return besideAnswer{}, queue.Defer(queue.DeferExecutorHolds, fmt.Sprintf("engine: %s: whether the seat's "+
 		"runs work this delivery could not be read: %s", handle, err)), true
 }
@@ -105,10 +105,7 @@ func (d *Dispatcher) waitAside(ctx context.Context, handle string, evs []*events
 		room, known := queue.AsideRoom(ctx)
 		return known && room < len(evs)
 	}
-	if full() && (d.HoldAside == nil || d.HoldAside(ctx, handle, full)) {
-		if d.NoteDeferred != nil {
-			d.NoteDeferred(handle)
-		}
+	if full() && (d.HoldAside == nil || d.HoldAside(ctx, handle, at.Key, full)) {
 		return queue.Defer(queue.DeferExecutorHolds,
 			"the seat's inbox holds as many deliveries aside as it keeps")
 	}
@@ -117,9 +114,6 @@ func (d *Dispatcher) waitAside(ctx context.Context, handle string, evs []*events
 			log.WarnContext(ctx, "seat_wake_aside_unrecorded", "seat", handle, "turn_id", at.Run,
 				"error", err.Error(), "detail", "the delivery is deferred and offered again: the run's "+
 					"harness would otherwise keep it waiting to the end of its passes' own bound")
-			if d.NoteDeferred != nil {
-				d.NoteDeferred(handle)
-			}
 			return queue.Defer(queue.DeferExecutorHolds, fmt.Sprintf("engine: %s: the run's passes could "+
 				"not be told that a message waits on them: %s", handle, err))
 		}
@@ -166,11 +160,16 @@ func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event)
 	}
 	work := map[string]runWork{}
 	var behind []sandbox.PendingRun
+	// apart is the turns of behind whose runs it may not join, and waits for all the same.
+	apart := map[string]bool{}
 	if len(listed) > 0 {
 		route := e.seatRoute(handle)
 		var ok bool
 		if work, ok = e.workOf(ctx, handle, listed); !ok {
 			return besideAnswer{}, fmt.Errorf("engine: reading what %s's runs wrote", handle)
+		}
+		if err := e.addHandedOver(ctx, handle, listed, evs, work); err != nil {
+			return besideAnswer{}, err
 		}
 		answered := true
 		route.mu.Lock()
@@ -191,7 +190,7 @@ func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event)
 			if len(about) == 0 {
 				continue
 			}
-			if tells(ev) {
+			if tells(ev) || about[0].rule == ruleHandedOver {
 				read, _ := e.routeWake(ctx, handle, listed, ev, nil, false, route.memo, work)
 				answered = read && answered
 			}
@@ -202,6 +201,7 @@ func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event)
 				if at.run.Status != sandbox.StatusFinishing &&
 					(at.rule != ruleLead || slices.Contains(sandbox.Holding, at.run.Status)) {
 					behind = append(behind, at.run)
+					apart[at.run.TurnID] = at.rule == ruleOtherWhom
 				}
 			}
 		}
@@ -228,7 +228,11 @@ func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event)
 	worksOn := func(run sandbox.PendingRun) bool {
 		return run.ConversationKey == conversation || slices.Contains(work[run.TurnID].served, conversation)
 	}
-	if at.Key != "" && (len(behind) == 0 || slices.ContainsFunc(behind, worksOn)) {
+	at.BoxWaits = at.Key != "" && onlyKeepsBox(listed, worksOn)
+	if i := slices.IndexFunc(behind, worksOn); at.Key != "" && (len(behind) == 0 || i >= 0) {
+		if i >= 0 && apart[behind[i].TurnID] {
+			at.Rule = ruleOtherWhom
+		}
 		return at, nil
 	}
 	for _, run := range behind {
@@ -238,25 +242,37 @@ func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event)
 			return besideAnswer{}, err
 		}
 		if held {
-			return besideAnswer{Key: key, Run: run.TurnID, Rule: ruleRun}, nil
+			rule := ruleRun
+			if apart[run.TurnID] {
+				rule = ruleOtherWhom
+			}
+			return besideAnswer{Key: key, Run: run.TurnID, Rule: rule, BoxWaits: run.KeepingBox()}, nil
 		}
 	}
 	return at, nil
 }
 
 // relatedRuns is the runs of runs, every one the seat has listed, ev relates to
-// ([aboutRuns]), WHETHER OR NOT IT CAN JOIN THEM: an event its source does not state, or
-// about a run that takes no message now, still never starts a second turn on
+// ([aboutRuns]), or the one a run gave it to ([takerOf]), WHETHER OR NOT IT CAN JOIN
+// THEM: an event its source does not state, about a run that takes no message now, or
+// only about ones it may not join ([heldApart]), still never starts a second turn on
 // work a run is on. work is what each run worked on, by turn ([Engine.workOf]).
 func (e *Engine) relatedRuns(ctx context.Context, handle string, runs []sandbox.PendingRun,
 	ev *events.Event, work map[string]runWork) []routed {
 
+	if at, handed := takerOf(runs, ev, work); handed {
+		return []routed{at}
+	}
 	o := e.originOf(handle, ev)
 	if !relates(ev, o) {
 		return nil
 	}
-	return aboutRuns(runs, ev, o, false, work,
+	about := aboutRuns(runs, ev, o, false, work,
 		func(run sandbox.PendingRun) bool { return e.writesAsLead(ctx, handle, run, o) })
+	if len(about) > 0 {
+		return about
+	}
+	return heldApart(runs, ev, o, work)
 }
 
 // waitingIn reports whether a run of runs parked on what the engine answers (a
@@ -268,6 +284,22 @@ func waitingIn(runs []sandbox.PendingRun, conversation string) bool {
 		return run.EngineAnswers() && run.MeetWait == nil && run.ConversationKey == conversation &&
 			!slices.Contains(sandbox.Holding, run.Status)
 	})
+}
+
+// onlyKeepsBox reports whether what holds up a conversation, of the runs of runs that work on
+// it, is a box still to be kept: none of them is at work.
+func onlyKeepsBox(runs []sandbox.PendingRun, worksOn func(sandbox.PendingRun) bool) bool {
+	keeps := false
+	for _, run := range runs {
+		switch {
+		case !worksOn(run):
+		case run.KeepingBox():
+			keeps = true
+		case slices.Contains(sandbox.Holding, run.Status):
+			return false
+		}
+	}
+	return keeps
 }
 
 // runWorking is the turn of the run of runs whose own conversation is
@@ -325,10 +357,15 @@ func (e *Engine) setAside(ctx context.Context, handle string, at besideAnswer, e
 		"wake_ids", wakeIDsOf(evs))
 	why, news := runsAfterLine, e.waitsTold.first
 	switch {
+	case at.BoxWaits:
+		// OVER A REASON TOLD BEFORE: that the seat works is no longer so.
+		why, news = asideBoxLine, e.waitsTold.tell
 	case at.TurnOver:
 		why = asideFinishingLine
 	case at.Waits:
 		why = asideWaitLine
+	case at.Rule == ruleOtherWhom:
+		why = asideApartLine
 	case at.Rule == ruleConversation:
 		why = asideLine
 	case at.Rule == ruleRun:
@@ -337,6 +374,8 @@ func (e *Engine) setAside(ctx context.Context, handle string, at besideAnswer, e
 		why, news = asideRoomLine, e.waitsTold.tell
 	case at.Rule == ruleQuota:
 		why, news = asideQuotaLine, e.waitsTold.tell
+	case at.Rule == ruleSealed:
+		why, news = asideSealedLine, e.waitsTold.tell
 	case at.Rule == ruleIntakeSaveUsage:
 		why, news = savesUsageLine, e.waitsTold.tell
 	case at.Key == sandbox.AnyRunKey:
@@ -356,6 +395,10 @@ const (
 	asideRunLine = "is working on this in another run; that run takes this in, or this runs after it"
 )
 
+// asideApartLine is why a wake about the work of a run that it may not join waits
+// ([heldApart]), as its writer is told it: that run is never handed it.
+const asideApartLine = "is working on this for somebody else; this runs after it"
+
 // asideWaitLine is why a wake of a conversation whose run waits on another of
 // the seat's runs waits (ADR-0176), as its writer is told it.
 const asideWaitLine = "is waiting for its run here to finish the work it waits on; this runs after it"
@@ -365,6 +408,12 @@ const asideWaitLine = "is waiting for its run here to finish the work it waits o
 // (ADR-2865), as its writer is told it.
 const asideFinishingLine = "has finished its turn here and its harness is still wrapping up after it; " +
 	"this runs after it"
+
+// asideBoxLine is why a wake of a conversation whose last turn is over, its box still to be
+// kept, waits, as its writer is told it, and the way out: the node with the box may be starting
+// again for long, and only this conversation needs the box.
+const asideBoxLine = "has finished its last turn here and is waiting for the machine that holds its files; " +
+	"this runs after that, and a new conversation does not wait"
 
 // tellAside tells the person who wrote ev, waiting aside on handle's inbox, why
 // it waits, on the conversation's queued line, where news of

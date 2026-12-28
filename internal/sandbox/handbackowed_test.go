@@ -71,16 +71,17 @@ func TestEveryHandBackTheStoreDoesNotAnswerIsKeptUntilItLands(t *testing.T) {
 		landed  bool
 		// asks is whether the job asked a question, which its next collection
 		// parks it on; held is the hold its hand-back writes onto the row, ""
-		// for none, which its resume waits for.
+		// for none, which its resume waits for, and wait how long.
 		asks bool
 		held Condition
+		wait time.Duration
 	}{
 		{name: "a park whose question could not be announced", arrange: unannouncedPark, asks: true},
 		{name: "a park whose question could not be recorded", arrange: unrecordedPark, asks: true},
-		{name: "a resume that failed", arrange: failedResume},
+		{name: "a resume that failed", arrange: failedResume, held: ResumeFailing, wait: resumeRetryBase},
 		{name: "a resume that failed, its release landed with its answer lost", arrange: failedResume,
-			landed: true},
-		{name: "a resume its seat's budget held", arrange: heldResume, held: "budget"},
+			landed: true, held: ResumeFailing, wait: resumeRetryBase},
+		{name: "a resume its seat's budget held", arrange: heldResume, held: "budget", wait: time.Hour},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -96,10 +97,10 @@ func TestEveryHandBackTheStoreDoesNotAnswerIsKeptUntilItLands(t *testing.T) {
 			_ = collectAgain(t, rig) // each hand-back's own answer to its delivery
 			if tc.held != "" {
 				// THE COMPLETION IS KEPT FOR THE HOLD'S INSTANT besides, its
-				// re-fire an hour on, which is another case's subject
+				// re-fire then, which is another case's subject
 				// (TestACompletionTheBudgetHeldOnItsRowIsKeptForTheHold): set
 				// aside here, where the release is.
-				if delays := rig.retries.delays(); !slices.Contains(delays, time.Hour) {
+				if delays := rig.retries.delays(); !slices.Contains(delays, tc.wait) {
 					t.Fatalf("after the held hand-back the retries waiting are %v; want the completion's "+
 						"re-fire at the hold's instant among them", delays)
 				}
@@ -132,12 +133,8 @@ func TestEveryHandBackTheStoreDoesNotAnswerIsKeptUntilItLands(t *testing.T) {
 				t.Fatalf("once the release landed the seat counts %d holding (inbox held %v); want the run "+
 					"counted once, back in running", counted.holding, holds.holding("swe"))
 			}
-			if tc.held != "" {
-				// ITS RESUME WAITS FOR THE HOLD the release carried onto the
-				// row, which the poll announces again once it lifts.
-				return
-			}
-
+			// ITS RESUME WAITS FOR THE HOLD the release carried onto the row.
+			rig.now = rig.now.Add(tc.wait)
 			heal()
 			if err := collectAgain(t, rig); err != nil {
 				t.Fatalf("the collection once the release landed: %v", err)
@@ -208,7 +205,7 @@ func failedResume(rig *coordRig, _ *unansweredRelease) func() {
 func heldResume(rig *coordRig, _ *unansweredRelease) func() {
 	rig.runner.Finish(Result{Success: true, Text: "the box's account"})
 	rig.resumer.failWith(budgetHeld(rig.now.Add(time.Hour)))
-	return func() {}
+	return func() { rig.resumer.failWith(nil) }
 }
 
 // AN ANSWER'S HAND-BACK THE STORE DOES NOT ANSWER IS MADE AGAIN, AND THE ANSWER
@@ -497,6 +494,8 @@ func TestAReleaseThatPutItsRunBackInRunningCountsNoReadAfterIt(t *testing.T) {
 			rig.runner.Finish(Result{Success: true, Text: "the box's account"})
 			rig.resumer.failWith(errors.New("the model provider did not answer"))
 			_ = collectAgain(t, rig) // the resume's own answer to its delivery
+			// Its re-fire at the wait's end is set aside: the release is the subject.
+			rig.coordinator.forgetRefused("t1")
 		}, waits: slices.Repeat([]time.Duration{answerRetryCeiling}, MaxAnswerAttempts+1)},
 		{name: "an answer's resume that failed", handBack: func(t *testing.T, rig *coordRig) {
 			parkOnAQuestion(t, rig)

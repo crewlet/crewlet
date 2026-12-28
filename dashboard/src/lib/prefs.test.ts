@@ -137,10 +137,10 @@ describe("the theme", () => {
 
   /** A machine that does, or does not, ask for more contrast. */
   function contrast(more: boolean) {
-    window.matchMedia = ((query: string) => ({
-      ...original(query),
-      matches: more && query === "(prefers-contrast: more)",
-    })) as typeof window.matchMedia;
+    window.matchMedia = (query) =>
+      Object.defineProperty(original(query), "matches", {
+        value: more && query === "(prefers-contrast: more)",
+      });
   }
 
   afterEach(() => {

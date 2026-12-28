@@ -395,7 +395,7 @@ func TestAWriteReplayedAfterItsNodeRestartsRunsOnce(t *testing.T) {
 // withdrawal.
 func serveBooted(t *testing.T, f *fleet, node *fakeNode, boot string) queue.Unsubscribe {
 	t.Helper()
-	stop, err := Serve(t.Context(), silencer{q: f.start(t), node: node}, ServerOptions{Incarnation: boot,
+	stop, err := Serve(t.Context(), silencer{t: t, q: f.start(t), node: node}, ServerOptions{Incarnation: boot,
 		Held: signedasktest.Uncounted, Local: node, Seams: node.seams(), Envelopes: fleetEnvelopes})
 	if err != nil {
 		t.Fatalf("serve %s: %v", node.name, err)
@@ -495,7 +495,7 @@ func TestNothingIsBuiltWithoutEnvelopes(t *testing.T) {
 func serveAs(t *testing.T, f *fleet, node *fakeNode, env *Envelopes) {
 	t.Helper()
 	f.nodes[node.name] = node
-	stop, err := Serve(t.Context(), silencer{q: f.start(t), node: node}, ServerOptions{
+	stop, err := Serve(t.Context(), silencer{t: t, q: f.start(t), node: node}, ServerOptions{
 		Held: signedasktest.Uncounted, Incarnation: bootOf(node.name), Local: node, Seams: node.seams(), Envelopes: env,
 	})
 	if err != nil {

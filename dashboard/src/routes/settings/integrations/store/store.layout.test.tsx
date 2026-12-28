@@ -1,0 +1,190 @@
+// THE STORE, A MODULE'S PAGE AND THE INSTALL QUESTION, LAID OUT on a wide
+// screen, a tablet and a phone in light and dark: nothing runs out sideways,
+// whatever long words a stranger's module brings.
+import { cleanup, fireEvent, screen } from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
+import { page } from "vitest/browser";
+import type { ModuleAsks, ModuleCategory, StoreModule } from "~/contract/modules.ts";
+import { useRoute } from "~/app/router.tsx";
+import { overflowing } from "~/test/layout.tsx";
+import { engineAnswer, mountSettings, stubEngine } from "~/test/settingsScreen.tsx";
+import { Integrations } from "../Directory.tsx";
+
+const LOGO =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#635bff"/></svg>';
+
+const ASKS: ModuleAsks = {
+  hosts: ["api.payments.example.com", "<Workspace>.a-rather-long-name-of-a-host.example.com"],
+  links: ["dash.payments.example.com"],
+  secrets: [
+    { name: "key", label: "Secret key", agents: false },
+    { name: "token", label: "Restricted key", agents: true },
+  ],
+  people: { label: "Payments member ID", hint: [], mention: "<@{id}>" },
+  box: ["PAYMENTS_KEY", "PAYMENTS_A_VERY_LONG_NAME_OF_A_VARIABLE_THAT_DOES_NOT_WRAP_BY_ITSELF"],
+  git: ["git.a-rather-long-name-of-a-host-with-repositories.example.com"],
+  events: [
+    { did: "A payment failed", told: ["Find out why, and tell its owner."], wakes: ["a"] },
+    { did: "A dispute was opened", told: ["Gather what answers it."], wakes: ["b"] },
+  ],
+  tools: [
+    {
+      name: "refund_payment",
+      about: "Give a payment back.",
+      writes: true,
+      asks: "each",
+      from: "Read and refund",
+    },
+    { name: "find_customer", about: "Look a customer up.", writes: false, asks: "", from: "" },
+  ],
+  checks: [{ name: "payout", about: "Where a payout has got to.", said: "It is {state}." }],
+  atlas: [{ name: "domains", label: "Checkout domains", as: "payments" }],
+  owns: ["domain"],
+  servers: ["payments-docs"],
+  program: true,
+  accounts: true,
+  permissions: [
+    { name: "contents", label: "Contents" },
+    { name: "pull_requests", label: "Pull requests" },
+  ],
+  ends: true,
+  runs: [{ name: "anchor", label: "Setup script for the account agents work in" }],
+  trips: [{ name: "install", label: "Approve the app for a whole workspace at Payments" }],
+  sign_in: {
+    label: "Sign in with Payments",
+    hint: [],
+    scopes: ["https://www.example.com/auth/payments.accounts.readonly", "payments.write"],
+  },
+  spend: {
+    label: "Billing account",
+    hint: [],
+    example: "",
+    note: "Payments may take a little more than a daily budget on a single day, and never more than thirty of them in a month.",
+  },
+  jobs: ["chat", "chat_thread", "code_host"],
+  products: [
+    {
+      name: "payments_tax",
+      title: "Payments Tax",
+      summary: "What is owed where",
+      category: "payments",
+      asks: {
+        hosts: ["tax.a-rather-long-name-of-a-host.example.com"],
+        links: [],
+        secrets: [{ name: "token", label: "Tax token", agents: true }],
+        people: null,
+        box: [],
+        git: [],
+        events: [],
+        tools: [{ name: "rate", about: "Look a rate up.", writes: false, asks: "", from: "" }],
+        checks: [],
+        atlas: [],
+        owns: [],
+        servers: [],
+        program: false,
+        accounts: false,
+        permissions: [],
+        ends: false,
+        runs: [],
+        trips: [],
+        sign_in: null,
+        spend: null,
+        jobs: [],
+        products: [],
+      },
+    },
+  ],
+};
+
+const listed = (
+  name: string,
+  title: string,
+  category: ModuleCategory,
+  summary: string,
+): StoreModule => ({
+  name,
+  title,
+  summary,
+  category,
+  publisher: "example",
+  logo: LOGO,
+  readme: `# ${title}\n\n${summary}.\n\n## Set it up\n\n1. Create a key.\n2. Paste it here.\n\n\`\`\`\nhttps://registry.example.com/a/very/long/address/that/no/phone/shows/on/one/line/of/its/screen\n\`\`\``,
+  licence: "MIT",
+  newest: {
+    version: "2.1.0",
+    source: `registry.example.com/a-publisher-with-a-long-name/crewlet-${name}`,
+    digest: `sha256:${"a".repeat(64)}`,
+    published: "2026-12-14T00:00:00Z",
+    format: 1,
+    asks: ASKS,
+  },
+});
+
+const SHELF = [
+  listed("payments", "Example Payments", "payments", "Payments, invoices and disputes"),
+  listed("crm", "Example CRM", "sales", "Deals, contacts and the notes agents leave on them"),
+  listed("desk", "Example Desk", "support", "Tickets that wake the agent they are for"),
+];
+
+function Routed() {
+  const { path } = useRoute();
+  return <Integrations kind={path[2]} module={path[3]} />;
+}
+
+function open(hash: string) {
+  stubEngine((call) => {
+    const [path] = call.path.split("?");
+    const m = SHELF[0]!;
+    if (path === "/modules/look") {
+      const offered = { ...m, ...m.newest!, connections: [] };
+      return engineAnswer(
+        { module: offered, installed: null, new: ASKS, reworded: [], stale: [], needed: [] },
+        200,
+      );
+    }
+    if (path === "/modules") return engineAnswer({ modules: [] }, 200);
+    if (path === "/modules/store") {
+      return engineAnswer(
+        { off: false, problem: "", read_at: "2026-12-26T09:00:00Z", modules: SHELF },
+        200,
+      );
+    }
+    if (path === "/setup/integrations") return engineAnswer({ tools: [], external_url: null }, 200);
+    if (path === "/config") return engineAnswer({ name: "Example" }, 200, { ETag: '"r1"' });
+    return engineAnswer({}, 200);
+  });
+  mountSettings(
+    <Routed />,
+    {
+      integrations: { integrations: [], tools: [], traffic_known: true, traffic_since: null },
+      fleet: { nodes: [] },
+    },
+    { hash },
+  );
+}
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  location.hash = "";
+});
+
+const SIZES = [1440, 768, 390].flatMap((width) =>
+  (["light", "dark"] as const).map((theme) => [width, theme] as const),
+);
+
+test.each(SIZES)("at %ipx in %s nothing runs out sideways", async (width, theme) => {
+  await page.viewport(width, 1000);
+  document.documentElement.setAttribute("data-theme", theme);
+  open("#/company/integrations/store");
+  fireEvent.click(await screen.findByRole("link", { name: "Example Payments" }));
+  await screen.findByText("Set it up");
+  expect(overflowing(document.body)).toEqual([]);
+  location.hash = "#/company/integrations/store";
+  await screen.findByRole("searchbox");
+  expect(overflowing(document.body)).toEqual([]);
+  location.hash = "#/company/integrations/store/payments";
+  fireEvent.click(await screen.findByRole("button", { name: "Install" }));
+  await screen.findByText("Install Example Payments?");
+  expect(overflowing(document.body)).toEqual([]);
+});

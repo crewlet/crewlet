@@ -164,7 +164,7 @@ import { TURN_STOP } from "~/contract/turnbands.ts";
 import { useAgents, useClient, useConnection, usePhaseEvents } from "~/lib/store-hooks.ts";
 import { callOfTurn, turnById } from "~/lib/seatturn.ts";
 import { seatOnTurn, UNSETTLED, WATCH_TAB } from "~/lib/turns.ts";
-import { itemAddress, turnItem } from "~/lib/work.ts";
+import { turnAddress } from "~/lib/work.ts";
 import type {
   EventRecord,
   LiveCall,
@@ -214,12 +214,14 @@ function str(event: EventRecord | undefined, key: string): string {
 /**
  * How a turn ended, in the two words that mean different things.
  *
- * `outcome` is the EXECUTOR's own last word — delivered / no_action / blocked,
- * or the engine-written `incomplete` when it never submitted at all.
+ * `outcome` is the EXECUTOR's own last word — delivered / no_action / blocked /
+ * handed_over, or the engine-written `incomplete` when it never submitted at all.
  * `review_outcome` is the REVIEWER's decision — done / self_iterate / failed —
  * except where a guard ended the turn first, which is exactly when the two
- * disagree. Showing only the second made a turn that delivered nothing and a
- * turn that delivered look identical whenever the reviewer accepted both.
+ * disagree, and where the turn ended on the executor's word with no review
+ * (skipped / handed_over). Showing only the second made a turn that delivered
+ * nothing and a turn that delivered look identical whenever the reviewer
+ * accepted both.
  */
 export function outcomeOf(rec: TurnRecord): {
   word: string;
@@ -348,6 +350,8 @@ export interface TurnView {
   role: string;
   trigger: PhaseRecord["trigger"] | null;
   outcome: ReturnType<typeof outcomeOf>;
+  /** The run of the seat this turn gave its work to as it ended, "" for none. */
+  handedTo: string;
   running: boolean;
   /** The engine's own wall clock, or null where no record carries one. */
   durationMs: number | null;
@@ -695,6 +699,7 @@ export function useTurnView(turnId: string): TurnView {
       (field(opened, "trigger") as PhaseRecord["trigger"] | undefined) ??
       null,
     outcome: outcomeOf(rec),
+    handedTo: str(rec.completed, "handed_to"),
     running,
     durationMs: measured,
     span: turnWindow,
@@ -885,6 +890,17 @@ export function turnFacts(
       value: triggerKind(trigger),
     },
     { label: "Phase", ...phaseFact(view) },
+    // THE RUN THAT OWES THE ANSWER NOW, for a turn that gave its work away: a
+    // reader looking for the reply finds it there, never here.
+    ...(view.handedTo
+      ? [
+          {
+            label: "Handed to",
+            value: "Another run of the seat",
+            path: ["live", "turns", view.handedTo],
+          },
+        ]
+      : []),
     {
       label: "Tokens",
       value: counted ? `${fmtCount(input)} in · ${fmtCount(output)} out` : "",
@@ -1733,9 +1749,9 @@ export function TurnScreen({ turnId }: { turnId: string }) {
   // THE TRAIL: Live › {agent} › Turn n · KEY — see [turnCrumbLabel], and
   // `app/crumbs.ts` for the seat crumb, which leads back to what is running
   // for that seat.
-  // ASKED FOR AND OPENED BY ITS ADDRESS ([turnItem]): a key another task
+  // ASKED FOR AND OPENED BY ITS ADDRESS ([turnAddress]): a key another task
   // claimed first would number and open the claimant.
-  const taskAddress = view.workItem?.key ? itemAddress(turnItem(view.workItem)) : "";
+  const taskAddress = view.workItem?.key ? turnAddress(view.workItem) : "";
   const ordinal = useTurnOrdinal(taskAddress, turnId, running, view.startedAt || view.span.from);
   const crumb = turnCrumbLabel(view, ordinal);
   const seatAvatar = view.handle ? badgeOf(view.handle).avatar : null;
@@ -1910,14 +1926,14 @@ export function TurnScreen({ turnId }: { turnId: string }) {
               <SeatControlButtons s={seat} controls={controls} labelled compact />
             </span>
           )}
-          {view.workItem?.key && (
+          {taskAddress && (
             <span className="page-action-folds">
               <Button
                 size="small"
                 variant="secondary"
                 leadingIcon={<SquareKanbanGlyph size="xs" />}
                 onClick={openTask}
-                title={`the task this turn is charged to, ${view.workItem.key}`}
+                title={`the task this turn is charged to, ${view.workItem?.key}`}
               >
                 Open task
               </Button>

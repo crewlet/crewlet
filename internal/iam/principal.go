@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -171,6 +172,22 @@ type Principal struct {
 	// grant would narrow nothing anybody can name, and a grant with no
 	// scope would reach as far as nobody decided.
 	AssistScope AssistScope
+
+	// AsOf is which identity rows this principal was composed from, for what it
+	// reads next through another node to be no older. Zero for one composed
+	// from no rows: a seat, a Tier A token, the engine.
+	AsOf RowsAt
+}
+
+// RowsAt is a place on the identity log: what a node's identity rows held when
+// it read them. A packed position names no log, and one made anew counts from 1
+// again, so the log's creation instant goes with it.
+type RowsAt struct {
+	// Position is the packed position the rows had reached.
+	Position uint64
+
+	// Log is when the log it is a position on was created.
+	Log time.Time
 }
 
 // Can reports whether this principal carries g, counting every app an

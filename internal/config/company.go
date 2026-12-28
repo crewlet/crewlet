@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/phase"
+	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
@@ -57,6 +58,10 @@ type Company struct {
 	// different blocks because they are different directions.
 	Integrations Integrations `yaml:"integrations,omitempty" json:"integrations"`
 
+	// Modules are the integrations the company installed, each under the name
+	// it is connected by. See [Module].
+	Modules map[string]Module `yaml:"modules,omitempty" json:"modules,omitempty" desc:"Integrations the company installed beside the engine's own, each under the name it is connected by (small letters, digits, single underscores)."`
+
 	// Tracker is which work tracker this company runs.
 	Tracker Tracker `yaml:"tracker,omitempty" json:"tracker,omitempty"`
 
@@ -88,9 +93,9 @@ type Company struct {
 	Atlas Atlas `yaml:"atlas,omitempty" json:"atlas,omitzero"`
 
 	// PublicHosts are the company's own sites on no integrated DNS, which a
-	// public URL check may read besides its Cloudflare zones and the atlas's
-	// addresses. See [Company.validatePublicHosts].
-	PublicHosts []string `yaml:"public_hosts,omitempty" json:"public_hosts,omitempty" desc:"The company's own public hosts on no integrated DNS (www.acme.example), which a check may read anonymously over https. Its Cloudflare zones and the atlas's public addresses are read without listing them."`
+	// public URL check may read besides the zones and addresses its atlas
+	// holds. See [Company.validatePublicHosts].
+	PublicHosts []string `yaml:"public_hosts,omitempty" json:"public_hosts,omitempty" desc:"The company's own public hosts on no integrated DNS (www.acme.example), which a check may read anonymously over https. The zones and the public addresses its atlas holds are read without listing them."`
 
 	// Diagnostics is what this engine may say about its own defects outside
 	// the company. See [Diagnostics].
@@ -101,6 +106,9 @@ type Company struct {
 	Assistant Assistant `yaml:"assistant,omitempty" json:"assistant,omitzero"`
 
 	Advisor Advisor `yaml:"advisor,omitempty" json:"advisor,omitzero" desc:"The Advisor: the model it runs on. Its rules run whatever this says."`
+
+	// Email is agents' email: an address for every agent. See [Email].
+	Email Email `yaml:"email,omitempty" json:"email,omitzero" desc:"Agents' email: an address for every agent, at a mail server inside the engine. Absent: off."`
 
 	// DelegatedDecisions is which requests agent seats decide in a person's
 	// place, within the engine's rules. See [DelegatedDecisions].
@@ -185,11 +193,9 @@ type Company struct {
 	// Units are the hierarchy, nesting to any depth.
 	Units []Unit `yaml:"units,omitempty" json:"units,omitempty" desc:"The org hierarchy; units nest to any depth."`
 
-	// SeatAccessMigrated are the integrations whose agent seats state their
-	// access per seat ([Company.SeatAccessMigratedFor]). Written by the
-	// engine's migration onto per-seat access, one integration at a time;
-	// the access pass for an integration not listed acts on no seat.
-	SeatAccessMigrated []string `yaml:"seat_access_migrated,omitempty" json:"seat_access_migrated,omitempty" desc:"Integrations whose agent seats state their access per seat. Written by the engine's migration."`
+	// attached are the definitions [Company.AttachModules] read. No part of
+	// the document: each process reads its own.
+	attached map[string]attachedModule
 }
 
 // coalesceWindowMax bounds the inbox linger. See the field's own comment:
@@ -285,9 +291,9 @@ var skillVariableKey = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 // and human-seat violations surface only when the hierarchy is built. A
 // revision being APPLIED gets [Company.ValidateRunnable] only.
 //
-// The CHARTER's rules judge a write against the revision it replaces, so an old
-// fault never refuses an unrelated write; every writer also asks
-// [Company.ValidateCharterChange].
+// The rules of [Company.ValidateChange] judge a write against the revision it
+// replaces, so an old fault never refuses an unrelated write; every writer also
+// asks those.
 func (c *Company) Validate() error {
 	o, index := c.organization()
 	return index.locate(errors.Join(c.validateRunnable(o), c.validateAdmission(o)))
@@ -315,8 +321,9 @@ func (c *Company) ValidateRunnable() error {
 // [CodeMaxDeletedRetentionDays], [CodeMaxRemoteCredentials],
 // [CodeMaxRemoteCredentialHosts]), [Company.validateFileRules] the
 // WHOLE-DOCUMENT rules, [Company.validateAssistant] the `assistant:` block,
-// whose chain is held again wherever it is handed out, and
-// [Company.validateBrowserSeats] where a seat's browser may run.
+// whose chain is held again wherever it is handed out,
+// [Company.validateBrowserSeats] where a seat's browser may run, and
+// [Company.validateEmail], last, agents' email.
 func (c *Company) ValidateAdmission() error {
 	o, index := c.organization()
 	return index.locate(c.validateAdmission(o))
@@ -331,11 +338,12 @@ func (c *Company) validateAdmission(o *org.Organization) error {
 		c.validateLLMKeys(), c.validateLLMFleets(), c.validateLLMCredentials(), c.validateLLMModels(), c.validateSetupFileHomes(),
 		c.validateWorkflowCaps(),
 		c.validateBrowserSeats(),
-		c.validateRunOptionalKeys(), c.validateReservedSandboxEnv(), c.validateUnitRooms(),
+		c.validateRunOptionalKeys(), c.validateReservedSandboxEnv(), c.validateBoxEnvNames(), c.validateUnitRooms(),
 		c.validateFileRules(), c.validateMCPNames(), c.validateAssistant(), c.validateAdvisor(), c.validateSeatAccess(),
 		c.validateMCPRegistry(), c.validateMCPAccess(o), c.validateMCPRequiredKeys(o), c.validateBoxToolLevels(),
 		c.validateMCPLimits(o), c.Code.validateAdmission(field("code")), c.validateSSHApprovers(),
-		c.validateDelegatedDecisions(o), c.validateGrowth(), c.validatePublicHosts())
+		c.validateDelegatedDecisions(o), c.validateGrowth(), c.validatePublicHosts(), c.validateModuleNames(), c.validateConnections(o),
+		c.validateEmail())
 }
 
 // validateUnitIDs requires an id on every authored unit, at any depth. See
@@ -350,16 +358,14 @@ func (c *Company) validateUnitIDs() error {
 }
 
 // validateHumanSeatCode refuses on a human seat what a seat holds on a code
-// host: its code access tier (`code`) and its own GitHub App
-// (`integrations.github`).
+// host: its code access tier (`code`).
 //
-// A person acts on every code host as their own identity, so both are agent
-// settings: `code.access` caps nothing for a person and every engine path that
-// makes an app skips a human seat. Either block reads as working and does
-// nothing.
+// A person acts on every code host as their own identity, so it is an agent's
+// setting: `code.access` caps nothing for a person, and the block reads as
+// working and does nothing.
 //
 // An ADMISSION rule, not RUNNABLE beside [org.Role.Validate]: nothing running
-// reads either ([org.Role.CodeAccess], [org.Role.GitHub]) off a human seat, so
+// reads it ([org.Role.CodeAccess]) off a human seat, so
 // a stored revision carrying one runs as before and a newer peer may relax one.
 func (c *Company) validateHumanSeatCode() error {
 	var p problems
@@ -371,16 +377,9 @@ func (c *Company) validateHumanSeatCode() error {
 			p.add(at(path, "code"), ErrConflict,
 				"a human seat has no code access tier: a person acts on every "+
 					"code host as their own identity (their bound token on "+
-					"Gitlet, contact.github_login on GitHub), so a "+
+					"Gitlet, their account at a connection), so a "+
 					"tier here would cap nothing. Remove this block, or make "+
 					"the seat an agent seat")
-		}
-		if role.Integrations.GitHub != nil {
-			p.add(at(path, "integrations.github"), ErrConflict,
-				"a human seat has no GitHub App of its own: an app is the identity "+
-					"an agent acts as, and a person acts as their own login, "+
-					"contact.github_login. Remove this block, or make the seat an "+
-					"agent seat")
 		}
 	}
 	return p.err()
@@ -516,61 +515,17 @@ func (c *Company) validateRunnable(o *org.Organization) error {
 	p.wrap(c.Artifacts.validate(field("artifacts")))
 	p.wrap(c.Diagnostics.Insights.validate(field("diagnostics.insights")))
 
-	// A SEAT MAY NOT BE CALLED WHAT "NOBODY" IS CALLED. Datadog's fallback
-	// takes a seat handle or DatadogIgnore, so a seat of that name would be
-	// silenced by its own name; only here is it caught, as the parser sees the
-	// two as one string.
-	//
-	// AND THE FALLBACK MUST NAME SOMEBODY WHO CAN BE WOKEN. `route_to` is the
-	// only routing floor, and it fails silently on a handle no seat has (one
-	// `notification_undeliverable` warning per untagged alert, for ever) and on
-	// a HUMAN seat (dropped as a self-action). Only here can either be caught:
-	// the parser does not consult the roster (a bad monitor TAG must stay
-	// visible as the typo it is), and the setup form is one of three write
-	// paths.
-	fallback := ""
-	if dd := c.Integrations.Datadog; dd != nil && dd.Enabled {
-		fallback = strings.TrimSpace(dd.RouteTo)
-	}
-	agents, handles := 0, make([]string, 0, 8)
-	routed := false
+	// A SEAT MAY NOT BE CALLED WHAT "NOBODY" IS CALLED. An integration's setting
+	// takes a seat handle or module.NoAgent, so a seat of that name would be
+	// silenced by its own name; only here is it caught, as whoever reads the
+	// setting sees the two as one string.
 	for role, path := range c.EachRole() {
-		seat := role.Seat()
-		if seat.Handle() == DatadogIgnore {
+		if role.Seat().Handle() == module.NoAgent {
 			p.add(at(path, "handle"), ErrUnknownValue,
-				"a seat cannot be called %q: it is what integrations.datadog.route_to "+
-					"means by nobody, so a seat of that name would be silenced by "+
+				"a seat cannot be called %q: it is what an integration's settings "+
+					"mean by nobody, so a seat of that name would be silenced by "+
 					"its own handle. %q derives that handle from its name",
-				DatadogIgnore, role.Name)
-		}
-		if !seat.IsAgent() {
-			continue
-		}
-		agents++
-		handles = append(handles, seat.Handle())
-		if seat.Handle() == fallback {
-			routed = true
-		}
-	}
-	if fallback != "" && fallback != DatadogIgnore && !routed {
-		switch {
-		case !org.ValidHandle(fallback):
-			p.add(field("integrations.datadog.route_to"), ErrUnknownValue,
-				"%q is not a seat handle: a handle is lowercase letters, "+
-					"digits and hyphens starting with a letter or digit, so "+
-					"this names no seat and every untagged alert is verified, "+
-					"counted and delivered to nobody", fallback)
-		case agents == 0:
-			p.add(field("integrations.datadog.route_to"), ErrUnknownValue,
-				"%q names no seat: this company declares no agent seat at all, "+
-					"so there is nobody an untagged alert can wake", fallback)
-		default:
-			p.add(field("integrations.datadog.route_to"), ErrUnknownValue,
-				"%q is not an agent seat in this company. An alert naming no "+
-					"owner wakes this handle, and one that resolves to nothing "+
-					"(or to a human seat, which is dropped as a self-action) "+
-					"is coverage that is not there. The agent seats are: %s",
-				fallback, strings.Join(handles, ", "))
+				module.NoAgent, role.Name)
 		}
 	}
 
@@ -616,6 +571,7 @@ func (c *Company) validateRunnable(o *org.Organization) error {
 	p.wrap(c.TurnEngine.validate(field("turn_engine")))
 	p.wrap(c.Scheduling.validate(field("scheduling")))
 	p.wrap(c.Integrations.validate(field("integrations")))
+	p.wrap(c.validateModules())
 	p.wrap(c.validateKnowledgeBackend())
 	p.wrap(c.Code.validate(field("code"), o))
 	p.wrap(c.validateChat())
@@ -1025,7 +981,7 @@ const (
 	// TrackerNone is a company with no tracker at all: nothing is filed or
 	// routed as a work item, and a seat is woken by everything else — chat,
 	// schedules, a meet, and its connected integrations' webhooks (a
-	// GitHub or GitLab issue among them).
+	// issue at a code host among them).
 	TrackerNone TrackerBackend = "none"
 )
 
@@ -1125,7 +1081,7 @@ func (c *Company) validateProviderKeys() error {
 	var p problems
 	known := slices.Sorted(maps.Keys(c.Providers.LLM))
 	for _, ref := range c.providerReferences() {
-		if ref.Job == JobAssistant || ref.Job == JobAdvisor || ref.Fleet != "" ||
+		if ref.Job.Helper() || ref.Fleet != "" ||
 			c.fleetReferenceProblem(&p, ref.Segments, ref.Chain) || len(known) == 0 {
 			continue
 		}
@@ -1163,7 +1119,7 @@ func (c *Company) DeclaresIntegration(surface string) bool {
 	// statement of it the chat backend is derived from too: Slack counts on
 	// a seat's own app as well as on the org block.
 	if vendor, ok := chatVendorNamed(surface); ok {
-		return vendor.declaredAt(c) != ""
+		return vendor.declaredAt(c) != nil
 	}
 	in := c.Integrations
 	if slices.Contains(growthBlockKeys(), surface) {
@@ -1174,22 +1130,6 @@ func (c *Company) DeclaresIntegration(surface string) bool {
 		return in.Jira != nil
 	case "confluence":
 		return in.Confluence != nil
-	case "github":
-		return in.GitHub != nil
-	case "gitlab":
-		return in.GitLab != nil
-	case "datadog":
-		return in.Datadog != nil
-	case "cloudflare":
-		return in.Cloudflare != nil
-	case "expo":
-		return in.Expo != nil
-	case "digitalocean":
-		return in.DigitalOcean != nil
-	case "scaleway":
-		return in.Scaleway != nil
-	case "aws":
-		return in.AWS != nil
 	case "google_cloud":
 		return in.GoogleCloud.Started()
 	case "ssh":
@@ -1244,8 +1184,8 @@ func (c *Company) EachRole() iter.Seq2[*Role, Path] {
 	}
 }
 
-// SandboxPlacements is every cell an executor run could ACTUALLY land in, each
-// mapped to the path of the first thing that named it.
+// SandboxPlacements is every cell a run could ACTUALLY land in, each mapped to the
+// path of the first thing that named it.
 //
 // ONE COMPUTATION, TWO CALLERS, and they must agree or the company is refused
 // for a rule the engine then breaks anyway: validation requires a container
@@ -1254,12 +1194,21 @@ func (c *Company) EachRole() iter.Seq2[*Role, Path] {
 //
 // The DEFAULT IS ALWAYS REACHED when the catalogue is enabled: a run on an
 // entry naming no cell goes there. So is the cell a company's checks run in
-// ([Company.ChecksCell]).
+// ([Company.ChecksCell]), and the one that Ask Crewlet's boxes are made in
+// ([Company.AssistantBoxes]).
 func (c *Company) SandboxPlacements() map[Placement]string {
 	reached := c.SeatPlacements()
 	if cell, at := c.checksCell(); cell != "" {
 		if _, seen := reached[cell]; !seen {
 			reached[cell] = at
+		}
+	}
+	if !c.Assistant.On() {
+		return reached
+	}
+	for _, key := range c.FleetMembers(c.Assistant.Model) {
+		if _, seen := reached[c.EntryCell(key)]; !seen && c.AssistantBoxProblem(key) == "" {
+			reached[c.EntryCell(key)] = at(entryPath(key), "run_in").String()
 		}
 	}
 	return reached
@@ -1714,13 +1663,13 @@ func (c *Company) validateSandboxPlacement() error {
 	p.wrap(c.validateOffHostSignIns())
 	p.wrap(c.validateChecksPodLife())
 	if local := catalogue.localBlock(); local != nil {
-		// THE IMAGE IS ONLY NEEDED WHERE A SEAT'S CONTAINER IS ACTUALLY RUN,
-		// and only the walk above knows that. Required unconditionally it
-		// would refuse a perfectly good direct-only company; unchecked, a
-		// seat's first launch fails at container create, minutes into a turn.
-		// A check reaches the container only through the image, so only a
-		// seat ever asks for one; where the image is what a company's checks
-		// run in ([Company.imageRunsChecks]), it holds what they build with too.
+		// THE IMAGE IS ONLY NEEDED WHERE A CONTAINER IS ACTUALLY RUN on an entry,
+		// a seat's or Ask Crewlet's, and only the walk above knows that. Required
+		// unconditionally it would refuse a perfectly good direct-only company;
+		// unchecked, a seat's first launch fails at container create, minutes into
+		// a turn. A check reaches the container only through the image, so it
+		// never asks for one; where the image is what a company's checks run in
+		// ([Company.imageRunsChecks]), it holds what they build with too.
 		hosting := c.imageRunsChecks()
 		if named, wanted := reached[PlacementContainer]; wanted && strings.TrimSpace(local.Image) == "" {
 			holding := "with the harness installed"
@@ -1732,10 +1681,10 @@ func (c *Company) validateSandboxPlacement() error {
 				"%s runs in a container, so the local backend needs an image %s", named, holding)
 		}
 		if _, wanted := reached[PlacementContainer]; !wanted {
-			remedy := "Give an entry a seat runs on `run_in: container` (or make it " +
+			remedy := "Give an entry that a seat or Ask Crewlet runs on `run_in: container` (or make it " +
 				"providers.sandbox.default_run_in), or remove the field"
 			if hosting {
-				remedy = "Give an entry a seat runs on `run_in: container` (or make it " +
+				remedy = "Give an entry that a seat or Ask Crewlet runs on `run_in: container` (or make it " +
 					"providers.sandbox.default_run_in), set providers.sandbox.local.image to " +
 					"run this company's checks in containers, or remove the field"
 			}
@@ -1744,7 +1693,8 @@ func (c *Company) validateSandboxPlacement() error {
 					continue
 				}
 				p.add(at(field("providers.sandbox.local"), unread.field), ErrConflict,
-					"only a container box reads this, and no executor or check runs in one. %s", remedy)
+					"only a container box reads this, and no executor, check or answer of Ask Crewlet's runs in "+
+						"one. %s", remedy)
 			}
 		}
 	}
@@ -1777,13 +1727,13 @@ func (c *Company) validateSandboxBackends(reached map[Placement]string) error {
 	if _, wanted := reached[PlacementKubernetes]; catalogue.serves(PlacementKubernetes) && !wanted {
 		// Only a company hosting code runs checks, and only the kubernetes
 		// cell takes them; its default naming the cell sends them there.
-		nothing, checks := "no executor", ""
+		nothing, checks := "no executor or answer of Ask Crewlet's", ""
 		if c.CodeBackendFor() == CodeGitlet {
-			nothing, checks = "no executor or check", ", which runs this company's checks there too"
+			nothing, checks = "no executor, check or answer of Ask Crewlet's", ", which runs this company's checks there too"
 		}
 		p.add(field(servingBlock(PlacementKubernetes)), ErrConflict,
 			"%s runs in the %s cell, so the block is never asked for a box. "+
-				"Give an entry a seat runs on `run_in: %s` (or make it providers.sandbox.default_run_in%s), "+
+				"Give an entry that a seat or Ask Crewlet runs on `run_in: %s` (or make it providers.sandbox.default_run_in%s), "+
 				"or remove the block", nothing, PlacementKubernetes, PlacementKubernetes, checks)
 	}
 	return p.err()
@@ -1828,22 +1778,22 @@ func (c *Company) validateOffHostSignIns() error {
 		return nil
 	}
 	for _, key := range c.executorKeys() {
-		cell := c.EntryCell(key)
-		if !cell.OffHost() {
-			continue
-		}
 		entry := c.Providers.LLM[key]
-		if entry.ResolvedAuthMode() != AuthSubscription {
-			continue
-		}
 		profile, err := harnessprofile.Load(entry.HarnessName(), entry.Overrides)
-		if err != nil || !profile.KeepsLogin() {
+		if err != nil || !c.keptLoginLeaves(key, &profile) {
 			continue
 		}
 		p.add(at(entryPath(key), "auth.mode"), ErrConflict,
 			"this entry runs in the %s cell and signs %s in with the login this host keeps, "+
 				"which never leaves this host: sign it in with a key (auth.mode: api-key "+
-				"with auth.api_key, or env), or run the entry in a cell on this host", cell, entry.HarnessName())
+				"with auth.api_key, or env), or run the entry in a cell on this host", c.EntryCell(key), entry.HarnessName())
 	}
 	return p.err()
+}
+
+// keptLoginLeaves reports whether a run of entry key, its harness as profile has it, would
+// take a login that this host keeps off it.
+func (c *Company) keptLoginLeaves(key string, profile *harnessprofile.Profile) bool {
+	entry := c.Providers.LLM[key]
+	return c.EntryCell(key).OffHost() && entry.ResolvedAuthMode() == AuthSubscription && profile.KeepsLogin()
 }

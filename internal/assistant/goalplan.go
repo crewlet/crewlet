@@ -16,11 +16,11 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/assistant/cards"
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
+	"github.com/crewlet/crewlet/internal/assistant/exec"
 	"github.com/crewlet/crewlet/internal/assistant/plan"
 	"github.com/crewlet/crewlet/internal/assistant/proposal"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
-	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/provenance"
@@ -66,7 +66,8 @@ func (s *surface) composePlan(ctx context.Context, tool catalog.Tool, args map[s
 	}
 	step := s.t.stepStart(tool, args, s.cardOptions(ctx), nil, "")
 	goal := plan.Goal{ID: uuid.New(), Title: catalog.Args(args).String("title"), Steps: steps,
-		Said: s.personSaid(t), Taint: s.t.taint(), Binder: &binder{s: s, values: map[string]outside.Values{}}}
+		Said: s.personSaid(t), Taint: s.t.taint(), Vendors: s.t.svc.vendors(),
+		Binder: &binder{s: s, values: map[string]outside.Values{}}}
 	var card wire.PlanCard
 	var state assistantdomain.PlanState
 	// THE STEPS A REVISION ADDS OR CHANGES, which wait for the person's press
@@ -114,11 +115,10 @@ func (s *surface) composePlan(ctx context.Context, tool catalog.Tool, args map[s
 	}
 	card = s.drawPlan(ctx, step, "Plan ready", card, revising, changed)
 	return toolloop.ToolResult{Output: "A plan card is shown to the person; the plan's id is " +
-		card.PlanID.String() + ". " + plan.Said(card) + "\n" + plan.Next(card, s.t.asked(card)) +
+		card.PlanID.String() + ". " + plan.Said(card, s.t.boundary) + "\n" + plan.Next(card, s.t.asked(card)) +
 		"\n" + ran + "\nSay in a sentence where it stands and its " +
 		"next step by its title; never list the steps. When the next step is a change, prepare it " +
-		"with do_plan_step, unless the plan says it waits for the person's press; every other " +
-		"step is the person's, and the card shows them how."}, nil
+		"with do_plan_step, unless the plan says it waits for the person's press."}, nil
 }
 
 // settledCard is card evaluated at state, as the person reads it now, and
@@ -227,7 +227,8 @@ func (s *surface) adjustWith(ctx context.Context, tool catalog.Tool, args map[st
 	// own page read labels the adjustment.
 	s.t.toldOf(prev.Taint)
 	goal := plan.Goal{ID: prev.PlanID, Title: prev.Title, Said: s.personSaid(t), Taint: s.t.taint(),
-		Binder: &binder{s: s, values: map[string]outside.Values{}}, Retired: plan.Retired(t, prev.PlanID)}
+		Vendors: s.t.svc.vendors(),
+		Binder:  &binder{s: s, values: map[string]outside.Values{}}, Retired: plan.Retired(t, prev.PlanID)}
 	state := t.Plans[prev.PlanID]
 	var card wire.PlanCard
 	var changed []string
@@ -248,7 +249,7 @@ func (s *surface) adjustWith(ctx context.Context, tool catalog.Tool, args map[st
 		applies = "The steps it added or changed (" + words.And(changed) + ") wait for the " +
 			"person's Continue before the plan works them."
 	}
-	return toolloop.ToolResult{Output: "The plan on the card is adjusted: " + plan.Said(card) + "\n" +
+	return toolloop.ToolResult{Output: "The plan on the card is adjusted: " + plan.Said(card, s.t.boundary) + "\n" +
 		applies + " Go on with this step and end it with browser_end."}, nil
 }
 
@@ -533,10 +534,9 @@ func (s *surface) reopenPlanStep(ctx context.Context, tool catalog.Tool, args ma
 	s.t.onPlan(&built)
 	return toolloop.ToolResult{Output: "“" + oneLine(title) + "” is no longer done: the plan " +
 		"cleared what it recorded of it and of every later step, and nothing outside Crewlet " +
-		"was undone. The plan on the card now: " + plan.Said(built) + "\n" +
-		plan.Next(built, s.t.asked(built)) + "\nWork the step as the plan works its current " +
-		"step: a change is prepared with do_plan_step unless the plan says it waits for the " +
-		"person's press; every other step waits on what the plan says it waits on."}, nil
+		"was undone. The plan on the card now: " + plan.Said(built, s.t.boundary) + "\n" +
+		plan.Next(built, s.t.asked(built)) + "\nWhere the step is a change, prepare it with " +
+		"do_plan_step, unless the plan says it waits for the person's press."}, nil
 }
 
 // movedByPerson is why this turn may not move card's plan for the person, ""
@@ -645,7 +645,7 @@ func (s *surface) movePlanForPerson(ctx context.Context, tool catalog.Tool,
 	s.t.stepEnd(ctx, clock, wire.StepDone, chatMoveDone[move], nil, 0, 0)
 	s.t.onPlan(&built)
 	return toolloop.ToolResult{Output: chatMoveSaid(move, mode, built, step) + " The plan on the card " +
-		"now: " + plan.Said(built) + "\n" + plan.Next(built, s.t.asked(built))}, nil
+		"now: " + plan.Said(built, s.t.boundary) + "\n" + plan.Next(built, s.t.asked(built))}, nil
 }
 
 // samePlanInstead is what the person can do where plan_move refuses for what
@@ -674,15 +674,18 @@ func chatMoveSaid(move PlanMove, mode wire.PlanMode, built wire.PlanCard, step s
 		if st, ok := plan.Step(built, step); ok && st.Kind == wire.PlanOutside && st.Browser != nil {
 			return "Recorded as the person's go-ahead on “" + oneLine(title) + "”: " +
 				"the plan's tab in the Crewlet desktop app runs it in their browser once this answer " +
-				"ends, reading the page before it changes anything, and the app asks them to allow it. " +
-				"Say so in one sentence; nothing is theirs to press."
+				"ends, and the app asks them to allow it. Say so in one sentence; nothing is theirs " +
+				"to press."
 		}
 		return "Recorded as the person's “" + wire.PlanLabelContinue + "” on “" + oneLine(title) + "”: " +
 			"the plan goes on with it once this answer ends."
 	case PlanCheckStep:
 		if st, ok := plan.Step(built, step); ok && st.Check != nil {
-			return "Checked “" + oneLine(title) + "” as the person: " + string(st.Check.Outcome) + ", " +
-				oneLine(st.Check.Said)
+			said := "Checked “" + oneLine(title) + "” as the person: " + string(st.Check.Outcome)
+			if st.Check.Authored {
+				return said + "." // the plan below holds what it read, as its author's words
+			}
+			return said + ", " + oneLine(st.Check.Said)
 		}
 		return "Checked “" + oneLine(title) + "” as the person."
 	case PlanChooseMode:
@@ -869,12 +872,12 @@ func (b *binder) named(ctx context.Context, link *wire.Link) *wire.Link {
 	if err != nil || !cards.Permitted(got.Status) {
 		return link
 	}
-	title := catalog.OpenedTitle(screen, got.Body)
-	if title == "" {
+	label, _ := catalog.Opened(screen, params, got.Body)
+	if label == "" {
 		return link
 	}
 	out := *link
-	out.Label = cards.RecordLabel(screen, params, title)
+	out.Label = label
 	return &out
 }
 
@@ -892,18 +895,15 @@ func changeSummary(tool catalog.Tool, args map[string]any, o cards.Options) stri
 // company's values read as the person, refused where the company holds
 // nothing that page takes.
 func (b *binder) Outside(ctx context.Context, open map[string]any) (*wire.OpenOutsideCard, error) {
-	vendor, target, which, err := catalog.OutsideCall(open)
+	vendor, target, which, err := catalog.OutsideCall(b.s.t.svc.vendors(), open)
 	if err != nil {
 		return nil, err
 	}
-	values, which, missed := b.s.atlasPick(ctx, vendor, target,
-		outside.Merged(vendor.Values(nil, nil), b.valuesOf(ctx, vendor.Kind)), which)
+	values := outside.Merged(vendor.Values(nil, nil), b.valuesOf(ctx, vendor.Kind))
 	link, fallback, err := catalog.BuildOutside(vendor, target, values, which)
 	switch {
 	case err != nil:
 		return nil, err
-	case missed != "":
-		return nil, fmt.Errorf("that page cannot be opened: %s", missed)
 	case fallback != "" || catalog.FellBack(target, link):
 		return nil, fmt.Errorf("that page cannot be opened: %s", fallback)
 	}
@@ -943,7 +943,7 @@ func (b *binder) valuesOf(ctx context.Context, kind string) outside.Values {
 		return v
 	}
 	values := outside.Values{}
-	if req := catalog.PlacesRead(kind); req != nil {
+	if req := catalog.PlacesRead(b.s.t.svc.vendors(), kind); req != nil {
 		if got, err := b.s.t.svc.dispatcher.Do(ctx, b.s.t.read, *req); err == nil && cards.Permitted(got.Status) {
 			if read, err := catalog.PlacesValues(got.Body); err == nil {
 				values = read
@@ -980,34 +980,48 @@ func (b *binder) InApp(ctx context.Context, open map[string]any) (*wire.Link, er
 	if !cards.Permitted(got.Status) {
 		return nil, fmt.Errorf("the person may not open %s (%d)", link.Label, got.Status)
 	}
-	if title := catalog.OpenedTitle(link.Screen, got.Body); title != "" {
-		link.Label = cards.RecordLabel(link.Screen, catalog.LinkParams(catalog.Args(resolved)), title)
+	if label, _ := catalog.Opened(link.Screen, catalog.LinkParams(catalog.Args(resolved)), got.Body); label != "" {
+		link.Label = label
 	}
 	return &link, nil
 }
 
-// Setup implements [plan.Binder]: the integration's setup page, where its
-// setup is one the person may read.
-func (b *binder) Setup(ctx context.Context, kind string) (*wire.Link, error) {
-	if !integration.Kind(kind).Valid() {
-		return nil, fmt.Errorf("%q is no integration", kind)
-	}
-	req := catalog.SetupRead(kind)
-	got, err := b.s.t.svc.dispatcher.Do(ctx, b.s.t.read, req)
+// Setup implements [plan.Binder]: the integration named names, by its key, and
+// its setup page, where its setup is one the person may read.
+func (b *binder) Setup(ctx context.Context, named string) (string, *wire.Link, error) {
+	kind, err := catalog.SetupKind(named)
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
-	if got.Status != http.StatusOK {
-		return nil, fmt.Errorf("the person may not read %s's setup (%d)", plan.Name(kind), got.Status)
+	got, err := b.s.t.svc.dispatcher.Do(ctx, b.s.t.read, catalog.SetupRead(kind))
+	if err != nil {
+		return "", nil, err
 	}
-	link := catalog.SetupLink(kind)
-	return &link, nil
+	if !cards.Permitted(got.Status) {
+		return "", nil, errors.New(setupUnread(kind, got))
+	}
+	var setup plan.Setup
+	if err := json.Unmarshal(got.Body, &setup); err != nil {
+		return "", nil, fmt.Errorf("%s's setup: %w", plan.Name(kind), err)
+	}
+	link := catalog.SetupLink(kind, setup.Name())
+	return kind, &link, nil
+}
+
+// setupUnread is why kind's setup was not answered, as the model reads it: the
+// person may not read it, or in the route's own words that there is none of that
+// name, which name those there are, or that it cannot be read now.
+func setupUnread(kind string, resp exec.Response) string {
+	if resp.Status == http.StatusForbidden {
+		return "the person may not read " + plan.Name(kind) + "'s setup"
+	}
+	return redact.Secrets(strings.TrimSuffix(refusalSentence(exec.RefusalOf(resp)), "."))
 }
 
 // Bound implements [plan.Binder]: value is an address under one of the
 // company's own pages at integration's vendor, not only its home.
 func (b *binder) Bound(ctx context.Context, kind, value string) bool {
-	vendor, ok := outside.VendorOf(kind)
+	vendor, ok := b.s.t.svc.vendors().Vendor(kind)
 	if !ok {
 		return false
 	}
@@ -1019,8 +1033,7 @@ func (b *binder) Bound(ctx context.Context, kind, value string) bool {
 
 // Upload implements [plan.Binder]: where step's page takes a file kind's
 // vendor gives, as the person reads that page's setup.
-func (b *binder) Upload(ctx context.Context, kind string, step wire.PlanStep) (string,
-	*wire.PlanBrowserIdentity, bool) {
+func (b *binder) Upload(ctx context.Context, kind string, step wire.PlanStep) (plan.FileTarget, bool) {
 	return b.s.t.svc.uploadOf(ctx, b.s.t.read, kind, step)
 }
 

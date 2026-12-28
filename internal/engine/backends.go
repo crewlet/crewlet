@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -108,6 +110,10 @@ type Backends struct {
 	// verdict ([jetstream.Queue.ProveDataPath]), which a hold of the KV
 	// lease store waits on (ADR-0173). Nil on backends a caller lent.
 	carrier func() func() error
+	// dataWrites and leaseWrites have a client's acknowledged writes prove the link they
+	// crossed ([jetstream.Queue.DataWrites], [jetstream.Queue.LeaseWrites]).
+	dataWrites  func(natsjs.JetStream) jetstream.DataWriter
+	leaseWrites func(natsjs.JetStream) jetstream.LeaseWriter
 
 	// api is the JetStream API this node's broker is addressed in.
 	api jsapi.API
@@ -205,7 +211,7 @@ func (b *Backends) Conn() *nats.Conn { return b.conn }
 // depends on the one before:
 //
 //  1. QUEUE: consumers release unacked messages instead of leaving a peer
-//     to wait out the ack timeout (untested: only the fleet suite could).
+//     to wait out the ack timeout.
 //  2. The LEASE and COORDINATION connections, after the queue and the lease
 //     store's gate view: a node that released its broker while holding
 //     leases looks alive and its seats stay unclaimable for a full TTL.
@@ -254,7 +260,7 @@ func (b *Backends) Close(ctx context.Context) {
 // connection reads as closed, its owner's close included, with no handler
 // coming ([jetstream.Queue.LostDuring]).
 func (b *Backends) abandon(ctx context.Context, err error) error {
-	err = lostDuring(b.Queue, err)
+	err = refusedDuring(ctx, b.Queue, lostDuring(b.Queue, err))
 	b.Close(ctx)
 	return err
 }
@@ -408,6 +414,19 @@ func openNATS(ctx context.Context, b *config.Bootstrap, rec *metrics.Recorder, o
 		return nil, err
 	}
 	nodeID := cfg.ServerName
+	cfg.Process = queue.Resolve(opts...).Process
+	// WHAT THE WHOLE FLEET HAS SET GOES BEFORE THIS NODE'S FILE in all that is made
+	// below, and is known once the broker answers.
+	made := b
+	cfg.Making = func(ctx context.Context, js natsjs.JetStream) (_ jetstream.Making, err error) {
+		if made, err = overlaid(ctx, b, js); err != nil {
+			return jetstream.Making{}, err
+		}
+		// THE STREAMS COME TO WHAT IS SET, whatever this member holds of them yet.
+		return makingOf(made), windowStands(b, func() (map[string]int, error) {
+			return map[string]int{"a stream made now": made.Stream.Replicas}, nil
+		}, "set the fleet to that many (`crewlet fleet set stream.replicas=%[1]d`), or take stream.sync out of this node's file")
+	}
 	// THE SAME RESOLVED ID NAMES WHAT THIS NODE PUBLISHES. Every event
 	// leaves carrying it as its origin (queue.WithNode), because the event
 	// store is written inline on the publishing node and a reader holding
@@ -439,13 +458,83 @@ func openNATS(ctx context.Context, b *config.Bootstrap, rec *metrics.Recorder, o
 	if err != nil {
 		return nil, out.abandon(ctx, fmt.Errorf("engine: lease connection: %w", err))
 	}
-	if err = attachCoordination(ctx, b, out, js, leases); err != nil {
+	if err = attachCoordination(ctx, made, out, out.dataWrites(js), out.leaseWrites(leases)); err != nil {
 		return nil, out.abandon(ctx, err)
 	}
-	if err = openObjects(ctx, b, out, js, rec); err != nil {
+	clearLeftConsumers(ctx, out.Coord, js, nodeID)
+	if err = openObjects(ctx, made, out, js, rec); err != nil {
 		return nil, out.abandon(ctx, err)
 	}
 	return out, nil
+}
+
+// overlaid is b with the copies of each stream and the age of the company's events
+// that the whole fleet has set (coord.FleetSettings) in the place of its own.
+//
+// NEVER MORE COPIES THAN THE RECORD THAT SAYS SO HAS: the fleet may be set to more than
+// the broker has servers for, which would refuse a stream made with them, and this node's
+// start with it. The duty brings it to them with the rest ([fleetSettingsDuty]).
+//
+// HOW MUCH A STREAM MAY HOLD STAYS THE FILE'S, for the same reason: the broker refuses more
+// than it has room for, and only a fleet that runs can be set to less. One made now holds
+// nothing, so the duty can give it any size.
+func overlaid(ctx context.Context, b *config.Bootstrap, js natsjs.JetStream) (*config.Bootstrap, error) {
+	held, copies, err := kv.FindFleetSettings(ctx, js, coordinationStoresOf(b).fleet)
+	if err != nil {
+		return nil, fmt.Errorf("engine: read the settings of the whole fleet: %w", err)
+	}
+	fleet, err := config.ReadFleetSettings(held.Settings)
+	if err != nil {
+		return nil, err
+	}
+	set, err := fleet.Over(&config.Bootstrap{})
+	if err != nil {
+		return nil, err
+	}
+	out := *b
+	if set.Stream.Replicas > 0 {
+		out.Stream.Replicas = min(set.Stream.Replicas, copies)
+	}
+	if set.Stream.EventRetentionHours > 0 {
+		out.Stream.EventRetentionHours = set.Stream.EventRetentionHours
+	}
+	return &out, nil
+}
+
+// makingOf is what a node configured as b makes its broker's streams with.
+func makingOf(b *config.Bootstrap) jetstream.Making {
+	out := jetstream.Making{Replicas: b.Stream.Replicas}
+	// Through the accessor, so the seconds-to-duration conversion happens
+	// once at the edge rather than being re-derived here — one slip from
+	// being off by 10^9, with the compiler accepting both.
+	if b.Stream.EventRetentionHours > 0 {
+		out.EventRetention = b.Stream.EventRetention()
+	}
+	return out
+}
+
+// windowStands refuses a node whose stream.sync lets its disk fall behind what its broker
+// acknowledges, while it holds a stream kept in too few copies to make up for that
+// ([config.Stream.RestsOnCopies]). held is what this member holds: a stream whose copies
+// are on others loses nothing by this one's disk. remedy is what somebody has to do then, %[1]d
+// in it the copies that it takes.
+func windowStands(b *config.Bootstrap, held func() (map[string]int, error), remedy string) error {
+	want := b.Stream.RestsOnCopies()
+	if want == 0 {
+		return nil
+	}
+	copies, err := held()
+	if err != nil {
+		return fmt.Errorf("engine: look whether stream.sync: %s is safe on this node: %w", b.Stream.Sync, err)
+	}
+	for _, name := range slices.Sorted(maps.Keys(copies)) {
+		if copies[name] < want {
+			return fmt.Errorf("engine: stream.sync: %s lets this node's disk fall behind what its broker has "+
+				"acknowledged, which takes %d copies of each stream, and %s is kept in %d: %s", b.Stream.Sync,
+				want, name, copies[name], fmt.Sprintf(remedy, want))
+		}
+	}
+	return nil
 }
 
 // streamConfig is the broker a node configured as b runs or dials: the ONE
@@ -454,6 +543,16 @@ func openNATS(ctx context.Context, b *config.Bootstrap, rec *metrics.Recorder, o
 // ([OpenFleetStore]) both start from — two readings would be two brokers that
 // disagree about a setting, the server's name above all.
 func streamConfig(ctx context.Context, b *config.Bootstrap) (jetstream.Config, error) {
+	cfg, err := brokerOf(b)
+	if err == nil {
+		cfg.StoreMaxBytes = brokerLimit(ctx, b)
+	}
+	return cfg, err
+}
+
+// brokerOf is [streamConfig] less the member's store limit, whose reading measures the
+// node's disk: all that a guest of the fleet's broker takes ([jetstream.OpenGuest]).
+func brokerOf(b *config.Bootstrap) (jetstream.Config, error) {
 	// THROUGH THE RESOLVER, never the raw field. `node.id` is only one of
 	// the three places a node's name comes from — the file, then
 	// CREWLET_NODE_ID, then the default — and the raw field is empty for
@@ -486,10 +585,10 @@ func streamConfig(ctx context.Context, b *config.Bootstrap) (jetstream.Config, e
 		return jetstream.Config{}, fmt.Errorf("engine: stream: the broker's credentials "+
 			"from secrets.keys: %w", err)
 	}
+	making := makingOf(b)
 	cfg := jetstream.Config{
 		URL:              b.Stream.URL,
 		StoreDir:         b.Stream.StoreDir,
-		StoreMaxBytes:    brokerLimit(ctx, b),
 		ClusterName:      b.Stream.Cluster.Name,
 		ClusterURLs:      b.Stream.Cluster.Peers,
 		ClusterPort:      b.Stream.Cluster.Port,
@@ -506,10 +605,13 @@ func streamConfig(ctx context.Context, b *config.Bootstrap) (jetstream.Config, e
 		LeafAdvertise: b.Stream.Leaf.Advertise,
 		FleetAuth:     fleet,
 		ServerName:    nodeID,
-		Replicas:      b.Stream.Replicas,
 		Credentials:   b.Stream.Credentials,
 		Token:         b.Stream.Token,
 		TLS:           streamTLS(b.Stream.TLS),
+
+		// Until the fleet's own is read ([overlaid]).
+		Replicas:       making.Replicas,
+		EventRetention: making.EventRetention,
 
 		// The BROKER's own verbosity, which is not the engine's — see
 		// jetstream.Config.Debug. Read by the embedded branch only; the
@@ -523,12 +625,6 @@ func streamConfig(ctx context.Context, b *config.Bootstrap) (jetstream.Config, e
 		// "always" wrong.
 		SyncAlways:   b.Stream.SyncAlways(),
 		SyncInterval: b.Stream.SyncInterval(),
-	}
-	// Through the accessor, so the seconds-to-duration conversion happens
-	// once at the edge rather than being re-derived here — one slip from
-	// being off by 10^9, with the compiler accepting both.
-	if b.Stream.EventRetentionHours > 0 {
-		cfg.EventRetention = b.Stream.EventRetention()
 	}
 	return cfg, nil
 }
@@ -805,7 +901,7 @@ func openStream(ctx context.Context, b *config.Bootstrap, cfg jetstream.Config,
 		// owns this connection, so Close must not close it a second time
 		// underneath the client that is still shutting down.
 		out := &Backends{Queue: q, link: meterOf(q), window: q.LinkWindow(),
-			carrier: q.ProveDataPath}
+			carrier: q.ProveDataPath, dataWrites: q.DataWrites, leaseWrites: q.LeaseWrites}
 		if err := dialLeases(ctx, q, out); err != nil {
 			return nil, nil, err
 		}
@@ -826,7 +922,12 @@ func openStream(ctx context.Context, b *config.Bootstrap, cfg jetstream.Config,
 	q.OnFeedRestart(countFeedRestarts(rec))
 	out := &Backends{Queue: q, stopServer: server.Shutdown, broker: server,
 		death: server.Death(), link: meterOf(q), window: q.LinkWindow(),
-		carrier: q.ProveDataPath}
+		carrier: q.ProveDataPath, dataWrites: q.DataWrites, leaseWrites: q.LeaseWrites}
+	// WITH ITS OWN COPY OUT OF REACH while the start is refused, the stream can't be given more of them first.
+	if err = windowStands(b, server.HeldCopies, "start this node with stream.sync taken out of its file, set the fleet to "+
+		"that many (`crewlet fleet set stream.replicas=%[1]d -wait`), and put stream.sync back then"); err != nil {
+		return nil, nil, out.abandon(ctx, err)
+	}
 	// WATCHED, through the queue: the fleet store and every lease read ride
 	// it, so NATS closing it for good is the node's loss exactly
 	// as the queue's own connection closing is, and the queue reports both
@@ -916,7 +1017,7 @@ func countFeedRestarts(rec *metrics.Recorder) func(jetstream.FeedRestart) {
 // (an executor row's owner_epoch), so a single node mints from the persistent
 // counter a fleet does (coord/kv.Epochs).
 func attachCoordination(ctx context.Context, b *config.Bootstrap, out *Backends,
-	js, leases natsjs.JetStream) error {
+	js jetstream.DataWriter, leases jetstream.LeaseWriter) error {
 	// ONE CEILING OVER THE WHOLE BRING-UP, because this is where the
 	// sequence actually is: every replicated bucket of both coordination
 	// stores, across two calls, each of which would otherwise discover a
@@ -974,8 +1075,7 @@ type coordinationRoomReader interface {
 // the broker has room for the ceiling: called on a data node once every log has
 // its reservation, since the queue takes what they leave. A company short of
 // room keeps none, which is said and never a failed boot; its next boot asks
-// again. In a maintenance mode it does nothing: a capacity operation counted the
-// room this would reserve.
+// again. In maintenance mode it does nothing, as whatever else writes.
 func (e *Engine) keepHarnessPending(ctx context.Context) error {
 	fleet, ok := e.backends.Fleet.(harnessPendingKeeper)
 	if !ok || !e.Mode().Publishes() {
@@ -1074,7 +1174,11 @@ func floorSeatEpochs(ctx context.Context, epochs *kv.Epochs, fleet coord.Fleet, 
 	// node's own clock, as [Engine.FleetTime]'s is until one does; and reading
 	// the epochs judges no hold.
 	unmeasured := func() fleettime.Clock { return fleettime.New(time.Now, nil) }
-	floors, err := sandbox.NewCoordStore(fleet, unmeasured).OwnerEpochs(ctx)
+	// AN ELECTION IS WAITED OUT, in the bring-up's one ceiling: the listing itself gives
+	// one up at its own bound, and a node that ended on it met the next one it brought
+	// about by starting again.
+	floors, err := jsprovision.ThroughElection(ctx, "sandbox runs",
+		sandbox.NewCoordStore(fleet, unmeasured).OwnerEpochs)
 	if err != nil {
 		return fmt.Errorf("engine: coordination: list the sandbox runs to floor each "+
 			"seat's fencing epoch above them (the sandbox runs bucket, %s, must be "+

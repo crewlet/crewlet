@@ -403,7 +403,7 @@ func (r *TailReader) ask(ctx context.Context, run PendingRun, cursor TailCursor,
 	askCtx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	replies, err := r.Queue.Ask(askCtx, topics.ObserveExecutorTail, raw, 1)
-	if err != nil {
+	if err != nil && !errors.Is(err, queue.ErrNobodyServes) { // Which is a silent host's answer, below.
 		return TailAnswer{}, fmt.Errorf("sandbox: %s could not be asked about run %s: %w",
 			answer.Node, run.TurnID, err)
 	}

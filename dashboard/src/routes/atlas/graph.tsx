@@ -14,7 +14,7 @@ import {
   HEALTH,
   KINDS,
   RELATIONS,
-  VENDORS,
+  vendorFace,
   WORKED_ON,
   entries,
   openTasks,
@@ -50,7 +50,7 @@ export const MAP_TONES: Partial<Record<GraphAttentionTone, string>> = {
  */
 export function cardOf(summary: AtlasSummary, now: number, open = 0): Omit<GraphNode, "lane"> {
   const dot = HEALTH[summary.health].dot;
-  const mark = summary.vendor ? VENDORS[summary.vendor].mark : undefined;
+  const mark = summary.vendor ? vendorFace(summary.vendor).mark : undefined;
   return {
     id: summary.id,
     name: summary.name,

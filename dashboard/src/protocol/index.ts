@@ -48,13 +48,13 @@ export type {
   MeetCaller,
   MeetCloseReason,
   MeetMessage,
-  MeetObjection,
+  MeetMessageKind,
+  MeetOutcome,
   MeetParticipant,
   MeetParticipantState,
   MeetReason,
   MeetRow,
   MeetsAnswer,
-  MeetVerdict,
 } from "./meet.ts";
 export type {
   BrokerFinding,
@@ -66,7 +66,7 @@ export type {
   MetaGroup,
   MetaPeer,
 } from "./broker.ts";
-export type { RequestOptions, RestResponse, QueryValue } from "./rest.ts";
+export type { EngineDown, RequestOptions, RestResponse, QueryValue } from "./rest.ts";
 export { auth } from "./auth.ts";
 export {
   confirmStepUp,

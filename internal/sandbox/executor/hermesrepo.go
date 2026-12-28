@@ -45,7 +45,7 @@ const hermesGateWait = 60 * time.Second
 // ([hermesSystemMaxBytes]), after the run's own text.
 func hermesCheckouts(paths Paths) checkoutSpec {
 	return checkoutSpec{Limit: checkoutUnlimited, Gated: true,
-		Budget: &checkoutBudget{Form: "hermes", Own: paths.System(), Bytes: hermesSystemMaxBytes}}
+		Budget: &checkoutBudget{Form: "hermes", Own: []string{paths.System()}, Bytes: hermesSystemMaxBytes}}
 }
 
 // checkoutHome is where a Hermes run keeps its checkouts' instructions
@@ -132,12 +132,16 @@ func hermesSystemWithCheckouts(paths Paths) string {
 
 var _ homeKeeper = Hermes{}
 
-// homeRestore removes the copies a killed Hermes run left in the home's
-// skills ([checkoutHome.restore]) and gives up its own there
-// ([releaseRunSkills]), each whatever came of the other ([everyStep]), run by
-// the clear before every run, whichever harness it runs.
-func (h Hermes) homeRestore(p Paths) string {
-	return everyStep(h.checkoutHome(p).restore(), releaseRunSkills(p.HermesSkills(), p.HermesSkillHeld, p))
+// homeRestore puts back what a killed Hermes run left in the home ([hermesPutBack]),
+// and what a save left of its settings ([hermesTidy]), each whatever came of the
+// other ([everyStep]), run by the clear before every run, whichever harness it runs.
+func (Hermes) homeRestore(p Paths) string { return everyStep(hermesPutBack(p), hermesTidy(p)) }
+
+// hermesPutBack removes a run's copies in the home's skills ([checkoutHome.restore])
+// and gives up its own there ([releaseRunSkills]): what its script does as its client
+// stops, the settings only after its pack.
+func hermesPutBack(p Paths) string {
+	return everyStep(Hermes{}.checkoutHome(p).restore(), releaseRunSkills(p.HermesSkills(), p.HermesSkillHeld, p))
 }
 
 // hermesNestedHand is the plugin's settings for a nested firing: the note

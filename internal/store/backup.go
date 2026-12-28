@@ -161,6 +161,75 @@ func (d *DB) Backup(ctx context.Context, dest string) (BackupInfo, error) {
 		return BackupInfo{}, err
 	}
 
+	var made verifiedCopy
+	for copies := 1; ; copies++ {
+		life, err := d.newestUsageLife(ctx)
+		if err != nil {
+			return BackupInfo{}, err
+		}
+		if made, err = d.copyVerified(ctx, dest, part); err != nil {
+			_ = removeDatabaseFiles(part)
+			return BackupInfo{}, err
+		}
+		// BEFORE THE COPY HAS ITS NAME: from here on it can't pass for this file, and one
+		// left by a crash before here is no backup ([DB.startAfterCopy]).
+		taken, err := d.startAfterCopy(ctx, life)
+		if err == nil && taken {
+			break
+		}
+		_ = removeDatabaseFiles(part)
+		if err == nil && copies == backupCopies {
+			err = fmt.Errorf("store: backup %s to %s: a new life of this node's usage days began during "+
+				"each of %d copies, so none counts its rows where the file does: run the backup again",
+				d.path, dest, copies)
+		}
+		if err != nil {
+			return BackupInfo{}, err
+		}
+		log.InfoContext(ctx, "store_backup_copied_again", "source", d.path, "path", dest,
+			"detail", "a new life of this node's usage days began while the copy ran, so the copy "+
+				"would count this start's rows in the life before it")
+	}
+	if renameErr := os.Rename(part, dest); renameErr != nil {
+		_ = removeDatabaseFiles(part)
+		return BackupInfo{}, fmt.Errorf("store: backup: place %s: %w", dest, renameErr)
+	}
+	info, err := os.Stat(dest)
+	if err != nil {
+		return BackupInfo{}, fmt.Errorf("store: backup: measure %s: %w", dest, err)
+	}
+	// HELD_LOG IS WHAT THE COPY HELD BACK on the live file's volume while it
+	// ran (copies.go): beside `took`, the two numbers an operator sizes that
+	// volume's room for the next copy against.
+	log.InfoContext(ctx, "store_backed_up",
+		"estate", string(d.estate),
+		"source", d.path, "path", dest, "bytes", info.Size(),
+		"took", made.took.String(), "held_log", made.held,
+		"migrations", len(made.migrations), "sha256", made.digest)
+	return BackupInfo{
+		Path:       dest,
+		SHA256:     made.digest,
+		Bytes:      info.Size(),
+		Migrations: made.migrations,
+		TookFor:    made.took,
+	}, nil
+}
+
+// backupCopies bounds how often one backup copies the file. Two are enough: a process looks
+// once whether its start begins a life of the usage days, so one can fall into one copy.
+const backupCopies = 2
+
+// verifiedCopy is a copy that opened and passed its check, not yet under its name.
+type verifiedCopy struct {
+	migrations []string
+	digest     string
+	took       time.Duration
+	held       int64 // what the copy held back of the live file's log
+}
+
+// copyVerified writes the copy for dest at part, a path with nothing at it, and verifies it.
+// After an error the caller removes what is there.
+func (d *DB) copyVerified(ctx context.Context, dest, part string) (verifiedCopy, error) {
 	started := now()
 	// THE PATH IS INTERPOLATED, and it has to be: the driver rejects a bind
 	// parameter here ("VACUUM INTO requires a string literal path",
@@ -174,13 +243,12 @@ func (d *DB) Backup(ctx context.Context, dest string) (BackupInfo, error) {
 	// transaction.
 	held, err := d.vacuumInto(ctx, part)
 	if err != nil {
-		_ = removeDatabaseFiles(part)
 		if tempDirRefused(err) {
-			return BackupInfo{}, fmt.Errorf("store: backup %s to %s: couldn't make "+
+			return verifiedCopy{}, fmt.Errorf("store: backup %s to %s: couldn't make "+
 				"a directory for the copy's temporary files. %s: %w",
 				d.path, dest, temporaryDirectories(), err)
 		}
-		return BackupInfo{}, fmt.Errorf("store: backup %s to %s: %w", d.path, dest, err)
+		return verifiedCopy{}, fmt.Errorf("store: backup %s to %s: %w", d.path, dest, err)
 	}
 	took := now().Sub(started)
 
@@ -198,13 +266,11 @@ func (d *DB) Backup(ctx context.Context, dest string) (BackupInfo, error) {
 	// unwrapped error on a path where everything else carries %w.
 	written, err := os.Stat(part)
 	if err != nil {
-		_ = removeDatabaseFiles(part)
-		return BackupInfo{}, fmt.Errorf(
+		return verifiedCopy{}, fmt.Errorf(
 			"store: backup: cannot read the copy written to %s: %w", part, err)
 	}
 	if written.Size() == 0 {
-		_ = removeDatabaseFiles(part)
-		return BackupInfo{}, fmt.Errorf("store: backup: the engine reported a successful "+
+		return verifiedCopy{}, fmt.Errorf("store: backup: the engine reported a successful "+
 			"copy of %s but %s holds no database, so nothing was backed up", d.path, part)
 	}
 
@@ -212,8 +278,7 @@ func (d *DB) Backup(ctx context.Context, dest string) (BackupInfo, error) {
 	// compared with what it was made from.
 	source, err := d.appliedVersions(ctx)
 	if err != nil {
-		_ = removeDatabaseFiles(part)
-		return BackupInfo{}, err
+		return verifiedCopy{}, err
 	}
 	migrations, err := verifyBackup(ctx, part, source)
 	if err != nil {
@@ -222,8 +287,7 @@ func (d *DB) Backup(ctx context.Context, dest string) (BackupInfo, error) {
 		// integrity check, its bytes say nothing a re-run would not say
 		// again, and the one thing it could do is be mistaken for a
 		// backup by whoever finds it.
-		_ = removeDatabaseFiles(part)
-		return BackupInfo{}, err
+		return verifiedCopy{}, err
 	}
 
 	// The sidecars verification grew, BEFORE the rename: opening a database
@@ -231,48 +295,23 @@ func (d *DB) Backup(ctx context.Context, dest string) (BackupInfo, error) {
 	// would leave that orphan sitting in the backup directory under the
 	// part name. The artifact this produces is ONE file.
 	if sidecarErr := removeSidecars(part); sidecarErr != nil {
-		_ = removeDatabaseFiles(part)
-		return BackupInfo{}, sidecarErr
+		return verifiedCopy{}, sidecarErr
 	}
 	// 0600 BEFORE the rename, so the artifact is never readable at its
 	// final name: the driver creates the copy from this process's umask,
 	// which is typically 0644, and a backup of this database is every
 	// credential and the company's whole history in one file.
 	if chmodErr := os.Chmod(part, 0o600); chmodErr != nil {
-		_ = removeDatabaseFiles(part)
-		return BackupInfo{}, fmt.Errorf("store: backup: secure %s: %w", part, chmodErr)
+		return verifiedCopy{}, fmt.Errorf("store: backup: secure %s: %w", part, chmodErr)
 	}
 	// THE DIGEST BEFORE THE RENAME, over the file the rename will place —
 	// after the sidecars are gone and the mode is set, so what is hashed is
 	// byte-for-byte what an operator will ship.
 	digest, err := FileDigest(ctx, part)
 	if err != nil {
-		_ = removeDatabaseFiles(part)
-		return BackupInfo{}, err
+		return verifiedCopy{}, err
 	}
-	if renameErr := os.Rename(part, dest); renameErr != nil {
-		_ = removeDatabaseFiles(part)
-		return BackupInfo{}, fmt.Errorf("store: backup: place %s: %w", dest, renameErr)
-	}
-	info, err := os.Stat(dest)
-	if err != nil {
-		return BackupInfo{}, fmt.Errorf("store: backup: measure %s: %w", dest, err)
-	}
-	// HELD_LOG IS WHAT THE COPY HELD BACK on the live file's volume while it
-	// ran (copies.go): beside `took`, the two numbers an operator sizes that
-	// volume's room for the next copy against.
-	log.InfoContext(ctx, "store_backed_up",
-		"estate", string(d.estate),
-		"source", d.path, "path", dest, "bytes", info.Size(),
-		"took", took.String(), "held_log", held,
-		"migrations", len(migrations), "sha256", digest)
-	return BackupInfo{
-		Path:       dest,
-		SHA256:     digest,
-		Bytes:      info.Size(),
-		Migrations: migrations,
-		TookFor:    took,
-	}, nil
+	return verifiedCopy{migrations: migrations, digest: digest, took: took, held: held}, nil
 }
 
 // VerifyCopy runs a backup's own check on a copy about to be restored: it
@@ -435,6 +474,7 @@ func (d *DB) vacuumInto(ctx context.Context, part string) (held int64, err error
 		return 0, err
 	}
 	defer release()
+	defer d.copyRuns()()
 	copying := d.copies.begin(d.path, part)
 	_, err = conn.ExecContext(ctx, "VACUUM INTO "+sqlStringLiteral(part))
 	// MEASURED HERE, before the deferred release ends the hold and lets a

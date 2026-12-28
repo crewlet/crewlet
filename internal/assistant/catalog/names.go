@@ -83,20 +83,28 @@ func (d Directory) Valid() bool { return slices.Contains(Directories, d) }
 // (the org chart is every reader's; projects are Worklet's, spaces Doclet's).
 var directoryRead = map[Directory]struct {
 	route string
+	query url.Values
 	// plural names the records in a refusal.
 	plural string
 	walk   func(doc any) []Entry
 }{
-	DirSeat:    {"GET /org", "seats", seatEntries},
-	DirMember:  {"GET /org", "seats", seatEntries},
-	DirUnit:    {"GET /org", "units", unitEntries},
-	DirProject: {"GET /worklet/projects", "projects", listEntries("projects", "key", "name")},
-	DirSpace:   {"GET /containers", "spaces", listEntries("containers", "key", "name")},
+	DirSeat:    {chartRoute, whoIsWho, "seats", seatEntries},
+	DirMember:  {chartRoute, whoIsWho, "seats", seatEntries},
+	DirUnit:    {chartRoute, whoIsWho, "units", unitEntries},
+	DirProject: {"GET /worklet/projects", nil, "projects", listEntries("projects", "key", "name")},
+	DirSpace:   {"GET /containers", nil, "spaces", listEntries("containers", "key", "name")},
 	// READ PER VALUE, through the search ([Resolver.atlasEntry]): the route
 	// here names the read and the plural names the records in a refusal; the
 	// whole list is never read.
-	DirAtlasEntry: {atlasSearchRoute, "atlas entries", listEntries("rows", "id", "name")},
+	DirAtlasEntry: {atlasSearchRoute, nil, "atlas entries", listEntries("rows", "id", "name")},
 }
+
+// chartRoute is the company's chart, and whoIsWho asks it for the directory
+// alone: every seat and unit by name and what each is for, an eighth of the whole
+// chart, whose backstories and guidelines no reader here uses.
+const chartRoute = "GET /org"
+
+var whoIsWho = url.Values{"directory": {"true"}}
 
 // atlasSearchRoute is where an entry's name is looked up.
 const atlasSearchRoute = "GET /atlas"
@@ -249,7 +257,7 @@ func (r *Resolver) Entries(ctx context.Context, d Directory) ([]Entry, bool) {
 	if !known || r.read == nil {
 		return nil, false
 	}
-	doc, err := readGet(ctx, r.read, how.route, nil, nil)
+	doc, err := readGet(ctx, r.read, how.route, nil, how.query)
 	if err != nil {
 		r.unreadable[d] = true
 		return nil, false
@@ -509,28 +517,6 @@ func (r *Resolver) atlasEntry(ctx context.Context, path, value string) (string, 
 		return value, nil
 	}
 	return "", &nameFault{path: path, value: value, dir: DirAtlasEntry, choices: hits}
-}
-
-// AtlasKeys are the keys of the entries of kind that the atlas's own search
-// for value answers, read as the person: records the engine holds, never
-// a value a call merely names.
-func (r *Resolver) AtlasKeys(ctx context.Context, value string, kind atlas.Kind) []string {
-	if r.read == nil {
-		return nil
-	}
-	doc, err := readGet(ctx, r.read, atlasSearchRoute, nil,
-		url.Values{"q": {value}, "limit": {strconv.Itoa(atlas.PageMax)}})
-	if err != nil {
-		return nil
-	}
-	rows, _ := cards.Lookup(doc, "rows").([]any)
-	var keys []string
-	for _, row := range rows {
-		if cards.Text(cards.Lookup(row, "kind")) == string(kind) {
-			keys = append(keys, cards.Text(cards.Lookup(row, "key")))
-		}
-	}
-	return keys
 }
 
 // atlasHits are the entries the atlas's own search for value answers the

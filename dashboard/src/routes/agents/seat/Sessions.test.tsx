@@ -514,6 +514,33 @@ test("a reply that did not reach the party waiting is said, and an unknown one a
   expect(screen.queryByText(/reply was delivered/)).toBeNull();
 });
 
+// A TURN THAT GAVE ITS WORK AWAY NAMES THE RUN THAT OWED THE ANSWER, linked, and is
+// not said to have failed to reply: that run owed it from there. Its decision reads in
+// words, like any other. Mutations: leave out the run, or say its reply reached nobody.
+test("a turn that gave its work to another run names it", () => {
+  render(
+    <Router>
+      <SessionAccount
+        row={session({
+          ending: {
+            outcome: "completed",
+            decision: "handed_over",
+            handed_to: "t-taker",
+            delivered_to: "chatlet",
+          },
+        })}
+      />
+    </Router>,
+  );
+  const link = screen.getByRole("link", { name: "t-taker" });
+  expect(link.getAttribute("href")).toContain("live/turns/t-taker");
+  expect(link.closest("p")?.textContent).toBe(
+    "It gave its work to turn t-taker, which owed the answer from there.",
+  );
+  expect(screen.getByText("handed over")).toBeTruthy();
+  expect(screen.queryByText(/did not reach/)).toBeNull();
+});
+
 // A REPLY OWED ON SEVERAL SURFACES NAMES EVERY ONE, delivered or not, so a reader
 // never takes the first writer's answer for the whole of what the turn owed.
 test("a reply owed on several surfaces names every one", () => {

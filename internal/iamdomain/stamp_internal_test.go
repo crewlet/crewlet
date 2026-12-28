@@ -9,6 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -29,7 +30,7 @@ func TestEveryRecordTheWriterBuildsNamesExactlyTheFieldsItCarries(t *testing.T) 
 	)
 	bucket := BucketOf(person)
 	now := func() time.Time { return time.Unix(1_700_000_000, 0).UTC() }
-	session := func(restricted bool) any {
+	opened := func(restricted bool) any {
 		return Session{V: DocumentVersion, Person: person, Epoch: 1,
 			AbsoluteExpiresAt: fleettime.StoredDeadline(now().Add(time.Hour)), ProvedAt: fleettime.New(func() time.Time { return now() }, nil).Proved(),
 			EnrolmentOnly: restricted}
@@ -88,12 +89,16 @@ func TestEveryRecordTheWriterBuildsNamesExactlyTheFieldsItCarries(t *testing.T) 
 		{"a removal", OpRemove, DirectorySubject(), PeopleScope(person), person,
 			nil},
 		{"a session start", OpOpen, SessionSubject("lineage-1"), PeopleScope(person), person,
-			session(false)},
+			opened(false)},
 		{"a session start that may only enrol", OpOpen, SessionSubject("lineage-2"),
-			PeopleScope(person), person, session(true)},
+			PeopleScope(person), person, opened(true)},
 		{"a session start under the issuer's session", OpOpen, SessionSubject("lineage-3"),
 			PeopleScope(person), person, Session{V: DocumentVersion, Person: person, Epoch: 1,
 				AbsoluteExpiresAt: fleettime.StoredDeadline(now().Add(time.Hour)), IssuerSession: "issuer-session-blind"}},
+		{"a session start the issuer is asked about", OpOpen, SessionSubject("lineage-4"),
+			PeopleScope(person), person, Session{V: DocumentVersion, Person: person, Epoch: 1,
+				AbsoluteExpiresAt: fleettime.StoredDeadline(now().Add(time.Hour)),
+				IssuerCheck:       session.IssuerCheck{ID: "check"}}},
 		{"a session end", OpClose, SessionSubject("lineage-1"), PeopleScope(person), person,
 			nil},
 		{"an invalidation", OpInvalidate, InvalidationSubject(), RootScope(), "",
@@ -108,6 +113,7 @@ func TestEveryRecordTheWriterBuildsNamesExactlyTheFieldsItCarries(t *testing.T) 
 		"an issuer link":                             {"RecordEnvelope.Op link"},
 		"an issuer link removed":                     {"RecordEnvelope.Op link"},
 		"a session start under the issuer's session": {"Session.IssuerSession"},
+		"a session start the issuer is asked about":  {"Session.IssuerCheck"},
 		"a sweep": {"Sweep.Closed"},
 	}
 	covered := map[OpKind]bool{OpBarrier: true, OpTrimmed: true, OpGeneration: true}

@@ -31,31 +31,31 @@ type FollowUps interface {
 	FollowUpFired(ctx context.Context, f executordomain.FollowUp, fire time.Time, label string) error
 }
 
-// FollowUpLabel is a follow-up's fire's label: the local minute of a
+// FollowUpLabel is a follow-up's fire's label: the minute of a
 // recurrence's tick ([FireLabel]), and [executordomain.FollowUpOnceLabel] for
 // a one-shot, which fires once whenever it fires.
-func FollowUpLabel(f executordomain.FollowUp, fire time.Time, loc *time.Location) string {
+func FollowUpLabel(f executordomain.FollowUp, fire time.Time) string {
 	if !f.Recurring() {
 		return executordomain.FollowUpOnceLabel
 	}
-	return FireLabel(fire, loc)
+	return FireLabel(fire)
 }
 
 // followUpFire is the fire of f a tick at at sends: a one-shot's instant, or
 // a recurrence's LATEST tick by then (by its until at most), so a seat back
 // from a week down gets one fire, not seven. The row is due, so its next fire
 // is at or before at, and the latest tick at or after it.
-func followUpFire(f executordomain.FollowUp, at time.Time) (time.Time, *time.Location, error) {
+func followUpFire(f executordomain.FollowUp, at time.Time) (time.Time, error) {
 	if !f.Recurring() {
-		return f.Next, time.UTC, nil
+		return f.Next, nil
 	}
 	loc, err := executordomain.FollowUpZone(f.Timezone)
 	if err != nil {
-		return time.Time{}, nil, err
+		return time.Time{}, err
 	}
 	expr, err := cron.Parse(f.Cron)
 	if err != nil {
-		return time.Time{}, nil, err
+		return time.Time{}, err
 	}
 	by := at
 	if f.Until.Before(at) {
@@ -63,9 +63,9 @@ func followUpFire(f executordomain.FollowUp, at time.Time) (time.Time, *time.Loc
 	}
 	latest, ok := expr.Prev(by, loc)
 	if !ok || latest.Before(f.Next) {
-		return f.Next, loc, nil
+		return f.Next, nil
 	}
-	return latest, loc, nil
+	return latest, nil
 }
 
 // followUpKey is a follow-up's fire under label: the follow-up's id is its
@@ -168,7 +168,7 @@ func (s *Scheduler) fireFollowUps(ctx context.Context, company *org.Organization
 // under the same event id ([FollowUpEventID]).
 func (s *Scheduler) fireFollowUp(ctx context.Context, company *org.Organization, f executordomain.FollowUp,
 	at time.Time) fireOutcome {
-	fire, loc, err := followUpFire(f, at)
+	fire, err := followUpFire(f, at)
 	if err != nil {
 		// The writer refused a cron or zone that does not parse, so this is
 		// a build that reads them otherwise: left due, and said.
@@ -196,7 +196,7 @@ func (s *Scheduler) fireFollowUp(ctx context.Context, company *org.Organization,
 			"reason", "the seat has no derivable agent id")
 		return fireNotSent
 	}
-	label := FollowUpLabel(f, fire, loc)
+	label := FollowUpLabel(f, fire)
 	key := followUpKey(f, label)
 	name := fmt.Sprintf("followup %s", f.ID)
 	if companyHeld(ctx, s.held, name, f.Handle) || s.pausedSeat(ctx, agentID, f.Handle, name) {

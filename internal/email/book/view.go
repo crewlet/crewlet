@@ -1,0 +1,99 @@
+package book
+
+import (
+	"errors"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/email"
+)
+
+// View is the book as it stands, which every decision reads and none changes. All its
+// answers in one decision are of one moment. An error of any of them ends the decision.
+type View interface {
+	// Key is the keyed hash of a text, by which rows are found without the text standing
+	// in them. One text has one key for as long as the book lasts, and nobody can make a
+	// key without the secret: the return address of an email of ours is made from one.
+	Key(text string) string
+	// Rows are the rows p asks for, the newest first: by At, and by id where that is equal,
+	// both falling.
+	Rows(p Pick) ([]Row, error)
+	// Due are the rows s asks for, the longest due first: by Due, and by id where that is
+	// equal, both rising.
+	Due(s Span) ([]Row, error)
+	// Held is the places that are held: all of them, and those of rows with this agent in
+	// [Keys].
+	Held(agent string) (company, its Places, err error)
+	// Counts are the numbers of one counter of one scope, as changes left them. One that
+	// no change has written is left out.
+	Counts(scope, counter string) ([]Count, error)
+	// Blocked is why nobody writes first to the address with this key, and empty where
+	// anybody may.
+	Blocked(address string) (why string, err error)
+}
+
+// Places are how many rows hold a place for an answer ([Row.Holds]), and how many of those are
+// of new writers ([Row.New]).
+type Places struct{ All, New int }
+
+// Pick is which rows a decision asks for: those with Key in Column, and none where Key is
+// empty. What else is not set leaves nothing out.
+type Pick struct {
+	Column Column
+	Key    string
+	// Since leaves out what came or was written before.
+	Since  time.Time
+	States []email.State
+	Whos   []email.Who
+	// Most is how many at most, the newest.
+	Most int
+}
+
+// Span is which rows with something to do a decision asks for: those in one of States
+// whose Due is after After and not after Until. Skip leaves out the first ones, and Most is
+// how many come behind them.
+type Span struct {
+	States       []email.State
+	After, Until time.Time
+	Skip, Most   int
+}
+
+// Limits is what one decision is held to. It is made anew for each, so a changed setting
+// counts at once.
+type Limits struct {
+	// Now is the log's clock, and Windows the company's day, week and month.
+	Now     time.Time
+	Windows coord.Windows
+	// Domain is what stands behind the @ of the company's addresses. A company that has taken
+	// email out of its settings has none. Then no email of ours is written, tried or answered,
+	// and everything else goes on.
+	Domain string
+	// Received and Sent are the ceilings of the whole company, nil where there is none.
+	Received, Sent coord.Caps
+	// Agent is the ceilings of one agent, on top of those.
+	Agent func(handle string) (received, sent coord.Caps)
+	// Agents are the handles of all agents there are. Only [Used] asks.
+	Agents func() []string
+	// Space is how many bytes the files of all emails may take.
+	Space int64
+}
+
+// Validate says what is missing of l. Every decision that is held to a limit asks it first,
+// since one that was not given must not read as none.
+func (l Limits) Validate() error {
+	switch {
+	case l.Now.IsZero():
+		return errors.New("book: Limits.Now is not set: a decision needs the clock of the log")
+	case l.Agent == nil || l.Agents == nil:
+		return errors.New("book: Limits.Agent or Limits.Agents is not set: every agent has ceilings of its own")
+	case l.Space <= 0:
+		return errors.New("book: Limits.Space is not set: how many bytes the files of all emails may take")
+	}
+	if err := l.Windows.Validate(); err != nil {
+		return err
+	}
+	if err := l.Received.Validate(); err != nil {
+		return err
+	}
+	return l.Sent.Validate()
+}

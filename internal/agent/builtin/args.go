@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -12,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/caveat"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/providers/llm"
@@ -435,6 +435,10 @@ var sandboxConditions = map[sandbox.Why]conditionSaid{
 	sandbox.WhyConfiguration: {clause: "the coding sandbox isn't set up for this",
 		person: "The coding sandbox isn't set up for this. An administrator needs " +
 			"to fix its setup.", stuck: true},
+	sandbox.WhySignInAddress: {clause: "a settings file in the coding sandbox may name " +
+		"another address for its model's sign-in",
+		person: "A settings file in the coding sandbox may name another address for its " +
+			"model's sign-in. An administrator needs to fix its setup.", stuck: true},
 	sandbox.WhySetupUnavailable: {clause: "a download the coding sandbox's setup " +
 		"makes failed for now",
 		person: "A download the coding sandbox's setup makes failed for now. " +
@@ -574,6 +578,17 @@ func nodeFailure(ctx context.Context, tool string, err error, stopped, fact stri
 	return faulted(ctx, tool, err, sentence(stopped+": "+faultSaid+".", fact))
 }
 
+// nodeWriteFailure is [nodeFailure] for a write to the estate, whose fact says what is
+// true and safe where nobody knows whether it landed: one a data node was sent and
+// never answered ([estate.ErrOutcomeUnknown]) is unknown, not this node's fault.
+func nodeWriteFailure(ctx context.Context, tool string, err error, stopped, fact string) tools.Result {
+	if errors.Is(err, estate.ErrOutcomeUnknown) {
+		return tools.Result{Output: sentence(tool+": "+Unanswered+".", fact), Failed: true,
+			Cause: UnknownCause("", err)}
+	}
+	return nodeFailure(ctx, tool, err, stopped, fact)
+}
+
 // sentence joins the clauses of a failure's sentence that are present, one
 // space apart.
 func sentence(clauses ...string) string {
@@ -658,12 +673,11 @@ func writeCause(actor Actor, err error) error {
 
 // UnknownCause is the error a write's failed result carries beneath its class:
 // the error itself, or, when the outcome is UNKNOWN, an [UnknownOutcome]
-// wrapping it under operation opID. Two errors are unknown:
-//
-//   - a walking gesture stopped at an unknown step ([worklet.ErrStepUnresolved]);
-//   - a write the estate's router SENT and never heard back about
-//     ([estate.ErrOutcomeUnknown]): each silent node may have run it.
-//
+// wrapping it under operation opID: a walking gesture stopped at an unknown step
+// ([worklet.ErrStepUnresolved]), a write the estate's router SENT and never
+// heard back about ([estate.ErrOutcomeUnknown]), which each silent node may have
+// run, or a decision about an email whose record nobody vouches for
+// ([emaildomain.ErrUnsure]).
 // A caller answering in status codes owes an unknown its own answer (read back,
 // or retry the same operation), where the bare error read as a refusal or a
 // fault; the error stays inside for errors.Is. EXPORTED for the human write
@@ -673,10 +687,17 @@ func UnknownCause(opID string, err error) error {
 	case errors.Is(err, worklet.ErrStepUnresolved):
 		return &UnknownOutcome{OpID: opID,
 			Unvouched: errors.Is(err, worklet.ErrStepUnvouched), Err: err}
-	case errors.Is(err, estate.ErrOutcomeUnknown):
+	case errors.Is(err, estate.ErrOutcomeUnknown), errors.Is(err, emaildomain.ErrUnsure):
 		return &UnknownOutcome{OpID: opID, Err: err}
 	}
 	return err
+}
+
+// mayHaveLanded reports a write some data node was sent and never answered, a push to
+// a Gitlet node included, whose silence its router says of the nodes ([estate.ErrUnserved]).
+func mayHaveLanded(err error) bool {
+	var unserved *estate.ErrUnserved
+	return errors.Is(err, estate.ErrOutcomeUnknown) || errors.As(err, &unserved) && unserved.Silent()
 }
 
 // Unanswered is how a write the estate's router sent and never heard back
@@ -703,11 +724,6 @@ func clip(s string) string {
 }
 
 func sortStrings(s []string) { slices.Sort(s) }
-
-func sortedKeys(m map[string]string) []string {
-	out := slices.Sorted(maps.Keys(m))
-	return out
-}
 
 // argIntValue and argFloatValue read a number, reporting whether they COULD.
 // Not [argInt] and [argFloat]: both answer a fallback for an unreadable value,

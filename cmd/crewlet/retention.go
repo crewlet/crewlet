@@ -17,7 +17,6 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/statelog"
-	"github.com/crewlet/crewlet/internal/words"
 )
 
 // `crewlet retention` — what the log holds, why, and the gestures that change it.
@@ -32,17 +31,10 @@ import (
 // coordination bucket on a broker embedded in the engine, which binds NO SOCKET
 // on the default topology, so the answer comes from a process that holds it.
 
-// THE NINE VERBS, and seven of them are node-client commands for `backup`'s
-// reason. TWO ARE NOT, and each is an exception with its own cause:
-//
-//   - `set-capacity` and `maintenance` need every node OUT of normal service,
-//     and a node-client command needs one in it. They run against a node in a
-//     maintenance mode, whose API is the mode's own control surface — see
-//     capacity.go, and note that the procedure itself is stated once, in
-//     internal/statelog.
-//   - `verify --restore` reads a backup ARTEFACT off disk. The whole point is
-//     that the artefact alone is enough, so asking a running node would be
-//     asking the thing under test to test itself.
+// ALL BUT ONE ARE NODE-CLIENT COMMANDS, for `backup`'s reason. `verify --restore`
+// reads a backup ARTEFACT off disk (retentionverify.go): the whole point is that
+// the artefact alone is enough, so asking a running node would be asking the thing
+// under test to test itself.
 
 // runRetention dispatches the group.
 func runRetention(environ config.Source, args []string, stdout, stderr io.Writer) error {
@@ -58,18 +50,18 @@ func runRetention(environ config.Source, args []string, stdout, stderr io.Writer
 		return retentionGate(environ, rest, stdout, stderr, true)
 	case "readmit":
 		return retentionGate(environ, rest, stdout, stderr, false)
+	case "retire":
+		return retentionRetire(environ, rest, stdout, stderr)
 	case "reanchor":
 		return retentionReanchor(environ, rest, stdout, stderr)
+	case "adopt-snapshot":
+		return retentionAdoptSnapshot(environ, rest, stdout, stderr)
 	case "verify":
 		return retentionVerify(rest, stdout, stderr)
-	case "set-capacity":
-		return retentionSetCapacity(environ, rest, stdout, stderr)
-	case "maintenance":
-		return retentionMaintenance(environ, rest, stdout, stderr)
 	case "", "help":
 		fmt.Fprintln(stderr, "usage: crewlet retention "+
-			"status|snapshots|ack|evict|readmit|reanchor|verify|"+
-			"set-capacity|maintenance [<config.yaml>] [-api URL]")
+			"status|snapshots|ack|evict|readmit|retire|reanchor|adopt-snapshot|"+
+			"verify [<config.yaml>] [-api URL]")
 		return flag.ErrHelp
 	default:
 		return fmt.Errorf("unknown retention command %q", sub)
@@ -94,6 +86,10 @@ type retentionReport struct {
 	BackupOwner      string    `json:"backup_owner"`
 	RegisterReadable bool      `json:"register_readable"`
 
+	// PresenceReadable is that the node could tell which nodes are live or
+	// away.
+	PresenceReadable bool `json:"presence_readable"`
+
 	// ReadLevel is the level the node served this document at, and it is
 	// PRINTED rather than merely decoded: the whole point of the field is
 	// that a document which cannot claim an age looks identical to one
@@ -106,50 +102,6 @@ type retentionReport struct {
 	Snapshots []retentionSnapshot `json:"snapshots"`
 	Replica   retentionReplicaRow `json:"replica"`
 	Alarms    []retentionAlarm    `json:"alarms"`
-
-	// Maintenance is every capacity operation holding the fleet, the
-	// oldest first, and empty when there is none: a window is per log, and
-	// two can be open at once.
-	Maintenance []maintenanceRow `json:"maintenance"`
-
-	// MaintenanceUnread is every log whose window the node couldn't read,
-	// which is not a log with no window open.
-	MaintenanceUnread []string `json:"maintenance_unread"`
-}
-
-// maintenanceRow is one open capacity operation, as `retention status`
-// renders it.
-//
-// NOT NAMED `retentionMaintenance`, which is the VERB `crewlet retention
-// maintenance` in capacity.go — a type and a command with one name in one
-// package is a compile error today and would have been a reader's error every
-// day after.
-type maintenanceRow struct {
-	Stream              string    `json:"stream"`
-	OperationID         string    `json:"operation_id"`
-	Phase               string    `json:"phase"`
-	Attempt             int       `json:"attempt"`
-	TargetMaxBytes      uint64    `json:"target_max_bytes"`
-	OriginalMaxBytes    uint64    `json:"original_max_bytes"`
-	Since               time.Time `json:"since"`
-	By                  string    `json:"by"`
-	OperatorID          string    `json:"operator_id"`
-	ParticipantsMissing []string  `json:"participants_missing"`
-	AdmissionsBlocking  []string  `json:"admissions_blocking"`
-	Blocked             string    `json:"blocked"`
-
-	// AcksUnread and AdmissionsUnread say the node couldn't read what the
-	// two lists above are formed from, and neither list is then empty: it is
-	// unknown, and this command says so rather than printing a list.
-	AcksUnread       bool `json:"acks_unread"`
-	AdmissionsUnread bool `json:"admissions_unread"`
-
-	// BlockedDetail is the node's sentence for Blocked, which is what this
-	// command prints: who blocked the window and what clears it.
-	BlockedDetail string `json:"blocked_detail"`
-
-	// AbandonedBy is who abandoned it, once somebody has.
-	AbandonedBy capacityParty `json:"abandoned_by"`
 }
 
 // retentionDomain is one registered domain's row.
@@ -191,6 +143,7 @@ type retentionDomain struct {
 		Seq      uint64 `json:"seq"`
 		Rows     string `json:"rows"`
 		Furthest bool   `json:"furthest"`
+		Read     uint64 `json:"read"`
 	} `json:"lost_records"`
 
 	// EvictionsUnreadable says the answering node could not read this
@@ -234,6 +187,9 @@ type retentionNode struct {
 	Counted bool      `json:"counted"`
 	Live    bool      `json:"live"`
 	At      time.Time `json:"at"`
+
+	// Away is what it does where it takes no work and isn't gone.
+	Away *awayNodeView `json:"away"`
 
 	// Evicted is the node's tombstone, absent when it has none.
 	Evicted *retentionEviction `json:"evicted"`
@@ -309,6 +265,14 @@ type retentionAlarm struct {
 	Detail  string                 `json:"detail"`
 	Remedy  string                 `json:"remedy"`
 	Domains []retentionAlarmDomain `json:"domains"`
+	Entries []retentionAlarmEntry  `json:"entries"`
+}
+
+// retentionAlarmEntry is one model, MCP server or node an alarm stands on
+// ([statelog.AlarmEntry]).
+type retentionAlarmEntry struct {
+	Key    string `json:"key"`
+	Detail string `json:"detail"`
 }
 
 // retentionAlarmDomain is one measurement an alarm stands on and the logs it
@@ -340,74 +304,6 @@ func retentionStatus(environ config.Source, args []string, stdout, stderr io.Wri
 	var report retentionReport
 	if err := client.get(context.Background(), "/query/retention", &report); err != nil {
 		return err
-	}
-
-	// MAINTENANCE ABOVE EVERYTHING, because while it is open the fleet is
-	// held: no node starts in service, and every node restarted for it runs
-	// no seats, duties, scheduler or write routes. An operator reading a
-	// blocked trim without knowing that goes looking for the wrong thing.
-	// ONLY A NODE IN SERVICE ANSWERS THIS, so the line says what holds the
-	// fleet: "no publisher is running anywhere" was false of the node
-	// printing it. EVERY WINDOW, each waiting on its own nodes.
-	for _, m := range report.Maintenance {
-		fmt.Fprintf(stdout, "MAINTENANCE IS OPEN on %s: no node starts in service "+
-			"until it closes.\n", m.Stream)
-		fmt.Fprintf(stdout, "  phase %s, attempt %d, open since %s",
-			m.Phase, m.Attempt, m.Since.UTC().Format(time.RFC3339))
-		if m.By != "" {
-			fmt.Fprintf(stdout, ", run by %s", describeAuthor(m.By, m.OperatorID))
-		}
-		fmt.Fprintln(stdout, ".")
-		if m.Blocked != "" {
-			fmt.Fprintf(stdout, "  BLOCKED, and it needs a person, not time. %s\n",
-				m.BlockedDetail)
-		}
-		if m.AbandonedBy.By != "" {
-			fmt.Fprintf(stdout, "  abandoned by %s.\n", m.AbandonedBy.describe())
-		}
-		// AN ADMISSION FIRST: it holds a window at opened whoever has
-		// restarted, and it is the one thing no participant owes, so a
-		// page that named only who it waits on read as every node owing
-		// something while one node's stale claim held the window. WHAT
-		// THE NODE COULDN'T READ IS SAID AS THAT: printed as an empty
-		// list, an unread register read as nobody owing anything.
-		switch {
-		case m.AdmissionsUnread:
-			fmt.Fprintln(stdout, "  couldn't read whether an admission is holding it.")
-		case len(m.AdmissionsBlocking) > 0:
-			fmt.Fprintf(stdout, "  held by an admission from %s: nothing is "+
-				"sent while it stands.\n", words.And(m.AdmissionsBlocking))
-		}
-		switch {
-		case m.AcksUnread:
-			fmt.Fprintln(stdout, "  couldn't read which nodes have restarted for it, "+
-				"so who it's waiting on is unknown.")
-		case len(m.ParticipantsMissing) > 0:
-			fmt.Fprintf(stdout, "  waiting on %s.\n", words.And(m.ParticipantsMissing))
-		case len(m.AdmissionsBlocking) == 0 && !m.AdmissionsUnread:
-			// NOBODY OUTSTANDING IS NOT PROGRESS: it is the
-			// operation waiting on whoever ran the verb, and
-			// printing nothing here reads as "nearly done".
-			fmt.Fprintln(stdout, "  no acknowledgement is outstanding: this "+
-				"operation is waiting on its operator.")
-		}
-		fmt.Fprintln(stdout)
-	}
-
-	// A WINDOW THE NODE COULDN'T READ IS NOT A LOG WITH NO WINDOW, and said
-	// beside the open ones because it may be one: the read that fails is the
-	// coordination read, during the outage this is often run in. Said as what
-	// the answering node knows: it is in service itself, and a data node
-	// restarted now meets the same read at its boot.
-	if unread := report.MaintenanceUnread; len(unread) > 0 {
-		stream, which := "<log>", " for one of them"
-		if len(unread) == 1 {
-			stream, which = unread[0], ""
-		}
-		fmt.Fprintf(stdout, "This node couldn't read whether a capacity window "+
-			"is open on %s. A data node restarted now won't start in service "+
-			"until it can read it. `crewlet retention maintenance status -stream "+
-			"%s` asks again%s.\n\n", words.And(unread), stream, which)
 	}
 
 	// A DOMAIN THIS NODE REFUSES, BEFORE ANYTHING ELSE ABOUT IT: every
@@ -450,6 +346,10 @@ func retentionStatus(environ config.Source, args []string, stdout, stderr io.Wri
 	if !report.RegisterReadable {
 		fmt.Fprintln(stdout, "The fleet register could not be listed, so the node "+
 			"block below is what could be read rather than the fleet.")
+	}
+	if !report.PresenceReadable {
+		fmt.Fprintln(stdout, "This node could not read which nodes are live or away, "+
+			"so LIVE below says neither (?). Ask again once coordination answers.")
 	}
 	// AN EVICTION THIS NODE COULD NOT READ IS NOT A NODE THAT WAS NEVER
 	// EVICTED, and the node block alone prints the two identically.
@@ -557,7 +457,7 @@ func retentionWatermarks(w io.Writer, report retentionReport, only string) {
 // ([statelog.DomainReport.LostRecords]), as it judges the alarm; nothing where there
 // is none.
 func retentionLostTails(w io.Writer, report retentionReport, only string) {
-	headed := false
+	headed, read := false, false
 	for _, d := range report.Domains {
 		if (only != "" && d.Domain != only) || len(d.LostRecords) == 0 {
 			continue
@@ -572,12 +472,20 @@ func retentionLostTails(w io.Writer, report retentionReport, only string) {
 			if at.Furthest {
 				said += ", the furthest"
 			}
+			if at.Read > 0 {
+				said += fmt.Sprintf(", had read %d", at.Read)
+				read = true
+			}
 			fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\n", stream, last, at.NodeID, at.Seq, said)
 			stream, last = "", ""
 		}
 	}
 	if headed {
 		fmt.Fprintln(w, "Re-anchor all of them on one node. The others replace their whole database with its.")
+		if read {
+			fmt.Fprintln(w, "A node that had read more than its rows hold may have a snapshot of it. Before you re-anchor "+
+				"anywhere else, look on that node: `crewlet retention reanchor -stream <log>` there says what it can put back.")
+		}
 	}
 }
 
@@ -597,6 +505,18 @@ func rowsStandingText(rows string) string {
 	return rows
 }
 
+// liveCell is n's LIVE cell: what it does where it takes no work, since an eviction is refused then
+// too unless it is stopped, and "?" where the node asked couldn't tell.
+func (r retentionReport) liveCell(n retentionNode) string {
+	switch {
+	case !r.PresenceReadable:
+		return "?"
+	case n.Away != nil:
+		return strings.TrimPrefix(n.Away.doing(), "is ")
+	}
+	return yesNo(n.Live)
+}
+
 // retentionNodes prints the fleet's own rows.
 func retentionNodes(w io.Writer, report retentionReport) {
 	if len(report.Nodes) == 0 {
@@ -613,7 +533,7 @@ func retentionNodes(w io.Writer, report retentionReport) {
 			// boot is not one: it holds no presence lease yet, and
 			// what keeps its tail is its own pin, under min_hold.)
 			fmt.Fprintf(w, "%s\t-\t-\t-\t-\t-\t-\t%s\t%s\t%s\n",
-				n.NodeID, yesNo(n.Counted), yesNo(n.Live), noteOrStamp(n))
+				n.NodeID, yesNo(n.Counted), report.liveCell(n), noteOrStamp(n))
 			continue
 		}
 		// SORTED, because the writer keys the block by domain and a map's
@@ -639,7 +559,7 @@ func retentionNodes(w io.Writer, report retentionReport) {
 			}
 			fmt.Fprintf(w, "%s\t%s\t%d\t%d\t%d\t%s\t%d\t%s\t%s\t%s\n",
 				name, domain, d.Generation, d.Seq, d.AppliedThrough, d.lagCell(),
-				d.Deferred, yesNo(n.Counted), yesNo(n.Live), note)
+				d.Deferred, yesNo(n.Counted), report.liveCell(n), note)
 		}
 	}
 }
@@ -679,8 +599,8 @@ func retentionAlarms(stderr io.Writer, report retentionReport) error {
 		len(report.Alarms), report.NodeID)
 }
 
-// printRetentionAlarm prints one alarm: its kind and measurement, the logs it
-// stands on, and its remedy.
+// printRetentionAlarm prints one alarm: its kind and measurement, the logs, models,
+// MCP servers or nodes it stands on, and its remedy.
 //
 // ONE MEASUREMENT IS FOLDED INTO THE HEADLINE. An alarm whose only entry's
 // measurement is the headline's printed that sentence twice, once as the
@@ -698,6 +618,11 @@ func printRetentionAlarm(w io.Writer, alarm retentionAlarm) {
 	fmt.Fprintf(w, "%s: %s\n", alarm.Kind, alarm.Detail)
 	for _, d := range alarm.Domains {
 		fmt.Fprintf(w, "  %s: %s\n", alarmLog(d), d.Detail)
+	}
+	if len(alarm.Entries) > 1 { // One alone is the headline, which names it.
+		for _, e := range alarm.Entries {
+			fmt.Fprintf(w, "  %s: %s\n", e.Key, e.Detail)
+		}
 	}
 	fmt.Fprintf(w, "  %s\n", alarm.Remedy)
 }
@@ -840,11 +765,10 @@ func retentionGate(environ config.Source, args []string, stdout, stderr io.Write
 				"finish it on the logs it did not reach; empty starts a new one")
 		if evict {
 			force = fs.Bool("force", false,
-				"evict past the live-lease judgement: a node that still holds a "+
-					"presence lease (one wedged in a way that still renews it), or "+
-					"one whose lease this node cannot read (503 eviction_unjudged); "+
-					"only when you know it is gone, or on the node itself, to "+
-					"give up its rows")
+				"evict a node that still shows as live or away (one that won't "+
+					"stop, or isn't coming back), or one this node cannot look for "+
+					"(503 eviction_unjudged); only when you know it is gone, or on "+
+					"the node itself, to give up its rows")
 		}
 	})
 	if err != nil {
@@ -933,6 +857,9 @@ func retentionGate(environ config.Source, args []string, stdout, stderr io.Write
 		return err
 	}
 	fmt.Fprintf(stdout, "%s %s (operation %s)\n", verb, node, answer.OpID)
+	if answer.GivesUp != "" {
+		fmt.Fprintf(stdout, "  %s.\n", answer.GivesUp)
+	}
 	// retry is a log the same command finishes NOW, and keep one it finishes
 	// once what its own line names is done — both under this gesture's own
 	// operation id, never a fresh one.
@@ -962,6 +889,9 @@ func retentionGate(environ config.Source, args []string, stdout, stderr io.Write
 			fmt.Fprintf(stdout, "  %s: not written (%s): %s\n", d.Domain, d.Reason, d.Error)
 		default:
 			fmt.Fprintf(stdout, "  %s: no outcome: %s\n", d.Domain, d.Error)
+		}
+		if d.GivesUp != "" {
+			fmt.Fprintf(stdout, "    %s\n", d.GivesUp)
 		}
 		// WHAT TO DO ABOUT A LOG THE GESTURE DID NOT FINISH, or one whose
 		// record waits on a reanchor: the node's
@@ -1050,6 +980,32 @@ func retentionGate(environ config.Source, args []string, stdout, stderr io.Write
 	return nil
 }
 
+// retentionRetire is `crewlet retention retire`: a node id gone for good, for
+// which nothing waits from then on (the node's own running again voids it).
+// Fleet-wide, so it names no log.
+func retentionRetire(environ config.Source, args []string, stdout, stderr io.Writer) error {
+	node, rest := splitSubject(args)
+	var confirm *string
+	client, err := nodeClientFor(environ, rest, "retention retire", stderr, func(fs *flag.FlagSet) {
+		confirm = fs.String("confirm", "", "repeat the node id")
+	})
+	if err != nil {
+		return err
+	}
+	if node == "" || *confirm != node {
+		fmt.Fprintln(stderr, "usage: crewlet retention retire <node-id> -confirm <node-id>")
+		return errors.New("retiring a node asserts that no process will run under its id again. " +
+			"Repeat the node id")
+	}
+	path := "/worklet/retention/retire?" + url.Values{"node": {node}, "confirm": {node}}.Encode()
+	if err = client.post(context.Background(), path, nil); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(stdout, "%s is retired: nothing waits for what it can read. If it runs again under "+
+		"its id, it counts again.\n", node)
+	return err
+}
+
 // gateAnswer is the gate routes' answer as this command reads it — a shape of
 // its own, for [retentionReport]'s reason.
 type gateAnswer struct {
@@ -1058,6 +1014,10 @@ type gateAnswer struct {
 	OpID     string       `json:"op_id"`
 	Complete bool         `json:"complete"`
 	Domains  []gateDomain `json:"domains"`
+
+	// GivesUp is the node's sentence on as of when it is known what an
+	// evicted node had read.
+	GivesUp string `json:"gives_up"`
 }
 
 // gateDomain is one log's answer: an outcome and its position, or the reason
@@ -1077,6 +1037,10 @@ type gateDomain struct {
 	// absence is observable rather than a zero position that reads as a
 	// record at the log's origin.
 	Position *gatePosition `json:"position"`
+
+	// GivesUp is the node's sentence on what the evicted node had read of
+	// this log that the log doesn't hold.
+	GivesUp string `json:"gives_up"`
 
 	Reason string `json:"reason"`
 	Error  string `json:"error"`
@@ -1150,9 +1114,9 @@ func gateAdvice(actions []string, c gateAdviceContext) []string {
 		case statelog.GateReanchor:
 			out = append(out, "crewlet retention reanchor -stream "+c.stream+
 				", then run this again with "+c.again)
-		case statelog.GateSetCapacity:
-			out = append(out, "crewlet retention set-capacity "+c.stream+
-				" <bytes> -confirm <bytes>, then run this again with "+c.again)
+		case statelog.GateMoreRoom:
+			out = append(out, "give "+c.stream+" more room with `crewlet fleet set`, then "+
+				"run this again with "+c.again)
 		case statelog.GateWait:
 			if line := waitAdvice(c.refusal); line != "" {
 				out = append(out, line)
@@ -1164,9 +1128,9 @@ func gateAdvice(actions []string, c gateAdviceContext) []string {
 
 // waitAdvice is where to watch what a refusal's `wait` waits on — keyed on the
 // REFUSAL, never on the verb, because three refusals send it and each waits on
-// something else: an eviction's on the node's lease lapsing, a readmission's on
-// the node catching up, and either gesture's `not_publishing` on the fleet
-// leaving a capacity window. Keyed on the verb, a gesture refused
+// something else: an eviction's on the node being gone, a readmission's on
+// the node catching up, and either gesture's `not_publishing` on that node
+// leaving maintenance mode. Keyed on the verb, a gesture refused
 // `not_publishing` was told to watch a lease or a position that had nothing to
 // do with it.
 //
@@ -1175,16 +1139,15 @@ func gateAdvice(actions []string, c gateAdviceContext) []string {
 func waitAdvice(refusal string) string {
 	switch refusal {
 	case "eviction_refused":
-		return "its LIVE column in `crewlet retention status` reads no once the " +
-			"lease has lapsed; then run this again"
+		return "its LIVE column in `crewlet retention status` reads no once it is " +
+			"gone; then run this again"
 	case "readmission_refused":
 		return "its SEQ in `crewlet retention status`, at the domain's own GEN, " +
 			"says when it has caught up, and `crewlet retention snapshots` whether " +
 			"a peer can donate one; then run this again"
 	case "not_publishing":
-		return "`crewlet retention status` leads with the capacity window while it " +
-			"is open; once the fleet has been restarted into normal mode, run this " +
-			"again"
+		return "it is in maintenance mode while the company's files are moved: once " +
+			"it has been restarted into normal mode, run this again"
 	}
 	return ""
 }

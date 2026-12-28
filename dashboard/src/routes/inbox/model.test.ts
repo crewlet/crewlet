@@ -506,9 +506,14 @@ describe("a code notice's card", () => {
     const row: InboxRow = { kind: "change", key: "change:r-1", at: n.at, notice: n };
     expect(rowItem(row)).toEqual({ id: "item-7" });
     expect(rowKey(row)).toBe("LEAD-7");
-    // A VENDOR'S ITEM is addressed by its key too, as a turn's is.
-    const jira = { ...change, work_item: { backend: "jira", id: "10042", key: "ENG-4" } };
-    expect(changeCard(codeExtra({ change: jira })).item).toEqual({ id: "10042", key: "ENG-4" });
+    // ANOTHER TRACKER'S ITEM is no task to open, and the row still says its key.
+    const jira = codeExtra({
+      change: { ...change, work_item: { backend: "jira", id: "10042", key: "ENG-4" } },
+    });
+    expect(changeCard(jira).item).toBeNull();
+    expect(changeCard(jira).itemKey).toBe("ENG-4");
+    expect(rowItem({ ...row, notice: jira })).toBeNull();
+    expect(rowKey({ ...row, notice: jira })).toBe("ENG-4");
     expect(changeCard(codeExtra()).item).toBeNull();
   });
 
@@ -1103,18 +1108,23 @@ describe("what was answered", () => {
         seat({
           activity: "working",
           turns: [
-            { work_item: { id: "t-20", key: "LEAD-20" }, started_at: "2026-09-30T11:05:00Z" },
+            {
+              work_item: { backend: "native", id: "t-20", key: "LEAD-20" },
+              started_at: "2026-09-30T11:05:00Z",
+            },
           ],
         }),
       ),
     ).toEqual({ state: "acting", at: "2026-09-30T11:05:00Z" });
-    // ON ANOTHER TASK IS NOT ON THIS ONE.
-    expect(
-      followThrough(
-        answered(),
-        seat({ activity: "working", turns: [{ work_item: { id: "t-9", key: "LEAD-9" } }] }),
-      ),
-    ).toEqual({ state: "waiting" });
+    // ON ANOTHER TASK IS NOT ON THIS ONE, and nor is another tracker's item of its key.
+    for (const on of [
+      { backend: "native", id: "t-9", key: "LEAD-9" },
+      { backend: "jira", id: "10042", key: "LEAD-20" },
+    ]) {
+      expect(
+        followThrough(answered(), seat({ activity: "working", turns: [{ work_item: on }] })),
+      ).toEqual({ state: "waiting" });
+    }
     expect(followThrough(answered(), seat({ paused: { at: "x" } }))).toEqual({
       state: "held",
       reason: "paused",

@@ -31,6 +31,9 @@ import (
 	"github.com/crewlet/crewlet/internal/store/storetest"
 )
 
+// activated is when the settings of every test's node were.
+var activated = time.Date(2026, 12, 1, 9, 30, 0, 123456000, time.UTC)
+
 // pinned is the clock every test runs on, because two schemes sign a timestamp
 // checked against a replay window: the real clock would need sleeping.
 //
@@ -162,9 +165,8 @@ func edgeStore(t *testing.T) *store.DB {
 func newEdgeOn(t *testing.T, db *store.DB, opts ...func(*webhooks.Options)) *edge {
 	t.Helper()
 	secrets := &webhooks.Secrets{
-		GitHub: "gh-secret", GitLab: gitlabSecret,
-		Jira: "jira-secret", Confluence: "conf-secret", ConfluenceToken: "EXAMPLECONFLUENCETOKEN0000", ForgeAppID: "app-123",
-		Datadog:    "EXAMPLEDATADOGTOKEN0000000",
+		Jira:       "jira-secret",
+		Confluence: "conf-secret", ConfluenceToken: "EXAMPLECONFLUENCETOKEN0000", ForgeAppID: "app-123",
 		Slack:      map[string]string{"ceo": "slack-secret"},
 		ForgeSites: map[string]string{"jira": ownSite, "confluence": ownSite},
 	}
@@ -194,11 +196,9 @@ func newEdgeOn(t *testing.T, db *store.DB, opts ...func(*webhooks.Options)) *edg
 		Publisher:  e.published,
 		Claims:     e.claims,
 		Configured: func() bool { return configured },
-		// A flow that completes nothing. The landing cases that are about
-		// a creation hand in their own.
-		AppFlow: &stubFlow{},
-		Now:     func() time.Time { return pinned },
-		Keys:    testKeys(t),
+		SettingsAt: func() time.Time { return activated },
+		Now:        func() time.Time { return pinned },
+		Keys:       testKeys(t),
 		// No case reaches a site: a Cloud site named by url answers here.
 		CloudIDs: &siteIDs{ids: map[string]string{}},
 	}
@@ -255,16 +255,8 @@ func hexMAC(secret string, body []byte) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// githubDelivery is a signed GitHub request. Every source has one of these, so
+// jiraDelivery is a signed Jira request. Every source has one of these, so
 // a test that wants "a valid delivery" never hand-assembles a signature.
-func githubDelivery(body []byte, secret string) map[string]string {
-	return map[string]string{
-		"X-Hub-Signature-256": "sha256=" + hexMAC(secret, body),
-		"X-GitHub-Event":      "issues",
-		"X-GitHub-Delivery":   "delivery-1",
-	}
-}
-
 func jiraDelivery(body []byte, secret string) map[string]string {
 	return map[string]string{
 		"X-Hub-Signature":                "sha256=" + hexMAC(secret, body),
@@ -285,8 +277,8 @@ func slackDelivery(body []byte, secret string, at time.Time) map[string]string {
 	}
 }
 
-var issueBody = []byte(`{"action":"opened","issue":{"number":7,"title":"Broken"},` +
-	`"sender":{"login":"octocat"},"repository":{"full_name":"acme/widgets"}}`)
+var issueBody = []byte(`{"webhookEvent":"jira:issue_created","user":{"displayName":"Sam"},` +
+	`"issue":{"key":"OPS-7","fields":{"summary":"Broken"}}}`)
 
 // --- the invariants every route shares -------------------------------------
 
@@ -307,8 +299,6 @@ func TestAnUnverifiedDeliveryIsNeverParsed(t *testing.T) {
 	garbage := []byte("{this is not json")
 
 	for _, route := range []struct{ name, path string }{
-		{"github", "/webhooks/github"},
-		{"gitlab", "/webhooks/gitlab"},
 		{"jira", "/webhooks/jira"},
 		{"confluence", "/webhooks/confluence"},
 	} {
@@ -317,12 +307,7 @@ func TestAnUnverifiedDeliveryIsNeverParsed(t *testing.T) {
 			// A wrong signature over a body that could never parse. Both
 			// checks would reject it; only the order decides which does.
 			got := e.post(t, route.path, garbage, map[string]string{
-				"X-Hub-Signature-256": "sha256=" + hexMAC("wrong", garbage),
-				"X-Hub-Signature":     "sha256=" + hexMAC("wrong", garbage),
-				"webhook-signature":   "v1,bm90LWEtc2lnbmF0dXJl",
-				"webhook-id":          "msg_1",
-				"webhook-timestamp":   strconv.FormatInt(pinned.Unix(), 10),
-				"X-GitHub-Event":      "issues",
+				"X-Hub-Signature": "sha256=" + hexMAC("wrong", garbage),
 			}).Code
 			if got == http.StatusBadRequest {
 				t.Fatalf("%s answered 400, so it decoded an unverified body "+
@@ -343,8 +328,6 @@ func TestAnUnsignedDeliveryReachesNothing(t *testing.T) {
 	// connected dashboard — without ever waking an agent, which is what
 	// made this hole invisible when it was open.
 	for _, route := range []struct{ path, header string }{
-		{"/webhooks/github", "X-Hub-Signature-256"},
-		{"/webhooks/gitlab", "webhook-signature"},
 		{"/webhooks/jira", "X-Hub-Signature"},
 		{"/webhooks/confluence", "X-Hub-Signature"},
 		{"/webhooks/slack/ceo", "X-Slack-Signature"},
@@ -388,7 +371,6 @@ func TestARouteWithNoSecretHoldsTheDelivery(t *testing.T) {
 	// missing is on this side. The delivery waits at the provider and flows
 	// the moment somebody sets the secret.
 	for _, route := range []string{
-		"/webhooks/github", "/webhooks/gitlab",
 		"/webhooks/jira", "/webhooks/confluence", "/webhooks/slack/ceo",
 		"/webhooks/forge",
 	} {
@@ -491,7 +473,7 @@ func TestAnUnconfiguredNodeHoldsTheDeliveryBriefly(t *testing.T) {
 	e := newEdge(t)
 	*e.configured = false
 
-	res := e.post(t, "/webhooks/github", issueBody, githubDelivery(issueBody, "gh-secret"))
+	res := e.post(t, "/webhooks/jira", issueBody, jiraDelivery(issueBody, "jira-secret"))
 	if res.Code != http.StatusServiceUnavailable {
 		t.Fatalf("got %d, want 503", res.Code)
 	}
@@ -509,7 +491,7 @@ func TestABodyThatIsNotAnObjectIsRefused(t *testing.T) {
 	e := newEdge(t)
 	for _, body := range []string{`[1,2,3]`, `"a string"`, `null`, `not json`} {
 		raw := []byte(body)
-		res := e.post(t, "/webhooks/github", raw, githubDelivery(raw, "gh-secret"))
+		res := e.post(t, "/webhooks/jira", raw, jiraDelivery(raw, "jira-secret"))
 		if res.Code != http.StatusBadRequest {
 			t.Errorf("body %q got %d, want 400", body, res.Code)
 		}
@@ -552,7 +534,7 @@ func TestABodyOverTheCapIsRefusedBeforeItIsBuffered(t *testing.T) {
 	for i := range huge {
 		huge[i] = 'x'
 	}
-	res := e.post(t, "/webhooks/github", huge, githubDelivery(huge, "gh-secret"))
+	res := e.post(t, "/webhooks/jira", huge, jiraDelivery(huge, "jira-secret"))
 	if res.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("got %d, want 413", res.Code)
 	}
@@ -561,7 +543,7 @@ func TestABodyOverTheCapIsRefusedBeforeItIsBuffered(t *testing.T) {
 func TestAVerifiedDeliveryReachesAllThreeSurfaces(t *testing.T) {
 	t.Parallel()
 	e := newEdge(t)
-	res := e.post(t, "/webhooks/github", issueBody, githubDelivery(issueBody, "gh-secret"))
+	res := e.post(t, "/webhooks/jira", issueBody, jiraDelivery(issueBody, "jira-secret"))
 	if res.Code != http.StatusOK {
 		t.Fatalf("got %d, want 200: %s", res.Code, res.Body)
 	}
@@ -573,21 +555,21 @@ func TestAVerifiedDeliveryReachesAllThreeSurfaces(t *testing.T) {
 	if ev.Type != "raw_webhook" {
 		t.Errorf("published %q, want raw_webhook", ev.Type)
 	}
-	if ev.Source != "github" {
-		t.Errorf("source = %q, want github", ev.Source)
+	if ev.Source != "jira" {
+		t.Errorf("source = %q, want jira", ev.Source)
 	}
 
 	rows := e.rows(t)
 	if len(rows) != 1 {
 		t.Fatalf("%d rows in the event log, want 1", len(rows))
 	}
-	if rows[0].Type != "webhook:issues" {
-		t.Errorf("row type = %q, want webhook:issues", rows[0].Type)
+	if rows[0].Type != "webhook:jira:issue_created" {
+		t.Errorf("row type = %q, want webhook:jira:issue_created", rows[0].Type)
 	}
 	if rows[0].Category != "webhook" {
 		t.Errorf("row category = %q, want webhook", rows[0].Category)
 	}
-	if !strings.Contains(rows[0].Summary, "octocat") {
+	if !strings.Contains(rows[0].Summary, "Sam") {
 		t.Errorf("summary %q does not name who did it", rows[0].Summary)
 	}
 
@@ -612,7 +594,7 @@ func TestTheStoredPayloadIsWhatTheProviderSent(t *testing.T) {
 	// be the one that was signed.
 	e := newEdge(t)
 	body := []byte(`{"zeta":1,"alpha":2,"action":"opened"}`)
-	if got := e.post(t, "/webhooks/github", body, githubDelivery(body, "gh-secret")).Code; got != http.StatusOK {
+	if got := e.post(t, "/webhooks/jira", body, jiraDelivery(body, "jira-secret")).Code; got != http.StatusOK {
 		t.Fatalf("got %d", got)
 	}
 	rows := e.rows(t)
@@ -636,7 +618,7 @@ func TestTheRawBytesTravelWithTheDelivery(t *testing.T) {
 	// formatting are all free in JSON and all inside the provider's HMAC.
 	e := newEdge(t)
 	body := []byte("{\n  \"action\" : \"opened\"\n}")
-	if got := e.post(t, "/webhooks/github", body, githubDelivery(body, "gh-secret")).Code; got != http.StatusOK {
+	if got := e.post(t, "/webhooks/jira", body, jiraDelivery(body, "jira-secret")).Code; got != http.StatusOK {
 		t.Fatalf("got %d", got)
 	}
 	raw, err := json.Marshal(e.published.last())
@@ -655,18 +637,39 @@ func TestTheRawBytesTravelWithTheDelivery(t *testing.T) {
 	}
 	// The signature header travels too, or the second check has nothing to
 	// check against.
-	if envelope.Headers["x-hub-signature-256"] == "" {
+	if envelope.Headers["x-hub-signature"] == "" {
 		t.Error("the signature header did not travel, so a transport cannot re-verify")
+	}
+}
+
+// A DELIVERY SAYS UNDER WHICH SETTINGS IT WAS TAKEN, so a node on older ones
+// hands it back rather than drop it as an app nobody connected.
+func TestADeliveryCarriesWhenItsSettingsWereActivated(t *testing.T) {
+	t.Parallel()
+	e := newEdge(t)
+	body := []byte(`{"action":"opened"}`)
+	if got := e.post(t, "/webhooks/jira", body, jiraDelivery(body, "jira-secret")).Code; got != http.StatusOK {
+		t.Fatalf("got %d", got)
+	}
+	raw, err := json.Marshal(e.published.last())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sent struct {
+		SettingsAt time.Time `json:"settings_at"`
+	}
+	if err := json.Unmarshal(raw, &sent); err != nil || !sent.SettingsAt.Equal(activated) {
+		t.Errorf("the delivery says %v (%v), want %v", sent.SettingsAt, err, activated)
 	}
 }
 
 func TestCredentialHeadersAreRedacted(t *testing.T) {
 	t.Parallel()
 	e := newEdge(t)
-	headers := githubDelivery(issueBody, "gh-secret")
+	headers := jiraDelivery(issueBody, "jira-secret")
 	headers["Authorization"] = "Bearer super-secret"
 	headers["Cookie"] = "session=abc"
-	if got := e.post(t, "/webhooks/github", issueBody, headers).Code; got != http.StatusOK {
+	if got := e.post(t, "/webhooks/jira", issueBody, headers).Code; got != http.StatusOK {
 		t.Fatalf("got %d", got)
 	}
 	raw, _ := json.Marshal(e.published.last())
@@ -679,46 +682,18 @@ func TestARedeliveryDoesNotWakeTheSeatTwice(t *testing.T) {
 	t.Parallel()
 	// Every provider retry and every replay an operator triggers from the
 	// provider UI arrives with the same delivery id. Without the claim each
-	// one is a fresh wake, and the agent answers again.
+	// one is a fresh wake, and the agent answers again. Jira states one on
+	// both deployments and repeats it on its own retries.
 	e := newEdge(t)
-	headers := githubDelivery(issueBody, "gh-secret")
+	headers := jiraDelivery(issueBody, "jira-secret")
 
-	first := e.post(t, "/webhooks/github", issueBody, headers)
+	first := e.post(t, "/webhooks/jira", issueBody, headers)
 	if first.Code != http.StatusOK {
 		t.Fatalf("first delivery got %d", first.Code)
 	}
-	second := e.post(t, "/webhooks/github", issueBody, headers)
+	second := e.post(t, "/webhooks/jira", issueBody, headers)
 	if second.Code != http.StatusOK {
 		t.Fatalf("the retry got %d, want a 200 so the provider stops retrying", second.Code)
-	}
-	if !strings.Contains(second.Body.String(), "duplicate") {
-		t.Errorf("the retry's answer does not say it was a duplicate: %s", second.Body)
-	}
-	if n := e.published.count(); n != 1 {
-		t.Errorf("%d events published for one delivery and its retry, want 1", n)
-	}
-}
-
-// THE TRACKER'S REDELIVERIES ARE CLAIMED TOO.
-//
-// Jira states a per-delivery identifier on both deployments and repeats it on
-// its own retries, so a delivery it re-sends after a slow response — or one an
-// operator replays from the admin page — must not wake the seat a second
-// time. The route once read no key at all, which made every retry a fresh
-// wake and the seat answer again.
-func TestATrackerRedeliveryDoesNotWakeTheSeatTwice(t *testing.T) {
-	t.Parallel()
-	e := newEdge(t)
-	body := []byte(`{"webhookEvent":"jira:issue_created",` +
-		`"issue":{"key":"ENG-42","fields":{"summary":"Fix the login redirect"}}}`)
-	headers := jiraDelivery(body, "jira-secret")
-
-	if first := e.post(t, "/webhooks/jira", body, headers); first.Code != http.StatusOK {
-		t.Fatalf("first delivery got %d", first.Code)
-	}
-	second := e.post(t, "/webhooks/jira", body, headers)
-	if second.Code != http.StatusOK {
-		t.Fatalf("the retry got %d, want a 200 so Jira stops retrying", second.Code)
 	}
 	if !strings.Contains(second.Body.String(), "duplicate") {
 		t.Errorf("the retry's answer does not say it was a duplicate: %s", second.Body)
@@ -736,9 +711,9 @@ func TestADeliveryThatCouldNotBeQueuedIsNotClaimed(t *testing.T) {
 	// would be refused by a row nothing clears inside the TTL.
 	e := newEdge(t)
 	e.published.fail(errors.New("broker down"))
-	headers := githubDelivery(issueBody, "gh-secret")
+	headers := jiraDelivery(issueBody, "jira-secret")
 
-	res := e.post(t, "/webhooks/github", issueBody, headers)
+	res := e.post(t, "/webhooks/jira", issueBody, headers)
 	if res.Code != http.StatusServiceUnavailable {
 		t.Fatalf("got %d, want 503 so the provider retries", res.Code)
 	}
@@ -748,7 +723,7 @@ func TestADeliveryThatCouldNotBeQueuedIsNotClaimed(t *testing.T) {
 	}
 
 	e.published.fail(nil)
-	retry := e.post(t, "/webhooks/github", issueBody, headers)
+	retry := e.post(t, "/webhooks/jira", issueBody, headers)
 	if retry.Code != http.StatusOK {
 		t.Fatalf("the retry got %d", retry.Code)
 	}
@@ -856,7 +831,7 @@ func TestAStoreOutageDoesNotSwallowTheWake(t *testing.T) {
 	// or coordination error would drop real work to keep a feed tidy.
 	e := newEdge(t, func(o *webhooks.Options) { o.Claims = unreachableClaims{} })
 	e.closeStore(t)
-	res := e.post(t, "/webhooks/github", issueBody, githubDelivery(issueBody, "gh-secret"))
+	res := e.post(t, "/webhooks/jira", issueBody, jiraDelivery(issueBody, "jira-secret"))
 	if res.Code != http.StatusOK {
 		t.Fatalf("got %d, want 200", res.Code)
 	}
@@ -882,11 +857,11 @@ func TestGETIsNotAWebhook(t *testing.T) {
 	// read an empty body, fail verification and answer 401 — which reads
 	// like a credential problem to whoever is holding the browser.
 	e := newEdge(t)
-	req := httptest.NewRequest(http.MethodGet, "/webhooks/github", nil)
+	req := httptest.NewRequest(http.MethodGet, "/webhooks/jira", nil)
 	res := httptest.NewRecorder()
 	e.mux.ServeHTTP(res, req)
 	if res.Code != http.StatusMethodNotAllowed {
-		t.Errorf("GET /webhooks/github got %d, want 405", res.Code)
+		t.Errorf("GET /webhooks/jira got %d, want 405", res.Code)
 	}
 }
 
@@ -901,9 +876,9 @@ func TestAClientThatHangsUpStillLeavesARecord(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	req := httptest.NewRequest(http.MethodPost, "/webhooks/github",
+	req := httptest.NewRequest(http.MethodPost, "/webhooks/jira",
 		bytes.NewReader(issueBody)).WithContext(ctx)
-	for k, v := range githubDelivery(issueBody, "gh-secret") {
+	for k, v := range jiraDelivery(issueBody, "jira-secret") {
 		req.Header.Set(k, v)
 	}
 	res := httptest.NewRecorder()
@@ -923,28 +898,21 @@ func TestAClientThatHangsUpStillLeavesARecord(t *testing.T) {
 // secret among them is a secret at rest in the audit log — readable by
 // everyone who can read an event, and impossible to un-write.
 //
-// `x-gitlab-token` is one of them: GitLab sends a hook's plaintext secret
-// token verbatim in it on every delivery whenever one is set — by hand, by
-// another tool, or by a provisioner that put a signing key in `token` rather
-// than `signing_token` — and a stored delivery would keep it at rest.
+// Any app's header that ends in -token or -secret is one of them: an app that
+// echoes a hook's plaintext secret on every delivery names it after itself, so
+// a list of names would miss the next app's.
 func TestCredentialHeadersAreRedactedBeforeADeliveryIsStored(t *testing.T) {
 	t.Parallel()
 	e := newEdge(t)
-	e.secrets.GitLab = gitlabSecret
 
-	body := []byte(`{"object_kind":"issue"}`)
-	id, ts := "msg_redact", strconv.FormatInt(pinned.Unix(), 10)
-	headers := map[string]string{
-		"webhook-id":        id,
-		"webhook-timestamp": ts,
-		"webhook-signature": gitlabSignature(t, gitlabSecret, id, ts, body),
-		"X-Gitlab-Event":    "Issue Hook",
-		// The three shapes a credential arrives in.
-		"X-Gitlab-Token": "whsec_the-key-a-plaintext-hook-echoes",
-		"Authorization":  "Bearer a-real-looking-token",
-		"Cookie":         "session=abc123",
-	}
-	if got := e.post(t, "/webhooks/gitlab", body, headers).Code; got != http.StatusOK {
+	body := []byte(`{"action":"opened"}`)
+	headers := jiraDelivery(body, "jira-secret")
+	// The shapes a credential arrives in.
+	headers["X-Example-Token"] = "the-key-a-plaintext-hook-echoes"
+	headers["X-Example-Secret"] = "the-secret-another-one-echoes"
+	headers["Authorization"] = "Bearer a-real-looking-token"
+	headers["Cookie"] = "session=abc123"
+	if got := e.post(t, "/webhooks/jira", body, headers).Code; got != http.StatusOK {
 		t.Fatalf("the delivery was refused with %d", got)
 	}
 
@@ -957,7 +925,8 @@ func TestCredentialHeadersAreRedactedBeforeADeliveryIsStored(t *testing.T) {
 		t.Fatalf("marshal: %v", err)
 	}
 	for _, secret := range []string{
-		"whsec_the-key-a-plaintext-hook-echoes",
+		"the-key-a-plaintext-hook-echoes",
+		"the-secret-another-one-echoes",
 		"a-real-looking-token",
 		"session=abc123",
 	} {
@@ -969,7 +938,7 @@ func TestCredentialHeadersAreRedactedBeforeADeliveryIsStored(t *testing.T) {
 	// AND THE SIGNATURE SURVIVES. It is an HMAC output rather than a key, and
 	// it is the evidence that tells "the provider did not sign this" from
 	// "the provider signed it with the wrong key".
-	if !strings.Contains(string(blob), "webhook-signature") {
+	if !strings.Contains(strings.ToLower(string(blob)), "x-hub-signature") {
 		t.Error("the signature header was stripped, so an operator cannot " +
 			"tell an unsigned delivery from a wrongly-signed one")
 	}

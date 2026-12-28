@@ -49,21 +49,6 @@ func (p *atlassianPass) seatPlan(c *Company) (*provision.Plan, error) {
 	return p.engine.seatAccessPlan(c, integration.KindAtlassian)
 }
 
-// seatPlan is every agent that is on at GitLab.
-func (p *gitlabPass) seatPlan(c *Company) (*provision.Plan, error) {
-	return p.engine.seatAccessPlan(c, integration.KindGitLab)
-}
-
-// seatPlan is every agent that is on at Datadog.
-func (p *datadogPass) seatPlan(c *Company) (*provision.Plan, error) {
-	return p.engine.seatAccessPlan(c, integration.KindDatadog)
-}
-
-// seatPlan is every agent that is on at Cloudflare.
-func (p *cloudflarePass) seatPlan(c *Company) (*provision.Plan, error) {
-	return p.engine.seatAccessPlan(c, integration.KindCloudflare)
-}
-
 // seatPlan is every agent that is on at Slack, whose bot token the access sync
 // seals once a person approves its app's install.
 func (p *slackPass) seatPlan(c *Company) (*provision.Plan, error) {
@@ -103,10 +88,10 @@ func (e *Engine) mintedFor(c *Company, handle string) map[string]integration.Kin
 		}
 	}
 	// Credentials issued at use wait on an integration's step as a seal does
-	// (a person installing the agent's GitHub App), so a value naming one is
+	// (a person installing the agent's app), so a value naming one is
 	// told as waiting, never as a secret the operator forgot (package doc,
 	// "Seat credentials issued at use").
-	for _, issuer := range e.seatIssuers() {
+	for _, issuer := range e.seatIssuers(c) {
 		if name := issuer.variable(c, handle); name != "" {
 			if out == nil {
 				out = map[string]integration.Kind{}
@@ -145,6 +130,15 @@ func (m *seatMint) took(name string) bool {
 	}
 	_, gone := m.withdrawn[name]
 	return gone
+}
+
+// issuedAs reports whether value is what an integration issued under name in this read.
+func (m *seatMint) issuedAs(name, value string) bool {
+	if m == nil {
+		return false
+	}
+	issued, ok := m.token.link(name).issued()
+	return ok && issued.Token == value
 }
 
 // kind is the integration that mints or issues name for the seat, if any.
@@ -309,12 +303,6 @@ func resolveServer(
 		gap.pin(env.Missing(server.OAuth.ClientSecret))
 	}
 	where := "mcp_servers." + server.Name + ".optional_keys"
-	// The integration's own values ride the seat's block but are no seat's
-	// credential, so its provision command seals none of them.
-	org := map[string]bool{}
-	for _, k := range server.OrgBindings() {
-		org[server.ValueKey(k.Key)] = true
-	}
 	for _, id := range slices.Sorted(maps.Keys(merged)) {
 		l := merged[id]
 		missing := env.Missing(l.value)
@@ -329,7 +317,7 @@ func resolveServer(
 		if l.seat {
 			offer = ""
 		}
-		gap.hold(l.key, missing, server.OptionalKey(l.key), offer, l.seat && !org[id])
+		gap.hold(l.key, missing, server.OptionalKey(l.key), offer, l.seat)
 	}
 	m := gap.missing(seat, "the server")
 	if m == nil {
@@ -632,7 +620,7 @@ func unsaidWhy(state integration.State) unsaidOf {
 // is in hand whatever else is reported; or by a report a person owes at a
 // phase before identities ([integration.Phase]), which reached no seat. A pass
 // that minted this seat and reported such a finding about something else
-// (Datadog's webhook token) reads as stopped until the seal reaches this node,
+// (a webhook's token) reads as stopped until the seal reaches this node,
 // seconds later.
 func mintStopped(state integration.State, seat string) (string, bool) {
 	if state.TearingDown() {

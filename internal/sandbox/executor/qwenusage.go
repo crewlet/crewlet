@@ -262,17 +262,18 @@ func usageCount(n json.Number) (int, bool) {
 
 // chargedTotal is a run's charge once its harness's own total is read
 // ([usageTotalled]): where the total reads and shows at least the requests
-// the run was counted at, each figure is the larger of the two, so a total
+// answered, every one the stream or the record holds, each figure is the larger of the two, so a total
 // the model's shell rewrote never charges less than the record showed;
 // otherwise the record's charge stands, a lower bound that may leave out
 // what only the total counts (Qwen Code's recall), and the why names the
-// shape the total did not read whole in ([totalUnread] marks the run).
-func chargedTotal(spent *runSpend, requests int, total usageTotal) (*runSpend, int, string) {
-	if total.why == "" && total.requests < requests {
-		total.why = fmt.Sprintf("the usage file shows %d requests answered, fewer than the %d counted", total.requests, requests)
+// shape the total did not read whole in ([totalUnread] marks the run). THE
+// TOTAL RAISES NO STEP COUNT: it does not tell a step from a side call.
+func chargedTotal(spent *runSpend, answered int, total usageTotal) (*runSpend, string) {
+	if total.why == "" && total.requests < answered {
+		total.why = fmt.Sprintf("the usage file shows %d requests answered, fewer than the %d counted", total.requests, answered)
 	}
 	if total.why != "" {
-		return spent, requests, total.why
+		return spent, total.why
 	}
 	var charged runSpend
 	if spent != nil {
@@ -281,7 +282,7 @@ func chargedTotal(spent *runSpend, requests int, total usageTotal) (*runSpend, i
 	charged.input = max(charged.input, total.spend.input)
 	charged.cacheRead = max(charged.cacheRead, total.spend.cacheRead)
 	charged.output = max(charged.output, total.spend.output)
-	return &charged, max(requests, total.requests), ""
+	return &charged, ""
 }
 
 // markTotal is a run's charge and gap once its harness's own total is read
@@ -289,13 +290,13 @@ func chargedTotal(spent *runSpend, requests int, total usageTotal) (*runSpend, i
 // marked by [totalUnread] unless an earlier read already marked it, whose
 // reason stands. A total read whole clears no gap: it may be a line the
 // model's shell wrote, so it raises a figure and never vouches for one.
-func markTotal(spent *runSpend, requests int, total usageTotal, gap types.SpendGap, why types.SpendGapWhy) (
-	*runSpend, int, types.SpendGap, types.SpendGapWhy) {
-	spent, requests, unread := chargedTotal(spent, requests, total)
+func markTotal(spent *runSpend, answered int, total usageTotal, gap types.SpendGap, why types.SpendGapWhy) (
+	*runSpend, types.SpendGap, types.SpendGapWhy) {
+	spent, unread := chargedTotal(spent, answered, total)
 	if unread != "" && !gap.Gapped() {
 		gap, why = totalUnread(spent, total)
 	}
-	return spent, requests, gap, why
+	return spent, gap, why
 }
 
 // totalUnread is the gap of a run charged off its record alone, its harness's

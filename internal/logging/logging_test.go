@@ -292,16 +292,17 @@ func TestSetVerbosityKeepsTheFileDestination(t *testing.T) {
 // pointing the process at io.Discard must not leave a previous test's file
 // attached.
 func TestConfigureClearsTheFileDestination(t *testing.T) {
-	var first, file, second bytes.Buffer
+	var first, file, kept, second bytes.Buffer
 	logging.Configure(slog.LevelInfo, logging.FormatText, &first)
 	t.Cleanup(func() { logging.Configure(slog.LevelInfo, logging.FormatText, io.Discard) })
 	logging.SetFile(logging.FileSink{Writer: &file, Format: logging.FormatText})
+	logging.SetKept(&kept)
 
 	logging.Configure(slog.LevelInfo, logging.FormatText, &second)
 	logging.Get("cleared").Info("after_reconfigure")
 
-	if strings.Contains(file.String(), "after_reconfigure") {
-		t.Errorf("the file survived a Configure: %q", file.String())
+	if strings.Contains(file.String()+kept.String(), "after_reconfigure") {
+		t.Errorf("the file or the node's own copy survived a Configure: %q, %q", file.String(), kept.String())
 	}
 	if !strings.Contains(second.String(), "after_reconfigure") {
 		t.Errorf("the new console destination did not get the line: %q", second.String())

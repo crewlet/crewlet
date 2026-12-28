@@ -37,7 +37,7 @@ func TestAPlanWithNoCurrentStepIsStillToldAsItStands(t *testing.T) {
 				"title": "Check Site Reliability Engineer's row", "steps": []any{
 					map[string]any{"id": "row", "title": "See it on the Agents tab", "kind": "crewlet",
 						"verify": "The row no longer reads Refused.",
-						"open": map[string]any{"screen": "integration-agent", "kind": "app_store_connect",
+						"open": map[string]any{"screen": "integration-agent", "kind": "meta_ads",
 							"handle": "Site Reliability Engineer"}}}}),
 			evals.Say("See it on the Agents tab."),
 			evals.Say("Every step is done.")}})
@@ -62,7 +62,7 @@ func TestAPlanWithNoCurrentStepIsStillToldAsItStands(t *testing.T) {
 			told.WriteString(msg.Content + "\n")
 		}
 	}
-	for _, want := range []string{"The plan on the card now", "[row] See it on the Agents tab",
+	for _, want := range []string{"The plan on the card as it stands now", "[row] See it on the Agents tab",
 		"): done", "verified when: The row no longer reads Refused.", "No step is current"} {
 		if !strings.Contains(told.String(), want) {
 			t.Errorf("the question about a finished plan was told no %q", want)

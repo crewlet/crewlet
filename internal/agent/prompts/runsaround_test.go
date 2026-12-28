@@ -31,6 +31,7 @@ func TestTheRunsAroundARunAreListedByWhomEachWorksFor(t *testing.T) {
 			Label: provenance.ExecutorSession("swe"), TakesMessages: true}
 	}
 	runs := []RunAround{same, own("run-c", "seat", "bob"), own("run-d", "own", ""), own("run-e", "stranger", ""),
+		own("run-f", "outsider", ""),
 		{Turn: "run-q", Seat: "qa", Stage: "running", Item: "ENG-2", Title: "qa's plan"},
 		{Turn: "run-r", Seat: "qa", Stage: "running", SameConversation: true, Title: "qa's plan"}}
 	got := RunsAround(runs, token, RunsMeet{})
@@ -38,10 +39,12 @@ func TestTheRunsAroundARunAreListedByWhomEachWorksFor(t *testing.T) {
 		t.Errorf("the runs are listed as:\n%s", got)
 	}
 	for _, want := range []string{
+		"rather than duplicate or collide with its work. Leave the others be.",
 		"turn `run-b` (this seat), running, on work item ENG-1, in this conversation, branch `logout`:\n",
 		"turn `run-c` (this seat), a run for `bob`, parked on question, on work item ENG-2, in a chatlet conversation, branch `plan`:\n",
 		"turn `run-d` (this seat), your seat's own work, parked on question",
 		"turn `run-e` (this seat), a run for somebody the company does not know, parked on question",
+		"turn `run-f` (this seat), a run for somebody outside the company who wrote an email, parked on question",
 		"turn `run-q` (seat qa), a run for another requester, running, on work item ENG-2\n",
 		"turn `run-r` (seat qa), a run for another requester, running, in this conversation",
 	} {
@@ -50,14 +53,15 @@ func TestTheRunsAroundARunAreListedByWhomEachWorksFor(t *testing.T) {
 		}
 	}
 	fences := provenance.Fences(got, token)
-	for i, title := range []string{"add the logout button", "plan of run-c", "plan of run-d", "plan of run-e"} {
-		if len(fences) != 4 || !strings.Contains(fences[i], title) {
+	for i, title := range []string{"add the logout button", "plan of run-c", "plan of run-d", "plan of run-e",
+		"plan of run-f"} {
+		if len(fences) != 5 || !strings.Contains(fences[i], title) {
 			t.Errorf("the titles are fenced as %q, want one fence each", fences)
 			break
 		}
 	}
-	const judged = "You are shown your own seat's runs whole"
-	if !strings.Contains(got, judged) || strings.Contains(RunsAround([]RunAround{same, runs[4]}, token, RunsMeet{}), judged) {
+	const judged = "Your own seat's are shown whole"
+	if !strings.Contains(got, judged) || strings.Contains(RunsAround([]RunAround{same, runs[5]}, token, RunsMeet{}), judged) {
 		t.Errorf("a run is told that it sees its seat's runs whoever asked, with one for somebody else and without:\n%s", got)
 	}
 }
@@ -73,7 +77,7 @@ func TestTheRunsAroundARunAreListedByWhomEachWorksFor(t *testing.T) {
 func TestTheRunsAroundOfferAMeetWhereCallMeetReachesThem(t *testing.T) {
 	t.Parallel()
 	token := provenance.NewBoundary()
-	byTurn, byHandle := "with its turn id in `runs`", "`"+toolname.CallMeet+"` with its seat's handle"
+	byTurn, byHandle := "its turn id in `runs`", "`"+toolname.CallMeet+"` with its seat's handle"
 	own := RunAround{Turn: "run-b", Seat: "swe", OwnSeat: true, Stage: "running"}
 	other := RunAround{Turn: "run-q", Seat: "qa", Stage: "running", Relation: RelationSameItem}
 	for name, tc := range map[string]struct {
@@ -98,6 +102,27 @@ func TestTheRunsAroundOfferAMeetWhereCallMeetReachesThem(t *testing.T) {
 					strings.Contains(got, byTurn), strings.Contains(got, byHandle), tc.turnID, tc.ofHandle, got)
 			}
 		})
+	}
+}
+
+// A RUN IS TOLD WHAT CAN TAKE ITS WORK OVER, where that is a run of its own seat, whatever
+// it is offered to meet: another seat's run can take none, so with those alone it is told
+// of nothing it cannot do.
+//
+// Mutation: say it wherever a run is listed, or only where a meet is offered.
+func TestTheRunsAroundSayThatOneOfTheSeatsOwnCanTakeTheWork(t *testing.T) {
+	t.Parallel()
+	token := provenance.NewBoundary()
+	const takes = "`submit_work` with `handed_over` gives it to that run and ends this one"
+	own := RunAround{Turn: "run-b", Seat: "swe", OwnSeat: true, Stage: "running"}
+	other := RunAround{Turn: "run-q", Seat: "qa", Stage: "running", Relation: RelationSameItem}
+	for _, meet := range []RunsMeet{{}, {Offered: true, Colleagues: true}} {
+		if got := RunsAround([]RunAround{other, own}, token, meet); !strings.Contains(got, takes) {
+			t.Errorf("a run beside another of its seat (a meet %+v) is not told it can hand its work over:\n%s", meet, got)
+		}
+		if got := RunsAround([]RunAround{other}, token, meet); strings.Contains(got, "handed_over") {
+			t.Errorf("a run beside another seat's alone (a meet %+v) is told of a hand-over:\n%s", meet, got)
+		}
 	}
 }
 

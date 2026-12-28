@@ -18,7 +18,7 @@ import (
 // overlap almost always rather than sometimes. Almost always is not always: a
 // second caller not scheduled until the first has stored is an ordinary cache
 // hit. [TestAWaiterIsProvablyParkedOnAPeersClaim] is the case with a real
-// barrier; these three are the breadth across the surfaces.
+// barrier; this is the breadth across the surfaces.
 type countingForge struct {
 	url   string
 	calls atomic.Int64
@@ -94,7 +94,7 @@ func raceTwo(t *testing.T, f *countingForge, resolve func() string) []string {
 // while a peer's lookup is in flight binds that seat to nobody, a misroute no
 // later pass reports because the next resolve is a hit.
 //
-// All three caches, because all three share the shape.
+// Every surface's cache, because all share the shape.
 func TestOneCredentialIsResolvedOnceForConcurrentCallers(t *testing.T) {
 	t.Parallel()
 	const email = "ceo@example.com"
@@ -105,28 +105,6 @@ func TestOneCredentialIsResolvedOnceForConcurrentCallers(t *testing.T) {
 		resolve func(t *testing.T, f *countingForge) []string
 		want    string
 	}{
-		"gitlab": {
-			path: "/api/v4/user", body: `{"username":"Ceo-Bot"}`,
-			want: "ceo-bot", // FOLDED by the client, which is what a mention carries.
-			resolve: func(t *testing.T, f *countingForge) []string {
-				ids := &gitlabIdentities{}
-				return raceTwo(t, f, func() string {
-					ids.resolve(context.Background(), f.url, []string{"glpat-ceo"})
-					return ids.snapshot()["glpat-ceo"]
-				})
-			},
-		},
-		"github": {
-			path: "/user", body: `{"login":"Ceo-Bot"}`,
-			want: "ceo-bot",
-			resolve: func(t *testing.T, f *countingForge) []string {
-				ids := &githubIdentities{}
-				return raceTwo(t, f, func() string {
-					ids.resolve(context.Background(), f.url, f.url, []string{"ghp-ceo"})
-					return ids.snapshot()["ghp-ceo"]
-				})
-			},
-		},
 		"jira": {
 			path: "/rest/api/3/myself", body: `{"accountId":"5b10a2"}`,
 			want: "5b10a2",
@@ -177,21 +155,22 @@ func TestAFailedLookupIsRetriedByTheNextPass(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"username":"ceo-bot"}`))
+		_, _ = w.Write([]byte(`{"accountId":"ceo-bot"}`))
 	}))
 	t.Cleanup(srv.Close)
 
-	ids := &gitlabIdentities{}
-	ids.resolve(t.Context(), srv.URL, []string{"glpat-ceo"})
-	if got := ids.snapshot()["glpat-ceo"]; got != "" {
+	cred := atlassian.Credential{Email: "ceo@example.com", Token: "atl-ceo"}
+	ids := &jiraIdentities{}
+	ids.resolve(t.Context(), srv.URL, atlassianhost.Cloud, []atlassian.Credential{cred})
+	if got := ids.snapshot()[cred]; got != "" {
 		t.Fatalf("a refused lookup cached %q; an unresolved seat must stay unresolved", got)
 	}
 
 	// THE NEXT PASS, against an instance that is back. A claim still held
 	// would either hang here or answer with nothing.
 	down.Store(false)
-	ids.resolve(t.Context(), srv.URL, []string{"glpat-ceo"})
-	if got := ids.snapshot()["glpat-ceo"]; got != "ceo-bot" {
+	ids.resolve(t.Context(), srv.URL, atlassianhost.Cloud, []atlassian.Credential{cred})
+	if got := ids.snapshot()[cred]; got != "ceo-bot" {
 		t.Errorf("the retry resolved to %q, want the account: the failed lookup's "+
 			"claim was never released", got)
 	}
@@ -205,13 +184,14 @@ func TestAFailedLookupIsRetriedByTheNextPass(t *testing.T) {
 // context is done returns with nothing, as a failed lookup does.
 func TestAWaiterIsNotHeldPastItsOwnDeadline(t *testing.T) {
 	t.Parallel()
-	forge := startCountingForge(t, "/api/v4/user", `{"username":"ceo-bot"}`)
-	ids := &gitlabIdentities{}
+	forge := startCountingForge(t, "/rest/api/3/myself", `{"accountId":"ceo-bot"}`)
+	creds := []atlassian.Credential{{Email: "ceo@example.com", Token: "atl-ceo"}}
+	ids := &jiraIdentities{}
 
 	held := make(chan struct{})
 	go func() {
 		defer close(held)
-		ids.resolve(context.Background(), forge.url, []string{"glpat-ceo"})
+		ids.resolve(context.Background(), forge.url, atlassianhost.Cloud, creds)
 	}()
 	select {
 	case <-forge.arrived:
@@ -226,7 +206,7 @@ func TestAWaiterIsNotHeldPastItsOwnDeadline(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		ids.resolve(cancelled, forge.url, []string{"glpat-ceo"})
+		ids.resolve(cancelled, forge.url, atlassianhost.Cloud, creds)
 	}()
 	// WELL INSIDE THE HOLDER'S OWN TIMEOUT (the vendor clients' ten seconds):
 	// a longer window passes against a resolve that ignores the waiter's
@@ -253,7 +233,10 @@ func TestAWaiterIsNotHeldPastItsOwnDeadline(t *testing.T) {
 // releases the hold.
 func TestAWaiterIsProvablyParkedOnAPeersClaim(t *testing.T) {
 	t.Parallel()
-	const held, owned = "glpat-held", "glpat-owned"
+	const held, owned = "atl-held", "atl-owned"
+	cred := func(token string) atlassian.Credential {
+		return atlassian.Credential{Email: "ceo@example.com", Token: token}
+	}
 
 	var calls sync.Map // token -> *atomic.Int64
 	count := func(token string) int64 {
@@ -264,7 +247,7 @@ func TestAWaiterIsProvablyParkedOnAPeersClaim(t *testing.T) {
 	parked := make(chan struct{})
 	var once sync.Once
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		token := r.Header.Get("PRIVATE-TOKEN")
+		_, token, _ := r.BasicAuth()
 		n, _ := calls.LoadOrStore(token, &atomic.Int64{})
 		n.(*atomic.Int64).Add(1)
 		if token == held {
@@ -275,17 +258,17 @@ func TestAWaiterIsProvablyParkedOnAPeersClaim(t *testing.T) {
 			once.Do(func() { close(parked) })
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"username":"` + token + `"}`))
+		_, _ = w.Write([]byte(`{"accountId":"` + token + `"}`))
 	}))
 	t.Cleanup(srv.Close)
 	// After Close, so it runs before it (unblockOnCleanup).
 	let := unblockOnCleanup(t, hold)
 
-	ids := &gitlabIdentities{}
+	ids := &jiraIdentities{}
 	holder := make(chan struct{})
 	go func() {
 		defer close(holder)
-		ids.resolve(context.Background(), srv.URL, []string{held})
+		ids.resolve(context.Background(), srv.URL, atlassianhost.Cloud, []atlassian.Credential{cred(held)})
 	}()
 	// THE HOLDER IS IN FLIGHT, so the claim on `held` is outstanding and
 	// nothing can have been stored for it.
@@ -295,8 +278,9 @@ func TestAWaiterIsProvablyParkedOnAPeersClaim(t *testing.T) {
 	waiter := make(chan struct{})
 	go func() {
 		defer close(waiter)
-		ids.resolve(context.Background(), srv.URL, []string{held, owned})
-		seen = ids.snapshot()[held]
+		ids.resolve(context.Background(), srv.URL, atlassianhost.Cloud,
+			[]atlassian.Credential{cred(held), cred(owned)})
+		seen = ids.snapshot()[cred(held)]
 	}()
 	select {
 	case <-parked:
@@ -341,15 +325,17 @@ func TestACredentialNamedTwiceInOneCallResolvesOnce(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"username":"ceo-bot"}`))
+		_, _ = w.Write([]byte(`{"accountId":"ceo-bot"}`))
 	}))
 	t.Cleanup(srv.Close)
 
-	ids := &gitlabIdentities{}
+	cred := atlassian.Credential{Email: "ceo@example.com", Token: "atl-ceo"}
+	ids := &jiraIdentities{}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		ids.resolve(context.Background(), srv.URL, []string{"glpat-ceo", "glpat-ceo", "glpat-ceo"})
+		ids.resolve(context.Background(), srv.URL, atlassianhost.Cloud,
+			[]atlassian.Credential{cred, cred, cred})
 	}()
 	select {
 	case <-done:
@@ -362,7 +348,7 @@ func TestACredentialNamedTwiceInOneCallResolvesOnce(t *testing.T) {
 	if got := calls.Load(); got != 1 {
 		t.Errorf("one credential named three times was bought %d times, want 1", got)
 	}
-	if got := ids.snapshot()["glpat-ceo"]; got != "ceo-bot" {
+	if got := ids.snapshot()[cred]; got != "ceo-bot" {
 		t.Errorf("the credential resolved to %q, want the account", got)
 	}
 }
@@ -372,19 +358,19 @@ func TestACredentialNamedTwiceInOneCallResolvesOnce(t *testing.T) {
 // read and write the race detector catches only on overlapping interleavings.
 func TestASnapshotIsACopyTheCallerMayHold(t *testing.T) {
 	t.Parallel()
-	ids := &gitlabIdentities{identityCache[string]{known: map[string]string{"glpat-ceo": "ceo-bot"}}}
+	ids := &identityCache[string]{known: map[string]string{"atl-ceo": "ceo-bot"}}
 
 	taken := ids.snapshot()
-	taken["glpat-ceo"] = "somebody-else"
-	delete(taken, "glpat-ceo")
-	taken["glpat-new"] = "invented"
+	taken["atl-ceo"] = "somebody-else"
+	delete(taken, "atl-ceo")
+	taken["atl-new"] = "invented"
 
 	again := ids.snapshot()
-	if again["glpat-ceo"] != "ceo-bot" {
+	if again["atl-ceo"] != "ceo-bot" {
 		t.Errorf("the cache holds %q after a caller edited its snapshot, want the "+
-			"account: the snapshot is the live map", again["glpat-ceo"])
+			"account: the snapshot is the live map", again["atl-ceo"])
 	}
-	if _, invented := again["glpat-new"]; invented {
+	if _, invented := again["atl-new"]; invented {
 		t.Error("a caller's write to its snapshot reached the cache")
 	}
 }

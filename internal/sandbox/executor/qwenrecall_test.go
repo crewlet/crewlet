@@ -72,7 +72,7 @@ func TestAQwenRecallGivenUpIsSaid(t *testing.T) {
 	mainLost := qwenFailed("s###1", `"error_message":"terminated"`) + "\n" + qwenStarted("s###1") + "\n"
 	for name, c := range map[string]struct {
 		release, before, log, chat, on string
-		memory, wrote, idle            bool
+		memory, linked, wrote, idle    bool
 		want                           []string
 	}{
 		"given up":                            {release: measured, log: recallLog(t, "given-up"), want: []string{executor.SideMark}},
@@ -105,6 +105,7 @@ func TestAQwenRecallGivenUpIsSaid(t *testing.T) {
 		"no log, its first memory written by the run": {release: measured, wrote: true},
 		"a killed run's log":                          {release: measured, before: recallLog(t, "given-up"), log: recallLog(t, "answered")},
 		"no log, a memory to recall":                  {release: measured, memory: true, want: []string{executor.RecallLogMissingMark}},
+		"no log, a memory behind a link to recall":    {release: measured, memory: true, linked: true, want: []string{executor.RecallLogMissingMark}},
 		"no log, none to recall":                      {release: measured},
 		"another release, a memory to recall":         {release: "0.28.5", memory: true, want: []string{executor.SideUnreadMark}},
 		"never started, a memory to recall":           {release: measured, memory: true, idle: true},
@@ -127,6 +128,9 @@ func TestAQwenRecallGivenUpIsSaid(t *testing.T) {
 				script := "s=" + fixtureSession + " n=1 v=" + c.release + "\n" + put(earlier, "another session's\n") + put(chat+".jsonl", `{"type":"user","of":"an earlier run"}`+"\n")
 				if c.before != "" {
 					script += put(log, c.before)
+				}
+				if c.linked {
+					script += "mkdir -p " + p.QwenMemoryDir() + " " + p.Home + "/theirs && ln -s " + p.Home + "/theirs " + p.QwenMemoryDir() + "/memories\n"
 				}
 				if c.memory {
 					script += put(p.QwenMemoryDir()+"/memories/steps.md", "a memory\n")

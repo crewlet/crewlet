@@ -133,13 +133,6 @@ func TestOnlyWhatTheProcessRunsFromIsTheProcess(t *testing.T) {
 	if !blockedByDefault.sameProcess(base) || base.equal(blockedByDefault) {
 		t.Fatal("a default level changes the catalogue, not the child")
 	}
-	// A NEW SIGNER IS A NEW PROCESS, as a new grant is: the comparison is
-	// every field but the filing ones, so no field is forgotten.
-	signed := same
-	signed.Signer = &fakeSigner{}
-	if base.sameProcess(signed) {
-		t.Fatal("a changed request signer compared as the same process")
-	}
 }
 
 func TestSpecServerStripsTheRoleSuffix(t *testing.T) {

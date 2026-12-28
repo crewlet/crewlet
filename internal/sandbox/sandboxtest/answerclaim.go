@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"errors"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -14,85 +13,82 @@ import (
 // gives it back to the run for the retry: what the seat's next holder reads to
 // tell a reply a turn used from one nobody ever got to.
 //
-// IN A BUBBLE, so the store's clock is the case's: the take is dated the
-// instant it is made, and the repeat comes a second later, where a repeat
-// that dated it again read equal to the first inside one tick of the
-// machine's clock.
-func testATurnTakesTheAnswerItsClaimDrives(t *testing.T, s sandbox.PendingStore) {
-	synctest.Test(t, func(t *testing.T) {
-		ctx := t.Context()
-		mustLaunched(t, s, run("t1"))
-		park(t, s, "t1")
-		launch := mustGet(t, s, "t1").LaunchID
-		if _, ok, err := s.RecordAnswer(ctx, "t1", launch, answerOf("r1", "use main"), sandbox.Fence{}); err != nil || !ok {
-			t.Fatalf("RecordAnswer = %v, %v", ok, err)
-		}
-		// NOT BEFORE THE CLAIM: an answer still owed its resume is nobody's.
-		if ok, err := s.TakeAnswer(ctx, "t1", launch, sandbox.Fence{}); err != nil || ok {
-			t.Fatalf("TakeAnswer before the claim = %v, %v, want refused", ok, err)
-		}
-		if _, ok, err := s.ClaimForResume(ctx, "t1", sandbox.RecordedAnswerTail(launch), sandbox.Fence{}); err != nil || !ok {
-			t.Fatalf("ClaimForResume = %v, %v", ok, err)
-		}
-		if got := mustGet(t, s, "t1"); got.Answer == nil || got.Answer.Taken() {
-			t.Fatalf("answer %+v, want it claimed and NOT taken: a claim is not a turn", got.Answer)
-		}
-		if ok, err := s.TakeAnswer(ctx, "t1", "another-launch", sandbox.Fence{}); err != nil || ok {
-			t.Fatalf("TakeAnswer for another launch = %v, %v, want refused", ok, err)
-		}
-		took := time.Now().UTC()
-		if ok, err := s.TakeAnswer(ctx, "t1", launch, sandbox.Fence{}); err != nil || !ok {
-			t.Fatalf("TakeAnswer = %v, %v", ok, err)
-		}
-		taken := mustGet(t, s, "t1").Answer
-		if taken == nil || !taken.Taken() || !taken.TakenAt.Equal(took) {
-			t.Fatalf("answer %+v, want it taken at %s", taken, took)
-		}
-		// IDEMPOTENT, and the instant is the first one's.
-		time.Sleep(time.Second)
-		if ok, err := s.TakeAnswer(ctx, "t1", launch, sandbox.Fence{}); err != nil || !ok {
-			t.Fatalf("a repeated TakeAnswer = %v, %v, want true", ok, err)
-		}
-		if got := mustGet(t, s, "t1").Answer; !got.TakenAt.Equal(took) {
-			t.Errorf("a repeated take moved the instant from %v to %v", took, got.TakenAt)
-		}
-		// A RELEASE GIVES IT BACK: the retry's turn takes it again.
-		if released, err := s.ReleaseClaim(ctx, "t1", sandbox.Release{
-			Launch: launch, To: sandbox.StatusAnswered,
-		}); err != nil || !released {
-			t.Fatalf("ReleaseClaim = %v, %v", released, err)
-		}
-		if got := mustGet(t, s, "t1"); got.Status != sandbox.StatusAnswered || got.Answer == nil ||
-			got.Answer.Taken() {
-			t.Fatalf("run = %q answer %+v, want it owed again and not taken", got.Status, got.Answer)
-		}
-		// A NEWER LEASE FENCES A TAKE OUT: the seat's next holder decides on a
-		// row nobody who lost the seat can still write.
-		if _, ok, err := s.ClaimForResume(ctx, "t1", sandbox.RecordedAnswerTail(launch), sandbox.Fence{}); err != nil || !ok {
-			t.Fatalf("ClaimForResume = %v, %v", ok, err)
-		}
-		if ok, err := s.ClaimOwnership(ctx, "t1", "next", 5); err != nil || !ok {
-			t.Fatalf("ClaimOwnership = %v, %v", ok, err)
-		}
-		if ok, err := s.TakeAnswer(ctx, "t1", launch, sandbox.Fence{Owner: "old", Epoch: 1}); err != nil || ok {
-			t.Fatalf("TakeAnswer under an outranked fence = %v, %v, want refused", ok, err)
-		}
-		// NOR UNDER NO LEASE AT ALL, which every other write here lets
-		// through: a stalled claimant that held none took the answer on a row
-		// its successor had fenced, and the person was answered twice.
-		if ok, err := s.TakeAnswer(ctx, "t1", launch, sandbox.Fence{}); err != nil || ok {
-			t.Fatalf("TakeAnswer under no lease on a fenced row = %v, %v, want refused", ok, err)
-		}
-		if got := mustGet(t, s, "t1").Answer; got == nil || got.Taken() {
-			t.Fatalf("answer %+v, want it untaken after the outranked take", got)
-		}
-		if ok, err := s.TakeAnswer(ctx, "t1", launch, sandbox.Fence{Owner: "next", Epoch: 5}); err != nil || !ok {
-			t.Fatalf("TakeAnswer under the row's own lease = %v, %v", ok, err)
-		}
-		if ok, err := s.TakeAnswer(ctx, "gone", launch, sandbox.Fence{}); err != nil || ok {
-			t.Errorf("TakeAnswer on a run that does not exist = %v, %v", ok, err)
-		}
-	})
+// The take is dated the instant it is made, and the repeat comes a second later
+// ([timed]), so one that dated it again is told apart.
+func testATurnTakesTheAnswerItsClaimDrives(t *testing.T, b timed) {
+	s, clock := b.store, b.clock
+	ctx := t.Context()
+	mustLaunched(t, s, run("t1"))
+	park(t, s, "t1")
+	launch := mustGet(t, s, "t1").LaunchID
+	if _, ok, err := s.RecordAnswer(ctx, "t1", launch, answerOf("r1", "use main"), sandbox.Fence{}); err != nil || !ok {
+		t.Fatalf("RecordAnswer = %v, %v", ok, err)
+	}
+	// NOT BEFORE THE CLAIM: an answer still owed its resume is nobody's.
+	if ok, err := s.TakeAnswer(ctx, "t1", launch, sandbox.Fence{}); err != nil || ok {
+		t.Fatalf("TakeAnswer before the claim = %v, %v, want refused", ok, err)
+	}
+	if _, ok, err := s.ClaimForResume(ctx, "t1", sandbox.RecordedAnswerTail(launch), sandbox.Fence{}); err != nil || !ok {
+		t.Fatalf("ClaimForResume = %v, %v", ok, err)
+	}
+	if got := mustGet(t, s, "t1"); got.Answer == nil || got.Answer.Taken() {
+		t.Fatalf("answer %+v, want it claimed and NOT taken: a claim is not a turn", got.Answer)
+	}
+	if ok, err := s.TakeAnswer(ctx, "t1", "another-launch", sandbox.Fence{}); err != nil || ok {
+		t.Fatalf("TakeAnswer for another launch = %v, %v, want refused", ok, err)
+	}
+	took := clock.Now()
+	if ok, err := s.TakeAnswer(ctx, "t1", launch, sandbox.Fence{}); err != nil || !ok {
+		t.Fatalf("TakeAnswer = %v, %v", ok, err)
+	}
+	taken := mustGet(t, s, "t1").Answer
+	if taken == nil || !taken.Taken() || !taken.TakenAt.Equal(took) {
+		t.Fatalf("answer %+v, want it taken at %s", taken, took)
+	}
+	// IDEMPOTENT, and the instant is the first one's.
+	clock.Advance(time.Second)
+	if ok, err := s.TakeAnswer(ctx, "t1", launch, sandbox.Fence{}); err != nil || !ok {
+		t.Fatalf("a repeated TakeAnswer = %v, %v, want true", ok, err)
+	}
+	if got := mustGet(t, s, "t1").Answer; !got.TakenAt.Equal(took) {
+		t.Errorf("a repeated take moved the instant from %v to %v", took, got.TakenAt)
+	}
+	// A RELEASE GIVES IT BACK: the retry's turn takes it again.
+	if released, err := s.ReleaseClaim(ctx, "t1", sandbox.Release{
+		Launch: launch, To: sandbox.StatusAnswered,
+	}); err != nil || !released {
+		t.Fatalf("ReleaseClaim = %v, %v", released, err)
+	}
+	if got := mustGet(t, s, "t1"); got.Status != sandbox.StatusAnswered || got.Answer == nil ||
+		got.Answer.Taken() {
+		t.Fatalf("run = %q answer %+v, want it owed again and not taken", got.Status, got.Answer)
+	}
+	// A NEWER LEASE FENCES A TAKE OUT: the seat's next holder decides on a
+	// row nobody who lost the seat can still write.
+	if _, ok, err := s.ClaimForResume(ctx, "t1", sandbox.RecordedAnswerTail(launch), sandbox.Fence{}); err != nil || !ok {
+		t.Fatalf("ClaimForResume = %v, %v", ok, err)
+	}
+	if ok, err := s.ClaimOwnership(ctx, "t1", "next", 5); err != nil || !ok {
+		t.Fatalf("ClaimOwnership = %v, %v", ok, err)
+	}
+	if ok, err := s.TakeAnswer(ctx, "t1", launch, sandbox.Fence{Owner: "old", Epoch: 1}); err != nil || ok {
+		t.Fatalf("TakeAnswer under an outranked fence = %v, %v, want refused", ok, err)
+	}
+	// NOR UNDER NO LEASE AT ALL, which every other write here lets
+	// through: a stalled claimant that held none took the answer on a row
+	// its successor had fenced, and the person was answered twice.
+	if ok, err := s.TakeAnswer(ctx, "t1", launch, sandbox.Fence{}); err != nil || ok {
+		t.Fatalf("TakeAnswer under no lease on a fenced row = %v, %v, want refused", ok, err)
+	}
+	if got := mustGet(t, s, "t1").Answer; got == nil || got.Taken() {
+		t.Fatalf("answer %+v, want it untaken after the outranked take", got)
+	}
+	if ok, err := s.TakeAnswer(ctx, "t1", launch, sandbox.Fence{Owner: "next", Epoch: 5}); err != nil || !ok {
+		t.Fatalf("TakeAnswer under the row's own lease = %v, %v", ok, err)
+	}
+	if ok, err := s.TakeAnswer(ctx, "gone", launch, sandbox.Fence{}); err != nil || ok {
+		t.Errorf("TakeAnswer on a run that does not exist = %v, %v", ok, err)
+	}
 }
 
 // A DEAD CLAIM'S ANSWER IS REVIVED ONCE, FENCED AND COUNTED. The seat's next
@@ -103,87 +99,86 @@ func testATurnTakesTheAnswerItsClaimDrives(t *testing.T, s sandbox.PendingStore)
 // one without its count is a resume that kills its node revived for ever. Only
 // the claim it names is revived (that job, that answer, no newer lease) and
 // only once: a revived run is no longer the claim, so a take under the dead
-// claim's lease finds nothing. IN A BUBBLE, the next loss is dated a second
-// later; one tick of the machine's clock would read a re-dated loss equal.
-func testADeadClaimsAnswerIsRevivedOnceFencedAndCounted(t *testing.T, s sandbox.PendingStore) {
-	synctest.Test(t, func(t *testing.T) {
-		ctx := t.Context()
-		launch := claimedAnswerOn(t, s, "t1", answerOf("r1", "use main"), false)
-		next := sandbox.Fence{Owner: "next", Epoch: 2}
-		for name, revival := range map[string]sandbox.Revival{
-			"another launch": {Launch: "another-launch", Answer: []string{"r1"}, Fence: next, Lost: true},
-			"another answer": {Launch: launch, Answer: []string{"r2"}, Fence: next, Lost: true},
-		} {
-			if _, ok, err := s.ReviveAnswer(ctx, "t1", revival); err != nil || ok {
-				t.Fatalf("a revival naming %s = %v, %v, want refused", name, ok, err)
-			}
-		}
-		if _, ok, err := s.ReviveAnswer(ctx, "t1", sandbox.Revival{Launch: launch, Fence: next, Lost: true}); err == nil || ok {
-			t.Fatalf("a revival naming no answer = %v, %v, want an error", ok, err)
-		}
-		revival := sandbox.Revival{Launch: launch, Answer: []string{"r1"}, Fence: next, Lost: true, Clock: "node-a"}
-		lost := time.Now().UTC()
-		revived, ok, err := s.ReviveAnswer(ctx, "t1", revival)
-		if err != nil || !ok {
-			t.Fatalf("ReviveAnswer = %v, %v", ok, err)
-		}
-		got := mustGet(t, s, "t1")
-		if got.Status != sandbox.StatusAnswered || got.Owner != "next" || got.OwnerEpoch != 2 {
-			t.Fatalf("run %q owned by %q at %d, want it answered again under the reviving lease",
-				got.Status, got.Owner, got.OwnerEpoch)
-		}
-		if a := got.Answer; a == nil || !bytes.Equal(a.Sealed, sealOf("use main")) || a.Taken() || a.LostClaims != 1 ||
-			!a.FirstLostAt.Equal(lost) {
-			t.Fatalf("answer %+v, want the same answer, untaken, its lost claim counted at %s", a, lost)
-		}
-		if on := got.Answer.LostOn; on == nil || on.Clock != "node-a" || !on.Since.Equal(lost) || !on.Of.Equal(lost) {
-			t.Fatalf("the losses are timed on %+v, want on the reviving node from %s", on, lost)
-		}
-		if revived.Status != got.Status || revived.OwnerEpoch != got.OwnerEpoch ||
-			revived.Answer == nil || revived.Answer.LostClaims != 1 {
-			t.Fatalf("ReviveAnswer reported %q at %d with %+v, want the row as written",
-				revived.Status, revived.OwnerEpoch, revived.Answer)
-		}
+// claim's lease finds nothing. The next loss comes a second later
+// ([timed]), so a re-dated one is told apart.
+func testADeadClaimsAnswerIsRevivedOnceFencedAndCounted(t *testing.T, b timed) {
+	s, clock := b.store, b.clock
+	ctx := t.Context()
+	launch := claimedAnswerOn(t, s, "t1", answerOf("r1", "use main"), false)
+	next := sandbox.Fence{Owner: "next", Epoch: 2}
+	for name, revival := range map[string]sandbox.Revival{
+		"another launch": {Launch: "another-launch", Answer: []string{"r1"}, Fence: next, Lost: true},
+		"another answer": {Launch: launch, Answer: []string{"r2"}, Fence: next, Lost: true},
+	} {
 		if _, ok, err := s.ReviveAnswer(ctx, "t1", revival); err != nil || ok {
-			t.Fatalf("a second revival of the same claim = %v, %v, want refused: it is no longer a claim", ok, err)
+			t.Fatalf("a revival naming %s = %v, %v, want refused", name, ok, err)
 		}
-		if ok, err := s.TakeAnswer(ctx, "t1", launch, sandbox.Fence{}); err != nil || ok {
-			t.Fatalf("a take under the dead claim = %v, %v, want refused: the answer is the run's again", ok, err)
-		}
+	}
+	if _, ok, err := s.ReviveAnswer(ctx, "t1", sandbox.Revival{Launch: launch, Fence: next, Lost: true}); err == nil || ok {
+		t.Fatalf("a revival naming no answer = %v, %v, want an error", ok, err)
+	}
+	revival := sandbox.Revival{Launch: launch, Answer: []string{"r1"}, Fence: next, Lost: true, Clock: "node-a"}
+	lost := clock.Now()
+	revived, ok, err := s.ReviveAnswer(ctx, "t1", revival)
+	if err != nil || !ok {
+		t.Fatalf("ReviveAnswer = %v, %v", ok, err)
+	}
+	got := mustGet(t, s, "t1")
+	if got.Status != sandbox.StatusAnswered || got.Owner != "next" || got.OwnerEpoch != 2 {
+		t.Fatalf("run %q owned by %q at %d, want it answered again under the reviving lease",
+			got.Status, got.Owner, got.OwnerEpoch)
+	}
+	if a := got.Answer; a == nil || !bytes.Equal(a.Sealed, sealOf("use main")) || a.Taken() || a.LostClaims != 1 ||
+		!a.FirstLostAt.Equal(lost) {
+		t.Fatalf("answer %+v, want the same answer, untaken, its lost claim counted at %s", a, lost)
+	}
+	if on := got.Answer.LostOn; on == nil || on.Clock != "node-a" || !on.Since.Equal(lost) || !on.Of.Equal(lost) {
+		t.Fatalf("the losses are timed on %+v, want on the reviving node from %s", on, lost)
+	}
+	if revived.Status != got.Status || revived.OwnerEpoch != got.OwnerEpoch ||
+		revived.Answer == nil || revived.Answer.LostClaims != 1 {
+		t.Fatalf("ReviveAnswer reported %q at %d with %+v, want the row as written",
+			revived.Status, revived.OwnerEpoch, revived.Answer)
+	}
+	if _, ok, err := s.ReviveAnswer(ctx, "t1", revival); err != nil || ok {
+		t.Fatalf("a second revival of the same claim = %v, %v, want refused: it is no longer a claim", ok, err)
+	}
+	if ok, err := s.TakeAnswer(ctx, "t1", launch, sandbox.Fence{}); err != nil || ok {
+		t.Fatalf("a take under the dead claim = %v, %v, want refused: the answer is the run's again", ok, err)
+	}
 
-		// THE NEXT CLAIM DYING TOO is counted on the same answer, from the same
-		// first instant: what the count bounds is a series no one node sees.
-		// Revived on another node, its window restarts on that node's clock.
-		time.Sleep(time.Second)
-		later := sandbox.Fence{Owner: "later", Epoch: 3}
-		if _, ok, err := s.ClaimForResume(ctx, "t1", sandbox.RecordedAnswerTail(launch), next); err != nil || !ok {
-			t.Fatalf("the revived run's claim = %v, %v", ok, err)
-		}
-		if _, ok, err := s.ReviveAnswer(ctx, "t1", sandbox.Revival{Launch: launch, Answer: []string{"r1"},
-			Fence: later, Lost: true, Clock: "node-b"}); err != nil || !ok {
-			t.Fatalf("the second revival = %v, %v", ok, err)
-		}
-		if a := mustGet(t, s, "t1").Answer; a.LostClaims != 2 || !a.FirstLostAt.Equal(lost) {
-			t.Fatalf("answer lost %d claims since %v, want 2 since %v", a.LostClaims, a.FirstLostAt, lost)
-		}
-		moved := lost.Add(time.Second)
-		if on := mustGet(t, s, "t1").Answer.LostOn; on == nil || on.Clock != "node-b" || !on.Since.Equal(moved) ||
-			!on.Of.Equal(lost) {
-			t.Fatalf("after a revival on another node the losses are timed on %+v, want on it from %s", on, moved)
-		}
+	// THE NEXT CLAIM DYING TOO is counted on the same answer, from the same
+	// first instant: what the count bounds is a series no one node sees.
+	// Revived on another node, its window restarts on that node's clock.
+	clock.Advance(time.Second)
+	later := sandbox.Fence{Owner: "later", Epoch: 3}
+	if _, ok, err := s.ClaimForResume(ctx, "t1", sandbox.RecordedAnswerTail(launch), next); err != nil || !ok {
+		t.Fatalf("the revived run's claim = %v, %v", ok, err)
+	}
+	if _, ok, err := s.ReviveAnswer(ctx, "t1", sandbox.Revival{Launch: launch, Answer: []string{"r1"},
+		Fence: later, Lost: true, Clock: "node-b"}); err != nil || !ok {
+		t.Fatalf("the second revival = %v, %v", ok, err)
+	}
+	if a := mustGet(t, s, "t1").Answer; a.LostClaims != 2 || !a.FirstLostAt.Equal(lost) {
+		t.Fatalf("answer lost %d claims since %v, want 2 since %v", a.LostClaims, a.FirstLostAt, lost)
+	}
+	moved := lost.Add(time.Second)
+	if on := mustGet(t, s, "t1").Answer.LostOn; on == nil || on.Clock != "node-b" || !on.Since.Equal(moved) ||
+		!on.Of.Equal(lost) {
+		t.Fatalf("after a revival on another node the losses are timed on %+v, want on it from %s", on, moved)
+	}
 
-		// NOT UNDER AN OUTRANKED LEASE: a holder that lost the seat revives
-		// nothing its successor holds.
-		if _, ok, err := s.ClaimForResume(ctx, "t1", sandbox.RecordedAnswerTail(launch), later); err != nil || !ok {
-			t.Fatalf("the third claim = %v, %v", ok, err)
-		}
-		if _, ok, err := s.ReviveAnswer(ctx, "t1", revival); err != nil || ok {
-			t.Fatalf("a revival under an outranked lease = %v, %v, want refused", ok, err)
-		}
-		if got := mustGet(t, s, "t1"); got.Status != sandbox.StatusResumed || got.Answer.LostClaims != 2 {
-			t.Fatalf("run %q with %d lost claims, want the claim left as it was", got.Status, got.Answer.LostClaims)
-		}
-	})
+	// NOT UNDER AN OUTRANKED LEASE: a holder that lost the seat revives
+	// nothing its successor holds.
+	if _, ok, err := s.ClaimForResume(ctx, "t1", sandbox.RecordedAnswerTail(launch), later); err != nil || !ok {
+		t.Fatalf("the third claim = %v, %v", ok, err)
+	}
+	if _, ok, err := s.ReviveAnswer(ctx, "t1", revival); err != nil || ok {
+		t.Fatalf("a revival under an outranked lease = %v, %v, want refused", ok, err)
+	}
+	if got := mustGet(t, s, "t1"); got.Status != sandbox.StatusResumed || got.Answer.LostClaims != 2 {
+		t.Fatalf("run %q with %d lost claims, want the claim left as it was", got.Status, got.Answer.LostClaims)
+	}
 }
 
 // AN ANSWER IS RECORDED ONLY UNDER THE SEAT'S LEASE. A row a newer lease owns

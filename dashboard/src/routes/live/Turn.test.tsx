@@ -203,6 +203,19 @@ describe("outcomeOf", () => {
     expect(out.tone).toBe("positive");
     expect(out.sub).toBe("delivered the work");
   });
+
+  // NO REVIEW DECIDED IT, so it is neither a success nor a failure of this turn, and
+  // its caption says what became of the work. Mutation: leave the outcome out of the
+  // executor's, and the caption is the bare enum.
+  test("a turn that gave its work away reads as handed over", () => {
+    const out = outcomeOf({
+      summary: record({ failed: false, decision: "handed_over" }),
+      completed: record({ review_outcome: "handed_over", outcome: "handed_over" }),
+    });
+    expect(out.word).toBe("handed over");
+    expect(out.tone).toBe("neutral");
+    expect(out.sub).toBe("gave its work to another run of its seat");
+  });
 });
 
 /**
@@ -230,6 +243,7 @@ describe("turnFacts", () => {
       role: "",
       trigger: null,
       outcome: outcomeOf({} as TurnView["rec"]),
+      handedTo: "",
       running: false,
       durationMs: null,
       span: { from: 0, to: 0, timed: false },
@@ -256,6 +270,13 @@ describe("turnFacts", () => {
   function fact(v: TurnView, label: string, now = 0) {
     return turnFacts(v, now).find((f) => f.label === label);
   }
+
+  // THE REPLY IS LOOKED FOR WHERE IT IS OWED: a turn that gave its work to another run
+  // links to that run, and any other names none. Mutation: drop the fact, or its link.
+  test("a turn that gave its work away links to the run that has it", () => {
+    expect(fact(view({ handedTo: "t-2" }), "Handed to")?.path).toEqual(["live", "turns", "t-2"]);
+    expect(fact(view({}), "Handed to")).toBe(undefined);
+  });
 
   test("the engine's own milliseconds carry no note", () => {
     // A caption under every duration is a caption nobody reads, and then the

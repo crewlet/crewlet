@@ -44,20 +44,6 @@ func ShardOf(source, id string) int {
 	return int(h.Sum64() % uint64(SearchShards))
 }
 
-// ChatShardOf is a chat message's bucket.
-//
-// ONE RULE FOR BOTH ESTATES that file a message: the chat applier stamps it on
-// the replicated row and the chat keyword index ([ChatIndexer]) on its document.
-// Two copies could disagree, and a fan-out range such as [16, 32) would look for
-// a message in the wrong bucket: one fewer hit, silently.
-//
-// A NAMESPACE OF ITS OWN rather than a member of [Source]: that enum is what one
-// index covers, and chat has another (ADR-0071).
-func ChatShardOf(messageID string) int { return ShardOf(chatShardSource, messageID) }
-
-// chatShardSource is the namespace [ChatShardOf] hashes a message under.
-const chatShardSource = "message"
-
 // Assignment is the set of buckets one scan may read.
 //
 // EMPTY MEANS EVERY BUCKET, which is what a single node has and what every

@@ -137,7 +137,8 @@ func everyOperatorOnlyTool(t *testing.T) []string {
 		Runs: builtin.RunDeps{Desk: &deskFake{}, Actor: actor},
 		Pauses: builtin.SeatPauseDeps{Pauses: coordmem.NewFleet(), Announce: &announced{},
 			Org: func() *org.Organization { return company }, Actor: actor},
-		Steer: builtin.SteerDeps{Asker: &fleetAsker{}, Wire: steerWire, Actor: actor},
+		Steer:     builtin.SteerDeps{Asker: &fleetAsker{}, Wire: steerWire, Actor: actor},
+		SteerMeet: builtin.SteerMeetDeps{Meets: &steeredMeets{}, Actor: actor},
 		PlanResets: builtin.SessionPlanResetDeps{Resetter: &resetter{},
 			Org: func() *org.Organization { return company }, Actor: actor},
 		SeatMemory: builtin.SeatMemoryDeleteDeps{Remover: &remover{},
@@ -185,7 +186,7 @@ func everyOperatorOnlyTool(t *testing.T) []string {
 		}
 	}
 	for _, name := range append([]string{builtin.AnswerExecutorTool, builtin.PauseSeatTool,
-		builtin.ResumeSeatTool, builtin.SteerTurnTool, builtin.AtlasRefreshTool, builtin.SaveHomeBoardTool, builtin.RunScheduleTool, builtin.ResetSessionPlansTool, builtin.DeleteSeatMemoryTool, builtin.CodeRepoReadersTool,
+		builtin.ResumeSeatTool, builtin.SteerTurnTool, builtin.SteerMeetTool, builtin.AtlasRefreshTool, builtin.SaveHomeBoardTool, builtin.RunScheduleTool, builtin.ResetSessionPlansTool, builtin.DeleteSeatMemoryTool, builtin.CodeRepoReadersTool,
 		builtin.CodeMarkInboxTool, builtin.CodeMarkViewedTool}, append(chatlet.OperatorOnlyTools(),
 		builtin.AtlasWriteTools...)...) {
 		if !slices.Contains(only, name) {

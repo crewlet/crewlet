@@ -30,7 +30,7 @@ Pinning a seat moves the whole seat: an agent is a place where things run, not a
 | Moves to the satellite | Stays on the core |
 |---|---|
 | The agent instance, its state and its turns | The HTTP API, the dashboard, every integration's webhooks |
-| **Its per-role MCP servers**, spawned as child processes of the node that claimed the seat | Every [singleton duty](../concepts/seat-ownership.md#singleton-duties) (the scheduler tick, the launch-node watch, the maintenance sweep, the identity sweep, the trim, the integration reconcile, the atlas collect duty, the atlas wake duty, the object store's collector, the storage count, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter, the machine history and the delegated decisions sweep), on whichever core node holds `workers` |
+| **Its per-role MCP servers**, spawned as child processes of the node that claimed the seat | Every [singleton duty](../concepts/seat-ownership.md#singleton-duties) (the scheduler tick, the launch-node watch, the maintenance sweep, the identity sweep, the trim, the integration reconcile, the atlas collect duty, the atlas wake duty, the object store's collector, the storage count, the fleet settings duty, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter, the machine history and the delegated decisions sweep), on whichever core node holds `workers` |
 | Its LLM calls, its knowledge searches, its tool calls | Every other seat's agents and MCP servers |
 | Its executor runs' launches, and a `direct` or `container` box itself, on the satellite's own host | The company config, the leases and the ledgers — all shared, in the coordination slot |
 
@@ -48,7 +48,8 @@ Whether a satellite is also a **replica** is the `data` role's answer alone. A
 satellite that holds data applies every shared state log of the company
 (Worklet, Doclet, the identity directory, every data node's usage history, the
 artifacts, their datastores, Ask Crewlet's conversations, Chatlet, the seats'
-executor sessions and Gitlet) into its own database, as a core node does. A
+executor sessions and access history, Gitlet, the atlas, the Advisor's findings
+and the agents' emails) into its own database, as a core node does. A
 stateless one applies none and asks a data node instead. See [what a satellite
 holds](#what-a-satellite-holds) before choosing a host for either.
 
@@ -297,8 +298,9 @@ While booting it answers as every starting node does
 provisioned what it uses (a satellite holds no store, so that is all its
 recovery). Each step is bounded: a minute for the link, five minutes for each
 bring-up (the event streams, the coordination buckets, the object store's
-bucket); past any of them it exits. Then `200` with `"phase": "preparing"`
-while its company's tools come up.
+bucket); past any of them the start fails, to be [tried
+again](../reference/cli.md#when-the-engine-fails). Then `200` with
+`"phase": "preparing"` while its company's tools come up.
 
 `/ready` answers whether the node is **doing its work**, since a satellite
 takes no traffic to steer. It is `503` until all of these hold, naming the
@@ -321,13 +323,15 @@ A satellite without `data` runs no state log, so it evaluates only the
 itself: `objective_burn` (its seats' runs carrying their sessions, and their
 artifact publishes), `volume_low`, `wal_large` and `pool_starved` (its scratch
 store), `box_line_short` and `box_room_held` (its room for boxes),
-`box_quota_held` (its agents waiting for the quota of boxes on Kubernetes), and
-`run_hold_turned_away` (a run held open whose reports no node takes). Each reaches you from the satellite: its own `alarm_raised` line and
+`box_quota_held` (its agents waiting for the quota of boxes on Kubernetes),
+`run_hold_turned_away` (a run held open whose reports no node takes), and
+`sealed_box_waits` (its agents' conversations waiting for their box). Each reaches you from the satellite: its own `alarm_raised` line and
 `crewlet.alarm.active` gauge, its row on **Settings › Nodes** and `GET /fleet`,
 and the administrators' notices. `/health` counts them, and no alarm makes a
 probe fail: neither restarting the node nor withdrawing its seats clears one.
 The data nodes raise every other alarm, among them the model, MCP server and
-`executor_resume_blocked` alarms of the satellite's seats.
+`executor_resume_blocked` alarms of the satellite's seats, and the one that [the
+satellite can't start](fleet.md#a-node-that-should-run-and-doesnt).
 
 Two failures to know by sight:
 
@@ -347,20 +351,23 @@ Two failures to know by sight:
 
 Worklet, Doclet, the identity directory, every data node's
 usage history, the artifacts, their datastores, Ask Crewlet's conversations,
-Chatlet, the seats' executor sessions and Gitlet are
-[replicated state machines](replication.md). Each is one ordered log the whole
+Chatlet, the seats' executor sessions and access history, Gitlet, the atlas, the
+Advisor's findings and the agents' [emails](../concepts/email.md#what-is-kept)
+are [replicated state machines](replication.md). Each is one ordered log the whole
 fleet shares, and every **data** node applies every log into its own copy of
 the rows: it answers about each locally and can donate a snapshot of all of
 them to a data node that fell behind. No key narrows it.
 
 **A stateless satellite holds none of it.** Its store is scratch, and every
 question its seats ask about the estate, the identity directory's included, is
-a request to a data node. Whose Slack member or Jira account counts as a
-colleague depends on who holds each human seat and whether they are suspended,
-so it asks a data node that, floored on the identity log, and rereads every
-thirty seconds. Until it has read the directory once it withholds its human
-seats from routing, because the org chart alone would attribute a suspended
-person's word to their seat.
+a request to a data node. What an email says it seals and opens itself, in the
+object store, so it is in no such request; who wrote to whom and the subject
+are, signed and [not encrypted](deployment.md#the-fleets-broker-admits-only-its-own-nodes).
+Whose Slack member or Jira account counts as a colleague depends on who holds
+each human seat and whether they are suspended, so it asks a data node that,
+floored on the identity log, and rereads every thirty seconds. Until it has
+read the directory once it withholds its human seats from routing, because the
+org chart alone would attribute a suspended person's word to their seat.
 
 **A satellite that holds data holds all of it**, the identity directory
 included: people, their addresses and logins, the verifiers of their
@@ -398,7 +405,7 @@ HTTP; on a `roles: [data, seats]` satellite, which serves no API on its port,
 this is the one place to look:
 
 ```
-statelog_started  node=sat-eu-1 domains="[tracker pages iam usage artifacts artifactdata assistant chat executor code access atlas advisor]"
+statelog_started  node=sat-eu-1 domains="[tracker pages iam usage artifacts artifactdata assistant chat executor code access atlas advisor email]"
 ```
 
 ---

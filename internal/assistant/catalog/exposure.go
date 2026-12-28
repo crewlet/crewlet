@@ -89,6 +89,8 @@ var toolExposures = []Exposure{
 	proposed(authz.ActionArtifactUnshare, unshareArtifactTool),
 	proposed(authz.ActionChatPost, "post_chat_message"),
 	proposed(authz.ActionChatReply, "reply_in_chat_thread"),
+	// ONE ROW, TWO TOOLS as well: [HandOverTool] is a direct message the
+	// person follows to its conversation.
 	proposed(authz.ActionChatDirect, "send_direct_message"),
 	proposed(authz.ActionChatEdit, "edit_chat_message"),
 	proposed(authz.ActionChatDelete, "delete_chat_message"),

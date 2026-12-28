@@ -84,7 +84,9 @@
 // every read only a leader answers, because a member that still believes in a
 // lost leader stays silent. A WRITE's reply is held until the object has a
 // leader and its repeat is a second fact, so [Timing.Ask] waits [Timing.AskTerm]
-// and abandons the one request before asking again. A read is never asked past
+// and abandons the one request before asking again. A consumer its maker ALONE
+// READS is a write whose reply nothing holds and whose repeat is no second fact:
+// it is asked for as a read is ([MakeOwn]). A read is never asked past
 // [LookupBudget], and nothing is asked again once its deadline has passed,
 // whether or not its context says so yet: a timer runs late on a stalled
 // process, and a request re-sent past the bound is one its caller gave up on.
@@ -101,7 +103,7 @@
 //
 // Silence is not the only sign of an election. A member that KNOWS its stream's
 // group, or the metadata group, has no leader answers 503, err_code 10008
-// (v2.15.3 server/jetstream_api.go, isGroupLeaderless, isLeaderless), and a publish
+// (v2.15.4 server/jetstream_api.go, isGroupLeaderless, isLeaderless), and a publish
 // to a stream nobody leads is heard by nobody, since only the leader subscribes
 // its subjects (server/stream.go, setLeader); the same answer to a stream that
 // is not there is that absence, so a caller first finds the stream ([Unheard]).
@@ -315,6 +317,9 @@ type Timing struct {
 	// dropped and the next is sent beside it — every request of a
 	// read-back and of [ReadWith] — see [ReadTerm].
 	ReadTerm time.Duration
+	// OwnTerm is how long a consumer its maker alone reads is waited for
+	// before another is asked for beside it — see [OwnTerm] and [MakeOwn].
+	OwnTerm time.Duration
 	// PlacementRetry is how often an answered refusal is asked again — see
 	// [PlacementRetry].
 	PlacementRetry time.Duration
@@ -328,6 +333,22 @@ type Timing struct {
 	// Beyond is the most a moving link holds a ceiling past its span — see
 	// [Timing.Following]. Required with Progress, and read with nothing else.
 	Beyond time.Duration
+
+	// Behind, when set, asks the leader a small question on the connection a
+	// read's requests go out on, Handled after each: its answer, and nothing
+	// heard of the request, tells that no reply is on its way. See
+	// [Timing.Crossing]. Nil for a read whose term is short enough to wait out.
+	Behind  Question
+	Handled time.Duration
+
+	// Heavy is what the third request and each later one is given beyond the
+	// read term before it is presumed lost — see [Timing.Easing]. Zero for a
+	// read whose every request is given the same.
+	Heavy time.Duration
+	// Renewals, when set, is the connection a read's requests go out on, which
+	// tells a request lost with a dropped one — see [Timing.On]. Nil for a read
+	// that hears of no drop, and waits its term out.
+	Renewals Renewals
 }
 
 // Timing is every provisioning duration for a broker of this topology.
@@ -340,6 +361,7 @@ func (c Clustered) Timing() Timing {
 		ReAsk:          ReAsk,
 		ReadBack:       ReadBack,
 		ReadTerm:       ReadTerm,
+		OwnTerm:        OwnTerm(bool(c)),
 		PlacementRetry: PlacementRetry,
 	}
 }
@@ -358,7 +380,8 @@ func (t Timing) Unset() error {
 	if err := refuseUnset(span{"Budget", t.Budget}, span{"Sequence", t.Sequence},
 		span{"Lookup", t.Lookup}, span{"AskTerm", t.AskTerm},
 		span{"ReAsk", t.ReAsk}, span{"ReadBack", t.ReadBack},
-		span{"ReadTerm", t.ReadTerm}, span{"PlacementRetry", t.PlacementRetry}); err != nil {
+		span{"ReadTerm", t.ReadTerm}, span{"OwnTerm", t.OwnTerm},
+		span{"PlacementRetry", t.PlacementRetry}); err != nil {
 		return err
 	}
 	return t.unfollowed()
@@ -378,6 +401,60 @@ func (t Timing) Unset() error {
 func (t Timing) Arriving(arrival time.Duration) Timing {
 	t.ReadTerm += arrival
 	t.Lookup += arrival
+	return t
+}
+
+// Question is something small to ask the leader behind a read ([Timing.Crossing]). An
+// interface rather than a func, so that a [Timing] can still be compared.
+type Question interface {
+	// Ask answers nil once the LEADER answered, waiting an election out as any
+	// small read does: another member's refusal says nothing of what the leader sent.
+	Ask(ctx context.Context) error
+}
+
+// Crossing is [Timing.Arriving] for a reply that handling builds and decodes and a
+// link then carries for crossing, a term of minutes at the slowest: a request
+// dropped across an election would be waited for that long, past most callers' ends.
+// So behind asks the leader something small on the same connection once the reply
+// could have been built. A server sends its answers in the order they are ready, so
+// one still crossing is heard first; behind's answer alone presumes the request lost.
+//
+// NOT JUDGED BY WHAT CROSSES THE LINK: other traffic is no sign of this reply. While
+// behind has no answer, nothing is presumed.
+func (t Timing) Crossing(handling, crossing time.Duration, behind Question) Timing {
+	built := t.ReadTerm + handling
+	t = t.Arriving(handling + crossing)
+	if crossing > 0 {
+		t.Behind, t.Handled = behind, built
+	}
+	return t
+}
+
+// Trailing is t for a SMALL question whose answer waits on the connection behind up
+// to arrival of other replies. It may take that long, so the ceiling grows by it; the
+// question is still asked again in seconds, since one dropped across an election looks
+// the same. Eased by four seconds ([Timing.Easing]) it goes every six, as often as a
+// group takes to elect (four to nine, nats-server's raft): some fifty-five times over
+// the longest arrival, five and a half minutes, a few kibibytes each.
+func (t Timing) Trailing(arrival time.Duration) Timing {
+	t.Lookup += arrival
+	return t.Easing(4 * time.Second)
+}
+
+// Easing is t for a read that must be asked again in seconds, since a writer
+// waits on it, though its reply may be megabytes. It asks at 0, 2 and 4 s, as every
+// read does: the leader an election makes answers from 2.0 to 2.2 s, so the second
+// request may be lost to it too. Each request from the third is given handling
+// beside the read term, the time such a reply takes to be built and decoded
+// (internal/jsapi's Handling).
+//
+// Asked at the read term throughout, a broker slower than that builds a whole
+// reply every two seconds for one reader, until they are more than a server lets
+// wait for a client and it closes the connection under them all. NOT THE REPLY'S
+// ARRIVAL: across a link that is minutes, and an election past the third request
+// would never be asked on.
+func (t Timing) Easing(handling time.Duration) Timing {
+	t.Heavy = handling
 	return t
 }
 
@@ -511,6 +588,19 @@ func heard(absent, unanswered error) error {
 // [AskTerm]: a solo broker drops no read. The test holds that two hung asks
 // fit inside [ReadBack], not a count.
 const ReadTerm = time.Second
+
+// OwnTerm is how long a consumer its maker alone reads ([MakeOwn]) is waited
+// for before another is asked for beside it. CLUSTERED, A READ'S TERM: a group
+// that can make one does in a round trip or two, no election holds its reply,
+// and one nobody answers was lost with a member. SOLO, ALL THE TIME IT IS GIVEN
+// ([AskTerm]), so it is asked for once: there is no member to lose it with, and
+// an unanswered one is the file store still working, which a second loads more.
+func OwnTerm(clustered bool) time.Duration {
+	if clustered {
+		return ReadTerm
+	}
+	return AskTerm(clustered)
+}
 
 // Place runs create until the cluster stops refusing to place the object, or a
 // consumer of its name stops closing ([ConsumerClosing]), while ctx allows.
@@ -922,6 +1012,22 @@ func NoApplicableLimitDetail(replicas int) string {
 		"cluster declare one for R%d. An embedded broker never answers this — "+
 		"the account is an external cluster's, and its limits are its "+
 		"operator's", replicas, replicas)
+}
+
+// ConsumerLimitCause is the clause a caller attaches to a consumer's create the
+// broker refused because stream holds as many as it may, and "" for any other
+// error. IT NAMES THE SERVER'S OWN DEFAULT, which nobody on that cluster may
+// have set: from v2.15.0 on nats-server holds a stream to 1,000 where neither
+// the stream nor the account states a limit, and an unlimited one counts as
+// none stated (server/consumer.go). No client can read it.
+func ConsumerLimitCause(stream string, err error) string {
+	if apiErr, ok := apiError(err); !ok || apiErr.ErrorCode != errCodeMaxConsumers {
+		return ""
+	}
+	return fmt.Sprintf(" — %s holds as many consumers as its server or the account allows, fewer than "+
+		"this company needs: set jetstream { limits { default_max_consumers: -1 } } in the "+
+		"configuration of every server stream.url reaches (unset, nats-server allows 1000), and "+
+		"leave the account's max_consumers unlimited. An embedded broker never answers this", stream)
 }
 
 // OutOfCapacity reports a create the broker refused because the byte ceiling

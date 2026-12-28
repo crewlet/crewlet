@@ -29,6 +29,7 @@ import (
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/estate"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/googlecloud"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
@@ -41,6 +42,7 @@ import (
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/seataccess"
+	"github.com/crewlet/crewlet/internal/shellword"
 	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/toolname/toolnametest"
@@ -57,8 +59,8 @@ var sweptTrackers = map[config.TrackerBackend]struct{ tracker, integration strin
 
 // sweptCompany is a company on tracker whose one agent seat, web, runs in a
 // container on claude-code, falling back where fallsBack to opencode, and is
-// managed by ana, a person, who so leads it. It is granted Cloudflare, which
-// takes grants beside a level, and Google Analytics at read.
+// managed by ana, a person, who so leads it. It is granted Google Cloud,
+// which takes grants beside a level, and Google Analytics at read.
 func sweptCompany(tracker config.TrackerBackend, fallsBack bool) string {
 	on := sweptTrackers[tracker]
 	chain, fallback := "zulu", ""
@@ -67,7 +69,6 @@ func sweptCompany(tracker config.TrackerBackend, fallsBack bool) string {
 	}
 	return `
 name: Acme
-seat_access_migrated: [cloudflare]
 ` + on.tracker + `providers:
   sandbox: {fake: true}
   llm:
@@ -76,12 +77,7 @@ seat_access_migrated: [cloudflare]
       model: claude-sonnet-5
       run_in: container
 ` + fallback + `integrations:
-` + on.integration + `  cloudflare:
-    enabled: true
-    provisioning:
-      account_id: 0123456789abcdef0123456789abcdef
-      api_token: "${CREWLET_TEST_UNSET_CLOUDFLARE_TOKEN}"
-  google_cloud:
+` + on.integration + `  google_cloud:
     enabled: true
     provisioning:
       identity_project: acme-crewlet-id
@@ -100,7 +96,7 @@ roles:
     handle: web
     llm: ` + chain + `
     integrations:
-      cloudflare: {enabled: true}
+      google_cloud: {enabled: true, projects: [acme-prod]}
       google_analytics: {enabled: true, level: read, properties: ["111"]}
 `
 }
@@ -130,9 +126,15 @@ func (sweptArtifacts) Artifact(_ context.Context, id artifacts.ID, _ statelog.Fr
 	return head, statelog.Position{}, nil
 }
 
-// sweptRouter is a stateless node's router to one data node serving
-// [sweptPages] and [sweptArtifacts], over one broker.
+// sweptRouter is [routerTo] a data node serving [sweptPages] and [sweptArtifacts].
 func sweptRouter(t *testing.T) *estate.Router {
+	t.Helper()
+	return routerTo(t, estate.Backend{Pages: sweptPages{}, Artifacts: estate.ArtifactsHalf{Reader: sweptArtifacts{}}})
+}
+
+// routerTo is a stateless node's router to one data node serving backend, over
+// one broker.
+func routerTo(t *testing.T, backend estate.Backend) *estate.Router {
 	t.Helper()
 	broker := memory.NewBroker()
 	start := func() *memory.Queue {
@@ -146,8 +148,7 @@ func sweptRouter(t *testing.T) *estate.Router {
 	envelopes := routerEnvelopes(t)
 	stop, err := estate.Serve(t.Context(), start(), estate.ServerOptions{
 		Held: signedasktest.Uncounted, Incarnation: testBoot("data-1"), Envelopes: envelopes,
-		Local: &servedEstate{backend: estate.Backend{Pages: sweptPages{},
-			Artifacts: estate.ArtifactsHalf{Reader: sweptArtifacts{}}}},
+		Local: &servedEstate{backend: backend},
 	})
 	if err != nil {
 		t.Fatalf("serve: %v", err)
@@ -192,8 +193,12 @@ var errSweptRunNotLaunched = errors.New("the case launches the run itself")
 
 // sweptBox is what a swept run's box asks of the work its agent leaves running
 // ([sandbox.HoldAsker]): whether the runner it is launched on asks, and whether
-// the seat's chain holds, after that member, one whose runner does.
-type sweptBox struct{ asks, laterAsks bool }
+// the seat's chain holds, after that member, one whose runner does; and the
+// conversation its turn serves, none unless set.
+type sweptBox struct {
+	asks, laterAsks bool
+	conversation    string
+}
 
 // sweptRun is web's executor run on its company's tracker, launched by a
 // stateless node equipped as a node is: the run's request as the box got it,
@@ -260,7 +265,7 @@ func launchSwept(t *testing.T, tracker config.TrackerBackend, box sweptBox) swep
 	provider.(*sandbox.FakeProvider).Made = func(made *sandbox.FakeSandbox) {
 		made.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
 			if cmd == boxhelper.EnsureCommand(made.Home()) {
-				return sandbox.ExecResult{Stdout: ensureReady(browser.ExpectedChromiumVersion, "expected")}, nil
+				return sandbox.ExecResult{Stdout: shellword.LoginAnswer(ensureReady(browser.ExpectedChromiumVersion, "expected"))}, nil
 			}
 			return sandbox.ExecResult{}, nil
 		}
@@ -284,19 +289,19 @@ func launchSwept(t *testing.T, tracker config.TrackerBackend, box sweptBox) swep
 		t.Fatalf("equip: %v", err)
 	}
 
-	// ITS CLOUDFLARE ACCOUNT ACTIVE, as a sync records it, so its line says
-	// how a permission Cloudflare refuses is asked for.
+	// ITS Google Cloud ACCOUNT ACTIVE, as a sync records it, so its line says
+	// how a permission Google Cloud refuses is asked for.
 	ledger, err := e.seatAccessReads()
 	if err != nil {
 		t.Fatalf("the seat access ledger: %v", err)
 	}
-	if err := ledger.Put(t.Context(), seataccess.Record{Kind: integration.KindCloudflare, Handle: "web",
-		Lanes: map[seataccess.Lane]seataccess.LaneRecord{seataccess.LaneCloudflare: {
+	if err := ledger.Put(t.Context(), seataccess.Record{Kind: integration.KindGoogleCloud, Handle: "web",
+		Lanes: map[seataccess.Lane]seataccess.LaneRecord{seataccess.LaneGoogleCloud: {
 			Observed: seataccess.Observed{Exists: true, Enabled: true}}}}); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
 	turnID := uuid.NewString()
-	told := e.capabilityFor(t.Context(), c, "web", turnID, "", time.Time{})
+	told := e.capabilityFor(t.Context(), c, "web", turnID, "", time.Time{}, types.AsksNobody(box.conversation, nil))
 	refusing, err := phase.NewRegistry(refusals)
 	if err != nil {
 		t.Fatalf("phase registry: %v", err)
@@ -305,7 +310,10 @@ func launchSwept(t *testing.T, tracker config.TrackerBackend, box sweptBox) swep
 	// its launcher is launched below, on the harness the seat runs on.
 	c.Models = refusing
 	handed := &handedRun{}
+	l := launcherOn(e, c, seat, turnID)
+	l.turn.ConversationKey = box.conversation
 	r, err := c.RunnerFor(t.Context(), "web", e.seatRegistry(c, "web"), RunnerInput{Fleet: e.FleetTime(),
+		Turn: runner.Turn{RunID: turnID, ConversationKey: box.conversation, Context: l.turn},
 		Task: "check the release page", Reply: turn.NoReply(), Launcher: handed, Sessions: testSessions(t),
 		Access: told.access})
 	if err != nil {
@@ -318,7 +326,6 @@ func launchSwept(t *testing.T, tracker config.TrackerBackend, box sweptBox) swep
 		t.Fatal("the runner handed its launcher no run")
 	}
 
-	l := launcherOn(e, c, seat, turnID)
 	req := *run
 	req.Surface, req.Fence = req.Surface.ForTurn(l.turn), e.seatFence("web")
 	if _, err := l.LaunchExecutor(t.Context(), req); err != nil {
@@ -365,7 +372,7 @@ func lineWith(text, words string) string {
 // reads them.
 const (
 	sweptAccess     = "Your access's opening"
-	sweptGrant      = "Your access's Cloudflare line"
+	sweptGrant      = "Your access's Google Cloud line"
 	sweptEscalation = "the escalation section"
 	sweptAsk        = "the ask section"
 	sweptBrowser    = "the browser paragraph"
@@ -388,6 +395,31 @@ func namesUnlisted(universe, listed []string, said map[string]string) []string {
 	}
 	slices.Sort(out)
 	return slices.Compact(out)
+}
+
+// A RUN OF A TURN AN EMAIL STARTED READS NO WAY TO ASK A PERSON in anything its launch hands
+// it, on a seat that holds every way: neither in the contract, nor beside its access, nor
+// among its own instructions, nor beside its browser. Each says what to do instead. One
+// text that still sent it to a person would have it spend its calls on refusals.
+//
+// Mutations, each red: launch it with the turn's conversation left off; compose its access
+// as any other turn's; leave the contract's word on parking.
+func TestARunOfAnEmailsTurnReadsNoWayToAskAPerson(t *testing.T) {
+	t.Parallel()
+	run := launchSwept(t, config.TrackerWorklet, sweptBox{conversation: bob.Login})
+	read := strings.Join([]string{run.job.System, run.job.Brief, run.job.FreshBrief, run.job.RefusedBrief}, "\n")
+	for _, never := range []string{builtin.AskAndWaitTool, builtin.RequestAccessTool, "a person's answer",
+		"Ask the person who decides", "ask an administrator", "ask one for more", "ask them"} {
+		if line := lineWith(read, never); line != "" {
+			t.Errorf("the run reads %q: %s", never, line)
+		}
+	}
+	for _, instead := range []string{"nobody is asked in it", "Nobody is asked for more in this work",
+		"nobody is asked in this work", "Ask nobody to take it"} {
+		if !strings.Contains(read, instead) {
+			t.Errorf("the run does not read %q:\n%s", instead, run.job.System)
+		}
+	}
 }
 
 // A RUN IS TOLD OF COMMENT_ON_WORK_ITEM AND REQUEST_ACCESS ONLY WHERE ITS
@@ -414,7 +446,7 @@ func TestARunIsToldOfTheCommentAndAccessToolsOnlyWhereItsCompanyRunsWorklet(t *t
 				"the run's standing instructions": run.job.System, "the run's brief": run.job.Brief,
 				"the run's fresh brief": run.job.FreshBrief, "the run's brief on a refused resume": run.job.RefusedBrief,
 				sweptAccess:     lineWith(access, "What you can reach with your own credentials now."),
-				sweptGrant:      lineWith(access, "- Cloudflare: "),
+				sweptGrant:      lineWith(access, "- Google Cloud (acme-prod): "),
 				sweptEscalation: section(run.job.System, "## When a decision is not yours to make"),
 				sweptAsk:        section(run.job.System, "## When you need a person's answer"),
 				sweptBrowser:    lineWith(run.job.System, "can take control of your browser"),
@@ -517,8 +549,8 @@ func TestARunIsToldOfTheCommentAndAccessToolsOnlyWhereItsCompanyRunsWorklet(t *t
 			instead := map[string]string{
 				sweptAccess:  "ask one for more in a message.",
 				sweptGrant:   "ask an administrator for that one permission in a message; never ask",
-				sweptAsk:     "send whoever owes the answer a message.",
-				sweptBrowser: "ask them with a message, saying what to do",
+				sweptAsk:     "ask whoever owes it with a message,",
+				sweptBrowser: "To have one act in it, ask them with a message, then wait",
 				builtin.AskAndWaitTool + "'s refusal": "give the option another id, or ask an administrator " +
 					"for access in a message",
 				"google_analytics_read's refusal": ", in words: they set it under Settings",
@@ -564,8 +596,8 @@ func boxText(res *mcp.CallToolResult) string {
 // holds the tool and its seat's chain may hold a member whose box asks. A
 // browser seat's run on a box that asks is listed it, reads what to do with it
 // in its standing instructions and ask_and_wait's description, and is told in
-// its browser paragraph and its question's answer that work still running holds
-// the run open; on one that never asks, nothing it is handed says either.
+// its question's answer that work still running holds the run open; on one that
+// never asks, nothing it is handed says either.
 //
 // Mutations, each red: render the bridge's descriptions among the surface's
 // active names, or put the surface's offer on a call in place of what the
@@ -584,8 +616,7 @@ func TestARunIsToldOfFinishRunOnlyWhereItsBridgeListsIt(t *testing.T) {
 			said := map[string]string{
 				"the run's standing instructions": run.job.System, "the run's brief": run.job.Brief,
 				"the run's fresh brief": run.job.FreshBrief, "the run's brief on a refused resume": run.job.RefusedBrief,
-				sweptBrowser: lineWith(run.job.System, "can take control of your browser"),
-				sweptWork:    section(run.job.System, "## Work still running when you finish"),
+				sweptWork: section(run.job.System, "## Work still running when you finish"),
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
@@ -619,8 +650,7 @@ func TestARunIsToldOfFinishRunOnlyWhereItsBridgeListsIt(t *testing.T) {
 			for where, words := range map[string]string{
 				sweptWork: "`" + builtin.FinishRunTool + "`",
 				builtin.AskAndWaitTool + "'s description": "`" + builtin.FinishRunTool + "`",
-				sweptBrowser:                         "unless work still running holds it open",
-				builtin.AskAndWaitTool + "'s answer": "at once while work still running holds it open",
+				builtin.AskAndWaitTool + "'s answer":      "at once while work still running holds it open",
 			} {
 				if strings.Contains(said[where], words) != box.asks {
 					t.Errorf("a run on %s is told %q in %s: %v, want %v:\n%s", name, words, where, !box.asks,

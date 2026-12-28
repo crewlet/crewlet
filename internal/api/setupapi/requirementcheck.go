@@ -81,9 +81,7 @@ func (s *Service) requirementCheck(w http.ResponseWriter, r *http.Request) {
 	}
 	state, ok := s.stateFor(r.Context(), fc.company, fc.roster, kind)
 	if !ok {
-		httpjson.FailWith(w, http.StatusNotFound, httpjson.CodeUnknownKind, map[string]string{
-			"hint": "one of " + words.Or(integration.Kinds),
-		})
+		refuseKind(w, fc.company, kind)
 		return
 	}
 	at := slices.IndexFunc(state.Requirements, func(q setup.Requirement) bool { return q.Field == field })
@@ -131,7 +129,7 @@ func (s *Service) judgeRequirement(ctx context.Context, q AccessQuery, req setup
 			return StepUnread, "Crewlet could not read the sign-in just now; check again in a moment."
 		}
 		if req.Present {
-			return StepDone, req.Label + " is signed in."
+			return StepDone, "Somebody has signed in for the company."
 		}
 		return StepMissing, "Nobody has signed in yet: sign in with the button on the integration's page."
 	}

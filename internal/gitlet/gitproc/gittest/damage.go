@@ -78,8 +78,14 @@ const (
 	// order.
 	RevSwapped DamageCase = "R6"
 	// RevOverwritten overwrites every position of the reverse index of the
-	// pack holding ids[0] with 0xff: positions past its objects.
+	// pack holding ids[0] with 0xff: positions past its objects. No case for a
+	// crash: git reads some 16 GiB past its index, which faults only where
+	// nothing is mapped there. [EntryAtTrailer] is.
 	RevOverwritten DamageCase = "L"
+	// EntryAtTrailer indexes ids[0], a blob stored whole, at its pack's
+	// trailer: whatever sends it as stored dies of SIGABRT on every system
+	// ([damager.entryAtTrailer]).
+	EntryAtTrailer DamageCase = "LT"
 	// RevTrailer flips one byte of the trailer of the reverse index of the
 	// pack holding ids[0].
 	RevTrailer DamageCase = "RT"
@@ -213,7 +219,7 @@ const (
 var DamageCases = []DamageCase{
 	PackRemoved, IdxTruncated, PackFlipped, PackTruncated, EntryBytes, EntryType, EntrySize, EntryTail,
 	IdxOffsetsPastPack, IdxOffset, IdxTrailer, RevTruncated, RevSignature, RevVersion, RevHashID, RevAppended,
-	RevSwapped, RevOverwritten, RevTrailer, DeltaData, DeltaBase, DeltaBaseData,
+	RevSwapped, RevOverwritten, EntryAtTrailer, RevTrailer, DeltaData, DeltaBase, DeltaBaseData,
 	MidxRidx, MidxSignature, MidxTruncated, MidxVersion, MidxHashVersion, MidxNoChunks, MidxFirstChunkZeroed,
 	MidxPackNamesMissing, MidxFanoutMissing, MidxLookupMissing, MidxOffsetsMissing, MidxPackNamesOrder,
 	MidxChunkPastEnd, MidxChunkMisaligned, MidxChunkTwice, MidxFanoutSize, MidxFanout, MidxOffset, MidxTrailer,
@@ -229,8 +235,8 @@ func (c DamageCase) Valid() bool { return slices.Contains(DamageCases, c) }
 // ids is how many object ids each case names; a case not listed names none.
 var ids = map[DamageCase]int{
 	PackRemoved: 1, IdxTruncated: 1, PackFlipped: 1, PackTruncated: 1, EntryBytes: 1, EntryType: 1, EntrySize: 1,
-	EntryTail: 1, IdxOffset: 2, IdxTrailer: 1, RevSwapped: 1, RevOverwritten: 1, RevTrailer: 1, DeltaData: 1,
-	DeltaBase: 1, DeltaBaseData: 2, MidxOffset: 2, GraphParentPast: 1, GraphParentSelf: 1, GraphParentOther: 2,
+	EntryTail: 1, IdxOffset: 2, IdxTrailer: 1, RevSwapped: 1, RevOverwritten: 1, EntryAtTrailer: 1, RevTrailer: 1,
+	DeltaData: 1, DeltaBase: 1, DeltaBaseData: 2, MidxOffset: 2, GraphParentPast: 1, GraphParentSelf: 1, GraphParentOther: 2,
 	GraphGeneration: 1, GraphDate: 1,
 }
 
@@ -376,6 +382,8 @@ func (d *damager) do(c DamageCase, oids []string) {
 		rev := d.packOf(oids[0]) + ".rev"
 		body := d.size(rev) - revHeader - 2*trailer
 		d.overwrite(rev, revHeader, bytes.Repeat([]byte{0xff}, int(body)))
+	case EntryAtTrailer:
+		d.entryAtTrailer(oids[0])
 	case RevTrailer:
 		d.flipTrailer(d.packOf(oids[0]) + ".rev")
 	case DeltaData:
@@ -656,6 +664,46 @@ func (d *damager) deltaData(stem, oid string) int64 {
 		at++
 	}
 	return at + 1
+}
+
+// entryAtTrailer makes git's own bounds check end whatever sends blob as
+// stored. The length of a stored entry is the next position's offset less its
+// own (write_reuse_object); the position after the last object is the trailer's;
+// and one past that is BUG, which is abort (pack_pos_to_offset, the same in both
+// node pins). So blob's offset becomes the trailer's, whose first byte is made a
+// blob's header, one byte long so that no delta is tried. The pack and its index
+// hold the same trailer, as git compares them at the open. Its second word is
+// blob's old offset, and blob's place in the reverse index leads there, so every
+// other object is found as before. Every byte git reads is inside a file.
+func (d *damager) entryAtTrailer(blob string) {
+	d.tb.Helper()
+	stem := d.packOf(blob)
+	pack, idx, rev := stem+".pack", stem+".idx", stem+".rev"
+	start, _ := d.entryHeader(stem, blob)
+	if typ := d.bytesAt(pack, start, 1)[0] >> 4 & 7; typ != 3 {
+		d.tb.Fatalf("%s is stored as type %d, not a whole blob (3)", blob, typ)
+	}
+	n, position := d.idxObjects(idx), d.idxPosition(idx, blob)
+	end := idxOffsets(n) + 4*n
+	if d.size(idx) != end+2*trailer {
+		d.tb.Fatalf("%s has a table of eight-byte offsets, which a pack this small needs none of", idx)
+	}
+	at := int64(-1)
+	for i := range n {
+		if int64(binary.BigEndian.Uint32(d.bytesAt(rev, revHeader+4*i, 4))) == position {
+			at = revHeader + 4*i
+		}
+	}
+	if at < 0 {
+		d.tb.Fatalf("%s holds no place for %s", rev, blob)
+	}
+	sum := make([]byte, trailer)
+	sum[0] = 3<<4 | 1
+	binary.BigEndian.PutUint32(sum[4:], uint32(start))
+	d.overwrite(pack, d.size(pack)-trailer, sum)
+	d.overwrite(idx, end, sum)
+	d.overwrite(idx, idxOffsets(n)+4*position, binary.BigEndian.AppendUint32(nil, uint32(d.size(pack)-trailer)))
+	d.overwrite(rev, at, binary.BigEndian.AppendUint32(nil, uint32(n+1)))
 }
 
 // bitmap is the multi-pack-index's bitmap file.

@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/api/stream"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -293,7 +294,8 @@ func refuseDecision(w http.ResponseWriter, r *http.Request, err error) {
 
 // refuseAdvisorLog answers a read or a write of the advisor log that failed:
 // 400 for what the log refuses as malformed, in its own words; 503 where no
-// copy could serve it now, with the state log's hint; and otherwise 500,
+// copy could serve it now, with the state log's hint, or where a write may
+// have been made and nobody can say; and otherwise 500,
 // whose answer says the reason is in this node's log, SO IT IS WRITTEN THERE,
 // under what was being done. Never the request-body refusal, whose 400 would
 // blame a body for a store's failure.
@@ -304,6 +306,11 @@ func refuseAdvisorLog(w http.ResponseWriter, r *http.Request, logger *slog.Logge
 	case errors.Is(err, advisordomain.ErrInvalid):
 		httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeInvalidBody, map[string]string{
 			"detail": advisordomain.Sentence(err)})
+	case errors.Is(err, estate.ErrOutcomeUnknown):
+		// NO OPERATION TO SEND BACK: asked again it is another one, so they look first.
+		stream.LogUnavailable(r.Context(), logger, "api_advisor_unknown", err, "what", what)
+		httpjson.UnknownOutcome(w, 0, "", false, httpjson.Detail{
+			"detail": "Couldn't confirm that was saved. Reload the page to see before you try again."})
 	case errors.As(err, &read), errors.As(err, &write), errors.Is(err, queries.ErrUnavailable):
 		stream.LogUnavailable(r.Context(), logger, "api_advisor_unavailable", err, "what", what)
 		u := stream.UnavailableOf(err)

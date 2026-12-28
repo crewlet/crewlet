@@ -88,15 +88,15 @@ type Publisher interface {
 //
 // ONE JUDGE, because a verdict announces each run it ends on the event topic,
 // once per job ([Waiter.publishCompletion]), which N judges would make N
-// copies; and an absence is counted only by the judge that watched it whole
-// ([Waiter.forgetAbsences]).
+// copies.
 type DutyFunc func(ctx context.Context) (bool, error)
 
-// NodeRoster answers whether a node of the fleet is present: whether it holds
-// its presence lease (internal/coord's node class) now. An error is a roster
-// that could not say, never an absent node.
+// NodeRoster answers how long a node of the fleet has run no engine, and so has
+// driven none of the boxes it launched: zero for one that runs, with work to take
+// or drained of it. One count, whichever of what is given up with a node asks for
+// it. An error is a roster that could not say, never a silent node.
 type NodeRoster interface {
-	Present(ctx context.Context, node string) (bool, error)
+	Silent(ctx context.Context, node string) (time.Duration, error)
 }
 
 // WaiterOptions configures a [Waiter].
@@ -119,12 +119,17 @@ type WaiterOptions struct {
 	// a node with no id — a test's — whose runs record none either.
 	Node string
 
-	// Roster tells the waiter which launch nodes are present, so that, while
-	// it holds the launch-node watch, it finds a node that left for good and
+	// Roster tells the waiter how long a launch node has run no engine, so that,
+	// while it holds the launch-node watch, it finds a node that left for good and
 	// ends its runs ([Waiter.goneAfter]). Given with ClaimDuty or not at
 	// all: neither is a deployment with no fleet, one node, whose runs are
 	// all its own.
 	Roster NodeRoster
+
+	// SeatHolder is the process that holds an agent's seat now, "" where
+	// none does: who carries the run of a node that left on. Given with
+	// Roster.
+	SeatHolder func(ctx context.Context, agent string) (string, error)
 
 	// Interval is the poll cadence. Zero takes [DefaultPollInterval].
 	Interval time.Duration
@@ -165,7 +170,7 @@ type WaiterOptions struct {
 	// set beside the job's row that every capture of the job's session is
 	// scrubbed by. REQUIRED WITH Refresh, since a token the refresh wrote that
 	// nothing recorded would be a live secret no capture is scrubbed of.
-	Record func(ctx context.Context, run PendingRun, value string, expires time.Time) error
+	Record func(ctx context.Context, run PendingRun, value string, expires time.Time, files ...string) error
 
 	// Hold holds a box for one refresh of it, false while a launch writes in
 	// it, whose poll then refreshes nothing: the coordinator's
@@ -178,6 +183,12 @@ type WaiterOptions struct {
 	// ([SaveFunc]): the coordinator's [Coordinator.SaveRunning] in the
 	// engine. Nil offers nothing.
 	Save SaveFunc
+
+	// Keep is given every job seen over whose completion has brought nobody for an
+	// interval ([Waiter.keeps]), again each time it is announced, and saves what the
+	// job came to: the coordinator's [Coordinator.KeepUnclaimed] in the engine. It
+	// returns at once, since the poll waits for it. Nil saves nothing.
+	Keep func(run PendingRun)
 
 	// HoldCheck is how often the agent of a held run of the seat is asked about
 	// it, read at each judgement: a hold none of whose box's reports landed for
@@ -218,6 +229,9 @@ type RunReadings interface {
 // its turn's row, zero for none ([Coordinator.KeepsBox]).
 type KeptHost interface {
 	KeepsBox(ctx context.Context, m *Manager, box HostBox, run PendingRun) (bool, error)
+	// KeepHosted makes the keeps this host owes for seats other nodes hold: of every run listed,
+	// or with whole false of the one named ([Coordinator.KeepHosted]).
+	KeepHosted(ctx context.Context, runs []PendingRun, whole bool)
 }
 
 // BoxPasser is the node's box budget as each pass of the waiter keeps it: the
@@ -250,10 +264,11 @@ type RefreshFunc func(ctx context.Context, manager *Manager, run PendingRun, box
 // RecordHanded records value — a token a refresh is about to write into the
 // box, which its issuer said lapses at expires (zero for never) — among what
 // the job's box was handed ([HandedSecrets]), for every capture of the job's
-// session to be scrubbed of, whole and by every string it holds. Nil is a
+// session to be scrubbed of, whole and by every string it holds, and files as
+// those it is written into ([HandedSecrets.Files]). Nil is a
 // token the refresh may write; an error is one it does not write, and never
 // names the value. See [RefreshFunc].
-type RecordHanded func(ctx context.Context, value string, expires time.Time) error
+type RecordHanded func(ctx context.Context, value string, expires time.Time, files ...string) error
 
 // Waiter is one node's completion poll and pause reaper for the detached jobs
 // it launched: no other node reaches their boxes. Each pass also reclaims the
@@ -273,6 +288,8 @@ type Waiter struct {
 
 	node   string
 	roster NodeRoster
+	// holderOf is [WaiterOptions.SeatHolder].
+	holderOf func(ctx context.Context, agent string) (string, error)
 
 	interval  time.Duration
 	claimDuty DutyFunc
@@ -282,10 +299,11 @@ type Waiter struct {
 	mint      func() fleettime.Started
 	refresh   RefreshFunc
 
-	record func(ctx context.Context, run PendingRun, value string, expires time.Time) error
+	record func(ctx context.Context, run PendingRun, value string, expires time.Time, files ...string) error
 	// hold is [WaiterOptions.Hold].
 	hold  func(box string) (release func(), ok bool)
 	save  SaveFunc
+	keep  func(run PendingRun)
 	boxes BoxPasser
 	// holdCheck is [WaiterOptions.HoldCheck].
 	holdCheck func(handle string) time.Duration
@@ -339,11 +357,6 @@ type Waiter struct {
 	// following is every turn a nudge's schedule is polling now, one
 	// schedule per turn ([Waiter.follow]).
 	following map[string]bool
-	// absent is when this waiter first found each launch node of a run
-	// without its presence, for as long as it stays without it and this
-	// waiter holds the launch-node watch ([Waiter.goneAfter],
-	// [Waiter.forgetAbsences]).
-	absent map[string]time.Time
 	// sweeping is whether a sweep of this host's boxes is running: one at
 	// a time ([Waiter.sweep]).
 	sweeping bool
@@ -381,10 +394,10 @@ func NewWaiter(opts WaiterOptions) (*Waiter, error) {
 			"engine's FleetTime): a run's wall-clock cap is judged on it")
 	}
 	switch {
-	case (opts.Roster == nil) != (opts.ClaimDuty == nil):
-		return nil, errors.New("sandbox: a waiter judges launch nodes gone with both the fleet's roster " +
-			"(WaiterOptions.Roster) and the launch-node watch that makes it the one judge " +
-			"(WaiterOptions.ClaimDuty), or with neither")
+	case (opts.Roster == nil) != (opts.ClaimDuty == nil), (opts.Roster == nil) != (opts.SeatHolder == nil):
+		return nil, errors.New("sandbox: a waiter judges launch nodes gone with the fleet's roster " +
+			"(WaiterOptions.Roster), who holds a seat (WaiterOptions.SeatHolder) and the launch-node watch " +
+			"that makes it the one judge (WaiterOptions.ClaimDuty), or with none of them")
 	case opts.Refresh != nil && opts.Record == nil:
 		return nil, errors.New("sandbox: a waiter that refreshes the boxes it polls records each token " +
 			"before it is written there (WaiterOptions.Record), or no capture of the job is scrubbed of it")
@@ -398,6 +411,7 @@ func NewWaiter(opts WaiterOptions) (*Waiter, error) {
 		manager:   opts.Manager,
 		node:      opts.Node,
 		roster:    opts.Roster,
+		holderOf:  opts.SeatHolder,
 		interval:  opts.Interval,
 		claimDuty: opts.ClaimDuty,
 		dutyTTL:   opts.DutyTTL,
@@ -408,6 +422,7 @@ func NewWaiter(opts WaiterOptions) (*Waiter, error) {
 		record:    opts.Record,
 		hold:      opts.Hold,
 		save:      opts.Save,
+		keep:      opts.Keep,
 		readings:  opts.Readings,
 		holdCheck: opts.HoldCheck,
 		boxes:     opts.Boxes,
@@ -421,7 +436,6 @@ func NewWaiter(opts WaiterOptions) (*Waiter, error) {
 		closings:  map[string]closingSince{},
 		heard:     map[string]heardFrom{},
 		following: map[string]bool{},
-		absent:    map[string]time.Time{},
 		watched:   map[string]*capWatch{},
 		stopped:   make(chan struct{}),
 
@@ -604,6 +618,9 @@ func (w *Waiter) pass(ctx context.Context) (*round, error) {
 	// more, and, while this node holds the watch, the launch nodes gone for
 	// good — that one BOUNDED BY THE CLAIM, past which a peer may judge.
 	w.spawn(r, func() { w.sweep(ctx, manager, runs, "") })
+	if w.kept != nil {
+		w.spawn(r, func() { w.kept.KeepHosted(ctx, runs, true) })
+	}
 	if w.boxes != nil {
 		w.spawn(r, func() { w.boxes.BoxPass(ctx, mark, runs) })
 	}
@@ -797,6 +814,17 @@ func (w *Waiter) deadline(asked time.Time) time.Time {
 // another writer may write the same row; each write is a compare-and-set, so the
 // second changes nothing.
 func (w *Waiter) rowContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return w.crossingContext(ctx, RowBudget(w.pending, 0))
+}
+
+// lossContext is [Waiter.rowContext] for the verdict that a job was lost
+// ([LossBudget]).
+func (w *Waiter) lossContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return w.crossingContext(ctx, LossBudget(w.pending, 0))
+}
+
+// crossingContext is [Waiter.rowContext] with crossing beyond ctx's bound.
+func (w *Waiter) crossingContext(ctx context.Context, crossing time.Duration) (context.Context, context.CancelFunc) {
 	deadline, bounded := ctx.Deadline()
 	if !bounded {
 		return context.WithCancel(ctx)
@@ -807,7 +835,7 @@ func (w *Waiter) rowContext(ctx context.Context) (context.Context, context.Cance
 	if life == nil {
 		life = context.WithoutCancel(ctx)
 	}
-	return context.WithDeadline(life, deadline.Add(w.pending.RowCrossing()))
+	return context.WithDeadline(life, deadline.Add(crossing))
 }
 
 // refreshBox brings box's expiring files up to date for run's job, holding the
@@ -824,8 +852,8 @@ func (w *Waiter) refreshBox(ctx context.Context, manager *Manager, run PendingRu
 	// RECORDED BESIDE THE JOB'S ROW before it is written, against the job this
 	// poll listed: a row that has moved on refuses it, so a refresh that begins
 	// once a launch has let the box go writes nothing.
-	w.refresh(ctx, manager, run, box, func(ctx context.Context, value string, expires time.Time) error {
-		return w.record(ctx, run, value, expires)
+	w.refresh(ctx, manager, run, box, func(ctx context.Context, value string, expires time.Time, files ...string) error {
+		return w.record(ctx, run, value, expires, files...)
 	})
 }
 
@@ -844,8 +872,10 @@ func (w *Waiter) pollBounded(ctx, taskCtx context.Context, manager *Manager, run
 	// A LOSS IS RECORDED BEFORE IT IS ANNOUNCED, as the verdict on a gone
 	// launch node is ([Waiter.endGone]): the completion only routes it to
 	// the seat's holder, which carries the round on from what the row says.
-	if cause := lossOf(state); cause != "" && !w.lose(ctx, run, cause) {
-		return false
+	if lossOf(state) != "" {
+		if state = w.lose(ctx, run, state); state == pollUnsaid {
+			return false
+		}
 	}
 	w.keepReading(run, state)
 	if state == pollRunning || state == pollAnswered {
@@ -876,10 +906,14 @@ func (w *Waiter) pollBounded(ctx, taskCtx context.Context, manager *Manager, run
 // keepReading has the node's reading of run advanced where its collection
 // is still to come, so it goes on from there, and forgotten where none here
 // will take it: its box is out of reach or gone, or its job was read back.
+// Left as it is where the job's result is this node's to keep, whose read
+// takes the reading: one begun after that reads the whole stream beside it.
 func (w *Waiter) keepReading(run PendingRun, state pollState) {
 	switch state {
 	case pollUnsaid, pollRunning, pollDone, pollAnswered:
-		w.readings.Advance(run)
+		if !w.keeps(run) {
+			w.readings.Advance(run)
+		}
 	case pollGone, pollLostJob, pollLostBox, pollLostBoxMemory, pollCollected:
 		w.readings.Forget(run.TurnID, run.LaunchID)
 	}
@@ -919,6 +953,9 @@ func (w *Waiter) announceAs(ctx context.Context, run PendingRun, read time.Time,
 		// announcement said so already.
 		log.DebugContext(ctx, "sandbox_waiter_reannounced", "turn_id", run.TurnID,
 			"launch_id", run.LaunchID, "sandbox_id", run.SandboxID)
+		if w.keeps(run) {
+			w.keep(run)
+		}
 		return true
 	}
 	log.InfoContext(ctx, "sandbox_waiter_fired", "turn_id", run.TurnID,
@@ -981,33 +1018,12 @@ func (w *Waiter) watches(ctx context.Context) bool {
 	}
 	holds, err := w.claimDuty(ctx)
 	if err != nil {
-		// FAIL CLOSED, and the absences it was timing are forgotten, as on
-		// a lost watch: a peer may hold it while this node cannot tell, and
-		// an absence this node did not watch is no absence it may count.
-		// Skipping one verdict costs an interval of a grace of minutes.
+		// FAIL CLOSED: a peer may hold it while this node cannot tell. Skipping one
+		// verdict costs an interval of a grace of minutes.
 		log.WarnContext(ctx, "sandbox_launch_node_watch_claim_failed", "error", err.Error())
-		w.forgetAbsences()
 		return false
 	}
-	if !holds {
-		w.forgetAbsences()
-	}
 	return holds
-}
-
-// forgetAbsences drops every launch node's absence this waiter was timing
-// ([Waiter.goneAfter]): its stint of the launch-node watch is over, or may be.
-//
-// A VERDICT NEEDS AN ABSENCE WATCHED WHOLE, within one stint of holding the
-// watch. Kept across stints, an absence this waiter first saw before it lost
-// the watch was still dated then when it got the watch back: a node that had
-// returned meanwhile — seen by the peer that held the watch, never by this one
-// — and happened to be away again on this waiter's first pass back was judged
-// gone at once, and its live runs ended as lost.
-func (w *Waiter) forgetAbsences() {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	clear(w.absent)
 }
 
 // connectStreak is one turn's run of consecutive failed reconnects.
@@ -1153,6 +1169,16 @@ func (w *Waiter) pollOne(ctx context.Context, manager *Manager, run PendingRun) 
 			// was away. What it did is not there to read, and its round
 			// is carried on ([JobLoss]).
 			return pollLostBox
+		case errors.Is(err, errRuntimeElsewhere):
+			// OUT OF THIS NODE'S REACH FOR GOOD, so its round is carried on as a
+			// gone box's is. The box stays, and its job may be at work in it.
+			if run.Lost == nil {
+				log.WarnContext(ctx, "sandbox_run_box_out_of_reach", "turn_id", run.TurnID,
+					"sandbox_id", run.SandboxID, "error", err.Error(),
+					"detail", "the run goes on in a new box, from its pushed branch and without what only "+
+						"this one holds")
+			}
+			return pollLostBox
 		}
 		return pollGone
 	}
@@ -1192,7 +1218,7 @@ func (w *Waiter) pollOne(ctx context.Context, manager *Manager, run PendingRun) 
 					"polled; the run is ended and its turn resumed with what it did")
 			return pollDone
 		}
-		if run.Launch.beingEnded() {
+		if run.beingEnded() {
 			return pollDone
 		}
 		// A HELD RUN'S BOX THAT CANNOT BE POLLED is timed as one that can: its
@@ -1210,11 +1236,12 @@ func (w *Waiter) pollOne(ctx context.Context, manager *Manager, run PendingRun) 
 		// is not its result, and its round is carried on ([JobLoss]).
 		return pollLostJob
 	}
-	if run.Launch.beingEnded() {
+	if run.beingEnded() {
 		// ITS TURN CAP'S WATCH ENDED IT (capwatch.go), or this poll did once its
 		// script outlived its harness (closing.go) or its held box went silent
-		// (heldsilent.go), as a passed deadline does below, and said so when it did: announced again until a collection
-		// claims it, which ends the job.
+		// (heldsilent.go), as a passed deadline does below, or its node's stop cut
+		// it (hoststop.go), and said so when it did: announced again until a
+		// collection claims it, which ends the job.
 		return pollDone
 	}
 	if run.PastDeadline(w.fleet()) {
@@ -1261,16 +1288,16 @@ func (w *Waiter) offerer(ctx context.Context) context.Context {
 
 // reach is a running run's box, for the poll: attached WITHOUT resuming it
 // ([Provider.Attach]), and resumed only where a paused box holds the running
-// run's job and no collection has read it back (collected reports one has).
+// run's job and no read has taken it back (collected reports one has).
 // THE POLL'S RECORD IS A MOMENT OLD: a poll listed before a collection claimed
 // the run must not RESUME the box after its pause (Connect wakes it, and only
 // running records are polled, so its job would run on with nothing watching).
-// A paused box under a record still running the same job turns on
-// [LaunchRecord.Collected]. READ BACK: the poll announces the job again and
-// leaves the box asleep for the next collection ([Manager.Reconnect]); woken, a
-// box held for a model's limit ([Coordinator.keepRefused]) would be kept alive
-// every poll for an hour. NOT READ BACK: woken, kept alive, polled. Anything
-// else answers no box and no error.
+// A paused box under a record still running the same job is READ BACK where a
+// claim collected it or a read put it to sleep ([Coordinator.KeepUnclaimed]): the
+// poll announces the job again and leaves the box asleep for the next collection
+// ([Manager.Reconnect]); woken, a box held for a model's limit would be kept alive
+// every poll for an hour. NOT READ BACK: woken, kept alive, polled. Anything else
+// answers no box and no error.
 func (w *Waiter) reach(ctx context.Context, provider Provider, run PendingRun) (box Sandbox, collected bool, err error) {
 	box, err = provider.Attach(ctx, run.SandboxID)
 	if !errors.Is(err, ErrBoxPaused) {
@@ -1290,7 +1317,7 @@ func (w *Waiter) reach(ctx context.Context, provider Provider, run PendingRun) (
 			"sandbox_id", run.SandboxID, "detail", "the box is paused and its run is no "+
 				"longer running it, so the poll leaves it as it is")
 		return nil, false, nil
-	case current.Launch.Collected:
+	case current.Launch.Collected || current.Paused():
 		return nil, true, nil
 	}
 	box, err = provider.Connect(ctx, run.SandboxID)
@@ -1390,7 +1417,7 @@ func (w *Waiter) reapOne(ctx context.Context, manager *Manager, run PendingRun) 
 	if err != nil {
 		log.WarnContext(ctx, "sandbox_pause_reap_no_backend",
 			"turn_id", run.TurnID, "placement", run.Placement, "error", err.Error())
-	} else if err := provider.Kill(killCtx, sandboxID); err != nil {
+	} else if err := EndBox(killCtx, provider, sandboxID); err != nil {
 		// THE ROW IS RELEASED EITHER WAY: the box keeps the record of its run,
 		// which no row names now, so its host's sweep tries again.
 		log.WarnContext(ctx, "sandbox_pause_reap_kill_failed",

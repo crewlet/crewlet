@@ -146,11 +146,26 @@ const OUTCOME_LABEL: Record<string, string> = {
   skipped_superseded: "skipped · replaced",
 } satisfies Record<FireOutcome, string>;
 
-/** An outcome as a pill: the word, the tone, and why a skip was one. */
-export function OutcomeTag({ outcome }: { outcome: string }) {
+/**
+ * An outcome as a pill: the word, the tone, and why a skip was one. `count` is
+ * how many fires in a row it stands for, where that is more than one.
+ */
+export function OutcomeTag({ outcome, count = 1 }: { outcome: string; count?: number }) {
+  const label = OUTCOME_LABEL[outcome] ?? outcome;
+  const why = OUTCOME_WHY[outcome];
+  if (count <= 1) {
+    return (
+      <Tag variant={OUTCOME_TONE[outcome] ?? "neutral"} title={why}>
+        {label}
+      </Tag>
+    );
+  }
   return (
-    <Tag variant={OUTCOME_TONE[outcome] ?? "neutral"} title={OUTCOME_WHY[outcome]}>
-      {OUTCOME_LABEL[outcome] ?? outcome}
+    <Tag
+      variant={OUTCOME_TONE[outcome] ?? "neutral"}
+      title={why ? `${why}: ${count} in a row` : `${count} in a row`}
+    >
+      {label} ×{count}
     </Tag>
   );
 }
@@ -785,7 +800,7 @@ export function scheduleColumns({
         return (
           <span className="row gap-1">
             <TableDateCell value={run.fired_at} now={now} />
-            {run.outcome && <OutcomeTag outcome={run.outcome} />}
+            {run.outcome && <OutcomeTag outcome={run.outcome} count={run.count} />}
           </span>
         );
       },
@@ -795,7 +810,7 @@ export function scheduleColumns({
 
 /**
  * The latest fire of each schedule in a history, keyed as [rowID] keys a row.
- * `recent_runs` is newest first, so the first fire per identity is the latest.
+ * `recent_runs` is newest due first, so the first row per identity is the latest.
  */
 export function lastFires(runs: readonly ScheduleRunRow[]): Map<string, ScheduleRunRow> {
   const latest = new Map<string, ScheduleRunRow>();
@@ -1045,7 +1060,9 @@ export function Schedules({ scope = [] }: { scope?: string[] }) {
             // fires stops at one and asks what it was.
             rowHref={fireHref}
             onRowActivate={openFire}
-            defaultSort="-fired"
+            // THE ANSWER'S OWN ORDER, newest due first: misses are recorded
+            // together once the engine is back, so by when a fire was recorded
+            // they stand above the runs that came after them.
             empty={{
               title: "No runs recorded",
               hint: "Runs appear here once a schedule fires.",
@@ -1152,7 +1169,11 @@ const OUTCOME_COLUMN: FireColumn = {
   width: OUTCOME_WIDTH,
   sortValue: (r) => r.outcome,
   cell: (r) =>
-    r.outcome ? <OutcomeTag outcome={r.outcome} /> : <EmptyValue label="No outcome recorded" />,
+    r.outcome ? (
+      <OutcomeTag outcome={r.outcome} count={r.count} />
+    ) : (
+      <EmptyValue label="No outcome recorded" />
+    ),
 };
 
 /**
@@ -1190,7 +1211,8 @@ function byHand(run: ScheduleRunRow): boolean {
  * the empty value where the history holds no time for it: an unset tick
  * arrives as the epoch, which `parseUTC` refuses. A schedule the company no
  * longer declares names no clock, and its tick is drawn on the reader's, named
- * as theirs. A run a person asked for stood for no tick, and says so.
+ * as theirs. A run a person asked for stood for no tick, and says so. Fires
+ * skipped in a row stood for every tick from the first to the last.
  */
 function Tick({ run, zone, prefix = "" }: { run: ScheduleRunRow; zone?: string; prefix?: string }) {
   if (byHand(run)) {
@@ -1205,6 +1227,17 @@ function Tick({ run, zone, prefix = "" }: { run: ScheduleRunRow; zone?: string; 
   }
   if (!parseUTC(run.scheduled_at)) return <EmptyValue label="No time recorded" />;
   const clock = zone || readerZone();
+  if (run.since) {
+    return (
+      <span
+        className="t-caption truncate"
+        title={`From ${scheduleTimeHint(run.since, clock)} To ${scheduleTimeHint(run.scheduled_at, clock)}`}
+      >
+        {prefix}
+        {onClock(run.since, clock)} to {onClockNamed(run.scheduled_at, clock)}
+      </span>
+    );
+  }
   return (
     <span
       className="t-caption truncate"
@@ -1347,7 +1380,7 @@ function OneSchedule({
             name="fires"
             rows={runs}
             rowKey={(r) => `${r.fired_at}:${r.fire_label}:${r.target_handle}`}
-            defaultSort="-fired"
+            // The answer's own order, as the company's recent runs keep it.
             // THE SAME COLUMNS AS THE COMPANY'S RECENT RUNS where the two say
             // the same thing, so a tick reads at one edge and a head sorts
             // alike on both.
@@ -1482,7 +1515,7 @@ export function SchedulePeek({ scope }: { scope: string }) {
                       >
                         <div className="row gap-1">
                           {r.outcome ? (
-                            <OutcomeTag outcome={r.outcome} />
+                            <OutcomeTag outcome={r.outcome} count={r.count} />
                           ) : (
                             <EmptyValue label="No outcome recorded" />
                           )}

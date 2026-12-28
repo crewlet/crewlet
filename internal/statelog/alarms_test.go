@@ -56,8 +56,9 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 		},
 		"reads refused for something other than lag": {
 			statelog.KindReadRefusals,
-			statelog.Reading{RefusalsSince: time.Minute},
-			"refused",
+			statelog.Reading{Refused: statelog.RefusedRun{Level: statelog.ReadLinearizable,
+				Code: statelog.RefuseStoreUnreadable, Count: 3, First: reportAt, Last: reportAt.Add(time.Minute)}},
+			"3 `linearizable` reads of this log have been refused since",
 		},
 		"a barrier spending a quarter of the read budget": {
 			statelog.KindBarrierSlow,
@@ -66,8 +67,8 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 		},
 		"a log near its ceiling": {
 			statelog.KindLogHeadroom,
-			statelog.Reading{HeadroomFraction: statelog.Frac(0.05)},
-			"5% of the log",
+			statelog.Reading{HeadroomFraction: statelog.Frac(0.05), LogCeilingField: "stream.chat_log_max_bytes"},
+			"5% of the log's byte ceiling for ordinary writes is left; its ceiling is `stream.chat_log_max_bytes`",
 		},
 		"a backup past the policy": {
 			statelog.KindBackupAge,
@@ -126,6 +127,11 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			statelog.Reading{RecordsGated: 1},
 			"apply gate",
 		},
+		"a malformed record": {
+			statelog.KindRecordsMalformed,
+			statelog.Reading{RecordsMalformed: 1},
+			"malformed record",
+		},
 		"a change record no build can read": {
 			statelog.KindFeedUnreadable,
 			statelog.Reading{FeedUnreadable: 3},
@@ -145,12 +151,6 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			"the chat change feed has held no consumer for 3m, after 7 failed " +
 				"attempt(s), the latest: changefeed: read the chat feed: nats: no " +
 				"heartbeat received",
-		},
-		"maintenance nobody finished": {
-			statelog.KindMaintenanceOpen,
-			statelog.Reading{MaintenanceOpenFor: 2 * time.Hour,
-				MaintenanceStream: "CREWLET_TRACKER_LOG", MaintenancePhase: "observe"},
-			"window on CREWLET_TRACKER_LOG has been open for 2h in phase \"observe\"",
 		},
 		"a volume with no room for a second copy": {
 			statelog.KindVolumeLow,
@@ -205,6 +205,55 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			statelog.KindRunHoldTurnedAway,
 			statelog.Reading{HoldsTurnedAway: 2, HoldsTurnedAwaySeat: "swe", HoldsTurnedAwayFor: 150 * time.Minute},
 			"2 run(s) held open have had every report turned away for a whole check interval, swe's none taken for",
+		},
+		"a conversation waiting past the threshold for its box": {
+			statelog.KindSealedBoxWaits,
+			statelog.Reading{SealedBoxWaits: 2, SealedBoxSeat: "swe", SealedBoxFor: 25 * time.Minute,
+				SealedBoxWhy: "the object store gave none of the sealed box"},
+			"2 conversation(s) of this node's agents wait for their box, swe's for 25m, past 10m; " +
+				"what was found last: the object store gave none of the sealed box",
+		},
+		"kept boxes waiting past the threshold for their seal": {
+			statelog.KindSealedBoxWaits,
+			statelog.Reading{SealsPutOff: 3, SealsPutOffSeat: "swe", SealsPutOffFor: 25 * time.Minute,
+				SealsPutOffWhy: "its home could not be stored"},
+			"3 box(es) of this node wait to be sealed to make room, the oldest swe's, for 25m, past 10m; " +
+				"what failed last: its home could not be stored",
+		},
+		"sign-ins the issuer refuses to confirm": {
+			statelog.KindIssuerUnconfirmed,
+			statelog.Reading{IssuerSignIns: 5, IssuerUnanswered: 2, IssuerRefusal: "invalid_client"},
+			"the issuer hasn't confirmed 2 of 5 sign-in(s) for over an hour; it last refused with invalid_client",
+		},
+		"sign-ins no node asks the issuer about": {
+			statelog.KindIssuerUnconfirmed,
+			statelog.Reading{IssuerWaiting: 2},
+			"no node has got through the sign-ins for over an hour, and 2 went unconfirmed as long, so their " +
+				"sessions will be answered 503",
+		},
+		"sign-ins no node asks about while the store takes no write": {
+			statelog.KindIssuerUnconfirmed,
+			statelog.Reading{IssuerSignIns: 5, IssuerUnanswered: 4, IssuerWaiting: 5, IssuerUnkept: 1},
+			"no node has got through the sign-ins for over an hour, and 5 went unconfirmed as long, so their " +
+				"sessions will be answered 503; the coordination store takes no write of 1 answer(s) of the issuer's, and nobody else " +
+				"is asked about until it does; the issuer hasn't confirmed 4 of 5 sign-in(s) for over an hour",
+		},
+		"answers of the issuer's that the store doesn't take": {
+			statelog.KindIssuerUnconfirmed,
+			statelog.Reading{IssuerSignIns: 5, IssuerUnanswered: 4, IssuerUnkept: 1},
+			"the issuer hasn't confirmed 4 of 5 sign-in(s) for over an hour; the coordination store takes no " +
+				"write of 1 answer(s) of the issuer's, and nobody else is asked about until it does",
+		},
+		"sign-ins the issuer gave no refresh token with": {
+			statelog.KindIssuerUnconfirmed,
+			statelog.Reading{IssuerSignIns: 3, IssuerUnasked: 3},
+			"3 of 3 sign-in(s) can't be asked about, since the issuer gave no refresh token, it could not be " +
+				"kept or they are another issuer's: set `api.auth.oidc.offline_access: true` if the issuer gives one only then",
+		},
+		"sign-ins with no refresh token though offline access is asked": {
+			statelog.KindIssuerUnconfirmed,
+			statelog.Reading{IssuerSignIns: 3, IssuerUnasked: 1, IssuerOffline: true},
+			"another issuer's: `api.auth.oidc.offline_access` is on, so let the issuer give this client one",
 		},
 		"capped runs' counts past the readings' budget": {
 			statelog.KindReadingCountsOver,
@@ -326,6 +375,13 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			statelog.Reading{ObjectsBucketBytes: 9 << 30, ObjectsBucketMaxBytes: 10 << 30},
 			"holds 9.0 GiB of its 10.0 GiB reservation",
 		},
+		"the files of emails near the room they have": {
+			statelog.KindEmailSpaceNearLimit,
+			statelog.Reading{EmailSpaceBytes: 9 << 28, EmailSpaceNewBytes: 1 << 28, EmailSpaceMaxBytes: 10 << 28,
+				EmailSpaceLargestBytes: 24 << 20, EmailSpaceLargestOf: "swe"},
+			"take 2.2 GiB of the 2.5 GiB they may, and those of new writers 256.0 MiB of their half; " +
+				"the largest takes 24.0 MiB and is an email of swe",
+		},
 		"harness memory that waits near its bound": {
 			statelog.KindHarnessMemoryHeldUp,
 			statelog.Reading{HarnessMemoryWaits: 27, HarnessMemoryBytes: 2 << 20, HarnessMemoryMaxBytes: 64 << 20,
@@ -343,20 +399,32 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			statelog.Reading{HarnessMemoryUnread: 2, HarnessMemoryUnreadSeat: "swe"},
 			"2 record(s) of harness memory waiting to be applied cannot be read, the first of seat swe",
 		},
-		"an object bucket raise a boot did not make": {
-			statelog.KindObjectsBucketRaiseRefused,
-			statelog.Reading{ObjectsBucketWanted: 10 << 30, ObjectsBucketKept: 1 << 30,
-				ObjectsBucketWhy: "the broker states no limit this node can read"},
-			"asks for 10.0 GiB and the nats object bucket keeps its 1.0 GiB reservation: " +
-				"the broker states no limit this node can read",
+		"a setting of the whole fleet that some streams don't come to have": {
+			statelog.KindFleetSettingWaits,
+			statelog.Reading{FleetSettingsWaiting: []statelog.FleetSettingWaits{
+				{Path: "stream.event_retention_hours", Want: "48 hours of events", Streams: 4, Done: 3, For: time.Minute},
+				{Path: "stream.replicas", Want: "3 copies", Streams: 48, Done: 12, For: 40 * time.Minute, Waits: "node-c is away"}}},
+			"12 of 48 streams have the 3 copies that stream.replicas asks for, and no more of them for 40m: node-c is away",
 		},
-		"an object bucket raise a node has not been able to ask for": {
-			statelog.KindObjectsBucketRaiseRefused,
-			statelog.Reading{ObjectsBucketWanted: 10 << 30, ObjectsBucketWhy: "the broker's room could not be read",
-				ObjectsBucketUnasked: true, ObjectsBucketUnaskedFor: 12 * time.Minute},
-			"asks for 10.0 GiB, and for 12m this node has not been able to ask the broker for it, so the nats " +
-				"object bucket keeps the reservation it has: the broker's room could not be read. The node goes " +
-				"on asking by itself",
+		"a setting of the whole fleet that its one stream doesn't come to": {
+			statelog.KindFleetSettingWaits,
+			statelog.Reading{FleetSettingsWaiting: []statelog.FleetSettingWaits{{Path: "stream.chat_log_max_bytes", Want: "8 GiB",
+				Streams: 1, For: 40 * time.Minute, Waits: "the broker has no room"}}},
+			"stream.chat_log_max_bytes asks for 8 GiB, and for 40m its stream hasn't come to it: the broker has no room",
+		},
+		"a file that asks for what the one stream doesn't have": {
+			statelog.KindFleetSettingNotSet,
+			statelog.Reading{FleetSettingsNotSet: []statelog.FleetSettingNotSet{{Path: "stream.chat_log_max_bytes", File: "8 GiB",
+				Has: "4 GiB", With: 1, Streams: 1, Set: "stream.chat_log_max_bytes=8589934592"}}},
+			"asks for 8 GiB with stream.chat_log_max_bytes, and its stream has 4 GiB: `crewlet fleet set " +
+				"stream.chat_log_max_bytes=8589934592` sets it for the whole fleet",
+		},
+		"a file that asks for what nobody has set for the fleet": {
+			statelog.KindFleetSettingNotSet,
+			statelog.Reading{FleetSettingsNotSet: []statelog.FleetSettingNotSet{{Path: "stream.replicas", File: "3 copies",
+				Has: "1 copy", With: 47, Streams: 48, Set: "stream.replicas=3"}}},
+			"asks for 3 copies with stream.replicas, and 47 of the fleet's 48 streams have 1 copy: `crewlet fleet set " +
+				"stream.replicas=3` sets it for all of them",
 		},
 		"streams whose copy here holds fewer messages than another member's": {
 			statelog.KindStreamCopyShort,
@@ -364,6 +432,19 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 				ShortCopyMember: "node-b", ShortCopyFor: 7 * time.Minute},
 			"holds fewer messages of 2 stream(s) than another member's: KV_crewlet_leases lacks 69 " +
 				"that node-b holds, for 7m",
+		},
+		"a short copy the node can't refill": {
+			statelog.KindStreamCopyShort,
+			statelog.Reading{ShortCopies: 1, ShortCopyStream: "KV_crewlet_leases", ShortCopyMissing: 69,
+				ShortCopyMember: "node-b", ShortCopyWhole: []string{"node-b", "node-d"}, ShortCopyFor: 7 * time.Minute,
+				ShortCopyRefill: "not refilled: member node-c is away"},
+			`lacks 69 that node-b holds, for 7m; held whole by "node-b" and "node-d"; not refilled: member node-c is away`,
+		},
+		"a short copy whose stream takes no writes until a member is back": {
+			statelog.KindStreamCopyShort,
+			statelog.Reading{ShortCopies: 1, ShortCopyStream: "KV_crewlet_leases", ShortCopyMissing: 69,
+				ShortCopyMember: "node-b", ShortCopyFor: 7 * time.Minute, ShortCopyHalt: ` while "node-c" can't be reached: start it`},
+			`stream KV_crewlet_leases takes no writes while "node-c" can't be reached: start it; this node's broker holds fewer`,
 		},
 		"a stream of one copy this node's broker no longer writes": {
 			statelog.KindStreamWritesStopped,
@@ -374,7 +455,26 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 		"a copy of a stream this node's broker no longer writes": {
 			statelog.KindStreamWritesStopped,
 			statelog.Reading{StoppedWrites: 1, StoppedWritesStream: "KV_crewlet_leases", StoppedWritesCopies: 3},
-			"its copy of stream KV_crewlet_leases, one of 3: the stream goes on while most copies are written",
+			"its copy of stream KV_crewlet_leases, one of 3: the stream goes on while most copies are written; " +
+				"it writes again only once this node is restarted, with its volume well",
+		},
+		"what may be the last whole copy of a stream, which this node's broker no longer writes": {
+			statelog.KindStreamWritesStopped,
+			statelog.Reading{StoppedWrites: 1, StoppedWritesStream: "S", StoppedWritesCopies: 3, StoppedWritesLast: 1},
+			"with its volume well. Its copy of 1 stream may be the last whole one, so crewlet fleet restart refuses this node: " +
+				"what only it holds can be lost as soon as it starts",
+		},
+		"the last whole copies, on a node that would go back to its settings": {
+			statelog.KindStreamWritesStopped,
+			statelog.Reading{StoppedWrites: 2, StoppedWritesStream: "S", StoppedWritesCopies: 3, StoppedWritesLast: 2, StoppedWritesLastKnown: true,
+				StoppedWritesStays: true, StoppedWritesBackBy: time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)},
+			"Its copies of 2 streams are the last whole ones, so crewlet fleet restart refuses this node: what only it holds can be lost " +
+				"as soon as it starts. Nobody had it keep its changed settings, and it stays on them for that",
+		},
+		"what may be, on a node that goes back all the same": {
+			statelog.KindStreamWritesStopped,
+			statelog.Reading{StoppedWrites: 1, StoppedWritesAll: true, StoppedWritesLast: 2, StoppedWritesBackBy: time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)},
+			"Nobody had it keep its changed settings, so it restarts by itself at 12:00:00 UTC at the latest all the same",
 		},
 		"a consumer's position this node's broker no longer writes": {
 			statelog.KindStreamWritesStopped,
@@ -382,7 +482,13 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			"its copy of where consumer c of stream S stands",
 		},
 		"a broker whose list of streams is no longer written": {
-			statelog.KindStreamWritesStopped, statelog.Reading{StoppedWrites: 1}, "its copy of the list of streams",
+			statelog.KindStreamWritesStopped, statelog.Reading{StoppedWrites: 1, StoppedWritesKept: `"node-c"'s broker gave no answer`},
+			`its copy of the list of streams, and refuses nearly every request about streams and consumers for the whole fleet: ` +
+				`turns stand still on every node, and no short copy is refilled. It can't step aside: "node-c"'s broker gave no answer`,
+		},
+		"a broker that stepped aside": {
+			statelog.KindStreamWritesStopped, statelog.Reading{StoppedWrites: 1, StoppedWritesAll: true, StoppedWritesAside: true},
+			"switched its streams off: the fleet goes on without it, with one copy fewer",
 		},
 		"a broker that switched its streams off": {
 			statelog.KindStreamWritesStopped, statelog.Reading{StoppedWrites: 1, StoppedWritesAll: true},
@@ -401,10 +507,11 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			// 1 GiB ceiling: the log fills in under four days with
 			// every trim term satisfied.
 			statelog.Reading{
-				LogBytesPerDay: statelog.PerDay(300 << 20),
-				LogMaxBytes:    1 << 30, ReplayWindow: 7 * 24 * time.Hour,
+				LogBytesPerDay: statelog.PerDay(300 << 20), LogCeilingField: "stream.chat_log_max_bytes",
+				LogMaxBytes: 1 << 30, ReplayWindow: 7 * 24 * time.Hour,
 			},
-			"holds 81h 55m",
+			"a ceiling of 1.0 GiB holds 81h 55m of records, and the trim keeps 168h; its ceiling is " +
+				"`stream.chat_log_max_bytes`",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -442,60 +549,6 @@ func TestALaunchShortOfOneCoreSaysSo(t *testing.T) {
 		BoxRoomHeldFor: time.Hour, BoxRoomLacksCPU: 1000}), statelog.KindBoxRoomHeld)
 	if !strings.HasSuffix(alarm.Detail, "past 10m: the first in line is short of 1 core") {
 		t.Errorf("detail = %q, want it to end with the one core the launch is short of", alarm.Detail)
-	}
-}
-
-// A WINDOW THE ALARM HOLDS FROM AN EARLIER READ SAYS SO.
-//
-// A capacity window this node can't read now is judged on what it last read
-// there, as old as it was then, so a coordination blip neither clears the
-// alarm nor raises one. The figure is then the last read's, and the detail has
-// to say so, with when that read was where that is known, and that the window
-// can't be finished or abandoned through this node until it reads again: an
-// operator who reads "open for 2h" and finds it closed would otherwise read the
-// alarm as wrong.
-//
-// Mutation: drop the clause and the held reading reads as a fresh one.
-func TestTheMaintenanceAlarmSaysWhenItsFigureIsAnEarlierRead(t *testing.T) {
-	t.Parallel()
-	base := statelog.Reading{MaintenanceOpenFor: 2 * time.Hour,
-		MaintenanceStream: "CREWLET_TRACKER_LOG", MaintenancePhase: "sealing"}
-	for name, tc := range map[string]struct {
-		unreadable bool
-		readAgo    time.Duration
-		says       []string
-	}{
-		"read now": {false, 0, nil},
-		"held, read 3m ago": {true, 3 * time.Minute, []string{"had been open for 2h",
-			"when this node last read it, 3m ago",
-			"can't be finished or abandoned through this node until it can"}},
-		"held, read at no known time": {true, 0, []string{"when this node last read it. ",
-			"can't read the window now"}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			r := base
-			r.MaintenanceUnreadable, r.MaintenanceReadAgo = tc.unreadable, tc.readAgo
-			var detail string
-			for _, a := range statelog.Evaluate(r) {
-				if a.Kind == statelog.KindMaintenanceOpen {
-					detail = a.Detail
-				}
-			}
-			if detail == "" {
-				t.Fatal("a window open two hours raised nothing")
-			}
-			if tc.says == nil {
-				if strings.Contains(detail, "last read") {
-					t.Errorf("a window read now says %q", detail)
-				}
-				return
-			}
-			for _, says := range tc.says {
-				if !strings.Contains(detail, says) {
-					t.Errorf("the alarm says %q, want it to say %q", detail, says)
-				}
-			}
-		})
 	}
 }
 
@@ -855,6 +908,27 @@ func TestCodeCommitBusyFiresAtTheCommittersBounds(t *testing.T) {
 			t.Errorf("%s: the detail %q does not say how many waited out their asker's attempt (%q)",
 				name, alarm.Detail, waited)
 		}
+	}
+}
+
+// A SETTING OF THE WHOLE FLEET HAS HALF AN HOUR TO COME NEARER before a person is told of it, and then only of the ones that
+// didn't: another that is on its way is nobody's work.
+//
+// Mutations: raise it at once; name every one that isn't there yet.
+func TestASettingOfTheFleetIsRaisedOnceNothingComesNearer(t *testing.T) {
+	t.Parallel()
+	waits := func(after time.Duration) []statelog.Alarm {
+		return statelog.Evaluate(statelog.Reading{FleetSettingsWaiting: []statelog.FleetSettingWaits{
+			{Path: "stream.event_retention_hours", Want: "48 hours of events", Streams: 4, Done: 3, For: time.Minute},
+			{Path: "stream.replicas", Want: "3 copies", Streams: 48, Done: 12, For: after}}})
+	}
+	if raised := waits(statelog.FleetSettingAlarmAfter - time.Second); len(raised) > 0 {
+		t.Errorf("a second before its time it raises %v", raised)
+	}
+	raised := waits(statelog.FleetSettingAlarmAfter)
+	if len(raised) != 1 || raised[0].Kind != statelog.KindFleetSettingWaits ||
+		raised[0].Detail != "12 of 48 streams have the 3 copies that stream.replicas asks for, and no more of them for 30m" {
+		t.Errorf("at its time it raises %+v, want the one that comes no nearer", raised)
 	}
 }
 
@@ -1829,6 +1903,26 @@ func TestTheBucketAlarmFiresAtTwiceALogsHeadroom(t *testing.T) {
 	}
 }
 
+// THE EMAILS' ALARM FIRES AT FOUR FIFTHS OF THE ROOM, OR OF NEW WRITERS' HALF, which is full
+// first where strangers write the most; and not where nobody has email.
+//
+// Mutation: judge one of the two alone, or new writers against the whole room.
+func TestTheEmailSpaceAlarmFiresBeforeEitherRoomIsFull(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		all, ofNew, may int64
+		fires           bool
+	}{
+		{79, 39, 100, false}, {80, 0, 100, true}, {41, 40, 100, true}, {100, 0, 100, true}, {5, 5, 0, false}, {0, 0, 0, false},
+	} {
+		_, fired := find(statelog.Evaluate(statelog.Reading{EmailSpaceBytes: c.all << 20, EmailSpaceNewBytes: c.ofNew << 20,
+			EmailSpaceMaxBytes: c.may << 20}), statelog.KindEmailSpaceNearLimit)
+		if fired != c.fires {
+			t.Errorf("%d MiB, %d of new writers, of %d MiB: fired %v, want %v", c.all, c.ofNew, c.may, fired, c.fires)
+		}
+	}
+}
+
 // THE WAITING MEMORY'S ALARM FIRES AT FOUR FIFTHS OF EITHER BOUND, the seat's or
 // the company's, once the oldest has waited a day however little waits, and for
 // one record nobody reads; and not on a node that measured nothing. Mutations,
@@ -1857,28 +1951,39 @@ func TestTheWaitingMemoryAlarmFiresWhereItIsHeldUp(t *testing.T) {
 	}
 }
 
-// THE BUCKET'S ALARMS SEND EVERY NODE TO THE SETTING FIRST: a data node raises
-// the bucket to a larger store.objects.nats_max_bytes at boot, a solo embedded
-// one included, and a raise it did not make names the room to give the broker.
-func TestTheBucketAlarmsLeadWithTheSetting(t *testing.T) {
+// THE BUCKET'S ALARM LEADS WITH THE COMMAND THAT GIVES IT MORE ROOM, which needs no restart.
+//
+// Mutation: lead with the move to another store.
+func TestTheBucketAlarmLeadsWithTheSetting(t *testing.T) {
 	t.Parallel()
 	near, _ := find(statelog.Evaluate(statelog.Reading{
 		ObjectsBucketBytes: 9 << 30, ObjectsBucketMaxBytes: 10 << 30,
 	}), statelog.KindObjectsBucketNearCeiling)
-	if !strings.HasPrefix(near.Remedy, "Once the bucket is full every upload is refused. Raise "+
-		"`store.objects.nats_max_bytes` and restart a data node") {
-		t.Errorf("the near-ceiling remedy does not lead with the setting: %q", near.Remedy)
+	if !strings.HasPrefix(near.Remedy, "Once the bucket is full every upload is refused. Give it more room with "+
+		"`crewlet fleet set store.objects.nats_max_bytes=") {
+		t.Errorf("the near-ceiling remedy does not lead with the command: %q", near.Remedy)
 	}
-	if strings.Contains(near.Remedy, "keeps the reservation its bucket was created with") {
-		t.Errorf("the near-ceiling remedy still tells a solo node it cannot raise its bucket: %q", near.Remedy)
+}
+
+// WHICH COPIES A START MAY COST IS FOR THE REFUSAL OF THE RESTART TO SAY, which knows how the others stand. A remedy is the
+// same text whatever they do, so none has a person start another node before its store is copied, as the alarm of a short copy
+// says of that node too, or force this one before they read that.
+//
+// Mutation: have the remedy start another node or name force by itself, or leave out the order that says what to do.
+func TestTheRemedyOfAStoppedCopyLeavesTheOrderToItsRefusal(t *testing.T) {
+	t.Parallel()
+	stopped, _ := find(statelog.Evaluate(statelog.Reading{StoppedWrites: 1, StoppedWritesStream: "S", StoppedWritesCopies: 3,
+		StoppedWritesLast: 1}), statelog.KindStreamWritesStopped)
+	short, _ := find(statelog.Evaluate(statelog.Reading{ShortCopies: 1, ShortCopyStream: "S", ShortCopyMissing: 1, ShortCopyMember: "node-b",
+		ShortCopyFor: time.Minute}), statelog.KindStreamCopyShort)
+	for _, alarm := range []statelog.Alarm{stopped, short} {
+		if alarm.Remedy == "" || strings.Contains(alarm.Remedy, "-force") {
+			t.Errorf("the remedy of %q names force by itself: %q", alarm.Kind, alarm.Remedy)
+		}
 	}
-	refused, _ := find(statelog.Evaluate(statelog.Reading{
-		ObjectsBucketWanted: 10 << 30, ObjectsBucketKept: 1 << 30, ObjectsBucketWhy: "no raise fits",
-	}), statelog.KindObjectsBucketRaiseRefused)
-	for _, want := range []string{"`stream.store_max_bytes`", "`store.objects.nats_max_bytes`",
-		"nats stream update OBJ_crewlet_files"} {
-		if !strings.Contains(refused.Remedy, want) {
-			t.Errorf("the raise-refused remedy does not name %s: %q", want, refused.Remedy)
+	for _, want := range []string{"start no other node before its stream.store_dir is copied", "Run `crewlet fleet restart` for this node"} {
+		if !strings.Contains(stopped.Remedy, want) {
+			t.Errorf("the remedy of a stopped copy doesn't say %q: %q", want, stopped.Remedy)
 		}
 	}
 }
@@ -2229,6 +2334,14 @@ func TestTheBoxAlarmsAreDecidedAtTheirLine(t *testing.T) {
 			BoxQuotaHeldFor: statelog.BoxRoomHeldAlarm}, false},
 		{statelog.KindBoxQuotaHeld, statelog.Reading{BoxQuotaHeld: 1, BoxQuotaHeldSeat: "swe",
 			BoxQuotaHeldFor: statelog.BoxRoomHeldAlarm + time.Nanosecond}, true},
+		{statelog.KindSealedBoxWaits, statelog.Reading{SealedBoxWaits: 1, SealedBoxSeat: "swe",
+			SealedBoxFor: statelog.SealedBoxAlarm}, false},
+		{statelog.KindSealedBoxWaits, statelog.Reading{SealedBoxWaits: 1, SealedBoxSeat: "swe",
+			SealedBoxFor: statelog.SealedBoxAlarm + time.Nanosecond}, true},
+		{statelog.KindSealedBoxWaits, statelog.Reading{SealsPutOff: 1, SealsPutOffSeat: "swe",
+			SealsPutOffFor: statelog.SealedBoxAlarm}, false},
+		{statelog.KindSealedBoxWaits, statelog.Reading{SealsPutOff: 1, SealsPutOffSeat: "swe",
+			SealsPutOffFor: statelog.SealedBoxAlarm + time.Nanosecond}, true},
 		{statelog.KindReadingCountsOver, statelog.Reading{ReadingCounts: 2, ReadingCountsHeld: 100,
 			ReadingBudget: 100}, false},
 		{statelog.KindReadingCountsOver, statelog.Reading{ReadingCounts: 2, ReadingCountsHeld: 101,

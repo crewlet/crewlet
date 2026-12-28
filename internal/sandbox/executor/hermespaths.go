@@ -60,6 +60,16 @@ func (p Paths) HermesManagedEnv() string { return p.HermesManaged() + "/.env" }
 // script's last_word): KEPT BETWEEN RUNS, outside that file, which is a person's.
 func (p Paths) HermesLastWord() string { return p.WorkDir() + "/hermes-last-word.json" }
 
+// HermesStated names the settings the run's overlay states and the home's config.yaml
+// held none of at the launch: what the run's end, or the clear after a run that was
+// killed, may take out of that file again ([hermesTidy]).
+func (p Paths) HermesStated() string { return p.WorkDir() + "/hermes-stated.json" }
+
+// HermesProviderSaid holds the provider the run's launch names for its own model
+// (`--provider`), empty where it names none: said by the box, whose settings decide it
+// (the carry script's Calls), as the overlay is written.
+func (p Paths) HermesProviderSaid() string { return p.WorkDir() + "/hermes-provider-said" }
+
 // HermesOverlayStaged is the overlay WriteConfig writes for the session the run
 // was asked to work in, and HermesOverlayFresh the same wired to a session of
 // the run's own ([sandbox.RunRequest.FreshWiring]).
@@ -82,8 +92,16 @@ func (p Paths) HermesPluginConfig() string { return p.WorkDir() + "/hermes-plugi
 // window.
 func (p Paths) HermesRecord() string { return p.WorkDir() + "/hermes-requests.jsonl" }
 
+// HermesWaits is the file the run's plugin writes a line to as Hermes begins to wait for
+// an address on the way to a model, and one as it goes on ([hermesWaits]).
+func (p Paths) HermesWaits() string { return p.WorkDir() + "/hermes-waits.jsonl" }
+
+// HermesWaitsAdded is how many lines of [Paths.HermesWaits] are in the stream.
+func (p Paths) HermesWaitsAdded() string { return p.HermesWaits() + ".added" }
+
 // HermesOpenRequests is the file the run's plugin holds [unansweredMark] in while
-// a model request of the run's has no answer, and leaves empty otherwise.
+// a model request of the run's has no answer, [noneSentMark] until its first turn or
+// request, and nothing otherwise.
 func (p Paths) HermesOpenRequests() string { return p.WorkDir() + "/hermes-open-requests" }
 
 // HermesNotesURL is the file holding the job's notes route for the plugin, read
@@ -122,6 +140,10 @@ func (p Paths) HermesPolicy(session string) string { return p.WorkDir() + "/herm
 // HermesCarry is the session reader and writer the run's script runs under
 // Hermes's own interpreter ([hermesCarryRun]), written at every launch.
 func (p Paths) HermesCarry() string { return p.WorkDir() + "/hermes-carry.py" }
+
+// HermesProviders is the script that asks Hermes whose the names in its settings are
+// ([Hermes.providerIDs]).
+func (p Paths) HermesProviders() string { return p.WorkDir() + "/hermes-providers.py" }
 
 // HermesRecordRead is where a confirm of the run's notes has the carry script
 // dump the session's record to read it back ([Hermes.notesHeld]).
@@ -169,3 +191,34 @@ func (p Paths) HermesCheckoutSkillsCopied() string {
 // HermesSystem is the system prompt a run launches and renews its session
 // with: the run's own ([Paths.System]) and its checkouts' sections.
 func (p Paths) HermesSystem() string { return p.WorkDir() + "/hermes-system.md" }
+
+// HermesHeld is where the plugin of a held run says what its agent left running
+// (hermes_plugin.py's _Held), a lock beside it, `.lock`, held while its gateway
+// lives; HermesOwn, the lines of each turn Hermes opened of its own, as the
+// client streams a turn; and HermesPrompt names the file of the prompt the
+// script has open, until the turn it opened takes it.
+func (p Paths) HermesHeld() string { return p.WorkDir() + "/hermes-held.json" }
+
+// HermesOwn is [Paths.HermesHeld]'s own turns.
+func (p Paths) HermesOwn() string { return p.WorkDir() + "/hermes-own-turns.jsonl" }
+
+// HermesPrompt is [Paths.HermesHeld]'s open prompt.
+func (p Paths) HermesPrompt() string { return p.WorkDir() + "/hermes-prompt" }
+
+// HermesWord is what hermes-hold last answered a held run's script,
+// HermesNote what the engine last had it say to its agent, and HermesEnding the
+// mark that the script is stopping the gateway itself ([hermesHeldRun]).
+func (p Paths) HermesWord() string { return p.WorkDir() + "/hermes-word" }
+
+// HermesNote is [Paths.HermesWord]'s note.
+func (p Paths) HermesNote() string { return p.WorkDir() + "/hermes-note.md" }
+
+// HermesNotePipe is what the client on a note writes its stream into, which the
+// script reads ([hermesHeldRun]).
+func (p Paths) HermesNotePipe() string { return p.WorkDir() + "/hermes-note.pipe" }
+
+// HermesOwnAdded is how many lines of [Paths.HermesOwn] are in the stream.
+func (p Paths) HermesOwnAdded() string { return p.HermesOwn() + ".added" }
+
+// HermesEnding is [Paths.HermesWord]'s mark.
+func (p Paths) HermesEnding() string { return p.WorkDir() + "/hermes-ending" }

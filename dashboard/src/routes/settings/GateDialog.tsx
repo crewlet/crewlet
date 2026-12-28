@@ -618,6 +618,7 @@ export function GateOutcome({ result, evict }: { result: RetentionGateResult; ev
               <InlineCode>{d.domain}</InlineCode>
               <DomainAnswer d={d} />
             </span>
+            {d.gives_up && <span className="t-caption">{d.gives_up}</span>}
             {d.hint && <span className="t-caption">{d.hint}</span>}
             {!holds(d) &&
               (d.actions ?? []).map((a) => (
@@ -628,6 +629,7 @@ export function GateOutcome({ result, evict }: { result: RetentionGateResult; ev
           </li>
         ))}
       </ul>
+      {result.gives_up && <span className="t-caption">{result.gives_up}</span>}
       <span className="t-caption">
         Operation <InlineCode>{result.op_id}</InlineCode>
       </span>
@@ -710,18 +712,18 @@ function actionWords(
       }.`;
     case "reanchor":
       return `Run \`crewlet retention reanchor -stream ${stream}\`, then finish this.`;
-    case "set_capacity":
-      return `Run \`crewlet retention set-capacity\` for ${stream}, then finish this.`;
+    case "more_room":
+      return `Give ${stream} more room with \`crewlet fleet set\`, then finish this.`;
     case "restore":
       return "Restore the store and the stream from one backup.";
     case "wait":
       // KEYED ON THE REFUSAL, NEVER THE GESTURE: three refusals send `wait`
       // and each waits on something else. Either gesture refused
-      // `not_publishing` waits on the fleet's capacity window, which neither
-      // a lease nor a position says anything about.
+      // `not_publishing` waits for the node to run in normal mode, which
+      // neither a lease nor a position says anything about.
       switch (code) {
         case "eviction_refused":
-          return "Wait until it stops showing live, then evict again.";
+          return "Wait until it shows as not live, then evict again.";
         case "readmission_refused":
           return "Wait for it to catch up, then readmit it.";
         case "not_publishing":

@@ -598,8 +598,8 @@ func TestASavesDescriptionSaysWhatItsPackCouldNotCheck(t *testing.T) {
 	t.Parallel()
 	const id = "3f1c2a4e-5b00-4c00-8000-000000000001"
 	for name, c := range map[string]struct{ stdout, want string }{
-		"unchecked": {"a login shell's words\n\n" + packUncheckedMark + piSavedUnchecked + "why\n", piSavedUnchecked + "why"},
-		"checked":   {"a login shell's words\n", ""},
+		"unchecked": {"\n" + packUncheckedMark + piSavedUnchecked + "why\n", piSavedUnchecked + "why"},
+		"checked":   {"", ""},
 	} {
 		box := sandbox.NewFakeSandbox("box-1")
 		p := PathsFor(box)
@@ -609,7 +609,7 @@ func TestASavesDescriptionSaysWhatItsPackCouldNotCheck(t *testing.T) {
 			dest = regexp.MustCompile(regexp.QuoteMeta(p.WorkDir()) + `/session-save\.[0-9a-f]+\.[0-9a-f-]{36}`).
 				FindString(packedBy(ctx, t, box))
 			box.Put(dest, "an archive")
-			return sandbox.ExecResult{Stdout: c.stdout}, nil
+			return sandbox.ExecResult{Stdout: "welcome\n" + shellword.LoginAnswer(c.stdout)}, nil
 		}
 		save, err := NewPi().PackSave(t.Context(), box, "node:1", "")
 		if err != nil {

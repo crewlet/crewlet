@@ -87,7 +87,7 @@ type agyResult struct {
 	Finished       string `json:"finished_reason"`
 }
 
-// The step states and types a run's stream is read by (measured on 1.5.30).
+// The step states and types a run's stream is read by (measured on 1.5.30 and 1.6.4).
 const (
 	agyDone        = "DONE"
 	agyFailed      = "ERROR"
@@ -97,6 +97,7 @@ const (
 	agyToolStep    = "tool"
 	agySubagent    = "subagent"
 	agyUserInput   = "user_input"
+	agyError       = "error_message"
 	agySucceeded   = "SUCCESS"
 	agyInterrupted = "interrupted"
 )
@@ -184,7 +185,10 @@ type agyEvents struct {
 	spentLines            bool
 	skips                 usageSkips
 	// lost is whether a reply was cut off and asked for again ([requestLoser]).
-	lost bool
+	// bare is whether the newest step is a reply that stated no usage, said whether
+	// it is one that did, broke whether a request failed with no reply of its own,
+	// and again whether another was made after that ([agyEvents.failed]).
+	lost, bare, said, broke, again bool
 
 	transcript transcriptLines
 	following  bool
@@ -214,7 +218,9 @@ func (d *agyEvents) Entries(end bool) []string {
 // DONE is.
 func (d *agyEvents) Skipped(line LongLine) {
 	response := inEither(line, `"step_type":"`+agyResponse+`"`)
+	d.bare, d.said = false, response
 	if response {
+		d.again, d.broke = d.again || d.broke, false
 		d.answer = ""
 		at, _ := windowInt(line.Head, "step_index", false)
 		d.reply.begin(at)
@@ -309,6 +315,7 @@ func (d *agyEvents) refused(s *agyStep) {
 // step reads one step_update.
 func (d *agyEvents) step(s *agyStep) {
 	d.refused(s)
+	d.failed(s)
 	switch {
 	case s.Type == agyResponse && s.State == agyActive:
 		d.reply.add(s.Index, s.Text)
@@ -324,8 +331,8 @@ func (d *agyEvents) step(s *agyStep) {
 			d.answer = text
 		}
 	case s.Type == agyResponse && s.State == agyFailed && s.Usage != (agyUsage{}):
-		// A REPLY CUT OFF: agy states the prompt it sent and no output, then asks
-		// again in a step of its own (measured on 1.5.30), so the prompt is
+		// A REPLY CUT OFF: 1.5.30 states the prompt it sent and no output, then asks
+		// again in a step of its own (1.6.4 states neither, [agyEvents.failed]), so the prompt is
 		// charged and the run marked short by the reply ([requestLoser]), its
 		// request counted once, with the answer. A 500 writes no step at all:
 		// a capped run's firings count its request ([collectedFirings]). Its
@@ -340,6 +347,28 @@ func (d *agyEvents) step(s *agyStep) {
 		d.answer = ""
 	case s.Type == agyToolStep || s.Type == agySubagent:
 		d.tool(s)
+	}
+}
+
+// failed reads what the steps say of a request that failed. An `error_message` step
+// right after a reply that stated no usage says that reply broke off or came empty: it
+// is lost, by the stream alone. One after a reply that did state its usage is about
+// what that reply said. Any other is a request that got no reply, for a reason only
+// the log words ([agyLostLine]), and sent again where a reply follows ([resender]).
+// Measured on 1.6.4.
+func (d *agyEvents) failed(s *agyStep) {
+	switch {
+	case s.Type == agyResponse:
+		d.again = d.again || d.broke
+		d.broke = false
+		ended := s.State == agyDone || s.State == agyFailed
+		d.bare, d.said = ended && s.Usage == (agyUsage{}), ended && s.Usage != (agyUsage{})
+	case s.Type == agyError:
+		d.lost = d.lost || d.bare
+		d.broke = d.broke || !d.bare && !d.said
+		d.bare, d.said = false, false
+	default:
+		d.bare, d.said = false, false
 	}
 }
 
@@ -515,6 +544,9 @@ func (d *agyEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
 
 // lostRequest implements [requestLoser] ([agyEvents.step]).
 func (d *agyEvents) lostRequest() bool { return d.lost }
+
+// resent implements [resender] ([agyEvents.failed]).
+func (d *agyEvents) resent() bool { return d.again }
 
 // limitReport is the run's spent quota line ([limitReporter]).
 func (d *agyEvents) limitReport() string { return d.limit }

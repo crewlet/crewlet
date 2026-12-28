@@ -19,7 +19,7 @@ func request() accessreview.Request {
 	return accessreview.Request{Handle: "sre", Baseline: "t-told",
 		BaselineAt: time.Date(2026, 11, 8, 8, 0, 0, 0, time.UTC), Digest: "d-new",
 		ChangedAt: time.Date(2026, 11, 8, 9, 0, 0, 0, time.UTC),
-		Lines:     []string{"Cloudflare: your Crewlet grant now sets your level to Read (was Operate)."}, Open: 3}
+		Lines:     []string{"AWS: your Crewlet grant now sets your level to Read (was Operate)."}, Open: 3}
 }
 
 // A REQUEST IS ITS DELIVERY'S ONE SHAPE: what is published reads back whole,
@@ -177,7 +177,7 @@ func TestAReviewIsTheCompanysOwnTurn(t *testing.T) {
 		t.Error("a review is addressed, or reviews of one seat do not merge into one conversation")
 	}
 	if got := notify.Render(p, r.Inbound, nil); !strings.Contains(got, accessreview.SectionTitle) ||
-		!strings.Contains(got, "What changed since your last turn") || !strings.Contains(got, "change nothing else") {
+		!strings.Contains(got, "What changed since your last turn") || !strings.Contains(got, "Start no other work") {
 		t.Errorf("the review's task is:\n%s", got)
 	}
 }

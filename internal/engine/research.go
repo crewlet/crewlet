@@ -108,7 +108,7 @@ func (e *Engine) researchSearcher() (string, searchRun) {
 		if s := c.Searchers[key]; s != nil && s.SittingOut() == nil {
 			return key, s
 		}
-		run, err := helperPick(c, "assistant.model", ref, "assistant", false)
+		run, err := helperPick(c, c.Helpers, "assistant.model", ref, "assistant", false)
 		if err != nil {
 			return "", nil
 		}

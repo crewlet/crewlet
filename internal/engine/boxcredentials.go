@@ -39,6 +39,18 @@ func BoxCredentialWarnings(c *config.Company) []config.Warning {
 		if role.Kind == org.KindHuman || handle == "" {
 			continue
 		}
+		for _, clash := range seataccess.BoxClashes(c, handle) {
+			by, kind := seataccess.KindNameIn(c, clash.By), seataccess.KindNameIn(c, clash.Kind)
+			what, item := fmt.Sprintf("set %s in the box of %s, which holds one value", clash.Env, handle), clash.Env
+			if clash.Git != "" {
+				what, item = fmt.Sprintf("sign git in to %s in the box of %s, which is one account there", clash.Git, handle), clash.Git
+			}
+			w := config.BoxOneAccountAdvice.On(config.SeatAdvisory(append(slices.Clone(path), "integrations", string(clash.Kind)),
+				handle, fmt.Sprintf("%s and %s both %s: it is the one of %s, and the account at %s is reached through the agent's tools",
+					by, kind, what, by, kind)))
+			w.Item = item
+			out = append(out, w)
+		}
 		env, files := boxCredentialsOf(c, handle)
 		if len(env) == 0 && len(files) == 0 {
 			continue
@@ -109,7 +121,7 @@ func BoxCredentialWarnings(c *config.Company) []config.Warning {
 func boxCredentialsOf(c *config.Company, handle string) (env, files map[string]string) {
 	env, files = map[string]string{}, map[string]string{}
 	for _, d := range seataccess.BoxDefaults(c, handle) {
-		switch kind := seataccess.KindName(d.Kind); {
+		switch kind := seataccess.KindNameIn(c, d.Kind); {
 		case d.Credential:
 			env[d.Env] = kind
 		case d.File != nil && d.File.Credential():

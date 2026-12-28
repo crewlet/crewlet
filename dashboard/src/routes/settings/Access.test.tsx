@@ -28,10 +28,11 @@ import { loadChunk } from "~/app/lazyScreen.ts";
 import { Router } from "~/app/router.tsx";
 import { ClientContext } from "~/lib/store-hooks.ts";
 import { ViewerProvider } from "~/lib/viewer.ts";
-import { LiveSocket, Store } from "~/protocol/index.ts";
+import { LiveSocket, Store, type CompanyDocument } from "~/protocol/index.ts";
 import { CHART_ORG } from "~/test/orgchart.ts";
 import { SessionReading } from "~/lib/frameSession.ts";
 import { engineJson } from "~/test/engineAnswer.ts";
+import { PEOPLED_DESK, withDesks } from "./integrations/moduleFixtures.ts";
 
 class InertWebSocket {
   static CONNECTING = 0;
@@ -176,7 +177,11 @@ function stubIam(override: (url: URL) => Response | null = () => null) {
 }
 
 /** One of the three Access screens, People unless a case names another. */
-function mount(viewer: Record<string, unknown> = ADMIN, Screen: ComponentType = People) {
+function mount(
+  viewer: Record<string, unknown> = ADMIN,
+  Screen: ComponentType = People,
+  document: CompanyDocument = { name: "Acme", roles: [], units: [] },
+) {
   const store = new Store();
   store.applyOrg(CHART_ORG);
   const socket = new LiveSocket(store);
@@ -184,7 +189,7 @@ function mount(viewer: Record<string, unknown> = ADMIN, Screen: ComponentType = 
   (socket as unknown as { query: (what: string) => Promise<unknown> }).query = (what) => {
     queried.push(what);
     if (what === "viewer") return Promise.resolve(viewer);
-    if (what === "config") return Promise.resolve({ name: "Acme", roles: [], units: [] });
+    if (what === "config") return Promise.resolve(document);
     return new Promise(() => {});
   };
   // THE SCREEN AND THE FRAME'S ONE PEEK beside it, as the shell mounts them:
@@ -240,6 +245,25 @@ test("every page of the directory is drawn, walked by its cursor", async () => {
   expect(pages.map((u) => u.searchParams.get("after"))).toEqual([null, "cursor-1"]);
   // Each row's stage in the engine's own words.
   expect(screen.getAllByText(STAGE_WORDS.active!.label).length).toBeGreaterThan(0);
+});
+
+// WHERE A PERSON IS REACHED is each account their seat names, an account at a connected
+// app beside it by the name people know the app by. Mutation: draw the accounts as one
+// value, and the row is an object React cannot draw.
+test("a seat says each place its person is reached on, connected apps included", async () => {
+  stubIam((url) => (url.pathname === "/modules" ? json(200, { modules: [PEOPLED_DESK] }) : null));
+  const contact = { slack_user_id: "U0JANE", accounts: { desk_eu: "d-2", old: "o-1" } };
+  mount(
+    ADMIN,
+    People,
+    withDesks({ roles: [{ name: "Jane Founder", handle: "jane", kind: "human", contact }] }),
+  );
+  const chip = await screen.findByText(/^Acme Desk \(desk_eu\)/);
+  const row = chip.closest(".crewlet-data-grid__row")!;
+  expect(row.textContent).toContain("Jane Founder");
+  for (const reached of ["Slack U0JANE", "Acme Desk (desk_eu) d-2", "old o-1"]) {
+    expect(row.textContent, reached).toContain(reached);
+  }
 });
 
 // THE RESTING STATE IS QUIET WORDS, AND ONLY NEWS IS A PILL: "Active" on every
@@ -414,6 +438,52 @@ test("a finding is drawn in words, never as its code or the engine's detail", as
     .map((cell) => cell.closest(".crewlet-data-grid__row") as HTMLElement | null)
     .find((row) => row !== null)!;
   expect(within(ci).getByText("No seat")).toBeTruthy();
+});
+
+// A SIGN-IN THIS NODE CAN'T CHECK OFFERS WHAT ENDS IT: the reset link for a password,
+// and the second factor's reset FIRST where that is lost too, since it ends every
+// link issued before it. Mutation: offer the link for both and the second case's
+// button is missing.
+test.each([
+  {
+    methods: ["password"],
+    words:
+      /password is encrypted with a key this node doesn’t have. Send a reset link, or revoke the password./,
+    fix: "Get reset link",
+  },
+  {
+    methods: ["password", "totp"],
+    words:
+      /password and two-step verification are encrypted with a key this node doesn’t have. Reset two-step verification, then send a reset link./,
+    fix: "Reset two-step verification",
+  },
+  {
+    methods: ["totp"],
+    words: /two-step verification is encrypted with a key this node doesn’t have. Reset it./,
+    fix: "Reset two-step verification",
+  },
+])("a sign-in this node can't check offers $fix for $methods", async ({ methods, words, fix }) => {
+  stubIam((url) =>
+    url.pathname === "/iam/check"
+      ? json(200, {
+          ...CHECK,
+          findings: [
+            {
+              kind: "sign_in_key_missing",
+              person: "p-ana",
+              login: "ana.diaz",
+              detail: "",
+              methods,
+            },
+          ],
+        })
+      : null,
+  );
+  mount();
+  const finding = (await screen.findByText(words)).parentElement as HTMLElement;
+  expect(within(finding).getByText("Sign-in can’t be checked")).toBeTruthy();
+  fireEvent.click(within(finding).getByRole("button", { name: fix }));
+  expect(await screen.findByRole("dialog")).toBeTruthy();
 });
 
 // THE BOUND SEAT'S KIND IS THE CHART'S: a token bound to an AGENT seat is the

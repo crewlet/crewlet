@@ -563,6 +563,9 @@ func TestACodeWakeIsAboutItsChange(t *testing.T) {
 		if text := p.Build(n, nil); !strings.Contains(text, "web!42") ||
 			!strings.Contains(text, "`code_get_change`") {
 			t.Errorf("a wake under %s does not send its seat to the change:\n%s", r, text)
+		} else if asked := r == gitlet.ReasonReviewRequested || r == gitlet.ReasonReReview; asked !=
+			strings.Contains(text, "a blocker only for what must not merge") {
+			t.Errorf("a wake under %s says what a blocker is for: %t, want it said to a reviewer alone:\n%s", r, !asked, text)
 		}
 	}
 	// ONLY A CHECK'S ENDING WAKES ITS ACTOR: the one code record whose reason

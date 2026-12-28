@@ -40,7 +40,7 @@ var captureStampCases = []fleetCase{
 				"before, stored at %v", retired[0].StoredAt, got[0].StoredAt)
 		}
 	}},
-	{"one listing answers each node's row, record and retirement, and nothing filed beside them", func(h *fleetHarness) {
+	{"one listing answers each node's rows, record and retirement, and nothing filed beside them", func(h *fleetHarness) {
 		if err := h.f.PutPositions(h.ctx, coord.NodePositions{NodeID: "node-1",
 			Domains: map[string]coord.DomainPosition{}}); err != nil {
 			h.t.Fatal(err)
@@ -53,6 +53,12 @@ var captureStampCases = []fleetCase{
 			CaptureStampVersion: 1}); err != nil {
 			h.t.Fatal(err)
 		}
+		if err := h.f.PutClock(h.ctx, coord.NodeClock{NodeID: "node-5"}); err != nil {
+			h.t.Fatal(err)
+		}
+		if err := h.f.PutAdmission(h.ctx, coord.Admission{NodeID: "node-6", Incarnation: "node-6:a"}); err != nil {
+			h.t.Fatal(err)
+		}
 		if err := h.f.PutRecordReads(h.ctx, coord.RecordReads{Log: "tracker", NodeID: "node-4",
 			Fields: []string{}}); err != nil {
 			h.t.Fatal(err)
@@ -61,11 +67,13 @@ var captureStampCases = []fleetCase{
 		nodes, err := peer.NodeRecords(h.ctx)
 		if err != nil || len(nodes.Positions) != 1 || len(nodes.CaptureStamps) != 1 || len(nodes.Retirements) != 1 ||
 			nodes.Positions[0].NodeID != "node-1" || nodes.Retirements[0].NodeID != "node-2" ||
-			nodes.CaptureStamps[0].NodeID != "node-3" {
-			h.t.Fatalf("the nodes' records read %+v, %v, want node-1's row, node-2's retirement and node-3's "+
-				"record", nodes, err)
+			nodes.CaptureStamps[0].NodeID != "node-3" || len(nodes.Clocks) != 1 || nodes.Clocks[0].NodeID != "node-5" ||
+			len(nodes.Admissions) != 1 || nodes.Admissions[0].Incarnation != "node-6:a" {
+			h.t.Fatalf("the nodes' records read %+v, %v, want node-1's row, node-2's retirement, node-3's "+
+				"record, node-5's clock row and node-6's admission", nodes, err)
 		}
-		if nodes.Positions[0].StoredAt.IsZero() || nodes.Retirements[0].StoredAt.IsZero() {
+		if nodes.Positions[0].StoredAt.IsZero() || nodes.Clocks[0].StoredAt.IsZero() || nodes.Retirements[0].StoredAt.IsZero() ||
+			nodes.Admissions[0].StoredAt.IsZero() {
 			h.t.Errorf("a record came without the instant the store took it: %+v", nodes)
 		}
 		rows, err := peer.Positions(h.ctx)

@@ -3,6 +3,7 @@ package builtin_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
+	"github.com/crewlet/crewlet/internal/codehost"
 	"github.com/crewlet/crewlet/internal/delegated"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/gitlet"
@@ -30,107 +32,101 @@ var (
 )
 
 // mergeAsked is one merge the fake GitHub was asked for.
-type mergeAsked struct {
-	seat         string
-	ref          builtin.PullRef
-	head, method string
+type mergeAsked struct{ seat, change, head, method string }
+
+// web is acme/web on the company's GitHub.
+var web = codehost.Repository{Path: "acme/web",
+	Host: codehost.Host{Connection: "github", Title: "GitHub", Noun: "pull request"}}
+
+// ci is main's one required check, as it stands.
+func ci(standing codehost.Standing) []codehost.Check {
+	return []codehost.Check{{Required: codehost.Required{Name: "ci"}, Standing: standing}}
 }
 
 // fakePulls is the company's GitHub as the release requests read it: one
 // repository, acme/web, its pull requests' facts by number, which commits
-// hold which, the deploy's checks, how each check run named in a rule stands,
+// hold which, how each check its branch requires or a rule declares stands,
 // and every merge it was asked for.
 type fakePulls struct {
 	mu        sync.Mutex
-	facts     map[int]builtin.PullFacts
+	facts     map[int]codehost.Facts
 	factsErr  error
 	contains  map[[2]string]bool
 	offBranch bool
-	checks    []builtin.CheckFact
-	// runs are the results of the checks a rule declares, by name; one not
-	// here reads missing.
-	runs     map[string]string
+	checks    []codehost.Check
+	checksErr error
+	// runs is how the checks a rule declares stand, by name; one not here
+	// is missing.
+	runs     map[string]codehost.Standing
 	merged   []mergeAsked
 	mergeErr error
 }
 
-// withDeclared is required with every check declared for acme/web's branch
-// added as GitHub's wiring judges it, from p's runs.
-func (p *fakePulls) withDeclared(required []builtin.CheckFact, branch string,
-	declared []delegated.RequiredChecks) []builtin.CheckFact {
-	out := slices.Clone(required)
-	for _, name := range delegated.DeclaredFor(declared, "acme/web", branch) {
-		result := p.runs[name]
-		if result == "" {
-			result = builtin.CheckMissing
+func (p *fakePulls) Change(address string) (codehost.Change, bool) {
+	path, number, ok := strings.Cut(strings.TrimPrefix(address, "https://github.com/"), "/pull/")
+	n, err := strconv.Atoi(number)
+	return p.ChangeOf(codehost.Repository{Path: path, Host: web.Host}, n), ok && err == nil && strings.EqualFold(path, web.Path)
+}
+
+func (p *fakePulls) Repository(address string) (codehost.Repository, bool) {
+	return web, address == "https://github.com/acme/web"
+}
+
+func (p *fakePulls) ChangeOf(r codehost.Repository, number int) codehost.Change {
+	n := strconv.Itoa(number)
+	return codehost.Change{Repository: r, Number: number, Name: r.Path + "#" + n,
+		Address: "https://github.com/" + r.Path + "/pull/" + n}
+}
+
+func (p *fakePulls) Read(_ context.Context, _ string, change codehost.Change, _ codehost.Want) (codehost.Facts, error) {
+	return p.facts[change.Number], p.factsErr
+}
+
+func (p *fakePulls) Checks(_ context.Context, _ string, _ codehost.Repository, _, _ string, declared []string) (
+	[]codehost.Check, error) {
+
+	out := slices.Clone(p.checks)
+	for _, name := range declared {
+		standing := p.runs[name]
+		if standing == "" {
+			standing = codehost.CheckMissing
 		}
-		out = append(out, builtin.CheckFact{Name: name, Result: result, Declared: true})
+		out = append(out, codehost.Check{Required: codehost.Required{Name: name}, Declared: true, Standing: standing})
 	}
-	return out
+	return out, p.checksErr
 }
 
-func (p *fakePulls) Ref(address string) (builtin.PullRef, bool) {
-	rest, ok := strings.CutPrefix(address, "https://github.com/acme/web/pull/")
-	n, err := strconv.Atoi(rest)
-	if !ok || err != nil {
-		return builtin.PullRef{}, false
-	}
-	return builtin.PullRef{Owner: "acme", Repo: "web", Number: n}, true
-}
-
-func (p *fakePulls) Repo(address string) (builtin.PullRef, bool) {
-	return builtin.PullRef{Owner: "acme", Repo: "web"}, address == "https://github.com/acme/web"
-}
-
-func (p *fakePulls) Facts(_ context.Context, _ string, ref builtin.PullRef,
-	declared []delegated.RequiredChecks) (builtin.PullFacts, error) {
-	if p.factsErr != nil {
-		return builtin.PullFacts{}, p.factsErr
-	}
-	f := p.facts[ref.Number]
-	f.Required = p.withDeclared(f.Required, f.Base, declared)
-	return f, nil
-}
-
-func (p *fakePulls) Contains(_ context.Context, _ string, _ builtin.PullRef, commit, ancestor string) (bool, error) {
+func (p *fakePulls) Contains(_ context.Context, _ string, _ codehost.Repository, commit, ancestor string) (bool, error) {
 	return p.contains[[2]string{commit, ancestor}], nil
 }
 
-func (p *fakePulls) OnBranch(context.Context, string, builtin.PullRef, string, string) (bool, error) {
+func (p *fakePulls) OnBranch(context.Context, string, codehost.Repository, string, string) (bool, error) {
 	return !p.offBranch, nil
 }
 
-func (p *fakePulls) Checks(_ context.Context, _ string, _ builtin.PullRef, branch, _ string,
-	declared []delegated.RequiredChecks) ([]builtin.CheckFact, bool, error) {
-	return p.withDeclared(p.checks, branch, declared), true, nil
-}
-
-func (p *fakePulls) Merge(_ context.Context, seat string, ref builtin.PullRef, head, method string) (string, error) {
+func (p *fakePulls) Merge(_ context.Context, seat string, change codehost.Change, head, method string) (string, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.mergeErr != nil {
 		return "", p.mergeErr
 	}
-	p.merged = append(p.merged, mergeAsked{seat: seat, ref: ref, head: head, method: method})
+	p.merged = append(p.merged, mergeAsked{seat: seat, change: change.Name, head: head, method: method})
 	return mergeOf42, nil
 }
 
-// readyPull is acme/web#42 as every condition of a merge holds: open at
-// pullHead, its one required check passed, mergeable, approved by a reviewer
-// who is neither its author nor the requester, unlabelled, touching ordinary
-// source.
-func readyPull() builtin.PullFacts {
-	yes := true
-	return builtin.PullFacts{Title: "Retry the upload", Author: "dev", Open: true, Head: pullHead, Base: "main",
-		Mergeable: &yes, MergeableState: "clean", Approvers: []string{"reviewer"},
-		Required: []builtin.CheckFact{{Name: "ci", Result: builtin.CheckPassed}}, RequiredRead: true,
-		Paths: []string{"web/src/upload.ts"}, PathsComplete: true}
+// readyPull is acme/web#42 as every condition of a merge holds, its one required
+// check aside: open at pullHead, mergeable, approved by a reviewer who is neither
+// its author nor the requester, unlabelled, touching ordinary source.
+func readyPull() codehost.Facts {
+	return codehost.Facts{Title: "Retry the upload", Author: "dev", State: codehost.Open, Head: pullHead, Base: "main",
+		Merges: codehost.MergingClean, Why: "clean", Approved: []string{"reviewer"},
+		Paths: []string{"web/src/upload.ts"}, Whole: true}
 }
 
 // mergedPull is a change merged into main as commit merge.
-func mergedPull(merge string) builtin.PullFacts {
-	return builtin.PullFacts{Title: "A change", Author: "dev", Merged: true, MergeCommit: merge, Base: "main",
-		Paths: []string{"web/src/upload.ts"}, PathsComplete: true}
+func mergedPull(merge string) codehost.Facts {
+	return codehost.Facts{Title: "A change", Author: "dev", State: codehost.Merged, MergedAs: merge, Base: "main",
+		Paths: []string{"web/src/upload.ts"}, Whole: true}
 }
 
 // releaseDesk is a desk holding sre's call of tool (of act kind) with args,
@@ -195,59 +191,62 @@ func TestAMergeIsAllowedOnlyWhereGitHubShowsEveryCondition(t *testing.T) {
 	_, o, _ := sshFixture(t)
 	for _, c := range []struct {
 		name  string
-		set   func(*builtin.PullFacts, *fakePulls, *fakeDesk)
+		set   func(*codehost.Facts, *fakePulls, *fakeDesk)
 		unmet string
 	}{
-		{"every condition holds", func(*builtin.PullFacts, *fakePulls, *fakeDesk) {}, ""},
-		{"the head moved", func(f *builtin.PullFacts, _ *fakePulls, _ *fakeDesk) { f.Head = movedHead },
+		{"every condition holds", func(*codehost.Facts, *fakePulls, *fakeDesk) {}, ""},
+		{"the head moved", func(f *codehost.Facts, _ *fakePulls, _ *fakeDesk) { f.Head = movedHead },
 			delegated.UnmetHeadMoved},
-		{"closed", func(f *builtin.PullFacts, _ *fakePulls, _ *fakeDesk) { f.Open = false }, delegated.UnmetNotOpen},
-		{"a draft", func(f *builtin.PullFacts, _ *fakePulls, _ *fakeDesk) { f.Draft = true }, delegated.UnmetNotReady},
-		{"a required check failed", func(f *builtin.PullFacts, _ *fakePulls, _ *fakeDesk) {
-			f.Required = []builtin.CheckFact{{Name: "ci", Result: builtin.CheckFailed}}
+		{"closed", func(f *codehost.Facts, _ *fakePulls, _ *fakeDesk) { f.State = codehost.Closed }, delegated.UnmetNotOpen},
+		{"a draft", func(f *codehost.Facts, _ *fakePulls, _ *fakeDesk) { f.Draft = true }, delegated.UnmetNotReady},
+		{"a required check failed", func(_ *codehost.Facts, p *fakePulls, _ *fakeDesk) {
+			p.checks = ci(codehost.CheckFailed)
 		}, delegated.UnmetChecks},
-		{"a required check nobody could read", func(f *builtin.PullFacts, _ *fakePulls, _ *fakeDesk) {
-			f.Required = []builtin.CheckFact{{Name: "ci", Result: "unread"}}
+		{"a required check nobody could read", func(_ *codehost.Facts, p *fakePulls, _ *fakeDesk) {
+			p.checks = ci(codehost.CheckUnread)
 		}, delegated.UnmetChecks},
-		{"no check required", func(f *builtin.PullFacts, _ *fakePulls, _ *fakeDesk) { f.Required = nil },
+		{"no check required", func(_ *codehost.Facts, p *fakePulls, _ *fakeDesk) { p.checks = nil },
 			delegated.UnmetNoChecks},
-		{"the required checks unread", func(f *builtin.PullFacts, _ *fakePulls, _ *fakeDesk) {
-			f.RequiredRead = false
+		{"the required checks unread", func(_ *codehost.Facts, p *fakePulls, _ *fakeDesk) {
+			p.checksErr = codehost.ErrUnsaid
 		}, delegated.UnmetUnread},
-		{"mergeability still computed", func(f *builtin.PullFacts, _ *fakePulls, _ *fakeDesk) { f.Mergeable = nil },
-			delegated.UnmetMergeable},
-		{"a conflict", func(f *builtin.PullFacts, _ *fakePulls, _ *fakeDesk) {
-			no := false
-			f.Mergeable, f.MergeableState = &no, "dirty"
+		{"mergeability still computed", func(f *codehost.Facts, _ *fakePulls, _ *fakeDesk) {
+			f.Merges, f.Why = codehost.MergingUnknown, "unknown"
 		}, delegated.UnmetMergeable},
-		{"held back by its branch's rules", func(f *builtin.PullFacts, _ *fakePulls, _ *fakeDesk) {
-			f.MergeableState = "blocked"
+		{"a conflict", func(f *codehost.Facts, _ *fakePulls, _ *fakeDesk) {
+			f.Merges, f.Why = codehost.MergingConflict, "dirty"
+		}, delegated.UnmetMergeable},
+		{"held back by its branch's rules", func(f *codehost.Facts, _ *fakePulls, _ *fakeDesk) {
+			f.Merges, f.Why = codehost.MergingHeld, "blocked"
 		}, delegated.UnmetNotReady},
-		{"approved only by the requester", func(f *builtin.PullFacts, _ *fakePulls, _ *fakeDesk) {
-			f.Approvers = []string{"sre"}
+		{"approved only by the requester", func(f *codehost.Facts, _ *fakePulls, _ *fakeDesk) {
+			f.Approved = []string{"sre"}
 		}, delegated.UnmetApproval},
-		{"labelled security", func(f *builtin.PullFacts, _ *fakePulls, _ *fakeDesk) {
+		{"approved only by its author", func(f *codehost.Facts, _ *fakePulls, _ *fakeDesk) {
+			f.Approved = []string{"dev"}
+		}, delegated.UnmetApproval},
+		{"labelled security", func(f *codehost.Facts, _ *fakePulls, _ *fakeDesk) {
 			f.Labels = []string{"Security"}
 		}, delegated.OverruledLabel},
-		{"a workflow", func(f *builtin.PullFacts, _ *fakePulls, _ *fakeDesk) {
+		{"a workflow", func(f *codehost.Facts, _ *fakePulls, _ *fakeDesk) {
 			f.Paths = append(f.Paths, ".github/workflows/ci.yml")
 		}, delegated.PathCIPipelines},
-		{"a path the rule adds", func(f *builtin.PullFacts, _ *fakePulls, d *fakeDesk) {
+		{"a path the rule adds", func(f *codehost.Facts, _ *fakePulls, d *fakeDesk) {
 			f.Paths, d.release.EscalatePaths = append(f.Paths, "billing/rates.go"), []string{"billing/**"}
 		}, delegated.PathRule},
-		{"more paths than GitHub lists", func(f *builtin.PullFacts, _ *fakePulls, _ *fakeDesk) {
-			f.PathsComplete = false
+		{"more paths than GitHub lists", func(f *codehost.Facts, _ *fakePulls, _ *fakeDesk) {
+			f.Whole = false
 		}, delegated.UnmetUnclassified},
-		{"GitHub cannot be read", func(_ *builtin.PullFacts, p *fakePulls, _ *fakeDesk) {
+		{"GitHub cannot be read", func(_ *codehost.Facts, p *fakePulls, _ *fakeDesk) {
 			p.factsErr = errors.New("github: 502")
 		}, delegated.UnmetUnread},
 	} {
 		facts := readyPull()
-		pulls := &fakePulls{}
+		pulls := &fakePulls{checks: ci(codehost.CheckPassed)}
 		desk := releaseDesk(t, builtin.AskToMergeTool, delegated.KindPRMerge, pullMergeArgs(pullHead), "dev")
 		c.set(&facts, pulls, desk)
-		pulls.facts = map[int]builtin.PullFacts{42: facts}
-		res := reviewOver(t, builtin.Deps{Pulls: pulls}, desk, sshTurn(o, "dev", "", nil),
+		pulls.facts = map[int]codehost.Facts{42: facts}
+		res := reviewOver(t, builtin.Deps{CodeHosts: pulls}, desk, sshTurn(o, "dev", "", nil),
 			verdict(desk, delegated.Allow, delegated.High))
 		switch {
 		case c.unmet == "" && (len(desk.answers) != 1 || desk.answers[0].choice != sandbox.HeldOnce):
@@ -275,23 +274,22 @@ func TestAFreePlanReleaseStandsOnTheChecksItsRuleDeclares(t *testing.T) {
 	for _, c := range []struct {
 		name     string
 		declared []delegated.RequiredChecks
-		runs     map[string]string
+		runs     map[string]codehost.Standing
 		unmet    string
 	}{
 		{"every declared check passed", main,
-			map[string]string{"test": builtin.CheckPassed, "lint": builtin.CheckPassed}, ""},
-		{"a declared check missing", main, map[string]string{"test": builtin.CheckPassed}, delegated.UnmetChecks},
-		{"a declared check skipped", main,
-			map[string]string{"test": builtin.CheckPassed, "lint": "inconclusive"}, delegated.UnmetChecks},
+			map[string]codehost.Standing{"test": codehost.CheckPassed, "lint": codehost.CheckPassed}, ""},
+		{"a declared check missing", main, map[string]codehost.Standing{"test": codehost.CheckPassed},
+			delegated.UnmetChecks},
+		{"a declared check skipped", main, map[string]codehost.Standing{"test": codehost.CheckPassed,
+			"lint": codehost.CheckInconclusive}, delegated.UnmetChecks},
 		{"checks declared for another branch", []delegated.RequiredChecks{{Repo: "acme/web", Branch: "release",
-			Checks: []string{"test"}}}, map[string]string{"test": builtin.CheckPassed}, delegated.UnmetNoChecks},
+			Checks: []string{"test"}}}, map[string]codehost.Standing{"test": codehost.CheckPassed}, delegated.UnmetNoChecks},
 		{"no check declared", nil, nil, delegated.UnmetNoChecks},
 	} {
 		for _, kind := range []delegated.Kind{delegated.KindPRMerge, delegated.KindDeploy} {
 			name := c.name + " (" + string(kind) + ")"
-			facts := readyPull()
-			facts.Required = nil
-			pulls := &fakePulls{runs: c.runs, facts: map[int]builtin.PullFacts{42: facts,
+			pulls := &fakePulls{runs: c.runs, facts: map[int]codehost.Facts{42: readyPull(),
 				41: mergedPull(mergeOf41)}}
 			tool, args := builtin.AskToMergeTool, pullMergeArgs(pullHead)
 			if kind == delegated.KindDeploy {
@@ -301,7 +299,7 @@ func TestAFreePlanReleaseStandsOnTheChecksItsRuleDeclares(t *testing.T) {
 			}
 			desk := releaseDesk(t, tool, kind, args, "dev")
 			desk.release.RequiredChecks = c.declared
-			res := reviewOver(t, builtin.Deps{Pulls: pulls}, desk, sshTurn(o, "dev", "", nil),
+			res := reviewOver(t, builtin.Deps{CodeHosts: pulls}, desk, sshTurn(o, "dev", "", nil),
 				verdict(desk, delegated.Allow, delegated.High))
 			switch {
 			case c.unmet == "" && (len(desk.answers) != 1 || desk.answers[0].choice != sandbox.HeldOnce):
@@ -345,7 +343,7 @@ func TestADeployIsAllowedOnlyWhereItsChangesMergedAndItsCommitIsGreen(t *testing
 		{"every condition holds", func(*fakePulls) {}, ""},
 		{"a change not merged", func(p *fakePulls) {
 			f := p.facts[41]
-			f.Merged = false
+			f.State = codehost.Closed
 			p.facts[41] = f
 		}, delegated.UnmetNotMerged},
 		{"a change the commit does not hold", func(p *fakePulls) {
@@ -358,7 +356,7 @@ func TestADeployIsAllowedOnlyWhereItsChangesMergedAndItsCommitIsGreen(t *testing
 		}, delegated.UnmetNotContained},
 		{"a commit off the branch", func(p *fakePulls) { p.offBranch = true }, delegated.UnmetNotContained},
 		{"a required check failed on the commit", func(p *fakePulls) {
-			p.checks = []builtin.CheckFact{{Name: "ci", Result: builtin.CheckFailed}}
+			p.checks = ci(codehost.CheckFailed)
 		}, delegated.UnmetChecks},
 		{"no check required", func(p *fakePulls) { p.checks = nil }, delegated.UnmetNoChecks},
 		{"a migration", func(p *fakePulls) {
@@ -368,13 +366,13 @@ func TestADeployIsAllowedOnlyWhereItsChangesMergedAndItsCommitIsGreen(t *testing
 		}, delegated.PathMigrations},
 	} {
 		pulls := &fakePulls{
-			facts:    map[int]builtin.PullFacts{41: mergedPull(mergeOf41), 42: mergedPull(mergeOf42)},
+			facts:    map[int]codehost.Facts{41: mergedPull(mergeOf41), 42: mergedPull(mergeOf42)},
 			contains: map[[2]string]bool{{deployCommit, mergeOf41}: true, {deployCommit, mergeOf42}: true},
-			checks:   []builtin.CheckFact{{Name: "ci", Result: builtin.CheckPassed}},
+			checks:   ci(codehost.CheckPassed),
 		}
 		c.set(pulls)
 		desk := releaseDesk(t, builtin.AskToDeployTool, delegated.KindDeploy, deployArgs(), "dev")
-		res := reviewOver(t, builtin.Deps{Pulls: pulls}, desk, sshTurn(o, "dev", "", nil),
+		res := reviewOver(t, builtin.Deps{CodeHosts: pulls}, desk, sshTurn(o, "dev", "", nil),
 			verdict(desk, delegated.Allow, delegated.High))
 		switch {
 		case c.unmet == "" && (len(desk.answers) != 1 || desk.answers[0].choice != sandbox.HeldOnce):
@@ -413,8 +411,8 @@ func releaseTool(t *testing.T, deps builtin.Deps, name string) tools.SeatCallabl
 func TestAnApprovedMergeMergesExactlyItsHeadAsTheSeat(t *testing.T) {
 	t.Parallel()
 	_, o, _ := sshFixture(t)
-	pulls := &fakePulls{facts: map[int]builtin.PullFacts{42: readyPull()}}
-	merge := releaseTool(t, builtin.Deps{Pulls: pulls}, builtin.AskToMergeTool)
+	pulls := &fakePulls{facts: map[int]codehost.Facts{42: readyPull()}}
+	merge := releaseTool(t, builtin.Deps{CodeHosts: pulls}, builtin.AskToMergeTool)
 	turn := sshTurn(o, "sre", "", nil)
 
 	bare, err := merge.CallForTurn(asSeat("sre"), turn, pullMergeArgs(pullHead))
@@ -424,15 +422,31 @@ func TestAnApprovedMergeMergesExactlyItsHeadAsTheSeat(t *testing.T) {
 	}
 	approved := tools.WithApproval(asSeat("sre"), tools.Approval{By: "ops-lead", HeldID: "held-9"})
 	got, err := merge.CallForTurn(approved, turn, pullMergeArgs(pullHead))
-	want := mergeAsked{seat: "sre", ref: builtin.PullRef{Owner: "acme", Repo: "web", Number: 42}, head: pullHead,
-		method: "merge"}
+	want := mergeAsked{seat: "sre", change: "acme/web#42", head: pullHead, method: "merge"}
 	if err != nil || got.Failed || len(pulls.merged) != 1 || pulls.merged[0] != want {
 		t.Fatalf("an approved call answered %q (%v) and merged %+v, want %+v", got.Output, err, pulls.merged, want)
 	}
-	pulls.mergeErr = builtin.ErrPullMoved
-	moved, _ := merge.CallForTurn(approved, turn, pullMergeArgs(pullHead))
-	if !moved.Failed || tools.RefusalOf(moved) != tools.RefusalConflict {
-		t.Fatalf("a head GitHub says moved answered %q, want a conflict", moved.Output)
+	for _, c := range []struct {
+		name string
+		err  error
+		is   tools.Refusal
+		says string
+	}{
+		{"a head GitHub says moved", fmt.Errorf("409: %w", codehost.ErrMoved), tools.RefusalConflict,
+			"its head is no longer " + pullHead},
+		{"a merge GitHub holds back", fmt.Errorf("405: %w", codehost.ErrHeld), tools.RefusalConflict,
+			"GitHub does not merge it as it stands"},
+		{"an app that may not merge", &codehost.Forbidden{Said: "No.", Remedy: "Give your app Contents write", Err: errors.New("403")},
+			tools.RefusalForbidden, `GitHub doesn't let you. It says: "No.". What helps: "Give your app Contents write". Nothing was merged.`},
+		{"an app that may not merge, without a word", &codehost.Forbidden{Err: errors.New("403")},
+			tools.RefusalForbidden, "GitHub doesn't let you. Nothing was merged."},
+		{"no answer", errors.New("connection reset"), "", "Read the pull request before asking again."},
+	} {
+		pulls.mergeErr = c.err
+		got, err := merge.CallForTurn(approved, turn, pullMergeArgs(pullHead))
+		if err != nil || !got.Failed || c.is != "" && tools.RefusalOf(got) != c.is || !strings.Contains(got.Output, c.says) {
+			t.Errorf("%s answered %q (%v), want %s that says %q", c.name, got.Output, err, c.is, c.says)
+		}
 	}
 }
 
@@ -446,7 +460,7 @@ func TestAnApprovedMergeMergesExactlyItsHeadAsTheSeat(t *testing.T) {
 func TestADeployApprovalIsExactlyWhatWasAsked(t *testing.T) {
 	t.Parallel()
 	_, o, _ := sshFixture(t)
-	deploy := releaseTool(t, builtin.Deps{Pulls: &fakePulls{}}, builtin.AskToDeployTool)
+	deploy := releaseTool(t, builtin.Deps{CodeHosts: &fakePulls{}}, builtin.AskToDeployTool)
 	turn := sshTurn(o, "sre", "", nil)
 	approved := tools.WithApproval(asSeat("sre"), tools.Approval{By: "ops-lead", HeldID: "held-10"})
 	got, err := deploy.CallForTurn(approved, turn, deployArgs())
@@ -540,10 +554,8 @@ func TestAGitletMergeIsHeldToItsTargetsGate(t *testing.T) {
 // on its merge is answered as merged.
 func TestAMergeWhosePullRequestAlreadyMergedIsSaidToBeDone(t *testing.T) {
 	t.Parallel()
-	merged := readyPull()
-	merged.Open, merged.Merged, merged.MergeCommit = false, true, mergeOf42
-	pulls := &fakePulls{facts: map[int]builtin.PullFacts{42: merged}}
-	deps := builtin.ReleaseDeps{Pulls: pulls}
+	pulls := &fakePulls{facts: map[int]codehost.Facts{42: mergedPull(mergeOf42)}}
+	deps := builtin.ReleaseDeps{Hosts: pulls}
 	said, err := deps.MergedAlready(t.Context(), "sre", pullMergeArgs(pullHead))
 	if err != nil || !strings.Contains(said, "acme/web#42 has already merged") ||
 		!strings.Contains(said, mergeOf42[:12]) {
@@ -553,16 +565,16 @@ func TestAMergeWhosePullRequestAlreadyMergedIsSaidToBeDone(t *testing.T) {
 		deps builtin.ReleaseDeps
 		args map[string]any
 	}{
-		"still open":      {builtin.ReleaseDeps{Pulls: &fakePulls{facts: map[int]builtin.PullFacts{42: readyPull()}}}, pullMergeArgs(pullHead)},
+		"still open":      {builtin.ReleaseDeps{Hosts: &fakePulls{facts: map[int]codehost.Facts{42: readyPull()}}}, pullMergeArgs(pullHead)},
 		"a Gitlet change": {deps, map[string]any{"change": "web!42", "head": pullHead, "reason": "ship it"}},
-		"no GitHub":       {builtin.ReleaseDeps{}, pullMergeArgs(pullHead)},
+		"no code host":    {builtin.ReleaseDeps{}, pullMergeArgs(pullHead)},
 	} {
 		if said, err := c.deps.MergedAlready(t.Context(), "sre", c.args); err != nil || said != "" {
 			t.Errorf("%s: answered %q, %v, want nothing said", name, said, err)
 		}
 	}
 	unread := &fakePulls{factsErr: errors.New("GitHub did not answer")}
-	if said, err := (builtin.ReleaseDeps{Pulls: unread}).MergedAlready(t.Context(), "sre",
+	if said, err := (builtin.ReleaseDeps{Hosts: unread}).MergedAlready(t.Context(), "sre",
 		pullMergeArgs(pullHead)); err == nil || said != "" {
 		t.Errorf("an unread pull request answered %q, %v, want the error", said, err)
 	}

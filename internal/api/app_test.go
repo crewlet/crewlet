@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -21,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/api"
 	"github.com/crewlet/crewlet/internal/api/browserapi"
+	"github.com/crewlet/crewlet/internal/api/emailapi"
 	"github.com/crewlet/crewlet/internal/api/mcpapi"
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/api/repoconfigapi"
@@ -34,6 +36,8 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/eventfan"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -44,6 +48,7 @@ import (
 	"github.com/crewlet/crewlet/internal/org"
 	queuememory "github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
@@ -92,7 +97,7 @@ func runSuite(m *testing.M) int {
 	}
 	defer dashboard.Stop(context.Background())
 	embeddedDashboard = embedded{app: dashboard, crawl: crawl(dashboard)}
-	return m.Run()
+	return sandboxtest.WithBoxRoot(m.Run)
 }
 
 // fakeRuntime is the engine's answers, fixed.
@@ -132,6 +137,10 @@ type fakeRuntime struct {
 	// trusts is the fleet's record of the seats' trusted repository
 	// configs, none by default: its routes answer unavailable.
 	trusts repoconfigapi.Store
+
+	email      emailState
+	emailBook  emailapi.Book
+	emailStops emailapi.Store
 
 	// presenceHangs makes Fleet's presence read one that never returns on
 	// its own, the way a wedged broker's key scan does: it answers only
@@ -175,7 +184,12 @@ func (f *fakeRuntime) AlarmsEvaluated() bool          { return f.alarms != nil }
 func (f *fakeRuntime) AlarmMarks() ([]coord.AlarmMark, []coord.AlarmLapse, bool) {
 	return nil, nil, f.alarms != nil
 }
-func (f *fakeRuntime) AlarmEntries() ([]statelog.EntryRun, bool) { return nil, f.alarms != nil }
+func (f *fakeRuntime) AlarmRuns() *coord.AlarmRuns {
+	if f.alarms == nil {
+		return nil
+	}
+	return &coord.AlarmRuns{}
+}
 
 // MCPChecker is the checker a case set, else one that finds every server
 // serving: what a test does is held by mcpapi's own suite and the engine's.
@@ -191,6 +205,44 @@ func (f *fakeRuntime) MCPChecks() queries.MCPCheckReader { return noChecks{} }
 
 // IssueReports is no reporter.
 func (f *fakeRuntime) IssueReports() queries.IssueReportReader { return nil }
+
+// Email is what a case says of the company's email: on where it says nothing.
+func (f *fakeRuntime) Email() queries.EmailReader { return f.email }
+
+// emailState answers itself.
+type emailState engine.EmailState
+
+func (s emailState) EmailState(context.Context) (engine.EmailState, error) {
+	return engine.EmailState(s), nil
+}
+
+// EmailIsOff is off where a case has a reason why.
+func (f *fakeRuntime) EmailIsOff(context.Context) (bool, error) { return len(f.email.Off) > 0, nil }
+
+// EmailBook is the book of emails a case has, an empty one where it says nothing.
+func (f *fakeRuntime) EmailBook() emailapi.Book {
+	if f.emailBook == nil {
+		return noEmails{}
+	}
+	return f.emailBook
+}
+
+// noEmails is a book without an email in it.
+type noEmails struct{}
+
+func (noEmails) List(context.Context, email.Filter) ([]email.Message, bool, error) {
+	return nil, false, nil
+}
+func (noEmails) Body(context.Context, uuid.UUID) (email.Body, error) {
+	return email.Body{}, email.ErrLost
+}
+func (noEmails) Original(context.Context, uuid.UUID) (io.ReadCloser, error) {
+	return nil, email.ErrLost
+}
+func (noEmails) Delete(context.Context, email.Filter) (int, error) { return 0, nil }
+
+// EmailStops is the stop of email's store, nil where a case sets none.
+func (f *fakeRuntime) EmailStops() emailapi.Store { return f.emailStops }
 
 // ExecutorTails is the tail reader a case set, none otherwise.
 func (f *fakeRuntime) ExecutorTails() queries.ExecutorTails { return f.tails }
@@ -407,12 +459,6 @@ func (nobodyHolds) HolderRecord(_ context.Context, login string) (string, error)
 	return "", fmt.Errorf("%w: %s", iam.ErrNoHolder, login)
 }
 
-// noAppFlow is a GitHub App completer that completes nothing.
-type noAppFlow struct{}
-
-func (noAppFlow) Complete(context.Context, string, string) (string, error) { return "", nil }
-func (noAppFlow) InstallURL(context.Context, string) string                { return "" }
-
 // active is a company revision that is active, for the cases about a
 // configured node.
 func active(t *testing.T) func() (*config.Company, *org.Organization) {
@@ -504,8 +550,8 @@ func withRequired(opts api.Options) api.Options {
 	if opts.Inbound.Secrets == nil {
 		opts.Inbound.Secrets = func() webhooks.Secrets { return webhooks.Secrets{} }
 	}
-	if opts.Inbound.AppFlow == nil {
-		opts.Inbound.AppFlow = noAppFlow{}
+	if opts.Inbound.SettingsAt == nil {
+		opts.Inbound.SettingsAt = func() time.Time { return time.Time{} }
 	}
 	if opts.Inbound.CloudIDs == nil {
 		opts.Inbound.CloudIDs = atlassian.NewCloudIDs(atlassian.CloudIDOptions{})
@@ -522,14 +568,23 @@ func withRequired(opts api.Options) api.Options {
 	if opts.Models == nil {
 		opts.Models = noRoutes{}
 	}
+	if opts.Modules == nil {
+		opts.Modules = noRoutes{}
+	}
 	if opts.Retention == nil {
 		opts.Retention = fleet
 	}
-	if opts.Capacity == nil {
-		opts.Capacity = &fakeStateLog{}
+	if opts.StateLogs == nil {
+		opts.StateLogs = &fakeStateLog{}
 	}
 	if opts.FleetBroker == nil {
 		opts.FleetBroker = &fakeFleetBroker{}
+	}
+	if opts.FleetNodes == nil {
+		opts.FleetNodes = &fakeFleetNodes{}
+	}
+	if opts.FleetSettings == nil {
+		opts.FleetSettings = &fakeFleetSettings{}
 	}
 	if opts.DeadLetters == nil {
 		// FEEDS HOLDING NO DEAD LETTER: a listing of empty feeds, and every
@@ -596,8 +651,8 @@ func TestNewRefusesEveryMissingDependencyByName(t *testing.T) {
 	for _, field := range []string{
 		"Runtime", "Sources.Company", "Sources.Events", "Sources.NodeID",
 		"Sources.Chart", "Sources.Holders", "Sources.WithheldContacts", "Sources.Coord",
-		"Inbound.Publisher", "Inbound.Claims", "Inbound.Secrets", "Inbound.AppFlow", "Inbound.CloudIDs",
-		"Config", "Secrets", "Setup", "Models", "Retention", "Capacity", "FleetBroker", "Backup",
+		"Inbound.Publisher", "Inbound.Claims", "Inbound.Secrets", "Inbound.SettingsAt", "Inbound.CloudIDs",
+		"Config", "Secrets", "Setup", "Models", "Modules", "Retention", "StateLogs", "FleetBroker", "FleetNodes", "Backup",
 		"AuthEvents", "Inbox", "Credentials", "ChatLive", "Nodes", "Code", "Audit",
 	} {
 		if !strings.Contains(err.Error(), "Options."+field) {

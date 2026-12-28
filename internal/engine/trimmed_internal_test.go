@@ -307,6 +307,7 @@ func TestATickRemovesTheAnchorsBelowWhatItPurged(t *testing.T) {
 			}},
 		}},
 	}
+	e.core.Load().log.publishPositions(t.Context()) // the register has that row too, as where a tick reads it
 	if err := trimLog(t.Context(), r, running, shared); err != nil {
 		t.Fatalf("the tick: %v", err)
 	}
@@ -475,7 +476,7 @@ func TestATickWithNoAnchorBelowTheLogAppendsNothing(t *testing.T) {
 		statelog.TrimDecision{
 			BlockedBy: statelog.TermApplied,
 			Terms:     []statelog.Term{{Name: statelog.TermApplied, Known: true}},
-		}, statelog.LogEnds{First: first, Last: last}, running.runner.StreamCreatedAt(), time.Time{}, fleetInputs{at: time.Now().UTC(), previous: map[string]coord.TrimFloor{}})
+		}, statelog.LogEnds{First: first, Last: last}, running.runner.StreamCreatedAt(), trimEdge{}, fleetInputs{at: time.Now().UTC(), previous: map[string]coord.TrimFloor{}})
 	if err != nil {
 		t.Fatalf("apply: %v", err)
 	}

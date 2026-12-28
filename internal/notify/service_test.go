@@ -743,6 +743,51 @@ func TestAFirstPartyDeliveryFromASourceThisBuildDoesNotDeclareIsPassed(t *testin
 	}
 }
 
+// AN APP CONNECTED SINCE THIS NODE'S SETTINGS KEEPS ITS FIRST EVENTS. A delivery
+// taken under newer settings is passed, whatever this node makes of its source
+// today, and one taken under this node's own or older ones is acknowledged: no
+// peer routes what the company no longer has.
+//
+// Mutation: ask after the retired check, and an app connected again loses its
+// events; pass every unparsed delivery, and a removed app's circle for nobody.
+func TestADeliveryTakenUnderNewerSettingsIsPassed(t *testing.T) {
+	served := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	for name, tc := range map[string]struct {
+		source  string
+		at      time.Time
+		skipped notify.SkipReason
+	}{
+		"connected since":                   {"desk", served.Add(time.Second), ""},
+		"disconnected, and connected since": {"tracker", served.Add(time.Second), ""},
+		"never connected":                   {"desk", served, notify.ReasonUnparsed},
+		"gone since it was taken":           {"tracker", served.Add(-time.Second), notify.ReasonRetired},
+		"taken under settings nobody dated": {"desk", time.Time{}, notify.ReasonUnparsed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newService(t, func(o *notify.Options, _ *harness) {
+				o.Behind = func(at time.Time) bool { return at.After(served) } //fixedwait:stated the instants of the case
+			})
+			if !h.svc.Unregister("tracker") {
+				t.Fatal("the tracker's parser was not registered to take away")
+			}
+			ev := events.New(types.RawWebhook{Body: map[string]any{"id": "1"}, Headers: map[string]string{},
+				SettingsAt: tc.at}, events.NewTrace())
+			ev.Source, ev.Timestamp = tc.source, time.Now().UTC()
+			got := h.svc.Handle(t.Context(), ev)
+			if tc.skipped == "" {
+				if got.Outcome != queue.OutcomePass || got.Reason != string(notify.DeferNewerSettings) {
+					t.Fatalf("Handle = %+v, want a pass for %q", got, notify.DeferNewerSettings)
+				}
+				h.quiet(t, skipTopic)
+				return
+			}
+			if skips := h.skips(t); got.Outcome != queue.OutcomeAck || len(skips) != 1 || notify.SkipReason(skips[0].Reason) != tc.skipped {
+				t.Fatalf("Handle = %+v with skips %+v, want an ack and one %q", got, skips, tc.skipped)
+			}
+		})
+	}
+}
+
 // A delivery from a surface this company DISCONNECTED is a webhook still
 // registered at the third-party app, and its record says so rather than
 // reading as an integration nothing ever parsed — the two send an operator to
@@ -945,6 +990,22 @@ func TestARateLimitedSeatIsNotWoken(t *testing.T) {
 	if skips := h.skips(t); len(skips) != 1 ||
 		notify.SkipReason(skips[0].Reason) != notify.ReasonRateLimited {
 		t.Fatalf("skips = %+v", skips)
+	}
+}
+
+// A WAKE WHOSE SOURCE HAS LIMITS OF ITS OWN PASSES THE VALVE BY, and is not counted in it:
+// what it took would be missing for a colleague's message that same second.
+func TestABoundedWakeIsNeitherDroppedNorCounted(t *testing.T) {
+	h := newService(t, nil)
+	h.limit = 1
+	h.valve.allow = false
+	wake := to(notify.Recipient{Handle: "engineering-lead"}, "hi")
+	wake.Bounded = true
+	h.parser.out = []notify.Routed{wake}
+
+	h.svc.Handle(t.Context(), delivery("tracker"))
+	if woken := h.inbox(t, "engineering-lead"); len(woken) != 1 || h.valve.seen() != 0 {
+		t.Errorf("the seat was woken %d times and the valve asked %d times, want once and never", len(woken), h.valve.seen())
 	}
 }
 

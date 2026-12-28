@@ -245,7 +245,7 @@ func checkCommentShape(task string, c *Comment) error {
 			return err
 		}
 		// An inform is a promise a turn keeps: the engine holds the asker's
-		// answered turn open until a tool on the named surface has run
+		// answered turn open until a tool on the company's chat has run
 		// ([Owes]). A person has no turn to hold, so nothing would keep it.
 		if c.Decision.Inform != nil && c.AuthorKind != AuthorAgent {
 			return invalid("comment %s on task %s asks the engine to "+

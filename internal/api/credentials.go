@@ -32,5 +32,6 @@ func (a *App) pushIdentityMoved(moved iamdomain.Moved) {
 		Logins:   moved.Logins,
 		Sessions: moved.Sessions,
 		Everyone: moved.Everyone,
+		Recheck:  moved.Recheck,
 	})
 }

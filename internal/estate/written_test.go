@@ -307,35 +307,37 @@ func TestAKeyedPageWriteNobodyAnsweredIsAskedAgainUnderItsKey(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			// A FLEET PER HALF: the holder that answered last is asked
-			// first, so a shared fleet's second half never meets the
-			// silent holder.
-			silentFirst := func(t *testing.T) (*fleet, *fakeNode) {
-				f := newFleet(t, "data-a", "data-b")
-				_, first := f.first(t, f.client)
-				first.set(func(n *fakeNode) { n.silent = true })
-				return f, f.other(first)
-			}
+			inBubble(t, func(t *testing.T) {
+				// A FLEET PER HALF: the holder that answered last is asked
+				// first, so a shared fleet's second half never meets the
+				// silent holder.
+				silentFirst := func(t *testing.T) (*fleet, *fakeNode) {
+					f := newFleet(t, "data-a", "data-b")
+					_, first := f.first(t, f.client)
+					first.set(func(n *fakeNode) { n.silent = true })
+					return f, f.other(first)
+				}
 
-			f, second := silentFirst(t)
-			if err := tc.write(t.Context(), f.client.Pages(), key); err != nil {
-				t.Fatalf("a keyed %s with its first holder silent = %v, want it written "+
-					"by the next", tc.name, err)
-			}
-			if !second.askedFor(tc.asked) || !slices.Equal(second.seeds(), []string{key}) {
-				t.Fatalf("the next holder ran %v under keys %v, want the %s under %s",
-					second.asked, second.seeds(), tc.asked, key)
-			}
+				f, second := silentFirst(t)
+				if err := tc.write(t.Context(), f.client.Pages(), key); err != nil {
+					t.Fatalf("a keyed %s with its first holder silent = %v, want it written "+
+						"by the next", tc.name, err)
+				}
+				if !second.askedFor(tc.asked) || !slices.Equal(second.seeds(), []string{key}) {
+					t.Fatalf("the next holder ran %v under keys %v, want the %s under %s",
+						second.asked, second.seeds(), tc.asked, key)
+				}
 
-			f, second = silentFirst(t)
-			err := tc.write(t.Context(), f.client.Pages(), "")
-			if !errors.Is(err, ErrOutcomeUnknown) {
-				t.Fatalf("an unkeyed %s with its first holder silent = %v, want ErrOutcomeUnknown",
-					tc.name, err)
-			}
-			if second.askedFor(tc.asked) {
-				t.Errorf("an unkeyed %s was asked of a second holder", tc.name)
-			}
+				f, second = silentFirst(t)
+				err := tc.write(t.Context(), f.client.Pages(), "")
+				if !errors.Is(err, ErrOutcomeUnknown) {
+					t.Fatalf("an unkeyed %s with its first holder silent = %v, want ErrOutcomeUnknown",
+						tc.name, err)
+				}
+				if second.askedFor(tc.asked) {
+					t.Errorf("an unkeyed %s was asked of a second holder", tc.name)
+				}
+			})
 		})
 	}
 }

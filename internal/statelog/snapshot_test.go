@@ -48,6 +48,9 @@ type snapHarness struct {
 	// below reports live — they agree by default and a case that pulls
 	// them apart is a donor that was restarted onto a rebuilt stream.
 	created time.Time
+
+	// asked is whether a peer needs more than the newest snapshot, nil for nobody.
+	asked func(newest statelog.Manifest) bool
 }
 
 func newSnapHarness(t *testing.T) *snapHarness {
@@ -143,6 +146,7 @@ func (h *snapHarness) rebuildWith(interval time.Duration, domains ...statelog.Do
 		EngineVersion: "v0.0.0-test",
 		Recipients:    func(context.Context) (int, error) { return h.nodes - 1, nil },
 		Interval:      interval,
+		Asked:         func(newest statelog.Manifest) bool { return h.asked != nil && h.asked(newest) },
 		Now:           func() time.Time { return h.clock },
 	})
 	if err != nil {
@@ -569,6 +573,41 @@ const snapshotHeldWrites = 64
 func isRecent(err error) bool {
 	reason, ok := statelog.Skipped(err)
 	return ok && reason == statelog.SkipRecent
+}
+
+// A RECENT SNAPSHOT A PEER NEEDS MORE THAN IS TOO OLD WHATEVER ITS AGE: the peer refuses
+// it, and the next would be the interval away.
+//
+// Mutation: leave the ask out of the gate, and the second take is skipped as recent.
+func TestASnapshotAPeerNeedsMoreThanIsTakenAgainAtOnce(t *testing.T) {
+	t.Parallel()
+	h := newSnapHarness(t)
+	first, err := h.snap.Take(t.Context())
+	if err != nil {
+		t.Fatalf("the first take: %v", err)
+	}
+	h.cursor(4_300)
+	if _, err := h.snap.Take(t.Context()); !isRecent(err) {
+		t.Fatalf("a second take nobody asked for = %v, want it skipped as recent", err)
+	}
+	h.asked = func(newest statelog.Manifest) bool {
+		return newest.Domains[probeDomain{}.Name()].Seq < 4_300
+	}
+	again, err := h.snap.Take(t.Context())
+	if err != nil {
+		t.Fatalf("the take a peer asked for: %v", err)
+	}
+	was, now := first.Domains[probeDomain{}.Name()].Seq, again.Domains[probeDomain{}.Name()].Seq
+	if was != 4_200 || now != 4_300 {
+		t.Errorf("the snapshots stand at %d and %d, want 4200 and 4300", was, now)
+	}
+	// EVERY LATER ASK IT COVERS IS SERVED FROM IT: a peer that fails to install and asks
+	// again, or a second one, has the database copied no second time.
+	for range 3 {
+		if _, err := h.snap.Take(t.Context()); !isRecent(err) {
+			t.Errorf("a take once the ask is covered = %v, want it skipped as recent", err)
+		}
+	}
 }
 
 // THE PREVIOUS SNAPSHOT GOES LAST.

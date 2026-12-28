@@ -28,8 +28,7 @@ const otherCallsHeading = "## Other calls the session above may show"
 // the line after the parts.
 const (
 	otherCallsOpening = "\nThe session above may also show calls no list below holds one by one:\n"
-	otherCallsClosing = "\nHowever alike one of them reads to a call listed below, it is a call of its own, never" +
-		" that one shown twice."
+	otherCallsClosing = "\nOne that reads like a call listed below is still a call of its own."
 )
 
 // otherCallsOf is the section that tells parts, each a whole bullet line.
@@ -40,10 +39,9 @@ func otherCallsOf(parts ...string) string {
 // The bullets a conversation's turn tells, naming slack_post where they name
 // tools.
 const (
-	earlierTurnsPart  = "- calls of this conversation's earlier turns, made before this turn began"
-	earlierRoundsPart = "- calls of this turn's earlier rounds, in full or only in a summary's words, made to" +
-		" `slack_post`"
-	unlistedPart = "- calls of this turn the record no longer lists one by one, made to `slack_post`"
+	earlierTurnsPart  = "- calls of this conversation's earlier turns"
+	earlierRoundsPart = "- calls of this turn's earlier rounds, made to `slack_post`"
+	unlistedPart      = "- calls of this turn the record no longer lists one by one, made to `slack_post`"
 )
 
 // otherCallsIn is the section of brief the other calls are told in, "" where
@@ -92,8 +90,7 @@ func TestASessionThatMayHoldAnEarlierTurnIsToldItsCallsAreNoneListed(t *testing.
 
 	fire := lostRelaunchIn(t, notify.ScheduleConversation(types.ScheduleScopeRole, "a-1", "health-check"),
 		cutOffKept(1), nil, runner.Resume{Base: baseTurn, Bridged: bridged}).Session.Brief
-	if got, want := otherCallsIn(fire), otherCallsOf(
-		"- calls of this schedule's earlier fires, made before this fire began"); got != want {
+	if got, want := otherCallsIn(fire), otherCallsOf("- calls of this schedule's earlier fires"); got != want {
 		t.Errorf("a schedule's fire is told:\n%s\nwant:\n%s", got, want)
 	}
 
@@ -189,7 +186,7 @@ func TestCallsTheRecordNoLongerListsAreNamedByTheToolsTold(t *testing.T) {
 	past := latePost("bye", 5)
 	brief = lostRelaunch(t, keptBasis, runner.Resume{Bridged: []runner.BridgedCall{heldIssue, past},
 		Elided: []ledger.Elided{{Name: "slack_post", Calls: 3}}}).Session.Brief
-	if !strings.Contains(brief, "+3 further calls") {
+	if !strings.Contains(brief, "+3 more calls") {
 		t.Fatalf("the brief does not count the three dropped calls after the save, so the case tests nothing:\n%s",
 			brief)
 	}
@@ -317,7 +314,7 @@ func TestTheOtherCallsAreToldOnlyBesideWordsThatSayACallMayBeShownTwice(t *testi
 	brief = lostRelaunch(t, cutOffKept(1), runner.Resume{Base: baseTurn,
 		Bridged: []runner.BridgedCall{heldIssue},
 		Elided:  []ledger.Elided{{Name: "slack_post", Calls: 2}}}).Session.Brief
-	if !strings.Contains(brief, "+2 further calls") {
+	if !strings.Contains(brief, "+2 more calls") {
 		t.Fatalf("the dropped calls after the point are not counted, so the case tests nothing:\n%s", brief)
 	}
 	if got, want := otherCallsIn(brief), otherCallsOf(earlierTurnsPart); got != want {

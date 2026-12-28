@@ -32,18 +32,15 @@
 // RESERVATION of its own, granted by the broker at create time, and how
 // close it is to full is what [Backend.Usage] answers, feeding the bucket
 // gauges and objects_bucket_near_ceiling.
-// [Backend.Raise] lifts it and never lowers it: the engine raises it to a
-// larger store.objects.nats_max_bytes at a data node's boot, where the broker
-// can grant the difference beside what the logs and coordination keep.
 //
 // A bucket found without a ceiling is refused naming the `nats stream update`
-// that bounds it; [Open] keeps the ceiling an existing bucket holds, so a
-// smaller figure in config never shrinks one. Unset, the engine derives the
-// figure: the smaller of a quarter of the broker's limit and what the state
-// logs' five eighths and a 1 GiB coordination floor leave. A raise the broker
-// cannot grant without breaking that floor is refused, and the engine raises
-// objects_bucket_raise_refused. A full bucket answers [objstore.ErrFull] inside
-// an [objstore.Full] naming [FullRemedy]. [Backend.Seal] makes the bucket
+// that bounds it; [Open] keeps the ceiling an existing bucket holds, whatever a
+// node's file says: it has another once the whole fleet is set to one
+// (store.objects.nats_max_bytes, `crewlet fleet set`). Unset, the engine
+// derives the figure a bucket is created with: the smaller of a quarter of the
+// broker's limit and what the state logs' five eighths and a 1 GiB coordination
+// floor leave. A full bucket answers [objstore.ErrFull] inside an
+// [objstore.Full] naming [FullRemedy]. [Backend.Seal] makes the bucket
 // read-only for good once `crewlet objects migrate --to s3` has moved the
 // fleet off it. The bucket advertises no presign: every byte goes through the
 // node.
@@ -309,6 +306,7 @@ import (
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+	"github.com/nats-io/nuid"
 
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
@@ -419,7 +417,7 @@ type Config struct {
 	// required, since a bucket with no ceiling is the failure the package
 	// doc describes. Open applies it to a bucket that exists only when that
 	// bucket holds NO ceiling and the figure is explicit ([checkCeiling]);
-	// raising one that holds a ceiling is [Backend.Raise]'s.
+	// another for one that holds a ceiling is the whole fleet's to be set to.
 	MaxBytes int64
 
 	// Explicit says MaxBytes is what an operator wrote rather than what the
@@ -469,9 +467,9 @@ type Backend struct {
 	across bool
 	// link is the meter of that link ([Config.Link]), or nil.
 	link Link
-	// api is the JetStream API the connection speaks, and timing its
-	// provisioning timing, which a read across a link asks its consumer's
-	// pulls in ([jsapi.Pulls]).
+	// api is the JetStream API the connection speaks, and timing how it is
+	// asked: a read's consumer ([reading.createOnce]), and across a link that
+	// consumer's pulls ([jsapi.Pulls]).
 	api    jsapi.API
 	timing jsprovision.Timing
 }
@@ -535,11 +533,14 @@ const deliveryOverhead = 4 << 10
 // creates only when told the bucket is absent or nobody answered
 // ([jsprovision.Timing.Place]), then reads it back ([jsprovision.SettleWith])
 // rather than write again: the create may have landed or lost to a peer. An
-// existing bucket is never reconfigured. One replicated BELOW THIS NODE IS
-// REFUSED, as the queue refuses it: an upload acknowledged there proves fewer
-// copies than `stream.replicas` promises.
+// existing bucket is never reconfigured, and how many copies it is kept in is
+// the whole fleet's to say (coord.FleetSettings), so no node refuses it for them.
 func Open(ctx context.Context, js jetstream.JetStream, cfg Config) (*Backend, error) {
-	return open(ctx, js, cfg, jsprovision.Clustered(cfg.Clustered).Timing())
+	timing := jsprovision.Clustered(cfg.Clustered).Timing()
+	if cfg.AcrossLink {
+		timing = jsapi.Across(timing)
+	}
+	return open(ctx, js, cfg, timing)
 }
 
 // open is [Open] at timing, which only this package's own tests set to
@@ -610,13 +611,6 @@ func open(ctx context.Context, js jetstream.JetStream, cfg Config, timing jsprov
 		}
 		stream, held = bounded, bounded.CachedInfo().Config
 	}
-	if got := held.Replicas; got < replicas {
-		return nil, fmt.Errorf("natsobj: the %s bucket is replicated %dx and this "+
-			"node is configured for %dx (stream.replicas): an upload acknowledged "+
-			"there would prove fewer copies than this node promises — raise the "+
-			"bucket's replicas or align stream.replicas on every node",
-			Bucket, got, replicas)
-	}
 	if err := checkCeiling(ctx, held.MaxBytes, cfg); err != nil { //nolint:govet // shadow: scoped to this block; see .golangci.yml
 		return nil, err
 	}
@@ -663,7 +657,7 @@ func checkLink(cfg Config) error {
 
 // checkCeiling refuses a bucket holding NO ceiling where this node's figure is
 // derived, naming store.objects.nats_max_bytes ([boundBucket]) and `nats stream
-// update`; a bucket holding one is the engine's to raise ([Backend.Raise]).
+// update`; a bucket holding one keeps it.
 func checkCeiling(_ context.Context, held int64, cfg Config) error {
 	if held > 0 {
 		return nil
@@ -685,8 +679,9 @@ func lookupBucket(ctx context.Context, js jetstream.JetStream, timing jsprovisio
 }
 
 // boundBucket gives a bucket that holds no ceiling the one an operator wrote
-// in store.objects.nats_max_bytes, the one reservation gesture an embedded
-// broker can take. Only the ceiling changes: everything else the bucket's
+// in store.objects.nats_max_bytes: a node doesn't start beside one that has
+// none, so nobody could carry out what the whole fleet is set to. Only the
+// ceiling changes: everything else the bucket's
 // stream holds is written back as it was read. The broker grants the
 // reservation in full or refuses it, and a refusal stops the boot with the
 // broker's reason, as a create the broker cannot grant does.
@@ -788,17 +783,15 @@ func createBucket(ctx context.Context, js jetstream.JetStream, timing jsprovisio
 }
 
 // FullRemedy is the room the bucket needs once it holds its whole reservation
-// ([objstore.Full.Remedy]): three gestures, each an operator's. A raised
-// store.objects.nats_max_bytes reaches the bucket at a data node's boot
-// ([Backend.Raise]), on every broker, the embedded one with no listener too.
-const FullRemedy = "an operator makes room: raises store.objects.nats_max_bytes " +
-	"and restarts a data node, moves the files to a bucket (crewlet objects " +
-	"migrate -to s3), or lets the collector remove what nothing names"
+// ([objstore.Full.Remedy]): three gestures, each an operator's.
+const FullRemedy = "an operator makes room: gives the bucket more (crewlet fleet " +
+	"set store.objects.nats_max_bytes=…), moves the files to a bucket of its own " +
+	"(crewlet objects migrate -to s3), or lets the collector remove what nothing names"
 
 // Usage answers how much of the bucket's reservation its objects take, from
 // the stream's own state and configuration: the ceiling the BROKER enforces,
-// never the figure this node was configured with, which a bucket that exists
-// holds only once a data node has raised it to that figure.
+// never the figure this node was configured with, which only a bucket that
+// isn't there yet is made with.
 //
 // Bytes counts every message the stream holds (pieces and metadata, and the
 // pieces of an upload in flight) because that is what the broker holds
@@ -809,49 +802,6 @@ func (b *Backend) Usage(ctx context.Context) (objstore.Usage, error) {
 		return objstore.Usage{}, fmt.Errorf("natsobj: read the %s stream's usage: %w", Stream, err)
 	}
 	return objstore.Usage{Bytes: int64(info.State.Bytes), MaxBytes: info.Config.MaxBytes}, nil
-}
-
-// ErrNoRoom is a raise of the bucket's reservation the broker refused for want
-// of room: nothing changed, and the bucket keeps the reservation it held.
-var ErrNoRoom = errors.New("natsobj: the broker cannot reserve the raised byte ceiling")
-
-// ErrSealed is a raise asked of a bucket [Backend.Seal] closed for good.
-var ErrSealed = errors.New("natsobj: the bucket is sealed, so its reservation is never " +
-	"raised: its files moved to another store")
-
-// Raise lifts the bucket's reservation to maxBytes in one update of the stream's
-// configuration as its leader holds it, only MaxBytes changed, and answers the
-// one it holds after. It never lowers one. A refusal is [ErrNoRoom] or
-// [ErrSealed]; any other error leaves the outcome unknown.
-func (b *Backend) Raise(ctx context.Context, maxBytes int64) (int64, error) {
-	info, err := b.info(ctx)
-	if err != nil {
-		return 0, fmt.Errorf("natsobj: read the %s stream before raising its reservation: %w", Stream, err)
-	}
-	cfg := info.Config
-	held := cfg.MaxBytes
-	switch {
-	case held <= 0 || held >= maxBytes:
-		return held, nil
-	case cfg.Sealed:
-		return held, ErrSealed
-	}
-	cfg.MaxBytes = maxBytes
-	var stream jetstream.Stream
-	err = b.timing.Write(ctx, func(ctx context.Context) error {
-		var updateErr error
-		stream, updateErr = b.js.UpdateStream(ctx, cfg)
-		return updateErr
-	}, nil)
-	switch {
-	case jsprovision.OutOfCapacity(err):
-		return held, fmt.Errorf("natsobj: raise the %s bucket from %d to %d bytes: %w: %w",
-			Bucket, held, maxBytes, ErrNoRoom, err)
-	case err != nil:
-		return held, fmt.Errorf("natsobj: raise the %s bucket from %d to %d bytes: %w",
-			Bucket, held, maxBytes, err)
-	}
-	return stream.CachedInfo().Config.MaxBytes, nil
 }
 
 // Seal makes the bucket read-only for good: the broker refuses every put and
@@ -973,8 +923,8 @@ func (r leaderReads) Next(ctx context.Context, subject string, from uint64) (jsa
 	})
 }
 
-// Subjects lists filter's subjects a page at a time, asked again whole after a
-// leaderless answer: visit must take a page it was handed before.
+// Subjects lists filter's subjects a page at a time, asked again whole after an
+// election that outlasts one page's bound: visit must take a page it was handed before.
 func (r leaderReads) Subjects(ctx context.Context, filter string, visit func(map[string]uint64) error) error {
 	_, err := jsprovision.ThroughElection(ctx, Stream, func(ctx context.Context) (struct{}, error) {
 		return struct{}{}, jsapi.ClientError(r.l.Subjects(ctx, filter, visit))
@@ -1299,7 +1249,7 @@ func (r *reading) open(ctx context.Context) (*message, error) {
 			r.word = time.Now()
 		}
 		if info := cons.CachedInfo(); info == nil || info.NumPending == 0 {
-			r.b.drop(ctx, cons)
+			r.b.drop(cons)
 			done, cerr := r.caughtUp(ctx, r.after())
 			if cerr != nil || done {
 				return nil, cerr
@@ -1313,18 +1263,18 @@ func (r *reading) open(ctx context.Context) (*message, error) {
 			msg, perr := r.pulled(ctx, cons, remade < jsapi.FirstPullRemakes)
 			switch {
 			case errors.Is(perr, errUnpulled):
-				r.stop(ctx)
+				r.stop()
 				remade++
 				continue
 			case perr != nil:
-				r.stop(ctx)
+				r.stop()
 				return nil, perr
 			}
 			return msg, nil
 		}
 		msgs, err := cons.Messages(pulls(r.batch)...)
 		if err != nil {
-			r.b.drop(ctx, cons)
+			r.b.drop(cons)
 			return nil, err
 		}
 		r.cons, r.msgs = cons, msgs
@@ -1333,7 +1283,7 @@ func (r *reading) open(ctx context.Context) (*message, error) {
 		if errors.Is(err, errQuiet) {
 			if remade < jsapi.FirstPullRemakes && r.unpulled(wait) {
 				cancel()
-				r.stop(ctx)
+				r.stop()
 				remade++
 				continue
 			}
@@ -1341,7 +1291,7 @@ func (r *reading) open(ctx context.Context) (*message, error) {
 		}
 		cancel()
 		if err != nil {
-			r.stop(ctx)
+			r.stop()
 			return nil, err
 		}
 		return msg, nil
@@ -1356,29 +1306,24 @@ func (r *reading) create(ctx context.Context) (jetstream.Consumer, error) {
 	return jsprovision.ThroughElection(ctx, Stream, r.createOnce)
 }
 
-// createOnce is one of [reading.create]'s asks. A read's own create is asked
-// as every create is ([jsprovision.Timing.Ask]): a member that is not the
-// metadata leader drops it without a word while that group elects, so one
-// unanswered in its term is abandoned and asked again, and one the broker made
-// after all is reaped once idle five minutes. Never hedged, many out at once:
-// each is a proposal to the metadata group that is electing. A listing's is
-// asked once, bounded by its begin, past which the listing fails as its
-// collection expects.
+// createOnce is one of [reading.create]'s asks. A read's is one its maker alone
+// reads ([jsprovision.MakeOwn]), so one lost with a member that left costs it a
+// read's term. A listing's is asked once, bounded by its begin, past which the
+// listing fails as its collection expects: the broker reads the bucket to begin
+// it, and would read it over for each one asked for beside it.
 func (r *reading) createOnce(ctx context.Context) (jetstream.Consumer, error) {
 	if r.begin <= 0 {
-		var cons jetstream.Consumer
-		err := r.b.timing.Ask(ctx, func(ctx context.Context) error {
-			made, err := r.made(ctx)
-			if err == nil {
-				cons = made
-			}
-			return err
-		}, nil)
-		return cons, err
+		return jsprovision.MakeOwn(ctx, r.b.timing, r.made,
+			func(id string, _ jetstream.Consumer) { r.b.giveUp(id) })
 	}
 	begin, cancel := context.WithTimeout(ctx, r.begin)
 	defer cancel()
-	cons, err := r.made(begin)
+	id := nuid.Next()
+	cons, err := r.made(begin, id)
+	if err != nil && begin.Err() != nil {
+		// NOBODY ANSWERED: the broker may be at it still, for no reader.
+		r.b.giveUp(id)
+	}
 	if err != nil && ctx.Err() == nil && begin.Err() != nil {
 		return nil, fmt.Errorf("the broker made no consumer for it in the %v it was given: %w",
 			r.begin, err)
@@ -1386,22 +1331,25 @@ func (r *reading) createOnce(ctx context.Context) (jetstream.Consumer, error) {
 	return cons, err
 }
 
-// made makes r's consumer: on a member's own client the ordered consumer the
-// client reads with its own pulls; across a link a plain one made alike — no
-// acknowledgements, in memory, one replica, reaped after five idle minutes as
-// the client's ordered consumer is — whose pulls the reader asks itself, each
-// taken from the link's window ([reading.fill]), since the client's iterator
-// pulls on a threshold of its own that no window can admit, and its fetch makes
-// the consumer again at every pull.
-func (r *reading) made(ctx context.Context) (jetstream.Consumer, error) {
+// made makes a consumer for r, named for the ask called id ([Backend.giveUp]): on
+// a member's own client the ordered consumer the client reads with its own pulls;
+// across a link a plain one made alike — no acknowledgements, in memory, one
+// replica, reaped after five idle minutes as the client's ordered consumer is —
+// whose pulls the reader asks itself, each taken from the link's window
+// ([reading.fill]), since the client's iterator pulls on a threshold of its own
+// that no window can admit, and its fetch makes the consumer again at every pull.
+func (r *reading) made(ctx context.Context, id string) (jetstream.Consumer, error) {
+	name := r.b.api.OwnConsumer(ownKind, id)
 	if !r.b.across {
-		//metaterm:bound asked by createOnce at the write's term, or once in a listing's begin
-		return r.b.stream.OrderedConsumer(ctx, r.cfg)
+		cfg := r.cfg
+		cfg.NamePrefix = name
+		//metaterm:bound asked by createOnce, through jsprovision.MakeOwn or once in a listing's begin
+		return r.b.stream.OrderedConsumer(ctx, cfg)
 	}
-	cfg := jetstream.ConsumerConfig{DeliverPolicy: r.cfg.DeliverPolicy, OptStartSeq: r.cfg.OptStartSeq,
+	cfg := jetstream.ConsumerConfig{Name: name, DeliverPolicy: r.cfg.DeliverPolicy, OptStartSeq: r.cfg.OptStartSeq,
 		FilterSubjects: r.cfg.FilterSubjects, HeadersOnly: r.cfg.HeadersOnly,
 		AckPolicy: jetstream.AckNonePolicy, InactiveThreshold: consumerReap, Replicas: 1, MemoryStorage: true}
-	//metaterm:bound asked by createOnce at the write's term, or once in a listing's begin
+	//metaterm:bound asked by createOnce, through jsprovision.MakeOwn or once in a listing's begin
 	return r.b.stream.CreateConsumer(ctx, cfg)
 }
 
@@ -1484,7 +1432,7 @@ func (r *reading) caughtUp(ctx context.Context, after uint64) (bool, error) {
 // it would deliver every message from there, superseded ones included, so a
 // listing that ends behind the leader reads the rest from it ([Backend.past]).
 func (r *reading) resume(ctx context.Context, after uint64) (*message, error) {
-	r.stop(ctx)
+	r.stop()
 	r.cfg.DeliverPolicy, r.cfg.OptStartSeq = jetstream.DeliverByStartSequencePolicy, after+1
 	return r.open(ctx)
 }
@@ -1559,7 +1507,7 @@ func (r *reading) unpulled(wait context.Context) bool {
 // stop ends r and deletes its consumer, rather than leaving it for the broker
 // to reap minutes later — once: a read made again stops the consumer it
 // replaces, and has none at all where nothing followed.
-func (r *reading) stop(ctx context.Context) {
+func (r *reading) stop() {
 	if r.msgs != nil {
 		r.msgs.Stop()
 	}
@@ -1567,7 +1515,7 @@ func (r *reading) stop(ctx context.Context) {
 		r.pulls.Stop()
 	}
 	if r.cons != nil {
-		r.b.drop(ctx, r.cons)
+		r.b.drop(r.cons)
 	}
 	r.cons, r.msgs, r.pulls, r.hand = nil, nil, nil, nil
 }
@@ -1622,7 +1570,7 @@ func (b *Backend) Get(ctx context.Context, name string, off, n int64) (io.ReadCl
 	}
 	o := &object{ctx: ctx, name: name, r: r, skip: skip, left: n, at: off - skip, size: size}
 	if err := o.hold(first); err != nil {
-		r.stop(ctx)
+		r.stop()
 		return nil, fmt.Errorf("natsobj: get %s: %w", name, err)
 	}
 	return o, nil
@@ -1667,7 +1615,7 @@ func (b *Backend) seek(ctx context.Context, subject string, off int64) (uint64, 
 	if err != nil || r == nil {
 		return 0, 0, false, err
 	}
-	defer r.stop(ctx)
+	defer r.stop()
 	var at int64
 	for {
 		size, err := strconv.ParseInt(msg.header.Get(nats.MsgSize), 10, 64)
@@ -1808,7 +1756,7 @@ func (o *object) Read(p []byte) (int, error) {
 // Close stops the stream and deletes its consumer, rather than leaving it for
 // the broker to reap minutes later.
 func (o *object) Close() error {
-	o.closeOnce.Do(func() { o.r.stop(o.ctx) })
+	o.closeOnce.Do(func() { o.r.stop() })
 	return nil
 }
 
@@ -2168,7 +2116,7 @@ func (b *Backend) walkMeta(ctx context.Context, bytes uint64, visit func(*messag
 		MaxResetAttempts: listResets,
 	}, walkAhead, 0, b.stall, newest.Sequence, b.listBegin(bytes))
 	if r != nil {
-		defer r.stop(ctx)
+		defer r.stop()
 	}
 	after := uint64(0)
 	for err == nil && msg != nil {
@@ -2432,21 +2380,20 @@ func (b *Backend) Clock(ctx context.Context) (time.Time, error) {
 	return info.TimeStamp.UTC(), nil
 }
 
-// drop deletes a consumer once its listing or its get is over, rather than
-// leaving it for the broker to reap minutes later — under a context of its
-// own, since either ends as often because its caller's context did.
-func (b *Backend) drop(ctx context.Context, cons jetstream.Consumer) {
-	info := cons.CachedInfo()
-	if info == nil {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dropBudget)
-	defer cancel()
-	//metaterm:bound best effort: one unanswered is reaped by the broker within consumerReap
-	_ = b.stream.DeleteConsumer(ctx, info.Name)
-}
+// drop has a consumer removed once its listing or its get is over, rather than
+// leaving it for the broker to reap minutes later ([consumerReap]), and waits
+// for no answer ([jsapi.API.Discard]).
+func (b *Backend) drop(cons jetstream.Consumer) { b.api.Discard(b.js.Conn(), Stream, cons) }
 
-// dropBudget bounds deleting a consumer: one request to the
-// broker's API, which the broker reaps on its own after five idle minutes if
-// this is not answered.
-const dropBudget = 5 * time.Second
+// ownKind is what a read's consumer is for, as its name says it ([jsapi.API.OwnConsumer]).
+const ownKind = "object"
+
+// giveUp is [Backend.drop] of the consumer asked for as id, which its reader may
+// never have heard of ([reading.made]).
+func (b *Backend) giveUp(id string) {
+	name := b.api.OwnConsumer(ownKind, id)
+	if !b.across {
+		name = jsapi.OrderedConsumer(name)
+	}
+	b.api.DiscardNamed(b.js.Conn(), Stream, name)
+}

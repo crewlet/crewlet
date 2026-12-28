@@ -2,6 +2,7 @@ package executor
 
 import (
 	"bufio"
+	"cmp"
 	"crypto/sha256"
 	"fmt"
 	"io"
@@ -385,6 +386,11 @@ func copyRest(dirs ...string) string {
 	return list + "end\n"
 }
 
+// unheld is a copy's list without the line that says who held it.
+func unheld(list string) string {
+	return strings.Join(slices.DeleteFunc(strings.SplitAfter(list, "\n"), func(line string) bool { return strings.HasPrefix(line, "h ") }), "")
+}
+
 // WHAT NO RUN LANDED IN A COPY STAYS, with the directories it is in, when the
 // copy is taken out by its last run's end or replaced for another version, and
 // it is said; what landed goes, or gives way to the new version.
@@ -416,7 +422,7 @@ func TestAFileSomebodyPutInASharedCopyStays(t *testing.T) {
 		if got := readAt(copied + "/SKILL.md"); (got != "") != replaced {
 			t.Errorf("replaced %v: SKILL.md reads %q", replaced, got)
 		}
-		if got := readAt(list); got == "" || (got == copyRest("sub")) == replaced {
+		if got := unheld(readAt(list)); got == "" || (got == copyRest("sub")) == replaced {
 			t.Errorf("replaced %v: the copy's list reads %q", replaced, got)
 		}
 	}
@@ -1004,6 +1010,173 @@ func TestAFiringPastTheLeaseTakesTheRunsSharedCopiesBack(t *testing.T) {
 		}
 		if !slices.Contains(strings.Split(readAt(r.entry()), "\n"), "n:"+name) {
 			t.Errorf("after the firing the run's entry does not name %s: %q", name, readAt(r.entry()))
+		}
+	}
+}
+
+// back is the run's script finding its entry gone, as it wakes ([heldRefresh]).
+func (r copyRun) back(t *testing.T) {
+	t.Helper()
+	runShell(t, r.work, `{ IFS= read -r p; IFS= read -r c; } < `+shellword.Quote(r.p.CodexRepoSkills()+copyRetake)+
+		` && "$p" -adapter copies-retake -config "$c"`)
+}
+
+// A RUN WHOSE MACHINE SLEPT KEEPS THE CHANGES IT MADE TO ITS COPIED SKILL: past its
+// lease, whatever other runs did meanwhile, its copy is whole again as it wakes and
+// its changed file in place, but where the copy's list does not say that this run
+// alone ever held this version of it. Then the file is set aside and the
+// repository's own is used, or the copy is another's and lost to the run, said.
+//
+// Mutations, each red: keep the change of a copy many held, of one whose list names
+// no holder, or of another version's; keep none; let the holder's line go, or not
+// name the version, as a copy is taken out.
+func TestARunWhoseMachineSleptKeepsWhatItChanged(t *testing.T) {
+	t.Parallel()
+	const mine, aside, lost = "in place", "set aside", "another run's"
+	edit := func(shared string, change func(list, holder string) string) {
+		at := shared + copyLists + "/repo:s"
+		list := readAt(at)
+		for line := range strings.Lines(list) {
+			if strings.HasPrefix(line, "h ") {
+				putAt(t, at, change(list, line))
+			}
+		}
+	}
+	change := func(shared string) { putAt(t, shared+"/repo:s/notes", "CHANGED") }
+	for name, c := range map[string]struct {
+		// asleep is what happens from a's change on: b brings another skill, and d
+		// the same in the version it is given; awake, what happened before it.
+		awake, asleep func(shared string, a, b, d copyRun)
+		version, want string // d's; what becomes of the change
+		stands        string // the text of the skill's own file, the repository's by default
+	}{
+		"nobody came": {asleep: func(string, copyRun, copyRun, copyRun) {}, want: mine},
+		"another run dropped its entry": {awake: func(_ string, _, b, _ copyRun) { b.start(t) },
+			asleep: func(_ string, _, b, _ copyRun) { b.back(t) }, want: mine},
+		"another run launched": {asleep: func(_ string, _, b, _ copyRun) { b.start(t) }, want: mine},
+		"another run ended": {awake: func(_ string, _, b, _ copyRun) { b.start(t) },
+			asleep: func(_ string, _, b, _ copyRun) { b.end(t) }, want: mine},
+		"another live run uses it": {awake: func(_ string, _, _, d copyRun) { d.start(t) },
+			asleep: func(_ string, _, b, _ copyRun) { b.start(t) }, want: lost, stands: "CHANGED"},
+		"another version landed and stands": {asleep: func(_ string, _, _, d copyRun) { d.start(t) }, version: "TWO", want: lost, stands: "TWO"},
+		"another version landed and went":   {asleep: func(_ string, _, _, d copyRun) { d.start(t); d.end(t) }, version: "TWO", want: aside},
+		"a run that came and went had joined it": {awake: func(_ string, _, _, d copyRun) { d.start(t); d.end(t) },
+			asleep: func(_ string, _, b, _ copyRun) { b.start(t) }, want: aside},
+		"a run that landed it since was killed": {asleep: func(shared string, _, b, d copyRun) {
+			d.start(t)
+			putAt(t, shared+"/repo:s/notes", "THEIRS")
+			d.lapse(t)
+			b.start(t)
+		}, want: aside},
+		"its list names no holder": {asleep: func(shared string, _, b, _ copyRun) {
+			b.start(t)
+			edit(shared, func(list, holder string) string { return strings.Replace(list, holder, "", 1) })
+		}, want: aside},
+		"its holder's line is broken": {asleep: func(shared string, _, b, _ copyRun) {
+			b.start(t)
+			edit(shared, func(list, holder string) string { return strings.Replace(list, holder, holder[:10]+"\n", 1) })
+		}, want: aside},
+		"its list names two holders": {asleep: func(shared string, _, b, _ copyRun) {
+			b.start(t)
+			edit(shared, func(list, holder string) string { return strings.Replace(list, holder, holder+holder, 1) })
+		}, want: aside},
+		"its holder held another version": {asleep: func(shared string, _, b, _ copyRun) {
+			b.start(t)
+			edit(shared, func(list, holder string) string {
+				return strings.Replace(list, holder, holder[:len("h ")+24]+" "+strings.Repeat("0", 64)+"\n", 1)
+			})
+		}, want: aside},
+		"a landing was killed as it recorded another": {asleep: func(shared string, _, b, _ copyRun) {
+			b.start(t)
+			edit(shared, func(list, holder string) string { return strings.Replace(list, holder, "h shared\n", 1) })
+		}, want: aside},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			shared, runs := copyRuns(t, "ONE", "ONE", cmp.Or(c.version, "ONE"))
+			a, b, d := runs[0], runs[1], runs[2]
+			if err := os.Rename(b.work+"/repo", b.work+"/other"); err != nil { // so its skill is another
+				t.Fatal(err)
+			}
+			a.start(t)
+			if c.awake != nil {
+				c.awake(shared, a, b, d)
+			}
+			change(shared)
+			a.lapse(t)
+			c.asleep(shared, a, b, d)
+			if _, err := os.Lstat(a.entry()); os.IsNotExist(err) == (name == "nobody came") {
+				t.Fatalf("the entry of the run that slept reads %v, so this case shows nothing", err)
+			}
+			a.back(t)
+			got, said := copyTree(t, shared+"/repo:s"), readAt(Codex{}.checkoutHome(a.p).skipped())
+			want := map[string]string{mine: "CHANGED", aside: "ONE", lost: c.stands}[c.want]
+			if got["notes"] != want || got["sub/data"] != cmp.Or(c.version, "ONE") && c.want == lost || c.want != lost && (got["sub/data"] != "ONE" || !strings.HasSuffix(got["SKILL.md"], "ONE\n")) {
+				t.Errorf("as the run woke the copy holds %q, want its change %s and the rest whole", got, c.want)
+			}
+			if there := got[asideName("notes", "CHANGED")] == "CHANGED"; there != (got["notes"] != "CHANGED") {
+				t.Errorf("what the run changed is set aside: %v, beside %q", there, got["notes"])
+			}
+			// What the run that landed another version set aside, that run said.
+			if quiet := c.want == mine || c.want == aside && c.version != ""; (said == "") != quiet || strings.Contains(said, "is lost to it") != (c.want == lost) {
+				t.Errorf("the run says %q of a change %s", said, c.want)
+			}
+			if named := slices.Contains(strings.Split(readAt(a.entry()), "\n"), "n:repo:s"); named != (c.want != lost) {
+				t.Errorf("the run's entry names the copy: %v", named)
+			}
+			if c.want == mine { // what it changed is still told from what landed, and its box's next run is another
+				if a.start(t); readAt(shared+"/repo:s/notes") != "ONE" || readAt(shared+"/repo:s/"+asideName("notes", "CHANGED")) != "CHANGED" {
+					t.Errorf("its box's next run has %q, want the repository's own and the change set aside", copyTree(t, shared+"/repo:s"))
+				}
+			}
+		})
+	}
+}
+
+// WHO HELD A COPY STAYS ON RECORD WITH WHAT IS LEFT OF IT, UNDER EVERY SHELL A BOX
+// MAY RUN: another run's launch takes out the copy of one that slept but for the file
+// it changed, and the list then names that file, with the holder's line as it was.
+// The run finds itself alone by it and its change in place as it wakes, or many.
+//
+// Mutations, each red: let the line go; take a list that holds one for a damaged one.
+func TestWhoHeldACopyStaysWithWhatIsLeftOfIt(t *testing.T) {
+	t.Parallel()
+	for _, sh := range boxShellsAndTools(t) {
+		for _, joined := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, joined %v", sh.name, joined), func(t *testing.T) {
+				t.Parallel()
+				shared, runs := copyRuns(t, "ONE", "ONE", "ONE")
+				a, b := runs[0], runs[1]
+				if err := os.Rename(b.work+"/repo", b.work+"/other"); err != nil { // so its skill is another
+					t.Fatal(err)
+				}
+				if a.start(t); joined {
+					runs[2].start(t)
+					runs[2].end(t)
+				}
+				holder := "h shared\n"
+				if !joined {
+					first, _, _ := strings.Cut(readAt(shared+copyLists+"/repo:s"), "\n")
+					holder = "h " + readAt(a.p.CodexRepoSkills()+heldToken) + strings.TrimPrefix(first, "copy") + "\n"
+				}
+				putAt(t, shared+"/repo:s/notes", "CHANGED")
+				a.lapse(t)
+				argv := append(slices.Clone(sh.argv), scriptFile(t, codexRepoGateScript(t, b.p, b.work)))
+				if out, err := exec.CommandContext(t.Context(), argv[0], argv[1:]...).CombinedOutput(); err != nil { //nolint:gosec // a shell of this machine's
+					t.Fatalf("the other run's launch failed: %v\n%s", err, out)
+				}
+				if got := copyTree(t, shared+"/repo:s"); !maps.Equal(got, map[string]string{"notes": "CHANGED"}) {
+					t.Fatalf("the launch left %q of the copy, want the changed file alone", got)
+				}
+				want := "copy -\n" + holder + fmt.Sprintf("f %x notes\nend\n", sha256.Sum256([]byte("ONE")))
+				if got := readAt(shared + copyLists + "/repo:s"); got != want {
+					t.Errorf("the list of what is left reads %q, want %q", got, want)
+				}
+				a.back(t)
+				if got := readAt(shared + "/repo:s/notes"); (got == "CHANGED") == joined || readAt(shared+"/repo:s/sub/data") != "ONE" {
+					t.Errorf("as the run woke the copy holds %q", copyTree(t, shared+"/repo:s"))
+				}
+			})
 		}
 	}
 }

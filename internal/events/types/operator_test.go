@@ -64,6 +64,54 @@ func TestARuntimeAuditRecordIsItsAuthors(t *testing.T) {
 		actor:   "jane-founder",
 		summary: "jane-founder asked for the damaged repository copies to be repaired: refused (nothing_damaged)",
 	}, {
+		name: "a node told to restart",
+		payload: NewNodeOrdered(NodeOrdered{ActorName: "jane-founder", ActorKind: "human",
+			OperatorID: "session:0f3c", Ordered: "node-b", Action: "restart", Outcome: AuditApplied}),
+		actor:   "jane-founder",
+		summary: "jane-founder told node-b to restart",
+	}, {
+		name: "a node told to restart at once in a mode, whatever the fleet does",
+		payload: NewNodeOrdered(NodeOrdered{ActorName: "jane-founder", ActorKind: "human",
+			OperatorID: "session:0f3c", Ordered: "node-b", Action: "restart", Mode: "maintenance", Now: true, Force: true,
+			Outcome: AuditUnknown}),
+		actor:   "jane-founder",
+		summary: "jane-founder told node-b to restart in maintenance mode without waiting for its work, forced: unknown",
+	}, {
+		name: "a drain that was refused",
+		payload: NewNodeOrdered(NodeOrdered{ActorName: "token:ops", ActorKind: "operator",
+			OperatorID: "token:ops", Ordered: "node-b", Action: "drain", Outcome: AuditRefused, Refusal: "nodes_away"}),
+		actor:   "token:ops",
+		summary: "token:ops told node-b to drain: refused (nodes_away)",
+	}, {
+		name: "what the whole fleet has one value of, changed",
+		payload: NewFleetSettingsChanged(FleetSettingsChanged{ActorName: "jane-founder", ActorKind: "human",
+			OperatorID: "session:0f3c", Outcome: AuditApplied, Settings: []FleetSettingMove{
+				{Name: "stream.replicas", Before: "1", After: "3"}, {Name: "stream.event_retention_hours", After: "72"}}}),
+		actor: "jane-founder",
+		summary: "jane-founder changed for the whole fleet: stream.replicas from 1 to 3 and " +
+			"stream.event_retention_hours to 72",
+	}, {
+		name: "a setting of the whole fleet's that is nobody's any longer, by a write that nobody answered",
+		payload: NewFleetSettingsChanged(FleetSettingsChanged{ActorName: "jane-founder", ActorKind: "human",
+			OperatorID: "session:0f3c", Outcome: AuditUnknown, Settings: []FleetSettingMove{
+				{Name: "stream.event_retention_hours", Before: "72"}}}),
+		actor: "jane-founder",
+		summary: "jane-founder changed for the whole fleet: stream.event_retention_hours (was 72, now left as it is on each " +
+			"stream): unknown",
+	}, {
+		name: "a refused change of the whole fleet's settings, by their names alone",
+		payload: NewFleetSettingsChanged(FleetSettingsChanged{ActorName: "token:ops", ActorKind: "operator",
+			OperatorID: "token:ops", Outcome: AuditRefused, Refusal: "validation_error",
+			Settings: []FleetSettingMove{{Name: "stream.replicas"}}}),
+		actor:   "token:ops",
+		summary: "token:ops changed for the whole fleet: stream.replicas: refused (validation_error)",
+	}, {
+		name: "a change of the whole fleet's settings that names none",
+		payload: NewFleetSettingsChanged(FleetSettingsChanged{ActorName: "token:ops", ActorKind: "operator",
+			OperatorID: "token:ops", Outcome: AuditFailed}),
+		actor:   "token:ops",
+		summary: "token:ops changed the whole fleet's settings: failed",
+	}, {
 		name: "a credential set on a model, named and never valued",
 		payload: NewModelActed(ModelActed{ActorName: "jane-founder", ActorKind: "human",
 			OperatorID: "session:0f3c", Action: ModelCredential, ProviderKey: "sonnet",
@@ -228,6 +276,12 @@ func TestOnlyARefusedOrFailedCallIsMarkedFailed(t *testing.T) {
 		}
 		if got := NewCodeRepairRequested(CodeRepairRequested{Outcome: o}).Failed; got != want {
 			t.Errorf("a repair of the damaged copies that was %s is failed=%v, want %v", o, got, want)
+		}
+		if got := NewNodeOrdered(NodeOrdered{Outcome: o}).Failed; got != want {
+			t.Errorf("an order to a node that was %s is failed=%v, want %v", o, got, want)
+		}
+		if got := NewFleetSettingsChanged(FleetSettingsChanged{Outcome: o}).Failed; got != want {
+			t.Errorf("a change of the fleet's settings that was %s is failed=%v, want %v", o, got, want)
 		}
 		if got := NewRepoConfigTrustActed(RepoConfigTrustActed{Outcome: o}).Failed; got != want {
 			t.Errorf("a repository config trust that was %s is failed=%v, want %v", o, got, want)

@@ -32,20 +32,21 @@ import (
 	"github.com/crewlet/crewlet/internal/atlassian"
 	"github.com/crewlet/crewlet/internal/atlaswake"
 	"github.com/crewlet/crewlet/internal/auxspend"
-	awsint "github.com/crewlet/crewlet/internal/aws"
 	"github.com/crewlet/crewlet/internal/backup"
 	"github.com/crewlet/crewlet/internal/backupschedule"
 	"github.com/crewlet/crewlet/internal/browser/control"
 	"github.com/crewlet/crewlet/internal/browser/screen"
+	"github.com/crewlet/crewlet/internal/codehost"
 	"github.com/crewlet/crewlet/internal/codesearch"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/emaildomain"
+	"github.com/crewlet/crewlet/internal/engineparent"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/eventfan"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	gitletcompact "github.com/crewlet/crewlet/internal/gitlet/compact"
 	gitlethome "github.com/crewlet/crewlet/internal/gitlet/home"
@@ -60,12 +61,17 @@ import (
 	personinbox "github.com/crewlet/crewlet/internal/inbox" // a PERSON'S, apart from the seat's (internal/agent/inbox)
 	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/issuercheck"
 	"github.com/crewlet/crewlet/internal/issuereport"
+	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/maintenance"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/meet"
+	"github.com/crewlet/crewlet/internal/module/modulekeep"
 	"github.com/crewlet/crewlet/internal/node"
+	"github.com/crewlet/crewlet/internal/nodelog"
 	"github.com/crewlet/crewlet/internal/nodememory"
+	"github.com/crewlet/crewlet/internal/nodestart"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/objectives"
 	"github.com/crewlet/crewlet/internal/observe"
@@ -82,6 +88,7 @@ import (
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/secrets"
+	"github.com/crewlet/crewlet/internal/selfprofile"
 	"github.com/crewlet/crewlet/internal/setup"
 	sshint "github.com/crewlet/crewlet/internal/ssh"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -112,17 +119,6 @@ type Engine struct {
 	backends *Backends
 	node     *node.Node
 
-	// githubIssuer holds the installation tokens this process has issued its
-	// agents' GitHub Apps, one per installation and scope, in memory only.
-	// ONE for every reader of a seat's token, so an installation costs one
-	// mint an hour however many ask, and a refusal one request per wait of
-	// [Engine.seatRetryDelay]. See githubtoken.go.
-	githubIssuer github.Issuer
-
-	// awsIssuer holds the AWS sessions this process has issued its agents,
-	// each until it runs short ([awsSeatIssuer]).
-	awsIssuer awsint.Issuer
-
 	// googleIssuer holds the access tokens issued to agents' Google
 	// accounts, the cloud identity's and the growth identity's, one per
 	// account and scope set, in memory only. See googlecloudtoken.go and
@@ -134,10 +130,9 @@ type Engine struct {
 	// boxSupply replaces what the vendors put in a seat's box, for a test;
 	// nil is theirs ([Engine.boxDefaults]).
 	boxSupply func(c *config.Company, handle string) []seataccess.BoxDefault
-	// githubPulls reads a pull request for a chat link's preview through the
-	// agents' apps the participant lookup uses, rebuilt with it and emptied
-	// when GitHub is retired. See githubpulls.go.
-	githubPulls githubPullReader
+	// codeHosts are the company's code hosts, each wired with the agents'
+	// accounts there as its integration is, and gone with it.
+	codeHosts codehost.Hosts
 	// changePoll is where the poll of open changes stopped (ADR-0121).
 	changePoll changePoll
 	// tokenWaits is what this node's polls have said of running jobs whose
@@ -178,11 +173,6 @@ type Engine struct {
 	// holds HERE (turnRequesters.Credential, ADR-0109). Read once at boot.
 	tierATokens map[string][]iam.Grant
 
-	// companyManaged is whether only named systems write the company document
-	// (`api.auth.company_writers`), which decides who holds an agent's GitHub
-	// App ([config.Company.SeatCredentialMode]). Tier A, read once at boot.
-	companyManaged bool
-
 	// identity is the identity duties' loops, nil on a node arming none. See
 	// identityduties.go. Atomic: `/health` reads the roster from the socket's
 	// tick while a stop clears it.
@@ -200,11 +190,6 @@ type Engine struct {
 	// postures are the seats' live facts an item's flow reads
 	// ([Engine.UsePostures]); atomic, like grantSaver.
 	postures atomic.Pointer[worklet.Postures]
-
-	// seatAccessPending is why the migration onto per-seat access left each
-	// integration (by integration.Kind) unmigrated on its last attempt, for
-	// the access pass's finding ([Engine.MigrateSeatAccess]).
-	seatAccessPending sync.Map
 
 	// offers is each integration's per-seat offer, read live from its vendor
 	// and reused per revision ([Engine.seatOffers]).
@@ -243,17 +228,26 @@ type Engine struct {
 	searching atomic.Int64
 
 	// mode is what this node started for, and incarnation is this PROCESS's
-	// identity: the facts the capacity window's handshake and barrier use.
+	// identity: what its admission is written by (maintenance_mode.go).
 	mode        statelog.MaintenanceMode
 	incarnation string
+
+	// leftAdmission is whether this node's boot may have left the admission of a
+	// process before it, and superseding what looks for one again ([Engine.supersede]).
+	leftAdmission bool
+	superseding   *loop
 
 	// id is this node's stable identity, resolved once at construction. A
 	// placement, not a process: what registers under it survives a restart.
 	id string
 
-	// boxOwner is the name this node makes kubernetes boxes under
+	// boxesLeft says the boxes on this host that nothing removes (leftboxes.go).
+	boxesLeft sandbox.LeftBoxes
+
+	// boxOwner.fleet is the name this node makes kubernetes boxes under
 	// ([fleetBoxOwner]): its id, prefixed by the fleet's own.
-	boxOwner string
+	// boxOwner.host is this engine on its host ([boxOwners]).
+	boxOwner boxOwners
 
 	// duties names every fleet duty this engine claims, so a graceful stop
 	// can give each back. See [Engine.releaseDuties].
@@ -264,6 +258,14 @@ type Engine struct {
 	// companykeys.go.
 	keyMint      ctxGate
 	personBlinds personBlinds
+
+	// emailKeysHeld are the company's keys for email once they were read, emailMoves what the
+	// email applier tells of every commit, emailBooks the one book of this process and
+	// emailSpace the room its files have. See emailregister.go and emailfiles.go.
+	emailKeysHeld atomic.Pointer[emaildomain.Keys]
+	emailMoves    emaildomain.Moves
+	emailBooks    emailBooks
+	emailSpace    emailSpace
 
 	// startedAt is when THIS engine was built, i.e. the node started; the API
 	// reports the same instant. Carried on the presence heartbeat so a peer
@@ -361,6 +363,10 @@ type Engine struct {
 	// park waited on, for the next launch to read. See budgetpark.go.
 	floorWaits floorWaits
 
+	// sealedWaits is every conversation whose messages wait for its sealed box
+	// (sealedwait.go).
+	sealedWaits sealedWaits
+
 	// providerParks is every seat inbox held because every model of the
 	// seat's chain is limited, each with the alarm that lifts it for a probe
 	// when the first is tried again. See providerpark.go.
@@ -397,6 +403,9 @@ type Engine struct {
 	// the company withholds, off the same watch. See withheld.go.
 	withheld withheldFeatures
 
+	// email is this node's part in agents' email. See email.go.
+	email emailPart
+
 	// runners is this node's executor-cell readiness and its loop
 	// ([runnerProbe]), published on the node's status record.
 	runners runnerProbe
@@ -418,6 +427,10 @@ type Engine struct {
 	// restarts is this node's watched copy of the fleet's MCP restarts
 	// ([mcpRestarts]).
 	restarts mcpRestarts
+
+	// accounts is this node's watch of who each agent is at the apps the
+	// company connected ([moduleAccounts]).
+	accounts moduleAccounts
 
 	// oauth is this node's part in its MCP servers' OAuth sign-ins: the state
 	// signer and each server's access token source ([oauthState]).
@@ -442,6 +455,11 @@ type Engine struct {
 	// machine is this node's meter of the machine it runs on (machine.go),
 	// published on its status record.
 	machine machineMeter
+
+	// runningHere is what runs on that machine, for everybody who asks at once ([Engine.ownPrograms]).
+	runningHere shared[machine.Programs]
+	// profiling is what this engine is busy with, likewise ([Engine.ownProfile]).
+	profiling shared[selfprofile.Profile]
 
 	// errorCounts is what this node logged at error, by name, over the last hour
 	// (errorcounts.go), published on its status record.
@@ -512,14 +530,17 @@ type Engine struct {
 	// ([Engine.executorMediaRead]).
 	keptAtText atomic.Pointer[string]
 
-	// hostRuns is the kinds of run the node's first company makes in boxes on
-	// its own host (config.Company.HostRuns), fixed for the process as
-	// the lines sized from them are ([Engine.holdHostRuns]).
-	hostRuns atomic.Pointer[[]config.HostRun]
+	// companyWork is what the node's first company has it run beside the engine,
+	// fixed for the process as the lines sized from it are
+	// ([Engine.holdCompanyWork]).
+	companyWork atomic.Pointer[companyWork]
 
 	// boxMemory is the room the node has for its boxes and what it sized it by
 	// ([Engine.limitMemory]), nil until its first company's lines are sized.
 	boxMemory atomic.Pointer[boxMemory]
+	// questionOnLine is whether a box that Ask Crewlet answers from has the memory that
+	// the node keeps for one ([Engine.roomForQuestion]).
+	questionOnLine atomic.Bool
 	// readingsBudget is the most bytes the readings of its runs hold at
 	// once, sized with its lines ([Engine.limitMemory]); zero until they are.
 	readingsBudget atomic.Int64
@@ -551,8 +572,7 @@ type Engine struct {
 
 	// stopOnce makes the teardown [Engine.Stop] runs after the drain run once:
 	// every step runs against what the first closed, so a repeat warned that
-	// the admission could not be withdrawn (telling an operator to exclude a
-	// node already removed) and announced `engine_stopped` twice.
+	// the admission could not be withdrawn and announced `engine_stopped` twice.
 	stopOnce sync.Once
 
 	// sshRunner runs the SSH tools' commands, holding each turn's read
@@ -585,6 +605,14 @@ type Engine struct {
 	// coordinator is built to lose the race: each holds this process's taker
 	// lease from its build ([Engine.publishSandbox]).
 	sandboxStart sync.Mutex
+
+	// issuerChecked is the duty that asks the issuer again whether its sign-ins stand
+	// ([Engine.IssuerChecks]), nil on a node with no issuer.
+	issuerChecked atomic.Pointer[issuerChecked]
+
+	// issuerWatch is this node's view of whether any node still does
+	// ([Engine.IssuerWatch]), nil on one that serves no API.
+	issuerWatch atomic.Pointer[issuercheck.Watch]
 
 	// sandboxWaiter is this node's completion poll, for the boxes it launched,
 	// which also claims the launch-node watch ([sandbox.Waiter]). It starts
@@ -740,6 +768,11 @@ type Engine struct {
 	// the core, so a boot that failed before publishing its core joins them too.
 	storeCopies sync.WaitGroup
 
+	// awaitsCopy is whether the teardown is in that join, and stopGuard ends the process
+	// where the rest of the stop hangs ([Engine.Closing]).
+	awaitsCopy atomic.Bool
+	stopGuard  stopGuard
+
 	// backups is this node's backup service, ownBackups the schedule it backs
 	// itself up on and backupLoop that schedule's, both nil on a node that runs
 	// none ([Engine.Backups]).
@@ -773,6 +806,22 @@ type Engine struct {
 	// node's own copy, nil without data.
 	router *estate.Router
 	local  *localEstate
+
+	// openRounds is what connections held open are decided on while this
+	// node's identity copy is out of service (openchecks.go).
+	openRounds openRounds
+
+	// endedThrough is what was ended here while this node's identity copy was
+	// out of service (callerends.go).
+	endedThrough endedThrough
+
+	// peopleShown is what the last people page read through another node held
+	// ([PeopleRows]).
+	peopleShown peopleShown
+
+	// signInLookups is how many sign-ins are being looked up on another node
+	// now, held to [maxSignInLookups].
+	signInLookups atomic.Int64
 
 	// executorLog is the executor log's writes the sandbox runtime records
 	// every capture of a launch's session and every turn's end through: the
@@ -831,6 +880,15 @@ type Engine struct {
 
 	// nextStart is [Options.NextStart].
 	nextStart *issuereport.NextStart
+	// hasParent is [Options.HasParent], goesDown [Options.GoesDown], and closes [Options.Closes].
+	hasParent bool
+	goesDown  func(stays *engineparent.Stopped)
+	closes    func(watched func() bool)
+	// settingsFile is [Options.SettingsFile], and askedMode [Options.AskedMode].
+	settingsFile *SettingsFile
+	askedMode    statelog.MaintenanceMode
+	// nodeLog is [Options.Log].
+	nodeLog *nodelog.Log
 
 	// stopEstate withdraws this data node as an estate server, nil where it
 	// serves none ([Engine.serveEstate]).
@@ -844,6 +902,21 @@ type Engine struct {
 	// reply it answers, and verifies both; built in [New] on EVERY node, since
 	// any node asks ([newBrokerWire]).
 	brokerWire *brokerWire
+
+	// orders is what this node was told to do with itself (nodeorder.go), nodeWire the
+	// envelopes such orders cross the fleet in, and stopNodeOrders withdraws the
+	// subject it takes them on.
+	orders         *nodeOrders
+	goingBack      atomic.Pointer[goesBackLater] // nil while nothing holds it ([Engine.GoBack])
+	nodeWire       *nodeOrderWire
+	stopNodeOrders queue.Unsubscribe
+
+	// away keeps this node's entry among the nodes away (away.go), nil on a boot that
+	// failed before New reached it.
+	away *awayKept
+
+	// starts is what this start leaves for the node's next one.
+	starts nodestart.Files
 
 	// brokerTwins is the last pair of boots logged answering as each member
 	// at once ([FleetBroker.twinBoots]).
@@ -867,6 +940,17 @@ type Engine struct {
 	// objects is this node's object store and, on a data node, the
 	// collector's duty (objects.go).
 	objects *objectStore
+
+	// modules is the packages of the company's modules ([Engine.Modules]), programs
+	// the host that runs the programs in them, made as it is first needed, and
+	// preparing what readies the company's next questions ahead of them: those
+	// programs, compiled (moduleprograms.go), and Ask Crewlet's box: its image, and in the
+	// cluster the box itself (questionpods.go).
+	modules   *modulekeep.Packages
+	programs  func() programHost
+	preparing sync.WaitGroup
+	// questionPods keeps a box in the cluster ready for the next question to Ask Crewlet.
+	questionPods *questionPods
 
 	// uploads is this node's artifact upload and publish pipeline, built on
 	// first use (artifactupload.go).
@@ -989,6 +1073,7 @@ type Engine struct {
 	// happens while running ([Engine.rebuildMaintenance]).
 	maintenance  atomic.Pointer[maintenance.Worker]
 	integrations *integration.Worker
+	connections  connections
 
 	// atlasCollect reads each connected integration's vendor whole for the
 	// atlas, a fleet singleton on a data node that publishes
@@ -1118,6 +1203,12 @@ type Engine struct {
 	// machineHistory keeps what every node's machine did, where this node holds that
 	// duty ([Engine.startMachineHistory]): nil on a node that may not.
 	machineHistory *machineHistory
+
+	// fleetSettings has the streams come to what the whole fleet is to have, where this node
+	// holds that duty ([Engine.startFleetSettings]), and fleetSettingsRaised is what the
+	// alarms go by of it, there from the start.
+	fleetSettings       *fleetSettingsDuty
+	fleetSettingsRaised fleetSettingsRaises
 
 	// boxMeter is the box meter's loop ([Engine.startBoxMeter]), nil until
 	// a node that runs the sandbox arms it.
@@ -1312,13 +1403,20 @@ type Engine struct {
 	// Nil without a broker (sandboxhost.go).
 	boxReads         *boxReads
 	stopBoxReadServe queue.Unsubscribe
-	stopNudgeListen  queue.Unsubscribe
+	// stopBoxReadChecks withdraws it as the answerer of whether it still has a
+	// box read in hand.
+	stopBoxReadChecks queue.Unsubscribe
+	stopNudgeListen   queue.Unsubscribe
 
 	// archiveAsks answers the asks to seal the boxes this node keeps, and
 	// stopArchiveAskServe withdraws this process as their answerer. Nil
 	// without a broker (boxarchiveask.go).
 	archiveAsks         *archiveAsks
 	stopArchiveAskServe queue.Unsubscribe
+
+	// evictions is whom the executor log has evicted, as last asked for on a node that
+	// holds none of its rows (evictedkeeper.go).
+	evictions evictionsHeard
 
 	// mcpChecks asks the fleet to test an MCP server and answers the tests of
 	// the servers this node runs. Nil without a broker, which is the whole
@@ -1380,11 +1478,42 @@ type Options struct {
 	// revision stamped NOW would ([Engine.applyChart]).
 	ActivatedAt time.Time
 
-	// Mode is what this node starts for: normal, or one of the two maintenance
-	// modes a capacity change restarts the fleet into. A run's property, never
+	// Mode is what this node starts for: normal, or maintenance, which moving the
+	// company's files restarts the fleet into. A run's property, never
 	// read from Tier A: a file carrying it would leave a node that came back
 	// after an unrelated restart still refusing to publish. Empty is normal.
 	Mode statelog.MaintenanceMode
+
+	// AskedMode is Mode where a restart asked for it ([nodestart.Files.AskMode]), and empty where the command line
+	// gives it. A mode is for one start alone, so whatever restarts the node for a reason of its own asks for it again.
+	AskedMode statelog.MaintenanceMode
+
+	// HasParent is whether a parent process stays beside this engine, as under
+	// `crewlet run` (internal/engineparent): what it holds is the node's memory
+	// too.
+	HasParent bool
+
+	// Process is this process as the fleet knows it ([incarnation.New]), given by a caller
+	// that says of an engine that couldn't start which one it was. Empty mints it.
+	Process string
+
+	// GoesDown is told what is to become of the node each time it takes an order to go down:
+	// nil where it is to be started again, and who stopped it where it is to stay down until
+	// somebody has it started. AS THE ORDER IS TAKEN, before [Engine.DownAsked] is closed or
+	// though it was long ago: however this process ends from there, that is what somebody asked.
+	GoesDown func(stays *engineparent.Stopped)
+
+	// Closes is told as the engine begins to hold its stop to a limit ([Engine.Closing]), that of
+	// a boot that failed included, and is given what says whether it still does: whoever holds
+	// this process to a limit too leaves the stop to the engine for as long. Nil is told nothing.
+	Closes func(watched func() bool)
+
+	// SettingsFile is the file the node was started with, which whoever runs the node is told of, and by which its next
+	// start is judged. Nil for an engine that was started with none, as a test's is.
+	SettingsFile *SettingsFile
+
+	// Log is the copy this node keeps of its log, for whoever asks what it logged ([FleetNodes.Log]). Nil keeps none.
+	Log *nodelog.Log
 
 	// Recovered is called once from New between the two halves of a boot, on
 	// every boot that gets that far. Nil calls nothing.
@@ -1537,6 +1666,11 @@ type Options struct {
 	// sets it, but in a test binary, which no case's figure may limit.
 	setMemoryLimit func(int64) int64
 
+	// programs is what runs the programs of the company's modules in place of
+	// this node's own host, nil for that, so a case reads which ones an engine
+	// compiles and ends.
+	programs func() programHost
+
 	// compactorEstate stands between the Gitlet compactor and the router's
 	// code seam it lists and proposes through ([gitletcompact.Options.Estate]),
 	// nil for none, so a case about the compaction-behind alarm can show a
@@ -1564,6 +1698,12 @@ type Options struct {
 	// handler returning, never on the queue's whole in-flight count, which
 	// every other attachment's handlers move too.
 	controlHandler func(queue.Handler) queue.Handler
+	// wrapQueue stands between the engine and the queue it opened, nil for none,
+	// so a case can refuse or hold a publish. Before anything reads the queue:
+	// put in place of a running engine's, it races with the engine's loops. What
+	// it answers must keep every method of the queue it is handed, since the
+	// engine asks for more than [queue.EventQueue] holds ([domainHost]).
+	wrapQueue func(queue.EventQueue) queue.EventQueue
 
 	// mirrorSeams stands between a Gitlet node's mirrors and the options they
 	// are built with ([mirror.Options]), nil for none, so a case about the
@@ -1624,6 +1764,10 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		return nil, fmt.Errorf("engine: secrets keyring: %w", err)
 	}
 	wire, err := newBrokerWire(records)
+	if err != nil {
+		return nil, err
+	}
+	nodeWire, err := newNodeOrderWire(records)
 	if err != nil {
 		return nil, err
 	}
@@ -1765,8 +1909,8 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	}
 
 	// The mode and the incarnation, resolved once. An unset mode is normal. The
-	// incarnation is minted here, not at the lease, because the capacity
-	// barrier compares it and a second mint would be a second identity for one
+	// incarnation is minted here, not at the lease, because the node's
+	// admission carries it and a second mint would be a second identity for one
 	// process; it owns every lease this process holds for itself (the seat
 	// host's presence, seats and duties). The node id is resolved once too, so
 	// two copies cannot disagree about what this node is called.
@@ -1778,7 +1922,13 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	if err != nil {
 		return nil, err
 	}
-	process := incarnation.New(nodeID)
+	process := opts.Process
+	if process == "" {
+		process = incarnation.New(nodeID)
+	}
+	if node, _, ok := incarnation.Split(process); !ok || node != nodeID {
+		return nil, fmt.Errorf("engine: %q is no process of node %q, whose leases it would hold", process, nodeID)
+	}
 	steers, err := newSteerDesk(nodeID, records, idsHeld(opts.Metrics))
 	if err != nil {
 		return nil, err
@@ -1815,11 +1965,14 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	} else {
 		// Assigned, not `opened, err :=`, which would shadow the err above, the
 		// one shape govet cannot tell from the bug its check is on for.
-		backends, err = OpenBackends(ctx, opts.Bootstrap, opts.Metrics, queue.WithMint(mint))
+		backends, err = OpenBackends(ctx, opts.Bootstrap, opts.Metrics, queue.WithMint(mint), queue.WithProcess(process))
 		if err != nil {
 			return nil, err
 		}
 		ownsBackends = true
+		if opts.wrapQueue != nil {
+			backends.Queue = opts.wrapQueue(backends.Queue)
+		}
 	}
 	// The replicated estate this node holds, opened before anything can read or
 	// copy it, lent backends included: holding is a fact about the node, not
@@ -1829,6 +1982,16 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 			backends.Close(ctx)
 		}
 		return nil, err
+	}
+	// Which start writes this node's rows, before the first of them: custody, below,
+	// writes before the core starts.
+	if HoldsEstate(opts.Bootstrap) {
+		if err = backends.Store.TakeUsageStart(ctx, nodeID, time.Now()); err != nil { //fleettime:local a row carries its node's clock
+			if ownsBackends {
+				backends.Close(ctx)
+			}
+			return nil, err
+		}
 	}
 	// What this node's watched browser screens broadcast, on its own queue.
 	screenPublisher, err := screen.NewPublisher(screen.PublisherOptions{Broker: backends.Queue, Wires: screenWires})
@@ -1917,8 +2080,12 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		mode:                mode,
 		incarnation:         process,
 		id:                  nodeID,
-		boxOwner:            fleetBoxOwner(ring.Derive(fleetBoxOwnerInfo), nodeID),
-		startedAt:           time.Now().UTC(),
+		orders:              newNodeOrders(),
+		nodeWire:            nodeWire,
+		starts:              nodestart.Beside(opts.Bootstrap.Store.Path),
+		boxOwner: boxOwners{fleet: fleetBoxOwner(ring.Derive(fleetBoxOwnerInfo), nodeID),
+			host: &hostEngine{node: nodestart.Beside(opts.Bootstrap.Store.Path)}},
+		startedAt: time.Now().UTC(),
 		// Before equip, which writes the company's numbers into it, and before
 		// node.New, which hands the same value to every seat attachment.
 		batch: queue.DefaultBatchOptions(),
@@ -1926,7 +2093,10 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		// nil channel would block every send forever on the apply loop.
 		directoryNudge: make(chan struct{}, 1),
 	}
-	e.nextStart = opts.NextStart
+	e.questionPods = newQuestionPods(e)
+	e.nextStart, e.hasParent = opts.NextStart, opts.HasParent
+	e.goesDown, e.closes = opts.GoesDown, opts.Closes
+	e.settingsFile, e.askedMode, e.nodeLog = opts.SettingsFile, opts.AskedMode, opts.Log
 	// On the engine's clock, which a test may pin after New.
 	e.ledger = fleet.NewLedger(e.now)
 	e.ledger.OnRunning(e.statusRowsMoved)
@@ -1946,6 +2116,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	steers.runs = e.runSteers
 	// A wake a run reads takes its message's queued line down (queued.go).
 	e.runSteers.telling(e.tookOver)
+	e.runSteers.giving(e.gaveOver)
 	e.runSteers.weighedIn(&e.intakes)
 	// The settles those records take off the path that took end with the node:
 	// each asks its store until it answers, no longer than this node's
@@ -1964,7 +2135,6 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	if opts.Bootstrap.ServesAPI() {
 		e.adminPosture = opts.Bootstrap.API.Auth.Admin
 	}
-	e.companyManaged = opts.Bootstrap.API.Auth.CompanyManaged()
 	e.tierATokens = make(map[string][]iam.Grant, len(opts.Bootstrap.API.Auth.Tokens))
 	for _, token := range opts.Bootstrap.API.Auth.Tokens {
 		e.tierATokens[token.ID] = slices.Clone(token.Grants)
@@ -1989,12 +2159,10 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// engine's registries when a catalogue changes; before equip, which starts
 	// the company's shared servers on it.
 	e.mcp = mcp.NewBridge(nil, e.sharedSupervision())
-	// A mint GitHub refused is held on the restart schedule the seats' tool
+	// A token Google refused is held on the restart schedule the seats' tool
 	// servers retry that refusal on, before anything reads a seat's token:
-	// every reader of one installation meets the held refusal within the wait
-	// instead of asking GitHub again ([github.Issuer]). The same for every
-	// agent's Google tokens ([googleauth.SeatIssuer]).
-	e.githubIssuer.RetryWait = e.seatRetryDelay
+	// every reader of one account meets the held refusal within the wait
+	// instead of asking Google again ([googleauth.SeatIssuer]).
 	e.googleIssuer.RetryWait = e.seatRetryDelay
 
 	// The view of the fleet's data nodes, built before the router that asks it
@@ -2110,7 +2278,12 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		if booted {
 			return
 		}
-		err = lostDuring(backends.Queue, err)
+		err = refusedDuring(ctx, backends.Queue, lostDuring(backends.Queue, err))
+		// A boot that is cancelled was stopped by what runs the node, so nobody is to wait
+		// for it. Said here: the caller has no engine yet to say it to.
+		if ctx.Err() != nil && e.away != nil {
+			e.StopInstead()
+		}
 		e.teardown(context.WithoutCancel(ctx))
 		log.InfoContext(ctx, "engine_boot_abandoned", "node", nodeID,
 			"detail", "this boot left nothing running: the state log, the "+
@@ -2163,17 +2336,15 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		return nil, err
 	}
 
-	// The admission handshake, before any publisher; the earliest it can run,
-	// needing only the coordination backend. A node in a maintenance mode skips
-	// it and acknowledges instead: it is offering the evidence the capacity
-	// barrier is established from, and first retires the admission a previous
-	// process left (maintenance_mode.go).
+	// The node's admission, before any publisher; the earliest it can be
+	// written, needing only the coordination backend. A node in maintenance mode
+	// writes none and withdraws the one a previous process left (maintenance_mode.go).
 	//nolint:govet // shadow: scoped to this block; see .golangci.yml
-	if err := e.handshake(ctx, maintenanceStreams()); err != nil {
+	if err := e.handshake(ctx); err != nil {
 		return nil, err
 	}
 
-	// Serving before any seat, in every mode: a node restarted into a
+	// Serving before any seat, in every mode: a node restarted into
 	// maintenance mode still answers reads; its writers are what
 	// [Engine.estateBackend] withholds.
 	//nolint:govet // shadow: scoped to this block; see .golangci.yml
@@ -2188,7 +2359,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	}
 	// And the broker's membership, on a member, in every mode: any member may
 	// answer a leaf's read of the metadata group or carry an operator's removal
-	// of a gone member, and a fleet restarted into a maintenance mode is when an
+	// of a gone member, and a fleet restarted into maintenance mode is when an
 	// operator looks at who its broker still counts.
 	//nolint:govet // shadow: scoped to this block; see .golangci.yml
 	if err := e.serveFleetBroker(ctx); err != nil {
@@ -2197,11 +2368,24 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// The lease TTL in force, before anything claims a lease on the seat
 	// heartbeat (presence, seats, the mailbox retirement).
 	e.leaseTTL = effectiveLeaseTTL(opts.Bootstrap, backends.Coord)
+	// Which is as long as the handshake's look for an earlier process's admission can
+	// have found that one still present.
+	e.goOnSuperseding(ctx)
+	// And this node's entry among the nodes away, before anything of the boot that
+	// takes long: from here this process answers for the return the one before it owed,
+	// and takes orders of its own, in every mode.
+	//nolint:govet // shadow: scoped to this block; see .golangci.yml
+	if err := e.answerForNode(ctx); err != nil {
+		return nil, err
+	}
 	// And the object store, over the opened backend: every node reads and
 	// writes files through it from boot, in any mode.
 	//nolint:govet // shadow: scoped to this block; see .golangci.yml
-	if err := e.startObjects(); err != nil {
+	if err := e.startObjects(opts.Bootstrap.Store.Path); err != nil {
 		return nil, err
+	}
+	if opts.programs != nil {
+		e.programs = opts.programs
 	}
 
 	// The core runtime, on every data node and before anything derived from a
@@ -2221,9 +2405,6 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	} else {
 		e.startRoutedDirectory(ctx)
 	}
-	// After the logs, so a raise of the bucket is weighed against every
-	// reservation they hold and never takes one a log being created needed.
-	e.raiseObjectsAtBoot(ctx, opts.Bootstrap, process)
 	// The boundary: above is what this node holds, recovered; below is what its
 	// company configures ([Options.Recovered]). Logged because a deployment
 	// sizes its startup probe by the time from the process's first line to this
@@ -2286,6 +2467,9 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		if err := e.startSandboxFor(ctx, company); err != nil {
 			return nil, fmt.Errorf("engine: sandbox: %w", err)
 		}
+		// And the boxes a cell this company no longer runs left here before the
+		// restart, before the poll, which would settle a job still running in one.
+		e.takeUpLeftBoxes(ctx, company.Config)
 		// Before equip too, likewise: the Worklet, Doclet and Chatlet tools are
 		// registered only where their halves exist.
 		//nolint:govet // shadow: scoped to this block; see .golangci.yml
@@ -2380,9 +2564,12 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		// Each new epoch its presence is claimed at, on which this node's status
 		// record is written at once rather than on the writer's next tick: until
 		// then every reader counts nothing of this node's
-		// ([Engine.statusRecordClaimed]).
-		PresenceClaimed: e.statusRecordClaimed,
+		// ([Engine.statusRecordClaimed]). And one that has started takes work from
+		// here on, so it is no node away any more ([awayKept.joined]).
+		PresenceClaimed: e.presenceClaimed,
 		Turn:            e.mailboxTurn,
+		// The agents that work in boxes here and that nobody else would take.
+		Keeps: e.seatsKept,
 		// Before the mailbox opens and after it closes (node.Config). A seat
 		// mid-detached-run has its runs recovered and mail parked before anything
 		// can deliver to it, and a seat a person PAUSED is held before its inbox
@@ -2439,8 +2626,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// ordering that watches anything. At the host's own TTL, the lease its seats
 	// are held under ([seat.Watchdog] argues the two are one number): asked of
 	// the host, which resolved it, not e.leaseTTL.
-	e.watchdog = seat.NewWatchdog(n.Host().TTL())
-	e.watchdog.Watch("seat-host", n.Host())
+	e.watchSeats(n.Host())
 	// And the broker, whose death ends the process through the same exit as soon
 	// as there is a watchdog to end it ([Engine.watchBroker]).
 	e.watchBroker(ctx, backends.death)
@@ -2498,6 +2684,9 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// (withheld.go), which an unread record would answer 503 for the whole
 	// window. Its first answer is awaited below, beside the pauses'.
 	holdRead := e.startCompanyHold(ctx)
+	// AND THE STOP OF EMAIL'S, likewise in every mode, so that whoever asks this node why
+	// the company has no email is told.
+	e.watchEmailStop(ctx)
 	// And the backup service, for whoever asks this node for one.
 	if err = e.buildBackups(); err != nil {
 		return nil, fmt.Errorf("engine: backups: %w", err)
@@ -2520,8 +2709,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 				"feed, no object repair or collection and no write routes")
 		// The engine is the caller's from here, so the guard stands down and
 		// [Engine.Stop] ends it. This return is a success: a maintenance node
-		// unwinding itself would take down the posture the capacity barrier
-		// waits to read.
+		// unwinding itself would take down what the files' move is made from.
 		booted = true
 		return e, nil
 	}
@@ -2555,6 +2743,9 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// Where this node can start a box, probed now and kept: what its status
 	// record tells the Models page.
 	e.startRunnerProbe(ctx)
+	// What this node does of the company's email, which is nothing while it has none.
+	e.startEmail(ctx)
+	e.tryKeptLogins(ctx)
 	e.startHostLogins(ctx)
 	// Every sign-in's plan, read with no model call, so no call is a probe.
 	e.startPlanReads(ctx)
@@ -2580,6 +2771,9 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	e.startMCPRestarts(ctx)
 	// The tests people ask for, of the servers this node runs.
 	e.startMCPChecks(ctx)
+	// Who each agent is at the apps the company connected, for the events of
+	// those apps that this node takes.
+	e.startModuleAccounts(ctx)
 	// Last, because its fleet-singleton duty is claimed under the node's own
 	// incarnation.
 	if err := e.startSandboxWaiter(ctx); err != nil {
@@ -2608,8 +2802,12 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// are [Engine.Start]'s, after the host runs ([Engine.startBudgetReports]).
 	e.startNativeDuties(ctx)
 	// And the object store's collector, behind the same gate: each pass pins the
-	// estate with a barrier, which a capacity window refuses.
+	// estate with a barrier, and deletes files a move may be copying.
 	e.startNativeCollector(ctx)
+	// And the refill of a broker copy that lost messages, behind it too.
+	e.startCopyRefills(ctx)
+	// And what the whole fleet has one value of, whose holder writes its record.
+	e.startFleetSettings(ctx)
 	// A fleet singleton too: two nodes reconciling one third-party app at once
 	// can each create an identity for one seat, and no later pass can detect or
 	// repair that.
@@ -2710,6 +2908,9 @@ func (e *Engine) buildDispatcher(opts Options, backends *Backends) *Dispatcher {
 	if d.Room == nil {
 		d.Room = e.takeRoom
 	}
+	if d.SealedWaits == nil {
+		d.SealedWaits, d.SealedBehind, d.SealedOver = e.waitForSealed, e.behindSealed, e.sealedOver
+	}
 	if d.Intake == nil {
 		d.Intake = e.intake
 	}
@@ -2748,14 +2949,14 @@ func (e *Engine) buildDispatcher(opts Options, backends *Backends) *Dispatcher {
 		// by apply would offer no reply to any parked run for the process's life.
 		d.Answer = e.answerParkedRun
 	}
-	if d.NoteDeferred == nil {
-		d.NoteDeferred = e.node.Host().NoteDeliveryDeferred
-	}
 	if d.ReviewSettled == nil {
 		d.ReviewSettled = e.AccessReviewSettled
 	}
 	if d.DelegatedRequests == nil {
 		d.DelegatedRequests = e.readDelegatedRequests
+	}
+	if d.StandingEmails == nil {
+		d.StandingEmails = e.standingEmails
 	}
 	if d.StaleWakes == nil {
 		d.StaleWakes = e.dropStaleWakes
@@ -2910,6 +3111,7 @@ func (e *Engine) Start(ctx context.Context) error {
 	// And what of this node is not what its last start found, for whoever reads why
 	// something broke (nodechanges.go).
 	e.sayWhatChanged(ctx)
+	e.takeOrders(ctx)
 	return nil
 }
 
@@ -2962,27 +3164,37 @@ func lifecycleContext(ctx context.Context) (context.Context, context.CancelFunc)
 	return context.WithTimeout(context.WithoutCancel(ctx), lifecyclePublishBudget)
 }
 
-// Drain is the first half of a graceful stop: this node stops taking work,
-// lets the turns already running finish, and hands its seats back. Every
-// backend stays open; [Engine.Stop] is the half that closes them.
+// Drain is the first half of a graceful stop: this node stops taking work, lets the turns
+// already running finish, and hands its seats back, some once a run in a box here is over
+// ([Engine.keepSeats]). Every backend stays open; [Engine.Stop] is the half that closes them.
 //
-// Split from Stop for the HTTP surface, which comes down between the halves:
-// /health and /ready are what an orchestrator reads while turns finish, and
-// both read the broker and coordination store the teardown closes. Once: later
-// calls wait for the first. Bounded by ctx ([node.Node.Drain]) and past it by
-// [lifecyclePublishBudget] for the stop's announcement ([lifecycleContext]).
-// After its seats are given back it waits for the tool calls their executor
-// runs still had running ([mcpbridge.Bridge.AwaitCalls]), which release does
-// not wait for and which write through what the teardown closes.
+// Split from Stop for the HTTP surface, which comes down between the halves: /health and
+// /ready are what an orchestrator reads while turns finish, and both read the broker and
+// coordination store the teardown closes. Once: later calls wait for the first. Bounded by
+// ctx ([node.Node.Drain]), whichever call's ends first, and by a word not to wait
+// ([NodeOrder.Now]), and past them by [lifecyclePublishBudget] for the stop's announcement
+// ([lifecycleContext]). Its seats given back, it waits for the tool calls their executor runs
+// still had running ([mcpbridge.Bridge.AwaitCalls]), which write through what the teardown closes.
 func (e *Engine) Drain(ctx context.Context) {
 	// One allowance for every lease the stop gives back, from its first
 	// ([Engine.stopping]).
 	ctx = seat.WithStopBudget(ctx, e.stopping())
+	// A DRAIN THAT WAS ORDERED has no bound of its own: whoever stops the node while
+	// it runs waits for it here, for as long as they let it.
+	defer context.AfterFunc(ctx, e.orders.hurry.say)()
 	e.drainOnce.Do(func() {
 		// Before anything that can block, so every surface refuses new work from
 		// the moment the drain was decided, not whenever the seat host reaches it
 		// (the announcement below is a broker round trip).
 		e.shuttingDown.Store(true)
+		// On the fleet's record for as long as it takes no work, beside the drain. A node
+		// that stops because it can't go on is to be started again, and what runs it stops
+		// one that isn't.
+		reason := coord.AwayStop
+		if e.FatalCause() != nil {
+			reason = coord.AwayRestart
+		}
+		e.away.drains(reason, e.now().UTC())
 		// First of what does block. The drain and teardown reap MCP trees, join
 		// goroutines and wait on turns indefinitely, which an armed watchdog
 		// would take for the wedge it exists to end; exiting mid-drain abandons
@@ -2992,8 +3204,12 @@ func (e *Engine) Drain(ctx context.Context) {
 			e.watchdog.Stop()
 		}
 		// Before the edge answers draining: a redelivery asked into a draining
-		// edge fails, and GitLab counts it toward switching the hook off.
+		// edge fails, and a vendor may count it toward switching the hook off.
 		e.stopWebhookEdge()
+		// NO NEW EMAIL AND NO NEW STEP OF ONE, from the drain's first moment too: another
+		// node takes them. A step in hand has its time beside the wait for turns below,
+		// since the teardown has none for it ([StopLimit]).
+		emailLeft := e.leaveEmail()
 		// No apply runs on a stopping node: one past this point would restart
 		// what the drain and teardown end (the scheduler and its duty, passes
 		// handed to loops that are gone, the inbound edge). The drain waits out
@@ -3021,12 +3237,18 @@ func (e *Engine) Drain(ctx context.Context) {
 				tracing.TraceOf(ctx))
 			announced.Go(func() { e.publishLifecycle(ctx, ev) })
 		}
+		if rt := e.sandbox.Load(); rt != nil {
+			// A collection waiting on another node's host is one of the turns the
+			// drain waits for.
+			rt.coordinator.LeavePeerReads()
+		}
 		// The sessions of the direct jobs this node launched are saved beside the
 		// wait for turns, not after: the stop usually takes such a job with its
 		// container, unit or host, its relaunch continues its newest save, and the
 		// wait for turns is time already spent. Joined before the drain returns,
 		// so the teardown closes nothing a save writes through; bounded by its own
-		// wait (the sandbox package doc's "A save as its node drains").
+		// wait (the sandbox package doc's "A save as its node drains"), which a word
+		// not to wait leaves it: a turn cut short goes on from what is saved here.
 		saved := make(chan struct{})
 		go func() {
 			defer close(saved)
@@ -3034,13 +3256,17 @@ func (e *Engine) Drain(ctx context.Context) {
 				rt.coordinator.SaveHosted(ctx)
 			}
 		}()
-		e.node.Drain(ctx)
+		wait, waited := e.UntilHurried(ctx)
+		defer waited()
+		e.node.Drain(wait)
 		// The calls its seats' runs still had running, once every seat is given
 		// back: each to its record before the teardown closes what it records
 		// through.
-		e.bridge.AwaitCalls(ctx)
+		e.bridge.AwaitCalls(wait)
 		announced.Wait()
 		awaitDrainSaves(ctx, saved)
+		awaitEmail(wait, emailLeft)
+		e.away.at(coord.AwayDrained, "")
 	})
 }
 
@@ -3070,7 +3296,8 @@ func (e *Engine) ShuttingDown() bool { return e.shuttingDown.Load() }
 // redelivers half-finished turns: it stops claiming, hands back every seat and
 // waits for in-flight handlers before anything closes. Once, like the drain: a
 // second call (a failed start's cleanup after the ordinary one) waits for the
-// first and does nothing more ([Engine.stopOnce]).
+// first and does nothing more ([Engine.stopOnce]). One that hangs once the drain
+// is over ends the process ([Engine.Closing]).
 func (e *Engine) Stop(ctx context.Context) {
 	e.Drain(ctx)
 	e.stopOnce.Do(func() {
@@ -3270,6 +3497,10 @@ func (e *Engine) LeaseTTL() time.Duration {
 // and never-started-safe: the boot path reaches it with any suffix of this
 // list undone, and with no node where the failure preceded [node.New].
 func (e *Engine) teardown(ctx context.Context) {
+	// Held to its limit from here where nothing before it was ([Engine.Closing]),
+	// a boot's that failed included.
+	e.Closing(ctx)
+	defer e.stopGuard.end()
 	// The stop's one allowance, the drain's if there was one
 	// ([Engine.stopping]), and from here the one a hold given back by a loop
 	// stopped below is charged to ([Engine.tearingDown]).
@@ -3311,6 +3542,10 @@ func (e *Engine) teardown(ctx context.Context) {
 	// deciding how far to purge, as does this node's usage publisher (not a
 	// duty, but it writes the usage log the trim counts).
 	e.stopChatRetention()
+	// The workers of agents' email, cut in whatever the drain didn't wait out: their checks
+	// spend, which the ledgers' last flush below has to carry, and they write a log the
+	// trim is deciding how far to purge.
+	e.stopEmail()
 	// Every writer of a row this node's usage day counts, before the usage
 	// publisher's last flush, or what they write after it waits for a next start
 	// and is dropped from the fleet's history on a node that never restarts: the
@@ -3325,6 +3560,7 @@ func (e *Engine) teardown(ctx context.Context) {
 	e.stopWatchDuty()
 	// Before the trim below, as the native half's duties are: it writes the Advisor's log.
 	e.stopMachineHistory()
+	e.stopFleetSettings()
 	// Gitlet's git surface with them, not with the publishers further down (the
 	// committer and the estate subject, which it still stops before): its git
 	// reads are answered for peers on this node's git lane until its cache
@@ -3352,10 +3588,12 @@ func (e *Engine) teardown(ctx context.Context) {
 	// client that is closing would log a release it could not make.
 	e.stopBudgetParks()
 	e.stopProviderParks()
+	e.stopSealedWaits()
 	// And the pause watch, for the same reason: a resume landing on a
 	// client that is closing would lift a hold on nothing.
 	e.stopSeatPauses()
 	e.stopCompanyHold()
+	e.leaveEmailStop()
 	// The code-retention duty, whose every pass publishes purge steps and
 	// re-declarations on the code log: a pass running past the withdrawal below
 	// would append to a log a capacity coordinator may be sealing. Before
@@ -3403,29 +3641,33 @@ func (e *Engine) teardown(ctx context.Context) {
 	e.stopMCPInstances(ctx)
 	e.stopMCPChecks(ctx)
 	e.stopMCPRestarts()
+	e.stopModuleAccounts()
 	// A sign-in session this node runs ends as failed, its record saying why, so
 	// the person starts again on a node that is up.
 	e.stopDeviceSignIns()
 	// A check this node runs ends saying the node stopped, likewise.
 	e.stopModelChecks()
 	// After the drain and every loop that publishes, which is what the admission
-	// says: the key means "this process may be publishing" and keeps a capacity
-	// coordinator from taking its exclusion while this node runs
-	// (statelog.AdmissionBlocks). Every loop above that appends to a log
+	// says: the key means "this process may be publishing" and keeps the files'
+	// move from its last pass while this node runs
+	// ([Engine.stillStoring]). Every loop above that appends to a log
 	// (usage, trim, identity duties, code retention, the code.repos reconcile,
 	// the collector's barriers, the trash reaper, Gitlet's syncs and proposals,
 	// the committer, routed writes) stops before it is withdrawn;
-	// withdrawing while a seat finished a turn or a duty published would tell a
-	// coordinator the opposite of the truth.
+	// withdrawing while a seat finished a turn or a duty published would tell the
+	// move the opposite of the truth.
+	e.stopSuperseding()
 	if err := e.withdraw(ctx); err != nil {
 		log.WarnContext(ctx, "admission_not_withdrawn", "err", err,
-			"detail", "a capacity operation will see this node as a possible "+
-				"publisher until it boots again or an operator excludes it")
+			"detail", "until a process of this node starts again, moving the company's files to another "+
+				"store takes it for one that may still write, and doesn't finish")
 	}
 	e.stopIntegrations()
 	e.mintFindings.stop()
 	e.stopAtlasCollect()
 	e.stopAtlasWake()
+	// Once every tool, pass and collection that asks one has ended.
+	e.stopPrograms()
 	// After the integration loop, which runs the passes asking for a
 	// re-activation: disarming first would let a pass arm one more on a node that
 	// is shutting down.
@@ -3438,6 +3680,7 @@ func (e *Engine) teardown(ctx context.Context) {
 	// backends.Close, which closes the broker its nudge listens on.
 	e.stopSkillSync(ctx)
 	e.stopServingFleetBroker(ctx)
+	e.stopServingNodeOrders(ctx)
 	// Before backends.Close, with more at stake: the apply loops and the indexer
 	// write, and an apply landing after the close would fail its transaction
 	// mid-batch and leave the cursor ahead of the rows it describes. The native
@@ -3510,10 +3753,11 @@ func (e *Engine) teardown(ctx context.Context) {
 	// counts either since the presence went, and a removal running out of it
 	// leaves them to the sweep and the bucket's age ([Engine.removeMCPListings],
 	// [Engine.removeStatusRecord]). Together, so the time they overlap is charged
-	// once.
+	// once, and with them its last word among the nodes away, now it runs nothing.
 	var removals sync.WaitGroup
 	removals.Go(func() { e.removeMCPListings(ctx) })
 	removals.Go(func() { e.removeStatusRecord(ctx) })
+	removals.Go(func() { e.leaveAway(ctx) })
 	removals.Wait()
 	// After the seats are released, so a per-role child is normally already gone.
 	// The backstop for the rest: a stdio server is a process TREE holding a seat's
@@ -3857,7 +4101,8 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 	// search (search_knowledge), on a query it writes once it knows what the
 	// task needs. The seat's access and what changed in it since last told,
 	// read once and frozen on the turn like the endings below (capability.go).
-	told := e.capabilityFor(ctx, company, req.Handle, req.RunID, tel.workKey, tel.workSince)
+	told := e.capabilityFor(ctx, company, req.Handle, req.RunID, tel.workKey, tel.workSince,
+		types.AsksNobody(req.ConversationKey, tel.workingFor))
 	blocks := e.prefetchFor(ctx, company, req, task, tel.askParts, tel.boundary,
 		tel.workingFor, e.turnReadsAtlas(ctx, company, req.Handle, tel), tel.workItem)
 
@@ -3879,7 +4124,7 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 	// recorded the window an earlier try of this delivery's launch was refused
 	// below its floor in, so this launch alone is held after it ([floorWaits]).
 	launcher := e.agentRunFor(company, req.Handle, turnIdentity.Context, conversation, told,
-		deliveryOf(req.Events), handsBack(ctx, req), nil, nil)
+		deliveryOf(req.Events), launchMessagesOf(ctx, req), nil, nil)
 	box := steer.New()
 	r, err := company.RunnerFor(ctx, req.Handle, e.seatRegistry(company, req.Handle), RunnerInput{
 		Task:    task,
@@ -3887,8 +4132,11 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 		Skills:  e.skills,
 		Fleet:   e.FleetTime(),
 		Reply:   reply,
+		// What joins its run while it works binds its submission too (ADR-3065).
+		Joined: e.runSteers.joinedTo(req.RunID),
 		// The seat's own writes since the turn began answer a pickup (ADR-0122).
-		PickupAnswer: e.pickupAnswerFor(req.Handle, tel.startedAt, reply),
+		PickupAnswer: e.pickupAnswerFor(req.Handle, tel.startedAt),
+		HandOver:     e.takeOverCheck(req.Handle, req.RunID),
 		TaskLeft: e.taskLeftFor(req.Handle, req.RunID, tel.workItem,
 			cmp.Or(tel.workSince, tel.startedAt), tel.wakeIDs),
 		// Bounded at render: newest endings whole while they fit, the rest
@@ -3986,6 +4234,9 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 			res.Suspended, err, stoppedAtPark = false, parkErr, true
 		} else {
 			working = stillWorking(parked, parkErr)
+			if working {
+				e.keepRunStart(ctx, req)
+			}
 		}
 	}
 	// The turn's end, where it ended here (a parked turn's is the frame that ends

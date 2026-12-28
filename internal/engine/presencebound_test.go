@@ -33,8 +33,8 @@ import (
 // characters the store's encoder spells longest, the held count, the room, a
 // Gitlet budget and every status count at MaxInt, placement.MaxFailed failed
 // seats, every way a node may stand, the longest postures, the widest timestamp, a build cut
-// to coord.MaxBuildBytes, one alarm mark per kind), held to it rounded up to the
-// next KiB both ways.
+// to coord.MaxBuildBytes, one alarm mark for each kind that is about the node), held to it
+// rounded up to the next KiB both ways.
 // Mutations red: the bound at 4 KiB, HTML escaping, build uncut, MaxLabels up.
 func TestThePresenceLeaseAtItsWorstFitsItsBound(t *testing.T) {
 	t.Parallel()
@@ -74,7 +74,8 @@ func TestThePresenceLeaseAtItsWorstFitsItsBound(t *testing.T) {
 		AdminPosture:        longest(t, iam.AdminPostures...),
 		AlarmsEvaluated:     true,
 	}
-	kinds := statelog.Kinds()
+	// ONE ABOUT A MODEL OR A TOOL SERVER IS NEVER ON IT (statelog.Tracker.Marks).
+	kinds := slices.DeleteFunc(statelog.Kinds(), func(k statelog.Kind) bool { return statelog.AboutOf(k) != "" })
 	if len(kinds) == 0 {
 		t.Fatal("the alarm table names no kind: the case would bound a status with no marks")
 	}

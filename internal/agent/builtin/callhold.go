@@ -163,9 +163,12 @@ func actingWords(act *sandbox.HeldAct) string {
 // context quotes, a change line's bound (capability.MaxLineBytes).
 const heldActQuestionBytes = 300
 
-// Hold records call as the question the run's job parks on. See
-// [tools.Holder].
+// Hold records call as the question the run's job parks on, but in a turn that
+// asks nobody, where it is refused at once ([nobodyAsked]). See [tools.Holder].
 func (h *CallHold) Hold(ctx context.Context, turn *turnctx.Turn, call tools.HeldCall) (tools.Result, bool) {
+	if refusal := nobodyAsked(call.Name, turn); refusal != nil {
+		return *refusal, false
+	}
 	runID, launch := "", turnctx.JobOf(ctx)
 	if turn != nil {
 		runID = turn.RunID
@@ -247,11 +250,16 @@ func (h *CallHold) holdFixed(ctx context.Context, turn *turnctx.Turn, runID, lau
 	if refusal != nil {
 		return *refusal, false
 	}
+	server, raw := config.ToolServerName, call.Name
+	if of, ok := tool.(heldTool); ok { // a module's, of its connection's name
+		server, raw = of.Server(), of.RawName()
+	}
+	act := cmp.Or(prep.Act, tool.Act())
 	held := sandbox.HeldCall{
 		ID: uuid.Must(uuid.NewV7()).String(), LaunchID: launch,
-		Server: config.ToolServerName, Tool: call.Name, Raw: call.Name, Digest: tool.Digest(),
+		Server: server, Tool: call.Name, Raw: raw, Digest: tool.Digest(),
 		HeldAt: h.now().UTC(), HeldClock: h.clock, Fixed: true, Approvers: tool.Approvers(), Binding: prep.Binding,
-		Acting: acting, Act: string(tool.Act()), Delegation: h.delegation(tool.Act(), call.Args),
+		Acting: acting, Act: string(act), Delegation: h.delegation(act, call.Args),
 		Subject: prep.Subject,
 	}
 	if held.Approvers == sandbox.HeldApproversAdmin {
@@ -401,8 +409,8 @@ func sealedKiB(sealed string) int { return (kept.Quoted(sealed) + 1<<10 - 1) >> 
 type fixedTool interface {
 	BeforeHold(ctx context.Context, turn *turnctx.Turn, args map[string]any) *tools.Result
 	Digest() string
-	// Binding is a digest of what the call is bound to beyond its arguments,
-	// as the person is shown it; the resume holds the call to it.
+	// Binding is what the call is bound to beyond its arguments, as the person
+	// is shown it ([sandbox.HeldCall.Binding]); the resume holds the call to it.
 	Binding(turn *turnctx.Turn, args map[string]any) string
 	HeldWords(turn *turnctx.Turn, args map[string]any) (question, context string)
 	Approvers() string
@@ -423,10 +431,12 @@ type preparedTool interface {
 
 // HeldPrep is what a held call is recorded with: its binding and subject
 // ([fixedTool.Binding], [fixedTool.Subject]) and the words a person reads.
+// Act, where set, is what this call is for rather than its tool ([fixedTool.Act]).
 // Held, where set, is told the call's id once it is held, and records what the
 // access log keeps of the ask (a growth act's, ADR-0171).
 type HeldPrep struct {
 	Binding, Subject, Question, Context string
+	Act                                 delegated.Kind
 	Held                                func(ctx context.Context, heldID string) error
 }
 

@@ -26,7 +26,7 @@ func resumeInvite(id string) evals.Round {
 func refutedRun(t *testing.T, f *assistanttest.Rig, card uuid.UUID, name string) {
 	t.Helper()
 	runStep(t, f, card, name, "invite",
-		&wire.BrowserReport{URL: ascKeysURL, Title: "Users", Outline: "- main"}, &wire.BrowserReport{})
+		&wire.BrowserReport{URL: metaUsersURL, Title: "Users", Outline: "- main"}, &wire.BrowserReport{})
 	f.Clock.Advance(wire.PlanCheckGap)
 	if _, err := f.MovePlan(t.Context(), name+"-check", assistant.PlanCheckStep, "invite", ""); err != nil {
 		t.Fatal(err)
@@ -187,7 +187,7 @@ func TestAPlansOwnBrowserRunNeverMovesThePlan(t *testing.T) {
 		end("e0", wire.PlanRunNotDone, "The invite form did not open."), evals.Say("It did not open."))
 	at := len(f.Model.Requests())
 	runStep(t, f, card, "run", "invite",
-		&wire.BrowserReport{URL: ascKeysURL, Title: "Users", Outline: "- main"}, &wire.BrowserReport{})
+		&wire.BrowserReport{URL: metaUsersURL, Title: "Users", Outline: "- main"}, &wire.BrowserReport{})
 	if offeredAt(f, at, catalog.PlanMoveTool) || offeredAt(f, at, catalog.PlanReopenTool) {
 		t.Error("the plan's own browser run was offered a move of the plan")
 	}
@@ -329,7 +329,7 @@ func TestAfterOutsideTextTheChatMovesOnlyThePlanThePersonStarted(t *testing.T) {
 func TestAfterOutsideTextAStepARevisionAddedWaitsForThePersonsPress(t *testing.T) {
 	t.Parallel()
 	second := map[string]any{"id": "revoke-second", "title": "Revoke the old key in the second team",
-		"kind": "outside", "open": map[string]any{"integration": "app_store_connect", "place": "api_keys"},
+		"kind": "outside", "open": map[string]any{"integration": "meta_ads", "place": "system_users"},
 		"verify": "Only the new key is active in the second team."}
 	f, card := goalBrowserRig(t, revokePlan,
 		evals.Call("r1", catalog.BrowserReadTool, map[string]any{}),
@@ -338,7 +338,7 @@ func TestAfterOutsideTextAStepARevisionAddedWaitsForThePersonsPress(t *testing.T
 		evals.Call("m1", catalog.PlanMoveTool, map[string]any{"move": catalog.MoveResume, "step": "revoke-second"}),
 		evals.Say("Press Continue on it."))
 	runStep(t, f, card, "revoke", "revoke-old",
-		&wire.BrowserReport{URL: ascKeysURL, Title: "Integrations", Outline: "- main"}, &wire.BrowserReport{})
+		&wire.BrowserReport{URL: metaUsersURL, Title: "Integrations", Outline: "- main"}, &wire.BrowserReport{})
 	if now := planNow(t, f, card, "held"); !slices.Equal(held(now), []string{"revoke-second"}) {
 		t.Fatalf("the plan holds %v, want the added step, so the refusal proves nothing", held(now))
 	}
@@ -376,7 +376,7 @@ func TestAfterOutsideTextAStepARevisionAddedWaitsForThePersonsPress(t *testing.T
 func TestARevisionWhoseHoldDidNotRecordWaitsForThePersonsPress(t *testing.T) {
 	t.Parallel()
 	second := map[string]any{"id": "revoke-second", "title": "Revoke the old key in the second team",
-		"kind": "outside", "open": map[string]any{"integration": "app_store_connect", "place": "api_keys"},
+		"kind": "outside", "open": map[string]any{"integration": "meta_ads", "place": "system_users"},
 		"verify": "Only the new key is active in the second team."}
 	f, card := goalBrowserRig(t, revokePlan,
 		evals.Call("r1", catalog.BrowserReadTool, map[string]any{}),
@@ -386,7 +386,7 @@ func TestARevisionWhoseHoldDidNotRecordWaitsForThePersonsPress(t *testing.T) {
 		evals.Say("Press Continue on it."))
 	f.Store.FailMoves(func(w assistant.Write) bool { return slices.Contains(w.Steps, "revise") })
 	runStep(t, f, card, "revoke", "revoke-old",
-		&wire.BrowserReport{URL: ascKeysURL, Title: "Integrations", Outline: "- main"}, &wire.BrowserReport{})
+		&wire.BrowserReport{URL: metaUsersURL, Title: "Integrations", Outline: "- main"}, &wire.BrowserReport{})
 	f.Store.FailMoves(nil)
 	now := planNow(t, f, card, "held")
 	if cur, ok := plan.Current(now); !ok || cur.ID != "revoke-second" || len(held(now)) != 0 {
@@ -524,11 +524,11 @@ func TestARunAfterAContradictedRunLooksForWhy(t *testing.T) {
 	t.Parallel()
 	f, _, second, _ := incidentRig(t, []evals.Round{evals.Say("The check still reads it missing.")})
 	told := requestsText(f.Model.Requests()[second])
-	if !strings.Contains(told, "looks again to find out why") ||
+	if !strings.Contains(told, "find out why before you end it") ||
 		!strings.Contains(told, "naming the one thing that blocks it") {
 		t.Errorf("the run after a contradicted run was not told to look for why:\n%s", told)
 	}
-	if first := requestsText(f.Model.Requests()[2]); strings.Contains(first, "looks again to find out why") {
+	if first := requestsText(f.Model.Requests()[2]); strings.Contains(first, "find out why before you end it") {
 		t.Errorf("the first run was told to look again:\n%s", first)
 	}
 }

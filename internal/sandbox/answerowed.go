@@ -184,10 +184,10 @@ type Reply struct {
 	Says bool
 
 	// WorkingFor is whom the delivery's writer wrote it for: the carrier an
-	// agent's write states (ADR-0109), and the one the engine's record about
-	// an agent's earlier act carries, read off the newest event by the rule a
-	// wake is read by; nil for a person's or a credential's writer, for a
-	// vendor's delivery and for an agent's write made for nobody else. A reply
+	// agent's write states (ADR-0109), and the one the engine's record on what
+	// is somebody's carries, read off the newest event by the rule a wake is
+	// read by; nil for a person's or a credential's writer, for a vendor's
+	// delivery and for an agent's write made for nobody else. A reply
 	// answers a run only when it was written for whom the run works for
 	// ([Reply.putTo]), and the engine's answers none, its writer holding no
 	// seat (Writer).
@@ -293,20 +293,20 @@ func (r Reply) Best(runs []PendingRun) (PendingRun, bool) {
 }
 
 // putTo reports whether run's question was put to this delivery's writer: a
-// seat of its audience ([PendingRun.AudienceHandles]) or its requester
-// ([PendingRun.Requester]).
+// seat of its audience ([PendingRun.AudienceHandles]) or its requester, but for AN
+// APPROVAL ([PendingRun.AsksApproval]), put to people alone: a requester may be an agent.
 //
 // ONE TURN WORKS FOR ONE WRITER (ADR-0109): a reply from anyone else runs as
 // the ordinary message it is and the run stays parked. A row naming neither
 // admits nobody from the conversation; the dashboard's route still answers it.
 // Whether the holder may act NOW is asked once a run would take the reply
-// ([AudienceResolver.MayAnswer]). AND ONE TURN WORKS FOR ONE WHOM: the reply
-// must be written for whom the run works for ([Reply.writtenForTheRun]). A wait
-// the engine answers ([PendingRun.EngineAnswers]) is put to nobody: mail in its
-// conversation waits aside behind it (ADR-0176).
+// ([AudienceResolver.MayAnswer]). AND ONE TURN WORKS FOR ONE WHOM: the reply must be
+// written for whom the run works for ([Reply.writtenForTheRun]). A wait the engine
+// answers ([PendingRun.EngineAnswers]) is put to nobody: mail in its conversation
+// waits aside behind it (ADR-0176).
 func (r Reply) putTo(run PendingRun) bool {
-	return r.Writer != "" && !run.EngineAnswers() &&
-		(run.Requester == r.Writer || slices.Contains(run.AudienceHandles, r.Writer)) && r.writtenForTheRun(run)
+	asked := slices.Contains(run.AudienceHandles, r.Writer) || (run.Requester == r.Writer && !run.AsksApproval())
+	return r.Writer != "" && !run.EngineAnswers() && asked && r.writtenForTheRun(run)
 }
 
 // writtenForTheRun reports whether the reply was written for whom run works
@@ -328,8 +328,9 @@ func (r Reply) writtenForTheRun(run PendingRun) bool {
 }
 
 // principal is whom a run works for, or whom a reply was written for, as the
-// answer rule compares them: a kind, and the seat's handle or the credential's
-// login. The run's own work and a stranger are kinds of their own.
+// answer rule compares them: a kind, and the seat's handle, the credential's
+// login or the email thread an outsider wrote in. The run's own work and a
+// stranger are kinds of their own.
 type principal struct {
 	kind string
 	id   string
@@ -340,7 +341,17 @@ const (
 	principalStranger   = "stranger"
 	principalSeat       = "seat"
 	principalCredential = "credential"
+	principalOutsider   = "outsider"
 )
+
+// name is p as a line names them, "" for one a name says nothing of: a run's own
+// work, a stranger, and an outsider, whose thread's id is nobody's name.
+func (p principal) name() string {
+	if p.kind == principalOutsider {
+		return ""
+	}
+	return p.id
+}
 
 // runPrincipal is whom run works for, read in the order the ceiling composes
 // it: its WorkingFor where set, else its Requester where set and not its own
@@ -359,8 +370,8 @@ func runPrincipal(run PendingRun) principal {
 
 // carriedPrincipal is a carrier as the ceiling reads it before it asks the
 // directory: a seat naming the run's own seat is its own work, a seat with an
-// empty handle and a kind this build does not know are a stranger, and a
-// credential is read by [credentialPrincipal].
+// empty handle, an outsider of no email thread and a kind this build does not know
+// are a stranger, and a credential is read by [credentialPrincipal].
 func carriedPrincipal(w *types.WorkingFor, own string) principal {
 	switch w.Kind {
 	case types.WorkingForSeat:
@@ -374,6 +385,10 @@ func carriedPrincipal(w *types.WorkingFor, own string) principal {
 		}
 	case types.WorkingForCredential:
 		return credentialPrincipal(w.Login, len(w.Apps))
+	case types.WorkingForOutsider:
+		if w.IsOutsiders() {
+			return principal{kind: principalOutsider, id: w.Login}
+		}
 	}
 	return principal{kind: principalStranger}
 }
@@ -503,7 +518,7 @@ func (a RecordedAnswer) answerer() answerer {
 		return answerer{}
 	}
 	return answerer{by: given.AnsweredBy, kind: given.AnsweredByKind, operatorID: given.OperatorID,
-		choice: given.Choice, delegatedRule: given.DelegatedRule}
+		choice: given.Choice, answers: chosenAlone(given.Answers), delegatedRule: given.DelegatedRule}
 }
 
 // declinedCopyNamespace derives the ids of the copies a declined answer hands
@@ -581,9 +596,12 @@ type answerRetry struct {
 	// this series ends, under that ending, and heard nothing — by this node's
 	// own clock; zero until then, and cleared where the host answers busy (it
 	// is there) ([Coordinator.hostSilence]). Not carried to the seat's next
-	// holder, which counts from its own first unanswered ask, as the fleet's
-	// waiter counts a launch node's absence from its own first sight.
+	// holder, which counts from its own first unanswered ask.
 	silent silence
+
+	// unlooked is when a keep of the box this series ends its run with first got no answer
+	// of the box's cell or its records, by this node's clock; zero until then ([Coordinator.notKept]).
+	unlooked time.Time
 
 	// stop cancels the pending attempt, reporting whether it had not yet
 	// started.
@@ -939,6 +957,7 @@ func (c *Coordinator) record(ctx context.Context, run PendingRun, words AnswerWo
 	if err != nil {
 		return PendingRun{}, false, err
 	}
+	answer.Leave = leaveOf(run, words)
 	// OUT OF THE QUESTION SET, once, as the record's answer is taken: nobody is
 	// waited on, and the screening offers this seat's mail to no question that
 	// already has its answer. Recorded before the write, so a recount meanwhile
@@ -1603,6 +1622,55 @@ func (c *Coordinator) oweEndingAfter(ctx context.Context, run PendingRun, e endi
 	c.reconcileHold(ctx, run.AgentHandle)
 }
 
+// finishKeeping has this node's retry finish the ending e of run, whose box is still to be
+// kept, after delay. NOT OWED BY THE SEAT, as [Coordinator.oweEndingAfter] has it: the keep takes
+// minutes, and holds up only what waits for this run (its slot, its conversation), counted by
+// the caller. One that fails is kept, and owed, as any ending ([Coordinator.keepEnding]).
+// unlooked is one whose cell did not answer ([errKeepUnlooked]), tried from the first of them.
+func (c *Coordinator) finishKeeping(run PendingRun, e ending, delay time.Duration, unlooked bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	r := c.retries[run.TurnID]
+	if r == nil {
+		r = &answerRetry{handle: run.AgentHandle, launch: run.LaunchID, first: c.now(), window: answerWindow(run)}
+		c.retries[run.TurnID] = r
+	}
+	r.ending = &e
+	if unlooked && r.unlooked.IsZero() {
+		r.unlooked = c.now()
+	}
+	c.scheduleOwedLocked(run.TurnID, delay)
+}
+
+// keepBegins lifts what run's seat owed for its ending: owed for a step before the keep (its
+// decision or its row unanswered), the ending would hold the whole seat for the keep's minutes,
+// where the replies it owed the seat are handed back by now and only the run's slot and
+// conversation wait. A later step that fails owes it again ([Coordinator.keepEnding]).
+func (c *Coordinator) keepBegins(ctx context.Context, run PendingRun) {
+	c.mu.Lock()
+	_, owed := c.owed[run.AgentHandle][run.TurnID]
+	c.unoweLocked(run.AgentHandle, run.TurnID)
+	c.mu.Unlock()
+	if owed {
+		c.reconcileHold(ctx, run.AgentHandle)
+	}
+}
+
+// unlookedSince is when run's box first got no answer of its cell here, zero where it has
+// not yet. FROM THIS PROCESS'S OWN LOOK, never from the decision: a node that was off, or up
+// before its container runtime, would have spent the time it asks in before it asked once.
+func (c *Coordinator) unlookedSince(run PendingRun) time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if r := c.retries[run.TurnID]; r != nil {
+		return r.unlooked
+	}
+	if h := c.hosted[run.TurnID]; h != nil {
+		return h.unlooked
+	}
+	return time.Time{}
+}
+
 // oweRevival keeps a dead claim's revival that did not land
 // ([Coordinator.reapTail]) for this node's retry, under the lease the seat was
 // recovered under. The seat's inbox is held behind it, as it is behind any
@@ -2199,6 +2267,15 @@ func (c *Coordinator) oweLocked(handle, turnID string) {
 	owed[turnID] = struct{}{}
 }
 
+// unoweLocked undoes [Coordinator.oweLocked], on the same terms.
+func (c *Coordinator) unoweLocked(handle, turnID string) {
+	owed := c.owed[handle]
+	delete(owed, turnID)
+	if len(owed) == 0 {
+		delete(c.owed, handle)
+	}
+}
+
 // settleOwed forgets an owed answer — resumed, declined or moved on — and
 // lifts the seat's inbox hold if nothing else needs it.
 //
@@ -2228,12 +2305,8 @@ func (c *Coordinator) settleOwed(ctx context.Context, handle, turnID string) {
 		}
 		delete(c.retries, turnID)
 	}
-	if owed := c.owed[handle]; owed != nil {
-		delete(owed, turnID)
-		if len(owed) == 0 {
-			delete(c.owed, handle)
-		}
-	}
+	delete(c.hostWaits, turnID)
+	c.unoweLocked(handle, turnID)
 	c.mu.Unlock()
 	c.reconcileHold(ctx, handle)
 }
@@ -2264,6 +2337,8 @@ func (c *Coordinator) releaseOwed(handle string) {
 		}
 	}
 	delete(c.owed, handle)
+	// WHAT A SCAN HERE MADE OF A BOX STAYS: the box is still this host's to keep (boxkeeper.go).
+	maps.DeleteFunc(c.hostWaits, func(_ string, w hostWait) bool { return w.handle == handle })
 }
 
 // dropOwed forgets one owed answer's series on a seat this node does not hold,
@@ -2281,6 +2356,7 @@ func (c *Coordinator) dropOwed(ctx context.Context, handle, turnID string) {
 		}
 		delete(c.retries, turnID)
 	}
+	delete(c.hostWaits, turnID)
 	if cr := c.releases[turnID]; cr != nil {
 		// ITS WRITE IN THE RUN'S ENTRY GOES WITH IT, answered as one that did
 		// not land: no answer of it is taken here again (countwrite.go). The
@@ -2288,12 +2364,7 @@ func (c *Coordinator) dropOwed(ctx context.Context, handle, turnID string) {
 		delete(c.releases, turnID)
 		_ = c.wroteCountLocked(cr.write, false)
 	}
-	if owed := c.owed[handle]; owed != nil {
-		delete(owed, turnID)
-		if len(owed) == 0 {
-			delete(c.owed, handle)
-		}
-	}
+	c.unoweLocked(handle, turnID)
 	c.mu.Unlock()
 	c.reconcileHold(ctx, handle)
 }

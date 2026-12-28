@@ -11,6 +11,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/caveat/caveattest"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 )
 
 // fieldPath is a document key a person was never shown: a dotted path
@@ -145,6 +146,14 @@ func everyRule(t *testing.T) []config.Warning {
 			"assistant:\n  token_budget: {day: 10, week: 5000}\n" +
 			"roles:\n  - name: Dev\n    token_budget: {day: 5000}\n" +
 			"  - {name: Founder, handle: founder, kind: human}\n",
+		// Both checks of email on one provider's models, their tokens held to
+		// no less than the company's, and both on one model.
+		"name: Acme\ntoken_budget: {day: 900}\nproviders:\n  llm:\n    one: {model: sonnet}\n    two: {model: haiku}\n" +
+			"email: {checks: {model: one, second_model: two, token_budget: {day: 900}}}\n",
+		"name: Acme\nproviders:\n  llm:\n    one: {model: sonnet}\n    two: {model: sonnet}\n" +
+			"email: {checks: {model: one, second_model: two}}\n",
+		// An agent's limit on emails above the company's.
+		"name: Acme\nemail: {budget: {sent: {day: 50}}, seat_budget: {sent: {day: 60}}}\n",
 		// A variable nothing supplies, an executor chain with a member that
 		// never runs it, a code tier with no code hosted, and a server granted
 		// to nobody.
@@ -159,7 +168,7 @@ func everyRule(t *testing.T) []config.Warning {
 			"  - {name: Founder, handle: founder, kind: human}\n",
 		// A vendor chat: a person with no account on it, and two teams in one
 		// room.
-		"name: Acme\nintegrations:\n  slack: {typing_status: addressed}\nroles:\n  - {name: Founder, handle: founder, kind: human}\n" +
+		"name: Acme\nintegrations:\n  slack: {}\nroles:\n  - {name: Founder, handle: founder, kind: human}\n" +
 			"units:\n  - name: Product\n    id: product\n    channel: delivery\n    roles:\n      - name: PM\n" +
 			"  - name: Engineering\n    id: engineering\n    channel: delivery\n    roles:\n      - name: CTO\n",
 		// A seat on a fleet with no members.
@@ -192,11 +201,7 @@ func everyRule(t *testing.T) []config.Warning {
 		// A server an agent at operate can only read.
 		sshDoc(t, sshBlock(t, fmt.Sprintf("      - {id: api-1, address: api-1.example.com, host_keys: [%q], "+
 			"users: {read: crewlet-read}}\n", ed25519Line(t, 1))), "enabled: true, level: operate, hosts: [api-1]"),
-		// Required checks with no GitHub, and outside the GitHub the company
-		// runs.
-		strings.Replace(delegatedDoc(t, "    - {kinds: [pr_merge], delegates: [security-a], escalate_to: [ops-lead], "+
-			"required_checks: [{repo: other/api, branch: main, checks: [test]}]}\n"),
-			"integrations:\n", "integrations:\n  github: {enabled: true, webhook_secret: s, provisioning: {org: Acme}}\n", 1),
+		// Required checks at a company with no code host.
 		delegatedDoc(t, "    - {kinds: [pr_merge], delegates: [security-a], escalate_to: [ops-lead], "+
 			"required_checks: [{repo: acme/api, branch: main, checks: [test]}]}\n"),
 		// A server that runs a browser on the engine host.
@@ -207,6 +212,20 @@ func everyRule(t *testing.T) []config.Warning {
 			"units:\n  - name: Sales\n    id: sales\n    lead: phantom\n    roles:\n      - name: Rep\n",
 	}
 	out := everyClass(t).Warnings()
+	// A module connected with an answer left out.
+	out = append(out, connected(t, "integrations: {stripe: {}}\n", true).Warnings()...)
+	// Required checks outside the code host the company connected.
+	outside, err := config.ParseCompanyDocument([]byte(strings.ReplaceAll(moduletest.Installed, "desk", "forge") +
+		strings.Replace(delegatedDoc(t, "    - {kinds: [pr_merge], delegates: [security-a], escalate_to: [ops-lead], "+
+			"required_checks: [{repo: other/api, branch: main, checks: [test]}]}\n"),
+			"integrations:\n", "integrations:\n  forge: {settings: {group: Acme}}\n", 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := outside.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: moduletest.Forge}); err != nil {
+		t.Fatal(err)
+	}
+	out = append(out, outside.Warnings()...)
 	for _, doc := range docs {
 		c, err := config.ParseCompany([]byte(doc))
 		if err != nil {
@@ -220,7 +239,8 @@ func everyRule(t *testing.T) []config.Warning {
 	prior := parsed(t, "name: Acme\n")
 	out = append(out, config.ClockMoves(parsed(t, "name: Acme\ntimezone: Europe/Berlin\n"), prior)...)
 	out = append(out, config.SignInWeakens(parsed(t, "name: Acme\nsign_in:\n  require_second_factor: false\n"+
-		"  session_lifetime_seconds: 1209600\n  idle_timeout_seconds: 86400\n  step_up_seconds: 7200\n"), prior)...)
+		"  session_lifetime_seconds: 1209600\n  idle_timeout_seconds: 86400\n  step_up_seconds: 7200\n"+
+		"  issuer_grace_seconds: 86400\n"), prior)...)
 	out = append(out, config.SignInWeakens(prior, parsed(t, "name: Acme\nsign_in:\n  min_password_length: 16\n"))...)
 	out = append(out, config.SignInWeakens(prior,
 		parsed(t, "name: Acme\nsign_in:\n  issuer_second_factor: admins\n"))...)

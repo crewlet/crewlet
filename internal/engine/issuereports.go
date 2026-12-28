@@ -2,7 +2,7 @@ package engine
 
 import (
 	"context"
-	"fmt"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/config"
@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/origin"
 	"github.com/crewlet/crewlet/internal/panics"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/seat"
 	"github.com/crewlet/crewlet/internal/version"
 )
 
@@ -91,6 +92,26 @@ func (e *Engine) applyIssueReports(ctx context.Context, c *Company) {
 	}
 }
 
+// watchSeats arms the watchdog over the host of this node's seats, and what it leaves
+// for the next start where the host hangs.
+func (e *Engine) watchSeats(host interface {
+	seat.Pulse
+	TTL() time.Duration
+}) {
+	e.watchdog = seat.NewWatchdog(host.TTL())
+	e.watchdog.Watch("seat-host", host)
+	e.watchdog.OnWedge(e.leaveWedged(issuereport.WedgedSeats))
+}
+
+// leaveWedged keeps that this node ends itself because duty hangs, for its next start.
+func (e *Engine) leaveWedged(duty issuereport.WedgedDuty) func(seat.Stall) {
+	return func(s seat.Stall) {
+		if err := e.nextStart.Wedged(duty, s.Stacks); err != nil {
+			log.Warn("issue_reports_wedge_unkept", "error", err.Error())
+		}
+	}
+}
+
 // reportFleet is the whole fleet as the reporter's shadow reads it: every
 // alarm kind standing, this node's own evaluation and each node's as its last
 // beat carried it (a node without `data` evaluates none, so on one the beats
@@ -134,34 +155,20 @@ func (e *Engine) reportFleet(ctx context.Context) (issuereport.Fleet, error) {
 	return fleet, nil
 }
 
-// anotherBuildLive reports whether a live node other than this one runs
-// another build than this one: one whose heartbeat names another, or names
-// none, which may run another one, as [Engine.reportFleet] reads them. An
-// unreadable lease table is an error, never a fleet of one build.
-func (e *Engine) anotherBuildLive(ctx context.Context) (bool, error) {
-	if e.backends == nil || e.backends.Coord == nil {
-		return false, nil
-	}
-	nodes, err := e.backends.Coord.ListLive(ctx, coord.ClassNode)
-	if err != nil {
-		return false, fmt.Errorf("engine: reading the live nodes' builds: %w", err)
-	}
-	self, own := e.selfNode(), version.String()
-	for _, lease := range nodes {
-		if node, _ := coord.ClassNode.Name(lease.Resource); self != "" && node == self {
-			continue
-		}
-		if status, ok := coord.StatusFromMeta(lease.Meta); !ok || status.Build != own {
-			return true, nil
-		}
-	}
-	return false, nil
+// anotherBuild reports whether a node other than this one runs another build than
+// this one: one whose heartbeat names another, or names none, which may run
+// another one, as [Engine.reportFleet] reads them.
+func (e *Engine) anotherBuild(ctx context.Context) (bool, error) {
+	own := version.String()
+	return e.anotherNode(ctx, func(status coord.NodeStatus, said bool) bool {
+		return !said || status.Build != own
+	})
 }
 
 // reportTopology reads how this engine runs, for a report being built.
 func (e *Engine) reportTopology(ctx context.Context, stream, coordination string) issuereport.Topology {
 	nodes := 1
-	if live, err := e.presenceHolders(ctx); err == nil {
+	if live, err := e.presences(ctx); err == nil {
 		nodes = len(live)
 	}
 	cell := "none"

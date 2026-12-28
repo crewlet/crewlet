@@ -15,8 +15,6 @@ Crewlet is one binary. Its event stream is an embedded NATS JetStream server and
 
 It does need the **harness its model runs through**, driven as a process on this machine. This page uses Claude Code, so `claude --version` should answer before you go on; see [Installation § A harness](installation.md#a-harness) for it, Codex and OpenCode.
 
-The compose file in a repo checkout is for the *integration* loop (GitLab) further down, not for the engine.
-
 ## 1. Write the Tier A bootstrap (`crewlet.yaml`)
 
 ```yaml
@@ -359,7 +357,7 @@ With the engine stopped, the import is what this node boots on, and its start pu
 
 Both flags default to files in the working directory, `crewlet.yaml` and `company.yaml`, so a node with files named that way needs neither.
 
-**Starting:** the port answers within a second of `crewlet run`, before the node is ready. While it boots, `curl -s localhost:8000/health` says `"status": "starting"` (`503` while the node opens its store and broker, `200` once it is bringing up the company's tools) and every other route answers `503 starting` with a `Retry-After`; the dashboard is there once the log says `api_listening` and `/ready` answers `200`. See [While a node is starting](../reference/api-endpoints.md#while-a-node-is-starting).
+**Starting:** the port answers within a second of `crewlet run`, before the node is ready. While it boots, `curl -s localhost:8000/health` says `"status": "starting"` (`503` while the node opens its store and broker, `200` once it is bringing up the company's tools) and every other route answers `503 starting` with a `Retry-After`; the dashboard is there once the log says `api_listening` and `/ready` answers `200`. See [While a node is starting](../reference/api-endpoints.md#while-a-node-is-starting). A first start that fails ends with its error; once the node has run, a start that fails is [tried again](../reference/cli.md#when-the-engine-fails) by itself.
 
 **Stopping:** press `Ctrl+C` once for a graceful drain. Running agent turns finish and the HTTP surface stays up until they have: the dashboard shows the node draining, `/health` stays `200` and `/ready` answers `503`, and every route that would start new work (a webhook, a config write) answers `503` naming the drain. The listener closes once the drain completes. Press it a **second** time to exit at once (the first press hands signal handling back to the OS so that works). There is no third tier. See [Graceful shutdown](../concepts/agent-runtime.md#graceful-shutdown). The `logging.file` block above already keeps the drain's log, whatever happens to the terminal. If piping, use `tee -i` (`crewlet run 2>&1 | tee -i run.log`): a plain `tee` dies on the first Ctrl+C and the drain's log has nowhere to go.
 
@@ -490,13 +488,13 @@ client at `/operator/mcp` with your API token:
 ```
 
 It gets the same tracker, knowledge-base and chat tools a seat holds (twenty
-over the tracker, five over the pages and nine in the chat) and thirty-three
+over the tracker, five over the pages and nine in the chat) and thirty-four
 more that no seat is given: the saved views, the catalogue write, a person's own
 queue, inbox, pins, Home board and Ask Crewlet instructions, the trash, the board drag, the chat's furniture (making
 a room, opening a conversation, a room's settings and membership, editing and
 taking back a message, how far you have read), and the gestures a person
 makes about the company rather than its work: pausing and resuming a seat,
-resetting the plans a seat's conversation carries, deleting what its harness remembers, running one of its schedules now, steering a running turn, answering an
+resetting the plans a seat's conversation carries, deleting what its harness remembers, running one of its schedules now, steering a running turn or a meet between agents, answering an
 executor's question, asking for a read of one of the atlas's sources now
 and, where the company hosts its code, reading who read a unit's repository and marking your own code notices
 and the files of a change you viewed. With the Atlas permission it also gets the
@@ -680,8 +678,7 @@ through it. See [Running One Agent Somewhere Else](../guides/satellite-nodes.md)
 for what a node without data can and cannot do.
 
 The data node exposes the same REST endpoints, webhook handlers
-(`/webhooks/jira`, `/webhooks/slack/{handle}`, `/webhooks/github`,
-`/webhooks/gitlab`, `/webhooks/confluence`,
+(`/webhooks/jira`, `/webhooks/slack/{handle}`, `/webhooks/confluence`,
 `/webhooks/forge`), and the `/config/*` CRUD surface (see
 [API Endpoints](../reference/api-endpoints.md)).
 
@@ -774,11 +771,11 @@ each), then wire them in:
 - Connect a knowledge backend, [Confluence](../integrations/confluence.md),
   so seats find shared procedures with `search_knowledge`; publish
   version-controlled docs with `crewlet confluence import`
-- Connect a code host, [GitLab](../integrations/gitlab.md) or
-  [GitHub](../integrations/github.md), and give each seat that pushes its
-  code-host token in `role.sandbox.env` plus the git-auth setup step
-  ([code sandbox](../concepts/code-sandbox.md#the-git-auth-recipe)), so its
-  executor's run opens real merge requests under its own identity, in the
+- Connect a code host from the integration store, such as
+  [GitHub](https://github.com/crewlet/integrations/tree/main/modules/github), and turn
+  each seat that pushes on there: git signs in as the seat in its box
+  ([code sandbox](../concepts/code-sandbox.md#git-at-an-installed-modules-host)), so
+  its executor's run opens real pull requests under its own identity, in the
   container the first step above moved it into; the image needs `git` (and
   `gh` for GitHub pull requests)
 - Bring your team in: add a human seat for each person who is to sign in
@@ -790,13 +787,13 @@ each), then wire them in:
   `code: {backend: gitlet, repos: [...]}` to the company file and push to
   `<the API's address>/git/<name>.git` with a token of your own (`crewlet iam
   token -login` mints one) as git's password. [Hosting Code on Gitlet](../guides/gitlet.md)
-  walks through it, and it runs beside a GitLab or GitHub connection rather
+  walks through it, and it runs beside a GitHub or GitLab connection rather
   than in place of one. A node hosting it beside its seats needs more memory
   than one running seats alone ([Memory lines](../reference/memory.md#every-line))
 - Fill in the [founder seat](../concepts/humans-in-the-org.md#the-founder-seat)
   you already have at the root: add the `contact` identities for each
-  surface you connect (`slack_user_id`, `atlassian_account_id`,
-  `gitlab_username`, …) so escalations land in your DMs and agents recognise
+  surface you connect (`slack_user_id`, `atlassian_account_id`, an installed app's under
+  `accounts`) so escalations land in your DMs and agents recognise
   your activity
 - Your config is already encrypted at rest: the keyring every node holds seals
   the **entire** company document into the DB as one opaque blob on every
@@ -807,7 +804,7 @@ each), then wire them in:
   [secret store](../concepts/secret-store.md), which the engine consults ahead
   of the process environment when resolving the `${...}` references you already
   wrote, and when an `api-key` entry reads its harness's own key variable.
-  Provisioners can write there directly (`crewlet gitlab provision …
+  Provisioners can write there directly (`crewlet jira provision …
   -secret-store`), so a minted credential reaches the engine with no file to
   source and no shell to be in
 - Explore the [Nimbus example](../../examples/), a seven-seat company with

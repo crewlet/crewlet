@@ -284,15 +284,22 @@ func (i *Integrations) GrowthApprovers(kind string) []string {
 	return nil
 }
 
-// GrowthCaps is the spend guard's caps for account of kind, false where the
-// block names none for it: every spend call on it is then refused.
+// GrowthCaps is the spend guard's caps for account of kind, an integration or a
+// connection to a module, false where none are named for it: every spend call on it is then
+// refused.
 func (i *Integrations) GrowthCaps(kind, account string) (spendguard.Caps, bool) {
-	b := i.growthBlock(kind)
-	if b == nil || b.GrowthSpend() == nil {
+	if i == nil {
 		return spendguard.Caps{}, false
 	}
-	for _, c := range b.GrowthSpend().Accounts {
-		if c.Account == account {
+	spend := i.Connections[kind].Spend
+	if b := i.growthBlock(kind); b != nil {
+		spend = b.GrowthSpend()
+	}
+	if spend == nil {
+		return spendguard.Caps{}, false
+	}
+	for _, c := range spend.Accounts {
+		if strings.TrimSpace(c.Account) == account {
 			return c.caps(), true
 		}
 	}
@@ -396,9 +403,9 @@ func checkGrowthConnections(p *problems, here Path, ids []string) {
 }
 
 // validateGrowth holds every growth block to the framework's rules: its
-// approvers are people, its caps are amounts, its credential variables are
-// named at its own fields alone, and no vendor's own MCP server runs beside
-// it.
+// approvers are people, as a module's connection's are, its caps are amounts, its
+// credential variables are named at its own fields alone, and no vendor's own MCP
+// server runs beside it.
 func (c *Company) validateGrowth() error {
 	var p problems
 	humans := map[string]bool{}
@@ -407,10 +414,10 @@ func (c *Company) validateGrowth() error {
 			humans[role.IdentityKey()] = true
 		}
 	}
-	for _, b := range c.Integrations.growthBlocks() {
+	approvers := func(path Path, handles []string) {
 		seen := map[string]bool{}
-		for i, handle := range b.block.GrowthApprovers() {
-			here := idx(at(b.path, "approvers"), i)
+		for i, handle := range handles {
+			here := idx(at(path, "approvers"), i)
 			switch {
 			case !humans[handle]:
 				p.add(here, ErrUnknownValue, "%q is not a person's seat; only people are asked about "+
@@ -420,7 +427,15 @@ func (c *Company) validateGrowth() error {
 			}
 			seen[handle] = true
 		}
+	}
+	for _, b := range c.Integrations.growthBlocks() {
+		approvers(b.path, b.block.GrowthApprovers())
 		b.block.GrowthSpend().validate(&p, at(b.path, "spend"))
+	}
+	for _, name := range c.Connections() {
+		path, connection := entry(field("integrations"), name), c.Integrations.Connections[name]
+		approvers(path, connection.Approvers)
+		connection.Spend.validate(&p, at(path, "spend"))
 	}
 	c.checkGrowthCredentials(&p)
 	c.checkRefusedServers(&p)

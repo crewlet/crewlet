@@ -9,8 +9,8 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/crewlet/crewlet/internal/codehost"
 	"github.com/crewlet/crewlet/internal/delegated"
-	"github.com/crewlet/crewlet/internal/envref"
 	"github.com/crewlet/crewlet/internal/gitref"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/toolname"
@@ -66,17 +66,17 @@ type DelegatedRule struct {
 
 	AlwaysEscalatePaths []string `yaml:"always_escalate_paths,omitempty" json:"always_escalate_paths,omitempty" desc:"Repository path globs (docs/**, services/*/billing/**) a merge or deploy touching which goes to people, beside the built-in list: only for a rule of pr_merge or deploy. At most 64, each at most 128 bytes."`
 
-	RequiredChecks []DelegatedRequiredChecks `yaml:"required_checks,omitempty" json:"required_checks,omitempty" desc:"Checks a GitHub repository's branch requires before a delegate's merge into it or deploy from it stands, beside any its branch protection or rulesets require: each passes only as a check run that completed with success on exactly the commit decided, reported by an app that is not one of the company's agents. Only for a rule of pr_merge or deploy. At most 64 entries, one per repository and branch."`
+	RequiredChecks []DelegatedRequiredChecks `yaml:"required_checks,omitempty" json:"required_checks,omitempty" desc:"Checks a repository's branch requires before a delegate's merge into it or deploy from it stands, beside any its code host requires there: each passes only as one that ran and succeeded on exactly the commit decided, reported by somebody the code host names who is not one of the company's agents. Only for a rule of pr_merge or deploy. At most 64 entries, one per repository and branch."`
 }
 
-// DelegatedRequiredChecks are the checks a rule requires on one GitHub
-// repository's branch (delegated.RequiredChecks).
+// DelegatedRequiredChecks are the checks a rule requires on one repository's branch at the
+// company's code host (delegated.RequiredChecks).
 type DelegatedRequiredChecks struct {
-	Repo string `yaml:"repo" json:"repo" js:"required" desc:"The repository on the company's GitHub, as owner/name."`
+	Repo string `yaml:"repo" json:"repo" js:"required" desc:"The repository at the company's code host, as owner/name."`
 
-	Branch string `yaml:"branch" json:"branch" js:"required" desc:"The branch a merge targets, or a deploy's changes merged into, as GitHub names it."`
+	Branch string `yaml:"branch" json:"branch" js:"required" desc:"The branch a merge targets, or a deploy's changes merged into, as the code host names it."`
 
-	Checks []string `yaml:"checks" json:"checks" js:"required" desc:"The checks' names exactly as GitHub shows their check runs (a workflow job's name). At least one, at most 32, each at most 128 bytes."`
+	Checks []string `yaml:"checks" json:"checks" js:"required" desc:"The checks' names exactly as the code host shows them (at GitHub, a workflow job's name). At least one, at most 32, each at most 128 bytes."`
 }
 
 // Release is what the rule adds to a merge's or a deploy's conditions.
@@ -97,7 +97,7 @@ func (DelegatedRule) fieldDescriptions() map[string]string {
 			" (an agent's command on a server as its operate user), " + string(delegated.KindPRMerge) +
 			" (merging a change at the head it was asked about, " + toolname.AskToMerge + ") and " +
 			string(delegated.KindDeploy) + " (deploying a commit that holds merged changes, " +
-			toolname.AskToDeploy + "). " + string(delegated.KindAdSpend) + ", " +
+			toolname.AskToDeploy + "). " + string(delegated.KindSpend) + ", " +
 			string(delegated.KindPublicPost) + ", " + string(delegated.KindAccountAdmin) + " and " +
 			string(delegated.KindOther) + " are never delegated.",
 	}
@@ -402,8 +402,8 @@ func kindSaid(k delegated.Kind) string {
 		return "merges"
 	case delegated.KindDeploy:
 		return "deploys"
-	case delegated.KindAdSpend:
-		return "ad spend changes"
+	case delegated.KindSpend:
+		return "payments and budgets"
 	case delegated.KindPublicPost:
 		return "public posts"
 	case delegated.KindAccountAdmin:
@@ -438,15 +438,24 @@ func checkRulePaths(p *problems, path Path, r DelegatedRule) {
 	}
 }
 
-// githubRepoName is a GitHub repository's name: letters, digits, '.', '_' and
-// '-', at most 100, as GitHub allows one.
-var githubRepoName = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(`^[A-Za-z0-9._-]{1,100}$`)
+// repositoryPart is one part of a repository's path: letters, digits, '.', '_' and '-', at
+// most 100. One of dots and dashes alone is a step, or stands between a repository and its
+// own pages.
+var repositoryPart = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[A-Za-z0-9._-]{0,99}[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$`)
 })
 
+// isRepository reports whether path can name a repository at a code host: an owner and a
+// name, with more parts between them where the host has groups.
+func isRepository(path string) bool {
+	parts := strings.Split(path, "/")
+	return len(parts) > 1 && ownerName().MatchString(strings.ToLower(parts[0])) &&
+		!slices.ContainsFunc(parts, func(part string) bool { return len(part) > 100 || !repositoryPart().MatchString(part) })
+}
+
 // checkRequiredChecks holds a rule's required checks to a rule that delegates
-// a merge or a deploy, each entry to one owner/name repository's branch once,
-// and each check to a name a check run can carry, once.
+// a merge or a deploy, each entry to one repository's branch once, and each
+// check to a name a report can carry, once.
 func checkRequiredChecks(p *problems, path Path, r DelegatedRule) {
 	if len(r.RequiredChecks) == 0 {
 		return
@@ -465,16 +474,14 @@ func checkRequiredChecks(p *problems, path Path, r DelegatedRule) {
 	targets := map[string]int{}
 	for i, rc := range r.RequiredChecks {
 		here := idx(path, i)
-		owner, name, ok := strings.Cut(rc.Repo, "/")
-		if !ok || !ownerName().MatchString(strings.ToLower(owner)) || !githubRepoName().MatchString(name) ||
-			name == "." || name == ".." {
+		if !isRepository(rc.Repo) {
 			p.addSaying(at(here, "repo"), ErrShape,
-				fmt.Sprintf("%q is not a GitHub repository. Write it as owner/name, like acme/api.", rc.Repo),
-				"%q is not a GitHub repository; give it as owner/name, such as acme/api", rc.Repo)
+				fmt.Sprintf("%q is not a repository. Write it as owner/name, like acme/api.", rc.Repo),
+				"%q is not a repository; give it as owner/name, such as acme/api", rc.Repo)
 		}
 		if !gitref.ValidBranch(rc.Branch) {
 			p.addSaying(at(here, "branch"), ErrShape, fmt.Sprintf("%q is not a branch name.", rc.Branch),
-				"%q is not a branch name; give the branch as GitHub names it, such as main", rc.Branch)
+				"%q is not a branch name; give the branch as the code host names it, such as main", rc.Branch)
 		}
 		target := strings.ToLower(rc.Repo) + "\x00" + rc.Branch
 		if was, dup := targets[target]; dup {
@@ -489,12 +496,12 @@ func checkRequiredChecks(p *problems, path Path, r DelegatedRule) {
 }
 
 // checkCheckNames holds one entry's checks to at least one and at most a
-// merge gate's bound, each a name a check run can carry, once.
+// merge gate's bound, each a name a report can carry, once.
 func checkCheckNames(p *problems, path Path, checks []string) {
 	switch n := len(checks); {
 	case n == 0:
 		p.addSaying(path, ErrMissing, "Add at least one check.",
-			"name at least one check, as GitHub shows its check run")
+			"name at least one check, as the code host shows it")
 		return
 	case n > CodeMaxRequiredChecks:
 		p.addSaying(path, ErrOutOfRange, fmt.Sprintf("At most %d checks on one branch.", CodeMaxRequiredChecks),
@@ -508,8 +515,8 @@ func checkCheckNames(p *problems, path Path, checks []string) {
 			p.addSaying(idx(path, i), ErrMissing, "A check needs a name.", "a check has a name")
 		case strings.TrimSpace(name) != name || strings.ContainsFunc(name, unicode.IsControl):
 			p.addSaying(idx(path, i), ErrShape,
-				fmt.Sprintf("%q has spaces at its ends. GitHub matches a check's name exactly.", name),
-				"%q has spaces at its ends or a control character; GitHub matches a check's name exactly", name)
+				fmt.Sprintf("%q has spaces at its ends. A check's name is matched exactly.", name),
+				"%q has spaces at its ends or a control character; a check's name is matched exactly", name)
 		case len(name) > delegatedMaxCheckNameBytes:
 			p.addSaying(idx(path, i), ErrOutOfRange,
 				fmt.Sprintf("A check's name is at most %d bytes.", delegatedMaxCheckNameBytes),
@@ -524,37 +531,38 @@ func checkCheckNames(p *problems, path Path, checks []string) {
 }
 
 // The words of [Company.delegatedAdvisories], each warning's Item the
-// repository: no GitHub at all, and a repository outside the GitHub it runs.
+// repository: no code host at all, and a repository outside what the company has there.
 var (
-	checksWithoutGitHubAdvice = says("Required checks with GitHub not connected",
-		"A decision rule requires checks on this repository, but GitHub is not connected, so "+
-			"they are never read. Connect GitHub or remove the checks.")
-	checksOutsideGitHubAdvice = says("Required checks outside your GitHub",
-		"This repository is outside the GitHub accounts the company connects, so its required "+
-			"checks are never read. Connect its owner or remove the checks.")
+	checksWithoutHostAdvice = says("Required checks without a code host",
+		"A decision rule requires checks on this repository, but the company has no code host connected, so "+
+			"they are never read. Connect one or remove the checks.")
+	checksOutsideAdvice = says("Required checks outside your code",
+		"This repository is outside the accounts the company names at its code host, so its required "+
+			"checks are never read. Name its owner there or remove the checks.")
 )
 
-// delegatedAdvisories says where a rule requires checks of a repository the
-// company's GitHub does not cover: no merge or deploy is asked there, so the
-// entry is never read.
+// delegatedAdvisories says where a rule requires checks of a repository that is not the
+// company's at any code host it has, as far as this node can tell: no merge or deploy is
+// asked there, so the entry is never read.
 func (c *Company) delegatedAdvisories() []Warning {
 	var out []Warning
-	gh := c.Integrations.GitHub
-	owners, known := c.literalGitHubOwners()
+	owners, known := c.writtenOwners()
+	if !known {
+		return nil
+	}
+	hosted := c.HasCodeHost()
 	for i, r := range c.DelegatedDecisions.Rules {
 		for j, rc := range r.RequiredChecks {
 			here := idx(at(idx(at(field("delegated_decisions"), "rules"), i), "required_checks"), j)
-			owner, _, _ := strings.Cut(rc.Repo, "/")
 			var w Warning
 			switch {
-			case gh == nil || !gh.Enabled:
-				w = checksWithoutGitHubAdvice.raise(at(here, "repo"), fmt.Sprintf("the company runs no GitHub "+
-					"(integrations.github), so the checks required of %s are never read", rc.Repo))
-			case known && !slices.Contains(owners, strings.ToLower(owner)):
-				w = checksOutsideGitHubAdvice.raise(at(here, "repo"), fmt.Sprintf("%s is not under an owner the "+
-					"company's GitHub covers (%s), so no merge or deploy there is asked and its checks are "+
-					"never read; name its owner in integrations.github.provisioning.org or a seat's "+
-					"integrations.github.repos", rc.Repo, words.And(owners)))
+			case !hosted:
+				w = checksWithoutHostAdvice.raise(at(here, "repo"), fmt.Sprintf("the company has no code host "+
+					"connected, so the checks required of %s are never read", rc.Repo))
+			case !(codehost.Repository{Path: rc.Repo}).Under(owners):
+				w = checksOutsideAdvice.raise(at(here, "repo"), fmt.Sprintf("%s is not under an owner the "+
+					"company names at its code host (%s), so no merge or deploy there is asked and its checks are "+
+					"never read; name its owner in that connection's settings", rc.Repo, words.And(owners)))
 			default:
 				continue
 			}
@@ -563,27 +571,4 @@ func (c *Company) delegatedAdvisories() []Warning {
 		}
 	}
 	return out
-}
-
-// literalGitHubOwners is the owners the GitHub configuration names, and
-// whether every one is written out: one given as a ${VAR} reference is known
-// only where it is expanded, so no advisory can say a repository is outside.
-func (c *Company) literalGitHubOwners() ([]string, bool) {
-	gh := c.Integrations.GitHub
-	if gh == nil {
-		return nil, false
-	}
-	var named []string
-	if pv := gh.Provisioning; pv != nil {
-		named = append(append(named, pv.Org), pv.Repos...)
-	}
-	for role := range c.EachRole() {
-		if rg := role.Integrations.GitHub; rg != nil {
-			named = append(named, rg.Repos...)
-		}
-	}
-	if slices.ContainsFunc(named, envref.Has) {
-		return nil, false
-	}
-	return c.GitHubOwners(func(v string) string { return v }), true
 }

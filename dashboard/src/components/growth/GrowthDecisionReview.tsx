@@ -24,7 +24,7 @@ import { GrowthDecisionCard } from "./GrowthDecisionCard.tsx";
 
 /** The acts a held growth call asks a person to allow, none of them ever a delegate's. */
 const GROWTH_ACTS: ReadonlySet<string> = new Set<GrowthAct>([
-  "ad_spend",
+  "spend",
   "public_post",
   "account_admin",
 ]);

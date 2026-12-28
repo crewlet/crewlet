@@ -10,7 +10,7 @@
  */
 
 import { moneyDecimal, moneyFieldProblem, parseMoney } from "@crewlethq/ui";
-import type { GrowthSpend, GrowthSpendAccount } from "~/contract/growth.ts";
+import type { GrowthBilledAccount, GrowthSpend, GrowthSpendAccount } from "~/contract/growth.ts";
 import type { CompanyDocument } from "~/protocol/types.ts";
 import type { SettingPlan } from "~/lib/useSettingWrite.ts";
 
@@ -35,6 +35,11 @@ export interface CapAccount {
   id: string;
   name: string;
   currency: string;
+}
+
+/** The accounts an installed app lists, which it may give without a name or a currency. */
+export function billedAccounts(listed: readonly GrowthBilledAccount[]): CapAccount[] {
+  return listed.map(({ id, name = "", currency = "" }) => ({ id, name, currency }));
 }
 
 const CODE = /^[A-Za-z]{3}$/;

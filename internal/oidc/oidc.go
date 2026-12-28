@@ -17,7 +17,8 @@
 // returns with its flight's ([Flight.StateMatches], constant time) before it
 // redeems anything, and [RelyingParty.Redeem] exchanges the code with the
 // verifier at the token endpoint and verifies the ID token in the answer. The
-// access and refresh tokens in that answer are neither kept nor logged. A code
+// access token in that answer is neither kept nor logged, and the refresh token is
+// handed over as one that prints as nothing ([RefreshToken]). A code
 // is redeemed once because the issuer spends it (RFC 6749 section 4.1.2): this
 // package keeps no record of the codes it redeemed, so a replayed return is
 // refused by the issuer's invalid_grant, and the caller spends its flight.
@@ -32,6 +33,16 @@
 // [RequestLifetime]; one a request cannot carry is never signed. An issuer
 // that reads invitations returns the invited address folded, and [FoldEmail]
 // folds the invitation's the same way (ADR-0208).
+//
+// # Asking again
+//
+// [RelyingParty.Renew] asks whether a session still stands at the issuer, with the
+// refresh token its sign-in was answered with. ONLY the issuer's word about that one
+// person ends it ([ErrEnded]); what may be about the client, can't be read or doesn't
+// verify leaves it to the caller's own bound. `offline_access` is asked for only where
+// the operator says so ([Settings.OfflineAccess]): a token issued under it normally
+// outlives a sign-out at the issuer (Back-Channel Logout 1.0 section 2.7), so asking
+// with it finds a closed account and no sign-out a notice was lost for.
 //
 // # What an ID token must be
 //
@@ -54,8 +65,12 @@
 // no proof of it; `sub` is 1 to 255 printable ASCII characters (Core 1.0 2);
 // `email_verified` is the JSON literal true and `email` is present, as text
 // with no control character (an internationalized address included), because
-// an invitation is redeemed only by the address it was issued to. Every instant is
-// held to [Skew] and nothing wider.
+// an invitation is redeemed only by the address it was issued to.
+//
+// EVERY INSTANT IS JUDGED ON THE FLEET'S TIME ([Settings.Fleet]), held to [Skew] and
+// nothing wider: too old by the earliest it can be, still to come by the latest. A
+// node with no measure of it judges on its own clock, and what it would refuse for
+// its time alone it answers as [ErrUndated], after every other rule had its say.
 //
 // # An issuer's notice
 //
@@ -111,19 +126,29 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // Scope is what a sign-in asks the issuer for: the subject, and a verified
 // address an invitation's redemption compares with its own.
 const Scope = "openid email"
 
+// ScopeOffline is asked for beside [Scope] under [Settings.OfflineAccess].
+const ScopeOffline = "offline_access"
+
 // MethodS256 is the one PKCE challenge method this package sends.
 const MethodS256 = "S256"
 
-// Skew is how far the issuer's clock may stand from this node's on any instant
+// Skew is how far the issuer's clock may stand from the fleet's time on any instant
 // a token carries: the 60 seconds internal/ssh's certificates already give an
 // outside party's clock. Both run NTP; a token further off is refused.
 const Skew = 60 * time.Second
+
+// Ahead is how far past the fleet's time an accepted token's `iat` may stand:
+// [Skew], judged on the latest that time can be, which a node's measure may put
+// twice [fleettime.WindowClockErr] past it.
+const Ahead = Skew + 2*fleettime.WindowClockErr
 
 const (
 	// requestBudget bounds one request to the issuer, its answer included: an
@@ -173,14 +198,29 @@ const flightBytes = 32
 // answered 5xx or 429, or answered what this engine cannot read.
 var ErrUnreachable = errors.New("oidc: the issuer could not be reached")
 
-// ErrUnusable is a discovery document this engine will not sign in with. It
-// wraps [ErrUnreachable], so it is answered as one; it is the operator's to fix.
-var ErrUnusable = fmt.Errorf("%w: its discovery document is not one this engine signs in with",
-	ErrUnreachable)
+// waits is a fault answered as an [ErrUnreachable] is, though the issuer was reached
+// or never asked: it says what is wrong in words of its own, or whoever reads the log
+// looks at the issuer or the network for it.
+type waits string
+
+func (w waits) Error() string { return string(w) }
+
+// Unwrap makes it an [ErrUnreachable] to errors.Is.
+func (w waits) Unwrap() error { return ErrUnreachable }
+
+// ErrUnusable is a discovery document this engine will not sign in with: answered
+// as an [ErrUnreachable], and the operator's to fix.
+var ErrUnusable error = waits("oidc: the issuer's discovery document is not one this engine signs in with")
+
+// ErrUndated is a token refused for its time alone by a node with no measure of the
+// fleet's: its own clock may be what is off, so it is no [Refusal]. A measure comes
+// with the node's next beat or two, so it is answered as an [ErrUnreachable].
+var ErrUndated error = waits("oidc: this node has no measure of the fleet's time, and on its own " +
+	"clock the token is too old or still to come")
 
 // ErrBusy is a code exchange past the node's bounds ([ExchangeConcurrency],
-// [ExchangeRate]): a fault waiting clears, so it wraps [ErrUnreachable].
-var ErrBusy = fmt.Errorf("%w: this node is exchanging as many codes as it allows", ErrUnreachable)
+// [ExchangeRate]): a fault waiting clears, so it is answered as an [ErrUnreachable].
+var ErrBusy error = waits("oidc: this node is exchanging as many codes as it allows")
 
 // The bounds on the code exchanges one node makes, node-wide and never per
 // caller: a caller can mint flights at will, and each matched return is an
@@ -209,17 +249,25 @@ type Settings struct {
 	// RedirectURL is the one redirect URI, an https URL the issuer holds as an
 	// exact match.
 	RedirectURL string
+	// OfflineAccess asks for a refresh token that outlives the person's session at
+	// the issuer, for an issuer that gives no other.
+	OfflineAccess bool
 	// Client sends every request; the engine's is internal/httpx's.
 	Client *http.Client
-	// Now is the clock; nil is time.Now.
+	// Fleet is the time every instant the issuer states is judged on, and a
+	// request object is dated by. REQUIRED.
+	Fleet fleettime.Clock
+	// Now is this node's own clock, for the ages of what was read of the issuer
+	// and the pace of the exchanges; nil is time.Now.
 	Now func() time.Time
 }
 
 // RelyingParty signs people in through one issuer. Safe for concurrent use.
 type RelyingParty struct {
-	issuer, clientID, redirect string
-	client                     *http.Client
-	now                        func() time.Time
+	issuer, clientID, redirect, scope string
+	client                            *http.Client
+	fleet                             fleettime.Clock
+	now                               func() time.Time
 
 	// reading admits one read of the issuer at a time.
 	reading chan struct{}
@@ -260,15 +308,22 @@ func New(s Settings) (*RelyingParty, error) {
 	if s.Client == nil {
 		return nil, errors.New("oidc: a relying party needs an HTTP client")
 	}
+	if s.Fleet.IsZero() {
+		return nil, errors.New("oidc: a relying party needs the fleet's clock to judge the issuer's tokens on")
+	}
 	client := *s.Client
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	now := s.Now
 	if now == nil {
 		now = time.Now
 	}
+	scope := Scope
+	if s.OfflineAccess {
+		scope += " " + ScopeOffline
+	}
 	return &RelyingParty{
-		issuer: s.Issuer, clientID: s.ClientID, redirect: s.RedirectURL,
-		client: &client, now: now, reading: make(chan struct{}, 1),
+		issuer: s.Issuer, clientID: s.ClientID, redirect: s.RedirectURL, scope: scope,
+		client: &client, fleet: s.Fleet.WithinAtMost(fleettime.WindowClockErr), now: now, reading: make(chan struct{}, 1),
 		exchanging: make(chan struct{}, ExchangeConcurrency),
 	}, nil
 }
@@ -315,6 +370,9 @@ func CheckIssuer(issuer string) error {
 // Issuer is the issuer this relying party signs in through, as configured.
 func (rp *RelyingParty) Issuer() string { return rp.issuer }
 
+// ClientID is the client this relying party is at the issuer.
+func (rp *RelyingParty) ClientID() string { return rp.clientID }
+
 // Flight is one sign-in between its start and the issuer's return: the state
 // and nonce that bind the answer to it and the PKCE verifier only it holds.
 type Flight struct {
@@ -324,6 +382,9 @@ type Flight struct {
 	// Began is when the flight was minted; an ID token issued before it is
 	// refused.
 	Began time.Time
+	// Undated is a flight whose node had no measure of the fleet's time to date
+	// Began by, so an ID token that seems issued before it is [ErrUndated].
+	Undated bool
 }
 
 // NewFlight mints a flight beginning at now.
@@ -393,7 +454,7 @@ func (rp *RelyingParty) AuthorizationURL(ctx context.Context, f Flight, prompt P
 	q.Set("response_type", "code")
 	q.Set("client_id", rp.clientID)
 	q.Set("redirect_uri", rp.redirect)
-	q.Set("scope", Scope)
+	q.Set("scope", rp.scope)
 	q.Set("state", f.State)
 	q.Set("nonce", f.Nonce)
 	q.Set("code_challenge", challengeOf(f.Verifier))
@@ -405,16 +466,21 @@ func (rp *RelyingParty) AuthorizationURL(ctx context.Context, f Flight, prompt P
 	return u.String(), nil
 }
 
-// Identity is what a verified ID token says, and all this engine reads of it.
+// Identity is what a verified ID token says, and all this engine reads of it, with
+// the refresh token that came beside it.
 type Identity struct {
 	// Issuer is the configured issuer, which the token's `iss` equals.
 	Issuer string
+	// ClientID is the configured client, which the token was issued to.
+	ClientID string
 	// Subject is `sub`: who signed in, local to this client.
 	Subject string
 	// Email is `email`, which the issuer said it verified.
 	Email string
 	// SessionID is `sid` where the issuer sent one, for its logout.
 	SessionID string
+	// Refresh is what [RelyingParty.Renew] asks with.
+	Refresh Refresh
 }
 
 // Redeem exchanges the code the issuer returned to f for an ID token and
@@ -441,11 +507,16 @@ func (rp *RelyingParty) Redeem(ctx context.Context, f Flight, code string) (Iden
 	if err != nil {
 		return Identity{}, err
 	}
-	raw, err := rp.exchange(ctx, doc, f, code)
+	answer, err := rp.exchange(ctx, doc, f, code)
 	if err != nil {
 		return Identity{}, err
 	}
-	return rp.verify(ctx, doc, raw, f)
+	identity, err := rp.verify(ctx, doc, answer.IDToken, f)
+	if err != nil {
+		return Identity{}, err
+	}
+	identity.Refresh = Refresh{Token: answer.Refresh.kept(), Lasts: time.Duration(answer.Lasts)}
+	return identity, nil
 }
 
 // mayExchange takes one exchange from the token bucket, refilled at

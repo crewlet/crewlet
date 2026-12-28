@@ -108,10 +108,10 @@ var steerWiring = sandbox.SteerWiring{Server: "crewlet", Tool: "steer_take",
 // The brief is the prompt `-p` reads on stdin, no part of it on the command
 // line: it can pass one argument's 128 KiB cap, and a direct box's command
 // line is readable by every account on its host. Every run is started with one
-// settings file, every run's unless a gate names another; only one wired to its
-// notes names the hooked settings, for its release to choose between. Nothing that drops the repository's own
-// settings and CLAUDE.md (--setting-sources) or doubles the stream
-// (--include-hook-events) is passed.
+// settings file; only one wired to its notes names the hooked settings, for its
+// release to choose between. Nothing that drops the repository's own settings and
+// CLAUDE.md (--setting-sources) is passed, nor --include-hook-events but for a run
+// that asks what to do with its work.
 //
 // Mutation: put the brief back after -p (first row), name the hooked settings
 // whatever the request (unwired row), or drop --settings (both): a row goes red.
@@ -448,20 +448,7 @@ func waitRun(t *testing.T, runner *executor.Runner, box sandbox.Sandbox, req san
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	deadline := time.Now().Add(20 * time.Second)
-	for {
-		state, err := runner.Poll(t.Context(), box, handle)
-		if err != nil {
-			t.Fatalf("Poll: %v", err)
-		}
-		if state.Over() {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the run never finished")
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	awaitEnd(t, runner, box, handle)
 }
 
 // lines is a file's lines, as a stand-in recorded them one to a line.
@@ -1001,12 +988,13 @@ func TestEverySettingsFileHasAPinnedCopyHoldingTheRunsSwitches(t *testing.T) {
 		t.Fatalf("WriteConfig: %v", err)
 	}
 	pin := map[string]any{
-		executor.ClaudeAddressHolder:           "",
-		"CLAUDE_CODE_RESUME_INTERRUPTED_TURN":  "",
-		"CLAUDE_CODE_DISABLE_PRECOMPACT_SKIP":  "",
-		"DISABLE_AUTOUPDATER":                  "1",
-		"CLAUDE_CODE_DISABLE_WORKFLOWS":        "1",
-		"CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS": "0",
+		executor.ClaudeAddressHolder:                   "",
+		"CLAUDE_CODE_RESUME_INTERRUPTED_TURN":          "",
+		"CLAUDE_CODE_DISABLE_PRECOMPACT_SKIP":          "",
+		"DISABLE_AUTOUPDATER":                          "1",
+		"CLAUDE_CODE_DISABLE_WORKFLOWS":                "1",
+		"CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS":         "0",
+		"CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD": "1",
 	}
 	read := func(file string) map[string]any {
 		raw, err := b.ReadFile(t.Context(), file)

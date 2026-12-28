@@ -589,6 +589,7 @@ describe("a save whose answer never arrives", () => {
             duties: [],
             unplaceable: [],
             unmanned_roles: [],
+            away: [],
             this_node: "a",
             target_epoch: activation.epoch,
             activation,
@@ -715,8 +716,9 @@ describe("the review", () => {
       credentialServers: [{ ref: dev, gained: [], lost: ["tracker"] }],
       uncarriedCredentials: [],
       clearedReferences: [],
-      datadogFallback: { before: "dev", after: "sre" },
-      gitlabAccessLevels: [{ handle: "dev", before: "developer", after: null }],
+      seatSettings: [
+        { subject: "Desk: Who gets a ticket nobody owns", before: "dev", after: "sre" },
+      ],
       massRemoval: null,
       acknowledgements: ["credential_servers"],
       summary: "",
@@ -730,8 +732,7 @@ describe("the review", () => {
       "Dev · Reports to · changed",
       "Dev · Tool credentials · removed",
       "Platform · Lead · changed",
-      "Company · Datadog fallback · changed",
-      "@dev · GitLab access level · removed",
+      "Company · Desk: Who gets a ticket nobody owns · changed",
     ]);
     expect(parts.follows).toEqual([]);
   });

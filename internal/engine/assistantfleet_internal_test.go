@@ -163,38 +163,11 @@ func TestTheCompanysWindowsStillHoldACappedPerson(t *testing.T) {
 	}
 }
 
-// A NODE IS GONE ONLY WHEN ITS PRESENCE LEASE IS: the sandbox's waiter counts
-// a node's absence on the roster's word, so a store that cannot answer must
-// never read as an absent node.
-//
-// Mutation: answer (false, nil) on a read error and an unreachable store
-// reads every node absent.
-func TestTheRosterNeverReadsAnUnreachableStoreAsGone(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	backend := coordmem.New()
-	roster := nodeRoster{coord: backend}
-	if lease, _, err := backend.TryAcquire(ctx, coord.NodeResource("node-a"),
-		coord.AcquireOptions{Owner: "node-a/1", TTL: time.Minute}); err != nil || lease == nil {
-		t.Fatalf("acquire node-a's presence: %v", err)
-	}
-	if ok, err := roster.Present(ctx, "node-a"); err != nil || !ok {
-		t.Fatalf("a node holding its lease reads %v, %v; want present", ok, err)
-	}
-	if ok, err := roster.Present(ctx, "node-b"); err != nil || ok {
-		t.Fatalf("a node holding no lease reads %v, %v; want absent", ok, err)
-	}
-	down := nodeRoster{coord: unreachable{backend}}
-	if ok, err := down.Present(ctx, "node-b"); err == nil {
-		t.Fatalf("an unreachable store reads %v with no error; want the error", ok)
-	}
-}
-
 // unreachable is a coordination store that cannot be read.
 type unreachable struct{ coord.Backend }
 
 func (unreachable) Get(context.Context, string) (*coord.Lease, error) {
-	return nil, errors.New("the store is away")
+	return nil, errStoreDown
 }
 
 // AN ASSISTANT FRAME SEALED ON A CLOCK AN HOUR BEHIND IS SHOWN: the frame
