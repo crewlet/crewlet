@@ -178,8 +178,12 @@ describe("each state has one sentence and one button", () => {
   });
 });
 
-describe("while it waits, the top says what comes in and what leaves", () => {
-  beforeEach(() => void engine(EMAIL_SETTINGS));
+describe("while it waits, the top says whether email is taken and whether it leaves", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-28T12:12:00Z") });
+    engine(EMAIL_SETTINGS);
+  });
+  afterEach(() => vi.useRealTimers());
   const SHUT = { state: "shut", takes: false, sends: false } as const;
   const no = { answer: "no", said: "It isn't so." } as const;
   const NOBODY = "Email is on, and no server takes any yet";
@@ -192,9 +196,13 @@ describe("while it waits, the top says what comes in and what leaves", () => {
   const NONE_TAKEN =
     "The door is open, but no email is taken until this is in order. It goes on by itself then.";
   const HELD = "What your agents write waits, and leaves by itself once this is in order.";
-  const IN_ALL_THE_SAME = "Emails come in all the same.";
-  const NOT_SEEN =
-    "Email is taken, but nobody from outside was seen to get in yet. How to try that stands below.";
+  // THAT ONE CAME IN IS SAID WITH ITS TIME: the way in may be gone since, as an MX entry can.
+  const ALL_THE_SAME = [
+    "Email is taken all the same.",
+    "The last one from outside came 3 hours ago.",
+  ];
+  const NOBODY_CAN_SAY =
+    "Email is taken, but nobody can say yet whether others get in from outside. What to do stands below.";
 
   test.each<[string, Partial<EmailStatusAnswer>, string, string[]]>([
     [
@@ -228,30 +236,36 @@ describe("while it waits, the top says what comes in and what leaves", () => {
       "the way out is shut",
       { leaves: false, nodes: [server("node-a", { sends: false, tests: tests({ out_25: no }) })] },
       ONE,
-      [IN_ALL_THE_SAME, HELD],
+      [...ALL_THE_SAME, HELD],
     ],
     [
       "nobody can say yet whether the way out is open",
       { leaves: false, nodes: [server("node-a", { sends: false, tests: tests().slice(0, 5) })] },
       "Email is on, and nothing leaves yet",
-      [IN_ALL_THE_SAME, "What your agents write waits until the last tests have answered."],
+      [...ALL_THE_SAME, "What your agents write waits until the last tests have answered."],
     ],
     [
       "a test of the way out can't tell again, which holds nothing back",
       { nodes: [server("node-a", { tests: tests({ out_25: { answer: "cant_tell" } }) })] },
       ONE,
-      [IN_ALL_THE_SAME],
+      ALL_THE_SAME,
     ],
     [
       "nobody was seen to get in",
       { way_in: WAITING.way_in, nodes: [server("node-a", { tests: tests({ memory: no }) })] },
       ONE,
-      [NOT_SEEN],
+      [NOBODY_CAN_SAY],
     ],
     [
-      "a server hasn't heard yet that the stop is lifted",
+      "the company is on hold",
       { on: false, leaves: false, off: [{ why: "held", said: "The company is on hold." }] },
       ONE,
+      ["Nothing comes in and nothing leaves until then."],
+    ],
+    [
+      "the server that answers hasn't heard yet that the stop is lifted",
+      { on: false, leaves: false, off: [{ why: "stopped", said: "Ana Ito stopped email." }] },
+      NOBODY,
       ["Nothing comes in and nothing leaves until then."],
     ],
   ])("%s", async (_, more, sentence, lines) => {

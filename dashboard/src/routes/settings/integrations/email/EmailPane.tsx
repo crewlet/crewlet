@@ -361,6 +361,13 @@ function Stand({
     <p key={key}>{marked(`${title} ${said}`.trim())}</p>
   ));
 
+  // WHEN ONE CAME, NEVER THAT THEY COME: what let it in may be gone since, as an MX entry can.
+  const last = status.way_in?.last && (
+    <p>
+      The last one from outside came <AgoTime value={status.way_in.last} />.
+    </p>
+  );
+
   let tone: CalloutVariant = "neutral";
   let title = sentenceOf(standing);
   let act: Act | null;
@@ -387,19 +394,25 @@ function Stand({
       more = (
         <>
           {status.budgets && <p>{cameAndWent(status.budgets)}</p>}
-          {status.way_in?.last && (
-            <p>
-              The last one from outside came <AgoTime value={status.way_in.last} />.
-            </p>
-          )}
+          {last}
         </>
       );
       break;
-    case "waiting":
+    case "waiting": {
+      const [taken, ...left] = waitingWords(status, standing);
       tone = "warning";
       act = stop;
-      more = waitingWords(status, standing).map((line) => <p key={line}>{line}</p>);
+      more = (
+        <>
+          <p>{taken}</p>
+          {standing.receives && last}
+          {left.map((line) => (
+            <p key={line}>{line}</p>
+          ))}
+        </>
+      );
       break;
+    }
     case "off":
       if (lacking.length > 0) {
         title = "Email isn’t set up completely";
@@ -536,7 +549,7 @@ function State({
   );
 }
 
-/** What comes in and what leaves while something is missing. */
+/** While something is missing: first whether email is taken, then whether what agents write leaves. */
 function waitingWords(status: EmailStatusAnswer, standing: Standing): string[] {
   const { open, opened, receives, sends } = standing;
   if (!status.on) return ["Nothing comes in and nothing leaves until then."];
@@ -552,8 +565,8 @@ function waitingWords(status: EmailStatusAnswer, standing: Standing): string[] {
     !receives
       ? "The door is open, but no email is taken until this is in order. It goes on by itself then."
       : status.way_in?.answer === "yes"
-        ? "Emails come in all the same."
-        : "Email is taken, but nobody from outside was seen to get in yet. How to try that " +
+        ? "Email is taken all the same."
+        : "Email is taken, but nobody can say yet whether others get in from outside. What to do " +
           "stands below.",
     ...(sends
       ? []
