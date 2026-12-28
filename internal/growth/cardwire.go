@@ -17,6 +17,9 @@ func (c Card) MarshalJSON() ([]byte, error) {
 	if w.Sends == nil {
 		w.Sends = []CardRequest{}
 	}
+	if w.Files == nil {
+		w.Files = []CardFile{}
+	}
 	return json.Marshal(w)
 }
 
