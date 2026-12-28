@@ -1,0 +1,146 @@
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/crewlet/crewlet/internal/api/httpjson"
+	"github.com/crewlet/crewlet/internal/api/queries"
+	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/email/mailready"
+	"github.com/crewlet/crewlet/internal/engine"
+)
+
+// companySettings is the settings of a company as a node serves them at `/config`, with the
+// conditions of a change that the command has to meet.
+type companySettings struct {
+	enabled  bool
+	revision string
+	// refuse answers a change in the node's place.
+	refuse func(w http.ResponseWriter)
+	// changes is each change that came, with why.
+	changes []string
+}
+
+// serve answers `GET` and `PATCH /config` in the shape that internal/api/configapi gives them.
+func (c *companySettings) serve(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		w.Header().Set("ETag", `"`+c.revision+`"`)
+		httpjson.Write(w, http.StatusOK, map[string]any{"name": "Acme", "email": map[string]any{"enabled": c.enabled}})
+		return
+	}
+	var patch json.RawMessage
+	_ = json.NewDecoder(r.Body).Decode(&patch)
+	c.changes = append(c.changes, r.Method+" "+r.Header.Get("X-Summary")+" over "+r.Header.Get("If-Match")+": "+string(patch))
+	switch {
+	case c.refuse != nil:
+		c.refuse(w)
+	default:
+		var change struct {
+			Email struct {
+				Enabled bool `json:"enabled"`
+			} `json:"email"`
+		}
+		_ = json.Unmarshal(patch, &change)
+		c.enabled = change.Email.Enabled
+		httpjson.Write(w, http.StatusOK, map[string]any{"revision_id": "rev-2"})
+	}
+}
+
+// THE SWITCH IS ONE CHANGE OF THE SETTINGS, over the settings that were read and of nothing else in
+// them. Before it is on, whoever turns it on reads what is known to keep every door shut, each with
+// what to do: what the entries in the DNS lack, once for each kind, a stop that stands, and that no
+// node can be a mail server. None of it stops the change, since a door opens by itself later.
+//
+// Mutation: change the settings without the version that was read, say nothing of what is missing, or
+// name an advice among it.
+func TestEmailIsTurnedOnAndOffInTheSettings(t *testing.T) {
+	t.Parallel()
+	n := newEmailNode(t)
+	n.settings = &companySettings{revision: "rev-1"}
+	entry := func(test string, answer coord.MailAnswer) engine.EmailEntry {
+		return engine.EmailEntry{Entry: mailready.Entry{Test: test}, Answer: answer, Said: "Add the " + test + " entry."}
+	}
+	n.status = queries.EmailStatus{Off: []engine.EmailOff{{Why: engine.EmailOffSwitch, Said: "Email is off.", Do: "Turn it on."},
+		{Why: engine.EmailOffStopped, Said: "Email is stopped.", Do: "Lift the stop."}},
+		Entries: []engine.EmailEntry{entry("mx", coord.MailNo), entry("a", coord.MailYes), entry("dkim", coord.MailNo), entry("dkim", coord.MailNo),
+			entry(mailready.TestCAA, coord.MailNo)}, Nodes: []queries.EmailNode{{Node: "node-a"}}}
+	out, err := n.run(t, "", "on")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const missing = "No server takes email before this is mended:\n" +
+		"  Email is stopped. Lift the stop.\n" +
+		"  no node of yours has the role `mail`. Add it beside `data` to the `node.roles` of one that is to take email, and restart it.\n" +
+		"  Add the mx entry.\n" +
+		"  Add the dkim entry.\n\nEmail is on in the company's settings."
+	if !strings.HasPrefix(out, missing) || !strings.Contains(out, "`crewlet email status`") {
+		t.Errorf("turning email on printed\n%s\nwant first\n%s", out, missing)
+	}
+	want := []string{`PATCH turn agents' email on over "rev-1": {"email":{"enabled":true}}`}
+	if !slices.Equal(n.settings.changes, want) {
+		t.Errorf("the settings were changed by %q, want %q", n.settings.changes, want)
+	}
+	// Twice is no second change.
+	if out, err := n.run(t, "", "on"); err != nil || !strings.Contains(out, "Email is on already") || len(n.settings.changes) != 1 {
+		t.Errorf("turning on what is on printed %q (%v) after %d changes", out, err, len(n.settings.changes))
+	}
+	// With nothing missing nothing is said to be, and off asks for nothing but itself.
+	n.settings.enabled = false
+	n.status = queries.EmailStatus{Off: []engine.EmailOff{{Why: engine.EmailOffSwitch, Said: "Email is off."}},
+		Nodes: []queries.EmailNode{{Node: "node-a", Server: true}}}
+	if out, err := n.run(t, "", "on"); err != nil || !strings.HasPrefix(out, "Email is on in the company's settings.") {
+		t.Errorf("turning email on with nothing missing printed %q (%v)", out, err)
+	}
+	if out, err := n.run(t, "", "off"); err != nil || !strings.HasPrefix(out, "Email is off in the company's settings.") || n.settings.enabled {
+		t.Errorf("turning email off printed %q (%v)", out, err)
+	}
+	if got, want := n.settings.changes[len(n.settings.changes)-1], `PATCH turn agents' email off over "rev-1": {"email":{"enabled":false}}`; got != want {
+		t.Errorf("the last change is %q, want %q", got, want)
+	}
+}
+
+// WHAT THE SETTINGS REFUSE IS PRINTED WHOLE, each rule on its line, and nothing was changed then. A
+// change that somebody else's came before is to be made again, and one without an answer may stand.
+//
+// Mutation: print the first rule alone, or call a lost answer a refusal.
+func TestASwitchThatTheSettingsRefuseSaysWhy(t *testing.T) {
+	t.Parallel()
+	n := newEmailNode(t)
+	for _, tc := range []struct {
+		refuse func(w http.ResponseWriter)
+		want   []string
+	}{
+		{func(w http.ResponseWriter) {
+			httpjson.FailWithFields(w, http.StatusUnprocessableEntity, httpjson.CodeValidationError, httpjson.Detail{
+				"detail": "all of it in one", "problems": []config.Problem{
+					{Path: "email.domain", Message: "email.domain: name the domain"}, {Path: "email.contact", Message: "email.contact: say who\x1b[2J to ask"}}})
+		}, []string{"nothing was changed", "\n  email.domain: name the domain\n  email.contact: say who[2J to ask"}},
+		{func(w http.ResponseWriter) {
+			httpjson.FailWithFields(w, http.StatusPreconditionFailed, httpjson.CodeRevisionAdvanced, httpjson.Detail{"current_revision_id": "rev-9"})
+		}, []string{"somebody changed the company's settings", "run it again"}},
+		{func(w http.ResponseWriter) {
+			httpjson.FailWithFields(w, http.StatusForbidden, httpjson.CodeConfigManaged, httpjson.Detail{"detail": "Another system writes the settings."})
+		}, []string{"Another system writes the settings."}},
+		{func(http.ResponseWriter) { panic(http.ErrAbortHandler) }, []string{"may be turned or not"}},
+	} {
+		n.settings = &companySettings{revision: "rev-1", refuse: tc.refuse}
+		out, err := n.run(t, "", "on")
+		if err == nil {
+			t.Errorf("a refused change printed %q and no error", out)
+			continue
+		}
+		for _, want := range tc.want {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("a refused change ended with %q, want in it %q", err, want)
+			}
+		}
+		if strings.Contains(out, "Email is on in") {
+			t.Errorf("a refused change printed %q", out)
+		}
+	}
+}

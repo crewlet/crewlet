@@ -42,6 +42,8 @@ type emailNode struct {
 	unread bool
 	// before runs as a write comes in, for what happens in between.
 	before func()
+	// settings are the company's, where a case changes them.
+	settings *companySettings
 }
 
 type noAudit struct{}
@@ -82,6 +84,7 @@ func newEmailNode(t *testing.T) *emailNode {
 	mux.HandleFunc("GET /email/messages/{id}", func(w http.ResponseWriter, r *http.Request) {
 		ask(w, r, "email_message", map[string]any{"id": r.PathValue("id")})
 	})
+	mux.HandleFunc("/config", func(w http.ResponseWriter, r *http.Request) { n.settings.serve(w, r) })
 	mux.HandleFunc("GET /email/status", func(w http.ResponseWriter, r *http.Request) {
 		answer := n.status
 		stop, found, err := n.store.EmailStop(r.Context())

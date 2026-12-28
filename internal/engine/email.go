@@ -198,7 +198,7 @@ func (e *Engine) emailOffs() []EmailOff {
 		off = append(off, EmailOff{EmailOffVersion, config.EmailDoesNotRun, ""})
 	case !c.Config.Email.Enabled:
 		off = append(off, EmailOff{EmailOffSwitch, "Email is off in the company's settings.",
-			"An administrator turns it on there, with `email.enabled: true`."})
+			"An administrator turns it on there, with `email.enabled: true` or `crewlet email on`."})
 	default:
 		off = append(off, c.emailRules()...)
 	}

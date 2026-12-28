@@ -1,0 +1,117 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+
+	"github.com/crewlet/crewlet/internal/api/httpjson"
+	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/email/mailready"
+)
+
+// `crewlet email on` and `off`: the switch in the company's settings, and nothing else of them. It
+// is a change like any other, by `PATCH /config`: with the right of an administrator, a recent
+// proof of who asks, a revision of its own, and over the settings that it read or not at all.
+
+// emailSwitchPath is where the switch stands in the settings.
+const emailSwitchPath = "email.enabled"
+
+// emailSwitch turns the agents' email on or off.
+//
+// WHAT KEEPS THE DOOR SHUT IS SHOWN FIRST AND STOPS NOTHING, on the way to on: the servers test
+// themselves only once the switch is on, and open their door by themselves when the last thing is
+// mended. Only what the settings refuse leaves it off.
+func emailSwitch(environ config.Source, args []string, on bool, stdout, stderr io.Writer) error {
+	word := map[bool]string{true: "on", false: "off"}[on]
+	client, err := nodeClientFor(environ, args, "email "+word, stderr, nil)
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
+	reading := *client
+	reading.maxAnswer = maxConfigResponseBytes
+	var settings struct {
+		Email struct {
+			Enabled bool `json:"enabled"`
+		} `json:"email"`
+	}
+	read, err := reading.exchange(ctx, http.MethodGet, "/config", nil, nil, &settings)
+	if err != nil {
+		return err
+	}
+	if settings.Email.Enabled == on {
+		fmt.Fprintf(stdout, "Email is %s already in the company's settings. `crewlet email status` says how it stands.\n", word)
+		return nil
+	}
+	if on {
+		standing, _, err := readEmail(ctx, client)
+		if err != nil {
+			return err
+		}
+		if missing := standing.missing(); len(missing) > 0 {
+			fmt.Fprintf(stdout, "No server takes email before this is mended:\n  %s\n\n", strings.Join(missing, "\n  "))
+		}
+	}
+	header := http.Header{"X-Summary": {"turn agents' email " + word}, "If-Match": {read.Get("ETag")}}
+	patch, err := json.Marshal(map[string]any{"email": map[string]any{"enabled": on}})
+	if err != nil {
+		return err
+	}
+	if err := reading.send(ctx, http.MethodPatch, "/config", header, patch, nil); err != nil {
+		return emailNotSwitched(err)
+	}
+	if !on {
+		fmt.Fprintln(stdout, "Email is off in the company's settings. No server takes or sends any from now on. What your "+
+			"agents wrote is kept, and leaves once email is on again.")
+		return nil
+	}
+	fmt.Fprintln(stdout, "Email is on in the company's settings. Each mail server tests itself now, which takes a minute or "+
+		"two, and opens its door once every test says yes. Watch it with `crewlet email status`.")
+	return nil
+}
+
+// missing is what is known to keep every door shut while the switch is still off, each with what to
+// do about it. What the DNS says of the entries is known by then, and everything else that a server
+// tests is not.
+func (s emailStanding) missing() (reasons []string) {
+	for _, off := range s.Off {
+		if off.Why != "switch" {
+			reasons = append(reasons, printed(off.Said+" "+off.Do))
+		}
+	}
+	if none := s.noServer(); none != "" {
+		reasons = append(reasons, none)
+	}
+	for i, e := range s.Entries {
+		// The entries of one test have one answer, and a certificate authority's is advice.
+		if e.Answer != "yes" && e.Test != mailready.TestCAA && (i == 0 || s.Entries[i-1].Test != e.Test) {
+			reasons = append(reasons, printed(e.Said))
+		}
+	}
+	return reasons
+}
+
+// emailNotSwitched says why a change of the switch was refused, each rule of the settings that
+// stands in the way on a line of its own.
+func emailNotSwitched(err error) error {
+	var refused *nodeRefusal
+	switch {
+	case !errors.As(err, &refused):
+		return emailUnknown(err, "the switch may be turned or not")
+	case refused.Code == string(httpjson.CodeRevisionAdvanced):
+		return errors.New("somebody changed the company's settings in the middle of this, so nothing was written: run it again")
+	case len(refused.Problems) == 0:
+		return err
+	}
+	lines := make([]string, len(refused.Problems))
+	for i, p := range refused.Problems {
+		lines[i] = printed(p.Message)
+	}
+	return fmt.Errorf("the company's settings refuse it, so nothing was changed. Mend this in them, and run it again:\n  %s",
+		strings.Join(lines, "\n  "))
+}

@@ -26,7 +26,7 @@ import (
 // It goes through a running node: the stop is a record in the coordination store, which on
 // the default topology is inside the engine's own process, and how email stands is what the
 // nodes say. `status` is a client of `GET /email/status`, `stop` and `resume` of
-// `/email/stop`. The switch itself is a change of the settings like any other. `eval` alone
+// `/email/stop`, and `on` and `off` of `PATCH /config` (emailswitch.go). `eval` alone
 // needs no running node, and asks one only for values it stores (emaileval.go).
 
 const emailUsage = `crewlet email: your agents' email
@@ -35,6 +35,8 @@ Usage:
   crewlet email status     Whether there is any, why not, what to enter in the DNS, the address
                            of each system you listed, how each server stands, and what is left
                            of the email budgets
+  crewlet email on         Turn it on in the company's settings, once you were told what is missing
+  crewlet email off        Turn it off there
   crewlet email stop       Stop it on every server at once, whatever the settings say
   crewlet email resume     Lift the stop, which turns nothing on
   crewlet email list       What your agents got and sent, the newest first
@@ -65,7 +67,7 @@ Flags:
   -company PATH        eval: the company whose two models are asked (default ./company.yaml)
   -paid                eval: confirm that paid models are asked
 
-The switch is email.enabled in the company's settings. The node's token comes from
+The switch is ` + emailSwitchPath + ` in the company's settings. The node's token comes from
 ` + apiTokenEnv + `.
 `
 
@@ -74,6 +76,8 @@ func runEmail(environ config.Source, args []string, stdin io.Reader, stdout, std
 	switch sub {
 	case "status":
 		return emailStatus(environ, rest, stdout, stderr)
+	case "on", "off":
+		return emailSwitch(environ, rest, sub == "on", stdout, stderr)
 	case "stop":
 		return emailStop(environ, rest, stdin, stdout, stderr)
 	case "resume":
@@ -101,6 +105,7 @@ type emailStanding struct {
 	Enabled bool `json:"enabled"`
 	On      bool `json:"on"`
 	Off     []struct {
+		Why  string `json:"why"`
 		Said string `json:"said"`
 		Do   string `json:"do"`
 	} `json:"off"`
