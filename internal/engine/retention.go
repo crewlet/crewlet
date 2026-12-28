@@ -102,11 +102,6 @@ type retention struct {
 	copies   func(ctx context.Context, domains ...string) (string, bool)
 	declines dutyDecline
 
-	// judge judges an open window's retired participants as the fleet now
-	// stands ([Engine.judgeWindow]). Nil judges none, so each is reported as
-	// owing what any participant owes: the conservative direction.
-	judge func(context.Context, coord.MaintenanceOperation) (coord.MaintenanceOperation, error)
-
 	nodeID string
 
 	// backupOwner is `retention.backup_owner` — read here rather than
@@ -136,6 +131,14 @@ type retention struct {
 	// issuer reads how the issuer's word on the company's sign-ins stands
 	// ([Engine.issuerReading]); nil (a test's retention) reads none.
 	issuer func(out *statelog.Reading)
+
+	// emailDoor reads what keeps the company's email from coming in
+	// ([Engine.emailDoorReading]); nil (a test's retention) reads none.
+	emailDoor func(ctx context.Context, out *statelog.Reading)
+
+	// email reads which emails wait for this mail server, and why
+	// ([Engine.emailReading]); nil (a test's retention) reads none.
+	email func(out *statelog.Reading)
 
 	// volumes identifies the volume a directory is on and measures what it
 	// has free ([measureVolume], nil); a parameter for the tests.
@@ -271,11 +274,6 @@ type retention struct {
 	holder      func(context.Context) (string, error)
 	neverClaims bool
 
-	// windows is what this node last read of each log's capacity window,
-	// which `maintenance_open` judges a log it can't read now on. Nil
-	// remembers nothing. See capacitywindows.go.
-	windows *windowWatch
-
 	// now is the clock every evaluation, every report, every trim tick, the
 	// backup gauge and the alarm tracker's ages read ([retention.clock]) —
 	// the duty's one clock, but for [retention.watch]'s. Nil reads the wall
@@ -344,12 +342,13 @@ func (e *Engine) startRetention(ctx context.Context, boot *config.Bootstrap, s *
 		boxes:         e.boxReading,
 		settings:      e.fleetSettingsReading,
 		issuer:        e.issuerReading,
+		emailDoor:     e.emailDoorReading,
+		email:         e.emailReading,
 		claim:         e.workerDuty(retentionDutyName, retentionDutyTTL),
 		giveBack:      e.workerGiveBack(retentionDutyName),
 		holder:        e.dutyHolder(retentionDutyName),
 		neverClaims:   !e.profile.RunsWorkers(),
 		copies:        e.copyOutOfService,
-		judge:         e.judgeWindow,
 		fleetTime:     e.FleetTime(),
 		nodeID:        s.nodeID,
 		objects:       e.objectsReading,
@@ -369,7 +368,6 @@ func (e *Engine) startRetention(ctx context.Context, boot *config.Bootstrap, s *
 		floors: newFloorWatch(func(ctx context.Context, domains []string) publishedFloors {
 			return readFloorsOf(ctx, e.backends.Fleet, domains)
 		}),
-		windows: newWindowWatch(),
 	}
 	// ON THE DUTY'S OWN CLOCK, which every report and evaluation reads: an
 	// alarm's age is the tracker's clock less the instant it was raised, and

@@ -1045,7 +1045,7 @@ func brokerFindings(live map[string]presentNode, away map[string]coord.NodeAway,
 			out = append(out, BrokerFinding{Kind: BrokerUnknownKind, Node: id,
 				Detail: "its presence advertises no broker kind this build knows — " +
 					"a kind a newer build added — so it is counted as a member wherever " +
-					"that is the safe reading, a capacity seal included"})
+					"that is the safe reading"})
 		case group != nil && profile.Broker == placement.BrokerMember &&
 			!group.Counts(raftpeer.IDOf(id)):
 			out = append(out, BrokerFinding{Kind: BrokerNotInGroup, Node: id,

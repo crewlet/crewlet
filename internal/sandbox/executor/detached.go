@@ -411,6 +411,12 @@ type limitReporter interface {
 	limitReport() string
 }
 
+// reviewTeller is a decoder that reads off its run's stream what its harness's own review
+// made of the run's steps ([sandbox.Result.Review]).
+type reviewTeller interface {
+	reviewed() sandbox.Review
+}
+
 // limitGate is a harness whose run's limit is its own word only where the
 // harness itself failed the run on its vendor's API error, which its exit
 // status names ([QwenCode.limitExit]): elsewhere the collection marks the
@@ -1707,7 +1713,9 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		subagents types.SubagentGap
 		shells    []string
 		more      int
-		lost      lostSigns
+		// review is [decodedStream.review].
+		review sandbox.Review
+		lost   lostSigns
 		// noneAnswered is [decodedStream.noneAnswered].
 		noneAnswered bool
 		// told is [decodedStream.told].
@@ -1741,6 +1749,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		result, spent, request = streamed.result, streamed.spent, streamed.request
 		gap, gapWhy, subagents = streamed.gap, streamed.gapWhy, streamed.subagents
 		shells, more = streamed.shells, streamed.shellsMore
+		review = streamed.review
 		window, limits, ended, begun = streamed.window, streamed.limits, streamed.ended, streamed.begun
 		requests, main = streamed.requests, streamed.main
 		unheld, inFlight = streamed.unheld, streamed.inFlight
@@ -1942,6 +1951,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		result.Limits = limits
 		result.SubagentGap = subagents
 		result.ShellsStopped, result.ShellsStoppedMore = shells, more
+		result.Review = review
 	}
 
 	// Which session the run took up, as its script recorded before its harness
@@ -2796,6 +2806,8 @@ type decodedStream struct {
 	// its result names them ([shellsStopper]).
 	shells     []string
 	shellsMore int
+	// review is what its harness's own review made of the run's steps ([reviewTeller]).
+	review sandbox.Review
 	// unread is why the run's records were not read whole, as its script said or
 	// left unsaid ([recordMarks]), "" where they were: its requests and spend are
 	// lower bounds.

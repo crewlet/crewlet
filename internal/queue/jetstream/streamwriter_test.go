@@ -15,12 +15,12 @@ import (
 	"github.com/crewlet/crewlet/internal/sourcetree"
 )
 
-// TestOnlyOnePlaceWritesARunningStreamsConfiguration fails the build when a
-// second site updates a live stream's configuration. A JetStream update
-// REPLACES the whole configuration of a stream every node shares, so a second
-// writer is last-boot-wins over a ceiling set deliberately, or one a capacity
-// operation is changing, and the update succeeds silently. The writers
-// [allowedStreamWriter] admits are safe only behind exclusions a third lacks.
+// TestOnlyOnePlaceWritesARunningStreamsConfiguration fails the build when
+// another site updates a live stream's configuration. A JetStream update
+// REPLACES the whole configuration of a stream every node shares, so one made
+// from a node's own settings takes back what the fleet was set to, and succeeds
+// silently. Each writer [allowedStreamWriter] admits changes one thing over the
+// configuration as it stands.
 //
 // It flags a CALL by its selector's NAME (UpdateStream, CreateOrUpdateStream)
 // in every non-test file under internal/ and cmd/, never a resolved type: a
@@ -55,7 +55,6 @@ func TestOnlyOnePlaceWritesARunningStreamsConfiguration(t *testing.T) {
 			"writer, so a second write in that file would pass unseen")
 	}
 	for _, legitimate := range []string{
-		"internal/queue/jetstream/domainlog.go:310 UpdateStream",
 		"internal/queue/jetstream/fleetstreams.go:180 UpdateStream",
 		"internal/objstore/natsobj/natsobj.go:496 UpdateStream",
 		"internal/shortcopy/refill.go:400 UpdateStream",
@@ -223,18 +222,14 @@ func streamConfigWrite(name string) bool {
 // allowedStreamWriter reports whether site is one of the excluded writers, by file
 // and call rather than by line. Each writes one thing over the configuration as it stands:
 //
-//   - internal/queue/jetstream/domainlog.go: [DomainLog.SetMaxBytes], run only
-//     by the capacity procedure once every publisher on every node is stopped.
 //   - internal/queue/jetstream/fleetstreams.go: what the whole fleet has one value
 //     of (coord.FleetSettings), by the one node that holds the duty for it.
-//   - internal/objstore/natsobj/natsobj.go: the bucket's seal, run only by `crewlet
-//     objects migrate -final`, which refuses while any node holds an admission.
-//   - internal/shortcopy/refill.go: a stream's copies and the mark beside them, only on
-//     a node that runs publishers, which none does while a capacity operation is open.
+//   - internal/objstore/natsobj/natsobj.go: a ceiling for a bucket that has none, as a node
+//     starts, and the bucket's seal, run only by `crewlet objects migrate -final`, which
+//     refuses while any node holds an admission.
+//   - internal/shortcopy/refill.go: a stream's copies and the mark beside them, while the
+//     member it runs on takes its short copy anew.
 func allowedStreamWriter(site string) bool {
-	if strings.HasPrefix(site, "internal/queue/jetstream/domainlog.go:") {
-		return true
-	}
 	file, call, ok := strings.Cut(site, " ")
 	return ok && call == "UpdateStream" &&
 		(strings.HasPrefix(file, "internal/objstore/natsobj/natsobj.go:") ||

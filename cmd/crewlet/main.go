@@ -299,7 +299,8 @@ func usage(w io.Writer) {
 
 Usage:
   crewlet run [flags]         Run the engine (API, agents and workers by default)
-                              -roles data|ingress|seats|workers narrows what this node does
+                              -roles narrows what this node does, to one or more of
+                              %s
   crewlet engine [flags]      The engine that "crewlet run" starts and stays beside. Run
                               it alone, with run's flags, only where something else
                               starts it again whenever it ends, as Kubernetes does
@@ -433,7 +434,7 @@ Environment:
             iam token" (whose -login form signs in instead and reads none).
             It's never a flag (flags end up in shell history) and never
             read from the config file.
-`, version.String(), defaultBootstrapPath, defaultCompanyPath, apiTokenEnv)
+`, version.String(), roleNames(", "), defaultBootstrapPath, defaultCompanyPath, apiTokenEnv)
 }
 
 // The tiers are separate files because they answer to separate people: the
@@ -2308,11 +2309,8 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		// later. Git routes mount where this node's roles name gitlet; the
 		// reads on every node, through the estate router.
 		Code: api.EngineCode(e),
-		// The capacity window. The engine refuses the verb when this node is
-		// publishing, so the route exists in every mode and answers "wrong
-		// mode" rather than 404, which would send an operator hunting a
-		// version mismatch.
-		Capacity: e,
+		// A log's reanchor and a node id's retirement.
+		StateLogs: e,
 		// The fleet broker's membership: what nodes advertise against what
 		// the metadata group counts, through a member, and removing one gone
 		// for good through a member's system account, reachable only from

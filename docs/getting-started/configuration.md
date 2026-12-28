@@ -363,6 +363,8 @@ is for, and what turning email on asks for.
 | `contact` | none | Where somebody turns when an email went wrong, on the public internet: an https address, or an email address at neither `domain` nor `server_name`. At most 254 characters. |
 | `footer` | none | The company's details, below every email an agent sends. At most 1000 characters, never a credential, and no `${VAR}`: nothing looks one up here. |
 | `postmaster` | none | The agent, by handle, who reads what is written to `postmaster` and `abuse`. |
+| `systems` | none | The programs whose emails start a job, such as whoever sends the bills: at most 100, each with the four fields [below](#a-system-that-sends-email). |
+| `signups` | none | The sites that agents may sign up at by themselves, each by the domain its emails come from, such as `tool.example.com` ([Systems and sign-ups](../concepts/email.md#systems-and-sign-ups)). At most 100, each held to the rules of a system's `from`. |
 | `checks.model` | none | The model that reads every email, in and out: a `providers.llm` key or `fleet:<key>`, held to the rule of [Ask Crewlet's model](#ask-crewlet). |
 | `checks.second_model` | none | The model that has to agree before an email is refused, held to the same rule. It shares no entry with `checks.model`, and one model on both, or two from one provider, bring a warning. |
 | `checks.token_budget` | none | What the two checks together may spend, in the shape of [a token budget](#token-budgets), on top of the company's. Writers no agent has answered yet may have [half of it](../concepts/email.md#who-goes-first). |
@@ -374,6 +376,17 @@ An email budget is `received` and `sent`, each with the windows of a token
 budget (`day`, `week`, `month`), under the same rules and the same warnings. A
 direction with no figure keeps its default, and one with a figure replaces it
 whole ([Email budgets](../concepts/email.md#email-budgets)).
+
+#### A system that sends email
+
+Each entry of `systems` has all four:
+
+| Field | Meaning |
+|---|---|
+| `name` | What the system is called, such as `Bills`: one line of at most 64 characters, and no other system's name. Its [address](../concepts/email.md#a-private-address) is made of the name, so another name is another address. |
+| `from` | The domain it writes from, such as `billing.example.net`: what stands behind the @ of its `From` line. An email counts only where SPF or DKIM proves that domain or a name below it. Refused are a mail service such as `gmail.com`, an ending that many owners share, a domain below which a service gives each customer a name, such as `zendesk.com` (name the one customer's, `acme.zendesk.com`), and a name at your agents' own `domain`. |
+| `agent` | The agent, by handle, that each of its emails wakes. |
+| `task` | The job that each of its emails starts, in your own words. At most 4000 characters, never a credential, and no `${VAR}`: nothing looks one up here. |
 
 ---
 ## Providers
@@ -433,6 +446,10 @@ providers:
                                         #   launch on the entry has no turn cap (sandbox.max_turns,
                                         #   else providers.sandbox.default_max_turns). See LLM Backends,
                                         #   "Workflows"
+      auto_mode: false                  # optional: the harness's own auto mode in its executor runs,
+                                        #   which refuses a step nobody asked for or allowed (default
+                                        #   off: every step is taken unasked). claude-code only; refused
+                                        #   on every other harness. See LLM Backends, "Auto mode"
       max_concurrent: 4                 # optional — live harness processes on this host at once
                                         #   (default 4), for each kind of caller: the seats, Ask
                                         #   Crewlet with the Advisor, Ask Crewlet's web searches,
@@ -848,9 +865,11 @@ stream:
                                     #   naming the field, the bytes it needed
                                     #   and the bytes the broker had. Every one
                                     #   of them is the value a stream is
-                                    #   CREATED with: editing it later changes
-                                    #   nothing until `crewlet retention
-                                    #   set-capacity` does.
+                                    #   CREATED with. A log that exists takes
+                                    #   another from the whole fleet, with no
+                                    #   restart (guides/node-settings.md,
+                                    #   "Settings of the whole fleet"):
+                                    #   crewlet fleet set stream.tracker_log_max_bytes=16GiB
                                     #   WHAT THE BROKER CAN GRANT is
                                     #   `store_max_bytes` wherever you set one,
                                     #   and Tier A refuses a limit smaller than
@@ -1089,8 +1108,8 @@ stream:
                                     #   8.1 GiB). Once the streams exist, the
                                     #   ratio the two logs' bytes_per_day
                                     #   show in `crewlet retention status` is
-                                    #   its own, and `crewlet retention
-                                    #   set-capacity` moves this log to it
+                                    #   its own, and `crewlet fleet set` moves
+                                    #   this log to it
                                     #   (guides/replication.md, "What the code
                                     #   log's reservation costs"). A push
                                     #   record names its pack and never
@@ -1107,10 +1126,8 @@ stream:
                                     #   that hosts no code
                                     #   and is short of broker room sets the
                                     #   1 GiB floor (1073741824) BEFORE the
-                                    #   first boot; a stream that exists keeps
-                                    #   its ceiling, so after it `crewlet
-                                    #   retention set-capacity` is what lowers
-                                    #   this one and raises another
+                                    #   first boot; after it `crewlet fleet set`
+                                    #   lowers this one and raises another
   # tracker_retention:              # when the log may be trimmed. Every term
                                     #   here is a statement about the OPERATOR's
                                     #   estate rather than the company's policy,
@@ -1295,10 +1312,10 @@ store:
                                     #   broker's limit and what its state logs'
                                     #   five eighths and a 1 GiB coordination
                                     #   floor leave. A full bucket refuses
-                                    #   uploads, never the fleet's leases. A
-                                    #   data node raises an existing bucket to
-                                    #   a larger figure at boot where the
-                                    #   broker has room, and never lowers it.
+                                    #   uploads, never the fleet's leases. The
+                                    #   figure a bucket is CREATED with: one that
+                                    #   exists takes another by `crewlet fleet
+                                    #   set store.objects.nats_max_bytes=…`.
                                     #   REFUSED with backend s3
   #   s3:                           #   REFUSED unless backend is s3
   #     endpoint: ""                #   the S3 API's base URL; empty is Amazon
@@ -2354,7 +2371,7 @@ code:
       import: { url: "https://forge.example.com/acme/api.git", credential: "${LEGACY_API_TOKEN}" }   # read at its create
 ```
 
-`code.backend` is `gitlet` or `none`; unset is `none` (no vendor block names a host the engine runs in Gitlet's place). Any other value is refused. `gitlet` turns on **Gitlet**, the engine's own git host. Only that setting is published to every signed-in reader, as [`services.code` on the org answer](../reference/api-endpoints.md#get-org), because it decides whether the dashboard draws its Gitlet workspace. Access is the Gitlet permission (`gitlet`), given to a person, a token or a service account like every [app](../concepts/identity-and-access.md#access-admin-and-one-permission-per-app), and held by every agent seat. Refs and packs are records on the code log; every data node runs a **committer** that decides the pushes asked of it. A push goes to its repository's committer, the first data node in a rendezvous order of the repository's id; if it stops or answers nothing, the runner-up takes over with the same push id. A node in a [maintenance mode](../guides/retention.md#the-three-modes) decides none and refuses a push as a node that ran nothing; while the whole fleet is in one, no push is committed. Like `tracker.backend`, it is part of a node's **native runtime**, built once per process from the first company the node runs: a node that has run no company yet starts Gitlet at the activation, no restart; on every other node a revision turning it on or off takes effect at each node's restart, said by a `native_backend_needs_restart` warning naming `code.backend` (see [A native backend changes at a restart](../concepts/control-plane.md#a-native-backend-changes-at-a-restart)). Its log, like every state log, runs on every data node from boot whether or not the company hosts code, on the stream that survives a restart (above).
+`code.backend` is `gitlet` or `none`; unset is `none` (no vendor block names a host the engine runs in Gitlet's place). Any other value is refused. `gitlet` turns on **Gitlet**, the engine's own git host. Only that setting is published to every signed-in reader, as [`services.code` on the org answer](../reference/api-endpoints.md#get-org), because it decides whether the dashboard draws its Gitlet workspace. Access is the Gitlet permission (`gitlet`), given to a person, a token or a service account like every [app](../concepts/identity-and-access.md#access-admin-and-one-permission-per-app), and held by every agent seat. Refs and packs are records on the code log; every data node runs a **committer** that decides the pushes asked of it. A push goes to its repository's committer, the first data node in a rendezvous order of the repository's id; if it stops or answers nothing, the runner-up takes over with the same push id. A node in [maintenance mode](../concepts/object-store.md#maintenance-mode) decides none and refuses a push as a node that ran nothing; while the whole fleet is in one, no push is committed. Like `tracker.backend`, it is part of a node's **native runtime**, built once per process from the first company the node runs: a node that has run no company yet starts Gitlet at the activation, no restart; on every other node a revision turning it on or off takes effect at each node's restart, said by a `native_backend_needs_restart` warning naming `code.backend` (see [A native backend changes at a restart](../concepts/control-plane.md#a-native-backend-changes-at-a-restart)). Its log, like every state log, runs on every data node from boot whether or not the company hosts code, on the stream that survives a restart (above).
 
 **Where git is served is Tier A's.** A node with the `gitlet` [role](../concepts/configuration.md#noderoles) (every node declaring no roles) builds Gitlet when its runtime is built for a company setting `code.backend: gitlet`: a disposable cache of the repositories on its own disk, sized and placed by the node's [`gitlet` block](#tier-a), and git 2.55 or newer on its `PATH` (a client needs 2.40), checked at boot; an older git refuses to start, naming version and path. The role needs `ingress`, since git is served on the API listener.
 

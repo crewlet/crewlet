@@ -87,6 +87,10 @@ type rig struct {
 	// startsTrusted is a harness a run starts in a checkout only where its seat trusts that
 	// one's config, by settings of the checkout it reads as Claude Code's.
 	startsTrusted bool
+	// unreviewed is the environment in which a harness with an auto mode of its own that this
+	// build turns on asks no model for a review itself, where its vendor's server makes none
+	// ([fact.reviewsItsSteps]).
+	unreviewed map[string]string
 	// installsItself is a harness that fetches parts of itself as it first runs
 	// in a home, so it is never given a stand-in for the internet.
 	installsItself bool
@@ -147,6 +151,7 @@ var rigs = map[string]rig{
 		// (claudeBoxBytes) before it takes a session for whole.
 		edge:           &edge{slack: 200, counts: claudeCounts},
 		startsTrusted:  true,
+		unreviewed:     map[string]string{"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"},
 		startHook:      map[string]string{".claude/settings.json": `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"true"}]}]}}`},
 		delegates:      "Agent",
 		outsideImports: map[string]string{".claude.json": `{"projects":{"{WORK}":{"hasClaudeMdExternalIncludesApproved":true}}}`},

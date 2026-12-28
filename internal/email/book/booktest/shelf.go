@@ -138,7 +138,7 @@ func (s *Shelf) Tried(m email.Message, o email.Outcome) email.Message {
 func (s *Shelf) step(m email.Message, o email.Outcome) email.Message {
 	s.t.Helper()
 	by := uuid.NewString()
-	if _, err := s.Claim(context.Background(), m.ID, by); err != nil {
+	if _, err := s.Claim(context.Background(), s.Find(m.ID), by); err != nil {
 		s.t.Fatalf("claim an email that is %s: %v", m.State, err)
 	}
 	if err := s.End(context.Background(), m.ID, by, o); err != nil {

@@ -32,18 +32,15 @@
 // RESERVATION of its own, granted by the broker at create time, and how
 // close it is to full is what [Backend.Usage] answers, feeding the bucket
 // gauges and objects_bucket_near_ceiling.
-// [Backend.Raise] lifts it and never lowers it: the engine raises it to a
-// larger store.objects.nats_max_bytes at a data node's boot, where the broker
-// can grant the difference beside what the logs and coordination keep.
 //
 // A bucket found without a ceiling is refused naming the `nats stream update`
-// that bounds it; [Open] keeps the ceiling an existing bucket holds, so a
-// smaller figure in config never shrinks one. Unset, the engine derives the
-// figure: the smaller of a quarter of the broker's limit and what the state
-// logs' five eighths and a 1 GiB coordination floor leave. A raise the broker
-// cannot grant without breaking that floor is refused, and the engine raises
-// objects_bucket_raise_refused. A full bucket answers [objstore.ErrFull] inside
-// an [objstore.Full] naming [FullRemedy]. [Backend.Seal] makes the bucket
+// that bounds it; [Open] keeps the ceiling an existing bucket holds, whatever a
+// node's file says: it has another once the whole fleet is set to one
+// (store.objects.nats_max_bytes, `crewlet fleet set`). Unset, the engine
+// derives the figure a bucket is created with: the smaller of a quarter of the
+// broker's limit and what the state logs' five eighths and a 1 GiB coordination
+// floor leave. A full bucket answers [objstore.ErrFull] inside an
+// [objstore.Full] naming [FullRemedy]. [Backend.Seal] makes the bucket
 // read-only for good once `crewlet objects migrate --to s3` has moved the
 // fleet off it. The bucket advertises no presign: every byte goes through the
 // node.
@@ -420,7 +417,7 @@ type Config struct {
 	// required, since a bucket with no ceiling is the failure the package
 	// doc describes. Open applies it to a bucket that exists only when that
 	// bucket holds NO ceiling and the figure is explicit ([checkCeiling]);
-	// raising one that holds a ceiling is [Backend.Raise]'s.
+	// another for one that holds a ceiling is the whole fleet's to be set to.
 	MaxBytes int64
 
 	// Explicit says MaxBytes is what an operator wrote rather than what the
@@ -660,7 +657,7 @@ func checkLink(cfg Config) error {
 
 // checkCeiling refuses a bucket holding NO ceiling where this node's figure is
 // derived, naming store.objects.nats_max_bytes ([boundBucket]) and `nats stream
-// update`; a bucket holding one is the engine's to raise ([Backend.Raise]).
+// update`; a bucket holding one keeps it.
 func checkCeiling(_ context.Context, held int64, cfg Config) error {
 	if held > 0 {
 		return nil
@@ -682,8 +679,9 @@ func lookupBucket(ctx context.Context, js jetstream.JetStream, timing jsprovisio
 }
 
 // boundBucket gives a bucket that holds no ceiling the one an operator wrote
-// in store.objects.nats_max_bytes, the one reservation gesture an embedded
-// broker can take. Only the ceiling changes: everything else the bucket's
+// in store.objects.nats_max_bytes: a node doesn't start beside one that has
+// none, so nobody could carry out what the whole fleet is set to. Only the
+// ceiling changes: everything else the bucket's
 // stream holds is written back as it was read. The broker grants the
 // reservation in full or refuses it, and a refusal stops the boot with the
 // broker's reason, as a create the broker cannot grant does.
@@ -785,17 +783,15 @@ func createBucket(ctx context.Context, js jetstream.JetStream, timing jsprovisio
 }
 
 // FullRemedy is the room the bucket needs once it holds its whole reservation
-// ([objstore.Full.Remedy]): three gestures, each an operator's. A raised
-// store.objects.nats_max_bytes reaches the bucket at a data node's boot
-// ([Backend.Raise]), on every broker, the embedded one with no listener too.
-const FullRemedy = "an operator makes room: raises store.objects.nats_max_bytes " +
-	"and restarts a data node, moves the files to a bucket (crewlet objects " +
-	"migrate -to s3), or lets the collector remove what nothing names"
+// ([objstore.Full.Remedy]): three gestures, each an operator's.
+const FullRemedy = "an operator makes room: gives the bucket more (crewlet fleet " +
+	"set store.objects.nats_max_bytes=…), moves the files to a bucket of its own " +
+	"(crewlet objects migrate -to s3), or lets the collector remove what nothing names"
 
 // Usage answers how much of the bucket's reservation its objects take, from
 // the stream's own state and configuration: the ceiling the BROKER enforces,
-// never the figure this node was configured with, which a bucket that exists
-// holds only once a data node has raised it to that figure.
+// never the figure this node was configured with, which only a bucket that
+// isn't there yet is made with.
 //
 // Bytes counts every message the stream holds (pieces and metadata, and the
 // pieces of an upload in flight) because that is what the broker holds
@@ -806,49 +802,6 @@ func (b *Backend) Usage(ctx context.Context) (objstore.Usage, error) {
 		return objstore.Usage{}, fmt.Errorf("natsobj: read the %s stream's usage: %w", Stream, err)
 	}
 	return objstore.Usage{Bytes: int64(info.State.Bytes), MaxBytes: info.Config.MaxBytes}, nil
-}
-
-// ErrNoRoom is a raise of the bucket's reservation the broker refused for want
-// of room: nothing changed, and the bucket keeps the reservation it held.
-var ErrNoRoom = errors.New("natsobj: the broker cannot reserve the raised byte ceiling")
-
-// ErrSealed is a raise asked of a bucket [Backend.Seal] closed for good.
-var ErrSealed = errors.New("natsobj: the bucket is sealed, so its reservation is never " +
-	"raised: its files moved to another store")
-
-// Raise lifts the bucket's reservation to maxBytes in one update of the stream's
-// configuration as its leader holds it, only MaxBytes changed, and answers the
-// one it holds after. It never lowers one. A refusal is [ErrNoRoom] or
-// [ErrSealed]; any other error leaves the outcome unknown.
-func (b *Backend) Raise(ctx context.Context, maxBytes int64) (int64, error) {
-	info, err := b.info(ctx)
-	if err != nil {
-		return 0, fmt.Errorf("natsobj: read the %s stream before raising its reservation: %w", Stream, err)
-	}
-	cfg := info.Config
-	held := cfg.MaxBytes
-	switch {
-	case held <= 0 || held >= maxBytes:
-		return held, nil
-	case cfg.Sealed:
-		return held, ErrSealed
-	}
-	cfg.MaxBytes = maxBytes
-	var stream jetstream.Stream
-	err = b.timing.Write(ctx, func(ctx context.Context) error {
-		var updateErr error
-		stream, updateErr = b.js.UpdateStream(ctx, cfg)
-		return updateErr
-	}, nil)
-	switch {
-	case jsprovision.OutOfCapacity(err):
-		return held, fmt.Errorf("natsobj: raise the %s bucket from %d to %d bytes: %w: %w",
-			Bucket, held, maxBytes, ErrNoRoom, err)
-	case err != nil:
-		return held, fmt.Errorf("natsobj: raise the %s bucket from %d to %d bytes: %w",
-			Bucket, held, maxBytes, err)
-	}
-	return stream.CachedInfo().Config.MaxBytes, nil
 }
 
 // Seal makes the bucket read-only for good: the broker refuses every put and

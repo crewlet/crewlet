@@ -230,8 +230,9 @@ func leadChain(o *org.Organization, seat *org.Role) []string {
 // ([builtin.AskAndWait]). The roster and manager are handles, so a `to` copying
 // either resolves through [exactTiers] rather than falling back. Beside it go
 // the PEOPLE who lead the seat, to whom a browser seat's brief sends its run:
-// the manager this text names may be an agent.
-func askBrief(o *org.Organization, seat *org.Role) sandbox.AskBrief {
+// the manager this text names may be an agent. A run whose harness reviews its steps, reviewed,
+// is told what that goes by too ([reviewBrief]).
+func askBrief(o *org.Organization, seat *org.Role, reviewed *sandbox.AutoMode) sandbox.AskBrief {
 	var roster, leads []string
 	manager := ""
 	if o != nil && seat != nil {
@@ -254,13 +255,17 @@ func askBrief(o *org.Organization, seat *org.Role) sandbox.AskBrief {
 	if manager != "" {
 		named = append(named, "Your manager: "+manager+".")
 	}
-	return sandbox.AskBrief{Leads: leads, Text: func(tools []string) string {
+	brief := sandbox.AskBrief{Leads: leads, Text: func(tools []string) string {
 		return strings.Join(append([]string{"## When you need a person's answer", askFirst, askWays(tools)}, named...), "\n")
 	}}
+	if reviewed != nil {
+		brief.Reviewed = func(mayAsk bool) string { return reviewBrief(reviewed.People, mayAsk) }
+	}
+	return brief
 }
 
-// askFirst is when a run asks: its harness holds back no step of its own, so what it may
-// change is what its work asks for and what whoever asked has allowed in words.
+// askFirst is when a run asks: what it may change is what its work asks for and what whoever
+// asked has allowed in words, whether or not its harness holds a step back for it.
 const askFirst = "Ask before you change something this work doesn't ask for. The steps the work itself takes need no " +
 	"question, nor does anything whoever asked for it said you may do."
 

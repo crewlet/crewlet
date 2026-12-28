@@ -57,9 +57,10 @@ func (e *Engine) installEpoch(ctx context.Context, c *Company) {
 		// Its chart as Gitlet judges a seat by, built at the first agent
 		// read that asks rather than at every apply.
 		c.roster = rosterOf(c)
-		// And which rules of email it breaks, asked at the first question.
+		// And which rules of email it breaks and what checks its email, asked at the first
+		// question.
 		if c.Config != nil {
-			c.emailRules = e.emailRulesOf(ctx, c.Config.ValidateEmail)
+			c.emailRules, c.emailModels = e.emailRulesOf(ctx, c.Config.ValidateEmail), emailModels(c.Config)
 		}
 	}
 	if c != nil && !e.indexes(c) {

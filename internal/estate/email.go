@@ -40,7 +40,7 @@ type EmailWriter interface {
 	Take(ctx context.Context, a email.Arrival, file *objstore.Object) (emaildomain.Decided, error)
 	Write(ctx context.Context, d email.Draft, file *objstore.Object) (emaildomain.Decided, error)
 	Close(ctx context.Context, id uuid.UUID, noMail bool) (emaildomain.Decided, error)
-	Claim(ctx context.Context, id uuid.UUID, by string) (emaildomain.Decided, error)
+	Claim(ctx context.Context, seen email.Message, by string) (emaildomain.Decided, error)
 	Ahead(ctx context.Context, id uuid.UUID, by string) (emaildomain.Decided, error)
 	End(ctx context.Context, id uuid.UUID, by string, o email.Outcome) (emaildomain.Decided, error)
 	Delete(ctx context.Context, f email.Filter, goesOn bool) (emaildomain.Decided, error)
@@ -213,10 +213,12 @@ var opEmailClose = define("email.close", opIdempotentWrite, emailDomain, false,
 		return w.Close(ctx, a.ID, a.NoMail)
 	})
 
-// emailClaimArgs names an email and one claim of it.
+// emailClaimArgs names an email, how it stood for whoever claims it, and the claim.
 type emailClaimArgs struct {
-	ID uuid.UUID
-	By string
+	ID       uuid.UUID
+	State    email.State
+	Rewrites int
+	By       string
 }
 
 var opEmailClaim = define("email.claim", opIdempotentWrite, emailDomain, false,
@@ -225,11 +227,17 @@ var opEmailClaim = define("email.claim", opIdempotentWrite, emailDomain, false,
 		if err != nil {
 			return emaildomain.Decided{}, err
 		}
-		return w.Claim(ctx, a.ID, a.By)
+		return w.Claim(ctx, email.Message{ID: a.ID, State: a.State, Rewrites: a.Rewrites}, a.By)
 	})
 
+// emailAheadArgs names an email and the claim that its last bytes are to go under.
+type emailAheadArgs struct {
+	ID uuid.UUID
+	By string
+}
+
 var opEmailAhead = define("email.ahead", opIdempotentWrite, emailDomain, false,
-	func(ctx context.Context, b Backend, _ *Actor, a emailClaimArgs) (emaildomain.Decided, error) {
+	func(ctx context.Context, b Backend, _ *Actor, a emailAheadArgs) (emaildomain.Decided, error) {
 		w, err := b.emailWriter()
 		if err != nil {
 			return emaildomain.Decided{}, err
@@ -331,14 +339,15 @@ func (x Emails) Close(ctx context.Context, id uuid.UUID, noMail bool) (emaildoma
 	return x.decided(call(ctx, x.r, opEmailClose, nil, emailCloseArgs{ID: id, NoMail: noMail}))
 }
 
-// Claim takes the next step of an email.
-func (x Emails) Claim(ctx context.Context, id uuid.UUID, by string) (emaildomain.Decided, error) {
-	return x.decided(call(ctx, x.r, opEmailClaim, nil, emailClaimArgs{ID: id, By: by}))
+// Claim takes the next step of an email. Of what its caller saw of that, only what the claim is
+// held to goes to another node.
+func (x Emails) Claim(ctx context.Context, seen email.Message, by string) (emaildomain.Decided, error) {
+	return x.decided(call(ctx, x.r, opEmailClaim, nil, emailClaimArgs{ID: seen.ID, State: seen.State, Rewrites: seen.Rewrites, By: by}))
 }
 
 // Ahead asks whether the last bytes of a delivery may go.
 func (x Emails) Ahead(ctx context.Context, id uuid.UUID, by string) (emaildomain.Decided, error) {
-	return x.decided(call(ctx, x.r, opEmailAhead, nil, emailClaimArgs{ID: id, By: by}))
+	return x.decided(call(ctx, x.r, opEmailAhead, nil, emailAheadArgs{ID: id, By: by}))
 }
 
 // End says how a step ended.

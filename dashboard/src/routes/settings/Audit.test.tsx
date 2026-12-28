@@ -816,7 +816,7 @@ test("a node told to restart is a row about that node", async () => {
           type: "node_ordered",
           actor: "ada",
           failed: false,
-          summary: "ada told node-b to restart in seal mode",
+          summary: "ada told node-b to restart in maintenance mode",
           tags: { node: "node-a", action: "restart", ordered_node: "node-b" },
         }),
       ],
@@ -826,7 +826,7 @@ test("a node told to restart is a row about that node", async () => {
   });
   mount();
   await waitFor(() =>
-    expect(screen.getByText("Told node-b to restart in seal mode.")).toBeTruthy(),
+    expect(screen.getByText("Told node-b to restart in maintenance mode.")).toBeTruthy(),
   );
   const row = screen.getByText("node restart").closest(".crewlet-data-grid__row") as HTMLElement;
   expect(within(row).getByRole("link", { name: "node-b" }).getAttribute("href")).toBe(
@@ -838,7 +838,8 @@ test("a node told to restart is a row about that node", async () => {
 // A CHANGE OF WHAT THE WHOLE FLEET HAS ONE VALUE OF IS A ROW ABOUT EVERY NODE, and not about the
 // one that took the request, which is the row's own node.
 //
-// Mutation: read the row's node for its subject, or leave the type out of what is read.
+// Mutation: read the row's node for its subject, leave the type out of what is read, or lead to the
+// page's other view.
 test("a change of the whole fleet's settings is a row about every node", async () => {
   serving({
     events: {
@@ -863,7 +864,9 @@ test("a change of the whole fleet's settings is a row about every node", async (
     ).toBeTruthy(),
   );
   const row = screen.getByText("fleet settings").closest(".crewlet-data-grid__row") as HTMLElement;
-  expect(within(row).getByText("Every node")).toBeTruthy();
+  expect(within(row).getByRole("link", { name: "Every node" }).getAttribute("href")).toBe(
+    "#/settings/nodes?view=settings",
+  );
   expect(within(row).getByText("Nodes")).toBeTruthy();
 });
 

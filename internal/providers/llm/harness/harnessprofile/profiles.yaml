@@ -1454,6 +1454,11 @@ qwen-code:
   local_tools: denied
   host_tools:
     web: [web_fetch, web_search]
+    # Offered from 0.33.1 on, and kept: permissions.deny could take it out, and
+    # nothing asks for that.
+    leftovers:
+      - names: [get_context_remaining]
+        why: "says how full the call's own context window is, and reaches nothing else"
     # Every request goes through the proxy it is told of, a loopback address's
     # too (measured on 0.31.1). Alone it fetches a loopback, private or
     # link-local address.

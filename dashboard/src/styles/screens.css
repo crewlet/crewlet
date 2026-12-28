@@ -925,6 +925,11 @@
 .alarm-title {
   font-weight: var(--font-weight-semibold);
   color: var(--color-text-primary);
+  overflow-wrap: anywhere;
+}
+/* A name in it may be wider than a phone, and a link is kept on one line. */
+.alarm-title .t-link {
+  white-space: normal;
 }
 
 /* An alarm's measurement, the logs it stands on and its remedy, spaced by the
@@ -8992,6 +8997,10 @@ a.decision-key:hover,
 .setting-value-refused {
   font-weight: var(--font-weight-regular);
   color: var(--color-text-tertiary);
+}
+/* What keeps the whole fleet from a value that somebody set for it. */
+.setting-value-stuck {
+  color: var(--color-feedback-warning-ink);
 }
 /* A NODE'S CHANGES NOT MADE YET: their bar stands at the window's foot on a wide
    screen too, after the last card once that is in view. The list is longer than

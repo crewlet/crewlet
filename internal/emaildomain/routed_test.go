@@ -224,16 +224,17 @@ func TestAQuestionBehindADecisionKnowsOfIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	says := func(claim string, word email.Word) {
+	says := func(claim string, rewrites int, word email.Word) {
 		t.Helper()
-		if _, err := from.Claim(t.Context(), first.ID, claim); err != nil {
+		seen := email.Message{ID: first.ID, State: email.StateChecking, Rewrites: rewrites}
+		if _, err := from.Claim(t.Context(), seen, claim); err != nil {
 			t.Fatal(err)
 		}
 		if err := from.End(t.Context(), first.ID, claim, email.Outcome{Word: word}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	says("check 1", email.WordRewriteSecret)
+	says("check 1", 0, email.WordRewriteSecret)
 	if s, err := from.Await(t.Context(), first.ID); err != nil || s.State != email.StateRewrite {
 		t.Fatalf("the premise: the first words stand %+v, %v", s, err)
 	}
@@ -259,7 +260,7 @@ func TestAQuestionBehindADecisionKnowsOfIt(t *testing.T) {
 		t.Fatalf("rows that lack the other words say of them %+v", s)
 	}
 	open()
-	says("check 2", email.WordSend)
+	says("check 2", 1, email.WordSend)
 	if s := <-waits; s.Word != email.WordSend {
 		t.Errorf("about its other words the agent hears %+v", s)
 	}

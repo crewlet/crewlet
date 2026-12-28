@@ -47,7 +47,7 @@ func (c SettingClass) Valid() bool { return slices.Contains(SettingClasses(), c)
 type SettingRule struct {
 	Class SettingClass `json:"class"`
 	// How is where a [SettingProcedure]'s steps are, or how a [SettingFleet] is changed, a page and its
-	// heading's anchor: "docs/guides/retention.md#changing-a-logs-ceiling". Empty for the other classes.
+	// heading's anchor: "docs/guides/node-settings.md#moving-a-nodes-files". Empty for the other classes.
 	How string `json:"how,omitempty"`
 }
 
@@ -71,9 +71,10 @@ var openSettings = []string{
 	"gitlet.max_checks", "gitlet.max_processes", "gitlet.max_transfers",
 	"logging.level", "logging.format", "logging.stderr",
 	"logging.file.level", "logging.file.format", "logging.file.max_size_mb", "logging.file.max_backups",
+	"mail.port",
 	"node.roles", "node.labels", "node.max_concurrent", "node.boxes.max_cores", "node.boxes.max_memory_mib",
 	"retention.backup_owner",
-	"store.max_open_conns", "store.busy_timeout_seconds", "store.snapshot_dir", "store.objects.nats_max_bytes",
+	"store.max_open_conns", "store.busy_timeout_seconds", "store.snapshot_dir",
 	"stream.debug", "stream.sync", "stream.store_max_bytes",
 	"stream.tracker_retention.min_age", "stream.tracker_retention.backup_max_age",
 	"stream.tracker_retention.backup_floor", "stream.tracker_retention.snapshot_interval",
@@ -84,7 +85,7 @@ var openSettings = []string{
 var personSettings = []string{
 	// Who gets in, and at what address.
 	"api.auth", "operate", "api.trusted_proxies",
-	"api.host", "api.public.host", "api.artifacts.host",
+	"api.host", "api.public.host", "api.artifacts.host", "mail.host",
 	"api.external_url", "api.public.external_url", "api.artifacts.external_url",
 	// Where a credential or the company's data goes on another machine.
 	"stream.credentials", "stream.token", "stream.tls",
@@ -101,7 +102,14 @@ var personSettings = []string{
 
 // fleetSettings are the settings of [FleetSettings], each with what carries it out in the engine's duty for it
 // (internal/engine/fleetsettings.go).
-var fleetSettings = []string{"stream.event_retention_hours", "stream.replicas"}
+var fleetSettings = []string{
+	"store.objects.nats_max_bytes", "stream.event_retention_hours", "stream.replicas",
+	"stream.access_log_max_bytes", "stream.advisor_log_max_bytes", "stream.artifact_data_log_max_bytes",
+	"stream.artifacts_log_max_bytes", "stream.assistant_log_max_bytes", "stream.atlas_log_max_bytes",
+	"stream.chat_log_max_bytes", "stream.code_log_max_bytes", "stream.email_log_max_bytes",
+	"stream.executor_log_max_bytes", "stream.iam_log_max_bytes", "stream.pages_log_max_bytes",
+	"stream.tracker_log_max_bytes", "stream.usage_log_max_bytes",
+}
 
 // dataRole is `node.roles` where a change gives the node the data role or takes it away, the one role that
 // is a promise about the disk ([placement.RoleData]).
@@ -121,12 +129,6 @@ var procedureSettings = map[string][]string{
 	"docs/guides/fleet.md#what-a-fleet-needs":                                        {"coordination.type"},
 	"docs/guides/node-settings.md#moving-a-nodes-files":                              {"store.path", "store.replicated_path", "stream.store_dir"},
 	"docs/guides/node-settings.md#giving-a-node-another-id":                          {"node.id"},
-	"docs/guides/retention.md#changing-a-logs-ceiling": {
-		"stream.access_log_max_bytes", "stream.advisor_log_max_bytes", "stream.artifact_data_log_max_bytes",
-		"stream.artifacts_log_max_bytes", "stream.assistant_log_max_bytes", "stream.atlas_log_max_bytes",
-		"stream.chat_log_max_bytes", "stream.code_log_max_bytes", "stream.email_log_max_bytes",
-		"stream.executor_log_max_bytes", "stream.iam_log_max_bytes", "stream.pages_log_max_bytes",
-		"stream.tracker_log_max_bytes", "stream.usage_log_max_bytes"},
 }
 
 // settingRules is every rule, by the setting or the block it is for.

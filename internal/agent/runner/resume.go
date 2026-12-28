@@ -174,7 +174,8 @@ const UnfinishedNote = "This call's outcome is unknown: its turn stopped waiting
 // ([turnctx.SeededCall.Unknown]); another digestless one is seeded by its
 // canonical args through this surface ([tools.Surface.ArgsOf]), as later
 // calls are: records keep the model's spelling ("Draft" after "draft").
-func seedCalls(calls *turnctx.CallLog, surface *tools.Surface, history []ledger.Iteration, round roundCalls) {
+func seedCalls(turn *turnctx.Turn, surface *tools.Surface, history []ledger.Iteration, round roundCalls) {
+	calls, seen := turn.CallLog(), turn.Answers()
 	groups := [][]ledger.Call{bridgedLedger(round.bridged), bridgedLedger(round.unfinished)}
 	tallies := [][]ledger.Elided{round.elided}
 	for _, iteration := range history {
@@ -184,6 +185,9 @@ func seedCalls(calls *turnctx.CallLog, surface *tools.Surface, history []ledger.
 	universe := surface.Universe()
 	for _, group := range groups {
 		for _, call := range group {
+			if !call.Failed { // it answered, and this segment has nothing of that
+				seen.Lost(call.Name, 1)
+			}
 			switch {
 			case call.Withheld, (call.Unfinished || call.ArgsUnread) && call.Digest == "":
 				// No record holds these arguments.
@@ -201,6 +205,7 @@ func seedCalls(calls *turnctx.CallLog, surface *tools.Surface, history []ledger.
 	}
 	for _, tally := range tallies {
 		for _, e := range tally {
+			seen.Lost(e.Name, e.Calls-e.Failed)
 			if e.Name == "" {
 				calls.SeedUnknown(e.Calls)
 				continue

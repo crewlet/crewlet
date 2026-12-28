@@ -4,6 +4,39 @@ package metrics
 func emailInstruments() []Instrument {
 	return []Instrument{
 		{
+			Name: EmailDoorOpen, Kind: KindGauge, Unit: UnitCount,
+			Shows: "Whether this mail server takes email: 1 while its door is open, and 0 while one of its " +
+				"tests keeps it shut. There is none where the company has no email, or this node is no " +
+				"mail server. A 0 on every node is a company that nobody can write to: other mail servers " +
+				"keep their emails and come again for some days. `crewlet email status` says which " +
+				"test it is and what to do.",
+		},
+		{
+			Name: EmailConnections, Kind: KindCounter, Unit: UnitCount,
+			Attributes: []string{"outcome"},
+			Shows: "Connections of other mail servers to this one's port, by what became of each: `open`, " +
+				"or turned away with \"try again later\", as `closed` (it takes no email at the moment), " +
+				"`private_client` (it came from an address inside a network), `busy` (200 are open " +
+				"already) or `network_busy` (too many from one network). A run of `private_client` with " +
+				"no `open` is a load balancer or a router that hides who comes, and no email arrives: " +
+				"have it hand connections on with the address they came from.",
+		},
+		{
+			Name: EmailMessages, Kind: KindCounter, Unit: UnitCount,
+			Attributes: []string{"outcome"},
+			Shows: "Emails that other mail servers brought, and recipients of one that was turned away before " +
+				"its text, by what the other mail server heard. `accepted`, `held` (an agent does not " +
+				"get it), `dropped` (somebody else than the listed system or site wrote to its address, " +
+				"and nothing is kept), `automatic`, `returned` and `again` are a yes. `alone`, " +
+				"`unfinished` and what begins with `later_` are \"try again later\", by who had no " +
+				"answer: `later_dns`, `later_word` (no word from the check in time), `later_checks`, " +
+				"`later_book`, `later_directory`, `later_server`, `later_place`, `later_room`, " +
+				"`later_closed` (this server stopped taking email while it was brought) or " +
+				"`later_fault`, a fault in Crewlet. All others are a no for good, by the rule that said " +
+				"it: a run of `stopped` is the check at work, and one of `unproven` mostly senders that " +
+				"nobody knows. What agents send is in `crewlet.email.tries`.",
+		},
+		{
 			Name: EmailWorkerRuns, Kind: KindCounter, Unit: UnitCount,
 			Attributes: []string{"job", "outcome"},
 			Shows: "The walled-off processes that take emails in, open one or carry one, by `job` and " +
@@ -38,9 +71,33 @@ func emailInstruments() []Instrument {
 			Name: EmailStepDuration, Kind: KindHistogram, Unit: UnitMilliseconds,
 			Attributes: []string{"step"},
 			Shows: "How long this mail server took to take an email one step further, by the kind of " +
-				"`step`: `agents` hands an agent an email, or tells it of one of its own. That one " +
+				"`step`. `agents` hands an agent an email, or tells it of one of its own. That one " +
 				"waits for nobody outside, so where it gets slower the email log or the event stream " +
-				"does, and an agent hears late of what came for it.",
+				"does, and an agent hears late of what came for it. `checks` has a model look at an " +
+				"email that an agent wrote, and `deliveries` tries once to hand one to the other mail " +
+				"server, which may take its time over the answer: 15 minutes at most.",
+		},
+		{
+			Name: EmailTries, Kind: KindCounter, Unit: UnitCount,
+			Attributes: []string{"outcome"},
+			Shows: "Tries to deliver an email, by what each came to: `delivered`, `refused` (the other " +
+				"mail server will not take it), `later` (it may, and is tried again), `unsure` (it " +
+				"had all of the email and gave no answer, so it may get it twice), `unfit` (no server " +
+				"takes it as it is written, which is a fault in Crewlet) or `broke_off` (this machine " +
+				"or a stop ended the try, and nobody has the email). Many `refused` or `later` with few " +
+				"`delivered` are other mail servers that trust this one little: `crewlet email status` " +
+				"says whether the DNS entries stand.",
+		},
+		{
+			Name: EmailWaiting, Kind: KindGauge, Unit: UnitCount,
+			Attributes: []string{"step"},
+			Shows: "Emails that wait for a `step` (`agents`, `checks`, `deliveries`) that is due and " +
+				"that this mail server could take, or whose last one failed here, as it finds them once " +
+				"a minute, 1000 at most. What waits for a paused agent, for a later try, behind another " +
+				"email to the same domain or for a receiver whose mail server is slow is none of them. " +
+				"All mail servers count the same emails: read the largest number, and " +
+				"never the sum. It is about 0 while everything goes; the `email_not_sent` alarm fires " +
+				"where one has waited for 30 minutes.",
 		},
 		{
 			Name: EmailChecks, Kind: KindCounter, Unit: UnitCount,

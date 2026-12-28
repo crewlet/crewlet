@@ -99,9 +99,9 @@ func TestABootKeepsTheHarnessQueueOrSaysWhyNot(t *testing.T) {
 	}
 }
 
-// reservingHost is a broker whose queue stream holds what it reserves.
+// reservingHost is a broker whose queue stream holds what it reserves, and which answers nothing else.
 type reservingHost struct {
-	budgetHost
+	domainHost
 	stream string
 	holds  int64
 	err    error

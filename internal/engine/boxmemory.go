@@ -45,13 +45,14 @@ var ErrRunsFloorShort = errors.New("engine: this node's memory cannot hold the e
 
 // boxMemory is what the node sized its boxes' room by, its memory and where it
 // read it, the engine's other lines, the ones that it can do without among them (for its
-// modules' programs and for Ask Crewlet's box), and whether it serves Gitlet, and the room.
+// modules' programs, for Ask Crewlet's box and for its agents' email), and whether it serves
+// Gitlet, and the room.
 type boxMemory struct {
-	memory, engine      int64
-	programs, assistant int64
-	from                string
-	gitlet              bool
-	room                sandbox.BoxRoom
+	memory, engine             int64
+	programs, assistant, email int64
+	from                       string
+	gitlet                     bool
+	room                       sandbox.BoxRoom
 }
 
 // runsRoom is the room a node that keeps line bytes for its boxes has for the runs
@@ -124,7 +125,7 @@ func (e *Engine) boxesWanted(ctx context.Context, cfg *config.Company) error {
 	n.Runs = cfg.HostRuns()
 	floor, by := n.BoxFloor()
 	f := floors{memory: nodememory.Memory{Bytes: kept.memory, From: kept.from},
-		engine: kept.engine - kept.programs - kept.assistant, boxes: floor, harness: by}
+		engine: kept.engine - kept.programs - kept.assistant - kept.email, boxes: floor, harness: by}
 	if err := f.fit(e.boot); err != nil {
 		return err
 	}

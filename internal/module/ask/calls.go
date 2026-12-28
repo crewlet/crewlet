@@ -234,9 +234,8 @@ func (c *calls) passed(ctx context.Context, r protocol.Request) (call.Passed, er
 	if err != nil {
 		return call.Passed{}, err
 	}
-	body, files, err := c.body(ctx, r.Body)
-	return call.Passed{Method: r.Method, URL: r.URL, As: r.As, Where: r.Where, Agent: agent, Header: header, Body: body, Files: files,
-		Quiet: c.may.quiet}, err
+	out := call.Passed{Method: r.Method, URL: r.URL, As: r.As, Where: r.Where, Agent: agent, Header: header, Quiet: c.may.quiet}
+	return out, c.body(ctx, &out, r.Body)
 }
 
 // agent is whose own credential a request is signed with where its auth takes one:
@@ -265,29 +264,34 @@ func headers(of map[string]string) (http.Header, error) {
 	return out, nil
 }
 
-// body is a request's in one piece, but for the files in it.
-func (c *calls) body(ctx context.Context, pieces []protocol.Piece) (body []byte, files []call.Placed, err error) {
+// body puts r's body together, but for the files in it and what an earlier request brings.
+func (c *calls) body(ctx context.Context, r *call.Passed, pieces []protocol.Piece) error {
 	for _, p := range pieces {
 		switch {
 		case p.File != "":
 			f, err := c.file(p.File)
 			if err != nil {
-				return nil, nil, err
+				return err
 			}
-			files = append(files, call.Placed{At: len(body), File: f})
+			r.Files = append(r.Files, call.Placed{At: len(r.Body), File: f})
+		case p.From != "":
+			if !c.may.chained {
+				return protocol.Refusal("what an earlier request brings stands in what a plan writes alone: the program has the answers of its own")
+			}
+			r.Body, r.InBody = call.Append(r.Body, r.InBody, p.From)
 		case p.Secret != nil:
 			told, err := c.tell(ctx, *p.Secret)
 			if err != nil {
-				return nil, nil, err
+				return err
 			}
-			body = append(body, told...)
+			r.Body = append(r.Body, told...)
 		case p.Bytes != nil:
-			body = append(body, p.Bytes...)
+			r.Body = append(r.Body, p.Bytes...)
 		default:
-			body = append(body, p.Text...)
+			r.Body = append(r.Body, p.Text...)
 		}
 	}
-	return body, files, nil
+	return nil
 }
 
 // file is the one of the call at place, for a body to hold.

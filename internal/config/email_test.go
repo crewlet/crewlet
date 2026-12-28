@@ -445,6 +445,9 @@ email:
       What we pay: "gross" and net.
   budget: {received: {day: 200, month: 4000}, sent: {day: 1000}}
   seat_budget: {sent: {day: 100}}
+  systems:
+    - {name: Bills, from: billing.example.net, agent: maya, task: 'File this bill and tell "Jane".'}
+  signups: [tool.example.com]
 `)
 	if left := unset(reflect.ValueOf(original.Email)); len(left) > 0 {
 		t.Errorf("the document here writes nothing of %q, so nothing shows that they survive", left)

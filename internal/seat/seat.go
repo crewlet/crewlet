@@ -248,6 +248,9 @@ var unmannedHints = map[placement.NodeRole]string{
 	placement.RoleIngress: "no live node serves the HTTP API, so no webhook from any " +
 		"integration reaches this company and the dashboard is down. " +
 		"Give a node the 'ingress' role.",
+	placement.RoleMail: "no live node is a mail server, so nothing takes or sends the agents' email: " +
+		"whoever writes to one is told after a few days that it could not be delivered. " +
+		"Give a node the 'mail' role (it needs 'data').",
 	placement.RoleSeats: "no live node runs agents, so every trigger queues up unread. " +
 		"Give a node the 'seats' role.",
 	placement.RoleWorkers: "no live node runs the company-wide duties, so nothing fires on " +

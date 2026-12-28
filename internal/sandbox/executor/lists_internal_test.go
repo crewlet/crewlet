@@ -127,6 +127,7 @@ func TestAListInAHarnesssRecordCostsItsReaderOneElementAtATime(t *testing.T) {
 		result = `{"type":"user","message":{"role":"user","content":[{"type":"tool_result",` +
 			`"tool_use_id":"toolu_test","is_error":true,"content":[`
 		ending = `{"type":"result","subtype":"error_during_execution","is_error":true,"errors":[`
+		denied = `{"type":"result","subtype":"success","is_error":false,"permission_denials":[`
 		tool   = `[{"type":"tool","name":"bash","state":{"status":"completed","content":[`
 	)
 	for name, tc := range map[string]struct {
@@ -136,6 +137,7 @@ func TestAListInAHarnesssRecordCostsItsReaderOneElementAtATime(t *testing.T) {
 		"a run's event stream, a message's blocks":     {head: reply, tail: `]}}`, read: stream},
 		"a run's event stream, a failed call's result": {head: result, tail: `]}]}}`, read: stream},
 		"a run's event stream, its result's errors":    {head: ending, tail: `]}`, read: stream},
+		"a run's event stream, the steps refused":      {head: denied, tail: `]}`, read: stream},
 		"a run's result, its errors":                   {head: ending, tail: `]}`, read: parse},
 		"a Claude Code transcript, a message's blocks": {head: reply, tail: `]}}`, read: transcript},
 		"a Claude Code transcript, a call's result":    {head: result, tail: `]}]}}`, read: transcript},

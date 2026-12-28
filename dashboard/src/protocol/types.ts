@@ -2781,68 +2781,6 @@ export interface RetentionReport {
   snapshots: RetentionSnapshot[];
   replica: RetentionReplica;
   alarms: RetentionAlarm[];
-  /**
-   * Every capacity operation currently holding the fleet, the oldest first,
-   * ABSENT when there is none. Maintenance stops every publisher on every
-   * node — no seats, no duties, no scheduler, no write routes — and it was
-   * visible on no screen at all: an operator watching a company go quiet had
-   * nothing to look at that said why. EVERY ONE, because a window is per log
-   * and two can be open at once, each waiting on its own nodes.
-   */
-  maintenance?: RetentionMaintenance[];
-  /**
-   * Every log whose capacity window this node couldn't read, ABSENT when it
-   * read every one. Not a log with no window: the read that fails is the
-   * coordination read, and that outage is when somebody opens this screen to
-   * ask why the company has gone quiet.
-   */
-  maintenance_unread?: string[];
-}
-
-/** One open capacity operation. */
-export interface RetentionMaintenance {
-  stream: string;
-  operation_id: string;
-  /** Where it stands, and which write-then-seal cycle it is on. */
-  phase: string;
-  attempt: number;
-  target_max_bytes: number;
-  original_max_bytes: number;
-  since: string;
-  /** Who opened it, and the credential they opened it through. */
-  by?: string;
-  operator_id?: string;
-  /**
-   * The nodes the window's next step is still waiting for: at `opened`, those
-   * with no restart into a maintenance mode recorded; from the baseline to the
-   * seal, those whose acknowledgement the seal is still waiting for; and once
-   * it has sealed, none, since nothing after it waits on a node. EMPTY IS NOT
-   * UNKNOWN: an
-   * operation with nobody outstanding is one waiting on its operator, which is
-   * the state somebody finding this most needs to see.
-   */
-  participants_missing?: string[];
-  /**
-   * The nodes whose admission keeps a window at `opened` from sending
-   * anything. Empty past `opened`, where nothing reads one.
-   */
-  admissions_blocking?: string[];
-  /**
-   * The registers `participants_missing` and `admissions_blocking` are read
-   * from couldn't be read. Either list is then absent, and NEITHER IS EMPTY:
-   * drawn as an empty list, an unread register read as nobody owing anything.
-   */
-  acks_unread?: boolean;
-  admissions_unread?: boolean;
-  /**
-   * Why it cannot proceed without a person, empty while it can: a CODE for
-   * scripts, never drawn. `blocked_detail` is the same in the node's words,
-   * who blocked it and what clears it, and it is what the banner shows.
-   */
-  blocked?: string;
-  blocked_detail?: string;
-  /** Who abandoned it, and the credential they used, once somebody has. */
-  abandoned_by?: { by: string; operator_id?: string };
 }
 
 /** One registered domain's row. */

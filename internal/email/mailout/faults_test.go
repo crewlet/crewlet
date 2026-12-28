@@ -316,7 +316,7 @@ func TestALinkFromNoSourceIsAFault(t *testing.T) {
 		if (len(faults) > 0) != want {
 			t.Errorf("%q has the faults %q", text, faults)
 		}
-		if want && len(faults) == 1 && !strings.Contains(faults[0], "stands in nothing that you have read") &&
+		if want && len(faults) == 1 && !strings.Contains(faults[0], "stands in nothing that Crewlet has seen you read") &&
 			!strings.Contains(faults[0], "is another one to some mail programs") {
 			t.Errorf("%q: the agent is told %q", text, faults[0])
 		}

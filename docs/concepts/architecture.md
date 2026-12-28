@@ -27,7 +27,7 @@ flowchart TB
     end
 
     subgraph proc["<b>crewlet run</b> — one engine, one binary"]
-        NODE["<b>A node</b><br/>data · git · ingress · seats · workers<br/><i>embedded event stream · local store file</i>"]
+        NODE["<b>A node</b><br/>data · git · ingress · mail · seats · workers<br/><i>embedded event stream · local store file</i>"]
     end
 
     MCPS["<b>MCP servers</b><br/>stdio children this process supervises,<br/>or remote http endpoints"]
@@ -94,8 +94,8 @@ routes end to end.
 ## 2. Inside one node
 
 `crewlet run` is *the* node; what it does is a config value. `node.roles` picks
-from `data`, `gitlet`, `ingress`, `seats` and `workers`; declaring none means
-all five, the single-process company: it holds the records, serves the API,
+from `data`, `gitlet`, `ingress`, `mail`, `seats` and `workers`; declaring none means
+all six, the single-process company: it holds the records, serves the API,
 the dashboard and its hosted git repositories, runs every agent, and performs
 the company-wide duties. A node without `data` holds no copy of the replicated
 estate and answers its seats' tools through a node that does; see
@@ -686,7 +686,7 @@ generation record it appends to the adopted log — the usage days keep none.
 | `crewlet_deliveries` | Every webhook delivery the edge took of a vendor that can be asked to send it again (the apps of some installed modules), by the vendor's own delivery id, the last delivery each agent's Slack app took, and when the webhook edge last served, with its last absence of an hour or more and when the memory began. The bucket's age, eight days, outlasts the longest window a vendor redelivers in (the week a module may say), so a redelivery is answered as a duplicate however late it comes ([Webhook Catch-up](webhook-catch-up.md)) |
 | `crewlet_integrations` · `crewlet_mailboxes` | Each surface's reconcile status, and the seat mailboxes that may exist so a removed seat's can be retired |
 | `crewlet_atlas_sources` · `crewlet_atlas_source_refreshes` · `crewlet_atlas_code_scans` | The [atlas](atlas.md)'s standings and asks: each source's standing (its last complete read, that read's calls and withheld values, its last fault, the listings it was refused, and the entries it has stopped seeing since when); a person's ask that a source be read now, until the collect duty honours it; and each scanned repository's standing, with each forge's for its repositories' files under keys of their own. **No age**: an expired standing would read as a source never read or a repository never scanned, and an expired ask would be dropped before the duty reached it |
-| `crewlet_statelog_positions` | **A class for each of its key families** ([What one key holds](coordination.md#what-one-key-holds)). Four answer what the log may delete: each node's position per domain; the trim holds a backup or a join takes; what each node's newest backup and each log's newest operator acknowledgement cover, which is the only input each log's backup term has; and the floor the trim published, with the term holding it and how long it has been holding — the last is the one nothing can re-derive, because a duty that moves on a lease carries no memory across the move. **No age at all**, and this is the one where an age would be worst — an expired position reads as a node that has applied *nothing*, which either pins the trim for ever or, read the other way, deletes records that node still needs. Every other family beside them is a class of its own: a capacity window, a seat's pause, the stop of agents' email, an MCP server's listings and checks, a model's checks, an OAuth grant and the rest |
+| `crewlet_statelog_positions` | **A class for each of its key families** ([What one key holds](coordination.md#what-one-key-holds)). Four answer what the log may delete: each node's position per domain; the trim holds a backup or a join takes; what each node's newest backup and each log's newest operator acknowledgement cover, which is the only input each log's backup term has; and the floor the trim published, with the term holding it and how long it has been holding — the last is the one nothing can re-derive, because a duty that moves on a lease carries no memory across the move. **No age at all**, and this is the one where an age would be worst — an expired position reads as a node that has applied *nothing*, which either pins the trim for ever or, read the other way, deletes records that node still needs. Every other family beside them is a class of its own: a node's admission to publish, a seat's pause, the stop of agents' email, an MCP server's listings and checks, a model's checks, an OAuth grant and the rest |
 
 Every key of every bucket is of a class its bucket declares, held to the class's bound and read in the time that bound takes to cross ([What one key holds](coordination.md#what-one-key-holds)).
 
@@ -776,8 +776,8 @@ and a lease already settles that.
 ```mermaid
 flowchart TB
     subgraph fleetbox["A fleet — every node is the same binary"]
-        N1["<b>node-a</b><br/><i>data · git · ingress · seats · workers</i>"]
-        N2["<b>node-b</b><br/><i>data · git · ingress · seats · workers</i>"]
+        N1["<b>node-a</b><br/><i>data · git · ingress · mail · seats · workers</i>"]
+        N2["<b>node-b</b><br/><i>data · git · ingress · mail · seats · workers</i>"]
         N3["<b>sat-eu</b><br/><i>seats</i> · labels: zone=eu"]
     end
 

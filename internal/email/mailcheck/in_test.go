@@ -171,11 +171,11 @@ func TestTheVerdictRestsOnNoListThatWasHandedOut(t *testing.T) {
 	}
 }
 
-// YOUR OWN PEOPLE ARE STOPPED ONLY FOR AN ATTACK, and so is a system you listed: what one
-// of them forwards may read as spam, and nobody would hear that it was refused.
+// YOUR OWN PEOPLE ARE STOPPED ONLY FOR AN ATTACK, and so are a system and a site that you listed:
+// what one of them sends may read as spam, and nobody would hear that it was refused.
 func TestYourOwnPeopleAreStoppedOnlyForAnAttack(t *testing.T) {
 	t.Parallel()
-	for _, who := range []email.Who{email.WhoPerson, email.WhoSystem} {
+	for _, who := range []email.Who{email.WhoPerson, email.WhoSystem, email.WhoSite} {
 		for _, c := range []struct {
 			said  []email.Word
 			want  email.Word

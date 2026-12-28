@@ -1,5 +1,6 @@
 // Package module is the format a module is written in: what `module.yaml`
-// says, read strictly and checked as a whole.
+// says, read strictly and checked as a whole. An author reads what each key holds
+// in docs/reference/module-format.md, which a test holds to this package.
 //
 // A module is one integration that is not part of the engine. Its definition
 // is all the engine learns of the app: what a person fills in, how a request

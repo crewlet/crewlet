@@ -695,8 +695,8 @@ func (c *cluster) whole(t *testing.T, n *node) func() bool {
 //   - the node that can't run LAST: it takes a member down for good;
 //   - agreement before it: it compares every replicated row of every member
 //     ([cluster.digestsAtOneEnd]), so all that earlier claims wrote, part of it while the
-//     streams' copies changed, and on a member that was restarted since;
-//   - code before those of the copies: it WRITES THE COMPANY'S CONFIGURATION (PUT /config),
+//     fleet's settings changed, and on a member that was restarted since;
+//   - code before those of the settings: it WRITES THE COMPANY'S CONFIGURATION (PUT /config),
 //     so every claim it could disturb has run, and those after it run no turn;
 //   - the rest read only what they wrote, under their own ids and paths.
 var fleetClaims = []struct {
@@ -712,8 +712,8 @@ var fleetClaims = []struct {
 	{"AMessageOnOneNodeWakesASeatOnAnotherAndTheFleetAgrees",
 		claimAMessageOnOneNodeWakesASeatOnAnotherAndTheFleetAgrees},
 	{"PersonsPushAndFetchAcrossTheFleet", claimPersonsPushAndFetchAcrossTheFleet},
-	{"TheFleetTakesAnotherNumberOfCopiesWhileItWorks", claimTheFleetTakesAnotherNumberOfCopiesWhileItWorks},
-	{"ANodeWhoseFileSaysOtherCopiesComesBack", claimANodeWhoseFileSaysOtherCopiesComesBack},
+	{"TheFleetTakesOtherSettingsWhileItWorks", claimTheFleetTakesOtherSettingsWhileItWorks},
+	{"ANodeWhoseFileSaysOtherwiseComesBack", claimANodeWhoseFileSaysOtherwiseComesBack},
 	{"AFleetAgreesAboutOneCompany", claimAFleetAgreesAboutOneCompany},
 	{"TheFleetSaysWhyANodesEngineCannotRun", claimTheFleetSaysWhyANodesEngineCannotRun},
 }

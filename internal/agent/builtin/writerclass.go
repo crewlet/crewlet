@@ -118,8 +118,8 @@ var nativeDomains = map[string]nativeDomain{
 	emaildomain.Domain{}.Name(): {
 		class:    emailClass,
 		sentence: emaildomain.Sentence,
-		noTool: "the engine takes, checks and sends the company's emails itself, and says in how an " +
-			"email stands what became of it",
+		noTool: "an agent's email tools name no email, since the conversation is the turn's, and they say in " +
+			"how an email stands what became of it; the engine takes, checks and sends the rest itself",
 	},
 	gitlet.Domain{}.Name(): {
 		class:    codeClass,
