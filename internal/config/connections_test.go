@@ -658,7 +658,7 @@ func TestAnotherIdentityIsARaise(t *testing.T) {
 		"of a module nobody could read": {module.CompanyDefault, false, "", "company", true},
 	} {
 		was, is := sharing(t, c.use, c.read, c.was), sharing(t, c.use, c.read, c.is)
-		if got := config.RaisesSeatAccess(is, was.Roles[0], is.Roles[0], "stripe"); got != c.raises {
+		if got := config.RaisesSeatAccess(is, &was.Roles[0], &is.Roles[0], "stripe"); got != c.raises {
 			t.Errorf("%s: it is a raise: %v, want %v", name, got, c.raises)
 		}
 	}
