@@ -126,8 +126,11 @@ func TestTheConvergerReportsThePassesKind(t *testing.T) {
 
 // WHICH SURFACES A PASS CONVERGES IS A PROPERTY OF THE BUILD, answered on a
 // node with no coordination store as on any other: the roll-up reads it to
-// tell a surface awaiting its first report from one that will never get one.
-// Every surface has a pass.
+// tell a surface awaiting its first report from the Forge relay, which never
+// gets one.
+//
+// EVERY SURFACE HAS A PASS, and has to: the loop knows a surface by its pass,
+// so a disconnect asked for one without would never be carried out.
 func TestConvergesIsTheBuildsPassList(t *testing.T) {
 	t.Parallel()
 	e := &Engine{}

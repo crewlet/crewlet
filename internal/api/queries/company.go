@@ -245,9 +245,9 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 		// THREE-VALUED again: null means nothing checks this surface from
 		// here, an absent entry means the loop has not reached it yet, a
 		// present one is a real finding. A ROW IS NOT A REPORT: the setup
-		// write stamps an address on a surface no pass converges, leaving a
-		// row with no phase, which rendered as a card with no state;
-		// [integration.State.Observed] is the test.
+		// write stamps an address that a person pasted before any pass ran,
+		// leaving a row with no phase, which rendered as a card with no
+		// state; [integration.State.Observed] is the test.
 		if !reconcileKnown {
 			row["reconcile"] = nil
 		} else if state, checked := reconciled[kind]; checked && state.Observed() {

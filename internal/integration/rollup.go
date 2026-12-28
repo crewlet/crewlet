@@ -154,8 +154,8 @@ type SurfaceStatus struct {
 	Known bool
 	// State is the fleet's row for this surface, nil where there is none.
 	State *State
-	// Converges is whether a reconcile pass converges this surface in this
-	// build; nil when this node cannot say.
+	// Converges is whether a reconcile pass converges this surface: every
+	// one but the Forge relay. Nil when this node cannot say.
 	Converges *bool
 	// SecretUsable, Routes and EndpointCurrent are the row's ingress facts.
 	SecretUsable    *bool
@@ -332,9 +332,9 @@ func judge(s SurfaceStatus, name string) verdict {
 		v.state, v.label = ToolNotInUse, labelPaused
 		v.reason = name + " is switched off in the company configuration"
 	case s.Converges != nil && !*s.Converges:
-		// A SURFACE NO PASS CONVERGES NEVER REPORTS, so "the loop has not
-		// got to it yet" would be a permanent claim about it. Judged from
-		// what CAN be seen instead: the same ingress facts as above.
+		// A SURFACE NO PASS CONVERGES (the Forge relay) NEVER REPORTS, so "the
+		// loop has not got to it yet" would be a permanent claim about it. Judged
+		// from what CAN be seen instead: the same ingress facts as above.
 		if fault := ingressFault(s, name); fault != "" {
 			v.state, v.label, v.reason = ToolAttention, labelActionNeeded, fault
 		} else {

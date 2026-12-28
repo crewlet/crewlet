@@ -50,7 +50,6 @@ func (f *fakeReconciler) count() int {
 type fakeStore struct {
 	mu        sync.Mutex
 	rows      map[Kind]State
-	forgot    []Kind
 	loadErr   error
 	saveErr   error
 	forgetErr error
@@ -104,7 +103,6 @@ func (s *fakeStore) ForgetIntegration(_ context.Context, kind Kind) error {
 		return s.forgetErr
 	}
 	delete(s.rows, kind)
-	s.forgot = append(s.forgot, kind)
 	return nil
 }
 
@@ -136,24 +134,6 @@ func at(t *testing.T, now time.Time, store Store, claim DutyFunc, regs ...Regist
 		Now: func() time.Time { return now },
 		// PINNED, so a case can assert an exact instant. What the real
 		// spread does is asserted on its own, below.
-		Spread: func(d time.Duration) time.Duration { return d },
-	})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	return w
-}
-
-// configuredAt is [at] with a document test installed, for the cases whose
-// subject is what the loop forgets.
-func configuredAt(
-	t *testing.T, now time.Time, store Store, configured func(Kind) bool,
-	regs ...Registration,
-) *Worker {
-	t.Helper()
-	w, err := New(Options{
-		Registrations: regs, Store: store, Configured: configured,
-		Now:    func() time.Time { return now },
 		Spread: func(d time.Duration) time.Duration { return d },
 	})
 	if err != nil {
@@ -422,96 +402,31 @@ func TestAnAdvisorySettles(t *testing.T) {
 	}
 }
 
-// A TEARDOWN-ONLY surface the company document no longer declares is
-// forgotten, so its last row does not sit in the fleet's view describing an
-// integration that is gone — and, because that row carries an ADDRESS, so a
-// later reconnect does not inherit the one from the company before it. No pass
-// converges it, so nothing can ever return ErrNotConfigured for it.
-func TestADepartedTeardownOnlySurfaceIsForgotten(t *testing.T) {
+// A SURFACE THE COMPANY DOCUMENT NO LONGER HAS IS FORGOTTEN, so its last row
+// does not describe an integration that is gone, and a later reconnect does not
+// inherit the address that row carries. Its own pass says so. Mutation: record
+// the pass's answer rather than forget the row, and the old address stays.
+func TestADepartedSurfaceIsForgottenWithItsAddress(t *testing.T) {
 	now := time.Now().UTC()
 	store := newStore(State{Kind: KindSSH, Endpoint: "https://old.example.com"})
 
-	w := configuredAt(t, now, store, func(Kind) bool { return false },
-		Registration{Only: KindSSH, Disconnector: &fakeDisconnector{}})
-	w.Tick(context.Background())
+	at(t, now, store, nil, Registration{
+		Reconciler: &fakeReconciler{kind: KindSSH, err: ErrNotConfigured},
+	}).Tick(context.Background())
 
-	store.mu.Lock()
-	defer store.mu.Unlock()
-	if !slices.Contains(store.forgot, KindSSH) {
-		t.Fatalf("it was not forgotten; forgot %v", store.forgot)
-	}
-	if _, still := store.rows[KindSSH]; still {
-		t.Fatal("its row survived being forgotten")
+	if store.has(KindSSH) {
+		t.Fatal("a surface the document no longer has kept its row")
 	}
 }
 
-// AND ONE THE DOCUMENT STILL DECLARES IS KEPT, which is the whole difference
-// and the direction that fails silently: deleting it takes away the one
-// warning an operator ever gets that a moved public base has stranded an
-// address they typed at the third-party app.
-func TestAConfiguredTeardownOnlySurfaceKeepsItsRow(t *testing.T) {
-	now := time.Now().UTC()
-	store := newStore(State{Kind: KindSSH, Endpoint: "https://now.example.com"})
-
-	w := configuredAt(t, now, store, func(Kind) bool { return true },
-		Registration{Only: KindSSH, Disconnector: &fakeDisconnector{}})
-	w.Tick(context.Background())
-
-	if !store.has(KindSSH) {
-		t.Fatal("a surface the document still declares was forgotten")
-	}
-}
-
-// A SURFACE WITH A RECONCILER IS NEVER FORGOTTEN BY THIS PATH, however the
-// document-shaped test answers. Its own pass owns the question and answers it
-// better — every pass reads `enabled: false` as not configured, where a block
-// test sees a block and says yes — so two authorities here would make a paused
-// integration flap between them.
-func TestAReconciledSurfaceIsNotForgottenByTheDocumentTest(t *testing.T) {
-	now := time.Now().UTC()
-	store := newStore(State{Kind: KindConfluence, Report: Ready()})
-
-	w := configuredAt(t, now, store, func(Kind) bool { return false },
-		Registration{Reconciler: &fakeReconciler{kind: KindConfluence}})
-	w.Tick(context.Background())
-
-	if !store.has(KindConfluence) {
-		t.Fatal("the document test forgot a surface whose own pass owns that answer")
-	}
-}
-
-// AND A TEARDOWN IN FLIGHT IS NEVER FORGOTTEN, even once the block is gone.
-//
-// A disconnect removes the block BEFORE its last retry can succeed, and a
-// teardown that failed leaves the row disconnecting on purpose. Forgetting it
-// here abandons an unfinished teardown: the third-party app's webhooks stay
-// live, the card disappears from the screen, and nothing says so.
-func TestATeardownInFlightIsNotForgotten(t *testing.T) {
-	now := time.Now().UTC()
-	store := newStore(State{Kind: KindSSH, Disconnecting: true})
-
-	w := configuredAt(t, now, store, func(Kind) bool { return false },
-		Registration{Only: KindSSH, Disconnector: &fakeDisconnector{
-			err: errors.New("the app refused the delete"),
-		}})
-	w.Tick(context.Background())
-
-	if !store.has(KindSSH) {
-		t.Fatal("an unfinished teardown's row was deleted, abandoning the disconnect")
-	}
-}
-
-// A NODE THAT CANNOT SAY WHAT THE DOCUMENT DECLARES FORGETS NOTHING, because
-// every wrong answer here deletes a row somebody needs.
-func TestNothingIsForgottenWithoutADocumentTest(t *testing.T) {
-	now := time.Now().UTC()
-	store := newStore(State{Kind: KindSSH, Endpoint: "https://old.example.com"})
-
-	at(t, now, store, nil, Registration{Only: KindSSH, Disconnector: &fakeDisconnector{}}).
-		Tick(context.Background())
-
-	if !store.has(KindSSH) {
-		t.Fatal("a node with no document test deleted a row on a guess")
+// A REGISTRATION WITH NO RECONCILER IS REFUSED: nothing would say which surface
+// it is for, and the surface would never be looked at.
+func TestARegistrationNeedsAReconciler(t *testing.T) {
+	_, err := New(Options{
+		Registrations: []Registration{{Disconnector: &fakeDisconnector{}}}, Store: newStore(),
+	})
+	if err == nil || !strings.Contains(err.Error(), "Registration.Reconciler") {
+		t.Fatalf("New = %v, want a refusal that names the reconciler", err)
 	}
 }
 
@@ -1085,11 +1000,10 @@ func TestAKindThisBuildDoesNotKnowIsLeftAlone(t *testing.T) {
 	peer := Kind("a-surface-from-a-newer-build")
 	store := newStore(State{Kind: peer, Endpoint: "https://engine.example.com"})
 
-	w := configuredAt(t, now, store,
-		// The harshest answer available: this document declares NOTHING.
-		func(Kind) bool { return false },
-		Registration{Reconciler: &fakeReconciler{kind: KindConfluence}})
-	w.Tick(context.Background())
+	// The harshest answer available: the document has nothing this build knows.
+	at(t, now, store, nil, Registration{
+		Reconciler: &fakeReconciler{kind: KindConfluence, err: ErrNotConfigured},
+	}).Tick(context.Background())
 
 	if !store.has(peer) {
 		t.Error("a surface only a newer build knows was deleted from the fleet's status")
