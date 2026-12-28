@@ -69,6 +69,14 @@
 // goes once more then, since a lost answer is worse than one that comes twice, and never a
 // third time. [Ahead] counts a copy before it goes, so that is so whatever dies.
 //
+// # What comes back
+//
+// A mail server that took an email can send it back later, with a notice that says why in a
+// code. The email is undelivered then and its agent is told, as if the server had said no at
+// once. NOBODY HAS TO PROVE A NOTICE. So it counts for the one email at whose return address it
+// comes ([Returned]), only where a copy of that one may have arrived, and once. No address is
+// given up but the one that the notice names.
+//
 // # New writers
 //
 // AN OUTSIDER WHOM NO AGENT HAS ANSWERED NEVER GETS THE LAST OF ANYTHING. Everybody can

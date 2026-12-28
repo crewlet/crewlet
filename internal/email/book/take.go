@@ -12,6 +12,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/textcut"
 )
 
@@ -75,7 +76,10 @@ func Look(v View, l Limits, a email.Arrival) (email.Standing, error) {
 		return email.Standing{}, err
 	}
 	agent, open := t.undecided()
-	if !open || a.Kind != email.KindMail {
+	switch {
+	case open && t.early():
+		return tooEarly, nil
+	case !open || a.Kind != email.KindMail:
 		return t.stands(), nil
 	}
 	said, err := t.said()
@@ -369,6 +373,10 @@ func (t *arriving) take() (email.Standing, error) {
 		return t.stands(), nil
 	case t.a.Rule != "":
 		return t.line(email.StateRefused, t.a.Rule)
+	case t.early():
+		return tooEarly, nil
+	case t.a.Kind == email.KindReturned:
+		return t.cameBack()
 	case t.a.Kind != email.KindMail:
 		return t.line(email.StateClosed, "")
 	}
@@ -630,6 +638,50 @@ func thread(ids []string) []string {
 		room -= len(ids[from]) + len(" <>")
 	}
 	return append([]string{ids[0]}, ids[from:]...)
+}
+
+// tooEarly has whoever brings a notice bring it again.
+var tooEarly = email.Standing{Room: later(LimitLeaving, time.Time{})}
+
+// early is whether a notice came before the word that its email was taken: some mail servers
+// send one back within the second. What became of it is not in the book yet, and would be
+// written over what the notice says.
+func (t *arriving) early() bool {
+	return t.a.Kind == email.KindReturned && slices.ContainsFunc(t.agents, func(agent string) bool {
+		r := t.about[agent]
+		return r.State == email.StateWaiting && r.Leaving
+	})
+}
+
+// cameBack ends the email of ours that a mail server took and then sent back, has its agent
+// told, and keeps the notice as a line. A FORGED ONE ENDS NO OTHER EMAIL than the one at whose
+// return address it comes, and that one once. An email that never left is not ended by one, nor
+// is one that waits for its next try: its next copy arrives, or comes back as well.
+func (t *arriving) cameBack() (email.Standing, error) {
+	for _, agent := range t.agents {
+		r := t.about[agent]
+		if r.State != email.StateDelivered && r.State != email.StateUnsure {
+			continue
+		}
+		if r.Reason = t.why(r); r.Reason == ReasonGone {
+			t.block = append(t.block, Block{Address: r.Keys.Address, Why: ReasonGone})
+		}
+		if err := t.over(&r, email.StateUndelivered); err != nil {
+			return email.Standing{}, err
+		}
+	}
+	return t.line(email.StateClosed, "")
+}
+
+// why is the reason that a notice says for r. NO ADDRESS IS GIVEN UP FOR WHAT IS SAID OF
+// ANOTHER ONE, to which it may lead: that one can be put right. A word of a newer build's is
+// none that this one knows.
+func (t *arriving) why(r Row) string {
+	n := t.a.Notice
+	if !n.Why.Valid() || n.Why == mailtext.NoSuchAddress && n.To.Key() != r.Party.Address.Key() {
+		return ReasonUnsaid
+	}
+	return string(n.Why)
 }
 
 // line keeps an email that no model has read: one that a rule refused, an automatic reply,

@@ -13,6 +13,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/book"
+	"github.com/crewlet/crewlet/internal/email/mailtext"
 )
 
 // Histories plays n random histories, each on a book of its own that open gives: a company
@@ -303,7 +304,9 @@ func (h *history) step(what byte, a, b int) {
 	case 14:
 		d := []time.Duration{time.Minute, 6 * time.Minute, 21 * time.Minute, time.Hour, 5 * time.Hour, 25 * time.Hour}[a%6]
 		h.pass(d)
-		h.tell("%s passed", d)
+		if h.tell("%s passed", d); b%4 == 0 {
+			h.sendsBack(b / 4)
+		}
 	case 15:
 		h.settings(a, b)
 	}
@@ -468,6 +471,27 @@ func (h *history) wasTaken(l *letter, first string, s email.Standing) {
 func (h *history) there(id uuid.UUID) bool {
 	_, there := h.find(id)
 	return there
+}
+
+// sendsBack has a mail server that a copy of an email of ours arrived at say that it could not
+// deliver it. Nobody hears yes and has the email stand as one that arrived.
+func (h *history) sendsBack(which int) {
+	all := slices.DeleteFunc(h.list(email.Filter{}), func(m email.Message) bool { return !m.Out || h.sentRow(m.ID).copies == 0 })
+	if !h.on || len(all) == 0 {
+		return
+	}
+	m := all[which%len(all)]
+	h.call(book.VerbTake, uuid.Nil)
+	s, err := h.book.Take(h.Context(), h.notice(m.ID, email.Notice{Why: mailtext.Unsaid}))
+	h.mine(err, "take a notice")
+	h.tell("a %s that is %s comes back: %s", kindOf(m), m.State, words(s))
+	after, there := h.find(m.ID)
+	switch arrived := there && (after.State == email.StateDelivered || after.State == email.StateUnsure); {
+	case s.State == email.StateClosed && arrived:
+		h.breaks("a %s came back, and is %s", kindOf(m), after.State)
+	case s.State != email.StateClosed && m.State != email.StateWaiting:
+		h.breaks("the notice of a %s that is %s is %s", kindOf(m), m.State, words(s))
+	}
 }
 
 // ---- the servers' loop ---- //

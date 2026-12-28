@@ -91,6 +91,8 @@ var arrows = []Arrow{
 	{email.StateWaiting, email.StateUndelivered, VerbClaim, "it was tried too often"},
 	{email.StateWaiting, email.StateUnsure, VerbEnd, "two copies may have arrived, and a third never goes"},
 	{email.StateWaiting, email.StateUnsure, VerbClaim, "two copies may have arrived, and a third never goes"},
+	{email.StateDelivered, email.StateUndelivered, VerbTake, "a mail server took it, could not deliver it and sent it back"},
+	{email.StateUnsure, email.StateUndelivered, VerbTake, "a copy of it had arrived, and was sent back"},
 	{email.StateWaiting, email.StateDropped, VerbEnd, "the fixed sentence was faster"},
 	{email.StateWaiting, email.StateDropped, VerbClaim, "the company's mail domain is another one by now, or the fixed sentence was faster"},
 	{email.StateStopped, email.StateStopped, VerbEnd, "its agent was told"},

@@ -8,6 +8,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/book"
+	"github.com/crewlet/crewlet/internal/email/mailtext"
 )
 
 var errDown = errors.New("the book can't be read")
@@ -68,7 +69,7 @@ func TestABookThatCantBeReadDecidesNothing(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, func(_ *testing.T, l func() book.Limits) Book { return New(l) })
 	first := w.taken(tom, "maya")
-	w.answered(first)
+	notice := w.notice(w.answered(first).ID, email.Notice{Why: mailtext.NoSuchAddress, To: tom.Address})
 	in := w.accepted(w.take(fine(named(w.mail(tom, "maya"), first))))
 	draft := w.written(w.draft(in))
 	ready := w.written(w.draft(w.taken(eve, "ben")))
@@ -108,6 +109,10 @@ func TestABookThatCantBeReadDecidesNothing(t *testing.T) {
 		},
 		"take a line": func(v book.View, l book.Limits) (err error) {
 			change, stands, err = book.Take(v, l, ruled(coming, "macros"))
+			return err
+		},
+		"take a notice": func(v book.View, l book.Limits) (err error) {
+			change, stands, err = book.Take(v, l, notice)
 			return err
 		},
 		"returned": func(v book.View, _ book.Limits) (err error) {

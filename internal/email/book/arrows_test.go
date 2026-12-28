@@ -27,7 +27,7 @@ var (
 		email.StateStopped:     {book.VerbEnd, book.VerbClaim},
 		email.StateWaiting:     {book.VerbTake, book.VerbEnd, book.VerbClaim, book.VerbAhead},
 		email.StateDelivered:   {book.VerbEnd},
-		email.StateUndelivered: {book.VerbEnd, book.VerbClaim},
+		email.StateUndelivered: {book.VerbEnd, book.VerbClaim, book.VerbTake}, // the last one with a notice that it came back
 		email.StateUnsure:      {book.VerbEnd, book.VerbClaim},
 		email.StateDropped:     {book.VerbEnd, book.VerbClaim, book.VerbClose},
 	}
@@ -96,12 +96,18 @@ func TestNothingChangesSidesOrPassesItsCheck(t *testing.T) {
 	}
 }
 
-// What is at rest stays there until it is deleted. Three exceptions: an agent that changes
-// its mind and answers, what comes again and is judged again, and a state whose agent is
-// told of it.
+// What is at rest stays there until it is deleted. Four exceptions: an agent that changes
+// its mind and answers, what comes again and is judged again, a state whose agent is told of
+// it, and an email that a mail server took and sends back.
 func TestWhatIsAtRestStaysThere(t *testing.T) {
 	t.Parallel()
 	for _, a := range book.Arrows() {
+		if a.By == book.VerbTake && a.To == email.StateUndelivered {
+			if a.From != email.StateDelivered && a.From != email.StateUnsure {
+				t.Errorf("one that is %q comes back, and no copy of it had arrived", a.From)
+			}
+			continue
+		}
 		switch a.From {
 		case email.StateRefused, email.StateHeld, email.StateAnswered, email.StateDelivered:
 			if a.By != book.VerbDelete {

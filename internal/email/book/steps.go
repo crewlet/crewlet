@@ -33,6 +33,12 @@ const (
 	ReasonDomain = "domain"
 	// ReasonGone is an address that does not exist.
 	ReasonGone = "no_such_address"
+	// ReasonFull, ReasonSpam and ReasonUnsaid are of one that a mail server took and sent back
+	// later: since the inbox is full, as spam, or for a reason that its notice doesn't say.
+	// All four are what the notice's codes are read as ([mailtext.Failures]).
+	ReasonFull   = "inbox_full"
+	ReasonSpam   = "refused_as_spam"
+	ReasonUnsaid = "unsaid"
 	// ReasonNoMail is an address whose owner wants no email.
 	ReasonNoMail = "no_mail"
 )

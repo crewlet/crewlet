@@ -64,6 +64,8 @@ const (
 	LimitSpaceNew = LimitSpace + ofNew
 	// LimitWord is no room at all: the check gave no word.
 	LimitWord = "no_word"
+	// LimitLeaving is none either: the email that came back is leaving at this moment.
+	LimitLeaving = "leaving"
 )
 
 // scopeOf is where the numbers of an agent stand, or those of the whole company, whose

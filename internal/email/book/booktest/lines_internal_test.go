@@ -7,6 +7,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/book"
+	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/period"
 )
 
@@ -17,6 +18,7 @@ import (
 func TestAThousandLinesADayAreEnough(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, func(_ *testing.T, l func() book.Limits) Book { return New(l) })
+	ours := w.answered(w.taken(eve, "maya"))
 	known := w.mail(tom, "maya")
 	w.take(silent(known))
 	b := w.book.(*twin)
@@ -28,6 +30,12 @@ func TestAThousandLinesADayAreEnough(t *testing.T) {
 	last := w.take(ruled(w.mail(eve, "maya", "ben"), "macros")) // for two agents, of whom the second has no room
 	if rows := w.list(email.Filter{States: []email.State{email.StateRefused}}); len(rows) != 1 || rows[0].ID != last.ID {
 		t.Fatalf("the thousandth line: %d are kept", len(rows))
+	}
+	if s := w.take(w.notice(ours.ID, email.Notice{Why: mailtext.InboxFull})); s.State != email.StateClosed {
+		t.Errorf("behind a thousand lines a notice is %s", words(s))
+	}
+	if m := w.message(ours.ID); m.State != email.StateUndelivered || m.Reason != book.ReasonFull {
+		t.Errorf("behind a thousand lines an email that came back is %s for %q", m.State, m.Reason)
 	}
 	away := w.mail(eve, "maya")
 	away.Kind = email.KindAutomatic
