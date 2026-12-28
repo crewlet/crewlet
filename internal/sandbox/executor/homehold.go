@@ -286,7 +286,7 @@ func homePut() string {
 			// finds there goes only where it reads as the person's own, else it is set aside. With the
 			// place alone recorded, a hold that never held, nothing is made; nor for a link that led
 			// nowhere (hwt is hwa), which went back as the file it was held as ([heldBack]).
-			`hrelink() { [ -z "$hqu" ] || return 0; hwhere "$crl"; [ -n "$hqa" ] || [ "$hwp" = "$hwa" ] || { [ -z "$hwp" ] && [ -d "$hnd" ]; } || ` +
+			`hrelink() { [ -z "$hqu" ] || return 0; hwhere "$crl"; [ -n "$hqa" ] || [ "$hwp" = "$hwa" ] || { [ -z "$hwp" ] && [ -d "$hnd" ]; } || [ "$(readlink -f -- "$crl" 2> /dev/null)" = "$hwa" ] || ` +
 			`echo "crewlet: $crl no longer leads to $hwa, as it did before the run, and is left so" >&2; ` +
 			`[ -n "$hwk" ] && [ "$hwt" != "$hwa" ] || return 0; OWN || [ -e "$crn" ] || [ -e "$crt" ] || [ -n "$hzlate" ] || return 0; [ -z "$hqa" ] || { echo "crewlet: $crl was not made the link to $hwk again that it was: its directory leads elsewhere by now" >&2; return 0; }; ` +
 			`{ [ ! -L "$hwa" ] || [ "$(readlink "$hwa")" != "$hwk" ]; } || return 0; hlm="was not made the link to $hwk again that it was"; ` +
@@ -296,7 +296,7 @@ func homePut() string {
 			`{ IFS= read -r hqe; IFS= read -r hqe; IFS= read -r hqe; IFS= read -r hqe; IFS= read -r hqe; } < "$hqf" || hqe=; [ "$hqe" != "$hwa" ] || { [ -n "${hzst-}" ] && { IFS= read -r hqe; IFS= read -r hqe; IFS= read -r hql; } < "$hqf" && [ "$hqe" = "$crh" ] && [ "$hql" = "$crb" ]; } || { ` +
 			`echo "crewlet: $crl $hlm yet: another run still uses it, and makes it the link as it ends" >&2; exit 0; }; done; ` +
 			`hqk= hql= hqg= hqe=" Your own is $hwt"; hhas "$hwa" || [ "$hwo" = "$hwa" ] || hqg=1; if [ -L "$hwa" ]; then hql=$(readlink "$hwa"); hled "$hwa"; else for hqf in "$k.d"/*; do [ -e "$hqf" ] || continue; ` +
-			`if [ ! -f "$k` + heldNone + `" ] || [ -L "$k` + heldNone + `" ]; then echo "crewlet: $crl $hlm: another run holds it as a file.$hqe" >&2; hzhand; exit 0; fi; ` +
+			`if [ ! -f "$k` + heldNone + `" ] || [ -L "$k` + heldNone + `" ]; then hzhand; if hztell; then echo "crewlet: $crl $hlm yet: another run holds it, and makes it the link as it ends" >&2; else echo "crewlet: $crl $hlm: another run holds it as a file.$hqe" >&2; fi; exit 0; fi; ` +
 			// Its mark of none then says the link, for the last of them to make ([heldBack]).
 			`{ printf '%s' "$hwk" > "$k.lockn.$hln" && hours && mv -f "$k.lockn.$hln" "$k` + heldNone + `"; } 2> /dev/null || { echo "crewlet: $crl $hlm" >&2; exit 1; }; ` +
 			`echo "crewlet: $crl $hlm yet: another run holds it, and makes it the link as it ends" >&2; exit 0; done; fi; ` +
@@ -1036,10 +1036,11 @@ func sharedRelease(restore bool, reap, look string) string {
 		stands, relink = `{ STANDS || hlcan "$t"; }`, `[ "$hzgo" = 1 ] || hrelink || exit "$?"; `
 		// WHILE THE PATH IS A FILE THE RUN'S ENTRY STAYS (`hzkeeps`), and with it what every launch wrote: the
 		// file is given back, the lock let go, the link made again, and then the hold looked at once more, since
-		// another run may have come by then. Killed at any of it, the next look finds the hold as it was.
+		// another run may have come by then. Killed at any of it, the next look finds the hold as it was. One whose
+		// path another run had as a link becomes a hold of that link then (`hzturn`), and ends as one.
 		first = `hzgo= hzst= hzn3=0; while :; do `
 		again = `if hzkeeps && [ -n "$mo" ]; then exit 7; fi; `
-		relinked = `if [ "$hly" = 7 ]; then hzst=1 hzn3=$((hzn3+1)) hzx=0; hrelink || hzx=$?; if [ "$hzx" = 8 ]; then :; elif [ "$hzx" != 0 ]; then exit "$hzx"; elif hzplain; then hzgo=1; fi; if [ -z "$hzgo" ] && [ "$hzn3" -ge 5 ]; then hzgo=2; fi; continue; fi; `
+		relinked = `if [ "$hly" = 7 ]; then hzst=1 hzn3=$((hzn3+1)) hzx=0; if ! hzowes && hzword; then hzst=; hzturn || hzgo=1; else hrelink || hzx=$?; if [ "$hzx" = 8 ]; then :; elif [ "$hzx" != 0 ]; then exit "$hzx"; elif [ -n "$hwk" ] && hzplain; then hzgo=1; fi; fi; if [ -z "$hzgo" ] && [ "$hzn3" -ge 5 ]; then hzgo=2; fi; continue; fi; `
 		done = `break; done; hzst=; `
 		net = `[ -n "$b" ] || hznet || exit 1; `
 		back = `if [ -n "$hzst" ] && ! hzwants && { hsame "$k" "$t" || { [ -e "$kNONE" ] && ! hhas "$t"; }; }; then hqb=1; elif { [ -n "$m" ] || [ -n "$r" ]; } && { [ -e "$k" ] || [ -e "$kNONE" ]; }; then hcut "$t" || :; ` +
