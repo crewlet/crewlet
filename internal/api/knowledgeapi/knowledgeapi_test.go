@@ -178,7 +178,7 @@ func TestAKnowledgeBaseThatTakesNoPagesSaysSo(t *testing.T) {
 	admin, a := []iam.Grant{iam.GrantAdmin}, &app{pages: []skills.Page{{ID: "1", Title: "Deploying", Text: deploy}}}
 	closed := node(a)
 	closed.Base = func() publish.Base {
-		return publish.Base{Backend: "native", Title: "Doclet", Skills: "TS", Closed: "They are in Doclet."}
+		return publish.Base{Backend: "doclet", Title: "Doclet", Skills: "TS", Closed: "They are in Doclet."}
 	}
 	var base knowledgeapi.Base
 	if w := send(t, closed, admin, "GET /knowledge/base", "", &base); w.Code != http.StatusOK || base.Closed != "They are in Doclet." || base.Title != "Doclet" {

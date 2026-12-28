@@ -31,7 +31,7 @@ func (e *Engine) KnowledgeBase() publish.Base {
 	}
 	switch backend {
 	case config.KnowledgeNone:
-		out.Closed = "This company has no knowledge base: choose one with knowledge.backend."
+		out.Title, out.Closed = "", "This company has no knowledge base: choose one with knowledge.backend."
 	case config.KnowledgeDoclet:
 		out.Closed = "This company's pages are in Doclet, where your own assistant publishes a folder: connect it to /operator/mcp, " +
 			"and have it write each file with write_page."

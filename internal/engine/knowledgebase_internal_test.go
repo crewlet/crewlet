@@ -25,7 +25,7 @@ func TestPagesArePublishedWhereTheCompanysAre(t *testing.T) {
 		document, file, backend, title, closed string
 		wired                                  bool
 	}{
-		"in Doclet":                      {"", moduletest.Shelf, "native", "Doclet", "write each file with write_page", true},
+		"in Doclet":                      {"", moduletest.Shelf, "doclet", "Doclet", "write each file with write_page", true},
 		"nowhere":                        {"knowledge: {backend: none}\n", moduletest.Shelf, "none", "", "has no knowledge base", true},
 		"in a module's app":              {itsWiki, moduletest.Shelf, "desk", "Acme Shelf", "", true},
 		"in one that isn't ready":        {itsWiki, moduletest.Shelf, "desk", "Acme Shelf", "The connection desk isn't ready", false},
