@@ -146,7 +146,7 @@ A program is for what the file can't say. Each such place says `by: program`:
 | Says what is at the app | `atlas.parts`, `checks` |
 | Shows a change's state and merges it; reads a chat's thread; says which projects a tracker has | `jobs` |
 
-It is WebAssembly for WASI, so any language that builds to it will do. It reads one question, asks the engine for the requests it needs, and writes one answer. [The protocol](https://github.com/crewlet/integrations/blob/main/sdk/protocol.md) has all of them. In Go there is a library for it:
+It is WebAssembly for WASI, so [any language that builds to it](#in-another-language) will do. It reads one question, asks the engine for the requests it needs, and writes one answer. [The protocol](https://github.com/crewlet/integrations/blob/main/sdk/protocol.md) has all of them. In Go there is a library for it:
 
 ```go
 package main
@@ -186,6 +186,21 @@ What the engine holds a program to, and what it leaves to you:
 - **A secret that the app gives out once** is kept with `once: true`, by the request that brings it. A request keeps all of its values or none.
 - **A plan shows all that will change.** The administrator allows exactly that, the engine asks again before it sends anything, and a plan that differs by then is void. Judge a bulk request by its worst item.
 - **An empty scope is everything**, as its `empty` text says to the person.
+- **What a plan adds to a day's spending may not grow while a person reads it**: a plan that adds more than what they allowed is void. A budget for a whole run costs more a day with less time left, so count whole days, and the days of the schedule alone.
+
+### In another language
+
+There is a library for Go alone. A program in another language speaks [the protocol](https://github.com/crewlet/integrations/blob/main/sdk/protocol.md) itself, and [two examples](https://github.com/crewlet/integrations/tree/main/sdk/examples) show how, with what builds each of them into its one file:
+
+| | Built by | The program | One run |
+|---|---|---|---|
+| TypeScript | [Javy](https://github.com/bytecodealliance/javy), after `esbuild` | 1.4 MB | 13 ms |
+| Python | [py2wasm](https://pypi.org/project/py2wasm/), with Python 3.11 | 27 MB | 40 ms |
+
+A run is one call of a tool that reads 200 KB in two requests, on a node where the module is loaded, without the time the app takes. Two things that the library does for a program in Go are left to one in another language:
+
+- **A long answer comes in pieces** of at most 64 KiB, and the program asks for each further one.
+- **Requests go side by side** only where the program writes all of them before it reads an answer. The answers come in any order.
 
 ## Several products
 
