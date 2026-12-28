@@ -24,10 +24,13 @@ import (
 )
 
 // budgetedDoc is a company in which one agent has a budget of its own.
-var budgetedDoc = strings.Replace(emailDoc, "  postmaster: maya\n", `  postmaster: maya
+var budgetedDoc = strings.NewReplacer("  postmaster: maya\n", `  postmaster: maya
   budget: {received: {day: 4, month: 100}, sent: {week: 40}}
   seat_budget: {received: {day: 3}, sent: {day: 10}}
-`, 1) + "    email_budget: {sent: {day: 5}}\n  - {name: Ben, llm: big}\n  - {name: Kim, llm: big}\n"
+`, "  - {name: Maya, llm: big}\n", `  - {name: Maya, llm: big, email_budget: {sent: {day: 5}}}
+  - {name: Ben, llm: big}
+  - {name: Kim, llm: big}
+`).Replace(emailDoc)
 
 // askedBook is a company's book in memory, held to the budgets of its settings, that counts who
 // asks it how email stands.
