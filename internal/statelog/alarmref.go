@@ -234,6 +234,9 @@ var alarmMeaning = map[Kind]string{
 	KindEmailSpaceNearLimit: "The files of agents' emails take four fifths of the room they " +
 		"have, or those of new writers four fifths of their half. Raised by the node that holds " +
 		"the object collector's duty, while the company's agents have email.",
+	KindEmailSystemStopped: "A rule or the check stopped an email of a system or a site that the " +
+		"company listed, within the last " + spoken(EmailSystemStoppedWindow) + ". Raised by the node " +
+		"that holds the object collector's duty, while the settings list a system or a site.",
 	KindEmailNotSent: "A mail server of the company sends none of its agents' emails, because a " +
 		"test of its address, its DNS entries or its way out says no, or an email has waited " +
 		spoken(EmailLateAlarm) + " for a step that the server could take: to be handed to its " +
