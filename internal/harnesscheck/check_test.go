@@ -153,18 +153,7 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 		c.fact(t, "resumes", func(f *fact) { f.resumesSessions(t) })
 	}
 	taken := c.take(t, first, run)
-	c.fact(t, "session", func(f *fact) {
-		var refused *sandbox.UnrestorableError
-		switch {
-		case errors.As(taken.err, &refused):
-			f.declined("%s", refused.Why)
-		case taken.err != nil:
-			f.broke("the run's session could not be taken: %v", taken.err)
-		case taken.unknownForm != "":
-			f.broke("the run's session holds what the model of its resume does not know: %s (to add it: internal/sandbox/executor/claudeform.go)",
-				taken.unknownForm)
-		}
-	})
+	c.fact(t, "session", func(f *fact) { f.knowsAllOf(taken, "the run") })
 	point := sandbox.BoxPoint{Mark: sandbox.PointUnread, Why: "a box is asked only for a session that was taken"}
 	if taken.err == nil {
 		c.fact(t, "kept", func(f *fact) { f.keptWhole(run, taken) })
@@ -236,6 +225,10 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 
 	if c.rig.waitsForShells {
 		c.fact(t, "held", func(f *fact) { f.asksAtOnce(t) })
+	}
+
+	if c.rig.asPerson != "" {
+		c.fact(t, "own-tools", func(f *fact) { f.offersEveryOther(t, run) })
 	}
 
 	// A RUN HANDS A CHECKOUT FROM OUTSIDE ITS DIRECTORY BY WHAT ITS HARNESS KEEPS of a
@@ -1022,6 +1015,21 @@ type takenSession struct {
 	// unknownForm is the first name of the session outside the form the resume's
 	// model reads ([sandbox.SessionLeft.UnknownForm]).
 	unknownForm string
+}
+
+// knowsAllOf holds taken, the session of what, to one this build takes and whose every name
+// the model of its resume knows.
+func (f *fact) knowsAllOf(taken takenSession, what string) {
+	var refused *sandbox.UnrestorableError
+	switch {
+	case errors.As(taken.err, &refused):
+		f.declined("%s", refused.Why)
+	case taken.err != nil:
+		f.broke("the session of %s could not be taken: %v", what, taken.err)
+	case taken.unknownForm != "":
+		f.broke("the session of %s holds what the model of its resume does not know: %s (to add it: "+
+			"internal/sandbox/executor/claudeform.go)", what, taken.unknownForm)
+	}
 }
 
 // take takes the session of r, box's last run, as the engine's capture does.

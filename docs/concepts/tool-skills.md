@@ -324,7 +324,7 @@ crewlet knowledge import ./skills
 
 Every file with a `trigger:` in its head becomes a page of the skills container, named by its `title:` or else its `key:`, and every other file is a knowledge doc. The agents have the skills once the app's webhook, or the next walk, has told each node.
 
-- Run it again after an edit: a page is found by its title and changed. Rename a skill in its file and `-prune` deletes the page of the old name.
+- Run it again after an edit of a file: its page is found by the title and changed to what the file says. That replaces what was [edited in the app](#edit-at-runtime) since. Rename a skill in its file and `-prune` deletes the page of the old name.
 - `-prune` deletes a skill that no file is any more, and only where the import wrote it, which its label `crewlet-skill` says. One written in the app stays.
 - `-dry-run` says what either would do.
 
@@ -332,7 +332,7 @@ The [CLI reference](../reference/cli.md#crewlet-knowledge-import) has the rest.
 
 ### Edit at runtime
 
-Edit and save the page. The app's webhook reaches one node, which reads the page into its registry and tells the fleet; each node reads it into its own. The next agent turn on any node sees the new body. No restart or deploy.
+Edit and save the page, and its file too if it has one, or the next import puts the old text back. The app's webhook reaches one node, which reads the page into its registry and tells the fleet; each node reads it into its own. The next agent turn on any node sees the new body. No restart or deploy.
 
 ### Who a skill reached
 

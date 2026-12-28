@@ -91,6 +91,11 @@ type rig struct {
 	// build turns on asks no model for a review itself, where its vendor's server makes none
 	// ([fact.reviewsItsSteps]).
 	unreviewed map[string]string
+	// asPerson starts the harness in a shell as a person's script does, its prompt after it,
+	// for a harness whose run has every tool such a session is offered but refused, by name,
+	// the run held to no cap and its web allowed ([fact.offersEveryOther]).
+	asPerson string
+	refused  []string
 	// installsItself is a harness that fetches parts of itself as it first runs
 	// in a home, so it is never given a stand-in for the internet.
 	installsItself bool
@@ -222,6 +227,9 @@ var rigs = map[string]rig{
 		// word that the engine's are not to be is worth nothing.
 		env: map[string]string{"KIMI_MODEL_BASE_URL": "{URL}/v1",
 			"KIMI_MODEL_CAPABILITIES": "image_in,thinking,tool_use,dynamically_loaded_tools"},
+		asPerson: "KIMI_MODEL_NAME=stand-in kimi -p",
+		refused: []string{"AgentSwarm", "AskUserQuestion", "CreateGoal", "ExitPlanMode", "GetGoal", "SetGoalBudget",
+			"UpdateGoal"},
 		// Moonshot's, as Kimi Code's own code names it.
 		spent: wiretest.Refusal{Status: http.StatusTooManyRequests, Body: `{"error":{"message":"You exceeded your ` +
 			`current token quota, please check your account balance","type":"exceeded_current_quota_error"}}`},

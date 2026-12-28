@@ -60,11 +60,11 @@ type kimiProbe struct {
 	// its profile's bind (bind), and the continued session is session_probe.
 	home, work, bind string
 	prompt           string
-	// webDenied is the run's settings' webDenied; disabled is the brief's
+	// denied is the run's settings' disabledTools; disabled is the brief's
 	// disabled_tools as posted, nil where the body carried none, and
-	// handDisabled each note's and hand's, steered or posted, "none" where its
-	// body carried none.
-	webDenied    bool
+	// handDisabled each note's and hand's, steered or posted, the engine's to a
+	// held run among them, "none" where its body carried none.
+	denied       []string
 	disabled     *[]string
 	handDisabled []string
 	// turnCap is the run's settings' turnCap; with idleOnCancel, a `:cancel`
@@ -329,6 +329,7 @@ func (p *kimiProbe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case strings.HasPrefix(recorded, "crewlet-hold-"):
 			recorded = "crewlet-hold " + recorded[max(len(recorded)-8, 0):]
 			p.holds = append(p.holds, prompt.ID+" "+prompt.Content[0].Text)
+			p.handDisabled = append(p.handDisabled, disabledOf(prompt.Disabled))
 		}
 		p.rested = false
 		p.calls = append(p.calls, "prompt "+recorded)
@@ -566,7 +567,7 @@ func kimiDriverRun(t *testing.T, probe *kimiProbe, notes string, args ...string)
 	settings, _ := json.Marshal(map[string]any{"profile": "crewlet-probe", "notes": notes,
 		"report": probe.report, "reportStaging": probe.report + ".next", "serverPid": filepath.Join(dir, "kimi-server.pid"), "kimi": kimi,
 		"profileFile": filepath.Join(dir, "profile.md"), "sections": filepath.Join(dir, "sections.md"),
-		"servers": probe.servers, "mcpConfig": kimiMCPHome, "webDenied": probe.webDenied, "checkouts": probe.checkouts,
+		"servers": probe.servers, "mcpConfig": kimiMCPHome, "disabledTools": append([]string{}, probe.denied...), "checkouts": probe.checkouts,
 		"turnCap": probe.turnCap, "hold": probe.hold})
 	for name, body := range map[string][]byte{kimi: []byte(stub), driver: []byte(source),
 		filepath.Join(dir, holdClientFile):  holdClient,
@@ -676,44 +677,29 @@ func TestTheKimiDriverReportsOnceAndSteersEachNoteUnderItsInboxID(t *testing.T) 
 	}
 }
 
-// A KIMI RUN'S BRIEF DISABLES ITS WORKFLOW, A WEB-DENIED RUN'S THE WEB TOOLS,
-// AND AN UNCAPPED RUN'S THE GOAL TOOLS, FOR THE WHOLE SESSION: AgentSwarm on
-// every run, FetchURL and WebSearch on a denied one, the four goal tools on one
-// with no turn cap, posted as the disabled_tools of the brief and of every
-// note, steered or posted, which every agent of the session is held to, a subagent
-// included (measured on 2.7.2); a capped run that keeps the web posts the
-// workflow alone, so a carried session gets the others back.
+// WHAT A KIMI RUN IS REFUSED GOES WITH EVERY PROMPT: the names its settings list,
+// posted as the disabled_tools of the brief and of every note, which every agent of the
+// session is held to, a subagent of its own profile included (measured on 2.7.2). None
+// is posted as an empty list, never left out: a carried session keeps the list last posted
+// to it, and gets back what this run is not refused.
 //
-// Mutation: post a list on every run that is not due on it, post none where it
-// is due, leave a tool off it, or post none with a note — a case fails.
-func TestAKimiRunsBriefDisablesWorkflowsTheWebOfADeniedRunAndTheGoalsOfAnUncappedOne(t *testing.T) {
-	for _, c := range []struct {
-		denied  bool
-		turnCap int
-	}{{true, 5}, {false, 5}, {true, 0}, {false, 0}} {
-		probe := &kimiProbe{t: t, idle: make(chan struct{}, 2), webDenied: c.denied, turnCap: c.turnCap,
+// Mutation: post none with the brief or with a note, leave an empty list out, or keep a
+// list of the driver's own: a case fails.
+func TestWhatAKimiRunIsRefusedGoesWithEveryPrompt(t *testing.T) {
+	for _, denied := range [][]string{{"ToolOne", "ToolTwo"}, {}} {
+		probe := &kimiProbe{t: t, idle: make(chan struct{}, 2), denied: denied,
 			early: []map[string]any{kimiNote(1, "inbox1", "## A note from ada\n\nTarget main.")}}
 		probe.idle <- struct{}{}
 		cmd, stdout := kimiDriverRun(t, probe, "")
 		if code := kimiDriverEnds(t, cmd); code != 0 {
-			t.Fatalf("%+v: the driver exited %d, want 0:\n%s", c, code, stdout)
-		}
-		want := slices.Clone(kimiWorkflowTools)
-		if c.denied {
-			want = append(want, kimiWebTools...)
-		}
-		if c.turnCap == 0 {
-			want = append(want, kimiGoalTools...)
+			t.Fatalf("%q: the driver exited %d, want 0:\n%s", denied, code, stdout)
 		}
 		probe.mu.Lock()
-		switch {
-		case probe.disabled == nil:
-			t.Errorf("%+v: the brief carried no disabled_tools, want %q", c, want)
-		case !slices.Equal(*probe.disabled, want):
-			t.Errorf("%+v: the brief's disabled_tools = %q, want %q", c, *probe.disabled, want)
+		if probe.disabled == nil || !slices.Equal(*probe.disabled, denied) {
+			t.Errorf("the brief's disabled_tools = %v, want %q", probe.disabled, denied)
 		}
-		if note := strings.Join(want, ","); !slices.Equal(probe.handDisabled, []string{note}) {
-			t.Errorf("%+v: the notes' disabled_tools = %q, want one note with %q", c, probe.handDisabled, note)
+		if note := strings.Join(denied, ","); !slices.Equal(probe.handDisabled, []string{note}) {
+			t.Errorf("the notes' disabled_tools = %q, want one note with %q", probe.handDisabled, note)
 		}
 		probe.mu.Unlock()
 	}
