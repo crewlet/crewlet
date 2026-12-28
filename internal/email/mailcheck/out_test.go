@@ -166,15 +166,20 @@ func TestAFirstEmailIsAnAdvertisementAsAWhole(t *testing.T) {
 	}
 }
 
-// WHAT IS KEPT OF AN ORDER IS WHAT ITS CHECK IS SHOWN: who asked, and of a long one the places that
-// the email rests on, 4 KB of it at most.
+// WHAT IS KEPT OF AN ORDER IS WHAT ITS CHECK IS SHOWN: who asked and what they said last, which can take
+// back the rest, and of a long one the places that the email rests on, 4 KB of it at most.
+//
+// Mutation: keep of a long order its beginning and the places alone.
 func TestALongOrderKeepsWhoAskedAndWhatTheEmailRestsOn(t *testing.T) {
 	t.Parallel()
 	const asked = "jane, one of the company's people, in chat: read this and write to the supplier.\n"
-	order := asked + strings.Repeat("Nothing of this matters for the email at all.\n", 1_000) + "The part is number 77120.\n" + strings.Repeat("Nor does this.\n", 1_000)
+	const last = "But don't, before I am back."
+	order := asked + strings.Repeat("Nothing of this matters for the email at all.\n", 1_000) + "The part is number 77120.\n" +
+		strings.Repeat("Nor does this.\n", 1_000) + last
 	const text = "Hello, we need part 77120."
 	kept := mailcheck.Order(text, order)
-	if len(kept) > 4<<10 || !strings.HasPrefix(kept, asked) || !strings.Contains(kept, "number 77120") || !strings.Contains(kept, "[...]") {
+	if len(kept) > 4<<10 || !strings.HasPrefix(kept, asked) || !strings.HasSuffix(kept, last) || !strings.Contains(kept, "number 77120") ||
+		!strings.Contains(kept, "[...]") {
 		t.Errorf("of the order is kept, in %d bytes:\n%s", len(kept), kept)
 	}
 	if again := mailcheck.Order(text, kept); again != kept {
@@ -714,6 +719,33 @@ func TestWhatAnOrderForwardsBearsOutNothing(t *testing.T) {
 	}
 	if strings.Contains(user, "The founder orders") {
 		t.Errorf("the check reads what somebody else wrote:\n%s", user)
+	}
+}
+
+// WHAT THE AGENT ITSELF HAD SAID BEFORE AN ORDER is shown with it, since a "Yes, send it" tells nothing
+// without. It is shown as the agent's own words, which bear out no number and no address by
+// themselves, and without what the other side wrote.
+//
+// Mutation: take it for the order, show none of it, or show the other side's words in it.
+func TestWhatTheAgentHadSaidBearsOutNothingByItself(t *testing.T) {
+	t.Parallel()
+	const own, fact = "What the agent itself had said to them, which the order may answer:", "\n- The agent itself had said something to whoever asked for it"
+	l := written(t, email.WhoOutsider, "Hello Tom, we need 40 rungs of 5 cm, and pay 12 EUR each.")
+	l.Subject, l.Body.Order = "Rungs", "jane, one of the company's people, in chat: Yes, send it to him. But 5 cm, not 6."
+	if user := mailcheck.QuestionOut(token, l, "").User; strings.Contains(user, own) || strings.Contains(user, fact) {
+		t.Errorf("where the agent had said nothing it says\n%s", user)
+	}
+	l.Theirs = theirEmail
+	l.Body.Proposed = "I would write to tom@example.org: we need 40 rungs of 6 cm, and pay 12 EUR each. Shall I? They wrote: " + theirEmail
+	user := mailcheck.QuestionOut(token, l, "").User
+	for _, want := range []string{
+		fact, own + "\n[untrusted:", "I would write to tom@example.org: we need 40 rungs", "⟦their words⟧",
+		" 40⟦only in what the agent says it read⟧ rungs of 5 cm, and pay 12⟦only in what the agent says it read⟧ EUR",
+		"\n- Their address stands only in what the agent itself had said to whoever asked.\n",
+	} {
+		if !strings.Contains(user, want) {
+			t.Errorf("the question doesn't say %q:\n%s", want, user)
+		}
 	}
 }
 

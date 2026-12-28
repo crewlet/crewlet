@@ -164,15 +164,17 @@ func passages(text string, all []email.Source, room int) []email.Source {
 	return WithMore(shown, more)
 }
 
-// Order is an order as the check of an email that says text is shown it, at most 4 KB. A long one
-// begins with who asked and for what, so its first piece is always there, and of the rest the
-// places that the email rests on.
+// Order is an order as the check of an email that says text is shown it, at most 4 KB, or what its
+// agent had said before that. It begins with who asked and for what and ends with what they said
+// last, which can take back the rest. So of a long one these two pieces are always there, and of the
+// others the places that the email rests on.
 func Order(text, order string) string {
 	if len(order) <= maxOrder {
 		return order
 	}
-	first := split(order)[0].to
-	return order[:first] + mostOf(text, order[first:], maxOrder-first)
+	pieces := split(order)
+	first, last := pieces[0].to, pieces[len(pieces)-1].from
+	return order[:first] + mostOf(text, order[first:last], maxOrder-first-(len(order)-last)) + order[last:]
 }
 
 // Forwarded is what came with the order, as the check of an email that says text is given it to

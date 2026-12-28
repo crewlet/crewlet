@@ -44,7 +44,9 @@
 //
 // What a colleague quotes or forwards with an order is nobody's order, and may be written for the
 // check as well. So it is kept apart from the order ([email.Body]) and treated as the other side's
-// email is, but for one thing: the check is told that the order may agree to it.
+// email is, but for one thing: the check is told that the order may agree to it. What the agent itself
+// had said before an order is shown, since a "Yes, send it" tells nothing without, and as the agent's:
+// it bears out no more than the order agrees to.
 //
 // The name and the address that somebody has are words of his choice too. The name is never
 // shown. The address is where the agent read it, since there it tells whose data is told.
