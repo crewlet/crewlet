@@ -26,6 +26,9 @@ import (
 // MaxCodexSocketPath is the longest socket path a Codex run is started with.
 const MaxCodexSocketPath = maxCodexSocketPath
 
+// ClaudeAutoPolls is how often a run's script polls the question of its harness's mode, at most.
+const ClaudeAutoPolls = claudeAutoPolls
+
 // ClearOf is the script box's clear wrote for its shell to source
 // ([Paths.ClearScript]), failing t where none was written and sourced.
 func ClearOf(t testing.TB, box *sandbox.FakeSandbox) string {
@@ -947,9 +950,11 @@ func MuseThreads(p Paths, session string) string {
 	return "s=" + session + " k=yes\n" + before + museChildrenNamed(p)
 }
 
-// ClaudeAddressPin is the step of a Claude Code run's script that writes its
-// addresses into the settings named by $cs.
-var ClaudeAddressPin = claudeAddressPin
+// ClaudeAddressPin is what a Claude Code run's script writes its addresses into the settings
+// named by $cs with.
+func ClaudeAddressPin(configDir string, seeded bool) string {
+	return claudeAddresses(configDir, seeded) + claudeAddressPin()
+}
 
 // ClaudeAWSPins is what that step writes of AWS's endpoints for routes.
 var ClaudeAWSPins = claudeAWSPins

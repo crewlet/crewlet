@@ -95,11 +95,13 @@ SESSION_ROWS = (("messages", "session_id"), ("session_model_usage", "session_id"
 INDEX_SUFFIXES = ("_config", "_data", "_docsize", "_idx", "_content")
 
 # THE TABLES A DUMP LEAVES OUT ON PURPOSE, each group with why, so that a table a later release adds is left out by
-# no accident: one that is not here is named on the run's error stream ([unknown]). Every table of 0.23.3, 1.0.8 and
-# 1.1.0 is here or in a dump.
+# no accident: one that is not here is named on the run's error stream ([unknown]). Every table of 0.23.3, 1.0.8,
+# 1.1.0 and 1.1.2 is here or in a dump.
 LEFT_OUT = (
-    # Filled again by the store's own triggers as a restore writes the rows they follow.
-    "sessions_change_journal", "message_rare_rows",
+    # Filled again by the store's own triggers as a restore writes the rows they follow, which is what to ask of a
+    # new table first. message_reply_holds is 1.1.2's (read there): the ids of the replies still held back, and with
+    # none listed Hermes looks at the messages themselves.
+    "sessions_change_journal", "message_rare_rows", "message_reply_holds",
     # About the box's gateway and who reaches it there: its routes and chats, what it still has to deliver, its
     # processes and their locks. A run reaches its session by name, through a gateway of its box's own.
     "gateway_routing", "gateway_heartbeats", "gateway_hygiene_state", "conversation_generations", "compression_locks",

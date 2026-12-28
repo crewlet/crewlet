@@ -384,6 +384,34 @@ func TestAModulesFailureSaysWhatToDo(t *testing.T) {
 	}
 }
 
+// WHAT IS WRONG AT A PRODUCT'S MODULE IS PUT RIGHT THERE, so an agent sends a person to that
+// connection, and to the product's own for what is asked there.
+func TestAProductsFailureNamesTheConnectionToRepair(t *testing.T) {
+	t.Parallel()
+	d, err := module.ParseAll(moduletest.Unbundled(moduletest.Suite()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ads := d.Product("suite_ads")
+	o := &oneConnection{desk: ads}
+	spent := builtin.ModuleTools(o, nil, nil, "ads_eu", "suite", ads)[0]
+	for name, tc := range map[string]struct {
+		err  error
+		says string
+	}{
+		"the module has no key":   {&module.Missing{Place: "base.key"}, "the company's Key at Acme Suite is not there yet. A person fills it in under Settings, Integrations, suite."},
+		"the module's key is no":  {&modulecall.Error{Method: "GET", Outcome: module.Refused, OfBase: true}, "A person has to replace it under Settings, Integrations, suite."},
+		"the agent has no token":  {&module.Missing{Place: "agent.token"}, "your own Token at Acme Ads is not there yet. A person fills it in under Settings, Integrations, ads_eu."},
+		"the agent's token is no": {&modulecall.Error{Method: "GET", Outcome: module.Refused}, "A person has to replace it under Settings, Integrations, ads_eu."},
+	} {
+		o.err = tc.err
+		res, err := spent.CallForTurn(t.Context(), asked(t), map[string]any{"month": "2026-11"})
+		if err != nil || !res.Failed || !strings.Contains(res.Output, tc.says) {
+			t.Errorf("%s: %v: %s\nwant %q", name, err, res.Output, tc.says)
+		}
+	}
+}
+
 // WHERE A PERSON SIGNS IN AT THE APP, nobody has a key to replace or a field to fill in.
 func TestAModulesFailureNamesTheSignIn(t *testing.T) {
 	t.Parallel()

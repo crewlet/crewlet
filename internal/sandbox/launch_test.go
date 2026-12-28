@@ -1051,6 +1051,39 @@ func TestALaunchThatLostItsSessionSaysSoOnce(t *testing.T) {
 	}
 }
 
+// A JOB IS STARTED KNOWING THAT A PERSON LET ITS RUN TAKE A STEP, whichever of the turn's jobs asked
+// about it, so that a review of its harness's own is not to refuse what they allowed. One nobody
+// allowed anything is started knowing that.
+//
+// Mutation: leave StepsAllowed off the run request, or read it before the write that opens the job.
+func TestAJobIsStartedKnowingItsRunWasAllowedAStep(t *testing.T) {
+	t.Parallel()
+	for name, allowed := range map[string][]AllowedStep{
+		"a step allowed": {{Step: StepID("Bash", nil)}},
+		"none":           nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rig := newWaiterRig(t)
+			before := rig.launchWith("t1", func(run *PendingRun) { run.AllowedSteps = allowed })
+			if _, won, err := rig.pending.ClaimForResume(t.Context(), "t1", CompletionTail(before.LaunchID),
+				rigLease); err != nil || !won {
+				t.Fatalf("ClaimForResume = %v, %v", won, err)
+			}
+			if _, err := rig.launchVia(t.Context(), rig.manager, launchReq("t1")); err != nil {
+				t.Fatalf("Launch: %v", err)
+			}
+			started := rig.runner.Started()
+			if len(started) != 1 {
+				t.Fatalf("started %d jobs, want the turn's next one", len(started))
+			}
+			if got, want := started[0].StepsAllowed, len(allowed) > 0; got != want {
+				t.Errorf("the job is started knowing its run was allowed a step: %v, want %v", got, want)
+			}
+		})
+	}
+}
+
 // THE ANNOUNCEMENT NAMES THE MEMBER THAT TOOK THE RUN, and its model: a fallback
 // runs a job on an entry other than the executor chain's head, and whose plan
 // a running job spends is asked long before its record is collected.

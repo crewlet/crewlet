@@ -87,6 +87,11 @@ func (claudePrompts) Read(args json.RawMessage) (sandbox.PromptAsked, error) {
 	// NUMBERS AS THEY WERE SPELLED, so two that differ past a float's precision are
 	// two steps.
 	of := map[string]any{}
+	// A HOOK HANDS OVER THE TEXT OF THE INPUT'S JSON where the prompt flag hands the JSON
+	// itself ([claudeStepAsk]), and either is the one step.
+	if text := ""; json.Unmarshal(in.Input, &text) == nil {
+		in.Input = json.RawMessage(text)
+	}
 	read := json.NewDecoder(bytes.NewReader(in.Input))
 	read.UseNumber()
 	if err := read.Decode(&of); err != nil {
@@ -184,6 +189,16 @@ func (claudePrompts) Allow(asked sandbox.PromptAsked) string {
 // NEVER `interrupt`, which ends the run failed and drops why.
 func (claudePrompts) Deny(why string) string {
 	return claudePromptAnswer(map[string]any{"behavior": "deny", "message": why})
+}
+
+// Before is [sandbox.Prompts]: a `PreToolUse` hook's answer ([claudeStepAsked]), which takes
+// the step unreviewed, or says nothing of it. NEVER A REFUSAL, which is the review's to give.
+func (claudePrompts) Before(may bool) string {
+	if !may {
+		return "{}"
+	}
+	return claudePromptAnswer(map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": claudeEventToolCall,
+		"permissionDecision": "allow", "permissionDecisionReason": "a person allowed this step, or Crewlet decides it"}})
 }
 
 // claudePromptAnswer is an answer as Claude Code reads it: one text of JSON.

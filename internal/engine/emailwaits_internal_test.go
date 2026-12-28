@@ -169,8 +169,13 @@ func TestAnOperatorHearsWhatHoldsEmailUp(t *testing.T) {
 }
 
 // failing is what the loop of s said last in the log that it failed with, "" where it goes well.
+//
+// UNDER THE BOOK'S LOCK, which each look of the loop takes before it says how it went, so that the
+// loop's next write comes behind this read for the race detector too.
 func (s *mailLoop) failing() string {
 	synctest.Wait()
+	s.book.mu.Lock()
+	defer s.book.mu.Unlock()
 	for _, r := range s.e.email.loop.runners {
 		if r.name == "loop" {
 			return r.failing
