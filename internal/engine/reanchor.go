@@ -555,7 +555,7 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 		// had readmitted it counts as it does for everybody. What is past it does where these
 		// rows open the next one.
 		evicted, err = c.log.goneOver(ctx, running.domain, running.spec, running.standing(), candidates,
-			in.Followed.Register(), 0)
+			in.Register(), 0)
 	}
 	if err != nil {
 		return statelog.ReanchorInputs{}, reanchorUnread(err, "whether this node's rows go on into a generation of "+

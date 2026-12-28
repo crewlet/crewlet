@@ -1145,7 +1145,7 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 		return in, err
 	}
 	if in.Followed != nil {
-		if evicted, err = n.goneOver(ctx, in.Followed.Register(),
+		if evicted, err = n.goneOver(ctx, in.Register(),
 			0, candidates...); err != nil {
 			return in, err
 		}

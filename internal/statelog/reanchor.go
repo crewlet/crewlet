@@ -653,7 +653,7 @@ func (in ReanchorInputs) splittingPassed(which ReanchorCase) error {
 	if which == ReanchorReplaced && in.Followed != nil {
 		alone := ""
 		switch {
-		case in.goesOn() && in.Followed.Differs():
+		case in.goesOn() && in.opensOver():
 			final := ""
 			if in.Followed.Asks() {
 				final = " THAT MAKES THE LOSS FINAL."
@@ -980,7 +980,7 @@ const (
 	// node opened it or wrote in it, and its database was replaced since, by an older copy or an
 	// empty one; or an evicted node opened it over the very rows these are. They go on into THAT
 	// generation ([Followed]), so nothing is appended. Where they end up other than the rows
-	// there, the next is opened over it ([ReanchorPlan.Opens]).
+	// there, or short of what this node had read there, the next is opened over it ([ReanchorPlan.Opens]).
 	ReanchorReplaced ReanchorCase = "replaced"
 )
 
@@ -1077,7 +1077,8 @@ type ReanchorPlan struct {
 	Then uint32
 
 	// Opens is, for the REPLACED case, that Generation is a new one, over the one these rows go
-	// on into, which is From: they end up other than the rows there ([Followed.Differs]).
+	// on into, which is From: they end up other than the rows there, or short of what this node had read
+	// there ([ReanchorInputs.opensOver]).
 	// HoldsMore is then that nothing is lost, and Holders is [Followed.Holders].
 	Opens, HoldsMore bool
 	Holders          []string
@@ -1732,7 +1733,7 @@ func (in ReanchorInputs) permitFollowing(guard ReanchorGuard) (ReanchorPlan, err
 		plan.VoidOfEvicted = in.Skipped.Evicted
 	}
 	plan.NewestVoid = in.Skipped.NewestEvicted
-	if !in.Followed.Differs() {
+	if !in.opensOver() {
 		plan.Evicted = in.Followed.Evicted
 		if in.Abandoned > plan.Generation {
 			plan.Then = in.Abandoned
@@ -1749,7 +1750,7 @@ func (in ReanchorInputs) permitFollowing(guard ReanchorGuard) (ReanchorPlan, err
 			in.Stream, plan.Generation-1)
 	}
 	plan.Gone, plan.Lost = in.Followed.gone(), in.Followed.lost()
-	plan.HoldsMore, plan.GivenUp = !in.Followed.Asks(), in.givenUp()
+	plan.HoldsMore, plan.GivenUp = !in.Followed.Asks() && !in.lostRead(), in.givenUp()
 	return plan, nil
 }
 
@@ -2372,7 +2373,7 @@ func reanchoredDetail(plan ReanchorPlan, claimsIdentity bool) string {
 	}
 	if plan.Opens {
 		return "this node's database was replaced since an earlier generation was opened, and its rows end up " +
-			"other than the ones there: this domain reads the log again from where the rows it has and the log agree, " +
+			"other than the ones there, or short of what it had read there: this domain reads the log again from where the rows it has and the log agree, " +
 			"in a generation opened over that one" + common + "; every other node adopts this node's snapshot"
 	}
 	if c == ReanchorReplaced {

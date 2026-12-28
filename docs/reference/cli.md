@@ -2929,7 +2929,7 @@ The seven cases are where the log is followed **from**:
   [just what an evicted peer's had](../guides/retention.md#going-on-in-an-evicted-peers-generation)
   when that one opened it, or this node had stood there itself. Where the rows end
   up as every node's there, the verb opens no new generation: it follows the log in
-  the open one, from where the log and the rows still agree. Where they hold more, it opens the next one over that. Where the
+  the open one, from where the log and the rows still agree. Where they hold more, or end short of what this node had read there, it opens the next one over that. Where the
   replaced database held records that the log and these rows both lack, it names
   them and every other log that asks the same, and refuses unless you pass
   `-force`, which opens the next generation. In an evicted peer's generation, it

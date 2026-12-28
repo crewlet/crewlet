@@ -1159,7 +1159,8 @@ func reanchorCaseText(c statelog.ReanchorCase, cursor uint64, ownCopy bool) stri
 			"rows as these. The record that opened it says which rows those were, so "+
 			"the log is read AGAIN from where it and the rows this node has now agree, after sequence %d, and "+
 			"what every other node dropped is dropped here too. It opens no new generation and appends nothing, "+
-			"unless these rows end up other than the ones that generation was opened over: then it opens the next one, "+
+			"unless these rows end up other than the ones that generation was opened over, or short of what this node had "+
+			"read there: then it opens the next one, "+
 			"and asks for the force flag first where something is lost for good. The log's applier resumes on this node with no restart, and no other log moves.", cursor)
 	}
 	if c == statelog.ReanchorRestored && ownCopy {

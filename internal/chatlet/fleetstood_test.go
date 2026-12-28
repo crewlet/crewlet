@@ -253,6 +253,43 @@ func TestWhatAReplacedDatabaseHadReadIsAskedAbout(t *testing.T) {
 	}
 }
 
+// WHAT IS GIVEN UP IS ASKED ABOUT ONCE, also where the generation in which it was read stands open: a goes on in a new
+// one over that, with what the log still holds of it. Gone on in as it stands, it would give a's next records numbers
+// that it had read others at, and what a had read there would stand past its rows, so the same question came again.
+//
+// Mutation: go on in the open generation without what was given up.
+func TestWhatWasReadInAnOpenGenerationIsGivenUpOnce(t *testing.T) {
+	t.Parallel()
+	w := newFleetWorld(t, "a")
+	a := w.nodes[0]
+	a.opensRoom(1)
+	a.sync()
+	kept := a.copied()
+	a.opensRoom(2)
+	a.sync()
+	w.again(1)
+	a.goesOn(false)
+	for z := 3; z <= 5; z++ {
+		a.opensRoom(z)
+	}
+	a.sync()
+	w.again(3) // which holds the record that opened generation 1, and room-3
+	a.replaced(kept)
+	a.staysOutUnasked("this node's database was replaced", "up to record 5 of generation 1", "discard flag")
+	plan, err := a.reanchorsAs(true, false, true)
+	if err != nil || plan.ReadBefore == nil || plan.ReadBefore.Seq != 5 || !plan.Opens || plan.HoldsMore || plan.From != 1 || plan.Generation != 2 {
+		w.fails("a goes on with %+v (%v), want generation 2 opened over 1, and record 5 of that named as given up", plan, err)
+	}
+	a.sync()
+	a.hasRooms("room-1", "room-3")
+	if stood := w.register["a"].stood; !a.up() || stood.Generation != 2 {
+		w.fails("a is up %v and its row says that it stood in %d, want 2, or it asks again", a.up(), stood.Generation)
+	}
+	if a.opensAgain() {
+		w.fails("the same command opens another generation")
+	}
+}
+
 // AN EVICTED PEER'S ROWS COME BACK AS THE ANSWER SAYS: started, seen, and only then readmitted, from here. Where a
 // restore left the log behind these rows, that write is refused until a heartbeat has seen the peer, so without the
 // wait an operator would be left with the discard flag.

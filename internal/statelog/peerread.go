@@ -75,7 +75,7 @@ func (in ReanchorInputs) asWell(p PeerRead) bool {
 // readFurther is the peers whose word of what they had read a reanchor from these facts ends, and which lost what this
 // node didn't, or as well as it. NONE WHERE IT OPENS NOTHING: whoever opened that generation went past them.
 func (in ReanchorInputs) readFurther(asWell bool) []PeerRead {
-	if in.Followed != nil && !in.Followed.Differs() {
+	if in.Followed != nil && !in.opensOver() {
 		return nil
 	}
 	return slices.DeleteFunc(slices.Clone(in.PeersRead), func(p PeerRead) bool { return in.asWell(p) != asWell })

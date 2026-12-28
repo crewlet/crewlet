@@ -345,10 +345,23 @@ func (f *Followed) mayHold(in ReanchorInputs) bool {
 // hold other rows under one number, so they go on in the next one, opened over it.
 func (f *Followed) Differs() bool { return f.Asks() || f != nil && f.More }
 
-// Register is how who is gone is asked for these rows to go on over f: past the generations after it
-// only where they open another.
-func (f *Followed) Register() Register {
-	return Register{Passing: f.Differs(), Over: f.Generation}
+// opensOver is whether a reanchor from in opens the next generation over the one its rows go on in: they end up other
+// than the rows there ([Followed.Differs]), or short of what this node had read there or later, and whoever runs it
+// accepts that. ITS NUMBERS PAST THEM WERE GIVEN OUT, so a copy put back later would stand at other records under them.
+// And what this node had read gives way only to a newer generation ([StoodSince]), so it would ask again at once.
+func (in ReanchorInputs) opensOver() bool {
+	if in.Followed == nil {
+		return false
+	}
+	read := in.ReadBefore
+	return in.Followed.Differs() || in.ReadUnread != "" || // which may be any of its numbers
+		read != nil && SameRecord(read.StreamCreatedAt, in.StreamCreatedAt) && read.Generation >= in.Followed.Generation
+}
+
+// Register is how who is gone is asked for the rows of in to go on over [ReanchorInputs.Followed]: past the generations
+// after it only where they open another.
+func (in ReanchorInputs) Register() Register {
+	return Register{Passing: in.opensOver(), Over: in.over()}
 }
 
 // FollowFacts is what [FollowOf] weighs beside a reanchor's own inputs.
