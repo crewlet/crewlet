@@ -305,6 +305,8 @@ type deafLeases struct {
 
 func (d deafLeases) Get(context.Context, string) (*coord.Lease, error) { return nil, d.err }
 
+func (d deafLeases) ListLive(context.Context, coord.Class) ([]coord.Lease, error) { return nil, d.err }
+
 // A NEXT TURN RESTORES ONLY THE ROW ITS KEEPER NAMED: where the log names no
 // sealed box of its last turn and another node keeps it, the launch asks that
 // node, then reads the row again, after the answer, and writes the restored
