@@ -69,6 +69,10 @@ var fates = map[email.State]fate{
 	},
 }
 
+// Stopped is why an email of an agent's will not leave, as its agent is told it wherever it
+// asks.
+func Stopped(s email.Standing) string { return checked(whyOf(email.Message{Reason: s.Reason})) }
+
 // checked is why the check held an email back.
 func checked(why Why) string {
 	if because := Asks(email.Word(why)); because != "" {
