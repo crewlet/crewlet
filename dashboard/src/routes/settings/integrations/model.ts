@@ -168,22 +168,6 @@ export const STORIES: Record<string, ToolStory> = {
       },
     ],
   },
-  google_analytics: {
-    does: [
-      "Read traffic, engagement, key events and revenue reports for the properties you choose",
-      "Change settings, key events, custom definitions and audiences where you allow operate",
-      "Ask you before any account, access, link or irreversible change, every time",
-    ],
-    identity:
-      "Each agent has its own Google identity in your Google identity project; you add it to the property at the role it may act with. Its tokens never leave Crewlet.",
-    byHand: [
-      {
-        text: "Turn it on in Google, where Crewlet turns on its APIs and makes the company reader, then add the reader and each agent's email in ",
-      },
-      { ui: ["Admin", "Property access management"] },
-      { text: "." },
-    ],
-  },
   admob: {
     does: [
       "Read network, mediation and campaign reports for the publisher accounts you choose",
@@ -210,38 +194,6 @@ export const STORIES: Record<string, ToolStory> = {
       {
         text: "Set the company's Google sign-in client once on the Google page, turn on the AdSense Management API in its project, then turn it on and sign in with Google there.",
       },
-    ],
-  },
-  google_ads: {
-    does: [
-      "Read campaign, ad, keyword and search term reports for the accounts you choose",
-      "Pause campaigns and ads, lower budgets and bids, and add negatives where you allow operate",
-      "Ask you before any change that can raise spend, publishes ad text or removes, held to your caps",
-    ],
-    identity:
-      "Each agent has its own Google identity in your Google identity project; you add it to the account at the access level it may act with. Its tokens never leave Crewlet.",
-    byHand: [
-      {
-        text: "Turn it on in Google and apply once for Explorer access to the Google Ads API in the identity project, then add the reader and each agent's email in ",
-      },
-      { ui: ["Admin", "Access and security"] },
-      { text: ", and set each account's spending caps." },
-    ],
-  },
-  search_console: {
-    does: [
-      "Read search performance, sitemaps and URL inspection for the sites you choose",
-      "Submit sitemaps, and notify Google of job posting and livestream pages, where you allow operate",
-      "Ask you before adding or removing a property, verifying a site or changing its owners, every time",
-    ],
-    identity:
-      "Each agent has its own Google identity in your Google identity project; you add it to each property at the permission it may act with. Its tokens never leave Crewlet.",
-    byHand: [
-      {
-        text: "Turn it on in Google, where Crewlet turns on its APIs and makes the company reader, then add the reader and each agent's email in ",
-      },
-      { ui: ["Settings", "Users and permissions"] },
-      { text: "." },
     ],
   },
   google_play: {

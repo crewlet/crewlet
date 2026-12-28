@@ -136,8 +136,6 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/costlimit"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/googleads"
-	"github.com/crewlet/crewlet/internal/googleanalytics"
 	"github.com/crewlet/crewlet/internal/googlecloud"
 	"github.com/crewlet/crewlet/internal/googlegrowth"
 	"github.com/crewlet/crewlet/internal/googleplay"
@@ -148,7 +146,6 @@ import (
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/plainjson"
 	"github.com/crewlet/crewlet/internal/provision"
-	"github.com/crewlet/crewlet/internal/searchconsole"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/setup"
@@ -1013,33 +1010,10 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 		reqs = adsense.Requirements(company)
 		configured = block != nil
 		enabled = block.GrowthEnabled()
-	case integration.KindGoogleAnalytics:
-		// No roster and no credential: agents sign in as their growth
-		// identities, which the Google identity pass makes.
-		block := company.Integrations.GoogleAnalytics
-		guide = googleanalytics.Guide()
-		reqs = googleanalytics.Requirements(company)
-		configured = block != nil
-		enabled = block != nil && block.Enabled
-	case integration.KindGoogleAds:
-		// No roster and no credential: as Google Analytics, spend held to
-		// each account's caps.
-		block := company.Integrations.GoogleAds
-		guide = googleads.Guide()
-		reqs = googleads.Requirements(company)
-		configured = block != nil
-		enabled = block != nil && block.Enabled
-	case integration.KindSearchConsole:
-		// No roster and no credential: agents sign in as their growth
-		// identities, which the Google identity pass makes.
-		block := company.Integrations.SearchConsole
-		guide = searchconsole.Guide()
-		reqs = searchconsole.Requirements(company)
-		configured = block != nil
-		enabled = block != nil && block.Enabled
 	case integration.KindGooglePlay:
-		// No roster and no credential: as Google Analytics, publishing held
-		// for an administrator.
+		// No roster and no credential: agents sign in as their growth
+		// identities, which the Google identity pass makes, and publishing is
+		// held for an administrator.
 		block := company.Integrations.GooglePlay
 		guide = googleplay.Guide()
 		reqs = googleplay.Requirements(company)

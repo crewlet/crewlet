@@ -26,8 +26,7 @@
 // # What the growth products meet
 //
 // Two notices are about the vendors the growth products call, each worded in
-// Title and Person: an API version this build calls that its vendor retires
-// within [RetiringWithin] (read off the build's own catalogs) or says is
+// Title and Person: an API version this build calls that its vendor says is
 // deprecated, and a vendor refusing the tokens a node signs because the node's
 // clock is off. The vendor's word and the clock are met by one node's process,
 // so each node publishes them on its status record (internal/growth's
@@ -265,8 +264,8 @@ func FromConversationHolds(holds []coord.ConversationHold, handleOf func(uuid.UU
 }
 
 // ClassAPIVersionRetiring is a vendor API version this build calls that its
-// vendor retires within [RetiringWithin], or says is deprecated; its subject is
-// the integration, Name its kind and the version ("meta_ads/v23.0").
+// vendor says is deprecated; its subject is the integration, Name its kind and
+// the version ("meta_ads/v23.0").
 const ClassAPIVersionRetiring = "api_version_retiring"
 
 // ClassClockSkew is a vendor refusing the tokens a node signs because the
@@ -286,18 +285,14 @@ type NodeGrowth struct {
 	Signals coord.GrowthSignals
 }
 
-// FromCatalogs is one notice per API version this build calls whose vendor
-// retires it within [RetiringWithin] of now, or a node heard the vendor call
-// deprecated, keyed by the catalog's kind and version.
-func FromCatalogs(catalogs []growth.Catalog, nodes []NodeGrowth, now time.Time) []Notice {
+// FromDeprecations is one notice per API version this build calls that a node
+// heard its vendor call deprecated, keyed by the product and the version, and
+// worded with the name catalogs has for the product's API.
+func FromDeprecations(catalogs []growth.Catalog, nodes []NodeGrowth, now time.Time) []Notice {
 	api := map[string]string{}
 	var out []Notice
 	for _, c := range catalogs {
 		api[c.Kind] = c.API
-		if c.Retires.IsZero() || c.Retires.Sub(now) > RetiringWithin {
-			continue
-		}
-		out = append(out, retiring(c.Kind, c.API, c.Version, c.Retires, c.Retires.Add(-RetiringWithin), "", now))
 	}
 	for _, n := range nodes {
 		for _, d := range n.Signals.Deprecations {
@@ -312,10 +307,7 @@ func FromCatalogs(catalogs []growth.Catalog, nodes []NodeGrowth, now time.Time) 
 func retiring(kind, api, version string, retires, since time.Time, node string, now time.Time) Notice {
 	n := Notice{Class: ClassAPIVersionRetiring, Since: since,
 		Subject: advisor.Subject{Kind: advisor.SubjectIntegration, Name: kind + "/" + version},
-		Title:   fmt.Sprintf("%s %s is retiring", api, version)}
-	if node != "" {
-		n.Nodes = []string{node}
-	}
+		Nodes:   []string{node}, Title: fmt.Sprintf("%s %s is retiring", api, version)}
 	switch {
 	case retires.IsZero():
 		n.Person = fmt.Sprintf("This Crewlet build calls %s %s, which the vendor has deprecated. Update "+
@@ -387,7 +379,7 @@ func abs(n int) int {
 }
 
 // Read is every notice the advisor's findings, the alarms that stand, the
-// engine's held conversations, what the growth products meet ([FromCatalogs],
+// engine's held conversations, what the growth products meet ([FromDeprecations],
 // [FromClockSkews]) and the OAuth clients a moved address left behind
 // ([FromRedirects]) raise at now.
 func Read(findings []advisor.Finding, alarms Alarms, held, vendors, redirects []Notice, now time.Time) []Notice {

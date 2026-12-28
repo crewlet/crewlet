@@ -40,7 +40,7 @@ vi.mock("./SpendCaps.tsx", () => ({
 afterEach(cleanup);
 
 const ROW = {
-  key: "google_analytics",
+  key: "admob",
   configured: true,
   connections: [
     {
@@ -51,14 +51,14 @@ const ROW = {
       roles_held: ["viewer"],
       accounts: [
         {
-          product: "google_analytics",
+          product: "admob",
           account: "123",
           account_name: "Web",
           currency: "EUR",
           time_zone: "Europe/Berlin",
           state: "serving",
         },
-        { product: "google_analytics", account: "456", account_name: "App", state: "paused" },
+        { product: "admob", account: "456", account_name: "App", state: "paused" },
         "not an account",
       ],
     },
@@ -70,7 +70,7 @@ const ROW = {
       roles_held: [],
       accounts: [
         {
-          product: "google_analytics",
+          product: "admob",
           account: "123",
           account_name: "Web again",
           state: "serving",
@@ -112,14 +112,14 @@ test("the caps editor is offered each reported account once, with the vendor's c
 // A SPENDING PRODUCT'S CAPS NAME IT as people know it. Mutation: name it by its key, and
 // this is red.
 test("a spending product's caps are said of it by its name", () => {
-  render(<GrowthProductSection kind="google_ads" product="Google Ads" row={ROW} />);
-  expect(screen.getByText("Spending caps of Google Ads under google_ads")).toBeTruthy();
+  render(<GrowthProductSection kind="meta_ads" product="Meta Ads" row={ROW} />);
+  expect(screen.getByText("Spending caps of Meta Ads under meta_ads")).toBeTruthy();
 });
 
 test("a measuring product shows its connections and roles, the held one marked, and no caps", () => {
-  render(<GrowthProductSection kind="google_analytics" product="Google Analytics" row={ROW} />);
+  render(<GrowthProductSection kind="admob" product="AdMob" row={ROW} />);
   expect(screen.getByRole("region", { name: "Connections" })).toBeTruthy();
-  expect(screen.getByRole("region", { name: "Google Analytics roles" })).toBeTruthy();
+  expect(screen.getByRole("region", { name: "AdMob roles" })).toBeTruthy();
   expect(screen.getByText("Held")).toBeTruthy();
   expect(screen.queryByText(/^Spending caps/)).toBeNull();
   expect(screen.getByRole("region", { name: "Sole connection" })).toBeTruthy();
@@ -130,53 +130,12 @@ test("a measuring product shows its connections and roles, the held one marked, 
 
 test("an administrator reads the product's recent agent changes there; nobody else is shown them", () => {
   viewer.admin = false;
-  const { unmount } = render(
-    <GrowthProductSection kind="google_analytics" product="Google Analytics" row={ROW} />,
-  );
+  const { unmount } = render(<GrowthProductSection kind="admob" product="AdMob" row={ROW} />);
   expect(screen.queryByRole("region", { name: "Recent agent changes" })).toBeNull();
   unmount();
   viewer.admin = true;
-  render(<GrowthProductSection kind="google_analytics" product="Google Analytics" row={ROW} />);
+  render(<GrowthProductSection kind="admob" product="AdMob" row={ROW} />);
   const changes = screen.getByRole("region", { name: "Recent agent changes" });
   // For this product, with each reported account's currency.
-  expect(changes.textContent).toContain("changes of google_analytics in EUR,");
-});
-
-test("Google Analytics' page shows the Google Analytics logo under its connections, linked into Google Analytics", () => {
-  render(<GrowthProductSection kind="google_analytics" product="Google Analytics" row={ROW} />);
-  const connections = screen.getByRole("region", { name: "Connections" });
-  const link = screen.getByRole("link", { name: "Google Analytics (opens in a new tab)" });
-  expect(connections.contains(link)).toBe(true);
-  expect(link.getAttribute("href")).toBe("https://analytics.google.com/");
-  // One file per ground, each at the policy's 50px height.
-  const logos = [...link.querySelectorAll("img")];
-  expect(logos.map((img) => img.getAttribute("src"))).toEqual([
-    expect.stringContaining("lockup_ic_Analytics_horiz_272px_clr"),
-    expect.stringContaining("lockup_ic_Analytics_horiz_272px_wht"),
-  ]);
-  expect(logos.map((img) => [img.getAttribute("width"), img.getAttribute("height")])).toEqual([
-    ["189", "50"],
-    ["189", "50"],
-  ]);
-});
-
-test("the logo waits for data, and no other product shows it", () => {
-  const { unmount } = render(
-    <GrowthProductSection
-      kind="google_analytics"
-      product="Google Analytics"
-      row={{ ...ROW, connections: [] } as IntegrationRow}
-    />,
-  );
-  expect(screen.queryByRole("link", { name: /Google Analytics/ })).toBeNull();
-  unmount();
-  render(
-    <GrowthProductSection
-      kind="search_console"
-      product="Search Console"
-      row={{ ...ROW, key: "search_console" } as IntegrationRow}
-    />,
-  );
-  expect(screen.queryByRole("link", { name: /Google Analytics/ })).toBeNull();
-  expect(document.querySelector("img")).toBeNull();
+  expect(changes.textContent).toContain("changes of admob in EUR,");
 });

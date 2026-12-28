@@ -287,7 +287,7 @@ describe("a lead's draft of one unit", () => {
     company.units![0]!.roles![1]!.integrations = {
       google_cloud: { enabled: true, level: "operator" },
       jira: { enabled: true },
-      google_ads: { enabled: false },
+      meta_ads: { enabled: false },
     };
     edit(scopedState(company, "engineering"), "seat:dev");
     tab("Integrations");

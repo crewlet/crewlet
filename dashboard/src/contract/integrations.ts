@@ -243,11 +243,8 @@ export const INTEGRATION_TOOLS = {
   ssh: ["ssh"],
   meta_ads: ["meta_ads"],
   apple_ads: ["apple_ads"],
-  google_analytics: ["google_analytics"],
   admob: ["admob"],
   adsense: ["adsense"],
-  google_ads: ["google_ads"],
-  search_console: ["search_console"],
   google_play: ["google_play"],
 } as const;
 
@@ -263,11 +260,8 @@ export const INTEGRATION_TOOL_NAMES: Record<keyof typeof INTEGRATION_TOOLS, stri
   ssh: "SSH",
   meta_ads: "Meta Ads Manager",
   apple_ads: "Apple Ads",
-  google_analytics: "Google Analytics",
   admob: "AdMob",
   adsense: "AdSense",
-  google_ads: "Google Ads",
-  search_console: "Search Console",
   google_play: "Google Play",
 };
 

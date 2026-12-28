@@ -1255,11 +1255,11 @@ test("OAuth clients a moved address left behind are one row carrying the URI and
 const VENDOR_NOTICES: Notice[] = [
   {
     class: "api_version_retiring",
-    subject: { kind: "integration", name: "google_ads/v26" },
+    subject: { kind: "integration", name: "meta_ads/v26" },
     since: "2026-08-03T00:00:00Z",
-    title: "Google Ads API v26 is retiring",
+    title: "Meta Marketing API v26 is retiring",
     person:
-      "This Crewlet build calls Google Ads API v26, which the vendor retires on 1 November 2026. Update Crewlet before then.",
+      "This Crewlet build calls Meta Marketing API v26, which the vendor retires on 1 November 2026. Update Crewlet before then.",
     finding: null,
   },
   {
@@ -1275,12 +1275,12 @@ const VENDOR_NOTICES: Notice[] = [
 
 test("a notice no finding or alarm stands behind is a row in the engine's own words", () => {
   const rows = conditionsToDecide(attentionQueue(input({ notices: VENDOR_NOTICES })));
-  const retiring = rows.find((a) => a.id === "notice-api_version_retiring-google_ads/v26");
-  expect(retiring?.title).toBe("Google Ads API v26 is retiring");
+  const retiring = rows.find((a) => a.id === "notice-api_version_retiring-meta_ads/v26");
+  expect(retiring?.title).toBe("Meta Marketing API v26 is retiring");
   expect(retiring?.detail).toBe(VENDOR_NOTICES[0]!.person);
   expect(retiring?.at).toBe("2026-08-03T00:00:00Z");
   // ITS PRODUCT'S PAGE, the version left off its address.
-  expect(retiring?.path).toEqual(["company", "integrations", "google_ads"]);
+  expect(retiring?.path).toEqual(["company", "integrations", "meta_ads"]);
   const clocks = rows.find((a) => a.id === "notice-clock_skew-apple_ads");
   expect(clocks?.title).toBe("Apple refuses the tokens Crewlet signs");
   expect(clocks?.technical).toBe("Standing on node-a, node-b.");

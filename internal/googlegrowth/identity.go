@@ -24,7 +24,7 @@ import (
 // with the company's admin sign-in.
 type Identity struct {
 	// Records is what the product's own history then names the seat for;
-	// "" where it keeps none (Search Console).
+	// "" where it keeps none.
 	Records string
 
 	// Entry and Entries name one scope entry and several ("app", "apps").
@@ -34,9 +34,6 @@ type Identity struct {
 	// what each level needs of them.
 	Roles Roles
 	Needs func(level growth.Level) Need
-	// RoleNeeds is what a level run at one of the product's roles needs
-	// (Analytics' operate as Marketer), by that role; nil where it offers none.
-	RoleNeeds func(role string) Need
 
 	// Steps are a person's steps at the product in its exact labels, the
 	// page linked on the first that names it, and Note what it allows that
@@ -49,30 +46,12 @@ type Identity struct {
 
 	// Reach reads, as the seat's identity, each entry the seat names: one
 	// [Reached] per entry, in the seat's order. A product that shows the
-	// caller its own role (Search Console, Ads) reads it here too.
+	// caller its own role reads it here too.
 	Reach func(ctx context.Context, in Probe) ([]Reached, error)
 
 	// Admin adds and reads the identity with the company's admin sign-in;
-	// nil where the product has no API for it (Ads, Search Console).
+	// nil where the product has no API for it.
 	Admin *Admin
-
-	// AddURL is the product's page that adds a user on an entry, its
-	// holder known or not; nil where the product has none per entry.
-	AddURL func(e Listed) string
-
-	// Wider is adding the identity once to what holds the entries instead;
-	// nil where the product has no such place.
-	Wider *Wider
-}
-
-// Wider is a product's one add on what holds a seat's entries (an Analytics
-// account), which reaches every entry there, now and later.
-type Wider struct {
-	Label string
-	Does  vendortext.Text
-	// URL is the page that adds a user on what holds e, "" where e's holder
-	// is not known.
-	URL func(e Listed) string
 }
 
 // Admin is a product's calls with the company's admin sign-in (a consent
@@ -117,8 +96,7 @@ type AdminCall struct {
 	Scope   []string
 	Need    Need
 	// Reached is what the identity's own reads found of each entry, which
-	// a product's admin reads name the entry's parent from (an Analytics
-	// property's account).
+	// a product's admin reads name the entry's parent from.
 	Reached []Reached
 	Token   string
 	Send    *googleauth.Transport
@@ -128,8 +106,7 @@ type AdminCall struct {
 type Reached struct {
 	Entry string
 	// Name is the product's name for it, "" where it shows none, Parent
-	// what holds it (an Analytics property's account) and ParentName that
-	// holder's name.
+	// what holds it and ParentName that holder's name.
 	Name, Parent, ParentName string
 	// OK is whether the identity reaches it, and Said why not in Google's
 	// words.
@@ -137,8 +114,7 @@ type Reached struct {
 	Said string
 	// Roles are the role IDs the product showed the identity holds there,
 	// and Read whether it showed them. AtLeast marks Roles as a floor a read
-	// proves (any listed Analytics property is held at Viewer or above)
-	// rather than the role itself.
+	// proves rather than the role itself.
 	Roles   []string
 	Read    bool
 	AtLeast bool
@@ -156,8 +132,7 @@ func (r Reached) label() string {
 }
 
 // Roles is a product's roles as a check compares them: a ladder, where each
-// role holds every one below it (Analytics, Search Console, Ads), or
-// permissions, each its own (a Play app's).
+// role holds every one below it, or permissions, each its own (a Play app's).
 type Roles struct {
 	// Ladder is the roles least first; nil for permissions.
 	Ladder []RoleName
@@ -294,23 +269,12 @@ const (
 	readRole  = "role"
 )
 
-// levelOf is d's level, read where it names none, without the product role
-// it may run at (seataccess.GrowthLevelID).
+// levelOf is d's level, read where it names none.
 func levelOf(d seataccess.Desired) growth.Level {
-	level, _ := seataccess.CutGrowthLevel(d.Level)
-	if l := growth.Level(level); l.Valid() {
+	if l := growth.Level(d.Level); l.Valid() {
 		return l
 	}
 	return growth.LevelRead
-}
-
-// need is what d's level needs at the product, at the product role it runs
-// at where it names one.
-func (id *Identity) need(d seataccess.Desired) Need {
-	if _, role := seataccess.CutGrowthLevel(d.Level); role != "" && id.RoleNeeds != nil {
-		return id.RoleNeeds(role)
-	}
-	return id.Needs(levelOf(d))
 }
 
 // guide is the sheet for seat on product v's lane.
@@ -318,7 +282,7 @@ func (v SeatAccess) guide(c *config.Company, seat seataccess.SeatRef, want seata
 	email string) seataccess.IdentityGuide {
 	id := v.Identity()
 	level := levelOf(want)
-	need := id.need(want)
+	need := id.Needs(level)
 	needs := id.Roles.Words(need.Roles)
 	g := Guided{Agent: seat.Label(), Email: email, Entries: want.Scope, Level: level, Need: need,
 		NeedNames: id.Roles.Names(need.Roles), NeedWords: needs, Company: c}
@@ -336,9 +300,6 @@ func (v SeatAccess) guide(c *config.Company, seat seataccess.SeatRef, want seata
 	}
 	for _, entry := range want.Scope {
 		out.Entries = append(out.Entries, v.entry(Listed{ID: entry}))
-	}
-	if id.Wider != nil {
-		out.Wider = &seataccess.GuideWider{Label: id.Wider.Label, Does: slices.Clone(id.Wider.Does)}
 	}
 	if len(need.More) > 0 {
 		if len(out.Note) > 0 {
@@ -384,7 +345,7 @@ type checkInput struct {
 
 // IdentitySettles is how long after Crewlet makes a seat's identity a person
 // can add it: Google's new accounts settle in up to about two minutes
-// (googlecloud's await.go), and Analytics refuses an add before then.
+// (googlecloud's await.go), and a product refuses an add before then.
 const IdentitySettles = 2 * time.Minute
 
 // check reads the seat's identity at the product and judges it against its
@@ -392,7 +353,7 @@ const IdentitySettles = 2 * time.Minute
 // too new to find is getting ready; a fault is an error and judges nothing.
 func (v SeatAccess) check(ctx context.Context, in checkInput) (seataccess.IdentityCheck, error) {
 	id := v.Identity()
-	need := id.need(in.want)
+	need := id.Needs(levelOf(in.want))
 	out := seataccess.IdentityCheck{Needs: id.Roles.Words(need.Roles), At: in.now}
 	agent := in.seat.Label()
 	seat, err := in.tokens.SeatToken(ctx, v.Product, in.seat.Handle, id.Scopes)
@@ -460,11 +421,11 @@ func unread(roles Roles, r Reached, need Need) bool {
 }
 
 // namer is the company reader's listing, read only where the identity's own
-// reads left one of the seat's entries unnamed or unplaced; nil otherwise.
+// reads left one of the seat's entries unnamed; nil otherwise.
 func (v SeatAccess) namer(ctx context.Context, in checkInput, reached []Reached) Listing {
 	named := map[string]bool{}
 	for _, r := range reached {
-		named[r.Entry] = r.Name != "" && (r.Parent != "" || v.Identity().Wider == nil)
+		named[r.Entry] = r.Name != ""
 	}
 	if !slices.ContainsFunc(in.want.Scope, func(e string) bool { return !named[e] }) {
 		return nil
@@ -474,7 +435,7 @@ func (v SeatAccess) namer(ctx context.Context, in checkInput, reached []Reached)
 }
 
 // entries are the seat's entries as the check found its identity on each,
-// named from its reads or else the reader's, with where to add it.
+// named from its reads or else the reader's.
 func (v SeatAccess) entries(scope []string, reached []Reached, names Listing, need Need) []seataccess.IdentityEntry {
 	id := v.Identity()
 	out := make([]seataccess.IdentityEntry, 0, len(scope))
@@ -508,18 +469,9 @@ func (v SeatAccess) entries(scope []string, reached []Reached, names Listing, ne
 	return out
 }
 
-// entry is l as the sheet lists it, with the product's pages that add a user
-// on it and on what holds it.
+// entry is l as the sheet lists it.
 func (v SeatAccess) entry(l Listed) seataccess.IdentityEntry {
-	id := v.Identity()
-	e := seataccess.IdentityEntry{ID: l.ID, Name: l.Name, Group: l.ParentName}
-	if id.AddURL != nil {
-		e.AddURL = id.AddURL(l)
-	}
-	if id.Wider != nil && id.Wider.URL != nil {
-		e.GroupURL = id.Wider.URL(l)
-	}
-	return e
+	return seataccess.IdentityEntry{ID: l.ID, Name: l.Name, Group: l.ParentName}
 }
 
 // knownRoles reports roles the product's catalogue names: one Crewlet does

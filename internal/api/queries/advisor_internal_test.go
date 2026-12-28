@@ -21,8 +21,6 @@ import (
 	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	_ "github.com/crewlet/crewlet/internal/googleads" // its catalog, which gives a retirement date
-	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/issuereport"
 	"github.com/crewlet/crewlet/internal/notice"
 	"github.com/crewlet/crewlet/internal/org"
@@ -548,20 +546,16 @@ func companyOn(on config.Integrations) func() (*config.Company, *org.Organizatio
 	return func() (*config.Company, *org.Organization) { return &config.Company{Integrations: on}, nil }
 }
 
-// A GROWTH NOTICE IS OF A PRODUCT THE COMPANY HAS ON. Every build carries every
-// product's catalog, so a retirement would reach companies that never connected
-// the product; and a node keeps a refused clock until a later call is accepted,
-// which a product turned off since never makes, so its notice would never close.
+// A GROWTH NOTICE IS OF A PRODUCT THE COMPANY HAS ON. A node keeps a refused
+// clock until a later call is accepted, which a product turned off since never
+// makes, so its notice would never close; and a deprecation is one of a product
+// nobody calls any more.
 //
 // Mutation: leave the notices of a product that is off in, and the first two
 // companies are told of both.
 func TestAGrowthNoticeIsOfAProductTheCompanyHasOn(t *testing.T) {
 	t.Parallel()
-	ads, ok := growth.CatalogOf(config.GoogleAdsKind)
-	if !ok || ads.Retires.IsZero() {
-		t.Fatalf("the Google Ads catalog gives no retirement date (%v), which this case reads", ads.Retires)
-	}
-	now := ads.Retires.Add(-24 * time.Hour)
+	now := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
 	leases, fleet := StillLeases(), coordmemory.NewFleet()
 	presence, _, err := leases.TryAcquire(t.Context(), coord.NodeResource("node-a"), coord.AcquireOptions{
 		Owner: "node-a:1", TTL: time.Minute,
@@ -571,19 +565,20 @@ func TestAGrowthNoticeIsOfAProductTheCompanyHasOn(t *testing.T) {
 	}
 	if err := coordtest.PutNodeStatus(t.Context(), fleet, coord.NodeStatusRecord{Node: "node-a",
 		Epoch: presence.Epoch, Growth: &coord.GrowthSignals{ClockSkews: []coord.GrowthClockSkew{
-			{Product: "apple_ads", Vendor: "Apple", OffsetSeconds: 300, Since: now}}},
+			{Product: "apple_ads", Vendor: "Apple", OffsetSeconds: 300, Since: now}},
+			Deprecations: []coord.GrowthDeprecation{{Product: "meta_ads", Version: "v23.0", Since: now}}},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	retiring := notice.ClassAPIVersionRetiring + " " + config.GoogleAdsKind + "/" + ads.Version
+	retiring := notice.ClassAPIVersionRetiring + " " + "meta_ads/v23.0"
 	for _, c := range []struct {
 		name string
 		on   config.Integrations
 		want []string
 	}{
 		{"no product connected", config.Integrations{}, nil},
-		{"both turned off", config.Integrations{GoogleAds: &config.GoogleAds{}, AppleAds: &config.AppleAds{}}, nil},
-		{"Google Ads on", config.Integrations{GoogleAds: &config.GoogleAds{Enabled: true}}, []string{retiring}},
+		{"both turned off", config.Integrations{MetaAds: &config.MetaAds{}, AppleAds: &config.AppleAds{}}, nil},
+		{"Meta Ads on", config.Integrations{MetaAds: &config.MetaAds{Enabled: true}}, []string{retiring}},
 		{"Apple Ads on", config.Integrations{AppleAds: &config.AppleAds{Enabled: true}},
 			[]string{notice.ClassClockSkew + " apple_ads"}},
 	} {

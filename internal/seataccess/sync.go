@@ -1265,16 +1265,10 @@ func LaneName(lane Lane) string {
 		return "Meta Ads Manager"
 	case LaneAppleAds:
 		return "Apple Ads"
-	case LaneGoogleAnalytics:
-		return "Google Analytics"
 	case LaneAdMob:
 		return "AdMob"
 	case LaneAdSense:
 		return "AdSense"
-	case LaneGoogleAds:
-		return "Google Ads"
-	case LaneSearchConsole:
-		return "Search Console"
 	case LaneGooglePlay:
 		return "Google Play"
 	default:

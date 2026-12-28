@@ -12,7 +12,7 @@ afterEach(cleanup);
 test("an identity step shows the email to copy, the role, where, and whether it is added", () => {
   render(
     <AddIdentity
-      product="Google Analytics"
+      product="Google Play"
       why={[{ text: "reads reports and nothing else" }]}
       step={{
         email: "crewlet-gr-nimbus-ab12@identity.example.iam.gserviceaccount.com",
@@ -41,7 +41,7 @@ test("an identity step shows the email to copy, the role, where, and whether it 
 test("a seat's identity is named by the seat, and is marked added once the engine sees it", () => {
   render(
     <AddIdentity
-      product="Google Ads"
+      product="Meta Ads"
       step={{
         email: "crewlet-growth-ab12cd@identity.example.iam.gserviceaccount.com",
         role: { id: "STANDARD", name: "Standard" },
@@ -53,7 +53,7 @@ test("a seat's identity is named by the seat, and is marked added once the engin
     />,
   );
   expect(screen.getByText("Added")).toBeTruthy();
-  expect(screen.getByText("Growth Lead's own identity at Google Ads.")).toBeTruthy();
+  expect(screen.getByText("Growth Lead's own identity at Meta Ads.")).toBeTruthy();
   expect(screen.queryByRole("link")).toBeNull();
 });
 
@@ -109,7 +109,7 @@ test("a reader who may not start the sign-in is told why", () => {
 test("an identity the engine has not looked for yet says so", () => {
   render(
     <AddIdentity
-      product="Google Analytics"
+      product="Google Play"
       step={{
         email: "a@b.example",
         role: { id: "viewer", name: "Viewer" },

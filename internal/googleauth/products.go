@@ -15,7 +15,7 @@ type Product struct {
 	// Kind is the product's integration kind, config key and seat lane.
 	Kind integration.Kind
 
-	// Name is what a person calls it ("Google Analytics").
+	// Name is what a person calls it ("Google Play").
 	Name string
 
 	// APIs are the services the Cloud Shell block enables in the identity

@@ -1,6 +1,6 @@
 /**
- * The marketing and growth integrations (Google Analytics, Search Console,
- * Google Ads, AdSense, AdMob, Google Play, Apple Ads and Meta Ads): the classes their tools are filed in, the vendor accounts and
+ * The marketing and growth integrations (AdSense, AdMob, Google Play, Apple
+ * Ads and Meta Ads): the classes their tools are filed in, the vendor accounts and
  * connections a product reaches, the roles a vendor offers, a spending
  * product's caps, and the card a held spend, public or admin call carries
  * for the person who answers it (`internal/growth`, `internal/config`).
@@ -38,7 +38,7 @@ export type GrowthAccountState =
 
 /** One vendor account a connection reaches (`growth.Account`). */
 export interface GrowthAccount {
-  /** The integration's kind: `google_ads`, `meta_ads`. */
+  /** The integration's kind: `meta_ads`, `apple_ads`. */
   product: string;
   /** The block's connection that reaches it, by its id; absent for a product with one connection. */
   connection?: string;
@@ -168,9 +168,9 @@ export interface GrowthCardMoney {
  */
 export interface GrowthCard {
   act: GrowthAct;
-  /** The integration's kind (`google_ads`, `meta_ads`), or the module a company installed. */
+  /** The integration's kind (`meta_ads`, `apple_ads`), or the module a company installed. */
   product: string;
-  /** What a person calls it: "Google Ads". */
+  /** What a person calls it: "Meta Ads". */
   app: string;
   /** The tool the agent called. */
   tool: string;
