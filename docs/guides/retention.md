@@ -1396,7 +1396,9 @@ crewlet retention adopt-snapshot -stream CREWLET_TRACKER_LOG -confirm 2031-04-02
 Run it on the node that asks. The first call says what the snapshot holds and what each log does then, and prints the second. **The snapshot is put back whole**, over the rows of every log:
 
 - A log that still holds everything since is read again from there, and loses nothing. So is one that lost only the barriers of linearizable reads, from the last record that the snapshot holds of it.
-- Where one doesn't, because a trim removed some of it, because its rows hold a record that neither the snapshot nor the log does, or because the log was re-anchored since the snapshot was taken, the command refuses, names that log and the way on, and changes nothing. While it runs, it holds the trim of every log, and looks at each once more under that hold.
+- Where one doesn't, because a trim removed some of it (also where the log now begins right behind the snapshot and nothing says that the trim removed the very record it ends at), because its rows hold a record that neither the snapshot nor the log does, or because the log was re-anchored since the snapshot was taken, the command refuses, names that log and the way on, and changes nothing. While it runs, it holds the trim of every log, and looks at each once more under that hold.
+
+**A node whose database is empty takes its own snapshot by itself** where a log no longer begins at its first record, as in any company older than `min_age`. Each log that ends before the snapshot then says `ahead_of_log`, also one that lost only barriers, and needs a reanchor.
 
 **This re-anchors nothing.** The node goes on refusing each log that the snapshot reads further than, and each other one it still asks about, also after a restart, and where others wrote to that log in the meantime. The answer lists the `reanchor` commands for those. Each says what it would give up, now over rows that hold more, before you pass `-discard`. The snapshot stays where it is.
 

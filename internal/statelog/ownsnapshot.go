@@ -35,6 +35,21 @@ type OwnLog struct {
 
 	// EachOwn is a log that each data node follows from its own rows ([Domain.ClaimsIdentity]).
 	EachOwn bool
+
+	// Trim is what the trim says it removed. RIGHT AT ITS EDGE only that says whether the record below First, which the
+	// log holds no more, is the one the snapshot read there.
+	Trim Removed
+}
+
+// holds is whether seq was the record stored at storedAt, on the log or right below where the trim left it.
+func (l OwnLog) holds(ctx context.Context, seq uint64, storedAt time.Time) (bool, error) {
+	if seq == 0 || seq+1 != l.First {
+		return HoldsRecord(ctx, l.Log, seq, storedAt)
+	}
+	if l.Trim.LastAt.IsZero() || l.Trim.Below != l.First || !SameRecord(l.Trim.LastAt, storedAt) {
+		return false, nil
+	}
+	return HoldsRecord(ctx, l.Log, l.Trim.Below, l.Trim.LeftAt) // or that row is of another history
 }
 
 // OwnSnapshotFits refuses to go back to the snapshot of m where that would lose something on another log. IT IS TAKEN
@@ -88,10 +103,10 @@ func ownFits(ctx context.Context, db ReadEstate, at DomainPosition, log OwnLog) 
 	case log.EachOwn && Replayable(at.Seq, log.First):
 		return nil, "", nil // what its rows lack is this node's own to derive again
 	}
-	if !log.Asks && at.Seq > 0 && (rebuilt || at.Seq >= log.First) {
+	if !log.Asks && at.Seq > 0 && (rebuilt || at.Seq+1 >= log.First) {
 		onLog := false
 		if !rebuilt {
-			if onLog, err = HoldsRecord(ctx, log.Log, at.Seq, at.CheckpointStoredAt); err != nil {
+			if onLog, err = log.holds(ctx, at.Seq, at.CheckpointStoredAt); err != nil {
 				return nil, "", err
 			}
 		}
@@ -105,6 +120,10 @@ func ownFits(ctx context.Context, db ReadEstate, at DomainPosition, log OwnLog) 
 			case rebuilt:
 				return nil, "the snapshot is of the log that this one was built in place of", nil
 			default:
+				if at.Seq < log.First {
+					return nil, fmt.Sprintf("the log begins at %d, and nothing shows that the record below that, which a trim "+
+						"took, is the one the snapshot ends at", log.First), nil
+				}
 				return nil, fmt.Sprintf("the snapshot ends at record %d, which the log doesn't hold", at.Seq), nil
 			}
 		}
@@ -136,7 +155,7 @@ func lastHeld(ctx context.Context, at DomainPosition, log OwnLog, rebuilt bool) 
 	case rebuilt || held.Generation != at.Generation:
 		return nil, nil
 	default:
-		if on, err := HoldsRecord(ctx, log.Log, held.Seq, held.StoredAt); err != nil || !on {
+		if on, err := log.holds(ctx, held.Seq, held.StoredAt); err != nil || !on {
 			return nil, err
 		}
 	}

@@ -34,6 +34,8 @@ func TestAnOwnSnapshotFitsOnlyWhereNoLogLoses(t *testing.T) {
 		none    bool   // it holds none
 		from    uint64 // where its rows go on from, where that isn't its last
 		moved   bool   // that is so
+		edge    int    // when the record that the trim took last was stored, 0 for the one that was there
+		silent  bool   // the trim's row doesn't say
 		refused bool
 	}{
 		"no rows, on the log":                  {at: 4, taken: 4},
@@ -42,6 +44,10 @@ func TestAnOwnSnapshotFitsOnlyWhereNoLogLoses(t *testing.T) {
 		"rows past it, of another record":      {rows: 6, stored: 7, at: 4, taken: 4, refused: true},
 		"trimmed past it":                      {rows: 6, stored: 6, at: 1, taken: 1, refused: true},
 		"trimmed up to it":                     {rows: 6, stored: 6, at: 2, taken: 2},
+		"trimmed up to another record there":   {rows: 6, stored: 6, at: 2, taken: 2, edge: 9, refused: true},
+		"trimmed up to it, and nobody says so": {rows: 6, stored: 6, at: 2, taken: 2, silent: true, refused: true},
+		"trimmed up to the record it holds":    {rows: 6, stored: 6, at: 4, taken: 9, holds: 2, moved: true, from: 2},
+		"up to another one than it holds":      {rows: 6, stored: 6, at: 4, taken: 9, holds: 2, edge: 9, refused: true},
 		"the log doesn't hold its last":        {rows: 6, stored: 6, at: 4, taken: 5, refused: true},
 		"nor does it, and that is asked":       {rows: 6, stored: 6, at: 9, taken: 9, asks: true},
 		"asked, and written on past it":        {rows: 6, stored: 6, at: 4, taken: 5, asks: true},
@@ -80,8 +86,14 @@ func TestAnOwnSnapshotFitsOnlyWhereNoLogLoses(t *testing.T) {
 		m := Manifest{TakenAt: live, Domains: map[string]DomainPosition{"probe": {Stream: name, Generation: c.of, Seq: c.at,
 			StreamCreatedAt: c.created, CheckpointStoredAt: atHour(c.taken), Holds: holds}}}
 		own := OwnLog{Log: log, Created: live, First: 3, Last: 6, Generation: c.open, Asks: c.asks, EachOwn: c.each}
+		if c.edge == 0 {
+			c.edge = 2
+		}
+		if own.Trim = (Removed{Below: 3, LastAt: atHour(c.edge), LeftAt: atHour(3)}); c.silent {
+			own.Trim = Removed{Unstated: true}
+		}
 		if c.whole {
-			own.First = 0
+			own.First, own.Trim = 0, Removed{}
 		}
 		places, err := OwnSnapshotFits(t.Context(), estate, m, map[string]OwnLog{"probe": own})
 		if (err != nil) != c.refused || c.refused && !strings.Contains(err.Error(), name) {

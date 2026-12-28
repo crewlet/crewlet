@@ -300,6 +300,10 @@ func (s *stateLog) ownLogs(ctx context.Context) (map[string]statelog.OwnLog, map
 		}
 		own := statelog.OwnLog{Log: running.log, Created: created[name], First: max(stats.FirstSeq, trimmed.Below), Last: stats.LastSeq,
 			Asks: running.runner.LostRead() != nil, EachOwn: !running.domain.ClaimsIdentity()}
+		if !own.EachOwn {
+			own.Trim = trimmed
+			own.Trim.LastAt, own.Trim.NewestAt = trimmed.NewestAt, time.Time{} // as [stateLog.removedOf] reads it
+		}
 		if own.EachOwn && !trimmed.Unstated {
 			// A RECORD REPLACED BY A NEWER ONE OF ITS SUBJECT leaves such a log too, and costs these rows nothing.
 			own.First = trimmed.Below
