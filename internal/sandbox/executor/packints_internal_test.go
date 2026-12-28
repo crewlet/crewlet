@@ -106,7 +106,7 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 	read := map[string]bool{"boxread.go": true, "carry.go": true, "chatcarry.go": true, "checkoutcopies.go": true, "checkouthome.go": true,
 		"chattrim.go": true, "claudecode.go": true, "claudehold.go": true, "claudememoryselected.go": true, "claudeguard.go": true, "codex.go": true, "codexcarry.go": true, "codexpasses.go": true, "codexsubagents.go": true,
 		"codexguard.go": true, "copilot.go": true, "copilotpoint.go": true, "copilotrepo.go": true, "end.go": true,
-		"grok.go": true, "grokside.go": true, "harnesscarry.go": true, "hermes.go": true, "hermeshold.go": true, "homehold.go": true, "hookhold.go": true,
+		"grok.go": true, "grokside.go": true, "harnesscarry.go": true, "hermes.go": true, "hermeshold.go": true, "hermeswait.go": true, "homehold.go": true, "hookhold.go": true,
 		"hermesrepo.go": true, "kimi.go": true,
 		"kimicarry.go": true, "lease.go": true, "memoryalso.go": true, "memorystores.go": true, "muse.go": true, "museheldopen.go": true, "musetrim.go": true, "opencode.go": true, "opencodedata.go": true, "opencodeended.go": true, "opencodepoint.go": true,
 		"pi.go": true, "planshed.go": true, "qwen.go": true, "qwenrecall.go": true, "qwenusage.go": true, "releaserule.go": true, "runskills.go": true, "spawned.go": true, "threadscount.go": true, "trim.go": true,

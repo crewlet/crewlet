@@ -266,7 +266,7 @@ test("a spend step's own currency wins over the account's", () => {
   expect(screen.getByText("¥3,400")).toBeTruthy();
 });
 
-// AN APP IS NAMED, ITS APPLE ID QUIET BESIDE IT: a bare ID tells a reader
+// AN APP IS NAMED, ITS ID QUIET BESIDE IT: a bare ID tells a reader
 // nothing, and an act on the app itself is titled by its name too. Mutation:
 // draw `row.account` as sent, and the line reads the ID alone.
 test("a change names its account, the ID beside the name, and an act on the account itself by name", () => {
@@ -274,16 +274,16 @@ test("a change names its account, the ID beside the name, and an act on the acco
     "",
     page([
       row({
-        product: "app_store_connect",
-        account: "6763222842",
-        target: "6763222842",
-        tool: "app_store_connect_update_listing",
+        product: "google_play",
+        account: "com.example.notes",
+        target: "com.example.notes",
+        tool: "google_play_update_listing",
       }),
     ]),
   );
-  draw(new Map([["6763222842", ""]]), new Map([["6763222842", "Field Notes"]]));
+  draw(new Map([["com.example.notes", ""]]), new Map([["com.example.notes", "Field Notes"]]));
   expect(screen.getByText("Field Notes", { selector: ".growth-change__what" })).toBeTruthy();
-  expect(screen.getByText(/^Field Notes \(6763222842\) · by /)).toBeTruthy();
+  expect(screen.getByText(/^Field Notes \(com.example.notes\) · by /)).toBeTruthy();
   cleanup();
   // NO NAME KNOWN: the ID alone, never an empty name.
   answers.pages.set("", page([row({})]));

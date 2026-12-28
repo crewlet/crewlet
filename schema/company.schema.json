@@ -277,67 +277,6 @@
         "null"
       ]
     },
-    "AppStoreConnect": {
-      "additionalProperties": false,
-      "properties": {
-        "approvers": {
-          "description": "Optional. Handles of human seats asked first about a reply, a submission, a price or an account change an agent asks for. Only an administrator may answer; without this list every administrator is asked.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "connections": {
-          "additionalProperties": {
-            "$ref": "#/$defs/AppStoreConnectTeam"
-          },
-          "description": "The App Store Connect teams the agents work in, each under its connection id (lowercase letters, digits and hyphens, starting with a letter). Required when enabled.",
-          "type": [
-            "object",
-            "null"
-          ]
-        },
-        "enabled": {
-          "description": "Turn the integration on.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "AppStoreConnectTeam": {
-      "additionalProperties": false,
-      "properties": {
-        "issuer_id": {
-          "description": "The team's issuer ID, a UUID shown on Users and Access, Integrations, App Store Connect API.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "AppleAds": {
       "additionalProperties": false,
       "properties": {
@@ -2817,10 +2756,6 @@
           "$ref": "#/$defs/AdSense",
           "description": "AdSense: agents read and change website monetization through one Google sign-in by a person who manages the account, made as the company's own OAuth client. Absent = disabled."
         },
-        "app_store_connect": {
-          "$ref": "#/$defs/AppStoreConnect",
-          "description": "App Store Connect teams by their issuer IDs; each agent signs every call with its own team key, handed in on the Agents tab. Absent = disabled."
-        },
         "apple_ads": {
           "$ref": "#/$defs/AppleAds",
           "description": "Apple Ads API users, each one organization's client credentials and private key, through which the engine makes every Apple Ads Platform API call for the agents. Absent = disabled."
@@ -4689,58 +4624,6 @@
         "null"
       ]
     },
-    "RoleAppStoreConnect": {
-      "additionalProperties": false,
-      "properties": {
-        "apps": {
-          "description": "Apple IDs of the apps this agent may touch, in the team its own key is in. Required while enabled.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "enabled": {
-          "description": "Whether this agent may use App Store Connect through the engine's tools, each call signed with its own team key, which a person hands in on the Agents tab.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "level": {
-          "description": "read (the default): reads apps, listings, reviews, TestFlight, reports. operate: also edits drafts and internal testing, and asks an administrator for anything customers or external testers see. administer: also asks for account changes (users, certificates, devices, profiles) and deletes.",
-          "enum": [
-            "read",
-            "operate",
-            "administer",
-            "",
-            null
-          ]
-        },
-        "team_resources": {
-          "description": "Optional. Let this agent reach the team's resources no app owns (users, devices, certificates, profiles, sandbox testers, reports across apps), within its level.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "RoleAppleAds": {
       "additionalProperties": false,
       "properties": {
@@ -5320,10 +5203,6 @@
         "adsense": {
           "$ref": "#/$defs/RoleAdSense",
           "description": "This seat's AdSense access: whether it is on, its level and its publisher accounts."
-        },
-        "app_store_connect": {
-          "$ref": "#/$defs/RoleAppStoreConnect",
-          "description": "This seat's App Store Connect access: whether it is on, its level and its apps."
         },
         "apple_ads": {
           "$ref": "#/$defs/RoleAppleAds",

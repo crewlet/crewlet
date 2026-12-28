@@ -19,17 +19,17 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
-// sreRowRoute is the Agents tab's row of the SRE agent at App Store Connect.
-const sreRowRoute = "/setup/integrations/app_store_connect/access/seats/sre/app_store_connect"
+// sreRowRoute is the Agents tab's row of the SRE agent at Meta Ads Manager.
+const sreRowRoute = "/setup/integrations/meta_ads/access/seats/sre/meta_ads"
 
 // invitePlan is start_plan's call inviting the SRE agent's own account at
-// Apple, checked by Crewlet's read of its row on the Agents tab.
-var invitePlan = map[string]any{"title": "Give the SRE agent its own Apple account", "steps": []any{
-	map[string]any{"id": "invite", "title": "Invite the SRE agent's account at Apple", "kind": "outside",
-		"open": map[string]any{"integration": "app_store_connect", "place": "api_keys"},
+// Meta, checked by Crewlet's read of its row on the Agents tab.
+var invitePlan = map[string]any{"title": "Give the SRE agent its own Meta account", "steps": []any{
+	map[string]any{"id": "invite", "title": "Invite the SRE agent's account at Meta", "kind": "outside",
+		"open": map[string]any{"integration": "meta_ads", "place": "system_users"},
 		"check": map[string]any{"kind": "engine_read",
 			"route": "GET /setup/integrations/{kind}/access/seats/{handle}/{lane}",
-			"path":  map[string]any{"kind": "app_store_connect", "handle": "sre", "lane": "app_store_connect"},
+			"path":  map[string]any{"kind": "meta_ads", "handle": "sre", "lane": "meta_ads"},
 			"field": "/status", "cond": map[string]any{"op": "equals", "value": "in_sync"}}},
 }}
 
@@ -55,7 +55,7 @@ func checkedRig(t *testing.T, row *string, rounds ...evals.Round) (*assistanttes
 		Rounds: append([]evals.Round{evals.Call("p1", catalog.StartPlanTool, invitePlan),
 			evals.Say("Planned.")}, rounds...)})
 	f.Store.Seed(f.Person.ID, f.Conversation, "Give the SRE agent its own account")
-	accepted, err := f.Ask("plan", "Give the SRE agent its own App Store Connect account", nil)
+	accepted, err := f.Ask("plan", "Give the SRE agent its own Meta Ads Manager account", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func checkedRig(t *testing.T, row *string, rounds ...evals.Round) (*assistanttes
 
 // A STEP ITS CHECK READS DONE BINDS NO BROWSER RUN: Crewlet looks before the
 // browser acts. The invite step's check read the row missing; the person then
-// invited the account at Apple by hand, so the row reads in sync. A run asked
+// invited the account at Meta by hand, so the row reads in sync. A run asked
 // for past the check's gap checks the step first as the person, records what
 // it read on the plan, and binds nothing: the step is done, and no turn
 // worked it. Mutation: bind on the check the plan recorded earlier, and this
@@ -126,7 +126,7 @@ func TestARunIsToldWhatCrewletsCheckReadBeforeIt(t *testing.T) {
 		end("e1", wire.PlanRunNotDone, "The invite form did not load."), evals.Say("Not yet."))
 	asked := len(f.Model.Requests())
 	runStep(t, f, card, "run", "invite",
-		&wire.BrowserReport{URL: ascKeysURL, Title: "Users", Outline: "- main"}, &wire.BrowserReport{})
+		&wire.BrowserReport{URL: metaUsersURL, Title: "Users", Outline: "- main"}, &wire.BrowserReport{})
 	told := requestsText(f.Model.Requests()[asked])
 	if !strings.Contains(told, "Crewlet's own check of this step, made as the person before this run, "+
 		"reads it not done yet") {
@@ -161,7 +161,7 @@ func TestAStepItsCheckReadsOnItsWayBindsNoBrowserRun(t *testing.T) {
 		Rounds: []evals.Round{
 			evals.Call("p1", catalog.StartPlanTool, map[string]any{"title": "Ship the release", "steps": []any{
 				map[string]any{"id": "rerun", "title": "Upload the build once the deploy ran", "kind": "outside",
-					"open": map[string]any{"integration": "app_store_connect", "place": "api_keys"},
+					"open": map[string]any{"integration": "meta_ads", "place": "system_users"},
 					"check": map[string]any{"kind": "vendor_probe", "integration": "github", "probe": "workflow_run",
 						"target": map[string]any{"repo": "acme/web", "workflow": "deploy.yml"},
 						"cond":   map[string]any{"op": "equals", "value": "success"}}}}}),
@@ -217,7 +217,7 @@ func TestARequirementCheckTheRouteCouldNotReadIsUnread(t *testing.T) {
 		Rounds: []evals.Round{
 			evals.Call("p1", catalog.StartPlanTool, map[string]any{"title": "List the app", "steps": []any{
 				map[string]any{"id": "account", "title": "Register the developer account", "kind": "outside",
-					"open": map[string]any{"integration": "app_store_connect", "place": "api_keys"},
+					"open": map[string]any{"integration": "meta_ads", "place": "system_users"},
 					"check": map[string]any{"kind": "requirement", "integration": "google_play",
 						"requirement": "developer_accounts"}}}}),
 			evals.Say("Planned.")}})

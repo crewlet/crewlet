@@ -44,9 +44,9 @@ import {
   NEUTRAL_LANE,
   ago,
   metaAdsIdentityAnswer,
+  storefrontAnswer,
   appleAdsAnswer,
-  appStoreConnectAnswer,
-  appStoreConnectIdentityAnswer,
+  storefrontIdentityAnswer,
   awsAnswer,
   robotsAnswer,
   robotsGrantsAnswer,
@@ -64,6 +64,7 @@ import {
   CLOUD_PROD,
   cloudAnswer,
   seat,
+  GA_IDENTITY,
   gaEntry,
   googleAnalyticsAnswer,
   googleAnalyticsIdentityAnswer,
@@ -157,14 +158,14 @@ vi.mock("~/lib/seatAccess/api.ts", async (actual) => {
       identity: vi.fn(async (kind: string, handle: string, lane: string, body: unknown) => {
         calls.identity.push({ kind, handle, lane, body });
         if (identityFails.on) throw new Error("the engine did not answer");
-        const { appStoreConnectIdentityAnswer } = await import("./fixtures.ts");
+        const { metaAdsIdentityAnswer } = await import("./fixtures.ts");
         return {
           verdict: {
             outcome: "works",
-            summary: "Key TESTKEY001 works in the main team at the App Manager role.",
-            facts: [{ label: "Role", value: "App Manager" }],
+            summary: "crewlet-growth works at Manage campaigns and View performance.",
+            facts: [{ label: "Role", value: "Manage campaigns and View performance" }],
           },
-          access: { ...appStoreConnectIdentityAnswer("ready"), revision: "rev-8" },
+          access: { ...metaAdsIdentityAnswer("ready"), revision: "rev-8" },
         };
       }),
       useCompany: vi.fn(async (kind: string, handle: string, lane: string) => {
@@ -225,7 +226,6 @@ function draw(
     readOnly?: string;
     only?: string;
     avatarOf?: (handle: string) => AgentAvatar | null;
-    scopeNote?: string;
     arrive?: AgentArrival | null;
     setupFor?: (handle: string) => AgentSetup | null;
   } = {},
@@ -250,7 +250,6 @@ function draw(
           readOnly={over.readOnly}
           only={over.only}
           avatarOf={over.avatarOf ?? (() => null)}
-          scopeNote={over.scopeNote}
           arrive={over.arrive ?? undefined}
           setupFor={over.setupFor}
         />
@@ -1430,13 +1429,13 @@ test("a scope entry is picked by its name, with its identifier beneath, and the 
 // Mutation: drop `offRow` from either cell and "View" or "Field Notes" is
 // back in the off row.
 test("an off agent's access and apps read a dash until it is turned on", () => {
-  const data = appStoreConnectAnswer();
+  const data = storefrontAnswer();
   const pm = offLane("read");
   pm.desired.scope = ["6763222842"];
-  data.seats.push(seat("pm", "PM", { app_store_connect: pm }));
+  data.seats.push(seat("pm", "PM", { storefront: pm }));
   draw(data);
   const row = screen
-    .getByRole("switch", { name: "PM on App Store Connect" })
+    .getByRole("switch", { name: "PM on Acme Storefront" })
     .closest<HTMLElement>('[role="row"]')!;
   expect(within(row).getAllByText("None while off")).toHaveLength(2);
   expect(within(row).queryByText("View")).toBeNull();
@@ -1446,67 +1445,33 @@ test("an off agent's access and apps read a dash until it is turned on", () => {
     within(row)
       .getAllByRole("button")
       .map((b) => b.getAttribute("aria-label")),
-  ).toEqual(["Show PM's App Store Connect details"]);
-  fireEvent.click(screen.getByRole("switch", { name: "PM on App Store Connect" }));
+  ).toEqual(["Show PM's Acme Storefront details"]);
+  fireEvent.click(screen.getByRole("switch", { name: "PM on Acme Storefront" }));
   expect(within(row).queryByText("None while off")).toBeNull();
-  expect(within(row).getByRole("combobox", { name: "PM's App Store Connect access" })).toBeTruthy();
-  expect(
-    within(row).getByRole("button", { name: "Edit PM's App Store Connect apps" }),
-  ).toBeTruthy();
+  expect(within(row).getByRole("combobox", { name: "PM's Acme Storefront access" })).toBeTruthy();
+  expect(within(row).getByRole("button", { name: "Edit PM's Acme Storefront apps" })).toBeTruthy();
 });
 
-/** The engine's line on a team none of whose agents' keys was checked yet. */
-const NO_AGENT_KEY =
-  "App names appear once an agent's key in this team is checked: set up an agent's identity on the Agents tab";
-
-// AN APP IS ITS NAME, WITH ITS IDS AS SECONDARY TEXT; where the names cannot be
-// read, why is said once over the agents and in the chooser, where the bare
-// IDs are. Mutation: drop `scopeQuiet` from the chip's title, or the note from
-// either place, and its line below fails.
-test("an app reads by name with its IDs beside it, and missing names say why once", async () => {
-  draw(appStoreConnectAnswer(), { scopeNote: NO_AGENT_KEY });
-  expect(cellWith("Field Notes").querySelector("[title]")?.getAttribute("title")).toBe(
-    "Field Notes · 6763222842 · com.example.notes",
-  );
-  expect(screen.getAllByText(`${NO_AGENT_KEY}.`)).toHaveLength(1);
-  fireEvent.click(screen.getByRole("button", { name: "Edit Growth's App Store Connect apps" }));
-  const dialog = await screen.findByRole("dialog", { name: "Growth's App Store Connect apps" });
-  expect(within(dialog).getByText(`${NO_AGENT_KEY}.`)).toBeTruthy();
-});
-
-// THE REASON STANDS BESIDE A REFUSAL, not in its place: an agent just turned
-// on with no app yet is told to choose one and why the names are missing.
-test("the chooser says why names are missing while it asks for an app", async () => {
-  const data = appStoreConnectAnswer();
-  data.seats.push(seat("pm", "PM", { app_store_connect: offLane("read") }));
-  draw(data, { scopeNote: NO_AGENT_KEY });
-  fireEvent.click(screen.getByRole("switch", { name: "PM on App Store Connect" }));
-  fireEvent.click(screen.getByRole("button", { name: "Choose PM's App Store Connect apps" }));
-  const dialog = await screen.findByRole("dialog", { name: "PM's App Store Connect apps" });
-  expect(dialog.textContent).toContain("Choose at least one app for PM");
-  expect(dialog.textContent).toContain(`${NO_AGENT_KEY}.`);
-});
-
-// BEFORE ANY AGENT'S KEY IS CHECKED THE TEAM LISTS NO APP, so the chooser is
-// still the kit's list: it says how to go on in one line, the engine's note
-// says why once, and an app typed by its Apple ID is chosen by it, which turns
-// the agent on so its key can be set up. Mutation: fall back to the bare
-// checkbox list where no names are read, and the Add by ID field is gone.
-test("with no app listed yet, the first app is added by its Apple ID", async () => {
-  const data = appStoreConnectAnswer();
+// WHERE A MODULE LISTS NOTHING YET the chooser is still the kit's list: it says
+// why in the engine's words, and an app typed by its ID is chosen by it.
+// Mutation: fall back to the bare checkbox list where no names are read, and
+// the Add by ID field is gone.
+test("with no app listed yet, the first app is added by its ID", async () => {
+  const data = storefrontAnswer();
   const option = data.options[0]!;
   option.scope = [];
   delete option.scope_names;
   delete option.scope_details;
   option.scope_live = false;
-  data.seats = [seat("pm", "PM", { app_store_connect: offLane("read") })];
-  draw(data, { scopeNote: NO_AGENT_KEY });
-  expect(screen.getAllByText(`${NO_AGENT_KEY}.`)).toHaveLength(1);
-  fireEvent.click(screen.getByRole("switch", { name: "PM on App Store Connect" }));
-  fireEvent.click(screen.getByRole("button", { name: "Choose PM's App Store Connect apps" }));
-  const dialog = await screen.findByRole("dialog", { name: "PM's App Store Connect apps" });
-  expect(within(dialog).getByText("No app is listed yet: add one by its Apple ID.")).toBeTruthy();
-  expect(within(dialog).getAllByText(`${NO_AGENT_KEY}.`)).toHaveLength(1);
+  option.scope_unlisted = "Acme Storefront lists no app yet: add one by its ID.";
+  data.seats = [seat("pm", "PM", { storefront: offLane("read") })];
+  draw(data);
+  fireEvent.click(screen.getByRole("switch", { name: "PM on Acme Storefront" }));
+  fireEvent.click(screen.getByRole("button", { name: "Choose PM's Acme Storefront apps" }));
+  const dialog = await screen.findByRole("dialog", { name: "PM's Acme Storefront apps" });
+  expect(
+    within(dialog).getByText("Acme Storefront lists no app yet: add one by its ID."),
+  ).toBeTruthy();
   expect(within(dialog).queryByText(/0 of 0 chosen/)).toBeNull();
   fireEvent.change(within(dialog).getByRole("textbox", { name: "Add an app by its ID" }), {
     target: { value: "6763222842" },
@@ -1518,15 +1483,17 @@ test("with no app listed yet, the first app is added by its Apple ID", async () 
 });
 
 // AN APP IS CHOSEN BY ITS NAME: the kit's scope list draws each app the
-// team's keys reach by name, its bundle ID and Apple ID quiet, the chosen ones
-// counted, with Choose all; an Apple ID it does not list may still be added,
-// and only an Apple ID's digits are. Mutation: draw the old checkbox list, or
+// connection reaches by name, its two identifiers quiet, the chosen ones
+// counted, with Choose all; an ID it does not list may still be added, and only
+// one of the shape the engine sends is. Mutation: draw the old checkbox list, or
 // drop scope_details, and the count, Choose all or the quiet IDs are gone.
-test("an App Store Connect app is chosen by its name, its IDs quiet beside it", async () => {
-  draw(appStoreConnectAnswer());
-  expect(cellWith("Field Notes")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Edit Growth's App Store Connect apps" }));
-  const dialog = await screen.findByRole("dialog", { name: "Growth's App Store Connect apps" });
+test("an app is chosen by its name, its IDs quiet beside it", async () => {
+  draw(storefrontAnswer());
+  expect(cellWith("Field Notes").querySelector("[title]")?.getAttribute("title")).toBe(
+    "Field Notes · 6763222842 · com.example.notes",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Edit Growth's Acme Storefront apps" }));
+  const dialog = await screen.findByRole("dialog", { name: "Growth's Acme Storefront apps" });
   const notes = within(dialog).getByRole("checkbox", { name: "Field Notes" });
   expect((notes as HTMLInputElement).checked).toBe(true);
   expect(within(dialog).getByText("com.example.notes")).toBeTruthy();
@@ -1545,7 +1512,7 @@ test("an App Store Connect app is chosen by its name, its IDs quiet beside it", 
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
   await waitFor(() => expect(calls.plan).toHaveLength(1));
   expect(calls.plan[0]).toMatchObject({
-    seats: { growth: { app_store_connect: { scope: ["6763222842", "1234567890", "987654321"] } } },
+    seats: { growth: { storefront: { scope: ["6763222842", "1234567890", "987654321"] } } },
   });
 });
 
@@ -2208,12 +2175,11 @@ test("Add grant drafts one permission from the live catalogue with its projects,
 
 // ONE IDENTITY PATTERN FOR EVERY AGENT: the engine's identity heads the agent's
 // box with its chip, its line and its one action, and the row's status is the
-// engine's, never a second one worked out here. App Store Connect is own-only,
-// so no state of it offers the company's. Mutation: drop the box, or draw the
-// company's identity In sync on a lane that offers one, and a case fails.
+// engine's, never a second one worked out here. Mutation: drop the box, or draw
+// the company's identity In sync on a lane that offers one, and a case fails.
 test("each identity state heads the agent's box with the engine's chip, line and action", () => {
   const states = [
-    ["none", "Not set up", "Needs you", "Set up identity"],
+    ["company", "Company's", "Needs you", "Set up identity"],
     ["wrong_role", "Wrong role", "Needs you", "Set up identity"],
     ["wrong_team", "Wrong team", "Needs you", "Set up identity"],
     ["refused", "Refused", "Refused", "Set up identity"],
@@ -2221,38 +2187,33 @@ test("each identity state heads the agent's box with the engine's chip, line and
     ["ready", "Ready", "In sync", "Replace identity"],
   ] as const;
   for (const [state, chip, row, action] of states) {
-    draw(appStoreConnectIdentityAnswer(state));
+    draw(metaAdsIdentityAnswer(state));
     expect(cellWith(row)).toBeTruthy();
-    details("Growth", "App Store Connect");
-    const box = screen.getByRole("region", { name: "Identity at Apple" });
+    details("Growth", "Meta Ads Manager");
+    const box = screen.getByRole("region", { name: "Identity at Meta" });
     expect(within(box).getAllByText(chip).length).toBeGreaterThan(0);
     // REPLACING WAITS ON THE OLD ONE'S REVOKE, which its callout asks for: no action.
     if (action) expect(within(box).getByRole("button", { name: `${action}: Growth` })).toBeTruthy();
     else expect(within(box).queryByRole("button", { name: /identity: Growth/ })).toBeNull();
-    expect(within(box).queryByRole("button", { name: /Use the company's/ })).toBeNull();
+    // THE COMPANY'S, FOR NOW, is offered by a refused one alone.
+    expect(within(box).queryAllByRole("button", { name: /Use the company's/ })).toHaveLength(
+      state === "refused" ? 1 : 0,
+    );
     cleanup();
   }
-  // ON THE COMPANY'S, ON A LANE THAT OFFERS ITS OWN, the agent still needs you.
-  draw(metaAdsIdentityAnswer("company"));
-  expect(cellWith("Needs you")).toBeTruthy();
-  details("Growth", "Meta Ads Manager");
-  const box = screen.getByRole("region", { name: "Identity at Meta" });
-  expect(within(box).getAllByText("Company's").length).toBeGreaterThan(0);
-  expect(within(box).getByRole("button", { name: "Set up identity: Growth" })).toBeTruthy();
 });
 
-// AN OWN-ONLY LANE NEVER NAMES THE COMPANY'S CREDENTIAL: App Store Connect
-// holds no company key, so an agent with no key kept has none, and one with
-// its own names it. Mutation: read every identity not its own as the
+// AN OWN-ONLY LANE NEVER NAMES THE COMPANY'S CREDENTIAL: at Google Analytics no
+// agent borrows the company's, so one with no identity kept has none, and one
+// with its own names it. Mutation: read every identity not its own as the
 // company's, and the first case reads "The company's, held by Crewlet".
-test("an App Store Connect agent's credential is its own key or none, never the company's", () => {
+test("an own-only lane's credential is the agent's own or none, never the company's", () => {
   for (const [state, credential] of [
     ["none", "Not set up yet"],
-    ["ready", "crewlet-growth, held by Crewlet"],
-    ["refused", "crewlet-growth, held by Crewlet"],
+    ["ready", `${GA_IDENTITY}, held by Crewlet`],
   ] as const) {
-    draw(appStoreConnectIdentityAnswer(state));
-    details("Growth", "App Store Connect");
+    draw(googleAnalyticsIdentityAnswer(state));
+    details("Digital Marketer", "Google Analytics");
     expect(screen.getByText(credential)).toBeTruthy();
     expect(screen.queryByText("The company's, held by Crewlet")).toBeNull();
     cleanup();
@@ -2272,8 +2233,8 @@ test("a company-only lane reads In sync on the company's identity with nothing t
 // THE SHEET IS THE ENGINE'S GUIDE, and its check posts the key file and the ID
 // read from its name to the identity route, then draws the tab it answers.
 test("setting up an identity walks the engine's guide and posts the key to the identity route", async () => {
-  const { onAnswer } = draw(appStoreConnectIdentityAnswer("none"));
-  details("Growth", "App Store Connect");
+  const { onAnswer } = draw(storefrontIdentityAnswer("none"));
+  details("Growth", "Acme Storefront");
   fireEvent.click(screen.getByRole("button", { name: "Set up identity: Growth" }));
   const sheet = await screen.findByRole("dialog");
   // THE PAGE IS LINKED ON THE FIRST STEP, which names it, and no button repeats it.
@@ -2281,7 +2242,7 @@ test("setting up an identity walks the engine's guide and posts the key to the i
     name: /Users and Access then Integrations then Team Keys/,
   });
   expect(teamKeys.getAttribute("href")).toBe(
-    "https://appstoreconnect.apple.com/access/integrations/api",
+    "https://console.storefront.example/access/integrations/api",
   );
   expect(teamKeys.closest("li")?.textContent).toMatch(/^Open Users and Access/);
   expect(within(sheet).queryByRole("link", { name: /Open Team Keys/ })).toBeNull();
@@ -2294,9 +2255,9 @@ test("setting up an identity walks the engine's guide and posts the key to the i
   fireEvent.click(within(sheet).getByRole("button", { name: /Check/ }));
   await waitFor(() => expect(calls.identity).toHaveLength(1));
   expect(calls.identity[0]).toEqual({
-    kind: "app_store_connect",
+    kind: "storefront",
     handle: "growth",
-    lane: "app_store_connect",
+    lane: "storefront",
     body: {
       way: "handed_in",
       value: "-----BEGIN PRIVATE KEY-----",
@@ -2304,7 +2265,7 @@ test("setting up an identity walks the engine's guide and posts the key to the i
       id: "TESTKEY001",
     },
   });
-  expect(await within(sheet).findByText(/works in the main team/)).toBeTruthy();
+  expect(await within(sheet).findByText(/^crewlet-growth works at/)).toBeTruthy();
   expect(onAnswer).toHaveBeenCalledWith(expect.objectContaining({ revision: "rev-8" }));
 });
 
@@ -2312,8 +2273,8 @@ test("setting up an identity walks the engine's guide and posts the key to the i
 // on a number pad and the check sends it with the key, trimmed. Mutation: drop
 // the detail from the hand-in or the request, and the body lacks it.
 test("a vendor number typed beside the key goes with it to the identity route", async () => {
-  draw(appStoreConnectIdentityAnswer("none"));
-  details("Growth", "App Store Connect");
+  draw(storefrontIdentityAnswer("none"));
+  details("Growth", "Acme Storefront");
   fireEvent.click(screen.getByRole("button", { name: "Set up identity: Growth" }));
   const sheet = await screen.findByRole("dialog");
   fireEvent.click(within(sheet).getByRole("button", { name: /Next|Back here|I have the file/ }));
@@ -2333,15 +2294,15 @@ test("a vendor number typed beside the key goes with it to the identity route", 
 // NOTHING HERE WRITES WHILE THE TAB CANNOT: a read-only document and a running
 // sync disable the box's action as every other control is.
 test("the identity action is held on a read-only or syncing tab", () => {
-  draw(appStoreConnectIdentityAnswer("none"), { readOnly: OPERATOR_MANAGED });
-  details("Growth", "App Store Connect");
+  draw(metaAdsIdentityAnswer("company"), { readOnly: OPERATOR_MANAGED });
+  details("Growth", "Meta Ads Manager");
   const held = screen.queryByRole("button", { name: "Set up identity: Growth" });
   expect(
     held === null || held.hasAttribute("disabled") || held.getAttribute("aria-disabled") === "true",
   ).toBe(true);
   cleanup();
-  draw({ ...appStoreConnectIdentityAnswer("none"), syncing: true });
-  details("Growth", "App Store Connect");
+  draw({ ...metaAdsIdentityAnswer("company"), syncing: true });
+  details("Growth", "Meta Ads Manager");
   const syncing = screen.queryByRole("button", { name: "Set up identity: Growth" });
   expect(
     syncing === null ||
@@ -2352,15 +2313,15 @@ test("the identity action is held on a read-only or syncing tab", () => {
 
 // A STATUS THIS BUNDLE DOES NOT KNOW is drawn by its own word, never a crash.
 test("an identity status this bundle does not know is drawn by its label", () => {
-  const answer = appStoreConnectIdentityAnswer("none");
-  const lane = answer.seats[0]!.lanes.app_store_connect!;
+  const answer = metaAdsIdentityAnswer("company");
+  const lane = answer.seats[0]!.lanes.meta_ads!;
   lane.identity = {
     ...lane.identity!,
     status: "pending_review" as never,
     status_label: "Pending review",
   };
   draw(answer);
-  details("Growth", "App Store Connect");
+  details("Growth", "Meta Ads Manager");
   expect(screen.getByText(/Pending review\./)).toBeTruthy();
 });
 
@@ -2369,14 +2330,14 @@ test("an identity status this bundle does not know is drawn by its label", () =>
 test("a check the engine never answered reloads the tab and says why", async () => {
   identityFails.on = true;
   try {
-    const { reload } = draw(appStoreConnectIdentityAnswer("none"));
-    details("Growth", "App Store Connect");
+    const { reload } = draw(metaAdsIdentityAnswer("company", false));
+    details("Growth", "Meta Ads Manager");
     fireEvent.click(screen.getByRole("button", { name: "Set up identity: Growth" }));
     const sheet = await screen.findByRole("dialog");
-    fireEvent.click(within(sheet).getByRole("button", { name: /Next|Back here|I have the file/ }));
-    const input = sheet.querySelector<HTMLInputElement>('input[type="file"]')!;
-    fireEvent.change(input, { target: { files: [new File(["k"], "AuthKey_TESTKEY001.p8")] } });
-    await waitFor(() => expect(within(sheet).getByDisplayValue("TESTKEY001")).toBeTruthy());
+    fireEvent.click(within(sheet).getByRole("button", { name: /Next|Back here|I have/ }));
+    fireEvent.change(within(sheet).getByLabelText(/Token/), {
+      target: { value: "fake-meta-token" },
+    });
     fireEvent.click(within(sheet).getByRole("button", { name: /Check/ }));
     await waitFor(() => expect(reload).toHaveBeenCalled());
   } finally {
@@ -2628,13 +2589,7 @@ test("an address naming an agent opens its row, marks it and focuses it", async 
 // action a link may carry, with the row open behind it. Mutation: open another
 // action's sheet, or skip the row, and a case fails.
 test.each([
-  [
-    "identity",
-    () => appStoreConnectIdentityAnswer("none"),
-    "growth",
-    "Growth",
-    "App Store Connect",
-  ],
+  ["identity", () => metaAdsIdentityAnswer("company"), "growth", "Growth", "Meta Ads Manager"],
   ["grant", robotsGrantsAnswer, "sre", "SRE", "Acme Robots"],
   ["permissions", githubAnswer, "qa", "QA", "GitHub"],
   ["scope", githubAnswer, "qa", "QA", "GitHub"],
@@ -2670,9 +2625,9 @@ test("an action the row does not offer, a removal and an unknown agent open no s
   offQa.seats[1]!.lanes[PAGER]!.observed.exists = true;
   for (const [answer, arrive, opened, over] of [
     [
-      appStoreConnectIdentityAnswer("none"),
+      metaAdsIdentityAnswer("company"),
       agentArrivalOf("growth", "identity"),
-      "Growth's App Store Connect",
+      "Growth's Meta Ads Manager",
       { held: "Saving elsewhere" },
     ],
     [pagerAnswer(), agentArrivalOf("sre", "grant"), "SRE's Pager", {}],
@@ -2705,18 +2660,18 @@ test("an action the row does not offer, a removal and an unknown agent open no s
 test("a key a plan step offered is handed to the sheet its step opened, and only its own save tells the app", async () => {
   const app = installDesktop(["file.taken", "file.get"]);
   routeFile(
-    { kind: "app_store_connect", field: identitySlot("growth", "app_store_connect") },
+    { kind: "storefront", field: identitySlot("growth", "storefront") },
     "-----BEGIN PRIVATE KEY-----",
   );
-  armFile("app_store_connect", identitySlot("growth", "app_store_connect"), "p1", "hand-in");
-  draw(appStoreConnectIdentityAnswer("none"));
-  details("Growth", "App Store Connect");
+  armFile("storefront", identitySlot("growth", "storefront"), "p1", "hand-in");
+  draw(storefrontIdentityAnswer("none"));
+  details("Growth", "Acme Storefront");
   fireEvent.click(screen.getByRole("button", { name: "Set up identity: Growth" }));
   const own = await screen.findByRole("dialog");
   expect(within(own).queryByText(/Handed over by your browser/)).toBeNull();
   cleanup();
 
-  draw(appStoreConnectIdentityAnswer("none"), { arrive: agentArrivalOf("growth", "identity") });
+  draw(storefrontIdentityAnswer("none"), { arrive: agentArrivalOf("growth", "identity") });
   const sheet = await screen.findByRole("dialog");
   expect(await within(sheet).findByText(/Handed over by your browser/)).toBeTruthy();
   await waitFor(() => expect(within(sheet).getByDisplayValue("TESTKEY001")).toBeTruthy());
@@ -2733,11 +2688,11 @@ test("a key a plan step offered is handed to the sheet its step opened, and only
 test("a sheet saved with another file than the one handed keeps the app's copy", async () => {
   const app = installDesktop(["file.taken", "file.get"]);
   routeFile(
-    { kind: "app_store_connect", field: identitySlot("growth", "app_store_connect") },
+    { kind: "storefront", field: identitySlot("growth", "storefront") },
     "-----BEGIN PRIVATE KEY-----",
   );
-  armFile("app_store_connect", identitySlot("growth", "app_store_connect"), "p1", "hand-in");
-  draw(appStoreConnectIdentityAnswer("none"), { arrive: agentArrivalOf("growth", "identity") });
+  armFile("storefront", identitySlot("growth", "storefront"), "p1", "hand-in");
+  draw(storefrontIdentityAnswer("none"), { arrive: agentArrivalOf("growth", "identity") });
   const sheet = await screen.findByRole("dialog");
   expect(await within(sheet).findByText(/Handed over by your browser/)).toBeTruthy();
   const input = sheet.querySelector<HTMLInputElement>('input[type="file"]')!;
@@ -2749,12 +2704,7 @@ test("a sheet saved with another file than the one handed keeps the app's copy",
   await waitFor(() => expect(calls.identity).toHaveLength(1));
   await waitFor(() =>
     expect(
-      waitingFile(
-        "app_store_connect",
-        identitySlot("growth", "app_store_connect"),
-        "p1",
-        "hand-in",
-      ),
+      waitingFile("storefront", identitySlot("growth", "storefront"), "p1", "hand-in"),
     ).toBeNull(),
   );
   expect(app.invoke).not.toHaveBeenCalledWith("file.taken", expect.anything());

@@ -12,7 +12,7 @@ import { DIRECTORY, SHOWN, shownDirectory } from "./categories.ts";
 
 /** A catalogue that also serves `keys`, each as a copy of a served entry under its own key. */
 function serving(...keys: string[]): Entry[] {
-  const base = CATALOG.find((e) => e.key === "app_store_connect")!;
+  const base = CATALOG.find((e) => e.key === "google_ads")!;
   return [
     ...CATALOG,
     ...keys.filter((key) => !CATALOG.some((e) => e.key === key)).map((key) => ({ ...base, key })),
@@ -25,7 +25,7 @@ const keysOf = (groups: ReturnType<typeof shownDirectory>) =>
 test("with every growth product served, each sits in the group of what it does", () => {
   const shown = keysOf(shownDirectory(serving(...GROWTH_PRODUCTS)));
   expect(shown.slice(-4)).toEqual([
-    ["Mobile apps", ["app_store_connect", "google_play"]],
+    ["Mobile apps", ["google_play"]],
     ["Advertising", ["google_ads", "meta_ads", "apple_ads"]],
     ["Analytics", ["google_analytics", "search_console"]],
     ["Ad revenue", ["adsense", "admob"]],
@@ -33,17 +33,14 @@ test("with every growth product served, each sits in the group of what it does",
 });
 
 test("a line whose app is not served is drawn nowhere, and a group left empty is not drawn", () => {
-  const unserved = ["google_ads", "meta_ads", "apple_ads", "google_play"];
+  const unserved = ["google_ads", "apple_ads", "google_play"];
   const shown = keysOf(shownDirectory(CATALOG.filter((e) => !unserved.includes(e.key))));
-  const labels = shown.map(([label]) => label);
-  expect(labels).toContain("Analytics");
-  expect(labels).not.toContain("Advertising");
-  expect(shown.find(([label]) => label === "Analytics")![1]).toEqual([
-    "google_analytics",
-    "search_console",
+  expect(shown.map(([label]) => label)).not.toContain("Mobile apps");
+  expect(shown.slice(-3)).toEqual([
+    ["Advertising", ["meta_ads"]],
+    ["Analytics", ["google_analytics", "search_console"]],
+    ["Ad revenue", ["adsense", "admob"]],
   ]);
-  expect(shown.find(([label]) => label === "Ad revenue")![1]).toEqual(["adsense", "admob"]);
-  expect(shown.find(([label]) => label === "Mobile apps")![1]).not.toContain("google_play");
 });
 
 test("this build draws the table over its own catalogue, every drawn app line served", () => {

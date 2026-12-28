@@ -157,6 +157,11 @@ const (
 	// relaunch continues that session told only what it lacks, where a
 	// reading of it says what it holds. The run carrying it on does the work.
 	ModeCutAsk = "cutask"
+	// ModePrompt has its harness ask a person about a step (prompt.go): it is
+	// told no and ends without submitting. The run carrying it on takes the
+	// step, its harness asking about it again and let through, and does the
+	// work.
+	ModePrompt = "prompt"
 )
 
 // CutCalls is how many calls a [ModeCutAsk] run makes before it
@@ -223,6 +228,9 @@ type codingArgs struct {
 	// files name ([codingSessionThread.use]).
 	model    string
 	maxTurns int
+	// prompter is the tool `--permission-prompt-tool` names, which Claude Code
+	// hands what it would ask at its terminal ([codingStep]).
+	prompter string
 }
 
 // Invocation is what a run records of how it was started
@@ -298,6 +306,8 @@ func parseCodingArgs(args []string) (codingArgs, error) {
 			out.session, err = value(i)
 		case "--model":
 			out.model, err = value(i)
+		case "--permission-prompt-tool":
+			out.prompter, err = value(i)
 		case "--max-turns":
 			var raw string
 			if raw, err = value(i); err == nil {
@@ -456,6 +466,11 @@ func Run(endpoint string) int {
 			}
 			return 0
 		}
+		if os.Getenv(ModeEnv) == ModePrompt {
+			if err := codingTakeStep(context.Background(), parsed, stream); err != nil {
+				return fail("%v", err)
+			}
+		}
 		if err := codingWork(context.Background(), endpoint, parsed, hooks, thread, stream); err != nil {
 			return fail("%v", err)
 		}
@@ -570,6 +585,12 @@ func Run(endpoint string) int {
 		// leaves its run.
 		return fail("cut off after asking, its session holding %d of the %d calls it made before",
 			CutKept, CutCalls)
+	case ModePrompt:
+		if err := codingAskStep(context.Background(), parsed, hooks, thread, stream); err != nil {
+			return fail("%v", err)
+		}
+		stream.result("success", "waiting on a person to allow a step", 1, ReplyUsage{})
+		return 0
 	default:
 		// A MODE THIS STAND-IN DOES NOT KNOW SAYS SO. Falling through would
 		// run the default and pass a case for the wrong reason.

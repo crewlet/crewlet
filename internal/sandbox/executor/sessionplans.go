@@ -88,8 +88,10 @@ var sessionPlans = map[string]planStore{
 		Fixture: "testdata/agy/1.5.30/plans"},
 	ClaudeCodeName: {Kind: PlanFiles, Root: Paths.ClaudeConfigDir,
 		Paths: []planPath{{Pattern: "tasks/" + sessionToken + "/", Format: "JSON, a file a task, beside a lock"}},
-		Why: "2.1.330 under -p with bypassPermissions offers TaskCreate, which writes tasks/<session>/<n>.json; " +
-			"TodoWrite, EnterPlanMode and ExitPlanMode are never offered, so no plans/<slug>.md is written headless",
+		Why: "2.1.330 under -p with bypassPermissions offers TaskCreate, which writes tasks/<session>/<n>.json, and " +
+			"never TodoWrite; plan mode, offered where its prompts reach a person, writes plans/<slug>.md, left " +
+			"behind: the plan put to a person is in the transcript and beside its question, and 2.1.358 carried an " +
+			"approved one out with its file gone (testdata/claude/2.1.358/prompts)",
 		Fixture: "testdata/claude/2.1.330/plans"},
 	CodexName: {Kind: PlanNone,
 		Why:     "goal state lives in goals_1.sqlite; the active goal does not survive a carry",

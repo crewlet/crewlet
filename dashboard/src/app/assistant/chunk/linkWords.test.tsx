@@ -6,8 +6,8 @@
  * place the drawer draws a link says its own: a plan step's button, the open
  * in app card beside its Open here, and a list read's way to its screen. Every
  * link of the engine's table, as its golden file renders it, is drawn through
- * each of them here. A plan step's button once read "Open Open App Store
- * Connect's agents".
+ * each of them here. A plan step's button once read "Open Open Acme
+ * Storefront's agents".
  */
 
 import { readFileSync } from "node:fs";
@@ -63,7 +63,7 @@ const event = (card: AssistantCardEvent["card"], id = "c1"): AssistantCardEvent 
 const planOn = (link: Link): AssistantPlanCard => ({
   plan_id: "0193a5c0-0000-7000-8000-00000000a0ff",
   source: "goal",
-  title: "Give Site Reliability Engineer its App Store Connect key",
+  title: "Give Site Reliability Engineer its Meta Ads Manager identity",
   from: "Composed by Ask Crewlet",
   revision: 1,
   stopped: false,
@@ -71,11 +71,11 @@ const planOn = (link: Link): AssistantPlanCard => ({
     {
       reopenable: false,
       id: "there",
-      title: "Set up its App Store Connect identity",
+      title: "Set up its Meta Ads Manager identity",
       where: "Crewlet",
       kind: "crewlet",
       state: "next",
-      text: "Make its key at App Store Connect and hand it in on the sheet.",
+      text: "Make its system user at Meta Ads Manager and hand its token in on the sheet.",
       open: link,
       added: 1,
     },
@@ -105,9 +105,9 @@ test("a plan step's button says Open once, then the place its link names", () =>
   for (const link of [
     ...LINKS,
     {
-      label: "Site Reliability Engineer's App Store Connect identity",
+      label: "Site Reliability Engineer's Meta Ads Manager identity",
       screen: "integration-agent-action",
-      href: "#/company/integrations/app_store_connect?do=identity&seat=sre&tab=agents",
+      href: "#/company/integrations/meta_ads?do=identity&seat=sre&tab=agents",
     },
   ]) {
     drawCard({ type: "plan", plan: planOn(link) });
@@ -123,13 +123,13 @@ test("a plan step's button says Open once, then the place its link names", () =>
 // the button's wrap, and this fails.
 test("a plan step's Open wraps a long place name within its card", () => {
   call.mockImplementation(() => new Promise(() => {}));
-  const label = "Site Reliability Engineer's App Store Connect identity";
+  const label = "Site Reliability Engineer's Meta Ads Manager identity";
   drawCard({
     type: "plan",
     plan: planOn({
       label,
       screen: "integration-agent-action",
-      href: "#/company/integrations/app_store_connect?do=identity&seat=sre&tab=agents",
+      href: "#/company/integrations/meta_ads?do=identity&seat=sre&tab=agents",
     }),
   });
   const button = screen.getByRole("button", { name: `Open ${label}` });

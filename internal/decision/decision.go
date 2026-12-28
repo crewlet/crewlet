@@ -9,9 +9,10 @@
 // answers it with one press and "Something else" stays the way to answer in
 // words. [Decision.ValidateRecommendedAt] is that contract. A person's own
 // decision may leave the recommendation out, and so may the engine's approval
-// of a held tool call, which has no view to recommend: both are held to the
-// shape alone ([Decision.ValidateAt]). Which questions must carry a decision
-// is the asking tools' to decide, since only they know who is asked.
+// of a held tool call or of what a run's harness asks, which has no view to
+// recommend: both are held to the shape alone ([Decision.ValidateAt]). Which
+// questions must carry a decision is the asking tools' to decide, since only
+// they know who is asked.
 //
 // # One shape, wherever an agent asks a person
 //
@@ -134,8 +135,9 @@ type Decision struct {
 
 	// Recommended is the option the asker would choose, by id. Required of
 	// an agent's decision ([Decision.ValidateRecommendedAt]); empty when a
-	// person asking has no view, on the engine's approval of a held call, and
-	// on a record written before it was required, read as it was stored.
+	// person asking has no view, on the engine's approval of a held call or of
+	// what a run's harness asks, and on a record written before it was
+	// required, read as it was stored.
 	Recommended string `json:"recommended,omitempty"`
 
 	// Rationale is why it recommends that one, required beside it of an

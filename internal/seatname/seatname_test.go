@@ -8,11 +8,10 @@ import (
 )
 
 var rules = map[string]seatname.Rule{
-	"app_store_connect": seatname.AppStoreConnect,
-	"meta_ads":          seatname.MetaAds,
-	"google":            seatname.Google,
-	"gitlab":            seatname.GitLab,
-	"underscores":       {What: "Name", Min: 3, Max: 30, Underscores: true, LetterFirst: true},
+	"meta_ads":    seatname.MetaAds,
+	"google":      seatname.Google,
+	"gitlab":      seatname.GitLab,
+	"underscores": {What: "Name", Min: 3, Max: 30, Underscores: true, LetterFirst: true},
 }
 
 // Every name the function answers passes its vendor's rule, whatever the
@@ -42,11 +41,11 @@ func TestTheNameIsCrewletAndTheHandle(t *testing.T) {
 		rule         seatname.Rule
 		handle, want string
 	}{
-		{seatname.AppStoreConnect, "growth", "crewlet-growth"},
+		{seatname.MetaAds, "growth", "crewlet-growth"},
 		{seatname.MetaAds, "Growth Marketer", "crewlet-growth-marketer"},
 		{seatname.Crewlet, "qa.lead", "crewlet-qa-lead"},
 		{rules["underscores"], "growth marketer", "crewlet_growth_marketer"},
-		{seatname.AppStoreConnect, "!!", "crewlet-agent"},
+		{seatname.MetaAds, "!!", "crewlet-agent"},
 	} {
 		if got := seatname.For(c.rule, "Example Co", c.handle); got != c.want {
 			t.Errorf("For(%s, %q) = %q, want %q", c.rule.What, c.handle, got, c.want)
