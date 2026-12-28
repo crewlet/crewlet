@@ -61,6 +61,10 @@ type Definition struct {
 	// Jobs are the parts of the engine that the app is asked by.
 	Jobs Jobs
 
+	// Spend is what the company limits before a tool may spend, nil for a module that
+	// spends nothing.
+	Spend *Spend
+
 	// Program is nil for a module that is its definition alone.
 	Program *Program
 }
@@ -165,7 +169,13 @@ func (a at) definition() *Definition {
 				v.fail("must be three numbers such as 1.4.0")
 			}
 		},
-		"title":    func(v at) { d.Title = v.phrase(maxTitle) },
+		"title": func(v at) {
+			// EVERY STEP AT THE VENDOR IS PLACED BY THIS TITLE, so it can't be the
+			// name of the place that every step in Crewlet names.
+			if d.Title = v.phrase(maxTitle); strings.EqualFold(d.Title, "Crewlet") {
+				v.fail("must be the vendor's name, and Crewlet is this engine's")
+			}
+		},
 		"summary":  func(v at) { d.Summary = v.phrase(maxSummary) },
 		"category": func(v at) { d.Category = oneOf(v, Categories) },
 		"hosts": func(v at) {
@@ -195,7 +205,8 @@ func (a at) definition() *Definition {
 		"pages": func(v at) {
 			v.named(maxPages, func(name string, v at) { d.Pages = append(d.Pages, v.page(name)) })
 		},
-		"jobs": func(v at) { d.Jobs = v.jobs() },
+		"jobs":  func(v at) { d.Jobs = v.jobs() },
+		"spend": func(v at) { d.Spend = v.spend() },
 	}, "format", "name", "version", "title", "summary", "category")
 	return d
 }

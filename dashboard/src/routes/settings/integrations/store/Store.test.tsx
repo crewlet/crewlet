@@ -48,7 +48,10 @@ const NOTHING: ModuleAsks = {
   servers: [],
   program: false,
   accounts: false,
+  permissions: [],
   ends: false,
+  trips: [],
+  spend: null,
   jobs: [],
 };
 
@@ -76,7 +79,15 @@ const ASKS: ModuleAsks = {
   servers: ["stripe-docs"],
   program: true,
   accounts: true,
+  permissions: [],
   ends: true,
+  trips: [{ name: "install", label: "Install at Stripe" }],
+  spend: {
+    label: "Balance",
+    hint: [],
+    example: "",
+    note: "Stripe may pay out more on a Monday.",
+  },
   jobs: ["code_host", "code_files"],
 };
 
@@ -264,6 +275,7 @@ test("an install says all it asks for, then writes the one entry", async () => {
     "Version 2.1.0, made by acme.",
     "api.stripe.com",
     "dashboard.stripe.com",
+    "Ask Crewlet may work on these sites in your browser, once you start it.",
     "stripe-docs",
     "Stripe key, one for the company",
     "Stripe user ID",
@@ -279,6 +291,11 @@ test("an install says all it asks for, then writes the one entry", async () => {
     "Runs a program of its own",
     "Makes accounts for your agents",
     "Ends what an agent signs in with",
+    "Sends you there to approve",
+    "Install at Stripe",
+    "Lets agents ask to spend money",
+    "within the two caps you set for each account",
+    "Stripe may pay out more on a Monday.",
     "Answers for your company's code",
   ]) {
     expect(asked.textContent, words).toContain(words);
@@ -326,6 +343,10 @@ test("an update asks only for what the installed version didn't", async () => {
         hosts: ["files.stripe.com"],
         program: true,
         accounts: true,
+        permissions: [
+          { name: "contents", label: "Contents" },
+          { name: "issues", label: "Issues" },
+        ],
         jobs: ["code_host", "code_files"],
       },
       reworded: [{ of: "find", was: ["Find a customer."], now: ["Look a customer up."] }],
@@ -339,6 +360,7 @@ test("an update asks only for what the installed version didn't", async () => {
   expect(asked.textContent).toContain("Also talks to");
   expect(asked.textContent).toContain("Also runs a program of its own");
   expect(asked.textContent).toContain("Also makes accounts for your agents");
+  expect(asked.textContent).toContain("You choose for each: Contents, Issues.");
   expect(asked.textContent).toContain("Also answers for your company's code");
   expect(asked.textContent).toContain(
     "Also adds to your atlasWhat your repositories' deploy and dependency files say",
@@ -363,7 +385,12 @@ test("an update names the answers it removes and those it needs, and removes the
       ...FRESH,
       installed: OLD,
       new: NOTHING,
-      stale: [answer, { ...answer, agent: "ana", setting: "nickname", label: "Nickname" }],
+      stale: [
+        answer,
+        { ...answer, setting: "", label: "Spending caps" },
+        { ...answer, connection: "stripe_eu", setting: "", label: "Spending caps" },
+        { ...answer, agent: "ana", setting: "nickname", label: "Nickname" },
+      ],
       needed: [{ ...answer, setting: "plan", label: "Plan" }],
     },
     document: {
@@ -390,14 +417,17 @@ test("an update names the answers it removes and those it needs, and removes the
   fireEvent.click(await screen.findByRole("button", { name: "Update to 2.1.0" }));
   const asked = await dialog();
   expect(asked.textContent).toContain(
-    "It no longer asks for Region and Nickname for ana. Those answers are removed.",
+    "It no longer asks for Region, Spending caps, and Nickname for ana. Those answers are removed.",
   );
   expect(asked.textContent).toContain("It needs Plan filled in. Until then, Stripe doesn't work.");
   fireEvent.click(within(asked).getByRole("button", { name: "Update" }));
   await waitFor(() => expect(saves(calls)).toHaveLength(1));
   const { integrations, units, roles } = saves(calls)[0]!.body as Record<string, unknown>;
   expect({ integrations, units, roles }).toEqual({
-    integrations: { stripe: { settings: { region: null } } },
+    integrations: {
+      stripe: { settings: { region: null }, spend: null },
+      stripe_eu: { spend: null },
+    },
     units: [
       {
         id: "eng",

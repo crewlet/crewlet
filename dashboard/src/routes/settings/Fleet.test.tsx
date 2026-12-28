@@ -909,7 +909,7 @@ describe("the Nodes table", () => {
     expect(await screen.findByText("workers")).toBeDefined();
     expect(screen.queryByText("Boxes on Kubernetes")).toBeNull();
     cleanup();
-    const box_pods = { at: "2026-12-22T12:00:00Z", runs: 3, checks: 0, measured: 0 };
+    const box_pods = { at: "2026-12-22T12:00:00Z", runs: 3, checks: 0, questions: 0, measured: 0 };
     mount(<Fleet />, "#/settings/nodes", { ...answer, box_pods } as typeof answer);
     expect(await screen.findByText("Boxes on Kubernetes")).toBeDefined();
     expect(screen.getByText("3 runs")).toBeDefined();

@@ -204,21 +204,21 @@ func TestAPlanKeepsAClaimOnlyForAStepStillToDo(t *testing.T) {
 func TestThePlanTheModelReadsCarriesEachVerifyAndWhoSavesTheKey(t *testing.T) {
 	t.Parallel()
 	card := wire.PlanCard{Title: "Fix the key", Mode: wire.PlanAuto, Steps: []wire.PlanStep{
-		{ID: "make-key", Title: "Generate a team key at Apple", Where: "App Store Connect",
+		{ID: "make-key", Title: "Generate a team key at Meta", Where: "Meta Ads Manager",
 			Kind: wire.PlanOutside, State: wire.PlanDone, Verify: "The row no longer reads Refused.",
-			Browser: &wire.PlanBrowser{Sites: []string{"appstoreconnect.apple.com"}, Upload: "hand-in",
+			Browser: &wire.PlanBrowser{Sites: []string{"business.facebook.com"}, Upload: "hand-in",
 				Identity: &wire.PlanBrowserIdentity{Seat: "sre", Agent: "Site Reliability Engineer",
-					Lane: "app_store_connect", LaneName: "App Store Connect"}}},
+					Lane: "meta_ads", LaneName: "Meta Ads Manager"}}},
 		{ID: "hand-in", Title: "Set up its identity", Where: "Crewlet", Kind: wire.PlanCrewlet,
 			State: wire.PlanNext, Watch: wire.PlanWatchRead},
 	}}
-	if said := plan.Said(card); !strings.Contains(said, "verified when: The row no longer reads Refused.") {
+	if said := plan.Said(card, provenance.NewBoundary()); !strings.Contains(said, "verified when: The row no longer reads Refused.") {
 		t.Errorf("the plan reads %q, want the step's recorded verify", said)
 	}
 	held := plan.Asked{Desktop: true, Held: map[string]wire.HeldFileWhere{"hand-in": wire.HeldInApp}}
 	next := plan.Next(card, held)
 	for _, want := range []string{"The plan is running", "saves the key the browser step downloaded " +
-		"as Site Reliability Engineer's App Store Connect identity by itself", "nothing to press",
+		"as Site Reliability Engineer's Meta Ads Manager identity by itself", "nothing to press",
 		"you never see or handle the key", "still help with the rest of the request"} {
 		if !strings.Contains(next, want) {
 			t.Errorf("the key's step reads %q, want %q", next, want)
@@ -231,11 +231,11 @@ func TestThePlanTheModelReadsCarriesEachVerifyAndWhoSavesTheKey(t *testing.T) {
 	// the identity's Open alone, and the step is done once the identity works.
 	none := card
 	none.Steps = slices.Clone(card.Steps)
-	none.Steps[1].Open = &wire.Link{Label: "the agent's App Store Connect identity",
+	none.Steps[1].Open = &wire.Link{Label: "the agent's Meta Ads Manager identity",
 		Screen: "integration-agent-action",
-		Href:   "#/company/integrations/app_store_connect?do=identity&seat=sre&tab=agents"}
+		Href:   "#/company/integrations/meta_ads?do=identity&seat=sre&tab=agents"}
 	if next := plan.Next(none, plan.Asked{Desktop: true}); !strings.Contains(next, "The plan is running") ||
-		!strings.Contains(next, "offers “"+wire.PlanLabelOpen+" the agent's App Store Connect identity” alone") ||
+		!strings.Contains(next, "offers “"+wire.PlanLabelOpen+" the agent's Meta Ads Manager identity” alone") ||
 		!strings.Contains(next, "done once that identity works") ||
 		!strings.Contains(next, "You never see or handle the key") ||
 		strings.Contains(next, "“"+wire.PlanLabelDone+"”") {
@@ -294,7 +294,7 @@ func TestAHeldChangeStepWaitsForThePersonsPrepare(t *testing.T) {
 	}
 	// A SETUP FORM'S HELD CHANGE waits for its own press, Do it; a seat
 	// goal's change on a setup plan is prepared as a goal plan's is.
-	card.Source, card.Kind = wire.PlanFromSetup, "app_store_connect"
+	card.Source, card.Kind = wire.PlanFromSetup, "meta_ads"
 	if next := plan.Next(card, at); !strings.Contains(next, "press “"+wire.PlanLabelPrepare+"” on it") {
 		t.Errorf("a held seat change on a setup plan reads %q, want the person's Prepare", next)
 	}
@@ -362,10 +362,10 @@ func TestWhereTheChatMovesThePlanItsWordsNameTheMove(t *testing.T) {
 		t.Errorf("with no move offered a held step reads %q, want the person's Continue", next)
 	}
 	key := wire.PlanCard{Title: "Fix the key", Mode: wire.PlanAuto, Steps: []wire.PlanStep{
-		{ID: "make-key", Title: "Generate a key", Where: "App Store Connect", Kind: wire.PlanOutside,
-			State: wire.PlanDone, Browser: &wire.PlanBrowser{Sites: []string{"appstoreconnect.apple.com"},
+		{ID: "make-key", Title: "Generate a key", Where: "Meta Ads Manager", Kind: wire.PlanOutside,
+			State: wire.PlanDone, Browser: &wire.PlanBrowser{Sites: []string{"business.facebook.com"},
 				Upload: "hand-in", Identity: &wire.PlanBrowserIdentity{Seat: "sre", Agent: "SRE",
-					Lane: "app_store_connect", LaneName: "App Store Connect"}}},
+					Lane: "meta_ads", LaneName: "Meta Ads Manager"}}},
 		{ID: "hand-in", Title: "Set up its identity", Where: "Crewlet", Kind: wire.PlanCrewlet,
 			State: wire.PlanNext, Watch: wire.PlanWatchRead, AwaitsPress: true},
 	}}

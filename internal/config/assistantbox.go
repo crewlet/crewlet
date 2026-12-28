@@ -2,7 +2,6 @@ package config
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 )
@@ -16,14 +15,14 @@ import (
 // wrote. Without a box Ask Crewlet answers all the same, with no shell.
 
 // AssistantBoxes are the providers.llm entries that Ask Crewlet answers on from a box of
-// its own, as far as the document says.
-func (c *Company) AssistantBoxes() []string {
+// its own in cell, as far as the document says.
+func (c *Company) AssistantBoxes(cell Placement) []string {
 	var out []string
 	if c == nil || !c.Assistant.On() {
 		return nil
 	}
 	for _, key := range c.FleetMembers(c.Assistant.Model) {
-		if c.AssistantBoxProblem(key) == "" {
+		if c.EntryCell(key) == cell && c.AssistantBoxProblem(key) == "" {
 			out = append(out, key)
 		}
 	}
@@ -31,24 +30,9 @@ func (c *Company) AssistantBoxes() []string {
 }
 
 // AssistantBoxProblem says why Ask Crewlet has no box where it answers on the
-// providers.llm entry key, and what would give it one, or "" where the document has one
-// made.
+// providers.llm entry key, and what would give it one, or "" where it has one. That
+// something makes boxes in that cell is the document's to hold ([Company.SandboxPlacements]).
 func (c *Company) AssistantBoxProblem(key string) string {
-	if problem := c.assistantCellProblem(key); problem != "" {
-		return problem
-	}
-	switch local := c.Providers.Sandbox.localBlock(); {
-	case local == nil:
-		return "providers.sandbox has no `local:`, which makes containers"
-	case strings.TrimSpace(local.Image) == "":
-		return "providers.sandbox.local.image names no image to make a container from"
-	}
-	return ""
-}
-
-// assistantCellProblem is [Company.AssistantBoxProblem] of the entry alone: whether its
-// cell and its harness are ones that Ask Crewlet has a box with.
-func (c *Company) assistantCellProblem(key string) string {
 	entry, ok := c.Providers.LLM[key]
 	catalogue := c.Providers.Sandbox
 	switch cell := c.EntryCell(key); {
@@ -58,9 +42,9 @@ func (c *Company) assistantCellProblem(key string) string {
 		return "this company sets up no boxes: providers.sandbox says where they are made"
 	case catalogue.Fake:
 		return "providers.sandbox.fake stands in for this company's boxes"
-	case cell != PlacementContainer:
-		return fmt.Sprintf("its box is a container, and %s: set providers.llm.%s.run_in to container, or give Ask "+
-			"Crewlet an entry of its own that has it", cellInWords(key, cell), key)
+	case cell != PlacementContainer && cell != PlacementKubernetes:
+		return fmt.Sprintf("its box is a container or a pod, and %s: set providers.llm.%s.run_in to container or kubernetes, "+
+			"or give Ask Crewlet an entry of its own that has it", cellInWords(key, cell), key)
 	}
 	profile, err := harnessprofile.Load(entry.HarnessName(), entry.HelperOverrides())
 	if err != nil {
@@ -69,16 +53,17 @@ func (c *Company) assistantCellProblem(key string) string {
 	if problem := profile.BoxedProblem(); problem != "" {
 		return fmt.Sprintf("providers.llm.%s runs the %s harness, which %s", key, entry.HarnessName(), problem)
 	}
+	if c.keptLoginLeaves(key, &profile) {
+		return fmt.Sprintf("its box is a pod, and providers.llm.%s signs in with the login that this server keeps, which goes "+
+			"into none: sign it in with a key (auth.mode: api-key with auth.api_key, or env)", key)
+	}
 	return ""
 }
 
 // cellInWords is where the runs of entry key go, for a sentence.
 func cellInWords(key string, cell Placement) string {
-	switch cell {
-	case PlacementDirect:
+	if cell == PlacementDirect {
 		return fmt.Sprintf("providers.llm.%s runs on the engine's own machine (run_in: direct)", key)
-	case PlacementKubernetes:
-		return fmt.Sprintf("providers.llm.%s runs in pods (run_in: kubernetes)", key)
 	}
 	return fmt.Sprintf("nothing says where providers.llm.%s runs (run_in, or providers.sandbox.default_run_in)", key)
 }

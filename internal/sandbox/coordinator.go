@@ -7109,6 +7109,10 @@ type AskedRun struct {
 	// sender is already in the conversation), else "".
 	Question, Answer, By string
 
+	// Prompt is the harness's prompt the question was, with the option chosen, nil
+	// for a question the run asked itself: what the run does next depends on it.
+	Prompt *AnsweredPrompt
+
 	// Branch is the work-in-progress branch the run pushed before asking, "" if its
 	// ask named none: the durable half of the work, which a run on a fresh machine
 	// starts from.
@@ -7180,6 +7184,7 @@ func askedRun(run PendingRun, answer AnswerWords) *AskedRun {
 		return &AskedRun{
 			Question: redact.Secrets(run.Question), Branch: run.Branch, SessionID: run.SessionRan(),
 			BoxKept: run.SandboxID != "", Refused: &refusal, Called: run.CallsReturned(),
+			Prompt: answeredPrompt(run, ""),
 		}
 	}
 	text, err := AnswerText(run.Decision, answer.Choice, answer.Text)
@@ -7198,5 +7203,6 @@ func askedRun(run PendingRun, answer AnswerWords) *AskedRun {
 		Label:     answer.Label,
 		Withdrawn: WithdrawnBy(run, answer.By, answer.ByKind),
 		Called:    run.CallsReturned(),
+		Prompt:    answeredPrompt(run, answer.Choice),
 	}
 }

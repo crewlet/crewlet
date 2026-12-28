@@ -15,6 +15,12 @@
   - `internal/assistant/proposal.TestABrowserCallIsRecordedOnlyAsABridgeCallInItsScope`
   - `internal/assistant/catalog.TestABrowserStepNeverTakesAnAddressACredentialOrTheScope`
   - `internal/outside.TestABrowserStepsSitesAreTheVendorsOwnHosts`
+  - `internal/outside.TestAModulesStepIsWorkedOnlyWhereItsInstallSaid`
+  - `internal/assistant.TestAModulesWordsReachTheModelOnlyAsItsAuthors`
+  - `internal/assistant/plan.TestAModulesSentencesAreFencedWhereverAPlanIsTold`
+  - `internal/assistant/plan.TestAModulesSentencesAreWorkedInOneRun`
+  - `internal/assistant.TestASecondRunOfAModulesStepLooksForWhatTheFirstMade`
+  - `internal/assistant.TestAGoalPlansFileGoesToTheAgentsOwnForm`
   - `internal/assistantdomain.TestTheBackstopNominatesATurnWhoseBrowserCallNoTabClaimed`
   - `internal/assistantdomain.TestAnAnsweredBrowserCallNeverHoldsItsTurn`
   - `internal/assistantdomain.TestTheBackstopNominatesExactlyTheTurnsLapsedCloses`
@@ -257,11 +263,19 @@ the person's say over every risky step there.
   engine reads the plan as the person and binds the step itself: its sites
   are the vendor's own hosts (`internal/outside`), at most five, and its first
   page the step's engine-built page, on the conversation's active plan (the
-  plan of its newest plan card). Only a bound turn is offered the browser
-  tools, the scope is never an argument the model sees or writes, and no tool
-  takes an address. A question asked from the desktop app may say so, which
-  changes the words the model is given about how the plan's steps are worked
-  and never its tools.
+  plan of its newest plan card). An installed module's hosts are those of the
+  pages its file names, which the question before the install lists, saying
+  that Ask Crewlet may work there; what its file has done there in one go is
+  one step, so a run goes from its first page to its last, and one after a run
+  that stopped is told to look for what that one made; the words of its steps
+  and checks are its author's, so the run reads them fenced and is labelled
+  from its start. An answer that is only told the plan reads them fenced too
+  and is not labelled, or every module's setup would carry a label that says
+  nothing any more: so a change it proposes outside the plan shows no caution
+  for them. Only a bound turn is offered the browser tools, the scope is never
+  an argument the model sees or writes, and no tool takes an address. A
+  question asked from the desktop app may say so, which changes the words the
+  model is given about how the plan's steps are worked and never its tools.
 - **A browser call is the page's to run.** Each call is a browser-scope
   proposal the turn records and approves itself, sent once the turn has parked
   to the tab holding the scope, which claims it exactly once across tabs
@@ -409,45 +423,44 @@ the person's say over every risky step there.
   text), as it tells the person's own no.
 - **A file the step downloads goes to the plan's next page that takes it,
   never the model.** The engine names that step from the page's own setup as
-  the person reads it (a setup form's file field, an agent's identity sheet),
-  never from a step's words. The desktop app saves a copy to the person's
-  Downloads as the file arrives and says so itself, and holds the file for the
-  dashboard (thirty minutes for one it is asked to keep), answering for it
-  across a reload; the dashboard keeps only where it goes and where it is now,
-  reads its bytes from the app when a page takes them, and draws no notice of
-  where it is. On a step that is the person's own, that step's own button
-  opens its form or sheet with the file in place, as a person choosing it
-  would, and the save is the person's press (ADR-0183); a plan stopped or
-  switched to Walk me through it lets the file go, and the person chooses it
-  from Downloads. With Let Ask Crewlet do it, a key for an agent's
-  identity is saved by the dashboard's plan runner once the step that takes
-  it is current: to the agent and lane the step's binding names, through that
-  sheet's own save, on the person's choice and with their re-authentication
-  in the application's own step-up dialog, which names who asked. The choice
-  is the person's consent to the plan as it stood on the revision they
-  pressed on, which they saw, written after outside text or not: it covers
-  the steps and the key destinations the card drew at that revision. Before
-  it, the card says above its steps when the plan was written after outside
-  text, which may hold words written outside the company, and asks the
-  person to check each step, each step it covers carries a quiet tag beside
-  any hold line saying why it waits, and every key step's
-  row names the agent and identity its
-  key is saved as, from the engine's binding and never a step's words; the
-  record of the choice keeps them. A press binds to the revision drawn when
-  it began, so a revision drawn under the pointer makes no choice. A step
-  unchanged since runs by itself, the key's save included, and only what the
-  choice did not cover (a step a later revision added or changed, tainted or
-  not, where a browser step's file going elsewhere counts as a change, or
-  one the model reopened) waits for their press, below. Taint still
-  labels the plan's steps and every proposal, and still refuses
-  `plan_reopen`. The model never sees, routes or triggers it: its bytes reach no turn,
-  no tool or proposal reaches the identity and credential routes (verbs Ask
-  Crewlet never takes), and the runner does a step's action once after the
-  person's recorded press, and again only at their press for that step. The app is
-  told the file was taken only once it is saved. The
-  report names the file and where it went, and the model reads the name fenced
-  as the site's; a later question tells the model where a step's file is, by
-  its step and never by its name.
+  the person reads it (a setup form's file field, the one such field of an
+  agent's own form at an installed module, an agent's identity sheet), never
+  from a step's words. The desktop app saves a copy to the person's Downloads
+  as the file arrives and says so itself, and holds the file for the dashboard
+  (thirty minutes for one it is asked to keep), answering for it across a
+  reload; the dashboard keeps only where it goes and where it is now, reads
+  its bytes from the app when a page takes them, and draws no notice of where
+  it is. On a step that is the person's own, that step's own button opens its
+  form or sheet with the file in place, as a person choosing it would, and the
+  save is the person's press (ADR-0183); a plan stopped or switched to Walk me
+  through it lets the file go, and the person chooses it from Downloads. With
+  Let Ask Crewlet do it, a key for an agent's identity is saved by the
+  dashboard's plan runner once the step that takes it is current: to the agent
+  and lane the step's binding names, through that sheet's own save, on the
+  person's choice and with their re-authentication in the application's own
+  step-up dialog, which names who asked. The choice is the person's consent to
+  the plan as it stood on the revision they pressed on, which they saw,
+  written after outside text or not: it covers the steps and the key
+  destinations the card drew at that revision. Before it, the card says above
+  its steps when the plan was written after outside text, which may hold words
+  written outside the company, and asks the person to check each step, each
+  step it covers carries a quiet tag beside any hold line saying why it waits,
+  and every key step's row names the agent and identity its key is saved as,
+  from the engine's binding and never a step's words; the record of the choice
+  keeps them. A press binds to the revision drawn when it began, so a revision
+  drawn under the pointer makes no choice. A step unchanged since runs by
+  itself, the key's save included, and only what the choice did not cover (a
+  step a later revision added or changed, tainted or not, where a browser
+  step's file going elsewhere counts as a change, or one the model reopened)
+  waits for their press, below. Taint still labels the plan's steps and every
+  proposal, and still refuses `plan_reopen`. The model never sees, routes or
+  triggers it: its bytes reach no turn, no tool or proposal reaches the
+  identity and credential routes (verbs Ask Crewlet never takes), and the
+  runner does a step's action once after the person's recorded press, and
+  again only at their press for that step. The app is told the file was taken
+  only once it is saved. The report names the file and where it went, and the
+  model reads the name fenced as the site's; a later question tells the model
+  where a step's file is, by its step and never by its name.
 - **The person chooses how a plan is worked.** A plan whose steps the browser
   can work asks once, Let Ask Crewlet do it or Walk me through it, and starts
   at the press on either; the choice is kept in the plan's state, drawn as

@@ -111,7 +111,7 @@ var refusals = []struct {
 	{"macros", func(w *world) { w.message.Files = []mailread.File{{Kind: mailread.KindMacros}} }, Macros},
 	{"a locked archive", func(w *world) { w.message.Files = []mailread.File{{Kind: mailread.KindLockedArchive}} }, LockedArchive},
 	{"an archive that may be locked", func(w *world) {
-		w.message.Files = []mailread.File{{Kind: mailread.KindArchive, Shown: "application/vnd.rar", Closed: true}}
+		w.message.Files = []mailread.File{{Kind: mailread.KindArchive, Shown: "application/vnd.rar", Closed: true, Sealed: true}}
 	}, SealedArchive},
 	{"a newsletter", func(w *world) { w.message.Header.ListUnsubscribe = "<https://customer.example/off>" }, Bulk},
 	{"an automatic notice", func(w *world) { w.message.Header.AutoSubmitted = "auto-generated" }, Bulk},

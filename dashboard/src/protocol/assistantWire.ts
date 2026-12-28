@@ -454,6 +454,8 @@ export interface AssistantPlanClaimMove extends AssistantVersioned, AssistantPla
 }
 
 export interface AssistantRoutes {
+  /** The person has Ask Crewlet open or types in it, so a question is on its way. */
+  "POST /assistant/opened": { body: AssistantVersioned; answer: null };
   "GET /assistant/conversations": { body: null; answer: AssistantConversationList };
   "POST /assistant/conversations": {
     body: AssistantVersioned;

@@ -15,7 +15,6 @@ func TestABrowserStepsSitesAreTheVendorsOwnHosts(t *testing.T) {
 		limit      int
 		want       []string
 	}{
-		{"app_store_connect", "appstoreconnect.apple.com", 5, []string{"appstoreconnect.apple.com"}},
 		{"meta_ads", "business.facebook.com", 5,
 			[]string{"business.facebook.com", "adsmanager.facebook.com", "developers.facebook.com"}},
 		{"meta_ads", "business.facebook.com", 2, []string{"business.facebook.com", "adsmanager.facebook.com"}},

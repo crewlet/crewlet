@@ -578,15 +578,24 @@ const escalationTool = toolname.CommentOnWorkItem
 // so this says only WHEN to ask, that every question to a person is asked so,
 // a request included (ADR-0100), and that asking ends the branch: a seat that
 // asked and kept going has chosen for the person or waits in a turn that
-// cannot receive the reply, which is a wake.
-//
-// Gated on the tool: a prompt never tells a model to call what it lacks.
-func BuildEscalationSection(availableTools []string) []string {
+// cannot receive the reply, which is a wake. Gated on the tool: a prompt never
+// tells a model to call what it lacks.
+func BuildEscalationSection(availableTools []string, asksNobody bool) []string {
+	const heading = "\n## When a decision is not yours to make"
+	if asksNobody {
+		// WHATEVER THE SURFACE HOLDS, since every such call is refused there: what to
+		// do with the step a person would decide is to leave it undone and say so,
+		// never to choose for them.
+		return []string{heading, "An email started this work, so nobody is asked in it: every question to a " +
+			"person is refused, one for their approval or for access included. Don't choose for them either, and " +
+			"change nothing the work doesn't ask for: finish what doesn't depend on it, and say in `" +
+			toolname.SubmitWork + "` what you left undone and whose decision it is."}
+	}
 	if !slices.Contains(availableTools, escalationTool) {
 		return nil
 	}
 	return []string{
-		"\n## When a decision is not yours to make",
+		heading,
 		"Ask the person who decides, with an `ask` and a `decision`, on the work item (`" + escalationTool +
 			"`, or `" + toolname.CreateWorkItem + "` where there is none): the answers you expect, the one " +
 			"you recommend and why. Every question to a person goes this way. Don't choose for them: finish " +

@@ -27,12 +27,18 @@ type OptionsAnswer struct {
 	// all of them, least first, where the program lists them.
 	Levels []LevelOffer `json:"levels,omitempty"`
 
+	// Permissions are the ones that can't be given, of those the file has.
+	Permissions []PermissionOffer `json:"permissions,omitempty"`
+
 	Scope *ScopeOffer `json:"scope,omitempty"`
 
 	// Grants is every permission there is to give beside a level, and GrantScope
 	// what one may name. None is what the scope has.
 	Grants     []GrantOffer `json:"grants,omitempty"`
 	GrantScope []string     `json:"grant_scope,omitempty"`
+
+	// Spend is the accounts whose spending the company may limit, where the file has spend.
+	Spend []SpendAccount `json:"spend,omitempty"`
 
 	// Where is the page a person acts on at the vendor, and VendorAccount what the
 	// company is called there.
@@ -53,6 +59,12 @@ type LevelOffer struct {
 	Administers bool   `json:"administers,omitempty"`
 
 	Closed *Closed `json:"closed,omitempty"`
+}
+
+// PermissionOffer is one permission that can't be given.
+type PermissionOffer struct {
+	Value  string  `json:"value"`
+	Closed *Closed `json:"closed"`
 }
 
 // Closed is why something can't be given yet, and what opens it.
@@ -140,6 +152,9 @@ func (o *OptionsAnswer) judge(d *module.Definition) error {
 	if err := o.judgeLevels(d); err != nil {
 		return err
 	}
+	if err := o.judgePermissions(d); err != nil {
+		return err
+	}
 	if o.Scope != nil {
 		if d.Reach() == nil {
 			return errors.New("has a scope, and the definition has none")
@@ -147,6 +162,9 @@ func (o *OptionsAnswer) judge(d *module.Definition) error {
 		if err := o.Scope.judge(); err != nil {
 			return err
 		}
+	}
+	if err := o.judgeSpend(d); err != nil {
+		return err
 	}
 	if len(o.Grants) > 0 && d.Grantable() == nil {
 		return errors.New("has grants, and the definition has none")
@@ -184,6 +202,23 @@ func (o *OptionsAnswer) judgeLevels(d *module.Definition) error {
 			l.Label = l.Value
 		}
 		if err := l.Closed.judge(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (o *OptionsAnswer) judgePermissions(d *module.Definition) error {
+	seen := map[string]bool{}
+	for _, p := range o.Permissions {
+		if _, there := d.Permission(p.Value); !there || seen[p.Value] {
+			return fmt.Errorf("has the permission %q, which is none of the definition's or there twice", said(p.Value, maxTitle))
+		}
+		seen[p.Value] = true
+		if p.Closed == nil {
+			return fmt.Errorf("lists the permission %q and does not say why it can't be given", p.Value)
+		}
+		if err := p.Closed.judge(); err != nil {
 			return err
 		}
 	}

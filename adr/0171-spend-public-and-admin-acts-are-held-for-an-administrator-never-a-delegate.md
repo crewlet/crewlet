@@ -28,6 +28,12 @@
   - `internal/agent/builtin.TestAnAllowedPlanIsMadeUnderItsAccountsLease`
   - `internal/agent/builtin.TestAPlanThatMovedIsNotMade`
   - `internal/engine.TestAProgramsPlanIsSentAsItWasAllowed`
+  - `internal/module.TestSpendingThatNothingLimitsIsRefused`
+  - `internal/module/ask.TestMoneyThatNoLimitCouldHoldIsNoPlan`
+  - `internal/module/plan.TestAnAllowedSpendMayAddLessAndNeverMore`
+  - `internal/agent/builtin.TestNobodyIsAskedToSpendPastTheCaps`
+  - `internal/agent/builtin.TestTheSecondOfTwoAllowedRaisesIsHeldToWhatTheFirstLeft`
+  - `internal/engine.TestWhatACallSpendsIsHeldToTheCompanysCaps`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -64,6 +70,14 @@ Which of its tools ask is the module's own word, and so is what a program says
 of one call, up to the act its tool names: one that comes to more is refused,
 and one that comes to operate is made at once. Whoever installs the module is
 told of each such tool, and again where an update has one ask about fewer calls.
+
+**What such a call spends passes the same guard, at the same two moments**, against
+the caps the company set for the account under the connection. What it adds to a day
+and what the day holds are the program's word, as all it says of a call is: the
+engine never reads the vendor's budgets itself. The approval binds the currency and
+what the call may add at most, and not the day it found, which other work in the
+account moves meanwhile: after the yes the guard judges the new figures. A request
+written in the file names no amount, so a tool that spends is a program's.
 
 ## Why the obvious alternative is wrong
 

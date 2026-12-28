@@ -74,7 +74,7 @@ const { SCREEN_SCROLL_ID } = await import("~/lib/scroller.ts");
 const { fileReleased, fileSaved, reloadHandoffForTest, resetHandoffForTest, waitingFile } =
   await import("~/lib/desktop/handoff.ts");
 const { installDesktop, removeDesktop, routeFile } = await import("~/test/desktopApp.ts");
-const { appStoreConnectIdentityAnswer } =
+const { storefrontIdentityAnswer } =
   await import("~/routes/settings/integrations/access/fixtures.ts");
 const { bindTurn, holdScope } = await import("~/lib/desktop/scopes.ts");
 const { noteWaiting, resetWaitingForTest } = await import("~/lib/desktop/waiting.ts");
@@ -2368,6 +2368,33 @@ test("Change reopens the two ways, and the way already recorded sends nothing", 
   }
 });
 
+// AN INTEGRATION'S OWN SENTENCES ARE ALL ON THE CARD, each on its own, whoever does the
+// step, and where one page is not enough Crewlet's own is beside it. Mutation: draw the
+// first sentence alone, or drop the button where the vendor's page is linked, and this
+// fails.
+test.each(["guide", "auto"] as const)(
+  "a step shows every sentence of an integration's file, plan on %s",
+  async (mode) => {
+    const says = ["Open **Keys**.", "Press Generate.", "Download the file."];
+    const moduled: AssistantPlanCard = {
+      ...plan,
+      mode,
+      steps: plan.steps.map((s) => (s.id === "reader" ? { ...s, says, open: plan.open } : s)),
+    };
+    call.mockResolvedValue(moduled);
+    draw(moduled);
+    const step = stepItem("Invite the company reader");
+    await waitFor(() =>
+      expect(
+        within(step)
+          .getAllByRole("listitem")
+          .map((li) => li.textContent),
+      ).toEqual(says),
+    );
+    expect(within(step).getByRole("button", { name: `Open ${plan.open!.label}` })).toBeTruthy();
+  },
+);
+
 // NO HELD-FILE NOTICE: the app saves a copy to Downloads as a file arrives and
 // says so itself, so a step whose file the app holds, or let go to Downloads,
 // says nothing of where it is and offers no copy. Mutation: draw the old
@@ -2434,20 +2461,20 @@ function keyPlanOf(mode: "auto" | "guide" | undefined): AssistantPlanCard {
       {
         reopenable: true,
         id: "make-key",
-        title: "Make a new team key at Apple",
-        where: "App Store Connect",
+        title: "Make a new team key at Acme",
+        where: "Acme Storefront",
         kind: "outside",
         state: "done",
-        outside: { ...plan.steps[2]!.outside!, integration: "app_store_connect" },
+        outside: { ...plan.steps[2]!.outside!, integration: "storefront" },
         browser: {
-          sites: ["appstoreconnect.apple.com"],
+          sites: ["console.storefront.example"],
           url: users,
           upload: "hand-in",
           identity: {
             seat: "growth",
             agent: "Growth",
-            lane: "app_store_connect",
-            lane_name: "App Store Connect",
+            lane: "storefront",
+            lane_name: "Acme Storefront",
           },
         },
       },
@@ -2460,9 +2487,9 @@ function keyPlanOf(mode: "auto" | "guide" | undefined): AssistantPlanCard {
         state: "next",
         watch: "read",
         open: {
-          label: "the agent's App Store Connect identity",
+          label: "the agent's Acme Storefront identity",
           screen: "integration-agent-action",
-          href: "#/company/integrations/app_store_connect?tab=agents&seat=growth&do=identity",
+          href: "#/company/integrations/storefront?tab=agents&seat=growth&do=identity",
         },
       },
     ],
@@ -2478,14 +2505,14 @@ function keyEngine(refusals: number) {
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = new URL(String(input), "http://engine.test").pathname;
       const method = (init?.method ?? "GET").toUpperCase();
-      if (method === "GET" && path === "/setup/integrations/app_store_connect/access") {
-        return engineJson(appStoreConnectIdentityAnswer("none"), 200);
+      if (method === "GET" && path === "/setup/integrations/storefront/access") {
+        return engineJson(storefrontIdentityAnswer("none"), 200);
       }
       if (method === "POST" && path === "/auth/step-up") {
         posted.push("step-up");
         return engineJson({ login: "ana" }, 200);
       }
-      if (method === "POST" && path.endsWith("/access/seats/growth/app_store_connect/identity")) {
+      if (method === "POST" && path.endsWith("/access/seats/growth/storefront/identity")) {
         posted.push(String(init?.body));
         if (refused < refusals) {
           refused++;
@@ -2496,8 +2523,8 @@ function keyEngine(refusals: number) {
         }
         return engineJson(
           {
-            verdict: { outcome: "works", summary: "Apple accepts Growth's own key." },
-            access: appStoreConnectIdentityAnswer("ready"),
+            verdict: { outcome: "works", summary: "Acme accepts Growth's own key." },
+            access: storefrontIdentityAnswer("ready"),
           },
           200,
         );
@@ -2528,7 +2555,7 @@ function drawWithStepUp(card: AssistantPlanCard, using: typeof on) {
   );
 }
 
-const REQUESTED = "Requested by Ask Crewlet to save the App Store Connect key for Growth";
+const REQUESTED = "Requested by Ask Crewlet to save the Acme Storefront key for Growth";
 
 // THE PLAN SAVES THE KEY ITSELF ON THE PERSON'S CHOICE (ADR-0186): the key the
 // browser step downloaded is saved to the agent and lane the step names,
@@ -2546,8 +2573,8 @@ test("the plan saves the key itself once chosen, confirmed in the application's 
   const app = installDesktop(["browser.begin", "file.taken", "file.get"]);
   routeFile(
     {
-      kind: "app_store_connect",
-      field: "identity:growth:app_store_connect",
+      kind: "storefront",
+      field: "identity:growth:storefront",
       plan: plan.plan_id,
       step: "hand-in",
     },
@@ -2590,8 +2617,8 @@ test("a cancelled confirmation leaves the key step waiting with Try again", asyn
   const app = installDesktop(["browser.begin", "file.taken", "file.get"]);
   routeFile(
     {
-      kind: "app_store_connect",
-      field: "identity:growth:app_store_connect",
+      kind: "storefront",
+      field: "identity:growth:storefront",
       plan: plan.plan_id,
       step: "hand-in",
     },
@@ -2640,8 +2667,8 @@ test("a gateway's step-up code asks nothing, and the key step says who answered"
   installDesktop(["browser.begin", "file.taken", "file.get"]);
   routeFile(
     {
-      kind: "app_store_connect",
-      field: "identity:growth:app_store_connect",
+      kind: "storefront",
+      field: "identity:growth:storefront",
       plan: plan.plan_id,
       step: "hand-in",
     },
@@ -2659,7 +2686,7 @@ test("a gateway's step-up code asks nothing, and the key step says who answered"
           { status: 403, headers: { "Content-Type": "application/json" } },
         );
       }
-      return engineJson(path.endsWith("/access") ? appStoreConnectIdentityAnswer("none") : {}, 200);
+      return engineJson(path.endsWith("/access") ? storefrontIdentityAnswer("none") : {}, 200);
     }),
   );
   try {
@@ -2680,7 +2707,7 @@ test("a gateway's step-up code asks nothing, and the key step says who answered"
 /** The person's own buttons on a key step: its identity's Open and their word that it is done. */
 function manualButtons(step: HTMLElement): HTMLElement[] {
   return [
-    ...within(step).queryAllByRole("button", { name: /Open the agent's App Store Connect/ }),
+    ...within(step).queryAllByRole("button", { name: /Open the agent's Acme Storefront/ }),
     ...within(step).queryAllByRole("button", { name: /I've done it/ }),
   ];
 }
@@ -2709,8 +2736,8 @@ test("a key step the plan saves shows its own line and none of the person's butt
   const app = installDesktop(["browser.begin", "file.taken", "file.get"]);
   routeFile(
     {
-      kind: "app_store_connect",
-      field: "identity:growth:app_store_connect",
+      kind: "storefront",
+      field: "identity:growth:storefront",
       plan: plan.plan_id,
       step: "hand-in",
     },
@@ -2791,14 +2818,14 @@ test("a key step with no key held waits for the app's list, then says why with o
     ).toBeTruthy();
     const buttons = within(missing).getAllByRole("button");
     expect(buttons).toHaveLength(1);
-    expect(buttons[0]!.textContent).toBe("Open the agent's App Store Connect identity");
+    expect(buttons[0]!.textContent).toBe("Open the agent's Acme Storefront identity");
     expect(buttons[0]!.className).toMatch(/ghost/);
     // WALK ME THROUGH IT KEEPS THE PERSON'S BUTTONS.
     await switchTo(GUIDE_WAY);
     const guided = stepItem("Hand the key to Crewlet");
     expect(await within(guided).findByRole("button", { name: "Check now" })).toBeTruthy();
     expect(
-      within(guided).getByRole("button", { name: /Open the agent's App Store Connect/ }),
+      within(guided).getByRole("button", { name: /Open the agent's Acme Storefront/ }),
     ).toBeTruthy();
   } finally {
     vi.restoreAllMocks();
@@ -2818,8 +2845,8 @@ test("a key step waits for Continue on a plan drawn running, and again when a tu
   const app = installDesktop(["browser.begin", "file.taken", "file.get"]);
   routeFile(
     {
-      kind: "app_store_connect",
-      field: "identity:growth:app_store_connect",
+      kind: "storefront",
+      field: "identity:growth:storefront",
       plan: plan.plan_id,
       step: "hand-in",
     },
@@ -2854,8 +2881,8 @@ test("a key step waits for Continue on a plan drawn running, and again when a tu
     routeFile(
       {
         fileId: "f-2",
-        kind: "app_store_connect",
-        field: "identity:growth:app_store_connect",
+        kind: "storefront",
+        field: "identity:growth:storefront",
         plan: plan.plan_id,
         step: "hand-in",
       },
@@ -2913,8 +2940,8 @@ test("a press made before Walk me through it saves no key once the plan runs aga
     // CHOSEN AGAIN ELSEWHERE, the browser step done and its key held.
     routeFile(
       {
-        kind: "app_store_connect",
-        field: "identity:growth:app_store_connect",
+        kind: "storefront",
+        field: "identity:growth:storefront",
         plan: plan.plan_id,
         step: "hand-in",
       },
@@ -2999,8 +3026,8 @@ test("a key step a revision written after outside text changed after the choice 
     await waitFor(() => expect(using.askInBrowser).toHaveBeenCalledOnce());
     routeFile(
       {
-        kind: "app_store_connect",
-        field: "identity:growth:app_store_connect",
+        kind: "storefront",
+        field: "identity:growth:storefront",
         plan: plan.plan_id,
         step: "hand-in",
       },
@@ -5397,8 +5424,8 @@ test("a revision naming another agent saves no key the app holds for the first",
   installDesktop(["browser.begin", "file.taken", "file.get"]);
   routeFile(
     {
-      kind: "app_store_connect",
-      field: "identity:growth:app_store_connect",
+      kind: "storefront",
+      field: "identity:growth:storefront",
       plan: plan.plan_id,
       step: "hand-in",
     },
@@ -5417,7 +5444,7 @@ test("a revision naming another agent saves no key the app holds for the first",
     );
     expect(
       await within(stepItem("Hand the key to Crewlet")).findByRole("button", {
-        name: /Open the agent's App Store Connect identity/,
+        name: /Open the agent's Acme Storefront identity/,
       }),
     ).toBeTruthy();
     await act(async () => {});
@@ -5484,15 +5511,15 @@ test("a step the model made current again after a later press waits for Continue
     drawWithStepUp(now, { ...handlers(), askInBrowser } as typeof on);
     // THE PERSON'S CONTINUE on the vendor step runs it once.
     fireEvent.click(
-      await within(stepItem("Make a new team key at Apple")).findByRole("button", {
+      await within(stepItem("Make a new team key at Acme")).findByRole("button", {
         name: "Continue",
       }),
     );
     await waitFor(() => expect(askInBrowser).toHaveBeenCalledOnce());
     routeFile(
       {
-        kind: "app_store_connect",
-        field: "identity:growth:app_store_connect",
+        kind: "storefront",
+        field: "identity:growth:storefront",
         plan: plan.plan_id,
         step: "hand-in",
       },
@@ -5511,7 +5538,7 @@ test("a step the model made current again after a later press waits for Continue
     now = both("next");
     await told();
     expect(
-      await within(stepItem("Make a new team key at Apple")).findByRole("button", {
+      await within(stepItem("Make a new team key at Acme")).findByRole("button", {
         name: "Continue",
       }),
     ).toBeTruthy();
@@ -5611,8 +5638,8 @@ test("after one choice the plan starts the browser step, saves the key and check
     // THE RUN DOWNLOADED THE KEY, and the step is done: the key is saved.
     routeFile(
       {
-        kind: "app_store_connect",
-        field: "identity:growth:app_store_connect",
+        kind: "storefront",
+        field: "identity:growth:storefront",
         plan: plan.plan_id,
         step: "hand-in",
       },
@@ -5717,13 +5744,13 @@ test("a plan draws no Next or Waiting chip, keeps Done, and still says every ste
     drawInPanel(now, { ...handlers(), askInBrowser: vi.fn() } as typeof on);
     await waitFor(() => expect(call).toHaveBeenCalled());
     const chip = (title: string) => stepItem(title).querySelector(".crewlet-stepper__state");
-    expect(chip("Make a new team key at Apple")?.textContent).toBe("Done");
+    expect(chip("Make a new team key at Acme")?.textContent).toBe("Done");
     expect(chip("Hand the key to Crewlet")).toBeNull();
     expect(chip("Its identity works")).toBeNull();
     expect(screen.getByRole("listitem", { name: "Hand the key to Crewlet, Next" })).toBeTruthy();
     expect(screen.getByRole("listitem", { name: "Its identity works, Waiting" })).toBeTruthy();
     expect(
-      screen.getByRole("listitem", { name: /^Make a new team key at Apple, Done/ }),
+      screen.getByRole("listitem", { name: /^Make a new team key at Acme, Done/ }),
     ).toBeTruthy();
   } finally {
     removeDesktop();
@@ -5752,8 +5779,8 @@ test("a running plan draws saving, done, checking and done in turn, each long en
   installDesktop(["browser.begin", "file.taken", "file.get"]);
   routeFile(
     {
-      kind: "app_store_connect",
-      field: "identity:growth:app_store_connect",
+      kind: "storefront",
+      field: "identity:growth:storefront",
       plan: plan.plan_id,
       step: "hand-in",
     },
@@ -5829,8 +5856,8 @@ async function runKeyPlan() {
   const keyArrives = () =>
     routeFile(
       {
-        kind: "app_store_connect",
-        field: "identity:growth:app_store_connect",
+        kind: "storefront",
+        field: "identity:growth:storefront",
         plan: plan.plan_id,
         step: "hand-in",
       },
@@ -5924,7 +5951,7 @@ test("a browser step whose run ended offers no press until the plan is read agai
     const view = drawInPanel(now, { ...handlers(), askInBrowser: vi.fn() } as typeof on, [
       runTurn("make-key", "working"),
     ]);
-    const step = await waitFor(() => stepItem("Make a new team key at Apple"));
+    const step = await waitFor(() => stepItem("Make a new team key at Acme"));
     await act(async () => {});
     expect(within(step).queryByRole("button", { name: /Continue|Try again/ })).toBeNull();
     // THE RUN ENDS; the plan is read again, and the read is out. No frame
@@ -5941,7 +5968,7 @@ test("a browser step whose run ended offers no press until the plan is read agai
     await act(async () => {});
     watch.disconnect();
     expect(drawn.filter((t) => /Continue|Try again/.test(t))).toEqual([]);
-    const settling = stepItem("Make a new team key at Apple");
+    const settling = stepItem("Make a new team key at Acme");
     expect(within(settling).getByText("Reading where the step stands…")).toBeTruthy();
     expect(within(settling).queryByRole("button", { name: /Continue|Try again/ })).toBeNull();
     // THE ENGINE RECORDED IT NOT DONE: Try again.
@@ -5960,7 +5987,7 @@ test("a browser step whose run ended offers no press until the plan is read agai
       for (const read of reads.splice(0)) read();
     });
     expect(
-      await within(stepItem("Make a new team key at Apple")).findByRole("button", {
+      await within(stepItem("Make a new team key at Acme")).findByRole("button", {
         name: "Try again",
       }),
     ).toBeTruthy();
@@ -5987,14 +6014,14 @@ test("a run that ended unseen settles on the card's first read, and a stopped pl
   try {
     drawInPanel(now, { ...handlers(), askInBrowser: vi.fn() } as typeof on, [ended]);
     await act(async () => {});
-    const step = stepItem("Make a new team key at Apple");
+    const step = stepItem("Make a new team key at Acme");
     expect(within(step).getByText("Reading where the step stands…")).toBeTruthy();
     expect(within(step).queryByRole("button", { name: /Continue|Try again/ })).toBeNull();
     await act(async () => {
       for (const read of reads.splice(0)) read();
     });
     expect(
-      await within(stepItem("Make a new team key at Apple")).findByRole("button", {
+      await within(stepItem("Make a new team key at Acme")).findByRole("button", {
         name: "Continue",
       }),
     ).toBeTruthy();
@@ -6004,7 +6031,7 @@ test("a run that ended unseen settles on the card's first read, and a stopped pl
     drawInPanel(now, { ...handlers(), askInBrowser: vi.fn() } as typeof on, [ended]);
     await act(async () => {});
     expect(screen.queryByText("Reading where the step stands…")).toBeNull();
-    expect(stateOfStep("Make a new team key at Apple")).toBe("next");
+    expect(stateOfStep("Make a new team key at Acme")).toBe("next");
   } finally {
     removeDesktop();
   }
@@ -6063,11 +6090,11 @@ test("a run's end shows no warning and none of its words before the engine's rec
     view.redraw([ended]);
     await wait(0);
     expect(
-      within(stepItem("Make a new team key at Apple")).getByText("Reading where the step stands…"),
+      within(stepItem("Make a new team key at Acme")).getByText("Reading where the step stands…"),
     ).toBeTruthy();
     await wait(700);
     drawn.stop();
-    expect(stateOfStep("Make a new team key at Apple")).toBe("done");
+    expect(stateOfStep("Make a new team key at Acme")).toBe("done");
     expect(screen.getByText("Done in your browser: Made the key.")).toBeTruthy();
     expect(drawn.texts.filter((t) => /Not done|What's left|Made the key and/.test(t))).toEqual([]);
   } finally {
@@ -6097,7 +6124,7 @@ test("a run the plan holds no record of says nothing of its end, and the step of
     const ended = runTurn("make-key", "completed", [{}], CLOSING);
     view.redraw([ended]);
     await wait(700);
-    const step = stepItem("Make a new team key at Apple");
+    const step = stepItem("Make a new team key at Acme");
     expect(within(step).queryByText("Reading where the step stands…")).toBeNull();
     expect(within(step).getByRole("button", { name: "Continue" })).toBeTruthy();
     // THE ENGINE'S RECORD, read later, is what the step says.
@@ -6107,7 +6134,7 @@ test("a run the plan holds no record of says nothing of its end, and the step of
     });
     await wait(700);
     drawn.stop();
-    expect(within(stepItem("Make a new team key at Apple")).getByText("Not done in your browser"));
+    expect(within(stepItem("Make a new team key at Acme")).getByText("Not done in your browser"));
     expect(
       screen.getByText("No file came from the browser, so the step is not done."),
     ).toBeTruthy();
@@ -6201,7 +6228,7 @@ test.each([2, null] as const)(
   async (seconds) => {
     vi.useFakeTimers();
     const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
-    const title = "Make a new team key at Apple";
+    const title = "Make a new team key at Acme";
     let now = threeStepKeyPlan(0, "auto");
     let refuse = false;
     call.mockImplementation(async (route: string) => {
@@ -6273,7 +6300,7 @@ test.each(["nothing answered", "a gateway answered", "the engine failed"] as con
     const { RestError } = await import("~/protocol/rest.ts");
     vi.useFakeTimers();
     const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
-    const title = "Make a new team key at Apple";
+    const title = "Make a new team key at Acme";
     const failed = () =>
       failure === "nothing answered"
         ? new RestError(0, { error: "network" })
@@ -6349,7 +6376,7 @@ test("a run's end refused naming no wait says so through a later failure, read a
   const { RestError } = await import("~/protocol/rest.ts");
   vi.useFakeTimers();
   const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
-  const title = "Make a new team key at Apple";
+  const title = "Make a new team key at Acme";
   let now = threeStepKeyPlan(0, "auto");
   const outcomes: Error[] = [];
   call.mockImplementation(async (route: string) => {
@@ -6424,7 +6451,7 @@ test.each([
     const pass = async (ms: number) => {
       for (let t = 0; t < ms; t += 100) await wait(100);
     };
-    const title = "Make a new team key at Apple";
+    const title = "Make a new team key at Acme";
     const failure = () => new RestError(0, { error: "network" });
     let now = threeStepKeyPlan(0, "auto");
     let fails = 0;
@@ -6558,7 +6585,7 @@ test.each([
     const pass = async (ms: number) => {
       for (let t = 0; t < ms; t += 100) await wait(100);
     };
-    const title = "Make a new team key at Apple";
+    const title = "Make a new team key at Acme";
     const failure = () => new RestError(0, { error: "network" });
     let now = threeStepKeyPlan(0, "auto");
     const outcomes: (Error | "hold")[] = [];
@@ -6668,7 +6695,7 @@ test.each([
     const pass = async (ms: number) => {
       for (let t = 0; t < ms; t += 100) await wait(100);
     };
-    const title = "Make a new team key at Apple";
+    const title = "Make a new team key at Acme";
     const failure = () => new RestError(0, { error: "network" });
     let now = threeStepKeyPlan(0, "auto");
     // HOW EACH READ OF THE PLAN COMES BACK, in the order sent: answered once these run out.
@@ -6834,7 +6861,7 @@ test("a step made current again shows its earlier run's words nowhere and waits 
     });
     await wait(700);
     drawn.stop();
-    const step = stepItem("Make a new team key at Apple");
+    const step = stepItem("Make a new team key at Acme");
     expect(within(step).getByRole("button", { name: "Continue" })).toBeTruthy();
     expect(within(step).queryByRole("button", { name: "Try again" })).toBeNull();
     expect(drawn.texts.filter((t) => /Not done|What's left|Made the key and/.test(t))).toEqual([]);
@@ -6869,7 +6896,7 @@ test("a browser send refused before its turn began settles, and its step offers 
     } as TurnView;
     drawInPanel(now, { ...handlers(), askInBrowser: vi.fn() } as typeof on, [refused]);
     await wait(700);
-    const step = stepItem("Make a new team key at Apple");
+    const step = stepItem("Make a new team key at Acme");
     expect(within(step).getByText("Not started in your browser")).toBeTruthy();
     expect(within(step).queryByText("Reading where the step stands…")).toBeNull();
     expect(within(step).getByRole("button", { name: /Continue|Try again/ })).toBeTruthy();
@@ -6899,7 +6926,7 @@ test("a run stopped or ended on an error is said as stopped, in the dashboard's 
     ] as TurnView[]) {
       drawInPanel(now, { ...handlers(), askInBrowser: vi.fn() } as typeof on, [ended]);
       await wait(700);
-      const step = stepItem("Make a new team key at Apple");
+      const step = stepItem("Make a new team key at Acme");
       expect(within(step).getByText("Stopped in your browser")).toBeTruthy();
       expect(within(step).queryByText(/Not done|What's left|Made the key and/)).toBeNull();
       cleanup();
@@ -6935,7 +6962,7 @@ test("a run in a deleted conversation says why it stopped, and that nothing pick
       const run: TurnView = { ...runTurn("make-key", "stopped", [{}], CLOSING), stoppedBy };
       drawThread(now, [run], deleted);
       await wait(700);
-      const step = stepItem("Make a new team key at Apple");
+      const step = stepItem("Make a new team key at Acme");
       expect(within(step).getByText("Stopped in your browser")).toBeTruthy();
       expect(within(step).getByText(words)).toBeTruthy();
       cleanup();
@@ -7181,7 +7208,7 @@ test("a saved key's step offers the identity's Open once its checks are a minute
     const step = stepItem("Hand the key to Crewlet");
     const buttons = within(step).getAllByRole("button");
     expect(buttons.map((b) => b.textContent)).toEqual([
-      "Open the agent's App Store Connect identity",
+      "Open the agent's Acme Storefront identity",
     ]);
     expect(buttons[0]!.className).toMatch(/crewlet-btn--ghost/);
     expect(within(step).getByText(SAVED_LINE)).toBeTruthy();
@@ -7227,8 +7254,8 @@ test("a browser step the model reopened waits for Continue, though it never ran 
   );
   routeFile(
     {
-      kind: "app_store_connect",
-      field: "identity:growth:app_store_connect",
+      kind: "storefront",
+      field: "identity:growth:storefront",
       plan: plan.plan_id,
       step: "hand-in",
     },
@@ -7253,7 +7280,7 @@ test("a browser step the model reopened waits for Continue, though it never ran 
       for (const told of turnDone) told();
     });
     expect(
-      await within(stepItem("Make a new team key at Apple")).findByRole("button", {
+      await within(stepItem("Make a new team key at Acme")).findByRole("button", {
         name: "Continue",
       }),
     ).toBeTruthy();
@@ -10076,8 +10103,8 @@ test("a key step the engine holds for a press saves nothing on a press that pred
     act(() => {
       routeFile(
         {
-          kind: "app_store_connect",
-          field: "identity:growth:app_store_connect",
+          kind: "storefront",
+          field: "identity:growth:storefront",
           plan: plan.plan_id,
           step: "hand-in",
         },
@@ -10402,8 +10429,8 @@ test("a switch to Walk me through it while the key is being saved saves nothing"
   installDesktop(["browser.begin", "file.taken", "file.get"]);
   routeFile(
     {
-      kind: "app_store_connect",
-      field: "identity:growth:app_store_connect",
+      kind: "storefront",
+      field: "identity:growth:storefront",
       plan: plan.plan_id,
       step: "hand-in",
     },
@@ -10416,12 +10443,12 @@ test("a switch to Walk me through it while the key is being saved saves nothing"
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = new URL(String(input), "http://engine.test").pathname;
       const method = (init?.method ?? "GET").toUpperCase();
-      if (method === "GET" && path === "/setup/integrations/app_store_connect/access") {
+      if (method === "GET" && path === "/setup/integrations/storefront/access") {
         // THE SHEET'S READ is under way when the person switches.
         await new Promise<void>((resolve) => {
           answer = resolve;
         });
-        return new Response(JSON.stringify(appStoreConnectIdentityAnswer("none")), { status: 200 });
+        return new Response(JSON.stringify(storefrontIdentityAnswer("none")), { status: 200 });
       }
       if (method === "POST" && path.endsWith("/identity")) saves.push(String(init?.body));
       return new Response(JSON.stringify({}), { status: 200 });
@@ -10434,12 +10461,7 @@ test("a switch to Walk me through it while the key is being saved saves nothing"
     await switchTo(GUIDE_WAY);
     await waitFor(() =>
       expect(
-        waitingFile(
-          "app_store_connect",
-          "identity:growth:app_store_connect",
-          plan.plan_id,
-          "hand-in",
-        ),
+        waitingFile("storefront", "identity:growth:storefront", plan.plan_id, "hand-in"),
       ).toBeNull(),
     );
     await act(async () => answer!());
@@ -10714,8 +10736,8 @@ test.each([
     if (next === "key") {
       routeFile(
         {
-          kind: "app_store_connect",
-          field: "identity:growth:app_store_connect",
+          kind: "storefront",
+          field: "identity:growth:storefront",
           plan: plan.plan_id,
           step: "hand-in",
         },
@@ -10768,7 +10790,7 @@ test("before the choice a plan says whose words wrote it and where each key goes
   });
   // THE APP'S QUESTION before the vendor step stays open.
   installDesktop(["browser.begin"], () => new Promise(() => {}));
-  const where = "Saves the key to Growth as its App Store Connect identity";
+  const where = "Saves the key to Growth as its Acme Storefront identity";
   try {
     draw(now, { using: { ...handlers(), askInBrowser: vi.fn() } as typeof on });
     const choice = await screen.findByRole("group", { name: WAYS });
@@ -10920,7 +10942,7 @@ const SEAT_INVITE = "seat-invite:11950798a4";
 const SEAT_READY = "seat-ready:11950798a4";
 
 /**
- * Google Play's setup carrying SRE's goal, Operate like its App Store Connect
+ * Google Play's setup carrying SRE's goal, Operate like its Acme Storefront
  * access, at `stage`: SRE turned on, its change proposed, its own account to
  * invite, invited in the browser and not yet read, and its row working.
  */
@@ -12267,8 +12289,8 @@ test("a held step and a key's save still wait for a press after a reload", async
   installDesktop(["browser.begin", "file.taken", "file.get"]);
   routeFile(
     {
-      kind: "app_store_connect",
-      field: "identity:growth:app_store_connect",
+      kind: "storefront",
+      field: "identity:growth:storefront",
       plan: plan.plan_id,
       step: "hand-in",
     },
@@ -12345,7 +12367,7 @@ function everyKind(stage: (typeof EVERY_STAGES)[number] | null): AssistantPlanCa
       {
         reopenable: false,
         id: "works",
-        title: "Growth reaches App Store Connect",
+        title: "Growth reaches Acme Storefront",
         where: "Crewlet",
         kind: "check",
         state: state(at >= 5, at === 4),
@@ -12432,8 +12454,8 @@ test("a plan of every kind of step finishes with no press but the person's conse
 
     routeFile(
       {
-        kind: "app_store_connect",
-        field: "identity:growth:app_store_connect",
+        kind: "storefront",
+        field: "identity:growth:storefront",
         plan: plan.plan_id,
         step: "hand-in",
       },

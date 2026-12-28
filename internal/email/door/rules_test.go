@@ -1,6 +1,8 @@
 package door
 
 import (
+	"archive/zip"
+	"bytes"
 	"encoding/base64"
 	"slices"
 	"strings"
@@ -92,18 +94,23 @@ func TestNoFileThatRunsGetsIn(t *testing.T) {
 
 // TestAnArchiveThatMayBeLockedIsRefused: a RAR and a 7z may have a password, which the text beside
 // it names, and mailread can't look into either. Neither can it into a file that is an archive by
-// its name alone, since what opens a RAR looks for its beginning further in. What can have none is
-// named and goes on, such as the winmail.dat that Outlook adds to an honest email.
+// its name alone, since what opens a RAR looks for its beginning further in. A zip around either
+// changes nothing. What can have none is named and goes on, such as the winmail.dat that Outlook
+// adds to an honest email.
 func TestAnArchiveThatMayBeLockedIsRefused(t *testing.T) {
 	t.Parallel()
+	const rar = "Rar!\x1a\x07\x01\x00\x21\x04\x00\x00"
 	for _, c := range []struct {
 		name, begins string
 		want         Outcome
 	}{
-		{"invoice.rar", "Rar!\x1a\x07\x01\x00\x21\x04\x00\x00", SealedArchive}, // whose first header is the one of an encrypted one
+		{"invoice.rar", rar, SealedArchive}, // whose first header is the one of an encrypted one
 		{"invoice.rar", "Rar!\x1a\x07\x00", SealedArchive},
 		{"invoice.txt", "7z\xbc\xaf\x27\x1c\x00\x04", SealedArchive},
-		{"invoice.rar", "one line on top\nRar!\x1a\x07\x01\x00\x21\x04\x00\x00", SealedArchive},
+		{"invoice.rar", "one line on top\n" + rar, SealedArchive},
+		{"offer.zip", zipOf(t, "invoice.rar", rar), SealedArchive},
+		{"offer.zip", zipOf(t, "more.zip", zipOf(t, "invoice.7z", "7z\xbc\xaf\x27\x1c\x00\x04")), SealedArchive},
+		{"offer.zip", zipOf(t, "log.gz", "\x1f\x8b\x08\x00"), ""},
 		{"disk.vhdx", "vhdxfile", SealedArchive}, // BitLocker locks one
 		{"winmail.dat", "\x78\x9f\x3e\x22", ""},
 		{"offer.zip", "PK\x03\x04", ""}, // which is damaged
@@ -127,6 +134,24 @@ func TestAnArchiveThatMayBeLockedIsRefused(t *testing.T) {
 			t.Errorf("%s that begins with %q is a %+v: %q, want %q", c.name, c.begins, m.Files[0], got, c.want)
 		}
 	}
+}
+
+// zipOf is a zip with one file in it.
+func zipOf(t *testing.T, name, holds string) string {
+	t.Helper()
+	var out bytes.Buffer
+	z := zip.NewWriter(&out)
+	w, err := z.Create(name)
+	if err == nil {
+		_, err = w.Write([]byte(holds + strings.Repeat("\x00\xff", 50)))
+	}
+	if err == nil {
+		err = z.Close()
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out.String()
 }
 
 // TestWhatAProgramWroteIsKnown tells an automatic reply, which nobody is woken for, from a

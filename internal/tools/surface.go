@@ -400,6 +400,19 @@ func (s *Surface) AsksFirst(name string) bool {
 	return e.NeedsApproval || e.ApprovalFixed || e.Unreviewed != nil
 }
 
+// HoldsNow reports whether a call to name made now waits for a person's answer
+// before it runs: at Needs approval, or its definition changed and nobody
+// accepted the change ([Entry.asksFirst]). THIS MOMENT'S ANSWER, unlike
+// [Surface.AsksFirst]'s, for a caller that keeps nothing by it.
+func (s *Surface) HoldsNow(name string) bool {
+	e, ok := s.universe.Lookup(name)
+	if !ok {
+		return false
+	}
+	asks, _ := e.asksFirst()
+	return asks
+}
+
 // Admit records a call in its run's call log NOW, in arrival order, for a
 // caller that runs calls side by side (see [turnctx.CallLog.Admit] for why a
 // count in return order is not reproducible), and returns the call bound to
@@ -590,10 +603,10 @@ func (s *Surface) execute(ctx context.Context, name string, args toolargs.Args,
 // executor's surface records it as the question its run parks on ([Holder]),
 // and every other phase is refused it.
 //
-// A reviewer or side pass runs inside one turn on the
-// engine host with no run whose row a question could ride, and parking the
-// turn would hold the seat as long as a person takes: so it is refused
-// FORBIDDEN, and the model is told the seat's own executor can ask.
+// A reviewer or side pass has no run whose row a question could ride, and parking
+// the turn would hold the seat as long as a person takes: so it is refused
+// FORBIDDEN, and the model is told the seat's own executor can ask, where the
+// turn may ask anybody ([turnctx.Turn.AsksNobody], which the holder asks too).
 //
 // The call is recorded FAILED either way: counted as made, it would satisfy the
 // delivery gate for a message nobody sent. A held one carries
@@ -615,6 +628,10 @@ func (s *Surface) hold(ctx context.Context, span trace.Span, name string, e Entr
 			"and this %s phase cannot wait for an answer. Only %s's own run, its executor, can "+
 			"ask a person to approve a call. Carry on without it, or leave the call to that run.",
 			name, why, s.Phase(), seat)
+		if turn.AsksNobody() {
+			msg = fmt.Sprintf("%s was not called: %s, and nobody is asked: %s. Carry on without it.", name, why,
+				turnctx.NobodyAsked)
+		}
 		s.record(Call{Name: name, Args: args.Map(), Output: msg, Failed: true, Cause: RefusalForbidden})
 		span.SetAttributes(
 			attribute.Bool("crewlet.tool_failed", true),

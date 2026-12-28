@@ -12,7 +12,6 @@ export const INTEGRATION_VENDORS: Record<keyof typeof INTEGRATION_TOOLS, Vendor>
   github: "github",
   gitlab: "gitlab",
   meta_ads: "meta-ads",
-  app_store_connect: "app-store-connect",
   apple_ads: "apple-ads",
   google_play: "google-play",
   aws: "aws",

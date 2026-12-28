@@ -8,7 +8,7 @@ import (
 	"github.com/crewlet/crewlet/internal/vendortext"
 )
 
-const keys = "https://appstoreconnect.apple.com/access/integrations/api"
+const keys = "https://keys.example.com/api"
 
 func TestATextTravelsAsItsPartsSoTheDashboardDrawsEachVendorName(t *testing.T) {
 	t.Parallel()

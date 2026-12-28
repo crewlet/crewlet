@@ -279,6 +279,9 @@ func (s *Service) withWeb(tools []catalog.Tool) []catalog.Tool {
 // the assigned model's run takes them ([Models.ReadsImages]).
 func (s *Service) ReadsImages() bool { return s.models.ReadsImages() }
 
+// Expect has the node make ready for a question that is on its way ([Models.Expect]).
+func (s *Service) Expect() { s.models.Expect() }
+
 // instructionsOf is the person's own layer for this turn. An unreadable one is
 // none, logged without its words: a style preference never stops an answer.
 func (s *Service) instructionsOf(ctx context.Context, p iam.Principal) config.AssistantInstructions {
@@ -803,7 +806,7 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		t.used(told.apps)
 		var active *wire.PlanCard
 		in.Plan, active = s.planNow(ctx, ts.Read, history, planAsked{desktop: ts.DesktopBrowser,
-			bound: browser != nil, held: ts.HeldFiles, reach: t.reach})
+			bound: browser != nil, held: ts.HeldFiles, boundary: t.boundary, reach: t.reach})
 		if asked != nil {
 			in.Plan += "\n\n" + planAskBlock(asked)
 		}

@@ -120,9 +120,11 @@ type Settings = Record<string, unknown>;
  */
 function withoutAnswers(document: CompanyDocument, stale: readonly ModuleAnswer[]): Settings {
   const patch: Settings = {};
-  const connections: Record<string, { settings: Settings }> = {};
+  const connections: Record<string, { settings?: Settings; spend?: null }> = {};
   for (const a of stale.filter((a) => a.agent === "")) {
-    (connections[a.connection] ??= { settings: {} }).settings[a.setting] = null;
+    const connection = (connections[a.connection] ??= {});
+    if (a.setting === "") connection.spend = null;
+    else (connection.settings ??= {})[a.setting] = null;
   }
   if (Object.keys(connections).length > 0) patch.integrations = connections;
   for (const list of ["roles", "units"]) {

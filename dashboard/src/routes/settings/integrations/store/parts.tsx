@@ -4,7 +4,9 @@ import type { ReactNode } from "react";
 import { Callout, CodeBlock, Disclosure, InlineCode, Section } from "@crewlethq/ui";
 import {
   AtSignGlyph,
+  BadgeCheckGlyph,
   CodeGlyph,
+  CoinsGlyph,
   ExternalLinkGlyph,
   GitBranchGlyph,
   GitMergeGlyph,
@@ -69,6 +71,7 @@ export function Asks({ asks, also = false }: { asks: ModuleAsks; also?: boolean 
               <InlineCode>{host}</InlineCode>
             </p>
           ))}
+          <p>Ask Crewlet may work on these sites in your browser, once you start it.</p>
         </Row>
       )}
       {asks.program && (
@@ -88,6 +91,9 @@ export function Asks({ asks, also = false }: { asks: ModuleAsks; also?: boolean 
             One for each agent you turn on. It changes what an account may do as you choose here,
             and turns it off or deletes it with the agent.
           </p>
+          {asks.permissions.length > 0 && (
+            <p>You choose for each: {asks.permissions.map((p) => p.label).join(", ")}.</p>
+          )}
         </Row>
       )}
       {asks.ends && (
@@ -99,6 +105,16 @@ export function Asks({ asks, also = false }: { asks: ModuleAsks; also?: boolean 
             When you turn the agent off or paste another, it stops working everywhere. Give each
             agent one of its own.
           </p>
+        </Row>
+      )}
+      {asks.trips.length > 0 && (
+        <Row
+          glyph={<BadgeCheckGlyph size="sm" aria-hidden />}
+          title={title("Sends you there to approve")}
+        >
+          {asks.trips.map((t) => (
+            <p key={t.name}>{t.label}</p>
+          ))}
         </Row>
       )}
       {asks.jobs.includes("code_host") && (
@@ -183,6 +199,18 @@ export function Asks({ asks, also = false }: { asks: ModuleAsks; also?: boolean 
           ))}
         </Row>
       )}
+      {asks.spend && (
+        <Row
+          glyph={<CoinsGlyph size="sm" aria-hidden />}
+          title={title("Lets agents ask to spend money")}
+        >
+          <p>
+            An administrator allows each call that does, within the two caps you set for each
+            account: for one change, and for a day. An account without them spends nothing.
+          </p>
+          {asks.spend.note && <p>{asks.spend.note}</p>}
+        </Row>
+      )}
       {asks.checks.length > 0 && (
         <Row
           glyph={<ListChecksGlyph size="sm" aria-hidden />}
@@ -253,12 +281,15 @@ export function Reworded({ words }: { words: readonly ModuleRewording[] }) {
 /** What becomes of the answers to a module's form: those that go, and those it now needs. */
 export function Answers({ offer: { module: m, stale, needed } }: { offer: ModuleOffer }) {
   const { byHandle } = useOrgIndex();
+  // ONCE EACH, whichever of its connections has given it.
   const names = (answers: readonly ModuleAnswer[]) =>
-    listed(
-      answers.map((a) =>
-        a.agent ? `${a.label} for ${byHandle.get(a.agent)?.name ?? a.agent}` : a.label,
+    listed([
+      ...new Set(
+        answers.map((a) =>
+          a.agent ? `${a.label} for ${byHandle.get(a.agent)?.name ?? a.agent}` : a.label,
+        ),
       ),
-    );
+    ]);
   return (
     <>
       {stale.length > 0 && (

@@ -94,9 +94,6 @@ func TestAnIdentifierShapeHoldsAPasteAndRefusesAMint(t *testing.T) {
 		value string
 		ok    bool
 	}{
-		{setup.ShapeUUID, "11111111-2222-4333-8444-555555555555", true},
-		{setup.ShapeUUID, "11111111-2222-4333-8444-55555555555", false},
-		{setup.ShapeUUID, "11111111222243338444555555555555", false},
 		{setup.ShapeMetaToken, "EAAGm0PX4ZCpsBA" + strings.Repeat("Zx9", 12), true},
 		{setup.ShapeMetaToken, "EAAGm0PX4Z", false},
 		{setup.ShapeMetaToken, "eaaGm0PX4ZCpsBA" + strings.Repeat("Zx9", 12), false},
@@ -114,8 +111,7 @@ func TestAnIdentifierShapeHoldsAPasteAndRefusesAMint(t *testing.T) {
 			t.Errorf("%s: the refusal quotes the value", tc.shape)
 		}
 	}
-	for _, shape := range []setup.Shape{setup.ShapeUUID, setup.ShapeAppleAdsKey,
-		setup.ShapeAppleAdsID} {
+	for _, shape := range []setup.Shape{setup.ShapeAppleAdsKey, setup.ShapeAppleAdsID} {
 		if value, err := shape.Mint(func() string { return "minted" }); err == nil || value != "" {
 			t.Errorf("%s minted %q", shape, value)
 		}
@@ -140,7 +136,7 @@ func TestLinesAreHeldAsAList(t *testing.T) {
 	if !setup.ShapeLines.Multiline() || setup.ShapeLines.Problem("list", "a\nb") != "" {
 		t.Error("several lines are refused where one value a line goes")
 	}
-	if one := setup.ShapeUUID.Value("a\nb"); one != "a\nb" {
+	if one := setup.ShapeAppleAdsID.Value("a\nb"); one != "a\nb" {
 		t.Errorf("another shape is held as %#v", one)
 	}
 }

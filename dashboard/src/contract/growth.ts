@@ -1,7 +1,6 @@
 /**
  * The marketing and growth integrations (Google Analytics, Search Console,
- * Google Ads, AdSense, AdMob, Google Play, App Store Connect, Apple Ads and
- * Meta Ads): the classes their tools are filed in, the vendor accounts and
+ * Google Ads, AdSense, AdMob, Google Play, Apple Ads and Meta Ads): the classes their tools are filed in, the vendor accounts and
  * connections a product reaches, the roles a vendor offers, a spending
  * product's caps, and the card a held spend, public or admin call carries
  * for the person who answers it (`internal/growth`, `internal/config`).
@@ -59,7 +58,16 @@ export interface GrowthAccount {
   roles?: string[];
 }
 
-/** One company connection of a product (`growth.Connection`): an App Store Connect team, an owner of ad accounts, an identity. */
+/** An account an installed app bills for what agents spend, as the app lists it (`seataccess.SpendAccount`). */
+export interface GrowthBilledAccount {
+  id: string;
+  /** Somebody's words; absent where the app gives none. */
+  name?: string;
+  /** The account's ISO 4217 currency; absent where the app did not say. */
+  currency?: string;
+}
+
+/** One company connection of a product (`growth.Connection`): an API user of an organization. */
 export interface GrowthConnection {
   /** The connection's id in the document. */
   id: string;
@@ -69,13 +77,11 @@ export interface GrowthConnection {
   identity: string;
   /** Where the connection stands, in the engine's words. */
   state: string;
-  /** The roles Crewlet holds through it, by id, read from the vendor; none where each agent signs with its own. */
+  /** The roles Crewlet holds through it, by id, read from the vendor; none where they are read at each call. */
   roles_held: string[];
   accounts: GrowthAccount[];
   /** Whether the company narrows it to no named accounts, so it reaches whatever its credentials reach. */
   open: boolean;
-  /** Why Crewlet could not read what it reaches, in words a person acts on. */
-  unread?: string;
 }
 
 /**
