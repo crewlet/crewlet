@@ -365,9 +365,9 @@ object store, so it is in no such request; who wrote to whom and the subject
 are, signed and [not encrypted](deployment.md#the-fleets-broker-admits-only-its-own-nodes).
 Whose Slack member or Jira account counts as a colleague depends on who holds
 each human seat and whether they are suspended, so it asks a data node that,
-floored on the identity log, and rereads every thirty seconds. Until it has read the directory once it withholds its human
-seats from routing, because the org chart alone would attribute a suspended
-person's word to their seat.
+floored on the identity log, and rereads every thirty seconds. Until it has
+read the directory once it withholds its human seats from routing, because the
+org chart alone would attribute a suspended person's word to their seat.
 
 **A satellite that holds data holds all of it**, the identity directory
 included: people, their addresses and logins, the verifiers of their

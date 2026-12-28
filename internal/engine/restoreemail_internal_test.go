@@ -139,11 +139,15 @@ func beforeEmail(t *testing.T, dir string) string {
 	}
 	var migrations []string
 	for _, name := range m.Stores[at].Migrations {
-		if name < "0267" {
-			migrations = append(migrations, name)
-			continue
+		body, err := os.ReadFile(filepath.Join("..", "store", "schema", "replicated", name))
+		if err != nil {
+			t.Fatal(err)
 		}
-		do("DELETE FROM schema_migrations WHERE version = ?", name)
+		if slices.ContainsFunc(tables, func(table string) bool { return strings.Contains(string(body), table) }) {
+			do("DELETE FROM schema_migrations WHERE version = ?", name)
+		} else {
+			migrations = append(migrations, name)
+		}
 	}
 	do("PRAGMA wal_checkpoint(TRUNCATE)")
 	if err := errors.Join(db.Close(), os.Remove(copied+"-wal")); err != nil && !errors.Is(err, os.ErrNotExist) {
