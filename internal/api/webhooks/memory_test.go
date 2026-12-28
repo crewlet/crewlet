@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -34,42 +35,38 @@ func rememberingEdge(t *testing.T, also ...func(*webhooks.Options)) (*edge, *coo
 	return e, memory, &clock
 }
 
-// A REDELIVERY DAYS LATER KEEPS ITS ID, long past the claim's five minutes:
-// without the memory it was taken as new and woke its seat a second time.
-func TestAGitHubRedeliveryDaysLaterIsADuplicateNotANewDelivery(t *testing.T) {
-	t.Parallel()
-	e, _, clock := rememberingEdge(t)
-	if got := e.post(t, "/webhooks/github", issueBody, githubDelivery(issueBody, "gh-secret")).Code; got != http.StatusOK {
-		t.Fatalf("the first delivery answered %d", got)
+// days3 is how far back the module here has its app send again.
+const days3 = 72 * time.Hour
+
+// robots is a company whose app is asked to send a delivery again.
+func robots(t *testing.T, file string) func(*webhooks.Options) {
+	t.Helper()
+	d, err := module.Parse([]byte(file))
+	if err != nil {
+		t.Fatal(err)
 	}
-	*clock = pinned.Add(github3Days)
-	res := e.post(t, "/webhooks/github", issueBody, githubDelivery(issueBody, "gh-secret"))
-	if res.Code != http.StatusOK || e.published.count() != 1 {
-		t.Fatalf("the redelivery answered %d and %d deliveries were published, want 200 and 1: %s",
-			res.Code, e.published.count(), res.Body)
-	}
+	return (&connections{made: map[string]*module.Definition{"robots": d}, places: map[string]string{"ana/agent.hook": "the-secret-of-anas-app"}}).option
 }
 
-// github3Days is the reach of GitHub's redelivery.
-const github3Days = 72 * time.Hour
+// postRobots sends a delivery of it to Ana's address.
+func postRobots(t *testing.T, e *edge) *httptest.ResponseRecorder {
+	t.Helper()
+	body := []byte(`{"type": "comment", "text": "@ana look", "by": "u-x", "on": "7"}`)
+	return e.post(t, "/webhooks/robots/ana", body, map[string]string{"X-Robots-Delivery": "d-1",
+		"X-Robots-Signature": "sha256=" + hexMAC("the-secret-of-anas-app", body)})
+}
 
 // A MODULE'S DELIVERY IS REMEMBERED WHERE ITS APP SENDS ONE AGAIN, as the file says, and
-// only there: for any other the claim is enough, as for a built-in vendor's.
+// only there: for any other the claim is enough, as for a built-in vendor's. A redelivery
+// keeps its id, long past the claim's five minutes.
 func TestAModulesDeliverySentAgainDaysLaterIsADuplicate(t *testing.T) {
 	t.Parallel()
 	const missed = "  missed: {by: program, horizon: 72h}\n"
 	for keeps, taken := range map[string]int{missed: 1, "": 2} {
-		d, err := module.Parse([]byte(strings.Replace(moduletest.Apps(), missed, keeps, 1)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		company := &connections{made: map[string]*module.Definition{"robots": d}, places: map[string]string{"ana/agent.hook": "the-secret-of-anas-app"}}
-		e, _, clock := rememberingEdge(t, company.option)
-		body := []byte(`{"type": "comment", "text": "@ana look", "by": "u-x", "on": "7"}`)
-		for _, at := range []time.Time{pinned, pinned.Add(github3Days)} {
+		e, _, clock := rememberingEdge(t, robots(t, strings.Replace(moduletest.Apps(), missed, keeps, 1)))
+		for _, at := range []time.Time{pinned, pinned.Add(days3)} {
 			*clock = at
-			if code := e.post(t, "/webhooks/robots/ana", body, map[string]string{"X-Robots-Delivery": "d-1",
-				"X-Robots-Signature": "sha256=" + hexMAC("the-secret-of-anas-app", body)}).Code; code != http.StatusOK {
+			if code := postRobots(t, e).Code; code != http.StatusOK {
 				t.Errorf("the delivery is answered %d", code)
 			}
 		}
@@ -83,12 +80,12 @@ func TestAModulesDeliverySentAgainDaysLaterIsADuplicate(t *testing.T) {
 // before it published: answered 503, never duplicate, so it is not lost.
 func TestADeliveryAnotherRequestHoldsAndNobodyTookIsAnswered503(t *testing.T) {
 	t.Parallel()
-	e, memory, _ := rememberingEdge(t)
-	key := redeliver.DeliveryKey("github", "", "delivery-1")
+	e, memory, _ := rememberingEdge(t, robots(t, moduletest.Apps()))
+	key := redeliver.DeliveryKey("robots", "ana", "d-1")
 	if won, err := e.claims.Claim(t.Context(), key, coord.ClaimTTL); err != nil || !won {
 		t.Fatalf("the other request's claim: %v, %v", won, err)
 	}
-	res := e.post(t, "/webhooks/github", issueBody, githubDelivery(issueBody, "gh-secret"))
+	res := postRobots(t, e)
 	if res.Code != http.StatusServiceUnavailable || res.Header().Get("Retry-After") != "300" {
 		t.Fatalf("answered %d with Retry-After %q, want 503 and 300: %s",
 			res.Code, res.Header().Get("Retry-After"), res.Body)
@@ -96,7 +93,7 @@ func TestADeliveryAnotherRequestHoldsAndNobodyTookIsAnswered503(t *testing.T) {
 	if err := memory.RememberDelivery(t.Context(), key); err != nil {
 		t.Fatal(err)
 	}
-	if res := e.post(t, "/webhooks/github", issueBody, githubDelivery(issueBody, "gh-secret")); res.Code != http.StatusOK {
+	if res := postRobots(t, e); res.Code != http.StatusOK {
 		t.Fatalf("once taken, it answered %d, want 200 duplicate", res.Code)
 	}
 	if e.published.count() != 0 {
@@ -227,11 +224,11 @@ func (unreadableMemory) DeliveryTaken(context.Context, string) (coord.Stored[coo
 // twice is the rarer harm.
 func TestAnUnreadableMemoryTakesTheDelivery(t *testing.T) {
 	t.Parallel()
-	e := newEdge(t, func(o *webhooks.Options) {
+	e := newEdge(t, robots(t, moduletest.Apps()), func(o *webhooks.Options) {
 		o.Deliveries = unreadableMemory{coordmemory.NewFleet()}
 		o.Now = func() time.Time { return pinned }
 	})
-	res := e.post(t, "/webhooks/github", issueBody, githubDelivery(issueBody, "gh-secret"))
+	res := postRobots(t, e)
 	if res.Code != http.StatusOK || e.published.count() != 1 {
 		t.Fatalf("with the memory unreadable the delivery answered %d with %d published, want 200 and 1: %s",
 			res.Code, e.published.count(), res.Body)

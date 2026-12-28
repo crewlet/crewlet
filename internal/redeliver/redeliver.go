@@ -11,12 +11,10 @@
 // a logged delivery again, so a node that begins to serve asks them to, through
 // [CatchUp]:
 //
-//   - GitHub keeps an app's, an organization's and a repository's hook
-//     deliveries for three days, and redelivers one through the REST API.
-//   - An installed module says it of its app, with for how long (`webhook.missed`),
-//     and its program reads the log and has one sent again
-//     (internal/module/connection). Each address of the connection is a [Target],
-//     whose webhooks at the app only the program tells apart ([Failure.Hook]).
+// An installed module says it of its app, with for how long (`webhook.missed`),
+// and its program reads the log and has one sent again
+// (internal/module/connection). Each address of the connection is a [Target],
+// whose webhooks at the app only the program tells apart ([Failure.Hook]).
 //
 // Nothing a vendor's API returns is ever published as a delivery. A
 // redelivery re-enters through the signed edge like the original, verified
@@ -116,7 +114,7 @@ const MaxAsks = 3
 //
 // THE AGENT IS IN IT, since a vendor may give each app's copy of one event the same
 // id: the agent whose copy came second would never hear of it. None is named where the
-// first copy wakes everybody the event names, as GitHub's does. An id too long for the
+// first copy wakes everybody the event names. An id too long for the
 // memory stands by its digest.
 func DeliveryKey(source, agent, id string) string {
 	if agent != "" {

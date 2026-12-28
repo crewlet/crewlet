@@ -9,9 +9,9 @@ import (
 	"github.com/crewlet/crewlet/internal/seataccess"
 )
 
-// githubOffer is GitHub's permission catalogue as the access route offers it.
-func githubOffer() seataccess.Options {
-	return seataccess.Options{Lane: seataccess.LaneGitHub, Scoped: true,
+// permissionsOffer is an app's permission catalogue as the access route offers it.
+func permissionsOffer() seataccess.Options {
+	return seataccess.Options{Lane: robots, Scoped: true,
 		ScopeNames: map[string]string{"101": "acme/api"},
 		Permissions: []seataccess.PermissionSpec{{Key: "contents", Name: "Contents"},
 			{Key: "pull_requests", Name: "Pull requests"},
@@ -29,10 +29,10 @@ func TestALaneViewSaysWhatTheGrantLeavesUnused(t *testing.T) {
 	checked := time.Date(2026, 11, 10, 11, 48, 0, 0, time.UTC)
 	applied := checked.Add(-10 * time.Minute)
 	grant := seataccess.Permissions{"contents": "write", "pull_requests": "write"}
-	answer := seataccess.Answer{Kind: integration.KindGitHub,
-		Options: []seataccess.Options{githubOffer()},
+	answer := seataccess.Answer{Kind: robotsKind, Name: "Robots",
+		Options: []seataccess.Options{permissionsOffer()},
 		Seats: []seataccess.SeatAnswer{{Handle: "sre", Name: "Site Reliability Engineer",
-			Lanes: map[seataccess.Lane]seataccess.LaneAnswer{seataccess.LaneGitHub: {
+			Lanes: map[seataccess.Lane]seataccess.LaneAnswer{robots: {
 				Desired: seataccess.Desired{Enabled: true, Permissions: grant, Scope: []string{"101"}},
 				Observed: seataccess.Observed{Exists: true, Enabled: true, Account: "acme-sre[bot]",
 					Permissions: grant,
@@ -42,12 +42,12 @@ func TestALaneViewSaysWhatTheGrantLeavesUnused(t *testing.T) {
 				Sync:       &seataccess.SyncResult{At: applied, Outcome: seataccess.OutcomeOK},
 				Tool:       seataccess.ToolLive, Plan: []seataccess.Step{}}}}}}
 
-	view, ok := seataccess.ViewOf(answer, "sre", seataccess.LaneGitHub, seataccess.ViewQuery{})
+	view, ok := seataccess.ViewOf(answer, "sre", robots, seataccess.ViewQuery{})
 	if !ok {
 		t.Fatal("the agent's lane was not found")
 	}
-	want := seataccess.LaneView{Kind: integration.KindGitHub, Lane: seataccess.LaneGitHub,
-		Integration: "GitHub", Handle: "sre", Name: "Site Reliability Engineer",
+	want := seataccess.LaneView{Kind: robotsKind, Lane: robots,
+		Integration: "Robots", Handle: "sre", Name: "Site Reliability Engineer",
 		Status: seataccess.StatusInSync, StatusLabel: "In sync",
 		Grant:    "Contents Read and write, Pull requests Read and write",
 		Holds:    "Contents Read and write, Pull requests Read and write",
@@ -96,11 +96,11 @@ func TestALaneViewWordsALevelAndARefusal(t *testing.T) {
 // AN AGENT THE ANSWER DOES NOT LIST, OR ONE THAT HAS LEFT, HAS NO LANE TO VIEW.
 func TestALaneViewNamesOnlyAnAgentTheAnswerLists(t *testing.T) {
 	t.Parallel()
-	answer := seataccess.Answer{Kind: integration.KindGitHub,
+	answer := seataccess.Answer{Kind: robotsKind,
 		Seats: []seataccess.SeatAnswer{{Handle: "gone", Departed: true,
 			Lanes: map[seataccess.Lane]seataccess.LaneAnswer{}}}}
 	for _, handle := range []string{"gone", "nobody"} {
-		if _, ok := seataccess.ViewOf(answer, handle, seataccess.LaneGitHub, seataccess.ViewQuery{}); ok {
+		if _, ok := seataccess.ViewOf(answer, handle, robots, seataccess.ViewQuery{}); ok {
 			t.Errorf("%s has a lane view", handle)
 		}
 	}

@@ -15,7 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/exec"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/check"
-	"github.com/crewlet/crewlet/internal/github"
+	"github.com/crewlet/crewlet/internal/googleplay"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -137,21 +137,21 @@ func TestARunIsToldWhatCrewletsCheckReadBeforeIt(t *testing.T) {
 	}
 }
 
-// A STEP ITS CHECK READS ON ITS WAY BINDS NO BROWSER RUN: the deploy the step
-// waits on is still running at GitHub, so the check made before the run reads
+// A STEP ITS CHECK READS ON ITS WAY BINDS NO BROWSER RUN: the release the step
+// waits on is still rolling out at Google Play, so the check made before the run reads
 // it in progress; the run is refused, and the step reads checking, which the
 // plan watches. Mutation: bind a run on a check that reads it pending, and
 // this fails.
 func TestAStepItsCheckReadsOnItsWayBindsNoBrowserRun(t *testing.T) {
 	t.Parallel()
 	reads := func(context.Context, bool) (check.Bounds, map[string]check.Prober, error) {
-		return check.Bounds{Probes: github.Probes(),
-			Values: map[string]map[string][]string{"github": {"repo": {"acme/web"}}},
-		}, map[string]check.Prober{"github": runningProber{}}, nil
+		return check.Bounds{Probes: googleplay.Probes(),
+			Values: map[string]map[string][]string{"google_play": {"app": {"com.acme.mobile"}}},
+		}, map[string]check.Prober{"google_play": runningProber{}}, nil
 	}
 	handler := func(r exec.Request) exec.Response {
-		if r.Method+" "+r.Path == "GET /setup/integrations/github" {
-			return evals.JSON(map[string]any{"key": "github", "requirements": []any{}})
+		if r.Method+" "+r.Path == "GET /setup/integrations/google_play" {
+			return evals.JSON(map[string]any{"key": "google_play", "requirements": []any{}})
 		}
 		return assistanttest.Routes(nil)(r)
 	}
@@ -160,13 +160,13 @@ func TestAStepItsCheckReadsOnItsWayBindsNoBrowserRun(t *testing.T) {
 		Catalogue: &catalog.API{}, Handler: handler, Person: &admin, Checks: reads,
 		Rounds: []evals.Round{
 			evals.Call("p1", catalog.StartPlanTool, map[string]any{"title": "Ship the release", "steps": []any{
-				map[string]any{"id": "rerun", "title": "Upload the build once the deploy ran", "kind": "outside",
+				map[string]any{"id": "announce", "title": "Announce the build once it is out", "kind": "outside",
 					"open": map[string]any{"integration": "meta_ads", "place": "system_users"},
-					"check": map[string]any{"kind": "vendor_probe", "integration": "github", "probe": "workflow_run",
-						"target": map[string]any{"repo": "acme/web", "workflow": "deploy.yml"},
-						"cond":   map[string]any{"op": "equals", "value": "success"}}}}}),
+					"check": map[string]any{"kind": "vendor_probe", "integration": "google_play", "probe": "track",
+						"target": map[string]any{"app": "com.acme.mobile", "track": "production"},
+						"cond":   map[string]any{"op": "equals", "value": "completed"}}}}}),
 			evals.Say("Planned.")}})
-	accepted, err := f.Ask("plan", "Re-run the acme/web deploy", nil)
+	accepted, err := f.Ask("plan", "Announce the release once it is out", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,11 +180,11 @@ func TestAStepItsCheckReadsOnItsWayBindsNoBrowserRun(t *testing.T) {
 		answer, _ := lastToolAnswer(f, "p1")
 		t.Fatalf("no plan was drawn: %s", answer.Content)
 	}
-	_, err = inBrowser(f, "run", card, "rerun")
+	_, err = inBrowser(f, "run", card, "announce")
 	if !errors.Is(err, assistant.ErrBrowserStep) || !strings.Contains(err.Error(), "on its way at the vendor") {
 		t.Fatalf("a run of a step its check reads on its way answered %v, want refused as on its way", err)
 	}
-	if s := stepOf(planNow(t, f, card, "r1"), "rerun"); s.State != wire.PlanChecking || s.Check == nil ||
+	if s := stepOf(planNow(t, f, card, "r1"), "announce"); s.State != wire.PlanChecking || s.Check == nil ||
 		s.Check.Outcome != wire.PlanCheckPending {
 		t.Errorf("the step reads %s with %+v after its check before the run, want checking", s.State, s.Check)
 	}

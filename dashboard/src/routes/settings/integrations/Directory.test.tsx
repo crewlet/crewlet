@@ -89,7 +89,7 @@ const answer: IntegrationsAnswer = {
       label: "Connected",
       reason: "",
     },
-    ...["slack", "github", "google_cloud", "ssh"].map((key) => ({
+    ...["slack", "google_cloud", "ssh"].map((key) => ({
       key,
       surfaces: [key],
       state: "not_in_use" as const,
@@ -128,7 +128,7 @@ const listing = {
     { ...tool("meta_ads", true), can_provision: true },
     tool("google_cloud", true),
     tool("confluence", true),
-    ...["slack", "atlassian", "jira", "github", "google_cloud", "ssh"].map((k) => tool(k)),
+    ...["slack", "atlassian", "jira", "google_cloud", "ssh"].map((k) => tool(k)),
   ],
   external_url: { value: "https://engine.example.com", config_path: "api.external_url" },
 } as unknown as SetupListing;
@@ -321,7 +321,7 @@ test("the directory groups by need, with Crewlet's own service first in each", a
     ["Chat", ["Chatlet (Crewlet)", "Slack"]],
     ["Work tracking", ["Worklet (Crewlet)", "Jira (Atlassian)"]],
     ["Docs and knowledge", ["Doclet (Crewlet)", "Confluence (Atlassian)"]],
-    ["Code", ["Gitlet (Crewlet)", "GitHub"]],
+    ["Code", ["Gitlet (Crewlet)"]],
     ["Cloud and Infrastructure", ["Google", "Google Cloud", "SSH"]],
     ["Mobile apps", ["Google Play"]],
     ["Advertising", ["Google Ads", "Meta Ads Manager", "Apple Ads"]],
@@ -683,7 +683,6 @@ const waitingAgent = {
               requirements: [],
               enrolled: true,
               satisfied: false,
-              step: "create_app",
               detail: "no app of its own yet",
             },
           ],
@@ -998,14 +997,14 @@ test("a loopback address apps are given is said to be unreachable from outside",
 // seals a value the document already names.
 test("a managed document holds Connect and keeps Replace key", async () => {
   const managed = { ...ADMIN, config_writer: false, config_managed_by: ["gitops"] };
-  mount(managed, "github");
+  mount(managed, "slack");
   // THE PAGE SAYS IT ONCE, and each held control carries the same sentence.
   expect(
     (await screen.findAllByText(/Managed by gitops\. Change it there\./)).some(
       (el) => el.closest(".crewlet-callout") !== null,
     ),
   ).toBe(true);
-  const connect = await screen.findByRole("button", { name: "Connect GitHub" });
+  const connect = await screen.findByRole("button", { name: "Connect Slack" });
   await waitFor(() => expect(connect.getAttribute("aria-disabled")).toBe("true"));
   fireEvent.click(connect);
   expect(screen.queryByRole("form")).toBeNull();
@@ -1021,12 +1020,12 @@ test("a managed document holds Connect and keeps Replace key", async () => {
 // AN ADMIN THE ENGINE REFUSES `/setup` is told what it takes, and every form
 // action is held with that reason rather than removed.
 test("a refused setup listing names the access it takes and holds every form action", async () => {
-  mount(ADMIN, "github", BUILT_IN, {
+  mount(ADMIN, "slack", BUILT_IN, {
     status: 403,
     body: { error: "unauthorized", reason: "no_grant", grants: ["admin"] },
   });
   expect(await screen.findByText(/Reading the integrations' setup state needs Admin/)).toBeTruthy();
-  const connect = await screen.findByRole("button", { name: "Connect GitHub" });
+  const connect = await screen.findByRole("button", { name: "Connect Slack" });
   expect(connect.getAttribute("aria-disabled")).toBe("true");
 });
 
@@ -1050,8 +1049,8 @@ test("a reader without Admin is shown the services and asked nothing an Admin's"
 });
 
 test("a reader without Admin is told on an app's page who manages it, and offered nothing", async () => {
-  mount(MEMBER, "github");
-  expect(await screen.findByRole("heading", { level: 2, name: "GitHub" })).toBeTruthy();
+  mount(MEMBER, "slack");
+  expect(await screen.findByRole("heading", { level: 2, name: "Slack" })).toBeTruthy();
   expect(screen.getByText("Admins connect and manage apps")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /Connect/ })).toBeNull();
   expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();

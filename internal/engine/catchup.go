@@ -2,17 +2,13 @@ package engine
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
-	"strconv"
 	"sync"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
-	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/connection"
@@ -94,7 +90,7 @@ func (e *Engine) stopWebhookEdge() {
 // catchUpTargets is every hook of this company's that holds deliveries for
 // this engine, read from the company as it is now. A vendor that cannot be
 // read is logged and skipped; the next start reads it again.
-func (e *Engine) catchUpTargets(ctx context.Context) []redeliver.Target {
+func (e *Engine) catchUpTargets(context.Context) []redeliver.Target {
 	company := e.Company()
 	switch {
 	case company == nil:
@@ -104,13 +100,7 @@ func (e *Engine) catchUpTargets(ctx context.Context) []redeliver.Target {
 		log.Info("webhook_catchup_skipped", "detail", "no public base names where vendors deliver")
 		return nil
 	}
-	env := e.resolver()
-	integrations := company.Config.Integrations
-	var out []redeliver.Target
-	if cfg := integrations.GitHub; cfg != nil && cfg.Enabled {
-		out = append(out, e.githubCatchUp(ctx, company, cfg, env)...)
-	}
-	return append(out, e.moduleCatchUp(company)...)
+	return e.moduleCatchUp(company)
 }
 
 // moduleCatchUp is each address of a connection whose module says that its app keeps what
@@ -135,128 +125,6 @@ func (e *Engine) moduleCatchUp(company *Company) []redeliver.Target {
 		out = append(out, conn.Missed(by.asker, e.LookupSecret, seal, func(agent string) string { return e.inboundAddress(conn, agent) })...)
 	}
 	return out
-}
-
-// vendorLimited reads a vendor's refusal for its rate limit as
-// [redeliver.RateLimited], so the catch-up rests the credential rather than
-// ask on into a longer penalty.
-func vendorLimited(err error) error {
-	var hub *github.APIError
-	if errors.As(err, &hub) && hub.RateLimited {
-		return &redeliver.RateLimited{After: hub.RetryAfter, Err: err}
-	}
-	return err
-}
-
-// githubPace spaces asks spent on one GitHub credential, far inside its
-// secondary limit on requests that write.
-const githubPace = time.Second
-
-// githubTokenCredential names the organization token every organization
-// and repository hook is read and asked with.
-const githubTokenCredential = "github token"
-
-// githubCatchUp is the organization's and the repositories' hooks this
-// engine registered, read with the org token, and each agent's own app hook
-// that delivers here.
-func (e *Engine) githubCatchUp(ctx context.Context, company *Company, cfg *config.GitHub,
-	env *config.Resolver,
-) []redeliver.Target {
-	var out []redeliver.Target
-	client, err := githubReconcileClient(cfg, env)
-	if err != nil {
-		log.Warn("webhook_catchup_unreadable", "vendor", "github", "error", err)
-	}
-	if client != nil {
-		hooks, err := client.OwnHooks(ctx, cfg.Provisioning, e.webhookBase)
-		if err != nil {
-			log.Warn("webhook_catchup_unreadable", "vendor", "github", "error", err)
-		}
-		for _, hook := range hooks {
-			out = append(out, githubTokenHook(client, hook))
-		}
-	}
-	apiBase, _ := cfg.Bases(env.LookupOK)
-	return append(out, githubAppHooks(ctx, e.githubSeatApps(company, env), apiBase, e.webhookBase)...)
-}
-
-// githubTokenHook is an organization's or a repository's hook, read and asked
-// with the org token.
-func githubTokenHook(client *github.Client, hook github.HookRef) *githubHook {
-	return &githubHook{
-		name: hook.String(), credential: githubTokenCredential,
-		list: func(ctx context.Context, since time.Time) ([]github.Delivery, error) {
-			return client.HookDeliveries(ctx, hook, since)
-		},
-		ask: func(ctx context.Context, id string) error {
-			return client.RedeliverHook(ctx, hook, id)
-		},
-	}
-}
-
-// githubAppHooks is each seat's own app hook that delivers to base, each app
-// a credential of its own. An app switched off, or whose hook a person
-// pointed elsewhere, holds nothing of this engine's: a redelivery goes
-// wherever the hook points now.
-func githubAppHooks(ctx context.Context, seats []github.SeatApp, apiBase, base string) []redeliver.Target {
-	var out []redeliver.Target
-	for _, seat := range seats {
-		if seat.Off || seat.AppID == 0 || seat.Key == "" {
-			continue
-		}
-		app, err := github.NewAppClient(seat.AppID, seat.Key, apiBase, time.Now)
-		if err != nil {
-			log.Warn("webhook_catchup_unreadable", "vendor", "github", "seat", seat.Handle, "error", err)
-			continue
-		}
-		url, err := app.HookURL(ctx)
-		if err != nil {
-			log.Warn("webhook_catchup_unreadable", "vendor", "github", "seat", seat.Handle, "error", err)
-			continue
-		}
-		if url != github.SeatHookTarget(base, seat.Handle) {
-			continue
-		}
-		name := "app " + strconv.FormatInt(seat.AppID, 10)
-		out = append(out, &githubHook{
-			name: name + " hook", credential: "github " + name,
-			list: app.HookDeliveries, ask: app.RedeliverHook,
-		})
-	}
-	return out
-}
-
-// githubHook is one GitHub hook, an app's own or an organization's or a
-// repository's, as a catch-up target.
-type githubHook struct {
-	name, credential string
-	list             func(ctx context.Context, since time.Time) ([]github.Delivery, error)
-	ask              func(ctx context.Context, id string) error
-}
-
-func (h *githubHook) Name() string        { return "github " + h.name }
-func (h *githubHook) Credential() string  { return h.credential }
-func (h *githubHook) Pace() time.Duration { return githubPace }
-
-func (h *githubHook) Failed(ctx context.Context) ([]redeliver.Failure, error) {
-	deliveries, err := h.list(ctx, time.Now().Add(-github.DeliveryHorizon))
-	if err != nil {
-		return nil, vendorLimited(err)
-	}
-	attempts := make([]redeliver.Attempt, 0, len(deliveries))
-	for _, d := range deliveries {
-		attempts = append(attempts, redeliver.Attempt{
-			ID: d.GUID, Attempt: strconv.FormatInt(d.ID, 10), At: d.DeliveredAt,
-			Status: d.StatusCode, Redelivery: d.Redelivery,
-		})
-	}
-	// UNDER NO AGENT'S ADDRESS, an app's too: GitHub gives an event one GUID at every
-	// hook, and the edge takes it once, by whichever copy comes first.
-	return redeliver.Pending("github", "", attempts), nil
-}
-
-func (h *githubHook) Redeliver(ctx context.Context, f redeliver.Failure) error {
-	return vendorLimited(h.ask(ctx, f.Attempt))
 }
 
 // slackDeliveriesMissed reports the agents' Slack apps that took no event

@@ -20,8 +20,6 @@ func Curated() []Entry {
 // the vendors' credential keys, held to each vendor package's CredentialKeys
 // by internal/seataccess's suite.
 var (
-	githubKeys = []SeatKey{{Field: "APP_TOKEN", Env: "GITHUB_PERSONAL_ACCESS_TOKEN",
-		Header: "Authorization", Prefix: "Bearer "}}
 	// Google's managed servers read a short-lived OAuth access token as a
 	// bearer header: each agent's own, issued at use.
 	googleCloudKeys   = []SeatKey{{Field: "ACCESS_TOKEN", Header: "Authorization", Prefix: "Bearer "}}
@@ -72,21 +70,18 @@ var curated = sync.OnceValue(func() []Entry {
 	}
 	return []Entry{
 		{
+			// NO SEAT BINDING: an agent's own app at GitHub is the module's, which
+			// reads this server itself.
 			ID: "github", Name: "github", Title: "GitHub", Vendor: "github",
 			Description: "Repositories, issues, pull requests and Actions, through GitHub's own remote server.",
 			Transport:   TransportHTTP, URL: "https://api.githubcopilot.com/mcp/",
-			Headers: []Input{{Name: "Authorization", Required: true, Secret: true, FromIntegration: true,
+			Headers: []Input{{Name: "Authorization", Required: true, Secret: true,
 				Format:      "Bearer <token>",
-				Description: "A personal access token, or each agent's own app token where the GitHub integration is on."}},
-			Auth:        []AuthMethod{AuthIntegration, AuthHeaders},
-			Integration: "github",
-			Docs:        "https://github.com/github/github-mcp-server",
-			ReadAt:      "2026-11-01",
-			// One recognition for both of GitHub's servers, so the
-			// integration has one binding whichever one a company runs.
-			recognise: []recognition{
-				{match: either(hostIs("api.githubcopilot.com"), launches("github-mcp-server")), keys: githubKeys},
-			},
+				Description: "A personal access token, one for all agents."}},
+			Auth:      []AuthMethod{AuthHeaders},
+			Docs:      "https://github.com/github/github-mcp-server",
+			ReadAt:    "2026-11-01",
+			recognise: []recognition{{match: either(hostIs("api.githubcopilot.com"), launches("github-mcp-server"))}},
 		},
 		{
 			// NO SEAT BINDING: an agent of its own at Datadog is the module's,

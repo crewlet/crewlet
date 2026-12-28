@@ -36,8 +36,7 @@ func forgeLinks(context.Context) []queries.LinkHost {
 // `link_hosts` is everybody's because it is the least a reader needs to link a
 // reference; one more field and it is a second `integrations` answer without
 // the administrator's gate. So the fixture configures every app with
-// everything a reader must not read (credentials, repositories, projects,
-// team) and a credential, query and fragment in an instance URL, and the case
+// everything a reader must not read (credentials, repositories, addresses) and a credential, query and fragment in an instance URL, and the case
 // fails on any of them reaching the wire, on any field a row's kind doesn't
 // have, and on any kind outside the closed set. The owners (an organization, a
 // group, the owner part of every repository named) stand only on a code host,
@@ -46,27 +45,15 @@ func TestTheLinkHostsAnswerCarriesHostsAndNothingElse(t *testing.T) {
 	t.Parallel()
 	const secret = "SECRETMARK"
 	cfg := company(t)
-	cfg.Integrations.GitHub = &config.GitHub{
-		Enabled: true, URL: "${GHE_URL}", WebhookSecret: secret + "-gh-hook", Token: secret + "-gh-token",
-		Provisioning: &config.GitHubProvisioning{Org: "ORGMARK", Repos: []string{"ORGMARK/REPOMARK"}},
-	}
 	cfg.Integrations.Jira = &config.Jira{
-		CloudID: "CLOUDMARK", SiteURL: "https://acme.atlassian.net", Token: secret + "-jira", Email: "EMAILMARK@example.com",
+		CloudID: "CLOUDMARK", SiteURL: "${JIRA_SITE}", Token: secret + "-jira", Email: "EMAILMARK@example.com",
 		WebhookSecret: secret + "-jira-hook",
 	}
 	cfg.Integrations.Confluence = &config.Confluence{
 		URL:   "https://deploy:" + secret + "@Wiki.Example.com/confluence/?private_token=" + secret + "#frag",
 		Token: secret + "-wiki", WebhookSecret: secret + "-wiki-hook",
 	}
-	// A SEAT'S REPOSITORIES NAME OWNERS TOO, and a value no owner can be is
-	// dropped rather than sent.
-	if len(cfg.Roles) == 0 {
-		t.Fatal("the shared fixture has no role to give a GitHub app")
-	}
-	cfg.Roles[0].Integrations.GitHub = &config.RoleGitHub{
-		Repos: []string{"SeatOwner/SEATREPOMARK", "orgmark/REPOMARK", "-bad/x", "BARENAME"},
-	}
-	env := map[string]string{"GHE_URL": "https://github.example.com/api/v3"}
+	env := map[string]string{"JIRA_SITE": "https://acme.atlassian.net"}
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company:     companySource(t, cfg),
 		Env:         func(name string) (string, bool) { v, ok := env[name]; return v, ok },
@@ -77,7 +64,7 @@ func TestTheLinkHostsAnswerCarriesHostsAndNothingElse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, mark := range []string{secret, "REPOMARK", "SEATREPOMARK", "CLOUDMARK", "EMAILMARK", "frag", "private_token", "deploy", "${", "-bad", "barename", "GROUPBELOWMARK"} {
+	for _, mark := range []string{secret, "REPOMARK", "SEATREPOMARK", "CLOUDMARK", "EMAILMARK", "frag", "private_token", "deploy", "${", "GROUPBELOWMARK"} {
 		if strings.Contains(string(raw), mark) {
 			t.Errorf("the answer every reader gets carries %q: %s", mark, raw)
 		}
@@ -91,8 +78,6 @@ func TestTheLinkHostsAnswerCarriesHostsAndNothingElse(t *testing.T) {
 		kind, _ := row["kind"].(string)
 		fields := 2
 		switch kind {
-		case "github":
-			fields = 3
 		case "module":
 			fields = 4
 		}
@@ -111,10 +96,7 @@ func TestTheLinkHostsAnswerCarriesHostsAndNothingElse(t *testing.T) {
 		got = append(got, line)
 	}
 	want := []string{
-		// RESOLVED, and the browser's address rather than the REST base;
-		// the organization and every repository's owner, lower case, once.
-		"github https://github.example.com orgmark seatowner",
-		// A cloud id's site, never its API gateway.
+		// RESOLVED, and a cloud id's site, never its API gateway.
 		"jira https://acme.atlassian.net",
 		// The credential, query and fragment gone; the host lowercased and
 		// the path prefix kept, since a wiki can live under one.
@@ -173,9 +155,9 @@ func TestALinkHostIsOnlyAnAddressABrowserOpens(t *testing.T) {
 		want []string
 	}{
 		{"no apps", func(*config.Integrations) {}, nil},
-		{"github.com when no url is given", func(in *config.Integrations) {
-			in.GitHub = &config.GitHub{Enabled: true}
-		}, []string{"github https://github.com"}},
+		{"a site's own address", func(in *config.Integrations) {
+			in.Jira = &config.Jira{CloudID: "abc", SiteURL: "https://acme.atlassian.net"}
+		}, []string{"jira https://acme.atlassian.net"}},
 		{"a cloud id with no site", func(in *config.Integrations) {
 			in.Jira = &config.Jira{CloudID: "abc"}
 		}, nil},

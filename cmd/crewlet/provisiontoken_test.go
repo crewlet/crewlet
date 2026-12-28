@@ -20,12 +20,6 @@ func TestAProvisionWithAnEmptyTokenSaysToSetIt(t *testing.T) {
 		run         func(path string, out, errs *bytes.Buffer) error
 		want        string
 	}{
-		{"github", "  github:\n    token: \"${GH_PROVISION_TOKEN}\"\n",
-			func(path string, out, errs *bytes.Buffer) error {
-				return runGitHubProvision(invocation{environ: noEnviron}, []string{path, "-dry-run"}, out, errs)
-			},
-			`integrations.github.token ("${GH_PROVISION_TOKEN}") resolved empty. Set it: ` +
-				`this run registers the webhooks with it`},
 		{"jira", "  jira:\n    url: https://example.atlassian.net\n    email: bot@example.com\n" +
 			"    token: \"${JIRA_PROVISION_TOKEN}\"\n",
 			func(path string, out, errs *bytes.Buffer) error {

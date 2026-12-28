@@ -1826,25 +1826,21 @@ units:
 // A CODE ACCESS TIER NO CODE HOST READS IS WARNED, NEVER REFUSED:
 // Gitlet is the only thing a tier caps, so on a company that
 // hosts no code (`code.backend` is not `gitlet`) `code.access` reads as a grant and grants
-// nothing, and the warning says where a tier counts. A seat's own GitHub App
-// changes nothing: its access is its own permissions in GitHub's terms, so
-// the app is no second reader of the tier, and the warning points at
-// integrations.github.permissions instead. Every tier, read_only included;
+// nothing, and the warning says where a tier counts. An agent's account at a connected code
+// host changes nothing: its access is its own setting there, so the account is
+// no second reader of the tier, and the warning says so. Every tier, read_only included;
 // not where the company sets code.backend: gitlet; and not on a human seat, whose tier
 // is an admission refusal of its own, nor for a tier validation refuses.
 //
-// Mutation: skip a seat with a GitHub App of its own (the retired reading),
-// and the three rows with an app go silent.
+// Mutation: skip a seat with an account at a connected code host, and that row
+// goes silent.
 func TestATierNoGitletReadsWarns(t *testing.T) {
 	t.Parallel()
-	const ownApp = "    code: {access: review}\n    integrations:\n      github: {repos: [acme/api]}\n"
 	const why = "the only place a tier caps"
-	on := func(github, extra string) string {
-		return "name: Acme\n" + github + "roles:\n  - name: Dev\n    handle: dev\n" + extra
+	on := func(connected, extra string) string {
+		return "name: Acme\n" + connected + "roles:\n  - name: Dev\n    handle: dev\n" + extra
 	}
-	seat := func(extra string) string {
-		return on("integrations:\n  github: {enabled: true, webhook_secret: s}\n", extra)
-	}
+	seat := func(extra string) string { return on("", extra) }
 	for name, tc := range map[string]struct {
 		doc   string
 		warns string
@@ -1855,13 +1851,12 @@ func TestATierNoGitletReadsWarns(t *testing.T) {
 		"read_only on no host": {doc: seat("    code: {access: read_only}\n"), warns: "read_only",
 			why: why},
 		"no tier at all": {doc: seat("")},
-		// A SEAT'S GITHUB APP IS NO READER OF THE TIER, whether or not the
-		// company's integration drives it: the app holds the permissions it
-		// was registered at, so the tier beside it grants nothing either.
-		"a seat with its own app":            {doc: seat(ownApp), warns: "review", why: "integrations.github.permissions"},
-		"its own app, no github integration": {doc: on("", ownApp), warns: "review", why: why},
-		"its own app, the integration off": {doc: on("integrations:\n  github: {enabled: false}\n", ownApp),
-			warns: "review", why: why},
+		// AN ACCOUNT AT A CONNECTED CODE HOST IS NO READER OF THE TIER: it holds
+		// what its own block there gives it, so the tier beside it grants nothing
+		// either.
+		"a seat with an account at a code host": {doc: on("integrations:\n  forge: {}\n",
+			"    code: {access: review}\n    integrations: {forge: {enabled: true}}\n"),
+			warns: "review", why: "An agent's access at a connected code host is its own setting there"},
 		"on Gitlet": {doc: seat("    code: {access: full_access}\n") + "code:\n  backend: gitlet\n"},
 		"a human seat, refused instead": {doc: "name: Acme\nroles:\n  - name: Founder\n    kind: human\n" +
 			"    contact: {slack_user_id: U0FOUNDER}\n    code: {access: full_access}\n"},

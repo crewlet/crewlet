@@ -15,7 +15,6 @@ func TestAPlansChecksReadWhatAWatchsDoAsThePerson(t *testing.T) {
 	c := config.Company{
 		PublicHosts: []string{"docs.acme-site.example"},
 		Integrations: config.Integrations{
-			GitHub:     &config.GitHub{Provisioning: &config.GitHubProvisioning{Org: "acme", Repos: []string{"acme/web"}}},
 			GooglePlay: &config.GooglePlay{Apps: []string{"com.acme.mobile"}},
 		},
 		Roles: []config.Role{{Name: "SRE", Handle: "sre", Integrations: config.RoleIntegrations{
@@ -32,7 +31,6 @@ func TestAPlansChecksReadWhatAWatchsDoAsThePerson(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]map[string][]string{
-		"github":      {"repo": {"acme/web"}},
 		"google_play": {"app": {"com.acme.mobile"}},
 	}
 	if !reflect.DeepEqual(person.Values, want) {

@@ -3,6 +3,7 @@ package module
 import (
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/vendortext"
@@ -45,10 +46,18 @@ type Webhook struct {
 	At Value
 
 	Events []Event
+
+	// Headers are those that the file reads, the one that proves a delivery aside.
+	Headers []string
 }
 
 // Has reports whether w has such an address. A module without a webhook has none.
 func (w *Webhook) Has(a Address) bool { return w != nil && slices.Contains(w.Addresses, a) }
+
+// Fetches reports whether the program looks up more about any of w's events.
+func (w *Webhook) Fetches() bool {
+	return w != nil && slices.ContainsFunc(w.Events, func(e Event) bool { return e.Fetch != "" })
+}
 
 // Registers reports whether the program is asked at every pass to see to it that the vendor
 // has that address of w's. One with steps is a person's to give.
@@ -227,7 +236,7 @@ type Handshake struct {
 const maxEvents = 100
 
 func (a at) webhook() *Webhook {
-	w := &Webhook{Steps: map[Address][]vendortext.Text{}}
+	w, before := &Webhook{Steps: map[Address][]vendortext.Text{}}, len(a.r.headers)
 	var steps, register, missed, proof *at
 	a.object(keys{
 		"address": func(v at) {
@@ -264,6 +273,9 @@ func (a at) webhook() *Webhook {
 	if proof != nil {
 		w.Proof = proof.proof(w.Addresses)
 	}
+	w.Headers = slices.Clone(a.r.headers[before:])
+	slices.Sort(w.Headers)
+	w.Headers = slices.DeleteFunc(slices.Compact(w.Headers), func(name string) bool { return strings.EqualFold(name, w.Proof.Header) })
 	if steps != nil {
 		steps.byAddress(w.Addresses, false, func(whose Address, v at) { w.Steps[whose] = v.steps(whose.half()) })
 	}

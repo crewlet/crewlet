@@ -704,8 +704,7 @@ func webhookSecret(
 // be sent, because Jira answers with no secret and there is nothing to
 // compare.
 //
-// EXTRA events are not a reason to write, for the reason the GitHub side
-// gives: converge what this engine needs and do not undo what it does not.
+// EXTRA events are not a reason to write: converge what this engine needs and do not undo what it does not.
 func converged(hook Webhook, target string, minted bool) bool {
 	if minted || !hook.Enabled || hook.URL != target {
 		return false

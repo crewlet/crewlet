@@ -356,7 +356,7 @@ func TestTheAccountsToCapComeWithTheOffer(t *testing.T) {
 	runs(t, e, settings, moduletest.Budgets())
 	offer := func(revision string) seataccess.Options {
 		t.Helper()
-		offers := e.seatOffers(t.Context(), "desk", e.Company().Config, e.Company().Org, revision, false)
+		offers := e.seatOffers(t.Context(), "desk", e.Company().Config, e.Company().Org, revision)
 		if len(offers) != 1 || offers[0].ReadAt.IsZero() {
 			t.Fatalf("the desk offers %+v", offers)
 		}

@@ -50,7 +50,7 @@ func LaneStatuses() []LaneStatus {
 func (s LaneStatus) Valid() bool { return slices.Contains(LaneStatuses(), s) }
 
 // Label is the status in the Agents tab's words, vendor naming who changed a
-// lane at the vendor ("Changed at GitHub").
+// lane at the vendor ("Changed at Slack").
 func (s LaneStatus) Label(vendor string) string {
 	switch s {
 	case StatusSyncing:
