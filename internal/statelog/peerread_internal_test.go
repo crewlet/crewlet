@@ -511,9 +511,12 @@ func TestANodeThatIsAwayIsStartedBeforeAGenerationIsOpened(t *testing.T) {
 		first bool
 		again bool // it runs and says nothing yet, so the command is run again
 	}{
-		"it stopped at the log's end":    {first: true},
-		"its row is an older one":        {peer: func(p *PeerStanding) { p.Seq, p.StoredAt = 2, atHour(2) }, first: true},
-		"it stopped, and asked":          {peer: func(p *PeerStanding) { p.Asks = true }},
+		"it stopped at the log's end": {first: true},
+		"its row is an older one":     {peer: func(p *PeerStanding) { p.Seq, p.StoredAt = 2, atHour(2) }, first: true},
+		"it stopped, and asked":       {peer: func(p *PeerStanding) { p.Asks = true }},
+		"it stopped, and asked the same": {peer: func(p *PeerStanding) { p.Asks = true }, facts: func(in *ReanchorInputs) {
+			in.PeersRead = []PeerRead{{Node: "node-b", Read: own}}
+		}},
 		"it runs, and asks":              {peer: func(p *PeerStanding) { p.Runs, p.Asks = true, true }},
 		"it runs, and doesn't say":       {peer: func(p *PeerStanding) { p.Runs = true }, again: true},
 		"it does, and holds nothing":     {peer: func(p *PeerStanding) { p.Runs, p.Seq = true, 0 }, again: true},
@@ -549,6 +552,9 @@ func TestANodeThatIsAwayIsStartedBeforeAGenerationIsOpened(t *testing.T) {
 		if named := errors.Is(err, ErrReanchorRefused) && strings.Contains(said, `"node-b" isn't running`) &&
 			strings.Contains(said, "start it FIRST"); named != c.first || !c.first && !c.again && (err != nil && peer.Generation == 0) {
 			t.Errorf("%s: %+v, %q (%v), want it named first: %v", name, plan, said, err, c.first)
+		}
+		if err == nil && plan.Case == ReanchorServed {
+			t.Errorf("%s: %+v, want no node taken for one that serves the log", name, plan)
 		}
 		if again := errors.Is(err, ErrReanchorRefused) && strings.Contains(said, `"node-b" runs, and its row doesn't say`) &&
 			strings.Contains(said, "re-run in a minute") && strings.Contains(said, "upgrade it first"); again != c.again {

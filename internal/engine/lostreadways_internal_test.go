@@ -120,6 +120,57 @@ func trimsTo(t *testing.T, fleet fleetRegister, running *runningLog, to uint64) 
 	}
 }
 
+// ROWS THAT END BELOW WHAT THE NODE HAD READ DON'T HOLD IT, also where the log was trimmed to its newest record, so that
+// nothing is left to compare them by, and those rows were stored later. The node asks as it starts on them, and after each
+// start until somebody answers, though its beats write down where it stands.
+//
+// Mutation: judge the rows by when they were stored alone.
+func TestRowsThatEndBelowWhatWasReadAskAfterEachStart(t *testing.T) {
+	t.Parallel()
+	n, tracker := readsPastACopy(t), worklet.Domain{}.Name()
+	n.brokerBack(t)
+	n.aged.Stream = n.node.Stream
+	a, back := bootNode(t, &n.aged, n.cfg)
+	waitUntil(t, 20*time.Second, "the other node to admit seats", hydrated(t, a))
+	retitle(t, a, "op-since", "t-1", "written since the restore")
+	s := a.core.Load().log
+	stats, err := s.Domain(tracker).log.Stats(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	trimsTo(t, s.fleet, s.Domain(tracker), stats.LastSeq)
+	stopNode(a, back)
+
+	// ITS ROWS ARE THE OTHER ONE'S, as after it took a snapshot, and its own database is as it was.
+	n.drops(t, false)
+	n.forgetsSnapshots(t)
+	from := store.ReplicatedPath(n.aged.Store.Path, n.aged.Store.ReplicatedPath)
+	found, err := filepath.Glob(from + "*")
+	if err != nil || len(found) == 0 {
+		t.Fatalf("no rows of the other node (%v)", err)
+	}
+	for _, file := range found {
+		if err := copyFile(store.ReplicatedPath(n.node.Store.Path, n.node.Store.ReplicatedPath)+strings.TrimPrefix(file, from), file); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, when := range []string{"started on them", "started again", "started once more"} {
+		e, back := bootNode(t, &n.node, n.cfg)
+		running := e.core.Load().log.Domain(tracker)
+		lost, at := running.runner.LostRead(), running.runner.Committed()
+		if lost == nil || lost.By != statelog.WitnessNode || at.Seq == 0 || lost.Read.Seq <= at.Seq {
+			t.Fatalf("%s at %d, the node asks %+v, want a record further on that its own database names", when, at.Seq, lost)
+		}
+		for range 2 {
+			e.core.Load().log.publishPositions(t.Context())
+		}
+		if running.runner.LostRead() == nil {
+			t.Fatalf("%s, it asks nothing after two beats, and nobody had answered", when)
+		}
+		stopNode(e, back)
+	}
+}
+
 // A SNAPSHOT FROM BEFORE THE LAST REANCHOR IS NOT PUT BACK: a reanchor from rows that old would void all that was
 // written since. The node goes on in the generation it had, and keeps what the log holds of it.
 func TestASnapshotFromBeforeAReanchorIsNotPutBack(t *testing.T) {
