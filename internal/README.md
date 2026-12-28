@@ -147,6 +147,7 @@
 | `sandbox/boxscripttest` | TEST-ONLY: reads a box script's numbers as a shell of 32-bit integers meets them, for each package's test that holds its scripts to it. |
 | `sandbox/kubetest` | TEST-ONLY: a stand-in cluster behind client-go's fakes whose pods run each exec's real shell, so a suite drives the `kubernetes` cell end to end. |
 | `sandbox/kubetest/kubemsg` | TEST-ONLY: the refusals Kubernetes' scheduler and API server word, adapted from its source under the Apache License 2.0 (its LICENSE beside it), for `sandbox/kubetest`. |
+| `harnessprompt` | Answers what a run's harness would ask the person at its terminal: puts a step or a plan to a person as the run's own question, and lets through the steps they allowed. |
 | `notehelper` | A `main` package built per box arch with the engine and written into a box: beside a harness with no hook or plugin, hands it the bridge's notes, caps a turn's model responses and reports skill loads, through an adapter (Codex app-server). |
 | `notehelper/helperbuild` | The one recipe that builds the note helper per box arch, for the release, the image, `make notehelper` and the tests (`WithHelpers`). |
 | `notehelper/helpersource` | The stamped digest of the note helper's source, which the helper carries and the engine checks, so a helper from other source is refused. |

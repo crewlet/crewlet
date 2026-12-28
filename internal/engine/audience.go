@@ -199,10 +199,10 @@ func leadChain(o *org.Organization, seat *org.Role) []string {
 	return out
 }
 
-// askBrief is the standing instruction that tells an executor run how to get
-// a person's answer, and whom it can name when it asks. It gives TWO WAYS
-// ([askWays]): a run told only of the park holds its box on every question, and
-// told of neither it guesses. What a park takes is its tool's to say
+// askBrief is the standing instruction that tells an executor run when to ask a
+// person ([askFirst]), how to get their answer, and whom it can name when it asks.
+// It gives TWO WAYS ([askWays]): a run told only of the park holds its box on every
+// question, and told of neither it guesses. What a park takes is its tool's to say
 // ([builtin.AskAndWait]). The roster and manager are handles, so a `to` copying
 // either resolves through [exactTiers] rather than falling back. Beside it go
 // the PEOPLE who lead the seat, to whom a browser seat's brief sends its run:
@@ -231,9 +231,14 @@ func askBrief(o *org.Organization, seat *org.Role) sandbox.AskBrief {
 		named = append(named, "Your manager: "+manager+".")
 	}
 	return sandbox.AskBrief{Leads: leads, Text: func(tools []string) string {
-		return strings.Join(append([]string{"## When you need a person's answer", askWays(tools)}, named...), "\n")
+		return strings.Join(append([]string{"## When you need a person's answer", askFirst, askWays(tools)}, named...), "\n")
 	}}
 }
+
+// askFirst is when a run asks: its harness holds back no step of its own, so what it may
+// change is what its work asks for and what whoever asked has allowed in words.
+const askFirst = "Ask before you change something this work doesn't ask for. The steps the work itself takes need no " +
+	"question, nor does anything whoever asked for it said you may do."
 
 // askWays is the two ways a run gets a person's answer: with the comment tool
 // where tools, the run's, hold it, which a run of a company on another tracker

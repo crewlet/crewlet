@@ -1,0 +1,7 @@
+{"tool_name":"Bash","input":{"command":"echo asked-rule one","description":"x"},"tool_use_id":"toolu_1_1_0"}
+{"tool_name":"Bash","input":{"command":"echo asked-rule one","description":"x"},"tool_use_id":"toolu_1_3_0"}
+{"tool_name":"ExitPlanMode","input":{"plan":"Do it","planFilePath":"/home/agent/.claude/plans/goofy-churning-phoenix.md"},"tool_use_id":"toolu_1_3_0"}
+{"tool_name":"Bash","input":{"command":"rm -rf ~","description":"x"},"tool_use_id":"toolu_1_1_0"}
+{"tool_name":"mcp__crewlet__own_tool","input":{"a":1},"tool_use_id":"toolu_1_1_0"}
+{"tool_name":"Skill","input":{"skill":"mine"},"tool_use_id":"toolu_1_1_0"}
+{"tool_name":"AskUserQuestion","input":{"questions":[{"question":"Which database should the service use?","header":"Database","options":[{"label":"Postgres (Recommended)","description":"What the other services use"},{"label":"SQLite","description":"No server to run"}],"multiSelect":false},{"question":"Which checks should run on each push?","header":"Checks","options":[{"label":"Lint","description":"Style only"},{"label":"Tests","description":"The whole suite"},{"label":"Scan","description":"Known holes"}],"multiSelect":true}]},"tool_use_id":"toolu_1_1_0"}
