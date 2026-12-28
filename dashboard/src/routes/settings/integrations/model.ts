@@ -518,7 +518,7 @@ function issuesOf(
 ): Issue[] {
   const out: Issue[] = [];
   for (const p of present) {
-    out.push(...surfaceIssues(entry, p));
+    out.push(...surfaceIssues(p));
     for (const f of p.row.reconcile?.findings ?? []) {
       if (advisory(f)) continue;
       const owner = ownerOf(f.actor ?? p.row.reconcile?.actor);
@@ -575,7 +575,7 @@ function issuesOf(
  * say". A finding the loop raised about the same edge says it in the loop's
  * own words, so the row's fact is not said twice.
  */
-function surfaceIssues(entry: Entry, p: ReturnType<typeof presentSurfaces>[number]): Issue[] {
+function surfaceIssues(p: ReturnType<typeof presentSurfaces>[number]): Issue[] {
   const { row, surface } = p;
   const kinds = new Set((row.reconcile?.findings ?? []).map((f) => f.kind));
   const ingress = [...kinds].some((k) => k.startsWith("ingress_"));
@@ -600,7 +600,7 @@ function surfaceIssues(entry: Entry, p: ReturnType<typeof presentSurfaces>[numbe
     add("endpoint", {
       tone: "warning",
       problem: `${surface.name} delivers to an old address, so its deliveries are lost.`,
-      remedy: `Set the address at ${entry.name} to the engine's, at the foot of the list.`,
+      remedy: `Set the address at ${surface.name} to the engine's, at the foot of the list.`,
       owner: "you",
     });
   }

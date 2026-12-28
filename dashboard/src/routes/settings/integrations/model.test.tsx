@@ -163,7 +163,7 @@ test("a moved address says what to do, and a delivery that reaches nobody is sai
   expect(tool.issues.map((i) => [i.problem, i.remedy, i.fix])).toEqual([
     [
       "Jira delivers to an old address, so its deliveries are lost.",
-      "Set the address at Atlassian to the engine's, at the foot of the list.",
+      "Set the address at Jira to the engine's, at the foot of the list.",
       undefined,
     ],
     ["Jira deliveries arrive but reach no agent.", undefined, undefined],
