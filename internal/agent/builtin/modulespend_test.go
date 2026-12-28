@@ -49,9 +49,9 @@ func budgeting(t *testing.T, account *adAccount) (*oneConnection, *deskLedger, *
 			Changes: []ask.PlanChange{{About: "Campaign Summer", Fields: []ask.PlanField{{Name: "daily_budget", Before: "50", After: "60"}}}},
 			Writes:  []ask.PlanWrite{{To: "set the budget"}}})
 		p.Sends = []plan.Send{{Does: "set the budget", Drawn: modulecall.Drawn{Method: "POST", Address: "https://desk.example.com/api/campaigns/12",
-			As: "company"}, Now: func(ctx context.Context) (*modulecall.Answer, error) {
+			As: "company"}, Now: func(ctx context.Context, ids map[string]string) (*modulecall.Answer, error) {
 			account.daily += account.adds
-			return o.make(ctx)
+			return o.make(ctx, ids)
 		}}}
 		return p.Within(t.Context(), spendguard.Caps{Currency: "EUR", PerChangeMicros: new(account.perChange * unit), DailyMicros: new(account.capDaily * unit)})
 	}

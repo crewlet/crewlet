@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -75,6 +76,50 @@ func TestAProductIsNotConnectedBesideTheServerItReplaces(t *testing.T) {
 	if res.Code != http.StatusBadRequest || len(problems) != 1 || problems[0].(map[string]any)["path"] != "mcp_servers[0]" ||
 		!strings.Contains(fmt.Sprint(body["detail"]), "the server campaigns is Acme's own Ads MCP server") || s.block(t, "suite_ads") != nil {
 		t.Errorf("it answered %d: %s", res.Code, res.Body)
+	}
+}
+
+// A PRODUCT NOBODY CONNECTED IS LISTED WITH WHAT IT RESTS ON, and asked for by its name alone.
+// Its guide says by name what has to be set up first, and whether it is. Where its name can't
+// say enough, the answer says what to do.
+func TestAProductNobodyConnectedIsAskedForByItsName(t *testing.T) {
+	t.Parallel()
+	s := withSuite(t)
+	listed, _ := decode(t, s.do(t, http.MethodGet, "/setup/integrations", "", nil))["tools"].([]any)
+	var names []string
+	for _, tool := range listed {
+		row := tool.(map[string]any)
+		if of, _ := row["module"].(map[string]any); of != nil && of["base"] == "suite" && row["configured"] == false {
+			names = append(names, fmt.Sprint(row["key"]))
+		}
+	}
+	if !slices.Equal(names, []string{"suite_ads", "suite_mail"}) {
+		t.Errorf("the list has %q to connect at suite", names)
+	}
+	step := func() map[string]any { return s.state(t, "suite_ads")["prepare"].([]any)[0].(map[string]any) }
+	if got := step(); got["needs"] != "suite" || got["needs_name"] != "Acme Suite" || got["connected"] != false {
+		t.Errorf("before suite has its key it says %v", got)
+	}
+	s.connect(t, "suite", `{"values": {"key": "sk-1"}}`)
+	if got := step(); got["connected"] != true || got["done"] != true {
+		t.Errorf("once suite is set up it says %v", got)
+	}
+
+	for name, tc := range map[string]struct{ integrations, asked, says string }{
+		"no connection to its module": {`{}`, "suite_ads", "Acme Ads works with a connection to Acme Suite, and there is none yet: set up suite first."},
+		"two": {`{"suite": {}, "suite_eu": {"module": "suite"}}`, "suite_ads",
+			`Acme Ads can be connected at each of "suite" and "suite_eu": connect it on the Products tab of the one it is for.`},
+		"under another name": {`{"suite": {}, "ads": {"base": "suite", "product": "suite_ads"}}`, "suite_ads", "Acme Ads is connected already, under another name."},
+		"no product of it":   {`{"suite": {}}`, "suite_sms", "There is no integration called suite_sms to set up."},
+	} {
+		s := newSurface(t)
+		s.seedDocument(t, strings.Replace(companyDoc, `"name": "Acme",`, `"name": "Acme",
+	"modules": {"suite": {"source": "ghcr.io/acme/crewlet-suite", "version": "1.0.0", "digest": "`+suiteDigest+`"}},
+	"integrations": `+tc.integrations+`,`, 1))
+		res := s.do(t, http.MethodGet, "/setup/integrations/"+tc.asked, "", nil)
+		if said := decode(t, res); res.Code != http.StatusNotFound || said["detail"] != tc.says {
+			t.Errorf("%s: it answers %d: %v", name, res.Code, said["detail"])
+		}
 	}
 }
 

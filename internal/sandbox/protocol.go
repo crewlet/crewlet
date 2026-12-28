@@ -511,6 +511,20 @@ type RunHandle struct {
 	Finishing bool
 }
 
+// Review is what a harness's own review made of its run's steps ([Result.Review]).
+type Review struct {
+	// Refused names the steps it refused, and Unjudged those refused because it gave
+	// no verdict on them, none in a run that went on unreviewed: it may have taken them
+	// since. Each by its command or its tool, bounded as [Result.Scheduled].
+	Refused      []string
+	RefusedMore  int
+	Unjudged     []string
+	UnjudgedMore int
+	// Unreviewed is why the run took steps without it, in words a sentence goes on
+	// with, "" where each had it.
+	Unreviewed string
+}
+
 // Result is one launch's outcome.
 type Result struct {
 	Text    string
@@ -585,6 +599,12 @@ type Result struct {
 	Dropped        []string
 	DroppedMore    int
 	DroppedUnnamed bool
+
+	// Review is what its harness's own review made of the run's steps
+	// ([RunRequest.AutoMode]), set by a runner's collection off its harness's
+	// records; the run's report says it ([harnessLeftText]). No mark: the agent was
+	// told of a refusal, and may have been let take the step since.
+	Review Review
 
 	// NotesKept names, by the hook and what it said, each person's note its
 	// harness's own hook kept from the agent: the note was not delivered, and
@@ -1762,6 +1782,16 @@ type RunRequest struct {
 	// "Workflows").
 	Workflows bool
 
+	// AutoMode is the entry's `auto_mode`, with what the harness's own review of each
+	// step is told of the run; nil runs every step unasked. Only a harness whose review
+	// this build drives is handed it; config refuses it on any other
+	// (docs/concepts/llm-backends.md, "Auto mode").
+	AutoMode *AutoMode
+
+	// StepsAllowed says a person let the run take a step its harness asked about
+	// ([PendingRun.AllowedSteps]), so a review of its own is not to refuse it.
+	StepsAllowed bool
+
 	// MCPServers are the MCP servers the engine hands the run, keyed by
 	// server name: its tool bridge, and the seat's servers that run in its
 	// box. SERVER-LEVEL ONLY — there is no per-tool allowlist, because the
@@ -1881,6 +1911,21 @@ type RunRequest struct {
 // that rule (a newer peer's) still runs none uncapped. The one rule every
 // runner reads.
 func (r RunRequest) WorkflowsOn() bool { return r.Workflows && r.Limits.MaxTurns > 0 }
+
+// AutoMode is what a run in its harness's own auto mode is started with. Such a harness
+// reviews a step against what its user asked for and allowed, and a run has no user: these
+// say whose words are the user's.
+type AutoMode struct {
+	// People are the handles of the people whose words count as the user's, the first
+	// the one the work is for where a person asked for it. Nobody else's do, an agent's
+	// least of all. Empty where the company has nobody who may allow a step.
+	People []string
+
+	// Job is the seat's standing work and the company's rules in their own words, on one
+	// line, "" for none: said once and for all by the people who run the company. The
+	// review is shown no system text ([RunRequest.System]), which holds them too.
+	Job string
+}
 
 // SkillNamespace is what a run's harness lists every skill of
 // [RunRequest.Skills] under: `crewlet:<name>` ([Skill.Listed]).

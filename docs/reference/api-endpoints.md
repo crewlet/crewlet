@@ -2821,7 +2821,7 @@ Connecting an integration puts a credential into the fleet's sealed secret store
 | Field | What it is |
 |---|---|
 | `summary` | One sentence on what connecting the tool does, which the form opens with |
-| `prepare` | The steps to take at the third-party app, in order: `id` (the step's name in its guide, kept when steps are added or moved), `text` (imperative, one sentence, as [vendor text](#vendor-text)), `grants` (the permissions, roles or scopes to grant, in the app's own words), `yields` (the field the step produces a value for), `asks` (the form's fields the step is answered with), `optional` (the setup works without it), `per_agent` (taken once for each agent, on its own row or block) and `done` (the company is past it: the field it yields holds a value that resolves, the integration it connects first is connected, or a later step is done; the first step not done is the one the company is on) |
+| `prepare` | The steps to take at the third-party app, in order: `id` (the step's name in its guide, kept when steps are added or moved), `text` (imperative, one sentence, as [vendor text](#vendor-text)), `grants` (the permissions, roles or scopes to grant, in the app's own words), `yields` (the field the step produces a value for), `asks` (the form's fields the step is answered with), `optional` (the setup works without it), `per_agent` (taken once for each agent, on its own row or block), `needs` (the integration it connects first), with `needs_name` (what people call it) and `connected` (whether it is), and `done` (the company is past it: the field it yields holds a value that resolves, the integration it connects first is connected, or a later step is done; the first step not done is the one the company is on) |
 | `caution` | `{"title", "body"}`: the one risk the tool's credential carries, absent where none is worth a warning |
 | `hint` | A requirement's one line, under fifteen words, as [vendor text](#vendor-text): what the value is and where it is found |
 | `more` | What a person may want once about the field, behind a disclosure, as vendor text: where else it is shown, what a check covers |
@@ -2852,7 +2852,7 @@ A `secret`'s **credential** is never echoed. Its `value` carries the field's `${
 
 #### An installed module's connection
 
-A connection to a [module](../getting-started/configuration.md#modules) the company installed answers like every other, under its own name, and a module nobody connected yet under the module's. Its form is the module's own. It also carries `module`:
+A connection to a [module](../getting-started/configuration.md#modules) the company installed answers like every other, under its own name, and a module nobody connected yet under the module's. So does a [product](../getting-started/configuration.md#connecting-a-modules-products) nobody connected yet, where one connection alone can be its base; its first step is to set that one up. Its form is the module's own. It also carries `module`:
 
 ```json
 "module": {
@@ -2900,7 +2900,7 @@ A connection to a [module](../getting-started/configuration.md#modules) the comp
 
 **A second account at the same app is a second connection, under a name you choose.** Until it's made, ask for it with the module it is to: `?module=stripe` on `GET /setup/integrations/stripe_eu` answers the module's empty form, and the same on its `verify`, `settings`, `draw` and `inputs` tests, draws and saves it under that name. A name that is taken or can't be one is `400 validation_error` at `integrations.<name>`. Leave `module` out once the connection is there. **A product** is asked for the same way, with the connection it is to rest on: `?base=acme` on `GET /setup/integrations/acme_ads`, and `&product=acme_ads` too under another name.
 
-A module whose package this node hasn't read yet is `503 unavailable`, naming it. A name that is neither an integration's nor a module's is `404 unknown_kind`.
+A module whose package this node hasn't read yet is `503 unavailable`, naming it. A name that is neither an integration's nor a module's is `404 unknown_kind`, and so is a product's where its name alone doesn't say what it would be connected to: its base isn't there yet, there are several, or it is connected under another name. `detail` says which.
 
 ### Supplying them
 
@@ -8990,9 +8990,12 @@ The held call `{id}` whole, for whoever may answer it: `{"id", "server",
 `card` is what a spend, public or admin act comes to as it reads now, and null
 for any other call or where it could not be read. Of an installed module's
 call it holds, in `does`, the call in one line and, in `sends`, each request
-Allow once sends: `{method, address, as, own, where, header, body}`, `as` naming
-how it is signed, `own` whether it goes out in the agent's own name, and `where`
-the words it is signed for, by name, such as whose project it is for. Its `files`
+Allow once sends: `{method, address, as, own, where, header, body, undo}`, `as`
+naming how it is signed, `own` whether it goes out in the agent's own name, and
+`where` the words it is signed for, by name, such as whose project it is for. An
+id that only an earlier request brings stands in an address or a body by its
+name, `{draft.id}`. `undo` is true of the last one where that is sent only if the
+others stop before the end, to throw away what they began. Its `files`
 are those the requests have in them, each where a `body` says so: `{label, type,
 size, sha256, artifact, path, version}`, `version` the artifact's that has it, 0
 for an asset. Its `acts` are what the agent said, or each change its program
@@ -11219,7 +11222,7 @@ Every count is over **one window**, from `traffic_since` (inclusive) to the inst
 }
 ```
 
-`tools` is **one roll-up per tool** this build serves (`slack`, `atlassian` for the organization, Confluence, Jira and the Forge relay, `google_cloud`, `ssh`), configured or not, then one per [module](../getting-started/configuration.md#modules) the company installed and per connection to one, by its name. `state` is `attention` (a person has to act), `not_connected` (configured and not working yet with nobody owing anything, or this node could not read the status), `connected` or `not_in_use` (no block, or every block switched off; `label` says which). `label` is the state in a reader's words, `reason` one sentence on why, `surface` the surface it was taken from. The rules are [One state per tool](../concepts/integration-reconcile.md#one-state-per-tool).
+`tools` is **one roll-up per tool** this build serves (`slack`, `atlassian` for the organization, Confluence, Jira and the Forge relay, `google_cloud`, `ssh`), configured or not, then one per [module](../getting-started/configuration.md#modules) the company installed, per connection to one and per product that could be connected under its own name, by its name. `state` is `attention` (a person has to act), `not_connected` (configured and not working yet with nobody owing anything, or this node could not read the status), `connected` or `not_in_use` (no block, or every block switched off; `label` says which). `label` is the state in a reader's words, `reason` one sentence on why, `surface` the surface it was taken from. The rules are [One state per tool](../concepts/integration-reconcile.md#one-state-per-tool).
 
 Every reconcile finding carries `label`, the finding in a few words: its `title` where it has one, else its kind's own words about its `subject` ("An agent identity could not be created for sre"). A finding of kind `credential_expiring` carries `expires_at`, the instant the credential stops working, and one whose `subjects` list its record cut carries `subjects_omitted`, how many more it is about. Each `reconcile` carries `findings_omitted` (findings its record dropped from the end of `findings` to fit), `seat_findings_omitted` (an agent's own it kept without their words, which the agent's row draws), `words_omitted` (any other it kept without its title, detail, remedy and link), each finding counted once, and `findings_unread` (true where the findings could not be read beside the status, `findings` then empty until the next read); see [What a surface's records keep](../concepts/integration-reconcile.md#what-a-surfaces-records-keep).
 
