@@ -31,13 +31,15 @@ type Want struct {
 	Domain string
 	// Server is the mail server's own name, which email comes in at. Empty is mx. and Domain.
 	Server string
-	// Outgoing is the name it says when it sends, and empty where that is Server.
+	// Outgoing is the name it says when it sends, and empty where that is Server. Where it is
+	// another one email leaves from another address than it comes in at, as behind a load balancer.
 	Outgoing string
 	// Relay is the mail server of somebody else's that the company's email leaves through, and
 	// empty where it goes straight to the receivers' own.
 	Relay string
 	// Addresses are the IPv4 addresses that the mail servers have, and send from without a
-	// Relay. None where nobody knows them.
+	// Relay. None where nobody knows them. Beside an Outgoing they are where email leaves from
+	// alone, and nobody here knows where it comes in.
 	Addresses []netip.Addr
 	// Own is the one address that [Judge] answers for, where a server asks for itself: what
 	// another one lacks is no fault of its. The zero address is all of them.
@@ -53,6 +55,9 @@ func (w Want) whole() Want {
 	w.Outgoing = cmp.Or(strings.ToLower(w.Outgoing), w.Server)
 	return w
 }
+
+// apart is whether email leaves by another name than it comes in at, for w with every name in it.
+func (w Want) apart() bool { return w.Outgoing != w.Server }
 
 // sends is the addresses that an email has to be proven from, none where nobody knows them.
 func (w Want) sends() []netip.Addr {
@@ -119,14 +124,22 @@ func Entries(w Want) []Entry {
 	return out
 }
 
-// leads is the A entries, one for each address, or one without where none is known.
+// leads is the A entries, one for each address, or one without where none is known. Where email
+// leaves by another name that one has the addresses, and nobody here knows the other's.
 func leads(w Want) []Entry {
-	if len(w.Addresses) == 0 {
-		return []Entry{{Test: TestA, Type: "A", Name: w.Server}}
+	none := []Entry{{Test: TestA, Type: "A", Name: w.Server}}
+	if w.apart() && w.Relay != "" {
+		return none
 	}
-	out := make([]Entry, 0, len(w.Addresses))
+	var out []Entry
 	for _, address := range w.Addresses {
-		out = append(out, Entry{Test: TestA, Type: "A", Name: w.Server, Value: address.String()})
+		out = append(out, Entry{Test: TestA, Type: "A", Name: w.Outgoing, Value: address.String()})
+	}
+	switch {
+	case w.apart() && len(out) == 0:
+		return append(none, Entry{Test: TestA, Type: "A", Name: w.Outgoing})
+	case w.apart() || len(out) == 0:
+		return append(none, out...)
 	}
 	return out
 }
@@ -134,18 +147,26 @@ func leads(w Want) []Entry {
 // spf is the SPF entry that lists the mail servers and nobody else, or "" for a relay, whose
 // servers its own pages name.
 func spf(w Want) string {
+	as := ""
+	if w.apart() {
+		as = neutral
+	}
 	switch {
 	case w.Relay != "":
 		return ""
 	case len(w.Addresses) == 0:
-		return "v=spf1 a:" + w.Outgoing + " -all"
+		return "v=spf1 " + as + "a:" + w.Outgoing + " -all"
 	}
 	record := "v=spf1"
 	for _, address := range w.Addresses {
-		record += " ip4:" + address.String()
+		record += " " + as + "ip4:" + address.String()
 	}
 	return record + " -all"
 }
+
+// neutral is what SPF says of an address that proves nothing and is no forger's either (RFC 7208,
+// section 8.2).
+const neutral = "?"
 
 // split is value in pieces, nil where it is one.
 func split(value string) []string {

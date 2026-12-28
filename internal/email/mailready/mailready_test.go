@@ -165,8 +165,8 @@ func sent(t *testing.T, w Want) (mailproof.Envelope, []byte) {
 }
 
 // THE ENTRIES PROVE THE COMPANY'S OWN EMAIL AS THEY ARE PRINTED, to whoever checks it: by the
-// address it comes from and by its signature, each without the other. And with them there,
-// nothing is left to do.
+// address it comes from and by its signature, each without the other, and by the signature alone
+// where others may send from that address too. And with them there, nothing is left to do.
 //
 // Mutation: leave an address out of the SPF entry, print the key with a blank, or judge the
 // entries by what they say.
@@ -196,10 +196,15 @@ func TestThePrintedEntriesProveOurOwnEmail(t *testing.T) {
 			z = z.with("A "+theMX, one.String()).with("PTR "+one.String(), theMX+".")
 			w.Addresses = from
 		}
+		both := mailproof.Yes
+		if w.Outgoing != "" {
+			both = mailproof.No
+			z = z.with("A "+theMX, elses.String()) // where email comes in, which its owner knows
+		}
 		for _, address := range from {
 			envelope, message := sent(t, w)
 			envelope.Client = address
-			if r, err := mailproof.Check(t.Context(), z, envelope, message); err != nil || r.Proven != mailproof.Yes || r.Both != mailproof.Yes ||
+			if r, err := mailproof.Check(t.Context(), z, envelope, message); err != nil || r.Proven != mailproof.Yes || r.Both != both ||
 				r.DMARC.Policy != mailproof.PolicyReject {
 				t.Errorf("%s: an email from %s is proven %q, by both %q, %v", name, address, r.Proven, r.Both, err)
 			}
@@ -260,6 +265,94 @@ func TestWhatIsEntered(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("to enter are\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// WHERE EMAIL LEAVES BY ANOTHER NAME IT LEAVES FROM AN ADDRESS THAT OTHERS CAN SEND FROM TOO, as that of a
+// cluster's gateway. So the SPF entry names it and proves nothing by it, and whoever else is there
+// doesn't pass for an agent. That name and its address lead to each other. Where email comes in nobody
+// here knows, and it is said to be missing in words for whoever does.
+//
+// Mutations, each red: print `ip4:` for it; take an entry that says yes to it for right; look for the
+// address at the name that email comes in at; leave out either name's entry.
+func TestAnOutgoingNameHasEntriesOfItsOwn(t *testing.T) {
+	t.Parallel()
+	w := want(one)
+	w.Outgoing = "Out.agents.example.com"
+	const out = "out.agents.example.com"
+	var got []string
+	for _, e := range Entries(w) {
+		if e.Test != TestDKIM {
+			got = append(got, e.String())
+		}
+	}
+	if want := []string{
+		"MX agents.example.com 10 mx.agents.example.com.", "A mx.agents.example.com", "A out.agents.example.com 93.184.215.14",
+		"TXT agents.example.com v=spf1 ?ip4:93.184.215.14 -all", "TXT _dmarc.agents.example.com v=DMARC1; p=reject; aspf=s",
+		`CAA agents.example.com 0 issue ";"`, "PTR 93.184.215.14 out.agents.example.com.",
+	}; !slices.Equal(got, want) {
+		t.Errorf("to enter are\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	blind := w
+	blind.Addresses = nil
+	if entries := Entries(blind); entries[2].String() != "A "+out || entries[3].Value != "v=spf1 ?a:"+out+" -all" {
+		t.Errorf("of an address that nobody knows is printed %v and %v", entries[2], entries[3])
+	}
+	z := entered(Entries(w)).with("A "+theMX, elses.String())
+	if got := Passes(t.Context(), w.Domain, []netip.Addr{one}, z); got != mailproof.No {
+		t.Errorf("that somebody else at that address passes for an agent is %q", got)
+	}
+	relayed := w
+	relayed.Relay = "smtp.relay.example"
+	spf := "TXT " + w.Domain
+	for name, c := range map[string]struct {
+		w      Want
+		dns    zone
+		test   string
+		answer coord.MailAnswer
+		says   []string
+	}{
+		"as printed":                    {w, z, TestA, coord.MailYes, []string{theMX + " points to " + elses.String(), out + " to " + one.String()}},
+		"no address to come in at":      {w, z.with("A " + theMX), TestA, coord.MailNo, []string{theMX + " has no A entry", "load balancer", "`A " + theMX + " ADDRESS`"}},
+		"one inside a network":          {w, z.with("A "+theMX, "10.0.0.5"), TestA, coord.MailCantTell, []string{"10.0.0.5"}},
+		"no entry for the outgoing one": {w, z.with("A " + out), TestA, coord.MailNo, []string{"`A " + out + " " + one.String() + "`"}},
+		"one that leads elsewhere":      {w, z.with("A "+out, elses.String()), TestA, coord.MailNo, []string{"doesn't point there", "`A " + out + " " + one.String() + "`"}},
+		"an address nobody knows yet":   {blind, z, TestA, coord.MailCantTell, []string{out}},
+		"behind a relay":                {relayed, z.with("A " + out), TestA, coord.MailYes, []string{theMX + " points to " + elses.String()}},
+		"the entry of it":               {w, z, TestSPF, coord.MailYes, []string{one.String(), "signature"}},
+		"an entry that says yes":        {w, z.with(spf, "v=spf1 ip4:"+one.String()+" -all"), TestSPF, coord.MailNo, []string{"whoever else sends from there", "`?ip4:" + one.String() + "`"}},
+		"one that refuses it":           {w, z.with(spf, "v=spf1 ?ip4:"+two.String()+" -all"), TestSPF, coord.MailNo, []string{"it refuses " + one.String(), "`?ip4:" + one.String() + "`"}},
+		"one that lets everybody":       {w, z.with(spf, "v=spf1 ?ip4:"+one.String()+" +all"), TestSPF, coord.MailNo, []string{"everybody"}},
+		"the reverse name":              {w, z, TestReverse, coord.MailYes, []string{out}},
+		"of the other name":             {w, z.with("PTR "+one.String(), theMX+"."), TestReverse, coord.MailNo, []string{"Set it to " + out}},
+	} {
+		tests := Judge(t.Context(), c.w, c.dns)
+		at := slices.IndexFunc(tests, func(got coord.MailTest) bool { return got.Name == c.test })
+		if got := tests[at]; got.Answer != c.answer || len(got.Said) > coord.MaxMailSaidBytes {
+			t.Errorf("%s: %+v, want %s", name, got, c.answer)
+		} else {
+			for _, want := range c.says {
+				if !strings.Contains(got.Said, want) {
+					t.Errorf("%s: it doesn't say %q: %s", name, want, got.Said)
+				}
+			}
+		}
+	}
+	// Which server is the mail server the name doesn't say then, only whether anybody can come.
+	for name, c := range map[string]struct {
+		dns    zone
+		answer coord.MailAnswer
+	}{"it leads somewhere": {z, coord.MailYes}, "nowhere": {z.with("A " + theMX), coord.MailNo},
+		"inside a network": {z.with("A "+theMX, "10.0.0.5"), coord.MailCantTell}} {
+		if got := Here(t.Context(), w, c.dns); got.Answer != c.answer || len(got.Said) > coord.MaxMailSaidBytes {
+			t.Errorf("%s: %+v, want %s", name, got, c.answer)
+		}
+	}
+	// Of two servers that send, the one whose address the outgoing name has is the one that is meant.
+	pair := w
+	pair.Addresses = []netip.Addr{one, two}
+	if got := Named(t.Context(), pair, z); !slices.Equal(got.Addresses, []netip.Addr{one}) {
+		t.Errorf("the entries are about %v", got.Addresses)
 	}
 }
 
