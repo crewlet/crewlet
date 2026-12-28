@@ -48,7 +48,7 @@ export interface SettingRow {
 }
 
 /** One value of a `choice`, and what a person calls it. */
-export interface ChoiceOption {
+interface ChoiceOption {
   value: string;
   title: string;
 }
