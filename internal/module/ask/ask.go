@@ -380,6 +380,12 @@ func (a *Asker) looks(ctx context.Context, within time.Duration) (may allowed, a
 	return may, as, all, nil
 }
 
+// value is what a place holds as the definition reads it ([module.Definition.Value]): agent's,
+// or the company's where none is named.
+func (a *Asker) value(ctx context.Context, agent, place string) (any, bool, error) {
+	return a.Definition.Value(place, func(place string) (any, bool, error) { return a.Stored(ctx, agent, place) })
+}
+
 // values are agent's, or the company's where none is named. whole is written each of
 // them as it is, a secret's own text too.
 func (a *Asker) values(ctx context.Context, agent string, whole io.Writer) (Values, error) {
@@ -392,7 +398,7 @@ func (a *Asker) values(ctx context.Context, agent string, whole io.Writer) (Valu
 	}
 	out := Values{}
 	put := func(name string, secret bool) error {
-		v, ok, err := a.Definition.Value(half+name, func(place string) (any, bool, error) { return a.Stored(ctx, agent, place) })
+		v, ok, err := a.value(ctx, agent, half+name)
 		if err != nil || !ok || v == nil {
 			return err
 		}

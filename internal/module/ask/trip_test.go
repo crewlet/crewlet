@@ -148,6 +148,38 @@ func TestATripLeadsWhereItsDefinitionSays(t *testing.T) {
 	}
 }
 
+// TestATripLeadsWhereAnAnswerSays holds that a host is what the company's answer makes of it, or
+// the default of a question that nobody answered.
+func TestATripLeadsWhereAnAnswerSays(t *testing.T) {
+	file := strings.NewReplacer("hosts: [api.robots.example.com]", `hosts: ["{company.region.site}.robots.example.com"]`,
+		`"https://console.robots.example.com/robots"`, `"{company.console}/robots"`, "  settings:\n    key:", `  settings:
+    console: {kind: url, label: Console, default: "https://console.robots.example.com"}
+    region:
+      kind: choice
+      label: Region
+      default: us
+      options:
+        - {value: eu, label: Europe, with: {site: eu-1}}
+        - {value: us, label: United States, with: {site: us-1}}
+    key:`).Replace(moduletest.Visits())
+	for _, c := range []struct {
+		region, leads string
+		there         bool
+	}{
+		{"eu", "https://eu-1.robots.example.com", true}, {"eu", "https://us-1.robots.example.com", false},
+		{"", "https://us-1.robots.example.com", true}, {"", "https://eu-1.robots.example.com", false},
+		{"", console, true},
+	} {
+		b := benchOf(t, []byte(file))
+		b.Addresses = func(string) Addresses { return Addresses{Back: "https://crewlet.example.com/trips/meter_eu"} }
+		b.stored["company.region"] = c.region
+		_, err := b.setOut(t, says(`{"open":"`+c.leads+`/approve?state=`+tripState+`"}`, nil))
+		if (err == nil) != c.there || err != nil && !strings.Contains(err.Error(), "leads to "+c.leads+", which is none of the definition's hosts") {
+			t.Errorf("with the region %q a trip to %s says %v", c.region, c.leads, err)
+		}
+	}
+}
+
 // TestATripOnlyLooks holds that somebody who only presses a button has changed nothing at
 // the vendor yet.
 func TestATripOnlyLooks(t *testing.T) {
