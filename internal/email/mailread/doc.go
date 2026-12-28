@@ -144,11 +144,12 @@
 //
 // NOTHING IS GUESSED. Where a document can't be read, the copy says why: it is broken, it opens
 // only with a password, it has only pictures, it does not say what its letters are, there is
-// more in the message than is read, or two programs show different things of it. So does a PDF
-// whose tables of places lead to other objects than a look through the file, which is what a
-// program does that finds a fault in them, and what a fault is, each decides for itself. What a
-// program shows of a document is in the copy, and so is what it
-// keeps from whoever reads it, marked as it is in a page. Hidden is besides
+// more in the message than is read, or programs show different things of it. That is said of a
+// PDF whose tables lead to other objects than a look through the whole file: a program takes
+// that look where it finds a fault in the tables, and each has its own idea of a fault.
+//
+// What a program shows of a document is in the copy, and so is what it keeps from whoever reads
+// it, marked as it is in a page. Hidden is besides
 //
 //   - what a box or a picture was put over ([SignCovered])
 //   - what was deleted while Word noted changes, and stands in the file still ([SignDeleted])
@@ -170,19 +171,30 @@
 // 2026-12-31. Where the file has no value for a formula, because a program works it out as it
 // opens the book, the formula is in a remark.
 //
-// PASSED OVER, beside what holds for a page, are in an office file a picture or a box over a
-// text, what stands behind all slides and the text on it, the looks of a table by its style, of
-// a cell by a condition, shades of a color of the theme, and the styles of drawings in the form
-// of before 2010; in a PDF letters that are drawn as lines, boxes that are no upright
-// rectangles, masks and the ways to mix colors, and layers that a rule switches; and in all of
-// them a font that draws a letter as another one, or as nothing. What stands in a file and no
-// program shows on a page is not in the copy at all: its properties, names that it uses inside,
-// its scripts.
+// PASSED OVER, beside what holds for a page, are
 //
-// There is a reader here since there is none to take that could stay. Chrome's own can be had as
-// WebAssembly. It adds 7 MB to the engine, takes 0.6 seconds and 200 MB to start, which is for
-// every email with a PDF, and in a process that may not make code it reads a hundred pages in 90
-// seconds. Nor would it say what nobody sees.
+//   - in a PDF: text that is drawn as lines or stands in a picture, which is not read at all;
+//     masks, ways to mix colors, and layers that a rule switches; what other letters, dashed
+//     lines, tiles, or colors that don't run along a line lie over; a text in the color of the
+//     picture behind it. A cut to any other shape counts as one to the box around it
+//   - in a letter: a picture or a box over a text, since where a text stands takes laying it out
+//   - on a slide: what lies over a text and is no box, is smaller than the text's own, or can
+//     let something through, as many kinds of pictures can. A turned thing counts as if it were
+//     not, and where things come and go none lies over another
+//   - over the cells of a book: charts, groups, and what names only the cell that it begins at
+//   - in every office file: what stands behind all slides, with the looks that it gives them,
+//     the looks of letters by the style of their table and of a cell by a condition, shades of a
+//     color of the theme, and the styles of drawings in the form of before 2010
+//   - in all of them: a font that draws a letter as another one, or as nothing. Only one that is
+//     not in the file is found ([SignOtherLetters]).
+//
+// What stands in a file and no program shows on a page is not in the copy at all: its
+// properties, names that it uses inside, its scripts.
+//
+// The reader of PDFs is our own, because the one that could be had is too slow here. It is
+// Chrome's, as WebAssembly: it adds 7 MB to the engine, takes 0.6 seconds and 200 MB to start,
+// which is for every email with a PDF, and in a process that may not make code it reads a
+// hundred pages in 90 seconds. Nor would it say what nobody sees.
 //
 // # What is forgiven and what is not
 //
@@ -205,15 +217,15 @@
 // What is behind a budget is counted as cut, or the copy says that it is missing. Each limit
 // stands beside what it limits, with its reason.
 //
-// A DOCUMENT HAS ONE BUDGET FOR ALL THAT IS DONE WITH IT (reader.spend), since in a few bytes
-// it can name something long as often as it likes: a stream, a font, a style, the text of a
-// cell. Every loop over what stands in one asks for its share, which was measured, and ends
-// where nothing is left. All of it is about a second.
+// THE DOCUMENTS OF A MESSAGE SHARE ONE BUDGET for all that is done with them (reader.spend),
+// since in a few bytes one can name something long as often as it likes: a stream, a font, a
+// style, the text of a cell. Every loop over what stands in one asks for its share, which was
+// measured, and ends where nothing is left. All of it is about a second.
 //
-// Of 139 messages of up to 25 MB, each built to be the worst of its kind, the slowest takes 3
-// seconds (files with eleven thousand names each), and the one that takes the most memory needs
-// a process of 240 MB, the message in it (a style sheet of gradients with five hundred colors
-// each). Of the 58 with a document these are 2.6 seconds and 220 MB (letters that say a lot).
-// "go test -bench WorstMessages -benchtime 1x" measures both. These are of 28 December 2026,
-// linux/amd64, Go 1.27.5, each in a process of its own on four busy processors.
+// Of 157 messages of up to 25 MB, each built to be the worst of its kind, the slowest takes 3
+// seconds (files with eleven thousand names each), and none needs a process of more than 280 MB,
+// the message in it (a page of nothing but short lines). Of the 76 with a document these are 2.1
+// seconds (formats of numbers with a million letters each) and 240 MB (a PDF of texts that do
+// not end). "go test -bench WorstMessages -benchtime 1x" measures both. These are of 28 December
+// 2026, linux/amd64, Go 1.27.5, each in a process of its own on four busy processors.
 package mailread

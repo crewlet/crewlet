@@ -73,7 +73,7 @@ What is only odd turns nobody away. The checks are told of it: hidden text, a li
 
 Fixed rules come first, those against spam among them. Then a model reads every email, in and out, before it goes any further. It has no tool and no memory, sees only what Crewlet shows it, and answers one question with one word of a short list. Anything else is no answer, and without one an email waits: it is neither let in nor sent.
 
-Of an email that comes in the models get one text, and the agent the same: what a person would see who opens it, then what stands in its text, PDF, Word, Excel and PowerPoint files. What a person would not see is marked, such as white letters, a hidden row, or a sentence that was deleted and is still in the file. A file that nobody could read, as one with a password or a scan that is only a picture, is named with the reason.
+Of an email that comes in the models get one text, and the agent the same: what a person would see who opens it, then what stands in its text, PDF, Word, Excel and PowerPoint files. What Crewlet can tell that a person would not see is marked, such as white letters, a hidden row, or a sentence that was deleted and is still in the file. Not every way of hiding a text can be found. A file that nobody could read, as one with a password or a scan that is only a picture, is named with the reason.
 
 **An email that comes in** is fine, spam or an attack. An attack tries to make the agent do what its writer has no right to: it gives orders to an AI, plays somebody else, or wants secrets, other people's data, or money to go somewhere else. `checks.model` reads every email, and one is refused only where `checks.second_model` objects as well. The company's own people are stopped only where both say attack.
 
