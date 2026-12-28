@@ -975,7 +975,7 @@ func TestNoAnswerNeededEndsThePromise(t *testing.T) {
 			second := m.comes(email.WhoOutsider, "And a good evening.", first)
 			turnNow := m.turnOf(first, second)
 			later := m.comes(email.WhoOutsider, "One question though.", first)
-			m.set(func(m *mails) { m.off = errors.New("The company has no email at the moment.") })
+			m.set(func(m *mails) { m.off = errors.New("email is off") })
 			args := map[string]any{"reason": reason}
 			res := m.call(turnNow, builtin.CloseEmailTool, args)
 			if got := statusOf(t, res); got != "closed" {

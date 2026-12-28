@@ -379,20 +379,6 @@ func TestScheduleFollowUpSaysAHarnesssOwnSchedulingStartsNoTurn(t *testing.T) {
 	}
 }
 
-// callUnread calls a tool of email in a turn that goes on with work for whoever wrote one, and has
-// not read it.
-func callUnread(t *testing.T, ctx context.Context, name string, args map[string]any) tools.Result {
-	t.Helper()
-	m := newMails(t)
-	turn := m.turnOf(m.comes(email.WhoOutsider, "Where is my order?"))
-	turn.ConversationKey, turn.WakeIDs = "worklet:ENG-1", nil
-	res, err := m.tools[name].(tools.SeatCallable).CallForTurn(ctx, turn, args)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return res
-}
-
 // AN ANSWER NAMES ANOTHER TOOL ONLY TO A CALLER OFFERED IT (ADR-0214): a
 // stopped move's restore, a missing page's search, my_work's call that answers
 // a question and its pointer to the inbox, the lookup a refusal of an unknown
@@ -414,6 +400,16 @@ func TestAnAnswerNamesAnotherToolOnlyToACallerOfferedIt(t *testing.T) {
 	for i := range builtin.ToolAnswerBytes / 256 {
 		oversized.Assigned = append(oversized.Assigned, worklet.TaskRow{ID: fmt.Sprintf("t%d", i),
 			Key: fmt.Sprintf("ENG-%d", i), Title: strings.Repeat("a long title ", 24)})
+	}
+	mail := newMails(t)
+	unread := mail.turnOf(mail.comes(email.WhoOutsider, "Where is my order?")) // a turn that goes on with work for its writer
+	unread.ConversationKey, unread.WakeIDs = "worklet:ENG-1", nil
+	onEmail := func(t *testing.T, ctx context.Context, tool string, args map[string]any) tools.Result {
+		got, err := mail.tools[tool].(tools.SeatCallable).CallForTurn(ctx, unread, args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
 	}
 	for name, tc := range map[string]struct {
 		named string
@@ -468,10 +464,10 @@ func TestAnAnswerNamesAnotherToolOnlyToACallerOfferedIt(t *testing.T) {
 			return got
 		}},
 		"an email to answer that nobody read": {builtin.ReadEmailTool, func(t *testing.T, ctx context.Context) tools.Result {
-			return callUnread(t, ctx, builtin.SendEmailTool, map[string]any{"text": "It is on its way."})
+			return onEmail(t, ctx, builtin.SendEmailTool, map[string]any{"text": "It is on its way."})
 		}},
 		"an email to close that nobody read": {builtin.ReadEmailTool, func(t *testing.T, ctx context.Context) tools.Result {
-			return callUnread(t, ctx, builtin.CloseEmailTool, map[string]any{"reason": "needs_no_answer"})
+			return onEmail(t, ctx, builtin.CloseEmailTool, map[string]any{"reason": "needs_no_answer"})
 		}},
 		"a person looked up": {builtin.CallMeetTool, func(t *testing.T, ctx context.Context) tools.Result {
 			tool := registered(t, builtin.Deps{}, builtin.LookupColleagueTool)

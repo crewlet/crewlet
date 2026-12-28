@@ -96,7 +96,7 @@ func (t *readEmail) CallForTurn(ctx context.Context, turn *turnctx.Turn, args ma
 	if no != nil {
 		return *no, nil
 	}
-	if t.deps.On() != nil {
+	if t.deps.isOff() {
 		return refused(tools.RefusalForbidden, tool+" shows nothing: the company's email is off at the moment. What you have "+
 			"written is kept."), nil
 	}

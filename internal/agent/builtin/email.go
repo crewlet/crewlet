@@ -66,6 +66,9 @@ type EmailDeps struct {
 
 func (d EmailDeps) serves() bool { return d.Book != nil && d.On != nil && d.Finish != nil }
 
+// isOff is whether the company has no email now.
+func (d EmailDeps) isOff() bool { return d.On() != nil }
+
 // emailCandidates are a seat's tools for its email.
 func emailCandidates(d EmailDeps) []candidate {
 	return []candidate{
@@ -293,7 +296,7 @@ func (t *sendEmail) CallForTurn(ctx context.Context, turn *turnctx.Turn, args ma
 		Out: true, Kind: email.KindAnswer, Party: in.Party, Subject: in.Subject, Refers: in.Answering(), At: time.Now().UTC()},
 		text, slices.Concat(read.sources, read.theirs))
 	switch {
-	case err != nil && t.deps.On() != nil: // the company may have no address to send from any more
+	case err != nil && t.deps.isOff(): // the company may have no address to send from any more
 		return refused(tools.RefusalForbidden, tool+": nothing was sent or saved, since the company's email is off at the moment."), nil
 	case err != nil:
 		return nodeFailure(ctx, tool, err, "Could not get your answer ready", "Nothing was sent."), nil
@@ -374,8 +377,8 @@ func (t *sendEmail) read(ctx context.Context, turn *turnctx.Turn, talk mailTalk,
 		theirs = append(slices.Clone(theirs), in.ID)
 	}
 	for _, id := range theirs {
-		body, err := t.body(ctx, id)
-		if err != nil {
+		var body email.Body
+		if body, err = t.body(ctx, id); err != nil {
 			return readings{}, err
 		}
 		own.Read(body.Text)
@@ -458,7 +461,7 @@ const isOnEvery = 5 * time.Second
 func (t *sendEmail) await(ctx context.Context, stands email.Standing) (tools.Result, error) {
 	room := stands.Room
 	for {
-		if t.deps.On() != nil && (stands.State == email.StateChecking || stands.State == email.StateWaiting) {
+		if t.deps.isOff() && (stands.State == email.StateChecking || stands.State == email.StateWaiting) {
 			return jsonResult(emailStanding{"saved", "The company's email is off at the moment, so your answer is saved and waits. " +
 				"It leaves by itself once email is on again. Write no other one."})
 		}
