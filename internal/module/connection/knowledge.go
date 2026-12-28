@@ -79,14 +79,14 @@ func readScope(o *org.Organization) []string {
 	return knowledge.Scope(o.KnowledgeScope)
 }
 
-// itself reports an agent that can search with an account of its own: on there, known to
-// this node, and at an app whose requests an agent's own can sign.
+// itself reports an agent that can search with an account of its own: one that works with
+// it, known to this node, and at an app whose requests an agent's own can sign.
 func (w *Wiki) itself(seat *org.Role) bool {
 	if seat == nil || !slices.ContainsFunc(w.of.Module.Auths, func(a module.Auth) bool { return a.ForAgent() }) {
 		return false
 	}
 	agents, _ := w.with.Agents() // One that nobody read yet has no account of its own here.
-	return w.of.On(seat.Handle()) && slices.ContainsFunc(agents, func(a deliver.Agent) bool {
+	return w.of.HasOwn(seat.Handle()) && slices.ContainsFunc(agents, func(a deliver.Agent) bool {
 		return a.Handle == seat.Handle() && len(a.IDs) > 0
 	})
 }

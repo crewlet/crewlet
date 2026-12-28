@@ -181,7 +181,7 @@ func (a *Asker) Plan(ctx context.Context, agent string, t *module.Tool, args map
 	if err != nil {
 		return nil, err
 	}
-	may := allowed{agents: []string{agent}, within: planWithin}
+	may := allowed{agents: asked.Agent.signs(), within: planWithin}
 	p := &Plan{}
 	if err = a.ask(ctx, DoPlan, may, asked, p); err != nil {
 		return nil, err

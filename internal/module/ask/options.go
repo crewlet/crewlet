@@ -23,6 +23,10 @@ type OptionsQuestion struct {
 
 // OptionsAnswer is what an agent can be given now.
 type OptionsAnswer struct {
+	// Own is why no agent can get an account of its own now, where the company may choose
+	// ([module.Definition.CompanyOr]), and nil where one can.
+	Own *Closed `json:"own,omitempty"`
+
 	// Levels are the ones that can't be given, where the file has the levels, and
 	// all of them, least first, where the program lists them.
 	Levels []LevelOffer `json:"levels,omitempty"`
@@ -151,6 +155,12 @@ func (o *OptionsAnswer) judge(d *module.Definition) error {
 		return fmt.Errorf("has more than %d of something, or an entry for a grant that is no name", maxOf)
 	case len(o.Grants) > maxOffered:
 		return fmt.Errorf("offers more than %d grants", maxOffered)
+	}
+	if o.Own != nil && d.CompanyOr() == "" {
+		return errors.New("says that no agent can have its own account now, and the definition leaves no choice of that")
+	}
+	if err := o.Own.judge(); err != nil {
+		return err
 	}
 	if err := o.judgeLevels(d); err != nil {
 		return err

@@ -4111,6 +4111,15 @@
             "null"
           ]
         },
+        "identity": {
+          "description": "Who the agent works there as, where the module lets a company choose. own: an account of its own, which Crewlet makes. company: the company's account; one it had of its own is turned off and kept. Absent: what the module says of an agent that nobody chose for, which another version of it may say differently.",
+          "enum": [
+            "own",
+            "company",
+            "",
+            null
+          ]
+        },
         "level": {
           "description": "What the agent may do there: one of the levels the module has. Absent: the module's first, which is the least.",
           "maxLength": 200,

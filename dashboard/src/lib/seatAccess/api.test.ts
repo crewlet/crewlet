@@ -174,15 +174,3 @@ test("an identity is handed in to its own route, and given up with a DELETE ther
   expect(drop.url).toContain("/setup/integrations/meta_ads/access/seats/growth/meta_ads/identity");
   expect(drop.init.method).toBe("DELETE");
 });
-
-test("a save never sends an agent's identity, which only its own route changes", async () => {
-  const calls = stub(200, pagerAnswer());
-  await accessApi.save(
-    "meta_ads",
-    { growth: { meta_ads: { enabled: true, level: "read", identity: "own" } } },
-    "rev-7",
-  );
-  expect(JSON.parse(String(calls.at(-1)!.init.body))).toEqual({
-    seats: { growth: { meta_ads: { enabled: true, level: "read" } } },
-  });
-});

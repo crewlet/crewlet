@@ -1114,7 +1114,7 @@ Publishes every `.md` file under the folder, dot-folders left out, into [Conflue
 
 **Nothing is written until the whole folder can be.** Two files that are one page, pages that are under each other, a file without a title, a tool skill at a company that has them turned off, and a page of more than 512 KiB each end the run before the node is asked for anything. So does a space that the app doesn't have, or doesn't show to the company's account: all that are missing are named, and none is made.
 
-**A page is known by its title in its space**, in any case. One that is there is changed, never moved, and no label is taken from it. One renamed in the app is made a second time, and a title that two pages of the space have is reported, since which of them the file is can't be told. Somebody's edit in the moment of the import is not written over: that page is reported, and the next run writes it.
+**A page is known by its title in its space**, in any case. One that is there is changed to what the file says, never moved, and no label is taken from it. **What somebody edited in the app since the last run is replaced**, so take it into the file first. One renamed in the app is made a second time, and a title that two pages of the space have is reported, since which of them the file is can't be told. Somebody's edit in the moment of the import is not written over: that page is reported, and the next run writes it.
 
 **One page's failure costs no other.** Each page is a request of its own. The run says which pages the app didn't write and why, writes the rest, and exits non-zero.
 

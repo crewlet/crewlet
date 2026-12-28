@@ -367,7 +367,7 @@ The [reserved containers](#who-may-write-where) are **not** refused to it, unlik
 crewlet knowledge import <folder>
 ```
 
-A running node publishes each `.md` file under the folder with the company's own account: one whose head has a `trigger:` as a [tool skill](tool-skills.md) into the skills container, **every other file as a knowledge doc.** What the command refuses, reports and deletes is in the [CLI reference](../reference/cli.md#crewlet-knowledge-import).
+A running node publishes each `.md` file under the folder with the company's own account: one whose head has a `trigger:` as a [tool skill](tool-skills.md) into the skills container, **every other file as a knowledge doc.** What the command refuses, replaces, reports and deletes is in the [CLI reference](../reference/cli.md#crewlet-knowledge-import).
 
 Knowledge docs follow a **directory-based convention**; files are pure prose, no frontmatter required:
 

@@ -25,7 +25,7 @@ func (a *SeatAccessAPI) Identity(ctx context.Context, q setupapi.AccessQuery, ha
 	if !ok {
 		return seataccess.IdentityCheck{}, setupapi.ErrNoIdentity
 	}
-	if spec, ok := vendor.Catalog().Lane(lane); !ok || !spec.Identity.Offered() {
+	if spec, ok := vendor.Catalog().Lane(lane); !ok || len(spec.Identity.Ways) == 0 {
 		return seataccess.IdentityCheck{}, setupapi.ErrNoIdentity
 	}
 	var seat *seataccess.Seat
