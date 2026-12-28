@@ -239,7 +239,8 @@ type emailRoad interface {
 func (e *Engine) emailRoad() emailRoad {
 	straight := e.email.road
 	if straight == nil {
-		straight = &mailout.Road{Names: e.emailOutside().names, Carrier: e.emailProcesses()}
+		outside := e.emailOutside()
+		straight = &mailout.Road{Names: outside.names, Dial: outside.dial, Carrier: e.emailProcesses()}
 	}
 	return emailWayOut{engine: e, straight: straight}
 }

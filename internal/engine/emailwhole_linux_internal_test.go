@@ -21,7 +21,6 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/email"
-	"github.com/crewlet/crewlet/internal/email/mailout"
 	"github.com/crewlet/crewlet/internal/email/mailproof"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/email/smtptalk"
@@ -133,10 +132,9 @@ func TestAStrangersEmailIsAnswered(t *testing.T) {
 		ready := opts.email
 		opts.email = func(e *Engine) {
 			ready(e)
-			e.email.road = &mailout.Road{Names: e.emailOutside().names, Carrier: e.emailProcesses(),
-				Dial: func(ctx context.Context, _ string) (net.Conn, error) {
-					return new(net.Dialer).DialContext(ctx, "tcp", ada.at.Addr().String())
-				}}
+			e.email.world.dial = func(ctx context.Context, _ string) (net.Conn, error) {
+				return new(net.Dialer).DialContext(ctx, "tcp", ada.at.Addr().String())
+			}
 			c := *e.Company()
 			c.Models = models
 			e.epoch.current.Store(&c)
