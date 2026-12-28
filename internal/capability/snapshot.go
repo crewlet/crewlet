@@ -48,15 +48,15 @@ type Words struct {
 	ScopeNames  map[string]string
 }
 
-// WordsOf is lane's words as this build knows them with no session: the levels
-// its vendor fixes ([seataccess.KnownLevels]) and the permissions its catalog
+// WordsOf is lane's words as c's build and modules know them with no session: the
+// levels its vendor fixes ([seataccess.KnownLevels]) and the permissions its catalog
 // declares. A level the vendor lists live is named by its id unless the
 // caller hands in what a sync recorded ([RecordedWords]) or an offer read now
 // ([OfferedWords]).
 func WordsOf(c *config.Company, kind integration.Kind, lane seataccess.Lane) Words {
 	var w Words
 	w.Levels, _ = seataccess.KnownLevels(c, kind, lane)
-	if v, ok := seataccess.Lookup(kind); ok {
+	if v, ok := seataccess.VendorOf(c, kind); ok {
 		if spec, ok := v.Catalog().Lane(lane); ok {
 			w.Permissions = spec.Permissions
 		}

@@ -138,6 +138,8 @@ const (
 	// The box its conversation left, sealed to move, could not be restored yet
 	// ([Engine.waitForSealed]).
 	ruleSealed routeRule = "sealed"
+	// It is an email's, and email is off or who wrote can't be told ([Engine.standingEmails]).
+	ruleEmail routeRule = "email"
 )
 
 // routeRules is the closed set.
@@ -146,7 +148,7 @@ var routeRules = []routeRule{ruleConversation, ruleWorkItem, ruleRead, ruleWrote
 	ruleRun, rulePaused, ruleClosed, ruleSpent, ruleTooLarge, ruleOtherWhom,
 	ruleIntakeNow, ruleIntakeFinishFirst, ruleIntakeSaveUsage, ruleIntakeSameWork, ruleIntakeFailed, ruleIntakeDue,
 	ruleIntakeSpent,
-	ruleRoom, ruleQuota, ruleSealed}
+	ruleRoom, ruleQuota, ruleSealed, ruleEmail}
 
 // Valid reports whether r is one of [routeRules].
 func (r routeRule) Valid() bool { return slices.Contains(routeRules, r) }

@@ -1782,14 +1782,18 @@ func TestANodeAsksByWhatItGoesFor(t *testing.T) {
 
 // A NODE THAT WAITS OFFERS GOING AT ONCE ONLY WHERE THAT TAKES NO COPY AWAY that may be the only one with some
 // messages: where another's lacks what its own holds it says what that would cost, whatever it waits for, and
-// where they couldn't be compared that it may cost it.
+// where they couldn't be compared that it may cost it. Where its own copies may be the last whole ones, not to wait takes it
+// no further, so it says how to go on.
 //
 // Mutations: offer it alike whatever the copies are; or say it only where the copy is what it waits for; or say
-// at each asking how long the other has been up.
+// at each asking how long the other has been up; or have it forced past its last whole copies while others' lack messages, or
+// may turn out to.
 func TestAWaitingNodeSaysWhatNotWaitingCosts(t *testing.T) {
 	const atOnce = "it goes once that is over, or at once when it is told not to wait"
 	const costs = "it goes once that is over. Until no copy lacks what its own hold, it is not to be told to go without " +
 		"waiting: messages that only its copies hold may be lost then"
+	const force = "copy node-a's stream.store_dir now, while it runs, to be able to read afterwards what only it holds. Then restart it with " +
+		"crewlet fleet restart node-a -force, which can lose that: node-a no longer writes its copy of 1 stream, and it is the last whole one"
 	lack := map[string][]string{"T": {"node-c"}}
 	for name, tc := range map[string]struct {
 		queue comparedQueue
@@ -1818,6 +1822,14 @@ func TestAWaitingNodeSaysWhatNotWaitingCosts(t *testing.T) {
 		"for a copy of a mailbox":                           {queue: comparedQueue{lacking: lack, likely: []string{"T"}}, hint: atOnce + ", " + MayLose},
 		"for one of a mailbox and one of a log":             {queue: comparedQueue{lacking: map[string][]string{"T": {"node-c"}, "U": {"node-c"}}, likely: []string{"T"}}, hint: costs},
 		"for a restart of one that writes its list no more": {queue: comparedQueue{unlisted: []string{"node-c"}}, hint: atOnce},
+		"for another node, beside its last whole copy": {queue: comparedQueue{stopped: unwrittenOnA, last: lastKnown}, away: true,
+			hint: "it goes once that is over. If that takes too long, " + force},
+		"for another node, beside its last whole copy and one that lacks some": {queue: comparedQueue{stopped: unwrittenOnA, last: lastKnown,
+			lacking: lack}, away: true, hint: `it goes once that is over. If that takes too long, wait until the copies on "node-c" lack no more ` +
+			"messages that its own hold. If that doesn't end, " + force},
+		"for another node, beside its last whole copy and a first start": {queue: comparedQueue{stopped: unwrittenOnA, last: lastKnown,
+			uncompared: map[string][]string{"T": {"node-c"}}, settling: []shortcopy.Settling{{Member: "node-c", Up: time.Second, Starts: 1}}}, away: true,
+			hint: "it goes once that is over"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			logs := captureLogs(t)
@@ -1864,7 +1876,7 @@ func TestAWaitingNodeSaysWhatNotWaitingCosts(t *testing.T) {
 // go says so and waits, until it is told to come back. Forced, it goes.
 //
 // Mutations: judge the stop by what the broker refuses; refuse a restart as well, or a stop of one that
-// switched its streams off since.
+// switched its streams off since; or refuse the stop without a word of copies that the restart would cost.
 func TestANodeIsRestartedBeforeItIsStoppedWhereItsListStopped(t *testing.T) {
 	t.Parallel()
 	const why = "node-a no longer writes its list of streams and has to be restarted before it is stopped"
@@ -1893,6 +1905,14 @@ func TestANodeIsRestartedBeforeItIsStoppedWhereItsListStopped(t *testing.T) {
 			t.Errorf("the streams were read %d times for a stop that is refused whatever they say", q.read)
 		}
 		mustTake(t, e, restart)
+	})
+	synctest.Test(t, func(t *testing.T) {
+		_, e, q := fleet(t, slices.Concat(noList, unwrittenOnA))
+		q.last = lastKnown
+		_, err := e.orderSelf(t.Context(), stop, "node-a")
+		if unwritten, is := errors.AsType[*ListUnwritten](err); !is || unwritten.Last == nil || !unwritten.Last.Known() {
+			t.Errorf("a stop of a node whose copy of a stream is the last whole one too is answered with %v, which doesn't say so", err)
+		}
 	})
 	synctest.Test(t, func(t *testing.T) {
 		_, e, _ := fleet(t, noList)

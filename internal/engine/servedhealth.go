@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"sync"
@@ -48,6 +49,10 @@ type memo[T any] struct {
 	// reads counts the reads this memo made itself: a read path's broker cost.
 	reads atomic.Int64
 
+	// fresh is how old a held value may be before a read replaces it, zero for
+	// [servingRecheck].
+	fresh time.Duration
+
 	// now is the clock, for the cases that age a value; nil is the wall's.
 	now func() time.Time
 }
@@ -85,7 +90,7 @@ func (m *memo[T]) last() (T, time.Duration, bool) {
 }
 
 // serve is the value a read is answered with: a usable one younger than
-// [servingRecheck] as held; a usable one no older than stale as held, starting
+// [memo.fresh] as held; a usable one no older than stale as held, starting
 // ONE read to replace it that nobody waits for; otherwise it waits for that
 // read, no longer than ctx, and answers its failure.
 //
@@ -103,7 +108,7 @@ func (m *memo[T]) serve(ctx context.Context, stale time.Duration, usable func(T)
 	m.mu.Lock()
 	held, have := m.held, !m.at.IsZero() && usable(m.held)
 	age := m.clock().Sub(m.at)
-	if have && age < servingRecheck {
+	if have && age < cmp.Or(m.fresh, servingRecheck) {
 		m.mu.Unlock()
 		return held, nil
 	}

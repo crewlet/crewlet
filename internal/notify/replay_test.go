@@ -621,6 +621,48 @@ func TestARunningReplayTriesAgainWhatItMayReadLater(t *testing.T) {
 	}
 }
 
+// unlistedLetters is a queue whose dead letters cannot be listed while out is set.
+type unlistedLetters struct {
+	queue.EventQueue
+	out *atomic.Bool
+}
+
+func (q unlistedLetters) DeadLettersOn(ctx context.Context, subject string) ([]queue.Kept, error) {
+	if q.out.Load() {
+		return nil, fmt.Errorf("list the dead letters on %s: %w", subject, queue.ErrUnavailable)
+	}
+	return q.EventQueue.DeadLettersOn(ctx, subject)
+}
+
+// A COPY WHOSE SUBJECT COULD NOT BE LISTED IS DELIVERED ONCE IT CAN BE, though nothing
+// on the subject moved since: a pass that read none of its copies has done nothing, and
+// the count alone cannot tell it from one that has.
+//
+// Mutation: wait for the subject to move, and a copy kept before the start waits for
+// the next one.
+func TestARunningReplayListsAgainWhatItCouldNotList(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var out atomic.Bool
+		out.Store(true)
+		h := newService(t, func(o *notify.Options, h *harness) {
+			o.Parsers = []notify.Parser{recordParser{reads: laterField}}
+			o.DeadLetters = unlistedLetters{h.q, &out}
+		})
+		staged(t, h, "kept before the start", relayed(laterField, "op-60"))
+		start(t, h.svc)
+		if left := inboundLetters(t, h.q, notify.UnhandledSubject()); len(left) != 1 {
+			t.Fatalf("a replay that could not list left %d copies, want the one kept", len(left))
+		}
+
+		out.Store(false)
+		time.Sleep(notify.ReplayRetry + notify.ReplayPoll)
+		synctest.Wait()
+		if left := inboundLetters(t, h.q, notify.UnhandledSubject()); len(left) != 0 {
+			t.Errorf("a replay whose subject lists again left %d copies, want none", len(left))
+		}
+	})
+}
+
 // refusingWakes is a queue whose wakes the broker does not take while refusing
 // is set, and that refuses the wake tooLarge as too large, always.
 type refusingWakes struct {

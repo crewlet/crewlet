@@ -178,6 +178,10 @@ type Stopped struct {
 	Since      time.Time     `json:"since"`
 	// Process is what answered for the node until then, as [Failure.Process] is.
 	Process string `json:"process,omitempty"`
+	// LastCopies is of how many streams its broker may hold the last whole copy, which the next start
+	// may cut, and LastKnown whether those are known to be the last (coord.LastCopies).
+	LastCopies int  `json:"last_copies,omitempty"`
+	LastKnown  bool `json:"last_known,omitempty"`
 }
 
 // Waiting is what a caretaker is told of the engine it stands in for.

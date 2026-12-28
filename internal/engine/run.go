@@ -921,6 +921,7 @@ type Engine struct {
 	// envelopes such orders cross the fleet in, and stopNodeOrders withdraws the
 	// subject it takes them on.
 	orders         *nodeOrders
+	goingBack      atomic.Pointer[goesBackLater] // nil while nothing holds it ([Engine.GoBack])
 	nodeWire       *nodeOrderWire
 	stopNodeOrders queue.Unsubscribe
 
@@ -2968,6 +2969,9 @@ func (e *Engine) buildDispatcher(opts Options, backends *Backends) *Dispatcher {
 	}
 	if d.DelegatedRequests == nil {
 		d.DelegatedRequests = e.readDelegatedRequests
+	}
+	if d.StandingEmails == nil {
+		d.StandingEmails = e.standingEmails
 	}
 	if d.StaleWakes == nil {
 		d.StaleWakes = e.dropStaleWakes

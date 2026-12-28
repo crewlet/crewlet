@@ -27,6 +27,8 @@ import (
 // setting and offer, and what was filed, withdrawn and declined.
 type fakeGrantDesk struct {
 	mu        sync.Mutex
+	company   *config.Company
+	fleetErr  error
 	want      seataccess.Desired
 	opts      seataccess.Options
 	filed     []seataccess.GrantRequest
@@ -83,9 +85,13 @@ func (d *fakeGrantDesk) Granted(context.Context, string, string, bool) (bool, er
 	return d.granted, nil
 }
 
-// Fleet is the node's own clock, unmeasured.
-func (d *fakeGrantDesk) Company() *config.Company { return nil }
+func (d *fakeGrantDesk) Company() *config.Company { return d.company }
 
+func (d *fakeGrantDesk) FleetCompany(context.Context) (*config.Company, error) {
+	return d.company, d.fleetErr
+}
+
+// Fleet is the node's own clock, unmeasured.
 func (d *fakeGrantDesk) Fleet() fleettime.Clock { return fleettime.New(nil, nil) }
 
 func (d *fakeGrantDesk) Declined(_ context.Context, id, _ string) error {
@@ -113,9 +119,7 @@ func newGrantDesk() *fakeGrantDesk {
 }
 
 func grantDeps(trk *fakeTracker, desk *fakeGrantDesk) builtin.WorkDeps {
-	deps := accessDeps(trk)
-	deps.Grants = desk
-	return deps
+	return builtin.WorkDeps{Reader: trk, Writer: trk.as, Dependencies: trk.depends, Grants: desk}
 }
 
 // requestOf calls request_access's integration form as the CTO agent.

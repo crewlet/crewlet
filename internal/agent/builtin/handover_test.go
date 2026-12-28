@@ -472,6 +472,7 @@ func newSweepRig(t *testing.T) *sweepRig {
 			ProjectWriter: func(builtin.Actor) builtin.ProjectWriter { return trk },
 			Merges:        trk.merges, Moves: trk.moves, Dependencies: trk.depends,
 			Files: files, FileWriter: files.as, Objects: objects,
+			Grants: &fakeGrantDesk{company: hubCompany(t, "")},
 		},
 		Pages:        builtin.PageDeps{Reader: kb, Writer: kb},
 		Artifacts:    artifactDeps(arts, artifactChart{}, requesters{}),

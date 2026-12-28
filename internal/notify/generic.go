@@ -63,6 +63,9 @@ func (Generic) Provenance(n Inbound, parties Parties) Provenance {
 // format of its own has nothing to render a digest into.
 func (Generic) DigestBody(_, body string) string { return body }
 
+// DigestNote implements [Prompt]: nothing, its lead says all there is.
+func (Generic) DigestNote(map[string]string) string { return "" }
+
 // Build renders the notification and then tells the seat how to decide whether
 // it was asked for anything.
 //

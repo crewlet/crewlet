@@ -95,6 +95,9 @@ const conversation = "review"
 // DigestBody implements [notify.Prompt]: nothing; every review asks the same.
 func (Prompt) DigestBody(string, string) string { return "" }
 
+// DigestNote implements [notify.Prompt]: nothing, its lead says all there is.
+func (Prompt) DigestNote(map[string]string) string { return "" }
+
 // WakesActor implements [notify.Prompt]: never; a review names no actor.
 func (Prompt) WakesActor(notify.Inbound) bool { return false }
 

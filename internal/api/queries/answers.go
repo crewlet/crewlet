@@ -276,6 +276,10 @@ type Sources struct {
 	// unregistered.
 	Email EmailReader
 
+	// EmailBook is the book of the company's emails, as people read it (emails.go). Nil
+	// leaves `email_messages` and `email_message` unregistered.
+	EmailBook EmailBook
+
 	// Insights is the fleet's record of the operating insights the company
 	// shares (ADR-0119); nil leaves `diagnostics_insights` unregistered.
 	Insights insights.RecordStore
@@ -944,6 +948,12 @@ func Register(r *Registry, s Sources) {
 		// as the switch and the stop are: it names servers, their addresses and what
 		// each lacks.
 		r.Register("email_status", Requires(iam.GrantAdmin), s.emailStatus)
+	}
+	if s.EmailBook != nil {
+		// WHAT AN AGENT GOT AND SENT BY EMAIL, its leads' and an administrator's to read as
+		// its trail is, and no agent's and never Ask Crewlet's.
+		r.Register("email_messages", DecidedBy(authz.ActionEmailRead), s.emailMessages)
+		r.Register("email_message", DecidedBy(authz.ActionEmailRead), s.emailMessage)
 	}
 	if s.OperatorLimits != nil {
 		// WHAT WHATEVER RUNS THE ENGINE TELLS THE MEMBERS, everybody's,

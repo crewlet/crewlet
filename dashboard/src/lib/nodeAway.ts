@@ -118,6 +118,11 @@ export function awaySentence(a: AwayNode): string {
   return "";
 }
 
+/** What its next start can cost, as a sentence, and "" where nothing is known to. */
+export function awayWarning(a: Pick<AwayNode, "warning">): string {
+  return a.warning ? `${a.warning.charAt(0).toUpperCase()}${a.warning.slice(1)}.` : "";
+}
+
 /** Why a node can't be told `op` now, or "" where it can: what the engine would refuse. */
 export function notNow(op: WorkingNodeOp, a: AwayNode | undefined): string {
   if (!a || a.overdue || a.state === JOINING) return "";

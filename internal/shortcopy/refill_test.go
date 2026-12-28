@@ -296,8 +296,8 @@ func TestAStreamHaltedByACopyThatStandsStillNamesIt(t *testing.T) {
 		want string
 	}{
 		"another holds all that it does": {held("b", 266, 1, 266), `: the broker of "c" no longer writes its copy: restart that member, once its volume is well`},
-		"nobody else is whole": {held("b", 197, 70, 266), `: the broker of "c" no longer writes its copy: once its volume is well, stop that member, ` +
-			"copy its stream.store_dir, then start it"},
+		"nobody else is whole": {held("b", 197, 70, 266), `: the broker of "c" no longer writes its copy: copy its stream.store_dir while it runs, ` +
+			"then, once its volume is well, restart that member with crewlet fleet restart, which says when to force it"},
 	} {
 		r, own := threeCopies(held("a", 197, 70, 266), c.b, stopped(held("c", 266, 1, 266)), noon)
 		m := menderOf(r, t.TempDir())
