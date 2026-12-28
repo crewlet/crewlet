@@ -152,8 +152,8 @@ func property(tag, says string) dnsmessage.ResourceBody {
 	return &dnsmessage.UnknownResource{Type: caa, Data: append([]byte{0, byte(len(tag))}, tag+says...)}
 }
 
-// WHO MAY ISSUE A CERTIFICATE IS SAID BY A RECORD, and that there is none by a server that has
-// looked: whatever goes wrong there, nobody has said.
+// WHO MAY ISSUE A CERTIFICATE IS SAID BY ONE KIND OF RECORD, and that there is none by a server
+// that has looked: whatever goes wrong there, nobody has said.
 func TestWhetherARecordSaysWhoMayIssueCertificates(t *testing.T) {
 	const name = "agents.example.com"
 	says := func(code dnsmessage.RCode, has ...dnsmessage.ResourceBody) names {
@@ -171,6 +171,9 @@ func TestWhetherARecordSaysWhoMayIssueCertificates(t *testing.T) {
 	}{
 		"nobody may":                         {says(0, property("issue", ";")), true},
 		"some may, and one hears of it":      {says(0, report, property("ISSUE", "ca.example"), property("issue", "other.example")), true},
+		"one hears of it alone":              {says(0, report), false},
+		"for a name with a star alone":       {says(0, property("issuewild", ";")), false},
+		"a tag that is cut off":              {says(0, &dnsmessage.UnknownResource{Type: caa, Data: []byte("\x00\x05iss")}), false},
 		"no such record":                     {says(0), false},
 		"no such name":                       {says(dnsmessage.RCodeNameError), false},
 		"none, says one that asks no others": {says(hasNone), false},

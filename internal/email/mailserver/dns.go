@@ -129,10 +129,14 @@ func reverseName(ip netip.Addr) string {
 // caa is the type of a CAA record (RFC 8659), which dnsmessage has no name for.
 const caa = dnsmessage.Type(257)
 
-// HasCAA is whether name itself has a CAA record, which says who may issue a certificate for
-// it.
+// HasCAA is whether name itself has a CAA record that says who may issue a certificate for it.
+// That is one with the tag issue. One with another tag alone, as with iodef, forbids nobody
+// anything.
 func (a asker) HasCAA(ctx context.Context, name string) (bool, error) {
-	_, err := lookup(ctx, a, name, caa, func(*dnsmessage.UnknownResource) (struct{}, bool) { return struct{}{}, true })
+	_, err := lookup(ctx, a, name, caa, func(r *dnsmessage.UnknownResource) (struct{}, bool) {
+		// Its flags, the length of the tag, the tag, and what it says.
+		return struct{}{}, len(r.Data) > 6 && r.Data[1] == 5 && strings.EqualFold(string(r.Data[2:7]), "issue")
+	})
 	if isSilence(err) {
 		return false, err
 	}
