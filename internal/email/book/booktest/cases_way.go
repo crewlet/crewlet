@@ -878,6 +878,9 @@ func anEmailFromAnOldDomainNeverLeaves(w *world) {
 		if m := w.message(id); m.State != email.StateDropped || m.Reason != book.ReasonDomain || !w.isDue(id) {
 			w.Errorf("it is %q for %q, and its agent is told: %v", m.State, m.Reason, w.isDue(id))
 		}
+		if w.end(id, "", email.Outcome{State: email.StateDropped}); w.isDue(id) {
+			w.Error("its agent is told twice")
+		}
 	}
 	if m := w.message(in.ID); m.AnswerBy.IsZero() {
 		w.Error("nobody owes Tom an answer any more, and none was sent")

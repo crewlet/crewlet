@@ -3,6 +3,7 @@ package booktest
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"time"
 
@@ -29,6 +30,8 @@ var answerCases = []suiteCase{
 	{"AStoppedAnswerIsTheSentenceAtOnce", aStoppedAnswerIsTheSentence},
 	{"AThirdCopyNeverLeaves", aThirdCopyNeverLeaves},
 	{"ACheckWithoutAWordIsAskedAgainAndThenStops", aCheckWithoutAWord},
+	{"WhatIsCheckedInVainIsAskedLessAndLessAndThenStops", whatIsCheckedInVain},
+	{"WhatNobodyCanReadOrGetIsGivenUp", whatNobodyCanReadOrGet},
 	{"ADraftThatEndsItsServerIsStopped", aDraftThatEndsItsServer},
 	{"AWordOlderThanADayIsAskedAgain", aWordOlderThanADay},
 }
@@ -646,15 +649,6 @@ func aThirdCopyNeverLeaves(w *world) {
 func aCheckWithoutAWord(w *world) {
 	in := w.taken(tom, "maya")
 	id := w.written(w.draft(in))
-	for range 20 {
-		_, by := w.claim(id)
-		w.end(id, by, email.Outcome{Reason: "limit"})
-		w.is(id, email.StateChecking)
-		if w.isDue(id) {
-			w.Fatal("a model that can't be reached is asked again at once")
-		}
-		w.pass(5 * time.Minute)
-	}
 	for ask := 1; ask <= 3; ask++ {
 		_, by := w.claim(id)
 		w.end(id, by, email.Outcome{Silent: true, Due: w.time()})
@@ -665,6 +659,96 @@ func aCheckWithoutAWord(w *world) {
 	if m := w.message(id); m.Reason != book.ReasonSilent || len(w.sentences(in.ID)) != 1 {
 		w.Errorf("it was stopped for %q, with %d sentences", m.Reason, len(w.sentences(in.ID)))
 	}
+}
+
+// AN EMAIL COUNTS ONCE, HOWEVER OFTEN IT IS CHECKED. One that breaks a model off each time is
+// checked some thirty times in a day, the last ones an hour apart, and then goes no further. Time
+// in which nobody asked is none of that day: not while email was off, not while its server had to
+// stop, and not before its words of a day ago were let go.
+func whatIsCheckedInVain(w *world) {
+	id := w.written(w.unasked("maya", person("ada")))
+	failed := func() {
+		_, by := w.claim(id)
+		w.end(id, by, email.Outcome{Reason: "broke off"})
+	}
+	for range 60 { // Its server stops each time, for more than a day.
+		_, by := w.claim(id)
+		w.pass(30 * time.Minute)
+		w.end(id, by, email.Outcome{Due: w.time()})
+		w.is(id, email.StateChecking)
+	}
+	failed()
+	w.pass(3 * 24 * time.Hour) // Email is off.
+	began, checks := w.time(), 0
+	for ; w.message(id).State == email.StateChecking; checks++ {
+		failed()
+		m := w.message(id)
+		if rest := m.Due.Sub(w.time()); m.State == email.StateChecking && (rest < 5*time.Minute || rest > time.Hour) || checks == 60 {
+			w.Fatalf("after %d checks in vain it rests for %s", checks+1, rest)
+		}
+		w.at(m.Due)
+	}
+	if m, lasted := w.message(id), w.time().Sub(began); m.State != email.StateStopped || m.Reason != book.ReasonSilent || !w.isDue(id) ||
+		lasted < 23*time.Hour || lasted > 25*time.Hour || checks < 20 || checks > 40 {
+		w.Errorf("after %d checks in vain within %s it is %q for %q", checks, lasted, m.State, m.Reason)
+	}
+
+	old := w.written(w.unasked("maya", person("ada")))
+	w.check(old, email.WordSend)
+	w.pass(25 * time.Hour)
+	w.lost(errOf(w.book.Claim(w.Context(), w.message(old), "late")), "the first try with a word of yesterday")
+	_, by := w.claim(old)
+	w.end(old, by, email.Outcome{Reason: "broke off"})
+	w.is(old, email.StateChecking)
+}
+
+// AN EMAIL THAT NOBODY CAN READ, OR THAT ITS RECEIVER MUST NOT GET ANY MORE, NEEDS NO CLAIM TO END.
+// The first claim of an answer ends the promise to whoever waits, and this way he gets the
+// sentence. Of what nobody waits for the agent is told, and where a copy is out, that it may have
+// arrived. What another server works on goes on.
+func whatNobodyCanReadOrGet(w *world) {
+	givenUp := func(reason string) email.Outcome { return email.Outcome{State: email.StateStopped, Reason: reason} }
+	for _, word := range []email.Word{"", email.WordSend} { // Before its check, and after it.
+		for _, reason := range []string{book.ReasonLeft, book.ReasonUnread} {
+			in := w.taken(person("ada"), "maya")
+			answer, asked := w.written(w.draft(in)), w.written(w.unasked("maya", person("ada")))
+			for _, id := range []uuid.UUID{answer, asked} {
+				if word != "" {
+					w.check(id, word)
+				}
+				before := w.message(id)
+				if err := w.book.End(w.Context(), id, "", givenUp("busy")); err == nil || errors.Is(err, email.ErrLost) {
+					w.Errorf("an email can be given up for any reason: %v", err)
+				}
+				if now := w.message(id); !reflect.DeepEqual(now, before) {
+					w.Errorf("it was %+v and is %+v", before, now)
+				}
+				w.end(id, "", givenUp(reason))
+				if m := w.message(id); m.State != email.StateStopped || m.Reason != reason || w.isDue(id) != (id == asked) {
+					w.Errorf("given up as %q it is %q for %q, and its agent is to be told: %v", reason, m.State, m.Reason, w.isDue(id))
+				}
+			}
+			said := w.sentences(in.ID)
+			if m := w.message(in.ID); m.State != email.StateClosed || !m.AnswerBy.IsZero() || len(said) != 1 {
+				w.Fatalf("whoever waits for what is given up as %q has %d sentences, and the email is %q", reason, len(said), m.State)
+			}
+			if err := w.book.End(w.Context(), said[0].ID, "", givenUp(reason)); err == nil || errors.Is(err, email.ErrLost) || !w.isDue(said[0].ID) {
+				w.Errorf("the sentence itself is given up as %q: %v", reason, err)
+			}
+		}
+	}
+
+	id := w.written(w.unasked("maya", person("ada")))
+	_, by := w.claim(id)
+	w.lost(w.book.End(w.Context(), id, "", givenUp(book.ReasonUnread)), "giving up what another server checks")
+	w.end(id, by, email.Outcome{Word: email.WordSend})
+	_, by = w.claim(id)
+	w.lost(w.book.End(w.Context(), id, "", givenUp(book.ReasonLeft)), "giving up what another server delivers")
+	w.must(w.book.Ahead(w.Context(), id, by), "its last bytes")
+	w.end(id, by, email.Outcome{Unsure: true})
+	w.pass(5 * time.Minute)
+	w.end(id, "", givenUp(book.ReasonLeft))
+	w.is(id, email.StateUnsure)
 }
 
 // Something in an email ends the server that checks it, and the next one, and the next.
