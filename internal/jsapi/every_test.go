@@ -156,6 +156,42 @@ func TestTheLeadersAnswerIsHeardPastARefusal(t *testing.T) {
 	}
 }
 
+// NOTHING OF A QUESTION IS LEFT ONCE IT IS ANSWERED, and its answer comes in once, though the
+// client has asked something else before and listens on its shared inbox from then on: the broker
+// keeps the way back for as long as anybody listens on it.
+//
+// Mutation: hear the answers on an inbox under the client's shared one.
+func TestAnAnsweredQuestionLeavesNothingBehind(t *testing.T) {
+	t.Parallel()
+	srv, nc, js := domainBroker(t) // Whose client has published, and heard so on its shared inbox.
+	if err := jsapi.ServeEveryAnswer(srv); err != nil {
+		t.Fatal(err)
+	}
+	leader, err := jsapi.NewLeader(js, "LOG")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	kept, came := srv.SystemAccount().NumPendingAllResponses(), nc.Stats().InMsgs
+	const reads = 20
+	for range reads {
+		if _, err := leader.Last(ctx, "log.a"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The broker has taken in all the client sent, and the client all that was on its way.
+	if err := nc.FlushWithContext(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if left := srv.SystemAccount().NumPendingAllResponses() - kept; left != 0 {
+		t.Errorf("the broker keeps the way back of %d questions of %d, each of them answered", left, reads)
+	}
+	if n := nc.Stats().InMsgs - came; n != reads {
+		t.Errorf("%d messages came in for %d questions, want one each", n, reads)
+	}
+}
+
 // EVERY MEMBER SERVES EACH OF THEM ([jsapi.ServeEveryAnswer]), so none is put where only the first
 // answer comes back. AND WHERE NO MEMBER DOES, all of them go there and are answered as ever: a
 // leaf's member that is starting, or runs a build from before this, says that nobody serves it.

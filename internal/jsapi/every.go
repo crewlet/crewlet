@@ -88,13 +88,15 @@ func heard[T any](ctx context.Context, conn requester, subject string, req []byt
 }
 
 // listen puts req on subject and reads its answers until one is no refusal for want of a
-// leader. ON AN INBOX OF ITS OWN: the server keeps a question's return path until nobody
-// listens for it, and the client's shared inbox is listened on for as long as it is up.
+// leader. ON AN INBOX NOBODY ELSE LISTENS ON, so never one under the client's shared inbox
+// ([nats.Conn.NewRespInbox]), which is listened on for as long as the client is up: the server
+// keeps a question's return path until nobody listens for it, and an answer heard by two
+// comes in twice.
 func listen[T any](ctx context.Context, nc *nats.Conn, subject string, req []byte,
 	read func(*nats.Msg) (T, error)) (T, error) {
 
 	var none T
-	inbox := nc.NewRespInbox()
+	inbox := nc.NewInbox()
 	answers, err := nc.SubscribeSync(inbox)
 	if err != nil {
 		return none, err
