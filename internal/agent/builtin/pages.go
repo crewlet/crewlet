@@ -1052,9 +1052,26 @@ func (t *commentOnPage) CallForTurn(ctx context.Context, turn *turnctx.Turn, arg
 	// A PERSON IS ASKED ON A WORK ITEM, where the question carries a decision,
 	// or where the caller holds no comment tool, in a message.
 	if persons := askedInWords(actor.Kind == doclet.AuthorAgent, asks, "", in.Mentions, t.deps.Seats); len(persons) > 0 {
+		if refusal := nobodyAskedInWords(CommentOnPageTool, "asks", turn); refusal != nil {
+			return *refusal, nil
+		}
 		return *refusalOf(failed(fmt.Sprintf("%s: `asks` is true and this names a person (%s). %s "+
 			"If you only mention them here, set `asks` to false. Nothing was posted.",
 			CommentOnPageTool, words.And(persons), personAsked(tools.Offered(ctx), ", on the item it concerns")))), nil
+	}
+	if asks {
+		asked := slices.Clone(in.Mentions)
+		if in.ReplyTo != "" {
+			// "" FOR A COMMENT THE PAGE DOES NOT HOLD, whose writer is nobody known.
+			writer := ""
+			if i := slices.IndexFunc(detail.Comments, func(c doclet.Comment) bool { return c.ID == in.ReplyTo }); i >= 0 {
+				writer = detail.Comments[i].Author
+			}
+			asked = append(asked, writer)
+		}
+		if refusal := wordsAskAPerson(CommentOnPageTool, turn, asked...); refusal != nil {
+			return *refusal, nil
+		}
 	}
 	// WHAT A REPEAT IS DEPENDS ON THE CALLER. A seat's comment derives its
 	// key from the turn, and a person's retry from the request's key, so

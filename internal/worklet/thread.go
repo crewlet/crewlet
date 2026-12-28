@@ -66,6 +66,11 @@ type ResolvedThread struct {
 	// one the caller named or the one that was inferred.
 	Answers string
 
+	// RepliedAuthor is who wrote the comment [ThreadQuery.ReplyTo] names, whom
+	// words that ask are put to; "" for no reply, a comment the task does not hold,
+	// and an answer of a build that does not read it.
+	RepliedAuthor string
+
 	// AnswersDecision is the decision the answered ask carries, or nil: what
 	// a wake and the caller show beside the choice. Immutable once asked, so
 	// reading it outside the write's snapshot cannot go stale.
@@ -179,6 +184,9 @@ func (r *Reader) Thread(ctx context.Context, q ThreadQuery,
 				return err
 			}
 			out.Participants, out.Owing, out.Awaiting = participants, owing, awaiting
+			if out.RepliedAuthor, err = commentAuthor(ctx, tx, q.Task, q.ReplyTo); err != nil {
+				return err
+			}
 		}
 		var posted *PostedRemark
 		if q.Comment != "" {
@@ -225,6 +233,19 @@ func (r *Reader) Thread(ctx context.Context, q ThreadQuery,
 		return ResolvedThread{}, err
 	}
 	return out, nil
+}
+
+// commentAuthorStatement is who wrote one comment of a task.
+const commentAuthorStatement = `SELECT author FROM tracker_comments WHERE id = ? AND task_id = ?`
+
+// commentAuthor is who wrote comment id of task, "" where it holds none.
+func commentAuthor(ctx context.Context, tx *sql.Tx, task, id string) (string, error) {
+	var author string
+	err := tx.QueryRowContext(ctx, commentAuthorStatement, id, task).Scan(&author)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", fmt.Errorf("worklet: read who wrote comment %s: %w", id, err)
+	}
+	return author, nil
 }
 
 // threadParticipants is everyone already in ONE thread.

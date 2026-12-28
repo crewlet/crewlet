@@ -320,8 +320,8 @@ var takenNames = func() map[string]string {
 		"google": "google is the page that the engine's own Google integrations share",
 		"store":  "store is where the Integrations page lists what there is to install",
 	}
-	for _, own := range []string{"access_review", "alarms", "artifact", "atlas_drift", "chat", "code", "native",
-		"page", "work"} {
+	for _, own := range []string{"access_review", "alarms", "artifact", "atlas_drift", "chat", "code", "email",
+		"native", "page", "work"} {
 		names[own] = own + " is what the engine calls something of its own"
 	}
 	return names

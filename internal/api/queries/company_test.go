@@ -1507,6 +1507,9 @@ func TestAModulesDeliverySecretIsSaidWhereItStands(t *testing.T) {
 	inDocument := strings.NewReplacer(
 		"    signing_secret: {secret: true, make: token}\n", "",
 		`secret: "{company.signing_secret}"`, `secret: "{company.key}"`).Replace(moduletest.Desk)
+	besideAgents := strings.NewReplacer(
+		"webhook:\n  steps:\n", "webhook:\n  address: [agent, company]\n  steps:\n   agent: [Add its address.]\n   company:\n",
+		`secret: "{company.key}"`, `secret: {agent: "{agent.token}", company: "{company.key}"}`).Replace(inDocument)
 	for name, c := range map[string]struct {
 		file, settings  string
 		verifiable      []string
@@ -1519,6 +1522,7 @@ func TestAModulesDeliverySecretIsSaidWhereItStands(t *testing.T) {
 		"written, and unset":         {inDocument, `{key: "${DESK_KEY}"}`, []string{}, true, false},
 		"asked for, and not written": {inDocument, "{}", []string{}, false, false},
 		"of no use":                  {moduletest.Silent(), "{}", []string{}, nil, nil},
+		"beside each agent's own":    {besideAgents, "{}", []string{"desk"}, true, true},
 	} {
 		cfg, err := config.ParseCompanyDocument([]byte("name: Acme\n" + moduletest.Installed +
 			"integrations: {desk: {settings: " + c.settings + "}}\n"))

@@ -68,12 +68,22 @@ func TestAProgramIsToldWhoHasWhatAndWhoShould(t *testing.T) {
 	same(t, "the options' question", asked, `{"do":"options","until":"2026-12-27T05:01:00Z",`+base+`}`)
 
 	b.program[string(DoChange)] = says(`{}`, &asked)
-	if _, err := b.Change(t.Context(), ChangeQuestion{Change: "create", Step: 1, Steps: 2, Agent: ada(),
-		Have: &Seen{There: true, ID: "r-1"}, Before: []Before{{ID: "r-1", Made: "t-0"}}}, new(vault).keep); err != nil {
-		t.Fatal(err)
+	change := func() {
+		t.Helper()
+		if _, err := b.Change(t.Context(), ChangeQuestion{Change: "create", Step: 1, Steps: 2, Agent: ada(),
+			Have: &Seen{There: true, ID: "r-1"}, Before: []Before{{ID: "r-1", Made: "t-0"}}}, new(vault).keep); err != nil {
+			t.Fatal(err)
+		}
 	}
-	same(t, "a change's question", asked, `{"do":"change","until":"2026-12-27T05:01:00Z",`+base+`,"change":"create","step":1,"steps":2,"agent":`+isAda+`,
-		"have":{"there":true,"id":"r-1"},"before":[{"id":"r-1","made":"t-0"}]}`)
+	const said = `"change":"create","step":1,"steps":2,"agent":` + isAda + `,"have":{"there":true,"id":"r-1"},"before":[{"id":"r-1","made":"t-0"}]}`
+	change()
+	same(t, "a change's question", asked, `{"do":"change","until":"2026-12-27T05:01:00Z",`+base+`,`+said)
+	b.Addresses = func(agent string) Addresses {
+		return Addresses{Webhook: "https://crewlet.example.com/webhooks/meter_eu/" + agent}
+	}
+	change()
+	same(t, "a change's question, where agents are sent events", asked, `{"do":"change","until":"2026-12-27T05:01:00Z",`+base+`,
+		"webhook":"https://crewlet.example.com/webhooks/meter_eu/ada",`+said)
 }
 
 // TestOneAgentsWrongAnswerIsItsOwn holds that nothing said of one agent costs another

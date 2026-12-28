@@ -166,11 +166,12 @@ func meetRunIsParticipant(m meet.Meet, run sandbox.PendingRun) bool {
 
 // meetRuleNote is rule 4: a note into s's run in m, or into its run on m's
 // work, which joins m with it (#2823: "a seat already on that work joins in
-// that run"). A run in m that waits on its own calls takes it in its next job, for
-// which it waits ([meetWaits]); any other run of s in m or on its work that
-// reads no note now leaves the seat busy on the work, since a turn of its own
-// beside that run would duplicate it. The engine's word (from empty) leaves no
-// seat: it waits for that run ([meetWaits]). ok false is no run of s there.
+// that run") where m's work may join it ([mayJoinFor]). A run in m that waits
+// on its own calls takes it in its next job, for which it waits ([meetWaits]);
+// any other run of s in m or on its work that reads no note now leaves the seat
+// busy on the work, since a turn of its own beside that run would duplicate it.
+// The engine's word (from empty) leaves no seat: it waits for that run
+// ([meetWaits]). ok false is no run of s there.
 func meetRuleNote(m meet.Meet, s meetSeat, from string) (meetVerdict, bool) {
 	live := slices.DeleteFunc(slices.Clone(s.runs), func(run sandbox.PendingRun) bool { return run.Ending != nil })
 	if _, turn, _ := meet.ParseKey(s.key); turn != "" {
@@ -186,7 +187,7 @@ func meetRuleNote(m meet.Meet, s meetSeat, from string) (meetVerdict, bool) {
 		return meetLastNote(m, s, from, live)
 	}
 	for _, run := range live {
-		if onMeetWork(run, m) && s.takes(run) {
+		if onMeetWork(run, m) && s.takes(run) && mayJoinFor(whomOf(m.WorkingFor), runsFor(run)) {
 			return meetVerdict{act: meetNote, run: run, joins: true}, true
 		}
 	}

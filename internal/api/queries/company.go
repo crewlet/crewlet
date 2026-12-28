@@ -560,10 +560,12 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 // deliverySecretWritten reports whether the document has an answer for the
 // secret c's deliveries are proven with. inDocument is false where that secret
 // never stands there: one the engine makes or a vendor brings, and an agent's
-// own, are sealed, so only the node can say whether it holds one.
+// own, are sealed, so only the node can say whether it holds one. So it is
+// with an agent's address beside the company's, which delivers without it.
 func deliverySecretWritten(c *connection.Connection) (written, inDocument bool) {
-	place, _ := c.Module.Webhook.Proof.Secret.Only()
-	if setting, _ := c.Module.Find(place); setting == nil || c.Module.Webhook.Address == module.AddressAgent {
+	hook := c.Module.Webhook
+	place := hook.Proof.Secret[module.AddressCompany]
+	if setting, _ := c.Module.Find(place); setting == nil || hook.Has(module.AddressAgent) {
 		return false, false
 	}
 	anything := func(string) (string, bool) { return "set", true }

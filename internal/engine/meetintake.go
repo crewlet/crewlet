@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"cmp"
 	"context"
 	"log/slog"
 	"slices"
@@ -124,11 +123,11 @@ func (h meetHolder) says(ctx context.Context, company *Company, handle string, q
 	in := e.intakeOf(ctx, company, handle, runs)
 	takers := make([]intakeTaker, len(runs))
 	for i, run := range runs {
-		takers[i].takes = run.Ending == nil
+		takers[i].takes = run.Ending == nil && mayJoinFor(runsFor(h.caller), runsFor(run))
 	}
 	nameTakers(&in, takers)
 	in.Meet = &prompts.IntakeMeet{Caller: h.caller.AgentHandle, Leads: e.leadsSeat(ctx, h.caller.AgentHandle, handle),
-		Needed: slices.Contains(q.Needed, handle), For: cmp.Or(h.caller.Requester, h.caller.RequesterLogin),
+		Needed: slices.Contains(q.Needed, handle), For: requesterSaid(h.caller),
 		Item: itemOf(h.caller), Summary: q.Summary, Label: types.ColleagueLabel(h.caller.AgentHandle)}
 	verdict, err := e.askIntake(ctx, handle, in, runs)
 	e.noteIntake(ctx, handle, what, working, verdict, err)

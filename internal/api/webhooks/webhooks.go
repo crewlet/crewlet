@@ -432,6 +432,11 @@ type delivery struct {
 	// handle names the seat a per-seat delivery was addressed to.
 	handle string
 
+	// shared is a vendor whose copies of one event, one at each address, are ONE
+	// delivery: its parser wakes everybody the event names from whichever comes
+	// first. Any other's copy is for the seat it was addressed to alone.
+	shared bool
+
 	// forgeID is the Atlassian account behind a relayed Cloud event.
 	forgeID string
 
@@ -601,8 +606,15 @@ func (r *Receiver) release(ctx context.Context, d delivery) {
 //
 // The SOURCE is in it, so two third-party apps that happen to mint the same delivery
 // id do not suppress each other — a UUID from one and a sequence number from
-// another collide far more easily than either third-party app's own ids do.
-func claimKey(d delivery) string { return redeliver.DeliveryKey(d.source, d.key) }
+// another collide far more easily than either third-party app's own ids do. And so
+// is the agent whose own address it came to ([redeliver.DeliveryKey]), unless the
+// copies are one delivery.
+func claimKey(d delivery) string {
+	if d.shared {
+		return redeliver.DeliveryKey(d.source, "", d.key)
+	}
+	return redeliver.DeliveryKey(d.source, d.handle, d.key)
+}
 
 // record publishes the delivery's record, best effort: it runs after the wake
 // is safely queued, and cannot fail the delivery.

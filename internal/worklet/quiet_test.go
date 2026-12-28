@@ -129,6 +129,36 @@ func TestACoAskersReplyLeavesTheOtherAskerAsleep(t *testing.T) {
 	}
 }
 
+// A THREAD SAYS WHO WROTE THE COMMENT A REPLY NAMES, which may be none of the thread's
+// first: words that ask are put to them, and a turn that asks nobody is held to who they
+// are. "" for a comment the item does not hold.
+//
+// Mutation: answer who wrote the thread's root.
+func TestAThreadSaysWhoWroteTheCommentAReplyNames(t *testing.T) {
+	t.Parallel()
+	r := newRoundTrip(t)
+	created := r.createTask("ship or hold")
+	root := "c-dev"
+	for _, c := range []worklet.Comment{
+		{ID: root, Author: "dev", AuthorKind: worklet.AuthorAgent, Body: "Friday?"},
+		{ID: "c-jane", Author: "jane", AuthorKind: worklet.AuthorHuman, Body: "Monday.", ReplyTo: &root},
+	} {
+		c.Task, c.CreatedAt = created.ID, wednesday
+		if _, err := r.writer.UpdateTask(t.Context(), "op-"+c.ID, created.ID, "ENG",
+			worklet.NoIfMatch, worklet.TaskPatch{Comment: &c}, worklet.ChangeComment, nil); err != nil {
+			t.Fatalf("%s: %v", c.ID, err)
+		}
+		r.drain()
+	}
+	for comment, want := range map[string]string{root: "dev", "c-jane": "jane", "c-none": "", "": ""} {
+		got, err := r.reader.Thread(t.Context(), worklet.ThreadQuery{Task: created.ID, ReplyTo: comment,
+			Author: "lead"}, statelog.Freshness{Level: statelog.ReadStale})
+		if err != nil || got.RepliedAuthor != want {
+			t.Errorf("a reply to %q answers %q (%v), want %q", comment, got.RepliedAuthor, err, want)
+		}
+	}
+}
+
 // A PERSON'S OWN ASK IS A STAKE (ADR-0113): a person awaiting the seat an
 // agent awaits is a co-asker, so the person's reply does not wake the agent,
 // as in a chat thread; somebody with no ask there still does.

@@ -1052,3 +1052,48 @@ func TestEveryChangeOfAProgramsHasItsStep(t *testing.T) {
 		}
 	}
 }
+
+// AN ACCOUNT MADE WITHOUT A WEBHOOK IS SAID ONCE THERE IS AN ADDRESS TO GIVE THE VENDOR, for
+// no later pass adds one. The connection works without: this is no fault of the account.
+func TestAnAccountWithoutAWebhookIsSaid(t *testing.T) {
+	t.Parallel()
+	const public, hooks = "https://crewlet.example.com", "MODULE_DESK__HOOK__"
+	w := newWorks(t)
+	w.definition = moduletest.Apps()
+	said := func(base string, roles ...string) []string {
+		t.Helper()
+		in := w.input(w.company(roles...))
+		in.Open.WebhookBase = base
+		var without []string
+		for _, f := range w.run(in) {
+			if phase, _ := f.Kind.Verdict(); f.Kind != integration.FindingCoveragePartial || phase != integration.PhaseReady {
+				t.Errorf("it tells %+v", f)
+			}
+			without = append(without, f.Subjects...)
+		}
+		return without
+	}
+	said("", robotAda, robotBob)
+	w.did("bob", "ok", "ada create 1/2", "ada create 2/2", "bob create 1/2", "bob create 2/2")
+	if got := said("", robotAda, robotBob); got != nil {
+		t.Errorf("with no address to give the vendor it tells of %q", got)
+	}
+	if got := said(public, robotAda, robotBob); !slices.Equal(got, []string{"ada", "bob"}) {
+		t.Errorf("of two accounts without a webhook it tells of %q", got)
+	}
+	if err := w.sealed.Record(t.Context(), hooks+"ADA", "s-1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := said(public, robotAda, robotBob); !slices.Equal(got, []string{"bob"}) {
+		t.Errorf("once one has its secret it tells of %q", got)
+	}
+	if got := said(public, robotAda, "Bob, integrations: {desk: {enabled: false}}"); got != nil {
+		t.Errorf("of an agent that is off it tells %q", got)
+	}
+
+	// WHERE A PERSON PASTES IT, their form says what is left to do.
+	w.definition = strings.Replace(w.definition, "  register: {by: program}\n", "  register: {by: program}\n  steps: {agent: [Add its address.]}\n", 1)
+	if got := said(public, robotAda, robotBob); got != nil {
+		t.Errorf("where a person pastes the address it tells of %q", got)
+	}
+}
