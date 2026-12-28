@@ -245,10 +245,12 @@ type Fleet struct {
 	// limitWatchers are the open watches of the limits record.
 	limitWatchers map[*watcher[coord.OperatorLimitsUpdate]]struct{}
 
-	// emailStop is the stop of the company's email, nil where none stands, and
-	// emailStopWatchers the open watches of it.
+	// emailStop is the stop of the company's email, nil where none stands,
+	// emailStopWatchers the open watches of it, and emailLoss what the log of
+	// its emails lost, version 0 until written.
 	emailStop         *coord.EmailStop
 	emailStopWatchers map[*watcher[coord.EmailStopUpdate]]struct{}
+	emailLoss         coord.EmailLoss
 
 	// nodesAway is the record of the nodes away, version 0 until written.
 	nodesAway coord.NodesAway

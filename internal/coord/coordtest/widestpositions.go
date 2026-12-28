@@ -724,6 +724,18 @@ func WidestPositionsRecords() []PositionsWidest {
 			return err
 		}})
 
+	loss := coord.EmailLoss{After: widestAt.Add(-time.Nanosecond), Upto: widestAt}
+	add(PositionsWidest{Class: coord.EmailStopClass, Key: coord.EmailLossKey(), Bound: coord.SmallValueBytes,
+		Record: loss,
+		Write: func(ctx context.Context, f coord.Fleet) error {
+			_, err := f.SetEmailLoss(ctx, loss)
+			return err
+		},
+		Past: func(ctx context.Context, f coord.Fleet) error {
+			_, err := f.SetEmailLoss(ctx, coord.EmailLoss{After: widestAt, Upto: widestAt})
+			return err
+		}})
+
 	// EVERY NODE AWAY AT ITS WIDEST, the longest reason, state and kind, and an engine that
 	// failed, whose error takes more than what a node could be waiting for; and beside them as
 	// many stopped ones as have room, which say who had each stopped and no more.

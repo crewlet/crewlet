@@ -80,14 +80,14 @@ func (s EmailStop) UTC() EmailStop {
 // EmailStopClass is the record's class in the positions register.
 const EmailStopClass = "email_stop"
 
-// emailStopEntry is the one entry the class holds.
+// emailStopEntry is the stop's entry in the class.
 const emailStopEntry = "company"
 
 // EmailStopKey is the record's key.
 func EmailStopKey() string { return EmailStopEntryKey(emailStopEntry) }
 
-// EmailStopEntryKey spells an entry's key in the class, whose one entry [EmailStopKey]
-// names.
+// EmailStopEntryKey spells an entry's key in the class: the stop's ([EmailStopKey]), or that of what the log lost
+// ([EmailLossKey]).
 func EmailStopEntryKey(entry string) string { return DocumentKey(EmailStopClass, entry) }
 
 // EmailStopEntryOf names the entry a key holds, false for any other key.
@@ -96,7 +96,76 @@ func EmailStopEntryOf(key string) (string, bool) {
 	return entry, ok && entry == emailStopEntry
 }
 
-// EmailStops is the company's one record of its email being stopped.
+// EmailLoss is the run of records that the log of the agents' emails lost after a node had read them, and that is
+// answered: email was stopped for it, or there was none to stop. KEPT BESIDE THE STOP, WHICH IT OUTLASTS: every node
+// finds a loss again on each of its beats and at each start, and a stop that somebody lifted has to stay lifted.
+//
+// BY WHEN THE BROKER STORED THEM. Nodes had read differently far, so one of them is no name for a loss; the log gives
+// their numbers out again; and one that is built anew counts from 1. ONE RUN FOR EVERY LOSS SO FAR, which an earlier
+// one is found in too: what the log had kept between two of them and loses later, before a node reads anything newer,
+// passes for answered.
+type EmailLoss struct {
+	// After is when the newest record was stored that the log had kept below them, zero for none.
+	After time.Time `json:"after,omitzero"`
+
+	// Upto is when the newest of them was stored that a node had read.
+	Upto time.Time `json:"upto"`
+
+	// Stopped is whether email was stopped for it. False is the word of a node that has no email in its rows nor on
+	// the log, which can't speak for one whose own rows hold what was lost.
+	Stopped bool `json:"stopped"`
+
+	// Version is the store's version of the record as read, zero for none written. Not on the wire.
+	Version uint64 `json:"-"`
+}
+
+// ErrInvalidEmailLoss refuses a run [EmailLoss.Validate] refuses.
+var ErrInvalidEmailLoss = errors.New("coord: what the log of emails lost was refused")
+
+// Validate refuses a run that holds no record.
+func (l EmailLoss) Validate() error {
+	if !l.Upto.After(l.After) {
+		return fmt.Errorf("%w: its last record was stored no later than the one before it", ErrInvalidEmailLoss)
+	}
+	return nil
+}
+
+// Covers is whether the record that the broker stored at at is in the run.
+func (l EmailLoss) Covers(at time.Time) bool { return at.After(l.After) && !at.After(l.Upto) }
+
+// With is the run that holds more too, answered as more is, at l's version.
+func (l EmailLoss) With(more EmailLoss) EmailLoss {
+	l.Stopped = more.Stopped
+	if l.Upto.IsZero() || more.After.Before(l.After) {
+		l.After = more.After
+	}
+	if more.Upto.After(l.Upto) {
+		l.Upto = more.Upto
+	}
+	return l
+}
+
+// UTC is l with its instants in UTC, as the store keeps them.
+func (l EmailLoss) UTC() EmailLoss {
+	l.After, l.Upto = l.After.UTC(), l.Upto.UTC()
+	return l
+}
+
+// emailLossEntry is what the class holds beside the stop, which no reader of the stop takes for one
+// ([EmailStopEntryOf]).
+const emailLossEntry = "loss"
+
+// EmailLossKey is that record's key.
+func EmailLossKey() string { return EmailStopEntryKey(emailLossEntry) }
+
+// EmailLossEntryOf names the entry that key holds, false for any other key.
+func EmailLossEntryOf(key string) (string, bool) {
+	entry, ok := serverOf(EmailStopClass, key)
+	return entry, ok && entry == emailLossEntry
+}
+
+// EmailStops is the company's one record of its email being stopped, and beside it which losses of its log are
+// answered.
 //
 // Every read RAISES rather than answering empty: "not stopped" and "could not read it" are
 // two facts, and only the first lets an email through.
@@ -121,6 +190,13 @@ type EmailStops interface {
 	// channel closes when ctx ends or the watch stops hearing the store, which lifts
 	// nothing: a holder keeps what it last read and watches again.
 	WatchEmailStop(ctx context.Context) (<-chan EmailStopUpdate, error)
+
+	// EmailLoss reads what the log of emails lost and is answered, version zero for nothing.
+	EmailLoss(ctx context.Context) (EmailLoss, error)
+
+	// SetEmailLoss writes l at the version it was read at, zero where there was none, and reports false, writing
+	// nothing, where another was written since.
+	SetEmailLoss(ctx context.Context, l EmailLoss) (bool, error)
 }
 
 // EmailStopUpdate is one answer of [EmailStops.WatchEmailStop].

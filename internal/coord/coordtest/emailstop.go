@@ -170,4 +170,81 @@ var emailStopCases = []fleetCase{{
 			h.t.Errorf("a refused stop was stored: found=%t (%v)", found, err)
 		}
 	},
+}, {
+	// WHAT A LIFTED STOP WAS FOR STAYS ANSWERED: the record of it is no stop to whoever reads or watches that one,
+	// stands when it is lifted, and is written only at the version read, so of two nodes that tell of a loss at
+	// once neither writes over what the other said.
+	name: "a loss of the log of emails is written only at the version read and outlasts the stop",
+	fn: func(h *fleetHarness) {
+		if none, err := h.f.EmailLoss(h.ctx); err != nil || none != (coord.EmailLoss{}) {
+			h.t.Fatalf("an empty store reads the loss %+v (%v)", none, err)
+		}
+		ctx, cancel := context.WithCancel(h.ctx)
+		defer cancel()
+		const what = "email stop"
+		updates, err := h.f.WatchEmailStop(ctx)
+		if err != nil {
+			h.t.Fatalf("WatchEmailStop: %v", err)
+		}
+		next(h, updates, what)
+		east := time.FixedZone("east", 3600)
+		first := coord.EmailLoss{Upto: h.now().In(east), Stopped: true}
+		if written, setErr := h.f.SetEmailLoss(h.ctx, first); setErr != nil || !written {
+			h.t.Fatalf("SetEmailLoss = (%v, %v)", written, setErr)
+		}
+		held, err := h.f.EmailLoss(h.ctx)
+		if err != nil || held.Version == 0 || !held.After.IsZero() || !held.Upto.Equal(first.Upto) || held.Upto.Location() != time.UTC ||
+			!held.Stopped {
+			h.t.Fatalf("EmailLoss = (%+v, %v), want the first in UTC", held, err)
+		}
+		more := coord.EmailLoss{After: h.now().Add(-time.Hour).In(east), Upto: h.now().Add(time.Hour).In(east)}
+		for _, version := range []uint64{0, held.Version + 1} {
+			more.Version = version
+			if written, missErr := h.f.SetEmailLoss(h.ctx, more); missErr != nil || written {
+				h.t.Fatalf("a write at version %d = (%v, %v), want the first left as it stands", version, written, missErr)
+			}
+		}
+		stop, _, err := h.f.CreateEmailStop(h.ctx, h.emailStop("jane-doe", "a customer complained"))
+		if err != nil {
+			h.t.Fatalf("CreateEmailStop: %v", err)
+		}
+		if u := next(h, updates, what); u.Current || u.Stop == nil || *u.Stop != stop {
+			h.t.Fatalf("the watch of the stop saw %+v, want the stop and nothing of the loss before it", u)
+		}
+		if lifted, liftErr := h.f.DeleteEmailStop(h.ctx, stop.Version); liftErr != nil || !lifted {
+			h.t.Fatalf("DeleteEmailStop = (%v, %v)", lifted, liftErr)
+		}
+		if _, stands, readErr := h.f.EmailStop(h.ctx); readErr != nil || stands {
+			h.t.Fatalf("with a loss alone, a stop reads found=%t (%v)", stands, readErr)
+		}
+		more.Version = held.Version
+		if written, setErr := h.f.SetEmailLoss(h.ctx, more); setErr != nil || !written {
+			h.t.Fatalf("SetEmailLoss at its version = (%v, %v)", written, setErr)
+		}
+		moved, err := h.f.EmailLoss(h.ctx)
+		if err != nil || moved.Version == held.Version || !moved.After.Equal(more.After) || !moved.Upto.Equal(more.Upto) ||
+			moved.After.Location() != time.UTC || moved.Stopped {
+			h.t.Fatalf("EmailLoss = (%+v, %v), want the second in UTC, at a version of its own", moved, err)
+		}
+		if written, staleErr := h.f.SetEmailLoss(h.ctx, held); staleErr != nil || written {
+			h.t.Fatalf("a write at the version before = (%v, %v), want the second left standing", written, staleErr)
+		}
+	},
+}, {
+	// A RUN THAT HOLDS NOTHING would have a node tell of the same record on every beat.
+	name: "a loss of the log of emails that holds no record is refused",
+	fn: func(h *fleetHarness) {
+		for name, bad := range map[string]coord.EmailLoss{
+			"no end":                     {},
+			"an end at its beginning":    {After: h.now(), Upto: h.now()},
+			"an end before it has begun": {After: h.now(), Upto: h.now().Add(-time.Second)},
+		} {
+			if _, err := h.f.SetEmailLoss(h.ctx, bad); !errors.Is(err, coord.ErrInvalidEmailLoss) {
+				h.t.Errorf("a loss with %s = %v, want it refused", name, err)
+			}
+		}
+		if held, err := h.f.EmailLoss(h.ctx); err != nil || held.Version != 0 {
+			h.t.Errorf("a refused loss was stored: %+v (%v)", held, err)
+		}
+	},
 }}
