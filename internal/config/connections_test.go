@@ -1134,3 +1134,29 @@ roles: [{name: Ada, integrations: {stripe: {enabled: true, permissions: {issues:
 	}
 	refused(plain, "Stripe has no permissions to give one by one")
 }
+
+// A LIST LEFT TO THE UNITS IS ANSWERED ONCE ONE OF THEM NAMES SOMETHING, and stays empty in
+// the document, or a later unit's would never be in it.
+func TestAListThatTheUnitsFillIsAnswered(t *testing.T) {
+	t.Parallel()
+	definition := stripeDefinition()
+	for i := range definition.Company.Settings {
+		if s := &definition.Company.Settings[i]; s.Name == "regions" {
+			s.Optional, s.Units = false, module.UnitsSpace
+		}
+	}
+	const rest = "integrations: {stripe: {settings: {account: acme, secret_key: key, live: true}}}\n"
+	for units, answered := range map[string]bool{"": false, "units: [{name: Web, project: WEB}]\n": false, "units: [{name: Web, space: DOCS}]\n": true} {
+		c := withModules(t, stripe+rest+units)
+		if err := c.AttachModules(t.Context(), packages{stripeDigest: definition}); err != nil {
+			t.Fatal(err)
+		}
+		warned := slices.ContainsFunc(c.Warnings(), func(w config.Warning) bool { return strings.Contains(w.Message, "Regions") })
+		if warned == answered {
+			t.Errorf("with %q the warnings are %+v", units, c.Warnings())
+		}
+		if _, there := c.Integrations.Connections["stripe"].Settings["regions"]; there {
+			t.Errorf("with %q the document has the list", units)
+		}
+	}
+}

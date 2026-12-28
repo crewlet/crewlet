@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -155,6 +156,15 @@ func (c *Company) namedContainers() (projects, spaces []string) {
 		projects, spaces = add(projects, unit.Project), add(spaces, unit.Space)
 	}
 	return projects, spaces
+}
+
+// UnitsName is every project, or every page space, that the company's units and seats name.
+func (c *Company) UnitsName(of module.Units) []string {
+	projects, spaces := c.namedContainers()
+	if of == module.UnitsSpace {
+		return spaces
+	}
+	return projects
 }
 
 // withinReach refuses every scope entry outside reach, where the company lists
