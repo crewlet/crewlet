@@ -13,6 +13,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/backup"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/objstore/s3obj"
 	"github.com/crewlet/crewlet/internal/objstore/s3obj/s3fake"
@@ -26,14 +27,20 @@ import (
 func takeTestBackup(t *testing.T, root string) (string, backup.Manifest, *config.Bootstrap) {
 	t.Helper()
 	boot := bootstrapFor(t, 0)
-	e := testEngineWith(t, engine.Options{Bootstrap: boot})
+	dir, m := backUpAndStop(t, testEngineWith(t, engine.Options{Bootstrap: boot}), root)
+	return dir, m, boot
+}
+
+// backUpAndStop takes a backup of e into a new directory under root and stops e.
+func backUpAndStop(t *testing.T, e *engine.Engine, root string) (string, backup.Manifest) {
+	t.Helper()
 	dir := filepath.Join(root, "nightly")
 	m, err := e.Backups().Take(t.Context(), dir)
 	if err != nil {
 		t.Fatalf("take a backup: %v", err)
 	}
 	e.Stop(context.Background())
-	return dir, m, boot
+	return dir, m
 }
 
 // freshNodeConfig writes the Tier A of a node that has never run, named nodeID
@@ -133,8 +140,8 @@ func TestRestoreFromABucketByTheAddressItLists(t *testing.T) {
 		t.Fatalf("the dry run wrote %s (%v)", storePath, err)
 	}
 	if stdout, _, err = cli(t, "restore", cfg, "-from", address); err != nil ||
-		!strings.Contains(stdout, "Restored "+address) {
-		t.Fatalf("the restore prints %q (%v)", stdout, err)
+		!strings.Contains(stdout, "Restored "+address) || strings.Contains(stdout, "crewlet email") {
+		t.Fatalf("the restore of a company without an email prints %q (%v)", stdout, err)
 	}
 	if _, err := os.Stat(storePath); err != nil {
 		t.Errorf("the restore put no store file at %s: %v", storePath, err)
@@ -146,11 +153,25 @@ func TestRestoreFromABucketByTheAddressItLists(t *testing.T) {
 
 // `crewlet restore` VERIFIES, THEN RESTORES, THEN REFUSES TO RESTORE AGAIN: the
 // dry run reports and writes nothing, the restore puts the store back and says
-// what to do next, and a second restore onto the node it filled is refused,
-// naming -force.
+// what to do next, of the agents' email too where the backup holds any, and a
+// second restore onto the node it filled is refused, naming -force.
 func TestRestoreDryRunsRestoresAndRefusesANodeThatHoldsACompany(t *testing.T) {
 	t.Parallel()
-	dir, m, boot := takeTestBackup(t, t.TempDir())
+	company, err := config.ParseCompany([]byte(companyYAML + "\nemail: {domain: agents.example.com}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	boot := bootstrapFor(t, 0)
+	e := testEngineWith(t, engine.Options{Bootstrap: boot, Company: company})
+	book, err := e.EmailBook()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s, err := book.Take(t.Context(), email.Arrival{Kind: email.KindMail, Rule: "blocked",
+		To: []email.Target{{Agent: "ceo"}}}); err != nil || s.State != email.StateRefused {
+		t.Fatalf("the premise: an email stands %+v, %v", s, err)
+	}
+	dir, m := backUpAndStop(t, e, t.TempDir())
 	cfg, storePath := freshNodeConfig(t, m.NodeID, boot)
 
 	stdout, _, err := cli(t, "restore", cfg, "-from", dir, "-dry-run")
@@ -172,7 +193,7 @@ func TestRestoreDryRunsRestoresAndRefusesANodeThatHoldsACompany(t *testing.T) {
 		t.Fatalf("restore: %v", err)
 	}
 	for _, want := range []string{"restored store (node)", "restored stream", "Restored",
-		"crewlet iam invalidate-all"} {
+		"crewlet iam invalidate-all", "stopped the company's email", "`crewlet email status` says why"} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("the restore never says %q:\n%s", want, stdout)
 		}

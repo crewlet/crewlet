@@ -2,12 +2,15 @@ package engine
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
@@ -17,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
+	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/memobj"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -36,7 +40,7 @@ func holdStorageTo(t *testing.T, e *Engine, most *int64) {
 	}
 	e.emailSpace.mu.Lock()
 	defer e.emailSpace.mu.Unlock()
-	e.emailSpace.read = time.Time{}
+	e.emailSpace.next = time.Time{}
 }
 
 // THE FILES OF EMAILS HAVE A FIFTH OF THE STORE: of what its bucket reserves, or of the
@@ -88,9 +92,81 @@ func TestTheFilesOfEmailsHaveAFifthOfTheStore(t *testing.T) {
 	if got, err := e.roomForEmail(t.Context()); err == nil {
 		t.Errorf("of a store that never answered they may take %d bytes", got)
 	}
-	e.emailSpace.bytes = 1 << 30
+	e.emailSpace.bytes, e.emailSpace.next = 1<<30, time.Time{}
 	if got, err := e.roomForEmail(t.Context()); err != nil || got != 1<<30 {
 		t.Errorf("of a store that answers no more they may take %d bytes, %v; want what they could", got, err)
+	}
+}
+
+// A STORE WITHOUT A LEADER HOLDS UP NO EMAIL. Every step of every email asks how much room there
+// is, and a bucket answers nothing before it has a leader again: each step would then wait for as
+// long as its caller can, and fail, also the one that says that an answer has arrived, which would
+// be sent once more. One of them waits for two seconds, once a minute, and all go by the room that
+// was read last. Where none ever was, each waits as long as it can.
+//
+// Mutation: ask without a time of its own in Engine.roomForEmail, ask again at every call after one
+// that failed, or have the others wait for the one that asks.
+func TestAStoreWithoutALeaderHoldsUpNoEmail(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		bucket := &electingBucket{fleetBucket: &fleetBucket{held: 50 * gib}, elected: make(chan struct{})}
+		store, err := objstore.NewStore(bucket)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e := &Engine{backends: &Backends{Fleet: coordmem.NewFleet()}, objects: &objectStore{store: store}}
+		// wait is how long each of so many waits that ask together, and want to hear of a room.
+		wait := func(when string, askers int, room int64, want ...time.Duration) {
+			t.Helper()
+			began, took := time.Now(), make(chan time.Duration, askers)
+			for range askers {
+				go func() {
+					asking, stop := context.WithTimeout(t.Context(), 5*time.Second)
+					defer stop()
+					if got, err := e.roomForEmail(asking); got != room || (err == nil) != (room > 0) {
+						t.Errorf("%s they may take %d bytes, %v; want %d", when, got, err, room)
+					}
+					took <- time.Since(began)
+				}()
+			}
+			var waits []time.Duration
+			for range askers {
+				waits = append(waits, <-took)
+			}
+			if slices.Sort(waits); !slices.Equal(slices.Compact(waits), want) {
+				t.Errorf("%s they wait for %s, want %s", when, waits, want)
+			}
+		}
+		wait("before a first answer", 3, 0, 5*time.Second)
+		close(bucket.elected)
+		wait("with a leader", 3, 10*gib, 0)
+		bucket.elected = make(chan struct{})
+		wait("in the minute after a reading", 3, 10*gib, 0)
+		time.Sleep(emailSpaceKept)
+		wait("without a leader", 12, 10*gib, 0, emailSpaceWait)
+		wait("right after it had none", 12, 10*gib, 0)
+		time.Sleep(emailSpaceKept)
+		wait("a minute later", 1, 10*gib, emailSpaceWait)
+		bucket.held = 100 * gib
+		close(bucket.elected)
+		time.Sleep(emailSpaceKept)
+		wait("with a leader again", 1, 20*gib, 0)
+	})
+}
+
+// A PROCESS HAS ONE BOOK, which is what stores an email once that several connections bring together:
+// with a book each, all of them would store it.
+//
+// Mutation: make a new one at every call of Engine.EmailBook.
+func TestAProcessHasOneBook(t *testing.T) {
+	t.Parallel()
+	store, err := objstore.NewStore(memobj.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := &Engine{router: &estate.Router{}, objects: &objectStore{store: store}}
+	if emailBook(t, e) != emailBook(t, e) {
+		t.Error("whoever asks twice is given two books")
 	}
 }
 

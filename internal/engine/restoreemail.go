@@ -21,17 +21,26 @@ import (
 // restoreStopsAs is whom a restore's stop of email names.
 const restoreStopsAs = "crewlet restore"
 
-// restoredEmailReason is why a restore of a backup taken then stops email, and what to do.
-func restoredEmailReason(taken time.Time) string {
-	return "The company was restored from a backup of " + taken.UTC().Format("2 January 2006, 15:04 UTC") +
+// restoredEmailReason is why a restore of a backup taken then stops email, and what to do. Where a
+// person's stop had stood, they have to agree too: they are named, and their words are not, since
+// the engine's own reasons go into the log.
+func restoredEmailReason(taken time.Time, stood coord.EmailStop) string {
+	reason := "The company was restored from a backup of " + taken.UTC().Format("2 January 2006, 15:04 UTC") +
 		". What was on its way then may have arrived long ago and would go out once more, what came in since is " +
-		"missing, and what was erased since is back. Look at both first. `crewlet email resume` then lifts the stop."
+		"missing, and what was erased since is back. Look first at what is waiting to go out and at what is back. "
+	if stood.By != "" && stood.ByKind != iam.ActorSystem {
+		reason += "Ask " + stood.By + " too, who had stopped email on " + stood.At.UTC().Format("2 January 2006") + ". "
+	}
+	return reason + "`crewlet email resume` then lifts the stop."
 }
 
 // stopRestoredEmail stops the company's email where the restored book holds any, and answers
 // whether it did. THE BOOK IS AS OLD AS THE BACKUP, and what an email has done outside the
 // company nobody takes back: sent again, it reaches people who have it. So a person looks first,
-// whatever the settings say. A stop that was restored with the rest stands as it is.
+// whatever the settings say.
+//
+// A STOP THAT STANDS GIVES WAY TO THE RESTORE'S. Whoever lifts it, since its own reason is gone,
+// would be told nothing of the restore.
 func stopRestoredEmail(ctx context.Context, b *config.Bootstrap, broker *jetstream.Coordination, m backup.Manifest) (bool, error) {
 	holds, err := emailRestored(ctx, b, broker, m)
 	if err != nil || !holds {
@@ -41,11 +50,29 @@ func stopRestoredEmail(ctx context.Context, b *config.Bootstrap, broker *jetstre
 	if err != nil {
 		return false, err
 	}
-	if _, _, err = fleet.CreateEmailStop(ctx, coord.EmailStop{By: restoreStopsAs, ByKind: iam.ActorSystem,
-		Reason: restoredEmailReason(m.TakenAt), At: time.Now().UTC()}); err != nil {
+	if err = stopEmailAnew(ctx, fleet, m.TakenAt); err != nil {
 		return false, fmt.Errorf("engine: stop the restored company's email: %w", err)
 	}
 	return true, nil
+}
+
+// stopEmailAnew puts a restore's stop where none stands, or in the place of the one that does,
+// also of one that somebody sets between the two steps.
+func stopEmailAnew(ctx context.Context, fleet coord.EmailStops, taken time.Time) error {
+	for {
+		stood, _, err := fleet.EmailStop(ctx)
+		if err == nil {
+			_, err = fleet.DeleteEmailStop(ctx, stood.Version)
+		}
+		if err != nil {
+			return err
+		}
+		_, made, err := fleet.CreateEmailStop(ctx, coord.EmailStop{By: restoreStopsAs, ByKind: iam.ActorSystem,
+			Reason: restoredEmailReason(taken, stood), At: time.Now().UTC()})
+		if made || err != nil {
+			return err
+		}
+	}
 }
 
 // emailRestored is whether the restored book holds anything: in the rows that were put into
