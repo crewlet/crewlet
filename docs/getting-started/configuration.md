@@ -1986,6 +1986,7 @@ What a module's file can't say, a program in its package can do, such as a tool 
 - **It can set up the app's webhook**, so that nobody pastes an address or a secret there. It is kept in line with your public address, and taken away when you disconnect.
 - **It can send a person to the app and back**, such as to create an app there or approve one, at an address of the module's hosts or of its vendor's pages. You are told of each before you install it, and it happens [when somebody presses the button](#connecting-an-installed-module).
 - **It can say what is at its vendor**: what goes on the [atlas](../concepts/atlas.md#what-a-modules-program-reads), and what a plan or a watch [checks](../concepts/checks.md#an-installed-modules-checks). For these it can only read, with the company's credentials or, where its file says so, with the accounts of the agents that are on there.
+- **It can read a thread** of [the company's chat](#a-chat-from-a-module), as the agent that was woken in it.
 - **One that can't run refuses the install** at `modules.<name>`, saying why, and nothing changes.
 - **One that fails is said where it was asked**: on the connection's row in **Settings → Integrations**, in the form's **Test**, or to the agent whose tool it answers. The node's log says it too (`module_program_failed`), and at debug what the program wrote.
 - **A node keeps memory for them** from its next start on ([Modules' programs](../reference/memory.md#every-line)). Until then, and on a node too small for that, they run in what its boxes leave (`node_program_memory_unreserved`).
@@ -2169,9 +2170,9 @@ chat:
     review:  ["is re-nimbusing...", "is double-checking..."]
 ```
 
-Which **chat surface** this company talks on, the third axis, same shape as the two above. Unset derives `vendor` when the company declares a vendor chat surface and `chatlet` otherwise; "declares" means `integrations.slack` **or any seat's own `integrations.slack` app** (Slack's credentials are per seat, so a company may never have written the org-level block). Naming `chatlet` beside any of them is refused (conversations would live in two places). Naming `vendor` with none declared is refused (no surface to talk on). `none` means seats are woken by the tracker, the code host and schedules only.
+Which **chat surface** this company talks on, the third axis, same shape as the two above. Unset derives `vendor` when the company declares a vendor chat surface and `chatlet` otherwise; "declares" means `integrations.slack`, **any seat's own `integrations.slack` app** (Slack's credentials are per seat, so a company may never have written the org-level block), or a connection to [a module that is a chat](#a-chat-from-a-module). Naming `chatlet` beside any of them is refused, and so are two of them (conversations would live in two places). Naming `vendor` with none declared is refused (no surface to talk on). `none` means seats are woken by the tracker, the code host and schedules only.
 
-The value is `vendor` rather than a product name: it names a posture, a vendor's chat, which is Slack.
+The value is `vendor` rather than a product name: it names a posture, a vendor's chat, whichever it is.
 
 The resolved backend is published to every signed-in reader beside the other two, as `chat` in [`services` on the org answer](../reference/api-endpoints.md#get-org): no Chatlet in the dashboard unless the company runs it. Which vendor's it is on is told only to a reader holding Chatlet.
 
@@ -2195,6 +2196,16 @@ There is no `off`: agents that think in silence for minutes look dead. Where one
 - A phase left out, or whose list is empty or blank, keeps the built-in phrases.
 
 Both take effect with the revision that changes them, with no restart. The indicators standing at that moment are taken down: a turn at work finishes without one, and the next shows the new setting.
+
+### A chat from a module
+
+An installed [module](#modules) can be the chat your people and your agents talk on. The question before its install says so, and connecting it puts the company there: `chat.backend` then derives `vendor`. What Crewlet does on Slack it does there, as far as the app has it:
+
+- **A message wakes** whom the module's file says, such as the agent it is written to or names, and those in its thread. See [a module's event](../concepts/event-system.md#a-modules-event-wakes-agents).
+- **The working indicator** shows in the conversation, if the app has one. An app that shows it without words leaves `status_phrases` unused.
+- **What was said before in a thread** is put in front of the agent woken in it, if the module's program reads threads ([the thread a turn was woken in](../concepts/agent-runtime.md#the-thread-a-turn-was-woken-in)).
+- **A unit's `channel`** is one of that app's, and a decision can promise to `inform` it.
+- **People are named there** by the account on their seat, `contact.accounts.<connection>`.
 
 ### Chatlet's own policy
 
