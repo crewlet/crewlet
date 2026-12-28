@@ -87,8 +87,8 @@ var ErrUnknownGrantFamily = errors.New("coord: an OAuth grant names a family thi
 // MaxGrantWords bounds each sentence a grant record carries: the vendor's
 // words for a renewal it refused, which a person reads beside the grant.
 // REASONED: an authorization server's error code and description, both cut
-// to 512 bytes where they are read (internal/mcp/oauth), and the sentence
-// around them.
+// to 512 bytes where they are read (internal/mcp/oauth), and what the engine
+// says of the likeliest reason.
 const MaxGrantWords = 1 << 10
 
 // MaxGrantScopes bounds the scopes a grant record names, as a sign-in asks
@@ -156,6 +156,7 @@ type OAuthGrant struct {
 	// Failure is the authorization server's words for the renewal it last
 	// refused for good, bounded and redacted, and FailedAt when: "" while
 	// the grant renews. A failed grant is one a person signs in to again.
+	// THE WORDS ALONE: whoever shows them says that it is a refusal.
 	Failure  string     `json:"failure,omitempty"`
 	FailedAt *time.Time `json:"failed_at,omitempty"`
 

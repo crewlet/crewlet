@@ -1146,8 +1146,7 @@ func (e *Engine) holdRenewal(ctx context.Context, fam coord.GrantFamily, name st
 // words, so no node asks the vendor again until somebody signs in.
 func (e *Engine) recordRenewalRefused(ctx context.Context, fam coord.GrantFamily, record coord.OAuthGrant, said string) {
 	now := e.now()
-	record.Failure, record.FailedAt = textcut.Bytes("the vendor refused to renew the sign-in: "+said,
-		coord.MaxGrantWords), &now
+	record.Failure, record.FailedAt = textcut.Bytes(said, coord.MaxGrantWords), &now
 	if _, ok, err := e.backends.Fleet.UpdateOAuthGrant(ctx, fam, record); err != nil || !ok {
 		log.WarnContext(ctx, fam.Owner+"_oauth_refusal_not_recorded", "grant", record.Name, "error", err,
 			"detail", "the next renewal on any node asks the vendor again")

@@ -516,7 +516,7 @@ func TestAnInvalidGrantAsksGoogleNoMoreUntilASignIn(t *testing.T) {
 		t.Fatalf("a refused renewal answered %v, want a sign-in needed", err)
 	}
 	record, _, _ := a.IntegrationGrant(t.Context(), kind)
-	if !record.Failed() || !strings.Contains(record.Failure, "invalid_grant") ||
+	if !strings.HasPrefix(record.Failure, "invalid_grant") ||
 		!strings.Contains(record.Failure, googleauth.TestingModeHint) || strings.Contains(record.Failure, "1//0g") {
 		t.Fatalf("the grant's failure reads %q", record.Failure)
 	}

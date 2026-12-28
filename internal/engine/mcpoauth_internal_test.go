@@ -454,8 +454,8 @@ func TestARefusedRenewalAsksForASignInAndTheVendorNoMore(t *testing.T) {
 		t.Fatalf("a refused renewal answered %v", err)
 	}
 	grant, _, _ := a.backends.Fleet.OAuthGrant(t.Context(), coord.MCPGrantFamily, "vendor")
-	if !grant.Failed() || !strings.Contains(grant.Failure, "invalid_grant") {
-		t.Fatalf("the grant record is %+v, want the vendor's refusal", grant)
+	if !strings.HasPrefix(grant.Failure, "invalid_grant") {
+		t.Fatalf("the grant record is %+v, want the vendor's words and none before them", grant)
 	}
 	_, before, _ := v.counts()
 	if _, needed := b.bearerFor(t.Context(), "vendor"); needed == nil || needed.failure == "" {
