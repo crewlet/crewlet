@@ -48,7 +48,7 @@ func (r *reader) notice(p *part) *Notice {
 	// Lines about the report come first, and then some about each address, with an empty one
 	// between them. An email of the engine's goes to one address, so what header lines may
 	// take is plenty.
-	for group := range bytes.SplitSeq(data[:min(len(data), mailtext.MaxHeader)], []byte("\r\n\r\n")) {
+	for group := range bytes.SplitSeq(inCRLF(data[:min(len(data), mailtext.MaxHeader)]), []byte("\r\n\r\n")) {
 		lines, _, err := mailtext.ReadHeader(slices.Concat(bytes.Trim(group, "\r\n"), crlf))
 		if err != nil {
 			continue
