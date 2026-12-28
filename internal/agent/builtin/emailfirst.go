@@ -248,6 +248,11 @@ func (t *sendEmail) first(ctx context.Context, turn *turnctx.Turn, talk mailTalk
 		States: []email.State{email.StateRewrite}, UpToDate: true}); err != nil {
 		return no(nodeFailure(ctx, tool, err, "Could not look up what you wrote to them before", "Nothing was sent."))
 	}
+	for _, o := range talk.told { // which went to somebody else, as a rule
+		if !slices.ContainsFunc(m.drafts, func(d email.Message) bool { return d.ID == o.ID }) {
+			m.drafts = append(m.drafts, o)
+		}
+	}
 	return m, nil
 }
 

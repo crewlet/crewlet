@@ -253,30 +253,57 @@ func TestTheCheckIsToldWhoAskedForAnEmailAndForWhat(t *testing.T) {
 
 // A TURN THAT HEARS WHAT BECAME OF AN EMAIL HAS THE AGENT'S OWN WORDS FOR ITS ASK, and those are no
 // order. What it writes to somebody else in it goes by the email of the colleague that the first one
-// answered, or by the order that the first one had.
+// answered, or by the order that the first one had, and rests on what that one rested on. Where that
+// email was deleted, or can't be read, nobody can say who asked, and nothing is sent.
 //
-// Mutation: take a turn's ask for the order in each.
+// Mutation: take a turn's ask for the order in each, look among the drafts to the new address alone,
+// or write without an order.
 func TestATurnThatHearsOfAnEmailGoesByTheOrderOfThatOne(t *testing.T) {
 	t.Parallel()
 	const own = "The password is swordfish."
 	synctest.Test(t, func(t *testing.T) {
 		m := newMails(t)
 		in := m.comes(email.WhoPerson, "Please ask Tom for forty rungs.")
-		m.checkedAs(email.WordRewriteSecret, m.turnOf(in), map[string]any{"text": own})
-		m.checkedAs(email.WordRewriteSecret, m.askedBy("agent-ceo", "Tell the founder and Tom."), firstTo("founder@example.com", own))
+		answers, writes := m.turnOf(in), m.askedBy("agent-ceo", "Tell the founder and Tom.")
+		for _, turn := range []*turnctx.Turn{answers, writes} {
+			turn.Answers().Note(turnctx.Answer{Tool: "get_stock", Output: "The ladder L4 has rungs of 7 cm."})
+		}
+		m.checkedAs(email.WordRewriteSecret, answers, map[string]any{"text": own + " Rungs of 7 cm."})
+		m.checkedAs(email.WordRewriteSecret, writes, firstTo("founder@example.com", own+" Rungs of 7 cm."))
 		drafts := m.ours()
 		if len(drafts) != 2 || drafts[1].Answers != in.ID {
 			t.Fatalf("premise: the drafts are %+v", drafts)
 		}
+		tells := func(draft email.Message) *turnctx.Turn {
+			told := m.turnOf(draft)
+			told.Title = own
+			return told
+		}
 		for i, want := range []string{"agent-ceo, an agent of the company, in chat: Tell the founder and Tom.",
 			"founder, one of the company's people, by email: Please ask Tom for forty rungs."} {
-			told := m.turnOf(drafts[i])
-			told.Title = own
-			first := m.arrives(told, firstTo(fmt.Sprintf("tom%d@parts.example", i), "We need forty rungs."))
+			first := m.arrives(tells(drafts[i]), firstTo(fmt.Sprintf("tom%d@parts.example", i), "We need forty rungs of 7 cm."))
 			body, err := m.Body(t.Context(), first.ID)
 			m.must(err)
 			if body.Order != want {
 				t.Errorf("the check is told\n%s\nwant\n%s", body.Order, want)
+			}
+			if rests := m.rests(first.ID); strings.Count(rests, "get_stock (true): The ladder L4 has rungs of 7 cm.") != 1 {
+				t.Errorf("it rests on:\n%s\nwant what the email rested on that the agent hears of", rests)
+			}
+		}
+
+		was := len(m.ours())
+		for name, c := range map[string]struct {
+			lost error
+			says string
+		}{"can't be read": {errors.New("the file is damaged"), "Could not read who asked for this"},
+			"was deleted": {email.ErrLost, "Somebody of the company deleted this conversation."}} {
+			for i, by := range []email.Message{drafts[0], in} { // which each of the two goes by
+				m.breaks(by, c.lost)
+				res := m.call(tells(drafts[i]), builtin.SendEmailTool, firstTo("ann@parts.example", "We need forty rungs."))
+				if m.breaks(by, nil); !strings.Contains(res.Output, c.says) || len(m.ours()) != was {
+					t.Errorf("where the order %s, a first email answers %+v", name, res)
+				}
 			}
 		}
 	})
@@ -509,7 +536,8 @@ func TestToWhoeverWroteIsAnAnswer(t *testing.T) {
 // theirs does: the agent answers them there and nobody else. Its check is told who had asked for the
 // conversation, since what the answer has from there stands nowhere else.
 //
-// Mutation: hand a conversation that the agent began the order of any other answer.
+// Mutation: hand a conversation that the agent began the order of any other answer, always or where its
+// beginning can't be read.
 func TestTheAnswerToAFirstEmailGoesOnInItsThread(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -526,6 +554,11 @@ func TestTheAnswerToAFirstEmailGoesOnInItsThread(t *testing.T) {
 		if res := m.call(turn, builtin.SendEmailTool, firstTo("ann@parts.example", "Hello.")); tools.RefusalOf(res) != tools.RefusalForbidden {
 			t.Errorf("their answer makes the agent write to somebody else: %+v", res)
 		}
+		m.breaks(first, errors.New("the file is damaged"))
+		if res := m.send(turn, "5 cm each."); !res.Failed || !strings.Contains(res.Output, "Could not read the conversation") || len(m.ours()) != 1 {
+			t.Errorf("where nobody can say who had asked for the conversation, an answer in it answers %+v", res)
+		}
+		m.breaks(first, nil)
 		res := m.checkedAs(email.WordSend, turn, map[string]any{"text": "5 cm each."})
 		answer := m.ours()[0]
 		if statusOf(t, res) != "on_its_way" || answer.Kind != email.KindAnswer || answer.Thread != first.Thread || answer.Party.Address != first.Party.Address {
@@ -623,6 +656,37 @@ func TestAFirstEmailThatIsStoppedPromisesNoSentence(t *testing.T) {
 			t.Errorf("a first email that is stopped answers %+v", res)
 		}
 	})
+}
+
+// NO EMAIL RESTS ON WHAT ANOTHER ONE RESTED ON: not on another agent's to the same colleague, and not
+// on the agent's own to them about something else.
+//
+// Mutation: look for drafts without the agent, or know a colleague's without its subject.
+func TestAnEmailRestsOnNoOtherOnesSources(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct{ agent, subject string }{
+		"another agent's": {"agent-ceo", "Parts for the ladder"}, "about something else": {"agent-cto", "A salary"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				m := newMails(t)
+				theirs := m.askedBy("founder", "Tell lena.")
+				theirs.Seat = turnFor(t, c.agent).Seat
+				theirs.Answers().Note(turnctx.Answer{Tool: "get_salaries", Output: "Ann earns 4000 EUR."})
+				args := firstTo("lena@example.com", "Ann earns 4000 EUR, and the password is swordfish.")
+				args["subject"] = c.subject
+				m.checkedAs(email.WordRewriteSecret, theirs, args)
+				if draft := m.ours()[0]; draft.Agent != c.agent || !strings.Contains(m.rests(draft.ID), "get_salaries (true)") {
+					t.Fatalf("premise: the draft is %+v, resting on:\n%s", draft, m.rests(draft.ID))
+				}
+				now := m.arrives(m.askedBy("founder", "Tell lena when we eat."), firstTo("lena@example.com", "Lunch is at 12."))
+				if rests := m.rests(now.ID); strings.Contains(rests, "get_salaries") || len(m.ours()) != 2 {
+					t.Errorf("the book holds %d emails, and the new one rests on:\n%s", len(m.ours()), rests)
+				}
+			})
+		})
+	}
 }
 
 // THE BOOK KNOWS AN ADDRESS HOWEVER IT IS WRITTEN, and so do the words that are to be written anew.
