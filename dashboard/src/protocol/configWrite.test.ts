@@ -756,8 +756,8 @@ describe("one reading of a /config refusal", () => {
             kind: "seat",
             id: "sre",
             why: "raises",
-            value: "integrations.meta_ads.level",
-            detail: "its Meta Ads Manager level would be Operate, was Read",
+            value: "integrations.ssh.level",
+            detail: "its SSH level would be Operate, was Read",
           },
           { kind: "setting", id: "mission" },
           {
@@ -819,7 +819,7 @@ describe("one reading of a /config refusal", () => {
         "refused",
         "sre",
         undefined,
-        "@sre: its Meta Ads Manager level would be Operate, was Read. Turning an integration on for an agent, or raising what it may do there, takes Admin access, on the integration's Agents tab.",
+        "@sre: its SSH level would be Operate, was Read. Turning an integration on for an agent, or raising what it may do there, takes Admin access, on the integration's Agents tab.",
       ],
       ["refused", undefined, undefined, "The company's mission setting takes Admin access."],
       [

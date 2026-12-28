@@ -68,7 +68,7 @@ function inputs(over: Partial<ToolInputs>): ToolInputs {
 
 // EVERY APP SAYS WHAT CONNECTING IT GIVES. A card with no story opens on an
 // empty "Your agents can" and an empty "Each agent", which reads as an app
-// that does nothing. Mutation: drop Meta Ads Manager's story and this goes red.
+// that does nothing. Mutation: drop SSH's story and this goes red.
 test("every app in the catalogue says what agents do there and how each gets in", () => {
   for (const { key } of CATALOG) {
     const story = STORIES[key];
@@ -76,7 +76,7 @@ test("every app in the catalogue says what agents do there and how each gets in"
     expect(story!.does.length, key).toBeGreaterThan(0);
     expect(story!.identity, key).not.toBe("");
   }
-  expect(deriveTool(entry("meta_ads"), inputs({})).story).toBe(STORIES.meta_ads);
+  expect(deriveTool(entry("ssh"), inputs({})).story).toBe(STORIES.ssh);
 });
 
 // A WORKING TOOL RAISES NOTHING. Two surfaces at ready, the roll-up connected:

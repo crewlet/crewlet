@@ -9,9 +9,9 @@ import { overflowing } from "~/test/layout.tsx";
 import { STORIES, type Tool } from "./model.ts";
 import { BeforeYouStart } from "./parts.tsx";
 
-/** Meta Ads Manager's own story and what its form asks for, as the page shows them before a connect. */
-const META_ADS = {
-  story: STORIES.meta_ads!,
+/** SSH's own story, beside a form that asks for three things: each of the four sections has words. */
+const SSH = {
+  story: STORIES.ssh!,
   haveReady: ["App ID", "App secret", "Read token"],
 } as unknown as Tool;
 
@@ -35,7 +35,7 @@ async function mount(width: 1440 | 390, theme: "light" | "dark") {
   host.style.cssText = `width: ${PANE[width]}px;`;
   document.body.append(host);
   root = createRoot(host);
-  flushSync(() => root!.render(<BeforeYouStart tool={META_ADS} />));
+  flushSync(() => root!.render(<BeforeYouStart tool={SSH} />));
   await document.fonts.ready;
 }
 

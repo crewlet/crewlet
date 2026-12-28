@@ -175,8 +175,8 @@ test("every card is one engine tool with its surfaces", () => {
 });
 
 // EVERY SURFACE IS NAMED FOR THIS SCREEN. A surface this screen has no word
-// for falls back to its key, so a sentence would read "meta_ads" where
-// it means Meta Ads Manager. Mutation: drop a SURFACE_NAMES entry and its card goes red.
+// for falls back to its key, so a sentence would read "ssh" where it
+// means SSH. Mutation: drop a SURFACE_NAMES entry and its card goes red.
 test("every surface a card is made of has a name of its own", () => {
   for (const entry of CATALOG) {
     for (const surface of entry.surfaces) {
@@ -230,13 +230,13 @@ test("every docs section a lane links to is a heading on that page", () => {
 // the card while its own surface drew amber below it.
 test("a disconnect in progress offers nothing", () => {
   const going = entryState(
-    CATALOG.find((e) => e.key === "meta_ads")!,
+    CATALOG.find((e) => e.key === "ssh")!,
     rowsOf({
-      key: "meta_ads",
+      key: "ssh",
       configured: true,
       reconcile: { phase: "ready", disconnecting: true },
     }),
-    rolled("meta_ads", "not_connected", "Disconnecting"),
+    rolled("ssh", "not_connected", "Disconnecting"),
   );
   expect([going.tag, going.tone, going.busy]).toEqual(["Disconnecting", "warning", true]);
 });
@@ -271,7 +271,7 @@ function toolState(over: Partial<SetupToolState>): SetupToolState {
 const expiring: ReconcileFinding = {
   kind: "credential_expiring",
   subject: "admin_token",
-  detail: "The Meta Ads Manager token expires in 3 days.",
+  detail: "The admin token expires in 3 days.",
   expires_at: "2026-10-02T00:00:00Z",
 };
 
@@ -317,15 +317,15 @@ test("the action follows the state", () => {
 // looks, and a half-connected Atlassian has no date on it.
 test("an expiring or refused credential is rotated", () => {
   const owed = entryState(
-    CATALOG.find((e) => e.key === "meta_ads")!,
+    CATALOG.find((e) => e.key === "ssh")!,
     rowsOf({
-      key: "meta_ads",
+      key: "ssh",
       configured: true,
       reconcile: { phase: "ready", findings: [expiring] },
     }),
-    rolled("meta_ads", "attention", "Credential expiring", expiring.detail),
+    rolled("ssh", "attention", "Credential expiring", expiring.detail),
   );
-  const both = [toolState({ key: "meta_ads", form_complete: false, satisfied: false })];
+  const both = [toolState({ key: "ssh", form_complete: false, satisfied: false })];
   expect(kindOf(owed, both, true, [expiring], false)).toBe("rotate");
   const refused = { ...expiring, kind: "credential_rejected", expires_at: undefined };
   expect(kindOf(owed, both, true, [refused], false)).toBe("rotate");
@@ -501,22 +501,22 @@ test("a per-seat vendor becomes one section per agent", () => {
   expect(sections.map((s) => s.name)).toEqual(["SRE Lead", "CTO"]);
 });
 
-// AND AN INFORMATIONAL ROSTER DOES NOT. A Meta Ads Manager seat acts through the
-// company's own app, which is the company's to edit: splitting the form into one
+// AND AN INFORMATIONAL ROSTER DOES NOT. An SSH seat signs in with a certificate of
+// the company's own authority, which is the company's to edit: splitting the form into one
 // section per agent gave every one of them a copy of the company's own fields to
 // fill in.
 test("an informational roster stays one section", () => {
-  const ads = CATALOG.find((e) => e.key === "meta_ads")!;
+  const ssh = CATALOG.find((e) => e.key === "ssh")!;
   const tool = toolState({
-    key: "meta_ads",
+    key: "ssh",
     configured: true,
     seats: [
       { handle: "sre-lead", name: "SRE Lead", requirements: [], satisfied: true },
       { handle: "cto", name: "CTO", requirements: [], satisfied: false },
     ],
   });
-  const sections = sectionsFor(ads, new Map([["meta_ads", tool]]));
-  expect(sections.map((s) => s.name)).toEqual(["Meta Ads Manager"]);
+  const sections = sectionsFor(ssh, new Map([["ssh", tool]]));
+  expect(sections.map((s) => s.name)).toEqual(["SSH"]);
   expect(sections.map((s) => s.seat)).toEqual([undefined]);
 });
 
@@ -591,7 +591,7 @@ test("a per-seat app leaves the work to the agent's own row", () => {
     state,
     [
       toolState({
-        key: "meta_ads",
+        key: "ssh",
         configured: true,
         satisfied: true,
         seats: [{ handle: "cto", requirements: [], satisfied: false }],
