@@ -483,8 +483,8 @@ func (w *wayOut) starts(node string) *mailLoop {
 		l := &life{ends: func() { e.backends.Queue.(*handedOver).refuse(true) }}
 		e.email.book, e.email.road = &mortal{bookChanges: w.changes, life: l}, &way{otherServers: w.outside, life: l}
 		e.email.signing.key = signingKey()
-		address := w.address.test("address", false, false)
-		address.sends = true
+		address := w.address.test(emailAddressTest, false, false)
+		address.where, address.sends = emailWhereServer, true
 		e.email.tests = append(e.email.tests, address)
 		e.email.workers = append(e.email.workers, e.emailAsker(address))
 		asksModels(w.T, e, map[string]llm.Provider{"big": asking{judge: w.judge, life: l}, "other": plays()})

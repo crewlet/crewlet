@@ -16,7 +16,6 @@ import (
 	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/email/mailcheck"
 	"github.com/crewlet/crewlet/internal/email/mailout"
-	"github.com/crewlet/crewlet/internal/email/mailserver"
 	"github.com/crewlet/crewlet/internal/email/smtptalk"
 	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
@@ -226,7 +225,7 @@ func (e *Engine) emailRoad() emailRoad {
 	if e.email.road != nil {
 		return e.email.road
 	}
-	return &mailout.Road{Names: mailserver.Names(), Carrier: e.emailProcesses()}
+	return &mailout.Road{Names: e.emailOutside().names, Carrier: e.emailProcesses()}
 }
 
 // errEmailKeyUnread is a node that can't sign an email yet.
