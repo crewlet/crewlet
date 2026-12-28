@@ -119,7 +119,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/admob"
 	"github.com/crewlet/crewlet/internal/adsense"
-	"github.com/crewlet/crewlet/internal/appleads"
 	"github.com/crewlet/crewlet/internal/metaads"
 	"github.com/crewlet/crewlet/internal/module/connection"
 
@@ -960,13 +959,6 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 		block := company.Integrations.MetaAds
 		guide = metaads.Guide()
 		reqs = metaads.Requirements(block, s.resolve)
-		configured = block != nil
-		enabled = block.GrowthEnabled()
-	case integration.KindAppleAds:
-		// No roster: no seat holds a key (ADR-0170).
-		block := company.Integrations.AppleAds
-		guide = appleads.Guide()
-		reqs = appleads.Requirements(block, s.resolve)
 		configured = block != nil
 		enabled = block.GrowthEnabled()
 	case integration.KindGoogleCloud:

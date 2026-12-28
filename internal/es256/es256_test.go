@@ -124,11 +124,11 @@ func sec1Of(t *testing.T, key *ecdsa.PrivateKey) string {
 	return string(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: der}))
 }
 
-// An OpenSSL `EC PRIVATE KEY` (SEC 1), as Apple Ads asks a person to make,
-// reads as the same P-256 key its PKCS #8 form does; SEC 1 of another curve,
-// a SEC 1 body under the PKCS #8 label and two blocks are refused.
+// An OpenSSL `EC PRIVATE KEY` (SEC 1) reads as the same P-256 key its PKCS #8
+// form does; SEC 1 of another curve, a SEC 1 body under the PKCS #8 label and
+// two blocks are refused.
 //
-// Mutation: drop the SEC 1 case, and an Apple Ads key never reads; parse SEC 1
+// Mutation: drop the SEC 1 case, and a key OpenSSL made never reads; parse SEC 1
 // without the curve check, and a P-384 key is taken for one.
 func TestASEC1KeyReadsAsItsP256Key(t *testing.T) {
 	t.Parallel()

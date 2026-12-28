@@ -4754,7 +4754,7 @@ The directory is **every integration by category**, Crewlet's own services first
 | Code | Gitlet |
 | Cloud and Infrastructure | Google Cloud, SSH |
 | Mobile apps | Google Play |
-| Advertising | Google Ads, Meta Ads, Apple Ads |
+| Advertising | Google Ads, Meta Ads |
 | Analytics | Google Analytics, Search Console |
 | Ad revenue | AdSense, AdMob |
 

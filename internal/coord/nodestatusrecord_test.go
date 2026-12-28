@@ -728,7 +728,7 @@ func TestAStatusRecordCarriesItsGrowthSignals(t *testing.T) {
 			Since: since}},
 		Deprecations: []coord.GrowthDeprecation{{Product: "metaads", Version: "v23.0",
 			Retires: time.Date(2027, 2, 1, 0, 0, 0, 0, time.UTC), Since: since},
-			{Product: "appleads", Version: "v5", Since: since}},
+			{Product: "googleads", Version: "v26", Since: since}},
 	}}
 	if got := recorded(t, want); !reflect.DeepEqual(got, want) {
 		t.Errorf("read back %+v, want %+v", got.Growth, want.Growth)

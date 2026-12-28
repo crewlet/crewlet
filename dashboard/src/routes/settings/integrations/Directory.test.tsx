@@ -324,7 +324,7 @@ test("the directory groups by need, with Crewlet's own service first in each", a
     ["Code", ["Gitlet (Crewlet)"]],
     ["Cloud and Infrastructure", ["Google", "Google Cloud", "SSH"]],
     ["Mobile apps", ["Google Play"]],
-    ["Advertising", ["Google Ads", "Meta Ads Manager", "Apple Ads"]],
+    ["Advertising", ["Google Ads", "Meta Ads Manager"]],
     ["Analytics", ["Google Analytics", "Search Console"]],
     ["Ad revenue", ["AdSense", "AdMob"]],
   ]);
