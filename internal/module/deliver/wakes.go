@@ -101,9 +101,10 @@ func (c Company) accounts(ids []string) []string {
 }
 
 // Wakes is whom the event names, in the order of its entries, each agent once
-// and with the first reason. The agent that acted is among them where an entry
-// names it: whether its own act is news to it is for the caller, which knows
-// [module.Event.TellAuthor] and records why an agent was not woken.
+// and with the first reason, and at an agent's own address that agent alone. The
+// agent that acted is among them where an entry names it: whether its own act is
+// news to it is for the caller, which knows [module.Event.TellAuthor] and records
+// why an agent was not woken.
 func (r Reading) Wakes(c Company) []Wake {
 	var out []Wake
 	for _, a := range r.Event.For {
@@ -117,7 +118,9 @@ func (r Reading) Wakes(c Company) []Wake {
 			}
 		}
 	}
-	return out
+	// LAST, or an entry that counts only where nobody was named would count at every
+	// address but that of the one who was.
+	return slices.DeleteFunc(out, func(w Wake) bool { return c.Addressee != "" && w.Handle != c.Addressee })
 }
 
 // named is whom one entry names.

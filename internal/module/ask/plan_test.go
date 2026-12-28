@@ -21,6 +21,7 @@ import (
 const whole = `{
 	"class": "spend", "to": "raise the limit of Search to 50.", "final": true,
 	"account": {"id": "act_7", "name": "Acme GmbH"}, "target": "limit:12",
+	"money": {"currency": "EUR", "adds": "10000000", "daily": "40000000", "serves": true, "state": ""},
 	"changes": [{
 		"about": "Search", "to": "raise it?",
 		"fields": [{"name": "most", "label": "Limit", "before": "40", "after": "50"}, {"name": "held", "before": "", "after": "no"}],
@@ -48,11 +49,16 @@ func (b *bench) plan(t *testing.T, said any) (*Plan, error) {
 	return b.Plan(t.Context(), "ada", tool, map[string]any{"most": 50.0, module.AskReason: "It ran out."})
 }
 
-// newBudget is a bench whose program has a tool that may ask up to forWhat.
+// newBudget is a bench whose program has a tool that may ask up to forWhat, and whose
+// definition says which account the company limits where that may be to spend.
 func newBudget(t *testing.T, forWhat growth.Class) *bench {
 	t.Helper()
-	return newBench(t, "\nchecks:\n", "  budget:\n    about: Set what may be spent.\n    args: {most: {about: The most, kind: number}}\n"+
-		"    by: program\n    asks: {for: "+string(forWhat)+"}\n\nchecks:\n")
+	limited := ""
+	if forWhat.Rank() >= growth.ClassSpend.Rank() {
+		limited = "\nspend:\n  account: {label: Ad account, shape: {pattern: \"act_[0-9]+\", says: act_ and a number}}\n"
+	}
+	return newBench(t, "\nagent:\n", limited+"\nagent:\n", "\nchecks:\n", "  budget:\n    about: Set what may be spent.\n"+
+		"    args: {most: {about: The most, kind: number}}\n    by: program\n    asks: {for: "+string(forWhat)+"}\n\nchecks:\n")
 }
 
 // WHAT A PROGRAM PLANS IS READ WHOLE, and nothing is sent of it. The program hears who
@@ -80,6 +86,9 @@ func TestAPlanIsReadWhole(t *testing.T) {
 	if p.Class != growth.ClassSpend || p.To != "raise the limit of Search to 50" || !p.Final || p.Account != (PlanAccount{ID: "act_7", Name: "Acme GmbH"}) ||
 		p.Target != "limit:12" || !p.Each || !slices.Equal(p.Notes, []string{"It ran out at noon."}) {
 		t.Errorf("it is read as %+v", p)
+	}
+	if m := p.Money; m == nil || *m != (PlanMoney{Currency: "EUR", Adds: "10000000", Daily: "40000000", Serves: true, AddsMicros: 10_000_000, DailyMicros: 40_000_000}) {
+		t.Errorf("its money is read as %+v", m)
 	}
 	c := p.Changes[0]
 	if c.About != "Search" || c.To != "raise it" || c.Text != "Grüße,\n\nthere" || c.AtMost != 13 || len(c.Fields) != 2 ||

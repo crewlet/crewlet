@@ -603,13 +603,6 @@ func (a at) auth(name string) Auth {
 	return auth
 }
 
-// hmac reads a hash of one value under another, beside the credential of a request.
-func (a at) hmac(s spot) *HMAC {
-	var h HMAC
-	a.object(h.keys(s, s), "hash", "signs", "secret", "value")
-	return &h
-}
-
 // sigv4 reads whose key signs a request whole, and what for.
 func (a at) sigv4(s spot) *SigV4 {
 	var out SigV4
@@ -651,7 +644,7 @@ func (a at) certificate(s spot) *Certificate {
 	a.object(keys{
 		"by":    func(v at) { c.By = v.signingSecret(by) },
 		"name":  func(v at) { c.Name = v.template(maxText, name) },
-		"lasts": func(v at) { c.Lasts = v.span(time.Minute, time.Hour) },
+		"lasts": func(v at) { c.Lasts = v.span(time.Hour) },
 	}, "by", "name", "lasts")
 	return &c
 }
@@ -669,7 +662,7 @@ func (a at) jwt(s spot) *JWT {
 		"subject":   func(v at) { j.Subject = v.template(maxText, open) },
 		"audience":  func(v at) { j.Audience = v.template(maxText, open) },
 		"claims":    func(v at) { j.Claims = v.fields(open) },
-		"lasts":     func(v at) { j.Lasts = v.span(time.Minute, time.Hour) },
+		"lasts":     func(v at) { j.Lasts = v.span(time.Hour) },
 		"request":   func(v at) { j.Request = v.requestClaim() },
 	}, "algorithm", "key", "lasts")
 	if key != nil {

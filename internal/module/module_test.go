@@ -90,7 +90,7 @@ func TestADefinitionSaysWhatItsFileSays(t *testing.T) {
 	}
 
 	w := d.Webhook
-	if w.Address != AddressCompany || w.Proof.Kind != ProofHMAC || w.Proof.Part != "v1" || w.Proof.Time.Within != 5*time.Minute {
+	if !slices.Equal(w.Addresses, []Address{AddressCompany}) || w.Proof.Kind != ProofHMAC || w.Proof.Part != "v1" || w.Proof.Time.Within != 5*time.Minute {
 		t.Errorf("the webhook is %+v", w)
 	}
 	if len(w.Events) != 5 || !w.Events[1].Whole || !w.Events[2].TellAuthor || !w.Events[3].By.IsZero() {
@@ -357,8 +357,8 @@ func TestAnAgentsAddressIsAnnouncedOnItsOwnForm(t *testing.T) {
 		"    signing_secret: {secret: true, make: token}\n", "",
 		"  keeps:\n    session:\n", "  keeps:\n    hook: {secret: true, make: token}\n    session:\n",
 		"{company.signing_secret}", "{agent.hook}"))
-	if got := d.Webhook.Steps[0].String(); d.Webhook.Address != AddressAgent || got != strings.ReplaceAll(steps, "**", "") {
-		t.Errorf("the address of an %s is announced with %q", d.Webhook.Address, got)
+	if got := d.Webhook.Steps[AddressAgent]; len(got) != 1 || got[0].String() != strings.ReplaceAll(steps, "**", "") || d.Webhook.Has(AddressCompany) {
+		t.Errorf("the addresses of %v are announced with %v", d.Webhook.Addresses, got)
 	}
 }
 

@@ -59,7 +59,7 @@ func TestASeatIsToldItsBoxAsARunLastFoundIt(t *testing.T) {
 	company := boxedCompany(t, "registry.example.com/coding:1")
 	told := func(c *Company) string {
 		t.Helper()
-		return e.capabilityFor(ctx, c, "ceo", "turn-1", "wk-turn-1", time.Now().UTC()).access
+		return e.capabilityFor(ctx, c, "ceo", "turn-1", "wk-turn-1", time.Now().UTC(), false).access
 	}
 	unread := "- Your box: a container on the engine host, held to 4 GB of memory. No run has read yet"
 	if got := told(company); !strings.Contains(got, unread) {
@@ -147,7 +147,7 @@ func TestABoxChangeIsToldAndAsksNoReview(t *testing.T) {
 		Turn: uuid.NewString(), Digest: before.Digest(), Snapshot: before.JSON(), Latest: true}}
 
 	grown := snap(company, 8<<30)
-	told := decideTold(grown, nil, recent, "ceo", uuid.NewString(), accessdomain.SnapshotMaxBytes)
+	told := decideTold(grown, "", recent, "ceo", uuid.NewString(), accessdomain.SnapshotMaxBytes)
 	if !strings.Contains(told.changes, "Your box is now held to 8 GB of memory (was 4 GB).") || told.review {
 		t.Fatalf("a grown box tells %q, review %v: want it told and no review", told.changes, told.review)
 	}
@@ -156,7 +156,7 @@ func TestABoxChangeIsToldAndAsksNoReview(t *testing.T) {
 	}
 
 	both := snap(capabilityCompany(t, "Ship small changes.", "Only the SRE operates production."), 8<<30)
-	told = decideTold(both, nil, recent, "ceo", uuid.NewString(), accessdomain.SnapshotMaxBytes)
+	told = decideTold(both, "", recent, "ceo", uuid.NewString(), accessdomain.SnapshotMaxBytes)
 	if !told.review {
 		t.Fatal("a policy changed beside the box asks no review")
 	}

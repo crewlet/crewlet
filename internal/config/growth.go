@@ -284,15 +284,22 @@ func (i *Integrations) GrowthApprovers(kind string) []string {
 	return nil
 }
 
-// GrowthCaps is the spend guard's caps for account of kind, false where the
-// block names none for it: every spend call on it is then refused.
+// GrowthCaps is the spend guard's caps for account of kind, an integration or a
+// connection to a module, false where none are named for it: every spend call on it is then
+// refused.
 func (i *Integrations) GrowthCaps(kind, account string) (spendguard.Caps, bool) {
-	b := i.growthBlock(kind)
-	if b == nil || b.GrowthSpend() == nil {
+	if i == nil {
 		return spendguard.Caps{}, false
 	}
-	for _, c := range b.GrowthSpend().Accounts {
-		if c.Account == account {
+	spend := i.Connections[kind].Spend
+	if b := i.growthBlock(kind); b != nil {
+		spend = b.GrowthSpend()
+	}
+	if spend == nil {
+		return spendguard.Caps{}, false
+	}
+	for _, c := range spend.Accounts {
+		if strings.TrimSpace(c.Account) == account {
 			return c.caps(), true
 		}
 	}
@@ -426,7 +433,9 @@ func (c *Company) validateGrowth() error {
 		b.block.GrowthSpend().validate(&p, at(b.path, "spend"))
 	}
 	for _, name := range c.Connections() {
-		approvers(entry(field("integrations"), name), c.Integrations.Connections[name].Approvers)
+		path, connection := entry(field("integrations"), name), c.Integrations.Connections[name]
+		approvers(path, connection.Approvers)
+		connection.Spend.validate(&p, at(path, "spend"))
 	}
 	c.checkGrowthCredentials(&p)
 	c.checkRefusedServers(&p)

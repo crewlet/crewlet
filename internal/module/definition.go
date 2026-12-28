@@ -61,6 +61,10 @@ type Definition struct {
 	// Jobs are the parts of the engine that the app is asked by.
 	Jobs Jobs
 
+	// Spend is what the company limits before a tool may spend, nil for a module that
+	// spends nothing.
+	Spend *Spend
+
 	// Program is nil for a module that is its definition alone.
 	Program *Program
 }
@@ -201,7 +205,8 @@ func (a at) definition() *Definition {
 		"pages": func(v at) {
 			v.named(maxPages, func(name string, v at) { d.Pages = append(d.Pages, v.page(name)) })
 		},
-		"jobs": func(v at) { d.Jobs = v.jobs() },
+		"jobs":  func(v at) { d.Jobs = v.jobs() },
+		"spend": func(v at) { d.Spend = v.spend() },
 	}, "format", "name", "version", "title", "summary", "category")
 	return d
 }

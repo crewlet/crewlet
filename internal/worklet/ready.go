@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -922,6 +923,25 @@ func loadFor(ctx context.Context, tx *sql.Tx, handle string, items []ReadyItem) 
 		}
 	}
 	return nil
+}
+
+// itemHolderStatement is who holds one item, "" for nobody.
+const itemHolderStatement = `SELECT COALESCE(assignee, '') FROM tracker_tasks WHERE id = ?`
+
+// forItem is whom item's work is for as whoever holds it picks it up ([loadFor]), in the
+// snapshot tx; nil for the holder's own, and for an item tx does not hold.
+func forItem(ctx context.Context, tx *sql.Tx, item string) (*types.WorkingFor, error) {
+	var holder string
+	switch err := tx.QueryRowContext(ctx, itemHolderStatement, item).Scan(&holder); {
+	case errors.Is(err, sql.ErrNoRows):
+		return nil, nil
+	case err != nil:
+		return nil, fmt.Errorf("worklet: read who holds item %s: %w", item, err)
+	}
+	one := make([]ReadyItem, 1)
+	one[0].ID = item
+	err := loadFor(ctx, tx, holder, one)
+	return one[0].For, err
 }
 
 // writersOf runs one statement of writer arms and reads whom each item's row

@@ -276,7 +276,6 @@ var allowed = []Entry{
 	{File: "internal/assistant/streamcap_test.go", Func: "TestAPersonsOpenStreamsAreCapped", ExemptWait: 1, Piece: 14},
 	{File: "internal/assistantdomain/assistant_test.go", Func: "TestAListingIsOrderedByTheActivityItShows", ElapsedBound: 2, Piece: 14},
 	{File: "internal/assistantdomain/harness_test.go", Func: "testWaiter.WaitReached", ExemptWait: 1, Piece: 14},
-	{File: "internal/aws/policy_internal_test.go", Func: "TestCertificatesMeetTheTrustAnchorRules", ExemptElapsed: 1, Piece: 14},
 	{File: "internal/backup/bounds_test.go", Func: "TestABackupAsksTheStreamStoreAtMostItsBoundAtOnce", NegativeWindow: 1, Piece: 9},
 	{File: "internal/backup/bounds_test.go", Func: "TestABackupReadsAtMostItsBoundAtOnce", NegativeWindow: 1, Piece: 9},
 	{File: "internal/backup/bounds_test.go", Func: "TestABackupStopsAtTheFirstObjectTheStoreDoesNotAnswerFor", HeadStart: 1, Piece: 9},

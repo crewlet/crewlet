@@ -2368,6 +2368,33 @@ test("Change reopens the two ways, and the way already recorded sends nothing", 
   }
 });
 
+// AN INTEGRATION'S OWN SENTENCES ARE ALL ON THE CARD, each on its own, whoever does the
+// step, and where one page is not enough Crewlet's own is beside it. Mutation: draw the
+// first sentence alone, or drop the button where the vendor's page is linked, and this
+// fails.
+test.each(["guide", "auto"] as const)(
+  "a step shows every sentence of an integration's file, plan on %s",
+  async (mode) => {
+    const says = ["Open **Keys**.", "Press Generate.", "Download the file."];
+    const moduled: AssistantPlanCard = {
+      ...plan,
+      mode,
+      steps: plan.steps.map((s) => (s.id === "reader" ? { ...s, says, open: plan.open } : s)),
+    };
+    call.mockResolvedValue(moduled);
+    draw(moduled);
+    const step = stepItem("Invite the company reader");
+    await waitFor(() =>
+      expect(
+        within(step)
+          .getAllByRole("listitem")
+          .map((li) => li.textContent),
+      ).toEqual(says),
+    );
+    expect(within(step).getByRole("button", { name: `Open ${plan.open!.label}` })).toBeTruthy();
+  },
+);
+
 // NO HELD-FILE NOTICE: the app saves a copy to Downloads as a file arrives and
 // says so itself, so a step whose file the app holds, or let go to Downloads,
 // says nothing of where it is and offers no copy. Mutation: draw the old

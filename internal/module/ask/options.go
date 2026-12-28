@@ -37,6 +37,9 @@ type OptionsAnswer struct {
 	Grants     []GrantOffer `json:"grants,omitempty"`
 	GrantScope []string     `json:"grant_scope,omitempty"`
 
+	// Spend is the accounts whose spending the company may limit, where the file has spend.
+	Spend []SpendAccount `json:"spend,omitempty"`
+
 	// Where is the page a person acts on at the vendor, and VendorAccount what the
 	// company is called there.
 	Where         string `json:"where,omitempty" untrusted:"name"`
@@ -162,6 +165,9 @@ func (o *OptionsAnswer) judge(d *module.Definition) error {
 		if err := o.Scope.judge(); err != nil {
 			return err
 		}
+	}
+	if err := o.judgeSpend(d); err != nil {
+		return err
 	}
 	if len(o.Grants) > 0 && d.Grantable() == nil {
 		return errors.New("has grants, and the definition has none")

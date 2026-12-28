@@ -507,6 +507,26 @@ type Granter interface {
 	GrantCatalogue(ctx context.Context, lane Lane) ([]GrantEntry, []string, error)
 }
 
+// Spender is the session of a vendor where agents may ask to spend, in accounts the company
+// caps: which there are, for whoever sets the caps. No seat's access depends on it, so
+// [ReadOptions] leaves it out, and with it the sync.
+type Spender interface {
+	// SpendAccounts is every account the vendor bills, read live (once per session), and none
+	// where no agent may ask to spend. unlisted is why there is none yet, in whole sentences
+	// for a person, where nothing went wrong. Its error may be a [*Refusal].
+	SpendAccounts(ctx context.Context) (accounts []SpendAccount, unlisted string, err error)
+}
+
+// SpendAccount is one account that is billed for what agents spend.
+type SpendAccount struct {
+	// ID is what the company's caps name it by, and Name what the vendor calls it.
+	ID   string `json:"id"`
+	Name string `json:"name,omitempty" untrusted:"name"`
+
+	// Currency is the account's own (EUR), empty where the vendor did not say.
+	Currency string `json:"currency,omitempty"`
+}
+
 // ReadOptions is what v's session sess, opened from in, offers on lane: its
 // reach the document's where v writes it there ([WithReach]), and its grant
 // catalogue where it is a [Granter]. The one read the sync, the access routes
@@ -777,6 +797,12 @@ type Options struct {
 	// words ([GrantTerms]), for a picker's labels; empty with no grants.
 	GrantWhole   string `json:"grant_whole,omitempty"`
 	GrantAccount string `json:"grant_account,omitempty"`
+
+	// SpendAccounts is every account the company may cap agents' spending in ([Spender]),
+	// and SpendUnlisted why they could not be listed, in a person's words; "" where they
+	// were, and where no agent may ask to spend.
+	SpendAccounts []SpendAccount `json:"spend_accounts,omitempty"`
+	SpendUnlisted string         `json:"spend_unlisted,omitempty"`
 
 	// ReadAt is when [ReadOptions] read the offer, kept while the read is reused;
 	// zero for an offer drawn without one.

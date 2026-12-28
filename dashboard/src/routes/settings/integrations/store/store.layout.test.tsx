@@ -50,6 +50,12 @@ const ASKS: ModuleAsks = {
   ends: true,
   runs: [{ name: "anchor", label: "Setup script for the account agents work in" }],
   trips: [{ name: "install", label: "Approve the app for a whole workspace at Payments" }],
+  spend: {
+    label: "Billing account",
+    hint: [],
+    example: "",
+    note: "Payments may take a little more than a daily budget on a single day, and never more than thirty of them in a month.",
+  },
   jobs: ["code_host"],
 };
 

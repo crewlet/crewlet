@@ -59,6 +59,15 @@ export interface GrowthAccount {
   roles?: string[];
 }
 
+/** An account an installed app bills for what agents spend, as the app lists it (`seataccess.SpendAccount`). */
+export interface GrowthBilledAccount {
+  id: string;
+  /** Somebody's words; absent where the app gives none. */
+  name?: string;
+  /** The account's ISO 4217 currency; absent where the app did not say. */
+  currency?: string;
+}
+
 /** One company connection of a product (`growth.Connection`): an App Store Connect team, an owner of ad accounts, an identity. */
 export interface GrowthConnection {
   /** The connection's id in the document. */

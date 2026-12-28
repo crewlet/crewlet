@@ -914,6 +914,7 @@ func TestTheReferenceStatesTheReadingsANodeKeeps(t *testing.T) {
 		{"`direct`, running Claude Code", []string{"claude-code"}, []int64{8, 16, 32}},
 	} {
 		n := seatsNode(2, of.harnesses...)
+		n.Parent = len(of.harnesses) > 0 // beside the engine on a server, and in no pod
 		for _, memory := range of.memories {
 			l := n.WithSets(memory*gib, 0, 0)
 			wants = append(wants, fmt.Sprintf("| %s | %d GiB | %s | %s | %d | %s |", of.says, memory,

@@ -44,7 +44,8 @@
 // the same row, the asked arm as the row admits the requester, none for a
 // stranger or a requester who may not act — and [DecideWithin] asks it before
 // the relation and before its steerable spare. A refusal names the requester's missing app in
-// [Decision.RequesterGrants], never in the caller's Grants.
+// [Decision.RequesterGrants], never in the caller's Grants. An outsider whose
+// email passed the company's checks bounds nothing ([Ceiling.Unbounded]).
 //
 // REACHING A REPOSITORY TAKES THE GITLET PERMISSION: ADR-0110, whose authority
 // this package is too. Every code verb of the table names [iam.GrantGitlet] —

@@ -25,9 +25,9 @@ type Program struct {
 	// no GET.
 	Reads []Reading
 
-	// AsAgents says that what it looks at for the atlas, for a check and for what an agent
-	// can be given it sees with the accounts of the company's agents, at a vendor where the
-	// company has none of its own.
+	// AsAgents says that what it looks at for the atlas, for a check, for what an agent can
+	// be given and for the accounts to spend in it sees with the accounts of the company's
+	// agents, at a vendor where the company has none of its own.
 	// Each of those questions then says which agents are on, and is signed as any of them.
 	AsAgents bool
 
@@ -189,8 +189,9 @@ func (r *reader) settleProgram(d *Definition) {
 		switch {
 		case d.Agent == nil:
 			r.looksAs.fail("is with accounts that nobody has: the file says nothing of an agent")
-		case len(d.Atlas.Parts) == 0 && !d.Offers() && !slices.ContainsFunc(d.Checks, func(c Probe) bool { return c.By == ByProgram }):
-			r.looksAs.fail("is how it looks at things for the atlas, for a check and for what an agent can be given, and it does none of these")
+		case len(d.Atlas.Parts) == 0 && !d.Offers() && d.Spend == nil && !slices.ContainsFunc(d.Checks, func(c Probe) bool { return c.By == ByProgram }):
+			r.looksAs.fail("is how it looks at things for the atlas, for a check, for what an agent can be given and for the accounts to spend in, " +
+				"and it does none of these")
 		case d.ListsLevels():
 			r.looksAs.fail("can't be agents where the program lists the levels: the first agent needs one before anybody is on. Write them in the file")
 		}

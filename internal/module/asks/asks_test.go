@@ -345,13 +345,46 @@ func TestAModuleIsAgreedToForWhatAPersonRuns(t *testing.T) {
 	}
 }
 
+// A MODULE WHOSE AGENTS MAY ASK TO SPEND IS AGREED TO FOR IT, once: by the first version with
+// a tool that does. Whoever sets the caps reads what account is meant.
+func TestAModuleThatSpendsIsAgreedToForIt(t *testing.T) {
+	t.Parallel()
+	of := func(file string) asks.Asks {
+		t.Helper()
+		d, err := module.Parse([]byte(file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return asks.Of(d)
+	}
+	before, now := of(moduletest.Desk), of(moduletest.Budgets())
+	want := &asks.Spend{Label: "Ad account", Example: "act_1234567890", Note: "Acme Desk may spend more than a daily budget on a single day.",
+		Hint: vendortext.Of(vendortext.W("The number after "), vendortext.UI("act_"), vendortext.W(" in the address of the desk's ads."))}
+	if before.Spend != nil || !reflect.DeepEqual(now.Spend, want) {
+		t.Errorf("it asks for %+v, and the one that spends for %+v", before.Spend, now.Spend)
+	}
+	if more := now.Beyond(before); !reflect.DeepEqual(more.Spend, want) {
+		t.Errorf("an update that begins to spend asks for %+v", more)
+	}
+	if (asks.Asks{Spend: want}).None() {
+		t.Error("asking to spend is asking for nothing")
+	}
+	other := now
+	other.Spend = &asks.Spend{Label: "Billing account"}
+	for name, more := range map[string]asks.Asks{"no longer spends": before.Beyond(now), "says it otherwise": other.Beyond(now)} {
+		if !more.None() {
+			t.Errorf("an update that %s asks for %+v", name, more)
+		}
+	}
+}
+
 // A TOOL IS AGREED TO FOR WHO HAS IT AND WHO IS ASKED, and one that asks nobody any more,
 // or that agents of a lower level have now, is asked about anew.
 func TestAToolIsAgreedToForWhoIsAsked(t *testing.T) {
 	t.Parallel()
 	const (
-		asked  = "    asks: {for: spend, to: refund it}\n"
-		chosen = "    by: program\n    asks: {for: spend}\n"
+		asked  = "    asks: {for: admin, to: refund it}\n"
+		chosen = "    by: program\n    asks: {for: admin}\n"
 	)
 	version := func(from, rest string, changed ...string) asks.Asks {
 		t.Helper()

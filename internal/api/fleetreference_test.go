@@ -174,7 +174,7 @@ func wholeAwayNode(at time.Time) engine.AwayNode {
 // zero, as [wholeReading] is of a machine.
 func wholeBoxPods(at time.Time) *coord.BoxPods {
 	taken := &coord.QuotaTaken{Used: 1, Hard: 2}
-	return &coord.BoxPods{At: at, Runs: 1, Checks: 1, Measured: 2, Cores: new(0.5), Memory: new(int64(1 << 30)),
+	return &coord.BoxPods{At: at, Runs: 1, Checks: 1, Questions: 1, Measured: 2, Cores: new(0.5), Memory: new(int64(1 << 30)),
 		Quota: &coord.BoxQuota{Pods: taken, RequestsCores: taken, RequestsMemory: taken, LimitsCores: taken,
 			LimitsMemory: taken}}
 }

@@ -90,6 +90,9 @@ type Asks struct {
 	// that they approve there what an agent then works with.
 	Trips []Trip `json:"trips"`
 
+	// Spend is what agents may ask to spend through it, null for nothing.
+	Spend *Spend `json:"spend"`
+
 	// Jobs are the parts of the engine it answers for.
 	Jobs []Job `json:"jobs"`
 
@@ -147,6 +150,20 @@ type People struct {
 	// Mention is what agents are told to write to name a person, `{id}` being the
 	// account, and empty where they are told of no way.
 	Mention string `json:"mention"`
+}
+
+// Spend is the account at the vendor that is billed for what agents ask to spend. An
+// administrator allows each call that does, within the caps the company sets for each
+// account, and nothing is spent in one that has none.
+type Spend struct {
+	// Label is what the vendor calls one, Hint where a person finds it, and Example one
+	// nobody has.
+	Label   string          `json:"label"`
+	Hint    vendortext.Text `json:"hint"`
+	Example string          `json:"example"`
+
+	// Note is what to know of how the vendor spends, and empty where there is nothing.
+	Note string `json:"note"`
 }
 
 // Event is one thing that wakes agents.
@@ -281,6 +298,9 @@ func Of(d *module.Definition) Asks {
 	if p := d.People; p != nil {
 		a.People = &People{Label: p.Label, Hint: append(vendortext.Text{}, p.Hint...), Mention: p.Mention.String()}
 	}
+	if s := d.Spend; s != nil {
+		a.Spend = &Spend{Label: s.Account.Label, Hint: append(vendortext.Text{}, s.Account.Hint...), Example: s.Account.Example, Note: s.Note}
+	}
 	if d.Webhook != nil {
 		for _, e := range d.Webhook.Events {
 			if len(e.For) > 0 {
@@ -344,13 +364,17 @@ func eventOf(e module.Event) Event {
 // an agent only towards what was agreed to, and a question at every new wording
 // teaches people to answer without reading it.
 func (a Asks) Beyond(before Asks) Asks {
-	people := a.People
+	people, spend := a.People, a.Spend
 	if before.People != nil {
 		people = nil
+	}
+	if before.Spend != nil {
+		spend = nil
 	}
 	// EVERY LIST IS ONE, never null: a page draws each without asking first.
 	return Asks{
 		People:  people,
+		Spend:   spend,
 		Hosts:   without(a.Hosts, before.Hosts, itself),
 		Links:   without(a.Links, before.Links, itself),
 		Secrets: without(a.Secrets, before.Secrets, func(s Secret) string { return fmt.Sprint(s.Name, s.Agents) }),
@@ -380,7 +404,7 @@ func (a Asks) Beyond(before Asks) Asks {
 
 // None reports that nothing is asked for.
 func (a Asks) None() bool {
-	return !a.Program && !a.Accounts && !a.Ends && a.People == nil && len(a.Hosts)+len(a.Links)+len(a.Secrets)+len(a.Box)+len(a.Git)+len(a.Events)+len(a.Tools)+len(a.Checks)+len(a.Atlas)+len(a.Owns)+
+	return !a.Program && !a.Accounts && !a.Ends && a.People == nil && a.Spend == nil && len(a.Hosts)+len(a.Links)+len(a.Secrets)+len(a.Box)+len(a.Git)+len(a.Events)+len(a.Tools)+len(a.Checks)+len(a.Atlas)+len(a.Owns)+
 		len(a.Servers)+len(a.Jobs)+len(a.Permissions)+len(a.Runs)+len(a.Trips) == 0
 }
 

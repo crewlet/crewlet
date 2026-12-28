@@ -64,7 +64,7 @@ A claim another request holds, for a delivery nobody remembers yet, is a deliver
 
 | Vendor | Delivery id | Why that one |
 |---|---|---|
-| GitHub | `X-GitHub-Delivery` | The same on every attempt and on a redelivery |
+| GitHub | `X-GitHub-Delivery` | The same on every attempt and on a redelivery, and at every hook the event is sent to, of which the first to bring it wakes everybody it is for |
 | GitLab | `webhook-id`, inside the signature | The same value as `Idempotency-Key`, and the same on a resend. `X-Gitlab-Event-UUID` is not signed and names the request behind an event, so two events of one request share it while a resend of one event does not |
 
 ## Slack's switched-off events
