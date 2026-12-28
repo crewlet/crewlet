@@ -120,8 +120,12 @@ func emailDelivery(t *testing.T, party email.Party, from, said string) *events.E
 		t.Fatal(err)
 	}
 	id := uuid.Must(uuid.NewV7())
-	w, err := emailwake.Encode(emailwake.Of(email.Message{ID: id, Thread: id, Agent: "swe",
-		State: email.StateAccepted, Party: party, At: time.Now()}, said, ""))
+	r := emailwake.Of(email.Message{ID: id, Thread: id, Agent: "swe",
+		State: email.StateAccepted, Party: party, At: time.Now()}, said, "")
+	if party.Who == email.WhoPerson {
+		r.Account = "account of " + party.Seat
+	}
+	w, err := emailwake.Encode(r)
 	if err != nil {
 		t.Fatal(err)
 	}
