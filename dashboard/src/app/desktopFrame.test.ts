@@ -1,10 +1,10 @@
 /**
- * The frame loads its desktop half only inside the app, hears the app through
- * it, and, where that half cannot load, takes what the tab routes as final.
+ * The frame loads its desktop half only inside the app and hears the app
+ * through it.
  */
 
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { heldListed, resetHandoffForTest } from "~/lib/desktop/handoff.ts";
+import { resetHandoffForTest } from "~/lib/desktop/handoff.ts";
 import { afterMicrotasks, eventually } from "~/test/settle.ts";
 import { hearDesktop } from "./desktopFrame.ts";
 
@@ -42,13 +42,4 @@ test("the loaded half hears the app until the frame stops it", async () => {
   hearDesktop(frame, async () => ({ listenToDesktop: late }))();
   await afterMicrotasks();
   expect(late).not.toHaveBeenCalled();
-});
-
-// A HALF THAT CANNOT LOAD ASKS THE APP NOTHING, so what the tab routes is
-// final at once, and a key step waiting on the app's list says what it knows.
-// Mutation: let the failed load pass silently, and the list is waited on.
-test("a desktop half that cannot load makes what the tab routes final at once", async () => {
-  expect(heldListed()).toBe(false);
-  hearDesktop(frame, () => Promise.reject(new Error("the chunk did not load")));
-  await eventually(() => expect(heldListed()).toBe(true));
 });

@@ -17,6 +17,7 @@ const (
 	robotsHook    = "    hook: {label: Webhook secret, secret: true, by: program}\n"
 	companyHook   = "    hook: {secret: true, make: token}\n"
 	ownSteps      = "  steps: {agent: [Add its address.]}\n"
+	companySteps  = "  steps: {company: [Add its address.]}\n"
 	commentWakes  = "      for: {mention: text, as: \"@{account}\", because: You were named, waits: true}\n"
 )
 
@@ -61,34 +62,51 @@ func TestAWebhookMayHaveBothAddresses(t *testing.T) {
 	}
 }
 
-// NOBODY IS SENT TO PASTE WHAT THE PROGRAM GIVES THE VENDOR: the company's address where it
-// registers that one, and an agent's where it makes the account and no step is written.
+// NOBODY IS SENT TO PASTE WHAT THE PROGRAM GIVES THE VENDOR: each address without steps where
+// it registers the webhook, and an agent's that comes with the account it makes.
 func TestWhoGivesTheVendorAnAddress(t *testing.T) {
 	t.Parallel()
 	const steps = "    - Under **Webhooks**, add the address with the signing secret.\n"
 	const desksHook = "\nwebhook:\n  steps:\n" + steps
 	const own = "    token: {kind: secret, label: Personal token}\n"
+	const company, agent = module.AddressCompany, module.AddressAgent
 	for name, c := range map[string]struct {
-		file           string
-		company, agent bool
+		file              string
+		pasted, registers []module.Address
 	}{
-		"registered, and with the account": {apps(t), false, false},
+		"registered": {apps(t), nil, []module.Address{agent, company}},
+		"registered, with an account's only secret": {apps(t, robotsHook, strings.Replace(robotsHook, "program", "program, once: true", 1)),
+			nil, []module.Address{agent, company}},
+		"registered, with the engine's own": {apps(t, robotsHook, companyHook), nil, []module.Address{agent, company}},
+		"an agent's alone, registered": {apps(t, "  keeps:\n"+companyHook, "", bothAddresses, "  address: agent\n",
+			bothSecrets, "    secret: \"{agent.hook}\"\n"), nil, []module.Address{agent}},
 		"written down for a person": {apps(t, registered,
-			"  steps: {agent: [Add its address.], company: [Add the company's.]}\n"), true, true},
-		"one of the two":             {apps(t, registered, registered+ownSteps), false, true},
-		"one, with the engine's own": {apps(t, registered, registered+ownSteps, robotsHook, companyHook), false, true},
-		"no step for the company's":  {apps(t, registered, ""), true, false},
-		"a person's company address": {moduletest.Desk, true, false},
+			"  steps: {agent: [Add its address.], company: [Add the company's.]}\n"), []module.Address{agent, company}, nil},
+		"an agent's written down":                             {apps(t, registered, registered+ownSteps), []module.Address{agent}, []module.Address{company}},
+		"an agent's written down, the engine's own":           {apps(t, registered, registered+ownSteps, robotsHook, companyHook), []module.Address{agent}, []module.Address{company}},
+		"the company's written down":                          {apps(t, registered, registered+companySteps), []module.Address{company}, []module.Address{agent}},
+		"the company's written down, the engine's own":        {apps(t, registered, registered+companySteps, robotsHook, companyHook), []module.Address{company}, []module.Address{agent}},
+		"with the account, and nothing said of the company's": {apps(t, registered, ""), []module.Address{company}, nil},
+		"a person's company address":                          {moduletest.Desk, []module.Address{company}, nil},
 		"a person's account and address": {strings.NewReplacer(desksHook, "\nwebhook:\n  address: agent\n", own,
 			own+"    signing_secret: {kind: secret, label: Signing secret}\n", "    signing_secret: {secret: true, make: token}\n", "",
-			"{company.signing_secret}", "{agent.signing_secret}").Replace(moduletest.Desk), false, true},
-		"no webhook": {moduletest.Robots, false, false},
+			"{company.signing_secret}", "{agent.signing_secret}").Replace(moduletest.Desk), []module.Address{agent}, nil},
+		"no webhook": {moduletest.Robots, nil, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			d := parsed(t, c.file)
-			if company, agent := d.Pasted(module.AddressCompany), d.Pasted(module.AddressAgent); company != c.company || agent != c.agent {
-				t.Errorf("a person gives the company's=%v and an agent's=%v, want %v and %v", company, agent, c.company, c.agent)
+			var pasted, registers []module.Address
+			for _, whose := range []module.Address{agent, company} {
+				if d.Pasted(whose) {
+					pasted = append(pasted, whose)
+				}
+				if d.Webhook.Registers(whose) {
+					registers = append(registers, whose)
+				}
+			}
+			if !slices.Equal(pasted, c.pasted) || !slices.Equal(registers, c.registers) {
+				t.Errorf("a person gives it %q and the program %q, want %q and %q", pasted, registers, c.pasted, c.registers)
 			}
 		})
 	}
@@ -102,22 +120,23 @@ func TestAWrongAddressIsRefused(t *testing.T) {
 		replace []string
 		want    string
 	}{
-		"nobody's address":               {[]string{bothAddresses, "  address: [agent, person]\n"}, `webhook.address[1] is "person"`},
-		"one address twice":              {[]string{bothAddresses, "  address: [company, company]\n"}, "webhook.address[1] is there twice"},
-		"one secret for two":             {[]string{bothSecrets, "    secret: \"{company.hook}\"\n"}, "webhook.proof.secret is not the same for both addresses: write one under \"agent\" and \"company\""},
-		"no secret for one":              {[]string{bothSecrets, "    secret: {company: \"{company.hook}\"}\n"}, `webhook.proof.secret needs "agent"`},
-		"a secret for neither":           {[]string{bothAddresses, "  address: company\n"}, "webhook.proof.secret.agent is for an address that the webhook does not have"},
-		"a secret of the other's":        {[]string{"{agent: \"{agent.hook}\"", "{agent: \"{company.hook}\""}, "is proven with {company.hook}, and an address per agent with a secret of the agent's own"},
-		"two secrets for one":            {[]string{"{agent: \"{agent.hook}\"", "{agent: \"{agent.hook}{agent.token}\""}, "webhook.proof.secret.agent is not the place of one secret"},
-		"no id to know a copy by":        {[]string{"  id: header.X-Robots-Delivery\n", ""}, `webhook needs "id"`},
-		"the engine's, with the account": {[]string{robotsHook, companyHook}, "is proven with {agent.hook}, which the engine makes"},
+		"nobody's address":        {[]string{bothAddresses, "  address: [agent, person]\n"}, `webhook.address[1] is "person"`},
+		"one address twice":       {[]string{bothAddresses, "  address: [company, company]\n"}, "webhook.address[1] is there twice"},
+		"one secret for two":      {[]string{bothSecrets, "    secret: \"{company.hook}\"\n"}, "webhook.proof.secret is not the same for both addresses: write one under \"agent\" and \"company\""},
+		"no secret for one":       {[]string{bothSecrets, "    secret: {company: \"{company.hook}\"}\n"}, `webhook.proof.secret needs "agent"`},
+		"a secret for neither":    {[]string{bothAddresses, "  address: company\n"}, "webhook.proof.secret.agent is for an address that the webhook does not have"},
+		"a secret of the other's": {[]string{"{agent: \"{agent.hook}\"", "{agent: \"{company.hook}\""}, "is proven with {company.hook}, and an address per agent with a secret of the agent's own"},
+		"two secrets for one":     {[]string{"{agent: \"{agent.hook}\"", "{agent: \"{agent.hook}{agent.token}\""}, "webhook.proof.secret.agent is not the place of one secret"},
+		"no id to know a copy by": {[]string{"  id: header.X-Robots-Delivery\n", ""}, `webhook needs "id"`},
+		"the engine's, with the account": {[]string{registered, companySteps, robotsHook, companyHook},
+			"is proven with {agent.hook}, which the engine makes"},
 		"the engine's, with the account and no other address": {[]string{companyHook, "    hook: {label: Hook}\n", robotsHook, companyHook,
 			bothAddresses, "  address: agent\n", registered, "", bothSecrets, "    secret: \"{agent.hook}\"\n"},
 			"is proven with {agent.hook}, which the engine makes"},
 
-		"steps for a registered one":   {[]string{registered, registered + "  steps: {company: [Add it.]}\n"}, "webhook.register is the program's to do, so nobody has steps to follow"},
-		"the same steps for both":      {[]string{registered, "  steps: [Add it.]\n"}, "webhook.steps is not the same for both addresses"},
-		"a registration of an agent's": {[]string{bothAddresses, "  address: agent\n", bothSecrets, "    secret: \"{agent.hook}\"\n"}, "webhook.register is for one address of the company's"},
+		"steps for each registered one": {[]string{registered, registered + "  steps: {company: [Add it.], agent: [Add its own.]}\n"},
+			"webhook.register is the program's to do, so nobody has steps to follow: write one of the two for each address"},
+		"the same steps for both": {[]string{registered, "  steps: [Add it.]\n"}, "webhook.steps is not the same for both addresses"},
 
 		"an addressee without address": {[]string{commentWakes, "      for: {addressee: true}\n", bothAddresses, "  address: company\n",
 			bothSecrets, "    secret: \"{company.hook}\"\n"}, "needs an address per agent: write address: agent"},

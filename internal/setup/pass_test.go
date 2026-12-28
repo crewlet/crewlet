@@ -397,6 +397,79 @@ func TestARefusedHoldTakesNoLease(t *testing.T) {
 	}
 }
 
+// restingPass is a connection's that rests on another.
+type restingPass struct {
+	*gatePass
+	base integration.Kind
+}
+
+func (p restingPass) RestsOn() integration.Kind { return p.base }
+
+// WHAT RESTS ON ONE CONNECTION IS HELD ONE AT A TIME, that one among them, on this node and
+// in the fleet: two of them may share an account at the vendor. Whoever is refused has
+// given back what it took.
+func TestWhatRestsOnOneConnectionIsHeldTogether(t *testing.T) {
+	passes := map[integration.Kind]Pass{
+		"suite": newGate("suite"), "mail": restingPass{newGate("mail"), "suite"}, "ads": restingPass{newGate("ads"), "suite"},
+		"another": newGate("another"),
+	}
+	var elsewhere integration.Kind // what another node holds
+	leases := map[integration.Kind]int{}
+	duty := func(kind integration.Kind) Duty {
+		return func(context.Context) (func(), bool, error) {
+			if kind == elsewhere {
+				return nil, false, nil
+			}
+			leases[kind]++
+			return func() { leases[kind]-- }, true, nil
+		}
+	}
+	r := NewRunner(nil, duty, pinnedNow).WithConnections(func(kind integration.Kind) (Pass, bool) {
+		pass, ok := passes[kind]
+		return pass, ok
+	})
+	hold := func(kind integration.Kind) (func(), bool) {
+		t.Helper()
+		_, release, held, err := r.Hold(t.Context(), kind)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return release, held
+	}
+	for _, first := range []integration.Kind{"suite", "mail"} {
+		release, held := hold(first)
+		if !held || leases["suite"] != 1 || leases[first] != 1 {
+			t.Fatalf("%s is held: %t, with the leases %v", first, held, leases)
+		}
+		for _, second := range []integration.Kind{"suite", "mail", "ads"} {
+			if _, held := hold(second); held {
+				t.Errorf("%s is held beside %s", second, first)
+			}
+		}
+		if free, held := hold("another"); held {
+			free()
+		} else {
+			t.Errorf("what rests on nothing waits for %s", first)
+		}
+		release()
+	}
+	elsewhere = "suite"
+	if _, held := hold("ads"); held {
+		t.Error("a product is held while another node holds its module")
+	}
+	for kind, taken := range leases {
+		if taken != 0 {
+			t.Errorf("the lease of %s is still held %d times", kind, taken)
+		}
+	}
+	elsewhere = ""
+	if release, held := hold("ads"); held {
+		release()
+	} else {
+		t.Error("what was refused once is never held again")
+	}
+}
+
 // THE PASS MUST FINISH INSIDE THE LEASE THAT PROTECTS IT.
 //
 // The lease is taken once and never renewed, so a pass allowed to outlive it

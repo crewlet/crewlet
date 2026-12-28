@@ -45,6 +45,14 @@
   - `internal/engine.TestCatchUpTargetsAreTheHooksThatDeliverHere`
   - `internal/engine.TestOnlyAnAppHookThatDeliversHereIsATarget`
   - `internal/engine.TestAVendorsRateLimitReadsAsARest`
+  - `internal/redeliver.TestOfAnAddressWithSeveralHooksOnlyTheFailingOneIsLetBe`
+  - `internal/redeliver.TestAnIDOfAnyLengthIsRemembered`
+  - `internal/engine.TestTheVendorsWebhooksAreCaughtUpOnAlike`
+  - `internal/engine.TestAModulesAddressesAreCaughtUpOn`
+  - `internal/module/connection.TestAModulesAddressIsCaughtUpOnAlike`
+  - `internal/module/connection.TestWhichAddressesAreCaughtUpOn`
+  - `internal/module/ask.TestAVendorThatAsksToWaitIsNotAskedOn`
+  - `internal/api/webhooks.TestAModulesDeliverySentAgainDaysLaterIsADuplicate`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -61,6 +69,14 @@ again one claim's life later. A redelivery re-enters through the signed edge
 like the original: nothing a vendor's API returns is published as a delivery,
 and no relay's word decides when or whether a delivery arrived.
 
+The app of an installed module joins them where the module's file says that it
+keeps what it sent, and for how long (`webhook.missed`, a week at most). Its
+program is asked two things: what the app tried to deliver to an address, and to
+have one of those sent again. Which are owed, how many are asked for and at what
+pace the engine decides for every vendor alike, by one memory of what the fleet
+took. A program that found and resent them in one step would decide it in each
+module anew, without that memory.
+
 A vendor limits the credential, not the hook, so the hooks of one credential
 (the organization token's, each agent app's own, the GitLab group Owner
 token's) are drained under one fleet claim, at one pace, within one round's
@@ -69,8 +85,8 @@ round and rests it for the wait the vendor named, a minute when it named
 none; a rest past the second round leaves the rest to the next start. Other
 credentials are unaffected, since GitHub limits an app apart from a token.
 
-The edge remembers every GitHub and GitLab delivery it took, by the vendor's
-own id, in a coordination bucket whose age is `coord.DeliveryRetention`
+The edge remembers every delivery it took of a vendor that is asked, by the
+vendor's own id, in a coordination bucket whose age is `coord.DeliveryRetention`
 (eight days, past GitLab's seven), so a redelivery is answered `duplicate`
 however late it comes. A claim another request holds and nobody remembers yet
 is answered 503, never `duplicate`. GitLab's id is the signed `webhook-id`,

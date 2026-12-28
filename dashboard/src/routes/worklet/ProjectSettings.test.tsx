@@ -47,7 +47,7 @@ const JANE = {
   assistantModel: null,
   assistantReadsImages: false,
   assistantCanAssign: false,
-  chatVendors: [],
+  chatVendor: null,
 } as unknown as ViewerState;
 
 let sent: { tool: string; args: Record<string, unknown> }[];

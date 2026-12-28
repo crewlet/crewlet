@@ -1052,7 +1052,7 @@ crewlet module add ghcr.io/acme/crewlet-stripe:2.1.0
 crewlet module add ./stripe-2.1.0.tar.gz
 ```
 
-One word names a module of the [store](../getting-started/configuration.md#modules). The node fetches the package from its public registry, or takes the file, and the command prints **what the module asks for**: the hosts it sends requests to, the hosts of the pages it links people to, the secrets it holds, the account it asks each of your people for, what it puts in each agent's box, the host it signs each agent's git in to, whether it answers for the company's code, whether its agents may ask to spend money, its tools and which of them ask an administrator first, for every call or for some, what wakes agents, and what they are told. Then it asks, and on a yes changes [`modules`](../getting-started/configuration.md#modules) in the company's settings, which takes `config.write`. An address without a version takes the highest one that is three plain numbers.
+One word names a module of the [store](../getting-started/configuration.md#modules). The node fetches the package from its public registry, or takes the file, and the command prints **what the module asks for**: the hosts it sends requests to, the hosts of the pages it links people to, the secrets it holds, the account it asks each of your people for, what it puts in each agent's box, the host it signs each agent's git in to, what it gives you to run at the app, whether it answers for the company's code, whether its agents may ask to spend money, its tools and which of them ask an administrator first, for every call or for some, what wakes agents, and what they are told. For a module with [products](../getting-started/configuration.md#connecting-a-modules-products) it prints the same of each, for once you connect it. Then it asks, and on a yes changes [`modules`](../getting-started/configuration.md#modules) in the company's settings, which takes `config.write`. An address without a version takes the highest one that is three plain numbers.
 
 - Over an installed version it prints what is new and which words changed, and asks only where the update can do or reach something new, comes from another address, removes an answer the new version no longer takes, or needs one nobody gave. The answers it removes leave the settings in the same change.
 - `-name` installs it under a name of your own, so one module can be installed twice.
@@ -1073,7 +1073,7 @@ Asks, then removes it from the company's settings. One that is still connected i
 crewlet module pack DIR [-o FILE]
 ```
 
-Checks the module in `DIR` as the engine will and writes it as one file, `NAME-VERSION.tar.gz` unless `-o` names another, printing its digest. It packs `module.yaml`, `logo.svg`, `README.md`, `LICENSE` and, for a module that has one, `module.wasm`; anything else in the folder is left out. The same files always make the same package.
+Checks the module in `DIR` as the engine will and writes it as one file, `NAME-VERSION.tar.gz` unless `-o` names another, printing its digest. It packs `module.yaml`, `logo.svg`, `README.md`, `LICENSE` and, for a module that has them, `module.wasm` and its products' files, `products/NAME.yaml`; anything else in the folder is left out. The same files always make the same package.
 
 ### `crewlet module push`
 

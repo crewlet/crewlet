@@ -77,28 +77,20 @@ func identityLane(kind string) seataccess.Lane { return seataccess.Lane(kind) }
 // seatIdentity is handle's identity at kind as the access route answers it
 // through read; nil where the route, the seat or its identity is not there.
 func (s *Service) seatIdentity(ctx context.Context, read exec.Grant, kind, handle string) *seataccess.IdentityAnswer {
-	_, id := s.seatIdentityOf(ctx, read, kind, handle)
-	return id
-}
-
-// seatIdentityOf is handle's name and its identity at kind, as
-// [Service.seatIdentity] reads them.
-func (s *Service) seatIdentityOf(ctx context.Context, read exec.Grant, kind, handle string) (string,
-	*seataccess.IdentityAnswer) {
 	resp, err := s.dispatcher.Do(ctx, read, catalog.AccessRead(kind))
 	if err != nil || resp.Status != http.StatusOK {
-		return "", nil
+		return nil
 	}
 	var answer seataccess.Answer
 	if json.Unmarshal(resp.Body, &answer) != nil {
-		return "", nil
+		return nil
 	}
 	for _, seat := range answer.Seats {
 		if seat.Handle == handle {
-			return seat.Name, seat.Lanes[identityLane(kind)].Identity
+			return seat.Lanes[identityLane(kind)].Identity
 		}
 	}
-	return "", nil
+	return nil
 }
 
 // setupOf is kind's setup as its route answers it through read.
@@ -124,8 +116,8 @@ func (s *Service) setupFileField(ctx context.Context, read exec.Grant, kind stri
 }
 
 // uploadOf is where step's page takes a file kind's vendor gives, as read
-// through read: an agent's identity sheet whose hand-in is a file, kind's setup form
-// with a file field, or an agent's own form at a module with one.
+// through read: kind's setup form with a file field, or an agent's own form at a
+// module with one.
 func (s *Service) uploadOf(ctx context.Context, read exec.Grant, kind string, step wire.PlanStep) (
 	plan.FileTarget, bool) {
 	if step.Kind == wire.PlanSetup && step.Integration == kind {
@@ -134,18 +126,6 @@ func (s *Service) uploadOf(ctx context.Context, read exec.Grant, kind string, st
 	}
 	if step.Kind != wire.PlanCrewlet || step.Open == nil {
 		return plan.FileTarget{}, false
-	}
-	if at, handle, ok := identityStep(step.Open); ok {
-		name, id := s.seatIdentityOf(ctx, read, kind, handle)
-		if at != kind || id == nil || id.Guide == nil || id.Guide.Back.Kind != seataccess.BackFile {
-			return plan.FileTarget{}, false
-		}
-		lane := identityLane(kind)
-		if name == "" {
-			name = handle
-		}
-		return plan.FileTarget{Identity: &wire.PlanBrowserIdentity{Seat: handle, Agent: name,
-			Lane: string(lane), LaneName: seataccess.LaneName(lane)}}, true
 	}
 	if at, handle, ok := formStep(step.Open); ok && at == kind {
 		_, field := s.seatForm(ctx, read, kind, handle)
@@ -160,9 +140,8 @@ func (s *Service) uploadOf(ctx context.Context, read exec.Grant, kind string, st
 }
 
 // readyFacts are a goal plan's crewlet steps whose page's outcome is in place
-// now, read through read: an agent's identity sheet whose identity works and,
-// where a browser run made the file that step takes, is not the one kept when
-// that run ended (a routine check of the old key never stands for the new); or an
+// now, read through read: an agent's identity sheet whose identity works, one
+// replacing an older key or whose role the vendor shows nobody included; or an
 // agent's own form at a module, once the agent is on and its setup stands.
 func (s *Service) readyFacts(ctx context.Context, read exec.Grant, card wire.PlanCard,
 	state assistantdomain.PlanState) map[string]bool {
@@ -176,7 +155,7 @@ func (s *Service) readyFacts(ctx context.Context, read exec.Grant, card wire.Pla
 			seat, _ := s.seatForm(ctx, read, kind, handle)
 			// A KEY PUT IN PLACE OF ANOTHER looks the same from here, so then
 			// the person says it is done.
-			if replaces, _ := replacedBy(card, state, step.ID); seat.Module != nil && replaces == "" {
+			if seat.Module != nil && !replaced(card, state, step.ID) {
 				out[step.ID] = seat.Enrolled && seat.Satisfied
 			}
 			continue
@@ -186,50 +165,31 @@ func (s *Service) readyFacts(ctx context.Context, read exec.Grant, card wire.Pla
 			continue
 		}
 		id := s.seatIdentity(ctx, read, kind, handle)
-		// AN IDENTITY THAT WORKS is the step done, one replacing an older key
-		// at the vendor or whose role the vendor shows nobody included.
-		ready := id != nil && id.Status.Works()
-		if replaces, made := replacedBy(card, state, step.ID); ready && made {
-			ready = id.ID != replaces
-		}
-		out[step.ID] = ready
+		out[step.ID] = id != nil && id.Status.Works()
 	}
 	return out
 }
 
-// replacedBy is the identity a done browser run found kept on step id's page
-// when it made the file that page takes, and whether such a run ended: only
-// another identity kept there is the new one, whenever it was last checked.
-func replacedBy(card wire.PlanCard, state assistantdomain.PlanState, id string) (string, bool) {
-	for _, s := range card.Steps {
-		if s.Browser == nil || s.Browser.Upload != id {
-			continue
-		}
-		if r, ok := state.Runs[s.ID]; ok && r.Outcome == wire.PlanRunDone {
-			return r.Replaces, true
-		}
-	}
-	return "", false
+// replaced reports that a done browser run made the file step id's form takes
+// where that form stood already.
+func replaced(card wire.PlanCard, state assistantdomain.PlanState, id string) bool {
+	return slices.ContainsFunc(card.Steps, func(s wire.PlanStep) bool {
+		r, ran := state.Runs[s.ID]
+		return ran && r.Outcome == wire.PlanRunDone && r.Replaces != "" && s.Browser != nil && s.Browser.Upload == id
+	})
 }
 
-// keptBy is the identity kept on page now, where page is an agent's identity
-// sheet, read through read, or the agent whose form at a module it is, where that
-// stands already; "" for none or any other page.
+// keptBy is the agent whose form at a module page is, where that stands
+// already, read through read; "" for any other page.
 func (s *Service) keptBy(ctx context.Context, read exec.Grant, page *wire.Link) string {
-	if kind, handle, ok := formStep(page); ok {
-		if seat, _ := s.seatForm(ctx, read, kind, handle); seat.Enrolled && seat.Satisfied {
-			return handle
-		}
-		return ""
-	}
-	kind, handle, ok := identityStep(page)
+	kind, handle, ok := formStep(page)
 	if !ok {
 		return ""
 	}
-	if id := s.seatIdentity(ctx, read, kind, handle); id != nil {
-		return id.ID
+	if seat, _ := s.seatForm(ctx, read, kind, handle); !seat.Enrolled || !seat.Satisfied {
+		return ""
 	}
-	return ""
+	return handle
 }
 
 // planAsked is what a question says about the conversation's active plan:
@@ -261,7 +221,7 @@ func (s *Service) planNow(ctx context.Context, read exec.Grant, t assistantdomai
 	// THE PLAN IS TOLD WHETHER OR NOT A STEP IS CURRENT: a plan every step of
 	// which is done is still the one the person asks about, and an answer
 	// about it reads the plan as it stands rather than an earlier answer.
-	at := askedOf(asked.desktop, asked.held, card)
+	at := plan.Asked{Desktop: asked.desktop}
 	if offersMoves(&card) {
 		at = withMoves(at, asked.reach(&card))
 	}

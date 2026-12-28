@@ -12,9 +12,9 @@ import (
 	"time"
 
 	awsint "github.com/crewlet/crewlet/internal/aws"
+	"github.com/crewlet/crewlet/internal/clientca"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/integration"
-	"github.com/crewlet/crewlet/internal/setup"
 )
 
 // awsConnection is a stack output of the company acme in us-east-2.
@@ -123,7 +123,7 @@ roles:
     handle: planner
     llm: zulu
 `)
-	bundle, err := setup.GenerateCertificateAuthority(setup.CertificateAuthorityName(), time.Now())
+	bundle, err := clientca.New(time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}

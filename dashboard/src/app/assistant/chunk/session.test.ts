@@ -1472,7 +1472,7 @@ test("a question asked while the app holds a downloaded key carries neither the 
     routeFile(
       {
         kind: "storefront",
-        field: "identity:growth:storefront",
+        field: "agent:growth:private_key",
         conversation: "c1",
         plan: "0193a5c0-0000-7000-8000-00000000a001",
         step: "hand-in",

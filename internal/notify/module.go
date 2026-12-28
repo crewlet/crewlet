@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -346,6 +347,10 @@ func (p *moduleParser) allow(ctx context.Context, handle, thread string) bool {
 		under(bucket, ModuleWakesPerConnection)
 }
 
+// ModuleAddress is the [AddressRule] of every module: whether somebody waits for the agent
+// is said on each event's own entry in the file, and not read off how it reached them.
+func ModuleAddress() AddressRule { return AddressRule{WaitsField: moduleWaitsField} }
+
 // The metadata one agent's copy carries, for the prompt to read back.
 const (
 	moduleBecauseField = "module_because"
@@ -355,6 +360,7 @@ const (
 	moduleTitleField   = "module_title"
 	moduleLinkField    = "module_link"
 	moduleAboutField   = "module_about"
+	moduleBatchField   = "module_batch"
 	moduleAnswerField  = "module_answer"
 
 	moduleWorkIDField      = "module_work_id"
@@ -417,6 +423,16 @@ func (p *moduleParser) inbound(r deliver.Reading, wake deliver.Wake) Inbound {
 		moduleWorkKeyField:     item.Key,
 		moduleWorkProjectField: item.Project,
 	}
+	if at := r.Chat; at != nil {
+		// A MESSAGE IN THE COMPANY'S CHAT is found again by what every chat's is: the
+		// indicator, the thread that was read back, the conversation a reply belongs to.
+		meta[TransportField], meta[ChannelField], meta[MessageIDField] = p.Connection, at.Channel, at.Message
+		meta[ThreadField], meta[ThreadAnchorField], meta[moduleBatchField] = at.Thread, at.Anchor(), at.Batch()
+		meta[BodySourceField] = string(provenance.SourceChatThread)
+		if at.Direct {
+			meta[ChannelKindField] = string(types.ChannelDM)
+		}
+	}
 	for name, value := range meta {
 		if value == "" {
 			delete(meta, name)
@@ -430,7 +446,7 @@ func (p *moduleParser) inbound(r deliver.Reading, wake deliver.Wake) Inbound {
 	if subject == "" {
 		subject = r.Event.Did
 	}
-	return Inbound{
+	in := Inbound{
 		Source: p.Connection,
 		// What happened, in the module's words: it is how a digest and the
 		// feed name the event, and how [modulePrompt.DigestBody] finds it.
@@ -439,8 +455,14 @@ func (p *moduleParser) inbound(r deliver.Reading, wake deliver.Wake) Inbound {
 		Subject:   subject,
 		Body:      r.Text,
 		Metadata:  meta,
-		Happened:  Happening(r.Event.Did, facts...),
 	}
+	if r.Chat != nil && !r.Event.Whole {
+		in.Comment = Commented(meta, r.Text, "")
+	}
+	if in.Comment == nil {
+		in.Happened = Happening(r.Event.Did, facts...)
+	}
+	return in
 }
 
 // answer says which of the module's tools answers, and with what. By the name
@@ -485,11 +507,11 @@ func (p modulePrompt) Source() string { return p.source }
 // the same words every time.
 func (p modulePrompt) SubjectIsLabel(n Inbound) bool { return n.Metadata[moduleTitleField] == "" }
 
-func (p modulePrompt) Addressed(n Inbound) bool  { return n.Metadata[moduleWaitsField] == "true" }
+func (p modulePrompt) Addressed(n Inbound) bool  { return ModuleAddress().Addressed(n.Metadata) }
 func (p modulePrompt) WakesActor(n Inbound) bool { return n.Metadata[moduleTellsField] == "true" }
 
 func (p modulePrompt) PartitionKey(metadata map[string]string, _ string) string {
-	return metadata[moduleAboutField]
+	return cmp.Or(metadata[moduleBatchField], metadata[moduleAboutField])
 }
 
 func (p modulePrompt) ConversationIdentity(metadata map[string]string, _ string) string {

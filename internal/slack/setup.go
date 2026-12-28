@@ -18,8 +18,8 @@ import (
 //
 // Other third-party apps have one company-wide credential. Slack is the other
 // way round: each agent has its OWN app, so the bot token and signing secret
-// live on the seat, and the company block carries only the working-indicator
-// settings.
+// live on the seat, and the company block carries only what the engine makes
+// those apps with.
 
 // Requirements says what one SEAT still needs for Slack.
 //
@@ -97,12 +97,11 @@ func Requirements(handle string, seat *org.Role, resolve func(string) (string, b
 
 // CompanyRequirements is what the company-wide Slack block carries: the
 // app-configuration token the engine creates and keeps every agent's app with
-// (D11), and whether an agent shows a working indicator while it thinks.
-// Everything that authenticates an agent is per seat.
+// (D11). Everything that authenticates an agent is per seat.
 func CompanyRequirements(in *config.Slack, resolve func(string) (string, bool)) []setup.Requirement {
-	var status, token string
+	var token string
 	if in != nil {
-		status, token = string(in.TypingStatus), in.AppConfigToken
+		token = in.AppConfigToken
 	}
 	configToken := setup.Requirement{
 		Field:      "app_config_token",
@@ -125,40 +124,7 @@ func CompanyRequirements(in *config.Slack, resolve func(string) (string, bool)) 
 			vendortext.W(". Without it, you create each app by hand from its manifest.")),
 	}
 	configToken.Present, configToken.Resolved, configToken.Stored = setup.Held(token, resolve)
-	req := setup.Requirement{
-		Field:      "typing_status",
-		Label:      "Working indicator",
-		Kind:       setup.KindChoice,
-		ConfigPath: "integrations.slack.typing_status",
-		Required:   false,
-		Choices:    statusChoices(),
-		// PRESELECTED, because a required-looking picker reading "Choose
-		// one" over a field that already has an answer asks a question the
-		// engine has already settled. It is the first choice for the same
-		// reason it is the default.
-		Default: string(config.StatusAlways),
-		Hint:    vendortext.Plain("Whether an agent shows that it is working before it answers."),
-	}
-	req.Present, req.Resolved, req.Stored = setup.Plain(status)
-	return []setup.Requirement{configToken, req}
-}
-
-// statusChoices are the indicator modes, from the config package's own list so
-// a value it accepts and a value this offers can never diverge.
-func statusChoices() []setup.Choice {
-	labels := map[config.WorkingStatus]string{
-		"always":    "On every message it takes up",
-		"addressed": "Only where somebody is waiting on this agent",
-	}
-	out := make([]setup.Choice, 0, len(config.WorkingStatuses))
-	for _, mode := range config.WorkingStatuses {
-		label := labels[mode]
-		if label == "" {
-			label = string(mode)
-		}
-		out = append(out, setup.Choice{Value: string(mode), Label: label})
-	}
-	return out
+	return []setup.Requirement{configToken}
 }
 
 // ManageURL is one agent's app at Slack, where a person deletes it.

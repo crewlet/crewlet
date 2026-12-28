@@ -72,7 +72,7 @@ Whether a turn OWES an answer is derived at dispatch from the trigger's own type
 | `tool` | An assignment, or a notification the source's own routing marks as an ask (a direct message, a personal mention) | The answer only exists if a tool put it there |
 | `meet` | A [meet](meets.md) started the turn, or a member's message in a meet asks the seat for an answer (never an outcome put to it, nor Crewlet's own word) | The answer goes in the meet: the turn is recorded as having answered once it called `speak_in_meet`, `leave_meet`, `close_meet` or `answer_meet_outcome`. It may not end as `no_action`, but nothing sends it back for silence: Crewlet tells the meet of a seat whose turn ends, and a meet closed under the run leaves it nothing to say. A meet is no delivery, so a `tool` obligation beside it still needs its tool |
 
-A source's reading of its own routing is [`notify.Prompt.Addressed`](../index.md#integrations): a tracker answers from its routing reason (assigned, mentioned), a chat backend from the rule it declares (`notify.AddressRule`): a direct conversation, or the seat named in the message or in the thread it is in, never a thread it merely spoke in. The conservative answer is FALSE: a seat wrongly told nobody is waiting may stay silent, while one wrongly told somebody is must post on every broadcast it observes. A coalesced trigger takes the STRONGEST obligation of its constituents (`tool`, then `engine`, then `meet`, then `none`), so a merge cannot launder an ask.
+A source's reading of its own routing is [`notify.Prompt.Addressed`](../index.md#integrations): a tracker answers from its routing reason (assigned, mentioned), a chat backend from the rule it declares (`notify.AddressRule`): a direct conversation, or the seat named in the message or in the thread it is in, never a thread it merely spoke in. An installed module's file says it itself, for each agent an event is for. The conservative answer is FALSE: a seat wrongly told nobody is waiting may stay silent, while one wrongly told somebody is must post on every broadcast it observes. A coalesced trigger takes the STRONGEST obligation of its constituents (`tool`, then `engine`, then `meet`, then `none`), so a merge cannot launder an ask.
 
 **There is no fourth value, and no default.** A turn started without one is refused before any phase runs: permissive exempts a turn that owes an answer, strict loops every unaddressed turn to exhaustion. (The omission once shipped: dispatch derived it correctly but dropped it before the loop, so both engine-side gates were skipped on every non-sandbox turn, with nothing in the result saying so.)
 
@@ -96,7 +96,7 @@ The engine checks the executor's account against its own record three times (`in
 
 Each delivering tool also declares **which surface it reaches**: an MCP tool's is its own server (`slack`, `github`), an engine builtin's is the change feed's own source: `work` for Worklet, `page` for Doclet, `chat` for Chatlet. These are the names an inbound notification reports its source under, and the gate compares the two, because "did this turn reach anybody" and "did the person waiting get told" differ, and only the second matters to the asker (asking the first let a row in the tracker close out a founder's Slack DM).
 
-**A notification may owe a surface other than its own source.** The answer to a [decision](../guides/worklet.md#asking-for-a-decision) whose asker promised to report the outcome in a chat channel arrives from Worklet (`work`), and on its source alone a comment on the item would close the turn. So the asker's copy carries `owes` (the chat surface the decision's `inform` named), and the obligation is raised there instead: the turn is sent back until a tool on `slack` or the engine's own `chat` has run, whether or not Worklet read the wake as addressed. Only the asker's copy owes it, a merge of wakes carries it through, and Worklet partitions an owing wake apart from the rest of the item's conversation, so one turn never owes two surfaces.
+**A notification may owe a surface other than its own source.** The answer to a [decision](../guides/worklet.md#asking-for-a-decision) whose asker promised to report the outcome in a chat channel arrives from Worklet (`work`), and on its source alone a comment on the item would close the turn. So the asker's copy carries `owes` (the company's chat, which the engine recorded on the decision's `inform`), and the obligation is raised there instead: the turn is sent back until a tool on that chat has run, whether or not Worklet read the wake as addressed. Only the asker's copy owes it, a merge of wakes carries it through, and Worklet partitions an owing wake apart from the rest of the item's conversation, so one turn never owes two surfaces.
 
 The surface check **narrows only where it can**; the two fallbacks are the design, not leniency:
 
@@ -773,23 +773,21 @@ indicators it takes down, and the clear goes out even when the turn, drain or
 shutdown that asked for it is already cancelled. A request that times out is
 the one case that can land late; the backend's expiry then takes it down.
 
-Whether it appears is the org-wide `typing_status` setting on the chat block
-that triggered the turn: `always` by default, the only other value `addressed`
-(there is no `off`: a reader who sees nothing cannot tell a working agent from a
-dead one). The decision is the backend driver's: the turn says who it is and
-what woke it, and each chat surface answers for its own conversations. On Slack
-the wording comes from per-phase pools that `integrations.slack.status_phrases`
-can replace. See
+Whether it appears, and in what words, is the company's
+[working indicator setting](../getting-started/configuration.md#the-working-indicator)
+(`chat.typing_status`, `chat.status_phrases`), one for whichever chat it is on.
+The decision is the backend driver's: the turn says who it is and what woke it,
+and each chat answers for its own conversations. What Slack shows is in
 [Slack § Working Status](../integrations/slack.md#working-status-is-thinking).
-On the engine's [own chat](chatlet.md) the setting is
-`chat.chatlet.typing_status`, same two values and default; the indicator shows
-in the dashboard room, raised on the node running the turn as the seat's member
-of the room's
+On [a chat from a module](../getting-started/configuration.md#a-chat-from-a-module)
+it is the request the module's file names, sent as the agent and again as often as
+the file says. One that names no request to take it down leaves that to the app.
+On the engine's [own chat](chatlet.md) the indicator shows in the dashboard
+room, raised on the node running the turn as the seat's member of the room's
 [presence](chatlet.md#presence-typing-and-the-working-indicator), never written
 to the log (true for minutes, worthless once the turn ends). Every node raises
 it for its own seats, including one that serves no HTTP API, and the room's
-presence carries it to whichever node holds the sockets looking at the room. Its
-wording is the default phrase pools.
+presence carries it to whichever node holds the sockets looking at the room.
 
 ---
 

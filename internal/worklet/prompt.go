@@ -57,42 +57,43 @@ func (Prompt) PersonWaits(n notify.Inbound) bool {
 	return false
 }
 
-// Owes is the chat surface a wake OBLIGES its seat to post on, or "".
+// Owes is the chat a wake OBLIGES its seat to post on, or "".
 //
 // Only the answer to a decision whose asker promised to report the outcome
 // ([Decision.Inform]), reaching that asker under `answered`; every other copy
 // carries the inform too and owes nothing, since the promise was the asker's.
-// A surface, never a channel: the engine holds the turn open until a tool on
-// that surface delivers ([turn.DeliveredTo]), and a tool reports the surface,
-// not the channel. Read from the parser's metadata so [Parser.Parse] and the
-// partition key answer from one rule.
+// A chat, never a channel: the engine holds the turn open until a tool on that
+// chat delivers ([turn.DeliveredTo]), and a tool reports the chat, not the
+// channel. Read from the parser's metadata so [Parser.Parse] and the partition
+// key answer from one rule.
 func Owes(metadata map[string]string) string {
 	if Reason(metadata[MetaVia]) != ReasonAnswered {
 		return ""
 	}
 	var inform decision.Inform
 	if raw := metadata[MetaInform]; raw == "" ||
-		json.Unmarshal([]byte(raw), &inform) != nil || !inform.Surface.Valid() {
+		json.Unmarshal([]byte(raw), &inform) != nil {
 		return ""
 	}
-	return string(inform.Surface)
+	return inform.Surface
 }
 
-// owedPartition is the separator between a conversation and the surface a
+// owedPartition is the separator between a conversation and the chat a
 // partition of it owes. Neither a conversation identity (`task:<id>` or
-// `<object>:<id>`) nor a surface name carries it.
+// `<object>:<id>`) nor a chat's name (letters, digits and underscores)
+// carries it.
 const owedPartition = "#owes:"
 
 // PartitionKey implements [notify.Prompt]: the task is the conversation, and
-// a wake that owes a chat surface is a finer cut of it. The cut keeps an
-// obligation whole through a merge: a merged notification owes at most one
-// surface ([types.ExternalNotification.Owes]), so two answers informing two
-// surfaces, coalesced, would drop a promise; apart, each partition owes one or
-// none ([notify.Coalesce]).
+// a wake that owes a chat is a finer cut of it. The cut keeps an obligation
+// whole through a merge: a merged notification owes at most one surface
+// ([types.ExternalNotification.Owes]), so two answers promised on two chats,
+// as a company that moved between them has, would drop a promise coalesced;
+// apart, each partition owes one or none ([notify.Coalesce]).
 func (p Prompt) PartitionKey(metadata map[string]string, subject string) string {
 	key := p.ConversationIdentity(metadata, subject)
-	if surface := Owes(metadata); surface != "" && key != "" {
-		return key + owedPartition + surface
+	if chat := Owes(metadata); chat != "" && key != "" {
+		return key + owedPartition + chat
 	}
 	return key
 }
@@ -384,8 +385,8 @@ func promptAskedDecision(b *strings.Builder, meta map[string]string, d decision.
 		}
 	}
 	if d.Inform != nil {
-		b.WriteString("**Where the outcome goes:** the asker will report it in " +
-			d.Inform.Channel + " on " + string(d.Inform.Surface) + ".\n")
+		b.WriteString("**Where the outcome goes:** the asker will report it in the chat channel " +
+			d.Inform.Channel + ".\n")
 	}
 	// The recommended option in the example, as the asker's likeliest, else
 	// the first; the text after the call says to change it, and the id list
@@ -438,9 +439,9 @@ func promptAnsweredDecision(b *strings.Builder, meta map[string]string) {
 			"instead.\n")
 	}
 	if informs {
-		b.WriteString("**You said you would report the outcome in** " +
-			inform.Channel + " on " + string(inform.Surface) + ": post it there in this turn, as the " +
-			"person who answered was told you would.\n")
+		b.WriteString("**You said you would report the outcome in** the chat channel " +
+			inform.Channel + ": post it there in this turn, as the person who answered was told " +
+			"you would.\n")
 	}
 	b.WriteString("\nCarry on from this answer with what you stopped on when you asked.\n")
 }

@@ -50,7 +50,7 @@ func (a AtlasAccount) Key() string {
 func (c *Connection) AtlasAccount() AtlasAccount {
 	d := c.Module
 	out := AtlasAccount{Vendor: d.AtlasVendor(), Title: d.Title, Does: d.Atlas.Does}
-	if c.Name != c.Installed {
+	if c.Name != c.Own() {
 		out.Title += " (" + c.Name + ")"
 		out.Called = c.Name
 	}

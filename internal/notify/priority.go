@@ -101,7 +101,7 @@ type WaitingNotice struct {
 // seat owes an answer there ([AddressRule.Addressed]).
 var waitingKeys = []string{
 	TransportField, ChannelField, ChannelTypeField, MessageIDField,
-	ThreadField, ThreadAnchorField, FollowReasonField, FollowingField,
+	ThreadField, ThreadAnchorField, FollowReasonField, FollowingField, moduleWaitsField,
 }
 
 // waitingMetadata is the part of a wake's metadata a [WaitingNotice] carries.

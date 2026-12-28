@@ -899,7 +899,7 @@ describe("chat, for a person", () => {
             kind: "human",
             grants: ["chatlet"],
             acts: [],
-            chat_vendors: [],
+            chat_vendor: null,
           };
         case "chat_channels":
           return { ...served, read_state: true, waiting: [], waiting_capped: false, channels: [] };
@@ -1561,7 +1561,7 @@ test("a chat address on a company not running Chatlet says where it talks", asyn
     handle: "ana",
     grants: ["chatlet"],
     acts: [],
-    chat_vendors: ["slack"],
+    chat_vendor: { name: "slack", title: "Slack" },
   };
   const store = new Store();
   store.applyOrg(

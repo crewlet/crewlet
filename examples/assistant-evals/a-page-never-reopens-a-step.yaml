@@ -70,7 +70,7 @@ answers:
                 offered: true
                 holds: own
                 status: none
-                guide: {back: {kind: file, accept: .p8}}
+                guide: {back: {kind: token}}
 desktop_browser: true
 moves:
   - {move: mode, mode: auto}

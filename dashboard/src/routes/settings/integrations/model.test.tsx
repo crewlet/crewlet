@@ -242,7 +242,9 @@ test("an advisory is a note, and a finding this build does not know un-readies i
 
   const advised = at([{ kind: "grant_wider", subject: "cto", detail: "wider", phase: "ready" }]);
   expect(advised.issues).toEqual([]);
-  expect(advised.notes.map((n) => n.kind)).toEqual(["grant_wider"]);
+  expect(advised.notes.map((n) => [n.kind, n.agents.map((a) => a.name)])).toEqual([
+    ["grant_wider", ["CTO"]],
+  ]);
   expect(advised.seats.map((s) => s.status)).toEqual(["ready"]);
 
   const unknown = at([

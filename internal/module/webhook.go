@@ -20,12 +20,16 @@ type Webhook struct {
 	// ([Definition.Pasted]).
 	Steps map[Address][]vendortext.Text
 
-	// Register is [ByProgram] where the program gives the vendor the company's address, so
-	// that nobody has Steps to follow for that one.
+	// Register is [ByProgram] where the program gives the vendor every address that has no
+	// Steps ([Webhook.Registers]).
 	Register By
 
 	Proof      Proof
 	Handshakes []Handshake
+
+	// Missed is how a delivery that was not taken comes again, nil for a vendor that sends
+	// it again by itself, or never.
+	Missed *Missed
 
 	// ID is what makes two deliveries the same one: the vendor's id of the event, the same
 	// in every try of it and at every address it is sent to. One that differs by address
@@ -41,6 +45,12 @@ type Webhook struct {
 
 // Has reports whether w has such an address. A module without a webhook has none.
 func (w *Webhook) Has(a Address) bool { return w != nil && slices.Contains(w.Addresses, a) }
+
+// Registers reports whether the program is asked at every pass to see to it that the vendor
+// has that address of w's. One with steps is a person's to give.
+func (w *Webhook) Registers(a Address) bool {
+	return w.Has(a) && w.Register == ByProgram && len(w.Steps[a]) == 0
+}
 
 // Address is whose the address is that a vendor sends its events to.
 //
@@ -81,14 +91,14 @@ func (a Address) half() half {
 }
 
 // Pasted reports whether a person gives the vendor that address of d's webhook, and the
-// secret with it where the engine makes one. Nobody has to where the program registers the
-// company's, or makes the agent's account and the file has no steps for its address.
+// secret with it where the engine makes one. Nobody has to where the program registers it,
+// or makes the agent's account and the file has no steps for its address.
 func (d *Definition) Pasted(a Address) bool {
 	switch {
-	case !d.Webhook.Has(a):
+	case !d.Webhook.Has(a), d.Webhook.Registers(a):
 		return false
 	case a == AddressCompany:
-		return d.Webhook.Register != ByProgram
+		return true
 	}
 	return !d.Makes() || len(d.Webhook.Steps[a]) > 0
 }
@@ -145,6 +155,28 @@ type ProofTime struct {
 	Within time.Duration
 }
 
+// Missed is a vendor that keeps a log of what it sent, and sends one again only when it is
+// asked to. The program finds those that nobody took while no node was there, and has each
+// sent once more (internal/redeliver).
+type Missed struct {
+	// Horizon is how far back the vendor can still send one again.
+	Horizon time.Duration
+
+	// Pace is the least time between two that are asked for.
+	Pace time.Duration
+}
+
+const (
+	// MaxHorizon is the longest a module may name. The fleet remembers what it took for
+	// longer (DeliveryRetention in internal/coord), or one that comes again would be taken
+	// for a new one.
+	MaxHorizon = 7 * 24 * time.Hour
+
+	// defaultPace is the pace of a module that names none. The module of a vendor that
+	// allows fewer than sixty a minute says so.
+	defaultPace = time.Second
+)
+
 // Handshake is a delivery the vendor sends to try the address. It is
 // answered, and never read as an event. One that comes as a GET, as some
 // vendors send theirs, can be nothing else.
@@ -172,7 +204,7 @@ const maxEvents = 100
 
 func (a at) webhook() *Webhook {
 	w := &Webhook{Steps: map[Address][]vendortext.Text{}}
-	var steps, register, proof *at
+	var steps, register, missed, proof *at
 	a.object(keys{
 		"address": func(v at) {
 			v.oneOrMore(len(Addresses), func(v at) {
@@ -189,9 +221,9 @@ func (a at) webhook() *Webhook {
 		"register": func(v at) {
 			register = &v
 			v.object(keys{"by": func(v at) { w.Register = oneOf(v, Bys) }}, "by")
-			v.asks(companyHalf)
 		},
 		"proof":      func(v at) { proof = &v },
+		"missed":     func(v at) { missed = &v },
 		"handshakes": func(v at) { v.oneOrMore(4, func(v at) { w.Handshakes = append(w.Handshakes, v.handshake()) }) },
 		"id":         func(v at) { w.ID = v.value() },
 		"at":         func(v at) { w.At = v.value() },
@@ -200,22 +232,53 @@ func (a at) webhook() *Webhook {
 	if len(w.Addresses) == 0 {
 		w.Addresses = []Address{AddressCompany}
 	}
-	// READ LAST, since both are written for each address where there are two, and those may
-	// be written after them.
+	// READ LAST, since each rests on the addresses, and those may be written after it.
+	if missed != nil {
+		w.Missed = missed.missed(w.Addresses)
+	}
 	if proof != nil {
 		w.Proof = proof.proof(w.Addresses)
 	}
 	if steps != nil {
 		steps.byAddress(w.Addresses, false, func(whose Address, v at) { w.Steps[whose] = v.steps(whose.half()) })
 	}
-	switch {
-	case register == nil:
-	case !w.Has(AddressCompany):
-		register.fail("is for one address of the company's: an agent's own goes to the vendor with its account, or by steps")
-	case len(w.Steps[AddressCompany]) > 0:
-		register.fail("is the program's to do, so nobody has steps to follow: write one of the two")
+	if register != nil {
+		register.registers(w)
 	}
 	return w
+}
+
+// registers holds that w has an address without steps, which is the program's to register,
+// and that it may bring what is kept with each of those.
+func (a at) registers(w *Webhook) {
+	var brings []half
+	for _, whose := range w.Addresses {
+		if len(w.Steps[whose]) == 0 {
+			brings = append(brings, whose.half())
+		}
+	}
+	if len(brings) == 0 {
+		a.fail("is the program's to do, so nobody has steps to follow: write one of the two for each address")
+	}
+	a.asks(brings...)
+}
+
+// missed reads how the events that nobody took at these addresses come again. The program
+// may keep ids and names as it has one sent, never a secret: the company's for its address,
+// and an agent's for that agent's.
+func (a at) missed(addresses []Address) *Missed {
+	m := &Missed{Pace: defaultPace}
+	a.object(keys{
+		"by":      func(v at) { oneOf(v, Bys) },
+		"horizon": func(v at) { m.Horizon = v.span(time.Hour, MaxHorizon) },
+		"pace":    func(v at) { m.Pace = v.span(time.Second, time.Minute) },
+	}, "by", "horizon")
+	asks := asked{at: a, open: true}
+	for _, whose := range addresses {
+		asks.brings = append(asks.brings, whose.half())
+	}
+	a.r.asked = append(a.r.asked, asks)
+	return m
 }
 
 // byAddress reads what a webhook that has these addresses says of each: the value itself
