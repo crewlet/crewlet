@@ -237,6 +237,10 @@ type allowed struct {
 	// ANY: only the requests a plan ends in do, which the engine makes itself.
 	files []PlanFile
 
+	// chained says that a body may hold what an earlier request brings. NO RUN MAY, which has
+	// the answer itself: only the requests a plan ends in, each of which the engine reads.
+	chained bool
+
 	// within bounds the run, the time it waits for the vendor included.
 	within time.Duration
 

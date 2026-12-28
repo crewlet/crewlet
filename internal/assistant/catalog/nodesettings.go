@@ -91,7 +91,7 @@ func settingWords(path string, v any, none string) (line wire.Phrase, entries []
 		line = wire.Plain(scalar(v))
 		if n, ok := v.(json.Number); ok && strings.HasSuffix(path, "_bytes") {
 			if size, err := n.Int64(); err == nil {
-				line = wire.Plain(objstore.SizeWords(size))
+				line = wire.Plain(objstore.SizeAbout(size))
 			}
 		}
 	}

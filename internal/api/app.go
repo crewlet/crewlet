@@ -179,11 +179,8 @@ type App struct {
 	// (internal/api/browserapi); nil where the engine built no followers.
 	browser *browserapi.Service
 
-	// capacity drives a stream's byte ceiling through the maintenance
-	// window. On a node that is publishing the verb refuses rather than
-	// the route being absent, because "you are in the wrong mode" is the
-	// answer an operator needs.
-	capacity capacityRunner
+	// stateLogs re-anchors a log and retires a node id. See retention.go.
+	stateLogs stateLogs
 
 	// fleetBroker reads and changes the fleet broker's membership. See
 	// fleetbroker.go.
@@ -333,9 +330,9 @@ type guardedMounter interface {
 //
 // Runtime, Inbox, Credentials, Sources.Company, Sources.Chart, Sources.Holders,
 // Sources.WithheldContacts, Sources.Events, Sources.NodeID, Sources.Coord, the
-// Inbound edge's Publisher, Claims and Secrets, Config, Secrets,
-// Setup, Retention, Code, Capacity, FleetBroker, FleetNodes, FleetSettings,
-// DeadLetters, Backup, Nodes, AuthEvents and Audit are REQUIRED; [New] refuses a missing one by name. The
+// Inbound edge's Publisher, Claims and Secrets, Config, Secrets, Setup, Retention,
+// StateLogs, Code, FleetBroker, FleetNodes, FleetSettings, DeadLetters, Backup,
+// Nodes, AuthEvents and Audit are REQUIRED; [New] refuses a missing one by name. The
 // engine beside the API holds each, so a nil is a wiring mistake a narrower
 // answer (a 503, an unregistered /config) would hide. What a node can lack is
 // the Gitlet BACKEND ([CodeSurface] answers per request), Worklet, an operator
@@ -708,8 +705,8 @@ type Options struct {
 	// by the run. REQUIRED, for [Options]' reason.
 	Code CodeSurface
 
-	// Capacity drives a stream's byte ceiling.
-	Capacity capacityRunner
+	// StateLogs re-anchors a log and retires a node id.
+	StateLogs stateLogs
 
 	// FleetBroker reads and changes the fleet broker's membership — see
 	// [FleetBrokerControl].
@@ -1223,7 +1220,7 @@ func New(opts Options) (*App, error) {
 	a.code = opts.Code
 	a.servesGit = servesGit(opts.Bootstrap)
 	a.listens = opts.OperatorListens
-	a.capacity = opts.Capacity
+	a.stateLogs = opts.StateLogs
 	a.fleetBroker = opts.FleetBroker
 	a.fleetNodes = opts.FleetNodes
 	a.fleetSettings = opts.FleetSettings
@@ -1238,9 +1235,9 @@ func New(opts Options) (*App, error) {
 	// registry the generic form above reaches; see rest.go.
 	a.mountReads(mux)
 	// THE DEPLOYMENT'S OWN CONTROLS — the backup, the retention gestures,
-	// the capacity window, the fleet broker's membership and the wake
-	// feeds' dead letters — each mounted with the grant it takes, and
-	// failing the boot where a policy is missing.
+	// the fleet broker's membership and the wake feeds' dead letters — each
+	// mounted with the grant it takes, and failing the boot where a policy
+	// is missing.
 	if err := a.mountDeployment(mux); err != nil {
 		return nil, fmt.Errorf("api: mount the deployment's controls: %w", err)
 	}
@@ -1619,7 +1616,7 @@ func (o Options) missing() error {
 		{"Knowledge", o.Knowledge == nil},
 		{"Retention", o.Retention == nil},
 		{"Code", o.Code == nil},
-		{"Capacity", o.Capacity == nil},
+		{"StateLogs", o.StateLogs == nil},
 		{"FleetBroker", o.FleetBroker == nil},
 		{"FleetNodes", o.FleetNodes == nil},
 		{"FleetSettings", o.FleetSettings == nil},
@@ -1684,10 +1681,8 @@ func (a *App) deploymentRoutes(mount func(string, authz.Effect, http.HandlerFunc
 	mount("POST /objects/migrate", authz.EffectRewrites, a.serveMigrateObjects)
 	// The three retention gestures that write. See retention.go.
 	a.mountRetention(mount)
-	// The capacity window's control surface: the one thing a maintenance-mode
-	// node serves that lets the verb run on a topology whose broker binds no
-	// socket. See retention.go.
-	a.mountCapacity(mount)
+	// A log's reanchor, and a node id's retirement. See retention.go.
+	a.mountStateLogs(mount)
 	// The removal of a member the fleet broker's metadata group still counts,
 	// a change to the quorum every election runs on. See fleetbroker.go.
 	a.mountFleetBroker(mount)

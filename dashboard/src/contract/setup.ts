@@ -42,8 +42,9 @@ export interface SetupStep {
   optional?: boolean;
   /** Taken once for each agent, on its own row or block; a setup plan reads it from the agents. */
   per_agent?: boolean;
-  /** The integration this step connects first. */
+  /** The integration this step connects first, and what people call it. */
   needs?: string;
+  needs_name?: string;
   /** Whether `needs` is connected: on, with nothing it requires outstanding. */
   connected?: boolean;
   /** Whether the company is past this step; the first step not done is the one it is on. */

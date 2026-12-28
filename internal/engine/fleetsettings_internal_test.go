@@ -58,20 +58,22 @@ type servedStream struct {
 	// believed what the leader takes one to hold where that isn't what it does.
 	stopped, unsure []string
 	believed        map[string]uint64
-	// closed is those that haven't opened their copy, and ages how long each keeps its own that has refused another age.
+	// closed is those that haven't opened their copy, ages how long each keeps its own that has refused another age, and sizes how
+	// much each lets its own take that has refused another size.
 	closed []string
 	ages   map[string]time.Duration
+	sizes  map[string]uint64
 }
 
 // streamsOf is a fleet of streams of one copy each, by what each holds, whose duty this node has. One whose name begins
 // with "E" keeps the company's events, for a day.
 func streamsOf(t *testing.T, bytes map[string]uint64) *fleetOfStreams {
-	w := &fleetOfStreams{t: t, streams: map[string]*servedStream{}, records: coordmemory.NewFleet(), held: true,
+	w := &fleetOfStreams{t: t, streams: map[string]*servedStream{}, promised: map[string]int64{}, records: coordmemory.NewFleet(), held: true,
 		now: time.Date(2030, 1, 7, 9, 0, 0, 0, time.UTC)}
 	for name, holds := range bytes {
 		s := &servedStream{FleetStream: jetstream.FleetStream{Name: name, Copies: 1, Sure: 1, Placed: 1, Has: 1, Last: 100, Bytes: holds,
 			Events: strings.HasPrefix(name, "E")}, on: []string{"node-a"}, holds: map[string]uint64{"node-a": 100},
-			ages: map[string]time.Duration{}}
+			ages: map[string]time.Duration{}, sizes: map[string]uint64{}}
 		if s.Events {
 			s.Age = 24 * time.Hour
 		}
@@ -146,7 +148,7 @@ func (w *fleetOfStreams) members(_ context.Context, streams []jetstream.FleetStr
 					age = s.Age
 				}
 				bytes := s.Bytes * last / s.Last
-				m.Copies[name] = shortcopy.Copy{Last: last, Bytes: bytes, MaxAge: age, Stopped: slices.Contains(s.stopped, server),
+				m.Copies[name] = shortcopy.Copy{Last: last, Bytes: bytes, MaxAge: age, MaxBytes: int64(s.size(server)), Stopped: slices.Contains(s.stopped, server),
 					Whole: last == s.Last && !slices.Contains(s.stopped, server) && !slices.Contains(s.unsure, server)}
 				m.Stored += int64(bytes)
 			}
@@ -201,6 +203,38 @@ func (w *fleetOfStreams) SetStreamAge(_ context.Context, name string, age time.D
 				&natsjs.APIError{Code: 500, ErrorCode: 10047, Description: "insufficient storage resources available"})
 		}
 		s.Age = age
+	})
+	return cmp.Or(err, refused)
+}
+
+// size is how much server lets its own copy take.
+func (s *servedStream) size(server string) uint64 {
+	if own, refused := s.sizes[server]; refused {
+		return own
+	}
+	return s.MaxBytes
+}
+
+// SetStreamSize has each server with a copy take the size for itself, as the broker does: one that lacks the room keeps the one that it
+// had, and says so.
+func (w *fleetOfStreams) SetStreamSize(_ context.Context, name string, bytes uint64) error {
+	var refused error
+	err := w.write(name, fmt.Sprintf("=%d", bytes), func(s *servedStream) {
+		for _, server := range s.on {
+			room, limited := w.room[server]
+			own := s.size(server)
+			more := int64(bytes) - int64(own)
+			if limited && w.promised[server]+max(more, 0) > room {
+				s.sizes[server] = own
+				refused = fmt.Errorf("jetstream: write %s: %w: %w", name, jetstream.ErrInsufficientStorage,
+					&natsjs.APIError{Code: 500, ErrorCode: 10047, Description: "insufficient storage resources available"})
+				continue
+			}
+			if delete(s.sizes, server); limited {
+				w.promised[server] += more
+			}
+		}
+		s.MaxBytes = bytes
 	})
 	return cmp.Or(err, refused)
 }
@@ -574,7 +608,7 @@ func TestASettingIsThereOnceEachServerHasIt(t *testing.T) {
 	w.wants(`{"stream":{"event_retention_hours":1}}`)
 	w.promised, w.room = map[string]int64{"node-b": 2}, map[string]int64{"node-b": 2}
 	w.refuses = func(string) error { w.room["node-b"] = 1; return nil } // It is back with less room just then.
-	w.looks(f, agePath, cant+"the broker may store less than its streams may take together: "+more, "E=1h0m0s")
+	w.looks(f, agePath, cant+"the broker may store less than its streams could then take together: "+more, "E=1h0m0s")
 	w.refuses = nil
 	if next := w.looks(f, agePath, cant+"node-b"+short); next != fleetSettingsLook {
 		t.Errorf("it looks again after %s for what a server refused, want %s", next, fleetSettingsLook)
@@ -944,10 +978,12 @@ func TestSinceIsWhenItLastCameNearer(t *testing.T) {
 }
 
 // WHAT A NODE RAISES OF THEM: the one that brings them about, what some streams don't come to have; every node, what its own
-// file asks for and nobody set for the fleet, unless the streams have it, or more copies than that.
+// file asks for and nobody set for the fleet, unless the streams have it, or more copies than that. Nothing is raised of a log
+// that is made smaller once it holds less: that needs nobody.
 //
 // Mutations: have every node raise what the fleet waits for; raise for a file that says nothing, for one that the fleet's
-// setting has overruled, or for more copies than it asks for; raise nothing for another age.
+// setting has overruled, or for more copies than it asks for; raise nothing for another age, or another size; raise what comes
+// by itself.
 func TestWhatANodeRaisesOfTheFleetsSettings(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2030, 1, 7, 9, 0, 0, 0, time.UTC)
@@ -976,6 +1012,20 @@ func TestWhatANodeRaisesOfTheFleetsSettings(t *testing.T) {
 		"a file that asks for more": {own: file(3, 0.7), want: file(0, 0), is: at("1", "24"), notSet: []statelog.FleetSettingNotSet{
 			{Path: copiesPath, File: "3 copies", Has: "1 copy", With: 12, Streams: 48, Set: copiesPath + "=3"},
 			{Path: agePath, File: "0.7 hours of events", Has: "24 hours of events", With: 4, Streams: 4, Set: agePath + "=0.7"}}},
+		"a file with another size": {own: &config.Bootstrap{Stream: config.Stream{TrackerLogMaxBytes: 2 * gib}}, want: file(0, 0),
+			is: coord.FleetSettingsState{Settings: map[string]coord.FleetSettingState{
+				trackerSize: {Is: json.RawMessage("4294967296"), Streams: 1, Done: 1}}},
+			notSet: []statelog.FleetSettingNotSet{{Path: trackerSize, File: "2 GiB", Has: "4 GiB", With: 1, Streams: 1,
+				Set: trackerSize + "=2GiB"}}},
+		"a file with a size to the byte": {own: &config.Bootstrap{Stream: config.Stream{TrackerLogMaxBytes: 2*gib + 1}}, want: file(0, 0),
+			is: coord.FleetSettingsState{Settings: map[string]coord.FleetSettingState{
+				trackerSize: {Is: json.RawMessage("4294967296"), Streams: 1, Done: 1}}},
+			notSet: []statelog.FleetSettingNotSet{{Path: trackerSize, File: "2.0 GiB", Has: "4 GiB", With: 1, Streams: 1,
+				Set: trackerSize + "=2147483649"}}},
+		"a log that holds too much": {own: file(0, 0), held: true,
+			want: &config.Bootstrap{Stream: config.Stream{TrackerLogMaxBytes: 2 * gib}},
+			is: coord.FleetSettingsState{Settings: map[string]coord.FleetSettingState{
+				trackerSize: {Is: json.RawMessage("4294967296"), Streams: 1, Since: now.Add(-time.Hour), HoldsMore: true}}}},
 		"nobody has looked yet": {own: file(3, 0), want: file(0, 0)},
 		"before the first look": {own: file(3, 0), is: at("1", "24")},
 	} {
@@ -1011,7 +1061,7 @@ func TestEverySettingOfTheFleetIsBroughtAbout(t *testing.T) {
 			want = append(want, s.Path)
 		}
 	}
-	for _, s := range fleetSettingTable {
+	for _, s := range fleetSettingTable() {
 		got = append(got, s.path)
 		if s.judge == nil {
 			t.Errorf("nobody judges a change of %s", s.path)

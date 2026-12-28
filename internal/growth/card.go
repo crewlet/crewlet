@@ -71,6 +71,9 @@ type CardRequest struct {
 	Where  map[string]string `json:"where"`
 	Header map[string]string `json:"header"`
 	Body   string            `json:"body"`
+	// Undo is that it is no part of what is done: it goes out only where the others stop
+	// before the last, and throws away what they began.
+	Undo bool `json:"undo"`
 }
 
 // CardAct is one change of a held act, shown whole: a person sees exactly

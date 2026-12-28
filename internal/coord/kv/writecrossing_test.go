@@ -526,8 +526,6 @@ func TestEveryReadIsGivenTheCrossingOfItsClassBound(t *testing.T) {
 			{coord.GrantRequestKey("abcdefghij"), coord.GrantRequestFilter(), jsprovision.ReadTerm, passIdle},
 			// A BOOT'S READS AND LISTINGS keep the term and the pass's idle.
 			{coord.PositionKey("node-a"), coord.DocumentFilter(coord.PositionClass), jsprovision.ReadTerm, passIdle},
-			{coord.MaintenanceKey("CREWLET_TRACKER_LOG"), coord.DocumentFilter(coord.MaintenanceClass),
-				jsprovision.ReadTerm, passIdle},
 			{coord.FloorKey("tracker"), coord.DocumentFilter(coord.FloorClass), jsprovision.ReadTerm, passIdle},
 			{coord.AdmissionKey("node-a"), coord.DocumentFilter(coord.AdmissionClass), jsprovision.ReadTerm, passIdle},
 			{"", jetstream.AllKeys, 0, raw(coord.MaxMCPListingBytes)},

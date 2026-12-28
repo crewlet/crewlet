@@ -14,7 +14,7 @@ import (
 
 // Of are the vendors whose pages c's people may be shown: this build's own, then
 // one for each connection to a module whose file names pages, and for each module
-// nobody connected yet.
+// and product nobody connected yet ([config.Company.Offered]).
 //
 // A MODULE'S PAGE IS HELD TO WHAT A BUILT-IN ONE IS: its file wrote the address,
 // the engine fills it from the company's own values, and a model may add a path
@@ -24,10 +24,10 @@ func Of(c *config.Company) Set {
 	if c == nil {
 		return out
 	}
-	names := slices.Concat(slices.Collect(maps.Keys(c.Modules)), c.Connections())
+	names := slices.Concat(slices.Collect(maps.Keys(c.Modules)), c.Offered(), c.Connections())
 	slices.Sort(names)
 	for _, name := range slices.Compact(names) {
-		// Of a name nobody connected yet it is what the module of that name would be.
+		// Of a name nobody connected yet it is what the module or product of that name would be.
 		of := c.ConnectionOf(name)
 		if d, ok := c.Definition(of); ok && len(d.Pages) > 0 {
 			out = append(out, vendorOf(name, module.ConnectionName(d.Title, of, name), d))

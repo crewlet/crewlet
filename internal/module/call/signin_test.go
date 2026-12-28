@@ -225,3 +225,39 @@ func TestAFetchedCredentialIsOfOneSignIn(t *testing.T) {
 		t.Errorf("the requests went out with %v, not %v", passes, want)
 	}
 }
+
+// A TOOL SERVER THAT NO LONGER TAKES THE PERSON'S TOKEN is asked once more with the next, within
+// the session its client has: only another person's sign-in makes it another server.
+func TestAServerIsAskedWithThePersonsNextToken(t *testing.T) {
+	d, err := module.Parse([]byte(strings.Replace(moduletest.Club, "\nagent:\n", "\nagent:\n  servers:\n    all: {url: \"{company.url}/mcp\", as: company}\n", 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, ada := benchFor(t, d, map[string]any{"company.client_id": "crewlet", "company.client_secret": "secret-of-the-app"}), &person{id: "ada"}
+	b.signIn = ada.signIn
+	server := func() Server {
+		t.Helper()
+		s, err := b.Server(t.Context(), &d.Agent.Servers[0], "bo")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	b.vendor.answer = func(w http.ResponseWriter, r seen, _ int) {
+		if r.header.Get("Authorization") != "Bearer ada-token-1" {
+			w.WriteHeader(http.StatusUnauthorized)
+		}
+	}
+	first := server()
+	status, _, err := post(t, first)
+	if err != nil || status != http.StatusOK || len(b.vendor.requests()) != 2 || !slices.Equal(ada.refused, []string{"ada-token-0"}) {
+		t.Errorf("with a token that had ended it answers %d (%v) after %d requests, and %q were given back", status, err, len(b.vendor.requests()), ada.refused)
+	}
+	if server() != first {
+		t.Error("the next token makes it another server, whose session begins anew")
+	}
+	b.signIn = (&person{id: "cleo"}).signIn
+	if server() == first {
+		t.Error("another person's sign-in is asked for with the first one's session")
+	}
+}

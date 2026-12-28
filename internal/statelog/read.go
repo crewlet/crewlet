@@ -149,8 +149,8 @@ const (
 	// RefuseMaintenance — this node runs in a mode that publishes nothing
 	// ([MaintenanceMode.Publishes]), and a linearizable read APPENDS a
 	// barrier; the other levels keep answering. Not retryable: the mode is the
-	// process's for its life, and every node of a fleet in a capacity window
-	// is in one.
+	// process's for its life, and every node of a fleet whose files move to
+	// another store is in one.
 	RefuseMaintenance ReadRefusal = "maintenance"
 )
 
@@ -191,7 +191,7 @@ func (r ReadRefusal) lag() bool { return r == RefuseBehind || r == RefuseTooStal
 // `broker_refused` (every node appends its barrier to the one log),
 // `broker_stalled` (a log one member stores takes every barrier through
 // that member's one write path, [Spent.Unconfirmed]) and `maintenance`
-// (every node of a fleet in a capacity window is in one). A node that
+// (every node of a fleet whose files move is in one). A node that
 // cannot decode a record never serves the read while a peer may at once;
 // `wrong_stream` may be this node's rows alone. A code every node gives
 // alike costs the router only a question per node, never a different
@@ -458,12 +458,11 @@ type ReaderDeps struct {
 	Spec StreamSpec
 
 	// Mode is what this node started for, and decides whether a read may
-	// append. A BARRIER IS A PUBLISH, and a mode that publishes nothing
-	// exists so the logs hold still while a capacity window measures them. In
-	// such a mode a linearizable read is refused [RefuseMaintenance], the
-	// reader gets no [ReadIndex] ([NewReader] refuses one), and every other
-	// level is served. REQUIRED: the zero mode is refused, since either
-	// reading of it is wrong in one posture.
+	// append. A BARRIER IS A PUBLISH, so in a mode that publishes nothing a
+	// linearizable read is refused [RefuseMaintenance], the reader gets no
+	// [ReadIndex] ([NewReader] refuses one), and every other level is served.
+	// REQUIRED: the zero mode is refused, since either reading of it is wrong
+	// in one posture.
 	Mode MaintenanceMode
 
 	DB     readStore

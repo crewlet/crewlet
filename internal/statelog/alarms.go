@@ -100,8 +100,8 @@ const (
 	ReadBudget = 2 * time.Second
 
 	// HeadroomAlarmFraction is how little of a log's byte ceiling may remain
-	// before an operator is told: a tenth, as raising a ceiling needs a
-	// maintenance window and a tenth of a 29 GiB log is days of writing. The
+	// before an operator is told: a tenth, as a tenth of a 29 GiB log is days
+	// of writing, time to give a broker more room that has none left. The
 	// ceiling is the one ordinary writes are held to ([Reservation.Headroom]),
 	// [Reservation.Bytes] below the broker's on a log with a gate reserve: where
 	// writes start being refused.
@@ -109,9 +109,9 @@ const (
 
 	// ObjectsHeadroomAlarmFraction is how little of the nats object bucket's
 	// byte reservation may remain before an operator is told: twice a log's,
-	// derived from [HeadroomAlarmFraction]: raising the reservation waits for a
-	// data node restart and `crewlet objects migrate --to s3` copies every file
-	// inside a maintenance window. A full bucket refuses only uploads.
+	// derived from [HeadroomAlarmFraction]: where the broker has no more room
+	// for it, the way out is `crewlet objects migrate --to s3`, which copies
+	// every file first. A full bucket refuses only uploads.
 	ObjectsHeadroomAlarmFraction = 2 * HeadroomAlarmFraction
 
 	// EmailSpaceAlarmFraction is how much of the room for the files of agents'
@@ -163,7 +163,7 @@ const (
 	BoxRoomHeldAlarm = 10 * time.Minute
 
 	// SealedBoxAlarm is how long a conversation's messages may wait for its box
-	// before a person is told. TEN MINUTES, for ObjectsRaiseGrace's reason: an
+	// before a person is told. TEN MINUTES: an
 	// election, a broker's restart and a provider's blip pass within it, and so do
 	// the first four tries, half a minute, one, two and four apart.
 	SealedBoxAlarm = 10 * time.Minute
@@ -184,10 +184,6 @@ const (
 	// PoolWaitAlarm is how long a caller may queue for a database connection
 	// before the pool is the problem: already half a dashboard query's budget.
 	PoolWaitAlarm = 100 * time.Millisecond
-
-	// MaintenanceAlarmAfter is how long a maintenance operation may stay open:
-	// it stops every publisher on every node.
-	MaintenanceAlarmAfter = time.Hour
 
 	// InteractiveSearchTarget is what an interactive search was promised.
 	InteractiveSearchTarget = time.Second
@@ -250,15 +246,6 @@ const (
 	// run on in its own box. Sooner, every call at Needs approval would raise
 	// it. Held to the TTL by a test (internal/engine).
 	MCPApprovalGrace = 10 * time.Minute
-
-	// ObjectsRaiseGrace is how long a data node may be unable to ask the broker
-	// for its bucket's raise before a person is told: ten minutes. What passes
-	// by itself is shorter: an election takes seconds, a restarted broker a
-	// minute or two, and the lease of a node that died raising lapses after
-	// twice a raise's budget, four minutes on a clustered broker (held under
-	// this by a test in internal/engine). Until then nothing is lost but room
-	// the bucket did not have before.
-	ObjectsRaiseGrace = 10 * time.Minute
 )
 
 // ReadModel is what one domain DECLARES about the linearizable reads its log
@@ -341,21 +328,19 @@ const (
 	KindFeedDeadLettered    Kind = "feed_dead_lettered"
 	KindInboundDeadLettered Kind = "inbound_dead_lettered"
 	KindFeedStopped         Kind = "feed_stopped"
-	KindMaintenanceOpen     Kind = "maintenance_open"
 	KindVolumeLow           Kind = "volume_low"
 	KindWALLarge            Kind = "wal_large"
 	KindPoolStarved         Kind = "pool_starved"
 	KindCensusDrift         Kind = "census_drift"
 	KindObjectsMissing      Kind = "objects_missing"
 
-	KindObjectsBucketNearCeiling  Kind = "objects_bucket_near_ceiling"
-	KindObjectsBucketRaiseRefused Kind = "objects_bucket_raise_refused"
-	KindEmailSpaceNearLimit       Kind = "email_space_near_limit"
-	KindHarnessMemoryHeldUp       Kind = "harness_memory_held_up"
-	KindObjectiveBurn             Kind = "objective_burn"
-	KindClockSkew                 Kind = "clock_skew"
-	KindStreamCopyShort           Kind = "stream_copy_short"
-	KindStreamWritesStopped       Kind = "stream_writes_stopped"
+	KindObjectsBucketNearCeiling Kind = "objects_bucket_near_ceiling"
+	KindEmailSpaceNearLimit      Kind = "email_space_near_limit"
+	KindHarnessMemoryHeldUp      Kind = "harness_memory_held_up"
+	KindObjectiveBurn            Kind = "objective_burn"
+	KindClockSkew                Kind = "clock_skew"
+	KindStreamCopyShort          Kind = "stream_copy_short"
+	KindStreamWritesStopped      Kind = "stream_writes_stopped"
 
 	// The runs in boxes on the node's machine and the room it has for them
 	// (docs/guides/deployment.md, "The boxes' line"): a harness whose largest
@@ -568,20 +553,6 @@ type Reading struct {
 	// `objective_burn` judges only wakes that were published.
 	FeedsDown []FeedOutage
 
-	// MaintenanceOpenFor is how long the oldest capacity window has been open,
-	// with the log it is on and the phase it is stuck in.
-	//
-	// MaintenanceUnreadable says that window is the one this node last read
-	// open and can't read now; MaintenanceOpenFor is then its age when that
-	// read answered, MaintenanceReadAgo how long ago. Read as absent, a
-	// coordination blip cleared a firing alarm; aged on this node's clock, a
-	// window last read at 59 minutes crossed the hour during the blip.
-	MaintenanceOpenFor    time.Duration
-	MaintenanceStream     string
-	MaintenancePhase      string
-	MaintenanceUnreadable bool
-	MaintenanceReadAgo    time.Duration
-
 	// FreeBytes and StoreBytes are one volume's free space and what this node's
 	// databases occupy on it, and StoreVolume its directory: of the volumes the
 	// databases are on, the one with the least room for the next copy.
@@ -678,16 +649,6 @@ type Reading struct {
 	HarnessMemoryUnread                       int
 	HarnessMemoryUnreadSeat                   string
 	HarnessMemoryMissingKey                   string
-
-	// ObjectsBucketWanted is the store.objects.nats_max_bytes this node's boot
-	// did not raise the nats bucket to, ObjectsBucketKept what it kept, and
-	// ObjectsBucketWhy why; zero where no raise is owed. ...Unasked is a raise
-	// the node could not ask for rather than one the broker refused, still being
-	// asked for after ...UnaskedFor: what the bucket kept is not known then.
-	ObjectsBucketWanted, ObjectsBucketKept int64
-	ObjectsBucketWhy                       string
-	ObjectsBucketUnasked                   bool
-	ObjectsBucketUnaskedFor                time.Duration
 
 	// ObjectiveBurns is every service objective this node is spending the error
 	// budget of too fast, each over the fastest pair of windows that fires
@@ -1470,11 +1431,12 @@ var table = []rule{
 				return "", false
 			}
 			return fmt.Sprintf("%.0f%% of the log's byte ceiling for "+
-					"ordinary writes is left", *r.HeadroomFraction*100),
+					"ordinary writes is left%s", *r.HeadroomFraction*100, r.ceilingField()),
 				*r.HeadroomFraction < HeadroomAlarmFraction
 		},
-		remedy: "Raise the log's ceiling with `crewlet retention set-capacity` " +
-			"during a maintenance window, or find out why the trim is not " +
+		remedy: "Give the log a larger ceiling with `crewlet fleet set` and the setting " +
+			"that its line names, while the company works, such as `crewlet fleet set " +
+			"stream.tracker_log_max_bytes=32GiB`. Or find out why the trim is not " +
 			"advancing (`crewlet retention status` names the term holding it). " +
 			"A full log refuses writes; it does not drop records. On a log " +
 			"that claims identity the top of the ceiling is kept for gate " +
@@ -1498,20 +1460,12 @@ var table = []rule{
 			if r.LogBytesPerDay == nil || r.LogMaxBytes == 0 || r.ReplayWindow <= 0 {
 				return "", false
 			}
-			rate := float64(*r.LogBytesPerDay)
-			need := rate * r.ReplayWindow.Hours() / 24
-			if need <= float64(r.LogMaxBytes) {
-				return "", false
-			}
-			holds := time.Duration(float64(r.LogMaxBytes) / rate * float64(24*time.Hour))
-			return fmt.Sprintf("at the %s a day this log took in over the last "+
-				"day, its %s ceiling holds %s of records, and the trim keeps %s",
-				BytesSaid(int64(*r.LogBytesPerDay)), BytesSaid(int64(r.LogMaxBytes)),
-				spoken(holds), spoken(r.ReplayWindow)), true
+			short, is := CeilingShort(*r.LogBytesPerDay, r.LogMaxBytes, r.ReplayWindow)
+			return short + r.ceilingField(), is
 		},
-		remedy: "Raise the log's ceiling with `crewlet retention set-capacity` " +
-			"during a maintenance window, to at least the window's worth at this " +
-			"rate, or shorten `stream.tracker_retention.min_age` if the " +
+		remedy: "Give the log a larger ceiling with `crewlet fleet set` and the setting " +
+			"that its line names, while the company works, to at least the window's worth at " +
+			"this rate, or shorten `stream.tracker_retention.min_age` if the " +
 			"deployment does not need that window. Unblocking the trim cannot " +
 			"help: it never removes a record younger than min_age.",
 	},
@@ -1884,38 +1838,6 @@ var table = []rule{
 			"`changefeed_open_failed` line carries it.",
 	},
 	{
-		kind:        KindMaintenanceOpen,
-		environment: true,
-		title:       "A maintenance window is still open",
-		person: "While a capacity maintenance window is open, restarted servers do no work. " +
-			"Finish or cancel the window.",
-		fires: func(r Reading) (string, bool) {
-			fires := r.MaintenanceOpenFor > MaintenanceAlarmAfter
-			if !r.MaintenanceUnreadable {
-				return fmt.Sprintf("a capacity window on %s has been open for %s "+
-					"in phase %q", r.MaintenanceStream, spoken(r.MaintenanceOpenFor),
-					r.MaintenancePhase), fires
-			}
-			// Finishing or abandoning goes through the failing read, and the
-			// window may have closed since.
-			when := "when this node last read it"
-			if r.MaintenanceReadAgo > 0 {
-				when += ", " + spoken(r.MaintenanceReadAgo) + " ago"
-			}
-			return fmt.Sprintf("a capacity window on %s had been open for %s in "+
-				"phase %q %s. This node can't read the window now, so it can't "+
-				"tell whether it has closed, and it can't be finished or "+
-				"abandoned through this node until it can", r.MaintenanceStream,
-				spoken(r.MaintenanceOpenFor), r.MaintenancePhase, when), fires
-		},
-		// Only a node in service evaluates this table, so "nothing is being
-		// written" was false of the node saying it; what a window does is hold
-		// the fleet.
-		remedy: "While a capacity window is open no node starts in service, and " +
-			"every node restarted for it publishes nothing. Finish it or abandon " +
-			"it.",
-	},
-	{
 		kind:        KindVolumeLow,
 		environment: true,
 		local:       true,
@@ -1987,17 +1909,11 @@ var table = []rule{
 			"Resize that log.",
 		perLog: true,
 		fires: func(r Reading) (string, bool) {
-			// The remedy is one sentence for every log; the ceiling field is
-			// what differs.
-			ceiling := ""
-			if r.LogCeilingField != "" {
-				ceiling = fmt.Sprintf("; its ceiling is `%s`", r.LogCeilingField)
-			}
 			// A declared zero fires on the first barrier: such a log was sized
 			// with no barrier bytes, so any is a reader nobody counted.
 			return fmt.Sprintf("%d linearizable reads a day against the %d this "+
 					"log was sized for%s", r.LinearizableReads,
-					r.LinearizableReadsExpected, ceiling),
+					r.LinearizableReadsExpected, r.ceilingField()),
 				float64(r.LinearizableReads) > CensusDriftFactor*float64(r.LinearizableReadsExpected)
 		},
 		remedy: "Each read past the census is a barrier record on the named log, " +
@@ -2006,10 +1922,9 @@ var table = []rule{
 			"field is sized from, and the trim's cadence " +
 			"(`stream.tracker_retention`). See " +
 			"docs/getting-started/configuration.md. A code log's git census is a " +
-			"share of the ceiling its stream holds, so it moves only when the log " +
-			"is resized: `crewlet retention set-capacity CREWLET_CODE_LOG` " +
-			"(docs/guides/retention.md); `stream.code_log_max_bytes` sizes only a " +
-			"log not yet created.",
+			"share of the ceiling its stream holds, so it moves with " +
+			"`stream.code_log_max_bytes` alone. `crewlet fleet set` changes either, while " +
+			"the company works.",
 	},
 	{
 		kind:     KindObjectsMissing,
@@ -2043,11 +1958,9 @@ var table = []rule{
 		},
 		// The setting comes first, as the full bucket's own refusal says
 		// (natsobj.FullRemedy).
-		remedy: "Once the bucket is full every upload is refused. Raise " +
-			"`store.objects.nats_max_bytes` and restart a data node: its boot raises the " +
-			"bucket's reservation where the broker can grant the difference and still keep " +
-			"1 GiB for the coordination records, and `objects_bucket_raise_refused` says why " +
-			"where it cannot. Or move the files to an S3-compatible bucket with `crewlet " +
+		remedy: "Once the bucket is full every upload is refused. Give it more room with " +
+			"`crewlet fleet set store.objects.nats_max_bytes=<size>`, while the company works: " +
+			"`-check` says beforehand whether the broker has it. Or move the files to an S3-compatible bucket with `crewlet " +
 			"objects migrate -to s3` (see docs/concepts/object-store.md), or let the collector " +
 			"remove the files nothing names any more (Settings, File storage, shows what it holds).",
 	},
@@ -2069,8 +1982,9 @@ var table = []rule{
 		},
 		remedy: "Once the room is full every new email is answered with \"try again later\", and an agent " +
 			"cannot save an answer; past their half, new writers are. The room is a fifth of the file " +
-			"store. Raise `store.objects.nats_max_bytes` and restart a data node, or have whatever runs " +
-			"the engine raise the company's `max_storage_bytes` where that is less. On an S3-compatible " +
+			"store. Give that more with `crewlet fleet set store.objects.nats_max_bytes=<size>`, while the " +
+			"company works, or have whatever runs the engine raise the company's `max_storage_bytes` " +
+			"where that is less. On an S3-compatible " +
 			"bucket without that limit the room is 10 GiB, and a limit sets it (see docs/concepts/email.md). " +
 			"Nothing is deleted to make room: an email goes a year after it came, and one that reached " +
 			"nobody after thirty days. `crewlet email list -largest` shows which emails take the most, and " +
@@ -2116,35 +2030,6 @@ var table = []rule{
 			"removed by itself a day after it was taken, and until then no unused file is deleted from the " +
 			"object store. " +
 			"With no data node running nothing raises this alarm, since a data node's reading does.",
-	},
-	{
-		kind:  KindObjectsBucketRaiseRefused,
-		title: "File storage could not grow",
-		person: "Uploads are still held to the old storage limit. " +
-			"Give the message broker more room, or bring it back if it does not answer.",
-		fires: func(r Reading) (string, bool) {
-			if r.ObjectsBucketUnasked {
-				return fmt.Sprintf("store.objects.nats_max_bytes asks for %s, and for %s this node has "+
-						"not been able to ask the broker for it, so the nats object bucket keeps the "+
-						"reservation it has: %s. The node goes on asking by itself",
-						BytesSaid(r.ObjectsBucketWanted), spoken(r.ObjectsBucketUnaskedFor), r.ObjectsBucketWhy),
-					r.ObjectsBucketUnaskedFor >= ObjectsRaiseGrace
-			}
-			return fmt.Sprintf("store.objects.nats_max_bytes asks for %s and the nats object "+
-					"bucket keeps its %s reservation: %s", BytesSaid(r.ObjectsBucketWanted),
-					BytesSaid(r.ObjectsBucketKept), r.ObjectsBucketWhy),
-				r.ObjectsBucketWanted > 0
-		},
-		remedy: "Where the detail says the node has not been able to ask, it goes on asking by " +
-			"itself and needs no restart: see why the broker or the coordination store does not " +
-			"answer it. Where the broker refused, a data node raises the bucket at its next " +
-			"boot once the broker can grant the difference " +
-			"and still keep 1 GiB for the coordination records. Give the broker more room " +
-			"(raise `stream.store_max_bytes`, or free the volume holding `stream.store_dir`), " +
-			"or lower `store.objects.nats_max_bytes` to what the detail says fits, and restart " +
-			"this node. Where the broker states no limit this node can read (an external one " +
-			"whose account sets none), raise it there with `nats stream update " +
-			"OBJ_crewlet_files --max-bytes=<bytes>`. See docs/concepts/object-store.md.",
 	},
 	{
 		// One alarm for every burning objective, the detail naming each: a burn
@@ -2555,8 +2440,12 @@ var table = []rule{
 			var said []string
 			for _, s := range r.FleetSettingsWaiting {
 				if s.For >= FleetSettingAlarmAfter {
-					said = append(said, fmt.Sprintf("%d of %d streams have the %s that %s asks for, and no more of "+
-						"them for %s%s", s.Done, s.Streams, s.Want, s.Path, spoken(s.For), prefixed(": ", s.Waits)))
+					text := fmt.Sprintf("%d of %d streams have the %s that %s asks for, and no more of them for %s", s.Done, s.Streams,
+						s.Want, s.Path, spoken(s.For))
+					if s.Streams == 1 {
+						text = fmt.Sprintf("%s asks for %s, and for %s its stream hasn't come to it", s.Path, s.Want, spoken(s.For))
+					}
+					said = append(said, text+prefixed(": ", s.Waits))
 				}
 			}
 			return strings.Join(said, "; "), len(said) > 0
@@ -2579,9 +2468,12 @@ var table = []rule{
 		fires: func(r Reading) (string, bool) {
 			said := make([]string, len(r.FleetSettingsNotSet))
 			for i, s := range r.FleetSettingsNotSet {
-				said[i] = fmt.Sprintf("this node's settings file asks for %s with %s, and %d of the fleet's %d "+
-					"streams have %s: `crewlet fleet set %s` sets it for all of them", s.File, s.Path, s.With,
-					s.Streams, s.Has, s.Set)
+				have, whom := fmt.Sprintf("%d of the fleet's %d streams have", s.With, s.Streams), "all of them"
+				if s.Streams == 1 {
+					have, whom = "its stream has", "the whole fleet"
+				}
+				said[i] = fmt.Sprintf("this node's settings file asks for %s with %s, and %s %s: `crewlet fleet set %s` sets it "+
+					"for %s", s.File, s.Path, have, s.Has, s.Set, whom)
 			}
 			return strings.Join(said, "; "), len(said) > 0
 		},
@@ -3936,6 +3828,27 @@ func BytesSaid(n int64) string {
 		exp++
 	}
 	return fmt.Sprintf("%.1f %ciB", float64(n)/float64(div), "KMGTPE"[exp])
+}
+
+// ceilingField names the setting of the log's ceiling at the end of a detail, where the reading has it: the remedy is one
+// sentence for every log, and that is what differs.
+func (r Reading) ceilingField() string {
+	if r.LogCeilingField == "" {
+		return ""
+	}
+	return fmt.Sprintf("; its ceiling is `%s`", r.LogCeilingField)
+}
+
+// CeilingShort is why a log that takes in perDay bytes a day lacks the room for keeps of them in a ceiling of maxBytes, false
+// where it has it.
+func CeilingShort(perDay, maxBytes uint64, keeps time.Duration) (string, bool) {
+	need := float64(perDay) * keeps.Hours() / 24
+	if need <= float64(maxBytes) {
+		return "", false
+	}
+	holds := time.Duration(float64(maxBytes) / float64(perDay) * float64(24*time.Hour))
+	return fmt.Sprintf("at the %s a day this log took in over the last day, a ceiling of %s holds %s of records, and the "+
+		"trim keeps %s", BytesSaid(int64(perDay)), BytesSaid(int64(maxBytes)), spoken(holds), spoken(keeps)), true
 }
 
 // prefixed is text after before, or nothing where text is empty.

@@ -254,6 +254,10 @@ type LaunchRequest struct {
 	// ([RunRequest.Workflows]).
 	Workflows bool
 
+	// AutoMode has the run work in its harness's own auto mode, nil for one that takes
+	// every step unasked ([RunRequest.AutoMode]).
+	AutoMode *AutoMode
+
 	// Memory reads the seat's memory for its harness ([RunRequest.Memory]);
 	// nil, or answering nil, hands none. A READ, NOT A VALUE: the launch asks it
 	// once, its box ready and the passes of the turn's previous job collected
@@ -618,6 +622,12 @@ type AskBrief struct {
 	// the tool with no word of when to park on it.
 	Text func(tools []string) string
 
+	// Reviewed is what a run whose harness reviews its steps is told of that
+	// ([LaunchRequest.AutoMode]), mayAsk whether it can ask a person for one refused; nil
+	// tells it nothing. Beside Text and no part of it, since a turn that asks nobody has
+	// its steps reviewed too.
+	Reviewed func(mayAsk bool) string
+
 	// Leads is the handle of each person who leads the run's seat, the least
 	// senior first: whom a browser seat's run is told to ask for an approval
 	// and to act in its browser ([BrowserOutcome.Brief]). Empty where no person
@@ -630,7 +640,8 @@ type AskBrief struct {
 }
 
 // forTurn is a as the run of turn is told it: where that asks nobody
-// ([types.AsksNobody]), with no way to ask, which its seat's own prompt says too. THE
+// ([types.AsksNobody]), with no way to ask, which its seat's own prompt says too, a step
+// its harness refused included. THE
 // LAUNCH DECIDES IT, by what it writes on the run's row: a launcher that had to say so
 // would tell a run how to ask against its own prompt the day it forgot.
 func (a AskBrief) forTurn(turn TurnRef) AskBrief {
@@ -640,13 +651,17 @@ func (a AskBrief) forTurn(turn TurnRef) AskBrief {
 	return a
 }
 
-// text is the brief written for a run listed tools, "" where the engine
-// composed none.
+// text is the brief written for a run listed tools, with what it is told of its
+// harness's review after it, "" where the engine composed neither.
 func (a AskBrief) text(tools []string) string {
-	if a.Text == nil {
-		return ""
+	var parts []string
+	if a.Text != nil {
+		parts = append(parts, a.Text(tools))
 	}
-	return a.Text(tools)
+	if a.Reviewed != nil {
+		parts = append(parts, a.Reviewed(!a.nobody))
+	}
+	return strings.Join(parts, "\n\n")
 }
 
 // withServers is base with named's servers added, a name both hold taking
@@ -1734,7 +1749,10 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		LoginFiles: loginFiles,
 		WebDenied:  req.WebDenied,
 		Workflows:  req.Workflows,
-		Memory:     memory,
+		AutoMode:   req.AutoMode,
+		// AND WHETHER A PERSON LET IT TAKE A STEP, which that mode is not to hold back.
+		StepsAllowed: len(opened.AllowedSteps) > 0,
+		Memory:       memory,
 		// WHERE A STORE OF THAT MEMORY IS READ FOR ITS HARNESS: taken only by a
 		// runner that asks, and given back below.
 		MemoryRoom: memoryRoom.spool,

@@ -116,9 +116,10 @@ func filled(text vendortext.Text, form []setup.Requirement) vendortext.Text {
 // sign-in, which goes out as the app that was saved, then what the vendor needs of
 // Crewlet, which there is once the connection is made, and the agents last.
 func moduleGuide(s Setup) []setup.Step {
-	guide := s.Module.atVendor(vendorStep, "Prepare the connection", s.Prepare)
-	if len(guide) > 0 {
-		guide[0].Yields = TakesFile(s.Requirements)
+	guide := first(s.Prepare)
+	for _, at := range s.Module.atVendor(vendorStep, "Prepare the connection", besides(s.Prepare)) {
+		at.Yields = TakesFile(s.Requirements)
+		guide = append(guide, at)
 	}
 	form, signIn := setup.Step{ID: "form"}, []setup.Step(nil)
 	for _, r := range s.Requirements {
@@ -161,6 +162,16 @@ const (
 	eventsStep = "events"
 )
 
+// first are the steps of a form's guide that connect something else, which a product of a
+// module rests on, and besides the ones that the module's file has.
+func first(guide []setup.Step) []setup.Step {
+	return slices.DeleteFunc(slices.Clone(guide), func(g setup.Step) bool { return g.Needs == "" })
+}
+
+func besides(guide []setup.Step) []setup.Step {
+	return slices.DeleteFunc(slices.Clone(guide), func(g setup.Step) bool { return g.Needs != "" })
+}
+
 // atVendor is what a module's file has done at its vendor in one go, called title, or
 // none where the file has nothing done there. ONE STEP, HOWEVER MANY SENTENCES: they
 // are said of one page after the other, so whoever takes them, a run in the person's
@@ -179,7 +190,7 @@ func (s Setup) words(step string) []setup.Step {
 	case s.Module == nil:
 		return nil
 	case step == vendorStep:
-		return s.Prepare
+		return besides(s.Prepare)
 	case step == eventsStep:
 		return s.Module.Announce
 	}

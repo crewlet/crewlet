@@ -171,17 +171,18 @@ func TestNoCopyIsGivenUpThatMayBeTheLastWholeOne(t *testing.T) {
 	}
 }
 
-// WHAT IS STILL TO COME TO A SERVER COUNTS AS IF IT WERE THERE: the copies that it is being given, and those that it was given while it
-// was away, of which it has nothing yet. Each would be filled up else while the room that they take still looks free.
+// WHAT IS STILL TO COME TO A SERVER COUNTS AS IF IT WERE THERE: the copies that it is being given, those that it was given while it
+// was away, of which it has nothing yet, and a larger ceiling that it hasn't taken. Each would be filled up else while the room that they
+// take still looks free.
 //
-// Mutations: go by what a server holds now; count what it has of a copy twice; leave the ceiling of one that isn't there yet out; count a
-// stream for a server that has no part in it.
+// Mutations: go by what a server holds now; count what it has of a copy twice; leave the ceiling of one that isn't there yet out, or what
+// one lacks of it; count a stream for a server that has no part in it; let a larger ceiling of one's own make up for another's.
 func TestWhatIsStillToComeToAServerCounts(t *testing.T) {
 	t.Parallel()
 	group := groupOf("node-a", "node-b", "node-c")
 	stores := []shortcopy.Member{
-		{Node: "node-a", Limit: 100, Stored: 60, Copies: map[string]shortcopy.Copy{"A": {Bytes: 30}, "B": {Bytes: 30}}},
-		{Node: "node-b", Limit: 100, Stored: 10, Reserved: 7, Copies: map[string]shortcopy.Copy{"A": {Bytes: 10}}},
+		{Node: "node-a", Limit: 100, Stored: 60, Copies: map[string]shortcopy.Copy{"A": {Bytes: 30, MaxBytes: 40}, "B": {Bytes: 30, MaxBytes: 60}}},
+		{Node: "node-b", Limit: 100, Stored: 10, Reserved: 7, Copies: map[string]shortcopy.Copy{"A": {Bytes: 10, MaxBytes: 25}}},
 		{Node: "node-c", Limit: 100, Stored: 5},
 	}
 	streams := []jetstream.FleetStream{
@@ -198,13 +199,85 @@ func TestWhatIsStillToComeToAServerCounts(t *testing.T) {
 		}
 		return strings.Join(out, ", ")
 	}
-	if got, want := said(), "node-a 60 0, node-b 60 57, node-c 8 0"; got != want {
+	if got, want := said(), "node-a 60 0, node-b 60 72, node-c 8 0"; got != want {
 		t.Errorf("with what is still to come they hold %q, want %q", got, want)
 	}
 	b.gives(jetstream.FleetStream{Name: "D", Bytes: 20, MaxBytes: 25, On: peersOf("node-a")}, 2)
 	b.gives(jetstream.FleetStream{Name: "E", Bytes: 1, On: peersOf("node-c")}, 5)
-	if got, want := said(), "node-a 61 0, node-b 61 57, node-c 28 25"; got != want {
+	if got, want := said(), "node-a 61 0, node-b 61 72, node-c 28 25"; got != want {
 		t.Errorf("given two more, the first to the one with the most room, they hold %q, want %q", got, want)
+	}
+	b.grown(streams[0], 45)
+	b.grown(streams[1], 30)
+	if got, want := said(), "node-a 61 -15, node-b 61 57, node-c 28 25"; got != want {
+		t.Errorf("with one stream made larger by 5 and one smaller by 20 they hold %q, want %q", got, want)
+	}
+}
+
+// A STREAM GETS LARGER ONCE EACH OF ITS SERVERS HAS THE ROOM: each holds that against its own store, by what its own copy may take now,
+// and one that lacks it goes on with that alone. So does the one that leads the broker's metadata by what the stream may, for all of
+// them.
+//
+// Mutations: go by the stream's ceiling for a server that refused it, or count what that one lacks twice; hold one to what it has had all
+// along; pass over the one that leads, or one that is still to open its copy; have a server without a part in it, without a limit or
+// with its streams off keep it small; let a smaller size wait for room; ask for a byte more than it takes.
+func TestAStreamGetsLargerOnceEachServerHasTheRoom(t *testing.T) {
+	t.Parallel()
+	const more = ": give it a larger volume, or more `stream.store_max_bytes` where that is set, and restart it"
+	// A server that may store limit, has promised reserved of it, and lets its copy take own, 0 for one that it hasn't opened.
+	says := func(node string, limit, reserved, own int64) shortcopy.Member {
+		m := shortcopy.Member{Node: node, Limit: limit << 30, Reserved: reserved << 30, Copies: map[string]shortcopy.Copy{}}
+		if own > 0 {
+			m.Copies["A"] = shortcopy.Copy{MaxBytes: own << 30}
+		}
+		return m
+	}
+	for name, tc := range map[string]struct {
+		says  shortcopy.Member // what one says beside node-a, which has all the room there is, as node-b has a copy too
+		leads string           // node-a where it is empty
+		is    uint64
+		to    int64
+		want  string
+	}{
+		"just the room":                                       {says: says("node-b", 10, 6, 4), is: 4, to: 8},
+		"too little":                                          {says: says("node-b", 10, 7, 4), is: 4, to: 8, want: "node-b has room for 3 GiB more" + more},
+		"none left":                                           {says: says("node-b", 10, 10, 4), is: 4, to: 8, want: "node-b has no room for more" + more},
+		"none left, and a smaller size":                       {says: says("node-b", 10, 10, 4), is: 4, to: 2},
+		"a first ceiling, with too little":                    {says: says("node-b", 10, 7, 0), to: 8, want: "node-b has room for 3 GiB more" + more},
+		"one that refused it, and has the room now":           {says: says("node-b", 10, 6, 4), is: 8, to: 8},
+		"one that refused it, and lacks it still":             {says: says("node-b", 10, 7, 4), is: 8, to: 8, want: "node-b has room for 3 GiB more" + more},
+		"one that refused a smaller size":                     {says: says("node-b", 10, 9, 8), is: 4, to: 6},
+		"more promised than it may store, and a smaller size": {says: says("node-b", 10, 12, 4), is: 4, to: 3},
+		"one that hasn't said":                                {says: says("node-c", 90, 0, 0), is: 4, to: 8},
+		"one that is still to open its copy":                  {says: says("node-b", 10, 3, 0), is: 4, to: 8, want: "node-b has room for 7 GiB more" + more},
+		"one without a limit":                                 {says: says("node-b", -1, 90, 4), is: 4, to: 8},
+		"one whose streams are off":                           {says: shortcopy.Member{Node: "node-b", Off: true}, is: 4, to: 8},
+		"one that has no part in it":                          {says: says("node-c", 10, 10, 0), is: 4, to: 8},
+		"the one that leads them, with no part":               {says: says("node-c", 10, 7, 0), leads: "node-c", is: 4, to: 8, want: "node-c has room for 3 GiB more" + more},
+		"the one that leads them, with the room":              {says: says("node-c", 10, 6, 0), leads: "node-c", is: 4, to: 8},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			group := groupOf("node-a", "node-b", "node-c")
+			for i := range group.Peers {
+				group.Peers[i].Leader = group.Peers[i].Name == cmp.Or(tc.leads, "node-a")
+			}
+			s := jetstream.FleetStream{Name: "A", Copies: 2, Sure: 2, MaxBytes: tc.is << 30, On: peersOf("node-a", "node-b")}
+			stores := []shortcopy.Member{says("node-a", 90, 4, int64(tc.is)), tc.says}
+			if got := membersOf(group.Peers, stores, []jetstream.FleetStream{s}).tight(s, tc.to<<30); got != tc.want {
+				t.Errorf("it can't have %d GiB as %q, want %q", tc.to, got, tc.want)
+			}
+		})
+	}
+	var nobody *brokerMembers
+	if got := nobody.tight(jetstream.FleetStream{Name: "A"}, 1<<40); got != "" {
+		t.Errorf("where there is nobody to ask it can't get larger as %q", got)
+	}
+	s := jetstream.FleetStream{Name: "A", Copies: 2, Sure: 2, MaxBytes: 4 << 30, On: peersOf("node-a", "node-b")}
+	b := membersOf(groupOf("node-a", "node-b", "node-c", "node-d").Peers, []shortcopy.Member{says("node-a", 90, 4, 4), says("node-b", 10, 7, 4),
+		says("node-c", 10, 9, 0), {Node: "node-d", Off: true}}, []jetstream.FleetStream{s})
+	if node, bytes := b.left(s); node != "node-b" || bytes != 3<<30 {
+		t.Errorf("its servers have at least %d bytes left, on %q, want 3 GiB on node-b", bytes, node)
 	}
 }
 

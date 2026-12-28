@@ -87,14 +87,14 @@ func (o *oneConnection) Hold(_ context.Context, p *plan.Plan) (func(), error) {
 	return func() { o.leases = append(o.leases, "release") }, nil
 }
 
-func (o *oneConnection) make(context.Context) (*modulecall.Answer, error) {
+func (o *oneConnection) make(context.Context, map[string]string) (*modulecall.Answer, error) {
 	o.sent++
 	return o.answer, o.err
 }
 
 func (o *oneConnection) Send(ctx context.Context, _ string, _ *module.Request, to modulecall.For) (*modulecall.Answer, error) {
 	o.given = to.Args
-	return o.make(ctx)
+	return o.make(ctx, nil)
 }
 
 // toolsOf is a connection to the module this file defines, and its tools by name.
@@ -380,6 +380,34 @@ func TestAModulesFailureSaysWhatToDo(t *testing.T) {
 		if err != nil || !res.Failed || tools.RefusalOf(res) != tc.class || tools.UnknownOf(res) != tc.unknown ||
 			!strings.Contains(res.Output, tc.says) {
 			t.Errorf("%s: %v, %q, unknown %v: %s\nwant %q saying %q", name, err, tools.RefusalOf(res), tools.UnknownOf(res), res.Output, tc.class, tc.says)
+		}
+	}
+}
+
+// WHAT IS WRONG AT A PRODUCT'S MODULE IS PUT RIGHT THERE, so an agent sends a person to that
+// connection, and to the product's own for what is asked there.
+func TestAProductsFailureNamesTheConnectionToRepair(t *testing.T) {
+	t.Parallel()
+	d, err := module.ParseAll(moduletest.Unbundled(moduletest.Suite()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ads := d.Product("suite_ads")
+	o := &oneConnection{desk: ads}
+	spent := builtin.ModuleTools(o, nil, nil, "ads_eu", "suite", ads)[0]
+	for name, tc := range map[string]struct {
+		err  error
+		says string
+	}{
+		"the module has no key":   {&module.Missing{Place: "base.key"}, "the company's Key at Acme Suite is not there yet. A person fills it in under Settings, Integrations, suite."},
+		"the module's key is no":  {&modulecall.Error{Method: "GET", Outcome: module.Refused, OfBase: true}, "A person has to replace it under Settings, Integrations, suite."},
+		"the agent has no token":  {&module.Missing{Place: "agent.token"}, "your own Token at Acme Ads is not there yet. A person fills it in under Settings, Integrations, ads_eu."},
+		"the agent's token is no": {&modulecall.Error{Method: "GET", Outcome: module.Refused}, "A person has to replace it under Settings, Integrations, ads_eu."},
+	} {
+		o.err = tc.err
+		res, err := spent.CallForTurn(t.Context(), asked(t), map[string]any{"month": "2026-11"})
+		if err != nil || !res.Failed || !strings.Contains(res.Output, tc.says) {
+			t.Errorf("%s: %v: %s\nwant %q", name, err, res.Output, tc.says)
 		}
 	}
 }

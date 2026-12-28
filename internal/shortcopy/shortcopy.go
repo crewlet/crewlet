@@ -190,8 +190,8 @@
 // the stream drops messages by its limits: the server lowers it with the stream's and
 // doesn't raise it. The engine makes none.
 //
-// It writes a stream's configuration, as a capacity operation does. Only a node that
-// runs publishers refills, and none does while such an operation is open.
+// It writes a stream's configuration, as the fleet's settings do, which leave the copies
+// alone meanwhile. Only a node that runs publishers refills.
 //
 // # What a start does with a short copy
 //
@@ -399,6 +399,8 @@ type streamCopy struct {
 
 	keepsFor    time.Duration
 	dropsOnAcks bool
+	// ceiling is the most bytes that its server lets it take, 0 for no limit, as of a regular look.
+	ceiling int64
 
 	// bytes is what its messages take, copies how many the stream keeps, lowered
 	// whether that is one fewer for a refill ([jsprovision.RefillCopies]), and
@@ -469,7 +471,7 @@ func copiesIn(info *server.JSInfo, name string) (map[string]streamCopy, names) {
 			}
 			if s.Config != nil {
 				c.keepsFor, c.dropsOnAcks = s.Config.MaxAge, s.Config.Retention != server.LimitsPolicy
-				c.copies = s.Config.Replicas
+				c.copies, c.ceiling = s.Config.Replicas, max(s.Config.MaxBytes, 0)
 				_, c.lowered = s.Config.Metadata[jsprovision.RefillCopies]
 			}
 			out[s.Name] = c

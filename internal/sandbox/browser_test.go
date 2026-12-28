@@ -1533,10 +1533,12 @@ func TestALaunchTellsItsRunToAskForAHandWithWhatItsServersList(t *testing.T) {
 
 // A LAUNCH TELLS ITS RUN NO WAY TO ASK WHERE ITS TURN ASKS NOBODY, whoever launched it: in an
 // email's conversation, and in work for an outsider however far it was handed on, the run
-// gets none of the words its launcher composed, and its browser's paragraph sends it to
-// nobody. Every such call is refused, and its seat's own prompt says so.
+// gets none of the words its launcher composed on asking, and its browser's paragraph sends it
+// to nobody. Every such call is refused, and its seat's own prompt says so. OF ITS HARNESS'S
+// REVIEW IT IS TOLD ALL THE SAME, which refuses its steps like any run's, without the way to ask.
 //
-// Mutations, each red: read the turn's conversation alone; read whom it works for alone.
+// Mutations, each red: read the turn's conversation alone; read whom it works for alone; drop
+// what it is told of the review, or say there that it may ask.
 func TestALaunchTellsARunThatAsksNobodyNoWayToAsk(t *testing.T) {
 	t.Parallel()
 	thread := uuid.MustParse("7d9f3b52-1111-4222-8333-444455556666")
@@ -1559,7 +1561,8 @@ func TestALaunchTellsARunThatAsksNobodyNoWayToAsk(t *testing.T) {
 			req := browserReq("t1", Container)
 			req.Turn.ConversationKey, req.Turn.WorkingFor = c.conversation, c.workingFor
 			req.Ask = AskBrief{Leads: []string{"jane-founder"},
-				Text: func([]string) string { return "## When you need a person's answer\nAsk." }}
+				Text:     func([]string) string { return "## When you need a person's answer\nAsk." },
+				Reviewed: func(mayAsk bool) string { return fmt.Sprintf("Refused, it may ask: %v.", mayAsk) }}
 			if _, err := rig.launchVia(t.Context(), rig.manager, req); err != nil {
 				t.Fatalf("Launch: %v", err)
 			}
@@ -1571,6 +1574,9 @@ func TestALaunchTellsARunThatAsksNobodyNoWayToAsk(t *testing.T) {
 			}
 			if strings.Contains(system, "nobody is asked in this work") != c.nobody {
 				t.Errorf("its turn asks nobody: %v, and its browser's paragraph says otherwise:\n%s", c.nobody, system)
+			}
+			if want := fmt.Sprintf("Refused, it may ask: %v.", !c.nobody); !strings.Contains(system, want) {
+				t.Errorf("its turn asks nobody: %v, and it is not told %q:\n%s", c.nobody, want, system)
 			}
 		})
 	}

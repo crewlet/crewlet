@@ -710,13 +710,13 @@ export function SetupForm({
   const cautions = useMemo(() => (alone ? [] : cautionsOf(sections)), [sections, alone]);
   // WHAT TO DO AT THE APP FIRST, from the one surface that says it: the
   // steps are the tool's, and a per-seat app repeats them per agent.
-  const steps = useMemo(
-    () =>
-      agent
-        ? (agent.module?.steps ?? [])
-        : (sections.find((section) => (section.tool.prepare ?? []).length > 0)?.tool.prepare ?? []),
-    [sections, agent],
-  );
+  const steps = useMemo(() => {
+    const all = agent
+      ? (agent.module?.steps ?? [])
+      : (sections.find((section) => (section.tool.prepare ?? []).length > 0)?.tool.prepare ?? []);
+    // NOTHING TO DO where all there is says what to connect first, and it is.
+    return all.every((step) => step.needs && step.connected) ? [] : all;
+  }, [sections, agent]);
   // OPEN UNTIL THE FORM IS FINISHED, put away once it is: the steps are the
   // work of connecting, half set up included, and noise to someone changing
   // a setting later. A person's own choice wins.

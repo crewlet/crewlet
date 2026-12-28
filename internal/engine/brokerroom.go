@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/raftpeer"
 	"github.com/crewlet/crewlet/internal/seat/placement"
@@ -118,10 +119,9 @@ func membersOf(peers []jetstream.MetaPeer, stores []shortcopy.Member, streams []
 			if !said {
 				continue
 			}
-			has, there := says.Copies[s.Name]
-			if says.toStore += int64(max(s.Bytes, has.Bytes) - has.Bytes); !there {
-				says.toReserve += int64(s.MaxBytes)
-			}
+			has := says.Copies[s.Name] // Nothing where it has opened none, and a smaller ceiling where it refused more for itself.
+			says.toStore += int64(max(s.Bytes, has.Bytes) - has.Bytes)
+			says.toReserve += max(int64(s.MaxBytes)-has.MaxBytes, 0)
 			out.says[peer] = says
 		}
 	}
@@ -171,6 +171,64 @@ func (b *brokerMembers) refuses(s jetstream.FleetStream, takenBack bool) string 
 		}
 	}
 	return ""
+}
+
+// tight is which server lacks the room for s to get as large as to, and what to do, "" for none. Each holds what it is to have more
+// against its own store: one with a copy by what that may take now, and the one that leads the broker's metadata by what the
+// stream may, for all of them.
+func (b *brokerMembers) tight(s jetstream.FleetStream, to int64) string {
+	if b == nil {
+		return ""
+	}
+	for _, peer := range b.peers {
+		says, said := b.says[peer.Peer]
+		has, on := int64(s.MaxBytes), slices.Contains(s.On, peer.Peer)
+		if !said || says.Off || says.Limit < 0 || !on && !peer.Leader {
+			continue
+		}
+		if on {
+			has = says.Copies[s.Name].MaxBytes
+		}
+		// What it lacks of the stream's ceiling counts as promised already ([membersOf]).
+		left := says.Limit - says.reserved() + max(int64(s.MaxBytes)-has, 0)
+		if more := to - has; more <= max(left, 0) {
+			continue
+		}
+		room := "no room for more"
+		if left > 0 {
+			room = "room for " + objstore.SizeAbout(left) + " more"
+		}
+		return fmt.Sprintf("%s has %s: %s", b.name(peer), room, moreRoom)
+	}
+	return ""
+}
+
+// grown counts s as if it had the ceiling to on each of its servers.
+func (b *brokerMembers) grown(s jetstream.FleetStream, to int64) {
+	if b == nil {
+		return
+	}
+	for _, id := range s.On {
+		if says, said := b.says[id]; said {
+			says.toReserve += to - int64(s.MaxBytes)
+			b.says[id] = says
+		}
+	}
+}
+
+// left is what the server of s that has the least has beside the ceilings of its streams, and its name, "" where none of them says that
+// it is limited.
+func (b *brokerMembers) left(s jetstream.FleetStream) (node string, bytes int64) {
+	for _, peer := range b.peers {
+		says, said := b.says[peer.Peer]
+		if !said || says.Off || says.Limit < 0 || !slices.Contains(s.On, peer.Peer) {
+			continue
+		}
+		if left := says.Limit - says.reserved(); node == "" || left < bytes {
+			node, bytes = b.name(peer), left
+		}
+	}
+	return node, bytes
 }
 
 // roomUnsaid is that a server runs and hasn't said what it stores, as a sentence goes on from its name.

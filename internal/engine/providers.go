@@ -33,13 +33,11 @@
 //
 // # Maintenance mode
 //
-// A stream's byte ceiling changes safely only while nothing publishes, and only
-// a broker restart retires a queued request, so a capacity change restarts the
-// fleet into a mode that starts brokers and no publisher. A normal node joins
-// by handshake, never an absence check: it writes its admission, re-reads the
-// operation and withdraws if one is there. A maintenance node acknowledges the
-// current attempt, retires a dead predecessor's admission, keeps its presence
-// lease (membership) and starts no writer, duty or barrier
+// The company's files move to another store while nothing adds to them, so the
+// fleet is restarted into a mode that starts brokers and no publisher. What the
+// move goes by is a record, never an absence: a normal node writes its admission
+// before it publishes, and a maintenance node withdraws a dead predecessor's,
+// keeps its presence lease (membership) and starts no writer, duty or barrier
 // (statelog.RefuseMaintenance).
 //
 // # Broker membership
@@ -668,6 +666,7 @@ func BuildHarness(key string, spec config.LLMProvider, r *config.Resolver,
 		Model:                      model,
 		Effort:                     spec.Effort,
 		Workflows:                  spec.Workflows,
+		AutoMode:                   spec.AutoMode,
 		Harness:                    spec.HarnessName(),
 		StateDir:                   stateDir,
 		Overrides:                  spec.Overrides,

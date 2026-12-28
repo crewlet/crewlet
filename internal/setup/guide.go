@@ -57,9 +57,10 @@ type Step struct {
 	PerAgent bool `json:"per_agent,omitempty"` //wiregate:absent-is-false a step is the connection's unless the guide says otherwise
 
 	// Needs is the integration the step connects first, empty for a step at
-	// the vendor alone; Connected is whether it is connected, which setupapi
-	// answers from that integration's own setup state.
+	// the vendor alone. NeedsName is what people call it and Connected whether it
+	// is connected, both answered by setupapi: one can be a connection to a module.
 	Needs     integration.Kind `json:"needs,omitempty"`
+	NeedsName string           `json:"needs_name,omitempty"`
 	Connected *bool            `json:"connected,omitempty"`
 
 	// Done is whether the company is past this step, which setupapi answers

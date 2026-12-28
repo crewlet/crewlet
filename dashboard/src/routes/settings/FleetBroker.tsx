@@ -172,8 +172,7 @@ function voterLabel(node: string, peer?: string): string {
 
 /**
  * A node's broker kind as a tag — `unknown` marked, because it is the one
- * reading that is a guess, and a capacity seal counts it as a member. The fleet
- * screen's Broker column draws the same tag.
+ * reading that is a guess. The fleet screen's Broker column draws the same tag.
  */
 export function BrokerKindTag({ kind }: { kind: string }) {
   return <Tag variant={kind === "unknown" ? "warning" : "neutral"}>{kind}</Tag>;
