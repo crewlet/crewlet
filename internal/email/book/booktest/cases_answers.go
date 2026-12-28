@@ -683,12 +683,14 @@ func whatIsCheckedInVain(w *world) {
 	for ; w.message(id).State == email.StateChecking; checks++ {
 		failed()
 		m := w.message(id)
-		if rest := m.Due.Sub(w.time()); m.State == email.StateChecking && (rest < 5*time.Minute || rest > time.Hour) || checks == 60 {
+		rest := m.Due.Sub(w.time()) //fixedwait:stated the book's own clock, which the case moves
+		if m.State == email.StateChecking && (rest < 5*time.Minute || rest > time.Hour) || checks == 60 {
 			w.Fatalf("after %d checks in vain it rests for %s", checks+1, rest)
 		}
 		w.at(m.Due)
 	}
-	if m, lasted := w.message(id), w.time().Sub(began); m.State != email.StateStopped || m.Reason != book.ReasonSilent || !w.isDue(id) ||
+	lasted := w.time().Sub(began) //fixedwait:stated the book's own clock, which the case moves
+	if m := w.message(id); m.State != email.StateStopped || m.Reason != book.ReasonSilent || !w.isDue(id) ||
 		lasted < 23*time.Hour || lasted > 25*time.Hour || checks < 20 || checks > 40 {
 		w.Errorf("after %d checks in vain within %s it is %q for %q", checks, lasted, m.State, m.Reason)
 	}
