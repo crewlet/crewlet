@@ -61,10 +61,10 @@ import {
   CLOUD_PROD,
   cloudAnswer,
   seat,
-  GA_IDENTITY,
-  gaEntry,
-  googleAnalyticsAnswer,
-  googleAnalyticsIdentityAnswer,
+  PLAY_IDENTITY,
+  playEntry,
+  googlePlayAnswer,
+  googlePlayIdentityAnswer,
 } from "./fixtures.ts";
 import { laneWords } from "./words.ts";
 import { OPERATOR_MANAGED } from "~/lib/seatAccess/api.ts";
@@ -458,6 +458,52 @@ test("several agents are several cards, and the one turned off is drawn as dange
   expect(word(sre)).toBe("Level changed");
   expect(sre.className).not.toContain("crewlet-card--rail-danger");
   expect(states(sre)).toEqual(["default", "default"]);
+});
+
+// WHOSE ACCOUNT AN AGENT WORKS WITH is chosen in its box where the company chooses, says what it
+// does before it is saved, and goes through the same review as its level.
+test("an agent is moved to the company's account in its box, and the review says what that does", async () => {
+  const answer = pagerAnswer();
+  answer.options = [{ ...answer.options[0]!, identity: "own" }];
+  answer.seats[2]!.lanes[PAGER]!.identity = {
+    offered: true,
+    choice: true,
+    mode: "own",
+    holds: "own",
+    status: "ready",
+    status_label: "Its own identity",
+    said: "Pager sees SRE's own account.",
+    set_up: false,
+    replace: false,
+    use_company: false,
+  };
+  draw(answer);
+  fireEvent.click(screen.getByRole("button", { name: "Show SRE's Pager details" }));
+  const choice = screen.getByRole("radiogroup", { name: "Whose account SRE works with" });
+  expect(screen.getByText("Pager sees SRE's own account.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Set up identity|Replace identity/ })).toBeNull();
+  fireEvent.click(within(choice).getByRole("radio", { name: "The company's account" }));
+  expect(screen.getByText(/An account of its own is turned off and kept/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
+  const dialog = await screen.findByRole("dialog", { name: "Review changes to Pager" });
+  expect(within(dialog).getByText("Account changed")).toBeTruthy();
+  expect(within(dialog).getByText(/An account of its own is turned off and kept/)).toBeTruthy();
+});
+
+// WHY AN ACCOUNT OF ITS OWN CAN'T BE MADE NOW is said where it would be chosen.
+test("an account that can't be made now is not offered, and says why", () => {
+  const answer = pagerAnswer();
+  answer.options = [
+    { ...answer.options[0]!, identity: "company", own_unavailable: "Pager has no seat left." },
+  ];
+  draw(answer);
+  fireEvent.click(screen.getByRole("button", { name: "Show SRE's Pager details" }));
+  const own = screen.getByRole("radio", { name: "Its own account" });
+  expect(own.getAttribute("aria-disabled")).toBe("true");
+  expect(screen.getByText("Pager has no seat left.")).toBeTruthy();
+  fireEvent.click(own);
+  expect(screen.queryByRole("button", { name: "Review changes" })).toBeNull();
+  expect(screen.getAllByText("The company's account").length).toBeGreaterThan(1);
 });
 
 // A VARIABLE A STEP NAMES IS CODE, the name a reader looks up on the Secrets
@@ -2190,17 +2236,17 @@ test("each identity state heads the agent's box with the engine's chip, line and
   }
 });
 
-// AN OWN-ONLY LANE NEVER NAMES THE COMPANY'S CREDENTIAL: at Google Analytics no
+// AN OWN-ONLY LANE NEVER NAMES THE COMPANY'S CREDENTIAL: at Google Play no
 // agent borrows the company's, so one with no identity kept has none, and one
 // with its own names it. Mutation: read every identity not its own as the
 // company's, and the first case reads "The company's, held by Crewlet".
 test("an own-only lane's credential is the agent's own or none, never the company's", () => {
   for (const [state, credential] of [
     ["none", "Not set up yet"],
-    ["ready", `${GA_IDENTITY}, held by Crewlet`],
+    ["ready", `${PLAY_IDENTITY}, held by Crewlet`],
   ] as const) {
-    draw(googleAnalyticsIdentityAnswer(state));
-    details("Digital Marketer", "Google Analytics");
+    draw(googlePlayIdentityAnswer(state));
+    details("Mobile Lead", "Google Play");
     expect(screen.getByText(credential)).toBeTruthy();
     expect(screen.queryByText("The company's, held by Crewlet")).toBeNull();
     cleanup();
@@ -2378,22 +2424,20 @@ test("the setup step that turns agents on names this tab's own controls", async 
   }
 });
 
-/** Opens Digital Marketer's Google Analytics chooser, turning the agent on first. */
-async function openPropertyChooser() {
-  fireEvent.click(screen.getByRole("switch", { name: "Digital Marketer on Google Analytics" }));
-  fireEvent.click(
-    screen.getByRole("button", { name: "Choose Digital Marketer's Google Analytics properties" }),
-  );
-  return screen.findByRole("dialog", { name: "Digital Marketer's Google Analytics properties" });
+/** Opens Mobile Lead's Google Play chooser, turning the agent on first. */
+async function openAppChooser() {
+  fireEvent.click(screen.getByRole("switch", { name: "Mobile Lead on Google Play" }));
+  fireEvent.click(screen.getByRole("button", { name: "Choose Mobile Lead's Google Play apps" }));
+  return screen.findByRole("dialog", { name: "Mobile Lead's Google Play apps" });
 }
 
-// THE CHOOSER LISTS WHAT THE COMPANY READER SEES, each property by its name
+// THE CHOOSER LISTS WHAT THE COMPANY READER SEES, each app by its name
 // under its account with its ID quiet, searched by name, account or ID, and
 // Choose all ticks every one listed. Mutation: drop scope_groups from the
-// rows, and two accounts' properties read as one list with no account.
-test("the Google Analytics chooser lists the reader's properties by account and name", async () => {
-  draw(googleAnalyticsAnswer());
-  const dialog = await openPropertyChooser();
+// rows, and two accounts' apps read as one list with no account.
+test("the Google Play chooser lists the reader's apps by account and name", async () => {
+  draw(googlePlayAnswer());
+  const dialog = await openAppChooser();
   for (const account of ["Example Apps", "Trail Co"]) {
     expect(within(dialog).getByRole("group", { name: account })).toBeTruthy();
   }
@@ -2402,24 +2446,20 @@ test("the Google Analytics chooser lists the reader's properties by account and 
       name: "Trail Maps",
     }),
   ).toBeTruthy();
-  expect(within(dialog).getByText("398765432")).toBeTruthy();
-  expect(
-    within(dialog).getByText(laneWords({ key: "google_analytics" }).scope!.listed!),
-  ).toBeTruthy();
+  expect(within(dialog).getByText("com.example.trails")).toBeTruthy();
+  expect(within(dialog).getByText(laneWords({ key: "google_play" }).scope!.listed!)).toBeTruthy();
   fireEvent.click(within(dialog).getByRole("button", { name: "Choose all" }));
   expect(within(dialog).getByText("3 of 3 chosen")).toBeTruthy();
 });
 
-// ONE PROPERTY LISTED IS CHOSEN AT TURN-ON, the only one there is, and the
+// ONE APP LISTED IS CHOSEN AT TURN-ON, the only one there is, and the
 // chooser shows it ticked under its account.
-test("with one property listed, turning the agent on chooses it", async () => {
-  draw(googleAnalyticsAnswer(["398765432"]));
-  fireEvent.click(screen.getByRole("switch", { name: "Digital Marketer on Google Analytics" }));
-  fireEvent.click(
-    screen.getByRole("button", { name: "Edit Digital Marketer's Google Analytics properties" }),
-  );
+test("with one app listed, turning the agent on chooses it", async () => {
+  draw(googlePlayAnswer(["com.example.trails"]));
+  fireEvent.click(screen.getByRole("switch", { name: "Mobile Lead on Google Play" }));
+  fireEvent.click(screen.getByRole("button", { name: "Edit Mobile Lead's Google Play apps" }));
   const dialog = await screen.findByRole("dialog", {
-    name: "Digital Marketer's Google Analytics properties",
+    name: "Mobile Lead's Google Play apps",
   });
   const only = within(dialog).getByRole("checkbox", { name: "Trail Maps" }) as HTMLInputElement;
   expect(only.checked).toBe(true);
@@ -2427,54 +2467,51 @@ test("with one property listed, turning the agent on chooses it", async () => {
   expect(within(dialog).getByRole("group", { name: "Trail Co" })).toBeTruthy();
 });
 
-// WITH NOTHING LISTED, THE CHOOSER SAYS WHY, and takes a property only by its
+// WITH NOTHING LISTED, THE CHOOSER SAYS WHY, and takes an app only by its
 // ID's shape, the engine's: a name typed is never offered as an entry.
 // Mutation: drop scope_typed's check, and "Field Notes" is offered as "Add".
-test("with no property listed the chooser says why and takes only a property ID", async () => {
-  const why = "Connect Google Cloud so Crewlet's company reader can list your properties.";
-  draw(googleAnalyticsAnswer([], why));
-  const dialog = await openPropertyChooser();
+test("with no app listed the chooser says why and takes only a package name", async () => {
+  const why = "Connect Google Cloud so Crewlet's company reader can list your apps.";
+  draw(googlePlayAnswer([], why));
+  const dialog = await openAppChooser();
   expect(within(dialog).getByText(why)).toBeTruthy();
-  const add = within(dialog).getByRole("textbox", { name: "Add a property by its ID" });
+  const add = within(dialog).getByRole("textbox", { name: "Add an app by its ID" });
   const button = within(dialog).getByRole("button", { name: "Add" });
   fireEvent.change(add, { target: { value: "Field Notes" } });
   expect(button.getAttribute("aria-disabled")).toBe("true");
-  expect(dialog.textContent).toContain(laneWords({ key: "google_analytics" }).scope!.typedHint!);
-  fireEvent.change(add, { target: { value: "412345670" } });
+  expect(dialog.textContent).toContain(laneWords({ key: "google_play" }).scope!.typedHint!);
+  fireEvent.change(add, { target: { value: "com.example.other" } });
   fireEvent.click(button);
   expect(
-    (within(dialog).getByRole("checkbox", { name: "412345670" }) as HTMLInputElement).checked,
+    (within(dialog).getByRole("checkbox", { name: "com.example.other" }) as HTMLInputElement)
+      .checked,
   ).toBe(true);
 });
 
 // A NEW IDENTITY IS GETTING READY, NOT THE PERSON'S YET: the row reads
 // Getting ready and the box offers nothing to do; once Google can find it the
-// row needs the person, and each missing property opens its own access page.
+// row needs the person, and the sheet lists each app it is missing from.
 // Mutation: map preparing to Needs you, and the row sends the person to add an
 // identity Google refuses for another minute.
-test("a new Google Analytics identity is getting ready, then added property by property", async () => {
-  draw(googleAnalyticsIdentityAnswer("preparing"));
+test("a new Google Play identity is getting ready, then added in Play Console", async () => {
+  draw(googlePlayIdentityAnswer("preparing"));
   expect(cellWith("Getting ready")).toBeTruthy();
   expect(screen.queryByText("Needs you")).toBeNull();
-  details("Digital Marketer", "Google Analytics");
-  const box = screen.getByRole("region", { name: "Identity at Google Analytics" });
+  details("Mobile Lead", "Google Play");
+  const box = screen.getByRole("region", { name: "Identity at Google Play" });
   expect(box.textContent).toContain("in about a minute");
   expect(within(box).queryByRole("button", { name: /Set up identity/ })).toBeNull();
   cleanup();
 
-  draw(googleAnalyticsIdentityAnswer("none"));
+  draw(googlePlayIdentityAnswer("none"));
   expect(cellWith("Needs you")).toBeTruthy();
-  details("Digital Marketer", "Google Analytics");
-  fireEvent.click(screen.getByRole("button", { name: "Set up identity: Digital Marketer" }));
+  details("Mobile Lead", "Google Play");
+  fireEvent.click(screen.getByRole("button", { name: "Set up identity: Mobile Lead" }));
   const sheet = await screen.findByRole("dialog");
   expect(sheet.textContent).not.toContain("Ready to add in about a minute");
-  expect(sheet.textContent).toContain("Notify new users by email");
-  const links = within(sheet).getAllByRole("link", { name: /Open in Google Analytics/ });
-  expect(links.map((l) => l.getAttribute("href"))).toEqual([
-    gaEntry("412345678", "missing").add_url,
-    gaEntry("412345679", "missing").add_url,
-  ]);
-  expect(within(sheet).getByText("Add it once to the account instead")).toBeTruthy();
+  expect(sheet.textContent).toContain("Invite new users");
+  for (const app of ["Field Notes", "Field Notes Lite"])
+    expect(within(sheet).getByText(app)).toBeTruthy();
 });
 
 // A ROLE CREWLET COULD NOT READ IS NEVER IN SYNC: the row says Role not
@@ -2482,16 +2519,16 @@ test("a new Google Analytics identity is getting ready, then added property by p
 // sync's words, and the row claims a role nobody read.
 test("an identity whose role is not checked reads Role not checked, never In sync", () => {
   draw(
-    googleAnalyticsIdentityAnswer("unchecked", [
-      gaEntry("412345678", "unchecked"),
-      gaEntry("412345679", "unchecked"),
+    googlePlayIdentityAnswer("unchecked", [
+      playEntry("com.example.notes", "unchecked"),
+      playEntry("com.example.notes.lite", "unchecked"),
     ]),
   );
   expect(cellWith("Role not checked")).toBeTruthy();
   expect(screen.queryByText("In sync")).toBeNull();
-  details("Digital Marketer", "Google Analytics");
-  const box = screen.getByRole("region", { name: "Identity at Google Analytics" });
-  expect(box.textContent).toContain("Make sure it holds Editor");
+  details("Mobile Lead", "Google Play");
+  const box = screen.getByRole("region", { name: "Identity at Google Play" });
+  expect(box.textContent).toContain("Make sure it holds Release to testing tracks");
 });
 
 // ONE AGENT ON THE TAB IS ADDRESSABLE: `seat=` opens that agent's row, marks it

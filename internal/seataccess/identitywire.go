@@ -46,13 +46,8 @@ type IdentityGuide struct {
 	Steps []GuideStep `json:"steps"`
 
 	// Entries are the seat's scope entries to add the identity to, each with
-	// the vendor's page that adds it there and, once checked, where it stands;
-	// nil where the vendor has no entries.
+	// where it stands once checked; nil where the vendor has no entries.
 	Entries []IdentityEntry `json:"entries,omitempty"`
-
-	// Wider is adding the identity once to what holds the entries (an
-	// Analytics account) instead; nil where the vendor has no such place.
-	Wider *GuideWider `json:"wider,omitempty"`
 
 	// ReadyAt is when the vendor can find the identity, while it is
 	// [IdentityPreparing]; zero once it can.
@@ -74,15 +69,6 @@ type IdentityGuide struct {
 
 	// Checks are the reads the check makes, in order.
 	Checks []GuideCheck `json:"checks"`
-}
-
-// GuideWider is the alternative to adding an identity entry by entry: once
-// on what holds them, which reaches every current and future entry there.
-type GuideWider struct {
-	Label string          `json:"label"`
-	Does  vendortext.Text `json:"does"`
-	// Links are the vendor's page for each holder of the seat's entries.
-	Links []GuideLink `json:"links,omitempty"`
 }
 
 // GuideStep is one numbered step at the vendor; Copy the value it asks for,
@@ -161,6 +147,11 @@ type IdentityAnswer struct {
 	// is nothing to set up.
 	Offered bool `json:"offered"`
 
+	// Choice is a lane where a company chooses in the agent's own setting
+	// ([IdentitySpec.Account]): neither answer needs a person, and what an account of the
+	// agent's own still waits for is the lane's status.
+	Choice bool `json:"choice,omitempty"` //wiregate:absent-is-false what a lane without the choice is
+
 	// Mode is the document's setting, Holds who signs now.
 	Mode  IdentityMode  `json:"mode"`
 	Holds IdentityHolds `json:"holds"`
@@ -210,7 +201,7 @@ type IdentityProblem struct {
 
 // IdentityOf is the seat's identity at lane for the access answer, or nil
 // where the lane says nothing of one.
-func IdentityOf(v Vendor, c *config.Company, seat SeatRef, lane Lane, want Desired,
+func IdentityOf(v Vendor, c *config.Company, seat SeatRef, lane Lane, want Desired, have Observed,
 	rec *IdentityRecord, now time.Time) *IdentityAnswer {
 
 	spec, ok := v.Catalog().Lane(lane)
@@ -218,6 +209,9 @@ func IdentityOf(v Vendor, c *config.Company, seat SeatRef, lane Lane, want Desir
 		return nil
 	}
 	is := spec.Identity
+	if is.Account {
+		return accountIdentity(is.ModeOf(want), KindNameIn(c, lane.Kind()), seat.Label(), have)
+	}
 	out := &IdentityAnswer{Offered: is.Offered(), Mode: is.ModeOf(want)}
 	var g IdentityGuide
 	if guider, ok := v.(IdentityGuider); ok && is.Offered() && c != nil {
@@ -250,6 +244,30 @@ func IdentityOf(v Vendor, c *config.Company, seat SeatRef, lane Lane, want Desir
 	}
 	if out.Blocked != "" {
 		out.SetUp = false
+	}
+	out.StatusLabel = out.Status.Label()
+	return out
+}
+
+// accountIdentity words who a seat works as where its own identity is the account the lane's
+// changes make, which have is.
+func accountIdentity(mode IdentityMode, app, agent string, have Observed) *IdentityAnswer {
+	out := &IdentityAnswer{Offered: true, Choice: true, Mode: mode, Holds: HoldsCompany, Status: IdentityCompanys}
+	if have.Exists {
+		out.Name, out.ID = have.Account, have.AccountID
+	}
+	switch {
+	case mode == IdentityCompany:
+		out.Said = app + " sees the company's account."
+		if have.Exists {
+			out.Said += " " + agent + "'s own is kept there, turned off."
+		}
+	case have.Exists && have.Enabled:
+		out.Holds, out.Status = HoldsOwn, IdentityReady
+		out.Said = app + " sees " + agent + "'s own account."
+	default:
+		out.Holds, out.Status = HoldsNone, IdentityNone
+		out.Said = agent + "'s own account isn't ready at " + app + ", so its calls are refused until it is."
 	}
 	out.StatusLabel = out.Status.Label()
 	return out
@@ -399,9 +417,6 @@ func standingGuide(g *IdentityGuide, rec *IdentityRecord) {
 	if last.Status == IdentityPreparing {
 		g.ReadyAt = last.ReadyAt
 	}
-	if g.Wider != nil {
-		g.Wider.Links = widerLinks(g.Entries)
-	}
 }
 
 // lastCheck is the check the record's status reads ([IdentityRecord.Status]).
@@ -425,28 +440,10 @@ func overlaid(entries, checked []IdentityEntry) []IdentityEntry {
 	}
 	out := make([]IdentityEntry, len(entries))
 	for i, e := range entries {
-		c, ok := read[e.ID]
-		if !ok {
-			out[i] = e
-			continue
+		if c, ok := read[e.ID]; ok {
+			e = c
 		}
-		c.AddURL = firstNonEmpty(c.AddURL, e.AddURL)
-		out[i] = c
-	}
-	return out
-}
-
-// widerLinks are the vendor's page for each holder of an entry the identity
-// is not added to yet, once each, in the entries' order.
-func widerLinks(entries []IdentityEntry) []GuideLink {
-	var out []GuideLink
-	seen := map[string]bool{}
-	for _, e := range entries {
-		if e.GroupURL == "" || seen[e.GroupURL] || e.State == EntryAdded || e.State == EntryUnchecked {
-			continue
-		}
-		seen[e.GroupURL] = true
-		out = append(out, GuideLink{Label: firstNonEmpty(e.Group, e.GroupURL), URL: e.GroupURL})
+		out[i] = e
 	}
 	return out
 }
@@ -469,7 +466,7 @@ func problemOf(check *IdentityCheck, vendor string) *IdentityProblem {
 // the row's own status.
 func identityRowStatus(la LaneAnswer) LaneStatus {
 	id := la.Identity
-	if id == nil || !id.Offered || !la.Desired.Enabled {
+	if id == nil || !id.Offered || id.Choice || !la.Desired.Enabled {
 		return ""
 	}
 	switch {

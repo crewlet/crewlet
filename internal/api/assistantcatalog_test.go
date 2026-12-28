@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/authapi"
 	"github.com/crewlet/crewlet/internal/api/configapi"
 	"github.com/crewlet/crewlet/internal/api/iamapi"
+	"github.com/crewlet/crewlet/internal/api/knowledgeapi"
 	"github.com/crewlet/crewlet/internal/api/llmapi"
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/api/modulesapi"
@@ -64,7 +65,7 @@ func everySurfaceApp(t *testing.T) *api.App {
 	}
 	opts := api.Options{
 		Config: &configapi.Service{}, Secrets: &secretsapi.Service{}, Setup: &setupapi.Service{},
-		Models: &llmapi.Service{}, Modules: &modulesapi.Service{},
+		Models: &llmapi.Service{}, Modules: &modulesapi.Service{}, Knowledge: &knowledgeapi.Service{},
 		IAM: &iamapi.Service{}, Work: &workapi.Service{}, Artifacts: &artifactsapi.Service{},
 		ArtifactData: &artifactdataapi.Service{},
 		Datasets: &api.DatasetsSource{Boards: &artifactsapi.Service{},

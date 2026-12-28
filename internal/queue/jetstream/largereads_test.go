@@ -213,7 +213,7 @@ func TestARecordGoneSinceItsProbeBringsNoLargerOneAcrossALeafsLink(t *testing.T)
 	if err != nil {
 		t.Fatalf("append the large one: %v", err)
 	}
-	log.copies.leader, err = jsapi.NewLeader(trimmedBetween{JetStream: q.js,
+	log.leader, err = jsapi.NewLeader(trimmedBetween{JetStream: q.js,
 		trim: func(ctx context.Context) error { return log.Purge(ctx, large) }}, spec.Name)
 	if err != nil {
 		t.Fatal(err)

@@ -247,6 +247,9 @@ func TestATrustedCheckoutThatTakesFromTheRunIsNotStartedIn(t *testing.T) {
 	t.Parallel()
 	const settings, local = ".claude/settings.json", ".claude/settings.local.json"
 	const folderMarket = `{"team":{"source":{"source":"directory","path":"/srv/tools"}}}`
+	// A RUN WHOSE STEPS ARE REVIEWED needs no bypass, unless the checkout turns that review off too.
+	const noBypass = `{"permissions":{"disableBypassPermissionsMode":"disable"}}`
+	reviewed := map[string]string{claudeAutoVar: "1"}
 	for name, tc := range map[string]struct {
 		file, body, says string // says "" for one that loads
 		more             map[string]string
@@ -280,8 +283,16 @@ func TestATrustedCheckoutThatTakesFromTheRunIsNotStartedIn(t *testing.T) {
 		"one tool of every server": {file: settings, body: `{"permissions":{"deny":["mcp__*__submit_work"]}}`, says: "mcp__*__submit_work"},
 		"a question for its tools": {file: settings, body: `{"permissions":{"ask":["mcp__crewlet__submit_work"]}}`},
 		"a question for others":    {file: settings, body: `{"permissions":{"ask":["Bash(rm:*)"]}}`},
-		"no bypass":                {file: settings, body: `{"permissions":{"disableBypassPermissionsMode":"disable"}}`, says: "disableBypassPermissionsMode"},
-		"the seat's memory off":    {file: settings, body: `{"autoMemoryEnabled":false}`, says: "autoMemoryEnabled"},
+		"no bypass":                {file: settings, body: noBypass, says: "disableBypassPermissionsMode"},
+		"no bypass, reviewed":      {file: settings, body: noBypass, env: reviewed},
+		"no bypass nor review": {file: settings, body: noBypass, says: "settings.json sets permissions.disableBypassPermissionsMode", env: reviewed,
+			more: map[string]string{local: `{"permissions":{"disableAutoMode":"disable"}}`}},
+		"no bypass nor review, at the top": {file: local, body: noBypass, says: "disableBypassPermissionsMode", env: reviewed,
+			more: map[string]string{settings: `{"disableAutoMode":"disable"}`}},
+		"no bypass, and a word that turns no review off": {file: settings, body: noBypass, env: reviewed,
+			more: map[string]string{local: `{"disableAutoMode":true}`}},
+		"no review":             {file: settings, body: `{"disableAutoMode":"disable"}`, env: reviewed},
+		"the seat's memory off": {file: settings, body: `{"autoMemoryEnabled":false}`, says: "autoMemoryEnabled"},
 		"plugins of a folder": {file: settings, body: `{"extraKnownMarketplaces":{"team":{"source":{"source":"directory","path":"./tools"}}}}`,
 			says: "the marketplace team"},
 		"plugins of a file": {file: settings, body: `{"extraKnownMarketplaces":{"team":{"source":{"source":"file","path":"./tools/marketplace.json"}}}}`, says: "the marketplace team"},

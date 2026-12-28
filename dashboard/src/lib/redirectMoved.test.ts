@@ -13,10 +13,7 @@ const google: AdvisorRegisteredClient = {
   vendor: "google",
   id: "123456789012-abcdefghij.apps.googleusercontent.com",
   label: "123456789012-abcdefgh…",
-  uses: [
-    { name: "adsense", title: "AdSense" },
-    { name: "admob", title: "AdMob" },
-  ],
+  uses: [{ name: "google_play", title: "Google Play" }],
   redirect: "https://old-tunnel.example.com/webhooks/mcp-oauth",
   at: "2026-01-01T09:00:00Z",
 };
@@ -32,7 +29,10 @@ const app: AdvisorRegisteredClient = {
   vendor: "module",
   id: "acme-app",
   label: "Acme Club",
-  uses: [{ name: "acme_club", title: "Acme Club" }],
+  uses: [
+    { name: "acme_club", title: "Acme Club" },
+    { name: "acme_shop", title: "Acme Shop" },
+  ],
   redirect: "https://old-tunnel.example.com/webhooks/mcp-oauth",
   at: "2026-01-01T09:00:00Z",
 };
@@ -51,7 +51,7 @@ const notices: AdvisorNotice[] = [
 test("a client is signed in again where a person signs in: Google's page, a server's or a module's", () => {
   expect(signInPlace(google)).toEqual({
     path: ["company", "integrations", "google"],
-    query: { tab: "settings", product: "adsense" },
+    query: { tab: "settings", product: "google_play" },
     label: "Open Google sign-in",
   });
   expect(signInPlace(server)).toEqual({
@@ -66,14 +66,15 @@ test("a client is signed in again where a person signs in: Google's page, a serv
   });
 });
 
-test("a page finds its client by any product sharing it, and nothing while none is stale", () => {
-  expect(staleClientOf(notices, ["admob"])).toBe(google);
-  expect(staleClientOf(notices, ["google_play", "admob"])).toBe(google);
+test("a page finds its client by any connection sharing it, and nothing while none is stale", () => {
+  expect(staleClientOf(notices, ["google_play"])).toBe(google);
+  expect(staleClientOf(notices, ["google_cloud", "google_play"])).toBe(google);
   expect(staleClientOf(notices, ["acme_club"])).toBe(app);
-  expect(staleClientOf(notices, ["google_play"])).toBeUndefined();
+  expect(staleClientOf(notices, ["acme_shop"])).toBe(app);
+  expect(staleClientOf(notices, ["google_cloud"])).toBeUndefined();
   expect(staleClientOf(notices, ["search"])).toBeUndefined();
-  expect(staleClientOf(notices.slice(0, 1), ["adsense"])).toBeUndefined();
-  expect(staleClientOf(undefined, ["adsense"])).toBeUndefined();
+  expect(staleClientOf(notices.slice(0, 1), ["google_play"])).toBeUndefined();
+  expect(staleClientOf(undefined, ["google_play"])).toBeUndefined();
 });
 
 test("an address is said by its host", () => {

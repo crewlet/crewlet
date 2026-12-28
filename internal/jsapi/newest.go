@@ -38,9 +38,9 @@ type Pass struct {
 	HeadersOnly bool
 	// Term is how long the leader is given to make the consumer.
 	Term time.Duration
-	// UpTo is a sequence the copy read must reach, for a caller whose stream's leader is new
-	// ([Index.Settled]): the one before it may still answer as the leader, from a copy that
-	// ends sooner. Zero asks for no such word.
+	// UpTo is a sequence the copy read must reach, for a caller whose stream's leader has not
+	// heard from every member ([Index.Settled]): one that led before may still answer as the
+	// leader, from a copy that ends sooner. Zero asks for no such word.
 	UpTo uint64
 	// Quiet is how long nothing may arrive, not even a heartbeat ([passBeat]), before the
 	// consumer is taken for lost: across a link, the crossing of the largest message too.
@@ -58,10 +58,11 @@ type Delivery struct {
 
 // passBeat is how often a pass's consumer with nothing to deliver says so, and how far its
 // copy reaches: what ends a pass whose last messages were removed before their turn, and one
-// that must reach a sequence (Pass.UpTo). A quarter of a second, which such a pass holds its
-// caller at most; one that is delivering is never cut by it, since the server beats only
-// once it has nothing left.
-const passBeat = 250 * time.Millisecond
+// that must reach a sequence (Pass.UpTo). A narrow one waits for it for as long as a member
+// is away, so it is THE SHORTEST THE SERVER TAKES (nats-server consumer.go,
+// NewJSConsumerSmallHeartbeatError). One that is delivering is never cut by it, since the
+// server beats only once it has nothing left.
+const passBeat = 100 * time.Millisecond
 
 // Newest hands visit the newest message of every subject under p's filters as the leader
 // holds them, in stream order.

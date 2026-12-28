@@ -28,12 +28,9 @@ type passKV struct {
 	// change answers for the nth pass, from 1, given what the broker answered.
 	change func(nth int32, latest map[string]jetstream.KeyValueEntry) (map[string]jetstream.KeyValueEntry, error)
 	passes *atomic.Int32
-	// reach is the revision the last pass had to reach ([jsapi.Pass]).
-	reach *atomic.Uint64
 }
 
 func (k passKV) passUnder(ctx context.Context, keys []string, headers bool, upTo uint64) (map[string]jetstream.KeyValueEntry, error) {
-	k.reach.Store(upTo)
 	latest, err := k.settledBucket.passUnder(ctx, keys, headers, upTo)
 	if err != nil {
 		return nil, err
@@ -44,7 +41,7 @@ func (k passKV) passUnder(ctx context.Context, keys []string, headers bool, upTo
 // passing is kv with its passes changed.
 func passing(kv jetstream.KeyValue,
 	change func(int32, map[string]jetstream.KeyValueEntry) (map[string]jetstream.KeyValueEntry, error)) passKV {
-	return passKV{settledBucket: kv.(settledBucket), change: change, passes: new(atomic.Int32), reach: new(atomic.Uint64)}
+	return passKV{settledBucket: kv.(settledBucket), change: change, passes: new(atomic.Int32)}
 }
 
 // losing is kv whose passes never deliver key: one written again before its turn.
@@ -86,6 +83,27 @@ func scopesOf(t *testing.T, latest map[string]jetstream.KeyValueEntry) map[strin
 		t.Fatal(err)
 	}
 	return out
+}
+
+// A BUCKET'S PASS HANDS ON THE REVISION IT MUST REACH: over a copy that ends before it, as that of
+// a leader that was replaced does, the pass is lost.
+//
+// Mutation: leave the pass's UpTo unset in passUnder, and it is red.
+func TestAPassOfABucketIsLostBeforeTheRevisionItMustReach(t *testing.T) {
+	t.Parallel()
+	f := openFleetForTest(t, embeddedNATS(t), fmt.Sprintf("f%d", bucketSeq.Add(1)))
+	putBudget(t.Context(), t, f.budgets, "a", 1)
+	_, index, err := keysUnder(t.Context(), f.js, f.budgets, jetstream.AllKeys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bucket := f.budgets.(settledBucket)
+	if _, err := bucket.passUnder(t.Context(), []string{jetstream.AllKeys}, false, index.Last); err != nil {
+		t.Errorf("a pass over a copy that ends where it must = %v", err)
+	}
+	if _, err := bucket.passUnder(t.Context(), []string{jetstream.AllKeys}, false, index.Last+1); !errors.Is(err, jsapi.ErrPassLost) {
+		t.Errorf("a pass over a copy that ends one before = %v, want it lost", err)
+	}
 }
 
 // A PASS THAT DID NOT COME TO ITS END IS THROWN AWAY AND MADE AGAIN, nothing of it kept, and

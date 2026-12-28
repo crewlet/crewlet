@@ -30,10 +30,6 @@ const (
 
 	MetaSystemUsersURL = "https://business.facebook.com/settings/system-users"
 	MetaAppsURL        = "https://developers.facebook.com/apps"
-
-	GoogleAnalyticsURL    = "https://analytics.google.com/analytics/web/"
-	GoogleAdsAccessURL    = "https://ads.google.com/aw/accountaccess/users"
-	SearchConsoleUsersURL = "https://search.google.com/search-console/users"
 )
 
 // grammars are the parameter grammars, each a vendor's own rule for the
@@ -41,7 +37,7 @@ const (
 // every package's init (cmd/crewlet's TestTheHookPaysLittleForTheEnginesInit).
 type grammars struct {
 	digits, packageName, gcpProject, slug, hex32, hostname, orgID,
-	consolePath, scSite *regexp.Regexp
+	consolePath *regexp.Regexp
 }
 
 func compileGrammars() grammars {
@@ -54,7 +50,6 @@ func compileGrammars() grammars {
 		hostname:    regexp.MustCompile(`^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`),
 		orgID:       regexp.MustCompile(`^[0-9A-Za-z-]{1,64}$`),
 		consolePath: regexp.MustCompile(`^[0-9]{1,25}/app/[0-9]{1,25}$`),
-		scSite:      regexp.MustCompile(`^(?:sc-domain:[a-z0-9.-]{1,253}|https?://[a-z0-9.-]{1,253}(?::[0-9]{1,5})?/[^?#\s]*)$`),
 	}
 }
 
@@ -196,38 +191,6 @@ var vendors = sync.OnceValue(func() Set {
 					return Values{}
 				}
 				return Values{"app_id": one(deref, c.Integrations.MetaAds.AppID)}
-			},
-		},
-		{
-			Kind: "google_analytics", Hosts: []string{"analytics.google.com"}, Values: none,
-			Roots: []Root{{ID: "home", Label: []string{"Google Analytics"}, URL: GoogleAnalyticsURL}},
-		},
-		{
-			Kind: "google_ads", Hosts: []string{"ads.google.com"}, Values: none,
-			Roots: []Root{
-				{ID: "home", Label: []string{"Google Ads"}, URL: "https://ads.google.com/aw/overview"},
-				{ID: "access", Label: []string{"Google Ads", "Access and security"}, URL: GoogleAdsAccessURL},
-			},
-			Places: []Place{{ID: "users", Root: "access", Label: []string{"Google Ads", "Access and security"}}},
-		},
-		{
-			Kind: "search_console", Hosts: []string{"search.google.com"},
-			Params: map[string]Param{"site": {Pattern: g.scSite}},
-			Roots: []Root{
-				{ID: "home", Label: []string{"Search Console"}, URL: "https://search.google.com/search-console"},
-				{ID: "property_users", Label: []string{"Search Console", "{site}", "Users and permissions"},
-					Which: "site", URL: SearchConsoleUsersURL + "?resource_id={site}"},
-			},
-			Places: []Place{
-				{ID: "users", Root: "home", Tail: "users", Label: []string{"Search Console", "Users and permissions"}},
-				{ID: "property_users", Root: "property_users",
-					Label: []string{"Search Console", "{site}", "Users and permissions"}},
-			},
-			Values: func(c *config.Company, deref func(string) string) Values {
-				if c == nil || c.Integrations.SearchConsole == nil {
-					return Values{}
-				}
-				return Values{"site": each(deref, c.Integrations.SearchConsole.Sites)}
 			},
 		},
 		{

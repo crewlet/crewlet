@@ -9,7 +9,7 @@ import (
 )
 
 // fakeGrowth is a growth block as a product's would be: a connection's secret,
-// a shared consent client's secret, and caps.
+// an OAuth client's secret, and caps.
 type fakeGrowth struct {
 	Enabled     bool               `json:"enabled"`
 	Approvers   []string           `json:"approvers"`
@@ -26,7 +26,7 @@ type fakeConnection struct {
 }
 
 type fakeOAuth struct {
-	ClientSecret string `json:"client_secret" secret:"true" growthshare:"google-oauth-client"`
+	ClientSecret string `json:"client_secret" secret:"true"`
 }
 
 type fakeGrowthHeader struct {
@@ -77,10 +77,9 @@ func unwrapAll(err error) []error {
 
 // A growth credential's variable is named at its own field alone: a server's
 // header, a box's env or a second block naming it is refused at that
-// position, and one consent client's secret may be shared by the blocks of
-// its group.
+// position.
 //
-// Mutation: skip the walk of other positions, or let any two blocks share a
+// Mutation: skip the walk of other positions, or let two blocks name one
 // variable, and a pasted ads token is bound to a vendor's MCP server.
 func TestAGrowthCredentialIsNamedAtItsOwnFieldAlone(t *testing.T) {
 	t.Parallel()
@@ -89,7 +88,8 @@ func TestAGrowthCredentialIsNamedAtItsOwnFieldAlone(t *testing.T) {
 		Connections: []fakeConnection{{ID: "eu", Token: "${ADS_TOKEN}"}},
 		OAuth:       &fakeOAuth{ClientSecret: "${GOOGLE_CLIENT_SECRET}"}}
 	root.Integrations.Sense = &fakeGrowth{OAuth: &fakeOAuth{ClientSecret: "${GOOGLE_CLIENT_SECRET}"},
-		Other: []fakeGrowthHeader{{Value: "Bearer ${ADS_TOKEN}"}}}
+		Connections: []fakeConnection{{ID: "x", Token: "${SENSE_TOKEN}"}},
+		Other:       []fakeGrowthHeader{{Value: "Bearer ${ADS_TOKEN}"}}}
 	root.Servers = append(root.Servers, struct {
 		Headers map[string]string `json:"headers"`
 	}{Headers: map[string]string{"Authorization": "Bearer ${ADS_TOKEN}"}})
@@ -99,50 +99,17 @@ func TestAGrowthCredentialIsNamedAtItsOwnFieldAlone(t *testing.T) {
 	var p problems
 	checkGrowthSecrets(&p, blocks, &root)
 	got := strings.Join(problemPaths(p.err()), " ")
-	for _, want := range []string{"mcp_servers[0].headers.Authorization", "env.LEAK", "integrations.sense.other[0].value"} {
+	for _, want := range []string{"mcp_servers[0].headers.Authorization", "env.LEAK", "integrations.sense.other[0].value",
+		"integrations.sense.oauth.client_secret"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("%s naming the growth credential was not refused: %s", want, got)
 		}
 	}
-	for _, kept := range []string{"integrations.ads.connections[0].token", "client_secret", "env.SAFE"} {
+	for _, kept := range []string{"integrations.ads.connections[0].token", "integrations.ads.oauth.client_secret",
+		"integrations.sense.connections[0].token", "env.SAFE"} {
 		if strings.Contains(got, kept) {
 			t.Errorf("%s was refused: %s", kept, got)
 		}
-	}
-	root.Integrations.Sense.OAuth = nil
-	root.Integrations.Sense.Connections = []fakeConnection{{ID: "x", Token: "${ADS_TOKEN}"}}
-	var again problems
-	checkGrowthSecrets(&again, blocks, &root)
-	if !strings.Contains(strings.Join(problemPaths(again.err()), " "), "integrations.sense.connections[0].token") {
-		t.Errorf("two blocks share a credential outside a share group: %v", again.err())
-	}
-}
-
-// A vendor's own MCP server is refused while its product is on, matched on
-// its package name under any pin or its address, and left alone while the
-// product is off or the name or address is only alike.
-//
-// Mutation: match a host or a package by substring, or refuse while the
-// product is off, and a look-alike is refused or a stored document stops
-// validating.
-func TestAVendorsOwnServerIsRefusedBesideItsProduct(t *testing.T) {
-	t.Parallel()
-	servers := []MCPServer{
-		{Command: "uvx", Args: []string{"google-ads-mcp"}},
-		{Transport: TransportHTTP, URL: "https://mcp.facebook.com/ads"},
-		{Transport: TransportHTTP, URL: "https://mcp.facebook.com.example.net/ads"},
-		{Transport: TransportHTTP, URL: "https://mcp.facebook.com/other"},
-		{Command: "npx", Args: []string{"-y", "@vendor/analytics-mcp"}},
-		{Command: "pipx", Args: []string{"run", "google-ads-mcp==0.3.1"}},
-		{Command: "uvx", Args: []string{"--from", "git+https://github.com/example/google-ads-mcp.git", "run"}},
-		{Command: "npx", Args: []string{"-y", "my-google-ads-mcp-proxy"}},
-	}
-	on := map[string]bool{"google_ads": true, "meta_ads": true}
-	var p problems
-	checkRefused(&p, servers, func(kind string) bool { return on[kind] })
-	got := strings.Join(problemPaths(p.err()), " ")
-	if got != "mcp_servers[0] mcp_servers[1] mcp_servers[5] mcp_servers[6]" {
-		t.Errorf("refused %q, want the Google Ads servers by any pin and the Meta server alone", got)
 	}
 }
 

@@ -91,6 +91,7 @@ Where a table says *words*, the text may name what is on the vendor's screen as 
 | `category` | *needed* | One of `chat`, `work`, `docs`, `code`, `alerts`, `cloud`, `mobile`, `design`, `support`, `sales`, `payments`, `advertising`, `analytics`, `ad_revenue`, `other` |
 | `products` | | Names of the [products](#products) in the package, at most 12 |
 | `hosts` | | Where requests go: [Hosts](#hosts) |
+| `replaces` | | The vendor's own MCP servers that the module takes the place of: [Replaced servers](#replaced-servers) |
 | `company`, `agent` | | What is asked, made and kept: [The two halves](#the-two-halves), [The agent](#the-agent) |
 | `people` | | How the vendor knows a person: [People](#people) |
 | `auth` | | How requests are signed: [Auth](#auth) |
@@ -102,6 +103,7 @@ Where a table says *words*, the text may name what is on the vendor's screen as 
 | `pages` | | Pages of the vendor's a person can be shown: [Pages](#pages) |
 | `atlas` | | What the connection is on the [atlas](../concepts/atlas.md): [Atlas](#atlas) |
 | `jobs` | | The parts of the engine the app takes: [Jobs](#jobs) |
+| `retires` | | What this version calls that the vendor takes away on a day: [Retirements](#retirements) |
 | `program` | | The program in the package: [Program](#program) |
 
 ### Hosts
@@ -120,12 +122,33 @@ Where a table says *words*, the text may name what is on the vendor's screen as 
 
 An entry comes to at most 64 hosts by what is chosen in it.
 
+### Replaced servers
+
+`replaces` is a list of at most 8 MCP servers of the vendor's own that reach the same accounts. An agent with one of them gets around what the module asks an administrator for, and around its own level and scope. So a change that leaves both the connection and such a server in the company's `mcp_servers` is refused, with the server's title.
+
+| Key | | What it holds |
+|---|---|---|
+| `title` | *needed* | What the refusal calls the server, at most 60: `Acme's Tracker MCP server` |
+| `package` | | For a server that is launched: the name of its package alone, `tracker-mcp`, without its scope or version |
+| `url` | | For a remote server: its host and the start of its path, `mcp.example.com/tracker`, without a scheme |
+
+Each has one of `package` and `url`.
+
 ### Products
 
 A module may hold several products that share one connection to the vendor. Each has a file of its own, `products/<name>.yaml`, with every key above but `format`, `name`, `version` and `products`. A company connects the module first, which is then the product's *base*, and each product it wants by itself.
 
 - `{base.<name>}` reads the company's half of the module's own file. A product has its own `hosts` and `auth`, and keeps nothing in its base.
 - `program` holds only `reads` and `looks_as` in a product's file.
+
+### Retirements
+
+`retires` is one entry, or a list of at most 4. From 90 days before the first of the days, a company's administrators have [a notice](../guides/advisor.md#platform-notices) that says to update the module. The version that calls something else leaves the entry out.
+
+| Key | | What it holds |
+|---|---|---|
+| `what` | *needed* | What goes, in the vendor's words: `Google Ads API v26`. At most 60 |
+| `day` | *needed* | The day, `2027-11-01` |
 
 ## The two halves
 
@@ -261,6 +284,7 @@ An **account** is what the engine knows an agent's own acts by, so a module that
 | Key | | What it holds |
 |---|---|---|
 | `by` | | `program`, where it makes and changes the accounts. Left out, a person does |
+| `company` | | Where an agent may also [work as the company](#working-as-the-company): `default`, where it does until somebody gives it an account of its own, or `allowed`, where it has its own until somebody chooses the company's. Needs `by: program` |
 | `levels` | | At most 12, least first: an agent without one has the first. `program` for the vendor's own, which it lists |
 | `permissions` | | In place of levels: what an agent is given one by one. Needs `by: program` |
 | `always` | | What the vendor puts into every credential beside those: `{metadata: read}` |
@@ -316,6 +340,15 @@ A **scope**:
 | `verb` | | What it is drawn as: `create`, `grant`, `mint`, `enable`, `rerole`, `scope`, `disable`, `revoke`, `remove`, `rotate`, `restore` or `ungrant` |
 
 A **trip**, by its name, has `by: program` and the `label` of its button. Both are *needed*.
+
+#### Working as the company
+
+With `access.company`, an administrator chooses for each agent whether it works with an account of its own or with the company's. The company document keeps the choice as the agent's `identity`, `own` or `company`. An agent for which nobody chose follows the file, so a version that turns `default` into `allowed`, or the other way round, moves every such agent.
+
+- **On the company's**, an account the agent had is turned off and kept, as when the agent is turned off. Whatever names something of the agent's own, a setting or a kept value, is left out: a variable or file of its box, a server, and its git. So is a tool whose auth or request does, and a call of one is refused. `{agent.handle}`, `{agent.name}` and `{agent.short}` may stand anywhere. A program is told the agent's settings, and nothing that is kept for it. The engine holds the agent to its level as before. Its scope the program has to hold, since the company's account may reach more.
+- **On its own**, the engine refuses each of the agent's calls until its account is there, and says what that waits for. It never makes them as the company meanwhile.
+- **Not in every module**: `company` is refused beside `permissions`, `grants` or `levels: program`, which are an account's, in a module that is the company's chat or hosts its code, and beside `looks_as`.
+- **The program** reads in `agent.as`, `own` or `company`, whom a call is for. Where it can't make accounts yet, it says why under `own` in its answer to `options`, and nobody can then choose one.
 
 ### Box
 

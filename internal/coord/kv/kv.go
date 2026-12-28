@@ -190,11 +190,11 @@
 // mended in a pass: one that did not come to its end is thrown away for another, and
 // after [passesMost] every key the index names is read by itself ([answerUnder]).
 //
-// A LEADER THAT WAS REPLACED goes on answering as one for up to twenty seconds, and the
-// others elect another after four. So the index is taken only from a leader that heard
-// from a majority within the last three, and while that one has led for less than half a
-// minute a pass must reach the index's last revision ([jsapi.Leader.Index], [jsapi.Pass]),
-// which the copy of the one before does not.
+// A LEADER THAT WAS REPLACED goes on answering as one: for up to twenty seconds where it was
+// cut off, and the others elect another after four; for as long as its disk hangs where
+// that is why. So the index is taken only from a leader that heard from a majority within
+// the last three seconds, and until it hears from EVERY member a pass must reach the
+// index's last revision ([jsapi.Index], [jsapi.Pass]), which an older leader's copy doesn't.
 //
 // ONE THING IS JUDGED LATER THAN IT IS READ: a lease's deadline, by a clock read after
 // the pass, so a lease delivered RELEASED or lapsed is asked for again
@@ -257,16 +257,15 @@
 // A read the leader cannot answer is [coord.ErrUnavailable], never "absent", as
 // is one that finds nothing where its index names the key ([jsapi.ErrUnread]).
 //
-// THE ONE COPY THAT IS BEHIND AND STILL ANSWERS such a read is a leader cut off
-// from its peers that has not yet noticed: it goes on answering from its own copy
-// until its group steps down on lost quorum (ten to twenty seconds, nats-server's
-// lostQuorumInterval at a check every lostQuorumCheck), while the majority elects a
-// leader and moves on. So through a member on the minority side of a partition, a record
-// the majority wrote reads as absent. Nothing written through that member
-// lands and a tenure is fenced by its epoch; what such a read cannot be trusted
-// with is a decision that writes nothing. Closing the window takes a barrier
-// append per read, which would make every heartbeat's read a write, so a
-// caller deciding on an absence has this bound.
+// THE ONE COPY THAT IS BEHIND AND STILL ANSWERS such a read is that of a leader
+// replaced without its knowing. Cut off from its peers it steps down on lost quorum
+// (ten to twenty seconds, nats-server's lostQuorumInterval at a check every
+// lostQuorumCheck); while its disk hangs it doesn't. Through it a record changed since
+// reads as it was, and one removed before and written again as absent, by its old marker.
+// A key it holds nothing of is unavailable: that absence is held to the index. Nothing
+// written through it lands and a tenure is fenced by its epoch; what such a read cannot
+// be trusted with is a decision that writes nothing. Closing the window takes a barrier
+// append per read, which would make every heartbeat's read a write.
 //
 // # A fleet record's writes are coalesced per key
 //

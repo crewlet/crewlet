@@ -53,12 +53,12 @@ export const accessApi = {
     (await rest.get(`/setup/access/requests/${pathSegment(id)}`, signal)) as AccessGrantRequest,
   plan: async (kind: string, seats: AccessDraft) =>
     (await rest.post(`/setup/integrations/${pathSegment(kind)}/access/plan`, {
-      seats: withoutIdentity(seats),
+      seats,
     } satisfies AccessDraftRequest)) as AccessPlanAnswer,
   save: async (kind: string, seats: AccessDraft, revision: string) =>
     (await rest.put(
       `/setup/integrations/${pathSegment(kind)}/access`,
-      { seats: withoutIdentity(seats) } satisfies AccessDraftRequest,
+      { seats } satisfies AccessDraftRequest,
       ifMatch(revision),
     )) as AccessAnswer,
   /**
@@ -118,25 +118,6 @@ export const accessApi = {
       { trip },
     )) as AccessInstallLink,
 };
-
-/**
- * A draft as the save route takes it: never an agent's identity, which only
- * the identity route changes, so a draft that copied the saved setting sends
- * none.
- */
-export function withoutIdentity(seats: AccessDraft): AccessDraft {
-  return Object.fromEntries(
-    Object.entries(seats).map(([handle, lanes]) => [
-      handle,
-      Object.fromEntries(
-        Object.entries(lanes ?? {}).map(([lane, d]) => {
-          const { identity: _, ...rest } = d!;
-          return [lane, rest];
-        }),
-      ),
-    ]),
-  );
-}
 
 /** What the identity route takes: how the identity was made, and what came back from the vendor. */
 export interface IdentityRequest {

@@ -52,12 +52,10 @@ type DomainLog struct {
 	largest int
 
 	// leader asks the stream's leader, each reply given the largest record's
-	// arrival, and places is it for a read whose writer waits to learn where a
-	// record is ([jsapi.Leader.Easing]). EVERY READ OF THE LOG GOES THROUGH
-	// THEM, never the client's own calls: the client takes the first answer,
-	// which may be the refusal, or the copy, of a member that wrongly knows no
-	// leader ([jsapi.ErrLeaderless]).
-	leader, places *jsapi.Leader
+	// arrival. EVERY READ OF THE LOG GOES THROUGH IT, never the client's own
+	// calls: the client takes the first answer, which may be the refusal, or the
+	// copy, of a member that wrongly knows no leader ([jsapi.ErrLeaderless]).
+	leader *jsapi.Leader
 
 	// copies reads records ([DomainLog.At], [DomainLog.LastSeq]) through
 	// consumers on the leader's own copy ([copyRead]) where a leaf's link
@@ -94,7 +92,7 @@ func (q *Queue) DomainLog(ctx context.Context, stream string) (*DomainLog, error
 	}
 	largest := q.largestMessage(info)
 	l := &DomainLog{js: q.js, name: stream, q: q, largest: largest, subjects: info.Config.Subjects,
-		leader: leader.Carrying(largest, q.link.pace), places: leader.Easing(largest)}
+		leader: leader.Carrying(largest, q.link.pace)}
 	if !q.leaderCarries(largest) {
 		l.copies = q.copiesOf(stream, leader)
 	}
@@ -265,12 +263,29 @@ func (l *DomainLog) LastSeq(ctx context.Context, subject string) (uint64, bool, 
 	timing := l.q.provisioning()
 	ctx, cancel := timing.Ceiling(ctx, timing.Lookup)
 	defer cancel()
-	msg, err := l.places.Last(ctx, subject)
+	var seq uint64
+	found, err := l.leader.Confirm(func() (found bool, err error) {
+		seq, found, err = l.newest(ctx, subject)
+		return found, err
+	}, func() (bool, error) { return l.leader.Names(ctx, subject) })
+	if err != nil {
+		return 0, false, fmt.Errorf("jetstream: last message on %q: %w", subject, err)
+	}
+	return seq, found, nil
+}
+
+// newest is [DomainLog.LastSeq] on the word of one read, which finds nothing where
+// the server could not read the message too.
+func (l *DomainLog) newest(ctx context.Context, subject string) (seq uint64, found bool, err error) {
+	// THE WHOLE RECORD COMES BACK for its sequence, so the asks past an election's
+	// are spaced by what the largest takes to handle ([jsprovision.Timing.Easing]).
+	timing := l.q.provisioning().Easing(jsapi.Handling(l.largest))
+	msg, err := l.leader.Read(ctx, server.JSApiMsgGetRequest{LastFor: subject}, timing)
 	switch {
 	case errors.Is(err, jsapi.ErrNoMessage):
 		return 0, false, nil
 	case err != nil:
-		return 0, false, fmt.Errorf("jetstream: last message on %q: %w", subject, err)
+		return 0, false, err
 	}
 	return msg.Sequence, true, nil
 }
@@ -345,7 +360,7 @@ func (l *DomainLog) At(ctx context.Context, seq uint64) (subject string,
 	payload []byte, storedAt time.Time, ok bool, err error) {
 
 	bytes := l.largest
-	read := func(ctx context.Context) (jsapi.Message, error) { return l.leader.At(ctx, ">", seq) }
+	unfound := func(ctx context.Context) (jsapi.Message, error) { return l.leader.At(ctx, ">", seq) }
 	if l.copies != nil {
 		at, atErr := l.copies.at(ctx, seq)
 		switch {
@@ -361,16 +376,18 @@ func (l *DomainLog) At(ctx context.Context, seq uint64) (subject string,
 			return msg.subject, msg.data, msg.time, held, nil
 		}
 		bytes = at.bytes
-		read = func(ctx context.Context) (jsapi.Message, error) { return l.copies.byReply(ctx, seq, at) }
+		unfound = func(ctx context.Context) (jsapi.Message, error) { return l.copies.byReply(ctx, seq, at) }
 	}
 	timing := l.leader.Timed(l.q.provisioning(), bytes, l.q.link.pace)
 	ctx, cancel := timing.Ceiling(ctx, timing.Lookup)
 	defer cancel()
-	msg, err := read(ctx)
-	switch {
-	case errors.Is(err, jsapi.ErrNoMessage):
-		return "", nil, time.Time{}, false, nil
-	case err != nil:
+	msg, err := l.leader.Read(ctx, server.JSApiMsgGetRequest{Seq: seq}, timing)
+	if errors.Is(err, jsapi.ErrNoMessage) {
+		if msg, err = unfound(ctx); errors.Is(err, jsapi.ErrNoMessage) {
+			return "", nil, time.Time{}, false, nil
+		}
+	}
+	if err != nil {
 		return "", nil, time.Time{}, false,
 			fmt.Errorf("jetstream: read %q at %d: %w", l.name, seq, err)
 	}

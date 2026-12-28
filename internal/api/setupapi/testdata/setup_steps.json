@@ -613,7 +613,7 @@
               "label": "OAuth client ID",
               "more": [
                 {
-                  "text": "AdMob and AdSense sign in as it, and Google Analytics and Google Play use it to add agents for you. A product's own oauth block overrides it for that product."
+                  "text": "Google Play uses it to add agents for you. Its own oauth block overrides it."
                 }
               ],
               "present": false,
@@ -1294,7 +1294,7 @@
               "label": "OAuth client ID",
               "more": [
                 {
-                  "text": "AdMob and AdSense sign in as it, and Google Analytics and Google Play use it to add agents for you. A product's own oauth block overrides it for that product."
+                  "text": "Google Play uses it to add agents for you. Its own oauth block overrides it."
                 }
               ],
               "present": false,
@@ -1976,7 +1976,7 @@
               "label": "OAuth client ID",
               "more": [
                 {
-                  "text": "AdMob and AdSense sign in as it, and Google Analytics and Google Play use it to add agents for you. A product's own oauth block overrides it for that product."
+                  "text": "Google Play uses it to add agents for you. Its own oauth block overrides it."
                 }
               ],
               "present": false,

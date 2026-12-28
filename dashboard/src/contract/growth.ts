@@ -1,9 +1,9 @@
 /**
- * The marketing and growth integrations (Google Analytics, Search Console,
- * Google Ads, AdSense, AdMob, Google Play and Meta Ads): the classes their
- * tools are filed in, the vendor accounts and connections a product reaches, the roles a vendor offers, a spending
- * product's caps, and the card a held spend, public or admin call carries
- * for the person who answers it (`internal/growth`, `internal/config`).
+ * The marketing and growth integrations (Google Play and Meta Ads): the
+ * classes their tools are filed in, the vendor accounts and connections a
+ * product reaches, the roles a vendor offers, a spending product's caps, and
+ * the card a held spend, public or admin call carries for the person who
+ * answers it (`internal/growth`, `internal/config`).
  *
  * MONEY IS INTEGER MICROS, as a decimal-integer string on the wire (one unit
  * of the account's currency is 1,000,000 micros; a string keeps an int64
@@ -38,7 +38,7 @@ export type GrowthAccountState =
 
 /** One vendor account a connection reaches (`growth.Account`). */
 export interface GrowthAccount {
-  /** The integration's kind: `google_ads`, `meta_ads`. */
+  /** The integration's kind: `meta_ads`, `google_play`. */
   product: string;
   /** The block's connection that reaches it, by its id; absent for a product with one connection. */
   connection?: string;
@@ -168,9 +168,9 @@ export interface GrowthCardMoney {
  */
 export interface GrowthCard {
   act: GrowthAct;
-  /** The integration's kind (`google_ads`, `meta_ads`), or the module a company installed. */
+  /** The integration's kind (`meta_ads`, `google_play`), or the module a company installed. */
   product: string;
-  /** What a person calls it: "Google Ads". */
+  /** What a person calls it: "Meta Ads". */
   app: string;
   /** The tool the agent called. */
   tool: string;

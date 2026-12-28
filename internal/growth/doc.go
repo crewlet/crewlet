@@ -80,7 +80,7 @@
 // administrator must act on: a vendor refusing a freshly signed token for the
 // node's clock, and a vendor calling a version this build calls deprecated. The
 // node publishes it on its status record, and internal/notice raises its
-// notices, beside a catalog's own Retires date.
+// notices.
 //
 // # Credentials stay in the engine
 //
@@ -102,8 +102,8 @@
 //
 // An account's day is its own zone's, never the company's clock or the
 // host's: a vendor reports, budgets and caps by it ([Range.Resolve]). A
-// report answer ([Report]) is paged to at most [ReportMaxRows] and says when
-// it is truncated, its zone, the last complete day and why it is empty.
+// report answer is paged to at most [ReportMaxRows] and says when it is
+// truncated, its zone, the last complete day and why it is empty.
 //
 // # Metrics
 //

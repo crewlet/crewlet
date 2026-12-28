@@ -1167,15 +1167,16 @@ test("auto mode is switched on Limits, said on Review and written on the model",
   );
   show({ editing: "sonnet", target: { step: "limits" } });
   const toggle = screen.getByRole("switch", { name: "Auto mode" }) as HTMLInputElement;
-  expect(toggle.checked).toBe(false);
+  // ON, since the model says nothing of it.
+  expect(toggle.checked).toBe(true);
   fireEvent.click(toggle);
   toReview();
   const said = screen.getByText("Auto mode", { selector: "dt" });
-  expect(said.nextElementSibling?.textContent).toBe("On");
+  expect(said.nextElementSibling?.textContent).toBe("Off");
   press("Finish and save");
   await waitFor(() => expect(calls.at(-1)).toBe("write:Edit model sonnet"));
   const written = vi.mocked(api.writeDocument).mock.calls.at(-1)![0] as Record<string, any>;
-  expect(written.providers.llm.sonnet.auto_mode).toBe(true);
+  expect(written.providers.llm.sonnet.auto_mode).toBe(false);
   expect(written.providers.llm.default).not.toHaveProperty("auto_mode");
 });
 

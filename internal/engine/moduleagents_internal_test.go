@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/api/setupapi"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
@@ -261,13 +262,96 @@ func TestTheSettingsASaveWaitsForHoldAnAgentsAnswers(t *testing.T) {
 	}
 	held := of("{enabled: true, settings: {signature: Yours}}")
 	for part, same := range map[string]bool{
-		"{enabled: true, settings: {signature: Yours}}":  true,
-		"{enabled: true, settings: {signature: Ours}}":   false,
-		"{enabled: false, settings: {signature: Yours}}": false,
+		"{enabled: true, settings: {signature: Yours}}":                    true,
+		"{enabled: true, settings: {signature: Ours}}":                     false,
+		"{enabled: false, settings: {signature: Yours}}":                   false,
+		"{enabled: true, identity: company, settings: {signature: Yours}}": false,
 		"{enabled: true}": false,
 	} {
 		if got := equalSettings(held, of(part)); got != same {
 			t.Errorf("%s reads as the same settings: %t", part, got)
 		}
+	}
+}
+
+// AN AGENT WAITS FOR ITS OWN ACCOUNT ONLY WHERE THERE IS A CHOICE: there its calls are held until
+// the account is, and it is never taken for the company. A module that gives none answers as it
+// does with no such word, whatever became of the account.
+//
+// Mutations, each red: hold the calls at every module; hold those of an agent on the company's.
+func TestAnAgentWaitsForItsAccountWhereItMayHaveTheCompanys(t *testing.T) {
+	t.Parallel()
+	const failed = "The vendor has no seat left"
+	for name, tc := range map[string]struct {
+		module, identity string
+		state            seataccess.AccountState
+		want             builtin.ModuleUse
+	}{
+		"its own, made":         {moduletest.Shared("allowed"), "own", seataccess.AccountActive, builtin.ModuleUse{}},
+		"its own, not made":     {moduletest.Shared("allowed"), "own", "", builtin.ModuleUse{NotReady: true, Waits: failed + ". Buy one"}},
+		"its own, turned off":   {moduletest.Shared("allowed"), "own", seataccess.AccountDisabled, builtin.ModuleUse{NotReady: true, Waits: failed + ". Buy one"}},
+		"the company's":         {moduletest.Shared("allowed"), "company", seataccess.AccountDisabled, builtin.ModuleUse{AsCompany: true}},
+		"nobody chose":          {moduletest.Shared("default"), "", "", builtin.ModuleUse{AsCompany: true}},
+		"no choice, not made":   {moduletest.Robots, "", "", builtin.ModuleUse{}},
+		"no choice, turned off": {moduletest.Robots, "", seataccess.AccountDisabled, builtin.ModuleUse{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := connectedEngine(t, "")
+			(&standInHost{}).on(e)
+			identity := ""
+			if tc.identity != "" {
+				identity = ", identity: " + tc.identity
+			}
+			runs(t, e, `integrations: {desk: {settings: {key: "${DESK_KEY}"}}}
+roles: [{name: Ada, integrations: {desk: {enabled: true, level: build`+identity+`}}}]
+`, strings.NewReplacer("  keeps:\n", "  keeps:\n    account_id: {label: Account, by: program}\n", "\nauth:\n", `
+  servers:
+    notes: {url: "https://api.robots.example.com/notes"}
+    board: {url: "https://api.robots.example.com/board", as: company}
+    mine: {url: "https://api.robots.example.com/board", as: company, meta: {who: "{agent.account_id}"}}
+
+auth:
+`).Replace(tc.module))
+			// Held for it whoever it works as, so what leaves a server out is not that it lacks one.
+			sink, err := e.SetupSink(testParty)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := errors.Join(sink.Record(t.Context(), "MODULE_DESK__ACCOUNT_ID__ADA", "rob-1"), sink.Flush(t.Context())); err != nil {
+				t.Fatal(err)
+			}
+			ledger, err := e.SeatAccessLedger()
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec := seataccess.Record{Kind: "desk", Handle: "ada", Name: "Ada", Lanes: map[seataccess.Lane]seataccess.LaneRecord{
+				desk: {Sync: &seataccess.SyncResult{Outcome: seataccess.OutcomeFailed, Error: &seataccess.Failure{Said: failed, Remedy: "Buy one"}}}}}
+			if tc.state != "" {
+				rec.Account = &seataccess.Account{ID: "rob-1", CreatedAt: time.Now(), CreatedByPass: "test", State: tc.state}
+			}
+			if err := ledger.Put(t.Context(), rec); err != nil {
+				t.Fatal(err)
+			}
+			e.refreshSecrets(t.Context())
+			c := e.Company()
+			if err := e.fileModuleTools(t.Context(), c); err != nil {
+				t.Fatal(err)
+			}
+			var servers []string
+			for _, spec := range e.moduleServers(t.Context(), c, c.Org.AgentSeatByHandle("ada")) {
+				servers = append(servers, spec.Name)
+			}
+			if held := !slices.ContainsFunc(servers, func(name string) bool { return strings.Contains(name, "board") }); held != tc.want.NotReady {
+				t.Errorf("of the vendor's servers it has %q", servers)
+			}
+			if tc.want.AsCompany && len(servers) != 1 {
+				t.Errorf("as the company it has %q, want none that signs as the agent", servers)
+			}
+			got, err := moduleTools{e}.Uses(t.Context(), "desk", "ada")
+			if err != nil || !got.On || got.AsCompany != tc.want.AsCompany || got.NotReady != tc.want.NotReady || got.Waits != tc.want.Waits {
+				t.Errorf("its calls are judged by %+v, %v, want %+v", got, err, tc.want)
+			}
+		})
 	}
 }

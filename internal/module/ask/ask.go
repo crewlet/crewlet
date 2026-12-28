@@ -94,11 +94,14 @@ const (
 	// DoSearchPages is a search of the company's wiki ([Asker.SearchPages]), DoListPages
 	// the pages of a space there ([Asker.Pages]), DoReadPages what some of them say
 	// ([Asker.ReadPages]), and DoSpaces which of the company's spaces it has
-	// ([Asker.LackingSpaces]).
+	// ([Asker.LackingSpaces]). DoWritePage writes one there for an administrator
+	// ([Asker.WritePage]), and DoDeletePage takes one away ([Asker.DeletePage]).
 	DoSearchPages Do = "knowledge_search"
 	DoListPages   Do = "knowledge_pages"
 	DoReadPages   Do = "knowledge_read"
 	DoSpaces      Do = "knowledge_spaces"
+	DoWritePage   Do = "knowledge_write"
+	DoDeletePage  Do = "knowledge_delete"
 
 	// DoMissed is what the vendor tried to deliver ([Asker.Missed]), and DoResend that it
 	// tries one of them again ([Asker.Resend]).
@@ -114,7 +117,7 @@ var Dos = []Do{DoCompany, DoWebhook, DoDraw, DoTool, DoPlan, DoCheck, DoHolds, D
 	DoChatThread,
 	DoCodeChange, DoCodeChecks, DoCodeContains, DoCodeMerge, DoCodeRepositories, DoCodeBranches,
 	DoCodeCommit, DoCodeFiles, DoCodeFile, DoProjects,
-	DoSearchPages, DoListPages, DoReadPages, DoSpaces, DoMissed, DoResend, DoFetch}
+	DoSearchPages, DoListPages, DoReadPages, DoSpaces, DoWritePage, DoDeletePage, DoMissed, DoResend, DoFetch}
 
 // Valid reports whether d is one this build asks.
 func (d Do) Valid() bool { return slices.Contains(Dos, d) }
@@ -153,10 +156,10 @@ type Options struct {
 	// false where one more is on whose account is not known. It fails where none is yet.
 	Agents func() (handles []string, all bool, err error)
 
-	// Access is what the company gives an agent now, for a call of a tool: a program whose
+	// Access is what the company gives an agent now, and who it works as, for a call of a tool: a program whose
 	// vendor doesn't narrow the agent has to. Nil is for a definition without such a tool or
 	// without an access.
-	Access func(handle string) (Access, error)
+	Access func(handle string) (As, Access, error)
 
 	// Files finds the file that agent named in a call, as far as they may read it, and
 	// reads nothing of it. Its error is a [*growth.Refusal] where they may not or there is

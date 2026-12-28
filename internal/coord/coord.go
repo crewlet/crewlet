@@ -129,8 +129,8 @@
 // coord/kv reads every record from its bucket's stream LEADER for exactly this
 // reason, and certifies every listing against the leader's own key index (its
 // kv.go, "Every single-key read is the leader's", and walk.go carry the
-// measurements and the one residue: a leader cut off from its quorum answers
-// from its own copy until it notices, while every write through it fails).
+// measurements and the one residue: a leader replaced without its knowing
+// answers from its own copy until it does, while every write through it fails).
 // The memory twin has one copy and meets it trivially.
 //
 // # A lease a read hands out is the store's word

@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -118,6 +119,35 @@ func TestARunIsToldWhatItsReviewGoesBy(t *testing.T) {
 		}
 		if got := strings.Contains(told, asks); got != c.sends {
 			t.Errorf("%s: sent to ask one of them: %v, want %v:\n%s", name, got, c.sends, told)
+		}
+	}
+}
+
+// AN ENTRY THAT SAYS NOTHING HAS ITS RUNS' STEPS REVIEWED, as the provider the engine builds of the
+// company's document has it, and one that says `auto_mode: false` has none. A harness this build
+// holds no auto mode of runs without.
+//
+// Mutation: hand the provider the field as written, or on whatever it says, and this is red.
+func TestAnEntryThatSaysNothingHasItsStepsReviewed(t *testing.T) {
+	t.Setenv(config.HarnessHomeEnv, t.TempDir())
+	company, err := config.ParseCompany([]byte(`
+name: Acme
+providers:
+  llm:
+    says-nothing: {model: opus}
+    turns-it-off: {model: opus, auto_mode: false}
+    has-none: {harness: codex, model: gpt-5}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, on := range map[string]bool{"says-nothing": true, "turns-it-off": false, "has-none": false} {
+		built, err := BuildHarness(key, company.Providers.LLM[key], config.NewResolver(config.MapSource{}), nil)
+		if err != nil {
+			t.Fatalf("%s: %v", key, err)
+		}
+		if built.AutoMode() != on {
+			t.Errorf("the entry %s runs in auto mode: %v, want %v", key, built.AutoMode(), on)
 		}
 	}
 }

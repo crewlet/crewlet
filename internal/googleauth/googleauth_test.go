@@ -7,6 +7,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"slices"
@@ -174,7 +175,8 @@ func TestAReadWaitsOutARateLimitAndAWriteDoesNot(t *testing.T) {
 	// A READ TAKEN IN A POST BODY (a report) changes nothing, so it waits as a GET does.
 	f.edit(func(f *fakeGoogle) { f.limited = 1 })
 	f.clock.resetWaits()
-	err = conn.DoRead(t.Context(), http.MethodPost, "https://analyticsdata.googleapis.com/v1beta/x", token, map[string]any{}, nil)
+	err = conn.Send(t.Context(), googleauth.Call{Method: http.MethodPost,
+		Address: "https://analyticsdata.googleapis.com/v1beta/x", Bearer: token, Body: map[string]any{}, Reads: true}, nil)
 	if err != nil || !slices.Equal(f.clock.waits(), []time.Duration{3 * time.Second}) {
 		t.Errorf("a limited report answered %v after waits %v, want one wait and its answer", err, f.clock.waits())
 	}
@@ -220,49 +222,13 @@ func TestACallersMistakeIsNeverHeldAsAGoogleRefusal(t *testing.T) {
 	}
 }
 
-// AN API'S OWN HEADER RIDES THE CALL AND NEVER STANDS IN FOR THE ENGINE'S: a
-// manager's login-customer-id reaches Google, and an Authorization header a
-// product sets is dropped for the bearer the engine minted.
-//
-// Mutation: set the product's headers after the engine's, and the forged
-// bearer is sent.
-func TestAnAPIsHeaderRidesTheCallButNeverTheBearer(t *testing.T) {
-	t.Parallel()
-	f, conn := newFake(t)
-	token, _, err := conn.SeatToken(t.Context(), seatAccount, []string{analytics}, time.Hour)
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = conn.Send(t.Context(), googleauth.Call{Method: http.MethodGet,
-		Address: "https://analyticsdata.googleapis.com/v1beta/x", Bearer: token, Reads: true,
-		Header: http.Header{"Login-Customer-Id": {"9876543210"}, "Authorization": {"Bearer forged"}}}, nil)
-	if err != nil {
-		t.Fatalf("a call carrying an API's header answered %v", err)
-	}
-	// A CALL WITH NO BEARER sends no Authorization, whatever the API's headers say.
-	_ = conn.Send(t.Context(), googleauth.Call{Method: http.MethodGet,
-		Address: "https://analyticsdata.googleapis.com/v1beta/x", Reads: true,
-		Header: http.Header{"Authorization": {"Bearer forged"}}}, nil)
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	seen := f.seen[len(f.seen)-2]
-	if seen.Get("Login-Customer-Id") != "9876543210" || seen.Get("Authorization") != "Bearer "+token {
-		t.Errorf("Google read login-customer-id %q and authorization %q", seen.Get("Login-Customer-Id"),
-			seen.Get("Authorization"))
-	}
-	if bare := f.seen[len(f.seen)-1]; bare.Get("Authorization") != "" {
-		t.Errorf("a call with no bearer sent authorization %q", bare.Get("Authorization"))
-	}
-}
-
 // roundTrip is a transport answering every request with what it says.
 type roundTrip func(*http.Request) (*http.Response, error)
 
 func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 // A REQUEST THAT FAILED NAMES ITS PATH ALONE: a credential in the address's
-// query (a Measurement Protocol secret, which no redaction knows by name)
-// reaches no error, whether the request was never built or never answered,
+// query, which no redaction knows by name, reaches no error, whether the request was never built or never answered,
 // and the failure's cause is kept, so a deadline is still told.
 //
 // Mutation: format the transport's error whole, or drop its cause, and the
@@ -293,6 +259,23 @@ func TestAFailedRequestNeverQuotesItsQuery(t *testing.T) {
 	err = conn.Do(t.Context(), http.MethodGet, address+"\x7f", "", nil, nil)
 	if err == nil || strings.Contains(err.Error(), secret) {
 		t.Errorf("a request that could not be built answered %q, which quotes the secret", err)
+	}
+}
+
+// AN ANSWER PAST THE BOUND A CALL READS IS REFUSED WHOLE, never handed on cut.
+//
+// Mutation: drop the bound's check, and the cut answer reads as one Google
+// broke.
+func TestAnAnswerPastTheBoundIsRefusedWhole(t *testing.T) {
+	t.Parallel()
+	conn, _ := connectionOver(t, roundTrip(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}},
+			Body: io.NopCloser(strings.NewReader(`{"rows":"` + strings.Repeat("x", 9<<20) + `"}`))}, nil
+	}))
+	var decoded any
+	err := conn.Do(t.Context(), http.MethodGet, "https://www.googleapis.com/x", "ya29.t", nil, &decoded)
+	if !errors.Is(err, googleauth.ErrTooLarge) || decoded != nil {
+		t.Errorf("an answer past the bound answered %v with %v, want too large and nothing", err, decoded)
 	}
 }
 

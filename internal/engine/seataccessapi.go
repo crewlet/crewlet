@@ -309,7 +309,7 @@ func (a *SeatAccessAPI) seatAnswer(q setupapi.AccessQuery, vendor seataccess.Ven
 			Tool: tool, ToolReason: reason,
 			Administers: seataccess.Administers(offers[lane], d),
 			Box:         seataccess.BoxOf(q.Company, q.Kind, ref.Handle),
-			Identity:    seataccess.IdentityOf(vendor, q.Company, ref, lane, d, lr.Identity, now),
+			Identity:    seataccess.IdentityOf(vendor, q.Company, ref, lane, d, observed, lr.Identity, now),
 		}
 	}
 	return sa, nil
@@ -364,7 +364,7 @@ func liveOffer(base, live seataccess.Options) seataccess.Options {
 	live.Rotatable = base.Rotatable
 	live.Scoped, live.ScopeRequired = base.Scoped, base.ScopeRequired
 	live.ScopeWords, live.Levelled, live.SignedIn = base.ScopeWords, base.Levelled, base.SignedIn
-	live.ScopeLive = base.Scoped
+	live.ScopeLive, live.Identity = base.Scoped, base.Identity
 	return live
 }
 
@@ -699,7 +699,7 @@ func equalSettings(a, b map[string]seatSettings) bool {
 		}
 		for lane, d := range held.lanes {
 			o := other.lanes[lane]
-			if d.Enabled != o.Enabled || !d.SameAccess(o) {
+			if d.Enabled != o.Enabled || !d.SameAccess(o) || d.Identity != o.Identity {
 				return false
 			}
 		}

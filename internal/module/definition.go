@@ -66,6 +66,12 @@ type Definition struct {
 	// spends nothing.
 	Spend *Spend
 
+	// Retires is what this version calls that the vendor takes away on a day.
+	Retires []Retirement
+
+	// Replaces are the vendor's own MCP servers that no agent may have beside this.
+	Replaces []Replaced
+
 	// Program is nil for a module that is its definition alone.
 	Program *Program
 
@@ -232,8 +238,12 @@ func (a at) parts(d *Definition) keys {
 		"pages": func(v at) {
 			v.named(maxPages, func(name string, v at) { d.Pages = append(d.Pages, v.page(name)) })
 		},
-		"jobs":  func(v at) { d.Jobs = v.jobs() },
-		"spend": func(v at) { d.Spend = v.spend() },
+		"jobs":     func(v at) { d.Jobs = v.jobs() },
+		"spend":    func(v at) { d.Spend = v.spend() },
+		"replaces": func(v at) { d.Replaces = v.replaces() },
+		"retires": func(v at) {
+			v.oneOrMore(maxRetires, func(v at) { d.Retires = append(d.Retires, v.retirement()) })
+		},
 	}
 }
 

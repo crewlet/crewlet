@@ -21,10 +21,10 @@ import (
 
 func on() *bool { v := true; return &v }
 
-// analyticsWords are a fixed-level vendor's words, as its catalog hands them.
-var analyticsWords = capability.Words{Levels: []seataccess.Level{
+// playWords are a fixed-level vendor's words, as its catalog hands them.
+var playWords = capability.Words{Levels: []seataccess.Level{
 	{ID: "read", Name: "Read", Note: "Reads servers."},
-	{ID: "operate", Name: "Operate", Note: "Everything Read does, plus creating key events."},
+	{ID: "operate", Name: "Operate", Note: "Everything Read does, plus halting a rollout."},
 	{ID: "administer", Name: "Administer", Note: "Everything Operate does, plus creating servers."},
 }}
 
@@ -36,7 +36,7 @@ var hubOffers = func() string {
 		"      workflows: {label: Workflows, only: write}\n" + moduletest.Hub[to:]
 }()
 
-// company is one with a code hub, Google Analytics and Google Cloud connected and an
+// company is one with a code hub, Google Play and Google Cloud connected and an
 // SRE seat on at the first two.
 func company() *config.Company {
 	c := &config.Company{
@@ -45,13 +45,13 @@ func company() *config.Company {
 		Policies: []string{"Only the SRE operates production.", "Every change is reviewed."},
 		Modules:  map[string]config.Module{"hub": {Source: "ghcr.io/acme/crewlet-hub", Version: "1.0.0", Digest: moduletest.Digest}},
 		Integrations: config.Integrations{
-			GoogleAnalytics: &config.GoogleAnalytics{}, GoogleCloud: &config.GoogleCloud{},
+			GooglePlay: &config.GooglePlay{}, GoogleCloud: &config.GoogleCloud{},
 			Connections: map[string]config.Connection{"hub": {}},
 		},
 		Roles: []config.Role{{
 			Name: "Site Reliability Engineer", Handle: "sre", Kind: org.KindAgent,
 			Integrations: config.RoleIntegrations{
-				GoogleAnalytics: &config.RoleGoogleAnalytics{Enabled: on(), Level: "operate"},
+				GooglePlay: &config.RoleGooglePlay{Enabled: on(), Level: "operate"},
 				Connections: map[string]config.RoleConnection{"hub": {Enabled: on(), Scope: []string{"acme/web", "acme/api"},
 					Permissions: map[string]config.PermissionLevel{
 						"contents": config.PermissionWrite, "checks": config.PermissionRead, "statuses": config.PermissionRead,
@@ -80,11 +80,11 @@ func input(c *config.Company) capability.Input {
 		Observed: map[seataccess.Lane]seataccess.Observed{
 			"hub": {Exists: true, Enabled: true,
 				Ceiling: seataccess.Permissions{"contents": config.PermissionWrite, "checks": config.PermissionRead}},
-			seataccess.LaneGoogleAnalytics: {Exists: true, Enabled: true,
-				Credential: &seataccess.Credential{Variable: "ANALYTICS_SEAT_SRE", MintedAt: time.Unix(1, 0)}},
+			seataccess.LaneGooglePlay: {Exists: true, Enabled: true,
+				Credential: &seataccess.Credential{Variable: "PLAY_SEAT_SRE", MintedAt: time.Unix(1, 0)}},
 		},
 		Words: map[seataccess.Lane]capability.Words{
-			seataccess.LaneGoogleAnalytics: analyticsWords,
+			seataccess.LaneGooglePlay: playWords,
 		},
 		Tools: []capability.ToolServer{{Server: "sentry", Allow: []string{"list_issues"},
 			Approve: []string{"resolve_issue"}}},
@@ -94,12 +94,12 @@ func input(c *config.Company) capability.Input {
 func TestASnapshotReadsWhatTheSeatReaches(t *testing.T) {
 	t.Parallel()
 	s := capability.Take(input(company()))
-	if len(s.Integrations) != 2 || s.Integrations[0].Lane != "google_analytics" || s.Integrations[1].Lane != "hub" {
-		t.Fatalf("integrations = %+v, want analytics then the hub", s.Integrations)
+	if len(s.Integrations) != 2 || s.Integrations[0].Lane != "google_play" || s.Integrations[1].Lane != "hub" {
+		t.Fatalf("integrations = %+v, want play then the hub", s.Integrations)
 	}
-	analytics, hub := s.Integrations[0], s.Integrations[1]
-	if !analytics.On || analytics.Level != "operate" || analytics.LevelName != "Operate" || analytics.LevelNote == "" {
-		t.Errorf("google analytics = %+v", analytics)
+	play, hub := s.Integrations[0], s.Integrations[1]
+	if !play.On || play.Level != "operate" || play.LevelName != "Operate" || play.LevelNote == "" {
+		t.Errorf("google play = %+v", play)
 	}
 	if hub.Pending != "statuses:read" || hub.Permissions["statuses"] != "" || hub.Permissions["contents"] != "write" {
 		t.Errorf("hub = %+v, want statuses pending and not in effect", hub)
@@ -114,8 +114,8 @@ func TestASnapshotReadsWhatTheSeatReaches(t *testing.T) {
 	for _, want := range []string{
 		"## Your access",
 		"Crewlet holds each to the grant an administrator sets for you, whatever a vendor's own settings say",
-		"- Google Analytics: Operate. Everything Read does, plus creating key events. Your Crewlet grant " +
-			"sets this; an administrator changes it under Settings, Integrations, Google Analytics, Agents.",
+		"- Google Play: Operate. Everything Read does, plus halting a rollout. Your Crewlet grant " +
+			"sets this; an administrator changes it under Settings, Integrations, Google Play, Agents.",
 		"- Acme Hub (acme/api, acme/web): Checks Read-only, Contents Read and write.",
 		"Requested in your Crewlet grant and not in effect yet, until an owner " +
 			"accepts the app's new permissions at Acme Hub: Commit statuses Read-only.",
@@ -260,11 +260,11 @@ func TestYourAccessIsByteStableWhileAccessIs(t *testing.T) {
 			narrowed(c, "acme/api", "acme/web", "acme/api")
 		},
 		func(_ *config.Company, in *capability.Input) {
-			analytics := in.Observed[seataccess.LaneGoogleAnalytics]
-			analytics.Credential = &seataccess.Credential{Variable: "ANALYTICS_SEAT_SRE", MintedAt: time.Unix(9_999, 0)}
-			analytics.CreatedAt, analytics.ChangedByHandAt = time.Unix(5, 0), time.Unix(6, 0)
-			analytics.Retired = []seataccess.Retired{{Label: "old-token", Since: time.Unix(2, 0)}}
-			in.Observed[seataccess.LaneGoogleAnalytics] = analytics
+			play := in.Observed[seataccess.LaneGooglePlay]
+			play.Credential = &seataccess.Credential{Variable: "PLAY_SEAT_SRE", MintedAt: time.Unix(9_999, 0)}
+			play.CreatedAt, play.ChangedByHandAt = time.Unix(5, 0), time.Unix(6, 0)
+			play.Retired = []seataccess.Retired{{Label: "old-token", Since: time.Unix(2, 0)}}
+			in.Observed[seataccess.LaneGooglePlay] = play
 		},
 	}
 	for i, change := range same {
@@ -277,7 +277,7 @@ func TestYourAccessIsByteStableWhileAccessIs(t *testing.T) {
 		}
 	}
 	c := company()
-	c.Roles[0].Integrations.GoogleAnalytics.Level = "administer"
+	c.Roles[0].Integrations.GooglePlay.Level = "administer"
 	moved := capability.Take(input(c))
 	if moved.Digest() == base.Digest() || capability.YourAccess(moved, nil) == capability.YourAccess(base, nil) {
 		t.Errorf("a level change left the digest and the section as they were")
@@ -329,10 +329,10 @@ func TestASnapshotHoldsNoCredential(t *testing.T) {
 		c.Roles[0].Sandbox = &config.RoleSandbox{Env: map[string]string{"X": plant()},
 			Setup: []config.SandboxSetupStep{{Name: "sre-tools", Files: map[string]string{"/a": plant()}}}}
 		in := input(c)
-		analytics := in.Observed[seataccess.LaneGoogleAnalytics]
-		analytics.Credential = &seataccess.Credential{Variable: plant(), Others: []string{plant()}, By: plant()}
-		analytics.Retired = []seataccess.Retired{{Label: plant()}}
-		in.Observed[seataccess.LaneGoogleAnalytics] = analytics
+		play := in.Observed[seataccess.LaneGooglePlay]
+		play.Credential = &seataccess.Credential{Variable: plant(), Others: []string{plant()}, By: plant()}
+		play.Retired = []seataccess.Retired{{Label: plant()}}
+		in.Observed[seataccess.LaneGooglePlay] = play
 
 		s := capability.Take(in)
 		rendered := string(s.JSON()) + capability.YourAccess(s, nil) +
@@ -349,10 +349,10 @@ func TestASnapshotHoldsNoCredential(t *testing.T) {
 	}
 }
 
-// told is the snapshot the SRE was last told, with analytics at level.
+// told is the snapshot the SRE was last told, with play at level.
 func told(level string) capability.Snapshot {
 	c := company()
-	c.Roles[0].Integrations.GoogleAnalytics.Level = level
+	c.Roles[0].Integrations.GooglePlay.Level = level
 	return capability.Take(input(c))
 }
 
@@ -362,8 +362,8 @@ func TestARevertIsToldAsAChangeBack(t *testing.T) {
 	t.Parallel()
 	changes := capability.Diff(told("administer"), told("operate"))
 	if len(changes) != 1 || changes[0].Kind != capability.ChangeLevel ||
-		changes[0].Line != "Google Analytics: your Crewlet grant now sets your level to Operate (was "+
-			"Administer). Everything Read does, plus creating key events." {
+		changes[0].Line != "Google Play: your Crewlet grant now sets your level to Operate (was "+
+			"Administer). Everything Read does, plus halting a rollout." {
 		t.Fatalf("changes = %+v, want the level back to Operate", changes)
 	}
 	if changes := capability.Diff(told("operate"), told("operate")); len(changes) != 0 {
@@ -376,9 +376,9 @@ func TestARotationIsNoChange(t *testing.T) {
 	t.Parallel()
 	before := capability.Take(input(company()))
 	in := input(company())
-	analytics := in.Observed[seataccess.LaneGoogleAnalytics]
-	analytics.Credential = &seataccess.Credential{Variable: "ANALYTICS_SEAT_SRE", MintedAt: time.Unix(86_400, 0)}
-	in.Observed[seataccess.LaneGoogleAnalytics] = analytics
+	play := in.Observed[seataccess.LaneGooglePlay]
+	play.Credential = &seataccess.Credential{Variable: "PLAY_SEAT_SRE", MintedAt: time.Unix(86_400, 0)}
+	in.Observed[seataccess.LaneGooglePlay] = play
 	after := capability.Take(in)
 	if changes := capability.Diff(before, after); len(changes) != 0 || before.Digest() != after.Digest() {
 		t.Errorf("a rotation was a change: %+v", changes)
@@ -397,8 +397,8 @@ func TestEveryKindOfChangeIsTold(t *testing.T) {
 		lines = append(lines, ch.Line)
 	}
 	want := []string{
-		"Google Analytics: no longer in your Crewlet grant.",
 		"Google Cloud: you now have your own account at Viewer.",
+		"Google Play: no longer in your Crewlet grant.",
 		"Acme Hub: your Crewlet grant no longer gives Checks (was Read-only).",
 		"Acme Hub: your Crewlet grant now gives Contents Read-only (was Read and write).",
 		"Acme Hub: your Crewlet grant now lets you work in acme/docs.",
@@ -422,7 +422,7 @@ func TestEveryKindOfChangeIsTold(t *testing.T) {
 func everyKind() (before, after capability.Snapshot) {
 	before = capability.Take(input(company()))
 	c := company()
-	c.Roles[0].Integrations.GoogleAnalytics.Enabled = nil
+	c.Roles[0].Integrations.GooglePlay.Enabled = nil
 	c.Roles[0].Integrations.GoogleCloud = &config.RoleGoogleCloud{Enabled: on(), Level: "viewer"}
 	narrowed(c, "acme/api", "acme/docs")
 	c.Roles[0].Integrations.Connections["hub"].Permissions["contents"] = config.PermissionRead
@@ -469,9 +469,9 @@ func TestTheChangesBlockIsBounded(t *testing.T) {
 
 func TestATermOfAChangeIsWhatANoteNamesItBy(t *testing.T) {
 	t.Parallel()
-	level := capability.Change{Kind: capability.ChangeLevel, Vendor: "Google Analytics", Lane: "google_analytics",
+	level := capability.Change{Kind: capability.ChangeLevel, Vendor: "Google Play", Lane: "google_play",
 		From: "Operate", To: "Administer"}
-	if got := level.Terms(); !slices.Equal(got, []string{"Google Analytics", "google_analytics", "Operate", "Administer"}) {
+	if got := level.Terms(); !slices.Equal(got, []string{"Google Play", "google_play", "Operate", "Administer"}) {
 		t.Errorf("level terms = %v", got)
 	}
 	scope := capability.Change{Kind: capability.ChangeScopeRemoved, Vendor: "Google Cloud",

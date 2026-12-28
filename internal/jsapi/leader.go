@@ -90,8 +90,9 @@ var ErrRefused = errors.New("jsapi: a member knows no leader to read from")
 // ("no responders" is none), none past [jsprovision.LookupBudget].
 type Leader struct {
 	// conn is what the reads are asked on: the client's connection, the one
-	// call they make of it ([requester]), so a case inside a bubble can
-	// answer them on the bubble's clock.
+	// call they make of it ([requester]), or the client itself where it
+	// answers requests ([requesterOf]), so a case inside a bubble can answer
+	// them on the bubble's clock.
 	conn   requester
 	stream string
 	// nc and api are the client's connection and where its requests are addressed: what a
@@ -111,9 +112,6 @@ type Leader struct {
 	// lost, and the read beyond the lookup ceiling
 	// ([jsprovision.Timing.Crossing]).
 	handling, crossing time.Duration
-	// easing is what the third request and each later one is given beyond the
-	// read term ([Leader.Easing]).
-	easing time.Duration
 	// timeout bounds a read whose context has no deadline — the client's
 	// OWN default, taken from the client, the bound the read had while it
 	// was one request ([jsprovision.ReadBoundedWith]): a page's and the
@@ -208,16 +206,6 @@ func (l *Leader) Within(bound time.Duration) *Leader {
 func (l *Leader) Deciding(messageBytes int, pace time.Duration) *Leader {
 	c := *l
 	c.handling, c.crossing = 0, Crossing(messageBytes, pace)
-	return &c
-}
-
-// Easing is l for a reader that learns only where a message is, which its writer waits
-// for, though the reply brings the whole of one as large as messageBytes: asked again at the
-// read term, and from the third request on given that reply's [Handling] beside it
-// ([jsprovision.Timing.Easing]).
-func (l *Leader) Easing(messageBytes int) *Leader {
-	c := *l
-	c.easing = Handling(messageBytes)
 	return &c
 }
 
@@ -660,14 +648,29 @@ func (l *Leader) Leading(ctx context.Context) (name string, replicas int, err er
 //
 // THE REPLY IS DECODED ONCE, after the asking: every request carries the same
 // question, so whichever was answered first is the answer, and a request the
-// hedge cancelled is never read at all.
+// hedge cancelled is never read at all. Decoded where it is asked, a reply of
+// megabytes a busy node takes a second over is one nobody has heard yet, and is
+// asked for again.
 func (l *Leader) get(ctx context.Context, q server.JSApiMsgGetRequest) (Message, error) {
+	return l.read(ctx, q, l.timed(jsprovision.Clustered(false).Timing(), l.handling, l.crossing), l.timeout+l.arrival())
+}
+
+// Read is one question about one message, asked at t up to t's lookup ceiling, for a
+// caller that times its reads itself ([Leader.Timed]) and judges [ErrNoMessage] itself:
+// it is the server's one word here ([Leader.Confirm]).
+func (l *Leader) Read(ctx context.Context, q server.JSApiMsgGetRequest, t jsprovision.Timing) (Message, error) {
+	return l.read(ctx, q, t, t.Lookup)
+}
+
+// read asks q at timing, held to bound where its caller set no deadline ([ask]).
+func (l *Leader) read(ctx context.Context, q server.JSApiMsgGetRequest, timing jsprovision.Timing,
+	bound time.Duration) (Message, error) {
+
 	req, err := json.Marshal(q)
 	if err != nil {
 		return Message{}, fmt.Errorf("jsapi: encode the read: %w", err)
 	}
-	reply, err := ask(ctx, l.conn, l.msgGet, req,
-		l.timed(jsprovision.Clustered(false).Timing(), l.handling, l.crossing).Easing(l.easing), l.timeout+l.arrival(), whole)
+	reply, err := ask(ctx, l.conn, l.msgGet, req, timing, bound, whole)
 	if err != nil {
 		return Message{}, fmt.Errorf("jsapi: read %s from its leader: %w", l.stream, err)
 	}

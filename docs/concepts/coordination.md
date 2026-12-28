@@ -87,20 +87,30 @@ third of the listings would name a node gone for minutes, and a healthy node wou
 seats to it. So a pass has a consumer that only the leader makes, over its own copy, and an
 answer by a server that made an ordinary one is no pass.
 
-**A leader that was replaced is not believed.** A member cut off from the others goes on
+**A leader cut off from the others is not believed.** Such a member goes on
 answering as the leader for up to twenty seconds, while they elect another after four and
 store on. Its answer to the index says when it last heard from each copy, and one that heard
-from no majority within three seconds is asked for again, as if there were no leader. For a
-moment after it is back there can be two. So while a leader has led for less than thirty
-seconds, a pass is taken only once its copy reaches the revision the index ended at, which the
-older leader's doesn't, and no key is read by itself unless its answer is newer than that. Such a
-pass takes up to a quarter of a second longer.
+from no majority within three seconds is asked for again, as if there were no leader.
+
+**Until the leader hears from every member, another may answer beside it**: one back from
+such a cut does for a moment, and one replaced while its disk hangs for as long as that
+lasts. So while a member is away, a pass is taken only once its copy reaches the revision the
+index ended at, which an older leader's doesn't, and no key is read by itself unless its
+answer is newer than that. Such a pass takes up to a tenth of a second longer.
+
+**Up to about two seconds are left.** Where only the link between the leader and the member elected
+in its place is cut, the old leader still hears from a majority, and leads on until a member
+that reaches both refuses its next heartbeat. One whose machine was paused leads on for its
+first moment. A listing then can lack what was written since the election.
 
 **Nothing is mended in a pass.** One that did not come to its end, because its consumer was
 refused, went silent or lost a delivery, or because the leader moved, is thrown away and
 another is made. After three of those every key the index names is read from the leader by
 itself, sixteen at a time, and the log says so once a bucket
-(`coordination_listing_read_key_by_key`). While the leader is new more passes are made instead.
+(`coordination_listing_read_key_by_key`). While a member is away more passes are made instead,
+for as long as a read nobody answers is asked (below), and a listing still without one is
+**unavailable**. A broker whose server makes no such pass has every key read by
+itself then too, each as current as a read by key is.
 
 A pass on its own **cannot tell that it is complete**. It ends at the count
 its consumer began with, and every bucket here keeps one
@@ -158,12 +168,20 @@ stream goes on answering that stream's leader reads from its own copy until it
 notices it has lost them — **ten to twenty seconds**, the broker's lost-quorum
 interval and its check — while the majority elects a leader of its own and moves on. So
 through a node on the minority side of a partition, a bucket its member led
-reads up to that far behind, and a record the majority wrote reads as absent.
+reads up to that far behind: a record the majority changed reads as it was, and one that had
+been removed before reads as absent though they wrote it again. A key this copy holds nothing
+of is **unavailable** there, since that absence is held to the key index, and a member cut
+off from the rest is not believed about that.
 Nothing written through that node lands, since a write needs its quorum, and a
 lease is fenced by its epoch, so what the window can mislead is a decision that
 writes nothing. Closing it would take a read that proves a quorum — a barrier
 append per read, as the state log's linearizable read is — which would turn
 every lease heartbeat's read into a write.
+
+That bound is a leader's that was cut off. **One whose disk hangs**, so that a write neither
+succeeds nor fails, notices nothing until the disk answers again. Replaced by the others, it
+goes on answering reads by key from its old copy until then, and through nodes whose own
+broker works, too. A listing is held to more, as above, and is not affected.
 
 A leader read **nobody answers is asked again**, never waited out. Only the
 leader answers one — a key's last message, the key index, a lease bucket's
@@ -462,9 +480,9 @@ record and the store's clock first.
 A leader cut off from its quorum does not know it at once. Until nats-server's
 lost-quorum check notices (ten seconds without a quorum, checked every ten
 seconds) it goes on answering reads by key from its own copy, while the other members
-have elected a successor. A listing is held to more ([The three-valued
-answer](#the-three-valued-answer)): to a leader that heard from a majority within
-the last three seconds, where the others take at least four to elect another.
+have elected a successor. One whose disk hangs does so for as long as it hangs. A listing is
+held to more ([The three-valued answer](#the-three-valued-answer)), which leaves the
+moment named there.
 Every **write** through a leader cut off fails for that whole time, since it has
 nothing to commit against. This is the isolated former
 leader the state logs' `linearizable` level is built around
@@ -477,7 +495,8 @@ published before the purge it licenses and licensing nothing when it cannot
 be), and a former leader cannot commit that write. The reads that decide
 nothing on their own (a follow check, the completion ledger, which fails open
 by design) are wrong for at most that window, on a side of
-the partition that can write nothing to that bucket.
+the partition that can write nothing to that bucket. That is the bound of a leader that was
+cut off: what one answers whose disk hangs is as old as the hang, through any node.
 
 On a fleet whose buckets share their members (three nodes at three replicas,
 the usual shape) a member without a quorum for one bucket has none for any,
@@ -529,7 +548,7 @@ writer keeps it within and read in the time that bound takes to cross:
 | Ask Crewlet instructions | the instructions' 8 KiB and 256 bytes | its crossing: 0.3 s |
 | atlas wakes, device sign-ins | 16 KiB, a sign-in's detail cut to fit | the read term |
 | model checks | 68 KiB, an answer's lines cut to fit | its crossing: 2.7 s |
-| OAuth grants | 208 KiB, a scope at most 256 bytes and an address 2,048 | its crossing: 8.2 s |
+| OAuth grants | 132 KiB, a scope at most 256 bytes and an address 2,048 | its crossing: 5.2 s |
 | OAuth sign-ins | 56 KiB, one whose authorization server outgrows it refused as it starts | its crossing: 2.2 s |
 | the nodes away | 64 KiB: 16 on their way down or back and 48 stopped | its crossing: 2.5 s |
 | every other record of the positions register: a node's positions, a trim hold, floor and backup point, a node's admission to publish, a retired node id, a node's capture stamp version, the fields a node reads on a log, a feed mark, a seat's pause, a box reading, a seat's box use, a conversation hold, a grant request, a model retry, an MCP tool's acceptance and restart, a seat's repository config trust, an SSH test, an issue report, an insight record, a Google identity, a platform mail (its sealed body at most 8 KiB), a company export (at most 64 parts, its sealed recipient at most 1 KiB), a device a person is told on (its sealed address at most 8 KiB) | 16 KiB, every field bounded | the read term |
@@ -876,7 +895,7 @@ No legal configuration reaches it; `node.labels` is held to its limits when the 
 
 ### Its status record
 
-What a node says of its MCP servers, models, runners, what it runs on, its seats' runs waiting for an operator, the waiting harness memory it can open, its backup schedule, its growth signals, what its machine is doing, what the boxes on Kubernetes it counts use, what it logged at error, which models, tool servers and other nodes it finds something wrong with and its part in agents' email is a record of its own in the `node status` bucket, filed as rows, each a key naming the node so a node can describe only itself: its own row, `node_status.<node>` (its epoch, instant, `runners`, `infra`, `resumes_blocked`, `harness_reads` and `backups`), one `mcp_status.<node>.<server>` per MCP server, one `model_status.<node>.<entry>` per model entry, `growth_status.<node>`, `machine_status.<node>`, `box_pods_status.<node>`, `error_status.<node>`, `alarm_status.<node>` and `mail_status.<node>`. Each row is at most 16 KiB, read in the read term ([What one key holds](#what-one-key-holds)), every text held to its bound as stored; a reader lists the own rows and only the classes it needs:
+What a node says of its MCP servers, models, runners, what it runs on, its seats' runs waiting for an operator, the waiting harness memory it can open, its clock where an app refuses it, its backup schedule, its growth signals, what its machine is doing, what the boxes on Kubernetes it counts use, what it logged at error, which models, tool servers and other nodes it finds something wrong with and its part in agents' email is a record of its own in the `node status` bucket, filed as rows, each a key naming the node so a node can describe only itself: its own row, `node_status.<node>` (its epoch, instant, `runners`, `infra`, `resumes_blocked`, `harness_reads` and `backups`), one `mcp_status.<node>.<server>` per MCP server, one `model_status.<node>.<entry>` per model entry, `growth_status.<node>`, `machine_status.<node>`, `box_pods_status.<node>`, `error_status.<node>`, `alarm_status.<node>`, `mail_status.<node>` and, while an app refuses its clock, `clock_status.<node>`. Each row is at most 16 KiB, read in the read term ([What one key holds](#what-one-key-holds)), every text held to its bound as stored; a reader lists the own rows and only the classes it needs:
 
 - **`mcp`** — one row per configured [MCP server](../guides/tools-and-mcp.md) (not per child; a per-role template has a child per seat): whether it is shared, how many instances are serving and how many not, how many tools one serves, one failure's reason (clipped to 512 bytes, with the seat it belonged to), and the server's `tool_annotations` keys no instance lists a tool for, each whole, as many as the row holds and counted past it. No rows means the node started none. Counts are the servers' state **as of the record**, not what their starts concluded: a child that died after starting counts as failed, with what took it down, until the engine has [brought it back](../guides/tools-and-mcp.md#a-server-that-dies-or-will-not-start), and a shared server whose start failed counts as started once a retry succeeds. What each server's instances *list* is a separate record (tens of kilobytes), written when it changes ([What every server lists](../guides/tools-and-mcp.md#what-every-server-lists)).
 - **`models`** — one row per model entry of the node's active revision: how it signs in and whether that resolves here, the window it [sits out](llm-backends.md) on this node with how long it had left, its last answer and last failure, the limit windows its own calls and plan reads last reported (never one it heard from a peer, which would come back to that peer restated), the seats this node holds parked on it (the eight longest-waiting, and how many, and how long the first had waited), its harness login on this node's disk, and the [fleet](llm-backends.md) work in flight on it and the homes it holds, each list as many as the row holds beside the rest and counted past it. Each node's own: its process meets a vendor's limit and its memory keeps the window, so a peer about to retry reads it here. Every instant the row reports travels with a span the writer measured as it built the row: what a window had left, how long a seat had waited, and how long ago the last answer, the last failure, each limit reading, each home and each piece of work in flight were, with what that reading's window had left. A reader judges those spans from the row's stamp on the bucket's clock, so an age reads short and a time left long by at most the write, never the other way, and the writer's instants are shown only ([ADR-0210](../../adr/0210-every-instant-a-store-stamps-is-judged-on-its-own-buckets-clock.md)).
@@ -889,6 +908,7 @@ What a node says of its MCP servers, models, runners, what it runs on, its seats
 - **`alarms`** — the [alarms](../reference/alarms.md) about the company's models, tool servers and nodes, as the node's own table judges them: each by kind and by the name of what it is about, with its run's first raise, whether it stands and whether it has settled. One that had settled stays for the 30 minutes after it clears in which it could come back. At most 64, those that stand first, with how many more stand. Every data node judges them all, a moment apart, so a reader merges what the live nodes say: one alarm, up where any of them says so, since the earliest, and the same whichever node is asked. A row of its own, since the node's own row has no room for it at its widest. Empty where nothing is wrong, and absent from a node that has judged none: one without `data`, or before its first evaluation.
 - **`mail`** — the node's part in [agents' email](email.md#whether-there-is-email): what its Crewlet can do with the work an email starts (`carries`, 0 being nothing), how its door stands and since when, the address it sends from, and what each of its tests found, at most 16 of them, each with its words (clipped to 600 bytes). Every node writes it, also in a company without email, so a record without one is a Crewlet that knows nothing of email, which keeps every mail server's door shut. A row of its own, since the node's own row has no room for the tests.
 - **`resumes_blocked`** — the runs of seats this node holds whose executor's job finished and whose last resume here failed on a condition only an operator clears: how many, and the longest waiting, by its seat, the condition's kind and since when (never how long, which moves every pass). Absent where none waits. Only the holding node knows, and it may be a satellite, which evaluates only the alarms it measures of itself, so every data node raises [`executor_resume_blocked`](../reference/alarms.md) from the live records, a live node whose record is not counted keeping its last word while its presence stands at the same epoch.
+- **`clock`** — the node's clock where the app of an [installed module's](../guides/tools-and-mcp.md) connection refuses what the node signs with its time while the two stand more than a minute apart: the connection that began to refuse first, how far ahead of the app's the node's clock is, to the minute and below zero where it is behind, and since when. Absent where none refuses, where nothing has been refused for a day, and where another app's clock agreed with the node's within the hour: it is then the refusing app's that is wrong. Each node signs by its own clock, so only it can say; the Advisor's [notices](../guides/advisor.md#platform-notices) read it. A row of its own, since the node's own row is near its bound.
 - **`harness_reads`** — which [harness memory that waits](code-sandbox.md#harness-memory-that-waits-for-a-node) the node can open: the id of every key on its `secrets.keys` (never the key) and the newest record version its build reads. A ring whose ids take more than 4 KiB is not said at all, since a key left out would read as one the node lacks, and a node that says nothing counts as one that may open anything.
 - **`backups`** — where the node's [own backups](../guides/backup.md#every-data-node-backs-itself-up) stand: where they go, how often, how many are kept and their size, when the newest was taken and the next is due, why one that was due was not taken, never the error's words, and how its test restores stand: when one last passed, which the last found no restore would take, how many in a row, and whether the node calls its backups unproven, which it judges itself since the instants are its own clock's. And, where it copies them to a bucket, how those stand: where, how many are there, the newest, the one on its way, since when one has waited, the bucket's words for why, and whether the node calls it overdue. Absent where the node takes none by itself.
 

@@ -448,10 +448,10 @@ updates.
   would trust with every viewer's readable rows. See
   `internal/api/pagepolicy` for why a nonce-based policy cannot close this.
 - **Where each executor runs is the isolation decision.** Every agent seat's
-  executor is its harness's own fully permissioned run — Claude Code under
-  `bypassPermissions` or, where its entry sets `auto_mode`, with a model
-  reviewing its steps, which is no boundary; OpenCode with every action
-  allowed but `question` —
+  executor is its harness's own fully permissioned run — Claude Code with a
+  model reviewing its steps, which is no boundary, or under
+  `bypassPermissions` where its entry sets `auto_mode: false`; OpenCode with
+  every action allowed but `question` —
   because a headless run has nobody to answer a permission prompt, so the
   cell it runs in, not the harness's own prompts, is the isolation model. The cell
   is the one the `providers.llm` entry it launches on names in `run_in`, else

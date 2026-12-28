@@ -415,6 +415,24 @@ func (q *Queue) ShortCopies() []shortcopy.Short {
 	return q.embedded.copies.Short()
 }
 
+// CopiesSetAside is the old blocks that this node's embedded broker keeps of copies it took anew
+// ([shortcopy.Watch.SetAside]). Nothing where [Queue.ShortCopies] has none.
+func (q *Queue) CopiesSetAside() []shortcopy.SetAside {
+	if q.embedded == nil {
+		return nil
+	}
+	return q.embedded.copies.SetAside()
+}
+
+// UncomparedCopies is the copies that couldn't be compared with another member's for ten minutes
+// ([shortcopy.Watch.Uncompared]). Nothing where [Queue.ShortCopies] has none.
+func (q *Queue) UncomparedCopies() []shortcopy.Uncompared {
+	if q.embedded == nil {
+		return nil
+	}
+	return q.embedded.copies.Uncompared()
+}
+
 // ShortCopies is [Queue.ShortCopies] of a member no client can use yet.
 //
 // Test-facing, for jetstreamtest's cases of what a member says as it starts: a client

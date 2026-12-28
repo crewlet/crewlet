@@ -65,7 +65,7 @@
 // # Classes
 //
 // A write is classed by its operation's field rules against its target as read
-// just before (growth.ClassifyIn): an update field no rule names counts as
+// just before (growth.Classify): an update field no rule names counts as
 // spend; a pause, a lower, a rename and a label are operate; archiving and
 // deleting are admin, which Meta cannot undo. A lowering the engine cannot prove
 // from the two values (narrower targeting, a stricter rule) keeps the raised

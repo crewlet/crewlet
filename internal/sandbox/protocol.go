@@ -1782,10 +1782,10 @@ type RunRequest struct {
 	// "Workflows").
 	Workflows bool
 
-	// AutoMode is the entry's `auto_mode`, with what the harness's own review of each
-	// step is told of the run; nil runs every step unasked. Only a harness whose review
-	// this build drives is handed it; config refuses it on any other
-	// (docs/concepts/llm-backends.md, "Auto mode").
+	// AutoMode is set where the entry has auto mode on, with what the harness's own
+	// review of each step is told of the run; nil runs every step unasked. Only a harness
+	// whose review this build drives is handed it (docs/concepts/llm-backends.md, "Auto
+	// mode").
 	AutoMode *AutoMode
 
 	// StepsAllowed says a person let the run take a step its harness asked about

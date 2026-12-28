@@ -609,6 +609,9 @@ func TestAMemberKeepsWhatItSetAsideForThreeWholeDays(t *testing.T) {
 		if want := at <= shortUntil+72*time.Hour; (err == nil) != want || (kept["S"] != nil) != want || m.keeping != want {
 			t.Fatalf("after %s: there %t, reported %t, keeping %t; want %t", at, err == nil, kept["S"] != nil, m.keeping, want)
 		}
+		if said := m.w.SetAside(); (len(said) == 1 && said[0].Dir == a.dir) != (kept["S"] != nil) {
+			t.Fatalf("after %s: %+v is said to be kept, and %t is", at, said, kept["S"] != nil)
+		}
 	}
 	for at := time.Duration(0); at <= shortUntil+73*time.Hour; at += time.Minute {
 		if at%(5*time.Hour) == 0 {
@@ -674,7 +677,7 @@ func TestAShortCopyStaysReportedUntilTheNewOneIsWhole(t *testing.T) {
 			return kept["S"][0], m.w.Short()
 		}
 		reported := []Short{{Stream: "S", Member: "b", Missing: 69, Since: at(-time.Hour), Whole: []string{"b", "c"},
-			Refill: "being refilled since 2026-12-23T12:00:00Z", member: idOf("b")}}
+			Refill: "being refilled since 2026-12-23T12:00:00Z; its old blocks are in " + a.dir, member: idOf("b")}}
 		m := menderOf(recordOf("a"), storeDir)
 		for _, d := range []time.Duration{time.Minute, time.Hour} {
 			if got, says := look(m, stuck, d); got.Outcome != outcomeOpen || !reflect.DeepEqual(says, reported) {
@@ -881,12 +884,12 @@ func TestWhyAShortCopyIsNotRefilled(t *testing.T) {
 	if why := m.takeAnew(t.Context(), s, own, nil, now); !strings.Contains(why, "MiB free") {
 		t.Errorf("no room: %q", why)
 	}
-	m.tried["S"], r.held["S"] = now.Add(-time.Minute), "the last try failed: x"
+	m.tried["S"], r.held["S"] = try{at: now.Add(-time.Minute), group: "S-1"}, "the last try failed: x"
 	if why := m.takeAnew(t.Context(), s, own, nil, now); why != "the last try failed: x" {
 		t.Errorf("a minute after a try that failed: %q", why)
 	}
 	delete(r.said, idOf("c"))
-	m.tried["S"] = now.Add(-againAfter)
+	m.tried["S"] = try{at: now.Add(-againAfter), group: "S-1"}
 	r.full["S"] = map[peerID]fullness{idOf("c"): copyLacking}
 	if why := m.takeAnew(t.Context(), s, own, nil, now); why != "member c is stopped or can't be reached: start it" {
 		t.Errorf("a member away: %q", why)
@@ -1010,7 +1013,7 @@ func TestTheLastLooksDecideWhetherACopyGoes(t *testing.T) {
 			if asked.Load() != c.asked {
 				t.Errorf("the group is asked to let the copy go: %t, want %t", asked.Load(), c.asked)
 			}
-			if _, tried := m.tried["S"]; tried != c.tried {
+			if last, tried := m.tried["S"]; tried != c.tried || tried && last.group != "S-1" {
 				t.Errorf("it counts as a failed try, after which the next one waits for ten minutes: %t, want %t", tried, c.tried)
 			}
 			if kept, err := filepath.Glob(filepath.Join(storeDir, AsideDir, "S", "*", noteFile)); err != nil || len(kept) > 0 != c.kept {

@@ -26,9 +26,9 @@ type GoogleCloud struct {
 	// federation provider it is reached through, and the key that signs for it.
 	Provisioning *GoogleCloudProvisioning `yaml:"provisioning,omitempty" json:"provisioning,omitempty" desc:"The provisioner service account, the Workload Identity Federation provider and the engine's federation key the agents' service accounts are made with. Required when enabled."`
 
-	// SignInClient is the one OAuth client every Google sign-in is made as;
+	// SignInClient is the OAuth client a person's Google sign-in is made as;
 	// a product's own oauth block overrides it ([Integrations.GoogleSignInClient]).
-	SignInClient *GoogleOAuthClient `yaml:"sign_in_client,omitempty" json:"sign_in_client,omitempty" desc:"The company's own OAuth client (a Web application, in a Google Cloud project it controls) every Google sign-in is made as: AdMob's and AdSense's, and the admin sign-ins of Google Analytics and Google Play. A product's own oauth overrides it for that product. Optional."`
+	SignInClient *GoogleOAuthClient `yaml:"sign_in_client,omitempty" json:"sign_in_client,omitempty" desc:"The company's own OAuth client (a Web application, in a Google Cloud project it controls) Google Play's admin sign-in is made as. Google Play's own oauth overrides it. Optional."`
 }
 
 // GoogleCloudProvisioning is what the engine needs to make, grant, disable and

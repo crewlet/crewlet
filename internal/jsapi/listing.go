@@ -74,7 +74,7 @@ type requester interface {
 	RequestWithContext(ctx context.Context, subject string, data []byte) (*nats.Msg, error)
 }
 
-// requesterOf is what the pages of a listing built over js are put on: js
+// requesterOf is what the reads and pages asked through js are put on: js
 // ITSELF where it answers requests ([Meta]'s seam), and otherwise js's
 // connection.
 func requesterOf(js jetstream.JetStream) requester {
@@ -326,8 +326,13 @@ func (l *Leader) SubjectsSince(ctx context.Context, filter string,
 type Index struct {
 	// Last is the stream's last sequence ([Leader.SubjectsSince]).
 	Last uint64
-	// Settled is a leader whose predecessor, if it had one, has stopped answering
-	// ([reignSettles]): whoever answers for the stream's leader now is this one.
+	// Settled is a leader that lately heard from EVERY other member ([heardFrom]). A member that
+	// answers it leads no more, so whoever answers as the stream's leader now is this one.
+	// While one is away nobody can say so: a leader that was replaced while its disk hung
+	// goes on answering as one, for as long as that lasts.
+	//
+	// It can't see a member taken OUT of the group while it hangs, which no answer names any
+	// more. The engine refuses to remove one that holds a live presence, unless it is forced.
 	Settled bool
 }
 
@@ -361,7 +366,7 @@ func (l *Leader) Index(ctx context.Context, filter string, visit func(map[string
 		term = jsprovision.ReadTerm + took
 		l.paged.Store(int64(took))
 		if first {
-			index, first = Index{Last: info.State.LastSeq, Settled: settledLeader(info.StreamInfo)}, false
+			index, first = Index{Last: info.State.LastSeq, Settled: settled(info.Cluster)}, false
 		}
 		return info.State.Subjects, info.Total, nil
 	}, visit)
@@ -433,44 +438,47 @@ func led(reply *nats.Msg) (*server.JSApiStreamInfoResponse, error) {
 }
 
 // leads reports whether the leader that gave cluster had heard from a majority of its
-// group within [heardWithin]. NO TIME AT ALL IS TWO THINGS (jetstream_cluster.go,
-// clusterInfo): a peer heard from as it answered, and one never heard from since it was
-// elected, which holds nothing as far as it knows and so is not current. A majority is
-// always current, or nothing would have been stored.
+// group ([heardFrom]).
 func leads(cluster *server.ClusterInfo) bool {
 	if cluster == nil {
 		return true
 	}
-	heard := 1 // itself
+	hears := 1 // itself
 	for _, peer := range cluster.Replicas {
-		if peer.Active < heardWithin && (peer.Active > 0 || peer.Current) {
-			heard++
+		if heardFrom(peer) {
+			hears++
 		}
 	}
-	return heard > (len(cluster.Replicas)+1)/2
+	return hears > (len(cluster.Replicas)+1)/2
 }
 
-// heardWithin is how lately a leader must have heard from its group. Three seconds rest on
+// settled reports whether the leader that gave cluster had heard from every other member
+// of its group ([Index.Settled]).
+func settled(cluster *server.ClusterInfo) bool {
+	return cluster == nil || !slices.ContainsFunc(cluster.Replicas,
+		func(peer *server.PeerInfo) bool { return !heardFrom(peer) })
+}
+
+// heardFrom reports whether the leader that gave peer had heard from it within [heardWithin]
+// and since its own election, at which it forgets what it heard before (nats-server
+// raft.go, updateLeader). NO TIME AT ALL IS TWO THINGS (jetstream_cluster.go, clusterInfo):
+// a peer heard from as it answered, and one never heard from, a member PENDING to join
+// among them. That one holds nothing as far as the leader knows, and so is not current; of
+// a majority each is, or nothing was stored.
+func heardFrom(peer *server.PeerInfo) bool {
+	return peer.Active < heardWithin && (peer.Active > 0 || peer.Current)
+}
+
+// heardWithin is how lately a leader must have heard from a member. Three seconds rest on
 // two of the server's own (nats-server raft.go): LESS than the four that a member which
 // hears nothing from its leader waits before it stands for election (minElectionTimeout), so
-// a leader believed has no other beside it; and MORE than two of the heartbeats that a
-// member which is well answers once a second (hbInterval), so one lost costs nothing.
+// a leader cut off from all the others is out before they have another; and MORE than the two
+// that the heartbeats of a group which is well can lie apart (hbInterval, and one left out
+// where an entry was stored within it, notActive). For as long as those two seconds a leader
+// cut off ONLY from the member elected in its place leads beside it, until one that both
+// reach refuses its next heartbeat; and one whose machine was paused, for its first moment.
 // TestTheBoundsOnALeadersWordRestOnTheServersClock goes red where a server's differ.
 const heardWithin = 3 * time.Second
-
-// settledLeader reports whether info's leader has led for [reignSettles], or has nobody
-// that could have led before it.
-func settledLeader(info *server.StreamInfo) bool {
-	c := info.Cluster
-	return c == nil || len(c.Replicas) == 0 || c.LeaderSince != nil && info.TimeStamp.Sub(*c.LeaderSince) >= reignSettles
-}
-
-// reignSettles is how long after an election the leader before may still answer as one:
-// the twenty seconds it takes at most to notice that it hears from nobody (nats-server
-// raft.go: ten of silence, lostQuorumInterval, looked at every ten, lostQuorumCheck), and
-// ten more for an answer of its group that was under way.
-// TestTheBoundsOnALeadersWordRestOnTheServersClock holds it to those two.
-const reignSettles = 30 * time.Second
 
 // refused is why an answer to a request for the stream's info states no leader's
 // reading of it, nil where it does.

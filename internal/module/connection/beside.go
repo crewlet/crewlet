@@ -51,7 +51,7 @@ func (c *Connection) besides(ctx context.Context, records func(context.Context, 
 		}
 		for _, handle := range handles {
 			rec := held[handle]
-			if on := o.On(handle); on || rec.Held() || !rec.Tried.IsZero() {
+			if on := o.HasOwn(handle); on || rec.Held() || !rec.Tried.IsZero() {
 				out[handle] = append(out[handle], ask.Beside{Name: o.Module.Name, On: on})
 			}
 		}

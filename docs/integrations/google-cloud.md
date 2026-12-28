@@ -315,7 +315,7 @@ Each ends by itself, and holds even when the sync failed after its write, or nev
 
 The **Google page** (Company › Integrations › Google) holds what every Google product shares, once: this connection, the company reader, the Google sign-in client, and a switch per product. Turning a product on there is all it takes on Crewlet's side; each product's own page keeps its agents, their access and its activity.
 
-Google's growth products (Google Analytics, Search Console, Google Ads and Google Play) sign in through the identity project this connection sets up. No Google Cloud project needs to be prepared for them, but each needs Google Cloud connected with its provisioning block. The design is [ADR-0172](../../adr/0172-a-google-growth-product-signs-in-as-each-seats-own-growth-identity-never-its-cloud-identity.md).
+Google Play signs in through the identity project this connection sets up. No Google Cloud project needs to be prepared for it, but it needs Google Cloud connected with its provisioning block. The design is [ADR-0172](../../adr/0172-a-google-growth-product-signs-in-as-each-seats-own-growth-identity-never-its-cloud-identity.md).
 
 **Each agent gets a second account, its growth identity,** used for those products alone:
 - Its ID is `crewlet-` plus the agent's handle (cut to 15 characters) plus 6 characters, the name Crewlet gives every agent's identity at any vendor, and its display name ends in `growth`.
@@ -327,17 +327,16 @@ Google's growth products (Google Analytics, Search Console, Google Ads and Googl
 
 **A connection made with an earlier block** gets one finding, "Run the Cloud Shell block again, once": that block did not grant `crewletApiEnabler`. Copy the block from Google Cloud's settings and run it; turning on another Google product then needs no block.
 
-### Products that refuse service accounts sign in with a person's consent
+### An administrator's sign-in at a product
 
-AdSense and AdMob accept no service account, so the company reaches them through one person's consent, which Crewlet keeps ([ADR-0178](../../adr/0178-an-integrations-consent-grant-is-a-named-grant-of-the-same-machinery.md)). [AdSense](adsense.md) and [AdMob](admob.md) connect this way. A product's sign-in covers reading alone until an agent may change settings; then a person signs in again for both. For each:
-- **Your own OAuth client**, made as [below](#the-companys-own-oauth-client).
-- **An administrator signs in** with Google from the product's page, at a fresh step-up. Crewlet asks for exactly the scopes the product's agents need, keeps the grant only if Google granted exactly those, seals the refresh token where no operator view reaches, and renews it on every node. Crewlet needs a public address for this: Google sends the browser back to it, and offers no device sign-in for these products.
-- **Signing in again** replaces the grant and revokes nothing at Google. If Google refuses to renew the sign-in, the product reports `credential_rejected` and Crewlet stops asking Google until somebody signs in again.
-- **Signing out or disconnecting** deletes Crewlet's copy, and revokes the access at Google only when no other product's sign-in uses a client in the same Cloud project, since Google's revocation would end that one too. When it does not revoke, the answer says how to remove Crewlet at myaccount.google.com. Separate projects per product make every sign-out a revocation.
+Google Play can take a Play Console admin's sign-in, for [**Add it for me**](google-play.md) alone; no agent's call is made with it. Crewlet keeps it ([ADR-0178](../../adr/0178-an-integrations-consent-grant-is-a-named-grant-of-the-same-machinery.md)):
+- **It is made** from the Google page, at a fresh step-up, as [your own OAuth client](#the-companys-own-oauth-client). Crewlet asks for exactly the scopes the product needs, keeps the grant only if Google granted exactly those, seals the refresh token where no operator view reaches, and renews it on every node. Crewlet needs a public address for this: Google sends the browser back to it, and offers no device sign-in for these scopes.
+- **Signing in again** replaces the grant and revokes nothing at Google. If Google refuses to renew the sign-in, Crewlet stops asking Google until somebody signs in again.
+- **Signing out or disconnecting** deletes Crewlet's copy, and revokes the access at Google only when no other sign-in the company keeps uses a client in the same Cloud project, since Google's revocation would end that one too. When it does not revoke, the answer says how to remove Crewlet at myaccount.google.com.
 
 ### The company's own OAuth client
 
-AdSense and AdMob sign in as it, and Google Analytics and Google Play use it, optionally, for **Add it for me**. It is set once, under **Google sign-in** on the Google page's Settings tab (Company › Integrations › Google), which shows the values below, and kept at `integrations.google_cloud.sign_in_client`. A product's own `oauth` block, where written, overrides it for that product alone.
+Google Play uses it, optionally, for **Add it for me**. It is set once, under **Google sign-in** on the Google page's Settings tab (Company › Integrations › Google), which shows the values below, and kept at `integrations.google_cloud.sign_in_client`. Google Play's own `oauth` block, where written, overrides it.
 
 1. In a Google Cloud project you control, open **Google Cloud › Credentials** and create an OAuth client ID of type **Web application**, after turning on the APIs the product's page names.
 2. Under **Authorized redirect URIs**, add `<api.public.external_url>/webhooks/mcp-oauth` (`<api.external_url>/webhooks/mcp-oauth` without a public listener), exactly as the form shows it: Google refuses any address not registered exactly. Leave **Authorized JavaScript origins** empty, since the engine exchanges the code itself. When the address changes, as a temporary tunnel's can on restart, add the new URI before the next sign-in: each sign-in records the redirect it came back through, so the [redirect notice](../guides/advisor.md#platform-notices) lists every client still signed in through an earlier address, with the new URI to copy, and the product's form says **Redirect URI out of date**. Sign-ins already made keep working. With no public address the form says so, and a sign-in is refused.
@@ -355,7 +354,7 @@ integrations:
       provider: projects/123456789012/locations/global/workloadIdentityPools/crewlet/providers/crewlet-engine
       federation_key: "${GOOGLE_CLOUD_FEDERATION_KEY}"
       atlas_read: false
-    sign_in_client:                 # optional: the OAuth client every Google sign-in is made as
+    sign_in_client:                 # optional: the OAuth client Google Play's admin sign-in is made as
       client_id: "123456789012-abc.apps.googleusercontent.com"
       client_secret: ${GOOGLE_SIGN_IN_CLIENT_SECRET}
       project: example-signin         # optional: the client's project ID, for links to its pages

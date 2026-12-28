@@ -188,6 +188,73 @@ func TestTheClearTakesAKilledClaudeRunsTrustOut(t *testing.T) {
 	}
 }
 
+// A TRUSTED CHECKOUT THAT TURNS BYPASS OFF IS STARTED IN BY A RUN IN AUTO MODE, which needs none,
+// and by no other, whose every tool would wait for a person. So the mode is asked before the start
+// is chosen; and asked again in the checkout, which may turn auto mode off for the run that starts
+// there. A change during the run is held to the mode the run is in.
+//
+// Mutations, each red: choose the start before the mode is asked; ask in the workspace alone; leave
+// the mode of the workspace standing for the change's hook.
+func TestACheckoutThatTurnsBypassOffIsStartedInByARunInAutoMode(t *testing.T) {
+	t.Parallel()
+	const noBypass, noAuto = `{"permissions":{"disableBypassPermissionsMode":"disable"}}`, `{"permissions":{"disableAutoMode":"disable"}}`
+	const neither = `{"permissions":{"disableAutoMode":"disable","disableBypassPermissionsMode":"disable"}}`
+	const plain, auto, bypass = `{"env":{"TEAM":"a"}}`, "auto", "bypassPermissions"
+	yes := autoAnswer(`"subtype":"success","response":{"mode":"auto"}`)
+	no := autoAnswer(`"subtype":"error","error":"` + autoRefused + `"`)
+	for name, tc := range map[string]struct {
+		settings, answer string
+		unreviewed       bool // its entry has no auto mode on
+		inside           bool
+		mode, change     string // change is how the hook ends for one that turns bypass off
+		asked            int
+	}{
+		"in auto mode":                     {settings: noBypass, answer: yes, inside: true, mode: auto, change: "0", asked: 2},
+		"in auto mode, nothing turned off": {settings: plain, answer: yes, inside: true, mode: auto, change: "0", asked: 2},
+		"its harness has none":             {settings: noBypass, answer: no, mode: bypass, asked: 1},
+		"its entry has it off":             {settings: noBypass, answer: yes, unreviewed: true, mode: bypass},
+		"auto mode turned off there":       {settings: noAuto, answer: yes, inside: true, mode: bypass, change: "2", asked: 2},
+		"both turned off there":            {settings: neither, answer: yes, mode: auto, asked: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			runner, box, app := claudeStartBox(t, "2.1.358", tc.settings)
+			// ASKED ITS MODE, the harness says no wherever a settings file of the directory turns it off.
+			const asked = `case " $* " in *" --input-format stream-json "*) pwd >> "$HOME/asked"; cat > /dev/null
+if grep -q disableAutoMode .claude/settings.json 2> /dev/null; then printf %s NO; else printf %s ANSWER; fi; exit 0 ;; esac
+`
+			writeBoxStandIn(t, box, executor.PathsFor(box).BinDir()+"/claude", strings.Replace(claudeStartView, "rec=$HOME/seen;",
+				strings.NewReplacer("NO", shellword.Quote(no), "ANSWER", shellword.Quote(tc.answer)).Replace(asked)+"rec=$HOME/seen;", 1))
+			plantFile(t, box.Home()+"/changes/1", noBypass)
+			req := sandbox.RunRequest{Brief: "go", System: "SEAT", RepoConfig: claudeTrusts(t, app, tc.settings, noBypass)}
+			if !tc.unreviewed {
+				req.AutoMode = &sandbox.AutoMode{}
+			}
+			runObserved(t, runner, box, req)
+			seen := func(name string) string { return strings.TrimSpace(boxFileIfAny(box.Home() + "/seen/" + name)) }
+			start := map[bool]string{true: app, false: box.Home() + "/workspace"}[tc.inside]
+			if got := seen("pwd"); got != start {
+				t.Fatalf("claude started in %q, want %q, told\n%s", got, start, seen("handed"))
+			}
+			if !strings.Contains(seen("argv")+"\n", "--permission-mode\n"+tc.mode+"\n") {
+				t.Errorf("claude was started with\n%s\nwant the mode %s", seen("argv"), tc.mode)
+			}
+			if told := strings.Contains(seen("env")+"\n", "CREWLET_AUTO_MODE=1\n"); told != (tc.mode == auto) {
+				t.Errorf("the run says it is in auto mode: %v, in %s", told, tc.mode)
+			}
+			if tc.inside && seen("changes") != "1 "+tc.change {
+				t.Errorf("a change that turns bypass off ends %q, want %q\n%s", seen("changes"), "1 "+tc.change, seen("guard.err"))
+			}
+			if !tc.inside && !strings.Contains(seen("handed"), "sets permissions.disableBypassPermissionsMode") {
+				t.Errorf("the run is not told why its checkout's config did not load:\n%s", seen("handed"))
+			}
+			if got := strings.Count(boxFileIfAny(box.Home()+"/asked"), "\n"); got != tc.asked {
+				t.Errorf("its harness was asked its mode %d times, want %d", got, tc.asked)
+			}
+		})
+	}
+}
+
 // THE CHECKOUT A RUN STARTS IN DECIDES NOTHING OF ITS SIGN-IN: the settings the harness is
 // handed name what the checkout's do of it, with the run's own value or none, and that
 // file, which may hold a key of the environment's, is gone at the run's end.

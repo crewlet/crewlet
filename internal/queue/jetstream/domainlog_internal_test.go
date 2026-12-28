@@ -1268,8 +1268,7 @@ func logOver(t *testing.T, js jetstream.JetStream) *DomainLog {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &DomainLog{name: "CREWLET_CODE_LOG", q: &Queue{timing: jsprovision.Clustered(true).Timing()},
-		leader: leader, places: leader.Easing(0)}
+	return &DomainLog{name: "CREWLET_CODE_LOG", q: &Queue{timing: jsprovision.Clustered(true).Timing()}, leader: leader}
 }
 
 // slowLeader is a client whose stream's LEADER answers every request late — alive

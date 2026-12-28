@@ -7,7 +7,7 @@ import (
 	"github.com/crewlet/crewlet/internal/seataccess"
 )
 
-// A WRONG ROLE IS SAID ENTRY BY ENTRY: a seat with Editor on one property
+// A WRONG ROLE IS SAID ENTRY BY ENTRY: a seat with Editor on one entry
 // and Viewer on another reads as holding Viewer where it falls short, never
 // as holding both there.
 //
@@ -17,7 +17,7 @@ func TestAWrongRoleIsSaidEntryByEntry(t *testing.T) {
 	t.Parallel()
 	id := &Identity{Entry: "property", Entries: "properties", Roles: Roles{Ladder: []RoleName{
 		{ID: "viewer", Name: "Viewer"}, {ID: "editor", Name: "Editor"}}}}
-	v := SeatAccess{Name: "Google Analytics", Identity: func() *Identity { return id }}
+	v := SeatAccess{Name: "Google Play", Identity: func() *Identity { return id }}
 	got := v.verdict(seataccess.IdentityCheck{Needs: "Editor"}, "Analyst", "a@id.example", Need{Roles: []string{"editor"}},
 		[]Reached{{Entry: "1", OK: true, Read: true, Roles: []string{"editor"}},
 			{Entry: "2", OK: true, Read: true, Roles: []string{"viewer"}}})

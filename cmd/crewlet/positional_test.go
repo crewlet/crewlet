@@ -57,36 +57,3 @@ func TestOnePositionalTakesTheValueFromEitherSide(t *testing.T) {
 		})
 	}
 }
-
-// THE PAIR FILLS IN ORDER, whichever side each half arrived from.
-func TestTwoPositionalsFillTheEmptySlotsInOrder(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name          string
-		first, second string
-		args          []string
-		wantA, wantB  string
-		given         int
-	}{
-		{"both leading", "c.yaml", "./docs", []string{"-space", "ENG"}, "c.yaml", "./docs", 2},
-		{"both trailing", "", "", []string{"-space", "ENG", "c.yaml", "./docs"}, "c.yaml", "./docs", 2},
-		// The shape `crewlet confluence import c.yaml -space ENG ./docs`
-		// arrives as: the flag package peels the leading one, the rest
-		// lands in the tail.
-		{"split", "c.yaml", "", []string{"-space", "ENG", "./docs"}, "c.yaml", "./docs", 2},
-		{"only one", "", "", []string{"c.yaml"}, "c.yaml", "", 1},
-		{"none", "", "", nil, "", "", 0},
-		{"one too many", "", "", []string{"c.yaml", "./docs", "extra"}, "c.yaml", "./docs", 3},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			a, b, given := twoPositionals(parsed(t, tc.args...), tc.first, tc.second)
-			if given != tc.given {
-				t.Errorf("given = %d, want %d", given, tc.given)
-			}
-			if a != tc.wantA || b != tc.wantB {
-				t.Errorf("= (%q, %q), want (%q, %q)", a, b, tc.wantA, tc.wantB)
-			}
-		})
-	}
-}

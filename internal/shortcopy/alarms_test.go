@@ -52,7 +52,7 @@ func alarmsOf(t *testing.T, self string, copies map[string]streamCopy, away, off
 		}
 	}
 	if filling {
-		r.filling["S"] = (&aside{Stream: "S", At: noon, Since: noon.Add(-time.Minute), Missing: 69, Member: idOf("b")}).short()
+		r.filling["S"] = (&aside{Stream: "S", At: noon, Since: noon.Add(-time.Minute), Missing: 69, Member: idOf("b"), dir: "/aside/S"}).short()
 	}
 	for member, said := range r.said {
 		if v := judge(own["S"], said.copies["S"]); v.missing > 0 {
@@ -152,7 +152,7 @@ func TestTheAlarmsOfTwoMembersNeverContradictEachOther(t *testing.T) {
 		// stillOnly is the same of the only one that holds the stream whole.
 		stillOnly = "'s broker no longer writes its copy: copy its stream.store_dir while it runs, " +
 			"then, once its volume is well, restart that member with crewlet fleet restart, which says when to force it"
-		being = "being refilled since 2026-12-23T12:00:00Z"
+		being = "being refilled since 2026-12-23T12:00:00Z; its old blocks are in /aside/S"
 		// allOff is how the alarm of one whose streams are off begins, and off what the others
 		// say of it, or offOnly of the only one that holds the stream whole.
 		allOff = "this node's broker switched all its streams off: it writes and reads none of them" +
