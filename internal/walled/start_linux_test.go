@@ -160,7 +160,7 @@ func TestATryThatEndsItsThread(t *testing.T) {
 	const starting = "starting crewlet many behind its walls: the lock on this process does not hold: "
 	for try, want := range map[string]string{
 		"open a socket by the call's other number": "<nil>",
-		ringTry: starting + "it did not say whether it could " + ringTry,
+		ringTry: starting + "it did not say whether it could " + ringTry + " (Linux " + release() + ")",
 	} {
 		said, err := exec.CommandContext(t.Context(), os.Args[0], "ends threads", try).Output()
 		if err != nil || string(said) != want+"\n" {
@@ -193,10 +193,14 @@ func TestAProcessThatIsNotHeldIsNotStarted(t *testing.T) {
 				on.starting = 100 * time.Millisecond
 			}
 			p, err := on.start(t.Context(), Command{Name: name, Memory: 256 << 20})
+			is := strings.HasPrefix(want, ErrNotHeld.Error())
+			if is {
+				want += " (Linux " + release() + ")"
+			}
 			if p != nil || err == nil || err.Error() != starting+name+" behind its walls: "+want {
 				t.Errorf("it came to %v, want %q", err, want)
 			}
-			if is := strings.HasPrefix(want, ErrNotHeld.Error()); errors.Is(err, ErrNotHeld) != is {
+			if errors.Is(err, ErrNotHeld) != is {
 				t.Errorf("%v is %v: %t, want %t", err, ErrNotHeld, !is, is)
 			}
 			var end *EndError

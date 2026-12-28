@@ -190,12 +190,12 @@ func (p *Process) look() error {
 			return err
 		}
 		if !held(thread, own) {
-			return fmt.Errorf("%w: a thread of it is behind no filter", ErrNotHeld)
+			return notHeld("a thread of it is behind no filter")
 		}
 		seen++
 	}
 	if seen == 0 {
-		return fmt.Errorf("%w: it has no thread to look at", ErrNotHeld)
+		return notHeld("it has no thread to look at")
 	}
 	return nil
 }
@@ -471,9 +471,20 @@ func noLandlock(err error) error {
 	case errors.Is(err, unix.EPERM):
 		why = "a system call filter keeps it from this process, as an old container runtime's does"
 	}
+	return fmt.Errorf("%w: Linux %s has no Landlock for it: %s", ErrNoLock, release(), why)
+}
+
+// notHeld is [ErrNotHeld] for what the process did or may have done, with the kernel, since every
+// wall is that one's.
+func notHeld(what string) error {
+	return fmt.Errorf("%w: %s (Linux %s)", ErrNotHeld, what, release())
+}
+
+// release is which Linux this is.
+func release() string {
 	var is unix.Utsname
 	_ = unix.Uname(&is)
-	return fmt.Errorf("%w: Linux %s has no Landlock for it: %s", ErrNoLock, unix.ByteSliceToString(is.Release[:]), why)
+	return unix.ByteSliceToString(is.Release[:])
 }
 
 // beginning keeps the beginning of what is written to it, and takes no more than [mostSaid]
