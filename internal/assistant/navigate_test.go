@@ -143,13 +143,13 @@ func TestOnlyThePersonsQuestionOpensAPlaceByItself(t *testing.T) {
 func TestAModulesSetupOpensByTheModulesName(t *testing.T) {
 	t.Parallel()
 	admin := evals.Person("grace", "grace", iam.GrantAdmin)
-	answers := map[string]exec.Response{"GET /setup/integrations/store_apple": evals.JSON(plan.Setup{Kind: "store_apple",
-		Module: &plan.Module{Name: "store_apple", Title: "App Store Connect"}})}
-	open := map[string]any{"screen": "integration-setup", "kind": "store_apple"}
-	for _, question := range []string{"Please connect App Store Connect", "Set up store apple for me"} {
+	answers := map[string]exec.Response{"GET /setup/integrations/acme_store": evals.JSON(plan.Setup{Kind: "acme_store",
+		Module: &plan.Module{Name: "acme_store", Title: "Acme Storefront"}})}
+	open := map[string]any{"screen": "integration-setup", "kind": "acme_store"}
+	for _, question := range []string{"Please connect Acme Storefront", "Set up acme store for me"} {
 		_, opens := asking(t, admin, question, nil, answers, open)
-		if got := opens[0]; !got.Asked || got.Link.Label != "App Store Connect setup" ||
-			got.Link.Href != "#/company/integrations/store_apple?edit=settings" {
+		if got := opens[0]; !got.Asked || got.Link.Label != "Acme Storefront setup" ||
+			got.Link.Href != "#/company/integrations/acme_store?edit=settings" {
 			t.Errorf("%q drew %+v, want the module's setup, opened at once", question, got)
 		}
 	}

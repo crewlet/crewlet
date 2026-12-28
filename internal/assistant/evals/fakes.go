@@ -193,6 +193,15 @@ type Models struct {
 	// Boxed is run with its runs in box, for a suite about a node that makes them. nil
 	// makes none, and nothing is said of one.
 	Boxed func(run llm.Provider, box *assistant.Box) llm.Provider
+	// Expected hears that a question is on its way; nil is told nothing.
+	Expected func()
+}
+
+// Expect implements [assistant.Models].
+func (m Models) Expect() {
+	if m.Expected != nil {
+		m.Expected()
+	}
 }
 
 // ReadsImages implements [assistant.Models].

@@ -90,6 +90,7 @@ import { hasDesktop, invokeDesktop, isDesktopError } from "~/lib/desktop/desktop
 import {
   armFile,
   heldListed,
+  formSlot,
   identitySlot,
   letGoPlan,
   onHandedFile,
@@ -405,8 +406,8 @@ const PHASE_MS = 700;
 
 /**
  * Where step `into` takes a file a browser step downloads: the slot the file is
- * held in and the page that takes it, from the engine's own binding (the setup
- * field it names, or the agent its identity sheet's link names). Null for a
+ * held in and the page that takes it, from the engine's own binding (the field of
+ * the company's form or an agent's, or the agent its identity sheet's link names). Null for a
  * step no browser step uploads into.
  */
 function uploadOf(
@@ -417,13 +418,34 @@ function uploadOf(
   const from = plan.steps.find((s) => s.browser?.upload === into.id);
   const target = into.open ? openInApp(into.open.href) : null;
   if (!from?.browser || !target) return null;
-  const identity = from.browser.identity;
-  const field =
-    from.browser.field ?? (identity ? identitySlot(identity.seat, identity.lane) : undefined);
+  const { field: named, seat, identity } = from.browser;
+  const field = named
+    ? formSlot(named, seat)
+    : identity && identitySlot(identity.seat, identity.lane);
   const kind = setup ?? from.outside?.integration;
   return field && kind
     ? { kind, field, path: target.path, query: target.query, plan: plan.plan_id, step: into.id }
     : null;
+}
+
+/** What a step asks, in the engine's words or an installed integration's, every sentence of it. */
+function StepWords({ step }: { step: AssistantPlanStep }) {
+  const says = step.says ?? [];
+  return (
+    <>
+      {step.text && <Caption>{step.text}</Caption>}
+      {says.length === 1 && <Caption>{says[0]}</Caption>}
+      {says.length > 1 && (
+        <ol className="plan-card-says">
+          {says.map((line, i) => (
+            <li key={i}>
+              <Caption>{line}</Caption>
+            </li>
+          ))}
+        </ol>
+      )}
+    </>
+  );
 }
 
 /** The file waiting for `slot`'s plan step, read again whenever one is handed over, saved or let go. */
@@ -2864,7 +2886,7 @@ function StepBody({
   }
   const held = changed && <Caption tone="secondary">{changed}</Caption>;
   const active = state !== "waiting";
-  const text = step.text && <Caption>{step.text}</Caption>;
+  const text = <StepWords step={step} />;
   const verify = step.verify && (
     <Caption tone="secondary">How it is checked: {step.verify}</Caption>
   );
@@ -3057,8 +3079,8 @@ function StepBody({
           {run}
           {active && (
             <Actions>
-              {/* NO PAGE OF THE VENDOR'S to link: Crewlet's own, which shows the step's links. */}
-              {!step.outside && open(step.open)}
+              {/* CREWLET'S OWN PAGE, where the vendor's is none or not enough: it shows the step's links. */}
+              {open(step.open)}
               {check}
               {skip}
             </Actions>
@@ -3170,7 +3192,7 @@ function RunnerStep({
     <Task current>
       {written}
       {act.kind === "browser" && step.outside && <OutsideCard card={step.outside} link={false} />}
-      {step.text && <Caption>{step.text}</Caption>}
+      <StepWords step={step} />
       {runner.held && runner.changed && <Caption tone="secondary">{runner.changed}</Caption>}
       {act.kind === "save_key" && (
         <Caption tone="secondary">

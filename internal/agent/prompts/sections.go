@@ -587,9 +587,9 @@ func BuildEscalationSection(availableTools []string, asksNobody bool) []string {
 		// do with the step a person would decide is to leave it undone and say so,
 		// never to choose for them.
 		return []string{heading, "An email started this work, so nobody is asked in it: every question to a " +
-			"person is refused, one for their approval or for access included. Don't choose for them either: " +
-			"finish what doesn't depend on it, and say in `" + toolname.SubmitWork + "` what you left undone and " +
-			"whose decision it is."}
+			"person is refused, one for their approval or for access included. Don't choose for them either, and " +
+			"change nothing the work doesn't ask for: finish what doesn't depend on it, and say in `" +
+			toolname.SubmitWork + "` what you left undone and whose decision it is."}
 	}
 	if !slices.Contains(availableTools, escalationTool) {
 		return nil

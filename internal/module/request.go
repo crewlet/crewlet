@@ -508,7 +508,7 @@ func (a at) json(s spot, depth int) JSON {
 		}
 		return JSON{plain: json.Number(a.node.Value)}
 	}
-	s.alone = true
+	s.alone, s.body = true, true
 	t := a.template(maxText, s)
 	return JSON{kind: jsonText, text: &t}
 }
@@ -559,13 +559,6 @@ func (a at) auth(name string) Auth {
 		a.fail("has {jwt} in the query, and by jwt.request the token says what the query holds: send it in a header")
 	}
 	return auth
-}
-
-// hmac reads a hash of one value under another, beside the credential of a request.
-func (a at) hmac(s spot) *HMAC {
-	var h HMAC
-	a.object(h.keys(s, s), "hash", "signs", "secret", "value")
-	return &h
 }
 
 // sigv4 reads whose key signs a request whole, and what for.

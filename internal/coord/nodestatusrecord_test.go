@@ -724,7 +724,7 @@ func TestAStatusRecordCarriesItsGrowthSignals(t *testing.T) {
 	t.Parallel()
 	since := time.Date(2026, 11, 20, 9, 0, 0, 7, time.UTC)
 	want := coord.NodeStatusRecord{Node: "n1", Epoch: 2, At: since, Growth: &coord.GrowthSignals{
-		ClockSkews: []coord.GrowthClockSkew{{Product: "appstoreconnect", Vendor: "Apple", OffsetSeconds: 95,
+		ClockSkews: []coord.GrowthClockSkew{{Product: "appleads", Vendor: "Apple", OffsetSeconds: 95,
 			Since: since}},
 		Deprecations: []coord.GrowthDeprecation{{Product: "metaads", Version: "v23.0",
 			Retires: time.Date(2027, 2, 1, 0, 0, 0, 0, time.UTC), Since: since},
@@ -896,14 +896,14 @@ func TestAStatusRecordCarriesWhatTheBoxesOnKubernetesUse(t *testing.T) {
 		pods coord.BoxPods
 		says string
 	}{
-		"every figure": {coord.BoxPods{At: at, Runs: 5, Checks: 1, Measured: 4, Cores: new(3.25),
+		"every figure": {coord.BoxPods{At: at, Runs: 5, Checks: 1, Questions: 2, Measured: 4, Cores: new(3.25),
 			Memory: new(int64(1<<53 + 1)), Quota: &coord.BoxQuota{Pods: &coord.QuotaTaken{Used: 6, Hard: 20},
 				RequestsMemory: &coord.QuotaTaken{Used: 6 << 30, Hard: 40 << 30}}},
-			`"runs":5,"checks":1,"measured":4,"cores":3.25,"memory_bytes":9007199254740993,"quota":{"pods":` +
+			`"runs":5,"checks":1,"questions":2,"measured":4,"cores":3.25,"memory_bytes":9007199254740993,"quota":{"pods":` +
 				`{"used":6,"hard":20},"requests_memory_bytes":{"used":6442450944,"hard":42949672960}}`},
-		"none measured, their quota not read": {coord.BoxPods{At: at, Runs: 2}, `"runs":2,"checks":0,"measured":0`},
+		"none measured, their quota not read": {coord.BoxPods{At: at, Runs: 2}, `"runs":2,"checks":0,"questions":0,"measured":0`},
 		"none open, in a namespace with no quota": {coord.BoxPods{At: at, Cores: new(0.0), Memory: new(int64(0)),
-			Quota: &coord.BoxQuota{}}, `"runs":0,"checks":0,"measured":0,"cores":0,"memory_bytes":0,"quota":{}`},
+			Quota: &coord.BoxQuota{}}, `"runs":0,"checks":0,"questions":0,"measured":0,"cores":0,"memory_bytes":0,"quota":{}`},
 	} {
 		want := coord.NodeStatusRecord{Node: "n1", Epoch: 2, At: at, BoxPods: &c.pods}
 		if got := recorded(t, want); !reflect.DeepEqual(got, want) {

@@ -46,16 +46,21 @@ func (p *Provider) openGate(ctx context.Context, seat string, checkout *Checkout
 	}
 	cfg.Refused, cfg.Failed = told("harness_web_refused"), told("harness_web_failed")
 	if p.box != nil {
-		// THE WAY OUT IS THIS MACHINE'S, through whatever proxy that has.
-		route := hostbox.Inherit()
-		maps.Copy(route, cfg.Env)
-		cfg.Env = route
+		cfg.Env = wayOut(cfg.Env)
 	}
 	gate, err := webgate.Open(ctx, cfg)
 	if err != nil {
 		return callGate{}, err
 	}
 	return callGate{gate: gate}, nil
+}
+
+// wayOut is env, a run's in a box, over this machine's: its calls leave from here, through
+// whatever proxy that has.
+func wayOut(env map[string]string) map[string]string {
+	way := hostbox.Inherit()
+	maps.Copy(way, env)
+	return way
 }
 
 // reach is what a call may reach beside the public internet: every address in its

@@ -54,9 +54,11 @@ const (
 	kubeAnnotateTurn   = "crewlet.ai/box-turn"
 	kubeAnnotateCheck  = "crewlet.ai/box-check"
 	kubeAnnotateSeat   = "crewlet.ai/box-seat"
-	// kubeForRun and kubeForCheck are what kubeLabelFor says a box is for.
-	kubeForRun   = "run"
-	kubeForCheck = "check"
+	// What kubeLabelFor says a box is for: an agent's run, a change's check, or a question
+	// to Ask Crewlet, in a box with no network (kube_closed.go).
+	kubeForRun      = "run"
+	kubeForCheck    = "check"
+	kubeForQuestion = "question"
 )
 
 // kubeStartBudget bounds how long a box's pod may take to be ready: a node
@@ -684,18 +686,71 @@ func (k *KubeBoxes) watchPod(ctx context.Context, name, rv string, done func(*co
 	}
 }
 
-// pod is the box pod named name for spec, sized size for seat, as
-// docs/reference/box-pods.md in the operator writes it: the plain box image
-// sleeping out its deadline under the pod's pause process, which shares its
+// kubePod is what a box's pod is made with beside what every one has ([KubeBoxes.podOf]).
+type kubePod struct {
+	name, purpose string
+	annotations   map[string]string
+	command       []string
+	env           []corev1.EnvVar
+	// dir is its command's directory, "" for the image's own.
+	dir string
+	// grace is how many seconds its processes have to end once it is deleted.
+	grace            int64
+	requests, limits KubeSize
+	volumes          []corev1.Volume
+	mounts           []corev1.VolumeMount
+}
+
+func (p *kubePod) mount(v corev1.Volume, at string) {
+	p.volumes = append(p.volumes, v)
+	p.mounts = append(p.mounts, corev1.VolumeMount{Name: v.Name, MountPath: at})
+}
+
+// podOf is p as the API server is asked for it, as docs/reference/box-pods.md in the
+// operator writes it: the plain box image under the pod's pause process, which shares its
 // process namespace so it reaps what a box's exec leaves behind.
-func (k *KubeBoxes) pod(name string, spec Spec, seat uuid.UUID, size KubeSize,
-	claim *corev1.PersistentVolumeClaim) *corev1.Pod {
+func (k *KubeBoxes) podOf(p kubePod) *corev1.Pod {
 	yes, no := true, false
 	user := int64(KubeBoxUser)
 	deadline := int64(k.opts.MaxRunSeconds)
-	grace := int64(10)
-	annotations := map[string]string{kubeLabelOwner: k.opts.Owner}
+	p.annotations[kubeLabelOwner] = k.opts.Owner
+	var runtimeClass *string
+	if k.opts.RuntimeClass != "" {
+		runtimeClass = &k.opts.RuntimeClass
+	}
+	return &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: p.name, Annotations: p.annotations, Labels: map[string]string{
+			kubeLabelManagedBy: "crewlet", kubeLabelComponent: "box", kubeLabelOwner: k.owner, kubeLabelFor: p.purpose,
+		}},
+		Spec: corev1.PodSpec{
+			RuntimeClassName: runtimeClass, NodeSelector: k.opts.NodeSelector, Tolerations: k.opts.Tolerations,
+			ActiveDeadlineSeconds: &deadline, RestartPolicy: corev1.RestartPolicyNever,
+			AutomountServiceAccountToken: &no, EnableServiceLinks: &no, ShareProcessNamespace: &yes,
+			TerminationGracePeriodSeconds: &p.grace,
+			SecurityContext: &corev1.PodSecurityContext{
+				RunAsNonRoot: &yes, RunAsUser: &user, RunAsGroup: &user, FSGroup: &user,
+				SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
+			},
+			Containers: []corev1.Container{{
+				Name: kubeContainer, Image: k.opts.Image, Command: p.command, WorkingDir: p.dir, Env: p.env,
+				Resources: corev1.ResourceRequirements{Requests: kubeQuantities(p.requests), Limits: kubeQuantities(p.limits)},
+				SecurityContext: &corev1.SecurityContext{
+					AllowPrivilegeEscalation: &no, ReadOnlyRootFilesystem: &yes,
+					Capabilities: &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
+				},
+				VolumeMounts: p.mounts,
+			}},
+			Volumes: p.volumes,
+		},
+	}
+}
+
+// pod is the box pod named name for spec, sized size for seat, sleeping out its deadline.
+func (k *KubeBoxes) pod(name string, spec Spec, seat uuid.UUID, size KubeSize,
+	claim *corev1.PersistentVolumeClaim) *corev1.Pod {
+	purpose, annotations := kubeForRun, map[string]string{}
 	if spec.Check != "" {
+		purpose = kubeForCheck
 		annotations[kubeAnnotateCheck] = spec.Check
 	} else {
 		annotations[kubeAnnotateTurn] = spec.TurnID
@@ -718,44 +773,16 @@ func (k *KubeBoxes) pod(name string, spec Spec, seat uuid.UUID, size KubeSize,
 		homeVolume = corev1.Volume{Name: "home", VolumeSource: corev1.VolumeSource{
 			PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: claim.Name}}}
 	}
-	var runtimeClass *string
-	if k.opts.RuntimeClass != "" {
-		runtimeClass = &k.opts.RuntimeClass
+	pod := kubePod{
+		name: name, purpose: purpose, annotations: annotations,
+		command: []string{"sleep", strconv.Itoa(k.opts.MaxRunSeconds)},
+		env:     []corev1.EnvVar{{Name: "HOME", Value: DefaultHome}},
+		grace:   10, requests: size, limits: k.opts.Ceiling,
 	}
-	return &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: name, Labels: k.labels(spec), Annotations: annotations},
-		Spec: corev1.PodSpec{
-			RuntimeClassName: runtimeClass, NodeSelector: k.opts.NodeSelector, Tolerations: k.opts.Tolerations,
-			ActiveDeadlineSeconds: &deadline, RestartPolicy: corev1.RestartPolicyNever,
-			AutomountServiceAccountToken: &no, EnableServiceLinks: &no, ShareProcessNamespace: &yes,
-			TerminationGracePeriodSeconds: &grace,
-			SecurityContext: &corev1.PodSecurityContext{
-				RunAsNonRoot: &yes, RunAsUser: &user, RunAsGroup: &user, FSGroup: &user,
-				SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
-			},
-			Containers: []corev1.Container{{
-				Name: kubeContainer, Image: k.opts.Image,
-				Command: []string{"sleep", strconv.Itoa(k.opts.MaxRunSeconds)},
-				Env:     []corev1.EnvVar{{Name: "HOME", Value: DefaultHome}},
-				Resources: corev1.ResourceRequirements{
-					Requests: kubeQuantities(size),
-					Limits:   kubeQuantities(k.opts.Ceiling),
-				},
-				SecurityContext: &corev1.SecurityContext{
-					AllowPrivilegeEscalation: &no, ReadOnlyRootFilesystem: &yes,
-					Capabilities: &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
-				},
-				VolumeMounts: []corev1.VolumeMount{
-					{Name: "home", MountPath: DefaultHome},
-					{Name: "tmp", MountPath: "/tmp"},
-					{Name: "state", MountPath: KubeBoxStateDir},
-				},
-			}},
-			Volumes: []corev1.Volume{
-				homeVolume, empty("tmp"), empty("state"),
-			},
-		},
-	}
+	pod.mount(homeVolume, DefaultHome)
+	pod.mount(empty("tmp"), "/tmp")
+	pod.mount(empty("state"), KubeBoxStateDir)
+	return k.podOf(pod)
 }
 
 // kubeSeat is the seat spec's box is sized for: a run's, never a check's,
@@ -769,16 +796,6 @@ func kubeSeat(spec Spec) uuid.UUID {
 		return uuid.Nil
 	}
 	return seat
-}
-
-func (k *KubeBoxes) labels(spec Spec) map[string]string {
-	purpose := kubeForRun
-	if spec.Check != "" {
-		purpose = kubeForCheck
-	}
-	return map[string]string{
-		kubeLabelManagedBy: "crewlet", kubeLabelComponent: "box", kubeLabelOwner: k.owner, kubeLabelFor: purpose,
-	}
 }
 
 func kubeQuantities(s KubeSize) corev1.ResourceList {
@@ -939,6 +956,9 @@ func podOutOfMemory(p *corev1.Pod) bool {
 // follows must not hide.
 func (k *KubeBoxes) podEndSaid(p *corev1.Pod) string {
 	switch {
+	case podOutOfMemory(p) && p.Labels[kubeLabelFor] == kubeForQuestion:
+		return fmt.Sprintf("the box reached its limit of %d MiB of memory and the kernel ended it",
+			kubeMiB(*p.Spec.Containers[0].Resources.Limits.Memory()))
 	case podOutOfMemory(p):
 		return fmt.Sprintf("the box reached its memory ceiling of %d MiB (providers.sandbox.kubernetes.ceiling) "+
 			"and the kernel ended it", k.opts.Ceiling.MemoryMiB)

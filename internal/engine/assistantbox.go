@@ -19,10 +19,10 @@ import (
 	"github.com/crewlet/crewlet/internal/textcut"
 )
 
-// ASK CREWLET'S BOX (ADR-3944). Each run of a question goes into a container of its own,
-// closed to everything but its model and the engine's tools, where the model's entry has a
-// seat's runs made in one ([config.Company.AssistantBoxProblem]) and this node makes one
-// now.
+// ASK CREWLET'S BOX (ADR-3944). Each run of a question goes into a box of its own, closed to
+// everything but its model and the engine's tools: a container where the model's entry has a
+// seat's runs made in one, a pod (questionpods.go) where it has them made in the cluster
+// ([config.Company.AssistantBoxProblem]), and none where this node makes none now.
 //
 // A QUESTION IS ANSWERED EITHER WAY, and waits for none of it: not for room beside the
 // agents' runs, nor for an image, nor for a runtime that has just failed. Without a box a
@@ -51,10 +51,10 @@ const (
 // errNoQuestionRoom is a box that this node has no memory for beside its agents' runs.
 var errNoQuestionRoom = errors.New("this server has no memory free for one right now")
 
-// answersInBox reports whether this node answers c's questions from a box, as far as c
+// answersInBox reports whether this node answers c's questions from a box on it, as far as c
 // says: it takes questions, and it is one of the nodes that make agents' boxes.
 func (e *Engine) answersInBox(c *config.Company) bool {
-	return e.profile.RunsIngress() && e.profile.RunsSeats() && len(c.AssistantBoxes()) > 0
+	return e.profile.RunsIngress() && e.profile.RunsSeats() && len(c.AssistantBoxes(config.PlacementContainer)) > 0
 }
 
 // questionRun is an entry of Ask Crewlet's model, whose runs go into a box where there is
@@ -90,36 +90,57 @@ func (r questionRun) Model() string { return r.plain.Model() }
 // for by a run without one: anything else has been answered, or has failed as it would have
 // there.
 func (r questionRun) Complete(ctx context.Context, req llm.Request) (*llm.Completion, error) {
-	run, cell, why := r.inBox()
+	run, none, why := r.inBox()
 	if why == "" {
 		comp, err := run.Complete(ctx, r.box.Within(req))
-		none, ok := errors.AsType[*harness.NoBoxError](err)
+		failed, ok := errors.AsType[*harness.NoBoxError](err)
 		if !ok || ctx.Err() != nil {
 			return comp, err
 		}
-		why = r.e.noQuestionBox(ctx, r.c.questionBoxes, cell, r.key, none.Cause)
+		why = none(ctx, failed.Cause)
 	}
 	return r.plain.Complete(ctx, r.box.Without(req, why))
 }
 
-// inBox is r's entry with its runs in a box, and the backend that makes that, or why there
-// is none.
-func (r questionRun) inBox() (run llm.Provider, cell *sandbox.Local, why string) {
+// inBox is r's entry with its runs in a box, and what its model is told where one came to
+// nothing for cause; or why there is none.
+func (r questionRun) inBox() (run llm.Provider, none func(ctx context.Context, cause error) string, why string) {
 	if why = r.c.Config.AssistantBoxProblem(r.key); why != "" {
 		return nil, nil, why
 	}
-	cell, ok := r.c.catalogue.ClosedBoxes()
-	if !ok || !r.e.profile.RunsSeats() {
-		return nil, nil, "this server makes no boxes: its agents' run on others"
-	}
-	if why = r.c.questionBoxes.resting(r.key); why != "" {
+	open, none, why := r.cell()
+	if why != "" {
 		return nil, nil, why
 	}
-	run, err := r.boxed(r.plain, harness.Box{Open: r.e.openQuestionBox(cell), Files: r.box.Files})
+	run, err := r.boxed(r.plain, harness.Box{Open: open, Files: r.box.Files})
 	if err != nil {
 		return nil, nil, err.Error()
 	}
-	return run, cell, ""
+	return run, none, ""
+}
+
+// cell is what opens a box of r's entry in the cell that it has its runs in, with inBox's
+// none and why.
+func (r questionRun) cell() (open func(context.Context, harness.BoxNeeds) (harness.OpenBox, error),
+	none func(context.Context, error) string, why string) {
+	pods, inCluster := r.c.catalogue.ClosedPods()
+	containers, here := r.c.catalogue.ClosedBoxes()
+	switch asks := r.c.Config.EntryCell(r.key); {
+	case r.e.profile.RunsSeats() && asks == config.PlacementKubernetes && inCluster:
+		return func(ctx context.Context, needs harness.BoxNeeds) (harness.OpenBox, error) {
+			return r.e.questionPods.take(ctx, pods, needs)
+		}, func(_ context.Context, cause error) string { return whyNoBox(cause) }, ""
+	case r.e.profile.RunsSeats() && asks == config.PlacementContainer && here:
+		return r.e.openQuestionBox(containers), func(ctx context.Context, cause error) string {
+			return r.e.noQuestionBox(ctx, r.c.questionBoxes, containers, r.key, cause)
+		}, r.c.questionBoxes.resting(r.key)
+	}
+	return nil, nil, "this server makes no boxes: its agents' run on others"
+}
+
+// whyNoBox is cause as a model is told it.
+func whyNoBox(cause error) string {
+	return textcut.Within(redact.Secrets(cause.Error()), questionBoxWhy)
 }
 
 // openQuestionBox opens a run's box on cell. A CONTAINER HAS NO NETWORK AT ALL, so there is
@@ -145,9 +166,13 @@ func (e *Engine) startQuestionBox(cell *sandbox.Local, dirs []string) boxrun.Exe
 			return errNoQuestionRoom
 		}
 		defer release()
-		return cell.RunClosed(ctx, sandbox.ClosedSpec{Dirs: dirs, FilesBytes: questionBoxFiles,
-			MemoryBytes: nodebudget.AssistantBox}, argv, stdin, stdout, stderr)
+		return cell.RunClosed(ctx, closedQuestionSpec(dirs), argv, stdin, stdout, stderr)
 	}
+}
+
+// closedQuestionSpec is a box that has dirs, whichever cell makes it.
+func closedQuestionSpec(dirs []string) sandbox.ClosedSpec {
+	return sandbox.ClosedSpec{Dirs: dirs, FilesBytes: questionBoxFiles, MemoryBytes: nodebudget.AssistantBox}
 }
 
 // roomForQuestion holds the memory of one question's box until release: what the node keeps
@@ -186,18 +211,20 @@ func (e *Engine) noQuestionBox(ctx context.Context, boxes *questionBoxes, cell *
 		e.fetchQuestionImage(boxes, cell) //nolint:contextcheck // under the engine's own lifetime: the image is for the questions after this one
 		return why
 	}
-	why := textcut.Within(redact.Secrets(cause.Error()), questionBoxWhy)
+	why := whyNoBox(cause)
 	log.WarnContext(ctx, "assistant_box_not_made", "provider", key, "error", why, "detail",
 		"Ask Crewlet answers without a shell of its own, and tries again with a question after a minute")
 	return boxes.rest(key, "the last one could not be made: "+why)
 }
 
-// prepareQuestionBoxes has this machine hold the image of c's boxes for questions, for the
-// first question to find it here.
+// prepareQuestionBoxes readies c's boxes for its questions: this machine holds the image of
+// those on it, for the first question to find it here, and those in the cluster are c's from
+// now on.
 func (e *Engine) prepareQuestionBoxes(c *Company) {
 	if cell, ok := c.catalogue.ClosedBoxes(); ok && e.answersInBox(c.Config) {
 		e.fetchQuestionImage(c.questionBoxes, cell)
 	}
+	e.questionPods.follow(e.questionPodSpec(c))
 }
 
 // fetchQuestionImage fetches in the background the image that boxes are made from by cell,

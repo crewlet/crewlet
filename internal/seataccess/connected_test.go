@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -303,6 +304,21 @@ func TestAnAgentsLevelAtAConnection(t *testing.T) {
 	}
 	if got := c.Roles[0].Integrations.Connections["desk"].Level; got != "run" {
 		t.Errorf("set to run, the document has %q", got)
+	}
+}
+
+// PERMISSIONS ARE WRITTEN TO THE AGENT'S PART OF THE CONNECTION, and none leaves no empty
+// setting behind.
+func TestPermissionsAreWrittenToTheAgentsPart(t *testing.T) {
+	t.Parallel()
+	c := levelledDesk(t, "", true)
+	for _, want := range []seataccess.Permissions{{"contents": module.PermissionWrite}, nil} {
+		if err := seataccess.SetDesired(&c.Roles[0], desk, seataccess.Desired{Enabled: true, Permissions: want}); err != nil {
+			t.Fatal(err)
+		}
+		if got := c.Roles[0].Integrations.Connections["desk"].Permissions; !maps.Equal(got, want) || (got == nil) != (want == nil) {
+			t.Errorf("set to %v, the document has %v", want, got)
+		}
 	}
 }
 

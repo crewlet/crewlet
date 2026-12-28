@@ -177,13 +177,13 @@ describe("a gesture that needs a fresher proof", () => {
     let asked: Promise<boolean> = Promise.resolve(true);
     act(() => {
       asked = confirmStepUp(
-        "Requested by Ask Crewlet to save the App Store Connect key for Growth",
+        "Requested by Ask Crewlet to check Growth's own account at Meta Ads Manager",
       );
     });
     const dialog = await screen.findByRole("dialog", { name: "Confirm it’s you" });
     expect(
       within(dialog).getByText(
-        "Requested by Ask Crewlet to save the App Store Connect key for Growth",
+        "Requested by Ask Crewlet to check Growth's own account at Meta Ads Manager",
       ),
     ).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));

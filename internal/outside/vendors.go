@@ -22,8 +22,6 @@ const (
 	GoogleCloudCredentialURL = GoogleCloudConsoleURL + "apis/credentials"
 	GoogleCloudAudienceURL   = GoogleCloudConsoleURL + "auth/audience"
 
-	AppStoreConnectURL = "https://appstoreconnect.apple.com/"
-
 	AWSConsoleURL = "https://console.aws.amazon.com/"
 	AWSStacksURL  = AWSConsoleURL + "cloudformation/home"
 
@@ -359,22 +357,6 @@ var vendors = sync.OnceValue(func() Set {
 				}
 				return Values{"app_id": one(deref, c.Integrations.MetaAds.AppID)}
 			},
-		},
-		{
-			Kind: "app_store_connect", Hosts: []string{"appstoreconnect.apple.com"}, Values: none,
-			Roots: []Root{
-				{ID: "home", Label: []string{"App Store Connect"}, URL: AppStoreConnectURL},
-				{ID: "console", Label: []string{"App Store Connect"}, URL: AppStoreConnectURL, Tail: true},
-			},
-			Places: []Place{
-				{ID: "apps", Root: "console", Tail: "apps", Label: []string{"App Store Connect", "Apps"}},
-				{ID: "users", Root: "console", Tail: "access/users", Label: []string{"App Store Connect", "Users and Access"}},
-				{ID: "api_keys", Root: "console", Tail: "access/integrations/api",
-					Label: []string{"App Store Connect", "Users and Access", "Integrations"}},
-				{ID: "agreements", Root: "console", Tail: "business",
-					Label: []string{"App Store Connect", "Business"}},
-			},
-			Deny: []string{"login", "logout"},
 		},
 		{
 			Kind: "apple_ads", Hosts: []string{"ads.apple.com"}, Values: none,

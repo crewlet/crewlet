@@ -82,6 +82,11 @@ type Ask struct {
 	// ([PendingRun.HeldCall]), its LaunchID the job's.
 	Held *HeldCall
 
+	// Prompt is the prompt of the job's harness the question puts to a person,
+	// nil for every other ask: its Decision is [PromptDecision]. Recorded on the
+	// row as [PendingRun.HarnessPrompt], its Job the job's.
+	Prompt *HarnessPrompt
+
 	// Wait is the run `wait_for_run` parks the job until, nil for a question
 	// put to a person (ADR-0176): its Question is the engine's words, it is put
 	// to nobody (To and Decision empty), and the engine answers it once that run
@@ -114,13 +119,13 @@ type Ask struct {
 // carry it (`question`, `options[0].label`, `recommended`): the ask's own
 // fields ([Ask.ValidateOwn]) and its decision's. Nothing is trimmed,
 // defaulted or cut. The run's own question is held to the recommendation
-// ([decision.Decision.ValidateRecommendedAt]); a held call's is the engine's
-// approval, with no view to recommend, held to the shape alone.
+// ([decision.Decision.ValidateRecommendedAt]); a held call's and a prompt's
+// are the engine's, with no view to recommend, held to the shape alone.
 func (a Ask) Validate() error {
 	found := a.ownFaults()
 	if a.Decision != nil {
 		validate := a.Decision.ValidateRecommendedAt
-		if a.Held != nil {
+		if a.Held != nil || a.Prompt != nil {
 			validate = a.Decision.ValidateAt
 		}
 		if err := validate(""); err != nil {
@@ -139,7 +144,7 @@ func (a Ask) ownFaults() []error {
 	if a.Call != nil {
 		found := a.Call.validate()
 		if a.Question != "" || a.Context != "" || a.To != "" || a.Branch != "" || a.Decision != nil ||
-			a.Held != nil || a.Wait != nil || a.Meet != nil {
+			a.Held != nil || a.Prompt != nil || a.Wait != nil || a.Meet != nil {
 			found = append(found, fieldRefusal("call", "is a park on the job's own call, which asks "+
 				"nothing else"))
 		}
@@ -168,6 +173,13 @@ func (a Ask) ownFaults() []error {
 			"accepts (or is not UTF-8, or is past %d bytes): name the branch exactly as you "+
 			"pushed it, or leave it out", a.Branch, gitref.MaxBranchBytes)))
 	}
+	if a.Prompt != nil {
+		found = append(found, a.Prompt.validate(a.Decision)...)
+		if a.Held != nil || a.Wait != nil || a.Meet != nil || a.Branch != "" {
+			note(fieldRefusal("prompt", "is a prompt of the run's harness on an ask that is also another "+
+				"question"))
+		}
+	}
 	switch {
 	case a.Meet != nil:
 		// A WAIT IN A MEET IS PUT TO NOBODY, as a wait on a run is: the next
@@ -185,6 +197,8 @@ func (a Ask) ownFaults() []error {
 		}
 	case a.Held != nil:
 		found = append(found, a.Held.validate(a.Decision)...)
+	case a.Prompt != nil:
+		// Its decision is checked above.
 	case a.Decision == nil:
 		// THE RUN'S OWN QUESTION IS A CHOICE, always (ADR-0100): the person
 		// answers it with one press, or in words through "Something else".
@@ -304,7 +318,7 @@ func (r PendingRun) AskedBy(launch string) bool {
 // everything the job asked on its way out gone.
 func withoutQuestion(r PendingRun) PendingRun {
 	r.Question, r.QuestionContext, r.Decision, r.Audience, r.Branch = "", "", nil, "", ""
-	r.HeldCall, r.WaitsFor, r.MeetWait, r.ParkedCalls = nil, nil, nil, nil
+	r.HeldCall, r.HarnessPrompt, r.WaitsFor, r.MeetWait, r.ParkedCalls = nil, nil, nil, nil, nil
 	return r
 }
 

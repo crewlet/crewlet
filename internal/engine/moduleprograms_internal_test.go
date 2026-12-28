@@ -159,18 +159,18 @@ roles: [{name: Ada, integrations: {desk: {enabled: true}}}]
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reads, _ := e.seatReads(t.Context(), "desk", e.Company().Config).(connection.Reads); by.asker == nil || reads.Asker != by.asker {
+	if reads, _ := e.seatReads("desk", e.Company().Config).(connection.Reads); by.asker == nil || reads.Asker != by.asker {
 		t.Error("a sync a person starts asks a program that knows nothing of the last time")
 	}
 
 	// A CHANGE NOBODY SAVED is judged by the connection it would make, and one that
 	// leaves the connection alone by the one that runs.
 	draft := revised(t, e, strings.Replace(settings, "Ada", "Adah", 1), programmedDesk).Config
-	if reads, _ := e.seatReads(t.Context(), "desk", draft).(connection.Reads); reads.Asker != by.asker || reads.Sender != by.caller {
+	if reads, _ := e.seatReads("desk", draft).(connection.Reads); reads.Asker != by.asker || reads.Sender != by.caller {
 		t.Error("a change of something else has an asker and a sender of its own")
 	}
 	draft = revised(t, e, strings.Replace(settings, vendor.URL, "https://another.example.com", 1), programmedDesk).Config
-	if reads, _ := e.seatReads(t.Context(), "desk", draft).(connection.Reads); reads.Asker == nil || reads.Asker == by.asker || reads.Sender == by.caller {
+	if reads, _ := e.seatReads("desk", draft).(connection.Reads); reads.Asker == nil || reads.Asker == by.asker || reads.Sender == by.caller {
 		t.Error("another address of the desk is judged by what the one that runs says")
 	}
 }
@@ -246,6 +246,52 @@ func TestADisconnectTakesAProgramsWebhookAway(t *testing.T) {
 	e.refreshSecrets(t.Context())
 	if now, _ := e.LookupSecret(signer); now != "" || !slices.Equal(sent, []string{"DELETE /api/hooks sk-1 " + address}) {
 		t.Errorf("the desk was sent %q, and the engine holds the secret %q", sent, now)
+	}
+}
+
+// A PROGRAM THAT MAKES AN AGENT'S APP IS TOLD WHERE THE APP'S EVENTS GO, which is what it
+// makes the app with, and where people come back to where it sends any. It is told of no
+// address the module's agents do not have, nor on a node that no vendor could reach: the app
+// is then made without.
+func TestAProgramIsToldWhereAnAppsEventsGo(t *testing.T) {
+	t.Parallel()
+	e := connectedEngine(t, "")
+	e.externalBase = "https://crewlet.example.com"
+	var told ask.Addresses
+	(&standInHost{Program: asktest.Program{"change": func(_ context.Context, q asktest.Question) (any, error) {
+		var about ask.ChangeQuestion
+		err := q.Into(&about)
+		told = about.Addresses
+		return ask.ChangeAnswer{}, err
+	}}}).on(e)
+	const public, back = "https://hooks.example.com", "https://crewlet.example.com/trips/desk"
+	visited := strings.Replace(moduletest.Apps(), "    rotates: true\n",
+		"    rotates: true\n    trips: {create: {by: program, label: Create the robot at Acme}}\n", 1)
+	for _, c := range []struct {
+		public, definition string
+		want               ask.Addresses
+	}{
+		{"", moduletest.Apps(), ask.Addresses{}},
+		{public, moduletest.Apps(), ask.Addresses{Webhook: public + "/webhooks/desk/ada"}},
+		{public, moduletest.Robots, ask.Addresses{}},
+		{"", visited, ask.Addresses{Back: back}},
+		{public, visited, ask.Addresses{Back: back, Webhook: public + "/webhooks/desk/ada"}},
+	} {
+		told, e.webhookBase = ask.Addresses{Webhook: "nothing, and was not asked"}, c.public
+		runs(t, e, deskAgents+"integrations: {desk: {}}\n", c.definition)
+		desk, err := e.connection("desk")
+		if err != nil {
+			t.Fatal(err)
+		}
+		by, err := e.moduleSender(desk)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = by.asker.Change(t.Context(), ask.ChangeQuestion{Change: "create", Steps: 1, Agent: ask.Member{Agent: ask.Agent{Handle: "ada"}}},
+			func(context.Context, string, string, string) error { return nil })
+		if err != nil || told != c.want {
+			t.Errorf("reached at %q, the program is told %+v, want %+v (%v)", c.public, told, c.want, err)
+		}
 	}
 }
 
