@@ -13,6 +13,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/accessreview"
 	"github.com/crewlet/crewlet/internal/alarmwake"
@@ -22,6 +25,9 @@ import (
 	"github.com/crewlet/crewlet/internal/confluence"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/mailtext"
+	"github.com/crewlet/crewlet/internal/emailwake"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/gitlab"
@@ -60,7 +66,7 @@ func modulePrompt() notify.Prompt {
 	}
 	fleet := coordmemory.NewFleet()
 	_, prompt, err := notify.NewModule(notify.ModuleOptions{Connection: moduleSource, Definition: definition,
-		Follows: fleet, Counter: fleet, Org: &org.Organization{},
+		Follows: fleet, Counter: fleet, Claims: fleet, Org: &org.Organization{},
 		Setting: func(context.Context, string) (string, bool, error) { return "", false, nil }})
 	if err != nil {
 		panic(err)
@@ -96,6 +102,32 @@ func routedWake(source string, prompt notify.Prompt, eventType string,
 		return deliveredWith(t, o, reg, "swe", oneRoute{source: source, out: routed},
 			prompt, rawDelivery(t, source, map[string]any{"event": eventType}))
 	}
+}
+
+// emailWake delivers an email that a stranger wrote.
+func emailWake(t *testing.T, o *org.Organization, reg *notify.Registry, said string) *events.Event {
+	t.Helper()
+	return deliveredWith(t, o, reg, "swe", emailwake.Parser{}, emailwake.Prompt{},
+		emailDelivery(t, email.Party{Who: email.WhoOutsider, Proof: "DKIM"}, "mallory@example.com", said))
+}
+
+// emailDelivery is an email to swe that party wrote from the address from, as the loop of a
+// mail server hands it over.
+func emailDelivery(t *testing.T, party email.Party, from, said string) *events.Event {
+	t.Helper()
+	var err error
+	if party.Address, err = mailtext.ParseAddress(from); err != nil {
+		t.Fatal(err)
+	}
+	id := uuid.Must(uuid.NewV7())
+	w, err := emailwake.Encode(emailwake.Of(email.Message{ID: id, Thread: id, Agent: "swe",
+		State: email.StateAccepted, Party: party, At: time.Now()}, said, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev := events.New(w, events.NewTrace())
+	ev.Source = emailwake.Source
+	return ev
 }
 
 // wakeSurfaces is every source a seat can be woken from, keyed by source.
@@ -180,6 +212,8 @@ func wakeSurfaces() map[string]wakeSurface {
 				atlaswake.KindField:    "service",
 				atlaswake.ChangesField: "alerting",
 			}), provenance.SourceAtlas},
+		// AN EMAIL IS A STRANGER'S, whom its address names and nobody vouches for.
+		emailwake.Source: {emailwake.Prompt{}, emailWake, provenance.SourceEmail},
 		// A MODULE'S WRITER is known by an account at an app the engine
 		// knows nothing of, so its words are a stranger's until one is.
 		moduleSource: {modulePrompt(), routedWake(moduleSource, modulePrompt(), "Somebody commented",
@@ -207,9 +241,10 @@ func TestEveryWakeSurfaceFencesWhatSomebodyWrote(t *testing.T) {
 
 	// THE ALARMS' SOURCE IS THE ENGINE'S TOO, and no first-party surface:
 	// a node's alarm transition names no sender (internal/alarmwake), so it
-	// is no namespace of handles, and is listed here by itself.
+	// is no namespace of handles, and is listed here by itself. So is an
+	// email's, whose senders are addresses out in the world.
 	want := map[string]bool{promptlessSource: true, moduleSource: true, alarmwake.Source: true,
-		accessreview.Source: true, atlaswake.Source: true}
+		accessreview.Source: true, atlaswake.Source: true, emailwake.Source: true}
 	for _, source := range firstPartySources {
 		want[source] = true
 	}

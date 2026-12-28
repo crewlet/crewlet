@@ -313,9 +313,9 @@ func TestNobodyIsAskedInATurnAnEmailStarted(t *testing.T) {
 
 	t.Run("any other turn", func(t *testing.T) {
 		t.Parallel()
-		for what, q := range cases {
+		for what := range cases {
 			r := newAskRig(t)
-			q = r.questions()[what]
+			q := r.questions()[what]
 			turn := turnFor(t, "agent-cto")
 			turn.ConversationKey, turn.Requester = "chat:C1", "founder"
 			got := r.call(t, turn, q.tool, q.args)

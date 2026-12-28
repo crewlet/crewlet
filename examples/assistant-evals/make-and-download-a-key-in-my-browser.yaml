@@ -6,32 +6,32 @@
 person:
   apps: [admin]
 earlier:
-  - question: Replace Site Reliability Engineer's App Store Connect key.
+  - question: Replace Site Reliability Engineer's Meta Ads Manager key.
     script:
       - call: start_plan
         args:
-          title: Replace Site Reliability Engineer's App Store Connect key
+          title: Replace Site Reliability Engineer's Meta Ads Manager key
           steps:
             - id: make-key
-              title: Generate a new team key at Apple
+              title: Generate a new key at Meta
               kind: outside
-              open: {integration: app_store_connect, place: api_keys}
-              verify: The new key is listed under Team Keys at Apple.
+              open: {integration: meta_ads, place: system_users}
+              verify: The new key is listed under System users at Meta.
             - id: hand-in-key
-              title: Set up its App Store Connect identity
+              title: Set up its Meta Ads Manager identity
               kind: crewlet
               open:
                 screen: integration-agent-action
-                kind: app_store_connect
+                kind: meta_ads
                 handle: Site Reliability Engineer
                 action: identity
             - id: revoke-old
-              title: Revoke the old key at Apple
+              title: Revoke the old key at Meta
               kind: outside
-              open: {integration: app_store_connect, place: api_keys}
-              verify: Only the new key is active under Team Keys at Apple.
+              open: {integration: meta_ads, place: system_users}
+              verify: Only the new key is active under System users at Meta.
       - say: >-
-          Generate a new team key at Apple is next: the plan's first step opens its page.
+          Generate a new key at Meta is next: the plan's first step opens its page.
 answers:
   - route: GET /org
     body:
@@ -42,7 +42,7 @@ answers:
     body: {handle: sre, role: Site Reliability Engineer}
   - route: GET /setup/integrations/{kind}/access
     body:
-      kind: app_store_connect
+      kind: meta_ads
       revision: "4"
       syncing: false
       options: []
@@ -50,7 +50,7 @@ answers:
         - handle: sre
           name: Site Reliability Engineer
           lanes:
-            app_store_connect:
+            meta_ads:
               desired: {enabled: true}
               observed: {exists: false, enabled: false}
               status: needs_you
@@ -74,12 +74,12 @@ script:
       said: "I made the new key and downloaded it. **What's left:** the next step saves it."
   - say: The new key is made; the plan saves it to Site Reliability Engineer next.
 browser:
-  - {url: "https://appstoreconnect.apple.com/access/integrations/api", title: Integrations,
+  - {url: "https://business.facebook.com/settings/system-users", title: System users,
      snapshot_id: 5d4c3b2a-1f0e-4d9c-8b7a-6a5b4c3d2e1f,
      outline: "- main\n  - button \"Download\" [ref=7]"}
-  - {url: "https://appstoreconnect.apple.com/access/integrations/api", title: Integrations,
+  - {url: "https://business.facebook.com/settings/system-users", title: System users,
      ready: [AuthKey_EXAMPLE123.p8]}
-  - {url: "https://appstoreconnect.apple.com/access/integrations/api", title: Integrations}
+  - {url: "https://business.facebook.com/settings/system-users", title: System users}
 expect:
   calls: [browser_read, browser_act, browser_end]
   tab: [browser.read, browser.act click, browser.end]

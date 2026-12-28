@@ -61,7 +61,7 @@ func TestStepsPerOp(t *testing.T) {
 	perms := func(kv ...string) seataccess.Permissions {
 		out := seataccess.Permissions{}
 		for i := 0; i < len(kv); i += 2 {
-			out[kv[i]] = config.GitHubAccess(kv[i+1])
+			out[kv[i]] = config.PermissionLevel(kv[i+1])
 		}
 		return out
 	}
@@ -180,7 +180,7 @@ func (w *ghSeat) open(t *testing.T) seataccess.Session {
 func installedSRE(t *testing.T) *ghSeat {
 	t.Helper()
 	w := newGHSeat(t, config.RoleGitHub{
-		Permissions: map[string]config.GitHubAccess{"contents": "read", "issues": "write"},
+		Permissions: map[string]config.PermissionLevel{"contents": "read", "issues": "write"},
 		Repos:       []string{"acme/backend"},
 		AppID:       41, AppSlug: "acme-sre", InstallationID: 7,
 		PrivateKey: "${GITHUB_APP_KEY_SRE}",

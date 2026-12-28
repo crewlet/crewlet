@@ -297,6 +297,7 @@ In a turn that an [email](email.md) started, whoever wrote it, and in all work f
 
 - a tool at Needs approval, a vendor's or the engine's own (`ask_to_merge`, `ask_to_deploy`, `ssh_operate`, a growth act);
 - `ask_and_wait`, `request_access` and `ask_to_operate`;
+- a step [its harness itself asks about](code-sandbox.md#what-the-harness-itself-asks), which the harness refuses in its own words, offering no plan mode either;
 - an `ask` to a person on a work item, and a date an item waits until for a person;
 - a comment or a chat message that `asks` and names a person, or is put to one: in a direct conversation, in a room it addresses whole, in answer to their words, or on an artifact they own. One that asks and neither names nor answers an agent is put to whoever reads it, so it is refused too;
 - in a meet, a message that asks an answer of a person who spoke there;
@@ -304,7 +305,7 @@ In a turn that an [email](email.md) started, whoever wrote it, and in all work f
 
 Everything else goes on: news for a person, a question that names a colleague agent, a work item assigned to a person, a change they are asked to review. A message sent through a vendor's own tool says nothing of whether it asks, so the engine can't tell.
 
-The prompt says so in place of how to ask for a decision: finish what doesn't depend on it, and say in the report what was left undone and whose decision it is. "Your access" says in the same way to name what the agent lacks rather than to ask for it, and the reviewer is told that a step left undone and named so is no reason to send the work back. A [browser seat's](code-sandbox.md#what-the-agent-is-told) run is told to leave undone what it would first ask a person for.
+The prompt says so in place of how to ask for a decision: change nothing the work doesn't ask for, finish what doesn't depend on the answer, and say in the report what was left undone and whose decision it is. "Your access" says in the same way to name what the agent lacks rather than to ask for it, and the reviewer is told that a step left undone and named so is no reason to send the work back. A [browser seat's](code-sandbox.md#what-the-agent-is-told) run is told to leave undone what it would first ask a person for.
 
 ### The thread a turn was woken in
 
@@ -565,6 +566,7 @@ stateDiagram-v2
   - A resumed turn whose call was out as the stop landed, and comes back refused for a limit or the budget, has no next round for the fence to close it at: it is settled as stopped there and then, rather than held, and its seat is not parked on the limit.
   - The stop is a decision about the work, not where it runs: a seat that merely moves to another node leaves its executor running.
 - **Answers wait too.** An answer to a parked executor, by chat or by turn, is held behind the pause like the seat's other mail: resuming it is work. A chat reply already recorded as an executor's answer before the pause waits the same way: the coordinator does not retry its resume while the seat is paused, and charges the wait to none of the answer's attempts. So does one that was waiting for a free turn on its node when the pause came.
+- **Emails wait in the company's book of them**, not on the seat's inbox, and are handed over after the resume. Whoever wrote is [answered within 24 hours](email.md#an-email-wakes-its-agent) all the same, by the fixed sentence if need be.
 - **Scheduled runs are skipped, not queued.** A fire that comes due on a paused seat is recorded `skipped_paused` in the dispatch ledger and not sent: a standup held behind a week's pause would otherwise run once for every day of it. The seat's own [follow-ups](scheduling.md#a-seats-follow-ups) wait instead, each firing its latest due tick once after the resume. See [Scheduling](scheduling.md).
 
 ### Steering a running turn

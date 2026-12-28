@@ -40,7 +40,7 @@ const (
 // has answered the writer before. The answer to one of his emails changes it, and the copy
 // that comes next would be judged anew.
 func Prints(a email.Arrival) (same, word [32]byte) {
-	text := sha256.Sum256([]byte(a.Copy))
+	text := a.Printed().Sum
 	address := a.Writer.Address.Key()
 	same = digest(string(a.Kind), address, a.MessageID, a.Date.UTC().Format(time.RFC3339Nano), string(text[:]), string(a.Digest[:]))
 	// The name and the subject are shown to the agent beside the text, so a word is about
@@ -267,7 +267,7 @@ func (t *arriving) context() error {
 // listed system or somebody an agent has answered. At a mail service nobody is known by
 // the domain, which belongs to all its customers, so it never counts for one of them.
 func (t *arriving) knowsDomain() (bool, error) {
-	domain := owner(t.a.Writer.Address.Domain())
+	domain := Owner(t.a.Writer.Address.Domain())
 	if MailService(domain) {
 		return true, nil
 	}
@@ -529,7 +529,7 @@ func (t *arriving) answered() bool {
 func (t *arriving) owes() bool { return t.a.Writer.Who != email.WhoSystem }
 
 // size is what the file of the email takes, which is one for all agents that get a copy.
-func (t *arriving) size() int64 { return t.a.Size + int64(len(t.a.Copy)) }
+func (t *arriving) size() int64 { return t.a.Size + t.a.Printed().Size }
 
 // accept takes the email for the agent of r, or holds it, and gives the other agents a
 // copy. It takes a place for the answer, which nobody else can then use up.
@@ -731,7 +731,7 @@ func (t *arriving) perDay() (email.Room, error) {
 	if !t.strangers {
 		return roomy, nil
 	}
-	if isFull, err := full(ColumnDomain, owner(t.a.Writer.Address.Domain()), fromUnknownDomain); err != nil {
+	if isFull, err := full(ColumnDomain, Owner(t.a.Writer.Address.Domain()), fromUnknownDomain); err != nil {
 		return email.Room{}, err
 	} else if isFull {
 		return later(LimitDomain, t.l.Windows[0].End), nil
@@ -794,7 +794,7 @@ func (t *arriving) shutOut() (email.Room, error) {
 		return email.Room{}, err
 	}
 	if t.strangers {
-		all, err := t.pick(Pick{Column: ColumnDomain, Key: t.key(ColumnDomain, owner(t.a.Writer.Address.Domain())),
+		all, err := t.pick(Pick{Column: ColumnDomain, Key: t.key(ColumnDomain, Owner(t.a.Writer.Address.Domain())),
 			Since: since, States: stoppedStates})
 		if err != nil {
 			return email.Room{}, err

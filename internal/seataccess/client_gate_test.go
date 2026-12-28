@@ -27,6 +27,7 @@ func TestTheDashboardReadsAccessAsTheEngineWritesIt(t *testing.T) {
 	}{
 		{"AccessAnswer", reflect.TypeFor[seataccess.Answer]()},
 		{"AccessOptions", reflect.TypeFor[seataccess.Options]()},
+		{"GrowthBilledAccount", reflect.TypeFor[seataccess.SpendAccount]()},
 		{"AccessLevel", reflect.TypeFor[seataccess.Level]()},
 		{"AccessPermission", reflect.TypeFor[seataccess.PermissionSpec]()},
 		{"AccessSeat", reflect.TypeFor[seataccess.SeatAnswer]()},
@@ -55,6 +56,7 @@ func TestTheDashboardReadsAccessAsTheEngineWritesIt(t *testing.T) {
 		{"AccessStep", reflect.TypeFor[seataccess.Step]()},
 		{"AccessStepOutcome", reflect.TypeFor[seataccess.StepOutcome]()},
 		{"AccessFailure", reflect.TypeFor[seataccess.Failure]()},
+		{"AccessTrip", reflect.TypeFor[seataccess.Trip]()},
 		{"AccessSync", reflect.TypeFor[seataccess.SyncResult]()},
 		{"AccessDraftRequest", reflect.TypeFor[seataccess.Draft]()},
 		{"AccessPlanAnswer", reflect.TypeFor[seataccess.PlanAnswer]()},
@@ -128,8 +130,8 @@ func TestTheDashboardKnowsExactlyTheAccessValues(t *testing.T) {
 		engine []string
 		valid  func(string) bool
 	}{
-		{"GitHubAccess", strs(string(config.GitHubRead), string(config.GitHubWrite)),
-			func(v string) bool { return config.GitHubAccess(v).Valid() }},
+		{"PermissionLevel", strs(string(config.PermissionRead), string(config.PermissionWrite)),
+			func(v string) bool { return config.PermissionLevel(v).Valid() }},
 		{"AccessSeatAction", strs(
 			string(seataccess.ActionRotate), string(seataccess.ActionRemove),
 			string(seataccess.ActionKeep), string(seataccess.ActionRestore),

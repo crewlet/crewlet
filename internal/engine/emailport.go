@@ -427,8 +427,8 @@ func (e *Engine) tryWitnesses(ctx context.Context, c *Company, witnesses [len(em
 	case !tried && last.said.Answer == coord.MailNo:
 		return last.said // Each was reached within the hour, so what has changed since shows after it.
 	case !tried:
-		return coord.MailTest{Answer: coord.MailCantTell, Said: "Whether an agent's container reaches port 25 can't be said: no DNS " +
-			"server says where a mail server is to try it on."}
+		return coord.MailTest{Answer: coord.MailCantTell, Said: "Whether an agent's container reaches port 25 can't be said: no mail " +
+			"server is found to try it on, as while no DNS server answers."}
 	case !met && chosen:
 		now.said = coord.MailTest{Answer: coord.MailCantTell, Said: "Whether an agent's container is kept from port 25 can't be said while " +
 			"this server itself reaches no mail server there."}

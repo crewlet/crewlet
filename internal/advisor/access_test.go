@@ -23,7 +23,7 @@ const accessDoc = "name: Acme\nroles:\n" +
 	"  - name: SRE\n    handle: sre\n    health_tools: true\n"
 
 // pulls is the grant of Pull requests at Read and write.
-var pulls = advisor.GitHubAccessKey(github.PermissionPullRequests, config.GitHubWrite)
+var pulls = advisor.GitHubAccessKey(github.PermissionPullRequests, config.PermissionWrite)
 
 // grants applies a fix's one change as the dashboard sends it, then reports
 // whether the seat now holds the access.
@@ -68,7 +68,7 @@ func TestEveryGrantChangesOnlyWhatItNames(t *testing.T) {
 	}
 	for role := range c.EachRole() {
 		if role.Seat().Handle() == "pm" &&
-			role.Integrations.GitHub.Permissions["contents"] != config.GitHubWrite {
+			role.Integrations.GitHub.Permissions["contents"] != config.PermissionWrite {
 			t.Errorf("the grant changed another permission: %v", role.Integrations.GitHub.Permissions)
 		}
 	}
@@ -187,11 +187,11 @@ func TestTheAccessCatalogueIsWhatASeatCanHold(t *testing.T) {
 // write it needs, so the grant is one the document admits.
 func TestAGrantHoldsAtItsLevelAndBringsWhatItNeeds(t *testing.T) {
 	t.Parallel()
-	read := advisor.GitHubAccessKey(github.PermissionContents, config.GitHubRead)
+	read := advisor.GitHubAccessKey(github.PermissionContents, config.PermissionRead)
 	if _, err := advisor.AccessFix(company(t, accessDoc), "pm", read); !errors.Is(err, advisor.ErrAccessHeld) {
 		t.Errorf("pm holds Contents write and was offered Contents read: %v", err)
 	}
-	workflows := advisor.GitHubAccessKey(github.PermissionWorkflows, config.GitHubWrite)
+	workflows := advisor.GitHubAccessKey(github.PermissionWorkflows, config.PermissionWrite)
 	if !strings.Contains(workflows.Does(), "with Contents at Read and write, which it needs") {
 		t.Errorf("the Workflows grant says %q, not that it brings Contents", workflows.Does())
 	}

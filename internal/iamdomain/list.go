@@ -320,20 +320,9 @@ const personRowStatement = personRowSelect + `
 func (r *Reader) Person(ctx context.Context, id string) (PersonRow, error) {
 	var out PersonRow
 	found := false
-	err := r.withTx(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, personRowStatement, id)
-		if err != nil {
-			return fmt.Errorf("iamdomain: read person %q: %w", id, err)
-		}
-		defer rows.Close()
-		if !rows.Next() {
-			return rows.Err()
-		}
-		if out, err = scanPerson(rows); err != nil {
-			return err
-		}
-		found = true
-		return rows.Err()
+	err := r.withTx(ctx, func(tx *sql.Tx) (err error) {
+		out, found, err = personRowIn(ctx, tx, id)
+		return err
 	})
 	switch {
 	case err != nil:
@@ -342,6 +331,53 @@ func (r *Reader) Person(ctx context.Context, id string) (PersonRow, error) {
 		return PersonRow{}, fmt.Errorf("%w: %s", ErrNotFound, id)
 	}
 	return out, nil
+}
+
+// PersonAtAddress is the directory row of whoever holds the address that blinds to blind
+// ([Blinder.Email]), and the zero row for nobody.
+//
+// BOTH ANSWERS ARE PROVED against end, the identity log's last sequence read BEFORE this
+// call ([provedAbsent]): an email is worked for whom this names, and one that was suspended
+// a moment ago is named nowhere.
+//
+// ONE BLIND IS MANY ADDRESSES, since it leaves a plus tag out ([iam.NormalizeEmail]). Who has
+// to know that this very address is theirs opens [PersonRow.EmailSealed].
+func (r *Reader) PersonAtAddress(ctx context.Context, blind string, end uint64) (PersonRow, error) {
+	if blind == "" { // As the row of everybody without an address has it.
+		return PersonRow{}, errors.New("iamdomain: an address is read by its blind")
+	}
+	var out PersonRow
+	err := r.withTx(ctx, func(tx *sql.Tx) error {
+		if err := provedAbsent(ctx, tx, end, "a change to whoever has this address"); err != nil {
+			return err
+		}
+		var held Sighting
+		err := sightingIn(ctx, tx, sightingByBlind, blind, &held)
+		if err == nil && held.ID != "" {
+			out, _, err = personRowIn(ctx, tx, held.ID)
+		}
+		return err
+	})
+	if err != nil {
+		return PersonRow{}, err
+	}
+	return out, nil
+}
+
+// personRowIn is one directory row, false for none, inside a read already open.
+func personRowIn(ctx context.Context, tx *sql.Tx, id string) (out PersonRow, found bool, err error) {
+	rows, err := tx.QueryContext(ctx, personRowStatement, id)
+	if err != nil {
+		return PersonRow{}, false, fmt.Errorf("iamdomain: read person %q: %w", id, err)
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		return PersonRow{}, false, rows.Err()
+	}
+	if out, err = scanPerson(rows); err != nil {
+		return PersonRow{}, false, err
+	}
+	return out, true, rows.Err()
 }
 
 // scanPerson reads one directory row, opening the document for the halves no

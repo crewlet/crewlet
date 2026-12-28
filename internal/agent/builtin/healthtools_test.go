@@ -827,7 +827,7 @@ func TestFleetHealthSaysWhatTheBoxesOnKubernetesUse(t *testing.T) {
 		counted("node-b", epoch, 15*time.Second, 3), counted("node-c", epoch-1, time.Minute, 9)}}
 
 	newer := `{"at":"2026-03-04T05:06:22Z","checks":0,"cores":0.5,"measured":1,"memory_bytes":1048576,` +
-		`"quota":{"pods":{"hard":8,"used":3}},"runs":3}`
+		`"questions":0,"quota":{"pods":{"hard":8,"used":3}},"runs":3}`
 	first, next := ask(records, map[string]any{"limit": 1})
 	if first != newer || next != "node-a" {
 		t.Errorf("a listing's first page says %s and goes on after %v,\nwant %s, after node-a", first, next, newer)

@@ -27,16 +27,18 @@ import (
 type Connection struct {
 	Module    string         `yaml:"module,omitempty" json:"module,omitempty" js:"maxlen=40" desc:"The installed module this connects, by its name under modules. Absent: the one of the connection's own name. A second account at the same app is a second connection with a name of its own."`
 	Approvers []string       `yaml:"approvers,omitempty" json:"approvers,omitempty" desc:"Optional. Handles of human seats asked first about a call of a tool that asks an administrator, where the module has any. Only an administrator may allow or deny one."`
+	Spend     *GrowthSpend   `yaml:"spend,omitempty" json:"spend,omitempty" desc:"Optional. The spending caps of each account agents may ask to spend on, in its currency, where the module has a tool that spends. An account without both caps refuses every spend call; reading and pausing go on."`
 	Settings  map[string]any `yaml:"settings,omitempty" json:"settings,omitempty" secret:"true" desc:"The answers to the module's form, each under its setting's name. A secret is written as a ${NAME} the engine keeps the value under."`
 }
 
 // RoleConnection is one agent's part in a connected module.
 type RoleConnection struct {
-	Enabled  *bool          `yaml:"enabled,omitempty" json:"enabled,omitempty" desc:"Whether this agent uses the integration."`
-	Level    string         `yaml:"level,omitempty" json:"level,omitempty" js:"maxlen=200" desc:"What the agent may do there: one of the levels the module has. Absent: the module's first, which is the least."`
-	Scope    []string       `yaml:"scope,omitempty" json:"scope,omitempty" desc:"What the agent is narrowed to, where the module has a scope, such as the zones it may work on. Absent: what the module says an agent without one reaches."`
-	Grants   []SeatGrant    `yaml:"grants,omitempty" json:"grants,omitempty" desc:"Permissions the agent holds beside its level, where the module has any to give. The integration's Agents tab writes them."`
-	Settings map[string]any `yaml:"settings,omitempty" json:"settings,omitempty" desc:"The answers to what the module asks about each agent, each under its setting's name. Never a secret: an agent's own is kept sealed, apart from the settings."`
+	Enabled     *bool                      `yaml:"enabled,omitempty" json:"enabled,omitempty" desc:"Whether this agent uses the integration."`
+	Level       string                     `yaml:"level,omitempty" json:"level,omitempty" js:"maxlen=200" desc:"What the agent may do there: one of the levels the module has. Absent: the module's first, which is the least."`
+	Permissions map[string]PermissionLevel `yaml:"permissions,omitempty" json:"permissions,omitempty" desc:"What the agent holds of each of the app's permissions, where the module gives them one by one in place of levels: read or write, each under the name the vendor's API has for it. One left out is No access."`
+	Scope       []string                   `yaml:"scope,omitempty" json:"scope,omitempty" desc:"What the agent is narrowed to, where the module has a scope, such as the zones it may work on. Absent: what the module says an agent without one reaches."`
+	Grants      []SeatGrant                `yaml:"grants,omitempty" json:"grants,omitempty" desc:"Permissions the agent holds beside its level, where the module has any to give. The integration's Agents tab writes them."`
+	Settings    map[string]any             `yaml:"settings,omitempty" json:"settings,omitempty" desc:"The answers to what the module asks about each agent, each under its setting's name. Never a secret: an agent's own is kept sealed, apart from the settings."`
 }
 
 // moduleOf is the name of the module the connection called name is of.
@@ -212,8 +214,29 @@ func (c *Company) validateConnections(o *org.Organization) error {
 			p.add(f.path, ErrConflict, "%s gives an agent nothing to use, so none is turned on there", f.module.Title)
 		}
 		f.judgeAccess(&p)
+		if f.agent == "" {
+			f.judgeSpend(&p, c.Integrations.Connections[f.connection].Spend)
+		}
 	}
 	return p.err()
+}
+
+// judgeSpend holds what a connection's spending is limited to, to accounts of its module's.
+// The amounts are held to every product's rules ([Company.validateGrowth]).
+func (f form) judgeSpend(p *problems, limits *GrowthSpend) {
+	here, spend := at(f.path, "spend"), f.module.Spend
+	if limits == nil {
+		return
+	}
+	if spend == nil {
+		p.add(here, ErrUnknownValue, "%s has no tool that spends, so leave spend out", f.module.Title)
+		return
+	}
+	for i, c := range limits.Accounts {
+		if account := strings.TrimSpace(c.Account); account != "" && !spend.Account.Fits(account) {
+			p.add(at(idx(at(here, "accounts"), i), "account"), ErrShape, "%q is no %s: %s", account, spend.Account.Label, spend.Account.Shape.Says)
+		}
+	}
 }
 
 // judgeAccess holds what an agent may do to what its module has. Which entries and
@@ -222,6 +245,7 @@ func (f form) judgeAccess(p *problems) {
 	if f.part.Level != "" {
 		f.judgeLevel(p)
 	}
+	f.judgePermissions(p)
 	switch reach := f.module.Reach(); {
 	case len(f.part.Scope) == 0:
 	case reach == nil:
@@ -284,6 +308,33 @@ func (f form) judgeLevel(p *problems) {
 		known = append(known, l.Value)
 	}
 	p.add(at(f.path, "level"), ErrUnknownValue, "%q is no level of %s: write %s", f.part.Level, f.module.Title, words.Or(known))
+}
+
+// judgePermissions holds what an agent is given one by one to what its module has.
+func (f form) judgePermissions(p *problems) {
+	here := at(f.path, "permissions")
+	if len(f.part.Permissions) > 0 && len(f.module.Permissions()) == 0 {
+		p.add(here, ErrUnknownValue, "%s has no permissions to give one by one, so leave permissions out", f.module.Title)
+		return
+	}
+	for _, key := range sortedKeys(f.part.Permissions) {
+		level := f.part.Permissions[key]
+		switch permission, there := f.module.Permission(key); {
+		case !there:
+			var known []string
+			for _, k := range f.module.Permissions() {
+				known = append(known, k.Key)
+			}
+			p.add(at(here, key), ErrUnknownValue, "%q is no permission of %s: write one of %s", key, f.module.Title, words.Or(known))
+		case !level.Valid():
+			p.add(at(here, key), ErrUnknownValue, "%q is no level of a permission: write read or write, or leave the permission out for No access", level)
+		case !permission.Offers(level):
+			p.add(at(here, key), ErrUnknownValue, "%s gives %s as write or not at all: write write, or leave it out", f.module.Title, permission.Label)
+		}
+	}
+	for _, fault := range f.module.Lacking(f.part.Permissions) {
+		p.add(at(here, fault.Setting), ErrConflict, "%s", fault.Says)
+	}
 }
 
 // takenNames are the well-formed names no connection has, and why: the page at
@@ -410,7 +461,8 @@ type Answer struct {
 	// Agent is the agent whose answer it is, and empty for the company's own.
 	Agent string
 
-	// Setting is what it answers, and Label how a person reads that.
+	// Setting is what it answers, and Label how a person reads that. The connection's own
+	// spending caps, which no setting asks for, have none.
 	Setting, Label string
 }
 
@@ -448,6 +500,9 @@ func (c *Company) Refit(installed string, to *module.Definition) (stale, needed 
 			if f.on && !(read && slices.ContainsFunc(before.unanswered(), func(b *module.Setting) bool { return b.Name == s.Name })) {
 				needed = append(needed, f.answer(s.Name))
 			}
+		}
+		if f.agent == "" && to.Spend == nil && c.Integrations.Connections[f.connection].Spend != nil {
+			stale = append(stale, Answer{Path: at(f.path, "spend"), Connection: f.connection, Label: "Spending caps"})
 		}
 	}
 	return stale, needed

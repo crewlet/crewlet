@@ -993,6 +993,22 @@ func TestARateLimitedSeatIsNotWoken(t *testing.T) {
 	}
 }
 
+// A WAKE WHOSE SOURCE HAS LIMITS OF ITS OWN PASSES THE VALVE BY, and is not counted in it:
+// what it took would be missing for a colleague's message that same second.
+func TestABoundedWakeIsNeitherDroppedNorCounted(t *testing.T) {
+	h := newService(t, nil)
+	h.limit = 1
+	h.valve.allow = false
+	wake := to(notify.Recipient{Handle: "engineering-lead"}, "hi")
+	wake.Bounded = true
+	h.parser.out = []notify.Routed{wake}
+
+	h.svc.Handle(t.Context(), delivery("tracker"))
+	if woken := h.inbox(t, "engineering-lead"); len(woken) != 1 || h.valve.seen() != 0 {
+		t.Errorf("the seat was woken %d times and the valve asked %d times, want once and never", len(woken), h.valve.seen())
+	}
+}
+
 // The valve FAILS OPEN. A limiter that cannot be reached must not stop real
 // notifications — it is a valve, not a gate.
 //

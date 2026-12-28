@@ -34,6 +34,8 @@ func TestEverySourceSaysWhatARunIsToldOfItsWakes(t *testing.T) {
 		"gitlab": true, "gitlet": true, "jira": true, "slack": true, "worklet": true,
 		// EVENTS ALONE, whoever wrote what they quote.
 		"accessreview": false, "alarmwake": false, "atlaswake": false,
+		// AN EMAIL IS READ BY NO RUN UNDER WAY: it waits for that of its own thread.
+		"emailwake": false,
 	}
 	parses, declares, states := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	root := filepath.Join(sourcetree.Root(t), "internal")

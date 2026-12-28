@@ -20,14 +20,16 @@ type emailPart struct {
 	stop    emailStop    // its copy of the company's stop (emailstop.go)
 	loop    emailLoop    // what runs its workers (emailloop.go)
 	server  emailServer  // what its tests found, and so how its door stands (emailtests.go)
+	checks  emailChecks  // who waits for a checking model, and how each was tried (emailmodels.go)
 	signing emailSigning // its copy of the key emails are signed with (emailkeys.go)
 	judged  emailJudged  // what the DNS said of the company's entries (emailready.go)
 	port    emailPort    // its way out at port 25, and its containers' (emailport.go)
 
-	// workers and tests replace the lists below, and world who is outside, for a test of the
-	// engine.
+	// workers, tests, book and world stand in for the lists below, for the company's book
+	// ([Engine.EmailBook]) and for who is outside, for a test of the engine.
 	workers []emailWorker
 	tests   []emailTest
+	book    allEmails
 	world   *emailWorld
 }
 
@@ -103,6 +105,7 @@ func (e *Engine) emailWorkers() []emailWorker {
 	}
 	workers := []emailWorker{
 		e.emailKeeper(),
+		e.emailLoopWorker(e.emailLanes),
 	}
 	for _, t := range e.emailTests() {
 		workers = append(workers, e.emailAsker(t))
@@ -117,6 +120,8 @@ func (e *Engine) emailTests() []emailTest {
 	}
 	return []emailTest{
 		{name: "builds", always: true, shuts: true, run: e.testEmailBuilds},
+		{name: "check_model", run: func(ctx context.Context) coord.MailTest { return e.testCheckModel(ctx, false) }},
+		{name: "check_second_model", run: func(ctx context.Context) coord.MailTest { return e.testCheckModel(ctx, true) }},
 		{name: emailAddressTest, where: emailWhereServer, sends: true, run: e.testEmailAddress},
 		{name: "dns", sends: true, run: e.testEmailEntries},
 		{name: "reverse_name", sends: true, run: e.testEmailReverse},

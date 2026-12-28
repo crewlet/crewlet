@@ -88,6 +88,7 @@ import { useAssistantDraft, useDraftState, writeVia } from "~/app/assistant/draf
 import { clearSpotlight, useSpotlight } from "~/app/assistant/spotlight.ts";
 import {
   fileFilled,
+  formSlot,
   fileSaved,
   heldFile,
   letGo,
@@ -1004,7 +1005,7 @@ export function SetupForm({
   // A FILE THE PERSON'S BROWSER STEP DOWNLOADED (the desktop app's
   // `file.received`, `app/desktopSteps.ts`) goes on its field as a person
   // choosing it would; it stays held until this form's save lands.
-  // Only the company's own fields take one, never an agent's section.
+  // An agent's own field at a module takes only what was routed to that agent.
   // ITS TEXT IS READ FROM THE APP, which holds the file (`file.get` after a
   // reload), and the field is filled once it answers.
   const handed = useRef(new Map<string, { file: HandedFile; key: string; text: string }>());
@@ -1012,8 +1013,7 @@ export function SetupForm({
   const takeFiles = useRef<() => void>(() => {});
   takeFiles.current = () => {
     for (const { section, r } of onForm()) {
-      if (section.seat) continue;
-      const file = heldFile(section.tool.key, r.field);
+      const file = heldFile(section.tool.key, formSlot(r.field, section.seat));
       if (!file || handed.current.has(file.fileId) || taking.current.has(file.fileId)) continue;
       taking.current.add(file.fileId);
       void readFile(file).then((text) => {

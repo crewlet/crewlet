@@ -71,7 +71,7 @@ func placeOfSchedule(c *config.Company, k scheduleKey) (place, bool) {
 // GitLab, Jira or Confluence.
 func writesUnseen(in config.RoleIntegrations) bool {
 	on := func(enabled *bool) bool { return enabled == nil || *enabled }
-	if g := in.GitHub; g != nil && on(g.Enabled) && slices.Contains(slices.Collect(maps.Values(g.Permissions)), config.GitHubWrite) {
+	if g := in.GitHub; g != nil && on(g.Enabled) && slices.Contains(slices.Collect(maps.Values(g.Permissions)), config.PermissionWrite) {
 		return true
 	}
 	return in.GitLab != nil && on(in.GitLab.Enabled) || in.Jira != nil && on(in.Jira.Enabled) ||

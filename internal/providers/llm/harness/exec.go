@@ -265,6 +265,9 @@ func run(ctx context.Context, in invocation) (*rawResult, error) {
 		},
 	})
 	if err != nil {
+		if in.box != nil {
+			return nil, err // what became of its box: nothing was started here
+		}
 		return nil, fmt.Errorf("harness: starting %q: %w", in.binary, err)
 	}
 	res := &rawResult{

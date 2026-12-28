@@ -46,6 +46,9 @@ type Models interface {
 	// tells a person before they ask and what refuses a question before any
 	// round.
 	Unready(ctx context.Context) error
+	// Expect is told that a question is on its way, so that what its run needs and
+	// takes seconds to make is begun by then. It waits for nothing.
+	Expect()
 	// ReadsImages is whether the model's run takes images beside its
 	// prompt, false where no model resolves.
 	ReadsImages() bool

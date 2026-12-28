@@ -3,6 +3,8 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -945,18 +947,24 @@ func TestWhatNeedsAnOpenDoorEndsWithEmail(t *testing.T) {
 // A NODE FOLLOWS THE COMPANY'S EMAIL FROM ITS START TO ITS END, as [New] and [Engine.Stop] wire
 // it: with email on it asks its tests, each of which has its answer, a stop in the store ends
 // that, one this build can't read too, and nothing of email goes on once the node is gone. The
-// door stays shut, since nobody outside answers a test.
+// door stays shut, since neither checking model has a program here and nobody outside answers.
 //
 // Mutation: leave watchEmailStop or startEmail out of New, or leaveEmailStop out of the
 // teardown, or raise a stop that doesn't decode.
 func TestANodeFollowsTheCompanysEmailFromStartToEnd(t *testing.T) {
 	t.Parallel()
 	config.RunEmailInTests()
-	e, js := aNodeOf(t, emailDoc, statelog.ModeNormal)
+	dir := t.TempDir()
+	runs := func(model string) string {
+		return fmt.Sprintf("%s, state_dir: %s, overrides: {binary: %s}}", model, dir, filepath.Join(dir, "no-such-program"))
+	}
+	e, js := aNodeOf(t, strings.NewReplacer("model: sonnet}", runs("model: sonnet"), "model: maker/large}", runs("model: maker/large")).
+		Replace(emailDoc), statelog.ModeNormal)
 	off := func() bool { return e.mailStatus().State == coord.MailOff }
 	shut := func() bool {
 		got := e.mailStatus()
-		return got.State == coord.MailShut && len(got.Tests) == len(e.emailTests()) && emailSays(e, "builds").Answer == coord.MailYes
+		return got.State == coord.MailShut && len(got.Tests) == len(e.emailTests()) && got.Tests[0].Answer == coord.MailYes &&
+			got.Tests[1].Answer == coord.MailNo && got.Tests[2].Answer == coord.MailNo
 	}
 	waitFor(t, "a node whose company has email to ask its tests", shut)
 	fleet := e.backends.Fleet

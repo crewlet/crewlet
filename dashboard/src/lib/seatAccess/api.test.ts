@@ -48,6 +48,16 @@ test("an install asks for a fresh link and answers it", async () => {
   expect(link.url).toBe("https://slack.com/oauth/v2/authorize?state=one-use");
 });
 
+test("a trip is begun by its name, and answers the page to leave from", async () => {
+  const calls = stub(200, { url: "https://crewlet.example.com/trips/desk/go?state=one-use" });
+  const page = await accessApi.trip("desk", "pm", "desk", "create");
+  const call = calls.at(-1)!;
+  expect(call.url).toContain("/setup/integrations/desk/access/seats/pm/desk/trip");
+  expect(call.init.method).toBe("POST");
+  expect(JSON.parse(String(call.init.body))).toEqual({ trip: "create" });
+  expect(page.url).toBe("https://crewlet.example.com/trips/desk/go?state=one-use");
+});
+
 test("each refusal the access routes answer reads in the reader's words", async () => {
   for (const [code, words] of [
     ["revision_advanced", /Somebody changed these agents/],
@@ -145,7 +155,7 @@ test("an identity is handed in to its own route, and given up with a DELETE ther
     verdict: { outcome: "works", summary: "Works." },
     access: pagerAnswer(),
   });
-  await accessApi.identity("app_store_connect", "growth", "app_store_connect", {
+  await accessApi.identity("storefront", "growth", "storefront", {
     way: "handed_in",
     value: "-----BEGIN PRIVATE KEY-----",
     file_name: "AuthKey_TESTKEY001.p8",
@@ -154,7 +164,7 @@ test("an identity is handed in to its own route, and given up with a DELETE ther
   });
   const keep = calls.at(-1)!;
   expect(keep.url).toContain(
-    "/setup/integrations/app_store_connect/access/seats/growth/app_store_connect/identity",
+    "/setup/integrations/storefront/access/seats/growth/storefront/identity",
   );
   expect(keep.init.method).toBe("POST");
   expect(JSON.parse(String(keep.init.body))).toEqual({
@@ -164,7 +174,7 @@ test("an identity is handed in to its own route, and given up with a DELETE ther
     id: "TESTKEY001",
     detail: "85012345",
   });
-  // GIVEN UP WHERE THE VENDOR KEEPS A COMPANY IDENTITY: App Store Connect keeps none.
+  // GIVEN UP WHERE THE VENDOR KEEPS A COMPANY IDENTITY.
   await accessApi.useCompany("meta_ads", "growth", "meta_ads");
   const drop = calls.at(-1)!;
   expect(drop.url).toContain("/setup/integrations/meta_ads/access/seats/growth/meta_ads/identity");

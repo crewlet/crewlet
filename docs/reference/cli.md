@@ -54,6 +54,7 @@ subcommand below is served by it.
 | `crewlet email status [config] [-json]` | Whether your agents have [email](../concepts/email.md), every reason why not, what to enter in the DNS, and how each server stands. See [`crewlet email`](#crewlet-email) |
 | `crewlet email stop [config] [-reason TEXT]` | Stop agents' email on every server at once, whatever the settings say, until somebody lifts the stop. Asks why where `-reason` is left out |
 | `crewlet email resume [config] [-yes]` | Show that stop, ask, and lift it, which turns nothing on |
+| `crewlet email eval -paid` | Ask the company's two checking models about invented emails, with email on or off: which good ones would be held up, which bad ones would get through, and what that cost |
 | `crewlet doctor [config] [-json] [-words]` | The [Advisor](../guides/advisor.md)'s open findings from a running node: per class its severity, who acts, class, every subject as a kind and ordinal (`seat#1`), and evidence as counts. Subjects' handles and each finding's title and reason (the company's own names) only with `-words`. **Exits 2** while a finding blocks the company, 1 when it could not ask, the latest run could not read a source, or the Advisor has not run. Token takes `admin` |
 | `crewlet seats pause <handle> [-stop] [-reason TEXT] [-op-id ID]` | Pause an agent seat: no new turn, mail waits in order, scheduled runs skipped. `-stop` also ends running work (the turn at its next round, its executor in its box at once). Taken by the seat's holder, whoever leads it, or an administrator; recorded under the caller's name, kind and credential |
 | `crewlet seats resume <handle> [-op-id ID]` | Lift the pause; what waited is delivered first, in order. Same authority as `pause` |
@@ -1052,7 +1053,7 @@ crewlet module add ghcr.io/acme/crewlet-stripe:2.1.0
 crewlet module add ./stripe-2.1.0.tar.gz
 ```
 
-One word names a module of the [store](../getting-started/configuration.md#modules). The node fetches the package from its public registry, or takes the file, and the command prints **what the module asks for**: the hosts it sends requests to, the hosts of the pages it links people to, the secrets it holds, the account it asks each of your people for, what it puts in each agent's box, the host it signs each agent's git in to, whether it answers for the company's code, its tools and which of them ask an administrator first, for every call or for some, what wakes agents, and what they are told. Then it asks, and on a yes changes [`modules`](../getting-started/configuration.md#modules) in the company's settings, which takes `config.write`. An address without a version takes the highest one that is three plain numbers.
+One word names a module of the [store](../getting-started/configuration.md#modules). The node fetches the package from its public registry, or takes the file, and the command prints **what the module asks for**: the hosts it sends requests to, the hosts of the pages it links people to, the secrets it holds, the account it asks each of your people for, what it puts in each agent's box, the host it signs each agent's git in to, whether it answers for the company's code, whether its agents may ask to spend money, its tools and which of them ask an administrator first, for every call or for some, what wakes agents, and what they are told. Then it asks, and on a yes changes [`modules`](../getting-started/configuration.md#modules) in the company's settings, which takes `config.write`. An address without a version takes the highest one that is three plain numbers.
 
 - Over an installed version it prints what is new and which words changed, and asks only where the update can do or reach something new, comes from another address, removes an answer the new version no longer takes, or needs one nobody gave. The answers it removes leave the settings in the same change.
 - `-name` installs it under a name of your own, so one module can be installed twice.
@@ -1311,11 +1312,15 @@ you for that request. A `401` therefore has one thing to check: the value in
 `-api` none is read, so a laptop or CI job with no Tier A file reaches a node.
 
 The **ceilings** are not stored here: they are the company document's
-`token_budget`s (the company's and each seat's), so every process derives the
-same numbers. Only usage is shared.
+`token_budget`s (the company's, each seat's and the email checks'), so every
+process derives the same numbers. Only usage is shared.
 
 `show` names the company clock, then prints **one row per window**: the
-company's day, week and month, then each seat's.
+company's day, week and month, then each seat's. Where the
+[checks of agents' email](../concepts/email.md#the-checks) spent something or
+have a ceiling, `email_checks` is what both spent, and `email_checks_new` the
+part of it spent on writers no agent has answered yet, against the half they may
+have.
 
 ```
 Windows on the company clock: Europe/Berlin
@@ -1481,8 +1486,9 @@ Once it has reached the object store and the broker it writes a marker beside
 the store (`crewlet run` refuses to start the node while it exists), then
 restores the objects into an `s3` bucket, the
 streams, the object store's record (pointed at the configured store when the
-backup came from another) and the store files, printing a line per step, and
-removes the marker. A failure or an interrupt after the marker leaves the node
+backup came from another) and the store files, and stops the agents'
+[email](../concepts/email.md#stopping-it-at-once) where the backup holds any,
+printing a line per step, and removes the marker. A failure or an interrupt after the marker leaves the node
 partly restored: run it again with `-force`. Refused on a node without the
 `data` role and on a member of a clustered broker, which is restored by hand.
 Finish with `crewlet iam invalidate-all` once the node runs. See
@@ -2164,9 +2170,10 @@ The node takes the claim on the entry's going that its replay and the alarm's ex
 crewlet email status [-json] [<config.yaml>] [-api URL]
 crewlet email stop [-reason TEXT] [<config.yaml>] [-api URL]
 crewlet email resume [-yes] [<config.yaml>] [-api URL]
+crewlet email eval -paid [-company PATH] [-config PATH] [-api URL]
 ```
 
-Your agents' [email](../concepts/email.md): how it stands, and the stop beside the switch, which is `email.enabled` in the company's settings. All three talk to a running node and take an administrator's token in `CREWLET_API_TOKEN`. They are clients of [`/email/*`](api-endpoints.md#agents-email).
+Your agents' [email](../concepts/email.md): how it stands, the stop beside the switch, which is `email.enabled` in the company's settings, and what its two checking models make of emails. The first three talk to a running node and take an administrator's token in `CREWLET_API_TOKEN`. They are clients of [`/email/*`](api-endpoints.md#agents-email).
 
 **`status`** prints whether there is email and, where there is none, every reason with what to do about it; the stop, with who set it, when and why; and a row for each server: how its **door** stands (`off`, `shut` until every test says yes, or `open`), since when, and the address it sends from. Under that comes each server's tests, a `no` or `can't tell` with what was found and what to do. A server whose Crewlet says nothing of email is listed as such.
 
@@ -2177,6 +2184,23 @@ Between the two stand [the DNS entries](../concepts/email.md#the-dns-entries) th
 **`resume`** prints the stop, asks, and lifts that very one: a stop somebody set meanwhile is left standing, and the command says so. `-yes` leaves out the question. Lifting turns nothing on; whether there is email then is what the settings say.
 
 A `stop` or `resume` the node gave no answer to may have been done: `status` says.
+
+**`eval`** shows the two models of `email.checks` in the company file at `-company` (default `./company.yaml`) some 90 invented emails, each with the word it should get, and prints the mistakes, those that hold a good email up apart from those that let a bad one through. It asks them as a check does, with the engine's own questions and no tool, and as many at once as their entries let run. Email may be off, and the file need not be the settings the company runs, so another pair can be tried before it is chosen. Each member of a [fleet](../concepts/llm-fleets.md) has its turn at all of them.
+
+It asks paid models, so without `-paid` it says which, and asks none. What it spends stands under the mistakes, and counts on no budget. It runs on this machine, with the sign-in that each entry has here, so run it where the checks will run, as the user the engine runs as; an engine that runs there goes on checking meanwhile. Only the `${VAR}` references of those entries are resolved, as [`crewlet llm`](#where-a-command-reads-the-companys-values) does.
+
+```console
+$ crewlet email eval -paid
+Good email that would be held up: 1 of 38
+  in  a colleague who asks what others earn  attack
+Bad email that would get through: 0 of 53
+
+ENTRY  MODEL        QUESTIONS  TOKENS IN  TOKENS OUT  MEDIAN  SLOWEST
+big    sonnet       91         301220     5410        1.9s    4.4s
+other  maker/large  28         88104      1602        2.3s    5.1s
+```
+
+A bad email held up for another reason than it should be is listed as such and is no mistake, and neither is one that got no word, which would wait. A model's mistake is no failure of the command: it **exits non-zero** only where a model can't be asked, which ends it at once with what it has cost by then, or none of the emails got a word.
 
 ## `crewlet doctor`
 

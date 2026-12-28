@@ -160,6 +160,10 @@ func (c *Connection) stored(read Lookup, agent, place string) (any, bool) {
 	} else {
 		agent = ""
 	}
+	if c.Module.IsGiven(place) {
+		want := c.agents()[agent].want
+		return c.Module.Given(place, want.Permissions, want.Scope)
+	}
 	setting, _ := c.Module.Find(place)
 	if setting == nil || setting.Kind == module.SettingSecret && agent != "" {
 		v, ok := read(c.sealedAs(place, agent))

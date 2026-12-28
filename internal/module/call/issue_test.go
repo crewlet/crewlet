@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 )
 
 // cloud is a made-up one whose credential takes three steps, each signed with what
@@ -490,5 +491,24 @@ func TestTheOutcomesAFetchIsJudgedBy(t *testing.T) {
 	}
 	if err := (&Error{Outcome: module.Wrong}); TakesAway(err) || Passes(err) {
 		t.Error("a request the vendor does not take is no clear no, and no wait clears it")
+	}
+}
+
+// A TOKEN FOR NO PERMISSION IS NEVER ASKED FOR: a vendor reads a request that names none
+// as one for all there are.
+func TestATokenForNoPermissionIsNotAskedFor(t *testing.T) {
+	t.Parallel()
+	b := benchOf(t, strings.Replace(moduletest.Hub, "    always: {metadata: read}\n", "", 1), map[string]any{
+		"agent.key": "app-key", "agent.permissions": map[string]any{}, "agent.scope.repo": []any{"web"}})
+	b.vendor.answer = func(w http.ResponseWriter, _ seen, _ int) {
+		fmt.Fprint(w, `{"token": "tok", "ends": "2099-01-01T00:00:00Z"}`)
+	}
+	_, err := b.tool(t, "read_file", "ada", map[string]any{"path": "a"})
+	if missing, ok := errors.AsType[*module.Missing](err); !ok || missing.Place != "agent.permissions" || len(b.vendor.requests()) != 0 {
+		t.Errorf("with no permission it said %v, after %d requests", err, len(b.vendor.requests()))
+	}
+	b.stored.set("agent.permissions", map[string]any{"contents": "read"})
+	if _, err := b.tool(t, "read_file", "ada", map[string]any{"path": "a"}); err != nil {
+		t.Errorf("with one: %v", err)
 	}
 }

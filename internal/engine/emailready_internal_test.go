@@ -212,7 +212,7 @@ func (o *mailWorld) ask(ctx context.Context, kind, name string) ([]string, error
 	defer o.mu.Unlock()
 	switch found := o.has[kind+" "+strings.ToLower(strings.TrimSuffix(name, "."))]; {
 	case o.silent || ctx.Err() != nil:
-		return nil, errNoNames
+		return nil, errSilentDNS
 	case len(found) == 0:
 		return nil, &net.DNSError{Err: "there is none", IsNotFound: true}
 	default:
@@ -251,7 +251,7 @@ func (o *mailWorld) LookupMX(ctx context.Context, name string) (out []*net.MX, e
 
 func (o *mailWorld) HasCAA(ctx context.Context, name string) (bool, error) {
 	found, err := o.ask(ctx, "CAA", name)
-	if len(found) == 0 && !errors.Is(err, errNoNames) {
+	if len(found) == 0 && !errors.Is(err, errSilentDNS) {
 		err = nil
 	}
 	return len(found) > 0, err
@@ -282,7 +282,8 @@ func entriesOf(t *testing.T, e *Engine) []EmailEntry {
 
 // aMailServer is a node called id that is ready to be a mail server but for its door: with the
 // company's key, in a world of its own in which somebody made every entry that it prints, a
-// minute ago, so that no answer from before is about them.
+// minute ago, so that no answer from before is about them. It runs no model, so the tests of the
+// two that check are left out.
 //
 //fixedwait:bubble
 func aMailServer(t *testing.T, fleet *coordmem.Fleet, id string) (*Engine, *mailWorld) {
@@ -290,6 +291,7 @@ func aMailServer(t *testing.T, fleet *coordmem.Fleet, id string) (*Engine, *mail
 	o := aWorld(mailOne)
 	e := o.asks(readyEmailNode(t, fleet, id, emailCompany(t, emailDoc)))
 	e.email.signing.key = testKey()
+	e.email.tests = slices.DeleteFunc(e.emailTests(), func(t emailTest) bool { return strings.HasPrefix(t.name, "check_") })
 	o.enter(entriesOf(t, e)...)
 	time.Sleep(emailShownFor)
 	return e, o
@@ -706,14 +708,14 @@ func TestTheEntriesAreThereBeforeEmailIsOn(t *testing.T) {
 
 // slowNames is a DNS that says nothing until nobody waits any more, and counts what it is asked.
 type slowNames struct {
-	noNames
+	silentDNS
 	asked atomic.Int64
 }
 
 func (s *slowNames) wait(ctx context.Context) error {
 	s.asked.Add(1)
 	<-ctx.Done()
-	return errNoNames
+	return errSilentDNS
 }
 func (s *slowNames) LookupTXT(ctx context.Context, _ string) ([]string, error) {
 	return nil, s.wait(ctx)

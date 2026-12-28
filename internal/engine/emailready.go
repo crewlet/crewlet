@@ -64,21 +64,21 @@ func (e *Engine) emailOutside() emailWorld {
 	case e.email.world != nil:
 		return *e.email.world
 	case testbinary.Running():
-		return emailWorld{names: noNames{}, cards: func() []netip.Addr { return nil }}
+		return emailWorld{names: silentDNS{}, cards: func() []netip.Addr { return nil }}
 	}
 	return emailWorld{names: mailserver.Names(), cards: publicCards, greet: e.greetAt, box: tryFromBox}
 }
 
-// noNames is a DNS in which nobody answers.
-type noNames struct{}
+// silentDNS is a DNS in which nobody answers.
+type silentDNS struct{}
 
-var errNoNames error = &net.DNSError{Err: "nobody answers in a test", IsTemporary: true}
+var errSilentDNS error = &net.DNSError{Err: "nobody answers in a test", IsTemporary: true}
 
-func (noNames) LookupTXT(context.Context, string) ([]string, error)  { return nil, errNoNames }
-func (noNames) LookupMX(context.Context, string) ([]*net.MX, error)  { return nil, errNoNames }
-func (noNames) LookupAddr(context.Context, string) ([]string, error) { return nil, errNoNames }
-func (noNames) LookupNetIP(context.Context, string, string) ([]netip.Addr, error) {
-	return nil, errNoNames
+func (silentDNS) LookupTXT(context.Context, string) ([]string, error)  { return nil, errSilentDNS }
+func (silentDNS) LookupMX(context.Context, string) ([]*net.MX, error)  { return nil, errSilentDNS }
+func (silentDNS) LookupAddr(context.Context, string) ([]string, error) { return nil, errSilentDNS }
+func (silentDNS) LookupNetIP(context.Context, string, string) ([]netip.Addr, error) {
+	return nil, errSilentDNS
 }
 
 // publicCards is the public IPv4 addresses on this machine's network cards, in their order.

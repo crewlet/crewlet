@@ -45,7 +45,7 @@ func Due(v View, l Limits, r email.Ripe) ([]email.Message, error) {
 	}
 	domains := map[string]bool{}
 	for _, domain := range r.Domains {
-		domains[d.key(ColumnDomain, owner(domain))] = true
+		domains[d.key(ColumnDomain, Owner(domain))] = true
 	}
 	ripe := &ripe{decision: d, Ripe: r, domains: domains, inHand: map[string]int{}, taken: map[string]bool{}}
 	var out []email.Message
@@ -715,7 +715,7 @@ func (d *decision) endTry(r *Row, by string, o email.Outcome) error {
 }
 
 func (d *decision) endTold(r *Row, o email.Outcome) error {
-	if o.State != r.State || r.AtRest() {
+	if o.State != r.State || !d.l.due(*r) { // Another server has told it.
 		return email.ErrLost
 	}
 	if r.State != email.StateRewrite {

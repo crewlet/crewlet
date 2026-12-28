@@ -278,12 +278,12 @@ type Engine struct {
 	personBlinds personBlinds
 
 	// emailKeysHeld are the company's keys for email once they were read, emailMoves what the
-	// email applier tells of every commit, and emailBook the one book of this process. See
-	// emailregister.go.
+	// email applier tells of every commit, emailBooks the one book of this process and
+	// emailSpace the room its files have. See emailregister.go and emailfiles.go.
 	emailKeysHeld atomic.Pointer[emaildomain.Keys]
 	emailMoves    emaildomain.Moves
-	emailBookMu   sync.Mutex
-	emailBook     *emaildomain.Book
+	emailBooks    emailBooks
+	emailSpace    emailSpace
 
 	// startedAt is when THIS engine was built, i.e. the node started; the API
 	// reports the same instant. Carried on the presence heartbeat so a peer
@@ -962,10 +962,13 @@ type Engine struct {
 	// modules is the packages of the company's modules ([Engine.Modules]), programs
 	// the host that runs the programs in them, made as it is first needed, and
 	// preparing what readies the company's next questions ahead of them: those
-	// programs, compiled (moduleprograms.go), and the image of Ask Crewlet's box.
+	// programs, compiled (moduleprograms.go), and Ask Crewlet's box: its image, and in the
+	// cluster the box itself (questionpods.go).
 	modules   *modulekeep.Packages
 	programs  func() programHost
 	preparing sync.WaitGroup
+	// questionPods keeps a box in the cluster ready for the next question to Ask Crewlet.
+	questionPods *questionPods
 
 	// uploads is this node's artifact upload and publish pipeline, built on
 	// first use (artifactupload.go).
@@ -2102,6 +2105,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		// nil channel would block every send forever on the apply loop.
 		directoryNudge: make(chan struct{}, 1),
 	}
+	e.questionPods = newQuestionPods(e)
 	e.nextStart, e.hasParent = opts.NextStart, opts.HasParent
 	e.goesDown, e.closes = opts.GoesDown, opts.Closes
 	e.settingsFile, e.askedMode, e.nodeLog = opts.SettingsFile, opts.AskedMode, opts.Log
@@ -2969,6 +2973,9 @@ func (e *Engine) buildDispatcher(opts Options, backends *Backends) *Dispatcher {
 	}
 	if d.DelegatedRequests == nil {
 		d.DelegatedRequests = e.readDelegatedRequests
+	}
+	if d.StandingEmails == nil {
+		d.StandingEmails = e.standingEmails
 	}
 	if d.StaleWakes == nil {
 		d.StaleWakes = e.dropStaleWakes

@@ -12,7 +12,6 @@ import (
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
-	"github.com/crewlet/crewlet/internal/coord/kv"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/topics"
@@ -46,11 +45,9 @@ func (r restoredEnds) reach(at statelog.Position) statelog.Position {
 // logs and the store one after another too, and on a log that nobody restored nothing stands past the end.
 func holdToLogs(ctx context.Context, b *config.Bootstrap, broker *jetstream.Coordination, m backup.Manifest) (int, error) {
 	timing := jsprovision.Clustered(clusteredStream(b)).Timing()
-	openCtx, cancel := context.WithTimeout(ctx, jsprovision.Clustered(clusteredStream(b)).SequenceBudget())
-	defer cancel()
-	fleet, err := kv.OpenFleet(openCtx, broker.JetStream(), coordinationStoresOf(b).fleet)
+	fleet, err := openRestoredFleet(ctx, b, broker)
 	if err != nil {
-		return 0, fmt.Errorf("engine: open the restored fleet store: %w", err)
+		return 0, err
 	}
 	restored := restoredEnds{ends: map[string]statelog.Position{}, ours: len(m.Streams) > 0}
 	for _, entry := range register() {

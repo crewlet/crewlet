@@ -374,7 +374,8 @@ Usage:
                               long a room keeps them
   crewlet email <cmd>         Your agents' email: status says whether there is any
                               and why not, stop stops it on every server at once,
-                              resume lifts that stop
+                              resume lifts that stop, eval tries the two models
+                              that check it on invented emails
   crewlet secrets <cmd>       Read and rotate the encrypted secret store
   crewlet config <cmd>        Import, inspect and activate company revisions
   crewlet module <cmd>        Install integrations from outside the engine, and
@@ -2240,9 +2241,6 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			// Which surfaces a pass converges, so the roll-up can tell one
 			// awaiting its first report from one that never gets any.
 			Converges: e.Converges,
-			// The apps each App Store Connect team was last read to reach,
-			// held on this node by the pass and the access routes' reads.
-			AppStoreConnectReach: e.AppStoreConnectReach,
 			// The durable record of every detached executor, whole: the board
 			// needs the row's own facts (branch, pause TTL, bridge call log)
 			// the live panel lacks. The fleet's record, since a run is

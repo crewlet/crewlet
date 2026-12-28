@@ -76,6 +76,12 @@ const KINDS: Record<WakeKind, (reason: string, seat: string) => WakeWords> = {
     who: "The agents that call it to a meet",
     path: ["company", "org", "seats", seat],
   }),
+  // AN EMAIL that came for it, or one of its own that it is told of.
+  email: (reason) => ({
+    label: `Emails${why(reason)}`,
+    who: "Whoever writes to its address",
+    path: [],
+  }),
 };
 
 function why(reason: string): string {

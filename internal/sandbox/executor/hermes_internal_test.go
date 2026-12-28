@@ -139,12 +139,12 @@ func TestAHermesRunsEndStopsItsGateway(t *testing.T) {
 	t.Parallel()
 	script := hermesScript(sandbox.RunRequest{}, Session{ID: "s"}, PathsFor(sandbox.NewFakeSandbox("b")), hermesRunTimes())
 	for _, want := range []string{`endedas=asked; relaying && kill "$relay" 2> /dev/null; endgw; end "$harness"`,
-		`trap 'endgw; hput; htidy' EXIT`,
-		`quit() { trap '' USR1; trap - EXIT TERM INT HUP; endgw; end "$harness"; harness=; hput;`, "\nendgw; hput\n"} {
+		`trap 'endgw; hput; htidy' EXIT`, "\nendgw; hput\n"} {
 		if !strings.Contains(script, want) {
 			t.Errorf("the script lacks %q", want)
 		}
 	}
+	quitsInOrder(t, script)
 }
 
 // A HERMES STREAM READS AS ITS ANSWER, ITS CALLS AND ITS SPEND: the result

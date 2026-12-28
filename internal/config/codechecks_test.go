@@ -132,7 +132,7 @@ func TestTheChecksBlockIsHeldToItsRules(t *testing.T) {
 		"a kubernetes block beside the checks' container": {
 			doc:  checksDoc(cells{local: true, image: true, kube: true, defaultRunIn: "container"}),
 			path: "providers.sandbox.kubernetes", kind: "conflict",
-			says: []string{"no executor or check runs in the kubernetes cell", "runs this company's checks there too"}},
+			says: []string{"no executor, check or answer of Ask Crewlet's runs in the kubernetes cell", "runs this company's checks there too"}},
 		"a pod life shorter than a check's": {
 			doc:  checksDoc(cells{kube: true, maxRun: 3600, defaultRunIn: "kubernetes"}),
 			path: "providers.sandbox.kubernetes.max_run_seconds", kind: "conflict", says: []string{"4320"}},

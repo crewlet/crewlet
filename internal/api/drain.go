@@ -52,8 +52,9 @@ func (a *App) servedWhileDraining(r *http.Request, git auth.GitOp) bool {
 	path := r.URL.Path
 	switch {
 	// Every delivery is new work, and a GET landing acts too (the GitHub App
-	// return seals a credential and writes a revision); no per-route list.
-	case strings.HasPrefix(path, auth.WebhookPrefix):
+	// return seals a credential and writes a revision, and a trip's has a
+	// module's program run); no per-route list.
+	case strings.HasPrefix(path, auth.WebhookPrefix), strings.HasPrefix(path, auth.TripPrefix):
 		return false
 	// A detached executor outlives its turn, so the drain never waits on one
 	// (docs/concepts/code-sandbox.md); refusing its bridge and spans shortens

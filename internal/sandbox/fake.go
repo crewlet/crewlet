@@ -1295,6 +1295,11 @@ type FakeRunner struct {
 	// before the launch that should read it.
 	Names func(name, server, tool string) bool
 
+	// HandsPrompts is what [FakeRunner.Prompts] answers: how what the harness this
+	// fake stands in for would ask a person is read and answered, nil for one that
+	// hands no prompt over. Set it before the launch that should read it.
+	HandsPrompts Prompts
+
 	// PassCeiling is what [FakeRunner.PassBound] answers. finishes is what
 	// [FakeRunner.PassMark] answers ([FakeRunner.Finishes]), nil for no marker.
 	PassCeiling time.Duration
@@ -1661,8 +1666,12 @@ func (r *FakeRunner) NamesTool(name, server, tool string) bool {
 	return r.Names != nil && r.Names(name, server, tool)
 }
 
+// Prompts answers [FakeRunner.HandsPrompts] ([Prompter]).
+func (r *FakeRunner) Prompts() Prompts { return r.HandsPrompts }
+
 var (
 	_ CallCeilinged = (*FakeRunner)(nil)
+	_ Prompter      = (*FakeRunner)(nil)
 	_ ToolNamer     = (*FakeRunner)(nil)
 )
 
