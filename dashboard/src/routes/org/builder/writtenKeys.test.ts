@@ -70,7 +70,7 @@ const start = (): BuilderState => {
 
 /** What a save of `state` sends, held against the schema. */
 const refusedOf = (state: BuilderState): string[] =>
-  keysRefused(buildPatch(base(), toDocument(state.draft).document));
+  keysRefused(buildPatch(base(), toDocument(state.draft)));
 
 const COMPANY: CompanyForm = { name: "Acme Labs" };
 
@@ -159,9 +159,9 @@ describe("every key the builder writes is in the company schema", () => {
     const state = recorded(start(), {
       type: "remove",
       target: SEAT,
-      reassign: [{ holder: COMPANY_KEY, path: TRIAGE, handle: "none" }],
+      reassign: [{ holder: COMPANY_KEY, path: TRIAGE, from: "seat", handle: "none" }],
     });
-    expect(buildPatch(base(), toDocument(state.draft).document).integrations).toBeDefined();
+    expect(buildPatch(base(), toDocument(state.draft)).integrations).toBeDefined();
     expect(refusedOf(state)).toEqual([]);
   });
 

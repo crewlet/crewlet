@@ -2125,23 +2125,31 @@ export interface Derived {
   /** Depth first, parents before children: the authored unit tree's order. */
   units: DerivedUnit[] | null;
   /**
-   * Every setting of the company's integrations that holds a seat's handle.
-   * Carried by the guarded config answers alone, and absent when there is none.
+   * Every setting outside the chart that names a seat or a unit, filled in or
+   * not. Carried by the guarded config answers alone, and absent when there is
+   * none.
    */
   seat_settings?: SeatSetting[];
 }
 
-/** One setting that holds a seat's handle: where it is written, never what it holds. */
+/** One setting that names a seat or a unit: where it is written, never what it holds. */
 export interface SeatSetting {
-  /** The keys down to the answer: from the company, or from each seat with `per_seat`. */
-  path: string[];
+  /** The segments down to the answer: from the company, or from each seat with `per_seat`. */
+  path: (string | number)[];
   /** Every seat has an answer of its own. */
   per_seat: boolean;
-  /** The integration, as a person reads it: `Desk (desk_eu)` for a second account. */
-  integration: string;
+  /** What the setting is of, as a person reads it: `Desk (desk_eu)`, `Tool server docs`. */
+  subject: string;
   label: string;
-  /** It may be left without an answer. */
-  optional: boolean;
+  /** Whom it takes: a seat of one kind or of either by its handle, or a unit by its key or name. */
+  holds: "agent" | "human" | "seat" | "unit";
+  /** An answer of several names. */
+  list: boolean;
+  /**
+   * How many names it is left with for one to go with nobody asked who takes
+   * over: 0 where it may be without an answer.
+   */
+  needs: number;
   /** The words for the answer `none`, where the setting takes it. */
   none?: string;
 }

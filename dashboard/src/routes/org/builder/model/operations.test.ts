@@ -236,7 +236,7 @@ describe("removing", () => {
     const { draft } = run(fixture(), {
       type: "remove",
       target: "seat:sre",
-      reassign: [{ holder: COMPANY_KEY, path: TRIAGE, handle: "dev" }],
+      reassign: [{ holder: COMPANY_KEY, path: TRIAGE, from: "sre", handle: "dev" }],
     });
     expect(getPath(doc(draft), TRIAGE)).toBe("dev");
   });
@@ -245,7 +245,7 @@ describe("removing", () => {
     const { draft } = run(fixture(), {
       type: "remove",
       target: "seat:sre",
-      reassign: [{ holder: COMPANY_KEY, path: TRIAGE }],
+      reassign: [{ holder: COMPANY_KEY, path: TRIAGE, from: "sre" }],
     });
     expect(getPath(doc(draft), ["integrations", "desk"])).toEqual({});
   });
@@ -253,7 +253,7 @@ describe("removing", () => {
   test("a setting is never written for an integration that is not connected", () => {
     const base = fixtureCompany();
     delete (base.integrations as Record<string, unknown>).desk;
-    const reassign = [{ holder: COMPANY_KEY, path: TRIAGE, handle: "dev" }];
+    const reassign = [{ holder: COMPANY_KEY, path: TRIAGE, from: "sre", handle: "dev" }];
     const draft = fromDocument(base, fixtureSeatSettings(fixtureCompany()));
     expect(record(draft, { type: "remove", target: "seat:sre", reassign })).toMatchObject({
       refusal: "no_setting",
@@ -270,7 +270,7 @@ describe("removing", () => {
     const op = recordOk(fixture(), {
       type: "remove",
       target: "seat:sre",
-      reassign: [{ holder: COMPANY_KEY, path: TRIAGE, handle: "dev" }],
+      reassign: [{ holder: COMPANY_KEY, path: TRIAGE, from: "sre", handle: "dev" }],
     });
     const theirs = fixtureCompany();
     theirs.integrations = { ...theirs.integrations, desk: { settings: { triage: "ceo" } } };
@@ -362,7 +362,7 @@ describe("choosing a new node's identity again", () => {
     draft = run(draft, {
       type: "remove",
       target: "seat:sre",
-      reassign: [{ holder: COMPANY_KEY, path: TRIAGE, handle: "qa" }],
+      reassign: [{ holder: COMPANY_KEY, path: TRIAGE, from: "sre", handle: "qa" }],
     }).draft;
     const { draft: next, report } = run(draft, {
       type: "updateSeat",
@@ -482,7 +482,15 @@ describe("replacing a saved seat", () => {
     company.roles![0]!.integrations = entry;
     company.units![1]!.roles![0]!.integrations = { desk: { settings: { escalates_to: "dev" } } };
     const draft = fromDocument(company, [
-      { path: own, per_seat: true, integration: "Desk", label: "Escalates to", optional: false },
+      {
+        path: own,
+        per_seat: true,
+        subject: "Desk",
+        label: "Escalates to",
+        holds: "agent",
+        list: false,
+        needs: 1,
+      },
     ]);
     const next = run(draft, {
       type: "replaceSeat",
@@ -938,7 +946,7 @@ describe("an operation as data", () => {
         type: "remove",
         target: "unit:engineering",
         placedSeats: "remove",
-        reassign: [{ holder: COMPANY_KEY, path: TRIAGE, handle: "account-executive" }],
+        reassign: [{ holder: COMPANY_KEY, path: TRIAGE, from: "sre", handle: "account-executive" }],
       },
       { type: "renameSeat", target: "seat:dev", name: "Developer" },
       {
