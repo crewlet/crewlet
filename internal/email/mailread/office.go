@@ -260,16 +260,60 @@ type officeXML struct {
 	token int // how many bytes of the tag or the text that is read now were taken
 	depth int // how many elements are open
 	err   error
+
+	pass   string // the open element of which nothing more is looked at, by its name without a prefix
+	passed bool   // whether that left out an element
 }
 
 // ReadByte is how the decoder takes a part. Each byte is unpacked in this moment.
 func (x *officeXML) ReadByte() (byte, error) {
+	if x.pass != "" {
+		return x.passOver()
+	}
 	x.token++
 	x.r.unpacked++
 	if x.token > maxOfficeToken || x.r.unpacked > maxUnpacked {
 		return 0, unreadLong
 	}
 	return x.in.ReadByte()
+}
+
+// passOver goes on to the end tag of the element that is passed over, and returns the sign that
+// begins it. That takes a tenth of the time that the decoder does.
+func (x *officeXML) passOver() (byte, error) {
+	var err error
+	to := func(end string) { // goes on behind end
+		for last := ""; err == nil && !strings.HasSuffix(last, end); {
+			var part []byte
+			if part, err = x.in.ReadSlice(end[len(end)-1]); errors.Is(err, bufio.ErrBufferFull) {
+				err = nil
+			}
+			if x.r.unpacked += len(part); x.r.unpacked > maxUnpacked || !x.r.spend(10+len(part)) {
+				err = unreadLong
+			}
+			last = last[max(0, len(last)-len(end)):] + string(part[max(0, len(part)-len(end)):])
+		}
+	}
+	for to("<"); err == nil; to("<") {
+		next, _ := x.in.Peek(100)
+		tag, _, _ := strings.Cut(string(next), ">")
+		switch { // what is no element can have in it what looks like the end tag
+		case strings.HasPrefix(tag, "!--"):
+			to("-->")
+		case strings.HasPrefix(tag, "![CDATA["):
+			to("]]>")
+		case strings.HasPrefix(tag, "?"):
+			to("?>")
+		case strings.HasPrefix(tag, "/"):
+			if name := strings.TrimSpace(tag[1:]); name[strings.IndexByte(name, ':')+1:] == x.pass {
+				x.pass = ""
+				return '<', nil
+			}
+		default:
+			x.passed = true
+		}
+	}
+	return 0, err
 }
 
 // Read is only there because the decoder asks for it.

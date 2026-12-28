@@ -152,8 +152,9 @@
 //
 //   - what a box or a picture was put over ([SignCovered])
 //   - what was deleted while Word noted changes, and stands in the file still ([SignDeleted])
-//   - a row, a column, a sheet or a slide that is not shown, what the format of a cell does not
-//     write, a layer of a PDF that is off, and a field or a note that is.
+//   - a row, a column, a sheet or a slide that is not shown, a cell that another was merged over,
+//     what the format of a cell does not write, a layer of a PDF that is off, and a field or a
+//     note that is.
 //
 // Comments, the notes of a slide and what people wrote on a page have a remark of their own.
 //
@@ -164,8 +165,10 @@
 // program read off it: that is in the copy, with a remark that nobody sees it. A PDF that is
 // encrypted and opens without a password is read, since that is what everybody sees of it.
 //
-// Of a book each row is a line, a number stands there as its format writes it, but without what
-// parts thousands, and a day always as 2026-12-31.
+// Of a book each row is a line. A cell stands there as its format writes it, in thousands, by its
+// conditions and with its words, but a number without what parts thousands, and a day always as
+// 2026-12-31. Where the file has no value for a formula, because a program works it out as it
+// opens the book, the formula is in a remark.
 //
 // PASSED OVER, beside what holds for a page, are in an office file a picture or a box over a
 // text, what stands behind all slides and the text on it, the looks of a table by its style, of

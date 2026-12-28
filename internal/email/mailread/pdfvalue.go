@@ -32,10 +32,8 @@ const (
 	// nothing. Trees of pages and of names go deeper by their references, so a value has
 	// some five.
 	maxPDFDepth = 50
-	// pdfKept is the work that a value costs which is kept, beside that of reading it, and
-	// pdfPlaced what the place of an object does. They are what each takes in bytes, so what
-	// may be done for a message comes to 100 MB. A book of 350 pages has 50,000 values.
-	pdfKept   = 100
+	// pdfPlaced is the work that it costs to keep where an object stands, which is what
+	// that takes in bytes.
 	pdfPlaced = 40
 )
 

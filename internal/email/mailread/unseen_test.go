@@ -46,6 +46,12 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 	}
 	book := func(table string) string { return excelOf(t, table, nil) }
 	number := func(look string) string { return book(cells(`<c r="A1" s="` + look + `"><v>777</v></c>`)) }
+	merged := func(merged string) string { // behind more rows than the copy has room for
+		const row = `<row><c t="str"><v>a row of many</v></c></row>`
+		more := `<!-- </sheetData> ` + strings.Repeat("x", 5_000) + `--><![CDATA[</sheetData>]]><?x </sheetData>?>`
+		return book(`<x:sheetData xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><row r="1"><c r="A1"><v>1</v></c><c r="B1" t="str"><v>SECRET</v></c></row>` +
+			strings.Repeat(row, 9_000) + more + strings.Repeat(row, 10) + `</x:sheetData ><mergeCells><mergeCell ref="` + merged + `"/></mergeCells>`)
+	}
 	state := func(state string) string {
 		return excelOf(t, secret("0"), map[string]string{"xl/workbook.xml": `<workbook` + excelNames + `><sheets><sheet name="Prices" sheetId="1" ` + state + ` r:id="rId1"/></sheets></workbook>`})
 	}
@@ -99,18 +105,23 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 		"a box off the page":                     {"a.docx", word(drawing("-20000000", ""), ""), word(drawing("2000000", ""), ""), off},
 		"a box that is not shown":                {"a.docx", word(drawing("0", `hidden="1"`), ""), word(drawing("0", `hidden="0"`), ""), none},
 
-		"a table that is not shown":    {"a.xlsx", state(`state="hidden"`), state(`state="visible"`), none},
-		"one that only a program sees": {"a.xlsx", state(`state="veryHidden"`), state(""), none},
-		"a hidden row":                 {"a.xlsx", book(strings.Replace(secret("0"), "<row>", `<row hidden="1">`, 1)), book(strings.Replace(secret("0"), "<row>", `<row hidden="0">`, 1)), none},
-		"a row without height":         {"a.xlsx", book(strings.Replace(secret("0"), "<row>", `<row ht="0" customHeight="1">`, 1)), book(strings.Replace(secret("0"), "<row>", `<row ht="9" customHeight="1">`, 1)), none},
-		"a hidden column":              {"a.xlsx", book(`<cols><col min="1" max="3" hidden="1"/></cols>` + secret("0")), book(`<cols><col min="2" max="3" hidden="1"/></cols>` + secret("0")), none},
-		"a column without width":       {"a.xlsx", book(`<cols><col min="1" max="1" width="0"/></cols>` + secret("0")), book(`<cols><col min="1" max="1" width="3"/></cols>` + secret("0")), none},
-		"a white cell":                 {"a.xlsx", book(secret("1")), book(secret("6")), same},
-		"a cell in the theme's white":  {"a.xlsx", book(secret("2")), book(secret("0")), same},
-		"a cell in small letters":      {"a.xlsx", book(secret("3")), book(secret("0")), tiny},
-		"a text that its format hides": {"a.xlsx", book(secret("4")), book(secret("8")), none},
-		"one that it writes over":      {"a.xlsx", book(secret("14")), book(secret("13")), none},
-		"a piece of a cell in white":   {"a.xlsx", book(cells(`<c r="A1" t="s"><v>3</v></c>`)), book(cells(`<c r="A1" s="6" t="s"><v>3</v></c>`)), same},
+		"a table that is not shown":        {"a.xlsx", state(`state="hidden"`), state(`state="visible"`), none},
+		"one that only a program sees":     {"a.xlsx", state(`state="veryHidden"`), state(""), none},
+		"a hidden row":                     {"a.xlsx", book(strings.Replace(secret("0"), "<row>", `<row hidden="1">`, 1)), book(strings.Replace(secret("0"), "<row>", `<row hidden="0">`, 1)), none},
+		"a row without height":             {"a.xlsx", book(strings.Replace(secret("0"), "<row>", `<row ht="0" customHeight="1">`, 1)), book(strings.Replace(secret("0"), "<row>", `<row ht="9" customHeight="1">`, 1)), none},
+		"a hidden column":                  {"a.xlsx", book(`<cols><col min="1" max="3" hidden="1"/></cols>` + secret("0")), book(`<cols><col min="2" max="3" hidden="1"/></cols>` + secret("0")), none},
+		"a column without width":           {"a.xlsx", book(`<cols><col min="1" max="1" width="0"/></cols>` + secret("0")), book(`<cols><col min="1" max="1" width="3"/></cols>` + secret("0")), none},
+		"a column that gets no pixel":      {"a.xlsx", book(`<cols><col min="1" max="1" width="0.05"/></cols>` + secret("0")), book(`<cols><col min="1" max="1" width="0.2"/></cols>` + secret("0")), none},
+		"a sheet of columns without width": {"a.xlsx", book(`<sheetFormatPr defaultColWidth="0"/>` + secret("0")), book(`<sheetFormatPr defaultColWidth="0"/><cols><col min="1" max="1" width="9"/></cols>` + secret("0")), none},
+		"a cell that is merged into another": {"a.xlsx", book(cells(`<c r="A1"><v>1</v></c><c r="B1" t="str"><v>SECRET</v></c>`) + `<mergeCells><mergeCell ref="A1:C2"/></mergeCells>`),
+			book(cells(`<c r="A1"><v>1</v></c><c r="B1" t="str"><v>SECRET</v></c>`) + `<mergeCells><mergeCell ref="B1:C2"/></mergeCells>`), none},
+		"a merged cell of a long table": {"a.xlsx", merged("A1:C2"), merged("B1:C2"), none},
+		"a white cell":                  {"a.xlsx", book(secret("1")), book(secret("6")), same},
+		"a cell in the theme's white":   {"a.xlsx", book(secret("2")), book(secret("0")), same},
+		"a cell in small letters":       {"a.xlsx", book(secret("3")), book(secret("0")), tiny},
+		"a text that its format hides":  {"a.xlsx", book(secret("4")), book(secret("8")), none},
+		"one that it writes over":       {"a.xlsx", book(secret("14")), book(secret("13")), none},
+		"a piece of a cell in white":    {"a.xlsx", book(cells(`<c r="A1" t="s"><v>3</v></c>`)), book(cells(`<c r="A1" s="6" t="s"><v>3</v></c>`)), same},
 
 		"a slide that is passed over":    {"a.pptx", slidesOf(t, strings.Replace(slide(shape("", "", "SECRET")), "<p:sld", `<p:sld show="0"`, 1), nil), slidesOf(t, strings.Replace(slide(shape("", "", "SECRET")), "<p:sld", `<p:sld show="1"`, 1), nil), none},
 		"a shape beside the slide":       {"a.pptx", slides(shape(place("9200000", "0"), "", "SECRET")), slides(shape(place("9000000", "0"), "", "SECRET")), off},

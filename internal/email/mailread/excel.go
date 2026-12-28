@@ -2,13 +2,11 @@ package mailread
 
 import (
 	"cmp"
-	"fmt"
 	"maps"
 	"math"
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/textcut"
 )
@@ -20,18 +18,20 @@ type excelBook struct {
 	texts [][]excelText // of the cells, which name one by its place
 	looks []excelLook   // which they name as well
 	late  bool          // whether its days are counted from 1904 on
+	anew  bool          // whether a program works out every formula when it opens the book
 }
 
 // excelText is a piece of the text of a cell, with a look of its own or none.
 type excelText struct {
-	text string
-	look *officeLook
+	text    string
+	look    *officeLook
+	formula bool // whether it is how the cell is worked out, and not what came of that
 }
 
-// excelLook is how a cell looks, and how a number in it is written.
+// excelLook is how a cell looks, and how it writes what is in it.
 type excelLook struct {
 	officeLook
-	format []excelFormat // for one above 0, for one below it, for 0, and for a text
+	format excelFormat
 }
 
 // excelTable is one of the tables of a book.
@@ -40,19 +40,62 @@ type excelTable struct {
 	hidden     bool
 }
 
-// excelRow is what is known of a table while its rows are read.
-type excelRow struct {
-	look   officeLook
-	hidden [][2]int // the columns that nobody sees, from one to the other
-	first  int      // the first column with a text
-	last   int      // of this row
-	cells  []string // of this row that are seen, by their names,
-	words  []string // and what they say
+// excelGrid is what was read of a table. Only behind its rows stands which cells are merged
+// with others and where they lead, so it is written once all of it was read.
+type excelGrid struct {
+	look    officeLook // of all that is in it
+	columns []excelColumns
+	usual   float64 // how wide the columns are that these don't name
+	rows    []excelRow
+	last    int // the number of the last row, which may have nothing in it
+	links   map[excelPlace]*link
+	merged  []excelRange
+	notes   map[excelPlace]string
+	first   int  // the first column with a text
+	room    int  // how many bytes more of it are read
+	long    bool // whether there were more
 }
 
-// maxExcelGap is how many empty cells are shown between two: a table for print has fewer
-// columns.
-const maxExcelGap = 20
+// excelColumns are some columns next to one another that are equally wide.
+type excelColumns struct {
+	from, to int
+	wide     float64
+}
+
+// excelPlace is where a cell stands, counted from 1, and excelRange is a rectangle of cells
+// from one corner to the other.
+type (
+	excelPlace struct{ row, column int }
+	excelRange struct{ from, to excelPlace }
+)
+
+// excelRow is a row with something in it.
+type excelRow struct {
+	number int
+	cells  []excelCell
+}
+
+// excelCell is a cell with something in it.
+type excelCell struct {
+	column int
+	look   officeLook
+	texts  []excelText
+	words  *excelWords // what its format writes around them, or nil
+	link   *link
+}
+
+// The bounds of a book.
+const (
+	// maxExcelGap is how many empty cells are shown between two: a table for print has fewer
+	// columns.
+	maxExcelGap = 20
+	// maxExcelLooks is how many looks a book may have for its cells, which is Excel's own
+	// limit. Those for their fonts, fills and formats are lower.
+	maxExcelLooks = 65_490
+	// noColumn is how wide a column is that gets no pixel of a screen, of which a width of 1,
+	// which is that of a digit, takes seven (ECMA-376, part 1, section 18.3.1.13).
+	noColumn = 0.07
+)
 
 // showExcel writes what stands in the cells of a book, a line for each row.
 func (o *officeFile) showExcel(s *sheet) (whole string) {
@@ -64,6 +107,8 @@ func (o *officeFile) showExcel(s *sheet) (whole string) {
 				switch e.name {
 				case "s:workbookPr":
 					b.late = e.has("date1904")
+				case "s:calcPr":
+					b.anew = e.has("fullCalcOnLoad")
 				case "s:sheets":
 					x.each(func(e *officeTag) {
 						state := cmp.Or(e.attr("state"), "visible")
@@ -80,14 +125,11 @@ func (o *officeFile) showExcel(s *sheet) (whole string) {
 		})
 	})
 	for i, t := range tables {
-		if s.isFull() {
+		if o.err != nil || s.isFull() {
 			o.err = cmp.Or(o.err, error(unreadLong))
 			break
 		}
-		s.end()
-		s.gap = true
-		s.mark("sheet " + strconv.Itoa(i+1) + ": " + cmp.Or(s.r.name(t.name, maxName), "without a name"))
-		s.newline()
+		t.name = "sheet " + strconv.Itoa(i+1) + ": " + cmp.Or(s.r.name(t.name, maxName), "without a name")
 		b.showTable(t)
 	}
 	return whose(len(tables), "sheet")
@@ -95,182 +137,276 @@ func (o *officeFile) showExcel(s *sheet) (whole string) {
 
 // showTable writes the rows of a table, and what lies on it: pictures and boxes with text.
 func (b *excelBook) showTable(t excelTable) {
-	page := officeLook{behind: &white}
-	if t.hidden {
-		page.way = SignNotShown
-	}
 	uses := b.o.usesOf(t.part)
-	notes := b.o.texts(uses.first("comments"), "s:comment", "ref")
-	places := map[string]int{} // the lines of the cells
-	words := map[string]string{}
-	row := excelRow{look: page}
+	g := &excelGrid{look: officeLook{behind: &white}, usual: 9, links: map[excelPlace]*link{}, notes: map[excelPlace]string{}, room: b.r.room - b.length}
+	if t.hidden {
+		g.look.way = SignNotShown
+	}
+	for name, note := range b.o.texts(uses.first("comments"), "s:comment", "ref") {
+		g.notes[placeOf(name)] = note
+	}
 	b.o.read(t.part, func(x *officeXML) {
 		x.each(func(*officeTag) {
 			x.each(func(list *officeTag) {
+				if list.name == "s:sheetFormatPr" {
+					g.usual = list.number("defaultColWidth", g.usual)
+				}
 				x.each(func(e *officeTag) {
-					switch {
-					case e.name == "s:col" && (e.has("hidden") || e.number("width", 1) == 0):
-						row.hidden = append(row.hidden, [2]int{int(e.number("min", 0)), int(e.number("max", 0))})
-					case e.name == "s:row":
-						lines := len(b.lines)
-						b.showRow(x, e, row.look, &row, notes)
-						if len(b.lines) > lines {
-							for i, cell := range row.cells {
-								places[cell], words[cell] = len(b.lines)-1, row.words[i]
-							}
+					if list.name == "s:sheetData" {
+						b.readRow(x, e, g)
+						return
+					}
+					b.r.spend(workKept)
+					from, to, _ := strings.Cut(e.attr("ref"), ":")
+					switch e.name {
+					case "s:col":
+						wide := e.number("width", g.usual)
+						if e.has("hidden") {
+							wide = 0
 						}
-					case e.name == "s:hyperlink":
-						cell, _, _ := strings.Cut(e.attr("ref"), ":")
-						at, ok := places[cell]
-						if to := b.r.linkOf(uses, e.used()); ok && to != nil && b.r.spend(len(b.lines[at].text)/8) {
-							delete(places, cell) // it has only one
-							b.lines[at].text += strings.TrimRight(" "+b.linkMark(to, words[cell]), " ")
+						g.columns = append(g.columns, excelColumns{int(e.number("min", 0)), int(e.number("max", 0)), wide})
+					case "s:mergeCell":
+						g.merged = append(g.merged, excelRange{placeOf(from), placeOf(to)})
+					case "s:hyperlink":
+						if leads := b.r.linkOf(uses, e.used()); leads != nil {
+							g.links[placeOf(from)] = leads
 						}
 					}
 				})
 			})
 		})
+		g.long = g.long || x.passed
 	})
-	for _, cell := range slices.Sorted(maps.Keys(notes)) { // those of empty cells
-		b.comment(notes[cell])
-		b.newline()
+	if b.o.err != nil {
+		return // nobody can tell what of it is hidden, so none of it is shown
 	}
-	w := &officeText{sheet: b.sheet, o: b.o}
-	w.showUsed(t.part, page, "drawing")
 	b.end()
+	b.gap = true
+	b.mark(t.name)
+	b.newline()
+	b.showRows(g)
+	w := &officeText{sheet: b.sheet, o: b.o}
+	w.showUsed(t.part, g.look, "drawing")
+	b.end()
+	if g.long {
+		b.o.err = cmp.Or(b.o.err, error(unreadLong))
+	}
 }
 
-// showRow writes the cells of a row that begins with e.
-func (b *excelBook) showRow(x *officeXML, e *officeTag, look officeLook, row *excelRow, notes map[string]string) {
-	if b.isFull() {
-		x.err = unreadLong
-		return
-	}
-	if e.has("hidden") || e.number("ht", 15) <= tinyPoints {
-		look.way = SignNotShown
-	}
-	row.cells, row.words, row.last = row.cells[:0], row.words[:0], 0
-	column := 0
+// readRow reads the cells of a row that begins with e. A row that is hidden unless it says
+// otherwise is not written out by Excel (ECMA-376, part 1, section 18.3.1.81).
+func (b *excelBook) readRow(x *officeXML, e *officeTag, g *excelGrid) {
+	g.last = int(e.number("r", float64(g.last+1)))
+	hidden := e.has("hidden") || e.number("ht", 15) <= tinyPoints
+	row, column := excelRow{number: g.last}, 0
 	x.each(func(e *officeTag) {
-		name := e.attr("r")
-		if column++; name != "" {
-			column = columnOf(name)
-		}
-		texts, way, link := b.cell(x, e)
-		if len(texts) == 0 && notes[name] == "" || !b.r.spend(len(row.hidden)) {
+		if g.room <= 0 {
+			g.long = true
 			return
 		}
-		cell := look.with(b.lookOf(e).officeLook)
-		cell.way = cmp.Or(cell.way, way)
-		for _, hidden := range row.hidden {
-			if hidden[0] <= column && column <= hidden[1] {
-				cell.way = SignNotShown
+		if column++; e.attr("r") != "" {
+			column = placeOf(e.attr("r")).column
+		}
+		c := b.readCell(x, e)
+		if len(c.texts) == 0 && g.notes[excelPlace{g.last, column}] == "" || !b.r.spend(2*workKept) {
+			return
+		}
+		c.column = column
+		if c.look = g.look.with(c.look); hidden || b.isNarrow(g, column) {
+			c.look.way = cmp.Or(c.look.way, SignNotShown)
+		}
+		if c.look.hides() == "" {
+			for _, t := range c.texts[:min(len(c.texts), g.room)] {
+				g.room -= len(t.text) + len(" | ")
 			}
 		}
-		var words strings.Builder
-		line := len(b.lines)
-		for _, t := range texts {
-			if !b.r.spend(40+len(t.text)) || b.isFull() { // many cells can name one long text
-				x.err = unreadLong
-				return
-			}
-			one := cell
-			if t.look != nil {
-				one = cell.with(*t.look)
-			}
-			if one.hides() != "" {
-				b.say(t.text, one.hides())
-				continue
-			}
-			if words.Len() == 0 {
-				b.toColumn(row, column)
-			}
-			b.say(t.text, "")
-			words.WriteString(textcut.Bytes(t.text, max(0, maxLine-words.Len())))
-		}
-		if words.Len() > 0 {
-			row.cells, row.words = append(row.cells, name), append(row.words, words.String())
-			if link != nil {
-				b.leads(link, words.String(), line)
-			}
-		}
-		if note := notes[name]; note != "" {
-			b.comment(note)
-			delete(notes, name)
-		}
+		row.cells = append(row.cells, c)
 	})
-	b.newline()
+	if len(row.cells) > 0 {
+		g.rows = append(g.rows, row)
+	}
+	if g.room <= 0 { // but which cells are merged, and where they lead, stands behind the rows
+		x.pass = "sheetData"
+	}
 }
 
-// toColumn writes the signs between the last cell of a row and the one that comes next.
-func (b *excelBook) toColumn(row *excelRow, column int) {
-	if row.first == 0 || column < row.first {
-		row.first = column
-	}
-	for range min(column-cmp.Or(row.last, row.first), maxExcelGap) {
-		b.blank = true
-		b.put("|")
-	}
-	b.blank, row.last = true, column
-}
-
-// columnOf is the number of the column in the name of a cell, such as 28 of AB7.
-func columnOf(cell string) (column int) {
-	for _, c := range cell {
-		if c < 'A' || c > 'Z' || column > 1<<20 {
-			break
+// isNarrow is whether a column is hidden, or so narrow that nobody sees it.
+func (b *excelBook) isNarrow(g *excelGrid, column int) bool {
+	b.r.spend(len(g.columns) / 4)
+	known := false
+	for _, c := range g.columns {
+		if c.from <= column && column <= c.to {
+			known = true
+			if c.wide < noColumn {
+				return true
+			}
 		}
-		column = column*26 + int(c-'A') + 1
 	}
-	return column
+	return !known && g.usual < noColumn
 }
 
-// lookOf is the look that a cell names.
-func (b *excelBook) lookOf(e *officeTag) (look excelLook) {
+// placeOf is where the cell with a name stands, such as 7 and 28 of AB7.
+func placeOf(cell string) (at excelPlace) {
+	for _, c := range cell {
+		switch {
+		case 'A' <= c && c <= 'Z' && at.column < 1<<20:
+			at.column = at.column*26 + int(c-'A') + 1
+		case '0' <= c && c <= '9' && at.row < 1<<30:
+			at.row = at.row*10 + int(c-'0')
+		}
+	}
+	return at
+}
+
+// readCell reads what stands in the cell that begins with e.
+func (b *excelBook) readCell(x *officeXML, e *officeTag) (c excelCell) {
+	var look excelLook
 	if n := int(e.number("s", 0)); 0 <= n && n < len(b.looks) {
 		look = b.looks[n]
 	}
-	return look
-}
-
-// cell is what stands in a cell, or nothing for an empty one, whether its format hides that, and
-// where it leads.
-func (b *excelBook) cell(x *officeXML, e *officeTag) (texts []excelText, way SignKind, to *link) {
-	value := ""
+	c.look, c.words = look.officeLook, look.format.words
+	kind, value, formula, saved := e.attr("t"), "", "", true
 	x.each(func(e *officeTag) {
 		switch e.name {
 		case "s:v":
 			value = strings.TrimSpace(x.text())
+			saved = value != "" || kind == "str" // whose result is an empty text
 		case "s:is":
-			texts = b.text(x)
+			c.texts = b.text(x)
 		case "s:f":
+			formula, saved = x.text(), false
 			// The formula of a link has the address in it, if it was not worked out.
-			if _, rest, ok := strings.Cut(x.text(), `HYPERLINK("`); ok {
+			if _, rest, ok := strings.Cut(formula, `HYPERLINK("`); ok {
 				address, _, _ := strings.Cut(rest, `"`)
-				to = b.r.linkTo(targetOf(origin{}, address))
+				c.link = b.r.linkTo(targetOf(origin{}, address))
 			}
+			formula = "=" + strings.Clone(textcut.Bytes(formula, maxLink))
 		}
 	})
-	format := b.lookOf(e).format
-	switch kind := e.attr("t"); kind {
+	switch kind {
 	case "s":
 		if n, err := strconv.Atoi(value); err == nil && 0 <= n && n < len(b.texts) {
-			texts = b.texts[n]
+			c.texts = b.texts[n]
 		}
 	case "", "n":
-		if n, err := strconv.ParseFloat(value, 64); err == nil {
-			return []excelText{b.written(n, value, format)}, "", to
+		if n, err := strconv.ParseFloat(value, 64); err == nil && !math.IsNaN(n) && !math.IsInf(n, 0) {
+			c.texts, c.words = []excelText{b.written(n, value, &look.format)}, nil
 		}
 	case "b":
 		value = map[string]string{"0": "FALSE", "1": "TRUE"}[value]
+	case "e":
+		c.words = nil // an error is shown in every format
 	}
-	if texts == nil && value != "" {
-		texts = []excelText{{text: value}}
+	if c.texts == nil && value != "" {
+		c.texts = []excelText{{text: value}}
 	}
-	if len(format) == 4 && !format[3].plain { // it has no place for the text
-		way = SignNotShown
+	if formula != "" && (!saved || b.anew) {
+		c.texts = append(c.texts[:len(c.texts):len(c.texts)], excelText{text: formula, formula: true})
 	}
-	return texts, way, to
+	return c
+}
+
+// showRows writes the rows of a table that was read, and behind them what people wrote on its
+// empty cells.
+func (b *excelBook) showRows(g *excelGrid) {
+	slices.SortStableFunc(g.rows, func(a, b excelRow) int { return cmp.Compare(a.number, b.number) })
+	for _, all := range g.merged {
+		b.hideCells(g, all, SignNotShown)
+	}
+	for _, row := range g.rows {
+		if b.isFull() {
+			return
+		}
+		last := 0
+		for i := range row.cells {
+			c := &row.cells[i]
+			at := excelPlace{row.number, c.column}
+			c.link = cmp.Or(g.links[at], c.link)
+			if last = b.showCell(g, c, last); g.notes[at] != "" {
+				b.comment(g.notes[at])
+				delete(g.notes, at)
+			}
+		}
+		b.newline()
+	}
+	places := slices.SortedFunc(maps.Keys(g.notes), func(a, b excelPlace) int {
+		return cmp.Or(cmp.Compare(a.row, b.row), cmp.Compare(a.column, b.column))
+	})
+	for _, at := range places {
+		b.comment(g.notes[at])
+		b.newline()
+	}
+}
+
+// hideCells notes that nobody sees the cells of a range, but for the first one, which has the
+// room of all.
+func (b *excelBook) hideCells(g *excelGrid, all excelRange, way SignKind) {
+	from, _ := slices.BinarySearchFunc(g.rows, all.from.row, func(r excelRow, n int) int { return cmp.Compare(r.number, n) })
+	for _, row := range g.rows[from:] {
+		if row.number > all.to.row || !b.r.spend(1+len(row.cells)) {
+			return
+		}
+		for i := range row.cells {
+			c := &row.cells[i]
+			if all.from.column <= c.column && c.column <= all.to.column && (excelPlace{row.number, c.column}) != all.from {
+				c.look.way = cmp.Or(c.look.way, way)
+			}
+		}
+	}
+}
+
+// showCell writes what stands in a cell, and what its format writes around that. last is the
+// column of the row that the last words stand in, and what it returns is the same behind it.
+func (b *excelBook) showCell(g *excelGrid, c *excelCell, last int) int {
+	line, words := len(b.lines), strings.Builder{}
+	begin := func() { // writes the signs between the last words and these
+		if last == c.column {
+			return
+		}
+		if g.first == 0 || c.column < g.first {
+			g.first = c.column
+		}
+		for range min(c.column-cmp.Or(last, g.first), maxExcelGap) {
+			b.blank = true
+			b.put("|")
+		}
+		b.blank, last = true, c.column
+	}
+	say := func(text string, l officeLook) {
+		way := l.hides()
+		if way == "" && strings.TrimSpace(text) != "" {
+			begin()
+			words.WriteString(textcut.Bytes(text, max(0, maxLine-words.Len())))
+		}
+		b.say(text, way)
+	}
+	around, format := c.look, cmp.Or(c.words, &excelWords{holds: true})
+	if format.white {
+		around.ink = &white
+	}
+	say(format.before, around)
+	for _, t := range c.texts {
+		if !b.r.spend(40+len(t.text)) || b.isFull() { // many cells can name one long text
+			return last
+		}
+		one := around
+		if t.look != nil {
+			one = around.with(*t.look)
+		}
+		if !format.holds {
+			one.way = cmp.Or(one.way, SignNotShown)
+		}
+		if t.formula && one.hides() == "" {
+			begin()
+			b.mark("formula: " + b.r.name(t.text, maxAlt))
+			continue
+		}
+		say(t.text, one)
+	}
+	if say(format.behind, around); c.link != nil && last == c.column {
+		b.leads(c.link, words.String(), line)
+	}
+	return last
 }
 
 // text reads a text of a cell, in the table of them all or in the cell itself.
@@ -286,7 +422,7 @@ func (b *excelBook) text(x *officeXML) (texts []excelText) {
 				case "s:rPr":
 					look = new(b.font(x))
 				case "s:t":
-					texts = append(texts, excelText{x.text(), look})
+					texts = append(texts, excelText{text: x.text(), look: look})
 				}
 			})
 		}
@@ -296,18 +432,21 @@ func (b *excelBook) text(x *officeXML) (texts []excelText) {
 
 // readLooks reads the looks that cells name.
 func (b *excelBook) readLooks(part string) {
-	formats := map[string][]excelFormat{}
+	formats := map[string]excelFormat{}
 	for id, code := range excelFormats {
-		formats[id] = formatsOf(code)
+		formats[id] = formatOf(code)
 	}
 	var fonts, fills []officeLook
 	b.o.read(part, func(x *officeXML) {
 		x.each(func(*officeTag) {
 			x.each(func(list *officeTag) {
 				x.each(func(e *officeTag) {
+					b.r.spend(workKept)
 					switch list.name {
 					case "s:numFmts":
-						formats[e.attr("numFmtId")] = formatsOf(e.attr("formatCode"))
+						code := e.attr("formatCode")
+						b.r.spend(4*workKept + 2*len(code))
+						formats[e.attr("numFmtId")] = formatOf(code)
 					case "s:fonts":
 						fonts = append(fonts, b.font(x))
 					case "s:fills":
@@ -321,6 +460,9 @@ func (b *excelBook) readLooks(part string) {
 							look.officeLook = look.with(fills[n])
 						}
 						b.looks = append(b.looks, look)
+					}
+					if max(len(formats), len(fonts), len(fills), len(b.looks)) > maxExcelLooks {
+						x.err = unreadLong
 					}
 				})
 			})
@@ -378,180 +520,4 @@ func (b *excelBook) color(e *officeTag) *color {
 		return &white
 	}
 	return &pattern
-}
-
-// excelFormats are those that a book need not write out (ECMA-376, part 1, section 18.8.30),
-// without the signs that part thousands.
-var excelFormats = map[string]string{
-	"1": "0", "2": "0.00", "3": "0", "4": "0.00", "9": "0%", "10": "0.00%", "14": "yyyy-mm-dd", "15": "yyyy-mm-dd", "16": "mm-dd",
-	"17": "yyyy-mm", "18": "h:mm", "19": "h:mm:ss", "20": "h:mm", "21": "h:mm:ss", "22": "yyyy-mm-dd h:mm", "37": "0;(0)", "38": "0;(0)",
-	"39": "0.00;(0.00)", "40": "0.00;(0.00)", "45": "h:mm:ss", "46": "h:mm:ss", "47": "h:mm:ss",
-}
-
-// maxExcelFormat is how long a format is read: Excel takes 255 characters.
-const maxExcelFormat = 4 * 255
-
-// formatsOf reads the parts of a format, or none of an empty one, which says nothing.
-func formatsOf(code string) (parts []excelFormat) {
-	if code = textcut.Bytes(code, maxExcelFormat); code == "" {
-		return nil
-	}
-	from, quoted := 0, false
-	for i := 0; i < len(code); i++ {
-		switch c := code[i]; {
-		case c == '"':
-			quoted = !quoted
-		case quoted:
-		case c == '\\':
-			i++
-		case c == ';':
-			parts = append(parts, readFormat(code[from:i]))
-			from = i + 1
-		}
-	}
-	return append(parts, readFormat(code[from:]))
-}
-
-// written is a number as a person sees it, or value where its format does not show it. Dates
-// are written alike, whichever way the format has them in, and thousands are not parted.
-func (b *excelBook) written(n float64, value string, format []excelFormat) excelText {
-	f, sign := excelFormat{plain: true}, ""
-	if len(format) > 0 {
-		f = format[0]
-	}
-	switch {
-	case n < 0 && len(format) > 1:
-		f, n = format[1], -n
-	case n < 0:
-		n, sign = -n, "-"
-	case n == 0 && len(format) > 2:
-		f = format[2]
-	}
-	text := f.before
-	const last = 2_958_465 // the end of the year 9999
-	switch {
-	case (f.day || f.time) && n <= last && sign == "":
-		text = b.dated(n, f)
-	case f.day || f.time:
-		text = sign + plainNumber(n)
-	case f.plain:
-		text = sign + f.before + plainNumber(n) + f.behind
-	case f.digits >= 0:
-		if f.hundredths {
-			n *= 100
-		}
-		text = sign + f.before + strconv.FormatFloat(n, 'f', min(f.digits, 15), 64) + f.behind
-	}
-	switch {
-	case strings.TrimSpace(text) == "": // it has no place for a number, and says nothing in its stead
-		return excelText{value, &officeLook{way: SignNotShown}}
-	case f.white:
-		return excelText{text, &officeLook{ink: &white}}
-	}
-	return excelText{text: text}
-}
-
-// plainNumber is a number as it is written where nothing says how: with twelve digits, which
-// is what Excel shows of one that is not whole.
-func plainNumber(n float64) string {
-	if n != math.Trunc(n) {
-		n, _ = strconv.ParseFloat(strconv.FormatFloat(n, 'g', 12, 64), 64)
-	}
-	if n >= 1e21 {
-		return strconv.FormatFloat(n, 'g', -1, 64)
-	}
-	return strconv.FormatFloat(n, 'f', -1, 64)
-}
-
-// dated is a number of days as a date, as a time, or as both.
-func (b *excelBook) dated(n float64, f excelFormat) string {
-	from := time.Date(1899, 12, 30, 0, 0, 0, 0, time.UTC)
-	if b.late {
-		from = time.Date(1904, 1, 1, 0, 0, 0, 0, time.UTC)
-	}
-	days, part := math.Modf(n)
-	if f.span {
-		seconds := int(math.Round(n * 24 * 60 * 60))
-		return fmt.Sprintf("%d:%02d:%02d", seconds/3600, seconds/60%60, seconds%60)
-	}
-	at := from.AddDate(0, 0, int(days)).Add(time.Duration(math.Round(part*24*60*60)) * time.Second)
-	switch {
-	case !f.time:
-		return at.Format(time.DateOnly)
-	case !f.day:
-		return at.Format(time.TimeOnly)
-	}
-	return at.Format("2006-01-02 15:04:05")
-}
-
-// excelFormat is what a part of a format says.
-type excelFormat struct {
-	before, behind string // what stands around the number
-	digits         int    // how many stand behind its point, or -1 where it has no place for one
-	plain          bool   // whether it is written as it is
-	hundredths     bool
-	day, time      bool
-	span           bool // whether it counts hours, and not from midnight
-	white          bool
-}
-
-// readFormat reads a part of a format. What it does not know is written as it is, such as a
-// number in fractions.
-func readFormat(part string) excelFormat {
-	f := excelFormat{digits: -1}
-	around, point := &f.before, false
-	begin := func() {
-		if around = &f.behind; f.digits < 0 {
-			f.digits = 0
-		}
-	}
-	months := false
-	for i := 0; i < len(part); i++ {
-		rest := part[i:]
-		switch c := part[i]; {
-		case strings.HasPrefix(rest, "General"):
-			f.plain, around = true, &f.behind
-			i += len("General") - 1
-		case c == '"':
-			text, _, _ := strings.Cut(rest[1:], `"`)
-			*around += text
-			i += len(text) + 1
-		case c == '\\' && len(rest) > 1:
-			*around += rest[1:2]
-			i++
-		case (c == '_' || c == '*') && len(rest) > 1: // a blank as wide as the next sign, or as many of it as there is room for
-			i++
-		case c == '[': // a color, a condition, or a currency with the language that it is of
-			text, _, _ := strings.Cut(rest[1:], "]")
-			if money, ok := strings.CutPrefix(text, "$"); ok {
-				money, _, _ = strings.Cut(money, "-")
-				*around += money
-			}
-			f.span = f.span || strings.Trim(text, "hHmMsS") == "" && text != ""
-			f.time = f.time || f.span
-			f.white = f.white || strings.EqualFold(text, "White") || strings.EqualFold(text, "Color2")
-			i += len(text) + 1
-		case c == '0' || c == '#':
-			if begin(); point {
-				f.digits++
-			}
-		case c == '.':
-			point = true
-		case c == '%':
-			f.hundredths = true
-			*around += "%"
-		case strings.IndexByte("yYdD", c) >= 0:
-			f.day = true
-		case strings.IndexByte("hHsS", c) >= 0:
-			f.time = true
-		case c == 'm' || c == 'M':
-			months = true
-		case strings.IndexByte("?/eE@", c) >= 0:
-			f.plain = true
-		case c != ',':
-			*around += rest[:1]
-		}
-	}
-	f.day = f.day || months && !f.time
-	return f
 }

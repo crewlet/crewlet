@@ -217,7 +217,7 @@ func (f *pdfFile) wideFont(t *pdfFont, d pdfDict) {
 	// A code and the widths from there on, or two codes and the width of all between them
 	// (section 9.7.4.3).
 	t.widths = &pdfCodes{}
-	for list := f.list(inner["W"]); len(list) >= 2 && f.r.spend(pdfKept); {
+	for list := f.list(inner["W"]); len(list) >= 2 && f.r.spend(workKept); {
 		first, ok := integer(list[0])
 		if each, all := list[1].([]any); ok && all {
 			t.widths.ranges = append(t.widths.ranges, widthsFrom(first, each)...)
@@ -271,7 +271,7 @@ func (f *pdfFile) codes(v any) *pdfCodes {
 	}
 	c := &pdfCodes{}
 	l := f.r.lexer(data)
-	l.price, l.each = 4, pdfKept
+	l.price, l.each = 4, workKept
 	var list []any
 	for {
 		v, ok := l.next()

@@ -12,6 +12,11 @@ import (
 // same.
 const maxWork = 100_000_000
 
+// workKept is the work that it costs to keep a small thing that a document says, such as a
+// value of a PDF or the look of a cell, beside that of reading it. It is what most of them
+// take in bytes, so a message has no more than 100 MB of them. A book of 350 pages has 5 MB.
+const workKept = 100
+
 // spend takes from the work that may still be done, and returns whether any is left. Each
 // loop over what a stranger wrote asks it, and ends where there is none.
 func (r *reader) spend(work int) bool {

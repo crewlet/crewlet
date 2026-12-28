@@ -25,8 +25,9 @@ const Marks = "The brackets " + markOpen + " and " + markShut + " stand around t
 	"picture itself.\n" +
 	"- " + markOpen + "file 1, ..." + markShut + " is a file, with its name behind the remark. The text of a file is here " +
 	"only where the remark says so. In it " + markOpen + "page 1" + markShut + ", " + markOpen + "sheet 1: ..." + markShut +
-	" and " + markOpen + "slide 1" + markShut + " begin a part of it, and " + markOpen + "comment: ..." + markShut +
-	" is what somebody wrote beside the text.\n" +
+	" and " + markOpen + "slide 1" + markShut + " begin a part of it, " + markOpen + "comment: ..." + markShut +
+	" is what somebody wrote beside the text, and " + markOpen + "formula: ..." + markShut + " is how the value of a cell " +
+	"is worked out, where the file has no value for it or perhaps an old one.\n" +
 	"- What stands below " + markOpen + "quoted, ..." + markShut + ", or behind a > in the text, is what the writer says " +
 	"are earlier messages. Nobody checked that they were ever sent.\n" +
 	"- " + markOpen + "cut, ..." + markShut + " says how much of the message is missing."
@@ -170,6 +171,7 @@ var remarks = []struct{ begins, follows string }{
 	{"sheet", ` \d+: .+`},
 	{"slide", ` \d+`},
 	{"comment", `: .+`},
+	{"formula", `: .+`},
 	{"footnotes", ``},
 	{"the top and the foot of the pages, and what stands in drawings", ``},
 	{"a part in another format, which was not read", ``},

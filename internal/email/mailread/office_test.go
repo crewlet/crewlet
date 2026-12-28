@@ -181,11 +181,16 @@ func TestOfficeFilesAreRead(t *testing.T) {
 			`<hyperlinks><hyperlink ref="C1" r:id="rId1"/><hyperlink ref="B3" location="B1"/></hyperlinks><drawing r:id="rId3"/>`, map[string]string{
 			"xl/comments1.xml":         `<comments` + excelNames + `><commentList><comment ref="E3"><text><r><t>ask </t></r><r><t>Kim</t></r></text></comment><comment ref="Z9"><text><t>far off</t></text></comment></commentList></comments>`,
 			"xl/drawings/drawing1.xml": `<xdr:wsDr` + officeNames + `><xdr:twoCellAnchor><xdr:sp><xdr:nvSpPr><xdr:cNvPr id="2" name="x"/></xdr:nvSpPr><xdr:spPr/><xdr:txBody><a:p><a:r><a:t>on the table</a:t></a:r></a:p></xdr:txBody></xdr:sp></xdr:twoCellAnchor></xdr:wsDr>`,
-		}), "\u27e6sheet 1: Prices\u27e7\nItem | In stock | | Price & tax \u27e6link 1: https://example.com/pay\u27e7\nLamp | TRUE | | 1234.50 \u20ac \u27e6comment: ask Kim\u27e7\nin stock | | | | #REF!\n\u27e6comment: far off\u27e7\non the table"},
+		}), "\u27e6sheet 1: Prices\u27e7\nItem | In stock \u27e6link 1: https://example.com/pay\u27e7 | | Price & tax\nLamp | TRUE | | 1234.50 \u20ac \u27e6comment: ask Kim\u27e7\nin stock | | | | #REF!\n\u27e6comment: far off\u27e7\non the table"},
 		"numbers in a book": {"a.xlsx", excelOf(t, `<sheetData><row><c><v>0.1</v></c><c><v>0.30000000000000004</v></c><c><v>4006381333931</v></c><c><v>-1.5E-3</v></c><c><v>x</v></c></row>`+
 			`<row><c s="7"><v>46023</v></c><c s="12"><v>46023.75</v></c><c s="10"><v>1.1041666667</v></c><c s="9"><v>0.1234</v></c><c s="8"><v>-2</v></c></row>`+
 			`<row><c s="13"><v>1500</v></c><c s="13"><v>-1500.25</v></c><c s="13"><v>0</v></c><c s="7"><v>99999999</v></c><c s="14"><v>7</v></c></row></sheetData>`, nil),
-			"\u27e6sheet 1: Prices\u27e7\n0.1 | 0.3 | 4006381333931 | -0.0015 | x\n2026-01-01 | 2026-01-01 18:00:00 | 26:30:00 | 12.34% | -2.00 \u20ac\n$1500.0 | ($1500.2) | none | 99999999 | \u20ac7"},
+			"\u27e6sheet 1: Prices\u27e7\n0.1 | 0.3 | 4006381333931 | -0.0015 | x\n2026-01-01 | 2026-01-01 18:00:00 | 26:30:00 | 12.34% | -2.00 \u20ac\n$1500.0 | ($1500.3) | none | 99999999 | \u20ac7"},
+		"formulas that the file has no value for": {"a.xlsx", excelOf(t, `<sheetData><row><c><f>SUM(D1:D9)</f></c><c><f>"PAY TO "&amp;"DE99"</f><v></v></c><c t="str"><f>""</f><v></v></c><c><f>1+1</f><v>2</v></c><c><f/></c></row></sheetData>`, nil),
+			"\u27e6sheet 1: Prices\u27e7\n\u27e6formula: =SUM(D1:D9)\u27e7 | \u27e6formula: =\"PAY TO \"&\"DE99\"\u27e7 | | 2 | \u27e6formula: =\u27e7"},
+		"formulas that are worked out when the file is opened": {"a.xlsx", excelOf(t, `<sheetData><row><c><f>SUM(D1:D9)</f><v>0</v></c><c><v>7</v></c></row></sheetData>`, map[string]string{
+			"xl/workbook.xml": `<workbook` + excelNames + `><sheets><sheet name="Prices" r:id="rId1"/></sheets><calcPr fullCalcOnLoad="1"/></workbook>`,
+		}), "\u27e6sheet 1: Prices\u27e7\n0 \u27e6formula: =SUM(D1:D9)\u27e7 | 7"},
 		"a link in a formula": {"a.xlsx", excelOf(t, `<sheetData><row><c r="A1" t="str"><f>HYPERLINK("https://evil.example/","www.example.com")</f><v>www.example.com</v></c></row></sheetData>`, nil),
 			"\u27e6sheet 1: Prices\u27e7\nwww.example.com \u27e6link 1: https://evil.example/\u27e7"},
 
@@ -204,6 +209,65 @@ func TestOfficeFilesAreRead(t *testing.T) {
 				t.Errorf("reads as\n%s\n\nand not as\n%s", got, c.want)
 			}
 		})
+	}
+}
+
+// TestCellsAreWrittenByTheirFormat holds numbers and texts to what Excel shows of them, which
+// for most of these is what its own TEXT gives (test-data/spreadsheet of Apache POI).
+func TestCellsAreWrittenByTheirFormat(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ format, value, want string }{
+		{`0.0,,"M"`, "12500000", "12.5M"},
+		{`#,##0,`, "12500000", "12500"},
+		{`#,.#,`, "1234567", "1.2"},
+		{`#,##0.00%`, "0.00035", "0.04%"}, // of a number, Excel rounds a half up
+		{`0.00`, "-2.345", "-2.35"},
+		{`000.00`, "12.3", "012.30"},
+		{`$#.##`, "-12", "-$12."},
+		{`#`, "0", "\u27e6hidden, not shown: 0\u27e7"},
+		{`\a $#.00" profit"`, "12.3", "a $12.30 profit"},
+		{`_($* #,##0.00_);_($* \(#,##0.00\);_($* "-"??_);_(@_)`, "0", "$-"},
+		{`[<=9999999]###\-####;\(###\)\ ###\-####`, "5551234567", "(555) 123-4567"},
+		{`[<=9999999]###\-####;\(###\)\ ###\-####`, "1234567", "123-4567"},
+		{`[=2]"Thank you";"PAY TO DE99"`, "1", "PAY TO DE99"},
+		{`[>100]"Thank you";"PAY TO DE99"`, "1", "PAY TO DE99"},
+		{`[<10]"few";[<100]"some";"many"`, "10", "some"},
+		{`[<10]"few";[<100]"some";"many"`, "100", "many"},
+		{`[>10]#" Big"`, "10", "10"},
+		{`[< -10]#" Wow"`, "-11", "-11 Wow"},
+		{`[>=0]0;(0)`, "-7", "(7)"},
+		{`[<>7]"other";0`, "7", "7"},
+		{`[>1]0;[<-1]0`, "1", "\u27e6hidden, not shown: 1\u27e7"}, // Excel fills the cell with #
+		{`[>x]0`, "7.25", "7.25"},
+		{`# ?/8" of it"`, "0.25", "0.25 of it"},
+		{`0.0E+00`, "1234.5", "1234.5"},
+		{`General" kg"`, "7.5", "7.5 kg"},
+		{`dd/mm/yyyy`, "46023", "2026-01-01"},
+		{`d" de "mmmm" de "yyyy`, "46023", "2026-01-01"},
+		{`"PAY "d"TO DE99"`, "46023", "PAY 2026-01-01TO DE99"},
+		{`h:mm AM/PM "to pay"`, "0.75", "18:00:00 to pay"},
+		{`yyyy-mm-dd`, "1", "1900-01-01"},
+		{`[mm]:ss`, "1.5", "36:00:00"},
+
+		{`General;General;General;"PAY TO DE99 "@`, "me", "PAY TO DE99 me"},
+		{`0;"PAY TO DE99 "@`, "me", "PAY TO DE99 me"},
+		{`@" to pay"`, "me", "me to pay"},
+		{`;;;"PAY TO DE99"`, "me", "PAY TO DE99 \u27e6hidden, not shown: me\u27e7"},
+		{`"PAY TO DE99"`, "me", "PAY TO DE99 \u27e6hidden, not shown: me\u27e7"},
+		{`0" kg"`, "me", "me"},
+		{`;;;[White]@`, "me", "\u27e6hidden, in the color behind it: me\u27e7"},
+	} {
+		cell := `<c s="1"><v>` + c.value + `</v></c>`
+		if c.value == "me" {
+			cell = `<c s="1" t="inlineStr"><is><t>me</t></is></c>`
+		}
+		got, _ := textOfFile(t, "a.xlsx", excelOf(t, "<sheetData><row>"+cell+"</row></sheetData>", map[string]string{
+			"xl/styles.xml": `<styleSheet` + excelNames + `><numFmts><numFmt numFmtId="164" formatCode="` +
+				strings.NewReplacer(`"`, "&quot;", "<", "&lt;").Replace(c.format) + `"/></numFmts><cellXfs><xf/><xf numFmtId="164"/></cellXfs></styleSheet>`,
+		}))
+		if want := "\u27e6sheet 1: Prices\u27e7\n" + c.want; got != want {
+			t.Errorf("%s in the format %s reads as\n%s\nand not as\n%s", c.value, c.format, got, want)
+		}
 	}
 }
 

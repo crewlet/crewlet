@@ -260,6 +260,7 @@ func (f *pdfFile) packedTable(s *pdfStream) bool {
 func (f *pdfFile) lookThrough() (packs []int) {
 	f.found, f.twice = map[int]pdfPlace{}, map[int]bool{}
 	l := f.lexer(0)
+	l.each = workKept // an object is let go soon, and there is no bound to how much stands in one
 	for at := 0; f.r.spend(10); {
 		n := bytes.Index(f.data[at:], []byte("obj"))
 		if n < 0 {
@@ -418,7 +419,7 @@ func (f *pdfFile) objectAt(at int) (id pdfID, v any) {
 	if l == nil {
 		return id, nil
 	}
-	l.each = pdfKept
+	l.each = workKept
 	switch v, _ := l.next(); v := v.(type) {
 	case float64: // which may be the first of a reference
 		_, _ = l.next()
@@ -493,7 +494,7 @@ func (f *pdfFile) packOf(s *pdfStream) (*pdfPack, error) {
 func (f *pdfFile) packed(p *pdfPack, index int) any {
 	at := p.first + int(min(max(p.heads[2*index+1], 0), float64(len(p.data))))
 	l := f.r.lexer(p.data[min(at, len(p.data)):])
-	l.each = pdfKept
+	l.each = workKept
 	v, _ := l.next()
 	if _, ok := v.(pdfWord); ok {
 		return nil
